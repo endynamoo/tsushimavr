@@ -13,9 +13,12 @@
 
 #include <string>
 
-// The game's HUD on a quad of its own in front of the player (HudLayout.h says why and
-// how). Off unless hud.txt is in the game folder; its numbers are read again when it is
-// saved. All of it runs on the headset's render thread.
+#include "xr/HudLayout.h"
+
+// The game's HUD on quads of its own in front of the player (HudLayout.h says why and
+// how). On in play with the floating UI (FloatingUi.h; no_floating_ui.txt turns it off), or
+// with hud.txt; hud.txt's numbers are read again when it is saved. All of it runs on the
+// headset's render thread.
 namespace tsv::xr::hudlayer {
 
 // After the session and the eye swapchains: a swapchain of its own and a pipeline. Safe to
@@ -23,21 +26,42 @@ namespace tsv::xr::hudlayer {
 bool Create(ID3D12Device* device, XrSession session, DXGI_FORMAT format, uint32_t eyeWidth,
             uint32_t eyeHeight, const std::wstring& dir);
 
-// Whether hud.txt is there (looked at once a second; the numbers are read again when it
-// changes).
+// Whether the floating UI is on (the XR thread says so when no_floating_ui.txt changes).
+void SetFloating(bool on);
+
+// Whether the HUD is shown: the floating UI is on, or hud.txt is there (looked at once a
+// second; the numbers are read again when it changes).
 bool Wanted();
 
 // Draws the edges of the game's image (an SRV in the heap that is already set on the list)
 // into the HUD's image. Call while recording the headset's frame; then Release() after the
 // list was executed, whether or not anything was drawn.
+// With haveBeforeUi, source and beforeUi are the game's UI target from after and from before
+// its UI pass of one game frame (render/HudSplit.h): then only what the UI drew is kept.
+// Without them, source is the game's image, and pass it again as beforeUi.
 bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
-            D3D12_GPU_DESCRIPTOR_HANDLE source);
+            D3D12_GPU_DESCRIPTOR_HANDLE source, D3D12_GPU_DESCRIPTOR_HANDLE beforeUi,
+            bool haveBeforeUi);
 void Release();
 
-// The quad for this frame, if Record drew into it: head is the point between the eyes,
-// headOrientation the head's (x, y, z, w), both in `space`; imageTanH/V the game image's.
-bool Layer(XrSpace space, const float head[3], const float headOrientation[4],
-           float imageTanH, float imageTanV, XrCompositionLayerQuad* quad);
+// hud.txt's numbers as last read (the defaults without it).
+const hud::Settings& CurrentSettings();
+
+// The game's UI over the eye being drawn (xr/WorldUi.h): the eye's target, viewport and scissor
+// are already set on the list. `after` and `before` are the UI target from after and before
+// its UI pass of the eye's own image; `weight` the UI's share (0 draws nothing); `mode`
+// worldui::EyesMode. The list's root signature and pipeline are changed. False when nothing
+// was drawn (its pipeline is made the first time; a failure leaves the eyes clean).
+bool RecordEyes(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
+                D3D12_GPU_DESCRIPTOR_HANDLE after, D3D12_GPU_DESCRIPTOR_HANDLE before,
+                float weight, float mode);
+
+// The quads for this frame, if Record drew into the HUD's image: head is the point between
+// the eyes, headOrientation the head's (x, y, z, w), both in `space`; imageTanH/V the game
+// image's. Fills up to maxQuads (hud::kParts for the parts; with fewer, the band's one) and
+// returns how many; 0 when nothing was drawn.
+int Layers(XrSpace space, const float head[3], const float headOrientation[4],
+           float imageTanH, float imageTanV, XrCompositionLayerQuad* quads, int maxQuads);
 
 void Destroy();
 

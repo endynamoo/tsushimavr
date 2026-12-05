@@ -73,12 +73,31 @@ inline constexpr int kGuardFoes = 8;
 class GuardFoes {
 public:
     // The mod pressed LB for `foe`'s attack at `tick` (ms), before the pad can send it.
-    void Note(uintptr_t foe, unsigned long long tick) {
+    // `block`: the press was for a plain block (blade::Guard::Block), not a parry.
+    void Note(uintptr_t foe, unsigned long long tick, bool block = false) {
         if (!foe) {
             return;
         }
-        noted_[next_] = {foe, tick};
+        noted_[next_] = {foe, tick, block};
         next_ = (next_ + 1) % kGuardFoes;
+    }
+
+    // Whether LB going down at `press` was only the mod's own presses for plain blocks: the
+    // player who guards with the blade alone (the owner, 2026-12-04) pressed nothing, and the
+    // mod's press for a block (often 600 ms before the attack lands, bout 160 19:55:02.216)
+    // has no parry motion in it, so it is no guard of the player's for Meant.
+    bool OnlyBlocks(unsigned long long press) const {
+        bool any = false;
+        for (const Noted& noted : noted_) {
+            if (!noted.foe || !press || noted.tick > press || noted.tick + kPressToPadMs < press) {
+                continue;
+            }
+            if (!noted.block) {
+                return false;
+            }
+            any = true;
+        }
+        return any;
     }
 
     // Whom LB or B going down at `press` (ms) was for, when the blade meets `target`.
@@ -113,6 +132,7 @@ private:
     struct Noted {
         uintptr_t foe = 0;
         unsigned long long tick = 0;
+        bool block = false;
     };
     Noted noted_[kGuardFoes];
     int next_ = 0;
@@ -212,12 +232,34 @@ private:
 
 // Whether a hit may land while Jin still guards: never on the one it was against or when
 // that is not known, and on another enemy only a clearly meant one, whatever the counter.
+// A guard with the blade (Met: the blade met the attack; Landed: the window of an attack the
+// mod pressed LB for opened) has no parry motion that swings the blade on into him: after
+// kPhysicalNoHitMs, a clearly meant cut (kGuardedTouch) at the one it was against is a hit.
+// Bout 160, 19:55:02: a block by the blade at .089, then the counter-cut met him at .29 to .44
+// (1,029 and 1,066 cm/s) and all 7 images were refused "Jin guarded just now, against him".
+// A parry (the mod's LB for a soft or perfect parry) keeps the whole kGuardingMs.
+inline constexpr unsigned long long kPhysicalNoHitMs = 150;
+
+// Whether Jin's guard keeps this blade off him now (This or Unknown; Another is judged by
+// MayHitWhileGuarding's Meant). `speed`: where the blade meets him, cm/s.
+inline bool GuardKeepsOff(const Guarding& guarding, float speed) {
+    if (!guarding.on() || guarding.guardFor == GuardFor::Another) {
+        return false;
+    }
+    if (guarding.why == GuardingWhy::Parry) {
+        return true;
+    }
+    return guarding.since < kPhysicalNoHitMs || !(speed >= kGuardedTouch);
+}
+
 inline bool MayHitWhileGuarding(float speed, bool thrust, const Guarding& guarding) {
     if (!guarding.on()) {
         return true;
     }
-    return guarding.guardFor == GuardFor::Another &&
-           Meant(speed, thrust, guarding.since, false, GuardFor::Another);
+    if (guarding.guardFor != GuardFor::Another) {
+        return !GuardKeepsOff(guarding, speed);
+    }
+    return Meant(speed, thrust, guarding.since, false, GuardFor::Another);
 }
 
 // The tip moves at most 45 degrees from where the blade points, or from the way back: a
@@ -244,17 +286,17 @@ inline constexpr float kThrustReach = 30.0f;  // cm
 inline constexpr float kDeep = 7.0f;  // cm of the drawn blade past where it goes in
 // A cut counts once the tip is this far from where the stroke started, and the hand too.
 // In a straight line, so shaking does not add up, and nor does turning only the wrist.
-inline constexpr float kCut = 120.0f;  // cm
+inline constexpr float kCut = 85.0f;  // cm (bout 171: one-handed cuts swept 75 to 90 and were refused at 120)
 // Running, his own move carries the blade into the enemy: the sweep against his body may
 // be shorter (2026-12-02, bout 18: a cut while sprinting at 550 cm/s swept 111 cm and was
 // called a flick). Less kRunShare cm for each cm/s he runs, down to kCutRunning.
 inline constexpr float kRunShare = 0.06f;
-inline constexpr float kCutRunning = 80.0f;
+inline constexpr float kCutRunning = 60.0f;
 inline float CutNeeded(float run) {
     const float r = std::isfinite(run) ? std::fmax(0.0f, run) : 0.0f;
     return std::fmax(kCutRunning, kCut - kRunShare * r);
 }
-inline constexpr float kHand = 30.0f;  // cm
+inline constexpr float kHand = 20.0f;  // cm
 inline constexpr double kAgain = 0.4;  // s before the same target can be hit again
 inline constexpr int kLately = 16;     // targets that this is kept for
 inline constexpr float kStill = 0.05f;    // s without a new place: it does not move

@@ -388,7 +388,8 @@ void TestDraw() {
 // driver overflowed its compiler's stack on the DXBC ones (2026-12-03).
 void TestShaderSet() {
     for (const char* name : {"xr_blit", "xr_blit_debug", "xr_panel", "highlight", "sparks",
-                             "gadget_mesh"}) {
+                             "gadget_mesh", "hud", "calibration_panel", "skip_ring",
+                             "controller_overlay", "vr_menu"}) {
         char label[96];
         std::snprintf(label, sizeof(label), "shaders: %s is built in as signed DXIL", name);
         Check(label, tsv::shaders::HasDxil(name) && tsv::shaders::DxilSigned(name));
@@ -400,7 +401,8 @@ void TestShaderSet() {
 // A root signature for the test pipelines: a table with t0, a static sampler at s0, and up
 // to three sets of 32-bit constants (b0..b2; 0 values is none).
 ID3D12RootSignature* TestRoot(ID3D12Device* device, UINT b0, UINT b1, UINT b2) {
-    D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0};
+    // t0 and t1: the HUD reads the image from before the UI pass at t1.
+    D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 0};
     D3D12_ROOT_PARAMETER parameters[4]{};
     UINT count = 0;
     parameters[count].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -450,7 +452,9 @@ void TestBothKinds() {
     // As in HeadTracking.cpp, Highlight.cpp and Sparks.cpp. The panel's b0 is a CBV there;
     // as constants here, which a shader cannot tell apart.
     const Case cases[] = {{"xr_blit", 0, 45, 16}, {"xr_blit_debug", 0, 45, 16},
-                          {"xr_panel", 16, 1, 0}, {"highlight", 40, 0, 0}, {"sparks", 60, 0, 0}};
+                          {"xr_panel", 16, 1, 0}, {"highlight", 40, 0, 0}, {"sparks", 60, 0, 0},
+                          {"hud", 8, 0, 0}, {"calibration_panel", 20, 0, 0},
+                          {"skip_ring", 20, 0, 0}, {"controller_overlay", 20, 0, 0}, {"vr_menu", 24, 0, 0}};
     for (const Case& c : cases) {
         ID3D12RootSignature* root = TestRoot(device, c.b0, c.b1, c.b2);
         for (const shaders::Kind kind : {shaders::Kind::Dxil, shaders::Kind::Dxbc}) {

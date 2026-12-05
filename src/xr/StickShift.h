@@ -65,6 +65,11 @@ public:
         return out;
     }
 
+    // Never a snap turn while a D-pad is held (never stuck, the owner 2026-12-04): the right
+    // stick then is the game's, for its sheathe gesture (D-pad right held, the right stick
+    // pushed right: input::SheatheGesture). Snap turn used to eat it.
+    static bool StickToGame(const Output& out) { return out.dpad != Dpad::None; }
+
 private:
     static constexpr float kCentre = 0.25f;
     static constexpr float kPress = 0.6f;

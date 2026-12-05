@@ -21,6 +21,10 @@ bool On();  // it is on, and ready: the game's own block can be left out
 // The camera update only, which is on the thread of the game's hits. `hilt` and `tip` are the
 // drawn blade's ends in the world (cm), or null. `jin` is 0 when he is not the one to show.
 void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands);
+// The camera update only, before Update: a held scabbard or sheath (Scabbard.h, scabbard.txt),
+// its ends in the world (cm), or null. It guards as a stand-in for the blade: alone when no
+// blade is in the hand, else against each weapon whichever of the two is nearer it.
+void SetHeldGuard(const float* from, const float* to);
 
 // What stopped the blade.
 enum class Source : uint8_t {
@@ -42,6 +46,12 @@ struct Met {
     int32_t type = -1;   // the game's type of what met the blade (EnemyGuard.h), or -1
     float length = 0.0f;  // cm, or 0
     Source source = Source::Met;
+    // How good the guard was, for the clash in the controllers (xr/Haptics.h GuardFeel),
+    // below 0 when not known: degrees from a right angle to the attack, where on the blade
+    // (0 its hilt, 1 its tip), and the blade's swing into it (cm/s).
+    float off = -1.0f;
+    float along = -1.0f;
+    float swing = -1.0f;
 };
 // `age` is in seconds. False if there was none.
 bool Last(Met* met, float* age);
@@ -80,6 +90,10 @@ void SetParryLeads(float perfect, float soft, float block);
 // meant cut (Swing.h MayHitWhileGuarding). Any thread.
 swing::Guarding GuardingFor(uintptr_t target);
 
+// Whether LB going down at `press` was only the mod's presses for plain blocks (Swing.h
+// GuardFoes::OnlyBlocks): then it is no guard of the player's for a hit's Meant. Any thread.
+bool PressWasOnlyBlocks(unsigned long long press);
+
 // game_parry.txt: whom LB going down at `press` (input::LastGuardPress) was for, when the
 // blade meets `target` (Swing.h GuardFoes): the attacks the mod pressed it for. Unknown when
 // the mod did not put it down (the player's own LB, or LB for an arrow). `foe`, if not null:
@@ -93,6 +107,9 @@ bool CounterWindow();
 void CounterUsed();
 // The game's slow motion, for any reason: enemies do not guard then.
 bool SlowMotion();
+// Any thread: the game's time scale now (SlowMotion.h), read afresh; NAN if it can not be.
+// 0 in a pause menu, and in a tutorial's prompt that waits for a button (FreezePrompt.h).
+float GameTimeScale();
 // Whether the open counter window came after a dodge (B): the game's dash strike.
 bool CounterIsDodge();
 

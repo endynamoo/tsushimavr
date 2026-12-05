@@ -1,0 +1,79 @@
+# The Controls page's clips, for tools/cut_control_clip.py --batch (docs/CONTROL-CLIPS.md).
+# One clip a line: clipname src.mp4 start dur
+#   clipname  ControlsTable.h's clip (".gif" optional)
+#   src.mp4   the 60 fps recording made with eye_tag.txt (quotes if it has spaces; relative
+#             to this file's folder)
+#   start     seconds into the recording, or mm:ss.xx (from the L3 marks in the log)
+#   dur       seconds, 2 to 4
+# Remove the # of a line once its times are known. Clips go to build/clips_controls (not committed).
+#
+# --- Basics
+# move               REC.mp4  START  DUR
+# walk               REC.mp4  START  DUR
+# turn               REC.mp4  START  DUR
+# look               REC.mp4  START  DUR
+# run                REC.mp4  START  DUR
+# jump-climb         REC.mp4  START  DUR
+# interact           REC.mp4  START  DUR
+# crouch             REC.mp4  START  DUR
+# --- Comfort
+# recenter           REC.mp4  START  DUR
+# calibrate          REC.mp4  START  DUR
+# skip-calibration   REC.mp4  START  DUR
+# snap-turn          REC.mp4  START  DUR
+# calibrate-anytime  REC.mp4  START  DUR
+# --- Sword
+# draw-sword         REC.mp4  START  DUR
+# hold-scabbard      REC.mp4  START  DUR
+# thumb-push         REC.mp4  START  DUR
+# mushin             REC.mp4  START  DUR
+# sheathe            REC.mp4  START  DUR
+# light-attack       REC.mp4  START  DUR
+# stab               REC.mp4  START  DUR
+# heavy-attack       REC.mp4  START  DUR
+# two-hands          REC.mp4  START  DUR
+# finisher           REC.mp4  START  DUR
+# drop-sword         REC.mp4  START  DUR
+# throw-sword        REC.mp4  START  DUR
+# force-pull         REC.mp4  START  DUR
+# plant-sword        REC.mp4  START  DUR
+# wipe-blade         REC.mp4  START  DUR
+# --- Defence
+# block              REC.mp4  START  DUR
+# parry              REC.mp4  START  DUR
+# perfect-parry      REC.mp4  START  DUR
+# deflect-arrows     REC.mp4  START  DUR
+# dodge-roll         REC.mp4  START  DUR
+# --- Standoffs
+# start-standoff     REC.mp4  START  DUR
+# wait               REC.mp4  START  DUR
+# strike             REC.mp4  START  DUR
+# --- Horse
+# call-horse         REC.mp4  START  DUR
+# mount              REC.mp4  START  DUR
+# ride-on            REC.mp4  START  DUR
+# steer              REC.mp4  START  DUR
+# slow-stop          REC.mp4  START  DUR
+# back-up            REC.mp4  START  DUR
+# gallop             REC.mp4  START  DUR
+# let-go             REC.mp4  START  DUR
+# dismount           REC.mp4  START  DUR
+# stick-steer        REC.mp4  START  DUR
+# stick-back-up      REC.mp4  START  DUR
+# saddle-draw        REC.mp4  START  DUR
+# air-draw           REC.mp4  START  DUR
+# --- Bow
+# take-bow           REC.mp4  START  DUR
+# take-arrow         REC.mp4  START  DUR
+# draw               REC.mp4  START  DUR
+# aim                REC.mp4  START  DUR
+# shoot              REC.mp4  START  DUR
+# put-bow-away       REC.mp4  START  DUR
+# --- Gadgets
+# kunai              REC.mp4  START  DUR
+# sticky-bomb        REC.mp4  START  DUR
+# smoke-bomb         REC.mp4  START  DUR
+# take-gourd         REC.mp4  START  DUR
+# heal               REC.mp4  START  DUR
+# put-back           REC.mp4  START  DUR
+# chosen-tool        REC.mp4  START  DUR

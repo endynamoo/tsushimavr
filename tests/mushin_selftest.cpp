@@ -1,0 +1,557 @@
+// Offline checks for Mushin, the focus (src/game/Mushin.h): the settings, the kick (shared with
+// the standoff), the focus's lifetime and the reasons it ends, the cooldown and Resolve, the one
+// owner of the focus slot (never the skip's), the dash's target, the strike's damage and the
+// guard cut.
+//
+//   build\bin\mushin_selftest.exe
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#include "game/Mushin.h"
+#include "game/StandoffKick.h"
+
+using namespace tsv::mushin;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+bool Near(float a, float b) { return std::fabs(a - b) < 1e-3f; }
+
+void TestName() {
+    Check("name: Mushin, one constant", std::strcmp(kName, "Mushin") == 0);
+}
+
+void TestSettings() {
+    Settings s = Parse(false, "");
+    Check("settings: no file is off", !s.on);
+    s = Parse(true, "");
+    Check("settings: an empty file is on with the defaults",
+          s.on && Near(s.slow, 0.1f) && s.timeMs == 15000 && s.cooldownMs == 8000 &&
+              Near(s.damage, kDamageDefault) && Near(s.resolve, 1.0f) && s.resolveAt == 0 &&
+              s.dash && s.tag == 0 && Near(s.reach, 800.0f));
+    s = Parse(true, "slow 0.5\ntime 4.5\ncooldown 12\ndamage 10\nresolve 2\nreach 6");
+    Check("settings: slow, time, cooldown, damage, resolve, reach",
+          Near(s.slow, 0.5f) && s.timeMs == 4500 && s.cooldownMs == 12000 && Near(s.damage, 10.0f) &&
+              Near(s.resolve, 2.0f) && Near(s.reach, 600.0f));
+    s = Parse(true, "slow 2 time 90 damage 0 reach 50");
+    Check("settings: out of range keeps the defaults",
+          Near(s.slow, 0.1f) && s.timeMs == 15000 && Near(s.damage, kDamageDefault) &&
+              Near(s.reach, 800.0f));
+    s = Parse(true, "cooldown 0");
+    Check("settings: cooldown 0 is allowed", s.cooldownMs == 0);
+    s = Parse(true, "resolve at 1A2C resolve int resolve probe");
+    Check("settings: resolve at (hex), int, probe",
+          s.resolveAt == 0x1A2C && s.resolveInt && s.resolveProbe && Near(s.resolve, 1.0f));
+    s = Parse(true, "resolve at 0x1990");
+    Check("settings: resolve at with 0x", s.resolveAt == 0x1990);
+    s = Parse(true, "resolve 0");
+    Check("settings: resolve 0 is free", Near(s.resolve, 0.0f));
+    s = Parse(true, "nodash tag 7024FE720265");
+    Check("settings: nodash, tag", !s.dash && s.tag == 0x7024FE720265ull);
+}
+
+void TestKickEdge() {
+    KickEdge e;
+    Check("kick: a stick already up at the start is no kick", !e.Update(false, 0.9f).kicked);
+    Check("kick: back under the rearm", !e.Update(false, 0.1f).kicked);
+    Kicked k = e.Update(false, 0.8f);
+    Check("kick: a firm push up is a kick, by the stick", k.kicked && k.byStick);
+    Check("kick: held up is one kick", !e.Update(false, 0.9f).kicked);
+    Check("kick: between the two: not rearmed", !e.Update(false, 0.5f).kicked);
+    Check("kick: still not", !e.Update(false, 0.8f).kicked);
+    e.Update(false, 0.0f);
+    k = e.Update(true, 0.0f);
+    Check("kick: L3 going down is a kick, not by the stick", k.kicked && !k.byStick);
+    Check("kick: L3 held is one kick", !e.Update(true, 0.0f).kicked);
+    e.Update(false, 0.0f);
+    k = e.Update(true, 0.9f);
+    Check("kick: both at once: one kick, L3's", k.kicked && !k.byStick);
+}
+
+// The standoff's kick uses the same edge (one code path).
+void TestStandoffShares() {
+    using namespace tsv::standoff;
+    Check("shared: the standoff's thresholds are Mushin's",
+          tsv::standoff::kKickStick == tsv::mushin::kKickStick &&
+              tsv::standoff::kKickRearm == tsv::mushin::kKickRearm);
+    Kick kick;
+    KickInput in;
+    in.running = true;
+    in.waiting = true;
+    in.scabbard = true;
+    in.now = 1000;
+    in.stickUp = 0.9f;
+    Check("shared: a stick already up in a standoff is no kick", !kick.Update(in).kicked);
+    in.now = 1010;
+    in.stickUp = 0.0f;
+    kick.Update(in);
+    in.now = 1020;
+    in.stickUp = 0.8f;
+    const KickOutput out = kick.Update(in);
+    Check("shared: then a push up is the standoff's kick, slowing time (only with kStickKick; the kick is L3)", (out.kicked && out.byStick && out.slowOn && out.scale < 1.0f) == tsv::mushin::kStickKick);
+}
+
+FocusInput Ready(uint64_t now) {
+    FocusInput in;
+    in.now = now;
+    in.on = true;
+    in.scabbard = true;
+    in.stored = true;
+    return in;
+}
+
+// Starts a focus at `now` with L3 (after an image with it up).
+FocusOutput Start(Focus& f, const Settings& s, uint64_t now) {
+    FocusInput in = Ready(now - 10);
+    f.Update(in, s);
+    in = Ready(now);
+    in.click = true;
+    return f.Update(in, s);
+}
+
+void TestTrigger() {
+    Settings s = Parse(true, "");
+    {
+        Focus f;
+        const FocusOutput out = Start(f, s, 1000);
+        Check("trigger: L3 with the scabbard held and the sword in it starts it",
+              out.started && !out.byStick && f.active() && Near(out.scale, 0.1f));
+        Check("trigger: the strike is armed", f.strikeArmed());
+    }
+    {
+        Focus f;
+        FocusInput in = Ready(1000);
+        in.scabbard = false;
+        f.Update(in, s);
+        in.now = 1010;
+        in.click = true;
+        Check("trigger: no scabbard grip, no focus", !f.Update(in, s).started && !f.active());
+    }
+    {
+        Focus f;
+        FocusInput in = Ready(1000);
+        in.stored = false;
+        in.held = true;
+        f.Update(in, s);
+        in.now = 1010;
+        in.click = true;
+        Check("trigger: the sword drawn still starts it (bout 160: Mushin in a fight)", f.Update(in, s).started);
+    }
+    {
+        Focus f;
+        FocusInput in = Ready(1000);
+        in.on = false;
+        f.Update(in, s);
+        in.now = 1010;
+        in.click = true;
+        Check("trigger: mushin.txt off, no focus", !f.Update(in, s).started);
+    }
+    {
+        Focus f;
+        FocusInput in = Ready(1000);
+        in.standoff = true;
+        f.Update(in, s);
+        in.now = 1010;
+        in.click = true;
+        Check("trigger: in a standoff the kick is the standoff's", !f.Update(in, s).started);
+        Check("trigger: and L3 is not Mushin's then", !f.kickWouldCount(in));
+    }
+    {
+        Focus f;
+        FocusInput in = Ready(1000);
+        in.stickUp = 0.0f;
+        f.Update(in, s);
+        Check("trigger: L3 counts as Mushin's kick when ready", f.kickWouldCount(in));
+        in.now = 1010;
+        in.stickUp = 0.85f;
+        const FocusOutput out = f.Update(in, s);
+        Check("trigger: a firm stick push up starts it, by the stick (only with kStickKick; the kick is L3)", (out.started && out.byStick) == tsv::mushin::kStickKick);
+    }
+    {
+        Focus f;
+        FocusInput in = Ready(1000);
+        in.stickUp = 0.9f;  // walking forward with the scabbard held
+        Check("trigger: a stick already up is no kick", !f.Update(in, s).started);
+    }
+    {
+        Focus f;
+        FocusInput in = Ready(1000);
+        f.Update(in, s);
+        in.now = 1010;
+        in.click = true;
+        in.cutscene = true;
+        Check("trigger: not in a cutscene", !f.Update(in, s).started);
+        in.cutscene = false;
+        in.menu = true;
+        in.click = false;
+        f.Update(in, s);
+        in.click = true;
+        Check("trigger: not in a menu", !f.Update(in, s).started);
+    }
+}
+
+void TestLifetime() {
+    const Settings s = Parse(true, "time 3 cooldown 8");
+    // The timer.
+    {
+        Focus f;
+        Start(f, s, 1000);
+        FocusInput in = Ready(3999);
+        Check("lifetime: still on before its time", f.Update(in, s).ended == End::None && f.active());
+        in.now = 4000;
+        const FocusOutput out = f.Update(in, s);
+        Check("lifetime: the timer ends it and restores time",
+              out.ended == End::Timer && !f.active() && Near(out.scale, 1.0f));
+    }
+    // Each reason.
+    const auto ends = [&](const char* name, End want, void (*set)(FocusInput&)) {
+        Focus f;
+        Start(f, s, 1000);
+        FocusInput in = Ready(1500);
+        set(in);
+        const FocusOutput out = f.Update(in, s);
+        Check(name, out.ended == want && !f.active() && Near(out.scale, 1.0f));
+    };
+    ends("lifetime: a cutscene ends it", End::Cutscene, [](FocusInput& in) { in.cutscene = true; });
+    ends("lifetime: a menu ends it", End::Menu, [](FocusInput& in) { in.menu = true; });
+    ends("lifetime: death ends it", End::Death, [](FocusInput& in) { in.dead = true; });
+    ends("lifetime: the switch off ends it", End::Off, [](FocusInput& in) { in.on = false; });
+    ends("lifetime: a standoff takes over", End::Standoff, [](FocusInput& in) { in.standoff = true; });
+    // Sheathing: only once it was drawn in the focus.
+    {
+        Focus f;
+        Start(f, s, 1000);
+        FocusInput in = Ready(1200);
+        Check("lifetime: still in the scabbard is no sheathing", f.Update(in, s).ended == End::None);
+        in = Ready(1300);
+        in.stored = false;
+        in.held = true;
+        f.Update(in, s);
+        Check("lifetime: drawing is encouraged: it goes on", f.active());
+        in = Ready(1400);
+        const FocusOutput out = f.Update(in, s);
+        Check("lifetime: sheathing after the draw ends it", out.ended == End::Sheathed);
+    }
+    // The strike keeps time slowed past the timer until it is over.
+    {
+        Focus f;
+        Start(f, s, 1000);
+        FocusInput in = Ready(3800);
+        in.stored = false;
+        in.held = true;
+        in.struck = true;
+        f.Update(in, s);
+        Check("lifetime: the strike disarms it", f.active() && !f.strikeArmed());
+        in.struck = false;
+        in.now = 4500;  // past `time`
+        Check("lifetime: the strike's slow motion outlasts the timer", f.Update(in, s).ended == End::None);
+        in.now = 3800 + kAfterStrikeMs;
+        Check("lifetime: then the strike is over", f.Update(in, s).ended == End::StrikeOver);
+    }
+    // The longest focus (10 s and a strike at its end) still ends before the cap.
+    {
+        const Settings longer = Parse(true, "time 10");
+        Focus f;
+        Start(f, longer, 1000);
+        FocusInput in = Ready(1000 + 9999);
+        in.stored = false;
+        in.held = true;
+        in.struck = true;
+        f.Update(in, longer);
+        in.struck = false;
+        in.now = 1000 + 9999 + kAfterStrikeMs;
+        Check("lifetime: the longest ends by the strike, under the cap",
+              f.Update(in, longer).ended == End::StrikeOver && in.now - 1000 < kCapMs);
+    }
+    Check("lifetime: every end has a name", std::strcmp(EndName(End::Sheathed), "?") != 0 &&
+                                                std::strcmp(EndName(End::Cap), "?") != 0);
+}
+
+void TestDrawCut() {
+    const Settings s = Parse(true, "");
+    Focus f;
+    Start(f, s, 1000);
+    FocusInput in = Ready(1100);
+    in.stored = false;
+    in.held = true;
+    in.handSpeed = 100.0f;
+    Check("draw-cut: a slow hand is no strike", !f.Update(in, s).drawCut);
+    in.now = 1120;
+    in.handSpeed = 450.0f;
+    Check("draw-cut: a fast hand with the blade drawn is the strike", f.Update(in, s).drawCut);
+    in.now = 1130;
+    in.handSpeed = 1.0e9f;
+    Check("draw-cut: an untracked hand is none", !f.Update(in, s).drawCut);
+    in.now = 1140;
+    in.handSpeed = 450.0f;
+    in.struck = true;
+    f.Update(in, s);
+    in.now = 1150;
+    in.struck = false;
+    Check("draw-cut: none after the strike went", !f.Update(in, s).drawCut);
+    Focus idle;
+    FocusInput off = Ready(1000);
+    off.stored = false;
+    off.held = true;
+    off.handSpeed = 900.0f;
+    Check("draw-cut: none without the focus", !idle.Update(off, s).drawCut);
+}
+
+void TestCooldown() {
+    const Settings s = Parse(true, "time 3 cooldown 8");
+    Focus f;
+    Start(f, s, 1000);
+    FocusInput in = Ready(4000);
+    f.Update(in, s);  // the timer: ends at 4000, cooldown until 12000
+    in = Ready(5000);
+    f.Update(in, s);
+    in = Ready(5010);
+    in.click = true;
+    FocusOutput out = f.Update(in, s);
+    Check("cooldown: a kick too soon is refused", !out.started && out.refused == Refuse::Cooldown);
+    Check("cooldown: with the time left", out.cooldownLeft == 12000 - 5010);
+    in = Ready(12000);
+    f.Update(in, s);
+    in = Ready(12010);
+    in.click = true;
+    out = f.Update(in, s);
+    Check("cooldown: after it, the kick starts it again", out.started && out.refused == Refuse::None);
+    const Settings none = Parse(true, "cooldown 0");
+    Focus g;
+    Start(g, none, 1000);
+    FocusInput end = Ready(1100);
+    end.dead = true;
+    g.Update(end, none);
+    Check("cooldown: 0 chains at once", Start(g, none, 1200).started);
+}
+
+void TestResolve() {
+    const Settings s = Parse(true, "resolve 1 resolve at 1990");
+    {
+        Focus f;
+        FocusInput in = Ready(1000);
+        in.resolveKnown = true;
+        in.resolve = 0.5f;
+        f.Update(in, s);
+        in.now = 1010;
+        in.click = true;
+        const FocusOutput out = f.Update(in, s);
+        Check("resolve: too little is refused", !out.started && out.refused == Refuse::Resolve);
+    }
+    {
+        Focus f;
+        FocusInput in = Ready(1000);
+        in.resolveKnown = true;
+        in.resolve = 3.0f;
+        f.Update(in, s);
+        in.now = 1010;
+        in.click = true;
+        const FocusOutput out = f.Update(in, s);
+        Check("resolve: enough: started, one spent", out.started && Near(out.spend, 1.0f));
+    }
+    {
+        Focus f;
+        FocusInput in = Ready(1000);
+        in.resolveKnown = false;
+        f.Update(in, s);
+        in.now = 1010;
+        in.click = true;
+        const FocusOutput out = f.Update(in, s);
+        Check("resolve: not known (or a standoff): free", out.started && Near(out.spend, 0.0f));
+    }
+}
+
+void TestSlot() {
+    SlotWant w = Arbitrate(1.0f, 1.0f);
+    Check("slot: nobody wants it: 1", w.owner == Owner::None && Near(w.scale, 1.0f));
+    w = Arbitrate(1.0f, 0.3f);
+    Check("slot: Mushin owns it", w.owner == Owner::Mushin && Near(w.scale, 0.3f));
+    w = Arbitrate(0.2f, 1.0f);
+    Check("slot: the standoff owns it", w.owner == Owner::Standoff && Near(w.scale, 0.2f));
+    w = Arbitrate(0.2f, 0.3f);
+    Check("slot: both: the standoff first (its kick is the focus there)",
+          w.owner == Owner::Standoff && Near(w.scale, 0.2f));
+    Check("slot: owners named", std::strcmp(OwnerName(Owner::Mushin), kName) == 0);
+
+    float scales[28];
+    void* calls[28] = {};
+    for (float& f : scales) f = 1.0f;
+    const int focus = PickFree(scales, calls, 28, kFocusSlots, 3, -1);
+    const int skip = PickFree(scales, calls, 28, kSkipSlots, 3, focus);
+    Check("slot: the focus takes 3, the skip 5", focus == 3 && skip == 5);
+    Check("slot: never the same", focus != skip);
+    const int focusAfter = PickFree(scales, calls, 28, kFocusSlots, 3, 5);
+    Check("slot: the focus picked after the skip still avoids it", focusAfter == 3);
+    scales[3] = 0.5f;  // the game uses 3 now
+    Check("slot: a used slot is skipped", PickFree(scales, calls, 28, kFocusSlots, 3, 5) == 1);
+    int dummy = 0;
+    scales[3] = 1.0f;
+    calls[1] = &dummy;
+    scales[5] = 1.0f;
+    Check("slot: a slot with a callback is skipped",
+          PickFree(scales, calls, 28, kFocusSlots, 3, 3) == 5);
+    Check("slot: none free: -1", PickFree(scales, calls, 28, kFocusSlots, 3, 5) == 3 &&
+                                     PickFree(scales, calls, 28, kSkipSlots, 1, 5) == -1);
+
+    Check("slot: no focus: the read scale as it is", Near(GameOwnScale(0.1f, 1.0f), 0.1f));
+    Check("slot: the focus alone is not the game's slow motion", Near(GameOwnScale(0.3f, 0.3f), 1.0f));
+    Check("slot: the game's own under the focus is seen", Near(GameOwnScale(0.1f, 0.3f), 0.1f));
+    Check("slot: a pause under the focus is seen", Near(GameOwnScale(0.0f, 0.3f), 0.0f));
+}
+
+void TestDashTarget() {
+    const Foe foes[] = {
+        {500.0f, 0.0f},    // 5 m ahead
+        {200.0f, 50.0f},   // 2 m ahead, a little left
+        {-150.0f, 0.0f},   // 1.5 m behind
+        {0.0f, 300.0f},    // 3 m to the side
+        {1200.0f, 0.0f},   // 12 m ahead
+    };
+    float apart = 0.0f;
+    int pick = PickDashTarget(foes, 5, true, 0.0f, 800.0f, &apart);
+    Check("dash: the nearest in front, not the one behind", pick == 1 && apart > 200.0f && apart < 210.0f);
+    pick = PickDashTarget(foes, 5, true, 3.14159265f, 800.0f);
+    Check("dash: facing back: the one behind", pick == 2);
+    pick = PickDashTarget(foes, 5, true, 1.5707963f, 800.0f);
+    Check("dash: facing the side: the one there", pick == 3);
+    pick = PickDashTarget(foes + 4, 1, true, 0.0f, 800.0f);
+    Check("dash: out of reach: none", pick == -1);
+    pick = PickDashTarget(foes, 5, false, 0.0f, 800.0f);
+    Check("dash: no gaze: the nearest of all", pick == 2);
+    Check("dash: nobody: none", PickDashTarget(foes, 0, true, 0.0f, 800.0f) == -1);
+}
+
+void TestStrike() {
+    StrikePlan p = PlanStrike(25.0f, 100.0f, 6.0f);
+    Check("strike: 6 times a katana kills a 100-health enemy", p.kills && Near(p.amount, 150.0f));
+    Check("strike: his health lowered so that X kills", Near(p.lowerTo, 12.5f));
+    Check("strike: the fallback kills too", p.fallback >= p.lowerTo);
+    p = PlanStrike(25.0f, 400.0f, 6.0f);
+    Check("strike: a brute is not killed", !p.kills && Near(p.amount, 150.0f));
+    Check("strike: lowered by all but X's own", Near(p.lowerTo, 400.0f - 125.0f));
+    Check("strike: the fallback is X's share", Near(p.fallback, 25.0f));
+    Check("strike: lowered plus X's is the amount", Near(400.0f - p.lowerTo + p.fallback, 150.0f));
+    p = PlanStrike(25.0f, 10.0f, 1.0f);
+    Check("strike: never raised", p.lowerTo <= 10.0f && p.kills);
+    p = PlanStrike(25.0f, 30.0f, 1.0f);
+    Check("strike: damage 1: X's own (a kill only if X kills)", !p.kills && Near(p.lowerTo, 30.0f));
+}
+
+void TestGuardCut() {
+    Check("guard: on by default: Jin cuts through", DecideGuard(true, false) == GuardCut::Cut);
+    Check("guard: off: his guard stops it", DecideGuard(false, false) == GuardCut::Kept);
+    Check("guard: in Mushin always through", DecideGuard(false, true) == GuardCut::Mushin &&
+                                                 DecideGuard(true, true) == GuardCut::Mushin);
+    Check("guard: names", std::strcmp(GuardCutName(GuardCut::Kept), "?") != 0);
+    Check("guard: the focus's hits are stronger", Near(FocusAmount(25.0f, true, 6.0f), 150.0f) &&
+                                                      Near(FocusAmount(25.0f, false, 6.0f), 25.0f));
+}
+
+void TestJinTime() {
+    // The inverse of the focus's scale, with the whole share (the owner: "do the inverse").
+    Check("jin: x0.1 world, Jin x10", Near(JinFactor(0.1f, 1.0f), 10.0f));
+    Check("jin: x0.3 world, Jin x3.33", Near(JinFactor(0.3f, 1.0f), 1.0f / 0.3f));
+    Check("jin: x0.05 world, Jin x20 (the most)", Near(JinFactor(0.05f, 1.0f), 20.0f));
+    Check("jin: under the least slow, capped", Near(JinFactor(0.01f, 1.0f), kJinMostFactor));
+    Check("jin: nothing slowed, x1", JinFactor(1.0f, 1.0f) == 1.0f);
+    Check("jin: sped up world, x1", JinFactor(6.0f, 1.0f) == 1.0f);
+    Check("jin: a pause (0), x1", JinFactor(0.0f, 1.0f) == 1.0f);
+    Check("jin: NaN, x1", JinFactor(std::nanf(""), 1.0f) == 1.0f);
+    Check("jin: share 0, slowed with the world", JinFactor(0.1f, 0.0f) == 1.0f);
+    Check("jin: half the share, sqrt(10)", Near(JinFactor(0.1f, 0.5f), std::sqrt(10.0f)));
+    Check("jin: share over 1 is 1", Near(JinFactor(0.1f, 3.0f), 10.0f));
+    // The world times Jin's factor is real time again.
+    Check("jin: world x Jin = 1", Near(0.1f * JinFactor(0.1f, 1.0f), 1.0f));
+
+    const uintptr_t jin = 0x12340000, other = 0x56780000;
+    JinStep s = PlanJin(1.0f, jin, false, 0, false, 1.0f, false);
+    Check("jin: no focus, nothing held: nothing", !s.add && !s.remove && !s.forget);
+    s = PlanJin(10.0f, jin, false, 0, false, 1.0f, false);
+    Check("jin: the focus starts: add", s.add && !s.remove && !s.forget);
+    s = PlanJin(10.0f, 0, false, 0, false, 1.0f, false);
+    Check("jin: no Jin: nothing", !s.add && !s.remove);
+    s = PlanJin(10.0f, jin, true, jin, true, 10.0f, false);
+    Check("jin: held, the same: kept", !s.add && !s.remove && !s.forget);
+    s = PlanJin(1.0f, jin, true, jin, true, 10.0f, false);
+    Check("jin: the focus ends: taken away exactly, nothing added", s.remove && !s.add && !s.forget);
+    s = PlanJin(5.0f, jin, true, jin, true, 10.0f, false);
+    Check("jin: the scale changed: replaced", s.remove && s.add);
+    s = PlanJin(10.0f, jin, true, jin, true, 10.0f, true);
+    Check("jin: renewal: replaced", s.remove && s.add);
+    s = PlanJin(10.0f, jin, true, jin, false, 10.0f, false);
+    Check("jin: the game cleared it (a load): forgotten, added again",
+          s.forget && !s.remove && s.add);
+    s = PlanJin(1.0f, jin, true, jin, false, 10.0f, false);
+    Check("jin: cleared and the focus over: forgotten, never removed", s.forget && !s.remove && !s.add);
+    s = PlanJin(10.0f, other, true, jin, true, 10.0f, false);
+    Check("jin: another Jin: the old one is never touched", s.forget && !s.remove && s.add);
+    s = PlanJin(1.0f, 0, true, jin, true, 10.0f, false);
+    Check("jin: Jin gone: forgotten, nothing called", s.forget && !s.remove && !s.add);
+}
+
+void TestEffects() {
+    Settings s = Parse(true, "");
+    Check("effects: jin default 1", Near(s.jin, 1.0f));
+    Check("effects: wind default 1", Near(s.wind, 1.0f));
+    Check("effects: lightning default 0.33", Near(s.lightning, 0.33f));
+    Check("effects: every 3rd", s.lightningEvery == 3);
+    s = Parse(true, "jin 0.5 wind 0 lightning 1 lightning every 2");
+    Check("effects: jin 0.5", Near(s.jin, 0.5f));
+    Check("effects: wind 0", s.wind == 0.0f);
+    Check("effects: lightning 1", Near(s.lightning, 1.0f));
+    Check("effects: lightning every 2", s.lightningEvery == 2);
+    s = Parse(true, "jin 2 wind 5 lightning 1.5 lightning every 0");
+    Check("effects: out of range is the default",
+          Near(s.jin, 1.0f) && Near(s.wind, 1.0f) && Near(s.lightning, 0.33f) &&
+              s.lightningEvery == 3);
+    s = Parse(true, "lightning every 4 slow 0.2");
+    Check("effects: words after lightning every", s.lightningEvery == 4 && Near(s.slow, 0.2f));
+
+    Check("lightning: 1st strike never", !LightningRoll(1, 3, 0.0f, 1.0f));
+    Check("lightning: 2nd strike never", !LightningRoll(2, 3, 0.0f, 1.0f));
+    Check("lightning: 3rd, rolled under", LightningRoll(3, 3, 0.1f, 0.33f));
+    Check("lightning: 3rd, rolled over", !LightningRoll(3, 3, 0.5f, 0.33f));
+    Check("lightning: 6th, rolled under", LightningRoll(6, 3, 0.32f, 0.33f));
+    Check("lightning: chance 0 never", !LightningRoll(3, 3, 0.0f, 0.0f));
+    Check("lightning: every 1", LightningRoll(1, 1, 0.0f, 0.5f));
+    Check("lightning: every 0 never", !LightningRoll(3, 0, 0.0f, 1.0f));
+    int fired = 0;
+    for (int n = 1; n <= 300; ++n) {
+        fired += LightningRoll(n, 3, static_cast<float>(n % 100) / 100.0f, 0.33f) ? 1 : 0;
+    }
+    Check("lightning: about a third of every 3rd", fired >= 25 && fired <= 40);
+}
+
+}  // namespace
+
+int main() {
+    TestName();
+    TestSettings();
+    TestKickEdge();
+    TestStandoffShares();
+    TestTrigger();
+    TestLifetime();
+    TestDrawCut();
+    TestCooldown();
+    TestResolve();
+    TestSlot();
+    TestDashTarget();
+    TestStrike();
+    TestGuardCut();
+    TestJinTime();
+    TestEffects();
+    std::printf("mushin: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

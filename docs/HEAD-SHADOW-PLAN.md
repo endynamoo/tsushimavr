@@ -87,6 +87,10 @@ flags: script commands `SKIP_DRAW_IN_LOW_RES_SHADOW` (setter `+0xBFBBE0`, getter
 `+0xBF7D10`: bit 1 of byte `[[obj+0x2E8]+0x38]`) and `ONLY_DRAW_IN_FAR_SHADOW`
 (`+0xCEF6B0` -> `+0x591F90`), registered at `+0xFCA27`/`+0xFCBA1` [static]. Bit 0 of the
 same byte has setter `+0xBFC240`/getter `+0xBF7E10`, name not found [static].
+Correction (2026-12-04, EYE-ANCHOR.md): in that registration function each handler is
+written just before its name, not after, so the names above are one off:
+`SKIP_DRAW_IN_LOW_RES_SHADOW` is `+0xBFC240` (bit 0) and `ONLY_DRAW_IN_FAR_SHADOW` is
+`+0xBFBBE0` (bit 1) [static].
 A "draw in main view: no" bit, or a hook in the main view's gather, could drop the head
 object while shadow views keep it [guess]. Unknowns: whether the head, hair, helmet and
 mask are separate objects from the body (separate xmesh and gear slots

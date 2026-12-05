@@ -12,7 +12,11 @@
 #include "common/Log.h"
 #include "game/CameraMath.h"
 #include "platform/CrashGuard.h"
+#include "render/ControllerOverlay.h"
+#include "render/ControllerPainter.h"
 #include "render/GadgetMesh.h"
+#include "render/HudSplit.h"
+#include "render/HudSplitRules.h"
 #include "render/PoseTrace.h"
 #include "render/Sparks.h"
 
@@ -23,6 +27,9 @@ using Microsoft::WRL::ComPtr;
 
 struct Slot {
     ComPtr<ID3D12Resource> texture;
+    // render/HudSplit.h: the UI target before and after the UI pass, made when first needed
+    ComPtr<ID3D12Resource> beforeUi;
+    ComPtr<ID3D12Resource> afterUi;
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12GraphicsCommandList> list;
     uint64_t fenceValue = 0;  // 0 = holds no image
@@ -50,11 +57,20 @@ struct State {
     gadgetmesh::Painter meshes;
     DXGI_FORMAT meshesFormat = DXGI_FORMAT_UNKNOWN;
     bool meshesReady = false;
+    // The controller overlay (controller_overlay.txt), in the window only.
+    controlleroverlay::Painter controllers;
+    DXGI_FORMAT controllersFormat = DXGI_FORMAT_UNKNOWN;
+    bool controllersReady = false;
 };
 
 std::atomic<bool> g_windowSparks{false};
 std::atomic<bool> g_eyeTag{false};
 std::atomic<bool> g_windowPaintersAllowed{false};  // AllowWindowPainters
+std::atomic<bool> g_controllerOverlay{false};
+// The XR thread's last reading of the controllers (ControllerOverlay.h Pack), and when.
+std::atomic<uint64_t> g_controllerInputs{0};
+std::atomic<uint64_t> g_controllerInputsTick{0};
+constexpr uint64_t kControllerInputsFreshMs = 250;
 
 // Deliberately leaked: D3D objects must not be released from DllMain.
 State& GetState() {
@@ -130,6 +146,8 @@ bool PrepareSlot(Slot& slot, ID3D12Device* device, const D3D12_RESOURCE_DESC& so
             return true;
         }
         slot.texture.Reset();
+        slot.beforeUi.Reset();
+        slot.afterUi.Reset();
     }
     slot.fenceValue = 0;
 
@@ -233,6 +251,51 @@ D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* resource, D3D12_RESOURCE_STATE
     return barrier;
 }
 
+// One of the HUD split's images (render/HudSplit.h, in COMMON) into the slot's own texture of
+// its size and format (made, or made again, here: the slot is free, see PrepareSlot), both
+// left in COMMON. False when the texture could not be made.
+bool CopyAside(ID3D12Device* device, ID3D12GraphicsCommandList* list,
+               ComPtr<ID3D12Resource>& texture, ID3D12Resource* source) {
+    const D3D12_RESOURCE_DESC want = source->GetDesc();
+    if (texture) {
+        const D3D12_RESOURCE_DESC have = texture->GetDesc();
+        if (have.Width != want.Width || have.Height != want.Height ||
+            have.Format != want.Format) {
+            texture.Reset();
+        }
+    }
+    if (!texture) {
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        desc.Width = want.Width;
+        desc.Height = want.Height;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.Format = want.Format;
+        desc.SampleDesc = {1, 0};
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        const HRESULT hr = device->CreateCommittedResource(
+            &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr,
+            IID_PPV_ARGS(&texture));
+        if (FAILED(hr)) {
+            static bool logged = false;
+            texture.Reset();
+            return LogOnce(&logged, "texture for the HUD split's images failed", hr);
+        }
+    }
+    const D3D12_RESOURCE_BARRIER copyIn[2] = {
+        Transition(source, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE),
+        Transition(texture.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST)};
+    list->ResourceBarrier(2, copyIn);
+    list->CopyResource(texture.Get(), source);
+    const D3D12_RESOURCE_BARRIER copyOut[2] = {
+        Transition(source, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON),
+        Transition(texture.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON)};
+    list->ResourceBarrier(2, copyOut);
+    return true;
+}
+
 // For this device and format. A new format is never used: the old pipeline could still be
 // in use, and recordings are the only reason for this.
 bool PreparePainter(State& s, ID3D12Device* device, DXGI_FORMAT format) {
@@ -251,7 +314,8 @@ bool PreparePainter(State& s, ID3D12Device* device, DXGI_FORMAT format) {
         D3D12_DESCRIPTOR_HEAP_DESC heap{};
         heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         heap.NumDescriptors = 1;
-        const HRESULT hr = device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&s.targets));
+        const HRESULT hr =
+            s.targets ? S_OK : device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&s.targets));
         Log("pipeline: making window_sparks");
         crash::BeginPipeline("window_sparks");
         s.painterReady = SUCCEEDED(hr) && s.painter.Initialize(device, format, &error);
@@ -323,6 +387,41 @@ bool PrepareMeshes(State& s, ID3D12Device* device, DXGI_FORMAT format) {
     return s.meshesReady && s.meshesFormat == format;
 }
 
+// The controller overlay's pipeline, for this format (once, as the sparks' painter), and the
+// one render target view the window's painters share.
+bool PrepareControllers(State& s, ID3D12Device* device, DXGI_FORMAT format) {
+    if (!g_windowPaintersAllowed.load(std::memory_order_acquire)) {
+        return false;  // after the headset's pipelines, as the sparks' painter
+    }
+    if (s.controllersFormat == DXGI_FORMAT_UNKNOWN) {
+        s.controllersFormat = format;
+        if (!crash::PipelineAllowed("controller_overlay")) {
+            s.controllersReady = false;
+            return false;
+        }
+        HRESULT hr = S_OK;
+        if (!s.targets) {
+            D3D12_DESCRIPTOR_HEAP_DESC heap{};
+            heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+            heap.NumDescriptors = 1;
+            hr = device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&s.targets));
+        }
+        controlleroverlay::Error error;
+        Log("pipeline: making controller_overlay");
+        crash::BeginPipeline("controller_overlay");
+        s.controllersReady = SUCCEEDED(hr) && s.controllers.Initialize(device, format, &error);
+        crash::EndPipeline("controller_overlay");
+        if (s.controllersReady) {
+            Log("controller overlay: in the window (format %d)", static_cast<int>(format));
+        } else {
+            Log("controller overlay: NOT made, %s failed (0x%08X)",
+                FAILED(hr) ? "the descriptor heap" : error.step,
+                static_cast<unsigned>(FAILED(hr) ? hr : error.result));
+        }
+    }
+    return s.controllersReady && s.controllersFormat == format;
+}
+
 // Whether there is anything to draw in the window, and where.
 bool WindowSparks(State& s, ID3D12Device* device, const D3D12_RESOURCE_DESC& source,
                   const RenderedView& view, float region[4]) {
@@ -351,6 +450,22 @@ void SetEyeTag(bool on) {
     if (g_eyeTag.exchange(on) != on) {
         Log("capture: the eye tag in the window's corner (eye_tag.txt): %s", on ? "ON" : "off");
     }
+}
+
+void SetControllerOverlay(bool on) {
+    if (g_controllerOverlay.exchange(on) != on) {
+        Log("controller overlay: in the window, for recordings (controller_overlay.txt): %s",
+            on ? "ON" : "off");
+    }
+}
+
+bool ControllerOverlayOn() {
+    return g_controllerOverlay.load(std::memory_order_relaxed);
+}
+
+void SetControllerInputs(uint64_t packed) {
+    g_controllerInputs.store(packed, std::memory_order_relaxed);
+    g_controllerInputsTick.store(GetTickCount64(), std::memory_order_relaxed);
 }
 
 void AllowWindowPainters() {
@@ -409,7 +524,42 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         Transition(slot.texture.Get(), D3D12_RESOURCE_STATE_COMMON,
                    D3D12_RESOURCE_STATE_COPY_DEST)};
     slot.list->ResourceBarrier(2, begin);
-    slot.list->CopyResource(slot.texture.Get(), backbuffer);
+    // The game's UI target from before and after its UI pass of this same game frame, for the
+    // HUD's quads (render/HudSplit.h): the copies rest in COMMON, and so do the slot's.
+    hudsplit::NoteBackbuffer(backbuffer);
+    const hudsplit::Pair split = hudsplit::Find(backbuffer, presentFrame);
+    // The world in the headset without the UI (bout 131: the subtitles and the cutscene's
+    // letterbox bars, both drawn in the UI pass, were in the eyes): the image from before the
+    // UI pass instead of the presented one, when the view is the head's (not the floating
+    // screen, which shows menus and the map) and the two are alike (HudSplitRules.h
+    // CleanWorld). no_clean_world.txt turns it off.
+    const bool cleanWorld = split && [&] {
+        const D3D12_RESOURCE_DESC before = split.before->GetDesc();
+        return hudsplit::CleanWorld(hudsplit::WorldWithoutUi(), view.vr, true,
+                                    before.Width == source.Width &&
+                                        before.Height == source.Height &&
+                                        before.Format == source.Format);
+    }();
+    if (cleanWorld) {
+        const D3D12_RESOURCE_BARRIER in =
+            Transition(split.before, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        slot.list->ResourceBarrier(1, &in);
+        slot.list->CopyResource(slot.texture.Get(), split.before);
+        const D3D12_RESOURCE_BARRIER out =
+            Transition(split.before, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+        slot.list->ResourceBarrier(1, &out);
+    } else {
+        slot.list->CopyResource(slot.texture.Get(), backbuffer);
+    }
+    hudsplit::NoteWorld(cleanWorld);
+    const bool haveBeforeUi =
+        split && CopyAside(device.Get(), slot.list.Get(), slot.beforeUi, split.before) &&
+        CopyAside(device.Get(), slot.list.Get(), slot.afterUi, split.after);
+    hudsplit::LogSecond(haveBeforeUi ? split : hudsplit::Pair{}, presentFrame);
+    // With the split working and no pair, the HUD shows nothing rather than the key's bright
+    // world (bout 131: the sky in the HUD while the game drew no HUD).
+    const bool hudNothing = hudsplit::Choose(hudsplit::Working(), haveBeforeUi) ==
+                            hudsplit::HudSource::Nothing;
     const bool strip = tracing && RecordStrip(slot, device.Get(), backbuffer, source);
     // After the copy: the headset draws its own.
     D3D12_RESOURCE_STATES last = D3D12_RESOURCE_STATE_COPY_SOURCE;
@@ -457,6 +607,35 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
                           static_cast<uint32_t>(source.Height), slot.texture.Get());
         }
     }
+    // controller_overlay.txt: the Touch controllers in the lower corners, the same on every
+    // image (both eyes'), and never over the eye tag's corner (ControllerOverlay.h Place).
+    if (g_controllerOverlay.load(std::memory_order_relaxed) &&
+        (source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) && source.SampleDesc.Count == 1) {
+        const uint32_t width = static_cast<uint32_t>(source.Width);
+        const controlleroverlay::Placement place = controlleroverlay::Place(width, source.Height);
+        if (place.draw && PrepareControllers(s, device.Get(), source.Format)) {
+            if (last != D3D12_RESOURCE_STATE_RENDER_TARGET) {
+                const D3D12_RESOURCE_BARRIER target =
+                    Transition(backbuffer, last, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                slot.list->ResourceBarrier(1, &target);
+                last = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            }
+            const uint64_t tick = g_controllerInputsTick.load(std::memory_order_relaxed);
+            const bool fresh = tick != 0 && GetTickCount64() - tick <= kControllerInputsFreshMs;
+            const controlleroverlay::Inputs inputs = controlleroverlay::Unpack(
+                fresh ? g_controllerInputs.load(std::memory_order_relaxed) : 0);
+            controlleroverlay::Shape shapes[2 * controlleroverlay::kMaxShapes];
+            int count = 0;
+            for (int side = 0; side < 2; ++side) {
+                count += controlleroverlay::Build(inputs.hands[side], side, place.boxes[side],
+                                                  inputs.valid, shapes + count);
+            }
+            const D3D12_CPU_DESCRIPTOR_HANDLE rtv = s.targets->GetCPUDescriptorHandleForHeapStart();
+            device->CreateRenderTargetView(backbuffer, nullptr, rtv);
+            slot.list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+            s.controllers.Draw(slot.list.Get(), shapes, count, width, source.Height);
+        }
+    }
     // eye_tag.txt: which eye this image is, in the window's corner (after everything else).
     if (g_eyeTag.load(std::memory_order_relaxed) && view.vr && view.pair != 0 &&
         (source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) && source.SampleDesc.Count == 1 &&
@@ -471,7 +650,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         device->CreateRenderTargetView(backbuffer, nullptr, rtv);
         const float white[4] = {1.0f, 1.0f, 1.0f, 1.0f};
         const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-        const D3D12_RECT corner{0, 0, 16, 16};
+        const D3D12_RECT corner{0, 0, controlleroverlay::kEyeTagPx, controlleroverlay::kEyeTagPx};
         slot.list->ClearRenderTargetView(rtv, view.eye == 1 ? white : black, 1, &corner);
     }
     D3D12_RESOURCE_BARRIER end[2] = {
@@ -497,6 +676,9 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     slot.frame.width = static_cast<uint32_t>(source.Width);
     slot.frame.height = source.Height;
     slot.frame.sequence = slot.fenceValue;
+    slot.frame.beforeUi = haveBeforeUi;
+    slot.frame.hudNothing = hudNothing;
+    slot.frame.clean = cleanWorld;
     slot.frame.view = view;
     ++s.stats.submitted;
 }
@@ -550,6 +732,18 @@ bool Acquire(ID3D12Device* device, ID3D12DescriptorHeap* heap, uint32_t descript
             D3D12_CPU_DESCRIPTOR_HANDLE handle = heap->GetCPUDescriptorHandleForHeapStart();
             handle.ptr += static_cast<SIZE_T>(best[eye]) * descriptorSize;
             device->CreateShaderResourceView(s.slots[best[eye]].texture.Get(), &srv, handle);
+            // The UI target from before the UI pass kSlots further on, and from after it
+            // 2 * kSlots further on (render/HudSplit.h), each in its own format.
+            const Slot& slot = s.slots[best[eye]];
+            if (slot.frame.beforeUi && slot.beforeUi && slot.afterUi) {
+                ID3D12Resource* const split[2] = {slot.beforeUi.Get(), slot.afterUi.Get()};
+                for (int k = 0; k < 2; ++k) {
+                    D3D12_SHADER_RESOURCE_VIEW_DESC view = srv;
+                    view.Format = split[k]->GetDesc().Format;
+                    handle.ptr += static_cast<SIZE_T>(kSlots) * descriptorSize;
+                    device->CreateShaderResourceView(split[k], &view, handle);
+                }
+            }
             s.held[eye] = best[eye];
         }
         ++s.stats.shown;

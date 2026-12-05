@@ -1,0 +1,288 @@
+# The tanto
+
+The owner, 2026-12-04: "Get the tanto 100% parity with the katana: grab the smaller white sword
+like the katana. It should be really hard for it to interfere with the katana: the preference
+should be the katana, unless you're crouched, then the preference is the tanto." And: "Use the
+tanto to initiate assassinations: come up to an enemy and put it next to his neck, and play the
+assassination animation. Choosing the animation closest to where your hand is can wait for the
+beta." Later the same day: the tanto **does** damage in regular combat, less than the katana
+(half by default), and gets **no finishers**; it is the backup blade for when the katana is
+lost, or a challenge weapon.
+
+Bout 156 (the owner, in the headset): "Very good." Then: "The hand should be a little closer up
+against the guard when it grabs", and collisions and physics "copied one-to-one from the
+katana": it must not pass through Jin's body, trees, the world or props, with the same weight,
+recoil, sparks, blocks, and the drop and stick in the ground if it is lost.
+
+`tanto.txt` in the game folder turns it on (the launcher's Sword tab makes it by default).
+`tanto_probe.txt` logs what it needs confirmed. Code: `src/game/Tanto.h` (pure, tested by
+`tanto_selftest`), `src/game/HeldBlade.h` (the blade in the right hand as numbers, the katana's
+or the tanto's; tested by `held_blade_selftest`), `DriveTanto`, `PoseTanto` and `TantoProbe` in
+`CameraProbe.cpp`, `TantoLook` in `RealHit.cpp`. The draw, the reverse grip and the
+palm's way were seen in bout 156; **the physics below has not been seen in the headset yet.**
+
+## What it does
+
+- **Which blade a right grip takes** (`tanto::Choose`, `GrabChoice.h`; bout 155). Measured from
+  the right wrist, as the katana's reach is. By the palm's way first: the palm **down** over the
+  hilt is the katana, the palm **up** toward the waist the tanto (its reverse grip). Each thing
+  in reach gets a score, lower wins: how far into its reach the hand is, plus how far the palm
+  is from its way (0 facing it, 1 the opposite, 0.5 for a thing with none, as the gadgets),
+  less 0.3 crouched for the tanto, less 0.1 for the katana (the old order, a tie-breaker).
+  - The nearest gadget at his right hip is scored too: a gadget that wins is the gadgets' own,
+    a blade that wins keeps the gadgets away (`swordFirst`).
+  - The katana's hilt counts up to 10 cm past its reach: if it scores best there, the hand is
+    on its way to it and the grip takes nothing (never the tanto).
+  - Only one thing in reach: that one, whatever the palm.
+  - Without the palm's way (the hand not tracked, or `grab_prefer.txt` with `off`), the order
+    of 2026-12-04: standing, the katana in its reach first, neither just past it; crouched (the
+    player's head 20 cm or more below standing), the tanto.
+  - `grab_prefer.txt` (a development knob) changes the weights: `distance`, `palm`, `crouch`,
+    `priority` and `margin` (0 to 5; 1, 1, 0.3, 0.1, 0.15). Two scores within `margin` are
+    logged: `grab: right hand AMBIGUOUS: the tanto 0.52, the katana 0.60 (the palm's up ...)`.
+  - Never while the right hand holds the katana, a gadget, or the bow is out.
+  - A press that goes to the tanto is the tanto's until it is let go: the katana's draw, the
+    gadgets and the game's RB never see it (as a gadget's press).
+- **Draw**: the right grip at its handle takes it; pulled out along its sheath (60% of its
+  blade) it comes free and turns into the hand in 0.16 s. It is held in a **reverse grip**
+  (bout 155: all of the game's assassinations are): the katana's grip of the right hand
+  (`hilt::SwordFromHand`) turned half way round, its handle's middle where the katana's
+  fingers hold, its blade down out of the little finger's side (`tanto::ReverseInGrip`).
+  `grip <cm>` moves the hand along its handle **toward the guard**: 2.5 cm from the handle's
+  middle by default (bout 156: "a little closer up against the guard"), below 0 toward the
+  pommel, never past the guard or off the handle's end (`tanto::HandOn`). The hand on its handle
+  in the draw is the same reverse grip. From the take, Jin's
+  drawn right hand is kept on its handle (the katana's anchor, `hilt::Grip`, with
+  `anchors.txt`), until it has turned into the hand, and again on its way in.
+- **How it is moved** (after bout 152): its thing is put on joint 637 while it is out (its
+  `+0xF0`, as the game does for the katana's draw; `attach`), and 637 is moved, so its sheath
+  (type 42, on its own joint 594) stays on the belt. It goes back on 594 in its sheath.
+- **Hold**: the right hand closes on it as on the katana's hilt (the fingers' hilt pose).
+- **Put away**: its tip at the sheath's mouth, in line (within 35 degrees), it goes in; slid
+  in with the hand, and let go with most of it inside (40% or less out), it is put away. The
+  sheath lights up like the scabbard while the tip is near its mouth (`no_highlight.txt` turns
+  it off with the rest).
+- **Let go anywhere else**: it **falls** where it is, as the katana does (`NativeDrop.h`: the
+  three rays under it, its point stuck in soft ground when it goes in fast and straight enough,
+  `no_blade_stick.txt` as for the katana). A right grip near its handle takes it again: within
+  45 cm with `realistic_grab.txt`, else from up to 200 cm, pulled to the hand at the katana's
+  force-pull speed. The katana goes first when its hilt (or the fallen katana) is in reach too.
+  Jin's death drops it from his hand; a load, fast travel or Jin alive again gives it back in
+  its sheath (as the katana); riding or the bow out puts it back. `nodrop` in `tanto.txt`: it
+  goes back to its sheath by itself instead, as before. While it lies on the ground the right
+  hand is free for gadgets and RB.
+- **Physics, as the katana's** (`HeldBlade.h`; bout 156: "copied one-to-one"). The katana's
+  code is made from the blade's numbers (its pommel, hand, guard and tip along it, how thick it
+  is there, its weight, where hits follow it) and its frame from the hand, and the tanto has its
+  own: the handle's end at twice the handle's middle, the hand at `HandOn`, the guard at 0, the
+  tip at its box's end (36 cm), a 2 cm guard and pommel, a 1 cm blade, the same fist. The
+  reverse grip is all in its frame (`heldblade::FromHand`: the katana's grip turned half way
+  round), so every stop, push and speed, found in the world from that frame, turns with it: its
+  tip is below the fist, and it is pushed out away from what it meets. Only all the way in the
+  hand (not while it turns into the hand, slides or goes in).
+  - **Walls, trees, props and the ground** (`BladeTouch.h`, `TouchSword`; the blade's rays and
+    planes, `blade_layers.txt`'s trees, `prop_hits.txt`'s props, `physical_sword.txt`): it stops
+    and the hand goes with it, with a buzz, and sparks where it touches (`sparks.txt`).
+  - **Jin's body** (`SwordBody.h`, `StopSwordAtBody`; `no_sword_body.txt`): his torso, legs and
+    upper arms, and the left forearm and palm. Its sheath's path at his waist is left out (the
+    katana's scabbard's path for the katana), so it still goes in there.
+  - **Weight** (`NativeWeight.h`): it trails behind the hand as the katana does, round the
+    hand, with `weight` in `tanto.txt` (0 to 2; 0.35 of the katana's: it trails less and comes
+    back faster). `sword_weight.txt` scales both. Not while it touches something or is at its sheath.
+  - **Recoil** (`Recoil.h`, `recoil.txt`): a met attack pushes it and the hand, round the hand
+    on its handle, with the clash in the controller.
+- **Blocks** (`BlockHit.cpp`, `physical_blocks.txt`, `game_parry.txt`): the blade that an attack
+  must cross is the tanto's own, from just past its guard to its tip, below the fist in the
+  reverse grip (`heldblade::SwingZ`), never the katana's. The same `Meet` and `ClassifySwing`
+  (soft and perfect parries by its swing speed, which is its own tip's round the hand). Also
+  with `damage 0`: it still guards.
+- **Its joint while the katana is out** (`spare`): the katana's thing is on 637 whenever the
+  game has it drawn: drawn, dropped where it fell, and also NativeDraw.h's Sheathed (drawn in
+  the game, shown in the scabbard), read from its own `+0xF0` (`SwordDrawn`). Then the tanto,
+  in the hand or on the ground, hangs on 639 (the left hand's, the bow's when the bow is out)
+  instead, so that neither shows where the other is. Bouts 163 and 164 (the owner: "it becomes
+  a katana and then my actual katana disappears"): Sheathed counted as in the scabbard, so the
+  tanto was put on 637 with the katana; PlaceSword moved 637 to the scabbard and PoseTanto
+  then to the right hand, and the katana showed in the hand with the tanto. Fixed (bout 164):
+  - the joint is chosen once, as it is TAKEN (`tanto::AttachLatch`), and kept while it slides,
+    is held, goes in or back, or lies where it fell, until it is in its sheath again;
+  - if the katana still comes onto its joint (a game move draws it, or it is drawn while the
+    tanto lies on 637), the tanto goes back to its sheath (`tanto: the katana came onto its
+    joint ...: back to its sheath`) rather than share or switch;
+  - the hands are exclusive: no tanto while the katana is drawn or the right hand is on its
+    hilt (`TantoMayBeTaken`), and no katana by the right grip while the tanto is out of its
+    sheath and not lying where it fell (`KatanaMayBeTaken`; DriveDraw treats that press as
+    the tanto's). Each blade's put-away reads only its own sheath (the katana's only while it
+    is in the hand, which the tanto then cannot be).
+- **Haptics**: a tick in the right controller as it comes in reach (when the tanto is the
+  pick), as it is taken, as it comes free, and as it is put away; a hit pulse on a real hit
+  and on an assassination.
+- **Real hits**: while it is in the hand its blade (its own length) is the one RealHit
+  follows, with the katana's rules, at `damage` times the katana's damage (0.5). A hit that
+  would be the game's finisher, counter or execution is the tanto's own hit instead.
+- **Assassination**: crouched (or taken crouched and still out), with it in the hand, its tip
+  within `neck` cm (20) of an unaware enemy's neck: the game's assassination button, once
+  (`tanto: ASSASSINATE ...`). Jin's body is then the game's, as for a finisher
+  (`gamemove::Kind::Assassination`), until the game's action ends or 3 s at most. The tanto
+  goes back to the game at once (the game's own animation uses it). Once for each approach:
+  not again until the tip has been away from every neck (by 15 cm more) for 0.5 s, and never
+  within 2.5 s of the last. Never on an enemy who is aware of Jin.
+- Games moves (finishers, pairs), death and riding put it back.
+
+## Its sheath in the left hand (bout 169)
+
+The owner: "We also need to be able to grab the tanto's scabbard, and it needs the same
+functionality, all physical, where everything can bump into each other." (`src/game/Scabbard.h`,
+`DriveTanto` and `PoseTanto` in `CameraProbe.cpp`.)
+
+- **Taken**: a left grip within 14 cm of the sheath's middle takes it, if it scores best of
+  the left hand's things (`scabbard::ChooseLeft`, GrabChoice.h's scorer: how far into each one's
+  reach, with no way of the palm for any; the order breaks a tie: the katana's scabbard, the
+  sheath, the bow, the gadgets). A gadget that claims the press (`GadgetHasGrip`) keeps it, as
+  before; the bow out or held, riding, or the left hand on the hilt: not taken. A press that goes
+  to the sheath is never the katana's scabbard's (DriveDraw), and the gadgets leave a left hand
+  that holds it alone.
+- **Held**: it keeps its place and angle in the left hand, as the katana's scabbard does, but
+  never more than 45 cm from its place on the belt (a cord). The tanto put away into it, with the
+  wider acceptance of the katana's (up to 110 degrees turned, its tip within 12 cm of the mouth's
+  line and 8 cm before or inside the mouth; on the belt 35 degrees, 6 and 3 as before).
+- **Let go**: it goes back to the belt (0.08 s, as the scabbard), also when riding, in a game
+  move, when the bow comes out, or when Jin dies.
+- **How it moves**: its own joint, **594**, carries the sheath (type 42) and the tanto while it
+  is in it. The tanto is on 637 (or 639) whenever it is out (`attach`), so moving 594 moves only
+  the sheath then, and the sheath with the tanto in it otherwise, which is right. The joint is
+  `joint * inverse(home) * held` (`scabbard::MovedJoint`), written in PoseTanto. While it is
+  moved, where it rests comes from the hips (its place on the hips, learnt while it rested), so a
+  moved joint is never read back as its rest; the sheath's place on 594 is not learnt then
+  either. With `attach 0` (the tanto moved by its own joint) the sheath is never taken.
+- It is a collider for both blades, on the belt or in the hand (docs/SWORD-BODY.md), and a
+  weapon in the hand (below).
+
+## A held scabbard as a weapon (scabbard.txt)
+
+The owner: a held scabbard is also a weapon, the way the tanto blocks and hits. On by default;
+`scabbard.txt` in the game folder only tunes it (Scabbard.h):
+`off` (no weapon), `noblock`, `nohits`, `blunt <x>` (the katana's scabbard's hit, of the
+katana's damage: 0.15), `sheath <x>` (the tanto's sheath's: 0.08), `poke <x>` (the katana's
+scabbard's poke along its axis: 0.3; the sheath pokes at `poke` times 0.08/0.15), `speed
+<cm/s>` (how fast it must move to hit: 250).
+
+- **Blocks** (`BlockHit.cpp`): the held one's segment (the katana's scabbard from its mouth to
+  its end, the sheath from its mouth past the tanto's tip) is fed as a stand-in for the blade:
+  alone when no blade is in the hand, else, for each enemy weapon, whichever of the two is nearer
+  it is the one its attack must cross. The same `Meet`, `ClassifySwing` and physical LB block.
+- **Blunt hits** (`RealHit.cpp BluntMeet`): three places along it and the line between its ends;
+  while one moves at `speed` or faster, their rays (cast on the camera's thread, or on the
+  game's threads an image later as the swing's: RayBatch.h). A person it meets (never an ally,
+  an animal or Jin's horse) takes the katana's hit times `blunt` or `sheath`, or `poke` when it
+  moves along its axis, far end first (80% of its speed). Each enemy once a swing (it ends when
+  it slows to half `speed`). Its own attack id; no enemy guard, no finisher, no cuts and no
+  dismemberment (not kept for LastHits). `blunt: the katana's scabbard hits <enemy> (...) at N
+  cm/s: X (the katana's Y, times 0.15)`.
+
+## Guesses (to confirm in one bout with `tanto_probe.txt`)
+
+| What | The guess | Confidence | How the bout tells |
+|---|---|---|---|
+| Which thing is the tanto | carried thing type **6** | high (bout 152: on joint 594 at his front right, box Z -9.4 to 36.1, Y -3.4 to 3.4: a short blade) | - |
+| Its joint | **594**, shared with type **42** (its sheath, as type 41 is the katana's on 592) | high for the sharing, medium that 42 is the sheath | the probe |
+| The game shows it on 637 once its `+0xF0` says so | it does for the katana | medium | `tanto: ... shown N cm from where the mod put it (on joint 637)` once a second while it is out: about 0 to 3 cm means it works; `the game put it back on joint N` means the game resets it |
+| Things on no joint | joint -1 (0xFFFFFFFF) and the identity: his inventory, not on his body | high | the probe says `on no joint` |
+| Its frame | like the katana: blade along +Z, handle toward -Z, guard near 0 | medium | box Z (low negative, high 25 to 35) |
+| Nothing else is on joint 639 with the bow away | the tanto hangs there while the katana is out (`spare`) | low to medium | with the katana dropped, draw the tanto: `tanto: put on joint 639 ...`; the scabbard must stay on his belt and the katana on the ground. If something else moves with it, `spare <joint>` |
+| Its guard at its 0 | `kGuardZ` (its box: the handle -9.4 to 0, the blade 0 to 36.1) | medium | the hand against the guard with `grip 2.5`; if the fingers go over the guard or stop short, `grip` |
+| The assassination button | **Y** (Triangle) | low to medium | `button x` or `button rt` in `tanto.txt` if Y does a heavy attack instead |
+| Unaware | no list of the mod has him in a fight with Jin (the directors' waves, Jin's ring of incoming attacks, his target, his partner, the enemies Jin fought) | medium | the `tanto: ...'s neck N cm from the tip (alive, unaware, AI flags ...)` lines, against what the enemy did |
+| His neck | 150 cm over his feet (Damage.h: 148 to 153); his skeleton is not read | medium | the same lines: the distance while the tip is at his neck |
+| The game allows it then | not read: the mod presses only near an unaware enemy | - | whether the game plays its assassination, or a heavy attack (which would draw the katana) |
+
+`attach <joint>` in `tanto.txt` picks the joint it is put on while out (637); `attach 0` moves
+its own joint instead, which the mod refuses while its sheath is on it.
+
+## The log
+
+- `tanto: tanto.txt ON: ...` / `off`, `tanto probe: ...` every 2 s with `tanto_probe.txt`.
+- `tanto: in reach (N cm, crouched: before the katana)`, `... the katana goes first`,
+  `... standing: neither`.
+- `tanto: TAKEN (...)`, `FREE, in the hand`, `its tip in the mouth`, `PUT AWAY by hand`,
+  `let go ...: it goes back to its sheath by itself`, `back in its sheath`.
+- `tanto: ESCAPE: its tip held at the mouth for 1.0 s, put away whatever its angle` (never
+  stuck: its tip within 10 cm of the mouth, the grip down, for a second; NEVER-STUCK.md).
+- `tanto: put on joint 637 while out (from its own 594, with its sheath)`, `back on its own
+  joint 594`, `the game put it back on joint N: written again K times`.
+- `tanto: IN THE HAND (moved), shown N cm from where the mod put it (on joint 637)`, once a
+  second while it is out: the check that it really moves.
+- With `attach 0` only: `tanto: its joint N also carries a thing of type T: it is NOT moved`,
+  `its place on joint N is not learnt yet` (it learns where it sits while Jin stands still).
+- `tanto: a real hit does X (the katana's Y, times 0.50)`.
+- `swordtouch: ON (the tanto)` / `off, ... (the tanto)`, `swordbody: the blade stops at Jin
+  himself: ON (the tanto)`, and the katana's touch lines (`touch:`, `swordbody: touching Jin
+  ...`, `sparks:`) while it is the one in the hand.
+- `weight: the tanto trailed up to N deg (weight W)`; `recoil: ...` as for the katana.
+- `tanto: DROPPED (it falls) at N cm/s, H cm above his feet`, `tanto: LANDED ...` or
+  `tanto: STUCK N cm in the ground, surface S`, `tanto: PICKED UP, N cm from the hand, in T s`,
+  `tanto: where it fell: given back, in its sheath`.
+- `tanto: put on joint 639 while out (...): the katana is on 637`; `tanto: the katana came onto
+  its joint 637 while it was <state>: back to its sheath`. (`tanto: now on joint N` is gone: it
+  no longer changes joints while out.)
+- `tanto: <enemy>'s neck N cm from the tip (alive, unaware, AI flags ...): no assassination,
+  <why>`, then `tanto: ASSASSINATE <enemy> ...` and `finisher: the game's assassination`.
+- `highlight: the tanto's sheath ON` / `off`.
+
+## Left to do (for parity)
+
+- No wipe, and the left hand cannot hold it with the right (the katana's second hand).
+- On Jin's death the katana now and then turns point-down to stand in the ground; the tanto
+  falls as it is.
+- The sheath does not turn on the belt or fall when let go far away (the katana's scabbard
+  does); it can be held (bout 169).
+- A held scabbard's blunt hits ignore the enemies' guards and are never the game's guard
+  breaks; no sparks of its own.
+- Enemies' guards against its cuts (`EnemyGuard.h`) use the same blade, untested with it.
+- Choosing the assassination closest to the hand: the beta (the owner).
+- The katana's controls page has no tanto row yet (`ControlsTable.h`).
+
+## Headset test (bout 157)
+
+Record it (`record-every-test`), with `tanto_probe.txt`, `blade_layers.txt` (its probe on) and
+`sync_marks.txt` in the game folder, and `tanto.txt` there (the launcher's default). Start on foot
+with the katana in its scabbard, near a wall, a tree, a fence or crates, and later enemies.
+
+1. **Grip.** Draw the tanto and look at the hand: is it now up against the guard (2.5 cm nearer
+   than in bout 156)? Note more or less in cm (`grip`).
+2. **Walls and props.** Push the tanto slowly into a wall, then a crate or fence: it stops at the
+   surface and the hand stops with it, with a buzz; it slides along. Swing it fast at the wall:
+   sparks, never through. `swordtouch: ON (the tanto)` in the log.
+3. **Trees.** Poke a tree trunk and a bamboo stalk with its tip: it stops.
+4. **The ground.** Crouch and push its tip into the ground: it stops on it, pushed up.
+5. **Jin's body.** Bring its tip slowly to your own belly, thighs and right upper arm (as a
+   reverse-grip stab at yourself): it stops at his body. Then hold the usual reverse-grip guard
+   (the blade along the forearm): it must NOT be pushed about there. Put it away: it still goes
+   in at his waist.
+6. **Weight.** Swing it and stop sharply: it trails a little, less than the katana.
+7. **Blocks.** Against an enemy, hold the tanto's blade (below the fist) across his attack:
+   a block or parry, sparks, a push and a clash in the controller. Hold the fist alone where a
+   katana's blade would be (above the fist): no block.
+8. **Drop.** Let go of it away from its sheath: it falls and lands (or sticks point-first in
+   soft ground when thrown down hard). Grip near it: it comes back to the hand. With the katana
+   in its scabbard nearby, a grip on the hilt still takes the katana.
+9. **The backup.** Draw the katana and let it fall (or have it knocked away), then draw the
+   tanto: the katana stays on the ground, the tanto is in the hand (`put on joint 639`), and the
+   scabbard stays on his belt. Pick the katana up again with the tanto put away.
+10. **Damage.** A tanto cut does about half a katana cut (`tanto: a real hit does ...`), never a
+   finisher.
+11. **`nodrop`.** Add `nodrop` to `tanto.txt`: let go, it goes back to its sheath by itself.
+
+12. **The sheath in the left hand (bout 169).** Reach across with the left hand to the sheath at
+    the right front of the belt and grip: it comes into the hand (`sheath: the tanto's sheath
+    TAKEN`). Move it about: it follows, and stays within about 45 cm of the belt. Draw the tanto
+    from it, then put the tanto back into the held sheath at a slant: it goes in more easily than
+    on the belt. Let go: the sheath goes back to the belt.
+13. **The left hand's choice.** With the left hand near the katana's scabbard, grip: the
+    scabbard is taken, never the sheath. With a gadget on the left nearer than the sheath, the
+    gadget.
+14. **Blocks and blunt hits.** Hold the katana's scabbard (or the sheath) in the left hand
+    across an enemy's attack: a block. Swing it hard at an enemy: a small hit (`blunt:`), more for
+    a poke straight at him; never a finisher, no cuts.
+
+Report for each step: works / does not / looks wrong, with the time in the recording.

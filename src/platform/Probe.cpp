@@ -37,6 +37,7 @@
 #include "game/AudioProbe.h"
 #include "game/CameraProbe.h"
 #include "game/EnemyScan.h"
+#include "game/GameSound.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
 #include "game/MeleePhysics.h"
@@ -46,6 +47,7 @@
 #include "platform/MemoryScan.h"
 #include "platform/PageGuard.h"
 #include "platform/DrawTrace.h"
+#include "render/HudSplit.h"
 #include "platform/FocusGuard.h"
 #include "platform/PatternScan.h"
 #include "platform/VTable.h"
@@ -1525,6 +1527,7 @@ HRESULT STDMETHODCALLTYPE HookCreateCommandList(ID3D12Device* self, UINT nodeMas
     if (SUCCEEDED(hr) && out && *out) {
         InstallCommandListVtable(static_cast<IUnknown*>(*out));
         drawtrace::HookList(static_cast<IUnknown*>(*out));
+        hudsplit::HookList(static_cast<IUnknown*>(*out));
     }
     return hr;
 }
@@ -1608,6 +1611,7 @@ void InstallDeviceVtable(ID3D12Device* device) {
         Log("device: CreatePlacedResource hooked (slot 29)");
     }
     drawtrace::HookDevice(device);
+    hudsplit::HookDevice(device);
 
     patched = true;
 }
@@ -2044,6 +2048,7 @@ bool Start() {
     OpenCbvFile();
     if (!crash::SafeMode()) {
         drawtrace::Init(g_dir);
+        hudsplit::Init(g_dir);  // the HUD split (render/HudSplit.h): before the device
     }
 
     HMODULE systemD3D12 = LoadLibraryExW(L"C:\\Windows\\System32\\d3d12.dll", nullptr,
@@ -2074,6 +2079,7 @@ bool Start() {
         guard::Start(g_dir);
         camera::Start(g_dir);
         audio::Start(g_dir);
+        gamesound::Start(g_dir);  // the game's own sounds for the focus (docs/GAME-SOUND.md)
         debugtools::Start(g_dir);  // the Debug tab's newer diagnostics (src/debug/DebugTools.h)
     } else {
         Log("probe: unsupported build — pattern, page-guard and camera hooks skipped");
@@ -2101,6 +2107,7 @@ void Shutdown() {
     enemy::Stop();
     debugtools::Stop();
     audio::Stop();
+    gamesound::Stop();
     camera::Stop();
     guard::Stop();
     scan::Stop();

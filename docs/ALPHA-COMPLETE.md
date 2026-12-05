@@ -9,7 +9,28 @@ has in-build evidence. The remaining product-level work (first-person body and
 equipment, game-side weapon damage, full combat, in-game training ground) is
 scoped in `docs/A2-BETA-TASKS.md` as beta.
 
-## Evidence
+## Audit for the Alpha v0.1.0 (2026-12-05, `feat/alpha-next` at 159b5d2)
+
+The rows of 2026-11-21 against the code today. The goals the Alpha is judged by are in
+[ALPHA-CRITERIA.md](ALPHA-CRITERIA.md) ("Audit for the Alpha v0.1.0").
+
+| Area | Today | Evidence |
+|---|---|---|
+| Menus in VR | Met, changed | The floating UI and HUD (docs/FLOATING-UI.md); the VR menu's guide on a prayer clap (VERIFY-LIST.md 5) |
+| Mono | Met | Still the fallback; stereo is on in the tested settings (`stereo_on.txt`) |
+| Stereo | Met | AER pairs (docs/STEADY-RENDER.md, `steady_render.txt`) |
+| Cutscene handling | Partly | In Jin's eyes where it can be, else the floating screen (docs/CUTSCENE-POV.md) |
+| Camera tracking | Met | The eye anchor (docs/EYE-ANCHOR.md); 82 of 85 offsets by signature (docs/SIGNATURES.md) |
+| VRIK arms | Met, replaced | Jin's own arms follow the controllers; the cyan debug segments are gone |
+| Body prototype | Met, replaced | Jin's own body follows the player; the green debug body is gone |
+| Sword | Met, replaced | Real hits, blocks and parries through the game's own moves (ALPHA-CRITERIA.md) |
+| Bow | Partly, replaced | `vr_bow.txt`, drawn with the hands (ALPHA-CRITERIA.md) |
+| Physics math | Met | 95 self-tests in `build/bin` |
+| Training overlay | Dropped | `training_mode.txt` is a development switch; the guide and the Controls page teach instead |
+| Focus safety | Met | `focus_game.txt` is a development switch, off |
+| Performance | Partly | Stereo needs about 144 fps for 72 pairs (STATUS.md known limits) |
+
+## Evidence (2026-11-21)
 
 | Area | Evidence |
 |---|---|

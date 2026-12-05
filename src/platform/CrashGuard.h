@@ -52,7 +52,7 @@ void BeginPipeline(const char* name);
 void EndPipeline(const char* name);
 
 // Whether the mod may make the pipeline `name`. The blit ("xr_blit") always; an overlay
-// (progress::kOverlayPipelines: highlight, sparks, panel, gadget_meshes, hud, and the window's
+// (progress::kOverlayPipelines: highlight, sparks, panel, gadget_meshes, hud, vignette, and the window's
 // copies as window_<name>) not in safe mode, not while its
 // no_<name>_pipeline.txt is in the game folder, and not at the start after one that crashed
 // in the driver's compiler while the mod made none of them. Logs why not.

@@ -128,3 +128,29 @@ void Remove();
 void Set(bool on, const Settings& settings);
 
 }  // namespace tsv::enemies
+
+#include "game/IntroHorde.h"
+
+namespace tsv::enemies {
+
+// More enemies in the big story battles (intro_horde.txt, IntroHorde.h). Install() also
+// readies its two hooks (a roster starts, a roster ends), which only keep a list of rosters.
+// From the control thread: whether intro_horde.txt is there, and what it asks for.
+void SetHorde(bool on, const horde::Settings& settings);
+// The game thread, each camera update: the player's eye (world, cm) and where the head looks
+// (radians, 0 is +X), and whether Jin is played (not a cutscene or a menu). Counts the fight
+// four times a second and adds a wave when one is due.
+void HordeTick(const float eye[3], float yaw, bool playing);
+// A story big battle is on (intro_horde.txt): Jin's hits on its Mongols do less (they are
+// tougher), and the allies fall at a touch (the owner, bout 167: "just Jin and the other guy").
+inline constexpr float kHordeTough = 3.0f;  // Jin's damage on story-battle enemies, divided
+// The game's damage function (HitLog.cpp's hook at its start, any thread): in a big battle a
+// Mongol's hit on a samurai ally near Jin does <ally harm> times the damage (IntroHorde.h
+// Harms). Also notes the samurai the Mongols hit, to count the allies.
+void HordeHit(uintptr_t target, uintptr_t hit);
+// Any thread: whether the last fight the horde counted is a big battle. Unlike the damage
+// rule's flag, it stays through the battle's cutscenes, until the fight is over or
+// intro_horde.txt is off (steady render's distance caps, SteadyRender.h).
+bool HordeBigBattle();
+
+}  // namespace tsv::enemies

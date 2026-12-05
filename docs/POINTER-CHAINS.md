@@ -57,10 +57,10 @@ control. All of them have signatures (`PoseOwner…` and `FovOwner…`):
 | SetPose returns to | Owner | Seen live |
 |---|---|---|
 | `+0x6740C1` | the gameplay camera | yes |
-| `+0xA38D31` | menus, and menu-like screens in play | yes |
+| `+0xA38D31` | menus: the title screen and the pause menu (every scripted camera in the bouts of 2026-12-03) | yes |
 | `+0x9170CC` | a spawn or warp | yes |
 | `+0x642CF0` | the loop that poses extra views | yes |
-| `+0xA33664` | the same function as GoTFix's cutscene FOV (`+0xA33709`) | no |
+| `+0xA33664` | the same function as GoTFix's cutscene FOV (`+0xA33709`): 2.1 s shots in free play, the FOV hook firing and Jin's skeleton posed throughout ([CUTSCENE-POV.md](CUTSCENE-POV.md)) | yes, on the old build as `+0xA33174` (2026-11-30) |
 | `+0x5A0675`, `+0xA3381D`, `+0xA33899`, `+0xA34C6F`, `+0xA3517A`, `+0xA35DEF` | unknown | no |
 
 The cutscene camera is almost certainly one of the `+0xA3xxxx` places, which are all near

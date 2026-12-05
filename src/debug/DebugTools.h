@@ -46,4 +46,48 @@ void SwingRefused(const char* why, uintptr_t target);
 // most `most`. For the arrow's aim help (ArrowAssist.h).
 int EnemyPlaces(float (*out)[3], int most);
 
+// The same living enemies for a standoff's start and cues (Standoff.cpp): where each is from
+// Jin on the flat (cm), his AI's behaviour flags ([person+0xB8]+0x218, AllowStandOff 0x20000),
+// and whether he is in Jin's ring of incoming attacks and not waiting there. Only those the
+// roster finds: the wave directors' members and Jin's ring, target and partner, so enemies who
+// have not noticed Jin may be missing [to check in the headset]. Returns how many, at most
+// `most`; `*everyone` gets how many people the roster had, dead or alive.
+struct NearFoe {
+    float dx = 0.0f, dy = 0.0f;
+    bool flagsKnown = false;
+    uint32_t flags = 0;
+    bool attacking = false;
+    uintptr_t who = 0;  // the person (Mushin's dash target)
+    float dz = 0.0f;       // his feet above Jin's, cm (AllFoesNear)
+    bool aware = true;     // in the census (he fights Jin); AllFoesNear: false for the others
+    int32_t archetype = -1;
+};
+int NearFoes(NearFoe* out, int most, int* everyone);
+
+// EVERY living hostile person within `radius` cm of Jin on the flat, aware of him or not:
+// archers on watch and groups that have not noticed him too (AllFoes.h has the source, the
+// rules and how sure each is). The census's people first (aware), then the others the game
+// put in the world (unaware). The standoff's start and dash chain and Mushin's dash use it.
+// Any thread; a few hundred guarded reads.
+struct FoeCount {
+    int listed = 0;     // returned
+    int aware = 0;      // of them, in the census
+    int unaware = 0;    // of them, not in the census
+    int roster = 0;     // the census had this many, dead or alive
+    int world = 0;      // characters the game has in its world now (the hooks' set)
+    bool hooked = false;  // the world's hooks are in (else only the census)
+};
+int AllFoesNear(NearFoe* out, int most, float radius, FoeCount* count);
+
+// The same world list, the other side: Jin's living allies within `radius` cm on the flat
+// (AllFoes.h JudgeAlly: of side 1 or 2 and not the hostile one). For the horde's count of the
+// beach (IntroHorde.h), whose samurai are in none of its tracked rosters. Empty without the
+// world's hooks. Any thread.
+int AlliesNear(NearFoe* out, int most, float radius, FoeCount* count);
+
+// Whether `who` is in a fight with Jin as the same roster finds it: a wave director's member,
+// in Jin's ring of incoming attacks, his attack target or his pair partner. For the tanto's
+// assassination (Tanto.h), which is never on an enemy aware of Jin. Any thread.
+bool InFight(uintptr_t who);
+
 }  // namespace tsv::debugtools

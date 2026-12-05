@@ -1,0 +1,161 @@
+#pragma once
+
+// The game's own depth, for the mod's meshes (docs/GAME-DEPTH-PLAN.md): how a value in the
+// game's depth buffer turns into a distance from the eye, and the test the gadget meshes'
+// shader (shaders/gadget_mesh.hlsl) makes with it. No D3D12 here; tests/game_depth_selftest.cpp
+// checks it, and that the shader does the same.
+//
+// The game's projection, from View::RebuildProjection (+0x8083A0, read from the pinned exe,
+// 2026-12-03 [static]) with near n = view+0x664 and far f = view+0x668 (10 and 1e7 cm [live],
+// docs/RE-NOTES.md). Row vectors, the view's z the distance along its forward axis:
+//   row 2 = (0, 0, -n / (f - n), 1), row 3 = (0, 0, n f / (f - n), 0)
+// so clip w = z, and the depth z / w = n (f - z) / ((f - n) z): 1 at the near plane, 0 at the
+// far one. Reverse-Z: nearer is MORE, and the sky (cleared) is 0.
+
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+
+namespace tsv::gamedepth {
+
+inline constexpr float kGameNearCm = 10.0f;  // view+0x664
+inline constexpr float kGameFarCm = 1.0e7f;  // view+0x668
+// Params.w for "off": no surface of the game's is that far in front of a mesh.
+inline constexpr float kOff = 1.0e30f;
+// How far behind the game's surface a mesh's pixel still shows (cm): the game's depth is of
+// the frame it was rendered for, and Jin's hand holds what the meshes draw.
+inline constexpr float kDefaultBiasCm = 3.0f;
+
+// DXGI_FORMAT numbers (checked against dxgiformat.h by tests/draw_trace_vtable.cpp).
+inline constexpr uint32_t kR32G8X24Typeless = 19;
+inline constexpr uint32_t kD32FloatS8 = 20;  // the game's main depth (draw_trace_1.log)
+inline constexpr uint32_t kR32FloatX8X24 = 21;
+inline constexpr uint32_t kR32Typeless = 39;
+inline constexpr uint32_t kD32Float = 40;
+inline constexpr uint32_t kR32Float = 41;
+
+// The game's depth for a point `zCm` along the view's forward axis.
+inline float DeviceDepth(float zCm, float nearCm = kGameNearCm, float farCm = kGameFarCm) {
+    return nearCm * (farCm - zCm) / ((farCm - nearCm) * zCm);
+}
+
+// The distance along the view's forward axis (cm) of a depth value: the inverse.
+inline float LinearCm(float depth, float nearCm = kGameNearCm, float farCm = kGameFarCm) {
+    return nearCm * farCm / (nearCm + depth * (farCm - nearCm));
+}
+
+// The shader's float4 `depth` (gadget_mesh.hlsl): distance = x / (depth * y + z), the same as
+// LinearCm with the division by f done here once; w: the bias (cm), or kOff.
+struct Params {
+    float x = kGameNearCm;
+    float y = 1.0f;
+    float z = 0.0f;
+    float w = kOff;
+};
+
+inline Params MakeParams(bool on, float biasCm = kDefaultBiasCm, float nearCm = kGameNearCm,
+                         float farCm = kGameFarCm) {
+    Params p;
+    p.x = nearCm;
+    p.y = 1.0f - nearCm / farCm;
+    p.z = nearCm / farCm;
+    p.w = on ? biasCm : kOff;
+    return p;
+}
+
+// What the shader computes, step for step (the HLSL is straight code: no branch, no discard).
+inline float ShaderCm(float depth, const Params& p) {
+    return p.x / (depth * p.y + p.z);
+}
+
+// HLSL step(a, x): 1 when x >= a.
+inline float Step(float a, float x) {
+    return x >= a ? 1.0f : 0.0f;
+}
+
+// 1 where a mesh's pixel `meshCm` along the view shows, 0 where the game's surface is in front
+// of it by more than the bias. Multiplies the pixel's alpha.
+inline float Keep(float meshCm, float depth, const Params& p) {
+    return Step(meshCm, ShaderCm(depth, p) + p.w);
+}
+
+// The texel of a depth texture `width` x `height` under the target's pixel (px, py), with
+// `invW`, `invH` 1 / the target's size: the same place in the image (the blit stretches the
+// game's image over the eye's target).
+inline void Texel(float px, float py, float invW, float invH, uint32_t width, uint32_t height,
+                  int* tx, int* ty) {
+    const float w = static_cast<float>(width ? width : 1);
+    const float h = static_cast<float>(height ? height : 1);
+    int x = static_cast<int>(px * invW * w);
+    int y = static_cast<int>(py * invH * h);
+    const int lastX = static_cast<int>(w) - 1, lastY = static_cast<int>(h) - 1;
+    *tx = x < 0 ? 0 : (x > lastX ? lastX : x);
+    *ty = y < 0 ? 0 : (y > lastY ? lastY : y);
+}
+
+// How the depth plane of a resource of `format` reaches a texture of the mod's: which
+// subresource to copy (the depth plane is plane 0: subresource 0 for one mip and one slice),
+// the format of the mod's texture and of its view.
+struct CopyPlan {
+    bool ok = false;
+    uint32_t subresource = 0;
+    uint32_t textureFormat = kR32Typeless;
+    uint32_t viewFormat = kR32Float;
+};
+
+inline CopyPlan PlanCopy(uint32_t format) {
+    CopyPlan plan;
+    switch (format) {
+    case kR32G8X24Typeless:
+    case kD32FloatS8:
+    case kR32FloatX8X24:
+    case kR32Typeless:
+    case kD32Float:
+    case kR32Float:
+        plan.ok = true;
+        break;
+    default:
+        break;
+    }
+    return plan;
+}
+
+// game_depth.txt in the game's folder: there, the meshes are hidden behind the game's surfaces;
+// not there (the default until a headset test), they are not. Its text, all optional: the
+// bias in cm, then near and far in cm (the View's, 10 and 1e7).
+struct Settings {
+    bool on = false;
+    float biasCm = kDefaultBiasCm;
+    float nearCm = kGameNearCm;
+    float farCm = kGameFarCm;
+};
+
+// `there`: the file exists; `text`: what it holds. Numbers out of range keep the defaults.
+inline Settings ParseSettings(bool there, const std::string& text) {
+    Settings s;
+    s.on = there;
+    if (!there) return s;
+    float values[3] = {s.biasCm, s.nearCm, s.farCm};
+    const char* at = text.c_str();
+    for (int i = 0; i < 3; ++i) {
+        char* end = nullptr;
+        const float v = std::strtof(at, &end);
+        if (end == at) break;
+        values[i] = v;
+        at = end;
+    }
+    if (std::isfinite(values[0]) && values[0] >= 0.0f && values[0] <= 100.0f) s.biasCm = values[0];
+    if (std::isfinite(values[1]) && std::isfinite(values[2]) && values[1] > 0.1f &&
+        values[2] > values[1] * 10.0f) {
+        s.nearCm = values[1];
+        s.farCm = values[2];
+    }
+    return s;
+}
+
+inline Params ParamsFor(const Settings& s) {
+    return MakeParams(s.on, s.biasCm, s.nearCm, s.farCm);
+}
+
+}  // namespace tsv::gamedepth

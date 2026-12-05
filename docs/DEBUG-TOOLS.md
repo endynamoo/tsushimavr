@@ -19,7 +19,7 @@ newer; `pefile` and `capstone` for `--exe`/`--asi` and `exe_diff.py` (and `numpy
 
 ## A debug bout, step by step
 
-1. **Pick a preset** in the launcher's Debug tab (or tick the switches one by one), then
+1. **Pick a preset** on the launcher's Debug page (or tick the switches one by one), then
    **Save** or **Play**. A preset sets the whole list: its switches on, the rest off.
 
    | Preset | Switches | For |
@@ -35,7 +35,7 @@ newer; `pefile` and `capstone` for `--exe`/`--asi` and `exe_diff.py` (and `numpy
    (`tools/analyze_pose_trace.py`).
 
    `plan_probe.txt` writes thousands of lines; leave it out of a long bout unless the plans
-   are the question. `standoff_probe.txt`, `audio_probe.txt` and `draw_trace.txt` are read
+   are the question. `standoff_probe.txt`, `audio_probe.txt`, `sound_probe.txt` and `draw_trace.txt` are read
    when the game starts: set them before Play.
 
 2. **Start the recording, then mark its start.** With `sync_marks.txt` on, the mod logs
@@ -67,7 +67,9 @@ newer; `pefile` and `capstone` for `--exe`/`--asi` and `exe_diff.py` (and `numpy
    timestamps; the report says when the one given is another build). The game's builds are
    kept in `build/gamebuilds/`.
 
-## The Debug tab
+## The Debug page
+
+Shown only when `launcher_dev.txt` sits next to `TsushimaVR.exe` (players do not see it).
 
 Every diagnostic the mod reads, off by default, never in the tested settings. Safe mode
 sets them aside with the other extras. The list is `DebugSwitches()` in
@@ -87,16 +89,20 @@ that `tools/uninstall.ps1` removes it.
 | Enemy AI and directors | `wave_trace.txt` | The enemy directors' waves twice a second: each member's role and order |
 | | `enemy_census.txt` | Every second: the enemies near Jin (below) |
 | | `enemy_scan.txt` | One search of memory for characters near the view (used up; `enemy_scan_<tick>.txt`) |
-| Body, hand-overs and IK | `jin_states.txt` | Jin's states as they change: who has his body (below) |
+| Body, hand-overs and IK | `tanto_probe.txt` | Every 2 s, Jin's carried things: type, joint, place, box, shared joints (TANTO.md) |
+| | `jin_states.txt` | Jin's states as they change: who has his body (below) |
 | | `pose_trace.txt` | 20 s of camera updates and presents to `pose_trace.bin` (used up) |
 | | `rig_scan.txt` | Searches once a second for camera and rig objects near the head |
 | | `bone_parent_probe.txt` | The bone parents of each new pose job |
 | Input and markers | `sync_marks.txt` | `mark: N` every second, and each switch file that comes or goes (below) |
 | | `miss_mark.txt` | L3 after a swing that should have hit (below) |
-| Rendering, audio and crashes | `draw_trace.txt` | The draw calls of a few frames to `draw_trace_<n>.log`, when the file is saved again in the game (read at start) |
+| Rendering, audio and crashes | `draw_trace.txt` | The draw calls of a few frames to `draw_trace_<n>.log`, when the file is saved again in the game (read at start); with barriers, discards, copies and the depth targets' state at each present ([GAME-DEPTH-PLAN.md](GAME-DEPTH-PLAN.md)) |
+| | `hud_trace.txt` | L3 writes the HUD split's passes from 3 s before the press to 5 s after it to `hud_trace_<n>.log` (read at start; [FLOATING-UI.md](FLOATING-UI.md)) |
 | | `dred.txt` | D3D12's breadcrumbs (DRED), to name the GPU's last commands in a GPU crash |
 | | `debug_overlay.txt` | The body's debug lines over the view in the headset |
 | | `audio_probe.txt` | The game's audio listener and the sounds around it, once a second (read at start) |
+| | `sound_probe.txt` | The game's Wwise events, RTPCs and states within 0.5 s of each slow motion (a perfect parry or dodge), and a summary line: the IDs for `mushin_sound.txt` (read at start; [GAME-SOUND.md](GAME-SOUND.md)) |
+| Fallbacks to old code (these change how it plays) | `camera_legacy.txt` | Not a log: the old camera, as before the eye anchor (no crouch follow, the whole head hidden; [EYE-ANCHOR.md](EYE-ANCHOR.md)), for a ship that cannot wait for a fix |
 
 ### The newer probes (`src/debug/DebugTools.cpp`)
 
@@ -160,15 +166,34 @@ the tip to his feet. The verdicts:
 |---|---|
 | no swing images | `real_hits.txt` off, no katana in his hand, or `RealHit.cpp` does not feed the ring yet |
 | a hit WAS made | there was a hit in the window: look at it in the log (blocked, no damage?) |
-| a hit was REFUSED: *why* | the blade met him, and the rule named refused it (only a flick, Jin guarded just now, no health, ...) |
+| a hit was REFUSED: *why* | the blade met him, and the rule named refused it (only a flick, Jin guarded just now, no health, an ally (his side is Jin's), ...) |
 | no swing started | the tip never reached 300 cm/s |
 | cast no rays | the swing was spent, or the blade jumped |
-| no enemy was known near | none in the census's sources (no wave yet) |
+| no enemy was known near | none in the census or the world's list (AllFoesNear, since bout 160): nobody living within 20 m |
 | never came near an enemy | the tip was more than 1.5 m (flat) from every enemy |
 | the tip was at most N cm/s | near enough, too slow for a cut (550 cm/s where it meets) |
 | its rays met nothing | near and fast: a ray or body-part miss, the one to look at in the video |
 
 `bout_report.py` lists each mark with the refusals and guard lines of its 1.5 s.
+
+Since bout 160 (fix/beach) the nearest enemy also comes from the world's list
+(`AllFoesNear`, every living hostile person the game put in the world within 20 m, aware of
+Jin or not), so a scripted Mongol fighting the samurai counts. The same list feeds RealHit's
+target ring (`g_foes`: the swing's aim and the fake attack's tell, the nearest 8 within 9 m
+every 300 ms), and `AlliesNear` (the same list, Jin's side) feeds the horde's count
+(INTRO-HORDE.md).
+
+Reading the bout-160 refusals:
+
+- **no health**: the blade met a Mongol already at 0 health, still standing in his death move
+  (19:54:46: CB5000 went to 0.00 at 19:54:44.385, cut again at 45.06 to 45.15; the nearest
+  living enemy was 4.6 to 4.9 m away). The refusal is right; no hit was lost to it.
+- **Jin guarded just now, against him**: a block by the blade alone (`block: no LB in time,
+  so the mod meets it` at 19:55:02.089), then the counter-cut 200 to 350 ms later (1,029 and
+  1,066 cm/s) was refused for the whole 600 ms. Now a guard with the blade (Met, Landed) keeps
+  him off only `swing::kPhysicalNoHitMs` (150 ms), then a clearly meant cut (1,000 cm/s)
+  lands; a parry keeps the whole 600 ms. And the mod's own LB for a plain block (often 600 ms
+  before the attack lands) is no guard of the player's for `Meant` (`GuardFoes::OnlyBlocks`).
 
 #### The lines `RealHit.cpp` needs (they come with the combat arbiter's merge)
 
@@ -183,7 +208,7 @@ the tip to his feet. The verdicts:
 
 Each returns at once while `miss_mark.txt` is off.
 
-### Not on the Debug tab
+### Not on the Debug page
 
 - **Development switches** (`DevSwitches()` in `LauncherCore.h`): experiments and knobs that
   change how the game plays: the `camera_*`, `stereo_ipd`/`stereo_toe`, `proj_*`, `first_person*`
@@ -191,12 +216,23 @@ Each returns at once while `miss_mark.txt` is off.
   `guard_window_block`, `hit_kind`, `hit_tag`, `parry_timing`, `parry_swing`, `pose_latency`,
   `pose_test`, `body_test`, `body_yaw`, `neck_offset`, `ride_camera`, `ride_steer`,
   `horse_call`, `horse_gaze_steer`, `riding_hide`, `no_horse_*`, `no_pair_hold`, `no_square`,
-  `no_thatch_hide`, `no_move_view`, `auto_center`, `bow_grips`, `cutscene_hold`, `dxbc_shaders`,
+  `no_thatch_hide`, `no_move_view`, `auto_center`, `bow_grips`, `cutscene_hold`,
+  `cutscene_skip` (and the mark `cutscene_skip_muted` it leaves while a skip mutes the game;
+  [CUTSCENE-SKIP.md](CUTSCENE-SKIP.md)), `dxbc_shaders`,
   `enemy_guards`, `finisher_old_feel`, `focus_game`, `hand_mount*`, `legacy_camera_hooks`,
   `recenter`, `training_mode`, `unsupported_build`, `view_patch`, `no_driver_stack_fix`
   (the NVIDIA driver's threads keep the 64 KB stacks it asks for;
-  `src/platform/DriverStack.h`). `launcher_selftest` fails
+  `src/platform/DriverStack.h`), `no_steady_render` (steady render off even with
+  `steady_render.txt`; [STEADY-RENDER.md](STEADY-RENDER.md)). `launcher_selftest` fails
   if the mod reads a switch that is in none of the three lists (settings, Debug, development).
+- **Recording switches**, for videos of the game's window: the development switches
+  `eye_tag.txt` (a 16 px square in the top left corner says which eye each image is, black
+  left and white right, to cut an AER recording per eye) and `controller_overlay.txt` (a
+  Touch controller in each lower corner with what the player presses filled in, the thumb
+  rest too; [CONTROLLER-OVERLAY.md](CONTROLLER-OVERLAY.md)), and the setting
+  `window_sparks.txt` (the sparks and gadget meshes in the window too). All three draw only
+  in the window, after the image was copied for the headset. Read once a second; off
+  without the file.
 - **Triggers** for the tools: `scan.trigger` (one memory scan), `hw.trigger`, `hw.stop` and
   `guard.trigger` (hardware and page-guard watches, [HW-WATCH.md](HW-WATCH.md)). They hold
   addresses, so they are made by the tools, not the launcher.

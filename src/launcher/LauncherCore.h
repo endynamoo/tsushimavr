@@ -8,6 +8,7 @@
 //
 // Every setting here is one of the mod's files in the game folder (docs/LAUNCHER-SETTINGS.md).
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -39,6 +40,13 @@ enum class Kind {
     On,       // the file turns it on
     Off,      // the file (no_...) turns it off
     Numbers,  // the file holds one or two numbers
+    Choice,   // the file holds one of a few lines (Setting::choices); no file is the first
+};
+
+// One choice of a Choice setting: what the player sees, and the file's text (nullptr: no file).
+struct Choice {
+    const wchar_t* label;
+    const char* text;
 };
 
 enum class Rule {
@@ -62,14 +70,59 @@ struct Setting {
     // An On file's text when the launcher makes it: the tested numbers (more_attackers.txt).
     // A file that is already there keeps the player's own.
     const char* content = nullptr;
+    // Auto calibration writes its numbers (docs/AUTO-CALIBRATION.md): saving keeps them.
+    bool calibrated = false;
+    // A Choice setting's choices, the first one with no file.
+    const std::vector<Choice>* choices = nullptr;
 };
+
+// --- Comfort (docs/COMFORT.md, src/xr/Comfort.h) ------------------------------------------
+//
+// Turning and the vignette are accessibility, not mod settings: players see them on the
+// Comfort page, and the Movement tab has them too. Off by default: smooth turn and no
+// vignette are how the mod played before.
+inline const std::vector<Choice>& TurnChoices() {
+    static const std::vector<Choice> all = {
+        {L"Smooth", nullptr},
+        {L"Snap 30°", "snap 30\n"},
+        {L"Snap 45°", "snap 45\n"},
+        {L"Snap 60°", "snap 60\n"},
+        {L"Snap 90°", "snap 90\n"},
+    };
+    return all;
+}
+
+inline const std::vector<Choice>& VignetteChoices() {
+    static const std::vector<Choice> all = {
+        {L"Off", nullptr},
+        {L"Low", "low\n"},
+        {L"Medium", "medium\n"},
+        {L"High", "high\n"},
+    };
+    return all;
+}
+
+// haptics.txt (src/xr/Haptics.h, docs/HAPTICS.md): the combat haptics. On by default (no file);
+// the menu's and the interactions' buzzes are the same in every choice, and telegraphs are
+// never felt.
+inline const std::vector<Choice>& HapticsChoices() {
+    static const std::vector<Choice> all = {
+        {L"On", nullptr},
+        {L"Gentle", "contact 0.5\nimpact 0.7\ndamage 0.7\n"},
+        {L"Strong", "contact 1.5\nimpact 1.5\ndamage 1.5\n"},
+        {L"Off", "off\n"},
+    };
+    return all;
+}
 
 // --- Debug switches ----------------------------------------------------------------------
 
 // The mod's diagnostics: each one only logs (or records to a file next to the log), and none
 // changes how the game plays. They are never in the tested settings, and all are off by
 // default. docs/DEBUG-TOOLS.md says which to use for a bout, and how to read what they write.
-enum class DebugGroup { Combat, Enemies, Body, Markers, Rendering, Count };
+// Fallback is the exception: a way back to old code that may have to ship (camera_legacy.txt,
+// the camera before the eye anchor: docs/EYE-ANCHOR.md). Off by default, like the rest.
+enum class DebugGroup { Combat, Enemies, Body, Markers, Rendering, Fallback, Count };
 
 inline const wchar_t* DebugGroupName(DebugGroup group) {
     switch (group) {
@@ -78,6 +131,7 @@ inline const wchar_t* DebugGroupName(DebugGroup group) {
         case DebugGroup::Body: return L"Body, hand-overs and IK";
         case DebugGroup::Markers: return L"Input and markers";
         case DebugGroup::Rendering: return L"Rendering, audio and crashes";
+        case DebugGroup::Fallback: return L"Fallbacks to old code (these change how it plays)";
         default: return L"";
     }
 }
@@ -107,6 +161,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"enemy_census.txt", DebugGroup::Enemies, L"Every second: the enemies near Jin, their class, health, guard points, move and pair state, distance"},
         {L"enemy_scan.txt", DebugGroup::Enemies, L"One search of memory for characters near the view (used up; results in enemy_scan_<tick>.txt)"},
         // Body, hand-overs and IK
+        {L"tanto_probe.txt", DebugGroup::Body, L"Jin's carried things every 2 s: type, joint, place and box, to confirm which is the tanto"},
         {L"jin_states.txt", DebugGroup::Body, L"Jin's move, pair, partner, action, health and horse as they change: who has his body"},
         {L"pose_trace.txt", DebugGroup::Body, L"20 s of camera updates and presents to pose_trace.bin: the pose's latency (used up)"},
         {L"rig_scan.txt", DebugGroup::Body, L"Searches once a second for camera and rig objects near the head"},
@@ -116,9 +171,13 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"miss_mark.txt", DebugGroup::Markers, L"L3 after a swing that should have hit: the last 1.5 s of the blade, the nearest enemy, and why no hit"},
         // Rendering, audio and crashes
         {L"draw_trace.txt", DebugGroup::Rendering, L"The draw calls of a few frames to draw_trace_<n>.log, when the file is saved again in the game (read at start)"},
+        {L"hud_trace.txt", DebugGroup::Rendering, L"L3 writes the HUD split's passes from 3 s before to 5 s after the press to hud_trace_<n>.log (read at start)"},
         {L"dred.txt", DebugGroup::Rendering, L"D3D12's breadcrumbs (DRED), to name the GPU's last commands in a GPU crash"},
         {L"debug_overlay.txt", DebugGroup::Rendering, L"The body's debug lines over the view in the headset"},
         {L"audio_probe.txt", DebugGroup::Rendering, L"The game's audio listener and the sounds around it, once a second (read when the game starts)"},
+        {L"sound_probe.txt", DebugGroup::Rendering, L"The game's Wwise events, RTPCs and states around each slow motion (a perfect parry): the IDs for mushin_sound.txt and sound_block.txt, and each event the first time it plays (read when the game starts)"},
+        // Fallbacks to old code
+        {L"camera_legacy.txt", DebugGroup::Fallback, L"The old camera: the view placed as before the eye anchor (no crouch follow, the whole head hidden)"},
     };
     return all;
 }
@@ -169,9 +228,13 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
     static const std::vector<const wchar_t*> all = {
         L"aim_target.txt", L"auto_center.txt", L"body_test.txt", L"body_yaw.txt",
         L"bow_grips.txt", L"camera_pitch.txt",
+        L"grab_prefer.txt",  // the grabs' weights: nearness, the palm's way (GrabChoice.h)
+        L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
         L"camera_reset.txt", L"camera_target.txt", L"camera_yaw.txt",
         L"cutscene_hold.txt", L"dxbc_shaders.txt", L"enemy_guards.txt", L"finisher_old_feel.txt",
         L"no_driver_stack_fix.txt",
+        L"no_steady_render.txt",  // steady render off, over steady_render.txt (SteadyRender.h)
+        L"keep_tutorial_freeze.txt",  // the tutorials' time stops kept (CutsceneSkipGame.cpp)
         L"first_person.txt", L"first_person_cameras.txt", L"focus_game.txt", L"guard_break.txt",
         L"guard_react.txt", L"guard_window_block.txt", L"hand_mount.txt", L"hand_mount_capture.txt",
         L"hit_kind.txt", L"hit_tag.txt", L"horse_call.txt", L"horse_gaze_steer.txt",
@@ -180,12 +243,30 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"no_thatch_hide.txt", L"pair_react.txt", L"parry_swing.txt", L"parry_timing.txt",
         L"pose_latency.txt", L"pose_test.txt", L"proj_slice1.txt", L"proj_test.txt",
         L"proxy_arms_rest.txt", L"proxy_body.txt", L"proxy_render.txt", L"react_browse.txt",
-        L"bow_bend.txt",
+        L"bow_bend.txt", L"calibrate_now.txt", L"calibrated_this_start.txt", L"handover_early.txt", L"handover_late.txt", L"rein_bisect.txt",
+        L"rein_attach_probe.txt",  // what holds the rein's hand end (ReinAttachProbe.h)
+        L"blade_layers.txt",  // what the drawn katana stops at, and its probe (docs/BLADE-TREES.md)
+        L"prayer_pose.txt",  // the VR menu's prayer pose: where the hands go (PrayerPose.h)
         L"eye_tag.txt",
+        L"controller_overlay.txt",  // the Touch controllers in the window, for recordings
         L"launcher_dev.txt",
-        L"react_solo.txt", L"recenter.txt", L"ride_camera.txt", L"ride_steer.txt",
+        L"cutscene_pov.txt",  // POV cutscenes: limits and camera lists (docs/CUTSCENE-POV.md)
+        // The held-A cutscene skip: on with no file, "off" or its numbers (docs/CUTSCENE-SKIP.md);
+        // and the mark the mod leaves while a skip has the game's sound off.
+        L"cutscene_skip.txt", L"cutscene_skip_muted.txt",
+        L"skip_seek.txt",  // the cutscene timeline probe (SkipSeekProbe.h)
+        L"skip_probe.txt",  // the game's own skip, caught in the log (SkipProbe.h)
+        L"mushin_sound.txt",  // the focus's game sounds: event, RTPC and state IDs (docs/GAME-SOUND.md)
+        L"sound_block.txt",  // the game's events the mod mutes: the attack warnings (docs/GAME-SOUND.md)
+        L"skip_candidate.txt",  // hold A opens the pause menu for the game's own skip (CUTSCENE-SKIP.md)
+        L"floating_screen.txt",  // the floating UI's screen: its numbers (docs/FLOATING-UI.md)
+        L"react_solo.txt", L"recenter.txt", L"rein_mount.txt", L"ride_camera.txt", L"ride_steer.txt",
         L"riding_hide.txt", L"training_mode.txt",
+        L"eye_anchor.txt", L"eye_sphere_hide.txt",  // the eye anchor: its numbers, and the head hidden by its sphere (docs/EYE-ANCHOR.md)
         L"unsupported_build.txt", L"view_patch.txt",
+        L"cutscene_dof.txt",  // the game's depth of field in Jin's eyes in cutscenes (SteadyRender.h)
+        L"view_near.txt",  // the near plane of the mod's views, on at 15 cm without it (ViewNear.h)
+        L"sneak.txt",  // the crouch keeper's numbers, on without it (docs/SNEAK.md)
     };
     return all;
 }
@@ -202,6 +283,12 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Sword, L"no_ground_rays.txt", Kind::Off, L"Dropped items lie along the ground", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Sword, L"no_blade_stick.txt", Kind::Off, L"The katana can stick in the ground", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Sword, L"physical_sword.txt", Kind::On, L"The drawn katana stops at solid things", 0, {}, {}, {}, Rule::None, false, true},
+        // On by default (the owner's rule of 2026-12-03); not headset-tested yet (docs/BLADE-WIPE.md).
+        {Tab::Sword, L"blade_wipe.txt", Kind::On, L"Wipe the blade: the left trigger pinches the drawn blade; each stroke toward the tip takes some blood, then the game's sheathe flicks it clean", 0, {}, {}, {}, Rule::None, false, true},
+        // The tanto (docs/TANTO.md): on by default (the owner's rule); not headset-tested yet.
+        // Its words ("reach 12", "neck 20", "damage 0.5", ...) are in Tanto.h.
+        {Tab::Sword, L"tanto.txt", Kind::On, L"The tanto by hand: crouch and grip it at the waist, hold it to an unaware enemy's neck to assassinate", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Sword, L"no_sword_body.txt", Kind::Off, L"The drawn katana stops at Jin's own body", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Sword, L"no_highlight.txt", Kind::Off, L"Highlight on the scabbard", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Combat, L"no_arrow_assist.txt", Kind::Off, L"An arrow near an enemy is helped onto him a little", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Sword, L"no_heavy_swing.txt", Kind::Off, L"A big, hard swing is Jin's heavy attack (Y)", 0, {}, {}, {}, Rule::None, false, false},
@@ -216,6 +303,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"finishers.txt", Kind::On, L"Killing swings become the game's finishers and executions", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"combat_pace.txt", Kind::On, L"Keep Jin's own pace in a fight", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"animal_hits.txt", Kind::On, L"Real cuts and stabs hit animals", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"prop_hits.txt", Kind::On, L"Real cuts break crates, pots and lanterns", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"arrow_deflect.txt", Kind::On, L"Swat arrows away with the blade", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"no_block_effects.txt", Kind::Off, L"Sparks and a push when the blade blocks", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Combat, L"sparks.txt", Kind::On, L"Sparks where the blade meets something solid", 0, {}, {}, {}, Rule::None, false, true},
@@ -224,7 +312,21 @@ inline const std::vector<Setting>& Settings() {
         // third number (archers with melee) stays off: an arrow wave holds every melee enemy back.
         {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (up to 6 swinging together, melee budget 8, up to 6 archers)", 0, {}, {}, {}, Rule::None, false, true, "8 8 0 1 8 3 6 4\n"},
         {Tab::Combat, L"more_enemies.txt", Kind::On, L"More enemies in the open world", 0, {}, {}, {}, Rule::None, false, true, "16 8 4\n"},
+        // On by default (the owner's rule of 2026-12-03); not headset-tested yet
+        // (docs/INTRO-HORDE.md). The owner's call for the intro's beach (2026-12-04): more
+        // enemies, no extra allies, the allies there dying, the player outnumbered.
+        // "<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most> <ally harm> <keep>".
+        {Tab::Combat, L"intro_horde.txt", Kind::On, L"Story battles: more enemies, the allies fall", 0, {}, {}, {}, Rule::None, false, true, "10 14 1 72 3 2 8 20 100 1\n"},
         {Tab::Combat, L"vr_bow.txt", Kind::On, L"VR archery: draw the bow with the hands, aim along them", 0, {}, {}, {}, Rule::None, false, true},
+        // On by default (the owner's rule of 2026-12-03: every gameplay feature ships on); not
+        // headset-tested yet (docs/STANDOFF-STATUS.md).
+        {Tab::Combat, L"standoffs.txt", Kind::On, L"Standoffs in VR: hold the scabbard with the thumb on the thumb rest to start one, a real draw-cut strikes, then swing through the chain", 0, {}, {}, {}, Rule::None, false, true,
+         "any"},  // the game decides: the mod's roster misses unaware enemies (bout 149)
+        // Mushin, Jin's first ability (the owner, 2026-12-04; docs/MUSHIN.md). On by default
+        // (every gameplay feature ships on); not headset-tested yet.
+        {Tab::Combat, L"mushin.txt", Kind::On, L"Mushin: hand on the scabbard, push the hilt up with the left stick: a few seconds of focus, the world slowed", 0, {}, {}, {}, Rule::None, false, true},
+        // The owner, 2026-12-04: "you can cut through the enemy's guard. This is a buff for Jin."
+        {Tab::Combat, L"no_guard_cut.txt", Kind::Off, L"Real hits cut through enemies' guards", 0, {}, {}, {}, Rule::None, false, false},
         // Not in the alpha's settings (the owner, 2026-12-03: no development "infinite anything").
         {Tab::Combat, L"infinite_arrows.txt", Kind::On, L"Arrows and other ammunition are never used up", 0, {}, {}, {}, Rule::None, false, false, "all\n"},
         // Enemies and VR swings (2026-12-03; on by default: the owner's tailored setup).
@@ -233,18 +335,21 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"fake_events.txt", Kind::On, L"Enemies answer the end of each VR swing (they may raise their guard)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"enemy_dodge.txt", Kind::On, L"Enemies use their own evades against VR swings: chance, cooldown (ms), rule type", 0, {}, {}, {}, Rule::None, true, true, "1 1200 0\n"},
         {Tab::Combat, L"window_sparks.txt", Kind::On, L"Sparks in the game's window too (for recordings)", 0, {}, {}, {}, Rule::None, true, false},
-        // The owner's view (2026-12-03, the alpha's settings are the owner's own): the head's
-        // anchor, the eyes' height and lift, and the stereo's half spacing and toe-in. Auto
-        // calibration is planned to replace them.
-        {Tab::Picture, L"camera_boom.txt", Kind::On, L"Head anchor forward (cm)", 0, {}, {}, {}, Rule::None, true, true, "300\n"},
-        {Tab::Picture, L"camera_eye.txt", Kind::On, L"Eye height (cm)", 0, {}, {}, {}, Rule::None, true, true, "70\n"},
-        {Tab::Picture, L"camera_up.txt", Kind::On, L"Eye lift (cm)", 0, {}, {}, {}, Rule::None, true, true, "60\n"},
+        // The owner's view (2026-12-03, the alpha's settings are the owner's own): the head
+        // anchor's fallback (where the view goes from the game's chase camera when Jin cannot
+        // be read: forward, LEFT and up in that camera's axes), and the stereo's half spacing
+        // and toe-in (the old alternate-frame path's; today's stereo takes the headset's own).
+        // Auto calibration measures the first three (docs/AUTO-CALIBRATION.md).
+        {Tab::Picture, L"camera_boom.txt", Kind::On, L"Head anchor fallback: forward from the game camera (cm)", 0, {}, {}, {}, Rule::None, true, true, "300\n", true},
+        {Tab::Picture, L"camera_eye.txt", Kind::On, L"Head anchor fallback: left (cm)", 0, {}, {}, {}, Rule::None, true, true, "70\n", true},
+        {Tab::Picture, L"camera_up.txt", Kind::On, L"Head anchor fallback: up (cm)", 0, {}, {}, {}, Rule::None, true, true, "60\n", true},
         {Tab::Picture, L"stereo_ipd.txt", Kind::On, L"Stereo half spacing (cm)", 0, {}, {}, {}, Rule::None, true, true, "0.01\n"},
         {Tab::Picture, L"stereo_toe.txt", Kind::On, L"Stereo toe-in (degrees)", 0, {}, {}, {}, Rule::None, true, true, "0.05\n"},
         // Hands
         {Tab::Hands, L"anchors.txt", Kind::On, L"Hands use the game's grips on the hilt and scabbard", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet.
         {Tab::Hands, L"no_rein_anchors.txt", Kind::Off, L"Hands go onto the reins that a grip holds (with the reins)", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Hands, L"no_reins_follow_hands.txt", Kind::Off, L"The reins follow your hands (off: the hands go to the saddle)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"hand_touch.txt", Kind::On, L"Hands stop at solid things", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"self_touch.txt", Kind::On, L"Empty hands stop at Jin's body, each other and the sword", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"open_hand.txt", Kind::On, L"Empty hands are open", 0, {}, {}, {}, Rule::None, false, true},
@@ -252,6 +357,15 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Hands, L"torso_gadgets.txt", Kind::On, L"Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"no_gadget_meshes.txt", Kind::Off, L"Show the gourd, kunai and bombs on Jin and in his hand", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"no_touch_haptics.txt", Kind::Off, L"Controllers buzz when a hand touches something", 0, {}, {}, {}, Rule::None, false, false},
+        // The owner (2026-12-04): in combat, feel the contact and the impacts, never a
+        // telegraph (docs/HAPTICS.md). On by default (no file); not headset-tested yet.
+        {Tab::Hands, L"haptics.txt", Kind::Choice, L"Combat haptics: feel contact and impacts (the blade turning, blocks by how good the guard was, hits, damage)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &HapticsChoices()},
+        // The owner (2026-12-04): the guide in the headset too, the start of the VR menu
+        // (docs/VR-MENU.md). On by default; not headset-tested yet.
+        {Tab::Hands, L"no_vr_menu.txt", Kind::Off, L"Motion controls guide in game: a prayer clap (both grips and triggers, hands together at your chest) opens it", 0, {}, {}, {}, Rule::None, false, false},
+        // The owner (2026-12-04, after the menu's test): a prayer animation while it is open
+        // (game/PrayerPose.h). On by default; not headset-tested yet.
+        {Tab::Hands, L"no_prayer_pose.txt", Kind::Off, L"While the motion controls guide is open, Jin's hands are held together in prayer", 0, {}, {}, {}, Rule::None, false, false},
         // Body
         {Tab::Body, L"no_jin_arms.txt", Kind::Off, L"Jin's arms follow yours", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Body, L"no_body_follow.txt", Kind::Off, L"His chest and spine follow", 0, {}, {}, {}, Rule::None, false, false},
@@ -261,6 +375,11 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Body, L"no_reach_buffer.txt", Kind::Off, L"His arms can stretch a little", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Body, L"show_head.txt", Kind::On, L"Show his head", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Body, L"eye_offset.txt", Kind::Numbers, L"Eyes from the head joint: forward, up (cm)", 2, {0.0f, 8.0f}, {-50.0f, -50.0f}, {50.0f, 50.0f}, Rule::None, true, false},
+        // Auto calibration (docs/AUTO-CALIBRATION.md): the prompt at every start (on: the
+        // owner, 2026-12-04), the gesture at any time (off), and the reach scale it writes.
+        {Tab::Body, L"no_calibration_prompt.txt", Kind::Off, L"Calibrate on start", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Body, L"auto_calibrate.txt", Kind::On, L"Auto calibration", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Body, L"reach.txt", Kind::Numbers, L"Reach scale", 1, {1.0f}, {0.75f}, {1.3f}, Rule::None, true, false},
         {Tab::Body, L"hand_offset.txt", Kind::Numbers, L"Controller to wrist: length, depth (cm)", 2, {2.0f, 3.0f}, {-30.0f, -30.0f}, {30.0f, 30.0f}, Rule::None, true, false},
         {Tab::Body, L"elbow_lift.txt", Kind::Numbers, L"Wrist bend that starts and ends the elbow lift (deg)", 2, {25.0f, 80.0f}, {0.0f, 0.0f}, {180.0f, 180.0f}, Rule::Apart5, true, false},
         // Movement, comfort and riding
@@ -270,17 +389,35 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Movement, L"no_riding_upright.txt", Kind::Off, L"Keep him upright on the horse", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_horse_back.txt", Kind::Off, L"Pull back on the horse to walk it backward", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"reins.txt", Kind::On, L"Hold the reins with your hands on the horse", 0, {}, {}, {}, Rule::None, false, true},
+        // On by default (the owner's rule of 2026-12-03); not headset-tested yet.
+        {Tab::Movement, L"no_rein_mount.txt", Kind::Off, L"Grab the reins to get on the horse; Y gets off", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"horse_sword.txt", Kind::On, L"Draw the katana by hand in the saddle", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"dismount_draw.txt", Kind::On, L"Draw the katana by hand in the air (jumping off the horse)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"no_climb_release.txt", Kind::Off, L"The game has his arms while climbing", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_roll_release.txt", Kind::Off, L"The game has his arms in a roll", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_thatch_hop.txt", Kind::Off, L"Hop off low thatched roofs", 0, {}, {}, {}, Rule::None, false, false},
+        // Comfort (also on the Comfort page, which players see): off by default.
+        {Tab::Movement, L"turn_mode.txt", Kind::Choice, L"Turning", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &TurnChoices()},
+        {Tab::Movement, L"snap_fade.txt", Kind::On, L"Snap fade", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Movement, L"comfort_vignette.txt", Kind::Choice, L"Vignette", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &VignetteChoices()},
         // Picture
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Picture, L"hud.txt", Kind::On, L"The HUD's edges on a panel in front of you (follows the head)", 0, {}, {}, {}, Rule::None, false, false},
+        // The floating UI (docs/FLOATING-UI.md) is on by default, as every gameplay feature; it
+        // shows the HUD in play too, so hud.txt now only matters with it off (and holds numbers).
+        {Tab::Picture, L"no_floating_ui.txt", Kind::Off, L"Menus, map and cutscenes on a big floating screen; the HUD floats in front of you", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Picture, L"no_hud_split.txt", Kind::Off, L"The HUD shows only its own pixels (copied before the game's UI pass)", 0, {}, {}, {}, Rule::None, true, false},
+        {Tab::Picture, L"no_clean_world.txt", Kind::Off, L"The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD)", 0, {}, {}, {}, Rule::None, true, false},
+        {Tab::Picture, L"hud.txt", Kind::On, L"The HUD in front of you even with the floating UI off (numbers in the file)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Picture, L"no_view_fill.txt", Kind::Off, L"Fill the headset's view", 0, {}, {}, {}, Rule::None, false, false},
+        // On by default, as every gameplay feature; a cutscene it cannot do stays on the screen.
+        {Tab::Picture, L"no_cutscene_pov.txt", Kind::Off, L"Cutscenes from Jin's eyes when he is in them (else on the screen)", 0, {}, {}, {}, Rule::None, false, false},
+        // On by default too (0.5): the player's share of Jin's arms while the scene leaves them calm.
+        {Tab::Picture, L"cutscene_arms.txt", Kind::Numbers, L"Your arms in cutscenes from Jin's eyes (share of his calm arms, 0 is off)", 1, {0.5f}, {0.0f}, {1.0f}, Rule::None, false, false},
         {Tab::Picture, L"shadow_distance.txt", Kind::Numbers, L"Sun shadow distance (times the game's own)", 1, {2.0f}, {0.5f}, {4.0f}, Rule::None, false, false},
         {Tab::Picture, L"grass_detail.txt", Kind::Numbers, L"Detailed grass distance (times the game's own)", 1, {4.0f}, {1.0f}, {4.0f}, Rule::None, false, false},
+        // On in the tested settings (docs/STEADY-RENDER.md); not headset-tested yet. Its text:
+        // the shadow and grass caps in big story battles. no_steady_render.txt turns it off.
+        {Tab::Picture, L"steady_render.txt", Kind::On, L"Steady performance: gameplay graphics in Jin's eyes during cutscenes", 0, {}, {}, {}, Rule::None, false, true, "1 2\n"},
     };
     for (const DebugSwitch& d : DebugSwitches()) {
         list.push_back({Tab::Debug, d.file, Kind::On, d.what, 0, {}, {}, {}, Rule::None, false, false});
@@ -290,11 +427,31 @@ inline const std::vector<Setting>& Settings() {
     return all;
 }
 
-// What a setting is set to. For On and Off, `on` is what the player sees ticked.
+// What a setting is set to. For On and Off, `on` is what the player sees ticked. For a
+// Choice, `choice` is its index, or -1 when the file holds something else (`own`, kept as it
+// is: a player's "snap 40").
 struct Value {
     bool on = false;
     float numbers[2] = {};
+    int choice = 0;
+    std::string own;
 };
+
+// A file's text as a Choice compares it: lower case, one space between words, none at the ends.
+inline std::string ChoiceKey(const std::string& text) {
+    std::string key;
+    bool space = false;
+    for (const char c : text) {
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            space = !key.empty();
+            continue;
+        }
+        if (space) key += ' ';
+        space = false;
+        key += static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    }
+    return key;
+}
 
 // The launcher's default: the settings that were tested for the release, so that every
 // player starts the same. An Off file is for something that is on without it; a `tested`
@@ -315,6 +472,17 @@ inline Value FromFile(const Setting& s, bool exists, const std::string& text) {
         v.on = exists;
     } else if (s.kind == Kind::Off) {
         v.on = !exists;
+    } else if (s.kind == Kind::Choice) {
+        if (exists && s.choices) {
+            v.choice = -1;
+            v.own = text;
+            for (size_t i = 1; i < s.choices->size(); ++i) {
+                if (ChoiceKey((*s.choices)[i].text) == ChoiceKey(text)) {
+                    v.choice = static_cast<int>(i);
+                    v.own.clear();
+                }
+            }
+        }
     } else if (exists) {
         std::istringstream in(text);
         for (int i = 0; i < s.count; ++i) {
@@ -336,6 +504,9 @@ inline bool FileWanted(const Setting& s, const Value& v) {
     if (s.kind == Kind::Off) {
         return !v.on;
     }
+    if (s.kind == Kind::Choice) {
+        return v.choice != 0;  // the first is no file; -1 keeps the player's own
+    }
     for (int i = 0; i < s.count; ++i) {
         if (v.numbers[i] != s.def[i]) {
             return true;
@@ -345,6 +516,12 @@ inline bool FileWanted(const Setting& s, const Value& v) {
 }
 
 inline std::string FileText(const Setting& s, const Value& v) {
+    if (s.kind == Kind::Choice) {
+        if (v.choice < 0) return v.own;
+        if (!s.choices || v.choice >= static_cast<int>(s.choices->size())) return {};
+        const char* text = (*s.choices)[static_cast<size_t>(v.choice)].text;
+        return text ? text : std::string();
+    }
     if (s.kind != Kind::Numbers) {
         return s.kind == Kind::On && s.content ? s.content : std::string();
     }
@@ -356,6 +533,65 @@ inline std::string FileText(const Setting& s, const Value& v) {
     }
     return text + "\n";
 }
+
+// The settings a launcher has already offered in a game folder, kept in its own file as
+// `known=<file>,<file>,...` (2026-12-04, a tester on an older build: features added since
+// never came on, because the defaults were only written into a folder with no settings at
+// all). A setting not in the list is new to this folder: its default file is written once
+// if it is missing (nothing is ever removed, and a file already there is the player's).
+inline constexpr const char* kKnownKey = "known";
+
+inline std::string KnownLine(const std::vector<Setting>& all) {
+    std::string line = std::string(kKnownKey) + "=";
+    bool first = true;
+    for (const Setting& s : all) {
+        if (!first) line += ',';
+        first = false;
+        for (const wchar_t* c = s.file; *c; ++c) line += static_cast<char>(*c < 128 ? *c : '?');
+    }
+    return line + "\n";
+}
+
+// Whether `file` is in a `known=` value (the text after the '=').
+inline bool IsKnown(const std::string& value, const wchar_t* file) {
+    std::string name;
+    for (const wchar_t* c = file; *c; ++c) name += static_cast<char>(*c < 128 ? *c : '?');
+    size_t start = 0;
+    while (start <= value.size()) {
+        size_t end = value.find(',', start);
+        if (end == std::string::npos) end = value.size();
+        if (value.compare(start, end - start, name) == 0) return true;
+        start = end + 1;
+    }
+    return false;
+}
+
+// The settings new to a folder whose launcher file says `known=<value>` (empty: an older
+// launcher, which knew none) and whose default wants a file: those to write if missing.
+// The Debug page's switches are never written by default.
+inline std::vector<size_t> NewDefaults(const std::vector<Setting>& all, const std::string& value) {
+    std::vector<size_t> out;
+    for (size_t i = 0; i < all.size(); ++i) {
+        const Setting& s = all[i];
+        if (s.tab == Tab::Debug || IsKnown(value, s.file)) continue;
+        if (FileWanted(s, Default(s))) out.push_back(i);
+    }
+    return out;
+}
+
+
+// What saving writes when the file is wanted: FileText, except that a switch whose numbers
+// auto calibration writes keeps the numbers already in its file.
+inline std::string SaveText(const Setting& s, const Value& v, bool exists, const std::string& current) {
+    if (s.calibrated && s.kind == Kind::On && exists &&
+        current.find_first_not_of(" \t\r\n") != std::string::npos) {
+        return current;
+    }
+    return FileText(s, v);
+}
+
+// The launcher's "Calibrate my body": the mod waits for the T-pose, measures, and removes it.
+inline constexpr const wchar_t* kCalibrateFile = L"calibrate_now.txt";
 
 // Checks typed numbers. Empty if they are fine, or what is wrong.
 inline std::wstring Problem(const Setting& s, const float numbers[2]) {
@@ -437,6 +673,95 @@ inline std::wstring RuntimeName(const std::wstring& path) {
     return slash == std::wstring::npos ? path : path.substr(slash + 1);
 }
 
+// --- The version under the name ---------------------------------------------------------
+//
+// "Alpha 0.1.0 RC1 · build 4f29bcb": the release in the game folder (its tag and commit), or
+// else this launcher's own (the version and commit it was built with). The owner, bout 135:
+// "give a version number so users know exactly what build they're on".
+inline std::wstring VersionLine(const std::string& tag, const std::string& commit, const std::string& builtVersion) {
+    std::string t = tag;
+    if (!t.empty() && (t[0] == 'v' || t[0] == 'V')) t.erase(0, 1);
+    std::string number, pre;
+    const size_t dash = t.find('-');
+    number = t.substr(0, dash);
+    if (dash != std::string::npos) pre = t.substr(dash + 1);
+    const bool numberOk = !number.empty() && std::all_of(number.begin(), number.end(), [](char c) {
+        return (c >= '0' && c <= '9') || c == '.';
+    });
+    if (!numberOk) {
+        number = builtVersion;
+        pre.clear();
+    }
+    std::string lower;
+    for (char c : pre) lower += static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    std::wstring stage = lower.find("beta") != std::string::npos ? L"Beta" : L"Alpha";
+    std::wstring line = stage + L" " + std::wstring(number.begin(), number.end());
+    const size_t rc = lower.find("rc");
+    if (rc != std::string::npos) {
+        std::string n;
+        for (size_t i = rc + 2; i < lower.size() && lower[i] >= '0' && lower[i] <= '9'; ++i) n += lower[i];
+        line += L" RC" + std::wstring(n.begin(), n.end());
+    }
+    const std::string shortCommit = commit.substr(0, 7);
+    line += L"  ·  build " + (shortCommit.empty() ? std::wstring(L"dev") : std::wstring(shortCommit.begin(), shortCommit.end()));
+    return line;
+}
+
+// --- The Headset list on the home screen ------------------------------------------------
+//
+// Plain names only (the owner, bout 135: no "Windows default", no paths): the runtimes the
+// mod supports today (docs/INSTALL.md: Virtual Desktop, tested; SteamVR; Meta Quest Link),
+// one entry each, and Windows' active one by name even when it is another. Paths are only in
+// the report and the log.
+
+struct HeadsetEntry {
+    std::wstring name;
+    std::wstring path;  // the runtime's manifest
+};
+
+inline const std::vector<const wchar_t*>& SupportedRuntimes() {
+    static const std::vector<const wchar_t*> names = {L"Virtual Desktop", L"SteamVR", L"Meta Quest Link"};
+    return names;
+}
+
+inline bool SamePath(const std::wstring& a, const std::wstring& b) { return !a.empty() && Lower(a) == Lower(b); }
+
+inline std::vector<HeadsetEntry> HeadsetList(const std::vector<std::wstring>& paths, const std::wstring& active) {
+    std::vector<HeadsetEntry> list;
+    for (const wchar_t* supported : SupportedRuntimes()) {
+        HeadsetEntry entry;
+        for (const std::wstring& path : paths) {
+            if (RuntimeName(path) != supported) continue;
+            // Windows' active one when two have the same name.
+            if (entry.path.empty() || SamePath(path, active)) entry = {supported, path};
+        }
+        if (!entry.path.empty()) list.push_back(entry);
+    }
+    bool listed = active.empty();
+    for (const HeadsetEntry& e : list) listed = listed || SamePath(e.path, active);
+    if (!listed) list.push_back({RuntimeName(active), active});
+    return list;
+}
+
+// The entry to show: the player's choice (xr_runtime.txt), else Windows' active one. -1 when
+// the list is empty.
+inline int HeadsetPick(const std::vector<HeadsetEntry>& list, const std::wstring& chosen, const std::wstring& active) {
+    for (const std::wstring& want : {chosen, active}) {
+        for (size_t i = 0; i < list.size(); ++i) {
+            if (SamePath(list[i].path, want)) return static_cast<int>(i);
+        }
+    }
+    return list.empty() ? -1 : 0;
+}
+
+// What xr_runtime.txt should hold for the shown entry: empty for Windows' active one (the
+// mod then follows Windows), else its path.
+inline std::wstring HeadsetRuntime(const std::vector<HeadsetEntry>& list, int index, const std::wstring& active) {
+    if (index < 0 || index >= static_cast<int>(list.size())) return {};
+    const std::wstring& path = list[static_cast<size_t>(index)].path;
+    return SamePath(path, active) ? std::wstring{} : path;
+}
+
 // --- The game's graphics settings ------------------------------------------------------
 
 enum class Display { Borderless, Exclusive, Windowed };
@@ -448,7 +773,9 @@ struct Profile {
     uint32_t width = 2560, height = 1440;
     uint32_t upscaler = 0;  // UpscaleMethod: 0 off, 1 DLSS, 2 FSR, 3 XeSS
     uint32_t upscale = 3;   // UpscaleQuality, in the order of the game's list (see below)
-    uint32_t aa = 5;        // AA: 0 off, 1 SMAA, 2 SMAA T2x, 3 TAA, 4 DLAA, 5 FSR, 6 XeAA
+    // SMAA, not temporal (the owner, 2026-12-04): the eyes alternate frames (AER), and temporal
+    // AA or upscaling blends one eye into the other. Until native stereo, FSR 4 or DLSS.
+    uint32_t aa = 1;        // AA: 0 off, 1 SMAA, 2 SMAA T2x, 3 TAA, 4 DLAA, 5 FSR, 6 XeAA
     Quality quality = Quality::VeryHigh;
     bool vsync = false;
     bool frameGen = false;
@@ -637,9 +964,83 @@ inline const wchar_t* TabHint(Tab tab) {
         case Tab::Body: return L"How Jin's body follows yours. Turn a part off if it feels wrong.";
         case Tab::Movement: return L"Room scale, comfort, climbing and riding.";
         case Tab::Picture: return L"What the headset shows, and how far shadows and grass reach.";
-        case Tab::Debug: return L"Logging probes for bug reports. They only write logs.";
+        case Tab::Debug: return L"Logging probes for bug reports, and fallbacks to old code.";
         default: return L"";
     }
+}
+
+// The launcher's views: Play is the home screen (the big Play button); every other page is a
+// section of Settings. The numbers are TsushimaVR.exe --page N's, and stay as they were
+// (System and Debug came after, then Comfort, then Controls). Players (no launcher_dev.txt)
+// never see Mod settings or Debug.
+enum class Page { Play, Graphics, Mod, Help, System, Debug, Comfort, Controls, Count };
+
+inline const wchar_t* PageName(Page page) {
+    switch (page) {
+        case Page::Play: return L"Play";
+        case Page::Graphics: return L"Graphics";
+        case Page::Mod: return L"Mod";
+        case Page::Help: return L"Help";
+        case Page::System: return L"System";
+        case Page::Debug: return L"Debug";
+        case Page::Comfort: return L"Comfort";
+        case Page::Controls: return L"Controls";
+        default: return L"";
+    }
+}
+
+inline bool PageShown(Page page, bool dev) {
+    if (page == Page::Count) return false;
+    return dev || (page != Page::Mod && page != Page::Debug);
+}
+
+// The sections of Settings, in the order of its side bar: what players change first, then
+// what helps when something is wrong, then the developers' pages.
+inline std::vector<Page> SettingsPages(bool dev) {
+    std::vector<Page> pages;
+    for (Page p : {Page::Controls, Page::Graphics, Page::Comfort, Page::System, Page::Help, Page::Mod, Page::Debug}) {
+        if (PageShown(p, dev)) pages.push_back(p);
+    }
+    return pages;
+}
+
+inline bool InSettings(Page page) { return page != Page::Play && page != Page::Count; }
+
+// The side bar as a tree (the owner, 2026-12-04: "combine them all into System, and make
+// Help, Mod and Debug children that you click into once you are in System"): Controls,
+// Graphics, Comfort, System; System's children show, indented, only while System or one
+// of them is open.
+inline bool SystemChild(Page page) {
+    return page == Page::Help || page == Page::Mod || page == Page::Debug;
+}
+
+inline bool NavShown(Page item, Page open) {
+    return !SystemChild(item) || open == Page::System || SystemChild(open);
+}
+
+// The page to open for --page N: Play if N is not a page, or not one this launcher shows.
+inline Page OpenPage(int asked, bool dev) {
+    if (asked < 0 || asked >= static_cast<int>(Page::Count)) return Page::Play;
+    const Page page = static_cast<Page>(asked);
+    return PageShown(page, dev) ? page : Page::Play;
+}
+
+// The Debug page's preset that the switches match (`on(file)`: whether its box is ticked),
+// or -1 when they match none.
+template <typename IsOn>
+int MatchDebugPreset(IsOn on) {
+    const auto& presets = DebugPresets();
+    for (size_t p = 0; p < presets.size(); ++p) {
+        bool same = true;
+        for (const DebugSwitch& d : DebugSwitches()) {
+            if (static_cast<bool>(on(d.file)) != PresetHas(presets[p], d.file)) {
+                same = false;
+                break;
+            }
+        }
+        if (same) return static_cast<int>(p);
+    }
+    return -1;
 }
 
 // --- Presets: the cards on the Play page ------------------------------------------------
@@ -655,15 +1056,15 @@ struct PresetInfo {
 inline PresetInfo PresetText(Preset p) {
     switch (p) {
         case Preset::Recommended:
-            return {L"Recommended", L"VR. Very High, 2560 x 1440, no upscaling.", true};
+            return {L"Recommended", L"Very High, 1440p", true};
         case Preset::Performance:
-            return {L"Performance", L"VR. Lighter effects, FSR Balanced. For slower PCs.", false};
+            return {L"Performance", L"Lighter, 1080p", false};
         case Preset::Quality:
-            return {L"Quality", L"VR. 3840 x 2160 with FSR Quality. For fast PCs.", false};
+            return {L"Quality", L"4K", false};
         case Preset::Custom:
-            return {L"Custom", L"VR, with your own choices on the Graphics page.", false};
+            return {L"Custom", L"Your choices", false};
         case Preset::Flat:
-            return {L"Flat", L"On the screen. The mod stays off, your own graphics.", true};
+            return {L"Flat", L"Screen, mod off", true};
         default:
             return {L"", L"", false};
     }
@@ -672,15 +1073,15 @@ inline PresetInfo PresetText(Preset p) {
 // The VR graphics of a preset. Custom and Flat have none of their own: the recommended.
 inline Profile PresetProfile(Preset preset) {
     Profile p = VrProfile();
+    // Nothing temporal in VR for now (no upscaler: they all blend frames, and the eyes
+    // alternate); Performance renders fewer pixels instead, Quality more.
     if (preset == Preset::Performance) {
-        p.upscaler = 2;  // FSR, which every graphics card has
-        p.upscale = 2;   // Balanced
+        p.width = 1920;
+        p.height = 1080;
         p.quality = Quality::Lighter;
     } else if (preset == Preset::Quality) {
         p.width = 3840;
         p.height = 2160;
-        p.upscaler = 2;
-        p.upscale = 3;  // Quality
     }
     return p;
 }
@@ -702,6 +1103,10 @@ inline Preset MatchPreset(const Profile& vr, bool flat) {
 
 enum class Build { Checking, Supported, Other, Unreadable };
 
+enum class Level { Ok, Note, Problem, Waiting };
+
+enum class Fix { None, Browse, OpenFolder, GetVigem, GetVcRuntime, InstallGuide, Install, Update };
+
 // What the launcher found. Gathering it is Windows code; judging it is here.
 struct Facts {
     bool gameFound = false;
@@ -714,11 +1119,13 @@ struct Facts {
     size_t runtimes = 0;          // OpenXR runtimes installed
     std::wstring activeRuntime;   // Windows' active one, as a name
     bool running = false;         // the game
+    // The update check (Installer.h): a row when shown. updateFix is Install or Update when
+    // the launcher can install a release itself; then a missing mod or loader points there too.
+    bool updateShown = false;
+    Level updateLevel = Level::Note;
+    std::wstring updateText;
+    Fix updateFix = Fix::None;
 };
-
-enum class Level { Ok, Note, Problem, Waiting };
-
-enum class Fix { None, Browse, OpenFolder, GetVigem, GetVcRuntime, InstallGuide };
 
 struct StatusCheck {
     Level level;
@@ -731,10 +1138,12 @@ struct StatusCheck {
 inline const wchar_t* FixLabel(Fix fix) {
     switch (fix) {
         case Fix::Browse: return L"Browse...";
-        case Fix::OpenFolder: return L"Open game folder";
+        case Fix::OpenFolder: return L"Game folder";
         case Fix::GetVigem: return L"Get ViGEmBus";
-        case Fix::GetVcRuntime: return L"Get the runtime";
-        case Fix::InstallGuide: return L"How to install";
+        case Fix::GetVcRuntime: return L"Get runtime";
+        case Fix::InstallGuide: return L"Guide";
+        case Fix::Install: return L"Install";
+        case Fix::Update: return L"Update";
         default: return L"";
     }
 }
@@ -751,50 +1160,55 @@ inline const wchar_t* FixUrl(Fix fix) {
 inline std::vector<StatusCheck> Checks(const Facts& f) {
     std::vector<StatusCheck> out;
     if (!f.gameFound) {
-        out.push_back({Level::Problem, L"Game", L"Not found. Choose the folder with GhostOfTsushima.exe.",
+        out.push_back({Level::Problem, L"Game", L"Not found",
                        Fix::Browse, true});
         return out;
     }
     switch (f.build) {
         case Build::Checking:
-            out.push_back({Level::Waiting, L"Game version", L"Checking...", Fix::None, false});
+            out.push_back({Level::Waiting, L"Version", L"Checking...", Fix::None, false});
             break;
         case Build::Supported:
-            out.push_back({Level::Ok, L"Game version", L"Supported (" + f.buildLabel + L")", Fix::None, false});
+            out.push_back({Level::Ok, L"Version", L"Supported, " + f.buildLabel, Fix::None, false});
             break;
         case Build::Other:
-            out.push_back({Level::Problem, L"Game version",
-                           L"Not " + f.buildLabel + L". The mod stays off until it is updated.",
+            out.push_back({Level::Problem, L"Version",
+                           L"Not " + f.buildLabel + L": mod off",
                            Fix::None, true});
             break;
         case Build::Unreadable:
-            out.push_back({Level::Note, L"Game version", L"Could not be read. Is the game running?",
+            out.push_back({Level::Note, L"Version", L"Unreadable",
                            Fix::None, false});
             break;
     }
-    out.push_back(f.mod ? StatusCheck{Level::Ok, L"The mod", L"tsushimavr.asi is installed.", Fix::None, true}
-                        : StatusCheck{Level::Problem, L"The mod", L"tsushimavr.asi is missing from the game folder.",
-                                Fix::InstallGuide, true});
+    // With a release the launcher can install, a missing file is fixed by installing it.
+    const Fix install = f.updateFix == Fix::Install || f.updateFix == Fix::Update ? f.updateFix : Fix::InstallGuide;
+    out.push_back(f.mod ? StatusCheck{Level::Ok, L"Mod", L"Installed", Fix::None, true}
+                        : StatusCheck{Level::Problem, L"Mod", L"Not installed",
+                                install, true});
+    if (f.updateShown) {
+        out.push_back({f.updateLevel, L"Release", f.updateText, f.updateFix, false});
+    }
     out.push_back(!f.loader.empty()
-                      ? StatusCheck{Level::Ok, L"ASI loader", f.loader + L" loads the mod.", Fix::None, true}
-                      : StatusCheck{Level::Problem, L"ASI loader", L"Missing: the game will not load the mod.",
-                              Fix::InstallGuide, true});
-    out.push_back(f.vigem ? StatusCheck{Level::Ok, L"ViGEmBus", L"Installed, for the controllers.", Fix::None, true}
-                          : StatusCheck{Level::Problem, L"ViGEmBus", L"Missing: the VR controllers cannot move Jin.",
+                      ? StatusCheck{Level::Ok, L"Loader", f.loader, Fix::None, true}
+                      : StatusCheck{Level::Problem, L"Loader", L"Missing",
+                              install, true});
+    out.push_back(f.vigem ? StatusCheck{Level::Ok, L"ViGEmBus", L"Installed", Fix::None, true}
+                          : StatusCheck{Level::Problem, L"ViGEmBus", L"Missing",
                                   Fix::GetVigem, true});
     // No Visual C++ runtime check: the mod and the launcher carry their own (static) since
     // 2026-12-02 ("drop the VC++ runtime").
     if (f.runtimes == 0) {
         out.push_back({Level::Problem, L"Headset",
-                       L"No OpenXR runtime. Install your headset's PC software first.", Fix::None, true});
+                       L"No OpenXR runtime", Fix::None, true});
     } else {
         out.push_back({Level::Ok, L"Headset",
-                       f.activeRuntime.empty() ? std::wstring(L"An OpenXR runtime is installed.")
-                                               : L"Windows' active runtime is " + f.activeRuntime + L".",
+                       f.activeRuntime.empty() ? std::wstring(L"OpenXR ready")
+                                               : f.activeRuntime,
                        Fix::None, true});
     }
     if (f.running) {
-        out.push_back({Level::Note, L"Game", L"Running. Graphics settings change after it closes.",
+        out.push_back({Level::Note, L"Game", L"Running",
                        Fix::None, false});
     }
     return out;
@@ -813,16 +1227,144 @@ inline int Blockers(const std::vector<StatusCheck>& checks, bool flat) {
 // The line at the top of the Play page.
 inline std::wstring Summary(const std::vector<StatusCheck>& checks, bool flat) {
     for (const StatusCheck& c : checks) {
-        if (c.fix == Fix::Browse && c.level == Level::Problem) return L"Find the game first.";
+        if (c.fix == Fix::Browse && c.level == Level::Problem) return L"Find the game";
     }
     const int n = Blockers(checks, flat);
     if (n == 0) {
         for (const StatusCheck& c : checks) {
             if (c.level == Level::Waiting) return L"Checking...";
         }
-        return flat ? L"Ready to play flat." : L"Ready to play in VR.";
+        return flat ? L"Ready, flat" : L"Ready for VR";
     }
-    return std::to_wstring(n) + (n == 1 ? L" thing to fix" : L" things to fix") + L" before playing in VR.";
+    return std::to_wstring(n) + L" to fix";
+}
+
+// The home screen's one line under Play, and its one button: the first thing that stops the
+// chosen mode, with its fix; else the summary ("Ready to play in VR.").
+struct HomeStatus {
+    Level level = Level::Ok;
+    std::wstring line;
+    Fix fix = Fix::None;
+};
+
+inline HomeStatus Home(const std::vector<StatusCheck>& checks, bool flat) {
+    HomeStatus h;
+    for (const StatusCheck& c : checks) {
+        const bool stops = flat ? c.fix == Fix::Browse : c.needed;
+        if (c.level == Level::Problem && stops) {
+            const int n = Blockers(checks, flat);
+            h.level = Level::Problem;
+            h.line = std::wstring(c.what) + L": " + c.detail;
+            if (n > 1) h.line += L"  ·  " + std::to_wstring(n - 1) + L" more";
+            h.fix = c.fix;
+            return h;
+        }
+    }
+    h.line = Summary(checks, flat);
+    h.level = h.line == L"Checking..." ? Level::Waiting : Level::Ok;
+    return h;
+}
+
+// --- Skip launcher ---------------------------------------------------------------------------
+//
+// With "Skip launcher" ticked (skip_launcher=1 in tsushimavr_launcher.ini), opening
+// TsushimaVR.exe counts down 3 seconds on the home screen and then plays as last set (the
+// settings are the files in the game folder, as the last Play wrote them). It only skips
+// after a start that went well, and never past something the player must see: a held Shift,
+// a failed last start (safe mode is offered as always), a new release (shown once), or
+// something that stops VR.
+
+enum class SkipWhy {
+    Skip,          // play now
+    Wait,          // still checking (the game's version, GitHub): ask again in a moment
+    Off,           // not ticked
+    Shift,         // Shift held while the launcher opened
+    NoGame,
+    Running,       // the game runs already
+    NoGoodStart,   // no start on record yet that reached the headset (or the screen, flat)
+    LastFailed,    // the last start failed (the launcher offers safe mode)
+    SafeMode,      // the last start was in safe mode: not the player's settings
+    Update,        // a release not shown before
+    Blocked,       // something stops the chosen mode (the home screen says what)
+};
+
+struct SkipInput {
+    bool enabled = false;
+    bool shift = false;
+    bool gameFound = false;
+    bool gameRunning = false;
+    bool flat = false;
+    bool lastFound = false;      // tsushimavr_progress.txt has a start
+    int lastStage = 0;           // progress::Stage of that start
+    bool lastFailed = false;     // progress::OfferSafeMode for it
+    bool lastSafeMode = false;
+    bool checking = false;       // the game's version or the update check not done yet
+    std::wstring offeredTag;     // a release offered (Install / Update), or empty
+    std::wstring seenTag;        // the last one the launcher showed (update_seen=)
+    std::vector<StatusCheck> checks;
+};
+
+// progress::Stage values (core/LaunchProgress.h), without including it here.
+inline constexpr int kStageFlat = 2;
+inline constexpr int kStageFirstXrFrame = 6;
+
+inline SkipWhy DecideSkip(const SkipInput& in) {
+    if (!in.enabled) return SkipWhy::Off;
+    if (in.shift) return SkipWhy::Shift;
+    if (!in.gameFound) return SkipWhy::NoGame;
+    if (in.gameRunning) return SkipWhy::Running;
+    if (in.lastFound && in.lastFailed) return SkipWhy::LastFailed;
+    if (in.lastFound && in.lastSafeMode) return SkipWhy::SafeMode;
+    // A good start: it reached the headset (VR), or the game ran flat.
+    const bool good = in.lastFound && (in.flat ? in.lastStage == kStageFlat || in.lastStage >= kStageFirstXrFrame
+                                               : in.lastStage >= kStageFirstXrFrame);
+    if (!good) return SkipWhy::NoGoodStart;
+    if (in.checking) return SkipWhy::Wait;
+    if (!in.offeredTag.empty() && in.offeredTag != in.seenTag) return SkipWhy::Update;
+    if (Blockers(in.checks, in.flat) > 0) return SkipWhy::Blocked;
+    return SkipWhy::Skip;
+}
+
+// Why the launcher opened after all, in one line (empty when it plays, waits, or is off).
+inline std::wstring SkipText(SkipWhy why) {
+    switch (why) {
+        case SkipWhy::Shift: return L"Not skipped: Shift held";
+        case SkipWhy::NoGame: return L"Not skipped: no game";
+        case SkipWhy::Running: return L"Not skipped: game running";
+        case SkipWhy::NoGoodStart: return L"Not skipped: no good start yet";
+        case SkipWhy::LastFailed: return L"Not skipped: last start failed";
+        case SkipWhy::SafeMode: return L"Not skipped: last start safe";
+        case SkipWhy::Update: return L"Not skipped: new release";
+        case SkipWhy::Blocked: return L"Not skipped: fix below";
+        default: return {};
+    }
+}
+
+// The safe mode launcher: TsushimaVR.exe --safe (TsushimaVR-safe-mode.bat), or Shift held
+// while it opens. It never plays by itself, turns Skip launcher off (saved), and offers the
+// mod's safe mode start (the extras off for one start) and Flat on the home screen: the way
+// out of a start that loops, or to play flat.
+struct StartMode {
+    bool safe = false;
+    bool shift = false;  // safe because Shift was held
+};
+
+inline StartMode StartModeFrom(const std::vector<std::wstring>& args, bool shiftHeld) {
+    StartMode m;
+    for (size_t i = 1; i < args.size(); ++i) {
+        if (args[i] == L"--safe" || args[i] == L"/safe") m.safe = true;
+    }
+    if (shiftHeld && !m.safe) {
+        m.safe = true;
+        m.shift = true;
+    }
+    return m;
+}
+
+inline std::wstring SafeModeLine(const StartMode& m) {
+    if (!m.safe) return {};
+    return m.shift ? L"Safe mode, Shift held"
+                   : L"Safe mode";
 }
 
 // --- Diagnostics -------------------------------------------------------------------------
@@ -861,13 +1403,23 @@ inline const wchar_t* LevelMark(Level level) {
     }
 }
 
+// One line of the System page, and of the report: what (empty for a "before Play" item),
+// what was found, and how it looks.
+struct InfoLine {
+    Level level = Level::Ok;
+    std::wstring what;
+    std::wstring text;
+};
+
 struct ReportInput {
     std::wstring release;  // the commit, or empty
     std::vector<StatusCheck> checks;
     bool flat = false;
     std::wstring runtime;  // the chosen one, or empty for Windows'
     Profile vr;
-    std::vector<std::wstring> files;  // the setting files in the game folder
+    std::vector<InfoLine> beforePlay;  // the System page's "Before Play" (Preflight.h)
+    std::vector<InfoLine> system;      // this PC, other programs, the last start
+    std::vector<std::wstring> files;   // the setting files in the game folder
     std::wstring logTail;
 };
 
@@ -881,6 +1433,14 @@ inline std::wstring Report(const ReportInput& in) {
          ProfileText(in.vr) + L")\r\n\r\nchecks:\r\n";
     for (const StatusCheck& c : in.checks) {
         r += std::wstring(L"  ") + LevelMark(c.level) + L"  " + c.what + L": " + c.detail + L"\r\n";
+    }
+    if (!in.beforePlay.empty()) r += L"\r\nbefore play:\r\n";
+    for (const InfoLine& line : in.beforePlay) {
+        r += std::wstring(L"  ") + LevelMark(line.level) + L"  " + line.text + L"\r\n";
+    }
+    if (!in.system.empty()) r += L"\r\nsystem:\r\n";
+    for (const InfoLine& line : in.system) {
+        r += L"  " + line.what + L": " + line.text + L"\r\n";
     }
     r += L"\r\nsetting files:";
     for (const std::wstring& f : in.files) r += L" " + f;

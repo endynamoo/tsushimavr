@@ -2,7 +2,76 @@
 
 2026-12-02. Alpha item. Step 1 (the probe) is built, not run. Static reading and static disassembly only: nothing
 here was run in the game. Marks: **[static]** read in the exe, **[guess]** inferred, not
-seen live. Offsets are from the image base (build of 2026-11-21).
+seen live. Offsets are from the image base (the port to build 1110.1020 updated them).
+
+## The owner's design, 2026-12-04: the thumb rest, then a chain of swings
+
+This replaces the start below (the left stick click) and adds the chain. "Grip it and then
+your thumb stays on the thumb rest, and that'll kick up a slow motion, and then we QTE through
+enemies with VR motion swings. And we'll tween through the animations like we have been doing
+for the finishers." The start is the left grip on the scabbard with the thumb resting on the
+thumb rest for a beat (L3 never: it is the owner's test marker); the first strike stays as
+built; after it, each real swing taps Y for the game's next chained kill, with the finishers'
+ease. The mod has no slow motion of its own (no writer of the time scale is known). What is
+built is in [STANDOFF-STATUS.md](STANDOFF-STATUS.md).
+
+## The owner's direction, 2026-12-03 night: a VR quick-time event
+
+"Implementing standoff with our scabbard + left stick, and it stays in VR while playing, like
+a VR QTE." What is done is in [STANDOFF-STATUS.md](STANDOFF-STATUS.md).
+
+1. **Start with the body.** The left hand holds the scabbard (the left grip, as today) and
+   the left stick click pushes the hilt up with the thumb (NativeDraw's koiguchi, `thumb_`).
+   When the player faces enemies who allow a standoff, that push becomes the game's start,
+   D-pad up, and not a draw. Anywhere else it stays the start of a draw, as before.
+   - *The game's start input* [static and from the flat game]: D-pad up near enemies. The mod
+     already sends D-pad up from its stick combination (right stick click and left stick up,
+     `StickShift.h`), and `SwordButtons` keeps the left stick click from the game while the
+     scabbard is held, so the push reaches only the mod.
+   - *"Enemies who allow it"*: within 15 m, within 45 degrees of where the player looks
+     (the head's heading, `realhit::Gaze`), with `AllowStandOff` (0x20000) in their AI flags
+     at `[person+0xB8]+0x218` when those can be read, and nobody already attacking Jin (his
+     ring of incoming attacks): a fight is not a standoff. The enemies come from the mod's
+     roster (`debugtools::NearFoes`: the wave directors' members and Jin's ring, target and
+     partner). **Risk:** that roster is built for fights, so enemies who have not noticed Jin
+     may be missing from it. Every push logs the roster's count. If it is empty when enemies
+     stand in front, `any` in `standoffs.txt` lets every push with the sword in the scabbard
+     send D-pad up, and the game decides. A better source (the game's own "standoff
+     available" state: `IS_STAND_OFF_WAVE_APPROPRIATE`, or the helper's `+0xA0` state) is for
+     the probe bout.
+   - *Did the game start it*: the helper's phase leaves -1 within 3 s of the press. If not,
+     the log says the game refused, and the draw by hand is free again.
+2. **It stays in VR.** While the game starts or runs a standoff, its own cameras (the
+   approach `ADD_STANDOFF_APPROACH_CAMERA`, the face-off, the strike) count as the player's
+   camera (`KindOf` in CameraProbe.cpp, as `first_person_cameras.txt` does for chosen
+   cameras). The view then hangs on Jin's head from the headset (HeadAnchor), and no flat
+   screen opens. The floating UI (feat/floating-ui, merged into feat/alpha-next) opens its
+   screen only for `CameraKind::Scripted` (`floatui::Why::Scripted`), so it does not take over
+   either. Nothing on that branch has to change. `screen` in `standoffs.txt` keeps the old
+   virtual screen for players who are uncomfortable.
+3. **The QTE.** The wait is the koiguchi (the thumb holds the hilt up out of the mouth while
+   the left hand holds the scabbard) and the right hand still on the hilt (Y held). The game
+   plays the enemy's feints and his attack. The release is the real draw-cut (built before).
+   - *Cues* (no screen prompts): a soft tick in both controllers at each step of the
+     standoff (its helper's phase), and a strong pulse when an enemy near enters Jin's ring of
+     incoming attacks: his attack is coming. A feint may enter the ring too [guess]. The
+     game's own windup flag (`IS_TARGET_IN_STANDOFF_WINDUP`, a script field) is not found in
+     memory yet. When it is, the pulse should follow it.
+   - *A subtle highlight*: not built. The scabbard's highlight (`no_highlight.txt`) is the
+     mod's way to show the target of putting the sword away, and the standoff should not
+     reuse it. A faint glow on the hilt during the wait is left for later, if the cues are not
+     enough.
+   - **The game's timing window.** The game judges the release, not the mod. In the flat game,
+     the player holds Triangle/Y and lets go when the enemy really attacks: too early (on a
+     feint) loses, and too late he cuts Jin down. The length of the window is set by the
+     enemy's standoff behaviour script (`STANDOFF_BEHAVIOR`, `STANDOFF_ATTACK_TIME`, his
+     windup `IS_TARGET_IN_STANDOFF_WINDUP`, `BLOCKING_STAND_OFF_START_TIME`) [static names].
+     Its numbers are not read from memory yet: **no millisecond value is known.** The mod
+     logs what is needed to measure it in the bout: the time of the attack cue, of the
+     release, and how long Y was held, against a win or a loss. The mod adds its own latency:
+     one image of tracking (11 to 14 ms) and the pad's next update, and the draw-cut is
+     recognised once the hand has moved 15 cm in at least 40 ms, about 30 to 50 ms into a
+     fast draw: two or three of the game's frames at 60 fps, against a thumb on a button.
 
 ## What the game does (as far as the code shows)
 
@@ -150,7 +219,10 @@ time kills the enemy, and later skills chain more kills.
    phase changes (for step 3). From `plan probe` and `melee tags`: Jin's evaluated reason
    (30 or 46) and the ability key on the strike.
 
-2. **Simplest working version (`vr_standoff.txt`).**
+2. **Simplest working version (`standoffs.txt`, built 2026-12-03, not run yet: see
+   [STANDOFF-STATUS.md](STANDOFF-STATUS.md)).** The switch is `standoffs.txt`, on by default.
+   GameMove is not used for the strike: the strike has the body through `realhit::Finishing`,
+   since the standoff's target is not known.
    - Active = helper phase in the set the probe shows as "waiting".
    - While active and ready (step 2 of the design), hold Y through a new
      `input::HoldY(ms)`/`ReleaseY()`, modelled on `HoldLeftShoulder`, and let it through

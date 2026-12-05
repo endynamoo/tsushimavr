@@ -28,10 +28,16 @@ struct GamepadState {
 bool Start();
 void Stop();
 void Update(const GamepadState& state);
+// Which step of the mod put LT and LB down on the next Update's pad (null when up): the log
+// names them once a second while either is down (bout 167).
+void NoteSources(const char* lt, const char* lb);
 
 // Presses A or B for the player, long enough for the game to see it.
 void PressA();
 void PressB();
+// Presses START (the menu button) for the player, 120 ms: the pause menu, where the game
+// offers its own cutscene skip (skip_candidate.txt, docs/CUTSCENE-SKIP.md).
+void PressStart();
 // Holds X (the game's attack) for `ms`: a finisher (RealHit.h).
 void PressAttack(unsigned ms);
 // Lets go of X now (a held X whose move the mod refused).
@@ -41,6 +47,12 @@ void ReleaseAttack();
 void LetGoOfLbThenPressAttack(unsigned gapMs, unsigned ms, unsigned letGoMs);
 // When LB or B last went down on the pad, for the game (GetTickCount64), or 0.
 unsigned long long LastGuardPress();
+// When D-pad down (the heal, which spends Resolve) last went down on the pad, or 0.
+unsigned long long LastDpadDownPress();
+// When a button that may stand Jin up from his crouch (A, B, X, Y, LB, RB, L3, LT, RT) was
+// last down for the game, the player's or the mod's (GetTickCount64), or 0. The crouch keeper
+// (game/Sneak.h) leaves alone a crouch one of them ended.
+unsigned long long LastStandButton();
 // Whether that press was B (a dodge), not LB.
 bool LastGuardWasDodge();
 // Whether LB is down for the game now: the player's, or a hold of the mod's (also one asked
@@ -58,6 +70,23 @@ void HoldLeftShoulder(unsigned ms);
 void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms, bool keepLonger = false);
 // How much longer the mod itself holds LB (ms), 0 if it does not.
 unsigned long long LeftShoulderHoldLeft();
+// A standoff's Y (StandoffInput.h): held for `ms` from now, renewed each image while the
+// player is ready, so that Y never stays down if the standoff code stops calling.
+void HoldY(unsigned ms);
+// Lets go of the mod's Y now, and keeps Y up for `ms` (the player's own too): the release.
+void ReleaseY(unsigned ms);
+// Holds D-pad up for `ms`: the game's standoff start, from the thumb push (Standoff.h).
+void PressDpadUp(unsigned ms);
+// Holds D-pad right for `ms`: the game's own put-away of the sword, whose animation starts
+// with the flick after a fight (blade_wipe.txt, BladeWipe.h). Not the player's own D-pad right
+// (xr::StowAsked), so the mod draws the sword again if the game puts it away.
+void PressDpadRight(unsigned ms);
+// The game's sheathe gesture on the Xbox pad: D-pad right held for `holdMs` (the gesture
+// menu), the right stick pushed right from `stickFromMs` until then (sheathe). After a fight
+// the put-away starts with the blood flick (blade_wipe.txt `gesture`, BladeWipe.h).
+void SheatheGesture(unsigned holdMs, unsigned stickFromMs);
+// Holds RT fully for `ms`: the tanto's assassination, if tanto.txt says `button rt` (Tanto.h).
+void PressRightTrigger(unsigned ms);
 void PulseAttack();
 void FocusGame();
 

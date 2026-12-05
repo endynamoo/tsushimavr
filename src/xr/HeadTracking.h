@@ -3,10 +3,12 @@
 #include <cstdint>
 
 #include "game/BowGrips.h"
+#include "game/CalibrationPrompt.h"
 #include "game/CameraMath.h"
 #include "game/Reins.h"
 #include "game/TorsoGadgets.h"
 #include "game/VrBow.h"
+#include "xr/Haptics.h"
 #include "xr/RideSteer.h"
 #include "xr/SwordButtons.h"
 
@@ -19,16 +21,38 @@ namespace tsv::xr {
 // Starts a headless OpenXR session on a background thread and exposes the HMD
 // orientation. Requires the game's D3D12 device/queue (probe::Device/Queue).
 void Start();
+// Every pulse goes through one policy (xr/Haptics.h, docs/HAPTICS.md): its category says
+// whether and how strongly it is felt. Telegraphs never are.
+//
 // What the controllers do when the blade meets an attack (Clash.h): the right one, and with
-// both hands on the hilt the left one too. `scale`: how much harder it is felt (recoil.txt).
+// both hands on the hilt the left one too. `scale`: how heavy the attack was (1 a sword's
+// cut). Only the grade is known here: ClashFelt is better.
 void Clash(blade::Guard guard, bool twoHands, float scale = 1.0f);
-// One pulse for the right hand, when its blade hits somebody, 0 to 1.
+// The same by what the block code knows: the worse the guard and the heavier the attack, the
+// stronger and longer the shake (haptics::ImpactRing). Impact.
+void ClashFelt(const haptics::GuardFeel& guard, const haptics::Attack& attack);
+// Any thread (the game's damage function): the game's block damage of a hit on Jin that his
+// guard stopped. A clash just begun, or the next one, is felt as heavy as it.
+void NoteBlockDamage(float amount);
+// Any thread: Jin took `amount` of damage, of `most` health. A short heavy thud in both hands.
+void DamageTaken(float amount, float most);
+// One pulse for the right hand, when its blade hits somebody, 0 to 1. Impact.
 void HitPulse(float strength);
-// A short tick for the right hand, when its blade meets something solid (sparks.txt), 0 to 1.
-void TickPulse(float strength);
+// A hit landed: `share` of the target's health it took (below 0: not known), and whether it
+// killed (a longer tail). Impact.
+void HitLanded(float share, bool kill);
+// One pulse in both hands, 0 to 1, for `ms`: a standoff's or the focus's cue. A Telegraph
+// category is never felt.
+void CuePulse(float strength, unsigned ms,
+              haptics::Category category = haptics::Category::Interaction);
+// A short tick for the right hand, 0 to 1: a tanto's take (Interaction), or the blade meeting
+// something solid (sparks.txt; Contact).
+void TickPulse(float strength, haptics::Category category = haptics::Category::Interaction);
 // How strongly a hand's controller (0 left, 1 right) buzzes, 0 to 1. Asked for in each
-// image: it stops by itself.
+// image: it stops by itself. Contact.
 void TouchBuzz(int hand, float strength);
+// haptics.txt (the camera update reads it once a second).
+void SetHaptics(const haptics::Settings& settings);
 void Stop();
 
 bool Active();
@@ -37,12 +61,24 @@ float HeadPitchDegrees();
 bool HandPose(int hand, float position[3], float orientation[4]);
 // True while the player holds the grip (0 left, 1 right). False if that is old.
 bool GripHeld(int hand);
+// True while the player pulls a hand's trigger past half (0 left, 1 right), the VR menu's
+// aside. The blade wipe's pinch (BladeWipe.h). False if that is old.
+bool TriggerHeld(int hand);
+// True while the left grip holds the bow (BowGrips.h), whatever the trigger does.
+bool BowGripHeld();
 // The grip of that hand took a gadget (TorsoGadgets.h) and is still down: not the sword's.
 bool GadgetHasGrip(int hand);
 // The same for the left stick click.
 bool LeftStickHeld();
 // The same for a thumb on the left stick, clicked or not.
 bool LeftStickTouched();
+// The left thumb's capacitive sensors, as the pad last read them (the standoff's start,
+// StandoffInput.h RestBeat): the thumb rest's touch and the stick's touch, each -1 when the
+// controller has no such sensor (or nothing fresh was read), else 0 or 1; and how far the
+// left stick is pushed, 0 to 1. Returns false when the reading is old (all -1 then).
+bool LeftThumbSensors(int* rest, int* stickTouch, float* stick);
+// The left stick's push up, -1 to 1 (0 when the reading is old): the standoff's kick.
+float LeftStickUp();
 // True for 6 s after the player presses D-pad right, the game's way to put a weapon away.
 bool StowAsked();
 // GetTickCount64 when START or Y was last pressed, or 0.
@@ -101,14 +137,28 @@ bool LatestHead(cameramath::HeadSample* out);
 // The camera hook decides per image whether the gameplay camera is in control.
 bool ImmersiveWanted();
 
+// The floating UI (FloatingUi.h, docs/FLOATING-UI.md): on unless no_floating_ui.txt is in the
+// game folder (looked at once a second on the XR thread). Any thread.
+bool FloatingUiOn();
+
 // Player-requested recenter (hold the right stick click). The camera recenters
 // when the count changes.
 void RequestRecenter();
 uint64_t RecenterCount();
 
 // True while the player is turning with the right stick, and for a moment after
-// so the game camera's easing still counts as part of that turn.
+// so the game camera's easing still counts as part of that turn. With snap turn
+// (turn_mode.txt), also for 0.25 s after each snap.
 bool PlayerTurning();
+
+// Only the smooth turn: the right stick sent to the game, whose camera turns with it. The
+// view's heading follows the game camera's turns only then (CameraMath.h ViewHeading).
+bool SmoothTurning();
+
+// Snap turn (turn_mode.txt, Comfort.h): the turns of the view asked for since the last call,
+// in radians about the game's +Z (a snap to the right is negative); 0 if none. For the camera
+// hook, which adds it to the view's heading (ViewHeading::Turn).
+float TakeSnapTurn();
 
 // True while the player pushes the left stick, and for a second after B (dodge).
 bool PlayerMoving();
@@ -162,6 +212,9 @@ bool HeadsetTangents(float* tanH, float* tanV);
 uint64_t HeadPoseTickMs();
 uint64_t HandPoseTickMs(int hand);
 bool CutsceneDetected();
+// A cutscene's view went into Jin's eyes (docs/CUTSCENE-POV.md): a short fade from black
+// over the view (the comfort vignette's pass, made the first time this is called).
+void NoteCutsceneEyes();
 
 // Monotonic counter: increments when the XR session gains focus. Consumers
 // (proxy input/pose) reset transient state on a change — recentering or a
@@ -177,5 +230,23 @@ float StereoToeDegrees();
 float StereoHalfIpd();
 void SetStereoToe(float degrees);
 void SetStereoHalfIpd(float centimetres);
+
+// Auto calibration (docs/AUTO-CALIBRATION.md, game/AutoCalibrate.h).
+// The reach scale (reach.txt): HandPose gives each controller moved toward or away from the
+// head by it. 1 is the controllers as they are.
+void SetReachScale(float scale);
+float ReachScale();
+// A controller's grip position as tracked, before the reach scale (LOCAL space, metres).
+bool RawHandPose(int hand, float position[3]);
+// The LOCAL origin's height above the floor (STAGE space), metres; NaN if not known.
+float FloorHeightMetres();
+// One buzz in both controllers, 0 to 1, for `durationNs`.
+void CueHands(float strength, uint64_t durationNs);
+// The calibration prompt (game/CalibrationPrompt.h): whether the headset shows the game in
+// play (from Jin's eyes, not a menu or a load, with the prompt's pipeline already tried), the
+// last B press (GetTickCount64, 0 none), and what to draw (kept for 500 ms; send it again).
+bool GameInPlay();
+uint64_t BPressTick();
+void SetCalibrationPrompt(const prompt::View& view, const prompt::Panel& panel);
 
 }  // namespace tsv::xr

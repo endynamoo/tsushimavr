@@ -53,6 +53,12 @@ back, and imports the graphics settings that were kept.
 `-Install` refuses while a release is installed, and both refuse while the game runs.
 `-GameDir` and `-GraphicsKey` are for tests with another folder and another registry key.
 
+## A public release (the launcher installs it)
+
+`tools\dev_release.ps1 -Ref <sha> -Tag v0.1.0-alpha-rc2` writes `tag: <tag>` into the manifest, the zip `TsushimaVR-<tag>.zip` and puts the launcher next to it as
+`TsushimaVR-<tag>.exe`. On GitHub, make the release with that same tag (a pre-release while alpha) and upload both: the zip as it is, and the exe renamed to `TsushimaVR.exe`. GitHub each asset its SHA-256 (`digest`), which the launcher checks before it installs the; the launcher finds the release through the API and installs the `TsushimaVR-*.zip`
+(docs/LAUNCHER-DESIGN.md, "Install and update"). Never reuse a tag for other files.
+
 ## What it does not show
 
 - **A different PC.** The prerequisites (ViGEmBus, the Visual C++ runtime, an OpenXR

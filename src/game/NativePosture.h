@@ -276,4 +276,68 @@ private:
     float weight_ = 0.0f;
 };
 
+// --- The game's crouch (its button, not the player's own) -----------------------------------
+// The owner, 2026-12-04: "When you press crouch (the button, not physically crouching), the
+// camera ramps down way too much, and our auto-centering seems overridden by something else."
+// Both came from his hips: standing they are about 95 cm over his root, and everything upright
+// (and with it the auto-centre, CentreJin) needed more than 70 (HipsHighSafely), so the game's
+// crouch turned it off, and the view followed his head down, leaned forward and all.
+//   - Upright and the auto-centre now run with his hips over kHipsCrouched: the game's crouch.
+//     Lower is a roll or a hard landing (24 to 34 cm in rolls, NativeClimb.h), and a roll is
+//     the game's anyway (RollGate).
+//   - The view's height: in the game's crouch the drawn head is kept at least as high as it
+//     stands, less `maxDrop` (0: not at all). The player's own head (the headset) decides how
+//     low the view goes; crouching for real still lowers it, and his legs (NativeLegs.h).
+//   - Bout 174: the game's crouch holds his hips at 68 to 71 cm, so a line at 70 read the crouch
+//     as starting and ending several times a second ("the game's crouch STARTS ... ends (hips
+//     70 cm up)"), and his standing head was learnt from crouched frames (131 to 137 cm, not
+//     about 160). Standing and walking are 90 to 98: the line is now 82, between the two.
+inline constexpr float kHipsTall = 82.0f;      // cm over his root: standing (or walking)
+inline constexpr float kHipsCrouched = 40.0f;  // the game's crouch is above this
+inline constexpr float kGameCrouchDrop = 0.0f; // cm the view may follow the game's crouch
+
+inline bool UprightAllowed(float hips, float upZ, bool rolling) {
+    return std::isfinite(hips) && hips > kHipsCrouched && std::isfinite(upZ) && upZ > 0.95f &&
+           !rolling;
+}
+
+// The drawn head's height over his root while he stands tall, learnt, and the height the view
+// uses: the head's own, except in the game's crouch on foot.
+class StandingHead {
+public:
+    static constexpr float kLearn = 1.0f;  // s: how quickly it follows a standing head
+
+    // `hips`, `head`: heights over his root (cm); `onFoot`: not riding, climbing, rolling,
+    // in the air, or in one of the game's moves. Returns the head height to use.
+    float Update(float hips, float head, bool onFoot, float dt, float maxDrop = kGameCrouchDrop) {
+        crouched_ = false;
+        if (!std::isfinite(hips) || !std::isfinite(head) || !onFoot) {
+            return head;
+        }
+        if (hips > kHipsTall) {
+            const float share = known_ && dt > 0.0f && dt <= 0.5f
+                                    ? 1.0f - std::exp(-dt / kLearn)
+                                    : known_ ? 0.0f : 1.0f;
+            standing_ += (head - standing_) * share;
+            known_ = true;
+            return head;
+        }
+        if (!known_ || !(hips > kHipsCrouched)) {
+            return head;
+        }
+        const float floor = standing_ - std::fmax(0.0f, maxDrop);
+        crouched_ = head < floor;
+        return crouched_ ? floor : head;
+    }
+
+    bool known() const { return known_; }
+    float standing() const { return standing_; }
+    bool crouched() const { return crouched_; }  // the last Update raised it
+
+private:
+    bool known_ = false;
+    float standing_ = 0.0f;
+    bool crouched_ = false;
+};
+
 }  // namespace tsv::nativeposture

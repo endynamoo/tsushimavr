@@ -13,10 +13,14 @@
 #include <thread>
 #include <vector>
 
+#include <safetyhook.hpp>
+
 #include "common/Log.h"
+#include "debug/AllFoes.h"
 #include "debug/DebugFormat.h"
 #include "game/AnimalKind.h"
 #include "game/GameMove.h"
+#include "game/RealHit.h"
 #include "platform/Probe.h"
 
 namespace tsv::debugtools {
@@ -57,6 +61,14 @@ uintptr_t g_directors[kMostDirectors] = {};
 
 std::mutex g_ringLock;
 SwingRing g_ring;
+
+// AllFoesNear's source (AllFoes.h): every character the game adds to its world, and takes out.
+allfoes::Registry g_world;
+safetyhook::MidHook g_addHook, g_takeHook;
+std::atomic<bool> g_worldHooked{false};
+
+void OnAddToWorld(safetyhook::Context& ctx) { g_world.Add(ctx.rcx); }
+void OnTakeFromWorld(safetyhook::Context& ctx) { g_world.Remove(ctx.rcx); }
 
 bool Read(uintptr_t address, void* out, size_t size) {
     if (address < 0x10000) {
@@ -291,6 +303,21 @@ void KeepPlaces(const Roster& r) {
         std::memcpy(p.at[p.count], r.at[i], sizeof(p.at[0]));
         ++p.count;
     }
+    // And the world's list (AllFoesNear): the enemies the census does not have, such as the
+    // intro beach's scripted Mongols fighting the samurai (bout 160: "no enemy was known near
+    // Jin" at 19:55:20 and 19:55:22).
+    if (!r.jinKnown) return;
+    static NearFoe world[kMostPeople];
+    const int n = AllFoesNear(world, kMostPeople, allfoes::kDefaultRadius, nullptr);
+    for (int i = 0; i < n && p.count < kMostPeople; ++i) {
+        if (world[i].aware) continue;  // the census's, above
+        p.who[p.count] = world[i].who;
+        p.names[p.count] = animal::Name(world[i].archetype);
+        p.at[p.count][0] = r.jinAt[0] + world[i].dx;
+        p.at[p.count][1] = r.jinAt[1] + world[i].dy;
+        p.at[p.count][2] = r.jinAt[2] + world[i].dz;
+        ++p.count;
+    }
 }
 
 const Places* PlacesAt(uint64_t ms) {
@@ -394,6 +421,45 @@ std::vector<std::wstring> SwitchFiles() {
     FindClose(find);
     std::sort(names.begin(), names.end());
     return names;
+}
+
+// --- Every character in the world (AllFoesNear) ------------------------------------------------
+
+bool SameBytes(uintptr_t rva, const uint8_t* bytes, size_t size) {
+    uint8_t now[16] = {};
+    return size <= sizeof(now) && Read(g_base + rva, now, size) && std::memcmp(now, bytes, size) == 0;
+}
+
+// The add and take functions, hooked only if their code and both vtables' slots are as on the
+// pinned build (AllFoes.h). Without them AllFoesNear has the census only, as before.
+void HookWorld() {
+    const bool code = SameBytes(allfoes::kAddToWorld, allfoes::kAddCode, sizeof(allfoes::kAddCode)) &&
+                      SameBytes(allfoes::kTakeFromWorld, allfoes::kTakeCode, sizeof(allfoes::kTakeCode));
+    bool slots = true;
+    for (const uintptr_t vt : {animal::kStepVtable, animal::kStepSwapVtable}) {
+        slots = slots &&
+                Get<uintptr_t>(g_base + vt + allfoes::kAddSlot, 0) == g_base + allfoes::kAddToWorld &&
+                Get<uintptr_t>(g_base + vt + allfoes::kTakeSlot, 0) == g_base + allfoes::kTakeFromWorld;
+    }
+    if (code && slots) {
+        g_addHook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + allfoes::kAddToWorld),
+                                           &OnAddToWorld);
+        g_takeHook = safetyhook::create_mid(
+            reinterpret_cast<void*>(g_base + allfoes::kTakeFromWorld), &OnTakeFromWorld);
+        if (!g_addHook || !g_takeHook) {
+            g_addHook = {};
+            g_takeHook = {};
+        }
+    }
+    g_worldHooked.store(static_cast<bool>(g_addHook) && static_cast<bool>(g_takeHook));
+    Log("debug: the world's characters (every enemy, aware of Jin or not, for the standoff and "
+        "Mushin): hooks at +0x%llX and +0x%llX %s",
+        static_cast<unsigned long long>(allfoes::kAddToWorld),
+        static_cast<unsigned long long>(allfoes::kTakeFromWorld),
+        g_worldHooked.load() ? "ready"
+        : !code              ? "NOT ready (the code differs): the census only"
+        : !slots             ? "NOT ready (the vtables differ): the census only"
+                             : "NOT ready (the hook failed): the census only");
 }
 
 // --- The thread -------------------------------------------------------------------------------
@@ -575,6 +641,7 @@ void Start(const std::wstring& dir) {
     }
     g_dir = dir;
     g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    HookWorld();
     g_thread = std::thread(Loop);
     Log("debug: ready (sync_marks.txt, enemy_census.txt, jin_states.txt and miss_mark.txt turn "
         "them on; docs/DEBUG-TOOLS.md)");
@@ -587,6 +654,9 @@ void Stop() {
     if (g_thread.joinable()) {
         g_thread.join();
     }
+    g_worldHooked.store(false);
+    g_addHook = {};
+    g_takeHook = {};
 }
 
 void NoteDirector(uintptr_t director) {
@@ -622,6 +692,173 @@ int EnemyPlaces(float (*out)[3], int most) {
         std::memcpy(out[n++], roster.at[i], sizeof(out[0]));
     }
     return n;
+}
+
+int NearFoes(NearFoe* out, int most, int* everyone) {
+    static Roster roster;  // large: not on the stack of the pose job's thread
+    static std::mutex lock;
+    std::lock_guard guard(lock);
+    Build(&roster);
+    *everyone = roster.count;
+    int n = 0;
+    for (int i = 0; i < roster.count && n < most; ++i) {
+        const Person& p = roster.people[i];
+        if (p.life == 3 || !(p.health > 0.0f)) {
+            continue;
+        }
+        NearFoe& f = out[n++];
+        f = NearFoe{};
+        f.dx = roster.at[i][0] - roster.jinAt[0];
+        f.dy = roster.at[i][1] - roster.jinAt[1];
+        const uintptr_t ai = Get<uintptr_t>(p.who + 0xB8, 0);
+        f.flagsKnown = ai >= 0x10000 && Read(ai + 0x218, &f.flags, sizeof(f.flags));
+        f.attacking = p.incoming && !p.waits;
+        f.who = p.who;
+    }
+    return n;
+}
+
+int AllFoesNear(NearFoe* out, int most, float radius, FoeCount* count) {
+    static Roster roster;  // large: not on the stack
+    static uintptr_t world[allfoes::Registry::kSize];
+    static std::mutex lock;
+    std::lock_guard guard(lock);
+    FoeCount local;
+    FoeCount& k = count ? *count : local;
+    k = FoeCount{};
+    k.hooked = g_worldHooked.load(std::memory_order_relaxed);
+    Build(&roster);
+    k.roster = roster.count;
+    if (!roster.jinKnown || !out || most <= 0) {
+        return 0;
+    }
+    const int learned = realhit::HostileSide();
+    int n = 0;
+    auto put = [&](uintptr_t who, const allfoes::Candidate& c, bool attacking) {
+        if (n >= most) return;
+        NearFoe& f = out[n++];
+        f = NearFoe{};
+        f.who = who;
+        f.dx = c.dx;
+        f.dy = c.dy;
+        f.dz = c.dz;
+        f.aware = c.inRoster;
+        f.archetype = c.archetype;
+        f.attacking = attacking;
+        const uintptr_t ai = Get<uintptr_t>(who + 0xB8, 0);
+        f.flagsKnown = ai >= 0x10000 && Read(ai + 0x218, &f.flags, sizeof(f.flags));
+        ++(c.inRoster ? k.aware : k.unaware);
+    };
+    auto read = [&](uintptr_t who, const float at[3], bool inRoster) {
+        allfoes::Candidate c;
+        c.person = true;
+        c.inRoster = inRoster;
+        c.dx = at[0] - roster.jinAt[0];
+        c.dy = at[1] - roster.jinAt[1];
+        c.dz = at[2] - roster.jinAt[2];
+        c.archetype = Get<int32_t>(who + animal::kArchetype, -1);
+        c.archetypeFlags = animal::Flags(c.archetype);
+        c.health = Get<float>(who + kHealth, -1.0f);
+        c.life = Get<int32_t>(who + gamemove::kLifeState, -9);
+        c.side = realhit::SideOfPerson(who);
+        c.hostileSide = learned;
+        c.ally = learned != 0 && (c.side == 1 || c.side == 2) && c.side != learned;
+        return c;
+    };
+    // The census's first: they fight Jin.
+    for (int i = 0; i < roster.count; ++i) {
+        const Person& p = roster.people[i];
+        const allfoes::Candidate c = read(p.who, roster.at[i], true);
+        if (allfoes::Judge(c, radius) == allfoes::Verdict::Foe) {
+            put(p.who, c, p.incoming && !p.waits);
+        }
+    }
+    // Then everyone else the game has in its world.
+    const int seen = k.hooked ? g_world.Snapshot(world, allfoes::Registry::kSize) : 0;
+    k.world = seen;
+    for (int i = 0; i < seen && n < most; ++i) {
+        const uintptr_t who = world[i];
+        if (!who || who == roster.jin) continue;
+        bool known = false;
+        for (int j = 0; j < roster.count && !known; ++j) {
+            known = roster.people[j].who == who;
+        }
+        if (known || !IsPerson(who)) continue;  // a freed one has another vtable (or none)
+        float at[3] = {};
+        if (!Read(who + kPlace, at, sizeof(at)) || !std::isfinite(at[0] + at[1] + at[2])) continue;
+        if (!(allfoes::Flat(at[0] - roster.jinAt[0], at[1] - roster.jinAt[1]) <= radius)) {
+            continue;  // before the rest is read
+        }
+        const allfoes::Candidate c = read(who, at, false);
+        if (allfoes::Judge(c, radius) == allfoes::Verdict::Foe) {
+            put(who, c, false);
+        }
+    }
+    k.listed = n;
+    return n;
+}
+
+int AlliesNear(NearFoe* out, int most, float radius, FoeCount* count) {
+    static Roster roster;  // large: not on the stack (for Jin's place)
+    static uintptr_t world[allfoes::Registry::kSize];
+    static std::mutex lock;
+    std::lock_guard guard(lock);
+    FoeCount local;
+    FoeCount& k = count ? *count : local;
+    k = FoeCount{};
+    k.hooked = g_worldHooked.load(std::memory_order_relaxed);
+    Build(&roster);
+    k.roster = roster.count;
+    if (!roster.jinKnown || !out || most <= 0 || !k.hooked) {
+        return 0;
+    }
+    const int learned = realhit::HostileSide();
+    const int seen = g_world.Snapshot(world, allfoes::Registry::kSize);
+    k.world = seen;
+    int n = 0;
+    for (int i = 0; i < seen && n < most; ++i) {
+        const uintptr_t who = world[i];
+        if (!who || who == roster.jin || !IsPerson(who)) continue;
+        float at[3] = {};
+        if (!Read(who + kPlace, at, sizeof(at)) || !std::isfinite(at[0] + at[1] + at[2])) continue;
+        allfoes::Candidate c;
+        c.person = true;
+        c.dx = at[0] - roster.jinAt[0];
+        c.dy = at[1] - roster.jinAt[1];
+        c.dz = at[2] - roster.jinAt[2];
+        if (!(allfoes::Flat(c.dx, c.dy) <= radius)) continue;
+        c.archetype = Get<int32_t>(who + animal::kArchetype, -1);
+        c.archetypeFlags = animal::Flags(c.archetype);
+        c.health = Get<float>(who + kHealth, -1.0f);
+        c.life = Get<int32_t>(who + gamemove::kLifeState, -9);
+        c.side = realhit::SideOfPerson(who);
+        c.hostileSide = learned;
+        if (allfoes::JudgeAlly(c, radius) != allfoes::Verdict::Foe) continue;
+        NearFoe& f = out[n++];
+        f = NearFoe{};
+        f.who = who;
+        f.dx = c.dx;
+        f.dy = c.dy;
+        f.dz = c.dz;
+        f.aware = false;
+        f.archetype = c.archetype;
+    }
+    k.listed = n;
+    k.unaware = n;
+    return n;
+}
+
+bool InFight(uintptr_t who) {
+    static Roster roster;  // large: not on the stack
+    static std::mutex lock;
+    std::lock_guard guard(lock);
+    Build(&roster);
+    for (int i = 0; i < roster.count; ++i) {
+        if (roster.people[i].who == who) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void OnMissButton() {

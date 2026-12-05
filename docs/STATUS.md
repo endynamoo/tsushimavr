@@ -1,5 +1,11 @@
 # Current status
 
+> **Released 2026-12-05 as v0.1.263, the open alpha.** The intro mission is cut from the alpha:
+> play it **flat** (the launcher's Flat preset) until you are in the open world, then switch to VR
+> and play the open world. Report which missions work and which break on GitHub issues. The
+> developer is back Monday to patch the intro mission and the reported issues.
+
+
 Moved from the README on 2026-12-01, when the README became the clips and a timeline.
 Last brought up to date: the night of 2026-12-01.
 
@@ -289,7 +295,11 @@ second, with no restart. Delete a file to return to the default.
 | `ride_steer.txt` | `<straight band> <turn rate> <lead>` for the left stick on the horse: how close to straight ahead holds its heading (degrees, `0` to `45`, default `20`), how fast a push fully to the side turns it (degrees a second, `10` to `360`, default `90`; `0` steers from the horse's own heading, as before), and how far the held heading may run ahead of the horse (degrees, `5` to `90`, default `30`) |
 | `shadow_distance.txt` | How many times further the sun's shadows reach, `0.5` to `4` (default `2`; `1` is the game's own) |
 | `grass_detail.txt` | How many times further the detailed grass reaches, `1` to `4` (default `4`; `1` is the game's own) |
-| `hud.txt` | The game's HUD in VR: the edges of the image (where the HUD is) on a quad in front of you, clear in the middle, which follows the head lazily. `name = number` lines, all optional: `distance` (m, `1.4`), `size` (degrees wide, `46`; or `scale`, times that), `band` (part of each side kept, `0.24`), `opacity` (`0.95`), `key` (`0` off; up to `0.9` drops darker pixels), `reanchor` (seconds looking elsewhere before it comes back, `3`; `0` only by angle), `threshold` (degrees turned before it comes back at once, `30`), `smooth` (seconds, `0.35`), `tilt` (degrees below the eyes, `-6`), `follow_pitch` (`1`). Read again when saved |
+| `cutscene_arms.txt` | The player's share of Jin's calm arms in a cutscene from his eyes, `0` to `1` (default `0.5`; `0` is off) ([CUTSCENE-POV.md](CUTSCENE-POV.md#arms)) |
+| `hud.txt` | The game's HUD in VR: the edges of the image (where the HUD is) in front of you, clear in the middle, following the head lazily. Shown in play with the floating UI (`docs/FLOATING-UI.md`, on unless `no_floating_ui.txt`) whether or not the file is there; with it off, only with the file. `name = number` lines, all optional: `distance` (m, `1.4`), `size` (degrees wide, `46`; or `scale`, times that), `band` (part of each side kept, `0.24`), `opacity` (`0.95`), `key` (`0` off; up to `0.9` drops darker pixels), `reanchor` (seconds looking elsewhere before it comes back, `3`; `0` only by angle), `threshold` (degrees turned before it comes back at once, `30`), `smooth` (seconds, `0.35`), `tilt` (degrees below the eyes, `-6`), `follow_pitch` (`1`), `layout` (`1`: five parts, each on a quad of its own around the view; `0`: the band, one quad), `spread` (how far the parts are from the middle, `0.5` to `2`, `1`), `bottom` and `top` (degrees from the head to the rows of parts, `-27` and `2`), `mask` (how much the game's UI pass must change a pixel for it to be HUD, `0.03`; `docs/FLOATING-UI.md`, the HUD split). `key` is now `0.6` and only used for an image with no copy from before the UI pass. Read again when saved |
+| `no_floating_ui.txt` | Turns the floating UI off (`docs/FLOATING-UI.md`): menus, the map and cutscenes on the old small screen fixed where the headset was centred, and the HUD only with `hud.txt` |
+| `no_hud_split.txt` | Read at start. Leaves out the HUD split (`docs/FLOATING-UI.md`): no hooks on the game's command lists, no copy of the image from before its UI pass; the HUD's parts then use the key (bright pixels only) |
+| `floating_screen.txt` | The floating UI's screen. `name = number` lines, all optional: `distance` (m, `2.2`), `width` (m, `2.4`), `curve` (`1`; `0` flat), `drop` (degrees below the eyes, `10`), `follow_angle` (degrees, `60`), `follow_after` (seconds, `2`; `0` only placed when it opens), `follow_move` (m, `0.75`), `reopen_gap` (seconds, `1`), `smooth` (seconds, `0.45`). Read again when saved |
 | `neck_offset.txt` | `<back> <down>` from the eyes to the base of the neck in cm (default `10.5 14.7`) |
 | `no_sword_draw.txt` | Give the sword and its buttons back to the game |
 | `no_sword_hold.txt` | Leave what he holds where the game puts it |
@@ -299,13 +309,16 @@ second, with no restart. Delete a file to return to the default.
 | `force_pull_speed.txt` | How fast dropped items come to your hand, `20` to `1000` cm/s (default `290`) |
 | `realistic_grab.txt` | Pick things up only within 45 cm, with no force pull |
 | `no_highlight.txt` | Never light up the scabbard |
+| `no_sword_body.txt` | Let the drawn katana go through Jin's own body (docs/SWORD-BODY.md) |
 | `no_ground_rays.txt` | Land dropped items level, at the height of Jin's feet |
 | `no_blade_stick.txt` | Never stick the katana in the ground |
 | `show_head.txt` | Show Jin's head |
 | `no_view_fill.txt` | Use square pixels instead of filling the headset's view |
 | `cutscene_hold.txt` | Use the game's own camera on the virtual screen |
+| `no_cutscene_pov.txt` | Never show a cutscene from Jin's eyes ([CUTSCENE-POV.md](CUTSCENE-POV.md)) |
+| `cutscene_skip.txt` | Hold A 2 s to skip a cutscene: on with no file; `off`, or its numbers ([CUTSCENE-SKIP.md](CUTSCENE-SKIP.md)) |
 
-Other trigger files in the source are diagnostics: the launcher's Debug tab lists them, and
+Other trigger files in the source are diagnostics: the launcher's Debug page (with `launcher_dev.txt`) lists them, and
 [docs/DEBUG-TOOLS.md](DEBUG-TOOLS.md) says how to run a debug bout and read its log, crash
 dump and video with `tools/debug/`.
 The launcher, `TsushimaVR.exe`, changes the settings in this table, and those in
@@ -388,7 +401,7 @@ sending a PR. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 - [Proxy body plan](PROXY-BODY-PLAN.md) / [IK body design](IK-BODY-DESIGN.md)
 - [Research](RESEARCH.md) — game facts, reference projects, licenses
 - [RE notes](RE-NOTES.md) — signatures, offsets, structures (per game build)
-- [Debug tools](DEBUG-TOOLS.md) — the launcher's Debug tab, a debug bout step by step, and
+- [Debug tools](DEBUG-TOOLS.md) — the launcher's Debug page, a debug bout step by step, and
   the scripts that read its log, crash dump and video (`tools/debug/`)
 - [Builds](BUILDS.md) — pinned game builds and compatibility
 - [Signatures](SIGNATURES.md) / [Pointer chains](POINTER-CHAINS.md) — finding every

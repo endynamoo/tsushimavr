@@ -1,4 +1,4 @@
-﻿cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.25)
 
 project(tsushimavr LANGUAGES C CXX)
 
@@ -17,16 +17,24 @@ add_library(tsushimavr SHARED
     src/common/Ini.cpp
     src/core/GameBuild.cpp
     src/game/AudioProbe.cpp
+    src/game/GameSound.cpp
     src/game/CameraProbe.cpp
+    src/game/CutsceneSkipGame.cpp
+    src/game/SkipSeekProbe.cpp
+    src/game/SkipProbeGame.cpp
+    src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
     src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
     src/game/FakeAttack.cpp
     src/game/StandoffProbe.cpp
+    src/game/Mushin.cpp
+    src/game/Standoff.cpp
     src/game/MoreAttackers.cpp
     src/game/WaveTrace.cpp
     src/game/MoreEnemies.cpp
+    src/game/SneakNotice.cpp
     src/game/RoomMove.cpp
     src/game/BlockHit.cpp
     src/game/ArrowDeflect.cpp
@@ -47,10 +55,17 @@ add_library(tsushimavr SHARED
     src/platform/CrashGuard.cpp
     src/platform/DriverStack.cpp
     src/platform/DrawTrace.cpp
+    src/render/HudSplit.cpp
     src/render/FrameCapture.cpp
     src/render/Highlight.cpp
+    src/render/CalibrationPanel.cpp
+    src/render/SkipRing.cpp
+    src/render/VrMenuPanel.cpp
     src/render/GadgetMesh.cpp
+    src/render/GameDepthCopy.cpp
     src/render/Sparks.cpp
+    src/render/Vignette.cpp
+    src/render/ControllerPainter.cpp
     src/render/ShaderSet.cpp
     src/render/PoseTrace.cpp
     src/platform/MemoryScan.cpp
@@ -73,7 +88,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette skip_ring controller_overlay vr_menu)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -150,6 +165,7 @@ target_link_libraries(tsushimavr PRIVATE
     d3dcompiler
     dxgi
     setupapi
+    ole32
 )
 
 add_subdirectory(externals/ViGEmClient)
@@ -316,13 +332,124 @@ set_target_properties(camera_math_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the floating UI's screen and its switch (src/xr/FloatingUi.h, header
+# only). Run:
+#   build\bin\floating_ui_selftest.exe
+add_executable(floating_ui_selftest tests/floating_ui_selftest.cpp)
+target_include_directories(floating_ui_selftest PRIVATE src)
+target_compile_options(floating_ui_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(floating_ui_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(floating_ui_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for young Jin's rig and the game's stopped time in play (src/game/HeroRig.h,
+# src/xr/FreezePrompt.h, header only; docs/FLASHBACK.md). Run:
+#   build\bin\hero_rig_selftest.exe
+add_executable(hero_rig_selftest tests/hero_rig_selftest.cpp)
+target_include_directories(hero_rig_selftest PRIVATE src)
+target_compile_options(hero_rig_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(hero_rig_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the HUD split's rules (src/render/HudSplitRules.h, header only). Run:
+#   build\bin\hud_split_selftest.exe
+add_executable(hud_split_selftest tests/hud_split_selftest.cpp)
+target_include_directories(hud_split_selftest PRIVATE src)
+target_compile_options(hud_split_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(hud_split_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for POV cutscenes (src/game/CutscenePov.h, header only). Run:
+#   build\bin\cutscene_pov_selftest.exe
+add_executable(cutscene_pov_selftest tests/cutscene_pov_selftest.cpp)
+target_include_directories(cutscene_pov_selftest PRIVATE src)
+target_compile_options(cutscene_pov_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(cutscene_pov_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the cutscene skip (src/game/CutsceneSkip.h, header only): the held A,
+# its run and the ring's place. Run:
+#   build\bin\cutscene_skip_selftest.exe
+add_executable(cutscene_skip_selftest tests/cutscene_skip_selftest.cpp)
+target_include_directories(cutscene_skip_selftest PRIVATE src)
+target_compile_options(cutscene_skip_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(cutscene_skip_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the skip probe (src/game/SkipProbe.h, header only): skip_probe.txt, where a
+# native's function is in the script's code, the descriptor check, the table of calls and the
+# windows. Run:
+#   build\bin\skip_probe_selftest.exe
+add_executable(skip_probe_selftest tests/skip_probe_selftest.cpp)
+target_include_directories(skip_probe_selftest PRIVATE src)
+target_compile_options(skip_probe_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(skip_probe_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the game's own sounds (src/game/GameSoundLogic.h, header only): the
+# settings in mushin_sound.txt, the sound probe's window and the focus's steps. Run:
+#   build\bin\game_sound_selftest.exe
+add_executable(game_sound_selftest tests/game_sound_selftest.cpp)
+target_include_directories(game_sound_selftest PRIVATE src)
+target_compile_options(game_sound_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(game_sound_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the HUD in VR (src/xr/HudLayout.h, header only). Run:
 #   build\bin\hud_layout_selftest.exe
 add_executable(hud_layout_selftest tests/hud_layout_selftest.cpp)
 target_include_directories(hud_layout_selftest PRIVATE src)
 target_compile_options(hud_layout_selftest PRIVATE /permissive- /utf-8 /W3)
-target_compile_definitions(hud_layout_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_compile_definitions(hud_layout_selftest PRIVATE _CRT_SECURE_NO_WARNINGS
+    TSUSHIMAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 set_target_properties(hud_layout_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the game's UI in the eyes out of a fight (src/xr/WorldUi.h). Run:
+#   build\bin\world_ui_selftest.exe
+add_executable(world_ui_selftest tests/world_ui_selftest.cpp)
+target_include_directories(world_ui_selftest PRIVATE src)
+target_compile_options(world_ui_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(world_ui_selftest PRIVATE _CRT_SECURE_NO_WARNINGS
+    TSUSHIMAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+set_target_properties(world_ui_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for sneaking: the crouch read from his hips and its keeper (src/game/Sneak.h).
+# Run:
+#   build\bin\sneak_selftest.exe
+add_executable(sneak_selftest tests/sneak_selftest.cpp)
+target_include_directories(sneak_selftest PRIVATE src)
+target_compile_options(sneak_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(sneak_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(sneak_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -407,7 +534,7 @@ set_target_properties(native_posture_selftest PROPERTIES
 
 # Offline checks for the D3D12 draw trace's records and summary (header only). Run:
 #   build\bin\draw_trace_selftest.exe
-add_executable(draw_trace_selftest tests/draw_trace_selftest.cpp)
+add_executable(draw_trace_selftest tests/draw_trace_selftest.cpp tests/draw_trace_vtable.cpp)
 target_include_directories(draw_trace_selftest PRIVATE src)
 target_compile_options(draw_trace_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(draw_trace_selftest PROPERTIES
@@ -438,12 +565,90 @@ set_target_properties(standoff_probe_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for choosing what a grip takes by nearness and the palm's way (header only).
+# Run: build/bin/grab_choice_selftest.exe
+add_executable(grab_choice_selftest tests/grab_choice_selftest.cpp)
+target_include_directories(grab_choice_selftest PRIVATE src)
+target_compile_options(grab_choice_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(grab_choice_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the tanto: tanto.txt, which blade a grip takes, its draw and put-away,
+# its hits and the assassination's trigger (header only). Run:
+#   build/bin/tanto_selftest.exe
+add_executable(tanto_selftest tests/tanto_selftest.cpp)
+target_include_directories(tanto_selftest PRIVATE src)
+target_compile_options(tanto_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(tanto_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Mushin, the focus (header only). Run:
+#   build\bin\mushin_selftest.exe
+add_executable(mushin_selftest tests/mushin_selftest.cpp)
+target_include_directories(mushin_selftest PRIVATE src)
+target_compile_options(mushin_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for every enemy near Jin, aware or not, and one stab one body (header only). Run:
+#   build\bin\all_foes_selftest.exe
+add_executable(all_foes_selftest tests/all_foes_selftest.cpp)
+target_include_directories(all_foes_selftest PRIVATE src)
+target_compile_options(all_foes_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(all_foes_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for standoffs in VR, the pure part (header only). Run:
+#   build\bin\standoff_input_selftest.exe
+add_executable(standoff_input_selftest tests/standoff_input_selftest.cpp)
+target_include_directories(standoff_input_selftest PRIVATE src)
+target_compile_options(standoff_input_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(standoff_input_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for hiding what comes close to the eye in the saddle (header only). Run:
 #   build\bin\near_cull_selftest.exe
 add_executable(near_cull_selftest tests/near_cull_selftest.cpp)
 target_include_directories(near_cull_selftest PRIVATE src)
 target_compile_options(near_cull_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(near_cull_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the near plane of the mod's views (header only). Run:
+#   build\bin\view_near_selftest.exe
+add_executable(view_near_selftest tests/view_near_selftest.cpp)
+target_include_directories(view_near_selftest PRIVATE src)
+target_compile_options(view_near_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(view_near_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the eye anchor: the camera's one resolver (header only). Run:
+#   buildin\eye_anchor_selftest.exe
+add_executable(eye_anchor_selftest tests/eye_anchor_selftest.cpp)
+target_include_directories(eye_anchor_selftest PRIVATE src)
+target_compile_options(eye_anchor_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(eye_anchor_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -548,6 +753,40 @@ set_target_properties(blade_touch_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for what the drawn katana's rays stop at (blade_layers.txt). Run:
+#   build\bin\blade_layers_selftest.exe
+add_executable(blade_layers_selftest tests/blade_layers_selftest.cpp)
+target_include_directories(blade_layers_selftest PRIVATE src)
+target_compile_options(blade_layers_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(blade_layers_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the drawn katana that stops at Jin's own body (no_sword_body.txt). Run:
+#   build\bin\sword_body_selftest.exe
+add_executable(sword_body_selftest tests/sword_body_selftest.cpp)
+target_include_directories(sword_body_selftest PRIVATE src)
+target_compile_options(sword_body_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(sword_body_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the scabbard and the tanto's sheath as physical things and weapons
+# (Scabbard.h, scabbard.txt). Run:
+#   build\bin\scabbard_selftest.exe
+add_executable(scabbard_selftest tests/scabbard_selftest.cpp)
+target_include_directories(scabbard_selftest PRIVATE src)
+target_compile_options(scabbard_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(scabbard_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the sparks where the blade meets solid things (sparks.txt). Run:
 #   build\bin\contact_sparks_selftest.exe
 add_executable(contact_sparks_selftest tests/contact_sparks_selftest.cpp)
@@ -576,6 +815,17 @@ add_executable(hilt_anchor_selftest tests/hilt_anchor_selftest.cpp)
 target_include_directories(hilt_anchor_selftest PRIVATE src)
 target_compile_options(hilt_anchor_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(hilt_anchor_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for wiping the blade with the left hand (blade_wipe.txt). Run:
+#   build\bin\blade_wipe_selftest.exe
+add_executable(blade_wipe_selftest tests/blade_wipe_selftest.cpp)
+target_include_directories(blade_wipe_selftest PRIVATE src)
+target_compile_options(blade_wipe_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(blade_wipe_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -641,6 +891,38 @@ set_target_properties(sparks_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the comfort options (src/xr/Comfort.h: turn_mode.txt's snap turn and
+# comfort_vignette.txt's vignette), and the vignette drawn on the software device. Run:
+#   build\bin\comfort_selftest.exe
+add_executable(comfort_selftest tests/comfort_selftest.cpp src/render/Vignette.cpp src/render/ShaderSet.cpp)
+target_include_directories(comfort_selftest PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(comfort_selftest tsv_shaders)
+target_compile_definitions(comfort_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(comfort_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(comfort_selftest PRIVATE d3d12 d3dcompiler dxgi)
+set_target_properties(comfort_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the controller overlay (src/render/ControllerOverlay.h, header only: its
+# packing, layout and fills), and the overlay drawn on the software device as the shader draws
+# it. With a path, it also writes the drawn 1920 x 1080 image there as a .bmp. Run:
+#   build\bin\controller_overlay_selftest.exe [preview.bmp]
+add_executable(controller_overlay_selftest tests/controller_overlay_selftest.cpp
+               src/render/ControllerPainter.cpp src/render/ShaderSet.cpp)
+target_include_directories(controller_overlay_selftest PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(controller_overlay_selftest tsv_shaders)
+target_compile_definitions(controller_overlay_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(controller_overlay_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(controller_overlay_selftest PRIVATE d3d12 d3dcompiler dxgi)
+set_target_properties(controller_overlay_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for physical blocks. Run:
 #   build\bin\block_selftest.exe
 add_executable(block_selftest tests/block_selftest.cpp)
@@ -669,6 +951,17 @@ add_executable(recoil_selftest tests/recoil_selftest.cpp)
 target_include_directories(recoil_selftest PRIVATE src)
 target_compile_options(recoil_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(recoil_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the one haptics policy (src/xr/Haptics.h, docs/HAPTICS.md). Run:
+#   build\bin\haptics_selftest.exe
+add_executable(haptics_selftest tests/haptics_selftest.cpp)
+target_include_directories(haptics_selftest PRIVATE src)
+target_compile_options(haptics_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(haptics_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -743,6 +1036,23 @@ set_target_properties(gadget_mesh_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the game's depth (render/GameDepth.h, render/GameDepthCopy.h,
+# docs/GAME-DEPTH-PLAN.md): the projection's math, the copy of a depth plane of the game's format,
+# and the gadget meshes hidden behind it, on the software device. Run:
+#   build\bin\game_depth_selftest.exe          (TSV_D3D12_DEBUG=1: with the debug layer)
+add_executable(game_depth_selftest tests/game_depth_selftest.cpp src/render/GameDepthCopy.cpp
+               src/render/GadgetMesh.cpp src/render/ShaderSet.cpp)
+target_include_directories(game_depth_selftest PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(game_depth_selftest tsv_shaders)
+target_compile_definitions(game_depth_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(game_depth_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(game_depth_selftest PRIVATE d3d12 d3dcompiler dxgi ole32)
+set_target_properties(game_depth_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for heavy swings (header only). Run:
 #   build\bin\heavy_swing_selftest.exe
 add_executable(heavy_swing_selftest tests/heavy_swing_selftest.cpp)
@@ -776,12 +1086,34 @@ set_target_properties(shadow_distance_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for steady render (header only). Run:
+#   build\bin\steady_render_selftest.exe
+add_executable(steady_render_selftest tests/steady_render_selftest.cpp)
+target_include_directories(steady_render_selftest PRIVATE src)
+target_compile_options(steady_render_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(steady_render_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for more attackers at once (header only). Run:
 #   build\bin\more_attackers_selftest.exe
 add_executable(more_attackers_selftest tests/more_attackers_selftest.cpp)
 target_include_directories(more_attackers_selftest PRIVATE src)
 target_compile_options(more_attackers_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(more_attackers_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for more enemies in story battles, intro_horde.txt (header only). Run:
+#   build\bin\intro_horde_selftest.exe
+add_executable(intro_horde_selftest tests/intro_horde_selftest.cpp)
+target_include_directories(intro_horde_selftest PRIVATE src)
+target_compile_options(intro_horde_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(intro_horde_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -880,6 +1212,18 @@ set_target_properties(reins_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for getting on and off the horse with the reins: the mount press on foot,
+# the grip carried into the saddle, and the dismount after letting go (header only). Run:
+#   buildinein_mount_selftest.exe
+add_executable(rein_mount_selftest tests/rein_mount_selftest.cpp)
+target_include_directories(rein_mount_selftest PRIVATE src)
+target_compile_options(rein_mount_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(rein_mount_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Jin's hands on the reins: the reins' ends from the horse's joints, the
 # fist, the game's hand and the made one, and the hold's easing and letting go (header only).
 # Run:
@@ -888,6 +1232,31 @@ add_executable(rein_anchor_selftest tests/rein_anchor_selftest.cpp)
 target_include_directories(rein_anchor_selftest PRIVATE src)
 target_compile_options(rein_anchor_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(rein_anchor_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the loose reins of bout 131: the steering curve, dead zone, recentring
+# and gallop, and the reins following the hands (the soft reach, the rein ends pinned on the
+# horse) (header only). Run:
+#   build\bin\rein_hands_selftest.exe
+add_executable(rein_hands_selftest tests/rein_hands_selftest.cpp)
+target_include_directories(rein_hands_selftest PRIVATE src)
+target_compile_options(rein_hands_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(rein_hands_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the rein attach probe (rein_attach_probe.txt): the file, the 4 s on and
+# off, the bytes a try writes and the riding/on-foot field diff (header only). Run:
+#   build\bin\rein_attach_probe_selftest.exe
+add_executable(rein_attach_probe_selftest tests/rein_attach_probe_selftest.cpp)
+target_include_directories(rein_attach_probe_selftest PRIVATE src)
+target_compile_options(rein_attach_probe_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(rein_attach_probe_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -908,16 +1277,33 @@ set_target_properties(torso_gadgets_selftest PROPERTIES
 # The launcher, TsushimaVR.exe: settings, the headset's runtime, VR or flat, the game's
 # graphics settings, and Steam. It is installed next to the game with the uninstall
 # script, which is copied here under its installed name.
-add_executable(tsushimavr_launcher WIN32 src/launcher/Launcher.cpp)
-target_include_directories(tsushimavr_launcher PRIVATE src)
+add_executable(tsushimavr_launcher WIN32 src/launcher/Launcher.cpp src/launcher/PreGameCalibration.cpp src/launcher/Launcher.rc)
+target_include_directories(tsushimavr_launcher PRIVATE src ${openxr_SOURCE_DIR}/include)
+# The version the launcher shows under its name ("Alpha 0.1.0 · build <commit>"), and the
+# commit it was built from. CMake runs again after each commit (HEAD's log is a configure
+# dependency), so the hash stays current.
+set(TSUSHIMAVR_VERSION "0.1.0")
+set(TSUSHIMAVR_COMMIT "")
+find_package(Git QUIET)
+if(GIT_FOUND)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short=7 HEAD WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                    OUTPUT_VARIABLE TSUSHIMAVR_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --absolute-git-dir WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                    OUTPUT_VARIABLE TSV_GIT_DIR OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(TSV_GIT_DIR AND EXISTS "${TSV_GIT_DIR}/logs/HEAD")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${TSV_GIT_DIR}/logs/HEAD")
+    endif()
+endif()
 target_compile_definitions(tsushimavr_launcher PRIVATE
     WIN32_LEAN_AND_MEAN
     NOMINMAX
     UNICODE
     _UNICODE
+    TSUSHIMAVR_VERSION="${TSUSHIMAVR_VERSION}"
+    TSUSHIMAVR_COMMIT="${TSUSHIMAVR_COMMIT}"
 )
 target_compile_options(tsushimavr_launcher PRIVATE /permissive- /utf-8 /W3)
-target_link_libraries(tsushimavr_launcher PRIVATE bcrypt comctl32 shell32 ole32 advapi32 version dxgi dwmapi uxtheme)
+target_link_libraries(tsushimavr_launcher PRIVATE bcrypt comctl32 shell32 ole32 advapi32 version dxgi dwmapi uxtheme winhttp d3d11 openxr_loader)
 # The static runtime: the launcher has to start even when the Visual C++ runtime is
 # missing, so that it can say so.
 set_property(TARGET tsushimavr_launcher PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -932,6 +1318,8 @@ add_custom_command(TARGET tsushimavr_launcher POST_BUILD
         "${CMAKE_SOURCE_DIR}/tools/uninstall.ps1" "${OUTPUT_DIR}/TsushimaVR-uninstall.ps1"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_SOURCE_DIR}/tools/uninstall.bat" "${OUTPUT_DIR}/TsushimaVR-uninstall.bat"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_SOURCE_DIR}/tools/safe_mode.bat" "${OUTPUT_DIR}/TsushimaVR-safe-mode.bat"
     COMMENT "Copying the uninstall script"
 )
 
@@ -974,15 +1362,116 @@ set_target_properties(debug_tools_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for auto calibration's pure part: the T-pose, holding it, the measurements,
+# the reach scale, the chase camera's offset and the files (header only). Run:
+#   build\bin\auto_calibrate_selftest.exe
+add_executable(auto_calibrate_selftest tests/auto_calibrate_selftest.cpp)
+target_include_directories(auto_calibrate_selftest PRIVATE src)
+target_compile_options(auto_calibrate_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(auto_calibrate_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(auto_calibrate_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the calibration prompt: its states (shown at the start, skipped by B or
+# after 20 s, "Done"), where the panel goes, its corners in an eye, and its image (header
+# only). Run:
+#   build\bin\calibration_prompt_selftest.exe
+add_executable(calibration_prompt_selftest tests/calibration_prompt_selftest.cpp)
+target_include_directories(calibration_prompt_selftest PRIVATE src)
+target_compile_options(calibration_prompt_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(calibration_prompt_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the launcher (header only). With the source folder, it also checks
 # that the mod reads every setting the launcher writes, and that the uninstall script
 # removes it. Run:
 #   build\bin\launcher_selftest.exe
 add_executable(launcher_selftest tests/launcher_selftest.cpp)
+# Offline checks for the launcher's installer and update check (Installer.h, Archive.h,
+# Json.h): hashes, DEFLATE, zips, GitHub's release list, versions, and installs into a fake
+# game folder with fake network and files. With a release zip it also installs that. Run:
+#   build\bin\installer_selftest.exe [path\to\TsushimaVR-*.zip]
+add_executable(installer_selftest tests/installer_selftest.cpp)
+target_include_directories(installer_selftest PRIVATE src)
+target_compile_definitions(installer_selftest PRIVATE TSUSHIMAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_compile_options(installer_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(installer_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
 target_include_directories(launcher_selftest PRIVATE src)
 target_compile_definitions(launcher_selftest PRIVATE TSUSHIMAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_compile_options(launcher_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(launcher_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the VR menu (src/game/VrMenu.h, docs/VR-MENU.md): the prayer clap's
+# thresholds, its hold, what keeps it from firing (a sword, a two-handed grip), the menu's
+# states and tabs, where the panel goes, and its pages (render/VrMenuImage.h, generated from
+# ControlsTable.h by tools/vr_menu_image.py). Run:
+#   build\bin\vr_menu_selftest.exe
+add_executable(vr_menu_selftest tests/vr_menu_selftest.cpp)
+target_include_directories(vr_menu_selftest PRIVATE src)
+target_compile_options(vr_menu_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(vr_menu_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the prayer pose (src/game/PrayerPose.h, docs/VR-MENU.md): its words, its
+# ease in and out, where Jin's hands go while the VR menu is open, and the blend. Run:
+#   build\bin\prayer_pose_selftest.exe
+add_executable(prayer_pose_selftest tests/prayer_pose_selftest.cpp)
+target_include_directories(prayer_pose_selftest PRIVATE src)
+target_compile_options(prayer_pose_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(prayer_pose_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the launcher's Controls page (src/launcher/ControlsTable.h): no label twice,
+# every row in a context and with a gesture, its setting one of the launcher's, the lines short,
+# and the controls_seen flag's round trip through the State file. Run:
+#   build\bin\controls_guide_selftest.exe
+add_executable(controls_guide_selftest tests/controls_guide_selftest.cpp)
+target_include_directories(controls_guide_selftest PRIVATE src)
+target_compile_options(controls_guide_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(controls_guide_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the blade in the right hand (HeldBlade.h): the katana's numbers kept, and
+# the tanto's reverse grip at walls, the ground, Jin's body, blocks and its fall. Run:
+#   build/bin/held_blade_selftest.exe
+add_executable(held_blade_selftest tests/held_blade_selftest.cpp)
+target_include_directories(held_blade_selftest PRIVATE src)
+target_compile_options(held_blade_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(held_blade_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the swing rays cast on the game's own threads (RayBatch.h, bout 163). Run:
+#   build/bin/ray_batch_selftest.exe
+add_executable(ray_batch_selftest tests/ray_batch_selftest.cpp)
+target_include_directories(ray_batch_selftest PRIVATE src)
+target_compile_options(ray_batch_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(ray_batch_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

@@ -1,27 +1,40 @@
+[![TsushimaVR trailer: the beach charge, finishers and the end card](assets/trailer.gif)](https://github.com/endynamoo/tsushimavr/releases/download/v0.1.263/TsushimaVR-trailer.mp4)
+
+*Click for the full trailer with sound (47 s).*
+
 # Tsushima VR
 
-**Calling testers and early adopters:** clone it or try the launcher EXE, and tell me how it
-feels. **Players: stand by just one more day.** I'm finishing the jank and the standoffs, so
-you can jump into combat and tell me how it feels, while the rolling alpha kicks in and there
-is always something new to test.
+## The open alpha is released: v0.1.263
 
-**If Flat2VR discord mods see this, please look at my autoban from your server.**
-
-> **Development build, not a player release yet.** This repository is pre-alpha source.
-> The open alpha will be a zip with a launcher (see [docs/INSTALL.md](docs/INSTALL.md)).
+**Download:** [TsushimaVR v0.1.263](https://github.com/endynamoo/tsushimavr/releases/tag/v0.1.263): the launcher and the zip, with the install steps on the release page.
 
 A **VR-first conversion of Ghost of Tsushima: Director's Cut** (PC): first person in a
 headset, Jin's own body following yours, and a katana you draw, swing, block and parry
 with your hands.
 
-**Open alpha: Friday, 2026-12-04.** · **Last update: the Alpha v0.1 release candidate, the
-night of 2026-12-03.** · **Total working hours so far: 69(nice).**
+**This marks the open alpha as released.** · **Total working hours: 89.**
+
+### How to play the alpha
+
+- **The intro mission is cut from the alpha.** It does not play cleanly in VR yet (its
+  tutorials and its first standoff get stuck). Play it **flat**: pick the **Flat** preset in
+  the launcher (screen, mod off), until you are in the open world.
+- **Then switch to VR** in the launcher and play the open world: fight, explore, ride, and try
+  the story and side missions.
+- **Tell us what breaks and what doesn't:** which missions work in VR and which don't. Please
+  [open an issue](https://github.com/endynamoo/tsushimavr/issues/new) with the launcher's
+  report, the mission's name, and what happened.
+
+**I'll be back Monday** to patch the intro mission and the issues you report. Thank you for
+testing.
 
 ## Alpha v0.1 release candidate (2026-12-03)
 
 **Download:** [TsushimaVR-alpha-v0.1.0-rc1.zip](https://github.com/endynamoo/tsushimavr/releases/tag/v0.1.0-alpha-rc1)
 (the release page has the install steps). Tested as a new player would install it, started
-from the launcher.
+from the launcher. Tick **Auto update (recommended)** on the launcher's home screen to join the
+rolling alpha: the newest bug fixes and features install themselves as they ship (see
+[docs/INSTALL.md](docs/INSTALL.md#updates)).
 
 **If you can see Jin's head or helmet in the headset, something is wrong:** please
 [open an issue](https://github.com/endynamoo/tsushimavr/issues/new) with the launcher's report
@@ -251,7 +264,7 @@ is better for every report.
 | Tester | Roles |
 |---|---|
 | notagameaddict | Tester, QA, Designer |
-| phoenx | Tester, QA, Designer |
+| phoenx | Tester, QA, Designer, Software Engineer |
 
 <!-- CHANGELOG:BEGIN -->
 <!-- CHANGELOG:END -->

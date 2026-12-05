@@ -15,7 +15,10 @@
 #include "game/AnimalKind.h"
 #include "game/BladeBlock.h"
 #include "game/ContactSparks.h"
+#include "game/CutsceneSkipGame.h"
+#include "game/Mushin.h"
 #include "game/NativeDrop.h"
+#include "game/RealHit.h"
 #include "game/Recoil.h"
 #include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
@@ -66,8 +69,11 @@ struct Weapon {
     int32_t type = -1;     // the game's type of it, or -1
 };
 
-// Windows that opened or closed, from any thread, for the camera update to pick up.
-constexpr int kPending = 16;
+// Windows that opened or closed, from any thread, for the camera update to pick up. Every
+// fighter's, allies' too, until TakeWindows keeps the enemies near Jin: in a big fight (the
+// intro's beach, bout 133) 16 could be overwritten before a camera update took them, and a
+// block now waits for its window (MayPressBeforeWindow).
+constexpr int kPending = 64;
 std::atomic<uint64_t> g_pending[kPending];  // the weapon, and bit 0 = open
 std::atomic<uint32_t> g_pendingNext{0};
 std::atomic<bool> g_gameParry{false};
@@ -195,6 +201,25 @@ float Swing(double now) {
     return fastest;
 }
 
+// For the clash in the controllers (xr/Haptics.h): how good the guard was, and what hit it.
+haptics::GuardFeel FeelOf(blade::Guard guard, bool twoHands, float off, float along,
+                          float swing) {
+    haptics::GuardFeel feel;
+    feel.guard = guard;
+    feel.twoHands = twoHands;
+    feel.off = off;
+    feel.along = along;
+    feel.swing = swing;
+    return feel;
+}
+
+haptics::Attack AttackOf(int32_t type, float length, const float move[3]) {
+    haptics::Attack attack;
+    attack.mass = recoil::Mass(recoil::ClassOf(type, length));
+    attack.speed = std::sqrt(move[0] * move[0] + move[1] * move[1] + move[2] * move[2]);
+    return attack;
+}
+
 SafetyHookInline g_hook;
 uintptr_t g_base = 0;
 std::atomic<bool> g_ready{false};
@@ -204,6 +229,10 @@ uintptr_t g_jin = 0;
 bool g_twoHands = false;
 float g_hilt[3] = {}, g_tip[3] = {};
 ULONGLONG g_bladeTick = 0;
+// A held scabbard or sheath (SetHeldGuard), and whether the blade's ends are its now.
+bool g_second = false;
+float g_secondFrom[3] = {}, g_secondTo[3] = {};
+bool g_bladeIsSecond = false;
 Weapon g_weapons[kWeapons];
 LARGE_INTEGER g_frequency{};
 float g_before = 0.0f;  // Jin's health at the last hit that could have been met
@@ -422,12 +451,28 @@ void Look(Weapon* weapon, double now) {
     const float from[3] = {m[12] + way[0] * low, m[13] + way[1] * low, m[14] + way[2] * low};
     const float tip[3] = {m[12] + way[0] * high, m[13] + way[1] * high, m[14] + way[2] * high};
     weapon->motion.Add(now, m + 12, way);
+    // A held scabbard guards too (Scabbard.h): whichever of it and the blade is nearer.
+    const float* hilt = g_hilt;
+    const float* end = g_tip;
+    if (g_second && !g_bladeIsSecond) {
+        const float middle[3] = {0.5f * (from[0] + tip[0]), 0.5f * (from[1] + tip[1]),
+                                 0.5f * (from[2] + tip[2])};
+        const auto nearest = [&](const float* a, const float* b) {
+            return std::fmin(blade::PointToBlade(middle, a, b),
+                             std::fmin(blade::PointToBlade(from, a, b),
+                                       blade::PointToBlade(tip, a, b)));
+        };
+        if (nearest(g_secondFrom, g_secondTo) < nearest(g_hilt, g_tip)) {
+            hilt = g_secondFrom;
+            end = g_secondTo;
+        }
+    }
     if (weapon->length > kPoleLength) {
         // Its point: whichever end is nearer the player's blade.
-        weapon->approach.Update(now, std::fmin(blade::PointToBlade(from, g_hilt, g_tip),
-                                               blade::PointToBlade(tip, g_hilt, g_tip)));
+        weapon->approach.Update(now, std::fmin(blade::PointToBlade(from, hilt, end),
+                                               blade::PointToBlade(tip, hilt, end)));
     }
-    weapon->recent.Add(now, blade::Cross(weapon->motion, from, tip, g_hilt, g_tip, low));
+    weapon->recent.Add(now, blade::Cross(weapon->motion, from, tip, hilt, end, low));
 }
 
 // The one to follow it with: its own, or the one that was not used for longest.
@@ -482,6 +527,13 @@ void TakeWindows(uintptr_t jin, double now) {
         if (dx * dx + dy * dy + dz * dz > kNearJin * kNearJin) {
             continue;
         }
+        // An ally's swing at a Mongol beside Jin is no attack on him (Sides.h).
+        if (realhit::IsAlly(owner)) {
+            continue;
+        }
+        if (open && realhit::IsEnemy(owner)) {
+            realhit::NoteFoe(owner);  // he fights beside Jin: the aim and the tell know him
+        }
         Weapon* weapon = Follow(address);
         if (open && !weapon->open) {
             weapon->openedAt = now;
@@ -496,6 +548,21 @@ void TakeWindows(uintptr_t jin, double now) {
             weapon->landed = false;
         }
         weapon->open = open;
+    }
+}
+
+// A block that waits for its attack's hit window (BladeBlock.h MayPressBeforeWindow): how
+// many, said at most every 5 s.
+uint32_t g_early = 0;
+double g_earlyLog = 0.0;
+void NoteEarly(uintptr_t owner, double now) {
+    ++g_early;
+    if (now - g_earlyLog >= 5.0) {
+        g_earlyLog = now;
+        Log("parry: %u block(s) waited for the attack's hit window (no LB before it; the last "
+            "by %llX)",
+            g_early, static_cast<unsigned long long>(owner));
+        g_early = 0;
     }
 }
 
@@ -549,6 +616,14 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     if (guard == blade::Guard::None || (weapon->pressed && guard == blade::Guard::Block)) {
         return;
     }
+    // Its window as the weapon has it now, too, in case the event was not taken yet.
+    uint8_t windowByte = 0;
+    const bool windowOpen = weapon->open || (ReadValue(weapon->weapon + kWindow, &windowByte) &&
+                                             windowByte == 1);
+    if (!blade::MayPressBeforeWindow(guard, windowOpen, byPoint)) {
+        NoteEarly(owner, now);
+        return;
+    }
     const float lead = g_lead[guard == blade::Guard::Perfect ? 0
                               : guard == blade::Guard::Soft  ? 1
                                                              : 2]
@@ -575,7 +650,7 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     {
         // Before the press, so that it is never newer than the time the pad gives LB.
         std::lock_guard lock(g_guardFoesLock);
-        g_guardFoes.Note(owner, GetTickCount64());
+        g_guardFoes.Note(owner, GetTickCount64(), guard == blade::Guard::Block);
     }
     if (upgrade) {
         // Let go of the block for a moment, so the game sees a new press: its parry. A soft
@@ -588,7 +663,15 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     }
     NoteGuard(weapon, owner, guard, false, now);
     if (!g_recoil.load(std::memory_order_relaxed)) {
-        xr::Clash(guard, g_twoHands);  // with recoil.txt, when it lands (Land)
+        // With recoil.txt, when it lands (Land).
+        float mine[3];
+        TipVelocity(mine);
+        const float into = -(mine[0] * at.move[0] + mine[1] * at.move[1] + mine[2] * at.move[2]);
+        const float theirs = std::sqrt(at.move[0] * at.move[0] + at.move[1] * at.move[1] +
+                                       at.move[2] * at.move[2]);
+        xr::ClashFelt(FeelOf(guard, g_twoHands, at.off, at.along,
+                             theirs >= blade::kMoving ? std::fmax(0.0f, into / theirs) : swing),
+                      AttackOf(weapon->type, weapon->length, at.move));
     }
     Log("parry: LB%s for %s by %llX, %s %.0f ms into its window, %.0f ms before they meet: %s "
         "(%.1f cm apart, %.1f deg from a right angle, swing %.0f cm/s, turned %.0f deg, %s)",
@@ -612,6 +695,22 @@ Met MetBy(const Weapon* weapon, uintptr_t owner, blade::Guard guard, Source sour
     for (int k = 0; k < 3; ++k) {
         met.at[k] = crossed ? at.at[k] : 0.5f * (g_hilt[k] + g_tip[k]);
         met.move[k] = crossed ? at.move[k] : 0.0f;
+    }
+    if (crossed) {
+        met.off = at.off;
+        met.along = at.along;
+    }
+    // The blade's swing into the attack: against the way the enemy's blade moved, if known,
+    // else its fastest just now.
+    met.swing = Swing(Now());
+    const float theirs = std::sqrt(met.move[0] * met.move[0] + met.move[1] * met.move[1] +
+                                   met.move[2] * met.move[2]);
+    if (theirs >= blade::kMoving && std::isfinite(theirs)) {
+        float mine[3];
+        TipVelocity(mine);
+        const float into =
+            -(mine[0] * met.move[0] + mine[1] * met.move[1] + mine[2] * met.move[2]) / theirs;
+        met.swing = std::isfinite(into) ? std::fmax(0.0f, into) : met.swing;
     }
     if (weapon) {
         met.type = weapon->type;
@@ -654,6 +753,9 @@ void Land(Weapon* weapon, uintptr_t owner, double now) {
 void TakeBlocked(double now) {
     for (std::atomic<uintptr_t>& slot : g_blocked) {
         const uintptr_t attacker = slot.exchange(0, std::memory_order_acquire);
+        if (attacker) {
+            realhit::NoteAttackerOfJin(attacker);  // the game blocked his hit on Jin
+        }
         if (!attacker || !HasBlade()) {
             continue;
         }
@@ -695,6 +797,7 @@ bool Meets(uintptr_t request) {
     if (owner == g_jin) {
         return false;
     }
+    realhit::NoteAttackerOfJin(owner);  // his hit is on Jin: an enemy (Sides.h)
     Weapon* weapon = Follow(address);
     const double now = Now();
     if (g_gameParry.load(std::memory_order_relaxed) && weapon->pressed &&
@@ -837,6 +940,11 @@ bool g_slowFromDodge = false;  // the window came after B
 void UpdateSlowMotion() {
     float scale = NAN;
     const bool known = g_base && ReadValue(g_base + slowmotion::kTimeScale, &scale);
+    // The focus slot (the standoff's kick, Mushin) slows the game's time too: only a scale
+    // under it is the game's own slow motion (Mushin.h GameOwnScale).
+    if (known) {
+        scale = mushin::GameOwnScale(scale, clockslot::FocusScale());
+    }
     const ULONGLONG now = GetTickCount64();
     std::lock_guard guard(g_slowLock);
     const bool was = g_slow.slow();
@@ -891,6 +999,11 @@ bool SlowMotion() {
     return g_scaleKnown ? g_slow.slow() : false;
 }
 
+float GameTimeScale() {
+    float scale = NAN;
+    return g_base && ReadValue(g_base + slowmotion::kTimeScale, &scale) ? scale : NAN;
+}
+
 void CounterUsed() {
     g_perfectTick.store(0, std::memory_order_relaxed);
     std::lock_guard guard(g_slowLock);
@@ -900,6 +1013,11 @@ void CounterUsed() {
 swing::Guarding GuardingFor(uintptr_t target) {
     std::lock_guard lock(g_guardFoesLock);
     return g_guarding.For(target, GetTickCount64());
+}
+
+bool PressWasOnlyBlocks(unsigned long long press) {
+    std::lock_guard lock(g_guardFoesLock);
+    return g_guardFoes.OnlyBlocks(press);
 }
 
 swing::GuardFor GuardWasFor(uintptr_t target, unsigned long long press, uintptr_t* foe) {
@@ -964,18 +1082,9 @@ void Show(const Met& in) {
         g_met.number = number;
         g_metTime = Now();
     }
-    // A heavy or fast weapon is felt more.
-    float scale = 1.0f, strength = 1.0f, settle = recoil::kSettle;
-    if (RecoilOn(&strength, &settle)) {
-        recoil::Hit hit;
-        hit.guard = in.guard;
-        hit.twoHands = in.twoHands;
-        hit.weapon = recoil::ClassOf(in.type, in.length);
-        hit.speed = std::sqrt(in.move[0] * in.move[0] + in.move[1] * in.move[1] +
-                              in.move[2] * in.move[2]);
-        scale = recoil::Plan(hit, strength, settle).felt;
-    }
-    xr::Clash(in.guard, in.twoHands, scale);
+    // The worse the guard and the heavier the weapon, the harder it is felt (xr/Haptics.h).
+    xr::ClashFelt(FeelOf(in.guard, in.twoHands, in.off, in.along, in.swing),
+                  AttackOf(in.type, in.length, in.move));
 }
 
 void SetRecoil(bool on, float strength, float settle) {
@@ -1032,6 +1141,18 @@ bool Clashes(uintptr_t person) {
     return false;
 }
 
+void SetHeldGuard(const float* from, const float* to) {
+    const bool was = g_second;
+    g_second = from && to && std::isfinite(from[0] + from[1] + from[2] + to[0] + to[1] + to[2]);
+    if (g_second) {
+        std::memcpy(g_secondFrom, from, sizeof(g_secondFrom));
+        std::memcpy(g_secondTo, to, sizeof(g_secondTo));
+    }
+    if (g_second != was) {
+        Log("block: a held scabbard %s", g_second ? "guards too (scabbard.txt)" : "guards no more");
+    }
+}
+
 void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
     UpdateSlowMotion();
     g_thread.store(GetCurrentThreadId(), std::memory_order_relaxed);
@@ -1059,6 +1180,12 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
         const float health = Health();
         CheckSlip(g_swordLeftWhy.load(std::memory_order_relaxed), health, health, true);
     }
+    // No blade in the hand: a held scabbard is the stand-in (Scabbard.h).
+    g_bladeIsSecond = (!hilt || !tip) && g_second;
+    if (g_bladeIsSecond) {
+        hilt = g_secondFrom;
+        tip = g_secondTo;
+    }
     if (!hilt || !tip) {
         if (g_bladeTick != 0) {
             for (Weapon& weapon : g_weapons) {
@@ -1081,7 +1208,7 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
             continue;
         }
         const uintptr_t owner = OwnerOf(weapon.weapon);
-        if (tick - weapon.tick > kFollowMs || !owner || owner == jin) {
+        if (tick - weapon.tick > kFollowMs || !owner || owner == jin || realhit::IsAlly(owner)) {
             weapon = Weapon();
         } else {
             Look(&weapon, now);

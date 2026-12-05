@@ -1,0 +1,100 @@
+#pragma once
+
+#include <cmath>
+
+// The game's UI in the eyes, out of a fight (docs/FLOATING-UI.md, "Prompts in the world").
+//
+// The owner, 2026-12-04 (bout 174): "You can't see quest objectives, and you can't see where
+// the interact symbols are. We need those on for now, since we don't have the VR
+// implementation for them." The HUD split gives the eyes the world without the game's UI
+// layer (HudSplitRules.h CleanWorld), so what the game draws IN the world (the interact
+// prompts over things, the objective's marker and its distance, the guiding wind's prompts,
+// the enemies' awareness meters) was in neither the eyes nor the HUD's quads.
+//
+// Now, out of a fight, the UI pass's own pixels are drawn over each eye's world again: the
+// same mask as the HUD's quads (shaders/hud.hlsl: only what the UI pass changed, no black
+// bars, no layer over the whole image), but over the part of the image the quads do NOT show
+// (the middle; the five parts stay on the quads, so nothing is shown twice). Each eye's
+// image is the game's camera for that eye (AER), so the game drew its markers for that eye
+// and they land where they belong in the world. In a fight (the game's fight flag, or an
+// enemy of the census near or attacking) the eyes go back to the clean world: no glints and
+// no telegraphs in VR (docs/COMBAT-DESIGN.md). Between the two it eases (Ease).
+//
+// Header only, no Windows or D3D: tests/world_ui_selftest.cpp.
+namespace tsv::worldui {
+
+inline constexpr float kFightHold = 3.0f;    // s a fight is still a fight after its last sign
+inline constexpr float kFightRadius = 15.0f; // m: a census enemy this near is a fight
+
+// What says "a fight" this moment.
+struct Signs {
+    bool gameFlag = false;   // the game's fight flag on Jin (roommove::GameFight)
+    float nearest = -1.0f;   // m to the nearest living enemy of the census, -1 for none
+    int attacking = 0;       // census enemies attacking now
+};
+
+inline bool FightNow(const Signs& s, float radius) {
+    return s.gameFlag || s.attacking > 0 ||
+           (s.nearest >= 0.0f && std::isfinite(s.nearest) && s.nearest <= radius);
+}
+
+// A fight lasts kFightHold after its last sign, so the UI does not blink in and out in the
+// lulls of one (an enemy steps back, the flag drops for a frame).
+class FightHold {
+public:
+    bool Update(bool now, float dt) {
+        if (now) {
+            left_ = kFightHold;
+        } else if (dt > 0.0f && std::isfinite(dt)) {
+            left_ = left_ > dt ? left_ - dt : 0.0f;
+        }
+        return left_ > 0.0f;
+    }
+    bool fight() const { return left_ > 0.0f; }
+
+private:
+    float left_ = 0.0f;
+};
+
+// Whether the UI is wanted in the eyes: `prompts` on, and not in a fight unless `fightClean`
+// is off.
+inline bool Wanted(bool prompts, bool fightClean, bool fight) {
+    return prompts && !(fightClean && fight);
+}
+
+// The UI's share in the eyes, 0 to 1: it moves linearly over `time` seconds toward the goal,
+// and is given out smoothed (no pop at either end). time <= 0: at once.
+class Ease {
+public:
+    float Update(bool on, float dt, float time) {
+        const float goal = on ? 1.0f : 0.0f;
+        if (!(time > 0.0f) || !std::isfinite(dt)) {
+            t_ = goal;
+        } else if (dt > 0.0f) {
+            const float step = dt / time;
+            t_ = t_ < goal ? (t_ + step < goal ? t_ + step : goal)
+                           : (t_ - step > goal ? t_ - step : goal);
+        }
+        return value();
+    }
+    float value() const { return t_ * t_ * (3.0f - 2.0f * t_); }
+    float linear() const { return t_; }
+
+private:
+    float t_ = 0.0f;
+};
+
+// The mode passed to shaders/hud.hlsl (mask.w): 0 the HUD's quads (the parts), 1 the eyes with
+// the quads shown (everything but the parts), 2 the eyes without the quads (the whole image).
+inline float EyesMode(bool quadsShown) { return quadsShown ? 1.0f : 2.0f; }
+
+// The shader's `where` for a pixel, as hud.hlsl computes it (for the test): `quads` is the
+// HUD's own (the parts or the band, 0 to 1).
+inline float Where(float quads, float mode) {
+    auto saturate = [](float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); };
+    float where = quads + (1.0f - 2.0f * quads) * saturate(mode);  // lerp(q, 1 - q, mode)
+    where = where + (1.0f - where) * saturate(mode - 1.0f);         // lerp(where, 1, mode - 1)
+    return where;
+}
+
+}  // namespace tsv::worldui

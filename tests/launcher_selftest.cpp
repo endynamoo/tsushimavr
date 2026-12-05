@@ -73,8 +73,11 @@ void TestTable() {
     int tested = 0;
     for (const Setting& s : Settings()) tested += s.tested ? 1 : 0;
     // 9, 14 from the fights of 2026-12-02, and 7 of 2026-12-03 (enemies and VR swings, horse);
-    // for the alpha the owner's five camera and stereo files, and not infinite_arrows.txt.
-    Check("table: the tested settings", tested == 34);
+    // for the alpha the owner's five camera and stereo files, and not infinite_arrows.txt;
+    // and standoffs.txt and blade_wipe.txt (on by default, the owner's rule); prop_hits.txt (2026-12-04).
+    // intro_horde.txt (2026-12-04, on by default: the owner's rule). tanto.txt (2026-12-04).
+    // mushin.txt (2026-12-04, Mushin: on by default, the owner's rule).
+    Check("table: the tested settings", tested == 41);
     for (const wchar_t* file : {L"anchors.txt", L"open_hand.txt", L"fingers.txt", L"hand_touch.txt",
                                 L"self_touch.txt", L"room_scale.txt", L"real_hits.txt",
                                 L"physical_blocks.txt", L"stereo_on.txt"}) {
@@ -203,10 +206,11 @@ void TestFiles() {
         Check("defaults: read back from their files",
               FromFile(s, FileWanted(s, Default(s)), FileText(s, Default(s))).on == Default(s).on);
     }
-    // The tested files are the defaults: as many as the table marks tested (34 for the alpha).
+    // The tested files are the defaults: as many as the table marks tested (40 for the alpha:
+    // tanto.txt and Mushin).
     size_t testedCount = 0;
     for (const Setting& s : Settings()) testedCount += s.tested ? 1 : 0;
-    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 34);
+    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 41);
     Check("defaults: no file means the mod's own off, not the default",
           !FromFile(on, false, "").on && Default(on).on);
 
@@ -230,6 +234,69 @@ void TestFiles() {
     Value second = Default(curve);
     second.numbers[1] = 20.0f;
     Check("files: a second that is not the default", FileWanted(curve, second));
+
+    // Auto calibration (docs/AUTO-CALIBRATION.md): saving keeps the head anchor's measured
+    // numbers, writes the tested ones into a new or empty file, and leaves others as before.
+    const Setting& boom = *Find(L"camera_boom.txt");
+    const Value boomOn = Default(boom);
+    Check("calibrated: the head anchor's three", boom.calibrated && Find(L"camera_eye.txt")->calibrated &&
+                                                     Find(L"camera_up.txt")->calibrated);
+    Check("calibrated: not the stereo's", !Find(L"stereo_ipd.txt")->calibrated &&
+                                              !Find(L"stereo_toe.txt")->calibrated);
+    Check("calibrated: a new file gets the tested number", SaveText(boom, boomOn, false, "") == "300\n");
+    Check("calibrated: an empty one too", SaveText(boom, boomOn, true, " \r\n") == "300\n");
+    Check("calibrated: measured numbers are kept", SaveText(boom, boomOn, true, "287\n") == "287\n");
+    Check("calibrated: others are written as before",
+          SaveText(attackers, Default(attackers), true, "1 1\n") == attackers.content);
+    Check("calibrated: numbers as before", SaveText(pull, Default(pull), true, "500\n") == FileText(pull, Default(pull)));
+    const Setting& reach = *Find(L"reach.txt");
+    Check("calibrated: no reach file by default", !FileWanted(reach, Default(reach)));
+    const Value scaled = FromFile(reach, true, "0.92\n");
+    Check("calibrated: the reach scale is read", scaled.numbers[0] == 0.92f && FileWanted(reach, scaled));
+    Check("calibrated: a wild reach scale is the default", FromFile(reach, true, "3\n").numbers[0] == 1.0f);
+    const Setting& gesture = *Find(L"auto_calibrate.txt");
+    Check("calibrated: the gesture is off until tried", !gesture.tested && !Default(gesture).on);
+    Check("calibrated: the launcher's request is a development switch", InList(DevSwitches(), kCalibrateFile));
+    // Comfort's choices (turn_mode.txt, comfort_vignette.txt): no file is the first, each other
+    // is its line, and a file with something else is kept as it is.
+    const Setting* turn = Find(L"turn_mode.txt");
+    const Setting* vignette = Find(L"comfort_vignette.txt");
+    const Setting* fade = Find(L"snap_fade.txt");
+    Check("comfort: the three settings", turn && vignette && fade);
+    if (!turn || !vignette || !fade) return;
+    Check("comfort: on the Movement tab", turn->tab == Tab::Movement && vignette->tab == Tab::Movement &&
+                                              fade->tab == Tab::Movement);
+    Check("comfort: choices", turn->kind == Kind::Choice && turn->choices && turn->choices->size() >= 3 &&
+                                  vignette->kind == Kind::Choice && vignette->choices &&
+                                  vignette->choices->size() == 4 && fade->kind == Kind::On);
+    Check("comfort: off by default, with no file",
+          Default(*turn).choice == 0 && !FileWanted(*turn, Default(*turn)) && Default(*vignette).choice == 0 &&
+              !FileWanted(*vignette, Default(*vignette)) && !Default(*fade).on && !turn->tested &&
+              !vignette->tested && !fade->tested);
+    Check("comfort: the first choice has no file", !(*turn->choices)[0].text && !(*vignette->choices)[0].text);
+    Check("comfort: no file is the first", FromFile(*turn, false, "").choice == 0);
+    for (const Setting* s : {turn, vignette}) {
+        for (size_t i = 1; i < s->choices->size(); ++i) {
+            Value v = Default(*s);
+            v.choice = static_cast<int>(i);
+            const std::string text = FileText(*s, v);
+            Check("comfort: each choice has its line", FileWanted(*s, v) && !text.empty() && text.back() == '\n');
+            Check("comfort: and is read back", FromFile(*s, true, text).choice == static_cast<int>(i));
+            Check("comfort: a label", (*s->choices)[i].label[0] != L'\0');
+        }
+    }
+    Check("comfort: read in any case and spacing", FromFile(*turn, true, "  SNAP   45\r\n").choice == 2 &&
+                                                       FromFile(*vignette, true, "High").choice == 3);
+    const Value own = FromFile(*turn, true, "snap 40 fade\n");
+    Check("comfort: another line is the player's own", own.choice == -1 && own.own == "snap 40 fade\n");
+    Check("comfort: and is kept as it is", FileWanted(*turn, own) && FileText(*turn, own) == "snap 40 fade\n");
+    Check("comfort: the choice key", ChoiceKey(" Snap\t30 \n") == "snap 30" && ChoiceKey("") == "");
+    Check("comfort: not set aside in safe mode (not an On switch)", [&] {
+        for (const std::wstring& f : SafeModeAside()) {
+            if (f == L"turn_mode.txt" || f == L"comfort_vignette.txt") return false;
+        }
+        return true;
+    }());
 }
 
 void TestProblems() {
@@ -311,7 +378,7 @@ void TestGraphics() {
     Check("graphics: borderless", ValueOf(vr, L"Fullscreen") == 1 && ValueOf(vr, L"ExclusiveFullscreen") == 0);
     Check("graphics: 2560 x 1440", ValueOf(vr, L"FullscreenWidth") == 2560 &&
                                        ValueOf(vr, L"FullscreenHeight") == 1440);
-    Check("graphics: FSR native AA, no upscaling", ValueOf(vr, L"AA") == 5 && ValueOf(vr, L"UpscaleMethod") == 0);
+    Check("graphics: SMAA (not temporal), no upscaling", ValueOf(vr, L"AA") == 1 && ValueOf(vr, L"UpscaleMethod") == 0);
     Check("graphics: Very High", ValueOf(vr, L"ShadowQuality") == 3 && ValueOf(vr, L"HairQuality") == 4 &&
                                      ValueOf(vr, L"ScreenSpaceReflections") == 3 &&
                                      ValueOf(vr, L"AmbientOcclusionQuality") == 2);
@@ -419,11 +486,11 @@ void TestPresets() {
           Same(PresetProfile(Preset::Recommended), VrProfile()) && PresetText(Preset::Recommended).tested);
     Check("preset: the others are not tested yet",
           !PresetText(Preset::Performance).tested && !PresetText(Preset::Quality).tested);
-    Check("preset: performance is lighter and upscaled",
+    Check("preset: performance is lighter, 1080p, nothing temporal",
           PresetProfile(Preset::Performance).quality == Quality::Lighter &&
-              PresetProfile(Preset::Performance).upscaler == 2);
-    Check("preset: quality is 4K, upscaled",
-          PresetProfile(Preset::Quality).width == 3840 && PresetProfile(Preset::Quality).upscaler == 2);
+              PresetProfile(Preset::Performance).upscaler == 0 && PresetProfile(Preset::Performance).width == 1920);
+    Check("preset: quality is 4K, nothing temporal",
+          PresetProfile(Preset::Quality).width == 3840 && PresetProfile(Preset::Quality).upscaler == 0);
     for (Preset p : {Preset::Recommended, Preset::Performance, Preset::Quality}) {
         Check("match: each VR card finds itself", MatchPreset(PresetProfile(p), false) == p);
         Check("match: flat is flat whatever the VR graphics", MatchPreset(PresetProfile(p), true) == Preset::Flat);
@@ -464,15 +531,15 @@ void TestStatus() {
     bool allOk = true;
     for (const auto& c : ok) allOk &= c.level == Level::Ok && c.fix == Fix::None && !c.detail.empty();
     Check("status: all fine", allOk);
-    Check("status: ready in VR", Blockers(ok, false) == 0 && Summary(ok, false) == L"Ready to play in VR.");
-    Check("status: ready flat", Summary(ok, true) == L"Ready to play flat.");
+    Check("status: ready in VR", Blockers(ok, false) == 0 && Summary(ok, false) == L"Ready for VR");
+    Check("status: ready flat", Summary(ok, true) == L"Ready, flat");
     Check("status: the runtime by name", ok.back().detail.find(L"Virtual Desktop") != std::wstring::npos);
 
     Facts f = AllThere();
     f.gameFound = false;
     const auto none = Checks(f);
     Check("status: no game is one check", none.size() == 1 && none[0].fix == Fix::Browse);
-    Check("status: no game stops flat too", Blockers(none, true) == 1 && Summary(none, true) == L"Find the game first.");
+    Check("status: no game stops flat too", Blockers(none, true) == 1 && Summary(none, true) == L"Find the game");
 
     f = AllThere();
     f.vigem = false;
@@ -482,18 +549,18 @@ void TestStatus() {
                                                  FindCheck(two, L"ViGEmBus")->fix == Fix::GetVigem);
     Check("status: no runtime check", !FindCheck(two, L"Visual C++"));
     Check("status: one to fix for VR", Blockers(two, false) == 1 &&
-                                           Summary(two, false) == L"1 thing to fix before playing in VR.");
-    Check("status: but flat is fine", Blockers(two, true) == 0 && Summary(two, true) == L"Ready to play flat.");
+                                           Summary(two, false) == L"1 to fix");
+    Check("status: but flat is fine", Blockers(two, true) == 0 && Summary(two, true) == L"Ready, flat");
 
     f = AllThere();
     f.mod = false;
     f.loader.clear();
     f.runtimes = 0;
     const auto install = Checks(f);
-    Check("status: no mod points to the guide", FindCheck(install, L"The mod")->fix == Fix::InstallGuide);
-    Check("status: nor loader", FindCheck(install, L"ASI loader")->fix == Fix::InstallGuide);
+    Check("status: no mod points to the guide", FindCheck(install, L"Mod")->fix == Fix::InstallGuide);
+    Check("status: nor loader", FindCheck(install, L"Loader")->fix == Fix::InstallGuide);
     Check("status: no runtime is a problem", FindCheck(install, L"Headset")->level == Level::Problem);
-    Check("status: three to fix", Summary(install, false) == L"3 things to fix before playing in VR.");
+    Check("status: three to fix", Summary(install, false) == L"3 to fix");
 
     f = AllThere();
     f.build = Build::Other;
@@ -501,7 +568,7 @@ void TestStatus() {
     Check("status: another version stops VR", Blockers(other, false) == 1 && Blockers(other, true) == 0);
     Check("status: and names the supported one",
           other[0].detail.find(L"v1053.9.0623.1807") != std::wstring::npos);
-    Check("status: one thing", Summary(other, false) == L"1 thing to fix before playing in VR.");
+    Check("status: one thing", Summary(other, false) == L"1 to fix");
 
     f = AllThere();
     f.build = Build::Checking;
@@ -510,7 +577,43 @@ void TestStatus() {
     Check("status: still checking", Summary(wait, false) == L"Checking...");
     Check("status: the running game is a note", wait.back().level == Level::Note && Blockers(wait, false) == 0);
 
-    for (Fix fix : {Fix::Browse, Fix::OpenFolder, Fix::GetVigem, Fix::GetVcRuntime, Fix::InstallGuide}) {
+    // A release the launcher can install: the missing mod and loader point to Install, and the
+    // update check has its own row (never one that stops VR).
+    f = AllThere();
+    f.mod = false;
+    f.loader.clear();
+    f.updateShown = true;
+    f.updateText = L"Not installed. The latest release is v0.1.0-alpha-rc1.";
+    f.updateFix = Fix::Install;
+    const auto fresh = Checks(f);
+    Check("status: no mod points to Install", FindCheck(fresh, L"Mod")->fix == Fix::Install &&
+                                                  FindCheck(fresh, L"Loader")->fix == Fix::Install);
+    Check("status: the release row", FindCheck(fresh, L"Release") && !FindCheck(fresh, L"Release")->needed &&
+                                         FindCheck(fresh, L"Release")->fix == Fix::Install);
+    Check("status: two to fix", Blockers(fresh, false) == 2);
+    f = AllThere();
+    f.updateShown = true;
+    f.updateText = L"Update available";
+    f.updateFix = Fix::Update;
+    const auto update = Checks(f);
+    Check("status: an update does not stop Play", Blockers(update, false) == 0 && FindCheck(update, L"Release")->fix == Fix::Update);
+    Check("status: no row without a check", !FindCheck(ok, L"Release"));
+
+    // The home screen: one line and one fix.
+    const HomeStatus ready = Home(ok, false);
+    Check("home: ready", ready.level == Level::Ok && ready.line == L"Ready for VR" && ready.fix == Fix::None);
+    const HomeStatus first = Home(fresh, false);
+    Check("home: the first problem with its fix", first.level == Level::Problem && first.fix == Fix::Install &&
+                                                      first.line.find(L"Mod") == 0 &&
+                                                      first.line.find(L"1 more") != std::wstring::npos);
+    Check("home: flat ignores what VR needs", Home(two, true).level == Level::Ok && Home(two, true).line == L"Ready, flat");
+    Check("home: no game", Home(none, true).fix == Fix::Browse);
+    Check("home: checking", Home(wait, false).level == Level::Waiting);
+    Check("home: one problem, no count", Home(two, false).line.find(L"more") == std::wstring::npos &&
+                                             Home(two, false).fix == Fix::GetVigem);
+
+    for (Fix fix : {Fix::Browse, Fix::OpenFolder, Fix::GetVigem, Fix::GetVcRuntime, Fix::InstallGuide, Fix::Install,
+                    Fix::Update}) {
         Check("fix: a label", FixLabel(fix)[0] != L'\0');
     }
     Check("fix: downloads are https", std::wcsncmp(FixUrl(Fix::GetVigem), L"https://", 8) == 0 &&
@@ -547,11 +650,215 @@ void TestDiagnostics() {
     Check("report: the problem", has(L"PROBLEM  ViGEmBus: Missing"));
     Check("report: the files", has(L"setting files: real_hits.txt room_scale.txt"));
     Check("report: the log", has(L"[12:00] hello"));
+    Check("report: no system lines unless given", !has(L"system:") && !has(L"before play:"));
     ReportInput empty;
     const std::wstring e = Report(empty);
     Check("report: a development build with no log",
           e.find(L"development build") != std::wstring::npos && e.find(L"no log yet") != std::wstring::npos &&
               e.find(L"setting files: none") != std::wstring::npos);
+
+    // The System page's lines are in the one report: before Play with marks, then this PC.
+    in.beforePlay = {{Level::Problem, L"", L"ViGEmBus is installed but not running"},
+                     {Level::Note, L"", L"Also in the game folder: dxgi.dll (ReShade)"}};
+    in.system = {{Level::Ok, L"Graphics card", L"AMD Radeon RX 9070 XT"},
+                 {Level::Note, L"Last start", L"2026-12-03 21:00, did not close normally"}};
+    const std::wstring s = Report(in);
+    const auto at = [&](const wchar_t* part) { return s.find(part); };
+    Check("report: before play", at(L"before play:\r\n  PROBLEM  ViGEmBus is installed but not running") !=
+                                     std::wstring::npos &&
+                                     at(L"  note  Also in the game folder: dxgi.dll") != std::wstring::npos);
+    Check("report: the system", at(L"system:\r\n  Graphics card: AMD Radeon RX 9070 XT\r\n") != std::wstring::npos &&
+                                    at(L"  Last start: 2026-12-03 21:00") != std::wstring::npos);
+    Check("report: in order", at(L"checks:") < at(L"before play:") && at(L"before play:") < at(L"system:") &&
+                                  at(L"system:") < at(L"setting files:") && at(L"setting files:") < at(L"[12:00] hello"));
+}
+
+// The version under the name.
+void TestVersionLine() {
+    const std::string sha = "4f29bcb11edaa0ba4273bb43781b7e4b6a3fba2e";
+    Check("version: a release candidate", VersionLine("v0.1.0-alpha-rc1", sha, "0.1.0") == L"Alpha 0.1.0 RC1  ·  build 4f29bcb");
+    Check("version: an alpha", VersionLine("v0.2.0-alpha", sha, "0.1.0") == L"Alpha 0.2.0  ·  build 4f29bcb");
+    Check("version: a beta", VersionLine("v1.0.0-beta.2", sha, "0.1.0") == L"Beta 1.0.0  ·  build 4f29bcb");
+    Check("version: no tag: the build's own", VersionLine("", "8d99c4e", "0.1.0") == L"Alpha 0.1.0  ·  build 8d99c4e");
+    Check("version: nothing known", VersionLine("", "", "0.1.0") == L"Alpha 0.1.0  ·  build dev");
+    Check("version: a tag that is not a version", VersionLine("dev-20261203-faf12e0", "faf12e0", "0.1.0") ==
+                                                      L"Alpha 0.1.0  ·  build faf12e0");
+    Check("version: no parentheses", VersionLine("v0.1.0-alpha-rc1", sha, "0.1.0").find(L'(') == std::wstring::npos);
+}
+
+// The Headset list: plain names of the supported runtimes, no paths, no "Windows default".
+void TestHeadsets() {
+    const std::wstring vd = L"C:\\Program Files\\Virtual Desktop Streamer\\OpenXR\\virtualdesktop-openxr.json";
+    const std::wstring steam = L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\SteamVR\\steamxr_win64.json";
+    const std::wstring meta = L"C:\\Program Files\\Oculus\\Support\\oculus-runtime\\oculus_openxr_64.json";
+    const std::wstring pimax = L"C:\\Program Files\\Pimax\\Runtime\\pimax-openxr.json";
+    const auto list = HeadsetList({steam, pimax, vd, meta}, vd);
+    Check("headsets: the supported ones, in order", list.size() == 3 && list[0].name == L"Virtual Desktop" &&
+                                                        list[1].name == L"SteamVR" && list[2].name == L"Meta Quest Link");
+    bool plain = true;
+    for (const HeadsetEntry& e : list) {
+        plain = plain && e.name.find(L'\\') == std::wstring::npos && e.name.find(L"Windows") == std::wstring::npos &&
+                e.name.find(L'(') == std::wstring::npos;
+    }
+    Check("headsets: plain names", plain);
+    Check("headsets: Windows' active is shown first by default", HeadsetPick(list, L"", vd) == 0);
+    Check("headsets: the player's choice", HeadsetPick(list, steam, vd) == 1);
+    Check("headsets: a choice that is gone falls back to Windows'", HeadsetPick(list, L"C:\\gone.json", vd) == 0);
+    Check("headsets: Windows' own needs no file", HeadsetRuntime(list, 0, vd).empty());
+    Check("headsets: another is written", HeadsetRuntime(list, 1, vd) == steam && HeadsetRuntime(list, 2, vd) == meta);
+    Check("headsets: out of range", HeadsetRuntime(list, -1, vd).empty() && HeadsetRuntime(list, 9, vd).empty());
+    const auto other = HeadsetList({steam, pimax}, pimax);
+    Check("headsets: an unsupported active one is still named", other.size() == 2 && other[1].name == L"Pimax" &&
+                                                                    HeadsetPick(other, L"", pimax) == 1);
+    Check("headsets: none", HeadsetList({}, L"").empty() && HeadsetPick({}, L"", L"") == -1);
+    const auto twice = HeadsetList({steam, L"D:\\SteamVR\\steamxr_win64.json"}, L"D:\\SteamVR\\steamxr_win64.json");
+    Check("headsets: one entry a name, Windows' path", twice.size() == 1 && twice[0].path == L"D:\\SteamVR\\steamxr_win64.json");
+}
+
+// Skip launcher: plays after a good start only, and opens the launcher for anything the
+// player must see.
+void TestSkip() {
+    namespace progress = tsv::progress;
+    Check("skip: the stage numbers", kStageFlat == static_cast<int>(progress::Stage::Flat) &&
+                                         kStageFirstXrFrame == static_cast<int>(progress::Stage::FirstXrFrame));
+    SkipInput in;
+    in.enabled = true;
+    in.gameFound = true;
+    in.lastFound = true;
+    in.lastStage = static_cast<int>(progress::Stage::FirstGameFrame);
+    in.checks = Checks(AllThere());
+    Check("skip: a good last start plays", DecideSkip(in) == SkipWhy::Skip && SkipText(SkipWhy::Skip).empty());
+    SkipInput x = in;
+    x.enabled = false;
+    Check("skip: off", DecideSkip(x) == SkipWhy::Off && SkipText(SkipWhy::Off).empty());
+    x = in;
+    x.shift = true;
+    Check("skip: Shift opens the launcher", DecideSkip(x) == SkipWhy::Shift);
+    x = in;
+    x.gameFound = false;
+    Check("skip: no game", DecideSkip(x) == SkipWhy::NoGame);
+    x = in;
+    x.gameRunning = true;
+    Check("skip: already running", DecideSkip(x) == SkipWhy::Running);
+    x = in;
+    x.lastFound = false;
+    Check("skip: no start yet", DecideSkip(x) == SkipWhy::NoGoodStart);
+    x = in;
+    x.lastStage = static_cast<int>(progress::Stage::Session);
+    Check("skip: a start that never reached the headset", DecideSkip(x) == SkipWhy::NoGoodStart);
+    x = in;
+    x.lastFailed = true;
+    Check("skip: a failed start opens (safe mode)", DecideSkip(x) == SkipWhy::LastFailed);
+    x = in;
+    x.lastSafeMode = true;
+    Check("skip: after safe mode", DecideSkip(x) == SkipWhy::SafeMode);
+    x = in;
+    x.checking = true;
+    Check("skip: waits for the checks", DecideSkip(x) == SkipWhy::Wait && SkipText(SkipWhy::Wait).empty());
+    x = in;
+    x.offeredTag = L"v0.1.1";
+    Check("skip: a new release is shown once", DecideSkip(x) == SkipWhy::Update);
+    x.seenTag = L"v0.1.1";
+    Check("skip: then it plays", DecideSkip(x) == SkipWhy::Skip);
+    x = in;
+    Facts f = AllThere();
+    f.vigem = false;
+    x.checks = Checks(f);
+    Check("skip: something stops VR", DecideSkip(x) == SkipWhy::Blocked);
+    x.flat = true;
+    Check("skip: flat does not need what VR needs", DecideSkip(x) == SkipWhy::Skip);
+    x.lastStage = static_cast<int>(progress::Stage::Flat);
+    Check("skip: a flat start counts for flat", DecideSkip(x) == SkipWhy::Skip);
+    x.flat = false;
+    x.checks = Checks(AllThere());
+    Check("skip: a flat start does not count for VR", DecideSkip(x) == SkipWhy::NoGoodStart);
+    // The safe mode launcher: --safe or Shift; the first argument is the exe's own path.
+    Check("start: normal", !StartModeFrom({L"TsushimaVR.exe"}, false).safe &&
+                               SafeModeLine(StartModeFrom({L"TsushimaVR.exe"}, false)).empty());
+    Check("start: --safe", StartModeFrom({L"TsushimaVR.exe", L"--safe"}, false).safe &&
+                               !StartModeFrom({L"TsushimaVR.exe", L"--safe"}, false).shift);
+    Check("start: /safe", StartModeFrom({L"TsushimaVR.exe", L"--page", L"1", L"/safe"}, false).safe);
+    Check("start: Shift", StartModeFrom({L"TsushimaVR.exe"}, true).safe && StartModeFrom({L"TsushimaVR.exe"}, true).shift);
+    Check("start: the exe's own path is not an argument", !StartModeFrom({L"--safe"}, false).safe);
+    Check("start: not --safer", !StartModeFrom({L"x", L"--safer"}, false).safe);
+    Check("start: says so", !SafeModeLine(StartModeFrom({L"x", L"--safe"}, false)).empty() &&
+                                SafeModeLine(StartModeFrom({L"x"}, true)).find(L"Shift") != std::wstring::npos);
+    {
+        // In the safe mode launcher Skip launcher is off before the decision.
+        SkipInput s = in;
+        s.enabled = false;
+        Check("start: safe never skips", DecideSkip(s) == SkipWhy::Off);
+    }
+    for (SkipWhy why : {SkipWhy::Shift, SkipWhy::NoGame, SkipWhy::Running, SkipWhy::NoGoodStart, SkipWhy::LastFailed,
+                        SkipWhy::SafeMode, SkipWhy::Update, SkipWhy::Blocked}) {
+        Check("skip: says why", !SkipText(why).empty());
+    }
+}
+
+// The side bar: players see Play, Graphics, System and Help and logs, never Mod settings or
+// Debug; launcher_dev.txt shows them all. --page N keeps its old numbers.
+void TestPages() {
+    for (int i = 0; i < static_cast<int>(Page::Count); ++i) {
+        const Page p = static_cast<Page>(i);
+        Check("pages: a name", PageName(p)[0] != L'\0');
+        Check("pages: dev sees every page", PageShown(p, true));
+        Check("pages: players see all but Mod settings and Debug",
+              PageShown(p, false) == (p != Page::Mod && p != Page::Debug));
+    }
+    Check("pages: not Count", !PageShown(Page::Count, true) && !PageShown(Page::Count, false));
+    Check("tree: Help, Mod and Debug are System's", SystemChild(Page::Help) && SystemChild(Page::Mod) &&
+                                                       SystemChild(Page::Debug) && !SystemChild(Page::System));
+    Check("tree: children hidden under Controls", !NavShown(Page::Debug, Page::Controls) &&
+                                                     NavShown(Page::Graphics, Page::Controls));
+    Check("tree: children shown in System and in each other", NavShown(Page::Help, Page::System) &&
+                                                                 NavShown(Page::Mod, Page::Debug));
+    Check("tree: the top four always", NavShown(Page::Controls, Page::Help) && NavShown(Page::System, Page::Graphics) &&
+                                           NavShown(Page::Comfort, Page::Mod));
+    Check("pages: the old numbers", static_cast<int>(Page::Play) == 0 && static_cast<int>(Page::Graphics) == 1 &&
+                                        static_cast<int>(Page::Mod) == 2 && static_cast<int>(Page::Help) == 3);
+    Check("pages: --page for players", OpenPage(0, false) == Page::Play && OpenPage(1, false) == Page::Graphics &&
+                                           OpenPage(2, false) == Page::Play && OpenPage(3, false) == Page::Help &&
+                                           OpenPage(4, false) == Page::System && OpenPage(5, false) == Page::Play);
+    Check("pages: --page for dev", OpenPage(2, true) == Page::Mod && OpenPage(5, true) == Page::Debug &&
+                                       OpenPage(4, true) == Page::System);
+    Check("pages: --page out of range", OpenPage(-1, true) == Page::Play && OpenPage(8, true) == Page::Play &&
+                                            OpenPage(99, false) == Page::Play);
+    // Home and Settings: Play is the home screen; every other page is a section of Settings.
+    Check("pages: comfort is 6, for players too", OpenPage(6, false) == Page::Comfort && PageShown(Page::Comfort, false));
+    Check("pages: Play is home", !InSettings(Page::Play) && InSettings(Page::Graphics) && InSettings(Page::Debug) &&
+                                     !InSettings(Page::Count));
+    const std::vector<Page> players = SettingsPages(false);
+    Check("settings: players' sections", players == std::vector<Page>{Page::Controls, Page::Graphics, Page::Comfort, Page::System, Page::Help});
+    const std::vector<Page> dev = SettingsPages(true);
+    Check("settings: dev adds Mod settings and Debug, last",
+          dev == std::vector<Page>{Page::Controls, Page::Graphics, Page::Comfort, Page::System, Page::Help, Page::Mod, Page::Debug});
+    for (Page p : dev) Check("settings: never Play", p != Page::Play);
+    Check("pages: Controls is 7, for everyone", static_cast<int>(Page::Controls) == 7 &&
+                                                    OpenPage(7, false) == Page::Controls && PageShown(Page::Controls, false));
+    // Comfort is accessibility, not a mod setting: players see it.
+    Check("pages: Comfort is 6, for everyone", static_cast<int>(Page::Comfort) == 6 &&
+                                                   OpenPage(6, false) == Page::Comfort &&
+                                                   OpenPage(6, true) == Page::Comfort);
+
+    // The Debug page's note: which preset the boxes match.
+    for (size_t p = 0; p < DebugPresets().size(); ++p) {
+        const DebugPreset& preset = DebugPresets()[p];
+        Check("debug page: each preset matches itself",
+              MatchDebugPreset([&](const wchar_t* f) { return PresetHas(preset, f); }) == static_cast<int>(p));
+    }
+    Check("debug page: none on is All debug off",
+          MatchDebugPreset([](const wchar_t*) { return false; }) ==
+              static_cast<int>(DebugPresets().size()) - 1);
+    Check("debug page: every one on matches none", MatchDebugPreset([](const wchar_t*) { return true; }) == -1);
+    const DebugPreset& combat = DebugPresets()[0];
+    Check("debug page: one more than a preset matches none",
+          MatchDebugPreset([&](const wchar_t* f) {
+              return PresetHas(combat, f) || std::wcscmp(f, L"dred.txt") == 0;
+          }) == -1);
+    // Every Debug row of Settings() has its switch (the page finds its group and text).
+    for (const Setting& s : Settings()) {
+        if (s.tab == Tab::Debug) Check("debug page: a group for each row", FindDebug(s.file) != nullptr);
+    }
 }
 
 std::string ReadAll(const std::filesystem::path& path) {
@@ -608,7 +915,8 @@ void TestSource(const char* root) {
     // uninstall leaves none, and so that each is a setting, a diagnostic (the Debug tab) or a
     // development switch: a new switch has to be put in one of the three lists.
     std::set<std::string> known = {Narrow(tsv::modswitch::kFlatFile), Narrow(tsv::modswitch::kRuntimeFile),
-                                   "safe_mode.txt", "tsushimavr_progress.txt"};
+                                   "safe_mode.txt", "tsushimavr_progress.txt",
+                                   "tsushimavr_state.txt"};  // the mod's own state (game/VrMenu.h guide_seen)
     for (const Setting& s : Settings()) known.insert(Narrow(s.file));
     for (const wchar_t* f : DevSwitches()) known.insert(Narrow(f));
     // As safe_mode.txt: the mod writes these itself after a crash in the driver's shader
@@ -637,6 +945,10 @@ void TestSource(const char* root) {
         }
     }
     Check("source: switches found", found.size() > 100);
+    // The frozen tutorial's buttons (FreezePrompt.h) have no switch file: nothing to ship or remove.
+    const std::string freeze = ReadAll(fs::path(root) / "src" / "xr" / "FreezePrompt.h");
+    Check("source: FreezePrompt.h found", !freeze.empty());
+    Check("source: FreezePrompt has no switch file", freeze.find(".txt\"") == std::string::npos);
     // And every development switch is one the mod reads (a stale name is taken out).
     for (const wchar_t* f : DevSwitches()) {
         if (!found.count(Narrow(f))) std::printf("  a development switch the mod does not read: %s\n", Narrow(f).c_str());
@@ -645,6 +957,85 @@ void TestSource(const char* root) {
 }
 
 }  // namespace
+
+// Settings new to a folder get their defaults once (2026-12-04: an older build's folder
+// never got the features added since).
+// What a player's install turns on is never a probe (the owner, 2026-12-04: "users don't need
+// debug probes"): no tested setting is on the Debug page or a development switch.
+void TestNoProbesShipped() {
+    for (const Setting& s : Settings()) {
+        if (!s.tested) continue;
+        Check("ship: no tested setting on the Debug page", s.tab != Tab::Debug);
+        for (const wchar_t* dev : DevSwitches()) {
+            Check("ship: no tested setting is a development switch", std::wcscmp(s.file, dev) != 0);
+        }
+        const std::wstring name = s.file;
+        Check("ship: nothing named probe, trace or scan is on by default",
+              name.find(L"probe") == std::wstring::npos && name.find(L"trace") == std::wstring::npos &&
+                  name.find(L"scan") == std::wstring::npos);
+    }
+    // The switch files of 2026-12-04 are development knobs: the mod is on without them
+    // (ViewNear.h, SteadyRender.h, Sneak.h), so a player's install never has one. Each is a
+    // development switch, never a setting or a diagnostic, so the launcher never writes it.
+    for (const wchar_t* knob : {L"view_near.txt", L"cutscene_dof.txt", L"sneak.txt"}) {
+        bool dev = false;
+        for (const wchar_t* d : DevSwitches()) dev = dev || std::wcscmp(d, knob) == 0;
+        Check("ship: today's knobs are development switches", dev);
+        Check("ship: today's knobs are not diagnostics", FindDebug(knob) == nullptr);
+        for (const Setting& s : Settings()) {
+            Check("ship: today's knobs are not settings", std::wcscmp(s.file, knob) != 0);
+        }
+    }
+    // hud.txt's keys for the prompts in the world (prompts, fight_clean, fight_radius,
+    // prompts_ease: WorldUi.h) are on without the file: it is not in the tested settings, the
+    // launcher makes it empty, and no tested setting's text carries those keys.
+    const Setting* hud = nullptr;
+    for (const Setting& s : Settings()) {
+        if (std::wcscmp(s.file, L"hud.txt") == 0) hud = &s;
+    }
+    Check("ship: hud.txt is a setting", hud != nullptr);
+    Check("ship: hud.txt is not in the tested settings", hud && !hud->tested && hud->content == nullptr);
+    for (const Setting& s : Settings()) {
+        if (!s.tested || !s.content) continue;
+        Check("ship: no tested text has the prompts' keys",
+              std::strstr(s.content, "prompts") == nullptr && std::strstr(s.content, "fight_") == nullptr);
+    }
+}
+
+void TestNewDefaults() {
+    const std::vector<Setting>& all = Settings();
+    const std::string line = KnownLine(all);
+    Check("known: one line", line.rfind("known=", 0) == 0 && line.back() == '\n');
+    const std::string value = line.substr(6, line.size() - 7);
+    Check("known: every setting listed", NewDefaults(all, value).empty());
+    for (const Setting& s : all) Check("known: each file in the line", IsKnown(value, s.file));
+    Check("known: not a part of a name", !IsKnown("standoffs.txt.old,xstandoffs.txt", L"standoffs.txt"));
+    Check("known: empty knows nothing", !IsKnown("", L"standoffs.txt"));
+    // An older launcher (no list): every tested switch is offered, never a Debug one.
+    const std::vector<size_t> old = NewDefaults(all, "");
+    size_t tested = 0;
+    for (const Setting& s : all) tested += s.tested && s.tab != Tab::Debug ? 1 : 0;
+    size_t offeredTested = 0;
+    for (size_t i : old) {
+        Check("known: offered ones want a file", FileWanted(all[i], Default(all[i])));
+        Check("known: no Debug switch", all[i].tab != Tab::Debug);
+        offeredTested += all[i].tested ? 1 : 0;
+    }
+    Check("known: every tested switch offered to an old folder", offeredTested == tested);
+    // A list missing one tested switch offers exactly that one.
+    for (size_t i = 0; i < all.size(); ++i) {
+        if (!all[i].tested || all[i].tab == Tab::Debug) continue;
+        std::string without;
+        for (size_t k = 0; k < all.size(); ++k) {
+            if (k == i) continue;
+            if (!without.empty()) without += ',';
+            for (const wchar_t* c = all[k].file; *c; ++c) without += static_cast<char>(*c);
+        }
+        const std::vector<size_t> one = NewDefaults(all, without);
+        Check("known: the missing one alone", one.size() == 1 && one[0] == i);
+        break;
+    }
+}
 
 int main(int argc, char** argv) {
     TestTable();
@@ -658,6 +1049,12 @@ int main(int argc, char** argv) {
     TestPresets();
     TestStatus();
     TestDiagnostics();
+    TestPages();
+    TestSkip();
+    TestHeadsets();
+    TestVersionLine();
+    TestNewDefaults();
+    TestNoProbesShipped();
 #ifdef TSUSHIMAVR_SOURCE_DIR
     TestSource(argc > 1 ? argv[1] : TSUSHIMAVR_SOURCE_DIR);
 #else

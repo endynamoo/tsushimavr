@@ -1,0 +1,275 @@
+# Reins: grip, mount and dismount (status 2026-12-03)
+
+Branch `feat/reins-grip`. These changes answer what the owner asked for after bouts 106 to 108:
+
+- "Left hand hits grab anchor but grab anchor should be on reins like right hand."
+- "Right hand also should be optional and not automatic. You should have to grab it
+  manually with LG/RG and this will replace the interact button for the horse." The
+  chosen design: grab the reins to get on, let go of them to get off.
+- "Should just be one grip, either or." One hand on the reins is enough, and it can be
+  either hand.
+- "Right now when I press it I damage the horse with kunai, we need to tighten up
+  gadgets." A grip at the reins must never take a gadget, and it must never draw the
+  sword at the horse.
+
+Builds, and every selftest passes (57 executables, among them `reins_selftest` with 71
+checks and the new `rein_mount_selftest` with 36). Nothing here has been tried in the headset yet.
+
+## What changed
+
+### In the saddle (`src/game/Reins.h`)
+
+Who gets a grip press. The list goes from highest priority to lowest:
+
+1. **What the hand already holds.** This is unchanged. A hand holding the sword, the
+   scabbard, the bow or a gadget keeps it.
+2. **The reins, within `reach` (16 cm).** The reins take the press even when a gadget is
+   nearer. For the **left** hand the scabbard's anchor no longer counts. That anchor was
+   what took the left grip at the reins (the "Nearer" event), and in the saddle the sword is
+   drawn with the right hand alone. The **right** hand still gives way to the hilt when the
+   press is nearer the hilt than the reins, so the one-handed horse draw
+   (`horse_sword.txt`) keeps working.
+3. **The reins, within `guard` (26 cm).** This applies when the press is nearer the reins
+   than the hilt (for the right hand) and nearer than any gadget that hand can take (the
+   "Gadget" event). The guard is the new 12th number in `reins.txt`.
+4. **Everything else.** The sword, the bow and the gadgets work as before.
+
+A grip that holds the reins still reaches nothing else. It sends no LB or RB to the game,
+and it cannot reach the sword, the bow or the gadgets. Either hand alone holds the reins
+and steers by moving to a side, and both hands work as well.
+
+The gadget distances come from `NearestGadgets` in HeadTracking.cpp. It finds the nearest
+built gadget that the hand can take, within that gadget's own reach. The kunai is on the
+left forearm, right behind a left hand that holds the reins. With this change, a right grip
+pressed at the reins takes the reins and not the kunai.
+
+### Getting on and off (`src/game/ReinMount.h`, new)
+
+- **Getting on.** Jin is on foot, and a grip is pressed within 25 cm of the reins of his
+  horse. "His horse" means the one he rode last: CameraProbe keeps it in `g_lastHorse` and
+  reads its rein ends, joints 10 and 11, from its palette. The press is accepted only when:
+  - that hand is empty;
+  - the sword is put away and the bow is down (otherwise Y is the heavy attack);
+  - the press is nearer the reins than the hilt or scabbard, and nearer than any gadget.
+
+  Then the mod presses **Y** once for 150 ms. Y is added after SwordButtons, which drops
+  Y while the sword is put away. The grip is swallowed until it is let go. If it is still
+  held when he is in the saddle, it **holds the reins** (`Input::carry`) with no new press.
+- **Getting off.** The dismount waits until a hand has held the reins on this ride. After
+  that, if no hand is on the reins for **1 s**, the mod presses **Y** once. The timer
+  pauses while either hand holds the sword (drawn), the bow or a gadget. After the
+  weapon, the player has **3 s** to take the reins again. Taking the reins again re-arms
+  the dismount. If he got on with Y and never held the reins, the dismount never fires.
+- **Limits on presses.** At most one press every 1.5 s, so a mount that is still under way
+  is not pressed off again.
+- **Settings.** `no_rein_mount.txt` turns this off and is a new launcher setting, on by
+  default. `rein_mount.txt` can name the buttons and set the times:
+  `<mount button> <dismount button> <let go s> <reach on foot cm> <after a weapon s>`, with
+  the buttons Y, B, A or X. The uninstall script removes both files.
+
+Every step is logged with the `reins:` prefix. The logs cover the take, the carry, arming,
+the dismount, a refusal, and a press that went to something nearer. On foot near the horse,
+a line every second gives how far each controller is from its reins.
+
+## What needs a headset test
+
+1. **Left grip at the reins in the saddle.** It should take the reins and glide the hand
+   onto the left rein, not onto the scabbard. The log should say `LG TOOK the reins`, with
+   no `Nearer`.
+2. **Right grip at the reins near a left hand on them.** It should take the reins, throw no
+   kunai and not hurt the horse. Also check that the kunai can still be taken on the
+   horse, by pressing right on the forearm. The log line `pressed ... from a gadget: that
+   takes it` shows where the line falls.
+3. **One hand only, left or right.** Holding and steering should work, with the sideways
+   move as a neck rein.
+4. **Horse draw.** The right hand at the hilt in the saddle should still draw with X. Look
+   for `RG pressed ... nearer the hilt` and the `draw:` lines.
+5. **Mount by grabbing.** Walk to the horse with the sword put away and grab the front of
+   the saddle, where the rein ends are, with either grip. Check that:
+   - Y is pressed and Jin gets on;
+   - after the mount, the grip still held holds the reins (`holds the reins from getting
+     on`).
+
+   Unknowns:
+   - **Is Y the game's mount?** This is a guess from VR-INTERACTIONS-PLAN.md. If it is not,
+     set the button in `rein_mount.txt`.
+   - **Does the game accept the press** from where the hand reaches?
+   - **Does the horse's palette update while he is on foot?** The `on foot by his horse`
+     log line shows the distances. If it never appears, the horse is not read.
+   - It works only for **the horse he rode last** in this session. The first mount of a
+     session still needs Y.
+6. **Dismount by letting go.** Let go of both grips while riding: Jin should get off after
+   about 1 s. Unknowns:
+   - **Is Y the game's dismount?** If it is not, set it in `rein_mount.txt`.
+   - **Is 1 s too short or too long?**
+   - **Is the dismount safe while moving?** A gallop dismount may be a jump-off.
+
+   Also check that passing the reins from one hand to the other does not dismount him.
+7. **Sword and bow on horseback.** With the sword drawn or the bow up and no hand on the
+   reins, he must stay on. After putting the weapon away, he gets off only if the reins are
+   not taken within 3 s.
+8. **On foot, other uses of Y.** No grip near the horse should ever press Y anywhere else.
+   Look for `reins: ... took his horse's reins on foot` lines that should not be there.
+
+## Bout 131: the reins follow the hands, and loose steering
+
+Branch `feat/reins-hands` (2026-12-04). The owner, after bout 131: "the hands anchor to
+the saddle, and what we need is that the reins anchor to the hands. And it needs to be
+looser controls ... make it as easy as possible."
+
+- **The reins follow the hands** (`src/game/ReinFollow.h`). While a grip holds the reins,
+  Jin's hand stays with the player's hand, with its turn. It is only kept within reach
+  of where it would hold the rein at rest: free for 28 cm, then it slows smoothly to a stop
+  at 42 cm, so his arm never stretches far. The horse's rein ends (its joints 10 and 11)
+  are moved to the middle of his fist on the horse's drawn pose, and the rest of the rein
+  runs from the bit to them. One hand alone holds both ends, 5 cm apart.
+  `no_reins_follow_hands.txt` brings back the old way (his hands go to the saddle's rein
+  ends); it is a new launcher setting on the Hands tab, on by default.
+- **Loose steering** (`src/game/ReinSteer.h`, used by `Reins.h`):
+  - Only the sideways move steers: the middle of the held hands, measured from where they
+    took the reins. The first 4 cm steer nothing. Past that, a smooth curve reaches a full
+    turn at 15 cm (it was 30 cm, and one hand pulled back more than the other also turned:
+    that is gone).
+  - The steer follows the hands over 0.35 s, so jitter does not reach the horse.
+  - While a hand is inside the dead zone, its neutral follows it slowly (6 s), so posture
+    drift never becomes a turn. A held turn outside the dead zone is not recentred.
+  - A hand that takes the reins while the other holds them starts from the other's offset,
+    so the steer does not jump.
+  - Pull both hands back 10 cm: slower; 22 cm: stop (unchanged).
+  - Push both hands forward 12 cm: one click of the left stick (L3), the game's gallop.
+    Push again after coming back for another click.
+  - The left stick pushed to a side (past 0.35) always steers as it is. Pulled back, it
+    still backs up.
+  - How a hand is turned never steers.
+- **New `reins.txt` numbers**: the 13th is the recentre time (s, 0 never) and the 14th is
+  the push for the gallop (cm, 0 none). The defaults of the 6th (side, 15), 10th (dead, 4)
+  and 11th (smooth, 0.35) changed. The 5th (pull) is read but no longer used.
+- Either hand alone still holds and steers the reins, as before ("one grip, either or").
+- Tests: `rein_hands_selftest` (36 checks) and `reins_selftest` (87).
+
+### The 3-minute headset test
+
+Start from the launcher, ride the horse, record the bout.
+
+1. **Take the reins** (0:00 to 0:30). Press a grip at the front of the saddle. The log
+   says `TOOK the reins`. Look down: Jin's hand should be where your hand is, and the rein
+   should run from the horse's bit to his fist. Move the hand around slowly: the rein end
+   goes with it. Reach far out: his arm stops at about 40 cm and does not stretch.
+2. **Hands against the reins** (0:30 to 1:00). With both hands, then only the left, then
+   only the right, check that the rein ends stay in his fists. With one hand, both reins
+   are in that fist. The log has `the rein ends follow his hands` every 2 s.
+3. **Steer** (1:00 to 2:00). Move both hands about 5 to 10 cm to the left: a gentle left
+   turn. About 15 cm: a full turn. Back to the middle: straight again. Then the same to
+   the right. Hold the hands still for 10 s: the horse should go straight with no drift.
+   Push the left stick to a side while holding the reins: the stick steers.
+4. **Stop** (2:00 to 2:20). Pull both hands back toward the chest: it slows (`SLOW`),
+   and further, it stops (`STOP`).
+5. **Gallop** (2:20 to 2:40). Push both hands forward about 12 cm: the log says `the
+   gallop (L3)`, and the horse should gallop. Is a click the right press, or does the game
+   want it held?
+6. **Let go** (2:40 to 3:00). Let go of both grips: Jin's hands go with yours. The reins
+   go back to the saddle, and after 1 s he gets off (ReinMount.h).
+
+Say how easy steering felt (too loose, too sharp, just right), whether the reins looked
+attached to his hands, and send the log. Tuning without a build: `reins.txt` (the 6th,
+10th, 11th, 13th and 14th numbers).
+
+Unknown: whether the horse's rein mesh is skinned to joints 10 and 11 far enough that
+moving them moves the reins visibly. If the reins do not move, the log line still shows
+where the ends were sent, and the hands still follow the player.
+
+## Not done
+
+- Pressing Y yourself still mounts and dismounts, so the game's interact button is not
+  blocked for the horse.
+- Other horses (not his last) cannot be mounted by grabbing them.
+- No retry when the game ignores a mount or dismount press. The player presses again or
+  takes the reins again.
+
+## Where this stands (bout 134 fixes, 2026-12-04, WIP)
+
+- Done in code: a highlight on the reins at the saddle on foot (`LightMount`, `RenderedView::mount`), grab reach 35 cm, the mount press retried up to 3 times (`Event::Retry`), press 250 ms; letting go in the saddle no longer dismounts (`letgo` in rein_mount.txt brings it back); `GripLatch` lets go when the squeeze drops 0.3 below its peak; pulled past the stop for 0.5 s (or 8 cm further) backs up (`Mode::Back`, the stick straight back); a flick of the reins (7 cm in 0.15 s) or a 18 cm push is a spur with a buzz, and it clicks L3 only below 650 cm/s, because a second click stopped the sprint; `kFar` 120 -> 180 (the log often said "0 moved").
+- Built once; reins 103/0, rein_hands, rein_mount 45/0 passed. The last rebuild, after the GripLatch/Flick tests, was cut off: rerun all selftests and check_formats.
+- Log findings (bout134_log.txt): Y in the saddle (11:18:16, 11:18:33) did not dismount, and A (11:16:28) did. Y on foot 24 cm from the reins (11:16:38) did not mount. The mount at 11:17:01 had no logged button. So Y may not be the mount: watch the `Retry` lines; try A or X in rein_mount.txt.
+- At 11:18:10 the grips still read held (grips=11) until LetGo at 11:18:15, so a half-open grip kept the reins. GripLatch is the fix.
+- Not done: docs and headset steps for these changes. Headset test: walk to the horse, see the bar lit, grip it (get on?), take both reins, let go (the horse stands, draw the sword), pull back and hold (backs up), flick the reins (gallop and a buzz), flick again (no stop).
+
+## Bout 136: steering like the stick, harder to gallop by accident, no double grab
+
+- **Why left failed:** the hands were measured in the horse's frame, turned by Jin's heading minus the drawn horse's. While the horse turned, that gap moved, so a still hand seemed to swing 20 to 50 cm sideways and steered against the turn. The log shows sideways jumping from +34 to -13 cm in 0.5 s with one hand. Now steering reads the controllers in the room, about the way the head faced when the reins were taken (`ReinSteer.h` StageToRider, `Input::stage`).
+- **The mapping is like a stick:** linear (was a smooth step), with a 2 cm dead zone and a full turn at 13 cm. Smoothing is 0.1 s and recentring happens only inside the dead zone. Left and right are the same.
+- **The gallop:** a flick of 12 cm in 0.15 s (was 7), with both hands on the reins and not while steering (|steer| < 0.3). The push is unchanged at 18 cm.
+- **No double grab:** each rein end follows only its own hand; one hand no longer pulls both reins into its fist. With the reins following the hands, a hand no longer lets go of the rein when the controller goes far (it did every second).
+- **Backing up:** unchanged.
+
+### Headset steps (2 minutes)
+
+1. Take the reins with the left hand only. Only the left rein goes to the hand; the right stays on the horse.
+2. Move the hand slowly 5 cm left, then 10 cm left: a gentle left, then a sharp left, in proportion. Then the same to the right. Compare with the stick.
+3. Keep turning for 5 s: the turn holds and does not fight back.
+4. Take the right rein too, and steer with both hands.
+5. Wave the hands around while steering: no gallop. Snap both hands forward hard once: one gallop and a buzz.
+6. Pull back and hold: stop, then back up.
+
+## Bouts 137 and 138: let go means let go, and the reins don't take the sword
+
+- **Bout 138:** in the saddle, a hand that does not hold the reins now opens (open_hand.txt) instead of keeping the game's riding fist. The mod never took the reins there: the fist and the reins came from the game's animation. Each rein end that no hand holds now lies on the neck, 35% of the way toward the bit and 6 cm lower (`ReinFollow.h` RestEnds). The arms still follow the controllers.
+- **Bout 137:** in the saddle the hilt takes a press only within 12 cm and nearer than the reins. A press up to 14 cm past the reins' guard that is not taken is kept from the sword and the scabbard until the grip opens (`Reins.h` Event::Shielded, the log line `kept from the sword`).
+
+### Headset steps
+1. Load in on the horse with no grips held: Jin's hands are open and follow yours, and the reins lie on the neck.
+2. Grip at a rein to take it, then open the hand: the rein drops back onto the neck.
+3. Grip the left rein, then reach a little past it: the scabbard is not taken, and the sword is not drawn.
+4. Put the right hand right on the hilt and press: the sword still draws.
+
+## Bout 139: one rein, grab and let go (probe)
+
+- **Finding:** the rein you see ends in Jin's own palm, even when his hand is open and posed by the mod. So its hand end follows his posed hand, not the horse's joints 10 and 11. The log said "2 on the neck" (those joints did move), and nothing changed on screen. That end is most likely carried by one of his own joints. It cannot be decided offline: two probe lines below pick it.
+- **Probe lines (every 3 s in the saddle):**
+  - `rein probe: his joints near the game's hands before posing`: Jin's joints within 25 cm of the game's hands, excluding the hands' own 513 to 608.
+  - `rein probe: the same joints after posing`: how far those are from his posed right hand. Any joint that stays near it is carried with the hand, and is a candidate for the rein's end.
+  - `rein probe: horse joints within 6 cm of the left rein`: the horse's own rein chain from end 10 to bit 46 (and 11 to 56).
+- **Grab:** a press also counts against the rein as it is seen, the line from its hand end to the bit (`Pose::rein`, ReinDistance), within 16 cm.
+- **Steady grip:** the reins let go only below half, or after the squeeze has stayed 0.45 below its peak for 4 updates in a row (was 0.3, at once).
+
+### 1-minute probe bout
+1. Sit on the horse and hold both controllers still, hands open, near the game's rein place, for 10 s.
+2. Then hold the right hand still 30 cm to the right of it for 10 s.
+3. Grip the left rein where you see it, hold it 5 s, then let go. Do this 3 times.
+4. Send the log. The joint that stays near the posed right hand in step 2 carries the rein's end.
+
+## Rein attach probe (2026-12-04, after bouts 141 to 143)
+
+Bouts 141 to 143 lifted horse joints 10/11, 46/47 and 59 to 90, and Jin's 501 to 512, 645 to
+647 and 652 to 654: none is the rein's hand end. So the end is held some other way.
+
+**What the exe says** (static, build v1053.9.1110.1020, offsets from the image base):
+
+- A flags enum of tack parts a rider drives (its to-string is `+0x82CAD3`): LBridle 0x1,
+  RBridle 0x2, LStirrupBar 0x4, RStirrupBar 0x8, **LRein 0x10, RRein 0x20**, LStirrup 0x40,
+  RStirrup 0x80, **AllRiderDriven 0xFF**, Generic1 to 8 0x100 to 0x8000, All 0xFFFF, None 0.
+- An animation event type **`HorseTackDrivenByRider`**, number 55 of the 59 event types
+  (names `+0x17CB1D0` to `+0x17CB3A8`, matched by name at `+0x817550`).
+- Names `CHorseTack`, `SHorseTackData`, `HorseSaddleSkin`, `CRope`, `SRopeData`.
+- The generic "thing on a joint" transform `+0x93B370`: thing `+0x38` is its parent,
+  `+0xF4` (byte) says it is attached and `+0xF0` is the joint in the parent's palette
+  (`+0x278`), as for the sword.
+
+So the game most likely has the rider's hands drive the reins (a mask with LRein and RRein,
+switched by that animation event) and lets them rest when nobody drives them. Where the mask
+and the event state are kept at run time was not found statically: the probe looks live.
+
+**The probe** (`rein_attach_probe.txt`, `src/game/ReinAttachProbe.h`, `ReinAttach*` in
+CameraProbe.cpp). Only while riding, or on foot within 5 m of his last horse. Every 2 s:
+`rein attach probe: riding=...` (his posed hands and the horse), `Jin carries` and `the horse
+carries` (each thing: vtable, type, joint, parent, cm to his posed hands), and `other
+skeleton jobs within 4 m of the horse` (each job's joint count and its joints nearest his
+posed hands). At each mount and dismount, `diff horse +0x...`, `diff horse +0xA>+0xB ...` (a
+block the horse points to) and `diff jin +0x...`: fields that kept one value riding and
+another on foot, tagged `(Jin's pawn)` or `(tack-like)` (0x10, 0x20, 0x30, 0xFF, 0xFFFF).
+
+Tries, 4 s on and 4 s off, each logged `rein attach probe: TRY ...` and `OFF ...`:
+- `try lift 637 639`: lifts Jin's joints 25 cm (637 and 639 are where his hands hold things).
+- `try job <joints>`: lifts the skeleton job with that many joints near the horse.
+- `try <horse|jin|jin.thingN|horse.thingN> <0xA>0xB> <u8|u16|u32|f32> <value>`: writes a field
+  and puts back what was there.

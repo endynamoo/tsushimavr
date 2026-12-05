@@ -202,6 +202,92 @@ says why it did not play and whether an evade set was chosen:
 `dodge: X did not evade in 300 ms (N update(s) of his node): his node had no reactions at all
 (its list was empty); 0 reaction(s), 0 rule(s) of type 1, 0 direction(s) tried; evade set none`.
 
+### 2.7 Keeping up in a big fight (bout 133, 2026-12-04)
+
+The intro's beach fight (the first fight of a new game: many samurai beside Jin against the
+Mongols). The owner: hits dropping, mangled animations, "confused about when I'm guarding", a
+two-handed guard animation with one hand on the sword, the fighting "kind of sticky". Fifteen
+L3 marks (6 to 20, 11:06:12 to 11:09:01).
+
+**The system was not short of time.** Every swing image casts the same 50 rays through the
+game's own physics, whatever the number of enemies (the rays meet whoever is there; nothing
+loops over the roster), at 47 to 686 us an image (most under 350); the frame stayed at 71 to
+72 fps (60 at worst). The census (debug only, its own thread, 10 times a second) had 1 to 7
+enemies near Jin through the fight, up to 5 within 4 m, 12 while they ran in. Nothing in the
+hit path is capped or rate-limited by the enemy count. What failed was logic, and a few small
+tables:
+
+| What | Found in bout 133 | Now |
+|---|---|---|
+| Killing swings dropped | 8 swings would kill: 3 finishers landed, 4 were taken for "X started nothing" and handed back, 1 did not land. In all 4, Jin's action changed 7 to 12 ms after X, before the first camera update past X, which then read X's own action as the one before it. The hit made instead did nothing (the game's X was running). | The action X must change is the last one read before X (`GameMove.h`, test `native_climb_selftest` "let go: X's action ...") |
+| The guard on by itself | 69 LB presses, 66 before their attack's hit window, 2 of those windows ever opened; 21 from over 3 m (enemies running up with blades out, the player's own swing at a held blade, a samurai's swing at a Mongol beside Jin). Each held LB 1.6 s: down for up to 7.7 s at a time. | A block's LB waits for the attack's window (`BladeBlock.h MayPressBeforeWindow`); parries and a pole's thrust do not; a late LB is still met by the blade itself. The two real early ones opened 150 to 390 ms after their press, still in time. `parry: N block(s) waited for the attack's hit window` every 5 s |
+| Own cuts kept off by that guard | Mark 15: a 4,779 cm/s cut "not meant: 156 ms after a guard for his own attack", the guard being the mod's early press from the player's own swing at his blade | Goes with the early presses |
+| Allies hit and guarded against | 4 real hits went into two samurai (60 health, none taken), and 18 presses were for their swings | The side that attacks Jin is learned from the attacks on him (`Sides.h`): once 2 different attackers of one side came and none of the other, the other side is Jin's; the blade passes allies by (`real hit: none, an ally`), their windows are not followed, and they are never foes |
+| Two-handed guard with one hand | 26 holds of the game's own block or parry pair (9 Blocked, 10 Reversed): its animation had both arms ("game share 1.00", left hand 48 to 69 cm from the player's) | `NativeArms.h LeftArmKeep`: in a pair the left arm stays the player's unless the left hand held the hilt as the game took the body; the right arm and the sword stay the game's; finishers unchanged. `arms: a pair has his body: the left arm stays the player's (one hand on the sword)` |
+| Lost window events | 16 slots for every fighter's window, allies' too | 64; the weapon's own window byte is read too |
+| Foes for the aim and the tell | Only enemies Jin had hit or been hit by, 8 | An attack on Jin or an enemy's window beside him makes a foe; 16 |
+| "went from X to X health" | 18 of 40 lines: 4 the finisher race and 3 more hits into the X it left running, 2 a samurai, 5 while the game's finisher was still on (2 landed just after), 4 a downed enemy | Says "(the game's move is still on)"; a hit made after a handed-back X is followed from then |
+
+Per mark: 6 (between waves, no enemy near), 7 (no blade in the hand), 8, 11, 14 and 16 (the
+nearest enemy 2.5 to 11 m away) and 18 to 20 (the fight over: a downed enemy, "no health",
+whose end of suffering the game did not offer) were not dropped hits. 9: the swing hit just
+after the mark. 10: the blade within 89 cm, but the game's block pair had his arms and the
+blade (an in-window LB). 12 and 19: the blade met the dead first. 13: refused 216 ms after a
+block the blade met itself (the guard's own motion, by design), then a poke. 15: the early-LB
+refusal above, then six flicks.
+
+**Headset test, the beach fight** (a new game, `real_hits.txt`, `physical_blocks.txt`,
+`game_parry.txt`, `miss_mark.txt`, `enemy_census.txt` on; record it):
+
+1. Fight the beach with the sword in the right hand only. Hold still in the crowd for a few
+   seconds: Jin must not raise his guard by himself; `parry: N block(s) waited` lines, and
+   few `parry: LB for an attack` lines (each should be followed by `the game's hit window
+   opened`).
+2. Let an enemy attack while holding the blade across: blocked (by the game's LB once his
+   window opens, or `block: no LB in time, so the mod meets it`). In the game's block, the
+   left hand stays where the controller is (`arms: ... the left arm stays the player's`).
+3. Hold the hilt with both hands and block again: the game's two-handed block, both arms
+   its own (`... both arms are the game's`).
+4. Swing hard at an enemy right after a block: it lands (no `not meant ... after a guard`
+   unless it was within 250 ms of a parry).
+5. Finish enemies with a killing swing, also while guarding: `finisher: the game's finisher
+   landed`, no `X started nothing` right after `input: X pressed`.
+6. Swing through a samurai beside Jin: after a few enemy attacks on Jin, `real hit: the
+   enemies are side N` and then `real hit: none, an ally`; no LB for samurai.
+7. L3 at anything that feels dropped. Pass: no mark with "not meant ... after a guard" for
+   a guard nobody attacked with, and no finisher handed back with its action changed.
+
+### 2.8 The guard is only the sword's pose (owner, 2026-12-04)
+
+The owner's decision: the guard is only the physical one, the sword held up to block. No
+grip or button guards. What that changed, and what stays:
+
+| LB path | Before | Now |
+|---|---|---|
+| The player's left grip as the game's LB (`HeadTracking.cpp` reads the grip into the pad's LB) | Reached the game with the sword drawn whenever the left hand was not on or near the hilt and `game_parry.txt` was off, or always with `physical_blocks.txt` off: a guard by grip | **Removed.** `SwordButtons.h` keeps the player's LB from the game whenever the mod knows the sword, drawn or put away (it already did when put away, so the grip could not draw). With the sword state unknown (the sword feature off, or no pose for 200 ms) the pad is passed as it is, as before, so the game's menus keep LB |
+| The mod's LB for an attack the blade meets (`BlockHit.cpp Press`, `game_parry.txt`) | The blade's crossing with the attack (`Recent::Closing`, `ClassifySwing`, `Against`), a block waiting for the window (2.7) | **Kept.** This is the physical block: the game blocks or parries only when LB goes down, so the mod presses it (the virtual pad, `ViGEmGamepad.cpp HoldLeftShoulder`) when, and only when, the blade is set across an attack. Without `game_parry.txt` the mod meets the attack itself, with no LB |
+| The mod's LB for an arrow (`ArrowDeflect.cpp`) | The blade swatting at, or held across, the arrow's path | **Kept**, for the same reason: the blade's pose and motion decide it |
+| The mod's LB to draw (`SwordButtons.h` draw, `HorseSword.h`, `dismount_draw.txt`) | LB pressed for the hand's draw from the scabbard | **Kept**: a draw, not a guard; only with the sword put away |
+| `LetGoOfLbThenPressAttack` (finisher from a guard, `GameMove.h`) | Lets go of LB | Kept: it only ever lets go |
+| `NativeArms.h LeftArmKeep` (one-hand guard) | Keeps the left arm the player's in the game's guard pair | Kept: an arm pose, no LB press |
+
+Tests: `block_selftest` "pose only: ..." (the left grip is no guard with the sword drawn, a
+blade away from or along an attack makes no guard, the draw still presses LB), and
+`native_draw_selftest` "grip: ... never LB".
+
+**Headset test** (`physical_blocks.txt`, `game_parry.txt` on, recorded):
+
+1. Draw the sword and squeeze the left grip, away from the hilt, near no enemy: no
+   `input: LB pressed` in the log, Jin does not guard.
+2. In a fight, hold the left grip without the blade up while an enemy attacks: no guard,
+   Jin is hit.
+3. Hold the blade across the attack (one hand, then two): `parry: LB for an attack` and the
+   game's block; a fast swing into it: a parry.
+4. Swat at an arrow: `parry: LB for an arrow` still.
+5. Sheathe, then draw by hand (and on the horse, and dismounting): the draw still works.
+6. Open the pause menu with the sword put away and drawn: note whether L1 tabs still work
+   (with the sword known they did not before either, with `game_parry.txt` on).
+
 ## 3. Styles (the four stances, rebuilt)
 
 The original stances counter enemy types. In VR they become **physical styles** with
@@ -574,7 +660,11 @@ throwing or drinking them: [TORSO-GADGETS.md](TORSO-GADGETS.md).
   game's grapple state is triggered natively.
 - **Climb**: hand-over-hand on ledges; grip strength acts as a stamina bar for long
   climbs (optional).
-- **Horse**: seated mode; reins in the off-hand; lean to steer; comfort-first.
+- **Horse**: seated mode; comfort-first. The reins follow the hands (Jin's hands stay with
+  the player's, and the rein ends come to his fists), and steering is loose: move the
+  hands to a side to turn, pull both back to slow and stop, push both forward to gallop;
+  the left stick to a side always steers. Either hand alone, or both. Details and the
+  headset test: [REINS-STATUS.md](REINS-STATUS.md#bout-131-the-reins-follow-the-hands-and-loose-steering).
 - **Photo mode**: a 2D panel or a free camera in VR — decide after G1; it is a great
   body-validation tool either way.
 
@@ -585,6 +675,17 @@ throwing or drinking them: [TORSO-GADGETS.md](TORSO-GADGETS.md).
 - **Telegraph contract**: every reactable attack has ≥ 600 ms windup, a distinct guard
   pose, a blade-line the player can see, and an audio cue. Unblockable attacks are
   marked by a red glint + unique sound, never by an unreadable instant hit.
+- **No glints and no warning sounds in VR, by design (the owner's call, 2026-12-04).**
+  After a fight: "Good instinct on removing the glints ... It's a good move and I want to
+  keep it", and "also remove the sound cues that come with the red hits". In VR the enemy's
+  body and blade are the telegraph (the contract above, minus the game's flat-screen
+  markers). The game's blue glint (an attack to parry) and red glint (unblockable: dodge)
+  are not in the eyes: with the floating UI, the eyes get the game's image from **before
+  its UI pass** in play (docs/FLOATING-UI.md, "The eyes"), and the glints are not in that
+  image. Their sounds go through the block list `sound_block.txt` (docs/GAME-SOUND.md, "The
+  attack warnings"): the red attack's event ID is still to be named by one probe bout, then
+  it goes in the mod's default list. Keep both off; a future option to bring them back would
+  be an accessibility setting, off by default.
 - **Enemy archetypes** (per style counter): swordsman (Stone), shield (Water), spearman
   (Wind), brute (Moon), archer (dodge/cover), assassin (Ghost).
 - **Reactions**: stagger, guard break, disarm (intercept), knockdown (Moon heavy).

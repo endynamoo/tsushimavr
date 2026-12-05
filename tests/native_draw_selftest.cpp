@@ -7,8 +7,11 @@
 #include <cstdio>
 #include <initializer_list>
 #include <limits>
+#include <string>
 
 #include "game/NativeDraw.h"
+#include "game/Tanto.h"
+#include "xr/StickShift.h"
 #include "xr/SwordButtons.h"
 
 using namespace tsv::nativedraw;
@@ -438,7 +441,10 @@ void TestInsert() {
         p.Run(200);
         Check("insert: not from far away", p.out.state == State::Held);
         Blade(&p, 80.0f, tilt, 0.0f);
-        p.Once();
+        // Held still at the mouth until it goes in: only a slow blade does (bout 125).
+        for (int i = 0; i < 20 && p.out.state != State::Sliding; ++i) {
+            p.Once();
+        }
         Check("insert: starts", p.out.state == State::Sliding && p.out.inserting);
         float start = 0.0f;
         for (int k = 0; k < 16; ++k) {
@@ -484,11 +490,11 @@ void TestInsert() {
         Check("insert: drawn again at once", p.out.state == State::Held && p.drawPresses == 1);
     }
     for (const int wrong : {0, 1}) {
-        Player p;  // 25 cm beside the mouth, and then pointing too far across it
+        Player p;  // 38 cm beside the mouth, and then pointing too far across it
         DrawIt(&p);
         Blade(&p, 130.0f, 0.0f, 0.0f);
         p.Run(100);
-        Blade(&p, 80.0f, wrong ? 1.4f : 0.0f, wrong ? 0.0f : 25.0f);
+        Blade(&p, 80.0f, wrong ? 2.05f : 0.0f, wrong ? 0.0f : 38.0f);
         p.Run(200);
         Check("insert: must line up", p.out.state == State::Held);
     }
@@ -558,7 +564,7 @@ void TestStraight() {
                 }
                 Blade(&p, 80.0f, tilt, 0.0f);
                 p.Run(1000);  // it comes to the line from his hand, and catches up
-                if (tilt > 1.35f) {
+                if (tilt > (held ? 1.95f : 1.35f)) {
                     Check("straight: too steep", p.out.state == State::Held);
                     continue;
                 }
@@ -1176,11 +1182,11 @@ void TestShowTarget() {
     Blade(&p, 130.0f, 0.0f, 60.0f);
     p.Run(50);
     Check("target: not away from the scabbard", !shows(p));
-    Blade(&p, 70.0f, 0.0f, 30.0f);
+    Blade(&p, 70.0f, 0.0f, 37.0f);
     p.Run(50);
     Check("target: near it, even if it is too far off to go in",
           shows(p) && p.out.state == State::Held);
-    Blade(&p, 70.0f, 1.45f, 10.0f);
+    Blade(&p, 70.0f, 2.05f, 10.0f);
     p.Run(50);
     Check("target: or turned too far", shows(p) && p.out.state == State::Held);
     p.in.valid[1] = false;
@@ -1208,15 +1214,33 @@ void TestMiss() {
     Blade(&p, 130.0f, 0.0f, 0.0f);
     p.Run(50);
     Check("miss: too far out", p.out.miss == 0 || p.out.miss == kTooFarOut);
-    Blade(&p, 70.0f, 0.0f, 30.0f);
+    Blade(&p, 70.0f, 0.0f, 37.0f);
     p.Run(50);
     Check("miss: too far off", p.out.nearMouth && p.out.miss == kTooFarOff);
-    Blade(&p, 70.0f, 1.45f, 0.0f);
+    Blade(&p, 70.0f, 2.05f, 0.0f);
     p.Run(50);
     Check("miss: turned too far", p.out.nearMouth && p.out.miss == kTooTurned);
     Blade(&p, 70.0f, 0.0f, 0.0f);
     p.Run(50);
     Check("miss: none when it goes in", p.out.state == State::Sliding && p.out.miss == 0);
+}
+
+// Bout 125: "the sword too easy to put in when trying to swing". A swing that sweeps past
+// the mouth, already fast before it gets there, is not taken in; a still blade there is.
+void TestSwingPastMouth() {
+    Player p;
+    DrawIt(&p);
+    Blade(&p, 130.0f, 0.0f, 0.0f);
+    p.Run(200);
+    // Fast toward the mouth: 6 cm an image (about 430 cm/s), through the place it would enter.
+    for (float out = 130.0f; out >= 70.0f; out -= 6.0f) {
+        Blade(&p, out, 0.0f, 0.0f);
+        p.Once();
+        Check("swing: a fast blade past the mouth does not go in", p.out.state == State::Held);
+    }
+    // Then held still there: it goes in.
+    p.Run(100);
+    Check("swing: a still blade at the mouth goes in", p.out.state == State::Sliding);
 }
 
 // Bout 108: in the game's dash strike its animation swept the blade past the mouth with the
@@ -2806,9 +2830,10 @@ void TestMoving() {
     Player p;
     p.in.grip[0] = p.in.grip[1] = true;
     float most = 0.0f;
-    for (int i = 0; i < 200; ++i) {
+    // Shorter than kEscapeMs: both hands held on it that long draw it (never stuck).
+    for (int i = 0; i < 60; ++i) {
         float joint[16], hand[3];
-        Joint(0.03f * i, 0.4f * std::sin(0.1f * i), 5.0f * i, -3.0f * i, 90.0f, joint);
+        Joint(0.1f * i, 0.4f * std::sin(0.33f * i), 16.0f * i, -10.0f * i, 90.0f, joint);
         for (int side = 0; side < 2; ++side) {
             ToModel(kGrab[side], joint, hand);
             Check("moving: readable", ToLocal(hand, joint, p.in.at[side]));
@@ -2824,6 +2849,84 @@ Pad AllPressed() {
     pad.a = pad.b = pad.x = pad.y = pad.leftShoulder = pad.rightShoulder = pad.leftThumb = true;
     pad.leftTrigger = pad.rightTrigger = 1.0f;
     return pad;
+}
+
+// Bout 167: with a blade in his hand the left trigger is only the wipe's pinch. No value of it
+// reaches the game (a light squeeze opened the bow's aim), the mod's own LT is taken off too,
+// and an LT press is never an LB.
+void TestLeftTrigger() {
+    using tsv::xr::BladeInHand;
+    using tsv::xr::KeepLeftTrigger;
+    using tsv::xr::PadSources;
+    SwordState held;
+    held.known = true;  // drawn: not stored
+    SwordState moving = held;
+    moving.moving = true;
+    SwordState tanto;
+    tanto.known = tanto.stored = tanto.tanto = true;
+    SwordState stored;
+    stored.known = stored.stored = true;
+    SwordState unknown;
+    Check("lt: the katana drawn is a blade in his hand", BladeInHand(held));
+    Check("lt: the katana on its way out too", BladeInHand(moving));
+    Check("lt: the tanto out too", BladeInHand(tanto));
+    Check("lt: put away it is not", !BladeInHand(stored));
+    Check("lt: not known it is not", !BladeInHand(unknown));
+    const float squeezes[] = {0.05f, 0.12f, 0.2f, 0.29f, 0.31f, 0.5f, 1.0f};
+    for (const SwordState& sword : {held, moving, tanto}) {
+        for (float squeeze : squeezes) {
+            SwordButtons buttons;
+            Pad pad;
+            pad.leftTrigger = squeeze;
+            buttons.Update(sword, &pad);
+            const bool kept = KeepLeftTrigger(sword, &pad);
+            Check("lt: no squeeze reaches the game with a blade", kept && pad.leftTrigger == 0.0f);
+            Check("lt: an LT press is no LB", !pad.leftShoulder);
+            // The bow's hold of LT, put down after the sword: taken off as well.
+            pad.leftTrigger = 1.0f;
+            Check("lt: the mod's LT is taken off too",
+                  KeepLeftTrigger(sword, &pad) && pad.leftTrigger == 0.0f);
+        }
+    }
+    {
+        SwordButtons buttons;
+        Pad pad;
+        pad.leftTrigger = 0.6f;
+        pad.leftShoulder = true;  // the player's left grip as well
+        buttons.Update(held, &pad);
+        KeepLeftTrigger(held, &pad);
+        Check("lt: drawn, neither LT nor the grip's LB", pad.leftTrigger == 0.0f && !pad.leftShoulder);
+    }
+    for (const SwordState& sword : {stored, unknown}) {
+        Pad pad;
+        pad.leftTrigger = 0.7f;
+        Check("lt: without a blade it is left alone",
+              !KeepLeftTrigger(sword, &pad) && pad.leftTrigger == 0.7f);
+    }
+    {
+        Pad pad;
+        Check("lt: nothing to keep when it is up", !KeepLeftTrigger(held, &pad));
+    }
+    {
+        PadSources sources;
+        Pad pad;
+        pad.leftTrigger = 0.8f;
+        sources.Note("player", pad);
+        pad.leftTrigger = 0.0f;
+        sources.Note("sword", pad);
+        pad.leftTrigger = 1.0f;
+        pad.leftShoulder = true;
+        sources.Note("bow", pad);
+        sources.Note("gadgets", pad);
+        Check("sources: LT named by the step that put it down",
+              sources.lt() != nullptr && std::string(sources.lt()) == "bow");
+        Check("sources: LB too, the first step keeps it",
+              sources.lb() != nullptr && std::string(sources.lb()) == "bow");
+        pad.leftTrigger = 0.05f;
+        pad.leftShoulder = false;
+        sources.Note("last", pad);
+        Check("sources: up is null", sources.lt() == nullptr && sources.lb() == nullptr);
+    }
 }
 
 void TestButtons() {
@@ -2855,8 +2958,9 @@ void TestButtons() {
         sword.known = true;
         pad = AllPressed();
         buttons.Update(sword, &pad);
-        Check("buttons: in his hand, all as before",
-              pad.x && pad.y && pad.leftShoulder && pad.rightShoulder && pad.leftThumb);
+        // LB is never the player's while the sword is known: the guard is the blade's pose.
+        Check("buttons: in his hand, all as before but LB",
+              pad.x && pad.y && !pad.leftShoulder && pad.rightShoulder && pad.leftThumb);
         sword.moving = sword.scabbard = true;
         pad = AllPressed();
         pad.rightStickX = -1.0f;
@@ -2886,13 +2990,427 @@ void TestButtons() {
         Check("grip: stays taken if the pose stops", !press(true));
         sword.known = true;
         Check("grip: let go", !press(false));
-        Check("grip: pressed elsewhere reaches the game", press(true));
+        // The left grip (LB) never reaches the game with the sword in his hand: no guard by
+        // grip (the owner, 2026-12-04). The right one (RB) does, away from the sword.
+        Check("grip: pressed elsewhere reaches the game (RB), never LB",
+              press(true) == (side == 1));
         sword.inReach[side] = true;
-        Check("grip: and keeps reaching it", press(true));
+        Check("grip: and keeps reaching it (RB), never LB", press(true) == (side == 1));
+        sword.known = false;
+        Check("grip: unknown changes nothing", press(true));
     }
 }
 
 }  // namespace
+
+// A standoff (StandoffInput.h): a pull on the hilt is the player's draw-cut, which lets the
+// game's Y go, and the game draws for its strike. No draw by hand may start then.
+void TestStandoff() {
+    {
+        Player p;
+        p.in.standoff = true;
+        p.in.grip[1] = true;
+        p.Run(50);
+        p.Move(1, -40.0f, 100);  // a fast draw-cut, 40 cm in 0.1 s
+        p.Run(100);
+        Check("standoff: a pull starts no draw by hand",
+              p.out.state == State::Stored && p.drawPresses == 0);
+        Check("standoff: the blade stays in the scabbard", p.out.travel < 0.5f);
+        Check("standoff: the pull is still measured, for the release", p.out.pull > 30.0f);
+        p.in.drawn = 1;  // the game draws for its strike
+        p.Run(50);
+        Check("standoff: the game's draw puts it in his hand",
+              p.out.state == State::Held && p.out.place == 0.0f);
+        p.Run(500);
+        Check("standoff: it stays in his hand while the grip is held", p.out.state == State::Held);
+    }
+    {
+        Player p;
+        DrawIt(&p);
+        p.in.standoff = true;
+        p.in.drawn = 0;  // the game puts it away for the face-off
+        const int before = p.drawPresses;
+        p.Run(1500);
+        Check("standoff: a sword the game put away is not drawn again",
+              p.out.state == State::Stored && p.drawPresses == before);
+    }
+    {
+        Player p;  // no hand on the hilt: the game's own draw, shown as it always was
+        p.in.standoff = true;
+        p.in.drawn = 1;
+        p.Run(50);
+        Check("standoff: without the hand, the game's draw is its own", p.out.state == State::Sheathed);
+    }
+    {
+        Player p;  // the standoff's start: the scabbard held, the thumb pushes the hilt up
+        p.in.grip[0] = true;
+        p.Run(100);
+        p.in.standoff = true;  // the thumb rest's start (Standoff.cpp ThumbRest), shown as a push
+        p.in.thumb = true;
+        p.Run(300);
+        Check("standoff: the thumb push starts no draw", p.out.state == State::Stored && p.drawPresses == 0);
+        Check("standoff: the hilt is held up by the thumb", std::fabs(p.out.travel - kThumb) < 0.5f);
+        p.in.thumb = false;
+        p.in.grip[1] = true;  // the right hand takes the hilt for the wait
+        p.Run(300);
+        Check("standoff: still up with the right hand on it", std::fabs(p.out.travel - kThumb) < 0.5f &&
+                                                               p.out.state == State::Stored);
+        p.in.grip[0] = p.in.grip[1] = false;
+        p.Run(800);
+        Check("standoff: let go of the scabbard, it goes back in", p.out.travel < 0.5f);
+    }
+    {
+        Player p;  // outside a standoff the thumb push is still the start of a draw
+        p.in.grip[0] = true;
+        p.Run(100);
+        p.in.thumb = true;
+        p.Run(300);
+        Check("standoff: no standoff, the thumb push draws as before", p.drawPresses == 1);
+    }
+    {
+        Player p;  // the standoff over, a pull draws by hand again
+        p.in.standoff = true;
+        p.in.grip[1] = true;
+        p.Run(100);
+        p.in.standoff = false;
+        p.Move(1, -75.0f, 700);
+        p.Run(300);
+        Check("standoff: after it, the draw by hand works", p.out.state == State::Held);
+    }
+}
+
+// Never stuck (the owner, 2026-12-04: "make sure we never gate ourselves out of being able to
+// sheathe or unsheathe"). NativeDraw.h kEscapeMs and kWatchdogMs, SwordButtons.h kTwiceMs.
+namespace stuck {
+
+// Runs the player for up to `ms`, until `done`; returns whether the escape `kind` fired on the
+// way, or (with `watchdog`) the watchdog.
+template <typename Done>
+bool RunUntil(Player* p, int ms, Escape kind, bool watchdog, Done done) {
+    bool seen = false;
+    for (int t = 0; t < ms && !done(); t += 14) {
+        p->Once();
+        seen = seen || (watchdog ? p->out.watchdog : p->out.escape == kind);
+    }
+    return seen;
+}
+
+// The hilt held where the hilt of a sheathed sword is, the blade turned the wrong way.
+void HiltHome(Player* p) {
+    Blade(p, 80.0f, 2.6f, 0.0f);  // turned 150 degrees: the bout 163 misses were 91 to 161
+    for (int i = 0; i < 3; ++i) {
+        p->in.at[1][i] = kGrab[1][i];
+        p->in.at[0][i] = kGrab[0][i];  // and the left hand takes the scabbard (bout 170)
+    }
+    p->in.grip[0] = false;
+    p->Once();
+    p->in.grip[0] = true;
+}
+
+void TestSheatheEscape() {
+    Player p;
+    DrawIt(&p);
+    p.Run(1500);
+    HiltHome(&p);
+    p.Run(900);
+    Check("escape: not before a second at the scabbard", p.out.state == State::Held);
+    const bool fired =
+        RunUntil(&p, 400, Escape::Sheathe, false, [&] { return p.out.state != State::Held; });
+    Check("escape: put away at any angle after a second",
+          p.out.state == State::Sheathed && fired);
+    p.Run(2000);
+    Check("escape: and it stays put away, the grip still down", p.out.state == State::Sheathed);
+    Player q;
+    DrawIt(&q);
+    q.in.gameMove = true;
+    HiltHome(&q);
+    q.Run(2000);
+    Check("escape: never in the game's move", q.out.state == State::Held);
+}
+
+void TestDrawEscape() {
+    for (int drawn = 0; drawn < 2; ++drawn) {
+        const State rest = drawn ? State::Sheathed : State::Stored;
+        Player p;
+        p.in.drawn = drawn;
+        p.Run(100);
+        Check("draw escape: at rest", p.out.state == rest);
+        p.in.grip[0] = p.in.grip[1] = true;  // both hands on it, no pull
+        p.Run(900);
+        Check("draw escape: not before a second", p.out.state == rest);
+        const bool fired = RunUntil(&p, 300, Escape::Draw, false,
+                                    [&] { return p.out.escape == Escape::Draw; });
+        Check("draw escape: drawn without a pull", fired);
+        p.Run(600);
+        Check("draw escape: in his hand", p.out.state == State::Held);
+        p.Run(3000);  // the hand still at the hilt's place: not put back
+        Check("draw escape: holding still does not put it back", p.out.state == State::Held);
+    }
+    // A standoff: the game draws for its strike, so no escape here (the pad's double press is).
+    Player s;
+    s.in.standoff = true;
+    s.in.grip[0] = s.in.grip[1] = true;
+    s.Run(3000);
+    Check("draw escape: not in a standoff", s.out.state == State::Stored && s.drawPresses == 0);
+}
+
+void TestWatchdog() {
+    {
+        Player p;  // half drawn and held still: in his hand
+        p.in.grip[1] = true;
+        p.Run(50);
+        p.Move(1, -30.0f, 400);
+        Check("watchdog: half drawn", p.out.state == State::Sliding);
+        p.Run(2700);
+        Check("watchdog: not before 3 s", p.out.state == State::Sliding);
+        const bool fired = RunUntil(&p, 1000, Escape::None, true,
+                                    [&] { return p.out.state != State::Sliding; });
+        Check("watchdog: half drawn, still: in his hand",
+              fired && p.out.state == State::Held && p.out.stalled == State::Sliding);
+    }
+    {
+        Player p;  // on its way in and held still: put away
+        DrawIt(&p);
+        Blade(&p, 130.0f, 0.0f, 0.0f);
+        p.Run(200);
+        Blade(&p, 80.0f, 0.0f, 0.0f);
+        p.Run(100);
+        Check("watchdog: going in", p.out.state == State::Sliding && p.out.inserting);
+        const bool fired = RunUntil(&p, 6000, Escape::None, true,
+                                    [&] { return p.out.state != State::Sliding; });
+        Check("watchdog: going in, still: put away", fired && p.out.state == State::Sheathed);
+    }
+    {
+        Player p;  // the game never draws, with the most presses: never left in Drawing
+        p.gameWorks = false;
+        p.in.tries = 16;
+        p.in.grip[1] = true;
+        p.Run(50);
+        p.Move(1, -20.0f, 200);
+        Check("watchdog: asked to draw", p.out.state == State::Drawing);
+        p.Run(3200);
+        Check("watchdog: the game refused: stored", p.out.state == State::Stored);
+    }
+    {
+        Player p;  // the thumb's koiguchi is the player's own, while the left grip holds it
+        p.in.grip[0] = true;
+        p.Run(100);
+        p.in.thumb = true;
+        p.Run(100);
+        p.in.thumb = false;
+        const bool fired = RunUntil(&p, 6000, Escape::None, true, [] { return false; });
+        Check("watchdog: not the koiguchi", !fired && p.out.state == State::Sliding);
+        p.in.grip[0] = false;
+        p.Run(500);
+        Check("watchdog: the koiguchi ends when let go", p.out.state == State::Sheathed);
+    }
+}
+
+// The game's own ways on the pad, in every state of the sword: its sheathe gesture (D-pad
+// right held and the right stick) always reaches the game, and X or Y pressed twice does.
+void TestPad() {
+    bool gesture = true, doubled = true, single = true;
+    for (int bits = 0; bits < 256; ++bits) {
+        SwordState sword;
+        sword.known = (bits & 1) != 0;
+        sword.stored = (bits & 2) != 0;
+        sword.moving = (bits & 4) != 0;
+        sword.scabbard = (bits & 8) != 0;
+        sword.handle = (bits & 16) != 0;
+        sword.draw = (bits & 32) != 0;
+        sword.tanto = (bits & 64) != 0;
+        sword.inReach[0] = sword.inReach[1] = (bits & 128) != 0;
+        for (const bool shoulder : {false, true}) {
+            SwordButtons buttons;
+            Pad pad = AllPressed();
+            pad.leftShoulder = pad.rightShoulder = shoulder;
+            pad.dpadRight = true;
+            pad.rightStickX = 1.0f;
+            pad.rightStickY = 0.25f;
+            buttons.Update(sword, &pad, 5000);
+            tsv::xr::KeepLeftTrigger(sword, &pad);
+            gesture = gesture && pad.dpadRight && pad.rightStickX == 1.0f &&
+                      pad.rightStickY == 0.25f;
+        }
+        for (const bool y : {false, true}) {
+            SwordButtons buttons;
+            uint64_t now = 10000;
+            const auto press = [&](bool down) {
+                Pad pad;
+                (y ? pad.y : pad.x) = down;
+                buttons.Update(sword, &pad, now);
+                now += 14;
+                return y ? pad.y : pad.x;
+            };
+            press(true);
+            press(false);
+            now += 200;
+            const bool second = press(true);
+            doubled = doubled && second && press(true);
+            press(false);
+            now += 2000;
+            single = single && (press(true) == !(sword.known && (sword.stored || sword.moving)));
+        }
+    }
+    Check("pad: the game's sheathe gesture always reaches it", gesture);
+    Check("pad: X or Y twice always reaches the game, and stays down", doubled);
+    Check("pad: one press alone still cannot draw it", single);
+    {
+        SwordButtons buttons;
+        SwordState sword;
+        sword.known = sword.stored = true;
+        uint64_t now = 10000;
+        Pad pad;
+        pad.y = true;
+        buttons.Update(sword, &pad, now);
+        pad = Pad();
+        buttons.Update(sword, &pad, now += 14);
+        pad.y = true;
+        buttons.Update(sword, &pad, now += 600);
+        Check("pad: twice too slowly is not a draw", !pad.y && !buttons.TakeDoublePress());
+        pad = Pad();
+        buttons.Update(sword, &pad, now += 14);
+        pad.y = true;
+        buttons.Update(sword, &pad, now += 100);
+        Check("pad: twice, logged once",
+              pad.y && buttons.TakeDoublePress() && !buttons.TakeDoublePress());
+    }
+    // The D-pad from the right stick click: no snap turn eats the gesture's right stick.
+    using tsv::xr::Dpad;
+    using tsv::xr::StickShift;
+    StickShift shift;
+    StickShift::Output o = shift.Update(true, 0.0f, 0.0f, 1000);
+    Check("pad: no D-pad, the stick may snap", !StickShift::StickToGame(o));
+    o = shift.Update(true, 1.0f, 0.0f, 1100);
+    Check("pad: D-pad right held, the right stick is the game's",
+          o.dpad == Dpad::Right && StickShift::StickToGame(o));
+}
+
+// Whatever the two blades are doing and whatever holds the hands, once the player lets go of
+// what he holds there is a way to draw a blade and to put each one away. The pieces are the
+// real ones: Tanto.h's rules and its Draw, SwordDraw, as CameraProbe joins them. The reins
+// and the bow only take grips (Reins.h, BowGrips.h), so letting go of them gives the grips
+// back; the bow is also `busy` (no redraw), and a standoff is `standoff`. Mushin and the
+// blade wipe's latch only read the sword's state (Mushin.h, BladeWipe.h): they are in the
+// loop to show that nothing of theirs matters.
+void TestNoLockout() {
+    using TS = tsv::tanto::State;
+    using tsv::tanto::Draw;
+    const TS tantos[] = {TS::Stored, TS::Sliding,   TS::Held,
+                         TS::Inserting, TS::Returning, TS::Dropped};
+    const State katanas[] = {State::Stored, State::Sheathed, State::Held, State::Dropped};
+    int combos = 0, bad = 0;
+    for (const TS start : tantos) {
+        Draw tanto;  // brought there by its own Draw
+        const auto step = [&](bool grip, bool take, float handZ, bool tip) {
+            Draw::Input in;
+            in.dt = 1.0f / 72.0f;
+            in.known = in.handValid = true;
+            in.grip = grip;
+            in.take = take;
+            in.hand[2] = handZ;
+            in.length = 26.0f;
+            in.bladeKnown = tip;
+            in.along[2] = 0.95f;
+            in.tip[2] = 0.5f;
+            tanto.Update(in);
+        };
+        if (start != TS::Stored) {
+            step(true, true, 0.0f, false);
+        }
+        if (start == TS::Returning) {
+            step(true, false, -5.0f, false);
+            step(false, false, -5.0f, false);
+        } else if (start != TS::Stored && start != TS::Sliding) {
+            for (int i = 0; i < 30; ++i) {
+                step(true, false, -30.0f, false);
+            }
+            if (start == TS::Inserting) {
+                step(true, false, -30.0f, true);
+            } else if (start == TS::Dropped) {
+                step(false, false, -30.0f, false);
+            }
+        }
+        if (tanto.state() != start) {
+            ++bad;
+            std::printf("FAIL lockout: the tanto could not be set up (%d)\n",
+                        static_cast<int>(start));
+            continue;
+        }
+        for (const State katana : katanas) {
+            for (int flags = 0; flags < 32; ++flags) {
+                const bool bow = (flags & 2) != 0, standoff = (flags & 16) != 0;
+                ++combos;
+                // The tanto, let go of for 2 s.
+                Draw t = tanto;
+                Draw::Output to{};
+                for (int i = 0; i < 144; ++i) {
+                    Draw::Input in;
+                    in.dt = 1.0f / 72.0f;
+                    in.known = in.handValid = true;
+                    in.hand[2] = -30.0f;
+                    to = t.Update(in);
+                }
+                const bool tantoAtRest = to.state == TS::Stored || to.state == TS::Dropped;
+                const bool katanaFree = tsv::tanto::KatanaMayBeTaken(to.state);
+                // The katana in its state; a sword in his hand stays held (letting go drops it).
+                Player p;
+                if (katana == State::Sheathed) {
+                    p.in.drawn = 1;
+                } else if (katana == State::Held || katana == State::Dropped) {
+                    DrawIt(&p);
+                    if (katana == State::Dropped) {
+                        p.in.bladeValid = true;
+                        p.in.grip[1] = false;
+                    }
+                }
+                p.in.busy = bow;
+                p.in.standoff = standoff;
+                p.in.grip[0] = false;
+                p.Run(200);
+                const State k = p.out.state;
+                const bool held = k == State::Held;
+                const bool tantoFree = tsv::tanto::TantoMayBeTaken(held, p.out.hold[1]);
+                const bool atRest = k == State::Stored || k == State::Sheathed;
+                // Never both shut: a blade is in his hand, or one may be taken.
+                const bool someWay = held || (katanaFree && (atRest || k == State::Dropped)) ||
+                                     (tantoFree && to.state == TS::Stored);
+                bool away = true;  // in his hand: the escape puts it away, whatever the flags
+                if (held) {
+                    Player q = p;
+                    HiltHome(&q);
+                    q.Run(1300);
+                    away = q.out.state == State::Sheathed;
+                }
+                bool draws = true;  // at rest: the escape draws it (in a standoff, the pad)
+                if (atRest && katanaFree && !standoff) {
+                    Player q = p;
+                    q.in.grip[0] = q.in.grip[1] = true;
+                    q.Run(2200);
+                    draws = q.out.state == State::Held;
+                }
+                if (!(tantoAtRest && someWay && away && draws)) {
+                    ++bad;
+                    std::printf("FAIL lockout: tanto %d katana %d flags %d (rest %d way %d away "
+                                "%d draw %d)\n",
+                                static_cast<int>(start), static_cast<int>(katana), flags,
+                                tantoAtRest, someWay, away, draws);
+                }
+            }
+        }
+    }
+    Check("lockout: every combination has a way out", bad == 0 && combos == 6 * 4 * 32);
+}
+
+}  // namespace stuck
+
+void TestNeverStuck() {
+    stuck::TestSheatheEscape();
+    stuck::TestDrawEscape();
+    stuck::TestWatchdog();
+    stuck::TestPad();
+    stuck::TestNoLockout();
+}
 
 int main() {
     TestLocal();
@@ -2903,6 +3421,7 @@ int main() {
     TestStraight();
     TestAttached();
     TestTimer();
+    TestStandoff();
     TestCurve();
     TestTurn();
     TestClip();
@@ -2915,6 +3434,7 @@ int main() {
     TestShowTarget();
     TestMiss();
     TestGameMove();
+    TestSwingPastMouth();
     TestGate();
     TestHolster();
     TestSideways();
@@ -2939,6 +3459,8 @@ int main() {
     TestLost();
     TestMoving();
     TestButtons();
+    TestLeftTrigger();
+    TestNeverStuck();
     std::printf("native_draw: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

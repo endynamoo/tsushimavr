@@ -42,10 +42,12 @@ should say that the sword is right-handed for now.
 Worth listing for players, as it costs nothing:
 
 - **Buttons still fight.** With `real_hits.txt` off, the game's X and Y attacks work
-  while the katana is held. The left grip is the game's LB guard and parry while the
-  katana is held, unless that grip holds the scabbard, or the hilt with
-  `physical_blocks.txt` on (`SwordButtons.h`). B dodges. So a player who cannot swing
-  hard can still play the game's own combat (Jin's arms do not animate the attack).
+  while the katana is held. B dodges. So a player who cannot swing hard can still play
+  the game's own combat (Jin's arms do not animate the attack). There is no button guard:
+  the left grip is never the game's LB while the mod knows the sword (`SwordButtons.h`),
+  and the guard is only the blade held up across the attack (`physical_blocks.txt`; the
+  owner's decision of 2026-12-04, COMBAT-DESIGN.md 2.8). A button guard for players who
+  cannot hold the sword up would be a new, opt-in setting.
 - **The head can aim the bow.** With `vr_bow.txt` off, the game's own bow aims at the
   middle of the view.
 - **Force pull** brings dropped items back from 2 m (`force_pull_speed.txt`), so a
@@ -192,13 +194,13 @@ two days of work and two or three headset bouts.
 | 4.8 Swing feedback | Players cannot see how hard a swing has to be. Helps anyone using combat assist to tune it | While practising, the blade glows a little when its speed passes the hit bar (the highlight renderer can draw on the blade) | M | beta |
 | 4.9 Practice mode | `training_mode.txt` is out of date and cannot be finished (`TRAINING.md`) | Replace it: a practice switch that shows the swing feedback (4.8), logs each block's grade, and turns on calmer fights. The game's own duels and bandit camps are the range. Retire the old magenta target | M | beta |
 | 4.10 Audio cues | Blocks have no sound yet; deaf players need the haptics, blind and low-vision players need sounds | The mod's own sounds (not the game's), for a clash and a perfect parry, through XAudio2. `AudioProbe.cpp` is only a probe today | M | beta |
-| 4.11 Tips | Players may not know that holding the hilt near the guard makes swings easier, or that the left grip is still the game's guard | A tips page in the launcher, and in INSTALL.md | S | **alpha** (notes) |
+| 4.11 Tips | Players may not know that holding the hilt near the guard makes swings easier, or that the guard is the blade held up across an attack (no grip or button guards) | A tips page in the launcher, and in INSTALL.md | S | **alpha** (notes) |
 | 4.12 Damage numbers and cues | `COMBAT-DESIGN.md` 7 lists damage numbers as an accessibility option | Needs a HUD (4.1) | L | later |
 
 ## Order after the alpha
 
 1. Keep the view still in the game's moves (3.4), as it was seen in a bout.
-2. Vignette (3.3) and snap turn (3.2).
+2. Vignette (3.3) and snap turn (3.2): built on 2026-12-04, not headset-tested yet ([COMFORT.md](COMFORT.md)).
 3. Left-hand mode (section 1), starting with the side names.
 4. Toggle grip (2.7), let go is put away (2.8), reach scale (2.3).
 5. Melee attack cues (4.4, 4.5), calmer fights (4.6), practice mode (4.9).

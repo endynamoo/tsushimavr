@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 
 namespace tsv::attackers {
@@ -244,8 +245,38 @@ inline int32_t GapTicks(float seconds) {
     return static_cast<int32_t>(most * static_cast<float>(kTicks) + 0.5f);
 }
 
+// Melee in ranged waves (2026-12-03, bout 124 + static on build v1053.9.1110.1020). The
+// ranged waves share one update (+0xCD0BF0 -> +0xCCE540): the arrow wave (vtable +0x12A78D0,
+// shooting role 3) and a second kind (vtable +0x12A7990, the same update, end, slot +0x60 and
+// shot report; shooting role 4: a FlashGrenadier in bout 124). Its loop walks the wave's list
+// (entries of 0x20: actor, holder, role, ...; rsi at the role) and gives every member whose
+// role is not the shooting one instruction 0 (`mov eax,[r15+0x6D4]` +0xCCE87B, `cmp [rsi],eax;
+// jne` +0xCCE882 -> `xor edx,edx; mov rcx,r14; call SetInstruction` +0xCCE8F9; the next
+// member at +0xCCE903). So the melee attackers (role 0) of every ranged wave stand: bout 124
+// had 6-8 s lulls (22:33:33-40, 22:33:59-34:03) with only the grenadier or an archer in an
+// attack. The mod hooks +0xCCE87B: a role-0 member is told here as a melee wave would (3
+// while fewer than <at once> are told or in an attack and +0xAF4050 lets him, else 2, close
+// in), and the game's 0 is skipped. Members in an attack (4, 6) never reach it (+0xCCE871).
+inline constexpr uintptr_t kRangedRoleAt = 0xCCE87B;  // mov eax,[r15+0x6D4] (7 bytes)
+inline constexpr uintptr_t kRangedNext = 0xCCE903;    // the next member
+inline constexpr uintptr_t kSpecialWaveVtable = 0x12A7990;
+inline constexpr int32_t kCloseIn = 2;
+
+// What a ranged wave's melee attacker is told: -1 to leave him as he is. `told` is his
+// instruction, `busy` the other role-0 members told to attack or in an attack, `ready`
+// whether +0xAF4050 lets him attack now.
+inline int32_t RangedOrder(int32_t told, int busy, int atOnce, bool ready) {
+    if (told == kTold || told == kDrawing || told == kOther) {
+        return -1;
+    }
+    if (busy < (atOnce > 1 ? atOnce : 1) && ready) {
+        return kTold;
+    }
+    return told == kCloseIn ? -1 : kCloseIn;
+}
+
 // What more_attackers.txt asks for: "<melee> <archers> <together> <free archers> <crowd>
-// <attacks> <at once> <often> <archer gap>", all optional.
+// <attacks> <at once> <often> <archer gap> <melee in ranged waves>", all optional.
 inline constexpr float kDefaultMelee = 3.0f;    // added to each budget
 inline constexpr float kDefaultArchers = 2.0f;  // added to each archer count
 inline constexpr float kMostMelee = 20.0f;      // 20 or more lets any group of 4 attack
@@ -263,6 +294,7 @@ struct Settings {
     int atOnce = kDefaultAtOnce;      // melee attackers that swing at once (1: the game's)
     float often = kDefaultOften;      // each enemy waits 1/often as long between attacks
     float archerGap = kDefaultArcherGap;  // seconds between archers of an arrow wave (0: volleys)
+    bool ranged = true;  // melee attackers keep attacking while a ranged wave runs (RangedOrder)
 };
 
 // A number from the file, or the default when there is none or it is not a number. Out of
@@ -281,9 +313,9 @@ inline Settings Parse(const char* text) {
         return s;
     }
     const char* at = text;
-    float read[9] = {};
+    float read[10] = {};
     int n = 0;
-    while (n < 9 && *at) {
+    while (n < 10 && *at) {
         char* end = nullptr;
         const float value = std::strtof(at, &end);
         if (end == at) {
@@ -304,6 +336,7 @@ inline Settings Parse(const char* text) {
     }
     if (n > 7) s.often = std::fmax(Valid(read[7], kDefaultOften, kMostOften), 1.0f);
     if (n > 8) s.archerGap = Valid(read[8], kDefaultArcherGap, kMostArcherGap);
+    if (n > 9) s.ranged = read[9] != 0.0f;
     return s;
 }
 
@@ -398,6 +431,102 @@ private:
     uintptr_t last_ = 0;
     uint64_t when_ = 0;
 };
+
+// The melee wave a new one replaces (docs/AI-PACING-FINDINGS.md). The release has no
+// wave_trace.txt or enemy_census.txt, so a player's log could not say why enemies waited
+// (2026-12-03, rc_final_log.txt). Each new wave against Jin now logs how the one before it
+// stood: [static] its done check (slot +0x50, +0xCC73C0 on build v1053.9.1110.1020) ends it
+// 4 s (+0x6D8) after its start (+0x30) with no attack, 10 s (+0x6DC) after its first attack
+// (+0x738), 5 s (+0x6E0) after its last (+0x73C), at its most attacks (+0x730 against +0x6F8,
+// +0xCC75C6), or (+0xCC75D3) while +0x734 is above 0 and Jin's health share
+// ([target+0x1974] / [+0x1970]) is under the mercy share +0x6FC[min(+0x734, 2)]: 0.6 and 1.0
+// on difficulty 0, 0.3 on 1, none above (the records' +8..+0x10; the mercy check also asks a
+// function first, +0xCC75DE, not read). It looks not done while a member is in his attack
+// (`cmp r8d,4; je` on [holder+0x50], +0xCC740C). None of it is changed: logging only.
+inline constexpr uintptr_t kMeleeWaveVtable = 0x12A75C0;
+inline constexpr uintptr_t kWaveTimes = 0x6D8;  // 3 floats: no attack, after the first, after the last
+inline constexpr uintptr_t kWaveMost = 0x6F8, kWaveMercy = 0x6FC;  // int; 3 floats
+inline constexpr uintptr_t kWaveAttacks = 0x730, kWaveMercyIndex = 0x734;
+inline constexpr uintptr_t kWaveFirst = 0x738, kWaveLast = 0x73C;  // clock, kNoLimit for none
+inline constexpr uintptr_t kHealth = 0x1974, kMostHealth = 0x1970;
+
+struct WaveState {
+    int32_t now = 0, start = 0, first = kNoLimit, last = kNoLimit;  // the clock (kTicks a second)
+    int32_t attacks = 0, most = 0, mercyIndex = 0;
+    float times[3] = {};   // no attack, after the first, after the last (seconds)
+    float mercy[3] = {};   // the mercy shares
+    float health = -1.0f;  // Jin's share of his health, 0..1 (below 0: not known)
+};
+
+// Why the wave would be done by now: a set of these (0: still running, so the new wave
+// replaced it).
+enum WaveEnd : unsigned {
+    kStillRunning = 0,
+    kEndMostAttacks = 1,
+    kEndNoAttack = 2,
+    kEndAfterFirst = 4,
+    kEndAfterLast = 8,
+    kEndMercy = 16,
+};
+
+inline double Seconds(int32_t from, int32_t to) {
+    return (static_cast<double>(to) - static_cast<double>(from)) / kTicks;
+}
+
+inline unsigned WhyEnded(const WaveState& w) {
+    unsigned why = kStillRunning;
+    if (w.most > 0 && w.attacks >= w.most) {
+        why |= kEndMostAttacks;
+    }
+    if (w.first == kNoLimit) {
+        if (w.times[0] > 0.0f && Seconds(w.start, w.now) >= w.times[0]) {
+            why |= kEndNoAttack;
+        }
+    } else if (w.times[1] > 0.0f && Seconds(w.first, w.now) >= w.times[1]) {
+        why |= kEndAfterFirst;
+    }
+    if (w.last != kNoLimit && w.times[2] > 0.0f && Seconds(w.last, w.now) >= w.times[2]) {
+        why |= kEndAfterLast;
+    }
+    if (w.mercyIndex > 0 && w.health >= 0.0f) {
+        const int i = w.mercyIndex < 2 ? w.mercyIndex : 2;
+        if (w.health < w.mercy[i]) {
+            why |= kEndMercy;
+        }
+    }
+    return why;
+}
+
+// The reasons as words, "; " between them, into `out` (always ended with a 0).
+inline void EndText(unsigned why, char* out, size_t size) {
+    if (!out || size == 0) {
+        return;
+    }
+    out[0] = 0;
+    if (why == kStillRunning) {
+        std::snprintf(out, size, "was still running (the new wave replaced it)");
+        return;
+    }
+    static constexpr struct {
+        unsigned bit;
+        const char* text;
+    } kTexts[] = {{kEndMostAttacks, "had its most attacks"},
+                  {kEndNoAttack, "had no attack in its first seconds"},
+                  {kEndAfterFirst, "was long past its first attack"},
+                  {kEndAfterLast, "had no attack for a while"},
+                  {kEndMercy, "spared Jin (his health under its mercy share)"}};
+    size_t used = 0;
+    for (const auto& t : kTexts) {
+        if (!(why & t.bit) || used + 1 >= size) {
+            continue;
+        }
+        const int n = std::snprintf(out + used, size - used, "%s%s", used ? "; " : "", t.text);
+        if (n < 0) {
+            break;
+        }
+        used += static_cast<size_t>(n) < size - used ? static_cast<size_t>(n) : size - used - 1;
+    }
+}
 
 // In the mod (MoreAttackers.cpp). base: the game's image. If any of the game's code or
 // tables is not as expected, the part that needs it is never changed.

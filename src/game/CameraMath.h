@@ -105,6 +105,15 @@ public:
         return heading_;
     }
 
+    // A turn the player asked for without the game camera (snap turn, turn_mode.txt): added at
+    // once. Nothing before the first Update, or after Reset (the view adopts `front` then).
+    float Turn(float radians) {
+        if (valid_) {
+            heading_ = WrapRadians(heading_ + radians);
+        }
+        return heading_;
+    }
+
 private:
     bool valid_ = false;
     float heading_ = 0.0f;

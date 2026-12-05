@@ -159,7 +159,17 @@ inline constexpr OverlayPipeline kOverlayPipelines[] = {
     {"sparks", L"no_sparks_pipeline.txt"},        // the sparks of a block
     {"panel", L"no_panel_pipeline.txt"},          // the old world-space menu (not drawn now)
     {"gadget_meshes", L"no_gadget_meshes_pipeline.txt"},  // the torso gadgets' meshes
-    {"hud", L"no_hud_pipeline.txt"},              // the HUD's panel (hud.txt)
+    {"hud", L"no_hud_pipeline.txt"},              // the HUD's quads (the floating UI, hud.txt)
+    // the calibration prompt's panel (game/CalibrationPrompt.h); without it, only buzzes
+    {"calibration_panel", L"no_calibration_panel_pipeline.txt"},
+    {"vignette", L"no_vignette_pipeline.txt"},    // the comfort vignette (comfort_vignette.txt)
+    // the cutscene skip's ring (game/CutsceneSkip.h); without it, holding A still skips
+    {"skip_ring", L"no_skip_ring_pipeline.txt"},
+    // the controller overlay in the window, for recordings (controller_overlay.txt)
+    {"controller_overlay", L"no_controller_overlay_pipeline.txt"},
+    // the VR menu's panel (game/VrMenu.h), made when the menu first opens; without it, the
+    // prayer clap still opens and closes the menu (buzzes), nothing is shown
+    {"vr_menu", L"no_vr_menu_pipeline.txt"},
 };
 
 // The overlay pipeline with this name, or nullptr. The window's copy of one for recordings

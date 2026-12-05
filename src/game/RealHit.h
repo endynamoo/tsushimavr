@@ -8,7 +8,9 @@
 
 #include <cstdint>
 
+#include "game/Scabbard.h"
 #include "game/Swing.h"
+#include "game/Tanto.h"
 
 namespace tsv::realhit {
 
@@ -37,6 +39,11 @@ void SetHeavySwings(bool on);
 // horses that are not Jin's, ...), by how hard they land (AnimalKind.h). Off: the blade
 // leaves them alone, as it leaves Jin's own horse always.
 void SetAnimals(bool on);
+// prop_hits.txt: a real swing that meets a breakable prop (crates, pots, lanterns, ...:
+// PropKind.h) sends it the game's own hit, as for an enemy, so that the game breaks it. The
+// drawn blade then also cuts through breakables instead of stopping at them (BladeTouch).
+void SetProps(bool on);
+bool PropsOn();
 // hit_tag.txt: one more tag (a hash) on every hit of the player's; 0 none. An experiment.
 void SetExtraTag(uint64_t tag);
 // guard_react.txt with 0: a strong two-hand swing a guard stops is no hit either (default:
@@ -51,6 +58,8 @@ void SetAimTarget(bool on);
 void NoteFoe(uintptr_t foe);
 // The player's head heading in the world (radians), for the cone of aim_target.txt.
 void SetGaze(float heading);
+// Any thread: that heading, if it was set in the last 0.5 s (a standoff's start, Standoff.h).
+bool Gaze(float* heading);
 // pair_react.txt: the reactions enemies play against real X attacks (blocks, parries) are
 // captured per enemy class, and a VR swing plays the class's reaction on the enemies in the
 // cone; a hit on an enemy who is reacting to Jin is stamped Blocked, as the game does.
@@ -68,8 +77,12 @@ void SetBrowse(bool on);
 // The last real hits that landed, newest first, up to `most` (at most 16). For what comes
 // after a hit, such as dismemberment.
 int LastHits(damage::Landed* out, int most);
-// Whether such a finisher runs now (from the press until just after the enemy is dead).
+// Whether such a finisher runs now (from the press until just after the enemy is dead), or
+// a standoff's strike (Standoff.h).
 bool Finishing();
+// Any thread: the drawn blade's tip speed (cm/s) of the last camera update, or -1 when no
+// swing was followed in the last 100 ms (no blade in the hand, or real_hits.txt off).
+float TipSpeed();
 // The name of the last of the game's moves that ran, such as "finisher" or "counter".
 const char* MoveName();
 // The enemy of the game's move that runs, if the two float together for it, or 0.
@@ -85,12 +98,58 @@ void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPo
 // Any thread: the drawn blade is in Jin's right hand now (SetBlade had it in the last 100 ms).
 bool BladeInHand();
 
+// The tanto (Tanto.h, tanto.txt), from the pose, in each image: whether it is in Jin's right
+// hand (then SetBlade has its blade, not the katana's), its handle and tip in the world (cm),
+// whether the player is crouched, and tanto.txt. Its real hits do `config.damage` of the
+// katana's, and never become the game's moves (no finishers). Crouched with it in the hand,
+// its tip near an unaware enemy's neck starts the game's assassination (the camera update).
+struct TantoFeed {
+    bool held = false;
+    float handle[3] = {};
+    float tip[3] = {};
+    bool crouched = false;
+    tanto::Config config;
+};
+void SetTanto(const TantoFeed& feed);
+
+// A held scabbard (Scabbard.h, scabbard.txt): the katana's in the left hand, or the tanto's
+// sheath. From the pose, in each image: its ends in the world (cm), `from` the end nearer the
+// hand. It blocks (BlockHit.cpp, a stand-in for the blade) and hits people with small blunt
+// damage, more for a poke along its axis; never a finisher, no cuts.
+struct ScabbardFeed {
+    bool held = false;
+    scabbard::Kind kind = scabbard::Kind::Katana;
+    float from[3] = {};
+    float to[3] = {};
+    scabbard::Config config;
+};
+void SetScabbard(const ScabbardFeed& feed);
+// Any thread: the tanto was in his hand in the last 100 ms.
+bool TantoInHand();
+
 // The camera update only: the game makes its own hits on that thread. `ignore` is what
 // leaves Jin out of rays, as for his hands. `jin` is 0 when he is not the one to show.
 // twoHands: for physical blocks, which get the same blade.
 void Update(uintptr_t jin, uintptr_t ignore, bool twoHands);
+// The player crouches for real (the legs' drop): only then can a katana kill on an unaware
+// enemy become the game's assassination, so only then is it kept from the game's move.
+void SetCrouched(bool crouched);
 
 // Any thread: Jin has no health left. He hits nobody, and lets go of the katana.
 bool JinIsDead();
+
+// Allies (Sides.h). `attacker`'s attack was on Jin (BlockHit: its hit request, or a hit the
+// game blocked), so his side is the enemies'.
+void NoteAttackerOfJin(uintptr_t attacker);
+// Whether this person is on Jin's side, as the attacks on Jin tell so far (false while that
+// is not known). His blade's swings are no attack on Jin, and Jin's blade passes him by.
+bool IsAlly(uintptr_t person);
+// Whether this person is of the side that attacks Jin (false while that is not known).
+bool IsEnemy(uintptr_t person);
+// Any thread: the game's side of a person (+0x847D80: 0 no team, 1 or 2, 3 or 4 a hero), -1 if
+// it cannot be asked yet; and the side that attacks Jin as learned (1 or 2), 0 while not known.
+// For debugtools::AllFoesNear (AllFoes.h).
+int SideOfPerson(uintptr_t person);
+int HostileSide();
 
 }  // namespace tsv::realhit

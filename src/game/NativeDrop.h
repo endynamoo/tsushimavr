@@ -53,6 +53,7 @@ struct Body {
     Part all;
     float balance;
     bool point;
+    bool curved = true;  // the katana's curve toward its +Y; the tanto is straight
 };
 inline constexpr Body kKatana{{-23.7f, 85.6f}, 12.0f, true};
 inline constexpr Body kScabbard{{-15.4f, 88.5f}, 36.5f, false};
@@ -359,6 +360,14 @@ private:
     // Its point, and the way it goes in. The blade is curved, toward its +Y.
     void Tip(const float place[16], float at[3], float into[3]) const {
         const float end = body_.all.to;
+        if (!body_.curved) {
+            const float local[3] = {0.0f, 0.0f, end};
+            nativedraw::ToModel(local, place, at);
+            for (int i = 0; i < 3; ++i) {
+                into[i] = place[8 + i];
+            }
+            return;
+        }
         const float past = end - nativedraw::kLevel;
         const float local[3] = {0.0f, nativedraw::CurveY(end, nativedraw::kCurve), end};
         const float lean =

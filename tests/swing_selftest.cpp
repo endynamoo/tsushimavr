@@ -275,11 +275,11 @@ void TestThrust() {
             b.Move(move, 4);
             Check("cut: so is 35 cm", std::fabs(b.swing.swept() - 35.0f) < 0.1f &&
                                           !b.swing.MayHit(-60.0f));
-            b.Move(move, 16);
-            Check("cut: and 115 cm", std::fabs(b.swing.swept() - 115.0f) < 0.1f &&
+            b.Move(move, 8);
+            Check("cut: and 75 cm", std::fabs(b.swing.swept() - 75.0f) < 0.1f &&
                                          !b.swing.MayHit(-60.0f));
             b.Move(move, 2);
-            Check("cut: 125 cm may hit, with the long reach too, and a thrust may not",
+            Check("cut: 85 cm may hit, with the long reach too, and a thrust may not",
                   b.swing.MayHit(-60.0f) == (turn > 45.0f));
         }
     }
@@ -288,14 +288,17 @@ void TestThrust() {
     slash.arm = 45.0f;
     slash.Move(0.0f, 4);
     bool cut = true;
+    int first = 0;
     for (int i = 1; i <= 40; ++i) {  // 8.9 cm an update, and the swing starts at the second
         slash.Move(800.0f, 1);
-        cut = cut && !slash.swing.thrust() && slash.swing.MayHit(-60.0f) == (i >= 16);
+        const bool may = slash.swing.MayHit(-60.0f);
+        if (may && !first) first = i;
+        cut = cut && !slash.swing.thrust() && (may == (first && i >= first));
     }
-    Check("cut: a slash is one, from 120 cm on", cut);
+    Check("cut: a slash is one, from 85 cm on", cut && first >= 10 && first <= 13);
     slash.Move(0.0f, 12);
-    slash.Move(-800.0f, 15);
-    Check("cut: the swing back needs its own 120 cm",
+    slash.Move(-800.0f, first - 1);
+    Check("cut: the swing back needs its own 85 cm",
           slash.swing.active() && !slash.swing.MayHit(0.0f));
     slash.Move(-800.0f, 1);
     Check("cut: and then it may", slash.swing.MayHit(0.0f));
@@ -1142,6 +1145,20 @@ void TestGuardFor() {
     }
     Check("guard foes: the oldest go", foes.For(a, 79821) == GuardFor::Unknown &&
                                            foes.For(c, 90000) == GuardFor::This);
+
+    // The mod's own LB for a plain block is no guard of the player's (bout 160, 19:55:02.216).
+    GuardFoes blocks;
+    blocks.Note(a, 1000, true);
+    Check("only blocks: the mod's block press", blocks.OnlyBlocks(1005));
+    Check("only blocks: not a press it did not put down", !blocks.OnlyBlocks(1200) &&
+                                                             !blocks.OnlyBlocks(990) &&
+                                                             !blocks.OnlyBlocks(0));
+    blocks.Note(b, 1002, false);  // a parry pressed with it
+    Check("only blocks: a parry with it is a guard", !blocks.OnlyBlocks(1005));
+    GuardFoes parries;
+    parries.Note(a, 2000);
+    Check("only blocks: a parry press is a guard", !parries.OnlyBlocks(2005));
+    Check("only blocks: the player's own LB is a guard", !GuardFoes().OnlyBlocks(3000));
 }
 
 // Jin's own guard keeps the blade off the one it was against for 600 ms (BlockHit.cpp), and
@@ -1174,10 +1191,23 @@ void TestGuarding() {
                   !MayHitWhileGuarding(600.0f, true, other) &&
                   !MayHitWhileGuarding(kNan, false, other));
         const Guarding same = foes.For(a, t + 141);
-        Check((std::string(name) + " the same enemy, no hit").c_str(),
+        Check((std::string(name) + " the same enemy, no hit at first").c_str(),
               same.on() && same.guardFor == GuardFor::This &&
                   !MayHitWhileGuarding(4430.0f, false, same) &&
-                  !MayHitWhileGuarding(4430.0f, false, foes.For(a, t + 599)));
+                  !MayHitWhileGuarding(4430.0f, false, foes.For(a, t + 149)));
+        // A parry keeps him off all through; a guard with the blade only kPhysicalNoHitMs,
+        // then a clearly meant counter-cut lands (bout 160, 19:55:02).
+        const bool parry = why == GuardingWhy::Parry;
+        const Guarding later = foes.For(a, t + 200);
+        Check((std::string(name) + " the same enemy later: a parry keeps him off, the blade's "
+                                   "guard lets a clear cut through").c_str(),
+              MayHitWhileGuarding(1029.0f, false, later) == !parry &&
+                  MayHitWhileGuarding(4430.0f, false, foes.For(a, t + 599)) == !parry &&
+                  tsv::swing::GuardKeepsOff(later, 1029.0f) == parry);
+        Check((std::string(name) + " the same enemy later: never a slow one").c_str(),
+              !MayHitWhileGuarding(999.0f, false, later) &&
+                  tsv::swing::GuardKeepsOff(later, 999.0f) &&
+                  tsv::swing::GuardKeepsOff(later, kNan));
         GuardingFoes nobody;
         nobody.Start(why, 0, t);
         const Guarding unknown = nobody.For(b, t + 141);

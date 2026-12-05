@@ -39,6 +39,9 @@ render scale for the headset.
 | The katana can stick in the ground | `no_blade_stick.txt` turns it off | on | on or off |
 | Blade weight (1 is the lighter one that the player chose) | `sword_weight.txt` | 1 | 0 (off) to 2 |
 | Blade weight with both hands, as a share of that | `kBothHands` in `NativeWeight.h` | 0.6 | confirmed |
+| The tanto by hand (TANTO.md): the right grip at its handle takes it (the katana first unless crouched), pulled along its sheath it comes free into the hand, slid back in at the mouth it is put away; its real hits do part of the katana's damage and never start a finisher; crouched, its tip at an unaware enemy's neck presses the game's assassination once | `tanto.txt`, words on any line: "reach <cm>" (4 to 40, 12), "neck <cm>" (5 to 60, 20), "damage <x>" (0 to 2, 0.5; 0 no hits), "crouch <cm>" (5 to 80, 20), "grip <cm>" (the hand toward its guard, -20 to 20, 2.5), "weight <x>" (of the katana's, 0 to 2, 0.35), "nodrop" (let go, it goes back to its sheath instead of falling), "button y/x/rt" (y), "attach <joint>" (the joint it is on while out, 637; 0 moves its own), "spare <joint>" (the one while the katana is out, 639), "noassassinate". It stops at walls, trees, props, the ground and Jin's body, trails, is pushed and blocks as the katana does (HeldBlade.h) | off (on in the launcher's defaults) | draw and grip seen (bout 156); physics and drop not yet |
+| The drawn katana stops at Jin's own body (SWORD-BODY.md) | `no_sword_body.txt` turns it off | on | on or off |
+| Wipe the blade (BLADE-WIPE.md): the left grip on the drawn blade, past the guard, pinches it; sliding toward the tip starts the game's own put-away (its flick) and Jin's arms, not his legs, follow it as far as the hand has pushed | `blade_wipe.txt`, words on any line: "none" (no game move, the anchor only) or "stow", "follow <ms>", "right <0-1>", "left <0-1>", "probe" | off (on in the launcher's defaults: stow, 1200, 0.85, 0) | 200 to 5000 ms, 0 to 1; not tested in the game yet |
 | Scabbard highlight | `no_highlight.txt` turns it off | on | on or off |
 | Keep the sword in the moved hand | `no_sword_hold.txt` turns it off | on | on or off |
 | Turn the sword and scabbard half way | `no_sword_turn.txt` turns it off | on | on or off |
@@ -105,6 +108,15 @@ setting:
 | How long a hand takes to glide onto the reins, and back | `kTake` and `kLeave` of `Hold` in `ReinAnchor.h` | 0.15 s and 0.25 s | not set yet |
 | How far past what the steering uses a controller goes before its hand lets go of the reins, and comes back to take them again | `kLetGo` and `kRetake` of `Hold` in `ReinAnchor.h` | 25 cm and 15 cm | not set yet |
 | How near the game's own fist has to be to the rein's end to be the grip (else the made one) | `kGameNear` in `ReinAnchor.h` | 12 cm | not set yet |
+| Grab the reins to get on the horse (presses Y once); Y gets off, as in the game (the word `letgo` in `rein_mount.txt` brings back getting off by letting go, off since bout 134; ReinMount.h, docs/REINS-STATUS.md) | `no_rein_mount.txt` turns it off; `rein_mount.txt` with "<mount button> <dismount button> <let go s> <reach on foot cm> <after a weapon s>" | on (Y, Y, 1, 25, 3) | buttons Y, B, A or X; 0.2 to 10, 5 to 60, 0 to 20; not tested in the game |
+| In the saddle, how far past the reins' reach a press still takes them when nothing else is nearer | the 12th number of `reins.txt` | 26 cm | 5 to 60, not under the reach |
+| The reins follow the hands: Jin's hand stays with yours (kept within reach of the saddle) and the horse's rein ends go to his fist (ReinFollow.h, bout 131) | `no_reins_follow_hands.txt` puts his hands back on the saddle's rein ends | on | on or off |
+| How far Jin's hand on the reins may go from its rest place: free, then slowing to a stop | `Reach` in `ReinFollow.h` | 28 cm, at most 42 | not set yet |
+| Steering by the reins: the hands to a side, a full turn at | the 6th number of `reins.txt` | 15 cm (was 30) | 3 to 60, at least the dead zone + 2 |
+| Sideways drift that steers nothing | the 10th number of `reins.txt` | 4 cm (was 3) | 0 to 15 |
+| How slowly the steer follows the hands | the 11th number of `reins.txt` | 0.35 s (was 0.2) | 0 to 1 |
+| How slowly the neutral follows a hand that is in the dead zone (drift never turns) | the 13th number of `reins.txt` | 6 s | 0 (never) to 60 |
+| Both hands pushed forward this far: one click of L3, the gallop | the 14th number of `reins.txt` | 12 cm | 0 (no gallop) to 40 |
 | How much deeper in the palm the scabbard is than in the game | `kHoldDeeper` in `NativeDraw.h` | 2.4 cm | confirmed |
 | Weight of a held scabbard, empty / with the sword in it | `kEmptyScabbard` and `kFullScabbard` in `NativeWeight.h` | 0.35 / 0.5 | confirmed |
 | What gives dropped things back | not a setting yet | a fast travel, a death or a load | for now |
@@ -118,6 +130,7 @@ setting:
 | The sparks in the game's window too, for recordings | `window_sparks.txt` turns it on | off | on or off |
 | How strong, how long and how fast the clash of a block is in the controllers | `RingFor`, `kHit`, `kBeat`, `kDepth` and `kLeft` in `Clash.h` | 0.6, 0.42 or 0.26 s, 18 Hz, and 0.7 for the left hand | confirmed in the headset |
 | Sparks and a push when the blade blocks | `no_block_effects.txt` turns them off | on | on or off |
+| Real hits cut through enemies' guards: a hit that an enemy's weapon, shield or guard window would stop is made as damage instead (the owner's buff for Jin, 2026-12-04; docs/MUSHIN.md); in Mushin always | `no_guard_cut.txt` turns it off | on | on or off; not tested in the game yet |
 | How far a block, a soft parry and a perfect parry push the blade, and with both hands | `AngleFor` and `kBothHands` in `Recoil.h` | 18, 12 and 5 degrees, and 0.6 of that | confirmed in the headset |
 | Recoil: blocks and parries push the blade and the right hand back by the enemy's weapon, its speed and the guard | `recoil.txt` turns it on: `<strength> <return seconds>` | off; 1 and 0.3 s | 0 to 3, and 0.15 to 0.6 s |
 | How hard each weapon pushes: sword, pole, shield, heavy (mace, axe) | `Mass` in `Recoil.h` | 1, 1.25, 1.35 and 1.7 | not set yet |
@@ -133,6 +146,8 @@ setting:
 | Degrees from a right angle for a perfect parry, a soft one and a block | `kPerfect`, `kSoft` and `kBlock` in `BladeBlock.h` | 10, 25 and 45 | the player's own |
 | How near the blades have to be for a block, and how recently | `kNear` and `kRecent` in `BladeBlock.h` | 60 cm and 0.25 s | blocks trigger now |
 | Real swings of the katana hit enemies | `real_hits.txt` turns it on | off | on or off |
+| Standoffs in VR, played as a quick-time event in Jin's eyes: the left grip on the scabbard with the left thumb resting on the thumb rest (touch, not a click; the left stick's touch on controllers without one) for 0.4 s, facing enemies who allow it, starts the game's standoff (D-pad up); the left stick click never does; its cameras stay in the headset; while it waits, the right hand held still on the sheathed hilt (or a still drawn blade) holds Y, the controllers buzz on its steps and on the enemy's attack, and a real fast draw-cut (or a fast swing of the drawn blade) lets Y go: the game's own strike, judged by the game; then, after a perfect kick's kill, each hard swing of the right hand (a cut, not a thrust) is a dash strike to the next nearest enemy within 8 m in front, always killing, in the slowed time (the dash chain, docs/STANDOFF-STATUS.md) | `standoffs.txt`, words on any line: "phases <n> ..." (0 to 5) for only those phases as the wait, "screen" to keep the standoff's camera on the virtual screen, "any" to start on any thumb beat with the sword in the scabbard, "stick" to start with the stick's touch even with a thumb rest, "chain <n>" (0 to 5, default 5) dash strikes, "gamechain" for the game's own chain by Y taps ("hold" for its hold-and-release), "dismember <p>" (0 to 1, default 0.35) the chance a chain kill dismembers (a logged hook for now), "slowonly" to count chained swings only in the game's slow motion | off (on in the launcher's defaults) | on or off, phases 0 to 5; not tested in the game yet |
+| Mushin (無心, Jin's first ability): with the left grip on the scabbard and the sword in it, L3 or a firm push up of the left stick pushes the hilt up and slows the world for a few real seconds (the player's hands and view stay real time); the first draw-cut in it is the Mushin strike, the game's dash strike on the nearest enemy in front, always landing, through his guard, `damage` times the weapon's; every real hit in it cuts through guards and does `damage` times too; time comes back at its end, on sheathing, a cutscene, a menu or death; a deep pulse at the start, a light tick at the end; outside standoffs it spends Resolve once Resolve can be read (docs/MUSHIN.md) | `mushin.txt`, words on any line: "slow <x>" (0.05 to 1, default 0.3), "time <s>" (0.5 to 10, default 3), "cooldown <s>" (0 to 120, default 8), "damage <x>" (1 to 100, default 6), "resolve <n>" (0 to 10, default 1), "resolve at <hex>" (Jin's offset of Resolve, not known yet: free until set), "resolve int", "resolve probe" (logs what a heal changes, to find Resolve), "reach <m>" (1 to 20, default 8), "nodash" (the strike is the player's own hit), "tag <hex>" (one more tag on the strike's hit: the dismemberment experiment) | off (on in the launcher's defaults) | on or off; not tested in the game yet |
 | More enemies attack at once: melee budget, archers, archers with melee | `more_attackers.txt` with "<melee> <archers> <together>" | off (3, 2, 1 when on) | 0 to 20, 0 to 6, 0 or 1; not tested in the game |
 | More enemies in the open world: how often, how many | `more_enemies.txt` with "<how often> <how many>" | off (4, 2 when on) | 1 to 20, 1 to 10; not tested in the game |
 | VR archery: the right hand nocks and draws the game's bow, and the arrows aim along the hands | `vr_bow.txt` with "<mode> <aim distance m> <full stick degrees> <invert pitch 0/1> <bow in hand 0/1> <grips 1 / triggers 0> <line 0-3> <reticle 0-2>"; mode 0 only the draw, 1 the arrows launched along the hands, 2 that and the stick on the game camera (Jin's upper body follows; the view may shake), 3 the stick only. The distance and stick numbers are for the stick. With the grips (the default) LG takes the bow from Jin's back and RG an arrow from his quiver; with the triggers LT raises it and RT draws, as before. The line: 0 between the controllers, 1 along Jin's index knuckles, 2 that and the arrow starts at the left knuckle, 3 (the default) the arrow locks in at the nock: from the right index knuckle through the rest between the left index and middle fingers, pivoting at most `bow_grips.txt`'s 9th number off the bow's line, laid on that line, the bow bent as far as the string is pulled, and launched from the rest along it. The reticle: 0 shown, 1 the bow's hidden, 2 also the general one | off (1, 20, 12, 0, 1, 1, 3, 2 when on) | 0 to 3, 2 to 200, 2 to 90, 0 or 1, 0 or 1, 0 or 1, 0 to 3, 0 to 2; line 3 not yet tested; the line and the reticle not yet tested; the draw and the stick tested in bouts 17 and 19, the launch and the bow in the hand in bout 20; the grips not yet |
@@ -150,6 +165,9 @@ setting:
 | How far from the player's hand such a hand is let go | `selftouch::kMost` in `SelfTouch.h` | 35 cm | not set yet |
 | How far the palm's edges are from its middle, and their thickness | `kAcross` and `kRadius` in `HandTouch.h` | 3.6 and 1.8 cm | not confirmed |
 | A buzz that ramps up when a hand is near or touches something | `no_touch_haptics.txt` turns them off | on | on or off |
+| Combat haptics: feel contact and impacts, never a telegraph ([HAPTICS.md](HAPTICS.md)): the drawn blade's edge turning and its swing, blocks by how bad the guard was and how heavy the attack, hits landed, damage taken | `haptics.txt` with the words `contact <0..2>`, `impact <0..2>`, `damage <0..2>`, `off`; the launcher's choices: On (no file), Gentle, Strong, Off | on, all 1 | 0 to 2 each; not tested in the headset yet |
+| Motion controls guide in game: a prayer clap (both grips and both triggers, the controllers together in front of the chest, nothing in the hands, held 0.3 s) opens the VR menu with the guide; the same clap or B closes it ([VR-MENU.md](VR-MENU.md)) | `no_vr_menu.txt` turns it off | on | on or off; not tested in the headset yet |
+| The VR menu's pipeline (made the first time the menu opens) | `no_vr_menu_pipeline.txt` keeps it from being made (the mod writes it after a crash in the driver's shader compiler while making it); the clap still opens and closes the menu, nothing is shown | made | |
 | How near it starts, its strength at the touch, the push for the strongest, and its most | `kFrom`, `kTouch`, `kPress` and `kMost` in `TouchBuzz.h` | 2 cm, 0.1, 40 cm and 0.8 | confirmed in the headset |
 | Empty hands are open | `open_hand.txt` turns it on | off | on or off |
 | How far each joint of an open hand is bent | `kOpen` in `FingerPose.h` | 5 to 26 degrees | confirmed |
@@ -187,6 +205,9 @@ makes swings easier.
 | Hide his head (mask and helmet: see below) | `show_head.txt` shows it | hidden | hidden or shown |
 | Eyes from the head joint: forward and up (cm) | `eye_offset.txt` | 0 8 | -50 to 50 each |
 | Controller to wrist: length and depth (cm) | `hand_offset.txt` | 2 3 | -30 to 30 each |
+| Calibrate on start: when Play is pressed, the launcher shows a panel in the headset that asks for a T-pose before the game starts (in the game instead if the game was started another way); B or 20 s without one skips it (`docs/AUTO-CALIBRATION.md`) | `no_calibration_prompt.txt` turns it off | on | on or off |
+| Auto calibration: a T-pose held 3 s measures the player (`docs/AUTO-CALIBRATION.md`); the Help page's "Calibrate" asks for one once (`calibrate_now.txt`) | `auto_calibrate.txt` turns it on | off | on or off; not tested in the headset |
+| Reach scale: each controller moved toward or away from the head (written by calibration) | `reach.txt` | 1 | 0.75 to 1.3 (advanced) |
 | Wrist bend that starts to raise the elbow, and fully raises it (degrees) | `elbow_lift.txt` | 25 80 | 0 to 180, at least 5 apart |
 
 Still to be built: showing Jin's mask and helmet when they are worn, with a choice to
@@ -203,6 +224,10 @@ turn that off.
 | The game has his arms in a roll | `no_roll_release.txt` turns it off | on | on or off |
 | Hop off low thatched roofs | `no_thatch_hop.txt` turns it off | on | on or off |
 | Hold of the right stick click to recenter (`StickShift.h`, fixed) | none yet | 0.8 s | |
+| Turning: smooth, or snap by a step at each flick ([COMFORT.md](COMFORT.md); also on the Comfort page, which players see) | `turn_mode.txt`: `smooth`, or `snap <degrees>` (optionally `fade`) | smooth | snap 10 to 180 degrees; the launcher offers 30, 45, 60, 90 |
+| Snap fade: a quick fade to black at each snap turn | `snap_fade.txt` turns it on | off | on or off |
+| Vignette: the view's edges darken while the sticks move or turn Jin (also on the Comfort page) | `comfort_vignette.txt`: `off`, `low`, `medium` or `high` (or 0 to 3) | off | off to high |
+| The vignette's pipeline (made only when the vignette or the fade is on) | `no_vignette_pipeline.txt` keeps it from being made (the mod writes it after a crash in the driver's shader compiler while making it) | made | |
 
 ## Picture
 
@@ -211,8 +236,15 @@ turn that off.
 | Stereo in matched pairs | `stereo_on.txt` turns it on | off | on or off |
 | Sun shadow distance (times the game's own) | `shadow_distance.txt` | 2 | 0.5 to 4 |
 | Detailed grass distance (times the game's own) | `grass_detail.txt` | 4 | 1 to 4 |
-| The HUD's edges on a panel in front of you | `hud.txt` turns it on | off | on or off; numbers in the file (`docs/STATUS.md`) |
+| Steady performance: gameplay graphics in Jin's eyes during cutscenes ([STEADY-RENDER.md](STEADY-RENDER.md)) | `steady_render.txt` turns it on (on in the tested settings); `no_steady_render.txt` turns it off | on (tested settings) | its text: the shadow and grass caps in big story battles, `1 2` (each 1 to 4) |
+| Menus, map and cutscenes on a big floating screen; the HUD floats in front of you (`docs/FLOATING-UI.md`) | `no_floating_ui.txt` turns it off | on | on or off; the screen's numbers in `floating_screen.txt` |
+| The HUD shows only its own pixels, copied before the game's UI pass (advanced; read at start) | `no_hud_split.txt` turns it off | on | on or off |
+| The HUD in front of you even with the floating UI off (advanced) | `hud.txt` turns it on | off | on or off; its numbers in the file, with or without the floating UI (`docs/STATUS.md`) |
 | Fill the headset's view | `no_view_fill.txt` turns it off | on | on or off |
+| Cutscenes from Jin's eyes when he is in them (else on the screen) | `no_cutscene_pov.txt` turns it off | on | on or off; limits in `cutscene_pov.txt` ([CUTSCENE-POV.md](CUTSCENE-POV.md)) |
+| Your arms in cutscenes from Jin's eyes (share of his calm arms, 0 is off) | `cutscene_arms.txt` | 0.5 | 0 to 1; optional calm and busy wrist speeds after it ([CUTSCENE-POV.md](CUTSCENE-POV.md#arms)) |
+| Head anchor fallback: forward, left and up from the game's chase camera to Jin's head, used only while Jin cannot be read (`docs/AUTO-CALIBRATION.md`); calibration measures them, and saving keeps the numbers in the files | `camera_boom.txt`, `camera_eye.txt`, `camera_up.txt` | on: 300, 70, 60 | the numbers in the files |
+| Stereo half spacing and toe-in of the old alternate-frame stereo: inert today (the stereo takes the headset's own eye distance) | `stereo_ipd.txt`, `stereo_toe.txt` | on: 0.01, 0.05 | the numbers in the files |
 
 The launcher's Graphics page changes the game's own graphics settings, as
 `tools/vr_graphics.ps1` does, and can put the player's own back. **The values of the
@@ -221,7 +253,7 @@ were not checked in the game.**
 
 ## Debug
 
-The Debug tab lists the diagnostics (`DebugSwitches()` in `LauncherCore.h`): each only
+The Debug page (shown with `launcher_dev.txt`) lists the diagnostics (`DebugSwitches()` in `LauncherCore.h`): each only
 logs, all are off by default, none is tested. Its presets (Combat bout, AI bout, Body bout,
 All debug off) set the whole list. What each logs, and how to read it:
 [docs/DEBUG-TOOLS.md](DEBUG-TOOLS.md). A new diagnostic goes in `DebugSwitches()` and

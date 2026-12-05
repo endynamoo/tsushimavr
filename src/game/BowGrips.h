@@ -249,8 +249,10 @@ inline Refusal Take(const Reaches& r, const Reach& reach, bool left, const Confi
     if (r.swordOut && !config.withSword) {
         return Refusal::SwordOut;
     }
-    // With the sword out the left grip is also the guard, and a guard near the shoulder took
-    // the bow by mistake (bout 23): then only a hand right at it, within half the reach.
+    // With the sword out a left grip near the shoulder took the bow by mistake (bout 23, when
+    // that grip was still the game's guard; it no longer is, SwordButtons.h, but the left hand
+    // still goes there for the hilt and the blade): then only a hand right at it, within half
+    // the reach.
     if (left && r.swordOut) {
         const float tight = kSwordOutReach;
         const bool close = (reach.object >= 0.0f && reach.object <= tight) ||

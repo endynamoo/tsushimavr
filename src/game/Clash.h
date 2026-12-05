@@ -22,6 +22,7 @@ struct Ring {
     float strength;  // right after the hit
     float fade;      // s
     float length;    // s in all
+    float hit = 1.0f;  // for the first kHit s (haptics::ImpactRing makes it by the guard)
 };
 
 // A block is dull and short. The better the parry, the longer it rings.
@@ -38,20 +39,22 @@ inline Ring RingFor(blade::Guard guard) {
     }
 }
 
-// How strong it is `age` seconds after they met, from 0 to 1.
-inline float Strength(float age, blade::Guard guard) {
-    const Ring ring = RingFor(guard);
+// How strong a ring is `age` seconds after they met, from 0 to 1.
+inline float StrengthOf(float age, const Ring& ring) {
     if (!(age >= 0.0f && age < ring.length)) {  // not a number, too
         return 0.0f;
     }
     if (age < kHit) {
-        return 1.0f;
+        return std::fmin(1.0f, std::fmax(0.0f, ring.hit));
     }
     const float t = age - kHit;
     const float beat = 1.0f - kDepth * 0.5f * (1.0f - std::cos(6.2831853f * kBeat * t));
     const float strength = ring.strength * std::exp(-t / ring.fade) * beat;
     return strength < kLeast ? 0.0f : strength;
 }
+
+// How strong it is `age` seconds after they met, from 0 to 1 (the old ring, by the grade).
+inline float Strength(float age, blade::Guard guard) { return StrengthOf(age, RingFor(guard)); }
 
 // The same, `scale` times as strong (recoil.txt: a heavy or fast weapon is felt more, from
 // 0.25 to 2), and never more than 1.

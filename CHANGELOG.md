@@ -6,7 +6,121 @@ has releases.
 
 ## [Unreleased]
 
-### The NVIDIA driver's compiler threads get a bigger stack
+## [0.1.263] (the open alpha, 2026-12-05)
+
+The Alpha. For players: [docs/RELEASE-NOTES-v0.1.263.md](docs/RELEASE-NOTES-v0.1.263.md).
+What the release still waits for: [docs/ALPHA-CRITERIA.md](docs/ALPHA-CRITERIA.md) ("What
+blocks the release").
+
+### Since the last candidate (v0.1.0-alpha-rc.20261204.2152)
+
+None of these has been seen in the headset yet, unless it says so.
+
+- **Controls page and VR guide** (e998e61): every card has the recordings' controller
+  overlay, both hands, the used parts lit. New rows: Draw tanto, Skip cutscene.
+- **The scabbard and the tanto's sheath are solid** (9c9c47d): the katana stops at them and
+  at the other blade where it lies. The left grip takes the tanto's sheath. A held scabbard
+  blocks, and hits people for blunt damage (never a finisher).
+- **Cutscene skip** (f267b31): A always reaches the game, so a scene that waits for A goes
+  on. Holding A for 2 s still skips.
+- **Cutscenes in Jin's eyes keep near things** (6c5ffe2, 142c86f, 1141a17): the mod's views
+  have their own near plane, now 16.5 cm, and the shots' depth of field is off in his eyes.
+  `view_near.txt` and `cutscene_dof.txt` are development switches.
+- **Mushin is locked on a new game until the first standoff** (8460954). A loaded save has
+  it from the start.
+- **The first mission's flashback** (5be342c): the view is in young Jin's eyes; the game's
+  buttons play the sparring.
+- **A tutorial that stops time no longer hangs** (5be342c, 261ad3a): while the game's time
+  is stopped, X, Y, LB and LT reach the game as on a pad, a swing presses X, and each swing
+  with the stick let go aims the next eighth of the compass, so a few swings find a target
+  the game asks for.
+- **Prompts and markers in your eyes out of a fight** (5cdace4): quest markers and the
+  interact symbols show again; in a fight the view stays clean. `hud.txt` keys: `prompts`,
+  `fight_clean`, `fight_radius`, `prompts_ease`.
+- **Easier sneaking** (5cdace4): the mod's crouch line is fixed (82 cm), and your own
+  crouch crouches Jin with B. `sneak.txt` is a development switch.
+- **Tools** (7927a0a): `tools/record_game_audio.py` records the game's sound for clips.
+- **Release checks** (this release): `launcher_selftest` checks that the new development
+  switches never ship and that the frozen tutorial's buttons have no switch file. The
+  uninstaller removes the mod's preview image in `%TEMP%\tsushimavr` too.
+
+### In detail (newest first; the first entry is since the last candidate too)
+
+### The first mission's flashback in young Jin's eyes, and no stuck tutorial (not tried in the headset yet)
+
+- **Young Jin** (the flashback's sparring with Lord Shimura, bout 174): his skeleton is not
+  the grown Jin's 655 joints, so the mod left his pose alone and the view hung on the game's
+  chase camera. Now, if his joint 18 is where a head is (`src/game/HeroRig.h`), the view is
+  in his eyes (12 cm forward, his head is not hidden), and none of the mod's body is used:
+  the game's buttons play the sparring. Cutscenes stay on the floating screen there.
+  `hero: Jin's skeleton has N joints` logs the rig.
+- **A tutorial that stops the game's time** ("Point L to target enemies with your sword
+  attacks" on the beach waited for an attack, and the mod's swing could not give one):
+  while the time is stopped in play, X, Y, LB and LT are the game's as on a pad, and a
+  swing of the right hand presses X (`src/xr/FreezePrompt.h`). docs/FLASHBACK.md.
+
+### The focus sounds like the game's slow motion (not tried in the headset yet)
+
+- **`gamesound::PlayFocusStart()` and `PlayFocusEnd()`** for Mushin: the game's own audio
+  state for the slow motion after a perfect parry (Wwise state group `0xEA23CE0F` =
+  `0x52379F18`, found in the code that starts that slow motion) is pushed on the game's own
+  state stack on the game's thread, so every sound, enemies' too, gets the slowed mix, and
+  popped at the end. Events and RTPCs to add come from `mushin_sound.txt`, read live. Only
+  the game's own sounds are used; nothing is shipped. Every function called is byte-checked.
+- **`sound_probe.txt`** (a dev switch on the Debug tab): every Wwise event, RTPC and state
+  within 0.5 s of each slow motion, and a summary line, to name the parry's whoosh in one
+  bout. docs/GAME-SOUND.md.
+
+### The reins follow the hands, and loose steering (not tried in the headset yet)
+
+- **The reins follow the hands** (the owner after bout 131: "the reins anchor to the
+  hands"). Jin's hand on the reins stays with the player's, kept within 28 to 42 cm of its
+  rest place, and the horse's rein ends go to his fist. One hand alone holds both.
+  `no_reins_follow_hands.txt` (a new launcher setting, on by default) brings back the hands
+  on the saddle.
+- **Looser, simpler steering by the reins** ("as easy as possible"): only the hands' move
+  to a side steers, with a 4 cm dead zone and a full turn at 15 cm on a smooth curve. It is
+  smoothed over 0.35 s, and the neutral recentres slowly inside the dead zone. One hand
+  pulled back no longer turns. Both hands pulled back slow and stop the horse. Both pushed
+  forward 12 cm click L3 for the gallop. The left stick to a side always wins. `reins.txt`
+  takes a 13th (recentre s) and 14th (gallop push cm) number.
+- `rein_hands_selftest` (36 checks); `reins_selftest` updated (87). docs/REINS-STATUS.md
+  has the 3-minute headset test.
+
+### Standoffs in VR (not tried in the headset yet)
+
+- **`standoffs.txt`** (on in the tested settings): while the game's standoff waits (its
+  CStandoffHelper's phase, after -1), the right hand held still on the sheathed hilt, or a
+  still drawn blade, holds Y for the player. A real fast draw-cut (300 cm/s, 15 cm in 150 ms)
+  or a fast swing of the drawn blade (1200 cm/s at the tip) lets Y go. The game judges the
+  timing, as it does for the thumb, so feints still test the player's nerve. The strike then
+  has Jin's body, as a finisher does, for 1.2 to 2.4 s. No draw by hand happens in a standoff.
+  The game draws for its strike, and the katana is in his hand at once. `phases 2 3` in the
+  file narrows the wait once the probe shows which phases it is.
+- **A VR quick-time event** (the owner, 2026-12-03 night). The thumb push on the held
+  scabbard (left stick click), facing enemies who allow it, is the game's standoff start
+  (D-pad up) and not a draw; elsewhere it draws as before. The thumb holds the hilt up during
+  the wait. The standoff's cameras stay in Jin's eyes, so neither a flat screen nor the
+  floating UI takes over (`screen` keeps the old screen). The controllers tick at each of its
+  steps and pulse hard when the enemy attacks. `any` starts on every push and lets the game
+  decide.
+- `standoff_input_selftest` (99 checks), and 6 standoff cases in `native_draw_selftest`.
+  docs/STANDOFF-STATUS.md has what is done, what is not, and the test bout.
+### The drawn katana stops at Jin's own body
+
+- **The blade no longer goes through Jin** (the owner after the 2026-12-03 headset test:
+  "katana doesn't collide with Jin but needs to"). His torso (two tubes, hips to chest,
+  12.5 cm with armour), thighs, shins, both upper arms, and the left forearm and palm when
+  that hand is not on the hilt are capsules in his model space; the blade from the guard to
+  the tip is held at them with BladeTouch.h's planes and solve, turning round the hand and
+  moving it as at a wall (`SwordBody.h`). A fast swing cannot pass a thin limb in one image;
+  a limb that moves onto the blade pushes it out the near way. Not in the game's own moves
+  (finishers, pairs, the combat arbiter's), not at the scabbard's mouth or near its path,
+  and a blade that starts inside him (just drawn) passes until it is out. Pushed 40 cm or
+  69 degrees through him, it lets the body through. On by default; `no_sword_body.txt`
+  turns it off. `swordbody:` log lines. `sword_body_selftest` (35 checks).
+  docs/SWORD-BODY.md has the headset test.
+### The NVIDIA driver's compiler threads get a bigger stack (PR #31, by phoennx)
 
 - **Every VR start crashed on an RTX 5070 Ti with driver 617.42**: a stack overflow
   (0xC00000FD) in `nvgpucomp64.dll`, even in safe mode. The minidump showed two of the

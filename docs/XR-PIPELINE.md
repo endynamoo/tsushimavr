@@ -53,6 +53,13 @@ Implementation notes:
 
 ## Floating menu panel
 
+**Now the floating UI (`docs/FLOATING-UI.md`, 2026-12-03):** an image the mod did not
+pose from the head (a menu, the map, a loading screen, a cutscene, a dialogue) is shown as
+an OpenXR cylinder layer (or a quad, if the runtime has no cylinder layers), placed in front
+of the head when it opens and fixed in the room; in play the HUD's parts are quad layers of
+their own. `no_floating_ui.txt` gives back the old 1.6 x 0.9 m quad 2 m ahead of where the
+headset was centred. The history below is kept for the record.
+
 When no `camera_target.txt` exists (intro/main menu), the XR layer renders the
 game image into a **centered sub-viewport** with a dark surround, and shifts the
 viewport opposite head yaw/pitch so it behaves like a nearby world-fixed screen.

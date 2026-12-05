@@ -1,0 +1,584 @@
+// Offline checks for the tanto (src/game/Tanto.h): tanto.txt, which blade a right grip takes
+// (standing: the katana; crouched: the tanto), the draw, hold and put-away, its hits, and the
+// assassination's trigger (the neck's reach, once an approach, never on an aware enemy).
+//
+//   build\bin\tanto_selftest.exe
+
+#include <cmath>
+#include <cstdio>
+#include <string>
+
+#include "game/Tanto.h"
+
+using namespace tsv::tanto;
+namespace grab = tsv::grab;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+void TestConfig() {
+    Config c = Parse(false, "");
+    Check("config: no file is off", !c.on);
+    c = Parse(true, "");
+    Check("config: an empty file is on, with the defaults",
+          c.on && c.reach == kReachDefault && c.neck == kNeckDefault &&
+              c.damage == kDamageDefault && c.crouch == kCrouchDefault &&
+              c.button == Button::Y && c.attach == kAttachDefault && c.assassinate && c.grip == kGripDefault &&
+              c.weight == kWeightDefault && c.drop && c.spare == kSpareDefault);
+    c = Parse(true, "reach 15\nneck 25, damage 0.25 crouch 30 grip -3 button rt attach 640 weight 0.5 nodrop spare 700");
+    Check("config: every word", c.reach == 15.0f && c.neck == 25.0f && c.damage == 0.25f &&
+                                    c.crouch == 30.0f && c.grip == -3.0f && c.weight == 0.5f && !c.drop && c.spare == 700 &&
+                                    c.button == Button::RightTrigger && c.attach == 640);
+    c = Parse(true, "REACH 99 neck 2 damage -1 button z");
+    Check("config: out of range keeps the default",
+          c.reach == kReachDefault && c.neck == kNeckDefault && c.damage == kDamageDefault &&
+              c.button == Button::Y);
+    c = Parse(true, "damage 0 noassassinate button x");
+    Check("config: no hits, no assassinations, X",
+          c.damage == 0.0f && !c.assassinate && c.button == Button::X);
+    c = Parse(true, "");
+    Check("joint: 637 with the katana in its scabbard", AttachJoint(c, false) == 637);
+    Check("joint: 639 with the katana out (on 637)", AttachJoint(c, true) == 639);
+    c = Parse(true, "attach 0");
+    Check("joint: attach 0 moves its own, katana out or not",
+          AttachJoint(c, true) == 0 && AttachJoint(c, false) == 0);
+    Check("config: attach 0 moves its own joint", c.attach == 0);
+    c = Parse(true, "attach 5000");
+    Check("config: attach out of range keeps 637", c.attach == kAttachDefault);
+    c = Parse(true, "hits reach");
+    Check("config: a word with no number, and an unknown word", c.on && c.reach == kReachDefault);
+}
+
+Reach Make(float katana, float tanto, bool crouched) {
+    Reach r;
+    r.katana = katana;
+    r.katanaLimit = 19.8f;  // nativedraw::kReach[1]
+    r.katanaFree = true;
+    r.tanto = tanto;
+    r.tantoLimit = kReachDefault;
+    r.tantoFree = true;
+    r.crouched = crouched;
+    return r;
+}
+
+// Bout 155: the palm's way decides (GrabChoice.h), crouching only breaks a tie.
+void TestPalm() {
+    Reach r = Make(10.0f, 6.0f, false);
+    r.palmKnown = true;
+    r.palm[2] = 1.0f;  // up
+    grab::Result scores;
+    Check("palm: up at the same spot, the tanto", Choose(r, &scores) == Pick::Tanto);
+    r.palm[2] = -1.0f;  // down
+    Check("palm: down at the same spot, the katana", Choose(r) == Pick::Katana);
+    r.crouched = true;
+    Check("palm: down crouched, still the katana", Choose(r) == Pick::Katana);
+    r.palm[2] = 0.0f;
+    r.palm[0] = 1.0f;  // sideways: no way of its own
+    Check("palm: sideways crouched, the tanto (the tie)", Choose(r) == Pick::Tanto);
+    r.crouched = false;
+    Reach s = Make(5.0f, 11.0f, false);
+    s.palmKnown = true;
+    s.palm[0] = 1.0f;
+    Check("palm: sideways standing, the katana (the old order)", Choose(s) == Pick::Katana);
+    // Only one in reach: it, whatever the palm (no ambiguity), but never the tanto for a hand
+    // on its way to the hilt (just past its reach).
+    Reach t = Make(40.0f, 6.0f, false);
+    t.palmKnown = true;
+    t.palm[2] = -1.0f;
+    Check("palm: the tanto alone, palm down, still the tanto", Choose(t) == Pick::Tanto);
+    Reach k = Make(10.0f, 30.0f, true);
+    k.palmKnown = true;
+    k.palm[2] = 1.0f;
+    Check("palm: the katana alone, palm up, still the katana", Choose(k) == Pick::Katana);
+    Reach m = Make(24.0f, 6.0f, false);
+    m.palmKnown = true;
+    m.palm[2] = -1.0f;
+    Check("palm: down, near the hilt (past its reach): nothing", Choose(m) == Pick::None);
+    m.palm[2] = 1.0f;
+    Check("palm: up there, the tanto", Choose(m) == Pick::Tanto);
+    // A gadget at the hip.
+    Reach g = Make(40.0f, 9.0f, false);
+    g.palmKnown = true;
+    g.palm[2] = 1.0f;
+    g.gadget = 3.0f;
+    g.gadgetReach = 12.0f;
+    Check("gadget: much nearer, it", Choose(g) == Pick::Gadget);
+    g.gadget = 11.0f;
+    g.tanto = 4.0f;
+    Check("gadget: the tanto nearer, palm up, the tanto", Choose(g, &scores) == Pick::Tanto);
+    Check("gadget: scores told", scores.best == kTantoId && scores.second == kGadgetId);
+    // No palm: the old order, as before.
+    Reach o = Make(10.0f, 5.0f, false);
+    Check("no palm: the katana standing", Choose(o) == Pick::Katana);
+    o.crouched = true;
+    Check("no palm: the tanto crouched", Choose(o) == Pick::Tanto);
+    // grab_prefer.txt off: the palm's weight 0, the old order.
+    Reach z = Make(10.0f, 5.0f, false);
+    z.palmKnown = true;
+    z.palm[2] = 1.0f;
+    z.weights = grab::ParseWeights("off");
+    Check("off: the old order", Choose(z) == Pick::Katana);
+}
+
+void TestReverse() {
+    float m[16];
+    ReverseInGrip(-4.7f, 0.0f, m);
+    // Its handle's middle where the fingers hold, its tip down the other way.
+    const float handleZ = -4.7f * m[10] + m[14];
+    const float tipZ = 36.0f * m[10] + m[14];
+    Check("reverse: the handle in the fingers", std::fabs(handleZ - kGripMiddle) < 1e-4f);
+    Check("reverse: the blade out of the little finger's side", tipZ < kGripMiddle - 30.0f);
+    Check("reverse: the edge's side kept", m[5] == 1.0f && m[0] == -1.0f);
+    ReverseInGrip(-4.7f, -2.0f, m);
+    Check("reverse: a grip below 0 moves the hand toward the pommel",
+          std::fabs((-4.7f - 2.0f) * m[10] + m[14] - kGripMiddle) < 1e-4f);
+    // Bout 156: "a little closer up against the guard": 2.5 cm by default.
+    ReverseInGrip(-4.7f, kGripDefault, m);
+    const float hand = -4.7f + kGripDefault;
+    Check("grip: by default the hand is 2.5 cm nearer the guard",
+          std::fabs(hand * m[10] + m[14] - kGripMiddle) < 1e-4f &&
+              std::fabs(HandOn(-4.7f, kGripDefault) - (-2.2f)) < 1e-4f);
+    // The guard (its 0) is then nearer the fingers' middle: 2.2 cm, from 4.7.
+    const float guardAt = kGuardZ * m[10] + m[14];
+    Check("grip: the guard 2.2 cm from the fingers' middle", std::fabs(guardAt - kGripMiddle + 2.2f) < 1e-4f);
+    Check("grip: never past the guard", HandOn(-4.7f, 20.0f) == kGuardZ);
+    Check("grip: never off the handle's end", HandOn(-4.7f, -20.0f) >= -9.4f + 0.99f);
+    Check("grip: NAN is the default", HandOn(-4.7f, NAN) == HandOn(-4.7f, kGripDefault));
+}
+
+void TestPriority() {
+    // Standing: never the tanto while the katana is in reach, however near the tanto is.
+    for (float k = 0.0f; k <= 19.8f; k += 0.9f) {
+        for (float t = 0.0f; t <= 12.0f; t += 1.0f) {
+            if (Choose(Make(k, t, false)) != Pick::Katana) {
+                Check("standing: the katana in reach always wins", false);
+                return;
+            }
+        }
+    }
+    Check("standing: the katana in reach always wins", true);
+    // Standing, just out of the katana's reach: still not the tanto (the hand passes it).
+    Check("standing: near the katana's reach, nothing", Choose(Make(25.0f, 3.0f, false)) == Pick::None);
+    Check("standing: at the margin, nothing", Choose(Make(29.7f, 3.0f, false)) == Pick::None);
+    Check("standing: clearly away from the katana, the tanto",
+          Choose(Make(35.0f, 3.0f, false)) == Pick::Tanto);
+    Check("standing: tanto out of reach: the katana", Choose(Make(10.0f, 20.0f, false)) == Pick::Katana);
+    Check("standing: nothing in reach", Choose(Make(40.0f, 20.0f, false)) == Pick::None);
+    // Crouched: the tanto wins when both are in reach.
+    Check("crouched: both in reach, the tanto", Choose(Make(5.0f, 11.0f, true)) == Pick::Tanto);
+    Check("crouched: the katana alone, the katana", Choose(Make(5.0f, 13.0f, true)) == Pick::Katana);
+    Check("crouched: the tanto alone", Choose(Make(30.0f, 4.0f, true)) == Pick::Tanto);
+    // A katana that is not on his body (dropped, in the hand): the tanto standing too.
+    Reach r = Make(-1.0f, 5.0f, false);
+    r.katanaFree = false;
+    Check("standing: the katana dropped, the tanto", Choose(r) == Pick::Tanto);
+    r = Make(5.0f, 5.0f, false);
+    r.katanaFree = false;
+    Check("standing: the katana not free, the tanto", Choose(r) == Pick::Tanto);
+    // The tanto not free (the hand holds something): never the tanto.
+    r = Make(30.0f, 2.0f, true);
+    r.tantoFree = false;
+    Check("crouched: the tanto not free, nothing", Choose(r) == Pick::None);
+    Check("crouched: unknown distance, nothing", Choose(Make(-1.0f, -1.0f, true)) == Pick::None);
+    // Crouching: the legs' drop.
+    Check("crouch: 25 of 20", Crouched(25.0f, 20.0f, false));
+    Check("crouch: 10 of 20", !Crouched(10.0f, 20.0f, false));
+    Check("crouch: never riding", !Crouched(40.0f, 20.0f, true));
+    Check("crouch: NAN is not", !Crouched(NAN, 20.0f, false));
+    Check("handle: from its box", HandleMiddle(-12.0f) == -6.0f && HandleMiddle(NAN) == kHandleEnd * 0.5f);
+    Check("tip: from its box", TipOf(30.0f) == 30.0f && TipOf(100.0f) == kTipEnd);
+}
+
+Draw::Input Step(bool grip, bool take, float handZ) {
+    Draw::Input in;
+    in.dt = 1.0f / 72.0f;
+    in.known = true;
+    in.grip = grip;
+    in.take = take;
+    in.handValid = true;
+    in.hand[2] = handZ;
+    in.length = 26.0f;
+    return in;
+}
+
+void TestDraw() {
+    Draw d;
+    Draw::Output out = d.Update(Step(true, false, 0.0f));
+    Check("draw: a grip without the pick takes nothing", out.state == State::Stored && !out.hold);
+    out = d.Update(Step(true, true, 0.0f));
+    Check("draw: taken", out.state == State::Sliding && out.event == Event::Took && out.hold);
+    out = d.Update(Step(true, false, -8.0f));
+    Check("draw: slides with the pull", out.state == State::Sliding && out.travel == 8.0f);
+    out = d.Update(Step(true, false, -16.0f));
+    Check("draw: free after 60%", out.state == State::Held && out.event == Event::Freed);
+    for (int i = 0; i < 20; ++i) {
+        out = d.Update(Step(true, false, -30.0f));
+    }
+    Check("draw: turned into the hand", out.state == State::Held && out.turn == 1.0f && out.hold);
+    // Back to the mouth, in line: it goes in.
+    Draw::Input in = Step(true, false, -30.0f);
+    in.bladeKnown = true;
+    in.tip[0] = 1.0f;
+    in.tip[2] = 0.5f;
+    in.along[2] = 0.95f;
+    out = d.Update(in);
+    Check("sheathe: at the mouth in line, it goes in", out.state == State::Inserting &&
+                                                           out.event == Event::Inserting &&
+                                                           out.nearMouth);
+    in = Step(true, false, -30.0f + 20.0f);
+    out = d.Update(in);
+    Check("sheathe: slides in with the hand", out.state == State::Inserting && out.travel == 6.0f);
+    in = Step(false, false, -10.0f);
+    out = d.Update(in);
+    Check("sheathe: let go deep: put away", out.state == State::Returning && out.event == Event::Sheathed);
+    for (int i = 0; i < 40; ++i) {
+        out = d.Update(Step(false, false, 0.0f));
+    }
+    Check("sheathe: home", out.state == State::Stored);
+
+    // Not in line at the mouth: no going in.
+    Draw e;
+    e.Update(Step(true, true, 0.0f));
+    e.Update(Step(true, false, -20.0f));
+    for (int i = 0; i < 20; ++i) {
+        e.Update(Step(true, false, -30.0f));
+    }
+    in = Step(true, false, -30.0f);
+    in.bladeKnown = true;
+    in.tip[2] = 0.0f;
+    in.along[0] = 1.0f;  // across the mouth
+    out = e.Update(in);
+    Check("sheathe: across the mouth, it stays in the hand, lit", out.state == State::Held && out.nearMouth);
+    // With `nodrop`, let go away from the sheath: it goes back by itself.
+    in = Step(false, false, -30.0f);
+    in.drop = false;
+    out = e.Update(in);
+    Check("nodrop: back to its sheath", out.state == State::Returning && out.event == Event::PutBack);
+    // Never stuck: its tip held at the mouth at any angle for a second, it is put away.
+    {
+        Draw x;
+        x.Update(Step(true, true, 0.0f));
+        x.Update(Step(true, false, -20.0f));
+        for (int i = 0; i < 20; ++i) {
+            x.Update(Step(true, false, -30.0f));
+        }
+        Draw::Input at = Step(true, false, -30.0f);
+        at.bladeKnown = true;
+        at.tip[0] = 6.0f;
+        at.tip[2] = -5.0f;
+        at.along[0] = -1.0f;  // pointing away from the sheath's line
+        bool early = false;
+        for (int i = 0; i < 70; ++i) {
+            early = early || x.Update(at).state != State::Held;
+        }
+        Draw::Output esc{};
+        for (int i = 0; i < 4 && esc.event == Event::None; ++i) {
+            esc = x.Update(at);
+        }
+        Check("escape: not before a second", !early);
+        Check("escape: put away whatever its angle",
+              esc.state == State::Returning && esc.event == Event::Sheathed && esc.escaped);
+    }
+    for (int i = 0; i < 80; ++i) {
+        out = e.Update(Step(false, false, 0.0f));
+    }
+    Check("nodrop: home", out.state == State::Stored);
+
+    // A grip let go while it slides: back in.
+    Draw f;
+    f.Update(Step(true, true, 0.0f));
+    f.Update(Step(true, false, -5.0f));
+    out = f.Update(Step(false, false, -5.0f));
+    Check("slide: let go, back in", out.state == State::Returning && !out.hold);
+    // The game's move takes it at once.
+    Draw g;
+    g.Update(Step(true, true, 0.0f));
+    g.Update(Step(true, false, -20.0f));
+    in = Step(true, false, -20.0f);
+    in.gameMove = true;
+    out = g.Update(in);
+    Check("game move: the game's at once", out.state == State::Stored && out.event == Event::ByGame);
+    // Unknown: nothing held.
+    Draw h;
+    h.Update(Step(true, true, 0.0f));
+    in = Step(true, false, -3.0f);
+    in.known = false;
+    out = h.Update(in);
+    Check("unknown: back to stored", out.state == State::Stored && !out.hold);
+}
+
+// Let go away from its sheath, it falls where it is, as the katana does (the owner after bout
+// 156), and a right grip near it takes it again.
+Draw Drawn() {
+    Draw d;
+    d.Update(Step(true, true, 0.0f));
+    d.Update(Step(true, false, -20.0f));
+    for (int i = 0; i < 20; ++i) {
+        d.Update(Step(true, false, -30.0f));
+    }
+    return d;
+}
+
+void TestDrop() {
+    Draw d = Drawn();
+    Draw::Output out = d.Update(Step(false, false, -30.0f));
+    Check("drop: let go in the hand, it falls", out.state == State::Dropped &&
+                                                    out.event == Event::Dropped && !out.hold);
+    out = d.Update(Step(false, false, -30.0f));
+    Check("drop: it lies there", out.state == State::Dropped && out.event == Event::None);
+    Check("drop: the hand is not kept on it", AnchorWeight(State::Dropped, 0.0f, 1.0f, 0.12f) == 0.0f);
+    // A game move (a finisher with the katana, say) leaves it where it lies.
+    Draw::Input in = Step(false, false, -30.0f);
+    in.gameMove = true;
+    out = d.Update(in);
+    Check("drop: a game move leaves it there", out.state == State::Dropped);
+    // A grip near it: back in the hand, from the ground, over its pull.
+    in = Step(true, false, -30.0f);
+    in.pickUp = true;
+    in.pickTime = 0.5f;
+    out = d.Update(in);
+    Check("pick up: in the hand again", out.state == State::Held && out.event == Event::PickedUp &&
+                                            out.hold && out.fromGround && out.turn == 0.0f);
+    for (int i = 0; i < 18; ++i) {
+        out = d.Update(Step(true, false, -30.0f));
+    }
+    Check("pick up: over its pull (0.5 s), not the draw's 0.16", out.turn < 1.0f && out.fromGround);
+    for (int i = 0; i < 30; ++i) {
+        out = d.Update(Step(true, false, -30.0f));
+    }
+    Check("pick up: in the hand", out.turn == 1.0f && !out.fromGround);
+    // A grip that is not near it does nothing.
+    d.Update(Step(false, false, -30.0f));
+    out = d.Update(Step(true, false, -30.0f));
+    Check("drop: a grip away from it takes nothing", out.state == State::Dropped);
+    // Given back (a death that reloads, fast travel): in its sheath.
+    in = Step(false, false, 0.0f);
+    in.giveBack = true;
+    out = d.Update(in);
+    Check("drop: given back, home", out.state == State::Stored && out.event == Event::Home);
+    // Riding: home too.
+    Draw r = Drawn();
+    r.Update(Step(false, false, -30.0f));
+    in = Step(false, false, 0.0f);
+    in.away = true;
+    out = r.Update(in);
+    Check("drop: riding, home", out.state == State::Stored);
+    // Jin dies with it in the hand: it falls.
+    Draw k = Drawn();
+    in = Step(true, false, -30.0f);
+    in.dead = true;
+    out = k.Update(in);
+    Check("death: it falls from his hand", out.state == State::Dropped && out.event == Event::Dropped);
+    // Dying while it slides out: back in its sheath.
+    Draw m;
+    m.Update(Step(true, true, 0.0f));
+    in = Step(true, false, -5.0f);
+    in.dead = true;
+    out = m.Update(in);
+    Check("death: sliding, back in", out.state == State::Returning || out.state == State::Stored);
+    // Let go while it still turns into the hand: back to its sheath, never a drop.
+    Draw n;
+    n.Update(Step(true, true, 0.0f));
+    n.Update(Step(true, false, -20.0f));
+    out = n.Update(Step(false, false, -20.0f));
+    Check("drop: not before it is in the hand", out.state == State::Returning);
+}
+
+void TestAnchor() {
+    float w = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        w = AnchorWeight(State::Sliding, 0.0f, w, 0.05f);
+    }
+    Check("anchor: on the handle while it slides", w == 1.0f);
+    Check("anchor: eased in", AnchorWeight(State::Sliding, 0.0f, 0.0f, 0.06f) == 0.5f);
+    Check("anchor: kept while it turns, then gone", AnchorWeight(State::Held, 0.25f, 1.0f, 0.01f) == 0.75f &&
+                                                       AnchorWeight(State::Held, 1.0f, 0.75f, 0.01f) == 0.0f);
+    Check("anchor: not taken back as it turns", AnchorWeight(State::Held, 0.0f, 0.2f, 0.01f) == 0.2f);
+    Check("anchor: on the way in", AnchorWeight(State::Inserting, 1.0f, 0.0f, 0.12f) == 1.0f);
+    Check("anchor: let go", AnchorWeight(State::Returning, 0.0f, 1.0f, 0.12f) == 0.0f &&
+                                AnchorWeight(State::Stored, 0.0f, 0.0f, 1.0f) == 0.0f);
+    Check("anchor: a bad dt changes nothing", AnchorWeight(State::Sliding, 0.0f, 0.3f, NAN) == 0.3f);
+}
+
+void TestHits() {
+    Check("hits: half of the katana's", HitAmount(25.0f, 0.5f) == 12.5f);
+    Check("hits: 0 is none", HitAmount(25.0f, 0.0f) == 0.0f);
+    Check("hits: at most double", HitAmount(10.0f, 5.0f) == 20.0f);
+    Check("hits: NAN is none", HitAmount(NAN, 0.5f) == 0.0f);
+    Check("hits: no finishers with the tanto", !AllowsGameMove(true) && AllowsGameMove(false));
+}
+
+void TestAssassination() {
+    AssassinGate gate;
+    Foe foe;
+    foe.id = 7;
+    foe.alive = true;
+    foe.aware = false;
+    foe.neck = 40.0f;
+    const char* why = "";
+    Check("neck: too far", gate.Update(1000, true, &foe, 1, 20.0f, &why) == 0);
+    foe.neck = 19.0f;
+    Check("neck: within reach, but not armed (standing)", gate.Update(1010, false, &foe, 1, 20.0f) == 0);
+    Check("neck: within reach, armed: once", gate.Update(1020, true, &foe, 1, 20.0f) == 7);
+    // The latch: held there, nothing more; moved a little away (still near), nothing.
+    bool again = false;
+    for (uint64_t t = 1030; t < 6000; t += 14) {
+        foe.neck = t % 2 ? 19.0f : 30.0f;  // within neck + kRearmExtra
+        again = again || gate.Update(t, true, &foe, 1, 20.0f) != 0;
+    }
+    Check("latch: once an approach, however long it stays", !again && gate.latched());
+    // Away (past the extra) for less than kRearmMs, then back: still latched.
+    foe.neck = 60.0f;
+    gate.Update(6000, true, &foe, 1, 20.0f);
+    gate.Update(6300, true, &foe, 1, 20.0f);
+    foe.neck = 10.0f;
+    Check("latch: a short step back is the same approach", gate.Update(6350, true, &foe, 1, 20.0f) == 0);
+    // Away long enough: a new approach fires again.
+    foe.neck = 60.0f;
+    gate.Update(6400, true, &foe, 1, 20.0f);
+    gate.Update(7000, true, &foe, 1, 20.0f);
+    Check("latch: away for long, re-armed", !gate.latched());
+    foe.neck = 10.0f;
+    Check("latch: the next approach fires", gate.Update(7010, true, &foe, 1, 20.0f) == 7);
+
+    // Never on an aware enemy, however long and near.
+    AssassinGate aware;
+    Foe seen = foe;
+    seen.aware = true;
+    bool fired = false;
+    for (uint64_t t = 0; t < 10000; t += 14) {
+        seen.neck = static_cast<float>(t % 30);
+        fired = fired || aware.Update(t, true, &seen, 1, 20.0f, &why) != 0;
+    }
+    Check("aware: never", !fired);
+    seen.neck = 5.0f;
+    aware.Update(20000, true, &seen, 1, 20.0f, &why);
+    Check("aware: says so", std::string(why) == "he is aware");
+    // Dead: never. Two near: the unaware one, and the nearest.
+    Foe two[3];
+    two[0] = {1, 5.0f, true, true};     // aware, nearer
+    two[1] = {2, 15.0f, false, true};   // unaware
+    two[2] = {3, 8.0f, false, false};   // dead
+    AssassinGate pick;
+    Check("several: the unaware living one", pick.Update(100, true, two, 3, 20.0f) == 2);
+    Foe both[2] = {{4, 18.0f, false, true}, {5, 9.0f, false, true}};
+    AssassinGate nearest;
+    Check("several: the nearest neck", nearest.Update(100, true, both, 2, 20.0f) == 5);
+    Foe dead{9, 2.0f, false, false};
+    AssassinGate none;
+    Check("dead: never", none.Update(100, true, &dead, 1, 20.0f) == 0);
+    // Cooldown: even a new approach soon after waits.
+    AssassinGate cool;
+    Foe f{11, 10.0f, false, true};
+    Check("cooldown: the first", cool.Update(1000, true, &f, 1, 20.0f) == 11);
+    f.neck = 80.0f;
+    cool.Update(1010, true, &f, 1, 20.0f);
+    cool.Update(1700, true, &f, 1, 20.0f);  // re-armed by distance
+    f.neck = 10.0f;
+    Check("cooldown: too soon after the last", cool.Update(1800, true, &f, 1, 20.0f, &why) == 0 &&
+                                                   std::string(why) == "too soon");
+    Check("cooldown: then it may", cool.Update(3600, true, &f, 1, 20.0f) == 11);
+}
+
+}  // namespace
+
+// Bouts 163 and 164: the tanto's joint is chosen as it leaves its sheath and kept while it is
+// out; it never shares 637 with the katana; the hands are exclusive.
+void TestJointChoice() {
+    const Config c = Parse(true, "");
+    // The katana's thing is on 637 whenever the game has it drawn, Sheathed included.
+    Check("katana joint: drawn in the game (Sheathed) is on 637", KatanaOnItsJoint(1, false));
+    Check("katana joint: out of its scabbard is on 637", KatanaOnItsJoint(-1, true));
+    Check("katana joint: put away in the game is not", !KatanaOnItsJoint(0, false));
+    Check("katana joint: not read and in its scabbard is not", !KatanaOnItsJoint(-1, false));
+
+    // Bout 164: taken with the katana drawn in the game but shown in its scabbard: 639.
+    AttachLatch latch;
+    Check("latch: in its sheath it has none", latch.Update(c, State::Stored, true) == 639 &&
+                                                  latch.joint() == kNoJoint);
+    Check("latch: taken with the katana Sheathed (on 637): the spare",
+          latch.Update(c, State::Sliding, KatanaOnItsJoint(1, false)) == 639);
+    Check("latch: kept in the hand when the katana is put away in the game",
+          latch.Update(c, State::Held, false) == 639);
+    // Bout 163: taken with the katana out, dropped, the katana sheathed: it stays on 639.
+    latch = AttachLatch{};
+    latch.Update(c, State::Stored, false);
+    Check("latch: taken with the katana in (game too): 637",
+          latch.Update(c, State::Sliding, false) == 637);
+    Check("latch: kept while held though the katana comes out",
+          latch.Update(c, State::Held, true) == 637);
+    Check("latch: kept while dropped", latch.Update(c, State::Dropped, true) == 637);
+    Check("latch: kept while going in", latch.Update(c, State::Inserting, false) == 637);
+    Check("latch: kept while going back", latch.Update(c, State::Returning, false) == 637);
+    Check("latch: chosen again only once home",
+          latch.Update(c, State::Stored, true) == 639 && latch.joint() == kNoJoint &&
+              latch.Update(c, State::Sliding, true) == 639 &&
+              latch.Update(c, State::Dropped, false) == 639);
+    // Another `attach` than the katana's: no spare needed. 0: its own joint.
+    latch = AttachLatch{};
+    Check("latch: attach 640 stays 640 with the katana out",
+          latch.Update(Parse(true, "attach 640"), State::Sliding, true) == 640);
+    latch = AttachLatch{};
+    Check("latch: attach 0 is its own joint",
+          latch.Update(Parse(true, "attach 0"), State::Sliding, true) == 0);
+
+    // Never both on 637 while both are out: the tanto goes home instead of switching.
+    Check("shared: dropped on 637 and the katana drawn", SharesWithKatana(State::Dropped, 637, true));
+    Check("shared: not on 639", !SharesWithKatana(State::Held, 639, true));
+    Check("shared: not with the katana away", !SharesWithKatana(State::Held, 637, false));
+    Check("shared: not in its sheath", !SharesWithKatana(State::Stored, 637, true));
+    Draw d;
+    Draw::Input in;
+    in.known = true;
+    in.dt = 0.016f;
+    in.take = in.grip = in.handValid = true;  // take it, pull it free, let go: it falls
+    in.hand[2] = 0.0f;
+    d.Update(in);
+    in.take = false;
+    in.hand[2] = -30.0f;
+    for (int i = 0; i < 30; ++i) {
+        d.Update(in);
+    }
+    in.grip = false;
+    d.Update(in);
+    Check("shared: the drop for the check", d.state() == State::Dropped);
+    in.giveBack = in.away = SharesWithKatana(d.state(), 637, true);
+    const Draw::Output home = d.Update(in);
+    Check("shared: a dropped tanto on 637 goes home",
+          home.event == Event::Home && d.state() == State::Stored);
+
+    // The hands are exclusive.
+    Check("hands: the tanto with the katana in its scabbard", TantoMayBeTaken(false, false));
+    Check("hands: no tanto with the katana drawn", !TantoMayBeTaken(true, false));
+    Check("hands: no tanto with the right hand on the hilt", !TantoMayBeTaken(false, true));
+    Check("hands: the katana with the tanto in its sheath", KatanaMayBeTaken(State::Stored));
+    Check("hands: the katana with the tanto lying where it fell", KatanaMayBeTaken(State::Dropped));
+    Check("hands: no katana with the tanto in the hand",
+          !KatanaMayBeTaken(State::Held) && !KatanaMayBeTaken(State::Sliding) &&
+              !KatanaMayBeTaken(State::Inserting) && !KatanaMayBeTaken(State::Returning));
+}
+
+int main() {
+    TestConfig();
+    TestPriority();
+    TestPalm();
+    TestReverse();
+    TestDrop();
+    TestDraw();
+    TestAnchor();
+    TestHits();
+    TestAssassination();
+    TestJointChoice();
+    std::printf("tanto: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

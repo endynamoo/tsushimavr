@@ -6,6 +6,7 @@
 #include "render/GadgetMeshData.h"
 #include "render/GlowMath.h"
 #include "render/SparkMath.h"
+#include "xr/FloatingUi.h"
 
 struct ID3D12CommandQueue;
 struct ID3D12DescriptorHeap;
@@ -18,6 +19,9 @@ namespace tsv::capture {
 // framed itself (menus, cutscenes); those belong on the virtual screen.
 struct RenderedView {
     bool vr = false;
+    // Why it is not shown from the head, for the floating UI's switch and its log. An image
+    // with no record of the camera at all is a menu, the map or a loading screen.
+    floatui::Why why = floatui::Why::NoCamera;
     cameramath::HeadSample head;
     float tanH = 0.0f;  // half-angle tangents of the rendered frustum
     float tanV = 0.0f;
@@ -27,6 +31,7 @@ struct RenderedView {
     glow::Glow scabbard;  // its highlight, where it is in this image
     glow::Glow gadget;    // the torso gadget a hand is near or holds (torso_gadgets.txt)
     glow::Glow dropped;   // the dropped sword or scabbard (no_highlight.txt turns it off)
+    glow::Glow mount;     // his horse's reins at the saddle, on foot: grab there to get on
     gadgetmesh::Shown meshes;  // the torso gadgets' meshes, on the body or in a hand
     sparks::Shown sparks;  // of the last block, where they are in this image
 };
@@ -36,6 +41,16 @@ struct Frame {
     uint32_t width = 0;
     uint32_t height = 0;
     uint64_t sequence = 0;
+    // The game's UI target from just before its UI pass (render/HudSplit.h) at SRV index
+    // kSlots + slot in the heap passed to Acquire, and from just after it at 2 * kSlots + slot,
+    // for the HUD's quads. False when there was no such pair: the HUD then uses the key.
+    bool beforeUi = false;
+    // The split is working but this image has no pair (the game drew no HUD, or a copy was
+    // missed): the HUD's quads show nothing at all, never the world through the key.
+    bool hudNothing = false;
+    // The slot holds the world without the UI (HudSplitRules.h CleanWorld): the eyes may get
+    // the UI pass's own pixels drawn over it again, out of a fight (xr/WorldUi.h).
+    bool clean = false;
     RenderedView view;
 };
 
@@ -54,6 +69,14 @@ void SetWindowSparks(bool on);
 // (black the left, white the right), so a recording can be cut to one eye exactly (the game
 // draws the eyes on alternate images: AER).
 void SetEyeTag(bool on);
+// controller_overlay.txt: a Touch controller in each lower corner of the window, with what the
+// player presses filled in (render/ControllerOverlay.h, docs/CONTROLLER-OVERLAY.md). Never in
+// the headset: drawn after the copy for the eyes, the same on every image.
+void SetControllerOverlay(bool on);
+bool ControllerOverlayOn();
+// XR thread: the controllers as it read them (controlleroverlay::Pack); older than 250 ms is
+// shown as nothing read (outlines only).
+void SetControllerInputs(uint64_t packed);
 
 // Any thread (the XR thread's MakePipelines, after the headset's own overlays). Until then
 // the window's sparks and meshes are not made: their pipelines would otherwise be compiled on
@@ -64,7 +87,9 @@ void AllowWindowPainters();
 // holds those slots until the next call. A mono image fills both entries. A stereo
 // image is returned only with its partner from the same pair, so the eyes never
 // come from different head poses. The caller's GPU work on the previously returned
-// slots must be complete. Repeats the held images when nothing newer is ready.
+// slots must be complete. Repeats the held images when nothing newer is ready. The heap
+// has 3 * kSlots descriptors: the images, then the UI target from before the UI pass, then
+// the UI target from after it.
 bool Acquire(ID3D12Device* device, ID3D12DescriptorHeap* heap, uint32_t descriptorSize,
              Frame out[2]);
 

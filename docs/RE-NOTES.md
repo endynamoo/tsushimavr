@@ -27,7 +27,7 @@ The main view is the pointer at `+0x1EF09D0` [live], a `View` object with vtable
 |---|---|---|
 | `+0x100`, `+0x890` | pose from SetPose: rows forward, left, up, position (cm, Z up) | [live] |
 | `+0x140`, `+0x850` | final pose, derived at `+0x8081F0` | [static], values [live] |
-| `+0x200` | projection, built at `+0x8083A0` from tanH and tanV | [static] |
+| `+0x200` | projection, built at `+0x8083A0` from tanH and tanV; reverse-Z: rows 2 and 3 are `(0, 0, -n/(f-n), 1)` and `(0, 0, nf/(f-n), 0)` with n, f from `+0x664`, `+0x668`, so depth = n(f-z)/((f-n)z), 1 at near, 0 at far (GAME-DEPTH-PLAN.md) | [static] |
 | `+0x664`, `+0x668` | near and far, 10 and 1e7 cm | [live] |
 | `+0x670` | vertical FOV in radians, capped at 2.967 [static] | [live] |
 | `+0x67C`, `+0x680`, `+0x684` | aspect, tanH, tanV | [live] |
@@ -252,6 +252,14 @@ target ring. Both may be right for different kinds of actor, but that was not ch
 anti-aliasing names near `+0x1485588` are Off, SMAA, SMAAT2x, TAA, DLAA, FSR and
 XeAA, in that order [static]. `AA=5` removed the jagged edges, and
 `DynamicResolutionTargetFPS=0` is dynamic resolution off [screen].
+
+**Environment volumes** (cutscene quality and shading; [STEADY-RENDER.md](STEADY-RENDER.md)):
+353 values, names at `+0x181E2D0`, notes at `+0x181EE00`, types at `+0x1261B30`, defaults at
+`+0x181F9F0` [static]. `+0x61B5A0(owner)` blends the owner's volumes and copies the result to
+`owner + 0x110 + number * 0x20` (value at `+0`, number at `+0x10`, type at `+0x14`) [static].
+Cutscenes ("polycuts") raise `DOF_HIGH_QUALITY`, `TERRAIN_POM_QUALITY`, `TERRAIN_CLOSEUP_MODE`,
+`FUR_SHELL_COUNT_MAX` and the `LOD_ADJUST_*` multipliers through their volumes (the notes
+say so; which ones a cutscene sets is not seen live yet).
 
 ### Audio
 
@@ -1695,6 +1703,12 @@ fit):
 | SYSTEMIC_MIN_SPACING | `+0x1D8` float | 0 | `+0x9F56AE`, the larger of it and the pool's `+0x2C` |
 | SCRAM_MIN_DISTANCE | `+0x1DC` float | 0 | `+0x9FBE80`, `+0x9FED9C` |
 
+- [static, 2026-12-04, re-read on the current exe] The pawn count's only `inc` is at
+  `+0x6984C1`, in `+0x6984B0` (slot `0x60` of the CStep, CStepSwap and CHorse vtables: "add to
+  the world", rcx the character), and its only `dec` at `+0x69893F`, in `+0x698720` (slot
+  `0x130` of CStep and CStepSwap: "take out of the world"). The mod hooks both for its list of
+  every character (src/debug/AllFoes.h, debugtools::AllFoesNear). The offsets in the next line
+  are an older reading.
 - The pawn count is the int at `+0x33C9648`. Only `+0x6983C1` adds to it and only
   `+0x69883F` takes from it; `+0x6983B0` is slot 12 of the person, pawn and horse vtables,
   so it very likely counts every spawned pawn, villagers and horses too (inferred).
@@ -1912,3 +1926,68 @@ of bouts 13 to 19 name no animal. Used by `animal_hits.txt` (`src/game/AnimalKin
 - `fake_events.txt` (with `fake_attack.txt`) sends that 0x99 at the end of a VR swing to each
   foe it met (Jin's state 4 and the katana's outcome shown only during the call);
   `plan_probe.txt` logs `guard probe:` lines (reactions played, stance changes, responses).
+
+## The script VM's natives and member lookups (2026-12-04)
+
+All [static], from the pinned exe; used by the skip probe (`skip_probe.txt`,
+[CUTSCENE-SKIP.md](CUTSCENE-SKIP.md), "The skip probe", which has the details).
+
+- **A native's descriptor** (the registrar `+0xE7070..+0x32ADF1`): `+0` name, `+8` signature
+  (`+0x11A6DB0` + 16 x n), `+0x10` id, `+0x18` -1, `+0x20` type, `+0x28` the function (0 for a
+  property, whose offset is then at `+0x38`). The function at `+0x28` is the descriptor's own:
+  `U_RAND` (two floats in, one out), `TRY_FAST_TRAVEL` `+0xCEAC60`. `FIRE_AMMO` is a property
+  (offset 0x788), so the "shift by one" read above for the craft-item and ammo natives should
+  be checked again. Ids are not name hashes (two names share `0x2C304B5EE3AA21`).
+- **The VM calls a native** through `+0x7120E0` or `+0x711EB0` (from the interpreter
+  `+0x712981`); the function pointer is inline in the compiled script (linked at load), at
+  `Align8(Align8(ip) + 4)` or `Align8(ip) + 8`, `ip` = `[vm + 0x10]`.
+- **A member by id**: `+0x8441B0(context, id, kind)` (kind 0x17), along `[ctx + 0x20]` /
+  `[ctx + 0x18]`; the VM's dynamic read returns to `+0x71370A`, the game's event posts to
+  `+0x7E0858`, `+0x7E0971` and `+0x7E0AB1` (the events' ids at `+0x1802B60`, 198 rows).
+- **Cinematic flags** (`+0x82C240` names them): 0x1 HandsOff, 0x2 NoPause, 0x4 Letterbox, 0x8
+  TakeFive, 0x10 HideHud, 0x20 DisableGlints, 0x40 DisableRumble, 0x80 SimplePauseMenu.
+
+## Enemy awareness: the meter's fill (2026-12-05, static)
+
+Found for sneak.txt `notice` (docs/SNEAK.md, `src/game/SneakNotice.cpp`). Static only (pefile
+and capstone on build v1053.9.0623.1807); not yet seen live.
+
+**How it was found.** The exe keeps aware.cpp's assert paths (`d:\g1\code\ne\aware.cpp:1947`,
+`:5384`, `:5452`): their references (`+0x953476`, `+0x95A8E9`, `+0x94EA1A`) put aware.cpp at
+about `+0x948000` to `+0x95B000`. The tuning schema names `STEALTHY_TARGET_AWARENESS_BUILDUP_MULTIPLIER`,
+`SWIMMING_TARGET_AWARENESS_MULTIPLIER`, `MOUNTED_TARGET_AWARENESS_MULTIPLIER` and
+`KEEN_EYED_AWARENESS_MULTIPLIER` are registered (static init `+0xE7070`, at `+0x223B04` ...)
+with the offsets 0x2F4, 0x2F8, 0x2FC, 0x300 of a tuning block whose pointer is the global
+`+0x35034A0`. The only function that multiplies by three of them is `+0x9560D0`; its users led to
+the meter.
+
+- **`+0x9560D0` (onlooker, awareness, sense, target) -> float: a sight-range scale, not the
+  fill.** A base lerped from `[sense + 0x68]` to `[sense + 0x6C]` by `+0x957970`, times SWIMMING
+  (+0x2F8, a swimming target), a curve, STEALTHY (+0x2F4, when the hero has status 0x21E) and
+  MOUNTED (+0x2FC). Its result is passed as xmm2 to the cone test `+0x950920`, which multiplies
+  it by the sense's reach `[sense + 0x60]`: it scales how far an onlooker can perceive the target.
+  Callers `+0x9495A5` (the per-sense loop, with `+0x950DB0`) and `+0x94D11A` (a would-see test).
+  Confidence it is a range scale: medium-high (read from the code; the names say "buildup").
+- **The meter: a record per onlooker and target**: the target at `+0x70`, sight on at `+0x98` /
+  `+0x99`, the other sense on at `+0x9A`, and the meter (0 to 1) at **`+0xA8`**. It is set through `+0x94F5E0(awareness, record, value, 0)`, which clamps (`minss` to
+  a constant, `maxss` with the old `[record + 0xA8]`: on this path the meter only rises) and stores
+  `+0xA8`.
+- **The fill, two paths the same** (`+0x95413D` and `+0x9593FF`):
+  `rate = max(0, sight +0x94EAE0(awareness, record, sense), other +0x94F0D0(...))`, then
+  `mulss xmm6, [+0x149EDF8]` (dt: the float after the game clock `+0x149EDF4`),
+  `addss xmm6, [rbx + 0xA8]`, then `+0x94F5E0`. The hooks are at those `mulss` (**`+0x9541DA`**,
+  **`+0x959461`**): xmm6 is the rate per second, rbx the record. Confidence: high that this is a
+  fill of `+0xA8` by rate times dt; medium that `+0xA8` is the meter the player sees (it is the
+  only value the setter writes, and both paths feed it).
+- **`+0x94EAE0`: the sight rate.** `1 / (time from a distance curve)` (`divss`), then for the hero
+  (type 15) curves on two of his stats (`+0x8EB220` with 0x35 and 0xC3), a cap when he has status
+  0x9D, the multiplier at tuning `+0x2F0` when `+0x8E8C80` says so, and the floors at
+  `[table + 0]`, `[+4]`, `[+8]`. `+0x94F0D0` has the same shape for the other sense (likely
+  hearing).
+- Not found: the decay (`AWARENESS_DECAY_RATE` is a script function's name, type 1, at
+  `+0x2240D4`, not a tuning field), and which status is "crouched" (0x21E or 0x9D are candidates:
+  the game's own stealthy multiplier keys on 0x21E).
+- **The mod** (`SneakNotice.cpp`): mid hooks at `+0x9541DA` and `+0x959461`, each made only if the
+  69 bytes from the first rate's call (`+0x9541A5`, `+0x95942C`) to the `addss` are as above. When
+  the crouch keeper reads Jin crouched (fresh within 0.5 s) and `[rbx + 0x70]` is Jin
+  (`[+0x34DBC30]`), xmm6 is times `notice`. A register only; no memory writes.

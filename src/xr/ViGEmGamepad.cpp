@@ -13,13 +13,17 @@
 
 #include "common/Log.h"
 #include "debug/DebugTools.h"
+#include "game/MushinGame.h"
+#include "game/Standoff.h"
 #include "game/StandoffProbe.h"
+#include "render/HudSplit.h"
 #include "xr/PadHold.h"
 
 namespace tsv::input {
 namespace {
 
 std::atomic<unsigned long long> g_guardPress{0};  // LB or B went down
+std::atomic<unsigned long long> g_dpadDownPress{0};  // the heal (Mushin's Resolve probe)
 std::atomic<bool> g_guardWasB{false};             // and it was B, a dodge
 std::atomic<bool> g_lbDown{false};                // LB as last sent to the game
 std::atomic<unsigned long long> g_lbUp{0};        // when LB last went up
@@ -191,11 +195,49 @@ void Stop() {
 namespace {
 std::atomic<uint64_t> g_pressAUntil{0};
 std::atomic<uint64_t> g_pressBUntil{0};
+std::atomic<uint64_t> g_standButton{0};  // LastStandButton
+std::atomic<uint64_t> g_pressStartUntil{0};
 std::atomic<uint64_t> g_holdLbUntil{0};
 std::atomic<uint64_t> g_pressXUntil{0};
 std::atomic<uint64_t> g_pressXFrom{0};  // X not before this (LB let go first)
 std::atomic<uint64_t> g_releaseLbUntil{0};
+std::atomic<uint64_t> g_holdYUntil{0};
+std::atomic<uint64_t> g_releaseYUntil{0};
+std::atomic<uint64_t> g_pressUpUntil{0};
+std::atomic<uint64_t> g_pressRightUntil{0};
+std::atomic<uint64_t> g_pressRtUntil{0};
+std::atomic<uint64_t> g_stickRightFrom{0};  // the sheathe gesture's right stick
+std::atomic<uint64_t> g_stickRightUntil{0};
 }  // namespace
+
+void PressDpadUp(unsigned ms) {
+    g_pressUpUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
+
+void PressDpadRight(unsigned ms) {
+    g_pressRightUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
+
+void SheatheGesture(unsigned holdMs, unsigned stickFromMs) {
+    const uint64_t now = GetTickCount64();
+    g_stickRightFrom.store(now + stickFromMs, std::memory_order_relaxed);
+    g_stickRightUntil.store(now + holdMs, std::memory_order_relaxed);
+    g_pressRightUntil.store(now + holdMs, std::memory_order_relaxed);
+}
+
+void PressRightTrigger(unsigned ms) {
+    g_pressRtUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
+
+void HoldY(unsigned ms) {
+    g_releaseYUntil.store(0, std::memory_order_relaxed);
+    g_holdYUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
+
+void ReleaseY(unsigned ms) {
+    g_holdYUntil.store(0, std::memory_order_relaxed);
+    g_releaseYUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
 
 void PressAttack(unsigned ms) {
     g_pressXFrom.store(0, std::memory_order_relaxed);
@@ -244,6 +286,20 @@ void PressB() {
     g_pressBUntil.store(GetTickCount64() + 120, std::memory_order_relaxed);
 }
 
+void PressStart() {
+    g_pressStartUntil.store(GetTickCount64() + 120, std::memory_order_relaxed);
+}
+
+namespace {
+const char* g_ltSource = nullptr;  // the input thread only (NoteSources, then Update)
+const char* g_lbSource = nullptr;
+}  // namespace
+
+void NoteSources(const char* lt, const char* lb) {
+    g_ltSource = lt;
+    g_lbSource = lb;
+}
+
 void Update(const GamepadState& state) {
     if (!g_client || !g_pad) {
         return;
@@ -260,10 +316,65 @@ void Update(const GamepadState& state) {
     if (GetTickCount64() < g_pressBUntil.load(std::memory_order_relaxed)) {
         effective.b = true;
     }
+    if (GetTickCount64() < g_pressStartUntil.load(std::memory_order_relaxed)) {
+        effective.start = true;  // the pause menu (PressStart, skip_candidate.txt)
+    }
+    // A standoff's Y (HoldY), after SwordButtons, which keeps the player's Y from the game
+    // while the sword is put away: the standoff's is meant for the game.
+    if (GetTickCount64() < g_pressUpUntil.load(std::memory_order_relaxed)) {
+        effective.dpadUp = true;
+    }
+    if (GetTickCount64() < g_pressRightUntil.load(std::memory_order_relaxed)) {
+        effective.dpadRight = true;  // the blade wipe's clean (BladeWipe.h)
+    }
+    {
+        // The sheathe gesture's right stick, pushed right while D-pad right is held.
+        const uint64_t now = GetTickCount64();
+        if (now >= g_stickRightFrom.load(std::memory_order_relaxed) &&
+            now < g_stickRightUntil.load(std::memory_order_relaxed)) {
+            effective.rightStickX = 1.0f;
+            effective.rightStickY = 0.0f;
+        }
+    }
+    if (GetTickCount64() < g_pressRtUntil.load(std::memory_order_relaxed)) {
+        effective.rightTrigger = 1.0f;  // the tanto's assassination (Tanto.h)
+    }
+    const bool modY = GetTickCount64() < g_holdYUntil.load(std::memory_order_relaxed);
+    if (GetTickCount64() < g_releaseYUntil.load(std::memory_order_relaxed)) {
+        effective.y = false;
+    } else if (modY) {
+        effective.y = true;
+    }
+    const char* lbSource = state.leftShoulder ? g_lbSource : nullptr;
     if (GetTickCount64() < g_releaseLbUntil.load(std::memory_order_relaxed)) {
         effective.leftShoulder = false;
+        lbSource = nullptr;
     } else if (GetTickCount64() < g_holdLbUntil.load(std::memory_order_relaxed)) {
+        if (!state.leftShoulder) {
+            lbSource = "the mod's held LB (a physical block, parry or deflect)";
+        }
         effective.leftShoulder = true;
+    }
+    {
+        // Once a second while LT or LB is down for the game: who put it down (bout 167).
+        static uint64_t sourceLogged = 0;
+        const uint64_t now = GetTickCount64();
+        const bool lt = effective.leftTrigger > 0.1f;
+        if ((lt || effective.leftShoulder) && now - sourceLogged >= 1000) {
+            sourceLogged = now;
+            const char* ltBy = g_ltSource != nullptr ? g_ltSource : "not known";
+            const char* lbBy = lbSource != nullptr ? lbSource : "not known";
+            Log("input: for the game LT %.2f%s%s, LB %s%s", effective.leftTrigger,
+                lt ? " from " : "", lt ? ltBy : "", effective.leftShoulder ? "down from " : "up",
+                effective.leftShoulder ? lbBy : "");
+        }
+    }
+    // The buttons that may stand Jin up from his crouch, down for the game now (sneak: the
+    // keeper leaves a crouch alone that one of them ended; game/Sneak.h).
+    if (effective.a || effective.b || effective.x || effective.y || effective.leftShoulder ||
+        effective.rightShoulder || effective.leftThumb || effective.leftTrigger > 0.5f ||
+        effective.rightTrigger > 0.5f) {
+        g_standButton.store(GetTickCount64(), std::memory_order_relaxed);
     }
     static GamepadState previous{};
     if (effective.a && !previous.a) Log("input: A pressed");
@@ -276,7 +387,9 @@ void Update(const GamepadState& state) {
     if (effective.y && !previous.y) Log("input: Y pressed");
     // standoff_probe.txt: Y and D-pad up going up too (docs/STANDOFF-PLAN.md).
     const bool standoffProbe = standoff::On();
-    if (standoffProbe && !effective.y && previous.y) Log("input: Y released");
+    static bool modYWas = false;
+    if ((standoffProbe || modYWas) && !effective.y && previous.y) Log("input: Y released");
+    modYWas = modY;
     if (effective.start && !previous.start) Log("input: START pressed");
     if (effective.leftShoulder && !previous.leftShoulder) Log("input: LB pressed");
     if (!effective.leftShoulder && previous.leftShoulder) {
@@ -285,11 +398,23 @@ void Update(const GamepadState& state) {
     g_lbDown.store(effective.leftShoulder, std::memory_order_relaxed);
     if (effective.leftThumb && !previous.leftThumb) {
         Log("input: L3 pressed");
-        debugtools::OnMissButton();  // miss_mark.txt (src/debug/DebugTools.h)
+        hudsplit::OnTraceButton();  // hud_trace.txt (src/render/HudSplit.h)
+        // In a standoff's wait with the scabbard held, L3 is the kick (StandoffKick.h), not
+        // the test marker: no miss mark then.
+        if (standoff::KickTakesL3()) {
+            Log("input: L3 is the standoff's kick: no miss mark");
+        } else if (mushin::KickTakesL3()) {
+            Log("input: L3 is Mushin's kick: no miss mark");
+        } else {
+            debugtools::OnMissButton();  // miss_mark.txt (src/debug/DebugTools.h)
+        }
     }
     if (effective.dpadUp && !previous.dpadUp) Log("input: D-pad up pressed");
     if (standoffProbe && !effective.dpadUp && previous.dpadUp) Log("input: D-pad up released");
-    if (effective.dpadDown && !previous.dpadDown) Log("input: D-pad down pressed");
+    if (effective.dpadDown && !previous.dpadDown) {
+        Log("input: D-pad down pressed");
+        g_dpadDownPress.store(GetTickCount64(), std::memory_order_relaxed);
+    }
     if (effective.dpadLeft && !previous.dpadLeft) Log("input: D-pad left pressed");
     if (effective.dpadRight && !previous.dpadRight) Log("input: D-pad right pressed");
     const bool activity = effective.dpadUp || effective.dpadDown || effective.dpadLeft ||
@@ -343,6 +468,8 @@ void PulseAttack() {
 }
 
 unsigned long long LastGuardPress() { return g_guardPress.load(std::memory_order_relaxed); }
+unsigned long long LastStandButton() { return g_standButton.load(std::memory_order_relaxed); }
+unsigned long long LastDpadDownPress() { return g_dpadDownPress.load(std::memory_order_relaxed); }
 bool LastGuardWasDodge() { return g_guardWasB.load(std::memory_order_relaxed); }
 
 bool LeftShoulderDown() {

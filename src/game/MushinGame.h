@@ -1,0 +1,71 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+// Mushin, the game's side (docs/MUSHIN.md). The rules are in Mushin.h. mushin.txt turns it on
+// (on in the launcher's tested settings: the owner's rule, every gameplay feature ships on).
+//
+// With the left grip on the scabbard and the sword in it, the kick (L3 or a firm push up of the
+// left stick) pushes the hilt up and slows the world (the focus slot, shared with the
+// standoff's kick) for a few real seconds. The first draw-cut in it is the Mushin strike: the
+// game's move on the nearest enemy in front, with the dash (realhit, GameMove.h Kind::Mushin),
+// always landing, through his guard, `damage` times the weapon's. Every real hit in the focus
+// cuts through guards and does `damage` times too.
+namespace tsv::mushin {
+
+// The control thread: whether mushin.txt is there, and its text (Mushin.h Parse).
+void SetSettings(bool exists, const std::string& text);
+// False only on a new game, between the intro battle and the first standoff (CameraProbe).
+void SetUnlocked(bool unlocked);
+// no_guard_cut.txt turns off cutting through guards outside the focus (Mushin.h DecideGuard).
+void SetGuardCut(bool on);
+bool GuardCutOn();
+
+struct Hands {
+    bool known = false;      // the sword's state is known
+    bool stored = false;     // in the scabbard
+    bool held = false;       // drawn, in the right hand
+    bool scabbard = false;   // the left grip holds the scabbard
+    bool click = false;      // L3 down
+    float stickUp = 0.0f;    // the left stick's push up
+    float handSpeed = 0.0f;  // the right wrist, cm/s
+};
+
+// The pose job, each image (CameraProbe.cpp DriveDraw, after standoff::Drive): the kick, the
+// focus's time, its end, the draw-cut and its dash target, the haptics and the log.
+void Drive(uintptr_t base, const Hands& hands);
+
+// The pose job, before the draw by hand: Mushin began on the last image, so NativeDraw shows
+// the thumb pushing the hilt up (the koiguchi). Once a focus.
+bool TakeKickPush();
+// The pad's thread, as L3 goes down: L3 is Mushin's kick now (not the test marker).
+bool KickTakesL3();
+
+// Any thread: the focus runs.
+bool Active();
+// Any thread: the strike's (and the focus's hits') damage, times the weapon's.
+float Damage();
+// Any thread: the strike dashes (the game's move); "nodash" in mushin.txt: the player's own hit.
+bool DashOn();
+// Any thread: one more tag for the strike's hit (mushin.txt "tag"), or 0.
+uint64_t StrikeTag();
+// Any thread: the strike may still come (the focus runs, nothing handed to the game yet).
+bool StrikeArmed();
+// RealHit, as the strike goes to the game (X): the focus keeps time slowed until it is over.
+void NoteStrike(uintptr_t target);
+// RealHit's camera update: the enemy the pose job's draw-cut chose for the dash, once, or 0.
+uintptr_t TakeDashTarget();
+
+// The game's thread (cutsceneskip::NoteImage), each image, after the focus slot was set:
+// `focusScale` is what the slot holds for Mushin (1: no focus, or the standoff's). Jin gets the
+// game's own time dilation of 1/scale (mushin.txt "jin"), so he keeps his real speed in the
+// slowed world; taken away exactly when the focus ends (docs/MUSHIN.md "Jin at real speed").
+void JinTime(float focusScale);
+
+// The effects' hook for each dash strike (Mushin's strike, and each strike of the standoff's
+// dash chain), as it lands on `target`: every `lightning every`-th may call lightning on him
+// (docs/MUSHIN.md "The effects"). `what` names it for the log. Any thread.
+void NoteDashStrike(uintptr_t target, const char* what);
+
+}  // namespace tsv::mushin
