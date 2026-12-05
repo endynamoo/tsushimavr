@@ -300,7 +300,7 @@ public:
                        in.handSpeed < 1.0e8f) {
                 out.drawCut = true;
             }
-        } else if (kick.kicked && in.on && (in.scabbard || !in.stored) && !in.standoff &&
+        } else if (kick.kicked && in.on && in.scabbard && !in.standoff &&
                    !in.dead && !in.cutscene && !in.menu) {
             if (in.now < cooldownUntil_) {
                 out.refused = Refuse::Cooldown;
@@ -328,9 +328,9 @@ public:
     // A kick now would be Mushin's (the left stick click is not the test marker then).
     bool kickWouldCount(const FocusInput& in) const {
         // The sword in the scabbard or drawn (the owner, bout 160: Mushin in a fight).
-        // Bout 163: in a fight the hand rarely finds the scabbard: with the katana drawn, L3
-        // alone is the kick.
-        return in.on && (in.scabbard || !in.stored) && !active_ && !in.standoff;
+        // The left hand on the scabbard, the katana drawn or not (bout 164: L3 alone fired it
+        // by mistake; L3 is also the test mark).
+        return in.on && in.scabbard && !active_ && !in.standoff;
     }
 
 private:
