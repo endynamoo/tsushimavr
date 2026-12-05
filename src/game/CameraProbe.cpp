@@ -1977,9 +1977,12 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         static bool gripWas[2] = {};
         const bool held = xr::GripHeld(side);
         if (held && !gripWas[side]) {
-            // The tanto's press too (Tanto.h Choose: crouched, or clearly away from the hilt).
+            // The tanto's press too (Tanto.h Choose: crouched, or clearly away from the hilt),
+            // and any right press while the tanto is out of its sheath and not lying where it
+            // fell: the hands are exclusive (Tanto.h KatanaMayBeTaken, bout 164).
             gadgetPress[side] = xr::GadgetHasGrip(side) ||
-                                (side == 1 && g_tantoClaim.load(std::memory_order_relaxed));
+                                (side == 1 && (g_tantoClaim.load(std::memory_order_relaxed) ||
+                                               g_tantoOut.load(std::memory_order_relaxed)));
         }
         gadgetPress[side] = gadgetPress[side] && held;
         gripWas[side] = held;
@@ -4063,6 +4066,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     static LARGE_INTEGER lastTime{};
     static uintptr_t attachedItem = 0;
     static uint32_t attachedFrom = 0;
+    static tanto::AttachLatch latch;  // its joint while out, chosen as it leaves its sheath
+    static bool sharedSaid = false;
     static int sayWhy = -1;
     static int storedImages = 0;       // images since it came back to its sheath
     static bool takenCrouched = false;  // a crouched draw stays one until it is put away
@@ -4159,7 +4164,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     }
     reach.tantoLimit = cfg.reach;
     reach.tantoFree = known && tracked[1] && blade.state() == State::Stored &&
-                      draw.state != nativedraw::State::Held && !draw.hold[1] &&
+                      tanto::TantoMayBeTaken(draw.state == nativedraw::State::Held,
+                                             draw.hold[1]) &&
                       xr::GadgetHeld(1) == torsogadgets::Item::None && !xr::LeftTriggerHeld();
     reach.crouched = tanto::Crouched(g_crouchDrop.load(std::memory_order_relaxed), cfg.crouch,
                                      HeroRiding() != 0);
@@ -4222,7 +4228,20 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     // Riding, or the bow out (637 is its arrow, 639 the bow): back in its sheath. Dead: it
     // falls from his hand, as the katana does.
     const bool bow = BowOnHand();
-    in.away = HeroRiding() != 0 || bow;
+    // The katana's thing on 637: by its own +0xF0 (1 also in NativeDraw.h's Sheathed, drawn in
+    // the game but shown in the scabbard: bouts 163 and 164), or out of its scabbard.
+    const bool katanaOnJoint = tanto::KatanaOnItsJoint(
+        g_swordDraw.load(std::memory_order_relaxed) ? SwordDrawn() : -1,
+        draw.state != nativedraw::State::Stored && draw.state != nativedraw::State::Sheathed &&
+            draw.state != nativedraw::State::Unknown);
+    // Never on one joint with the katana: back to its sheath rather than change joints.
+    const bool shared = tanto::SharesWithKatana(blade.state(), latch.joint(), katanaOnJoint);
+    if (shared && !sharedSaid) {
+        Log("tanto: the katana came onto its joint %u while it was %s: back to its sheath",
+            latch.joint(), tanto::StateName(blade.state()));
+    }
+    sharedSaid = shared;
+    in.away = HeroRiding() != 0 || bow || shared;
     in.dead = realhit::JinIsDead();
     in.drop = cfg.drop;
     // Its fall: the hand's speed as it lets go, the rays (the camera update casts them, an
@@ -4269,7 +4288,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                                      : g_pullSpeed.load(std::memory_order_relaxed));
     pickClaim = mayPick;
     const uint32_t gave = g_giveBacks.load(std::memory_order_relaxed);
-    in.giveBack = gave != giveBacks;
+    in.giveBack = gave != giveBacks || shared;
     giveBacks = gave;
     const State before = blade.state();
     const tanto::Draw::Output out = blade.Update(in);
@@ -4311,13 +4330,11 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     // any image where it is not that (in case the game puts it back), and counted.
     static uint32_t rewrites = 0;
     static uint64_t rewriteLog = 0;
-    // The katana is on 637 too while it is out of its scabbard (drawn, or dropped where it
-    // fell): the tanto hangs on `spare` then (639), so that neither shows where the other is.
-    const bool katanaOut = draw.state != nativedraw::State::Stored &&
-                           draw.state != nativedraw::State::Sheathed &&
-                           draw.state != nativedraw::State::Unknown;
-    const uint32_t target = tanto::AttachJoint(cfg, katanaOut);
-    static uint32_t targetWas = 0;
+    // The katana is on 637 whenever the game has it drawn (katanaOnJoint): the tanto hangs on
+    // `spare` then (639), so that neither shows where the other is. Chosen once as it leaves
+    // its sheath and kept until it is back (Tanto.h AttachLatch): never switched under a
+    // tanto in the hand, sliding or lying where it fell (bouts 163 and 164).
+    const uint32_t target = latch.Update(cfg, out.state, katanaOnJoint);
     if (cfg.attach && thing && known && out.state != State::Stored && target < count &&
         target != own) {
         uint32_t on = tanto::kNoJoint;
@@ -4326,14 +4343,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             attachedItem = thing->item;
             attachedFrom = own;
             rewrites = 0;
-            targetWas = target;
             Log("tanto: put on joint %u while out (from its own %u, with its sheath)%s", target,
                 own, target == cfg.attach ? "" : ": the katana is on 637");
-        } else if (target != targetWas) {
-            Log("tanto: now on joint %u (%s)", target,
-                target == cfg.attach ? "the katana is back in its scabbard"
-                                     : "the katana is out, on 637: the spare joint");
-            targetWas = target;
         } else if (on != target) {
             ++rewrites;
         }
@@ -4414,8 +4425,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     p.travel = out.travel;
     p.turn = out.turn;
     p.attach = attachedItem != 0;
-    p.joint = p.attach ? targetWas : own;
-    p.safe = p.attach ? targetWas < count : sharedWith < 0 && !reserved && offsetKnown;
+    p.joint = p.attach ? target : own;
+    p.safe = p.attach ? target < count : sharedWith < 0 && !reserved && offsetKnown;
     std::memcpy(p.sheath, sheath, sizeof(p.sheath));
     std::memcpy(p.offset, offset, sizeof(p.offset));
     p.length = length;
