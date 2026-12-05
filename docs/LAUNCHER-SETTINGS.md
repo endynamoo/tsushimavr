@@ -236,6 +236,7 @@ turn that off.
 | Stereo in matched pairs | `stereo_on.txt` turns it on | off | on or off |
 | Sun shadow distance (times the game's own) | `shadow_distance.txt` | 2 | 0.5 to 4 |
 | Detailed grass distance (times the game's own) | `grass_detail.txt` | 4 | 1 to 4 |
+| Steady performance: gameplay graphics in Jin's eyes during cutscenes ([STEADY-RENDER.md](STEADY-RENDER.md)) | `steady_render.txt` turns it on (on in the tested settings); `no_steady_render.txt` turns it off | on (tested settings) | its text: the shadow and grass caps in big story battles, `1 2` (each 1 to 4) |
 | Menus, map and cutscenes on a big floating screen; the HUD floats in front of you (`docs/FLOATING-UI.md`) | `no_floating_ui.txt` turns it off | on | on or off; the screen's numbers in `floating_screen.txt` |
 | The HUD shows only its own pixels, copied before the game's UI pass (advanced; read at start) | `no_hud_split.txt` turns it off | on | on or off |
 | The HUD in front of you even with the floating UI off (advanced) | `hud.txt` turns it on | off | on or off; its numbers in the file, with or without the floating UI (`docs/STATUS.md`) |

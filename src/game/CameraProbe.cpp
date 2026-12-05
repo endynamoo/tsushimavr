@@ -108,6 +108,7 @@
 #include "game/TouchBuzz.h"
 #include "game/VrBow.h"
 #include "game/ShadowDistance.h"
+#include "game/SteadyRender.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
 #include "platform/CallSiteState.h"
@@ -134,6 +135,13 @@ SafetyHookMid g_modelPoseHook;   // model-space skeletons, before world conversi
 SafetyHookMid g_grassTileHook;   // see GrassDetail.h
 SafetyHookMid g_swordTimerHook;  // see HoldTimer in NativeDraw.h
 SafetyHookMid g_grassDrawHook;
+SafetyHookMid g_steadyHook;       // see SteadyRender.h: after the game blends its volumes
+std::atomic<bool> g_steadyOn{false};  // steady_render.txt, not no_steady_render.txt
+std::atomic<uint64_t> g_steadyBlends{0};   // blends seen
+std::atomic<uint64_t> g_steadyForced{0};   // blends with the gameplay values forced
+std::atomic<uint64_t> g_steadyWrites{0};   // values written
+std::atomic<uint64_t> g_steadySkips{0};    // entries or sets not as expected
+std::atomic<uint32_t> g_steadyMask{0};     // which pins were written (kPins order)
 SafetyHookMid g_arrowTurnHook;    // the arrow's launch turns it (vr_bow.txt)
 SafetyHookMid g_arrowLaunchHook;  // the arrow's launch velocity (vr_bow.txt)
 std::atomic<bool> g_arrowAssist{true};  // no_arrow_assist.txt turns it off
@@ -11833,6 +11841,90 @@ void OnGrassTiles(SafetyHookContext& ctx) {
     grass::ScaleTileLimit(ctx.xmm13.f32[0], g_grassScale.load(std::memory_order_relaxed));
 }
 
+// The parameter's name from the game's table, or "" (SteadyRender.h kNamesTable).
+const char* SteadyName(int id) {
+    static const char* const* table = nullptr;
+    static bool checked = false;
+    if (!checked) {
+        checked = true;
+        __try {
+            const auto* t = reinterpret_cast<const char* const*>(
+                reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + steady::kNamesTable);
+            if (std::strcmp(t[0], "EXPOSURE") == 0 &&
+                std::strcmp(t[steady::kDofHighQuality], "DOF_HIGH_QUALITY") == 0) {
+                table = t;
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            table = nullptr;
+        }
+    }
+    return table && id >= 0 && id < steady::kCount ? table[id] : "";
+}
+
+// For the log (docs/STEADY-RENDER.md): what a cutscene changes against the last set seen in
+// play, before the pins. The first owner seen only: other views may have sets of their own.
+void SteadyDiagnose(uintptr_t owner, const uint8_t* set, bool cutscene) {
+    static uintptr_t first = 0;
+    static uint8_t play[steady::kResultBytes];
+    static bool havePlay = false;
+    static uint64_t lastLog = 0;
+    static int lastCount = -1;
+    static uint64_t others = 0;
+    if (!first) first = owner;
+    if (owner != first) {
+        if (++others == 1) Log("steady: another volume set at %p (only the first is compared)",
+                               reinterpret_cast<void*>(owner));
+        return;
+    }
+    if (!cutscene) {
+        std::memcpy(play, set, sizeof(play));
+        havePlay = true;
+        lastCount = -1;
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    if (!havePlay || now - lastLog < 1000) return;
+    int ids[24] = {};
+    const int n = steady::Differs(set, play, ids, 24);
+    if (n == lastCount) return;
+    lastCount = n;
+    lastLog = now;
+    char line[1024];
+    int at = std::snprintf(line, sizeof(line), "steady: the cutscene's volumes change %d of %d "
+                                               "values from play:", n, steady::kCount);
+    for (int i = 0; i < n && i < 24 && at > 0 && at < static_cast<int>(sizeof(line)) - 48; ++i) {
+        const char* name = SteadyName(ids[i]);
+        at += std::snprintf(line + at, sizeof(line) - at, " %s", *name ? name : "?");
+        if (!*name) at += std::snprintf(line + at, sizeof(line) - at, "%d", ids[i]);
+    }
+    Log("%s%s", line, n > 24 ? " ..." : "");
+}
+
+void OnSteadyBlend(SafetyHookContext& ctx) {
+    g_steadyBlends.fetch_add(1, std::memory_order_relaxed);
+    const uintptr_t owner = static_cast<uintptr_t>(ctx.rdi);
+    uint8_t* set = reinterpret_cast<uint8_t*>(owner + steady::kResult);
+    if (!steady::LooksLikeSet(set)) {
+        g_steadySkips.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    const bool cutscene = g_povRunActive.load(std::memory_order_relaxed);
+    SteadyDiagnose(owner, set, cutscene);
+    if (!steady::Force(g_steadyOn.load(std::memory_order_relaxed), cutscene,
+                       cutscene && CutscenePovActive())) {
+        return;
+    }
+    const steady::Applied a = steady::Apply(set);
+    g_steadyForced.fetch_add(1, std::memory_order_relaxed);
+    if (a.changed) {
+        g_steadyWrites.fetch_add(static_cast<uint64_t>(a.changed), std::memory_order_relaxed);
+        g_steadyMask.fetch_or(a.mask, std::memory_order_relaxed);
+    }
+    if (a.skipped) {
+        g_steadySkips.fetch_add(static_cast<uint64_t>(a.skipped), std::memory_order_relaxed);
+    }
+}
+
 void OnGrassDraw(SafetyHookContext& ctx) {
     g_grassDrawCalls.fetch_add(1, std::memory_order_relaxed);
     grass::ScaleFade(ctx.xmm14.f32[0], ctx.xmm13.f32[0],
@@ -13506,15 +13598,77 @@ void ControlThread() {
         const uintptr_t target = ReadHexFile(targetPath);
         const float yaw = ReadFloatFile(yawPath);
         const float pitch = ReadFloatFile(pitchPath);
+        // steady_render.txt (SteadyRender.h, docs/STEADY-RENDER.md): the game's cutscene
+        // quality boost stays off in Jin's eyes, and in a big story battle the two distance
+        // boosts below are capped ("<shadow> <grass>", 1 is the game's own).
+        // no_steady_render.txt turns it off.
+        steady::Caps steadyCaps;
+        bool steadyBig = false;
+        {
+            const bool on = GetFileAttributesW((g_dir + L"steady_render.txt").c_str()) !=
+                                INVALID_FILE_ATTRIBUTES &&
+                            GetFileAttributesW((g_dir + L"no_steady_render.txt").c_str()) ==
+                                INVALID_FILE_ATTRIBUTES;
+            if (on) {
+                float caps[2] = {0.0f, 0.0f};
+                std::ifstream file(g_dir + L"steady_render.txt");
+                file >> caps[0] >> caps[1];
+                steadyCaps.shadow = steady::ValidCap(caps[0], steady::kBigShadowCap);
+                steadyCaps.grass = steady::ValidCap(caps[1], steady::kBigGrassCap);
+            }
+            steadyBig = on && enemies::HordeBigBattle();
+            static bool said = false;
+            static bool lastBig = false;
+            static float lastCaps[2] = {0.0f, 0.0f};
+            static uint64_t lastWrites = 0;
+            static uint64_t lastLog = 0;
+            if (g_steadyOn.exchange(on) != on || !said || lastCaps[0] != steadyCaps.shadow ||
+                lastCaps[1] != steadyCaps.grass) {
+                said = true;
+                lastCaps[0] = steadyCaps.shadow;
+                lastCaps[1] = steadyCaps.grass;
+                Log("steady: %s (hook %d); big battle caps: shadows %.2f, grass %.2f",
+                    on ? "ON" : "off", g_steadyHook ? 1 : 0, steadyCaps.shadow, steadyCaps.grass);
+            }
+            if (steadyBig != lastBig) {
+                lastBig = steadyBig;
+                Log("steady: %s", steadyBig ? "a big battle: the shadow and grass distances capped"
+                                            : "no big battle: the distances as set");
+            }
+            const uint64_t writes = g_steadyWrites.load(std::memory_order_relaxed);
+            const uint64_t now = GetTickCount64();
+            if (writes != lastWrites && now - lastLog >= 5000) {
+                lastLog = now;
+                lastWrites = writes;
+                const uint32_t mask = g_steadyMask.exchange(0);
+                char names[256] = "";
+                int at = 0;
+                for (int i = 0; i < steady::kPinCount && at >= 0 && at < 200; ++i) {
+                    if (mask & (1u << i)) {
+                        const char* name = SteadyName(steady::kPins[i].id);
+                        at += std::snprintf(names + at, sizeof(names) - at, " %s",
+                                            *name ? name : "?");
+                    }
+                }
+                Log("steady: gameplay quality in Jin's eyes: %llu of %llu blends forced, %llu "
+                    "values written in all, %llu not as expected; lately:%s",
+                    static_cast<unsigned long long>(g_steadyForced.load()),
+                    static_cast<unsigned long long>(g_steadyBlends.load()),
+                    static_cast<unsigned long long>(writes),
+                    static_cast<unsigned long long>(g_steadySkips.load()), names);
+            }
+        }
         // grass_detail.txt: how many times further the detailed blades reach (1 to 4).
-        // 1 is the game's own. Without a number, the default is used.
+        // 1 is the game's own. Without a number, the default is used. Capped in a big battle
+        // (steady_render.txt, above).
         {
             float scale = 0.0f;
             std::ifstream file(g_dir + L"grass_detail.txt");
             if (!(file >> scale)) {
                 scale = grass::kDefaultScale;
             }
-            scale = grass::ValidScale(scale);
+            scale = grass::ValidScale(
+                steady::CapScale(grass::ValidScale(scale), steadyBig, steadyCaps.grass));
             const float old = g_grassScale.exchange(scale);
             if (old != scale) {
                 Log("grass: scale=%.2f (hooks %d), and %llu tile and %llu draw calls at %.2f",
@@ -13656,6 +13810,7 @@ void ControlThread() {
             if (!(file >> scale)) {
                 scale = shadows::kDefaultScale;
             }
+            scale = steady::CapScale(scale, steadyBig, steadyCaps.shadow);  // steady_render.txt
             float now = 0.0f;
             if (ReadFloats(address, &now, 1)) {
                 const float want = distance.Update(now, scale);
@@ -15011,6 +15166,14 @@ void Start(const std::wstring& moduleDir) {
         g_grassTileHook = safetyhook::create_mid(base + grass::kTileOffset, &OnGrassTiles);
         g_grassDrawHook = safetyhook::create_mid(base + grass::kDrawOffset, &OnGrassDraw);
     }
+    // Optional (SteadyRender.h): after the game blends its volumes' values.
+    if (std::memcmp(base + steady::kBlendDoneOffset, steady::kBlendDoneBytes,
+                    sizeof(steady::kBlendDoneBytes)) == 0) {
+        g_steadyHook = safetyhook::create_mid(base + steady::kBlendDoneOffset, &OnSteadyBlend);
+    }
+    Log(g_steadyHook ? "steady: hooked (the volumes' blend)"
+                     : "steady: the volumes' blend NOT hooked (other bytes); steady_render.txt "
+                       "only caps the distances in big battles");
     if (g_grassTileHook && g_grassDrawHook) {
         Log("grass: hooked");
     } else {
@@ -15096,6 +15259,7 @@ void Stop() {
     g_modelPoseHook = {};
     g_grassTileHook = {};
     g_grassDrawHook = {};
+    g_steadyHook = {};
     g_swordTimerHook = {};
     g_ammoLaunchHook = {};
     groundray::Remove();

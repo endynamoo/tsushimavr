@@ -301,6 +301,7 @@ int g_lastTarget = -1;
 bool g_big = false;         // this fight is a big battle (horde::Big)
 // For the damage function (HordeHit), from the game thread's last look.
 std::atomic<bool> g_harmBig{false};
+std::atomic<bool> g_bigShared{false};  // g_big for HordeBigBattle(), any thread
 std::atomic<int> g_harmAllies{0};
 std::atomic<int> g_harmTeam{-1};        // the hero's team byte
 std::atomic<float> g_harmJinX{0.0f}, g_harmJinY{0.0f};
@@ -781,6 +782,7 @@ void SetHorde(bool on, const horde::Settings& settings) {
     const bool was = g_hordeOn.exchange(on);
     if (!on) {
         g_harmBig.store(false, std::memory_order_relaxed);
+        g_bigShared.store(false, std::memory_order_relaxed);
     }
     if (was == on && !changed) {
         return;
@@ -800,6 +802,8 @@ void SetHorde(bool on, const horde::Settings& settings) {
         settings.wave, static_cast<double>(settings.gap), static_cast<double>(settings.minFps),
         settings.most, static_cast<double>(settings.allyHarm), settings.keep);
 }
+
+bool HordeBigBattle() { return g_bigShared.load(std::memory_order_relaxed); }
 
 void HordeHit(uintptr_t target, uintptr_t hit) {
     if (!g_hordeOn.load(std::memory_order_relaxed)) {
@@ -962,6 +966,7 @@ void HordeTick(const float eye[3], float yaw, bool playing) {
     g_harmJinY.store(jinAt[1], std::memory_order_relaxed);
     g_harmAllies.store(c.count.allies, std::memory_order_relaxed);
     g_harmBig.store(g_big, std::memory_order_relaxed);
+    g_bigShared.store(g_big, std::memory_order_relaxed);
     // The allies bleed (IntroHorde.h Bled): they fall whether or not a Mongol's hit is seen.
     static uint64_t lastBleed = 0;
     const float bleedSeconds = lastBleed ? static_cast<float>(now - lastBleed) / 1000.0f : 0.0f;
