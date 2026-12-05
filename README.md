@@ -132,6 +132,30 @@ anything that does not work for you.
 - Hands stopping at rocks, ornaments and flat surfaces; Jin's head in his shadow; VR
   interactions with doors and objects; the blocks' own sounds
 
+## The launcher
+
+Install, update, settings and the controls guide, before the game starts.
+
+| | |
+|---|---|
+| ![The launcher's home: Play, the preset, the headset, and auto update](assets/launcher-home.png) | ![Graphics: the tested presets, and the VR or flat settings](assets/launcher-graphics.png) |
+| *Home: Play, with the headset and auto update* | *Graphics: tested presets, a Flat preset, and the settings* |
+| ![Mod settings: the sword, the tanto, combat and more, each with its own box](assets/launcher-mod-settings.png) | ![Comfort: snap or smooth turning, snap fade and a vignette](assets/launcher-comfort.png) |
+| *Mod settings: every feature on its own box* | *Comfort: turning, snap fade and a vignette* |
+
+### The controls guide
+
+Every control on a card with the controller's buttons lit, on foot, with the sword, riding,
+with the bow and gadgets, and in menus. In the game, a prayer clap at your chest (both grips
+and triggers, hands together) opens it in VR.
+
+| | |
+|---|---|
+| ![The controls guide, on foot: move, walk in your room, turn](assets/launcher-controls-on-foot.png) | ![The controls guide, the sword: draw it, hold the scabbard, the thumb push](assets/launcher-controls-sword.png) |
+| *On foot* | *The sword* |
+| ![The controls guide, menus: the motion guide by prayer clap, the cutscene skip, pause and map](assets/launcher-controls-menus.png) | |
+| *Menus* | |
+
 ## Clips
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right
