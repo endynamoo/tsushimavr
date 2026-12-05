@@ -84,7 +84,7 @@ struct Settings {
     int wave = 2;           // the most added at once
     float gap = 8.0f;       // seconds from one wave to the next
     int most = 20;          // the most added in one fight
-    float allyHarm = 10.0f;  // the Mongols' hits on samurai allies do this many times the damage (was 3)
+    float allyHarm = 100.0f;  // the Mongols' hits on samurai allies do this many times the damage (was 3)
     int keep = 1;           // the last this many allies near Jin take only the game's damage
 };
 
@@ -95,7 +95,7 @@ inline constexpr float kMostMinFps = 144.0f;
 inline constexpr int kMostWave = 8;
 inline constexpr float kLeastGap = 2.0f, kMostGap = 120.0f;
 inline constexpr int kMostMost = 200;
-inline constexpr float kMostAllyHarm = 10.0f;
+inline constexpr float kMostAllyHarm = 1000.0f;  // 100+: a touch kills (bout 167)
 inline constexpr int kMostKeep = 20;
 inline constexpr int kSettingCount = 10;
 

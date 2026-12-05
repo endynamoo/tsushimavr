@@ -30,9 +30,9 @@ int main() {
         Check("settings: defaults",
               d.enemies == 10 && d.cap == 14 && d.ratio == 1.0f && d.minFps == 72.0f &&
                   d.minAllies == 3 && d.wave == 2 && d.gap == 8.0f && d.most == 20 &&
-                  d.allyHarm == 10.0f && d.keep == 1);
+                  d.allyHarm == 100.0f && d.keep == 1);
         Check("settings: null is the defaults", h::Parse(nullptr).cap == 14);
-        const h::Settings launcher = h::Parse("10 14 1 72 3 2 8 20 10 1\n");
+        const h::Settings launcher = h::Parse("10 14 1 72 3 2 8 20 100 1\n");
         Check("settings: the launcher's text is the defaults",
               launcher.enemies == d.enemies && launcher.cap == d.cap && launcher.ratio == d.ratio &&
                   launcher.minFps == d.minFps && launcher.minAllies == d.minAllies &&
@@ -46,7 +46,7 @@ int main() {
               low.enemies == 0 && low.cap == 1 && low.ratio == 0.0f && low.minFps == 0.0f &&
                   low.minAllies == 1 && low.wave == 1 && low.gap == h::kLeastGap && low.most == 0 &&
                   low.allyHarm == 1.0f && low.keep == 0);
-        const h::Settings high = h::Parse("99 999 99 1000 999 99 9999 9999 99 99");
+        const h::Settings high = h::Parse("99 999 99 1000 999 99 9999 9999 9999 99");
         Check("settings: too much is the most",
               high.enemies == h::kMostEnemies && high.cap == h::kMostCap &&
                   high.ratio == h::kMostRatio && high.minFps == h::kMostMinFps &&
@@ -59,7 +59,7 @@ int main() {
                                                          h::Parse("15.6 21.4").cap == 21);
         Check("settings: harm 1 is the game's damage", h::Parse("16 24 2 60 3 4 6 60 1").allyHarm == 1.0f);
         Check("settings: an eleventh number is ignored",
-              h::Parse("10 14 1 72 3 2 8 20 10 1 77").keep == 1);
+              h::Parse("10 14 1 72 3 2 8 20 100 1 77").keep == 1);
     }
 
     // Big battles
@@ -322,7 +322,7 @@ int main() {
         Check("why: every reason has a name",
               std::string(h::AllyWhyName(h::AllyWhy::TooStrong)) != "?" &&
                   std::string(h::AllyWhyName(h::AllyWhy::Harmed)) != "?");
-        Check("why: the default harm is 10 (the owner: far fewer allies)", h::Settings{}.allyHarm == 10.0f);
+        Check("why: the default harm is 10 (the owner: far fewer allies)", h::Settings{}.allyHarm == 100.0f);
     }
 
     // The allies bleed (bouts 160 and 161: no hit on an ally was ever made harder).

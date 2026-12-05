@@ -25,6 +25,7 @@
 #include "game/GameMove.h"
 #include "game/GroundRay.h"
 #include "game/HeavySwing.h"
+#include "game/MoreEnemies.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
 #include "game/Sides.h"
@@ -2364,6 +2365,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
                 Why("the tanto's damage is 0 (tanto.txt)", target, vtable);
                 return false;
             }
+        }
+        // A story big battle (intro_horde.txt): its Mongols are tougher (MoreEnemies.h).
+        if (enemies::HordeBigBattle() && !mushin::Active() && !standoff::DashChainOn()) {
+            hit.amount /= enemies::kHordeTough;
         }
         // Mushin: every real hit in the focus does `damage` times (Mushin.h FocusAmount).
         if (mushin::Active() || standoff::DashChainOn()) {
