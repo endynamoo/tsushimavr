@@ -63,7 +63,7 @@ anything that does not work for you.
 - ✅ Draw it from the scabbard by hand, with one hand or two, and sheathe it back
 - ✅ Drop it, throw it, pull it back to your hand, and stick it in the ground, with weight
 - ✅ The drawn blade stops at walls, rocks, trees and Jin's own body
-- ✅ Wipe the blood off with a pinch of the left trigger
+- 🟡 Wipe the blood off with a pinch of the left trigger
 - 🟡 The scabbard and the tanto's sheath are solid: they block, and hit as blunt weapons
 
 ### Combat
@@ -88,7 +88,7 @@ anything that does not work for you.
 
 - ✅ Several melee enemies attack at once, and archers shoot in turns
 - ✅ Bigger fights and more groups in the open world; invasions overrun
-- ✅ Enemies that evade and guard with their own moves
+- 🟡 Enemies that evade and guard with their own moves
 - ✅ Animals can be fought with real cuts and stabs (never your own horse)
 
 ### Weapons and gadgets
