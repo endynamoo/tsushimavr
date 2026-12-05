@@ -205,6 +205,8 @@ std::atomic<uint64_t> g_releaseYUntil{0};
 std::atomic<uint64_t> g_pressUpUntil{0};
 std::atomic<uint64_t> g_pressRightUntil{0};
 std::atomic<uint64_t> g_pressRtUntil{0};
+std::atomic<uint64_t> g_stickRightFrom{0};  // the sheathe gesture's right stick
+std::atomic<uint64_t> g_stickRightUntil{0};
 }  // namespace
 
 void PressDpadUp(unsigned ms) {
@@ -213,6 +215,13 @@ void PressDpadUp(unsigned ms) {
 
 void PressDpadRight(unsigned ms) {
     g_pressRightUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
+
+void SheatheGesture(unsigned holdMs, unsigned stickFromMs) {
+    const uint64_t now = GetTickCount64();
+    g_stickRightFrom.store(now + stickFromMs, std::memory_order_relaxed);
+    g_stickRightUntil.store(now + holdMs, std::memory_order_relaxed);
+    g_pressRightUntil.store(now + holdMs, std::memory_order_relaxed);
 }
 
 void PressRightTrigger(unsigned ms) {
@@ -305,7 +314,16 @@ void Update(const GamepadState& state) {
         effective.dpadUp = true;
     }
     if (GetTickCount64() < g_pressRightUntil.load(std::memory_order_relaxed)) {
-        effective.dpadRight = true;  // the blade wipe's start (BladeWipe.h)
+        effective.dpadRight = true;  // the blade wipe's clean (BladeWipe.h)
+    }
+    {
+        // The sheathe gesture's right stick, pushed right while D-pad right is held.
+        const uint64_t now = GetTickCount64();
+        if (now >= g_stickRightFrom.load(std::memory_order_relaxed) &&
+            now < g_stickRightUntil.load(std::memory_order_relaxed)) {
+            effective.rightStickX = 1.0f;
+            effective.rightStickY = 0.0f;
+        }
     }
     if (GetTickCount64() < g_pressRtUntil.load(std::memory_order_relaxed)) {
         effective.rightTrigger = 1.0f;  // the tanto's assassination (Tanto.h)

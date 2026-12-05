@@ -672,6 +672,9 @@ bladewipe::Config g_wipeConfig;  // under g_wipeMutex
 std::atomic<float> g_wipeShare[2] = {0.0f, 0.0f};
 std::atomic<float> g_wipePinch{0.0f};
 std::atomic<bool> g_wipeHolds{false};
+// GetTickCount64 of the last wipe DONE: the left trigger that pinched the blade is the
+// wipe's, not the bow's, while the game puts the sword away for its clean (NativeDraw redraws).
+std::atomic<uint64_t> g_wipeDoneTick{0};
 std::atomic<bool> g_fingers{false};        // fingers.txt turns it on
 std::atomic<bool> g_openHand{false};       // open_hand.txt turns it on
 std::atomic<bool> g_handTouch{false};      // hand_touch.txt turns it on
@@ -2087,7 +2090,14 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         }
     };
     fall(0, fallen, "sword");
-    in.busy = xr::LeftTriggerHeld();
+    {
+        // The bow is up: not the left trigger that pinches the blade to wipe it (blade_wipe.txt),
+        // which must not keep the sword from being drawn again after the game's clean.
+        const uint64_t done = g_wipeDoneTick.load(std::memory_order_relaxed);
+        const bool wipes = g_wipeHolds.load(std::memory_order_relaxed) ||
+                           (done != 0 && GetTickCount64() - done <= 4000);
+        in.busy = xr::BowGripHeld() || (xr::LeftTriggerHeld() && !wipes);
+    }
     const bool realistic = g_realisticGrab.load(std::memory_order_relaxed);
     float distance = 0.0f;
     if (fallen.active() && valid[1]) {
@@ -6162,39 +6172,48 @@ void WeighScabbard(uintptr_t job, uintptr_t joints, const HandFrame& frame,
 // Poses the left arm after the sword's last change, so that a left hand on the hilt goes
 // with the sword that is shown, its weight included. Only once, as a second time could
 // stretch the arm again.
-// blade_wipe.txt: how long the mod holds D-pad right to start the game's put-away.
+// blade_wipe.txt `stow`: how long the mod taps D-pad right.
 constexpr unsigned kWipePressMs = 120;
 
-// The wipe's log lines: each take, start and end, and while it holds (and 4 s after a start)
+// The wipe's log lines: each take, DONE and cancel, and while it holds (and 4 s after DONE)
 // twice a second, or 10 times with "probe": Jin's action (gamemove::kJinAction) and whether
 // the game has the sword drawn, to find where the game's move flicks the blade and where it
 // puts it away (docs/BLADE-WIPE.md).
 void LogWipe(const bladewipe::Wiper& wiper, bladewipe::Event event,
              const bladewipe::Config& config, const bladewipe::Input& in) {
-    static uint64_t startedAt = 0, lastLine = 0;
+    static uint64_t startedAt = 0, lastLine = 0, lastTake = 0;
+    if (event == bladewipe::Event::Took) {
+        lastTake = GetTickCount64();
+    }
     const uint64_t now = GetTickCount64();
     const float line = std::hypot(in.palm[0], in.palm[1]);
     switch (event) {
         case bladewipe::Event::Took:
-            Log("wipe: the left hand TAKES the blade %.1f cm along the sword, on its %s side "
-                "(the palm %.1f cm off the blade's line)",
-                wiper.slide(), wiper.side() > 0.0f ? "+Y" : "-Y", line);
+            Log("wipe: the left trigger PINCHES the blade %.1f cm along the sword, on its %s side "
+                "(the palm %.1f cm off the blade's line); a stroke ends at %.1f cm, lets go %.0f "
+                "cm off; blood left %.0f%%",
+                wiper.slide(), wiper.side() > 0.0f ? "+Y" : "-Y", line,
+                bladewipe::DoneAt(config), config.drift, wiper.blood() * 100.0f);
             break;
-        case bladewipe::Event::Started:
-            startedAt = now;
-            Log("wipe: STARTED at %.0f%% of the stroke: the game's move: %s; the arms follow it "
-                "for at most %u ms (sword arm up to %.0f%%, left arm up to %.0f%%)",
-                wiper.progress() * 100.0f, bladewipe::TriggerName(config.trigger),
-                config.followMs, config.right * 100.0f, config.left * 100.0f);
+        case bladewipe::Event::Stroke:
+            Log("wipe: STROKE %d at %.0f cm/s took %.0f%% of the blood (rate %.2f): %.0f%% left",
+                wiper.strokes(), wiper.strokeSpeed(), wiper.stroke() * 100.0f, config.rate,
+                wiper.blood() * 100.0f);
             break;
         case bladewipe::Event::Finished:
-            Log("wipe: FINISHED (%s) at %.0f%% of the stroke, %.2f s after the start",
-                wiper.why(), wiper.progress() * 100.0f, wiper.elapsed());
+            startedAt = now;
+            Log("wipe: DONE (%s: stroke %d at %.0f cm/s took %.0f%%) at %.1f cm along, %.2f s "
+                "after the take: the game's clean: %s; the arms follow it for at most %u ms "
+                "(sword arm up to %.0f%%, left arm up to %.0f%%)",
+                wiper.why(), wiper.strokes(), wiper.strokeSpeed(), wiper.stroke() * 100.0f,
+                wiper.slide(), lastTake ? static_cast<double>(now - lastTake) / 1000.0 : 0.0,
+                bladewipe::TriggerName(config.trigger), config.followMs, config.right * 100.0f,
+                config.left * 100.0f);
             break;
         case bladewipe::Event::Cancelled:
-            Log("wipe: CANCELLED (%s) at %.0f%% of the stroke, %.2f s after the start; the arms "
-                "glide back",
-                wiper.why(), wiper.progress() * 100.0f, wiper.elapsed());
+            Log("wipe: CANCELLED (%s) at %.0f%% of the stroke, %.1f cm along, the palm %.1f cm "
+                "off the blade",
+                wiper.why(), wiper.progress(config) * 100.0f, wiper.slide(), wiper.away());
             break;
         default:
             break;
@@ -6208,11 +6227,11 @@ void LogWipe(const bladewipe::Wiper& wiper, bladewipe::Event event,
     const uintptr_t pawn = g_heroPawn.load(std::memory_order_acquire);
     const bool actionRead =
         pawn && ReadBytes(pawn + gamemove::kJinAction, &action, sizeof(action));
-    Log("wipe: %s, %.0f%% of the stroke, %.1f cm along, the game's share %.2f (sword arm "
-        "%.2f), the hand %.1f cm from its place; Jin's action %lld, the game has the sword %s, "
-        "%.2f s since the start",
-        bladewipe::StateName(wiper.state()), wiper.progress() * 100.0f, wiper.slide(),
-        wiper.share(), wiper.rightShare(config), wiper.away(),
+    Log("wipe: %s, blood %.0f%%, %.0f%% of the stroke, %.1f cm along (%.0f cm/s), the game's share %.2f "
+        "(sword arm %.2f), the palm %.1f cm off the blade; Jin's action %lld, the game has the "
+        "sword %s, %.2f s since DONE",
+        bladewipe::StateName(wiper.state()), wiper.blood() * 100.0f, wiper.progress(config) * 100.0f,
+        wiper.slide(), wiper.speed(), wiper.share(), wiper.rightShare(config), wiper.away(),
         actionRead ? static_cast<long long>(action) : -1LL,
         SwordDrawn() == 1 ? "DRAWN" : SwordDrawn() == 0 ? "PUT AWAY" : "unknown",
         startedAt ? static_cast<double>(now - startedAt) / 1000.0 : 0.0);
@@ -6226,7 +6245,6 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
     static bool known = false;
     static LARGE_INTEGER lastTime{};
     static bladewipe::Wiper wiper;   // blade_wipe.txt
-    static bool wipeLatch = false;   // the grip that took the blade, until it is let go
     std::lock_guard lock(mutex);
     LARGE_INTEGER time{}, frequency{};
     QueryPerformanceCounter(&time);
@@ -6239,11 +6257,10 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         hold = hilt::LeftHold();
         known = false;
         if (wiper.holds()) {
-            Log("wipe: ENDED, the sword left the right hand (%.0f%% of the stroke)",
-                wiper.progress() * 100.0f);
+            Log("wipe: ENDED, the sword left the right hand (%s)",
+                bladewipe::StateName(wiper.state()));
         }
         wiper = bladewipe::Wiper();
-        wipeLatch = false;
         g_wipeShare[0].store(0.0f, std::memory_order_relaxed);
         g_wipeShare[1].store(0.0f, std::memory_order_relaxed);
         g_wipePinch.store(0.0f, std::memory_order_relaxed);
@@ -6261,8 +6278,8 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
                           !pulled && late.control >= 1.0f &&
                           ReadFloats(joints + nativesword::kProps[0] * 0x40, sword, 16) &&
                           nativedraw::ToLocal(late.real.wrist, sword, wrist);
-        // blade_wipe.txt (BladeWipe.h): the left palm on the blade, past the guard, takes it to
-        // wipe. First, so that a press there is the wipe's and not the hilt's.
+        // blade_wipe.txt (BladeWipe.h): the free hand's trigger (the left: the sword is always
+        // in Jin's right hand) with its palm on the blade, past the guard, pinches it to wipe.
         bladewipe::Config wipeConfig;
         {
             std::lock_guard settings(g_wipeMutex);
@@ -6272,11 +6289,11 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         const bool bladeRead = ReadFloats(joints + nativesword::kProps[0] * 0x40, blade, 16) &&
                                nativesword::Rigid(blade);
         bladewipe::Input wipeIn;
-        wipeIn.grip = xr::GripHeld(0);
+        wipeIn.pinch = xr::TriggerHeld(0);
         wipeIn.dt = dt;
         wipeIn.allowed = wipeConfig.on && held && bladeRead && !hold.hold() &&
                          !(late.rein > 0.0f) && !HeroInFinisher() && !standoff::FreezeDraw() &&
-                         !realhit::JinIsDead() && HeroRiding() == 0 && !xr::LeftTriggerHeld() &&
+                         !realhit::JinIsDead() && HeroRiding() == 0 && !xr::BowGripHeld() &&
                          !xr::GadgetHasGrip(0);
         if (bladeRead) {
             float palm[3];
@@ -6284,13 +6301,16 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
             nativedraw::ToLocal(palm, blade, wipeIn.palm);
         }
         const bladewipe::Event wipeEvent = wiper.Update(wipeIn, wipeConfig);
-        wipeLatch = wiper.holds() || (wipeLatch && wipeIn.grip);
         LogWipe(wiper, wipeEvent, wipeConfig, wipeIn);
-        if (wipeEvent == bladewipe::Event::Started &&
-            wipeConfig.trigger == bladewipe::Trigger::Stow) {
-            input::PressDpadRight(kWipePressMs);
+        if (wipeEvent == bladewipe::Event::Finished) {
+            g_wipeDoneTick.store(GetTickCount64(), std::memory_order_relaxed);
+            if (wipeConfig.trigger == bladewipe::Trigger::Gesture) {
+                input::SheatheGesture(wipeConfig.holdMs, wipeConfig.stickMs);
+            } else if (wipeConfig.trigger == bladewipe::Trigger::Stow) {
+                input::PressDpadRight(kWipePressMs);
+            }
         }
-        hold.Update(held, xr::GripHeld(0) && !wipeLatch, wrist,
+        hold.Update(held, xr::GripHeld(0) && !wiper.holds(), wrist,
                     g_hiltSlide.load(std::memory_order_relaxed),
                     held ? hilt::LeftTurnFor(sword, late.real, hold.turn()) : NAN, dt);
         nativearms::HandTarget target = late.target;
@@ -6323,7 +6343,12 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         const float buzz = TouchHand(
             0, late.world, late.control >= 1.0f && !known && !onBlade && !(late.rein > 0.0f),
             &target);
-        FeelTouch(0, selfBuzz, buzz);
+        // blade_wipe.txt: a light buzz while the hand slides on the blade, smoothed with the
+        // rest, and a crisp tick when the wipe is done, not smoothed.
+        FeelTouch(0, selfBuzz, std::fmax(buzz, wiper.buzz()));
+        if (wiper.tick() > 0.0f && g_touchHaptics.load(std::memory_order_relaxed)) {
+            xr::TouchBuzz(0, wiper.tick());
+        }
         float error = 0.0f, lift = 0.0f;
         PoseOneArm(joints, count, 0, late.control, late.torso, target, &error, &lift);
         // How far the drawn wrist bends, and how far it would without the turn (with the
@@ -13814,8 +13839,9 @@ void ControlThread() {
                           INVALID_FILE_ATTRIBUTES);
         standoff::SetOn(GetFileAttributesW((g_dir + L"standoff_probe.txt").c_str()) !=
                         INVALID_FILE_ATTRIBUTES);
-        // blade_wipe.txt: wiping the blade with the left hand (BladeWipe.h). Its words ("none"
-        // or "stow", "follow <ms>", "right <0-1>", "left <0-1>", "probe") may be on any line.
+        // blade_wipe.txt: wiping the blade with the left hand (BladeWipe.h). Its words ("none",
+        // "stow" or "gesture", "drift <cm>", "done <0-1>", "rate <x>", "hold <ms>", "stick <ms>",
+        // "follow <ms>", "right <0-1>", "left <0-1>", "probe") may be on any line.
         {
             std::ifstream file(g_dir + L"blade_wipe.txt");
             const bool exists = static_cast<bool>(file);
@@ -13830,12 +13856,20 @@ void ControlThread() {
             std::lock_guard settings(g_wipeMutex);
             const bladewipe::Config& was = g_wipeConfig;
             if (wipe.on != was.on || wipe.trigger != was.trigger || wipe.followMs != was.followMs ||
-                wipe.right != was.right || wipe.left != was.left || wipe.probe != was.probe) {
+                wipe.right != was.right || wipe.left != was.left || wipe.probe != was.probe ||
+                wipe.drift != was.drift || wipe.done != was.done || wipe.rate != was.rate ||
+                wipe.holdMs != was.holdMs ||
+                wipe.stickMs != was.stickMs) {
                 if (wipe.on) {
-                    Log("wipe: blade_wipe.txt ON: the game's move %s, followed for at most %u ms, "
-                        "the sword arm up to %.0f%% and the left arm up to %.0f%% the game's%s",
-                        bladewipe::TriggerName(wipe.trigger), wipe.followMs, wipe.right * 100.0f,
-                        wipe.left * 100.0f, wipe.probe ? "; probe lines 10 a second" : "");
+                    Log("wipe: blade_wipe.txt ON: the free hand's trigger pinches; lets go %.0f "
+                        "cm off the blade, a stroke ends at %.0f%% of the blade (%.1f cm along) "
+                        "and takes up to %.0f%% of the blood; the game's clean %s (held %u ms, the stick "
+                        "from %u ms), followed for at most %u ms, the sword arm up to %.0f%% and "
+                        "the left arm up to %.0f%% the game's%s",
+                        wipe.drift, wipe.done * 100.0f, bladewipe::DoneAt(wipe), wipe.rate * 100.0f,
+                        bladewipe::TriggerName(wipe.trigger), wipe.holdMs, wipe.stickMs,
+                        wipe.followMs, wipe.right * 100.0f, wipe.left * 100.0f,
+                        wipe.probe ? "; probe lines 10 a second" : "");
                 } else {
                     Log("wipe: blade_wipe.txt off");
                 }
