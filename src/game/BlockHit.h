@@ -86,6 +86,10 @@ void SetParryLeads(float perfect, float soft, float block);
 // meant cut (Swing.h MayHitWhileGuarding). Any thread.
 swing::Guarding GuardingFor(uintptr_t target);
 
+// Whether LB going down at `press` was only the mod's presses for plain blocks (Swing.h
+// GuardFoes::OnlyBlocks): then it is no guard of the player's for a hit's Meant. Any thread.
+bool PressWasOnlyBlocks(unsigned long long press);
+
 // game_parry.txt: whom LB going down at `press` (input::LastGuardPress) was for, when the
 // blade meets `target` (Swing.h GuardFoes): the attacks the mod pressed it for. Unknown when
 // the mod did not put it down (the player's own LB, or LB for an arrow). `foe`, if not null:

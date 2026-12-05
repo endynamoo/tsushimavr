@@ -186,6 +186,29 @@ inline Verdict Judge(const Candidate& c, float radius) {
     return Verdict::Foe;
 }
 
+// --- Jin's allies, from the same list (the horde, IntroHorde.h) --------------------------------
+//
+// The same side test, the other side: an ally is of side 1 or 2 and not the hostile one
+// (RealHit's learned side, else kDefaultHostileSide). The horde counts both sides near Jin
+// with them, since the intro's scripted people are in none of its tracked rosters (bout 160).
+inline bool AllySide(int side, int learned) {
+    return (side == 1 || side == 2) && side != HostileSide(learned);
+}
+
+// For an ally (c.ally is ignored: the side decides): Foe means "counts as an ally" here.
+inline Verdict JudgeAlly(const Candidate& c, float radius) {
+    if (!c.person) return Verdict::NotPerson;
+    if (c.archetypeFlags & kAnimalFlag) return Verdict::Animal;
+    if (c.archetypeFlags & kPedFlag) return Verdict::Villager;
+    if (c.archetype == kHeroArchetype) return Verdict::Hero;
+    if (!(c.health > 0.0f) || c.life == 3) return Verdict::Dead;
+    if (c.life == 2) return Verdict::Downed;
+    if (!AllySide(c.side, c.hostileSide)) return Verdict::NotHostile;  // not of Jin's side
+    const float cm = Flat(c.dx, c.dy);
+    if (!std::isfinite(cm) || cm > radius) return Verdict::Far;
+    return Verdict::Foe;
+}
+
 // In front: within `coneCos` of `heading` (radians, atan2(y, x)) on the flat. One standing on
 // Jin counts.
 inline bool InFront(float dx, float dy, float heading, float coneCos) {

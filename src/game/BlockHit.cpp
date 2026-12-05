@@ -630,7 +630,7 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     {
         // Before the press, so that it is never newer than the time the pad gives LB.
         std::lock_guard lock(g_guardFoesLock);
-        g_guardFoes.Note(owner, GetTickCount64());
+        g_guardFoes.Note(owner, GetTickCount64(), guard == blade::Guard::Block);
     }
     if (upgrade) {
         // Let go of the block for a moment, so the game sees a new press: its parry. A soft
@@ -988,6 +988,11 @@ void CounterUsed() {
 swing::Guarding GuardingFor(uintptr_t target) {
     std::lock_guard lock(g_guardFoesLock);
     return g_guarding.For(target, GetTickCount64());
+}
+
+bool PressWasOnlyBlocks(unsigned long long press) {
+    std::lock_guard lock(g_guardFoesLock);
+    return g_guardFoes.OnlyBlocks(press);
 }
 
 swing::GuardFor GuardWasFor(uintptr_t target, unsigned long long press, uintptr_t* foe) {

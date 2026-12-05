@@ -206,6 +206,39 @@ void TestSecondTarget() {
     Check("one body: a cut, not known: no", !realhit::MayHitAnother(1, false, NAN));
 }
 
+// Jin's allies from the same list (the horde's count, bout 160).
+void TestAllies() {
+    using allfoes::Verdict;
+    const float r = 6000.0f;
+    allfoes::Candidate samurai = Archer(500.0f, 0.0f);
+    samurai.archetype = 13;  // Samurai
+    samurai.archetypeFlags = animal::Flags(13);
+    samurai.side = 1;
+    Check("ally: a samurai of side 1 (enemies 2 by default)",
+          allfoes::JudgeAlly(samurai, r) == Verdict::Foe);
+    Check("ally: he is not a foe", allfoes::Judge(samurai, r) != Verdict::Foe);
+    const allfoes::Candidate mongol = Archer(500.0f, 0.0f);
+    Check("ally: a Mongol of side 2 is not", allfoes::JudgeAlly(mongol, r) == Verdict::NotHostile);
+    allfoes::Candidate learned = samurai;
+    learned.hostileSide = 1;  // learned: the enemies are side 1 here
+    Check("ally: the learned side flips it", allfoes::JudgeAlly(learned, r) == Verdict::NotHostile);
+    allfoes::Candidate unknown = samurai;
+    unknown.side = -1;
+    Check("ally: a side not read is no ally", allfoes::JudgeAlly(unknown, r) == Verdict::NotHostile);
+    allfoes::Candidate dead = samurai;
+    dead.health = 0.0f;
+    Check("ally: dead", allfoes::JudgeAlly(dead, r) == Verdict::Dead);
+    allfoes::Candidate far = samurai;
+    far.dx = 7000.0f;
+    Check("ally: far", allfoes::JudgeAlly(far, r) == Verdict::Far);
+    allfoes::Candidate hero = samurai;
+    hero.archetype = allfoes::kHeroArchetype;
+    hero.archetypeFlags = animal::Flags(allfoes::kHeroArchetype);
+    Check("ally: never Jin", allfoes::JudgeAlly(hero, r) == Verdict::Hero);
+    Check("ally side: 1 and 2 only", allfoes::AllySide(1, 0) && !allfoes::AllySide(2, 0) &&
+                                         !allfoes::AllySide(3, 0) && allfoes::AllySide(2, 1));
+}
+
 }  // namespace
 
 int main() {
@@ -213,6 +246,7 @@ int main() {
     TestJudge();
     TestCone();
     TestSecondTarget();
+    TestAllies();
     std::printf("all_foes: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

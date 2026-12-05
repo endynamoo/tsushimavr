@@ -18,6 +18,7 @@
 
 #include "common/Log.h"
 #include "game/GameSoundLogic.h"
+#include "game/MushinGame.h"
 #include "safetyhook.hpp"
 
 namespace tsv::gamesound {
@@ -290,7 +291,10 @@ void DoEnd(bool timedOut) {
         popped += pop(mgr, g_applied.handles[i]) ? 1 : 0;
     }
     Log("gamesound: focus end%s: end event 0x%08X, %d rtpc(s) reset, %d of %d state(s) popped",
-        timedOut ? " (timed out: no end was asked)" : "", s.endEvent, s.rtpcCount, popped,
+        timedOut               ? " (timed out: no end was asked)"
+        : g_focus.ownerGone()  ? " (Mushin had stopped without asking: popped)"
+                               : "",
+        s.endEvent, s.rtpcCount, popped,
         g_applied.handleCount);
     g_applied = Applied{};
 }
@@ -298,7 +302,8 @@ void DoEnd(bool timedOut) {
 void TickFocus(uint64_t now) {
     std::lock_guard lock(g_focusMutex);
     RefreshSettings(now, false);
-    const Step step = g_focus.Next(now, g_settings.maxMs);
+    // Only while Mushin runs (GameSoundLogic.h Focus::Next): never pushed outside it.
+    const Step step = g_focus.Next(now, g_settings.maxMs, mushin::Active());
     if (step == Step::None) return;
     if (step == Step::Start) {
         if (!g_settings.enabled || !FocusCode() || !AudioReady()) {

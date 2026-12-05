@@ -73,12 +73,31 @@ inline constexpr int kGuardFoes = 8;
 class GuardFoes {
 public:
     // The mod pressed LB for `foe`'s attack at `tick` (ms), before the pad can send it.
-    void Note(uintptr_t foe, unsigned long long tick) {
+    // `block`: the press was for a plain block (blade::Guard::Block), not a parry.
+    void Note(uintptr_t foe, unsigned long long tick, bool block = false) {
         if (!foe) {
             return;
         }
-        noted_[next_] = {foe, tick};
+        noted_[next_] = {foe, tick, block};
         next_ = (next_ + 1) % kGuardFoes;
+    }
+
+    // Whether LB going down at `press` was only the mod's own presses for plain blocks: the
+    // player who guards with the blade alone (the owner, 2026-12-04) pressed nothing, and the
+    // mod's press for a block (often 600 ms before the attack lands, bout 160 19:55:02.216)
+    // has no parry motion in it, so it is no guard of the player's for Meant.
+    bool OnlyBlocks(unsigned long long press) const {
+        bool any = false;
+        for (const Noted& noted : noted_) {
+            if (!noted.foe || !press || noted.tick > press || noted.tick + kPressToPadMs < press) {
+                continue;
+            }
+            if (!noted.block) {
+                return false;
+            }
+            any = true;
+        }
+        return any;
     }
 
     // Whom LB or B going down at `press` (ms) was for, when the blade meets `target`.
@@ -113,6 +132,7 @@ private:
     struct Noted {
         uintptr_t foe = 0;
         unsigned long long tick = 0;
+        bool block = false;
     };
     Noted noted_[kGuardFoes];
     int next_ = 0;
@@ -212,12 +232,34 @@ private:
 
 // Whether a hit may land while Jin still guards: never on the one it was against or when
 // that is not known, and on another enemy only a clearly meant one, whatever the counter.
+// A guard with the blade (Met: the blade met the attack; Landed: the window of an attack the
+// mod pressed LB for opened) has no parry motion that swings the blade on into him: after
+// kPhysicalNoHitMs, a clearly meant cut (kGuardedTouch) at the one it was against is a hit.
+// Bout 160, 19:55:02: a block by the blade at .089, then the counter-cut met him at .29 to .44
+// (1,029 and 1,066 cm/s) and all 7 images were refused "Jin guarded just now, against him".
+// A parry (the mod's LB for a soft or perfect parry) keeps the whole kGuardingMs.
+inline constexpr unsigned long long kPhysicalNoHitMs = 150;
+
+// Whether Jin's guard keeps this blade off him now (This or Unknown; Another is judged by
+// MayHitWhileGuarding's Meant). `speed`: where the blade meets him, cm/s.
+inline bool GuardKeepsOff(const Guarding& guarding, float speed) {
+    if (!guarding.on() || guarding.guardFor == GuardFor::Another) {
+        return false;
+    }
+    if (guarding.why == GuardingWhy::Parry) {
+        return true;
+    }
+    return guarding.since < kPhysicalNoHitMs || !(speed >= kGuardedTouch);
+}
+
 inline bool MayHitWhileGuarding(float speed, bool thrust, const Guarding& guarding) {
     if (!guarding.on()) {
         return true;
     }
-    return guarding.guardFor == GuardFor::Another &&
-           Meant(speed, thrust, guarding.since, false, GuardFor::Another);
+    if (guarding.guardFor != GuardFor::Another) {
+        return !GuardKeepsOff(guarding, speed);
+    }
+    return Meant(speed, thrust, guarding.since, false, GuardFor::Another);
 }
 
 // The tip moves at most 45 degrees from where the blade points, or from the way back: a
