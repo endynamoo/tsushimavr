@@ -42,8 +42,11 @@ def text_at(draw, xy, text, f, fill):
 def main():
     image = Image.new('L', (WIDTH, HEIGHT), 0)
     draw = ImageDraw.Draw(image)
-    text_at(draw, (RING + 8, 40), 'Skipping cutscene', font(BOLD, 80), 255)
-    text_at(draw, (RING + 12, 160), 'Hold A', font(PLAIN, 48), 200)
+    # Three rows (the owner: say what state it is in and what it can go to). The shader shows
+    # the first always, the second while A is held, the third once the skip runs.
+    text_at(draw, (RING + 8, 8), 'Skip cutscene', font(BOLD, 72), 255)
+    text_at(draw, (RING + 12, 122), 'Keep holding A  ·  let go: watch', font(PLAIN, 40), 210)
+    text_at(draw, (RING + 12, 186), 'Skipping  ·  B: stop and watch', font(PLAIN, 40), 210)
     pixels = image.tobytes()
     runs = []
     value, count = pixels[0], 0

@@ -60,8 +60,10 @@ float4 PSMain(VSOut input) : SV_Target {
     float top = lerp(Texel(x0, y0), Texel(x1, y0), f.x);
     float bottom = lerp(Texel(x0, y1), Texel(x1, y1), f.x);
     float text = lerp(top, bottom, f.y);
-    // "Hold A" (the lower line) only while A is held, not once the skip runs.
-    text = text * lerp(1.0, step(uv.y, 150.0 / 256.0), skipping);
+    // Row 1 always; row 2 (y 120 to 178) while A is held; row 3 (y 180 on) once the skip runs.
+    float row2 = step(120.0 / 256.0, uv.y) * step(uv.y, 178.0 / 256.0);
+    float row3 = step(180.0 / 256.0, uv.y);
+    text = text * (1.0 - row2 * skipping) * (1.0 - row3 * (1.0 - skipping));
 
     // The ring: centre (128, 128) of the mask's pixels, radii 78 to 100.
     float2 q = float2(uv.x * 1024.0, uv.y * 256.0) - float2(128.0, 128.0);
