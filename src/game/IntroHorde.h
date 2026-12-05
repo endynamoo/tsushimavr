@@ -74,7 +74,7 @@ inline constexpr uintptr_t kClock = 0x149EDF4;      // 1440 a second, counts whi
 // "<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most> <ally harm> <keep>",
 // all optional.
 struct Settings {
-    int enemies = 16;       // Mongols near Jin in a big battle, however many allies are left
+    int enemies = 20;       // Mongols near Jin in a big battle, however many allies are left (was 16)
     int cap = 24;           // the most enemies alive near Jin at once, with the game's own
     float ratio = 2.0f;     // and at least this many for each of Jin and his allies
     float minFps = 60.0f;   // no new enemies while the game makes fewer frames a second
@@ -82,7 +82,7 @@ struct Settings {
     int wave = 4;           // the most added at once
     float gap = 6.0f;       // seconds from one wave to the next
     int most = 60;          // the most added in one fight
-    float allyHarm = 3.0f;  // the Mongols' hits on samurai allies do this many times the damage
+    float allyHarm = 5.0f;  // the Mongols' hits on samurai allies do this many times the damage (was 3)
     int keep = 1;           // the last this many allies near Jin take only the game's damage
 };
 
@@ -216,11 +216,141 @@ struct AllyHit {
     bool byEnemy = false;      // the attacker is a person not on the hero's team (not Jin)
 };
 
-inline bool Harms(const Settings& s, const AllyHit& h) {
-    return s.allyHarm > 1.0f && h.big && h.targetAlly && h.byEnemy && h.nearJin &&
-           h.archetype == kSamurai && h.targetMost > 0.0f && h.targetMost <= kMostAllyHealth &&
-           h.alliesNear > s.keep;
+// Why a Mongol's hit on an ally was (or was not) made harder: counted and logged with the
+// fight's line, since bout 160 (the intro's beach, 19:51 to 19:55) had 16 allies falling to 1
+// with "0 ally hits made harder" and nothing to say why.
+enum class AllyWhy : uint8_t { Harmed, Off, NotBig, NotSamurai, TooStrong, Kept, NotNear, Count };
+
+inline const char* AllyWhyName(AllyWhy w) {
+    switch (w) {
+        case AllyWhy::Harmed: return "made harder";
+        case AllyWhy::Off: return "ally harm off";
+        case AllyWhy::NotBig: return "not a big battle";
+        case AllyWhy::NotSamurai: return "not a samurai";
+        case AllyWhy::TooStrong: return "most health over the limit";
+        case AllyWhy::Kept: return "the last allies kept";
+        case AllyWhy::NotNear: return "not near Jin";
+        case AllyWhy::Count: break;
+    }
+    return "?";
 }
+
+// For a hit by an enemy on an ally (targetAlly and byEnemy already true).
+inline AllyWhy Judge(const Settings& s, const AllyHit& h) {
+    if (!(s.allyHarm > 1.0f)) return AllyWhy::Off;
+    if (!h.nearJin) return AllyWhy::NotNear;
+    if (!h.big) return AllyWhy::NotBig;
+    if (h.archetype != kSamurai) return AllyWhy::NotSamurai;
+    if (!(h.targetMost > 0.0f) || h.targetMost > kMostAllyHealth) return AllyWhy::TooStrong;
+    if (h.alliesNear <= s.keep) return AllyWhy::Kept;
+    return AllyWhy::Harmed;
+}
+
+inline bool Harms(const Settings& s, const AllyHit& h) {
+    return h.targetAlly && h.byEnemy && Judge(s, h) == AllyWhy::Harmed;
+}
+
+// --- The allies bleed --------------------------------------------------------------------------
+
+// Bouts 160 and 161 (the intro's beach): 16 to 22 allies, and "0 ally hits made harder" all
+// through: the harder hits never saw a Mongol's hit on a samurai (whatever the reason: the
+// counts by AllyWhy say it next time). So the allies also fall without it: in a big battle,
+// while more than <keep> allies are near Jin, every samurai ally near him loses
+// kBleedPerHarm x (<ally harm> - 1) of his most health a second, down to kBleedFloor, never
+// to 0: the next Mongol hit then kills him, the game's own death. Story characters with more
+// than kMostBleedHealth are left alone; whether a scripted ally may die is still the game's.
+inline constexpr float kBleedPerHarm = 0.01f;   // harm 5: 4% a second, full to the floor in 25 s
+inline constexpr float kBleedFloor = 1.0f;
+inline constexpr float kMostBleedHealth = 1000.0f;
+
+// His health after `seconds` of bleeding (as it was when he does not bleed).
+inline float Bled(const Settings& s, float health, float most, float seconds) {
+    if (!(s.allyHarm > 1.0f) || !std::isfinite(health) || !std::isfinite(most) ||
+        !std::isfinite(seconds) || !(most > 0.0f) || most > kMostBleedHealth ||
+        !(health > kBleedFloor) || !(seconds > 0.0f)) {
+        return health;
+    }
+    const float lost = most * kBleedPerHarm * (s.allyHarm - 1.0f) * (seconds > 1.0f ? 1.0f : seconds);
+    const float after = health - lost;
+    return after > kBleedFloor ? after : kBleedFloor;
+}
+
+// --- Counting with the world's list (debugtools::AllFoesNear and AlliesNear) -------------------
+
+// The people near Jin from the rosters and from the world's list (every character the game
+// adds, AllFoes.h), each counted once. Bout 160: the intro's Mongols were in no tracked
+// roster ("0 enemies ... 128 rosters (0 of the enemy near)") while the census fought them.
+inline int CountUnion(const uintptr_t* a, int na, const uintptr_t* b, int nb) {
+    int n = 0;
+    for (int i = 0; i < na; ++i) {
+        bool seen = a[i] == 0;
+        for (int k = 0; k < i && !seen; ++k) seen = a[k] == a[i];
+        if (!seen) ++n;
+    }
+    for (int i = 0; i < nb; ++i) {
+        bool seen = b[i] == 0;
+        for (int k = 0; k < na && !seen; ++k) seen = a[k] == b[i];
+        for (int k = 0; k < i && !seen; ++k) seen = b[k] == b[i];
+        if (!seen) ++n;
+    }
+    return n;
+}
+
+// --- The rosters the hooks saw -----------------------------------------------------------------
+
+// Bout 160: the table of 128 rosters was full from the first fight on ("128 rosters"), so the
+// rosters the script started later (the beach's Mongols) were never tracked. Now a new roster
+// always gets in: when full, the one seen longest ago goes (its spots and our members with it).
+class RosterList {
+public:
+    static constexpr int kSize = 128;
+
+    // Adds `roster` (seen at `tick`). Returns the roster evicted to make room, or 0.
+    uintptr_t Add(uintptr_t roster, uint64_t tick) {
+        if (!roster) return 0;
+        for (int i = 0; i < count_; ++i) {
+            if (at_[i] == roster) return 0;
+        }
+        uintptr_t evicted = 0;
+        if (count_ == kSize) {
+            int oldest = 0;
+            for (int i = 1; i < count_; ++i) {
+                if (seen_[i] < seen_[oldest]) oldest = i;
+            }
+            evicted = at_[oldest];
+            at_[oldest] = roster;
+            seen_[oldest] = tick;
+            return evicted;
+        }
+        at_[count_] = roster;
+        seen_[count_] = tick;
+        ++count_;
+        return evicted;
+    }
+
+    // Takes it out (the last takes its place). True if it was there.
+    bool Remove(uintptr_t roster) {
+        for (int i = 0; i < count_; ++i) {
+            if (at_[i] == roster) {
+                --count_;
+                at_[i] = at_[count_];
+                seen_[i] = seen_[count_];
+                at_[count_] = 0;
+                seen_[count_] = 0;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    int count() const { return count_; }
+    uintptr_t at(int i) const { return i >= 0 && i < count_ ? at_[i] : 0; }
+
+private:
+    uintptr_t at_[kSize] = {};
+    uint64_t seen_[kSize] = {};
+    int count_ = 0;
+};
 
 // The allies that the Mongols hit near Jin lately. The intro's samurai may not be members of
 // the rosters the mod tracks (unknown until the headset), so they are also counted this way:

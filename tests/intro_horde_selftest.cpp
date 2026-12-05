@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 namespace {
 int g_checks = 0;
@@ -27,11 +28,11 @@ int main() {
     {
         const h::Settings d = h::Parse("");
         Check("settings: defaults",
-              d.enemies == 16 && d.cap == 24 && d.ratio == 2.0f && d.minFps == 60.0f &&
+              d.enemies == 20 && d.cap == 24 && d.ratio == 2.0f && d.minFps == 60.0f &&
                   d.minAllies == 3 && d.wave == 4 && d.gap == 6.0f && d.most == 60 &&
-                  d.allyHarm == 3.0f && d.keep == 1);
+                  d.allyHarm == 5.0f && d.keep == 1);
         Check("settings: null is the defaults", h::Parse(nullptr).cap == 24);
-        const h::Settings launcher = h::Parse("16 24 2 60 3 4 6 60 3 1\n");
+        const h::Settings launcher = h::Parse("20 24 2 60 3 4 6 60 5 1\n");
         Check("settings: the launcher's text is the defaults",
               launcher.enemies == d.enemies && launcher.cap == d.cap && launcher.ratio == d.ratio &&
                   launcher.minFps == d.minFps && launcher.minAllies == d.minAllies &&
@@ -58,7 +59,7 @@ int main() {
                                                          h::Parse("15.6 21.4").cap == 21);
         Check("settings: harm 1 is the game's damage", h::Parse("16 24 2 60 3 4 6 60 1").allyHarm == 1.0f);
         Check("settings: an eleventh number is ignored",
-              h::Parse("16 24 2 60 3 4 6 60 3 1 77").keep == 1);
+              h::Parse("20 24 2 60 3 4 6 60 5 1 77").keep == 1);
     }
 
     // Big battles
@@ -72,7 +73,9 @@ int main() {
 
     // How many: the player is outnumbered, the allies do not set the number
     {
-        const h::Settings s;  // 16 at least, 2 for each of Jin and his allies, at most 24
+        // 16 at least (the old default; 20 now), 2 for each of Jin and his allies, at most 24
+        const h::Settings s = h::Parse("16");
+        Check("target: the default is 20 now", h::Target(h::Settings{}, true, 0) == 20);
         Check("target: not a big battle, none", h::Target(s, false, 8) == 0);
         Check("target: 3 allies, 16 (2 x 4 is fewer)", h::Target(s, true, 3) == 16);
         Check("target: every ally fallen, still 16", h::Target(s, true, 0) == 16);
@@ -284,6 +287,109 @@ int main() {
         Check("where ok: in view and near waits", !h::SpotOk(sAhead, h::kWaitInViewMs - 1));
         Check("where ok: then any that is not too near",
               h::SpotOk(sAhead, h::kWaitInViewMs) && !h::SpotOk(sNear, h::kWaitInViewMs * 10));
+    }
+
+    // Why an ally hit was not made harder (bout 160: 0 made harder, nothing said why).
+    {
+        const h::Settings s;
+        h::AllyHit hit;
+        hit.big = true;
+        hit.alliesNear = 5;
+        hit.targetAlly = true;
+        hit.byEnemy = true;
+        hit.archetype = h::kSamurai;
+        hit.targetMost = 60.0f;
+        hit.nearJin = true;
+        Check("why: harmed", h::Judge(s, hit) == h::AllyWhy::Harmed);
+        h::AllyHit t = hit;
+        t.big = false;
+        Check("why: not big", h::Judge(s, t) == h::AllyWhy::NotBig);
+        t = hit;
+        t.archetype = 7;
+        Check("why: not a samurai", h::Judge(s, t) == h::AllyWhy::NotSamurai);
+        t = hit;
+        t.targetMost = 400.0f;
+        Check("why: too strong", h::Judge(s, t) == h::AllyWhy::TooStrong);
+        t = hit;
+        t.alliesNear = 1;
+        Check("why: kept", h::Judge(s, t) == h::AllyWhy::Kept);
+        t = hit;
+        t.nearJin = false;
+        Check("why: not near", h::Judge(s, t) == h::AllyWhy::NotNear);
+        h::Settings off = s;
+        off.allyHarm = 1.0f;
+        Check("why: off", h::Judge(off, hit) == h::AllyWhy::Off);
+        Check("why: every reason has a name",
+              std::string(h::AllyWhyName(h::AllyWhy::TooStrong)) != "?" &&
+                  std::string(h::AllyWhyName(h::AllyWhy::Harmed)) != "?");
+        Check("why: the default harm is 5 (the owner: fewer allies)", s.allyHarm == 5.0f);
+    }
+
+    // The allies bleed (bouts 160 and 161: no hit on an ally was ever made harder).
+    {
+        const h::Settings s;  // harm 5: 4% a second
+        Check("bleed: 4% of 100 in a second", std::fabs(h::Bled(s, 100.0f, 100.0f, 1.0f) - 96.0f) < 1e-3f);
+        Check("bleed: a quarter second", std::fabs(h::Bled(s, 100.0f, 100.0f, 0.25f) - 99.0f) < 1e-3f);
+        Check("bleed: never below the floor", h::Bled(s, 2.0f, 100.0f, 1.0f) == h::kBleedFloor);
+        Check("bleed: at the floor stays", h::Bled(s, h::kBleedFloor, 100.0f, 1.0f) == h::kBleedFloor);
+        Check("bleed: the dead stay dead", h::Bled(s, 0.0f, 100.0f, 1.0f) == 0.0f);
+        Check("bleed: a story character's health is left alone",
+              h::Bled(s, 5000.0f, 5000.0f, 1.0f) == 5000.0f);
+        Check("bleed: a long pause is one second", std::fabs(h::Bled(s, 100.0f, 100.0f, 30.0f) - 96.0f) < 1e-3f);
+        h::Settings off = s;
+        off.allyHarm = 1.0f;
+        Check("bleed: harm 1 is off", h::Bled(off, 100.0f, 100.0f, 1.0f) == 100.0f);
+        Check("bleed: nonsense stays", std::isnan(h::Bled(s, std::nanf(""), 100.0f, 1.0f)) &&
+                                           h::Bled(s, 50.0f, 0.0f, 1.0f) == 50.0f &&
+                                           h::Bled(s, 50.0f, 100.0f, -1.0f) == 50.0f);
+        // From full to the floor in about 25 s at harm 5.
+        float hp = 100.0f;
+        int quarter = 0;
+        while (hp > h::kBleedFloor && quarter < 1000) {
+            hp = h::Bled(s, hp, 100.0f, 0.25f);
+            ++quarter;
+        }
+        Check("bleed: full to the floor in 24 to 26 s", quarter >= 96 && quarter <= 104);
+    }
+
+    // Counting the rosters' people and the world's list once each (bout 160).
+    {
+        const uintptr_t rosters[] = {1, 2, 3};
+        const uintptr_t world[] = {3, 4, 5, 5, 0};
+        Check("union: each once", h::CountUnion(rosters, 3, world, 5) == 5);
+        Check("union: world only", h::CountUnion(nullptr, 0, world, 5) == 3);
+        Check("union: rosters only", h::CountUnion(rosters, 3, nullptr, 0) == 3);
+        const uintptr_t twice[] = {7, 7};
+        Check("union: a repeat in the rosters", h::CountUnion(twice, 2, nullptr, 0) == 1);
+        // The horde's wave sees the world's enemies as the script's own.
+        h::Count c;
+        c.allies = 2;
+        c.enemies = h::CountUnion(nullptr, 0, world, 5);
+        Check("union: world enemies let a wave come", h::Wave(h::Settings{}, true, c) > 0);
+    }
+
+    // The roster list: a new roster always gets in (bout 160: 128 full, the beach's missed).
+    {
+        static h::RosterList list;  // large
+        for (int i = 0; i < h::RosterList::kSize; ++i) {
+            Check("rosters: room", list.Add(static_cast<uintptr_t>(0x1000 + i), 100 + i) == 0);
+        }
+        Check("rosters: full", list.count() == h::RosterList::kSize);
+        Check("rosters: a repeat is not added", list.Add(0x1000 + 5, 9999) == 0 &&
+                                                    list.count() == h::RosterList::kSize);
+        Check("rosters: the oldest goes for a new one", list.Add(0x9000, 5000) == 0x1000);
+        bool newIn = false, oldOut = true;
+        for (int i = 0; i < list.count(); ++i) {
+            newIn = newIn || list.at(i) == 0x9000;
+            oldOut = oldOut && list.at(i) != 0x1000;
+        }
+        Check("rosters: the new one is in, the old one out", newIn && oldOut);
+        Check("rosters: the next oldest goes next", list.Add(0x9001, 5001) == 0x1001);
+        Check("rosters: remove", list.Remove(0x9000) && list.count() == h::RosterList::kSize - 1 &&
+                                     !list.Remove(0x9000));
+        Check("rosters: room again after a remove", list.Add(0x9002, 6000) == 0);
+        Check("rosters: zero is never added", list.Add(0, 7000) == 0 &&
+                                                  list.count() == h::RosterList::kSize);
     }
 
     // The game's numbers the mod relies on (RE-NOTES "Story rosters").

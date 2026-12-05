@@ -5,11 +5,14 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "debug/DebugTools.h"
 #include "game/AnimalKind.h"
 
 namespace tsv::enemies {
@@ -248,7 +251,6 @@ using MakeMemberFn = uintptr_t* (*)(uintptr_t manager, uintptr_t* member, uintpt
 using AddToListFn = void (*)(uintptr_t list, const uintptr_t* item);
 using ReleaseFn = void (*)(uintptr_t object);
 
-constexpr int kMostRosters = 128;
 constexpr int kMostMembersRead = 64;
 constexpr int kMostEntriesRead = 256;
 constexpr int kMostSpots = 512;
@@ -276,8 +278,9 @@ bool g_hordeReady = false;  // both hooks, and every byte above, as expected
 std::atomic<bool> g_hordeOn{false};
 std::recursive_mutex g_hordeLock;  // a call into the game may start or end a roster
 horde::Settings g_horde;  // under g_hordeLock
-uintptr_t g_rosters[kMostRosters] = {};
-int g_rosterCount = 0;
+// When full, the one seen longest ago goes (IntroHorde.h RosterList; bout 160 was full).
+horde::RosterList g_rosterList;
+uint64_t g_rostersEvicted = 0;
 uint64_t g_rostersSeen = 0;
 Spot g_spots[kMostSpots];
 int g_nextSpot = 0;
@@ -304,6 +307,42 @@ std::atomic<float> g_harmJinX{0.0f}, g_harmJinY{0.0f};
 std::atomic<float> g_harmScale{1.0f};   // <ally harm>
 std::atomic<int> g_harmKeep{1};         // <keep>
 std::atomic<uint32_t> g_harmed{0};      // hits on allies made harder, this fight
+// Every Mongol hit on an ally near Jin, by why it was or was not made harder (this fight).
+std::atomic<uint32_t> g_allyWhy[static_cast<int>(horde::AllyWhy::Count)] = {};
+std::atomic<int32_t> g_allyWhyArchetype{-1};  // the last not a samurai
+std::atomic<float> g_allyWhyMost{0.0f};       // the last too strong one's most health
+// Hits on the hero's team whose attacker is no person (or not found): none can be harder.
+std::atomic<uint32_t> g_allyHitNoAttacker{0};
+std::atomic<uintptr_t> g_allyHitAttackerVt{0};  // the last such attacker's vtable (RVA)
+std::atomic<uint32_t> g_bled{0};                // allies who bled this fight (images of it)
+
+std::string AllyWhyText() {
+    std::string text;
+    char part[96];
+    if (const uint32_t n = g_allyHitNoAttacker.load(std::memory_order_relaxed)) {
+        std::snprintf(part, sizeof(part), "%u with no person as the attacker (the last +0x%llX)",
+                      n, static_cast<unsigned long long>(g_allyHitAttackerVt.load()));
+        text += part;
+    }
+    for (int i = 0; i < static_cast<int>(horde::AllyWhy::Count); ++i) {
+        const uint32_t n = g_allyWhy[i].load(std::memory_order_relaxed);
+        if (!n) continue;
+        const auto why = static_cast<horde::AllyWhy>(i);
+        if (why == horde::AllyWhy::NotSamurai) {
+            std::snprintf(part, sizeof(part), "%u %s (the last archetype %d)", n,
+                          horde::AllyWhyName(why), g_allyWhyArchetype.load());
+        } else if (why == horde::AllyWhy::TooStrong) {
+            std::snprintf(part, sizeof(part), "%u %s (the last %.0f, the limit %.0f)", n,
+                          horde::AllyWhyName(why), static_cast<double>(g_allyWhyMost.load()),
+                          static_cast<double>(horde::kMostAllyHealth));
+        } else {
+            std::snprintf(part, sizeof(part), "%u %s", n, horde::AllyWhyName(why));
+        }
+        if (!text.empty()) text += ", ";
+        text += part;
+    }
+    return text.empty() ? std::string("none seen") : text;
+}
 
 template <typename T>
 T Get(uintptr_t address, T fallback) {
@@ -323,34 +362,34 @@ bool IsPerson(uintptr_t object) {
     return vt == animal::kStepVtable || vt == animal::kStepSwapVtable;
 }
 
+// Its spots and our members, as the roster goes (it lets its members go, ours too).
+void ForgetMembers(uintptr_t roster) {
+    for (Spot& s : g_spots) {
+        if (s.roster == roster) s = Spot{};
+    }
+    for (Extra& e : g_extras) {
+        if (e.roster == roster) e = Extra{};
+    }
+}
+
 // A roster starts or ends (any thread the game runs them on).
 void OnRosterStart(SafetyHookContext& ctx) {
     const uintptr_t roster = static_cast<uintptr_t>(ctx.rcx);
     std::lock_guard lock(g_hordeLock);
-    for (int i = 0; i < g_rosterCount; ++i) {
-        if (g_rosters[i] == roster) return;
+    const int was = g_rosterList.count();
+    const uintptr_t evicted = g_rosterList.Add(roster, GetTickCount64());
+    if (evicted) {
+        ++g_rostersEvicted;
+        ForgetMembers(evicted);
     }
-    if (g_rosterCount < kMostRosters) {
-        g_rosters[g_rosterCount++] = roster;
+    if (evicted || g_rosterList.count() != was) {
         ++g_rostersSeen;
     }
 }
 
 void Forget(uintptr_t roster) {
-    for (int i = 0; i < g_rosterCount; ++i) {
-        if (g_rosters[i] == roster) {
-            g_rosters[i] = g_rosters[--g_rosterCount];
-            g_rosters[g_rosterCount] = 0;
-            break;
-        }
-    }
-    for (Spot& s : g_spots) {
-        if (s.roster == roster) s = Spot{};
-    }
-    // The roster lets its members go, ours too.
-    for (Extra& e : g_extras) {
-        if (e.roster == roster) e = Extra{};
-    }
+    g_rosterList.Remove(roster);
+    ForgetMembers(roster);
 }
 
 void OnRosterEnd(SafetyHookContext& ctx) {
@@ -517,12 +556,18 @@ struct Census {
     // The allies counted, so that one the damage function saw hit is not counted twice.
     uintptr_t ally[kMostSpots] = {};
     int allyCount = 0;
+    // The enemies counted from the rosters, for the union with the world's list.
+    uintptr_t enemy[kMostSpots] = {};
+    int enemyCount = 0;
+    // The world's list (debugtools::AllFoesNear and AlliesNear): how many it had near Jin, and
+    // how many of them the rosters had not.
+    int worldEnemies = 0, worldAllies = 0;
+    int addedEnemies = 0, addedAllies = 0;
 };
 
 void Look(const float jinAt[3], uint8_t heroTeam, Census* c) {
-    c->rosters = g_rosterCount;
-    for (int r = 0; r < g_rosterCount; ++r) {
-        const uintptr_t roster = g_rosters[r];
+    for (int r = 0; r < g_rosterList.count(); ++r) {
+        const uintptr_t roster = g_rosterList.at(r);
         if (!IsRoster(roster)) {
             Forget(roster);
             --r;
@@ -553,17 +598,48 @@ void Look(const float jinAt[3], uint8_t heroTeam, Census* c) {
                 if (c->allyCount < kMostSpots) c->ally[c->allyCount++] = who;
             } else {
                 ++enemies;
+                if (c->enemyCount < kMostSpots) c->enemy[c->enemyCount++] = who;
                 if (ours) ++c->extrasAlive;
             }
         }
         c->count.allies += allies;
         c->count.enemies += enemies;
-        // Only rosters of the enemy that fight near Jin now give new members.
-        if (enemies > 0 && allies == 0) {
+        // Only rosters with enemies that fight near Jin now give new members (their enemy
+        // members only). A roster with allies in it too counts: the intro's may mix them.
+        if (enemies > 0) {
             ++c->enemyRosters;
         } else {
             c->candidates = firstCandidate;
         }
+    }
+    c->rosters = g_rosterList.count();
+}
+
+// The world's list (AllFoes.h): every person the game put in the world, so the intro's
+// scripted Mongols and samurai count even when no tracked roster has them (bout 160: "16
+// allies, 0 enemies" while the census fought IntroShieldmen). Each counted once with the
+// rosters' (horde::CountUnion).
+constexpr int kMostWorld = 96;
+void CountWorld(Census* c) {
+    static debugtools::NearFoe listed[kMostWorld];  // large: not on the stack
+    static uintptr_t who[kMostWorld];
+    const int foes = debugtools::AllFoesNear(listed, kMostWorld, horde::kNearCm, nullptr);
+    for (int i = 0; i < foes; ++i) who[i] = listed[i].who;
+    c->worldEnemies = foes;
+    const int enemies = horde::CountUnion(c->enemy, c->enemyCount, who, foes);
+    c->addedEnemies = enemies > c->count.enemies ? enemies - c->count.enemies : 0;
+    c->count.enemies += c->addedEnemies;
+    const int allies = debugtools::AlliesNear(listed, kMostWorld, horde::kNearCm, nullptr);
+    for (int i = 0; i < allies; ++i) who[i] = listed[i].who;
+    c->worldAllies = allies;
+    const int both = horde::CountUnion(c->ally, c->allyCount, who, allies);
+    c->addedAllies = both > c->count.allies ? both - c->count.allies : 0;
+    c->count.allies += c->addedAllies;
+    // So the damage function's samurai are not counted twice (CountRecentAllies).
+    for (int i = 0; i < allies && c->allyCount < kMostSpots; ++i) {
+        bool known = false;
+        for (int k = 0; k < c->allyCount && !known; ++k) known = c->ally[k] == who[i];
+        if (!known) c->ally[c->allyCount++] = who[i];
     }
 }
 
@@ -734,11 +810,19 @@ void HordeHit(uintptr_t target, uintptr_t hit) {
         return;
     }
     uintptr_t by = Get<uintptr_t>(hit + horde::kHitAttacker, 0);
+    const uintptr_t raw = by;
     if (by && VtableRva(by) == horde::kWeaponVtable) {
         // A weapon: its owner (RE-NOTES "Real hits").
         by = Get<uintptr_t>(Get<uintptr_t>(by + horde::kWeaponHolder, 0) + horde::kHolderOwner, 0);
     }
     if (!by || by == target || !IsPerson(by)) {
+        // Bouts 160 and 161 never harmed an ally: say what hit the hero's team instead.
+        const uintptr_t tt = Get<uintptr_t>(target + horde::kTeam, 0);
+        if (tt && Get<uint8_t>(tt + horde::kTeamId, 0xFF) == static_cast<uint8_t>(team) &&
+            by != target) {
+            g_allyHitNoAttacker.fetch_add(1, std::memory_order_relaxed);
+            g_allyHitAttackerVt.store(raw ? VtableRva(raw) : 0, std::memory_order_relaxed);
+        }
         return;  // Jin (CHero) is never "by": his hits are left alone
     }
     const uintptr_t targetTeam = Get<uintptr_t>(target + horde::kTeam, 0);
@@ -754,9 +838,6 @@ void HordeHit(uintptr_t target, uintptr_t hit) {
         return;
     }
     h.archetype = Get<int32_t>(target + horde::kArchetype, -1);
-    if (h.archetype != horde::kSamurai) {
-        return;
-    }
     float at[3] = {};
     const float jin[2] = {g_harmJinX.load(std::memory_order_relaxed),
                           g_harmJinY.load(std::memory_order_relaxed)};
@@ -768,7 +849,7 @@ void HordeHit(uintptr_t target, uintptr_t hit) {
     if (!h.nearJin) {
         return;
     }
-    {
+    if (h.archetype == horde::kSamurai) {
         std::lock_guard lock(g_recentLock);
         g_recent.Note(target, GetTickCount64());
     }
@@ -778,7 +859,14 @@ void HordeHit(uintptr_t target, uintptr_t hit) {
     horde::Settings s;
     s.allyHarm = g_harmScale.load(std::memory_order_relaxed);
     s.keep = g_harmKeep.load(std::memory_order_relaxed);
-    if (!horde::Harms(s, h)) {
+    const horde::AllyWhy why = horde::Judge(s, h);
+    g_allyWhy[static_cast<int>(why)].fetch_add(1, std::memory_order_relaxed);
+    if (why == horde::AllyWhy::NotSamurai) {
+        g_allyWhyArchetype.store(h.archetype, std::memory_order_relaxed);
+    } else if (why == horde::AllyWhy::TooStrong) {
+        g_allyWhyMost.store(h.targetMost, std::memory_order_relaxed);
+    }
+    if (why != horde::AllyWhy::Harmed) {
         return;
     }
     float amount = 0.0f;
@@ -839,6 +927,7 @@ void HordeTick(const float eye[3], float yaw, bool playing) {
     static Census c;  // large: not on the stack of the game's thread
     c = Census{};
     Look(jinAt, heroTeam, &c);
+    CountWorld(&c);
     CountRecentAllies(jinAt, heroTeam, now, &c);
     c.count.ours = c.extrasAlive;
     CheckExtras(now, jinAt, eye, yaw);
@@ -852,6 +941,9 @@ void HordeTick(const float eye[3], float yaw, bool playing) {
             g_lastTarget = -1;
             g_big = false;
             g_harmed.store(0, std::memory_order_relaxed);
+            for (auto& n : g_allyWhy) n.store(0, std::memory_order_relaxed);
+            g_allyHitNoAttacker.store(0, std::memory_order_relaxed);
+            g_bled.store(0, std::memory_order_relaxed);
         }
         g_fightSeen = now;
     } else if (g_fightSeen && now - g_fightSeen > horde::kFightGapMs) {
@@ -870,6 +962,25 @@ void HordeTick(const float eye[3], float yaw, bool playing) {
     g_harmJinY.store(jinAt[1], std::memory_order_relaxed);
     g_harmAllies.store(c.count.allies, std::memory_order_relaxed);
     g_harmBig.store(g_big, std::memory_order_relaxed);
+    // The allies bleed (IntroHorde.h Bled): they fall whether or not a Mongol's hit is seen.
+    static uint64_t lastBleed = 0;
+    const float bleedSeconds = lastBleed ? static_cast<float>(now - lastBleed) / 1000.0f : 0.0f;
+    lastBleed = now;
+    if (g_big && c.count.allies > s.keep) {
+        for (int i = 0; i < c.allyCount; ++i) {
+            const uintptr_t who = c.ally[i];
+            if (!IsPerson(who) || Get<int32_t>(who + horde::kArchetype, -1) != horde::kSamurai ||
+                Get<int32_t>(who + horde::kLife, -1) != 0) {
+                continue;
+            }
+            const float health = Get<float>(who + horde::kHealth, 0.0f);
+            const float after = horde::Bled(s, health, Get<float>(who + horde::kMostHealth, 0.0f),
+                                            bleedSeconds);
+            if (after < health && WriteFloat(who + horde::kHealth, after)) {
+                g_bled.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+    }
     c.count.made = g_made;
     const int target = horde::Target(s, g_big, c.count.allies);
     const int want = g_failures < horde::kMostFailures ? horde::Wave(s, g_big, c.count) : 0;
@@ -888,13 +999,16 @@ void HordeTick(const float eye[3], float yaw, bool playing) {
         g_lastTarget = target;
         Log("horde: fight %llu: %d allies, %d enemies (%d of them added, alive), target %d%s; "
             "%d added in this fight%s; %u ally hits made harder; %.0f fps%s; %d rosters (%d of "
-            "the enemy near)",
+            "the enemy near, %llu evicted); the world's list %d enemies and %d allies near (%d "
+            "and %d not in a roster); ally hits: %s; %u ally bleeds",
             static_cast<unsigned long long>(g_fights), c.count.allies, c.count.enemies,
             c.extrasAlive, target, g_big ? "" : " (not a big battle)", g_made,
             g_failures > 0 ? " (some never appeared)" : "",
             g_harmed.load(std::memory_order_relaxed), g_rate.Fps(),
             g_rate.Room(s.minFps) ? "" : " (no room: no new enemies)", c.rosters,
-            c.enemyRosters);
+            c.enemyRosters, static_cast<unsigned long long>(g_rostersEvicted), c.worldEnemies,
+            c.worldAllies, c.addedEnemies, c.addedAllies, AllyWhyText().c_str(),
+            g_bled.load(std::memory_order_relaxed));
         if (made > 0) {
             Log("horde: a wave of %d (wanted %d)", made, want);
         }

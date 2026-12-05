@@ -16,17 +16,17 @@ the other way round:
   in it) it stays one while the allies fall, and keeps at least `<enemies>` Mongols near Jin
   (or `<ratio>` for each of Jin and his allies, if more), never more than `<cap>` at once.
 - **The allies fall:** a Mongol's hit on a samurai ally near Jin does `<ally harm>` times the
-  game's damage (default 3). The last `<keep>` allies near Jin (default 1) take only the
+  game's damage (default 5). The last `<keep>` allies near Jin (default 1) take only the
   game's own damage.
 
 ## Settings
 
 `intro_horde.txt`, on by default (launcher Combat tab, `tested` = true, removed by
-`tools/uninstall.ps1`). Default text `16 24 2 60 3 4 6 60 3 1`:
+`tools/uninstall.ps1`). Default text `20 24 2 60 3 4 6 60 5 1` (was `16 24 2 60 3 4 6 60 3 1` until bout 160; an existing intro_horde.txt keeps its own numbers):
 
 | # | Name | Default | Range | What |
 |---|---|---|---|---|
-| 1 | enemies | 16 | 0..40 | Mongols near Jin in a big battle, however many allies are left |
+| 1 | enemies | 20 (was 16) | 0..40 | Mongols near Jin in a big battle, however many allies are left |
 | 2 | cap | 24 | 1..40 | the most enemies alive near Jin at once (the game's and ours) |
 | 3 | ratio | 2 | 0..4 | at least this many for each of Jin and his allies, if more than `enemies` |
 | 4 | min fps | 60 | 0..144 | no new enemies while the game's smoothed frame rate is lower |
@@ -34,7 +34,7 @@ the other way round:
 | 6 | wave | 4 | 1..8 | the most added at once |
 | 7 | gap | 6 s | 2..120 | from one wave to the next |
 | 8 | most | 60 | 0..200 | the most added in one fight |
-| 9 | ally harm | 3 | 1..10 | the Mongols' hits on samurai allies do this many times the damage (1: off) |
+| 9 | ally harm | 5 (was 3) | 1..10 | the Mongols' hits on samurai allies do this many times the damage, and the allies bleed (below) by (harm - 1) x 1% of their most health a second (1: both off) |
 | 10 | keep | 1 | 0..20 | the last this many allies near Jin take only the game's damage |
 
 Why these numbers: bout 133's beach census saw at most 12 Mongols at once (the first wave),
@@ -85,6 +85,39 @@ Logic in `src/game/IntroHorde.h` (no game code; `tests/intro_horde_selftest.cpp`
   ally can die at all is still the game's (it may keep him alive by itself). UNVERIFIED.
 - Adding a not-yet-ready member may re-fire the encounter's "rosters spawned and ready"
   (vtable +0x2D8): unverified risk (from the WIP).
+
+## Bouts 160 and 161 (2026-12-04, the beach): what the log showed, and the fix (fix/beach)
+
+The log said `horde: fight 3: 1 allies, 0 enemies ... 0 ally hits made harder ... 128 rosters
+(0 of the enemy near)` all through, while the census fought IntroShieldmen and
+IntroEliteSwordmen and the allies went from 16 to 1 on their own. Bout 161 the same (16 to 22
+allies, 0 enemies). Three causes, and their fixes:
+
+- **The roster table was full.** It held 128 rosters, and "128 rosters" was logged from the
+  first fight on: every roster the script started after that (the beach's Mongols) was
+  dropped, so the horde saw none of them, had no Mongol roster to copy and added nobody.
+  Now a new roster always gets in; when full, the one seen longest ago goes
+  (`horde::RosterList`, with its spots and our members). The `horde: fight` line says how
+  many were evicted. [Confidence: high that it was full; medium that the beach's Mongols are
+  CRoster members at all: if they come only from the wave directors, no wave can be copied
+  and only the allies' fall below works.]
+- **The enemies are counted from the world's list too.** `debugtools::AllFoesNear` (every
+  living hostile person the game put in the world, AllFoes.h) within 60 m, and the same list
+  for allies (`debugtools::AlliesNear`, `allfoes::JudgeAlly`: of side 1 or 2 and not the
+  hostile one), each counted once with the rosters' (`horde::CountUnion`). The line now ends
+  with `the world's list E enemies and A allies near (e and a not in a roster)`. A wave also
+  comes from a roster with allies in it (the intro's may mix them), copying an enemy member.
+- **The allies bleed.** No hit on an ally was ever made harder, and nothing said why. Now
+  every such hit is counted by its reason (`ally hits: N made harder, N not a samurai (the last
+  archetype A), N most health over the limit (the last H), N with no person as the attacker
+  (the last +0xVT) ...`), and the allies fall without it: in a big battle, while more than
+  `<keep>` allies are near Jin, every samurai ally near him (rosters, world list, hits) loses
+  (`<ally harm>` - 1) x 1% of his most health a second (`horde::Bled`), down to 1 health,
+  never to 0, so that the next Mongol hit kills him (the game's own death). At the new default
+  harm 5 that is 4% a second: full to 1 health in about 25 s. Story characters with more than
+  1,000 most health are left alone. The line says `N ally bleeds`.
+- **Numbers:** `<enemies>` 20 (was 16), `<ally harm>` 5 (was 3): the owner's "too many allies
+  on the beach; bring their numbers down and the enemies up".
 
 ## UNTESTED IN GAME (everything; the headset decides)
 
