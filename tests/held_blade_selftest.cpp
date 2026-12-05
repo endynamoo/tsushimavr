@@ -9,10 +9,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 #include "game/BladeBlock.h"
 #include "game/HeldBlade.h"
+#include "game/SwingGate.h"
 
 using namespace tsv;
 namespace hb = tsv::heldblade;
@@ -453,6 +455,48 @@ void TestDrop() {
     Check("drop: never far under the ground", tip[2] > -nativedrop::kStickMost - 1.0f);
 }
 
+// Why the blade does not reach real hits (SwingGate.h, bout 163): the reasons, in order.
+void TestSwingGate() {
+    namespace sg = tsv::swinggate;
+    Check("gate: a held, rigid blade is given", sg::WhyDropped(true, true, true) == sg::Drop::None);
+    Check("gate: no katana", sg::WhyDropped(false, false, false) == sg::Drop::NotHeld);
+    Check("gate: no root", sg::WhyDropped(true, false, false) == sg::Drop::NoRoot);
+    Check("gate: not rigid", sg::WhyDropped(true, true, false) == sg::Drop::NotRigid);
+    const float rigid[16] = {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1};
+    float scaled[16];
+    for (int i = 0; i < 16; ++i) {
+        scaled[i] = rigid[i] * (i < 12 ? 1.05f : 1.0f);
+    }
+    Check("gate: a turned matrix is off by nothing", sg::RigidError(rigid) < 1.0e-6f);
+    Check("gate: 5% scale is off by about 0.1",
+          std::fabs(sg::RigidError(scaled) - 0.1025f) < 1.0e-3f);
+    float bad[16];
+    for (int i = 0; i < 16; ++i) {
+        bad[i] = rigid[i];
+    }
+    bad[0] = NAN;
+    Check("gate: NAN is off by NAN", std::isnan(sg::RigidError(bad)));
+    // Bout 163: the blade known, Jin read, real hits on, but no ray from the game on the
+    // camera's thread yet: the swing path is shut for that, and says so.
+    Check("gate: open", sg::WhyShut(false, true, true, false, true, true, true) ==
+                            sg::Shut::Open);
+    Check("gate: bout 163, no rays yet", sg::WhyShut(false, true, true, false, true, true,
+                                                     false) == sg::Shut::NoRays);
+    Check("gate: no blade before no rays", sg::WhyShut(false, true, true, false, true, false,
+                                                       false) == sg::Shut::NoBlade);
+    Check("gate: off first", sg::WhyShut(false, false, false, true, false, false, false) ==
+                                 sg::Shut::Off);
+    Check("gate: dead before all", sg::WhyShut(true, false, false, true, false, false, false) ==
+                                       sg::Shut::Dead);
+    Check("gate: names", std::string(sg::Name(sg::Shut::NoRays)).find("ray") != std::string::npos);
+    // The blade's tick from another thread, a clock tick ahead of the reader's: fresh, not
+    // 2^64 ms old.
+    Check("fresh: just set", sg::Fresh(1000, 1050, 100));
+    Check("fresh: set after the reader's clock", sg::Fresh(1016, 1000, 100));
+    Check("fresh: too old", !sg::Fresh(1000, 1101, 100));
+    Check("fresh: never set", !sg::Fresh(0, 1000, 100));
+}
+
 }  // namespace
 
 int main() {
@@ -462,6 +506,7 @@ int main() {
     TestWalls();
     TestBody();
     TestDrop();
+    TestSwingGate();
     std::printf("held_blade_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

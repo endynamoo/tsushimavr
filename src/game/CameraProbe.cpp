@@ -100,6 +100,7 @@
 #include "game/RoomFollow.h"
 #include "game/RoomMove.h"
 #include "game/SelfTouch.h"
+#include "game/SwingGate.h"
 #include "game/SwordBody.h"
 #include "game/GrabChoice.h"
 #include "game/Tanto.h"
@@ -2650,7 +2651,38 @@ float StopAtSelf(int side, uintptr_t joints, float control, float anchored,
 void ShowBlade(uintptr_t job, const float* sword) {
     float root[16]{};
     float model[swing::kPoints][3], world[swing::kPoints][3];
-    if (!sword || !ReadFloats(job, root, 16) || !nativesword::Rigid(sword)) {
+    const bool rootRead = sword && ReadFloats(job, root, 16);
+    const swinggate::Drop drop =
+        swinggate::WhyDropped(sword != nullptr, rootRead, rootRead && nativesword::Rigid(sword));
+    {
+        // Once a second while it drops the blade for a reason other than an empty hand, and
+        // once as the hand empties: so a lost feed (bout 163) shows in the log.
+        static std::mutex mutex;
+        static swinggate::Drop was = swinggate::Drop::NotHeld;
+        static uint64_t logged = 0;
+        static unsigned drops = 0;
+        std::lock_guard lock(mutex);
+        const uint64_t now = GetTickCount64();
+        drops += drop != swinggate::Drop::None;
+        const bool emptied = drop == swinggate::Drop::NotHeld && was != swinggate::Drop::NotHeld;
+        if (drop != swinggate::Drop::None && (emptied || drop != swinggate::Drop::NotHeld) &&
+            now - logged >= 1000) {
+            if (drop == swinggate::Drop::NotRigid) {
+                Log("blade feed: dropped for real hits: %s (off by %.3f, 0.02 allowed), %u "
+                    "image(s) since the last line", swinggate::Name(drop),
+                    swinggate::RigidError(sword), drops);
+            } else {
+                Log("blade feed: dropped for real hits: %s, %u image(s) since the last line",
+                    swinggate::Name(drop), drops);
+            }
+            logged = now;
+            drops = 0;
+        }
+        if (drop == swinggate::Drop::NotHeld || drop == swinggate::Drop::None) {
+            was = drop;
+        }
+    }
+    if (drop != swinggate::Drop::None) {
         realhit::SetBlade(nullptr, nullptr);
         return;
     }
