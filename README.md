@@ -132,6 +132,39 @@ anything that does not work for you.
 - Hands stopping at rocks, ornaments and flat surfaces; Jin's head in his shadow; VR
   interactions with doors and objects; the blocks' own sounds
 
+## Known jank
+
+What we know is rough in the alpha. If you hit something not on this list, please
+[open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
+
+- **The intro mission** gets stuck in VR (its tutorials and its first standoff): play it flat.
+- **Enemies don't block real swings well yet.** Some play their guard, most just take the
+  hit, their dodges often don't play, and a finisher can go to a different enemy than the
+  one you hit.
+- **Animation locks and crashes in combat** can still happen on enemy moves we haven't
+  found yet.
+- **Cutscenes:** the game moves its actors for each shot, so Jin and the scene can jump
+  between cuts in his eyes. Some scenes stay on the floating screen. The skip
+  fast-forwards; it is not the game's own skip.
+- **The HUD can glitch when Jin is hit**, and the game's prompts, door interacts and the
+  objective marker are not always shown in your eyes.
+- **The view can shake** in some places.
+- **Standoffs:** the start works; the kick, the slow draw-cut and the chain are rough, and a
+  standoff can be lost without a clear cue.
+- **Young Jin in the flashback has no body:** you see through his eyes, and the game's
+  buttons play the sparring.
+- **Sneaking:** enemies may still spot you sooner than you expect.
+- **Hands and surfaces:** big rocks and carriages stop your hands in empty air, metal
+  ornaments don't stop them, and hands sink a little into flat things.
+- **Jin's head is missing from his shadow**, because it is hidden from your view.
+- **No hand interactions yet:** doors, loot and prayers still use the game's buttons.
+- **Blocks have no sound of their own.**
+- **The bow and the gadgets are rough**, and their shading needs work.
+- **The two eyes are one game frame apart**, so fast things can look slightly different in
+  each eye. A smooth 72 pairs a second needs about 144 fps.
+
+If you can see Jin's head or helmet in the headset, something is wrong: please report it.
+
 ## The launcher
 
 Install, update, settings and the controls guide, before the game starts.
