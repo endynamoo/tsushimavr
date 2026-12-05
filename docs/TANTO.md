@@ -96,9 +96,24 @@ palm's way were seen in bout 156; **the physics below has not been seen in the h
   reverse grip (`heldblade::SwingZ`), never the katana's. The same `Meet` and `ClassifySwing`
   (soft and perfect parries by its swing speed, which is its own tip's round the hand). Also
   with `damage 0`: it still guards.
-- **Its joint while the katana is out** (`spare`): the katana is on 637 while it is drawn or
-  dropped where it fell. Then the tanto, in the hand or on the ground, hangs on 639 (the left
-  hand's, the bow's when the bow is out) instead, so that neither shows where the other is.
+- **Its joint while the katana is out** (`spare`): the katana's thing is on 637 whenever the
+  game has it drawn: drawn, dropped where it fell, and also NativeDraw.h's Sheathed (drawn in
+  the game, shown in the scabbard), read from its own `+0xF0` (`SwordDrawn`). Then the tanto,
+  in the hand or on the ground, hangs on 639 (the left hand's, the bow's when the bow is out)
+  instead, so that neither shows where the other is. Bouts 163 and 164 (the owner: "it becomes
+  a katana and then my actual katana disappears"): Sheathed counted as in the scabbard, so the
+  tanto was put on 637 with the katana; PlaceSword moved 637 to the scabbard and PoseTanto
+  then to the right hand, and the katana showed in the hand with the tanto. Fixed (bout 164):
+  - the joint is chosen once, as it is TAKEN (`tanto::AttachLatch`), and kept while it slides,
+    is held, goes in or back, or lies where it fell, until it is in its sheath again;
+  - if the katana still comes onto its joint (a game move draws it, or it is drawn while the
+    tanto lies on 637), the tanto goes back to its sheath (`tanto: the katana came onto its
+    joint ...: back to its sheath`) rather than share or switch;
+  - the hands are exclusive: no tanto while the katana is drawn or the right hand is on its
+    hilt (`TantoMayBeTaken`), and no katana by the right grip while the tanto is out of its
+    sheath and not lying where it fell (`KatanaMayBeTaken`; DriveDraw treats that press as
+    the tanto's). Each blade's put-away reads only its own sheath (the katana's only while it
+    is in the hand, which the tanto then cannot be).
 - **Haptics**: a tick in the right controller as it comes in reach (when the tanto is the
   pick), as it is taken, as it comes free, and as it is put away; a hit pulse on a real hit
   and on an assassination.
@@ -154,7 +169,9 @@ its own joint instead, which the mod refuses while its sheath is on it.
 - `tanto: DROPPED (it falls) at N cm/s, H cm above his feet`, `tanto: LANDED ...` or
   `tanto: STUCK N cm in the ground, surface S`, `tanto: PICKED UP, N cm from the hand, in T s`,
   `tanto: where it fell: given back, in its sheath`.
-- `tanto: put on joint 639 while out (...): the katana is on 637`, `tanto: now on joint N (...)`.
+- `tanto: put on joint 639 while out (...): the katana is on 637`; `tanto: the katana came onto
+  its joint 637 while it was <state>: back to its sheath`. (`tanto: now on joint N` is gone: it
+  no longer changes joints while out.)
 - `tanto: <enemy>'s neck N cm from the tip (alive, unaware, AI flags ...): no assassination,
   <why>`, then `tanto: ASSASSINATE <enemy> ...` and `finisher: the game's assassination`.
 - `highlight: the tanto's sheath ON` / `off`.

@@ -202,9 +202,18 @@ panel's lower half, the page's text, so it should not happen; a tab changed then
 [FIRST-RUN-PLAN.md](FIRST-RUN-PLAN.md) step 2, with the owner's "Don't show again"
 (2026-12-04). Built on `feat/first-open`, **not tested in the headset yet.**
 
+- **Not during the prologue** (2026-12-04, the owner: "it should pop up after the whole
+  tutorial"): it waits until the player has had **20 minutes of play in all**
+  (`vrmenu::kPrologueS`), the same play as below (cutscenes, loading and menus not counted),
+  added up over game starts in `tsushimavr_state.txt` as `played_s=<seconds>` (saved every
+  minute of play, `vrmenu::kSaveEveryS`, and as it opens). Why a time: the mod reads no
+  mission, quest or save state of the game, and the game saves during the prologue too, so
+  neither its first save nor a mission flag is there to read. The intro mission (Komoda beach
+  to the duel and Jin's waking) is about 10 to 15 minutes of such play, so 20 minutes is past
+  it for a new player; a player who is already past the prologue waits 20 minutes once.
 - **When:** at each game start while `tsushimavr_state.txt` (the game folder, the mod's own
-  state: `key=value` lines) has no `guide_seen=1`. After 5 s of continuous play
-  (`vrmenu::kFirstWaitS`): the headset shows Jin's eyes (`ShowingGameplay`, so not the loading
+  state: `key=value` lines) has no `guide_seen=1`, past the prologue (above). After 5 s of
+  continuous play in this start (`vrmenu::kFirstWaitS`): the headset shows Jin's eyes (`ShowingGameplay`, so not the loading
   or menu camera), no cutscene (`CutsceneDetected`), no standoff, no cutscene skip ring; any of
   them starts the 5 s again, and a frame longer than 0.1 s counts 0.1 s. Then it opens as soon
   as the hands are free (no sword, bow, gadget or reins, the menu closed, not all four
@@ -220,8 +229,11 @@ panel's lower half, the page's text, so it should not happen; a tab changed then
   strip) closes it and writes `guide_seen=1` (the file's other lines kept): it never opens by
   itself again. The clap opens it any time, without the strip.
 - The uninstall script removes `tsushimavr_state.txt`.
-- Log: `vr menu: first opening waits for 5 s of play (no guide_seen=1)` (or `off
-  (guide_seen=1 in tsushimavr_state.txt)`), `vr menu: OPEN on tab 0 (by itself, the first
+- Log: `vr menu: first opening waits until the prologue is behind the player: N of 20 min of
+  play so far (played_s= in tsushimavr_state.txt), then 5 s of play` (or `first opening off
+  (guide_seen=1 in tsushimavr_state.txt)`), `vr menu: N s of play saved in
+  tsushimavr_state.txt (each minute from here, logged once)`, `vr menu: 20 min of play in all:
+  past the prologue, the guide opens by itself once the hands are free`, `vr menu: OPEN on tab 0 (by itself, the first
   opening)`, `vr menu: closed (Don't show again)`, `vr menu: guide_seen=1 saved in
   tsushimavr_state.txt`.
 
@@ -273,7 +285,7 @@ on the reins, standoff, cutscene skip. It is the line to read when the clap does
 | `tools/vr_menu_image.py` | Makes the pages from `ControlsTable.h` |
 | `src/xr/HeadTracking.cpp` | `UpdateVrMenu` in `PollActions` (before the reins, the sword, the bow and the gadgets see the grips), `PointerRay` (the aim pose action and spaces), `DrawVrMenu`, the lazy pipeline in `MakePipelines` |
 | `tests/vr_menu_selftest.cpp` | The clap's thresholds, its hold, the sword and two-handed grip, the menu, the tabs, the panel, the pages; pointing: the ray-panel hit (middle, corners, slanted, turned panel, misses), the pose's ray, the ray's strip, the tabs and Close under a hit, the click edge (let go first), both hands, the hover tick, Close keeping its trigger from the game, the stick and B while pointing |
-| `tests/vr_menu_selftest.cpp` (`TestFirstOpening`) | The first opening: the 5 s wait (cut by a cutscene, hitches, busy hands), once a start, `guide_seen` in the state file, the strip's place and image, opened by itself on On foot, closed by B, a clap, Close, and Don't show again; closed without it it opens every start, with it once |
+| `tests/vr_menu_selftest.cpp` (`TestFirstOpening`) | The first opening: not before 20 minutes of play in all (over starts, `played_s=` in the state file, bad numbers 0), the 5 s wait (cut by a cutscene, hitches, busy hands), once a start, `guide_seen` in the state file, the strip's place and image, opened by itself on On foot, closed by B, a clap, Close, and Don't show again; closed without it it opens every start, with it once |
 | `tests/prayer_pose_selftest.cpp` | The prayer pose's words, its ease in and out (0.3 s, gentle, hitches), the hands' place and turn through the mod's hand mapping, the blend |
 
 `src/xr/HeadTracking.cpp` also has the prayer pose's glue: `ReadPrayerPose`,
@@ -401,9 +413,12 @@ Send the log lines that start with `vr menu:`.
 
 ## Headset test (the first opening)
 
-Start the game from TsushimaVR.exe with the default settings, with no `tsushimavr_state.txt`
-in the game folder. Record it (the eye tag on).
+Start the game from TsushimaVR.exe with the default settings. To skip the 20 minutes, put a
+`tsushimavr_state.txt` in the game folder with the one line `played_s=1200` (no `guide_seen`).
+Record it (the eye tag on).
 
+0. (Once, optional.) With no `tsushimavr_state.txt`, play a few minutes. **Expect:** no guide;
+   `played_s=` in the file grows by about 60 each minute of play.
 1. Load a save. **Expect:** nothing during the loading screen, the menus or a cutscene; about
    5 s after Jin is yours, the guide opens by itself on On foot, with the strip over it
    ("Prayer clap at your chest ... any time." and Don't show again).

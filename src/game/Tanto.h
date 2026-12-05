@@ -43,8 +43,9 @@ inline constexpr uint32_t kNoJoint = 0xFFFFFFFFu;  // a carried thing on no join
 // While out, on the katana's drawn joint (nativesword::kProps[0]). It is free then: the right
 // hand that would hold the katana holds the tanto.
 inline constexpr uint32_t kAttachDefault = 637;
-// While the katana is on 637 (drawn, or dropped where it fell: NativeDraw.h's Dropped), the
-// tanto out of its sheath, or lying where it fell, hangs on this one instead (tanto.txt `spare`).
+// While the katana is on 637 (whenever the game has it drawn: drawn, dropped where it fell,
+// and NativeDraw.h's Sheathed too), the tanto out of its sheath, or lying where it fell, hangs
+// on this one instead (tanto.txt `spare`), chosen as it is taken (AttachLatch).
 inline constexpr uint32_t kSpareDefault = 639;
 inline constexpr float kHandleEnd = -10.0f;  // GUESS: cm on its Z, if its box cannot be read
 inline constexpr float kTipEnd = 26.0f;
@@ -161,9 +162,23 @@ inline Config Parse(bool exists, const std::string& text) {
 }
 
 // The joint it hangs on while out of its sheath: `attach`, or `spare` while the katana is on
-// 637 too (out of its scabbard: drawn, or dropped where it fell). 0: its own joint.
+// 637 too. 0: its own joint.
 inline uint32_t AttachJoint(const Config& c, bool katanaOut) {
     return c.attach && katanaOut ? c.spare : c.attach;
+}
+
+// The katana's drawn joint (nativesword::kProps[0]), where its thing hangs whenever the GAME
+// has it drawn: its own +0xF0 says 637 (SwordDrawn() 1). That includes NativeDraw.h's
+// Sheathed, "drawn in the game, but shown in the scabbard": bouts 163 and 164 put the tanto on
+// 637 then, PoseTanto moved 637 to the right hand after PlaceSword had moved it to the
+// scabbard, and the katana showed in the hand with the tanto and vanished from its scabbard
+// (the owner: "it becomes a katana and then my actual katana disappears").
+inline constexpr uint32_t kKatanaJoint = 637;
+
+// Whether the katana's thing is on 637 now: by its own +0xF0 (`gameDrawn`: 1 on 637, 0 not,
+// -1 not read), or out of its scabbard by the mod's draw (drawn, sliding, dropped).
+inline bool KatanaOnItsJoint(int gameDrawn, bool outOfScabbard) {
+    return gameDrawn == 1 || outOfScabbard;
 }
 
 // --- Which blade a right grip takes -------------------------------------------------------
@@ -330,6 +345,46 @@ inline float TipOf(float boxHigh) {
 // goes back to its sheath by itself instead. Riding, it goes back; on Jin's death it falls.
 enum class State { Stored, Sliding, Held, Inserting, Returning, Dropped };
 enum class Event { None, Took, Freed, Inserting, Sheathed, PutBack, Home, ByGame, Dropped, PickedUp };
+
+// The joint the tanto hangs on, chosen once: in its sheath it has none, and the image it
+// leaves (TAKEN) it gets `attach`, or `spare` if the katana is on that joint then. It keeps
+// it while it slides, is held, goes in, goes back or lies where it fell (bout 163 switched it
+// under a dropped tanto when the katana's state flipped), until it is in its sheath again.
+class AttachLatch {
+public:
+    uint32_t Update(const Config& c, State tanto, bool katanaOnItsJoint) {
+        if (tanto == State::Stored) {
+            joint_ = kNoJoint;
+            return AttachJoint(c, katanaOnItsJoint);
+        }
+        if (joint_ == kNoJoint) {
+            joint_ = c.attach && c.attach == kKatanaJoint ? AttachJoint(c, katanaOnItsJoint)
+                                                           : c.attach;
+        }
+        return joint_;
+    }
+    uint32_t joint() const { return joint_; }
+
+private:
+    uint32_t joint_ = kNoJoint;
+};
+
+// The two blades never share a joint while both are out: when the katana comes onto the
+// tanto's joint anyway (a game move drew it, or it was drawn while the tanto lay where it
+// fell on 637), the tanto goes back to its sheath rather than change joints out there.
+inline bool SharesWithKatana(State tanto, uint32_t joint, bool katanaOnItsJoint) {
+    return tanto != State::Stored && joint == kKatanaJoint && katanaOnItsJoint;
+}
+
+// The hands are exclusive (bout 164): the right hand that holds one blade cannot take the
+// other. The tanto only when the katana is not in that hand (drawn, or the hand on its hilt);
+// the katana only when the tanto is in its sheath or lying where it fell.
+inline bool TantoMayBeTaken(bool katanaHeld, bool rightHandOnKatana) {
+    return !katanaHeld && !rightHandOnKatana;
+}
+inline bool KatanaMayBeTaken(State tanto) {
+    return tanto == State::Stored || tanto == State::Dropped;
+}
 
 inline const char* StateName(State s) {
     switch (s) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <cstdlib>
 #include <string>
 
 #include "game/CalibrationPrompt.h"
@@ -23,8 +24,9 @@
 // no_vr_menu.txt turns it off (the launcher's "Motion controls guide in game").
 //
 // The first opening (docs/FIRST-RUN-PLAN.md step 2): on a game start whose
-// tsushimavr_state.txt has no guide_seen=1, the guide opens by itself on the On foot tab after
-// about 5 s of continuous play (FirstOpen), with a strip over the panel: "Prayer clap at your
+// tsushimavr_state.txt has no guide_seen=1, the guide opens by itself on the On foot tab once
+// the prologue is behind the player (20 minutes of play in all, kept across starts: FirstOpen)
+// and after 5 s of continuous play in this start, with a strip over the panel: "Prayer clap at your
 // chest ... opens this guide any time." and a "Don't show again" button. Closed without it, it
 // opens again at the next game start; clicked, guide_seen=1 is saved and it never opens by
 // itself again. The clap opens it any time.
@@ -637,14 +639,29 @@ private:
 
 // --- The first opening -------------------------------------------------------------------
 //
-// Once a game start, while tsushimavr_state.txt (the game folder) has no guide_seen=1: after
-// kFirstWaitS of continuous play (in Jin's eyes, no cutscene, no loading or menu camera, no
-// standoff or skip ring), the guide opens by itself as soon as the hands are free and the menu
-// is closed. An opening by clap first counts too (Shown).
+// Once a game start, while tsushimavr_state.txt (the game folder) has no guide_seen=1: once
+// the player is past the prologue, and after kFirstWaitS of continuous play in this start (in
+// Jin's eyes, no cutscene, no loading or menu camera, no standoff or skip ring), the guide
+// opens by itself as soon as the hands are free and the menu is closed. An opening by clap
+// first counts too (Shown).
+//
+// Past the prologue (2026-12-04, the owner: "it should pop up after the whole tutorial"): the
+// mod reads no mission, quest or save state of the game, and the game saves during the
+// prologue too, so the sign is kPrologueS of play in all (the same play as above, cutscenes
+// not counted), added up over game starts in tsushimavr_state.txt (played_s=, kPlayedKey).
+// The intro mission (Komoda beach to the duel with Khotun Khan and Jin's waking) is about
+// 10 to 15 minutes of such play; 20 minutes is past it for a new player.
 inline constexpr float kFirstWaitS = 5.0f;
+inline constexpr float kPrologueS = 20.0f * 60.0f;
+inline constexpr float kSaveEveryS = 60.0f;  // the play so far is saved this often
 
 class FirstOpen {
 public:
+    // The play of earlier starts (played_s= in tsushimavr_state.txt).
+    void Start(float playedBefore) {
+        total_ = playedBefore >= 0.0f && playedBefore < 1.0e7f ? playedBefore : 0.0f;
+        saved_ = total_;
+    }
     // `seen`: guide_seen=1. `gameplay`: play now (see above). `free`: nothing in the hands and
     // the menu closed. True once, when it should open.
     bool Update(bool seen, bool gameplay, bool free, float dt) {
@@ -656,23 +673,36 @@ public:
             return false;
         }
         played_ += dt;
-        if (played_ < kFirstWaitS || !free) return false;
+        total_ += dt;
+        if (total_ < kPrologueS || played_ < kFirstWaitS || !free) return false;
         done_ = true;
         return true;
     }
     // The guide was opened this start (by the clap): it does not open by itself as well.
     void Shown() { done_ = true; }
+    // The play in all to save now (kSaveEveryS more since the last save, or it is due to
+    // open), else a negative number. Once it is opened the count no longer matters.
+    float ToSave() {
+        if (total_ - saved_ < kSaveEveryS && !(done_ && total_ > saved_)) return -1.0f;
+        saved_ = total_;
+        return total_;
+    }
     bool done() const { return done_; }
     float played() const { return played_; }
+    float total() const { return total_; }
+    bool pastPrologue() const { return total_ >= kPrologueS; }
 
 private:
-    float played_ = 0.0f;
+    float played_ = 0.0f;  // continuous, this start
+    float total_ = 0.0f;   // in all, over starts
+    float saved_ = 0.0f;
     bool done_ = false;
 };
 
 // The mod's own state file in the game folder: key=value lines (the uninstaller removes it).
 inline constexpr const wchar_t* kStateFile = L"tsushimavr_state.txt";
 inline constexpr const char* kGuideSeenKey = "guide_seen";
+inline constexpr const char* kPlayedKey = "played_s";  // s of play in all (FirstOpen)
 
 // One line of `text` from `start` (moved past it), without its '\r'.
 inline std::string NextLine(const std::string& text, size_t* start) {
@@ -693,15 +723,43 @@ inline bool GuideSeenFromText(const std::string& text) {
     return false;
 }
 
-// `text` with guide_seen=1: any other guide_seen line dropped, the other lines kept.
-inline std::string WithGuideSeen(const std::string& text) {
-    const std::string prefix = std::string(kGuideSeenKey) + "=";
+// `text` with key=value: any other line of that key dropped, the other lines kept.
+inline std::string WithValue(const std::string& text, const char* key, const std::string& value) {
+    const std::string prefix = std::string(key) + "=";
     std::string out;
     for (size_t at = 0; at < text.size();) {
         const std::string line = NextLine(text, &at);
         if (!line.empty() && line.compare(0, prefix.size(), prefix) != 0) out += line + "\n";
     }
-    return out + prefix + "1\n";
+    return out + prefix + value + "\n";
+}
+
+// `text` with guide_seen=1: any other guide_seen line dropped, the other lines kept.
+inline std::string WithGuideSeen(const std::string& text) {
+    return WithValue(text, kGuideSeenKey, "1");
+}
+
+// played_s= of `text`: the s of play in all, 0 when there is none or it is not a number.
+inline float PlayedFromText(const std::string& text) {
+    const std::string prefix = std::string(kPlayedKey) + "=";
+    float played = 0.0f;
+    for (size_t at = 0; at < text.size();) {
+        const std::string line = NextLine(text, &at);
+        if (line.compare(0, prefix.size(), prefix) != 0) continue;
+        char* end = nullptr;
+        const float value = std::strtof(line.c_str() + prefix.size(), &end);
+        played = end != line.c_str() + prefix.size() && *end == '\0' && value >= 0.0f &&
+                         value < 1.0e7f
+                     ? value
+                     : 0.0f;
+    }
+    return played;
+}
+
+// `text` with played_s= the whole seconds of `seconds`.
+inline std::string WithPlayed(const std::string& text, float seconds) {
+    const long whole = seconds > 0.0f && seconds < 1.0e7f ? static_cast<long>(seconds) : 0;
+    return WithValue(text, kPlayedKey, std::to_string(whole));
 }
 
 }  // namespace tsv::vrmenu

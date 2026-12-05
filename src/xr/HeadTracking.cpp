@@ -2192,7 +2192,8 @@ vrmenu::Menu g_vrMenu;
 vrmenu::Ray g_vrMenuRay[2];  // the pointers this frame (none while it is closed)
 bool g_vrMenuWanted = false;  // opened once: its pipeline is made (MakePipelines)
 // The first opening (game/VrMenu.h FirstOpen, docs/FIRST-RUN-PLAN.md step 2): guide_seen=1 in
-// tsushimavr_state.txt (read once), and the wait for 5 s of play.
+// tsushimavr_state.txt (read once), the prologue behind the player (20 minutes of play in all,
+// played_s= in the same file), and 5 s of play in this start.
 vrmenu::FirstOpen g_firstOpen;
 bool g_guideSeen = false;
 
@@ -2203,9 +2204,32 @@ void ReadGuideSeen() {
     }
     read = true;
     bool exists = false;
-    g_guideSeen = vrmenu::GuideSeenFromText(ReadSmallFile(g_exeDir + vrmenu::kStateFile, &exists));
-    Log("vr menu: first opening %s", g_guideSeen ? "off (guide_seen=1 in tsushimavr_state.txt)"
-                                                 : "waits for 5 s of play (no guide_seen=1)");
+    const std::string text = ReadSmallFile(g_exeDir + vrmenu::kStateFile, &exists);
+    g_guideSeen = vrmenu::GuideSeenFromText(text);
+    g_firstOpen.Start(vrmenu::PlayedFromText(text));
+    if (g_guideSeen) {
+        Log("vr menu: first opening off (guide_seen=1 in tsushimavr_state.txt)");
+    } else {
+        Log("vr menu: first opening waits until the prologue is behind the player: %.0f of %.0f "
+            "min of play so far (played_s= in tsushimavr_state.txt), then 5 s of play",
+            g_firstOpen.total() / 60.0f, vrmenu::kPrologueS / 60.0f);
+    }
+}
+
+// The play so far (played_s=), the file's other lines kept: every minute of play, and as the
+// guide opens by itself.
+void SavePlayed(float seconds) {
+    const std::wstring path = g_exeDir + vrmenu::kStateFile;
+    bool exists = false;
+    const std::string text = vrmenu::WithPlayed(ReadSmallFile(path, &exists), seconds);
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << text;
+    static bool said = false;
+    if (!file || !said) {
+        said = true;
+        Log("vr menu: %.0f s of play saved in tsushimavr_state.txt%s", seconds,
+            file ? " (each minute from here, logged once)" : " (FAILED to write)");
+    }
 }
 
 // Don't show again: guide_seen=1 saved, the file's other lines kept.
@@ -2433,7 +2457,16 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
                               !in.busy.skip;
         const bool free = !g_vrMenu.open() && !in.busy.sword && !in.busy.bow && !in.busy.gadget &&
                           !in.busy.reins && !all;
+        const bool past = g_firstOpen.pastPrologue();
         in.openGuide = g_firstOpen.Update(g_guideSeen, gameplay, free, dt);
+        if (!past && g_firstOpen.pastPrologue()) {
+            Log("vr menu: %.0f min of play in all: past the prologue, the guide opens by itself "
+                "once the hands are free", vrmenu::kPrologueS / 60.0f);
+        }
+        const float save = g_firstOpen.ToSave();
+        if (save >= 0.0f) {
+            SavePlayed(save);
+        }
     }
 
     const vrmenu::Output out = g_vrMenu.Update(in);

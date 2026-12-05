@@ -467,6 +467,82 @@ void TestAssassination() {
 
 }  // namespace
 
+// Bouts 163 and 164: the tanto's joint is chosen as it leaves its sheath and kept while it is
+// out; it never shares 637 with the katana; the hands are exclusive.
+void TestJointChoice() {
+    const Config c = Parse(true, "");
+    // The katana's thing is on 637 whenever the game has it drawn, Sheathed included.
+    Check("katana joint: drawn in the game (Sheathed) is on 637", KatanaOnItsJoint(1, false));
+    Check("katana joint: out of its scabbard is on 637", KatanaOnItsJoint(-1, true));
+    Check("katana joint: put away in the game is not", !KatanaOnItsJoint(0, false));
+    Check("katana joint: not read and in its scabbard is not", !KatanaOnItsJoint(-1, false));
+
+    // Bout 164: taken with the katana drawn in the game but shown in its scabbard: 639.
+    AttachLatch latch;
+    Check("latch: in its sheath it has none", latch.Update(c, State::Stored, true) == 639 &&
+                                                  latch.joint() == kNoJoint);
+    Check("latch: taken with the katana Sheathed (on 637): the spare",
+          latch.Update(c, State::Sliding, KatanaOnItsJoint(1, false)) == 639);
+    Check("latch: kept in the hand when the katana is put away in the game",
+          latch.Update(c, State::Held, false) == 639);
+    // Bout 163: taken with the katana out, dropped, the katana sheathed: it stays on 639.
+    latch = AttachLatch{};
+    latch.Update(c, State::Stored, false);
+    Check("latch: taken with the katana in (game too): 637",
+          latch.Update(c, State::Sliding, false) == 637);
+    Check("latch: kept while held though the katana comes out",
+          latch.Update(c, State::Held, true) == 637);
+    Check("latch: kept while dropped", latch.Update(c, State::Dropped, true) == 637);
+    Check("latch: kept while going in", latch.Update(c, State::Inserting, false) == 637);
+    Check("latch: kept while going back", latch.Update(c, State::Returning, false) == 637);
+    Check("latch: chosen again only once home",
+          latch.Update(c, State::Stored, true) == 639 && latch.joint() == kNoJoint &&
+              latch.Update(c, State::Sliding, true) == 639 &&
+              latch.Update(c, State::Dropped, false) == 639);
+    // Another `attach` than the katana's: no spare needed. 0: its own joint.
+    latch = AttachLatch{};
+    Check("latch: attach 640 stays 640 with the katana out",
+          latch.Update(Parse(true, "attach 640"), State::Sliding, true) == 640);
+    latch = AttachLatch{};
+    Check("latch: attach 0 is its own joint",
+          latch.Update(Parse(true, "attach 0"), State::Sliding, true) == 0);
+
+    // Never both on 637 while both are out: the tanto goes home instead of switching.
+    Check("shared: dropped on 637 and the katana drawn", SharesWithKatana(State::Dropped, 637, true));
+    Check("shared: not on 639", !SharesWithKatana(State::Held, 639, true));
+    Check("shared: not with the katana away", !SharesWithKatana(State::Held, 637, false));
+    Check("shared: not in its sheath", !SharesWithKatana(State::Stored, 637, true));
+    Draw d;
+    Draw::Input in;
+    in.known = true;
+    in.dt = 0.016f;
+    in.take = in.grip = in.handValid = true;  // take it, pull it free, let go: it falls
+    in.hand[2] = 0.0f;
+    d.Update(in);
+    in.take = false;
+    in.hand[2] = -30.0f;
+    for (int i = 0; i < 30; ++i) {
+        d.Update(in);
+    }
+    in.grip = false;
+    d.Update(in);
+    Check("shared: the drop for the check", d.state() == State::Dropped);
+    in.giveBack = in.away = SharesWithKatana(d.state(), 637, true);
+    const Draw::Output home = d.Update(in);
+    Check("shared: a dropped tanto on 637 goes home",
+          home.event == Event::Home && d.state() == State::Stored);
+
+    // The hands are exclusive.
+    Check("hands: the tanto with the katana in its scabbard", TantoMayBeTaken(false, false));
+    Check("hands: no tanto with the katana drawn", !TantoMayBeTaken(true, false));
+    Check("hands: no tanto with the right hand on the hilt", !TantoMayBeTaken(false, true));
+    Check("hands: the katana with the tanto in its sheath", KatanaMayBeTaken(State::Stored));
+    Check("hands: the katana with the tanto lying where it fell", KatanaMayBeTaken(State::Dropped));
+    Check("hands: no katana with the tanto in the hand",
+          !KatanaMayBeTaken(State::Held) && !KatanaMayBeTaken(State::Sliding) &&
+              !KatanaMayBeTaken(State::Inserting) && !KatanaMayBeTaken(State::Returning));
+}
+
 int main() {
     TestConfig();
     TestPriority();
@@ -477,6 +553,7 @@ int main() {
     TestAnchor();
     TestHits();
     TestAssassination();
+    TestJointChoice();
     std::printf("tanto: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
