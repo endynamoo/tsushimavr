@@ -260,13 +260,14 @@ inline const char* EndName(End e) {
     return "?";
 }
 
-enum class Refuse : uint8_t { None, Cooldown, Resolve };
+enum class Refuse : uint8_t { None, Cooldown, Resolve, Locked };
 
 inline const char* RefuseName(Refuse r) {
     switch (r) {
         case Refuse::None: return "none";
         case Refuse::Cooldown: return "still cooling down";
         case Refuse::Resolve: return "not enough Resolve";
+        case Refuse::Locked: return "locked until Jin's first standoff";
     }
     return "?";
 }
@@ -285,6 +286,9 @@ struct FocusInput {
     bool dead = false;         // Jin has no health
     bool standoff = false;     // the game's standoff runs (its kick is the focus there)
     bool resolveKnown = false; // Resolve can be read
+    // The owner: on a new game, not before the first mission's flashback teaches the standoff.
+    // Locked only after the intro battle is seen and before any standoff (CameraProbe.cpp).
+    bool unlocked = true;
     float resolve = 0.0f;      // what Jin has
     bool struck = false;       // the strike was handed to the game this image
 };
@@ -330,7 +334,9 @@ public:
             }
         } else if (kick.kicked && in.on && in.scabbard && !in.standoff &&
                    !in.dead && !in.cutscene && !in.menu) {
-            if (in.now < cooldownUntil_) {
+            if (!in.unlocked) {
+                out.refused = Refuse::Locked;
+            } else if (in.now < cooldownUntil_) {
                 out.refused = Refuse::Cooldown;
                 out.cooldownLeft = cooldownUntil_ - in.now;
             } else if (in.resolveKnown && s.resolve > 0.0f && in.resolve < s.resolve) {

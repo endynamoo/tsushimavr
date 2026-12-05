@@ -14526,6 +14526,25 @@ void ControlThread() {
             }
             mushin::SetSettings(exists, text);
         }
+        // Mushin is locked only on a new game: the owner wants it to come after the first
+        // mission's flashback teaches the standoff. A new game is told by the intro's big
+        // battle (HordeBigBattle, Komoda beach) being fought before any standoff this session;
+        // a continue or a load past it never sees that, so Mushin is open from the start.
+        {
+            static bool locked = false, unlockedForGood = false;
+            if (!unlockedForGood && standoff::EverStarted()) {
+                unlockedForGood = true;
+                if (locked) {
+                    locked = false;
+                    Log("Mushin: UNLOCKED by the first standoff");
+                }
+            }
+            if (!unlockedForGood && !locked && enemies::HordeBigBattle()) {
+                locked = true;
+                Log("Mushin: locked (a new game: the intro battle) until Jin's first standoff");
+            }
+            mushin::SetUnlocked(!locked);
+        }
         // no_guard_cut.txt: real hits no longer cut through enemies' guards (still in Mushin).
         mushin::SetGuardCut(GetFileAttributesW((g_dir + L"no_guard_cut.txt").c_str()) ==
                             INVALID_FILE_ATTRIBUTES);

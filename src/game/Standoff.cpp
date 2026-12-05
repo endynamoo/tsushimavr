@@ -212,6 +212,9 @@ bool KickTakesL3() { return g_kickArmed.load(std::memory_order_relaxed) && Fresh
 
 bool KeepView() { return g_view.load(std::memory_order_relaxed) && Fresh(); }
 
+std::atomic<bool> g_everStarted{false};
+bool EverStarted() { return g_everStarted.load(std::memory_order_relaxed); }
+
 bool Running() { return g_runningAny.load(std::memory_order_relaxed) && Fresh(); }
 
 bool DashChainOn() { return g_dashOn.load(std::memory_order_relaxed) && Fresh(); }
@@ -413,6 +416,7 @@ void Drive(uintptr_t base, const Hands& hands) {
 
     const int clock = Clock(base);
     if (w.started) {
+        g_everStarted.store(true, std::memory_order_relaxed);
         Log("standoff: START, phase %d, clock %d, Jin's action %lld, sword %s%s", phase, clock,
             JinAction(base),
             !hands.known ? "not known" : hands.held ? "in his hand" : hands.stored ? "in the scabbard" : "elsewhere",

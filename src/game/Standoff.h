@@ -93,5 +93,7 @@ bool DashChainOn();
 // Any thread: the ghost standoff runs (StandoffGhost.h): the game refused one, and the mod's
 // own has the kick (L3), the focus and the dash strikes. Mushin's kick waits until it is over.
 bool GhostOn();
+// A standoff (the game's or the ghost's) has started in this session: unlocks Mushin.
+bool EverStarted();
 
 }  // namespace tsv::standoff

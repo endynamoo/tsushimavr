@@ -287,6 +287,10 @@ void ProbeResolve(uintptr_t jin, uint64_t now) {
 
 }  // namespace
 
+std::atomic<bool> g_unlocked{false};
+
+void SetUnlocked(bool unlocked) { g_unlocked.store(unlocked, std::memory_order_relaxed); }
+
 void SetSettings(bool exists, const std::string& text) {
     const Settings s = Parse(exists, text);
     Settings was;
@@ -370,6 +374,7 @@ void Drive(uintptr_t base, const Hands& hands) {
     float resolve = 0.0f;
     // In a standoff the kick is free (its own path); elsewhere it costs Resolve when known.
     in.resolveKnown = !standoff && ReadResolve(jin, s, &resolve);
+    in.unlocked = g_unlocked.load(std::memory_order_relaxed);
     in.resolve = resolve;
     in.struck = g_struck.exchange(false, std::memory_order_relaxed);
     g_kickCounts.store(focus.kickWouldCount(in), std::memory_order_relaxed);

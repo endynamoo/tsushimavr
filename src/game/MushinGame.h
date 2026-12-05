@@ -16,6 +16,8 @@ namespace tsv::mushin {
 
 // The control thread: whether mushin.txt is there, and its text (Mushin.h Parse).
 void SetSettings(bool exists, const std::string& text);
+// False only on a new game, between the intro battle and the first standoff (CameraProbe).
+void SetUnlocked(bool unlocked);
 // no_guard_cut.txt turns off cutting through guards outside the focus (Mushin.h DecideGuard).
 void SetGuardCut(bool on);
 bool GuardCutOn();
