@@ -37,6 +37,12 @@
 
 ## Being built
 
+## Queued (bout 164 notes)
+- One shading: the game switches to prettier, costlier rendering in cutscenes; keep the cheaper one in Jin's-eyes scenes, allow it only in theater scenes.
+- The intro's opening ceiling jitter (the game moving things) and a visible re-render in the first scenes.
+- The hittables registry: every character, animal and prop hittable through one list.
+- Controller-overlay art in the launcher Controls page and the VR guide.
+
 ## Beta
 - Hand-to-hand combat.
 
