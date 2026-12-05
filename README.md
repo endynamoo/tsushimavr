@@ -134,9 +134,34 @@ anything that does not work for you.
 
 ## Clips
 
-Newest first, all recorded from the game window. The clips of 2026-12-03 show the whole
-window, brightened; the older ones show one eye's view, slightly brightened and corrected
-to the headset's shape.
+Newest first, all recorded from the game window. From 2026-12-03 on they show the right
+eye only (the mod tags each image with its eye, so the eyes never mix); the older ones show
+one eye's view, slightly brightened and corrected to the headset's shape.
+
+### Standoffs and Mushin (2026-12-04)
+
+![In a standoff at sunset, the enemy charges, time slows after the kick, and Jin's draw-cut from the scabbard cuts him down](assets/standoff-draw-cut.gif)
+
+*A standoff: the kick on the enemy's charge slows time, and the draw-cut from the scabbard
+ends it.*
+
+![In Mushin's slowed time, Jin draws the katana and the strike dashes him across the forest path into the enemy, who falls bleeding](assets/mushin-dash.gif)
+
+*Mushin: the world slowed to a tenth, and a hard swing dashes Jin into the enemy.*
+
+![Jin draws in Mushin's slowed time and dashes through the tall grass to cut down a swordsman](assets/mushin-dash-2.gif)
+
+*Mushin again, through the tall grass.*
+
+### The beach battle (2026-12-04)
+
+![On the beach at night, by a burning fire, Jin cuts through the Mongols one after another and sends one flying](assets/beach-finisher.gif)
+
+*The night battle on Komoda beach, cutting through the Mongols.*
+
+![On the burning beach, Jin blocks a samurai's swings with his katana, and sparks burst where the blades meet](assets/sparks.gif)
+
+*Blocks with the real blade on the burning beach, with sparks where the blades meet.*
 
 ### Gadgets by hand (2026-12-03)
 
@@ -202,12 +227,6 @@ clash, with sparks.*
 ![A samurai's hit flashes the screen red, then his next swing meets the raised katana with sparks](assets/samurai-hit-then-block.gif)
 
 *Taking a hit, then blocking the next swing with the real blade (2026-12-02).*
-
-![Blocks, soft parries and perfect parries with a katana, with a flash and sparks where the blades meet](assets/sparks.gif)
-
-*Blocks, soft parries and perfect parries (2026-12-01). Better blocks make bigger sparks,
-and the blade is pushed back. In this fight, 37 attacks were met and none cost any
-health. The sparks are normally drawn only in the headset.*
 
 ![Jin is hit and dies. The katana falls from his hand and lies in yellow leaves as the enemy walks up](assets/death.gif)
 
