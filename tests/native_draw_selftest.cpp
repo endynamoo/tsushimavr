@@ -564,7 +564,7 @@ void TestStraight() {
                 }
                 Blade(&p, 80.0f, tilt, 0.0f);
                 p.Run(1000);  // it comes to the line from his hand, and catches up
-                if (tilt > 1.95f) {
+                if (tilt > (held ? 1.95f : 1.35f)) {
                     Check("straight: too steep", p.out.state == State::Held);
                     continue;
                 }

@@ -275,11 +275,11 @@ void TestThrust() {
             b.Move(move, 4);
             Check("cut: so is 35 cm", std::fabs(b.swing.swept() - 35.0f) < 0.1f &&
                                           !b.swing.MayHit(-60.0f));
-            b.Move(move, 16);
-            Check("cut: and 115 cm", std::fabs(b.swing.swept() - 115.0f) < 0.1f &&
+            b.Move(move, 8);
+            Check("cut: and 75 cm", std::fabs(b.swing.swept() - 75.0f) < 0.1f &&
                                          !b.swing.MayHit(-60.0f));
             b.Move(move, 2);
-            Check("cut: 125 cm may hit, with the long reach too, and a thrust may not",
+            Check("cut: 85 cm may hit, with the long reach too, and a thrust may not",
                   b.swing.MayHit(-60.0f) == (turn > 45.0f));
         }
     }
@@ -288,14 +288,17 @@ void TestThrust() {
     slash.arm = 45.0f;
     slash.Move(0.0f, 4);
     bool cut = true;
+    int first = 0;
     for (int i = 1; i <= 40; ++i) {  // 8.9 cm an update, and the swing starts at the second
         slash.Move(800.0f, 1);
-        cut = cut && !slash.swing.thrust() && slash.swing.MayHit(-60.0f) == (i >= 16);
+        const bool may = slash.swing.MayHit(-60.0f);
+        if (may && !first) first = i;
+        cut = cut && !slash.swing.thrust() && (may == (first && i >= first));
     }
-    Check("cut: a slash is one, from 120 cm on", cut);
+    Check("cut: a slash is one, from 85 cm on", cut && first >= 10 && first <= 13);
     slash.Move(0.0f, 12);
-    slash.Move(-800.0f, 15);
-    Check("cut: the swing back needs its own 120 cm",
+    slash.Move(-800.0f, first - 1);
+    Check("cut: the swing back needs its own 85 cm",
           slash.swing.active() && !slash.swing.MayHit(0.0f));
     slash.Move(-800.0f, 1);
     Check("cut: and then it may", slash.swing.MayHit(0.0f));

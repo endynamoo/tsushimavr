@@ -1138,6 +1138,7 @@ bool PoseJinSpine(uintptr_t job, uintptr_t joints, uint32_t count, const HandFra
                  : nativelegs::DropGoal(-frame.lean[2], -nativearms::Dot(moved, up)) *
                        control;
     g_crouchDrop.store(*drop, std::memory_order_relaxed);  // the tanto's "crouched"
+    realhit::SetCrouched(tanto::Crouched(*drop, 20.0f, false));
 
     static std::atomic<uint64_t> lastLog{0};
     const uint64_t now = GetTickCount64();

@@ -117,6 +117,9 @@ bool TantoInHand();
 // leaves Jin out of rays, as for his hands. `jin` is 0 when he is not the one to show.
 // twoHands: for physical blocks, which get the same blade.
 void Update(uintptr_t jin, uintptr_t ignore, bool twoHands);
+// The player crouches for real (the legs' drop): only then can a katana kill on an unaware
+// enemy become the game's assassination, so only then is it kept from the game's move.
+void SetCrouched(bool crouched);
 
 // Any thread: Jin has no health left. He hits nobody, and lets go of the katana.
 bool JinIsDead();

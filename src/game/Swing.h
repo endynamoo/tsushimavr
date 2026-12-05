@@ -286,17 +286,17 @@ inline constexpr float kThrustReach = 30.0f;  // cm
 inline constexpr float kDeep = 7.0f;  // cm of the drawn blade past where it goes in
 // A cut counts once the tip is this far from where the stroke started, and the hand too.
 // In a straight line, so shaking does not add up, and nor does turning only the wrist.
-inline constexpr float kCut = 120.0f;  // cm
+inline constexpr float kCut = 85.0f;  // cm (bout 171: one-handed cuts swept 75 to 90 and were refused at 120)
 // Running, his own move carries the blade into the enemy: the sweep against his body may
 // be shorter (2026-12-02, bout 18: a cut while sprinting at 550 cm/s swept 111 cm and was
 // called a flick). Less kRunShare cm for each cm/s he runs, down to kCutRunning.
 inline constexpr float kRunShare = 0.06f;
-inline constexpr float kCutRunning = 80.0f;
+inline constexpr float kCutRunning = 60.0f;
 inline float CutNeeded(float run) {
     const float r = std::isfinite(run) ? std::fmax(0.0f, run) : 0.0f;
     return std::fmax(kCutRunning, kCut - kRunShare * r);
 }
-inline constexpr float kHand = 30.0f;  // cm
+inline constexpr float kHand = 20.0f;  // cm
 inline constexpr double kAgain = 0.4;  // s before the same target can be hit again
 inline constexpr int kLately = 16;     // targets that this is kept for
 inline constexpr float kStill = 0.05f;    // s without a new place: it does not move

@@ -1206,9 +1206,11 @@ private:
         // Wider than before (20 cm off, 50 in): the same day's misses were 16 to 25 cm off
         // and up to 56 cm in.
         miss_ = (in.grip[1] ? 0 : kNoGrip) | (armed_ ? 0 : kNotAway) |
-                (off <= 34.0f ? 0 : kTooFarOff) |
+                // Wide only with the left hand on the scabbard (bout 171: one-handed swings near
+                // the hip went in mid-fight).
+                (off <= (hold_[0] ? 34.0f : 24.0f) ? 0 : kTooFarOff) |
                 (along >= kClear - 58.0f && along <= kClear - 2.0f ? 0 : kTooFarOut) |
-                (z[2] >= kTakeTurned ? 0 : kTooTurned) | (slow ? 0 : kTooFast);
+                (z[2] >= (hold_[0] ? kTakeTurned : kTurned) ? 0 : kTooTurned) | (slow ? 0 : kTooFast);
         return miss_ == 0;
     }
 

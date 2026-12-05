@@ -1314,6 +1314,7 @@ std::atomic<bool> g_movePulls{false};
 std::atomic<bool> g_moveLanded{false};  // the pull ends there (MovesFree)
 bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback,
                bool letGoOfLb = false);
+std::atomic<bool> g_crouched{false};
 void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char* how);
 // Mushin's strike that missed after Jin's move had started: the player's hit is made this
 // late (once his move is over), so that the strike always lands (Mushin.h).
@@ -2440,7 +2441,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // An enemy who is not fighting Jin (unaware): the game turns X on him into its assassination,
     // which is the tanto's alone (the owner, bout 156: a heavy katana hit assassinated). The
     // player's own hit instead.
-    const bool unaware = !TantoInHand() && !debugtools::InFight(target);
+    // Bout 171: the beach's Mongols are in no roster the mod lists, so "not in a fight" took
+    // every finisher away. The game assassinates when Jin sneaks: only while crouched.
+    const bool unaware = !TantoInHand() && g_crouched.load(std::memory_order_relaxed) &&
+                         !debugtools::InFight(target);
     if (unaware && g_finishers.load(std::memory_order_relaxed)) {
         Log("finisher: %llX is not in a fight (unaware): no game move, so no assassination "
             "with the katana; the player's own hit", static_cast<unsigned long long>(target));
@@ -3803,5 +3807,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     g_lastKnown = true;
     g_since = 0.0f;
 }
+
+void SetCrouched(bool crouched) { g_crouched.store(crouched, std::memory_order_relaxed); }
 
 }  // namespace tsv::realhit
