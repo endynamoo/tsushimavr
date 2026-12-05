@@ -175,8 +175,8 @@ inline constexpr Control kControls[] = {
      Hand::Right, Part::Grip, Spot::None, Motion::Pull, L"realistic_grab.txt", Status::Tested, Default::On, L"force-pull.gif"},
     {Group::Sword, L"Plant sword", L"Drop it point first", L"None",
      Hand::Right, Part::Grip, Spot::None, Motion::Drop, L"no_blade_stick.txt", Status::Tested, Default::On, L"plant-sword.gif"},
-    {Group::Sword, L"Wipe blade", L"Left grip on the blade, slide", L"D-pad right",
-     Hand::Left, Part::Grip, Spot::Blade, Motion::Slide, L"blade_wipe.txt", Status::New, Default::On, L"wipe-blade.gif"},
+    {Group::Sword, L"Wipe blade", L"Left trigger on blade, slide", L"D-pad right + right stick",
+     Hand::Left, Part::Trigger, Spot::Blade, Motion::Slide, L"blade_wipe.txt", Status::New, Default::On, L"wipe-blade.gif"},
     // --- Defence -----------------------------------------------------------------------------
     {Group::Defence, L"Block", L"Blade across the attack", L"LB",
      Hand::Right, Part::Grip, Spot::None, Motion::Still, L"game_parry.txt", Status::Tested, Default::On, L"block.gif"},

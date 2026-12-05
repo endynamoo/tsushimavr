@@ -1,140 +1,132 @@
 # Wiping the blade (blade_wipe.txt)
 
-2026-12-04. Built, not run in the game. Marks as in RE-NOTES.md: **[static]** read in the
-exe or the code, **[guess]** inferred, not seen live.
+2026-12-04. Marks as in RE-NOTES.md: **[static]** read in the exe or the code, **[guess]**
+inferred, not seen live, **[web]** from player guides, not checked in the game.
 
-## The owner's request
+## The owner's requests
 
-"We need a grab anchor for the katana. Now that it has physical collision, if we hold it in
-one hand and then lay the blade into the other hand, there should be a grab anchor that lets
-us animate wiping the blood off the blade, like you can in the default game. Use the
-animation they already have and do the same trick we've done for every other animation:
-treat it like a QTE where you push through the animation with your hand and the animation
-takes a lot of control. Keep it limited to the upper half of the body, so the player can
-still move around."
+1. "We need a grab anchor for the katana. [...] lay the blade into the other hand, there
+   should be a grab anchor that lets us animate wiping the blood off the blade, like you can
+   in the default game. [...] Keep it limited to the upper half of the body."
+2. Bout 162: "You can grab the sword to polish it, but it should be more magnetic, so it
+   slides up better. I kept slipping off. [...] I couldn't get the sword to clean itself."
+3. After bout 162: the wipe is held with the **trigger** of the free hand (the hand not
+   holding the sword), not its grip.
+4. The blood goes **gradually**: each stroke along the blade removes some, a faster stroke
+   more, so a slow wipe takes several strokes and a fast one one or two.
 
-## What the game does, and what is known
+## What bout 162 showed (the live log, 20:15)
 
-- **No blood-wipe move is known in the mod's notes.** Nothing in RE-NOTES.md,
-  COMBAT-DESIGN.md, the move keys of HeavySwing.h (X's light opener, Y's heavy attack) or the
-  plan probe's logs names a wipe, a chiburi or a "clean blade" action. No blood state on the
-  katana (a material or decal flag) has been found either. **[static]**
-- **The game's put-away is D-pad right** (HeadTracking.cpp `StowAsked`: "the game's way to put
-  a weapon away"), and it plays an animation of about 2.7 s (NativeDraw.h). In the flat game
-  Jin flicks the blade before he sheathes it after a fight. **[guess]**: that flick is the
-  "wipe" the owner means, and it is the first part of the put-away. No separate input for it
-  is known on the Xbox pad that the mod drives (ViGEm has no touchpad; the PlayStation
-  touchpad gestures map to other buttons on PC, not checked).
-- **What the mod already does when the game puts the sword away by itself**: if the sword
-  is in the player's hand, and the put-away was not the player's own D-pad right, the mod
-  asks the game to draw it again (NativeDraw.h, `redrawing_`). So a put-away started by the
-  mod leaves the blade in the hand. **[static]**
-- **The game's speed for one animation cannot be set.** No per-move playback rate is known
-  (only the game's slow motion, which slows everything: SlowMotion.h). So "pushing through"
-  is built as the finishers are: the game plays its move at its own speed, and the player's
-  hand decides how much of Jin's arms it gets, and when it ends.
+- 8 takes, all on the +Y side, 13 to 25 cm along, the palm 4 to 8 cm off the line.
+- All 8 "FINISHED (the stroke reached its end)" within 0.1 to 0.6 s, and the mod pressed
+  D-pad right 8 times (`input: D-pad right pressed`). **The game never put the sword away**:
+  Jin's action stayed 15255 and the sword DRAWN for seconds after each one. So nothing
+  cleaned the blade.
+- The slipping: right after each finish the hand was 21 to 35 cm "from its place" and the
+  first build let go at 16 cm once finished. The palm swings off the blade's line during a
+  fast stroke.
+
+## How the game cleans the blade, and what the mod uses
+
+- **No blood level of the katana is known** (no float, wetness or decal value on the sword,
+  its material or its decal has been found in RE-NOTES.md or the plan probe). **[static]**
+  So the gradual blood is the **mod's own** "blood left" (1 to 0); the game's clean is
+  all-or-nothing and is asked for when it reaches 0.
+- **The game's clean is its sheathe**: after a fight Jin flicks the blood off before he
+  sheathes (chiburi). **[web]** On PlayStation it is a touchpad swipe; on an **Xbox pad on PC
+  it is D-pad right HELD, then the right stick pushed right** (D-pad right alone opens the
+  gesture menu; the other stick directions are the other gestures, such as the bow). **[web,
+  several guides and a Steam thread agree]** The first build only tapped D-pad right for 120
+  ms, which explains bout 162: the menu opened and closed, nothing was chosen.
+- The mod now holds D-pad right for `hold` ms (450) and pushes the right stick right from
+  `stick` ms (150) to the end (`input::SheatheGesture`, ViGEmGamepad.cpp). One Steam player
+  says the gesture menu comes only after some of the story. **[web]**
+- When the game puts the sword away and it was not the player's own D-pad right, the mod
+  draws it again (NativeDraw.h `redrawing_`). **[static]** The left trigger that pinched the
+  blade is not taken for the bow then (`g_wipeDoneTick`: 4 s after DONE, and while the wipe
+  holds), so that redraw is not refused.
+- **Confidence that the blade comes out clean: medium.** The gesture input is from guides,
+  not tried; that the sheathe flick clears the blood is how the flat game looks. Not
+  confirmed in this mod. If the sword is put away and drawn again but the blood stays, the
+  clean is not the sheathe and the blood state has to be found (a probe bout with the
+  renderer's decals).
 
 ## What is built
 
-`src/game/BladeWipe.h` (pure, `blade_wipe_selftest`, 130 checks), used in
-`PoseLateArm` and `PoseOneArm` (CameraProbe.cpp).
+`src/game/BladeWipe.h` (pure, `blade_wipe_selftest`, 164 checks), used in `PoseLateArm`
+(CameraProbe.cpp).
 
-1. **The anchor.** With the katana drawn in the right hand (not pulled, not at the
-   scabbard), the left grip pressed with the left palm (7 cm along the fingers from the wrist)
-   within 9 cm of the blade's line, past the guard (sword Z 13 or more; the hilt stays the
-   hilt's) and at least 12 cm from the end, takes the blade. The left hand glides onto it in
-   0.12 s: its palm on the blade's back (on the side the hand came from: the sword's +Y or
-   -Y, 4 cm from the line), its fingers along the blade toward the tip, curled over it, and
-   the thumb on the far flat. The fingers take a pinch pose (FingerPose.h `kLeftBlade`, not
-   measured: the game has no such grip). The hand rides on the blade wherever it goes. The
-   left forearm and palm are left out of the blade's stop at Jin's body (SwordBody.h) while
-   it holds, as they are on the hilt. A press there is the wipe's, never the hilt's.
-2. **The stroke.** The hand slides along the blade with the player's palm. Pulled back
-   toward the guard first, the stroke starts there. A stroke is 30 cm toward the tip (or to 6
-   cm short of the tip, if that is nearer). At 12% of it the wipe **starts**: the mod presses
-   D-pad right for 120 ms (the game's put-away) and from then on only forward travel counts.
-3. **The share.** Jin's arms are blended toward the game's animation as far as the hand has
-   pushed: the share rises with the stroke and is full at 35% of it (the animation leads),
-   coming in over 0.2 s. The sword arm gets up to 85% of the game's (`right`), the left arm
-   none (`left` 0: it stays on the blade, and the blade goes where the game's flick takes the
-   right hand). The hand's turn goes with it (the flick turns the blade). Only the arms: the
-   spine, legs, walk and room scale stay the player's (`g_control` is not touched).
-4. **The ends.** The stroke reaching its end, or `follow` ms (1200) after the start: finished,
-   and the arms glide back to the player's in 0.5 s. A hand that stops pushing for 0.8 s,
-   lets go, leaves the blade (16 cm, or 45 cm once started), or anything that forbids it: the
-   wipe is cancelled, and the arms glide back the same way. After a finished wipe the hand
-   stays on the blade until the grip is let go, and takes nothing again before that.
-5. **Never** in the game's own moves (`HeroInFinisher`: finishers, counters, pairs), in a
-   standoff (`standoff::FreezeDraw`), while climbing or rolling (the hand is not posed then),
-   riding, dead, with the bow up or a gadget in the left grip, or with the left hand on the
-   reins or the hilt.
-6. **Settings.** `blade_wipe.txt`, words on any line: `none` (no game move, and the arms stay the player's: the anchor and the
-   stroke only) or `stow` (the default), `follow <ms>` (200 to 5000), `right <0-1>`, `left
-   <0-1>`, `probe` (the lines below 10 times a second instead of twice). On by default in the
-   launcher (the Sword tab) and removed by `tools/uninstall.ps1`.
-7. **Log lines.** `wipe: the left hand TAKES the blade ...`, `wipe: STARTED ...`,
-   `wipe: FINISHED (...)`, `wipe: CANCELLED (...)`, and while it holds and for 4 s after a
-   start: `wipe: <state>, N% of the stroke, ..., the game's share S (sword arm R), ...;
-   Jin's action A, the game has the sword DRAWN / PUT AWAY, T s since the start`.
-   `fingers: the left hand PINCHES the blade` when the fingers take the pinch.
-
-**Blood**: not built. No blood state of the katana is known (point 3 of the request). If the
-game's put-away clears it, the put-away started here clears it too.
+1. **The pinch.** With the katana drawn in the right hand (not pulled, not at the
+   scabbard), the **left trigger** (the free hand: the mod keeps the drawn katana in Jin's
+   right hand, so the right trigger never pinches) pulled past half with the left palm (7 cm
+   along the fingers from the wrist) within 9 cm of the blade's line, past the guard (sword Z
+   13 or more) and at least 12 cm short of where a stroke ends, pinches the blade. The left
+   hand glides onto it in 0.12 s: its palm on the blade's back (on the side the hand came
+   from), its fingers along the blade toward the tip, curled over it (FingerPose.h
+   `kLeftBlade`). The left grip stays the hilt's, but not while the blade is pinched.
+2. **The magnetic latch.** While pinched, the player's palm is projected onto the blade: the
+   shown hand sits on the blade's line where the palm projects (from Z 13 to 79), both ways
+   along it. It lets go only when the trigger is let go or the palm is more than `drift` cm
+   (10) off the blade (its distance from the line, and past either end). Holding still does
+   not end it.
+3. **Strokes and blood.** A stroke runs from the lowest point the hand went back to (at least
+   12 cm below the stroke's end) up to `done` of the blade's length from the guard (0.7: Z
+   62, not the tip). Each stroke takes `Removed(speed, rate)` of the blood: `rate` (0.6) for
+   a stroke of 120 cm/s or faster (its length over its time), down to 20% of `rate` for a slow
+   one. With the defaults a fast wipe is clean in 2 strokes, one of 60 cm/s in 4, one of 30
+   cm/s in 7. Another stroke needs the hand back toward the guard first. The blood left is
+   kept between pinches while the sword stays drawn, and is whole again after a clean.
+4. **DONE.** The stroke that takes the last blood: `wipe: DONE`, the game's clean (`gesture`,
+   above). Jin's arms then follow the game's move for `follow` ms (1200; the sword arm up to
+   `right` 85%, the left arm `left` 0%), and glide back in 0.5 s. Once done, the hand stays on
+   the blade until the trigger is let go (45 cm off lets it go, as the move swings the blade).
+5. **Haptics (left controller).** A smooth light buzz while pinched (0.08 still, up to 0.25
+   sliding at 40 cm/s or faster), a light tick per stroke scaled by the blood it took (0.15 to
+   0.45, 40 ms), and a crisp tick on DONE (0.9, 50 ms). `no_touch_haptics.txt` silences them.
+6. **Never** in the game's own moves (`HeroInFinisher`), in a standoff, while climbing or
+   rolling, riding, dead, with the bow in the left grip or a gadget in it, or with the left
+   hand on the reins or the hilt.
+7. **Settings.** `blade_wipe.txt`, words on any line, read live (once a second):
+   - `gesture` (the default), `stow` (the old tap of D-pad right) or `none` (no game clean,
+     the arms stay the player's: the pinch and strokes only)
+   - `drift <cm>` (4 to 25, default 10): how far off the blade before it lets go
+   - `done <0-1>` (0.4 to 0.9, default 0.7): where a stroke ends, of the blade's length
+   - `rate <x>` (0.05 to 1, default 0.6): the blood a fast stroke takes (1: one fast stroke)
+   - `hold <ms>` (150 to 2000, 450), `stick <ms>` (150; at most hold - 50): the gesture
+   - `follow <ms>` (200 to 5000, 1200), `right <0-1>` (0.85), `left <0-1>` (0)
+   - `probe`: the state lines 10 times a second instead of twice
+8. **Log lines.** `wipe: blade_wipe.txt ON: ...` on a change, `wipe: the left trigger
+   PINCHES the blade ...`, `wipe: STROKE n at S cm/s took X% of the blood (rate R): Y% left`,
+   `wipe: DONE (the last of the blood: ...) ...: the game's clean: ...`, `wipe: CANCELLED
+   (let go | the hand drifted off the blade | ...)`, and while it holds (and 4 s after DONE):
+   `wipe: <state>, blood B%, P% of the stroke, Z cm along (V cm/s), ..., the palm D cm off the
+   blade; Jin's action A, the game has the sword DRAWN / PUT AWAY, T s since DONE`. The
+   gesture's `input: D-pad right pressed` follows DONE.
 
 **Known risks** [guess]:
 
-- The put-away's animation may bring the sword arm toward the left hip after the flick. The
-  default `follow` of 1200 ms is a guess of where the flick ends; the probe bout finds it.
-- The game puts the sword away, and the mod draws it again: its draw animation may show on
-  the arms (they are the player's then) and its sound plays. If that is bad, `none` keeps
-  only the anchor and the stroke.
-- The flick moves the blade fast: a real hit may be counted if an enemy is within reach (not
-  kept out).
-- The blade's back is taken as 1.5 cm from its line on either side (not measured): the palm
-  may sit a little in or off the blade.
+- The right stick pushed for 300 ms may turn the camera a little if the gesture menu does
+  not open (the story not far enough, or the game refuses it with the sword in the mod's
+  hand).
+- The game puts the sword away and the mod draws it again: its draw animation and sound
+  play. If that is bad, `none` keeps the strokes without the clean.
+- The blade's back is taken as 1.5 cm from its line (not measured).
 
-## The probe bout
+## The headset test
 
-What the owner does (about 5 minutes; record it as every test):
-
-1. `blade_wipe.txt` with one line: `none probe`. Start the game, finish a fight (a camp, or
-   two or three bandits on a road), the sword drawn and bloody.
-2. **The game's own put-away.** Press D-pad right on the controller mapping (the game's
-   put-away) once, standing still, and once walking. Watch Jin's arms from the mirror of the
-   game window or a recording: does he flick the blood off before sheathing? Is the flick
-   only the arms while walking? The log has the `input: D-pad right pressed` line, and the
-   `move:` lines (melee trace) if they are on.
-3. **The anchor.** Draw again. Lay the blade into the open left hand past the guard, close the
-   left grip: the left hand should snap to the blade's back, the fingers pinching. Slide it
-   toward the tip, slowly and quickly, stop half way, let go. With `none`, nothing of the
-   game plays: only the hand.
-4. **The wipe with the game.** `blade_wipe.txt` with `stow probe`. Wipe again, after a fight
-   and away from enemies. Say whether the flick shows, whether Jin's legs and the walk stay
-   the player's, where the sword arm goes, and whether the sword comes back to the hand.
-5. Send the log and the recording.
-
-Reading it: the `wipe:` lines 10 a second give Jin's action and whether the game has the
-sword drawn against the time since the start. Where the action changes after the D-pad right
-and before the sword is PUT AWAY is the flick: `follow` should end there (it is 1200 ms now).
-If the action never changes, the put-away did not start (the press came too short, or the
-game refuses it with the sword in the mod's hand): send the log. If the arms follow a move
-that looks like sheathing, `follow` is too long.
-
-## The headset test (after the probe)
-
-1. Empty `blade_wipe.txt` (or tick "Wipe the blade" on the launcher's Sword tab). Expect
-   `wipe: blade_wipe.txt ON: the game's move the game's put-away (D-pad right), followed for
-   at most 1200 ms, the sword arm up to 85% and the left arm up to 0% the game's` once.
-2. Draw. Lay the blade in the left hand past the guard and close the grip: `wipe: the left
-   hand TAKES the blade` and `fingers: the left hand PINCHES the blade`. The hand on the
-   blade's back, on the side it came from.
-3. Close the grip on the hilt instead: the hilt's hold as before (`anchor: the left hand
-   TAKES the hilt`), never the wipe.
-4. Slide toward the tip while walking: `wipe: STARTED`, the flick on the sword arm, the legs
-   still walking; `wipe: FINISHED (...)` and the arms back within half a second.
-5. Stop half way: `wipe: CANCELLED (the hand stopped)` after 0.8 s; let go half way:
-   `CANCELLED (let go)`. The arms glide back, no jump.
-6. In a fight, during a finisher or a standoff: no wipe.
-7. Report how the flick looks, whether the share should be more or less (`right`), whether
-   the left arm should follow the game too (`left`), and the `follow` that ends it at the
-   right moment.
+1. Empty `blade_wipe.txt` (or "Wipe the blade" ticked on the launcher's Sword tab). Expect
+   `wipe: blade_wipe.txt ON: the free hand's trigger pinches; lets go 10 cm off the blade, a
+   stroke ends at 70% of the blade (62.2 cm along) and takes up to 60% of the blood ...`.
+2. After a fight, the blade bloody. Lay the left palm on the blade past the guard and pull
+   the **left trigger**: `wipe: the left trigger PINCHES the blade`, a light buzz.
+3. Slide slowly toward the tip, wobbling a little off the line: the hand should stay on the
+   blade (no `CANCELLED`), the buzz grows as it slides. At about two thirds of the blade a
+   light tick and `wipe: STROKE 1 at ~30 cm/s took ~15%`. Go back toward the guard and again:
+   several strokes.
+4. Let go, pinch again, and wipe fast twice: `STROKE 1 ... took 60%`, then `DONE`, a crisp
+   tick, `input: D-pad right pressed`; Jin flicks and sheathes, and the mod draws the sword
+   again. **Is the blood gone?**
+5. Pull the hand far off sideways: `CANCELLED (the hand drifted off the blade)`.
+6. Grip (not trigger) at the hilt: the two-handed hold as before.
+7. Report: does it feel attached, is `drift` right, are the strokes too many or too few
+   (`rate`), is the blade clean after DONE, and does the camera turn when the gesture runs.

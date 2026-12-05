@@ -168,6 +168,7 @@ std::atomic<bool> g_floatingUi{true};
 bool g_cylinderExtension = false;
 uint32_t g_maxLayers = 16;  // the least OpenXR allows a runtime
 std::atomic<uint64_t> g_gripTick[2] = {0, 0};  // GetTickCount64 while held, or 0
+std::atomic<uint64_t> g_triggerTick[2] = {0, 0};  // the same for each trigger (pulled past half)
 std::atomic<uint64_t> g_stickClickTick{0};
 std::atomic<uint64_t> g_stickTouchTick{0};
 // The left thumb's sensors, for the standoff's start (LeftThumbSensors): -1 not there, 0, 1.
@@ -2649,6 +2650,8 @@ void PollActions(XrTime time) {
     TakeReins(&pad);  // reins.txt: a grip that holds the reins reaches nothing else (Reins.h)
     g_gripTick[0].store(pad.leftShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
     g_gripTick[1].store(pad.rightShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
+    g_triggerTick[0].store(pad.leftTrigger > 0.5f ? GetTickCount64() : 0, std::memory_order_relaxed);
+    g_triggerTick[1].store(pad.rightTrigger > 0.5f ? GetTickCount64() : 0, std::memory_order_relaxed);
     const bool grips[2] = {pad.leftShoulder, pad.rightShoulder};  // the player's own
     {
         // The player's own presses, before anything blocks or adds one.
@@ -5886,6 +5889,19 @@ bool GripHeld(int hand) {
     }
     const uint64_t tick = g_gripTick[hand].load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+bool TriggerHeld(int hand) {
+    if (hand < 0 || hand > 1) {
+        return false;
+    }
+    const uint64_t tick = g_triggerTick[hand].load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+bool BowGripHeld() {
+    const uint64_t bow = g_bowGripTick.load(std::memory_order_relaxed);
+    return bow != 0 && GetTickCount64() - bow <= 200;
 }
 
 bool LeftStickHeld() {

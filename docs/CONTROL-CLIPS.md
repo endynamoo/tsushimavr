@@ -67,7 +67,7 @@ The launcher's Controls page shows each control as a card: a short looping clip 
 | Throw sword | Swing and let go | `throw-sword.gif` | Swing and let go: the katana flies. |
 | Force pull | Grip, sword within 2 m | `force-pull.gif` | Sword on the ground within 2 m, grip toward it: it flies to the hand. |
 | Plant sword | Drop it point first | `plant-sword.gif` | Drop the katana point first: it sticks in the ground. |
-| Wipe blade | Left grip on the blade, slide | `wipe-blade.gif` | Left grip on the blade near the guard, slide to the tip. |
+| Wipe blade | Left trigger on blade, slide | `wipe-blade.gif` | Left trigger on the blade near the guard, slide two thirds up, twice fast. |
 
 ### Defence
 

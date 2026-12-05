@@ -50,7 +50,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Throw sword | Swing and let go | None | Right, Grip | `no_sword_draw.txt` | On | Tested |
 | Force pull | Grip, sword within 2 m | None | Right, Grip | `realistic_grab.txt` | On | Tested |
 | Plant sword | Drop it point first | None | Right, Grip | `no_blade_stick.txt` | On | Tested |
-| Wipe blade | Left grip on the blade, slide | D-pad right | Left, Grip | `blade_wipe.txt` | On | New |
+| Wipe blade | Left trigger on blade, slide | D-pad right + right stick | Left, Trigger | `blade_wipe.txt` | On | New |
 
 ## Defence
 
