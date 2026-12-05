@@ -40,6 +40,9 @@ enum Type : int32_t { Float = 0, Vector = 1, Oid = 2, Bool = 3, Rgb = 4, Int = 5
 
 // Parameter numbers (the order of the name table).
 enum Id : int {
+    kNearClip = 5,  // View::SetNear's value (ViewNear.h handles the mod's views)
+    kDofFocusDepth = 25,
+    kDofRadius = 26,  // 0 in play (the exe's default): no depth of field
     kTerrainPomQuality = 290,
     kFurShellCountMax = 291,
     kTerrainCloseupMode = 292,
@@ -69,6 +72,16 @@ inline constexpr Pin kPins[] = {
     {kLodAdjustLights, Float, How::Set, 1.0f},
 };
 inline constexpr int kPinCount = static_cast<int>(sizeof(kPins) / sizeof(kPins[0]));
+
+// In Jin's eyes, whatever steady_render.txt says (docs/CUTSCENE-FLICKER.md): a cutscene's
+// depth of field is focused for the game's shot camera (DOF_FOCUS_DEPTH, the subject's
+// distance from that camera) and changes at each of its cuts, so from his eyes near things
+// went soft or sharp shot by shot. DOF_RADIUS 0 is play's: no depth of field.
+// cutscene_dof.txt keeps the game's.
+inline constexpr Pin kEyePins[] = {
+    {kDofRadius, Float, How::Set, 0.0f},
+};
+inline constexpr int kEyePinCount = static_cast<int>(sizeof(kEyePins) / sizeof(kEyePins[0]));
 
 // Whether the gameplay values are forced now. Only in a cutscene with the view in Jin's
 // eyes: on the screen (the theater) the game's own camera shows the cutscene, and its
@@ -102,12 +115,12 @@ struct Applied {
     int skipped = 0;     // entries that were not as expected
 };
 
-// Writes the pins into `set` (the 353 entries). Values already at the gameplay value are not
+// Writes `pins` into `set` (the 353 entries). Values already at the wanted value are not
 // written.
-inline Applied Apply(uint8_t* set) {
+inline Applied ApplyPins(uint8_t* set, const Pin* pins, int count) {
     Applied out;
-    for (int i = 0; i < kPinCount; ++i) {
-        const Pin& p = kPins[i];
+    for (int i = 0; i < count; ++i) {
+        const Pin& p = pins[i];
         if (!EntryIs(set, p.id, p.type)) {
             ++out.skipped;
             continue;
@@ -137,6 +150,14 @@ inline Applied Apply(uint8_t* set) {
         }
     }
     return out;
+}
+
+// The gameplay values (kPins).
+inline Applied Apply(uint8_t* set) { return ApplyPins(set, kPins, kPinCount); }
+
+// The eye pins (kEyePins): in a cutscene in Jin's eyes unless `keepGame` (cutscene_dof.txt).
+inline bool ForceEye(bool keepGame, bool cutscene, bool inEyes) {
+    return !keepGame && cutscene && inEyes;
 }
 
 // Bytes of a value of each type that mean something (the rest of the 16 may be stale).

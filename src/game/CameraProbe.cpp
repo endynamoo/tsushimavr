@@ -78,6 +78,7 @@
 #include "game/NativeTurn.h"
 #include "game/NativeStep.h"
 #include "game/NearCull.h"
+#include "game/ViewNear.h"
 #include "game/HitLog.h"
 #include "game/HorseSword.h"
 #include "game/InfiniteArrows.h"
@@ -137,7 +138,12 @@ SafetyHookMid g_grassTileHook;   // see GrassDetail.h
 SafetyHookMid g_swordTimerHook;  // see HoldTimer in NativeDraw.h
 SafetyHookMid g_grassDrawHook;
 SafetyHookMid g_steadyHook;       // see SteadyRender.h: after the game blends its volumes
+SafetyHookMid g_nearHook;         // View::SetNear (ViewNear.h)
 std::atomic<bool> g_steadyOn{false};  // steady_render.txt, not no_steady_render.txt
+// cutscene_dof.txt: keep the game's depth of field in Jin's eyes (SteadyRender.h kEyePins).
+std::atomic<bool> g_cutsceneDof{false};
+std::atomic<uint64_t> g_eyePinBlends{0}, g_eyePinWrites{0};
+bool g_cutsceneDofLogged = false;  // the control thread's
 std::atomic<uint64_t> g_steadyBlends{0};   // blends seen
 std::atomic<uint64_t> g_steadyForced{0};   // blends with the gameplay values forced
 std::atomic<uint64_t> g_steadyWrites{0};   // values written
@@ -590,6 +596,13 @@ std::atomic<float> g_standWait{nativeturn::kStandWait};
 // as the head puts it; a radius of 0 hides nothing near the eye.
 std::atomic<float> g_rideTime{cameramath::RideHeight::kTime};
 std::atomic<float> g_cullRadius{nearcull::kRadius};
+// view_near.txt (ViewNear.h, docs/CUTSCENE-FLICKER.md): the near plane of the mod's views.
+std::mutex g_viewNearMutex;
+viewnear::Settings g_viewNear;
+std::atomic<float> g_nearAsked{-1.0f};  // what the game asked for last, cm (the log)
+std::atomic<float> g_nearGiven{-1.0f};  // what the view got, cm
+std::atomic<bool> g_nearInCutscene{false};  // the last call was for Jin's eyes in a cutscene
+std::atomic<uint64_t> g_nearCalls{0}, g_nearChanged{0};
 std::atomic<uint32_t> g_culled{0};       // joints hidden near the eye in the last pose
 std::atomic<float> g_seatLift{0.0f};     // cm the upper body was lifted in the last pose
 std::atomic<float> g_rideSmoothed{0.0f};  // most cm the eye's height was moved, for the log
@@ -12102,6 +12115,33 @@ void OnSetFov(SafetyHookContext& ctx) {
                           : cameramath::CoverFov(needH, needV, aspect);
 }
 
+// View::SetNear's first instruction (ViewNear.h): the mod's own views get the mod's near
+// plane, so a cutscene's NEAR_CLIP (made for the game's shot camera) does not cut near
+// meshes away in Jin's eyes, and nothing nearer than it to the eye is drawn.
+void OnSetNear(SafetyHookContext& ctx) {
+    const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
+    if (!OwnsView(view)) {
+        return;  // shadows, reflections, the game's shot on the screen
+    }
+    const bool cutscene = view == g_povView.load(std::memory_order_relaxed) &&
+                          CutscenePovActive();
+    viewnear::Settings settings;
+    {
+        std::lock_guard lock(g_viewNearMutex);
+        settings = g_viewNear;
+    }
+    const float asked = ctx.xmm1.f32[0];
+    const float given = viewnear::Near(asked, true, cutscene, settings);
+    g_nearCalls.fetch_add(1, std::memory_order_relaxed);
+    g_nearAsked.store(asked, std::memory_order_relaxed);
+    g_nearGiven.store(given, std::memory_order_relaxed);
+    g_nearInCutscene.store(cutscene, std::memory_order_relaxed);
+    if (given != asked) {
+        g_nearChanged.fetch_add(1, std::memory_order_relaxed);
+        ctx.xmm1.f32[0] = given;
+    }
+}
+
 // The game's own timer for putting a drawn sword away. It stays the game's when the
 // player does not have the sword in hand.
 void OnSwordTimer(SafetyHookContext& ctx) {
@@ -12196,8 +12236,15 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
     }
     const bool cutscene = g_povRunActive.load(std::memory_order_relaxed);
     SteadyDiagnose(owner, set, cutscene);
-    if (!steady::Force(g_steadyOn.load(std::memory_order_relaxed), cutscene,
-                       cutscene && CutscenePovActive())) {
+    const bool inEyes = cutscene && CutscenePovActive();
+    if (steady::ForceEye(g_cutsceneDof.load(std::memory_order_relaxed), cutscene, inEyes)) {
+        const steady::Applied eye = steady::ApplyPins(set, steady::kEyePins, steady::kEyePinCount);
+        g_eyePinBlends.fetch_add(1, std::memory_order_relaxed);
+        if (eye.changed) {
+            g_eyePinWrites.fetch_add(static_cast<uint64_t>(eye.changed), std::memory_order_relaxed);
+        }
+    }
+    if (!steady::Force(g_steadyOn.load(std::memory_order_relaxed), cutscene, inEyes)) {
         return;
     }
     const steady::Applied a = steady::Apply(set);
@@ -15260,6 +15307,72 @@ void ControlThread() {
                     settings.yawRate / cutscenepov::kDegree, settings.leanLimit, pov, flat, bad);
             }
         }
+        // cutscene_dof.txt: the game's depth of field in Jin's eyes (off without it).
+        {
+            const bool keep = GetFileAttributesW((g_dir + L"cutscene_dof.txt").c_str()) !=
+                              INVALID_FILE_ATTRIBUTES;
+            if (g_cutsceneDof.exchange(keep) != keep || !g_cutsceneDofLogged) {
+                g_cutsceneDofLogged = true;
+                Log("dof: in a cutscene in Jin's eyes, %s",
+                    keep ? "the game's depth of field (cutscene_dof.txt)"
+                         : "no depth of field (DOF_RADIUS 0, as in play); cutscene_dof.txt "
+                           "keeps the game's");
+            }
+            static uint64_t lastWrites = 0;
+            static uint64_t lastLog = 0;
+            const uint64_t writes = g_eyePinWrites.load(std::memory_order_relaxed);
+            const uint64_t tick = GetTickCount64();
+            if (writes != lastWrites && tick - lastLog >= 5000) {
+                lastLog = tick;
+                Log("dof: the cutscene's depth of field turned off %llu times in Jin's eyes "
+                    "(%llu blends pinned so far)",
+                    static_cast<unsigned long long>(writes - lastWrites),
+                    static_cast<unsigned long long>(
+                        g_eyePinBlends.load(std::memory_order_relaxed)));
+                lastWrites = writes;
+            }
+        }
+        // view_near.txt (ViewNear.h): the near plane of the mod's views. No file: on, 15 cm.
+        {
+            static std::string lastText = "?";
+            std::ifstream file(g_dir + L"view_near.txt");
+            const std::string text = file ? std::string(std::istreambuf_iterator<char>(file),
+                                                        std::istreambuf_iterator<char>())
+                                          : std::string();
+            if (text != lastText) {
+                lastText = text;
+                const viewnear::Settings plane = viewnear::Parse(text.c_str());
+                {
+                    std::lock_guard lock(g_viewNearMutex);
+                    g_viewNear = plane;
+                }
+                Log("near: settings%s: %s, near plane %.1f cm in play and in Jin's eyes%s (the "
+                    "game's own is %.0f cm in play; a cutscene's NEAR_CLIP is for its shot "
+                    "camera); %d words not understood",
+                    text.empty() ? " (the defaults)" : " (view_near.txt)",
+                    plane.on ? "ON" : "OFF (the game's near plane everywhere)", plane.cm,
+                    plane.gameInCutscene ? ", but the cutscene's own in his eyes (game_cutscene)"
+                                            : "",
+                    viewnear::kGameCm, plane.unknown);
+            }
+            // Each change of what the game asks for (a cutscene's shots change it).
+            static uint64_t lastCalls = 0;
+            static float lastAsked = -2.0f;
+            const uint64_t calls = g_nearCalls.load(std::memory_order_relaxed);
+            const float asked = g_nearAsked.load(std::memory_order_relaxed);
+            if (calls != lastCalls && asked != lastAsked) {
+                Log("near: the game asks %.1f cm for the view (%s), it gets %.1f cm; %llu of %llu "
+                    "calls changed",
+                    asked,
+                    g_nearInCutscene.load(std::memory_order_relaxed) ? "a cutscene in Jin's eyes"
+                                                                     : "play",
+                    g_nearGiven.load(std::memory_order_relaxed),
+                    static_cast<unsigned long long>(g_nearChanged.load(std::memory_order_relaxed)),
+                    static_cast<unsigned long long>(calls));
+                lastAsked = asked;
+            }
+            lastCalls = calls;
+        }
         // cutscene_skip.txt: the held A that skips a cutscene (docs/CUTSCENE-SKIP.md). No file:
         // on, with its defaults; "off" turns it off.
         cutsceneskip::ReadSettings(g_dir);
@@ -15483,6 +15596,15 @@ void Start(const std::wstring& moduleDir) {
                     sizeof(steady::kBlendDoneBytes)) == 0) {
         g_steadyHook = safetyhook::create_mid(base + steady::kBlendDoneOffset, &OnSteadyBlend);
     }
+    // Optional (ViewNear.h): the near plane of the mod's views.
+    if (std::memcmp(base + viewnear::kSetNearOffset, viewnear::kSetNearBytes,
+                    sizeof(viewnear::kSetNearBytes)) == 0) {
+        g_nearHook = safetyhook::create_mid(base + viewnear::kSetNearOffset, &OnSetNear);
+    }
+    Log(g_nearHook ? "near: View::SetNear +0x%X hooked"
+                   : "near: View::SetNear +0x%X NOT hooked (other bytes); view_near.txt does "
+                     "nothing",
+        viewnear::kSetNearOffset);
     Log(g_steadyHook ? "steady: hooked (the volumes' blend)"
                      : "steady: the volumes' blend NOT hooked (other bytes); steady_render.txt "
                        "only caps the distances in big battles");
@@ -15572,6 +15694,7 @@ void Stop() {
     g_grassTileHook = {};
     g_grassDrawHook = {};
     g_steadyHook = {};
+    g_nearHook = {};
     g_swordTimerHook = {};
     g_ammoLaunchHook = {};
     groundray::Remove();
