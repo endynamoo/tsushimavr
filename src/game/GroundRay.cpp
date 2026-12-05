@@ -48,6 +48,9 @@ using RayFn = bool (*)(void* world, const float* start, const float* end, const 
 using SurfaceFn = int (*)(void* object, int part, const float* hit);
 
 SafetyHookMid g_hook;
+SafetyHookMid g_startHook;  // at the start of the ray function: deferred rays (RayBatch.h)
+std::atomic<uintptr_t> g_lastIgnore{0};  // AnswerAll's, for the dropped items in the hook
+std::atomic<unsigned> g_deferredCast{0};
 std::atomic<bool> g_surfaces{false};
 std::atomic<bool> g_ready{false};
 uintptr_t g_base = 0;
@@ -72,6 +75,7 @@ void OnRay(SafetyHookContext&) {
         t_game = true;
     }
 }
+
 
 bool Cast(const float from[3], uintptr_t ignore, float* height, float normal[3],
           int* surface) {
@@ -320,6 +324,8 @@ bool OnLookFilter(const LookFilter* filter, uintptr_t entry) {
 
 }  // namespace
 
+void OnRayStart(SafetyHookContext&);  // below, once the casts are declared
+
 void Install(uintptr_t base) {
     g_base = base;
     const auto same = [base](uintptr_t offset, const uint8_t* bytes, size_t size) {
@@ -329,7 +335,15 @@ void Install(uintptr_t base) {
         same(kFilter, kFilterBytes, sizeof(kFilterBytes)) &&
         same(kInside, kInsideBytes, sizeof(kInsideBytes))) {
         g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kInside), &OnRay);
+        if (g_hook) {
+            // Its first 12 bytes were checked above (kRayBytes).
+            g_startHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kRay),
+                                                 &OnRayStart);
+        }
     }
+    Log("ground: rays for other threads %s",
+        g_startHook ? "ready (cast where the game casts its own)"
+                    : "NOT ready; real hits wait for a ray of the game's on the camera's thread");
     g_surfaces.store(g_hook && same(kSurface, kSurfaceBytes, sizeof(kSurfaceBytes)) &&
                      same(kTerrain, kTerrainBytes, sizeof(kTerrainBytes)));
     Log("ground: surface types %s",
@@ -340,6 +354,7 @@ void Install(uintptr_t base) {
 
 void Remove() {
     g_ready.store(false);
+    g_startHook = {};
     g_hook = {};
 }
 
@@ -384,6 +399,9 @@ bool Waiting() {
 }
 
 void AnswerAll(uintptr_t ignore) {
+    if (ignore) {
+        g_lastIgnore.store(ignore, std::memory_order_relaxed);
+    }
     if (!Waiting() || !ignore) {
         return;
     }
@@ -765,5 +783,78 @@ bool Look(const float from[3], const float to[3], uintptr_t ignore, Census* out)
     }
     return out->askedCount > 0 || out->crossedCount > 0;
 }
+
+namespace {
+
+raybatch::Box<BladeHit> g_box;
+
+uintptr_t CastPropFor(const float from[3], const float to[3], uintptr_t ignore, BladeHit* out,
+                      int* type) {
+    return CastProp(from, to, ignore, out, type);
+}
+
+// No locks held and no C++ objects here: a fault in a cast leaves nothing locked.
+bool CastBatchGuarded(const raybatch::Ask* ask, raybatch::Answer<BladeHit>* out) {
+    __try {
+        raybatch::Cast(*ask, out, &CastBlade, &CastPropFor);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool AnswerItemsGuarded(uintptr_t ignore) {
+    __try {
+        AnswerAll(ignore);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+std::atomic<bool> g_deferFailed{false};
+
+}  // namespace
+
+// The start of the game's ray function, on whatever thread calls it. Only where the game has
+// cast before (t_game: its thread's memory is in use by now), never inside the mod's own rays,
+// and cheap when nothing waits.
+void OnRayStart(SafetyHookContext&) {
+    if (t_ours || !t_game || g_deferFailed.load(std::memory_order_relaxed)) {
+        return;
+    }
+    if (g_box.Waiting()) {
+        static thread_local raybatch::Ask ask;
+        static thread_local raybatch::Answer<BladeHit> answer;
+        while (g_box.Claim(&ask)) {
+            if (!CastBatchGuarded(&ask, &answer)) {
+                g_deferFailed.store(true);
+                Log("ground: a deferred ray faulted on thread %lu: no more (real hits wait for "
+                    "the camera's thread)", GetCurrentThreadId());
+                return;
+            }
+            g_box.Give(answer);
+            g_deferredCast.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    const uintptr_t ignore = g_lastIgnore.load(std::memory_order_relaxed);
+    if (ignore && Waiting() && !AnswerItemsGuarded(ignore)) {
+        g_deferFailed.store(true);
+        Log("ground: a dropped item's ray faulted on thread %lu", GetCurrentThreadId());
+    }
+}
+
+bool CanDefer() {
+    return g_ready.load(std::memory_order_relaxed) && static_cast<bool>(g_startHook) &&
+           !g_deferFailed.load(std::memory_order_relaxed);
+}
+
+void PostBlade(const raybatch::Ask& ask) { g_box.Post(ask); }
+
+bool TakeBlade(uint32_t id, raybatch::Answer<BladeHit>* out) { return g_box.Take(id, out); }
+
+unsigned DeferredCast() { return g_deferredCast.load(std::memory_order_relaxed); }
+
+unsigned DeferredDropped() { return g_box.dropped(); }
 
 }  // namespace tsv::groundray

@@ -85,7 +85,8 @@ inline const char* Name(Shut s) {
         case Shut::NoBlade: return "no blade from ShowBlade in the last 100 ms";
         case Shut::NoRays:
             return "the game has not cast a ray on this thread yet, so the mod may not "
-                   "(GroundRay.h); blocks still work";
+                   "(GroundRay.h), and the hook that casts on the game's threads is not in "
+                   "(RayBatch.h); blocks still work";
     }
     return "?";
 }
