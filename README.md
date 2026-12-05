@@ -210,6 +210,17 @@ ends it.*
 
 *Mushin again, through the tall grass.*
 
+### The tanto (2026-12-04)
+
+![In a field of purple flowers, Jin's right hand reaches past the katana's hilt, closes on the tanto at his waist and draws it out of its sheath](assets/tanto-draw.gif)
+
+*Draw the tanto by hand: reach for it at your hip, grip and pull. The fingers close round
+its handle.*
+
+![Outside a farmhouse, a man runs at Jin, who thrusts the tanto into him; the man staggers back, comes again and is stabbed a second time](assets/tanto-stab.gif)
+
+*A real thrust with the tanto lands where the blade meets the body.*
+
 ### The beach battle (2026-12-04)
 
 ![On the beach at night, by a burning fire, Jin cuts through the Mongols one after another and sends one flying](assets/beach-finisher.gif)
