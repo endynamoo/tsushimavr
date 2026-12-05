@@ -15,7 +15,7 @@ headset, Jin's own body following yours, and a katana you draw, swing, block and
 with your hands.
 
 **Open alpha: Friday, 2026-12-04.** · **Last update: the Alpha v0.1 release candidate, the
-night of 2026-12-03.** · **Total working hours so far: 75.**
+night of 2026-12-03.** · **Total working hours so far: 87.**
 
 ## The full update lands before midnight (2026-12-04): this is the alpha
 
