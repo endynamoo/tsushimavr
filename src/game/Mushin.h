@@ -32,7 +32,7 @@ inline constexpr const char* kName = "Mushin";
 
 // --- Settings (mushin.txt) -----------------------------------------------------------------
 
-inline constexpr float kSlowDefault = 0.3f;
+inline constexpr float kSlowDefault = 0.1f;  // the owner: 0.3 was not noticeable
 inline constexpr float kSlowLeast = 0.05f;
 inline constexpr float kSlowMost = 1.0f;
 inline constexpr uint64_t kTimeDefaultMs = 3000;
@@ -300,7 +300,7 @@ public:
                        in.handSpeed < 1.0e8f) {
                 out.drawCut = true;
             }
-        } else if (kick.kicked && in.on && in.scabbard && in.stored && !in.standoff &&
+        } else if (kick.kicked && in.on && in.scabbard && !in.standoff &&
                    !in.dead && !in.cutscene && !in.menu) {
             if (in.now < cooldownUntil_) {
                 out.refused = Refuse::Cooldown;
@@ -327,7 +327,8 @@ public:
     uint64_t startedAt() const { return startAt_; }
     // A kick now would be Mushin's (the left stick click is not the test marker then).
     bool kickWouldCount(const FocusInput& in) const {
-        return in.on && in.scabbard && in.stored && !active_ && !in.standoff;
+        // The sword in the scabbard or drawn (the owner, bout 160: Mushin in a fight).
+        return in.on && in.scabbard && !active_ && !in.standoff;
     }
 
 private:
