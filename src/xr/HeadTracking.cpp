@@ -925,11 +925,13 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
     // The player's own LT (bow_grips.txt's 7th number): kept from the game while Jin's arms
     // are posed, so that only the left grip at the bow brings the bow out. In menus and
     // cutscenes (nothing measured) it passes.
+    // Any LT, not only past 0.3: a light squeeze below that reached the game and opened the
+    // bow's aim (bout 167).
     const bool lt = pad->leftTrigger > 0.3f;
-    if (lt && !gripConfig.playerLT && in.reach.known && !out.holdLT) {
+    if (pad->leftTrigger > 0.0f && !gripConfig.playerLT && in.reach.known && !out.holdLT) {
         pad->leftTrigger = 0.0f;
         g_leftTriggerTick.store(0, std::memory_order_relaxed);
-        if (!ltWas && now - ltLogged >= 1000) {
+        if (lt && !ltWas && now - ltLogged >= 1000) {
             ltLogged = now;
             Log("bow: LT pressed: kept from the game (grips: LG at the bow on his back brings "
                 "it out; bow_grips.txt's 7th number 1 lets LT through)");
@@ -2663,6 +2665,8 @@ void PollActions(XrTime time) {
     pad.rightTrigger = FloatState(g_triggerAction, g_handPaths[1]);
     pad.leftShoulder = FloatState(g_gripAction, g_handPaths[0]) > 0.5f;
     pad.rightShoulder = FloatState(g_gripAction, g_handPaths[1]) > 0.5f;
+    PadSources sources;  // who put LT or LB down, for the log in ViGEmGamepad.cpp
+    sources.Note("the player's own trigger or grip", pad);
     // The VR menu first (docs/VR-MENU.md): a clap being made, or the menu open, keeps the
     // grips and triggers (and the B that closed it) from everything below and from the game.
     vrmenu::Output menu;
@@ -2684,6 +2688,7 @@ void PollActions(XrTime time) {
         }
     }
     TakeReins(&pad);  // reins.txt: a grip that holds the reins reaches nothing else (Reins.h)
+    sources.Note("the reins", pad);
     g_gripTick[0].store(pad.leftShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
     g_gripTick[1].store(pad.rightShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
     g_triggerTick[0].store(pad.leftTrigger > 0.5f ? GetTickCount64() : 0, std::memory_order_relaxed);
@@ -2894,6 +2899,9 @@ void PollActions(XrTime time) {
     static SwordState lastSword;
     const bool yAsked = pad.y;
     swordButtons.Update(sword, &pad);
+    // A blade in his hand: LT is only the wipe's pinch, never the game's (bout 167).
+    const bool ltKept = KeepLeftTrigger(sword, &pad);
+    sources.Note("the sword's buttons (its draw press)", pad);
     standoff::NoteY(yAsked, pad.y, sword.stored, sword.moving);  // log only (standoff_probe.txt)
     if (sword.known && lastSword.known) {
         if (sword.scabbard && !lastSword.scabbard) {
@@ -2911,15 +2919,34 @@ void PollActions(XrTime time) {
     }
     lastSword = sword;
     PlayBow(&pad, right.x, right.y, grips);
+    sources.Note("the bow (bow_grips.txt)", pad);
     PlayGadgets(&pad, grips, sword);  // after the sword and the bow, which come first
+    sources.Note("the gadgets", pad);
     PlayHorseCall(&pad);
+    sources.Note("the horse call", pad);
     PressReinButton(&pad);  // ReinMount.h: getting on or off with the reins
+    sources.Note("the reins' button", pad);
+    // Last: with a blade in his hand nothing above brings the bow out with LT either.
+    const bool ltKeptLate = KeepLeftTrigger(sword, &pad);
+    {
+        static uint64_t keptLogged = 0;
+        const uint64_t keptNow = GetTickCount64();
+        if ((ltKept || ltKeptLate) && keptNow - keptLogged >= 1000) {
+            keptLogged = keptNow;
+            Log("input: LT kept from the game: a blade in his hand (%s), the trigger is only "
+                "the wipe's pinch%s",
+                sword.tanto ? "the tanto" : "the katana",
+                ltKeptLate ? "; something of the mod's had put it down after the sword: "
+                             "taken off too" : "");
+        }
+    }
     BuzzHands();  // after the sword's pulses, which keep it waiting
     if (menu.blockPad) {  // the VR menu is open: a neutral pad, but the menu button
         const bool start = pad.start;
         pad = input::GamepadState{};
         pad.start = start;
     }
+    input::NoteSources(sources.lt(), sources.lb());
     input::Update(pad);
 
     static uint64_t lastPoseLog = 0;

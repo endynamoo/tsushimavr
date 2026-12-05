@@ -289,6 +289,16 @@ void PressStart() {
     g_pressStartUntil.store(GetTickCount64() + 120, std::memory_order_relaxed);
 }
 
+namespace {
+const char* g_ltSource = nullptr;  // the input thread only (NoteSources, then Update)
+const char* g_lbSource = nullptr;
+}  // namespace
+
+void NoteSources(const char* lt, const char* lb) {
+    g_ltSource = lt;
+    g_lbSource = lb;
+}
+
 void Update(const GamepadState& state) {
     if (!g_client || !g_pad) {
         return;
@@ -334,10 +344,29 @@ void Update(const GamepadState& state) {
     } else if (modY) {
         effective.y = true;
     }
+    const char* lbSource = state.leftShoulder ? g_lbSource : nullptr;
     if (GetTickCount64() < g_releaseLbUntil.load(std::memory_order_relaxed)) {
         effective.leftShoulder = false;
+        lbSource = nullptr;
     } else if (GetTickCount64() < g_holdLbUntil.load(std::memory_order_relaxed)) {
+        if (!state.leftShoulder) {
+            lbSource = "the mod's held LB (a physical block, parry or deflect)";
+        }
         effective.leftShoulder = true;
+    }
+    {
+        // Once a second while LT or LB is down for the game: who put it down (bout 167).
+        static uint64_t sourceLogged = 0;
+        const uint64_t now = GetTickCount64();
+        const bool lt = effective.leftTrigger > 0.1f;
+        if ((lt || effective.leftShoulder) && now - sourceLogged >= 1000) {
+            sourceLogged = now;
+            const char* ltBy = g_ltSource != nullptr ? g_ltSource : "not known";
+            const char* lbBy = lbSource != nullptr ? lbSource : "not known";
+            Log("input: for the game LT %.2f%s%s, LB %s%s", effective.leftTrigger,
+                lt ? " from " : "", lt ? ltBy : "", effective.leftShoulder ? "down from " : "up",
+                effective.leftShoulder ? lbBy : "");
+        }
     }
     static GamepadState previous{};
     if (effective.a && !previous.a) Log("input: A pressed");

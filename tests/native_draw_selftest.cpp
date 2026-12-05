@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <initializer_list>
 #include <limits>
+#include <string>
 
 #include "game/NativeDraw.h"
 #include "xr/SwordButtons.h"
@@ -2847,6 +2848,84 @@ Pad AllPressed() {
     return pad;
 }
 
+// Bout 167: with a blade in his hand the left trigger is only the wipe's pinch. No value of it
+// reaches the game (a light squeeze opened the bow's aim), the mod's own LT is taken off too,
+// and an LT press is never an LB.
+void TestLeftTrigger() {
+    using tsv::xr::BladeInHand;
+    using tsv::xr::KeepLeftTrigger;
+    using tsv::xr::PadSources;
+    SwordState held;
+    held.known = true;  // drawn: not stored
+    SwordState moving = held;
+    moving.moving = true;
+    SwordState tanto;
+    tanto.known = tanto.stored = tanto.tanto = true;
+    SwordState stored;
+    stored.known = stored.stored = true;
+    SwordState unknown;
+    Check("lt: the katana drawn is a blade in his hand", BladeInHand(held));
+    Check("lt: the katana on its way out too", BladeInHand(moving));
+    Check("lt: the tanto out too", BladeInHand(tanto));
+    Check("lt: put away it is not", !BladeInHand(stored));
+    Check("lt: not known it is not", !BladeInHand(unknown));
+    const float squeezes[] = {0.05f, 0.12f, 0.2f, 0.29f, 0.31f, 0.5f, 1.0f};
+    for (const SwordState& sword : {held, moving, tanto}) {
+        for (float squeeze : squeezes) {
+            SwordButtons buttons;
+            Pad pad;
+            pad.leftTrigger = squeeze;
+            buttons.Update(sword, &pad);
+            const bool kept = KeepLeftTrigger(sword, &pad);
+            Check("lt: no squeeze reaches the game with a blade", kept && pad.leftTrigger == 0.0f);
+            Check("lt: an LT press is no LB", !pad.leftShoulder);
+            // The bow's hold of LT, put down after the sword: taken off as well.
+            pad.leftTrigger = 1.0f;
+            Check("lt: the mod's LT is taken off too",
+                  KeepLeftTrigger(sword, &pad) && pad.leftTrigger == 0.0f);
+        }
+    }
+    {
+        SwordButtons buttons;
+        Pad pad;
+        pad.leftTrigger = 0.6f;
+        pad.leftShoulder = true;  // the player's left grip as well
+        buttons.Update(held, &pad);
+        KeepLeftTrigger(held, &pad);
+        Check("lt: drawn, neither LT nor the grip's LB", pad.leftTrigger == 0.0f && !pad.leftShoulder);
+    }
+    for (const SwordState& sword : {stored, unknown}) {
+        Pad pad;
+        pad.leftTrigger = 0.7f;
+        Check("lt: without a blade it is left alone",
+              !KeepLeftTrigger(sword, &pad) && pad.leftTrigger == 0.7f);
+    }
+    {
+        Pad pad;
+        Check("lt: nothing to keep when it is up", !KeepLeftTrigger(held, &pad));
+    }
+    {
+        PadSources sources;
+        Pad pad;
+        pad.leftTrigger = 0.8f;
+        sources.Note("player", pad);
+        pad.leftTrigger = 0.0f;
+        sources.Note("sword", pad);
+        pad.leftTrigger = 1.0f;
+        pad.leftShoulder = true;
+        sources.Note("bow", pad);
+        sources.Note("gadgets", pad);
+        Check("sources: LT named by the step that put it down",
+              sources.lt() != nullptr && std::string(sources.lt()) == "bow");
+        Check("sources: LB too, the first step keeps it",
+              sources.lb() != nullptr && std::string(sources.lb()) == "bow");
+        pad.leftTrigger = 0.05f;
+        pad.leftShoulder = false;
+        sources.Note("last", pad);
+        Check("sources: up is null", sources.lt() == nullptr && sources.lb() == nullptr);
+    }
+}
+
 void TestButtons() {
     {
         SwordButtons buttons;
@@ -3044,6 +3123,7 @@ int main() {
     TestLost();
     TestMoving();
     TestButtons();
+    TestLeftTrigger();
     std::printf("native_draw: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

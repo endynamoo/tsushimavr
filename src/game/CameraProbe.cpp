@@ -2281,6 +2281,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     buttons.draw = out.pressDraw;
     const int press = out.drawTry >= 0 && out.drawTry < plan.count ? out.drawTry : 0;
     buttons.drawWith = plan.button[press];
+    buttons.tanto = g_tantoOut.load(std::memory_order_relaxed);  // LT kept (SwordButtons.h)
     xr::SetSword(buttons);
     // For the reins: how near each hand is to what its grip would take here.
     {
@@ -7114,6 +7115,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
             xr::SwordState buttons;
             buttons.known = true;
             buttons.stored = !out;
+            buttons.tanto = g_tantoOut.load(std::memory_order_relaxed);
             xr::SetSword(buttons);
         }
     }
