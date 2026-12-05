@@ -56,13 +56,12 @@ eye is drawn, so a view inside a mesh shows nothing instead of its inside.
 
 | Text | Effect |
 |---|---|
-| (no file) | on, **15 cm** |
+| (no file) | on, **45 cm (the owner: three times the first 15)** |
 | `near_cull <cm>` (or a bare number) | the near plane, 1 to 40 cm |
 | `game_cutscene` | in a cutscene in his eyes, the cutscene's own near plane again (A/B for cause 1) |
 | `off` | the game's near plane everywhere, as before this change |
 
-The hands and the sword: the game's own near plane in play is 10 cm, so 15 cm costs 5 cm.
-The hands and the held blade are nearer than 15 cm only when the controller touches the face
+The hands and the sword: the game's own near plane in play is 10 cm; 45 cm hides anything nearer, which may clip a hand or hilt held close to the face (`near_cull 15` was the first value).
 (the HMD's lenses are about 2 to 3 cm in front of the eyes, a controller held at the face is
 10 to 15 cm from them) [guess: not headset-checked]. If the hands or the hilt clip in the
 headset check, `near_cull 10` is the game's own value and was fine in play.

@@ -27,7 +27,7 @@ bool Near(float a, float b) { return std::fabs(a - b) < 1e-4f; }
 }  // namespace
 
 int main() {
-    // No file: on, 15 cm, the mod's near plane in cutscenes too.
+    // No file: on, 45 cm, the mod's near plane in cutscenes too.
     {
         const Settings s = Parse("");
         Check("default on", s.on);
@@ -54,14 +54,14 @@ int main() {
     {
         const Settings a = Parse("near_cull 0.5");
         Check("too near keeps default", Near(a.cm, kDefaultCm) && a.unknown == 1, a.cm);
-        const Settings b = Parse("near_cull 100");
+        const Settings b = Parse("near_cull 200");
         Check("too far keeps default", Near(b.cm, kDefaultCm) && b.unknown == 1, b.cm);
         const Settings c = Parse("banana");
         Check("unknown word", c.on && c.unknown == 1);
         const Settings d = Parse("near_cull off");
         Check("near_cull without a number", !d.on && d.unknown == 1);
         Check("nan", Near(Parse("nan").cm, kDefaultCm));
-        Check("bounds", ValidCm(kMinCm) && ValidCm(kMaxCm) && !ValidCm(0.0f) && !ValidCm(41.0f));
+        Check("bounds", ValidCm(kMinCm) && ValidCm(kMaxCm) && !ValidCm(0.0f) && !ValidCm(121.0f));
     }
     // Which near plane a SetNear call gets.
     {
