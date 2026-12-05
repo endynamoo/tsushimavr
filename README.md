@@ -388,3 +388,7 @@ is better for every report.
 
 <!-- CHANGELOG:BEGIN -->
 <!-- CHANGELOG:END -->
+
+## Available for contracting
+
+I'm available for independent, AI-assisted contracting: game modding, reverse engineering, VR, and tools. Reach me through my GitHub profile, [@endynamoo](https://github.com/endynamoo), or by opening an issue here.
