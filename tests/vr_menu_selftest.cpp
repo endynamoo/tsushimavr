@@ -888,9 +888,58 @@ void TestPointing() {
 // state file, the menu opened by itself with its strip, and Don't show again.
 void TestFirstOpening() {
     using vrmenu::FirstOpen;
-    // The wait: 5 s of continuous play, the hands free.
+    // Not during the prologue: 20 minutes of play in all, over starts, cutscenes not counted.
     {
         FirstOpen first;
+        bool fired = false;
+        for (int i = 0; i < static_cast<int>(19.0f * 60.0f / kFrame); ++i) {
+            fired = fired || first.Update(false, true, true, kFrame);
+            if (i % 600 == 0) fired = fired || first.Update(false, false, true, kFrame);  // cutscenes
+        }
+        Check("prologue: not in its first 19 minutes", !fired && !first.pastPrologue());
+        for (int i = 0; i < static_cast<int>(61.0f / kFrame); ++i) fired = fired || first.Update(false, true, true, kFrame);
+        Check("prologue: after 20 minutes of play in all", fired && first.pastPrologue());
+        // Over starts: 12 minutes, quit, 8 more.
+        std::string file;
+        FirstOpen one;
+        one.Start(vrmenu::PlayedFromText(file));
+        fired = false;
+        for (int i = 0; i < static_cast<int>(12.0f * 60.0f / kFrame); ++i) {
+            fired = one.Update(false, true, true, kFrame) || fired;
+            const float save = one.ToSave();
+            if (save >= 0.0f) file = vrmenu::WithPlayed(file, save);
+        }
+        Check("prologue: not in the first start", !fired);
+        Check("prologue: the minutes saved", vrmenu::PlayedFromText(file) >= 11.0f * 60.0f &&
+                                                 vrmenu::PlayedFromText(file) <= 12.0f * 60.0f);
+        FirstOpen two;
+        two.Start(vrmenu::PlayedFromText(file));
+        fired = false;
+        for (int i = 0; i < static_cast<int>(9.5f * 60.0f / kFrame) && !fired; ++i) {
+            fired = two.Update(false, true, true, kFrame);
+            const float save = two.ToSave();
+            if (save >= 0.0f) file = vrmenu::WithPlayed(file, save);
+        }
+        Check("prologue: opens in the second start, past 20 minutes in all",
+              fired && two.total() >= vrmenu::kPrologueS && two.total() <= vrmenu::kPrologueS + 61.0f);
+        Check("prologue: saved as it opens", vrmenu::PlayedFromText(file) >= vrmenu::kPrologueS - 1.0f);
+        // The state file's played_s=.
+        Check("played: none is 0", vrmenu::PlayedFromText("") == 0.0f && vrmenu::PlayedFromText("guide_seen=1\n") == 0.0f);
+        Check("played: read", vrmenu::PlayedFromText("a=1\r\nplayed_s=754\r\n") == 754.0f);
+        Check("played: junk is 0", vrmenu::PlayedFromText("played_s=x\n") == 0.0f &&
+                                       vrmenu::PlayedFromText("played_s=-5\n") == 0.0f &&
+                                       vrmenu::PlayedFromText("played_s=12x\n") == 0.0f);
+        const std::string both = vrmenu::WithPlayed(vrmenu::WithGuideSeen("played_s=3\n"), 90.7f);
+        Check("played: one line, the others kept", both == "guide_seen=1\nplayed_s=90\n" &&
+                                                       vrmenu::GuideSeenFromText(both));
+        FirstOpen junk;
+        junk.Start(-3.0f);
+        Check("played: a bad number starts at 0", junk.total() == 0.0f);
+    }
+    // The wait past the prologue: 5 s of continuous play, the hands free.
+    {
+        FirstOpen first;
+        first.Start(vrmenu::kPrologueS);  // past the prologue
         bool fired = false;
         for (int i = 0; i < static_cast<int>(4.9f / kFrame); ++i) fired = fired || first.Update(false, true, true, kFrame);
         Check("first: not before 5 s of play", !fired);
@@ -903,6 +952,7 @@ void TestFirstOpening() {
     // A cutscene or the loading camera starts the wait again.
     {
         FirstOpen first;
+        first.Start(vrmenu::kPrologueS);  // past the prologue
         bool fired = false;
         for (int round = 0; round < 3; ++round) {
             for (int i = 0; i < static_cast<int>(4.0f / kFrame); ++i) fired = fired || first.Update(false, true, true, kFrame);
@@ -915,11 +965,13 @@ void TestFirstOpening() {
     // A hitch (a load) is not play.
     {
         FirstOpen first;
+        first.Start(vrmenu::kPrologueS);  // past the prologue
         Check("first: a 10 s frame counts 0.1 s", !first.Update(false, true, true, 10.0f) && first.played() < 0.11f);
     }
     // Busy hands: it waits past 5 s until they are free.
     {
         FirstOpen first;
+        first.Start(vrmenu::kPrologueS);  // past the prologue
         bool fired = false;
         for (int i = 0; i < static_cast<int>(8.0f / kFrame); ++i) fired = fired || first.Update(false, true, false, kFrame);
         Check("first: not while the hands are busy", !fired);
@@ -928,10 +980,12 @@ void TestFirstOpening() {
     // Seen: never; opened by clap first: not again this start.
     {
         FirstOpen first;
+        first.Start(vrmenu::kPrologueS);  // past the prologue
         bool fired = false;
         for (int i = 0; i < static_cast<int>(10.0f / kFrame); ++i) fired = fired || first.Update(true, true, true, kFrame);
         Check("first: guide_seen=1, never", !fired);
         FirstOpen clapped;
+        clapped.Start(vrmenu::kPrologueS);  // past the prologue
         clapped.Shown();
         for (int i = 0; i < static_cast<int>(10.0f / kFrame); ++i) fired = fired || clapped.Update(false, true, true, kFrame);
         Check("first: opened by clap first, not by itself too", !fired);
@@ -1082,6 +1136,7 @@ void TestFirstOpening() {
             int openings = 0;
             for (int start = 0; start < 3; ++start) {
                 FirstOpen first;
+                first.Start(vrmenu::kPrologueS);  // past the prologue
                 const bool seen = vrmenu::GuideSeenFromText(file);
                 bool fired = false;
                 for (int i = 0; i < static_cast<int>(6.0f / kFrame); ++i) fired = fired || first.Update(seen, true, true, kFrame);
