@@ -62,9 +62,6 @@ eye is drawn, so a view inside a mesh shows nothing instead of its inside.
 | `off` | the game's near plane everywhere, as before this change |
 
 The hands and the sword: the game's own near plane in play is 10 cm; 45 cm hides anything nearer, which may clip a hand or hilt held close to the face (`near_cull 15` was the first value).
-(the HMD's lenses are about 2 to 3 cm in front of the eyes, a controller held at the face is
-10 to 15 cm from them) [guess: not headset-checked]. If the hands or the hilt clip in the
-headset check, `near_cull 10` is the game's own value and was fine in play.
 
 Log: `near: View::SetNear +0x8074C0 hooked` at start, `near: settings (the defaults): ON, near
 plane 15.0 cm ...`, and `near: the game asks X cm for the view (play | a cutscene in Jin's
