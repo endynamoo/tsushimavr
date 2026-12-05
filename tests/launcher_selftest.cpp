@@ -945,6 +945,10 @@ void TestSource(const char* root) {
         }
     }
     Check("source: switches found", found.size() > 100);
+    // The frozen tutorial's buttons (FreezePrompt.h) have no switch file: nothing to ship or remove.
+    const std::string freeze = ReadAll(fs::path(root) / "src" / "xr" / "FreezePrompt.h");
+    Check("source: FreezePrompt.h found", !freeze.empty());
+    Check("source: FreezePrompt has no switch file", freeze.find(".txt\"") == std::string::npos);
     // And every development switch is one the mod reads (a stale name is taken out).
     for (const wchar_t* f : DevSwitches()) {
         if (!found.count(Narrow(f))) std::printf("  a development switch the mod does not read: %s\n", Narrow(f).c_str());
@@ -969,6 +973,32 @@ void TestNoProbesShipped() {
         Check("ship: nothing named probe, trace or scan is on by default",
               name.find(L"probe") == std::wstring::npos && name.find(L"trace") == std::wstring::npos &&
                   name.find(L"scan") == std::wstring::npos);
+    }
+    // The switch files of 2026-12-04 are development knobs: the mod is on without them
+    // (ViewNear.h, SteadyRender.h, Sneak.h), so a player's install never has one. Each is a
+    // development switch, never a setting or a diagnostic, so the launcher never writes it.
+    for (const wchar_t* knob : {L"view_near.txt", L"cutscene_dof.txt", L"sneak.txt"}) {
+        bool dev = false;
+        for (const wchar_t* d : DevSwitches()) dev = dev || std::wcscmp(d, knob) == 0;
+        Check("ship: today's knobs are development switches", dev);
+        Check("ship: today's knobs are not diagnostics", FindDebug(knob) == nullptr);
+        for (const Setting& s : Settings()) {
+            Check("ship: today's knobs are not settings", std::wcscmp(s.file, knob) != 0);
+        }
+    }
+    // hud.txt's keys for the prompts in the world (prompts, fight_clean, fight_radius,
+    // prompts_ease: WorldUi.h) are on without the file: it is not in the tested settings, the
+    // launcher makes it empty, and no tested setting's text carries those keys.
+    const Setting* hud = nullptr;
+    for (const Setting& s : Settings()) {
+        if (std::wcscmp(s.file, L"hud.txt") == 0) hud = &s;
+    }
+    Check("ship: hud.txt is a setting", hud != nullptr);
+    Check("ship: hud.txt is not in the tested settings", hud && !hud->tested && hud->content == nullptr);
+    for (const Setting& s : Settings()) {
+        if (!s.tested || !s.content) continue;
+        Check("ship: no tested text has the prompts' keys",
+              std::strstr(s.content, "prompts") == nullptr && std::strstr(s.content, "fight_") == nullptr);
     }
 }
 

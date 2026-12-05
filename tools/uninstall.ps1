@@ -171,6 +171,17 @@ $launcherData = Join-Path $env:LOCALAPPDATA 'TsushimaVR'
 if ($env:LOCALAPPDATA -and (Test-Path -LiteralPath $launcherData)) {
     Remove-Item -LiteralPath $launcherData -Recurse -Force; $removed++
 }
+# The mod's preview of the headset's image (HeadTracking.cpp WritePreviewBmp), in %TEMP%.
+if ($env:TEMP) {
+    $preview = Join-Path $env:TEMP 'tsushimavr'
+    foreach ($name in 'xr_preview.bmp', 'xr_preview.tmp') {
+        $path = Join-Path $preview $name
+        if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force; $removed++ }
+    }
+    if ((Test-Path -LiteralPath $preview) -and -not (Get-ChildItem -LiteralPath $preview -Force)) {
+        Remove-Item -LiteralPath $preview -Force
+    }
+}
 if ((Test-Path -LiteralPath $docs) -and -not (Get-ChildItem -LiteralPath $docs -Force)) {
     Remove-Item -LiteralPath $docs -Force
 }

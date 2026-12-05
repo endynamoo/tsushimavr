@@ -170,7 +170,7 @@ report**).
 Close the game, then press **Uninstall...** in the launcher's **Settings**, **Help and
 logs**, or double-click `TsushimaVR-uninstall.bat` in the game folder. It puts back your own
 graphics settings and removes the mod's files, the launcher's backups and
-`%LOCALAPPDATA%\TsushimaVR` (its log and downloads). The ASI loader (`d3d12.dll`) is removed too, unless another mod
+`%LOCALAPPDATA%\TsushimaVR` (its log and downloads), and the mod's preview image in `%TEMP%\tsushimavr`. The ASI loader (`d3d12.dll`) is removed too, unless another mod
 still needs it. ViGEmBus stays installed, as other programs use
 them: remove them in Windows' **Installed apps** if nothing else needs them.
 
