@@ -22,7 +22,7 @@ the other way round:
 ## Settings
 
 `intro_horde.txt`, on by default (launcher Combat tab, `tested` = true, removed by
-`tools/uninstall.ps1`). Default text `20 24 2 60 3 4 6 60 5 1` (was `16 24 2 60 3 4 6 60 3 1` until bout 160; an existing intro_horde.txt keeps its own numbers):
+`tools/uninstall.ps1`). Default text `10 14 1 72 3 2 8 20 5 1` (bout 162: lowered for frame rate; was `20 24 2 60 3 4 6 60 5 1`) (was `16 24 2 60 3 4 6 60 3 1` until bout 160; an existing intro_horde.txt keeps its own numbers):
 
 | # | Name | Default | Range | What |
 |---|---|---|---|---|

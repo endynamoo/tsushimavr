@@ -73,15 +73,17 @@ inline constexpr uintptr_t kClock = 0x149EDF4;      // 1440 a second, counts whi
 //
 // "<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most> <ally harm> <keep>",
 // all optional.
+// The owner, bout 162: "a little more than default; the performance is tanking": 10/14, and no
+// new enemies under 72 fps.
 struct Settings {
-    int enemies = 20;       // Mongols near Jin in a big battle, however many allies are left (was 16)
-    int cap = 24;           // the most enemies alive near Jin at once, with the game's own
-    float ratio = 2.0f;     // and at least this many for each of Jin and his allies
-    float minFps = 60.0f;   // no new enemies while the game makes fewer frames a second
+    int enemies = 10;       // Mongols near Jin in a big battle, however many allies are left (was 16)
+    int cap = 14;           // the most enemies alive near Jin at once, with the game's own
+    float ratio = 1.0f;     // and at least this many for each of Jin and his allies
+    float minFps = 72.0f;   // no new enemies while the game makes fewer frames a second
     int minAllies = 3;      // a big battle: at least this many allies fought near Jin
-    int wave = 4;           // the most added at once
-    float gap = 6.0f;       // seconds from one wave to the next
-    int most = 60;          // the most added in one fight
+    int wave = 2;           // the most added at once
+    float gap = 8.0f;       // seconds from one wave to the next
+    int most = 20;          // the most added in one fight
     float allyHarm = 5.0f;  // the Mongols' hits on samurai allies do this many times the damage (was 3)
     int keep = 1;           // the last this many allies near Jin take only the game's damage
 };

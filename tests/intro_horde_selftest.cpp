@@ -28,11 +28,11 @@ int main() {
     {
         const h::Settings d = h::Parse("");
         Check("settings: defaults",
-              d.enemies == 20 && d.cap == 24 && d.ratio == 2.0f && d.minFps == 60.0f &&
-                  d.minAllies == 3 && d.wave == 4 && d.gap == 6.0f && d.most == 60 &&
+              d.enemies == 10 && d.cap == 14 && d.ratio == 1.0f && d.minFps == 72.0f &&
+                  d.minAllies == 3 && d.wave == 2 && d.gap == 8.0f && d.most == 20 &&
                   d.allyHarm == 5.0f && d.keep == 1);
-        Check("settings: null is the defaults", h::Parse(nullptr).cap == 24);
-        const h::Settings launcher = h::Parse("20 24 2 60 3 4 6 60 5 1\n");
+        Check("settings: null is the defaults", h::Parse(nullptr).cap == 14);
+        const h::Settings launcher = h::Parse("10 14 1 72 3 2 8 20 5 1\n");
         Check("settings: the launcher's text is the defaults",
               launcher.enemies == d.enemies && launcher.cap == d.cap && launcher.ratio == d.ratio &&
                   launcher.minFps == d.minFps && launcher.minAllies == d.minAllies &&
@@ -59,7 +59,7 @@ int main() {
                                                          h::Parse("15.6 21.4").cap == 21);
         Check("settings: harm 1 is the game's damage", h::Parse("16 24 2 60 3 4 6 60 1").allyHarm == 1.0f);
         Check("settings: an eleventh number is ignored",
-              h::Parse("20 24 2 60 3 4 6 60 5 1 77").keep == 1);
+              h::Parse("10 14 1 72 3 2 8 20 5 1 77").keep == 1);
     }
 
     // Big battles
@@ -74,8 +74,8 @@ int main() {
     // How many: the player is outnumbered, the allies do not set the number
     {
         // 16 at least (the old default; 20 now), 2 for each of Jin and his allies, at most 24
-        const h::Settings s = h::Parse("16");
-        Check("target: the default is 20 now", h::Target(h::Settings{}, true, 0) == 20);
+        const h::Settings s = h::Parse("16 24 2 60 3 4 6 60 5 1");
+        Check("target: the default is 10 now (bout 162: performance)", h::Target(h::Settings{}, true, 0) == 10);
         Check("target: not a big battle, none", h::Target(s, false, 8) == 0);
         Check("target: 3 allies, 16 (2 x 4 is fewer)", h::Target(s, true, 3) == 16);
         Check("target: every ally fallen, still 16", h::Target(s, true, 0) == 16);
@@ -252,7 +252,7 @@ int main() {
 
         h::FrameRate fast;
         for (int i = 0; i < 60; ++i) fast.Add(10.0);  // 100 fps
-        const h::Settings s;
+        const h::Settings s = h::Parse("20 24 2 60 3 4 6 60 5 1");  // the old numbers these were written for
         Check("due: the first wave at once", h::WaveDue(s, fast, 100000, 0));
         Check("due: not 5 s after the last", !h::WaveDue(s, fast, 105000, 100000));
         Check("due: 6 s after the last", h::WaveDue(s, fast, 106000, 100000));
@@ -291,7 +291,7 @@ int main() {
 
     // Why an ally hit was not made harder (bout 160: 0 made harder, nothing said why).
     {
-        const h::Settings s;
+        const h::Settings s = h::Parse("20 24 2 60 3 4 6 60 5 1");  // the old numbers these were written for
         h::AllyHit hit;
         hit.big = true;
         hit.alliesNear = 5;
