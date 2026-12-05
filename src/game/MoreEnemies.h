@@ -143,7 +143,6 @@ void SetHorde(bool on, const horde::Settings& settings);
 void HordeTick(const float eye[3], float yaw, bool playing);
 // A story big battle is on (intro_horde.txt): Jin's hits on its Mongols do less (they are
 // tougher), and the allies fall at a touch (the owner, bout 167: "just Jin and the other guy").
-bool HordeBigBattle();
 inline constexpr float kHordeTough = 3.0f;  // Jin's damage on story-battle enemies, divided
 // The game's damage function (HitLog.cpp's hook at its start, any thread): in a big battle a
 // Mongol's hit on a samurai ally near Jin does <ally harm> times the damage (IntroHorde.h

@@ -1132,6 +1132,4 @@ void Set(bool on, const Settings& settings) {
         groups, kMostLive, g_poolHook ? "" : " (NOT ready)");
 }
 
-bool HordeBigBattle() { return g_harmBig.load(std::memory_order_relaxed); }
-
 }  // namespace tsv::enemies
