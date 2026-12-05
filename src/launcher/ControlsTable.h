@@ -67,13 +67,15 @@ inline const wchar_t* ContextName(Context c) {
 enum class Hand : uint8_t { None, Left, Right, Both, Either };
 
 // The part of the controller that the icon lights up.
-enum class Part : uint8_t { None, Grip, Trigger, Stick, StickClick, ThumbRest, A, B, X, Y, Menu };
+// XY: both of the left's buttons; DPad: the game's D-pad, the right stick held in and the left
+// stick pushed; GripTrigger: the grip and the trigger together (the prayer clap).
+enum class Part : uint8_t { None, Grip, Trigger, Stick, StickClick, ThumbRest, A, B, X, Y, Menu, XY, DPad, GripTrigger };
 
 // Where on Jin's body (or near it) the hand goes: the small body icon marks it. Seen from
 // behind, so the player's left is on the left.
 enum class Spot : uint8_t {
     None, Mouth, Hilt, LeftHip, RightHip, LeftShoulder, RightShoulder, LeftForearm, RightChest,
-    Blade, Reins
+    Blade, Reins, Waist
 };
 
 // The motion, when there is no body spot to show.
@@ -123,7 +125,7 @@ inline constexpr Control kControls[] = {
      Hand::Right, Part::Stick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"turn.gif"},
     {Group::Basics, L"Look", L"Turn your head", L"Camera",
      Hand::None, Part::None, Spot::None, Motion::Look, nullptr, Status::Tested, Default::On, L"look.gif"},
-    {Group::Basics, L"Run", L"Click left stick", L"L3",
+    {Group::Basics, L"Run", L"Press left stick in", L"L3",
      Hand::Left, Part::StickClick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"run.gif"},
     {Group::Basics, L"Jump, climb", L"A button", L"A",
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"jump-climb.gif"},
@@ -131,12 +133,12 @@ inline constexpr Control kControls[] = {
      Hand::Left, Part::Y, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"interact.gif"},
     {Group::Basics, L"Crouch", L"Crouch for real", L"None, looks only",
      Hand::None, Part::None, Spot::None, Motion::Crouch, L"no_leg_follow.txt", Status::Tested, Default::On, L"crouch.gif"},
-    {Group::Basics, L"D-pad", L"Right click held, left stick", L"D-pad",
-     Hand::Both, Part::StickClick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
-    {Group::Basics, L"R3", L"Tap right stick click", L"R3",
+    {Group::Basics, L"D-pad", L"Hold right stick in, tilt left", L"D-pad",
+     Hand::Both, Part::DPad, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
+    {Group::Basics, L"R3", L"Tap the right stick in", L"R3",
      Hand::Right, Part::StickClick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
     // --- Comfort -----------------------------------------------------------------------------
-    {Group::Comfort, L"Recenter", L"Hold right stick click", L"None",
+    {Group::Comfort, L"Recenter", L"Hold right stick in", L"None",
      Hand::Right, Part::StickClick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"recenter.gif"},
     {Group::Comfort, L"Calibrate", L"Arms out in a T at start", L"None",
      Hand::None, Part::None, Spot::None, Motion::TPose, L"no_calibration_prompt.txt", Status::New, Default::On, L"calibrate.gif"},
@@ -151,7 +153,7 @@ inline constexpr Control kControls[] = {
      Hand::Right, Part::Grip, Spot::Hilt, Motion::None, L"no_sword_draw.txt", Status::Tested, Default::On, L"draw-sword.gif"},
     {Group::Sword, L"Hold scabbard", L"Left grip on the scabbard", L"None",
      Hand::Left, Part::Grip, Spot::LeftHip, Motion::None, L"no_sword_draw.txt", Status::Tested, Default::On, L"hold-scabbard.gif"},
-    {Group::Sword, L"Thumb push", L"Left stick click on scabbard", L"None",
+    {Group::Sword, L"Thumb push", L"Left stick in, at scabbard", L"None",
      Hand::Left, Part::StickClick, Spot::LeftHip, Motion::None, L"no_sword_draw.txt", Status::Tested, Default::On, L"thumb-push.gif"},
     {Group::Sword, L"Mushin", L"Hold scabbard, push hilt up", L"None",
      Hand::Left, Part::Stick, Spot::LeftHip, Motion::Push, L"mushin.txt", Status::New, Default::On, L"mushin.gif"},
@@ -177,6 +179,8 @@ inline constexpr Control kControls[] = {
      Hand::Right, Part::Grip, Spot::None, Motion::Drop, L"no_blade_stick.txt", Status::Tested, Default::On, L"plant-sword.gif"},
     {Group::Sword, L"Wipe blade", L"Left trigger on blade, slide", L"D-pad right + right stick",
      Hand::Left, Part::Trigger, Spot::Blade, Motion::Slide, L"blade_wipe.txt", Status::New, Default::On, L"wipe-blade.gif"},
+    {Group::Sword, L"Draw tanto", L"Crouch, grip at waist, pull", L"None",
+     Hand::Right, Part::Grip, Spot::Waist, Motion::Pull, L"tanto.txt", Status::New, Default::On, L"draw-tanto.gif"},
     // --- Defence -----------------------------------------------------------------------------
     {Group::Defence, L"Block", L"Blade across the attack", L"LB",
      Hand::Right, Part::Grip, Spot::None, Motion::Still, L"game_parry.txt", Status::Tested, Default::On, L"block.gif"},
@@ -214,7 +218,7 @@ inline constexpr Control kControls[] = {
      Hand::Either, Part::Grip, Spot::None, Motion::Drop, L"reins.txt", Status::New, Default::On, L"let-go.gif"},
     {Group::Horse, L"Dismount", L"Y button", L"Y",
      Hand::Left, Part::Y, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"dismount.gif"},
-    {Group::Horse, L"Stick steer", L"Left stick, it always wins", L"Left stick",
+    {Group::Horse, L"Stick steer", L"Left stick beats the reins", L"Left stick",
      Hand::Left, Part::Stick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"stick-steer.gif"},
     {Group::Horse, L"Stick back up", L"Left stick straight back", L"None",
      Hand::Left, Part::Stick, Spot::None, Motion::Back, L"no_horse_back.txt", Status::Tested, Default::On, L"stick-back-up.gif"},
@@ -227,7 +231,7 @@ inline constexpr Control kControls[] = {
      Hand::Left, Part::Grip, Spot::LeftShoulder, Motion::None, L"vr_bow.txt", Status::New, Default::On, L"take-bow.gif"},
     {Group::Bow, L"Take arrow", L"Right grip at right hip", L"None",
      Hand::Right, Part::Grip, Spot::RightHip, Motion::None, L"vr_bow.txt", Status::Changing, Default::On, L"take-arrow.gif"},
-    {Group::Bow, L"Draw", L"Arrow to the string, pull", L"RT",
+    {Group::Bow, L"Draw bow", L"Arrow to the string, pull", L"RT",
      Hand::Right, Part::Grip, Spot::None, Motion::Back, L"vr_bow.txt", Status::New, Default::On, L"draw.gif"},
     {Group::Bow, L"Aim", L"Point the bow", L"Right stick",
      Hand::Left, Part::Grip, Spot::None, Motion::Push, L"vr_bow.txt", Status::New, Default::On, L"aim.gif"},
@@ -252,7 +256,9 @@ inline constexpr Control kControls[] = {
      Hand::Right, Part::Grip, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"chosen-tool.gif"},
     // --- Menus -------------------------------------------------------------------------------
     {Group::Menus, L"Motion guide", L"Prayer clap at your chest", L"None",
-     Hand::Both, Part::Trigger, Spot::None, Motion::None, L"no_vr_menu.txt", Status::New, Default::On},
+     Hand::Both, Part::GripTrigger, Spot::None, Motion::None, L"no_vr_menu.txt", Status::New, Default::On, L"motion-guide.gif"},
+    {Group::Menus, L"Skip cutscene", L"Hold A button for 2 s", L"None",
+     Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::New, Default::On, L"skip-cutscene.gif"},
     {Group::Menus, L"Pause, map", L"Left menu button", L"Start",
      Hand::Left, Part::Menu, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
     {Group::Menus, L"Choose", L"A button", L"A",
@@ -260,7 +266,7 @@ inline constexpr Control kControls[] = {
     {Group::Menus, L"Back", L"B button", L"B",
      Hand::Right, Part::B, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
     {Group::Menus, L"X, Y", L"X and Y buttons", L"X, Y",
-     Hand::Left, Part::X, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
+     Hand::Left, Part::XY, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
     {Group::Menus, L"Tabs", L"Grips", L"LB, RB",
      Hand::Both, Part::Grip, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
     {Group::Menus, L"Triggers", L"Triggers", L"LT, RT",

@@ -3,9 +3,19 @@
 // of the launcher's, the lines short enough for their column) and the controls_seen flag that
 // opens the page once, before the first Play (its round trip through the State file), and the
 // cards' clips (ControlClips.h): the names, where they are looked for, the card grid, the GIF
-// frame delays and their playback.
+// frame delays and their playback; and each card's picture (ControlArt.h): the parts it lights
+// on which hand, the let-go mark, both hands always drawn, and where it all goes.
+//
+//   build\bin\controls_guide_selftest.exe [--art <folder> <height>]
+//
+// With --art, it writes each row's picture (the headset guide's size: `height` pixels, white on
+// black, a .pgm named by the row's index) and art.txt (per row: the index, body or hands, and
+// whether the left and the right are used) for tools/vr_menu_image.py, and runs no checks.
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
@@ -13,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "launcher/ControlArt.h"
 #include "launcher/ControlClips.h"
 #include "launcher/ControlsTable.h"
 #include "launcher/LauncherCore.h"
@@ -188,7 +199,12 @@ void TestClips() {
     }
     Check("clips: most controls have one", with >= kControlCount * 3 / 4);
     for (const Control& c : kControls) {
-        if (c.group == Group::Menus) Check("clips: menus show the controller", c.clip == nullptr);
+        // The menus' plain buttons show the controller; the motion guide and the cutscene skip
+        // were recorded (build\clips_controls).
+        if (c.group == Group::Menus && c.clip) {
+            Check("clips: menus show the controller, but the guide and the skip",
+                  std::wcscmp(c.clip, L"motion-guide.gif") == 0 || std::wcscmp(c.clip, L"skip-cutscene.gif") == 0);
+        }
         if (std::wcscmp(c.label, L"Draw sword") == 0) {
             Check("clips: draw sword", c.clip && std::wcscmp(c.clip, L"draw-sword.gif") == 0);
         }
@@ -327,12 +343,258 @@ void TestClips() {
     }
 }
 
+const controls::Control& Row(const wchar_t* label) {
+    for (const controls::Control& c : controls::kControls) {
+        if (std::wcscmp(c.label, label) == 0) return c;
+    }
+    std::printf("FAIL no row %ls\n", label);
+    return controls::kControls[0];
+}
+
+uint16_t LitOn(const wchar_t* label, int side) { return controlart::ArtOf(Row(label)).hands[side].parts; }
+
+
+void TestArt() {
+    using namespace controls;
+    using namespace controlart;
+    namespace co = controlleroverlay;
+    // Build still makes the shapes in the order ControlArt.h names them.
+    {
+        co::Shape shapes[co::kMaxShapes];
+        co::Box box{0.0f, 0.0f, 1.0f};
+        Check("art: Build's left has 12 shapes", co::Build(co::Hand{}, 0, box, true, shapes) == kBuiltLeft);
+        Check("art: Build's right has 11", co::Build(co::Hand{}, 1, box, true, shapes) == kBuiltLeft - 1);
+        co::Hand menu;
+        menu.menu = true;
+        co::Build(menu, 0, box, true, shapes);
+        Check("art: the menu is the last shape", shapes[kMenuShape].fill[3] > 0.9f && shapes[kMenuShape].hx < 5.0f);
+        co::Hand grip;
+        grip.grip = 1.0f;
+        co::Build(grip, 0, box, true, shapes);
+        Check("art: the grip shape", shapes[kGripShape].fill[3] > 0.9f && shapes[kGripShape].level == 1.0f);
+    }
+    // Every row: a body figure, or both controllers with at least one hand lit; tags short.
+    for (const Control& c : kControls) {
+        const Art a = ArtOf(c);
+        if (c.hand == Hand::None || c.part == Part::None) {
+            Check("art: a motion of the body is a figure", a.body && !a.hands[0].used && !a.hands[1].used);
+        } else {
+            Check("art: a controller row lights a hand", !a.body && (a.hands[0].used || a.hands[1].used));
+            Check("art: a used hand has a part", (!a.hands[0].used || a.hands[0].parts) &&
+                                                     (!a.hands[1].used || a.hands[1].parts));
+        }
+        Check("art: an action tag", a.actionTag && Words(a.actionTag) >= 1 && Words(a.actionTag) <= 3);
+        if (a.spotTag) Check("art: a spot tag is a word", Words(a.spotTag) == 1);
+        Check("art: a spot has a tag", (c.spot == Spot::None) == (a.spotTag == nullptr));
+        // The let-go mark exactly on the let-go rows.
+        Check("art: let go is a drop", a.letGo == (c.motion == Motion::Drop && !a.body));
+        // Both controllers drawn, the left on the left, never overlapping.
+        const ArtPlace p = PlaceArt(a.body, {0, 0, 360, 200}, 14, 18, 96);
+        Check("art: placed", p.draw);
+        Check("art: left then right", p.boxes[0].x + p.boxes[0].width() <= p.boxes[1].x);
+        // Drawn: the shapes fit their array.
+        co::Shape shapes[kMaxShapes];
+        const int n = BuildArt(a, p, shapes);
+        Check("art: shapes", n > 0 && n <= kMaxShapes);
+    }
+    // The rows the review named.
+    Check("art: jump is A on the right", LitOn(L"Jump, climb", 1) == kPrimary && LitOn(L"Jump, climb", 0) == 0);
+    Check("art: interact is Y on the left", LitOn(L"Interact", 0) == kSecondary && LitOn(L"Interact", 1) == 0);
+    Check("art: X, Y lights both", LitOn(L"X, Y", 0) == (kPrimary | kSecondary));
+    Check("art: dodge is B", LitOn(L"Dodge, roll", 1) == kSecondary);
+    Check("art: pause is the left menu", LitOn(L"Pause, map", 0) == kMenu && LitOn(L"Pause, map", 1) == 0);
+    Check("art: the D-pad: right in, left pushed", LitOn(L"D-pad", 1) == kStickClick && LitOn(L"D-pad", 0) == kStick);
+    Check("art: run is the left stick in", LitOn(L"Run", 0) == kStickClick);
+    Check("art: move tilts the left stick", LitOn(L"Move", 0) == kStick && ArtOf(Row(L"Move")).hands[0].stickY > 0.5f);
+    Check("art: turn tilts the right stick", LitOn(L"Turn", 1) == kStick);
+    Check("art: stick back up points back", ArtOf(Row(L"Stick back up")).hands[0].stickY < -0.5f);
+    Check("art: wipe is the left trigger", LitOn(L"Wipe blade", 0) == kTrigger && LitOn(L"Wipe blade", 1) == 0);
+    Check("art: heal is the right trigger", LitOn(L"Heal", 1) == kTrigger);
+    Check("art: the triggers row lights both", LitOn(L"Triggers", 0) == kTrigger && LitOn(L"Triggers", 1) == kTrigger);
+    Check("art: the clap: grips and triggers, both",
+          LitOn(L"Motion guide", 0) == (kGrip | kTrigger) && LitOn(L"Motion guide", 1) == (kGrip | kTrigger));
+    Check("art: the standoff's thumb rest", LitOn(L"Start standoff", 0) == kRest);
+    Check("art: draw sword is the right grip", LitOn(L"Draw sword", 1) == kGrip && LitOn(L"Draw sword", 0) == 0);
+    Check("art: two hands lights both grips", LitOn(L"Two hands", 0) == kGrip && LitOn(L"Two hands", 1) == kGrip);
+    Check("art: either hand lights both", LitOn(L"Call horse", 0) == kRest && LitOn(L"Call horse", 1) == kRest);
+    Check("art: skip is A", LitOn(L"Skip cutscene", 1) == kPrimary);
+    for (const wchar_t* label : {L"Drop sword", L"Shoot", L"Put back", L"Put bow away", L"Let go"}) {
+        Check("art: let go rows", ArtOf(Row(label)).letGo);
+    }
+    for (const wchar_t* label : {L"Draw sword", L"Block", L"Take bow", L"Pause, map"}) {
+        Check("art: press rows", !ArtOf(Row(label)).letGo);
+    }
+    for (const wchar_t* label : {L"Walk", L"Look", L"Crouch", L"Calibrate"}) {
+        Check("art: body rows", ArtOf(Row(label)).body);
+    }
+    // Look-alike grips told apart by where.
+    Check("art: hip, back, chest, scabbard",
+          std::wcscmp(ArtOf(Row(L"Take arrow")).spotTag, L"hip") == 0 &&
+              std::wcscmp(ArtOf(Row(L"Take bow")).spotTag, L"back") == 0 &&
+              std::wcscmp(ArtOf(Row(L"Sticky bomb")).spotTag, L"chest") == 0 &&
+              std::wcscmp(ArtOf(Row(L"Hold scabbard")).spotTag, L"scabbard") == 0);
+    Check("art: swing and thrust differ", std::wcscmp(ArtOf(Row(L"Light attack")).actionTag,
+                                                      ArtOf(Row(L"Stab")).actionTag) != 0);
+    Check("art: a let-go row says so", std::wcscmp(ArtOf(Row(L"Shoot")).actionTag, L"let go") == 0);
+
+    // Drawn: a pressed part is filled white and ringed amber; let go, an amber outline, no
+    // fill, and an arrow; the unused hand is outlines only, dim.
+    {
+        const ArtPlace p = PlaceArt(false, {0, 0, 400, 220}, 14, 18, 96);
+        co::Shape shapes[kMaxShapes];
+        const Art press = ArtOf(Row(L"Draw sword"));
+        const int n = BuildArt(press, p, shapes);
+        const co::Shape& rightGrip = shapes[kBuiltLeft + kGripShape];
+        Check("draw: pressed is filled", rightGrip.fill[3] > 0.9f && rightGrip.level == 1.0f);
+        Check("draw: pressed has a ring", n == kBuiltLeft + (kBuiltLeft - 1) + 1 && shapes[n - 1].fill[3] == 0.0f &&
+                                              shapes[n - 1].line[0] == kAmber[0] && shapes[n - 1].hx > rightGrip.hx);
+        Check("draw: the unused hand is dim", shapes[kHandle].line[3] < co::kLineAlpha &&
+                                                  shapes[kGripShape].fill[3] == 0.0f);
+        const Art drop = ArtOf(Row(L"Drop sword"));
+        const int m = BuildArt(drop, p, shapes);
+        const co::Shape& out = shapes[kBuiltLeft + kGripShape];
+        Check("draw: let go is not filled", out.fill[3] == 0.0f || out.level == 0.0f);
+        Check("draw: let go is outlined amber", out.line[0] == kAmber[0] && out.line[2] == kAmber[2] && out.stroke > 0.0f);
+        Check("draw: let go has the arrow", m == kBuiltLeft + (kBuiltLeft - 1) + 3);
+        // The arrow points up: its tip above its foot, inside the right controller's box.
+        const co::Shape& shaft = shapes[m - 3];
+        Check("draw: the arrow is upright", std::fabs(std::sin(shaft.angle)) < 0.01f && shaft.hy > shaft.hx);
+        Check("draw: the arrow in its box", shaft.cx >= p.boxes[1].x && shaft.cx <= p.boxes[1].x + p.boxes[1].width());
+        // The menu button, lit, is bigger than the overlay's and ringed twice as far.
+        const Art pause = ArtOf(Row(L"Pause, map"));
+        BuildArt(pause, p, shapes);
+        co::Shape plain[co::kMaxShapes];
+        co::Build(co::Hand{}, 0, p.boxes[0], true, plain);
+        Check("draw: the menu mark is larger", shapes[kMenuShape].hx > plain[kMenuShape].hx * 1.5f);
+    }
+    // Pixels: the CPU copy lights the pressed grip white and leaves an idle one dark.
+    {
+        const int w = 240, h = 160;
+        const ArtPlace p = PlaceArt(false, {0, 0, static_cast<float>(w), static_cast<float>(h)}, 12, 16, 80);
+        co::Shape shapes[kMaxShapes];
+        const int n = BuildArt(ArtOf(Row(L"Two hands")), p, shapes);
+        std::vector<float> rgb(static_cast<size_t>(w) * h * 3);
+        const float under[3] = {0.14f, 0.15f, 0.17f};
+        Rasterize(shapes, n, w, h, under, rgb.data());
+        const auto at = [&](float x, float y) {
+            return rgb[(static_cast<size_t>(y) * w + static_cast<size_t>(x)) * 3 + 2];
+        };
+        const co::Shape& left = shapes[kGripShape];
+        const co::Shape& right = shapes[kBuiltLeft + 1 + kGripShape];  // after the left's ring
+        Check("pixels: both grips white", at(left.cx, left.cy) > 0.8f && at(right.cx, right.cy) > 0.8f);
+        const int k = BuildArt(ArtOf(Row(L"Jump, climb")), p, shapes);
+        Rasterize(shapes, k, w, h, under, rgb.data());
+        Check("pixels: an idle grip dark", at(left.cx, left.cy) < 0.3f);
+        Check("pixels: the corner is the card", std::fabs(rgb[0] - under[0]) < 0.01f);
+    }
+
+    // Where: a wide strip has the tags beside the picture, a tall box under it; the letters
+    // under their controller; nothing overlaps or leaves the area.
+    for (const bool body : {false, true}) {
+        for (const Rect area : {Rect{0, 190, 224, 64}, Rect{0, 0, 224, 190}, Rect{10, 20, 396, 128},
+                                Rect{0, 0, 396, 350}, Rect{0, 0, 100, 44}}) {
+            const ArtPlace p = PlaceArt(body, area, 12, 16, 80);
+            Check("place: drawn", p.draw);
+            Check("place: beside when wide", p.beside == (area.w >= 2.6f * area.h));
+            if (body) {
+                Check("place: the figure inside", Inside(p.figure, area));
+                Check("place: the tags clear the figure", !Overlap(p.figure, p.tags) || p.tags.w <= 0);
+            } else {
+                for (int s = 0; s < 2; ++s) {
+                    Check("place: a controller inside", Inside(BoxRect(p.boxes[s]), area));
+                    Check("place: its letter under it", p.letters[s].y >= p.boxes[s].y + p.boxes[s].height() - 0.5f &&
+                                                            Inside(p.letters[s], area));
+                    Check("place: the tags clear it", !Overlap(BoxRect(p.boxes[s]), p.tags) &&
+                                                          !Overlap(p.letters[s], p.tags));
+                }
+                Check("place: the hands apart", !Overlap(BoxRect(p.boxes[0]), BoxRect(p.boxes[1])));
+                Check("place: the same size", p.boxes[0].scale == p.boxes[1].scale);
+            }
+            Check("place: the tags inside", p.tags.w <= 0 || Inside(p.tags, area));
+        }
+    }
+    Check("place: nothing in nothing", !PlaceArt(false, {0, 0, 0, 0}, 12, 16, 80).draw);
+
+    // The card: with a clip, the clip at its own size on top and the picture under it; without,
+    // the picture in the whole top.
+    {
+        const clips::Grid g = clips::CardGrid(711, 200, 16, 58, 64);
+        Check("card: the strip in the card", g.cardHeight == g.clipHeight + 64 + 58 && g.mediaHeight() == g.clipHeight + 64);
+        const clips::Place box{0, 0, 396, 223 + 64};
+        const clips::Media m = clips::LayOutMedia(box, 223, 240, 135);
+        Check("card: the clip at its size", m.clip && m.clipAt.w == 240 && m.clipAt.h == 135);
+        Check("card: the clip centred", m.clipAt.x == (396 - 240) / 2 && m.clipAt.y == (223 - 135) / 2);
+        Check("card: the picture under the clip", m.art.y == 223 && m.art.h == 64 && m.art.w == 396);
+        const clips::Media small = clips::LayOutMedia({0, 0, 224, 126 + 64}, 126, 240, 135);
+        Check("card: smaller only when it does not fit", small.clipAt.w == 224 && small.clipAt.h == 126);
+        const clips::Media none = clips::LayOutMedia(box, 223, 0, 0);
+        Check("card: no clip, the picture in the whole top", !none.clip && none.art.h == box.h && none.art.y == 0);
+        const clips::Place n = clips::Native(100, 50, {10, 10, 200, 100});
+        Check("native: centred", n.x == 60 && n.y == 35 && n.w == 100 && n.h == 50);
+        const clips::Place twice = clips::Native(180, 102, {0, 0, 396, 223}, 2);
+        Check("native: whole pixels at 200%", twice.w == 360 && twice.h == 204);
+        const clips::Place once = clips::Native(240, 135, {0, 0, 396, 223}, 2);
+        Check("native: once when twice does not fit", once.w == 240 && once.h == 135);
+        Check("native: the card at 200%", clips::LayOutMedia({0, 0, 396, 223 + 168}, 223, 180, 102, 2).clipAt.w == 360);
+    }
+}
+
+// --art <folder> <height>: each row's picture for the headset guide, white on black.
+int WriteArt(const char* folder, int height) {
+    using namespace controlart;
+    namespace co = controlleroverlay;
+    const int h = std::max(16, height);
+    const int w = static_cast<int>(std::ceil(h * co::kUnitsW * (2.0f + kHandGap) / co::kUnitsH)) + 2;
+    std::string list;
+    for (int i = 0; i < controls::kControlCount; ++i) {
+        const Art a = ArtOf(controls::kControls[i]);
+        // The letters go beside the pair in the headset (no room under a row), so none here.
+        ArtPlace p = PlaceArt(a.body, {0, 0, static_cast<float>(w), static_cast<float>(h)}, 0, 0, 0);
+        if (p.beside || a.body) {  // the picture alone, as large as the row
+            p = PlaceArt(a.body, {0, 0, static_cast<float>(w), static_cast<float>(h) * 3.0f}, 0, 0, 0);
+            const float scale = (h - 2.0f) / co::kUnitsH;
+            for (int s = 0; s < 2; ++s) {
+                p.boxes[s].scale = scale;
+                p.boxes[s].x = 1.0f + s * co::kUnitsW * (1.0f + kHandGap) * scale;
+                p.boxes[s].y = 1.0f;
+            }
+            p.figure = {(w - (h - 2.0f)) * 0.5f, 1.0f, h - 2.0f, h - 2.0f};
+        }
+        co::Shape shapes[kMaxShapes];
+        const int n = BuildArt(a, p, shapes);
+        std::vector<float> rgb(static_cast<size_t>(w) * h * 3);
+        const float black[3] = {0, 0, 0};
+        Rasterize(shapes, n, w, h, black, rgb.data());
+        const std::string path = std::string(folder) + "\\" + std::to_string(i) + ".pgm";
+        FILE* f = nullptr;
+        if (fopen_s(&f, path.c_str(), "wb") != 0) f = nullptr;
+        if (!f) return 1;
+        std::fprintf(f, "P5\n%d %d\n255\n", w, h);
+        for (size_t k = 0; k < static_cast<size_t>(w) * h; ++k) {
+            const float* c = &rgb[k * 3];
+            const float v = std::max(c[0], std::max(c[1], c[2]));  // amber stays bright
+            std::fputc(static_cast<int>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)), f);
+        }
+        std::fclose(f);
+        list += std::to_string(i) + " " + (a.body ? "body" : "hands") + " " + std::to_string(a.hands[0].used) + " " +
+                std::to_string(a.hands[1].used) + "\n";
+    }
+    FILE* f = nullptr;
+    if (fopen_s(&f, (std::string(folder) + "\\art.txt").c_str(), "wb") != 0 || !f) return 1;
+    std::fputs(list.c_str(), f);
+    std::fclose(f);
+    std::printf("controls_guide_selftest: %d pictures, %d x %d, in %s\n", controls::kControlCount, w, h, folder);
+    return 0;
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc >= 4 && std::strcmp(argv[1], "--art") == 0) return WriteArt(argv[2], std::atoi(argv[3]));
     TestTable();
     TestSeen();
     TestClips();
+    TestArt();
     std::printf("controls_guide_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

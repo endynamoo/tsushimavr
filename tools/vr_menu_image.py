@@ -11,7 +11,11 @@ Menus), then "Settings (coming)"; under the pages, the first opening's strip (kB
 prayer clap's line and a "Don't show again" button, drawn over the panel the first time the
 guide opens by itself (game/VrMenu.h FirstOpen). Each guide page: the name of a control in bold and how, dim,
 under it, in two columns, a thin heading per group; a dot marks "not tested in the headset
-yet", a ring "changing soon", "Off" an option that is off by default.
+yet", a ring "changing soon", "Off" an option that is off by default. Before each row's words,
+its picture: the recordings' controller overlay, both controllers with L and R beside them and
+the parts it uses lit (a let-go an outline and an arrow up), or a figure for a motion of the
+body, the same as the launcher's cards (src/launcher/ControlArt.h). The pictures come from
+`build/bin/controls_guide_selftest.exe --art`, so build it first (cmake --build build).
 
 Needs Pillow and Windows' Segoe UI (or Arial). The header is committed, so the mod's build does
 not need Python; run this again after ControlsTable.h changes (vr_menu_selftest checks that the
@@ -20,7 +24,9 @@ header's row counts still match the table).
 
 import os
 import re
+import subprocess
 import sys
+import tempfile
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -29,6 +35,9 @@ MARGIN = 40
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TABLE = os.path.join(ROOT, 'src', 'launcher', 'ControlsTable.h')
 OUT = os.path.join(ROOT, 'src', 'render', 'VrMenuImage.h')
+ART_TOOL = os.path.join(ROOT, 'build', 'bin', 'controls_guide_selftest.exe')
+ART_HEIGHT = 46        # a row's picture, px (rows are 46 to 58)
+LETTER = 13           # L and R beside the picture
 
 BOLD = ['segoeuib.ttf', 'arialbd.ttf']
 SEMI = ['seguisb.ttf', 'segoeuib.ttf', 'arialbd.ttf']
@@ -81,7 +90,7 @@ def read_table():
     for m in pattern.finditer(text):
         group, label, how, _replaces, status, default = m.groups()
         rows.append({'group': group, 'context': groups[group], 'label': label, 'how': how,
-                     'status': status, 'option': default == 'Option'})
+                     'status': status, 'option': default == 'Option', 'index': len(rows)})
     if len(rows) < 40:
         sys.exit('ControlsTable.h: only %d rows parsed' % len(rows))
     return contexts, names, rows
@@ -169,7 +178,43 @@ def columns(items):
     return best[1], best[2]
 
 
-def guide_page(draw, page_rows, names):
+def load_art(count):
+    """Each row's picture (ControlArt.h) by the table's index, from the selftest's --art."""
+    if not os.path.exists(ART_TOOL):
+        sys.exit('build %s first (cmake --build build --target controls_guide_selftest)' % ART_TOOL)
+    folder = tempfile.mkdtemp(prefix='vr_menu_art_')
+    subprocess.run([ART_TOOL, '--art', folder, str(ART_HEIGHT)], check=True, stdout=subprocess.DEVNULL)
+    art = []
+    for line in open(os.path.join(folder, 'art.txt'), encoding='ascii').read().split('\n'):
+        if not line.strip():
+            continue
+        index, kind, left, right = line.split()
+        image = Image.open(os.path.join(folder, index + '.pgm'))
+        image.load()
+        art.append({'image': image, 'body': kind == 'body', 'used': (left == '1', right == '1')})
+    if len(art) != count:
+        sys.exit('the pictures (%d) are not the table\'s rows (%d): rebuild the selftest' % (len(art), count))
+    return art
+
+
+def draw_art(page, draw, x, y, pitch, art):
+    """The row's picture at x, its middle on the row's: L, the pair, R; or the figure.
+    Returns its width."""
+    image = art['image']
+    top = y + max(0, (pitch - image.height) // 2)
+    f = font(SEMI, 15)
+    if art['body']:
+        page.paste(image, (x + LETTER, top))
+        return LETTER + image.width + LETTER
+    for i, letter in enumerate(('L', 'R')):
+        cx = x + LETTER // 2 if i == 0 else x + LETTER + image.width + LETTER // 2
+        draw.text((cx, top + image.height // 2), letter, font=f, fill=WHITE if art['used'][i] else DIM,
+                  anchor='mm')
+    page.paste(image, (x + LETTER, top))
+    return LETTER + image.width + LETTER
+
+
+def guide_page(page, draw, page_rows, names, art):
     items = []
     group = None
     for row in page_rows:
@@ -217,10 +262,11 @@ def guide_page(draw, page_rows, names):
                 off_w = box[2] - box[0] + 12
                 text_at(draw, (x + column - (box[2] - box[0]), y + 2), 'Off', f_off, DIM)
                 marks.add('Off')
-            f_label = fit(draw, row['label'], BOLD, label_size, column - indent - off_w)
-            text_at(draw, (x + indent, y), row['label'], f_label, WHITE)
-            f_how = fit(draw, row['how'], PLAIN, how_size, column - indent)
-            text_at(draw, (x + indent, y + int(pitch * 0.50)), row['how'], f_how, HOW)
+            text_x = x + indent + draw_art(page, draw, x + indent, y, pitch, art[row['index']]) + 2
+            f_label = fit(draw, row['label'], BOLD, label_size, x + column - text_x - off_w)
+            text_at(draw, (text_x, y), row['label'], f_label, WHITE)
+            f_how = fit(draw, row['how'], PLAIN, how_size, x + column - text_x)
+            text_at(draw, (text_x, y + int(pitch * 0.50)), row['how'], f_how, HOW)
             y += pitch
         if y > CONTENT_BOTTOM + 1:
             sys.exit('a column runs past the bottom: %d' % y)
@@ -279,6 +325,7 @@ def banner_strip(draw):
 
 def main():
     contexts, names, rows = read_table()
+    art = load_art(len(rows))
     order = [key for key, _ in contexts]
     tabs = [name for _, name in contexts] + ['Settings']
     if (PAGE * len(tabs)) % BANNER:
@@ -293,7 +340,7 @@ def main():
         if p < len(order):
             page_rows = [r for r in rows if r['context'] == order[p]]
             per_page.append(len(page_rows))
-            guide_page(draw, page_rows, names)
+            guide_page(page, draw, page_rows, names, art)
         else:
             per_page.append(0)
             settings_page(draw)

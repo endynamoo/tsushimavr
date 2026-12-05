@@ -121,15 +121,18 @@ inline bool Step(Playback& p, const std::vector<int>& delays, uint64_t now) {
 //
 // Cards as wide as fit `minCard` (all in pixels, already scaled for the DPI), the clip on top
 // at 16:9 (the recordings' shape: 240 x 135), the name and the gesture under it.
+// Under the clip's box, a strip (`artHeight`) for the controller picture (ControlArt.h).
 struct Grid {
     int columns = 1;
     int cardWidth = 0;
     int clipHeight = 0;
+    int artHeight = 0;
     int cardHeight = 0;
     int gap = 0;
+    int mediaHeight() const { return clipHeight + artHeight; }
 };
 
-inline Grid CardGrid(int width, int minCard, int gap, int textHeight) {
+inline Grid CardGrid(int width, int minCard, int gap, int textHeight, int artHeight = 0) {
     Grid g;
     g.gap = std::max(0, gap);
     width = std::max(1, width);
@@ -137,7 +140,8 @@ inline Grid CardGrid(int width, int minCard, int gap, int textHeight) {
     g.columns = std::max(1, (width + g.gap) / (minCard + g.gap));
     g.cardWidth = std::max(1, (width - (g.columns - 1) * g.gap) / g.columns);
     g.clipHeight = g.cardWidth * 9 / 16;
-    g.cardHeight = g.clipHeight + std::max(0, textHeight);
+    g.artHeight = std::max(0, artHeight);
+    g.cardHeight = g.clipHeight + g.artHeight + std::max(0, textHeight);
     return g;
 }
 
@@ -186,6 +190,40 @@ inline Place Fit(int imageW, int imageH, const Place& box) {
         w = static_cast<int>(static_cast<int64_t>(box.h) * imageW / imageH);
     }
     return {box.x + (box.w - w) / 2, box.y + (box.h - h) / 2, w, h};
+}
+
+// The clip at its own size, centred (sharp: one pixel of the GIF is one of the screen, or
+// `scale` whole screen pixels, the display's scale rounded, as long as that fits); made
+// smaller, keeping its shape, only when even its own size does not fit.
+inline Place Native(int imageW, int imageH, const Place& box, int scale = 1) {
+    if (imageW <= 0 || imageH <= 0 || box.w <= 0 || box.h <= 0) return box;
+    for (int s = std::max(1, scale); s >= 1; --s) {
+        const int w = imageW * s, h = imageH * s;
+        if (w <= box.w && h <= box.h) return {box.x + (box.w - w) / 2, box.y + (box.h - h) / 2, w, h};
+    }
+    return Fit(imageW, imageH, box);
+}
+
+// A card's top (`box`, the grid's mediaHeight tall): with a clip (imageW x imageH), the clip
+// in the clip's box (its first `clipHeight` rows) and the controller picture in the strip
+// under it; without (imageW 0), the picture in the whole box, larger.
+struct Media {
+    bool clip = false;
+    Place clipAt;  // where the clip is drawn
+    Place art;     // where the picture is drawn
+};
+
+inline Media LayOutMedia(const Place& box, int clipHeight, int imageW, int imageH, int scale = 1) {
+    Media m;
+    clipHeight = std::clamp(clipHeight, 0, box.h);
+    if (imageW > 0 && imageH > 0 && clipHeight > 0) {
+        m.clip = true;
+        m.clipAt = Native(imageW, imageH, {box.x, box.y, box.w, clipHeight}, scale);
+        m.art = {box.x, box.y + clipHeight, box.w, box.h - clipHeight};
+    } else {
+        m.art = box;
+    }
+    return m;
 }
 
 }  // namespace tsv::clips

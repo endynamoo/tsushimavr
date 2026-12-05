@@ -15,18 +15,18 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Walk | Step in your room | Left stick | None, None | `room_scale.txt` | On | Tested |
 | Turn | Right stick | Right stick | Right, Stick | - | On | Tested |
 | Look | Turn your head | Camera | None, None | - | On | Tested |
-| Run | Click left stick | L3 | Left, StickClick | - | On | Tested |
+| Run | Press left stick in | L3 | Left, StickClick | - | On | Tested |
 | Jump, climb | A button | A | Right, A | - | On | Tested |
 | Interact | Y button | Y | Left, Y | - | On | Tested |
 | Crouch | Crouch for real | None, looks only | None, None | `no_leg_follow.txt` | On | Tested |
-| D-pad | Right click held, left stick | D-pad | Both, StickClick | - | On | Tested |
-| R3 | Tap right stick click | R3 | Right, StickClick | - | On | Tested |
+| D-pad | Hold right stick in, tilt left | D-pad | Both, DPad | - | On | Tested |
+| R3 | Tap the right stick in | R3 | Right, StickClick | - | On | Tested |
 
 ## Comfort
 
 | Control | How | Replaces | Hand, part | Setting | Default | Status |
 |---|---|---|---|---|---|---|
-| Recenter | Hold right stick click | None | Right, StickClick | - | On | Tested |
+| Recenter | Hold right stick in | None | Right, StickClick | - | On | Tested |
 | Calibrate | Arms out in a T at start | None | None, None | `no_calibration_prompt.txt` | On | New |
 | Skip calibration | B button | None | Right, B | `no_calibration_prompt.txt` | On | New |
 | Snap turn | Flick right stick | Right stick | Right, Stick | `turn_mode.txt` | Option | New |
@@ -38,7 +38,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 |---|---|---|---|---|---|---|
 | Draw sword | Grip the hilt, pull | LB | Right, Grip | `no_sword_draw.txt` | On | Tested |
 | Hold scabbard | Left grip on the scabbard | None | Left, Grip | `no_sword_draw.txt` | On | Tested |
-| Thumb push | Left stick click on scabbard | None | Left, StickClick | `no_sword_draw.txt` | On | Tested |
+| Thumb push | Left stick in, at scabbard | None | Left, StickClick | `no_sword_draw.txt` | On | Tested |
 | Mushin | Hold scabbard, push hilt up | None | Left, Stick | `mushin.txt` | On | New |
 | Sheathe | Slide the blade in, let go | D-pad right | Right, Grip | `no_sword_draw.txt` | On | Tested |
 | Light attack | Swing | X | Right, Grip | `real_hits.txt` | On | Tested |
@@ -51,6 +51,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Force pull | Grip, sword within 2 m | None | Right, Grip | `realistic_grab.txt` | On | Tested |
 | Plant sword | Drop it point first | None | Right, Grip | `no_blade_stick.txt` | On | Tested |
 | Wipe blade | Left trigger on blade, slide | D-pad right + right stick | Left, Trigger | `blade_wipe.txt` | On | New |
+| Draw tanto | Crouch, grip at waist, pull ([TANTO.md](TANTO.md)) | None | Right, Grip | `tanto.txt` | On | New |
 
 ## Defence
 
@@ -83,7 +84,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Gallop | Flick the reins | L3 | Both, Grip | `reins.txt` | On | New |
 | Let go | Reins drop, horse stops | None | Either, Grip | `reins.txt` | On | New |
 | Dismount | Y button | Y | Left, Y | - | On | Tested |
-| Stick steer | Left stick, it always wins | Left stick | Left, Stick | - | On | Tested |
+| Stick steer | Left stick beats the reins | Left stick | Left, Stick | - | On | Tested |
 | Stick back up | Left stick straight back | None | Left, Stick | `no_horse_back.txt` | On | Tested |
 | Saddle draw | Grip the hilt, pull | X | Right, Grip | `horse_sword.txt` | On | Tested |
 | Air draw | Draw while jumping off | X, LB | Right, Grip | `dismount_draw.txt` | On | Tested |
@@ -94,7 +95,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 |---|---|---|---|---|---|---|
 | Take bow | Left grip behind left shoulder | LT | Left, Grip | `vr_bow.txt` | On | New |
 | Take arrow | Right grip at right hip | None | Right, Grip | `vr_bow.txt` | On | Changing |
-| Draw | Arrow to the string, pull | RT | Right, Grip | `vr_bow.txt` | On | New |
+| Draw bow | Arrow to the string, pull | RT | Right, Grip | `vr_bow.txt` | On | New |
 | Aim | Point the bow | Right stick | Left, Grip | `vr_bow.txt` | On | New |
 | Shoot | Let go of the arrow | RT release | Right, Grip | `vr_bow.txt` | On | New |
 | Put bow away | Let go of the bow | LT release | Left, Grip | `vr_bow.txt` | On | New |
@@ -115,11 +116,12 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 
 | Control | How | Replaces | Hand, part | Setting | Default | Status |
 |---|---|---|---|---|---|---|
-| Motion guide | Prayer clap at your chest: both grips and both triggers, hands together, no sword in hand, held 0.3 s (`docs/VR-MENU.md`) | None | Both, Trigger | `no_vr_menu.txt` | On | New |
+| Motion guide | Prayer clap at your chest: both grips and both triggers, hands together, no sword in hand, held 0.3 s (`docs/VR-MENU.md`) | None | Both, GripTrigger | `no_vr_menu.txt` | On | New |
+| Skip cutscene | Hold A button for 2 s ([CUTSCENE-SKIP.md](CUTSCENE-SKIP.md)) | None | Right, A | - | On | New |
 | Pause, map | Left menu button | Start | Left, Menu | - | On | Tested |
 | Choose | A button | A | Right, A | - | On | Tested |
 | Back | B button | B | Right, B | - | On | Tested |
-| X, Y | X and Y buttons | X, Y | Left, X | - | On | Tested |
+| X, Y | X and Y buttons | X, Y | Left, XY | - | On | Tested |
 | Tabs | Grips | LB, RB | Both, Grip | - | On | Tested |
 | Triggers | Triggers | LT, RT | Both, Trigger | - | On | Tested |
 | Cursor | Left stick | Left stick | Left, Stick | - | On | Tested |
