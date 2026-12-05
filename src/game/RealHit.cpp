@@ -2648,6 +2648,11 @@ bool Strikable(uintptr_t target) {
 
 // Mushin's dash on `target`, an enemy in front that the draw-cut chose (not touched by the
 // blade): the fallback hit from a ray from Jin's chest to his.
+// Mushin's dash pulls Jin to the target's centre (the owner, bout 167), as the standoff
+// chain's strikes do (roommove::SetDash, fast), and lets go after kMushinDashMs.
+constexpr ULONGLONG kMushinDashMs = 700;
+ULONGLONG g_mushinDashAt = 0;
+
 void DashStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target) {
     if (!mushin::StrikeArmed() || !Strikable(target)) {
         Log("%s: the dash's target %llX is gone, not a person, dead or an ally: no strike",
@@ -2663,6 +2668,8 @@ void DashStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target) {
             static_cast<unsigned long long>(target), why);
     }
     roommove::NoteFoe(target);
+    roommove::SetDash(target);  // to his centre, fast
+    g_mushinDashAt = GetTickCount64();
     MushinStrike(target, known ? &hit : nullptr, plain, "the draw-cut's dash");
 }
 
@@ -2679,6 +2686,14 @@ struct ChainDash {
     const char* why = nullptr;
 };
 ChainDash g_chainDash;  // the camera update's own
+
+void EndMushinDash(ULONGLONG now) {
+    if (g_mushinDashAt && now - g_mushinDashAt >= kMushinDashMs) {
+        g_mushinDashAt = 0;
+        if (!g_chainDash.live) roommove::SetDash(0);
+    }
+}
+
 
 float ApartOnGround(uintptr_t jin, uintptr_t target) {
     float a[3] = {}, b[3] = {};
@@ -3615,6 +3630,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     if (g_ready.load(std::memory_order_relaxed) && !g_failed.load()) {
         ChainDashStep(jin, ignore, dead, now);
     }
+    EndMushinDash(now);
     float model[swing::kPoints][3], world[swing::kPoints][3];
     bool known = false;
     {
