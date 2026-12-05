@@ -1,36 +1,32 @@
 # Tsushima VR
 
-**Calling testers and early adopters:** clone it or try the launcher EXE, and tell me how it
-feels. **Players: stand by just one more day.** I'm finishing the jank and the standoffs, so
-you can jump into combat and tell me how it feels, while the rolling alpha kicks in and there
-is always something new to test.
+## The open alpha is released: v0.1.263
 
-**If Flat2VR discord mods see this, please look at my autoban from your server.**
+[![TsushimaVR trailer: the beach charge, finishers and the end card](assets/trailer.gif)](https://github.com/endynamoo/tsushimavr/releases/download/v0.1.263/TsushimaVR-trailer.mp4)
 
-> **Development build, not a player release yet.** This repository is pre-alpha source.
-> The open alpha will be a zip with a launcher (see [docs/INSTALL.md](docs/INSTALL.md)).
+*Click for the full trailer with sound (47 s).*
+
+**Download:** [TsushimaVR v0.1.263](https://github.com/endynamoo/tsushimavr/releases/tag/v0.1.263): the launcher and the zip, with the install steps on the release page.
 
 A **VR-first conversion of Ghost of Tsushima: Director's Cut** (PC): first person in a
 headset, Jin's own body following yours, and a katana you draw, swing, block and parry
 with your hands.
 
-**Open alpha: Friday, 2026-12-04.** · **Last update: the Alpha v0.1 release candidate, the
-night of 2026-12-03.** · **Total working hours so far: 87.**
+**This marks the open alpha as released.** · **Total working hours: 89.**
 
-## The full update lands before midnight (2026-12-04): this is the alpha
+### How to play the alpha
 
-**The last rolling candidate is out:** [v0.1.0-alpha-rc.20261204.2152](https://github.com/endynamoo/tsushimavr/releases/tag/v0.1.0-alpha-rc.20261204.2152). The next release is the Alpha.
+- **The intro mission is cut from the alpha.** It does not play cleanly in VR yet (its
+  tutorials and its first standoff get stuck). Play it **flat**: pick the **Flat** preset in
+  the launcher (screen, mod off), until you are in the open world.
+- **Then switch to VR** in the launcher and play the open world: fight, explore, ride, and try
+  the story and side missions.
+- **Tell us what breaks and what doesn't:** which missions work in VR and which don't. Please
+  [open an issue](https://github.com/endynamoo/tsushimavr/issues/new) with the launcher's
+  report, the mission's name, and what happened.
 
-- An updated launcher, and the jank ripped out.
-- Offense complete; defense in progress.
-- Gadgets in your hands.
-- All in VR: cutscenes work, seen from Jin's perspective, and you can skip them.
-- Intense combat.
-- Ready for players.
-
-Jump in and follow us as we convert the game with our rolling alpha, or load your save and
-see what feels different. The next clip shows the modern VR features: standoffs, more
-gesture controls, and the launcher you can expect for the alpha release.
+**I'll be back Monday** to patch the intro mission and the issues you report. Thank you for
+testing.
 
 ## Alpha v0.1 release candidate (2026-12-03)
 

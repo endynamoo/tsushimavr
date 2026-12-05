@@ -15,7 +15,7 @@ or a part is still to do. **Open** = not built.
 1. **The README still says "not a player release yet"** ("Players: stand by just one more
    day", "Development build ... pre-alpha source"), and links to docs/STATUS.md, which is
    from 2026-12-01 ("Not ready for players", "VR menus do not work"). Both need the Alpha's
-   words before the tag. The player's page is docs/RELEASE-NOTES-v0.1.0-alpha.md.
+   words before the tag. The player's page is docs/RELEASE-NOTES-v0.1.263.md.
 2. **One headset bout of the build since the last candidate.** These are on by default and
    not seen in the headset: the frozen tutorial's buttons (261ad3a, 5be342c; without them the
    intro mission's "Point L to target" prompt stops the game), young Jin's flashback view
@@ -57,7 +57,7 @@ already says "defense in progress", and the release notes list them as known iss
 | For the release | At HEAD | Evidence |
 |---|---|---|
 | A zip with the tested settings | Met | `dev_release.ps1` (no settings in the zip; the launcher writes the tested ones on a first start, `--write-tested-settings` is checked in the build); launcher_selftest `TestNoProbesShipped` |
-| Steps for players | Met in docs/INSTALL.md; the README needs its Alpha words (blocker 1) | docs/INSTALL.md, docs/RELEASE-NOTES-v0.1.0-alpha.md |
+| Steps for players | Met in docs/INSTALL.md; the README needs its Alpha words (blocker 1) | docs/INSTALL.md, docs/RELEASE-NOTES-v0.1.263.md |
 | Off on unsupported versions | Partly | The mod and the launcher check `v1053.9.1110.1020` (core/ModSwitches.h); not tried on another version |
 | A test in a clean game folder | Partly | Done for rc1 (README); not for this build (blocker 3) |
 

@@ -6,9 +6,9 @@ has releases.
 
 ## [Unreleased]
 
-## [0.1.0-alpha] - not released yet (after PR #32)
+## [0.1.263] (the open alpha, 2026-12-05)
 
-The Alpha. For players: [docs/RELEASE-NOTES-v0.1.0-alpha.md](docs/RELEASE-NOTES-v0.1.0-alpha.md).
+The Alpha. For players: [docs/RELEASE-NOTES-v0.1.263.md](docs/RELEASE-NOTES-v0.1.263.md).
 What the release still waits for: [docs/ALPHA-CRITERIA.md](docs/ALPHA-CRITERIA.md) ("What
 blocks the release").
 

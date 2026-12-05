@@ -1,4 +1,10 @@
-# TsushimaVR Alpha v0.1.0
+# TsushimaVR v0.1.263: the open alpha
+
+> **Released 2026-12-05 as v0.1.263, the open alpha.** The intro mission is cut from the alpha:
+> play it **flat** (the launcher's Flat preset) until you are in the open world, then switch to VR
+> and play the open world. Report which missions work and which break on GitHub issues. The
+> developer is back Monday to patch the intro mission and the reported issues.
+
 
 TsushimaVR turns Ghost of Tsushima DIRECTOR'S CUT on PC into a first-person VR game. You
 see the world through Jin's eyes. His arms and body follow yours. You draw, swing, block

@@ -1,5 +1,11 @@
 # Current status
 
+> **Released 2026-12-05 as v0.1.263, the open alpha.** The intro mission is cut from the alpha:
+> play it **flat** (the launcher's Flat preset) until you are in the open world, then switch to VR
+> and play the open world. Report which missions work and which break on GitHub issues. The
+> developer is back Monday to patch the intro mission and the reported issues.
+
+
 Moved from the README on 2026-12-01, when the README became the clips and a timeline.
 Last brought up to date: the night of 2026-12-01.
 
