@@ -13,6 +13,8 @@
 
 #include <string>
 
+#include "xr/HudLayout.h"
+
 // The game's HUD on quads of its own in front of the player (HudLayout.h says why and
 // how). On in play with the floating UI (FloatingUi.h; no_floating_ui.txt turns it off), or
 // with hud.txt; hud.txt's numbers are read again when it is saved. All of it runs on the
@@ -41,6 +43,18 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
             D3D12_GPU_DESCRIPTOR_HANDLE source, D3D12_GPU_DESCRIPTOR_HANDLE beforeUi,
             bool haveBeforeUi);
 void Release();
+
+// hud.txt's numbers as last read (the defaults without it).
+const hud::Settings& CurrentSettings();
+
+// The game's UI over the eye being drawn (xr/WorldUi.h): the eye's target, viewport and scissor
+// are already set on the list. `after` and `before` are the UI target from after and before
+// its UI pass of the eye's own image; `weight` the UI's share (0 draws nothing); `mode`
+// worldui::EyesMode. The list's root signature and pipeline are changed. False when nothing
+// was drawn (its pipeline is made the first time; a failure leaves the eyes clean).
+bool RecordEyes(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
+                D3D12_GPU_DESCRIPTOR_HANDLE after, D3D12_GPU_DESCRIPTOR_HANDLE before,
+                float weight, float mode);
 
 // The quads for this frame, if Record drew into the HUD's image: head is the point between
 // the eyes, headOrientation the head's (x, y, z, w), both in `space`; imageTanH/V the game

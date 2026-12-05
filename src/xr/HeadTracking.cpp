@@ -13,6 +13,8 @@
 #include "xr/HudLayout.h"
 #include "xr/RideSteer.h"
 #include "xr/StickShift.h"
+#include "xr/WorldUi.h"
+#include "debug/DebugTools.h"
 
 #include <windows.h>
 #include <d3d12.h>
@@ -4747,6 +4749,61 @@ void CapturePreview(ID3D12Resource* const textures[2]) {
     }
 }
 
+// The game's UI in the eyes out of a fight (xr/WorldUi.h): its share this frame, 0 to 1. The
+// fight is the game's flag on Jin or the census (an enemy within fight_radius, or attacking),
+// looked at 5 times a second; the share eases over prompts_ease. Logs each change.
+float WorldUiShare() {
+    static worldui::FightHold hold;
+    static worldui::Ease ease;
+    static LARGE_INTEGER last{};
+    static uint64_t lastLook = 0;
+    static worldui::Signs signs;
+    static int said = -1;
+    LARGE_INTEGER now{}, frequency{};
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&frequency);
+    float dt = last.QuadPart ? static_cast<float>(static_cast<double>(now.QuadPart - last.QuadPart) /
+                                                  static_cast<double>(frequency.QuadPart))
+                             : 0.0f;
+    last = now;
+    if (dt > 0.25f) dt = 0.25f;  // a stall is not a fade
+    const hud::Settings& settings = hudlayer::CurrentSettings();
+    const uint64_t tick = GetTickCount64();
+    if (settings.prompts && settings.fightClean && tick - lastLook >= 200) {
+        lastLook = tick;
+        signs = worldui::Signs{};
+        signs.gameFlag = roommove::GameFight();
+        debugtools::NearFoe foes[24];
+        int everyone = 0;
+        const int n = debugtools::NearFoes(foes, 24, &everyone);
+        for (int i = 0; i < n; ++i) {
+            const float metres = std::hypot(foes[i].dx, foes[i].dy) / 100.0f;
+            if (signs.nearest < 0.0f || metres < signs.nearest) signs.nearest = metres;
+            signs.attacking += foes[i].attacking ? 1 : 0;
+        }
+    }
+    const bool fightNow = settings.fightClean && worldui::FightNow(signs, settings.fightRadius);
+    const bool fight = hold.Update(fightNow, dt);
+    const bool want = worldui::Wanted(settings.prompts, settings.fightClean, fight);
+    const float share = ease.Update(want, dt, settings.promptsEase);
+    const int state = !settings.prompts ? 0 : fight ? 1 : 2;
+    if (state != said) {
+        said = state;
+        if (state == 0) {
+            Log("world ui: the eyes keep the world without the game's UI (prompts = 0 in hud.txt)");
+        } else if (state == 1) {
+            Log("world ui: a FIGHT (the game's flag %d, nearest census enemy %.1f m, %d attacking): "
+                "the eyes go back to the world without the UI (no glints)",
+                signs.gameFlag ? 1 : 0, signs.nearest, signs.attacking);
+        } else {
+            Log("world ui: no fight: the game's prompts and markers in the eyes again (over the "
+                "middle; the HUD's parts stay on the quads), eased over %.2f s",
+                settings.promptsEase);
+        }
+    }
+    return share;
+}
+
 bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     if (g_eyeSwapchain[0] == XR_NULL_HANDLE || g_eyeSwapchain[1] == XR_NULL_HANDLE ||
         !g_list) {
@@ -4814,6 +4871,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     ID3D12PipelineState* const blit = DebugOverlay() && g_blitDebugPso ? g_blitDebugPso : g_blitPso;
     const bool stereo = ShowingPair();
     const bool panel = PanelMode() && haveGame;
+    const float uiShare = WorldUiShare();  // the game's UI in the eyes, out of a fight
     for (uint32_t eye = 0; eye < 2; ++eye) {
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
         rtv.ptr += static_cast<SIZE_T>(g_rtvFirst[eye] + imageIndex[eye]) * g_rtvSize;
@@ -4913,6 +4971,18 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 gadgetmesh::Draw(g_list, shown.meshes, rtv, g_swapchainWidth, g_swapchainHeight,
                                  capture::SlotTexture(g_frames[stereo ? eye : 1].slot));
                 sparks::Draw(g_list, shown.sparks);
+                // The game's prompts and markers where it drew them in this eye's world, out
+                // of a fight (xr/WorldUi.h): the UI pass's own pixels over the clean world,
+                // outside the HUD's quads (they keep the edges), so nothing is shown twice.
+                const capture::Frame& eyeFrame = g_frames[stereo ? eye : 1];
+                if (uiShare > 0.0f && eyeFrame.clean && eyeFrame.beforeUi) {
+                    D3D12_GPU_DESCRIPTOR_HANDLE after = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
+                    D3D12_GPU_DESCRIPTOR_HANDLE before = after;
+                    after.ptr += static_cast<UINT64>(2 * capture::kSlots + eyeFrame.slot) * g_srvSize;
+                    before.ptr += static_cast<UINT64>(capture::kSlots + eyeFrame.slot) * g_srvSize;
+                    hudlayer::RecordEyes(g_list, g_srvHeap, after, before, uiShare,
+                                         worldui::EyesMode(hudlayer::Wanted()));
+                }
                 // The comfort vignette, over the world and before the HUD's quads, round
                 // about where this image is looked at from (comfort_vignette.txt).
                 if (vignette::Ready()) {

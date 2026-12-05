@@ -416,6 +416,32 @@ set_target_properties(hud_layout_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the game's UI in the eyes out of a fight (src/xr/WorldUi.h). Run:
+#   build\bin\world_ui_selftest.exe
+add_executable(world_ui_selftest tests/world_ui_selftest.cpp)
+target_include_directories(world_ui_selftest PRIVATE src)
+target_compile_options(world_ui_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(world_ui_selftest PRIVATE _CRT_SECURE_NO_WARNINGS
+    TSUSHIMAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+set_target_properties(world_ui_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for sneaking: the crouch read from his hips and its keeper (src/game/Sneak.h).
+# Run:
+#   build\bin\sneak_selftest.exe
+add_executable(sneak_selftest tests/sneak_selftest.cpp)
+target_include_directories(sneak_selftest PRIVATE src)
+target_compile_options(sneak_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(sneak_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(sneak_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the view in the game's own moves (header only). Run:
 #   build\bin\move_view_selftest.exe
 add_executable(move_view_selftest tests/move_view_selftest.cpp)

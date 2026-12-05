@@ -131,7 +131,7 @@ inline constexpr Control kControls[] = {
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"jump-climb.gif"},
     {Group::Basics, L"Interact", L"Y button", L"Y",
      Hand::Left, Part::Y, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"interact.gif"},
-    {Group::Basics, L"Crouch", L"Crouch for real", L"None, looks only",
+    {Group::Basics, L"Crouch", L"Crouch for real", L"B, crouches Jin (sneak.txt)",
      Hand::None, Part::None, Spot::None, Motion::Crouch, L"no_leg_follow.txt", Status::Tested, Default::On, L"crouch.gif"},
     {Group::Basics, L"D-pad", L"Hold right stick in, tilt left", L"D-pad",
      Hand::Both, Part::DPad, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},

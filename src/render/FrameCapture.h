@@ -48,6 +48,9 @@ struct Frame {
     // The split is working but this image has no pair (the game drew no HUD, or a copy was
     // missed): the HUD's quads show nothing at all, never the world through the key.
     bool hudNothing = false;
+    // The slot holds the world without the UI (HudSplitRules.h CleanWorld): the eyes may get
+    // the UI pass's own pixels drawn over it again, out of a fight (xr/WorldUi.h).
+    bool clean = false;
     RenderedView view;
 };
 

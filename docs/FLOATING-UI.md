@@ -302,6 +302,52 @@ What is left: a backdrop drawn only behind the name (not over the whole image), 
 is kept on the quads as the game draws it, translucent as in the game; a dark one is dropped
 (the black UI rule). The trace says which it is.
 
+### Prompts in the world, out of a fight (bout 174, 2026-12-04)
+
+The owner, bout 174: "You can't see quest objectives, and you can't see where the interact
+symbols are. We need those on for now, since we don't have the VR implementation for them."
+The clean world (above) takes the game's whole UI layer out of the eyes, and the quads only show
+the image's edges, so what the game draws **in the world** was nowhere: the interact prompts over
+things, the objective's marker and its distance, the guiding wind's prompts, the enemies'
+awareness meters over their heads (which also made sneaking blind: docs/SNEAK.md).
+
+*What it does* (`src/xr/WorldUi.h`, `HeadTracking.cpp WorldUiShare` and the eye loop,
+`HudLayer.cpp RecordEyes`, `shaders/hud.hlsl`):
+
+- **Out of a fight**, each eye gets the UI pass's own pixels drawn over its clean world again:
+  the same shader and mask as the quads (only what the UI pass changed; no black bars or boxes;
+  a layer over the whole image, the area banner's, taken out), blended premultiplied over the
+  eye. Only **outside the quads' parts** (`mask.w = 1`: the middle of the image), so the HUD is
+  never shown twice: the edges stay on the quads, the world's prompts are where the game drew
+  them. With the HUD's quads off (no floating UI and no `hud.txt`), the whole image (`mask.w =
+  2`).
+- **In a fight** the eyes go back to the clean world: no glints and no telegraphs in VR
+  (docs/COMBAT-DESIGN.md). A fight is the game's fight flag on Jin (`+0x5AC & 0x20`, the one
+  the combat pace reads: `roommove::GameFight`), or an enemy of the census within
+  `fight_radius` (15 m), or one attacking; it lasts 3 s after its last sign, so the UI does not
+  blink in a fight's lulls. Unaware enemies are not in the census: sneaking keeps the prompts
+  (the assassination prompt, the awareness meters).
+- **Eased**: the UI's share goes from 0 to 1 (and back) over `prompts_ease` (0.3 s), smoothed at
+  both ends, so it never pops.
+- **Each eye its own:** the eyes' images are the game's camera for each eye (AER), and the UI
+  pass of each image drew its markers for that camera, so the marker of one eye's image is
+  where the world is in that eye. The pair used is the image's own (`capture::Frame`:
+  `clean` and `beforeUi`, the SRVs at `kSlots + slot` and `2 * kSlots + slot`).
+- Only on images that are the head's view with the world without the UI (`clean`) and their
+  pair; with `no_clean_world.txt` the eyes have the presented image (with its UI) as before.
+
+*Settings* in `hud.txt`: `prompts` (1; 0 keeps the eyes clean always), `fight_clean` (1; 0 keeps
+the UI in fights too, glints and all), `fight_radius` (m, 15), `prompts_ease` (s, 0.3). The log:
+`world ui: no fight: the game's prompts and markers in the eyes again ...`, `world ui: a FIGHT
+(the game's flag 1, nearest census enemy 6.2 m, 1 attacking): the eyes go back to the world
+without the UI (no glints)`, and `hud: the eyes' UI pipeline ready` the first time it draws.
+
+*Checked offline:* `world_ui_selftest` (the fight's signs and hold, the ease, the shader's
+`where` for each mode, the settings, the shader's lines). *To check in the headset:* an interact
+prompt (a door, an item) and the objective's marker sit on the thing in both eyes (one eye
+against the other in the recording, the eye tag); no glint when an enemy attacks; the UI fades
+(not pops) as a fight starts and ends; nothing of the HUD twice at the quads' edges.
+
 ### hud_trace.txt: what the game drew, around an L3 press
 
 `hud_trace.txt` in the game folder when the game starts (the launcher's Debug tab, Rendering)

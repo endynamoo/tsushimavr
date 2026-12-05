@@ -33,6 +33,9 @@ std::atomic<uintptr_t> g_jin{0};
 constexpr uintptr_t kCombatFlags = 0x5AC;  // in Jin: 0x20 while the game is in a fight [live]
 constexpr uint8_t kInCombat = 0x20;
 std::atomic<bool> g_paceOn{false};
+// The game's fight flag, read each time Jin goes through the hook (GameFight).
+std::atomic<bool> g_gameFight{false};
+std::atomic<ULONGLONG> g_gameFightTick{0};
 std::atomic<float> g_stick{0.0f};
 std::atomic<ULONGLONG> g_stickTick{0};
 std::atomic<bool> g_free{false};
@@ -157,6 +160,9 @@ void OnCopy(SafetyHookContext& ctx) {
     if (!ctx.rbx || ctx.rbx != g_jin.load(std::memory_order_relaxed)) {
         return;
     }
+    g_gameFight.store((ReadByte(ctx.rbx + kCombatFlags) & kInCombat) != 0,
+                      std::memory_order_relaxed);
+    g_gameFightTick.store(GetTickCount64(), std::memory_order_relaxed);
     // The game has just read the next position, and is about to write the current one.
     float now[2], next[2], add[2];
     std::memcpy(now, reinterpret_cast<const void*>(ctx.rbx + kCurrent), sizeof(now));
@@ -290,6 +296,12 @@ void Remove() {
 }
 
 bool Ready() { return g_ready.load(std::memory_order_relaxed); }
+
+bool GameFight() {
+    const ULONGLONG tick = g_gameFightTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 500 &&
+           g_gameFight.load(std::memory_order_relaxed);
+}
 
 void SetJin(uintptr_t pawn) { g_jin.store(pawn, std::memory_order_relaxed); }
 

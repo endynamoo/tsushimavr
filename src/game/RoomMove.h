@@ -13,6 +13,9 @@ namespace tsv::roommove {
 void Install(uintptr_t base);
 void Remove();
 bool Ready();
+// The game's own fight flag on Jin (+0x5AC & 0x20, the same the combat pace reads), as of the
+// last time he went through the hook; false when he has not for 0.5 s. Any thread.
+bool GameFight();
 
 // Jin, or 0. The hook runs for other objects too, and leaves them alone.
 void SetJin(uintptr_t pawn);

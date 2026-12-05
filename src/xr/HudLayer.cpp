@@ -22,6 +22,11 @@ ID3D12DescriptorHeap* g_rtvHeap = nullptr;
 UINT g_rtvSize = 0;
 ID3D12RootSignature* g_root = nullptr;
 ID3D12PipelineState* g_pso = nullptr;
+// The same shader over the eyes (RecordEyes): premultiplied over the world. Made the first
+// time it is needed; a failure is not tried again.
+ID3D12PipelineState* g_eyePso = nullptr;
+bool g_eyeTried = false;
+DXGI_FORMAT g_format = DXGI_FORMAT_UNKNOWN;
 bool g_ready = false;
 
 bool g_acquired = false;  // an image is held until Release()
@@ -109,6 +114,42 @@ bool CreatePipeline(DXGI_FORMAT format) {
     return true;
 }
 
+// hud.hlsl's pipeline again, blending its premultiplied output over the eye: the world stays
+// where the UI drew nothing, and the eye's alpha is kept.
+bool CreateEyePipeline() {
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
+    pso.pRootSignature = g_root;
+    D3D12_RENDER_TARGET_BLEND_DESC& blend = pso.BlendState.RenderTarget[0];
+    blend.BlendEnable = TRUE;
+    blend.SrcBlend = D3D12_BLEND_ONE;
+    blend.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+    blend.BlendOp = D3D12_BLEND_OP_ADD;
+    blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
+    blend.DestBlendAlpha = D3D12_BLEND_ONE;
+    blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+    blend.LogicOp = D3D12_LOGIC_OP_NOOP;
+    blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    pso.SampleMask = UINT_MAX;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.RasterizerState.DepthClipEnable = TRUE;
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = g_format;
+    pso.SampleDesc = {1, 0};
+    shaders::Kind kind = shaders::Kind::Dxil;
+    const char* step = "pipeline";
+    const HRESULT hr = shaders::CreatePipeline(g_device, pso, "hud", &g_eyePso, &kind, &step);
+    if (FAILED(hr)) {
+        Log("hud: the eyes' UI %s failed (0x%08X): the eyes stay without the game's UI", step,
+            static_cast<unsigned>(hr));
+        g_eyePso = nullptr;
+        return false;
+    }
+    Log("hud: the eyes' UI pipeline ready (shaders %s)", shaders::KindName(kind));
+    return true;
+}
+
 void ReadSettings() {
     std::ifstream file(g_dir + L"hud.txt", std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(file)),
@@ -116,12 +157,15 @@ void ReadSettings() {
     g_settings = hud::Parse(text);
     Log("hud: settings distance=%.2f m size=%.0f deg band=%.2f opacity=%.2f key=%.2f "
         "reanchor=%.1f s threshold=%.0f deg smooth=%.2f s tilt=%.0f deg follow_pitch=%d "
-        "layout=%s spread=%.2f bottom=%.0f deg top=%.0f deg mask=%.3f full_layer=%d",
+        "layout=%s spread=%.2f bottom=%.0f deg top=%.0f deg mask=%.3f full_layer=%d "
+        "prompts=%d fight_clean=%d fight_radius=%.0f m prompts_ease=%.2f s",
         g_settings.distance, g_settings.size, g_settings.band, g_settings.opacity,
         g_settings.key, g_settings.reanchor, g_settings.threshold, g_settings.smooth,
         g_settings.tilt, g_settings.followPitch ? 1 : 0,
         g_settings.layout ? "parts" : "band", g_settings.spread, g_settings.bottom,
-        g_settings.top, g_settings.mask, g_settings.fullLayer ? 1 : 0);
+        g_settings.top, g_settings.mask, g_settings.fullLayer ? 1 : 0,
+        g_settings.prompts ? 1 : 0, g_settings.fightClean ? 1 : 0, g_settings.fightRadius,
+        g_settings.promptsEase);
 }
 
 }  // namespace
@@ -137,6 +181,7 @@ bool Create(ID3D12Device* device, XrSession session, DXGI_FORMAT format, uint32_
     // degrees shows a whole image of ~100 at about half its size.
     g_width = eyeWidth > 1600 ? 1600 : eyeWidth;
     g_height = static_cast<uint32_t>(static_cast<double>(g_width) * eyeHeight / eyeWidth);
+    g_format = format;
     if (!CreatePipeline(format)) {
         return false;
     }
@@ -291,6 +336,38 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     return true;
 }
 
+const hud::Settings& CurrentSettings() { return g_settings; }
+
+bool RecordEyes(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
+                D3D12_GPU_DESCRIPTOR_HANDLE after, D3D12_GPU_DESCRIPTOR_HANDLE before,
+                float weight, float mode) {
+    if (!g_ready || !list || !heap || !(weight > 0.0f)) {
+        return false;
+    }
+    if (!g_eyeTried) {
+        g_eyeTried = true;
+        CreateEyePipeline();
+    }
+    if (!g_eyePso) {
+        return false;
+    }
+    list->SetGraphicsRootSignature(g_root);
+    ID3D12DescriptorHeap* heaps[] = {heap};
+    list->SetDescriptorHeaps(1, heaps);
+    list->SetGraphicsRootDescriptorTable(0, after);
+    list->SetGraphicsRootDescriptorTable(2, before);
+    // shaders/hud.hlsl: info (band, the UI's share, no key, layout), mask (the split's pair,
+    // threshold, full layer, where: xr/WorldUi.h EyesMode).
+    const float share = weight > 1.0f ? 1.0f : weight;
+    const float constants[8] = {g_settings.band, share, 0.0f, static_cast<float>(g_settings.layout),
+                                1.0f, g_settings.mask, g_settings.fullLayer ? 1.0f : 0.0f, mode};
+    list->SetGraphicsRoot32BitConstants(1, 8, constants, 0);
+    list->SetPipelineState(g_eyePso);
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    list->DrawInstanced(3, 1, 0, 0);
+    return true;
+}
+
 void Release() {
     if (!g_acquired) {
         return;
@@ -371,6 +448,11 @@ void Destroy() {
         g_pso->Release();
         g_pso = nullptr;
     }
+    if (g_eyePso) {
+        g_eyePso->Release();
+        g_eyePso = nullptr;
+    }
+    g_eyeTried = false;
     if (g_root) {
         g_root->Release();
         g_root = nullptr;

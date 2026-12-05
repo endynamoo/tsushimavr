@@ -18,7 +18,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Run | Press left stick in | L3 | Left, StickClick | - | On | Tested |
 | Jump, climb | A button | A | Right, A | - | On | Tested |
 | Interact | Y button | Y | Left, Y | - | On | Tested |
-| Crouch | Crouch for real | None, looks only | None, None | `no_leg_follow.txt` | On | Tested |
+| Crouch | Crouch for real | B, crouches Jin (sneak.txt) | None, None | `no_leg_follow.txt` | On | Tested |
 | D-pad | Hold right stick in, tilt left | D-pad | Both, DPad | - | On | Tested |
 | R3 | Tap the right stick in | R3 | Right, StickClick | - | On | Tested |
 
