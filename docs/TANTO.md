@@ -155,6 +155,8 @@ its own joint instead, which the mod refuses while its sheath is on it.
   `... standing: neither`.
 - `tanto: TAKEN (...)`, `FREE, in the hand`, `its tip in the mouth`, `PUT AWAY by hand`,
   `let go ...: it goes back to its sheath by itself`, `back in its sheath`.
+- `tanto: ESCAPE: its tip held at the mouth for 1.0 s, put away whatever its angle` (never
+  stuck: its tip within 10 cm of the mouth, the grip down, for a second; NEVER-STUCK.md).
 - `tanto: put on joint 637 while out (from its own 594, with its sheath)`, `back on its own
   joint 594`, `the game put it back on joint N: written again K times`.
 - `tanto: IN THE HAND (moved), shown N cm from where the mod put it (on joint 637)`, once a
