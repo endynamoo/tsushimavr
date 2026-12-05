@@ -35,9 +35,9 @@ inline constexpr const char* kName = "Mushin";
 inline constexpr float kSlowDefault = 0.1f;  // the owner: 0.3 was not noticeable
 inline constexpr float kSlowLeast = 0.05f;
 inline constexpr float kSlowMost = 1.0f;
-inline constexpr uint64_t kTimeDefaultMs = 3000;
+inline constexpr uint64_t kTimeDefaultMs = 15000;  // the owner: 15 s, 5 s per Resolve (3 Resolve)
 inline constexpr uint64_t kTimeLeastMs = 500;
-inline constexpr uint64_t kTimeMostMs = 10000;
+inline constexpr uint64_t kTimeMostMs = 60000;
 inline constexpr uint64_t kCooldownDefaultMs = 8000;
 inline constexpr uint64_t kCooldownMostMs = 120000;
 inline constexpr float kDamageDefault = 6.0f;  // times the weapon's: a basic enemy dies
@@ -209,7 +209,7 @@ private:
 // even past `time`: the dash and the cut play slowed, then time is the game's again.
 inline constexpr uint64_t kAfterStrikeMs = 1500;
 // Never longer than this (real ms), whatever happens.
-inline constexpr uint64_t kCapMs = 12000;
+inline constexpr uint64_t kCapMs = 65000;
 // The draw-cut: the drawn blade in the right hand, the wrist this fast (cm/s), as the
 // standoff's draw-cut (StandoffInput.h Hold).
 inline constexpr float kStrikeHand = 300.0f;
@@ -300,7 +300,7 @@ public:
                        in.handSpeed < 1.0e8f) {
                 out.drawCut = true;
             }
-        } else if (kick.kicked && in.on && in.scabbard && !in.standoff &&
+        } else if (kick.kicked && in.on && (in.scabbard || !in.stored) && !in.standoff &&
                    !in.dead && !in.cutscene && !in.menu) {
             if (in.now < cooldownUntil_) {
                 out.refused = Refuse::Cooldown;
@@ -328,7 +328,9 @@ public:
     // A kick now would be Mushin's (the left stick click is not the test marker then).
     bool kickWouldCount(const FocusInput& in) const {
         // The sword in the scabbard or drawn (the owner, bout 160: Mushin in a fight).
-        return in.on && in.scabbard && !active_ && !in.standoff;
+        // Bout 163: in a fight the hand rarely finds the scabbard: with the katana drawn, L3
+        // alone is the kick.
+        return in.on && (in.scabbard || !in.stored) && !active_ && !in.standoff;
     }
 
 private:

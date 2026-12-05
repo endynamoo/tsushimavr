@@ -192,8 +192,10 @@ thread_local bool t_ours = false;  // the probe tags our own calls
 bool FocusCode() {
     int state = g_focusCode.load(std::memory_order_relaxed);
     if (state >= 0) return state == 1;
+    // Not PostEvent(id): sound_block.txt hooks it, so its first bytes are the hook's (bout 163:
+    // the focus went silent). A call to it reaches the game through the hook all the same.
     static const Code* const kCodes[] = {&kPushStateCode, &kPopStateCode, &kPostGlobalCode,
-                                         &kPostEventIdCode, &kSetRtpcCode, &kResetRtpcCode};
+                                         &kSetRtpcCode, &kResetRtpcCode};
     const bool ok = CheckAll(kCodes, std::size(kCodes), "gamesound");
     g_focusCode.store(ok ? 1 : 0, std::memory_order_relaxed);
     if (ok) {

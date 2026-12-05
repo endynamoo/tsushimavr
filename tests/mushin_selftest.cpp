@@ -38,16 +38,16 @@ void TestSettings() {
     Check("settings: no file is off", !s.on);
     s = Parse(true, "");
     Check("settings: an empty file is on with the defaults",
-          s.on && Near(s.slow, 0.1f) && s.timeMs == 3000 && s.cooldownMs == 8000 &&
+          s.on && Near(s.slow, 0.1f) && s.timeMs == 15000 && s.cooldownMs == 8000 &&
               Near(s.damage, kDamageDefault) && Near(s.resolve, 1.0f) && s.resolveAt == 0 &&
               s.dash && s.tag == 0 && Near(s.reach, 800.0f));
     s = Parse(true, "slow 0.5\ntime 4.5\ncooldown 12\ndamage 10\nresolve 2\nreach 6");
     Check("settings: slow, time, cooldown, damage, resolve, reach",
           Near(s.slow, 0.5f) && s.timeMs == 4500 && s.cooldownMs == 12000 && Near(s.damage, 10.0f) &&
               Near(s.resolve, 2.0f) && Near(s.reach, 600.0f));
-    s = Parse(true, "slow 2 time 60 damage 0 reach 50");
+    s = Parse(true, "slow 2 time 90 damage 0 reach 50");
     Check("settings: out of range keeps the defaults",
-          Near(s.slow, 0.1f) && s.timeMs == 3000 && Near(s.damage, kDamageDefault) &&
+          Near(s.slow, 0.1f) && s.timeMs == 15000 && Near(s.damage, kDamageDefault) &&
               Near(s.reach, 800.0f));
     s = Parse(true, "cooldown 0");
     Check("settings: cooldown 0 is allowed", s.cooldownMs == 0);

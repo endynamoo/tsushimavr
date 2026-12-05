@@ -4253,7 +4253,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     const bool mayPick = blade.state() == State::Dropped && !draw.inReach[1] && !draw.hold[1] &&
                          draw.state != nativedraw::State::Held &&
                          xr::GadgetHeld(1) == torsogadgets::Item::None &&
-                         lying <= nativedrop::PickUpReach(realistic);
+                         lying <= nativedrop::PickUpReach(true);  // no force pull (bout 163)
     in.pickUp = pressed && pickClaim;
     in.pickTime = lying / (realistic ? nativedrop::kRealisticSpeed
                                      : g_pullSpeed.load(std::memory_order_relaxed));
