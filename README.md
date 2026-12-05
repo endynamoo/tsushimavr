@@ -30,62 +30,107 @@ testing.
 
 ## Features
 
-What is in the alpha, and whether it has been seen working in the headset yet. Report
-anything on either list that does not work for you.
+Everything added since the first frame in the headset (2026-11-21). **✅** has been seen
+working in the headset. **🟡** is built and on, but not verified in the headset yet. Report
+anything that does not work for you.
 
-### Verified in the headset
+### VR and the view
 
-- **First person in VR:** 6DoF, stereo 3D, room scale with stepping feet, and Jin's own
-  arms and body following yours. A 16.5 cm sphere around your eyes hides the inside of
-  meshes you walk into.
-- **The katana by hand:** draw it from the scabbard, hold it with one hand or two, sheathe
-  it, drop it, throw it, pull it back, and stick it in the ground, with weight.
-- **Real hits:** damage by how hard and where you swing, with stabs, heavy swings and
-  thrusts.
-- **Blocks and parries with the real blade:** the game's own blocks, soft and perfect
-  parries, slow motion and counters, with sparks and a clash in the controllers.
-- **Finishers and executions:** a killing swing becomes the game's finisher, a stab into a
-  broken guard its execution.
-- **Mushin, the focus:** with the scabbard held, click the left stick to slow the world to
-  a tenth for 15 s, while Jin keeps his speed; a hard swing dashes him into the nearest
-  enemy. Unlocked after the first standoff on a new game.
-- **Standoffs, started by hand:** a thumb on the thumb rest with the hilt held starts the
-  game's standoff, or the mod's own where the game would refuse one.
-- **The tanto:** reverse grip, sneak stabs and assassinations, and dropping it.
-- **Gadgets by hand:** a kunai on the left forearm, the healing gourd on the right hip, a
-  sticky bomb on the chest and a smoke bomb over the shoulder. Their shading is rough.
-- **The VR bow:** an arrow from the quiver, drawn and loosed, with a little aim help. Rough.
-- **Bigger fights:** enemies that attack together, archers in turns, and more groups in the
-  open world.
-- **Animals** can be fought with real cuts and stabs.
-- **Riding:** the left stick steers, the view turns with your head, RT mounts, and the
-  horse comes when you call it.
-- **Cutscenes:** seen through Jin's eyes where the shot allows, otherwise on a floating
-  screen. Hold A for 2 s to fast-forward one; B stops the fast-forward.
-- **Young Jin's flashback** is played in his eyes.
-- **The VR menu**, with a pointer from your index finger, and a first-open guide to the
-  controls.
-- **The launcher:** tested presets, a Flat preset (the mod off), auto-updates, the reports
-  for bug reports, and an uninstaller.
+- ✅ The game in an OpenXR headset, in stereo 3D, with matched left and right images
+- ✅ First person from your head with 6DoF, and recentering (hold the right stick click)
+- ✅ Room scale: walk in your room, with Jin stepping his feet to follow
+- ✅ A sphere around your eyes (16.5 cm) that hides the inside of meshes you walk into
+- ✅ Jin's head and helmet hidden from your own view, and armour near the eye in the saddle
+- ✅ The HUD on floating panels, and menus, maps and loading on a floating screen
+- 🟡 The game's prompts and markers (interacts, the objective) in your eyes outside a
+  fight, and a clean view in a fight (no glints or telegraphs)
+- ✅ Steadier rendering: anti-aliasing (SMAA), longer sun shadows, detailed grass further
+  away, and nothing temporal
+- ✅ Hop off low thatched roofs
 
-### Built, not verified in the headset yet
+### Jin's body
 
-- **Enemies who guard against real swings:** some classes deflect, most don't yet.
-- **The standoff's kick and the draw-cut chain** after the start.
-- **Swatting arrows** away with the blade.
-- **The scabbard as a weapon:** it blocks, and does blunt damage.
-- **The game's prompts and markers in your eyes** outside a fight (interacts, the objective
-  marker), and back to a clean view in a fight.
-- **Sneaking:** crouching for real crouches Jin, and enemies notice a crouched Jin at half
-  speed.
-- **Tutorials that stop time** pass on their own.
-- **Reins that follow your hands.**
+- ✅ Jin's own arms and body follow yours, with a spine that leans and a body that turns
+  to your view
+- ✅ Fingers that bend round what you hold
+- ✅ Hands that stop at solid things, and buzz when they touch
+- ✅ Combat haptics: feel, not warnings
+- 🟡 Sneaking: crouching for real crouches Jin, and enemies notice a crouched Jin at half
+  speed
+
+### The katana
+
+- ✅ Draw it from the scabbard by hand, with one hand or two, and sheathe it back
+- ✅ Drop it, throw it, pull it back to your hand, and stick it in the ground, with weight
+- ✅ The drawn blade stops at walls, rocks, trees and Jin's own body
+- ✅ Wipe the blood off with a pinch of the left trigger
+- 🟡 The scabbard and the tanto's sheath are solid: they block, and hit as blunt weapons
+
+### Combat
+
+- ✅ Real hits: damage by how hard and where you swing, with stabs, heavy swings and thrusts
+- ✅ The game's own blocks, soft and perfect parries, slow motion and counters, from the
+  real blade
+- ✅ Sparks where the blade meets steel, trees, walls and rock, and a clash in the
+  controllers
+- ✅ Finishers and executions, and ending a downed enemy's suffering
+- ✅ The view stays on Jin's head through the game's own moves
+- ✅ Mushin, the focus: the scabbard held and the left stick clicked slows the world to a
+  tenth for 15 s while Jin keeps his speed, and a hard swing dashes him into the nearest
+  enemy (on a new game, after the first standoff)
+- ✅ Standoffs started by hand: a thumb on the thumb rest with the hilt held, the game's
+  standoff, or the mod's own where the game would refuse one
+- 🟡 The standoff's kick, the slow draw-cut and the chain of dash strikes after it
+- 🟡 Swatting arrows away with the blade
+- 🟡 Enemies who guard against real swings (some classes deflect, most don't yet)
+
+### Enemies
+
+- ✅ Several melee enemies attack at once, and archers shoot in turns
+- ✅ Bigger fights and more groups in the open world; invasions overrun
+- ✅ Enemies that evade and guard with their own moves
+- ✅ Animals can be fought with real cuts and stabs (never your own horse)
+
+### Weapons and gadgets
+
+- ✅ The tanto: reverse grip, sneak stabs and assassinations, dropped like the katana
+- ✅ The VR bow: an arrow from the quiver, nocked, drawn and loosed, with a little aim help
+  (rough)
+- ✅ Gadgets on Jin's body, the game's own models: a kunai on the left forearm, the healing
+  gourd on the right hip, a sticky bomb on the chest and a smoke bomb over the shoulder
+  (rough shading)
+
+### Riding
+
+- ✅ The left stick alone steers, and the view turns with your head
+- ✅ RT mounts, and the horse comes to a thumb at your mouth or D-pad left
+- ✅ The sword drawn from the saddle, and leaping from it onto an enemy
+- 🟡 Reins that follow your hands
+
+### Cutscenes and the story
+
+- ✅ Cutscenes through Jin's eyes where the shot allows, otherwise on a floating screen
+- ✅ Hold A for 2 s to fast-forward a cutscene (B stops it); a quick A still reaches the game
+- ✅ Young Jin's flashback in his eyes
+- 🟡 Tutorials that stop time pass on their own
+
+### Menus, the launcher and safety
+
+- ✅ A VR menu with a pointer from your index finger, and a first-open guide to the controls
+- ✅ The launcher: tested presets, a Flat preset (the mod off), the settings, auto-updates,
+  a controls page with clips, the reports for bug reports, and an uninstaller
+- ✅ Checks before Play: the game's version, the gamepad driver (ViGEmBus) and the OpenXR
+  runtime; no Visual C++ runtime needed
+- ✅ A crash handler, launch progress and safe mode, so a bad start is never stuck
+- ✅ The NVIDIA driver fix (thanks to phoennx)
+- ✅ Signatures for 82 of the game's 85 offsets, so a game update can be followed, and 95
+  self-tests in every build
 
 ### Not in the alpha
 
-- **The intro mission** in VR (play it flat, above).
+- The intro mission in VR (play it flat, above)
 - Hands stopping at rocks, ornaments and flat surfaces; Jin's head in his shadow; VR
-  interactions with doors and objects; the blocks' own sounds.
+  interactions with doors and objects; the blocks' own sounds
 
 ## Clips
 
