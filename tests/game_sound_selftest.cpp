@@ -206,6 +206,25 @@ void TestFocus() {
     quick.AskEnd();
     Check("focus: a start and end between two images play nothing",
           quick.Next(10, 15000) == Step::None);
+
+    // The state is pushed only while the focus runs, and always popped (bout 160).
+    Focus owned;
+    owned.AskStart(1000);
+    Check("focus: the owner's flag may lag the ask", owned.Next(1010, 15000, false) == Step::Start);
+    Check("focus: still within the grace", owned.Next(1000 + kOwnerGraceMs, 15000, false) == Step::None &&
+                                               owned.active());
+    Check("focus: owner gone, popped", owned.Next(1001 + kOwnerGraceMs, 15000, false) == Step::End &&
+                                           !owned.active() && owned.ownerGone());
+    Check("focus: no restart while the owner is gone", owned.Next(2000, 15000, false) == Step::None);
+    Focus lagging;
+    lagging.AskStart(0);
+    Check("focus: a start asked long ago with no focus never pushes",
+          lagging.Next(5000, 15000, false) == Step::None && !lagging.active());
+    Focus kept;
+    kept.AskStart(0);
+    kept.Next(10, 15000, true);
+    Check("focus: kept while the owner runs", kept.Next(5000, 15000, true) == Step::None &&
+                                                  kept.active() && !kept.ownerGone());
 }
 
 void TestBlockList() {

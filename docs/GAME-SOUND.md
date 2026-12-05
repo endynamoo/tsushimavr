@@ -108,6 +108,16 @@ At the end, in reverse: the `end` event, each RTPC reset, each state popped by i
 game then sets the group back itself, so a parry's slow motion during the focus is not cut off).
 A start never ended is ended after `max_ms` (15 s). A second start while on does nothing.
 
+**Only while Mushin runs (fix/beach, bout 160).** The game thread's step also asks Mushin
+(`mushin::Active()`, false when the pose job stopped calling it): once it reads off for more
+than 300 ms after the start was asked (`kOwnerGraceMs`: the ask comes a moment before the flag),
+the state is popped even if no end was asked (`gamesound: focus end (Mushin had stopped without
+asking: popped)`), and a start asked with no focus running never pushes. Bout 160's "weird
+reverb" (19:55:06 to 07, the time scale 0.93, 0.25, 1.00) was **not the mod's**: the log has no
+`gamesound: focus` line in the whole bout (no `Mushin: BEGINS` either); the probe shows the
+game's own slow motion of a perfect dodge or parry (its state group `0x494F8678` set every
+frame). [Confidence: high.]
+
 Every function called is **byte-checked** first (its first 16 bytes on this build: PushState,
 PopState, the global sender, PostEvent, SetRTPCValue, ResetRTPCValue). On a mismatch, or before
 the sound engine is up, nothing is called and one log line says why (`gamesound: ... silent`).

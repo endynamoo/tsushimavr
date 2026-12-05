@@ -475,6 +475,10 @@ inline bool BlockHooksWanted(bool fileThere) { return fileThere || !kDefaultBloc
 // What the game thread must do now for the focus sound, from what was asked.
 enum class Step { None, Start, End };
 
+// How long after a start is asked the focus's own flag may still read off (Focus::Next): the
+// ask comes a moment before Mushin's Active() turns on.
+inline constexpr uint64_t kOwnerGraceMs = 300;
+
 class Focus {
 public:
     // Any thread: the asks. A second start while active restarts nothing.
@@ -485,15 +489,24 @@ public:
     void AskEnd() { wantActive_ = false; }
 
     // The game thread: what to do now. `maxMs`: a start never ended is ended after it.
-    Step Next(uint64_t now, uint32_t maxMs) {
+    // `ownerActive`: whether the focus that asked (Mushin) still runs. The slowed mix is pushed
+    // only while it does: once it reads off past kOwnerGraceMs after the ask, the state is
+    // popped even if its end was never asked (bout 160's "weird reverb" was the game's own
+    // perfect dodge, but no focus sound may outlive the focus).
+    Step Next(uint64_t now, uint32_t maxMs, bool ownerActive = true) {
         if (wantActive_ && active_ && now - startedMs_ > maxMs) {
             wantActive_ = false;
             timedOut_ = true;
+        }
+        if (wantActive_ && !ownerActive && now - askedMs_ > kOwnerGraceMs) {
+            wantActive_ = false;
+            ownerGone_ = true;
         }
         if (wantActive_ && !active_) {
             active_ = true;
             startedMs_ = now;
             timedOut_ = false;
+            ownerGone_ = false;
             return Step::Start;
         }
         if (!wantActive_ && active_) {
@@ -505,12 +518,15 @@ public:
 
     bool active() const { return active_; }
     bool timedOut() const { return timedOut_; }
+    // The last end came because the focus had stopped without asking (Next's ownerActive).
+    bool ownerGone() const { return ownerGone_; }
     uint64_t askedMs() const { return askedMs_; }
 
 private:
     bool wantActive_ = false;
     bool active_ = false;
     bool timedOut_ = false;
+    bool ownerGone_ = false;
     uint64_t startedMs_ = 0;
     uint64_t askedMs_ = 0;
 };
