@@ -2647,12 +2647,10 @@ void PollActions(XrTime time) {
         bool tapA = false;
         const bool skipCancel = BoolState(g_bAction, g_handPaths[1]) ||
                                 BoolState(g_menuAction, g_handPaths[0]);
-        if (cutsceneskip::OnInput(pad.a, &tapA, skipCancel)) {
-            pad.a = false;
-        }
-        if (tapA) {
-            input::PressA();
-        }
+        // Bout 173: a scene that waits for the player to press or hold A (its prompt is not
+        // seen in VR) never got the A while the skip held it back: the mission was stuck.
+        // A always reaches the game now; holding it 2 s still skips.
+        cutsceneskip::OnInput(pad.a, &tapA, skipCancel);
     }
     pad.b = BoolState(g_bAction, g_handPaths[1]);
     // X and Y are on the left controller. Reading them with the right-hand path
