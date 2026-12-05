@@ -3100,7 +3100,11 @@ void HiltHome(Player* p) {
     Blade(p, 80.0f, 2.6f, 0.0f);  // turned 150 degrees: the bout 163 misses were 91 to 161
     for (int i = 0; i < 3; ++i) {
         p->in.at[1][i] = kGrab[1][i];
+        p->in.at[0][i] = kGrab[0][i];  // and the left hand takes the scabbard (bout 170)
     }
+    p->in.grip[0] = false;
+    p->Once();
+    p->in.grip[0] = true;
 }
 
 void TestSheatheEscape() {

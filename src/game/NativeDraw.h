@@ -1358,7 +1358,10 @@ private:
     // is, whatever the blade's angle or speed, or how long it has been out. Not while the game
     // has his body, nor with the scabbard on the ground.
     bool HiltAtMouth(const Input& in) const {
-        return !scabDropped_ && !in.gameMove && in.grip[1] && known_[1] && HandAtHome();
+        // And the left hand holds the scabbard (bout 170: a two-handed guard near the left
+        // hip put it away twice; the left hand is on the hilt then, not the scabbard).
+        return !scabDropped_ && !in.gameMove && in.grip[1] && known_[1] && hold_[0] &&
+               HandAtHome();
     }
 
     // The right hand is within kReach[1] of where it holds the hilt of a sheathed sword.
