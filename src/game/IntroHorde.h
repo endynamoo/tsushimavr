@@ -84,7 +84,7 @@ struct Settings {
     int wave = 2;           // the most added at once
     float gap = 8.0f;       // seconds from one wave to the next
     int most = 20;          // the most added in one fight
-    float allyHarm = 5.0f;  // the Mongols' hits on samurai allies do this many times the damage (was 3)
+    float allyHarm = 10.0f;  // the Mongols' hits on samurai allies do this many times the damage (was 3)
     int keep = 1;           // the last this many allies near Jin take only the game's damage
 };
 

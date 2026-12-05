@@ -30,9 +30,9 @@ int main() {
         Check("settings: defaults",
               d.enemies == 10 && d.cap == 14 && d.ratio == 1.0f && d.minFps == 72.0f &&
                   d.minAllies == 3 && d.wave == 2 && d.gap == 8.0f && d.most == 20 &&
-                  d.allyHarm == 5.0f && d.keep == 1);
+                  d.allyHarm == 10.0f && d.keep == 1);
         Check("settings: null is the defaults", h::Parse(nullptr).cap == 14);
-        const h::Settings launcher = h::Parse("10 14 1 72 3 2 8 20 5 1\n");
+        const h::Settings launcher = h::Parse("10 14 1 72 3 2 8 20 10 1\n");
         Check("settings: the launcher's text is the defaults",
               launcher.enemies == d.enemies && launcher.cap == d.cap && launcher.ratio == d.ratio &&
                   launcher.minFps == d.minFps && launcher.minAllies == d.minAllies &&
@@ -59,7 +59,7 @@ int main() {
                                                          h::Parse("15.6 21.4").cap == 21);
         Check("settings: harm 1 is the game's damage", h::Parse("16 24 2 60 3 4 6 60 1").allyHarm == 1.0f);
         Check("settings: an eleventh number is ignored",
-              h::Parse("10 14 1 72 3 2 8 20 5 1 77").keep == 1);
+              h::Parse("10 14 1 72 3 2 8 20 10 1 77").keep == 1);
     }
 
     // Big battles
@@ -322,12 +322,12 @@ int main() {
         Check("why: every reason has a name",
               std::string(h::AllyWhyName(h::AllyWhy::TooStrong)) != "?" &&
                   std::string(h::AllyWhyName(h::AllyWhy::Harmed)) != "?");
-        Check("why: the default harm is 5 (the owner: fewer allies)", s.allyHarm == 5.0f);
+        Check("why: the default harm is 10 (the owner: far fewer allies)", h::Settings{}.allyHarm == 10.0f);
     }
 
     // The allies bleed (bouts 160 and 161: no hit on an ally was ever made harder).
     {
-        const h::Settings s;  // harm 5: 4% a second
+        const h::Settings s = h::Parse("16 24 2 60 3 4 6 60 5 1");  // harm 5: 4% a second
         Check("bleed: 4% of 100 in a second", std::fabs(h::Bled(s, 100.0f, 100.0f, 1.0f) - 96.0f) < 1e-3f);
         Check("bleed: a quarter second", std::fabs(h::Bled(s, 100.0f, 100.0f, 0.25f) - 99.0f) < 1e-3f);
         Check("bleed: never below the floor", h::Bled(s, 2.0f, 100.0f, 1.0f) == h::kBleedFloor);
