@@ -83,7 +83,7 @@ constexpr uintptr_t kBoxRight = 0x23C;
 constexpr float kOffScreen = 4000.0f;     // a blanked row's x moves this far right
 constexpr uint64_t kRowsSettleMs = 300;   // the rows' layout burst is over
 constexpr int kMaxRewrites = 40;          // the game put a row back this often: it owns it
-constexpr uint64_t kSkipGapMs = 120;      // between two skip presses
+constexpr int kSkipLineBudget = 80;       // skip lines in the log, a title
 
 // --- The game's load (docs/MAIN-MENU.md, "The game's load, called directly") ---------------
 // The script native UserLoadSlot(slot) (+0xD091C0: mov edx, [rdx]; lea rcx, ...; jmp) ->
@@ -206,8 +206,7 @@ struct Plan {
     bool off = false;      // a check failed, or the game owns the places: nothing more written
     bool moved = false;    // the places were written at least once
     std::vector<RowPlan> rows;  // top to bottom
-    int lastHigh = -1;     // the highlighted row (index into rows)
-    uint64_t lastSkip = 0;
+    SkipMachine skip;      // the cursor past the blanked rows (MainMenu.h)
     int skipLines = 0;
 };
 Plan g_plan;
@@ -421,14 +420,16 @@ const char* RowName(uint64_t tbid, int rank) {
     }
 }
 
-// One more press of the menu's Down (way > 0) or Up: the virtual pad's D-pad in VR, else the
-// arrow key, into the game's own window only.
-bool PressStep(int way) {
+// One press of the menu's Down (way > 0) or Up, held `ms`: in VR the virtual pad's D-pad, or
+// its left stick pushed (`kind` Stick); flat the arrow key, into the game's own window only.
+bool PressStep(int way, PressKind kind, unsigned ms) {
     if (input::Active()) {
-        if (way > 0) {
-            input::PressDpadDown(90);
+        if (kind == PressKind::Stick) {
+            input::PushLeftStick(0.0f, way > 0 ? -1.0f : 1.0f, ms);
+        } else if (way > 0) {
+            input::PressDpadDown(ms);
         } else {
-            input::PressDpadUp(90);
+            input::PressDpadUp(ms);
         }
         return true;
     }
@@ -443,14 +444,25 @@ bool PressStep(int way) {
     in.ki.wScan = static_cast<WORD>(way > 0 ? 0x50 : 0x48);
     in.ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
     SendInput(1, &in, sizeof(INPUT));
-    static INPUT up;
-    up = in;
+    INPUT up = in;
     up.ki.dwFlags = KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP;
-    std::thread([] {
-        Sleep(60);
+    std::thread([up, ms]() mutable {
+        Sleep(ms);
         SendInput(1, &up, sizeof(INPUT));
     }).detach();
     return true;
+}
+
+// When the player last held a way to move the menu: the virtual pad's stick or D-pad in VR,
+// the arrow keys flat (GetAsyncKeyState also sees the mod's own arrow while it is down, which
+// only spaces the next press further).
+uint64_t PlayerNavAt(uint64_t now) {
+    if (input::Active()) return input::LastPlayerNav();
+    static uint64_t lastHeld = 0;  // the game thread only
+    for (int vk : {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT}) {
+        if (GetAsyncKeyState(vk) & 0x8000) lastHeld = now;
+    }
+    return lastHeld;
 }
 
 void PlanOff(const char* why) {
@@ -657,35 +669,70 @@ void SkipTick(uint64_t now) {
         at.push_back(static_cast<int>(i));
     }
     const int h = HighlightOf(colours);
-    if (h == -2) return;
     const int n = static_cast<int>(g_plan.rows.size());
-    const int last = g_plan.lastHigh;
+    const int last = g_plan.skip.Last();
     // None of the known boxes lit: the highlight is on the one row whose box is not known, but
     // only when it came there from a row next to it (else it is a frame between two rows).
     int high = h >= 0 ? at[static_cast<size_t>(h)] : -1;
     if (h == -1 && boxless >= 0 && StepWay(last, boxless, n) != 0) high = boxless;
-    if (high < 0 || high == last) return;
-    if (!g_settings.skip || !g_plan.rows[static_cast<size_t>(high)].blanked) {
-        g_plan.lastHigh = high;
-        return;
+    std::vector<bool> blanked;
+    for (const RowPlan& r : g_plan.rows) blanked.push_back(r.blanked);
+    const SkipTiming timing;
+    const SkipOut out = g_plan.skip.Tick(now, high, blanked, PlayerNavAt(now), g_settings.skip, timing);
+    // While it is on a blanked row, the game's confirm would pick that row: A is held back.
+    if (out.onBlank && input::Active()) input::HoldBackA(50);
+    bool sent = true;
+    if (out.press != 0) {
+        sent = PressStep(out.press, out.kind, static_cast<unsigned>(timing.holdMs));
     }
-    int way = StepWay(last, high, n);
-    if (way == 0 && last >= 0) {
-        // A jump (the mouse, or a misread): which way is not known; no press.
-        g_plan.lastHigh = high;
-        return;
-    }
-    if (way == 0) way = 1;  // the menu opened on a blanked row
-    if (now - g_plan.lastSkip < kSkipGapMs) return;  // again at the next image
-    g_plan.lastHigh = high;
-    g_plan.lastSkip = now;
-    const bool sent = PressStep(way);
-    if (g_plan.skipLines < 24) {
-        ++g_plan.skipLines;
-        Log("mainmenu: rows: the cursor came to blanked \"%s\" (%s): %s",
-            RowName(g_plan.rows[static_cast<size_t>(high)].tbid, g_plan.rows[static_cast<size_t>(high)].rank),
-            way > 0 ? "down" : "up",
-            sent ? (way > 0 ? "one more Down" : "one more Up") : "no press (the game's window is not in front)");
+    if (out.event == SkipEvent::None || g_plan.skipLines >= kSkipLineBudget) return;
+    ++g_plan.skipLines;
+    auto name = [&](int row) {
+        return row >= 0 && row < n ? RowName(g_plan.rows[static_cast<size_t>(row)].tbid,
+                                             g_plan.rows[static_cast<size_t>(row)].rank)
+                                   : "?";
+    };
+    const char* down = g_plan.skip.Way() > 0 ? "Down" : "Up";
+    switch (out.event) {
+        case SkipEvent::Landed:
+            Log("mainmenu: rows: the cursor came to blanked \"%s\" (%s): %d %s to \"%s\", once the "
+                "player's stick and D-pad are let go",
+                name(out.row), g_plan.skip.Way() > 0 ? "down" : "up", out.presses,
+                out.presses == 1 ? "press" : "presses", name(out.target));
+            break;
+        case SkipEvent::Jumped:
+            Log("mainmenu: rows: the cursor jumped to blanked \"%s\" (not one row): which way is not "
+                "known, no press",
+                name(out.row));
+            break;
+        case SkipEvent::Pressed:
+            Log("mainmenu: rows: press %d: %s %s, %llu ms after it came to \"%s\"%s", out.presses,
+                out.kind == PressKind::Stick ? "the stick" : (input::Active() ? "the D-pad" : "the arrow key"),
+                down, static_cast<unsigned long long>(out.waitedMs), name(out.row),
+                sent ? "" : " (not sent: the game's window is not in front)");
+            break;
+        case SkipEvent::Stepped:
+            Log("mainmenu: rows: the press moved it to blanked \"%s\" in %llu ms", name(out.row),
+                static_cast<unsigned long long>(out.latencyMs));
+            break;
+        case SkipEvent::Arrived:
+            Log("mainmenu: rows: the press moved it to \"%s\" in %llu ms: done", name(out.row),
+                static_cast<unsigned long long>(out.latencyMs));
+            break;
+        case SkipEvent::Missed:
+            Log("mainmenu: rows: the press did not move it from \"%s\" in %llu ms; again",
+                name(out.row), static_cast<unsigned long long>(timing.verifyMs));
+            break;
+        case SkipEvent::GaveUp:
+            Log("mainmenu: rows: %d presses did not move it from \"%s\"; no more on this row (A is "
+                "held back while it is there)",
+                timing.tries, name(out.row));
+            break;
+        case SkipEvent::PlayerMoved:
+            Log("mainmenu: rows: the player moved it to \"%s\"", name(out.row));
+            break;
+        case SkipEvent::None:
+            break;
     }
 }
 

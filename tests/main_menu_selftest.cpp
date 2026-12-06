@@ -325,6 +325,168 @@ void TestRows() {
     Check("corner: bottom right", std::fabs(x - 1574.0f) < 0.5f && std::fabs(y - (-631.0f)) < 0.5f);
 }
 
+// The title's eight rows with the defaults and a save: Start, New Game (blank), Legends
+// (blank), Load, Sign in (blank), Options, Credits (blank), Quit.
+const std::vector<bool> kBlanked = {false, true, true, false, true, false, true, false};
+
+void TestNextShown() {
+    int presses = -1;
+    Check("next shown: Start down -> Load, 3 presses",
+          NextShown(kBlanked, 0, 1, &presses) == 3 && presses == 3);
+    Check("next shown: from New Game down -> Load, 2", NextShown(kBlanked, 1, 1, &presses) == 3 && presses == 2);
+    Check("next shown: from Legends up -> Start, 2", NextShown(kBlanked, 2, -1, &presses) == 0 && presses == 2);
+    Check("next shown: from Sign in down -> Options, 1", NextShown(kBlanked, 4, 1, &presses) == 5 && presses == 1);
+    Check("next shown: from Credits down -> Quit", NextShown(kBlanked, 6, 1, &presses) == 7 && presses == 1);
+    Check("next shown: wraps down", NextShown({true, false, true}, 2, 1, &presses) == 1 && presses == 2);
+    Check("next shown: wraps up", NextShown({false, true, false}, 0, -1, &presses) == 2 && presses == 1);
+    Check("next shown: all others blanked", NextShown({true, true, true}, 1, 1, &presses) == -1 && presses == 0);
+    Check("next shown: no way", NextShown(kBlanked, 0, 0, &presses) == -1);
+    Check("step row: wraps", StepRow(7, 1, 8) == 0 && StepRow(0, -1, 8) == 7 && StepRow(3, 1, 8) == 4);
+}
+
+// Ticks the machine every 6 ms (the game's ~170 images a second) from `from` to `to`, with the
+// highlight at `high` and the player's last push at `nav`; the presses sent are collected.
+struct Run {
+    SkipMachine m;
+    uint64_t now = 1000;
+    std::vector<SkipOut> events;
+    std::vector<SkipOut> presses;
+    bool onBlank = false;
+    void Until(uint64_t to, int high, uint64_t nav = 0, bool on = true) {
+        for (; now < to; now += 6) {
+            const SkipOut out = m.Tick(now, high, kBlanked, nav, on);
+            onBlank = out.onBlank;
+            if (out.event != SkipEvent::None) events.push_back(out);
+            if (out.press != 0) presses.push_back(out);
+        }
+    }
+    int Count(SkipEvent e) const {
+        int c = 0;
+        for (const SkipOut& o : events) c += o.event == e ? 1 : 0;
+        return c;
+    }
+};
+
+void TestSkipMachine() {
+    {
+        // Bout 193's failure: the player pushes Down from Start and holds the stick for 200 ms.
+        // The old skip pressed 28 ms in, under the push. Now: no press while it is held.
+        Run r;
+        r.Until(1100, 0);
+        Check("skip: nothing on a shown row", r.events.empty() && r.presses.empty() && !r.onBlank);
+        const uint64_t pushEnd = 1300;
+        r.Until(1130, 1, 1100);  // the push (the pad sees the stick held)
+        Check("skip: landed on New Game, 2 presses to Load",
+              r.Count(SkipEvent::Landed) == 1 && r.events[0].row == 1 && r.events[0].target == 3 &&
+                  r.events[0].presses == 2);
+        Check("skip: the confirm held back on a blank", r.onBlank);
+        for (uint64_t t = 1130; t < pushEnd; t += 14) r.Until(t + 14, 1, t);
+        Check("skip: no press while the player holds the stick", r.presses.empty());
+        r.Until(pushEnd + 59, 1, pushEnd);
+        Check("skip: none in the 60 ms after it is let go", r.presses.empty());
+        r.Until(pushEnd + 66, 1, pushEnd);
+        Check("skip: then one D-pad Down", r.presses.size() == 1 && r.presses[0].press == 1 &&
+                                               r.presses[0].kind == PressKind::Dpad &&
+                                               r.presses[0].presses == 1);
+        // It moves 10 ms later to Legends (blanked): the second press only after the first is
+        // let go (held 100 ms, 80 ms apart).
+        const uint64_t first = r.now - 6;  // the image the press went out on
+        r.Until(first + 10, 1, pushEnd);
+        r.Until(first + 16, 2, pushEnd);
+        Check("skip: stepped to Legends", r.Count(SkipEvent::Stepped) == 1);
+        r.Until(first + 179, 2, pushEnd);
+        Check("skip: the next press waits for the first to be let go", r.presses.size() == 1);
+        r.Until(first + 186, 2, pushEnd);
+        Check("skip: the second press", r.presses.size() == 2 && r.presses[1].press == 1 &&
+                                            r.presses[1].presses == 2);
+        r.Until(r.now + 12, 2, pushEnd);
+        r.Until(r.now + 30, 3, pushEnd);
+        Check("skip: arrived at Load", r.Count(SkipEvent::Arrived) == 1 && !r.m.Active() && !r.onBlank);
+        r.Until(r.now + 1000, 3, pushEnd);
+        Check("skip: nothing more", r.presses.size() == 2);
+    }
+    {
+        // Up from Load: Legends, New Game, to Start.
+        Run r;
+        r.Until(1100, 3);
+        r.Until(1200, 2);
+        Check("skip up: landed, 2 presses to Start", r.Count(SkipEvent::Landed) == 1 && r.events[0].target == 0);
+        Check("skip up: pressed Up", !r.presses.empty() && r.presses[0].press == -1);
+    }
+    {
+        // A press that does not move it: again on the D-pad, then the stick, then it stops.
+        Run r;
+        r.Until(1100, 3);
+        r.Until(5000, 4);  // Sign in (blanked), and the highlight never moves
+        Check("skip miss: 4 presses", r.presses.size() == 4);
+        Check("skip miss: D-pad twice, then the stick",
+              r.presses.size() == 4 && r.presses[0].kind == PressKind::Dpad && r.presses[1].kind == PressKind::Dpad &&
+                  r.presses[2].kind == PressKind::Stick && r.presses[3].kind == PressKind::Stick);
+        Check("skip miss: missed 3 times, then gave up",
+              r.Count(SkipEvent::Missed) == 3 && r.Count(SkipEvent::GaveUp) == 1 && !r.m.Active());
+        Check("skip miss: the confirm still held back there", r.onBlank);
+        r.Until(5100, 5);  // the player moves on, to Options
+        Check("skip miss: off the blank row", !r.onBlank && r.presses.size() == 4);
+    }
+    {
+        // The player moves it while the mod waits: the skip starts over from there.
+        Run r;
+        r.Until(1100, 0);
+        r.Until(1110, 1, 1100);  // New Game, the stick held
+        r.Until(1200, 2, 1200);  // the player's own repeat: Legends, still held
+        Check("skip player: started over on Legends", r.Count(SkipEvent::Landed) == 2 && r.presses.empty());
+        r.Until(1260, 3, 1250);  // and on to Load: done, with no press
+        Check("skip player: on Load with no press", !r.m.Active() && r.presses.empty() &&
+                                                       r.Count(SkipEvent::PlayerMoved) == 1);
+    }
+    {
+        // The player goes back up while the press is out: the skip follows the new way.
+        Run r;
+        r.Until(1100, 0);
+        r.Until(1200, 1);  // New Game: a press Down at about 1106
+        Check("skip back: a press out", r.presses.size() == 1 && r.presses[0].press == 1);
+        r.Until(1220, 0);  // back to Start (the player's Up), a row the press does not go to
+        Check("skip back: the player's move ends it", !r.m.Active() && r.Count(SkipEvent::PlayerMoved) == 1);
+    }
+    {
+        // A stick resting off centre (pushed past 0.2 for the pad, not for the menu): the press
+        // goes out after 1.5 s anyway.
+        Run r;
+        r.Until(1100, 0);
+        for (uint64_t t = 1100; t < 2590; t += 14) r.Until(t + 14, 1, t);
+        Check("skip drift: waits", r.presses.empty());
+        for (uint64_t t = 2590; t < 2700; t += 14) r.Until(t + 14, 1, t);
+        Check("skip drift: then presses", r.presses.size() == 1 && r.presses[0].waitedMs >= 1500);
+    }
+    {
+        // A jump (the mouse): which way is not known, no press.
+        Run r;
+        r.Until(1100, 0);
+        r.Until(1200, 4);
+        Check("skip jump: no press", r.presses.empty() && r.Count(SkipEvent::Jumped) == 1);
+    }
+    {
+        // "skip 0": nothing, and no confirm held back.
+        Run r;
+        r.Until(1100, 0, 0, false);
+        r.Until(1500, 1, 0, false);
+        Check("skip off: nothing", r.presses.empty() && r.events.empty() && !r.onBlank);
+    }
+    {
+        // The menu opens on a blanked row: Down.
+        Run r;
+        r.Until(1100, 1);
+        Check("skip open: Down from the first image on", !r.presses.empty() && r.presses[0].press == 1);
+    }
+    {
+        // Not clear for a few images (-1): nothing changes.
+        Run r;
+        r.Until(1100, 0);
+        r.Until(1200, -1);
+        Check("skip unclear: nothing", r.events.empty() && r.presses.empty());
+    }
+}
+
 void TestRowSettings() {
     int bad = -1;
     Settings s = Parse("", &bad);
@@ -353,6 +515,8 @@ int main() {
     TestAutoQueued();
     TestSaves();
     TestRows();
+    TestNextShown();
+    TestSkipMachine();
     TestRowSettings();
     std::printf("main_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

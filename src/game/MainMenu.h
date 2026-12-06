@@ -636,6 +636,196 @@ inline int StepWay(int from, int to, int n) {
     return 0;
 }
 
+// The row `steps` rows from `from` going `way` (+1 down, -1 up), wrapping over `n` rows.
+inline int StepRow(int from, int way, int n) {
+    if (n <= 0) return -1;
+    return ((from + way) % n + n) % n;
+}
+
+// The first row that is not blanked going `way` from `from` (not `from` itself), wrapping, and
+// how many presses reach it (`*presses`). -1 when every other row is blanked.
+inline int NextShown(const std::vector<bool>& blanked, int from, int way, int* presses) {
+    const int n = static_cast<int>(blanked.size());
+    if (presses) *presses = 0;
+    if (n < 2 || from < 0 || from >= n || (way != 1 && way != -1)) return -1;
+    int at = from;
+    for (int k = 1; k < n; ++k) {
+        at = StepRow(at, way, n);
+        if (!blanked[static_cast<size_t>(at)]) {
+            if (presses) *presses = k;
+            return at;
+        }
+    }
+    return -1;
+}
+
+// --- The cursor past the blanked rows (bout 193, docs/MAIN-MENU.md "The skip, fourth pass") ---
+// Bout 193 (VR, the controller's stick): each of the mod's five presses came 14 to 28 ms after
+// the player's own push of the stick crossed 0.5, while that push was still held: the menu
+// moves on a new push of a direction (the stick and the D-pad as one), so a D-pad press under
+// a stick already pushed that way is no new push and did nothing. The cursor stayed on the
+// blanked row until the player's next push (1.3 to 2.7 s later). The highlight follows an input
+// within 3 to 19 ms (the stick's log against the box colours).
+//
+// So a press now waits until the player's stick and D-pad have been let go for `neutralMs`,
+// is held `holdMs`, let go `gapMs` before the next, and is checked: the highlight must move one
+// row the way it went within `verifyMs`. A press that did not move it is sent again (the D-pad
+// twice, then the stick pushed); after `tries` misses on one row it stops. As many presses as
+// there are blanked rows in a row: one at a time, each checked. When the highlight goes
+// anywhere else, the player moved it: the skip starts over from there.
+struct SkipTiming {
+    uint64_t neutralMs = 60;   // the player's stick and D-pad let go this long first
+    uint64_t holdMs = 100;     // a press held (the virtual pad updates every 14 ms; the game
+                               // reads it every frame: at least 3 frames even at 30 fps)
+    uint64_t gapMs = 80;       // let go this long before the next press
+    uint64_t verifyMs = 300;   // the highlight moved by then (seen: 3 to 19 ms)
+    uint64_t maxWaitMs = 1500; // the longest wait for the player's stick to be let go
+    int tries = 4;             // presses that did not move it, on one row, before giving up
+    int dpadTries = 2;         // the first ones on the D-pad, then the stick
+};
+
+enum class PressKind { None, Dpad, Stick };
+
+enum class SkipEvent {
+    None,
+    Landed,       // the highlight came to a blanked row: `presses` presses to `target`
+    Jumped,       // to a blanked row by more than one row (the mouse): which way is not known
+    Pressed,      // a press sent (`waitedMs`: waited for the player's stick that long)
+    Stepped,      // our press moved it one row, to another blanked row (`latencyMs`)
+    Arrived,      // our press moved it to the row that is shown: done (`latencyMs`)
+    Missed,       // a press did not move it within verifyMs: again
+    GaveUp,       // `tries` presses did not move it: no more on this row
+    PlayerMoved,  // it went somewhere else: the player's own press
+};
+
+struct SkipOut {
+    int press = 0;  // +1 Down, -1 Up: send this press now
+    PressKind kind = PressKind::None;
+    SkipEvent event = SkipEvent::None;
+    bool onBlank = false;  // the highlight is on a blanked row now: hold the confirm back
+    int row = -1;          // the row the event is about
+    int target = -1;       // Landed: the shown row it goes to
+    int presses = 0;       // Landed: presses needed; Pressed: this one's number in the skip
+    uint64_t latencyMs = 0;  // Stepped, Arrived: from the press to the highlight's move
+    uint64_t waitedMs = 0;   // Pressed: waited for the player's stick to be let go
+};
+
+class SkipMachine {
+public:
+    // Every image while the title is up. `high`: the highlighted row (-1: not clear this image,
+    // nothing happens), `blanked`: each row's, `playerNavAt`: when the player's own stick or
+    // D-pad was last pushed (0: never), `on`: main_menu.txt's "skip".
+    SkipOut Tick(uint64_t now, int high, const std::vector<bool>& blanked, uint64_t playerNavAt, bool on,
+                 const SkipTiming& t = SkipTiming{}) {
+        SkipOut out;
+        const int n = static_cast<int>(blanked.size());
+        if (high < 0 || high >= n) {
+            out.onBlank = on && last_ >= 0 && last_ < n && blanked[static_cast<size_t>(last_)];
+            return out;
+        }
+        out.onBlank = on && blanked[static_cast<size_t>(high)];
+        if (!active_) {
+            if (high == last_) return out;
+            const int prev = last_;
+            last_ = high;
+            if (!on || !blanked[static_cast<size_t>(high)]) return out;
+            int way = StepWay(prev, high, n);
+            if (way == 0 && prev >= 0) {
+                out.event = SkipEvent::Jumped;
+                out.row = high;
+                return out;
+            }
+            if (way == 0) way = 1;  // the menu opened on a blanked row
+            int presses = 0;
+            const int target = NextShown(blanked, high, way, &presses);
+            if (target < 0) return out;
+            active_ = true;
+            way_ = way;
+            from_ = high;
+            pressedAt_ = 0;
+            misses_ = 0;
+            count_ = 0;
+            nextAt_ = now;
+            waitFrom_ = now;
+            out.event = SkipEvent::Landed;
+            out.row = high;
+            out.target = target;
+            out.presses = presses;
+            return out;  // the press, from the next image on
+        }
+        if (high != from_) {
+            if (pressedAt_ && high == StepRow(from_, way_, n)) {
+                out.latencyMs = now - pressedAt_;
+                out.row = high;
+                last_ = high;
+                if (!blanked[static_cast<size_t>(high)]) {
+                    active_ = false;
+                    out.event = SkipEvent::Arrived;
+                    return out;
+                }
+                out.event = SkipEvent::Stepped;
+                from_ = high;
+                misses_ = 0;
+                nextAt_ = pressedAt_ + t.holdMs + t.gapMs;
+                pressedAt_ = 0;
+                waitFrom_ = now;
+                return out;
+            }
+            // Not where our press goes: the player's own. Start over from there.
+            active_ = false;
+            last_ = from_;
+            SkipOut again = Tick(now, high, blanked, playerNavAt, on, t);
+            if (again.event == SkipEvent::None) {
+                again.event = SkipEvent::PlayerMoved;
+                again.row = high;
+            }
+            return again;
+        }
+        // Still on the blanked row `from_`.
+        if (pressedAt_) {
+            if (now - pressedAt_ < t.verifyMs) return out;
+            pressedAt_ = 0;
+            ++misses_;
+            out.row = from_;
+            if (misses_ >= t.tries) {
+                active_ = false;  // last_ stays: nothing more until the highlight moves
+                out.event = SkipEvent::GaveUp;
+                return out;
+            }
+            out.event = SkipEvent::Missed;
+            waitFrom_ = now;
+            return out;  // again from the next image
+        }
+        if (now < nextAt_) return out;
+        // The player's stick still pushed, or just let go. A push held this long that does not
+        // move the menu (its own repeat would have) is a stick resting off centre: press anyway.
+        if (playerNavAt && now < playerNavAt + t.neutralMs && now - waitFrom_ < t.maxWaitMs) return out;
+        out.press = way_;
+        out.kind = misses_ < t.dpadTries ? PressKind::Dpad : PressKind::Stick;
+        out.event = SkipEvent::Pressed;
+        out.row = from_;
+        out.presses = ++count_;
+        out.waitedMs = now - waitFrom_;
+        pressedAt_ = now;
+        return out;
+    }
+
+    bool Active() const { return active_; }
+    int Last() const { return last_; }
+    int Way() const { return way_; }
+
+private:
+    int last_ = -1;  // the highlighted row last seen
+    bool active_ = false;
+    int way_ = 0;
+    int from_ = -1;           // the blanked row the highlight is on
+    uint64_t pressedAt_ = 0;  // our press on it, not yet seen to move it (0: none)
+    uint64_t nextAt_ = 0;     // no press before this (our last one let go)
+    uint64_t waitFrom_ = 0;   // since when the next press is due
+    int misses_ = 0;          // presses on `from_` that did not move it
+    int count_ = 0;           // presses in this skip
+};
+
 // The local position (x, y) of a row whose text box is `halfWidth` wide each side of the row
 // and left-aligned, so that the text starts at pixel (px, py) of a 1920 x 1080 screen (from the
 // top left). The UI's canvas is 1920 x 1080 with its origin at the centre, y up [live, bout

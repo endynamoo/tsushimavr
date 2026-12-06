@@ -79,6 +79,15 @@ void ReleaseY(unsigned ms);
 void PressDpadUp(unsigned ms);
 // Holds D-pad down for `ms`: the title menu's skip past a removed row (main_menu.txt).
 void PressDpadDown(unsigned ms);
+// Pushes the left stick to (x, y) for `ms`, over the player's: the title menu's skip when its
+// D-pad press did not move the cursor (MainMenu.h SkipMachine).
+void PushLeftStick(float x, float y, unsigned ms);
+// When the player's own left stick (past 0.2) or D-pad was last pushed on the pad
+// (GetTickCount64), or 0: the title menu presses only once they are let go (bout 193).
+unsigned long long LastPlayerNav();
+// Keeps A up for the game for `ms`; an A pressed in that time stays up until it is let go:
+// the title menu's cursor is on a removed row (main_menu.txt).
+void HoldBackA(unsigned ms);
 // Holds D-pad right for `ms`: the game's own put-away of the sword, whose animation starts
 // with the flick after a fight (blade_wipe.txt, BladeWipe.h). Not the player's own D-pad right
 // (xr::StowAsked), so the mod draws the sword again if the game puts it away.

@@ -22,6 +22,13 @@ game keeps moving a row back. Confidence: the structure is [live] (bout 190); th
 rows' places moves them on screen is [guess, medium]; the load call is [static, high] for the
 call itself and [guess, medium] for "Continue = the newest save".
 
+**Fourth pass (2026-12-05, branch `feat/main-menu-4`, NOT run in the game yet):** bout 193
+(VR, the controller) showed the collapse and the Options corner working ("the menu looks
+great"), but the cursor still stopped on the hidden rows: none of the mod's five presses moved
+it. The cause and the new skip are in "The skip, fourth pass (bout 193)" below: the press now
+waits until the player's stick is let go, is checked against the highlight, and is repeated
+once for each blanked row in a row.
+
 The first pass (bout 188) and the second (`feat/main-menu-2`, bout 190) are described below
 where they still hold. The owner also asked for the beach as the background: see "The
 background".
@@ -256,22 +263,24 @@ seen, so the mod does (b) and (c), all on the game's thread (the main view's Set
    stops (logged).
 5. **The skip** (`skip`, on): each image, the boxes' colours give the highlighted row (the
    one whose colour differs from the others'; none differing means Options, whose box is not
-   known). When it lands on a blanked row, the mod presses once more the way it went (+1 from
-   the row above, -1 from the row below, wrapping): the virtual pad's D-pad in VR, the arrow
-   key flat (into the game's window only), at most once per 120 ms. The highlight then moves
-   on; a second blanked row gets a second press. Logged (`the cursor came to blanked ...: one
-   more Down`), up to 24 lines.
+   known). When it lands on a blanked row, the mod presses the way it went (+1 from the row
+   above, -1 from the row below, wrapping) until the highlight reaches a row that is shown:
+   one press a blanked row, each one checked. The third pass pressed once, at once, under the
+   player's own push, and it did nothing (bout 193); the fourth pass's timing and checks are in
+   "The skip, fourth pass (bout 193)".
 
 `main_menu.txt` lines for the rows: `collapse 0`, `skip 0`, `options in place`, `options at
 1690 1020`. Taking the file away gives the rows back at the next image.
 
 **What is still not exact:**
 
-- The skip is a second press, not a field: for one or two frames the highlight is on the blank
-  row (the brush may flash), and a confirm in exactly that frame would pick it. Offscreen rows
-  cannot be clicked.
+- The skip is presses, not a field: the highlight sits on a blanked row (off the screen, so
+  nothing is lit) until the player lets go of the stick and the presses go through, about
+  0.1 to 0.3 s after a flick. In VR the game's A is held back meanwhile; flat, Enter or a click
+  in that moment would still pick the hidden row. Offscreen rows cannot be clicked.
 - Options' place in the cursor's order is the game's: Load Game -> Options -> Quit Game, not
-  "after Quit". Changing the order needs the script's cursor.
+  "after Quit". Changing the order needs the script's cursor, which was not found (see "The
+  skip, fourth pass"); with presses alone it would mean pressing through Quit Game and back.
 - Whether the game recomputes the world transforms from +0x120 / +0x124 after the layout is
   [guess, medium]: the rows' world places were written once at layout in bout 190, and the
   probe's noise filter hid whether they are rewritten every frame. If they are not, the rows do
@@ -279,6 +288,101 @@ seen, so the mod does (b) and (c), all on the game's thread (the main view's Set
   gives up (step 4).
 - A player on a real gamepad in flat gets arrow-key presses for the skip; the game's button
   prompts may switch to the keyboard's for a moment.
+
+## The skip, fourth pass (bout 193)
+
+### What bout 193 shows [live, VR, the controller's stick]
+
+The owner pressed Down 4 times, then Up 4 times. The log (`bout193_log.txt`) has the player's
+stick (`input: move stick`, logged at most once a second, so each line is the first image of a
+push past 0.5), the mod's skip line, and the virtual pad's D-pad going down:
+
+| Player's push (stick) | Skip line (highlight on a blank) | Mod's D-pad down | Highlight after |
+|---|---|---|---|
+| 52.871 down (-0.62) | 52.886 New Game | 52.899 (+28 ms) | stays on New Game |
+| 54.231 down (-0.70) | 54.246 Enter Legends Mode | 54.259 (+28 ms) | stays on Legends |
+| 55.587 down (-1.00) | none (Load Game, shown) | none | Load Game |
+| 56.917 down (-0.67) | 56.936 Sign in to PlayStation | 56.945 (+28 ms) | stays on Sign in |
+| 59.112 up (0.73) | none (Load Game) | none | Load Game |
+| 00.389 up (1.00) | 00.392 Enter Legends Mode | 00.403 (+14 ms) | stays on Legends |
+| 01.684 up (0.78) | 01.689 New Game | 01.698 (+14 ms) | stays on New Game |
+| 02.907 up (0.68) | none (Start) | none | Start |
+
+- **None of the five presses moved the cursor.** Had the press at 52.899 worked, the highlight
+  would have gone on to Legends at once and logged a second skip line within a few ms. That
+  line came 1.35 s later, 15 ms after the owner's own next push. Each skip line follows a push
+  of the player's, never a press of the mod's. The Up rows agree: from Sign in, the owner's Up
+  at 59.112 reached Load Game. If the press at 56.945 had moved the cursor on to Options, that
+  Up would have landed on Sign in and logged it.
+- **The video agrees** (`bout193_part1.mp4`, start 22:17:21.746, the brush on the shown rows):
+  START's brush goes at about 52.8, and no shown row is lit until LOAD GAME at 55.6. From
+  00.35 to 02.9 nothing is lit (the cursor on Legends, then New Game), then START.
+- **How fast the highlight follows:** 3 to 19 ms after the first image of a push past 0.5
+  (52.871 -> 52.886, 54.231 -> 54.246, 56.917 -> 56.936, 00.389 -> 00.392, 01.684 -> 01.689).
+  The menu reads the pad each frame (the game ran at 160 to 190 images a second here).
+- **Was the press long enough?** Yes: 90 ms, about 6 updates of the virtual pad (the input
+  loop runs at 72 Hz) and about 15 of the game's frames. **Was it a new push?** No: each press
+  went out 14 to 28 ms after the player's push started, while the stick was still pushed the
+  same way (a flick is held for about 0.1 to 0.3 s; the stick's log does not show when it was
+  let go). The menu moves on a new push of a direction: the stick past its threshold and the
+  D-pad count as one "down" (the registrar names a script native
+  `MAP_MENU_MOVE_STICK_TO_BUTTON_MOVEMENT`). D-pad down while the stick is already down is no
+  new push, so nothing happened. [The cause: high for "the press did not register", from the
+  log and the video; medium for "because the stick was still pushed", by elimination: the
+  D-pad itself reaches the game (the standoff's D-pad up works in play).]
+- One extra press could never clear New Game and Enter Legends Mode, two blanked rows in a row.
+
+### What the mod does now (`SkipMachine`, MainMenu.h)
+
+1. **Landed:** the highlight comes to a blanked row one row from the last; the way it went
+   (+1 / -1) and the next shown row that way are worked out from the sibling order (New Game
+   down: 2 presses to Load Game; Legends up: 2 to Start; Sign in down: 1 to Options).
+2. **Wait for the player:** no press until the player's own stick (past 0.2) and D-pad have
+   been let go for **60 ms** (the virtual pad notes the player's input apart from the mod's,
+   `input::LastPlayerNav`; flat, the arrow keys). A stick that stays past 0.2 for 1.5 s without
+   moving the menu is resting off centre: the press goes out then anyway.
+3. **Press:** the D-pad that way, held **100 ms** (at least 3 frames even at 30 fps).
+4. **Check:** the highlight must move one row that way within **300 ms** (seen: under 20 ms).
+   If it lands on another blanked row, the next press goes out once this one is let go (100 ms
+   held + 80 ms up). If it lands on a shown row: done.
+5. **A press that did not move it** is sent again: the D-pad twice, then the left stick pushed
+   full (in case the menu reads only the stick in VR). After 4 misses on one row it stops and
+   says so in the log.
+6. **The player moved it** (the highlight somewhere the press does not go): the skip starts
+   over from there (a blanked row: the new way; a shown row: done).
+7. **The confirm held back (VR):** while the highlight is on a blanked row, the game's A is kept
+   up; an A pressed then stays up until it is let go, so it never picks the row the cursor goes
+   on to either.
+
+The log, a title, up to 80 lines:
+
+```
+mainmenu: rows: the cursor came to blanked "New Game" (down): 2 presses to "Load Game", once the player's stick and D-pad are let go
+mainmenu: rows: press 1: the D-pad Down, 212 ms after it came to "New Game"
+mainmenu: rows: the press moved it to blanked "Enter Legends Mode" in 9 ms
+mainmenu: rows: press 2: the D-pad Down, 171 ms after it came to "Enter Legends Mode"
+mainmenu: rows: the press moved it to "Load Game" in 8 ms: done
+```
+
+The "ms after it came" is how long the player's push was held (plus 60 ms); "in N ms" is the
+menu's reaction. A `did not move it` line means the menu does not take the press even with the
+stick let go: then the next step is the script's cursor.
+
+### The cursor's own field: not found [static]
+
+- The "menu" (type 0x46, vtable `+0x11602F0`) is not a menu class. Its vtable is the rows' and
+  the list's (`+0x1142260`) slot for slot, except the two type-id slots (+0x18, +0x20): a plain
+  UI group node with no state of its own for a selection.
+- The box's text colour +0x1FC: among the text box's own code (`+0x97A5D0..+0x97C5xx`) the
+  only store is the constructor's (`+0x97A5D0`: 0x14 bytes of default colours copied to +0x1FC
+  at `+0x97A741`); the layout reads them (`+0x97BD3F`). The text box's script properties sit
+  together in the registrar (`FONT_SIZE`, `SET_TEXT_DIRECT`, `HIGHLIGHT_COLOR`, `DIM_COLOR`,
+  ...), each with a getter and a setter; the colour is most likely set through one of those by
+  the title script [guess, medium; the setters were not traced].
+- So the selected index is most likely a variable of the title's script, not a native field
+  [static, medium]. Setting it needs the script VM's variables (not decoded); a live hardware
+  watch on one box's +0x1FC during a press would name the setter and its caller. The presses
+  stay, checked as above.
 
 ## What `main_menu.txt` does
 
@@ -316,7 +420,7 @@ options at 1690 1020    # Options' text start, pixels of 1920 x 1080 from the to
 ```
 
 The pure part is [`src/game/MainMenu.h`](../src/game/MainMenu.h), with `main_menu_selftest`
-(122 checks). The hooks are in [`src/game/MainMenuGame.cpp`](../src/game/MainMenuGame.cpp). Both
+(160 checks). The hooks are in [`src/game/MainMenuGame.cpp`](../src/game/MainMenuGame.cpp). Both
 switches are in the launcher's dev list (`LauncherCore.h`) and in `tools/uninstall.ps1`.
 
 ## What the title looks like now
@@ -544,7 +648,7 @@ knocked out", with Start flowing from there into play with no cut. What was foun
   image, and the pause menu's rows cut down). It needs the probe's run first (the pause menu is
   a tab bar of Play, Feats, Map ..., with rows of its own), and the owner's yes on the design.
 
-## What the owner should check (flat screen, about a minute)
+## What the owner should check (VR or flat, about a minute)
 
 1. Put `main_menu.txt` in the game folder with one line, `probe`. Start the game from the
    launcher and wait on the title menu.
@@ -701,14 +805,19 @@ length is not known. The `splash: boot state ...` lines give the real numbers.
    game from the launcher and wait on the title.
 2. **Look:** START, LOAD GAME, QUIT GAME one under the other at the top left, no gaps, and a
    small OPTIONS at the bottom right.
-3. **Down** 4 times, slowly: Load Game, Options (bottom right), Quit Game, Start. **Up** 4
-   times: the same, back. The highlight never stays on an empty place. Move the mouse over where
-   the blank rows were: nothing lights up.
+3. **Down** 4 times, slowly, with short flicks of the stick (bout 193's way): Load Game,
+   Options (bottom right), Quit Game, Start. **Up** 4 times: the same, back. Each flick lights
+   the next shown row a moment (about 0.2 to 0.4 s) after the stick is let go; the highlight
+   never stays on an empty place. Then once with the D-pad (the right stick click held, VR), and
+   once holding the stick down (the menu's own repeat). Flat: move the mouse over where the
+   blank rows were: nothing lights up.
 4. Pick **Start**: it continues the save. The log lines to read:
    - `mainmenu: rows: 8 rows under list ... (step 82): Continue (0, 287) -> (0, 287); New Game
      (0, 205) -> (4000, 205); ...` (the plan), and no `left where the game put them` or `given
      back` line;
-   - `mainmenu: rows: the cursor came to blanked "..." (down): one more Down`, one a skip;
+   - `mainmenu: rows: the cursor came to blanked "..." (down): N presses to "..."`, then
+     `press 1: the D-pad Down ...` and `the press moved it to ... in N ms`, ending in `done`
+     (no `did not move it` line);
    - `mainmenu: the game's load is there: ...`, then `mainmenu: the game queues a load: slot 0
      (auto.sav), the game's own ...`: **the slot the title's Start (Continue) loads**.
 5. **Auto-continue:** add an empty `auto_continue.txt`, keep the mouse still, start from the
