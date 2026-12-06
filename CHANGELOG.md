@@ -6,6 +6,34 @@ has releases.
 
 ## [Unreleased]
 
+### The sword no longer puts itself away, and the scabbard does not fall with the bow (bout 208; not tested in the headset yet)
+
+The owner, after bout 208: "bunch of auto sheathes and weapons disappearing." Every event of
+the log against the recording is in docs/JANK-LIST.md ("Bout 208"); four causes, one fix each:
+
+- **L3 only raises the hilt.** The thumb push (and Mushin's kick, also when Mushin is
+  refused) used to start a draw: the game drew, the hilt waited 8 cm up with the game's
+  put-away timer held off, and a right hand that came for the chest took it, pushed it back in
+  and let go (four "auto sheathes", the game's sword left drawn). Now the koiguchi asks the
+  game for nothing, as in a standoff: only the right hand's own pull past it draws, and a push
+  back down leaves the sword put away (`NativeDraw.h` Step). The draw escape (both hands, 1 s)
+  waits for a still blade, so a push-down is not taken for being stuck.
+- **A hand on the raised hilt takes the hilt, not the sticky bomb.** The grab choice counted
+  the katana only when put away: on a sliding hilt four presses in a fight took the bomb and
+  put it back (`NativeDraw.h` `HiltFree`).
+- **One left press takes the bow or the scabbard, never both.** Both took it 17 ms apart, and
+  letting go of the bow then dropped the scabbard, with the sword in it, 45 cm from the hip
+  (`NativeDraw.h` `GripClaim`).
+- **No put-away escape in a fight.** Holding the sword low beside a held scabbard's mouth for
+  a second put it away mid-fight (bouts 174, 183 and 208). It now waits while the game's fight
+  flag is set or an enemy attacked or was hit within 8 s and 15 m (`roommove::InFight`); the
+  mouth and the pad's gesture still put it away (docs/NEVER-STUCK.md).
+- Tests: `native_draw_selftest` `TestKoiguchi`, `TestHiltFree`, `TestGripClaim`, the fight
+  cases of `TestSheatheEscape`, and the thumb, push-down, click-out and standoff tests for the
+  koiguchi that is no draw (23165 checks).
+- Left: Mushin was locked mid-game by a fight with four allies taken for the intro battle (7
+  kicks refused); see docs/JANK-LIST.md.
+
 ### An archer's draw hand: the arrow pinched, then the string hooked (not tested in the headset yet)
 
 ### The VR HUD after bout 202: no red cards when Jin is hit, the bow's names whole, the heal and revive prompts in a fight (not tested in the headset yet)

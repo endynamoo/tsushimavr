@@ -336,6 +336,20 @@ bool GameFight() {
            g_gameFight.load(std::memory_order_relaxed);
 }
 
+bool InFight() {
+    if (GameFight()) {
+        return true;
+    }
+    const uintptr_t fighter = g_fighter.load(std::memory_order_relaxed);
+    const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
+    const ULONGLONG at = g_fighterTick.load(std::memory_order_relaxed);
+    float foe[2], me[2];
+    if (!fighter || !jin || at == 0 || !ReadPlace(fighter, foe) || !ReadPlace(jin, me)) {
+        return false;
+    }
+    return combatpace::FoeNear(static_cast<float>(GetTickCount64() - at) / 1000.0f, me, foe);
+}
+
 void SetJin(uintptr_t pawn) { g_jin.store(pawn, std::memory_order_relaxed); }
 
 void SetPace(bool on) {

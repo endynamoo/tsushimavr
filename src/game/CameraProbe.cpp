@@ -2220,23 +2220,20 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         in.valid[side] =
             read && valid[side] && nativedraw::ToLocal(wrists[side], scabbard, in.at[side]);
         // A press that starts within a gadget's reach (or on a taken gadget) is the gadget's
-        // until it is let go (bout 24: the gourd lost every press to the sword).
-        static bool gadgetPress[2] = {};
-        static bool gripWas[2] = {};
+        // until it is let go (bout 24: the gourd lost every press to the sword), and the left
+        // grip is never the scabbard's while the bow holds it (bout 208: both took one press).
+        // The tanto's press too (Tanto.h Choose: crouched, or clearly away from the hilt), and
+        // any right press while the tanto is out of its sheath and not lying where it fell: the
+        // hands are exclusive (Tanto.h KatanaMayBeTaken, bout 164).
+        static nativedraw::GripClaim claims[2];
         const bool held = xr::GripHeld(side);
-        if (held && !gripWas[side]) {
-            // The tanto's press too (Tanto.h Choose: crouched, or clearly away from the hilt),
-            // and any right press while the tanto is out of its sheath and not lying where it
-            // fell: the hands are exclusive (Tanto.h KatanaMayBeTaken, bout 164).
-            gadgetPress[side] = xr::GadgetHasGrip(side) ||
-                                (side == 1 && (g_tantoClaim.load(std::memory_order_relaxed) ||
-                                               g_tantoOut.load(std::memory_order_relaxed))) ||
-                                (side == 0 && (g_sheathClaim.load(std::memory_order_relaxed) ||
-                                               g_sheathHeld.load(std::memory_order_relaxed)));
-        }
-        gadgetPress[side] = gadgetPress[side] && held;
-        gripWas[side] = held;
-        in.grip[side] = held && !(side == 1 && realhit::JinIsDead()) && !gadgetPress[side];
+        const bool other = xr::GadgetHasGrip(side) ||
+                           (side == 1 && (g_tantoClaim.load(std::memory_order_relaxed) ||
+                                          g_tantoOut.load(std::memory_order_relaxed))) ||
+                           (side == 0 && (g_sheathClaim.load(std::memory_order_relaxed) ||
+                                          g_sheathHeld.load(std::memory_order_relaxed)));
+        const bool sword = claims[side].Update(held, other, side == 0 && xr::BowGripHeld());
+        in.grip[side] = sword && !(side == 1 && realhit::JinIsDead());
     }
     constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     in.valid[0] =
@@ -2244,6 +2241,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     in.thumb = xr::LeftStickHeld();
     in.asked = xr::StowAsked();
     in.gameMove = HeroInFinisher();  // the game's animation has the blade: no sheathing
+    in.fight = roommove::InFight();  // no put-away escape in a fight (bout 208)
     in.curve = g_swordCurve.load(std::memory_order_relaxed);
     in.aim = g_anchors.load(std::memory_order_relaxed);
     in.anchors = g_anchors.load(std::memory_order_relaxed);
@@ -4649,9 +4647,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     tanto::Reach reach;
     reach.katana = draw.reach[1];
     reach.katanaLimit = nativedraw::kReach[1];
-    reach.katanaFree = (draw.state == nativedraw::State::Stored ||
-                        draw.state == nativedraw::State::Sheathed) &&
-                       !draw.scabbardDropped && !draw.hold[1];
+    reach.katanaFree = nativedraw::HiltFree(draw);
     float handleAt[3]{};
     const float handlePlace[3] = {0.0f, 0.0f, handle};
     if (known && tracked[1]) {
@@ -9882,10 +9878,8 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
         if (reach.quiver.spot >= 0.0f && (quiverCm < 0.0f || reach.quiver.spot < quiverCm)) {
             quiverCm = reach.quiver.spot;
         }
-        const bool sheathed = draw.state == nativedraw::State::Stored ||
-                              draw.state == nativedraw::State::Sheathed;
-        reach.hiltFirst =
-            bowgrips::HiltFirst(sheathed && draw.inReach[1], draw.reach[1], quiverCm);
+        reach.hiltFirst = bowgrips::HiltFirst(nativedraw::HiltFree(draw) && draw.inReach[1],
+                                              draw.reach[1], quiverCm);
         reach.bowInFront =
             valid[0] && bowgrips::InFront(body, bowgrips::kBowSpot, gripsAt[0], true);
         reach.quiverInFront =

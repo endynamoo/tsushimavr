@@ -2503,8 +2503,9 @@ void TestThumb() {
     p.Run(100);
     p.in.thumb = false;
     p.Run(500);
-    Check("thumb: raises the hilt", p.drawPresses == 1 && Near(p.out.travel, kThumb, 0.05f));
-    Check("thumb: stays up", p.out.state == State::Sliding);
+    // Bout 208: the push only raises the hilt (the koiguchi); the game is not asked to draw.
+    Check("thumb: raises the hilt", p.drawPresses == 0 && Near(p.out.travel, kThumb, 0.05f));
+    Check("thumb: stays up, put away", p.out.state == State::Stored && p.out.thumbUp > 0.98f);
     p.in.grip[1] = true;
     p.in.at[1][2] -= kThumb;  // where the raised handle is
     p.Once();
@@ -2521,12 +2522,16 @@ void TestThumb() {
     q.in.thumb = true;
     q.Run(300);
     q.in.grip[0] = false;
-    q.biggestStep = 0.0f;
-    q.Run(300);  // it slides back in, which takes about 0.2 s
-    Check("thumb: letting go puts it back", q.out.state == State::Sheathed);
-    Check("thumb: it slides back smoothly", q.biggestStep > 0.0f && q.biggestStep < 0.2f * kThumb);
+    float step = 0.0f, last = q.out.travel;
+    for (int t = 0; t < 300; t += 14) {  // it slides back in, which takes about 0.2 s
+        q.Once();
+        step = std::fmax(step, std::fabs(q.out.travel - last));
+        last = q.out.travel;
+    }
+    Check("thumb: letting go puts it back", q.out.state == State::Stored && q.out.travel < 0.5f);
+    Check("thumb: it slides back smoothly", step > 0.0f && step < 0.2f * kThumb);
     q.Run(4000);
-    Check("thumb: and it stays", q.out.state == State::Sheathed && q.drawPresses == 1);
+    Check("thumb: and it stays, never drawn", q.out.state == State::Stored && q.drawPresses == 0);
 }
 
 // With anchors, a hilt that the thumb has raised can be pushed down again.
@@ -2548,8 +2553,9 @@ void Raise(Player* p, bool anchors) {
     p->Run(100);
     p->in.thumb = false;
     p->Run(500);
-    Check("push down: raised", p->out.state == State::Sliding &&
-                                   Near(p->out.travel, kThumb, 0.1f));
+    Check("push down: raised, not drawn", p->out.state == State::Stored &&
+                                              Near(p->out.travel, kThumb, 0.1f) &&
+                                              p->drawPresses == 0);
     ToModel(kGrab[1], p->out.sword, p->in.at[1]);  // where the raised handle really is
     p->in.grip[1] = true;
     p->Run(200);
@@ -2582,7 +2588,7 @@ void TestPushDown() {
         Check("push down: his thumb goes with the guard", together);
         Check("push down: all the way in, and his thumb has let go",
               p.out.travel < 0.1f && p.out.thumbUp == 0.0f &&
-                  p.out.state == State::Sliding && p.out.hold[1]);
+                  p.out.state == State::Stored && p.out.hold[1] && p.drawPresses == 0);
         // It needs the usual pull again, and not the shorter one after the thumb.
         // The hand is 5.5 cm further in than where it is with the sword all the way in.
         Along(&p, 5.5f + kFreeThumb + 4.0f, 700);
@@ -2614,7 +2620,7 @@ void TestPushDown() {
         p.in.grip[1] = false;
         p.Run(400);
         Check("push down: it stays where it was pushed to",
-              p.out.state == State::Sliding && Near(p.out.travel, half, 0.3f));
+              p.out.state == State::Stored && Near(p.out.travel, half, 0.3f));
         p.in.thumb = true;  // another click takes it up again, without a jump
         float step = 0.0f, last = p.out.travel;
         for (int i = 0; i < 40; ++i) {
@@ -2648,12 +2654,14 @@ void TestPushDown() {
         p.Run(200);
         p.in.grip[1] = false;
         p.Run(400);
+        // Bout 208: never drawn, so the game's sword stays put away (it used to be left drawn,
+        // shown sheathed, the game's put-away timer held off).
         Check("push down: put away",
-              p.out.state == State::Sheathed && p.out.thumbUp == 0.0f);
+              p.out.state == State::Stored && p.out.thumbUp == 0.0f && p.drawPresses == 0);
         p.in.thumb = true;
         p.Run(400);
         Check("push down: and it can be raised again",
-              p.out.state == State::Sliding && Near(p.out.travel, kThumb, 0.1f));
+              p.out.state == State::Stored && Near(p.out.travel, kThumb, 0.1f));
     }
     {
         Player p;  // a draw is as it was, and the thumb lets go when the blade is out
@@ -2671,7 +2679,7 @@ void TestPushDown() {
     Raise(&off, false);
     Along(&off, -14.0f, 400);
     off.Run(300);
-    Check("push down: off", off.out.state == State::Sliding &&
+    Check("push down: off", off.out.state == State::Stored &&
                                 Near(off.out.travel, kThumb, 0.1f));
 }
 
@@ -2720,9 +2728,172 @@ void TestClickOut() {
             click();
             p.Run(400);
             Check("click out: a click in the scabbard still raises it",
-                  p.out.state == State::Sliding && Near(p.out.travel, kThumb, 0.1f));
+                  p.out.state == State::Sheathed && Near(p.out.travel, kThumb, 0.1f));
         }
     }
+}
+
+// Bout 208: each L3 (Mushin's kick too, refused or not) raised the hilt AND had the game draw
+// it. The hilt then waited 8 cm up for seconds with the game's put-away timer held off, and a
+// right hand that came for the chest took it, pushed it back in and let go: "auto sheathes",
+// four of them, with the game's sword left drawn. The koiguchi now asks the game for nothing:
+// only the right hand's own pull past it draws.
+void TestKoiguchi() {
+    {
+        Player p;
+        p.in.anchors = true;
+        p.in.grip[0] = true;
+        p.Run(600);
+        p.in.thumb = true;
+        p.Run(100);
+        p.in.thumb = false;
+        PutAwayHold timer;
+        bool timerHeld = false;
+        for (int t = 0; t < 4000; t += 14) {
+            p.Once();
+            timerHeld = timerHeld || timer.Update(p.out.state == State::Held ||
+                                                      p.out.state == State::Sliding ||
+                                                      p.out.state == State::Dropped,
+                                                  p.out.state == State::Sheathed);
+        }
+        Check("koiguchi: L3 asks the game for nothing",
+              p.drawPresses == 0 && p.out.state == State::Stored);
+        Check("koiguchi: the hilt stays up under his thumb",
+              Near(p.out.travel, kThumb, 0.1f) && p.out.thumbUp > 0.98f);
+        Check("koiguchi: the game's put-away timer is left alone", !timerHeld);
+        // The right hand takes the raised hilt, pushes it back in and lets go.
+        ToModel(kGrab[1], p.out.sword, p.in.at[1]);
+        p.in.grip[1] = true;
+        p.Run(100);
+        Along(&p, -12.0f, 350);
+        p.in.grip[1] = false;
+        p.Run(600);
+        Check("koiguchi: pushed in and let go, it is put away and was never drawn",
+              p.out.state == State::Stored && p.out.travel < 0.1f && p.drawPresses == 0);
+    }
+    {
+        Player p;  // a pull past the koiguchi draws, from where the blade is
+        p.in.anchors = true;
+        p.in.grip[0] = true;
+        p.Run(600);
+        p.in.thumb = true;
+        p.Run(100);
+        p.in.thumb = false;
+        p.Run(400);
+        ToModel(kGrab[1], p.out.sword, p.in.at[1]);
+        p.in.grip[1] = true;
+        p.Run(100);
+        Along(&p, 2.0f, 100);
+        p.Run(100);
+        Check("koiguchi: 2 cm past it is not a draw",
+              p.drawPresses == 0 && p.out.state == State::Stored &&
+                  p.out.travel > kThumb - 0.1f && p.out.travel < kThumb + 2.0f);
+        float step = 0.0f, last = p.out.travel;
+        for (int i = 0; i < 10; ++i) {
+            Along(&p, 0.3f, 14);
+            step = std::fmax(step, std::fabs(p.out.travel - last));
+            last = p.out.travel;
+        }
+        Check("koiguchi: 5 cm past it starts the draw",
+              p.drawPresses == 1 && p.out.state == State::Sliding);
+        Check("koiguchi: and the blade does not jump", step < 1.0f);
+        Along(&p, kFreeThumb - kThumb - 5.0f + 2.0f, 500);
+        p.Run(100);
+        Check("koiguchi: out after the thumb's shorter pull", p.out.state == State::Held);
+    }
+    {
+        Player p;  // shown sheathed, the game has it drawn: L3 raises it, nothing else
+        p.in.drawn = 1;
+        p.Run(100);
+        p.in.grip[0] = true;
+        p.Run(600);
+        p.in.thumb = true;
+        p.Run(100);
+        p.in.thumb = false;
+        p.Run(4000);
+        Check("koiguchi: shown sheathed, it stays so with the hilt up",
+              p.out.state == State::Sheathed && Near(p.out.travel, kThumb, 0.1f) &&
+                  p.drawPresses == 0);
+        p.in.grip[0] = false;
+        p.Run(500);
+        Check("koiguchi: let go of the scabbard, the hilt goes back down",
+              p.out.state == State::Sheathed && p.out.travel < 0.5f);
+    }
+}
+
+// Bout 208: with the hilt left sliding (the thumb up), the grab choice did not count the katana
+// at all, and four presses on the hilt in a fight took the sticky bomb on his chest.
+void TestHiltFree() {
+    SwordDraw::Output o;
+    const struct {
+        State state;
+        bool inserting, held, dropped, free;
+    } rows[] = {
+        {State::Stored, false, false, false, true},    {State::Sheathed, false, false, false, true},
+        {State::Drawing, false, false, false, true},   {State::Sliding, false, false, false, true},
+        {State::Sliding, true, true, false, false},    {State::Sliding, false, true, false, false},
+        {State::Held, false, true, false, false},      {State::Held, false, false, false, false},
+        {State::Dropped, false, false, false, false},  {State::Unknown, false, false, false, false},
+        {State::Stored, false, false, true, false},    {State::Stored, false, true, false, false},
+    };
+    bool all = true;
+    for (const auto& row : rows) {
+        o.state = row.state;
+        o.inserting = row.inserting;
+        o.hold[1] = row.held;
+        o.scabbardDropped = row.dropped;
+        all = all && HiltFree(o) == row.free;
+    }
+    Check("hilt free: in the scabbard and not in the right hand", all);
+    // Bout 208, 01:54:55: the hand at the raised hilt 15 cm off, the sticky bomb 12 (its reach),
+    // the palm side-on.
+    tsv::tanto::Reach r;
+    r.katana = 15.0f;
+    r.katanaLimit = kReach[1];
+    r.gadget = 12.0f;
+    r.gadgetReach = 12.0f;
+    r.palmKnown = true;
+    r.palm[0] = 1.0f;
+    o = SwordDraw::Output{};
+    o.state = State::Sliding;
+    r.katanaFree = HiltFree(o);
+    Check("hilt free: a sliding hilt beats the bomb a little further off",
+          tsv::tanto::Choose(r) == tsv::tanto::Pick::Katana);
+    r.katanaFree = false;  // the old rule
+    Check("hilt free: (the old rule gave it to the bomb)",
+          tsv::tanto::Choose(r) == tsv::tanto::Pick::Gadget);
+}
+
+// Bout 208: one left press took the bow (the controllers' thread) and, 17 ms later, the
+// scabbard too; letting go of the bow 2 s later dropped the scabbard 45 cm from the hip, with
+// the sword in it.
+void TestGripClaim() {
+    GripClaim c;
+    Check("claim: a free press is the sword's", c.Update(true, false, false));
+    Check("claim: something else coming near later does not take it",
+          c.Update(true, true, false));
+    Check("claim: the bow does, at any time", !c.Update(true, false, true));
+    c.Update(false, false, false);
+    Check("claim: a press that starts on something else is its", !c.Update(true, true, false));
+    Check("claim: until it is let go", !c.Update(true, false, false));
+    c.Update(false, false, false);
+    Check("claim: the next press is the sword's again", c.Update(true, false, false));
+    // The draw, as bout 208: the scabbard taken, the bow's claim one image later.
+    Player p;
+    GripClaim left;
+    p.in.grip[0] = left.Update(true, false, false);
+    p.Once();
+    Check("claim: the scabbard taken first", p.out.hold[0]);
+    for (int t = 0; t < 2000; t += 14) {
+        p.in.grip[0] = left.Update(true, false, true);  // the bow holds the left grip
+        p.in.at[0][2] += t < 600 ? 1.0f : 0.0f;  // and the hand goes 45 cm off
+        p.Once();
+    }
+    Check("claim: the bow's grip leaves the scabbard on the hip",
+          !p.out.hold[0] && !p.out.scabbardDropped && p.out.back < 1.0f);
+    p.in.grip[0] = left.Update(false, false, false);  // the bow put away
+    p.Run(500);
+    Check("claim: nothing falls when the bow is let go", !p.out.scabbardDropped);
 }
 
 void TestLetGo() {
@@ -3060,12 +3231,14 @@ void TestStandoff() {
         Check("standoff: let go of the scabbard, it goes back in", p.out.travel < 0.5f);
     }
     {
-        Player p;  // outside a standoff the thumb push is still the start of a draw
+        Player p;  // outside a standoff the thumb push is the same koiguchi (bout 208)
         p.in.grip[0] = true;
         p.Run(100);
         p.in.thumb = true;
         p.Run(300);
-        Check("standoff: no standoff, the thumb push draws as before", p.drawPresses == 1);
+        Check("standoff: no standoff, the thumb push draws nothing either",
+              p.drawPresses == 0 && p.out.state == State::Stored &&
+                  std::fabs(p.out.travel - kThumb) < 0.5f);
     }
     {
         Player p;  // the standoff over, a pull draws by hand again
@@ -3126,6 +3299,35 @@ void TestSheatheEscape() {
     HiltHome(&q);
     q.Run(2000);
     Check("escape: never in the game's move", q.out.state == State::Held);
+    // Bout 208 (and 174, 183): mid-fight, the scabbard in the left hand and the sword held low
+    // beside its mouth for a second put it away, enemies 2.5 m off. Never in a fight; once the
+    // fight is over, the second counts again.
+    Player f;
+    DrawIt(&f);
+    f.Run(1500);
+    f.in.fight = true;
+    HiltHome(&f);
+    const bool fought =
+        RunUntil(&f, 4000, Escape::Sheathe, false, [&] { return f.out.state != State::Held; });
+    Check("escape: never in a fight", !fought && f.out.state == State::Held && f.out.hold[0]);
+    f.in.fight = false;
+    f.Run(900);
+    Check("escape: after the fight, not before a second", f.out.state == State::Held);
+    const bool after =
+        RunUntil(&f, 400, Escape::Sheathe, false, [&] { return f.out.state != State::Held; });
+    Check("escape: after the fight, put away again", after && f.out.state == State::Sheathed);
+    // A fight does not keep the blade out of the mouth: the player's own put-away still works.
+    Player g;
+    DrawIt(&g);
+    g.in.fight = true;
+    g.in.at[0][0] = kGrab[0][0];  // as TestClickOut: the scabbard held, the blade brought back
+    g.in.grip[0] = true;
+    g.Run(800);
+    Blade(&g, 130.0f, 0.0f, 50.0f);
+    g.Run(300);
+    Blade(&g, 70.0f, 0.0f, 0.0f);
+    g.Run(30);
+    Check("escape: in a fight the mouth still takes it", g.out.inserting);
 }
 
 void TestDrawEscape() {
@@ -3199,10 +3401,12 @@ void TestWatchdog() {
         p.Run(100);
         p.in.thumb = false;
         const bool fired = RunUntil(&p, 6000, Escape::None, true, [] { return false; });
-        Check("watchdog: not the koiguchi", !fired && p.out.state == State::Sliding);
+        Check("watchdog: not the koiguchi", !fired && p.out.state == State::Stored &&
+                                                std::fabs(p.out.travel - kThumb) < 0.5f);
         p.in.grip[0] = false;
         p.Run(500);
-        Check("watchdog: the koiguchi ends when let go", p.out.state == State::Sheathed);
+        Check("watchdog: the koiguchi ends when let go",
+              p.out.state == State::Stored && p.out.travel < 0.5f && p.drawPresses == 0);
     }
 }
 
@@ -3454,6 +3658,9 @@ int main() {
     TestThumb();
     TestPushDown();
     TestClickOut();
+    TestKoiguchi();
+    TestHiltFree();
+    TestGripClaim();
     TestLetGo();
     TestGame();
     TestLost();
