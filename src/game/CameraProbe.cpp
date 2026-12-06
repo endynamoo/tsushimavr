@@ -1145,10 +1145,12 @@ void LimitLean(float lean[3], float speed) {
 }
 
 // Jin's drawn neck base (joint 12) after the spine, from his root in world axes: the eye's
-// guard measures the player's neck against it (LeanBody.h GuardPush).
+// guard measures the player's neck against it (LeanBody.h GuardPush), and the eye's floor the
+// final eye, up his chest (joint 10's up axis, world; +Z when it cannot be read).
 struct DrawnNeck {
     uint64_t tick = 0;
     float fromRoot[3] = {};
+    float up[3] = {0.0f, 0.0f, 1.0f};
 };
 std::mutex g_drawnNeckMutex;
 DrawnNeck g_drawnNeck;
@@ -1165,6 +1167,19 @@ void PublishDrawnNeck(uintptr_t joints, uint32_t count, const float world[16], b
         drawn.fromRoot[i] = neck[0] * world[i] + neck[1] * world[4 + i] + neck[2] * world[8 + i];
         if (!std::isfinite(drawn.fromRoot[i])) {
             return;
+        }
+    }
+    float chest[3]{};
+    if (count > nativespine::kChest &&
+        ReadFloats(joints + nativespine::kChest * 0x40, chest, 3)) {  // row 0: his chest's up
+        float up[3];
+        for (int i = 0; i < 3; ++i) {
+            up[i] = chest[0] * world[i] + chest[1] * world[4 + i] + chest[2] * world[8 + i];
+        }
+        const float size = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
+        // Upright to hunched (up to about 70 degrees forward); anything else is not trusted.
+        if (std::isfinite(size) && size > 0.5f && up[2] / size > 0.3f) {
+            for (int i = 0; i < 3; ++i) drawn.up[i] = up[i] / size;
         }
     }
     std::lock_guard lock(g_drawnNeckMutex);
@@ -8784,6 +8799,84 @@ bool GuardEye(bool onHero, const float centre[16], const float root[3], float ey
     return true;
 }
 
+// The eye's floor (LeanBody.h EyeFloorPush): the final eye (the view's position after every
+// offset) kept eye_floor cm over Jin's drawn neck base up his chest, and eye_forward cm in front
+// of it near that floor, with the soft eye_ramp. The view (`eye`, the anchor) is moved, eased
+// over 0.05 s, the hands are not. On foot, as the guard; not riding (the saddle's view is
+// anchored on its own). Logs once a second while it acts, with the eye's heights over the neck.
+// Returns true when it moved `eye`.
+bool FloorEye(bool onHero, const float centre[16], const float root[3], float eye[16],
+              uint64_t now) {
+    static std::mutex mutex;
+    static leanbody::Ease3 ease;
+    static LARGE_INTEGER last{};
+    static uint64_t logTick = 0;
+    static float worst = 0.0f, lowest = 1.0e9f, highest = -1.0e9f, sum = 0.0f;
+    static uint32_t acted = 0, images = 0, measured = 0;
+    const leanbody::Settings settings = LeanBodySettings();
+    DrawnNeck neck;
+    {
+        std::lock_guard lock(g_drawnNeckMutex);
+        neck = g_drawnNeck;
+    }
+    const bool usable = onHero && settings.on && settings.eyeFloor > 0.0f && neck.tick != 0 &&
+                        now - neck.tick <= 100 && HeroRiding() == 0;
+    float goal[3] = {0.0f, 0.0f, 0.0f};
+    float size = 0.0f, height = NAN;
+    if (usable) {
+        float jin[3];
+        for (int i = 0; i < 3; ++i) {
+            jin[i] = root[i] + neck.fromRoot[i];
+        }
+        size = leanbody::EyeFloorPush(centre + 12, jin, neck.up,
+                                      g_drawnHeading.load(std::memory_order_relaxed),
+                                      settings.eyeFloor, settings.eyeRamp, settings.eyeForward,
+                                      goal, &height);
+    }
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    last = time;
+    const float* push = ease.Update(goal, dt, 0.05f);
+    const float moved = std::sqrt(push[0] * push[0] + push[1] * push[1] + push[2] * push[2]);
+    ++images;
+    if (std::isfinite(height)) {
+        ++measured;
+        sum += height;
+        lowest = std::fmin(lowest, height);
+        highest = std::fmax(highest, height);
+    }
+    if (size > 0.0f) {
+        ++acted;
+        worst = std::fmax(worst, size);
+    }
+    if (now - logTick >= 1000) {
+        if (acted) {
+            Log("lean: eye floor pushed the view up %.1f cm (%u of %u images; now %.1f up, %.1f "
+                "level); the eye %.1f to %.1f cm over Jin's neck base, %.1f on average "
+                "(eye_floor %.0f, eye_ramp %.0f, eye_forward %.0f cm)",
+                worst, acted, images, push[2], std::hypot(push[0], push[1]), lowest, highest,
+                measured ? sum / static_cast<float>(measured) : 0.0f, settings.eyeFloor,
+                settings.eyeRamp, settings.eyeForward);
+        }
+        logTick = now;
+        acted = images = measured = 0;
+        worst = sum = 0.0f;
+        lowest = 1.0e9f;
+        highest = -1.0e9f;
+    }
+    if (!(moved > 0.01f)) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        eye[12 + i] += push[i];
+    }
+    return true;
+}
+
 // Room scale: asks for Jin to be moved under the player after a step. Once a second while
 // he is moved, it logs the most that the view moved by itself between two images.
 void FollowSteps(bool onHero, const float lean[3], const float centre[16],
@@ -12281,6 +12374,11 @@ void OnSetPose(SafetyHookContext& ctx) {
         if (GuardEye(bodyHero, centre, heroRoot, eye, now)) {
             cameramath::ComposeView(eye, facing, head, origin, centre);
         }
+        // The eye's floor (LeanBody.h): then the final eye itself kept over Jin's neck base
+        // and out of his torso, looking down or hunched included.
+        if (FloorEye(bodyHero, centre, heroRoot, eye, now)) {
+            cameramath::ComposeView(eye, facing, head, origin, centre);
+        }
         // Taken before a stereo pair swaps in its frozen centre view.
         float lean[3], restView[16];
         cameramath::ComposeView(eye, facing, restHead, origin, restView);
@@ -14699,10 +14797,13 @@ void ControlThread() {
             if (changed) {
                 Log("lean: %s; the lean up to %.0f cm, all of it under %.0f cm/s and none over "
                     "%.0f, eased over %.2f s; the eye's guard %s (back %.0f cm, side %.0f cm, low %.0f "
+                    "cm); the eye's floor %s (%.0f cm over his neck base, ramp %.0f, forward %.0f "
                     "cm)",
                     settings.on ? "ON" : "OFF (as before)", settings.maxLean, settings.fadeStart,
                     settings.fadeEnd, settings.ease, settings.on && settings.guard ? "on" : "off",
-                    settings.guardBack, settings.guardSide, settings.guardLow);
+                    settings.guardBack, settings.guardSide, settings.guardLow,
+                    settings.on && settings.eyeFloor > 0.0f ? "on" : "off", settings.eyeFloor,
+                    settings.eyeRamp, settings.eyeForward);
             }
         }
         // collar.txt: the cap over Jin's neck opening while his head is hidden
