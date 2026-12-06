@@ -219,7 +219,8 @@ Each returns at once while `miss_mark.txt` is off.
   `no_thatch_hide`, `no_move_view`, `auto_center`, `bow_grips`, `cutscene_hold`,
   `cutscene_skip` (and the mark `cutscene_skip_muted` it leaves while a skip mutes the game;
   [CUTSCENE-SKIP.md](CUTSCENE-SKIP.md)), `dxbc_shaders`,
-  `enemy_guards`, `finisher_old_feel`, `focus_game`, `hand_mount*`, `legacy_camera_hooks`,
+  `enemy_guards`, `enemy_defend` (real hits count toward enemies defending, on without it;
+  [ENEMY-DEFEND.md](ENEMY-DEFEND.md)), `finisher_old_feel`, `focus_game`, `hand_mount*`, `legacy_camera_hooks`,
   `recenter`, `training_mode`, `unsupported_build`, `view_patch`, `no_driver_stack_fix`
   (the NVIDIA driver's threads keep the 64 KB stacks it asks for;
   `src/platform/DriverStack.h`), `no_steady_render` (steady render off even with

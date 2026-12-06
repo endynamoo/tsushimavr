@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.326** · Total working hours: **93** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.328** · Total working hours: **93** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 ## The open alpha is released: v0.1.263
 
@@ -93,7 +93,8 @@ anything that does not work for you.
 
 - ✅ Several melee enemies attack at once, and archers shoot in turns
 - ✅ Bigger fights and more groups in the open world; invasions overrun
-- 🟡 Enemies that evade and guard with their own moves
+- 🟡 Enemies that evade and guard with their own moves (real hits now count toward their
+  decision to guard, as the game's own attacks do: after one or two hits)
 - ✅ Animals can be fought with real cuts and stabs (never your own horse)
 
 ### Weapons and gadgets

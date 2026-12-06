@@ -233,6 +233,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
         L"camera_reset.txt", L"camera_target.txt", L"camera_yaw.txt",
         L"cutscene_hold.txt", L"dxbc_shaders.txt", L"enemy_guards.txt", L"finisher_old_feel.txt",
+        L"enemy_defend.txt",  // real hits count toward enemies defending, on without it (EnemyDefend.h)
         L"no_driver_stack_fix.txt",
         L"no_steady_render.txt",  // steady render off, over steady_render.txt (SteadyRender.h)
         L"keep_tutorial_freeze.txt",  // the tutorials' time stops kept (CutsceneSkipGame.cpp)

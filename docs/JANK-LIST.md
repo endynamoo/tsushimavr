@@ -97,6 +97,14 @@ captured class N's reaction`), so the plan is not needed; for the game's own blo
 on break-out as ours are (SetPairState -1), after a test that this does not crash.
 
 - **Research next (the owner, 2026-12-05): enemies take too many hits before they decide to defend.** It sorta works now, but an enemy should start guarding after the first one or two real hits, as the game's own fights do against the pad. To find: how the game's AI decides to block (its guard decision, a "times hit" or threat counter, the defend chance per archetype and difficulty, the reaction rules in the node lists the dodge code already reads), and whether real hits feed that decision at all (a real hit may skip the event the AI counts). Then raise the defend rate against real swings without making guards unbreakable.
+  - **Found and fixed on feat/enemy-defend (2026-12-05, untested in the headset):**
+    [ENEMY-DEFEND.md](ENEMY-DEFEND.md). The game decides it per response of the enemy's melee
+    node (`+0xA7DD30`): a hit counter and a chance per response to being hit, keyed to the
+    hit's tags. Real hits reached it (event 0x24) with only the blade's tags, without the
+    attack's tag the game's hit adds (`+0x871442`), so they did not count; bouts 156 to 183:
+    23 of 35 enemies who took 2 or more real hits never guarded. Now each real hit carries the
+    light or heavy attack's tag, and a response to being hit fires after at most 2 real hits
+    (`enemy_defend.txt`, on by default; `off`, `game`, or 1 to 9).
 
 ### 5. Enemies never evade - OPEN
 
