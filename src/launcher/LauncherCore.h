@@ -262,6 +262,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Straight to the title menu, the boot movie (Sony, PlayStation Studios, Sucker Punch,
         // Nixxes) never made: on with no file, "off" in it plays it (docs/MAIN-MENU.md).
         L"skip_splash.txt",
+        // Kage-Kubi, the tanto's blink and cut: on with no file, "off" or its numbers (range,
+        // cooldown, cost, fade, the smoke's) in it (docs/KAGE-KUBI.md).
+        L"kage_kubi.txt",
         L"mushin_sound.txt",  // the focus's game sounds: event, RTPC and state IDs (docs/GAME-SOUND.md)
         L"sound_block.txt",  // the game's events the mod mutes: the attack warnings (docs/GAME-SOUND.md)
         L"skip_candidate.txt",  // hold A opens the pause menu for the game's own skip (CUTSCENE-SKIP.md)

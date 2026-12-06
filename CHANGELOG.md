@@ -6,6 +6,39 @@ has releases.
 
 ## [Unreleased]
 
+### Kage-Kubi (影首): the tanto's blink and cut, then smoke for an assassination chain (not tested in the game yet)
+
+- **The owner's design**: "holding the Tanto and clicking RS ... blinks you to the closest enemy
+  and cuts their head off", and "drop smoke on the decapitated enemy so it can start an
+  assassination chain". With the tanto in the right hand, a tap of the right stick click is
+  Kage-Kubi's (the game gets no R3 for it). The nearest enemy in front within 8 m (Mushin's pick
+  over every enemy near, aware or not) is the target.
+- **The blink**: the headset goes black for about 0.4 s (the comfort vignette's full-view fade,
+  as `snap_fade`), and meanwhile Jin is pulled to him at the dash's speed (`roommove::SetDash`,
+  the standoff chain's and Mushin's mover), stopping 1.1 m in front of him.
+- **The cut**: the game's own killing move on him: X aimed at him (`+0x530`) with his health
+  lowered so that it kills, the finisher's pair with his death reaction (`GameMove.h
+  Kind::KageKubi`); if it misses, the player's killing hit. `pair heavy` uses Y. The static
+  search (docs/KAGE-KUBI.md "The animation") found no head-cut move Jin can play: the elite's
+  beheading is the enemies' hostage execution, and the Heavenly Strike is data only. It found
+  the game's own dismemberment natives (`+0x6A1010`, `+0x68F3D0`, byte-checked): at the kill his
+  fragment rows are logged, and `head key <hex>` / `head row <n>` cut that piece off, flung.
+  Which row is the head is learned in the first bout (off until then).
+- **The smoke**: once he is dead, the game's own smoke bomb (the quick-fire tool and RB, as the
+  torso gadgets throw it) is lobbed onto his body through the ammo's launch hook. Free by default
+  (`smoke cost 0`: the throw's spend is kept, one given if none). For 10 s within 4 m of it, the
+  next Kage-Kubi waits 1.5 s instead of 8, and the tanto assassinates enemies in the smoke even
+  when they are aware of Jin.
+- **Refused** (a light buzz, a log line) with no enemy, in a cutscene or menu, on the horse,
+  downed or dead, while a standoff, Mushin or a game move has Jin, while cooling down, or without
+  the Resolve it costs (once Resolve can be read; free until then).
+- `kage_kubi.txt`, a development switch, **on with no file**: `off`, `range`, `cooldown`, `cost`,
+  `fade`, `pair`, `smoke`, `smoke cost`, `smoke time`, `smoke radius`, `chain`. In the uninstall
+  script. Every game write behind byte checks that fail safe; a watchdog ends any run.
+- `src/game/KageKubi.h` (pure, `kage_kubi_selftest`: 119 checks: the trigger, the refusals, the head row, the
+  target, the fade, the blink, the smoke drop and its count, the chain's timing),
+  `src/game/KageKubiGame.cpp`, `RealHit.cpp` `KageStep`. docs/KAGE-KUBI.md has the headset steps.
+
 ### Straight to the title menu: the boot movie is skipped (not tested in the game yet)
 
 - **Everything before the title was one 24 s movie**, `movies/cutscene/splash_pc.webm`:

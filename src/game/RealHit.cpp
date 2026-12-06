@@ -25,6 +25,8 @@
 #include "game/GameMove.h"
 #include "game/GroundRay.h"
 #include "game/HeavySwing.h"
+#include "game/KageKubi.h"
+#include "game/KageKubiGame.h"
 #include "game/MoreEnemies.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
@@ -2809,6 +2811,221 @@ void ChainDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
     }
 }
 
+// Kage-Kubi (KageKubi.h, docs/KAGE-KUBI.md), the camera update only. The pose job chose the
+// target and blacked the view out; here Jin is pulled to him (roommove::SetDash, the dash's
+// mover), and once he is in reach the game's own move goes to him: X (or Y with `pair heavy`)
+// aimed at him (+0x530, StartMove), his health lowered so that it kills (the finisher's pair
+// with his death), and the player's killing hit if it misses (it always lands, as Mushin's).
+// Once it is over and he is dead, the smoke goes on him (KageKubiGame.cpp Finished).
+kagekubi::Run g_kage;
+std::atomic<bool> g_kageY{false};  // StartMove: Y instead of X for Kind::KageKubi
+bool g_kageHeadDone = false;       // this run's head: looked at once, at the kill
+
+// The game's dismemberment natives (docs/STANDOFF-STATUS.md "Dismemberment", static,
+// re-checked 2026-12-06): SETUP_DISMEMBERMENT puts the fragment row `key` of his
+// ([person+0x28]+0x398, 16 bytes {key, data}, count +0x3A0) in his slot (person+0x4028+slot*8);
+// DISMEMBER hides its bones on him and spawns the piece, flung off with joint -1. Called only if
+// their first 16 bytes are these, on the camera update (the game's thread, as every hit).
+constexpr uintptr_t kSetupDismember = 0x6A1010;
+constexpr uintptr_t kDismember = 0x68F3D0;
+constexpr uint8_t kSetupDismemberBytes[] = {0x83, 0xFA, 0x02, 0x77, 0x49, 0x48, 0x63, 0xC2,
+                                            0x4C, 0x8D, 0x0C, 0xC1, 0x49, 0xC7, 0x81, 0x28};
+constexpr uint8_t kDismemberBytes[] = {0x4C, 0x8B, 0xDC, 0x41, 0x57, 0x48, 0x81, 0xEC,
+                                       0x00, 0x02, 0x00, 0x00, 0x48, 0x8B, 0x05, 0x3D};
+constexpr uintptr_t kFragmentRows = 0x398;
+constexpr uintptr_t kFragmentCount = 0x3A0;
+constexpr uintptr_t kDismemberSlots = 0x4028;
+using SetupDismemberFn = void(__fastcall*)(uintptr_t person, int slot, uint64_t key);
+using DismemberFn = void(__fastcall*)(uintptr_t person, int slot, uint64_t joint);
+
+bool DismemberCode() {
+    static int state = -1;  // the camera update's own
+    if (state < 0) {
+        uint8_t a[sizeof(kSetupDismemberBytes)] = {}, b[sizeof(kDismemberBytes)] = {};
+        state = Read(g_base + kSetupDismember, a, sizeof(a)) &&
+                        Read(g_base + kDismember, b, sizeof(b)) &&
+                        std::memcmp(a, kSetupDismemberBytes, sizeof(a)) == 0 &&
+                        std::memcmp(b, kDismemberBytes, sizeof(b)) == 0
+                    ? 1
+                    : 0;
+        Log("%s: the game's dismemberment natives %s (+0x%X, +0x%X)", kagekubi::kName,
+            state ? "found" : "NOT as expected (another build?): no head is ever cut",
+            static_cast<unsigned>(kSetupDismember), static_cast<unsigned>(kDismember));
+    }
+    return state == 1;
+}
+
+bool CallDismember(uintptr_t person, int slot, uint64_t key) {
+    __try {
+        reinterpret_cast<SetupDismemberFn>(g_base + kSetupDismember)(person, slot, key);
+        const uintptr_t set =
+            *reinterpret_cast<const uintptr_t*>(person + kDismemberSlots + slot * 8);
+        if (set < 0x10000) return false;
+        reinterpret_cast<DismemberFn>(g_base + kDismember)(person, slot, ~0ULL);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// At the kill: his fragment rows logged (to learn which is the head, class by class), and the
+// one kage_kubi.txt's `head` names cut off (KageKubi.h PickHeadRow).
+void KageHead(uintptr_t target) {
+    uintptr_t data = 0, rows = 0, vt = 0;
+    int32_t count = 0;
+    ReadValue(target, &vt);
+    if (!ReadValue(target + 0x28, &data) || data < 0x10000 ||
+        !ReadValue(data + kFragmentRows, &rows) || !ReadValue(data + kFragmentCount, &count) ||
+        count < 0 || count > kagekubi::kMostRows || (count > 0 && rows < 0x10000)) {
+        Log("%s: head: %llX's fragment rows cannot be read: no cut", kagekubi::kName,
+            static_cast<unsigned long long>(target));
+        return;
+    }
+    uint64_t keys[kagekubi::kMostRows] = {};
+    char list[600] = "";
+    size_t used = 0;
+    for (int i = 0; i < count; ++i) {
+        uintptr_t row = 0;
+        int32_t size = 0;
+        ReadValue(rows + i * 16, &keys[i]);
+        if (ReadValue(rows + i * 16 + 8, &row) && row >= 0x10000) ReadValue(row + 0x28, &size);
+        if (used < sizeof(list) - 48) {
+            const int n = std::snprintf(list + used, sizeof(list) - used, "%s%d:%016llX(%d)",
+                                        i ? " " : "", i, static_cast<unsigned long long>(keys[i]),
+                                        size);
+            used += n > 0 ? static_cast<size_t>(n) : 0;
+        }
+    }
+    const kagekubi::Settings s = kagekubi::Current();
+    const int pick = kagekubi::PickHeadRow(keys, count, s);
+    Log("%s: head: %llX (vtable +0x%llX) has %d fragment row(s)%s%s", kagekubi::kName,
+        static_cast<unsigned long long>(target),
+        static_cast<unsigned long long>(vt > g_base ? vt - g_base : 0), count, count ? ": " : "",
+        list);
+    if (pick < 0) {
+        Log("%s: head: no cut (%s)", kagekubi::kName,
+            s.head == kagekubi::Head::Off
+                ? "`head` not set in kage_kubi.txt: the rows are only logged"
+                : "he has no such row");
+        return;
+    }
+    if (!DismemberCode()) {
+        return;
+    }
+    int slot = -1;
+    for (int k = 0; k < 3 && slot < 0; ++k) {
+        uintptr_t inSlot = 1;
+        if (ReadValue(target + kDismemberSlots + k * 8, &inSlot) && inSlot == 0) slot = k;
+    }
+    if (slot < 0) {
+        Log("%s: head: his three dismemberment slots are taken: no cut", kagekubi::kName);
+        return;
+    }
+    const bool cut = CallDismember(target, slot, keys[pick]);
+    Log("%s: head: row %d (%016llX) in slot %d: %s", kagekubi::kName, pick,
+        static_cast<unsigned long long>(keys[pick]), slot,
+        cut ? "CUT OFF (the game's DISMEMBER, flung)" : "the game made nothing of it");
+}
+
+void KagePair(uintptr_t jin, uintptr_t ignore, uintptr_t target, ULONGLONG now) {
+    Hit hit;
+    float plain = 25.0f;
+    const char* why = RayHitOn(jin, ignore, target, &hit, &plain);
+    const float health = Health(target);
+    const bool known = why == nullptr;
+    if (known) {
+        hit.amount = health + 1.0f;  // the fallback kills
+        hit.throughGuard = true;
+    }
+    // The game's own hit must kill: as a finisher's (half the weapon's).
+    LowerHealth(target, plain * 0.5f);
+    const kagekubi::Settings s = kagekubi::Current();
+    g_kageY.store(s.pair == kagekubi::Pair::Heavy, std::memory_order_relaxed);
+    const bool lbDown = input::LeftShoulderDown();
+    const ULONGLONG lbUp = input::LastLeftShoulderUp();
+    const uint64_t sinceLbUp = lbDown ? 0 : (lbUp ? now - lbUp : ~0ULL);
+    const bool letGo = s.pair == kagekubi::Pair::Finisher &&
+                       gamemove::GuardStopsX(gamemove::Kind::KageKubi, lbDown, sinceLbUp);
+    StartMove(gamemove::Kind::KageKubi, target, known ? &hit : nullptr, letGo);
+    {
+        std::lock_guard guard(g_moveLock);
+        g_pendingKills = true;
+    }
+    Log("%s: the PAIR on %llX %.1f m away, %u ms after the click: %s aimed at him (+0x530), his "
+        "health %.2f lowered to %.2f so that the game's %s kills%s%s",
+        kagekubi::kName, static_cast<unsigned long long>(target), ApartOnGround(jin, target) / 100.0f,
+        static_cast<unsigned>(now - g_kage.startedAt()),
+        s.pair == kagekubi::Pair::Heavy ? "Y" : "X", health, Health(target),
+        kagekubi::PairName(s.pair), known ? "; the player's killing hit if it misses" : "; NO fallback hit: ",
+        known ? "" : why);
+    arbiter::NoteHit();
+    xr::TickPulse(0.7f);  // arrived
+}
+
+void KageStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool ready) {
+    if (const uintptr_t target = kagekubi::TakeTarget(); target) {
+        if (!ready || !jin || !ignore || dead || g_moving.load(std::memory_order_relaxed) ||
+            g_kage.step() == kagekubi::Step::Blink || g_kage.step() == kagekubi::Step::Pair) {
+            kagekubi::Finished(target, false, nullptr,
+                               !ready ? "real hits' game code is not as expected"
+                               : dead ? "Jin is dead"
+                               : g_moving.load(std::memory_order_relaxed)
+                                   ? "a game move began first"
+                                   : "Jin is not known yet");
+            return;
+        }
+        g_kage.Start(now, target);
+        g_kageHeadDone = false;
+        roommove::NoteFoe(target);
+        roommove::SetDash(target);  // the dash's mover: to him, fast, in the black-out
+        Log("%s: BLINK to %llX, %.1f m: Jin pulled to him at the dash's speed", kagekubi::kName,
+            static_cast<unsigned long long>(target), ApartOnGround(jin, target) / 100.0f);
+    }
+    const uintptr_t target = static_cast<uintptr_t>(g_kage.target());
+    if (g_kage.step() == kagekubi::Step::Blink) {
+        const bool alive = !dead && Strikable(target);
+        const float apart = jin ? ApartOnGround(jin, target) : -1.0f;
+        const kagekubi::Event event = g_kage.Blink(now, apart, alive);
+        if (event == kagekubi::Event::Nothing) {
+            return;
+        }
+        if (!g_chainDash.live) {
+            roommove::SetDash(0);
+        }
+        if (event == kagekubi::Event::Arrived && !g_moving.load(std::memory_order_relaxed)) {
+            KagePair(jin, ignore, target, now);
+            return;
+        }
+        g_kage.Stop();
+        kagekubi::Finished(target, false, nullptr,
+                           event == kagekubi::Event::Gone   ? "he died, or Jin did, before the cut"
+                           : event == kagekubi::Event::TooFar ? "the blink did not reach him (a wall?)"
+                                                              : "a game move began first");
+        return;
+    }
+    if (g_kage.step() == kagekubi::Step::Pair) {
+        // The kill landed (his lowered health is gone): his head, once.
+        if (!g_kageHeadDone && !(Health(target) > 0.0f)) {
+            g_kageHeadDone = true;
+            KageHead(target);
+        }
+        const bool running = g_moving.load(std::memory_order_relaxed) ||
+                             g_lateHitAt.load(std::memory_order_relaxed) != 0;
+        if (!g_kage.PairOver(now, running)) {
+            return;
+        }
+        float place[3] = {};
+        const bool placeKnown = Read(target + 0x180, place, sizeof(place));
+        const int32_t life = LifeOf(target);
+        const bool killed = !(Health(target) > 0.0f) || life == gamemove::kDead;
+        g_kage.Stop();
+        char why[96];
+        std::snprintf(why, sizeof(why), "the cut is over %llu ms after the click (life state %d)",
+                      static_cast<unsigned long long>(now - g_kage.startedAt()), life);
+        kagekubi::Finished(target, killed, placeKnown ? place : nullptr, why);
+    }
+}
+
 bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool letGoOfLb) {
     if (!target) {
         return false;
@@ -2841,6 +3058,8 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
             case tanto::Button::RightTrigger: input::PressRightTrigger(kFinisherPressMs); break;
             case tanto::Button::Y: input::HoldY(kFinisherPressMs); break;
         }
+    } else if (kind == gamemove::Kind::KageKubi && g_kageY.load(std::memory_order_relaxed)) {
+        input::HoldY(kFinisherPressMs);  // kage_kubi.txt `pair heavy`: the heavy attack
     } else if (letGoOfLb) {
         input::LetGoOfLbThenPressAttack(gamemove::kLetGoForXMs, pressMs, gamemove::kLetGoHoldMs);
     } else {
@@ -2954,7 +3173,9 @@ void TantoLook(uintptr_t jin, uintptr_t ignore, ULONGLONG now) {
                 f.id = person;
                 f.neck = std::sqrt(neck[0] * neck[0] + neck[1] * neck[1] + neck[2] * neck[2]);
                 f.alive = Health(person) > 0.0f && LifeOf(person) == 0;
-                f.aware = FoughtLately(person) || debugtools::InFight(person);
+                // In a Kage-Kubi's smoke he is blinded: the tanto may take him, aware or not.
+                f.aware = (FoughtLately(person) || debugtools::InFight(person)) &&
+                          !kagekubi::InSmoke(feet);
                 uintptr_t ai = 0;
                 if (!(ReadValue(person + 0xB8, &ai) && ai >= 0x10000 && Read(ai + 0x218, &flags[count], sizeof(uint32_t)))) {
                     flags[count] = 0;
@@ -3768,7 +3989,10 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 // A move that started is the game's: no hit of the player's into the middle of
                 // it (bout 23: a hit made in a paired move, then a crash).
                 const bool started = g_move.actionAfter() >= 0;
-                if (started && g_move.kind() == gamemove::Kind::Mushin && g_pendingKnown) {
+                if (started &&
+                    (g_move.kind() == gamemove::Kind::Mushin ||
+                     g_move.kind() == gamemove::Kind::KageKubi) &&
+                    g_pendingKnown) {
                     const uint64_t wait = g_move.missedByJinsMove() ? 0 : 400;
                     g_lateHitAt.store(now + wait, std::memory_order_relaxed);
                     Log("finisher: the game's %s: %s: handed back; it always lands: the player's "
@@ -3833,6 +4057,9 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         ChainDashStep(jin, ignore, dead, now);
     }
     EndMushinDash(now);
+    // Kage-Kubi (KageKubiGame.h): the blink to the pose job's target, then the game's cut.
+    KageStep(jin, ignore, dead, now,
+             g_ready.load(std::memory_order_relaxed) && !g_failed.load());
     float model[swing::kPoints][3], world[swing::kPoints][3];
     bool known = false;
     {

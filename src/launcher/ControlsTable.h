@@ -181,6 +181,9 @@ inline constexpr Control kControls[] = {
      Hand::Left, Part::Trigger, Spot::Blade, Motion::Slide, L"blade_wipe.txt", Status::New, Default::On, L"wipe-blade.gif"},
     {Group::Sword, L"Draw tanto", L"Crouch, grip at waist, pull", L"None",
      Hand::Right, Part::Grip, Spot::Waist, Motion::Pull, L"tanto.txt", Status::New, Default::On, L"draw-tanto.gif"},
+    // kage_kubi.txt is a development switch (on with no file), not one the launcher writes.
+    {Group::Sword, L"Kage-Kubi", L"Tanto in hand, tap stick in", L"None",
+     Hand::Right, Part::StickClick, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
     // --- Defence -----------------------------------------------------------------------------
     {Group::Defence, L"Block", L"Blade across the attack", L"LB",
      Hand::Right, Part::Grip, Spot::None, Motion::Still, L"game_parry.txt", Status::Tested, Default::On, L"block.gif"},

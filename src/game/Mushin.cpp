@@ -462,6 +462,16 @@ void Drive(uintptr_t base, const Hands& hands) {
     clockslot::WantFocus(Owner::Mushin, out.scale);
 }
 
+bool ReadJinResolve(uintptr_t base, float* value) {
+    const uintptr_t jin = base ? Jin(base) : 0;
+    return ReadResolve(jin, Current(), value);
+}
+
+bool SpendJinResolve(uintptr_t base, float amount) {
+    const uintptr_t jin = base ? Jin(base) : 0;
+    return SpendResolve(jin, Current(), amount);
+}
+
 bool TakeKickPush() { return g_push.exchange(false, std::memory_order_relaxed); }
 
 bool KickTakesL3() { return g_kickCounts.load(std::memory_order_relaxed) && Fresh(); }
