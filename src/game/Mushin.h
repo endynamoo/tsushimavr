@@ -24,7 +24,8 @@
 //
 // The strike: the first draw-cut in the focus (the drawn blade, the right hand fast) is the
 // Mushin strike: Jin dashes to the nearest enemy in front (PickDashTarget) as the game's move
-// (realhit, GameMove.h Kind::Mushin, the finisher's hand-over: X aimed at him, the pull), and
+// (realhit: the game's dive, GameMove.h Kind::MushinDive, or X, Kind::Mushin; the finisher's
+// hand-over and the dash's pull; docs/MUSHIN.md "The dive strike"), and
 // it always lands, ignores his guard and does `damage` times the weapon's (PlanStrike).
 namespace tsv::mushin {
 
@@ -66,6 +67,41 @@ inline constexpr float kLightningDefault = 0.33f;
 inline constexpr int kLightningEveryDefault = 3;
 inline constexpr int kLightningEveryMost = 20;
 
+// --- The strike's move: the game's dive (docs/MUSHIN.md "The dive strike") -------------------
+//
+// The owner, after bout 210: "we have too much control of attack animation used but I recommend
+// dive strike." Until then the strike was X (Jin's light combo, 74BF08798839B183/84) aimed at the
+// enemy while the mod pulled the two together: in bout 210 all three started "at other 0" (no
+// target of the game's), swung in the air 4 to 8 m short, never landed, and the mod's late hit
+// killed. The dive is the game's own gap-closer: the perfect dodge's dash strike (the hero's
+// permission `DashAttack`, +0x17CB580 in the exe's list). After a perfect dodge X makes the game
+// ask its ability C35806AF2D079700 with reason 117 (AI) and a target spec at the enemy, and Jin
+// starts move 9D0BD26E2ABECFEF at him in the same frame (bout 108, 19:04:57.854/.855; bout 71,
+// 08:54:04.513/.635); it hit 337 ms later for 126 (flags 03C00041). The mod asks the same ability
+// itself (+0x873320, the call the game's own reactions use) with a spec of its own at the target.
+// Other candidates, with their keys (none better for a dash; docs/MUSHIN.md lists them): the
+// standoff's strike (stance D7D440FC6D06B4B3 -> D7CBEA709BDF3A9C, needs the standoff's pair), the
+// parry counter (C35806AF769BB7FF -> 598BA50B2450B1AC, no distance), the light combo (X) and the
+// heavy (522BABA1B8C7943C/D/E); SprintAttack, JumpAttack, RunBash, ChargingBull and
+// DescendingTalons are permission names in the exe whose ability keys are data only, never logged.
+enum class StrikeMove : uint8_t { Dive, X };
+inline const char* StrikeMoveName(StrikeMove m) {
+    return m == StrikeMove::Dive ? "the game's dive (the perfect dodge's dash strike)" : "X";
+}
+inline constexpr uint64_t kDiveAsk = 0xC35806AF2D079700ull;   // the ability asked
+inline constexpr uint64_t kDiveMove = 0x9D0BD26E2ABECFEFull;  // the move it starts
+inline constexpr int kDiveReason = 117;                       // the input reason "AI"
+// The ask is made again on each camera update while Jin's action has not changed (the game asked
+// it 18 times in 120 ms in bout 71, until the dodge let go), up to kDiveMostAsks in kDiveAskMs.
+inline constexpr uint64_t kDiveAskMs = 200;
+inline constexpr int kDiveMostAsks = 8;
+
+// Whether the dive is asked again now: `asked` asks so far, the first `sinceFirst` ms ago, and
+// whether Jin has started something since (his action changed, or a move of his began).
+inline bool AskDiveAgain(uint64_t sinceFirst, int asked, bool started) {
+    return !started && asked > 0 && asked < kDiveMostAsks && sinceFirst < kDiveAskMs;
+}
+
 struct Settings {
     bool on = false;          // mushin.txt is there
     // A toggle (the owner, 2026-12-06): the kick turns it on, the next kick turns it off; no
@@ -82,6 +118,8 @@ struct Settings {
     bool resolveProbe = false;        // "resolve probe": log what a heal (D-pad down) changes
     float reach = kReachDefault;
     bool dash = true;                 // "nodash": the strike is the player's own hit, no dash
+    StrikeMove strike = StrikeMove::Dive;  // "strike dive|x": the game's move for the dash
+    uint64_t diveKey = kDiveAsk;      // "dive key <hex>": the ability the dive asks
     uint64_t tag = 0;                 // "tag <hex>": one more tag on the strike's hit (dismember)
     float jin = kJinShareDefault;     // "jin <0..1>": how much of the slowdown Jin escapes
     float wind = kWindDefault;        // "wind <0..1>": the burst at the start (0: none)
@@ -127,7 +165,8 @@ inline bool Hex(const std::string& w, uint64_t* out) {
 
 // Words on any line: "slow 0.3", "time 3", "cooldown 8", "damage 6", "resolve 1",
 // "resolve at 1A2C" (hex), "resolve int", "resolve probe", "reach 8" (m), "nodash",
-// "tag 7024FE720265" (hex). A number out of range leaves the default.
+// "tag 7024FE720265" (hex), "strike dive|x", "dive key C35806AF2D079700" (hex). A number out of
+// range leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     s.on = exists;
@@ -201,6 +240,14 @@ inline Settings Parse(bool exists, const std::string& text) {
             if (v <= 1.0) s.lightning = static_cast<float>(v);
         } else if (w == "nodash") {
             s.dash = false;
+        } else if (w == "strike" && next && (words[i + 1] == "dive" || words[i + 1] == "x" ||
+                                             words[i + 1] == "X")) {
+            s.strike = words[i + 1] == "dive" ? StrikeMove::Dive : StrikeMove::X;
+            ++i;
+        } else if (w == "dive" && next && words[i + 1] == "key" && i + 2 < count) {
+            uint64_t key = 0;
+            if (Hex(words[i + 2], &key) && key != 0) s.diveKey = key;
+            i += 2;
         } else if (w == "tag" && next) {
             uint64_t tag = 0;
             if (Hex(words[i + 1], &tag)) s.tag = tag;
@@ -254,6 +301,8 @@ private:
 // The strike's slow motion lasts this long after the strike is handed to the game (real ms),
 // even past `time`: the dash and the cut play slowed, then time is the game's again.
 inline constexpr uint64_t kAfterStrikeMs = 1500;
+// Toggled on (the chain), the strike re-arms as soon as it is over, but never sooner than this.
+inline constexpr uint64_t kRearmMs = 400;
 // Never longer than this (real ms), whatever happens.
 inline constexpr uint64_t kCapMs = 65000;
 // The draw-cut: the drawn blade in the right hand, the wrist this fast (cm/s), as the
@@ -310,6 +359,9 @@ struct FocusInput {
     bool unlocked = true;
     float resolve = 0.0f;      // what Jin has
     bool struck = false;       // the strike was handed to the game this image
+    // The strike is not over yet: the game's move still has Jin's body, its dive is still being
+    // asked, or its late hit is still to come (realhit). The chain re-arms only after.
+    bool strikeBusy = false;
 };
 
 struct FocusOutput {
@@ -342,12 +394,16 @@ public:
             else if (in.standoff) end = End::Standoff;
             else if (drawnSeen_ && in.stored) end = End::Sheathed;  // the owner, bout 210: sheathing ends it
             else if (s.toggle && kick.kicked && in.now - startAt_ >= kToggleDebounceMs) end = End::Kicked;
-            else if (!s.toggle && struckAt_ && in.now - struckAt_ >= kAfterStrikeMs) end = End::StrikeOver;
+            else if (!s.toggle && struckAt_ && !in.strikeBusy && in.now - struckAt_ >= kAfterStrikeMs) end = End::StrikeOver;
             else if (!s.toggle && !struckAt_ && in.now - startAt_ >= s.timeMs) end = End::Timer;
             else if (!s.toggle && in.now - startAt_ >= kCapMs) end = End::Cap;
             // The chain (the owner, bout 210): toggled on, the strike re-arms once it is over, so
-            // the next draw-cut dashes to the next enemy.
-            if (end == End::None && s.toggle && struckAt_ && in.now - struckAt_ >= kAfterStrikeMs) {
+            // the next draw-cut dashes to the next enemy. Over: the game's move and its late hit
+            // are done (bout 210: the late hit came 2.4 s after the strike, so a re-arm at 1.5 s
+            // could dash to him again), and at least kRearmMs since it went to the game. Not a
+            // fixed 1.5 s: bout 212's chain waited on it ("should've been much smoother").
+            if (end == End::None && s.toggle && struckAt_ && !in.strikeBusy &&
+                in.now - struckAt_ >= kRearmMs) {
                 struckAt_ = 0;
                 out.rearmed = true;
             }
@@ -494,6 +550,56 @@ inline int PickDashTarget(const Foe* foes, int n, bool headingKnown, float headi
     return best;
 }
 
+// The enemies this focus's strikes were meant to kill (the chain, the owner after bout 210):
+// the next draw-cut never dashes to one of them, even while the game still lists him (his health
+// above 0 until the strike's hit is made). Cleared as the focus begins.
+class StruckList {
+public:
+    static constexpr int kMost = 16;
+    void Clear() { n_ = 0; }
+    void Add(uintptr_t who) {
+        if (!who || Has(who)) return;
+        if (n_ < kMost) {
+            who_[n_++] = who;
+        } else {
+            for (int i = 1; i < kMost; ++i) who_[i - 1] = who_[i];  // the oldest goes
+            who_[kMost - 1] = who;
+        }
+    }
+    bool Has(uintptr_t who) const {
+        for (int i = 0; i < n_; ++i) {
+            if (who_[i] == who) return true;
+        }
+        return false;
+    }
+    int size() const { return n_; }
+
+private:
+    uintptr_t who_[kMost] = {};
+    int n_ = 0;
+};
+
+// PickDashTarget over `foes` (and who each is), leaving out those in `struck`; -1 if none.
+inline int PickNextDashTarget(const Foe* foes, const uintptr_t* who, int n, const StruckList& struck,
+                              bool headingKnown, float heading, float reach,
+                              float* apart = nullptr, int* skipped = nullptr) {
+    constexpr int kMostFoes = 64;
+    Foe left[kMostFoes];
+    int index[kMostFoes];
+    int m = 0, out = 0;
+    for (int i = 0; i < n && m < kMostFoes; ++i) {
+        if (struck.Has(who[i])) {
+            ++out;
+            continue;
+        }
+        left[m] = foes[i];
+        index[m++] = i;
+    }
+    if (skipped) *skipped = out;
+    const int pick = PickDashTarget(left, m, headingKnown, heading, reach, apart);
+    return pick >= 0 ? index[pick] : -1;
+}
+
 // --- The strike's damage --------------------------------------------------------------------
 
 struct StrikePlan {
@@ -568,6 +674,20 @@ inline float JinFactor(float scale, float share) {
         return 1.0f;
     }
     return f > kJinMostFactor ? kJinMostFactor : f;
+}
+
+// How much longer than at normal speed one of Jin's moves takes in real time while the focus
+// slot holds `scale` and he escapes `share` of it (JinFactor): 1 at his real speed (the default),
+// 1/scale with "jin 0". The game's moves (GameMove.h) stretch their real-ms times by it.
+inline float MoveStretch(float scale, float share) {
+    if (!std::isfinite(scale) || !(scale > 0.0f) || !(scale < 1.0f)) {
+        return 1.0f;
+    }
+    const float s = 1.0f / (scale * JinFactor(scale, share));
+    if (!std::isfinite(s) || s <= 1.0f) {
+        return 1.0f;
+    }
+    return s > kJinMostFactor ? kJinMostFactor : s;
 }
 
 // What to do with Jin's dilation this frame (the game's thread). `held`: the mod has one on him

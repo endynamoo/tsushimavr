@@ -1813,7 +1813,9 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             finisher.SetSmooth(movesFree);
             // A pair of ours lets go faster than a finisher (the combat arbiter).
             const bool pairHolds = arbiter::CurrentOwner() == arbiter::Owner::Pair;
-            finisher.SetQuickLetGo(pairHolds);
+            // Mushin's strike too (the dive or X): the game's animation takes his arms and body
+            // at once, dash included (the owner, bouts 210 and 212: "more animation control").
+            finisher.SetQuickLetGo(pairHolds || realhit::MushinStrikeHolds());
             // And after the player's new swing broke out of it, his arms come back at once.
             finisher.SetQuickTakeBack(arbiter::BrokeOutLately());
             finisher.Update(HeroInFinisher(), riding != 0, dt);
@@ -5481,6 +5483,8 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     }
     g_leftControl.store(leftControl, std::memory_order_relaxed);
     if (!(control > 0.0f) && !(leftControl > 0.0f)) {
+        // Mushin's focus goes on without the hands (MushinGame.h Drive): its sound and hits.
+        mushin::Drive(g_mainImageBase, mushin::Hands{});
         return {};  // climbing or rolling: the game has his arms
     }
     ProbeReinJoints(joints, count, false);  // bout 139
@@ -5536,6 +5540,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             float error = 0.0f, lift = 0.0f;
             PoseOneArm(joints, count, 0, leftControl, torso, targets[0], &error, &lift);
         }
+        mushin::Drive(g_mainImageBase, mushin::Hands{});  // the focus goes on (see above)
         return {};
     }
     // The left hand as it will be drawn, like joint 513: X along the fingers, Z away from

@@ -813,6 +813,124 @@ void CallSolo(uintptr_t gadget, uint64_t key) {
     }
 }
 
+// --- Mushin's dive (docs/MUSHIN.md "The dive strike") ---------------------------------------
+// [static, build v1053.9.1110.1020] +0x873320(gadget, {keys, int32 n}*, u8 1, reason, spec,
+// int64 mustHold) asks one of the gadget's abilities for its holder ([gadget+0x5A8]) through
+// +0xB12630 (the plan and its start, SetMoveState, in the same call). The game asks the perfect
+// dodge's dash strike so, with reason 117 and a target spec (vtable +0x12099F0, kind 0 at +0x30,
+// the person at +0x38) at the enemy (bouts 71 and 108). The spec is the kind-0 person spec of
+// +0x87E490 (as FakeAttack.cpp's): built once, its count pinned (never freed by the game),
+// pointed at each target through the person's weak list (+0x8427A0 adds, +0x842890 drops the
+// entry (spec+0x28)|1). Its +0x150 (the impact's tick, -14400 none) is "now" during the ask, so
+// the game describes the move and plans the enemy's half, as FakeAttack's evaluation does.
+constexpr Code kDiveSpecCtor{0x87E490, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}};
+constexpr Code kDiveWeakAdd{0x8427A0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x83}};
+constexpr Code kDiveWeakDrop{0x842890, {0x4C, 0x8B, 0xCA, 0x48, 0x3B, 0x11, 0x75, 0x08, 0x48, 0xC7, 0x01, 0x00}};
+constexpr size_t kDiveSpecSize = 0x160;
+using DiveAskFn = uint8_t (*)(uintptr_t gadget, const void* keys, uint8_t now, int reason,
+                              uintptr_t spec, int64_t mustHold);
+using DiveCtorFn = void (*)(void* spec, uintptr_t person);
+using DiveWeakFn = void (*)(uintptr_t list, uintptr_t entry);
+alignas(16) uint8_t g_diveSpec[kDiveSpecSize];
+bool g_diveSpecBuilt = false;  // the camera update's own
+uintptr_t g_diveSpecTarget = 0;
+int g_diveCode = -1;           // -1 not checked, 0 other bytes, 1 ready
+
+bool DiveCode() {
+    if (g_diveCode < 0) {
+        bool same = true;
+        for (const Code* code : {&kSolo, &kDiveSpecCtor, &kDiveWeakAdd, &kDiveWeakDrop}) {
+            same = same && std::memcmp(reinterpret_cast<const void*>(g_base + code->offset),
+                                       code->bytes, sizeof(code->bytes)) == 0;
+        }
+        g_diveCode = same ? 1 : 0;
+        Log(same ? "%s: the dive: the game's ability ask (+0x%X) and target spec (+0x%X) found"
+                 : "%s: the dive: NOT this game's ability ask (+0x%X) or target spec (+0x%X): "
+                   "the strike is X",
+            mushin::kName, static_cast<unsigned>(kSolo.offset),
+            static_cast<unsigned>(kDiveSpecCtor.offset));
+    }
+    return g_diveCode == 1;
+}
+
+// No C++ objects here (__try). Points the dive's spec at `foe` (building it the first time).
+bool PointDiveSpec(uintptr_t foe) {
+    __try {
+        const uintptr_t entry = (reinterpret_cast<uintptr_t>(g_diveSpec) + 0x28) | 1;
+        if (!g_diveSpecBuilt) {
+            Function<DiveCtorFn>(kDiveSpecCtor)(g_diveSpec, foe);
+            *reinterpret_cast<uint32_t*>(g_diveSpec + 8) = 0x10000000;  // never released
+            g_diveSpecBuilt = true;
+            g_diveSpecTarget = foe;
+        } else if (g_diveSpecTarget != foe ||
+                   *reinterpret_cast<uintptr_t*>(g_diveSpec + 0x38) != foe) {
+            uintptr_t* object = reinterpret_cast<uintptr_t*>(g_diveSpec + 0x38);
+            if (*object) {
+                Function<DiveWeakFn>(kDiveWeakDrop)(*object + 0x10, entry);
+            }
+            *reinterpret_cast<int32_t*>(g_diveSpec + 0x30) = 0;  // kind: a person
+            *object = foe;
+            Function<DiveWeakFn>(kDiveWeakAdd)(foe + 0x10, entry);
+            g_diveSpecTarget = foe;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// No C++ objects here (__try). The ask itself; -1 if it threw, else its answer (0 or 1).
+int CallDiveAsk(uintptr_t katana, uint64_t key) {
+    const uint64_t keys[1] = {key};
+    struct {
+        const uint64_t* keys;
+        int32_t count;
+        int32_t pad;
+    } list{keys, 1, 0};
+    int32_t* due = reinterpret_cast<int32_t*>(g_diveSpec + 0x150);
+    int answer = -1;
+    __try {
+        int32_t now = 0;
+        std::memcpy(&now, reinterpret_cast<const void*>(g_base + kGameClock), sizeof(now));
+        *due = now + 1;  // so the game describes the move (FakeAttack.cpp Plan)
+        answer = Function<DiveAskFn>(kSolo)(katana, &list, 1, mushin::kDiveReason,
+                                            reinterpret_cast<uintptr_t>(g_diveSpec),
+                                            int64_t{-1}) != 0;
+        *due = -14400;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        answer = -1;
+    }
+    return answer;
+}
+
+// The camera update: asks Jin's katana for the dive at `target`. False if it could not be asked.
+bool AskDive(uintptr_t jin, uintptr_t target, uint64_t key, const char** why, bool* yes) {
+    *why = nullptr;
+    *yes = false;
+    if (!DiveCode()) {
+        *why = "the game's code is not as expected";
+        return false;
+    }
+    const uintptr_t katana = FindKatana(jin);
+    if (!katana) {
+        *why = "Jin's katana is not known";
+        return false;
+    }
+    if (!PointDiveSpec(target)) {
+        *why = "the target spec could not be made";
+        g_diveCode = 0;
+        return false;
+    }
+    const int answer = CallDiveAsk(katana, key);
+    if (answer < 0) {
+        *why = "the ask threw (the dive is off until the game restarts)";
+        g_diveCode = 0;
+        return false;
+    }
+    *yes = answer != 0;
+    return true;
+}
+
 bool SoloReactingNow(uintptr_t foe) {
     const uint64_t now = GetTickCount64();
     for (int i = 0; i < kReacting; ++i) {
@@ -1339,16 +1457,42 @@ std::atomic<bool> g_moving{false};
 // presses with no prompt were whiffs that took his body).
 std::atomic<bool> g_moveActed{false};
 std::atomic<bool> g_moveIsEndSuffering{false};
+std::atomic<bool> g_moveIsMushin{false};  // the move is Mushin's strike (the dive or X)
 std::atomic<bool> g_movePulls{false};
 std::atomic<bool> g_moveLanded{false};  // the pull ends there (MovesFree)
 bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback,
                bool letGoOfLb = false);
+bool StartDive(uintptr_t target, const Hit* fallback, const char** why);
 std::atomic<bool> g_crouched{false};
 void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char* how);
 // Mushin's strike that missed after Jin's move had started: the player's hit is made this
 // late (once his move is over), so that the strike always lands (Mushin.h).
 std::atomic<uint64_t> g_lateHitAt{0};
 bool g_pendingKills = false;  // under g_moveLock: the strike meant to kill
+// Mushin's dive (Mushin.h StrikeMove::Dive, docs/MUSHIN.md "The dive strike"): the camera
+// update's own, under g_moveLock. The ability asked, how often and since when; X goes instead
+// (g_diveFallback, after the lock) when the game refused it.
+struct DiveAsk {
+    bool on = false;          // a dive is the move that runs (Kind::MushinDive)
+    uintptr_t target = 0;
+    uint64_t key = 0;
+    uint64_t firstAt = 0;     // GetTickCount64 of the first ask
+    int asks = 0;
+    bool started = false;     // Jin's move began after the ask (NoteJinMoveStart)
+    uint64_t startedKey = 0;
+    uintptr_t startedAt = 0;  // the move's target, as the game started it
+    bool askedOk = false;     // the last ask's answer (+0x873320's al)
+    uint64_t moveTick = 0;    // g_jinMoves before the first ask: any change is a start
+};
+DiveAsk g_dive;
+std::atomic<uintptr_t> g_diveFallback{0};  // X on this target now: the dive did not start
+// Every move Jin starts (the game's thread, HitLog.cpp OnMoveState), and the game's own hits by
+// him (OnDamage): what the dive and the landing of a game's move are judged by.
+std::atomic<uint64_t> g_jinMoves{0};  // how many moves Jin started (a count)
+std::atomic<uint64_t> g_jinMoveKey{0};
+std::atomic<uintptr_t> g_jinMoveTarget{0};
+std::atomic<uint64_t> g_gameHitTick{0};
+std::atomic<uintptr_t> g_gameHitTarget{0};
 uintptr_t g_followed = 0;  // its health is logged a little later
 const char* g_followedKind = nullptr;  // an animal's kind, or null for a person
 float g_before = 0.0f;
@@ -2603,18 +2747,46 @@ void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char
             fb.extraTag = mushin::StrikeTag();
         }
     }
-    StartMove(gamemove::Kind::Mushin, target, fallback ? &fb : nullptr, letGo);
+    // The game's dive (mushin.txt "strike dive", the default): its ability asked at him, no X.
+    // X when LB keeps Jin in his guard (it would be let go for X first), or when it cannot be
+    // asked; and later, if the game does not start it (Update, g_diveFallback).
+    const char* diveWhy = nullptr;
+    bool dive = false;
+    if (mushin::DiveOn()) {
+        if (letGo) {
+            diveWhy = "LB keeps Jin in his guard";
+        } else {
+            dive = StartDive(target, fallback ? &fb : nullptr, &diveWhy);
+        }
+    }
+    if (!dive) {
+        StartMove(gamemove::Kind::Mushin, target, fallback ? &fb : nullptr, letGo);
+    }
     {
         std::lock_guard guard(g_moveLock);
         g_pendingKills = plan.kills;
     }
-    Log("%s: STRIKE (%s) on %llX: the game's dash strike (X aimed at him, the two pulled "
-        "together), %.1f damage (%.1f times the weapon's %.1f) into %.2f health: %s; his health "
-        "lowered to %.2f for X%s%s",
-        mushin::kName, how, static_cast<unsigned long long>(target), plan.amount,
-        mushin::Damage(), plain, health, plan.kills ? "a kill" : "not a kill", Health(target),
-        fallback ? "; the player's hit if X misses" : "; NO fallback hit (no ray reached him)",
-        letGo ? "; LB let go first" : "");
+    mushin::NoteStruck(target, plan.kills);
+    if (dive) {
+        Log("%s: STRIKE (%s) on %llX: the game's DIVE (its dash strike %016llX asked at him, "
+            "reason %d: %s; the dash pulls Jin to him), %.1f damage (%.1f times the weapon's "
+            "%.1f) into %.2f health: %s; his health lowered to %.2f for it%s",
+            mushin::kName, how, static_cast<unsigned long long>(target),
+            static_cast<unsigned long long>(mushin::DiveKey()), mushin::kDiveReason,
+            g_dive.askedOk ? "the game said yes" : "the game said no (X if it does not start)",
+            plan.amount, mushin::Damage(), plain, health, plan.kills ? "a kill" : "not a kill",
+            Health(target),
+            fallback ? "; the player's hit if it misses" : "; NO fallback hit (no ray reached him)");
+    } else {
+        Log("%s: STRIKE (%s) on %llX: the game's dash strike (X aimed at him, the two pulled "
+            "together), %.1f damage (%.1f times the weapon's %.1f) into %.2f health: %s; his "
+            "health lowered to %.2f for X%s%s%s%s",
+            mushin::kName, how, static_cast<unsigned long long>(target), plan.amount,
+            mushin::Damage(), plain, health, plan.kills ? "a kill" : "not a kill", Health(target),
+            fallback ? "; the player's hit if X misses" : "; NO fallback hit (no ray reached him)",
+            letGo ? "; LB let go first" : "", diveWhy ? "; not the dive: " : "",
+            diveWhy ? diveWhy : "");
+    }
     mushin::NoteDashStrike(target, "Mushin's strike");  // it always lands: the effects' hook
     arbiter::NoteHit();
     xr::HitLanded(1.0f, plan.kills);
@@ -2696,8 +2868,8 @@ constexpr ULONGLONG kMushinDashMs = 700;
 ULONGLONG g_mushinDashAt = 0;
 
 void DashStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target) {
-    if (!mushin::StrikeArmed() || !Strikable(target)) {
-        Log("%s: the dash's target %llX is gone, not a person, dead or an ally: no strike",
+    if (!mushin::StrikeArmed() || !Strikable(target) || LifeOf(target) != 0) {
+        Log("%s: the dash's target %llX is gone, not a person, dead, dying or an ally: no strike",
             mushin::kName, static_cast<unsigned long long>(target));
         return;
     }
@@ -2881,6 +3053,7 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
         input::PressAttack(pressMs);
     }
     std::lock_guard guard(g_moveLock);
+    g_dive = DiveAsk{};  // X: no dive runs
     g_pendingHit = fallback ? *fallback : Hit{};
     g_pendingKnown = fallback != nullptr;
     g_finishTarget.store(target, std::memory_order_relaxed);
@@ -2888,17 +3061,87 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
                     std::memory_order_relaxed);
     g_move.Start(kind, GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0),
                  MoveValue(kind, target), JinAction(g_jin.load(std::memory_order_relaxed)),
-                 letGoOfLb);
+                 letGoOfLb, gamemove::IsMushin(kind) ? mushin::MoveStretchNow() : 1.0f);
     g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
     g_moveLanded.store(false, std::memory_order_relaxed);
     g_move.SetEndByAction(g_movesFree.load(std::memory_order_relaxed));
     g_moveActed.store(false, std::memory_order_relaxed);
     g_moveIsEndSuffering.store(kind == gamemove::Kind::EndSuffering, std::memory_order_relaxed);
+    g_moveIsMushin.store(gamemove::IsMushin(kind), std::memory_order_relaxed);
     if (kind == gamemove::Kind::EndSuffering) {
         fakeattack::ExpectEndSuffering(GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0) +
                                        pressMs + 300);
     }
     g_moving.store(true, std::memory_order_relaxed);
+    return true;
+}
+
+// Mushin's dive (mushin.txt "strike dive"): Jin's body to the game's move with no X, and the
+// perfect dodge's dash strike asked of his katana at `target` (AskDive). Update asks it again
+// while nothing has started (Mushin.h AskDiveAgain) and goes to X (g_diveFallback) if the game
+// never starts it. False if it could not be asked at all (`why`): X now.
+bool StartDive(uintptr_t target, const Hit* fallback, const char** why) {
+    const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
+    *why = nullptr;
+    if (!jin || !target) {
+        *why = "Jin or his enemy is not known";
+        return false;
+    }
+    uintptr_t holder = 0;
+    int32_t moveBefore = gamemove::kMoveStateUnknown;
+    if (ReadValue(jin + kHolder, &holder) && holder >= 0x10000) {
+        uintptr_t was = 0;
+        ReadValue(holder + kAttackTarget, &was);
+        if (was != target) {
+            WriteTarget(holder + kAttackTarget, target);  // as X's: the game's target is him
+        }
+        if (!ReadValue(holder + gamemove::kMoveStateOffset, &moveBefore)) {
+            moveBefore = gamemove::kMoveStateUnknown;
+        }
+    }
+    const int64_t action = JinAction(jin);
+    const uint64_t now = GetTickCount64();
+    const uint64_t moveTick = g_jinMoves.load(std::memory_order_relaxed);
+    g_dive = DiveAsk{};
+    g_dive.on = true;
+    g_dive.target = target;
+    g_dive.key = mushin::DiveKey();
+    g_dive.firstAt = now;
+    g_dive.moveTick = moveTick;
+    {
+        std::lock_guard guard(g_moveLock);
+        g_pendingHit = fallback ? *fallback : Hit{};
+        g_pendingKnown = fallback != nullptr;
+        g_finishTarget.store(target, std::memory_order_relaxed);
+        g_moveXAt.store(now, std::memory_order_relaxed);
+        g_move.Start(gamemove::Kind::MushinDive, now, MoveValue(gamemove::Kind::MushinDive, target),
+                     action, false, mushin::MoveStretchNow(), moveBefore);
+        g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
+        g_moveLanded.store(false, std::memory_order_relaxed);
+        g_move.SetEndByAction(g_movesFree.load(std::memory_order_relaxed));
+        g_moveActed.store(false, std::memory_order_relaxed);
+        g_moveIsEndSuffering.store(false, std::memory_order_relaxed);
+        g_moveIsMushin.store(true, std::memory_order_relaxed);
+        g_moving.store(true, std::memory_order_relaxed);
+    }
+    // Outside the lock: the ask runs the game's plan and start, and its hooks.
+    bool yes = false;
+    if (!AskDive(jin, target, g_dive.key, why, &yes)) {
+        std::lock_guard guard(g_moveLock);
+        g_move.Cancel();
+        g_moving.store(false, std::memory_order_relaxed);
+        g_dive = DiveAsk{};
+        return false;
+    }
+    g_dive.askedOk = yes;
+    g_dive.asks = 1;
+    if (g_jinMoves.load(std::memory_order_relaxed) != moveTick) {
+        g_dive.started = true;  // in the same call, as the game's own (bout 108)
+        g_dive.startedKey = g_jinMoveKey.load(std::memory_order_relaxed);
+        g_dive.startedAt = g_jinMoveTarget.load(std::memory_order_relaxed);
+        std::lock_guard guard(g_moveLock);
+        g_move.NoteStarted(now);
+    }
     return true;
 }
 
@@ -3296,6 +3539,32 @@ bool Finishing() {
              g_moveActed.load(std::memory_order_relaxed))) ||
            standoff::StrikeHasBody();
 }
+
+bool MushinStrikeHolds() {
+    return g_moving.load(std::memory_order_relaxed) &&
+           g_moveIsMushin.load(std::memory_order_relaxed);
+}
+
+bool MushinStrikeBusy() {
+    return MushinStrikeHolds() || g_lateHitAt.load(std::memory_order_relaxed) != 0 ||
+           g_diveFallback.load(std::memory_order_relaxed) != 0;
+}
+
+void NoteGameHit(uintptr_t target, uint32_t flags) {
+    if (!target || !gamemove::GameOwnHit(flags)) {
+        return;  // the mod's own hits carry 0x10000000
+    }
+    g_gameHitTarget.store(target, std::memory_order_relaxed);
+    g_gameHitTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+void NoteJinMoveStart(uint64_t key, uintptr_t target) {
+    g_jinMoveKey.store(key, std::memory_order_relaxed);
+    g_jinMoveTarget.store(target, std::memory_order_relaxed);
+    g_jinMoves.fetch_add(1, std::memory_order_relaxed);
+}
+
+bool StrikableNow(uintptr_t target) { return target && Strikable(target) && LifeOf(target) == 0; }
 
 float TipSpeed() {
     const uint64_t at = g_tipTick.load(std::memory_order_relaxed);
@@ -3762,8 +4031,43 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
             if (!slotKnown || !ReadValue(slotHolder + gamemove::kMoveStateOffset, &jinMove)) {
                 jinMove = gamemove::kMoveStateUnknown;
             }
-            const gamemove::Event event =
-                g_move.Update(now, MoveValue(g_move.kind(), target), action, jinMove);
+            // The dive: Jin's move began after its ask (NoteJinMoveStart): it started.
+            if (g_dive.on && !g_dive.started &&
+                g_jinMoves.load(std::memory_order_relaxed) != g_dive.moveTick) {
+                g_dive.started = true;
+                g_dive.startedKey = g_jinMoveKey.load(std::memory_order_relaxed);
+                g_dive.startedAt = g_jinMoveTarget.load(std::memory_order_relaxed);
+                g_move.NoteStarted(now);
+                Log("%s: the dive STARTED %llu ms after its first ask (%d ask(s)): Jin's move "
+                    "%016llX at %llX%s",
+                    mushin::kName, static_cast<unsigned long long>(now - g_dive.firstAt),
+                    g_dive.asks, static_cast<unsigned long long>(g_dive.startedKey),
+                    static_cast<unsigned long long>(g_dive.startedAt),
+                    g_dive.startedKey == mushin::kDiveMove ? " (the dash strike's own)"
+                    : g_dive.startedAt == target            ? " (another move, at him)"
+                                                            : " (another move)");
+            }
+            // The game's own hit by Jin since X (or the dive's ask): the move landed, whatever
+            // it did to his health (GameMove.h GameOwnHit). On another enemy: said, not counted.
+            bool gameHit = false;
+            {
+                const uint64_t hitAt = g_gameHitTick.load(std::memory_order_relaxed);
+                const uintptr_t hitOn = g_gameHitTarget.load(std::memory_order_relaxed);
+                static uint64_t toldOther = 0;
+                if (hitAt && hitAt >= g_move.startedAt() && g_move.phase() == gamemove::Phase::Waiting) {
+                    if (hitOn == target) {
+                        gameHit = true;
+                    } else if (toldOther != hitAt) {
+                        toldOther = hitAt;
+                        Log("finisher: the game's %s hit %llX, not its enemy %llX (not counted as "
+                            "its landing)",
+                            g_move.profile().name, static_cast<unsigned long long>(hitOn),
+                            static_cast<unsigned long long>(target));
+                    }
+                }
+            }
+            const gamemove::Event event = g_move.Update(now, MoveValue(g_move.kind(), target),
+                                                        action, jinMove, gameHit);
             if (g_move.actionAfter() >= 0 || fakeattack::EndSufferingResult() > 0) {
                 g_moveActed.store(true, std::memory_order_relaxed);
             }
@@ -3796,9 +4100,11 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
             if (event == gamemove::Event::Landed) {
                 g_moveLanded.store(true, std::memory_order_relaxed);
                 Log("finisher: the game's %s landed %llu ms after X (%.2f health left, life "
-                    "state %d; Jin's action changed %lld ms after X)",
+                    "state %d; Jin's action changed %lld ms after X)%s",
                     name, static_cast<unsigned long long>(g_move.landedAfter()), Health(target),
-                    LifeOf(target), static_cast<long long>(g_move.actionAfter()));
+                    LifeOf(target), static_cast<long long>(g_move.actionAfter()),
+                    g_move.landedByHit() ? ": the game's own hit on him (his health did not fall)"
+                                         : "");
             } else if (event == gamemove::Event::Missed ||
                        event == gamemove::Event::NotStarted) {
                 g_missedTarget.store(target, std::memory_order_relaxed);
@@ -3807,7 +4113,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 char why[128];
                 if (event == gamemove::Event::NotStarted) {
                     std::snprintf(why, sizeof(why),
-                                  "X started nothing in %u ms (Jin's action is still %lld)",
+                                  "%s started nothing in %u ms (Jin's action is still %lld)",
+                                  g_move.kind() == gamemove::Kind::MushinDive ? "its ask" : "X",
                                   g_move.profile().startMs, static_cast<long long>(JinAction(jin)));
                 } else if (g_move.missedByJinsMove()) {
                     std::snprintf(why, sizeof(why),
@@ -3823,7 +4130,13 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 // A move that started is the game's: no hit of the player's into the middle of
                 // it (bout 23: a hit made in a paired move, then a crash).
                 const bool started = g_move.actionAfter() >= 0;
-                if (started && g_move.kind() == gamemove::Kind::Mushin && g_pendingKnown) {
+                if (!started && g_move.kind() == gamemove::Kind::MushinDive) {
+                    // The game refused the dive (nothing started): X now, the old way, with the
+                    // same fallback hit (after the lock: StartMove takes it).
+                    g_diveFallback.store(target, std::memory_order_relaxed);
+                    Log("%s: the dive: %s (%d ask(s), the game said %s): X instead", mushin::kName,
+                        why, g_dive.asks, g_dive.askedOk ? "yes" : "no");
+                } else if (started && gamemove::IsMushin(g_move.kind()) && g_pendingKnown) {
                     const uint64_t wait = g_move.missedByJinsMove() ? 0 : 400;
                     g_lateHitAt.store(now + wait, std::memory_order_relaxed);
                     Log("finisher: the game's %s: %s: handed back; it always lands: the player's "
@@ -3848,15 +4161,61 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 Log("finisher: the game's %s ended %s",
                     name, g_move.endedByAction() ? "by Jin's action (the game started something "
                                                    "else)"
+                          : g_move.endedByMove() ? "as Jin's own move ended after its hit"
                                                  : "by its time");
                 seenTarget = 0;
+                // Mushin's strike landed but left him standing when it was meant to kill (his
+                // guard took the game's hit, or it did less than planned): the player's hit now,
+                // so that it always lands (only a fallback: the game's hit normally kills).
+                if (gamemove::IsMushin(g_move.kind()) && g_pendingKnown && g_pendingKills &&
+                    g_move.landedAfter() > 0 && Health(target) > 0.0f && LifeOf(target) == 0) {
+                    g_lateHitAt.store(now, std::memory_order_relaxed);
+                    Log("%s: the game's %s landed but left %llX standing (%.2f health): the "
+                        "player's hit now",
+                        mushin::kName, name, static_cast<unsigned long long>(target),
+                        Health(target));
+                }
             } else if (event != gamemove::Event::Nothing && event != gamemove::Event::Landed) {
                 seenTarget = 0;
             }
             if (!g_move.running()) {
                 g_moving.store(false, std::memory_order_relaxed);
                 g_moveLanded.store(false, std::memory_order_relaxed);
+                g_dive.on = false;
             }
+        }
+    }
+    // Mushin's dive: asked again while nothing started (Mushin.h AskDiveAgain), as the game
+    // asks its own each frame until Jin can start it. Outside the lock (the game's code runs).
+    if (g_dive.on && g_moving.load(std::memory_order_relaxed) && jin &&
+        mushin::AskDiveAgain(now - g_dive.firstAt, g_dive.asks, g_dive.started) &&
+        g_jinMoves.load(std::memory_order_relaxed) == g_dive.moveTick) {
+        const char* why = nullptr;
+        bool yes = false;
+        if (AskDive(jin, g_dive.target, g_dive.key, &why, &yes)) {
+            ++g_dive.asks;
+            g_dive.askedOk = g_dive.askedOk || yes;
+        } else {
+            g_dive.asks = mushin::kDiveMostAsks;  // no more: it fails as it is
+            Log("%s: the dive could not be asked again: %s", mushin::kName, why ? why : "?");
+        }
+    }
+    // Mushin's dive that the game never started: X on him now (the old strike), the same
+    // fallback hit behind it.
+    if (const uintptr_t target = g_diveFallback.exchange(0, std::memory_order_relaxed);
+        target && jin && !dead && !g_moving.load(std::memory_order_relaxed)) {
+        Hit fallback;
+        bool known = false, kills = false;
+        {
+            std::lock_guard guard(g_moveLock);
+            fallback = g_pendingHit;
+            known = g_pendingKnown;
+            kills = g_pendingKills;
+        }
+        if (Strikable(target)) {
+            StartMove(gamemove::Kind::Mushin, target, known ? &fallback : nullptr, false);
+            std::lock_guard guard(g_moveLock);
+            g_pendingKills = kills;
         }
     }
     // Mushin: a strike that missed after Jin's move began lands now (g_lateHitAt).

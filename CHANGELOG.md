@@ -6,6 +6,32 @@ has releases.
 
 ## [Unreleased]
 
+### Mushin's dive strike, and a chain that flows from enemy to enemy (after bouts 210 and 212, not tested in the headset yet)
+
+The owner: "I recommend dive strike", "Give it a bit more animation control too", "Swinging at
+those guards should've been much smoother" (docs/MUSHIN.md, "The dive strike and a smooth
+chain").
+
+- **The dive.** Mushin's strike is now the game's own gap-closer, the perfect dodge's dash
+  strike: the mod asks its ability (`C35806AF2D079700`, reason 117) of Jin's katana with a target
+  spec at the enemy, the call the game makes itself (`+0x873320`), and Jin's move
+  `9D0BD26E2ABECFEF` should start at him. No X. If the game starts nothing in 300 ms, X goes as
+  before. `strike x` in `mushin.txt` brings X back; `dive key <hex>` tries another ability.
+- **A landed strike counts.** The game's own hit by Jin on the target is the move landing,
+  whatever it does to his health; the mod's late hit is only the fallback, at once when Jin's own
+  move has ended with nothing landed.
+- **No pauses in the chain.** Mushin's strikes end as Jin's move ends after the hit (bout 212
+  held his body 2.4 s after each kill), X's miss waits 1.2 s, not 2, and the strike re-arms as
+  soon as its move and late hit are over (at least 0.4 s), not on a fixed 1.5 s.
+- **The next target is alive.** A strike meant to kill puts the enemy on the focus's struck
+  list, each candidate is read again (health above 0, life state 0), and the dash refuses a dead
+  or dying one (bout 212 dashed to one).
+- **More of the game's animation.** The game takes Jin's arms and body in 0.15 s as a strike
+  starts, and gives them back over the finisher's 0.9 s glide.
+- **Mushin's sound through the strike.** The focus no longer goes stale while the game has Jin's
+  arms, so its slowed sound is popped only as Mushin ends (bout 210 popped it 0.45 s into each
+  strike).
+
 ### An archer's draw hand: the arrow pinched, then the string hooked (not tested in the headset yet)
 
 ### The VR HUD after bout 202: no red cards when Jin is hit, the bow's names whole, the heal and revive prompts in a fight (not tested in the headset yet)

@@ -49,6 +49,11 @@ std::atomic<bool> g_kickCounts{false};
 std::atomic<uint64_t> g_tick{0};
 std::atomic<bool> g_struck{false};       // NoteStrike, for the next Drive
 std::atomic<uintptr_t> g_dashTarget{0};  // TakeDashTarget
+std::atomic<bool> g_dive{true};          // "strike dive|x"
+std::atomic<uint64_t> g_diveKey{kDiveAsk};
+std::atomic<float> g_stretch{1.0f};      // MoveStretchNow
+std::mutex g_struckLock;
+StruckList g_struckList;                 // this focus's killed (or meant to be) targets
 
 template <typename T>
 bool ReadValue(uintptr_t address, T* out) {
@@ -461,6 +466,8 @@ void SetSettings(bool exists, const std::string& text) {
     g_damage.store(s.damage, std::memory_order_relaxed);
     g_tag.store(s.tag, std::memory_order_relaxed);
     g_dash.store(s.dash, std::memory_order_relaxed);
+    g_dive.store(s.strike == StrikeMove::Dive, std::memory_order_relaxed);
+    g_diveKey.store(s.diveKey, std::memory_order_relaxed);
     g_jinShare.store(s.on ? s.jin : 0.0f, std::memory_order_relaxed);
     g_wind.store(s.wind, std::memory_order_relaxed);
     g_lightning.store(s.lightning, std::memory_order_relaxed);
@@ -472,7 +479,8 @@ void SetSettings(bool exists, const std::string& text) {
                   was.resolveAt != s.resolveAt || was.resolveAtGiven != s.resolveAtGiven ||
                   was.resolveInt != s.resolveInt ||
                   was.resolveProbe != s.resolveProbe || was.reach != s.reach ||
-                  was.dash != s.dash || was.tag != s.tag))) {
+                  was.dash != s.dash || was.tag != s.tag || was.strike != s.strike ||
+                  was.diveKey != s.diveKey))) {
         char resolve[96];
         if (s.resolveAt && (s.resolveAtGiven || infiniteresolve::PlaceKnown())) {
             std::snprintf(resolve, sizeof(resolve), "%.1f Resolve (Jin +0x%X, %s%s)", s.resolve,
@@ -497,6 +505,13 @@ void SetSettings(bool exists, const std::string& text) {
             s.damage, s.reach / 100.0f, s.tag ? ", an extra tag on its hit" : "",
             s.resolveProbe ? "; the Resolve probe logs each heal (D-pad down)" : "",
             s.jin * 100.0f, s.wind, s.lightning, s.lightningEvery);
+        if (s.on && s.dash) {
+            Log("%s: mushin.txt: the strike's move is %s%s (strike dive|x; the dive asks %016llX, "
+                "reason %d, and Jin's move %016llX should start; X if the game does not start it)",
+                kName, StrikeMoveName(s.strike), s.diveKey != kDiveAsk ? ", its key from dive key" : "",
+                static_cast<unsigned long long>(s.diveKey), kDiveReason,
+                static_cast<unsigned long long>(kDiveMove));
+        }
     }
 }
 
@@ -648,15 +663,25 @@ void Drive(uintptr_t base, const Hands& hands) {
     // The ghost standoff (the game refused one) has its own kick and focus too.
     const bool standoff = standoff::Running() || standoff::DashChainOn() || standoff::GhostOn();
 
+    // Without the hands (the game has his arms: PoseJinArms), L3 keeps its last state, so the
+    // hands' return makes no kick edge of a click held through it.
+    static bool lastClick = false;
+    static float lastStick = 0.0f;
+    if (hands.known) {
+        lastClick = hands.click;
+        lastStick = hands.stickUp;
+    }
+
     FocusInput in;
     in.now = now;
     in.on = s.on && base != 0;
     in.scabbard = hands.scabbard && hands.known;
     in.stored = hands.known && hands.stored;
     in.held = hands.known && hands.held;
-    in.handSpeed = hands.handSpeed;
-    in.click = hands.click;
-    in.stickUp = hands.stickUp;
+    in.handSpeed = hands.known ? hands.handSpeed : 0.0f;
+    in.click = lastClick;
+    in.stickUp = lastStick;
+    in.strikeBusy = realhit::MushinStrikeBusy();
     in.cutscene = clockslot::CutsceneNow(now);
     in.menu = clockslot::MenuNow(now);
     in.dead = realhit::JinIsDead() || realhit::JinIsDowned();
@@ -673,6 +698,10 @@ void Drive(uintptr_t base, const Hands& hands) {
     const FocusOutput out = focus.Update(in, s);
 
     if (out.started) {
+        {
+            std::lock_guard lock(g_struckLock);
+            g_struckList.Clear();  // a new focus: anyone may be struck
+        }
         g_push.store(true, std::memory_order_relaxed);  // the hilt comes up
         const bool spent = out.spend > 0.0f && SpendResolve(jin, s, out.spend);
         xr::CuePulse(1.0f, 220);  // deep, both hands
@@ -719,9 +748,15 @@ void Drive(uintptr_t base, const Hands& hands) {
         debugtools::FoeCount counted;
         const int listedCount =
             debugtools::AllFoesNear(listed, kMostFoes, allfoes::kDefaultRadius, &counted);
-        int n = 0;
+        int n = 0, gone = 0;
         for (int i = 0; i < listedCount; ++i) {
             if (!allfoes::Dashable(listed[i].dz)) continue;  // a tower's archer: no dash on the flat
+            // Never a dead or dying one (bout 212: the chain dashed to a dead enemy): alive and
+            // up as he is read now, not as the world's list had him.
+            if (!realhit::StrikableNow(listed[i].who)) {
+                ++gone;
+                continue;
+            }
             foes[n].dx = listed[i].dx;
             foes[n].dy = listed[i].dy;
             who[n++] = listed[i].who;
@@ -729,22 +764,30 @@ void Drive(uintptr_t base, const Hands& hands) {
         float gaze = 0.0f;
         const bool gazeKnown = realhit::Gaze(&gaze);
         float apart = 0.0f;
-        const int pick = PickDashTarget(foes, n, gazeKnown, gaze, s.reach, &apart);
+        int skipped = 0;
+        int pick = -1;
+        {
+            std::lock_guard lock(g_struckLock);
+            pick = PickNextDashTarget(foes, who, n, g_struckList, gazeKnown, gaze, s.reach, &apart,
+                                      &skipped);
+        }
         if (pick >= 0 && who[pick]) {
             if (g_dashTarget.exchange(who[pick], std::memory_order_relaxed) == 0) {
                 Log("%s: DRAW-CUT at %.0f cm/s: the dash strike on %llX, %.1f m away (%d near, %d "
-                    "for a dash: %d aware, %d unaware; %d in the world; %s)",
+                    "for a dash: %d aware, %d unaware; %d in the world; %d dead or down, %d "
+                    "struck already: left out; %s)",
                     kName, hands.handSpeed, static_cast<unsigned long long>(who[pick]),
                     apart / 100.0f, counted.listed, n, counted.aware, counted.unaware,
-                    counted.world, gazeKnown ? "in front of the head" : "the gaze not known");
+                    counted.world, gone, skipped,
+                    gazeKnown ? "in front of the head" : "the gaze not known");
             }
         } else if (now - loggedNoTarget >= 1000) {
             loggedNoTarget = now;
             Log("%s: a draw-cut at %.0f cm/s, but no enemy within %.1f m in front (%d near, %d "
-                "for a dash: %d aware, %d unaware; %d in the world, %d in the census%s): the "
-                "blade's own hit is the strike when it lands",
+                "for a dash: %d aware, %d unaware; %d in the world, %d in the census; %d dead or "
+                "down, %d struck already%s): the blade's own hit is the strike when it lands",
                 kName, hands.handSpeed, s.reach / 100.0f, counted.listed, n, counted.aware,
-                counted.unaware, counted.world, counted.roster,
+                counted.unaware, counted.world, counted.roster, gone, skipped,
                 counted.hooked ? "" : "; the world's hooks are not in");
         }
     }
@@ -761,6 +804,14 @@ void Drive(uintptr_t base, const Hands& hands) {
     }
     g_active.store(focus.active(), std::memory_order_relaxed);
     g_armed.store(focus.strikeArmed(), std::memory_order_relaxed);
+    {
+        // Jin's moves in the focus: at his own speed while the game's dilation keeps him there
+        // ("jin" in mushin.txt, the jin layer), else slowed with the world.
+        const bool dilated = g_dilationCode.load(std::memory_order_relaxed) == 1 &&
+                             LayerReal(mushinlayers::kJin);
+        g_stretch.store(focus.active() ? MoveStretch(s.slow, dilated ? s.jin : 0.0f) : 1.0f,
+                        std::memory_order_relaxed);
+    }
     clockslot::WantFocus(Owner::Mushin, out.scale);
 }
 
@@ -784,6 +835,18 @@ void NoteStrike(uintptr_t target) {
     g_dashTarget.store(0, std::memory_order_relaxed);
     Log("%s: the strike goes to the game on %llX: time stays slowed until it is over", kName,
         static_cast<unsigned long long>(target));
+}
+
+bool DiveOn() { return g_dive.load(std::memory_order_relaxed); }
+
+uint64_t DiveKey() { return g_diveKey.load(std::memory_order_relaxed); }
+
+float MoveStretchNow() { return Active() ? g_stretch.load(std::memory_order_relaxed) : 1.0f; }
+
+void NoteStruck(uintptr_t target, bool kills) {
+    if (!kills || !target) return;
+    std::lock_guard lock(g_struckLock);
+    g_struckList.Add(target);
 }
 
 uintptr_t TakeDashTarget() {
