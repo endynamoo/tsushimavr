@@ -48,8 +48,9 @@ PlayStation Studios, Sucker Punch, Nixxes) is skipped in the boot itself, on wit
 **The Legends background (2026-12-06, NOT run in the game yet):** Legends' red menu is the
 island with its own menu mission (`m_lm_menu`), entered through the Legends session, so it
 cannot be the title's backdrop. The mod draws the title in a red-and-black grade of its own in
-the Legends style instead, in the headset only, while the title world is loaded; on with no
-file (`title_background.txt`, `game` keeps the katana in the grass). See the last section.
+the Legends style instead, in the headset only, while the title world is loaded; off by
+default since 2026-12-06 (`legends` in `title_background.txt` turns it on; no file, an empty one
+or `game` keeps the katana in the grass). See the last section.
 
 Build: v1053.9.1110.1020 (`GhostOfTsushima.exe`, 29,413,840 bytes). Static work used pefile
 and capstone on a copy of the exe. The game was not run. Confidence tags: **[static]** means
@@ -1015,7 +1016,7 @@ length is not known. The `splash: boot state ...` lines give the real numbers.
    "Options in the corner").
 8. Without the files, the title is the game's again (the rows go back at the next image).
 
-## The Legends background (`title_background.txt`, legends with no file)
+## The Legends background (`title_background.txt`: `legends`; the game's with no file)
 
 The owner (2026-12-06): "Where we at with changing the background of the main menu? Even just
 red, to the Legends background, is good for now." Build v1053.9.1110.1020. The work was static
@@ -1092,9 +1093,10 @@ hash is read once a headset frame.
   other overlays, and the mod writes that file itself after a crash in the driver's shader
   compiler while making it. Safe mode leaves it out.
 - **`title_background.txt`** (a development switch, in the launcher's dev list and the
-  uninstall script): no file, an empty one, or `legends` is the Legends red; **`game`** keeps
-  the katana in the grass. `#` starts a comment; the last word wins. Read once at start.
-- **The log:** `title background: LEGENDS (no title_background.txt: the default ...)` at
+  uninstall script): **`legends`** is the Legends red; no file, an empty one, or `game` keeps
+  the katana in the grass (the owner, 2026-12-06: off until the real Legends scene is in; it
+  was legends with no file before). `#` starts a comment; the last word wins. Read once at start.
+- **The log:** `title background: LEGENDS (title_background.txt ...)` at
   start, `title background: the Legends red's pipeline is ready`, then `title background: the
   title world is up: its image in the headset in the Legends red at N s since the launch` and
   `... the Legends red is off ...` when the title goes.
@@ -1109,7 +1111,8 @@ hash is read once a headset frame.
 
 ### What the owner should check (headset, about a minute)
 
-1. No file needed (legends by default). Start the game from the launcher, in the headset.
+1. Write `legends` in `title_background.txt` in the game folder (off by default since
+   2026-12-06). Start the game from the launcher, in the headset.
 2. **Expected:** on the floating screen, the title in red and black: the storm clouds dark red
    and black, the katana and the grass Legends red, START, LOAD GAME and QUIT GAME still white
    and readable, the highlight's brush stroke white. The monitor's window shows the game's
@@ -1119,6 +1122,6 @@ hash is read once a headset frame.
 4. In `tsushimavr.log`: `title background: LEGENDS ...`, `pipeline: title_grade made`,
    `title background: the title world is up ...` and, after Start, `... the Legends red is
    off ...`.
-5. The way back: write `game` in `title_background.txt` in the game folder and start again:
+5. The way back: delete `title_background.txt` (or write `game` in it) and start again:
    the katana in the grass as before (`title background: the game's (title_background.txt
    ...)`). Then delete the file.

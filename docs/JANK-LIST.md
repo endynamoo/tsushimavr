@@ -1,4 +1,4 @@
-# The jank list (2026-12-03, bouts 94 to 123)
+# The jank list (2026-12-03 to 2026-12-06, bouts 94 to 217)
 
 The README says: "Their guard is not all the way wired yet, so you will run into animation
 locks, and crashes on animations I haven't found yet." This is everything in the bout logs
@@ -10,6 +10,51 @@ no log). Bouts 109 to 123 were gadget and bow tests: no game move, pair or crash
 Where a cause needs more cases, bouts 59 to 93 were read too. Scripts that pull these numbers
 out of the logs are easy to rerun: grep `finisher: START|END`, `body: owner`, `move: JIN`,
 `miss mark`, `CRASH`.
+
+## Open and fixed after 2026-12-06 (bouts 200 to 217)
+
+**Fixed** marks a fix that is built; "tested" says whether the headset has seen it since.
+
+### Fixed
+
+| Jank | Bout | Fix | Tested |
+|---|---|---|---|
+| The sword put itself away (L3's koiguchi was a draw, a hand on the raised hilt took the sticky bomb, the put-away escape in a fight) | 208 | Below, "Bout 208": causes A, B and D | Not yet |
+| One left press took the bow and the scabbard; letting go of the bow dropped the scabbard with the sword | 208 | Cause C (`GripClaim`) | Not yet |
+| Mushin locked mid-game by a fight taken for the intro battle (7 kicks refused) | 208 | The new-game lock is off (ef43a12) | Yes, Mushin kicked in bouts 209 to 213 |
+| Sheathing did not end a toggled Mushin (the owner wanted it to) | 210 | Sheathing ends it again (8208f9c) | Not yet |
+| Mushin's strikes held Jin 2 to 2.4 s, the chain re-armed on a fixed 1.5 s, the sound popped mid-strike, a dash to a dead enemy | 210, 212 | The dive build (4383b49): the strike ends with Jin's move, the next target is alive | Partly: the game refused the dive, the strike is X |
+| Jin too fast in Mushin (17 to 22 m/s), then too slow ("speed completely gone") | 211, 213 | Each step judged dilated or slowed (d9fa9c0) | Not yet |
+| Momentum built while turning; too little ground at full momentum | 212 | Turns bleed it, only straight running builds it; it stretches the steps too | Not yet |
+| The strike dash looked like a leap | 213 | It follows the ground 5 cm over it (`dash lift`) | Not yet |
+| Kage-Kubi: the tanto "smacked into holster", the enemy not killed, no smoke, Resolve spent with infinite Resolve on | 213 | The cut is a stab, the killing hit repeated until he dies, nothing spent with `infinite_resolve.txt` | Not yet |
+| The game's moves took the animation back too fast | 215 | Handed back over 1.3 s (it was 0.9), a strike takes Jin in 0.1 s | Not yet |
+| The HUD's red cards when Jin is hit, the bow's banners cut, no low-health or revive prompt in a fight | 202 | docs/FLOATING-UI.md "Jin hit, the bow's names, the prompt line" | Not yet |
+| Downed at no health taken for dead (the sword dropped); swings while downed | 202, 207 | The game's life state decides; downed, the game has his body | Not yet |
+| The sword stayed in Jin's hand when he died | 203 | It flies out of his hand | Not yet |
+| Gadgets shown with none left (the count check compared bytes the mod's own hook had changed) | 202 | The path from the game's own count getter | Yes (PR #49) |
+| The splash movie before the title (24 s) | - | Skipped in the boot | Yes (PR #49) |
+| Load Game to Quit Game took two pushes (Options in between); back from Options went to Quit Game | 195, 198 | Title menu pass 5 | Yes (PR #49) |
+| Enemies never counted real hits toward guarding | 156 to 183 | The first fix (inert in bout 206), then the second: the tag, the context-0 raise, the react-mode fallback | Not yet (the second) |
+
+### Open
+
+- **Mushin's dive strike is refused by the game.** The ask goes, nothing starts, and the strike
+  falls back to X after 300 ms. Why is open (docs/MUSHIN.md "The dive strike").
+- **The game's X can go to another enemy** than the one the swing hit (item 2 below).
+- **Enemies' paired blocks and evades** play for few classes (items 4 and 5 below).
+- **The guiding wind's "PIN" and the objective marker** are only in the eyes out of a fight; the
+  game's fight flag stayed up through all of bout 202 once the bow was drawn.
+- **Mushin's breath and the leaves' ring** do nothing yet: no effect ID is known for either.
+- **Mushin's other layers** (leaves, particles, enemies, projectiles, clouds, scripted weather)
+  are not separable yet (docs/MUSHIN.md "Layers").
+- **Kage-Kubi's head cut** waits for the head's fragment row (logged at each kill); an aware
+  enemy's assassination needs Vanish, which the mod cannot set yet.
+- From bout 208: a left press 29 cm from the bow's spot took the bow (its 45 cm reach may be wide
+  in front of the chest); the hilt's palm way is always "palm down"; a sticky bomb let go under
+  1.2 m/s is put back.
+- **Jin's head is missing from his shadow** (research: docs/HEAD-MASK-HELMET-RESEARCH.md on
+  `research/head-mask-helmet`).
 
 ## Bout 208 (2026-12-06): the sword put itself away, weapons gone (fix/sword-sheathe-jank)
 
@@ -86,7 +131,7 @@ bouts 206 and 207 once each, from when Mushin's kick began to be refused.
 
 ### Left
 
-- **Mushin locked mid-game.** At 01:54:11 `horde: fight 1 is a big battle (4 allies near Jin)`
+- **Mushin locked mid-game** (fixed since: the new-game lock is off, ef43a12). At 01:54:11 `horde: fight 1 is a big battle (4 allies near Jin)`
   locked Mushin as if this were the new game's intro battle (`CameraProbe.cpp`
   `enemies::HordeBigBattle`), and every kick after was refused (7 times). Its own fix: the lock
   should need the intro itself, not any fight with four allies.
@@ -191,6 +236,10 @@ on break-out as ours are (SetPairState -1), after a test that this does not cras
     23 of 35 enemies who took 2 or more real hits never guarded. Now each real hit carries the
     light or heavy attack's tag, and a response to being hit fires after at most 2 real hits
     (`enemy_defend.txt`, on by default; `off`, `game`, or 1 to 9).
+  - **Inert in bout 206; the second fix (2026-12-06, untested in the headset):** the melee
+    classes never heard a real hit, and the katana's opener rows hold no tag. Now the tag of the
+    game's own hits is used, responses to Jin's attack ending on him (context 0) are raised too,
+    and his class's react mode is the fallback ([ENEMY-DEFEND.md](ENEMY-DEFEND.md) "Bout 206").
 
 ### 5. Enemies never evade - OPEN
 

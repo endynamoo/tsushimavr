@@ -235,7 +235,7 @@ Each returns at once while `miss_mark.txt` is off.
   the start, file or not, if the bytes match, and it logs Jin's changes either way:
   `resolve: Jin's Resolve a -> b of most (reason ...)`, and while on `resolve: infinite
   Resolve: kept at ...` and `... topped up ...`; [RE-NOTES.md](RE-NOTES.md) "Jin's Resolve").
-  `launcher_selftest` fails
+  The rest of the switches added on 2026-12-06 are in the table below. `launcher_selftest` fails
   if the mod reads a switch that is in none of the three lists (settings, Debug, development).
 - **Recording switches**, for videos of the game's window: the development switches
   `eye_tag.txt` (a 16 px square in the top left corner says which eye each image is, black
@@ -250,6 +250,35 @@ Each returns at once while `miss_mark.txt` is off.
   addresses, so they are made by the tools, not the launcher.
 - `combat_records.txt`, `block_records.txt` and `pad_cmd.txt` are still removed by the
   uninstaller, but no code reads them any more.
+
+### New switches (2026-12-06)
+
+Each is a file in the game folder, read while the game runs unless it says otherwise, and
+removed by `tools/uninstall.ps1`. "Dev" is the launcher's development list, "Combat" its Combat
+tab; "Debug" the Debug page. **Tested** says whether the headset has seen it.
+
+| File | List | Default (no file) | What it does | Tested |
+|---|---|---|---|---|
+| `skip_splash.txt` | Dev | **On**: the boot movie is skipped | `off` plays the splash again (safe mode plays it too). Each boot's states are logged with the seconds since the launch ([MAIN-MENU.md](MAIN-MENU.md) "Straight to the title") | Yes (PR #49) |
+| `main_menu.txt` | Dev | Off | The title menu cut down to Start, Load Game and Quit Game, with Options in the corner, and the cursor skip; `probe`, `skip` and rule lines ([MAIN-MENU.md](MAIN-MENU.md)) | Yes (bouts 193 to 198) |
+| `auto_continue.txt` | Dev | Off | Loads the newest save from the title by itself, through the game's own load; `delay`, `presses` | Yes (bout 191) |
+| `title_background.txt` | Dev | Off: the game's own title (the katana in the grass) | `legends` draws the title in the Legends red in the headset; empty or `game` is the game's. With `no_title_grade_pipeline.txt` the grade's pipeline is not made ([MAIN-MENU.md](MAIN-MENU.md) "The Legends background") | Not yet |
+| `quiver_mesh.txt` | Combat | **On** | Jin's quiver moved onto the grab spot, the mod's arrows in its mouth as many as he has (at most 6); none left, a grip takes nothing. `off 1`, `move 0`, `mouth <cm>`, `arrows <n>`, `lift <cm>` ([LAUNCHER-SETTINGS.md](LAUNCHER-SETTINGS.md)) | Not yet |
+| `gadget_probe.txt` | Debug | Off | Logs only: Jin's quick-fire tool, his ammo counts, and once on and at each load a table of every count candidate for craft items 0 to 18 | - |
+| `enemy_defend.txt` | Dev | **On** | Real hits count toward enemies defending (after at most 2), with the second fix's tag, context-0 raise and react-mode fallback; `off`, `game`, or 1 to 9 (the hits); `defend:` log lines ([ENEMY-DEFEND.md](ENEMY-DEFEND.md)) | First fix inert (bout 206); the second not yet |
+| `mushin.txt` (new words) | Combat | On in the tested settings | `toggle` (the default: a kick on, the next off) or `timer` (the old timed focus); `strike dive` (the default) or `strike x`; `dive key <hex>` ([MUSHIN.md](MUSHIN.md) "Settings") | The toggle yes; the dive refused by the game (falls back to X) |
+| `mushin_wind.txt` | Dev | **On** | The focus's gust of the game's wind along Jin's gaze: `off`, `speed`, `least`, `gust`, `rise`, `hold` (`hold fixed` for the old 4 s), `ease`, `swirl` (the wind turning round Jin), `breath <hex>` and `leaves <hex>` (off until an effect ID is known), `mouth`, `radius`, `ring` ([MUSHIN.md](MUSHIN.md) "The wind") | The gust ran (bout 206) |
+| `mushin_layers.txt` | Dev | The defaults: `jin`, `wind` and `leaves` real, the rest slowed | `<layer> slow\|real` lines for `jin`, `wind`, `leaves`, `particles`, `cloth`, `weather`, `audio`, `enemies`, `projectiles`; `momentum <cap> <seconds>` (x1.8 over 3 s; `momentum 0` off); `dash lift <cm>` (5; 0 to 30, `0` the game's height) ([MUSHIN.md](MUSHIN.md) "Layers") | The wind's layer yes (bout 209); the rest not yet |
+| `infinite_resolve.txt` | Dev | Off | Jin's Resolve stays at its maximum (above); Mushin and Kage-Kubi spend none while it is on | On in bout 213, not confirmed |
+| `kage_kubi.txt` | Dev | Off (work in progress; the file, even empty, turns it on) | Kage-Kubi with the tanto and a tap of the right stick click: `off`, `range`, `cooldown`, `cost`, `fade`, `pair stab\|assassinate\|finisher\|heavy` (stab), `smoke`, `smoke cost`, `smoke time`, `smoke radius`, `chain`, `head key`, `head row` ([KAGE-KUBI.md](KAGE-KUBI.md) "Settings") | Bout 213 (janky); the rework not yet |
+| `occupation_dump.txt` | Dev | Off | Read only: once per load (and Ctrl+F9, or L3+R3 held 1 s) every map location, nav painting and roster to `occupation_dump_N.log` and `.csv` in the game folder; `tools/occupation_diff.py` diffs two ([CRUNCH-OCCUPATION-RESEARCH.md](CRUNCH-OCCUPATION-RESEARCH.md) "Built") | Run: 638 locations, 308 with occupation missions |
+| `crunch_occupy.txt` | Dev | Off | On each load, every location's Occupied-kind mission that is Unavailable or Locked is requested Available (the whole map under Mongol control); `dry`, `all` (risky), `shared`, `only`, `skip`, `kinds`, `delay` | Not run yet |
+| `no_title_grade_pipeline.txt` | - | Off | The title grade's pipeline is not made (as the other overlays' `no_*_pipeline.txt`) | - |
+| `boot_menu.txt` | - | - | Not read by any code on `test/rolling-3` yet | - |
+
+**Recordings (2026-12-06):** the bout recordings now take the sound of every audio device, so
+the game's sound is there whichever device it plays to (the session's recording setup;
+`tools/record_game_audio.py` in the repository still records one device, WASAPI loopback).
 
 ## What the reports say
 

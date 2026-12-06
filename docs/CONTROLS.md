@@ -52,7 +52,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Plant sword | Drop it point first | None | Right, Grip | `no_blade_stick.txt` | On | Tested |
 | Wipe blade | Left trigger on blade, slide | D-pad right + right stick | Left, Trigger | `blade_wipe.txt` | On | New |
 | Draw tanto | Crouch, grip at waist, pull ([TANTO.md](TANTO.md)) | None | Right, Grip | `tanto.txt` | On | New |
-| Kage-Kubi | Tanto in hand, tap stick in: the right stick click, kept from the game ([KAGE-KUBI.md](KAGE-KUBI.md)) | None | Right, Stick click | `kage_kubi.txt` (a development switch, on with no file) | On | New |
+| Kage-Kubi | Tanto in hand, tap stick in: the right stick click, kept from the game ([KAGE-KUBI.md](KAGE-KUBI.md)) | None | Right, Stick click | `kage_kubi.txt` (a development switch, off without the file; the file turns it on) | On | New |
 
 ## Defence
 

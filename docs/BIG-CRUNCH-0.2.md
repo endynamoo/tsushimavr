@@ -67,11 +67,23 @@ hardest VR problems for more of the best one.
 
 Each step ships on its own.
 
-**0.2b's first step is built** (branch `feat/crunch-occupation`, not run yet): a read-only dump of
-every map location's occupation and every roster (`occupation_dump.txt`), and the owner's test of
-liberation, `crunch_occupy.txt`: on each load, every place whose occupation mission is not complete
-is put back under Mongol control. The steps and the live test are in
-[CRUNCH-OCCUPATION-RESEARCH.md](CRUNCH-OCCUPATION-RESEARCH.md), "Built".
+## Progress (2026-12-06)
+
+| Item | State |
+|---|---|
+| Spike 1, a clean start state | Research done (`research/crunch-start`); the read-only task dump built (`feat/task-dump`) |
+| Spike 2, occupation and liberation | **Research done** ([CRUNCH-OCCUPATION-RESEARCH.md](CRUNCH-OCCUPATION-RESEARCH.md)): occupation is derived from the task graph (`CHeroDestination`'s occupation missions, `OCCUPIED_STATE` `+0x962080`) |
+| The occupation dump (`occupation_dump.txt`, read only) | **Done and run:** 638 map locations, 308 of them with occupation missions (in the test build `test/rolling-3`) |
+| `crunch_occupy.txt` (every place back under Mongol control on each load) | Built, not run yet |
+| Spike 3, Legends content | Research done (`research/crunch-legends`) |
+| Dynamic events while travelling (the owner, 2026-12-06) | **Research done** (`docs/DYNAMIC-EVENTS-RESEARCH.md`, branch `research/dynamic-events`): the game's systemic manager already schedules weighted encounters by pools, site kinds and rules; the road network and spawn sites can be read; proposed: an event director on top of it, and Jin buffs through the damage function, Resolve's gain and the stat getter |
+| A third faction | **Planned** (below), not before 0.2d |
+| The mod's own save | Built (`feat/crunch-save`), off by default, waits for a live session |
+
+**0.2b's first step:** a read-only dump of every map location's occupation and every roster
+(`occupation_dump.txt`), and the owner's test of liberation, `crunch_occupy.txt`: on each load,
+every place whose occupation mission is not complete is put back under Mongol control. The steps
+and the live test are in [CRUNCH-OCCUPATION-RESEARCH.md](CRUNCH-OCCUPATION-RESEARCH.md), "Built".
 
 ## Later: a third faction (the owner, 2026-12-06)
 
