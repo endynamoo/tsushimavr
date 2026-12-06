@@ -11,7 +11,8 @@
 //            game's grip in the right hand and swings onto its line in 0.25 s, eased at both
 //            ends, as the sword lines up with the scabbard's mouth (NativeDraw.h, kLineUp).
 //            The string's middle eases onto the nock in the same time
-//   the line from the nock (the right index knuckle, where the string is held, as the old
+//   the line from the nock (where the right index and middle fingers hook the string,
+//            ArrowHand.h; the right index knuckle with the game's fingers, as the old
 //            knuckles' line had it) through the rest: between the bow hand's index and middle
 //            fingers, halfway along their first bones (RestPoint). The arrow is straight on it
 //   pivot    the line may turn about the rest, away from the bow's own line, by at most 12

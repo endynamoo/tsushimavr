@@ -407,7 +407,28 @@ inline float ToSegment(const float p[3], const float a[3], const float b[3]) {
 // kLeftBlade: the left hand pinching the blade's back to wipe it (BladeWipe.h). Not measured:
 // the game has no such grip. The fingers curl over a blade about 0.8 cm thick, and the thumb
 // lies on the far flat; its base is the game's own.
-enum Grips { kRightHilt, kLeftHilt, kLeftScabbard, kLeftBlade, kGripCount };
+// kRightArrow and kRightDraw: the right hand with an arrow (ArrowHand.h; the owner after bout
+// 200: "the hand pose for the grabbed arrow could be much better"). Not measured: the game's
+// own arrow hand had the index straight along the shaft and the arrow through the glove.
+//   kRightArrow  a free arrow, from the quiver to the nock: the shaft pinched near its nock
+//                between the thumb and the side of the index's middle bone, the other
+//                fingers loosely curled, more toward the little finger
+//   kRightDraw   nocked and drawing: the index and middle fingers hooked on the string round
+//                the nock (their first joints nearly straight, so the back of the hand is
+//                flat and the knuckles lie along the arrow; the middle joints bent, the last
+//                ones holding the string), the ring and little fingers curled out of the way,
+//                the thumb relaxed. A Japanese draw (the thumb under the string, the index and
+//                middle fingers over it) would need the right thumb's base, which was closer
+//                to the game's without a swing of its own (kRightHilt)
+enum Grips {
+    kRightHilt,
+    kLeftHilt,
+    kLeftScabbard,
+    kLeftBlade,
+    kRightArrow,
+    kRightDraw,
+    kGripCount
+};
 struct GripPose {
     int side;
     float bend[kFingers][3];
@@ -429,6 +450,10 @@ inline constexpr GripPose kGripPoses[kGripCount] = {
     {0, {{23, 50, 55}, {31, 69, 33}, {34, 59, 33}, {42, 31, 24}, {0, 0, 0}},
      true, {0, 0, 0}, {0, 0, 0}},
     {0, {{30, 45, 30}, {35, 50, 30}, {40, 55, 35}, {45, 55, 40}, {10, 25, 30}},
+     false, {0, 0, 0}, {0, 0, 0}},
+    {1, {{35, 65, 30}, {45, 70, 35}, {55, 75, 35}, {65, 75, 35}, {25, 20, 15}},
+     false, {0, 0, 0}, {0, 0, 0}},
+    {1, {{15, 85, 55}, {15, 90, 55}, {45, 85, 45}, {60, 85, 45}, {10, 10, 10}},
      false, {0, 0, 0}, {0, 0, 0}}};
 
 // The thumb on the scabbard: wrapped round it (73 degrees), ready to push, and flat with

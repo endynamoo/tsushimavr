@@ -6,6 +6,45 @@ has releases.
 
 ## [Unreleased]
 
+### An archer's draw hand: the arrow pinched, then the string hooked (not tested in the headset yet)
+
+- **What was wrong** (the owner after bout 200: "The hand pose for the grabbed arrow could be
+  much better"). With the bow out, the right hand kept the game's own fingers and the arrow
+  (joint 637) the game's own place in that hand. Up close in bouts 199 and 200, from the
+  quiver to the nock: the index finger straight along the shaft, the other fingers half open,
+  the thumb under the hand, and the shaft running through the glove instead of being held.
+  While drawing nothing was hooked on the string: the nock was the right index knuckle (the
+  base of the finger), with the wrist bent however the controller was held.
+- **A free arrow is pinched** (from the quiver to the nock): the shaft between the thumb and
+  the side of the index finger's middle bone, its nock 2 cm behind the pinch, the other
+  fingers loosely curled, more toward the little finger. The arrow is moved into the pinch,
+  its line kept as the game's grip has it (`src/game/ArrowHand.h`, `PinchPoint`, `Seat`).
+- **Nocked and drawing, the string is hooked**: the index and middle fingers hooked round the
+  nock (their first joints nearly straight, so the back of the hand is flat and the knuckles
+  lie along the arrow; the middle joints bent, the last ones holding the string), the ring
+  and little fingers curled out of the way, the thumb relaxed. **The nock is the hook**:
+  halfway between those two fingers' last joints (`HookPoint`). It is the nock that the solve
+  lays the arrow from (`SolveArrow`), that the string's middle goes to, and that the aim
+  starts at, so the arrow's nock sits exactly between the hooked fingers through the whole
+  lock-in and draw. A Japanese draw (the thumb under the string) would need the right
+  thumb's base, which stays the game's.
+- **The wrist is straight**: while the string is hooked, the player's share of the draw hand
+  is turned, its roll kept, to point along the arrow at the rest (`Straighten`). The game's
+  share of the arms (`bow_nock.txt` `anim`, 50%) is still the game's; the fingers are all
+  ours.
+- **Smooth**: each change (the arrow taken, nocked, loosed or let down) blends in 0.1 s,
+  eased at both ends; the pinch and the hook cross-fade, so the game's fingers never show
+  through between them (`Blend`).
+- The finger curls are a table per pose and finger (`FingerPose.h`, `kRightArrow` and
+  `kRightDraw`; not measured: the game has neither grip).
+- Logs: `fingers: the right hand PINCHES the arrow ...` and `... HOOKS the string ...`;
+  `bow: the free arrow is pinched N% (... moved N cm from the game's grip ...)` once a second;
+  the `bow: arrow:` lines end with `the nock in the hook of the index and middle fingers N%`.
+- `arrow_hand_selftest` (new, 89 checks): the pose for each stage, the 0.1 s blend and its
+  cross-fade, the tables, the pinch and the hook on a posed hand, the arrow seated, its nock in
+  the hook through the solve and the lock-in, and the straight wrist. `finger_pose_selftest`
+  4864 (the two new grips).
+
 ### The arrow keeps its anchor on the bow; half the arms are yours while drawing (not tested in the headset yet)
 
 - **The arrow's front stays on the arrow rest** (the owner after bout 198: "the front of the
