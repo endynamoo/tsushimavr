@@ -1,4 +1,5 @@
 #include "game/MainMenuGame.h"
+#include "game/GameSound.h"
 
 #include <windows.h>
 #include <shlobj.h>
@@ -423,6 +424,7 @@ const char* RowName(uint64_t tbid, int rank) {
 // One press of the menu's Down (way > 0) or Up, held `ms`: in VR the virtual pad's D-pad, or
 // its left stick pushed (`kind` Stick); flat the arrow key, into the game's own window only.
 bool PressStep(int way, PressKind kind, unsigned ms) {
+    gamesound::QuietFor(ms + 250);  // the skip's presses are silent (the owner, bout 197)
     if (input::Active()) {
         if (kind == PressKind::Stick) {
             input::PushLeftStick(0.0f, way > 0 ? -1.0f : 1.0f, ms);
