@@ -22,6 +22,7 @@ add_library(tsushimavr SHARED
     src/game/CutsceneSkipGame.cpp
     src/game/SkipSeekProbe.cpp
     src/game/SkipProbeGame.cpp
+    src/game/MainMenuGame.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
@@ -406,6 +407,18 @@ set_target_properties(skip_probe_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the title menu (src/game/MainMenu.h, header only): main_menu.txt, the
+# label rules and what is done to each label. Run:
+#   build\bin\main_menu_selftest.exe
+add_executable(main_menu_selftest tests/main_menu_selftest.cpp)
+target_include_directories(main_menu_selftest PRIVATE src)
+target_compile_options(main_menu_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(main_menu_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the game's own sounds (src/game/GameSoundLogic.h, header only): the
 # settings in mushin_sound.txt, the sound probe's window and the focus's steps. Run:
 #   build\bin\game_sound_selftest.exe
@@ -465,6 +478,19 @@ target_include_directories(lean_body_selftest PRIVATE src)
 target_compile_options(lean_body_selftest PRIVATE /permissive- /utf-8 /W3)
 target_compile_definitions(lean_body_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 set_target_properties(lean_body_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the anchor bubble: the view on Jin's neck base, the player's neck held in
+# a bubble round it (src/game/AnchorBubble.h, docs/CAMERA-ANCHOR.md). Run:
+#   build/bin/anchor_bubble_selftest.exe
+add_executable(anchor_bubble_selftest tests/anchor_bubble_selftest.cpp)
+target_include_directories(anchor_bubble_selftest PRIVATE src)
+target_compile_options(anchor_bubble_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(anchor_bubble_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(anchor_bubble_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -755,6 +781,7 @@ set_target_properties(native_drop_selftest PROPERTIES
 add_executable(room_follow_selftest tests/room_follow_selftest.cpp)
 target_include_directories(room_follow_selftest PRIVATE src)
 target_compile_options(room_follow_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(room_follow_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 set_target_properties(room_follow_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
