@@ -146,6 +146,7 @@ SafetyHookMid g_swordTimerHook;  // see HoldTimer in NativeDraw.h
 SafetyHookMid g_grassDrawHook;
 SafetyHookMid g_steadyHook;       // see SteadyRender.h: after the game blends its volumes
 SafetyHookMid g_nearHook;         // View::SetNear (ViewNear.h)
+void ApplyPitchNear(uintptr_t view);  // view_near.txt down_cull, each update of the view
 std::atomic<bool> g_steadyOn{false};  // steady_render.txt, not no_steady_render.txt
 // cutscene_dof.txt: keep the game's depth of field in Jin's eyes (SteadyRender.h kEyePins).
 std::atomic<bool> g_cutsceneDof{false};
@@ -12471,6 +12472,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         rendered.aspect = viewAspect;
         g_lockTick.store(now, std::memory_order_relaxed);
         g_lockedView.store(view, std::memory_order_relaxed);
+        ApplyPitchNear(view);
         PublishEyePose(facing, centre + 12, now);
     } else {
         // Not in VR: the game's framing is left alone, but the body anchor still
@@ -12507,6 +12509,34 @@ void OnSetPose(SafetyHookContext& ctx) {
                 g_culled.load(std::memory_order_relaxed));
         }
     }
+}
+
+// view_near.txt's down_cull (bout 186): the game calls View::SetNear only when its volumes blend
+// (19 calls in a minute), so a near plane that follows the head's pitch is set here, each
+// update of the view in play, through the game's own SetNear (it rebuilds the projection), only
+// when the wanted plane moved by 0.5 cm or more. OnSetNear gives the call the same value.
+void ApplyPitchNear(uintptr_t view) {
+    static bool ok = false, checked = false;
+    if (!checked) {
+        checked = true;
+        ok = static_cast<bool>(g_nearHook);
+    }
+    if (!ok || !view) return;
+    viewnear::Settings settings;
+    {
+        std::lock_guard lock(g_viewNearMutex);
+        settings = g_viewNear;
+    }
+    if (!settings.on || !(settings.downCm > settings.cm)) return;
+    const float asked = g_nearAsked.load(std::memory_order_relaxed);
+    const float want = viewnear::Near(asked > 0.0f ? asked : viewnear::kGameCm, true, false, settings,
+                                      xr::HeadPitchDegrees());
+    float now = 0.0f;
+    if (!ReadFloats(view + viewnear::kViewNear, &now, 1) || std::fabs(now - want) < 0.5f) return;
+    using SetNearFn = void(__fastcall*)(uintptr_t, float);
+    const auto setNear = reinterpret_cast<SetNearFn>(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) +
+                                                     viewnear::kSetNearOffset);
+    setNear(view, want);
 }
 
 // The view whose pose the mod just replaced: in play, or in Jin's eyes in a cutscene.
