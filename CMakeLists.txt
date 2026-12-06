@@ -483,6 +483,19 @@ set_target_properties(lean_body_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the anchor bubble: the view on Jin's neck base, the player's neck held in
+# a bubble round it (src/game/AnchorBubble.h, docs/CAMERA-ANCHOR.md). Run:
+#   build/bin/anchor_bubble_selftest.exe
+add_executable(anchor_bubble_selftest tests/anchor_bubble_selftest.cpp)
+target_include_directories(anchor_bubble_selftest PRIVATE src)
+target_compile_options(anchor_bubble_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(anchor_bubble_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(anchor_bubble_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the view cone cull of Jin's own body (src/game/BodyCull.h,
 # docs/BODY-CULL-PLAN.md). Run:
 #   build\bin\body_cull_selftest.exe

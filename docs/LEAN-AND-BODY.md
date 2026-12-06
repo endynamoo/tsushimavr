@@ -209,3 +209,14 @@ In the headset: look down standing, walking, crouch-walking and in a combat stan
 should stop sinking softly a hand's width over his collar, with no step; standing and looking
 ahead it must not move at all. If the inside still shows, raise `eye_floor` (15); if looking
 down feels held up, lower it or widen `eye_ramp`.
+
+## Replaced on foot by the anchor bubble (bout 189)
+
+The owner, bout 189: "I still see through my body ... it feels like a ball on a chain." The
+guard, the floor and the auto-centre chased each other (the guard moved the view, the auto-centre
+moved his body under it, the guard measured the moved neck again: pushes of 27 cm at the median
+and up to 74), and the eye sat over the neck opening. On foot they are replaced by the anchor
+bubble (`anchor_bubble.txt`, on by default): the view rigidly on his drawn neck base, the eye
+10 cm in front of it, and the player's neck free in a small bubble. See docs/CAMERA-ANCHOR.md.
+`anchor_bubble.txt` with `off 1` brings this page's camera back. The lean limit above still
+shapes his chest.

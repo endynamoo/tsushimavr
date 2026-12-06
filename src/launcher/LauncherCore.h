@@ -271,6 +271,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"sneak.txt",  // the crouch keeper's numbers, on without it (docs/SNEAK.md)
         L"lean_body.txt",  // the spine lean's limit and fade, and the eye's guard, on without it (docs/LEAN-AND-BODY.md)
         L"collar.txt",  // the cap over Jin's neck opening, on without it (docs/LEAN-AND-BODY.md)
+        L"anchor_bubble.txt",  // the view on his neck base, the head in a bubble; on without it (docs/CAMERA-ANCHOR.md)
         L"body_cull.txt",  // his head shown, only what is in the view cone hidden; off without it (docs/BODY-CULL-PLAN.md)
     };
     return all;

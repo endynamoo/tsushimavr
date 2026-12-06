@@ -16,6 +16,7 @@
 // right one can be chosen without guessing.
 
 #include "game/CameraProbe.h"
+#include "game/AnchorBubble.h"
 #include "game/ArrowDeflect.h"
 #include "game/BlockHit.h"
 #include "game/BladeWipe.h"
@@ -1111,6 +1112,64 @@ leanbody::Settings LeanBodySettings() {
     return g_leanBody;
 }
 
+// anchor_bubble.txt (AnchorBubble.h, docs/CAMERA-ANCHOR.md): the view rigidly on Jin's neck base,
+// the player's neck free in a bubble round it. On with no file.
+std::mutex g_bubbleMutex;
+anchorbubble::Settings g_bubble;
+// The anchor joint from his root (world axes, cm), from each of his poses: `body` before the
+// player's lean and drop (after the body turn, the upright and the squared chest), `drawn` after
+// the spine and the legs.
+struct BubbleNeck {
+    uint64_t tick = 0;
+    int joint = 12;
+    float body[3] = {};
+    float drawn[3] = {};
+};
+std::mutex g_bubbleNeckMutex;
+BubbleNeck g_bubbleNeck;
+// 0: today's camera, 1: the bubble (a blend only while it comes or goes). The auto-centre, the
+// near plane and the near hide read it.
+std::atomic<float> g_bubbleWeight{0.0f};
+
+anchorbubble::Settings BubbleSettings() {
+    std::lock_guard lock(g_bubbleMutex);
+    return g_bubble;
+}
+
+// The bubble owns the view on foot (and the near plane's pitch is its own).
+bool BubbleOwnsView() { return g_bubbleWeight.load(std::memory_order_relaxed) >= 0.5f; }
+
+// The anchor joint of the pose being edited, from his root in world axes. `job` starts with
+// the root matrix (rows forward, left, up, position).
+bool BubbleJointFromRoot(uintptr_t job, uintptr_t joints, uint32_t count, int joint,
+                         float out[3]) {
+    float world[16]{};
+    float at[3]{};
+    if (joint < 0 || static_cast<uint32_t>(joint) >= count || !ReadFloats(job, world, 16) ||
+        !ReadFloats(joints + static_cast<uintptr_t>(joint) * 0x40 + 0x30, at, 3)) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        out[i] = at[0] * world[i] + at[1] * world[4 + i] + at[2] * world[8 + i];
+        if (!std::isfinite(out[i]) || std::fabs(out[i]) > 500.0f) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void PublishBubbleNeck(int joint, const float body[3], const float drawn[3]) {
+    BubbleNeck neck;
+    neck.tick = GetTickCount64();
+    neck.joint = joint;
+    for (int i = 0; i < 3; ++i) {
+        neck.body[i] = body[i];
+        neck.drawn[i] = drawn[i];
+    }
+    std::lock_guard lock(g_bubbleNeckMutex);
+    g_bubbleNeck = neck;
+}
+
 // Limits, fades and eases the lean (Jin's root frame, cm). The ease advances before a
 // left-eye (or mono) image only: both eyes of a pair share one lean.
 void LimitLean(float lean[3], float speed) {
@@ -1538,8 +1597,15 @@ void CentreJin(float* joints, uint32_t count, const float world[16], const HandF
     float gap[3]{};
     float left = 0.0f;
     const bool saddle = stance.riding == 1;
-    const float moved = CentreSafely(joints, count, eye, world, stance.upright, stance.weight,
-                                     stance.turn, saddle, up, gap, &left);
+    // anchor_bubble.txt: on foot the view is placed from his body, so his body is not put
+    // under the view (that would chase itself: docs/CAMERA-ANCHOR.md). Faded with the handover.
+    const float share =
+        saddle ? 1.0f : 1.0f - g_bubbleWeight.load(std::memory_order_relaxed);
+    if (!(share > 0.001f)) {
+        return;
+    }
+    const float moved = CentreSafely(joints, count, eye, world, stance.upright * share,
+                                     stance.weight, stance.turn, saddle, up, gap, &left);
     const float lift =
         saddle ? LiftSeatSafely(joints, count, eye, world,
                                 g_eyeUp.load(std::memory_order_relaxed), up)
@@ -7607,12 +7673,17 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     const nativesword::Before props = RememberProps(joints);  // before any edit below
     const HandFrame frame = SampleHands();  // one sample for the spine and the arms
     bool hidden = false;
+    // anchor_bubble.txt: the anchor joint before the player's lean and drop, and as drawn.
+    const int bubbleJoint = BubbleSettings().joint;
+    float bubbleBody[3]{};
+    bool bubbleBodyRead = false;
     if (g_bodyFollow.load(std::memory_order_relaxed)) {
         float drop = 0.0f;
         float up[3]{}, root[3]{};
         const Stance stance = TurnJin(job, joints, count, frame);
         hidden = stance.hidden;
         g_jinHiddenNow.store(hidden, std::memory_order_relaxed);
+        bubbleBodyRead = BubbleJointFromRoot(job, joints, count, bubbleJoint, bubbleBody);
         if (PoseJinSpine(job, joints, count, frame, stance.turn, stance.stride,
                          stance.control, stance.speed, &drop, up, root) &&
             g_legFollow.load(std::memory_order_relaxed)) {
@@ -7624,6 +7695,14 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         g_bodyTurn.store(0.0f, std::memory_order_relaxed);
         g_upright.store(0.0f, std::memory_order_relaxed);
         g_control.store(1.0f, std::memory_order_relaxed);
+        bubbleBodyRead = BubbleJointFromRoot(job, joints, count, bubbleJoint, bubbleBody);
+    }
+    {
+        float bubbleDrawn[3]{};
+        if (bubbleBodyRead &&
+            BubbleJointFromRoot(job, joints, count, bubbleJoint, bubbleDrawn)) {
+            PublishBubbleNeck(bubbleJoint, bubbleBody, bubbleDrawn);
+        }
     }
     nativedraw::SwordDraw::Output draw;
     float scabbard[16]{};
@@ -7888,8 +7967,14 @@ void CullNearEye(uintptr_t job, uintptr_t joints, uint32_t count, const HandFram
     // In the saddle, and in the game's own moves on foot (finishers, counters): there his
     // arms swing through the view (bout 26), so they may be hidden too, further out.
     const bool inMove = HeroRiding() == 0 && HeroInFinisher();
-    const float radius = inMove ? nearcull::kMoveRadius : g_cullRadius.load(std::memory_order_relaxed);
-    if ((HeroRiding() != 1 && !inMove) || !(radius > 0.0f) || !frame.tick ||
+    // anchor_bubble.txt's near_hide: on foot too, his trunk's parts nearer the eye than about
+    // the near plane are hidden instead of cut open by it (the arms and hands kept).
+    const float bubbleHide = BubbleSettings().nearHide;
+    const bool onFootHide = HeroRiding() == 0 && !inMove && BubbleOwnsView() && bubbleHide > 0.0f;
+    const float radius = inMove        ? nearcull::kMoveRadius
+                         : onFootHide ? bubbleHide
+                                      : g_cullRadius.load(std::memory_order_relaxed);
+    if ((HeroRiding() != 1 && !inMove && !onFootHide) || !(radius > 0.0f) || !frame.tick ||
         GetTickCount64() - frame.tick > 100 || !ReadFloats(job, world, 16)) {
         cull.Clear();
         g_culled.store(0, std::memory_order_relaxed);
@@ -7920,8 +8005,9 @@ void CullNearEye(uintptr_t job, uintptr_t joints, uint32_t count, const HandFram
                 used += std::snprintf(list + used, sizeof(list) - used, " %u", joint);
             }
         }
-        Log("%s: %u joints near the eye hidden (within %.0f cm):%s", inMove ? "move" : "ride",
-            cull.count(), radius, list);
+        Log("%s: %u joints near the eye hidden (within %.0f cm):%s",
+            inMove ? "move" : onFootHide ? "anchor: bubble near_hide" : "ride", cull.count(),
+            radius, list);
     }
 }
 
@@ -8729,6 +8815,126 @@ void TouchSwordWorld(uintptr_t view, const float centre[16], uint64_t now) {
         micros = slowest = 0.0;
         logTick = now;
     }
+}
+
+// The anchor bubble (AnchorBubble.h, docs/CAMERA-ANCHOR.md): the view placed from Jin's drawn
+// neck base, rigidly, with the player's neck free in a bubble round it. `centre` and `rest` are
+// the views composed from `eye` (the anchor) with the player's head now and at the recentre;
+// the anchor `eye` is moved so the view lands where the bubble says, by the handover's share.
+// The hands go with it (they hang on the same anchor), the player's lean does not change.
+// Returns the bubble's share: 1 owns the view, 0 is today's camera (riding, a stale pose,
+// anchor_bubble.txt off). Logs once a second.
+float PlaceInBubble(bool bodyHero, const float centre[16], const float rest[16],
+                    const float root[3], float facing, float eye[16], uint64_t now) {
+    static std::mutex mutex;
+    static anchorbubble::Handover handover;
+    static LARGE_INTEGER last{};
+    static float kept[3] = {};  // the last move, while the bubble hands back
+    static uint64_t logTick = 0;
+    static uint32_t images = 0, zones[3] = {};
+    static float most = 0.0f, mostHeld = 0.0f, sum[3] = {};
+    static float lowest = 1.0e9f, nearest = 1.0e9f;
+    static const char* saidWhy = nullptr;
+    const anchorbubble::Settings settings = BubbleSettings();
+    BubbleNeck neck;
+    {
+        std::lock_guard lock(g_bubbleNeckMutex);
+        neck = g_bubbleNeck;
+    }
+    const bool riding = HeroRiding() != 0;
+    const bool fresh = neck.tick != 0 && now - neck.tick <= 100 && neck.joint == settings.joint;
+    const char* why = !settings.on ? "off (anchor_bubble.txt)"
+                      : !bodyHero  ? "Jin's body is not his (or not read)"
+                      : riding     ? "riding: the saddle's own camera"
+                      : !fresh     ? "no fresh pose of his"
+                                   : nullptr;
+    anchorbubble::Placed placed;
+    const float back = g_neckBack.load(std::memory_order_relaxed);
+    const float down = g_neckDown.load(std::memory_order_relaxed);
+    float heading = g_drawnHeading.load(std::memory_order_relaxed);
+    if (!std::isfinite(heading)) {
+        heading = facing;
+    }
+    if (!why) {
+        float lean[3], body[3], drawn[3];
+        nativespine::NeckLean(centre, rest, lean, back, down);
+        for (int i = 0; i < 3; ++i) {
+            body[i] = root[i] + neck.body[i];
+            drawn[i] = root[i] + neck.drawn[i];
+        }
+        placed = anchorbubble::Place(body, drawn, heading, lean, centre, centre + 8, back, down,
+                                     settings);
+        if (!placed.valid) {
+            why = "the pose did not add up";
+        }
+    }
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = last.QuadPart == 0
+                         ? 1.0f
+                         : static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                              static_cast<double>(frequency.QuadPart));
+    last = time;
+    const float share = handover.Update(why == nullptr, dt, settings.handover);
+    g_bubbleWeight.store(share, std::memory_order_relaxed);
+    if (placed.valid) {
+        for (int i = 0; i < 3; ++i) {
+            kept[i] = placed.eye[i] - centre[12 + i];
+        }
+    }
+    if (why != saidWhy) {
+        Log("anchor: bubble %s%s", why ? "NOT USED: " : "IN USE",
+            why ? why : " (the view on Jin's neck base, the player's neck in the bubble)");
+        saidWhy = why;
+    }
+    if (placed.valid) {
+        ++images;
+        ++zones[static_cast<int>(placed.zone)];
+        const float size = std::sqrt(placed.offset[0] * placed.offset[0] +
+                                     placed.offset[1] * placed.offset[1] +
+                                     placed.offset[2] * placed.offset[2]);
+        most = std::fmax(most, size);
+        float pulled[3];
+        for (int i = 0; i < 3; ++i) {
+            pulled[i] = placed.offset[i] - placed.held[i];
+            sum[i] += placed.offset[i];
+        }
+        mostHeld = std::fmax(mostHeld, std::sqrt(pulled[0] * pulled[0] + pulled[1] * pulled[1] +
+                                                 pulled[2] * pulled[2]));
+        // The eye from his drawn neck base, in his level frame.
+        float rel[3], eyeBody[3];
+        for (int i = 0; i < 3; ++i) {
+            rel[i] = placed.eye[i] - (root[i] + neck.drawn[i]);
+        }
+        anchorbubble::ToBody(rel, heading, eyeBody);
+        lowest = std::fmin(lowest, eyeBody[2]);
+        nearest = std::fmin(nearest, std::sqrt(rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]));
+    }
+    if (now - logTick >= 1000) {
+        if (images) {
+            const float n = static_cast<float>(images);
+            Log("anchor: bubble (joint %d): the player's neck %.1f forward %.1f left %.1f up cm "
+                "from his drawn neck on average, %.1f at most; free %u, cushion %u, held at the "
+                "edge %u of %u images, pulled in up to %.1f cm; the eye at least %.1f cm over "
+                "his neck base and %.1f from it; share %.2f",
+                settings.joint, sum[0] / n, sum[1] / n, sum[2] / n, most, zones[0], zones[1],
+                zones[2], images, mostHeld, lowest, nearest, share);
+        }
+        logTick = now;
+        images = zones[0] = zones[1] = zones[2] = 0;
+        most = mostHeld = 0.0f;
+        sum[0] = sum[1] = sum[2] = 0.0f;
+        lowest = nearest = 1.0e9f;
+    }
+    if (!(share > 0.0f)) {
+        return 0.0f;
+    }
+    for (int i = 0; i < 3; ++i) {
+        eye[12 + i] += kept[i] * share;
+    }
+    return share;
 }
 
 // The eye's guard (LeanBody.h GuardPush): when the player's neck (the view less the neck
@@ -12369,19 +12575,27 @@ void OnSetPose(SafetyHookContext& ctx) {
         thread_local float t_pose[16];
         float centre[16];
         cameramath::ComposeView(eye, facing, head, origin, centre);
+        // anchor_bubble.txt (AnchorBubble.h, docs/CAMERA-ANCHOR.md): when the bubble owns the
+        // view, the guard and the floor below are not used: it places the view from his body.
+        const bool bubbleWhole = g_bubbleWeight.load(std::memory_order_relaxed) >= 1.0f;
         // The eye's guard (LeanBody.h): the player's neck kept out of Jin's drawn neck and
         // collar. The whole view moves, the rest view with it, so the lean is not changed.
-        if (GuardEye(bodyHero, centre, heroRoot, eye, now)) {
+        if (!bubbleWhole && GuardEye(bodyHero, centre, heroRoot, eye, now)) {
             cameramath::ComposeView(eye, facing, head, origin, centre);
         }
         // The eye's floor (LeanBody.h): then the final eye itself kept over Jin's neck base
         // and out of his torso, looking down or hunched included.
-        if (FloorEye(bodyHero, centre, heroRoot, eye, now)) {
+        if (!bubbleWhole && FloorEye(bodyHero, centre, heroRoot, eye, now)) {
             cameramath::ComposeView(eye, facing, head, origin, centre);
         }
         // Taken before a stereo pair swaps in its frozen centre view.
         float lean[3], restView[16];
         cameramath::ComposeView(eye, facing, restHead, origin, restView);
+        // The anchor bubble: the view on his drawn neck base, the player's neck in the bubble.
+        if (PlaceInBubble(bodyHero, centre, restView, heroRoot, facing, eye, now) > 0.0f) {
+            cameramath::ComposeView(eye, facing, head, origin, centre);
+            cameramath::ComposeView(eye, facing, restHead, origin, restView);
+        }
         nativespine::NeckLean(centre, restView, lean,
                               g_neckBack.load(std::memory_order_relaxed),
                               g_neckDown.load(std::memory_order_relaxed));
@@ -12613,6 +12827,16 @@ void OnSetPose(SafetyHookContext& ctx) {
     }
 }
 
+// The head's pitch for view_near.txt's down_cull. While the anchor bubble owns the view the eye
+// is in front of his chest, and a near plane grown to 34 cm would cut the chest and belly open
+// (docs/CAMERA-ANCHOR.md): the plane stays at near_cull, unless anchor_bubble.txt `down_cull 1`.
+float NearPitchDegrees() {
+    if (BubbleOwnsView() && !BubbleSettings().downCull) {
+        return 0.0f;
+    }
+    return xr::HeadPitchDegrees();
+}
+
 // view_near.txt's down_cull (bout 186): the game calls View::SetNear only when its volumes blend
 // (19 calls in a minute), so a near plane that follows the head's pitch is set here, each
 // update of the view in play, through the game's own SetNear (it rebuilds the projection), only
@@ -12632,7 +12856,7 @@ void ApplyPitchNear(uintptr_t view) {
     if (!settings.on || !(settings.downCm > settings.cm)) return;
     const float asked = g_nearAsked.load(std::memory_order_relaxed);
     const float want = viewnear::Near(asked > 0.0f ? asked : viewnear::kGameCm, true, false, settings,
-                                      xr::HeadPitchDegrees());
+                                      NearPitchDegrees());
     float now = 0.0f;
     if (!ReadFloats(view + viewnear::kViewNear, &now, 1) || std::fabs(now - want) < 0.5f) return;
     using SetNearFn = void(__fastcall*)(uintptr_t, float);
@@ -12687,7 +12911,7 @@ void OnSetNear(SafetyHookContext& ctx) {
         settings = g_viewNear;
     }
     const float asked = ctx.xmm1.f32[0];
-    const float given = viewnear::Near(asked, true, cutscene, settings, xr::HeadPitchDegrees());
+    const float given = viewnear::Near(asked, true, cutscene, settings, NearPitchDegrees());
     g_nearCalls.fetch_add(1, std::memory_order_relaxed);
     g_nearAsked.store(asked, std::memory_order_relaxed);
     g_nearGiven.store(given, std::memory_order_relaxed);
@@ -14804,6 +15028,38 @@ void ControlThread() {
                     settings.guardBack, settings.guardSide, settings.guardLow,
                     settings.on && settings.eyeFloor > 0.0f ? "on" : "off", settings.eyeFloor,
                     settings.eyeRamp, settings.eyeForward);
+            }
+        }
+        // anchor_bubble.txt: the view rigidly on Jin's neck base, the player's neck in a bubble
+        // round it (game/AnchorBubble.h, docs/CAMERA-ANCHOR.md). On without it.
+        {
+            std::string text;
+            {
+                std::ifstream file(g_dir + L"anchor_bubble.txt");
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            }
+            const anchorbubble::Settings settings = anchorbubble::Parse(text);
+            static bool said = false;
+            bool changed = false;
+            {
+                std::lock_guard lock(g_bubbleMutex);
+                changed = std::memcmp(&g_bubble, &settings, sizeof(settings)) != 0 || !said;
+                g_bubble = settings;
+                said = true;
+            }
+            if (changed) {
+                Log("anchor: bubble %s%s: joint %d, the eye %.0f cm in front of it and %.0f over "
+                    "(looking level); the player's neck free %.0f forward, %.0f back, %.0f to "
+                    "the sides, %.0f up, %.0f down (cm), the last %.0f cushioned; handover %.2f "
+                    "s; near_hide %.0f cm; the near plane looking down: %s; the guard, the floor "
+                    "and the auto-centre %s on foot",
+                    settings.on ? "ON" : "OFF (today's camera)",
+                    text.empty() ? " (the defaults)" : " (anchor_bubble.txt)", settings.joint,
+                    settings.eyeForward, settings.eyeUp, settings.forward, settings.back,
+                    settings.side, settings.up, settings.down, settings.soft, settings.handover,
+                    settings.nearHide,
+                    settings.downCull ? "view_near.txt's down_cull" : "near_cull, not grown",
+                    settings.on ? "replaced" : "as before");
             }
         }
         // collar.txt: the cap over Jin's neck opening while his head is hidden
