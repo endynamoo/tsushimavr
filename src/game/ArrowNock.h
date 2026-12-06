@@ -17,6 +17,13 @@
 //   pivot    the line may turn about the rest, away from the bow's own line, by at most 12
 //            degrees, the last quarter of that eased (SoftLimit). Further out, the arrow stays
 //            at the limit and the nock is shown where the hand is along that line
+//   anchors  however much of the arms the game's animation poses (BowAnim.h), the arrow is
+//            solved from the posed hands each image, after the arms: its nock at the draw
+//            hand, its front on the rest, its length on the line between (SolveArrow). It is
+//            never mixed with where the game's own pose holds it (bout 198: "the front of
+//            the arrow lost its anchor" while it was laid only by the player's share). A hand
+//            drawn further back than the arrow reaches slides it forward, its front on the
+//            rest (Reach, learned from the game's own full draw)
 //   pull     the string's middle follows the nock along the line, and the bow's own skeleton
 //            goes from its pose at rest to its pose at the game's full draw as far as the
 //            string is pulled (BowBend, DrawShare): the game's own draw, played by the hand
@@ -24,7 +31,7 @@
 //            let-down in 150 ms, eased (Follow): it never jumps
 //   aim      the arrow's line, so the pivot counts; the arrow is launched from the rest
 //
-// The game's draw is still RT, held past 28 cm (BowGrips.h): the game only knows drawn or
+// The game's draw is still RT, held past 20 cm (BowGrips.h): the game only knows drawn or
 // not, so the range is shown by the bow, the string and the arrow, which follow the hand.
 //
 // Which way the arrow (joint 637) and the bow's line (joint 639) point in their own joints'
@@ -191,12 +198,14 @@ inline float SoftLimit(float angle, float limit) {
 struct Line {
     float dir[3] = {};     // unit, from the nock through the rest: where the arrow flies
     float nock[3] = {};    // where the nock is: the hand, or where it is along a limited line
-    float depth = 0.0f;    // cm from the nock to the rest along the line: the draw
+    float depth = 0.0f;    // cm from the nock to the rest along the line: the draw, never
+                           // below 0 (a hand in front of the bow: `front`, the nock on the rest)
     float off = 0.0f;      // radians the hand's own line is off the bow's (0 if not known)
     float pivot = 0.0f;    // radians the arrow is off the bow's line, after the limit
     bool limited = false;  // the hand's line is past where the limit starts to ease
     bool onBow = false;    // the bow's line was known
     bool shortLine = false;  // the nock was within kShortLine of the rest: on the bow's line
+    bool front = false;    // the hand was in front of the rest along the line: drawn 0
 };
 
 // The arrow from the nock `hand` through `rest`, turned toward the bow's own line `bow` (a
@@ -250,6 +259,13 @@ inline bool Pivot(const float rest[3], const float hand[3], const float* bow, fl
     }
     const float back[3] = {rest[0] - hand[0], rest[1] - hand[1], rest[2] - hand[2]};
     line.depth = Dot(back, line.dir);
+    // A hand in front of the bow draws nothing (bout 193: "drawn -21 cm along its line", the
+    // arrow shown backward through the bow): the nock stays on the rest until the hand is back
+    // behind it, and the line is measured afresh from there each image.
+    if (line.depth < 0.0f) {
+        line.front = true;
+        line.depth = 0.0f;
+    }
     for (int k = 0; k < 3; ++k) {
         line.nock[k] = rest[k] - line.dir[k] * line.depth;
     }
@@ -391,6 +407,105 @@ inline bool LayArrow(const float held[16], const float axis[3], const float hand
         result[12 + k] = line.nock[k] - line.dir[k] * s;
     }
     std::memcpy(out, result, sizeof(result));
+    return true;
+}
+
+// How far the arrow's front reaches ahead of its joint (cm, along its length): learned from
+// the game's own draw, where the arrow lies from the right hand over the bow, as the furthest
+// the bow's grip (joint 639) has been along the arrow from the arrow's joint. At the game's
+// full draw that is where its head sits on the bow, so the arrow reaches at least that far.
+// Known after kSamples samples within kLearnApart to kMostReach.
+class Reach {
+public:
+    static constexpr int kSamples = 10;
+    static constexpr float kMostReach = 120.0f;  // cm: further is not the arrow over the bow
+
+    // `arrow` the arrow's joint (rigid), `axis` its length in its own frame (toward the tip,
+    // unit), `bow` where the bow's grip is: all in one space.
+    bool Add(const float arrow[16], const float axis[3], const float bow[3]) {
+        float a[3];
+        FromJoint(arrow, axis, a);
+        if (!nativesword::Rigid(arrow) || !Normalize(a) || !Finite(bow)) {
+            return false;
+        }
+        const float to[3] = {bow[0] - arrow[12], bow[1] - arrow[13], bow[2] - arrow[14]};
+        const float along = Dot(to, a);
+        if (!(along >= kLearnApart && along <= kMostReach)) {
+            return false;
+        }
+        most_ = std::fmax(most_, along);
+        ++samples_;
+        return true;
+    }
+
+    bool Known() const { return samples_ >= kSamples; }
+    float value() const { return Known() ? most_ : 0.0f; }
+    int samples() const { return samples_; }
+
+private:
+    float most_ = 0.0f;
+    int samples_ = 0;
+};
+
+// Until the game's own draw has taught them (AxisFinder, Reach), what it has taught in every
+// session so far (12 sessions, bouts 1xx-201): the arrow along its joint's +X (the game's
+// line 5.9 to 6.1 deg off it), the bow's line along its joint's +X (4.1 deg off), and the
+// front at least 72.4 to 72.8 cm ahead of the arrow's joint. Bout 201 (the owner: "one
+// instance where it was late to attach the arrow head"): the first nock of a session was
+// nocked before the game's first draw, so it pivoted freely and was not laid on its line.
+// With these the first nock is laid at once; what is learned replaces them.
+inline constexpr float kArrowAxis[3] = {1.0f, 0.0f, 0.0f};
+inline constexpr float kBowAxis[3] = {1.0f, 0.0f, 0.0f};
+inline constexpr float kArrowReach = 72.0f;
+
+// The learned direction, or `fallback` (unit, in the joint's frame) until it is known.
+// Returns whether it was learned.
+inline bool AxisOr(const AxisFinder& finder, const float fallback[3], float out[3]) {
+    if (finder.Axis(out, nullptr, nullptr)) {
+        return true;
+    }
+    for (int k = 0; k < 3; ++k) {
+        out[k] = fallback[k];
+    }
+    return false;
+}
+
+// The learned reach, or kArrowReach until it is known.
+inline float ReachOr(const Reach& reach) {
+    return reach.Known() ? reach.value() : kArrowReach;
+}
+
+// The nocked arrow solved from its two anchors, whatever posed the arms (the player's hands,
+// the game's animation, or both; BowAnim.h): its nock at the draw hand (`hand`, the right index
+// knuckle, on `line`'s nock), its length along `line` (from the nock through `rest`), and its
+// front on the rest. LayArrow does the first two; when the hand is drawn further back than the
+// arrow reaches (`reach` cm ahead of its joint, Reach; 0 or less: not known), the arrow slides
+// forward along the line until its front is on the rest, so it never falls off the bow behind
+// the bow hand. `slid` gets how far (cm, 0 none). Only `held`'s roll about its length and where
+// it is gripped along it are kept: the arrow's place and line come from the anchors alone.
+// False, `out` untouched, as LayArrow.
+inline bool SolveArrow(const float held[16], const float axis[3], const float hand[3],
+                       const float rest[3], const Line& line, float reach, float out[16],
+                       float* slid) {
+    float laid[16];
+    if (!LayArrow(held, axis, hand, line, laid) || !Finite(rest)) {
+        return false;
+    }
+    float moved = 0.0f;
+    if (reach > 0.0f && std::isfinite(reach)) {
+        const float to[3] = {rest[0] - laid[12], rest[1] - laid[13], rest[2] - laid[14]};
+        const float behind = Dot(to, line.dir) - reach;  // how far the front is short of it
+        if (behind > 0.0f) {
+            moved = behind;
+            for (int k = 0; k < 3; ++k) {
+                laid[12 + k] += line.dir[k] * moved;
+            }
+        }
+    }
+    std::memcpy(out, laid, sizeof(laid));
+    if (slid) {
+        *slid = moved;
+    }
     return true;
 }
 

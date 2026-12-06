@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 
 #include "game/BowGrips.h"
 
@@ -28,10 +29,28 @@ void Check(const char* name, bool ok) {
 
 bool Near(float a, float b, float tolerance) { return std::fabs(a - b) <= tolerance; }
 
+// The numbers these checks were made for (bout 193): the nock 14 cm round the string, 20 up
+// and down it, RT past 28 cm, 6 past the nearest, full at 52. Bout 197's defaults are 0.7 of
+// the draw and a wider nock (bow_anim_selftest checks them).
+tsv::vrbow::Config Bout193Bow() {
+    tsv::vrbow::Config c;
+    c.drawStart = 0.28f;
+    c.fullDraw = 0.52f;
+    return c;
+}
+
+grips::Config Bout193Grips() {
+    grips::Config c;
+    c.nock.string = 0.14f;
+    c.nock.span = 0.20f;
+    c.nock.margin = 0.06f;
+    return c;
+}
+
 // The hands along one line, `apart` metres, 90 updates a second.
 struct Archer {
-    tsv::vrbow::Config bowConfig;
-    grips::Config config;
+    tsv::vrbow::Config bowConfig = Bout193Bow();
+    grips::Config config = Bout193Grips();
     grips::Grips machine;
     grips::Output last;
     uint64_t now = 1000;
@@ -39,10 +58,15 @@ struct Archer {
     bool bowInReach = false;
     bool quiverInReach = false;
     bool swordOut = false;
+    bool hiltFirst = false;
+    bool bowInFront = false;
+    bool quiverInFront = false;
+    bool gameShot = false;  // one update: the game launched an arrow
+    bool launchWatched = true;
     bool known = true;
     bool tracked = true;
     float apart = 0.6f;
-    int events[16] = {};
+    int events[24] = {};
     bool everRT = false;
     bool everLT = false;
 
@@ -57,6 +81,12 @@ struct Archer {
         in.reach.bow.spot = bowInReach ? 10.0f : 60.0f;
         in.reach.quiver.spot = quiverInReach ? 10.0f : 60.0f;
         in.reach.swordOut = swordOut;
+        in.reach.hiltFirst = hiltFirst;
+        in.reach.bowInFront = bowInFront;
+        in.reach.quiverInFront = quiverInFront;
+        in.gameShot = gameShot;
+        in.launchWatched = launchWatched;
+        gameShot = false;
         in.tracked = tracked;
         in.bowHand[0] = 0.0f;
         in.bowHand[1] = 1.4f;
@@ -669,6 +699,217 @@ void TestBowWaitsForSword() {
     Check("sword away: LT at once", out.event == Event::TookBow && out.holdLT);
 }
 
+// Bout 193: the game shot the drawn arrow by itself 4.1 s after RT went down, with the right
+// grip still closed; the mod held RT 19.5 s and took the next arrow for a drawn one.
+void TestGameShot() {
+    {
+        Archer a;
+        a.Ready();
+        a.Pull(0.65f, 300);
+        Check("game shot: full draw", a.last.stage == Stage::Full && a.last.holdRT);
+        a.Run(3000);
+        Check("game shot: RT held, counted", a.last.holdRT && a.last.rtMs > 3000);
+        a.gameShot = true;  // the launch hook saw Jin's arrow go
+        a.Step();
+        Check("game shot: the draw ends", a.last.event == Event::GameShot &&
+                                              a.last.stage == Stage::Ready && !a.last.arrow);
+        Check("game shot: RT up at once", !a.last.holdRT && a.last.rtMs == 0);
+        Check("game shot: the bow stays", a.last.bow && a.last.holdLT);
+        Check("game shot: how long, how far",
+              a.last.heldMs > 3000 && Near(a.last.loosed, 1.0f, 1e-4f));
+        Check("game shot: the grip still held keeps RB", a.last.takeRight);
+        // The hand still closed goes back to the string: nothing is nocked or drawn.
+        a.Pull(0.12f, 300);
+        a.Pull(0.65f, 300);
+        Check("game shot: no arrow, no nock, no RT",
+              a.Count(Event::Nocked) == 1 && a.Count(Event::Drawing) == 1 && !a.last.holdRT &&
+                  a.last.stage == Stage::Ready);
+        a.grip[1] = false;
+        a.Step();
+        Check("game shot: letting go then shoots nothing",
+              a.Count(Event::Loose) == 0 && a.Count(Event::Dropped) == 0 &&
+                  a.Count(Event::LetDown) == 0 && !a.last.holdRT);
+        // A new arrow from the quiver, nocked and drawn: the next shot is the player's.
+        a.quiverInReach = true;
+        a.grip[1] = true;
+        a.Step();
+        Check("game shot: a new arrow", a.last.event == Event::TookArrow && a.last.arrow);
+        a.quiverInReach = false;
+        a.Pull(0.12f, 300);
+        a.Pull(0.65f, 300);
+        Check("game shot: nocked and drawn again", a.Count(Event::Nocked) == 2 && a.last.holdRT);
+        a.grip[1] = false;
+        a.Step();
+        Check("game shot: the next arrow leaves on the release", a.last.event == Event::Loose);
+    }
+    {
+        // The player's own quick release keeps RT down to the least hold; the game's launch
+        // that follows is that shot, not another.
+        Archer a;
+        a.Ready();
+        a.Pull(0.35f, 33);
+        a.grip[1] = false;
+        a.Step();
+        Check("own shot: loose", a.last.event == Event::Loose && a.last.holdRT);
+        a.gameShot = true;
+        a.Step();
+        Check("own shot: its launch is no game shot", a.Count(Event::GameShot) == 0);
+        a.Run(250);
+        Check("own shot: RT up", !a.last.holdRT);
+    }
+    {
+        // A launch while only nocked (RT never down) is not this arrow: nothing changes.
+        Archer a;
+        a.Ready();
+        a.gameShot = true;
+        a.Step();
+        Check("nocked: a launch changes nothing",
+              a.Count(Event::GameShot) == 0 && a.last.stage == Stage::Nocked && a.last.arrow);
+    }
+    {
+        // Watched, the time alone never ends a draw: held 8 s, it is still the player's.
+        Archer a;
+        a.Ready();
+        a.Pull(0.65f, 300);
+        a.Run(8000);
+        Check("watched: no shot without a launch",
+              a.Count(Event::GameShot) == 0 && a.last.holdRT && a.last.arrow);
+    }
+    {
+        // Without the launch hook, the hold limit stands for the shot.
+        Archer a;
+        a.launchWatched = false;
+        a.Ready();
+        a.Pull(0.65f, 300);
+        a.Run(3600);
+        Check("unwatched: still drawn before the limit", a.last.holdRT && a.last.arrow);
+        a.Run(800);
+        Check("unwatched: taken as shot past the limit",
+              a.Count(Event::GameShot) == 1 && !a.last.holdRT && !a.last.arrow);
+    }
+    Check("game shot: the limit as measured", grips::kGameHoldMs >= 4087 &&
+                                                  grips::kGameHoldMs <= 4106 &&
+                                                  grips::kHoldWarnMs < grips::kGameHoldMs);
+}
+
+// Bouts 100-199: 509 of 518 refused presses (buzzed twice) were meant for the hilt, the
+// scabbard or the gourd, in front of him; the bow and the quiver are reached behind him.
+void TestMeantElsewhere() {
+    {
+        Archer a;
+        a.quiverInReach = true;
+        a.hiltFirst = true;
+        a.grip[1] = true;
+        a.Step();
+        Check("hilt first: no arrow", a.last.event == Event::ArrowMissed && !a.last.arrow &&
+                                          a.last.refusal == grips::Refusal::HiltFirst &&
+                                          grips::MeantElsewhere(a.last.refusal));
+    }
+    {
+        Archer a;
+        a.bowInReach = true;
+        a.grip[0] = true;
+        a.Step();
+        a.bowInReach = false;
+        a.quiverInReach = true;
+        a.quiverInFront = true;
+        a.grip[1] = true;
+        a.Step();
+        Check("in front: no arrow, even with the bow",
+              a.last.event == Event::ArrowMissed && a.last.refusal == grips::Refusal::InFront);
+        // Not "reaching" for the quiver: the hand that then passes it takes nothing.
+        a.quiverInFront = false;
+        a.Run(100);
+        Check("in front: no arrow taken on the way",
+              !a.last.arrow && a.Count(Event::TookArrow) == 0);
+        // Pressed short of it behind him, it is taken as the hand gets there (as before).
+        a.grip[1] = false;
+        a.quiverInReach = false;
+        a.Step();
+        a.grip[1] = true;
+        a.Step();
+        Check("short of it: out of reach", a.last.refusal == grips::Refusal::OutOfReach &&
+                                               !grips::MeantElsewhere(a.last.refusal));
+        a.quiverInReach = true;
+        a.Step();
+        Check("short of it: taken on arrival", a.last.event == Event::TookArrow);
+    }
+    {
+        Archer a;
+        a.bowInReach = true;
+        a.bowInFront = true;
+        a.grip[0] = true;
+        a.Step();
+        Check("bow in front: not taken", a.last.event == Event::BowMissed && !a.last.bow &&
+                                             a.last.refusal == grips::Refusal::InFront);
+    }
+    Check("refusals meant elsewhere", grips::MeantElsewhere(grips::Refusal::ScabbardFirst) &&
+                                          grips::MeantElsewhere(grips::Refusal::GourdFirst) &&
+                                          grips::MeantElsewhere(grips::Refusal::SwordOutNear) &&
+                                          !grips::MeantElsewhere(grips::Refusal::NotKnown) &&
+                                          !grips::MeantElsewhere(grips::Refusal::SwordOut));
+    Check("hilt first: in its reach", grips::HiltFirst(true, 12.0f, 40.0f));
+    Check("hilt first: the quiver nearer wins", !grips::HiltFirst(true, 18.0f, 12.0f));
+    Check("hilt first: not in its reach", !grips::HiltFirst(false, 12.0f, 40.0f));
+    Check("hilt first: quiver not known", grips::HiltFirst(true, 12.0f, -1.0f));
+
+    // The presses of bouts 100-199 (the "gadget spot" lines: the controller's grip, cm
+    // forward, left and up of the belt for the quiver and of the chest for the bow), on Jin
+    // at rest.
+    namespace tg = tsv::torsogadgets;
+    const tg::Body rest = tg::RestBody();
+    const auto inFront = [&](tg::Anchor anchor, const float offset[3], const grips::Spot& spot,
+                             bool bow) {
+        float g[3];
+        return tg::AnchorPoint(rest, anchor, offset, g) && grips::InFront(rest, spot, g, bow);
+    };
+    // Every arrow taken with the bow out, and the spot itself.
+    const float arrows[][3] = {
+        {-24.8f, -10.8f, 19.9f}, {-23.2f, -17.9f, 19.7f}, {-28.1f, -9.6f, 10.1f},
+        {-15.3f, -17.8f, 3.7f},  {-26.1f, -11.6f, 23.6f}, {-17.4f, -22.5f, 21.2f},
+        {-27.6f, -11.8f, 3.1f},  {-12.9f, -15.4f, 0.0f},  {-15.0f, -24.2f, 3.0f},
+        {-32.5f, -14.8f, 5.8f},  {-1.5f, -12.4f, 19.7f},  {-17.5f, -25.1f, 24.9f},
+        {-32.1f, -6.2f, 26.8f},  {-2.3f, -27.2f, 14.9f},  {-0.4f, -32.9f, 22.1f},
+        {-17.7f, -11.1f, 13.6f},
+    };
+    int count = 0;
+    for (const auto& p : arrows) {
+        count += inFront(tg::Anchor::Belt, p, grips::kHipQuiver, false) ? 0 : 1;
+    }
+    Check("in front: every arrow taken is behind", count == static_cast<int>(std::size(arrows)));
+    // Refused at the belly (the hilt missed), the middle of the hilt takes, and hilt presses
+    // that took an arrow too.
+    const float belly[][3] = {
+        {17.0f, -11.5f, 10.0f}, {14.8f, -12.5f, 16.4f}, {22.0f, -4.4f, 22.2f},
+        {5.8f, -0.3f, 29.8f},   {14.3f, -8.7f, 14.6f},  {6.5f, -11.4f, 28.1f},
+    };
+    count = 0;
+    for (const auto& p : belly) {
+        count += inFront(tg::Anchor::Belt, p, grips::kHipQuiver, false) ? 1 : 0;
+    }
+    Check("in front: the hilt presses", count == static_cast<int>(std::size(belly)));
+    // The bow taken over the shoulder, and the spot itself.
+    const float bows[][3] = {
+        {-3.9f, 21.5f, 8.2f}, {5.1f, 25.1f, 22.6f}, {8.5f, 15.3f, 43.0f},
+        {0.8f, 18.1f, 46.3f}, {-3.0f, 16.0f, 18.0f},
+    };
+    count = 0;
+    for (const auto& p : bows) {
+        count += inFront(tg::Anchor::Chest, p, grips::kBowSpot, true) ? 0 : 1;
+    }
+    Check("in front: every bow taken is behind", count == static_cast<int>(std::size(bows)));
+    // Left presses at the scabbard and the hilt, and the one in front that took the bow.
+    const float sword[][3] = {
+        {20.3f, 18.9f, 15.0f}, {37.7f, 12.9f, -1.3f}, {16.9f, 15.0f, 10.2f},
+        {19.5f, 21.0f, 4.4f},  {33.7f, 14.1f, 0.7f},
+    };
+    count = 0;
+    for (const auto& p : sword) {
+        count += inFront(tg::Anchor::Chest, p, grips::kBowSpot, true) ? 1 : 0;
+    }
+    Check("in front: the sword's left presses", count == static_cast<int>(std::size(sword)));
+}
+
 int main() {
     TestSwordOutTight();
     TestBowWaitsForSword();
@@ -683,6 +924,8 @@ int main() {
     TestPlaces();
     TestConfig();
     TestString();
+    TestGameShot();
+    TestMeantElsewhere();
     std::printf("bow_grips_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
