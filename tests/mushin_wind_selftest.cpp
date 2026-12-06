@@ -196,6 +196,99 @@ void TestMouth() {
     Check("mouth: east", Near(at[0], 112.0f) && Near(at[1], 200.0f));
 }
 
+// The owner (bout 207): "more magic, maybe spin leaves and the environment around us like a
+// tornado"; and a toggled Mushin holds the gust while it is on.
+void TestSwirlAndRing() {
+    Settings s = Parse(false, "");
+    Check("swirl: on by default, a turn in 1.5 s", s.swirlMs == kSwirlDefaultMs && s.swirlMs == 1500);
+    Check("swirl: the hold waits for the focus by default", s.holdWhileOn);
+    Check("leaves: none by default", s.leafCount == 0 && Near(s.radius, 300.0f) &&
+                                         Near(s.ringDown, 100.0f) &&
+                                         s.leavesEveryMs == kLeavesEveryDefaultMs);
+    s = Parse(true, "swirl 2 hold fixed radius 5 ring 0.5 leaves 1A2B leaves 0x3C4D leaves every 0.3");
+    Check("swirl: seconds a turn", s.swirlMs == 2000);
+    Check("swirl: hold fixed", !s.holdWhileOn);
+    Check("leaves: radius in m", Near(s.radius, 500.0f));
+    Check("leaves: ring height in m", Near(s.ringDown, 50.0f));
+    Check("leaves: two IDs", s.leafCount == 2 && s.leaves[0] == 0x1A2B && s.leaves[1] == 0x3C4D);
+    Check("leaves: every", s.leavesEveryMs == 300);
+    s = Parse(true, "swirl 0");
+    Check("swirl: 0 is none", s.swirlMs == 0);
+    s = Parse(true, "swirl off speed 5");
+    Check("swirl: off is none, the next word read", s.swirlMs == 0 && Near(s.speed, 5.0f));
+    s = Parse(true, "swirl 0.1 radius 100 ring 9 leaves every 0.001");
+    Check("swirl: out of range keeps the defaults",
+          s.swirlMs == kSwirlDefaultMs && Near(s.radius, kRadiusDefault) &&
+              Near(s.ringDown, kRingDownDefault) && s.leavesEveryMs == kLeavesEveryDefaultMs);
+    s = Parse(true, "leaves 1 leaves 2 leaves 3 leaves 4 leaves 5 leaves 0 leaves FFFFFFFFFFFFFFFF");
+    Check("leaves: at most four, never 0 or -1", s.leafCount == kMostLeaves && s.leaves[3] == 4);
+    Check("settings: the same", Same(Parse(true, "swirl 2"), Parse(true, "swirl 2")));
+    Check("settings: not the same", !Same(Parse(true, "swirl 2"), Parse(true, "swirl 3")) &&
+                                        !Same(Parse(true, "leaves 1"), Parse(true, "leaves 2")));
+
+    // The swirl turns at a steady rate, a whole turn in `swirl`.
+    s = Parse(true, "swirl 1.5");
+    Check("swirl: 0 at the start", SwirlAngle(0, s) == 0.0f);
+    Check("swirl: a quarter turn", Near(SwirlAngle(375, s), kPi / 2.0f));
+    Check("swirl: half a turn", Near(SwirlAngle(750, s), kPi));
+    Check("swirl: a whole turn is back", Near(SwirlAngle(1500, s), 0.0f));
+    Check("swirl: steady", Near(SwirlAngle(1875, s), kPi / 2.0f));
+    float biggest = 0.0f;
+    for (uint64_t ms = 1; ms < 1500; ++ms) {
+        biggest = std::fmax(biggest, SwirlAngle(ms, s) - SwirlAngle(ms - 1, s));
+    }
+    Check("swirl: no jump within a turn", biggest < 0.01f);
+    Check("swirl: none is 0", SwirlAngle(700, Parse(true, "swirl 0")) == 0.0f);
+    // The swirl at full weight blows the world's wind exactly round.
+    Wind game;
+    game.dir[0] = 1.0f;
+    game.speed = 1.0f;
+    game.gust = 1.0f;
+    const Wind quarter = Push(game, 0.0f + SwirlAngle(375, s), 1.0f, 1.0f, s);
+    Check("swirl: the wind a quarter round", Near(Way(quarter), kPi / 2.0f));
+
+    // The hold lasts while the focus is on, then eases as usual.
+    s = Parse(true, "rise 0.5 hold 4 ease 3");
+    Check("hold: no focus is the fixed hold", HoldMs(s, 0) == 4000 && LengthMs(s) == 7500);
+    Check("hold: a short focus keeps the fixed hold", HoldMs(s, 3000) == 4000);
+    Check("hold: a long focus holds on", HoldMs(s, 20500) == 20000);
+    Check("hold: full while the focus is on", Envelope(20000, s, 20500) == 1.0f);
+    Check("hold: then it eases", Envelope(22000, s, 20500) < 1.0f && Envelope(22000, s, 20500) > 0.0f);
+    Check("hold: over 3 s after the focus", !Over(23499, s, 20500) && Over(23500, s, 20500));
+    Check("hold: fixed ignores the focus", HoldMs(Parse(true, "hold 4 hold fixed"), 20500) == 4000);
+    // Toggled on and off: the hold follows where the focus was last seen, with no jump.
+    float last = Envelope(0, s, 0);
+    float jump = 0.0f;
+    for (uint64_t ms = 1; ms <= 30000; ++ms) {
+        const uint64_t focus = ms < 12000 ? ms : 12000;  // on until 12 s
+        const float e = Envelope(ms, s, focus);
+        jump = std::fmax(jump, std::fabs(e - last));
+        last = e;
+    }
+    Check("hold: continuous with a toggled focus", jump < 0.01f);
+    Check("hold: over after the toggled focus", Over(30000, s, 12000));
+
+    // The ring: three points round the eyes, the radius away, below the eyes, a third apart.
+    s = Parse(true, "radius 3 ring 1");
+    const float eye[3] = {1000.0f, 2000.0f, 170.0f};
+    float a[3], b[3], c[3];
+    RingPoint(eye, 0.0f, 0, s, a);
+    RingPoint(eye, 0.0f, 1, s, b);
+    RingPoint(eye, 0.0f, 2, s, c);
+    Check("ring: the first east of Jin", Near(a[0], 1300.0f) && Near(a[1], 2000.0f));
+    Check("ring: below the eyes", Near(a[2], 70.0f) && Near(b[2], 70.0f));
+    auto dist = [&](const float* p) {
+        return std::sqrt((p[0] - eye[0]) * (p[0] - eye[0]) + (p[1] - eye[1]) * (p[1] - eye[1]));
+    };
+    Check("ring: all the radius away", Near(dist(a), 300.0f, 0.01f) && Near(dist(b), 300.0f, 0.01f) &&
+                                           Near(dist(c), 300.0f, 0.01f));
+    Check("ring: a third of a turn apart",
+          Near(std::atan2(b[1] - eye[1], b[0] - eye[0]), 2.0f * kPi / 3.0f, 1e-3f));
+    float d[3];
+    RingPoint(eye, kPi / 2.0f, 0, s, d);
+    Check("ring: turns with the swirl", Near(d[0], 1000.0f, 0.01f) && Near(d[1], 2300.0f, 0.01f));
+}
+
 void TestGameSide() {
     using namespace tsv;
     // The wind's entries are in the blended set's 353, and their types are what is written.
@@ -229,6 +322,7 @@ int main() {
     TestPush();
     TestSane();
     TestMouth();
+    TestSwirlAndRing();
     TestGameSide();
     std::printf("mushin_wind_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

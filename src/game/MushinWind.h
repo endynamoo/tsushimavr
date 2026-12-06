@@ -62,6 +62,21 @@ inline constexpr uint32_t kTimeMostMs = 30000;    // for each of the three
 inline constexpr float kMouthForwardDefault = 12.0f;  // cm in front of the eyes
 inline constexpr float kMouthDownDefault = 9.0f;      // cm below them
 inline constexpr float kMouthMost = 50.0f;
+// The swirl (the owner, bout 207: "more magic, maybe spin leaves and the environment around us
+// like a tornado"): the world's one wind direction turns around Jin, one turn in this long.
+inline constexpr uint32_t kSwirlDefaultMs = 1500;
+inline constexpr uint32_t kSwirlLeastMs = 200;
+inline constexpr uint32_t kSwirlMostMs = 30000;
+// The leaves' ring: the game's effects spawned around Jin, orbiting with the swirl.
+inline constexpr int kMostLeaves = 4;             // effect IDs
+inline constexpr float kRadiusDefault = 300.0f;   // cm from Jin
+inline constexpr float kRadiusLeast = 50.0f;
+inline constexpr float kRadiusMost = 2000.0f;
+inline constexpr float kRingDownDefault = 100.0f;  // cm below the eyes
+inline constexpr float kRingDownMost = 300.0f;
+inline constexpr uint32_t kLeavesEveryDefaultMs = 150;
+inline constexpr uint32_t kLeavesEveryLeastMs = 30;
+inline constexpr int kRingPoints = 3;  // spawned together, evenly round the ring
 
 struct Settings {
     bool on = true;  // on without the file; "off" turns the game's wind and the breath off
@@ -74,7 +89,26 @@ struct Settings {
     uint64_t breath = 0;  // the effect's ID; 0: no breath (none is known yet)
     float mouthForward = kMouthForwardDefault;
     float mouthDown = kMouthDownDefault;
+    uint32_t swirlMs = kSwirlDefaultMs;  // one turn of the wind in this long; 0: no swirl
+    bool holdWhileOn = true;  // the hold lasts while the focus is on ("hold fixed": `hold` only)
+    uint64_t leaves[kMostLeaves] = {};  // the ring's effects; none known by default
+    int leafCount = 0;
+    float radius = kRadiusDefault;      // cm
+    float ringDown = kRingDownDefault;  // cm below the eyes
+    uint32_t leavesEveryMs = kLeavesEveryDefaultMs;
 };
+
+inline bool Same(const Settings& a, const Settings& b) {
+    bool same = a.on == b.on && a.speed == b.speed && a.least == b.least && a.gust == b.gust &&
+                a.riseMs == b.riseMs && a.holdMs == b.holdMs && a.easeMs == b.easeMs &&
+                a.breath == b.breath && a.mouthForward == b.mouthForward &&
+                a.mouthDown == b.mouthDown && a.swirlMs == b.swirlMs &&
+                a.holdWhileOn == b.holdWhileOn && a.leafCount == b.leafCount &&
+                a.radius == b.radius && a.ringDown == b.ringDown &&
+                a.leavesEveryMs == b.leavesEveryMs;
+    for (int i = 0; same && i < kMostLeaves; ++i) same = a.leaves[i] == b.leaves[i];
+    return same;
+}
 
 inline bool Spacing(char ch) {
     return ch == ' ' || ch == ',' || ch == '\t' || ch == '\n' || ch == '\r';
@@ -108,8 +142,11 @@ inline bool Seconds(const std::string& w, uint32_t* ms) {
 }
 
 // Words on any line: "off", "speed 4", "least 6", "gust 2", "rise 0.5", "hold 4", "ease 3"
-// (seconds), "breath <hex>" (the effect's 64-bit ID), "mouth 12 9" (cm forward and
-// down from the eyes). A number out of range leaves the default. No file: on, the defaults.
+// (seconds), "hold fixed" (the hold does not wait for the focus's end), "breath <hex>" (the
+// effect's 64-bit ID), "mouth 12 9" (cm forward and down from the eyes), "swirl 1.5" (seconds a
+// turn; "swirl 0" or "swirl off": none), "leaves <hex>" (up to 4 effect IDs for the ring),
+// "leaves every 0.15" (s), "radius 3" (m), "ring 1" (m below the eyes). A number out of range
+// leaves the default. No file: on, the defaults.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     if (!exists) return s;
@@ -145,6 +182,9 @@ inline Settings Parse(bool exists, const std::string& text) {
         } else if (w == "rise" && next && Seconds(words[i + 1], &ms)) {
             ++i;
             s.riseMs = ms;
+        } else if (w == "hold" && next && words[i + 1] == "fixed") {
+            ++i;
+            s.holdWhileOn = false;
         } else if (w == "hold" && next && Seconds(words[i + 1], &ms)) {
             ++i;
             s.holdMs = ms;
@@ -155,6 +195,31 @@ inline Settings Parse(bool exists, const std::string& text) {
             uint64_t id = 0;
             if (Hex(words[i + 1], &id) && id != ~0ull) s.breath = id;
             ++i;
+        } else if (w == "swirl" && next && (words[i + 1] == "off" || words[i + 1] == "0")) {
+            ++i;
+            s.swirlMs = 0;
+        } else if (w == "swirl" && next && Seconds(words[i + 1], &ms)) {
+            ++i;
+            if (ms >= kSwirlLeastMs && ms <= kSwirlMostMs) s.swirlMs = ms;
+        } else if (w == "leaves" && next && words[i + 1] == "every") {
+            ++i;
+            if (i + 1 < count && Seconds(words[i + 1], &ms)) {
+                ++i;
+                if (ms >= kLeavesEveryLeastMs) s.leavesEveryMs = ms;
+            }
+        } else if (w == "leaves" && next) {
+            uint64_t id = 0;
+            if (Hex(words[i + 1], &id) && id != 0 && id != ~0ull && s.leafCount < kMostLeaves) {
+                s.leaves[s.leafCount++] = id;
+            }
+            ++i;
+        } else if (w == "radius" && next && Number(words[i + 1], &v)) {
+            ++i;
+            const double cm = v * 100.0;
+            if (cm >= kRadiusLeast && cm <= kRadiusMost) s.radius = static_cast<float>(cm);
+        } else if (w == "ring" && next && Number(words[i + 1], &v)) {
+            ++i;
+            if (v * 100.0 <= kRingDownMost) s.ringDown = static_cast<float>(v * 100.0);
         } else if (w == "mouth" && i + 2 < count) {
             double f = 0.0, d = 0.0;
             if (Number(words[i + 1], &f) && Number(words[i + 2], &d) && f <= kMouthMost &&
@@ -180,22 +245,43 @@ inline uint64_t LengthMs(const Settings& s) {
     return static_cast<uint64_t>(s.riseMs) + s.holdMs + s.easeMs;
 }
 
-// How much of the gust there is `sinceMs` after it began: up smoothly over `rise`, full for
-// `hold`, down smoothly over `ease`, then 0. Continuous: no jump in the wind at any edge.
-inline float Envelope(uint64_t sinceMs, const Settings& s) {
+// The hold: `hold`, or longer while the focus stays on (a toggled Mushin has no timer): until
+// `focusMs` after the gust began, the last moment the focus was seen on (0: never seen).
+inline uint64_t HoldMs(const Settings& s, uint64_t focusMs) {
+    const uint64_t held = s.holdWhileOn && focusMs > s.riseMs ? focusMs - s.riseMs : 0;
+    return held > s.holdMs ? held : s.holdMs;
+}
+
+// How much of the gust there is `sinceMs` after it began: up smoothly over `rise`, full for the
+// hold (HoldMs), down smoothly over `ease`, then 0. Continuous: no jump in the wind at any edge.
+// All in real milliseconds (GetTickCount64): the gust's own timing is never slowed.
+inline float Envelope(uint64_t sinceMs, const Settings& s, uint64_t focusMs) {
     if (sinceMs < s.riseMs) {
         return Smooth(static_cast<float>(sinceMs) / static_cast<float>(s.riseMs));
     }
     sinceMs -= s.riseMs;
-    if (sinceMs < s.holdMs) return 1.0f;
-    sinceMs -= s.holdMs;
+    const uint64_t hold = HoldMs(s, focusMs);
+    if (sinceMs < hold) return 1.0f;
+    sinceMs -= hold;
     if (sinceMs < s.easeMs) {
         return 1.0f - Smooth(static_cast<float>(sinceMs) / static_cast<float>(s.easeMs));
     }
     return 0.0f;
 }
+inline float Envelope(uint64_t sinceMs, const Settings& s) { return Envelope(sinceMs, s, 0); }
 
-inline bool Over(uint64_t sinceMs, const Settings& s) { return sinceMs >= LengthMs(s); }
+inline bool Over(uint64_t sinceMs, const Settings& s, uint64_t focusMs) {
+    return sinceMs >= s.riseMs + HoldMs(s, focusMs) + s.easeMs;
+}
+inline bool Over(uint64_t sinceMs, const Settings& s) { return Over(sinceMs, s, 0); }
+
+// The swirl's turn `sinceMs` into the gust (radians, counterclockwise seen from above, Z up), in
+// [0, 2 pi); 0 without a swirl. Added to the gaze's heading, the world's wind goes round Jin.
+inline float SwirlAngle(uint64_t sinceMs, const Settings& s) {
+    if (!s.swirlMs) return 0.0f;
+    const uint64_t in = sinceMs % s.swirlMs;
+    return 2.0f * 3.14159265358979f * static_cast<float>(in) / static_cast<float>(s.swirlMs);
+}
 
 // --- The wind --------------------------------------------------------------------------------
 
@@ -244,6 +330,30 @@ inline Wind Push(const Wind& game, float heading, float weight, float strength, 
     out.speed = game.speed + (peak - game.speed) * w;
     out.gust = game.gust * (1.0f + (s.gust - 1.0f) * w);
     return out;
+}
+
+// The swirl's wind: Push's speed and gusts, but the way is `way` itself at any weight over 0
+// (the game's length kept). Turning toward a way that goes round would flip at the far side (the
+// shorter arc changes sides), so while the swirl runs the way is not blended: it takes the gaze
+// at the gust's first frame and leaves it at its last, both when the speed is the game's own.
+inline Wind PushSwirl(const Wind& game, float way, float weight, float strength,
+                      const Settings& s) {
+    Wind out = Push(game, way, weight, strength, s);
+    if (!(weight * strength > 0.0f) || !std::isfinite(way)) return out;
+    const float len = std::sqrt(game.dir[0] * game.dir[0] + game.dir[1] * game.dir[1]);
+    const float keep = len > 1.0e-4f && std::isfinite(len) ? len : 1.0f;
+    out.dir[0] = std::cos(way) * keep;
+    out.dir[1] = std::sin(way) * keep;
+    return out;
+}
+
+// The leaves' ring: point `k` of kRingPoints, `radius` cm round the eyes' xy at `angle` (the
+// swirl's) plus k thirds of a turn, `ringDown` cm below the eyes.
+inline void RingPoint(const float eye[3], float angle, int k, const Settings& s, float out[3]) {
+    const float a = angle + 2.0f * kPi * static_cast<float>(k) / static_cast<float>(kRingPoints);
+    out[0] = eye[0] + std::cos(a) * s.radius;
+    out[1] = eye[1] + std::sin(a) * s.radius;
+    out[2] = eye[2] - s.ringDown;
 }
 
 // The breath's place: the eyes' position, `forward` cm along the level gaze and `down` cm lower

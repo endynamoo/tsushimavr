@@ -15,6 +15,7 @@
 #include "game/CameraProbe.h"
 #include "game/GameSound.h"
 #include "game/Mushin.h"
+#include "game/MushinLayers.h"
 #include "game/MushinWind.h"
 #include "game/RealHit.h"
 #include "game/Standoff.h"
@@ -196,6 +197,12 @@ std::atomic<float> g_gustHeading{0.0f};
 std::atomic<float> g_gustStrength{0.0f};
 std::atomic<bool> g_breathPending{false};
 std::atomic<uint64_t> g_lastBlend{0};  // the environment's blend last seen (the steady hook)
+// The game's thread only (ApplyWind): the last moment of this gust the focus was seen on (ms
+// after the gust began; the hold lasts that long), and the leaves' ring.
+uint64_t g_gustFocusMs = 0;
+uint64_t g_gustFor = 0;  // the gust these belong to (its start)
+uint64_t g_lastLeavesMs = 0;
+uint32_t g_leafSpawns = 0;
 
 mushinwind::Settings WindSettings() {
     std::lock_guard lock(g_windLock);
@@ -279,6 +286,36 @@ void Breathe(uintptr_t base, const mushinwind::Settings& s, float heading) {
         at[1], at[2], s.mouthForward);
 }
 
+// The game's thread: the leaves' ring (mushin_wind.txt "leaves <hex>"), every `leaves every`
+// while the gust is strong: kRingPoints of the game's effects round Jin, `radius` away, at the
+// swirl's angle, so the ring turns with the wind.
+void Leaves(uintptr_t base, const mushinwind::Settings& s, float angle, float weight,
+            uint64_t since) {
+    if (s.leafCount <= 0 || weight < 0.5f) return;
+    if (g_lastLeavesMs && since - g_lastLeavesMs < s.leavesEveryMs) return;
+    g_lastLeavesMs = since ? since : 1;
+    const uintptr_t jin = Jin(base);
+    camera::EyePose eye{};
+    if (!jin || !camera::GetEyePose(&eye) || GetTickCount64() - eye.tickMs >= 1000 ||
+        !TriggerCode(base)) {
+        return;
+    }
+    int played = 0;
+    for (int k = 0; k < mushinwind::kRingPoints; ++k) {
+        alignas(16) float at[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        mushinwind::RingPoint(eye.position, angle, k, s, at);
+        const uint64_t id = s.leaves[(g_leafSpawns + k) % s.leafCount];
+        if (CallTriggerAt(base, jin, id, at)) ++played;
+    }
+    if (g_leafSpawns == 0) {
+        Log("%s: wind: the leaves' ring: %d of %d effects played %.1f m round Jin (first ID %llX), "
+            "every %.2f s while the gust is strong",
+            kName, played, mushinwind::kRingPoints, s.radius / 100.0f,
+            static_cast<unsigned long long>(s.leaves[0]), s.leavesEveryMs / 1000.0);
+    }
+    g_leafSpawns += mushinwind::kRingPoints;
+}
+
 // The focus's start: the haptic burst, and the gust along the gaze for the game's thread.
 void WindBurst(float strength) {
     if (!(strength > 0.0f)) return;
@@ -302,10 +339,11 @@ void WindBurst(float strength) {
     g_breathPending.store(true, std::memory_order_relaxed);
     g_gustStart.store(now, std::memory_order_relaxed);
     Log("%s: effect: WIND from Jin along his gaze (%.0f deg), strength %.2f: the world's wind "
-        "speed x%.1f (at least %.1f), gusts x%.1f, up in %.1f s, held %.1f s, back to the game's "
-        "in %.1f s%s",
+        "speed x%.1f (at least %.1f), gusts x%.1f, up in %.1f s, held %.1f s%s, back to the "
+        "game's in %.1f s, %s%s",
         kName, heading * 180.0f / mushinwind::kPi, strength, s.speed, s.least, s.gust,
-        s.riseMs / 1000.0, s.holdMs / 1000.0, s.easeMs / 1000.0,
+        s.riseMs / 1000.0, s.holdMs / 1000.0, s.holdWhileOn ? " or while the focus is on" : "",
+        s.easeMs / 1000.0, s.swirlMs ? "swirling round Jin" : "no swirl",
         blend && now - blend < 1000 ? ""
                                     : " (the environment's blend not seen: is the steady hook "
                                       "in? Without it the game's wind is not changed)");
@@ -458,10 +496,7 @@ void SetWindSettings(bool exists, const std::string& text) {
         was = g_windSettings;
         g_windSettings = s;
     }
-    if (logged && was.on == s.on && was.speed == s.speed && was.least == s.least &&
-        was.gust == s.gust && was.riseMs == s.riseMs && was.holdMs == s.holdMs &&
-        was.easeMs == s.easeMs && was.breath == s.breath && was.mouthForward == s.mouthForward &&
-        was.mouthDown == s.mouthDown) {
+    if (logged && mushinwind::Same(was, s)) {
         return;
     }
     logged = true;
@@ -470,9 +505,20 @@ void SetWindSettings(bool exists, const std::string& text) {
         return;
     }
     Log("%s: mushin_wind.txt%s: the focus's start blows the world's wind along Jin's gaze: speed "
-        "x%.1f (at least %.1f), gusts x%.1f, up %.1f s, held %.1f s, eased back %.1f s; breath %s",
+        "x%.1f (at least %.1f), gusts x%.1f, up %.1f s, held %.1f s%s, eased back %.1f s; breath "
+        "%s",
         kName, exists ? "" : " (none: the defaults)", s.speed, s.least, s.gust, s.riseMs / 1000.0,
-        s.holdMs / 1000.0, s.easeMs / 1000.0, s.breath ? "an effect ID is set" : "none (no ID)");
+        s.holdMs / 1000.0, s.holdWhileOn ? " or while the focus is on" : "",
+        s.easeMs / 1000.0, s.breath ? "an effect ID is set" : "none (no ID)");
+    Log("%s: mushin_wind.txt: the swirl %s; the leaves' ring %s (%d IDs), %.1f m round Jin, %.1f "
+        "m below the eyes, every %.2f s",
+        kName, s.swirlMs ? "on" : "off (\"swirl 0\")",
+        s.leafCount ? "on" : "off (no \"leaves <hex>\")", s.leafCount, s.radius / 100.0f,
+        s.ringDown / 100.0f, s.leavesEveryMs / 1000.0);
+    if (s.swirlMs) {
+        Log("%s: mushin_wind.txt: the wind turns round Jin once every %.2f s", kName,
+            s.swirlMs / 1000.0);
+    }
 }
 
 void ApplyWind(uint8_t* set) {
@@ -487,11 +533,23 @@ void ApplyWind(uint8_t* set) {
     const mushinwind::Settings s = WindSettings();
     const float heading = g_gustHeading.load(std::memory_order_relaxed);
     const uint64_t since = now >= start ? now - start : 0;
-    if (!s.on || mushinwind::Over(since, s)) {
+    if (g_gustFor != start) {
+        g_gustFor = start;
+        g_gustFocusMs = 0;
+        g_lastLeavesMs = 0;
+        g_leafSpawns = 0;
+    }
+    // The hold lasts while the focus is on (a toggled Mushin has no timer): real time, as all
+    // of the gust's timing (GetTickCount64), never the game's slowed clock.
+    if (s.holdWhileOn && Active()) g_gustFocusMs = since;
+    if (!s.on || mushinwind::Over(since, s, g_gustFocusMs)) {
         // Only the starter of this gust clears it (a new focus may have begun meanwhile).
         uint64_t expected = start;
         if (g_gustStart.compare_exchange_strong(expected, 0, std::memory_order_relaxed)) {
-            Log("%s: wind: back to the game's own after %.1f s", kName, since / 1000.0);
+            Log("%s: wind: back to the game's own after %.1f s (held %.1f s; the focus was on "
+                "until %.1f s; %u leaves spawned)",
+                kName, since / 1000.0, mushinwind::HoldMs(s, g_gustFocusMs) / 1000.0,
+                g_gustFocusMs / 1000.0, g_leafSpawns);
         }
         return;
     }
@@ -526,9 +584,12 @@ void ApplyWind(uint8_t* set) {
         }
         return;
     }
-    const float weight = mushinwind::Envelope(since, s);
-    const mushinwind::Wind out = mushinwind::Push(
-        game, heading, weight, g_gustStrength.load(std::memory_order_relaxed), s);
+    const float weight = mushinwind::Envelope(since, s, g_gustFocusMs);
+    // The swirl: the world's one wind direction turns round Jin from his gaze.
+    const float way = heading + mushinwind::SwirlAngle(since, s);
+    const float strength = g_gustStrength.load(std::memory_order_relaxed);
+    const mushinwind::Wind out = s.swirlMs ? mushinwind::PushSwirl(game, way, weight, strength, s)
+                                           : mushinwind::Push(game, way, weight, strength, s);
     std::memcpy(dirAt, out.dir, sizeof(out.dir));
     std::memcpy(speedAt, &out.speed, 4);
     std::memcpy(gustAt, &out.gust, 4);
@@ -542,9 +603,11 @@ void ApplyWind(uint8_t* set) {
     }
     if (weight >= 1.0f && loggedPeak != start) {
         loggedPeak = start;
-        Log("%s: wind: full: (%.2f, %.2f), speed %.2f, gusts %.2f", kName, out.dir[0], out.dir[1],
-            out.speed, out.gust);
+        Log("%s: wind: full: (%.2f, %.2f), speed %.2f, gusts %.2f, %s", kName, out.dir[0],
+            out.dir[1], out.speed, out.gust,
+            s.swirlMs ? "swirling round Jin" : "no swirl (mushin_wind.txt \"swirl 0\")");
     }
+    Leaves(base, s, way, weight, since);
 }
 
 void SetGuardCut(bool on) {
@@ -713,7 +776,12 @@ void JinTime(float focusScale) {
     static float heldFactor = 1.0f;
     static uint64_t heldAt = 0;
     static uint64_t loggedFail = 0;
-    const float want = JinFactor(focusScale, g_jinShare.load(std::memory_order_relaxed));
+    // The other layers (the wind, ...) take their factor from the same scale, on this thread.
+    LayersTime(focusScale);
+    // mushin_layers.txt "jin slow": Jin is slowed with the world (no dilation on him).
+    const float share =
+        LayerReal(mushinlayers::kJin) ? g_jinShare.load(std::memory_order_relaxed) : 0.0f;
+    const float want = JinFactor(focusScale, share);
     if (!held && !(want > 1.0f)) {
         return;  // the usual frame: nothing slowed, nothing on him
     }

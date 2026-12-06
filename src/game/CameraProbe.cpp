@@ -15922,6 +15922,20 @@ void ControlThread() {
             }
             mushin::SetWindSettings(exists, text);
         }
+        // mushin_layers.txt: which systems keep real time in Mushin's focus (MushinLayers.h);
+        // the defaults without it (Jin, the wind and the leaves real, the rest slowed).
+        {
+            std::ifstream file(g_dir + L"mushin_layers.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            mushin::SetLayers(exists, text);
+        }
         // Mushin is locked only on a new game: the owner wants it to come after the first
         // mission's flashback teaches the standoff. A new game is told by the intro's big
         // battle (HordeBigBattle, Komoda beach) being fought before any standoff this session;
@@ -17088,6 +17102,9 @@ void Start(const std::wstring& moduleDir) {
                     sizeof(steady::kBlendDoneBytes)) == 0) {
         g_steadyHook = safetyhook::create_mid(base + steady::kBlendDoneOffset, &OnSteadyBlend);
     }
+    // Optional (MushinLayers.h): the systems' time steps that keep real time in Mushin's focus.
+    // Each site's bytes are checked; they do nothing outside the focus.
+    mushin::InstallLayers(reinterpret_cast<uintptr_t>(base));
     // Optional (ViewNear.h): the near plane of the mod's views.
     if (std::memcmp(base + viewnear::kSetNearOffset, viewnear::kSetNearBytes,
                     sizeof(viewnear::kSetNearBytes)) == 0) {

@@ -139,6 +139,10 @@ void TestDebug() {
     // switch (its words tune it, "off" turns it off), not a setting or a diagnostic.
     Check("dev: mushin_wind.txt", InList(DevSwitches(), L"mushin_wind.txt") &&
                                       !FindDebug(L"mushin_wind.txt") && !Find(L"mushin_wind.txt"));
+    // Mushin's layers (MushinLayers.h): the defaults without the file, so a development switch.
+    Check("dev: mushin_layers.txt", InList(DevSwitches(), L"mushin_layers.txt") &&
+                                        !FindDebug(L"mushin_layers.txt") &&
+                                        !Find(L"mushin_layers.txt"));
     // The presets.
     Check("presets: four", DebugPresets().size() == 4);
     for (const DebugPreset& p : DebugPresets()) {

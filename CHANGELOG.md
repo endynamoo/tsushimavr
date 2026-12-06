@@ -6,6 +6,38 @@ has releases.
 
 ## [Unreleased]
 
+### Mushin's layers: the wind, Jin and his cloth keep real time; the wind swirls round Jin (not tested in the headset yet)
+
+- **Why** (bout 206): the gust ran and Jin was at real speed, but the owner did not see the
+  wind: the focus's slow motion slowed the wind's own clock too, so the gust played in slow
+  motion. The owner: "we need layers of exclusion or inclusion and we need to separate the wind
+  and Jin from everything."
+- **`mushin_layers.txt`** (a development switch; the defaults without it): one line per layer,
+  `<layer> slow|real`, for `jin`, `wind`, `leaves`, `particles`, `cloth`, `weather`, `audio`,
+  `enemies` and `projectiles`. Defaults: Jin, the wind and the leaves real, the rest slowed.
+  In the launcher's development list and removed by `tools/uninstall.ps1`.
+- **Found statically** how the slowed time reaches each system (docs/MUSHIN.md "Layers"), and
+  split where its time step is one read: **the wind** (`+0x65C2E2`, `+0x65C3BE`: the wind's
+  time, the vegetation's sway, the gusts and the gust maps' travel, all on the clock's channel
+  E), **the cloth** (`+0x57E100`; Jin's own cloth follows the jin layer, as his dilation does
+  not reach it), **the time of day** (`+0x65A762`) and **the sound's clock-speed RTPCs**
+  (`+0x5BA8E5`, `+0x5BA925`, `global_clock_speed` and `cutscene_clock_speed`). A mid hook
+  multiplies that dt (or scale) by Jin's factor, 1/scale, only in Mushin's focus and only while
+  the game's thread renews it; 16 bytes are checked at each site, and a layer whose site differs
+  stays slowed. Leaves, other particles, enemies, projectiles, the clouds and the scripted
+  weather are logged as "not separable yet", each with its reason and the way to do it.
+- **The swirl** (bout 207: "more magic, maybe spin leaves and the environment around us like a
+  tornado"): during the gust the world's wind turns round Jin, one turn every 1.5 real seconds
+  (`swirl` in `mushin_wind.txt`). **The leaves' ring**: three of the game's effects every 0.15 s
+  in a ring 3 m round Jin that turns with the swirl (`leaves <hex>`, `leaves every`, `radius`,
+  `ring`); off until a leaf effect's ID is known (none is in the code). **The gust's hold lasts
+  while the focus is on** (a toggled Mushin keeps its wind; `hold fixed` for the old 4 s). The
+  gust's timing is real time (GetTickCount64): checked.
+- **`mushin_layers_selftest`** (new): the table's lines, comments and other words, `off`, bad
+  lines, the defaults, the factor and the sane dt, each layer's decision, the cloth's rule and
+  each site's bytes (a load of a clock channel's dt into the register the hook scales).
+  **`mushin_wind_selftest`**: the swirl, the ring and the hold that waits for the focus.
+
 ### Mushin's wind: the focus's start blows the world's wind along Jin's gaze (not tested in the headset yet)
 
 - **The owner's request** (2026-12-06): "an effect that blows wind out your mouth and all the
