@@ -264,9 +264,13 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"riding_hide.txt", L"training_mode.txt",
         L"eye_anchor.txt", L"eye_sphere_hide.txt",  // the eye anchor: its numbers, and the head hidden by its sphere (docs/EYE-ANCHOR.md)
         L"unsupported_build.txt", L"view_patch.txt",
+        L"native_stereo.txt",  // both eyes from the middle view and its depth (docs/NATIVE-STEREO.md)
         L"cutscene_dof.txt",  // the game's depth of field in Jin's eyes in cutscenes (SteadyRender.h)
         L"view_near.txt",  // the near plane of the mod's views, on at 15 cm without it (ViewNear.h)
         L"sneak.txt",  // the crouch keeper's numbers, on without it (docs/SNEAK.md)
+        L"lean_body.txt",  // the spine lean's limit and fade, and the eye's guard, on without it (docs/LEAN-AND-BODY.md)
+        L"collar.txt",  // the cap over Jin's neck opening, on without it (docs/LEAN-AND-BODY.md)
+        L"body_cull.txt",  // his head shown, only what is in the view cone hidden; off without it (docs/BODY-CULL-PLAN.md)
     };
     return all;
 }

@@ -48,6 +48,7 @@
 #include "platform/PageGuard.h"
 #include "platform/DrawTrace.h"
 #include "render/HudSplit.h"
+#include "render/MainDepth.h"
 #include "platform/FocusGuard.h"
 #include "platform/PatternScan.h"
 #include "platform/VTable.h"
@@ -1528,6 +1529,7 @@ HRESULT STDMETHODCALLTYPE HookCreateCommandList(ID3D12Device* self, UINT nodeMas
         InstallCommandListVtable(static_cast<IUnknown*>(*out));
         drawtrace::HookList(static_cast<IUnknown*>(*out));
         hudsplit::HookList(static_cast<IUnknown*>(*out));
+        maindepth::HookList(static_cast<IUnknown*>(*out));  // native_stereo.txt at start only
     }
     return hr;
 }
@@ -1612,6 +1614,7 @@ void InstallDeviceVtable(ID3D12Device* device) {
     }
     drawtrace::HookDevice(device);
     hudsplit::HookDevice(device);
+    maindepth::HookDevice(device);  // native_stereo.txt at start only
 
     patched = true;
 }
@@ -2049,6 +2052,7 @@ bool Start() {
     if (!crash::SafeMode()) {
         drawtrace::Init(g_dir);
         hudsplit::Init(g_dir);  // the HUD split (render/HudSplit.h): before the device
+        maindepth::Init(g_dir);  // native stereo (docs/NATIVE-STEREO.md): off without the file
     }
 
     HMODULE systemD3D12 = LoadLibraryExW(L"C:\\Windows\\System32\\d3d12.dll", nullptr,

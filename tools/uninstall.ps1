@@ -79,7 +79,7 @@ $names = @(
     # the mod's pipelines it leaves out (after a crash in the driver's shader compiler, or by hand)
     'no_highlight_pipeline.txt', 'no_sparks_pipeline.txt', 'no_panel_pipeline.txt',
     'no_gadget_meshes_pipeline.txt', 'no_hud_pipeline.txt', 'no_calibration_panel_pipeline.txt', 'no_vignette_pipeline.txt', 'no_skip_ring_pipeline.txt',
-    'no_controller_overlay_pipeline.txt', 'no_vr_menu_pipeline.txt',
+    'no_controller_overlay_pipeline.txt', 'no_vr_menu_pipeline.txt', 'no_stereo_reproject_pipeline.txt',
     # the NVIDIA driver's threads keep their own stacks (platform/DriverStack.h)
     'no_driver_stack_fix.txt',
     # settings (docs/LAUNCHER-SETTINGS.md), and the launcher's own
@@ -125,8 +125,8 @@ $names = @(
     'first_person_cameras.txt', 'guard_break.txt', 'guard_react.txt', 'hit_kind.txt',
     'hit_log.txt', 'hit_tag.txt', 'horse_call.txt', 'horse_gaze_steer.txt', 'melee_tags.txt',
     'pair_react.txt', 'parry_swing.txt', 'parry_timing.txt', 'plan_probe.txt',
-    'react_browse.txt', 'react_solo.txt', 'record_states.txt', 'ride_camera.txt', 'camera_legacy.txt', 'eye_anchor.txt', 'eye_sphere_hide.txt', 'sneak.txt',
-    'ride_steer.txt', 'draw_trace.txt', 'standoff_probe.txt', 'reins.txt', 'no_rein_mount.txt', 'rein_mount.txt', 'gadget_probe.txt', 'fake_guard.txt', 'fake_events.txt', 'pair_trace.txt', 'enemy_dodge.txt', 'guard_window_block.txt', 'wave_trace.txt', 'dxbc_shaders.txt',
+    'react_browse.txt', 'react_solo.txt', 'record_states.txt', 'ride_camera.txt', 'camera_legacy.txt', 'eye_anchor.txt', 'eye_sphere_hide.txt', 'sneak.txt', 'lean_body.txt', 'collar.txt', 'body_cull.txt',
+    'ride_steer.txt', 'draw_trace.txt', 'native_stereo.txt', 'standoff_probe.txt', 'reins.txt', 'no_rein_mount.txt', 'rein_mount.txt', 'gadget_probe.txt', 'fake_guard.txt', 'fake_events.txt', 'pair_trace.txt', 'enemy_dodge.txt', 'guard_window_block.txt', 'wave_trace.txt', 'dxbc_shaders.txt',
     'blade_layers.txt',
     # diagnostics of the launcher's Debug tab (docs/DEBUG-TOOLS.md), and what they record
     'combat_trace.txt', 'miss_mark.txt', 'sync_marks.txt', 'enemy_census.txt', 'jin_states.txt',

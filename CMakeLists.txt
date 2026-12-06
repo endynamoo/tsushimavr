@@ -63,6 +63,8 @@ add_library(tsushimavr SHARED
     src/render/VrMenuPanel.cpp
     src/render/GadgetMesh.cpp
     src/render/GameDepthCopy.cpp
+    src/render/MainDepth.cpp
+    src/render/StereoReproject.cpp
     src/render/Sparks.cpp
     src/render/Vignette.cpp
     src/render/ControllerPainter.cpp
@@ -88,7 +90,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette skip_ring controller_overlay vr_menu)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -450,6 +452,45 @@ target_include_directories(sneak_selftest PRIVATE src)
 target_compile_options(sneak_selftest PRIVATE /permissive- /utf-8 /W3)
 target_compile_definitions(sneak_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 set_target_properties(sneak_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the spine lean's limit, fade and ease and the eye's guard
+# (src/game/LeanBody.h, docs/LEAN-AND-BODY.md). Run:
+#   build\bin\lean_body_selftest.exe
+add_executable(lean_body_selftest tests/lean_body_selftest.cpp)
+target_include_directories(lean_body_selftest PRIVATE src)
+target_compile_options(lean_body_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(lean_body_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(lean_body_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the view cone cull of Jin's own body (src/game/BodyCull.h,
+# docs/BODY-CULL-PLAN.md). Run:
+#   build\bin\body_cull_selftest.exe
+add_executable(body_cull_selftest tests/body_cull_selftest.cpp)
+target_include_directories(body_cull_selftest PRIVATE src)
+target_compile_options(body_cull_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(body_cull_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(body_cull_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the cap over Jin's neck opening (src/game/CollarCap.h,
+# docs/LEAN-AND-BODY.md). Run:
+#   build\bin\collar_cap_selftest.exe
+add_executable(collar_cap_selftest tests/collar_cap_selftest.cpp)
+target_include_directories(collar_cap_selftest PRIVATE src)
+target_compile_options(collar_cap_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(collar_cap_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(collar_cap_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -1048,6 +1089,23 @@ target_compile_definitions(game_depth_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMIN
 target_compile_options(game_depth_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(game_depth_selftest PRIVATE d3d12 d3dcompiler dxgi ole32)
 set_target_properties(game_depth_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for native stereo by depth reprojection (render/NativeStereo.h,
+# render/StereoReproject.h, shaders/stereo_reproject.hlsl, docs/NATIVE-STEREO.md): the switch's text,
+# the warp's math, and both eyes drawn from a middle view and its depth on the software device. Run:
+#   build\bin\stereo_reproject_selftest.exe          (TSV_D3D12_DEBUG=1: with the debug layer)
+add_executable(stereo_reproject_selftest tests/stereo_reproject_selftest.cpp
+               src/render/StereoReproject.cpp src/render/ShaderSet.cpp)
+target_include_directories(stereo_reproject_selftest PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(stereo_reproject_selftest tsv_shaders)
+target_compile_definitions(stereo_reproject_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(stereo_reproject_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(stereo_reproject_selftest PRIVATE d3d12 d3dcompiler dxgi)
+set_target_properties(stereo_reproject_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

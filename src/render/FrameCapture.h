@@ -26,6 +26,7 @@ struct RenderedView {
     float tanH = 0.0f;  // half-angle tangents of the rendered frustum
     float tanV = 0.0f;
     float aspect = 0.0f;  // shape of the 3D view's region in the window
+    float nearCm = 0.0f;  // the view's near plane when posed (ViewNear.h), cm; 0 = unknown
     uint64_t pair = 0;    // stereo pair number, 0 = mono
     int eye = 0;          // 0 left, 1 right; only meaningful when pair != 0
     glow::Glow scabbard;  // its highlight, where it is in this image
@@ -51,6 +52,7 @@ struct Frame {
     // The slot holds the world without the UI (HudSplitRules.h CleanWorld): the eyes may get
     // the UI pass's own pixels drawn over it again, out of a fight (xr/WorldUi.h).
     bool clean = false;
+    bool depth = false;  // the game's main depth of the same frame is in SlotDepth (native stereo)
     RenderedView view;
 };
 
@@ -96,6 +98,10 @@ bool Acquire(ID3D12Device* device, ID3D12DescriptorHeap* heap, uint32_t descript
 // The image in a slot Acquire returned (held until its next call), or null: shader-readable,
 // for the gadget meshes' light (gadgetmesh::Draw).
 ID3D12Resource* SlotTexture(int slot);
+// The game's main depth of the image in that slot (R32_TYPELESS, read as R32_FLOAT, in
+// PIXEL_SHADER_RESOURCE), copied at the same present as its colour when native_stereo.txt asks for
+// it (render/MainDepth.h, docs/NATIVE-STEREO.md); null if the slot's frame has none.
+ID3D12Resource* SlotDepth(int slot);
 
 struct Stats {
     uint64_t submitted = 0;

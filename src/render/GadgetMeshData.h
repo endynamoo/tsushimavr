@@ -27,10 +27,13 @@ namespace tsv::gadgetmesh {
 // alpha 0 into the meshes' depth, so his body hides a gadget behind it (the owner, bout 115:
 // "it needs to draw itself with the correct Z-depth"; the game's own depth is for the beta).
 // They are always the ones built here: a file's shapes of those ids are skipped.
+//
+// kCollarCap (a dark ball of radius 1, scaled flat by a Placed's axes) is seen: it covers Jin's
+// neck opening while his head is hidden (game/CollarCap.h, collar.txt). Built here too.
 enum Shape { kGourd = 0, kKunai, kSticky, kSmoke, kKunaiWorn, kOccluderBall, kOccluderTube,
-             kShapes };
-inline constexpr int kFirstOccluder = kOccluderBall;
-inline bool IsOccluder(int shape) { return shape >= kFirstOccluder && shape < kShapes; }
+             kCollarCap, kShapes };
+inline constexpr int kFirstOccluder = kOccluderBall;  // a file's shapes from here are skipped
+inline bool IsOccluder(int shape) { return shape == kOccluderBall || shape == kOccluderTube; }
 
 struct Vertex {
     float p[3];   // cm
@@ -328,6 +331,13 @@ inline void Build(std::vector<Vertex>* out, Range ranges[kShapes]) {
         Cylinder(1.0f, 0.0f, 1.0f, 12, none, out);
         ranges[kOccluderTube].count =
             static_cast<uint32_t>(out->size()) - ranges[kOccluderTube].first;
+    }
+    // The collar's cap: the dark cloth under his armour.
+    {
+        const float cloth[3] = {0.09f, 0.09f, 0.11f};
+        ranges[kCollarCap].first = static_cast<uint32_t>(out->size());
+        Sphere(1.0f, 0.0f, 20, 10, cloth, out);
+        ranges[kCollarCap].count = static_cast<uint32_t>(out->size()) - ranges[kCollarCap].first;
     }
 }
 
