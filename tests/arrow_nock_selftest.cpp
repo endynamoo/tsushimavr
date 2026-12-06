@@ -1,5 +1,6 @@
 // Offline checks for the nocked arrow (src/game/ArrowNock.h): the rest between the fingers,
-// the pivot and its limit, the arrow laid on its line, the aim from that line, the lock-in and
+// the pivot and its limit, the arrow laid on its line and solved from its anchors (the nock at
+// the hand, the front on the rest, bout 198), the aim from that line, the lock-in and
 // the draw's range (eased, rising with the pull, with no jump at the nock or the loose), the
 // axes learned from the game's draw, and the bow posed by the hand.
 //
@@ -163,9 +164,18 @@ void TestPivot() {
         Check("pivot: a hand on the rest and no bow's line: none",
               !nock::Pivot(rest, close, nullptr, limit, &line));
         const float ahead[3] = {60.0f, 0.0f, 0.0f};
-        Check("pivot: a hand in front of the bow: the bow's line",
+        Check("pivot: a hand in front of the bow: the bow's line, drawn 0, the nock on the rest",
               nock::Pivot(rest, ahead, bow, limit, &line) && Angle(line.dir, bow) < 1e-5f &&
-                  line.depth < 0.0f);
+                  line.depth == 0.0f && line.front && Near(line.nock[0], rest[0], 1e-4f) &&
+                  Near(line.nock[1], rest[1], 1e-4f) && Near(line.nock[2], rest[2], 1e-4f));
+        // In front and off to the side, past the limit: still never a backward draw.
+        const float aheadSide[3] = {40.0f, 30.0f, 10.0f};
+        Check("pivot: in front and to the side: drawn 0, never negative",
+              nock::Pivot(rest, aheadSide, bow, limit, &line) && line.depth == 0.0f &&
+                  line.front);
+        const float behind[3] = {-60.0f, 0.0f, 0.0f};
+        Check("pivot: back behind the bow: drawn again, not front",
+              nock::Pivot(rest, behind, bow, limit, &line) && line.depth > 59.0f && !line.front);
         const float wild[3] = {std::nanf(""), 0.0f, 0.0f};
         Check("pivot: not a number", !nock::Pivot(rest, wild, bow, limit, &line));
     }
@@ -336,11 +346,194 @@ void TestLayArrow() {
     Check("lay: a scaled joint is left alone", !nock::LayArrow(squashed, axis, hand, line, laid));
 }
 
+// How far `point` is from the arrow's own line (its joint `m`, its length `axis`).
+float OffArrow(const float m[16], const float axis[3], const float point[3]) {
+    float along[3], across[3];
+    nock::FromJoint(m, axis, along);
+    nock::Normalize(along);
+    const float to[3] = {point[0] - m[12], point[1] - m[13], point[2] - m[14]};
+    nock::Cross(to, along, across);
+    return nock::Length(across);
+}
+
+// Where along the arrow (cm from its joint, toward the tip) `point` is.
+float AlongArrow(const float m[16], const float axis[3], const float point[3]) {
+    float along[3];
+    nock::FromJoint(m, axis, along);
+    nock::Normalize(along);
+    const float to[3] = {point[0] - m[12], point[1] - m[13], point[2] - m[14]};
+    return nock::Dot(to, along);
+}
+
+// Bout 198 ("the front of the arrow lost its anchor"): the arrow solved from its two anchors,
+// the nock at the draw hand and the front on the rest, whatever posed the arms.
+void TestSolveArrow() {
+    const float axis[3] = {1.0f, 0.0f, 0.0f};
+    const float rest[3] = {0.0f, 0.0f, 150.0f};
+    const float bow[3] = {1.0f, 0.0f, 0.0f};
+    const float hand[3] = {-60.0f, -4.0f, 152.0f};  // the right index knuckle, drawn 60 cm
+    nock::Line line;
+    Check("solve: a line", nock::Pivot(rest, hand, bow, 12.0f * kDeg, &line));
+    // The arrow as the right hand holds it: the game's grip (a few cm off the knuckle, turned
+    // and tilted), and the same hand posed differently (the game's share of the arms).
+    const float place[3] = {-63.0f, -2.0f, 149.0f};
+    float held[16], other[16];
+    Turned(25.0f * kDeg, 15.0f * kDeg, place, held);
+    const float otherPlace[3] = {-50.0f, 10.0f, 140.0f};
+    Turned(-40.0f * kDeg, -30.0f * kDeg, otherPlace, other);
+    float solved[16], solvedOther[16], slid = -1.0f;
+    Check("solve: made", nock::SolveArrow(held, axis, hand, rest, line, 0.0f, solved, &slid));
+    Check("solve: rigid", tsv::nativesword::Rigid(solved));
+    Check("solve: the reach not known, nothing slid", slid == 0.0f);
+    Check("solve: the front on the rest (the rest on the arrow's line)",
+          OffArrow(solved, axis, rest) < 1e-2f);
+    Check("solve: the nock on the arrow's line", OffArrow(solved, axis, line.nock) < 1e-2f);
+    Check("solve: the rest ahead of the nock",
+          AlongArrow(solved, axis, rest) > AlongArrow(solved, axis, line.nock) + 50.0f);
+    float along[3];
+    nock::FromJoint(solved, axis, along);
+    Check("solve: along the line, nock to rest", Angle(along, line.dir) < 1e-3f);
+    // The same anchors with the hand holding it elsewhere: the same line through the rest.
+    Check("solve: made from another grip",
+          nock::SolveArrow(other, axis, hand, rest, line, 0.0f, solvedOther, nullptr));
+    float alongOther[3];
+    nock::FromJoint(solvedOther, axis, alongOther);
+    Check("solve: another grip, the same line", Angle(alongOther, along) < 1e-3f &&
+                                                    OffArrow(solvedOther, axis, rest) < 1e-2f &&
+                                                    OffArrow(solvedOther, axis, line.nock) < 1e-2f);
+    // Bout 198's cause: the arrow mixed a quarter onto the line (the player's share of 0.75)
+    // and three quarters where the hand holds it misses the rest; fully solved it does not.
+    float quarter[16], full[16];
+    tsv::nativedraw::Blend(held, solved, 0.25f, quarter);
+    tsv::nativedraw::Blend(held, solved, 1.0f, full);
+    Check("solve: a quarter laid (bout 198) misses the rest", OffArrow(quarter, axis, rest) > 3.0f);
+    Check("solve: fully solved rests on it", OffArrow(full, axis, rest) < 1e-2f);
+    // The arrow reaches 75 cm ahead of its joint and the hand is drawn back further: it slides
+    // forward so its front is on the rest; drawn less, it stays at the hand.
+    const float far[3] = {-95.0f, 0.0f, 150.0f};
+    nock::Line farLine;
+    nock::Pivot(rest, far, bow, 12.0f * kDeg, &farLine);
+    const float farPlace[3] = {-95.0f, 0.0f, 150.0f};
+    float farHeld[16], laid[16], kept[16];
+    TurnedZ(0.0f, farPlace, farHeld);  // along +X, the line's way, gripped at the knuckle
+    nock::LayArrow(farHeld, axis, far, farLine, laid);
+    Check("solve: overdrawn, the front 20 cm short of the rest without the slide",
+          Near(AlongArrow(laid, axis, rest), 95.0f, 0.01f));
+    Check("solve: overdrawn: made",
+          nock::SolveArrow(farHeld, axis, far, rest, farLine, 75.0f, kept, &slid));
+    Check("solve: overdrawn: slid 20 cm", Near(slid, 20.0f, 0.01f));
+    Check("solve: overdrawn: its front on the rest", Near(AlongArrow(kept, axis, rest), 75.0f, 0.01f) &&
+                                                         OffArrow(kept, axis, rest) < 1e-2f);
+    Check("solve: overdrawn: still along the line", Near(kept[0], laid[0], 1e-5f) &&
+                                                        Near(kept[1], laid[1], 1e-5f));
+    Check("solve: drawn within the reach: not slid",
+          nock::SolveArrow(farHeld, axis, far, rest, farLine, 100.0f, kept, &slid) &&
+              slid == 0.0f && Near(kept[12], laid[12], 1e-4f));
+    const float bad[3] = {NAN, 0.0f, 0.0f};
+    Check("solve: a rest not a number is refused",
+          !nock::SolveArrow(held, axis, hand, bad, line, 0.0f, kept, nullptr));
+}
+
+void TestReach() {
+    nock::Reach reach;
+    const float place[3] = {-70.0f, 0.0f, 150.0f};
+    float arrow[16];
+    TurnedZ(0.0f, place, arrow);
+    const float axis[3] = {1.0f, 0.0f, 0.0f};
+    const float nearBow[3] = {-50.0f, 0.0f, 150.0f};  // 20 cm: too near to be over the bow
+    const float farBow[3] = {80.0f, 0.0f, 150.0f};    // 150 cm: too far
+    Check("reach: too near is not used", !reach.Add(arrow, axis, nearBow));
+    Check("reach: too far is not used", !reach.Add(arrow, axis, farBow));
+    Check("reach: not known", !reach.Known() && reach.value() == 0.0f);
+    for (int i = 0; i < nock::Reach::kSamples; ++i) {
+        const float bowAt[3] = {-70.0f + 60.0f + static_cast<float>(i), 3.0f, 152.0f};
+        reach.Add(arrow, axis, bowAt);
+    }
+    Check("reach: known after its samples", reach.Known());
+    Check("reach: the furthest the bow was along the arrow",
+          Near(reach.value(), 60.0f + nock::Reach::kSamples - 1, 1e-3f));
+    float squashed[16];
+    std::memcpy(squashed, arrow, sizeof(squashed));
+    squashed[0] *= 2.0f;
+    const float bowAt[3] = {20.0f, 0.0f, 150.0f};
+    Check("reach: a scaled joint is not used", !reach.Add(squashed, axis, bowAt));
+}
+
+// Bout 201 (the owner: "one instance where it was late to attach the arrow head"): the first
+// nock of a session came before the game's first draw had taught the arrow's and the bow's
+// lines, so it pivoted freely and was not laid. With nothing learned the defaults (+X, +X,
+// 72 cm, what every draw has taught) lay it at once, as the learned lines then do.
+void TestFirstNock() {
+    nock::AxisFinder arrowAxis, bowAxis;
+    nock::Reach reach;
+    float arrowLocal[3], bowLocal[3];
+    Check("first nock: nothing learned yet",
+          !nock::AxisOr(arrowAxis, nock::kArrowAxis, arrowLocal) &&
+              !nock::AxisOr(bowAxis, nock::kBowAxis, bowLocal));
+    Check("first nock: the defaults are +X",
+          arrowLocal[0] == 1.0f && arrowLocal[1] == 0.0f && arrowLocal[2] == 0.0f &&
+              bowLocal[0] == 1.0f && bowLocal[1] == 0.0f && bowLocal[2] == 0.0f);
+    Check("first nock: the reach as learned (72.4 to 72.8)",
+          Near(nock::ReachOr(reach), 72.0f, 1e-4f));
+    // The bow held turned 30 degrees, its line along its +X; the hands drawn 60 cm.
+    const float bowPlace[3] = {0.0f, 0.0f, 150.0f};
+    float bowJoint[16];
+    TurnedZ(30.0f * kDeg, bowPlace, bowJoint);
+    float forward[3];
+    nock::FromJoint(bowJoint, bowLocal, forward);
+    Check("first nock: the bow's line", nock::Normalize(forward));
+    const float rest[3] = {0.0f, 0.0f, 150.0f};
+    const float hand[3] = {-52.0f, -30.0f, 152.0f};
+    nock::Line line;
+    Check("first nock: a line on the bow's",
+          nock::Pivot(rest, hand, forward, 12.0f * kDeg, &line) && line.onBow);
+    const float place[3] = {-55.0f, -28.0f, 149.0f};
+    float held[16], laid[16];
+    Turned(70.0f * kDeg, 15.0f * kDeg, place, held);
+    float slid = -1.0f;
+    Check("first nock: laid at once",
+          nock::SolveArrow(held, arrowLocal, hand, rest, line, nock::ReachOr(reach), laid, &slid));
+    float along[3];
+    nock::FromJoint(laid, arrowLocal, along);
+    Check("first nock: along its line", Angle(along, line.dir) < 1e-3f);
+    Check("first nock: within the pivot of the bow's line",
+          Angle(line.dir, forward) <= 12.0f * kDeg + 1e-3f);
+    Check("first nock: its front on the rest", OffArrow(laid, arrowLocal, rest) < 1e-2f);
+    // What the game's first draw then teaches: the arrow 6 degrees off its +X, the bow 4 off
+    // its +X. Snapped, the same lines: the next nock is laid the same.
+    const float arrowPlace[3] = {-60.0f, 0.0f, 150.0f};
+    float arrowJoint[16];
+    TurnedZ(0.0f, arrowPlace, arrowJoint);
+    const float up[3] = {0.0f, 0.0f, 1.0f};
+    const float x[3] = {1.0f, 0.0f, 0.0f};
+    float arrowSample[3], bowSample[3];
+    nock::Rotate(up, 6.0f * kDeg, x, arrowSample);
+    nock::Rotate(up, 4.0f * kDeg, x, bowSample);
+    for (int i = 0; i < nock::AxisFinder::kSamples; ++i) {
+        arrowAxis.Add(arrowJoint, arrowSample);
+        bowAxis.Add(arrowJoint, bowSample);
+    }
+    float learnedArrow[3], learnedBow[3];
+    Check("first nock: then learned",
+          nock::AxisOr(arrowAxis, nock::kArrowAxis, learnedArrow) &&
+              nock::AxisOr(bowAxis, nock::kBowAxis, learnedBow));
+    Check("first nock: learned as the defaults",
+          Angle(learnedArrow, nock::kArrowAxis) < 1e-6f && Angle(learnedBow, nock::kBowAxis) < 1e-6f);
+    float again[16];
+    nock::SolveArrow(held, learnedArrow, hand, rest, line, nock::ReachOr(reach), again, nullptr);
+    bool same = true;
+    for (int k = 0; k < 16; ++k) {
+        same = same && Near(again[k], laid[k], 1e-4f);
+    }
+    Check("first nock: laid as the learned lines lay it", same);
+}
+
 void TestLock() {
     nock::Lock lock;
     const float dt = 1.0f / 90.0f;
     float was = lock.Update(true, true, dt);
-    Check("lock: no jump at the nock", was > 0.0f && was < 0.01f);
+    // Bout 200 (the owner): the arrow notches in its place at once, over 0.04 s.
+    Check("lock: quick at the nock", was > 0.0f && was < 0.5f);
     bool rising = true, gentle = true;
     int frames = 1;
     while (!lock.on() && frames < 100) {
@@ -351,8 +544,8 @@ void TestLock() {
         ++frames;
     }
     Check("lock: rises", rising);
-    Check("lock: gently", gentle);
-    Check("lock: on in 0.25 s", lock.on() && frames >= 22 && frames <= 24 && was == 1.0f);
+    Check("lock: done within a few frames", frames <= 5); (void)gentle;
+    Check("lock: on in 0.04 s", lock.on() && frames >= 3 && frames <= 5 && was == 1.0f);
     // Unnocked with the arrow still in the hand: eased off.
     float off = lock.Update(false, true, dt);
     Check("lock: eases off", off < 1.0f && off > 0.98f);
@@ -574,6 +767,9 @@ int main() {
     TestAim();
     TestAxisFinder();
     TestLayArrow();
+    TestSolveArrow();
+    TestReach();
+    TestFirstNock();
     TestLock();
     TestFollow();
     TestDrawShare();

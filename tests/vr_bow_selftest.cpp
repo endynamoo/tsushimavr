@@ -29,9 +29,18 @@ bool Near(float a, float b, float tolerance) { return std::fabs(a - b) <= tolera
 
 constexpr float kDeg = vrbow::kDegree;
 
+// The draw these checks were made for: RT past 28 cm, full at 52 (0.7 of that since bout 197,
+// bow_nock.txt's start and full).
+vrbow::Config Bout193() {
+    vrbow::Config c;
+    c.drawStart = 0.28f;
+    c.fullDraw = 0.52f;
+    return c;
+}
+
 // The hands along one line, `apart` metres, 90 updates a second.
 struct Archer {
-    vrbow::Config config;
+    vrbow::Config config = Bout193();
     vrbow::Draw draw;
     vrbow::DrawOutput last;
     uint64_t now = 1000;
@@ -39,6 +48,7 @@ struct Archer {
     bool tracked = true;
     float apart = 0.1f;
     float trigger = 0.0f;
+    bool gameShot = false;  // one update: the game launched an arrow
     int events[16] = {};
     bool everRT = false;
 
@@ -55,6 +65,8 @@ struct Archer {
         in.drawHand[2] = -0.5f + apart;
         in.trigger = trigger;
         in.now = now;
+        in.gameShot = gameShot;
+        gameShot = false;
         last = draw.Update(config, in);
         ++events[static_cast<int>(last.event)];
         everRT |= last.holdRT;
@@ -519,8 +531,36 @@ void TestSteer() {
 
 }  // namespace
 
+
+// The game's own shot at its hold limit (bout 193, BowGrips.h's kGameHoldMs), with the
+// triggers: the draw ends, RT up, and the trigger still held nocks nothing until pressed again.
+void TestGameShot() {
+    Archer a;
+    a.Step();
+    a.trigger = 1.0f;
+    a.Step();
+    a.Pull(0.65f, 300);
+    a.Run(3500);
+    Check("game shot: drawn, RT held", a.last.stage == Stage::Full && a.last.holdRT);
+    a.gameShot = true;
+    a.Step();
+    Check("game shot: the draw ends", a.last.event == Event::GameShot &&
+                                          a.last.stage == Stage::Ready && !a.last.holdRT);
+    Check("game shot: how long", a.last.heldMs > 3500 && Near(a.last.loosed, 1.0f, 1e-4f));
+    a.Pull(0.1f, 300);
+    Check("game shot: the held trigger does not nock", a.last.stage == Stage::Ready &&
+                                                           a.Count(Event::Nocked) == 1);
+    a.trigger = 0.0f;
+    a.Step();
+    Check("game shot: letting go shoots nothing", a.Count(Event::Loose) == 0 && !a.last.holdRT);
+    a.trigger = 1.0f;
+    a.Step();
+    Check("game shot: pressed again, nocked", a.last.event == Event::Nocked);
+}
+
 int main() {
     TestDraw();
+    TestGameShot();
     TestConfig();
     TestLaunch();
     TestAim();

@@ -95,12 +95,12 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 |---|---|---|---|---|---|---|
 | Take bow | Left grip behind left shoulder | LT | Left, Grip | `vr_bow.txt` | On | New |
 | Take arrow | Right grip at right hip | None | Right, Grip | `vr_bow.txt` | On | Changing |
-| Draw bow | Arrow near the bow, pull | RT | Right, Grip | `vr_bow.txt` | On | New |
+| Draw bow | Arrow at the string, pull | RT | Right, Grip | `vr_bow.txt` | On | New |
 | Aim | Point the bow | Right stick | Left, Grip | `vr_bow.txt` | On | New |
 | Shoot | Let go of the arrow | RT release | Right, Grip | `vr_bow.txt` | On | New |
 | Put bow away | Let go of the bow | LT release | Left, Grip | `vr_bow.txt` | On | New |
 
-The nock (`bow_nock.txt`, BowNock.h): an arrow within 32 cm of the bow hand's arrow rest, at any angle across the bow (up to 65 degrees off square; only straight along the bow is refused), snaps onto the string with a tick in both hands. The draw is as before (RT past 28 cm, full at 52). `zone <cm>`, `angle <deg>` and `snap 0` (the old 20 cm nock) in the file change it. Not tested in the headset yet.
+The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Within 25 cm of the string (20 cm behind the arrow rest, up to 35 cm above or below the nocking point), behind the bow and at any reasonable angle across it (up to 65 degrees off square), the arrow snaps onto the string with a tick in both hands. A hand in front of the bow does not nock. The draw is measured from the rest back to the hand, behind the bow only: RT past 20 cm, full at 36 (30% shorter than the 28 and 52 before bout 197); a hand in front of the bow draws nothing. With an arrow on the string, the game's own aim and draw animation has half of Jin's arms (75% in bout 197), turned onto your line (BowAnim.h): the aim, the draw and the release are your hands'. The arrow is solved from the posed hands whatever the share: its nock at your right hand, its front on the arrow rest of the bow hand (ArrowNock.h). `string <cm>` (up to 35), `brace <cm>`, `span <cm>`, `angle <deg>`, `snap 0` (the old 20 cm nock), `start <cm>`, `full <cm>`, `margin <cm>` and `anim <0 to 1>` (0: the arms all yours, as before) in the file change it, read live while playing. Not tested in the headset yet.
 
 ## Gadgets
 
