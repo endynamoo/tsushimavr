@@ -6,6 +6,56 @@ has releases.
 
 ## [Unreleased]
 
+### The bow: the game's own shot ends the draw, grabs meant for the sword stay the sword's, the first nock is laid at once (not tested in the headset yet)
+
+- **The game shoots a drawn arrow by itself about 4.1 s after RT goes down** (bout 193 at
+  22:27:38.42, the mod still holding RT, the right grip still closed). It is the game's own
+  hold limit, the same every time: bouts 106, 108, 122, 193, 197 (twice), 198 and 199 launched
+  the arrow 4087 to 4106 ms after the mod pressed RT, whatever the draw did (bout 193's was
+  back to 21 cm, tension 0). The mod then held RT for 19.5 s and took the next draw for one
+  with an arrow. The limit is the game's and is not removed; now **the shot is seen** (the
+  arrow-launch hook, every launch of Jin's, aimed by the mod or not) and **ends the mod's draw
+  at once**: RT up, the arrow out of the hand, and the right grip still closed holds nothing
+  until it is let go and takes a new arrow at the quiver, so the next arrow only leaves when
+  the player lets go (`src/game/BowGrips.h`, `Event::GameShot`; the triggers' draw too,
+  `src/game/VrBow.h`). Logged as `bow: the GAME shot the arrow by itself, RT held N ms ...`.
+  In the last 0.9 s before the limit **the draw hand trembles**, harder to the end, so the
+  player looses first (`bow: drawn N ms: the game shoots by itself at about 4090 ...`). Without
+  the launch hook (other game bytes), 4.24 s of RT is taken as the shot.
+- **Grabs meant for the sword are no longer refused bow grabs.** Bouts 100-199 have ~725
+  `REFUSED` lines (and 112 "not measured"); 518 of those presses have their place logged (the
+  `gadget spot` lines), measured here against what each press did: 419 were in front of him,
+  the right hand at the sheathed sword's hilt or the belly (+13 to +25 cm forward of the hips,
+  33 to 60 cm from the hip quiver's spot) and the left hand at the scabbard, the hilt or the
+  guard (+10 to +50 cm forward of the chest); 90 more were at the scabbard, the hilt or the
+  gourd; 8 were high or far (the smoke bomb over the shoulder); and one was a reach 30 cm from
+  the quiver, taken 6 ms later as the hand arrived. Each refusal near the thing buzzed twice
+  on top of the sword's own buzz. The natural reaches already worked: every arrow taken
+  with the bow out was pressed 9 to 29 cm from the quiver's spot, -32 to -0.4 cm forward of
+  the hips, and every bow over the shoulder -4 to +8.5 cm forward of the chest (the anchors
+  are right: the arrows' mean is 5 cm from the spot). But the spheres also reached the front:
+  six presses at the hilt took an arrow as well, and one in front of the chest took the bow.
+  Now the bow and the quiver are **reached behind him**: a grip more than 15 cm in front of
+  the chest (the bow) or 4 cm in front of the hips (the quiver) is not theirs, and the right
+  hand in reach of the sheathed hilt and nearer it than the quiver goes to the sword (as the
+  left one at the scabbard already did). Those, the scabbard's, the gourd's and the sword-out
+  guard's take nothing from the bow, without a buzz or a `REFUSED` (`bow: ... left to the
+  other thing (...)`, at most every 3 s), and a gadget in front of him in the bow's sphere
+  (the sticky bomb on the chest for the left hand) is no longer held back for the bow
+  (`gadgets: ... the hand is at the bow or the quiver`). Natural reaches behind him are
+  unchanged (45 and 30 cm), and a grip closed short of the quiver still takes the arrow on
+  arrival.
+- **The first nock of a session is laid on its line at once** (the owner, bout 201: "one
+  instance where it was late to attach the arrow head"). The arrow's and the bow's lines and
+  the arrow's reach were learned from the game's first draw, so the first nock, before it,
+  pivoted freely and was not laid. Every session has learned the same (12 sessions: both
+  lines along their joints' +X, the reach 72.4 to 72.8 cm), so those are now the defaults
+  until the game's draw confirms them (`arrownock::kArrowAxis`, `kBowAxis`, `kArrowReach`).
+- Selftests: `bow_grips_selftest` (the game's shot, the player's own shot, a launch while
+  nocked, a watched hold of 8 s, the unwatched limit; the hilt, the gourd and in-front
+  refusals; the logged presses of bouts 100-199 on Jin at rest), `vr_bow_selftest` (the game's
+  shot with the triggers), `arrow_nock_selftest` (a first nock with nothing learned).
+
 ### The arrow keeps its anchor on the bow; half the arms are yours while drawing (not tested in the headset yet)
 
 - **The arrow's front stays on the arrow rest** (the owner after bout 198: "the front of the

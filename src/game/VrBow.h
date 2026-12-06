@@ -125,7 +125,9 @@ inline constexpr float kFullEase = 0.1f;
 inline float FullEased(const Config& config) { return config.fullDraw * (1.0f - kFullEase); }
 
 enum class Stage { Idle, Ready, Nocked, Drawing, Full };
-enum class Event { None, Raised, Lowered, Nocked, Missed, Unnocked, Drawing, Full, Loose };
+// GameShot: the game shot the drawn arrow by itself (its hold limit, bowgrips::kGameHoldMs):
+// the draw ends, RT up, and the trigger must be let go and pressed at the bow again.
+enum class Event { None, Raised, Lowered, Nocked, Missed, Unnocked, Drawing, Full, Loose, GameShot };
 
 inline const char* StageName(Stage stage) {
     switch (stage) {
@@ -145,6 +147,7 @@ struct DrawInput {
     float drawHand[3] = {};
     float trigger = 0.0f;  // the right trigger, 0 to 1
     uint64_t now = 0;      // ms
+    bool gameShot = false;  // the game launched one of Jin's arrows since the last update
 };
 
 struct DrawOutput {
@@ -212,7 +215,16 @@ public:
                 most_ = 0.0f;
             }
         } else {  // Drawing or Full
-            if (!pinch_) {
+            if (in.gameShot && rtDown_) {
+                // The game shot it by itself (bout 193, with the grips): the draw ends, and a
+                // trigger still held does not nock the next one (a new press does).
+                stage_ = Stage::Ready;
+                out.event = Event::GameShot;
+                out.loosed = most_;
+                out.heldMs = in.now - rtSince_;
+                rtDown_ = false;
+                missed_ = pinch_;
+            } else if (!pinch_) {
                 stage_ = Stage::Ready;
                 out.event = Event::Loose;
                 out.loosed = most_;
