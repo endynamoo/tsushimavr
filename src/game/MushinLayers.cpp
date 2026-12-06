@@ -199,7 +199,8 @@ float JinMomentum() {
     return g_momentum.load(std::memory_order_relaxed);
 }
 
-void NoteJinMove(const float move[2], const float game[2], float dt, bool on, float used) {
+void NoteJinMove(const float move[2], const float game[2], float dt, bool on, float used,
+                 int path, float gameSpeed, float velocity) {
     const float cap = g_momentumCap.load(std::memory_order_relaxed);
     const float seconds = g_momentumSeconds.load(std::memory_order_relaxed);
     const Ramp before = g_mom.ramp();
@@ -223,12 +224,23 @@ void NoteJinMove(const float move[2], const float game[2], float dt, bool on, fl
             g_mom.speed() < kStopUnder ? "he stopped" : "he turned");
     }
     if (!on) full = false;
-    // Once a second in the focus: what the game moved him, and what he went.
+    // The path's verdict as it changes (PathJudge): which way the game moved him.
+    static int lastPath = 0;
+    if (on && path != lastPath && path != 0) {
+        Log("%s: Jin's steps: %s (%.0f cm/s in the game's time, its velocity %.0f): %s", kName,
+            PathName(static_cast<Path>(path)), gameSpeed, velocity,
+            path == static_cast<int>(Path::Slowed) ? "made 1/scale times longer"
+                                                   : "left at the game's (already real speed)");
+    }
+    lastPath = on ? path : 0;
+    // Once a second in the focus: what the game moved him, by which path, and what he went.
     static float gameCm = 0.0f, movedCm = 0.0f, time = 0.0f, most = 1.0f;
+    static float pathTime[3] = {};
     static uint64_t last = 0;
     if (!on) {
         gameCm = movedCm = time = 0.0f;
         most = 1.0f;
+        pathTime[0] = pathTime[1] = pathTime[2] = 0.0f;
         return;
     }
     if (dt > 0.0f && dt <= 0.25f) {
@@ -236,17 +248,25 @@ void NoteJinMove(const float move[2], const float game[2], float dt, bool on, fl
         movedCm += std::sqrt(move[0] * move[0] + move[1] * move[1]);
         time += dt;
         if (used > most) most = used;
+        if (path >= 0 && path <= 2) pathTime[path] += dt;
     }
     const uint64_t now = GetTickCount64();
     if (now - last >= 1000 && time > 0.0f) {
         last = now;
         if (movedCm > 1.0f) {
-            Log("%s: Jin's travel: the game's steps %.0f cm/s (real time), made up to x%.2f (his "
-                "real speed x%.2f, momentum x%.2f): %.0f cm/s",
-                kName, gameCm / time, most, JinTravel(), f, movedCm / time);
+            const bool slowed = pathTime[2] > pathTime[1] && pathTime[2] > pathTime[0];
+            const bool dilated = !slowed && pathTime[1] >= pathTime[0];
+            Log("%s: Jin's travel: the game's steps %.0f cm/s (real time; %.0f in its own), %s "
+                "(dilated %.0f%%, slowed %.0f%%, not judged %.0f%%), made up to x%.2f (his real "
+                "speed x%.2f, momentum x%.2f): %.0f cm/s",
+                kName, gameCm / time, gameSpeed,
+                slowed ? "SLOWED, stretched" : dilated ? "DILATED, left" : "not judged, left",
+                100.0f * pathTime[1] / time, 100.0f * pathTime[2] / time,
+                100.0f * pathTime[0] / time, most, JinTravel(), f, movedCm / time);
         }
         gameCm = movedCm = time = 0.0f;
         most = 1.0f;
+        pathTime[0] = pathTime[1] = pathTime[2] = 0.0f;
     }
 }
 
@@ -293,7 +313,9 @@ void LayersTime(float focusScale) {
                      : "",
             slow.empty() ? "none" : slow.c_str(), notYet.empty() ? "none" : notYet.c_str());
         if (t.mode[kJin] == Mode::Real) {
-            Log("%s: layers: Jin's travel x%.2f %s; momentum up to x%.2f", kName,
+            Log("%s: layers: Jin's travel: each step judged dilated (left) or slowed (x%.2f) %s; "
+                "momentum up to x%.2f",
+                kName,
                 Factor(Mode::Real, focusScale),
                 roommove::Ready() ? "(the move's hook)"
                                   : "NOT made (the move's hook is not in: his steps stay slowed)",

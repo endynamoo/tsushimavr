@@ -198,11 +198,12 @@ inline float ClothFactor(float cloth, float jin, bool isJin, float dt, float rea
 // --- Jin's travel (bout 209: "Jin needs to be in the same layer as the wind, he's being slowed
 // down") ----------------------------------------------------------------------------------------
 //
-// The game's dilation on Jin speeds his animation, but his steps through the world stay slowed:
-// the entity move (+0x93FA80, the step +0x220 - +0x120) is the game's velocity times its slowed
-// dt. In the move's hook (RoomMove.cpp) the game's own step is made `travel` times longer: 1/scale
-// (his real speed) times the momentum. Only on foot and free of the game's pairs, finishers and
-// the mod's pulls (those are the game's or real time already); never faster than kTravelMost.
+// The game's dilation on Jin speeds his animation; his steps through the world (the entity move
+// +0x93FA80, the step +0x220 - +0x120) are sometimes at real speed with it and sometimes slowed
+// (PathJudge below). In the move's hook (RoomMove.cpp) the game's own step is made `travel` times
+// longer: 1/scale for a slowed step, times the momentum. Only on foot and free of the game's
+// pairs, finishers and the mod's pulls (those are the game's or real time already); never
+// faster than kTravelMost.
 
 inline constexpr float kTravelMost = 3000.0f;  // cm/s in real time, one step
 
@@ -218,6 +219,105 @@ inline float Travel(float step[2], float travel, float dt) {
     step[0] *= k;
     step[1] *= k;
     return k;
+}
+
+// --- Which path moved him: dilated or slowed (bouts 211 to 213) ---------------------------------
+//
+// The game moves Jin by two paths. In bout 211 his steps were already at real speed with the
+// game's dilation on him (173 cm/s of real time at a walk: the stretch by 1/scale sent him at
+// 17 to 22 m/s); in bout 213, with the same x10 dilation, they were slowed (26 to 43 cm/s of real
+// time: "speed completely gone"). Most likely one is his animation's root motion (the dilation
+// speeds it) and one the controller's velocity times the slowed dt (it does not); which one plays
+// when (the combat stance, the sword drawn) is not known statically, so each step is judged.
+//
+// The judge: his speed in the game's own time (the step over the game's dt, that is his real-
+// time speed times 1/scale). A slowed step is his natural speed there: never over kNativeMost
+// (his run, about 750 cm/s in bout 212, a dodge a little more). A dilated one is 1/scale times
+// that: at x10 a 100 cm/s walk is 1000. The game's velocity (+0x200, cm/s in its time) votes
+// too: over kNativeMost is dilated. It errs to the safe side: Dilated (no stretch) within
+// kPathQuick of any sign of it, and from standing; Slowed only after kPathSure of slowed walking
+// steps (at least kPathWalk in the game's time). Standing for kPathForget forgets the verdict.
+inline constexpr float kNativeMost = 900.0f;  // cm/s in the game's time
+inline constexpr float kPathLower = 0.7f;     // slowed under kNativeMost x this (hysteresis)
+inline constexpr float kPathWalk = 150.0f;    // cm/s in the game's time: walking, to be judged slowed
+inline constexpr float kPathStand = 30.0f;    // cm/s in the game's time: standing, not judged
+inline constexpr float kPathQuick = 0.05f;    // s of a dilated sign to stop stretching
+inline constexpr float kPathSure = 0.3f;      // s of slowed walking to start stretching
+inline constexpr float kPathForget = 0.5f;    // s standing to forget the verdict
+inline constexpr float kPathWindow = 0.1f;    // s, the speed's window
+
+enum class Path : uint8_t { Unknown, Dilated, Slowed };
+
+inline const char* PathName(Path p) {
+    return p == Path::Dilated ? "dilated" : p == Path::Slowed ? "slowed" : "not judged yet";
+}
+
+class PathJudge {
+public:
+    // `step`: the game's own step this update (cm, X and Y); `velocity`: the game's velocity
+    // (+0x200, X and Y, cm/s in its time; zeros if unknown); `dt`: real seconds; `scale`: the
+    // focus's (0 to 1). Returns the verdict for this step.
+    Path Update(const float step[2], const float velocity[2], float dt, float scale) {
+        if (!(dt > 0.0f) || dt > 0.25f || !(scale > 0.0f) || !(scale < 1.0f) ||
+            !std::isfinite(step[0]) || !std::isfinite(step[1])) {
+            return path_;
+        }
+        const float keep = std::exp(-dt / kPathWindow);
+        moved_ = moved_ * keep + std::sqrt(step[0] * step[0] + step[1] * step[1]);
+        time_ = time_ * keep + dt;
+        gameSpeed_ = time_ > 1e-4f ? moved_ / time_ / scale : 0.0f;
+        float v = 0.0f;
+        if (std::isfinite(velocity[0]) && std::isfinite(velocity[1])) {
+            v = std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1]);
+        }
+        velocity_ = v;
+        if (gameSpeed_ < kPathStand && !(v > kNativeMost)) {
+            standing_ += dt;
+            dilatedFor_ = slowedFor_ = 0.0f;
+            if (standing_ >= kPathForget) path_ = Path::Unknown;
+            return path_;
+        }
+        standing_ = 0.0f;
+        const bool dilated = gameSpeed_ > kNativeMost || v > kNativeMost;
+        const bool slowed = !dilated && gameSpeed_ >= kPathWalk &&
+                            gameSpeed_ < kNativeMost * kPathLower && v < kNativeMost * kPathLower;
+        dilatedFor_ = dilated ? dilatedFor_ + dt : 0.0f;
+        slowedFor_ = slowed ? slowedFor_ + dt : 0.0f;
+        if (dilatedFor_ >= kPathQuick) {
+            path_ = Path::Dilated;
+        } else if (slowedFor_ >= kPathSure) {
+            path_ = Path::Slowed;
+        }
+        return path_;
+    }
+
+    void Reset() {
+        path_ = Path::Unknown;
+        moved_ = time_ = gameSpeed_ = velocity_ = 0.0f;
+        dilatedFor_ = slowedFor_ = standing_ = 0.0f;
+    }
+
+    Path path() const { return path_; }
+    float gameSpeed() const { return gameSpeed_; }  // cm/s in the game's time, over the window
+    float velocity() const { return velocity_; }    // the game's, cm/s, last
+
+private:
+    Path path_ = Path::Unknown;
+    float moved_ = 0.0f;
+    float time_ = 0.0f;
+    float gameSpeed_ = 0.0f;
+    float velocity_ = 0.0f;
+    float dilatedFor_ = 0.0f;
+    float slowedFor_ = 0.0f;
+    float standing_ = 0.0f;
+};
+
+// The stretch for a step on `path`: 1/scale (`real`) when it was slowed, else 1; the momentum on
+// top either way.
+inline float PathStretch(Path path, float real, float momentum) {
+    const float m = momentum > 1.0f && std::isfinite(momentum) ? momentum : 1.0f;
+    const float r = path == Path::Slowed && real > 1.0f && std::isfinite(real) ? real : 1.0f;
+    return r * m;
 }
 
 // The momentum's ramp: up from 1 to `cap` over `seconds` of steady advance (smooth at both

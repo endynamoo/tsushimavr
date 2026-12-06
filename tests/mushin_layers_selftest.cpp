@@ -300,6 +300,116 @@ void TestMomentum() {
                                         Near(MomentumStep(1.8f), 1.8f) && MomentumStep(0.5f) == 1.0f);
 }
 
+// The judge fed `seconds` of 90 Hz steps of `realCmPerS` (real time) at `scale`, with the game's
+// velocity `velocity` (cm/s in its time); every other frame empty if `jitter`.
+Path Feed(PathJudge& j, float seconds, float realCmPerS, float scale, float velocity = 0.0f,
+          bool jitter = false) {
+    const float dt = 1.0f / 90.0f;
+    Path p = j.path();
+    int i = 0;
+    for (float t = 0.0f; t < seconds; t += dt, ++i) {
+        const float k = jitter ? (i % 2 ? 2.0f : 0.0f) : 1.0f;
+        const float step[2] = {realCmPerS * dt * k, 0.0f};
+        const float v[2] = {velocity, 0.0f};
+        p = j.Update(step, v, dt, scale);
+    }
+    return p;
+}
+
+void TestPaths() {
+    // Bout 211: dilated steps, 173 cm/s of real time at x0.10 (1730 in the game's time).
+    PathJudge a;
+    Check("path: not judged at first", a.path() == Path::Unknown);
+    Check("path: bout 211's walk is dilated", Feed(a, 0.5f, 173.0f, 0.1f) == Path::Dilated);
+    Check("path: dilated is left (x1), the momentum on top",
+          PathStretch(Path::Dilated, 10.0f, 1.0f) == 1.0f &&
+              Near(PathStretch(Path::Dilated, 10.0f, 1.8f), 1.8f));
+    Check("path: bout 212's run is dilated", Feed(a, 0.5f, 748.0f, 0.1f) == Path::Dilated);
+    // Bout 213: slowed steps, 26 to 43 cm/s of real time at x0.10 (260 to 430 in its time).
+    PathJudge b;
+    Check("path: bout 213's steps are slowed", Feed(b, 0.5f, 35.0f, 0.1f) == Path::Slowed);
+    Check("path: slowed is stretched by 1/scale", Near(PathStretch(Path::Slowed, 10.0f, 1.0f), 10.0f));
+    Check("path: slowed, the momentum on top", Near(PathStretch(Path::Slowed, 10.0f, 1.5f), 15.0f));
+    Check("path: not judged is left", PathStretch(Path::Unknown, 10.0f, 1.0f) == 1.0f);
+    Check("path: bout 213's run slowed", Feed(b, 0.5f, 60.0f, 0.1f) == Path::Slowed);
+    // Slow to start stretching: not before kPathSure of slowed walking.
+    PathJudge c;
+    Check("path: not slowed after 0.2 s", Feed(c, 0.2f, 35.0f, 0.1f) == Path::Unknown);
+    Check("path: slowed after 0.4 s", Feed(c, 0.2f, 35.0f, 0.1f) == Path::Slowed);
+    // Quick to stop: from slowed to dilated within about 0.1 s of dilated steps.
+    Check("path: dilated within 0.15 s", Feed(c, 0.15f, 300.0f, 0.1f) == Path::Dilated);
+    // And back: slowed again only after kPathSure.
+    Check("path: back to slowed is slow", Feed(c, 0.15f, 35.0f, 0.1f) == Path::Dilated);
+    Check("path: back to slowed", Feed(c, 0.5f, 35.0f, 0.1f) == Path::Slowed);
+    // The game's velocity over the most is dilated, whatever the step.
+    PathJudge d;
+    Check("path: a dilated velocity", Feed(d, 0.3f, 35.0f, 0.1f, 3000.0f) == Path::Dilated);
+    PathJudge d2;
+    Check("path: a usual velocity is no sign", Feed(d2, 0.5f, 35.0f, 0.1f, 350.0f) == Path::Slowed);
+    // Standing keeps the verdict a while, then forgets it.
+    PathJudge e;
+    Feed(e, 0.5f, 35.0f, 0.1f);
+    Check("path: standing keeps it", Feed(e, 0.3f, 0.0f, 0.1f) == Path::Slowed);
+    Check("path: standing long forgets it", Feed(e, 0.6f, 0.0f, 0.1f) == Path::Unknown);
+    // Starting from standing on the dilated path never stretches: the speed passes through the
+    // slowed range for less than kPathSure, then is dilated.
+    PathJudge f;
+    bool stretched = false;
+    const float dt = 1.0f / 90.0f;
+    for (int i = 0; i < 90; ++i) {
+        const float speed = 300.0f * (i + 1) / 90.0f * 0.5f + (i > 20 ? 150.0f : 0.0f);  // accelerating
+        const float step[2] = {speed * dt, 0.0f};
+        const float v[2] = {0.0f, 0.0f};
+        if (f.Update(step, v, dt, 0.1f) == Path::Slowed) stretched = true;
+    }
+    Check("path: starting on the dilated path never stretches", !stretched && f.path() == Path::Dilated);
+    // A game that moves him every other frame is judged by its average.
+    PathJudge g;
+    Check("path: every other frame, slowed", Feed(g, 0.6f, 35.0f, 0.1f, 0.0f, true) == Path::Slowed);
+    PathJudge h;
+    Check("path: every other frame, dilated", Feed(h, 0.6f, 173.0f, 0.1f, 0.0f, true) == Path::Dilated);
+    // In between (a slowed dodge, or a dilated shuffle): no new verdict.
+    PathJudge m;
+    Feed(m, 0.5f, 35.0f, 0.1f);
+    Check("path: in between keeps it", Feed(m, 0.5f, 75.0f, 0.1f) == Path::Slowed);
+    // At the focus's 0.3: a slowed run 750 is 225 cm/s of real time, a dilated walk 150 is 150.
+    PathJudge n;
+    Check("path: at 0.3 a dilated walk", Feed(n, 0.5f, 300.0f, 0.3f) == Path::Dilated);
+    PathJudge o;
+    Check("path: at 0.3 a slowed walk", Feed(o, 0.5f, 60.0f, 0.3f) == Path::Slowed);
+    // Not in a focus, or a pause: nothing judged.
+    PathJudge q;
+    Check("path: no focus is not judged", Feed(q, 0.5f, 35.0f, 1.0f) == Path::Unknown);
+    const float step[2] = {5.0f, 0.0f}, v[2] = {0.0f, 0.0f};
+    Check("path: a pause changes nothing", q.Update(step, v, 1.0f, 0.1f) == Path::Unknown);
+    q.Reset();
+    Check("path: reset", q.path() == Path::Unknown && q.gameSpeed() == 0.0f);
+    // Over a second of bout 213's steps, judged and stretched, he goes his real speed.
+    PathJudge r;
+    Feed(r, 0.5f, 35.0f, 0.1f);
+    float total = 0.0f;
+    for (int i = 0; i < 90; ++i) {
+        float s[2] = {35.0f * dt, 0.0f};
+        const float v0[2] = {0.0f, 0.0f};
+        const Path p = r.Update(s, v0, dt, 0.1f);
+        Travel(s, PathStretch(p, 10.0f, 1.0f), dt);
+        total += s[0];
+    }
+    Check("path: bout 213 back at his real speed", Near(total, 350.0f, 1.0f));
+    // And bout 211's, left: his real speed, not 17 m/s.
+    PathJudge w;
+    Feed(w, 0.5f, 173.0f, 0.1f);
+    total = 0.0f;
+    for (int i = 0; i < 90; ++i) {
+        float s[2] = {173.0f * dt, 0.0f};
+        const float v0[2] = {0.0f, 0.0f};
+        const Path p = w.Update(s, v0, dt, 0.1f);
+        Travel(s, PathStretch(p, 10.0f, 1.0f), dt);
+        total += s[0];
+    }
+    Check("path: bout 211 not doubled", Near(total, 173.0f, 1.0f));
+}
+
 void TestTravel() {
     float step[2] = {1.0f, 0.0f};  // 1 cm in 1/90 s: 90 cm/s slowed
     const float dt = 1.0f / 90.0f;
@@ -382,6 +492,7 @@ int main() {
     TestMomentumWords();
     TestMomentum();
     TestTravel();
+    TestPaths();
     std::printf("mushin_layers_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

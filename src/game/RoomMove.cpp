@@ -100,8 +100,21 @@ int ReadPairState(uintptr_t jin) {
     }
 }
 
+// The game's new velocity (+0x200, cm/s in its own time; +0x93FBE5 copies it to +0x1E0), X and
+// Y; zeros when it cannot be read or is not a number.
+constexpr uintptr_t kVelocity = 0x200;
+void ReadVelocity(uintptr_t object, float out[2]) {
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(object + kVelocity), 2 * sizeof(float));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out[0] = out[1] = 0.0f;
+    }
+    if (!std::isfinite(out[0]) || !std::isfinite(out[1])) out[0] = out[1] = 0.0f;
+}
+
 combatpace::Pace g_pace;  // under g_lock
 combatpace::PairPause g_pause;  // under g_lock
+mushinlayers::PathJudge g_path;  // under g_lock: which path moved Jin in Mushin's focus
 int g_pauseLogs = 0;            // under g_lock
 
 // What the pace saw in the last second, for its log line (under g_lock).
@@ -265,11 +278,24 @@ void OnCopy(SafetyHookContext& ctx) {
         s.flags = flags;
         LogPace(tick);
     }
+    // Which path moved him (MushinLayers.h PathJudge, bouts 211 to 213): a step the game's
+    // dilation already made at his real speed is left (stretching it sent him 17-22 m/s in bout
+    // 211); a slowed one (bout 213: 26-43 cm/s, "speed completely gone") is made 1/scale times
+    // longer. The momentum on top either way (the owner, bout 212: more ground at full momentum).
+    mushinlayers::Path path = mushinlayers::Path::Unknown;
+    if (mushinTravel) {
+        float velocity[2] = {0.0f, 0.0f};
+        ReadVelocity(ctx.rbx, velocity);
+        path = g_path.Update(game, velocity, dt, 1.0f / travel);
+    } else {
+        g_path.Reset();
+    }
     const float used =
-        // Not stretched (bout 211): the game's dilation on Jin already moves him at real speed
-        // (his steps measured 173 cm/s of real time at a walk), and the momentum rides on that
-        // dilation; stretching by 1/scale too sent him 17-22 m/s.
-        mushinTravel ? mushinlayers::Travel(step, mushin::JinMomentum(), dt) : 1.0f;  // the owner, bout 212: more ground at full momentum
+        mushinTravel ? mushinlayers::Travel(step,
+                                            mushinlayers::PathStretch(path, travel,
+                                                                      mushin::JinMomentum()),
+                                            dt)
+                     : 1.0f;
     // Room scale waits while a pair moves him, and catches up after (its follow keeps what is
     // left to go).
     if (g_strict) {
@@ -283,7 +309,8 @@ void OnCopy(SafetyHookContext& ctx) {
     }
     // The momentum judges all his travel: the game's step as made, and room scale's.
     const float moved[2] = {step[0] + add[0], step[1] + add[1]};
-    mushin::NoteJinMove(moved, game, dt, mushinTravel, used);
+    mushin::NoteJinMove(moved, game, dt, mushinTravel, used, static_cast<int>(path),
+                        g_path.gameSpeed(), g_path.velocity());
     add[0] += step[0] - game[0];
     add[1] += step[1] - game[1];
     // In a finisher: toward the enemy, and he toward Jin (CombatPace.h).
