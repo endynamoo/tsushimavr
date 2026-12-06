@@ -24,6 +24,9 @@ Newest first below. What the headset has shown so far:
   1.3 s hand-back and the dash's ground lift; the sword's auto-sheathe fixes (bout 208); infinite
   Resolve; the reworked Kage-Kubi; the title in the Legends red; `crunch_occupy`.
 - **In progress:** the real Legends scene behind the title (branch `feat/title-legends-scene`).
+- **Defaults until finished** (the owner, after these entries were written): Kage-Kubi is off
+  without `kage_kubi.txt` (the file turns it on, `off` in it off), and the title is the game's
+  own unless `title_background.txt` says `legends` (no file or an empty one: the game's).
 - **Research (static, docs only):** dynamic events while travelling (the game's systemic
   manager, the road network, Jin buffs; `docs/DYNAMIC-EVENTS-RESEARCH.md` on
   `research/dynamic-events`), Jin's head, mask and helmet (`docs/HEAD-MASK-HELMET-RESEARCH.md`
@@ -51,9 +54,10 @@ Newest first below. What the headset has shown so far:
   in the game is hooked or written; the world's hash is read once a frame, after byte checks of
   IsTitleWorld (`+0x50FD50`) and its caller (`+0x659EF9`). If they differ, the title is the
   game's.
-- **On with no file.** `game` in `title_background.txt` (a development switch, in the
-  launcher's dev list and the uninstall script) keeps the katana in the grass. Safe mode keeps
-  it too. The pipeline (`title_grade`) is made right after the blit and can be left out with
+- **Off by default** (changed later the same day, until the real Legends scene is in):
+  `legends` in `title_background.txt` (a development switch, in the launcher's dev list and the
+  uninstall script) turns the red on; no file, an empty one or `game` keeps the katana in the
+  grass. Safe mode keeps it too. The pipeline (`title_grade`) is made right after the blit and can be left out with
   `no_title_grade_pipeline.txt`, as the other overlays.
 - `src/game/TitleBackground.h` (pure), `src/game/TitleBackgroundGame.cpp`,
   `src/render/TitleGrade.cpp`. `title_background_selftest` (57 checks): the file, the hashes
@@ -261,7 +265,9 @@ the log against the recording is in docs/JANK-LIST.md ("Bout 208"); four causes,
 - **Refused** (a light buzz, a log line) with no enemy, in a cutscene or menu, on the horse,
   downed or dead, while a standoff, Mushin or a game move has Jin, while cooling down, or without
   the Resolve it costs (once Resolve can be read; free until then).
-- `kage_kubi.txt`, a development switch, **on with no file**: `off`, `range`, `cooldown`, `cost`,
+- `kage_kubi.txt`, a development switch, **off without the file** (the file turns it on; it was
+  on with no file until later the same day, when the owner turned it off until it has its
+  animation): `off`, `range`, `cooldown`, `cost`,
   `fade`, `pair`, `smoke`, `smoke cost`, `smoke time`, `smoke radius`, `chain`. In the uninstall
   script. Every game write behind byte checks that fail safe; a watchdog ends any run.
 - `src/game/KageKubi.h` (pure, `kage_kubi_selftest`: 119 checks: the trigger, the refusals, the head row, the

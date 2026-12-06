@@ -93,8 +93,9 @@ anything that does not work for you.
   straight, Jin's steps kept at real speed, a
   dash that runs just over the ground, the wind swirling round Jin, and more of the game's
   animation in the strike (the game's dive strike is refused for now: the strike is X)
-- 🟡 Kage-Kubi: with the tanto in your hand, a tap of the right stick click blinks Jin to the
-  nearest enemy in front, kills him, and drops smoke on him for a chain of assassinations
+- 🟡 Kage-Kubi (work in progress, off by default; `kage_kubi.txt` turns it on): with the tanto
+  in your hand, a tap of the right stick click blinks Jin to the nearest enemy in front, kills
+  him, and drops smoke on him for a chain of assassinations
 - ✅ Standoffs started by hand: a thumb on the thumb rest with the hilt held, the game's
   standoff, or the mod's own where the game would refuse one
 - 🟡 The standoff's kick, the slow draw-cut and the chain of dash strikes after it
@@ -141,8 +142,8 @@ anything that does not work for you.
 - ✅ Straight to the title menu: the boot movie is skipped
 - ✅ The title menu cut down to Start, Load Game and Quit Game, with Options in the corner
   (behind a development switch for now)
-- 🟡 The title menu in the Legends red in the headset (the real Legends scene behind it is
-  in progress)
+- 🟡 The title menu in the Legends red in the headset (off by default: `legends` in
+  `title_background.txt`; the real Legends scene behind it is in progress)
 - ✅ A VR menu with a pointer from your index finger, and a first-open guide to the controls
 - ✅ The launcher: tested presets, a Flat preset (the mod off), the settings, auto-updates,
   a controls page with clips, the reports for bug reports, and an uninstaller
@@ -188,8 +189,9 @@ What we know is rough in the alpha. If you hit something not on this list, pleas
 - **Mushin is still being tuned:** the game refuses its dive strike (the strike falls back to
   X), and Jin's speed in the focus went too fast in one bout and too slow in the next (each step
   is now judged; not tested yet).
-- **Kage-Kubi is new:** its first bout was janky (the tanto went back to its sheath and the
-  enemy was not always killed). Reworked, not tested yet.
+- **Kage-Kubi is a work in progress** (off by default): its first bout was janky (the tanto
+  went back to its sheath and the enemy was not always killed). Reworked; still waits for its
+  animation.
 - ~~**Seeing inside Jin's body when looking down**~~ **Fixed:** the camera is now a fixed anchor on his upper body with a small bubble for your head, his body follows your head every frame (strict room scale, as in Cyberpunk 2077's VR port), and the eye never sinks below 18 cm over his neck.
 - **The view can shake** in some places.
 - **Standoffs:** the start works; the kick, the slow draw-cut and the chain are rough, and a
@@ -245,6 +247,19 @@ and triggers, hands together) opens it in VR.
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right
 eye only (the mod tags each image with its eye, so the eyes never mix); the older ones show
 one eye's view, slightly brightened and corrected to the headset's shape.
+
+### Skills (2026-12-06)
+
+![In Mushin's slowed time, Jin draw-cuts and dashes from one enemy to the next, cutting each down in turn](assets/mushin-chain.gif)
+
+*Mushin: L3 with the sword drawn toggles the focus; each draw-cut dashes Jin into the next
+enemy, a chain (bout 212).*
+
+![With the tanto in hand, the view blacks out, Jin is in front of the enemy and stabs him dead](assets/kage-kubi.gif)
+
+*Kage-Kubi, work in progress: with the tanto in your hand, a tap of the right stick click
+blinks Jin to the nearest enemy and stabs him (bout 217). Off by default: `kage_kubi.txt` in
+the game folder turns it on.*
 
 ### Standoffs and Mushin (2026-12-04)
 
@@ -373,7 +388,7 @@ Physical combat is unfinished: see the [current status](docs/STATUS.md).
 | Right stick click | Tap for R3, hold 0.8 s to recenter (it buzzes) |
 | Hold right stick click, then push the left stick | D-pad (start the push within 0.8 s) |
 | Left stick click | L3 (run, gallop). With the scabbard held or the sword drawn: Mushin, the focus, on and off |
-| Right stick click with the tanto in your hand | Kage-Kubi: a black-out blink to the nearest enemy in front (8 m), the kill, then smoke on him to chain assassinations |
+| Right stick click with the tanto in your hand | Work in progress, with `kage_kubi.txt` only: Kage-Kubi, a black-out blink to the nearest enemy in front (8 m), the kill, then smoke on him to chain assassinations |
 | Left menu button | START |
 | A / B (right), X / Y (left) | A / B, X / Y |
 | Triggers | LT, RT |

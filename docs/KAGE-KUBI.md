@@ -185,12 +185,13 @@ whether the game's assassination landed).
 
 ## Settings: `kage_kubi.txt`
 
-A development switch (LauncherCore.h `DevSwitches`, removed by `tools/uninstall.ps1`): **on with
-no file**. Words on any line; a number out of range keeps the default.
+A development switch (LauncherCore.h `DevSwitches`, removed by `tools/uninstall.ps1`): **off
+without the file** (the owner, 2026-12-06: off until it has its animation); the file, even empty,
+turns it on. Words on any line; a number out of range keeps the default.
 
 | Word | Default | Range |
 |---|---|---|
-| `off` (or `on`) | on | |
+| `off` (or `on`) | on while the file is there; off without it | |
 | `range <m>` (the target's distance) | 8 | 2 to 15 |
 | `cooldown <s>` | 8 | 0 to 120 |
 | `cost <n>` (Resolve, when it can be read) | 1 | 0 to 10 |
@@ -204,7 +205,7 @@ no file**. Words on any line; a number out of range keeps the default.
 | `head key <hex>` (the fragment row cut off at the kill) | none: the rows only logged | |
 | `head row <n>` (his n-th row: an experiment) / `head off` | off | 0 to 31 |
 
-**Why on by default.** It only acts on an explicit tap with the tanto drawn, every game write is
+**Why it was on by default** (until the owner turned it off, 2026-12-06). It only acts on an explicit tap with the tanto drawn, every game write is
 behind byte checks that fail safe (the room mover, real hits' code, the ammo launch, the count
 setter), it uses only paths already on by default (Mushin's dash, the finisher's X, the torso
 gadgets' smoke throw), and a watchdog ends any run after 6.7 s. `off` in `kage_kubi.txt` turns it
@@ -262,9 +263,11 @@ onto him`, `Kage-Kubi: smoke: the game sets the smoke bombs 3 -> 2: kept (smoke 
 ## Headset steps (the first bout)
 
 Deploy, start the recording, start the game from `TsushimaVR.exe`. No file is needed (on by
-default). For the smoke, Jin must have learned the smoke bomb.
+default: since 2026-12-06 make `kage_kubi.txt`, empty, to turn it on). For the smoke, Jin must
+have learned the smoke bomb.
 
-1. Check the log's start: `Kage-Kubi: kage_kubi.txt not there (on by default): ON ...`.
+1. Check the log's start: `Kage-Kubi: kage_kubi.txt there: ON ...` (without the file: `not there (off until it has its
+   animation): off`).
 2. **Without the tanto**, tap the right stick click: the game's R3 as before (no Kage-Kubi line).
 3. Crouch, draw the tanto, stand. With no enemy near, tap the right stick click: a light buzz,
    `the click refused: no enemy in front within range`.

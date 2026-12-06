@@ -34,9 +34,9 @@ item are in [CHANGELOG.md](../CHANGELOG.md) under [Unreleased].
 | Jin's travel at real speed in the focus, with momentum | Tried: too fast (bout 211), too slow (bout 213); each step now judged dilated or slowed, momentum only straight (turns bleed it): built | MUSHIN.md "Two paths" |
 | Mushin's dive strike, a smooth chain, the 1.3 s hand-back, the dash's ground lift | The game refused the dive; the strike falls back to X. The rest built | MUSHIN.md "The dive strike" |
 | Infinite Resolve (`infinite_resolve.txt`, Jin `+0x43A4`) | Built (on in bout 213; Kage-Kubi's own spend went through, fixed since) | RE-NOTES.md "Jin's Resolve" |
-| Kage-Kubi: the tanto blink, a stab kill, smoke, the chain (`kage_kubi.txt`) | Tried (bout 213, janky); the rework built | [KAGE-KUBI.md](KAGE-KUBI.md) |
+| Kage-Kubi: the tanto blink, a stab kill, smoke, the chain (`kage_kubi.txt`, off by default: the file turns it on) | Tried (bout 213, janky); the rework built, seen in bout 217; work in progress | [KAGE-KUBI.md](KAGE-KUBI.md) |
 | The sword's auto-sheathes and the scabbard falling with the bow (bout 208) | Built | [JANK-LIST.md](JANK-LIST.md) "Bout 208" |
-| The title in the Legends red (`title_background.txt`) | Built; the real Legends scene behind it in progress (`feat/title-legends-scene`) | MAIN-MENU.md "The Legends background" |
+| The title in the Legends red (`legends` in `title_background.txt`; off by default) | Built; the real Legends scene behind it in progress (`feat/title-legends-scene`) | MAIN-MENU.md "The Legends background" |
 | The occupation dump (`occupation_dump.txt`) | Run: 638 map locations, 308 with occupation missions | [CRUNCH-OCCUPATION-RESEARCH.md](CRUNCH-OCCUPATION-RESEARCH.md) |
 | `crunch_occupy.txt`: every place back under Mongol control | Built, not run | CRUNCH-OCCUPATION-RESEARCH.md "Built" |
 | Research: dynamic events (the systemic manager, roads, Jin buffs), the head, mask and helmet, enemy defend | Docs (static RE) | `DYNAMIC-EVENTS-RESEARCH.md` (branch `research/dynamic-events`), `HEAD-MASK-HELMET-RESEARCH.md` (branch `research/head-mask-helmet`), ENEMY-DEFEND.md |
@@ -265,7 +265,7 @@ runtimes are untested):
 | Right grip | Hold it to draw and keep hold of the katana. Let go to drop, throw or put it away. Near a dropped katana, pulls it to your hand. Otherwise RB |
 | Left grip | Hold the scabbard, or pull a dropped one to your hand. Otherwise LB |
 | Left stick click, with the scabbard held | Push the hilt up with your thumb (it no longer starts a draw: only the right hand's pull does) |
-| Right stick click, with the tanto in the right hand | Kage-Kubi: blink to the nearest enemy in front, kill him, smoke for a chain ([KAGE-KUBI.md](KAGE-KUBI.md)) |
+| Right stick click, with the tanto in the right hand | With `kage_kubi.txt` (work in progress, off by default): Kage-Kubi, blink to the nearest enemy in front, kill him, smoke for a chain ([KAGE-KUBI.md](KAGE-KUBI.md)) |
 
 ### Live settings
 
