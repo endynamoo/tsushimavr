@@ -568,6 +568,24 @@ void TestJointChoice() {
               !KatanaMayBeTaken(State::Inserting) && !KatanaMayBeTaken(State::Returning));
 }
 
+// After bout 216: the game's own assassination (X on the tanto's carried thing) only with the
+// tanto in the hand, or when the mod starts one itself; the katana's X is never refused.
+void TestKatanaNeverAssassinates() {
+    Check("x: reasons 0, 29, 58, 87 are X", XReason(0) && XReason(29) && XReason(58) && XReason(87));
+    Check("x: others are not", !XReason(117) && !XReason(116) && !XReason(1) && !XReason(-29) &&
+                                   !XReason(0x74));
+    Check("x: the tanto's thing, the katana held: refused",
+          RefuseGameAssassination(0, kType, false, false));
+    Check("x: the tanto in the hand: the game's assassination",
+          !RefuseGameAssassination(0, kType, true, false));
+    Check("x: the mod's own assassination: allowed", !RefuseGameAssassination(0, kType, false, true));
+    Check("x: the katana's thing is never refused", !RefuseGameAssassination(0, 7, false, false));
+    Check("x: the dive's ask (117) is not X", !RefuseGameAssassination(117, kType, false, false));
+    Check("x: X's other reasons on the tanto refused too",
+          RefuseGameAssassination(29, kType, false, false) &&
+              RefuseGameAssassination(87, kType, false, false));
+}
+
 int main() {
     TestConfig();
     TestPriority();
@@ -579,6 +597,7 @@ int main() {
     TestHits();
     TestAssassination();
     TestJointChoice();
+    TestKatanaNeverAssassinates();
     std::printf("tanto: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

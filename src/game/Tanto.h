@@ -638,6 +638,29 @@ inline float HitAmount(float amount, float scale) {
 }
 inline bool AllowsGameMove(bool tantoInHand) { return !tantoInHand; }
 
+// --- The game's own assassinations: the tanto's alone (the owner, after bout 216) ------------
+// "Assassinations need to be locked to tanto, so Mushin is not an assassination chain; it's
+// supposed to be sword swings." How the game picks what X does [static, build
+// v1053.9.1110.1020; docs/TANTO.md "X is the tanto's assassination"]: each frame the input
+// dispatcher +0xB22530 walks Jin's carried things in the order of their type (the tanto, 6,
+// before the katana, 7), and for each of the thing's reasons whose button is X (a reason under
+// 0x74 that is a multiple of 29: 0, 29, 58, 87) asks the evaluator +0xB0EDD0. The first that
+// says yes takes the press. Near an unaware enemy the tanto's thing says yes with the stealth
+// kill (ability 0F2E52D49C0F3A98 in bouts 156, 212, 214 to 216); refused, the dispatcher goes on
+// to the katana's thing in the same frame with the press unused: its light attack. So the mod's
+// evaluate hook (FakeAttack.cpp) refuses X on the tanto's thing unless the tanto is in the
+// player's hand, or the mod itself starts an assassination (the tanto's neck touch, Kage-Kubi's
+// `pair assassinate`: AllowAssassination).
+inline constexpr int kXButtonReasons = 0x74;  // reasons under this map to buttons (+0x1208F40)
+inline constexpr int kXReasonStep = 29;        // 0, 29, 58, 87: X (button 16)
+inline bool XReason(int reason) {
+    return reason >= 0 && reason < kXButtonReasons && reason % kXReasonStep == 0;
+}
+inline bool RefuseGameAssassination(int reason, int32_t thingType, bool tantoInHand,
+                                    bool modAssassinates) {
+    return XReason(reason) && thingType == kType && !tantoInHand && !modAssassinates;
+}
+
 // --- The assassination ----------------------------------------------------------------------
 // Crouched, the tanto in the hand, its tip within `neck` cm of an unaware enemy's neck: the
 // game's assassination button, once. Once for each approach: not again until the tip has been

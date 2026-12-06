@@ -664,6 +664,54 @@ void TestFinisher() {
         Check("finisher pair: the old feel is as it was", old.control() == 0.0f &&
                                                              std::fabs(old.turn() - FinisherGate::kKeepTurn) < 0.01f);
     }
+    // Mushin's strikes (the owner, after bout 216: "more animation control for Mushin"): taken
+    // in 0.08 s, kept 0.4 s after the move, given back over 2 s; a gap shorter than the hold
+    // (a refused dive, then X) never lets the player's posing in.
+    for (const float fps : {60.0f, 72.0f, 144.0f}) {
+        const float dt = 1.0f / fps;
+        FinisherGate gate;
+        gate.SetSmooth(true);
+        gate.SetQuickLetGo(true);
+        gate.SetEase(0.08f, 0.4f, 2.0f);
+        gate.Update(true, false, dt);
+        Check("finisher mushin: no jump at its start", gate.control() > 0.8f, gate.control());
+        for (int i = 0; i < static_cast<int>(0.08f * fps) + 1; ++i) gate.Update(true, false, dt);
+        Check("finisher mushin: the game's by 0.08 s", gate.control() == 0.0f, gate.control());
+        for (int i = 0; i < static_cast<int>(0.3f * fps); ++i) gate.Update(false, false, dt);
+        Check("finisher mushin: kept through a 0.3 s gap", gate.control() == 0.0f &&
+                                                                gate.holding(), gate.control());
+        gate.Update(true, false, dt);  // X starts: still all the game's
+        Check("finisher mushin: the next move goes on from all of it", gate.control() == 0.0f,
+              gate.control());
+        for (int i = 0; i < static_cast<int>(0.5f * fps); ++i) gate.Update(true, false, dt);
+        gate.Update(false, false, dt);
+        for (int i = 0; i < static_cast<int>(0.38f * fps); ++i) gate.Update(false, false, dt);
+        Check("finisher mushin: kept 0.4 s after the move", gate.control() == 0.0f,
+              gate.control());
+        for (int i = 0; i < static_cast<int>(0.05f * fps) + 1; ++i) gate.Update(false, false, dt);
+        for (int i = 0; i < static_cast<int>(1.0f * fps); ++i) gate.Update(false, false, dt);
+        Check("finisher mushin: half back 1 s into a 2 s glide",
+              std::fabs(gate.control() - 0.5f) < 0.08f, gate.control());
+        for (int i = 0; i < static_cast<int>(1.05f * fps) + 1; ++i) gate.Update(false, false, dt);
+        Check("finisher mushin: all back by 2 s", gate.control() == 1.0f, gate.control());
+        // The usual ease again for the other moves.
+        gate.SetEase(0.0f, 0.0f, 0.0f);
+        gate.SetQuickLetGo(false);
+        for (int i = 0; i < static_cast<int>(fps); ++i) gate.Update(true, false, dt);
+        gate.Update(false, false, dt);
+        for (int i = 0; i < static_cast<int>(0.65f * fps); ++i) gate.Update(false, false, dt);
+        Check("finisher mushin: SetEase(0) is the usual take-back",
+              std::fabs(gate.control() - 0.5f) < 0.08f && !gate.holding(), gate.control());
+        // A break-out still gives the arms back at once, hold or not.
+        FinisherGate broke;
+        broke.SetSmooth(true);
+        broke.SetEase(0.08f, 0.4f, 2.0f);
+        for (int i = 0; i < static_cast<int>(fps); ++i) broke.Update(true, false, dt);
+        broke.SetQuickTakeBack(true);
+        for (int i = 0; i < static_cast<int>(0.2f * fps) + 2; ++i) broke.Update(false, false, dt);
+        Check("finisher mushin: a break-out is not held", broke.control() == 1.0f,
+              broke.control());
+    }
 }
 
 // The game's move ends by Jin's action after it lands (SetEndByAction, bout 65).

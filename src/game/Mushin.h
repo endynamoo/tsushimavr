@@ -102,6 +102,29 @@ inline bool AskDiveAgain(uint64_t sinceFirst, int asked, bool started) {
     return !started && asked > 0 && asked < kDiveMostAsks && sinceFirst < kDiveAskMs;
 }
 
+// The game's animation over Jin in Mushin's strikes (the owner, after bout 216: "more animation
+// control for Mushin as well"). A strike (the dive or X, and its dash) hands his body and arms
+// to the game's move through the finisher gate (NativeFinisher.h); for Mushin's own moves the
+// gate takes them in `arms in` s, keeps them `arms hold` s after the move ends (the gap from a
+// refused dive to X, and from one chained strike to the next, no longer lets the player's
+// posing in for a moment), and gives them back over `arms back` s, later and more gently than
+// the 1.3 s of the other game moves. `arms in <s> hold <s> back <s>` in mushin.txt, in any
+// order after `arms`; a number out of range keeps the default.
+inline constexpr float kArmsInDefault = 0.08f;    // s (a pair of ours: 0.1)
+inline constexpr float kArmsInLeast = 0.02f;
+inline constexpr float kArmsInMost = 1.0f;
+inline constexpr float kArmsHoldDefault = 0.4f;   // s
+inline constexpr float kArmsHoldMost = 3.0f;
+inline constexpr float kArmsBackDefault = 2.0f;   // s (the other game moves: 1.3)
+inline constexpr float kArmsBackLeast = 0.2f;
+inline constexpr float kArmsBackMost = 5.0f;
+
+struct Arms {
+    float in = kArmsInDefault;
+    float hold = kArmsHoldDefault;
+    float back = kArmsBackDefault;
+};
+
 struct Settings {
     bool on = false;          // mushin.txt is there
     // A toggle (the owner, 2026-12-06): the kick turns it on, the next kick turns it off; no
@@ -125,6 +148,7 @@ struct Settings {
     float wind = kWindDefault;        // "wind <0..1>": the burst at the start (0: none)
     float lightning = kLightningDefault;          // "lightning <0..1>": the chance
     int lightningEvery = kLightningEveryDefault;  // "lightning every <n>": on every n-th dash
+    Arms arms;                // "arms in <s> hold <s> back <s>": the game's animation over him
 };
 
 inline bool Spacing(char ch) { return ch == ' ' || ch == ',' || ch == '\t' || ch == '\n' || ch == '\r'; }
@@ -165,12 +189,12 @@ inline bool Hex(const std::string& w, uint64_t* out) {
 
 // Words on any line: "slow 0.3", "time 3", "cooldown 8", "damage 6", "resolve 1",
 // "resolve at 1A2C" (hex), "resolve int", "resolve probe", "reach 8" (m), "nodash",
-// "tag 7024FE720265" (hex), "strike dive|x", "dive key C35806AF2D079700" (hex). A number out of
-// range leaves the default.
+// "tag 7024FE720265" (hex), "strike dive|x", "dive key C35806AF2D079700" (hex), "arms in 0.08
+// hold 0.4 back 2" (s). A number out of range leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     s.on = exists;
-    constexpr int kMostWords = 40;
+    constexpr int kMostWords = 64;
     std::string words[kMostWords];
     int count = 0;
     std::string word;
@@ -252,6 +276,20 @@ inline Settings Parse(bool exists, const std::string& text) {
             uint64_t tag = 0;
             if (Hex(words[i + 1], &tag)) s.tag = tag;
             ++i;
+        } else if (w == "arms") {
+            // "arms in 0.08 hold 0.4 back 2": each pair after `arms`, in any order.
+            while (i + 2 < count && Number(words[i + 2], &v) &&
+                   (words[i + 1] == "in" || words[i + 1] == "hold" || words[i + 1] == "back")) {
+                const std::string& what = words[i + 1];
+                if (what == "in" && v >= kArmsInLeast && v <= kArmsInMost) {
+                    s.arms.in = static_cast<float>(v);
+                } else if (what == "hold" && v <= kArmsHoldMost) {
+                    s.arms.hold = static_cast<float>(v);
+                } else if (what == "back" && v >= kArmsBackLeast && v <= kArmsBackMost) {
+                    s.arms.back = static_cast<float>(v);
+                }
+                i += 2;
+            }
         }
     }
     return s;
@@ -523,25 +561,37 @@ inline int PickFree(const float* scales, void* const* calls, int count, const in
 
 struct Foe {
     float dx = 0.0f, dy = 0.0f;  // from Jin, cm
+    // Fighting Jin (the census). The game's X on an unaware enemy is its assassination, the
+    // tanto's (bout 216: Mushin's chain became assassinations): an aware one in reach goes first.
+    bool aware = true;
 };
 
 // The nearest of `foes` within `reach` and kConeCos of `heading` (radians), or -1. With no
-// heading known, the nearest within reach.
+// heading known, the nearest within reach. An aware enemy in reach and in front goes before any
+// unaware one, however near (the strike is the katana's: bout 216).
 inline constexpr float kConeCos = 0.70710678f;  // 45 degrees either side
 inline int PickDashTarget(const Foe* foes, int n, bool headingKnown, float heading, float reach,
                           float* apart = nullptr) {
     const float fx = std::cos(heading), fy = std::sin(heading);
     int best = -1;
+    bool bestAware = false;
     float bestCm = reach;
     for (int i = 0; i < n; ++i) {
         const float cm = std::sqrt(foes[i].dx * foes[i].dx + foes[i].dy * foes[i].dy);
-        if (!std::isfinite(cm) || cm > bestCm) {
+        if (!std::isfinite(cm) || cm > reach) {
             continue;
         }
         if (headingKnown && cm > 1.0f && (foes[i].dx * fx + foes[i].dy * fy) / cm < kConeCos) {
             continue;
         }
+        if (best >= 0 && (bestAware && !foes[i].aware)) {
+            continue;  // an aware one is in reach already
+        }
+        if (best >= 0 && bestAware == foes[i].aware && cm > bestCm) {
+            continue;
+        }
         best = i;
+        bestAware = foes[i].aware;
         bestCm = cm;
     }
     if (apart && best >= 0) {

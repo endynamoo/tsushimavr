@@ -11,6 +11,7 @@
 #include "common/Log.h"
 #include "game/CombatArbiter.h"
 #include "game/HeavySwing.h"
+#include "game/Tanto.h"
 
 namespace tsv::fakeattack {
 namespace {
@@ -1219,10 +1220,80 @@ bool EndSufferingGate(uintptr_t comp, uintptr_t gadget, int reason, const void* 
     return true;
 }
 
+std::atomic<bool> g_tantoHeld{false};
+std::atomic<uint64_t> g_tantoHeldTick{0};
+std::atomic<uint64_t> g_assassinUntil{0};
+std::atomic<uint64_t> g_assassinRefusedTick{0};  // the last refusal, to see what X did instead
+std::atomic<uint32_t> g_assassinRefusals{0};
+
+// The thing's type ([[thing+0x28]+0x330]: 6 the tanto, 7 the katana), or -1.
+int32_t ThingType(uintptr_t thing) {
+    uintptr_t data = 0;
+    int32_t type = -1;
+    if (!thing || !ReadValue(thing + 0x28, &data) || !data || !ReadValue(data + 0x330, &type)) {
+        return -1;
+    }
+    return type;
+}
+
+// Jin's X on the tanto's thing while the katana is the blade (Tanto.h RefuseGameAssassination):
+// refused, before the game's evaluator, so the dispatcher (+0xB22530) goes on to the katana's X
+// in the same frame (it zeroes and frees the plan itself). After a refusal, the next X the game
+// evaluates for Jin is logged with what it planned. False: not that case (the caller goes on).
+bool AssassinationGate(uintptr_t comp, uintptr_t gadget, int reason, const void* keys,
+                       uint8_t flag, uint8_t* spec, int64_t extra, uint8_t* plan, bool* result) {
+    if (t_ours || !tanto::XReason(reason)) {
+        return false;
+    }
+    uintptr_t person = 0, vt = 0;
+    if (!ReadValue(comp + 0x28, &person) || !ReadValue(person, &vt) || vt != g_base + kHeroVtable) {
+        return false;
+    }
+    const uint64_t now = GetTickCount64();
+    const int32_t type = ThingType(gadget);
+    const bool held = g_tantoHeld.load(std::memory_order_relaxed) &&
+                      now - g_tantoHeldTick.load(std::memory_order_relaxed) <= 150;
+    const bool ours = now <= g_assassinUntil.load(std::memory_order_relaxed);
+    if (tanto::RefuseGameAssassination(reason, type, held, ours)) {
+        const uint64_t was = g_assassinRefusedTick.exchange(now, std::memory_order_relaxed);
+        const uint32_t n = g_assassinRefusals.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (now - was > 1000 || n <= 3) {
+            uintptr_t locked = 0;
+            ReadValue(comp + 0x3D0, &locked);
+            Log("assassination: X on the tanto's thing %llX (reason %d) REFUSED: the katana is the "
+                "blade (the game's assassination is the tanto's alone); the game's X goes on to "
+                "the katana (refusal %u%s)",
+                static_cast<unsigned long long>(gadget), reason, n,
+                locked == gadget ? "; its comp +0x3D0 holds the tanto: only it is tried, X does "
+                                   "nothing"
+                                 : "");
+        }
+        *result = false;
+        return true;
+    }
+    // What X did right after a refusal: the katana's light attack, or nothing.
+    const uint64_t refused = g_assassinRefusedTick.load(std::memory_order_relaxed);
+    if (refused && now - refused <= 50 && type != tanto::kType) {
+        g_assassinRefusedTick.store(0, std::memory_order_relaxed);
+        const bool ok = g_evaluateHook.call<bool>(comp, gadget, reason, keys, flag, spec, extra, plan);
+        Log("assassination: after the refusal X went to thing %llX (type %d, reason %d): %s "
+            "%016llX",
+            static_cast<unsigned long long>(gadget), type, reason,
+            ok ? "planned, its ability" : "refused too (X does nothing), ability",
+            static_cast<unsigned long long>(ok ? OwnAbility(plan, gadget) : 0));
+        *result = ok;
+        return true;
+    }
+    return false;
+}
+
 bool OnEvaluate(uintptr_t comp, uintptr_t gadget, int reason, const void* keys, uint8_t flag,
                 uint8_t* spec, int64_t extra, uint8_t* plan) {
     {
         bool result = false;
+        if (AssassinationGate(comp, gadget, reason, keys, flag, spec, extra, plan, &result)) {
+            return result;
+        }
         if (EndSufferingGate(comp, gadget, reason, keys, flag, spec, extra, plan, &result)) {
             return result;
         }
@@ -1571,6 +1642,15 @@ void Install(uintptr_t base, bool wanted) {
     g_base = base;
     if (!wanted) {
         Log("fake attack: not installed (fake_attack.txt or plan_probe.txt at start installs it)");
+        // The evaluate hook alone, for the assassination gate (the game's assassinations are
+        // the tanto's alone): it passes everything else to the game.
+        if (Matches(kEvaluate)) {
+            g_evaluateHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kEvaluate.offset),
+                                                       reinterpret_cast<void*>(&OnEvaluate));
+        }
+        Log("assassination: the gate %s (X on the tanto's thing refused unless the tanto is in "
+            "the hand)",
+            g_evaluateHook ? "is in" : "is NOT in (the evaluator's bytes differ)");
         return;
     }
     const Code* codes[] = {&kImpact, &kSoonest, &kAttackId, &kMatch, &kTargetOk, &kPush, &kClose, &kSpecCtor, &kWeakAdd, &kWeakDrop};
@@ -1627,6 +1707,13 @@ void Install(uintptr_t base, bool wanted) {
         }
     }
     g_ready = all && g_impactHook && g_soonestHook && g_idHook && g_matchHook && g_targetHook;
+    if (!g_evaluateHook && Matches(kEvaluate)) {
+        g_evaluateHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kEvaluate.offset),
+                                                   reinterpret_cast<void*>(&OnEvaluate));
+    }
+    Log("assassination: the gate %s (X on the tanto's thing refused unless the tanto is in the "
+        "hand)",
+        g_evaluateHook ? "is in" : "is NOT in (the evaluator's bytes differ)");
     Log("fake attack: %s; paired reactions %s; events %s; guard probe %s",
         g_ready ? "ready (fake_attack.txt turns it on)" : "NOT ready",
         g_pairReady ? "ready" : "NOT ready", g_eventsOk ? "ready" : "NOT ready",
@@ -1653,6 +1740,15 @@ void SetOn(bool on) {
         Log("fake attack: fake_attack.txt: VR swings look like Jin's attacks to enemies: %s",
             on ? "ON" : "off");
     }
+}
+
+void NoteTantoHeld(bool held) {
+    g_tantoHeld.store(held, std::memory_order_relaxed);
+    g_tantoHeldTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+void AllowAssassination(uint64_t untilTick) {
+    g_assassinUntil.store(untilTick, std::memory_order_relaxed);
 }
 
 void SetProbe(bool on) {

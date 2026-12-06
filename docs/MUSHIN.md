@@ -589,6 +589,7 @@ on any line:
 | `wind <x>` (the burst at the start, 0: none) | 1 | 0 to 1 |
 | `lightning <x>` (the chance on a dash strike) | 0.33 | 0 to 1 |
 | `lightning every <n>` (which dash strikes may) | 3 | 1 to 20 |
+| `arms in <s> hold <s> back <s>` (the game's animation over Jin in the strike: taken in, kept after its move, given back over; any order) | in 0.08, hold 0.4, back 2 | in 0.02 to 1, hold 0 to 3, back 0.2 to 5 |
 
 ## Resolve: found statically (2026-12-06), not seen in the game yet
 

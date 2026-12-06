@@ -2821,6 +2821,97 @@ void TestKoiguchi() {
     }
 }
 
+// Bout 216: "the sword not sliding up on LS click". Put away, the katana hangs on 592 with its
+// scabbard, so the thumb's raised hilt (travel 8) moved only joint 637, which carries nothing
+// then. KoiguchiShow hangs the katana's thing on 637 for as long as the hilt is up.
+void TestKoiguchiShow() {
+    {
+        Player p;
+        KoiguchiShow show;
+        p.in.anchors = true;
+        p.in.grip[0] = true;
+        p.Run(600);
+        Check("koiguchi shown: not before the thumb", !show.Update(p.out, 0, true));
+        p.in.thumb = true;
+        int ons = 0, offs = 0;
+        bool was = false, everShown = false;
+        float shownAt = -1.0f;
+        const auto step = [&](int ms) {
+            for (int t = 0; t < ms; t += 14) {
+                p.Once();
+                const bool now = show.Update(p.out, p.in.drawn, true);
+                if (now && !was) {
+                    ++ons;
+                    shownAt = p.out.travel;
+                }
+                offs += !now && was ? 1 : 0;
+                everShown = everShown || now;
+                was = now;
+            }
+        };
+        step(100);
+        p.in.thumb = false;
+        step(1000);
+        Check("koiguchi shown: L3 with the scabbard held hangs the katana on 637",
+              was && everShown && p.out.state == State::Stored && p.drawPresses == 0);
+        Check("koiguchi shown: from the first few millimetres", shownAt >= kShowFrom &&
+                                                                 shownAt < 3.0f);
+        p.in.grip[0] = false;  // the thumb lets go with the scabbard: the hilt goes back down
+        step(800);
+        Check("koiguchi shown: back on its own joint once the hilt is down",
+              !was && p.out.travel < kShowUntil && ons == 1 && offs == 1);
+    }
+    {
+        Player p;  // a pull past it: shown through Drawing until the game has drawn
+        p.gameWorks = false;
+        KoiguchiShow show;
+        p.in.anchors = true;
+        p.in.grip[0] = true;
+        p.Run(600);
+        p.in.thumb = true;
+        p.Run(100);
+        p.in.thumb = false;
+        p.Run(400);
+        ToModel(kGrab[1], p.out.sword, p.in.at[1]);
+        p.in.grip[1] = true;
+        p.Run(100);
+        bool gap = false;
+        for (int i = 0; i < 20; ++i) {
+            Along(&p, 0.3f, 14);
+            gap = gap || !show.Update(p.out, p.in.drawn, true);
+        }
+        Check("koiguchi shown: the draw starts with the hilt still shown",
+              p.out.state == State::Drawing && !gap);
+        p.in.drawn = 1;  // the game draws: on 637 by its own doing
+        p.Once();
+        Check("koiguchi shown: the game's draw takes over", !show.Update(p.out, 1, true));
+    }
+    {
+        SwordDraw::Output o;  // the cases on their own
+        o.state = State::Stored;
+        o.travel = kThumb;
+        KoiguchiShow a;
+        Check("koiguchi shown: not while the game's sword is not known", !a.Update(o, -1, true));
+        Check("koiguchi shown: not while 637 is the tanto's or the bow's", !a.Update(o, 0, false));
+        o.scabbardDropped = true;
+        Check("koiguchi shown: not with the scabbard on the ground", !a.Update(o, 0, true));
+        o.scabbardDropped = false;
+        o.state = State::Sheathed;  // the game has it drawn: on 637 already
+        Check("koiguchi shown: not when the game has it drawn (shown sheathed)",
+              !a.Update(o, 1, true) && !a.Update(o, 0, true));
+        o.state = State::Stored;
+        o.travel = 0.2f;
+        Check("koiguchi shown: under the start it is not hung", !a.Update(o, 0, true));
+        o.travel = kThumb;
+        a.Update(o, 0, true);
+        o.travel = 0.2f;
+        Check("koiguchi shown: once hung it stays down to the last millimetre",
+              a.Update(o, 0, true));
+        o.travel = std::numeric_limits<float>::quiet_NaN();
+        Check("koiguchi shown: not for a travel that is not a number", !a.Update(o, 0, true));
+    }
+}
+
 // Bout 208: with the hilt left sliding (the thumb up), the grab choice did not count the katana
 // at all, and four presses on the hilt in a fight took the sticky bomb on his chest.
 void TestHiltFree() {
@@ -3659,6 +3750,7 @@ int main() {
     TestPushDown();
     TestClickOut();
     TestKoiguchi();
+    TestKoiguchiShow();
     TestHiltFree();
     TestGripClaim();
     TestLetGo();

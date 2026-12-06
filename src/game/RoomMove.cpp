@@ -103,9 +103,9 @@ int ReadPairState(uintptr_t jin) {
 // The game's new velocity (+0x200, cm/s in its own time; +0x93FBE5 copies it to +0x1E0), X and
 // Y; zeros when it cannot be read or is not a number.
 constexpr uintptr_t kVelocity = 0x200;
-void ReadVelocity(uintptr_t object, float out[2]) {
+void ReadVelocity(uintptr_t object, float out[2], uintptr_t at = kVelocity) {
     __try {
-        std::memcpy(out, reinterpret_cast<const void*>(object + kVelocity), 2 * sizeof(float));
+        std::memcpy(out, reinterpret_cast<const void*>(object + at), 2 * sizeof(float));
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         out[0] = out[1] = 0.0f;
     }
@@ -114,7 +114,11 @@ void ReadVelocity(uintptr_t object, float out[2]) {
 
 combatpace::Pace g_pace;  // under g_lock
 combatpace::PairPause g_pause;  // under g_lock
-mushinlayers::PathJudge g_path;  // under g_lock: which path moved Jin in Mushin's focus
+// Mushin's travel (MushinLayers.h TravelBlend, bout 216): the stretch blended from the game's
+// own velocity (+0x200) and step rate (+0x240), and the step held to his velocity's distance.
+mushinlayers::TravelBlend g_blend;    // under g_lock
+mushinlayers::TravelBudget g_budget;  // under g_lock
+constexpr uintptr_t kStepRate = 0x240;  // the step over the game's dt (+0x93DAA0, +0x93DA40)
 
 // The strike dash's clearance (MushinLayers.h DashZ): the ground the camera update's ray found
 // under Jin (SetDashGround), and where to look (DashAim).
@@ -123,6 +127,8 @@ std::atomic<uint64_t> g_groundTick{0};
 std::atomic<bool> g_aimOn{false};
 std::atomic<float> g_aim[4] = {};  // x, y, z of Jin, then the dash's way (radians)
 float g_liftWeight = 0.0f;         // under g_lock
+mushinlayers::GroundFollow g_groundFollow;  // under g_lock: the ground followed, rate-held
+float g_liftGap = 0.0f;            // under g_lock: the last dash height's gap to the game's (cm)
 // The dash's log (under g_lock): its length, the clearance kept, how often the ground was known.
 struct DashSeen {
     float time = 0.0f;
@@ -131,6 +137,10 @@ struct DashSeen {
     int frames = 0;
     int grounded = 0;    // frames with a fresh, sane ground
     float rise = 0.0f;   // cm the ground rose under him, all told
+    float jump = 0.0f;   // cm, the most the raw ground ray jumped in an image (bout 216)
+    float held = 0.0f;   // cm, the most the followed ground was held back from it
+    float lastRaw = 0.0f;
+    bool rawKnown = false;
 };
 DashSeen g_dashSeen;
 bool g_dashing = false;
@@ -230,16 +240,29 @@ void DashHeight(uintptr_t object, const float now[2], const float next[2],
     }
     g_aimOn.store(dashing && haveZ, std::memory_order_relaxed);
     const float was = g_liftWeight;
-    g_liftWeight = mushinlayers::LiftWeight(g_liftWeight, dashing, dt);
+    // The ease is longer for a bigger gap to the game's height (MushinLayers.h LiftWeight).
+    g_liftWeight = mushinlayers::LiftWeight(g_liftWeight, dashing, dt, g_liftGap);
     if (g_liftWeight > 0.0f && haveZ) {
         const bool fresh = tick - g_groundTick.load(std::memory_order_relaxed) <=
                            mushinlayers::kGroundFreshMs;
-        const float ground = g_groundZ.load(std::memory_order_relaxed);
+        const float raw = g_groundZ.load(std::memory_order_relaxed);
+        // The ground he follows moves at most kGroundRate: a rock or a step the ray finds ahead
+        // no longer lifts him by all of it in one image (bout 216, MushinLayers.h GroundFollow).
+        // Only a sane answer (within kLiftSane of the game's height) is followed.
+        const bool sane = fresh && std::isfinite(raw) && std::fabs(raw - z) <= mushinlayers::kLiftSane;
+        const float ground = sane ? g_groundFollow.Update(raw, dt) : raw;
         const float made =
-            fresh ? mushinlayers::DashZ(z, ground, lift, g_liftWeight) : z;
+            sane ? mushinlayers::DashZ(z, ground, lift, g_liftWeight) : z;
+        g_liftGap = sane ? ground + lift - z : 0.0f;
         if (made != z) WriteZ(object, made);
         DashSeen& s = g_dashSeen;
         ++s.frames;
+        if (sane) {
+            if (s.rawKnown) s.jump = std::fmax(s.jump, std::fabs(raw - s.lastRaw));
+            s.lastRaw = raw;
+            s.rawKnown = true;
+            s.held = std::fmax(s.held, std::fabs(raw - ground));
+        }
         if (fresh && made != z) {
             ++s.grounded;
             const float over = made - ground;
@@ -250,6 +273,10 @@ void DashHeight(uintptr_t object, const float now[2], const float next[2],
         if (dt > 0.0f && dt <= 0.25f) s.time += dt;
     }
     (void)now;
+    if (g_liftWeight == 0.0f) {
+        g_groundFollow.Reset();
+        g_liftGap = 0.0f;
+    }
     if (dashing && !g_dashing) {
         g_dashSeen = {};
         Log("dash: Mushin's strike dash: Jin %.0f cm over the ground under him (the ground ray), "
@@ -260,8 +287,11 @@ void DashHeight(uintptr_t object, const float now[2], const float next[2],
     if (was > 0.0f && g_liftWeight == 0.0f) {
         const DashSeen& s = g_dashSeen;
         Log("dash: done: %.2f s, the ground known in %d of %d frames, at most %.1f cm over it "
-            "(%.1f on average), %.0f cm of rising ground followed; the game's height again",
-            s.time, s.grounded, s.frames, s.most, s.time > 0.0f ? s.sum / s.time : 0.0f, s.rise);
+            "(%.1f on average), %.0f cm of rising ground followed; the ray's ground jumped up to "
+            "%.1f cm in an image, followed at most %.0f cm/s (held back up to %.1f cm); the game's "
+            "height again",
+            s.time, s.grounded, s.frames, s.most, s.time > 0.0f ? s.sum / s.time : 0.0f, s.rise,
+            s.jump, mushinlayers::kGroundRate, s.held);
     }
 }
 
@@ -369,24 +399,41 @@ void OnCopy(SafetyHookContext& ctx) {
         s.flags = flags;
         LogPace(tick);
     }
-    // Which path moved him (MushinLayers.h PathJudge, bouts 211 to 213): a step the game's
-    // dilation already made at his real speed is left (stretching it sent him 17-22 m/s in bout
-    // 211); a slowed one (bout 213: 26-43 cm/s, "speed completely gone") is made 1/scale times
-    // longer. The momentum on top either way (the owner, bout 212: more ground at full momentum).
-    mushinlayers::Path path = mushinlayers::Path::Unknown;
+    // How much longer his step is made (MushinLayers.h TravelBlend, bout 216): his natural speed
+    // (the game's velocity +0x200, the clip's own) over the step's rate (+0x240, the step over
+    // the game's dt), times 1/scale and the momentum: about 1 for root motion the dilation already
+    // made real (bout 211's 17-22 m/s when it was stretched), 1/scale for a step timed by the
+    // game's dt (bout 213's "speed completely gone"), between for a blend. Eased, never a jump
+    // (bout 216's flips between x1 and x10), and held to his velocity's distance (TravelBudget).
+    mushinlayers::TravelNote note;
+    float used = 1.0f;
     if (mushinTravel) {
-        float velocity[2] = {0.0f, 0.0f};
-        ReadVelocity(ctx.rbx, velocity);
-        path = g_path.Update(game, velocity, dt, 1.0f / travel);
+        float velocity[2] = {0.0f, 0.0f}, rate[2] = {0.0f, 0.0f};
+        ReadVelocity(ctx.rbx, velocity, kVelocity);
+        ReadVelocity(ctx.rbx, rate, kStepRate);
+        note.velocity = std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1]);
+        note.rate = std::sqrt(rate[0] * rate[0] + rate[1] * rate[1]);
+        note.momentum = mushin::JinMomentum();
+        note.factor = g_blend.Update(note.velocity, note.rate, dt, 1.0f / travel, note.momentum);
+        note.target = g_blend.target();
+        note.q = g_blend.q();
+        // Held to his velocity's distance (TravelBudget), and never over kTravelMost.
+        const float stretched = g_budget.Apply(step, note.factor, note.velocity, note.momentum, dt);
+        note.held = stretched < note.factor - 1e-3f;
+        const float len = std::sqrt(step[0] * step[0] + step[1] * step[1]);
+        const float limit = std::fmax(std::sqrt(game[0] * game[0] + game[1] * game[1]),
+                                      mushinlayers::kTravelMost * dt);
+        float most = 1.0f;
+        if (dt > 0.0f && len > limit) {
+            most = limit / len;
+            step[0] *= most;
+            step[1] *= most;
+        }
+        used = stretched * most;
     } else {
-        g_path.Reset();
+        g_blend.Reset();
+        g_budget.Reset();
     }
-    const float used =
-        mushinTravel ? mushinlayers::Travel(step,
-                                            mushinlayers::PathStretch(path, travel,
-                                                                      mushin::JinMomentum()),
-                                            dt)
-                     : 1.0f;
     // Room scale waits while a pair moves him, and catches up after (its follow keeps what is
     // left to go).
     if (g_strict) {
@@ -400,8 +447,7 @@ void OnCopy(SafetyHookContext& ctx) {
     }
     // The momentum judges all his travel: the game's step as made, and room scale's.
     const float moved[2] = {step[0] + add[0], step[1] + add[1]};
-    mushin::NoteJinMove(moved, game, dt, mushinTravel, used, static_cast<int>(path),
-                        g_path.gameSpeed(), g_path.velocity());
+    mushin::NoteJinMove(moved, game, dt, mushinTravel, used, note);
     add[0] += step[0] - game[0];
     add[1] += step[1] - game[1];
     // In a finisher: toward the enemy, and he toward Jin (CombatPace.h).

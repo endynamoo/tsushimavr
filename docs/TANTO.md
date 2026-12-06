@@ -129,6 +129,44 @@ palm's way were seen in bout 156; **the physics below has not been seen in the h
   within 2.5 s of the last. Never on an enemy who is aware of Jin.
 - Games moves (finishers, pairs), death and riding put it back.
 
+## X is the tanto's assassination: locked to the tanto (after bout 216, UNTESTED IN GAME)
+
+The owner: "Assassinations need to be locked to tanto, so Mushin is not an assassination chain;
+it's supposed to be sword swings." In bout 216 Mushin's strikes went to unaware enemies, the
+dive was refused, and the X that followed started `0F2E52D49C0F3A98` on a carried thing that is
+not the katana: a 4.6 s stealth kill, then the next. Bouts 156, 212, 214 and 215 show the same
+key on X.
+
+**How the game picks what X does** [static, build v1053.9.1110.1020; confidence high on the
+loop, a guess that type 6 is the tanto]. Each frame the hero update (`+0x901840`) runs the input
+dispatcher `+0xB22530` (through `+0xB21BA0`). It walks Jin's carried things (`comp+0x40`, count
+`+0x48`) in the order of their type (`+0xB15280` sorts by `[[thing+0x28]+0x330]`: the tanto, 6,
+before the katana, 7), only those with bindings (bit in `comp+0x1F2C`), or only `comp+0x3D0` if
+that is set. For each of a thing's reasons (`[thing+0x5E8]+0x40`) whose button is X (a reason
+under 0x74 maps to a button through `+0x1208F40`; 0, 29, 58 and 87 are button 16, X) it calls
+the evaluator `+0xB0EDD0`. A yes takes the press and commits the plan (`+0xB212F0`); a no fires
+the thing's "request failed" event (`+0xB15480`) and goes on to the next reason and thing, the
+press unused. The stealth kill's conditions are the game's scripts (`STEALTH_KILL_TARGET`,
+`ASSASSIN_GADGET_EQUIPPED`, the targeting filters `+0x885EB0`/`+0x886980` on the target's
+awareness block `+0x39B0`), not one native flag.
+
+**The gate** (`Tanto.h RefuseGameAssassination`, `FakeAttack.cpp AssassinationGate`): in the
+evaluate hook, Jin's X on the tanto's thing is refused before the game's evaluator unless the
+tanto is in the player's hand (`fakeattack::NoteTantoHeld`, from realhit's tanto feed) or the mod
+starts an assassination itself (`fakeattack::AllowAssassination`, as `gamemove::Kind::Assassination`
+presses its button: the tanto's neck touch, Kage-Kubi's `pair assassinate`). The dispatcher then
+asks the katana's X in the same frame: its light attack. The katana's own thing is never
+refused, and no other reason (the dive's 117, Y) is touched. The hook is now installed for the
+gate even without `fake_attack.txt`. The game's on-screen assassinate prompt is not hidden.
+
+**Log.** `assassination: the gate is in ...` at the start; `assassination: X on the tanto's thing
+... REFUSED: the katana is the blade ...` (the first three, then once a second); and right after a
+refusal `assassination: after the refusal X went to thing T (type 7, reason 0): planned, its
+ability 74BF08798839B183` — or `refused too (X does nothing)`: then the katana's X has a condition
+of its own near an unaware enemy, and the fallback is to ask its light attack with the key
+(`+0x873320`, keys `{74BF08798839B183}`), holding the gate until the press ends. If the refusal line
+says `comp +0x3D0 holds the tanto`, only the tanto is tried and X does nothing.
+
 ## Its sheath in the left hand (bout 169)
 
 The owner: "We also need to be able to grab the tanto's scabbard, and it needs the same

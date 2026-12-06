@@ -470,6 +470,49 @@ void TestDashLift() {
         if (z < ground + 4.99f) under = true;
     }
     Check("height: up a slope, never into the ground", !under);
+
+    // Bout 216: the ray's ground followed at most kGroundRate, so a rock ahead is no jump.
+    GroundFollow g;
+    Check("ground: the first answer as it is", Near(g.Update(100.0f, dt), 100.0f) && g.have());
+    const float stepped = g.Update(130.0f, dt);  // a 30 cm rock under the ray ahead
+    Check("ground: a 30 cm jump is followed at most kGroundRate",
+          Near(stepped, 100.0f + kGroundRate * dt, 0.01f));
+    float z = stepped;
+    int images = 1;
+    while (z < 129.99f && images < 100) {
+        z = g.Update(130.0f, dt);
+        ++images;
+    }
+    Check("ground: and in full within 0.06 s", images * dt <= 0.06f);
+    // A 30 degree slope at a 6 m/s dash rises 350 cm/s: followed with no lag.
+    GroundFollow slope;
+    float lag = 0.0f;
+    for (int i = 0; i < 90; ++i) {
+        const float raw = 350.0f * dt * static_cast<float>(i);
+        lag = std::fmax(lag, std::fabs(raw - slope.Update(raw, dt)));
+    }
+    Check("ground: a steep slope at a dash's speed, no lag", lag < 0.01f);
+    Check("ground: not a number keeps it", Near(slope.Update(std::nanf(""), dt), 350.0f * dt * 89.0f, 0.01f));
+    Check("ground: a pause takes the answer as it is", Near(slope.Update(-20.0f, 1.0f), -20.0f));
+    slope.Reset();
+    Check("ground: reset", !slope.have() && Near(slope.Update(7.0f, dt), 7.0f));
+
+    // The ease is longer for a bigger gap: never faster than kLiftRate for it.
+    float wg = 1.0f;
+    int out = 0;
+    float most1 = 0.0f, last = DashZ(0.0f, 60.0f, 0.0f, wg);  // the dash 60 cm over the game's
+    while (wg > 0.0f && out < 1000) {
+        wg = LiftWeight(wg, false, dt, 60.0f);
+        const float now = DashZ(0.0f, 60.0f, 0.0f, wg);
+        most1 = std::fmax(most1, std::fabs(now - last) / dt);
+        last = now;
+        ++out;
+    }
+    Check("lift: a 60 cm gap eases out over 0.4 s", Near(out * dt, 60.0f / kLiftRate, 0.02f));
+    Check("lift: never faster than kLiftRate", most1 <= kLiftRate + 1.0f);
+    float small = 1.0f;
+    for (int i = 0; i < 5; ++i) small = LiftWeight(small, false, dt, 5.0f);
+    Check("lift: a small gap still over 0.1 s", small > 0.4f && small < 0.6f);
 }
 
 void TestTravel() {

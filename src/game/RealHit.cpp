@@ -3367,6 +3367,9 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
     const unsigned pressMs =
         kind == gamemove::Kind::EndSuffering ? gamemove::kEndSufferingPressMs : kFinisherPressMs;
     if (kind == gamemove::Kind::Assassination) {
+        // The mod's own assassination (the tanto's neck touch, Kage-Kubi's `pair assassinate`):
+        // the gate in the evaluate hook lets the game's assassination through for it.
+        fakeattack::AllowAssassination(GetTickCount64() + kFinisherPressMs + 600);
         // The game's own assassination button (tanto.txt `button`; Y, a GUESS: Tanto.h).
         switch (TantoButton()) {
             case tanto::Button::X: input::PressAttack(kFinisherPressMs); break;
@@ -3985,6 +3988,7 @@ void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPo
 }
 
 void SetTanto(const TantoFeed& feed) {
+    fakeattack::NoteTantoHeld(feed.held);  // the game's assassinations: the tanto's alone
     std::lock_guard guard(g_tantoLock);
     g_tanto = feed;
     g_tantoTick = GetTickCount64();

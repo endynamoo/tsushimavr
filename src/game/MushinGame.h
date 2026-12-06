@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <string>
 
+#include "game/Mushin.h"
+
 // Mushin, the game's side (docs/MUSHIN.md). The rules are in Mushin.h. mushin.txt turns it on
 // (on in the launcher's tested settings: the owner's rule, every gameplay feature ships on).
 //
@@ -72,6 +74,10 @@ uintptr_t TakeDashTarget();
 // X; and the ability it asks (Mushin.h kDiveAsk, or "dive key <hex>").
 bool DiveOn();
 uint64_t DiveKey();
+// Any thread: the game's animation over Jin in the strike's moves (mushin.txt "arms", Mushin.h
+// Arms): how fast the finisher gate hands him to it, how long it keeps him after, and how
+// gently he comes back.
+Arms StrikeArms();
 // RealHit, as the strike goes to the game on `target`: a strike meant to kill puts him on the
 // focus's struck list, so the chain's next draw-cut never dashes to him again (Mushin.h
 // StruckList).

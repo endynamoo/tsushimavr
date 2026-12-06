@@ -646,6 +646,10 @@ std::atomic<bool> g_tantoProbe{false};    // tanto_probe.txt: Jin's carried thin
 std::atomic<bool> g_tantoGrip{false};     // the right hand holds the tanto: its fingers close
 std::atomic<bool> g_tantoClaim{false};    // a right grip pressed now is the tanto's, not the katana's
 std::atomic<bool> g_tantoOut{false};      // the tanto is out of its sheath (the right hand is its)
+std::atomic<bool> g_tantoUnsheathed{false};  // out of its sheath, in the hand or lying where it fell
+// The thumb's koiguchi shown (NativeDraw.h KoiguchiShow, bout 216): the stored katana's thing
+// hangs on 637 while the thumb holds its hilt up. The tanto takes `spare` then (katanaOnJoint).
+std::atomic<bool> g_koiguchiShown{false};
 // The tanto's sheath in the left hand (Scabbard.h, bout 169): a left grip pressed now is the
 // sheath's (not the katana's scabbard's), and the sheath is held.
 std::atomic<bool> g_sheathClaim{false};
@@ -1819,10 +1823,50 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             const bool pairHolds = arbiter::CurrentOwner() == arbiter::Owner::Pair;
             // Mushin's strike too (the dive or X): the game's animation takes his arms and body
             // at once, dash included (the owner, bouts 210 and 212: "more animation control").
-            finisher.SetQuickLetGo(pairHolds || realhit::MushinStrikeHolds());
+            const bool mushinMove = realhit::MushinStrikeHolds();
+            finisher.SetQuickLetGo(pairHolds || mushinMove);
             // And after the player's new swing broke out of it, his arms come back at once.
             finisher.SetQuickTakeBack(arbiter::BrokeOutLately());
+            // Mushin's own moves (the owner, after bout 216: "more animation control for Mushin
+            // as well"): the game takes him faster, keeps him a while after the move (the gap
+            // from a refused dive to X, or to the chain's next strike, is not the player's), and
+            // gives him back more gently (mushin.txt "arms", Mushin.h Arms). Kept from the
+            // Mushin move until another game move takes him.
+            static bool mushinEase = false;
+            if (mushinMove) {
+                mushinEase = true;
+            } else if (finisher.finishing()) {
+                mushinEase = false;  // another game move has him now: the usual ease for it
+            }
+            {
+                const mushin::Arms arms = mushin::StrikeArms();
+                if (mushinEase) {
+                    finisher.SetEase(arms.in, arms.hold, arms.back);
+                } else {
+                    finisher.SetEase(0.0f, 0.0f, 0.0f);
+                }
+                static bool easeWas = false;
+                if (mushinEase != easeWas) {
+                    easeWas = mushinEase;
+                    if (mushinEase) {
+                        Log("finisher: Mushin's strike: the game's animation takes Jin in %.2f s, "
+                            "keeps him %.2f s after its move and gives him back over %.1f s",
+                            arms.in, arms.hold, arms.back);
+                    }
+                }
+            }
+            const bool holdingWas = finisher.holding();
             finisher.Update(HeroInFinisher(), riding != 0, dt);
+            if (mushinEase && finisher.holding() && !holdingWas) {
+                Log("finisher: Mushin's strike move ended: the game keeps Jin %.2f s more "
+                    "(its share %.2f), then gives him back",
+                    mushin::StrikeArms().hold, finisher.share());
+            }
+            if (mushinEase && !finisher.finishing() && !finisher.holding() &&
+                finisher.control() >= 1.0f) {
+                mushinEase = false;
+                Log("finisher: Mushin's strike: Jin is the player's again");
+            }
             // The game's moves play freely (finisher_old_feel.txt off): no turn of his body
             // toward the view, no straightening or squaring, and no centring under the view
             // over its animation either (bout 65: the finisher was turned 41 deg off).
@@ -4453,6 +4497,68 @@ heldblade::Spec TantoSpec(const TantoPose& p) {
 
 bool BowOnHand();  // the bow is out, on joint 639 (the game's): below
 
+// The thumb's koiguchi on the screen (NativeDraw.h KoiguchiShow, bout 216). Put away, the
+// katana hangs on 592 with its scabbard, so the hilt the thumb raises is only seen once its
+// carried thing (type 7) hangs on 637, which PlaceSword puts at the hilt's place in the
+// scabbard. Its +0xF0 is written each image while the hilt is up (as the tanto's, in case the
+// game puts it back) and set back to the joint it came from as the hilt comes down, unless the
+// game has drawn it meanwhile (then it is on 637 by the game's own doing). After DriveDraw,
+// before DriveTanto (the tanto keeps off 637 while it is shown).
+void ShowKoiguchi(const nativedraw::SwordDraw::Output& draw) {
+    static nativedraw::KoiguchiShow show;
+    static uintptr_t hungItem = 0;
+    static uint32_t hungFrom = 0;
+    static uint32_t rewrites = 0;
+    const int gameDrawn = g_swordDraw.load(std::memory_order_relaxed) ? SwordDrawn() : -1;
+    const bool free = !g_tantoUnsheathed.load(std::memory_order_relaxed) && !BowOnHand() &&
+                      !realhit::JinIsDead();
+    const bool want = show.Update(draw, gameDrawn, free);
+    CarriedThing things[32];
+    const CarriedThing* katana = nullptr;
+    if (want || hungItem) {
+        const int n = ListThings(things, 32);
+        for (int i = 0; i < n; ++i) {
+            if (things[i].type == 7 && things[i].vtable == kCarriedThingVtable) {
+                katana = &things[i];
+                break;
+            }
+        }
+    }
+    const uint32_t drawnJoint = nativesword::kProps[0];
+    if (want && katana && (!hungItem || hungItem == katana->item)) {
+        if (!hungItem) {
+            hungItem = katana->item;
+            hungFrom = katana->joint == drawnJoint ? nativedraw::kScabbard : katana->joint;
+            rewrites = 0;
+            Log("draw: the koiguchi SHOWN: the hilt %.1f cm up under the thumb, the katana's thing "
+                "hung on joint %u (from %u) with no draw asked; the game's sword stays put away",
+                draw.travel, drawnJoint, hungFrom);
+        } else if (katana->joint != drawnJoint) {
+            ++rewrites;  // the game put it back
+        }
+        if (katana->joint != drawnJoint) {
+            WriteBytesSafe(katana->item + 0xF0, &drawnJoint, 4);
+        }
+    } else if (hungItem) {
+        // The game drew it (on 637 by its own doing), or it is gone (a load): left as it is.
+        const bool same = katana && katana->item == hungItem;
+        const bool back = same && gameDrawn == 0 && katana->joint == drawnJoint;
+        if (back) {
+            WriteBytesSafe(hungItem + 0xF0, &hungFrom, 4);
+        }
+        Log("draw: the koiguchi done (%s, %.1f cm up): the katana's thing %s%s",
+            draw.state == nativedraw::State::Stored    ? "the hilt back down"
+            : draw.state == nativedraw::State::Drawing ? "drawing"
+                                                       : "no longer put away",
+            draw.travel,
+            back ? "back on its own joint" : gameDrawn == 1 ? "left on 637: the game drew it"
+                                                            : "left as it is (not read again)",
+            rewrites ? " (the game had put it back; written again)" : "");
+        hungItem = 0;
+    }
+    g_koiguchiShown.store(hungItem != 0, std::memory_order_relaxed);
+}
+
 // The katana's and the tanto's reach for the right grip, and the tanto's draw (Tanto.h). After
 // DriveDraw, in the same image: `wrists` the player's (model space), `root` Jin's.
 void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const float wrists[2][3],
@@ -4727,10 +4833,13 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     const bool bow = BowOnHand();
     // The katana's thing on 637: by its own +0xF0 (1 also in NativeDraw.h's Sheathed, drawn in
     // the game but shown in the scabbard: bouts 163 and 164), or out of its scabbard.
-    const bool katanaOnJoint = tanto::KatanaOnItsJoint(
-        g_swordDraw.load(std::memory_order_relaxed) ? SwordDrawn() : -1,
-        draw.state != nativedraw::State::Stored && draw.state != nativedraw::State::Sheathed &&
-            draw.state != nativedraw::State::Unknown);
+    // And while the thumb's koiguchi hangs the stored katana there (ShowKoiguchi, bout 216).
+    const bool katanaOnJoint =
+        tanto::KatanaOnItsJoint(
+            g_swordDraw.load(std::memory_order_relaxed) ? SwordDrawn() : -1,
+            draw.state != nativedraw::State::Stored && draw.state != nativedraw::State::Sheathed &&
+                draw.state != nativedraw::State::Unknown) ||
+        g_koiguchiShown.load(std::memory_order_relaxed);
     // Never on one joint with the katana: back to its sheath rather than change joints.
     const bool shared = tanto::SharesWithKatana(blade.state(), latch.joint(), katanaOnJoint);
     if (shared && !sharedSaid) {
@@ -4921,6 +5030,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     // Lying where it fell, the right hand is free (gadgets, RB) unless a grip there takes it.
     g_tantoOut.store(out.state != State::Stored && out.state != State::Dropped,
                      std::memory_order_relaxed);
+    g_tantoUnsheathed.store(out.state != State::Stored, std::memory_order_relaxed);
 
     std::lock_guard pose(g_tantoPoseMutex);
     TantoPose& p = g_tantoPose;
@@ -5571,6 +5681,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     }
     const nativedraw::SwordDraw::Output draw =
         DriveDraw(joints, world, wrists, leftHand, tracked, scabbard);
+    ShowKoiguchi(draw);  // the thumb's raised hilt on the screen (bout 216)
     DriveTanto(joints, count, world, wrists, tracked, draw, leftHand);  // tanto.txt (Tanto.h)
     FeedScabbard(world, scabbard, draw);  // scabbard.txt: a held one blocks and hits
     {

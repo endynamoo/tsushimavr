@@ -1642,6 +1642,40 @@ inline bool HiltFree(const SwordDraw::Output& out) {
     return inScabbard && !out.scabbardDropped && !out.hold[1];
 }
 
+// The thumb's koiguchi, SHOWN (bout 216: "the sword not sliding up on LS click"). Put away, the
+// game hangs the katana on joint 592 with its scabbard (RE-NOTES.md "Carried objects"), so the
+// hilt the thumb raises (`travel`, up to kThumb) moved only joint 637, which carries nothing
+// then: the slide-up was in the log (`draw: STORED ... out=8`) and not on the screen. Until
+// bout 208 it showed because the thumb started the game's draw (the katana on 637), which is
+// what put the sword away by itself. Now the katana's carried thing is hung on 637 for as long
+// as the hilt is up, as the tanto is hung there while it is out (Tanto.h `attach`): PlaceSword
+// already puts 637 at the hilt's place in the scabbard, `travel` along it. The game is asked
+// for nothing, its sword stays put away, and the thing goes back on its own joint as the hilt
+// comes back down (or the game draws it, and has it on 637 itself).
+//
+// Only put away (Stored) or on its way out before the game has drawn (Drawing: so the raised
+// hilt does not drop back into the scabbard for the image or two the game takes to draw), the
+// game's sword known to be put away (`gameDrawn` 0), the scabbard on the hip or in the hand,
+// and joint 637 free (`free`: not the tanto's, not the bow's arrow, Jin alive).
+inline constexpr float kShowFrom = 0.3f;   // cm out: hung on 637 from here
+inline constexpr float kShowUntil = 0.05f;  // cm out: and kept down to here (then back)
+
+class KoiguchiShow {
+public:
+    // Whether the katana's thing hangs on 637 in this image.
+    bool Update(const SwordDraw::Output& out, int gameDrawn, bool free) {
+        const bool inScabbard = (out.state == State::Stored || out.state == State::Drawing) &&
+                                !out.scabbardDropped;
+        const bool may = inScabbard && gameDrawn == 0 && free && std::isfinite(out.travel);
+        shown_ = may && out.travel >= (shown_ ? kShowUntil : kShowFrom);
+        return shown_;
+    }
+    bool shown() const { return shown_; }
+
+private:
+    bool shown_ = false;
+};
+
 // Whose a grip's press is. A press that starts while something else takes or holds that grip
 // (a gadget, the tanto or its sheath) stays that thing's until it is let go (bout 24: the gourd
 // lost every press to the sword). The bow is the left grip's whenever it holds it, not only

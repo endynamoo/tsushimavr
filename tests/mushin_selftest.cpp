@@ -67,6 +67,21 @@ void TestSettings() {
     Check("settings: resolve 0 is free", Near(s.resolve, 0.0f));
     s = Parse(true, "nodash tag 7024FE720265");
     Check("settings: nodash, tag", !s.dash && s.tag == 0x7024FE720265ull);
+    // The game's animation over Jin in the strike (after bout 216).
+    s = Parse(true, "");
+    Check("settings: arms defaults", Near(s.arms.in, kArmsInDefault) &&
+                                         Near(s.arms.hold, kArmsHoldDefault) &&
+                                         Near(s.arms.back, kArmsBackDefault));
+    s = Parse(true, "arms back 3 hold 0.6 in 0.05\nslow 0.2");
+    Check("settings: arms in any order, then other words",
+          Near(s.arms.in, 0.05f) && Near(s.arms.hold, 0.6f) && Near(s.arms.back, 3.0f) &&
+              Near(s.slow, 0.2f));
+    s = Parse(true, "arms hold 0");
+    Check("settings: arms hold 0 (none)", Near(s.arms.hold, 0.0f) && Near(s.arms.back, 2.0f));
+    s = Parse(true, "arms in 5 hold 9 back 0.01");
+    Check("settings: arms out of range keep the defaults",
+          Near(s.arms.in, kArmsInDefault) && Near(s.arms.hold, kArmsHoldDefault) &&
+              Near(s.arms.back, kArmsBackDefault));
 }
 
 void TestKickEdge() {
@@ -438,6 +453,31 @@ void TestDashTarget() {
     pick = PickDashTarget(foes, 5, false, 0.0f, 800.0f);
     Check("dash: no gaze: the nearest of all", pick == 2);
     Check("dash: nobody: none", PickDashTarget(foes, 0, true, 0.0f, 800.0f) == -1);
+
+    // Bout 216: X on an unaware enemy is the game's assassination. An aware one in reach and in
+    // front goes first, however near the unaware ones are; with none aware, the nearest.
+    const Foe mixed[] = {
+        {150.0f, 0.0f, false},  // 1.5 m ahead, unaware
+        {700.0f, 0.0f, true},   // 7 m ahead, aware
+        {300.0f, 0.0f, false},  // 3 m ahead, unaware
+        {400.0f, 0.0f, true},   // 4 m ahead, aware
+        {-100.0f, 0.0f, true},  // 1 m behind, aware
+        {900.0f, 0.0f, true},   // 9 m ahead, aware: out of reach
+    };
+    apart = 0.0f;
+    pick = PickDashTarget(mixed, 6, true, 0.0f, 800.0f, &apart);
+    Check("dash: the nearest aware one in front before nearer unaware ones",
+          pick == 3 && std::fabs(apart - 400.0f) < 0.5f);
+    pick = PickDashTarget(mixed, 3, true, 0.0f, 800.0f);
+    Check("dash: an aware one in reach beats an unaware one five times nearer", pick == 1);
+    const Foe unaware[] = {{300.0f, 0.0f, false}, {150.0f, 0.0f, false}};
+    pick = PickDashTarget(unaware, 2, true, 0.0f, 800.0f);
+    Check("dash: none aware: the nearest unaware", pick == 1);
+    pick = PickDashTarget(mixed + 5, 1, true, 0.0f, 800.0f);
+    Check("dash: an aware one out of reach is none", pick == -1);
+    const Foe behind[] = {{-100.0f, 0.0f, true}, {250.0f, 0.0f, false}};
+    pick = PickDashTarget(behind, 2, true, 0.0f, 800.0f);
+    Check("dash: an aware one behind does not count; the unaware one in front", pick == 1);
 }
 
 void TestStrike() {

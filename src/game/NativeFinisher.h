@@ -33,6 +33,7 @@ public:
                 time_ = 0.0f;
                 control_ = 1.0f;
                 share_ = 0.0f;
+                holdLeft_ = 0.0f;
             }
             return;
         }
@@ -43,16 +44,25 @@ public:
             time_ += dt;
             if (!scripted || time_ > kLongest) {
                 finishing_ = false;
+                holdLeft_ = time_ > kLongest ? 0.0f : hold_;
             }
         } else if (!scripted) {
             time_ = 0.0f;  // the next one may start; one that ran too long may not again
         }
         if (smooth_) {
-            // An ease both ways (smoothstep): no jump as it starts, none as it arrives.
-            share_ = finishing_ ? std::fmin(1.0f, share_ + dt / (quick_ ? kPairLetGoTime
-                                                                        : kLetGoTime))
-                                : std::fmax(0.0f, share_ - dt / (quickBack_ ? kBreakOutTakeBackTime
-                                                                            : kTakeBackTime));
+            // An ease both ways (smoothstep): no jump as it starts, none as it arrives. After a
+            // move with a hold (SetEase: Mushin's strikes), the game keeps all it had a while.
+            const float letGo = letGo_ > 0.0f ? letGo_ : quick_ ? kPairLetGoTime : kLetGoTime;
+            const float back = quickBack_ ? kBreakOutTakeBackTime
+                               : back_ > 0.0f ? back_
+                                              : kTakeBackTime;
+            if (!finishing_ && holdLeft_ > 0.0f && !quickBack_) {
+                holdLeft_ = std::fmax(0.0f, holdLeft_ - dt);
+            } else {
+                holdLeft_ = finishing_ ? holdLeft_ : 0.0f;
+                share_ = finishing_ ? std::fmin(1.0f, share_ + dt / letGo)
+                                    : std::fmax(0.0f, share_ - dt / back);
+            }
             control_ = 1.0f - share_ * share_ * (3.0f - 2.0f * share_);
             return;
         }
@@ -75,6 +85,16 @@ public:
     // The player broke out of a pair of ours with a new swing (CombatArbiter.h): his arms come
     // back in kBreakOutTakeBackTime, so that swing is his, not eaten by a 0.9 s glide.
     void SetQuickTakeBack(bool on) { quickBack_ = on; }
+    // The ease for the move that has him now (with the smooth ease): taken in `letGo` s, kept
+    // `hold` s after it ends, given back over `back` s. 0 for any of them: the usual
+    // (kLetGoTime or kPairLetGoTime, none, kTakeBackTime). Mushin's strikes (Mushin.h Arms).
+    void SetEase(float letGo, float hold, float back) {
+        letGo_ = std::isfinite(letGo) && letGo > 0.0f ? letGo : 0.0f;
+        hold_ = std::isfinite(hold) && hold > 0.0f ? hold : 0.0f;
+        back_ = std::isfinite(back) && back > 0.0f ? back : 0.0f;
+    }
+    float share() const { return share_; }      // the game's, before the smoothstep
+    bool holding() const { return holdLeft_ > 0.0f; }
 
     static constexpr float kLongest = 8.0f;   // seconds
     // Eased both ways, as an execution: into the game's move quickly but not at once, and back
@@ -100,6 +120,10 @@ private:
     bool smooth_ = false;
     bool quick_ = false;
     bool quickBack_ = false;
+    float letGo_ = 0.0f;
+    float hold_ = 0.0f;
+    float back_ = 0.0f;
+    float holdLeft_ = 0.0f;
 };
 
 }  // namespace tsv::nativefinisher

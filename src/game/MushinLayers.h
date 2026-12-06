@@ -216,8 +216,8 @@ inline float ClothFactor(float cloth, float jin, bool isJin, float dt, float rea
 //
 // The game's dilation on Jin speeds his animation; his steps through the world (the entity move
 // +0x93FA80, the step +0x220 - +0x120) are sometimes at real speed with it and sometimes slowed
-// (PathJudge below). In the move's hook (RoomMove.cpp) the game's own step is made `travel` times
-// longer: 1/scale for a slowed step, times the momentum. Only on foot and free of the game's
+// (TravelBlend below). In the move's hook (RoomMove.cpp) the game's own step is made longer by
+// the blended stretch (up to 1/scale times the momentum). Only on foot and free of the game's
 // pairs, finishers and the mod's pulls (those are the game's or real time already); never
 // faster than kTravelMost.
 
@@ -237,104 +237,148 @@ inline float Travel(float step[2], float travel, float dt) {
     return k;
 }
 
-// --- Which path moved him: dilated or slowed (bouts 211 to 213) ---------------------------------
+// --- How much his step is stretched: blended from the game's own numbers (bout 216) ----------
 //
-// The game moves Jin by two paths. In bout 211 his steps were already at real speed with the
-// game's dilation on him (173 cm/s of real time at a walk: the stretch by 1/scale sent him at
-// 17 to 22 m/s); in bout 213, with the same x10 dilation, they were slowed (26 to 43 cm/s of real
-// time: "speed completely gone"). Most likely one is his animation's root motion (the dilation
-// speeds it) and one the controller's velocity times the slowed dt (it does not); which one plays
-// when (the combat stance, the sword drawn) is not known statically, so each step is judged.
+// Bouts 211 to 213 showed two paths for the same x10 dilation (steps already at real speed, or
+// slowed), and bout 216's band judge (dilated or slowed by the step's speed) flipped between
+// them within seconds, each flip a jump of the stretch between x1 and x10 ("it got bumpy with
+// Mushin"). What the game does [static, build v1053.9.1110.1020; docs/MUSHIN.md "One continuous
+// stretch"]: the person controller (+0x6A1720, through the entity move +0x93FA80's slot +0x1B8,
+// +0x6A2FF0) moves Jin by his animation's root motion ([Jin+0x2F8]+0x900), whose clip time the
+// dilation speeds (+0x9C0666: t += dilation x rate x dt), so that step is already at real speed;
+// its velocity (+0x200, from the clip's +0x920) is the clip's own: his natural speed, not
+// dilated. Other movers (a behaviour's kinematic place, +0x93DA40, or a clip on a time driver)
+// step him by the game's dt: slowed, and their velocity is that step over the game's dt. Both
+// write +0x240 = the step over the game's dt, in the same call as +0x200 (+0x93DAA0, +0x93DA40),
+// before the mod's hook at +0x93FBE5 reads them.
 //
-// The judge: his speed in the game's own time (the step over the game's dt, that is his real-
-// time speed times 1/scale). A slowed step is his natural speed there: never over kNativeMost
-// (his run, about 750 cm/s in bout 212, a dodge a little more). A dilated one is 1/scale times
-// that: at x10 a 100 cm/s walk is 1000. The game's velocity (+0x200, cm/s in its time) votes
-// too: over kNativeMost is dilated. It errs to the safe side: Dilated (no stretch) within
-// kPathQuick of any sign of it, and from standing; Slowed only after kPathSure of slowed walking
-// steps (at least kPathWalk in the game's time). Standing for kPathForget forgets the verdict.
-inline constexpr float kNativeMost = 900.0f;  // cm/s in the game's time
-inline constexpr float kPathLower = 0.7f;     // slowed under kNativeMost x this (hysteresis)
-inline constexpr float kPathWalk = 150.0f;    // cm/s in the game's time: walking, to be judged slowed
-inline constexpr float kPathStand = 30.0f;    // cm/s in the game's time: standing, not judged
-inline constexpr float kPathQuick = 0.05f;    // s of a dilated sign to stop stretching
-inline constexpr float kPathSure = 0.3f;      // s of slowed walking to start stretching
-inline constexpr float kPathForget = 0.5f;    // s standing to forget the verdict
-inline constexpr float kPathWindow = 0.1f;    // s, the speed's window
+// So the stretch that puts him at his natural speed (times the momentum, which the mod also puts
+// on his dilation, so on his root motion) is, per step, that speed over the step's rate in real
+// time: k = m x |+0x200| x real dt / |step| = (m/scale) x |+0x200| / |+0x240|, held to 1 ..
+// m/scale. A root-motion step gives about 1 (left as the game's), a game-time step m/scale;
+// anything between (a blend of clips, a move that starts) gives between. No bands, no
+// verdict. It is eased in log space (kBlendTime, at most a full swing in kBlendFull) so it never
+// jumps, and the step made is held to his velocity's distance (TravelBudget) so a late ease can
+// never send him faster than his natural speed (the bout 211 lurch). With his velocity too low to
+// judge (under kBlendLeast) the factor is kept as it was.
+inline constexpr float kBlendLeast = 20.0f;   // cm/s of his velocity: under this, not judged
+inline constexpr float kBlendTime = 0.08f;    // s, the ease's time constant (in log space)
+inline constexpr float kBlendFull = 0.25f;    // s, at most this for a full swing x1 .. x1/scale
+inline constexpr float kBudgetMargin = 1.1f;  // the step made at most 1.1 times his velocity's
+inline constexpr float kBudgetKeep = 0.1f;    // s of his velocity's distance kept unused at most
 
-enum class Path : uint8_t { Unknown, Dilated, Slowed };
-
-inline const char* PathName(Path p) {
-    return p == Path::Dilated ? "dilated" : p == Path::Slowed ? "slowed" : "not judged yet";
+// The most a step is stretched: 1/scale (at most kMostFactor) times the momentum.
+inline float StretchMost(float scale, float momentum) {
+    float most = scale > 0.0f && scale < 1.0f ? 1.0f / scale : 1.0f;
+    if (most > kMostFactor) most = kMostFactor;
+    return momentum > 1.0f && std::isfinite(momentum) ? most * momentum : most;
 }
 
-class PathJudge {
+// The target stretch for one step: (m/scale) x |velocity| / |rate| (rate = +0x240, the step
+// over the game's dt), held to 1 .. StretchMost. -1: not judged (no focus, his velocity too
+// low, a number that is not one).
+inline float StretchTarget(float velocity, float rate, float scale, float momentum = 1.0f) {
+    if (!std::isfinite(velocity) || !std::isfinite(rate) || !(scale > 0.0f) || !(scale < 1.0f) ||
+        velocity < kBlendLeast || !(rate > 0.0f)) {
+        return -1.0f;
+    }
+    const float most = StretchMost(scale, momentum);
+    const float k = most * velocity / rate;
+    return k < 1.0f ? 1.0f : k > most ? most : k;
+}
+
+class TravelBlend {
 public:
-    // `step`: the game's own step this update (cm, X and Y); `velocity`: the game's velocity
-    // (+0x200, X and Y, cm/s in its time; zeros if unknown); `dt`: real seconds; `scale`: the
-    // focus's (0 to 1). Returns the verdict for this step.
-    Path Update(const float step[2], const float velocity[2], float dt, float scale) {
-        if (!(dt > 0.0f) || dt > 0.25f || !(scale > 0.0f) || !(scale < 1.0f) ||
-            !std::isfinite(step[0]) || !std::isfinite(step[1])) {
-            return path_;
+    // `velocity`: |+0x200 xy| (cm/s); `rate`: |+0x240 xy| (cm/s of the game's time); `dt` real
+    // seconds; `scale` the focus's; `momentum` (1 or more). Returns the stretch for this step
+    // (1 .. StretchMost).
+    float Update(float velocity, float rate, float dt, float scale, float momentum = 1.0f) {
+        if (!(scale > 0.0f) || !(scale < 1.0f)) {
+            Reset();
+            return factor_;
         }
-        const float keep = std::exp(-dt / kPathWindow);
-        moved_ = moved_ * keep + std::sqrt(step[0] * step[0] + step[1] * step[1]);
-        time_ = time_ * keep + dt;
-        gameSpeed_ = time_ > 1e-4f ? moved_ / time_ / scale : 0.0f;
-        float v = 0.0f;
-        if (std::isfinite(velocity[0]) && std::isfinite(velocity[1])) {
-            v = std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1]);
+        const float target = StretchTarget(velocity, rate, scale, momentum);
+        if (target > 0.0f) {
+            target_ = target;
+            q_ = rate / velocity;
         }
-        velocity_ = v;
-        if (gameSpeed_ < kPathStand && !(v > kNativeMost)) {
-            standing_ += dt;
-            dilatedFor_ = slowedFor_ = 0.0f;
-            if (standing_ >= kPathForget) path_ = Path::Unknown;
-            return path_;
+        if (!known_) {
+            if (target > 0.0f) {  // the first judged step: from it (the focus begins here)
+                factor_ = target_;
+                known_ = true;
+            }
+            return factor_;
         }
-        standing_ = 0.0f;
-        const bool dilated = gameSpeed_ > kNativeMost || v > kNativeMost;
-        const bool slowed = !dilated && gameSpeed_ >= kPathWalk &&
-                            gameSpeed_ < kNativeMost * kPathLower && v < kNativeMost * kPathLower;
-        dilatedFor_ = dilated ? dilatedFor_ + dt : 0.0f;
-        slowedFor_ = slowed ? slowedFor_ + dt : 0.0f;
-        if (dilatedFor_ >= kPathQuick) {
-            path_ = Path::Dilated;
-        } else if (slowedFor_ >= kPathSure) {
-            path_ = Path::Slowed;
-        }
-        return path_;
+        if (!(dt > 0.0f) || dt > 0.25f) return factor_;  // a pause or a load: as it was
+        const float most = StretchMost(scale, momentum);
+        const float from = std::log(factor_);
+        float d = (std::log(target_) - from) * (1.0f - std::exp(-dt / kBlendTime));
+        const float cap = std::log(StretchMost(scale, 1.0f)) * dt / kBlendFull;
+        d = d > cap ? cap : d < -cap ? -cap : d;
+        factor_ = std::exp(from + d);
+        factor_ = factor_ < 1.0f ? 1.0f : factor_ > most ? most : factor_;
+        return factor_;
     }
 
     void Reset() {
-        path_ = Path::Unknown;
-        moved_ = time_ = gameSpeed_ = velocity_ = 0.0f;
-        dilatedFor_ = slowedFor_ = standing_ = 0.0f;
+        factor_ = target_ = 1.0f;
+        q_ = 0.0f;
+        known_ = false;
     }
 
-    Path path() const { return path_; }
-    float gameSpeed() const { return gameSpeed_; }  // cm/s in the game's time, over the window
-    float velocity() const { return velocity_; }    // the game's, cm/s, last
+    float factor() const { return factor_; }
+    float target() const { return target_; }
+    float q() const { return q_; }  // |+0x240| / |+0x200|: 1 game-time steps, m/scale root motion
+    bool known() const { return known_; }
 
 private:
-    Path path_ = Path::Unknown;
-    float moved_ = 0.0f;
-    float time_ = 0.0f;
-    float gameSpeed_ = 0.0f;
-    float velocity_ = 0.0f;
-    float dilatedFor_ = 0.0f;
-    float slowedFor_ = 0.0f;
-    float standing_ = 0.0f;
+    float factor_ = 1.0f;
+    float target_ = 1.0f;
+    float q_ = 0.0f;
+    bool known_ = false;
 };
 
-// The stretch for a step on `path`: 1/scale (`real`) when it was slowed, else 1; the momentum on
-// top either way.
-inline float PathStretch(Path path, float real, float momentum) {
-    const float m = momentum > 1.0f && std::isfinite(momentum) ? momentum : 1.0f;
-    const float r = path == Path::Slowed && real > 1.0f && std::isfinite(real) ? real : 1.0f;
-    return r * m;
-}
+// The step made (the game's times `stretch`), held to his velocity's distance (times the
+// momentum and kBudgetMargin): the
+// budget grows by that each update and the step made spends it, so a game that moves him every
+// other frame (a zero step, then a double) keeps all of it, and a stretch that is still easing
+// down after a switch to root motion never sends him faster than his natural speed. Never below
+// the game's own step. Returns the multiplier used on `step` (cm, X and Y, in place).
+class TravelBudget {
+public:
+    float Apply(float step[2], float stretch, float velocity, float momentum, float dt) {
+        if (!(stretch > 1.0f) || !std::isfinite(stretch) || !(dt > 0.0f) || dt > 0.25f) {
+            budget_ = 0.0f;
+            return 1.0f;
+        }
+        Accrue(velocity, momentum, dt);
+        const float len = std::sqrt(step[0] * step[0] + step[1] * step[1]);
+        if (!std::isfinite(len) || !(len > 0.0f)) return 1.0f;
+        float k = stretch;
+        if (std::isfinite(velocity) && velocity >= kBlendLeast) {
+            const float most = budget_ / len;
+            if (k > most) k = most > 1.0f ? most : 1.0f;
+            budget_ -= len * k;
+            if (budget_ < 0.0f) budget_ = 0.0f;
+        }
+        step[0] *= k;
+        step[1] *= k;
+        return k;
+    }
+    void Reset() { budget_ = 0.0f; }
+    float budget() const { return budget_; }
+
+private:
+    void Accrue(float velocity, float momentum, float dt) {
+        if (!std::isfinite(velocity) || velocity < kBlendLeast) return;
+        const float m = momentum > 1.0f && std::isfinite(momentum) ? momentum : 1.0f;
+        const float per = velocity * m * kBudgetMargin;
+        budget_ += per * dt;
+        const float keep = per * (dt + kBudgetKeep);
+        if (budget_ > keep) budget_ = keep;
+    }
+    float budget_ = 0.0f;
+};
 
 // --- The strike dash's clearance (the owner, after bout 213) -------------------------------------
 //
@@ -351,14 +395,51 @@ inline constexpr float kLiftEase = 0.1f;          // s, in and out
 inline constexpr float kLiftSane = 100.0f;        // cm: a ground further from the game's is not his
 inline constexpr float kLiftAhead = 25.0f;        // cm ahead along the dash, the second ray
 inline constexpr uint64_t kGroundFreshMs = 100;   // the ray's answer, at most this old
+// Bout 216 ("it got bumpy with Mushin"): the ground ray's answer was used raw each image, and the
+// ease back to the game's height took 0.1 s whatever the gap. So a ray that found a rock or a
+// step ahead (the higher of the two rays) lifted him by all of it in one image, and a gap to
+// the game's height at the dash's end was closed in 0.1 s. Now the ground he follows moves at
+// most kGroundRate (a 30 cm rock takes 0.05 s; a 30 degree slope at a 6 m/s dash, 350 cm/s, is
+// followed in full and with no lag: no smoothing that would sink him into it), and the ease
+// takes longer for a bigger gap, never moving his height faster than kLiftRate.
+inline constexpr float kGroundRate = 600.0f;     // cm/s, the ground followed at most this fast
+inline constexpr float kLiftRate = 150.0f;       // cm/s, the ease's most
 
-// The ease: `weight` (0 to 1) toward 1 while dashing, toward 0 otherwise, over kLiftEase.
-inline float LiftWeight(float weight, bool dashing, float dt) {
+// The ease: `weight` (0 to 1) toward 1 while dashing, toward 0 otherwise, over kLiftEase, or
+// longer for a `gap` (cm, between the dash's height and the game's) so that his height never
+// moves faster than kLiftRate for it.
+inline float LiftWeight(float weight, bool dashing, float dt, float gap = 0.0f) {
     if (!(dt > 0.0f) || dt > 0.25f || !std::isfinite(weight)) return dashing ? weight : 0.0f;
-    const float step = dt / kLiftEase;
+    const float span = std::isfinite(gap) ? std::fabs(gap) / kLiftRate : 0.0f;
+    const float step = dt / (span > kLiftEase ? span : kLiftEase);
     weight += dashing ? step : -step;
     return weight < 0.0f ? 0.0f : weight > 1.0f ? 1.0f : weight;
 }
+
+// The ground he follows in the dash: the ray's answer, held to kGroundRate. The first answer
+// (or one after a pause or a reset) is taken as it is.
+class GroundFollow {
+public:
+    float Update(float raw, float dt) {
+        if (!std::isfinite(raw)) return have_ ? z_ : raw;
+        if (!have_ || !(dt > 0.0f) || dt > 0.25f) {
+            z_ = raw;
+            have_ = true;
+            return z_;
+        }
+        float d = raw - z_;
+        const float most = kGroundRate * dt;
+        d = d > most ? most : d < -most ? -most : d;
+        z_ += d;
+        return z_;
+    }
+    void Reset() { have_ = false; }
+    bool have() const { return have_; }
+
+private:
+    float z_ = 0.0f;
+    bool have_ = false;
+};
 
 // His height this frame: the game's `gameZ` blended by `weight` toward the ground `groundZ`
 // plus `lift`. A ground far from the game's height (another floor, a ray through a bridge) or

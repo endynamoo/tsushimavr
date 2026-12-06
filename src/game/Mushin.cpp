@@ -18,6 +18,7 @@
 #include "game/Mushin.h"
 #include "game/MushinLayers.h"
 #include "game/MushinWind.h"
+#include "game/NativeFinisher.h"
 #include "game/RealHit.h"
 #include "game/Standoff.h"
 #include "game/SteadyRender.h"
@@ -480,7 +481,8 @@ void SetSettings(bool exists, const std::string& text) {
                   was.resolveInt != s.resolveInt ||
                   was.resolveProbe != s.resolveProbe || was.reach != s.reach ||
                   was.dash != s.dash || was.tag != s.tag || was.strike != s.strike ||
-                  was.diveKey != s.diveKey))) {
+                  was.diveKey != s.diveKey || was.arms.in != s.arms.in ||
+                  was.arms.hold != s.arms.hold || was.arms.back != s.arms.back))) {
         char resolve[96];
         if (s.resolveAt && (s.resolveAtGiven || infiniteresolve::PlaceKnown())) {
             std::snprintf(resolve, sizeof(resolve), "%.1f Resolve (Jin +0x%X, %s%s)", s.resolve,
@@ -511,6 +513,11 @@ void SetSettings(bool exists, const std::string& text) {
                 kName, StrikeMoveName(s.strike), s.diveKey != kDiveAsk ? ", its key from dive key" : "",
                 static_cast<unsigned long long>(s.diveKey), kDiveReason,
                 static_cast<unsigned long long>(kDiveMove));
+            Log("%s: mushin.txt: the game's animation over Jin in the strike: taken in %.2f s, "
+                "kept %.2f s after its move, given back over %.1f s (arms in|hold|back; the other "
+                "game moves %.1f s)",
+                kName, s.arms.in, s.arms.hold, s.arms.back,
+                nativefinisher::FinisherGate::kTakeBackTime);
         }
     }
 }
@@ -759,6 +766,7 @@ void Drive(uintptr_t base, const Hands& hands) {
             }
             foes[n].dx = listed[i].dx;
             foes[n].dy = listed[i].dy;
+            foes[n].aware = listed[i].aware;  // an aware one first (bout 216, PickDashTarget)
             who[n++] = listed[i].who;
         }
         float gaze = 0.0f;
@@ -773,10 +781,13 @@ void Drive(uintptr_t base, const Hands& hands) {
         }
         if (pick >= 0 && who[pick]) {
             if (g_dashTarget.exchange(who[pick], std::memory_order_relaxed) == 0) {
-                Log("%s: DRAW-CUT at %.0f cm/s: the dash strike on %llX, %.1f m away (%d near, %d "
-                    "for a dash: %d aware, %d unaware; %d in the world; %d dead or down, %d "
-                    "struck already: left out; %s)",
+                Log("%s: DRAW-CUT at %.0f cm/s: the dash strike on %llX (%s), %.1f m away (%d "
+                    "near, %d for a dash: %d aware, %d unaware; %d in the world; %d dead or down, "
+                    "%d struck already: left out; %s)",
                     kName, hands.handSpeed, static_cast<unsigned long long>(who[pick]),
+                    foes[pick].aware ? "aware of Jin"
+                                     : "UNAWARE: no aware enemy in reach; the game's X made a "
+                                       "katana strike, not its assassination",
                     apart / 100.0f, counted.listed, n, counted.aware, counted.unaware,
                     counted.world, gone, skipped,
                     gazeKnown ? "in front of the head" : "the gaze not known");
@@ -848,6 +859,8 @@ void NoteStrike(uintptr_t target) {
 }
 
 bool DiveOn() { return g_dive.load(std::memory_order_relaxed); }
+
+Arms StrikeArms() { return Current().arms; }
 
 uint64_t DiveKey() { return g_diveKey.load(std::memory_order_relaxed); }
 

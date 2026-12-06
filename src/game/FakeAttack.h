@@ -75,6 +75,14 @@ void NoteContact(uintptr_t foe, int outcome);
 // are refused. EndSufferingResult: 0 nothing yet, 1 the game started it, -1 refused.
 void ExpectEndSuffering(uint64_t untilTick);
 
+// The game's own assassinations are the tanto's alone (the owner, after bout 216; Tanto.h
+// RefuseGameAssassination): X on the tanto's carried thing is refused in the evaluate hook
+// unless the tanto is in the player's hand or the mod starts an assassination itself, so the
+// game's dispatcher goes on to the katana's light attack. The hook is installed for this even
+// without fake_attack.txt. Any thread.
+void NoteTantoHeld(bool held);            // each image, the tanto in the right hand
+void AllowAssassination(uint64_t untilTick);  // the mod's own assassination press
+
 // Any thread: a paired reaction the mod started (fake_guard.txt) holds Jin now: the foe's pair
 // state (+0x10B0) is not -1 and his partner (+0x10B8) is Jin. The game then moves Jin's body in
 // the pair (bout 91: a shield block pulled him in, and the player's arms fought it). Who has
