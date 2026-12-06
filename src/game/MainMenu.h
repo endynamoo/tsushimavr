@@ -43,7 +43,8 @@ struct Rule {
 
 struct Settings {
     std::vector<Rule> rules;
-    bool log = true;  // every label seen in the menu, once a menu, with what was done to it
+    bool log = true;     // every label seen in the menu, once a menu, with what was done to it
+    bool probe = false;  // "probe": the title rows' memory and their parents, in the log
 };
 
 // Upper-cased, outer spaces off: the key a label is compared by.
@@ -58,7 +59,7 @@ inline std::string Key(std::string_view text) {
 
 // The defaults (an empty file): the game's English labels [the language package, static].
 // Start is Continue when there is a save (the Big Crunch goes on), else New Game. Legends,
-// Iki Island and New Game+ are blanked. Load Game and Quit Game are kept. Options is drawn at
+// Iki Island, New Game+, Sign in to PlayStation and Play Credits are blanked. Load Game and Quit Game are kept. Options is drawn at
 // 70% (it cannot be moved to a corner here: see the doc).
 inline Settings Defaults() {
     Settings s;
@@ -68,6 +69,9 @@ inline Settings Defaults() {
     s.rules.push_back({"Enter Legends Mode", Action::Hide, "", 1.0f, ""});
     s.rules.push_back({"Iki Island", Action::Hide, "", 1.0f, ""});
     s.rules.push_back({"New Game+", Action::Hide, "", 1.0f, ""});
+    // Bout 188 showed these on the title too; the owner wants them gone.
+    s.rules.push_back({"Sign in to PlayStation", Action::Hide, "", 1.0f, ""});
+    s.rules.push_back({"Play Credits", Action::Hide, "", 1.0f, ""});
     s.rules.push_back({"Options", Action::Small, "", 0.7f, ""});
     return s;
 }
@@ -110,6 +114,8 @@ inline void DropRule(Settings* s, std::string_view label) {
 //   keep Options                     no rule for that label (a default taken away)
 //   defaults off                     start from no rules at all
 //   log 0                            no line for each label seen (1: the default)
+//   probe                            the title rows' memory and parent chain in the log, and
+//                                    what changes in it while the menu is up (probe 0: off)
 // `bad` counts the lines not understood.
 inline Settings Parse(std::string_view text, int* bad) {
     Settings s = Defaults();
@@ -183,6 +189,9 @@ inline Settings Parse(std::string_view text, int* bad) {
         } else if (word == "LOG") {
             ok = rest == "0" || rest == "1";
             if (ok) s.log = rest == "1";
+        } else if (word == "PROBE") {
+            ok = rest.empty() || rest == "0" || rest == "1";
+            if (ok) s.probe = rest != "0";
         }
         if (!ok) ++*bad;
         if (end == text.size()) break;
@@ -224,5 +233,208 @@ inline Decision Decide(const Settings& s, std::string_view label,
 // A blanked label is laid out as one space: the game skips the layout of an empty text
 // (+0x97AB66), so an empty one is not given to it.
 inline constexpr const char* kBlank = " ";
+
+
+// --- The title menu's rows, by text id [live, bout 188, English] --------------------------
+// Top to bottom: Continue (shown as Start), New Game, Enter Legends Mode, Load Game, Sign in
+// to PlayStation, Options, Play Credits, Quit Game. The pause menu's labels (Play, Feats, Map,
+// ...) go through the same layout; they are left alone (the rules act on the title world only).
+inline constexpr uint64_t kTbidContinue = 0xFE3E47F90C9918E1ull;
+inline constexpr uint64_t kTbidNewGame = 0xFE426F039473C467ull;
+inline constexpr uint64_t kTbidLegends = 0xD82C163F416324FFull;
+inline constexpr uint64_t kTbidLoadGame = 0x898B69045E7B4ED8ull;
+inline constexpr uint64_t kTbidSignIn = 0x0A6145634473DCF3ull;
+inline constexpr uint64_t kTbidOptions = 0x2DC8A40FEEBA5FF2ull;
+inline constexpr uint64_t kTbidCredits = 0x6C24860C73B6803Full;
+inline constexpr uint64_t kTbidQuitGame = 0x91801F22B4022E71ull;
+
+// A row of the title menu (any of the eight above).
+inline bool IsTitleRow(uint64_t tbid) {
+    switch (tbid) {
+        case kTbidContinue:
+        case kTbidNewGame:
+        case kTbidLegends:
+        case kTbidLoadGame:
+        case kTbidSignIn:
+        case kTbidOptions:
+        case kTbidCredits:
+        case kTbidQuitGame:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// A row only the title has (Options, Load Game and Quit Game may have twins elsewhere): when
+// one is laid out, the title menu is being built.
+inline bool IsTitleOnlyRow(uint64_t tbid) {
+    return tbid == kTbidContinue || tbid == kTbidNewGame || tbid == kTbidLegends ||
+           tbid == kTbidSignIn || tbid == kTbidCredits;
+}
+
+// The title world [static]: the game object (+0x1ED1FD0) holds at +0x1E9C8 the hash of the
+// world loaded; +0x50FD50 compares it with "ghost_title"'s. The hash is +0x4E0870's: lower
+// case, h = h * 101 + c. The title menu's background (the katana in the pampas grass) is
+// that world, a level of its own (docs/MAIN-MENU.md, "The background").
+inline uint64_t NameHash(std::string_view name) {
+    uint64_t h = 0;
+    for (char c : name) {
+        h = h * 101 + static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return h;
+}
+inline constexpr uint64_t kTitleWorldHash = 0x0362F519A3D60AEAull;
+
+// --- The probe (main_menu.txt "probe") -----------------------------------------------------
+
+// A type id function: "mov eax, imm32; ret" (B8 xx xx xx xx C3), as a UI object's vtable slot
+// +0x20 has it (CTextBox's returns 0xFD). False for anything else (it is read, never called).
+inline bool TypeIdOf(const uint8_t code[6], uint32_t* id) {
+    if (code[0] != 0xB8 || code[5] != 0xC3) return false;
+    *id = static_cast<uint32_t>(code[1]) | (static_cast<uint32_t>(code[2]) << 8) |
+          (static_cast<uint32_t>(code[3]) << 16) | (static_cast<uint32_t>(code[4]) << 24);
+    return true;
+}
+
+// The bytes that differ between two snapshots, as [from, to) ranges; ranges `join` bytes or
+// less apart are one.
+struct Span {
+    size_t from = 0;
+    size_t to = 0;
+};
+inline std::vector<Span> Changed(const uint8_t* was, const uint8_t* now, size_t n, size_t join) {
+    std::vector<Span> out;
+    for (size_t i = 0; i < n; ++i) {
+        if (was[i] == now[i]) continue;
+        if (!out.empty() && i - out.back().to <= join) {
+            out.back().to = i + 1;
+        } else {
+            out.push_back({i, i + 1});
+        }
+    }
+    return out;
+}
+
+// "aa bb cc" for n bytes.
+inline std::string Hex(const uint8_t* p, size_t n) {
+    static const char* digits = "0123456789abcdef";
+    std::string out;
+    out.reserve(n * 3);
+    for (size_t i = 0; i < n; ++i) {
+        if (i) out += ' ';
+        out += digits[p[i] >> 4];
+        out += digits[p[i] & 15];
+    }
+    return out;
+}
+
+// --- Auto-continue (auto_continue.txt, off with no file) -------------------------------------
+// When the title menu shows a Continue row (a save to go on with), the mod confirms it, so the
+// game goes from the launcher straight to Jin. Once a launch, and never after gameplay has been
+// seen (a player back at the title from the pause menu picks for himself).
+enum class ConfirmKey { Enter, Space, E };
+
+struct AutoSettings {
+    uint64_t delayMs = 2500;  // after Continue is first laid out: the menu's intro has played
+    int presses = 2;          // tries while still on the title (the first may come too early)
+    uint64_t gapMs = 3000;    // between tries
+    ConfirmKey key = ConfirmKey::Enter;  // flat; in VR the virtual pad's A
+};
+
+inline const char* KeyText(ConfirmKey k) {
+    switch (k) {
+        case ConfirmKey::Enter: return "Enter";
+        case ConfirmKey::Space: return "Space";
+        case ConfirmKey::E: return "E";
+    }
+    return "?";
+}
+
+// auto_continue.txt: empty is the defaults. "delay 2.5" (s, 0.5 to 20), "presses 2" (1 to 5),
+// "gap 3" (s, 1 to 20), "key enter|space|e"; '#' starts a comment. `bad` counts the lines not
+// understood.
+inline AutoSettings ParseAuto(std::string_view text, int* bad) {
+    AutoSettings s;
+    *bad = 0;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t end = text.find('\n', pos);
+        if (end == std::string_view::npos) end = text.size();
+        std::string line(text.substr(pos, end - pos));
+        pos = end + 1;
+        const size_t hash = line.find('#');
+        if (hash != std::string::npos) line.erase(hash);
+        const std::string k = Key(line);
+        if (k.empty()) continue;
+        const size_t sp = k.find_first_of(" \t");
+        const std::string word = k.substr(0, sp);
+        const std::string rest = sp == std::string::npos ? std::string() : Key(k.substr(sp));
+        char* after = nullptr;
+        const double v = rest.empty() ? 0.0 : std::strtod(rest.c_str(), &after);
+        const bool number = !rest.empty() && after && *after == '\0';
+        bool ok = false;
+        if (word == "DELAY" && number && v >= 0.5 && v <= 20.0) {
+            s.delayMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+            ok = true;
+        } else if (word == "GAP" && number && v >= 1.0 && v <= 20.0) {
+            s.gapMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+            ok = true;
+        } else if (word == "PRESSES" && number && v >= 1.0 && v <= 5.0 &&
+                   v == static_cast<double>(static_cast<int>(v))) {
+            s.presses = static_cast<int>(v);
+            ok = true;
+        } else if (word == "KEY") {
+            ok = rest == "ENTER" || rest == "SPACE" || rest == "E";
+            if (ok) {
+                s.key = rest == "ENTER"   ? ConfirmKey::Enter
+                        : rest == "SPACE" ? ConfirmKey::Space
+                                          : ConfirmKey::E;
+            }
+        }
+        if (!ok) ++*bad;
+    }
+    return s;
+}
+
+struct AutoState {
+    uint64_t continueAt = 0;  // Continue first laid out on the title (0: not yet)
+    uint64_t lastPress = 0;
+    int pressed = 0;
+    bool finished = false;
+    const char* why = "";  // why it finished
+};
+
+enum class AutoStep { Wait, Press, Done };
+
+// One step, every image. `inTitle`: the title world is loaded; `gameplaySeen`: the gameplay
+// camera since this start; `lastInput`: the player's last key or mouse input (GetLastInputInfo,
+// 0 none). Input of his own before the press cancels it: he is using the menu himself.
+inline AutoStep AutoNext(const AutoSettings& s, AutoState* st, uint64_t now, bool inTitle,
+                         bool gameplaySeen, uint64_t lastInput) {
+    auto finish = [&](const char* why) {
+        st->finished = true;
+        st->why = why;
+        return AutoStep::Done;
+    };
+    if (st->finished) return AutoStep::Done;
+    if (gameplaySeen) {
+        return finish(st->pressed ? "Jin is playing"
+                                  : "gameplay came first: never after a return to the title");
+    }
+    if (!st->continueAt) return AutoStep::Wait;
+    if (!inTitle) return st->pressed ? finish("the title is gone: loading") : AutoStep::Wait;
+    if (st->pressed == 0 && lastInput > st->continueAt) {
+        return finish("the player used the keyboard or mouse first");
+    }
+    if (st->pressed > 0 && lastInput > st->lastPress + 500) {
+        return finish("the player used the keyboard or mouse");
+    }
+    if (st->pressed >= s.presses) return finish("no more tries");
+    if (now < st->continueAt + s.delayMs) return AutoStep::Wait;
+    if (st->pressed > 0 && now < st->lastPress + s.gapMs) return AutoStep::Wait;
+    ++st->pressed;
+    st->lastPress = now;
+    return AutoStep::Press;
+}
 
 }  // namespace tsv::mainmenu

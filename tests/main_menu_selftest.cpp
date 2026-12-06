@@ -117,6 +117,121 @@ void TestActionText() {
     Check("blank is not empty", std::string(kBlank).size() == 1);
 }
 
+
+void TestTitleRows() {
+    const Settings s = Defaults();
+    Check("default: Sign in to PlayStation blanked",
+          Decide(s, "Sign in to PlayStation", None()).action == Action::Hide);
+    Check("default: Play Credits blanked", Decide(s, "Play Credits", None()).action == Action::Hide);
+    Check("default: the sign-in notice is not the row",
+          Decide(s, "Sign in to PlayStation to start earning Trophies for PlayStation.", None())
+                  .action == Action::Keep);
+    Check("title rows: the eight",
+          IsTitleRow(kTbidContinue) && IsTitleRow(kTbidNewGame) && IsTitleRow(kTbidLegends) &&
+              IsTitleRow(kTbidLoadGame) && IsTitleRow(kTbidSignIn) && IsTitleRow(kTbidOptions) &&
+              IsTitleRow(kTbidCredits) && IsTitleRow(kTbidQuitGame));
+    Check("title rows: not the pause menu's (Play, Map, Exit)",
+          !IsTitleRow(0x105B1A3C2ECCF631ull) && !IsTitleRow(0x493A7ABD1845E903ull) &&
+              !IsTitleRow(0x500F4B68959FDA46ull) && !IsTitleRow(~0ull));
+    Check("title-only rows: Continue and New Game, not Options, Load or Quit",
+          IsTitleOnlyRow(kTbidContinue) && IsTitleOnlyRow(kTbidNewGame) &&
+              !IsTitleOnlyRow(kTbidOptions) && !IsTitleOnlyRow(kTbidLoadGame) &&
+              !IsTitleOnlyRow(kTbidQuitGame));
+    Check("title world: the hash of ghost_title", NameHash("ghost_title") == kTitleWorldHash);
+    Check("title world: any case", NameHash("Ghost_Title") == kTitleWorldHash);
+    Check("title world: nil is not it", NameHash("ghost_tsushima") != kTitleWorldHash);
+}
+
+void TestProbe() {
+    int bad = -1;
+    Settings s = Parse("probe\n", &bad);
+    Check("parse: probe", bad == 0 && s.probe && s.rules.size() == Defaults().rules.size());
+    s = Parse("probe 0\n", &bad);
+    Check("parse: probe 0", bad == 0 && !s.probe);
+    s = Parse("probe 2\n", &bad);
+    Check("parse: probe 2 refused", bad == 1 && !s.probe);
+    Check("parse: probe off by default", !Parse("", &bad).probe);
+
+    const uint8_t code[6] = {0xB8, 0xFD, 0x00, 0x00, 0x00, 0xC3};
+    uint32_t id = 0;
+    Check("type id: mov eax, 0xFD; ret", TypeIdOf(code, &id) && id == 0xFD);
+    const uint8_t other[6] = {0x48, 0x8B, 0x01, 0xC3, 0x00, 0x00};
+    Check("type id: other code refused", !TypeIdOf(other, &id));
+
+    uint8_t a[16] = {}, b[16] = {};
+    Check("changed: none", Changed(a, b, 16, 3).empty());
+    b[2] = 1;
+    b[4] = 1;
+    b[12] = 1;
+    const std::vector<Span> c = Changed(a, b, 16, 3);
+    Check("changed: near ranges joined, far kept apart",
+          c.size() == 2 && c[0].from == 2 && c[0].to == 5 && c[1].from == 12 && c[1].to == 13);
+    Check("changed: no join", Changed(a, b, 16, 0).size() == 3);
+    const uint8_t h[3] = {0x00, 0xAB, 0x7F};
+    Check("hex", Hex(h, 3) == "00 ab 7f" && Hex(h, 0).empty());
+}
+
+void TestAutoParse() {
+    int bad = -1;
+    AutoSettings a = ParseAuto("", &bad);
+    Check("auto: empty is the defaults",
+          bad == 0 && a.delayMs == 2500 && a.presses == 2 && a.gapMs == 3000 && a.key == ConfirmKey::Enter);
+    a = ParseAuto("delay 4\npresses 3 # comment\ngap 1.5\nkey space\r\n", &bad);
+    Check("auto: numbers and key",
+          bad == 0 && a.delayMs == 4000 && a.presses == 3 && a.gapMs == 1500 && a.key == ConfirmKey::Space);
+    a = ParseAuto("KEY E", &bad);
+    Check("auto: key e, any case, no newline", bad == 0 && a.key == ConfirmKey::E);
+    a = ParseAuto("delay 0.1\ndelay 30\npresses 0\npresses 2.5\ngap 0\nkey a\nfly\ndelay\n", &bad);
+    Check("auto: bad lines counted", bad == 8);
+    Check("auto: bad lines change nothing", a.delayMs == 2500 && a.presses == 2 && a.gapMs == 3000 &&
+                                                a.key == ConfirmKey::Enter);
+    Check("auto: key text", std::string(KeyText(ConfirmKey::Enter)) == "Enter");
+}
+
+void TestAutoSteps() {
+    const AutoSettings s;  // 2.5 s, 2 presses, 3 s apart
+    AutoState st;
+    Check("auto: waits for Continue", AutoNext(s, &st, 1000, true, false, 0) == AutoStep::Wait);
+    st.continueAt = 1000;
+    Check("auto: waits for the delay", AutoNext(s, &st, 3000, true, false, 500) == AutoStep::Wait);
+    Check("auto: presses after the delay",
+          AutoNext(s, &st, 3500, true, false, 500) == AutoStep::Press && st.pressed == 1);
+    Check("auto: own press is not the player's (within 0.5 s)",
+          AutoNext(s, &st, 4000, true, false, 3550) == AutoStep::Wait);
+    Check("auto: second try after the gap",
+          AutoNext(s, &st, 6600, true, false, 3550) == AutoStep::Press && st.pressed == 2);
+    Check("auto: no third try", AutoNext(s, &st, 20000, true, false, 6650) == AutoStep::Done &&
+                                    st.finished);
+    Check("auto: done stays done", AutoNext(s, &st, 30000, true, false, 0) == AutoStep::Done);
+
+    AutoState loading;
+    loading.continueAt = 1000;
+    AutoNext(s, &loading, 3500, true, false, 0);
+    Check("auto: the title gone after a press: done",
+          AutoNext(s, &loading, 4000, false, false, 0) == AutoStep::Done);
+
+    AutoState early;
+    early.continueAt = 1000;
+    Check("auto: not on the title yet, no press: waits",
+          AutoNext(s, &early, 5000, false, false, 0) == AutoStep::Wait && !early.finished);
+
+    AutoState back;
+    back.continueAt = 1000;
+    Check("auto: never after gameplay (back at the title)",
+          AutoNext(s, &back, 5000, true, true, 0) == AutoStep::Done && back.pressed == 0);
+
+    AutoState touched;
+    touched.continueAt = 1000;
+    Check("auto: the player's own input first cancels it",
+          AutoNext(s, &touched, 2000, true, false, 1500) == AutoStep::Done && touched.pressed == 0);
+
+    AutoState after;
+    after.continueAt = 1000;
+    AutoNext(s, &after, 3500, true, false, 0);
+    Check("auto: the player's input after a press stops the tries",
+          AutoNext(s, &after, 7000, true, false, 5000) == AutoStep::Done && after.pressed == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -124,6 +239,10 @@ int main() {
     TestDefaults();
     TestParse();
     TestActionText();
+    TestTitleRows();
+    TestProbe();
+    TestAutoParse();
+    TestAutoSteps();
     std::printf("main_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

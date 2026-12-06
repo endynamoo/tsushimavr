@@ -3,9 +3,11 @@
 #include <string>
 
 // The title menu's game side (main_menu.txt in the game folder, a dev switch, off with no
-// file; the rules in MainMenu.h, the decode in docs/MAIN-MENU.md). The first time the file is
-// there, one byte-checked mid hook goes into the text boxes' layout (+0x97AC41); while the
-// menu camera is up it renames, blanks or shrinks the labels the rules name. If a check
+// file; the rules in MainMenu.h, the decode in docs/MAIN-MENU.md). The first time the file
+// (or auto_continue.txt) is there, one byte-checked mid hook goes into the text boxes' layout
+// (+0x97AC41); while the title world is loaded (else the menu camera is up, as before) it
+// renames, blanks or shrinks the labels the rules name, and auto_continue.txt confirms the
+// title's Continue once a launch. If a check
 // fails, no hook goes in and the menu stays the game's.
 namespace tsv::mainmenu {
 
