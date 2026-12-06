@@ -7,7 +7,43 @@
 
 
 Moved from the README on 2026-12-01, when the README became the clips and a timeline.
-Last brought up to date: the night of 2026-12-01.
+Last brought up to date: the night of 2026-12-01; the session of 2026-12-06 is below. The
+README's feature list and Known jank are the newest summary.
+
+## The session of 2026-12-06 (bouts 200 to 217)
+
+Six working hours (99 in all). Everything is on the local test build `test/rolling-3`; PRs #48
+and #49 are on main. **Verified** has been seen working in the headset; **tried** was in a bout
+and changed after; **built** is made and self-tested, not seen in the headset yet. Details per
+item are in [CHANGELOG.md](../CHANGELOG.md) under [Unreleased].
+
+| What | State | Where |
+|---|---|---|
+| The VR bow done: quick notch, archer's hand, release on the grip (PR #48) | Verified | CHANGELOG |
+| Straight to the title: the boot movie skipped (`skip_splash.txt`, PR #49) | Verified | [MAIN-MENU.md](MAIN-MENU.md) |
+| Gadgets follow their counts: none left, hidden and not taken (PR #49) | Verified | [TORSO-GADGETS.md](TORSO-GADGETS.md) |
+| The title menu, passes 3 to 5: rows taken out, the cursor skip, Options in the corner, silent presses (PR #49) | Verified (bout 195) | [MAIN-MENU.md](MAIN-MENU.md) |
+| Bow aim help 43% more: cone 8.6 deg, turn up to 5.7 deg (PR #49) | Verified | CHANGELOG |
+| The quiver mesh on the grab spot, its arrows the count (`quiver_mesh.txt`) | Built | [RE-NOTES.md](RE-NOTES.md) "The quiver on Jin" |
+| Downed is not dead (the game's life state); downed, no swings and the game has his body; on death the sword flies out | Built | CHANGELOG |
+| The HUD: no red cards from the hit flash, the bow's banners whole, the low-health and revive prompt line in a fight | Built | [FLOATING-UI.md](FLOATING-UI.md) |
+| Enemy defend: real hits count toward guarding (`enemy_defend.txt`) | First fix inert (bout 206); the second (the tag, the context-0 raise, the react-mode fallback) built | [ENEMY-DEFEND.md](ENEMY-DEFEND.md) |
+| Mushin a toggle: L3 with the scabbard or the sword drawn, no new-game lock, sheathing ends it | Verified (bouts 209 to 213) | [MUSHIN.md](MUSHIN.md) |
+| Mushin's wind: the gust along Jin's gaze (`mushin_wind.txt`) and the swirl | The gust ran (bout 206); the swirl built | MUSHIN.md "The wind" |
+| Mushin's layers: the wind and cloth at real time (`mushin_layers.txt`) | The wind's layer verified (bout 209) | MUSHIN.md "Layers" |
+| Jin's travel at real speed in the focus, with momentum | Tried: too fast (bout 211), too slow (bout 213); each step now judged dilated or slowed, momentum only straight (turns bleed it): built | MUSHIN.md "Two paths" |
+| Mushin's dive strike, a smooth chain, the 1.3 s hand-back, the dash's ground lift | The game refused the dive; the strike falls back to X. The rest built | MUSHIN.md "The dive strike" |
+| Infinite Resolve (`infinite_resolve.txt`, Jin `+0x43A4`) | Built (on in bout 213; Kage-Kubi's own spend went through, fixed since) | RE-NOTES.md "Jin's Resolve" |
+| Kage-Kubi: the tanto blink, a stab kill, smoke, the chain (`kage_kubi.txt`) | Tried (bout 213, janky); the rework built | [KAGE-KUBI.md](KAGE-KUBI.md) |
+| The sword's auto-sheathes and the scabbard falling with the bow (bout 208) | Built | [JANK-LIST.md](JANK-LIST.md) "Bout 208" |
+| The title in the Legends red (`title_background.txt`) | Built; the real Legends scene behind it in progress (`feat/title-legends-scene`) | MAIN-MENU.md "The Legends background" |
+| The occupation dump (`occupation_dump.txt`) | Run: 638 map locations, 308 with occupation missions | [CRUNCH-OCCUPATION-RESEARCH.md](CRUNCH-OCCUPATION-RESEARCH.md) |
+| `crunch_occupy.txt`: every place back under Mongol control | Built, not run | CRUNCH-OCCUPATION-RESEARCH.md "Built" |
+| Research: dynamic events (the systemic manager, roads, Jin buffs), the head, mask and helmet, enemy defend | Docs (static RE) | `DYNAMIC-EVENTS-RESEARCH.md` (branch `research/dynamic-events`), `HEAD-MASK-HELMET-RESEARCH.md` (branch `research/head-mask-helmet`), ENEMY-DEFEND.md |
+| Recordings: the sound of every audio device | In use (the session's recording setup) | [DEBUG-TOOLS.md](DEBUG-TOOLS.md) |
+
+The new switches, with their defaults: [DEBUG-TOOLS.md](DEBUG-TOOLS.md), "New switches
+(2026-12-06)".
 
 ## Status
 
@@ -222,13 +258,14 @@ runtimes are untested):
 | Right stick | Turn |
 | Right stick click | Tap for R3, hold 0.8 s to recenter (it buzzes) |
 | Hold right stick click, then push the left stick | D-pad (start the push within 0.8 s) |
-| Left stick click | L3 (run, gallop) |
+| Left stick click | L3 (run, gallop). With the scabbard held or the sword drawn: Mushin on and off |
 | Left menu button | START |
 | A / B (right), X / Y (left) | A / B, X / Y |
 | Triggers | LT, RT |
 | Right grip | Hold it to draw and keep hold of the katana. Let go to drop, throw or put it away. Near a dropped katana, pulls it to your hand. Otherwise RB |
 | Left grip | Hold the scabbard, or pull a dropped one to your hand. Otherwise LB |
-| Left stick click, with the scabbard held | Push the hilt up with your thumb |
+| Left stick click, with the scabbard held | Push the hilt up with your thumb (it no longer starts a draw: only the right hand's pull does) |
+| Right stick click, with the tanto in the right hand | Kage-Kubi: blink to the nearest enemy in front, kill him, smoke for a chain ([KAGE-KUBI.md](KAGE-KUBI.md)) |
 
 ### Live settings
 
@@ -257,7 +294,9 @@ second, with no restart. Delete a file to return to the default.
 | `more_enemies.txt` | `<how often> <how many> <groups>` (tested: `16 8 4`) |
 | `vr_bow.txt` | Unfinished: the bow with the hands |
 | `infinite_arrows.txt` | Arrows are not used up; `all`: no ammunition is |
-| `infinite_resolve.txt` | Development: Jin's Resolve stays full (heal, revive, Ghost weapons, Mushin); not tried in the game yet |
+| `infinite_resolve.txt` | Development: Jin's Resolve stays full (heal, revive, Ghost weapons, Mushin, Kage-Kubi); on in bout 213, not confirmed yet |
+| `quiver_mesh.txt` | On without the file: Jin's quiver on the grab spot, its arrows as many as he has; `off 1` turns it off ([LAUNCHER-SETTINGS.md](LAUNCHER-SETTINGS.md)) |
+| `enemy_defend.txt` | On without the file: real hits count toward enemies guarding; `off`, `game`, or 1 to 9 ([ENEMY-DEFEND.md](ENEMY-DEFEND.md)) |
 | `torso_gadgets.txt` | Unfinished: the gourd and kunai from Jin's body |
 | `dismount_draw.txt` | A draw in the air or right after the horse works as on foot: the scabbard's place in the saddle is kept apart from its place on foot; in the air the draw starts as the hand takes the handle and presses `X`, then `LB` every 150 ms until the game draws it (it ignored `LB` in the air in bout 65); for 3 s after landing `LB` is pressed every 150 ms. The file may name the buttons for the air (`X LB` by default) |
 | `horse_sword.txt` | The sword drawn in the saddle, and real swings from it: the draw starts as the hand takes the handle and presses `X` (the game's attack from the saddle; `LB` did nothing there in bout 65) every 150 ms until the game draws it. The file may name other buttons (`LB`, `X`, `Y`, `RB`) |
@@ -402,6 +441,10 @@ sending a PR. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 - [Proxy body plan](PROXY-BODY-PLAN.md) / [IK body design](IK-BODY-DESIGN.md)
 - [Research](RESEARCH.md) — game facts, reference projects, licenses
 - [RE notes](RE-NOTES.md) — signatures, offsets, structures (per game build)
+- [Mushin](MUSHIN.md) / [Kage-Kubi](KAGE-KUBI.md) / [Enemy defend](ENEMY-DEFEND.md) /
+  [Title menu](MAIN-MENU.md) / [Jank list](JANK-LIST.md)
+- [The Big Crunch, 0.2](BIG-CRUNCH-0.2.md) and its
+  [occupation research](CRUNCH-OCCUPATION-RESEARCH.md)
 - [Debug tools](DEBUG-TOOLS.md) — the launcher's Debug page, a debug bout step by step, and
   the scripts that read its log, crash dump and video (`tools/debug/`)
 - [Builds](BUILDS.md) — pinned game builds and compatibility

@@ -6,23 +6,63 @@ has releases.
 
 ## [Unreleased]
 
-### Mushin: Jin's steps judged dilated or slowed; the strike dash follows the ground (not tested in the headset yet)
+### The session of 2026-12-06 (bouts 200 to 217), in short
 
-- **Two paths** (bouts 211 to 213): with the same x10 dilation the game's steps for Jin were
-  already at real speed in bout 211 (the 1/scale stretch sent him 17-22 m/s) and slowed in bout
-  213 ("speed completely gone"). Each step is now judged in the move's hook by its speed in the
-  game's own time (a slowed one is his natural speed, never over 900 cm/s; a dilated one 1/scale
-  times it) and the game's velocity: dilated is left, slowed is made 1/scale times longer, the
-  momentum on top either way. It errs to the safe side (no stretch within 0.05 s of a dilated
-  sign; a stretch only after 0.3 s of slowed walking). Logged as it changes and each second.
-- **The strike dash** (the owner: "keep Jin a little bit above the ground so it looks more like
-  he's running", "he shouldn't look like he's leaping"): while Mushin's strike dash pulls him,
-  his height follows the ground under him (two ground rays, at him and 25 cm ahead, the higher)
-  plus 5 cm, eased in and out over 0.1 s; no arc. Back to the game's height once the pull is
-  done. `dash lift <cm>` in `mushin_layers.txt`, `dash lift 0` off. Logged per dash.
-- `mushin_layers_selftest`: both paths with bouts 211, 212 and 213's speeds, the hysteresis, a
-  start from standing, every-other-frame steps; the dash's words, ease, steady clearance (no
-  arc) and a slope never dipped into.
+Newest first below. What the headset has shown so far:
+
+- **Verified in the headset:** the bow (merged as PR #48); straight to the title (the splash
+  skip), gadgets following their counts, the title menu's passes 3 to 5 and 43% more bow aim help
+  (merged as PR #49); Mushin as a toggle (bouts 209 to 213); its wind's layer keeping real time
+  (bout 209); the occupation dump (638 map locations, 308 of them with occupation missions).
+- **Tried, and changed after:** enemy defend's first fix was inert (bout 206: the second fix
+  is built); Jin's travel at real speed went too fast (bout 211) and then too slow (bout 213):
+  each step is now judged; Kage-Kubi was janky (bout 213: reworked); Mushin's dive strike was
+  refused by the game, and the strike falls back to X.
+- **Built, not tested in the headset yet:** the quiver mesh with the arrow count; downed is
+  not dead and the death sword fling; the HUD (the red hit flash, the banners, the low-health
+  prompt line); enemy defend's second fix; Mushin's per-step judgement, momentum, smooth chain,
+  1.3 s hand-back and the dash's ground lift; the sword's auto-sheathe fixes (bout 208); infinite
+  Resolve; the reworked Kage-Kubi; the title in the Legends red; `crunch_occupy`.
+- **In progress:** the real Legends scene behind the title (branch `feat/title-legends-scene`).
+- **Research (static, docs only):** dynamic events while travelling (the game's systemic
+  manager, the road network, Jin buffs; `docs/DYNAMIC-EVENTS-RESEARCH.md` on
+  `research/dynamic-events`), Jin's head, mask and helmet (`docs/HEAD-MASK-HELMET-RESEARCH.md`
+  on `research/head-mask-helmet`), occupation and liberation
+  (docs/CRUNCH-OCCUPATION-RESEARCH.md), enemy defend (docs/ENEMY-DEFEND.md).
+- **Recordings:** the bout recordings now capture the sound of every audio device (the
+  session's recording setup; `tools/record_game_audio.py` still records one).
+
+### The title menu in the Legends red, in the headset (not tested in the game yet)
+
+- **Where the backgrounds come from** (docs/MAIN-MENU.md, "The Legends background"): the
+  Ghost title is the world `ghost_title`, named by one global (`+0x1CF5280`) and warped to by
+  WarpForTitleWorld with its package and flags only; its time of day, weather and camera shot
+  are the world's own data. Legends' red menu is not a title world: it is the island (`tsu`)
+  with the missions `m_lm_menu` and `t_menu` (`+0x864B30`), reached through the Legends
+  session. There is no Legends background movie or UI layer (`movies/uifullscreen` has five
+  gadget tutorials).
+- **Why not warp the title there:** it would load the whole island and start Legends' own
+  menu, without the Ghost title's script and rows. Its grade is data that comes only with that
+  mission, and the mod ships no game files.
+- **What the mod does:** while the title world is loaded and the title is on the floating
+  screen, the game's image in the headset is drawn again through a red-and-black grade of the
+  mod's own (`shaders/title_grade.hlsl`): dark to ink, the middle to deep red, the light to the
+  Legends red, white text kept near white. The monitor's window keeps the game's image. Nothing
+  in the game is hooked or written; the world's hash is read once a frame, after byte checks of
+  IsTitleWorld (`+0x50FD50`) and its caller (`+0x659EF9`). If they differ, the title is the
+  game's.
+- **On with no file.** `game` in `title_background.txt` (a development switch, in the
+  launcher's dev list and the uninstall script) keeps the katana in the grass. Safe mode keeps
+  it too. The pipeline (`title_grade`) is made right after the blit and can be left out with
+  `no_title_grade_pipeline.txt`, as the other overlays.
+- `src/game/TitleBackground.h` (pure), `src/game/TitleBackgroundGame.cpp`,
+  `src/render/TitleGrade.cpp`. `title_background_selftest` (57 checks): the file, the hashes
+  behind the research (`m_lm_menu`, `t_menu`, `ghost_title`), the grade, when it is drawn,
+  and the grade drawn on the software device (DXIL and DXBC) against the CPU's.
+  `launcher_selftest` checks the switch and the pipeline's off file.
+- **Next, in progress:** the real Legends scene behind the title (branch
+  `feat/title-legends-scene`), not in the test build yet.
+
 ### Kage-Kubi: the tanto stays in the hand and the enemy always dies (bout 213; not tested in the headset yet)
 
 - **Bout 213** (the owner: "Really janky", "Getting tanto smacked into holster"): both times the
@@ -43,6 +83,68 @@ has releases.
   first build's X/Y to compare.
 - `kage_kubi_selftest`: 140 checks (the stab's window, the death wait and its retries, the
   pairs). docs/KAGE-KUBI.md "Bout 213 and the rework".
+
+### More animation control in Mushin's strikes (bout 215; not tested in the headset yet)
+
+- The owner after bout 215: "give animation more control". The game's moves now hand Jin's body
+  back over 1.3 s (it was 0.9), and a strike takes him from the player in 0.1 s (it was 0.15)
+  (`GameMove.h` `kTakeBackTime`, `kPairLetGoTime`; `native_climb_selftest` follows).
+
+### Mushin: Jin's steps judged dilated or slowed; the strike dash follows the ground (not tested in the headset yet)
+
+- **Two paths** (bouts 211 to 213): with the same x10 dilation the game's steps for Jin were
+  already at real speed in bout 211 (the 1/scale stretch sent him 17-22 m/s) and slowed in bout
+  213 ("speed completely gone"). Each step is now judged in the move's hook by its speed in the
+  game's own time (a slowed one is his natural speed, never over 900 cm/s; a dilated one 1/scale
+  times it) and the game's velocity: dilated is left, slowed is made 1/scale times longer, the
+  momentum on top either way. It errs to the safe side (no stretch within 0.05 s of a dilated
+  sign; a stretch only after 0.3 s of slowed walking). Logged as it changes and each second.
+- **The strike dash** (the owner: "keep Jin a little bit above the ground so it looks more like
+  he's running", "he shouldn't look like he's leaping"): while Mushin's strike dash pulls him,
+  his height follows the ground under him (two ground rays, at him and 25 cm ahead, the higher)
+  plus 5 cm, eased in and out over 0.1 s; no arc. Back to the game's height once the pull is
+  done. `dash lift <cm>` in `mushin_layers.txt`, `dash lift 0` off. Logged per dash.
+- `mushin_layers_selftest`: both paths with bouts 211, 212 and 213's speeds, the hysteresis, a
+  start from standing, every-other-frame steps; the dash's words, ease, steady clearance (no
+  arc) and a slope never dipped into.
+
+### Mushin's dive strike, and a chain that flows from enemy to enemy (after bouts 210 and 212; in the headset the game refused the dive, and X went)
+
+The owner: "I recommend dive strike", "Give it a bit more animation control too", "Swinging at
+those guards should've been much smoother" (docs/MUSHIN.md, "The dive strike and a smooth
+chain").
+
+- **The dive.** Mushin's strike is now the game's own gap-closer, the perfect dodge's dash
+  strike: the mod asks its ability (`C35806AF2D079700`, reason 117) of Jin's katana with a target
+  spec at the enemy, the call the game makes itself (`+0x873320`), and Jin's move
+  `9D0BD26E2ABECFEF` should start at him. No X. If the game starts nothing in 300 ms, X goes as
+  before. `strike x` in `mushin.txt` brings X back; `dive key <hex>` tries another ability.
+- **A landed strike counts.** The game's own hit by Jin on the target is the move landing,
+  whatever it does to his health; the mod's late hit is only the fallback, at once when Jin's own
+  move has ended with nothing landed.
+- **No pauses in the chain.** Mushin's strikes end as Jin's move ends after the hit (bout 212
+  held his body 2.4 s after each kill), X's miss waits 1.2 s, not 2, and the strike re-arms as
+  soon as its move and late hit are over (at least 0.4 s), not on a fixed 1.5 s.
+- **The next target is alive.** A strike meant to kill puts the enemy on the focus's struck
+  list, each candidate is read again (health above 0, life state 0), and the dash refuses a dead
+  or dying one (bout 212 dashed to one).
+- **More of the game's animation.** The game takes Jin's arms and body in 0.15 s as a strike
+  starts, and gives them back over the finisher's glide (0.9 s, 1.3 s since bout 215, above).
+- **Mushin's sound through the strike.** The focus no longer goes stale while the game has Jin's
+  arms, so its slowed sound is popped only as Mushin ends (bout 210 popped it 0.45 s into each
+  strike).
+- **In the headset** the game did not start the dive: the ask was refused, and each strike
+  fell back to X, as designed. Why the game refused it is open (the research expected it
+  outside a perfect dodge with medium confidence; docs/MUSHIN.md, "The dive strike and a
+  smooth chain").
+
+### Mushin's momentum: only running straight builds it (bout 212; not tested in the headset yet)
+
+- **Any turn bleeds it.** Turning faster than 15 degrees a second drains the momentum, and 90
+  degrees a second loses all of it in one second; only running within 15 degrees of straight
+  raises it (`MushinLayers.h` `Momentum`, `TestTurnBleeds`).
+- **More ground at full momentum.** The momentum stretches Jin's steps too, not only his
+  animation (bout 212: too little ground covered at full momentum).
 
 ### The sword no longer puts itself away, and the scabbard does not fall with the bow (bout 208; not tested in the headset yet)
 
@@ -70,71 +172,10 @@ the log against the recording is in docs/JANK-LIST.md ("Bout 208"); four causes,
   cases of `TestSheatheEscape`, and the thumb, push-down, click-out and standoff tests for the
   koiguchi that is no draw (23165 checks).
 - Left: Mushin was locked mid-game by a fight with four allies taken for the intro battle (7
-  kicks refused); see docs/JANK-LIST.md.
-### Mushin's dive strike, and a chain that flows from enemy to enemy (after bouts 210 and 212, not tested in the headset yet)
+  kicks refused); see docs/JANK-LIST.md. Since fixed: Mushin has no new-game lock any more
+  ("Mushin is a toggle you can rely on", below).
 
-The owner: "I recommend dive strike", "Give it a bit more animation control too", "Swinging at
-those guards should've been much smoother" (docs/MUSHIN.md, "The dive strike and a smooth
-chain").
-
-- **The dive.** Mushin's strike is now the game's own gap-closer, the perfect dodge's dash
-  strike: the mod asks its ability (`C35806AF2D079700`, reason 117) of Jin's katana with a target
-  spec at the enemy, the call the game makes itself (`+0x873320`), and Jin's move
-  `9D0BD26E2ABECFEF` should start at him. No X. If the game starts nothing in 300 ms, X goes as
-  before. `strike x` in `mushin.txt` brings X back; `dive key <hex>` tries another ability.
-- **A landed strike counts.** The game's own hit by Jin on the target is the move landing,
-  whatever it does to his health; the mod's late hit is only the fallback, at once when Jin's own
-  move has ended with nothing landed.
-- **No pauses in the chain.** Mushin's strikes end as Jin's move ends after the hit (bout 212
-  held his body 2.4 s after each kill), X's miss waits 1.2 s, not 2, and the strike re-arms as
-  soon as its move and late hit are over (at least 0.4 s), not on a fixed 1.5 s.
-- **The next target is alive.** A strike meant to kill puts the enemy on the focus's struck
-  list, each candidate is read again (health above 0, life state 0), and the dash refuses a dead
-  or dying one (bout 212 dashed to one).
-- **More of the game's animation.** The game takes Jin's arms and body in 0.15 s as a strike
-  starts, and gives them back over the finisher's 0.9 s glide.
-- **Mushin's sound through the strike.** The focus no longer goes stale while the game has Jin's
-  arms, so its slowed sound is popped only as Mushin ends (bout 210 popped it 0.45 s into each
-  strike).
-
-### An archer's draw hand: the arrow pinched, then the string hooked (not tested in the headset yet)
-
-### The VR HUD after bout 202: no red cards when Jin is hit, the bow's names whole, the heal and revive prompts in a fight (not tested in the headset yet)
-
-The owner, after the fight of bout 202: "We gotta fix the hud though." The recording and the
-log, frame by frame (docs/FLOATING-UI.md, "Jin hit, the bow's names, the prompt line"):
-
-- **Jin hit: no red on the HUD's quads.** Each hit washes the game's whole image red for about
-  half a second (bout 202 at 71.98, 73.70, 75.23 and 79.12 s, each the moment Jin's health
-  dropped), stronger at the top and the sides, the middle clearing first. Drawn in the UI pass,
-  the HUD's mask took it for HUD: red cards on the quads, or empty quads. The layer model of
-  2026-12-04 (one gain and offset, told by 16 points around the middle) could not follow a red
-  that is stronger at the edges, and did not see it once the middle had cleared. Now a layer is
-  what the UI pass's blend can draw, one colour at a strength that changes over the image (`post
-  = pre + a(u, v) * (c - pre)`), found at 36 probes where the HUD is not (the middle, and rows at
-  the top, bottom and side edges): its colour where the probes' lines meet, each probe's
-  strength, and each pixel's own strength within 0.25 of theirs (`src/xr/HudLayout.h FitWash`,
-  `PixelStrength`, `MaskPixelWash`; `shaders/hud.hlsl`, the probes now read once in the vertex
-  shader). The white text, the resolve's dots and the health bar stay; a layer that is no wash
-  still empties the quads. `full_layer = 0` in `hud.txt` turns it off, as before.
-- **"HALF BOW" and "ARROW" whole.** Their banners are at 67 to 72 % of the image's height and
-  the bottom corners started at 70 %: now at 66 %. What was in the corners stays where it was.
-- **"LOW HEALTH! PRESS (+) TO HEAL." and "PRESS (+) TO SPEND 3 RESOLVE TO REVIVE." in a fight.**
-  In a fight the eyes are clean (no glints), so these were nowhere: Jin lay downed for 10 s in
-  bout 202. They are now on a quad of their own, 20.7 degrees below the view (where the game
-  puts the line, above the subtitles), only in a fight and only while Jin is low on health (30 %
-  of the most seen) or downed (`HudLayout.h PromptPart`, `src/xr/WorldUi.h PromptLine`,
-  `PromptShare`; Jin's health and life state from `src/game/JinState.h`). Log: `hud: Jin needs
-  the game's prompt line ...`, `hud: the prompt line on its quad ...`.
-- Tests: `hud_layout_selftest` (the wash: a veil, a fade, the hit's red stronger at the edges,
-  its tail, the top alone, an even scene, a picture; the shader's probes and numbers; 393
-  checks), `world_ui_selftest` (the prompt line and its part; 62 checks), `highlight_selftest`
-  (the HUD shader's pipeline with 12 numbers, DXIL and DXBC).
-- Left: the guiding wind's "PIN" and the objective's marker are still only in the eyes out of a
-  fight, and the game's fight flag stayed up through all of bout 202 from the moment the bow was
-  drawn. The map was logged as `cutscene or dialogue` for its 34 minutes (shown right; the
-  log's word only).
-### Mushin: Jin travels at real speed, with momentum (not tested in the headset yet)
+### Mushin: Jin travels at real speed, with momentum (bout 209; too fast in bout 211, too slow in bout 213: each step is now judged, above)
 
 - **Why** (bout 209): the wind's layer worked, but "Jin needs to be in the same layer as the
   wind, he's being slowed down". The game's dilation on him sped his animation, not his steps
@@ -150,8 +191,84 @@ log, frame by frame (docs/FLOATING-UI.md, "Jin hit, the bow's names, the prompt 
   <seconds>` in `mushin_layers.txt`, `momentum 0` off. `mushin_layers_selftest` checks the
   words, the ramp (up, full, held, a bend, a hard turn, a stop, every-other-frame steps, a
   pause) and the step's stretch.
+- **Bout 211:** Jin went 17 to 22 m/s: the game's dilation already moved him at real speed (173
+  cm/s of real time at a walk), so the 1/scale stretch was taken out and only the momentum rode
+  on the dilation; bout 213 then had him slowed ("speed completely gone"), hence the two paths.
 
-### Mushin's layers: the wind, Jin and his cloth keep real time; the wind swirls round Jin (not tested in the headset yet)
+### Mushin is a toggle you can rely on (bouts 208 to 210; used in the headset from bout 209)
+
+- **A toggle:** a kick turns the focus on, the next kick turns it off; no timer (`timer` in
+  `mushin.txt` brings the timed focus back).
+- **No new-game lock:** bout 208 had Mushin locked mid-game by a fight with four allies taken
+  for the intro battle (7 kicks refused). The lock is off.
+- **L3 with the sword drawn** toggles it too, not only with the scabbard held.
+- **Both sticks clicked** (the jank mark) never kick it.
+- **Sheathing ends it** (it did not for a while; back after bout 210).
+- **The chain:** toggled on, the strike re-arms after it lands, so the next draw-cut dashes to
+  the next enemy (1.5 s at first; since the dive build, as soon as the strike is over).
+
+### Infinite Resolve, and where the game keeps Resolve (on in bout 213; not confirmed in the game yet)
+
+- **Jin's Resolve is found** (static, build v1053.9.1110.1020; docs/RE-NOTES.md "Jin's
+  Resolve"). The game calls it the "ultimate": a float on Jin at `+0x43A4`, in Resolve units;
+  his most is 3 plus his stat 167 (`+0x4644`). One setter, `+0x8FB680`, makes every change:
+  the spends (the heal, the revive, the Ghost weapons and techniques, all from the game's
+  scripts through `ADJUST_ULTIMATE_CHARGES`, the adjust `+0x8E28E0`), the gains (kills,
+  parries, a safe fall) and the load from the save. The revive's offer needs 1, 2 or 3 by the
+  difficulty (`+0x8E6E60`): the "SPEND 3 RESOLVE TO REVIVE" prompt. The mod's old Resolve probe
+  only compared Jin's first 0x4000 bytes, which is why it could not find it.
+- **`infinite_resolve.txt`** (a development switch, off without the file, in the uninstall
+  script): Jin's Resolve stays at its maximum. A hook on the setter's store (`+0x8FB6AD`)
+  raises Jin's new value to his most, so nothing spends it and any change fills it; twice a
+  second the control thread also writes the most when it finds less (after a load, or when the
+  switch just turned on; the HUD may show the old count until the game's next change). The hook
+  goes in only if the setter's bytes, the maximum's getter and its 3.0 match; it logs Jin's
+  Resolve changes with or without the file (`resolve: Jin's Resolve a -> b of most`).
+- **Mushin costs Resolve now** (the owner's design): `resolve` (1) outside standoffs, read and
+  spent at Jin `+0x43A4` when the game's code matched at the start, free while
+  `infinite_resolve.txt` is on. `resolve at <hex>` in `mushin.txt` still overrides the place;
+  `resolve 0` makes it free. Its spend is written straight to Jin, so the HUD follows at the
+  game's next change. The Resolve probe now compares 0x4800 bytes.
+- Six new signatures (`ResolveSet`, `ResolveSetStore`, `ResolveAdjust`, `ResolveCurrent`,
+  `ResolveMax`, `ReviveCost`). `src/game/InfiniteResolve.h` (pure, `infinite_resolve_selftest`:
+  37 checks) and `src/game/InfiniteResolveGame.cpp`; `mushin_selftest` checks the new default.
+- Bout 213: Kage-Kubi still spent Resolve with the file on (its own spend, fixed in its rework
+  above).
+
+### Kage-Kubi (影首): the tanto's blink and cut, then smoke for an assassination chain (tried in bout 213: janky, reworked above)
+
+- **The owner's design**: "holding the Tanto and clicking RS ... blinks you to the closest enemy
+  and cuts their head off", and "drop smoke on the decapitated enemy so it can start an
+  assassination chain". With the tanto in the right hand, a tap of the right stick click is
+  Kage-Kubi's (the game gets no R3 for it). The nearest enemy in front within 8 m (Mushin's pick
+  over every enemy near, aware or not) is the target.
+- **The blink**: the headset goes black for about 0.4 s (the comfort vignette's full-view fade,
+  as `snap_fade`), and meanwhile Jin is pulled to him at the dash's speed (`roommove::SetDash`,
+  the standoff chain's and Mushin's mover), stopping 1.1 m in front of him.
+- **The cut**: the game's own killing move on him: X aimed at him (`+0x530`) with his health
+  lowered so that it kills, the finisher's pair with his death reaction (`GameMove.h
+  Kind::KageKubi`); if it misses, the player's killing hit. `pair heavy` uses Y. The static
+  search (docs/KAGE-KUBI.md "The animation") found no head-cut move Jin can play: the elite's
+  beheading is the enemies' hostage execution, and the Heavenly Strike is data only. It found
+  the game's own dismemberment natives (`+0x6A1010`, `+0x68F3D0`, byte-checked): at the kill his
+  fragment rows are logged, and `head key <hex>` / `head row <n>` cut that piece off, flung.
+  Which row is the head is learned in the first bout (off until then).
+- **The smoke**: once he is dead, the game's own smoke bomb (the quick-fire tool and RB, as the
+  torso gadgets throw it) is lobbed onto his body through the ammo's launch hook. Free by default
+  (`smoke cost 0`: the throw's spend is kept, one given if none). For 10 s within 4 m of it, the
+  next Kage-Kubi waits 1.5 s instead of 8, and the tanto assassinates enemies in the smoke even
+  when they are aware of Jin.
+- **Refused** (a light buzz, a log line) with no enemy, in a cutscene or menu, on the horse,
+  downed or dead, while a standoff, Mushin or a game move has Jin, while cooling down, or without
+  the Resolve it costs (once Resolve can be read; free until then).
+- `kage_kubi.txt`, a development switch, **on with no file**: `off`, `range`, `cooldown`, `cost`,
+  `fade`, `pair`, `smoke`, `smoke cost`, `smoke time`, `smoke radius`, `chain`. In the uninstall
+  script. Every game write behind byte checks that fail safe; a watchdog ends any run.
+- `src/game/KageKubi.h` (pure, `kage_kubi_selftest`: 119 checks: the trigger, the refusals, the head row, the
+  target, the fade, the blink, the smoke drop and its count, the chain's timing),
+  `src/game/KageKubiGame.cpp`, `RealHit.cpp` `KageStep`. docs/KAGE-KUBI.md has the headset steps.
+
+### Mushin's layers: the wind, Jin and his cloth keep real time; the wind swirls round Jin (the wind's layer worked in bout 209; the swirl not tested yet)
 
 - **Why** (bout 206): the gust ran and Jin was at real speed, but the owner did not see the
   wind: the focus's slow motion slowed the wind's own clock too, so the gust played in slow
@@ -183,55 +300,47 @@ log, frame by frame (docs/FLOATING-UI.md, "Jin hit, the bow's names, the prompt 
   each site's bytes (a load of a clock channel's dt into the register the hook scales).
   **`mushin_wind_selftest`**: the swirl, the ring and the hold that waits for the focus.
 
-### Mushin's wind: the focus's start blows the world's wind along Jin's gaze (not tested in the headset yet)
+### Enemies defend after real hits, the second fix (after bout 206; not tested in the headset yet)
 
-- **The owner's request** (2026-12-06): "an effect that blows wind out your mouth and all the
-  wind around you starts blowing the trees once you engage it." As Mushin begins, **the game's
-  own wind** turns to blow along Jin's level gaze and grows (its speed x4 and at least 6, its
-  gusts x2), rises in 0.5 s, holds 4 s and eases back to the game's wind in 3 s, smoothly at
-  each edge (`src/game/MushinWind.h`, `Mushin.cpp ApplyWind`). The grass, the trees and the
-  leaves read that wind. The haptic burst stays; `wind` in `mushin.txt` scales both.
-- **Found statically** (build 1110.1020, docs/RE-NOTES.md "The world's wind and the particle
-  spawn"): the world's wind is three of the environment's 353 blended values, `WIND_DIRECTION`
-  (108, `+0x33A9440`), `WIND_SPEED` (109) and `GUST_AMPLITUDE` (111), read each frame into the
-  world's wind state (`+0x65A5C0` → `+0x14AD970`) and by the vegetation's wind constants
-  (`+0x5678B0`). The mod writes them right after the blend copies the set, in the steady hook
-  that is already there (`CameraProbe.cpp OnSteadyBlend`), only while a gust runs, after
-  checking each entry's number and type; the game's values are read fresh each time, so
-  nothing has to be restored. The guiding wind (`+0x968460`) only turns its own sounds and
-  leaves, so it is not used.
-- **The breath out of the mouth** uses the game's one-shot particle spawn (`+0x5B5C70`
-  TriggerAt, its bytes checked, SEH-guarded, on the game's thread) at the eyes plus 12 cm along
-  the gaze and 9 cm down. **No breath effect's ID is known yet**, so it plays nothing until
-  `breath <hex>` in `mushin_wind.txt` names one (docs/MUSHIN.md "The wind" has the probe to find
-  it).
-- **`mushin_wind.txt`** (a development switch, on without it): `off`, `speed`, `least`, `gust`,
-  `rise`, `hold`, `ease`, `breath <hex>`, `mouth <forward> <down>`. In the launcher's development
-  list and removed by `tools/uninstall.ps1`; `launcher_selftest` checks both.
-- **`mushin_wind_selftest`**: the words, the gust's time (continuous, soft at the edges, over
-  exactly at its length), the wind it makes (the way along the shorter arc, the length and z
-  kept, never calmer, back to the game's at the end), the mouth's place and the set's entries.
-### Straight to the title menu: the boot movie is skipped (not tested in the game yet)
+Bout 206 showed the first fix (below) inert. The melee classes (Halberdman, Elite Swordsman,
+Pikeman) never heard a real hit: a melee node registers for event 0x24 only if its class has a
+response of context 1 or 2 (`+0xA843CC` to `+0xA84421`), and the katana's light opener and heavy
+attack rows hold no hit tag (`+0x68`). docs/ENEMY-DEFEND.md "Bout 206".
 
-- **Everything before the title was one 24 s movie**, `movies/cutscene/splash_pc.webm`:
-  "Sony Interactive Entertainment presents", the blue PlayStation montage, the PlayStation
-  Studios logo, Sucker Punch and Nixxes. There is no health or epilepsy notice on PC, no intro
-  or attract video, and no launch argument or config key for it (docs/MAIN-MENU.md, "Straight
-  to the title").
-- **The mod now skips it in the boot.** The game's boot state machine (`SetState` at
-  `+0x5A2230`) is sent from BeginSound to WaitAllSound instead of SplashMovie, so the movie
-  is never made. The sound, trophies and KickStarter waits and the title warp run as the game
-  has them. No game file is touched. The hook goes in only if the bytes match: SetState, its
-  jump table, the movie's entry, BeginSound's call and the state names. If they differ, the
-  splash plays.
-- **On with no file.** `off` in `skip_splash.txt` (a development switch, in the uninstall
-  script) plays the splash again. Safe mode plays it too.
-- **Every boot is logged** with its states and the seconds since the launch
-  (`splash: boot state Finalize at N s ...`). Measured with the splash: the title at 32 s
-  after the ASI is in. Expected now: about 8 to 12 s.
-- `src/game/SplashSkip.h` (pure, `splash_skip_selftest`: 54 checks) and
-  `src/game/SplashSkipGame.cpp`. `launcher_selftest` checks the switch is a development
-  switch, is read by the mod and is removed by the uninstall.
+- **The tag:** a hook at `+0x871433` sees the tag the game's own melee hits of Jin's katana carry,
+  used when the row has none (`ChooseTag`).
+- **Context 0:** responses to Jin's attack ending on him (event 0x99) are raised like those to
+  being hit, within 2.5 s of a real hit.
+- **The fallback:** after `most` real hits and 700 ms with no response fired, his class's own react
+  mode (`+0xA81770`, `+0xA85000`), taken back after 4 s. Guard breaks, block points and the guard
+  cut are untouched.
+- **A route per enemy:** each struck enemy's log line says which route made him defend; a watcher
+  logs each class's responses by context once.
+- `enemy_defend_selftest`: 102 checks.
+
+### Enemies defend after one or two real hits (inert in the headset, bout 206; see the second fix above)
+
+- The game decides "defend now" in the enemy's melee node: its response picker `+0xA7DD30` counts
+  each hit whose tags meet a response to being hit. Real hits reached it (event 0x24, `+0x85ABE0`)
+  with only the blade's tags, without the attack's tag the game's own hit adds (`+0x871442`), so
+  they never counted (bouts 156 to 183: 23 of 35 enemies who took 2 or more real hits never
+  guarded).
+- Real hits carry the light opener's or heavy attack's hit tag (`+0x8594A0`), and a mid hook at
+  `+0xA7DD5B` raises a met response to being hit so it fires after at most 2 real hits (the
+  game's chance still rolls).
+- `enemy_defend.txt` (on by default): `off`, `game`, or 1 to 9. docs/ENEMY-DEFEND.md.
+
+### Downed is not dead; on his death the sword flies out of his hand (bouts 202, 203, 207; not tested in the headset yet)
+
+- **Downed is not dead** (bout 202: Jin lay 10 s at 0 health, then got up with 1): Jin is dead
+  only when the game's life state says so (3); his health alone is used only when the life state
+  cannot be read. Downed, his sword stays in his hand (`GameMove.h` `JinDead`).
+- **Downed, the game has him** (bout 207): no swings and no real hits, and the game's downed and
+  revive animation has his body and arms (`RealHit` `JinIsDowned`).
+- **On his death the sword flies out** (the owner, bout 203: "I still held my katana when I died,
+  it should fly out"): flung away from his body, up and out, on top of the hand's own speed;
+  then the usual roll decides whether it sticks in the ground.
+
 ### The quiver where the grip takes arrows, its arrows the count (not tested in the headset yet)
 
 The owner: "wire the quiver mesh to align with where we grab in our lower back so we can see
@@ -276,7 +385,147 @@ the arrows and arrow count". `quiver_mesh.txt`, on by default (`src/game/QuiverM
   arriving). `EquipAmmoSet` and `HideBowQuiverPref` added to `docs/SIGNATURES.md`. The
   launcher's tested settings are 42.
 
-### Gadget counts are read again (not tested in the headset yet)
+### Mushin's wind: the focus's start blows the world's wind along Jin's gaze (the gust ran in bout 206, slowed with the world until the layers)
+
+- **The owner's request** (2026-12-06): "an effect that blows wind out your mouth and all the
+  wind around you starts blowing the trees once you engage it." As Mushin begins, **the game's
+  own wind** turns to blow along Jin's level gaze and grows (its speed x4 and at least 6, its
+  gusts x2), rises in 0.5 s, holds 4 s and eases back to the game's wind in 3 s, smoothly at
+  each edge (`src/game/MushinWind.h`, `Mushin.cpp ApplyWind`). The grass, the trees and the
+  leaves read that wind. The haptic burst stays; `wind` in `mushin.txt` scales both.
+- **Found statically** (build 1110.1020, docs/RE-NOTES.md "The world's wind and the particle
+  spawn"): the world's wind is three of the environment's 353 blended values, `WIND_DIRECTION`
+  (108, `+0x33A9440`), `WIND_SPEED` (109) and `GUST_AMPLITUDE` (111), read each frame into the
+  world's wind state (`+0x65A5C0` → `+0x14AD970`) and by the vegetation's wind constants
+  (`+0x5678B0`). The mod writes them right after the blend copies the set, in the steady hook
+  that is already there (`CameraProbe.cpp OnSteadyBlend`), only while a gust runs, after
+  checking each entry's number and type; the game's values are read fresh each time, so
+  nothing has to be restored. The guiding wind (`+0x968460`) only turns its own sounds and
+  leaves, so it is not used.
+- **The breath out of the mouth** uses the game's one-shot particle spawn (`+0x5B5C70`
+  TriggerAt, its bytes checked, SEH-guarded, on the game's thread) at the eyes plus 12 cm along
+  the gaze and 9 cm down. **No breath effect's ID is known yet**, so it plays nothing until
+  `breath <hex>` in `mushin_wind.txt` names one (docs/MUSHIN.md "The wind" has the probe to find
+  it).
+- **`mushin_wind.txt`** (a development switch, on without it): `off`, `speed`, `least`, `gust`,
+  `rise`, `hold`, `ease`, `breath <hex>`, `mouth <forward> <down>`. In the launcher's development
+  list and removed by `tools/uninstall.ps1`; `launcher_selftest` checks both.
+- **`mushin_wind_selftest`**: the words, the gust's time (continuous, soft at the edges, over
+  exactly at its length), the wind it makes (the way along the shorter arc, the length and z
+  kept, never calmer, back to the game's at the end), the mouth's place and the set's entries.
+
+### The VR HUD after bout 202: no red cards when Jin is hit, the bow's names whole, the heal and revive prompts in a fight (not tested in the headset yet)
+
+The owner, after the fight of bout 202: "We gotta fix the hud though." The recording and the
+log, frame by frame (docs/FLOATING-UI.md, "Jin hit, the bow's names, the prompt line"):
+
+- **Jin hit: no red on the HUD's quads.** Each hit washes the game's whole image red for about
+  half a second (bout 202 at 71.98, 73.70, 75.23 and 79.12 s, each the moment Jin's health
+  dropped), stronger at the top and the sides, the middle clearing first. Drawn in the UI pass,
+  the HUD's mask took it for HUD: red cards on the quads, or empty quads. The layer model of
+  2026-12-04 (one gain and offset, told by 16 points around the middle) could not follow a red
+  that is stronger at the edges, and did not see it once the middle had cleared. Now a layer is
+  what the UI pass's blend can draw, one colour at a strength that changes over the image (`post
+  = pre + a(u, v) * (c - pre)`), found at 36 probes where the HUD is not (the middle, and rows at
+  the top, bottom and side edges): its colour where the probes' lines meet, each probe's
+  strength, and each pixel's own strength within 0.25 of theirs (`src/xr/HudLayout.h FitWash`,
+  `PixelStrength`, `MaskPixelWash`; `shaders/hud.hlsl`, the probes now read once in the vertex
+  shader). The white text, the resolve's dots and the health bar stay; a layer that is no wash
+  still empties the quads. `full_layer = 0` in `hud.txt` turns it off, as before.
+- **"HALF BOW" and "ARROW" whole.** Their banners are at 67 to 72 % of the image's height and
+  the bottom corners started at 70 %: now at 66 %. What was in the corners stays where it was.
+- **"LOW HEALTH! PRESS (+) TO HEAL." and "PRESS (+) TO SPEND 3 RESOLVE TO REVIVE." in a fight.**
+  In a fight the eyes are clean (no glints), so these were nowhere: Jin lay downed for 10 s in
+  bout 202. They are now on a quad of their own, 20.7 degrees below the view (where the game
+  puts the line, above the subtitles), only in a fight and only while Jin is low on health (30 %
+  of the most seen) or downed (`HudLayout.h PromptPart`, `src/xr/WorldUi.h PromptLine`,
+  `PromptShare`; Jin's health and life state from `src/game/JinState.h`). Log: `hud: Jin needs
+  the game's prompt line ...`, `hud: the prompt line on its quad ...`.
+- Tests: `hud_layout_selftest` (the wash: a veil, a fade, the hit's red stronger at the edges,
+  its tail, the top alone, an even scene, a picture; the shader's probes and numbers; 393
+  checks), `world_ui_selftest` (the prompt line and its part; 62 checks), `highlight_selftest`
+  (the HUD shader's pipeline with 12 numbers, DXIL and DXBC).
+- Left: the guiding wind's "PIN" and the objective's marker are still only in the eyes out of a
+  fight, and the game's fight flag stayed up through all of bout 202 from the moment the bow was
+  drawn. The map was logged as `cutscene or dialogue` for its 34 minutes (shown right; the
+  log's word only).
+
+### Big Crunch 0.2b: the occupation dump and `crunch_occupy` (the dump run; `crunch_occupy` not yet)
+
+- **`occupation_dump.txt`** (read only, a development switch, off without the file): once per
+  load (and on Ctrl+F9 or L3+R3 held 1 s), every `CHeroDestination`, `CNavPainting` and `CRoster`
+  is written to `occupation_dump_N.log` and `occupation_dump_N.csv` in the game folder;
+  `tools/occupation_diff.py` diffs two of them. **Run:** 638 map locations, 308 of them with
+  occupation missions.
+- **`crunch_occupy.txt`** (a development switch, off without the file): on each load, every
+  location's Occupied-kind mission that is Unavailable or Locked is requested Available through
+  the graph's own request (`+0x6C2520`, then `+0x6C5B80`), each change logged and checked 2 s
+  later. Never the NotOccupied or replay slot, never a task in play, never a completed one unless
+  `all` (risky); `skip`, `only`, `kinds`, `dry`, `delay`. Not run in the game yet.
+- 19 byte checks before anything runs; every read and call under SEH. `occupation_selftest`
+  (67 checks). docs/CRUNCH-OCCUPATION-RESEARCH.md "Built".
+
+### Research for 0.2 and the beta (static RE, docs only)
+
+- **Occupation and liberation** (docs/CRUNCH-OCCUPATION-RESEARCH.md): a location's occupation is
+  derived from the task graph: `CHeroDestination` holds its occupation missions, and
+  `OCCUPIED_STATE` (`+0x962080`) reads their state. Also the registrar descriptor shift (which
+  corrects some CRUNCH-START native names), roster ownership, shop locks.
+- **Dynamic events while travelling** (`docs/DYNAMIC-EVENTS-RESEARCH.md`, branch
+  `research/dynamic-events`): the game already has a weighted, rule-driven encounter scheduler,
+  the systemic manager (pools, site kinds, entries gated by time, tasks and prefecture), scores
+  spots itself ("ahead, out of view" included), and has a road network and spawn sites the mod can
+  read. Proposed: an event director on top of it. Jin buffs: one multiply in the damage function
+  (`+0x694180`), Resolve's gain (`+0x8E28E0`), the stat getter (`+0x8EB220`).
+- **Jin's head, hair, mask and helmet in first person** (`docs/HEAD-MASK-HELMET-RESEARCH.md`,
+  branch `research/head-mask-helmet`): what hides the head today and why his shadow has none, how
+  the head, hair and gear are built, and a plan in steps (a probe first, then the head posed to
+  the headset, the gear toggles, the mask by hand).
+- **Enemy defend** (docs/ENEMY-DEFEND.md): how the melee node decides to defend, and why real hits
+  did not count.
+
+### Bow: 43% more aim help (merged in PR #49, tested in the headset)
+
+- The arrow's assist cone is 8.6 degrees (it was 6.0) and it may turn the arrow up to 5.7 degrees
+  (it was 4.0): 30% and then 10% more. The arrow assist tests follow.
+
+### The title menu, passes 3 to 5 (bouts 190 to 198; merged in PR #49, verified in the headset)
+
+- **Pass 3:** the hidden rows are taken out (the kept rows moved up, no gaps), the cursor skips
+  past blanked rows, Options sits in the bottom-right corner, and `auto_continue.txt` queues the
+  newest save's load through the game's own load (`+0xD091C0`, `+0x525BB0`).
+- **Pass 4** (bout 193): the cursor skip waits for the player's stick to be let go, checks each
+  press moved the highlight, and clears runs of blanked rows.
+- **The mod's own presses make no sound** (bout 197: the game's sound events are dropped for the
+  press and 250 ms).
+- **Pass 5** (bout 195, every skip press verified): Up and Down visit only Start, Load Game and
+  Quit Game; Right goes to Options in the corner, Left back. Back from Options always goes to
+  Start, never Quit Game (bout 198).
+- `main_menu_selftest` (213 checks). docs/MAIN-MENU.md.
+
+### Straight to the title menu: the boot movie is skipped (merged in PR #49, verified in the game)
+
+- **Everything before the title was one 24 s movie**, `movies/cutscene/splash_pc.webm`:
+  "Sony Interactive Entertainment presents", the blue PlayStation montage, the PlayStation
+  Studios logo, Sucker Punch and Nixxes. There is no health or epilepsy notice on PC, no intro
+  or attract video, and no launch argument or config key for it (docs/MAIN-MENU.md, "Straight
+  to the title").
+- **The mod now skips it in the boot.** The game's boot state machine (`SetState` at
+  `+0x5A2230`) is sent from BeginSound to WaitAllSound instead of SplashMovie, so the movie
+  is never made. The sound, trophies and KickStarter waits and the title warp run as the game
+  has them. No game file is touched. The hook goes in only if the bytes match: SetState, its
+  jump table, the movie's entry, BeginSound's call and the state names. If they differ, the
+  splash plays.
+- **On with no file.** `off` in `skip_splash.txt` (a development switch, in the uninstall
+  script) plays the splash again. Safe mode plays it too.
+- **Every boot is logged** with its states and the seconds since the launch
+  (`splash: boot state Finalize at N s ...`). Measured with the splash: the title at 32 s
+  after the ASI is in. Expected now: about 8 to 12 s.
+- `src/game/SplashSkip.h` (pure, `splash_skip_selftest`: 54 checks) and
+  `src/game/SplashSkipGame.cpp`. `launcher_selftest` checks the switch is a development
+  switch, is read by the mod and is removed by the uninstall.
+
+### Gadget counts are read again (merged in PR #49, verified in the headset)
 
 - **A kunai, sticky bomb or smoke bomb Jin has none of is hidden and cannot be taken, now for
   real.** Bout 202's log said `gadgets: Jin's gadget counts NOT found (other bytes)`, so every
@@ -302,115 +551,16 @@ the arrows and arrow count". `quiver_mesh.txt`, on by default (`src/game/QuiverM
 - `gadget_counts_selftest` (new, 47 checks): the path on this build's bytes and a moved copy,
   other bytes anywhere along it, the signature, unknown means shown, and when the counts are
   logged. `CraftCountGet` and `CraftBankGet` added to `docs/SIGNATURES.md`.
-### Infinite Resolve, and where the game keeps Resolve (not tried in the game yet)
 
-- **Jin's Resolve is found** (static, build v1053.9.1110.1020; docs/RE-NOTES.md "Jin's
-  Resolve"). The game calls it the "ultimate": a float on Jin at `+0x43A4`, in Resolve units;
-  his most is 3 plus his stat 167 (`+0x4644`). One setter, `+0x8FB680`, makes every change:
-  the spends (the heal, the revive, the Ghost weapons and techniques, all from the game's
-  scripts through `ADJUST_ULTIMATE_CHARGES`, the adjust `+0x8E28E0`), the gains (kills,
-  parries, a safe fall) and the load from the save. The revive's offer needs 1, 2 or 3 by the
-  difficulty (`+0x8E6E60`): the "SPEND 3 RESOLVE TO REVIVE" prompt. The mod's old Resolve probe
-  only compared Jin's first 0x4000 bytes, which is why it could not find it.
-- **`infinite_resolve.txt`** (a development switch, off without the file, in the uninstall
-  script): Jin's Resolve stays at its maximum. A hook on the setter's store (`+0x8FB6AD`)
-  raises Jin's new value to his most, so nothing spends it and any change fills it; twice a
-  second the control thread also writes the most when it finds less (after a load, or when the
-  switch just turned on; the HUD may show the old count until the game's next change). The hook
-  goes in only if the setter's bytes, the maximum's getter and its 3.0 match; it logs Jin's
-  Resolve changes with or without the file (`resolve: Jin's Resolve a -> b of most`).
-- **Mushin costs Resolve now** (the owner's design): `resolve` (1) outside standoffs, read and
-  spent at Jin `+0x43A4` when the game's code matched at the start, free while
-  `infinite_resolve.txt` is on. `resolve at <hex>` in `mushin.txt` still overrides the place;
-  `resolve 0` makes it free. Its spend is written straight to Jin, so the HUD follows at the
-  game's next change. The Resolve probe now compares 0x4800 bytes.
-- Six new signatures (`ResolveSet`, `ResolveSetStore`, `ResolveAdjust`, `ResolveCurrent`,
-  `ResolveMax`, `ReviveCost`). `src/game/InfiniteResolve.h` (pure, `infinite_resolve_selftest`:
-  37 checks) and `src/game/InfiniteResolveGame.cpp`; `mushin_selftest` checks the new default.
-### Kage-Kubi (影首): the tanto's blink and cut, then smoke for an assassination chain (not tested in the game yet)
+### The VR bow is done (PR #48)
 
-- **The owner's design**: "holding the Tanto and clicking RS ... blinks you to the closest enemy
-  and cuts their head off", and "drop smoke on the decapitated enemy so it can start an
-  assassination chain". With the tanto in the right hand, a tap of the right stick click is
-  Kage-Kubi's (the game gets no R3 for it). The nearest enemy in front within 8 m (Mushin's pick
-  over every enemy near, aware or not) is the target.
-- **The blink**: the headset goes black for about 0.4 s (the comfort vignette's full-view fade,
-  as `snap_fade`), and meanwhile Jin is pulled to him at the dash's speed (`roommove::SetDash`,
-  the standoff chain's and Mushin's mover), stopping 1.1 m in front of him.
-- **The cut**: the game's own killing move on him: X aimed at him (`+0x530`) with his health
-  lowered so that it kills, the finisher's pair with his death reaction (`GameMove.h
-  Kind::KageKubi`); if it misses, the player's killing hit. `pair heavy` uses Y. The static
-  search (docs/KAGE-KUBI.md "The animation") found no head-cut move Jin can play: the elite's
-  beheading is the enemies' hostage execution, and the Heavenly Strike is data only. It found
-  the game's own dismemberment natives (`+0x6A1010`, `+0x68F3D0`, byte-checked): at the kill his
-  fragment rows are logged, and `head key <hex>` / `head row <n>` cut that piece off, flung.
-  Which row is the head is learned in the first bout (off until then).
-- **The smoke**: once he is dead, the game's own smoke bomb (the quick-fire tool and RB, as the
-  torso gadgets throw it) is lobbed onto his body through the ammo's launch hook. Free by default
-  (`smoke cost 0`: the throw's spend is kept, one given if none). For 10 s within 4 m of it, the
-  next Kage-Kubi waits 1.5 s instead of 8, and the tanto assassinates enemies in the smoke even
-  when they are aware of Jin.
-- **Refused** (a light buzz, a log line) with no enemy, in a cutscene or menu, on the horse,
-  downed or dead, while a standoff, Mushin or a game move has Jin, while cooling down, or without
-  the Resolve it costs (once Resolve can be read; free until then).
-- `kage_kubi.txt`, a development switch, **on with no file**: `off`, `range`, `cooldown`, `cost`,
-  `fade`, `pair`, `smoke`, `smoke cost`, `smoke time`, `smoke radius`, `chain`. In the uninstall
-  script. Every game write behind byte checks that fail safe; a watchdog ends any run.
-- `src/game/KageKubi.h` (pure, `kage_kubi_selftest`: 119 checks: the trigger, the refusals, the head row, the
-  target, the fade, the blink, the smoke drop and its count, the chain's timing),
-  `src/game/KageKubiGame.cpp`, `RealHit.cpp` `KageStep`. docs/KAGE-KUBI.md has the headset steps.
-### The title menu in the Legends red, in the headset (not tested in the game yet)
+The bow entries below were merged as PR #48, "The VR bow is done: quick notch, archer's hand,
+release on the grip", after bouts 197 to 201. With them:
 
-- **Where the backgrounds come from** (docs/MAIN-MENU.md, "The Legends background"): the
-  Ghost title is the world `ghost_title`, named by one global (`+0x1CF5280`) and warped to by
-  WarpForTitleWorld with its package and flags only; its time of day, weather and camera shot
-  are the world's own data. Legends' red menu is not a title world: it is the island (`tsu`)
-  with the missions `m_lm_menu` and `t_menu` (`+0x864B30`), reached through the Legends
-  session. There is no Legends background movie or UI layer (`movies/uifullscreen` has five
-  gadget tutorials).
-- **Why not warp the title there:** it would load the whole island and start Legends' own
-  menu, without the Ghost title's script and rows. Its grade is data that comes only with that
-  mission, and the mod ships no game files.
-- **What the mod does:** while the title world is loaded and the title is on the floating
-  screen, the game's image in the headset is drawn again through a red-and-black grade of the
-  mod's own (`shaders/title_grade.hlsl`): dark to ink, the middle to deep red, the light to the
-  Legends red, white text kept near white. The monitor's window keeps the game's image. Nothing
-  in the game is hooked or written; the world's hash is read once a frame, after byte checks of
-  IsTitleWorld (`+0x50FD50`) and its caller (`+0x659EF9`). If they differ, the title is the
-  game's.
-- **On with no file.** `game` in `title_background.txt` (a development switch, in the
-  launcher's dev list and the uninstall script) keeps the katana in the grass. Safe mode keeps
-  it too. The pipeline (`title_grade`) is made right after the blit and can be left out with
-  `no_title_grade_pipeline.txt`, as the other overlays.
-- `src/game/TitleBackground.h` (pure), `src/game/TitleBackgroundGame.cpp`,
-  `src/render/TitleGrade.cpp`. `title_background_selftest` (57 checks): the file, the hashes
-  behind the research (`m_lm_menu`, `t_menu`, `ghost_title`), the grade, when it is drawn,
-  and the grade drawn on the software device (DXIL and DXBC) against the CPU's.
-  `launcher_selftest` checks the switch and the pipeline's off file.
+- **The arrow notches in its place at once** in the string's radius (the lock-in 0.04 s, bout
+  200).
 
-### Straight to the title menu: the boot movie is skipped (not tested in the game yet)
-
-- **Everything before the title was one 24 s movie**, `movies/cutscene/splash_pc.webm`:
-  "Sony Interactive Entertainment presents", the blue PlayStation montage, the PlayStation
-  Studios logo, Sucker Punch and Nixxes. There is no health or epilepsy notice on PC, no intro
-  or attract video, and no launch argument or config key for it (docs/MAIN-MENU.md, "Straight
-  to the title").
-- **The mod now skips it in the boot.** The game's boot state machine (`SetState` at
-  `+0x5A2230`) is sent from BeginSound to WaitAllSound instead of SplashMovie, so the movie
-  is never made. The sound, trophies and KickStarter waits and the title warp run as the game
-  has them. No game file is touched. The hook goes in only if the bytes match: SetState, its
-  jump table, the movie's entry, BeginSound's call and the state names. If they differ, the
-  splash plays.
-- **On with no file.** `off` in `skip_splash.txt` (a development switch, in the uninstall
-  script) plays the splash again. Safe mode plays it too.
-- **Every boot is logged** with its states and the seconds since the launch
-  (`splash: boot state Finalize at N s ...`). Measured with the splash: the title at 32 s
-  after the ASI is in. Expected now: about 8 to 12 s.
-- `src/game/SplashSkip.h` (pure, `splash_skip_selftest`: 54 checks) and
-  `src/game/SplashSkipGame.cpp`. `launcher_selftest` checks the switch is a development
-  switch, is read by the mod and is removed by the uninstall.
-
-### The bow: the game's own shot ends the draw, grabs meant for the sword stay the sword's, the first nock is laid at once (not tested in the headset yet)
+### The bow: the game's own shot ends the draw, grabs meant for the sword stay the sword's, the first nock is laid at once (PR #48)
 
 - **The game shoots a drawn arrow by itself about 4.1 s after RT goes down** (bout 193 at
   22:27:38.42, the mod still holding RT, the right grip still closed). It is the game's own
@@ -459,7 +609,8 @@ the arrows and arrow count". `quiver_mesh.txt`, on by default (`src/game/QuiverM
   nocked, a watched hold of 8 s, the unwatched limit; the hilt, the gourd and in-front
   refusals; the logged presses of bouts 100-199 on Jin at rest), `vr_bow_selftest` (the game's
   shot with the triggers), `arrow_nock_selftest` (a first nock with nothing learned).
-### An archer's draw hand: the arrow pinched, then the string hooked (not tested in the headset yet)
+
+### An archer's draw hand: the arrow pinched, then the string hooked (PR #48)
 
 - **What was wrong** (the owner after bout 200: "The hand pose for the grabbed arrow could be
   much better"). With the bow out, the right hand kept the game's own fingers and the arrow
@@ -498,7 +649,7 @@ the arrows and arrow count". `quiver_mesh.txt`, on by default (`src/game/QuiverM
   the hook through the solve and the lock-in, and the straight wrist. `finger_pose_selftest`
   4864 (the two new grips).
 
-### The arrow keeps its anchor on the bow; half the arms are yours while drawing (not tested in the headset yet)
+### The arrow keeps its anchor on the bow; half the arms are yours while drawing (PR #48)
 
 - **The arrow's front stays on the arrow rest** (the owner after bout 198: "the front of the
   arrow lost its anchor"). Since bout 197 the nocked arrow was laid on the hands' line only by
@@ -530,7 +681,7 @@ the arrows and arrow count". `quiver_mesh.txt`, on by default (`src/game/QuiverM
   the slide when overdrawn, and the reach learned. `bow_anim_selftest` (81): the default
   `anim` 0.5; the player's-share lay is gone.
 
-### The game's own bow animation, a wider nock and a shorter draw (not tested in the headset yet)
+### The game's own bow animation, a wider nock and a shorter draw (PR #48)
 
 - **The game animates the bow more** (the owner after bout 197: "to give more control to the
   animation", and asked what that means: "let the game animate more: blend more of the game's
@@ -580,7 +731,7 @@ the arrows and arrow count". `quiver_mesh.txt`, on by default (`src/game/QuiverM
   `bow_grips_selftest` and `vr_bow_selftest` keep their checks on bout 193's numbers, set
   in the tests.
 
-### The nock at the string (not tested in the headset yet)
+### The nock at the string (PR #48)
 
 - **The arrow nocks at the bowstring, not near the bow hand** (the owner after bout 193: "I
   want it to start hooking when I'm within a decent radius of the bowstring"). In bout 193
@@ -617,34 +768,8 @@ the arrows and arrow count". `quiver_mesh.txt`, on by default (`src/game/QuiverM
   round the bow, bout 193's own hand poses (held at the string: nocks; the full draw: 52
   cm; mark 8, in front: drawn 0), and the grips with them. `arrow_nock_selftest`: the arrow
   in front of the bow is drawn 0, never negative.
-### Gadget counts are read again (not tested in the headset yet)
 
-- **A kunai, sticky bomb or smoke bomb Jin has none of is hidden and cannot be taken, now for
-  real.** Bout 202's log said `gadgets: Jin's gadget counts NOT found (other bytes)`, so every
-  gadget was shown. The address was right; the check was not: it compared the count setter's
-  bytes at `+0x52C9C9`, and the mod's own arrow count hook (`+0x52C9D1`, always installed for
-  `infinite_arrows.txt`) had already put its jump inside them, so it could never pass.
-- **The counts' path now comes from the game's own count getter** (`CRAFT_ITEM_COUNT_CUR`,
-  `+0x8E3B80`, the one the HUD's gadget counter reads through): the inventory, the bank getter
-  (`+0x523B70`), the save-slot byte and the count's place are followed from its code, at its
-  place or else by its signature (`src/game/GadgetCounts.h`). The mod does not hook any of it.
-  Same dword as before: `[+0x1CF52B0 + bank + 8 + kind*4]`, kunai 15, smoke 16, sticky 17.
-- **Unknown means shown** stays: a path not found or a count that cannot be read is -1, shown.
-- **Logs:** `gadgets: Jin's gadget counts found through the game's count getter +0x8E3B80 (at
-  its place): ...` at the start; `gadgets: counts (first read|on load|changed): kunai N, sticky
-  bomb N, smoke bomb N (the save-slot byte B, the bank +0x...)` on the first read, each load
-  and each change.
-- **`gadget_probe.txt`**: when it goes on and at each load, a table of every candidate for
-  craft items 0 to 18: all three banks, the getter's (the HUD's), the horse's share and Jin's
-  most (0: not his yet). One session settles where a count lives.
-- **Bout 202's kunai**: all three banks read 0, and the game would not select the kunai. Its
-  choice looks at the tool's ability, not the count, so this fits a Jin who has not learned the
-  kunai yet; the probe's "his most" will tell.
-- `gadget_counts_selftest` (new, 47 checks): the path on this build's bytes and a moved copy,
-  other bytes anywhere along it, the signature, unknown means shown, and when the counts are
-  logged. `CraftCountGet` and `CraftBankGet` added to `docs/SIGNATURES.md`.
-
-### The easy nock (not tested in the headset yet)
+### The easy nock (PR #48)
 
 - **The bow is easier to nock** (the owner: "I want the bow to be easier to nock"). From the
   bow lines of bouts 103 to 191: all 12 nocks came at 19 or 20 cm, the edge of the old 20 cm
