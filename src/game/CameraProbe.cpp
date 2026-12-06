@@ -52,6 +52,7 @@
 #include "game/CutscenePov.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/GameSound.h"
+#include "game/MainMenuGame.h"
 #include "game/SkipProbeGame.h"
 #include "game/SkipSeekProbe.h"
 #include "game/FingerPose.h"
@@ -12013,6 +12014,9 @@ void OnSetPose(SafetyHookContext& ctx) {
     cutsceneskip::NoteImage(kind == CameraKind::Scripted && site != kMenuReturn,
                             kind == CameraKind::Player,
                             kind == CameraKind::Scripted && site == kMenuReturn);
+    // main_menu.txt (dev): the title menu's labels are changed only while the menu camera is up.
+    mainmenu::NoteImage(kind == CameraKind::Player,
+                        kind == CameraKind::Scripted && site == kMenuReturn);
     // The game's own sounds for the focus (GameSound.h), started and ended on the game's thread.
     gamesound::Tick();
     g_lastView.store(view, std::memory_order_relaxed);
@@ -15924,6 +15928,7 @@ void ControlThread() {
         cutsceneskip::ReadSettings(g_dir);
         skipseek::ReadSwitch(g_dir);  // skip_seek.txt: the timeline probe (dev)
         skipprobe::ReadSwitch(g_dir);  // skip_probe.txt: the game's own skip, caught (dev)
+        mainmenu::ReadSwitch(g_dir);   // main_menu.txt: the title menu cut down (dev)
         // cutscene_arms.txt: "<share> [<calm cm/s> <busy cm/s>]", the player's share of Jin's
         // calm arms in a cutscene from his eyes (0 is off). No file: the defaults (0.5).
         {

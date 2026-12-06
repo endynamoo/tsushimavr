@@ -256,6 +256,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"cutscene_skip.txt", L"cutscene_skip_muted.txt",
         L"skip_seek.txt",  // the cutscene timeline probe (SkipSeekProbe.h)
         L"skip_probe.txt",  // the game's own skip, caught in the log (SkipProbe.h)
+        L"main_menu.txt",  // the title menu cut down: Start, Load, Quit, Options small (docs/MAIN-MENU.md)
         L"mushin_sound.txt",  // the focus's game sounds: event, RTPC and state IDs (docs/GAME-SOUND.md)
         L"sound_block.txt",  // the game's events the mod mutes: the attack warnings (docs/GAME-SOUND.md)
         L"skip_candidate.txt",  // hold A opens the pause menu for the game's own skip (CUTSCENE-SKIP.md)
