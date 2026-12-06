@@ -470,6 +470,19 @@ set_target_properties(lean_body_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the view cone cull of Jin's own body (src/game/BodyCull.h,
+# docs/BODY-CULL-PLAN.md). Run:
+#   build\bin\body_cull_selftest.exe
+add_executable(body_cull_selftest tests/body_cull_selftest.cpp)
+target_include_directories(body_cull_selftest PRIVATE src)
+target_compile_options(body_cull_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(body_cull_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(body_cull_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the cap over Jin's neck opening (src/game/CollarCap.h,
 # docs/LEAN-AND-BODY.md). Run:
 #   build\bin\collar_cap_selftest.exe

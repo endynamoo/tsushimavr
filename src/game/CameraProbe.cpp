@@ -81,6 +81,7 @@
 #include "game/NativeStep.h"
 #include "game/NearCull.h"
 #include "game/CollarCap.h"
+#include "game/BodyCull.h"
 #include "game/ViewNear.h"
 #include "game/HitLog.h"
 #include "game/HorseSword.h"
@@ -760,6 +761,7 @@ struct HandFrame {
     uint64_t tick = 0;
     float eyeFromRoot[3] = {};
     float viewFromRoot[3] = {};  // the view itself, with the player's head, from his root
+    float viewForward[3] = {1.0f, 0.0f, 0.0f};  // the view's forward, game space (unit)
     float turn = 0.0f;     // XR space to game space, radians about +Z
     float lean[3] = {};    // movement of the player's neck, game space, cm
     float gaze = 0.0f;     // heading of the player's head
@@ -1097,7 +1099,10 @@ std::atomic<float> g_leanShare{1.0f};   // the share kept at his speed (logged)
 // collar.txt (CollarCap.h): the cap over his neck opening while his head is hidden.
 std::mutex g_collarMutex;
 collarcap::Settings g_collar;
-std::atomic<bool> g_jinHiddenNow{false};  // the whole body hidden (thatch, the saddle's hide)
+std::atomic<bool> g_jinHiddenNow{false};
+// body_cull.txt (BodyCull.h, docs/BODY-CULL-PLAN.md): the view cone instead of the whole head.
+std::mutex g_bodyCullMutex;
+bodycull::Settings g_bodyCull;  // off until the file is read  // the whole body hidden (thatch, the saddle's hide)
 
 leanbody::Settings LeanBodySettings() {
     std::lock_guard lock(g_leanBodyMutex);
@@ -7394,6 +7399,7 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
 
 void CullNearEye(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame);
 bool HideInSphere(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame);
+bool ConeCull(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame);
 void WatchBowJob(uintptr_t job, uintptr_t joints);
 void HoldBowThings(uintptr_t job, uintptr_t joints, bool bowOut);
 void PublishKnuckles(uintptr_t job, uintptr_t joints);
@@ -7708,7 +7714,8 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
                             g_sphereHide.load(std::memory_order_relaxed);
     if (g_headJointsReady.load(std::memory_order_acquire) &&
         g_hideHead.load(std::memory_order_relaxed) &&
-        (sphereHide ? HideInSphere(job, joints, count, frame) : CollapseHead(joints, count)) &&
+        (ConeCull(job, joints, count, frame) ||  // body_cull.txt: the cone, or else
+         (sphereHide ? HideInSphere(job, joints, count, frame) : CollapseHead(joints, count))) &&
         g_headHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
         Log("camlock: collapsing jin's head joints in the model-space pose (check on "
             "screen)");
@@ -7763,6 +7770,84 @@ bool HideInSphere(uintptr_t job, uintptr_t joints, uint32_t count, const HandFra
             "parts %.0f cm)",
             hide.count(), eyeanchor::kHeadLast - eyeanchor::kHeadFirst + 1, settings.radius,
             settings.margin, eyeanchor::kPart);
+    }
+    return true;
+}
+
+// body_cull.txt (BodyCull.h, docs/BODY-CULL-PLAN.md): instead of the whole head, only the
+// joints of his head, collar and shoulder pads whose parts may reach into a cone in front of
+// the view, past its near plane, are shrunk. False when it is off or the view is not known (the
+// caller then hides the head as before).
+bool ConeCullSafely(bodycull::Cull& cull, uintptr_t joints, uint32_t count, const float eye[3],
+                    const float forward[3], const bodycull::Settings& settings) {
+    __try {
+        return cull.Apply(reinterpret_cast<float*>(joints), count, eye, forward, settings);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool ConeCull(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame) {
+    static std::mutex mutex;
+    static bodycull::Cull cull;
+    static uint64_t lastLog = 0;
+    bodycull::Settings settings;
+    {
+        std::lock_guard settingsLock(g_bodyCullMutex);
+        settings = g_bodyCull;
+    }
+    {
+        // Never past the view's own near plane (view_near.txt), or a part between the two
+        // would be neither cut by it nor hidden.
+        std::lock_guard nearLock(g_viewNearMutex);
+        settings.nearCm = std::fmin(settings.nearCm,
+                                    g_viewNear.on ? g_viewNear.cm : viewnear::kGameCm);
+    }
+    std::lock_guard lock(mutex);
+    float world[16]{};
+    const bool known = settings.on && frame.tick && GetTickCount64() - frame.tick <= 100 &&
+                       ReadFloats(job, world, 16);
+    float eye[3], forward[3];
+    for (int row = 0; row < 3 && known; ++row) {
+        eye[row] = nativearms::Dot(frame.viewFromRoot, world + row * 4);
+        forward[row] = nativearms::Dot(frame.viewForward, world + row * 4);
+    }
+    if (!known || !ConeCullSafely(cull, joints, count, eye, forward, settings)) {
+        cull.Clear();
+        return false;
+    }
+    const uint64_t now = GetTickCount64();
+    if (now - lastLog >= 1000) {
+        lastLog = now;
+        char list[200] = "";
+        int used = 0;
+        uint32_t runFirst = 0, runLast = 0;
+        bool inRun = false;
+        const auto flush = [&]() {
+            if (inRun && used < 180) {
+                used += runFirst == runLast
+                            ? std::snprintf(list + used, sizeof(list) - used, " %u", runFirst)
+                            : std::snprintf(list + used, sizeof(list) - used, " %u-%u", runFirst,
+                                            runLast);
+            }
+            inRun = false;
+        };
+        for (uint32_t joint = 0; joint <= bodycull::kMostJoint; ++joint) {
+            if (cull.hidden(joint)) {
+                if (inRun && joint == runLast + 1) {
+                    runLast = joint;
+                } else {
+                    flush();
+                    runFirst = runLast = joint;
+                    inRun = true;
+                }
+            }
+        }
+        flush();
+        Log("bodycull: %u joints in the view cone hidden (%.0f deg, %.0f cm, past %.1f cm, "
+            "parts %.0f cm; the rest of his head shown):%s",
+            cull.count(), settings.angle, settings.length, settings.nearCm, settings.part,
+            list);
     }
     return true;
 }
@@ -12260,6 +12345,7 @@ void OnSetPose(SafetyHookContext& ctx) {
             for (int i = 0; i < 3; ++i) {
                 frame.eyeFromRoot[i] = eye[12 + i] - heroRoot[i];
                 frame.viewFromRoot[i] = centre[12 + i] - heroRoot[i];
+                frame.viewForward[i] = centre[i];
                 frame.root[i] = heroRoot[i];
                 frame.recenter[i] = origin.position[i];
                 frame.lean[i] = lean[i];
@@ -14607,6 +14693,36 @@ void ControlThread() {
                     "%.1f cm, %.1f cm up, %.1f cm forward of joint 12; collar.txt)",
                     settings.on ? "ON" : "OFF (as before)", settings.radius, settings.height,
                     settings.up, settings.forward);
+            }
+        }
+        // body_cull.txt: the view cone instead of hiding his whole head (game/BodyCull.h,
+        // docs/BODY-CULL-PLAN.md). Off without it.
+        {
+            bodycull::Settings settings;  // off
+            {
+                std::ifstream file(g_dir + L"body_cull.txt");
+                if (file) {
+                    std::string text;
+                    text.assign(std::istreambuf_iterator<char>(file),
+                                std::istreambuf_iterator<char>());
+                    settings = bodycull::Parse(text);
+                }
+            }
+            static bool said = false;
+            bool changed = false;
+            {
+                std::lock_guard lock(g_bodyCullMutex);
+                changed = std::memcmp(&g_bodyCull, &settings, sizeof(settings)) != 0 || !said;
+                g_bodyCull = settings;
+                said = true;
+            }
+            if (changed) {
+                Log("bodycull: %s (cone %.0f deg, %.0f cm, past the near plane %.1f cm, parts "
+                    "%.0f cm, shown again %.0f cm further; %d joint sets; body_cull.txt)",
+                    settings.on ? "ON: his head shown, only what is in the view cone hidden"
+                                : "OFF: his whole head hidden (as before)",
+                    settings.angle, settings.length, settings.nearCm, settings.part,
+                    settings.showMore, settings.sets);
             }
         }
         // eye_offset.txt: "<forward> <up>" in cm from the head joint to the eyes.
