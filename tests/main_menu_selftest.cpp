@@ -3,9 +3,11 @@
 //
 //   build\bin\main_menu_selftest.exe
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "game/MainMenu.h"
@@ -487,6 +489,307 @@ void TestSkipMachine() {
     }
 }
 
+// --- The title with Options in the corner (the owner, after bout 195) ----------------------
+// A fake title: the eight rows in the decoded order; the game moves its cursor one row on each
+// new push of a way (it wraps), 8 ms later; Options' box is not known, so its highlight is
+// inferred as SkipTick does. The player's pushes reach the game unless the mod keeps them
+// (holdSides for Left and Right, holdAll for every way, as armed the image before); the mod's
+// presses always do. With the Options screen open, the title's cursor does not move.
+constexpr int kOptions = 5;
+const char* const kNames[8] = {"Start", "New Game", "Legends", "Load", "Sign in", "Options", "Credits", "Quit"};
+
+struct Title {
+    MenuNav nav;
+    uint64_t now = 1000;
+    int cursor = 0;
+    int options = kOptions;  // -1: Options in its row (no corner)
+    std::vector<std::pair<uint64_t, int>> moves;  // the game's pending moves (when, +1 / -1)
+    uint64_t playerNav = 0;
+    NavPush push = NavPush::None;
+    bool confirm = false;
+    bool holdSides = false, holdAll = false, holdA = false;
+    bool optionsOpen = false;
+    bool dropNextPress = false;  // the game misses the mod's next press
+    int modPresses = 0;
+    int keptFromGame = 0;   // the player's pushes the mod kept
+    int aHeld = 0;          // the player's A kept from the game
+    int picked = -1;        // the row the player's A picked
+    uint64_t blankSince = 0;
+    uint64_t longestBlank = 0;  // the longest the cursor stayed on a blanked row
+    uint64_t passedSince = 0;
+    uint64_t longestPassed = 0;  // on Options while not brought there by Right
+    std::vector<NavOut> events;
+    std::vector<int> rests;  // the shown rows the cursor came to rest on, in order
+
+    int High() const {  // as SkipTick
+        if (cursor != kOptions) return cursor;
+        const int last = nav.Skip().Last();
+        return last == kOptions || StepWay(last, kOptions, 8) != 0 ? kOptions : -1;
+    }
+    void Step() {
+        for (size_t i = 0; i < moves.size();) {
+            if (moves[i].first <= now) {
+                if (!optionsOpen) cursor = (cursor + moves[i].second + 8) % 8;
+                moves.erase(moves.begin() + static_cast<long long>(i));
+            } else {
+                ++i;
+            }
+        }
+        const NavOut o = nav.Tick(now, High(), kBlanked, options, push, confirm, playerNav, true, true);
+        push = NavPush::None;
+        confirm = false;
+        holdSides = o.holdSides;
+        holdAll = o.holdAll;
+        holdA = o.holdA;
+        if (o.press != 0) {
+            ++modPresses;
+            if (dropNextPress) {
+                dropNextPress = false;
+            } else {
+                moves.push_back({now + 8, o.press});
+            }
+        }
+        if (o.corner.event != CornerEvent::None || o.skip.event != SkipEvent::None) events.push_back(o);
+        const bool onBlank = kBlanked[static_cast<size_t>(cursor)];
+        blankSince = onBlank ? (blankSince ? blankSince : now) : 0;
+        if (blankSince) longestBlank = std::max<uint64_t>(longestBlank, now - blankSince);
+        const bool passed = options >= 0 && cursor == kOptions && nav.Corner().State() != CornerState::AtOptions &&
+                            nav.Corner().State() != CornerState::Opened;
+        passedSince = passed ? (passedSince ? passedSince : now) : 0;
+        if (passedSince) longestPassed = std::max<uint64_t>(longestPassed, now - passedSince);
+        now += 6;
+    }
+    void Run(uint64_t ms) {
+        const uint64_t end = now + ms;
+        while (now < end) Step();
+        if (rests.empty() || rests.back() != cursor) rests.push_back(cursor);
+    }
+    // The player pushes a way and holds it `holdMs`, then lets go and waits `restMs`.
+    void Flick(NavPush p, uint64_t holdMs = 150, uint64_t restMs = 1200) {
+        push = p;
+        const bool side = p == NavPush::Left || p == NavPush::Right;
+        const bool kept = holdAll || (side && holdSides);
+        if (kept) {
+            ++keptFromGame;
+        } else if (!side) {
+            moves.push_back({now + 8, p == NavPush::Down ? 1 : -1});
+        }
+        const uint64_t end = now + holdMs;
+        while (now < end) {
+            playerNav = now;
+            Step();
+        }
+        Run(restMs);
+    }
+    void PressA() {
+        if (holdA) {
+            ++aHeld;
+        } else if (cursor == kOptions) {
+            optionsOpen = true;
+        } else {
+            picked = cursor;
+        }
+        confirm = true;
+        Step();
+    }
+    int Count(CornerEvent e) const {
+        int c = 0;
+        for (const NavOut& o : events) c += o.corner.event == e ? 1 : 0;
+        return c;
+    }
+    const NavOut* Last(CornerEvent e) const {
+        for (size_t i = events.size(); i-- > 0;) {
+            if (events[i].corner.event == e) return &events[i];
+        }
+        return nullptr;
+    }
+};
+
+bool NeverOnBlank(const Title& t) { return t.longestBlank < 700 && t.longestPassed < 700; }
+
+void TestBout195Replay() {
+    // Bout 195's nine pushes (22:38:22 .. 34.8): Down, Down, Up, Up, Down, Up, Down, Down, Down.
+    // Then Options sat between Load and Quit: Load -> Down -> Options (a push "too many").
+    // Now each push moves exactly one shown row: Start, Load, Quit only.
+    Title t;
+    t.Run(500);
+    const NavPush bout[9] = {NavPush::Down, NavPush::Down, NavPush::Up,   NavPush::Up,  NavPush::Down,
+                             NavPush::Up,   NavPush::Down, NavPush::Down, NavPush::Down};
+    const int want[9] = {3, 7, 3, 0, 3, 0, 3, 7, 0};  // Load, Quit, Load, Start, ... Quit, Start
+    bool all = true;
+    for (int i = 0; i < 9; ++i) {
+        t.Flick(bout[i]);
+        if (t.cursor != want[i]) {
+            all = false;
+            std::printf("  push %d: on %s, want %s\n", i + 1, kNames[t.cursor], kNames[want[i]]);
+        }
+    }
+    Check("bout 195 replay: each push one shown row (Load, Quit, Load, Start, Load, Start, Load, Quit, Start)", all);
+    Check("bout 195 replay: never resting on a blank or on Options", NeverOnBlank(t));
+    Check("bout 195 replay: no corner move without Right", t.Count(CornerEvent::Started) == 0);
+    // Load -> Quit: the player's push lands on Sign in, then 3 presses: Options, Credits, Quit.
+    Title u;
+    u.cursor = 3;
+    u.Run(300);
+    const int before = u.modPresses;
+    u.Flick(NavPush::Down);
+    Check("Load -> Quit: 3 presses past Sign in, Options, Credits", u.cursor == 7 && u.modPresses - before == 3);
+    const int mid = u.modPresses;
+    u.Flick(NavPush::Up);
+    Check("Quit -> Load: 3 presses back", u.cursor == 3 && u.modPresses - mid == 3);
+    Check("Load <-> Quit: the confirm held back on the way", NeverOnBlank(u));
+    // The A while the skip passes Options: held back.
+    Title v;
+    v.cursor = 3;
+    v.Run(300);
+    v.push = NavPush::Down;
+    v.moves.push_back({v.now + 8, 1});
+    for (int i = 0; i < 40 && v.cursor != kOptions; ++i) v.Step();
+    Check("A while passing Options: on Options mid-skip", v.cursor == kOptions && v.holdA);
+    v.PressA();
+    Check("A while passing Options: held back, Options not opened", v.aHeld == 1 && !v.optionsOpen);
+    v.Run(1500);
+    Check("A while passing Options: on to Quit", v.cursor == 7);
+}
+
+void TestCornerFromEachRow() {
+    struct Case {
+        int from;
+        NavPush back;
+        int presses;
+        int way;
+        const char* name;
+    };
+    const Case cases[3] = {{0, NavPush::Left, 5, 1, "Start"},
+                           {3, NavPush::Down, 2, 1, "Load"},
+                           {7, NavPush::Up, 2, -1, "Quit"}};
+    for (const Case& c : cases) {
+        Title t;
+        t.cursor = c.from;
+        t.Run(300);
+        const int before = t.modPresses;
+        char label[160];
+        Check((std::snprintf(label, sizeof(label), "corner %s: Right on the row is the mod's", c.name), label),
+              t.holdSides && !t.holdAll);
+        t.Flick(NavPush::Right, 150, 1800);
+        const NavOut* started = t.Last(CornerEvent::Started);
+        std::snprintf(label, sizeof(label), "corner %s: Right kept from the game, %d presses to Options", c.name,
+                      c.presses);
+        Check(label, t.keptFromGame == 1 && started && started->corner.presses == c.presses &&
+                         t.modPresses - before == c.presses && t.cursor == kOptions);
+        std::snprintf(label, sizeof(label), "corner %s: the presses go %s, through the order", c.name,
+                      c.way > 0 ? "down" : "up");
+        bool ways = true;
+        for (const NavOut& o : t.events) {
+            if (o.corner.event == CornerEvent::Pressed) ways = ways && o.corner.press == c.way;
+        }
+        Check(label, ways);
+        std::snprintf(label, sizeof(label), "corner %s: on Options, at rest, A free", c.name);
+        Check(label, t.nav.Corner().State() == CornerState::AtOptions && !t.holdA && t.holdAll &&
+                         t.Count(CornerEvent::Arrived) == 1);
+        std::snprintf(label, sizeof(label), "corner %s: the skip does nothing meanwhile", c.name);
+        bool quiet = true;
+        for (const NavOut& o : t.events) quiet = quiet && o.skip.event == SkipEvent::None;
+        Check(label, quiet);
+        t.Run(2000);
+        std::snprintf(label, sizeof(label), "corner %s: stays on Options", c.name);
+        Check(label, t.cursor == kOptions && t.modPresses - before == c.presses);
+        const int mid = t.modPresses;
+        t.Flick(c.back, 150, 1800);
+        std::snprintf(label, sizeof(label), "corner %s: back (kept from the game), %d presses home", c.name,
+                      c.presses);
+        const NavOut* home = t.Last(CornerEvent::Arrived);
+        Check(label, t.cursor == c.from && t.modPresses - mid == c.presses && t.keptFromGame == 2 && home &&
+                         home->corner.backHome && t.nav.Corner().State() == CornerState::Idle);
+        std::snprintf(label, sizeof(label), "corner %s: never resting on a blank", c.name);
+        Check(label, NeverOnBlank(t) && t.longestBlank < 400);
+        std::snprintf(label, sizeof(label), "corner %s: then the skip again, Right free to go again", c.name);
+        Check(label, !t.holdAll && t.holdSides);
+    }
+    {
+        // Up or Down on Options goes home whichever row it came from; Right there does nothing.
+        Title t;
+        t.cursor = 0;
+        t.Run(300);
+        t.Flick(NavPush::Right, 150, 1800);
+        const int at = t.modPresses;
+        t.Flick(NavPush::Right);
+        Check("corner: Right on Options does nothing", t.cursor == kOptions && t.modPresses == at);
+        t.Flick(NavPush::Down, 150, 1800);
+        Check("corner: Down on Options back to Start (where it came from)", t.cursor == 0);
+        t.Flick(NavPush::Left);
+        Check("corner: Left on a row: kept, nothing", t.cursor == 0 && t.keptFromGame == 4);
+    }
+    {
+        // A during the jump is held back; A on Options opens it; the Options screen gets every
+        // input; back on the title, Down moves on past the blanks.
+        Title t;
+        t.cursor = 0;
+        t.Run(300);
+        t.push = NavPush::Right;
+        ++t.keptFromGame;
+        for (int i = 0; i < 50; ++i) t.Step();  // mid-jump
+        Check("corner A: mid-jump the confirm is held", t.holdA && t.nav.Corner().State() == CornerState::Going);
+        t.PressA();
+        Check("corner A: held back, nothing picked", t.aHeld == 1 && t.picked == -1);
+        t.Run(1800);
+        Check("corner A: still on to Options", t.cursor == kOptions);
+        t.PressA();
+        t.Run(100);
+        Check("corner A: opens Options", t.optionsOpen && t.aHeld == 1 &&
+                                             t.nav.Corner().State() == CornerState::Opened);
+        Check("corner A: the Options screen gets Left, Right and the rest", !t.holdSides && !t.holdAll && !t.holdA);
+        const int presses = t.modPresses;
+        t.Flick(NavPush::Right);
+        t.Flick(NavPush::Down);
+        Check("corner A: no presses while it is open", t.modPresses == presses && t.cursor == kOptions);
+        t.optionsOpen = false;  // B: back on the title, the cursor on Options
+        t.Flick(NavPush::Down, 150, 1500);
+        Check("corner A: back on the title, Down goes past the blanks to Quit",
+              t.cursor == 7 && t.Count(CornerEvent::Closed) == 1 && t.nav.Corner().State() == CornerState::Idle);
+        Check("corner A: Right is the mod's again", t.holdSides);
+    }
+    {
+        // Right while the skip is still moving the cursor: queued, then the jump from where it
+        // arrives.
+        Title t;
+        t.cursor = 0;
+        t.Run(300);
+        t.push = NavPush::Down;
+        t.moves.push_back({t.now + 8, 1});
+        for (int i = 0; i < 5; ++i) t.Step();  // on New Game, the skip about to press
+        t.Flick(NavPush::Right, 100, 2500);
+        Check("corner queued: Right during the skip, then to Options from Load",
+              t.Count(CornerEvent::Queued) == 1 && t.Last(CornerEvent::Started) &&
+                  t.Last(CornerEvent::Started)->corner.row == 3 && t.cursor == kOptions);
+        t.Flick(NavPush::Left, 150, 1500);
+        Check("corner queued: Left back to Load", t.cursor == 3);
+    }
+    {
+        // A press the game misses: sent again, still to Options.
+        Title t;
+        t.cursor = 3;
+        t.Run(300);
+        t.dropNextPress = true;
+        t.Flick(NavPush::Right, 150, 2500);
+        Check("corner miss: again after a miss, on to Options",
+              t.Count(CornerEvent::Missed) == 1 && t.cursor == kOptions && t.modPresses == 3);
+    }
+    {
+        // Options in its row ("options in place"): Down visits it as before; Right is the game's.
+        Title t;
+        t.options = -1;
+        t.cursor = 3;
+        t.Run(300);
+        Check("no corner: Left and Right are the game's", !t.holdSides);
+        t.Flick(NavPush::Down);
+        Check("no corner: Down from Load to Options", t.cursor == kOptions);
+        t.Flick(NavPush::Right);
+        Check("no corner: Right does nothing of the mod's", t.cursor == kOptions && t.keptFromGame == 0 &&
+                                                                t.Count(CornerEvent::Started) == 0);
+    }
+}
+
 void TestRowSettings() {
     int bad = -1;
     Settings s = Parse("", &bad);
@@ -517,6 +820,8 @@ int main() {
     TestRows();
     TestNextShown();
     TestSkipMachine();
+    TestBout195Replay();
+    TestCornerFromEachRow();
     TestRowSettings();
     std::printf("main_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

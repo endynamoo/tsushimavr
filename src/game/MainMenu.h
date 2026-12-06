@@ -713,17 +713,24 @@ struct SkipOut {
 class SkipMachine {
 public:
     // Every image while the title is up. `high`: the highlighted row (-1: not clear this image,
-    // nothing happens), `blanked`: each row's, `playerNavAt`: when the player's own stick or
-    // D-pad was last pushed (0: never), `on`: main_menu.txt's "skip".
+    // nothing happens), `blanked`: each row's (the rows Up and Down pass over), `playerNavAt`:
+    // when the player's own stick or D-pad was last pushed (0: never), `on`: main_menu.txt's
+    // "skip". `rest`: a row Up and Down pass over (it is in `blanked`) but the cursor may stay
+    // on when it is brought there another way: Options in the corner (CornerMachine). The
+    // confirm is held back there only while the skip passes over it.
     SkipOut Tick(uint64_t now, int high, const std::vector<bool>& blanked, uint64_t playerNavAt, bool on,
-                 const SkipTiming& t = SkipTiming{}) {
+                 const SkipTiming& t = SkipTiming{}, int rest = -1) {
         SkipOut out;
         const int n = static_cast<int>(blanked.size());
+        auto holdsA = [&](int row) {
+            return on && row >= 0 && row < n && blanked[static_cast<size_t>(row)] &&
+                   (row != rest || active_);
+        };
         if (high < 0 || high >= n) {
-            out.onBlank = on && last_ >= 0 && last_ < n && blanked[static_cast<size_t>(last_)];
+            out.onBlank = holdsA(last_);
             return out;
         }
-        out.onBlank = on && blanked[static_cast<size_t>(high)];
+        out.onBlank = holdsA(high);
         if (!active_) {
             if (high == last_) return out;
             const int prev = last_;
@@ -747,6 +754,7 @@ public:
             count_ = 0;
             nextAt_ = now;
             waitFrom_ = now;
+            out.onBlank = holdsA(high);  // `rest` too, now that the skip passes over it
             out.event = SkipEvent::Landed;
             out.row = high;
             out.target = target;
@@ -813,6 +821,12 @@ public:
     bool Active() const { return active_; }
     int Last() const { return last_; }
     int Way() const { return way_; }
+    // Another mover (CornerMachine) has the cursor: it is on `row` (-1: not clear, kept), and
+    // the skip does nothing about how it got there.
+    void Sync(int row) {
+        active_ = false;
+        if (row >= 0) last_ = row;
+    }
 
 private:
     int last_ = -1;  // the highlighted row last seen
@@ -824,6 +838,282 @@ private:
     uint64_t waitFrom_ = 0;   // since when the next press is due
     int misses_ = 0;          // presses on `from_` that did not move it
     int count_ = 0;           // presses in this skip
+};
+
+// --- Options in the corner: Right to it, Left back (the owner, after bout 195) -------------
+// Bout 195 (VR) showed every skip press verified, but Down from Load Game took two pushes to
+// Quit Game: Options, drawn in the bottom right corner, was still between them in the menu's
+// order. The owner's decision: Up and Down visit only Start, Load Game and Quit Game (Options is
+// passed over like the blanked rows: in the skip's `blanked`, as its `rest` row); Right jumps
+// the cursor to Options from any of the three; Left, Up or Down on Options brings it back to
+// the row it came from; A there opens it, as the game does.
+//
+// The jump is the skip's way of moving: presses Down or Up through the menu's own order (the
+// siblings), one at a time, each checked against the highlight, again on a miss. It goes the
+// way that does not wrap (Start: 5 presses down; Load Game: 2 down; Quit Game: 2 up), since
+// the wrap is only a guess (bout 190). While it runs, and while the cursor stays on Options,
+// the skip waits and the player's own stick and D-pad are kept from the game (in VR), so that
+// a push of the player's is never a second mover; the confirm is held back while it moves.
+// On the three rows the player's Left and Right are kept from the game: what the title's
+// script does with them is not known (no bout pressed them there), and the mod uses them.
+enum class NavPush { None, Up, Down, Left, Right };
+
+enum class CornerEvent {
+    None,
+    Started,      // Right on a row: `presses` presses from `row` to Options (`target`)
+    Queued,       // Right while the skip moves the cursor (or it is not clear): it goes after
+    Ignored,      // Right where it cannot go from (`row`: not one of the three rows)
+    Pressed,      // a press sent (`presses`: its number)
+    Stepped,      // the press moved it one row on (`latencyMs`)
+    Arrived,      // at Options (`backHome` false), or back on the row it came from (true)
+    Returning,    // Left, Up or Down on Options: `presses` presses back to `target`
+    Missed,       // a press did not move it within verifyMs: again
+    GaveUp,       // `tries` presses did not move it: the corner lets go (the cursor on `row`)
+    PlayerMoved,  // it went somewhere the presses do not go: the corner lets go
+    Opened,       // the player's confirm on Options: the Options screen has the pad
+    Closed,       // a row next to Options lit again after the Options screen: the title's own
+};
+
+enum class CornerState { Idle, Going, AtOptions, Returning, Opened };
+
+struct CornerOut {
+    int press = 0;  // +1 Down, -1 Up: send this press now
+    PressKind kind = PressKind::None;
+    CornerEvent event = CornerEvent::None;
+    bool busy = false;       // the corner has the cursor: the skip waits; all the player's
+                             // moves are kept from the game
+    bool holdA = false;      // the cursor is moving: the confirm held back
+    bool holdSides = false;  // the title's list has the pad: the player's Left and Right kept
+                             // from the game (the corner uses them)
+    bool backHome = false;   // Arrived: back on the row it came from (else at Options)
+    int row = -1;
+    int target = -1;
+    int presses = 0;
+    uint64_t latencyMs = 0;
+};
+
+class CornerMachine {
+public:
+    // Every image while the title is up, before the skip. `high`: the highlighted row (-1: not
+    // clear), `blanked`: the rows taken out (not Options), `options`: Options' row when it is
+    // in the corner (-1: no corner, nothing happens), `push`: the player's new push this image,
+    // `confirm`: the player's confirm went down this image, `skipBusy`: the skip moves the
+    // cursor, `padHeld`: the player's moves are kept from the game while busy (VR; flat the
+    // game gets the arrow keys too, so Up and Down on Options are left to it and the skip).
+    CornerOut Tick(uint64_t now, int high, const std::vector<bool>& blanked, int options, NavPush push,
+                   bool confirm, bool skipBusy, bool padHeld, const SkipTiming& t = SkipTiming{}) {
+        CornerOut out;
+        const int n = static_cast<int>(blanked.size());
+        if (options < 0 || options >= n) {
+            state_ = CornerState::Idle;
+            pendingAt_ = 0;
+            return out;
+        }
+        const bool clear = high >= 0 && high < n;
+        auto isRow = [&](int r) {
+            return r >= 0 && r < n && r != options && !blanked[static_cast<size_t>(r)];
+        };
+        switch (state_) {
+            case CornerState::Idle: {
+                if (push == NavPush::Right) {
+                    pendingAt_ = now;
+                    if (skipBusy || !clear) {
+                        out.event = CornerEvent::Queued;
+                        out.row = high;
+                    }
+                }
+                if (pendingAt_ && now - pendingAt_ > kPendingMs) pendingAt_ = 0;
+                if (pendingAt_ && !skipBusy && clear) {
+                    pendingAt_ = 0;
+                    if (!isRow(high)) {
+                        out.event = CornerEvent::Ignored;
+                        out.row = high;
+                    } else {
+                        origin_ = high;
+                        Begin(CornerState::Going, high, options, now, t);
+                        out.event = CornerEvent::Started;
+                        out.row = high;
+                        out.target = options;
+                        out.presses = std::abs(options - high);
+                    }
+                }
+                break;
+            }
+            case CornerState::AtOptions: {
+                if (clear && high != options) {  // not ours: the mouse, or the game (flat)
+                    state_ = CornerState::Idle;
+                    out.event = CornerEvent::PlayerMoved;
+                    out.row = high;
+                    break;
+                }
+                if (confirm) {
+                    state_ = CornerState::Opened;
+                    out.event = CornerEvent::Opened;
+                    out.row = options;
+                    break;
+                }
+                const bool back = push == NavPush::Left ||
+                                  (padHeld && (push == NavPush::Up || push == NavPush::Down));
+                if (back && isRow(origin_)) {
+                    Begin(CornerState::Returning, options, origin_, now, t);
+                    out.event = CornerEvent::Returning;
+                    out.row = options;
+                    out.target = origin_;
+                    out.presses = std::abs(options - origin_);
+                }
+                break;
+            }
+            case CornerState::Opened:
+                // The Options screen has the pad until a row next to Options lights: the
+                // player is back on the title and moved the cursor (the skip takes it on).
+                if (clear && high != options && StepWay(options, high, n) != 0) {
+                    state_ = CornerState::Idle;
+                    out.event = CornerEvent::Closed;
+                    out.row = high;
+                }
+                break;
+            case CornerState::Going:
+            case CornerState::Returning:
+                Walk(now, high, n, options, t, &out);
+                break;
+        }
+        out.busy = state_ == CornerState::Going || state_ == CornerState::AtOptions ||
+                   state_ == CornerState::Returning;
+        out.holdA = state_ == CornerState::Going || state_ == CornerState::Returning;
+        out.holdSides = state_ != CornerState::Opened;
+        return out;
+    }
+
+    CornerState State() const { return state_; }
+    int Origin() const { return origin_; }
+    int Way() const { return way_; }
+
+private:
+    static constexpr uint64_t kPendingMs = 1500;  // a Right waits this long for the skip
+
+    void Begin(CornerState s, int from, int to, uint64_t now, const SkipTiming& t) {
+        state_ = s;
+        at_ = from;
+        target_ = to;
+        way_ = to > from ? 1 : -1;  // through the order, never over the wrap
+        pressedAt_ = 0;
+        misses_ = 0;
+        count_ = 0;
+        // The player's push is kept from the game from now on: the game sees the stick at
+        // rest a moment before the first press, so that the press is a new push.
+        nextAt_ = now + t.gapMs;
+    }
+
+    void Walk(uint64_t now, int high, int n, int options, const SkipTiming& t, CornerOut* out) {
+        if (high >= 0 && high < n && high != at_) {
+            if (pressedAt_ && high == at_ + way_) {
+                out->latencyMs = now - pressedAt_;
+                out->row = high;
+                at_ = high;
+                misses_ = 0;
+                if (high == target_) {
+                    out->event = CornerEvent::Arrived;
+                    out->backHome = state_ == CornerState::Returning;
+                    state_ = target_ == options ? CornerState::AtOptions : CornerState::Idle;
+                    pressedAt_ = 0;
+                    return;
+                }
+                out->event = CornerEvent::Stepped;
+                nextAt_ = pressedAt_ + t.holdMs + t.gapMs;
+                pressedAt_ = 0;
+                return;
+            }
+            state_ = CornerState::Idle;
+            out->event = CornerEvent::PlayerMoved;
+            out->row = high;
+            return;
+        }
+        if (pressedAt_) {
+            if (now - pressedAt_ < t.verifyMs) return;
+            pressedAt_ = 0;
+            ++misses_;
+            out->row = at_;
+            if (misses_ >= t.tries) {
+                state_ = CornerState::Idle;
+                out->event = CornerEvent::GaveUp;
+                return;
+            }
+            out->event = CornerEvent::Missed;
+            nextAt_ = now;
+            return;
+        }
+        if (now < nextAt_) return;
+        out->press = way_;
+        out->kind = misses_ < t.dpadTries ? PressKind::Dpad : PressKind::Stick;
+        out->event = CornerEvent::Pressed;
+        out->row = at_;
+        out->target = target_;
+        out->presses = ++count_;
+        pressedAt_ = now;
+    }
+
+    CornerState state_ = CornerState::Idle;
+    int origin_ = -1;         // the row Right was pushed on
+    int at_ = -1;             // the row the cursor is on while it moves
+    int target_ = -1;
+    int way_ = 0;
+    uint64_t pendingAt_ = 0;  // a Right not yet acted on (0: none)
+    uint64_t pressedAt_ = 0;  // our press, not yet seen to move it (0: none)
+    uint64_t nextAt_ = 0;
+    int misses_ = 0;
+    int count_ = 0;
+};
+
+// The title's cursor, every image: the corner first, then the skip (which waits while the
+// corner has the cursor). MainMenuGame.cpp's SkipTick feeds it and sends what it says.
+struct NavOut {
+    SkipOut skip;
+    CornerOut corner;
+    int press = 0;  // +1 Down, -1 Up: send this press now (the corner's or the skip's)
+    PressKind kind = PressKind::None;
+    bool holdA = false;      // the confirm kept from the game
+    bool holdSides = false;  // the player's Left and Right kept from the game
+    bool holdAll = false;    // all the player's moves kept from the game
+};
+
+class MenuNav {
+public:
+    // `blanked`: the rows taken out (not Options); `options`: Options' row in the corner (-1:
+    // none, and Up and Down visit it as before); `skipOn`: main_menu.txt's "skip".
+    NavOut Tick(uint64_t now, int high, const std::vector<bool>& blanked, int options, NavPush push,
+                bool confirm, uint64_t playerNavAt, bool padHeld, bool skipOn,
+                const SkipTiming& t = SkipTiming{}) {
+        NavOut o;
+        if (!skipOn) options = -1;
+        o.corner = corner_.Tick(now, high, blanked, options, push, confirm, skip_.Active(), padHeld, t);
+        if (o.corner.busy || o.corner.event == CornerEvent::Arrived) {
+            skip_.Sync(high);  // the corner has the cursor
+        } else {
+            std::vector<bool> passed = blanked;  // the rows Up and Down pass over
+            if (options >= 0 && options < static_cast<int>(passed.size())) {
+                passed[static_cast<size_t>(options)] = true;
+            }
+            o.skip = skip_.Tick(now, high, passed, playerNavAt, skipOn, t, options);
+        }
+        if (o.corner.press != 0) {
+            o.press = o.corner.press;
+            o.kind = o.corner.kind;
+        } else {
+            o.press = o.skip.press;
+            o.kind = o.skip.kind;
+        }
+        o.holdA = o.skip.onBlank || o.corner.holdA;
+        o.holdSides = options >= 0 && o.corner.holdSides;
+        o.holdAll = o.corner.busy;
+        return o;
+    }
+
+    const SkipMachine& Skip() const { return skip_; }
+    const CornerMachine& Corner() const { return corner_; }
+
+private:
+    SkipMachine skip_;
+    CornerMachine corner_;
 };
 
 // The local position (x, y) of a row whose text box is `halfWidth` wide each side of the row
