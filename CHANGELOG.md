@@ -359,6 +359,34 @@ the arrows and arrow count". `quiver_mesh.txt`, on by default (`src/game/QuiverM
 - `src/game/KageKubi.h` (pure, `kage_kubi_selftest`: 119 checks: the trigger, the refusals, the head row, the
   target, the fade, the blink, the smoke drop and its count, the chain's timing),
   `src/game/KageKubiGame.cpp`, `RealHit.cpp` `KageStep`. docs/KAGE-KUBI.md has the headset steps.
+### The title menu in the Legends red, in the headset (not tested in the game yet)
+
+- **Where the backgrounds come from** (docs/MAIN-MENU.md, "The Legends background"): the
+  Ghost title is the world `ghost_title`, named by one global (`+0x1CF5280`) and warped to by
+  WarpForTitleWorld with its package and flags only; its time of day, weather and camera shot
+  are the world's own data. Legends' red menu is not a title world: it is the island (`tsu`)
+  with the missions `m_lm_menu` and `t_menu` (`+0x864B30`), reached through the Legends
+  session. There is no Legends background movie or UI layer (`movies/uifullscreen` has five
+  gadget tutorials).
+- **Why not warp the title there:** it would load the whole island and start Legends' own
+  menu, without the Ghost title's script and rows. Its grade is data that comes only with that
+  mission, and the mod ships no game files.
+- **What the mod does:** while the title world is loaded and the title is on the floating
+  screen, the game's image in the headset is drawn again through a red-and-black grade of the
+  mod's own (`shaders/title_grade.hlsl`): dark to ink, the middle to deep red, the light to the
+  Legends red, white text kept near white. The monitor's window keeps the game's image. Nothing
+  in the game is hooked or written; the world's hash is read once a frame, after byte checks of
+  IsTitleWorld (`+0x50FD50`) and its caller (`+0x659EF9`). If they differ, the title is the
+  game's.
+- **On with no file.** `game` in `title_background.txt` (a development switch, in the
+  launcher's dev list and the uninstall script) keeps the katana in the grass. Safe mode keeps
+  it too. The pipeline (`title_grade`) is made right after the blit and can be left out with
+  `no_title_grade_pipeline.txt`, as the other overlays.
+- `src/game/TitleBackground.h` (pure), `src/game/TitleBackgroundGame.cpp`,
+  `src/render/TitleGrade.cpp`. `title_background_selftest` (57 checks): the file, the hashes
+  behind the research (`m_lm_menu`, `t_menu`, `ghost_title`), the grade, when it is drawn,
+  and the grade drawn on the software device (DXIL and DXBC) against the CPU's.
+  `launcher_selftest` checks the switch and the pipeline's off file.
 
 ### Straight to the title menu: the boot movie is skipped (not tested in the game yet)
 

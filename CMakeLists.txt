@@ -25,6 +25,7 @@ add_library(tsushimavr SHARED
     src/game/MainMenuGame.cpp
     src/game/SplashSkipGame.cpp
     src/game/OccupationGame.cpp
+    src/game/TitleBackgroundGame.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
@@ -74,6 +75,7 @@ add_library(tsushimavr SHARED
     src/render/StereoReproject.cpp
     src/render/Sparks.cpp
     src/render/Vignette.cpp
+    src/render/TitleGrade.cpp
     src/render/ControllerPainter.cpp
     src/render/ShaderSet.cpp
     src/render/PoseTrace.cpp
@@ -97,7 +99,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -445,6 +447,24 @@ add_executable(occupation_selftest tests/occupation_selftest.cpp)
 target_include_directories(occupation_selftest PRIVATE src)
 target_compile_options(occupation_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(occupation_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the title's background in the Legends red (src/game/TitleBackground.h:
+# title_background.txt, the hashes behind the research, the grade, when it is drawn), and the
+# grade drawn on the software device (render/TitleGrade.cpp, shaders/title_grade.hlsl, DXIL and
+# DXBC) against the CPU's. Run:
+#   build\bin\title_background_selftest.exe
+add_executable(title_background_selftest tests/title_background_selftest.cpp
+               src/render/TitleGrade.cpp src/render/ShaderSet.cpp)
+target_include_directories(title_background_selftest PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(title_background_selftest tsv_shaders)
+target_compile_definitions(title_background_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(title_background_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(title_background_selftest PRIVATE d3d12 d3dcompiler dxgi)
+set_target_properties(title_background_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

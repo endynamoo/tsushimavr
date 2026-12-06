@@ -1073,6 +1073,27 @@ void TestSplashSkip() {
     }
 }
 
+// The title's background in the Legends red (title_background.txt,
+// game/TitleBackgroundGame.cpp): legends with no file, so a player's install never needs one
+// and the launcher never writes it; "game" in it, by hand, keeps the game's background. A
+// development switch, never a setting or a diagnostic. Its pipeline's off file is the mod's
+// own, as the other overlays' (core/LaunchProgress.h).
+void TestTitleBackground() {
+    bool dev = false;
+    for (const wchar_t* d : DevSwitches()) dev = dev || std::wcscmp(d, L"title_background.txt") == 0;
+    Check("title background: title_background.txt is a development switch", dev);
+    Check("title background: not a diagnostic", FindDebug(L"title_background.txt") == nullptr);
+    for (const Setting& s : Settings()) {
+        Check("title background: not a setting", std::wcscmp(s.file, L"title_background.txt") != 0);
+    }
+    bool pipeline = false;
+    for (const tsv::progress::OverlayPipeline& p : tsv::progress::kOverlayPipelines) {
+        pipeline = pipeline || (std::string(p.name) == "title_grade" &&
+                                std::wcscmp(p.offFile, L"no_title_grade_pipeline.txt") == 0);
+    }
+    Check("title background: its pipeline can be left out like the other overlays", pipeline);
+}
+
 int main(int argc, char** argv) {
     TestTable();
     TestDebug();
@@ -1092,6 +1113,7 @@ int main(int argc, char** argv) {
     TestNewDefaults();
     TestNoProbesShipped();
     TestSplashSkip();
+    TestTitleBackground();
 #ifdef TSUSHIMAVR_SOURCE_DIR
     TestSource(argc > 1 ? argv[1] : TSUSHIMAVR_SOURCE_DIR);
 #else
