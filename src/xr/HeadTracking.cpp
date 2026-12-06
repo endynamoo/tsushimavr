@@ -2705,6 +2705,28 @@ void PollActions(XrTime time) {
     pad.y = BoolState(g_yAction, g_handPaths[0]);
     pad.start = BoolState(g_menuAction, g_handPaths[0]);
     pad.leftThumb = BoolState(g_leftStickClickAction, g_handPaths[0]);  // run, gallop
+    // The owner's jank mark (2026-12-05): both stick clicks down together, twice within 1.5 s,
+    // writes "JANK MARK n" in the log and buzzes both hands. The clicks still reach the game.
+    {
+        static bool wasBoth = false;
+        static uint64_t firstAt = 0;
+        static int marks = 0;
+        const bool both = pad.leftThumb && BoolState(g_rightStickClickAction, g_handPaths[1]);
+        const uint64_t now = GetTickCount64();
+        if (both && !wasBoth) {
+            if (firstAt != 0 && now - firstAt <= 1500) {
+                ++marks;
+                firstAt = 0;
+                Log("JANK MARK %d: the player marked something wrong here (both stick clicks, twice)",
+                    marks);
+                PulseHand(0, 1.0f, 150000000);
+                PulseHand(1, 1.0f, 150000000);
+            } else {
+                firstAt = now;
+            }
+        }
+        wasBoth = both;
+    }
     pad.leftTrigger = FloatState(g_triggerAction, g_handPaths[0]);
     pad.rightTrigger = FloatState(g_triggerAction, g_handPaths[1]);
     pad.leftShoulder = FloatState(g_gripAction, g_handPaths[0]) > 0.5f;
