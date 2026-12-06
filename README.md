@@ -153,6 +153,7 @@ What we know is rough in the alpha. If you hit something not on this list, pleas
   fast-forwards; it is not the game's own skip.
 - **The HUD can glitch when Jin is hit**, and the game's prompts, door interacts and the
   objective marker are not always shown in your eyes.
+- ~~**Seeing inside Jin's body when looking down**~~ **Fixed:** the camera is now a fixed anchor on his upper body with a small bubble for your head, his body follows your head every frame (strict room scale, as in Cyberpunk 2077's VR port), and the eye never sinks below 18 cm over his neck.
 - **The view can shake** in some places.
 - **Standoffs:** the start works; the kick, the slow draw-cut and the chain are rough, and a
   standoff can be lost without a clear cue.

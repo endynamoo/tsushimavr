@@ -70,13 +70,13 @@ struct Settings {
     int joint = 12;
     float eyeForward = 14.0f;
     float eyeUp = 30.0f;
-    float eyeFloor = 12.0f;
+    float eyeFloor = 18.0f;  // the owner, bout 194: 12 still showed the collar ring looking down
     float eyeRamp = 6.0f;
     float forward = 15.0f;
     float back = 5.0f;
     float side = 15.0f;
     float up = 10.0f;
-    float down = 5.0f;
+    float down = 8.0f;  // bout 194: the player's neck sat ~3 cm under his, the cushion acted all the time
     float soft = 3.0f;
     float handover = 0.2f;
     float nearHide = 0.0f;

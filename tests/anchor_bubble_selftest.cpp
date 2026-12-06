@@ -41,13 +41,22 @@ void ViewAxes(float heading, float pitchDeg, float forward[3], float up[3]) {
 
 float Length(const float v[3]) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
 
+// The geometry tests were written against the first defaults (eye floor 12, down 5); the
+// owner's tune (bout 194: floor 18, down 8) is checked in TestSettings.
+Settings FirstDefaults() {
+    Settings s;
+    s.eyeFloor = 12.0f;
+    s.down = 5.0f;
+    return s;
+}
+
 void TestSettings() {
     const Settings d = Parse("");
     Check("default on", d.on && d.joint == 12 && !d.downCull);
     Check("default eye", Near(d.eyeForward, 14.0f) && Near(d.eyeUp, 30.0f));
-    Check("default eye floor", Near(d.eyeFloor, 12.0f) && Near(d.eyeRamp, 6.0f));
+    Check("default eye floor", Near(d.eyeFloor, 18.0f) && Near(d.eyeRamp, 6.0f));
     Check("default bubble", Near(d.forward, 15.0f) && Near(d.back, 5.0f) && Near(d.side, 15.0f) &&
-                                Near(d.up, 10.0f) && Near(d.down, 5.0f) && Near(d.soft, 3.0f));
+                                Near(d.up, 10.0f) && Near(d.down, 8.0f) && Near(d.soft, 3.0f));
     Check("default near hide off", Near(d.nearHide, 0.0f) && Near(d.handover, 0.2f));
     const Settings f = Parse("eye_floor 15\neye_ramp 4\n");
     Check("parse floor", Near(f.eyeFloor, 15.0f) && Near(f.eyeRamp, 4.0f));
@@ -92,7 +101,7 @@ void TestSoftReach() {
 }
 
 void TestReach() {
-    const Settings s;
+    const Settings s = FirstDefaults();
     const float f[3] = {1, 0, 0}, b[3] = {-1, 0, 0}, l[3] = {0, 1, 0}, r[3] = {0, -1, 0},
                 u[3] = {0, 0, 1}, d[3] = {0, 0, -1};
     Check("reach forward", Near(Reach(f, s), 15.0f));
@@ -110,7 +119,7 @@ void TestReach() {
 }
 
 void TestHold() {
-    const Settings s;
+    const Settings s = FirstDefaults();
     float out[3];
     const float in[3] = {4.0f, -3.0f, 2.0f};
     Check("hold free", Hold(in, s, out) == Zone::Free && Near(out[0], 4.0f) &&
@@ -130,7 +139,7 @@ void TestHold() {
 }
 
 void TestPlace() {
-    const Settings s;
+    const Settings s = FirstDefaults();
     const float neck[3] = {100.0f, 200.0f, 150.0f};
     const float none[3] = {0.0f, 0.0f, 0.0f};
     float fwd[3], up[3];
@@ -236,7 +245,7 @@ void TestPlace() {
 // the eye about the neck pivot (3.5 forward, 15.3 up of joint 12): forward over the chest, and
 // never under the floor.
 void TestFloor() {
-    const Settings s;
+    const Settings s = FirstDefaults();
     const float neck[3] = {0.0f, 0.0f, 150.0f};
     const float none[3] = {0.0f, 0.0f, 0.0f};
     float fwd[3], up[3];
@@ -289,7 +298,7 @@ void TestFloor() {
 }
 
 void TestWithLead() {
-    const Settings s;
+    const Settings s = FirstDefaults();
     const Settings l = WithLead(s, 10.0f);
     Check("lead: forward and sides", Near(l.forward, 10.0f) && Near(l.side, 10.0f));
     Check("lead: back stays shorter", Near(l.back, 5.0f));
