@@ -16,6 +16,8 @@ with your hands.
 
 ### How to play the alpha
 
+> **The rolling alpha has begun.** Fixes and features now ship as they are made, as releases numbered 0.1.x (x grows with every change). **Update from the launcher:** tick **Auto update (recommended)** on its home screen to install new releases by themselves, or use **Settings → Help → Check updates**. The version you are on is under the launcher's name.
+
 > **⚠️ From here on, the mod can break your saves.** The next updates (0.2, "the Big Crunch") change the game's own progress: they complete story tasks, free and retake villages, and keep their own save beside the game's. **Back up your save folder before playing** (`Documents\Ghost of Tsushima DIRECTOR'S CUT\`, one folder per Steam account; with OneDrive it is under `OneDrive\Documents`), and use a **fresh save slot** for the mod, not your main playthrough.
 
 - **The intro mission is cut from the alpha.** It does not play cleanly in VR yet (its

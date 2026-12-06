@@ -135,6 +135,14 @@ $subject = (& git -C $repo log -1 --format=%s $sha).Trim()
 Write-Host "$short  $subject"
 
 $work = Join-Path $out $short
+# -Tag auto: the rolling alpha's next number, 0.1.x with x = the last v0.1.* tag's x plus the
+# commits since it (the owner, 2026-12-05). The same number the launcher shows for a dev build.
+if ($Tag -eq 'auto') {
+    $describe = (& git -C $repo describe --tags --long --match 'v0.1.*' $sha 2>$null)
+    if ($describe -match '^v0\.1\.(\d+)-(\d+)-g') { $Tag = 'v0.1.' + ([int]$Matches[1] + [int]$Matches[2]) }
+    else { throw "-Tag auto: no v0.1.* tag behind $short" }
+    Write-Host "tag: $Tag"
+}
 if ($Tag -and $Tag -notmatch '^v\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$') { throw "Not a version tag: $Tag (like v0.1.0-alpha-rc2)" }
 $zipName = if ($Tag) { "TsushimaVR-$Tag.zip" } else { "TsushimaVR-dev-$(Get-Date -Format yyyyMMdd)-$short.zip" }
 # A tagged release is always built afresh: an earlier zip of the commit has no tag in it.
@@ -163,6 +171,9 @@ if ($existing -and -not $Force) {
     Step 'Configuring and building from scratch (Release)'
     $build = Join-Path $src 'build'
     $configure = @('-S', $src, '-B', $build)
+    # The source is a git archive (no git): the version and commit for the launcher come from here.
+    if ($Tag -match '^v(\d+\.\d+\.\d+)') { $configure += "-DTSUSHIMAVR_VERSION=$($Matches[1])" }
+    $configure += "-DTSUSHIMAVR_COMMIT=$short"
     if ($OpenXrSource) { $configure += "-DFETCHCONTENT_SOURCE_DIR_OPENXR=$OpenXrSource" }
     $code = Invoke-Logged 'cmake' $configure (Join-Path $work 'configure.log')
     if ($code -ne 0) { throw "CMake failed: see $work\configure.log" }
