@@ -135,6 +135,10 @@ void TestDebug() {
     }
     Check("debug: a delay to try is not a diagnostic", !FindDebug(L"pose_latency.txt") &&
                                                            InList(DevSwitches(), L"pose_latency.txt"));
+    // Mushin's gust of the game's wind (MushinWind.h): on without the file, so a development
+    // switch (its words tune it, "off" turns it off), not a setting or a diagnostic.
+    Check("dev: mushin_wind.txt", InList(DevSwitches(), L"mushin_wind.txt") &&
+                                      !FindDebug(L"mushin_wind.txt") && !Find(L"mushin_wind.txt"));
     // The presets.
     Check("presets: four", DebugPresets().size() == 4);
     for (const DebugPreset& p : DebugPresets()) {

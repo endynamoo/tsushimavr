@@ -1991,3 +1991,32 @@ the meter.
   69 bytes from the first rate's call (`+0x9541A5`, `+0x95942C`) to the `addss` are as above. When
   the crouch keeper reads Jin crouched (fresh within 0.5 s) and `[rbx + 0x70]` is Jin
   (`[+0x34DBC30]`), xmm6 is times `notice`. A register only; no memory writes.
+
+## The world's wind and the particle spawn (2026-12-06, static, build v1053.9.1110.1020)
+
+Details and the mod's use: [MUSHIN.md](MUSHIN.md) "The wind".
+
+- **The world's wind is in the environment's blended set** (SteadyRender.h: `+0x61B5A0` blends,
+  the set at `+0x33A86C0` = owner `+0x33A85B0` + 0x110, 0x20 bytes per value in the name table's
+  order `+0x181E2D0`). `WIND_DIRECTION` is 108 (`+0x33A9440`, a Vector, xy the way), `WIND_SPEED`
+  109 (`+0x33A9460`, default 1), `GUST_AMPLITUDE` 111 (`+0x33A94A0`, default 1); 110 to 117 the
+  gust map, 128 to 130 the time and offset overrides, 136 `WIND_Z_VELOCITY`, 184 to 187 the
+  high-frequency gusts. [static, high]: `+0x65A5C0` (called each frame from `+0x4C4B7D` with the
+  world's wind and time-of-day state `+0x14AD970`) copies 108 to 116, 136 and 184 to 187 into it
+  (+0x200 the speed, +0x210 the way, the previous ones at +0x290 for the motion), and turns 187
+  ("degrees") into radians. `+0x56D320` gives the materials the normalised way, the speed and
+  `GUST_AMPLITUDE`; `+0x5678B0` builds the vegetation's wind constants from the set directly.
+- **The guiding wind** is the "hero destination" state `+0x180F530` (`REGISTER_HERO_DESTINATION_
+  PARAMETERS` `+0x659990` → `+0x966B00`; `REGISTER_WIND_HINT_PARAMETERS` `+0xD002C0` →
+  `+0x965030` keeps its parameters at `+0x34EA8D0`). Its update `+0x968460` (from `+0x964E35`)
+  turns the vector at +0x3B10 toward the tracked place from Jin, sets its leaves' and sounds'
+  intensity (`+0x74CA70`, hash `0x8EC6BFF6B61907D0`) and places its sounds along the world's
+  `WIND_DIRECTION` (`+0x968FA0` → `+0x9678A0`). No other code reads +0x3B10 [static].
+- **Cloth wind per character:** `CLOTH_WIND_FACTOR` (`+0x591FF0`) writes a local wind vector at
+  `[entity+0x2F8]+0x690`, turned to the world by `+0x57EFF0`; `CLOTH_WIND_VECTOR_LOCAL`
+  (`+0xCEFB50` → `+0x5904B0`) sets each cloth piece's +0xAC/+0xB0. Not used.
+- **Particle spawn:** `+0x5B4600` Spawn(out, owner, tag, effect ID, attach entity, joint,
+  float4) and its one-shot `+0x5B5C70` TriggerAt(owner, tag, effect, worldPos), `+0x5B5D10`
+  TriggerOn(owner, tag, effect, entity), `+0x5B9530` (stop or fade a handle). Effect IDs are
+  64-bit, looked up in the library `[+0x20B6818]`. The game's update thread only (unlocked
+  pools) [static, high]. No breath, wind-leaves or Ghost-stance ID is known yet.

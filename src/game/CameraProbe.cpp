@@ -13475,6 +13475,8 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
     }
     const bool cutscene = g_povRunActive.load(std::memory_order_relaxed);
     SteadyDiagnose(owner, set, cutscene);
+    // Mushin's gust (mushin_wind.txt, MushinWind.h): the world's wind, while one runs.
+    mushin::ApplyWind(set);
     const bool inEyes = cutscene && CutscenePovActive();
     if (steady::ForceEye(g_cutsceneDof.load(std::memory_order_relaxed), cutscene, inEyes)) {
         const steady::Applied eye = steady::ApplyPins(set, steady::kEyePins, steady::kEyePinCount);
@@ -15905,6 +15907,20 @@ void ControlThread() {
                 }
             }
             mushin::SetSettings(exists, text);
+        }
+        // mushin_wind.txt: the focus's gust of the game's wind and the breath (MushinWind.h);
+        // on without it, "off" or its words on any line.
+        {
+            std::ifstream file(g_dir + L"mushin_wind.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            mushin::SetWindSettings(exists, text);
         }
         // Mushin is locked only on a new game: the owner wants it to come after the first
         // mission's flashback teaches the standoff. A new game is told by the intro's big
