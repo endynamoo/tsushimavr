@@ -266,7 +266,10 @@ void OnCopy(SafetyHookContext& ctx) {
         LogPace(tick);
     }
     const float used =
-        mushinTravel ? mushinlayers::Travel(step, travel * mushin::JinMomentum(), dt) : 1.0f;
+        // Not stretched (bout 211): the game's dilation on Jin already moves him at real speed
+        // (his steps measured 173 cm/s of real time at a walk), and the momentum rides on that
+        // dilation; stretching by 1/scale too sent him 17-22 m/s.
+        mushinTravel ? mushinlayers::Travel(step, 1.0f, dt) : 1.0f;
     // Room scale waits while a pair moves him, and catches up after (its follow keeps what is
     // left to go).
     if (g_strict) {
