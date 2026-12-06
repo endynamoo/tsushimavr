@@ -15829,8 +15829,34 @@ void ControlThread() {
                     ++count;
                 }
             }
-            const bowgrips::Config grips = bowgrips::Parse(numbers, count);
+            bowgrips::Config grips = bowgrips::Parse(numbers, count);
+            // bow_nock.txt: the easy nock (BowNock.h). "zone <cm> angle <deg> snap 0|1"; no
+            // file is the defaults (on).
+            {
+                std::string text;
+                std::ifstream file(g_dir + L"bow_nock.txt");
+                if (file) {
+                    text.assign(std::istreambuf_iterator<char>(file),
+                                std::istreambuf_iterator<char>());
+                }
+                grips.nock = bownock::Parse(text);
+            }
             const bowgrips::Config was = xr::BowGripConfig();
+            static bool loggedNock = false;
+            if (!loggedNock || grips.nock.zone != was.nock.zone ||
+                grips.nock.angle != was.nock.angle ||
+                grips.nock.snap != was.nock.snap || grips.nock.read != was.nock.read) {
+                loggedNock = true;
+                if (grips.nock.snap) {
+                    Log("bow: nock: the arrow snaps onto the string within %.0f cm of the arrow "
+                        "rest, its line within %.0f deg of square to the bow; the draw starts "
+                        "6 cm past the nearest after the nock, at least at 28 (bow_nock.txt %s)",
+                        grips.nock.zone * 100.0f, grips.nock.angle,
+                        grips.nock.read ? "read" : "not there: defaults");
+                } else {
+                    Log("bow: nock: snap 0, the old nock: the wrists within 20 cm (bow_nock.txt)");
+                }
+            }
             static bool loggedGrips = false;
             if (!loggedGrips || grips.quiver != was.quiver || grips.bowReach != was.bowReach ||
                 grips.quiverReach != was.quiverReach || grips.stringJoint != was.stringJoint ||

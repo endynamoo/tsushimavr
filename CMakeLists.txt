@@ -1274,6 +1274,18 @@ set_target_properties(arrow_nock_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the easy nock (bow_nock.txt): the zone round the arrow rest, the angle
+# off square to the stave, snap, and the grips' nock and draw with them (header only). Run:
+#   build\bin\bow_nock_selftest.exe
+add_executable(bow_nock_selftest tests/bow_nock_selftest.cpp)
+target_include_directories(bow_nock_selftest PRIVATE src)
+target_compile_options(bow_nock_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(bow_nock_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the horse call (a thumb on the rest at the mouth). Run:
 #   buildin\horse_call_selftest.exe
 add_executable(horse_call_selftest tests/horse_call_selftest.cpp)

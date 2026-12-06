@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.297** · Total working hours: **93** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.309** · Total working hours: **93** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 ## The open alpha is released: v0.1.263
 
@@ -31,8 +31,7 @@ with your hands.
   [open an issue](https://github.com/endynamoo/tsushimavr/issues/new) with the launcher's
   report, the mission's name, and what happened.
 
-**I'll be back Monday** to patch the intro mission and the issues you report. Thank you for
-testing.
+**Future me was in a hurry, so I'm back already.** The rolling alpha is moving: the camera anchor, seeing through Jin's body, the title menu and the Big Crunch (0.2) are being worked on now. Keep reporting what breaks. Thank you for testing.
 
 ## Features
 

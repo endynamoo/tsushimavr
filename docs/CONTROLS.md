@@ -95,10 +95,12 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 |---|---|---|---|---|---|---|
 | Take bow | Left grip behind left shoulder | LT | Left, Grip | `vr_bow.txt` | On | New |
 | Take arrow | Right grip at right hip | None | Right, Grip | `vr_bow.txt` | On | Changing |
-| Draw bow | Arrow to the string, pull | RT | Right, Grip | `vr_bow.txt` | On | New |
+| Draw bow | Arrow near the bow, pull | RT | Right, Grip | `vr_bow.txt` | On | New |
 | Aim | Point the bow | Right stick | Left, Grip | `vr_bow.txt` | On | New |
 | Shoot | Let go of the arrow | RT release | Right, Grip | `vr_bow.txt` | On | New |
 | Put bow away | Let go of the bow | LT release | Left, Grip | `vr_bow.txt` | On | New |
+
+The nock (`bow_nock.txt`, BowNock.h): an arrow within 32 cm of the bow hand's arrow rest, at any angle across the bow (up to 65 degrees off square; only straight along the bow is refused), snaps onto the string with a tick in both hands. The draw is as before (RT past 28 cm, full at 52). `zone <cm>`, `angle <deg>` and `snap 0` (the old 20 cm nock) in the file change it. Not tested in the headset yet.
 
 ## Gadgets
 
