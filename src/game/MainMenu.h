@@ -1129,4 +1129,369 @@ inline void CornerLocal(float px, float py, float halfWidth, float listX, float 
     *y = canvasY - listY;
 }
 
+// --- The boot menu (boot_menu.txt, off with no file; docs/MAIN-MENU.md "The boot menu") ------
+// The owner's menu scene: auto-continue loads a save; on the first gameplay image after that
+// load the mod opens the game's pause menu once, over the live scene, cut down to Start, Load
+// Game, Options and Quit Game. Start closes it (the game goes on: no load, no cut). Later
+// pauses are the game's own, untouched.
+//
+// What is known [live, bouts 188, 189, 197 to 199; static, the language package and the exe]:
+// - START opens the pause menu in play: the game's time scale is 0.00 within 10 ms and the menu
+//   camera (SetPose returning to +0xA38D31, scripted, fov 1.92) is up within 120 ms. B closes it
+//   (bout 197: the time scale back to 1.00 0.8 s after B).
+// - An options menu pauses the game through the game object (+0x1ED1FD0): CMenu's SetActive
+//   (+0x7D7D10) calls Pause(game, 4) (+0x59B390) when the menu's IS_OPTIONS_MENU (+0x7FB) is
+//   set, and Unpause(game, 4) (+0x59AE50) when it goes; reason 4 counts at game +0x80F40.
+// - Its tab labels are laid out once at boot, on the title (Map, Journal, Gear, Techniques,
+//   Collections, and the Legends ones), not when it opens; the shown tab's own labels are laid
+//   out when it opens (bout 189: the Map tab's).
+// - The rows the owner wants are labels of the language package: "Save Game", "Load Game",
+//   "Quit Game" (a second text id, beside Save Game's), "Options". Which tab holds them, and in
+//   what order, has not been seen (no bout opened it): the boot menu's probe logs it.
+inline constexpr uint64_t kTbidPlay = 0x105B1A3C2ECCF631ull;     // the tabs [live, bout 188]
+inline constexpr uint64_t kTbidFeats = 0xD88FC7A84A16A3C1ull;
+inline constexpr uint64_t kTbidLegend = 0x1FDE31EF928F2DCEull;
+inline constexpr uint64_t kTbidSocial = 0xCDFC7200E8E5DA70ull;
+inline constexpr uint64_t kTbidStats = 0x8817E24295D48521ull;
+inline constexpr uint64_t kTbidMap = 0x493A7ABD1845E903ull;
+inline constexpr uint64_t kTbidJournal = 0xC83EE0348AC55DD8ull;
+inline constexpr uint64_t kTbidGear = 0xFD3923112661BFF4ull;
+inline constexpr uint64_t kTbidTechniques = 0x113439B29E483399ull;
+inline constexpr uint64_t kTbidCollections = 0xCB06802232AB2FD8ull;
+inline constexpr uint64_t kTbidRewards = 0xD4B4D13338C497EEull;
+inline constexpr uint64_t kTbidSaveGame = 0xEC0B512B66B3B6D1ull;  // the package [static]
+inline constexpr uint64_t kTbidPauseQuitGame = 0xEC0AA155D92562F9ull;
+inline constexpr uint64_t kTbidExitToTitle = 0x2C63B5DAB4AFAE93ull;
+inline constexpr uint64_t kTbidRestartCheckpoint = 0xD2F3B957738403D9ull;
+
+// A tab of the pause menu's tab bar (the story's and the Legends').
+inline bool IsPauseTab(uint64_t tbid) {
+    switch (tbid) {
+        case kTbidPlay:
+        case kTbidFeats:
+        case kTbidLegend:
+        case kTbidSocial:
+        case kTbidStats:
+        case kTbidMap:
+        case kTbidJournal:
+        case kTbidGear:
+        case kTbidTechniques:
+        case kTbidCollections:
+        case kTbidRewards:
+            return true;
+        default:
+            return false;
+    }
+}
+
+struct BootSettings {
+    bool afterAny = false;   // "after any": the first gameplay of any launch, not only after
+                             // auto-continue's load
+    uint64_t delayMs = 400;  // after the first gameplay image
+    int tries = 3;           // START presses while the menu does not open
+    uint64_t openWaitMs = 1500;  // the menu up by then, else the next press (seen: 10 to 120 ms)
+    bool trim = true;        // "trim 0": it opens, but its rows are the game's
+    bool tabs = true;        // the tab bar's labels blanked, but Options ("tabs keep": not)
+    bool probe = false;      // the pause menu's boxes, rows and lists in the log
+    bool log = true;
+    std::string start = "Save Game";  // the row shown as Start ("start none": no Start row)
+    std::vector<std::string> show = {"Load Game", "Options", "Quit Game"};
+};
+
+// boot_menu.txt, one setting a line ('#' starts a comment; an empty file is the defaults):
+//   after auto | after any     open it after auto-continue's load only (the default), or after
+//                              the first gameplay image of any launch (a manual Continue)
+//   delay 0.4                  s after the first gameplay image (0 to 10)
+//   tries 3                    START presses while it does not open (1 to 5)
+//   trim 0                     it opens, but the rows and tabs are the game's
+//   tabs keep | tabs hide      the tab bar's labels (IsPauseTab) kept, or blanked (the default)
+//   start Save Game            the row shown as Start: A on it closes the menu ("start none")
+//   show Quit Game             a row kept besides Start (the defaults: Load Game, Options,
+//                              Quit Game); "show none" first to keep only the ones named after
+//   probe                      the boxes, rows, lists and the highlight in the log ("probe 0")
+//   log 0                      only the labels that were changed
+// `bad` counts the lines not understood.
+inline BootSettings ParseBoot(std::string_view text, int* bad) {
+    BootSettings s;
+    *bad = 0;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t end = text.find('\n', pos);
+        if (end == std::string_view::npos) end = text.size();
+        std::string line(text.substr(pos, end - pos));
+        pos = end + 1;
+        const size_t hash = line.find('#');
+        if (hash != std::string::npos) line.erase(hash);
+        const std::string k = Key(line);
+        if (k.empty()) continue;
+        const size_t sp = k.find_first_of(" \t");
+        const std::string word = k.substr(0, sp);
+        const std::string rest = sp == std::string::npos ? std::string() : Key(k.substr(sp));
+        // The label as written (its case kept), for start and show.
+        std::string label;
+        {
+            size_t a = 0;
+            while (a < line.size() && std::isspace(static_cast<unsigned char>(line[a]))) ++a;
+            while (a < line.size() && !std::isspace(static_cast<unsigned char>(line[a]))) ++a;
+            size_t b = line.size();
+            while (a < b && std::isspace(static_cast<unsigned char>(line[a]))) ++a;
+            while (b > a && std::isspace(static_cast<unsigned char>(line[b - 1]))) --b;
+            label = line.substr(a, b - a);
+        }
+        char* after = nullptr;
+        const double v = rest.empty() ? 0.0 : std::strtod(rest.c_str(), &after);
+        const bool number = !rest.empty() && after && *after == '\0';
+        bool ok = false;
+        if (word == "AFTER") {
+            ok = rest == "AUTO" || rest == "ANY";
+            if (ok) s.afterAny = rest == "ANY";
+        } else if (word == "DELAY" && number && v >= 0.0 && v <= 10.0) {
+            s.delayMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+            ok = true;
+        } else if (word == "TRIES" && number && v >= 1.0 && v <= 5.0 &&
+                   v == static_cast<double>(static_cast<int>(v))) {
+            s.tries = static_cast<int>(v);
+            ok = true;
+        } else if (word == "TRIM" || word == "PROBE" || word == "LOG") {
+            ok = (rest.empty() && word != "LOG") || rest == "0" || rest == "1";
+            if (ok) (word == "TRIM" ? s.trim : word == "PROBE" ? s.probe : s.log) = rest != "0";
+        } else if (word == "TABS") {
+            ok = rest == "KEEP" || rest == "HIDE";
+            if (ok) s.tabs = rest == "HIDE";
+        } else if (word == "START") {
+            ok = !label.empty() && label.size() <= 64;
+            if (ok) s.start = rest == "NONE" ? std::string() : label;
+        } else if (word == "SHOW") {
+            ok = !label.empty() && label.size() <= 64;
+            if (ok && rest == "NONE") {
+                s.show.clear();
+            } else if (ok) {
+                bool there = false;
+                for (const std::string& x : s.show) there = there || Key(x) == rest;
+                if (!there) s.show.push_back(label);
+            }
+        }
+        if (!ok) ++*bad;
+    }
+    return s;
+}
+
+// What a label is in the boot menu: the row shown as Start, a row kept, or another.
+enum class BootRowKind { Start, Shown, Other };
+
+inline BootRowKind BootKind(const BootSettings& s, std::string_view label) {
+    const std::string k = Key(label);
+    if (!k.empty() && !s.start.empty() && k == Key(s.start)) return BootRowKind::Start;
+    for (const std::string& x : s.show) {
+        if (!k.empty() && k == Key(x)) return BootRowKind::Shown;
+    }
+    return BootRowKind::Other;
+}
+
+// The rows of one list, in its siblings' order, as the boot menu found them.
+struct BootRowIn {
+    bool seen = false;  // its label was laid out while the menu was open (else not known)
+    BootRowKind kind = BootRowKind::Other;
+    float y = 0.0f;     // its local y (the layout's slot)
+};
+
+struct BootPlanOut {
+    bool ok = false;
+    const char* why = "";
+    std::vector<bool> blanked;  // taken out: blanked and moved off the screen
+    std::vector<float> ys;      // each row's y: the kept rows moved up into the free slots
+    bool compact = false;       // the ys were changed (every row seen, on even slots)
+    int start = -1;             // the Start row, -1 none
+    int shown = 0;              // the rows that stay (Start among them)
+};
+
+// The boot menu's plan for one list: the rows seen that are neither Start nor kept are taken
+// out; the kept ones move up into the free slots when every row of the list was seen and the
+// slots are the layout's even ones (a row never seen may be anything: then nothing moves, and
+// the blanked rows only leave the screen). The list must hold at least one kept row and one
+// that is not: a list of Map's labels is no menu of ours.
+inline BootPlanOut PlanBootRows(const std::vector<BootRowIn>& rows, bool collapse) {
+    BootPlanOut out;
+    const size_t n = rows.size();
+    out.blanked.assign(n, false);
+    out.ys.resize(n);
+    bool allSeen = true;
+    std::vector<float> ys;
+    std::vector<bool> stays;
+    for (size_t i = 0; i < n; ++i) {
+        const BootRowIn& r = rows[i];
+        out.ys[i] = r.y;
+        ys.push_back(r.y);
+        allSeen = allSeen && r.seen;
+        out.blanked[i] = r.seen && r.kind == BootRowKind::Other;
+        stays.push_back(!out.blanked[i]);
+        if (r.seen && r.kind != BootRowKind::Other) ++out.shown;
+        if (r.seen && r.kind == BootRowKind::Start && out.start < 0) out.start = static_cast<int>(i);
+    }
+    if (n < 2) {
+        out.why = "fewer than 2 rows";
+        return out;
+    }
+    if (out.shown == 0) {
+        out.why = "no row of Start, Load Game, Options or Quit Game in it";
+        return out;
+    }
+    out.ok = true;
+    if (collapse && allSeen && EvenSlots(ys)) {
+        out.ys = CompactYs(ys, stays);
+        out.compact = true;
+    }
+    out.why = out.compact ? "the kept rows moved up" : (allSeen ? "the rows are not on even slots: none moved"
+                                                                : "a row was not seen: none moved");
+    return out;
+}
+
+// The boot menu, once a launch (MainMenuGame.cpp feeds it every image and does what it says).
+enum class BootPhase { Waiting, Delay, Opening, Open, Closing, Done };
+
+enum class BootEvent {
+    None,
+    Armed,          // the first gameplay image after the load: START in `delayMs`
+    NotArmed,       // gameplay came, but not after auto-continue's load: nothing this launch
+    PlayerOpened,   // the menu came up before the mod's press: the player's own, left alone
+    MenuBusy,       // a menu stayed up from the first gameplay image on (kBusyMs): no press
+    Pressed,        // START sent (`tries`: this one's number)
+    Opened,         // the menu is up (`ms` after the press): the boot menu's session starts
+    GaveUp,         // `tries` presses did not open it
+    ClosePressed,   // Start picked: the close sent (`tries`: this one's number)
+    Closed,         // closed after Start (`ms` after the first close)
+    ClosedByPlayer, // closed another way (B, START, or a row of the game's): the session ends
+    CloseGaveUp,    // the close did not take: the menu is the game's from here
+    Cancelled,      // the title came back first
+};
+
+struct BootOut {
+    BootEvent event = BootEvent::None;
+    bool pressOpen = false;   // send START now
+    bool pressClose = false;  // send the close now (START, then B)
+    bool session = false;     // the pause menu is the boot menu now: trim it
+    int tries = 0;
+    uint64_t ms = 0;
+};
+
+class BootMachine {
+public:
+    // Every image. `armed`: auto-continue's load was taken this launch (or "after any");
+    // `gameplay`: this image is the gameplay camera's; `menuUp`: the pause menu is open (the
+    // game's options pause, else the menu camera); `title`: the title world is loaded;
+    // `closeAsked`: the player picked Start.
+    BootOut Tick(const BootSettings& s, uint64_t now, bool armed, bool gameplay, bool menuUp, bool title,
+                 bool closeAsked) {
+        BootOut o;
+        auto done = [&](BootEvent e) {
+            phase_ = BootPhase::Done;
+            o.event = e;
+            o.session = false;
+            return o;
+        };
+        switch (phase_) {
+            case BootPhase::Waiting:
+                if (title || !gameplay) return o;
+                if (!armed && !s.afterAny) return done(BootEvent::NotArmed);
+                phase_ = BootPhase::Delay;
+                at_ = now;
+                sawDown_ = !menuUp;
+                o.event = BootEvent::Armed;
+                return o;
+            case BootPhase::Delay:
+                if (title) return done(BootEvent::Cancelled);
+                // Never a press while a menu is up: START would close it. One that came up
+                // after the first gameplay image is the player's; one up since then (a menu
+                // of the load's, if any) is waited out.
+                if (menuUp && sawDown_) return done(BootEvent::PlayerOpened);
+                if (menuUp) return now - at_ >= kBusyMs ? done(BootEvent::MenuBusy) : o;
+                if (!sawDown_) at_ = now;  // the delay from when it went
+                sawDown_ = true;
+                if (now < at_ + s.delayMs) return o;
+                return Press(now, &o);
+            case BootPhase::Opening:
+                if (title) return done(BootEvent::Cancelled);
+                if (menuUp) {
+                    phase_ = BootPhase::Open;
+                    o.event = BootEvent::Opened;
+                    o.ms = now - at_;
+                    o.session = true;
+                    downSince_ = 0;
+                    return o;
+                }
+                if (now - at_ < s.openWaitMs) return o;
+                if (tries_ >= s.tries) return done(BootEvent::GaveUp);
+                return Press(now, &o);
+            case BootPhase::Open:
+                if (title) return done(BootEvent::Cancelled);
+                o.session = true;
+                if (closeAsked) {
+                    phase_ = BootPhase::Closing;
+                    closeFirst_ = now;
+                    closeTries_ = 0;
+                    return Close(now, &o);
+                }
+                if (Down(now, menuUp)) return done(BootEvent::ClosedByPlayer);
+                return o;
+            case BootPhase::Closing:
+                if (title) return done(BootEvent::Cancelled);
+                o.session = true;
+                if (Down(now, menuUp)) {
+                    done(BootEvent::Closed);
+                    o.ms = now - closeFirst_;
+                    return o;
+                }
+                // The menu's close plays for about 0.8 s (bout 197): a second press only well after.
+                if (!menuUp || now - at_ < kCloseWaitMs) return o;
+                if (closeTries_ >= kCloseTries) return done(BootEvent::CloseGaveUp);
+                return Close(now, &o);
+            case BootPhase::Done:
+                return o;
+        }
+        return o;
+    }
+
+    BootPhase Phase() const { return phase_; }
+    int CloseTries() const { return closeTries_; }
+
+private:
+    BootOut Press(uint64_t now, BootOut* o) {
+        phase_ = BootPhase::Opening;
+        at_ = now;
+        o->pressOpen = true;
+        o->tries = ++tries_;
+        o->event = BootEvent::Pressed;
+        return *o;
+    }
+    BootOut Close(uint64_t now, BootOut* o) {
+        at_ = now;
+        downSince_ = 0;
+        o->pressClose = true;
+        o->tries = ++closeTries_;
+        o->event = BootEvent::ClosePressed;
+        return *o;
+    }
+    // The menu gone for kDownMs: closed (a single image between two is not).
+    bool Down(uint64_t now, bool menuUp) {
+        if (menuUp) {
+            downSince_ = 0;
+            return false;
+        }
+        if (!downSince_) downSince_ = now;
+        return now - downSince_ >= kDownMs;
+    }
+
+    static constexpr uint64_t kDownMs = 300;
+    static constexpr uint64_t kCloseWaitMs = 2500;
+    static constexpr int kCloseTries = 3;
+    static constexpr uint64_t kBusyMs = 10000;
+    BootPhase phase_ = BootPhase::Waiting;
+    uint64_t at_ = 0;         // the delay's start, or the last press
+    uint64_t closeFirst_ = 0;
+    uint64_t downSince_ = 0;
+    int tries_ = 0;
+    int closeTries_ = 0;
+    bool sawDown_ = false;  // the menu seen down since the first gameplay image
+};
+
 }  // namespace tsv::mainmenu
