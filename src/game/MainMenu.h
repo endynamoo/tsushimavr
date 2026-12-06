@@ -954,12 +954,16 @@ public:
                 }
                 const bool back = push == NavPush::Left ||
                                   (padHeld && (push == NavPush::Up || push == NavPush::Down));
-                if (back && isRow(origin_)) {
-                    Begin(CornerState::Returning, options, origin_, now, t);
+                // Back from Options goes to Start, never to Quit Game (the owner, bout 198:
+                // landing on Quit from Options was a way to quit by accident). Start is the
+                // first row; if it is not a row here, the row Right was pushed on.
+                const int home = isRow(0) ? 0 : origin_;
+                if (back && isRow(home)) {
+                    Begin(CornerState::Returning, options, home, now, t);
                     out.event = CornerEvent::Returning;
                     out.row = options;
-                    out.target = origin_;
-                    out.presses = std::abs(options - origin_);
+                    out.target = home;
+                    out.presses = std::abs(options - home);
                 }
                 break;
             }
