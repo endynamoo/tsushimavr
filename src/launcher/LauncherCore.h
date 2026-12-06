@@ -261,6 +261,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"main_menu.txt",  // the title menu cut down: Start, Load, Quit, Options small (docs/MAIN-MENU.md)
         L"auto_continue.txt",  // the title's Continue confirmed once a launch: straight to Jin (MAIN-MENU.md)
         L"mushin_sound.txt",  // the focus's game sounds: event, RTPC and state IDs (docs/GAME-SOUND.md)
+        L"mushin_wind.txt",  // the focus's gust of the game's wind and the breath; on without it (MushinWind.h)
         L"sound_block.txt",  // the game's events the mod mutes: the attack warnings (docs/GAME-SOUND.md)
         L"skip_candidate.txt",  // hold A opens the pause menu for the game's own skip (CUTSCENE-SKIP.md)
         L"floating_screen.txt",  // the floating UI's screen: its numbers (docs/FLOATING-UI.md)

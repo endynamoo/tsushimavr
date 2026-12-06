@@ -12,10 +12,13 @@
 #include "debug/AllFoes.h"
 #include "debug/DebugTools.h"
 #include "game/CutsceneSkipGame.h"
+#include "game/CameraProbe.h"
 #include "game/GameSound.h"
 #include "game/Mushin.h"
+#include "game/MushinWind.h"
 #include "game/RealHit.h"
 #include "game/Standoff.h"
+#include "game/SteadyRender.h"
 #include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
 
@@ -185,14 +188,127 @@ std::atomic<float> g_lightning{kLightningDefault};
 std::atomic<int> g_lightningEvery{kLightningEveryDefault};
 std::atomic<int> g_dashStrikes{0};
 
+// --- The wind (mushin_wind.txt, MushinWind.h, docs/MUSHIN.md "The wind") ---------------------
+std::mutex g_windLock;
+mushinwind::Settings g_windSettings;
+std::atomic<uint64_t> g_gustStart{0};  // GetTickCount64 as the gust began; 0: none
+std::atomic<float> g_gustHeading{0.0f};
+std::atomic<float> g_gustStrength{0.0f};
+std::atomic<bool> g_breathPending{false};
+std::atomic<uint64_t> g_lastBlend{0};  // the environment's blend last seen (the steady hook)
+
+mushinwind::Settings WindSettings() {
+    std::lock_guard lock(g_windLock);
+    return g_windSettings;
+}
+
+// The level gaze: the head's (realhit), else the eye pose's; false if neither is fresh.
+bool GustHeading(float* heading) {
+    if (realhit::Gaze(heading)) return true;
+    camera::EyePose eye{};
+    if (camera::GetEyePose(&eye) && GetTickCount64() - eye.tickMs < 1000 &&
+        (eye.view[0] != 0.0f || eye.view[1] != 0.0f)) {
+        *heading = std::atan2(eye.view[1] * eye.viewSign, eye.view[0] * eye.viewSign);
+        return true;
+    }
+    return false;
+}
+
+// The game's one-shot particle spawn (MushinWind.h kTriggerAt). -1 not checked, 0 other
+// bytes, 1 ready.
+std::atomic<int> g_triggerCode{-1};
+struct BreathTag {
+    int32_t ref;  // 0: static, the game never counts or frees it
+    char text[28];
+};
+alignas(8) BreathTag g_breathTag = {0, "tsushimavr: Mushin's breath"};
+const void* g_breathTagSlot = &g_breathTag;
+
+using TriggerAtFn = void(__fastcall*)(uintptr_t owner, const void* const* tag, uint64_t effect,
+                                      const float* position);
+
+bool TriggerCode(uintptr_t base) {
+    int state = g_triggerCode.load(std::memory_order_relaxed);
+    if (state >= 0) return state == 1;
+    uint8_t got[sizeof(mushinwind::kTriggerAtBytes)] = {};
+    const bool same = ReadBytes(base + mushinwind::kTriggerAt, got, sizeof(got)) &&
+                      std::memcmp(got, mushinwind::kTriggerAtBytes, sizeof(got)) == 0;
+    g_triggerCode.store(same ? 1 : 0, std::memory_order_relaxed);
+    Log(same ? "%s: the game's particle spawn found (+0x%X): the breath can be played"
+             : "%s: NOT the game's particle spawn at +0x%X (another build?): no breath",
+        kName, static_cast<unsigned>(mushinwind::kTriggerAt));
+    return same;
+}
+
+// No C++ objects here (__try).
+bool CallTriggerAt(uintptr_t base, uintptr_t owner, uint64_t effect, const float* position) {
+    __try {
+        const auto trigger = reinterpret_cast<TriggerAtFn>(base + mushinwind::kTriggerAt);
+        trigger(owner, &g_breathTagSlot, effect, position);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The game's thread: the breath at Jin's mouth, once a gust.
+void Breathe(uintptr_t base, const mushinwind::Settings& s, float heading) {
+    if (!s.breath) {
+        static bool told = false;
+        if (!told) {
+            told = true;
+            Log("%s: wind: no breath (its effect's ID is not known yet: \"breath <hex>\" in "
+                "mushin_wind.txt plays one, docs/MUSHIN.md)",
+                kName);
+        }
+        return;
+    }
+    const uintptr_t jin = Jin(base);
+    camera::EyePose eye{};
+    if (!jin || !camera::GetEyePose(&eye) || GetTickCount64() - eye.tickMs >= 1000 ||
+        !TriggerCode(base)) {
+        Log("%s: wind: the breath not played (%s)", kName,
+            !jin ? "no Jin" : g_triggerCode.load() == 0 ? "the spawn's bytes differ" : "no eye pose");
+        return;
+    }
+    alignas(16) float at[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    mushinwind::Mouth(eye.position, heading, s, at);
+    const bool ok = CallTriggerAt(base, jin, s.breath, at);
+    Log("%s: wind: the breath %llX %s at (%.0f, %.0f, %.0f), %.0f cm in front of the eyes", kName,
+        static_cast<unsigned long long>(s.breath), ok ? "played" : "FAILED (an exception)", at[0],
+        at[1], at[2], s.mouthForward);
+}
+
+// The focus's start: the haptic burst, and the gust along the gaze for the game's thread.
 void WindBurst(float strength) {
     if (!(strength > 0.0f)) return;
-    // Placeholder: the game's wind (its weather's WindSpeed and Gust fields) is not reachable
-    // yet. A long, strong pulse in both hands, with no camera effect.
+    // A long, strong pulse in both hands.
     xr::CuePulse(strength, static_cast<unsigned>(250.0f + 450.0f * strength));
-    Log("%s: effect: WIND BURST from every direction (%.2f): a placeholder, a %u ms pulse in both "
-        "hands (the game's wind is not reachable yet: docs/MUSHIN.md)",
-        kName, strength, static_cast<unsigned>(250.0f + 450.0f * strength));
+    const mushinwind::Settings s = WindSettings();
+    if (!s.on) {
+        Log("%s: effect: wind burst %.2f: the pulse only (mushin_wind.txt \"off\")", kName,
+            strength);
+        return;
+    }
+    float heading = 0.0f;
+    if (!GustHeading(&heading)) {
+        Log("%s: effect: wind burst %.2f: the pulse only (the gaze is not known)", kName, strength);
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    const uint64_t blend = g_lastBlend.load(std::memory_order_relaxed);
+    g_gustHeading.store(heading, std::memory_order_relaxed);
+    g_gustStrength.store(strength, std::memory_order_relaxed);
+    g_breathPending.store(true, std::memory_order_relaxed);
+    g_gustStart.store(now, std::memory_order_relaxed);
+    Log("%s: effect: WIND from Jin along his gaze (%.0f deg), strength %.2f: the world's wind "
+        "speed x%.1f (at least %.1f), gusts x%.1f, up in %.1f s, held %.1f s, back to the game's "
+        "in %.1f s%s",
+        kName, heading * 180.0f / mushinwind::kPi, strength, s.speed, s.least, s.gust,
+        s.riseMs / 1000.0, s.holdMs / 1000.0, s.easeMs / 1000.0,
+        blend && now - blend < 1000 ? ""
+                                    : " (the environment's blend not seen: is the steady hook "
+                                      "in? Without it the game's wind is not changed)");
 }
 
 // Resolve at Jin + `at` (mushin.txt "resolve at"), a float or an int32. False if not known.
@@ -330,6 +446,104 @@ void SetSettings(bool exists, const std::string& text) {
             s.damage, s.reach / 100.0f, s.tag ? ", an extra tag on its hit" : "",
             s.resolveProbe ? "; the Resolve probe logs each heal (D-pad down)" : "",
             s.jin * 100.0f, s.wind, s.lightning, s.lightningEvery);
+    }
+}
+
+void SetWindSettings(bool exists, const std::string& text) {
+    const mushinwind::Settings s = mushinwind::Parse(exists, text);
+    mushinwind::Settings was;
+    static bool logged = false;
+    {
+        std::lock_guard lock(g_windLock);
+        was = g_windSettings;
+        g_windSettings = s;
+    }
+    if (logged && was.on == s.on && was.speed == s.speed && was.least == s.least &&
+        was.gust == s.gust && was.riseMs == s.riseMs && was.holdMs == s.holdMs &&
+        was.easeMs == s.easeMs && was.breath == s.breath && was.mouthForward == s.mouthForward &&
+        was.mouthDown == s.mouthDown) {
+        return;
+    }
+    logged = true;
+    if (!s.on) {
+        Log("%s: mushin_wind.txt: off: the focus's start does not change the game's wind", kName);
+        return;
+    }
+    Log("%s: mushin_wind.txt%s: the focus's start blows the world's wind along Jin's gaze: speed "
+        "x%.1f (at least %.1f), gusts x%.1f, up %.1f s, held %.1f s, eased back %.1f s; breath %s",
+        kName, exists ? "" : " (none: the defaults)", s.speed, s.least, s.gust, s.riseMs / 1000.0,
+        s.holdMs / 1000.0, s.easeMs / 1000.0, s.breath ? "an effect ID is set" : "none (no ID)");
+}
+
+void ApplyWind(uint8_t* set) {
+    const uint64_t now = GetTickCount64();
+    if (g_lastBlend.exchange(now, std::memory_order_relaxed) == 0) {
+        Log("%s: wind: the environment's blend is seen (the set at %p): the world's wind can be "
+            "pushed",
+            kName, static_cast<void*>(set));
+    }
+    const uint64_t start = g_gustStart.load(std::memory_order_relaxed);
+    if (!start || !set) return;
+    const mushinwind::Settings s = WindSettings();
+    const float heading = g_gustHeading.load(std::memory_order_relaxed);
+    const uint64_t since = now >= start ? now - start : 0;
+    if (!s.on || mushinwind::Over(since, s)) {
+        // Only the starter of this gust clears it (a new focus may have begun meanwhile).
+        uint64_t expected = start;
+        if (g_gustStart.compare_exchange_strong(expected, 0, std::memory_order_relaxed)) {
+            Log("%s: wind: back to the game's own after %.1f s", kName, since / 1000.0);
+        }
+        return;
+    }
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if (g_breathPending.exchange(false, std::memory_order_relaxed)) {
+        Breathe(base, s, heading);
+    }
+    static uint64_t loggedFor = 0;
+    if (!steady::EntryIs(set, mushinwind::kWindDirection, steady::Vector) ||
+        !steady::EntryIs(set, mushinwind::kWindSpeed, steady::Float) ||
+        !steady::EntryIs(set, mushinwind::kGustAmplitude, steady::Float)) {
+        if (loggedFor != start) {
+            loggedFor = start;
+            Log("%s: wind: the set's wind entries are not as expected (108 a Vector, 109 and 111 "
+                "Floats): the game's wind is left alone",
+                kName);
+        }
+        return;
+    }
+    uint8_t* dirAt = set + mushinwind::kWindDirection * steady::kEntry;
+    uint8_t* speedAt = set + mushinwind::kWindSpeed * steady::kEntry;
+    uint8_t* gustAt = set + mushinwind::kGustAmplitude * steady::kEntry;
+    mushinwind::Wind game;
+    std::memcpy(game.dir, dirAt, sizeof(game.dir));
+    std::memcpy(&game.speed, speedAt, 4);
+    std::memcpy(&game.gust, gustAt, 4);
+    if (!mushinwind::Sane(game)) {
+        if (loggedFor != start) {
+            loggedFor = start;
+            Log("%s: wind: the game's wind does not look like one (speed %g, gusts %g): left alone",
+                kName, game.speed, game.gust);
+        }
+        return;
+    }
+    const float weight = mushinwind::Envelope(since, s);
+    const mushinwind::Wind out = mushinwind::Push(
+        game, heading, weight, g_gustStrength.load(std::memory_order_relaxed), s);
+    std::memcpy(dirAt, out.dir, sizeof(out.dir));
+    std::memcpy(speedAt, &out.speed, 4);
+    std::memcpy(gustAt, &out.gust, 4);
+    static uint64_t loggedPeak = 0;
+    if (loggedFor != start) {
+        loggedFor = start;
+        Log("%s: wind: the game's wind (%.2f, %.2f, %.2f), speed %.2f, gusts %.2f: pushed toward "
+            "%.0f deg",
+            kName, game.dir[0], game.dir[1], game.dir[2], game.speed, game.gust,
+            heading * 180.0f / mushinwind::kPi);
+    }
+    if (weight >= 1.0f && loggedPeak != start) {
+        loggedPeak = start;
+        Log("%s: wind: full: (%.2f, %.2f), speed %.2f, gusts %.2f", kName, out.dir[0], out.dir[1],
+            out.speed, out.gust);
     }
 }
 

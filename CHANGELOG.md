@@ -43,6 +43,34 @@ log, frame by frame (docs/FLOATING-UI.md, "Jin hit, the bow's names, the prompt 
   fight, and the game's fight flag stayed up through all of bout 202 from the moment the bow was
   drawn. The map was logged as `cutscene or dialogue` for its 34 minutes (shown right; the
   log's word only).
+### Mushin's wind: the focus's start blows the world's wind along Jin's gaze (not tested in the headset yet)
+
+- **The owner's request** (2026-12-06): "an effect that blows wind out your mouth and all the
+  wind around you starts blowing the trees once you engage it." As Mushin begins, **the game's
+  own wind** turns to blow along Jin's level gaze and grows (its speed x4 and at least 6, its
+  gusts x2), rises in 0.5 s, holds 4 s and eases back to the game's wind in 3 s, smoothly at
+  each edge (`src/game/MushinWind.h`, `Mushin.cpp ApplyWind`). The grass, the trees and the
+  leaves read that wind. The haptic burst stays; `wind` in `mushin.txt` scales both.
+- **Found statically** (build 1110.1020, docs/RE-NOTES.md "The world's wind and the particle
+  spawn"): the world's wind is three of the environment's 353 blended values, `WIND_DIRECTION`
+  (108, `+0x33A9440`), `WIND_SPEED` (109) and `GUST_AMPLITUDE` (111), read each frame into the
+  world's wind state (`+0x65A5C0` → `+0x14AD970`) and by the vegetation's wind constants
+  (`+0x5678B0`). The mod writes them right after the blend copies the set, in the steady hook
+  that is already there (`CameraProbe.cpp OnSteadyBlend`), only while a gust runs, after
+  checking each entry's number and type; the game's values are read fresh each time, so
+  nothing has to be restored. The guiding wind (`+0x968460`) only turns its own sounds and
+  leaves, so it is not used.
+- **The breath out of the mouth** uses the game's one-shot particle spawn (`+0x5B5C70`
+  TriggerAt, its bytes checked, SEH-guarded, on the game's thread) at the eyes plus 12 cm along
+  the gaze and 9 cm down. **No breath effect's ID is known yet**, so it plays nothing until
+  `breath <hex>` in `mushin_wind.txt` names one (docs/MUSHIN.md "The wind" has the probe to find
+  it).
+- **`mushin_wind.txt`** (a development switch, on without it): `off`, `speed`, `least`, `gust`,
+  `rise`, `hold`, `ease`, `breath <hex>`, `mouth <forward> <down>`. In the launcher's development
+  list and removed by `tools/uninstall.ps1`; `launcher_selftest` checks both.
+- **`mushin_wind_selftest`**: the words, the gust's time (continuous, soft at the edges, over
+  exactly at its length), the wind it makes (the way along the shorter arc, the length and z
+  kept, never calmer, back to the game's at the end), the mouth's place and the set's entries.
 
 ### The bow: the game's own shot ends the draw, grabs meant for the sword stay the sword's, the first nock is laid at once (not tested in the headset yet)
 

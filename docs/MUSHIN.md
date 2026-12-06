@@ -173,13 +173,9 @@ One hook each: the start (`Mushin.cpp Drive`, `out.started`), the end (the time 
 and each dash strike as it lands (`mushin::NoteDashStrike`: Mushin's strike in `RealHit.cpp
 MushinStrike`, and each chain strike in `ChainDashHit`).
 
-- **The wind burst** at the start (`wind <0..1>`, 1; 0 for none). **A placeholder:** a long,
-  strong pulse in both hands (250 to 700 ms), no camera effect, and `Mushin: effect: WIND BURST
-  ...`. The game's wind is a weather setting (reflected fields `WIND_SPEED`, `GUST_AMPLITUDE`,
-  `GUST_TRAVEL_SPEED`, ..., `WindHintGust`, `REGISTER_WIND_HINT_PARAMETERS`, the guiding wind
-  `u_action_guidingwind`); its live object and field offsets are not found. Next step: a probe
-  for the weather object (pointer to the `WindSpeed` field's float), then push it up for a
-  second.
+- **The wind burst** at the start (`wind <0..1>`, 1; 0 for none): a long, strong pulse in both
+  hands (250 to 700 ms) and **a gust of the game's own wind** along Jin's gaze (below, "The
+  wind"; `mushin_wind.txt`). `wind` scales the gust too.
 - **Lightning** on the enemy of every `lightning every`-th dash strike (3), with chance
   `lightning <0..1>` (0.33). The count runs over the whole game start (Mushin's single strike
   counts too). **A placeholder:** a sharp double pulse and `Mushin: effect: LIGHTNING on X
@@ -187,6 +183,74 @@ MushinStrike`, and each chain strike in `ChainDashHit`).
   `LightningStrikeChance` (a weather field) and `Thunder`, but no way to call a strike on a
   place is found. Next step: find the weather's lightning spawn (the code that reads
   `LightningStrikeChance`) and its position argument.
+
+## The wind (`mushin_wind.txt`, UNTESTED IN GAME)
+
+The owner (2026-12-06): "For Mushin, we should create an effect that blows wind out your mouth
+and all the wind around you starts blowing the trees once you engage it."
+
+**What it does.** As the focus begins, the world's wind turns to blow along Jin's level gaze (the
+head's heading, else the eye pose's) and grows: its speed `speed` times (4) and at least `least`
+(6; the exe's default speed is 1), its gusts `gust` times (2). It rises over `rise` (0.5 s), is
+held for `hold` (4 s) and eases back to the game's own wind over `ease` (3 s), smoothly at each
+edge, the way turned along the shorter arc. The game's wind is one direction for the whole world,
+so the gust blows from Jin along his gaze, not outward in every direction. Its length and its z
+are the game's; it is never made calmer than the game's. `wind` in `mushin.txt` scales it (0:
+none). Logged as `Mushin: effect: WIND from Jin along his gaze (N deg) ...`, `Mushin: wind: the
+game's wind (x, y, z), speed s, gusts g: pushed toward N deg`, `Mushin: wind: full: ...` and
+`Mushin: wind: back to the game's own after N s`.
+
+**How (static, build 1110.1020; confidence high on the values, medium on the look).** The
+world's wind is three of the environment's 353 blended values (SteadyRender.h): `+0x61B5A0`
+blends them and copies the set to its owner `+0x33A85B0` at `+0x110`, so the set is
+`+0x33A86C0`, 0x20 bytes each in the order of the name table `+0x181E2D0`:
+
+| # | Name | Type, the exe's default | Read by |
+|---|---|---|---|
+| 108 | `WIND_DIRECTION` (`+0x33A9440`) | Vector, (0, 0, 0) | `+0x65A5C0` (the world's wind state `+0x14AD970` +0x210, the previous at +0x290), `+0x5678B0` (the vegetation's wind constants, normalised), the guiding wind's sound `+0x968FA0` |
+| 109 | `WIND_SPEED` (`+0x33A9460`) | Float, 1 | `+0x65A5C0` (+0x200), then the materials (`+0x56D320`) |
+| 111 | `GUST_AMPLITUDE` (`+0x33A94A0`) | Float, 1 | `+0x56D320`, from the set |
+
+Proof of the layout: `+0x65A5C0` reads indices 108 to 116, 136 (`WIND_Z_VELOCITY`) and 184 to
+187 (the high-frequency gusts), and multiplies 187 (`GUST_MAP_ROTATION_HIGH_FREQ`, "degrees") by
+pi/180; the defaults (`+0x181F9F0`, 24 bytes each) are 1 for the speed and the amplitude. The
+blend copies the whole set each time, so the mod writes the three right after the copy (the
+steady hook, `CameraProbe.cpp OnSteadyBlend`, already in for `steady_render.txt`) and reads the
+game's values fresh each time: nothing is restored, and without a gust nothing is written. Each
+entry's number and type are checked first (`steady::EntryIs`: 108 a Vector, 109 and 111
+Floats), and values that are not finite or out of range are left alone. Without the steady hook
+(other bytes) the gust is only the pulse. **Not known:** how strong the trees look at x4, and
+whether the gust map (its travel scales with the speed) jumps as the speed rises; tune `speed`,
+`least`, `gust` and `rise` in the headset.
+
+**The guiding wind** (the touchpad swipe) is the game's "hero destination" (`+0x180F530`,
+filled by `REGISTER_HERO_DESTINATION_PARAMETERS` `+0x659990` → `+0x966B00`; its update
+`+0x968460` turns its own wind vector `+0x180F530`+0x3B10 toward the target from Jin at
+`+0x34DBC30` and drives its sounds and its leaves). Nothing outside `+0x968460` reads that
+vector, so the mod does not use it; the world's wind above is what the vegetation reads.
+
+**The breath (off until an effect is named).** `+0x5B5C70` is the game's one-shot particle
+spawn: `TriggerAt(owner, const Tag* const* tag, uint64 effect, const float4* worldPos)` (the
+callers in water.cpp and bullet.cpp do it so; it calls `+0x5B4600` Spawn with no entity and
+joint -1, and stops a looping effect at once). The effect is a 64-bit ID looked up in the
+loaded library (`[+0x20B6818]`). The mod calls it once a gust on the game's thread (the blend
+hook), SEH-guarded, its first 16 bytes checked, with Jin as the owner, a static tag (refcount
+0, never freed) and the mouth: the eye pose's position, `mouth` 12 cm along the gaze and 9 cm
+lower. **Which ID is a breath, the guiding wind's leaves or the Ghost stance's smoke is not
+known**, so no breath is played until `breath <hex>` names one (`Mushin: wind: no breath ...`
+once). Next step, a live probe: list the library's IDs (`[[lib+0x28]+0x50]`, 16 bytes each,
+count at `+0x58`) while swiping the guiding wind, in the cold north and in the Ghost stance,
+then try each with `breath`.
+
+| Word in `mushin_wind.txt` | Default | Range |
+|---|---|---|
+| `off` | on (also without the file) | |
+| `speed <x>` (the game's speed times this at the peak) | 4 | 1 to 20 |
+| `least <x>` (the peak's least speed) | 6 | 0 to 100 |
+| `gust <x>` (the gusts' amplitude times this) | 2 | 1 to 10 |
+| `rise <s>`, `hold <s>`, `ease <s>` | 0.5, 4, 3 | 0 to 30 |
+| `breath <hex>` (the effect's 64-bit ID) | none | |
+| `mouth <forward> <down>` (cm from the eyes) | 12 9 | 0 to 50 |
 
 ## Cutting through guards (`no_guard_cut.txt`)
 

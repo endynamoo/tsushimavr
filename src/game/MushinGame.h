@@ -16,6 +16,14 @@ namespace tsv::mushin {
 
 // The control thread: whether mushin.txt is there, and its text (Mushin.h Parse).
 void SetSettings(bool exists, const std::string& text);
+// The control thread: whether mushin_wind.txt is there, and its text (MushinWind.h Parse): the
+// focus's gust of the game's wind and the breath. On without the file; "off" turns it off.
+void SetWindSettings(bool exists, const std::string& text);
+// The game's thread, right after the environment's blend copied its 353 values (CameraProbe.cpp
+// OnSteadyBlend, SteadyRender.h): while a gust runs, the world's wind in `set` is turned along
+// Jin's gaze and made stronger, eased in and back out (MushinWind.h); and the breath is played
+// once. Nothing is written when no gust runs.
+void ApplyWind(uint8_t* set);
 // False only on a new game, between the intro battle and the first standoff (CameraProbe).
 void SetUnlocked(bool unlocked);
 // no_guard_cut.txt turns off cutting through guards outside the focus (Mushin.h DecideGuard).
