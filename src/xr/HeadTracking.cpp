@@ -58,6 +58,7 @@
 #include "game/Reins.h"
 #include "game/Standoff.h"
 #include "game/StandoffProbe.h"
+#include "game/TitleBackgroundGame.h"
 #include "render/ControllerOverlay.h"
 #include "game/VrMenu.h"
 #include "game/PrayerPose.h"
@@ -71,6 +72,7 @@
 #include "render/StereoReproject.h"
 #include "render/ShaderSet.h"
 #include "render/Sparks.h"
+#include "render/TitleGrade.h"
 #include "render/Vignette.h"
 #include "platform/CrashFormat.h"
 #include "platform/CrashGuard.h"
@@ -3644,6 +3646,8 @@ bool TrainingMode() {
 //   no_gadget_meshes_pipeline.txt, no_hud_pipeline.txt);
 // - the comfort vignette after them, only when comfort_vignette.txt or the snap's fade asks for
 //   it (no_vignette_pipeline.txt);
+// - the title's Legends red (title_background.txt, legends with no file) right after the
+//   blit, since the title is the first thing shown (no_title_grade_pipeline.txt);
 // - the debug blit when debug_overlay.txt is first there, and the panel when it is first
 //   drawn (it is not, now);
 // - the window's copies of the sparks and the meshes (window_sparks.txt, for recordings)
@@ -3662,6 +3666,7 @@ struct PipelineMaker {
     bool debugTried = false;
     int nextOverlay = 0;  // into kOverlays; its size when all were tried
     bool vignetteTried = false;  // made after them, and only once a comfort file asks for it
+    bool titleGradeTried = false;  // right after the blit, when the Legends red is wanted
     uint64_t gameShownAt = 0;
     uint64_t lastMadeAt = 0;
     const char* named = nullptr;  // in the progress file until namedUntil
@@ -3777,6 +3782,21 @@ bool MakeVignette() {
     }
     Log("vignette: NOT available, %s failed (0x%08X)", error.step,
         static_cast<unsigned>(error.result));
+    return false;
+}
+
+// The title's background in the Legends red (title_background.txt; render/TitleGrade.h). Not
+// in kOverlays: the title is the first thing the headset shows, so it is made right after
+// the blit, and only when the grade is wanted (legends, the checks matched).
+bool MakeTitleGrade() {
+    titlegrade::Error error;
+    if (titlegrade::Initialize(g_device, g_swapchainFormat, &error)) {
+        Log("title background: the Legends red's pipeline is ready");
+        return true;
+    }
+    Log("title background: the Legends red's pipeline is NOT available, %s failed (0x%08X): "
+        "the title is the game's",
+        error.step, static_cast<unsigned>(error.result));
     return false;
 }
 
@@ -3905,6 +3925,13 @@ void MakePipelines() {
         return;
     }
     if (!g_blitPso) {
+        return;
+    }
+    if (!g_maker.titleGradeTried && titlebg::Wanted() && !g_maker.named) {
+        g_maker.titleGradeTried = true;
+        if (crash::PipelineAllowed("title_grade")) {
+            MakeNamed("title_grade", MakeTitleGrade);
+        }
         return;
     }
     if (!g_maker.debugTried && DebugOverlay()) {
@@ -5128,6 +5155,11 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     // eyes by the caller), so the overlays take this eye's view too.
     const bool reproject = g_reproject && haveGame && !panel;  // bound by the caller
     const bool perEye = stereo || reproject;
+    // The title's background in the Legends red (title_background.txt): while the title world
+    // is loaded, the game's image is drawn again through the grade (render/TitleGrade.h). The
+    // title is never shown from the head; the image is on the floating screen.
+    const bool titleGrade = haveGame && !perEye && titlegrade::Ready() &&
+                            titlebg::GradeNow(g_frames[1].view.vr);
     for (uint32_t eye = 0; eye < 2; ++eye) {
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
         rtv.ptr += static_cast<SIZE_T>(g_rtvFirst[eye] + imageIndex[eye]) * g_rtvSize;
@@ -5206,6 +5238,11 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             FillBody(overlayView, equipmentBody, 2);
             g_list->SetGraphicsRoot32BitConstants(2, 16, equipmentBody, 0);
             g_list->DrawInstanced(3, 1, 0, 0);
+            }
+            if (titleGrade) {
+                // Over the blit's pixels, the same image graded; the root signature is the
+                // grade's from here on (what follows sets its own).
+                titlegrade::Draw(g_list, srv, titlebg::Constants());
             }
             // The proxy body is first-person content: it is only correct when the
             // game image is submitted through the projection layer. Inside the

@@ -43,7 +43,13 @@ background".
 
 **Straight to the title (2026-12-06):** the 24 s boot movie (Sony, the blue PlayStation montage,
 PlayStation Studios, Sucker Punch, Nixxes) is skipped in the boot itself, on with no file
-(`skip_splash.txt`, `off` plays it). See the last section.
+(`skip_splash.txt`, `off` plays it). See "Straight to the title".
+
+**The Legends background (2026-12-06, NOT run in the game yet):** Legends' red menu is the
+island with its own menu mission (`m_lm_menu`), entered through the Legends session, so it
+cannot be the title's backdrop. The mod draws the title in a red-and-black grade of its own in
+the Legends style instead, in the headset only, while the title world is loaded; on with no
+file (`title_background.txt`, `game` keeps the katana in the grass). See the last section.
 
 Build: v1053.9.1110.1020 (`GhostOfTsushima.exe`, 29,413,840 bytes). Static work used pefile
 and capstone on a copy of the exe. The game was not run. Confidence tags: **[static]** means
@@ -960,3 +966,111 @@ length is not known. The `splash: boot state ...` lines give the real numbers.
    the Options screen Left or Right did not change a setting, send the log too (the risk in
    "Options in the corner").
 8. Without the files, the title is the game's again (the rows go back at the next image).
+
+## The Legends background (`title_background.txt`, legends with no file)
+
+The owner (2026-12-06): "Where we at with changing the background of the main menu? Even just
+red, to the Legends background, is good for now." Build v1053.9.1110.1020. The work was static
+(pefile and capstone on a copy of the exe; the names of the packages unpacked earlier). The
+game was not run.
+
+### How the title picks its background [static]
+
+- **The world's name is a global**, `+0x1CF5280`: a refcounted string that a static
+  constructor (`+0x2DA50`) makes from the literal `"ghost_title"` (`+0x112D2A8`). Nothing else
+  writes it. WarpForTitleWorld (`+0x50FB20`) builds a warp request (`+0x9239B0`), gives it the
+  package (`+0x924A50`: the game object's `+0x1E948` if set, else `+0x7B7170`'s pick by the
+  platform value `[+0x149C770 + 0x5C]`: `game.sprig`, or `game_e3.sprig` / `beta.sprig`), the
+  world name from `+0x1CF5280` and the flags `0x200303`, and warps (`+0x918350`).
+- **The time of day, the weather and the camera shot are the world's own data**
+  (`ghost_title.xpps` and its cell `ghost_title_0_0_0.xpps`, in `gapack_misc_g`). The warp
+  passes nothing else, and no native code sets a time, weather or shot for the title. The
+  script descriptors `SET_TIME_OF_DAY` and `SET_WEATHER` have no native function in the
+  registrar's table.
+- `IsTitleWorld` (`+0x50FD50`) compares the game object's `+0x1E9C8` with the name hash of
+  `ghost_title`, as before.
+
+### How Legends gets its red background [static]
+
+- **Legends' menu is not a title world.** It is the main island, world `"tsu"`, with two
+  missions: **`m_lm_menu`** (hash `0x1085E9F04A374F5D`) and **`t_menu`** (`0x11E30490D44`).
+  `+0x864B30` builds that warp: the package from `+0x7B7170`, the world `"tsu"` (`+0x112ED28`),
+  the two missions' hashes pushed into the request's mission list, flags `0x6622011` (`| 0x40`
+  when `m_lm_training` is loaded), then the same warp `+0x918350`. The hashes were matched with
+  the name hash `+0x4E0870` (`title_background_selftest` checks them). `+0x914940` asks whether
+  `m_lm_menu` or `m_lm_training` is loaded, and the Legends session's warp (`UpdateConnection`,
+  `+0x709850`) sets extra flags (`0x2000001`) when its mission is `m_lm_menu`.
+- **It is reached through the Legends session.** The script native `WARP_TO_LOBBY`
+  (`+0xCFA340` -> `+0x86C6E0`) sets the session object's (`+0x3496160`) state to 5
+  (`+0x706B50`, `[+0x1228]`); `REQUEST_ENTER_LEGENDS_MODE` (`+0xCFA250` -> `+0x86B9E0`) sets
+  a flag (`[+0x145]`) on the object it is given. "Legends mode unavailable for the current
+  user, boot to title in an attempt to recover" is the way back.
+- **`m_lm_menu`'s package** (`m_lm_menu.sprig.xpps`, 588 KB, in `gapack_misc_m`) holds
+  "Camera Placer Editor: Multiplayer Menu", the classes' videos (`v_l_warrior_flurry`,
+  `v_l_hunter_sharpshooter`, `v_l_strategist_breathofyakushi`, `v_l_assassin_shadowstrike`),
+  curves and shaders. The red look comes with that mission, in the island [guess, medium: its
+  data is hashed and compressed, the colours were not read].
+- **No UI layer or movie.** `movies/uifullscreen` has five gadget tutorials (`v_t_*`), and the
+  65 `v_l_*` movies in `movies/tutorial` are the classes' skill videos. None is a menu
+  background.
+
+### What could be done, and what the mod does
+
+1. **Warp the title to Legends' world** (the best option, asked for first): not safe. It would
+   load the whole island instead of the 3 s title world, start Legends' own menu mission
+   (its scripts, cameras and the session), and leave the Ghost title's script and menu
+   behind (the title's rows are its script's; see "The background"). It needs the Legends
+   manager and is the Legends mode itself, not a backdrop. Not built.
+2. **Apply Legends' grade or sky** to the title: its grade is data in `m_lm_menu`'s package,
+   loaded only with that mission, and the mod ships no game-derived files. So the mod makes a
+   grade of its own in the Legends style. **This is what is built.**
+3. **A fullscreen UI background:** there is none to play (above).
+
+**What it does:** while the title world is loaded (`[+0x1ED1FD0 + 0x1E9C8]` is
+`ghost_title`'s hash) and the image is on the floating screen (not shown from the head), the
+game's image in the headset is drawn again through a red-and-black grade
+(`shaders/title_grade.hlsl`, `render/TitleGrade.cpp`): its luma, stretched between 0.04 and
+0.85, is mapped along near black, a deep red, the Legends red and a warm white. The dark
+clouds turn to ink and deep red, the grass and the light to Legends red, and the menu's white
+text and its brush-stroke highlight stay near white. Only the headset is changed; the window
+on the monitor keeps the game's image. Nothing is hooked or written in the game: the world's
+hash is read once a headset frame.
+
+- **Checks** at start: IsTitleWorld's 21 bytes (`+0x50FD50`) and its caller's `lea rcx,
+  [game]; call +0x50FD50` (`+0x659EF9`, the call's target checked too). If either differs, the
+  log says `title background: NOT available ...` and the title is the game's.
+- **The pipeline** is made right after the blit (the title is the first thing shown), once,
+  named `title_grade` in the progress file. `no_title_grade_pipeline.txt` leaves it out, as the
+  other overlays, and the mod writes that file itself after a crash in the driver's shader
+  compiler while making it. Safe mode leaves it out.
+- **`title_background.txt`** (a development switch, in the launcher's dev list and the
+  uninstall script): no file, an empty one, or `legends` is the Legends red; **`game`** keeps
+  the katana in the grass. `#` starts a comment; the last word wins. Read once at start.
+- **The log:** `title background: LEGENDS (no title_background.txt: the default ...)` at
+  start, `title background: the Legends red's pipeline is ready`, then `title background: the
+  title world is up: its image in the headset in the Legends red at N s since the launch` and
+  `... the Legends red is off ...` when the title goes.
+- **Also red:** the loading screen after Start while the title world is still loaded (about
+  6 s in bout 191), and the title again after Quit to title. The pause menu is never red (the
+  island is loaded).
+- The pure part is [`src/game/TitleBackground.h`](../src/game/TitleBackground.h) (the file,
+  the hashes, the grade, when it is drawn); the game side is
+  [`src/game/TitleBackgroundGame.cpp`](../src/game/TitleBackgroundGame.cpp).
+  `title_background_selftest` checks them and draws the grade on the software device (DXIL and
+  DXBC) against the CPU's.
+
+### What the owner should check (headset, about a minute)
+
+1. No file needed (legends by default). Start the game from the launcher, in the headset.
+2. **Expected:** on the floating screen, the title in red and black: the storm clouds dark red
+   and black, the katana and the grass Legends red, START, LOAD GAME and QUIT GAME still white
+   and readable, the highlight's brush stroke white. The monitor's window shows the game's
+   own grey-green title.
+3. Pick **Start**: the loading screen may be red for a few seconds, then the game is in its
+   own colours. Open the pause menu: its own colours.
+4. In `tsushimavr.log`: `title background: LEGENDS ...`, `pipeline: title_grade made`,
+   `title background: the title world is up ...` and, after Start, `... the Legends red is
+   off ...`.
+5. The way back: write `game` in `title_background.txt` in the game folder and start again:
+   the katana in the grass as before (`title background: the game's (title_background.txt
+   ...)`). Then delete the file.
