@@ -929,7 +929,8 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
     float q[4];
     in.tracked = g_handPoseValid[0].load(std::memory_order_relaxed) &&
                  g_handPoseValid[1].load(std::memory_order_relaxed) &&
-                 HandPose(0, in.bowHand, q) && HandPose(1, in.drawHand, q);
+                 HandPose(0, in.bowHand, in.bowTurn) && HandPose(1, in.drawHand, q);
+    in.turnKnown = in.tracked;  // the left grip's turn: the bow's stave (BowNock.h)
     in.now = now;
     const bowgrips::Output out = machine.Update(config, gripConfig, in);
 
@@ -1040,8 +1041,10 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
             break;
         case bowgrips::Event::ArrowMissed:
             if (gripConfig.quiver == bowgrips::Quiver::None) {
-                Log("bow: RG pressed with hands %.0f cm apart: not at the string (within %.0f "
-                    "cm nocks)", cm, config.nockRadius * 100.0f);
+                Log("bow: NOCK MISSED: RG pressed with hands %.0f cm apart: not at the string "
+                    "(within %.0f cm of the rest and %.0f deg of square nocks; snap %d)", cm,
+                    (gripConfig.nock.snap ? gripConfig.nock.zone : config.nockRadius) * 100.0f,
+                    gripConfig.nock.angle, gripConfig.nock.snap ? 1 : 0);
                 PulseHand(1, 0.5f, 25000000);
                 secondBuzz[1] = now + 90;
             } else {
@@ -1049,9 +1052,24 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
             }
             break;
         case bowgrips::Event::Nocked:
-            Log("bow: nocked, hands %.0f cm apart", cm);
-            PulseHand(1, 0.35f, 15000000);
-            PulseHand(0, 0.2f, 15000000);
+            // The lock: a clear tick in both hands (bow_nock.txt; it was 0.35 and 0.2 for
+            // 15 ms, the right hand's hard to tell from the quiver's).
+            if (gripConfig.nock.snap) {
+                Log("bow: nocked, hands %.0f cm apart, the arrow %.0f cm from the rest (within "
+                    "%.0f snaps), %.0f deg off square to the bow (within %.0f); the draw starts "
+                    "at %.0f cm", cm, out.nockCm, gripConfig.nock.zone * 100.0f, out.nockAngle,
+                    gripConfig.nock.angle, out.drawFrom * 100.0f);
+            } else {
+                Log("bow: nocked, hands %.0f cm apart (snap 0: within %.0f), %.0f deg off "
+                    "square to the bow", cm, config.nockRadius * 100.0f, out.nockAngle);
+            }
+            PulseHand(1, 0.7f, 25000000);
+            PulseHand(0, 0.6f, 25000000);
+            break;
+        case bowgrips::Event::NockRefused:
+            Log("bow: NOCK MISSED: the arrow %.0f cm from the rest (within %.0f) but %.0f deg off "
+                "square to the bow (within %.0f takes it): along the stave", out.nockCm,
+                gripConfig.nock.zone * 100.0f, out.nockAngle, gripConfig.nock.angle);
             break;
         case bowgrips::Event::Drawing:
             Log("bow: drawn %.0f cm: RT down", cm);
@@ -1074,7 +1092,15 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
                 config.drawStart * 100.0f);
             break;
         case bowgrips::Event::Dropped:
-            Log("bow: RG let go of the arrow before it was nocked (hands %.0f cm apart)", cm);
+            if (out.bow && out.nockCm >= 0.0f) {
+                Log("bow: NOCK MISSED: RG let go of the arrow before it was nocked (hands %.0f "
+                    "cm apart; the nearest it came was %.0f cm from the rest, %.0f deg off "
+                    "square to the bow; within %.0f cm and %.0f deg nocks)", cm, out.nockCm,
+                    out.nockAngle, gripConfig.nock.zone * 100.0f, gripConfig.nock.angle);
+            } else {
+                Log("bow: RG let go of the arrow before it was nocked (hands %.0f cm apart%s)",
+                    cm, out.bow ? "" : ", the bow not held");
+            }
             break;
         case bowgrips::Event::None:
             break;

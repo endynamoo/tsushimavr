@@ -231,7 +231,7 @@ inline constexpr Control kControls[] = {
      Hand::Left, Part::Grip, Spot::LeftShoulder, Motion::None, L"vr_bow.txt", Status::New, Default::On, L"take-bow.gif"},
     {Group::Bow, L"Take arrow", L"Right grip at right hip", L"None",
      Hand::Right, Part::Grip, Spot::RightHip, Motion::None, L"vr_bow.txt", Status::Changing, Default::On, L"take-arrow.gif"},
-    {Group::Bow, L"Draw bow", L"Arrow to the string, pull", L"RT",
+    {Group::Bow, L"Draw bow", L"Arrow near the bow, pull", L"RT",
      Hand::Right, Part::Grip, Spot::None, Motion::Back, L"vr_bow.txt", Status::New, Default::On, L"draw.gif"},
     {Group::Bow, L"Aim", L"Point the bow", L"Right stick",
      Hand::Left, Part::Grip, Spot::None, Motion::Push, L"vr_bow.txt", Status::New, Default::On, L"aim.gif"},

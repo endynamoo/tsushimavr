@@ -128,7 +128,7 @@ Then look at every new clip before it ships (a log event is not always a good pi
 |---|---|---|---|
 | Take bow | Left grip behind left shoulder | `take-bow.gif` | Left hand behind the left shoulder, grip: the bow comes out. |
 | Take arrow | Right grip at right hip | `take-arrow.gif` | Right hand to the right hip, grip: an arrow. (Wait for the quiver at the lower back.) |
-| Draw bow | Arrow to the string, pull | `draw.gif` | Arrow to the string, pull back to the face. |
+| Draw bow | Arrow near the bow, pull | `draw.gif` | Arrow to the string, pull back to the face. |
 | Aim | Point the bow | `aim.gif` | Point the drawn bow at a target. |
 | Shoot | Let go of the arrow | `shoot.gif` | Let go of the arrow: it flies into an enemy. |
 | Put bow away | Let go of the bow | `put-bow-away.gif` | Let go of the bow: it goes back on the shoulder. |

@@ -228,6 +228,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
     static const std::vector<const wchar_t*> all = {
         L"aim_target.txt", L"auto_center.txt", L"body_test.txt", L"body_yaw.txt",
         L"bow_grips.txt", L"camera_pitch.txt",
+        L"bow_nock.txt",  // the easy nock: zone, angle, snap; on without it (BowNock.h)
         L"grab_prefer.txt",  // the grabs' weights: nearness, the palm's way (GrabChoice.h)
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
         L"camera_reset.txt", L"camera_target.txt", L"camera_yaw.txt",

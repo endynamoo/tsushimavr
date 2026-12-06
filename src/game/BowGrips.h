@@ -9,8 +9,9 @@
 //                  anywhere puts it away (LT up), as the right grip keeps the sword
 //   an arrow       the right grip at the quiver (the game's quiver at his right hip, or
 //                  behind the right shoulder) takes an arrow into the right hand
-//   nock           the arrow hand within 20 cm of the bow hand: a tick in the right hand. The
-//                  arrow then locks onto its line, between the left index and middle fingers
+//   nock           the arrow hand within 32 cm of the arrow rest, its line within 65 degrees
+//                  of square to the bow (BowNock.h, bow_nock.txt): a tick in both hands. The
+//                  arrow then snaps onto its line, between the left index and middle fingers
 //                  (ArrowNock.h, with vr_bow.txt's 7th number 3)
 //   draw           pull back: past 28 cm the mod holds RT (the game's draw), 60 cm is full;
 //                  the string's middle follows the right hand (StringFinder, PullString), and
@@ -28,6 +29,7 @@
 #include <cmath>
 #include <cstdint>
 
+#include "game/BowNock.h"
 #include "game/TorsoGadgets.h"
 #include "game/VrBow.h"
 
@@ -74,6 +76,8 @@ struct Config {
     // 13 cm to the side at a 60 cm draw, the spread from the chin to the ear, before the
     // arrow stops turning; 0 keeps it on the bow's line, 90 lets it go anywhere.
     float pivot = 12.0f;
+    // The nock (bow_nock.txt, BowNock.h): its zone, angle and snap.
+    bownock::Config nock;
 };
 
 // bow_grips.txt: "<quiver 0 hip / 1 shoulder / 2 none> <bow reach cm> <quiver reach cm>
@@ -282,6 +286,7 @@ enum class Event {
     ArrowMissed,   // the right grip took no arrow (`refusal`; without the bow it reaches the
                    // game)
     Nocked,
+    NockRefused,   // the arrow hand came into the nock zone along the stave (`nockAngle`)
     Drawing,       // RT down
     Full,
     Loose,         // the right grip let go past the draw: RT up, the game shoots
@@ -298,6 +303,7 @@ inline const char* EventName(Event event) {
         case Event::TookArrow: return "took an arrow";
         case Event::ArrowMissed: return "arrow missed";
         case Event::Nocked: return "nocked";
+        case Event::NockRefused: return "nock refused";
         case Event::Drawing: return "drawing";
         case Event::Full: return "full";
         case Event::Loose: return "loose";
@@ -313,6 +319,8 @@ struct Input {
     bool tracked = false;    // both hands
     float bowHand[3] = {};   // metres, any space
     float drawHand[3] = {};
+    float bowTurn[4] = {0.0f, 0.0f, 0.0f, 1.0f};  // the bow hand's grip turn (x, y, z, w)
+    bool turnKnown = false;
     uint64_t now = 0;        // ms
 };
 
@@ -333,14 +341,22 @@ struct Output {
     uint64_t heldMs = 0;     // with Loose: how long RT was held
     Refusal refusal = Refusal::None;  // with BowMissed and ArrowMissed
     bool swordOut = false;   // with TookBow and TookArrow: the sword was in his hand
+    // The nock (BowNock.h): with Nocked and NockRefused, now; with Dropped, the nearest the
+    // arrow came while the bow was held (`nockCm` -1 if it never was).
+    float nockCm = -1.0f;
+    float nockAngle = 0.0f;
+    float drawFrom = 0.0f;   // m between the wrists where the draw (RT) starts
 };
 
 class Grips {
 public:
     Output Update(const vrbow::Config& bowConfig, const Config& config, const Input& in) {
         Output out;
+        bownock::Check nock;
         if (in.tracked) {
             apart_ = Distance(in.drawHand, in.bowHand);
+            nock = bownock::Measure(config.nock, bowConfig.nockRadius, in.bowHand, in.bowTurn,
+                                    in.turnKnown, in.drawHand);
         }
         const bool pressed[2] = {in.grip[0] && !was_[0], in.grip[1] && !was_[1]};
         const bool released[2] = {!in.grip[0] && was_[0], !in.grip[1] && was_[1]};
@@ -380,7 +396,7 @@ public:
 
         // The right grip: an arrow.
         if (pressed[1] && !arrow_) {
-            const bool atString = bow_ && in.tracked && apart_ <= bowConfig.nockRadius;
+            const bool atString = bow_ && in.tracked && nock.nock;
             if (config.quiver == Quiver::None) {
                 if (atString) {
                     arrow_ = true;
@@ -424,6 +440,8 @@ public:
                 out.event = Event::LetDown;
             } else {
                 out.event = Event::Dropped;
+                out.nockCm = closest_ >= 0.0f ? closest_ * 100.0f : -1.0f;
+                out.nockAngle = closestAngle_;
             }
         }
         rightTaken_ = rightTaken_ && in.grip[1];
@@ -437,12 +455,22 @@ public:
         } else if (stage_ == vrbow::Stage::Idle) {
             stage_ = vrbow::Stage::Ready;  // the bow came to an arrow already in the hand
         } else if (stage_ == vrbow::Stage::Ready) {
-            if (in.tracked && apart_ <= bowConfig.nockRadius && out.event == Event::None) {
+            if (in.tracked && (closest_ < 0.0f || nock.distance < closest_)) {
+                closest_ = nock.distance;
+                closestAngle_ = nock.angle;
+            }
+            if (in.tracked && nock.nock && out.event == Event::None) {
                 stage_ = vrbow::Stage::Nocked;
                 out.event = Event::Nocked;
+            } else if (in.tracked && nock.inZone && !nock.angleOk && !refused_ &&
+                       out.event == Event::None) {
+                out.event = Event::NockRefused;  // once each time it comes into the zone
             }
+            refused_ = in.tracked ? nock.inZone && !nock.angleOk : refused_;
         } else if (stage_ == vrbow::Stage::Nocked) {
-            if (apart_ >= bowConfig.drawStart && out.event == Event::None) {
+            nearest_ = std::fmin(nearest_, apart_);
+            if (apart_ >= bownock::DrawStart(bowConfig.drawStart, nearest_) &&
+                out.event == Event::None) {
                 stage_ = vrbow::Stage::Drawing;
                 out.event = Event::Drawing;
                 rtDown_ = true;
@@ -476,6 +504,20 @@ public:
         out.holdRT = rtDown_;
         out.takeLeft = bow_ || leftTaken_;
         out.takeRight = bow_ || rightTaken_;
+        if (out.event == Event::Nocked) {
+            nearest_ = apart_;
+        }
+        if (out.event == Event::Nocked || out.event == Event::NockRefused) {
+            out.nockCm = nock.distance * 100.0f;
+            out.nockAngle = nock.angle;
+        }
+        if (!bow_ || !arrow_ || stage_ != vrbow::Stage::Ready) {
+            closest_ = -1.0f;  // a new arrow, or the bow, measures afresh
+            refused_ = false;
+        }
+        out.drawFrom = stage_ == vrbow::Stage::Nocked
+                           ? bownock::DrawStart(bowConfig.drawStart, nearest_)
+                           : bowConfig.drawStart;
         out.apart = apart_;
         return out;
     }
@@ -497,6 +539,10 @@ private:
     uint64_t releaseAt_ = 0;
     float apart_ = 0.0f;
     float most_ = 0.0f;
+    float nearest_ = 0.0f;       // m between the wrists, the nearest since the nock
+    float closest_ = -1.0f;      // m, the nearest to the nock while ready with an arrow
+    float closestAngle_ = 0.0f;  // degrees off square there
+    bool refused_ = false;       // in the zone, refused for the angle (said once)
 };
 
 // ---------------------------------------------------------------------------------------
