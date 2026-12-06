@@ -600,11 +600,14 @@ void TestGripPoses() {
         {{41, 46, 86}, {63, 81, 40}, {70, 71, 35}, {80, 57, 33}, {18, 34, 37}},
         {{61, 61, 50}, {74, 51, 51}, {82, 40, 51}, {79, 17, 59}, {16, 52, 60}},
         {{23, 50, 55}, {31, 69, 33}, {34, 59, 33}, {42, 31, 24}, {0, 20, 40}},
-        {{30, 45, 30}, {35, 50, 30}, {40, 55, 35}, {45, 55, 40}, {10, 25, 30}}};
+        {{30, 45, 30}, {35, 50, 30}, {40, 55, 35}, {45, 55, 40}, {10, 25, 30}},
+        // Not measured: the arrow pinched, and the string hooked (ArrowHand.h).
+        {{35, 65, 30}, {45, 70, 35}, {55, 75, 35}, {65, 75, 35}, {25, 20, 15}},
+        {{15, 85, 55}, {15, 90, 55}, {45, 85, 45}, {60, 85, 45}, {10, 10, 10}}};
     // The base of the left thumb, in the hand's space. The scabbard's is wrapped.
     const float along[2][3] = {{0.789f, 0.570f, -0.230f}, {0.731f, 0.564f, -0.385f}};
     const float hinge[2][3] = {{0.614f, -0.721f, 0.322f}, {0.628f, -0.776f, 0.055f}};
-    const int sides[kGripCount] = {1, 0, 0, 0};
+    const int sides[kGripCount] = {1, 0, 0, 0, 1, 1};
     for (int g = 0; g < kGripCount; ++g) {
         const int side = sides[g];
         for (const float start : {0.0f, 0.5f, 1.0f}) {
