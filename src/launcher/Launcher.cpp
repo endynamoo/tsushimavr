@@ -34,6 +34,8 @@ using std::max;
 using std::min;
 }  // namespace Gdiplus
 #include <gdiplus.h>
+#include <knownfolders.h>
+#include <shlobj.h>
 
 #include "core/ModSwitches.h"
 #include "core/LaunchProgress.h"
@@ -515,7 +517,12 @@ struct State {
     std::wstring updateSeen;    // the last release the launcher showed (an update is shown once)
     bool controlsSeen = false;  // Don't show again was ticked on the Controls page (ControlsTable.h ShowOnStart)
     bool autoUpdate = false;    // Auto update: install a newer release by itself (Installer.h DecideAuto)
+    int savesWarned = 0;        // the save-breaking warning shown and accepted (kSavesWarning)
 };
+
+// The owner (2026-12-05): from 0.2 on the mod changes the game's progress and keeps its own save,
+// so saves can break. Shown once before a VR Play; raise it to show it again after a bigger change.
+constexpr int kSavesWarning = 1;
 
 void LoadState(State* s) {
     s->flat = Exists(s->game + modswitch::kFlatFile);
@@ -538,6 +545,7 @@ void LoadState(State* s) {
         else if (key == "flat_profile") s->flatProfile = ProfileFrom(value, FlatProfile());
         else if (key == "advanced") s->advanced = value == L"1";
         else if (key == "skip_launcher") s->skipLauncher = value == L"1";
+        else if (key == "saves_warning") s->savesWarned = _wtoi(value.c_str());
         else if (key == "update_seen") s->updateSeen = value;
         else if (key == controls::kSeenKey) s->controlsSeen = controls::SeenFromLine(line.c_str());
         else if (key.rfind("original.", 0) == 0) {
@@ -552,6 +560,7 @@ bool SaveState(const State& s) {
     text += "flat_profile=" + Utf8(ProfileText(s.flatProfile)) + "\n";
     text += std::string("advanced=") + (s.advanced ? "1" : "0") + "\n";
     text += std::string("skip_launcher=") + (s.skipLauncher ? "1" : "0") + "\n";
+    if (s.savesWarned > 0) text += "saves_warning=" + std::to_string(s.savesWarned) + "\n";
     text += installer::AutoUpdateLine(s.autoUpdate);
     if (!s.updateSeen.empty()) text += "update_seen=" + Utf8(s.updateSeen) + "\n";
     text += controls::SeenLine(s.controlsSeen);
@@ -2759,11 +2768,51 @@ bool Save(bool quiet) {
 }
 
 // forceSafe: the safe mode launcher's Safe mode start (the extras off for this one start).
+// The game's save folder: Documents (OneDrive's when it moves Documents) \ the game's folder.
+std::wstring SaveFolder() {
+    PWSTR docs = nullptr;
+    std::wstring folder;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs)) && docs) {
+        folder = std::wstring(docs) + L"\\Ghost of Tsushima DIRECTOR'S CUT";
+    }
+    if (docs) CoTaskMemFree(docs);
+    return folder;
+}
+
+// Once (per kSavesWarning), before a VR start: the mod can break saves from here on. True: play.
+bool AcceptSavesWarning() {
+    if (g_state.savesWarned >= kSavesWarning) return true;
+    const std::wstring folder = SaveFolder();
+    for (;;) {
+        const std::wstring text =
+            std::wstring(L"From here on, TsushimaVR can break your saves.\n\n"
+                         L"The coming updates change the game's own progress (they complete story tasks, "
+                         L"free and retake villages) and keep their own save beside the game's.\n\n"
+                         L"Back up your save folder first, and play the mod on a fresh save slot, not "
+                         L"your main playthrough.\n\n") +
+            (folder.empty() ? std::wstring() : L"Your saves: " + folder + L"\n\n") +
+            L"Yes: I've backed up, play.\nNo: open the save folder.\nCancel: not now.";
+        const int answer = MessageBoxW(g_window, text.c_str(), L"TsushimaVR: your saves",
+                                       MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON2);
+        if (answer == IDYES) {
+            g_state.savesWarned = kSavesWarning;
+            if (!g_state.game.empty()) SaveState(g_state);
+            return true;
+        }
+        if (answer == IDNO && !folder.empty()) {
+            ShellExecuteW(g_window, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            continue;  // ask again once they have looked
+        }
+        return false;
+    }
+}
+
 void Play(bool forceSafe = false) {
     if (GameRunning()) {
         Message(L"The game is already running.");
         return;
     }
+    if (g_preset != Preset::Flat && !AcceptSavesWarning()) return;
     ShowStatus();
     // RivaTuner and the like hook the game's Present as the mod does.
     g_system.clashes = sysinfo::FindClashes(RunningPrograms());
