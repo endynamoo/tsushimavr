@@ -3671,7 +3671,19 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         }
     }
     float health = 1.0f;
-    const bool dead = jin && ReadValue(jin + kHealth, &health) && health <= 0.0f;
+    int32_t life = 0;
+    const bool healthRead = jin && ReadValue(jin + kHealth, &health);
+    const bool lifeRead = jin && ReadValue(jin + gamemove::kLifeState, &life);
+    const bool dead = healthRead && gamemove::JinDead(lifeRead, life, health);
+    static int32_t lastLife = 0;
+    static bool lastNoHealth = false;
+    const bool noHealth = healthRead && !(health > 0.0f);
+    if (lifeRead && (life != lastLife || noHealth != lastNoHealth)) {
+        Log("real hit: Jin's life state %d, health %.1f%s", life, health,
+            noHealth && !dead ? " (no health, but not dead: downed, his sword stays)" : "");
+    }
+    lastLife = lifeRead ? life : lastLife;
+    lastNoHealth = noHealth;
     if (g_dead.exchange(dead, std::memory_order_relaxed) != dead) {
         Log("real hit: Jin is %s", dead ? "dead: no hits, and his right hand lets go" : "alive");
     }
