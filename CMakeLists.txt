@@ -470,6 +470,19 @@ set_target_properties(lean_body_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the cap over Jin's neck opening (src/game/CollarCap.h,
+# docs/LEAN-AND-BODY.md). Run:
+#   build\bin\collar_cap_selftest.exe
+add_executable(collar_cap_selftest tests/collar_cap_selftest.cpp)
+target_include_directories(collar_cap_selftest PRIVATE src)
+target_compile_options(collar_cap_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(collar_cap_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(collar_cap_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the view in the game's own moves (header only). Run:
 #   build\bin\move_view_selftest.exe
 add_executable(move_view_selftest tests/move_view_selftest.cpp)

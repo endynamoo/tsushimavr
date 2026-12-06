@@ -110,3 +110,59 @@ on his head (as without room scale) instead of his body leaning under it.
 
 Not covered: the room scale still does not follow while the stick moves Jin; making it follow
 (or recentre) after a run would take the drift away at its source.
+
+## The collar hole (bout 183, with footage)
+
+`bout183_marks_1to3.png` (marks 1 to 3, the 3 s before each; `bout183_part1.mp4`, 60 fps):
+looking down while walking on a path (the log: `gaze-cam` -40 to -68 degrees at marks 2 and 3),
+the player sees into Jin's chest armour from above. The armour's neck opening is open, and the
+hollow inside of the torso, the shoulder-guard rings and the belt show through it as a dark
+cavity, where a real body would show the chest's front and the tops of the shoulders.
+
+The cause (high confidence for the opening, medium for the exact numbers):
+
+- **The opening is open because the head is hidden.** `CollapseHead` (camlock's `hidden=` count
+  climbs every image) scales joints 17 to 493 (skull, face, hair, helmet, mask) to 1e-4 onto the
+  neck base, joint 12. The head mesh's neck goes with them, and the body's armour is a shell
+  with nothing inside it at the neck. `eye_sphere_hide.txt` (off by default) hides only what
+  reaches into the eye's sphere, but looking down that is the neck as well. NearCull.h (the
+  saddle and the game's moves only) hides joints near the eye; it does not close the opening.
+- **The eye sits over it.** The anchor is his head joint plus `eye_offset.txt` (0 forward, 8 up):
+  about 23 cm over joint 12 and not in front of it, where real eyes are about 10 cm in front of
+  the neck. Pitching down, the player's own neck brings the view about 7 cm forward and 16 cm
+  down at 60 degrees (the neck model, 10.5 back and 14.7 down), so the eye ends up a few cm in
+  front of joint 12 and 5 to 10 cm over it: right over the opening. The eye's guard
+  (`guard_low` 10) allows that, and in bout 183 it acted in 40 of 116 images around mark 2 while
+  the game's crouch came and went (`anchor: ... crouch, up to 25.4 cm from its target`).
+- His shadows cannot be kept by editing joints: the pose buffer feeds every pass, shadows too
+  (HEAD-SHADOW-PLAN.md section 2). So the head is missing from his shadow today, and hiding the
+  collar's joints would take theirs too.
+
+The fix (stage a, `collar.txt`, on by default): **a cap over the opening**, drawn with the gadget
+meshes (render/GadgetMesh.h) after his body's occluders: a dark flat dome (`kCollarCap`, a unit
+ball scaled 7.5 x 7.5 x 3 cm) on joint 12, 1 cm up his chest, in his chest's axes. Only the
+player's view has it (the mod's own draw, after the game's frame), so his shadows are as they
+were. Faces turned away are not drawn, so from under or inside it shows nothing; his arms and
+hands in front of it hide it (the occluders). It is shown only while his head is hidden and his
+body is not (thatch, the saddle's hide), and with the gadget meshes on (`no_gadget_meshes.txt`
+off it). The gadget meshes do not have the game's depth yet, so the cap is drawn over whatever is
+behind it: near the opening's front rim it may cover a sliver of the armour.
+
+```
+off 1          no cap (as before)
+radius 7.5     cm, across
+height 3       cm, its half height
+up 1           cm from joint 12 up his chest
+forward 0      cm from joint 12 along his chest's forward
+```
+
+Logged: `collar: the cap over Jin's neck opening ON/OFF (...)` when collar.txt is read, and
+`collar: ... SHOWN` or `not shown: <why>` when that changes. Pure math in `src/game/CollarCap.h`,
+tested in `tests/collar_cap_selftest.cpp`.
+
+In the headset: look down while standing and while walking. The dark cavity, the rings and the
+belt inside should be gone, with a dark matte patch where the neck would be. Check its size (too
+small: the rings show at its edge; too large: it covers the armour's front rim) and tune
+`radius`/`up` in collar.txt. Check that the hands pass in front of it, and that it is not seen
+looking ahead. The next stage (docs/BODY-CULL-PLAN.md) brings the head back and culls in the view
+only.

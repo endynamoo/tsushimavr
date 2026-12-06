@@ -80,6 +80,7 @@
 #include "game/NativeTurn.h"
 #include "game/NativeStep.h"
 #include "game/NearCull.h"
+#include "game/CollarCap.h"
 #include "game/ViewNear.h"
 #include "game/HitLog.h"
 #include "game/HorseSword.h"
@@ -1092,6 +1093,11 @@ std::mutex g_leanBodyMutex;
 leanbody::Settings g_leanBody;
 std::atomic<float> g_leanWanted[2]{};   // the player's lean before the limit (logged)
 std::atomic<float> g_leanShare{1.0f};   // the share kept at his speed (logged)
+
+// collar.txt (CollarCap.h): the cap over his neck opening while his head is hidden.
+std::mutex g_collarMutex;
+collarcap::Settings g_collar;
+std::atomic<bool> g_jinHiddenNow{false};  // the whole body hidden (thatch, the saddle's hide)
 
 leanbody::Settings LeanBodySettings() {
     std::lock_guard lock(g_leanBodyMutex);
@@ -3318,7 +3324,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     bool leftTracked, const float eye[3],
                     const nativedraw::SwordDraw::Output& draw, const float world[16],
                     const nativearms::HandTarget hands[2], const bool handsTracked[2],
-                    const float* elbow);
+                    const float* elbow, const float* neck);
 
 // Where the controllers' grips are on the horse, for the reins (reins.txt, Reins.h): in the
 // horse's frame (Jin's model space turned by his heading minus the horse's), from his root,
@@ -5344,8 +5350,16 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         const float* elbow = elbowRead ? elbowAt : nullptr;
         const torsogadgets::Body body = BodyAnchors(chest, torso, leftHand, tracked[0], elbow);
         MeasureBowReach(world, wrists, frame.valid, body, eye, draw);  // vr_bow.txt, the grips
+        // His neck base (joint 12) for the collar's cap (collar.txt, CollarCap.h).
+        float neckJoint[16]{};
+        const bool neckRead =
+            count > nativespine::kNeckBase &&
+            ReadFloats(joints + nativespine::kNeckBase * 0x40, neckJoint, 16) &&
+            std::isfinite(neckJoint[12]) && std::isfinite(neckJoint[13]) &&
+            std::isfinite(neckJoint[14]);
         MeasureGadgets(chest, torso, gripsAt, frame.valid, leftHand, tracked[0], eye, draw,
-                       world, targets, tracked, elbow);  // torso_gadgets.txt
+                       world, targets, tracked, elbow,
+                       neckRead ? neckJoint + 12 : nullptr);  // torso_gadgets.txt
         MeasureReins(world, chest, gripsAt, frame.valid);  // reins.txt
     }
     // With the sword in his hand, the left arm waits for it. A held scabbard needs it now.
@@ -7575,6 +7589,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         float up[3]{}, root[3]{};
         const Stance stance = TurnJin(job, joints, count, frame);
         hidden = stance.hidden;
+        g_jinHiddenNow.store(hidden, std::memory_order_relaxed);
         if (PoseJinSpine(job, joints, count, frame, stance.turn, stance.stride,
                          stance.control, stance.speed, &drop, up, root) &&
             g_legFollow.load(std::memory_order_relaxed)) {
@@ -7582,6 +7597,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
             StepJinFeet(joints, count, up, stance);
         }
     } else {
+        g_jinHiddenNow.store(false, std::memory_order_relaxed);
         g_bodyTurn.store(0.0f, std::memory_order_relaxed);
         g_upright.store(0.0f, std::memory_order_relaxed);
         g_control.store(1.0f, std::memory_order_relaxed);
@@ -9833,7 +9849,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     bool leftTracked, const float eye[3],
                     const nativedraw::SwordDraw::Output& draw, const float world[16],
                     const nativearms::HandTarget hands[2], const bool handsTracked[2],
-                    const float* elbow) {
+                    const float* elbow, const float* neck) {
     namespace tg = torsogadgets;
     LightDropped(grips, valid, world);
     const tg::Config config = xr::GadgetConfig();
@@ -10190,6 +10206,42 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             tube(body.hips, body.chest, 11.0f);
         }
         const int occluders = count;
+        // The collar's cap (collar.txt, CollarCap.h): after the occluders, so his arms and
+        // hands in front of it hide it. Only while his head is hidden and his body is not.
+        int capped = 0;
+        {
+            collarcap::Settings collar;
+            {
+                std::lock_guard collarLock(g_collarMutex);
+                collar = g_collar;
+            }
+            const bool want = meshes && collar.on && neck != nullptr &&
+                              g_hideHead.load(std::memory_order_relaxed) &&
+                              !g_jinHiddenNow.load(std::memory_order_relaxed) &&
+                              count < gadgetmesh::kMostShown;
+            gadgetmesh::Placed cap;
+            cap.shape = gadgetmesh::kCollarCap;
+            if (want && collarcap::Place(collar, neck, body.forward, body.left, body.up,
+                                         cap.origin, cap.x, cap.y, cap.z)) {
+                PlacedToWorld(world, &cap);
+                shown[count++] = cap;
+                capped = 1;
+            }
+            static int lastCapped = -1;
+            if (capped != lastCapped) {
+                Log("collar: the cap over Jin's neck opening %s (radius %.1f cm, half height "
+                    "%.1f cm, %.1f cm up, %.1f cm forward of joint 12)%s",
+                    capped ? "SHOWN" : "not shown", collar.radius, collar.height, collar.up,
+                    collar.forward,
+                    capped        ? ""
+                    : !collar.on  ? ": collar.txt has it off"
+                    : !meshes     ? ": no_gadget_meshes.txt"
+                    : !neck       ? ": his neck base was not read"
+                    : !g_hideHead.load(std::memory_order_relaxed) ? ": his head is shown"
+                                                                    : ": his body is hidden");
+                lastCapped = capped;
+            }
+        }
         for (int i = 0; meshes && i < tg::kItems && count < gadgetmesh::kMostShown; ++i) {
             const int shape = MeshShape(tg::kPlaces[i].item);
             if (shape < 0 || !tg::kPlaces[i].built) {
@@ -10243,7 +10295,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         if (count != lastCount || static_cast<int>(held[0]) != lastHeld[0] ||
             static_cast<int>(held[1]) != lastHeld[1]) {
             Log("gadget meshes: %d shown (and %d of his body's occluders)%s%s%s",
-                count - occluders, occluders, meshes ? "" : " (no_gadget_meshes.txt)",
+                count - occluders - capped, occluders, meshes ? "" : " (no_gadget_meshes.txt)",
                 held[0] != tg::Item::None ? ", one in the left hand" : "",
                 held[1] != tg::Item::None ? ", one in the right hand" : "");
             lastCount = count;
@@ -14531,6 +14583,30 @@ void ControlThread() {
                     settings.on ? "ON" : "OFF (as before)", settings.maxLean, settings.fadeStart,
                     settings.fadeEnd, settings.ease, settings.on && settings.guard ? "on" : "off",
                     settings.guardBack, settings.guardSide, settings.guardLow);
+            }
+        }
+        // collar.txt: the cap over Jin's neck opening while his head is hidden
+        // (game/CollarCap.h, docs/LEAN-AND-BODY.md). On without it.
+        {
+            std::string text;
+            {
+                std::ifstream file(g_dir + L"collar.txt");
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            }
+            const collarcap::Settings settings = collarcap::Parse(text);
+            static bool said = false;
+            bool changed = false;
+            {
+                std::lock_guard lock(g_collarMutex);
+                changed = std::memcmp(&g_collar, &settings, sizeof(settings)) != 0 || !said;
+                g_collar = settings;
+                said = true;
+            }
+            if (changed) {
+                Log("collar: the cap over Jin's neck opening %s (radius %.1f cm, half height "
+                    "%.1f cm, %.1f cm up, %.1f cm forward of joint 12; collar.txt)",
+                    settings.on ? "ON" : "OFF (as before)", settings.radius, settings.height,
+                    settings.up, settings.forward);
             }
         }
         // eye_offset.txt: "<forward> <up>" in cm from the head joint to the eyes.
