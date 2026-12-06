@@ -84,6 +84,47 @@ private:
     float t_ = 0.0f;
 };
 
+// The game's prompt line in a fight (hud::PromptPart, bout 202). In a fight the eyes are clean,
+// so "LOW HEALTH! PRESS (+) TO HEAL." and "PRESS (+) TO SPEND 3 RESOLVE TO REVIVE." were
+// nowhere: Jin lay downed for 10 s (00:04:16.5 to 00:04:26.1) and the player could not see how
+// to get up. The line is shown on a quad of its own while Jin needs it: downed (the game's life
+// state 2, or no health while not dead) or low on health. The game says "low" at 40 and at 1 of
+// his 200 (bout 202), so low is at or under kLowHealth of the most health seen; the most is at
+// least kStartHealth, Jin's health at the start of the game, so a save loaded hurt is not taken
+// for full.
+inline constexpr float kLowHealth = 0.3f;
+inline constexpr float kStartHealth = 200.0f;
+inline constexpr int kLifeDowned = 2;  // gamemove::kDowned
+inline constexpr int kLifeDead = 3;    // gamemove::kDead
+
+class PromptLine {
+public:
+    // healthRead / lifeRead: whether those were read this time.
+    bool Update(bool healthRead, float health, bool lifeRead, int life) {
+        const bool known = healthRead && std::isfinite(health);
+        if (known && health > most_) most_ = health;
+        const bool dead = lifeRead && life == kLifeDead;
+        const bool downed = lifeRead && life == kLifeDowned;
+        const bool low = known && health <= kLowHealth * most_;  // no health too
+        need_ = !dead && (downed || low);
+        return need_;
+    }
+    bool need() const { return need_; }
+    float most() const { return most_; }
+
+private:
+    float most_ = kStartHealth;
+    bool need_ = false;
+};
+
+// The prompt line's share on its quad: only where the eyes do not show the game's UI (the
+// world UI's share is `uiShare`), times its own eased want.
+inline float PromptShare(float uiShare, float wanted) {
+    const float clean = 1.0f - (uiShare < 0.0f ? 0.0f : (uiShare > 1.0f ? 1.0f : uiShare));
+    const float w = wanted < 0.0f ? 0.0f : (wanted > 1.0f ? 1.0f : wanted);
+    return clean * w;
+}
+
 // The mode passed to shaders/hud.hlsl (mask.w): 0 the HUD's quads (the parts), 1 the eyes with
 // the quads shown (everything but the parts), 2 the eyes without the quads (the whole image).
 inline float EyesMode(bool quadsShown) { return quadsShown ? 1.0f : 2.0f; }

@@ -2,6 +2,7 @@
 
 #include "game/Damage.h"
 #include "game/GameMove.h"
+#include "game/JinState.h"
 
 // Real swings of the drawn katana hit enemies, through the game's own damage system. It
 // works out the damage, the block and the reaction. See "Real hits" in RE-NOTES.md.
@@ -137,6 +138,7 @@ void SetCrouched(bool crouched);
 
 // Any thread: Jin has no health left. He hits nobody, and lets go of the katana.
 bool JinIsDead();
+// JinState (Jin's health and life state, for the HUD) is declared in game/JinState.h.
 
 // Allies (Sides.h). `attacker`'s attack was on Jin (BlockHit: its hit request, or a hit the
 // game blocked), so his side is the enemies'.

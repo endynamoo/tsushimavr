@@ -8,6 +8,93 @@ has releases.
 
 ### An archer's draw hand: the arrow pinched, then the string hooked (not tested in the headset yet)
 
+### The VR HUD after bout 202: no red cards when Jin is hit, the bow's names whole, the heal and revive prompts in a fight (not tested in the headset yet)
+
+The owner, after the fight of bout 202: "We gotta fix the hud though." The recording and the
+log, frame by frame (docs/FLOATING-UI.md, "Jin hit, the bow's names, the prompt line"):
+
+- **Jin hit: no red on the HUD's quads.** Each hit washes the game's whole image red for about
+  half a second (bout 202 at 71.98, 73.70, 75.23 and 79.12 s, each the moment Jin's health
+  dropped), stronger at the top and the sides, the middle clearing first. Drawn in the UI pass,
+  the HUD's mask took it for HUD: red cards on the quads, or empty quads. The layer model of
+  2026-12-04 (one gain and offset, told by 16 points around the middle) could not follow a red
+  that is stronger at the edges, and did not see it once the middle had cleared. Now a layer is
+  what the UI pass's blend can draw, one colour at a strength that changes over the image (`post
+  = pre + a(u, v) * (c - pre)`), found at 36 probes where the HUD is not (the middle, and rows at
+  the top, bottom and side edges): its colour where the probes' lines meet, each probe's
+  strength, and each pixel's own strength within 0.25 of theirs (`src/xr/HudLayout.h FitWash`,
+  `PixelStrength`, `MaskPixelWash`; `shaders/hud.hlsl`, the probes now read once in the vertex
+  shader). The white text, the resolve's dots and the health bar stay; a layer that is no wash
+  still empties the quads. `full_layer = 0` in `hud.txt` turns it off, as before.
+- **"HALF BOW" and "ARROW" whole.** Their banners are at 67 to 72 % of the image's height and
+  the bottom corners started at 70 %: now at 66 %. What was in the corners stays where it was.
+- **"LOW HEALTH! PRESS (+) TO HEAL." and "PRESS (+) TO SPEND 3 RESOLVE TO REVIVE." in a fight.**
+  In a fight the eyes are clean (no glints), so these were nowhere: Jin lay downed for 10 s in
+  bout 202. They are now on a quad of their own, 20.7 degrees below the view (where the game
+  puts the line, above the subtitles), only in a fight and only while Jin is low on health (30 %
+  of the most seen) or downed (`HudLayout.h PromptPart`, `src/xr/WorldUi.h PromptLine`,
+  `PromptShare`; Jin's health and life state from `src/game/JinState.h`). Log: `hud: Jin needs
+  the game's prompt line ...`, `hud: the prompt line on its quad ...`.
+- Tests: `hud_layout_selftest` (the wash: a veil, a fade, the hit's red stronger at the edges,
+  its tail, the top alone, an even scene, a picture; the shader's probes and numbers; 393
+  checks), `world_ui_selftest` (the prompt line and its part; 62 checks), `highlight_selftest`
+  (the HUD shader's pipeline with 12 numbers, DXIL and DXBC).
+- Left: the guiding wind's "PIN" and the objective's marker are still only in the eyes out of a
+  fight, and the game's fight flag stayed up through all of bout 202 from the moment the bow was
+  drawn. The map was logged as `cutscene or dialogue` for its 34 minutes (shown right; the
+  log's word only).
+
+### The bow: the game's own shot ends the draw, grabs meant for the sword stay the sword's, the first nock is laid at once (not tested in the headset yet)
+
+- **The game shoots a drawn arrow by itself about 4.1 s after RT goes down** (bout 193 at
+  22:27:38.42, the mod still holding RT, the right grip still closed). It is the game's own
+  hold limit, the same every time: bouts 106, 108, 122, 193, 197 (twice), 198 and 199 launched
+  the arrow 4087 to 4106 ms after the mod pressed RT, whatever the draw did (bout 193's was
+  back to 21 cm, tension 0). The mod then held RT for 19.5 s and took the next draw for one
+  with an arrow. The limit is the game's and is not removed; now **the shot is seen** (the
+  arrow-launch hook, every launch of Jin's, aimed by the mod or not) and **ends the mod's draw
+  at once**: RT up, the arrow out of the hand, and the right grip still closed holds nothing
+  until it is let go and takes a new arrow at the quiver, so the next arrow only leaves when
+  the player lets go (`src/game/BowGrips.h`, `Event::GameShot`; the triggers' draw too,
+  `src/game/VrBow.h`). Logged as `bow: the GAME shot the arrow by itself, RT held N ms ...`.
+  In the last 0.9 s before the limit **the draw hand trembles**, harder to the end, so the
+  player looses first (`bow: drawn N ms: the game shoots by itself at about 4090 ...`). Without
+  the launch hook (other game bytes), 4.24 s of RT is taken as the shot.
+- **Grabs meant for the sword are no longer refused bow grabs.** Bouts 100-199 have ~725
+  `REFUSED` lines (and 112 "not measured"); 518 of those presses have their place logged (the
+  `gadget spot` lines), measured here against what each press did: 419 were in front of him,
+  the right hand at the sheathed sword's hilt or the belly (+13 to +25 cm forward of the hips,
+  33 to 60 cm from the hip quiver's spot) and the left hand at the scabbard, the hilt or the
+  guard (+10 to +50 cm forward of the chest); 90 more were at the scabbard, the hilt or the
+  gourd; 8 were high or far (the smoke bomb over the shoulder); and one was a reach 30 cm from
+  the quiver, taken 6 ms later as the hand arrived. Each refusal near the thing buzzed twice
+  on top of the sword's own buzz. The natural reaches already worked: every arrow taken
+  with the bow out was pressed 9 to 29 cm from the quiver's spot, -32 to -0.4 cm forward of
+  the hips, and every bow over the shoulder -4 to +8.5 cm forward of the chest (the anchors
+  are right: the arrows' mean is 5 cm from the spot). But the spheres also reached the front:
+  six presses at the hilt took an arrow as well, and one in front of the chest took the bow.
+  Now the bow and the quiver are **reached behind him**: a grip more than 15 cm in front of
+  the chest (the bow) or 4 cm in front of the hips (the quiver) is not theirs, and the right
+  hand in reach of the sheathed hilt and nearer it than the quiver goes to the sword (as the
+  left one at the scabbard already did). Those, the scabbard's, the gourd's and the sword-out
+  guard's take nothing from the bow, without a buzz or a `REFUSED` (`bow: ... left to the
+  other thing (...)`, at most every 3 s), and a gadget in front of him in the bow's sphere
+  (the sticky bomb on the chest for the left hand) is no longer held back for the bow
+  (`gadgets: ... the hand is at the bow or the quiver`). Natural reaches behind him are
+  unchanged (45 and 30 cm), and a grip closed short of the quiver still takes the arrow on
+  arrival.
+- **The first nock of a session is laid on its line at once** (the owner, bout 201: "one
+  instance where it was late to attach the arrow head"). The arrow's and the bow's lines and
+  the arrow's reach were learned from the game's first draw, so the first nock, before it,
+  pivoted freely and was not laid. Every session has learned the same (12 sessions: both
+  lines along their joints' +X, the reach 72.4 to 72.8 cm), so those are now the defaults
+  until the game's draw confirms them (`arrownock::kArrowAxis`, `kBowAxis`, `kArrowReach`).
+- Selftests: `bow_grips_selftest` (the game's shot, the player's own shot, a launch while
+  nocked, a watched hold of 8 s, the unwatched limit; the hilt, the gourd and in-front
+  refusals; the logged presses of bouts 100-199 on Jin at rest), `vr_bow_selftest` (the game's
+  shot with the triggers), `arrow_nock_selftest` (a first nock with nothing learned).
+### An archer's draw hand: the arrow pinched, then the string hooked (not tested in the headset yet)
+
 - **What was wrong** (the owner after bout 200: "The hand pose for the grabbed arrow could be
   much better"). With the bow out, the right hand kept the game's own fingers and the arrow
   (joint 637) the game's own place in that hand. Up close in bouts 199 and 200, from the

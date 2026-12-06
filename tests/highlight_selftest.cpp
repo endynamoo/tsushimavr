@@ -453,7 +453,7 @@ void TestBothKinds() {
     // as constants here, which a shader cannot tell apart.
     const Case cases[] = {{"xr_blit", 0, 45, 16}, {"xr_blit_debug", 0, 45, 16},
                           {"xr_panel", 16, 1, 0}, {"highlight", 40, 0, 0}, {"sparks", 60, 0, 0},
-                          {"hud", 8, 0, 0}, {"calibration_panel", 20, 0, 0},
+                          {"hud", 12, 0, 0}, {"calibration_panel", 20, 0, 0},
                           {"skip_ring", 20, 0, 0}, {"controller_overlay", 20, 0, 0}, {"vr_menu", 24, 0, 0}};
     for (const Case& c : cases) {
         ID3D12RootSignature* root = TestRoot(device, c.b0, c.b1, c.b2);
