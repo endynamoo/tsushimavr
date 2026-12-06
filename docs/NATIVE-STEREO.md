@@ -1,6 +1,7 @@
 # Native (synchronous) stereo: research, the chosen path, and the first step
 
-Written 2026-12-03. Nothing here has been run in the game or the headset. Tags as in
+Written 2026-12-03; brought onto main 2026-12-05 (branch `feat/depth-stereo`, section 4b).
+Nothing here has been run in the game or the headset yet. Tags as in
 RE-NOTES: **[static]** read in code or the exe, **[live]/[screen]** measured before (cited),
 **[trace]** read from `draw_trace_1.log` (2026-12-03 19:48, 4 frames), **[offline]** checked by
 a self-test on the software device, **[web]** a public source (listed at the end; treated as
@@ -8,7 +9,8 @@ claims, not facts), **[guess]** not checked.
 
 **The switch, `native_stereo.txt`, is OFF by default** (no file, no change at all: no hooks, no
 pipeline, no copy). It is not tested in the headset. It needs a value that only the barrier
-trace can give (section 5, bout A) before it does anything.
+trace can give (section 6, bout A) before it does anything. Without the file at start the mod
+does not even read it again while the game runs.
 
 ## 1. The problem
 
@@ -123,7 +125,9 @@ does not fix the shared TAA history; 3b does.
 
 ## 4. What was built (offline, behind `native_stereo.txt`)
 
-Branch `feat/native-stereo` (local), on `feat/game-depth` (merge that first, or this with it).
+First built on `feat/native-stereo` (local); now on `feat/depth-stereo`, cut from main
+(`be4f2d6`), where `feat/game-depth` was already merged. Section 4b says how it meets main's
+newer per-eye features.
 
 - **`src/render/NativeStereo.h`**: the switch's parsing and the warp's math, no D3D12. Parallel
   eyes; a texel at image x, forward distance z (cm), tangent tanH, seen from an eye `offset` cm
@@ -166,7 +170,8 @@ Branch `feat/native-stereo` (local), on `feat/game-depth` (merge that first, or 
   against 96..159), heights unchanged, no black pixel inside, the uncovered strip is the wall's
   colour, a far stripe moves under 2 px, `show_holes` tints only the filled strip, and with no
   eye distance the image comes back (edge cells take up to `grid` texels off a near object's
-  far-side outline). All 58 self-tests pass; `tools/check_formats.ps1` passes.
+  far-side outline). On main: 90 checks (124 with the debug layer), with the near plane and
+the world UI's move (4b); all 96 self-tests pass; `tools/check_formats.ps1` passes.
 
 ### `native_stereo.txt`
 
@@ -184,6 +189,24 @@ There at game start: hooks and pipeline. Its lines (`key=value` or `key value`, 
 Read again twice a second: edits apply live; deleting the file returns to what the mod did before
 (`stereo_on.txt` pairs, or one image) within about a second; putting it back resumes (the hooks
 stay installed).
+
+### 4b. On main: the newer per-eye features (2026-12-05)
+
+Main moved a lot after the first step. Each feature that knows about eyes, and what it takes
+while the eyes are warped (`g_reproject` in `xr/HeadTracking.cpp`):
+
+| Feature | Middle view or warped eye | Why |
+|---|---|---|
+| **Eye tag** (`eye_tag.txt`, `render/FrameCapture.cpp`) | Neither: not drawn | It marks AER images (`view.pair != 0`). The camera renders only the middle view, so the window has one image per frame and no eye to tag. |
+| **Desktop window** | Middle view, every frame | The camera hook skips the eye offset while copies run (`maindepth::Active()`), in play and in POV cutscenes. The window shows a steady, non-alternating middle view: good for streaming and recordings (no `righteye.py` cut needed). |
+| **HUD split, clean world** (`render/HudSplit.h`) | Middle view, then warped | The slot holds the world from before the UI pass when the split works; that is what is warped, with the depth of the same frame. So the subtitles and HUD are no longer warped as scene. The HUD's quads are layers of their own and are unchanged. |
+| **World UI in the eyes** (`xr/WorldUi.h`, out of a fight) | Middle view, moved as if 2 m away | The game drew its prompts and markers once, from the middle. Left as they are they would sit at infinity, behind what they cover. Each eye's copy is moved by the disparity of 2 m (`NativeStereo.h` `kUiCm`, `FixedDepthShiftPx`). Not exact per marker: next step, warp it with the depth too. |
+| **Near plane** (`game/ViewNear.h`, 16.5 cm by default) | Warped eye (needs the value) | The reverse-Z depth turns into distance with the near plane the image was rendered with. The camera hook reads View `+0x664` at pose time into `RenderedView::nearCm`, and the warp uses it. The first step's fixed 10 cm would have made everything 1.65x too near, with too much depth. |
+| **Matched-pair hold** (`hold: right eye reused`, `CameraProbe.cpp` `ReuseLeftPose`) | Not used | It reuses the left eye's pose for the right image of a pair. With no pairs (`pair = 0`, `g_cameraEye = -1`) it never runs, and the log has no `hold:` lines. Nothing to hold: both eyes are one frame. |
+| **Floating screen** (menus, map, flat cutscenes) | Middle view, as before | The warp runs only for images shown from the head (`showVr`). The screen layer is unchanged. Copies continue under menus (harmless), and the camera stays in the middle. |
+| **Vignette, cutscene skip ring** | Warped eye | They take each eye's view while warped. They were drawn with the right eye's view in both eyes when the image was mono. |
+| **Calibration prompt, VR menu, proxy body** | Warped eye | They already took the eye's own view (`overlayView`). |
+| **Highlight, gadget meshes, sparks** | Middle view (known gap) | They are in image coordinates of the middle view, with no depth, so they look far away (section 5). |
 
 ## 5. Risks
 
@@ -207,78 +230,89 @@ stay installed).
   game image is shown, named in `tsushimavr_progress.txt`; a crash there writes
   `no_stereo_reproject_pipeline.txt` like the other overlays and the next start leaves it out.
 - **Image quality**: halos/stretched background beside near objects (hands, sword, bow), objects
-  without depth at the wrong depth (water, smoke, particles, fog cards), the game's HUD (if drawn
-  into the image) warped as if at scene depth, a missing strip at each eye's outer edge for near
-  things, and specular/reflections without parallax. The scabbard highlight, the gadget meshes
-  and the sparks are drawn at their middle-view place in both eyes (no parallax yet), so they
-  look at screen depth.
+  without depth at the wrong depth (water, smoke, particles, fog cards), a missing strip at
+  each eye's outer edge for near things, and specular/reflections without parallax. The game's
+  UI is not warped while the HUD split gives the clean world (4b); without it (no split, or
+  `no_clean_world.txt`) the UI is in the image and is warped as if at the depth behind it. The
+  scabbard highlight, the gadget meshes and the sparks are drawn at their middle-view place in
+  both eyes (no parallax yet), so they look far away, behind the hand that holds them.
+- **Upscaling**: the copy needs the main depth at the backbuffer's size (the trace's 2560x1440
+  at 100 % render scale). With DLSS/FSR or a render scale under 100 % the depth is smaller, every
+  copy is refused (`misses` grows) and the headset shows the images as before.
 - **Crashes**: two vtable hooks (only with the file at start), one copy on the present queue, one
   pipeline on the headset's thread. Nothing writes the game's memory or its command lists.
 
 ## 6. Headset test plan (for the owner)
 
-Heads-up: two short bouts. A changes nothing in the game (a log only); B is the first try of the
-new stereo. Both are recorded as every test is (record-every-test). Have
-`sync_marks.txt` on so the video lines up with the log.
+Two short bouts. Bout A only writes a log; Bout B is the first try of the new stereo. Record
+both, as for every test, with `sync_marks.txt` on. Start the game from the launcher. Use render
+scale 100 % with no DLSS/FSR upscaling (section 5).
 
-### Bout A: the depth state (about 3 minutes; it is GAME-DEPTH-PLAN.md section 3)
+### Bout A: find `depth_state` (about 3 minutes; GAME-DEPTH-PLAN.md section 3)
 
-1. Deploy with `draw_trace.txt` in the game folder at start. No `native_stereo.txt` yet.
-2. Load on foot, outdoors, daylight. Stand still. Say "ready"; the agent saves `draw_trace.txt`
-   again; 4 frames are written to `draw_trace_<n>.log` (a short hitch the first time). Hold
-   3 s. Then once more somewhere else (a second log).
-3. The agent reads, in `## depth targets`: the `<MAIN VIEW?>` 2560x1440 `D32_FLOAT_S8X24_UINT`,
-   its clear `flags=3 depth=0`, **its state at each present (the same at all four)**,
-   `aliased=0`, `discards=0`, `mismatches=0`, and which queue ran it against the log's
-   `capture: using present queue`. That state is `S`.
-   - Not the same at every present, aliased, discarded, or on another queue: stop; native
-     stereo needs a different copy point (GAME-DEPTH-PLAN.md section 4's table) first.
+1. Deploy with `draw_trace.txt` in the game folder, and no `native_stereo.txt` yet.
+2. On foot, outdoors, in daylight. Stand still and say "ready". The agent saves
+   `draw_trace.txt` again, which writes 4 frames to `draw_trace_<n>.log` (a short hitch).
+   Hold still for 3 s. Do it once more somewhere else.
+3. The agent reads it. In `## depth targets`, the `<MAIN VIEW? most draws>` line should show
+   2560x1440, `fmt=20`, last clear `flags=3 depth=0`, and `aliased=0 discards=0 mismatches=0`.
+   Its state at each present should be the same in all four frames: that state is `S`. Its
+   queue should match the log's `capture: using present queue`.
+   If the state changes between frames, or the buffer is aliased, discarded or on another
+   queue: stop. Bout B needs a different copy point first.
 
-### Bout B: native stereo (about 15 minutes)
+### Bout B: the image (about 15 minutes)
 
-1. Deploy with `native_stereo.txt` in the game folder containing
+1. Deploy with `native_stereo.txt` (two lines, `S` from Bout A in hex):
    ```
-   depth_state=0x<S from bout A>
+   depth_state=0x<S>
    grid=2
    ```
-   and `stereo_on.txt` as usual (for the A/B below). `draw_trace.txt` removed.
-2. Expect in the log, in order: `native stereo: native_stereo.txt is there; depth_state=0x..`,
-   `native stereo: depth view hook on`, `native stereo: depth clear hook on list vtable ...`
-   (about 3), `native stereo: the main depth is ... (2560x1440 format 20)` **once or twice
-   only**, `pipeline: making stereo_reproject` then `native stereo: the warp's pipeline is ready`,
-   `native stereo: the headset makes both eyes from the middle image and its depth`, and every
-   10 s `native stereo: copies=N misses=M main depth found, ACTIVE` (misses should stay 0).
-3. **Depth and comfort.** On foot outdoors: a fence or tree 1-3 m away with hills behind. Is
-   there depth? Is the scale right? Any doubled image? Close each eye in turn: each eye's image
-   alone should look normal.
-4. **Edges.** Hold the sword 30-50 cm in front of the face and move it slowly sideways, then a
-   hand. Look for halos, streaks or a "cardboard cut-out" look at their edges. Then add
-   `show_holes=1` to the file (live): magenta appears where the background was filled. Remove it.
-5. **Motion.** Turn the head quickly, walk, ride. Compared with before: shimmer on foliage and
-   edges? Smoothness?
-6. **A/B with AER.** Rename `native_stereo.txt` to `native_stereo.off` (live; the log says
-   `the headset shows the images as before` and `xr: showing matched stereo pairs`), look at the
-   same spot 20 s, rename back. Three times. Note which looks smoother, which has better depth,
-   which is more comfortable.
-7. **Eye distance.** `ipd_scale=0` (must look flat), `1`, `1.5`: which is right for the world's
-   scale?
-8. **Grid.** `grid=1`, `2`, `4`: edge quality against smoothness. Note the log's
-   `xr: app frame avg` for each.
-9. **Hard cases.** Water (river, sea), smoke, fire, fog, grass, falling leaves, a lantern: does
-   anything look painted on the background or at the wrong depth?
-10. **Fallbacks.** Open the map and a menu, watch a cutscene: the virtual screen as before.
-11. Leave the game running for the test form.
+   Add `stereo_on.txt` as usual, for the A/B in step 5. Remove `draw_trace.txt`.
+2. The agent checks the log, in this order:
+   - `native stereo: native_stereo.txt is there; depth_state=0x..`
+   - `depth view hook on` and `depth clear hook on list vtable ...`
+   - `the main depth is ... (2560x1440 format 20)`, once or twice only
+   - `the warp's pipeline is ready`
+   - `the headset makes both eyes from the middle image and its depth`
+   - every 10 s: `copies=N misses=0 ... ACTIVE`
+3. **Look at depth.** Find a fence or tree 1-3 m away with hills behind. Is there depth, and
+   is the scale right? Close one eye, then the other: each should look normal on its own.
+   Glance at the desktop window: it should show one steady image, with no eye flicker.
+4. **Edges and UI.**
+   - Hold the sword 30-50 cm from the face and sweep it sideways slowly, then a hand. Look for
+     halos or cut-out edges. Add `show_holes=1` (live): the filled spots turn magenta. Remove it.
+   - Walk up to an interact prompt or objective marker: does it sit at a sensible depth?
+5. **Motion, A/B.** Turn quickly, walk, ride.
+   - Rename the file to `native_stereo.off`; the log says `shows the images as before`. Look
+     20 s, then rename it back.
+   - Do that three times. Which is smoother, which has better depth, which is more comfortable,
+     and which has less foliage shimmer?
+6. **Tuning (live).**
+   - `ipd_scale=0`: this must look flat. Then try `1` and `1.5`: which scale looks right?
+   - `grid=1`, `2`, `4`: compare edges against smoothness.
+7. **Hard cases.** Water, smoke, fire, fog, grass, falling leaves and a lantern: does anything
+   look painted on? Then open the map and a menu, and watch a cutscene: the screen should look
+   as before.
+8. Leave the game running for the test form.
 
-The form asks: any hitch, flicker, black frame or crash (and when); depth yes/no and scale;
-edges (none / visible / distracting) for sword, hands, foliage; shimmer compared with AER;
-comfort compared with AER; which `grid` and `ipd_scale` felt best; hard cases that looked wrong.
+The form asks about:
+- hitches, flicker, black frames or crashes (and when);
+- depth (yes/no) and its scale;
+- edges on the sword, hands and foliage;
+- the depth of the prompts;
+- shimmer and comfort against AER;
+- the best `grid` and `ipd_scale`;
+- hard cases that looked wrong.
 
-**What the agent reads from the log:** the lines in step 2; `misses`; the number of "the main
-depth is" lines; any `xr: the GPU did not finish the headset's frame within 1 s`, `device
-removed` or crash lines; `xr: app frame avg` with and without; `pipeline:` lines.
+**The agent also reads:**
+- `misses`, and how many times `the main depth is` appears;
+- `xr: app frame avg` with the file on and off;
+- any `pipeline:`, `device removed`, `the GPU did not finish` or crash lines;
+- that there are no `hold:` lines while it is on.
 
-**If it goes wrong:** delete `native_stereo.txt` (live, back to before). After a device-removed
-or crash: start without the file; send the log and `dred.txt`.
+**If it goes wrong:** delete `native_stereo.txt` (live). After a crash, start without the file
+and send the log and `dred.txt`.
 
 ## 7. Next steps (by result)
 
