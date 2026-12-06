@@ -616,11 +616,11 @@ void TestFinisher() {
         gate.Update(false, false, dt);
         Check("finisher smooth: it ends with the sign, and eases back",
               !gate.finishing() && gate.control() < 0.01f, gate.control());
-        for (int i = 0; i < static_cast<int>(0.45f * fps); ++i) gate.Update(false, false, dt);
-        Check("finisher smooth: half back at 0.45 s", std::fabs(gate.control() - 0.5f) < 0.08f,
+        for (int i = 0; i < static_cast<int>(0.65f * fps); ++i) gate.Update(false, false, dt);
+        Check("finisher smooth: half back at 0.65 s", std::fabs(gate.control() - 0.5f) < 0.08f,
               gate.control());
-        for (int i = 0; i < static_cast<int>(0.5f * fps); ++i) gate.Update(false, false, dt);
-        Check("finisher smooth: all back by 0.95 s", gate.control() == 1.0f, gate.control());
+        for (int i = 0; i < static_cast<int>(0.7f * fps); ++i) gate.Update(false, false, dt);
+        Check("finisher smooth: all back by 1.35 s", gate.control() == 1.0f, gate.control());
         gate.Update(true, false, dt);
         gate.Update(true, true, dt);
         Check("finisher smooth: riding ends it at once", gate.control() == 1.0f);
@@ -642,8 +642,8 @@ void TestFinisher() {
         Check("finisher pair: faster than a finisher", slow.control() > 0.05f, slow.control());
         gate.SetQuickLetGo(false);  // the arbiter gives the body back
         gate.Update(false, false, dt);
-        for (int i = 0; i < static_cast<int>(0.45f * fps); ++i) gate.Update(false, false, dt);
-        Check("finisher pair: the same take-back, half at 0.45 s",
+        for (int i = 0; i < static_cast<int>(0.65f * fps); ++i) gate.Update(false, false, dt);
+        Check("finisher pair: the same take-back, half at 0.65 s",
               std::fabs(gate.control() - 0.5f) < 0.08f, gate.control());
         // The player's new swing broke out of the pair: his arms back by 0.2 s.
         FinisherGate broke;
