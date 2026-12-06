@@ -1,9 +1,10 @@
 // Offline checks for the game's own bow animation in the arms (src/game/BowAnim.h,
 // bow_nock.txt's "anim"): when it is wanted, the ramp in and out, the share, the game's hands
 // read from their joints, the short turn, the game's hands turned onto the player's line, the
-// mix, both hands together (the posed line points where the player's does, at any share), the
-// arrow laid by the player's share; and bow_nock.txt's new words (start, full, margin, anim)
-// and defaults (BowNock.h).
+// mix, both hands together (the posed line points where the player's does, at any share); and
+// bow_nock.txt's new words (start, full, margin, anim) and defaults (BowNock.h). The arrow is
+// no longer laid by the player's share (bout 198): it is solved from the posed hands
+// (arrow_nock_selftest's TestSolveArrow).
 //
 //   build\bin\bow_anim_selftest.exe
 
@@ -278,14 +279,6 @@ void TestHands() {
               NearV(out[1].wrist, player[1].wrist, 0.0f) && angle == 0.0f);
 }
 
-void TestLaid() {
-    Check("no game share: laid as locked", Near(anim::LaidShare(1.0f, 0.0f), 1.0f, 1e-6f));
-    Check("0.75 the game's: a quarter laid", Near(anim::LaidShare(1.0f, 0.75f), 0.25f, 1e-6f));
-    Check("half locked, 0.75: an eighth", Near(anim::LaidShare(0.5f, 0.75f), 0.125f, 1e-6f));
-    Check("all the game's: not laid", anim::LaidShare(1.0f, 1.0f) == 0.0f);
-    Check("not a number: 0 game share", Near(anim::LaidShare(1.0f, NAN), 1.0f, 1e-6f));
-}
-
 void TestNockFile() {
     nock::Config c = nock::Parse("");
     Check("defaults: string 25, span 35 (bout 197)",
@@ -293,7 +286,8 @@ void TestNockFile() {
     Check("defaults: RT at 20, full at 36, 4 cm past the nearest (0.7 of 28, 52, 6)",
           Near(c.start, 0.20f, 1e-6f) && Near(c.full, 0.36f, 1e-6f) &&
               Near(c.margin, 0.04f, 1e-6f));
-    Check("default anim 0.75", Near(c.anim, 0.75f, 1e-6f));
+    Check("default anim 0.5 (bout 198: \"our control during the draw to 50%\")",
+          Near(c.anim, 0.5f, 1e-6f) && Near(nock::kAnim, 0.5f, 1e-6f));
     c = nock::Parse("string 35 span 30");
     Check("string up to 35", Near(c.string, 0.35f, 1e-6f) && Near(c.span, 0.30f, 1e-6f));
     c = nock::Parse("string 36");
@@ -304,14 +298,15 @@ void TestNockFile() {
               Near(c.margin, 0.06f, 1e-6f) && c.anim == 0.0f && c.read);
     c = nock::Parse("anim 1.5 margin 30 start 2 full 120");
     Check("out of range keeps the defaults",
-          Near(c.anim, 0.75f, 1e-6f) && Near(c.margin, 0.04f, 1e-6f) &&
+          Near(c.anim, 0.5f, 1e-6f) && Near(c.margin, 0.04f, 1e-6f) &&
               Near(c.start, 0.20f, 1e-6f) && Near(c.full, 0.36f, 1e-6f));
     c = nock::Parse("start 40 full 42");
     Check("a full draw not 4 past the start keeps both defaults",
           Near(c.start, 0.20f, 1e-6f) && Near(c.full, 0.36f, 1e-6f));
-    c = nock::Parse("full 30 # start 25\nanim 0.5");
-    Check("comments; full alone", Near(c.full, 0.30f, 1e-6f) && Near(c.start, 0.20f, 1e-6f) &&
-                                      Near(c.anim, 0.5f, 1e-6f));
+    c = nock::Parse("full 30 # start 25\nanim 0.75");
+    Check("comments; full alone; bout 197's anim", Near(c.full, 0.30f, 1e-6f) &&
+                                                       Near(c.start, 0.20f, 1e-6f) &&
+                                                       Near(c.anim, 0.75f, 1e-6f));
     Check("the draw starts at the start after a near nock",
           Near(nock::DrawStart(0.20f, 0.10f, 0.04f), 0.20f, 1e-6f));
     Check("and the margin past a far one",
@@ -380,7 +375,6 @@ int main() {
     TestAlign();
     TestMix();
     TestHands();
-    TestLaid();
     TestNockFile();
     TestShorterDraw();
     std::printf("bow_anim_selftest: %d checks, %d failures\n", g_checks, g_failures);

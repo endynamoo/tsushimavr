@@ -659,7 +659,7 @@ std::atomic<uint64_t> g_rightPickTick{0};  // when it was decided by the palm's 
 std::atomic<bool> g_gadgetMeshes{true};    // no_gadget_meshes.txt turns them off
 std::atomic<bool> g_bowBend{false};        // bow_bend.txt: the hand's pull poses the bow
 // bow_nock.txt's anim: the game's share of Jin's arms with the bow now (BowAnimArms), for the
-// arrow's lay (NockArrow).
+// arrow's log (NockArrow; the arrow is solved from the posed hands whatever it is).
 std::atomic<float> g_bowAnimShare{0.0f};
 std::atomic<bool> g_blockEffects{true};    // no_block_effects.txt turns them off
 // The push on the hand that holds the drawn blade (recoil.txt, Recoil.h), in the world (cm):
@@ -11310,7 +11310,8 @@ void NockArrow(uintptr_t job, uintptr_t joints, const nativesword::Before& befor
     static std::mutex mutex;
     static arrownock::AxisFinder arrowAxis;  // the arrow's length in joint 637, toward the tip
     static arrownock::AxisFinder bowAxis;    // the bow's line in joint 639, toward the target
-    static bool learnedLogged = false;
+    static arrownock::Reach reach;           // how far the arrow's front reaches ahead of 637
+    static bool learnedLogged = false, reachLogged = false;
     static arrownock::Lock lock;
     static LARGE_INTEGER last{};
     static uint64_t rtSince = 0, logTick = 0;
@@ -11346,9 +11347,20 @@ void NockArrow(uintptr_t job, uintptr_t joints, const nativesword::Before& befor
         const float* arrow = before.props[0];
         const float* bowAt = before.props[1];
         const float line[3] = {bowAt[12] - arrow[12], bowAt[13] - arrow[13], bowAt[14] - arrow[14]};
+        float known[3];
         if (arrownock::Length(line) >= arrownock::kLearnApart) {
             arrowAxis.Add(arrow, line);
             bowAxis.Add(bowAt, line);
+            if (arrowAxis.Axis(known, nullptr, nullptr)) {
+                reach.Add(arrow, known, bowAt + 12);  // the bow along the game's arrow
+            }
+        }
+        if (!reachLogged && reach.Known()) {
+            reachLogged = true;
+            Log("bow: learned from the game's own draw (%d images): the arrow's front reaches "
+                "at least %.1f cm ahead of its joint; a hand drawn further back slides it "
+                "forward, its front kept on the rest",
+                reach.samples(), reach.value());
         }
         float a[3], b[3], aOff = 0.0f, bOff = 0.0f;
         bool aSnap = false, bSnap = false;
@@ -11422,15 +11434,18 @@ void NockArrow(uintptr_t job, uintptr_t joints, const nativesword::Before& befor
     float axis[3]{};
     const bool axisKnown = arrowAxis.Axis(axis, nullptr, nullptr);
     bool laid = false;
-    float held[16]{}, onLine[16]{}, shown[16]{};
-    // With the game's share of the arms (bow_nock.txt's anim, BowAnim.h) the arrow is laid on
-    // the line only by the player's share: the game's own arrow in the right hand shows the rest.
-    const float laidShare =
-        bowanim::LaidShare(share, g_bowAnimShare.load(std::memory_order_relaxed));
-    if (laidShare > 0.0f && lined && axisKnown &&
+    float held[16]{}, onLine[16]{}, shown[16]{}, slid = 0.0f;
+    // The arrow is solved from the posed hands (SolveArrow): its nock at the right hand, its
+    // front on the rest, its length on the line between, however much of the arms the game's
+    // animation posed (bow_nock.txt's anim, BowAnim.h). It is mixed with where the right hand
+    // holds it (the game's own arrow, 637) only by the lock-in's ease at the nock, never by the
+    // game's share of the arms (bout 198: laid only by the player's share, 25%, its front left
+    // the rest). 637 is the game's own arrow mesh in the right hand: there is no other to hide.
+    const float armShare = g_bowAnimShare.load(std::memory_order_relaxed);
+    if (share > 0.0f && lined && axisKnown &&
         ReadFloats(joints + nativesword::kProps[0] * 0x40, held, 16) &&
-        arrownock::LayArrow(held, axis, nock, line, onLine) &&
-        nativedraw::Blend(held, onLine, laidShare, shown)) {
+        arrownock::SolveArrow(held, axis, nock, rest, line, reach.value(), onLine, &slid) &&
+        nativedraw::Blend(held, onLine, share, shown)) {
         laid = WriteJoint(joints, nativesword::kProps[0], shown);
     }
 
@@ -11484,10 +11499,12 @@ void NockArrow(uintptr_t job, uintptr_t joints, const nativesword::Before& befor
         logTick = now;
         Log("bow: arrow: drawn %.0f cm along its line, the hand's line %.1f deg off the bow's "
             "(%.1f up, %.1f left), the arrow %.1f%s (limit %.0f), the nock %.1f cm from the hand, "
-            "laid %.0f%%%s%s",
+            "laid %.0f%%%s with the arms %.0f%% the game's; its front on the rest (reaches %.1f "
+            "cm%s), slid forward %.1f cm%s",
             line.depth, line.off * r, rise * r, side * r, line.pivot * r,
-            line.limited ? " LIMITED" : "", limit * r, hand, laidShare * 100.0f,
-            !lined ? " (no line)" : (laid || laidShare <= 0.0f ? "" : " (NOT laid)"),
+            line.limited ? " LIMITED" : "", limit * r, hand, share * 100.0f,
+            !lined ? " (no line)" : (laid || share <= 0.0f ? "" : " (NOT laid)"),
+            armShare * 100.0f, reach.value(), reach.Known() ? "" : ": not known yet", slid,
             line.front ? "; the hand is in front of the bow: drawn 0, the nock on the rest" : "");
     }
     wasNocked = nocked;

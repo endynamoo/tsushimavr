@@ -39,8 +39,9 @@
 // `margin` (4 cm) past the nearest after the nock (DrawStart). Until bout 197 those were 28,
 // 52 and 6: the owner wanted "30% less range to be fully drawn", so all three are 0.7 of that.
 //
-// The game's animation (BowAnim.h): `anim` (0.75) is the game's share of Jin's arms while an
-// arrow is nocked or drawn; 0 is the arms all the player's, as until bout 197.
+// The game's animation (BowAnim.h): `anim` (0.5) is the game's share of Jin's arms while an
+// arrow is nocked or drawn; 0 is the arms all the player's, as until bout 197. 0.75 in bout
+// 197; the owner after bout 198: "increase our control during the draw to 50%".
 //
 // bow_nock.txt: "string <cm>" (5 to 35), "brace <cm>" (10 to 35), "span <cm>" (0 to 70),
 // "angle <deg>" (0 to 90), "snap 0|1", "start <cm>" (5 to 60), "full <cm>" (10 to 90, at
@@ -66,7 +67,7 @@ inline constexpr float kRestUp = 0.04f;      // m up the bow hand's grip to the 
 inline constexpr float kDrawMargin = 0.04f;  // m past the nearest after the nock to draw
 inline constexpr float kDrawStart = 0.20f;   // m of draw where RT (the game's draw) starts
 inline constexpr float kFullDraw = 0.36f;    // m of draw for the full draw
-inline constexpr float kAnim = 0.75f;        // the game's share of the arms (BowAnim.h)
+inline constexpr float kAnim = 0.5f;         // the game's share of the arms (BowAnim.h)
 inline constexpr float kStringMin = 0.05f, kStringMax = 0.35f;
 inline constexpr float kStartMin = 0.05f, kStartMax = 0.60f;
 inline constexpr float kFullMin = 0.10f, kFullMax = 0.90f;
