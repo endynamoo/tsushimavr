@@ -1340,12 +1340,31 @@ target_include_directories(tsushimavr_launcher PRIVATE src ${openxr_SOURCE_DIR}/
 # The version the launcher shows under its name ("Alpha 0.1.0 · build <commit>"), and the
 # commit it was built from. CMake runs again after each commit (HEAD's log is a configure
 # dependency), so the hash stays current.
-set(TSUSHIMAVR_VERSION "0.1.0")
-set(TSUSHIMAVR_COMMIT "")
+# The version is 0.1.x, x = the last 0.1 release tag's x plus the commits since it (the owner,
+# 2026-12-05: the rolling alpha counts commits), from `git describe`. A build from a copy
+# without git (tools/dev_release.ps1) passes -DTSUSHIMAVR_VERSION and -DTSUSHIMAVR_COMMIT.
+if(NOT DEFINED TSUSHIMAVR_VERSION OR TSUSHIMAVR_VERSION STREQUAL "")
+    set(TSUSHIMAVR_VERSION "0.1.0")
+    set(TSV_VERSION_FROM_GIT ON)
+endif()
+if(NOT DEFINED TSUSHIMAVR_COMMIT)
+    set(TSUSHIMAVR_COMMIT "")
+endif()
 find_package(Git QUIET)
 if(GIT_FOUND)
-    execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short=7 HEAD WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-                    OUTPUT_VARIABLE TSUSHIMAVR_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(TSV_VERSION_FROM_GIT)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" describe --tags --long --match "v0.1.*" HEAD
+                        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE TSV_DESCRIBE
+                        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        if(TSV_DESCRIBE MATCHES "^v0\.1\.([0-9]+)-([0-9]+)-g")
+            math(EXPR TSV_PATCH "${CMAKE_MATCH_1} + ${CMAKE_MATCH_2}")
+            set(TSUSHIMAVR_VERSION "0.1.${TSV_PATCH}")
+        endif()
+    endif()
+    if(TSUSHIMAVR_COMMIT STREQUAL "")
+        execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short=7 HEAD WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                        OUTPUT_VARIABLE TSUSHIMAVR_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    endif()
     execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --absolute-git-dir WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
                     OUTPUT_VARIABLE TSV_GIT_DIR OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
     if(TSV_GIT_DIR AND EXISTS "${TSV_GIT_DIR}/logs/HEAD")

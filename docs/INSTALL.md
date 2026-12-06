@@ -64,6 +64,8 @@ any of them keeps them all as they are, through installs and updates too.
 
 ## Updates
 
+**The rolling alpha has begun (2026-12-05).** Releases are numbered 0.1.x, and x grows by the number of changes since the last release, so a higher number is always newer. The launcher shows the version under its name.
+
 Each time it opens, the launcher asks GitHub for the latest release (one small request).
 When there is a newer one, a banner says **Update available** with an **Update** button.
 Nothing is installed without that button (or Auto update, below), and never an older version. An update keeps your
