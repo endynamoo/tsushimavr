@@ -20,7 +20,8 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**152 of 164** offsets have a unique pattern.
+**154 of 166** offsets have a unique pattern.
+**158 of 170** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -162,6 +163,14 @@ globals, tables and vtables).
 | SaveSlotTestTwo | `+0x59A970` | Direct | `80 3D ?? ?? ?? ?? 02 0F 94 C0 C3 CC` | 0 | true when SaveSlotByte is 2 (the third bank) | `src/game/InfiniteArrows.h` |
 | CraftCountGet | `+0x8E3B80` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 33 DB 41 8B F8` | 0 | CRAFT_ITEM_COUNT_CUR's native (hero, kind, mode): Jin's count, as the HUD reads it | `src/game/GadgetCounts.h` |
 | CraftBankGet | `+0x523B70` | Direct | `40 53 48 83 EC 20 48 8B D9 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0 74 ?? 48 8D 83 18 2F 00 00` | 0 | the bank of the inventory (+0x28) by SaveSlotByte (1: +0x2F18, 2: +0x4AB8, else +0xC28) | `src/game/GadgetCounts.h` |
+| EquipAmmoSet | `+0x52C780` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 20 48 8B D9 4C 63 F2 48 8D 0D ?? ?? ?? ?? 41 8B E8 E8 ?? ?? ?? ?? 84 C0 74 ?? 48 8D 8B 60 31 00 00 48 8B F1 48 8D BB 70 0E 00 00 EB ?? 48 8D 8B 70 0E 00 00 48 8B F9 48 8D B3 60 31 00 00 4E 8D 34 B5 80 00 00 00` | 0 | saves a gear piece's equipped ammo: [inventory + (SaveSlotByte 1: +0x3160, else +0xE70) + 0x80 + gear kind*4] | `src/game/QuiverMesh.h` |
+| HideBowQuiverPref | `+0x1CF5301` | RIP (2 uses) | `80 3D ?? ?? ?? ?? 00 75 ?? 4C 8D 83 00 2A 00 00` | 0 | the game's 'Hide bow and quiver' option (a byte; quiver_mesh.txt logs it) | `src/game/CameraProbe.cpp` |
+| ResolveSet | `+0x8FB680` | Direct | `48 8B C4 48 89 58 10 48 89 70 18 4C 89 70 20` | 0 | sets Resolve (hero, new, reason, flag, delta): stores hero +0x43A4, copies it to the save, posts the HUD's event 0xF0 | `docs/RE-NOTES.md` |
+| ResolveSetStore | `+0x8FB6AD` | Direct | `F3 0F 11 89 A4 43 00 00 48 39 0D ?? ?? ?? ??` | 0 | hook: rcx = the hero, xmm1 = the new Resolve, xmm6 = the old one, r8 = the reason | `src/game/InfiniteResolve.h` |
+| ResolveAdjust | `+0x8E28E0` | Direct | `48 8B C4 48 89 58 10 48 89 68 18 56 48 81 EC 80 00 00 00` | 0 | ADJUST_ULTIMATE_CHARGES's native (hero, delta, reason, flag): a spend is 0 with ability 0x8F, a gain is scaled by stat 217 | `docs/RE-NOTES.md` |
+| ResolveCurrent | `+0x8EB250` | Direct | `48 89 5C 24 08 57 48 83 EC 20 80 B9 70 40 00 00 00 48 8B D9 74 ?? 48 8B 89 78 40 00 00 48 85 C9 74 ?? BA 8F 00 00 00` | 0 | ULTIMATE_CHARGES_CUR's getter: hero +0x43A4 (his most with ability 0x8F, InfiniteUltimate) | `docs/RE-NOTES.md` |
+| ResolveMax | `+0x8EB310` | Direct | `40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? F3 0F 10 83 44 46 00 00` | 0 | ULTIMATE_CHARGES_MAX's getter: 3 + the hero's stat 167 (+0x4644) | `src/game/InfiniteResolve.h` |
+| ReviveCost | `+0x8E6E60` | Direct | `40 53 48 83 EC 30 48 8B D9 0F 29 74 24 20 48 8D 0D ?? ?? ?? ??` | 0 | the wounded revive's Resolve cost: {1, 2, 3, 3}[difficulty], times stat 98 when set | `docs/RE-NOTES.md` |
 | QuickFireChoiceGet | `+0x8E2C10` | Direct | `48 83 EC 28 48 8B 49 38 80 B9 70 40 00 00 00 75 ?? E8 ?? ?? ?? ?? 84 C0 74 ?? 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 8B 0D ?? ?? ?? ?? 84 C0 0F 45 0D ?? ?? ?? ?? 8B C1 48 83 C4 28 C3 B8 FF FF FF FF 48 83 C4 28 C3 CC CC CC CC CC CC CC CC CC CC 48 63 C2` | 0 | PREFERRED_QUICK_FIRE_AMMO's getter: Jin's saved quick-fire choice | `src/game/CameraProbe.cpp` |
 | SaveSlotTest | `+0x59A960` | Direct | `80 3D ?? ?? ?? ?? 01 0F 94 C0 C3 CC` | 0 | true when the second save slot's inventory is in use | `src/game/CameraProbe.cpp` |
 | SaveSlotByte | `+0x1D865F8` | RIP (15 uses) | `80 3D ?? ?? ?? ?? 01 48 8B 6C 24 50` | 0 | the byte it tests (1: the second slot) | `src/game/CameraProbe.cpp` |

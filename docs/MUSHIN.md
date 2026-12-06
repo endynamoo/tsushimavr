@@ -26,7 +26,8 @@ constant (`mushin::kName` in `src/game/Mushin.h`), so a rename is one line for t
 
 1. **The kick.** The left grip on the scabbard, the sword in it, and L3 or a firm push up of the
    left stick (over 0.7, after it was under 0.3: walking already pushed is no kick). The hilt
-   pops up (NativeDraw's thumb push, the koiguchi), both controllers give a deep pulse, and the
+   pops up (NativeDraw's thumb push, the koiguchi; only the hilt: the game is asked to draw when
+   the right hand pulls, since bout 208), both controllers give a deep pulse, and the
    world slows to `slow` (0.3) for `time` (3) real seconds. The player's hands and view stay real
    time.
 2. **Draw and cut.** Drawing the katana in the focus is the point. The first draw-cut (the drawn
@@ -49,8 +50,105 @@ constant (`mushin::kName` in `src/game/Mushin.h`), so a rename is one line for t
 6. **The cooldown.** `cooldown` (8 s) after the end: a kick before that gets a light buzz and the
    log line `Mushin: the kick refused: still cooling down`.
 7. **Resolve.** Outside a standoff it spends `resolve` (1) of the game's Resolve; with too little,
-   a light buzz and no focus. **Resolve is not found yet** (below): until `resolve at <hex>` is
-   set in `mushin.txt`, Mushin is free and the cooldown alone paces it. In a standoff it is free.
+   a light buzz and no focus. Resolve is Jin `+0x43A4` (found statically on 2026-12-06, below;
+   not seen in the game yet), used when the game's code matched at the start. In a standoff, and
+   while `infinite_resolve.txt` keeps Resolve full, it is free; `resolve 0` makes it free too.
+
+## The dive strike and a smooth chain (after bouts 210 and 212, UNTESTED IN GAME)
+
+Branch `fix/mushin-dive-strike` (from `test/rolling-3`). The owner after bout 210: "we have too
+much control of attack animation used but I recommend dive strike." After bout 212: "Give it a
+bit more animation control too", and "Swinging at those guards should've been much smoother."
+
+**What bouts 210 and 212 showed.** Every strike was X (Jin's light combo,
+`74BF08798839B183`/`84`) started "at other 0": no target of the game's, 4 to 8 m short, so it
+swung in the air. The mod judged "did not land" only after 2 s, held Jin's body all that time,
+then made its own hit 0.4 s later. A strike that did land (bout 212, 297 ms after X) still held
+the body 2.4 s, since Jin's action never changed after it. Each strike also popped Mushin's sound
+(`gamesound: focus end (Mushin had stopped without asking: popped)`) 0.45 s in, because the focus
+went stale while the game had his arms. And the chain re-armed on a fixed 1.5 s, before the late
+hit, so the next draw-cut could dash to the same enemy.
+
+**The dive: the game's own gap-closer** [static and logs, build v1053.9.1110.1020; confidence
+high that the ask is the game's own call, medium that the game starts it outside a perfect
+dodge]. The candidates, with their keys (from the `ability: JIN asks` and `move: JIN starts`
+lines of bouts 59 to 212, and the exe):
+
+| Candidate | Asked | Move | Why (not) |
+|---|---|---|---|
+| **The perfect dodge's dash strike (the dive)** | `C35806AF2D079700`, reason 117, a spec at the enemy | `9D0BD26E2ABECFEF` | **Picked.** A lunging strike at a target: it started in the frame of its ask and hit 337 ms later for 126 (bout 108, 19:04:57.854 to 58.192; bout 71, 08:54:04.513). Its permission is `DashAttack` (the exe's list at `+0x17CB580`) |
+| The standoff's strike | `D7D440FC6D06B4B3` (CStandoffHelper `+0x73A00B`, reason 117) | `D7CBEA709BDF3A9C` | Needs the standoff's paired enemy |
+| The parry counter | `C35806AF769BB7FF` | `598BA50B2450B1AC` (or `B9EA921BFD74396D`) | Covers no distance |
+| X, the light combo (the old strike) | none (X) | `74BF08798839B183`/`84` | Started at no target in bout 210 |
+| Y, the heavy | reason 118 | `522BABA1B8C7943C`/`D`/`E` | Covers no distance |
+| SprintAttack, JumpAttack (the plunge), RunBash, ChargingBull, DescendingTalons | not known | not known | Only permission names in the exe (`+0x17CB4F8` on); their ability keys are data and never logged |
+
+**How the dive is asked.** `+0x873320(gadget, {keys, int32 n}*, 1, reason, spec, -1)` is the call
+the game's own reactions use: it asks one of the gadget's abilities for its holder through
+`+0xB12630` (the plan and SetMoveState in the same call). The mod calls it on the game's thread
+(the camera update) with Jin's katana, the key, reason 117 and a target spec of its own, the
+kind-0 person spec of `+0x87E490` (vtable `+0x12099F0`, kind at `+0x30`, the person at `+0x38`,
+as the game's own spec in the logged asks), built once with its count pinned and moved to each
+target through the person's weak list (`+0x8427A0`, `+0x842890`), as FakeAttack.cpp's. Its
+`+0x150` (the impact's tick) is the game's "now" during the ask, so the game describes the move
+and plans the enemy's half. All four sites' bytes are checked first; every call is SEH-guarded
+(an exception turns the dive off until the game restarts). Jin's body is the game's from the
+ask (`GameMove.h Kind::MushinDive`, no pull of both: the roommove dash still closes the gap).
+
+**When the game does not start it, X goes.** The ask is made again on each camera update while
+Jin starts nothing, for up to 200 ms or 8 asks (`Mushin.h AskDiveAgain`), as the game asks its
+own each frame (18 times in 120 ms in bout 71). A new move of Jin's (`HitLog.cpp OnMoveState`,
+always on now) is its start. If nothing started 300 ms after the ask, X goes on him as before,
+with the same fallback hit (`Mushin: the dive: its ask started nothing ...: X instead`). With LB
+down (Jin in his guard) the strike is X at once (it lets go of LB first).
+
+**A landed strike counts.** The damage step's hook (`HitLog.cpp OnDamage`, always on) tells
+realhit of every hit by Jin; the game's own (not the mod's, which carry flag `0x10000000`) on
+the move's target is its landing, whatever it did to his health (a blocked hit leaves it the
+same). A hit on another enemy is said in the log and not counted. The late hit is only the
+fallback: when the move missed, at once if Jin's own move had ended (Mushin's kinds now end with
+his move, `GameMove.h EndsWithJinsMove`), and after the move when it landed but left a strike
+meant to kill standing.
+
+**The chain, smooth.** Mushin's strikes (the dive and X) end as Jin's own move ends after the
+hit, at least 0.25 s after it (`kMushinAfterMs`), not by a 2.4 s wait for his action; X's miss
+waits 1.2 s, not 2 s (Jin plays at his real speed in the focus; with `jin 0` every time of the
+move is stretched by `MoveStretch`, 1/slow). The chain re-arms as soon as the strike, its move
+and its late hit are over (`realhit::MushinStrikeBusy`), at least 0.4 s after it (`kRearmMs`),
+not on a fixed 1.5 s. In timer mode time comes back only once it is over too.
+
+**The next target: never a dead or dying one.** A strike meant to kill puts its enemy on the
+focus's struck list (`Mushin.h StruckList`, cleared as the focus begins): the next draw-cut picks
+the nearest of the others (`PickNextDashTarget`). Each candidate is read again as the draw-cut
+picks (`realhit::StrikableNow`: a person, health above 0, life state 0, not an ally), and the
+dash refuses a target that is dead or dying by the time it goes (bout 212). A survivor of a
+strike that was not meant to kill (a brute) may be struck again.
+
+**More of the game's animation.** As a strike starts (the dive or X) the game takes Jin's arms
+and body in 0.15 s, as for a pair of ours (`NativeFinisher.h SetQuickLetGo`), and gives them back
+over the same 0.9 s glide as a finisher. Nothing of the player's blade hits, guards or sheathes
+while it has them (`realhit::Finishing`), as before.
+
+**Mushin's sound through the strike.** While the game has Jin's arms (a finisher, the strike, a
+climb) the pose job did not run Mushin's `Drive`, so after 0.2 s the focus looked stopped and
+GameSound popped its state. `PoseJinArms` now runs it then without the hands (known false: no
+draw-cut, no sheathing, L3 kept as it was), so the focus, its sound and its hits go on, and the
+sound is popped only as Mushin ends.
+
+**Log.** `Mushin: mushin.txt: the strike's move is the game's dive ...`, `Mushin: the dive: the
+game's ability ask (+0x873320) and target spec (+0x87E490) found`, `Mushin: STRIKE (...) on X: the
+game's DIVE (its dash strike C35806AF2D079700 asked at him, reason 117: the game said yes|no
+...)`, `Mushin: the dive STARTED N ms after its first ask (K ask(s)): Jin's move 9D0BD26E2ABECFEF
+at X (the dash strike's own)`, `finisher: the game's Mushin dive strike landed N ms after X (...):
+the game's own hit on him`, `finisher: the game's Mushin dive strike ended as Jin's own move ended
+after its hit`, `finisher: the game's ... hit Y, not its enemy X`, `Mushin: the game's ... landed
+but left X standing ...: the player's hit now`, `Mushin: DRAW-CUT ... (N dead or down, K struck
+already: left out ...)`.
+
+**To check in the headset** (`strike x` in `mushin.txt` brings X back): does the dive start (the
+`STARTED` line, Jin lunging at him), from how far does it reach him, does it land (`landed ...`)
+and kill, does the next draw-cut go to the next living enemy at once, does the sound stay slowed
+through the strike.
 
 ## Every enemy near, and the ghost standoff (after bout 156, UNTESTED IN GAME)
 
@@ -159,8 +257,9 @@ the slowdown he escapes (1, the default: his real speed; 0.5: halfway; 0: off).
 (X) and his dodges play at his normal speed; the enemies, arrows and the world stay slowed.
 Combat pace (CombatPace.h) judges his steps in real time, so it now acts as outside the focus.
 A perfect parry inside the focus still slows him with the world (the clock takes the least
-slot, 0.1). Not known [guess]: whether the cloth and hair of his body, and the game's physics
-of his sword in a hit, follow the dilation; whether a game's paired move (a finisher) desyncs
+slot, 0.1). His cloth does not follow the dilation (found later: `+0x57E080` has no
+`+0x9A92B0`), so the layers give it the same factor (below, "Layers"). Not known [guess]:
+whether the game's physics of his sword in a hit follows the dilation; whether a game's paired move (a finisher) desyncs
 with him at x10 and his foe at x0.1 (the Mushin strike is one: watch it).
 
 Log: `Mushin: Jin at real speed: his own time x10.00 against the world's x0.10 (the game's time
@@ -173,13 +272,9 @@ One hook each: the start (`Mushin.cpp Drive`, `out.started`), the end (the time 
 and each dash strike as it lands (`mushin::NoteDashStrike`: Mushin's strike in `RealHit.cpp
 MushinStrike`, and each chain strike in `ChainDashHit`).
 
-- **The wind burst** at the start (`wind <0..1>`, 1; 0 for none). **A placeholder:** a long,
-  strong pulse in both hands (250 to 700 ms), no camera effect, and `Mushin: effect: WIND BURST
-  ...`. The game's wind is a weather setting (reflected fields `WIND_SPEED`, `GUST_AMPLITUDE`,
-  `GUST_TRAVEL_SPEED`, ..., `WindHintGust`, `REGISTER_WIND_HINT_PARAMETERS`, the guiding wind
-  `u_action_guidingwind`); its live object and field offsets are not found. Next step: a probe
-  for the weather object (pointer to the `WindSpeed` field's float), then push it up for a
-  second.
+- **The wind burst** at the start (`wind <0..1>`, 1; 0 for none): a long, strong pulse in both
+  hands (250 to 700 ms) and **a gust of the game's own wind** along Jin's gaze (below, "The
+  wind"; `mushin_wind.txt`). `wind` scales the gust too.
 - **Lightning** on the enemy of every `lightning every`-th dash strike (3), with chance
   `lightning <0..1>` (0.33). The count runs over the whole game start (Mushin's single strike
   counts too). **A placeholder:** a sharp double pulse and `Mushin: effect: LIGHTNING on X
@@ -187,6 +282,266 @@ MushinStrike`, and each chain strike in `ChainDashHit`).
   `LightningStrikeChance` (a weather field) and `Thunder`, but no way to call a strike on a
   place is found. Next step: find the weather's lightning spawn (the code that reads
   `LightningStrikeChance`) and its position argument.
+
+## The wind (`mushin_wind.txt`, UNTESTED IN GAME)
+
+The owner (2026-12-06): "For Mushin, we should create an effect that blows wind out your mouth
+and all the wind around you starts blowing the trees once you engage it."
+
+**What it does.** As the focus begins, the world's wind turns to blow along Jin's level gaze (the
+head's heading, else the eye pose's) and grows: its speed `speed` times (4) and at least `least`
+(6; the exe's default speed is 1), its gusts `gust` times (2). It rises over `rise` (0.5 s), is
+held for `hold` (4 s) and eases back to the game's own wind over `ease` (3 s), smoothly at each
+edge, the way turned along the shorter arc. The game's wind is one direction for the whole world,
+so the gust blows from Jin along his gaze, not outward in every direction. Its length and its z
+are the game's; it is never made calmer than the game's. `wind` in `mushin.txt` scales it (0:
+none). Logged as `Mushin: effect: WIND from Jin along his gaze (N deg) ...`, `Mushin: wind: the
+game's wind (x, y, z), speed s, gusts g: pushed toward N deg`, `Mushin: wind: full: ...` and
+`Mushin: wind: back to the game's own after N s`.
+
+**How (static, build 1110.1020; confidence high on the values, medium on the look).** The
+world's wind is three of the environment's 353 blended values (SteadyRender.h): `+0x61B5A0`
+blends them and copies the set to its owner `+0x33A85B0` at `+0x110`, so the set is
+`+0x33A86C0`, 0x20 bytes each in the order of the name table `+0x181E2D0`:
+
+| # | Name | Type, the exe's default | Read by |
+|---|---|---|---|
+| 108 | `WIND_DIRECTION` (`+0x33A9440`) | Vector, (0, 0, 0) | `+0x65A5C0` (the world's wind state `+0x14AD970` +0x210, the previous at +0x290), `+0x5678B0` (the vegetation's wind constants, normalised), the guiding wind's sound `+0x968FA0` |
+| 109 | `WIND_SPEED` (`+0x33A9460`) | Float, 1 | `+0x65A5C0` (+0x200), then the materials (`+0x56D320`) |
+| 111 | `GUST_AMPLITUDE` (`+0x33A94A0`) | Float, 1 | `+0x56D320`, from the set |
+
+Proof of the layout: `+0x65A5C0` reads indices 108 to 116, 136 (`WIND_Z_VELOCITY`) and 184 to
+187 (the high-frequency gusts), and multiplies 187 (`GUST_MAP_ROTATION_HIGH_FREQ`, "degrees") by
+pi/180; the defaults (`+0x181F9F0`, 24 bytes each) are 1 for the speed and the amplitude. The
+blend copies the whole set each time, so the mod writes the three right after the copy (the
+steady hook, `CameraProbe.cpp OnSteadyBlend`, already in for `steady_render.txt`) and reads the
+game's values fresh each time: nothing is restored, and without a gust nothing is written. Each
+entry's number and type are checked first (`steady::EntryIs`: 108 a Vector, 109 and 111
+Floats), and values that are not finite or out of range are left alone. Without the steady hook
+(other bytes) the gust is only the pulse. **Not known:** how strong the trees look at x4, and
+whether the gust map (its travel scales with the speed) jumps as the speed rises; tune `speed`,
+`least`, `gust` and `rise` in the headset.
+
+**The guiding wind** (the touchpad swipe) is the game's "hero destination" (`+0x180F530`,
+filled by `REGISTER_HERO_DESTINATION_PARAMETERS` `+0x659990` → `+0x966B00`; its update
+`+0x968460` turns its own wind vector `+0x180F530`+0x3B10 toward the target from Jin at
+`+0x34DBC30` and drives its sounds and its leaves). Nothing outside `+0x968460` reads that
+vector, so the mod does not use it; the world's wind above is what the vegetation reads.
+
+**The breath (off until an effect is named).** `+0x5B5C70` is the game's one-shot particle
+spawn: `TriggerAt(owner, const Tag* const* tag, uint64 effect, const float4* worldPos)` (the
+callers in water.cpp and bullet.cpp do it so; it calls `+0x5B4600` Spawn with no entity and
+joint -1, and stops a looping effect at once). The effect is a 64-bit ID looked up in the
+loaded library (`[+0x20B6818]`). The mod calls it once a gust on the game's thread (the blend
+hook), SEH-guarded, its first 16 bytes checked, with Jin as the owner, a static tag (refcount
+0, never freed) and the mouth: the eye pose's position, `mouth` 12 cm along the gaze and 9 cm
+lower. **Which ID is a breath, the guiding wind's leaves or the Ghost stance's smoke is not
+known**, so no breath is played until `breath <hex>` names one (`Mushin: wind: no breath ...`
+once). Next step, a live probe: list the library's IDs (`[[lib+0x28]+0x50]`, 16 bytes each,
+count at `+0x58`) while swiping the guiding wind, in the cold north and in the Ghost stance,
+then try each with `breath`.
+
+| Word in `mushin_wind.txt` | Default | Range |
+|---|---|---|
+| `off` | on (also without the file) | |
+| `speed <x>` (the game's speed times this at the peak) | 4 | 1 to 20 |
+| `least <x>` (the peak's least speed) | 6 | 0 to 100 |
+| `gust <x>` (the gusts' amplitude times this) | 2 | 1 to 10 |
+| `rise <s>`, `hold <s>`, `ease <s>` | 0.5, 4, 3 | 0 to 30 |
+| `breath <hex>` (the effect's 64-bit ID) | none | |
+| `mouth <forward> <down>` (cm from the eyes) | 12 9 | 0 to 50 |
+| `hold fixed` (the hold does not wait for the focus's end) | the hold lasts while the focus is on | |
+| `swirl <s>` (one turn of the wind round Jin; `swirl 0` or `swirl off`: none) | 1.5 | 0.2 to 30 |
+| `leaves <hex>` (an effect for the ring; up to 4) | none | |
+| `leaves every <s>` (the ring's spawns) | 0.15 | 0.03 and up |
+| `radius <m>` (the ring round Jin) | 3 | 0.5 to 20 |
+| `ring <m>` (the ring below the eyes) | 1 | 0 to 3 |
+
+### The swirl, the leaves' ring and a held gust (after bout 207, UNTESTED IN GAME)
+
+The owner (bout 207): "Wind look good but we need more magic, maybe spin leaves and the
+environment around us like a tornado."
+
+- **The swirl.** While the gust runs, the world's wind direction turns round Jin from his gaze,
+  one turn every `swirl` (1.5) real seconds, at the gust's speed and gusts: the grass and the
+  trees swing in a circle. The world's wind is one direction, so this is the whole world's wind
+  going round, not a vortex at Jin. While the swirl runs the direction is not blended with the
+  game's (a blend toward a way that goes round would flip at the far side): it takes the gaze at
+  the gust's first frame and leaves it at its last, both when the speed is the game's own.
+- **The held gust.** The hold lasts at least `hold` (4 s) and as long as the focus is on
+  (`mushin::Active()`), then eases back over `ease`: a toggled Mushin keeps its wind until it is
+  turned off. `hold fixed` brings back the fixed hold. The gust's timing (rise, hold, ease,
+  swirl) is in real milliseconds (GetTickCount64), never the game's slowed clock: checked.
+- **The leaves' ring.** Every `leaves every` while the gust is at least half, three of the
+  game's effects are spawned round Jin (`radius` away, `ring` below the eyes, a third of a turn
+  apart) at the swirl's angle, so the ring turns with the wind (`TriggerAt +0x5B5C70`, bytes
+  checked, SEH-guarded, the game's thread). **No leaf effect's ID is known yet**, so it is off
+  until `leaves <hex>` names one. Static search (build 1110.1020): the guiding wind's leaves are
+  persistent particle systems at `wind+0xC0`, `+0xC8`, `+0xD0` (`+0x968460`; `+0x93F0B0` places
+  `+0xD0`, `+0x74CA70` sets a float parameter `0x8EC6BFF6B61907D0`), assigned from data: no ID
+  in code. The effect IDs that are in code (`+0x5B4600` Spawn callers) are not leaves:
+  `0xE21FBA0B9378E526` (step.cpp), `0xDAD0FC01BDF77981` and `0xBC32FB268FD4DA81` (aware.cpp),
+  `0xBEC8C1DA3C341B99` (blood_shot.cpp) and a few more. Next step: the library probe of "The
+  wind" above, while swiping the guiding wind. A looping effect is refused by TriggerAt (it
+  checks `[[ret+0x28]+0x78]`), so the ring needs one-shot effects.
+
+## Layers: what keeps real time in the focus (`mushin_layers.txt`, UNTESTED IN GAME)
+
+Bout 206 (01:31:24 to 01:31:39): the gust ran and Jin was at real speed (x10 against the
+world's x0.10), but the owner did not see the wind. The cause: the focus slowed the wind's own
+clock too, so the gust played in slow motion. The owner: "for mushin then we need layers of
+exclusion or inclusion and we need to separate the wind and Jin from everything."
+
+**The table.** `mushin_layers.txt` (a development switch: the defaults without it), one line per
+layer, `<layer> slow|real`; `#` starts a comment; `off` alone: every layer slowed (Jin too).
+Other words: `vegetation`/`grass`/`trees` (wind), `debris` (leaves), `vfx` (particles),
+`hair`/`banners` (cloth), `clouds`/`sky` (weather), `sound`/`pitch` (audio), `arrows`
+(projectiles). A line not understood is logged and left out.
+
+| Layer | Default | In this build |
+|---|---|---|
+| `jin` | real | **Separated**: the game's dilation on Jin (above, "Jin at real speed"), his travel (below) and his own cloth; with the momentum |
+| `wind` | real | **Separated**: the wind state's time step x1/scale (below) |
+| `leaves` | real | **Not separable yet**: leaves are particles (below) |
+| `particles` | slow | **Not separable yet** (below) |
+| `cloth` | slow | **Separated**: the cloth's time step x1/scale (hair most likely in it) |
+| `weather` | slow | **Partly**: the time of day's step; not the clouds or the scripted weather blends |
+| `audio` | slow | **Separated**: the sound's clock-speed RTPCs |
+| `enemies` | slow | **Not separable yet** (below) |
+| `projectiles` | slow | **Not separable yet** (below) |
+
+**How a layer gets real time** [static, build v1053.9.1110.1020; confidence high on the reads,
+the look untested]: the game's clock (`+0x149EDF0`, stepped by `+0x56EE80`) keeps five channels,
+each `{int ticks (1/1440 s), float dt, float frac, float scale}`: the game's (dt `+0x149EDF8`,
+slots 0 to 26), B (`+0x149EE08`, slots 0 to 9), real (`+0x149EE18`, slot 0 only), D
+(`+0x149EE28`, all 28) and E (`+0x149EE38`, slots 0 to 24). The focus slot (3, 1 or 5) is in
+every channel but the real one. For each separated layer a mid hook sits where that system has
+its dt (or its scale) in a register, and multiplies it by the same factor as Jin's, 1/scale
+(at most 20), only in Mushin's focus (not the standoff's), only while the game's thread renews
+the factors each image (stale after 0.5 s: the game's own time). 16 bytes are checked at each
+site first; on a mismatch that layer stays slowed and the log says so. A perfect parry inside
+the focus (slot 0x16, 0.1 under the focus's 0.3) still slows a real layer to 0.33, as Jin.
+
+| Site | What | Hooked at, register |
+|---|---|---|
+| `+0x65C2D9` `movss xmm11, [E dt]` | the wind (`+0x65C0E0`, the state `+0x14AD970`): its time `+0x1E0` (the vegetation's sway: `+0x5678B0` puts it in the shaders' constants at +8), the gusts' time `+0x1E4` (+0xC), the gust map's offset `+0x1C0` (speed x `GUST_TRAVEL_SPEED` x dt along `WIND_DIRECTION`) and the high-frequency map's `+0x1D0` | `+0x65C2E2`, xmm11 |
+| `+0x65C3B5` the same load | the other branch, while one of `WIND_TIME_OVERRIDE`, `GUST_TIME_OVERRIDE`, `GUST_OFFSET_OVERRIDE`, `GUST_OFFSET_HIGH_FREQ_OVERRIDE` (the environment's values 128 to 131) is set | `+0x65C3BE`, xmm11 |
+| `+0x65A75A` `movss xmm2, [game dt]` | the time of day (`+0x65A5C0`: `+0xE0` stepped by dt x the rate `+0xE8`; 0 while `[+0x3497D90]` is set) | `+0x65A762`, xmm2 |
+| `+0x57E0E9` `movss xmm14, [E dt]`, joined at `+0x57E100` by the other channels (`+0x9B9BE0`) | the cloth (`+0x57E080`, each cloth of the list `+0x1EF2360`, called from `+0x579D97`); the owner's time object in rbx. Jin's dilation does not reach it (no `+0x9A92B0` there), so Jin's own cloth (rbx = `[Jin+0x2F8]`) gets the jin layer's factor; a cloth already on real dt is left | `+0x57E100`, xmm14 |
+| `+0x5BA8E5`, `+0x5BA925` `mulss xmm0, xmm7` | the sound: the game channel's scale (`+0x56F140`) x 100 goes each frame (`+0x5BA890` from the sound update `+0x5B3FC0`) to the Wwise RTPCs `global_clock_speed` (`0xB8A9787F`) and `cutscene_clock_speed` (`0x3BFEA1C6`) through the cache `+0x5B7B90`; with the layer real they get 100. What the RTPCs do is in the sound banks (most likely the slow motion's pitch) | there, xmm0 |
+
+### Jin's travel and the momentum (bout 209, UNTESTED IN GAME)
+
+Bout 209 (02:07:22 to 02:07:33): the layers ran (wind 984, cloth 5155, audio 984 steps) and Jin's
+dilation was x10, but the owner: "Jin needs to be in the same layer as the wind, he's being
+slowed down." The dilation speeds his animation (and the root-motion velocities read through
+`+0x9A92B0`), but **his steps through the world stay slowed**: the entity move (`+0x93FA80`,
+through its vtable `+0x1B8`) works out his next place `+0x220` from his velocity and the slowed
+dt (the move family `+0x93D2E0` ... `+0x93FCC0` takes the game's dt, or the real one when the
+entity's byte `+0x148` is 1), and copies it over `+0x120`. [static; which of his paths sets the
+velocity, and why the dilated velocities do not show in it, is not known: the headset said
+slowed.]
+
+**What the mod does:** in the move's hook (RoomMove.cpp, `+0x93FBE5`, the one room scale and the
+combat pace use), in Mushin's focus with the jin layer real, the game's own step (X and Y) is
+made `1/scale` times longer, times the momentum, held to 30 m/s (`MushinLayers.h Travel`). On
+foot (not riding or climbing; rolls and dodges included), and **not** while a pair holds him
+(the game's block, parry or paired moves), in a finisher or the Mushin strike's pull, or in the
+standoff's dash chain: those are the game's own alignment or the mod's real-time pulls, so the
+X move and the dash are not doubled. The combat pace waits meanwhile (it would judge the slowed
+steps and stretch them again). Room scale's own moves are never multiplied. The height is the
+game's. Log, once a second in the focus: `Mushin: Jin's travel: the game's steps N cm/s (real
+time), made up to xF (his real speed xR, momentum xM): S cm/s`. If S is far over his usual
+run (about 600 cm/s) with the momentum at 1, the game's steps were not slowed after all
+(doubled): then `momentum 0` and tell.
+
+**The momentum** (the owner: "make it so the longer you keep advancing the faster you get"):
+while Jin keeps advancing (his travel in real time, the stick's or room scale's, at 100 cm/s or
+more, within 45 degrees of the way he has kept over about 0.6 s), his speed factor rises
+smoothly from his real speed to `cap` times it over `seconds` (1.8 over 3 s). It drops back to 1
+within 0.3 s once he stops (under 50 cm/s) or turns hard (over 60 degrees: the new way is then
+his heading), and is held in between. It multiplies both his steps and his dilation (his
+animation; in steps of 0.1, as each change re-adds the game's dilation). `momentum <cap>
+<seconds>` in `mushin_layers.txt` (cap 1 to 3, seconds 0.2 to 30); `momentum 0` or `momentum
+off`: none. Log: `Mushin: momentum: building (Jin advancing at N cm/s)`, `Mushin: Jin's time
+x10.00 -> x11.00 (momentum x1.1)`, `Mushin: momentum: FULL x1.80 after 3.0 s of advance`,
+`Mushin: momentum: dropping from x1.80 (he stopped|he turned)`.
+
+### Two paths: each step judged dilated or slowed (bouts 211 to 213, UNTESTED IN GAME)
+
+With the same x10 dilation on Jin, the game's steps for him were already at real speed in bout
+211 (173 cm/s of real time at a walk; the 1/scale stretch sent him at 17 to 22 m/s) and slowed
+in bout 213 (26 to 43 cm/s: "speed completely gone"). So the game moves him by two paths, most
+likely his animation's root motion (the dilation speeds it) and the controller's velocity times
+the slowed dt (it does not); which plays when (the combat stance, the sword drawn) is not known
+statically. Each step is now judged in the move's hook (`MushinLayers.h PathJudge`):
+
+- **The sign:** his speed in the game's own time, that is his real-time speed times 1/scale
+  over 0.1 s. A slowed step is his natural speed there (his run about 750 cm/s, bout 212): never
+  over 900. A dilated one is 1/scale times it (at x10 a 100 cm/s walk is 1000). The game's
+  velocity (`+0x200`, cm/s in its time) over 900 also says dilated.
+- **Safe first:** dilated (left as the game's) within 0.05 s of any sign, and from standing;
+  slowed (made 1/scale times longer) only after 0.3 s of slowed walking steps (150 to 630 cm/s
+  in the game's time); standing 0.5 s forgets the verdict. Between the two bands it keeps what
+  it had. The momentum multiplies on top either way.
+- **Log:** `Mushin: Jin's steps: dilated|slowed (N cm/s in the game's time, its velocity V): left
+  at the game's | made 1/scale times longer` as the verdict changes, and each second `Mushin:
+  Jin's travel: the game's steps N cm/s (real time; G in its own), DILATED, left | SLOWED,
+  stretched (dilated A%, slowed B%, not judged C%), made up to xF ...`.
+- **Where it may err:** at a focus of 0.3 the bands are closer (a dilated shuffle under 270 cm/s
+  in its time is in the slowed band); at 0.1 they are apart by 10 times. A slowed dodge over 900
+  in the game's time is taken as dilated (left: it plays short, never too far).
+
+### The strike dash runs, it does not slide or leap (after bout 213, UNTESTED IN GAME)
+
+The owner: "When travelling in Mushin with sword strikes, use a raycast to keep Jin a little bit
+above the ground so it looks more like he's running", then "he shouldn't look like he's leaping".
+While Mushin's strike dash pulls him (the finisher pull of the Mushin strike and the dive
+strike, the standoff's dash chain) his height follows the ground under him plus `dash lift`
+(5 cm), eased in and out over 0.1 s (`MushinLayers.h DashZ`, `LiftWeight`). No arc. The camera
+update casts two rays down (`groundray::CastSolid`, not people, grass or water; from 60 cm over
+his feet to 150 cm under them) at where he will be and 25 cm ahead along the dash, and takes the
+higher ground, so he never dips into rising ground; the move's hook writes his next height
+(`+0x228`) from it. A ground more than 1 m from the game's height (another floor, a bridge) or
+older than 0.1 s is not used. Once the pull is done (he has met the enemy and the strike's move
+has him) it eases back to the game's height, so the hit lines up. `dash lift <cm>` in
+`mushin_layers.txt` (0 to 30; `dash lift 0` or `off`: the game's height). Log: `dash: Mushin's
+strike dash: Jin 5 cm over the ground under him ...` and `dash: done: 0.42 s, the ground known in
+36 of 38 frames, at most 5.0 cm over it (4.6 on average), 12 cm of rising ground followed; the
+game's height again`.
+
+**Not separable yet, and why** (each logged so as Mushin begins):
+
+- **Leaves and particles.** A particle system's clock is a byte of its effect's definition
+  (`[def+0xC1]`, the def at `[psys+0x40]`: 1 B, 2 real, 3 the game's, else channel E, the
+  default), read inline at about 13 places by tick counts (spawn, age, the emitter's last tick:
+  `+0x7437FC`, `+0x7439B3`, `+0x746ED8`, `+0x74D347`, `+0x74DCEF`, `+0x74DD8A`, `+0x74E0FC`,
+  `+0x74E65B`, `+0x74E7C2`, `+0x74F6B9`, `+0x74F790`, `+0x752308`, `+0x75271C`; GetDt `+0x743230`;
+  the GPU block `[psys+0x70]+0x200..0x210` and the frame constants at `+0x74F6B9`). Switching
+  them to the real channel would age every live particle at once (E lags real by all the slow
+  motion so far). The way: a particle clock of the mod's own, equal to E until the first focus
+  and kept ahead of it for good, patched into those reads; or for leaves alone, their effects'
+  byte set to 2 before they are spawned (their IDs are not known). Not built.
+- **Enemies.** The game's dilation (`+0x9A9080`, as Jin's; the game's hit-stop already puts one
+  on both fighters) would speed their bodies, but their minds' timers read the game's clock
+  (`+0x149EDF4` about 2,120 places, `+0x149EDF8` about 300): fast bodies that think slowly. Not
+  built.
+- **Projectiles.** An entity's flight step (`+0x93D2E0` and its kin) takes the real dt when its
+  byte `+0x148` is 1, else the game's; but the ammo tick (`+0xBAC9B0`, `CMissile` `+0xC4B010`)
+  times a guided arrow's path in the game's ticks. Not built.
+- **The clouds** (`+0x775470`, the object `+0x349F490`) step on the game's ticks
+  (`+0x775794`) against stamps (`[+0x11A0]`): real time needs a tick offset of their own that
+  never goes back. **The scripted weather blends** have a selector of their own (`CLOCK_KIND`
+  `+0x2D5C`, 2 is real) with stamps to rebase. Neither built (the time of day is).
+
+**The log.** At the start, for each layer: `Mushin: layer wind real: REAL time (...)`,
+`Mushin: layer leaves real: real wanted, NOT SEPARABLE YET: slowed with the world (...)`, and
+each site `Mushin: layers: the wind's own clock ... hooked at +0x65C2E2 (the wind layer)` (or
+`NOT hooked (other bytes)`). As the focus begins: `Mushin: layers: the world x0.10; at real time
+(x10.00): wind (and Jin's cloth); slowed: particles, cloth, ...; real wanted but not split:
+leaves`; as it ends: `Mushin: layers: back to the world's time (the steps seen in the focus:
+wind 1350, wind 0, weather 0, cloth 4100, audio 0, audio 0)` (the hooks' calls: a 0 for a real
+layer means that site was not on the game's path).
 
 ## Cutting through guards (`no_guard_cut.txt`)
 
@@ -222,30 +577,36 @@ on any line:
 | `cooldown <s>` | 8 | 0 to 120 |
 | `damage <x>` (times the weapon's) | 6 | 1 to 100 |
 | `resolve <n>` (spent outside standoffs) | 1 | 0 to 10 |
-| `resolve at <hex>` (Jin's offset of Resolve) | not known: free | 1 to FFFF |
+| `resolve at <hex>` (Jin's offset of Resolve) | `43A4` (the game's, when its code matched) | 1 to FFFF |
 | `resolve int` (Resolve is an int32 there) | a float | |
 | `resolve probe` (log what a heal changes) | off | |
 | `reach <m>` (the dash) | 8 | 1 to 20 |
 | `nodash` (the strike is the player's own hit at that damage) | the dash | |
+| `strike dive` / `strike x` (the dash's game move: the dive, or X as before) | `dive` | |
+| `dive key <hex>` (the ability the dive asks) | `C35806AF2D079700` | not 0 |
 | `tag <hex>` (one more tag on the strike's hit) | none | |
 | `jin <x>` (the share of the slowdown Jin escapes) | 1 (his real speed) | 0 to 1 |
 | `wind <x>` (the burst at the start, 0: none) | 1 | 0 to 1 |
 | `lightning <x>` (the chance on a dash strike) | 0.33 | 0 to 1 |
 | `lightning every <n>` (which dash strikes may) | 3 | 1 to 20 |
 
-## Resolve: not found (TODO, a probe bout)
+## Resolve: found statically (2026-12-06), not seen in the game yet
 
-Nothing in RE-NOTES, the census or the torso gadgets work has Jin's Resolve
-(docs/TORSO-GADGETS.md: "it spends Resolve, which is not found yet"). Jin's health is `+0x1974`
-(most `+0x1970`), his block points `+0x197C`/`+0x1980`; Resolve is not next to them in any
-record so far. **To find it:** put `resolve probe` in `mushin.txt`, have some Resolve, and heal
-(D-pad down, or the gourd). 1.5 s after each D-pad down the log lists every float of Jin's first
-0x4000 bytes that fell by 0.5 to 3.5 (or 50 to 300) and every int32 that fell by 1 to 3:
-`Mushin: resolve probe: Jin +0x.... fell: float a -> b, int c -> d (try "resolve at ..." in
-mushin.txt)`. Heal twice: the offset in both is Resolve. Then `resolve at <hex>` (and `resolve
-int` if it is an int) makes Mushin cost it. **Confidence: none yet** (Resolve may be in another
-object than Jin's, for example a player-progress component: then the probe finds nothing, and the
-next step is the heal's code path).
+The game calls it the "ultimate": a float on Jin at `+0x43A4`, in Resolve units, his most 3 plus
+the float `+0x4644` (docs/RE-NOTES.md "Jin's Resolve", with every address). It was past the
+probe's old 0x4000 bytes, which is why the probe could not find it; the probe now compares
+0x4800. Mushin reads and spends it there by default, when the game's code matched at the start
+(the log's `resolve: Jin's Resolve is +0x43A4 ... its setter hooked`); `resolve at <hex>` still
+overrides it. **Confidence: high, static only.**
+
+- **Mushin's spend is written straight to Jin** (the mod's thread): the game's HUD and the save's
+  copy follow at the game's next change of Resolve. Next: spend through the game's adjust
+  (`+0x8E28E0`) on the game's thread, so that both follow at once.
+- **To confirm it in the game:** with `infinite_resolve.txt` off, heal (D-pad down): the log
+  says `resolve: Jin's Resolve 3.00 -> 2.00 of 3.00 (reason ...)`. With `resolve probe` in
+  `mushin.txt` the probe should list `Jin +0x43A4 fell: float 3.000 -> 2.000` as well.
+- **While `infinite_resolve.txt` is on, Mushin is free** (the log: `costs free
+  (infinite_resolve.txt)`).
 
 ## Dismemberment: not found (plan)
 

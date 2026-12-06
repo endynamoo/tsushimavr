@@ -56,8 +56,8 @@ struct Settings {
     // The mask from the copy before the UI pass: a pixel the UI changed by more than `mask`
     // (0 to 1, in the channel that changed most) is HUD.
     float mask = 0.03f;
-    // A layer over the whole image in the UI pass (FitFullLayer, the area banner): 1 takes it
-    // out of the quads, 0 leaves the mask as it was (full_layer = 0 in hud.txt).
+    // A wash over the image in the UI pass (FitWash: the area banner, the red of a hit): 1 takes
+    // it out of the quads, 0 leaves the mask as it was (full_layer = 0 in hud.txt).
     bool fullLayer = true;
     // The game's UI in the eyes out of a fight (xr/WorldUi.h, the owner, bout 174): the interact
     // prompts, the objective's marker, the wind's prompts where the game puts them in the
@@ -275,16 +275,39 @@ inline constexpr int kParts = 5;
 // the bottom in the middle. The parts below are lower than the ones above, where the eyes
 // glance down without the head (a dashboard's place); none is in the middle of the view.
 // The shader (shaders/hud.hlsl) has the same rectangles: change both together.
+//
+// The bottom corners start at 0.66 of the image's height (they started at 0.70 until bout 202):
+// the bow's and the arrow's names ("HALF BOW", "ARROW") are drawn on banners from 0.672 to
+// 0.715 (bout 202, 2560 x 1440, 22 to 60 s), so the quads cut them at their top edge and half
+// of each banner was in the eyes, half on the quad. What was already in the corners stays where
+// it was: a part is placed by where it is in the image (PartPitch), not by its own middle.
 inline const Part* Parts() {
     static const Part parts[kParts] = {
-        {"bottom left", 0.00f, 0.70f, 0.32f, 1.00f, true},
-        {"bottom right", 0.68f, 0.70f, 1.00f, 1.00f, true},
+        {"bottom left", 0.00f, 0.66f, 0.32f, 1.00f, true},
+        {"bottom right", 0.68f, 0.66f, 1.00f, 1.00f, true},
         {"top left", 0.00f, 0.00f, 0.32f, 0.25f, false},
         {"top right", 0.68f, 0.00f, 1.00f, 0.25f, false},
         {"subtitles", 0.32f, 0.80f, 0.68f, 1.00f, true},
     };
     return parts;
 }
+
+// The game's prompt line under the middle of the image: "LOW HEALTH! PRESS (+) TO HEAL." and
+// "PRESS (+) TO SPEND 3 RESOLVE TO REVIVE." (bout 202, 75 to 90 s: v 0.59 to 0.63, u 0.37 to
+// 0.63). Out of a fight the eyes show it where the game draws it (xr/WorldUi.h); in a fight the
+// eyes are clean (no glints), so it was nowhere, and Jin lay downed for 10 s with the way to
+// get up shown only in the window. It is a quad of its own, in the row below (PartPitch puts
+// it where it is in the image: about 21 degrees below the anchor, above the subtitles), shown
+// only in a fight while Jin is low on health or downed (worldui::PromptLine), so the glints
+// that cross the middle of the view in a fight stay out of it otherwise. Not one of Parts():
+// the eyes never leave it out, and it is not a quad when it is not wanted.
+inline const Part& PromptPart() {
+    static const Part part = {"prompt line", 0.32f, 0.55f, 0.68f, 0.66f, true};
+    return part;
+}
+
+// The most quads the HUD gives: the parts and the prompt line.
+inline constexpr int kMostQuads = kParts + 1;
 
 // The owner, 2026-12-04 (bout 153): "The HUD looks like three quads wrapped into each other.
 // That's fine, but ... cross a zone and the area name isn't aligned perfectly, so it looks
@@ -300,7 +323,8 @@ inline float PartYaw(const Settings& s, const Part& p) {
     return (0.5f - 0.5f * (p.u0 + p.u1)) * s.size;
 }
 
-// The row's middle in the image (v): the bottom corners' (0.70 to 1.00), the top corners'.
+// The row's middle in the image (v), where `bottom` and `top` put it: the bottom corners' as
+// they were until bout 202 (0.70 to 1.00), the top corners'.
 inline constexpr float kBottomRowV = 0.85f;
 inline constexpr float kTopRowV = 0.125f;
 
@@ -404,103 +428,221 @@ inline float MaskPixel(const float post[3], const float pre[3], float mask, floa
     return a * keep;
 }
 
-// --- A layer over the whole image in the UI pass (the owner, 2026-12-04) ---------------------
+// --- A wash over the image in the UI pass (the area banner, 2026-12-04; Jin hit, bout 202) ---
 //
-// "When we cross areas, there's a HUD layer that makes this opaque." The likeliest cause (the
-// logs of bouts 140 to 151 cannot pin it; hud_trace.txt can, docs/FLOATING-UI.md): the game's
-// area banner (the region's name, a big title fading in and out) comes with a layer over the
-// whole image; drawn in the UI pass, it changes every pixel of the pair, so the mask above
-// takes every pixel of the five quads for HUD, and they go opaque. In play the UI pass leaves the middle of the image
-// alone (the HUD is at the edges; a marker or the bow's reticle is small), so a layer over the
-// whole image is told by the middle: kLayerProbes points around it (none at the very middle,
-// where the reticle is). Where most of them changed (kLayerCover to kLayerCoverFull of them) a
-// layer is up. A veil, a fade or a tint is a straight line in each channel,
-//     post = gain * pre + offset   (a veil of colour c at alpha a: gain 1 - a, offset a * c)
-// which the probes fit (least squares). The mask then compares each pixel with the scene under
-// that layer (LayerPre) instead of the scene, so the layer itself is clear and the HUD and the
-// banner's text over it stay. A layer that is no such line (a blur, a gradient, a picture: the
-// fit's error over 3 times the mask) leaves the quads empty while it is up (LayerKeep): nothing,
-// never an opaque sheet. The shader (shaders/hud.hlsl) does the same with the same points.
+// The owner, 2026-12-04: "When we cross areas, there's a HUD layer that makes this opaque." And
+// the README's jank since: "The HUD can glitch when Jin is hit." Bout 202 (2026-12-06) shows the
+// hit: each time Jin is hurt the game washes the whole image red for about half a second
+// (video 71.98, 73.70, 75.23 and 79.12 s, each the moment the log has his health drop: 200 to
+// 120, 40, 1 and 0), strongest at the top and the sides, fading from the middle first, with
+// dark blood drops at the edges. A layer like that, drawn in the UI pass, changes the pixels
+// of the pair under the HUD's quads, and the mask took it for HUD: red cards.
+//
+// The first model (2026-12-04) took a layer for one gain and offset per channel over the whole
+// image, told by 16 points around the middle. It failed the hit two ways: the red is stronger
+// at the edges than in the middle, so the fit left red on the quads (or emptied them: "not a
+// line"), and in the last part of the fade the middle is clear while the edges are still red,
+// so no layer was seen at all and the quads showed red.
+//
+// The model now is what the UI pass can draw. It blends with SRC_ALPHA / INV_SRC_ALPHA (the
+// trace of 2026-12-04: `blend 1 5 6 1`), so a layer of one colour c drawn over the scene at a
+// strength a that changes over the image (a vignette, a flash, a fade, a veil) is
+//     post = pre + a(u, v) * (c - pre)
+// The probes (WashProbes) are where the HUD is not: 16 around the middle (none at its very
+// middle, where the bow's reticle is), and rows along the top, the bottom and the sides, at
+// the image's very edge (the HUD keeps a margin there). In any group where most changed
+// (kLayerCover to kLayerCoverFull of them), a wash is up. Each changed probe's change points
+// from its pre towards c, so c is where those lines meet (least squares, FitWash); each
+// probe's strength is how far along its line it went; the strength between the probes is
+// theirs, weighted by nearness (WashStrength), and each pixel's own within kWashTolerance of
+// that (PixelStrength). The mask then compares each pixel with the scene
+// under that wash (WashPre), so the wash itself is clear while the HUD drawn over it (white
+// text, the health bar) stays. A layer that is no wash (a blur, a picture: the probes' distance
+// from their lines over 3 times the mask) leaves the quads empty while it is up (WashKeep):
+// nothing, never an opaque sheet. The shader (shaders/hud.hlsl) does the same, the probes in
+// its vertex shader (they are the same for every pixel).
 inline constexpr int kLayerSide = 4;
-inline constexpr int kLayerProbes = kLayerSide * kLayerSide;
 inline constexpr float kLayerU[kLayerSide] = {0.38f, 0.46f, 0.54f, 0.62f};
 inline constexpr float kLayerV[kLayerSide] = {0.36f, 0.45f, 0.55f, 0.64f};
 inline constexpr float kLayerCover = 0.5f;
 inline constexpr float kLayerCoverFull = 0.75f;
-// The probes' spread in pre (its variance) under which gain is not told from offset: an even
-// scene (a dark night, fog) takes the change as an offset alone.
-inline constexpr float kLayerSpread = 0.0004f;
-inline constexpr float kLayerSpreadFull = 0.004f;
+// The rows along the edges: 7 at the top and the bottom, 3 on each side, at the image's edge.
+inline constexpr int kEdgeRow = 7;
+inline constexpr float kEdgeRowU[kEdgeRow] = {0.05f, 0.20f, 0.35f, 0.50f, 0.65f, 0.80f, 0.95f};
+inline constexpr int kEdgeSide = 3;
+inline constexpr float kEdgeSideV[kEdgeSide] = {0.30f, 0.45f, 0.60f};
+inline constexpr float kEdgeNear = 0.015f;  // the edge probes' distance from the image's edge
+inline constexpr int kWashGroups = 5;       // the middle, the top, the bottom, left, right
+inline constexpr int kWashProbes = kLayerSide * kLayerSide + 2 * kEdgeRow + 2 * kEdgeSide;
+// The probes' strengths are blended by 1 / (d^2 + kWashNear)^2, d in the image's width (v times
+// kWashAspect, a 16:9 image), so the nearest ones count most and nothing divides by zero.
+inline constexpr float kWashAspect = 0.5625f;
+inline constexpr float kWashNear = 0.0025f;
+// Where the lines barely meet (an even scene: all of them one line), c leans this much on the
+// mean colour the probes went to.
+inline constexpr float kWashRidge = 0.01f;
 
-struct FullLayer {
-    float cover = 0.0f;  // the share of probes that changed (smoothly, as the mask)
-    float full = 0.0f;   // 0: no layer; 1: a layer over the whole image
-    float gain[3] = {1.0f, 1.0f, 1.0f};
-    float offset[3] = {0.0f, 0.0f, 0.0f};
-    float error = 0.0f;  // the fit's root mean square error, in the worst channel
-    float fit = 1.0f;    // 1: the layer is a veil, fade or tint; 0: it is not
+struct WashProbe {
+    float u, v;
+    int group;  // 0 the middle, 1 the top, 2 the bottom, 3 left, 4 right
 };
 
-// post and pre at the probes (kLayerU x kLayerV, row by row, or any n points).
-inline FullLayer FitFullLayer(const float (*post)[3], const float (*pre)[3], int n, float mask) {
-    FullLayer layer;
-    if (n <= 0) return layer;
-    const float inv = 1.0f / static_cast<float>(n);
-    float cover = 0.0f;
-    float sx[3] = {}, sy[3] = {}, sxx[3] = {}, sxy[3] = {}, syy[3] = {};
-    for (int p = 0; p < n; ++p) {
-        float changed = 0.0f;
+// The middle's kLayerU x kLayerV row by row, then the top, the bottom, left and right.
+inline const WashProbe* WashProbes() {
+    static const WashProbe* const probes = [] {
+        static WashProbe p[kWashProbes];
+        int n = 0;
+        for (int j = 0; j < kLayerSide; ++j)
+            for (int i = 0; i < kLayerSide; ++i) p[n++] = {kLayerU[i], kLayerV[j], 0};
+        for (int i = 0; i < kEdgeRow; ++i) p[n++] = {kEdgeRowU[i], kEdgeNear, 1};
+        for (int i = 0; i < kEdgeRow; ++i) p[n++] = {kEdgeRowU[i], 1.0f - kEdgeNear, 2};
+        for (int i = 0; i < kEdgeSide; ++i) p[n++] = {kEdgeNear, kEdgeSideV[i], 3};
+        for (int i = 0; i < kEdgeSide; ++i) p[n++] = {1.0f - kEdgeNear, kEdgeSideV[i], 4};
+        return p;
+    }();
+    return probes;
+}
+
+struct Wash {
+    float cover[kWashGroups] = {};  // each group's share of probes that changed (as the mask)
+    float full = 0.0f;              // 0: no wash; 1: a wash (the most of the groups')
+    float colour[3] = {};           // c
+    float strength[kWashProbes] = {};
+    float error = 0.0f;  // the changed probes' root mean square distance from their lines
+    float fit = 1.0f;    // 1: a wash; 0: no wash explains the change
+};
+
+// Solves m x = r for a 3 x 3 m (row by row) by its adjugate; false when m is singular.
+inline bool Solve3(const float m[9], const float r[3], float x[3]) {
+    const float c0 = m[4] * m[8] - m[5] * m[7];
+    const float c1 = m[5] * m[6] - m[3] * m[8];
+    const float c2 = m[3] * m[7] - m[4] * m[6];
+    const float det = m[0] * c0 + m[1] * c1 + m[2] * c2;
+    if (!(std::fabs(det) > 1.0e-18f)) return false;
+    const float inv = 1.0f / det;
+    const float a[9] = {c0, m[2] * m[7] - m[1] * m[8], m[1] * m[5] - m[2] * m[4],
+                        c1, m[0] * m[8] - m[2] * m[6], m[2] * m[3] - m[0] * m[5],
+                        c2, m[1] * m[6] - m[0] * m[7], m[0] * m[4] - m[1] * m[3]};
+    for (int i = 0; i < 3; ++i) {
+        x[i] = (a[3 * i] * r[0] + a[3 * i + 1] * r[1] + a[3 * i + 2] * r[2]) * inv;
+    }
+    return true;
+}
+
+// post and pre at WashProbes(), in its order.
+inline Wash FitWash(const float (*post)[3], const float (*pre)[3], float mask) {
+    Wash wash;
+    const WashProbe* probes = WashProbes();
+    float counted[kWashGroups] = {};
+    float cover[kWashProbes] = {};
+    // Where the lines from each pre along its change meet: the sum of |d|^2 (I - u u^T) over
+    // the directions u, which weighs each line by how far it went (an unchanged probe is none).
+    float m[9] = {}, r[3] = {}, prior[3] = {}, weights = 0.0f;
+    for (int p = 0; p < kWashProbes; ++p) {
+        float d[3], changed = 0.0f, dd = 0.0f, dp = 0.0f;
         for (int c = 0; c < 3; ++c) {
-            const float x = pre[p][c], y = post[p][c];
-            changed = std::fmax(changed, std::fabs(y - x));
-            sx[c] += x;
-            sy[c] += y;
-            sxx[c] += x * x;
-            sxy[c] += x * y;
-            syy[c] += y * y;
+            d[c] = post[p][c] - pre[p][c];
+            changed = std::fmax(changed, std::fabs(d[c]));
+            dd += d[c] * d[c];
+            dp += d[c] * pre[p][c];
         }
-        cover += Smooth(mask, 4.0f * mask, changed);
+        cover[p] = Smooth(mask, 4.0f * mask, changed);
+        wash.cover[probes[p].group] += cover[p];
+        counted[probes[p].group] += 1.0f;
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) m[3 * i + j] += (i == j ? dd : 0.0f) - d[i] * d[j];
+            r[i] += dd * pre[p][i] - d[i] * dp;
+            prior[i] += dd * post[p][i];
+        }
+        weights += dd;
     }
-    layer.cover = cover * inv;
-    layer.full = Smooth(kLayerCover, kLayerCoverFull, layer.cover);
-    float worst = 0.0f;
-    for (int c = 0; c < 3; ++c) {
-        const float mx = sx[c] * inv, my = sy[c] * inv;
-        const float vxx = std::fmax(sxx[c] * inv - mx * mx, 0.0f);
-        const float vxy = sxy[c] * inv - mx * my;
-        const float vyy = std::fmax(syy[c] * inv - my * my, 0.0f);
-        const float told = Smooth(kLayerSpread, kLayerSpreadFull, vxx);
-        const float slope = vxy / std::fmax(vxx, 1.0e-6f);
-        const float k = Clamp(1.0f + told * (slope - 1.0f), 0.0f, 1.5f);
-        layer.gain[c] = k;
-        layer.offset[c] = my - k * mx;
-        // The mean of (post - gain * pre - offset)^2 over the probes.
-        worst = std::fmax(worst, vyy - 2.0f * k * vxy + k * k * vxx);
+    for (int g = 0; g < kWashGroups; ++g) {
+        wash.cover[g] = counted[g] > 0.0f ? wash.cover[g] / counted[g] : 0.0f;
+        wash.full = std::fmax(wash.full, Smooth(kLayerCover, kLayerCoverFull, wash.cover[g]));
     }
-    layer.error = std::sqrt(std::fmax(worst, 0.0f));
-    layer.fit = 1.0f - Smooth(mask, 3.0f * mask, layer.error);
-    return layer;
+    // A little towards the mean colour they went to, where the lines are one (an even scene).
+    const float ridge = kWashRidge * weights + 1.0e-6f;
+    for (int i = 0; i < 3; ++i) {
+        prior[i] = weights > 1.0e-9f ? prior[i] / weights : 0.0f;
+        m[4 * i] += ridge;
+        r[i] += ridge * prior[i];
+    }
+    float colour[3] = {prior[0], prior[1], prior[2]};
+    Solve3(m, r, colour);
+    for (int i = 0; i < 3; ++i) wash.colour[i] = Clamp(colour[i], 0.0f, 1.0f);
+    float squares = 0.0f, covered = 0.0f;
+    for (int p = 0; p < kWashProbes; ++p) {
+        float toward = 0.0f, length = 0.0f;
+        for (int c = 0; c < 3; ++c) {
+            const float to = wash.colour[c] - pre[p][c];
+            toward += (post[p][c] - pre[p][c]) * to;
+            length += to * to;
+        }
+        const float a = Clamp(toward / std::fmax(length, 1.0e-4f), 0.0f, 1.0f);
+        wash.strength[p] = a;
+        float off = 0.0f;
+        for (int c = 0; c < 3; ++c) {
+            const float e = post[p][c] - pre[p][c] - a * (wash.colour[c] - pre[p][c]);
+            off = std::fmax(off, e * e);
+        }
+        squares += cover[p] * off;
+        covered += cover[p];
+    }
+    wash.error = covered > 1.0e-6f ? std::sqrt(squares / covered) : 0.0f;
+    wash.fit = 1.0f - Smooth(mask, 3.0f * mask, wash.error);
+    return wash;
 }
 
-// The scene under the layer, for MaskPixel's pre: pre itself without a layer.
-inline void LayerPre(const FullLayer& layer, const float pre[3], float out[3]) {
+// The wash's strength at (u, v) of the image: the probes', the nearest counting most.
+inline float WashStrength(const Wash& wash, float u, float v) {
+    const WashProbe* probes = WashProbes();
+    float sum = 0.0f, weights = 0.0f;
+    for (int p = 0; p < kWashProbes; ++p) {
+        const float du = u - probes[p].u, dv = (v - probes[p].v) * kWashAspect;
+        const float close = 1.0f / (du * du + dv * dv + kWashNear);
+        sum += close * close * wash.strength[p];
+        weights += close * close;
+    }
+    return sum / weights;
+}
+
+// The strength at a pixel itself: how far its own change went towards c, kept within
+// kWashTolerance of the probes' there (WashStrength). The probes are far from the parts'
+// insides, and a vignette climbs fast towards the edges, so theirs alone left red on the
+// quads; a pixel's own alone would take any HUD of c's colour for the wash. Within the
+// tolerance a vignette is followed exactly, and HUD of other colours (white text: its change
+// points away from c) keeps the probes' strength less the tolerance at most.
+inline constexpr float kWashTolerance = 0.25f;
+inline float PixelStrength(const Wash& wash, float probes, const float post[3],
+                           const float pre[3]) {
+    float toward = 0.0f, length = 0.0f;
     for (int c = 0; c < 3; ++c) {
-        const float under = Clamp(layer.gain[c] * pre[c] + layer.offset[c], 0.0f, 1.0f);
-        out[c] = pre[c] + layer.full * (under - pre[c]);
+        const float to = wash.colour[c] - pre[c];
+        toward += (post[c] - pre[c]) * to;
+        length += to * to;
+    }
+    const float own = toward / std::fmax(length, 1.0e-4f);
+    return Clamp(Clamp(own, probes - kWashTolerance, probes + kWashTolerance), 0.0f, 1.0f);
+}
+
+// The scene under the wash at a pixel of that strength, for MaskPixel's pre.
+inline void WashPre(const Wash& wash, float strength, const float pre[3], float out[3]) {
+    for (int c = 0; c < 3; ++c) {
+        out[c] = Clamp(pre[c] + wash.full * strength * (wash.colour[c] - pre[c]), 0.0f, 1.0f);
     }
 }
 
-// How much of the quads is kept: all without a layer or under a veil, nothing under a layer
-// that is not one.
-inline float LayerKeep(const FullLayer& layer) { return 1.0f - layer.full * (1.0f - layer.fit); }
+// How much of the quads is kept: all without a wash or under one, nothing under a layer that
+// is no wash.
+inline float WashKeep(const Wash& wash) { return 1.0f - wash.full * (1.0f - wash.fit); }
 
-// MaskPixel under a layer: what the shader gives each pixel of the quads.
-inline float MaskPixelLayer(const float post[3], const float pre[3], float mask,
-                            const FullLayer& layer, float out[3]) {
+// MaskPixel under the wash at (u, v): what the shader gives each pixel of the quads.
+inline float MaskPixelWash(const float post[3], const float pre[3], float mask, const Wash& wash,
+                           float u, float v, float out[3]) {
     float under[3];
-    LayerPre(layer, pre, under);
+    WashPre(wash, PixelStrength(wash, WashStrength(wash, u, v), post, pre), pre, under);
     const float a = MaskPixel(post, under, mask, out);
-    const float keep = LayerKeep(layer);
+    const float keep = WashKeep(wash);
     for (int i = 0; i < 3; ++i) out[i] *= keep;
     return a * keep;
 }

@@ -12,10 +12,15 @@
 #include "debug/AllFoes.h"
 #include "debug/DebugTools.h"
 #include "game/CutsceneSkipGame.h"
+#include "game/CameraProbe.h"
 #include "game/GameSound.h"
+#include "game/InfiniteResolveGame.h"
 #include "game/Mushin.h"
+#include "game/MushinLayers.h"
+#include "game/MushinWind.h"
 #include "game/RealHit.h"
 #include "game/Standoff.h"
+#include "game/SteadyRender.h"
 #include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
 
@@ -26,8 +31,9 @@ constexpr uintptr_t kLocalHero = 0x34DBC30;  // Jin (StandoffWatch.h)
 // Flags older than this are not believed: the pose job stopped calling Drive.
 constexpr uint64_t kStaleMs = 200;
 constexpr int kMostFoes = 48;
-// The Resolve probe: Jin's first bytes, before a heal (D-pad down) and this long after.
-constexpr size_t kProbeBytes = 0x4000;
+// The Resolve probe: Jin's first bytes, before a heal (D-pad down) and this long after. Past
+// +0x43A4, where the static search found Resolve (docs/RE-NOTES.md "Jin's Resolve").
+constexpr size_t kProbeBytes = 0x4800;
 constexpr uint64_t kProbeAfterMs = 1500;
 
 std::mutex g_settingsLock;
@@ -43,6 +49,11 @@ std::atomic<bool> g_kickCounts{false};
 std::atomic<uint64_t> g_tick{0};
 std::atomic<bool> g_struck{false};       // NoteStrike, for the next Drive
 std::atomic<uintptr_t> g_dashTarget{0};  // TakeDashTarget
+std::atomic<bool> g_dive{true};          // "strike dive|x"
+std::atomic<uint64_t> g_diveKey{kDiveAsk};
+std::atomic<float> g_stretch{1.0f};      // MoveStretchNow
+std::mutex g_struckLock;
+StruckList g_struckList;                 // this focus's killed (or meant to be) targets
 
 template <typename T>
 bool ReadValue(uintptr_t address, T* out) {
@@ -185,19 +196,170 @@ std::atomic<float> g_lightning{kLightningDefault};
 std::atomic<int> g_lightningEvery{kLightningEveryDefault};
 std::atomic<int> g_dashStrikes{0};
 
-void WindBurst(float strength) {
-    if (!(strength > 0.0f)) return;
-    // Placeholder: the game's wind (its weather's WindSpeed and Gust fields) is not reachable
-    // yet. A long, strong pulse in both hands, with no camera effect.
-    xr::CuePulse(strength, static_cast<unsigned>(250.0f + 450.0f * strength));
-    Log("%s: effect: WIND BURST from every direction (%.2f): a placeholder, a %u ms pulse in both "
-        "hands (the game's wind is not reachable yet: docs/MUSHIN.md)",
-        kName, strength, static_cast<unsigned>(250.0f + 450.0f * strength));
+// --- The wind (mushin_wind.txt, MushinWind.h, docs/MUSHIN.md "The wind") ---------------------
+std::mutex g_windLock;
+mushinwind::Settings g_windSettings;
+std::atomic<uint64_t> g_gustStart{0};  // GetTickCount64 as the gust began; 0: none
+std::atomic<float> g_gustHeading{0.0f};
+std::atomic<float> g_gustStrength{0.0f};
+std::atomic<bool> g_breathPending{false};
+std::atomic<uint64_t> g_lastBlend{0};  // the environment's blend last seen (the steady hook)
+// The game's thread only (ApplyWind): the last moment of this gust the focus was seen on (ms
+// after the gust began; the hold lasts that long), and the leaves' ring.
+uint64_t g_gustFocusMs = 0;
+uint64_t g_gustFor = 0;  // the gust these belong to (its start)
+uint64_t g_lastLeavesMs = 0;
+uint32_t g_leafSpawns = 0;
+
+mushinwind::Settings WindSettings() {
+    std::lock_guard lock(g_windLock);
+    return g_windSettings;
 }
 
-// Resolve at Jin + `at` (mushin.txt "resolve at"), a float or an int32. False if not known.
+// The level gaze: the head's (realhit), else the eye pose's; false if neither is fresh.
+bool GustHeading(float* heading) {
+    if (realhit::Gaze(heading)) return true;
+    camera::EyePose eye{};
+    if (camera::GetEyePose(&eye) && GetTickCount64() - eye.tickMs < 1000 &&
+        (eye.view[0] != 0.0f || eye.view[1] != 0.0f)) {
+        *heading = std::atan2(eye.view[1] * eye.viewSign, eye.view[0] * eye.viewSign);
+        return true;
+    }
+    return false;
+}
+
+// The game's one-shot particle spawn (MushinWind.h kTriggerAt). -1 not checked, 0 other
+// bytes, 1 ready.
+std::atomic<int> g_triggerCode{-1};
+struct BreathTag {
+    int32_t ref;  // 0: static, the game never counts or frees it
+    char text[28];
+};
+alignas(8) BreathTag g_breathTag = {0, "tsushimavr: Mushin's breath"};
+const void* g_breathTagSlot = &g_breathTag;
+
+using TriggerAtFn = void(__fastcall*)(uintptr_t owner, const void* const* tag, uint64_t effect,
+                                      const float* position);
+
+bool TriggerCode(uintptr_t base) {
+    int state = g_triggerCode.load(std::memory_order_relaxed);
+    if (state >= 0) return state == 1;
+    uint8_t got[sizeof(mushinwind::kTriggerAtBytes)] = {};
+    const bool same = ReadBytes(base + mushinwind::kTriggerAt, got, sizeof(got)) &&
+                      std::memcmp(got, mushinwind::kTriggerAtBytes, sizeof(got)) == 0;
+    g_triggerCode.store(same ? 1 : 0, std::memory_order_relaxed);
+    Log(same ? "%s: the game's particle spawn found (+0x%X): the breath can be played"
+             : "%s: NOT the game's particle spawn at +0x%X (another build?): no breath",
+        kName, static_cast<unsigned>(mushinwind::kTriggerAt));
+    return same;
+}
+
+// No C++ objects here (__try).
+bool CallTriggerAt(uintptr_t base, uintptr_t owner, uint64_t effect, const float* position) {
+    __try {
+        const auto trigger = reinterpret_cast<TriggerAtFn>(base + mushinwind::kTriggerAt);
+        trigger(owner, &g_breathTagSlot, effect, position);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The game's thread: the breath at Jin's mouth, once a gust.
+void Breathe(uintptr_t base, const mushinwind::Settings& s, float heading) {
+    if (!s.breath) {
+        static bool told = false;
+        if (!told) {
+            told = true;
+            Log("%s: wind: no breath (its effect's ID is not known yet: \"breath <hex>\" in "
+                "mushin_wind.txt plays one, docs/MUSHIN.md)",
+                kName);
+        }
+        return;
+    }
+    const uintptr_t jin = Jin(base);
+    camera::EyePose eye{};
+    if (!jin || !camera::GetEyePose(&eye) || GetTickCount64() - eye.tickMs >= 1000 ||
+        !TriggerCode(base)) {
+        Log("%s: wind: the breath not played (%s)", kName,
+            !jin ? "no Jin" : g_triggerCode.load() == 0 ? "the spawn's bytes differ" : "no eye pose");
+        return;
+    }
+    alignas(16) float at[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    mushinwind::Mouth(eye.position, heading, s, at);
+    const bool ok = CallTriggerAt(base, jin, s.breath, at);
+    Log("%s: wind: the breath %llX %s at (%.0f, %.0f, %.0f), %.0f cm in front of the eyes", kName,
+        static_cast<unsigned long long>(s.breath), ok ? "played" : "FAILED (an exception)", at[0],
+        at[1], at[2], s.mouthForward);
+}
+
+// The game's thread: the leaves' ring (mushin_wind.txt "leaves <hex>"), every `leaves every`
+// while the gust is strong: kRingPoints of the game's effects round Jin, `radius` away, at the
+// swirl's angle, so the ring turns with the wind.
+void Leaves(uintptr_t base, const mushinwind::Settings& s, float angle, float weight,
+            uint64_t since) {
+    if (s.leafCount <= 0 || weight < 0.5f) return;
+    if (g_lastLeavesMs && since - g_lastLeavesMs < s.leavesEveryMs) return;
+    g_lastLeavesMs = since ? since : 1;
+    const uintptr_t jin = Jin(base);
+    camera::EyePose eye{};
+    if (!jin || !camera::GetEyePose(&eye) || GetTickCount64() - eye.tickMs >= 1000 ||
+        !TriggerCode(base)) {
+        return;
+    }
+    int played = 0;
+    for (int k = 0; k < mushinwind::kRingPoints; ++k) {
+        alignas(16) float at[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        mushinwind::RingPoint(eye.position, angle, k, s, at);
+        const uint64_t id = s.leaves[(g_leafSpawns + k) % s.leafCount];
+        if (CallTriggerAt(base, jin, id, at)) ++played;
+    }
+    if (g_leafSpawns == 0) {
+        Log("%s: wind: the leaves' ring: %d of %d effects played %.1f m round Jin (first ID %llX), "
+            "every %.2f s while the gust is strong",
+            kName, played, mushinwind::kRingPoints, s.radius / 100.0f,
+            static_cast<unsigned long long>(s.leaves[0]), s.leavesEveryMs / 1000.0);
+    }
+    g_leafSpawns += mushinwind::kRingPoints;
+}
+
+// The focus's start: the haptic burst, and the gust along the gaze for the game's thread.
+void WindBurst(float strength) {
+    if (!(strength > 0.0f)) return;
+    // A long, strong pulse in both hands.
+    xr::CuePulse(strength, static_cast<unsigned>(250.0f + 450.0f * strength));
+    const mushinwind::Settings s = WindSettings();
+    if (!s.on) {
+        Log("%s: effect: wind burst %.2f: the pulse only (mushin_wind.txt \"off\")", kName,
+            strength);
+        return;
+    }
+    float heading = 0.0f;
+    if (!GustHeading(&heading)) {
+        Log("%s: effect: wind burst %.2f: the pulse only (the gaze is not known)", kName, strength);
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    const uint64_t blend = g_lastBlend.load(std::memory_order_relaxed);
+    g_gustHeading.store(heading, std::memory_order_relaxed);
+    g_gustStrength.store(strength, std::memory_order_relaxed);
+    g_breathPending.store(true, std::memory_order_relaxed);
+    g_gustStart.store(now, std::memory_order_relaxed);
+    Log("%s: effect: WIND from Jin along his gaze (%.0f deg), strength %.2f: the world's wind "
+        "speed x%.1f (at least %.1f), gusts x%.1f, up in %.1f s, held %.1f s%s, back to the "
+        "game's in %.1f s, %s%s",
+        kName, heading * 180.0f / mushinwind::kPi, strength, s.speed, s.least, s.gust,
+        s.riseMs / 1000.0, s.holdMs / 1000.0, s.holdWhileOn ? " or while the focus is on" : "",
+        s.easeMs / 1000.0, s.swirlMs ? "swirling round Jin" : "no swirl",
+        blend && now - blend < 1000 ? ""
+                                    : " (the environment's blend not seen: is the steady hook "
+                                      "in? Without it the game's wind is not changed)");
+}
+
+// Resolve at Jin + `at` (the game's place, or mushin.txt "resolve at"), a float or an int32.
+// False if not known: the game's place only when its code matched at the start.
 bool ReadResolve(uintptr_t jin, const Settings& s, float* value) {
-    if (!jin || !s.resolveAt) {
+    if (!jin || !s.resolveAt || (!s.resolveAtGiven && !infiniteresolve::PlaceKnown())) {
         return false;
     }
     if (s.resolveInt) {
@@ -214,6 +376,8 @@ bool ReadResolve(uintptr_t jin, const Settings& s, float* value) {
     return true;
 }
 
+// Written straight to Jin: the game's HUD and the save's copy follow at the game's next change
+// of Resolve (its setter, +0x8FB680, is the game thread's; docs/MUSHIN.md "Resolve").
 bool SpendResolve(uintptr_t jin, const Settings& s, float amount) {
     float have = 0.0f;
     if (!(amount > 0.0f) || !ReadResolve(jin, s, &have)) {
@@ -302,6 +466,8 @@ void SetSettings(bool exists, const std::string& text) {
     g_damage.store(s.damage, std::memory_order_relaxed);
     g_tag.store(s.tag, std::memory_order_relaxed);
     g_dash.store(s.dash, std::memory_order_relaxed);
+    g_dive.store(s.strike == StrikeMove::Dive, std::memory_order_relaxed);
+    g_diveKey.store(s.diveKey, std::memory_order_relaxed);
     g_jinShare.store(s.on ? s.jin : 0.0f, std::memory_order_relaxed);
     g_wind.store(s.wind, std::memory_order_relaxed);
     g_lightning.store(s.lightning, std::memory_order_relaxed);
@@ -310,27 +476,166 @@ void SetSettings(bool exists, const std::string& text) {
         was.lightning != s.lightning || was.lightningEvery != s.lightningEvery ||
         (s.on && (was.slow != s.slow || was.timeMs != s.timeMs || was.cooldownMs != s.cooldownMs ||
                   was.damage != s.damage || was.resolve != s.resolve ||
-                  was.resolveAt != s.resolveAt || was.resolveInt != s.resolveInt ||
+                  was.resolveAt != s.resolveAt || was.resolveAtGiven != s.resolveAtGiven ||
+                  was.resolveInt != s.resolveInt ||
                   was.resolveProbe != s.resolveProbe || was.reach != s.reach ||
-                  was.dash != s.dash || was.tag != s.tag))) {
+                  was.dash != s.dash || was.tag != s.tag || was.strike != s.strike ||
+                  was.diveKey != s.diveKey))) {
         char resolve[96];
-        if (s.resolveAt) {
-            std::snprintf(resolve, sizeof(resolve), "%.1f Resolve (Jin +0x%X, %s)", s.resolve,
-                          s.resolveAt, s.resolveInt ? "int" : "float");
+        if (s.resolveAt && (s.resolveAtGiven || infiniteresolve::PlaceKnown())) {
+            std::snprintf(resolve, sizeof(resolve), "%.1f Resolve (Jin +0x%X, %s%s)", s.resolve,
+                          s.resolveAt, s.resolveInt ? "int" : "float",
+                          s.resolveAtGiven ? ", mushin.txt's" : "");
         } else {
             std::snprintf(resolve, sizeof(resolve),
-                          "free (Resolve not known yet: \"resolve at <hex>\" sets it)");
+                          "free (Resolve not known on this build: \"resolve at <hex>\" sets it)");
+        }
+        char toggleText[64];
+        if (s.toggle) {
+            std::snprintf(toggleText, sizeof(toggleText), "until the next kick (a toggle)");
+        } else {
+            std::snprintf(toggleText, sizeof(toggleText), "for %.1f s (timer)", s.timeMs / 1000.0);
         }
         Log("%s: mushin.txt: %s; the kick (L3 or the left stick pushed up, the scabbard held, the "
-            "sword in it) slows the world x%.2f for %.1f s, cooldown %.1f s, costs %s; the strike "
+            "sword in it) slows the world x%.2f %s, cooldown %.1f s, costs %s; the strike "
             "%s, %.1f times the weapon's, reach %.1f m%s%s; Jin escapes %.0f%% of the slowdown "
             "(jin); wind burst %.2f; lightning %.2f on every %d. dash strike",
-            kName, s.on ? "ON" : "off", s.slow, s.timeMs / 1000.0, s.cooldownMs / 1000.0, resolve,
+            kName, s.on ? "ON" : "off", s.slow, toggleText, s.cooldownMs / 1000.0, resolve,
             s.dash ? "dashes to the nearest enemy in front" : "is the player's own hit (nodash)",
             s.damage, s.reach / 100.0f, s.tag ? ", an extra tag on its hit" : "",
             s.resolveProbe ? "; the Resolve probe logs each heal (D-pad down)" : "",
             s.jin * 100.0f, s.wind, s.lightning, s.lightningEvery);
+        if (s.on && s.dash) {
+            Log("%s: mushin.txt: the strike's move is %s%s (strike dive|x; the dive asks %016llX, "
+                "reason %d, and Jin's move %016llX should start; X if the game does not start it)",
+                kName, StrikeMoveName(s.strike), s.diveKey != kDiveAsk ? ", its key from dive key" : "",
+                static_cast<unsigned long long>(s.diveKey), kDiveReason,
+                static_cast<unsigned long long>(kDiveMove));
+        }
     }
+}
+
+void SetWindSettings(bool exists, const std::string& text) {
+    const mushinwind::Settings s = mushinwind::Parse(exists, text);
+    mushinwind::Settings was;
+    static bool logged = false;
+    {
+        std::lock_guard lock(g_windLock);
+        was = g_windSettings;
+        g_windSettings = s;
+    }
+    if (logged && mushinwind::Same(was, s)) {
+        return;
+    }
+    logged = true;
+    if (!s.on) {
+        Log("%s: mushin_wind.txt: off: the focus's start does not change the game's wind", kName);
+        return;
+    }
+    Log("%s: mushin_wind.txt%s: the focus's start blows the world's wind along Jin's gaze: speed "
+        "x%.1f (at least %.1f), gusts x%.1f, up %.1f s, held %.1f s%s, eased back %.1f s; breath "
+        "%s",
+        kName, exists ? "" : " (none: the defaults)", s.speed, s.least, s.gust, s.riseMs / 1000.0,
+        s.holdMs / 1000.0, s.holdWhileOn ? " or while the focus is on" : "",
+        s.easeMs / 1000.0, s.breath ? "an effect ID is set" : "none (no ID)");
+    Log("%s: mushin_wind.txt: the swirl %s; the leaves' ring %s (%d IDs), %.1f m round Jin, %.1f "
+        "m below the eyes, every %.2f s",
+        kName, s.swirlMs ? "on" : "off (\"swirl 0\")",
+        s.leafCount ? "on" : "off (no \"leaves <hex>\")", s.leafCount, s.radius / 100.0f,
+        s.ringDown / 100.0f, s.leavesEveryMs / 1000.0);
+    if (s.swirlMs) {
+        Log("%s: mushin_wind.txt: the wind turns round Jin once every %.2f s", kName,
+            s.swirlMs / 1000.0);
+    }
+}
+
+void ApplyWind(uint8_t* set) {
+    const uint64_t now = GetTickCount64();
+    if (g_lastBlend.exchange(now, std::memory_order_relaxed) == 0) {
+        Log("%s: wind: the environment's blend is seen (the set at %p): the world's wind can be "
+            "pushed",
+            kName, static_cast<void*>(set));
+    }
+    const uint64_t start = g_gustStart.load(std::memory_order_relaxed);
+    if (!start || !set) return;
+    const mushinwind::Settings s = WindSettings();
+    const float heading = g_gustHeading.load(std::memory_order_relaxed);
+    const uint64_t since = now >= start ? now - start : 0;
+    if (g_gustFor != start) {
+        g_gustFor = start;
+        g_gustFocusMs = 0;
+        g_lastLeavesMs = 0;
+        g_leafSpawns = 0;
+    }
+    // The hold lasts while the focus is on (a toggled Mushin has no timer): real time, as all
+    // of the gust's timing (GetTickCount64), never the game's slowed clock.
+    if (s.holdWhileOn && Active()) g_gustFocusMs = since;
+    if (!s.on || mushinwind::Over(since, s, g_gustFocusMs)) {
+        // Only the starter of this gust clears it (a new focus may have begun meanwhile).
+        uint64_t expected = start;
+        if (g_gustStart.compare_exchange_strong(expected, 0, std::memory_order_relaxed)) {
+            Log("%s: wind: back to the game's own after %.1f s (held %.1f s; the focus was on "
+                "until %.1f s; %u leaves spawned)",
+                kName, since / 1000.0, mushinwind::HoldMs(s, g_gustFocusMs) / 1000.0,
+                g_gustFocusMs / 1000.0, g_leafSpawns);
+        }
+        return;
+    }
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if (g_breathPending.exchange(false, std::memory_order_relaxed)) {
+        Breathe(base, s, heading);
+    }
+    static uint64_t loggedFor = 0;
+    if (!steady::EntryIs(set, mushinwind::kWindDirection, steady::Vector) ||
+        !steady::EntryIs(set, mushinwind::kWindSpeed, steady::Float) ||
+        !steady::EntryIs(set, mushinwind::kGustAmplitude, steady::Float)) {
+        if (loggedFor != start) {
+            loggedFor = start;
+            Log("%s: wind: the set's wind entries are not as expected (108 a Vector, 109 and 111 "
+                "Floats): the game's wind is left alone",
+                kName);
+        }
+        return;
+    }
+    uint8_t* dirAt = set + mushinwind::kWindDirection * steady::kEntry;
+    uint8_t* speedAt = set + mushinwind::kWindSpeed * steady::kEntry;
+    uint8_t* gustAt = set + mushinwind::kGustAmplitude * steady::kEntry;
+    mushinwind::Wind game;
+    std::memcpy(game.dir, dirAt, sizeof(game.dir));
+    std::memcpy(&game.speed, speedAt, 4);
+    std::memcpy(&game.gust, gustAt, 4);
+    if (!mushinwind::Sane(game)) {
+        if (loggedFor != start) {
+            loggedFor = start;
+            Log("%s: wind: the game's wind does not look like one (speed %g, gusts %g): left alone",
+                kName, game.speed, game.gust);
+        }
+        return;
+    }
+    const float weight = mushinwind::Envelope(since, s, g_gustFocusMs);
+    // The swirl: the world's one wind direction turns round Jin from his gaze.
+    const float way = heading + mushinwind::SwirlAngle(since, s);
+    const float strength = g_gustStrength.load(std::memory_order_relaxed);
+    const mushinwind::Wind out = s.swirlMs ? mushinwind::PushSwirl(game, way, weight, strength, s)
+                                           : mushinwind::Push(game, way, weight, strength, s);
+    std::memcpy(dirAt, out.dir, sizeof(out.dir));
+    std::memcpy(speedAt, &out.speed, 4);
+    std::memcpy(gustAt, &out.gust, 4);
+    static uint64_t loggedPeak = 0;
+    if (loggedFor != start) {
+        loggedFor = start;
+        Log("%s: wind: the game's wind (%.2f, %.2f, %.2f), speed %.2f, gusts %.2f: pushed toward "
+            "%.0f deg",
+            kName, game.dir[0], game.dir[1], game.dir[2], game.speed, game.gust,
+            heading * 180.0f / mushinwind::kPi);
+    }
+    if (weight >= 1.0f && loggedPeak != start) {
+        loggedPeak = start;
+        Log("%s: wind: full: (%.2f, %.2f), speed %.2f, gusts %.2f, %s", kName, out.dir[0],
+            out.dir[1], out.speed, out.gust,
+            s.swirlMs ? "swirling round Jin" : "no swirl (mushin_wind.txt \"swirl 0\")");
+    }
+    Leaves(base, s, way, weight, since);
 }
 
 void SetGuardCut(bool on) {
@@ -358,22 +663,34 @@ void Drive(uintptr_t base, const Hands& hands) {
     // The ghost standoff (the game refused one) has its own kick and focus too.
     const bool standoff = standoff::Running() || standoff::DashChainOn() || standoff::GhostOn();
 
+    // Without the hands (the game has his arms: PoseJinArms), L3 keeps its last state, so the
+    // hands' return makes no kick edge of a click held through it.
+    static bool lastClick = false;
+    static float lastStick = 0.0f;
+    if (hands.known) {
+        lastClick = hands.click;
+        lastStick = hands.stickUp;
+    }
+
     FocusInput in;
     in.now = now;
     in.on = s.on && base != 0;
     in.scabbard = hands.scabbard && hands.known;
     in.stored = hands.known && hands.stored;
     in.held = hands.known && hands.held;
-    in.handSpeed = hands.handSpeed;
-    in.click = hands.click;
-    in.stickUp = hands.stickUp;
+    in.handSpeed = hands.known ? hands.handSpeed : 0.0f;
+    in.click = lastClick;
+    in.stickUp = lastStick;
+    in.strikeBusy = realhit::MushinStrikeBusy();
     in.cutscene = clockslot::CutsceneNow(now);
     in.menu = clockslot::MenuNow(now);
-    in.dead = realhit::JinIsDead();
+    in.dead = realhit::JinIsDead() || realhit::JinIsDowned();
     in.standoff = standoff;
     float resolve = 0.0f;
-    // In a standoff the kick is free (its own path); elsewhere it costs Resolve when known.
-    in.resolveKnown = !standoff && ReadResolve(jin, s, &resolve);
+    // In a standoff the kick is free (its own path); elsewhere it costs Resolve when known, and
+    // nothing while infinite_resolve.txt keeps Resolve full.
+    const bool infinite = infiniteresolve::On();
+    in.resolveKnown = !standoff && !infinite && ReadResolve(jin, s, &resolve);
     in.unlocked = g_unlocked.load(std::memory_order_relaxed);
     in.resolve = resolve;
     in.struck = g_struck.exchange(false, std::memory_order_relaxed);
@@ -381,15 +698,25 @@ void Drive(uintptr_t base, const Hands& hands) {
     const FocusOutput out = focus.Update(in, s);
 
     if (out.started) {
+        {
+            std::lock_guard lock(g_struckLock);
+            g_struckList.Clear();  // a new focus: anyone may be struck
+        }
         g_push.store(true, std::memory_order_relaxed);  // the hilt comes up
         const bool spent = out.spend > 0.0f && SpendResolve(jin, s, out.spend);
         xr::CuePulse(1.0f, 220);  // deep, both hands
         char cost[80] = "free (Resolve not known)";
-        if (spent) {
+        if (standoff) {
+            std::snprintf(cost, sizeof(cost), "free (a standoff)");
+        } else if (infinite) {
+            std::snprintf(cost, sizeof(cost), "free (infinite_resolve.txt)");
+        } else if (spent) {
             std::snprintf(cost, sizeof(cost), "%.1f Resolve spent (%.1f -> %.1f)", out.spend,
                           resolve, resolve - out.spend < 0.0f ? 0.0f : resolve - out.spend);
         } else if (out.spend > 0.0f) {
             std::snprintf(cost, sizeof(cost), "spending %.1f Resolve FAILED", out.spend);
+        } else if (!(s.resolve > 0.0f)) {
+            std::snprintf(cost, sizeof(cost), "free (resolve 0)");
         } else if (s.resolveAt) {
             std::snprintf(cost, sizeof(cost), "free (Resolve %.1f could not be read)", resolve);
         }
@@ -421,9 +748,15 @@ void Drive(uintptr_t base, const Hands& hands) {
         debugtools::FoeCount counted;
         const int listedCount =
             debugtools::AllFoesNear(listed, kMostFoes, allfoes::kDefaultRadius, &counted);
-        int n = 0;
+        int n = 0, gone = 0;
         for (int i = 0; i < listedCount; ++i) {
             if (!allfoes::Dashable(listed[i].dz)) continue;  // a tower's archer: no dash on the flat
+            // Never a dead or dying one (bout 212: the chain dashed to a dead enemy): alive and
+            // up as he is read now, not as the world's list had him.
+            if (!realhit::StrikableNow(listed[i].who)) {
+                ++gone;
+                continue;
+            }
             foes[n].dx = listed[i].dx;
             foes[n].dy = listed[i].dy;
             who[n++] = listed[i].who;
@@ -431,24 +764,36 @@ void Drive(uintptr_t base, const Hands& hands) {
         float gaze = 0.0f;
         const bool gazeKnown = realhit::Gaze(&gaze);
         float apart = 0.0f;
-        const int pick = PickDashTarget(foes, n, gazeKnown, gaze, s.reach, &apart);
+        int skipped = 0;
+        int pick = -1;
+        {
+            std::lock_guard lock(g_struckLock);
+            pick = PickNextDashTarget(foes, who, n, g_struckList, gazeKnown, gaze, s.reach, &apart,
+                                      &skipped);
+        }
         if (pick >= 0 && who[pick]) {
             if (g_dashTarget.exchange(who[pick], std::memory_order_relaxed) == 0) {
                 Log("%s: DRAW-CUT at %.0f cm/s: the dash strike on %llX, %.1f m away (%d near, %d "
-                    "for a dash: %d aware, %d unaware; %d in the world; %s)",
+                    "for a dash: %d aware, %d unaware; %d in the world; %d dead or down, %d "
+                    "struck already: left out; %s)",
                     kName, hands.handSpeed, static_cast<unsigned long long>(who[pick]),
                     apart / 100.0f, counted.listed, n, counted.aware, counted.unaware,
-                    counted.world, gazeKnown ? "in front of the head" : "the gaze not known");
+                    counted.world, gone, skipped,
+                    gazeKnown ? "in front of the head" : "the gaze not known");
             }
         } else if (now - loggedNoTarget >= 1000) {
             loggedNoTarget = now;
             Log("%s: a draw-cut at %.0f cm/s, but no enemy within %.1f m in front (%d near, %d "
-                "for a dash: %d aware, %d unaware; %d in the world, %d in the census%s): the "
-                "blade's own hit is the strike when it lands",
+                "for a dash: %d aware, %d unaware; %d in the world, %d in the census; %d dead or "
+                "down, %d struck already%s): the blade's own hit is the strike when it lands",
                 kName, hands.handSpeed, s.reach / 100.0f, counted.listed, n, counted.aware,
-                counted.unaware, counted.world, counted.roster,
+                counted.unaware, counted.world, counted.roster, gone, skipped,
                 counted.hooked ? "" : "; the world's hooks are not in");
         }
+    }
+    if (out.rearmed) {
+        Log("%s: the strike is ready again (the chain): the next draw-cut dashes to the next enemy", kName);
+        xr::TickPulse(0.2f);
     }
     if (out.ended != End::None) {
         xr::TickPulse(0.35f);  // a light tick
@@ -459,7 +804,25 @@ void Drive(uintptr_t base, const Hands& hands) {
     }
     g_active.store(focus.active(), std::memory_order_relaxed);
     g_armed.store(focus.strikeArmed(), std::memory_order_relaxed);
+    {
+        // Jin's moves in the focus: at his own speed while the game's dilation keeps him there
+        // ("jin" in mushin.txt, the jin layer), else slowed with the world.
+        const bool dilated = g_dilationCode.load(std::memory_order_relaxed) == 1 &&
+                             LayerReal(mushinlayers::kJin);
+        g_stretch.store(focus.active() ? MoveStretch(s.slow, dilated ? s.jin : 0.0f) : 1.0f,
+                        std::memory_order_relaxed);
+    }
     clockslot::WantFocus(Owner::Mushin, out.scale);
+}
+
+bool ReadJinResolve(uintptr_t base, float* value) {
+    const uintptr_t jin = base ? Jin(base) : 0;
+    return ReadResolve(jin, Current(), value);
+}
+
+bool SpendJinResolve(uintptr_t base, float amount) {
+    const uintptr_t jin = base ? Jin(base) : 0;
+    return SpendResolve(jin, Current(), amount);
 }
 
 bool TakeKickPush() { return g_push.exchange(false, std::memory_order_relaxed); }
@@ -484,6 +847,18 @@ void NoteStrike(uintptr_t target) {
         static_cast<unsigned long long>(target));
 }
 
+bool DiveOn() { return g_dive.load(std::memory_order_relaxed); }
+
+uint64_t DiveKey() { return g_diveKey.load(std::memory_order_relaxed); }
+
+float MoveStretchNow() { return Active() ? g_stretch.load(std::memory_order_relaxed) : 1.0f; }
+
+void NoteStruck(uintptr_t target, bool kills) {
+    if (!kills || !target) return;
+    std::lock_guard lock(g_struckLock);
+    g_struckList.Add(target);
+}
+
 uintptr_t TakeDashTarget() {
     if (!StrikeArmed()) {
         g_dashTarget.store(0, std::memory_order_relaxed);
@@ -499,7 +874,19 @@ void JinTime(float focusScale) {
     static float heldFactor = 1.0f;
     static uint64_t heldAt = 0;
     static uint64_t loggedFail = 0;
-    const float want = JinFactor(focusScale, g_jinShare.load(std::memory_order_relaxed));
+    // The other layers (the wind, ...) take their factor from the same scale, on this thread.
+    LayersTime(focusScale);
+    // mushin_layers.txt "jin slow": Jin is slowed with the world (no dilation on him).
+    const float share =
+        LayerReal(mushinlayers::kJin) ? g_jinShare.load(std::memory_order_relaxed) : 0.0f;
+    // The momentum (mushin_layers.txt "momentum"): the longer he advances, the faster, his
+    // animation with his steps (RoomMove.cpp); in steps of 0.1, as each change re-adds it.
+    const float base1 = JinFactor(focusScale, share);
+    const float momentum = base1 > 1.0f ? mushinlayers::MomentumStep(JinMomentum()) : 1.0f;
+    float want = base1 * momentum;
+    if (want > kJinMostFactor * mushinlayers::kMomentumCapMost) {
+        want = kJinMostFactor * mushinlayers::kMomentumCapMost;
+    }
     if (!held && !(want > 1.0f)) {
         return;  // the usual frame: nothing slowed, nothing on him
     }
@@ -517,8 +904,10 @@ void JinTime(float focusScale) {
             heldJin != jin ? "another Jin: a load" : "the game cleared it");
         held = false;
     }
+    const bool wasHeld = held;
     if (step.remove) {
-        const bool renewing = step.add && SameFactor(want, heldFactor);
+        // Re-added at once (a renewal, or the momentum's step): no "back to x1".
+        const bool renewing = step.add;
         if (RemoveDilation(base, heldId) && !renewing) {
             Log("%s: Jin's time back to x1 (the game's dilation %d taken away)", kName, heldId);
         }
@@ -526,12 +915,16 @@ void JinTime(float focusScale) {
     }
     if (step.add) {
         const bool renewing = step.remove && SameFactor(want, heldFactor);
+        const float wasFactor = heldFactor;
         const int id = AddDilation(base, jin, want);
         if (id >= 0 && DilationPresent(jin, id)) {
-            if (!renewing) {
+            if (!wasHeld || !step.remove) {
                 Log("%s: Jin at real speed: his own time x%.2f against the world's x%.2f (the "
                     "game's time dilation %d on Jin %llX)",
                     kName, want, focusScale, id, static_cast<unsigned long long>(jin));
+            } else if (!renewing) {
+                Log("%s: Jin's time x%.2f -> x%.2f (momentum x%.1f)", kName, wasFactor, want,
+                    momentum);
             }
             held = true;
             heldJin = jin;

@@ -30,8 +30,13 @@ namespace tsv::gadgetmesh {
 //
 // kCollarCap (a dark ball of radius 1, scaled flat by a Placed's axes) is seen: it covers Jin's
 // neck opening while his head is hidden (game/CollarCap.h, collar.txt). Built here too.
+//
+// kArrowShaft (an arrow standing in the quiver: its Z 0 deep in it, the fletching from 16 to 24,
+// the nock to 25) is seen: as many as Jin has arrows, in the mouth of his quiver
+// (game/QuiverMesh.h, quiver_mesh.txt). The mod's own shape, built here; after the occluders,
+// so a file's shapes never replace it.
 enum Shape { kGourd = 0, kKunai, kSticky, kSmoke, kKunaiWorn, kOccluderBall, kOccluderTube,
-             kCollarCap, kShapes };
+             kCollarCap, kArrowShaft, kShapes };
 inline constexpr int kFirstOccluder = kOccluderBall;  // a file's shapes from here are skipped
 inline bool IsOccluder(int shape) { return shape == kOccluderBall || shape == kOccluderTube; }
 
@@ -339,6 +344,33 @@ inline void Build(std::vector<Vertex>* out, Range ranges[kShapes]) {
         Sphere(1.0f, 0.0f, 20, 10, cloth, out);
         ranges[kCollarCap].count = static_cast<uint32_t>(out->size()) - ranges[kCollarCap].first;
     }
+    // An arrow in the quiver: a bamboo shaft, three grey-white vanes and a dark nock.
+    {
+        const float shaft[3] = {0.62f, 0.52f, 0.34f};
+        const float feather[3] = {0.80f, 0.78f, 0.72f};
+        const float nock[3] = {0.12f, 0.10f, 0.09f};
+        ranges[kArrowShaft].first = static_cast<uint32_t>(out->size());
+        Cylinder(0.45f, 0.0f, 24.0f, 8, shaft, out);
+        Cylinder(0.52f, 24.0f, 25.0f, 8, nock, out);
+        // Each vane a flat quad out from the shaft (drawn from both sides: no culling).
+        for (int v = 0; v < 3; ++v) {
+            const float a = 2.0f * kPi * static_cast<float>(v) / 3.0f;
+            const float d[3] = {std::cos(a), std::sin(a), 0.0f};
+            const float n[3] = {-d[1], d[0], 0.0f};
+            const float p0[3] = {0.45f * d[0], 0.45f * d[1], 16.0f};
+            const float p1[3] = {0.45f * d[0], 0.45f * d[1], 23.6f};
+            const float p2[3] = {1.6f * d[0], 1.6f * d[1], 22.8f};
+            const float p3[3] = {1.1f * d[0], 1.1f * d[1], 17.2f};
+            Push(out, p0, n, feather);
+            Push(out, p1, n, feather);
+            Push(out, p2, n, feather);
+            Push(out, p0, n, feather);
+            Push(out, p2, n, feather);
+            Push(out, p3, n, feather);
+        }
+        ranges[kArrowShaft].count =
+            static_cast<uint32_t>(out->size()) - ranges[kArrowShaft].first;
+    }
 }
 
 // The game's own models (assets/gadget_models.bin, made by tools/gadget_models.py from the
@@ -555,8 +587,9 @@ struct Instance {
     float tint[4] = {1.0f, 1.0f, 1.0f, 1.0f};
 };
 
-// Up to 6 gadgets and 14 of his body's occluders.
-inline constexpr int kMostShown = 20;
+// Up to 6 gadgets, 14 of his body's occluders, the collar's cap and the quiver's arrows
+// (quiver_mesh.txt: at most 12, game/QuiverMesh.h kMostArrows; 6 by default).
+inline constexpr int kMostShown = 34;
 struct Shown {
     int count = 0;
     Instance item[kMostShown];

@@ -164,6 +164,88 @@ void TestGameMove() {
                   dash.Update(1547, 100.0f, 0x14) == Event::Landed);
         Check("start: the offset", kJinAction == 0x16D0);
     }
+    // Mushin's dive (bout 210, the owner's pick): landed by the game's own hit, its start
+    // checked, X instead when nothing started, stretched when Jin is slowed.
+    {
+        Check("dive: a Mushin kind", IsMushin(Kind::MushinDive) && IsMushin(Kind::Mushin) &&
+                                         !IsMushin(Kind::DodgeDash));
+        Check("dive: no pull of both (Jin moves himself), its start checked",
+              !ProfileOf(Kind::MushinDive).pulls && ProfileOf(Kind::MushinDive).startMs == 300);
+        Check("dive: ends with Jin's move, as Mushin's X does now",
+              EndsWithJinsMove(Kind::MushinDive) && EndsWithJinsMove(Kind::Mushin));
+        Check("dive: the game's own hit counts, the mod's not",
+              GameOwnHit(0x03C00041) && !GameOwnHit(0x19C00841));
+        GameMove hit;
+        hit.Start(Kind::MushinDive, 1000, 12.5f, 0x10, false, 1.0f, -1);
+        hit.NoteStarted(1001);
+        Check("dive: blocked (health the same) but the game's hit came: landed",
+              hit.Update(1300, 12.5f, 0x14, 1, true) == Event::Landed && hit.landedByHit() &&
+                  hit.landedAfter() == 300);
+        GameMove kill;
+        kill.Start(Kind::MushinDive, 1000, 12.5f, 0x10, false, 1.0f, -1);
+        Check("dive: health down is landed as before, not by the hit",
+              kill.Update(1337, 0.0f, 0x14, 2) == Event::Landed && !kill.landedByHit());
+        GameMove refused;
+        refused.Start(Kind::MushinDive, 1000, 12.5f, 0x10, false, 1.0f, -1);
+        Check("dive: nothing started in 300 ms: NotStarted (X instead)",
+              refused.Update(1200, 12.5f, 0x10, -1) == Event::Nothing &&
+                  refused.Update(1300, 12.5f, 0x10, -1) == Event::NotStarted &&
+                  refused.actionAfter() < 0);
+        GameMove started;
+        started.Start(Kind::MushinDive, 1000, 12.5f, 0x10, false, 1.0f, -1);
+        started.NoteStarted(1000);
+        Check("dive: started in the ask's frame: no NotStarted",
+              started.Update(1400, 12.5f, 0x10, 1) == Event::Nothing && started.actionAfter() >= 0);
+        // Its move began (from -1 before the ask) and ended with nothing landed: a miss, early.
+        Check("dive: its move over with nothing landed: missed",
+              started.Update(1500, 12.5f, 0x10, 5) == Event::Nothing &&
+                  started.Update(1600, 12.5f, 0x10, -1) == Event::Nothing &&
+                  started.Update(1760, 12.5f, 0x10, -1) == Event::Missed &&
+                  started.missedByJinsMove());
+        GameMove slow;
+        slow.Start(Kind::MushinDive, 1000, 12.5f, 0x10, false, 10.0f, -1);
+        Check("dive: slowed ten times (jin 0): its times are ten times longer",
+              slow.profile().startMs == 3000 && slow.profile().landMs == 12000 &&
+                  slow.stretch() == 10.0f &&
+                  slow.Update(1300, 12.5f, 0x10, -1) == Event::Nothing);
+        GameMove other;
+        other.Start(Kind::Finisher, 1000, 50.0f, 0x10);
+        Check("finisher: the stretch is 1 unless given", other.stretch() == 1.0f &&
+                                                             other.profile().landMs == 450);
+        Check("finisher: a game's hit with no health change lands it too",
+              other.Update(1050, 50.0f, 0x14, kMoveStateUnknown, true) == Event::Landed);
+        // Bout 212: after a kill the body was held 2.4 s (his action never changed). Now a
+        // Mushin strike ends as Jin's own move ends after its hit (kMushinAfterMs at least).
+        for (const Kind kind : {Kind::Mushin, Kind::MushinDive}) {
+            GameMove chain;
+            chain.Start(kind, 1000, 12.5f, 0x10, false, 1.0f, -1);
+            chain.SetEndByAction(true);
+            chain.NoteStarted(1000);
+            const bool landed = chain.Update(1297, 0.0f, 0x14, 4) == Event::Landed;
+            const bool held = chain.Update(1400, 0.0f, 0x14, 5) == Event::Nothing &&
+                              chain.Update(1450, 0.0f, 0x14, -1) == Event::Nothing &&
+                              chain.Update(1550, 0.0f, 0x14, -1) == Event::Nothing;
+            const bool over = chain.Update(1610, 0.0f, 0x14, -1) == Event::Done;
+            Check("chain: a Mushin strike ends as Jin's move ends, not 2.4 s later",
+                  landed && held && over && chain.endedByMove() && !chain.endedByAction());
+            GameMove soon;
+            soon.Start(kind, 1000, 12.5f, 0x10, false, 1.0f, -1);
+            soon.NoteStarted(1000);
+            soon.Update(1297, 0.0f, 0x14, -1);
+            Check("chain: but not before kMushinAfterMs after the hit",
+                  soon.Update(1450, 0.0f, 0x14, -1) == Event::Nothing &&
+                      soon.Update(1610, 0.0f, 0x14, -1) == Event::Done);
+        }
+        GameMove finisher;
+        finisher.Start(Kind::Finisher, 1000, 50.0f, 0x10);
+        finisher.SetEndByAction(true);
+        finisher.Update(1250, 0.0f, 0x14, 4);
+        Check("chain: a finisher keeps its own end (by his action)",
+              finisher.Update(1700, 0.0f, 0x14, -1) == Event::Nothing &&
+                  finisher.Update(2000, 0.0f, 0x14, -1) == Event::Nothing);
+        Check("chain: Mushin's X no longer waits 2 s to miss",
+              ProfileOf(Kind::Mushin).landMs == 1200 && ProfileOf(Kind::Mushin).endMaxMs == 1600);
+    }
     // Jin's own move ends with nothing landed: the move missed, and the body goes back then
     // (docs/JANK-LIST.md; GameMove.h kMoveOverMs). `steps`: Jin's move state from each time
     // on (ms after X), as the 'move: JIN ... state' lines had it.
@@ -534,11 +616,11 @@ void TestFinisher() {
         gate.Update(false, false, dt);
         Check("finisher smooth: it ends with the sign, and eases back",
               !gate.finishing() && gate.control() < 0.01f, gate.control());
-        for (int i = 0; i < static_cast<int>(0.45f * fps); ++i) gate.Update(false, false, dt);
-        Check("finisher smooth: half back at 0.45 s", std::fabs(gate.control() - 0.5f) < 0.08f,
+        for (int i = 0; i < static_cast<int>(0.65f * fps); ++i) gate.Update(false, false, dt);
+        Check("finisher smooth: half back at 0.65 s", std::fabs(gate.control() - 0.5f) < 0.08f,
               gate.control());
-        for (int i = 0; i < static_cast<int>(0.5f * fps); ++i) gate.Update(false, false, dt);
-        Check("finisher smooth: all back by 0.95 s", gate.control() == 1.0f, gate.control());
+        for (int i = 0; i < static_cast<int>(0.7f * fps); ++i) gate.Update(false, false, dt);
+        Check("finisher smooth: all back by 1.35 s", gate.control() == 1.0f, gate.control());
         gate.Update(true, false, dt);
         gate.Update(true, true, dt);
         Check("finisher smooth: riding ends it at once", gate.control() == 1.0f);
@@ -560,8 +642,8 @@ void TestFinisher() {
         Check("finisher pair: faster than a finisher", slow.control() > 0.05f, slow.control());
         gate.SetQuickLetGo(false);  // the arbiter gives the body back
         gate.Update(false, false, dt);
-        for (int i = 0; i < static_cast<int>(0.45f * fps); ++i) gate.Update(false, false, dt);
-        Check("finisher pair: the same take-back, half at 0.45 s",
+        for (int i = 0; i < static_cast<int>(0.65f * fps); ++i) gate.Update(false, false, dt);
+        Check("finisher pair: the same take-back, half at 0.65 s",
               std::fabs(gate.control() - 0.5f) < 0.08f, gate.control());
         // The player's new swing broke out of the pair: his arms back by 0.2 s.
         FinisherGate broke;

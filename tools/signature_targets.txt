@@ -157,6 +157,15 @@ CraftBankPick         0x52C99A  code  src/game/InfiniteArrows.h the setter picks
 SaveSlotTestTwo       0x59A970  code  src/game/InfiniteArrows.h true when SaveSlotByte is 2 (the third bank)
 CraftCountGet         0x8E3B80  code  src/game/GadgetCounts.h   CRAFT_ITEM_COUNT_CUR's native (hero, kind, mode): Jin's count, as the HUD reads it
 CraftBankGet          0x523B70  code  src/game/GadgetCounts.h   the bank of the inventory (+0x28) by SaveSlotByte (1: +0x2F18, 2: +0x4AB8, else +0xC28)
+EquipAmmoSet          0x52C780  code  src/game/QuiverMesh.h     saves a gear piece's equipped ammo: [inventory + (SaveSlotByte 1: +0x3160, else +0xE70) + 0x80 + gear kind*4]
+HideBowQuiverPref     0x1CF5301 data  src/game/CameraProbe.cpp  the game's 'Hide bow and quiver' option (a byte; quiver_mesh.txt logs it)
+# Jin's Resolve, the game's "ultimate" (infinite_resolve.txt, Mushin's cost)
+ResolveSet            0x8FB680  code  docs/RE-NOTES.md          sets Resolve (hero, new, reason, flag, delta): stores hero +0x43A4, copies it to the save, posts the HUD's event 0xF0
+ResolveSetStore       0x8FB6AD  code  src/game/InfiniteResolve.h hook: rcx = the hero, xmm1 = the new Resolve, xmm6 = the old one, r8 = the reason
+ResolveAdjust         0x8E28E0  code  docs/RE-NOTES.md          ADJUST_ULTIMATE_CHARGES's native (hero, delta, reason, flag): a spend is 0 with ability 0x8F, a gain is scaled by stat 217
+ResolveCurrent        0x8EB250  code  docs/RE-NOTES.md          ULTIMATE_CHARGES_CUR's getter: hero +0x43A4 (his most with ability 0x8F, InfiniteUltimate)
+ResolveMax            0x8EB310  code  src/game/InfiniteResolve.h ULTIMATE_CHARGES_MAX's getter: 3 + the hero's stat 167 (+0x4644)
+ReviveCost            0x8E6E60  code  docs/RE-NOTES.md          the wounded revive's Resolve cost: {1, 2, 3, 3}[difficulty], times stat 98 when set
 # Thrown gadgets (torso_gadgets.txt, gadget_probe.txt)
 QuickFireChoiceGet    0x8E2C10  code  src/game/CameraProbe.cpp  PREFERRED_QUICK_FIRE_AMMO's getter: Jin's saved quick-fire choice
 SaveSlotTest          0x59A960  code  src/game/CameraProbe.cpp  true when the second save slot's inventory is in use

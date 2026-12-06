@@ -16,6 +16,14 @@ namespace tsv::mushin {
 
 // The control thread: whether mushin.txt is there, and its text (Mushin.h Parse).
 void SetSettings(bool exists, const std::string& text);
+// The control thread: whether mushin_wind.txt is there, and its text (MushinWind.h Parse): the
+// focus's gust of the game's wind and the breath. On without the file; "off" turns it off.
+void SetWindSettings(bool exists, const std::string& text);
+// The game's thread, right after the environment's blend copied its 353 values (CameraProbe.cpp
+// OnSteadyBlend, SteadyRender.h): while a gust runs, the world's wind in `set` is turned along
+// Jin's gaze and made stronger, eased in and back out (MushinWind.h); and the breath is played
+// once. Nothing is written when no gust runs.
+void ApplyWind(uint8_t* set);
 // False only on a new game, between the intro battle and the first standoff (CameraProbe).
 void SetUnlocked(bool unlocked);
 // no_guard_cut.txt turns off cutting through guards outside the focus (Mushin.h DecideGuard).
@@ -33,7 +41,11 @@ struct Hands {
 };
 
 // The pose job, each image (CameraProbe.cpp DriveDraw, after standoff::Drive): the kick, the
-// focus's time, its end, the draw-cut and its dash target, the haptics and the log.
+// focus's time, its end, the draw-cut and its dash target, the haptics and the log. While the
+// game has Jin's arms (a finisher, the strike's own move, a climb) DriveDraw does not run: then
+// PoseJinArms calls it with Hands{} (known false), so the focus stays fresh (its sound, its
+// hits) and keeps its time; nothing of the hands counts then (bout 210: the focus went stale
+// 0.2 s into each strike and its sound was popped).
 void Drive(uintptr_t base, const Hands& hands);
 
 // The pose job, before the draw by hand: Mushin began on the last image, so NativeDraw shows
@@ -56,6 +68,17 @@ bool StrikeArmed();
 void NoteStrike(uintptr_t target);
 // RealHit's camera update: the enemy the pose job's draw-cut chose for the dash, once, or 0.
 uintptr_t TakeDashTarget();
+// Any thread: the strike's move is the game's dive (mushin.txt "strike dive", the default), not
+// X; and the ability it asks (Mushin.h kDiveAsk, or "dive key <hex>").
+bool DiveOn();
+uint64_t DiveKey();
+// RealHit, as the strike goes to the game on `target`: a strike meant to kill puts him on the
+// focus's struck list, so the chain's next draw-cut never dashes to him again (Mushin.h
+// StruckList).
+void NoteStruck(uintptr_t target, bool kills);
+// Any thread: how much slower than normal Jin's moves play now (Mushin.h MoveStretch): 1 out of
+// the focus and while he keeps his real speed in it.
+float MoveStretchNow();
 
 // The game's thread (cutsceneskip::NoteImage), each image, after the focus slot was set:
 // `focusScale` is what the slot holds for Mushin (1: no focus, or the standoff's). Jin gets the
@@ -63,9 +86,42 @@ uintptr_t TakeDashTarget();
 // slowed world; taken away exactly when the focus ends (docs/MUSHIN.md "Jin at real speed").
 void JinTime(float focusScale);
 
+// Mushin's layers (MushinLayers.h, mushin_layers.txt, docs/MUSHIN.md "Layers"): which systems
+// keep real time in the focus. Once at start (CameraProbe), after checking each site's bytes:
+// the mid hooks on the systems' time steps. They do nothing outside Mushin's focus.
+void InstallLayers(uintptr_t base);
+// The control thread: whether mushin_layers.txt is there, and its text.
+void SetLayers(bool exists, const std::string& text);
+// Any thread: the table asks real time for this layer (mushinlayers::Layer).
+bool LayerReal(int layer);
+// The game's thread, each image (from JinTime): the layers' factors for the focus slot's
+// `focusScale` (1: no focus of Mushin's), and the log as the focus begins and ends.
+void LayersTime(float focusScale);
+
+// Jin's travel in the focus (MushinLayers.h Travel; RoomMove.cpp's move hook). Any thread: his
+// real-speed factor for the game's steps (1/scale with the jin layer real in Mushin's focus,
+// else 1; 1 when stale).
+float JinTravel();
+// Any thread: the momentum now (1 to its cap; 1 when stale), for his steps and his dilation.
+float JinMomentum();
+// Any thread: the strike dash's clearance over the ground (cm; 0: the game's height).
+float DashLift();
+// The move's hook, each of Jin's updates: his travel this update `move` (cm X and Y, the
+// game's step as made plus room scale's), the game's own step `game`, `dt` real s, `on`: the
+// travel is made now, `used`: the multiplier it used, `path`: the step's path
+// (mushinlayers::Path: 0 not judged, 1 dilated, 2 slowed), `gameSpeed`: the step's speed in the
+// game's time and `velocity` the game's (cm/s). The momentum's ramp and the log.
+void NoteJinMove(const float move[2], const float game[2], float dt, bool on, float used,
+                 int path, float gameSpeed, float velocity);
+
 // The effects' hook for each dash strike (Mushin's strike, and each strike of the standoff's
 // dash chain), as it lands on `target`: every `lightning every`-th may call lightning on him
 // (docs/MUSHIN.md "The effects"). `what` names it for the log. Any thread.
 void NoteDashStrike(uintptr_t target, const char* what);
+
+// Any thread: Jin's Resolve where mushin.txt's `resolve at` says it is (Kage-Kubi's cost too).
+// False while it is not known (no `resolve at`) or cannot be read. Spend lowers it by `amount`.
+bool ReadJinResolve(uintptr_t base, float* value);
+bool SpendJinResolve(uintptr_t base, float amount);
 
 }  // namespace tsv::mushin

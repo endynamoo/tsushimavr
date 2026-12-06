@@ -24,14 +24,20 @@ add_library(tsushimavr SHARED
     src/game/SkipProbeGame.cpp
     src/game/MainMenuGame.cpp
     src/game/SplashSkipGame.cpp
+    src/game/OccupationGame.cpp
+    src/game/TitleBackgroundGame.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
     src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
+    src/game/EnemyDefend.cpp
     src/game/FakeAttack.cpp
     src/game/StandoffProbe.cpp
     src/game/Mushin.cpp
+    src/game/MushinLayers.cpp
+    src/game/InfiniteResolveGame.cpp
+    src/game/KageKubiGame.cpp
     src/game/Standoff.cpp
     src/game/MoreAttackers.cpp
     src/game/WaveTrace.cpp
@@ -69,6 +75,7 @@ add_library(tsushimavr SHARED
     src/render/StereoReproject.cpp
     src/render/Sparks.cpp
     src/render/Vignette.cpp
+    src/render/TitleGrade.cpp
     src/render/ControllerPainter.cpp
     src/render/ShaderSet.cpp
     src/render/PoseTrace.cpp
@@ -92,7 +99,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -433,6 +440,36 @@ set_target_properties(splash_skip_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the Big Crunch's occupation (src/game/Occupation.h, header only):
+# crunch_occupy.txt, which tasks are requested, the dump's CSV and the load watch. Run:
+#   build\bin\occupation_selftest.exe
+add_executable(occupation_selftest tests/occupation_selftest.cpp)
+target_include_directories(occupation_selftest PRIVATE src)
+target_compile_options(occupation_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(occupation_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the title's background in the Legends red (src/game/TitleBackground.h:
+# title_background.txt, the hashes behind the research, the grade, when it is drawn), and the
+# grade drawn on the software device (render/TitleGrade.cpp, shaders/title_grade.hlsl, DXIL and
+# DXBC) against the CPU's. Run:
+#   build\bin\title_background_selftest.exe
+add_executable(title_background_selftest tests/title_background_selftest.cpp
+               src/render/TitleGrade.cpp src/render/ShaderSet.cpp)
+target_include_directories(title_background_selftest PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(title_background_selftest tsv_shaders)
+target_compile_definitions(title_background_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(title_background_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(title_background_selftest PRIVATE d3d12 d3dcompiler dxgi)
+set_target_properties(title_background_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the game's own sounds (src/game/GameSoundLogic.h, header only): the
 # settings in mushin_sound.txt, the sound probe's window and the focus's steps. Run:
 #   build\bin\game_sound_selftest.exe
@@ -675,6 +712,40 @@ add_executable(mushin_selftest tests/mushin_selftest.cpp)
 target_include_directories(mushin_selftest PRIVATE src)
 target_compile_options(mushin_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(mushin_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Mushin's gust of the game's wind and the breath (header only). Run:
+#   build\bin\mushin_wind_selftest.exe
+add_executable(mushin_wind_selftest tests/mushin_wind_selftest.cpp)
+target_include_directories(mushin_wind_selftest PRIVATE src)
+target_compile_options(mushin_wind_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_wind_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Mushin's layers: mushin_layers.txt's table and what each layer does in the
+# focus (header only). Run:
+#   build\bin\mushin_layers_selftest.exe
+add_executable(mushin_layers_selftest tests/mushin_layers_selftest.cpp)
+target_include_directories(mushin_layers_selftest PRIVATE src)
+target_compile_options(mushin_layers_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_layers_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Kage-Kubi, the tanto's blink and cut (header only). Run:
+#   build\bin\kage_kubi_selftest.exe
+add_executable(kage_kubi_selftest tests/kage_kubi_selftest.cpp)
+target_include_directories(kage_kubi_selftest PRIVATE src)
+target_compile_options(kage_kubi_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(kage_kubi_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -1060,6 +1131,18 @@ set_target_properties(infinite_arrows_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for infinite_resolve.txt: what the Resolve setter's hook stores, the top-up,
+# and the checked bytes. Run:
+#   build\bin\infinite_resolve_selftest.exe
+add_executable(infinite_resolve_selftest tests/infinite_resolve_selftest.cpp)
+target_include_directories(infinite_resolve_selftest PRIVATE src)
+target_compile_options(infinite_resolve_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(infinite_resolve_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Jin's gadget counts: the path from the game's own count getter on this
 # build's bytes and a moved copy, unknown means shown, and when the counts are logged. Run:
 #   build\bin\gadget_counts_selftest.exe
@@ -1175,6 +1258,17 @@ set_target_properties(heavy_swing_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for enemies deciding to defend against real hits (header only). Run:
+#   build\bin\enemy_defend_selftest.exe
+add_executable(enemy_defend_selftest tests/enemy_defend_selftest.cpp)
+target_include_directories(enemy_defend_selftest PRIVATE src)
+target_compile_options(enemy_defend_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(enemy_defend_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the weight of the blade (header only). Run:
 #   build\bin\native_weight_selftest.exe
 add_executable(native_weight_selftest tests/native_weight_selftest.cpp)
@@ -1271,6 +1365,19 @@ add_executable(bow_grips_selftest tests/bow_grips_selftest.cpp)
 target_include_directories(bow_grips_selftest PRIVATE src)
 target_compile_options(bow_grips_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(bow_grips_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for quiver_mesh.txt: the file, the half bow's arrow kind through the
+# equipped-ammo setter (this build's bytes and a moved copy), the arrows drawn for a count, the
+# game's quiver moved onto the grab spot, and none left taking nothing (header only). Run:
+#   build\bin\quiver_mesh_selftest.exe
+add_executable(quiver_mesh_selftest tests/quiver_mesh_selftest.cpp)
+target_include_directories(quiver_mesh_selftest PRIVATE src)
+target_compile_options(quiver_mesh_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(quiver_mesh_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

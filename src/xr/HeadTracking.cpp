@@ -54,13 +54,17 @@
 #include "game/RoomMove.h"
 #include "game/Clash.h"
 #include "game/HorseCall.h"
+#include "game/KageKubi.h"
+#include "game/KageKubiGame.h"
 #include "game/ReinMount.h"
 #include "game/Reins.h"
 #include "game/Standoff.h"
 #include "game/StandoffProbe.h"
+#include "game/TitleBackgroundGame.h"
 #include "render/ControllerOverlay.h"
 #include "game/VrMenu.h"
 #include "game/PrayerPose.h"
+#include "game/JinState.h"
 #include "render/GadgetMesh.h"
 #include "render/CalibrationPanel.h"
 #include "render/SkipRing.h"
@@ -71,6 +75,7 @@
 #include "render/StereoReproject.h"
 #include "render/ShaderSet.h"
 #include "render/Sparks.h"
+#include "render/TitleGrade.h"
 #include "render/Vignette.h"
 #include "platform/CrashFormat.h"
 #include "platform/CrashGuard.h"
@@ -125,6 +130,7 @@ XrAction g_yAction = XR_NULL_HANDLE;
 XrAction g_menuAction = XR_NULL_HANDLE;
 XrAction g_leftStickClickAction = XR_NULL_HANDLE;
 XrAction g_rightStickClickAction = XR_NULL_HANDLE;
+std::atomic<uint64_t> g_rightClickTick{0};  // R3 last seen down (RightStickHeld)
 XrAction g_leftStickTouchAction = XR_NULL_HANDLE;
 XrAction g_leftRestTouchAction = XR_NULL_HANDLE;
 XrAction g_triggerAction = XR_NULL_HANDLE;
@@ -1072,6 +1078,12 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
                     nk.angle, nk.snap ? 1 : 0);
                 PulseHand(1, 0.5f, 25000000);
                 secondBuzz[1] = now + 90;
+            } else if (out.refusal == bowgrips::Refusal::Empty) {
+                // None left (quiver_mesh.txt): the gadgets' empty buzz, once, no REFUSED.
+                Log("bow: RG at the quiver (%.0f cm from the game's quiver, %.0f from the "
+                    "spot): no arrows left of the kind the bow is set to, nothing taken",
+                    r.quiver.object, r.quiver.spot);
+                PulseHand(1, 0.25f, 150000000);
             } else {
                 refused(1, "RG", "the game's quiver", r.quiver, gripConfig.quiverReach);
             }
@@ -1330,6 +1342,59 @@ bool ThumbOnRest(int side) {
 
 // The horse call (HorseCall.h, horse_call.txt): a thumb on either thumb rest with that hand
 // at the mouth, as a whistle, presses the game's call.
+// Kage-Kubi's smoke (KageKubi.h SmokeDrop): once the cut killed him, the game's own smoke bomb
+// is asked for as Jin's quick-fire tool and thrown with RB (its flight turned onto him in the
+// ammo's launch, CameraProbe.cpp), then the player's own choice put back. With `smoke cost 0`
+// the throw's spend is kept, and with none left one is given first (spent by the throw).
+// The torso gadgets are throwing (a tool asked for, RB, a throw waiting or the player's choice
+// still to be put back): Kage-Kubi's smoke waits for them (PlayGadgets sets it).
+std::atomic<bool> g_gadgetsBusy{false};
+
+void DropKageSmoke(input::GamepadState* pad) {
+    static kagekubi::SmokeDrop drop;
+    static uint64_t pressedAt = 0;
+    const uint64_t now = GetTickCount64();
+    float place[3];
+    if (!drop.busy() && kagekubi::TakeSmokeAsk(place)) {
+        const int mine = camera::QuickFireChoice(-1);
+        drop.Ask(now, mine);
+        pressedAt = 0;
+        const kagekubi::Settings s = kagekubi::Current();
+        const int count = camera::SmokeBombCount();
+        bool given = false;
+        if (kagekubi::TopUp(s.smokeCost, count)) {
+            given = camera::GiveSmokeBomb();
+        }
+        kagekubi::NoteToppedUp(given);
+        Log("%s: smoke: Jin has %d smoke bomb(s)%s; his quick-fire choice %d; asking for the "
+            "smoke bomb (19)",
+            kagekubi::kName, count, given ? " (one given)" : s.smokeCost ? " (smoke cost 1)" : "",
+            mine);
+    }
+    if (!drop.busy()) {
+        return;
+    }
+    const int tool = camera::QuickFireTool(-1);
+    const kagekubi::DropOut out =
+        drop.Update(now, tool, kagekubi::SmokeLaunchedSince(pressedAt),
+                    g_gadgetsBusy.load(std::memory_order_relaxed));
+    if (out.select >= 0) {
+        camera::QuickFireTool(out.select);
+    }
+    if (out.rb) {
+        pad->rightShoulder = true;
+    }
+    if (out.event == kagekubi::DropEvent::Selected) {
+        pressedAt = now;  // RB goes down now
+    }
+    if (out.restore >= 0) {
+        const int was = camera::QuickFireChoice(out.restore);
+        Log("%s: smoke: the player's quick-fire choice put back to %d (it was %d)",
+            kagekubi::kName, out.restore, was);
+    }
+    kagekubi::SmokeDropEvent(out.event, now, tool);
+}
+
 void PlayHorseCall(input::GamepadState* pad) {
     namespace hc = horsecall;
     static hc::Caller caller;
@@ -1554,6 +1619,8 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         }
     }
 
+    g_gadgetsBusy.store(out.select >= 0 || out.rb || pendingCount > 0 || keeper.active(),
+                        std::memory_order_relaxed);
     if (out.hand[0].take) {
         pad->leftShoulder = false;
     }
@@ -2223,7 +2290,7 @@ freeze::Output FreezeUpdate(freeze::Prompt& prompt, bool gameplay) {
 // into Jin's eyes in a cutscene (once the first one was asked for).
 bool VignetteWanted() {
     return g_vignetteStrength != comfort::Strength::Off || (g_turnMode.snap && g_turnMode.fade) ||
-           g_cutsceneFadeWanted.load(std::memory_order_relaxed);
+           g_cutsceneFadeWanted.load(std::memory_order_relaxed) || kagekubi::FadeWanted();
 }
 
 // Snap turn: a flick of the right stick turns the view by the step at once (the camera hook
@@ -2304,6 +2371,7 @@ comfort::Shape VignetteShape() {
     if (eyes != 0) {
         fade = std::fmax(fade, cutscenepov::EntryFade(static_cast<float>(GetTickCount64() - eyes)));
     }
+    fade = std::fmax(fade, kagekubi::FadeNow());  // Kage-Kubi's black-out (KageKubi.h Fade)
     return comfort::ShapeFor(g_vignetteStrength, g_vignetteAmount.amount(), fade);
 }
 
@@ -2834,7 +2902,9 @@ void PollActions(XrTime time) {
         static bool wasBoth = false;
         static uint64_t firstAt = 0;
         static int marks = 0;
-        const bool both = pad.leftThumb && BoolState(g_rightStickClickAction, g_handPaths[1]);
+        const bool right = BoolState(g_rightStickClickAction, g_handPaths[1]);
+        if (right) g_rightClickTick.store(GetTickCount64(), std::memory_order_relaxed);
+        const bool both = pad.leftThumb && right;
         const uint64_t now = GetTickCount64();
         if (both && !wasBoth) {
             if (firstAt != 0 && now - firstAt <= 1500) {
@@ -3070,7 +3140,24 @@ void PollActions(XrTime time) {
             g_rideAimTick.store(0, std::memory_order_release);
         }
     }
-    pad.rightThumb = shift.r3;
+    // Kage-Kubi (KageKubiGame.h): a tap with the tanto in the hand is the ability's, and the
+    // game gets no R3 for it.
+    {
+        static bool r3Was = false;
+        static bool r3Taken = false;
+        if (shift.r3 && !r3Was) {
+            r3Taken = kagekubi::TakeClick();
+            if (r3Taken) {
+                Log("input: the right stick click's tap is %s's (the tanto in the hand): no R3",
+                    kagekubi::kName);
+            }
+        }
+        if (!shift.r3) {
+            r3Taken = false;
+        }
+        r3Was = shift.r3;
+        pad.rightThumb = shift.r3 && !r3Taken;
+    }
     pad.dpadUp = shift.dpad == Dpad::Up;
     pad.dpadDown = shift.dpad == Dpad::Down;
     pad.dpadLeft = shift.dpad == Dpad::Left;
@@ -3147,6 +3234,8 @@ void PollActions(XrTime time) {
     sources.Note("the bow (bow_grips.txt)", pad);
     PlayGadgets(&pad, grips, sword);  // after the sword and the bow, which come first
     sources.Note("the gadgets", pad);
+    DropKageSmoke(&pad);  // Kage-Kubi's smoke bomb, after the gadgets' own throws
+    sources.Note("Kage-Kubi's smoke", pad);
     PlayHorseCall(&pad);
     sources.Note("the horse call", pad);
     PressReinButton(&pad);  // ReinMount.h: getting on or off with the reins
@@ -3644,6 +3733,8 @@ bool TrainingMode() {
 //   no_gadget_meshes_pipeline.txt, no_hud_pipeline.txt);
 // - the comfort vignette after them, only when comfort_vignette.txt or the snap's fade asks for
 //   it (no_vignette_pipeline.txt);
+// - the title's Legends red (title_background.txt, legends with no file) right after the
+//   blit, since the title is the first thing shown (no_title_grade_pipeline.txt);
 // - the debug blit when debug_overlay.txt is first there, and the panel when it is first
 //   drawn (it is not, now);
 // - the window's copies of the sparks and the meshes (window_sparks.txt, for recordings)
@@ -3662,6 +3753,7 @@ struct PipelineMaker {
     bool debugTried = false;
     int nextOverlay = 0;  // into kOverlays; its size when all were tried
     bool vignetteTried = false;  // made after them, and only once a comfort file asks for it
+    bool titleGradeTried = false;  // right after the blit, when the Legends red is wanted
     uint64_t gameShownAt = 0;
     uint64_t lastMadeAt = 0;
     const char* named = nullptr;  // in the progress file until namedUntil
@@ -3777,6 +3869,21 @@ bool MakeVignette() {
     }
     Log("vignette: NOT available, %s failed (0x%08X)", error.step,
         static_cast<unsigned>(error.result));
+    return false;
+}
+
+// The title's background in the Legends red (title_background.txt; render/TitleGrade.h). Not
+// in kOverlays: the title is the first thing the headset shows, so it is made right after
+// the blit, and only when the grade is wanted (legends, the checks matched).
+bool MakeTitleGrade() {
+    titlegrade::Error error;
+    if (titlegrade::Initialize(g_device, g_swapchainFormat, &error)) {
+        Log("title background: the Legends red's pipeline is ready");
+        return true;
+    }
+    Log("title background: the Legends red's pipeline is NOT available, %s failed (0x%08X): "
+        "the title is the game's",
+        error.step, static_cast<unsigned>(error.result));
     return false;
 }
 
@@ -3905,6 +4012,13 @@ void MakePipelines() {
         return;
     }
     if (!g_blitPso) {
+        return;
+    }
+    if (!g_maker.titleGradeTried && titlebg::Wanted() && !g_maker.named) {
+        g_maker.titleGradeTried = true;
+        if (crash::PipelineAllowed("title_grade")) {
+            MakeNamed("title_grade", MakeTitleGrade);
+        }
         return;
     }
     if (!g_maker.debugTried && DebugOverlay()) {
@@ -4496,6 +4610,38 @@ bool CreateHudLayer() {
                             g_swapchainHeight, g_exeDir);
 }
 
+float g_worldUiShare = 0.0f;  // WorldUiShare() of this frame, for the prompt line
+
+// The game's prompt line on a quad of its own (hud::PromptPart, xr/WorldUi.h PromptLine): where
+// the eyes do not show the game's UI (a fight), while Jin is low on health or downed. Eased as
+// the eyes' UI is.
+float PromptLineShare() {
+    static worldui::PromptLine line;
+    static worldui::Ease ease;
+    static LARGE_INTEGER last{};
+    LARGE_INTEGER now{}, frequency{};
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&frequency);
+    float dt = last.QuadPart ? static_cast<float>(static_cast<double>(now.QuadPart - last.QuadPart) /
+                                                  static_cast<double>(frequency.QuadPart))
+                             : 0.0f;
+    last = now;
+    if (dt > 0.25f) dt = 0.25f;
+    bool healthRead = false, lifeRead = false;
+    float health = 0.0f;
+    int32_t life = 0;
+    realhit::JinState(&healthRead, &health, &lifeRead, &life);
+    const bool was = line.need();
+    const bool need = line.Update(healthRead, health, lifeRead, life);
+    if (need != was) {
+        Log("hud: Jin %s (health %.1f of the most seen %.1f, life state %d%s)",
+            need ? "needs the game's prompt line (low on health or downed)" : "is past it",
+            health, line.most(), life, lifeRead ? "" : ", not read");
+    }
+    const float wanted = ease.Update(need, dt, hudlayer::CurrentSettings().promptsEase);
+    return worldui::PromptShare(g_worldUiShare, wanted);
+}
+
 // While the headset's frame is recorded: the right (or only) image's edges.
 void RecordHud(bool haveGame) {
     if (!haveGame || !g_frames[1].view.vr || ProjectionTest() || ProjectionSliceOne() ||
@@ -4523,7 +4669,8 @@ void RecordHud(bool haveGame) {
         lastNothing = nothing ? 1 : 0;
         if (nothing) Log("hud: nothing to show (the split has no pair: the game drew no HUD)");
     }
-    hudlayer::Record(g_list, g_srvHeap, srv, before, beforeUi || nothing);
+    hudlayer::Record(g_list, g_srvHeap, srv, before, beforeUi || nothing,
+                     beforeUi ? PromptLineShare() : 0.0f);
 }
 
 // At the end of the frame: the quads, if they were drawn, at the live head.
@@ -5124,10 +5271,16 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     const bool stereo = ShowingPair();
     const bool panel = PanelMode() && haveGame;
     const float uiShare = WorldUiShare();  // the game's UI in the eyes, out of a fight
+    g_worldUiShare = uiShare;
     // Native stereo: each eye is warped from the one middle image (its views were moved to the
     // eyes by the caller), so the overlays take this eye's view too.
     const bool reproject = g_reproject && haveGame && !panel;  // bound by the caller
     const bool perEye = stereo || reproject;
+    // The title's background in the Legends red (title_background.txt): while the title world
+    // is loaded, the game's image is drawn again through the grade (render/TitleGrade.h). The
+    // title is never shown from the head; the image is on the floating screen.
+    const bool titleGrade = haveGame && !perEye && titlegrade::Ready() &&
+                            titlebg::GradeNow(g_frames[1].view.vr);
     for (uint32_t eye = 0; eye < 2; ++eye) {
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
         rtv.ptr += static_cast<SIZE_T>(g_rtvFirst[eye] + imageIndex[eye]) * g_rtvSize;
@@ -5206,6 +5359,11 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             FillBody(overlayView, equipmentBody, 2);
             g_list->SetGraphicsRoot32BitConstants(2, 16, equipmentBody, 0);
             g_list->DrawInstanced(3, 1, 0, 0);
+            }
+            if (titleGrade) {
+                // Over the blit's pixels, the same image graded; the root signature is the
+                // grade's from here on (what follows sets its own).
+                titlegrade::Draw(g_list, srv, titlebg::Constants());
             }
             // The proxy body is first-person content: it is only correct when the
             // game image is submitted through the projection layer. Inside the
@@ -5821,14 +5979,14 @@ void ThreadMain() {
             ScreenLayer(views, viewCount, rendered && !firstPerson, &screenQuad, &screenCylinder);
         // The HUD in VR: its quads over the projection, in gameplay only. The parts need a
         // layer each, besides the projection.
-        XrCompositionLayerQuad hudQuads[hud::kParts];
+        XrCompositionLayerQuad hudQuads[hud::kMostQuads];
         const int hudRoom =
-            static_cast<int>(g_maxLayers > 1 ? std::min<uint32_t>(g_maxLayers - 1, hud::kParts)
+            static_cast<int>(g_maxLayers > 1 ? std::min<uint32_t>(g_maxLayers - 1, hud::kMostQuads)
                                              : 0);
         const int hudCount = rendered && showVr && !diagnosticView
                                  ? HudQuads(views, viewCount, hudQuads, hudRoom)
                                  : 0;
-        const XrCompositionLayerBaseHeader* firstPersonLayers[1 + hud::kParts] = {
+        const XrCompositionLayerBaseHeader* firstPersonLayers[1 + hud::kMostQuads] = {
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection)};
         for (int i = 0; i < hudCount; ++i) {
             firstPersonLayers[1 + i] =
@@ -6370,6 +6528,11 @@ bool BowGripHeld() {
 bool LeftStickHeld() {
     const uint64_t tick = g_stickClickTick.load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+bool RightStickHeld() {
+    const uint64_t tick = g_rightClickTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 300;
 }
 
 bool LeftStickTouched() {

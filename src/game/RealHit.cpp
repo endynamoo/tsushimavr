@@ -20,11 +20,14 @@
 #include "game/CombatArbiter.h"
 #include "game/ContactSparks.h"
 #include "game/FakeAttack.h"
+#include "game/EnemyDefendGame.h"
 #include "game/EnemyDodge.h"
 #include "game/EnemyGuard.h"
 #include "game/GameMove.h"
 #include "game/GroundRay.h"
 #include "game/HeavySwing.h"
+#include "game/KageKubi.h"
+#include "game/KageKubiGame.h"
 #include "game/MoreEnemies.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
@@ -142,6 +145,12 @@ std::atomic<bool> g_animalsReady{false};  // the game's archetype flags are as e
 std::atomic<bool> g_props{false};         // prop_hits.txt
 std::atomic<uintptr_t> g_jin{0};
 std::atomic<bool> g_dead{false};
+std::atomic<bool> g_downed{false};
+// Jin's health and life state as last read (JinState): bit 0 health read, bit 1 life read.
+std::atomic<float> g_jinHealth{0.0f};
+std::atomic<int32_t> g_jinLife{0};
+std::atomic<int> g_jinRead{0};
+std::atomic<ULONGLONG> g_jinReadTick{0};
 std::atomic<uintptr_t> g_seen{0};   // the newest weapon that Jin attacked with
 
 std::mutex g_lock;  // the blade
@@ -237,6 +246,9 @@ struct Hit {
     float block = 0.0f;  // block damage (Broken.h), or none
     TagList tags{};
     uint64_t extraTag = 0;  // one more tag for this hit only (+0x8594A0), or none
+    // enemy_defend.txt: the hit tag of the game attack this hit stands for (EnemyDefend.h), or
+    // none. Added as the game's melee hit adds it (+0x871442), with the mod's amounts kept.
+    uint64_t defendTag = 0;
     // It cut through his guard (Mushin.h DecideGuard): never stamped Blocked for a reaction.
     bool throughGuard = false;
     alignas(16) float at[4] = {};
@@ -320,6 +332,21 @@ bool Ask(const Hit& hit) {
             Function<AmountFn>(kBlockAmount)(g_request, hit.block);
         }
         Function<TagsFn>(kTags)(g_request, &hit.tags);
+        if (hit.defendTag != 0 && g_addTagReady.load(std::memory_order_relaxed)) {
+            // The tag brings its row of the game's hit table: its tags (what the enemies'
+            // responses to being hit look for) and its own amounts, which are not wanted here:
+            // the request's flags for them and +0xB0..+0xBF are put back as they were.
+            constexpr uint32_t kAmountBits = 0x40 | 0x400 | 0x800;
+            uint32_t bits = 0, after = 0;
+            uint8_t amounts[16] = {};
+            std::memcpy(&bits, g_request, sizeof(bits));
+            std::memcpy(amounts, g_request + 0xB0, sizeof(amounts));
+            Function<AddTagFn>(kAddTag)(g_request, hit.defendTag);
+            std::memcpy(&after, g_request, sizeof(after));
+            after = (after & ~kAmountBits) | (bits & kAmountBits);
+            std::memcpy(g_request, &after, sizeof(after));
+            std::memcpy(g_request + 0xB0, amounts, sizeof(amounts));
+        }
         const uint64_t extra = g_extraTag.load(std::memory_order_relaxed);
         if (g_addTagReady.load(std::memory_order_relaxed)) {
             if (extra != 0) {
@@ -786,6 +813,124 @@ void CallSolo(uintptr_t gadget, uint64_t key) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_failed.store(true);
     }
+}
+
+// --- Mushin's dive (docs/MUSHIN.md "The dive strike") ---------------------------------------
+// [static, build v1053.9.1110.1020] +0x873320(gadget, {keys, int32 n}*, u8 1, reason, spec,
+// int64 mustHold) asks one of the gadget's abilities for its holder ([gadget+0x5A8]) through
+// +0xB12630 (the plan and its start, SetMoveState, in the same call). The game asks the perfect
+// dodge's dash strike so, with reason 117 and a target spec (vtable +0x12099F0, kind 0 at +0x30,
+// the person at +0x38) at the enemy (bouts 71 and 108). The spec is the kind-0 person spec of
+// +0x87E490 (as FakeAttack.cpp's): built once, its count pinned (never freed by the game),
+// pointed at each target through the person's weak list (+0x8427A0 adds, +0x842890 drops the
+// entry (spec+0x28)|1). Its +0x150 (the impact's tick, -14400 none) is "now" during the ask, so
+// the game describes the move and plans the enemy's half, as FakeAttack's evaluation does.
+constexpr Code kDiveSpecCtor{0x87E490, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}};
+constexpr Code kDiveWeakAdd{0x8427A0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x83}};
+constexpr Code kDiveWeakDrop{0x842890, {0x4C, 0x8B, 0xCA, 0x48, 0x3B, 0x11, 0x75, 0x08, 0x48, 0xC7, 0x01, 0x00}};
+constexpr size_t kDiveSpecSize = 0x160;
+using DiveAskFn = uint8_t (*)(uintptr_t gadget, const void* keys, uint8_t now, int reason,
+                              uintptr_t spec, int64_t mustHold);
+using DiveCtorFn = void (*)(void* spec, uintptr_t person);
+using DiveWeakFn = void (*)(uintptr_t list, uintptr_t entry);
+alignas(16) uint8_t g_diveSpec[kDiveSpecSize];
+bool g_diveSpecBuilt = false;  // the camera update's own
+uintptr_t g_diveSpecTarget = 0;
+int g_diveCode = -1;           // -1 not checked, 0 other bytes, 1 ready
+
+bool DiveCode() {
+    if (g_diveCode < 0) {
+        bool same = true;
+        for (const Code* code : {&kSolo, &kDiveSpecCtor, &kDiveWeakAdd, &kDiveWeakDrop}) {
+            same = same && std::memcmp(reinterpret_cast<const void*>(g_base + code->offset),
+                                       code->bytes, sizeof(code->bytes)) == 0;
+        }
+        g_diveCode = same ? 1 : 0;
+        Log(same ? "%s: the dive: the game's ability ask (+0x%X) and target spec (+0x%X) found"
+                 : "%s: the dive: NOT this game's ability ask (+0x%X) or target spec (+0x%X): "
+                   "the strike is X",
+            mushin::kName, static_cast<unsigned>(kSolo.offset),
+            static_cast<unsigned>(kDiveSpecCtor.offset));
+    }
+    return g_diveCode == 1;
+}
+
+// No C++ objects here (__try). Points the dive's spec at `foe` (building it the first time).
+bool PointDiveSpec(uintptr_t foe) {
+    __try {
+        const uintptr_t entry = (reinterpret_cast<uintptr_t>(g_diveSpec) + 0x28) | 1;
+        if (!g_diveSpecBuilt) {
+            Function<DiveCtorFn>(kDiveSpecCtor)(g_diveSpec, foe);
+            *reinterpret_cast<uint32_t*>(g_diveSpec + 8) = 0x10000000;  // never released
+            g_diveSpecBuilt = true;
+            g_diveSpecTarget = foe;
+        } else if (g_diveSpecTarget != foe ||
+                   *reinterpret_cast<uintptr_t*>(g_diveSpec + 0x38) != foe) {
+            uintptr_t* object = reinterpret_cast<uintptr_t*>(g_diveSpec + 0x38);
+            if (*object) {
+                Function<DiveWeakFn>(kDiveWeakDrop)(*object + 0x10, entry);
+            }
+            *reinterpret_cast<int32_t*>(g_diveSpec + 0x30) = 0;  // kind: a person
+            *object = foe;
+            Function<DiveWeakFn>(kDiveWeakAdd)(foe + 0x10, entry);
+            g_diveSpecTarget = foe;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// No C++ objects here (__try). The ask itself; -1 if it threw, else its answer (0 or 1).
+int CallDiveAsk(uintptr_t katana, uint64_t key) {
+    const uint64_t keys[1] = {key};
+    struct {
+        const uint64_t* keys;
+        int32_t count;
+        int32_t pad;
+    } list{keys, 1, 0};
+    int32_t* due = reinterpret_cast<int32_t*>(g_diveSpec + 0x150);
+    int answer = -1;
+    __try {
+        int32_t now = 0;
+        std::memcpy(&now, reinterpret_cast<const void*>(g_base + kGameClock), sizeof(now));
+        *due = now + 1;  // so the game describes the move (FakeAttack.cpp Plan)
+        answer = Function<DiveAskFn>(kSolo)(katana, &list, 1, mushin::kDiveReason,
+                                            reinterpret_cast<uintptr_t>(g_diveSpec),
+                                            int64_t{-1}) != 0;
+        *due = -14400;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        answer = -1;
+    }
+    return answer;
+}
+
+// The camera update: asks Jin's katana for the dive at `target`. False if it could not be asked.
+bool AskDive(uintptr_t jin, uintptr_t target, uint64_t key, const char** why, bool* yes) {
+    *why = nullptr;
+    *yes = false;
+    if (!DiveCode()) {
+        *why = "the game's code is not as expected";
+        return false;
+    }
+    const uintptr_t katana = FindKatana(jin);
+    if (!katana) {
+        *why = "Jin's katana is not known";
+        return false;
+    }
+    if (!PointDiveSpec(target)) {
+        *why = "the target spec could not be made";
+        g_diveCode = 0;
+        return false;
+    }
+    const int answer = CallDiveAsk(katana, key);
+    if (answer < 0) {
+        *why = "the ask threw (the dive is off until the game restarts)";
+        g_diveCode = 0;
+        return false;
+    }
+    *yes = answer != 0;
+    return true;
 }
 
 bool SoloReactingNow(uintptr_t foe) {
@@ -1314,16 +1459,42 @@ std::atomic<bool> g_moving{false};
 // presses with no prompt were whiffs that took his body).
 std::atomic<bool> g_moveActed{false};
 std::atomic<bool> g_moveIsEndSuffering{false};
+std::atomic<bool> g_moveIsMushin{false};  // the move is Mushin's strike (the dive or X)
 std::atomic<bool> g_movePulls{false};
 std::atomic<bool> g_moveLanded{false};  // the pull ends there (MovesFree)
 bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback,
                bool letGoOfLb = false);
+bool StartDive(uintptr_t target, const Hit* fallback, const char** why);
 std::atomic<bool> g_crouched{false};
 void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char* how);
 // Mushin's strike that missed after Jin's move had started: the player's hit is made this
 // late (once his move is over), so that the strike always lands (Mushin.h).
 std::atomic<uint64_t> g_lateHitAt{0};
 bool g_pendingKills = false;  // under g_moveLock: the strike meant to kill
+// Mushin's dive (Mushin.h StrikeMove::Dive, docs/MUSHIN.md "The dive strike"): the camera
+// update's own, under g_moveLock. The ability asked, how often and since when; X goes instead
+// (g_diveFallback, after the lock) when the game refused it.
+struct DiveAsk {
+    bool on = false;          // a dive is the move that runs (Kind::MushinDive)
+    uintptr_t target = 0;
+    uint64_t key = 0;
+    uint64_t firstAt = 0;     // GetTickCount64 of the first ask
+    int asks = 0;
+    bool started = false;     // Jin's move began after the ask (NoteJinMoveStart)
+    uint64_t startedKey = 0;
+    uintptr_t startedAt = 0;  // the move's target, as the game started it
+    bool askedOk = false;     // the last ask's answer (+0x873320's al)
+    uint64_t moveTick = 0;    // g_jinMoves before the first ask: any change is a start
+};
+DiveAsk g_dive;
+std::atomic<uintptr_t> g_diveFallback{0};  // X on this target now: the dive did not start
+// Every move Jin starts (the game's thread, HitLog.cpp OnMoveState), and the game's own hits by
+// him (OnDamage): what the dive and the landing of a game's move are judged by.
+std::atomic<uint64_t> g_jinMoves{0};  // how many moves Jin started (a count)
+std::atomic<uint64_t> g_jinMoveKey{0};
+std::atomic<uintptr_t> g_jinMoveTarget{0};
+std::atomic<uint64_t> g_gameHitTick{0};
+std::atomic<uintptr_t> g_gameHitTarget{0};
 uintptr_t g_followed = 0;  // its health is logged a little later
 const char* g_followedKind = nullptr;  // an animal's kind, or null for a person
 float g_before = 0.0f;
@@ -2524,8 +2695,17 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         xr::HitLanded(1.0f, gameKills || !counter || suffering);
         return true;
     }
+    // enemy_defend.txt: the hit counts toward his decision to defend as the game's own attack
+    // does (EnemyDefend.h): its tag, and his responses to being hit raised when it arrives.
+    const bool defend = enemydefend::On();
+    if (defend) {
+        hit.defendTag = enemydefend::HitTag(hit.weapon, heavy::KeyFor(HeavyNow()));
+    }
     if (!MakeHit(hit)) {
         return false;
+    }
+    if (defend) {
+        enemydefend::NoteRealHit(target);
     }
     arbiter::NoteHit();
     Remember(landed);
@@ -2569,18 +2749,46 @@ void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char
             fb.extraTag = mushin::StrikeTag();
         }
     }
-    StartMove(gamemove::Kind::Mushin, target, fallback ? &fb : nullptr, letGo);
+    // The game's dive (mushin.txt "strike dive", the default): its ability asked at him, no X.
+    // X when LB keeps Jin in his guard (it would be let go for X first), or when it cannot be
+    // asked; and later, if the game does not start it (Update, g_diveFallback).
+    const char* diveWhy = nullptr;
+    bool dive = false;
+    if (mushin::DiveOn()) {
+        if (letGo) {
+            diveWhy = "LB keeps Jin in his guard";
+        } else {
+            dive = StartDive(target, fallback ? &fb : nullptr, &diveWhy);
+        }
+    }
+    if (!dive) {
+        StartMove(gamemove::Kind::Mushin, target, fallback ? &fb : nullptr, letGo);
+    }
     {
         std::lock_guard guard(g_moveLock);
         g_pendingKills = plan.kills;
     }
-    Log("%s: STRIKE (%s) on %llX: the game's dash strike (X aimed at him, the two pulled "
-        "together), %.1f damage (%.1f times the weapon's %.1f) into %.2f health: %s; his health "
-        "lowered to %.2f for X%s%s",
-        mushin::kName, how, static_cast<unsigned long long>(target), plan.amount,
-        mushin::Damage(), plain, health, plan.kills ? "a kill" : "not a kill", Health(target),
-        fallback ? "; the player's hit if X misses" : "; NO fallback hit (no ray reached him)",
-        letGo ? "; LB let go first" : "");
+    mushin::NoteStruck(target, plan.kills);
+    if (dive) {
+        Log("%s: STRIKE (%s) on %llX: the game's DIVE (its dash strike %016llX asked at him, "
+            "reason %d: %s; the dash pulls Jin to him), %.1f damage (%.1f times the weapon's "
+            "%.1f) into %.2f health: %s; his health lowered to %.2f for it%s",
+            mushin::kName, how, static_cast<unsigned long long>(target),
+            static_cast<unsigned long long>(mushin::DiveKey()), mushin::kDiveReason,
+            g_dive.askedOk ? "the game said yes" : "the game said no (X if it does not start)",
+            plan.amount, mushin::Damage(), plain, health, plan.kills ? "a kill" : "not a kill",
+            Health(target),
+            fallback ? "; the player's hit if it misses" : "; NO fallback hit (no ray reached him)");
+    } else {
+        Log("%s: STRIKE (%s) on %llX: the game's dash strike (X aimed at him, the two pulled "
+            "together), %.1f damage (%.1f times the weapon's %.1f) into %.2f health: %s; his "
+            "health lowered to %.2f for X%s%s%s%s",
+            mushin::kName, how, static_cast<unsigned long long>(target), plan.amount,
+            mushin::Damage(), plain, health, plan.kills ? "a kill" : "not a kill", Health(target),
+            fallback ? "; the player's hit if X misses" : "; NO fallback hit (no ray reached him)",
+            letGo ? "; LB let go first" : "", diveWhy ? "; not the dive: " : "",
+            diveWhy ? diveWhy : "");
+    }
     mushin::NoteDashStrike(target, "Mushin's strike");  // it always lands: the effects' hook
     arbiter::NoteHit();
     xr::HitLanded(1.0f, plan.kills);
@@ -2662,8 +2870,8 @@ constexpr ULONGLONG kMushinDashMs = 700;
 ULONGLONG g_mushinDashAt = 0;
 
 void DashStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target) {
-    if (!mushin::StrikeArmed() || !Strikable(target)) {
-        Log("%s: the dash's target %llX is gone, not a person, dead or an ally: no strike",
+    if (!mushin::StrikeArmed() || !Strikable(target) || LifeOf(target) != 0) {
+        Log("%s: the dash's target %llX is gone, not a person, dead, dying or an ally: no strike",
             mushin::kName, static_cast<unsigned long long>(target));
         return;
     }
@@ -2809,6 +3017,330 @@ void ChainDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
     }
 }
 
+// Kage-Kubi (KageKubi.h, docs/KAGE-KUBI.md), the camera update only. The pose job chose the
+// target and blacked the view out; here Jin is pulled to him (roommove::SetDash, the dash's
+// mover), and once he is in reach the game's own move goes to him: X (or Y with `pair heavy`)
+// aimed at him (+0x530, StartMove), his health lowered so that it kills (the finisher's pair
+// with his death), and the player's killing hit if it misses (it always lands, as Mushin's).
+// Once it is over and he is dead, the smoke goes on him (KageKubiGame.cpp Finished).
+kagekubi::Run g_kage;
+std::atomic<bool> g_kageY{false};  // StartMove: Y instead of X for Kind::KageKubi
+bool g_kageHeadDone = false;       // this run's head: looked at once, at the kill
+
+// The game's dismemberment natives (docs/STANDOFF-STATUS.md "Dismemberment", static,
+// re-checked 2026-12-06): SETUP_DISMEMBERMENT puts the fragment row `key` of his
+// ([person+0x28]+0x398, 16 bytes {key, data}, count +0x3A0) in his slot (person+0x4028+slot*8);
+// DISMEMBER hides its bones on him and spawns the piece, flung off with joint -1. Called only if
+// their first 16 bytes are these, on the camera update (the game's thread, as every hit).
+constexpr uintptr_t kSetupDismember = 0x6A1010;
+constexpr uintptr_t kDismember = 0x68F3D0;
+constexpr uint8_t kSetupDismemberBytes[] = {0x83, 0xFA, 0x02, 0x77, 0x49, 0x48, 0x63, 0xC2,
+                                            0x4C, 0x8D, 0x0C, 0xC1, 0x49, 0xC7, 0x81, 0x28};
+constexpr uint8_t kDismemberBytes[] = {0x4C, 0x8B, 0xDC, 0x41, 0x57, 0x48, 0x81, 0xEC,
+                                       0x00, 0x02, 0x00, 0x00, 0x48, 0x8B, 0x05, 0x3D};
+constexpr uintptr_t kFragmentRows = 0x398;
+constexpr uintptr_t kFragmentCount = 0x3A0;
+constexpr uintptr_t kDismemberSlots = 0x4028;
+using SetupDismemberFn = void(__fastcall*)(uintptr_t person, int slot, uint64_t key);
+using DismemberFn = void(__fastcall*)(uintptr_t person, int slot, uint64_t joint);
+
+bool DismemberCode() {
+    static int state = -1;  // the camera update's own
+    if (state < 0) {
+        uint8_t a[sizeof(kSetupDismemberBytes)] = {}, b[sizeof(kDismemberBytes)] = {};
+        state = Read(g_base + kSetupDismember, a, sizeof(a)) &&
+                        Read(g_base + kDismember, b, sizeof(b)) &&
+                        std::memcmp(a, kSetupDismemberBytes, sizeof(a)) == 0 &&
+                        std::memcmp(b, kDismemberBytes, sizeof(b)) == 0
+                    ? 1
+                    : 0;
+        Log("%s: the game's dismemberment natives %s (+0x%X, +0x%X)", kagekubi::kName,
+            state ? "found" : "NOT as expected (another build?): no head is ever cut",
+            static_cast<unsigned>(kSetupDismember), static_cast<unsigned>(kDismember));
+    }
+    return state == 1;
+}
+
+bool CallDismember(uintptr_t person, int slot, uint64_t key) {
+    __try {
+        reinterpret_cast<SetupDismemberFn>(g_base + kSetupDismember)(person, slot, key);
+        const uintptr_t set =
+            *reinterpret_cast<const uintptr_t*>(person + kDismemberSlots + slot * 8);
+        if (set < 0x10000) return false;
+        reinterpret_cast<DismemberFn>(g_base + kDismember)(person, slot, ~0ULL);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// At the kill: his fragment rows logged (to learn which is the head, class by class), and the
+// one kage_kubi.txt's `head` names cut off (KageKubi.h PickHeadRow).
+void KageHead(uintptr_t target) {
+    uintptr_t data = 0, rows = 0, vt = 0;
+    int32_t count = 0;
+    ReadValue(target, &vt);
+    if (!ReadValue(target + 0x28, &data) || data < 0x10000 ||
+        !ReadValue(data + kFragmentRows, &rows) || !ReadValue(data + kFragmentCount, &count) ||
+        count < 0 || count > kagekubi::kMostRows || (count > 0 && rows < 0x10000)) {
+        Log("%s: head: %llX's fragment rows cannot be read: no cut", kagekubi::kName,
+            static_cast<unsigned long long>(target));
+        return;
+    }
+    uint64_t keys[kagekubi::kMostRows] = {};
+    char list[600] = "";
+    size_t used = 0;
+    for (int i = 0; i < count; ++i) {
+        uintptr_t row = 0;
+        int32_t size = 0;
+        ReadValue(rows + i * 16, &keys[i]);
+        if (ReadValue(rows + i * 16 + 8, &row) && row >= 0x10000) ReadValue(row + 0x28, &size);
+        if (used < sizeof(list) - 48) {
+            const int n = std::snprintf(list + used, sizeof(list) - used, "%s%d:%016llX(%d)",
+                                        i ? " " : "", i, static_cast<unsigned long long>(keys[i]),
+                                        size);
+            used += n > 0 ? static_cast<size_t>(n) : 0;
+        }
+    }
+    const kagekubi::Settings s = kagekubi::Current();
+    const int pick = kagekubi::PickHeadRow(keys, count, s);
+    Log("%s: head: %llX (vtable +0x%llX) has %d fragment row(s)%s%s", kagekubi::kName,
+        static_cast<unsigned long long>(target),
+        static_cast<unsigned long long>(vt > g_base ? vt - g_base : 0), count, count ? ": " : "",
+        list);
+    if (pick < 0) {
+        Log("%s: head: no cut (%s)", kagekubi::kName,
+            s.head == kagekubi::Head::Off
+                ? "`head` not set in kage_kubi.txt: the rows are only logged"
+                : "he has no such row");
+        return;
+    }
+    if (!DismemberCode()) {
+        return;
+    }
+    int slot = -1;
+    for (int k = 0; k < 3 && slot < 0; ++k) {
+        uintptr_t inSlot = 1;
+        if (ReadValue(target + kDismemberSlots + k * 8, &inSlot) && inSlot == 0) slot = k;
+    }
+    if (slot < 0) {
+        Log("%s: head: his three dismemberment slots are taken: no cut", kagekubi::kName);
+        return;
+    }
+    const bool cut = CallDismember(target, slot, keys[pick]);
+    Log("%s: head: row %d (%016llX) in slot %d: %s", kagekubi::kName, pick,
+        static_cast<unsigned long long>(keys[pick]), slot,
+        cut ? "CUT OFF (the game's DISMEMBER, flung)" : "the game made nothing of it");
+}
+
+float g_kageHealthAtArrival = 0.0f;  // the stab's window: his health as Jin arrived
+
+// His death after the cut: dead (life state 3), or out of health and not downed. Downed (life
+// state 2 with no health) is down for good too: the game's own suffering, not a survivor.
+bool KageDead(uintptr_t target, bool* downed) {
+    const int32_t life = LifeOf(target);
+    const bool noHealth = !(Health(target) > 0.0f);
+    *downed = life == gamemove::kDowned && noHealth;
+    return life == gamemove::kDead || noHealth;
+}
+
+// The mod's killing hit on him: the game's own hit request (RealHit's hit path, MakeHit), from a
+// ray from Jin's chest to his, through his guard, for more than his health: his death reaction
+// is the game's own hit-death. No game move: Jin's body and the tanto stay the player's.
+bool KageKill(uintptr_t jin, uintptr_t ignore, uintptr_t target, const char* when) {
+    Hit hit;
+    float plain = 25.0f;
+    const char* why = jin && ignore ? RayHitOn(jin, ignore, target, &hit, &plain)
+                                    : "Jin is not known";
+    const float health = Health(target);
+    if (why) {
+        Log("%s: the killing hit on %llX (%s): %s; again in %llu ms", kagekubi::kName,
+            static_cast<unsigned long long>(target), when, why,
+            static_cast<unsigned long long>(kagekubi::kRetryMs));
+        return false;
+    }
+    hit.amount = health + 1.0f;
+    hit.throughGuard = true;
+    const bool made = MakeHit(hit);
+    Log("%s: the killing hit on %llX (%s): %.1f into %.2f health through his guard%s",
+        kagekubi::kName, static_cast<unsigned long long>(target), when, hit.amount, health,
+        made ? "" : ": the hit FAILED");
+    if (made) {
+        arbiter::NoteHit();
+        xr::HitLanded(1.0f, true);
+    }
+    return made;
+}
+
+// A game move as the cut (kage_kubi.txt `pair assassinate|finisher|heavy`).
+void KagePair(uintptr_t jin, uintptr_t ignore, uintptr_t target, ULONGLONG now,
+              kagekubi::Pair pair) {
+    Hit hit;
+    float plain = 25.0f;
+    const char* why = RayHitOn(jin, ignore, target, &hit, &plain);
+    const float health = Health(target);
+    const bool known = why == nullptr;
+    if (known) {
+        hit.amount = health + 1.0f;  // the fallback kills
+        hit.throughGuard = true;
+    }
+    if (pair == kagekubi::Pair::Assassinate) {
+        // The tanto's own: the game's assassination button aimed at him (TantoLook's path). On
+        // an aware enemy the game may refuse it (it wants him unaware, or Jin in Vanish): his
+        // death then is the mod's killing hit (the Death step).
+        StartMove(gamemove::Kind::Assassination, target, known ? &hit : nullptr);
+        Log("%s: the PAIR on %llX %.1f m away, %u ms after the click: the game's assassination "
+            "(the tanto's button, aimed at him: +0x530), %s; the mod's killing hit if he lives",
+            kagekubi::kName, static_cast<unsigned long long>(target),
+            ApartOnGround(jin, target) / 100.0f, static_cast<unsigned>(now - g_kage.startedAt()),
+            debugtools::InFight(target) ? "he is AWARE of Jin" : "he is unaware");
+    } else {
+        // The game's own hit must kill: as a finisher's (half the weapon's).
+        LowerHealth(target, plain * 0.5f);
+        g_kageY.store(pair == kagekubi::Pair::Heavy, std::memory_order_relaxed);
+        const bool lbDown = input::LeftShoulderDown();
+        const ULONGLONG lbUp = input::LastLeftShoulderUp();
+        const uint64_t sinceLbUp = lbDown ? 0 : (lbUp ? now - lbUp : ~0ULL);
+        const bool letGo = pair == kagekubi::Pair::Finisher &&
+                           gamemove::GuardStopsX(gamemove::Kind::KageKubi, lbDown, sinceLbUp);
+        StartMove(gamemove::Kind::KageKubi, target, known ? &hit : nullptr, letGo);
+        {
+            std::lock_guard guard(g_moveLock);
+            g_pendingKills = true;
+        }
+        Log("%s: the PAIR on %llX %.1f m away, %u ms after the click: %s aimed at him (+0x530), "
+            "his health %.2f lowered to %.2f so that the game's %s kills%s%s",
+            kagekubi::kName, static_cast<unsigned long long>(target),
+            ApartOnGround(jin, target) / 100.0f, static_cast<unsigned>(now - g_kage.startedAt()),
+            pair == kagekubi::Pair::Heavy ? "Y" : "X", health, Health(target),
+            kagekubi::PairName(pair),
+            known ? "; the player's killing hit if it misses" : "; NO fallback hit: ",
+            known ? "" : why);
+    }
+    arbiter::NoteHit();
+    xr::TickPulse(0.7f);  // arrived
+}
+
+void KageEnd(uintptr_t target, ULONGLONG now, bool killed, const char* how) {
+    float place[3] = {};
+    const bool placeKnown = Read(target + 0x180, place, sizeof(place));
+    const int32_t life = LifeOf(target);
+    g_kage.Stop();
+    char why[160];
+    std::snprintf(why, sizeof(why), "%s, %llu ms after the click (life state %d, %.2f health)",
+                  how, static_cast<unsigned long long>(now - g_kage.startedAt()), life,
+                  Health(target));
+    kagekubi::Finished(target, killed, placeKnown ? place : nullptr, why);
+}
+
+void KageStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool ready) {
+    if (const uintptr_t target = kagekubi::TakeTarget(); target) {
+        const kagekubi::Step step = g_kage.step();
+        const bool running = step == kagekubi::Step::Blink || step == kagekubi::Step::Strike ||
+                             step == kagekubi::Step::Pair || step == kagekubi::Step::Death;
+        if (!ready || !jin || !ignore || dead || g_moving.load(std::memory_order_relaxed) ||
+            running) {
+            kagekubi::Finished(target, false, nullptr,
+                               !ready ? "real hits' game code is not as expected"
+                               : dead ? "Jin is dead"
+                               : g_moving.load(std::memory_order_relaxed)
+                                   ? "a game move began first"
+                               : running ? "one still runs"
+                                         : "Jin is not known yet");
+            return;
+        }
+        const kagekubi::Settings s = kagekubi::Current();
+        g_kage.Start(now, target, kagekubi::GameMovePair(s.pair));
+        g_kageHeadDone = false;
+        roommove::NoteFoe(target);
+        roommove::SetDash(target);  // the dash's mover: to him, fast, in the black-out
+        Log("%s: BLINK to %llX, %.1f m: Jin pulled to him at the dash's speed; the cut: %s",
+            kagekubi::kName, static_cast<unsigned long long>(target),
+            ApartOnGround(jin, target) / 100.0f, kagekubi::PairName(s.pair));
+    }
+    const uintptr_t target = static_cast<uintptr_t>(g_kage.target());
+    if (g_kage.step() == kagekubi::Step::Blink) {
+        const bool alive = !dead && Strikable(target);
+        const float apart = jin ? ApartOnGround(jin, target) : -1.0f;
+        const kagekubi::Event event = g_kage.Blink(now, apart, alive);
+        if (event == kagekubi::Event::Nothing) {
+            return;
+        }
+        if (!g_chainDash.live) {
+            roommove::SetDash(0);
+        }
+        if (event == kagekubi::Event::Arrived) {
+            if (!g_kage.gameMove()) {
+                g_kageHealthAtArrival = Health(target);
+                xr::TickPulse(0.7f);  // arrived: stab now
+                Log("%s: ARRIVED at %llX %.1f m away, %u ms after the click: the tanto stays in "
+                    "the hand; a stab on him in %llu ms is the cut, else the mod's",
+                    kagekubi::kName, static_cast<unsigned long long>(target), apart / 100.0f,
+                    static_cast<unsigned>(now - g_kage.startedAt()),
+                    static_cast<unsigned long long>(kagekubi::kStabMs));
+                return;
+            }
+            if (!g_moving.load(std::memory_order_relaxed)) {
+                KagePair(jin, ignore, target, now, kagekubi::Current().pair);
+                return;
+            }
+        }
+        g_kage.Stop();
+        kagekubi::Finished(target, false, nullptr,
+                           event == kagekubi::Event::Gone   ? "he died, or Jin did, before the cut"
+                           : event == kagekubi::Event::TooFar ? "the blink did not reach him (a wall?)"
+                                                              : "a game move began first");
+        return;
+    }
+    if (g_kage.step() == kagekubi::Step::Strike) {
+        // The player's own stab landed (his health fell), or he is already dead.
+        bool downed = false;
+        const bool gone = KageDead(target, &downed);
+        const bool struck = gone || Health(target) < g_kageHealthAtArrival - 0.01f;
+        if (g_kage.Strike(now, struck) != kagekubi::Event::Kill) {
+            return;
+        }
+        if (gone) {
+            Log("%s: the player's stab killed %llX", kagekubi::kName,
+                static_cast<unsigned long long>(target));
+        } else {
+            KageKill(jin, ignore, target, struck ? "the player's stab landed" : "no stab in time");
+        }
+    }
+    if (g_kage.step() == kagekubi::Step::Pair) {
+        const bool running = g_moving.load(std::memory_order_relaxed) ||
+                             g_lateHitAt.load(std::memory_order_relaxed) != 0;
+        if (!g_kage.PairOver(now, running)) {
+            return;
+        }
+        Log("%s: the game's %s on %llX is over (%.2f health, life state %d)", kagekubi::kName,
+            kagekubi::PairName(kagekubi::Current().pair), static_cast<unsigned long long>(target),
+            Health(target), LifeOf(target));
+    }
+    if (g_kage.step() == kagekubi::Step::Death) {
+        bool downed = false;
+        const bool gone = KageDead(target, &downed);
+        // The kill landed: his head, once (his fragment rows logged; `head` cuts one off).
+        if (gone && !g_kageHeadDone) {
+            g_kageHeadDone = true;
+            KageHead(target);
+        }
+        switch (g_kage.Death(now, gone)) {
+            case kagekubi::Event::Dead:
+                KageEnd(target, now, true, downed ? "the cut: he is DOWN (suffering)" : "the cut");
+                break;
+            case kagekubi::Event::Retry:
+                KageKill(jin, ignore, target, "he still lives after the cut");
+                break;
+            case kagekubi::Event::Survived:
+                KageEnd(target, now, false, "he SURVIVED every killing hit");
+                break;
+            default:
+                break;
+        }
+    }
+}
+
 bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool letGoOfLb) {
     if (!target) {
         return false;
@@ -2841,12 +3373,15 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
             case tanto::Button::RightTrigger: input::PressRightTrigger(kFinisherPressMs); break;
             case tanto::Button::Y: input::HoldY(kFinisherPressMs); break;
         }
+    } else if (kind == gamemove::Kind::KageKubi && g_kageY.load(std::memory_order_relaxed)) {
+        input::HoldY(kFinisherPressMs);  // kage_kubi.txt `pair heavy`: the heavy attack
     } else if (letGoOfLb) {
         input::LetGoOfLbThenPressAttack(gamemove::kLetGoForXMs, pressMs, gamemove::kLetGoHoldMs);
     } else {
         input::PressAttack(pressMs);
     }
     std::lock_guard guard(g_moveLock);
+    g_dive = DiveAsk{};  // X: no dive runs
     g_pendingHit = fallback ? *fallback : Hit{};
     g_pendingKnown = fallback != nullptr;
     g_finishTarget.store(target, std::memory_order_relaxed);
@@ -2854,17 +3389,87 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
                     std::memory_order_relaxed);
     g_move.Start(kind, GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0),
                  MoveValue(kind, target), JinAction(g_jin.load(std::memory_order_relaxed)),
-                 letGoOfLb);
+                 letGoOfLb, gamemove::IsMushin(kind) ? mushin::MoveStretchNow() : 1.0f);
     g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
     g_moveLanded.store(false, std::memory_order_relaxed);
     g_move.SetEndByAction(g_movesFree.load(std::memory_order_relaxed));
     g_moveActed.store(false, std::memory_order_relaxed);
     g_moveIsEndSuffering.store(kind == gamemove::Kind::EndSuffering, std::memory_order_relaxed);
+    g_moveIsMushin.store(gamemove::IsMushin(kind), std::memory_order_relaxed);
     if (kind == gamemove::Kind::EndSuffering) {
         fakeattack::ExpectEndSuffering(GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0) +
                                        pressMs + 300);
     }
     g_moving.store(true, std::memory_order_relaxed);
+    return true;
+}
+
+// Mushin's dive (mushin.txt "strike dive"): Jin's body to the game's move with no X, and the
+// perfect dodge's dash strike asked of his katana at `target` (AskDive). Update asks it again
+// while nothing has started (Mushin.h AskDiveAgain) and goes to X (g_diveFallback) if the game
+// never starts it. False if it could not be asked at all (`why`): X now.
+bool StartDive(uintptr_t target, const Hit* fallback, const char** why) {
+    const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
+    *why = nullptr;
+    if (!jin || !target) {
+        *why = "Jin or his enemy is not known";
+        return false;
+    }
+    uintptr_t holder = 0;
+    int32_t moveBefore = gamemove::kMoveStateUnknown;
+    if (ReadValue(jin + kHolder, &holder) && holder >= 0x10000) {
+        uintptr_t was = 0;
+        ReadValue(holder + kAttackTarget, &was);
+        if (was != target) {
+            WriteTarget(holder + kAttackTarget, target);  // as X's: the game's target is him
+        }
+        if (!ReadValue(holder + gamemove::kMoveStateOffset, &moveBefore)) {
+            moveBefore = gamemove::kMoveStateUnknown;
+        }
+    }
+    const int64_t action = JinAction(jin);
+    const uint64_t now = GetTickCount64();
+    const uint64_t moveTick = g_jinMoves.load(std::memory_order_relaxed);
+    g_dive = DiveAsk{};
+    g_dive.on = true;
+    g_dive.target = target;
+    g_dive.key = mushin::DiveKey();
+    g_dive.firstAt = now;
+    g_dive.moveTick = moveTick;
+    {
+        std::lock_guard guard(g_moveLock);
+        g_pendingHit = fallback ? *fallback : Hit{};
+        g_pendingKnown = fallback != nullptr;
+        g_finishTarget.store(target, std::memory_order_relaxed);
+        g_moveXAt.store(now, std::memory_order_relaxed);
+        g_move.Start(gamemove::Kind::MushinDive, now, MoveValue(gamemove::Kind::MushinDive, target),
+                     action, false, mushin::MoveStretchNow(), moveBefore);
+        g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
+        g_moveLanded.store(false, std::memory_order_relaxed);
+        g_move.SetEndByAction(g_movesFree.load(std::memory_order_relaxed));
+        g_moveActed.store(false, std::memory_order_relaxed);
+        g_moveIsEndSuffering.store(false, std::memory_order_relaxed);
+        g_moveIsMushin.store(true, std::memory_order_relaxed);
+        g_moving.store(true, std::memory_order_relaxed);
+    }
+    // Outside the lock: the ask runs the game's plan and start, and its hooks.
+    bool yes = false;
+    if (!AskDive(jin, target, g_dive.key, why, &yes)) {
+        std::lock_guard guard(g_moveLock);
+        g_move.Cancel();
+        g_moving.store(false, std::memory_order_relaxed);
+        g_dive = DiveAsk{};
+        return false;
+    }
+    g_dive.askedOk = yes;
+    g_dive.asks = 1;
+    if (g_jinMoves.load(std::memory_order_relaxed) != moveTick) {
+        g_dive.started = true;  // in the same call, as the game's own (bout 108)
+        g_dive.startedKey = g_jinMoveKey.load(std::memory_order_relaxed);
+        g_dive.startedAt = g_jinMoveTarget.load(std::memory_order_relaxed);
+        std::lock_guard guard(g_moveLock);
+        g_move.NoteStarted(now);
+    }
     return true;
 }
 
@@ -2894,7 +3499,7 @@ void TantoLook(uintptr_t jin, uintptr_t ignore, ULONGLONG now) {
     }
     const bool held = feed.held && tick != 0 && now - tick <= 100;
     const bool armed = held && feed.crouched && feed.config.on && feed.config.assassinate &&
-                       !g_moving.load(std::memory_order_relaxed) && !JinIsDead();
+                       !g_moving.load(std::memory_order_relaxed) && !JinIsDead() && !JinIsDowned();
     tanto::Foe foes[4];
     uintptr_t who[4] = {};
     uint32_t flags[4] = {};
@@ -2954,7 +3559,9 @@ void TantoLook(uintptr_t jin, uintptr_t ignore, ULONGLONG now) {
                 f.id = person;
                 f.neck = std::sqrt(neck[0] * neck[0] + neck[1] * neck[1] + neck[2] * neck[2]);
                 f.alive = Health(person) > 0.0f && LifeOf(person) == 0;
-                f.aware = FoughtLately(person) || debugtools::InFight(person);
+                // In a Kage-Kubi's smoke he is blinded: the tanto may take him, aware or not.
+                f.aware = (FoughtLately(person) || debugtools::InFight(person)) &&
+                          !kagekubi::InSmoke(feet);
                 uintptr_t ai = 0;
                 if (!(ReadValue(person + 0xB8, &ai) && ai >= 0x10000 && Read(ai + 0x218, &flags[count], sizeof(uint32_t)))) {
                     flags[count] = 0;
@@ -3263,6 +3870,32 @@ bool Finishing() {
            standoff::StrikeHasBody();
 }
 
+bool MushinStrikeHolds() {
+    return g_moving.load(std::memory_order_relaxed) &&
+           g_moveIsMushin.load(std::memory_order_relaxed);
+}
+
+bool MushinStrikeBusy() {
+    return MushinStrikeHolds() || g_lateHitAt.load(std::memory_order_relaxed) != 0 ||
+           g_diveFallback.load(std::memory_order_relaxed) != 0;
+}
+
+void NoteGameHit(uintptr_t target, uint32_t flags) {
+    if (!target || !gamemove::GameOwnHit(flags)) {
+        return;  // the mod's own hits carry 0x10000000
+    }
+    g_gameHitTarget.store(target, std::memory_order_relaxed);
+    g_gameHitTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+void NoteJinMoveStart(uint64_t key, uintptr_t target) {
+    g_jinMoveKey.store(key, std::memory_order_relaxed);
+    g_jinMoveTarget.store(target, std::memory_order_relaxed);
+    g_jinMoves.fetch_add(1, std::memory_order_relaxed);
+}
+
+bool StrikableNow(uintptr_t target) { return target && Strikable(target) && LifeOf(target) == 0; }
+
 float TipSpeed() {
     const uint64_t at = g_tipTick.load(std::memory_order_relaxed);
     return at != 0 && GetTickCount64() - at <= 100 ? g_tipSpeed.load(std::memory_order_relaxed)
@@ -3297,6 +3930,17 @@ void SetGuardBreak(bool on) {
 }
 
 bool JinIsDead() { return g_dead.load(std::memory_order_relaxed); }
+bool JinIsDowned() { return g_downed.load(std::memory_order_relaxed); }
+
+void JinState(bool* healthRead, float* health, bool* lifeRead, int32_t* life) {
+    // Not read for half a second (no Jin, a load): nothing known.
+    const ULONGLONG tick = g_jinReadTick.load(std::memory_order_relaxed);
+    const int read = tick && GetTickCount64() - tick <= 500 ? g_jinRead.load(std::memory_order_relaxed) : 0;
+    *healthRead = (read & 1) != 0;
+    *lifeRead = (read & 2) != 0;
+    *health = g_jinHealth.load(std::memory_order_relaxed);
+    *life = g_jinLife.load(std::memory_order_relaxed);
+}
 
 void NoteAttackerOfJin(uintptr_t attacker) {
     // The aim and the tell know him from his first attack on Jin. Before the lock: NoteFoe
@@ -3656,6 +4300,16 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     }
     lastLife = lifeRead ? life : lastLife;
     lastNoHealth = noHealth;
+    g_jinHealth.store(health, std::memory_order_relaxed);
+    g_jinLife.store(life, std::memory_order_relaxed);
+    g_jinRead.store((healthRead ? 1 : 0) | (lifeRead ? 2 : 0), std::memory_order_relaxed);
+    g_jinReadTick.store(GetTickCount64(), std::memory_order_relaxed);
+    const bool downed = healthRead && lifeRead && life == gamemove::kDowned && noHealth;
+    if (g_downed.exchange(downed, std::memory_order_relaxed) != downed) {
+        Log("real hit: Jin is %s", downed ? "DOWNED: no swings or hits, the game has his body and arms "
+                                            "(his sword stays in his hand)"
+                                          : "no longer downed: his swings and body are the player's again");
+    }
     if (g_dead.exchange(dead, std::memory_order_relaxed) != dead) {
         Log("real hit: Jin is %s", dead ? "dead: no hits, and his right hand lets go" : "alive");
     }
@@ -3707,8 +4361,43 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
             if (!slotKnown || !ReadValue(slotHolder + gamemove::kMoveStateOffset, &jinMove)) {
                 jinMove = gamemove::kMoveStateUnknown;
             }
-            const gamemove::Event event =
-                g_move.Update(now, MoveValue(g_move.kind(), target), action, jinMove);
+            // The dive: Jin's move began after its ask (NoteJinMoveStart): it started.
+            if (g_dive.on && !g_dive.started &&
+                g_jinMoves.load(std::memory_order_relaxed) != g_dive.moveTick) {
+                g_dive.started = true;
+                g_dive.startedKey = g_jinMoveKey.load(std::memory_order_relaxed);
+                g_dive.startedAt = g_jinMoveTarget.load(std::memory_order_relaxed);
+                g_move.NoteStarted(now);
+                Log("%s: the dive STARTED %llu ms after its first ask (%d ask(s)): Jin's move "
+                    "%016llX at %llX%s",
+                    mushin::kName, static_cast<unsigned long long>(now - g_dive.firstAt),
+                    g_dive.asks, static_cast<unsigned long long>(g_dive.startedKey),
+                    static_cast<unsigned long long>(g_dive.startedAt),
+                    g_dive.startedKey == mushin::kDiveMove ? " (the dash strike's own)"
+                    : g_dive.startedAt == target            ? " (another move, at him)"
+                                                            : " (another move)");
+            }
+            // The game's own hit by Jin since X (or the dive's ask): the move landed, whatever
+            // it did to his health (GameMove.h GameOwnHit). On another enemy: said, not counted.
+            bool gameHit = false;
+            {
+                const uint64_t hitAt = g_gameHitTick.load(std::memory_order_relaxed);
+                const uintptr_t hitOn = g_gameHitTarget.load(std::memory_order_relaxed);
+                static uint64_t toldOther = 0;
+                if (hitAt && hitAt >= g_move.startedAt() && g_move.phase() == gamemove::Phase::Waiting) {
+                    if (hitOn == target) {
+                        gameHit = true;
+                    } else if (toldOther != hitAt) {
+                        toldOther = hitAt;
+                        Log("finisher: the game's %s hit %llX, not its enemy %llX (not counted as "
+                            "its landing)",
+                            g_move.profile().name, static_cast<unsigned long long>(hitOn),
+                            static_cast<unsigned long long>(target));
+                    }
+                }
+            }
+            const gamemove::Event event = g_move.Update(now, MoveValue(g_move.kind(), target),
+                                                        action, jinMove, gameHit);
             if (g_move.actionAfter() >= 0 || fakeattack::EndSufferingResult() > 0) {
                 g_moveActed.store(true, std::memory_order_relaxed);
             }
@@ -3741,9 +4430,11 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
             if (event == gamemove::Event::Landed) {
                 g_moveLanded.store(true, std::memory_order_relaxed);
                 Log("finisher: the game's %s landed %llu ms after X (%.2f health left, life "
-                    "state %d; Jin's action changed %lld ms after X)",
+                    "state %d; Jin's action changed %lld ms after X)%s",
                     name, static_cast<unsigned long long>(g_move.landedAfter()), Health(target),
-                    LifeOf(target), static_cast<long long>(g_move.actionAfter()));
+                    LifeOf(target), static_cast<long long>(g_move.actionAfter()),
+                    g_move.landedByHit() ? ": the game's own hit on him (his health did not fall)"
+                                         : "");
             } else if (event == gamemove::Event::Missed ||
                        event == gamemove::Event::NotStarted) {
                 g_missedTarget.store(target, std::memory_order_relaxed);
@@ -3752,7 +4443,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 char why[128];
                 if (event == gamemove::Event::NotStarted) {
                     std::snprintf(why, sizeof(why),
-                                  "X started nothing in %u ms (Jin's action is still %lld)",
+                                  "%s started nothing in %u ms (Jin's action is still %lld)",
+                                  g_move.kind() == gamemove::Kind::MushinDive ? "its ask" : "X",
                                   g_move.profile().startMs, static_cast<long long>(JinAction(jin)));
                 } else if (g_move.missedByJinsMove()) {
                     std::snprintf(why, sizeof(why),
@@ -3768,7 +4460,16 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 // A move that started is the game's: no hit of the player's into the middle of
                 // it (bout 23: a hit made in a paired move, then a crash).
                 const bool started = g_move.actionAfter() >= 0;
-                if (started && g_move.kind() == gamemove::Kind::Mushin && g_pendingKnown) {
+                if (!started && g_move.kind() == gamemove::Kind::MushinDive) {
+                    // The game refused the dive (nothing started): X now, the old way, with the
+                    // same fallback hit (after the lock: StartMove takes it).
+                    g_diveFallback.store(target, std::memory_order_relaxed);
+                    Log("%s: the dive: %s (%d ask(s), the game said %s): X instead", mushin::kName,
+                        why, g_dive.asks, g_dive.askedOk ? "yes" : "no");
+                } else if (started &&
+                           (gamemove::IsMushin(g_move.kind()) ||
+                            g_move.kind() == gamemove::Kind::KageKubi) &&
+                           g_pendingKnown) {
                     const uint64_t wait = g_move.missedByJinsMove() ? 0 : 400;
                     g_lateHitAt.store(now + wait, std::memory_order_relaxed);
                     Log("finisher: the game's %s: %s: handed back; it always lands: the player's "
@@ -3793,15 +4494,61 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 Log("finisher: the game's %s ended %s",
                     name, g_move.endedByAction() ? "by Jin's action (the game started something "
                                                    "else)"
+                          : g_move.endedByMove() ? "as Jin's own move ended after its hit"
                                                  : "by its time");
                 seenTarget = 0;
+                // Mushin's strike landed but left him standing when it was meant to kill (his
+                // guard took the game's hit, or it did less than planned): the player's hit now,
+                // so that it always lands (only a fallback: the game's hit normally kills).
+                if (gamemove::IsMushin(g_move.kind()) && g_pendingKnown && g_pendingKills &&
+                    g_move.landedAfter() > 0 && Health(target) > 0.0f && LifeOf(target) == 0) {
+                    g_lateHitAt.store(now, std::memory_order_relaxed);
+                    Log("%s: the game's %s landed but left %llX standing (%.2f health): the "
+                        "player's hit now",
+                        mushin::kName, name, static_cast<unsigned long long>(target),
+                        Health(target));
+                }
             } else if (event != gamemove::Event::Nothing && event != gamemove::Event::Landed) {
                 seenTarget = 0;
             }
             if (!g_move.running()) {
                 g_moving.store(false, std::memory_order_relaxed);
                 g_moveLanded.store(false, std::memory_order_relaxed);
+                g_dive.on = false;
             }
+        }
+    }
+    // Mushin's dive: asked again while nothing started (Mushin.h AskDiveAgain), as the game
+    // asks its own each frame until Jin can start it. Outside the lock (the game's code runs).
+    if (g_dive.on && g_moving.load(std::memory_order_relaxed) && jin &&
+        mushin::AskDiveAgain(now - g_dive.firstAt, g_dive.asks, g_dive.started) &&
+        g_jinMoves.load(std::memory_order_relaxed) == g_dive.moveTick) {
+        const char* why = nullptr;
+        bool yes = false;
+        if (AskDive(jin, g_dive.target, g_dive.key, &why, &yes)) {
+            ++g_dive.asks;
+            g_dive.askedOk = g_dive.askedOk || yes;
+        } else {
+            g_dive.asks = mushin::kDiveMostAsks;  // no more: it fails as it is
+            Log("%s: the dive could not be asked again: %s", mushin::kName, why ? why : "?");
+        }
+    }
+    // Mushin's dive that the game never started: X on him now (the old strike), the same
+    // fallback hit behind it.
+    if (const uintptr_t target = g_diveFallback.exchange(0, std::memory_order_relaxed);
+        target && jin && !dead && !g_moving.load(std::memory_order_relaxed)) {
+        Hit fallback;
+        bool known = false, kills = false;
+        {
+            std::lock_guard guard(g_moveLock);
+            fallback = g_pendingHit;
+            known = g_pendingKnown;
+            kills = g_pendingKills;
+        }
+        if (Strikable(target)) {
+            StartMove(gamemove::Kind::Mushin, target, known ? &fallback : nullptr, false);
+            std::lock_guard guard(g_moveLock);
+            g_pendingKills = kills;
         }
     }
     // Mushin: a strike that missed after Jin's move began lands now (g_lateHitAt).
@@ -3833,6 +4580,9 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         ChainDashStep(jin, ignore, dead, now);
     }
     EndMushinDash(now);
+    // Kage-Kubi (KageKubiGame.h): the blink to the pose job's target, then the game's cut.
+    KageStep(jin, ignore, dead, now,
+             g_ready.load(std::memory_order_relaxed) && !g_failed.load());
     float model[swing::kPoints][3], world[swing::kPoints][3];
     bool known = false;
     {

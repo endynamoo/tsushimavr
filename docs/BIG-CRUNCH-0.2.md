@@ -63,8 +63,41 @@ hardest VR problems for more of the best one.
 | **0.2b** | Clear and free | Every territory starts occupied; clearing a zone's camps frees its village; the state persists |
 | **0.2c** | Raids and retaking | Freed villages are raided on a timer; losing a defence retakes the village |
 | **0.2d** | Management and the war table | The war map and village board in VR; upgrades from freed villages; Legends loadouts if the spike allows |
+| Later | A third faction | Legends enemies and Legends-class samurai fight in the open world beside the Mongols (below) |
 
 Each step ships on its own.
+
+## Progress (2026-12-06)
+
+| Item | State |
+|---|---|
+| Spike 1, a clean start state | Research done (`research/crunch-start`); the read-only task dump built (`feat/task-dump`) |
+| Spike 2, occupation and liberation | **Research done** ([CRUNCH-OCCUPATION-RESEARCH.md](CRUNCH-OCCUPATION-RESEARCH.md)): occupation is derived from the task graph (`CHeroDestination`'s occupation missions, `OCCUPIED_STATE` `+0x962080`) |
+| The occupation dump (`occupation_dump.txt`, read only) | **Done and run:** 638 map locations, 308 of them with occupation missions (in the test build `test/rolling-3`) |
+| `crunch_occupy.txt` (every place back under Mongol control on each load) | Built, not run yet |
+| Spike 3, Legends content | Research done (`research/crunch-legends`) |
+| Dynamic events while travelling (the owner, 2026-12-06) | **Research done** (`docs/DYNAMIC-EVENTS-RESEARCH.md`, branch `research/dynamic-events`): the game's systemic manager already schedules weighted encounters by pools, site kinds and rules; the road network and spawn sites can be read; proposed: an event director on top of it, and Jin buffs through the damage function, Resolve's gain and the stat getter |
+| A third faction | **Planned** (below), not before 0.2d |
+| The mod's own save | Built (`feat/crunch-save`), off by default, waits for a live session |
+
+**0.2b's first step:** a read-only dump of every map location's occupation and every roster
+(`occupation_dump.txt`), and the owner's test of liberation, `crunch_occupy.txt`: on each load,
+every place whose occupation mission is not complete is put back under Mongol control. The steps
+and the live test are in [CRUNCH-OCCUPATION-RESEARCH.md](CRUNCH-OCCUPATION-RESEARCH.md), "Built".
+
+## Later: a third faction (the owner, 2026-12-06)
+
+After the Mongols' loop works, a third side joins the island's war:
+
+- **Legends enemies** (Oni, the spirits and their summoners) and **samurai with Legends classes and
+  costumes** (samurai, hunter, ronin, assassin), each fighting with their class's kit.
+- **An enhanced swordsman AI**: the samurai duel like Legends' best fighters, not like the open
+  world's swordsmen.
+- **Boss and special-character moves spread across the classes**: the moves the game keeps for its
+  bosses and named duellists given to ordinary members of a class, so any fight can turn into a duel.
+
+It depends on research spike 3 (what the open world can load from Legends) and on the faction rules
+(who fights whom, and whose camps these are). Not scheduled before 0.2d.
 
 ## Research spikes (first)
 

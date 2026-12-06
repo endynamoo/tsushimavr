@@ -11,6 +11,8 @@
 
 #include "common/Log.h"
 #include "game/CombatPace.h"
+#include "game/MushinGame.h"
+#include "game/MushinLayers.h"
 #include "game/RoomFollow.h"
 #include "game/StandoffDash.h"
 
@@ -39,6 +41,7 @@ std::atomic<ULONGLONG> g_gameFightTick{0};
 std::atomic<float> g_stick{0.0f};
 std::atomic<ULONGLONG> g_stickTick{0};
 std::atomic<bool> g_free{false};
+std::atomic<bool> g_onFoot{false};  // not riding or climbing (Mushin's travel, SetOnFoot)
 std::atomic<uintptr_t> g_foe{0};          // in a finisher, the enemy
 std::atomic<uintptr_t> g_dash{0};         // the standoff's dash chain: Jin to him, fast
 std::atomic<ULONGLONG> g_foeSeenTick{0};  // the enemy goes through this hook too
@@ -97,8 +100,42 @@ int ReadPairState(uintptr_t jin) {
     }
 }
 
+// The game's new velocity (+0x200, cm/s in its own time; +0x93FBE5 copies it to +0x1E0), X and
+// Y; zeros when it cannot be read or is not a number.
+constexpr uintptr_t kVelocity = 0x200;
+void ReadVelocity(uintptr_t object, float out[2]) {
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(object + kVelocity), 2 * sizeof(float));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out[0] = out[1] = 0.0f;
+    }
+    if (!std::isfinite(out[0]) || !std::isfinite(out[1])) out[0] = out[1] = 0.0f;
+}
+
 combatpace::Pace g_pace;  // under g_lock
 combatpace::PairPause g_pause;  // under g_lock
+mushinlayers::PathJudge g_path;  // under g_lock: which path moved Jin in Mushin's focus
+
+// The strike dash's clearance (MushinLayers.h DashZ): the ground the camera update's ray found
+// under Jin (SetDashGround), and where to look (DashAim).
+std::atomic<float> g_groundZ{0.0f};
+std::atomic<uint64_t> g_groundTick{0};
+std::atomic<bool> g_aimOn{false};
+std::atomic<float> g_aim[4] = {};  // x, y, z of Jin, then the dash's way (radians)
+float g_liftWeight = 0.0f;         // under g_lock
+// The dash's log (under g_lock): its length, the clearance kept, how often the ground was known.
+struct DashSeen {
+    float time = 0.0f;
+    float most = 0.0f;   // cm over the ground, the most
+    float sum = 0.0f;    // cm x s
+    int frames = 0;
+    int grounded = 0;    // frames with a fresh, sane ground
+    float rise = 0.0f;   // cm the ground rose under him, all told
+};
+DashSeen g_dashSeen;
+bool g_dashing = false;
+
+constexpr uintptr_t kNextZ = kNext + 8;
 int g_pauseLogs = 0;            // under g_lock
 
 // What the pace saw in the last second, for its log line (under g_lock).
@@ -156,6 +193,76 @@ void OnFoe(SafetyHookContext& ctx) {
     next[0] += add[0];
     next[1] += add[1];
     std::memcpy(reinterpret_cast<void*>(ctx.rbx + kNext), next, sizeof(next));
+}
+
+bool ReadZ(uintptr_t object, float* z) {
+    __try {
+        std::memcpy(z, reinterpret_cast<const void*>(object + kNextZ), sizeof(float));
+        return std::isfinite(*z);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool WriteZ(uintptr_t object, float z) {
+    __try {
+        std::memcpy(reinterpret_cast<void*>(object + kNextZ), &z, sizeof(float));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Under g_lock, after the step is made: `pullMoved` the pulls' share of it (cm, X and Y).
+void DashHeight(uintptr_t object, const float now[2], const float next[2],
+                const float pullMoved[2], float dt, ULONGLONG tick) {
+    const float lift = mushin::DashLift();
+    const float pulled = std::sqrt(pullMoved[0] * pullMoved[0] + pullMoved[1] * pullMoved[1]);
+    const bool dashing = lift > 0.0f && mushin::Active() && pulled > 0.05f;
+    // Where the camera update casts next: at him, and ahead along the dash.
+    float z = 0.0f;
+    const bool haveZ = ReadZ(object, &z);
+    if (dashing && haveZ) {
+        g_aim[0].store(next[0], std::memory_order_relaxed);
+        g_aim[1].store(next[1], std::memory_order_relaxed);
+        g_aim[2].store(z, std::memory_order_relaxed);
+        g_aim[3].store(std::atan2(pullMoved[1], pullMoved[0]), std::memory_order_relaxed);
+    }
+    g_aimOn.store(dashing && haveZ, std::memory_order_relaxed);
+    const float was = g_liftWeight;
+    g_liftWeight = mushinlayers::LiftWeight(g_liftWeight, dashing, dt);
+    if (g_liftWeight > 0.0f && haveZ) {
+        const bool fresh = tick - g_groundTick.load(std::memory_order_relaxed) <=
+                           mushinlayers::kGroundFreshMs;
+        const float ground = g_groundZ.load(std::memory_order_relaxed);
+        const float made =
+            fresh ? mushinlayers::DashZ(z, ground, lift, g_liftWeight) : z;
+        if (made != z) WriteZ(object, made);
+        DashSeen& s = g_dashSeen;
+        ++s.frames;
+        if (fresh && made != z) {
+            ++s.grounded;
+            const float over = made - ground;
+            s.most = std::fmax(s.most, over);
+            if (dt > 0.0f && dt <= 0.25f) s.sum += over * dt;
+            if (ground > z) s.rise += ground - z;
+        }
+        if (dt > 0.0f && dt <= 0.25f) s.time += dt;
+    }
+    (void)now;
+    if (dashing && !g_dashing) {
+        g_dashSeen = {};
+        Log("dash: Mushin's strike dash: Jin %.0f cm over the ground under him (the ground ray), "
+            "eased in over %.2f s",
+            lift, mushinlayers::kLiftEase);
+    }
+    g_dashing = dashing;
+    if (was > 0.0f && g_liftWeight == 0.0f) {
+        const DashSeen& s = g_dashSeen;
+        Log("dash: done: %.2f s, the ground known in %d of %d frames, at most %.1f cm over it "
+            "(%.1f on average), %.0f cm of rising ground followed; the game's height again",
+            s.time, s.grounded, s.frames, s.most, s.time > 0.0f ? s.sum / s.time : 0.0f, s.rise);
+    }
 }
 
 void OnCopy(SafetyHookContext& ctx) {
@@ -217,6 +324,14 @@ void OnCopy(SafetyHookContext& ctx) {
     // The game's own step this frame, before the room's: in a fight, at the player's pace.
     float step[2] = {next[0] - now[0], next[1] - now[1]};
     const float game[2] = {step[0], step[1]};
+    // Mushin's focus (MushinLayers.h Travel, the jin layer): the game's step is made at his
+    // real speed times the momentum. On foot, out of the game's pairs, finishers and the
+    // mod's pulls (the game's own or in real time already); the pace waits meanwhile, as it
+    // would judge the slowed steps.
+    const uintptr_t dash = g_dash.load(std::memory_order_relaxed);
+    const float travel = mushin::JinTravel();
+    const bool mushinTravel = travel > 1.0f && g_onFoot.load(std::memory_order_relaxed) &&
+                              !gameMoves && !foe && !dash;
     if (g_paceOn.load(std::memory_order_relaxed)) {
         const bool stickFresh = tick - g_stickTick.load(std::memory_order_relaxed) <= kFreshMs;
         const float stick = stickFresh ? g_stick.load(std::memory_order_relaxed) : 0.0f;
@@ -230,7 +345,7 @@ void OnCopy(SafetyHookContext& ctx) {
             foeNear = combatpace::FoeNear(static_cast<float>(tick - at) / 1000.0f, now,
                                           fighterPlace);
         }
-        const bool free = g_free.load(std::memory_order_relaxed) && !gameMoves;
+        const bool free = g_free.load(std::memory_order_relaxed) && !gameMoves && !mushinTravel;
         const float scale = g_pace.Update(step, dt, stick, flag || foeNear, free);
         const float gameLength = std::sqrt(game[0] * game[0] + game[1] * game[1]);
         PaceSeen& s = g_seen;
@@ -254,6 +369,24 @@ void OnCopy(SafetyHookContext& ctx) {
         s.flags = flags;
         LogPace(tick);
     }
+    // Which path moved him (MushinLayers.h PathJudge, bouts 211 to 213): a step the game's
+    // dilation already made at his real speed is left (stretching it sent him 17-22 m/s in bout
+    // 211); a slowed one (bout 213: 26-43 cm/s, "speed completely gone") is made 1/scale times
+    // longer. The momentum on top either way (the owner, bout 212: more ground at full momentum).
+    mushinlayers::Path path = mushinlayers::Path::Unknown;
+    if (mushinTravel) {
+        float velocity[2] = {0.0f, 0.0f};
+        ReadVelocity(ctx.rbx, velocity);
+        path = g_path.Update(game, velocity, dt, 1.0f / travel);
+    } else {
+        g_path.Reset();
+    }
+    const float used =
+        mushinTravel ? mushinlayers::Travel(step,
+                                            mushinlayers::PathStretch(path, travel,
+                                                                      mushin::JinMomentum()),
+                                            dt)
+                     : 1.0f;
     // Room scale waits while a pair moves him, and catches up after (its follow keeps what is
     // left to go).
     if (g_strict) {
@@ -265,9 +398,14 @@ void OnCopy(SafetyHookContext& ctx) {
     } else {
         g_mover.Update(now, next, fresh && !gameMoves ? g_left : none, dt, add);
     }
+    // The momentum judges all his travel: the game's step as made, and room scale's.
+    const float moved[2] = {step[0] + add[0], step[1] + add[1]};
+    mushin::NoteJinMove(moved, game, dt, mushinTravel, used, static_cast<int>(path),
+                        g_path.gameSpeed(), g_path.velocity());
     add[0] += step[0] - game[0];
     add[1] += step[1] - game[1];
     // In a finisher: toward the enemy, and he toward Jin (CombatPace.h).
+    float pullMoved[2] = {0.0f, 0.0f};  // the pulls' share of this step (the strike's dash)
     float foePlace[2];
     if (foe && ReadPlace(foe, foePlace)) {
         const bool both = tick - g_foeSeenTick.load(std::memory_order_relaxed) <= kFreshMs;
@@ -275,23 +413,29 @@ void OnCopy(SafetyHookContext& ctx) {
         combatpace::Pull(now, foePlace, dt, both, jinMove, foeMove);
         add[0] += jinMove[0];
         add[1] += jinMove[1];
+        pullMoved[0] += jinMove[0];
+        pullMoved[1] += jinMove[1];
         g_foeAdd[0].store(foeMove[0], std::memory_order_relaxed);
         g_foeAdd[1].store(foeMove[1], std::memory_order_relaxed);
     }
     // The standoff's dash chain (StandoffDash.h DashPull): Jin alone, to him, fast.
-    const uintptr_t dash = g_dash.load(std::memory_order_relaxed);
     float dashPlace[2];
     if (!foe && dash && ReadPlace(dash, dashPlace)) {
         float jinMove[2];
         standoff::DashPull(now, dashPlace, dt, jinMove);
         add[0] += jinMove[0];
         add[1] += jinMove[1];
+        pullMoved[0] += jinMove[0];
+        pullMoved[1] += jinMove[1];
     }
     if (add[0] != 0.0f || add[1] != 0.0f) {
         next[0] += add[0];
         next[1] += add[1];
         std::memcpy(reinterpret_cast<void*>(ctx.rbx + kNext), next, sizeof(next));
     }
+    // Mushin's strike dash: his height follows the ground under him (the camera update's ray)
+    // a little over it, eased in and out; out of it, the game's (MushinLayers.h DashZ).
+    DashHeight(ctx.rbx, now, next, pullMoved, dt, tick);
 }
 
 }  // namespace
@@ -316,6 +460,20 @@ bool GameFight() {
     const ULONGLONG tick = g_gameFightTick.load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 500 &&
            g_gameFight.load(std::memory_order_relaxed);
+}
+
+bool InFight() {
+    if (GameFight()) {
+        return true;
+    }
+    const uintptr_t fighter = g_fighter.load(std::memory_order_relaxed);
+    const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
+    const ULONGLONG at = g_fighterTick.load(std::memory_order_relaxed);
+    float foe[2], me[2];
+    if (!fighter || !jin || at == 0 || !ReadPlace(fighter, foe) || !ReadPlace(jin, me)) {
+        return false;
+    }
+    return combatpace::FoeNear(static_cast<float>(GetTickCount64() - at) / 1000.0f, me, foe);
 }
 
 void SetJin(uintptr_t pawn) { g_jin.store(pawn, std::memory_order_relaxed); }
@@ -349,6 +507,22 @@ void SetScene(bool free, uintptr_t finishing) {
         }
     }
 }
+
+bool DashAim(float at[3], float* way) {
+    if (!g_aimOn.load(std::memory_order_relaxed)) return false;
+    at[0] = g_aim[0].load(std::memory_order_relaxed);
+    at[1] = g_aim[1].load(std::memory_order_relaxed);
+    at[2] = g_aim[2].load(std::memory_order_relaxed);
+    *way = g_aim[3].load(std::memory_order_relaxed);
+    return true;
+}
+
+void SetDashGround(float z) {
+    g_groundZ.store(z, std::memory_order_relaxed);
+    g_groundTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+void SetOnFoot(bool onFoot) { g_onFoot.store(onFoot, std::memory_order_relaxed); }
 
 void SetDash(uintptr_t foe) {
     if (g_dash.exchange(foe, std::memory_order_relaxed) != foe && foe) {

@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.353** · Total working hours: **93** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.420** · Total working hours: **99** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 ## The open alpha is released: v0.1.263
 
@@ -49,6 +49,8 @@ anything that does not work for you.
 - ✅ The HUD on floating panels, and menus, maps and loading on a floating screen
 - 🟡 The game's prompts and markers (interacts, the objective) in your eyes outside a
   fight, and a clean view in a fight (no glints or telegraphs)
+- 🟡 The HUD stays clean when Jin is hit (no red cards), the bow's names are whole, and the
+  low-health and revive prompts show in a fight
 - ✅ Steadier rendering: anti-aliasing (SMAA), longer sun shadows, detailed grass further
   away, and nothing temporal
 - ✅ Hop off low thatched roofs
@@ -62,12 +64,15 @@ anything that does not work for you.
 - ✅ Combat haptics: feel, not warnings
 - 🟡 Sneaking: crouching for real crouches Jin, and enemies notice a crouched Jin at half
   speed
+- 🟡 Downed is not dead: the game has his body until he gets up, and the sword stays in his
+  hand; when he dies it flies out of it
 
 ### The katana
 
 - ✅ Draw it from the scabbard by hand, with one hand or two, and sheathe it back
 - ✅ Drop it, throw it, pull it back to your hand, and stick it in the ground, with weight
 - ✅ The drawn blade stops at walls, rocks, trees and Jin's own body
+- 🟡 No more auto-sheathes: the thumb's push only raises the hilt, and only your own pull draws
 - 🟡 Wipe the blood off with a pinch of the left trigger
 - 🟡 The scabbard and the tanto's sheath are solid: they block, and hit as blunt weapons
 
@@ -80,9 +85,17 @@ anything that does not work for you.
   controllers
 - ✅ Finishers and executions, and ending a downed enemy's suffering
 - ✅ The view stays on Jin's head through the game's own moves
-- ✅ Mushin, the focus: the scabbard held and the left stick clicked slows the world to a
-  tenth for 15 s while Jin keeps his speed, and a hard swing dashes him into the nearest
-  enemy (on a new game, after the first standoff)
+- ✅ Mushin, the focus, a toggle: the left stick clicked with the scabbard held or the sword
+  drawn slows the world to a tenth until you click again or sheathe, Jin keeps his speed and
+  the world's wind blows along his gaze; a hard swing dashes him into the nearest enemy (no
+  new-game lock any more)
+- 🟡 Mushin's finer points: the next swing dashing to the next enemy, momentum while running
+  straight, Jin's steps kept at real speed, a
+  dash that runs just over the ground, the wind swirling round Jin, and more of the game's
+  animation in the strike (the game's dive strike is refused for now: the strike is X)
+- 🟡 Kage-Kubi (work in progress, off by default; `kage_kubi.txt` turns it on): with the tanto
+  in your hand, a tap of the right stick click blinks Jin to the nearest enemy in front, kills
+  him, and drops smoke on him for a chain of assassinations
 - ✅ Standoffs started by hand: a thumb on the thumb rest with the hilt held, the game's
   standoff, or the mod's own where the game would refuse one
 - 🟡 The standoff's kick, the slow draw-cut and the chain of dash strikes after it
@@ -93,17 +106,22 @@ anything that does not work for you.
 
 - ✅ Several melee enemies attack at once, and archers shoot in turns
 - ✅ Bigger fights and more groups in the open world; invasions overrun
-- 🟡 Enemies that evade and guard with their own moves
+- 🟡 Enemies that evade and guard with their own moves (real hits now count toward their
+  decision to guard, as the game's own attacks do: after one or two hits; the first try did
+  nothing in the headset, the second is not tested yet)
 - ✅ Animals can be fought with real cuts and stabs (never your own horse)
 
 ### Weapons and gadgets
 
 - ✅ The tanto: reverse grip, sneak stabs and assassinations, dropped like the katana
-- ✅ The VR bow, done: an arrow from the quiver in an archer's pinch, nocked by bringing it near the string, drawn with two fingers hooked on it and loosed only when you let go, with a little aim help
-  (rough)
+- ✅ The VR bow, done: an arrow from the quiver in an archer's pinch, nocked by bringing it near
+  the string, drawn with two fingers hooked on it and loosed only when you let go, with a
+  little aim help (43% more since 2026-12-06)
+- 🟡 Jin's own quiver where your hand takes arrows, showing as many arrows as you have; none
+  left, none taken
 - ✅ Gadgets on Jin's body, the game's own models: a kunai on the left forearm, the healing
   gourd on the right hip, a sticky bomb on the chest and a smoke bomb over the shoulder
-  (rough shading)
+  (rough shading); one you have none of is hidden and cannot be taken
 
 ### Riding
 
@@ -121,6 +139,11 @@ anything that does not work for you.
 
 ### Menus, the launcher and safety
 
+- ✅ Straight to the title menu: the boot movie is skipped
+- ✅ The title menu cut down to Start, Load Game and Quit Game, with Options in the corner
+  (behind a development switch for now)
+- 🟡 The title menu in the Legends red in the headset (off by default: `legends` in
+  `title_background.txt`; the real Legends scene behind it is in progress)
 - ✅ A VR menu with a pointer from your index finger, and a first-open guide to the controls
 - ✅ The launcher: tested presets, a Flat preset (the mod off), the settings, auto-updates,
   a controls page with clips, the reports for bug reports, and an uninstaller
@@ -145,14 +168,30 @@ What we know is rough in the alpha. If you hit something not on this list, pleas
 - **The intro mission** gets stuck in VR (its tutorials and its first standoff): play it flat.
 - **Enemies don't block real swings well yet.** Some play their guard, most just take the
   hit, their dodges often don't play, and a finisher can go to a different enemy than the
-  one you hit.
+  one you hit. Real hits now count toward their guard (the second fix is not tested yet).
 - **Animation locks and crashes in combat** can still happen on enemy moves we haven't
   found yet.
 - **Cutscenes:** the game moves its actors for each shot, so Jin and the scene can jump
   between cuts in his eyes. Some scenes stay on the floating screen. The skip
   fast-forwards; it is not the game's own skip.
-- **The HUD can glitch when Jin is hit**, and the game's prompts, door interacts and the
-  objective marker are not always shown in your eyes.
+- ~~**The HUD can glitch when Jin is hit**~~ **Fixed, not tested in the headset yet:** the
+  red hit flash no longer makes red cards, the bow's names are whole, and the low-health and
+  revive prompts show in a fight. The game's prompts, door interacts and the objective marker
+  are still not always shown in your eyes.
+- ~~**The sword puts itself away**~~ **Fixed, not tested in the headset yet** (bout 208): the
+  thumb's push no longer starts a draw that a passing hand sheathes, a hand on the raised hilt
+  takes the hilt and not the sticky bomb, one left press never takes the bow and the scabbard
+  together (the scabbard no longer falls with the bow), and no put-away by holding the blade
+  at the scabbard in a fight.
+- ~~**Downed, Jin is taken for dead or keeps swinging**~~ **Fixed, not tested in the headset
+  yet:** downed, the game has his body and the sword stays in his hand; on his death it flies
+  out.
+- **Mushin is still being tuned:** the game refuses its dive strike (the strike falls back to
+  X), and Jin's speed in the focus went too fast in one bout and too slow in the next (each step
+  is now judged; not tested yet).
+- **Kage-Kubi is a work in progress** (off by default): its first bout was janky (the tanto
+  went back to its sheath and the enemy was not always killed). Reworked; still waits for its
+  animation.
 - ~~**Seeing inside Jin's body when looking down**~~ **Fixed:** the camera is now a fixed anchor on his upper body with a small bubble for your head, his body follows your head every frame (strict room scale, as in Cyberpunk 2077's VR port), and the eye never sinks below 18 cm over his neck.
 - **The view can shake** in some places.
 - **Standoffs:** the start works; the kick, the slow draw-cut and the chain are rough, and a
@@ -166,7 +205,8 @@ What we know is rough in the alpha. If you hit something not on this list, pleas
 - **No hand interactions yet:** doors, loot and prayers still use the game's buttons.
 - **Blocks have no sound of their own.**
 - ~~**The bow is rough**~~ **Fixed:** the arrow notches in its place as soon as it is near the string, its front stays on the bow, the draw is shorter, the hand holds it like an archer, and it leaves only when you let go of the grip (held past the game's 4-second limit, your hand trembles first).
-- **The gadgets are rough**, and their shading needs work.
+- **The gadgets are rough**, and their shading needs work. (A gadget you have none of is now
+  hidden and cannot be taken.)
 - **The two eyes are one game frame apart**, so fast things can look slightly different in
   each eye. A smooth 72 pairs a second needs about 144 fps.
 
@@ -207,6 +247,19 @@ and triggers, hands together) opens it in VR.
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right
 eye only (the mod tags each image with its eye, so the eyes never mix); the older ones show
 one eye's view, slightly brightened and corrected to the headset's shape.
+
+### Skills (2026-12-06)
+
+![In Mushin's slowed time, Jin draw-cuts and dashes from one enemy to the next, cutting each down in turn](assets/mushin-chain.gif)
+
+*Mushin: L3 with the sword drawn toggles the focus; each draw-cut dashes Jin into the next
+enemy, a chain (bout 212).*
+
+![With the tanto in hand, the view blacks out, Jin is in front of the enemy and stabs him dead](assets/kage-kubi.gif)
+
+*Kage-Kubi, work in progress: with the tanto in your hand, a tap of the right stick click
+blinks Jin to the nearest enemy and stabs him (bout 217). Off by default: `kage_kubi.txt` in
+the game folder turns it on.*
 
 ### Standoffs and Mushin (2026-12-04)
 
@@ -334,7 +387,8 @@ Physical combat is unfinished: see the [current status](docs/STATUS.md).
 | Right stick | Turn |
 | Right stick click | Tap for R3, hold 0.8 s to recenter (it buzzes) |
 | Hold right stick click, then push the left stick | D-pad (start the push within 0.8 s) |
-| Left stick click | L3 (run, gallop). With the scabbard held: Mushin, the focus |
+| Left stick click | L3 (run, gallop). With the scabbard held or the sword drawn: Mushin, the focus, on and off |
+| Right stick click with the tanto in your hand | Work in progress, with `kage_kubi.txt` only: Kage-Kubi, a black-out blink to the nearest enemy in front (8 m), the kill, then smoke on him to chain assassinations |
 | Left menu button | START |
 | A / B (right), X / Y (left) | A / B, X / Y |
 | Triggers | LT, RT |

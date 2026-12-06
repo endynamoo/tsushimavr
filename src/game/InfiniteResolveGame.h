@@ -1,0 +1,26 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+// infinite_resolve.txt (InfiniteResolve.h, docs/RE-NOTES.md "Jin's Resolve"): one mid hook on
+// the store of the game's Resolve setter (+0x8FB6AD), made at the start whether the file is
+// there or not, only if the game's bytes there and in the maximum's getter are as expected.
+// The hook also logs Jin's Resolve changes (at most 200 lines a session), so a heal shows the
+// place is right even with the switch off.
+namespace tsv::infiniteresolve {
+
+// base: the game's image.
+void Install(uintptr_t base);
+void Remove();
+// From the control thread: the file's state (and text).
+void SetFile(bool exists, const std::string& text);
+// From the control thread, about twice a second: while on, Jin's Resolve is written to his
+// maximum when it is lower (a load, or the switch just turned on).
+void TopUp(uintptr_t base);
+// The switch is on and the hook is in: Resolve is not spent (Mushin is free then).
+bool On();
+// The game's code matched: Jin + kResolveAt is his Resolve on this build.
+bool PlaceKnown();
+
+}  // namespace tsv::infiniteresolve

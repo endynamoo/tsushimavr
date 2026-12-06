@@ -39,8 +39,11 @@ void TestSettings() {
     s = Parse(true, "");
     Check("settings: an empty file is on with the defaults",
           s.on && Near(s.slow, 0.1f) && s.timeMs == 15000 && s.cooldownMs == 8000 &&
-              Near(s.damage, kDamageDefault) && Near(s.resolve, 1.0f) && s.resolveAt == 0 &&
+              Near(s.damage, kDamageDefault) && Near(s.resolve, 1.0f) &&
+              s.resolveAt == kResolveAtDefault && !s.resolveAtGiven && !s.resolveInt &&
               s.dash && s.tag == 0 && Near(s.reach, 800.0f));
+    Check("settings: Resolve's place is the game's (Jin +0x43A4, a float)",
+          kResolveAtDefault == 0x43A4);
     s = Parse(true, "slow 0.5\ntime 4.5\ncooldown 12\ndamage 10\nresolve 2\nreach 6");
     Check("settings: slow, time, cooldown, damage, resolve, reach",
           Near(s.slow, 0.5f) && s.timeMs == 4500 && s.cooldownMs == 12000 && Near(s.damage, 10.0f) &&
@@ -49,13 +52,17 @@ void TestSettings() {
     Check("settings: out of range keeps the defaults",
           Near(s.slow, 0.1f) && s.timeMs == 15000 && Near(s.damage, kDamageDefault) &&
               Near(s.reach, 800.0f));
-    s = Parse(true, "cooldown 0");
+    s = Parse(true, "timer cooldown 0");
     Check("settings: cooldown 0 is allowed", s.cooldownMs == 0);
     s = Parse(true, "resolve at 1A2C resolve int resolve probe");
     Check("settings: resolve at (hex), int, probe",
-          s.resolveAt == 0x1A2C && s.resolveInt && s.resolveProbe && Near(s.resolve, 1.0f));
+          s.resolveAt == 0x1A2C && s.resolveAtGiven && s.resolveInt && s.resolveProbe &&
+              Near(s.resolve, 1.0f));
     s = Parse(true, "resolve at 0x1990");
-    Check("settings: resolve at with 0x", s.resolveAt == 0x1990);
+    Check("settings: resolve at with 0x", s.resolveAt == 0x1990 && s.resolveAtGiven);
+    s = Parse(true, "resolve at zz");
+    Check("settings: a bad resolve at keeps the game's place",
+          s.resolveAt == kResolveAtDefault && !s.resolveAtGiven);
     s = Parse(true, "resolve 0");
     Check("settings: resolve 0 is free", Near(s.resolve, 0.0f));
     s = Parse(true, "nodash tag 7024FE720265");
@@ -203,7 +210,7 @@ void TestTrigger() {
 }
 
 void TestLifetime() {
-    const Settings s = Parse(true, "time 3 cooldown 8");
+    const Settings s = Parse(true, "timer time 3 cooldown 8");
     // The timer.
     {
         Focus f;
@@ -262,7 +269,7 @@ void TestLifetime() {
     }
     // The longest focus (10 s and a strike at its end) still ends before the cap.
     {
-        const Settings longer = Parse(true, "time 10");
+        const Settings longer = Parse(true, "timer time 10");
         Focus f;
         Start(f, longer, 1000);
         FocusInput in = Ready(1000 + 9999);
@@ -310,7 +317,7 @@ void TestDrawCut() {
 }
 
 void TestCooldown() {
-    const Settings s = Parse(true, "time 3 cooldown 8");
+    const Settings s = Parse(true, "timer time 3 cooldown 8");
     Focus f;
     Start(f, s, 1000);
     FocusInput in = Ready(4000);
@@ -328,7 +335,7 @@ void TestCooldown() {
     in.click = true;
     out = f.Update(in, s);
     Check("cooldown: after it, the kick starts it again", out.started && out.refused == Refuse::None);
-    const Settings none = Parse(true, "cooldown 0");
+    const Settings none = Parse(true, "timer cooldown 0");
     Focus g;
     Start(g, none, 1000);
     FocusInput end = Ready(1100);
@@ -536,7 +543,151 @@ void TestEffects() {
 
 }  // namespace
 
+// The toggle (the owner, 2026-12-06): no timer; a second kick ends it.
+void TestToggle() {
+    const Settings s = Parse(true, "");
+    Check("toggle: the default", s.toggle);
+    Check("toggle: `timer` brings the timer back", !Parse(true, "timer").toggle);
+    Focus f;
+    Check("toggle: the kick starts it", Start(f, s, 1000).started && f.active());
+    FocusInput in = Ready(1000 + 120000);
+    Check("toggle: still on two minutes later", f.Update(in, s).ended == End::None && f.active());
+    in.now += 10;
+    f.Update(in, s);
+    in.now += 10;
+    in.click = true;
+    const FocusOutput out = f.Update(in, s);
+    Check("toggle: the next kick ends it", out.ended == End::Kicked && !f.active() && Near(out.scale, 1.0f));
+    in.click = false;
+    in.now += 10;
+    f.Update(in, s);
+    Check("toggle: a kick right after does not start it again", !Start(f, s, in.now + 100).started);
+    Check("toggle: a kick after the debounce does", Start(f, s, in.now + 1000).started);
+}
+
+// The dive strike (the owner after bout 210) and the chain's next target (bouts 210 and 212).
+void TestDive() {
+    Settings s = Parse(true, "");
+    Check("dive: the default strike is the game's dive", s.strike == StrikeMove::Dive &&
+                                                             s.diveKey == kDiveAsk);
+    Check("dive: the keys from bouts 71 and 108",
+          kDiveAsk == 0xC35806AF2D079700ull && kDiveMove == 0x9D0BD26E2ABECFEFull &&
+              kDiveReason == 117);
+    Check("dive: strike x brings X back", Parse(true, "strike x").strike == StrikeMove::X &&
+                                              Parse(true, "strike X").strike == StrikeMove::X);
+    Check("dive: strike dive", Parse(true, "strike x strike dive").strike == StrikeMove::Dive);
+    Check("dive: an unknown strike leaves the default",
+          Parse(true, "strike lunge").strike == StrikeMove::Dive);
+    s = Parse(true, "dive key 0x598BA50B2450B1AC damage 8");
+    Check("dive: dive key (hex), and the words after it", s.diveKey == 0x598BA50B2450B1ACull &&
+                                                              Near(s.damage, 8.0f));
+    Check("dive: dive key 0 is refused", Parse(true, "dive key 0").diveKey == kDiveAsk);
+    Check("dive: names", std::strcmp(StrikeMoveName(StrikeMove::Dive), "X") != 0 &&
+                             std::strcmp(StrikeMoveName(StrikeMove::X), "X") == 0);
+    // The ask again: while nothing started, within kDiveAskMs and kDiveMostAsks.
+    Check("dive: asked again while nothing started", AskDiveAgain(16, 1, false));
+    Check("dive: not once it started", !AskDiveAgain(16, 1, true));
+    Check("dive: not after kDiveAskMs", !AskDiveAgain(kDiveAskMs, 2, false));
+    Check("dive: not past kDiveMostAsks", !AskDiveAgain(50, kDiveMostAsks, false));
+    Check("dive: not before the first", !AskDiveAgain(0, 0, false));
+
+    // Jin's moves' stretch: 1 at his real speed, 1/scale slowed with the world.
+    Check("stretch: at his real speed: 1", Near(MoveStretch(0.1f, 1.0f), 1.0f));
+    Check("stretch: jin 0: ten times", Near(MoveStretch(0.1f, 0.0f), 10.0f));
+    Check("stretch: halfway: about 3.16", std::fabs(MoveStretch(0.1f, 0.5f) - 3.1623f) < 0.01f);
+    Check("stretch: no focus: 1", Near(MoveStretch(1.0f, 0.0f), 1.0f) &&
+                                      Near(MoveStretch(0.0f, 0.0f), 1.0f));
+    Check("stretch: at most 20", MoveStretch(0.01f, 0.0f) <= kJinMostFactor);
+
+    // The chain's next target: never one this focus's strikes killed.
+    StruckList struck;
+    const Foe foes[] = {{150.0f, 0.0f}, {400.0f, 20.0f}, {600.0f, 0.0f}};
+    const uintptr_t who[] = {0xA000, 0xB000, 0xC000};
+    float apart = 0.0f;
+    int skipped = -1;
+    Check("chain: nobody struck: the nearest",
+          PickNextDashTarget(foes, who, 3, struck, true, 0.0f, 800.0f, &apart, &skipped) == 0 &&
+              skipped == 0 && std::fabs(apart - 150.0f) < 0.1f);
+    struck.Add(0xA000);
+    Check("chain: the dead one is left out: the next nearest",
+          PickNextDashTarget(foes, who, 3, struck, true, 0.0f, 800.0f, &apart, &skipped) == 1 &&
+              skipped == 1);
+    struck.Add(0xB000);
+    struck.Add(0xB000);
+    Check("chain: twice is once", struck.size() == 2);
+    Check("chain: then the third",
+          PickNextDashTarget(foes, who, 3, struck, true, 0.0f, 800.0f) == 2);
+    struck.Add(0xC000);
+    Check("chain: all struck: none", PickNextDashTarget(foes, who, 3, struck, true, 0.0f, 800.0f) == -1);
+    struck.Clear();
+    Check("chain: a new focus: anyone", PickNextDashTarget(foes, who, 3, struck, true, 0.0f, 800.0f) == 0);
+    struck.Add(0);
+    Check("chain: nobody (0) is never listed", struck.size() == 0);
+    for (uintptr_t i = 1; i <= 20; ++i) struck.Add(i);
+    Check("chain: the list keeps the newest", struck.size() == StruckList::kMost && struck.Has(20) &&
+                                                  !struck.Has(1));
+
+    // The re-arm waits for the strike to be over (its move, its late hit).
+    Settings t = Parse(true, "");
+    Focus f;
+    Start(f, t, 1000);
+    FocusInput in = Ready(1100);
+    in.stored = false;
+    in.held = true;
+    in.handSpeed = 500.0f;
+    Check("chain: the draw-cut", f.Update(in, t).drawCut);
+    in.now = 1200;
+    in.handSpeed = 0.0f;
+    in.struck = true;
+    f.Update(in, t);
+    in.struck = false;
+    in.strikeBusy = true;
+    in.now = 1200 + kAfterStrikeMs + 100;  // long past kRearmMs
+    FocusOutput out = f.Update(in, t);
+    Check("chain: not re-armed while the strike's move or late hit is on",
+          !out.rearmed && !f.strikeArmed() && f.active());
+    in.strikeBusy = false;
+    in.now += 16;
+    out = f.Update(in, t);
+    Check("chain: re-armed once it is over", out.rearmed && f.strikeArmed());
+    // Bout 212: not a fixed 1.5 s: as soon as the strike is over, but not before kRearmMs.
+    {
+        Focus q;
+        Start(q, t, 1000);
+        FocusInput qin = Ready(1100);
+        qin.stored = false;
+        qin.held = true;
+        qin.struck = true;
+        q.Update(qin, t);
+        qin.struck = false;
+        qin.now = 1100 + kRearmMs - 50;
+        Check("chain: not before kRearmMs", !q.Update(qin, t).rearmed);
+        qin.now = 1100 + kRearmMs;
+        Check("chain: at kRearmMs once over (not 1.5 s)", q.Update(qin, t).rearmed &&
+                                                              kRearmMs < kAfterStrikeMs);
+    }
+
+    // Timer mode: time stays slowed until the strike is over too.
+    Settings timer = Parse(true, "timer");
+    Focus g;
+    Start(g, timer, 1000);
+    FocusInput tin = Ready(1100);
+    tin.stored = false;
+    tin.held = true;
+    tin.struck = true;
+    g.Update(tin, timer);
+    tin.struck = false;
+    tin.strikeBusy = true;
+    tin.now = 1100 + kAfterStrikeMs + 50;
+    Check("timer: not over while the strike is busy", g.Update(tin, timer).ended == End::None);
+    tin.strikeBusy = false;
+    tin.now += 16;
+    Check("timer: over once it is done", g.Update(tin, timer).ended == End::StrikeOver);
+}
+
 int main() {
+    TestDive();
+    TestToggle();
     TestName();
     TestSettings();
     TestKickEdge();

@@ -10,7 +10,9 @@
 //   an arrow       the right grip at the quiver (the game's quiver at his right hip, or
 //                  behind the right shoulder) takes an arrow into the right hand. Both are
 //                  reached behind him: a grip in front of him (kBowFront, kQuiverFront), or
-//                  the right hand at the sheathed sword's hilt, is the sword's, not refused
+//                  the right hand at the sheathed sword's hilt, is the sword's, not refused.
+//                  With none of the bow's arrow kind left (quiver_mesh.txt, QuiverMesh.h) it
+//                  takes nothing: a short empty buzz, as a gadget with none left
 //   nock           the arrow hand within 25 cm of the bowstring (its middle 70 cm, 20 cm
 //                  behind the arrow rest), behind the bow, its line within 65 degrees of
 //                  square to the bow (BowNock.h, bow_nock.txt): a tick in both hands. The
@@ -253,6 +255,9 @@ struct Reaches {
                                  // and nearer it than the quiver: the sword's draw goes first
     bool bowInFront = false;     // the left grip is in front of his chest (kBowFront)
     bool quiverInFront = false;  // the right grip is in front of the quiver's anchor
+    // Jin has none of the arrow kind the half bow is set to (quiver_mesh.txt, QuiverMesh.h):
+    // the quiver gives nothing. Not known is not empty.
+    bool quiverEmpty = false;
 };
 
 // Whether the right hand at the hilt goes to the sword first: within the hilt's reach
@@ -274,6 +279,7 @@ enum class Refusal {
     GourdFirst,     // the right hand is nearer the gourd on the belt than the quiver
     HiltFirst,      // the right hand is at the sheathed sword's hilt (its draw goes first)
     InFront,        // the grip is in front of him, not behind him where these hang
+    Empty,          // at the quiver, but none of the arrows the bow is set to are left
 };
 
 // A refusal for a grip meant for something else (the sword, the gourd, the guard): no
@@ -295,6 +301,7 @@ inline const char* RefusalName(Refusal why) {
         case Refusal::ScabbardFirst: return "the scabbard is in reach and goes first";
         case Refusal::SwordOut: return "the sword is out (bow_grips.txt's 8th number is 0)";
         case Refusal::GourdFirst: return "the gourd is nearer and goes first";
+        case Refusal::Empty: return "no arrows left";
         case Refusal::SwordOutNear:
             return "the sword is out: the left hand must be within 15 cm of the bow";
     }
@@ -323,6 +330,10 @@ inline Refusal Take(const Reaches& r, const Reach& reach, bool left, const Confi
     }
     if (!reach.in) {
         return Refusal::OutOfReach;
+    }
+    // None left (quiver_mesh.txt): as a gadget with none left, the quiver gives nothing.
+    if (!left && r.quiverEmpty) {
+        return Refusal::Empty;
     }
     if (r.swordOut && !config.withSword) {
         return Refusal::SwordOut;
@@ -538,13 +549,19 @@ public:
                 reachingQuiver_ = bow_ && config.quiver != Quiver::None &&
                                   out.refusal == Refusal::OutOfReach;
             }
-        } else if (reachingQuiver_ && in.grip[1] && !arrow_ && bow_ &&
-                   Take(in.reach, in.reach.quiver, false, config) == Refusal::None) {
-            reachingQuiver_ = false;
-            arrow_ = true;
-            rightTaken_ = true;
-            out.event = Event::TookArrow;
-            out.swordOut = in.reach.swordOut;
+        } else if (reachingQuiver_ && in.grip[1] && !arrow_ && bow_) {
+            const Refusal late = Take(in.reach, in.reach.quiver, false, config);
+            if (late == Refusal::None) {
+                reachingQuiver_ = false;
+                arrow_ = true;
+                rightTaken_ = true;
+                out.event = Event::TookArrow;
+                out.swordOut = in.reach.swordOut;
+            } else if (late == Refusal::Empty) {
+                reachingQuiver_ = false;  // got there: none left, said once
+                out.event = Event::ArrowMissed;
+                out.refusal = late;
+            }
         }
         if (released[1] && arrow_) {
             arrow_ = false;

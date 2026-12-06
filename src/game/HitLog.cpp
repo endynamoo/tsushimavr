@@ -244,6 +244,12 @@ void OnDamage(safetyhook::Context& ctx) {
             const uintptr_t t = VtableOf(target), b = VtableOf(by);
             if (b == kHeroVtable && t == kEnemyVtable) {
                 realhit::NoteFoe(target);
+                // The game's own hit by Jin (not the mod's): a game's move landed (GameMove.h
+                // GameOwnHit), whatever it did to his health.
+                uint32_t flags = 0;
+                if (Read(hit + 0x90, &flags, 4)) {
+                    realhit::NoteGameHit(target, flags);
+                }
             } else if (t == kHeroVtable && b == kEnemyVtable) {
                 realhit::NoteFoe(by);
             }
@@ -987,6 +993,16 @@ void GuardPairReset(uintptr_t comp, int state) {
 void OnMoveState(safetyhook::Context& ctx) {
     GuardPairReset(ctx.rcx, static_cast<int>(ctx.rdx));
     uintptr_t owner = 0;
+    // Every move Jin starts (state 0), for Mushin's dive: did its ask start it (realhit)?
+    if (static_cast<int>(ctx.rdx) == 0 && ctx.r8 && Read(ctx.rcx + 0x28, &owner, 8) &&
+        VtableOf(owner) == kHeroVtable) {
+        uintptr_t spec = 0, keyAt = 0;
+        uint64_t key = 0;
+        Read(ctx.r8, &spec, 8);
+        Read(ctx.r8 + 0x10, &keyAt, 8);
+        Read(keyAt, &key, 8);
+        realhit::NoteJinMoveStart(key, SpecTarget(spec));
+    }
     if (g_traceOn.load(std::memory_order_relaxed) && Read(ctx.rcx + 0x28, &owner, 8)) {
         TraceMove(ctx, owner, static_cast<int>(ctx.rdx));
     }

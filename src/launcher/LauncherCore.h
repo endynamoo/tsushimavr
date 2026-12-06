@@ -233,6 +233,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
         L"camera_reset.txt", L"camera_target.txt", L"camera_yaw.txt",
         L"cutscene_hold.txt", L"dxbc_shaders.txt", L"enemy_guards.txt", L"finisher_old_feel.txt",
+        L"enemy_defend.txt",  // real hits count toward enemies defending, on without it (EnemyDefend.h)
         L"no_driver_stack_fix.txt",
         L"no_steady_render.txt",  // steady render off, over steady_render.txt (SteadyRender.h)
         L"keep_tutorial_freeze.txt",  // the tutorials' time stops kept (CutsceneSkipGame.cpp)
@@ -262,7 +263,18 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Straight to the title menu, the boot movie (Sony, PlayStation Studios, Sucker Punch,
         // Nixxes) never made: on with no file, "off" in it plays it (docs/MAIN-MENU.md).
         L"skip_splash.txt",
+        // Kage-Kubi, the tanto's blink and cut: on with no file, "off" or its numbers (range,
+        // cooldown, cost, fade, the smoke's) in it (docs/KAGE-KUBI.md).
+        L"kage_kubi.txt",
+        // The Big Crunch's occupation (Occupation.h, docs/CRUNCH-OCCUPATION-RESEARCH.md): the
+        // read-only dump, and the whole map put under Mongol control on each load.
+        L"occupation_dump.txt", L"crunch_occupy.txt",
+        // The title's background in the Legends red in the headset: legends with no file,
+        // "game" in it keeps the katana in the grass (docs/MAIN-MENU.md).
+        L"title_background.txt",
         L"mushin_sound.txt",  // the focus's game sounds: event, RTPC and state IDs (docs/GAME-SOUND.md)
+        L"mushin_wind.txt",  // the focus's gust of the game's wind and the breath; on without it (MushinWind.h)
+        L"mushin_layers.txt",  // what keeps real time in the focus: "<layer> slow|real" lines (MushinLayers.h)
         L"sound_block.txt",  // the game's events the mod mutes: the attack warnings (docs/GAME-SOUND.md)
         L"skip_candidate.txt",  // hold A opens the pause menu for the game's own skip (CUTSCENE-SKIP.md)
         L"floating_screen.txt",  // the floating UI's screen: its numbers (docs/FLOATING-UI.md)
@@ -279,6 +291,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"collar.txt",  // the cap over Jin's neck opening, on without it (docs/LEAN-AND-BODY.md)
         L"anchor_bubble.txt",  // the view on his neck base, the head in a bubble; on without it (docs/CAMERA-ANCHOR.md)
         L"body_cull.txt",  // his head shown, only what is in the view cone hidden; off without it (docs/BODY-CULL-PLAN.md)
+        // Jin's Resolve kept at its maximum, for tests; off without it (InfiniteResolve.h). Not a
+        // setting: the owner wants no development "infinite anything" in the players' settings.
+        L"infinite_resolve.txt",
     };
     return all;
 }
@@ -330,6 +345,9 @@ inline const std::vector<Setting>& Settings() {
         // "<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most> <ally harm> <keep>".
         {Tab::Combat, L"intro_horde.txt", Kind::On, L"Story battles: more enemies, the allies fall", 0, {}, {}, {}, Rule::None, false, true, "10 14 1 72 3 2 8 20 100 1\n"},
         {Tab::Combat, L"vr_bow.txt", Kind::On, L"VR archery: draw the bow with the hands, aim along them", 0, {}, {}, {}, Rule::None, false, true},
+        // The owner (2026-12-06): the quiver where the grip takes arrows, its arrows the count.
+        // On by default (every gameplay feature ships on); not headset-tested yet.
+        {Tab::Combat, L"quiver_mesh.txt", Kind::On, L"Jin's quiver sits where the right grip takes arrows, and shows as many arrows as he has (none left: none taken)", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03: every gameplay feature ships on); not
         // headset-tested yet (docs/STANDOFF-STATUS.md).
         {Tab::Combat, L"standoffs.txt", Kind::On, L"Standoffs in VR: hold the scabbard with the thumb on the thumb rest to start one, a real draw-cut strikes, then swing through the chain", 0, {}, {}, {}, Rule::None, false, true,

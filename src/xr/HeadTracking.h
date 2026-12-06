@@ -70,6 +70,8 @@ bool BowGripHeld();
 bool GadgetHasGrip(int hand);
 // The same for the left stick click.
 bool LeftStickHeld();
+// R3 down now or within 0.3 s (the jank mark is both sticks: not a Mushin kick).
+bool RightStickHeld();
 // The same for a thumb on the left stick, clicked or not.
 bool LeftStickTouched();
 // The left thumb's capacitive sensors, as the pad last read them (the standoff's start,

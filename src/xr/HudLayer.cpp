@@ -35,6 +35,7 @@ bool g_drawn = false;     // ... and was drawn this frame
 hud::Settings g_settings;
 hud::Anchor g_anchor;
 LARGE_INTEGER g_lastLayer{};
+float g_promptShare = 0.0f;  // the prompt line's share in the image Record drew
 
 bool g_floating = true;  // the floating UI is on: the HUD is shown without hud.txt
 bool g_fileThere = false;  // hud.txt
@@ -46,7 +47,9 @@ bool CreatePipeline(DXGI_FORMAT format) {
     HRESULT hr = S_OK;
     ID3DBlob* error = nullptr;
     // t0: the game's image; t1: the same from before its UI pass (render/HudSplit.h), in a
-    // table of its own because the two are not next to each other in the heap; b0: 8 numbers.
+    // table of its own because the two are not next to each other in the heap; b0: 12 numbers.
+    // All seen by the vertex shader too: it finds the wash (HudLayout.h FitWash) once for the
+    // image, at its probes.
     D3D12_DESCRIPTOR_RANGE ranges[2]{};
     ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
     ranges[0].NumDescriptors = 1;
@@ -58,21 +61,21 @@ bool CreatePipeline(DXGI_FORMAT format) {
     parameter[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     parameter[0].DescriptorTable.NumDescriptorRanges = 1;
     parameter[0].DescriptorTable.pDescriptorRanges = &ranges[0];
-    parameter[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    parameter[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     parameter[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     parameter[1].Constants.ShaderRegister = 0;
-    parameter[1].Constants.Num32BitValues = 8;
-    parameter[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    parameter[1].Constants.Num32BitValues = 12;
+    parameter[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     parameter[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     parameter[2].DescriptorTable.NumDescriptorRanges = 1;
     parameter[2].DescriptorTable.pDescriptorRanges = &ranges[1];
-    parameter[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    parameter[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     D3D12_STATIC_SAMPLER_DESC sampler{};
     sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
     sampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
     sampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
     sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-    sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     sampler.MaxLOD = D3D12_FLOAT32_MAX;
     D3D12_ROOT_SIGNATURE_DESC rootDesc{};
     rootDesc.NumParameters = 3;
@@ -277,8 +280,9 @@ bool Wanted() {
 
 bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
             D3D12_GPU_DESCRIPTOR_HANDLE source, D3D12_GPU_DESCRIPTOR_HANDLE beforeUi,
-            bool haveBeforeUi) {
+            bool haveBeforeUi, float promptShare) {
     g_drawn = false;
+    g_promptShare = 0.0f;
     if (!g_ready || !list || !heap || g_acquired) {
         return false;
     }
@@ -316,12 +320,17 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     list->SetDescriptorHeaps(1, heaps);
     list->SetGraphicsRootDescriptorTable(0, source);
     list->SetGraphicsRootDescriptorTable(2, beforeUi);
-    // shaders/hud.hlsl: info (band, opacity, key, layout), mask (on, threshold, full layer, -).
-    const float constants[8] = {g_settings.band,   g_settings.opacity,
-                                g_settings.key,    static_cast<float>(g_settings.layout),
-                                haveBeforeUi ? 1.0f : 0.0f, g_settings.mask,
-                                g_settings.fullLayer ? 1.0f : 0.0f, 0.0f};
-    list->SetGraphicsRoot32BitConstants(1, 8, constants, 0);
+    // shaders/hud.hlsl: info (band, opacity, key, layout), mask (on, threshold, full layer, -),
+    // extra (the prompt line's share: only with the parts and the split's pair).
+    const float prompt = g_settings.layout == 1 && haveBeforeUi && promptShare > 0.0f
+                             ? (promptShare < 1.0f ? promptShare : 1.0f)
+                             : 0.0f;
+    const float constants[12] = {g_settings.band,   g_settings.opacity,
+                                 g_settings.key,    static_cast<float>(g_settings.layout),
+                                 haveBeforeUi ? 1.0f : 0.0f, g_settings.mask,
+                                 g_settings.fullLayer ? 1.0f : 0.0f, 0.0f,
+                                 prompt, 0.0f, 0.0f, 0.0f};
+    list->SetGraphicsRoot32BitConstants(1, 12, constants, 0);
     // Which way the HUD is cut, for the log when it changes.
     static int lastWay = -1;
     if (lastWay != (haveBeforeUi ? 1 : 0)) {
@@ -333,6 +342,15 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     list->DrawInstanced(3, 1, 0, 0);
     g_drawn = true;
+    g_promptShare = prompt;
+    // The prompt line's quad comes and goes (worldui::PromptLine), for the log.
+    static bool promptShown = false;
+    if (promptShown != (prompt > 0.0f)) {
+        promptShown = prompt > 0.0f;
+        Log("hud: the prompt line %s", promptShown
+                                           ? "on its quad (a fight, and Jin low on health or downed)"
+                                           : "off its quad");
+    }
     return true;
 }
 
@@ -357,11 +375,13 @@ bool RecordEyes(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     list->SetGraphicsRootDescriptorTable(0, after);
     list->SetGraphicsRootDescriptorTable(2, before);
     // shaders/hud.hlsl: info (band, the UI's share, no key, layout), mask (the split's pair,
-    // threshold, full layer, where: xr/WorldUi.h EyesMode).
+    // threshold, full layer, where: xr/WorldUi.h EyesMode), extra (no prompt line: the eyes
+    // never leave it out).
     const float share = weight > 1.0f ? 1.0f : weight;
-    const float constants[8] = {g_settings.band, share, 0.0f, static_cast<float>(g_settings.layout),
-                                1.0f, g_settings.mask, g_settings.fullLayer ? 1.0f : 0.0f, mode};
-    list->SetGraphicsRoot32BitConstants(1, 8, constants, 0);
+    const float constants[12] = {g_settings.band, share, 0.0f, static_cast<float>(g_settings.layout),
+                                 1.0f, g_settings.mask, g_settings.fullLayer ? 1.0f : 0.0f, mode,
+                                 0.0f, 0.0f, 0.0f, 0.0f};
+    list->SetGraphicsRoot32BitConstants(1, 12, constants, 0);
     list->SetPipelineState(g_eyePso);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     list->DrawInstanced(3, 1, 0, 0);
@@ -420,13 +440,21 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
                                   placed.orientation[2], placed.orientation[3]};
         quad->size = {placed.width, placed.height};
     };
-    // The parts need a quad each; a runtime that takes fewer layers gets the band.
+    // The parts need a quad each; a runtime that takes fewer layers gets the band. The prompt
+    // line is one more, while it is drawn and there is room.
     if (g_settings.layout == 1 && maxQuads >= hud::kParts) {
         const hud::Part* parts = hud::Parts();
         for (int i = 0; i < hud::kParts; ++i) {
             fill(&quads[i],
                  hud::PlacePart(g_settings, g_anchor, head, imageTanH, imageTanV, parts[i]),
                  parts[i].u0, parts[i].v0, parts[i].u1, parts[i].v1);
+        }
+        if (g_promptShare > 0.0f && maxQuads > hud::kParts) {
+            const hud::Part& line = hud::PromptPart();
+            fill(&quads[hud::kParts],
+                 hud::PlacePart(g_settings, g_anchor, head, imageTanH, imageTanV, line), line.u0,
+                 line.v0, line.u1, line.v1);
+            return hud::kParts + 1;
         }
         return hud::kParts;
     }

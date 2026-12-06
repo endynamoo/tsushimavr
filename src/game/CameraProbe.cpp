@@ -31,6 +31,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <sstream>
 #include <iterator>
 #include <string>
 #include <mutex>
@@ -55,6 +56,7 @@
 #include "game/CutsceneSkipGame.h"
 #include "game/GameSound.h"
 #include "game/MainMenuGame.h"
+#include "game/OccupationGame.h"
 #include "game/SkipProbeGame.h"
 #include "game/SkipSeekProbe.h"
 #include "game/FingerPose.h"
@@ -88,14 +90,19 @@
 #include "game/BodyCull.h"
 #include "game/ViewNear.h"
 #include "game/HitLog.h"
+#include "game/KageKubi.h"
+#include "game/KageKubiGame.h"
 #include "game/HorseSword.h"
 #include "game/GadgetCounts.h"
 #include "game/InfiniteArrows.h"
+#include "game/QuiverMesh.h"
+#include "game/InfiniteResolveGame.h"
 #include "game/MoreAttackers.h"
 #include "game/MoreEnemies.h"
 #include "game/MoveView.h"
 #include "game/EyeAnchor.h"
 #include "game/LeanBody.h"
+#include "game/EnemyDefendGame.h"
 #include "game/EnemyDodge.h"
 #include "game/RealHit.h"
 #include "game/CombatArbiter.h"
@@ -109,6 +116,7 @@
 #include "game/ReinFollow.h"
 #include "game/ReinMount.h"
 #include "game/RoomFollow.h"
+#include "game/MushinLayers.h"
 #include "game/RoomMove.h"
 #include "game/Sneak.h"
 #include "game/SneakNotice.h"
@@ -1809,7 +1817,9 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             finisher.SetSmooth(movesFree);
             // A pair of ours lets go faster than a finisher (the combat arbiter).
             const bool pairHolds = arbiter::CurrentOwner() == arbiter::Owner::Pair;
-            finisher.SetQuickLetGo(pairHolds);
+            // Mushin's strike too (the dive or X): the game's animation takes his arms and body
+            // at once, dash included (the owner, bouts 210 and 212: "more animation control").
+            finisher.SetQuickLetGo(pairHolds || realhit::MushinStrikeHolds());
             // And after the player's new swing broke out of it, his arms come back at once.
             finisher.SetQuickTakeBack(arbiter::BrokeOutLately());
             finisher.Update(HeroInFinisher(), riding != 0, dt);
@@ -1830,6 +1840,7 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             roommove::SetScene(riding == 0 && !climb.climbing() && !roll.rolling() &&
                                    !finisher.finishing(),
                                finisher.finishing() ? realhit::FinishTarget() : 0);
+            roommove::SetOnFoot(riding == 0 && !climb.climbing());
             // Nor while the game's move plays freely: room scale moved him in it (bout 65,
             // "room: STARTED" in a finisher); it catches up after.
             if (riding == 0 && !climb.climbing() && !roll.rolling() && !airborne &&
@@ -1875,6 +1886,12 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
         travel = heldTravel - rootHeading;
         follow = heldFollow;
         stance.walking = heldFollow;
+    }
+    if (realhit::JinIsDowned()) {  // the game's downed and revive animation has his body (bout 207)
+        stance.turn = 0.0f;
+        stance.stride = 0.0f;
+        stance.upright = 0.0f;
+        stance.control = 0.0f;
     }
     bool feetMoved = true;
     if (riding != 0 || !g_bodyTurnOn.load(std::memory_order_relaxed) ||
@@ -2207,23 +2224,20 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         in.valid[side] =
             read && valid[side] && nativedraw::ToLocal(wrists[side], scabbard, in.at[side]);
         // A press that starts within a gadget's reach (or on a taken gadget) is the gadget's
-        // until it is let go (bout 24: the gourd lost every press to the sword).
-        static bool gadgetPress[2] = {};
-        static bool gripWas[2] = {};
+        // until it is let go (bout 24: the gourd lost every press to the sword), and the left
+        // grip is never the scabbard's while the bow holds it (bout 208: both took one press).
+        // The tanto's press too (Tanto.h Choose: crouched, or clearly away from the hilt), and
+        // any right press while the tanto is out of its sheath and not lying where it fell: the
+        // hands are exclusive (Tanto.h KatanaMayBeTaken, bout 164).
+        static nativedraw::GripClaim claims[2];
         const bool held = xr::GripHeld(side);
-        if (held && !gripWas[side]) {
-            // The tanto's press too (Tanto.h Choose: crouched, or clearly away from the hilt),
-            // and any right press while the tanto is out of its sheath and not lying where it
-            // fell: the hands are exclusive (Tanto.h KatanaMayBeTaken, bout 164).
-            gadgetPress[side] = xr::GadgetHasGrip(side) ||
-                                (side == 1 && (g_tantoClaim.load(std::memory_order_relaxed) ||
-                                               g_tantoOut.load(std::memory_order_relaxed))) ||
-                                (side == 0 && (g_sheathClaim.load(std::memory_order_relaxed) ||
-                                               g_sheathHeld.load(std::memory_order_relaxed)));
-        }
-        gadgetPress[side] = gadgetPress[side] && held;
-        gripWas[side] = held;
-        in.grip[side] = held && !(side == 1 && realhit::JinIsDead()) && !gadgetPress[side];
+        const bool other = xr::GadgetHasGrip(side) ||
+                           (side == 1 && (g_tantoClaim.load(std::memory_order_relaxed) ||
+                                          g_tantoOut.load(std::memory_order_relaxed))) ||
+                           (side == 0 && (g_sheathClaim.load(std::memory_order_relaxed) ||
+                                          g_sheathHeld.load(std::memory_order_relaxed)));
+        const bool sword = claims[side].Update(held, other, side == 0 && xr::BowGripHeld());
+        in.grip[side] = sword && !(side == 1 && realhit::JinIsDead());
     }
     constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     in.valid[0] =
@@ -2231,6 +2245,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     in.thumb = xr::LeftStickHeld();
     in.asked = xr::StowAsked();
     in.gameMove = HeroInFinisher();  // the game's animation has the blade: no sheathing
+    in.fight = roommove::InFight();  // no put-away escape in a fight (bout 208)
     in.curve = g_swordCurve.load(std::memory_order_relaxed);
     in.aim = g_anchors.load(std::memory_order_relaxed);
     in.anchors = g_anchors.load(std::memory_order_relaxed);
@@ -2359,7 +2374,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     // 2026-12-04: "The blade should NOT kick up automatically"): in the standoff's wait the
     // kick does (L3 or the left stick pushed up, StandoffKick.h), shown as the thumb's push
     // (NativeDraw's koiguchi) with no draw behind it.
-    const bool click = in.thumb;
+    const bool click = in.thumb && !xr::RightStickHeld();  // both sticks: the jank mark
     const bool standoffStart = standoff::ThumbRest(
         last.hold[0], last.state == State::Stored || last.state == State::Sheathed, click);
     // mushin.txt: Mushin's kick outside standoffs pushes the hilt up the same way (MushinGame.h).
@@ -2392,6 +2407,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         mh.stickUp = hands.stickUp;
         mh.handSpeed = hands.handSpeed;
         mushin::Drive(g_mainImageBase, mh);
+        // Kage-Kubi (KageKubiGame.h): a right stick click with the tanto in the hand.
+        kagekubi::Drive(g_mainImageBase, HeroRiding() != 0);
     }
     if (out.scabbardDropped && !fallenScabbard.active()) {
         float model[16], place[16];
@@ -2422,6 +2439,35 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         nativedraw::Compose(in.blade, scabbard, model);
         nativedraw::Compose(model, root, place);
         const float* v = speed.velocity();
+        // On his death the sword flies out of his hand (the owner, bout 203: "I still held my
+        // katana when I died, it should fly out"): flung away from his body, up and out, on
+        // top of the hand's own speed; then the dice roll below decides if it sticks.
+        float flung[3] = {v[0], v[1], v[2]};
+        if (realhit::JinIsDead()) {
+            static uint32_t tossSeed = static_cast<uint32_t>(GetTickCount64()) | 1u;
+            tossSeed = tossSeed * 1664525u + 1013904223u;
+            const float r1 = static_cast<float>((tossSeed >> 8) & 0xFFFF) / 65535.0f;
+            const float r2 = static_cast<float>((tossSeed >> 20) & 0xFFF) / 4095.0f;
+            float away[2] = {place[12] - root[12], place[13] - root[13]};
+            float len = std::hypot(away[0], away[1]);
+            if (len < 5.0f) {  // the hand over his middle: along the blade instead
+                away[0] = place[0];
+                away[1] = place[1];
+                len = std::hypot(away[0], away[1]);
+            }
+            if (len > 1e-3f) {
+                const float turn = (r1 - 0.5f) * 1.2f;  // up to about 35 degrees either way
+                const float c = std::cos(turn), s = std::sin(turn);
+                const float x = away[0] / len, y = away[1] / len;
+                const float across = 220.0f + 180.0f * r2;  // cm/s
+                flung[0] += (x * c - y * s) * across;
+                flung[1] += (x * s + y * c) * across;
+            }
+            flung[2] += 260.0f + 120.0f * r1;
+            Log("drop: on his death the sword flies out of his hand at %.0f cm/s",
+                std::hypot(flung[0], flung[1], flung[2]));
+            v = flung;
+        }
         nativedrop::Body katana = nativedrop::kKatana;
         katana.point = g_bladeStick.load(std::memory_order_relaxed);
         const bool ok = fallen.Drop(place, v, root[14], katana);
@@ -4605,9 +4651,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     tanto::Reach reach;
     reach.katana = draw.reach[1];
     reach.katanaLimit = nativedraw::kReach[1];
-    reach.katanaFree = (draw.state == nativedraw::State::Stored ||
-                        draw.state == nativedraw::State::Sheathed) &&
-                       !draw.scabbardDropped && !draw.hold[1];
+    reach.katanaFree = nativedraw::HiltFree(draw);
     float handleAt[3]{};
     const float handlePlace[3] = {0.0f, 0.0f, handle};
     if (known && tracked[1]) {
@@ -5442,6 +5486,8 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     }
     g_leftControl.store(leftControl, std::memory_order_relaxed);
     if (!(control > 0.0f) && !(leftControl > 0.0f)) {
+        // Mushin's focus goes on without the hands (MushinGame.h Drive): its sound and hits.
+        mushin::Drive(g_mainImageBase, mushin::Hands{});
         return {};  // climbing or rolling: the game has his arms
     }
     ProbeReinJoints(joints, count, false);  // bout 139
@@ -5497,6 +5543,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             float error = 0.0f, lift = 0.0f;
             PoseOneArm(joints, count, 0, leftControl, torso, targets[0], &error, &lift);
         }
+        mushin::Drive(g_mainImageBase, mushin::Hands{});  // the focus goes on (see above)
         return {};
     }
     // The left hand as it will be drawn, like joint 513: X along the fingers, Z away from
@@ -8430,6 +8477,37 @@ bool ReadJin(uintptr_t view, uintptr_t* jin, uintptr_t* ignore) {
            body && ReadPointer(body + 0x40, ignore) && *ignore;
 }
 
+// Mushin's strike dash (MushinLayers.h DashZ, RoomMove.cpp): the ground under Jin, for the move's
+// hook to keep him a little over it. Two rays down, at where he will be and kLiftAhead along the
+// dash, from 60 cm over his feet (so a branch or a roof over him is not taken for the ground)
+// to 150 cm under them; the higher ground of the two, so he never dips into rising ground.
+void DashGround(uintptr_t ignore) {
+    float at[3] = {}, way = 0.0f;
+    if (!ignore || !groundray::CanCast() || !roommove::DashAim(at, &way)) {
+        return;
+    }
+    bool found = false;
+    float best = 0.0f;
+    for (int k = 0; k < 2; ++k) {
+        const float ahead = k ? mushinlayers::kLiftAhead : 0.0f;
+        const float x = at[0] + std::cos(way) * ahead;
+        const float y = at[1] + std::sin(way) * ahead;
+        const float from[3] = {x, y, at[2] + 60.0f};
+        const float to[3] = {x, y, at[2] - 150.0f};
+        float hit[3], normal[3];
+        int surface = -1;
+        if (groundray::CastSolid(from, to, ignore, groundray::kSolidFlag, hit, normal,
+                                 &surface) &&
+            std::isfinite(hit[2]) && (!found || hit[2] > best)) {
+            best = hit[2];
+            found = true;
+        }
+    }
+    if (found) {
+        roommove::SetDashGround(best);
+    }
+}
+
 // What the rays of the hands and of the sword found with groundray::CastHard: hard things
 // without the flag that they look for, such as metal ornaments. For the log.
 struct HardSeen {
@@ -9546,6 +9624,138 @@ bool ThingInModel(uintptr_t item, const float root[16], float out[3]) {
            nativedraw::ToLocal(world, root, out);
 }
 
+// ---------------------------------------------------------------------------------------
+// quiver_mesh.txt (QuiverMesh.h): Jin's quiver where the right grip takes arrows, and its
+// arrows as many as he has.
+
+std::mutex g_quiverMutex;
+quivermesh::Settings g_quiverSettings;  // the control thread's reading of the file
+// What the meshes draw in the quiver (MeasureBowReach, read by MeasureGadgets), in his model
+// space: the grab spot (the quiver's mouth), the quiver's up, a side for the arrows' circle.
+struct QuiverDraw {
+    bool known = false;
+    float spot[3] = {};
+    float axis[3] = {0.0f, 0.0f, 1.0f};
+    float side[3] = {1.0f, 0.0f, 0.0f};
+    int arrows = 0;  // how many are drawn
+    float lift = 0.0f;
+};
+QuiverDraw g_quiverDraw;
+
+quivermesh::Settings QuiverSettings() {
+    std::lock_guard lock(g_quiverMutex);
+    return g_quiverSettings;
+}
+
+int QuiverArrows(int* kind);  // with Jin's gadget counts, below
+
+// A carried thing's local position: +0x120 (QuiverMesh.h), the w after it left alone.
+constexpr uintptr_t kThingLocal = 0x120;
+constexpr uintptr_t kThingParent = 0x38;    // the entity it hangs on
+constexpr uintptr_t kThingAttached = 0xF4;  // a byte: on its parent's joint
+constexpr uintptr_t kParentJoints = 0x278;  // the parent's joint matrices, (joint + 1) * 0x40
+constexpr uint32_t kHidesBowAndQuiver = 0x1CF5301;  // the game's "Hide bow and quiver" option
+
+bool WriteLocal(uintptr_t item, const float local[3]) {
+    return WriteFloat(item + kThingLocal, local[0]) &&
+           WriteFloat(item + kThingLocal + 4, local[1]) &&
+           WriteFloat(item + kThingLocal + 8, local[2]);
+}
+
+// Puts the game's quiver (`item`, on `joint`) where its mouth is on the grab spot (`spot`, in
+// his model space; `root` his world matrix), or back where the game had it when `want` is
+// false. `axis` (his model space): the quiver's up, when it could be read.
+void MoveQuiver(uintptr_t item, uint32_t joint, const float root[16], const float spot[3],
+                bool want, const quivermesh::Settings& settings, float axis[3], bool* axisKnown) {
+    static quivermesh::Keeper keeper;
+    static uint64_t logged = 0;
+    static int lastWhy = -1;
+    *axisKnown = false;
+    uintptr_t parent = 0, joints = 0;
+    uint8_t attached = 0;
+    float local[3]{}, thing[16]{}, jointAt[16]{};
+    const bool readable =
+        item && joint == kBack && ReadPointer(item + kThingParent, &parent) && parent &&
+        ReadBytes(item + kThingAttached, &attached, 1) && attached &&
+        ReadFloats(item + kThingLocal, local, 3) && ReadFloats(item + 0x150, thing, 16) &&
+        nativesword::Rigid(thing) && ReadPointer(parent + kParentJoints, &joints) && joints &&
+        ReadFloats(joints + (static_cast<uintptr_t>(joint) + 1) * 0x40, jointAt, 16);
+    if (readable) {
+        // The quiver's up (its Z), turned into his model space.
+        for (int k = 0; k < 3; ++k) {
+            axis[k] = thing[8] * root[k * 4] + thing[9] * root[k * 4 + 1] +
+                      thing[10] * root[k * 4 + 2];
+        }
+        *axisKnown = std::isfinite(axis[0]) && std::isfinite(axis[1]) && std::isfinite(axis[2]);
+    }
+    const auto putBack = [&](const char* why) {
+        if (keeper.wrote() && keeper.item() == item && item) {
+            WriteLocal(item, keeper.own());
+            Log("quiver: the game's quiver put back where the game hangs it (%s)", why);
+        }
+        keeper.Forget();
+    };
+    if (!want || !readable) {
+        putBack(!want ? "quiver_mesh.txt off, move 0, or not the hip quiver"
+                      : "it cannot be read now");
+        if (want && lastWhy != 1) {
+            lastWhy = 1;
+            Log("quiver: the game's quiver (type 13) cannot be read: item %llX, joint %u, "
+                "attached %u; it is not moved",
+                static_cast<unsigned long long>(item), joint, attached);
+        } else if (!want) {
+            lastWhy = -1;
+        }
+        return;
+    }
+    if (keeper.Seen(item, local)) {
+        uint8_t hidden = 0;
+        const bool hideRead = ReadBytes(g_mainImageBase + kHidesBowAndQuiver, &hidden, 1);
+        Log("quiver: the game's quiver %llX on joint %u, its own local place (%.1f, %.1f, %.1f) "
+            "cm; the game's 'Hide bow and quiver' option (+0x%X) %s",
+            static_cast<unsigned long long>(item), joint, local[0], local[1], local[2],
+            kHidesBowAndQuiver,
+            !hideRead ? "cannot be read"
+            : hidden  ? "is ON: the game does not draw it (the mod's arrows still show)"
+                      : "is off");
+    }
+    float spotWorld[3], origin[3], next[3];
+    for (int k = 0; k < 3; ++k) {
+        spotWorld[k] = root[12 + k] + spot[0] * root[k] + spot[1] * root[4 + k] +
+                       spot[2] * root[8 + k];
+    }
+    const float up[3] = {thing[8], thing[9], thing[10]};
+    if (!quivermesh::Origin(spotWorld, up, settings.mouth, origin) ||
+        !quivermesh::LocalFor(jointAt, origin, next)) {
+        return;
+    }
+    if (!quivermesh::MoveOk(keeper.own(), next)) {
+        putBack("the move would be too far");
+        if (lastWhy != 2) {
+            lastWhy = 2;
+            Log("quiver: NOT moved: (%.1f, %.1f, %.1f) is more than %.0f cm from the game's own "
+                "(%.1f, %.1f, %.1f)",
+                next[0], next[1], next[2], quivermesh::kMostMove, keeper.own()[0],
+                keeper.own()[1], keeper.own()[2]);
+        }
+        return;
+    }
+    if (WriteLocal(item, next)) {
+        keeper.Wrote(next);
+    }
+    const uint64_t now = GetTickCount64();
+    if (lastWhy != 0 || now - logged >= 10000) {
+        const float d[3] = {next[0] - keeper.own()[0], next[1] - keeper.own()[1],
+                            next[2] - keeper.own()[2]};
+        Log("quiver: %s: its mouth (%.0f cm up its Z) on the grab spot (%.0f, %.0f, %.0f in "
+            "Jin), its local place (%.1f, %.1f, %.1f), %.1f cm from the game's own",
+            lastWhy != 0 ? "the game's quiver MOVED" : "moved", settings.mouth, spot[0],
+            spot[1], spot[2], next[0], next[1], next[2], quivermesh::Length(d));
+        lastWhy = 0;
+        logged = now;
+    }
+}
+
 // The anchors that what the grips take from his body hangs on (torsogadgets::AnchorFrame):
 // from `joints` 0 to 10 as posed (model space), the chest's axes, and the left hand as drawn
 // (`leftHand` like joint 513, or null: no wrist anchor). The gadgets, the bow's spot and the
@@ -9601,6 +9811,17 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
     static std::atomic<bool> spotsLogged{false};
     if (!config.on || !config.grips) {
         spotsLogged.store(false, std::memory_order_relaxed);
+        {
+            // No grips, no grab spot: the game's quiver goes back where the game hangs it.
+            uint32_t joint = 0;
+            float axis[3]{};
+            const float none[3]{};
+            bool axisKnown = false;
+            MoveQuiver(FindThing(kQuiverType, &joint), joint, root, none, false,
+                       QuiverSettings(), axis, &axisKnown);
+            std::lock_guard quiverLock(g_quiverMutex);
+            g_quiverDraw = QuiverDraw();
+        }
         std::lock_guard lock(g_bowMarksMutex);
         g_bowMarks = BowMarks();
         return;
@@ -9645,6 +9866,44 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
     }
     const uintptr_t quiverItem = FindThing(kQuiverType, &quiverJoint);
     const bool hip = grips.quiver == bowgrips::Quiver::Hip;
+    // quiver_mesh.txt (QuiverMesh.h): the game's quiver to the grab spot, its arrows as many
+    // as Jin has of the half bow's kind, and none left gives nothing.
+    {
+        const quivermesh::Settings quiverMesh = QuiverSettings();
+        float quiverAxis[3] = {0.0f, 0.0f, 1.0f};
+        bool quiverAxisKnown = false;
+        MoveQuiver(quiverItem, quiverJoint, root, quiverSpot,
+                   quiverMesh.on && quiverMesh.move && hip && quiverSpotKnown, quiverMesh,
+                   quiverAxis, &quiverAxisKnown);
+        int arrowKind = -1;
+        const int arrowsLeft = quiverMesh.on && hasQuiver ? QuiverArrows(&arrowKind) : -1;
+        reach.quiverEmpty = quivermesh::Empty(quiverMesh.on && hasQuiver, arrowsLeft);
+        static int loggedKind = -2, loggedLeft = -2;
+        if (quiverMesh.on && (arrowKind != loggedKind || arrowsLeft != loggedLeft)) {
+            Log("quiver: the half bow is set to %s arrows (craft item %d): %d left (-1 not "
+                "known)%s; %d drawn in the quiver",
+                quivermesh::ArrowKindName(arrowKind), arrowKind, arrowsLeft,
+                reach.quiverEmpty ? ": NONE, a grip at the quiver takes nothing" : "",
+                quivermesh::Shown(arrowsLeft, quiverMesh.arrows));
+            loggedKind = arrowKind;
+            loggedLeft = arrowsLeft;
+        } else if (!quiverMesh.on) {
+            loggedKind = loggedLeft = -2;
+        }
+        QuiverDraw shaft;
+        shaft.known = quiverMesh.on && hasQuiver && quiverSpotKnown;
+        std::memcpy(shaft.spot, quiverSpot, sizeof(shaft.spot));
+        if (quiverAxisKnown && hip) {
+            std::memcpy(shaft.axis, quiverAxis, sizeof(shaft.axis));
+        } else {
+            std::memcpy(shaft.axis, body.up, sizeof(shaft.axis));
+        }
+        std::memcpy(shaft.side, body.forward, sizeof(shaft.side));
+        shaft.arrows = quivermesh::Shown(arrowsLeft, quiverMesh.arrows);
+        shaft.lift = quiverMesh.lift;
+        std::lock_guard quiverLock(g_quiverMutex);
+        g_quiverDraw = shaft;
+    }
     const bool quiverKnown = hip && ThingInModel(quiverItem, root, quiver);
     if (valid[1] && hasQuiver) {
         reach.quiver = bowgrips::Measure(wrists[1], quiverKnown, quiver, quiverSpotKnown,
@@ -9657,10 +9916,8 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
         if (reach.quiver.spot >= 0.0f && (quiverCm < 0.0f || reach.quiver.spot < quiverCm)) {
             quiverCm = reach.quiver.spot;
         }
-        const bool sheathed = draw.state == nativedraw::State::Stored ||
-                              draw.state == nativedraw::State::Sheathed;
-        reach.hiltFirst =
-            bowgrips::HiltFirst(sheathed && draw.inReach[1], draw.reach[1], quiverCm);
+        reach.hiltFirst = bowgrips::HiltFirst(nativedraw::HiltFree(draw) && draw.inReach[1],
+                                              draw.reach[1], quiverCm);
         reach.bowInFront =
             valid[0] && bowgrips::InFront(body, bowgrips::kBowSpot, gripsAt[0], true);
         reach.quiverInFront =
@@ -9933,6 +10190,79 @@ int JinCraftCount(int kind) {
     return gadgetcounts::Sane(read, count);
 }
 
+// The half bow's arrow kind (quiver_mesh.txt, QuiverMesh.h): the inventory's equipped-ammo
+// setter, followed once at its place or by its signature; its save-slot test must read the
+// count path's byte.
+const quivermesh::EquipPath& EquipPath() {
+    static const quivermesh::EquipPath path = [] {
+        quivermesh::EquipPath found;
+        uint32_t textBegin = 0, textSize = 0;
+        if (!CountReadFound() || !ImageText(&textBegin, &textSize)) {
+            Log("quiver: the half bow's arrow kind NOT found (no count path): every arrow is "
+                "drawn and the quiver always gives one");
+            return found;
+        }
+        const auto fetch = [&](uint32_t rva, size_t size) -> const uint8_t* {
+            if (rva < textBegin || static_cast<uint64_t>(rva) + size >
+                                       static_cast<uint64_t>(textBegin) + textSize) {
+                return nullptr;
+            }
+            return reinterpret_cast<const uint8_t*>(g_mainImageBase + rva);
+        };
+        const char* how = "at its place";
+        if (!quivermesh::FollowEquip(quivermesh::kEquipSet, fetch, CountPath(), found)) {
+            how = "by its signature";
+            sigs::Pattern pattern;
+            size_t where[2] = {};
+            const size_t n =
+                sigs::Parse(quivermesh::kEquipSetPattern, pattern)
+                    ? sigs::FindAll(reinterpret_cast<const uint8_t*>(g_mainImageBase + textBegin),
+                                    textSize, pattern, where, 2)
+                    : 0;
+            if (n == 1) {
+                quivermesh::FollowEquip(textBegin + static_cast<uint32_t>(where[0]), fetch,
+                                        CountPath(), found);
+            }
+        }
+        if (found.found) {
+            Log("quiver: the half bow's arrow kind found through the equipped-ammo setter +0x%X "
+                "(%s): the inventory +0x%X, bank +0x%X when the byte +0x%X is %u, else +0x%X, "
+                "then +0x%X + gear kind %d * 4",
+                found.setter, how, found.inventory, found.bankTrue, found.slotByte,
+                found.slotValue, found.bankElse, found.table, quivermesh::kHalfBow);
+        } else {
+            Log("quiver: the half bow's arrow kind NOT found (the equipped-ammo setter has other "
+                "bytes): every arrow is drawn and the quiver always gives one");
+        }
+        return found;
+    }();
+    return path;
+}
+
+// The craft item kind of the arrows the half bow is set to, or -1 if it cannot be read.
+int HalfBowArrowKind() {
+    const int slot = CountSlot();
+    const quivermesh::EquipPath& path = EquipPath();
+    if (slot < 0 || !path.found) {
+        return -1;
+    }
+    int32_t value = -1;
+    const uint32_t at = quivermesh::EquippedAt(path, static_cast<uint8_t>(slot),
+                                               quivermesh::kHalfBow);
+    const bool read = at != 0 && ReadBytes(g_mainImageBase + at, &value, 4);
+    return quivermesh::ArrowKind(read, value);
+}
+
+// How many arrows Jin has of the kind the half bow is set to (the HUD's count), -1 not known.
+// `kind`: that kind, -1 not known.
+int QuiverArrows(int* kind) {
+    const int k = HalfBowArrowKind();
+    if (kind) {
+        *kind = k;
+    }
+    return k >= 0 ? JinCraftCount(k) : -1;
+}
+
 // Jin's counts of the gadgets the mod draws, logged on the first read, on each load (a new
 // Jin) and on each change (a throw, a pickup, a purchase, a load's copy from the save). Pose
 // thread. Logs only.
@@ -10195,6 +10525,22 @@ void OnAmmoLaunch(SafetyHookContext& ctx) {
     const uintptr_t ammo = static_cast<uintptr_t>(ctx.rcx);
     const bool probe = g_gadgetProbe.load(std::memory_order_relaxed);
     const uint64_t now = GetTickCount64();
+    // Kage-Kubi's smoke bomb (KageKubiGame.h): its flight turned onto the enemy it cut, so the
+    // smoke rises on him (it sets off where the bomb is: RE-NOTES "Where a bomb sets off").
+    if (float to[3]; ammo && kagekubi::TakeSmokeLaunch(now, to)) {
+        uintptr_t vt = 0;
+        float from[3]{}, gravity[3]{};
+        bool turned = false;
+        if (ReadPointer(ammo, &vt) && AmmoClassName(vt) && ReadFloats(ammo + 0x640, from, 3) &&
+            ReadFloats(ammo + kAmmoGravity, gravity, 3)) {
+            float v[3];
+            const float gz = gravity[2] < -1.0f ? gravity[2] : -980.0f;
+            turned = kagekubi::Lob(from, to, gz, kagekubi::kLobSeconds, v) &&
+                     SetAmmoVelocity(ammo, vt, v) && WriteInt32(ammo + 0x730, 0);
+        }
+        kagekubi::NoteSmokeLaunched(now, turned);
+        return;
+    }
     xr::GadgetThrow thrown = xr::LastGadgetThrow();
     // Within 1.5 s of a throw's RB, and not while the bow is up (its arrows are its own).
     const bool fresh = thrown.tick != 0 && now >= thrown.tick && now - thrown.tick <= 1500 &&
@@ -11327,7 +11673,38 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 shown[count++] = mesh;
             }
         }
-        if (count != lastCount || static_cast<int>(held[0]) != lastHeld[0] ||
+        // The quiver's arrows (quiver_mesh.txt, QuiverMesh.h): as many as Jin has (at most the
+        // file's `arrows`), standing in its mouth at the grab spot; none when he has none.
+        if (meshes) {
+            QuiverDraw quiverDraw;
+            {
+                std::lock_guard quiverLock(g_quiverMutex);
+                quiverDraw = g_quiverDraw;
+            }
+            for (int i = 0; quiverDraw.known && i < quiverDraw.arrows &&
+                            count < gadgetmesh::kMostShown;
+                 ++i) {
+                quivermesh::Arrow arrow;
+                if (!quivermesh::ArrowAt(i, quiverDraw.arrows, quiverDraw.spot, quiverDraw.axis,
+                                         quiverDraw.side, quiverDraw.lift, &arrow)) {
+                    break;
+                }
+                gadgetmesh::Placed mesh;
+                mesh.shape = gadgetmesh::kArrowShaft;
+                for (int k = 0; k < 3; ++k) {
+                    mesh.origin[k] = arrow.at[k];
+                    mesh.z[k] = arrow.z[k];
+                    mesh.x[k] = arrow.x[k];
+                }
+                // y = z x x, so x, y, z turn as the shape's own axes.
+                mesh.y[0] = arrow.z[1] * arrow.x[2] - arrow.z[2] * arrow.x[1];
+                mesh.y[1] = arrow.z[2] * arrow.x[0] - arrow.z[0] * arrow.x[2];
+                mesh.y[2] = arrow.z[0] * arrow.x[1] - arrow.z[1] * arrow.x[0];
+                PlacedToWorld(world, &mesh);
+                shown[count++] = mesh;
+            }
+        }
+        if (count != lastCount ||static_cast<int>(held[0]) != lastHeld[0] ||
             static_cast<int>(held[1]) != lastHeld[1]) {
             Log("gadget meshes: %d shown (and %d of his body's occluders)%s%s%s",
                 count - occluders - capped, occluders, meshes ? "" : " (no_gadget_meshes.txt)",
@@ -12725,8 +13102,27 @@ void CheckGadgetCount(const SafetyHookContext& ctx) {
         same ? "the same dword" : "NOT the same: the gadgets' counts read wrong");
 }
 
+// Kage-Kubi's smoke bomb (`smoke cost 0`): the throw's spend is not written while its drop
+// runs (KageKubiGame.h KeepSmokeCount). True when it kept the count.
+bool KeepKageSmoke(SafetyHookContext& ctx) {
+    if (static_cast<int>(ctx.rbp) != kagekubi::kCraftSmoke) {
+        return false;
+    }
+    const int was = static_cast<int>(static_cast<uint32_t>(ctx.rcx));
+    const int wanted = static_cast<int>(static_cast<uint32_t>(ctx.rsi));
+    const int keep = kagekubi::KeepSmokeCount(was, wanted);
+    if (keep == wanted) {
+        return false;
+    }
+    ctx.rsi = (ctx.rsi & ~0xFFFFFFFFull) | static_cast<uint32_t>(keep);
+    return true;
+}
+
 void OnArrowCount(SafetyHookContext& ctx) {
     CheckGadgetCount(ctx);
+    if (KeepKageSmoke(ctx)) {
+        return;
+    }
     KeepArrows(ctx, false);
 }
 void OnArrowSpilled(SafetyHookContext& ctx) { KeepArrows(ctx, true); }
@@ -13075,6 +13471,9 @@ void OnSetPose(SafetyHookContext& ctx) {
     // main_menu.txt (dev): the title menu's labels are changed only while the menu camera is up.
     mainmenu::NoteImage(kind == CameraKind::Player,
                         kind == CameraKind::Scripted && site == kMenuReturn);
+    // occupation_dump.txt, crunch_occupy.txt (dev): read and request on the game's thread.
+    occupation::NoteImage(kind == CameraKind::Player,
+                          kind == CameraKind::Scripted && site == kMenuReturn);
     // The game's own sounds for the focus (GameSound.h), started and ended on the game's thread.
     gamesound::Tick();
     g_lastView.store(view, std::memory_order_relaxed);
@@ -13383,6 +13782,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         TouchSwordWorld(bodyHero ? view : 0, centre, now);
         uintptr_t jin = 0, ignore = 0;
         const bool jinKnown = ReadJin(bodyHero ? view : 0, &jin, &ignore);
+        DashGround(jinKnown ? ignore : 0);
         hitlog::Sample(jinKnown ? jin : 0);
         hitlog::WatchTags();
         hitlog::AimScan(jinKnown ? jin : 0);
@@ -13796,6 +14196,8 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
     }
     const bool cutscene = g_povRunActive.load(std::memory_order_relaxed);
     SteadyDiagnose(owner, set, cutscene);
+    // Mushin's gust (mushin_wind.txt, MushinWind.h): the world's wind, while one runs.
+    mushin::ApplyWind(set);
     const bool inEyes = cutscene && CutscenePovActive();
     if (steady::ForceEye(g_cutsceneDof.load(std::memory_order_relaxed), cutscene, inEyes)) {
         const steady::Applied eye = steady::ApplyPins(set, steady::kEyePins, steady::kEyePinCount);
@@ -16050,6 +16452,16 @@ void ControlThread() {
             }
             enemydodge::Set(on, chance, cooldown, ruleType);
         }
+        {
+            // enemy_defend.txt: real hits count toward the enemies' decision to defend (on with
+            // no file; "off", "game" or the most real hits; EnemyDefend.h).
+            std::ifstream file(g_dir + L"enemy_defend.txt");
+            std::string text;
+            if (file) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            }
+            enemydefend::Set(enemydefend::Parse(text, static_cast<bool>(file)));
+        }
         realhit::SetAimTarget(GetFileAttributesW((g_dir + L"aim_target.txt").c_str()) !=
                               INVALID_FILE_ATTRIBUTES);
         realhit::SetPairReact(GetFileAttributesW((g_dir + L"pair_react.txt").c_str()) !=
@@ -16227,6 +16639,48 @@ void ControlThread() {
             }
             mushin::SetSettings(exists, text);
         }
+        // mushin_wind.txt: the focus's gust of the game's wind and the breath (MushinWind.h);
+        // on without it, "off" or its words on any line.
+        {
+            std::ifstream file(g_dir + L"mushin_wind.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            mushin::SetWindSettings(exists, text);
+        }
+        // mushin_layers.txt: which systems keep real time in Mushin's focus (MushinLayers.h);
+        // the defaults without it (Jin, the wind and the leaves real, the rest slowed).
+        {
+            std::ifstream file(g_dir + L"mushin_layers.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            mushin::SetLayers(exists, text);
+        }
+        // kage_kubi.txt: Kage-Kubi, the tanto's blink and cut (KageKubiGame.h,
+        // docs/KAGE-KUBI.md). A development switch: on with no file, "off" in it turns it off.
+        {
+            std::ifstream file(g_dir + L"kage_kubi.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            kagekubi::SetSettings(exists, text);
+        }
         // Mushin is locked only on a new game: the owner wants it to come after the first
         // mission's flashback teaches the standoff. A new game is told by the intro's big
         // battle (HordeBigBattle, Komoda beach) being fought before any standoff this session;
@@ -16244,7 +16698,8 @@ void ControlThread() {
                 locked = true;
                 Log("Mushin: locked (a new game: the intro battle) until Jin's first standoff");
             }
-            mushin::SetUnlocked(!locked);
+            // The owner, bout 208: Mushin must be there to rely on; the new-game lock is off.
+            mushin::SetUnlocked(true);
         }
         // no_guard_cut.txt: real hits no longer cut through enemies' guards (still in Mushin).
         mushin::SetGuardCut(GetFileAttributesW((g_dir + L"no_guard_cut.txt").c_str()) ==
@@ -16493,6 +16948,45 @@ void ControlThread() {
             }
             xr::SetBowGrips(grips);
         }
+        // quiver_mesh.txt (QuiverMesh.h): the game's quiver where the right grip takes arrows,
+        // its arrows as many as Jin has, and none left gives nothing. On with the file.
+        {
+            const bool exists = GetFileAttributesW((g_dir + L"quiver_mesh.txt").c_str()) !=
+                                INVALID_FILE_ATTRIBUTES;
+            std::string text;
+            if (exists) {
+                std::ifstream file(g_dir + L"quiver_mesh.txt");
+                std::ostringstream all;
+                all << file.rdbuf();
+                text = all.str();
+            }
+            const quivermesh::Settings next = quivermesh::Parse(exists, text);
+            quivermesh::Settings was;
+            {
+                std::lock_guard lock(g_quiverMutex);
+                was = g_quiverSettings;
+                g_quiverSettings = next;
+            }
+            static bool loggedQuiver = false;
+            if (!loggedQuiver || next.on != was.on || next.move != was.move ||
+                next.mouth != was.mouth || next.arrows != was.arrows || next.lift != was.lift) {
+                loggedQuiver = true;
+                if (next.on) {
+                    Log("quiver: quiver_mesh.txt ON: the game's quiver %s; up to %d arrows drawn "
+                        "in it, as many as Jin has of the half bow's kind (%.0f cm lift); none "
+                        "left: a grip at the quiver takes nothing (a short empty buzz)",
+                        next.move ? "moved so its mouth is on the grab spot" : "left where the "
+                                                                                "game hangs it",
+                        next.arrows, next.lift);
+                    if (next.move) {
+                        Log("quiver: its mouth is %.0f cm up its own Z from its origin", next.mouth);
+                    }
+                } else {
+                    Log("quiver: quiver_mesh.txt off: the game's quiver where the game hangs it, "
+                        "no arrows drawn, and the quiver always gives one");
+                }
+            }
+        }
         // torso_gadgets.txt: gadgets taken from places on Jin's body with the grips
         // (TorsoGadgets.h). "<reach cm> <throw m/s> <unused, was the drink's s> <heal 0 D-pad
         // up / 1 down / 2 left / 3 right> <mouth cm> <aim 0 the game's / 1 along the hand>
@@ -16576,6 +17070,19 @@ void ControlThread() {
                     Log("bow: infinite arrows off (arrows are spent again)");
                 }
             }
+        }
+        // infinite_resolve.txt: Jin's Resolve stays at its maximum (InfiniteResolve.h): the
+        // setter's hook refuses every spend, and the top-up fills it after a load. Removed, it
+        // is spent again.
+        {
+            std::ifstream file(g_dir + L"infinite_resolve.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                std::getline(file, text, '\0');
+            }
+            infiniteresolve::SetFile(exists, text);
+            infiniteresolve::TopUp(g_mainImageBase);
         }
         // arrow_deflect.txt: "<radius cm> <lead s> <perfect lead s> <swat cm/s> <perfect
         // cm/s>", each optional. The blade swatting at an arrow presses LB just before it
@@ -17173,6 +17680,8 @@ void ControlThread() {
         skipseek::ReadSwitch(g_dir);  // skip_seek.txt: the timeline probe (dev)
         skipprobe::ReadSwitch(g_dir);  // skip_probe.txt: the game's own skip, caught (dev)
         mainmenu::ReadSwitch(g_dir);   // main_menu.txt: the title menu cut down (dev)
+        // occupation_dump.txt, crunch_occupy.txt: the Big Crunch's occupation (dev, Occupation.h)
+        occupation::ReadSwitch(g_dir);
         // cutscene_arms.txt: "<share> [<calm cm/s> <busy cm/s>]", the player's share of Jin's
         // calm arms in a cutscene from his eyes (0 is off). No file: the defaults (0.5).
         {
@@ -17379,6 +17888,8 @@ void Start(const std::wstring& moduleDir) {
         g_arrowSpilledHook = {};
         Log("bow: the arrow counts NOT hooked (other bytes); infinite_arrows.txt does nothing");
     }
+    // Optional (infinite_resolve.txt): the game's Resolve setter (InfiniteResolveGame.h).
+    infiniteresolve::Install(reinterpret_cast<uintptr_t>(base));
     // Jin's gadget counts (torso_gadgets.txt): found now, so the log says it at the start.
     CountPath();
 
@@ -17395,6 +17906,9 @@ void Start(const std::wstring& moduleDir) {
                     sizeof(steady::kBlendDoneBytes)) == 0) {
         g_steadyHook = safetyhook::create_mid(base + steady::kBlendDoneOffset, &OnSteadyBlend);
     }
+    // Optional (MushinLayers.h): the systems' time steps that keep real time in Mushin's focus.
+    // Each site's bytes are checked; they do nothing outside the focus.
+    mushin::InstallLayers(reinterpret_cast<uintptr_t>(base));
     // Optional (ViewNear.h): the near plane of the mod's views.
     if (std::memcmp(base + viewnear::kSetNearOffset, viewnear::kSetNearBytes,
                     sizeof(viewnear::kSetNearBytes)) == 0) {
@@ -17430,6 +17944,8 @@ void Start(const std::wstring& moduleDir) {
     roommove::Install(reinterpret_cast<uintptr_t>(base));
     realhit::Install(reinterpret_cast<uintptr_t>(base));
     enemydodge::Install(reinterpret_cast<uintptr_t>(base));
+    // Before fakeattack: plan_probe.txt's hook takes the start of the same function.
+    enemydefend::Install(reinterpret_cast<uintptr_t>(base));
     blockhit::Install(reinterpret_cast<uintptr_t>(base));
     arrows::Install(reinterpret_cast<uintptr_t>(base));
     // Before the hit log: its probes patch the start of +0xB164A0, which this checks.
@@ -17502,6 +18018,7 @@ void Stop() {
     roommove::Remove();
     realhit::Remove();
     enemydodge::Remove();
+    enemydefend::Remove();
     blockhit::Remove();
     hitlog::Remove();
     fakeattack::Remove();
@@ -17509,6 +18026,7 @@ void Stop() {
     attackers::Remove();
     enemies::Remove();
     sneak::RemoveNotice();
+    infiniteresolve::Remove();
 }
 
 bool TopUpGadget(int item) {
@@ -17528,6 +18046,22 @@ bool TopUpGadget(int item) {
     Log("gadgets: the %s count was 0: %s (infinite_arrows.txt says all ammo)",
         torsogadgets::Noun(static_cast<torsogadgets::Item>(item)),
         ok ? "set to 1, so RB can throw it" : "could NOT be set");
+    return ok;
+}
+
+int SmokeBombCount() {
+    return g_mainImageBase ? JinCraftCount(kagekubi::kCraftSmoke) : -1;
+}
+
+bool GiveSmokeBomb() {
+    const uintptr_t at = g_mainImageBase ? JinCraftCountAt(kagekubi::kCraftSmoke) : 0;
+    int32_t count = -1;
+    if (!at || !ReadBytes(at, &count, 4) || count != 0) {
+        return false;
+    }
+    const bool ok = WriteInt32(at, 1);
+    Log("%s: smoke: Jin had no smoke bomb: %s (smoke cost 0)", kagekubi::kName,
+        ok ? "one given, so RB throws it" : "one could NOT be given");
     return ok;
 }
 

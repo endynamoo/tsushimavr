@@ -76,8 +76,9 @@ void TestTable() {
     // for the alpha the owner's five camera and stereo files, and not infinite_arrows.txt;
     // and standoffs.txt and blade_wipe.txt (on by default, the owner's rule); prop_hits.txt (2026-12-04).
     // intro_horde.txt (2026-12-04, on by default: the owner's rule). tanto.txt (2026-12-04).
-    // mushin.txt (2026-12-04, Mushin: on by default, the owner's rule).
-    Check("table: the tested settings", tested == 41);
+    // mushin.txt (2026-12-04, Mushin: on by default, the owner's rule). quiver_mesh.txt
+    // (2026-12-06, on by default: the owner's rule).
+    Check("table: the tested settings", tested == 42);
     for (const wchar_t* file : {L"anchors.txt", L"open_hand.txt", L"fingers.txt", L"hand_touch.txt",
                                 L"self_touch.txt", L"room_scale.txt", L"real_hits.txt",
                                 L"physical_blocks.txt", L"stereo_on.txt"}) {
@@ -135,6 +136,14 @@ void TestDebug() {
     }
     Check("debug: a delay to try is not a diagnostic", !FindDebug(L"pose_latency.txt") &&
                                                            InList(DevSwitches(), L"pose_latency.txt"));
+    // Mushin's gust of the game's wind (MushinWind.h): on without the file, so a development
+    // switch (its words tune it, "off" turns it off), not a setting or a diagnostic.
+    Check("dev: mushin_wind.txt", InList(DevSwitches(), L"mushin_wind.txt") &&
+                                      !FindDebug(L"mushin_wind.txt") && !Find(L"mushin_wind.txt"));
+    // Mushin's layers (MushinLayers.h): the defaults without the file, so a development switch.
+    Check("dev: mushin_layers.txt", InList(DevSwitches(), L"mushin_layers.txt") &&
+                                        !FindDebug(L"mushin_layers.txt") &&
+                                        !Find(L"mushin_layers.txt"));
     // The presets.
     Check("presets: four", DebugPresets().size() == 4);
     for (const DebugPreset& p : DebugPresets()) {
@@ -207,10 +216,10 @@ void TestFiles() {
               FromFile(s, FileWanted(s, Default(s)), FileText(s, Default(s))).on == Default(s).on);
     }
     // The tested files are the defaults: as many as the table marks tested (40 for the alpha:
-    // tanto.txt and Mushin).
+    // tanto.txt and Mushin; quiver_mesh.txt).
     size_t testedCount = 0;
     for (const Setting& s : Settings()) testedCount += s.tested ? 1 : 0;
-    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 41);
+    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 42);
     Check("defaults: no file means the mod's own off, not the default",
           !FromFile(on, false, "").on && Default(on).on);
 
@@ -948,6 +957,9 @@ void TestSource(const char* root) {
     Check("source: the mod reads skip_splash.txt", found.count("skip_splash.txt") == 1);
     Check("source: the uninstall script removes skip_splash.txt",
           uninstall.find("'skip_splash.txt'") != std::string::npos);
+    Check("source: the mod reads kage_kubi.txt", found.count("kage_kubi.txt") == 1);
+    Check("source: the uninstall script removes kage_kubi.txt",
+          uninstall.find("'kage_kubi.txt'") != std::string::npos);
     // The frozen tutorial's buttons (FreezePrompt.h) have no switch file: nothing to ship or remove.
     const std::string freeze = ReadAll(fs::path(root) / "src" / "xr" / "FreezePrompt.h");
     Check("source: FreezePrompt.h found", !freeze.empty());
@@ -1047,10 +1059,39 @@ void TestSplashSkip() {
     bool dev = false;
     for (const wchar_t* d : DevSwitches()) dev = dev || std::wcscmp(d, L"skip_splash.txt") == 0;
     Check("splash: skip_splash.txt is a development switch", dev);
+    // Kage-Kubi (kage_kubi.txt, game/KageKubiGame.cpp): on with no file, the same kind of switch.
+    bool kage = false;
+    for (const wchar_t* d : DevSwitches()) kage = kage || std::wcscmp(d, L"kage_kubi.txt") == 0;
+    Check("kage-kubi: kage_kubi.txt is a development switch", kage);
+    Check("kage-kubi: not a diagnostic", FindDebug(L"kage_kubi.txt") == nullptr);
+    for (const Setting& s : Settings()) {
+        Check("kage-kubi: not a setting", std::wcscmp(s.file, L"kage_kubi.txt") != 0);
+    }
     Check("splash: not a diagnostic", FindDebug(L"skip_splash.txt") == nullptr);
     for (const Setting& s : Settings()) {
         Check("splash: not a setting", std::wcscmp(s.file, L"skip_splash.txt") != 0);
     }
+}
+
+// The title's background in the Legends red (title_background.txt,
+// game/TitleBackgroundGame.cpp): legends with no file, so a player's install never needs one
+// and the launcher never writes it; "game" in it, by hand, keeps the game's background. A
+// development switch, never a setting or a diagnostic. Its pipeline's off file is the mod's
+// own, as the other overlays' (core/LaunchProgress.h).
+void TestTitleBackground() {
+    bool dev = false;
+    for (const wchar_t* d : DevSwitches()) dev = dev || std::wcscmp(d, L"title_background.txt") == 0;
+    Check("title background: title_background.txt is a development switch", dev);
+    Check("title background: not a diagnostic", FindDebug(L"title_background.txt") == nullptr);
+    for (const Setting& s : Settings()) {
+        Check("title background: not a setting", std::wcscmp(s.file, L"title_background.txt") != 0);
+    }
+    bool pipeline = false;
+    for (const tsv::progress::OverlayPipeline& p : tsv::progress::kOverlayPipelines) {
+        pipeline = pipeline || (std::string(p.name) == "title_grade" &&
+                                std::wcscmp(p.offFile, L"no_title_grade_pipeline.txt") == 0);
+    }
+    Check("title background: its pipeline can be left out like the other overlays", pipeline);
 }
 
 int main(int argc, char** argv) {
@@ -1072,6 +1113,7 @@ int main(int argc, char** argv) {
     TestNewDefaults();
     TestNoProbesShipped();
     TestSplashSkip();
+    TestTitleBackground();
 #ifdef TSUSHIMAVR_SOURCE_DIR
     TestSource(argc > 1 ? argv[1] : TSUSHIMAVR_SOURCE_DIR);
 #else

@@ -56,8 +56,17 @@ inline bool JinDead(bool lifeRead, int32_t life, float health) {
 // Mushin: the dash strike out of Mushin's focus (Mushin.h): X aimed at the nearest enemy in
 // front, the two pulled together (the dash), and it always lands (the player's hit after a
 // miss, made once Jin's move is over), with the game's time slowed (so its times are long).
+// KageKubi: the tanto's blink (KageKubi.h): Jin pulled to the nearest enemy in front in a
+// black-out, then X (or Y, `pair heavy`) aimed at him with his health lowered so that it kills;
+// it always lands too (the player's killing hit after a miss), in the world's own time.
+// MushinDive: Mushin's strike as the game's dive (Mushin.h StrikeMove::Dive): no X, the mod asks
+// the perfect dodge's dash strike itself, aimed at the enemy; X (Kind::Mushin) if it does not
+// start. Jin moves by himself in it (the roommove dash still closes the gap).
 enum class Kind { Finisher, Counter, DodgeDash, Standoff, Execution, EndSuffering, Assassination,
-                  Mushin };
+                  Mushin, KageKubi, MushinDive };
+
+// The kinds that are Mushin's strike (the late hit makes them always land).
+inline bool IsMushin(Kind kind) { return kind == Kind::Mushin || kind == Kind::MushinDive; }
 
 // Jin's action (uint32, the same value twice, at +0x16D0 and +0x16D4): it goes up when he
 // starts something new, such as the attack of X (0x3C7 to 0x40C in the 55 ms after one
@@ -80,7 +89,8 @@ inline constexpr uint32_t kLetGoHoldMs = 1400;
 // and the dash strike come in the game's slow motion just after a parry or a dodge, and
 // all of them landed; ending the suffering is left as it was.
 inline bool GuardStopsX(Kind kind, bool lbDown, uint64_t sinceLetGoMs) {
-    if (kind != Kind::Finisher && kind != Kind::Execution && kind != Kind::Mushin) {
+    if (kind != Kind::Finisher && kind != Kind::Execution && kind != Kind::Mushin &&
+        kind != Kind::KageKubi) {
         return false;
     }
     return lbDown || sinceLetGoMs < kAfterGuardMs;
@@ -120,10 +130,20 @@ inline Profile ProfileOf(Kind kind) {
         // The tanto's (Tanto.h). The game takes Jin to the enemy by itself, and its kill comes
         // late in a long animation: not measured yet (docs/TANTO.md). kLongestMs ends it.
         case Kind::Assassination: return {"assassination", 1800, 1600, false, 0, 1200, 2400};
-        // In the focus's slowed time (x0.3 by default) X's attack lands about 3 times later
-        // in real time than the finisher's 0.25 s, and the pull is the dash: it may cross 8 m.
-        // No early "nothing started" check: Jin's action changes slowed too.
-        case Kind::Mushin: return {"Mushin dash strike", 2000, 1600, true, 0, 1200, 2400};
+        // Mushin's X: the pull is the dash, it may cross 8 m. No early "nothing started" check.
+        // Bout 212 (Jin at his real speed in the focus since bout 165): X landed 297 to 875 ms
+        // after X; the 2 s wait of the old x0.3 focus held every miss 2 s. Stretched by Start's
+        // `stretch` when Jin is slowed with the world (Mushin.h MoveStretch).
+        // The finisher's X from 1.1 to 1.6 m in front of him (the blink's arrival), in the
+        // world's own time: a little more than the finisher to land, and its "nothing started".
+        case Kind::KageKubi: return {"Kage-Kubi cut", 800, 1600, true, 150, 1200, 2400};
+        case Kind::Mushin: return {"Mushin dash strike", 1200, 1000, true, 0, 600, 1600};
+        // The dodge's dash strike asked by the mod: it started in the frame of its ask and hit
+        // 337 ms later (bout 108), at Jin's own speed (Mushin keeps him at real speed; the
+        // times are stretched by GameMove::Start's `stretch` when he is slowed). Its start is
+        // checked: an ask the game refused changed nothing, and X goes instead. 1.2 s to land,
+        // as the roommove dash may need 0.35 s to close 8 m first. After it, as the dash strike.
+        case Kind::MushinDive: return {"Mushin dive strike", 1200, 1000, false, 300, 600, 1600};
     }
     return {"move", 450, 700, true, 0, 0, 0};
 }
@@ -181,10 +201,23 @@ inline constexpr uintptr_t kMoveStateOffset = 0x500;
 inline constexpr int32_t kMoveStateUnknown = -2;
 inline constexpr uint32_t kMoveOverMs = 150;
 inline constexpr uint32_t kMoveOverFloorMs = 400;
+// Mushin's strike, after its hit: his body is the game's at least this long (then as his move
+// ends), so the hit's follow-through plays before the chain's next strike may start.
+inline constexpr uint32_t kMushinAfterMs = 250;
 
+// Mushin's strikes too (bout 210: his X's move ended at state -1 1.8 s after X, and the body was
+// held 0.2 s more for nothing; the late hit then waited another 0.4 s).
 inline bool EndsWithJinsMove(Kind kind) {
-    return kind == Kind::Finisher || kind == Kind::Counter || kind == Kind::DodgeDash;
+    return kind == Kind::Finisher || kind == Kind::Counter || kind == Kind::DodgeDash ||
+           IsMushin(kind);
 }
+
+// A hit the game itself made by Jin (the damage step's request, not one of the mod's: those carry
+// flag 0x10000000) is the move landing, whatever it did to his health. Bout 108: the dash strike
+// hit another enemy than the one watched, and was taken for a miss; a blocked hit leaves his
+// health as it was. `onTarget`: on the move's own target.
+inline constexpr uint32_t kModHitFlag = 0x10000000;
+inline bool GameOwnHit(uint32_t flags) { return (flags & kModHitFlag) == 0; }
 
 enum class Phase { None, Waiting, Landed };
 // Missed: it did not land in landMs. NotStarted: its X did not even start an action of
@@ -197,11 +230,31 @@ public:
     // `now` may be ahead: X goes in only then (LB let go first, kLetGoForXMs). Until then
     // nothing is timed, and the action X must change is the last one read before X, as
     // leaving his guard changes it.
+    // `stretch` (1 or more): how much slower than normal Jin's moves play now (Mushin.h
+    // MoveStretch: 1 while Mushin keeps him at real speed); the profile's times and kLongestMs
+    // are that much longer. `moveStateBefore`: Jin's own move state (kMoveStateOffset) read just
+    // before a move the mod starts itself in the same frame (the dive's ask), so its start is
+    // seen at the first read after; unknown for X, whose move may start before that read.
     void Start(Kind kind, uint64_t now, float health, int64_t action = kUnknown,
-               bool readActionAtStart = false) {
+               bool readActionAtStart = false, float stretch = 1.0f,
+               int32_t moveStateBefore = kMoveStateUnknown) {
         rebase_ = readActionAtStart;
         kind_ = kind;
         profile_ = ProfileOf(kind);
+        stretch_ = stretch > 1.0f && stretch <= 20.0f ? stretch : 1.0f;
+        if (stretch_ > 1.0f) {
+            const auto longer = [this](uint32_t ms) {
+                return static_cast<uint32_t>(static_cast<float>(ms) * stretch_ + 0.5f);
+            };
+            profile_.landMs = longer(profile_.landMs);
+            profile_.afterMs = longer(profile_.afterMs);
+            profile_.startMs = longer(profile_.startMs);
+            profile_.endMinMs = longer(profile_.endMinMs);
+            profile_.endMaxMs = longer(profile_.endMaxMs);
+        }
+        longest_ = static_cast<uint64_t>(static_cast<float>(kLongestMs) * stretch_ + 0.5f);
+        byHit_ = false;
+        byMoveEnd_ = false;
         phase_ = Phase::Waiting;
         started_ = now;
         landed_ = 0;
@@ -213,9 +266,17 @@ public:
         landedAction_ = kUnknown;
         byAction_ = false;
         moveSeen_ = false;
-        lastState_ = kMoveStateUnknown;
+        lastState_ = moveStateBefore;
         idleSince_ = 0;
         overByMove_ = false;
+    }
+
+    // The game says Jin started the move (the dive's own move began after its ask): as his
+    // action changing, so the start check (Profile startMs) is met.
+    void NoteStarted(uint64_t now) {
+        if (phase_ == Phase::Waiting && !actionAt_ && now >= started_) {
+            actionAt_ = now > started_ ? now : started_ + 1;
+        }
     }
 
     // finishers.txt without finisher_old_feel.txt: after it lands the move ends by Jin's
@@ -225,8 +286,10 @@ public:
     // `health`: the target's now; `action`: Jin's now, or kUnknown; `moveState`: Jin's own
     // melee move (kMoveStateOffset), or kMoveStateUnknown. Missed or NotStarted: the caller
     // makes the player's own hit (unless the move had started).
+    // `gameHit`: the game's own hit by Jin on the target came since X (GameOwnHit): it landed,
+    // even if his health did not fall (blocked, or a hit that does nothing to him).
     Event Update(uint64_t now, float health, int64_t action = kUnknown,
-                 int32_t moveState = kMoveStateUnknown) {
+                 int32_t moveState = kMoveStateUnknown, bool gameHit = false) {
         if (phase_ == Phase::None) {
             return Event::Nothing;
         }
@@ -246,7 +309,7 @@ public:
             rebase_ = false;
             action_ = beforeX_ != kUnknown ? beforeX_ : action;
         }
-        if (now - started_ > kLongestMs) {
+        if (now - started_ > longest_) {
             phase_ = Phase::None;
             return Event::Done;
         }
@@ -254,9 +317,14 @@ public:
             if (!actionAt_ && action_ != kUnknown && action != kUnknown && action != action_) {
                 actionAt_ = now > started_ ? now : started_ + 1;  // he started something
             }
-            if (health < health_) {
+            if (health < health_ || gameHit) {
                 phase_ = Phase::Landed;
                 landed_ = now;
+                byHit_ = !(health < health_);
+                idleSince_ = 0;  // now Jin's move's end after the hit (IsMushin)
+                if (!actionAt_) {
+                    actionAt_ = landed_ > started_ ? landed_ : started_ + 1;  // it had started
+                }
                 if (!(health > 0.0f)) {
                     dead_ = now;  // a kill: the moment after it starts now
                 }
@@ -305,6 +373,22 @@ public:
         if (!(health > 0.0f) && !dead_) {
             dead_ = now;
         }
+        // Mushin's strikes end as Jin's own move ends (state -1 for kMoveOverMs, at least
+        // kMushinAfterMs after the hit): bout 212 held his body 2.4 s after two kills for nothing
+        // (his action did not change), a pause before every next enemy of the chain.
+        if (IsMushin(kind_) && moveState != kMoveStateUnknown) {
+            const uint64_t in = now - landed_;
+            if (moveState >= 0) {
+                idleSince_ = 0;
+            } else if (moveState == -1) {
+                if (!idleSince_) idleSince_ = now;
+                if (now - idleSince_ >= kMoveOverMs && in >= kMushinAfterMs * stretch_) {
+                    phase_ = Phase::None;
+                    byMoveEnd_ = true;
+                    return Event::Done;
+                }
+            }
+        }
         if (endByAction_ && profile_.endMaxMs) {
             const uint64_t in = now - landed_;
             if (action != kUnknown) {
@@ -340,6 +424,12 @@ public:
     uint64_t landedAfter() const { return landed_ ? landed_ - started_ : 0; }
     // Whether the last move ended because Jin's action changed (SetEndByAction).
     bool endedByAction() const { return byAction_; }
+    // Whether it landed by the game's own hit with his health unchanged (Update's gameHit).
+    bool landedByHit() const { return byHit_; }
+    // Whether the last Mushin strike ended as Jin's own move ended after its hit.
+    bool endedByMove() const { return byMoveEnd_; }
+    float stretch() const { return stretch_; }
+    uint64_t startedAt() const { return started_; }
     // Whether the last miss came because Jin's own move had ended (kMoveOverMs), and when it
     // ended (ms after X).
     bool missedByJinsMove() const { return overByMove_; }
@@ -368,6 +458,10 @@ private:
     int32_t lastState_ = kMoveStateUnknown;  // its phase at the last read
     uint64_t idleSince_ = 0;   // and since when it has been over (0: running)
     bool overByMove_ = false;
+    bool byHit_ = false;
+    bool byMoveEnd_ = false;
+    float stretch_ = 1.0f;
+    uint64_t longest_ = kLongestMs;
 };
 
 }  // namespace tsv::gamemove

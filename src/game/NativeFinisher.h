@@ -87,9 +87,9 @@ public:
     // lands (250 ms after X), and the player's hands come back over a longer glide.
     static constexpr float kLetGoTime = 0.25f;
     // Bouts 67 to 69: back later and more gently (was 0.6 s).
-    static constexpr float kTakeBackTime = 0.9f;
+    static constexpr float kTakeBackTime = 1.3f;  // bout 215: "give animation more control" (was 0.9)
     // A pair of ours (SetQuickLetGo), and the player's break-out of one (SetQuickTakeBack).
-    static constexpr float kPairLetGoTime = 0.15f;
+    static constexpr float kPairLetGoTime = 0.1f;  // bout 215: the strike is the game's sooner (was 0.15)
     static constexpr float kBreakOutTakeBackTime = 0.2f;
 
 private:

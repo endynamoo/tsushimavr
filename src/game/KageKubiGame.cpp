@@ -1,0 +1,413 @@
+#include "game/KageKubiGame.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+
+#include "common/Log.h"
+#include "debug/AllFoes.h"
+#include "debug/DebugTools.h"
+#include "game/CutsceneSkipGame.h"
+#include "game/GameMove.h"
+#include "game/GameSound.h"
+#include "game/InfiniteResolveGame.h"
+#include "game/MushinGame.h"
+#include "game/RealHit.h"
+#include "game/RoomMove.h"
+#include "game/Standoff.h"
+#include "xr/HeadTracking.h"
+
+namespace tsv::kagekubi {
+namespace {
+
+constexpr uintptr_t kLocalHero = 0x34DBC30;  // Jin (StandoffWatch.h)
+constexpr uintptr_t kHealth = 0x1974;        // RealHit.cpp kHealth (+0x1970 is the most)
+constexpr int kMostFoes = 48;
+// A click older than this when the pose job sees it is not taken (the job stalled).
+constexpr uint64_t kClickFreshMs = 500;
+// RealHit takes the target within this, or it is given up (real hits off, its code not found).
+constexpr uint64_t kTakeMostMs = 600;
+// A run never lasts longer than this, whatever happens (never stuck).
+constexpr uint64_t kRunMostMs = kBlinkMostMs + kPairMostMs + 2000;
+// The smoke's count is kept this long after the ask, and this long after the drop ended.
+constexpr uint64_t kWindowAskMs = 5000;
+constexpr uint64_t kWindowAfterMs = 1000;
+constexpr uint64_t kLaunchMostMs = 1500;
+
+std::mutex g_lock;  // g_settings, g_gate, g_smokePlace
+Settings g_settings;
+Gate g_gate;
+float g_smokePlace[3] = {};
+
+std::atomic<bool> g_on{true};
+std::atomic<uint64_t> g_fadeMs{kFadeDefaultMs};
+std::atomic<uint64_t> g_click{0};       // TakeClick: when, 0 none
+std::atomic<uintptr_t> g_target{0};     // for RealHit, once
+std::atomic<uint64_t> g_startedAt{0};   // the run's start, 0 none
+std::atomic<uint64_t> g_fadeAt{0};      // the black-out's start
+std::atomic<bool> g_running{false};
+
+std::atomic<bool> g_smokeAsk{false};
+std::atomic<uint64_t> g_windowUntil{0};
+std::atomic<bool> g_toppedUp{false};
+std::atomic<uint64_t> g_pressAt{0};
+std::atomic<bool> g_launchTaken{false};
+std::atomic<uint64_t> g_launchedAt{0};
+
+template <typename T>
+bool ReadValue(uintptr_t address, T* out) {
+    if (address < 0x10000) {
+        return false;
+    }
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(address), sizeof(T));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+uintptr_t Jin(uintptr_t base) {
+    uintptr_t jin = 0;
+    return base && ReadValue(base + kLocalHero, &jin) && jin >= 0x10000 ? jin : 0;
+}
+
+// Downed: his life state 2 (GameMove.h), or no health while not dead.
+bool Downed(uintptr_t jin) {
+    int32_t life = 0;
+    float health = 1.0f;
+    if (!jin) return false;
+    const bool lifeRead = ReadValue(jin + gamemove::kLifeState, &life);
+    const bool healthRead = ReadValue(jin + kHealth, &health);
+    if (lifeRead && life == gamemove::kDowned) return true;
+    return healthRead && !(health > 0.0f) && !(lifeRead && life == gamemove::kDead);
+}
+
+void EndRun(const char* why) {
+    {
+        std::lock_guard lock(g_lock);
+        g_gate.Finished();
+    }
+    g_running.store(false, std::memory_order_relaxed);
+    g_startedAt.store(0, std::memory_order_relaxed);
+    g_target.store(0, std::memory_order_relaxed);
+    gamesound::PlayFocusEnd();
+    Log("%s: over (%s)", kName, why);
+}
+
+}  // namespace
+
+void SetSettings(bool exists, const std::string& text) {
+    const Settings s = Parse(exists, text);
+    Settings was;
+    {
+        std::lock_guard lock(g_lock);
+        was = g_settings;
+        g_settings = s;
+    }
+    g_on.store(s.on, std::memory_order_relaxed);
+    g_fadeMs.store(s.fadeMs, std::memory_order_relaxed);
+    static bool told = false;
+    if (!told || was.on != s.on || was.range != s.range || was.cooldownMs != s.cooldownMs ||
+        was.cost != s.cost || was.fadeMs != s.fadeMs || was.pair != s.pair ||
+        was.smoke != s.smoke || was.smokeCost != s.smokeCost || was.chainMs != s.chainMs ||
+        was.smokeMs != s.smokeMs || was.smokeRadius != s.smokeRadius) {
+        told = true;
+        Log("%s: kage_kubi.txt %s: %s; the tanto in the hand and a tap of the right stick click "
+            "blink Jin to the nearest enemy in front within %.1f m (a %.2f s black-out) for the "
+            "cut (%s) on him; cooldown %.1f s, costs %.1f Resolve (when mushin.txt's `resolve "
+            "at` knows it); smoke %s%s, for %.1f s within %.1f m: the next in %.1f s",
+            kName, exists ? "there" : "not there (off until it has its animation)", s.on ? "ON" : "off",
+            s.range / 100.0f, s.fadeMs / 1000.0, PairName(s.pair), s.cooldownMs / 1000.0,
+            s.cost, s.smoke ? "dropped on him" : "NOT dropped (smoke 0)",
+            s.smoke ? (s.smokeCost ? ", one of Jin's smoke bombs" : ", free") : "",
+            s.smokeMs / 1000.0, s.smokeRadius / 100.0f, s.chainMs / 1000.0);
+    }
+}
+
+Settings Current() {
+    std::lock_guard lock(g_lock);
+    return g_settings;
+}
+
+bool TakeClick() {
+    const bool tanto = realhit::TantoInHand();
+    if (!TakesClick(g_on.load(std::memory_order_relaxed), tanto)) {
+        return false;
+    }
+    g_click.store(GetTickCount64(), std::memory_order_relaxed);
+    return true;
+}
+
+void Drive(uintptr_t base, bool riding) {
+    const uint64_t now = GetTickCount64();
+    // Never stuck: a run RealHit never took, or that never ended.
+    if (const uint64_t started = g_startedAt.load(std::memory_order_relaxed); started) {
+        if (g_target.load(std::memory_order_relaxed) && now - started >= kTakeMostMs) {
+            EndRun("the camera update never took the target: real hits off, or the game's code "
+                   "not found");
+        } else if (now - started >= kRunMostMs) {
+            EndRun("the watchdog: it ran too long");
+        }
+    }
+    const uint64_t click = g_click.exchange(0, std::memory_order_relaxed);
+    if (!click) {
+        return;
+    }
+    if (now - click > kClickFreshMs) {
+        Log("%s: a click %llu ms old: not taken", kName, static_cast<unsigned long long>(now - click));
+        return;
+    }
+    const Settings s = Current();
+    const uintptr_t jin = Jin(base);
+    Situation in;
+    in.now = now;
+    // The blink needs the room's mover (its bytes checked), and Jin.
+    in.ready = base != 0 && jin != 0 && roommove::Ready();
+    in.tantoHeld = realhit::TantoInHand();
+    in.dead = realhit::JinIsDead();
+    in.downed = !in.dead && (realhit::JinIsDowned() || Downed(jin));
+    in.cutscene = clockslot::CutsceneNow(now);
+    in.menu = clockslot::MenuNow(now);
+    in.mounted = riding;
+    in.standoff = standoff::Running() || standoff::DashChainOn() || standoff::GhostOn() ||
+                  mushin::Active();
+    in.busy = realhit::Finishing();
+    float resolve = 0.0f;
+    // infinite_resolve.txt keeps Resolve full: nothing is spent (bout 213 spent 6 -> 5 with it on).
+    const bool infinite = infiniteresolve::On();
+    in.resolveKnown = !infinite && mushin::ReadJinResolve(base, &resolve);
+    in.resolve = resolve;
+    uint64_t left = 0;
+    Refuse refused;
+    bool chainWait = false;
+    {
+        std::lock_guard lock(g_lock);
+        refused = g_gate.Check(in, s, &left);
+        chainWait = CooldownMs(g_gate.smoke(), now, s) < s.cooldownMs;
+    }
+    uintptr_t target = 0;
+    float apart = 0.0f;
+    debugtools::FoeCount counted;
+    int dashable = 0;
+    bool gazeKnown = false;
+    if (refused == Refuse::None) {
+        static debugtools::NearFoe listed[kMostFoes];
+        static mushin::Foe foes[kMostFoes];
+        static uintptr_t who[kMostFoes];
+        const int listedCount =
+            debugtools::AllFoesNear(listed, kMostFoes, allfoes::kDefaultRadius, &counted);
+        for (int i = 0; i < listedCount; ++i) {
+            if (!allfoes::Dashable(listed[i].dz)) continue;  // a tower's archer: not on the flat
+            foes[dashable].dx = listed[i].dx;
+            foes[dashable].dy = listed[i].dy;
+            who[dashable++] = listed[i].who;
+        }
+        float gaze = 0.0f;
+        gazeKnown = realhit::Gaze(&gaze);
+        const int pick = PickTarget(foes, dashable, gazeKnown, gaze, s, &apart);
+        if (pick >= 0 && who[pick]) {
+            target = who[pick];
+        } else {
+            refused = Refuse::NoEnemy;
+        }
+    }
+    if (refused != Refuse::None) {
+        xr::CuePulse(0.25f, 60);  // a light buzz: not now
+        if (refused == Refuse::Cooldown) {
+            Log("%s: the click refused: %s (%.1f s left%s)", kName, RefuseName(refused),
+                left / 1000.0, chainWait ? ", the smoke's chain" : "");
+        } else if (refused == Refuse::Resolve) {
+            Log("%s: the click refused: %s (%.1f of %.1f)", kName, RefuseName(refused), resolve,
+                s.cost);
+        } else if (refused == Refuse::NoEnemy) {
+            Log("%s: the click refused: %s (%.1f m; %d near, %d on the flat; %d aware, %d "
+                "unaware; %d in the world%s)",
+                kName, RefuseName(refused), s.range / 100.0f, counted.listed, dashable,
+                counted.aware, counted.unaware, counted.world,
+                gazeKnown ? "" : "; the gaze not known: any way");
+        } else {
+            Log("%s: the click refused: %s", kName, RefuseName(refused));
+        }
+        return;
+    }
+    {
+        std::lock_guard lock(g_lock);
+        g_gate.Started(now);
+    }
+    char cost[96] = "free (Resolve not known: mushin.txt's `resolve at`)";
+    if (infinite) {
+        std::snprintf(cost, sizeof(cost), "free (infinite_resolve.txt)");
+    } else if (in.resolveKnown && s.cost > 0.0f) {
+        const bool spent = mushin::SpendJinResolve(base, s.cost);
+        std::snprintf(cost, sizeof(cost), spent ? "%.1f Resolve spent (%.1f -> %.1f)"
+                                                : "spending %.1f Resolve FAILED (%.1f, %.1f)",
+                      s.cost, resolve, resolve - s.cost < 0.0f ? 0.0f : resolve - s.cost);
+    } else if (in.resolveKnown) {
+        std::snprintf(cost, sizeof(cost), "free (cost 0)");
+    }
+    g_running.store(true, std::memory_order_relaxed);
+    g_startedAt.store(now, std::memory_order_relaxed);
+    g_fadeAt.store(s.fadeMs ? now : 0, std::memory_order_relaxed);
+    g_target.store(target, std::memory_order_relaxed);
+    xr::CuePulse(0.8f, 120);  // both hands: it begins
+    gamesound::PlayFocusStart();
+    Log("%s: BEGINS on %llX, %.1f m away in front (%d near, %d on the flat): %s; the black-out "
+        "%.2f s, the blink, then the cut: %s",
+        kName, static_cast<unsigned long long>(target), apart / 100.0f, counted.listed, dashable,
+        cost, s.fadeMs / 1000.0, PairName(s.pair));
+}
+
+uintptr_t TakeTarget() { return g_target.exchange(0, std::memory_order_relaxed); }
+
+void Finished(uintptr_t target, bool killed, const float* place, const char* why) {
+    const Settings s = Current();
+    const bool smoke = killed && s.smoke && place != nullptr;
+    if (smoke) {
+        std::lock_guard lock(g_lock);
+        std::memcpy(g_smokePlace, place, sizeof(g_smokePlace));
+    }
+    if (smoke) {
+        g_smokeAsk.store(true, std::memory_order_relaxed);
+    }
+    char line[256];
+    std::snprintf(line, sizeof(line), "%s on %llX: %s%s", why,
+                  static_cast<unsigned long long>(target), killed ? "KILLED" : "not killed",
+                  smoke ? "; the smoke goes on him" : killed && !s.smoke ? "; smoke 0: none" : "");
+    EndRun(line);
+}
+
+bool Running() { return g_running.load(std::memory_order_relaxed); }
+
+float FadeNow() {
+    const uint64_t at = g_fadeAt.load(std::memory_order_relaxed);
+    if (!at) {
+        return 0.0f;
+    }
+    Settings s;
+    s.fadeMs = g_fadeMs.load(std::memory_order_relaxed);
+    const uint64_t now = GetTickCount64();
+    const float fade = Fade(now >= at ? now - at : 0, s);
+    if (fade <= 0.0f && now - at > kFadeOutMs) {
+        g_fadeAt.store(0, std::memory_order_relaxed);
+    }
+    return fade;
+}
+
+bool FadeWanted() {
+    return g_on.load(std::memory_order_relaxed) && g_fadeMs.load(std::memory_order_relaxed) > 0;
+}
+
+bool TakeSmokeAsk(float place[3]) {
+    if (!g_smokeAsk.exchange(false, std::memory_order_relaxed)) {
+        return false;
+    }
+    {
+        std::lock_guard lock(g_lock);
+        std::memcpy(place, g_smokePlace, sizeof(g_smokePlace));
+    }
+    g_windowUntil.store(GetTickCount64() + kWindowAskMs, std::memory_order_relaxed);
+    g_toppedUp.store(false, std::memory_order_relaxed);
+    g_pressAt.store(0, std::memory_order_relaxed);
+    g_launchTaken.store(false, std::memory_order_relaxed);
+    Log("%s: smoke: the game's smoke bomb asked for at (%.0f, %.0f, %.0f)", kName, place[0],
+        place[1], place[2]);
+    return true;
+}
+
+void SmokeDropEvent(DropEvent event, uint64_t now, int tool) {
+    switch (event) {
+        case DropEvent::Nothing: break;
+        case DropEvent::Selected:
+            g_pressAt.store(now, std::memory_order_relaxed);  // RB goes down now
+            Log("%s: smoke: the game's tool is the smoke bomb (%d): RB", kName, tool);
+            break;
+        case DropEvent::NotTaken:
+            Log("%s: smoke: the game did NOT take the smoke bomb in %llu ms (its tool %d): not "
+                "learned yet, or it cannot be read; no smoke, no chain",
+                kName, static_cast<unsigned long long>(kSelectMostMs), tool);
+            g_windowUntil.store(now + kWindowAfterMs, std::memory_order_relaxed);
+            break;
+        case DropEvent::Pressed: {
+            Settings s;
+            {
+                std::lock_guard lock(g_lock);
+                g_gate.SmokeDropped(now, g_smokePlace);
+                s = g_settings;
+            }
+            Log("%s: smoke: RB went to the game with the smoke bomb: the chain is open for %.1f s "
+                "within %.1f m (the next Kage-Kubi in %.1f s, the tanto assassinates in it)",
+                kName, s.smokeMs / 1000.0, s.smokeRadius / 100.0f,
+                (s.chainMs < s.cooldownMs ? s.chainMs : s.cooldownMs) / 1000.0);
+            break;
+        }
+        case DropEvent::Restored: {
+            const uint64_t pressed = g_pressAt.load(std::memory_order_relaxed);
+            const uint64_t launched = g_launchedAt.load(std::memory_order_relaxed);
+            g_windowUntil.store(now + kWindowAfterMs, std::memory_order_relaxed);
+            if (pressed) {
+                Log("%s: smoke: done (%s)", kName,
+                    launched >= pressed ? "its launch was seen"
+                                        : "its launch was NOT seen in 1.5 s: the game may have "
+                                          "thrown nothing");
+            }
+            break;
+        }
+    }
+}
+
+bool TakeSmokeLaunch(uint64_t now, float to[3]) {
+    const uint64_t pressed = g_pressAt.load(std::memory_order_relaxed);
+    if (!pressed || now < pressed || now - pressed > kLaunchMostMs ||
+        g_launchTaken.exchange(true, std::memory_order_relaxed)) {
+        return false;
+    }
+    std::lock_guard lock(g_lock);
+    std::memcpy(to, g_smokePlace, sizeof(g_smokePlace));
+    return true;
+}
+
+void NoteSmokeLaunched(uint64_t now, bool turned) {
+    g_launchedAt.store(now, std::memory_order_relaxed);
+    Log("%s: smoke: the smoke bomb launched %llu ms after RB, %s", kName,
+        static_cast<unsigned long long>(now - g_pressAt.load(std::memory_order_relaxed)),
+        turned ? "its flight turned onto him" : "left to the game's flight (at Jin's feet)");
+}
+
+bool SmokeLaunchedSince(uint64_t since) {
+    const uint64_t at = g_launchedAt.load(std::memory_order_relaxed);
+    return since != 0 && at >= since;
+}
+
+int KeepSmokeCount(int was, int wanted) {
+    const uint64_t now = GetTickCount64();
+    const bool window = now < g_windowUntil.load(std::memory_order_relaxed);
+    if (!window) {
+        return wanted;
+    }
+    bool cost = false;
+    {
+        std::lock_guard lock(g_lock);
+        cost = g_settings.smokeCost;
+    }
+    const int keep = KeepCount(window, cost, g_toppedUp.load(std::memory_order_relaxed), was, wanted);
+    if (keep != wanted || wanted < was) {
+        Log("%s: smoke: the game sets the smoke bombs %d -> %d: %s", kName, was, wanted,
+            keep != wanted ? "kept (smoke cost 0)" : "spent");
+    }
+    return keep;
+}
+
+void NoteToppedUp(bool toppedUp) { g_toppedUp.store(toppedUp, std::memory_order_relaxed); }
+
+bool InSmoke(const float at[3]) {
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_lock);
+    return kagekubi::InSmoke(g_gate.smoke(), now, g_settings, at);
+}
+
+}  // namespace tsv::kagekubi

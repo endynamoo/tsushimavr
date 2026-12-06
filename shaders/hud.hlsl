@@ -3,8 +3,8 @@
 //
 // Where: layout = 0 (the band) keeps a band along each side of the image, fading towards the
 // middle (HudLayout.h BandAlpha); layout = 1 (the parts) keeps the five rectangles of
-// HudLayout.h Parts(), each with a soft rim (PartAlpha); the runtime shows each on a quad of
-// its own.
+// HudLayout.h Parts(), each with a soft rim (PartAlpha), and the prompt line (PromptPart) by
+// its share; the runtime shows each on a quad of its own.
 //
 // What: with the game's UI target from before its UI pass (t1) and from after it (t0, then not
 // the presented image: render/HudSplit.h; mask.x = 1), only what the UI pass changed
@@ -15,27 +15,217 @@
 // branches and no discard. Selects are made with lerp and step, which never branch.
 
 cbuffer Hud : register(b0) {
-    float4 info;  // band, opacity, key (0: off), layout (0 band, 1 parts)
-    float4 mask;  // 1 with the copy from before the UI pass (t1), its threshold, 1 to take out a
-                  // layer over the whole image (HudLayout.h FitFullLayer), where it draws:
-                  // 0 the HUD's quads, 1 the eyes without the quads' parts, 2 the eyes, all
-                  // of the image (xr/WorldUi.h EyesMode: the game's prompts in the world)
+    float4 info;   // band, opacity, key (0: off), layout (0 band, 1 parts)
+    float4 mask;   // 1 with the copy from before the UI pass (t1), its threshold, 1 to take out a
+                   // wash over the image (HudLayout.h FitWash), where it draws: 0 the HUD's
+                   // quads, 1 the eyes without the quads' parts, 2 the eyes, all of the image
+                   // (xr/WorldUi.h EyesMode: the game's prompts in the world)
+    float4 extra;  // x: the prompt line's share (xr/WorldUi.h PromptShare; 0 for the eyes)
 };
 Texture2D<float4> source : register(t0);
 Texture2D<float4> beforeUi : register(t1);
 SamplerState linearSampler : register(s0);
 
+// HudLayout.h WashProbes(): the middle's kLayerU x kLayerV row by row, then the top, the
+// bottom, left and right (kEdgeRowU, kEdgeSideV, kEdgeNear).
+#define P0 float2(0.38, 0.36)
+#define P1 float2(0.46, 0.36)
+#define P2 float2(0.54, 0.36)
+#define P3 float2(0.62, 0.36)
+#define P4 float2(0.38, 0.45)
+#define P5 float2(0.46, 0.45)
+#define P6 float2(0.54, 0.45)
+#define P7 float2(0.62, 0.45)
+#define P8 float2(0.38, 0.55)
+#define P9 float2(0.46, 0.55)
+#define P10 float2(0.54, 0.55)
+#define P11 float2(0.62, 0.55)
+#define P12 float2(0.38, 0.64)
+#define P13 float2(0.46, 0.64)
+#define P14 float2(0.54, 0.64)
+#define P15 float2(0.62, 0.64)
+#define P16 float2(0.05, 0.015)
+#define P17 float2(0.20, 0.015)
+#define P18 float2(0.35, 0.015)
+#define P19 float2(0.50, 0.015)
+#define P20 float2(0.65, 0.015)
+#define P21 float2(0.80, 0.015)
+#define P22 float2(0.95, 0.015)
+#define P23 float2(0.05, 0.985)
+#define P24 float2(0.20, 0.985)
+#define P25 float2(0.35, 0.985)
+#define P26 float2(0.50, 0.985)
+#define P27 float2(0.65, 0.985)
+#define P28 float2(0.80, 0.985)
+#define P29 float2(0.95, 0.985)
+#define P30 float2(0.015, 0.30)
+#define P31 float2(0.015, 0.45)
+#define P32 float2(0.015, 0.60)
+#define P33 float2(0.985, 0.30)
+#define P34 float2(0.985, 0.45)
+#define P35 float2(0.985, 0.60)
+#define MID float4(1.0, 0.0, 0.0, 0.0)
+#define TOP float4(0.0, 1.0, 0.0, 0.0)
+#define LOW float4(0.0, 0.0, 1.0, 0.0)
+#define LEFT float4(0.0, 0.0, 0.0, 1.0)
+#define NONE float4(0.0, 0.0, 0.0, 0.0)
+
 struct VSOut {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;
+    // The wash (FitWash), the same for every pixel: its colour and full; WashKeep; the 36
+    // probes' strengths.
+    nointerpolation float4 wash : TEXCOORD1;
+    nointerpolation float keep : TEXCOORD2;
+    nointerpolation float4 a0 : TEXCOORD3;
+    nointerpolation float4 a1 : TEXCOORD4;
+    nointerpolation float4 a2 : TEXCOORD5;
+    nointerpolation float4 a3 : TEXCOORD6;
+    nointerpolation float4 a4 : TEXCOORD7;
+    nointerpolation float4 a5 : TEXCOORD8;
+    nointerpolation float4 a6 : TEXCOORD9;
+    nointerpolation float4 a7 : TEXCOORD10;
+    nointerpolation float4 a8 : TEXCOORD11;
 };
+
+// FitWash's sums: where the probes' lines meet, and each group's cover.
+struct Sums {
+    float3 m0;
+    float3 m1;
+    float3 m2;
+    float3 r;
+    float3 prior;
+    float weights;
+    float4 cover;  // the middle, the top, the bottom, left
+    float right;
+};
+
+void Gather(float2 at, float threshold, float4 group, float right, inout Sums s) {
+    float3 x = beforeUi.SampleLevel(linearSampler, at, 0.0).rgb;
+    float3 y = source.SampleLevel(linearSampler, at, 0.0).rgb;
+    float3 d = y - x;
+    float3 ad = abs(d);
+    float c = smoothstep(threshold, 4.0 * threshold, max(ad.r, max(ad.g, ad.b)));
+    s.cover += c * group;
+    s.right += c * right;
+    float dd = dot(d, d);
+    s.m0 += float3(dd, 0.0, 0.0) - d.x * d;
+    s.m1 += float3(0.0, dd, 0.0) - d.y * d;
+    s.m2 += float3(0.0, 0.0, dd) - d.z * d;
+    s.r += dd * x - d * dot(d, x);
+    s.prior += dd * y;
+    s.weights += dd;
+}
+
+// A probe's strength along its line to the colour; its distance from the line, if it changed.
+float Strength(float2 at, float3 colour, float threshold, inout float2 error) {
+    float3 x = beforeUi.SampleLevel(linearSampler, at, 0.0).rgb;
+    float3 y = source.SampleLevel(linearSampler, at, 0.0).rgb;
+    float3 d = y - x;
+    float3 to = colour - x;
+    float a = saturate(dot(d, to) / max(dot(to, to), 0.0001));
+    float3 e = d - a * to;
+    e = e * e;
+    float3 ad = abs(d);
+    float c = smoothstep(threshold, 4.0 * threshold, max(ad.r, max(ad.g, ad.b)));
+    error += float2(c * max(e.r, max(e.g, e.b)), c);
+    return a;
+}
 
 VSOut VSMain(uint id : SV_VertexID) {
     float2 uv = float2((id << 1) & 2, id & 2);
-    VSOut output;
-    output.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
-    output.uv = uv;
-    return output;
+    VSOut o;
+    o.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+    o.uv = uv;
+    float t = max(mask.y, 0.001);
+    Sums s;
+    s.m0 = float3(0.0, 0.0, 0.0);
+    s.m1 = s.m0;
+    s.m2 = s.m0;
+    s.r = s.m0;
+    s.prior = s.m0;
+    s.weights = 0.0;
+    s.cover = float4(0.0, 0.0, 0.0, 0.0);
+    s.right = 0.0;
+    Gather(P0, t, MID, 0.0, s);
+    Gather(P1, t, MID, 0.0, s);
+    Gather(P2, t, MID, 0.0, s);
+    Gather(P3, t, MID, 0.0, s);
+    Gather(P4, t, MID, 0.0, s);
+    Gather(P5, t, MID, 0.0, s);
+    Gather(P6, t, MID, 0.0, s);
+    Gather(P7, t, MID, 0.0, s);
+    Gather(P8, t, MID, 0.0, s);
+    Gather(P9, t, MID, 0.0, s);
+    Gather(P10, t, MID, 0.0, s);
+    Gather(P11, t, MID, 0.0, s);
+    Gather(P12, t, MID, 0.0, s);
+    Gather(P13, t, MID, 0.0, s);
+    Gather(P14, t, MID, 0.0, s);
+    Gather(P15, t, MID, 0.0, s);
+    Gather(P16, t, TOP, 0.0, s);
+    Gather(P17, t, TOP, 0.0, s);
+    Gather(P18, t, TOP, 0.0, s);
+    Gather(P19, t, TOP, 0.0, s);
+    Gather(P20, t, TOP, 0.0, s);
+    Gather(P21, t, TOP, 0.0, s);
+    Gather(P22, t, TOP, 0.0, s);
+    Gather(P23, t, LOW, 0.0, s);
+    Gather(P24, t, LOW, 0.0, s);
+    Gather(P25, t, LOW, 0.0, s);
+    Gather(P26, t, LOW, 0.0, s);
+    Gather(P27, t, LOW, 0.0, s);
+    Gather(P28, t, LOW, 0.0, s);
+    Gather(P29, t, LOW, 0.0, s);
+    Gather(P30, t, LEFT, 0.0, s);
+    Gather(P31, t, LEFT, 0.0, s);
+    Gather(P32, t, LEFT, 0.0, s);
+    Gather(P33, t, NONE, 1.0, s);
+    Gather(P34, t, NONE, 1.0, s);
+    Gather(P35, t, NONE, 1.0, s);
+    // kLayerCover to kLayerCoverFull of any group.
+    float4 groups = smoothstep(0.50, 0.75, s.cover / float4(16.0, 7.0, 7.0, 3.0));
+    float full = max(max(max(groups.x, groups.y), max(groups.z, groups.w)),
+                     smoothstep(0.50, 0.75, s.right / 3.0));
+    // kWashRidge, then Solve3 by the rows' cross products.
+    float ridge = 0.01 * s.weights + 0.000001;
+    float3 prior = s.prior / max(s.weights, 0.000000001) * step(0.000000001, s.weights);
+    float3 m0 = s.m0 + float3(ridge, 0.0, 0.0);
+    float3 m1 = s.m1 + float3(0.0, ridge, 0.0);
+    float3 m2 = s.m2 + float3(0.0, 0.0, ridge);
+    float3 r = s.r + ridge * prior;
+    float3 c0 = cross(m1, m2);
+    float3 c1 = cross(m2, m0);
+    float3 c2 = cross(m0, m1);
+    float det = dot(m0, c0);
+    float solved = step(1e-18, abs(det));
+    float3 colour = (c0 * r.x + c1 * r.y + c2 * r.z) / (det + (1.0 - solved));
+    colour = saturate(lerp(prior, colour, solved));
+    float2 e = float2(0.0, 0.0);
+    o.a0 = float4(Strength(P0, colour, t, e), Strength(P1, colour, t, e),
+                  Strength(P2, colour, t, e), Strength(P3, colour, t, e));
+    o.a1 = float4(Strength(P4, colour, t, e), Strength(P5, colour, t, e),
+                  Strength(P6, colour, t, e), Strength(P7, colour, t, e));
+    o.a2 = float4(Strength(P8, colour, t, e), Strength(P9, colour, t, e),
+                  Strength(P10, colour, t, e), Strength(P11, colour, t, e));
+    o.a3 = float4(Strength(P12, colour, t, e), Strength(P13, colour, t, e),
+                  Strength(P14, colour, t, e), Strength(P15, colour, t, e));
+    o.a4 = float4(Strength(P16, colour, t, e), Strength(P17, colour, t, e),
+                  Strength(P18, colour, t, e), Strength(P19, colour, t, e));
+    o.a5 = float4(Strength(P20, colour, t, e), Strength(P21, colour, t, e),
+                  Strength(P22, colour, t, e), Strength(P23, colour, t, e));
+    o.a6 = float4(Strength(P24, colour, t, e), Strength(P25, colour, t, e),
+                  Strength(P26, colour, t, e), Strength(P27, colour, t, e));
+    o.a7 = float4(Strength(P28, colour, t, e), Strength(P29, colour, t, e),
+                  Strength(P30, colour, t, e), Strength(P31, colour, t, e));
+    o.a8 = float4(Strength(P32, colour, t, e), Strength(P33, colour, t, e),
+                  Strength(P34, colour, t, e), Strength(P35, colour, t, e));
+    float error = sqrt(e.x / max(e.y, 0.000001) * step(0.000001, e.y));
+    float fit = 1.0 - smoothstep(t, 3.0 * t, error);
+    full = full * saturate(mask.z);
+    o.wash = float4(colour, full);
+    o.keep = 1.0 - full * (1.0 - fit);  // WashKeep
+    return o;
 }
 
 // HudLayout.h PartAlpha with kPartFeather (0.012).
@@ -44,27 +234,11 @@ float PartAlpha(float2 uv, float4 rect) {
     return smoothstep(0.0, 0.012, min(inside.x, inside.y));
 }
 
-// A layer over the whole image in the UI pass (HudLayout.h FitFullLayer, the area banner): the
-// sums of the 16 probes around the middle, kLayerU x kLayerV.
-struct LayerSums {
-    float3 x;
-    float3 y;
-    float3 xx;
-    float3 xy;
-    float3 yy;
-    float cover;
-};
-
-void Probe(float2 at, float threshold, inout LayerSums s) {
-    float3 x = beforeUi.SampleLevel(linearSampler, at, 0.0).rgb;
-    float3 y = source.SampleLevel(linearSampler, at, 0.0).rgb;
-    float3 d = abs(y - x);
-    s.cover += smoothstep(threshold, 4.0 * threshold, max(d.r, max(d.g, d.b)));
-    s.x += x;
-    s.y += y;
-    s.xx += x * x;
-    s.xy += x * y;
-    s.yy += y * y;
+// WashStrength: a probe's strength, weighed by 1 / (d^2 + kWashNear)^2 (v times kWashAspect).
+void Weigh(float2 uv, float2 at, float a, inout float2 sum) {
+    float2 d = (uv - at) * float2(1.0, 0.5625);
+    float close = 1.0 / (dot(d, d) + 0.0025);
+    sum += close * close * float2(a, 1.0);
 }
 
 float4 PSMain(VSOut input) : SV_Target {
@@ -74,12 +248,15 @@ float4 PSMain(VSOut input) : SV_Target {
     float feather = band * 0.25;
     float bandAlpha = 1.0 - smoothstep(band - feather, band, edge);
 
-    // HudLayout.h Parts(): bottom left, bottom right, top left, top right, the subtitles.
-    float parts = PartAlpha(uv, float4(0.00, 0.70, 0.32, 1.00));
-    parts = max(parts, PartAlpha(uv, float4(0.68, 0.70, 1.00, 1.00)));
+    // HudLayout.h Parts(): bottom left, bottom right, top left, top right, the subtitles; then
+    // PromptPart() by its share.
+    float prompt = saturate(extra.x);
+    float parts = PartAlpha(uv, float4(0.00, 0.66, 0.32, 1.00));
+    parts = max(parts, PartAlpha(uv, float4(0.68, 0.66, 1.00, 1.00)));
     parts = max(parts, PartAlpha(uv, float4(0.00, 0.00, 0.32, 0.25)));
     parts = max(parts, PartAlpha(uv, float4(0.68, 0.00, 1.00, 0.25)));
     parts = max(parts, PartAlpha(uv, float4(0.32, 0.80, 0.68, 1.00)));
+    parts = max(parts, PartAlpha(uv, float4(0.32, 0.55, 0.68, 0.66)) * prompt);
     float where = lerp(bandAlpha, parts, saturate(info.w));
     // The eyes (xr/WorldUi.h Where): what the quads do not show, or everything without them.
     where = lerp(where, 1.0 - where, saturate(mask.w));
@@ -95,49 +272,52 @@ float4 PSMain(VSOut input) : SV_Target {
     float keyAlpha = lerp(1.0, keyed, step(0.0001, key));
     float3 keyColor = post * keyAlpha;
 
-    // With it: HudLayout.h MaskPixelLayer. First the layer over the whole image, if any
-    // (FitFullLayer): the probes' cover, and the straight line post = gain * pre + offset.
-    float threshold = max(mask.y, 0.001);
-    LayerSums s;
-    s.x = float3(0.0, 0.0, 0.0);
-    s.y = s.x;
-    s.xx = s.x;
-    s.xy = s.x;
-    s.yy = s.x;
-    s.cover = 0.0;
-    Probe(float2(0.38, 0.36), threshold, s);
-    Probe(float2(0.46, 0.36), threshold, s);
-    Probe(float2(0.54, 0.36), threshold, s);
-    Probe(float2(0.62, 0.36), threshold, s);
-    Probe(float2(0.38, 0.45), threshold, s);
-    Probe(float2(0.46, 0.45), threshold, s);
-    Probe(float2(0.54, 0.45), threshold, s);
-    Probe(float2(0.62, 0.45), threshold, s);
-    Probe(float2(0.38, 0.55), threshold, s);
-    Probe(float2(0.46, 0.55), threshold, s);
-    Probe(float2(0.54, 0.55), threshold, s);
-    Probe(float2(0.62, 0.55), threshold, s);
-    Probe(float2(0.38, 0.64), threshold, s);
-    Probe(float2(0.46, 0.64), threshold, s);
-    Probe(float2(0.54, 0.64), threshold, s);
-    Probe(float2(0.62, 0.64), threshold, s);
-    float full = smoothstep(0.50, 0.75, s.cover / 16.0) * saturate(mask.z);
-    float3 mx = s.x / 16.0;
-    float3 my = s.y / 16.0;
-    float3 vxx = max(s.xx / 16.0 - mx * mx, 0.0);
-    float3 vxy = s.xy / 16.0 - mx * my;
-    float3 vyy = max(s.yy / 16.0 - my * my, 0.0);
-    float3 told = smoothstep(0.0004, 0.004, vxx);
-    float3 gain = clamp(1.0 + told * (vxy / max(vxx, 0.000001) - 1.0), 0.0, 1.5);
-    float3 offset = my - gain * mx;
-    float3 residual = vyy - 2.0 * gain * vxy + gain * gain * vxx;
-    float error = sqrt(max(max(residual.r, max(residual.g, residual.b)), 0.0));
-    float fit = 1.0 - smoothstep(threshold, 3.0 * threshold, error);
-    float layerKeep = 1.0 - full * (1.0 - fit);
-    // LayerPre: the scene under the layer.
-    pre = lerp(pre, saturate(gain * pre + offset), full);
+    // With it: HudLayout.h MaskPixelWash. First the scene under the wash, if any (WashPre).
+    float2 sum = float2(0.0, 0.0);
+    Weigh(uv, P0, input.a0.x, sum);
+    Weigh(uv, P1, input.a0.y, sum);
+    Weigh(uv, P2, input.a0.z, sum);
+    Weigh(uv, P3, input.a0.w, sum);
+    Weigh(uv, P4, input.a1.x, sum);
+    Weigh(uv, P5, input.a1.y, sum);
+    Weigh(uv, P6, input.a1.z, sum);
+    Weigh(uv, P7, input.a1.w, sum);
+    Weigh(uv, P8, input.a2.x, sum);
+    Weigh(uv, P9, input.a2.y, sum);
+    Weigh(uv, P10, input.a2.z, sum);
+    Weigh(uv, P11, input.a2.w, sum);
+    Weigh(uv, P12, input.a3.x, sum);
+    Weigh(uv, P13, input.a3.y, sum);
+    Weigh(uv, P14, input.a3.z, sum);
+    Weigh(uv, P15, input.a3.w, sum);
+    Weigh(uv, P16, input.a4.x, sum);
+    Weigh(uv, P17, input.a4.y, sum);
+    Weigh(uv, P18, input.a4.z, sum);
+    Weigh(uv, P19, input.a4.w, sum);
+    Weigh(uv, P20, input.a5.x, sum);
+    Weigh(uv, P21, input.a5.y, sum);
+    Weigh(uv, P22, input.a5.z, sum);
+    Weigh(uv, P23, input.a5.w, sum);
+    Weigh(uv, P24, input.a6.x, sum);
+    Weigh(uv, P25, input.a6.y, sum);
+    Weigh(uv, P26, input.a6.z, sum);
+    Weigh(uv, P27, input.a6.w, sum);
+    Weigh(uv, P28, input.a7.x, sum);
+    Weigh(uv, P29, input.a7.y, sum);
+    Weigh(uv, P30, input.a7.z, sum);
+    Weigh(uv, P31, input.a7.w, sum);
+    Weigh(uv, P32, input.a8.x, sum);
+    Weigh(uv, P33, input.a8.y, sum);
+    Weigh(uv, P34, input.a8.z, sum);
+    Weigh(uv, P35, input.a8.w, sum);
+    // PixelStrength: the pixel's own, within kWashTolerance (0.25) of the probes'.
+    float3 to = input.wash.rgb - pre;
+    float went = dot(post - pre, to) / max(dot(to, to), 0.0001);
+    float strength = saturate(clamp(went, sum.x / sum.y - 0.25, sum.x / sum.y + 0.25));
+    pre = saturate(pre + input.wash.w * strength * (input.wash.rgb - pre));
 
     // Then HudLayout.h MaskPixel against it.
+    float threshold = max(mask.y, 0.001);
     float3 difference = abs(post - pre);
     float changed = max(difference.r, max(difference.g, difference.b));
     float maskAlpha = smoothstep(threshold, 4.0 * threshold, changed);
@@ -152,8 +332,8 @@ float4 PSMain(VSOut input) : SV_Target {
     float3 own3 = (post - (1.0 - least) * pre) / max(least, 0.0001);
     float own = max(own3.r, max(own3.g, own3.b));
     float keepLight = smoothstep(0.05, 0.15, own);
-    maskAlpha = maskAlpha * keepLight * layerKeep;
-    maskColor = maskColor * keepLight * layerKeep;
+    maskAlpha = maskAlpha * keepLight * input.keep;
+    maskColor = maskColor * keepLight * input.keep;
 
     float useMask = saturate(mask.x);
     float a = lerp(keyAlpha, maskAlpha, useMask);

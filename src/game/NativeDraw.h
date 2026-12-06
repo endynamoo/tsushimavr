@@ -7,7 +7,8 @@
 // Hands are measured in that joint's frame, so walking or turning is not a pull.
 //
 // The player's choices: the blade follows both hands exactly, and is free after 60% of
-// its length, or 50% once the left stick click has pushed the hilt up. Holding the
+// its length, or 50% once the left stick click has pushed the hilt up. The click only raises
+// the hilt (the koiguchi): the game is asked to draw when the right hand pulls. Holding the
 // scabbard makes it start sooner, and the scabbard only moves while it is held. The sword
 // goes back by sliding the blade in with the right grip held, and letting go of it with
 // most of the blade inside. Letting go of the right grip anywhere else drops it, and it
@@ -70,9 +71,9 @@ inline constexpr float kDeep = 0.4f * kClear;  // at most this much out: let go 
 // tried to put it away: eight times at the mouth turned 91 to 161 degrees, and four blade
 // wipes whose D-pad right the game ignored. So, whatever the gates (armed, angle, speed):
 //   - the hand on the hilt held where the hilt of a sheathed sword is (within kReach[1] of
-//     it), the right grip down, for kEscapeMs: it is put away;
+//     it), the right grip down, for kEscapeMs: it is put away (not in a fight, bout 208);
 //   - the right hand on the hilt and the left on the scabbard, both held, for kEscapeMs
-//     without a pull: it is drawn (not in a standoff, where the game draws);
+//     without a pull, the blade still: it is drawn (not in a standoff, where the game draws);
 //   - Drawing or Sliding that has not moved for kWatchdogMs resolves to what the game has:
 //     stored, or drawn (in his hand if the hand still holds it, else sheathed). The thumb's
 //     koiguchi (the left grip holds the hilt up) is the player's own, and ends when let go.
@@ -449,6 +450,9 @@ public:
         // away for the face-off is not drawn again. When the game then draws for its strike
         // with the right hand on the hilt, the sword is in his hand at once.
         bool standoff = false;
+        // A fight (roommove::InFight: the game's fight flag, or an enemy that attacked or was
+        // hit within 8 s and 15 m): the put-away escape waits (bout 208, see HiltAtMouth).
+        bool fight = false;
     };
     struct Output {
         State state = State::Unknown;
@@ -535,7 +539,7 @@ public:
         inserting_ = inserting_ && hold_[1];
         thumb_ = hold_[0] && (thumb_ || thumbed);
         loose_ = loose_ || thumbed;  // for the rest of this draw
-        const bool pushedAgain = thumbed && state_ == State::Sliding && !inserting_;
+        const bool pushedAgain = thumbed && !inserting_ && Seated();
         if (thumbed) {
             lift_ = liftFrom_ = kThumb;
             peak_ = -1.0e6f;  // from where the hand is now
@@ -546,9 +550,10 @@ public:
         float pulled[3];
         float pull = Measure(pulled);
         const bool wasSliding = state_ == State::Sliding;
+        const State stateWas = state_;
         escape_ = Escape::None;
         watchdog_ = false;
-        Step(in, pull, thumbed, wasInserting, letGo, pressed1, released1);
+        Step(in, pull, wasInserting, letGo, pressed1, released1);
         Watch(in);
         if (inserting_ && !wasSliding) {
             pull = Measure(pulled);  // it starts from where the sword is now
@@ -557,10 +562,7 @@ public:
         const bool slides = state_ == State::Sliding;
         PushDown();
         const float floor = thumb_ ? lift_ : 0.0f;
-        const bool again = slides && wasSliding && pushedAgain && anchorsOn_;
-        if (again) {  // no jump up
-            lag_ = travel_ - std::fmax(pull, floor);
-        }
+        const bool again = pushedAgain && anchorsOn_ && state_ == stateWas && Seated();
         // The blade goes with a hand on the handle from the moment it takes hold, also while
         // the game is asked to draw it. It used to wait in the scabbard until the game had
         // drawn, and then catch up: 3 to 12 cm behind as it began to slide in the logs of
@@ -570,12 +572,16 @@ public:
                             (slides || state_ == State::Drawing || before);
         if (slides || state_ == State::Drawing || (before && hold_[1])) {
             // In a standoff the blade stays in (or at the thumb's koiguchi): the pull is the
-            // draw-cut that lets Y go, and the game draws for its strike.
-            const float want = before ? (in.standoff ? floor : Loose(pull, in.early))
+            // draw-cut that lets Y go, and the game draws for its strike. Elsewhere, before the
+            // draw, a hand that rests on a hilt the thumb holds up hardly moves it (Loose, from
+            // the koiguchi): only its own pull past that starts the draw (Step).
+            const float want = before ? (in.standoff ? floor
+                                                     : std::fmax(floor, floor + Loose(pull - floor,
+                                                                                      in.early)))
                                       : std::fmax(pull, floor);
-            if (drives && !drove_) {  // from where it is: nothing jumps, and nothing waits
+            if (again || (drives && !drove_)) {  // from where it is: nothing jumps, nothing waits
                 lag_ = travel_ - want;
-            } else if (drives && !again) {  // a jump is caught up, as a gap at the start is
+            } else if (drives) {  // a jump is caught up, as a gap at the start is
                 const float jump = want - wantWas_;
                 const float most = kQuickest * std::fmax(in.dt, 1.0f / kHandRate);
                 if (std::fabs(jump) > most) {
@@ -606,9 +612,10 @@ public:
             }
         } else if (state_ == State::Held && leave_ < 1.0f) {
             Leave(in.dt);
-        } else if (in.standoff && before && thumb_) {
-            // The standoff's koiguchi: the thumb holds the hilt up out of the mouth, with no
-            // draw behind it, for as long as the left hand holds the scabbard.
+        } else if (before && thumb_) {
+            // The koiguchi: the thumb holds the hilt up out of the mouth, with no draw behind
+            // it, for as long as the left hand holds the scabbard (in a standoff, and since
+            // bout 208 everywhere: see Step).
             travel_ = floor + (travel_ - floor) * back;
             rate_ = 0.0f;
         } else {
@@ -616,7 +623,7 @@ public:
             rate_ = 0.0f;
         }
         drove_ = drives;
-        if (slides && pushedIn_ && travel_ < 0.5f) {
+        if ((slides && pushedIn_ && travel_ < 0.5f) || (before && !thumb_ && travel_ < 0.5f)) {
             pushedIn_ = loose_ = false;  // all the way in: it needs the thumb again
         }
         Pose();
@@ -664,7 +671,7 @@ public:
                               leftHand_[14] - hand_[14]};
         out.leftGap = out.leftShare > 0.0f ? Length(gap) : 0.0f;
         // With the guard, and not once the blade is further out than a thumb can reach.
-        out.thumbUp = slides && thumb_ && !inserting_
+        out.thumbUp = (slides || before || state_ == State::Drawing) && thumb_ && !inserting_
                           ? std::fmax(0.0f, std::fmin(1.0f, travel_ / kThumb)) *
                                 (1.0f - SmoothStep(kThumb + 2.0f, kThumb + 8.0f, travel_))
                           : 0.0f;
@@ -835,11 +842,19 @@ private:
         return std::fmin(away, Length(taken + 12));
     }
 
+    // The blade in the scabbard, where the thumb can hold it up: put away (or shown so), or
+    // sliding out. Not on its way in.
+    bool Seated() const {
+        return state_ == State::Stored || state_ == State::Sheathed ||
+               (state_ == State::Sliding && !inserting_);
+    }
+
     // The right hand can push a hilt that the thumb has raised back down. The thumb goes
     // with it, and has let go once it is all the way in. A hand that comes back out takes it
     // up again. Pushes are measured from the furthest out, so a small one does nothing.
     void PushDown() {
-        if (!anchorsOn_ || !thumb_ || state_ != State::Sliding || inserting_) {
+        const bool seated = Seated() || state_ == State::Drawing;
+        if (!anchorsOn_ || !thumb_ || !seated || inserting_) {
             return;
         }
         if (!hold_[1]) {
@@ -1214,8 +1229,8 @@ private:
         return miss_ == 0;
     }
 
-    void Step(const Input& in, float pull, bool thumbed, bool wasInserting, bool letGo,
-              bool pressed1, bool released1) {
+    void Step(const Input& in, float pull, bool wasInserting, bool letGo, bool pressed1,
+              bool released1) {
         if ((state_ == State::Dropped || (state_ == State::Held && scabDropped_)) &&
             in.drawn == 0) {
             // The game may refuse for a while, such as with the bow out. That must not
@@ -1250,9 +1265,15 @@ private:
         } else {
             redrawing_ = false;
         }
+        // Only the right hand's own pull starts a draw: past the thumb's koiguchi, by as much as
+        // without it. The thumb push alone used to start one (bout 208: each L3, Mushin's kick
+        // too, refused or not, had the game draw, the hilt waiting 8 cm up for seconds with the
+        // game's timer held off; a hand that came for the chest's gadgets then took it, pushed
+        // it in and let go: "auto sheathes", with the game's sword left drawn).
+        const float lifted = thumb_ ? lift_ : 0.0f;
         const bool starts =
-            !in.standoff &&
-            (thumbed || (hold_[1] && (in.early || pull >= (hold_[0] ? kStartHeld : kStartAlone))));
+            !in.standoff && hold_[1] &&
+            (in.early || pull >= lifted + (hold_[0] ? kStartHeld : kStartAlone));
         switch (state_) {
         case State::Stored:
             if (in.drawn == 1 && in.standoff && hold_[1]) {
@@ -1262,7 +1283,7 @@ private:
             } else if (starts) {
                 state_ = State::Drawing;
                 since_ = in.now;
-            } else if (Waited(BothOnIt(in), in.now, &drawSince_)) {
+            } else if (Waited(BothOnIt(in) && BladeStill(), in.now, &drawSince_)) {
                 state_ = State::Drawing;  // the escape: drawn without a pull
                 since_ = in.now;
                 forced_ = true;
@@ -1274,7 +1295,7 @@ private:
                 state_ = State::Stored;  // the game put it away as well: looks the same
             } else if (starts) {
                 state_ = State::Sliding;  // it is drawn in the game already
-            } else if (Waited(BothOnIt(in), in.now, &drawSince_)) {
+            } else if (Waited(BothOnIt(in) && BladeStill(), in.now, &drawSince_)) {
                 state_ = State::Sliding;
                 forced_ = true;
                 escape_ = Escape::Draw;
@@ -1362,8 +1383,12 @@ private:
     bool HiltAtMouth(const Input& in) const {
         // And the left hand holds the scabbard (bout 170: a two-handed guard near the left
         // hip put it away twice; the left hand is on the hilt then, not the scabbard).
-        return !scabDropped_ && !in.gameMove && in.grip[1] && known_[1] && hold_[0] &&
-               HandAtHome();
+        // And not in a fight (bouts 174, 183 and 208: each fired mid-fight, the scabbard in the
+        // left hand and the sword held low beside it, enemies within 3 to 6 m, and was drawn
+        // again 2.8 to 4.3 s later; never in the stuck case it is for, which had no enemy).
+        // In a fight the blade still goes in by the mouth (Enters), and the pad's gesture.
+        return !scabDropped_ && !in.gameMove && !in.fight && in.grip[1] && known_[1] &&
+               hold_[0] && HandAtHome();
     }
 
     // The right hand is within kReach[1] of where it holds the hilt of a sheathed sword.
@@ -1377,6 +1402,16 @@ private:
     // The escape's draw: both hands hold it at the scabbard (they took hold, as for a draw).
     bool BothOnIt(const Input& in) const {
         return !in.standoff && !scabDropped_ && hold_[0] && hold_[1];
+    }
+
+    // And the blade stays within kPushFree of where it was when that wait began: a hand that
+    // pushes a hilt the thumb holds up back down is doing something, not stuck (a resting hand
+    // moves it less: 2 cm of the hand moves it 1.7, Loose). The wait starts again from there.
+    bool BladeStill() {
+        if (drawSince_ == 0) {
+            drawFrom_ = travel_;
+        }
+        return std::fabs(travel_ - drawFrom_) < kPushFree;
     }
 
     // The watchdog: Drawing or Sliding that has not moved for kWatchdogMs goes to what the
@@ -1546,6 +1581,7 @@ private:
     // Never stuck (kEscapeMs, kWatchdogMs).
     uint64_t sheatheSince_ = 0;  // the hilt held at its place since (ms), or 0
     uint64_t drawSince_ = 0;     // both hands on it at the scabbard since (ms), or 0
+    float drawFrom_ = 0.0f;      // and how far out the blade was then (cm)
     bool away_ = false;          // the hand has left the hilt's place since it was in his hand
     bool forced_ = false;        // the escape's draw: out at once, without the pull
     Escape escape_ = Escape::None;
@@ -1591,6 +1627,44 @@ private:
     float travel_ = 0.0f;
     float lag_ = 0.0f;
     float place_ = 0.0f;
+};
+
+// Whether the right hand can take the sword from the scabbard now: it is in it (put away,
+// shown so, being drawn or sliding) and not in that hand, and the scabbard is not on the
+// ground. The grab choice (Tanto.h Choose) weighs it against the tanto and the chest's
+// gadgets. It used to count only a sword put away or shown so: a hilt left sliding (or held up
+// by the thumb, which slid then) lost every grip to the sticky bomb on his chest whatever the
+// hand did (bout 208: four presses on the raised hilt in a fight each took the bomb).
+inline bool HiltFree(const SwordDraw::Output& out) {
+    const bool inScabbard = out.state == State::Stored || out.state == State::Sheathed ||
+                            out.state == State::Drawing ||
+                            (out.state == State::Sliding && !out.inserting);
+    return inScabbard && !out.scabbardDropped && !out.hold[1];
+}
+
+// Whose a grip's press is. A press that starts while something else takes or holds that grip
+// (a gadget, the tanto or its sheath) stays that thing's until it is let go (bout 24: the gourd
+// lost every press to the sword). The bow is the left grip's whenever it holds it, not only
+// from the start of the press: it is decided on the controllers' thread, and one left press
+// took the bow and then, 17 ms later, the scabbard too (bout 208); letting go of the bow then
+// dropped the scabbard 45 cm from the hip, with the sword in it.
+class GripClaim {
+public:
+    // `held`: the grip is down. `other`: something else takes or holds it now (it counts as
+    // the press starts). `bow`: the bow holds it (it counts at any time). Returns whether the
+    // sword may use the grip.
+    bool Update(bool held, bool other, bool bow) {
+        if (held && !was_) {
+            other_ = other;
+        }
+        other_ = other_ && held;
+        was_ = held;
+        return held && !other_ && !bow;
+    }
+
+private:
+    bool was_ = false;
+    bool other_ = false;
 };
 
 // Keeps the scabbard in one place on his hips. The game moves it there (typically 11 cm and

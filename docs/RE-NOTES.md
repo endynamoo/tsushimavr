@@ -1612,6 +1612,118 @@ All [static], from build v1053.9.1110.1020 (capstone on a copy of the exe). Used
   getter at its place, else by `GadgetCounts.h` `kCountGetPattern` (unique in .text), and
   follows the call and the displacements from there.
 
+## The quiver on Jin (2026-12-06)
+
+From build v1053.9.1110.1020 (capstone on a copy of the exe) and the logs of bouts 152 to 156
+and 200 to 203. Used by `quiver_mesh.txt` (`src/game/QuiverMesh.h`, `CameraProbe.cpp`
+`MoveQuiver`, `EquipPath`). Nothing here was seen moving in the game yet.
+
+- **The quiver is a carried thing**, type 13 (the weapon type enum's `Quiver`), on joint 5 (the
+  lower spine) with the bow (type 10) when it is put away [live]. Its place, about 27 cm from
+  joint 5, was the same in every tanto-probe sample (box at data `+0x290` empty, as for every
+  thing but the blades and the bow) [live]. The gear slots behind it: the HideGearMod mask
+  `0x9000` (`+0x8BD8FC`) hides the bow and the quiver together [static].
+- **A carried thing's local place**: `+0x100` scale, `+0x110` rotation (a quaternion), `+0x120`
+  position. Vtable `+0x148` (`+0x93AF00`) makes its local matrix from them; `+0x93B370` and
+  GetPosition `+0x93C070` multiply by the parent's joint, `[[thing + 0x38] + 0x278] + (joint +
+  1) * 0x40`, when `[thing + 0x38]` is set and the byte `+0xF4` is not 0 [static]. The kept world
+  matrix is `+0x150` [live]. The mod writes `+0x120` only (the turn stays the game's) [not seen
+  in the game yet].
+- **The grab spot against the quiver**: in 269 pairs of the tanto probe's quiver (origin and Z)
+  and the reach log's spot (bouts 152-156), the spot lies a median 17 cm up the quiver's own Z
+  from its origin (2 to 32 cm), 6.7 cm off that line (median) [live, paired up to 0.6 s apart].
+  The real grabs of bouts 200-203 closed 7 to 16 cm from the spot and 21 to 28 cm from the
+  quiver's origin. So the hand goes to the quiver's mouth, about 17 cm above its origin.
+- **No arrow count on the quiver's mesh** [static, medium]: the count getter `+0x8E3B80` has 14
+  callers: the HUD's counters (`+0x8A89B4`, `+0x8AEE91`, both into `+0x8BC430`, a counter's
+  "set count" that clamps to `+0xF4` and posts event 0x1F), the crafting costs (`+0x8D91D8`,
+  `+0x971411`), shops and rewards (`+0x6CCA56`, `+0x6D571B`, `+0xAA9104`, `+0xAA963A`), quest
+  checks (`+0x755803`, `+0x75AE7E`), a menu list (`+0x5535D8`), a float for the UI (`+0xB613C2`)
+  and the script's natives (`+0xCF85A9`, `+0xCF85BD`). None reaches a gear piece or a mesh.
+  The quiver's only strings are `hide_bow_quiver`, `GearHideBowAndQuiverChanged`,
+  `QUIVER_GROUP`, `GEAR_REQUESTS_HIDDEN_BOW_AND_QUIVER`, `SHOW_ENEMY_BOW_AND_QUIVER` and
+  `DOES_TIER_HIDE_HERO_BOW_AND_QUIVER`; its materials (`hero_quiver_rank_2/3_mtl`) follow the
+  quiver's upgrade, not the count. So the mod draws the count itself.
+- **The half bow's arrow kind** [static]: `EQUIPPED_AMMO` (script property names at
+  `+0x300872`; by the shift by one its functions are the block before: the setter `+0x8DE400`,
+  the getter `+0xBF6DC0`, a gear piece's `+0x140`). The setter saves it through
+  `+0x52C780(inventory +0x1CF52B0, gear kind [def + 0x60], ammo)`: `[inventory + bank + 0x80 +
+  gear kind * 4]`, the bank `+0x3160` when `+0x59A960` is true (the byte `+0x1D865F8` is 1),
+  else `+0xE70`, then posts event 0x48. The network's `EquippedArrowKind` message (`+0x8DD260`,
+  handler `+0x8DBAB0`, event 0x2E) carries the same type (0xE4) as the setter's event. Gear
+  kinds (names at `+0x17C07F0`): 307 `Mediumbow`, 309 `Longbow`, 328 `Quiver`. The ammo is
+  taken as a craft item kind (0 ArrowNormal ... 5 ArrowSpirit) [guess from the names; the
+  value is checked to be 0 to 5, else not known].
+- **CHero `+0x6D4` is the quick-fire tool after all** [static]: `+0x8FD1D0` (each frame) gives it
+  the saved choice or the first tool Jin can use through `+0x8F6B20`, which writes `+0x6D4` and
+  `+0x6D8` and posts event 0x5E. It read `Arrow` and `FireArrow` in bout 103 because 0 and 1
+  were the first usable entries. It is not the bow's arrow kind.
+- **The "Hide bow and quiver" option** is the byte `+0x1CF5301` (`hide_bow_quiver`, saved at
+  `+0x5548C6`) [static]; the mod only logs it.
+## Jin's Resolve (2026-12-06, static)
+
+All [static], from build v1053.9.1110.1020 (capstone on a copy of the exe); not seen in the game
+yet. Used by `infinite_resolve.txt` (`src/game/InfiniteResolve.h`, `InfiniteResolveGame.cpp`)
+and Mushin's cost (`mushin.txt`, `Mushin.h` `kResolveAtDefault`). Signatures `ResolveSet`,
+`ResolveSetStore`, `ResolveAdjust`, `ResolveCurrent`, `ResolveMax`, `ReviveCost` in
+[SIGNATURES.md](SIGNATURES.md).
+
+- **The game calls Resolve the "ultimate".** The hero's script natives (registrar
+  `+0xE7070`, descriptors from `+0x1862068`): `FILL_ULTIMATE_BAR`, `CLEAR_ULTIMATE_BAR`,
+  `ADJUST_ULTIMATE_CHARGES`, `ULTIMATE_CHARGES_CUR`, `ULTIMATE_CHARGES_MAX`, `ULTIMATE_COST`,
+  then `REVIVE_SELF_COST` further on. The "shift by one" holds here too (the function or
+  property getter stored with a name is the previous name's): `FILL_` is `+0xCEAEE0` (jumps to
+  the fill `+0x8EAB40`), `CLEAR_` `+0xCF8560` (the clear `+0x8E5B20`), `ADJUST_` `+0xCEABC0`
+  (the adjust `+0x8E28E0`, the float delta from the script), `_CUR` the getter `+0x8EB250`,
+  `_MAX` the getter `+0x8EB310`, `ULTIMATE_COST` `+0xCF91C0` (`+0x8E6E10`: a cost times the
+  hero's stat 98 when that is above 0). The hero ability 0x8F (the ability names at
+  `.data +0x17CB3F0`) is `InfiniteUltimate`, and 0x8C `WoundedHeal`.
+- **Where it lives.** A float on the hero (Jin, `[+0x34DBC30]`) at **`+0x43A4`**, in Resolve
+  units (one per segment; the gains are 0.5 to 3). His most is **3 + the float `+0x4644`**:
+  the hero's stats are floats at `+0x43A8 + 4 * stat` (the names' pointers at
+  `.data +0x17C57A0`, where `RangedNotConsumeChance` is 148 as above), and `+0x4644` is stat 167,
+  `SamuraiMeterAmount`. `+0x8EB310`: `call +0x846CE0; movss xmm0, [rbx+0x4644]; addss xmm0,
+  [+0x13B12B0]` (3.0). `+0x8EB250` returns `+0x43A4`, or the most when the hero has
+  `InfiniteUltimate`. A copy is kept in the save's inventory: the float at `+0x1CF52B0 + bank`
+  (the bank of "Arrows, darts and bombs": `+0xC50`, `+0x2F40` or `+0x4AE0`, before the craft
+  counts at `+8`), written by `+0x52FDB0`; a reset (`+0x527A70`) sets the third bank's to 3.0
+  (`+0x527AEF`) and Jin's through the set below. **Confidence:
+  high** (one setter, the getters and the max agree; the stat index agrees with the safe fall,
+  below); not read in the game yet.
+- **The one setter**, `+0x8FB680(hero, new, reason, flag, delta)`: reads the old value
+  (`+0x8FB6A2`), stores the new one (`+0x8FB6AD`, `movss [rcx+0x43A4], xmm1`), and for the
+  local hero copies it to the save (`+0x52FDB0`) and tells the HUD (event 0xF0, `+0x8FB85A`).
+  Every write of `+0x43A4` in the code is this store, a constructor's (`+0x8DF038`) or another
+  class's -1 (`+0x4DC120`). Its eight callers: the adjust (`+0x8E2A97`), the clear
+  (`+0x8E5B48`), the fill (`+0x8EAB96`), the set `+0x8FB650` (`+0x8FB66E`; called by the new
+  game `+0x527AF9` and a network copy `+0xB33BFE`), the load from the save `+0x8E20F0`
+  (`+0x8E2330`, clamped to 0..most), a copy from an old hero to a new one (`+0x8F6881`), the most
+  changing (`+0x8F77B5`: stat 167 set, the same share kept) and the safe fall (`+0x90672C`).
+- **The spends** (the heal, the revive, the Ghost weapons and techniques) are the game's
+  scripts: no native code lowers Resolve but the adjust, the clear and the set. The adjust
+  `+0x8E28E0(hero, delta, reason, flag)`: a negative delta is made 0 when the hero has
+  `InfiniteUltimate`; a positive one is times (1 + stat 217 `UltimateGainScaleAll`, `+0x470C`)
+  and, when `+0x59A960` says so, a factor from `+0x5616A0`; the result is clamped to 0..max(old, most) and set. Its native
+  callers: `+0xBE07C3` (a gain of stat 55, `FearSnappedMeterAmount`), `+0xCC5CF1` (gains of
+  0.5, 1, 2 or 3), and the script native `+0xCEABC0` (the spends and the other gains: kills,
+  parries, by `STAT_VALUE` of `ParryMeterAmount`, `MeleeMeterAmount` and the rest).
+- **The revive.** `+0x8FBA1C` and `+0x8FBB0B` offer the wounded revive when Jin has
+  `WoundedHeal` (not ability 0x103) and `ULTIMATE_CHARGES_CUR` is at least `+0x8E6E60`: 1, 2,
+  3 or 3 by the difficulty (the table `+0x1214E10`, the index from `+0x51F3A0`), times stat 98
+  when set. So "PRESS (+) TO SPEND 3 RESOLVE TO REVIVE" is the hard difficulties' 3. The spend
+  itself is the script's.
+- **The grants.** Natively only the safe fall (`+0x906576` to `+0x90672C`, an inlined adjust of
+  stat 166 `SafeFallResolveAmount`, reason `0x2C2C4CA3AABF02`) and the two adjust callers above;
+  the rest through the script's `ADJUST_ULTIMATE_CHARGES`.
+- **The mod's hook** (`infinite_resolve.txt`): `+0x8FB6AD`, the store, where rcx = rbx = the
+  hero, xmm1 = the new value, xmm6 = the old, r8 = the reason. While on, Jin's new value is
+  raised to his most, so every spend leaves it full. The bytes from `+0x8FB69F` (`mov r14, r8`)
+  through the store, the whole of `+0x8EB310` and the 3.0 at `+0x13B12B0` are checked; the hook
+  is made at the start, file or not, and logs Jin's changes (200 lines a session). The control
+  thread writes the most to `+0x43A4` when it is lower (a load, the switch just on); the HUD may
+  show the old count until the game's next change. Granting `InfiniteUltimate` would be the
+  game's own way, but the abilities may be rebuilt each frame (not looked into).
+
 ## A thrown ammo's velocity and gravity (2026-12-03, bout 68)
 
 - **`+0x370` is not the velocity.** In the tick (`+0xBAC9B0`) it is the pull added each
@@ -1995,6 +2107,18 @@ All [static], from the pinned exe; used by the skip probe (`skip_probe.txt`,
 - **Cinematic flags** (`+0x82C240` names them): 0x1 HandsOff, 0x2 NoPause, 0x4 Letterbox, 0x8
   TakeFive, 0x10 HideHud, 0x20 DisableGlints, 0x40 DisableRumble, 0x80 SimplePauseMenu.
 
+## Enemies deciding to defend: responses to being hit (2026-12-05, static)
+
+In full in [ENEMY-DEFEND.md](ENEMY-DEFEND.md). In short [static]: a delivered hit
+(`+0x85ABE0`) posts event 0x24 with the record (`+0x58` = the request's tags, `+0x84B610`);
+the melee node's handler `+0xA7F7C0` runs the response picker `+0xA7DD30(node, 2, tags, hit)`.
+Responses at `[node+0x28]+0x70` (0x30 each, count `+0x78`): keys `+0`/`+8`, context `+0x10`,
+state `+0x14` (6 a react mode, `+0xA85000`), stance `+0x18`, needed stance `+0x20`, flags
+`+0x24`, threshold `+0x28` (counts at `[node+0x2F0]`, `+0xA7DEF0`), chance `+0x2C`; reset on
+firing (`+0xA7DF39`). The game's melee hit adds its ability row's `+0x68` tag (`+0x871442`),
+which `+0x8594A0` expands from the hit table (`[+0x34D81C0]+0x930`, also setting the amounts
+`+0xB0`/`+0xB8`); real hits had only the blade's tags. `enemy_defend.txt` adds it.
+
 ## Enemy awareness: the meter's fill (2026-12-05, static)
 
 Found for sneak.txt `notice` (docs/SNEAK.md, `src/game/SneakNotice.cpp`). Static only (pefile
@@ -2039,3 +2163,32 @@ the meter.
   69 bytes from the first rate's call (`+0x9541A5`, `+0x95942C`) to the `addss` are as above. When
   the crouch keeper reads Jin crouched (fresh within 0.5 s) and `[rbx + 0x70]` is Jin
   (`[+0x34DBC30]`), xmm6 is times `notice`. A register only; no memory writes.
+
+## The world's wind and the particle spawn (2026-12-06, static, build v1053.9.1110.1020)
+
+Details and the mod's use: [MUSHIN.md](MUSHIN.md) "The wind".
+
+- **The world's wind is in the environment's blended set** (SteadyRender.h: `+0x61B5A0` blends,
+  the set at `+0x33A86C0` = owner `+0x33A85B0` + 0x110, 0x20 bytes per value in the name table's
+  order `+0x181E2D0`). `WIND_DIRECTION` is 108 (`+0x33A9440`, a Vector, xy the way), `WIND_SPEED`
+  109 (`+0x33A9460`, default 1), `GUST_AMPLITUDE` 111 (`+0x33A94A0`, default 1); 110 to 117 the
+  gust map, 128 to 130 the time and offset overrides, 136 `WIND_Z_VELOCITY`, 184 to 187 the
+  high-frequency gusts. [static, high]: `+0x65A5C0` (called each frame from `+0x4C4B7D` with the
+  world's wind and time-of-day state `+0x14AD970`) copies 108 to 116, 136 and 184 to 187 into it
+  (+0x200 the speed, +0x210 the way, the previous ones at +0x290 for the motion), and turns 187
+  ("degrees") into radians. `+0x56D320` gives the materials the normalised way, the speed and
+  `GUST_AMPLITUDE`; `+0x5678B0` builds the vegetation's wind constants from the set directly.
+- **The guiding wind** is the "hero destination" state `+0x180F530` (`REGISTER_HERO_DESTINATION_
+  PARAMETERS` `+0x659990` → `+0x966B00`; `REGISTER_WIND_HINT_PARAMETERS` `+0xD002C0` →
+  `+0x965030` keeps its parameters at `+0x34EA8D0`). Its update `+0x968460` (from `+0x964E35`)
+  turns the vector at +0x3B10 toward the tracked place from Jin, sets its leaves' and sounds'
+  intensity (`+0x74CA70`, hash `0x8EC6BFF6B61907D0`) and places its sounds along the world's
+  `WIND_DIRECTION` (`+0x968FA0` → `+0x9678A0`). No other code reads +0x3B10 [static].
+- **Cloth wind per character:** `CLOTH_WIND_FACTOR` (`+0x591FF0`) writes a local wind vector at
+  `[entity+0x2F8]+0x690`, turned to the world by `+0x57EFF0`; `CLOTH_WIND_VECTOR_LOCAL`
+  (`+0xCEFB50` → `+0x5904B0`) sets each cloth piece's +0xAC/+0xB0. Not used.
+- **Particle spawn:** `+0x5B4600` Spawn(out, owner, tag, effect ID, attach entity, joint,
+  float4) and its one-shot `+0x5B5C70` TriggerAt(owner, tag, effect, worldPos), `+0x5B5D10`
+  TriggerOn(owner, tag, effect, entity), `+0x5B9530` (stop or fade a handle). Effect IDs are
+  64-bit, looked up in the library `[+0x20B6818]`. The game's update thread only (unlocked
+  pools) [static, high]. No breath, wind-leaves or Ghost-stance ID is known yet.

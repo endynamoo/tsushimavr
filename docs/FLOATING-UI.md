@@ -72,11 +72,12 @@ on quads in front of the player:
 
 | Part | From the image | Where it floats (from the HUD's anchor, the head's direction) |
 |---|---|---|
-| Bottom left: health, resolve, the tools | left 32 %, bottom 30 % | 15.6 degrees left, 27 below |
-| Bottom right: prompts, arrows, the tool's count | right 32 %, bottom 30 % | 15.6 degrees right, 27 below |
+| Bottom left: health, resolve, the tools, the bow's name | left 32 %, bottom 34 % | 15.6 degrees left, 26.5 below |
+| Bottom right: prompts, arrows, the tool's count, the arrow's name | right 32 %, bottom 34 % | 15.6 degrees right, 26.5 below |
 | Top left: the objective, notices | left 32 %, top 25 % | 15.6 degrees left, 2 above |
 | Top right: pick-ups, the wind's prompts | right 32 %, top 25 % | 15.6 degrees right, 2 above |
 | Subtitles | the middle 36 %, bottom 20 % | 28.3 degrees below |
+| The prompt line (only in a fight, while Jin is low on health or downed) | the middle 36 %, from 55 to 66 % down | 20.7 degrees below |
 
 - Where each part is follows from where it is in the image (`HudLayout.h PartYaw`,
   `PartPitch`; the numbers above are for `size = 46` and a 16:9 image): the bottom row's three
@@ -286,7 +287,7 @@ code; `hud_trace.txt` below pins what the game draws):
   for that image. A pass that draws later in the same frame still gets its own pair, which is
   newer, and `Pick` takes it. The log's line counts them: `E passes that drew nothing (both
   copies the world)`.
-- **A layer over the whole image is not HUD** (`HudLayout.h FitFullLayer`, `MaskPixelLayer`;
+- **A layer over the whole image is not HUD** (since bout 202 a wash, below: `HudLayout.h FitWash`; until then `FitFullLayer`, `MaskPixelLayer`;
   `shaders/hud.hlsl`): a veil, fade or tint drawn in the UI pass changes every pixel of the
   pair, and the mask took the whole of the five quads for HUD (opaque, or a bright sheet). In
   play the middle of the image has no HUD, so 16 points around it (not at its very middle,
@@ -301,6 +302,73 @@ code; `hud_trace.txt` below pins what the game draws):
 What is left: a backdrop drawn only behind the name (not over the whole image), if it is light,
 is kept on the quads as the game draws it, translucent as in the game; a dark one is dropped
 (the black UI rule). The trace says which it is.
+
+### Jin hit, the bow's names, the prompt line (bout 202, 2026-12-06)
+
+The owner, after the fight of bout 202: "We gotta fix the hud though." The README's jank: "The
+HUD can glitch when Jin is hit, and the game's prompts, door interacts and the objective marker
+are not always shown in your eyes." What the recording (the game's window) and the log show,
+video time from `bout202_part1_start.txt` (00:02:57.19):
+
+| Video | What | Where it went in VR |
+|---|---|---|
+| 71.98, 73.70, 75.23, 79.12 s | **Jin hit**: the game washes the whole image red for about half a second, stronger at the top and the sides, the middle clearing first (72.25 s: the middle clear, the top still red), dark blood drops at the edges. Each is the moment the log has Jin's health drop (200 to 120, 40, 1, 0). The HUD's white text and the resolve's dots are not red in it, so the red is drawn before them. | Drawn in the UI pass (the likelier: the owner's "glitch"), the mask took it for HUD: red cards on the five quads, or empty quads while the old layer fit said "not a line". |
+| 22 to 60 s, and whenever the bow is out | **"HALF BOW" and "ARROW"** on banners at 67 to 72 % of the height, the left and right edges | The bottom corners started at 70 %: each banner was cut, its top on the eyes (out of a fight) or nowhere (in one), its bottom on the quad. |
+| 75 to 79 s | **"LOW HEALTH! PRESS (+) TO HEAL."**, the middle, 59 to 63 % down | In a fight the eyes are clean (no glints): nowhere. |
+| 79.6 to 89 s | **"PRESS (+) TO SPEND 3 RESOLVE TO REVIVE."**, the same line (Jin downed at no health, 00:04:16.5 to 00:04:26.1) | Nowhere: the player could not see how to get up. |
+| 22 s on | The guiding wind's "PIN" (the middle top, 8 to 18 % down) and the objective's marker | In the eyes only out of a fight; the game's fight flag was up from 00:03:19 (22 s, the bow drawn, no enemy in the census) to 00:04:59, so for the whole bout. |
+| 119 s to 39:27 | The map, open for 34 minutes | On the screen, as it should be; the log called it `cutscene or dialogue (the game's own camera)`, not `menu, map or loading`. Only the log's word. |
+
+The log itself is clean through the fight: every image had its pair (`105 of 105 images had the
+pair`, one copy before and one after the UI pass a frame), no fault, no `nothing to show`.
+
+*The fixes:*
+
+- **A wash over the image is not HUD** (`HudLayout.h FitWash`, `WashStrength`,
+  `PixelStrength`, `MaskPixelWash`; `shaders/hud.hlsl`). The old layer model (one gain and
+  offset per channel, told by 16 points around the middle) could not follow a wash that is
+  stronger at the edges, and missed one whose middle had cleared. The UI pass blends with
+  `SRC_ALPHA / INV_SRC_ALPHA`, so a layer it draws is `post = pre + a(u, v) * (c - pre)`: one
+  colour, a strength that changes over the image. 36 probes where the HUD is not (16 around
+  the middle, 7 along the top and 7 along the bottom edge, 3 on each side, 1.5 % from the
+  edge) find it: a wash is up when most of any one group changed; c is where the probes'
+  lines from `pre` along their change meet (least squares, with a little lean towards where
+  they went, for an even scene); each probe's strength is how far along its line it went; a
+  pixel's strength is its own, kept within 0.25 of the probes' there (blended by nearness).
+  So the red goes off the quads and the white text, the dots and any HUD whose change does not
+  point at the red stay; a red HUD element (the health bar) is kept where the wash is weak
+  (under a strong red wash it is red on red in the game's own image too). A layer that is no
+  wash (a picture) empties the quads while it is up, as before. The probes are read once in
+  the vertex shader (the same for every pixel, passed on `nointerpolation`), so each pixel no
+  longer samples 32 probes. `full_layer = 0` in `hud.txt` still turns it off.
+- **The bottom corners start at 66 % of the height** (`HudLayout.h Parts`), so the bow's and
+  the arrow's banners are whole on the quads. A part is placed by where it is in the image, so
+  what was in the corners stays where it was; the corners only reach 1 degree higher.
+- **The prompt line** (`HudLayout.h PromptPart`, `xr/WorldUi.h PromptLine`, `PromptShare`,
+  `HeadTracking.cpp PromptLineShare`): the middle 36 % from 55 to 66 % down, on a sixth quad 20.7
+  degrees below the anchor (where it is in the image, above the subtitles), shown only where the
+  eyes do not show the game's UI (a fight) and only while Jin is low on health (at or under 30 %
+  of the most health seen, at least 200) or downed (his life state 2, or no health), eased over
+  `prompts_ease`. Not always in a fight: the glints cross the middle of the view and would show
+  on it. Jin's health and life state come from the camera update (`game/JinState.h`). The log:
+  `hud: Jin needs the game's prompt line (low on health or downed) (health 40.0 of the most seen
+  200.0, life state 0)`, `hud: the prompt line on its quad ...` and `... off its quad`. A runtime
+  that takes 6 layers (the projection and the parts) and not 7 gets the parts without it.
+
+*Confidence:* the wash fix, medium: the recording shows the red and its shape, and the old model
+fails on it in the self-test, but no draw trace has seen a hit, so that the red is drawn in the
+UI pass (and not in the game's post-processing, where it would be in the eyes and never on the
+quads) is inferred from the owner's report. `hud_trace.txt` and L3 just after a hit pin it (a
+full-screen draw in the UI pass's list while the red is up). The banners and the prompt line,
+high: measured in the frames.
+
+*Left:* the guiding wind's "PIN" and the objective's marker are still only in the eyes out of a
+fight, and the game's fight flag (`+0x5AC & 0x20`) was up through all of bout 202 from the
+moment the bow was drawn, with no census enemy near: whether the flag rises for an aware enemy
+far off or for the drawn bow alone is not known; the log line `world ui: a FIGHT (the game's
+flag 1, nearest census enemy -1.0 m ...)` says which signs it had. With the red no longer on the
+quads, a hit has no red at all in VR when the red is drawn in the UI pass (the eyes are the world
+without the UI); the haptics' damage thud is the cue.
 
 ### Prompts in the world, out of a fight (bout 174, 2026-12-04)
 
@@ -424,9 +492,13 @@ Log lines (all start with `floating ui:`):
   eyes, the curved mapping's middle, ends and top, and that the two agree near the middle),
   the settings file, the stale-camera rule and the log's flicker count:
   `floating_ui_selftest` (104 checks).
-- The layer over the whole image (none, a few markers, a veil, a fade, an even scene, a
-  picture that is no line), the bottom row edge to edge, and that the shader has the same
-  probes and numbers: `hud_layout_selftest`.
+- The wash over the image (none, a few markers, a veil, a fade, bout 202's red hit stronger at
+  the edges, its tail with the middle clear, the top alone, an even scene, a picture that is no
+  wash; the white text and the health bar kept), the bottom row edge to edge, and that the
+  shader has the same probes, groups and numbers: `hud_layout_selftest`.
+- The prompt line (low at 40 and 1 of 200, downed, never dead, the most seen, its share only
+  where the eyes are clean, its part clear of the others and in the shader):
+  `world_ui_selftest`.
 - The empty pass's pair (one a frame, never over a real pair, a later real pair still made and
   taken), and hud_trace's rules (the window, one at a time, which draws, full-screen, the
   blend's packing): `hud_split_selftest`.
@@ -452,6 +524,20 @@ Log lines (all start with `floating ui:`):
 Bout 126 saw the first version: the layout too high, and the scene showing on the HUD's
 parts. Nothing since then has been seen in a headset. In particular:
 
+000. **Jin hit, the bow's names, the prompt line (bout 202, 2026-12-06).** With the recording
+   on, and `hud_trace.txt` in the game folder (launcher, Debug, Rendering) before the game
+   starts. Load a save near enemies, in daylight. (1) Draw the bow and switch arrows: "HALF BOW"
+   and "ARROW" are whole on the bottom quads, not cut at their top. (2) Let an enemy hit Jin
+   three or four times: when the red flashes, the quads show no red card or red rim, the
+   health bar and the resolve's dots stay, and the quads do not go empty. Press L3 right after
+   one hit (while the red is still up): `hud_trace_<n>.log` appears 5 s later; send it with the
+   log. (3) At low health, still in the fight: "LOW HEALTH! PRESS (+) TO HEAL." floats below
+   the middle of the view (about 20 degrees down, above the subtitles), and the log says `hud:
+   Jin needs the game's prompt line` and `hud: the prompt line on its quad`. (4) Let Jin go
+   down: "PRESS (+) TO SPEND 3 RESOLVE TO REVIVE." is on the same quad; revive. After healing
+   above 30 % the quad goes (`off its quad`). (5) Out of a fight: no sixth quad; the prompts are
+   in the eyes as before. If red still shows on the quads, try `full_layer = 0` in `hud.txt`
+   once to compare and say which was better. Then remove `hud_trace.txt`.
 00. **The area banner (2026-12-04).** Put `hud_trace.txt` in the game folder (launcher, Debug,
    Rendering) before starting the game, with the recording on. Load a save and ride across an
    area's border (or fast-travel) so the area's name shows, in daylight. Pass: no flicker

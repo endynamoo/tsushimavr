@@ -171,6 +171,9 @@ inline constexpr OverlayPipeline kOverlayPipelines[] = {
     // prayer clap still opens and closes the menu (buzzes), nothing is shown
     {"vr_menu", L"no_vr_menu_pipeline.txt"},
     {"stereo_reproject", L"no_stereo_reproject_pipeline.txt"},  // native_stereo.txt's warp
+    // the title's background in the Legends red (title_background.txt); without it, the
+    // title is the game's
+    {"title_grade", L"no_title_grade_pipeline.txt"},
 };
 
 // The overlay pipeline with this name, or nullptr. The window's copy of one for recordings

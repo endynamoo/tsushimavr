@@ -16,6 +16,10 @@ bool Ready();
 // The game's own fight flag on Jin (+0x5AC & 0x20, the same the combat pace reads), as of the
 // last time he went through the hook; false when he has not for 0.5 s. Any thread.
 bool GameFight();
+// A fight as the combat pace takes it: the game's flag, or the last enemy who attacked or was
+// hit (NoteFoe) within combatpace::kFightHold s and kFightReach cm of Jin. The flag alone
+// missed the fights of bouts 174 and 183. Any thread (NativeDraw.h's put-away escape).
+bool InFight();
 
 // Jin, or 0. The hook runs for other objects too, and leaves them alone.
 void SetJin(uintptr_t pawn);
@@ -30,6 +34,15 @@ void NoteFoe(uintptr_t person);
 // `free`: on foot, and not climbing, rolling or in a finisher. `finishing`: the enemy in a
 // finisher, or 0; the two float together until they meet.
 void SetScene(bool free, uintptr_t finishing);
+// Not riding or climbing: Mushin's focus makes his steps at his real speed (MushinLayers.h
+// Travel), rolls and dodges included.
+void SetOnFoot(bool onFoot);
+// Mushin's strike dash (MushinLayers.h DashZ): while it runs, where Jin will be (cm) and the
+// dash's way (radians), for the camera update's ground ray; false when no dash runs. Any thread.
+bool DashAim(float at[3], float* way);
+// The camera update: the ground's height under Jin for the dash (the higher of the rays at him
+// and ahead). Used for kGroundFreshMs.
+void SetDashGround(float z);
 // The standoff's dash chain (StandoffDash.h): Jin alone is pulled to `foe` fast, in real time,
 // until they meet; 0 ends it. RealHit's camera update.
 void SetDash(uintptr_t foe);
