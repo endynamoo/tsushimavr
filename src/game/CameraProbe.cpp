@@ -116,6 +116,7 @@
 #include "game/ReinFollow.h"
 #include "game/ReinMount.h"
 #include "game/RoomFollow.h"
+#include "game/MushinLayers.h"
 #include "game/RoomMove.h"
 #include "game/Sneak.h"
 #include "game/SneakNotice.h"
@@ -8476,6 +8477,37 @@ bool ReadJin(uintptr_t view, uintptr_t* jin, uintptr_t* ignore) {
            body && ReadPointer(body + 0x40, ignore) && *ignore;
 }
 
+// Mushin's strike dash (MushinLayers.h DashZ, RoomMove.cpp): the ground under Jin, for the move's
+// hook to keep him a little over it. Two rays down, at where he will be and kLiftAhead along the
+// dash, from 60 cm over his feet (so a branch or a roof over him is not taken for the ground)
+// to 150 cm under them; the higher ground of the two, so he never dips into rising ground.
+void DashGround(uintptr_t ignore) {
+    float at[3] = {}, way = 0.0f;
+    if (!ignore || !groundray::CanCast() || !roommove::DashAim(at, &way)) {
+        return;
+    }
+    bool found = false;
+    float best = 0.0f;
+    for (int k = 0; k < 2; ++k) {
+        const float ahead = k ? mushinlayers::kLiftAhead : 0.0f;
+        const float x = at[0] + std::cos(way) * ahead;
+        const float y = at[1] + std::sin(way) * ahead;
+        const float from[3] = {x, y, at[2] + 60.0f};
+        const float to[3] = {x, y, at[2] - 150.0f};
+        float hit[3], normal[3];
+        int surface = -1;
+        if (groundray::CastSolid(from, to, ignore, groundray::kSolidFlag, hit, normal,
+                                 &surface) &&
+            std::isfinite(hit[2]) && (!found || hit[2] > best)) {
+            best = hit[2];
+            found = true;
+        }
+    }
+    if (found) {
+        roommove::SetDashGround(best);
+    }
+}
+
 // What the rays of the hands and of the sword found with groundray::CastHard: hard things
 // without the flag that they look for, such as metal ornaments. For the log.
 struct HardSeen {
@@ -13750,6 +13782,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         TouchSwordWorld(bodyHero ? view : 0, centre, now);
         uintptr_t jin = 0, ignore = 0;
         const bool jinKnown = ReadJin(bodyHero ? view : 0, &jin, &ignore);
+        DashGround(jinKnown ? ignore : 0);
         hitlog::Sample(jinKnown ? jin : 0);
         hitlog::WatchTags();
         hitlog::AimScan(jinKnown ? jin : 0);

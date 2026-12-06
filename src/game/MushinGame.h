@@ -104,6 +104,8 @@ void LayersTime(float focusScale);
 float JinTravel();
 // Any thread: the momentum now (1 to its cap; 1 when stale), for his steps and his dilation.
 float JinMomentum();
+// Any thread: the strike dash's clearance over the ground (cm; 0: the game's height).
+float DashLift();
 // The move's hook, each of Jin's updates: his travel this update `move` (cm X and Y, the
 // game's step as made plus room scale's), the game's own step `game`, `dt` real s, `on`: the
 // travel is made now, `used`: the multiplier it used, `path`: the step's path

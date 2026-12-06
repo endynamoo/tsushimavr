@@ -467,6 +467,49 @@ off`: none. Log: `Mushin: momentum: building (Jin advancing at N cm/s)`, `Mushin
 x10.00 -> x11.00 (momentum x1.1)`, `Mushin: momentum: FULL x1.80 after 3.0 s of advance`,
 `Mushin: momentum: dropping from x1.80 (he stopped|he turned)`.
 
+### Two paths: each step judged dilated or slowed (bouts 211 to 213, UNTESTED IN GAME)
+
+With the same x10 dilation on Jin, the game's steps for him were already at real speed in bout
+211 (173 cm/s of real time at a walk; the 1/scale stretch sent him at 17 to 22 m/s) and slowed
+in bout 213 (26 to 43 cm/s: "speed completely gone"). So the game moves him by two paths, most
+likely his animation's root motion (the dilation speeds it) and the controller's velocity times
+the slowed dt (it does not); which plays when (the combat stance, the sword drawn) is not known
+statically. Each step is now judged in the move's hook (`MushinLayers.h PathJudge`):
+
+- **The sign:** his speed in the game's own time, that is his real-time speed times 1/scale
+  over 0.1 s. A slowed step is his natural speed there (his run about 750 cm/s, bout 212): never
+  over 900. A dilated one is 1/scale times it (at x10 a 100 cm/s walk is 1000). The game's
+  velocity (`+0x200`, cm/s in its time) over 900 also says dilated.
+- **Safe first:** dilated (left as the game's) within 0.05 s of any sign, and from standing;
+  slowed (made 1/scale times longer) only after 0.3 s of slowed walking steps (150 to 630 cm/s
+  in the game's time); standing 0.5 s forgets the verdict. Between the two bands it keeps what
+  it had. The momentum multiplies on top either way.
+- **Log:** `Mushin: Jin's steps: dilated|slowed (N cm/s in the game's time, its velocity V): left
+  at the game's | made 1/scale times longer` as the verdict changes, and each second `Mushin:
+  Jin's travel: the game's steps N cm/s (real time; G in its own), DILATED, left | SLOWED,
+  stretched (dilated A%, slowed B%, not judged C%), made up to xF ...`.
+- **Where it may err:** at a focus of 0.3 the bands are closer (a dilated shuffle under 270 cm/s
+  in its time is in the slowed band); at 0.1 they are apart by 10 times. A slowed dodge over 900
+  in the game's time is taken as dilated (left: it plays short, never too far).
+
+### The strike dash runs, it does not slide or leap (after bout 213, UNTESTED IN GAME)
+
+The owner: "When travelling in Mushin with sword strikes, use a raycast to keep Jin a little bit
+above the ground so it looks more like he's running", then "he shouldn't look like he's leaping".
+While Mushin's strike dash pulls him (the finisher pull of the Mushin strike and the dive
+strike, the standoff's dash chain) his height follows the ground under him plus `dash lift`
+(5 cm), eased in and out over 0.1 s (`MushinLayers.h DashZ`, `LiftWeight`). No arc. The camera
+update casts two rays down (`groundray::CastSolid`, not people, grass or water; from 60 cm over
+his feet to 150 cm under them) at where he will be and 25 cm ahead along the dash, and takes the
+higher ground, so he never dips into rising ground; the move's hook writes his next height
+(`+0x228`) from it. A ground more than 1 m from the game's height (another floor, a bridge) or
+older than 0.1 s is not used. Once the pull is done (he has met the enemy and the strike's move
+has him) it eases back to the game's height, so the hit lines up. `dash lift <cm>` in
+`mushin_layers.txt` (0 to 30; `dash lift 0` or `off`: the game's height). Log: `dash: Mushin's
+strike dash: Jin 5 cm over the ground under him ...` and `dash: done: 0.42 s, the ground known in
+36 of 38 frames, at most 5.0 cm over it (4.6 on average), 12 cm of rising ground followed; the
+game's height again`.
+
 **Not separable yet, and why** (each logged so as Mushin begins):
 
 - **Leaves and particles.** A particle system's clock is a byte of its effect's definition

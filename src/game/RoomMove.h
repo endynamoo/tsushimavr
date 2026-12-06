@@ -37,6 +37,12 @@ void SetScene(bool free, uintptr_t finishing);
 // Not riding or climbing: Mushin's focus makes his steps at his real speed (MushinLayers.h
 // Travel), rolls and dodges included.
 void SetOnFoot(bool onFoot);
+// Mushin's strike dash (MushinLayers.h DashZ): while it runs, where Jin will be (cm) and the
+// dash's way (radians), for the camera update's ground ray; false when no dash runs. Any thread.
+bool DashAim(float at[3], float* way);
+// The camera update: the ground's height under Jin for the dash (the higher of the rays at him
+// and ahead). Used for kGroundFreshMs.
+void SetDashGround(float z);
 // The standoff's dash chain (StandoffDash.h): Jin alone is pulled to `foe` fast, in real time,
 // until they meet; 0 ends it. RealHit's camera update.
 void SetDash(uintptr_t foe);

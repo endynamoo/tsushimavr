@@ -41,6 +41,7 @@ std::atomic<float> g_momentum{1.0f};
 std::atomic<uint64_t> g_momentumTick{0};
 std::atomic<float> g_momentumCap{kMomentumCapDefault};
 std::atomic<float> g_momentumSeconds{kMomentumSecondsDefault};
+std::atomic<float> g_dashLift{kDashLiftDefault};
 Momentum g_mom;  // the move's hook only (the game's thread)
 // Jin's own cloth follows the jin layer: his time object ([Jin+0x2F8], the cloth's owner in
 // rbx at +0x57E100) and his factor, set by LayersTime.
@@ -160,8 +161,10 @@ void SetLayers(bool exists, const std::string& text) {
     g_tableRead.store(true, std::memory_order_relaxed);
     g_momentumCap.store(t.momentumCap, std::memory_order_relaxed);
     g_momentumSeconds.store(t.momentumSeconds, std::memory_order_relaxed);
+    g_dashLift.store(t.dashLift, std::memory_order_relaxed);
     bool same = logged && was.off == t.off && was.bad == t.bad &&
-                was.momentumCap == t.momentumCap && was.momentumSeconds == t.momentumSeconds;
+                was.momentumCap == t.momentumCap && was.momentumSeconds == t.momentumSeconds &&
+                was.dashLift == t.dashLift;
     for (int i = 0; same && i < kCount; ++i) same = was.mode[i] == t.mode[i];
     if (same) return;
     logged = true;
@@ -182,12 +185,21 @@ void SetLayers(bool exists, const std::string& text) {
             "over %.1f s, and drops back in %.1f s when he stops or turns",
             kName, t.momentumCap, t.momentumSeconds, kMomentumDrop);
     }
+    Log("%s: the strike's dash: Jin %s", kName,
+        t.dashLift > 0.0f ? "follows the ground (the ground ray) a little over it"
+                          : "on the game's height (\"dash lift 0\")");
+    if (t.dashLift > 0.0f) {
+        Log("%s: the strike's dash: %.0f cm over the ground, eased in and out over %.2f s", kName,
+            t.dashLift, kLiftEase);
+    }
     if (t.bad) {
         Log("%s: mushin_layers.txt: %d line(s) not understood, the first \"%s\" (a line is "
             "\"<layer> slow|real\" or \"momentum <cap> <seconds>\")",
             kName, t.bad, t.firstBad.c_str());
     }
 }
+
+float DashLift() { return g_dashLift.load(std::memory_order_relaxed); }
 
 float JinTravel() {
     if (GetTickCount64() - g_factorTick.load(std::memory_order_relaxed) >= 500) return 1.0f;

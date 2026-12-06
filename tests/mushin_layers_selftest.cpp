@@ -410,6 +410,68 @@ void TestPaths() {
     Check("path: bout 211 not doubled", Near(total, 173.0f, 1.0f));
 }
 
+// The strike dash's clearance: "dash lift", the ease, and the height over the ground (no arc).
+void TestDashLift() {
+    Table t = Parse(false, "");
+    Check("lift: 5 cm by default", Near(t.dashLift, 5.0f) && Near(kDashLiftDefault, 5.0f));
+    t = Parse(true, "dash lift 8");
+    Check("lift: dash lift 8", Near(t.dashLift, 8.0f) && t.bad == 0);
+    t = Parse(true, "dash lift 0");
+    Check("lift: 0 is off", t.dashLift == 0.0f && t.bad == 0);
+    t = Parse(true, "Dash Lift OFF");
+    Check("lift: off", t.dashLift == 0.0f && t.bad == 0);
+    t = Parse(true, "dash lift 40\ndash lift -3\ndash 5\ndash lift high");
+    Check("lift: out of range or wrong words are bad", t.bad == 4 && Near(t.dashLift, 5.0f));
+
+    // The ease: 0 to 1 over 0.1 s while dashing, back over 0.1 s after.
+    const float dt = 1.0f / 90.0f;
+    float w = 0.0f;
+    for (int i = 0; i < 4; ++i) w = LiftWeight(w, true, dt);
+    Check("lift: easing in", w > 0.4f && w < 0.5f);
+    for (int i = 0; i < 6; ++i) w = LiftWeight(w, true, dt);
+    Check("lift: full after 0.1 s", w == 1.0f);
+    for (int i = 0; i < 100; ++i) w = LiftWeight(w, true, dt);
+    Check("lift: held at full", w == 1.0f);
+    for (int i = 0; i < 5; ++i) w = LiftWeight(w, false, dt);
+    Check("lift: easing out", w > 0.4f && w < 0.6f);
+    for (int i = 0; i < 6; ++i) w = LiftWeight(w, false, dt);
+    Check("lift: out after 0.1 s", w == 0.0f);
+    Check("lift: a pause keeps it", LiftWeight(0.5f, true, 1.0f) == 0.5f);
+    Check("lift: a pause out of the dash is 0", LiftWeight(0.5f, false, 1.0f) == 0.0f);
+
+    // The height: the ground plus the lift at full, the game's at 0, between in the ease.
+    Check("height: full is the ground plus 5", Near(DashZ(100.0f, 98.0f, 5.0f, 1.0f), 103.0f));
+    Check("height: none is the game's", DashZ(100.0f, 98.0f, 5.0f, 0.0f) == 100.0f);
+    Check("height: half way", Near(DashZ(100.0f, 98.0f, 5.0f, 0.5f), 101.5f));
+    Check("height: rising ground lifts him", Near(DashZ(100.0f, 130.0f, 5.0f, 1.0f), 135.0f));
+    Check("height: falling ground lowers him", Near(DashZ(100.0f, 80.0f, 5.0f, 1.0f), 85.0f));
+    Check("height: a ground too far is not his", DashZ(100.0f, -50.0f, 5.0f, 1.0f) == 100.0f &&
+                                                     DashZ(100.0f, 250.0f, 5.0f, 1.0f) == 100.0f);
+    Check("height: not a number is the game's", DashZ(100.0f, std::nanf(""), 5.0f, 1.0f) == 100.0f);
+    // No arc: over a dash on flat ground the clearance is the same all through its middle.
+    float most = 0.0f, least = 1e9f;
+    w = 0.0f;
+    for (int i = 0; i < 60; ++i) {
+        w = LiftWeight(w, i < 45, dt);
+        const float z = DashZ(0.0f, 0.0f, 5.0f, w);
+        if (i >= 10 && i < 45) {
+            most = std::fmax(most, z);
+            least = std::fmin(least, z);
+        }
+    }
+    Check("height: steady in the dash, no arc", Near(most, 5.0f) && Near(least, 5.0f));
+    // Up a slope (2 cm a frame): always the lift over the ground under him, never into it.
+    w = 1.0f;
+    bool under = false;
+    for (int i = 0; i < 40; ++i) {
+        const float ground = 2.0f * static_cast<float>(i);
+        const float game = ground - 3.0f;  // the game's height lags the rising ground
+        const float z = DashZ(game, ground, 5.0f, w);
+        if (z < ground + 4.99f) under = true;
+    }
+    Check("height: up a slope, never into the ground", !under);
+}
+
 void TestTravel() {
     float step[2] = {1.0f, 0.0f};  // 1 cm in 1/90 s: 90 cm/s slowed
     const float dt = 1.0f / 90.0f;
@@ -493,6 +555,7 @@ int main() {
     TestMomentum();
     TestTravel();
     TestPaths();
+    TestDashLift();
     std::printf("mushin_layers_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

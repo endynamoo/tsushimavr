@@ -6,6 +6,24 @@ has releases.
 
 ## [Unreleased]
 
+### Mushin: Jin's steps judged dilated or slowed; the strike dash follows the ground (not tested in the headset yet)
+
+- **Two paths** (bouts 211 to 213): with the same x10 dilation the game's steps for Jin were
+  already at real speed in bout 211 (the 1/scale stretch sent him 17-22 m/s) and slowed in bout
+  213 ("speed completely gone"). Each step is now judged in the move's hook by its speed in the
+  game's own time (a slowed one is his natural speed, never over 900 cm/s; a dilated one 1/scale
+  times it) and the game's velocity: dilated is left, slowed is made 1/scale times longer, the
+  momentum on top either way. It errs to the safe side (no stretch within 0.05 s of a dilated
+  sign; a stretch only after 0.3 s of slowed walking). Logged as it changes and each second.
+- **The strike dash** (the owner: "keep Jin a little bit above the ground so it looks more like
+  he's running", "he shouldn't look like he's leaping"): while Mushin's strike dash pulls him,
+  his height follows the ground under him (two ground rays, at him and 25 cm ahead, the higher)
+  plus 5 cm, eased in and out over 0.1 s; no arc. Back to the game's height once the pull is
+  done. `dash lift <cm>` in `mushin_layers.txt`, `dash lift 0` off. Logged per dash.
+- `mushin_layers_selftest`: both paths with bouts 211, 212 and 213's speeds, the hysteresis, a
+  start from standing, every-other-frame steps; the dash's words, ease, steady clearance (no
+  arc) and a slope never dipped into.
+
 ### The sword no longer puts itself away, and the scabbard does not fall with the bow (bout 208; not tested in the headset yet)
 
 The owner, after bout 208: "bunch of auto sheathes and weapons disappearing." Every event of

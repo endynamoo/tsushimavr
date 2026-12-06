@@ -77,6 +77,7 @@ struct Table {
                          kDefaults[5], kDefaults[6], kDefaults[7], kDefaults[8]};
     float momentumCap = kMomentumCapDefault;  // 1: no momentum ("momentum 0")
     float momentumSeconds = kMomentumSecondsDefault;
+    float dashLift = 5.0f;  // cm over the ground in the strike's dash ("dash lift <cm>"; 0 off)
     bool set[kCount] = {};  // named in the file
     int bad = 0;            // lines not understood
     std::string firstBad;   // the first of them, for the log
@@ -124,6 +125,21 @@ inline Table Parse(bool exists, const std::string& text) {
         if (count == 0) continue;
         if (count == 1 && words[0] == "off") {
             t.off = true;
+            continue;
+        }
+        if (words[0] == "dash") {
+            // "dash lift <cm>" (0 to 30; 0 off), "dash lift off".
+            char* end = nullptr;
+            const double cm = count == 3 && words[1] == "lift" && words[2] != "off"
+                                  ? std::strtod(words[2].c_str(), &end)
+                                  : -1.0;
+            if (count == 3 && words[1] == "lift" && words[2] == "off") {
+                t.dashLift = 0.0f;
+            } else if (end && !*end && cm >= 0.0 && cm <= 30.0) {
+                t.dashLift = static_cast<float>(cm);
+            } else if (t.bad++ == 0) {
+                t.firstBad = line;
+            }
             continue;
         }
         if (words[0] == "momentum") {
@@ -318,6 +334,42 @@ inline float PathStretch(Path path, float real, float momentum) {
     const float m = momentum > 1.0f && std::isfinite(momentum) ? momentum : 1.0f;
     const float r = path == Path::Slowed && real > 1.0f && std::isfinite(real) ? real : 1.0f;
     return r * m;
+}
+
+// --- The strike dash's clearance (the owner, after bout 213) -------------------------------------
+//
+// "When travelling in Mushin with sword strikes, use a raycast to keep Jin a little bit above
+// the ground so it looks more like he's running", and then: "he shouldn't look like he's
+// leaping". So no arc: while the strike's dash pulls him (the finisher pull, the standoff's dash
+// chain, the dive strike's), his height follows the ground under him (the mod's ground ray, cast
+// by the camera update at him and a little ahead, the higher of the two) plus `dash lift` cm,
+// eased in and out over kLiftEase. Out of the dash, and once the pull is done (the strike's move
+// has him), the height is the game's.
+inline constexpr float kDashLiftDefault = 5.0f;  // cm
+inline constexpr float kDashLiftMost = 30.0f;
+inline constexpr float kLiftEase = 0.1f;          // s, in and out
+inline constexpr float kLiftSane = 100.0f;        // cm: a ground further from the game's is not his
+inline constexpr float kLiftAhead = 25.0f;        // cm ahead along the dash, the second ray
+inline constexpr uint64_t kGroundFreshMs = 100;   // the ray's answer, at most this old
+
+// The ease: `weight` (0 to 1) toward 1 while dashing, toward 0 otherwise, over kLiftEase.
+inline float LiftWeight(float weight, bool dashing, float dt) {
+    if (!(dt > 0.0f) || dt > 0.25f || !std::isfinite(weight)) return dashing ? weight : 0.0f;
+    const float step = dt / kLiftEase;
+    weight += dashing ? step : -step;
+    return weight < 0.0f ? 0.0f : weight > 1.0f ? 1.0f : weight;
+}
+
+// His height this frame: the game's `gameZ` blended by `weight` toward the ground `groundZ`
+// plus `lift`. A ground far from the game's height (another floor, a ray through a bridge) or
+// not a number leaves the game's.
+inline float DashZ(float gameZ, float groundZ, float lift, float weight) {
+    if (!std::isfinite(gameZ) || !std::isfinite(groundZ) || !std::isfinite(lift) ||
+        !(weight > 0.0f) || std::fabs(groundZ - gameZ) > kLiftSane) {
+        return gameZ;
+    }
+    const float w = weight > 1.0f ? 1.0f : weight;
+    return gameZ + (groundZ + lift - gameZ) * w;
 }
 
 // The momentum's ramp: up from 1 to `cap` over `seconds` of steady advance (smooth at both
