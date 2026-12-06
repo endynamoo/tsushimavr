@@ -153,6 +153,8 @@ CraftInventory        0x1CF52B0 data  docs/RE-NOTES.md          the inventory th
 CraftKindNames        0x17C0540 data  docs/RE-NOTES.md          names of the 48 craft item kinds, ArrowNormal first
 ArrowCountKeep        0x52C9D1  code  src/game/InfiniteArrows.h hook: ecx = the old count, esi = the new one, rbp = the kind
 ArrowSpilledKeep      0x52CB64  code  src/game/InfiniteArrows.h hook: the same for the horse's count
+CraftBankPick         0x52C99A  code  src/game/InfiniteArrows.h the setter picks the bank by SaveSlotByte (1: +0x2F40, 2: +0x4AE0, else +0xC50)
+SaveSlotTestTwo       0x59A970  code  src/game/InfiniteArrows.h true when SaveSlotByte is 2 (the third bank)
 # Thrown gadgets (torso_gadgets.txt, gadget_probe.txt)
 QuickFireChoiceGet    0x8E2C10  code  src/game/CameraProbe.cpp  PREFERRED_QUICK_FIRE_AMMO's getter: Jin's saved quick-fire choice
 SaveSlotTest          0x59A960  code  src/game/CameraProbe.cpp  true when the second save slot's inventory is in use

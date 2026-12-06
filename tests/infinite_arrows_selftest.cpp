@@ -78,6 +78,37 @@ void TestHookBytes() {
           kCountBytes[16] == 0xF1 && kSpilledBytes[19] == 0xF1);
 }
 
+void TestCountRead() {
+    // The bank the setter picks (+0x52C99A): 1 the second, 2 the third, anything else the first.
+    Check("banks: by the byte", Bank(0) == 0xC50 && Bank(1) == 0x2F40 && Bank(2) == 0x4AE0 &&
+                                    Bank(3) == 0xC50);
+    Check("banks: the kunai's count", CountAt(0, 15) == 0x1CF52B0 + 0xC50 + 8 + 60 &&
+                                          CountAt(1, 17) == 0x1CF52B0 + 0x2F40 + 8 + 68);
+    // The checked bytes hold the three banks and the two tests' displacements to +0x1D865F8.
+    Check("banks: the bytes hold the banks",
+          kBankPickBytes[6] == 0x40 && kBankPickBytes[7] == 0x2F && kBankPickBytes[12] == 0xE0 &&
+              kBankPickBytes[13] == 0x4A && kBankPickBytes[39] == 0x50 &&
+              kBankPickBytes[40] == 0x0C);
+    const auto target = [](uint32_t at, const uint8_t* bytes) {
+        const int32_t rel = static_cast<int32_t>(bytes[2] | (bytes[3] << 8) | (bytes[4] << 16) |
+                                                 (static_cast<uint32_t>(bytes[5]) << 24));
+        return static_cast<uint32_t>(static_cast<int64_t>(at) + 7 + rel);
+    };
+    Check("banks: both tests read the byte", target(kBankOne, kBankOneBytes) == kBankByte &&
+                                                 target(kBankTwo, kBankTwoBytes) == kBankByte &&
+                                                 kBankOneBytes[6] == 1 && kBankTwoBytes[6] == 2);
+    const auto call = [](uint32_t at, const uint8_t* bytes) {
+        const int32_t rel = static_cast<int32_t>(bytes[1] | (bytes[2] << 8) | (bytes[3] << 16) |
+                                                 (static_cast<uint32_t>(bytes[4]) << 24));
+        return static_cast<uint32_t>(static_cast<int64_t>(at) + 5 + rel);
+    };
+    Check("banks: the setter calls both tests",
+          call(kBankPick, kBankPickBytes) == kBankOne &&
+              call(kBankPick + 31, kBankPickBytes + 31) == kBankTwo);
+    Check("banks: the pick ends where the count is read", kBankPick + sizeof(kBankPickBytes) ==
+                                                              kCountCheck);
+}
+
 }  // namespace
 
 int main() {
@@ -85,6 +116,7 @@ int main() {
     TestKinds();
     TestKeep();
     TestHookBytes();
+    TestCountRead();
     std::printf("infinite_arrows: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

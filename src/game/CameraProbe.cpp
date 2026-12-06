@@ -9138,29 +9138,62 @@ float JinHealth() {
     return health;
 }
 
-// The craft item of a thrown gadget (InfiniteArrows.h KindName): 15 the kunai, 16 the
-// smoke bomb, 17 the sticky bomb; -1 none.
-int CraftKind(torsogadgets::Item item) {
-    switch (item) {
-        case torsogadgets::Item::Kunai: return 15;
-        case torsogadgets::Item::Smoke: return 16;
-        case torsogadgets::Item::Sticky: return 17;
-        default: return -1;
-    }
-}
 
-// The count of craft item `kind` in each of the inventory's three banks, as candidates:
-// which bank is Jin's is decided by flags not read here (RE-NOTES.md "Arrows, darts and
-// bombs in the inventory"). -1 for one that cannot be read. Only read.
+// The count of craft item `kind` in each of the inventory's three banks, for the log (the
+// one that is Jin's: JinCraftCount). -1 for one that cannot be read. Only read.
 void CraftCounts(int kind, int out[3]) {
-    constexpr uintptr_t kInventory = 0x1CF52B0;
     constexpr uintptr_t kBanks[3] = {0xC50, 0x2F40, 0x4AE0};
     for (int i = 0; i < 3; ++i) {
         out[i] = -1;
         if (g_mainImageBase && kind >= 0) {
-            ReadBytes(g_mainImageBase + kInventory + kBanks[i] + 8 + kind * 4, &out[i], 4);
+            ReadBytes(g_mainImageBase + infinitearrows::kInventory + kBanks[i] + 8 + kind * 4,
+                      &out[i], 4);
         }
     }
+}
+
+// Whether this build picks the bank as InfiniteArrows.h says (the setter's bytes, and the
+// two tests of the byte they call). Checked once.
+bool CountReadFound() {
+    if (!g_mainImageBase) {
+        return false;
+    }
+    static const bool found = [] {
+        namespace ia = infinitearrows;
+        const auto* base = reinterpret_cast<const uint8_t*>(g_mainImageBase);
+        const bool ok =
+            std::memcmp(base + ia::kBankPick, ia::kBankPickBytes, sizeof(ia::kBankPickBytes)) ==
+                0 &&
+            std::memcmp(base + ia::kCountCheck, ia::kCountBytes, sizeof(ia::kCountBytes)) == 0 &&
+            std::memcmp(base + ia::kBankOne, ia::kBankOneBytes, sizeof(ia::kBankOneBytes)) == 0 &&
+            std::memcmp(base + ia::kBankTwo, ia::kBankTwoBytes, sizeof(ia::kBankTwoBytes)) == 0;
+        Log("gadgets: Jin's gadget counts %s (inventory +0x%X, bank by the byte +0x%X)",
+            ok ? "found: a gadget he has none of is hidden and cannot be taken"
+               : "NOT found (other bytes): every gadget is shown, as before",
+            ia::kInventory, ia::kBankByte);
+        return ok;
+    }();
+    return found;
+}
+
+// Where Jin's count of craft item `kind` is now (the bank the game's setter would pick), or 0.
+uintptr_t JinCraftCountAt(int kind) {
+    uint8_t bank = 0;
+    if (kind < 0 || kind >= infinitearrows::kKinds || !CountReadFound() ||
+        !ReadBytes(g_mainImageBase + infinitearrows::kBankByte, &bank, 1)) {
+        return 0;
+    }
+    return g_mainImageBase + infinitearrows::CountAt(bank, kind);
+}
+
+// Jin's count of craft item `kind`, or -1 if it cannot be read (or makes no sense).
+int JinCraftCount(int kind) {
+    const uintptr_t at = JinCraftCountAt(kind);
+    int32_t count = -1;
+    if (!at || !ReadBytes(at, &count, 4) || count < 0 || count > 100000) {
+        return -1;
+    }
+    return count;
 }
 
 bool WriteInt32(uintptr_t address, int32_t value);
@@ -10053,6 +10086,56 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
     for (int i = 0; i < tg::kItems; ++i) {
         placed[i] = tg::PlacePoint(body, tg::kPlaces[i], places[i]);
     }
+    // The owner (2026-12-05): a gadget Jin has none of is not on him, not drawn and not taken,
+    // until he gets more. Read every frame: no place, so no reach and no mesh (one in a hand
+    // stays there until thrown or put back).
+    {
+        static tg::CountWatch watch;
+        for (int i = 0; i < tg::kItems; ++i) {
+            const tg::Item item = tg::kPlaces[i].item;
+            const int kind = tg::CraftKind(item);
+            if (kind < 0 || !tg::kPlaces[i].built) {
+                continue;
+            }
+            const int raw = JinCraftCount(kind);
+            const int count = GadgetCount(i);
+            if (!tg::OnHim(count)) {
+                placed[i] = false;
+            }
+            int was = -1;
+            switch (watch.Update(item, raw, &was)) {
+                case tg::CountChange::None: break;
+                case tg::CountChange::First:
+                    if (raw < 0) {
+                        Log("gadgets: %s count not known, shown", tg::Noun(item));
+                    } else {
+                        Log("gadgets: %s %d, %s", tg::Noun(item), raw,
+                            tg::OnHim(count) ? "shown" : "hidden");
+                    }
+                    break;
+                case tg::CountChange::Hidden:
+                    Log("gadgets: %s %d, %s%s", tg::Noun(item), raw,
+                        tg::OnHim(count) ? "shown" : "hidden",
+                        tg::OnHim(count) ? " (infinite_arrows.txt all: one is given on take)"
+                                         : "");
+                    break;
+                case tg::CountChange::Shown:
+                    if (raw < 0) {
+                        Log("gadgets: %s count not known (was %d), shown", tg::Noun(item), was);
+                    } else {
+                        Log("gadgets: %s %d, shown", tg::Noun(item), raw);
+                    }
+                    break;
+                case tg::CountChange::Other:
+                    if (raw < 0) {
+                        Log("gadgets: %s count not known (was %d), shown", tg::Noun(item), was);
+                    } else {
+                        Log("gadgets: %s %d (was %d)", tg::Noun(item), raw, was);
+                    }
+                    break;
+            }
+        }
+    }
     for (int side = 0; side < 2; ++side) {
         // Bout 24: "in the sword's reach" (the hilt, the scabbard) refused every take of the
         // gourd. Only a hand that holds the scabbard or the handle is the sword's now; within
@@ -10444,7 +10527,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         seen = press;
         what = item;
         healthBefore = JinHealth();
-        CraftCounts(CraftKind(item), countsBefore);
+        CraftCounts(tg::CraftKind(item), countsBefore);
         carriedLogged = item == tg::Item::Gourd;
         afterLogged = false;
     }
@@ -10461,11 +10544,11 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 health > healthBefore + 0.01f ? "HEALED" : "no heal seen");
         } else {
             int counts[3];
-            CraftCounts(CraftKind(what), counts);
+            CraftCounts(tg::CraftKind(what), counts);
             Log("gadgets: the %s count (craft item %d) in the inventory's three banks (+0xC50, "
                 "+0x2F40, +0x4AE0): %d %d %d at the throw, %d %d %d 1.5 s later (one less: "
                 "thrown, unless infinite_arrows.txt says all); Jin's health %.1f",
-                tg::Noun(what), CraftKind(what), countsBefore[0], countsBefore[1],
+                tg::Noun(what), tg::CraftKind(what), countsBefore[0], countsBefore[1],
                 countsBefore[2], counts[0], counts[1], counts[2], JinHealth());
         }
     }
@@ -11669,7 +11752,37 @@ void KeepArrows(SafetyHookContext& ctx, bool spilled) {
     }
 }
 
-void OnArrowCount(SafetyHookContext& ctx) { KeepArrows(ctx, false); }
+// The gadgets' counts as the game sets them, against the mod's own read (JinCraftCount):
+// the same dword, or the bank or the inventory is not what the mod reads every frame. At
+// most 40 lines a session.
+void CheckGadgetCount(const SafetyHookContext& ctx) {
+    static std::atomic<int> lines{0};
+    const int kind = static_cast<int>(ctx.rbp);
+    if (kind < 15 || kind > 17 || lines.load(std::memory_order_relaxed) >= 40) {
+        return;
+    }
+    const int was = static_cast<int>(static_cast<uint32_t>(ctx.rcx));
+    const int wanted = static_cast<int>(static_cast<uint32_t>(ctx.rsi));
+    if (was == wanted) {
+        return;
+    }
+    lines.fetch_add(1, std::memory_order_relaxed);
+    const uintptr_t mine = JinCraftCountAt(kind);
+    int32_t read = -1;
+    if (mine) {
+        ReadBytes(mine, &read, 4);
+    }
+    const bool same = mine && ctx.rbx == g_mainImageBase + infinitearrows::kInventory &&
+                      read == was;
+    Log("gadgets: the game sets the %s count %d -> %d; the mod reads %d there (%s)",
+        infinitearrows::KindName(kind), was, wanted, read,
+        same ? "the same dword" : "NOT the same: the gadgets' counts read wrong");
+}
+
+void OnArrowCount(SafetyHookContext& ctx) {
+    CheckGadgetCount(ctx);
+    KeepArrows(ctx, false);
+}
 void OnArrowSpilled(SafetyHookContext& ctx) { KeepArrows(ctx, true); }
 
 // ------------------------------------------------------------- POV cutscenes
@@ -16261,21 +16374,37 @@ void Stop() {
 bool TopUpGadget(int item) {
     const auto mode =
         static_cast<infinitearrows::Mode>(g_infiniteArrows.load(std::memory_order_relaxed));
-    const int kind = CraftKind(static_cast<torsogadgets::Item>(item));
+    const int kind = torsogadgets::CraftKind(static_cast<torsogadgets::Item>(item));
     if (mode != infinitearrows::Mode::AllAmmo || kind < 0 || !g_mainImageBase) {
         return false;
     }
-    int counts[3];
-    CraftCounts(kind, counts);
-    if (counts[0] != 0 || counts[1] > 0 || counts[2] > 0) {
+    // Jin's own bank, the one the game's setter picks (InfiniteArrows.h CountAt).
+    const uintptr_t at = JinCraftCountAt(kind);
+    int32_t count = -1;
+    if (!at || !ReadBytes(at, &count, 4) || count != 0) {
         return false;
     }
-    constexpr uintptr_t kInventory = 0x1CF52B0;
-    const bool ok = WriteInt32(g_mainImageBase + kInventory + 0xC50 + 8 + kind * 4, 1);
-    Log("gadgets: the %s count was 0 in every bank: %s (infinite_arrows.txt says all ammo)",
+    const bool ok = WriteInt32(at, 1);
+    Log("gadgets: the %s count was 0: %s (infinite_arrows.txt says all ammo)",
         torsogadgets::Noun(static_cast<torsogadgets::Item>(item)),
         ok ? "set to 1, so RB can throw it" : "could NOT be set");
     return ok;
+}
+
+int GadgetCount(int item) {
+    if (item < 0 || item >= torsogadgets::kItems) {
+        return -1;
+    }
+    const int kind = torsogadgets::CraftKind(static_cast<torsogadgets::Item>(item));
+    const int count = kind >= 0 ? JinCraftCount(kind) : -1;
+    // infinite_arrows.txt "all": none left is still shown, and taking it gives one
+    // (TopUpGadget), so throws can be tested without the game's pickups.
+    const auto mode =
+        static_cast<infinitearrows::Mode>(g_infiniteArrows.load(std::memory_order_relaxed));
+    if (count == 0 && mode == infinitearrows::Mode::AllAmmo) {
+        return -1;
+    }
+    return count;
 }
 
 int QuickFireTool(int want) {

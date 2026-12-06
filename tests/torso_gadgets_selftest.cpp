@@ -549,18 +549,70 @@ void TestThrow() {
     Check("throw: lost tracking puts back", player.last.hand[1].event == Event::PutBack);
     player.tracked = true;
 
-    // None left: a dry grip, taken (no RB) and nothing held.
+    // None left (the owner, 2026-12-05: "must not be grabbable, until he gets more"): the
+    // place is not there. Nothing taken, no tick, and the grip still reaches the game.
     player.count[Index(Item::Kunai)] = 0;
     player.Step();
+    Check("none left: no tick", player.last.hand[1].event == Event::None);
     player.grip[1] = true;
     player.Step();
-    Check("dry: none left", player.last.hand[1].event == Event::Dry &&
-                                player.last.hand[1].held == Item::None && player.last.hand[1].take);
+    Check("none left: not taken", player.last.hand[1].event == Event::None &&
+                                      player.last.hand[1].held == Item::None &&
+                                      !player.last.hand[1].take);
     player.Swing(1, 0.4f, 110);
     player.grip[1] = false;
     player.Step();
     player.Wait(200);
-    Check("dry: nothing thrown", player.rbPresses == 3 && player.Count(1, Event::Thrown) == 2);
+    Check("none left: nothing thrown",
+          player.rbPresses == 3 && player.Count(1, Event::Thrown) == 2 &&
+              player.Count(1, Event::Dry) == 0);
+    // More picked up: there again.
+    player.count[Index(Item::Kunai)] = 2;
+    player.Step();
+    Check("more: a tick again", player.last.hand[1].event == Event::Near);
+    player.grip[1] = true;
+    player.Step();
+    Check("more: taken again", player.last.hand[1].event == Event::Took &&
+                                   player.last.hand[1].held == Item::Kunai);
+    player.grip[1] = false;
+    player.Step();
+    // Another hand's thing with none left holds no press back either (Miss::OtherHand).
+    player.count[Index(Item::Kunai)] = 0;
+    player.At(0, Item::Kunai, 5.0f);
+    player.Step();
+    player.grip[0] = true;
+    player.Step();
+    Check("none left: the other hand's press reaches the game",
+          !player.last.hand[0].take && player.last.hand[0].event == Event::None);
+    player.grip[0] = false;
+    player.Step();
+    player.count[Index(Item::Kunai)] = -1;
+}
+
+void TestCounts() {
+    Check("counts: craft items", tg::CraftKind(Item::Kunai) == 15 &&
+                                     tg::CraftKind(Item::Smoke) == 16 &&
+                                     tg::CraftKind(Item::Sticky) == 17 &&
+                                     tg::CraftKind(Item::Gourd) == -1);
+    Check("counts: none left is not on him", !tg::OnHim(0) && tg::OnHim(1) && tg::OnHim(-1));
+    tg::CountWatch watch;
+    int was = 0;
+    Check("counts: the first reading", watch.Update(Item::Kunai, 3, &was) ==
+                                           tg::CountChange::First);
+    Check("counts: the same", watch.Update(Item::Kunai, 3, &was) == tg::CountChange::None);
+    Check("counts: one thrown", watch.Update(Item::Kunai, 2, &was) == tg::CountChange::Other &&
+                                    was == 3);
+    Check("counts: the last thrown", watch.Update(Item::Kunai, 0, &was) ==
+                                         tg::CountChange::Hidden);
+    Check("counts: still none", watch.Update(Item::Kunai, 0, &was) == tg::CountChange::None);
+    Check("counts: picked up", watch.Update(Item::Kunai, 1, &was) == tg::CountChange::Shown &&
+                                   was == 0);
+    Check("counts: not known is shown", watch.Update(Item::Kunai, 0, &was) ==
+                                                tg::CountChange::Hidden &&
+                                            watch.Update(Item::Kunai, -1, &was) ==
+                                                tg::CountChange::Shown);
+    Check("counts: each thing its own", watch.Update(Item::Smoke, 0, &was) ==
+                                            tg::CountChange::First);
 }
 
 void TestWhoComesFirst() {
@@ -1275,6 +1327,7 @@ int main() {
     TestMath();
     TestTakeAndDrink();
     TestThrow();
+    TestCounts();
     TestWhoComesFirst();
     TestTools();
     TestSelect();

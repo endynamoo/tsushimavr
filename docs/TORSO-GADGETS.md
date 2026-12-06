@@ -419,3 +419,29 @@ the ground. Then squeeze the right grip away from everything a few times.
 - The choice is part of the inventory, which the game saves. If the first `asked the game`
   line says `its saved choice SmokeBomb (19)`, bout 103's choice was probably saved, and
   that is what gets put back. Pick the kunai on the game's wheel once to clear it.
+
+## 11. None left: not on him (2026-12-05)
+
+The owner: "when Jin has 0 of a gadget (the kunai, the sticky bomb, the smoke bomb), its
+model on his body must not render and must not be grabbable, until he gets more".
+
+- **The count is read every frame** from the inventory, the same dword the game's own setter
+  reads: `[+0x1CF52B0 + bank + 8 + kind*4]`, the bank picked by the byte `+0x1D865F8` (1:
+  `+0x2F40`, 2: `+0x4AE0`, else `+0xC50`), the kind 15 the kunai, 16 the smoke bomb, 17 the
+  sticky bomb (RE-NOTES.md "Arrows, darts and bombs in the inventory"). Static: no pointer to
+  follow, no hook needed. The setter's bytes are checked once (`gadgets: Jin's gadget counts
+  found`); on another build every gadget is shown, as before.
+- **None left:** its place is left out (no reach, no mesh, no tick), and the gadgets' machine
+  skips it too (`TorsoGadgets.h` `OnHim`), so a grip there takes nothing and is not held back:
+  it reaches the game as it would anywhere else. One already in a hand stays there until it is
+  thrown or put back. The gourd is not counted (its charges are the game's heal).
+- **infinite_arrows.txt "all"** still shows a gadget with none left, and taking it gives one
+  (`TopUpGadget`, now written in Jin's own bank only).
+- **Log:** `gadgets: kunai 4, shown` at the first reading, `gadgets: kunai 3 (was 4)`,
+  `gadgets: kunai 0, hidden`, `gadgets: kunai 2, shown`. Each change the game makes, from the
+  count hook: `gadgets: the game sets the AmmoThrowingDagger count 1 -> 0; the mod reads 1
+  there (the same dword)`. `NOT the same` would mean the bank is read wrong.
+
+**Headset check.** Throw every kunai (or sticky or smoke bomb) until none are left: the one on
+the forearm disappears with the last throw and a grip there does nothing of the gadgets'.
+Pick up or buy more: it is back. The log has the lines above, with `the same dword`.

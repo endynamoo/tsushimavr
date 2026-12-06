@@ -1346,6 +1346,10 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         tg::Rotate(headQ, forward, in.viewForward);
     }
     in.now = now;
+    // None left: not taken (the pose thread also leaves its place out of the reach).
+    for (int i = 0; i < tg::kItems; ++i) {
+        in.count[i] = camera::GadgetCount(i);
+    }
     in.quickFire = camera::QuickFireTool(-1);  // -2 when it cannot be read: RB at once
     const tg::Output out = machine.Update(config, in);
     for (int side = 0; side < 2; ++side) {

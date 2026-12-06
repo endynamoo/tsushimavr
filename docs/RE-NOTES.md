@@ -1527,7 +1527,16 @@ All [static], from the pinned exe; not seen in the game yet. Used by `infinite_a
 - **The counts.** In the inventory at `+0x1CF52B0`: one of three banks (`+0xC50`, or
   `+0x4AE0` / `+0x2F40` when `+0x59A810` / `+0x59A960` of `+0x1EBD2C0` say so;
   `+0x523D00(+0x1CE05C8)` returns the bank), Jin's count at bank `+8 + kind*4`, the horse's at bank
-  `+0x114 + kind*4`. The most he carries is the hero's `+0x40D8 + kind*4`; the horse's
+  `+0x114 + kind*4`. **Corrected 2026-12-05** (the setter's own code, `+0x52C99A` to
+  `+0x52C9C9`, on build v1053.9.1110.1020): the bank is picked by the byte `+0x1D865F8` (the
+  quick-fire choice's "save slot" byte): 1 (`+0x59A960`) is `+0x2F40`, 2 (`+0x59A970`) is
+  `+0x4AE0`, anything else `+0xC50`. Every caller of both setters passes the static inventory
+  (`lea rcx, [rip+..]` = `+0x1CF52B0` at `+0x8E27E0`, `+0x8E9655`, `+0x8F6F75`, `+0x8F6F95`), so
+  Jin's count is `[+0x1CF52B0 + bank + 8 + kind*4]` with no pointer to follow: the kunai 15, the
+  smoke bomb 16, the sticky bomb 17. `torso_gadgets.txt` reads it every frame
+  (`InfiniteArrows.h` `CountAt`, `CameraProbe.cpp` `JinCraftCount`) and hides a gadget he has
+  none of; the count hook logs each change of the three beside the mod's own read ("the mod
+  reads N there (the same dword)"), which confirms the bank in the game. The most he carries is the hero's `+0x40D8 + kind*4`; the horse's
   share is that times the float `+0x45B8`, when the byte `+0x4258` is set.
 - **The setters.** `+0x52C970(inventory, kind, count, reason, flag)` writes Jin's count and
   `+0x52CB00` the horse's, the same way: read the old count (`+0x52CB4D`, `+0x52CCDD`), keep
