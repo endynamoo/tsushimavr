@@ -169,6 +169,7 @@ target_link_libraries(tsushimavr PRIVATE
     dxgi
     setupapi
     ole32
+    shell32
 )
 
 add_subdirectory(externals/ViGEmClient)

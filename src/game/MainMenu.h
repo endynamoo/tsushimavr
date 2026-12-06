@@ -2,6 +2,7 @@
 
 #include <cctype>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <string_view>
@@ -15,8 +16,9 @@
 // text id (tbid). Every text box lays its text out in one place (+0x97AA30, the call at
 // +0x97AC57 gets the UTF-8 text in r8 and the font size in xmm6). The mod changes the text
 // there, only while the menu camera is up: a label renamed, a label blanked (the row itself
-// stays, see the doc), a label drawn smaller. This header is the pure part: the settings, the
-// label rules and what is done to one label. MainMenuGame.cpp has the hook.
+// is then taken out by Settings::collapse and skip), a label drawn smaller. This header is
+// the pure part: the settings, the label rules, what is done to one label, the rows' places,
+// the cursor's skip and the save slots. MainMenuGame.cpp has the hooks.
 namespace tsv::mainmenu {
 
 enum class Action { Keep, Rename, Hide, Small };
@@ -45,6 +47,13 @@ struct Settings {
     std::vector<Rule> rules;
     bool log = true;     // every label seen in the menu, once a menu, with what was done to it
     bool probe = false;  // "probe": the title rows' memory and their parents, in the log
+    // The rows themselves (docs/MAIN-MENU.md, "The rows, decoded from bout 190"):
+    bool collapse = true;  // "collapse": the kept rows moved up into the blanked rows' places,
+                           // the blanked rows moved off the screen (no gaps, nothing to hover)
+    bool skip = true;      // "skip": the cursor stepped past a blanked row the way it went
+    bool corner = true;    // "options corner": Options moved to a corner ("options in place": not)
+    float cornerX = 1690.0f;  // "options at X Y": where Options' text starts, in pixels of a
+    float cornerY = 1020.0f;  // 1920 x 1080 screen from its top left (the left end, mid height)
 };
 
 // Upper-cased, outer spaces off: the key a label is compared by.
@@ -59,8 +68,8 @@ inline std::string Key(std::string_view text) {
 
 // The defaults (an empty file): the game's English labels [the language package, static].
 // Start is Continue when there is a save (the Big Crunch goes on), else New Game. Legends,
-// Iki Island, New Game+, Sign in to PlayStation and Play Credits are blanked. Load Game and Quit Game are kept. Options is drawn at
-// 70% (it cannot be moved to a corner here: see the doc).
+// Iki Island, New Game+, Sign in to PlayStation and Play Credits are blanked. Load Game and
+// Quit Game are kept. Options is drawn at 70%; its row goes to a corner (Settings::corner).
 inline Settings Defaults() {
     Settings s;
     s.rules.push_back({"Continue", Action::Rename, "Start", 1.0f, ""});
@@ -116,6 +125,11 @@ inline void DropRule(Settings* s, std::string_view label) {
 //   log 0                            no line for each label seen (1: the default)
 //   probe                            the title rows' memory and parent chain in the log, and
 //                                    what changes in it while the menu is up (probe 0: off)
+//   collapse 0                       the blanked rows stay where they are (1: the default)
+//   skip 0                           the cursor may land on a blanked row (1: the default)
+//   options in place                 Options stays in its row ("options corner": the default)
+//   options at 1690 1020             Options' corner: its text's left end, in pixels of a
+//                                    1920 x 1080 screen from the top left (0..1920, 0..1080)
 // `bad` counts the lines not understood.
 inline Settings Parse(std::string_view text, int* bad) {
     Settings s = Defaults();
@@ -192,6 +206,30 @@ inline Settings Parse(std::string_view text, int* bad) {
         } else if (word == "PROBE") {
             ok = rest.empty() || rest == "0" || rest == "1";
             if (ok) s.probe = rest != "0";
+        } else if (word == "COLLAPSE" || word == "SKIP") {
+            ok = rest.empty() || rest == "0" || rest == "1";
+            if (ok) (word == "COLLAPSE" ? s.collapse : s.skip) = rest != "0";
+        } else if (word == "OPTIONS") {
+            const std::string k = Key(rest);
+            if (k == "CORNER" || k == "IN PLACE") {
+                ok = true;
+                s.corner = k == "CORNER";
+            } else if (k.rfind("AT ", 0) == 0) {
+                const std::string nums = k.substr(3);
+                char* after = nullptr;
+                const float x = std::strtof(nums.c_str(), &after);
+                const char* mid = after;
+                const float y = std::strtof(mid, &after);
+                const char* end = after;
+                while (*end && std::isspace(static_cast<unsigned char>(*end))) ++end;
+                ok = mid != nums.c_str() && after != mid && *end == '\0' && x >= 0.0f &&
+                     x <= 1920.0f && y >= 0.0f && y <= 1080.0f;
+                if (ok) {
+                    s.corner = true;
+                    s.cornerX = x;
+                    s.cornerY = y;
+                }
+            }
         }
         if (!ok) ++*bad;
         if (end == text.size()) break;
@@ -334,11 +372,27 @@ inline std::string Hex(const uint8_t* p, size_t n) {
 // seen (a player back at the title from the pause menu picks for himself).
 enum class ConfirmKey { Enter, Space, E };
 
+// How Continue is taken: Native queues the game's own load of the newest save (what the
+// script's UserLoadSlot does, docs/MAIN-MENU.md "The game's load, called directly"); Input
+// presses the confirm; Auto is Native when its checks pass and the newest save is known, else
+// Input.
+enum class AutoHow { Auto, Native, Input };
+
+inline const char* HowText(AutoHow h) {
+    switch (h) {
+        case AutoHow::Auto: return "auto";
+        case AutoHow::Native: return "native";
+        case AutoHow::Input: return "input";
+    }
+    return "?";
+}
+
 struct AutoSettings {
     uint64_t delayMs = 2500;  // after Continue is first laid out: the menu's intro has played
     int presses = 2;          // tries while still on the title (the first may come too early)
     uint64_t gapMs = 3000;    // between tries
     ConfirmKey key = ConfirmKey::Enter;  // flat; in VR the virtual pad's A
+    AutoHow how = AutoHow::Auto;         // the game's own load, or a press
 };
 
 inline const char* KeyText(ConfirmKey k) {
@@ -351,8 +405,8 @@ inline const char* KeyText(ConfirmKey k) {
 }
 
 // auto_continue.txt: empty is the defaults. "delay 2.5" (s, 0.5 to 20), "presses 2" (1 to 5),
-// "gap 3" (s, 1 to 20), "key enter|space|e"; '#' starts a comment. `bad` counts the lines not
-// understood.
+// "gap 3" (s, 1 to 20), "key enter|space|e", "how auto|native|input"; '#' starts a comment.
+// `bad` counts the lines not understood.
 inline AutoSettings ParseAuto(std::string_view text, int* bad) {
     AutoSettings s;
     *bad = 0;
@@ -383,6 +437,13 @@ inline AutoSettings ParseAuto(std::string_view text, int* bad) {
                    v == static_cast<double>(static_cast<int>(v))) {
             s.presses = static_cast<int>(v);
             ok = true;
+        } else if (word == "HOW") {
+            ok = rest == "AUTO" || rest == "NATIVE" || rest == "INPUT";
+            if (ok) {
+                s.how = rest == "AUTO"     ? AutoHow::Auto
+                        : rest == "NATIVE" ? AutoHow::Native
+                                           : AutoHow::Input;
+            }
         } else if (word == "KEY") {
             ok = rest == "ENTER" || rest == "SPACE" || rest == "E";
             if (ok) {
@@ -409,8 +470,11 @@ enum class AutoStep { Wait, Press, Done };
 // One step, every image. `inTitle`: the title world is loaded; `gameplaySeen`: the gameplay
 // camera since this start; `lastInput`: the player's last key or mouse input (GetLastInputInfo,
 // 0 none). Input of his own before the press cancels it: he is using the menu himself.
+// `loadQueued`: the game's flow holds a load or new game request (its own, or ours). After a
+// press it means the press was taken, and no second one follows (bout 191 pressed twice: the
+// title world stays loaded while the save loads).
 inline AutoStep AutoNext(const AutoSettings& s, AutoState* st, uint64_t now, bool inTitle,
-                         bool gameplaySeen, uint64_t lastInput) {
+                         bool gameplaySeen, uint64_t lastInput, bool loadQueued = false) {
     auto finish = [&](const char* why) {
         st->finished = true;
         st->why = why;
@@ -423,6 +487,7 @@ inline AutoStep AutoNext(const AutoSettings& s, AutoState* st, uint64_t now, boo
     }
     if (!st->continueAt) return AutoStep::Wait;
     if (!inTitle) return st->pressed ? finish("the title is gone: loading") : AutoStep::Wait;
+    if (st->pressed > 0 && loadQueued) return finish("the game took it: a load is queued");
     if (st->pressed == 0 && lastInput > st->continueAt) {
         return finish("the player used the keyboard or mouse first");
     }
@@ -435,6 +500,343 @@ inline AutoStep AutoNext(const AutoSettings& s, AutoState* st, uint64_t now, boo
     ++st->pressed;
     st->lastPress = now;
     return AutoStep::Press;
+}
+
+// --- The game's saves and its load request (docs/MAIN-MENU.md, "The game's load") ----------
+// The save slot is an int [static: +0x531060 names it, +0x517BC0 maps the names back]:
+// 0 = auto, 1..10 = backup_00..09, 11 + N = manual_NNNN (N < 10000), then debug_N. The file
+// is the name + ".sav" in Documents\Ghost of Tsushima DIRECTOR'S CUT\<steam id>\.
+inline constexpr int kSlotAuto = 0;
+inline constexpr int kSlotFirstManual = 11;
+
+inline std::string SaveNameOfSlot(int slot) {
+    char b[32];
+    if (slot < 0) {
+        std::snprintf(b, sizeof(b), "unknown_%i", slot);
+    } else if (slot < 1) {
+        return "auto";
+    } else if (slot < 11) {
+        std::snprintf(b, sizeof(b), "backup_%02i", slot - 1);
+    } else if (slot < 0x271B) {
+        std::snprintf(b, sizeof(b), "manual_%04i", slot - 11);
+    } else {
+        std::snprintf(b, sizeof(b), "debug_%i", slot - 0x271B);
+    }
+    return b;
+}
+
+// The slot a save file is, for Continue: "auto.sav" or "manual_NNNN.sav" (any case). -1 for
+// anything else: the game's own backups (backup_NN), the player's copies ("auto_old.sav"),
+// user.sav (the settings).
+inline int SlotOfSaveFile(std::string_view file) {
+    std::string k = Key(file);
+    if (k.size() < 5 || k.compare(k.size() - 4, 4, ".SAV") != 0) return -1;
+    k.resize(k.size() - 4);
+    if (k == "AUTO") return kSlotAuto;
+    if (k.size() != 11 || k.compare(0, 7, "MANUAL_") != 0) return -1;
+    int n = 0;
+    for (size_t i = 7; i < 11; ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(k[i]))) return -1;
+        n = n * 10 + (k[i] - '0');
+    }
+    return kSlotFirstManual + n;
+}
+
+struct SaveFile {
+    std::string name;        // "manual_0012.sav"
+    uint64_t writeTime = 0;  // its last write (FILETIME)
+};
+
+// Continue's save: the newest game slot by its last write. -1 when there is none. `name` gets
+// the file's name.
+inline int NewestSlot(const std::vector<SaveFile>& files, std::string* name = nullptr) {
+    int best = -1;
+    uint64_t bestTime = 0;
+    for (const SaveFile& f : files) {
+        const int slot = SlotOfSaveFile(f.name);
+        if (slot < 0) continue;
+        if (best < 0 || f.writeTime > bestTime) {
+            best = slot;
+            bestTime = f.writeTime;
+            if (name) *name = f.name;
+        }
+    }
+    return best;
+}
+
+// The game's flow (+0x1CF52B0) keeps requests of 0x70 bytes, the kind at +0x28 [static,
+// +0x523630]: 2 new game, 3 new game+, 4 save, 5 load a slot (UserLoadSlot), 6 another slot
+// load. +0x51BB00 asks "is one of 2..6 queued"; the mod asks the same before it queues a load.
+inline bool IsLoadKind(int kind) { return kind >= 2 && kind <= 6; }
+inline constexpr int kKindLoadSlot = 5;
+
+// --- The title's rows (docs/MAIN-MENU.md, "The rows, decoded from bout 190") ----------------
+// Each label's box is the child of a row object (type 0x2D, vtable +0x1142260); all eight rows
+// are children of one list (the same class), whose parent is type 0x46 (vtable +0x11602F0).
+// Rows link to their siblings: next +0x40, previous +0x48. A row's local position is +0x120
+// (x) and +0x124 (y, up): 287, 205, ..., -287, a step of 82 (the layout's slots, centered on
+// the list). The highlighted row's text colour (its box +0x1FC, ARGB) differs from the others'.
+inline constexpr uint64_t kRowOrder[8] = {kTbidContinue, kTbidNewGame, kTbidLegends, kTbidLoadGame,
+                                          kTbidSignIn,   kTbidOptions, kTbidCredits, kTbidQuitGame};
+inline int RowRank(uint64_t tbid) {
+    for (int i = 0; i < 8; ++i) {
+        if (kRowOrder[i] == tbid) return i;
+    }
+    return -1;
+}
+
+// The rows' y, top to bottom, with the blanked ones out: the k-th row that stays takes the
+// k-th slot (the game's own spacing, from the top). Rows that do not stay keep their y.
+inline std::vector<float> CompactYs(const std::vector<float>& ys, const std::vector<bool>& stays) {
+    std::vector<float> out = ys;
+    size_t k = 0;
+    for (size_t i = 0; i < ys.size() && i < stays.size(); ++i) {
+        if (stays[i]) out[i] = ys[k++];
+    }
+    return out;
+}
+
+// The slots are the layout's: evenly spaced, top to bottom (a step of 20 to 400, within 0.5).
+inline bool EvenSlots(const std::vector<float>& ys) {
+    if (ys.size() < 2) return false;
+    const float step = ys[0] - ys[1];
+    if (!(step >= 20.0f && step <= 400.0f)) return false;
+    for (size_t i = 1; i < ys.size(); ++i) {
+        const float d = ys[i - 1] - ys[i];
+        if (!(d > step - 0.5f && d < step + 0.5f)) return false;
+    }
+    return true;
+}
+
+// Which of the boxes' text colours (ARGB) is the highlighted row: the one whose RGB differs
+// from all the others, which share one. -1 when none differs (the highlight is on a row not
+// in the list), -2 when it is not one clear row.
+inline int HighlightOf(const std::vector<uint32_t>& colours) {
+    const size_t n = colours.size();
+    if (n < 3) return -2;
+    // The common colour: the one at least two of the first three share.
+    const uint32_t a = colours[0] & 0xFFFFFF, b = colours[1] & 0xFFFFFF, c = colours[2] & 0xFFFFFF;
+    if (a != b && a != c && b != c) return -2;
+    const uint32_t common = (a == b || a == c) ? a : b;
+    int odd = -1;
+    for (size_t i = 0; i < n; ++i) {
+        if ((colours[i] & 0xFFFFFF) == common) continue;
+        if (odd >= 0) return -2;
+        odd = static_cast<int>(i);
+    }
+    return odd;
+}
+
+// The way the cursor went from row `from` to row `to` of `n` (it wraps): +1 down, -1 up, 0
+// unknown (no `from`, or a jump of more than one row: the mouse).
+inline int StepWay(int from, int to, int n) {
+    if (from < 0 || to < 0 || from >= n || to >= n || n < 2 || from == to) return 0;
+    if (to == (from + 1) % n) return 1;
+    if (to == (from + n - 1) % n) return -1;
+    return 0;
+}
+
+// The row `steps` rows from `from` going `way` (+1 down, -1 up), wrapping over `n` rows.
+inline int StepRow(int from, int way, int n) {
+    if (n <= 0) return -1;
+    return ((from + way) % n + n) % n;
+}
+
+// The first row that is not blanked going `way` from `from` (not `from` itself), wrapping, and
+// how many presses reach it (`*presses`). -1 when every other row is blanked.
+inline int NextShown(const std::vector<bool>& blanked, int from, int way, int* presses) {
+    const int n = static_cast<int>(blanked.size());
+    if (presses) *presses = 0;
+    if (n < 2 || from < 0 || from >= n || (way != 1 && way != -1)) return -1;
+    int at = from;
+    for (int k = 1; k < n; ++k) {
+        at = StepRow(at, way, n);
+        if (!blanked[static_cast<size_t>(at)]) {
+            if (presses) *presses = k;
+            return at;
+        }
+    }
+    return -1;
+}
+
+// --- The cursor past the blanked rows (bout 193, docs/MAIN-MENU.md "The skip, fourth pass") ---
+// Bout 193 (VR, the controller's stick): each of the mod's five presses came 14 to 28 ms after
+// the player's own push of the stick crossed 0.5, while that push was still held: the menu
+// moves on a new push of a direction (the stick and the D-pad as one), so a D-pad press under
+// a stick already pushed that way is no new push and did nothing. The cursor stayed on the
+// blanked row until the player's next push (1.3 to 2.7 s later). The highlight follows an input
+// within 3 to 19 ms (the stick's log against the box colours).
+//
+// So a press now waits until the player's stick and D-pad have been let go for `neutralMs`,
+// is held `holdMs`, let go `gapMs` before the next, and is checked: the highlight must move one
+// row the way it went within `verifyMs`. A press that did not move it is sent again (the D-pad
+// twice, then the stick pushed); after `tries` misses on one row it stops. As many presses as
+// there are blanked rows in a row: one at a time, each checked. When the highlight goes
+// anywhere else, the player moved it: the skip starts over from there.
+struct SkipTiming {
+    uint64_t neutralMs = 60;   // the player's stick and D-pad let go this long first
+    uint64_t holdMs = 100;     // a press held (the virtual pad updates every 14 ms; the game
+                               // reads it every frame: at least 3 frames even at 30 fps)
+    uint64_t gapMs = 80;       // let go this long before the next press
+    uint64_t verifyMs = 300;   // the highlight moved by then (seen: 3 to 19 ms)
+    uint64_t maxWaitMs = 1500; // the longest wait for the player's stick to be let go
+    int tries = 4;             // presses that did not move it, on one row, before giving up
+    int dpadTries = 2;         // the first ones on the D-pad, then the stick
+};
+
+enum class PressKind { None, Dpad, Stick };
+
+enum class SkipEvent {
+    None,
+    Landed,       // the highlight came to a blanked row: `presses` presses to `target`
+    Jumped,       // to a blanked row by more than one row (the mouse): which way is not known
+    Pressed,      // a press sent (`waitedMs`: waited for the player's stick that long)
+    Stepped,      // our press moved it one row, to another blanked row (`latencyMs`)
+    Arrived,      // our press moved it to the row that is shown: done (`latencyMs`)
+    Missed,       // a press did not move it within verifyMs: again
+    GaveUp,       // `tries` presses did not move it: no more on this row
+    PlayerMoved,  // it went somewhere else: the player's own press
+};
+
+struct SkipOut {
+    int press = 0;  // +1 Down, -1 Up: send this press now
+    PressKind kind = PressKind::None;
+    SkipEvent event = SkipEvent::None;
+    bool onBlank = false;  // the highlight is on a blanked row now: hold the confirm back
+    int row = -1;          // the row the event is about
+    int target = -1;       // Landed: the shown row it goes to
+    int presses = 0;       // Landed: presses needed; Pressed: this one's number in the skip
+    uint64_t latencyMs = 0;  // Stepped, Arrived: from the press to the highlight's move
+    uint64_t waitedMs = 0;   // Pressed: waited for the player's stick to be let go
+};
+
+class SkipMachine {
+public:
+    // Every image while the title is up. `high`: the highlighted row (-1: not clear this image,
+    // nothing happens), `blanked`: each row's, `playerNavAt`: when the player's own stick or
+    // D-pad was last pushed (0: never), `on`: main_menu.txt's "skip".
+    SkipOut Tick(uint64_t now, int high, const std::vector<bool>& blanked, uint64_t playerNavAt, bool on,
+                 const SkipTiming& t = SkipTiming{}) {
+        SkipOut out;
+        const int n = static_cast<int>(blanked.size());
+        if (high < 0 || high >= n) {
+            out.onBlank = on && last_ >= 0 && last_ < n && blanked[static_cast<size_t>(last_)];
+            return out;
+        }
+        out.onBlank = on && blanked[static_cast<size_t>(high)];
+        if (!active_) {
+            if (high == last_) return out;
+            const int prev = last_;
+            last_ = high;
+            if (!on || !blanked[static_cast<size_t>(high)]) return out;
+            int way = StepWay(prev, high, n);
+            if (way == 0 && prev >= 0) {
+                out.event = SkipEvent::Jumped;
+                out.row = high;
+                return out;
+            }
+            if (way == 0) way = 1;  // the menu opened on a blanked row
+            int presses = 0;
+            const int target = NextShown(blanked, high, way, &presses);
+            if (target < 0) return out;
+            active_ = true;
+            way_ = way;
+            from_ = high;
+            pressedAt_ = 0;
+            misses_ = 0;
+            count_ = 0;
+            nextAt_ = now;
+            waitFrom_ = now;
+            out.event = SkipEvent::Landed;
+            out.row = high;
+            out.target = target;
+            out.presses = presses;
+            return out;  // the press, from the next image on
+        }
+        if (high != from_) {
+            if (pressedAt_ && high == StepRow(from_, way_, n)) {
+                out.latencyMs = now - pressedAt_;
+                out.row = high;
+                last_ = high;
+                if (!blanked[static_cast<size_t>(high)]) {
+                    active_ = false;
+                    out.event = SkipEvent::Arrived;
+                    return out;
+                }
+                out.event = SkipEvent::Stepped;
+                from_ = high;
+                misses_ = 0;
+                nextAt_ = pressedAt_ + t.holdMs + t.gapMs;
+                pressedAt_ = 0;
+                waitFrom_ = now;
+                return out;
+            }
+            // Not where our press goes: the player's own. Start over from there.
+            active_ = false;
+            last_ = from_;
+            SkipOut again = Tick(now, high, blanked, playerNavAt, on, t);
+            if (again.event == SkipEvent::None) {
+                again.event = SkipEvent::PlayerMoved;
+                again.row = high;
+            }
+            return again;
+        }
+        // Still on the blanked row `from_`.
+        if (pressedAt_) {
+            if (now - pressedAt_ < t.verifyMs) return out;
+            pressedAt_ = 0;
+            ++misses_;
+            out.row = from_;
+            if (misses_ >= t.tries) {
+                active_ = false;  // last_ stays: nothing more until the highlight moves
+                out.event = SkipEvent::GaveUp;
+                return out;
+            }
+            out.event = SkipEvent::Missed;
+            waitFrom_ = now;
+            return out;  // again from the next image
+        }
+        if (now < nextAt_) return out;
+        // The player's stick still pushed, or just let go. A push held this long that does not
+        // move the menu (its own repeat would have) is a stick resting off centre: press anyway.
+        if (playerNavAt && now < playerNavAt + t.neutralMs && now - waitFrom_ < t.maxWaitMs) return out;
+        out.press = way_;
+        out.kind = misses_ < t.dpadTries ? PressKind::Dpad : PressKind::Stick;
+        out.event = SkipEvent::Pressed;
+        out.row = from_;
+        out.presses = ++count_;
+        out.waitedMs = now - waitFrom_;
+        pressedAt_ = now;
+        return out;
+    }
+
+    bool Active() const { return active_; }
+    int Last() const { return last_; }
+    int Way() const { return way_; }
+
+private:
+    int last_ = -1;  // the highlighted row last seen
+    bool active_ = false;
+    int way_ = 0;
+    int from_ = -1;           // the blanked row the highlight is on
+    uint64_t pressedAt_ = 0;  // our press on it, not yet seen to move it (0: none)
+    uint64_t nextAt_ = 0;     // no press before this (our last one let go)
+    uint64_t waitFrom_ = 0;   // since when the next press is due
+    int misses_ = 0;          // presses on `from_` that did not move it
+    int count_ = 0;           // presses in this skip
+};
+
+// The local position (x, y) of a row whose text box is `halfWidth` wide each side of the row
+// and left-aligned, so that the text starts at pixel (px, py) of a 1920 x 1080 screen (from the
+// top left). The UI's canvas is 1920 x 1080 with its origin at the centre, y up [live, bout
+// 190: the title's rows at world (-332, 438 - 82 k), boxes 512 each side, start at pixel
+// (116, 102 + 82 k)]. `listX`, `listY`: the list's world position.
+inline void CornerLocal(float px, float py, float halfWidth, float listX, float listY, float* x,
+                        float* y) {
+    const float canvasX = px - 960.0f;
+    const float canvasY = 540.0f - py;
+    *x = canvasX + halfWidth - listX;
+    *y = canvasY - listY;
 }
 
 }  // namespace tsv::mainmenu

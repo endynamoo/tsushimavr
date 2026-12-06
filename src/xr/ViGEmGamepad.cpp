@@ -204,14 +204,36 @@ std::atomic<uint64_t> g_releaseLbUntil{0};
 std::atomic<uint64_t> g_holdYUntil{0};
 std::atomic<uint64_t> g_releaseYUntil{0};
 std::atomic<uint64_t> g_pressUpUntil{0};
+std::atomic<uint64_t> g_pressDownUntil{0};
 std::atomic<uint64_t> g_pressRightUntil{0};
 std::atomic<uint64_t> g_pressRtUntil{0};
 std::atomic<uint64_t> g_stickRightFrom{0};  // the sheathe gesture's right stick
 std::atomic<uint64_t> g_stickRightUntil{0};
+std::atomic<uint64_t> g_leftPushUntil{0};  // the title menu's stick push (PushLeftStick)
+std::atomic<int> g_leftPushX{0};           // its x and y, times 1000
+std::atomic<int> g_leftPushY{0};
+std::atomic<uint64_t> g_playerNav{0};      // the player's stick or D-pad last pushed
+std::atomic<uint64_t> g_holdBackAUntil{0};
 }  // namespace
+
+void PushLeftStick(float x, float y, unsigned ms) {
+    g_leftPushX.store(static_cast<int>(x * 1000.0f), std::memory_order_relaxed);
+    g_leftPushY.store(static_cast<int>(y * 1000.0f), std::memory_order_relaxed);
+    g_leftPushUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
+
+unsigned long long LastPlayerNav() { return g_playerNav.load(std::memory_order_relaxed); }
+
+void HoldBackA(unsigned ms) {
+    g_holdBackAUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
 
 void PressDpadUp(unsigned ms) {
     g_pressUpUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
+
+void PressDpadDown(unsigned ms) {
+    g_pressDownUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
 }
 
 void PressDpadRight(unsigned ms) {
@@ -305,6 +327,15 @@ void Update(const GamepadState& state) {
         return;
     }
     GamepadState effective = state;
+    {
+        // The player's own stick and D-pad (not the mod's presses): the title menu's skip
+        // waits until they are let go (MainMenu.h SkipMachine).
+        const float sx = state.leftStickX, sy = state.leftStickY;
+        if (sx * sx + sy * sy > 0.04f || state.dpadUp || state.dpadDown || state.dpadLeft ||
+            state.dpadRight) {
+            g_playerNav.store(GetTickCount64(), std::memory_order_relaxed);
+        }
+    }
     if (g_attackPulse.exchange(false, std::memory_order_relaxed) ||
         (GetTickCount64() < g_pressXUntil.load(std::memory_order_relaxed) &&
          GetTickCount64() >= g_pressXFrom.load(std::memory_order_relaxed))) {
@@ -316,6 +347,27 @@ void Update(const GamepadState& state) {
     if (GetTickCount64() < g_pressBUntil.load(std::memory_order_relaxed)) {
         effective.b = true;
     }
+    {
+        // The title menu's cursor on a removed row: A held back (main_menu.txt). An A that
+        // went down then stays up for the game until it is let go, so it never picks the row
+        // the cursor goes on to.
+        static bool aHeldBack = false;
+        if (GetTickCount64() < g_holdBackAUntil.load(std::memory_order_relaxed)) {
+            if (effective.a && !aHeldBack) Log("input: A held back (the title menu's cursor is on a removed row)");
+            aHeldBack = aHeldBack || effective.a;
+            effective.a = false;
+        } else if (aHeldBack) {
+            if (effective.a) {
+                effective.a = false;
+            } else {
+                aHeldBack = false;
+            }
+        }
+    }
+    if (GetTickCount64() < g_leftPushUntil.load(std::memory_order_relaxed)) {
+        effective.leftStickX = static_cast<float>(g_leftPushX.load(std::memory_order_relaxed)) / 1000.0f;
+        effective.leftStickY = static_cast<float>(g_leftPushY.load(std::memory_order_relaxed)) / 1000.0f;
+    }
     if (GetTickCount64() < g_pressStartUntil.load(std::memory_order_relaxed)) {
         effective.start = true;  // the pause menu (PressStart, skip_candidate.txt)
     }
@@ -323,6 +375,9 @@ void Update(const GamepadState& state) {
     // while the sword is put away: the standoff's is meant for the game.
     if (GetTickCount64() < g_pressUpUntil.load(std::memory_order_relaxed)) {
         effective.dpadUp = true;
+    }
+    if (GetTickCount64() < g_pressDownUntil.load(std::memory_order_relaxed)) {
+        effective.dpadDown = true;  // the title menu's row skip (MainMenu.h)
     }
     if (GetTickCount64() < g_pressRightUntil.load(std::memory_order_relaxed)) {
         effective.dpadRight = true;  // the blade wipe's clean (BladeWipe.h)
