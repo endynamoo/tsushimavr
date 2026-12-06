@@ -6,6 +6,214 @@ has releases.
 
 ## [Unreleased]
 
+### The bow: the game's own shot ends the draw, grabs meant for the sword stay the sword's, the first nock is laid at once (not tested in the headset yet)
+
+- **The game shoots a drawn arrow by itself about 4.1 s after RT goes down** (bout 193 at
+  22:27:38.42, the mod still holding RT, the right grip still closed). It is the game's own
+  hold limit, the same every time: bouts 106, 108, 122, 193, 197 (twice), 198 and 199 launched
+  the arrow 4087 to 4106 ms after the mod pressed RT, whatever the draw did (bout 193's was
+  back to 21 cm, tension 0). The mod then held RT for 19.5 s and took the next draw for one
+  with an arrow. The limit is the game's and is not removed; now **the shot is seen** (the
+  arrow-launch hook, every launch of Jin's, aimed by the mod or not) and **ends the mod's draw
+  at once**: RT up, the arrow out of the hand, and the right grip still closed holds nothing
+  until it is let go and takes a new arrow at the quiver, so the next arrow only leaves when
+  the player lets go (`src/game/BowGrips.h`, `Event::GameShot`; the triggers' draw too,
+  `src/game/VrBow.h`). Logged as `bow: the GAME shot the arrow by itself, RT held N ms ...`.
+  In the last 0.9 s before the limit **the draw hand trembles**, harder to the end, so the
+  player looses first (`bow: drawn N ms: the game shoots by itself at about 4090 ...`). Without
+  the launch hook (other game bytes), 4.24 s of RT is taken as the shot.
+- **Grabs meant for the sword are no longer refused bow grabs.** Bouts 100-199 have ~725
+  `REFUSED` lines (and 112 "not measured"); 518 of those presses have their place logged (the
+  `gadget spot` lines), measured here against what each press did: 419 were in front of him,
+  the right hand at the sheathed sword's hilt or the belly (+13 to +25 cm forward of the hips,
+  33 to 60 cm from the hip quiver's spot) and the left hand at the scabbard, the hilt or the
+  guard (+10 to +50 cm forward of the chest); 90 more were at the scabbard, the hilt or the
+  gourd; 8 were high or far (the smoke bomb over the shoulder); and one was a reach 30 cm from
+  the quiver, taken 6 ms later as the hand arrived. Each refusal near the thing buzzed twice
+  on top of the sword's own buzz. The natural reaches already worked: every arrow taken
+  with the bow out was pressed 9 to 29 cm from the quiver's spot, -32 to -0.4 cm forward of
+  the hips, and every bow over the shoulder -4 to +8.5 cm forward of the chest (the anchors
+  are right: the arrows' mean is 5 cm from the spot). But the spheres also reached the front:
+  six presses at the hilt took an arrow as well, and one in front of the chest took the bow.
+  Now the bow and the quiver are **reached behind him**: a grip more than 15 cm in front of
+  the chest (the bow) or 4 cm in front of the hips (the quiver) is not theirs, and the right
+  hand in reach of the sheathed hilt and nearer it than the quiver goes to the sword (as the
+  left one at the scabbard already did). Those, the scabbard's, the gourd's and the sword-out
+  guard's take nothing from the bow, without a buzz or a `REFUSED` (`bow: ... left to the
+  other thing (...)`, at most every 3 s), and a gadget in front of him in the bow's sphere
+  (the sticky bomb on the chest for the left hand) is no longer held back for the bow
+  (`gadgets: ... the hand is at the bow or the quiver`). Natural reaches behind him are
+  unchanged (45 and 30 cm), and a grip closed short of the quiver still takes the arrow on
+  arrival.
+- **The first nock of a session is laid on its line at once** (the owner, bout 201: "one
+  instance where it was late to attach the arrow head"). The arrow's and the bow's lines and
+  the arrow's reach were learned from the game's first draw, so the first nock, before it,
+  pivoted freely and was not laid. Every session has learned the same (12 sessions: both
+  lines along their joints' +X, the reach 72.4 to 72.8 cm), so those are now the defaults
+  until the game's draw confirms them (`arrownock::kArrowAxis`, `kBowAxis`, `kArrowReach`).
+- Selftests: `bow_grips_selftest` (the game's shot, the player's own shot, a launch while
+  nocked, a watched hold of 8 s, the unwatched limit; the hilt, the gourd and in-front
+  refusals; the logged presses of bouts 100-199 on Jin at rest), `vr_bow_selftest` (the game's
+  shot with the triggers), `arrow_nock_selftest` (a first nock with nothing learned).
+### An archer's draw hand: the arrow pinched, then the string hooked (not tested in the headset yet)
+
+- **What was wrong** (the owner after bout 200: "The hand pose for the grabbed arrow could be
+  much better"). With the bow out, the right hand kept the game's own fingers and the arrow
+  (joint 637) the game's own place in that hand. Up close in bouts 199 and 200, from the
+  quiver to the nock: the index finger straight along the shaft, the other fingers half open,
+  the thumb under the hand, and the shaft running through the glove instead of being held.
+  While drawing nothing was hooked on the string: the nock was the right index knuckle (the
+  base of the finger), with the wrist bent however the controller was held.
+- **A free arrow is pinched** (from the quiver to the nock): the shaft between the thumb and
+  the side of the index finger's middle bone, its nock 2 cm behind the pinch, the other
+  fingers loosely curled, more toward the little finger. The arrow is moved into the pinch,
+  its line kept as the game's grip has it (`src/game/ArrowHand.h`, `PinchPoint`, `Seat`).
+- **Nocked and drawing, the string is hooked**: the index and middle fingers hooked round the
+  nock (their first joints nearly straight, so the back of the hand is flat and the knuckles
+  lie along the arrow; the middle joints bent, the last ones holding the string), the ring
+  and little fingers curled out of the way, the thumb relaxed. **The nock is the hook**:
+  halfway between those two fingers' last joints (`HookPoint`). It is the nock that the solve
+  lays the arrow from (`SolveArrow`), that the string's middle goes to, and that the aim
+  starts at, so the arrow's nock sits exactly between the hooked fingers through the whole
+  lock-in and draw. A Japanese draw (the thumb under the string) would need the right
+  thumb's base, which stays the game's.
+- **The wrist is straight**: while the string is hooked, the player's share of the draw hand
+  is turned, its roll kept, to point along the arrow at the rest (`Straighten`). The game's
+  share of the arms (`bow_nock.txt` `anim`, 50%) is still the game's; the fingers are all
+  ours.
+- **Smooth**: each change (the arrow taken, nocked, loosed or let down) blends in 0.1 s,
+  eased at both ends; the pinch and the hook cross-fade, so the game's fingers never show
+  through between them (`Blend`).
+- The finger curls are a table per pose and finger (`FingerPose.h`, `kRightArrow` and
+  `kRightDraw`; not measured: the game has neither grip).
+- Logs: `fingers: the right hand PINCHES the arrow ...` and `... HOOKS the string ...`;
+  `bow: the free arrow is pinched N% (... moved N cm from the game's grip ...)` once a second;
+  the `bow: arrow:` lines end with `the nock in the hook of the index and middle fingers N%`.
+- `arrow_hand_selftest` (new, 89 checks): the pose for each stage, the 0.1 s blend and its
+  cross-fade, the tables, the pinch and the hook on a posed hand, the arrow seated, its nock in
+  the hook through the solve and the lock-in, and the straight wrist. `finger_pose_selftest`
+  4864 (the two new grips).
+
+### The arrow keeps its anchor on the bow; half the arms are yours while drawing (not tested in the headset yet)
+
+- **The arrow's front stays on the arrow rest** (the owner after bout 198: "the front of the
+  arrow lost its anchor"). Since bout 197 the nocked arrow was laid on the hands' line only by
+  the player's share of the arms (25% with `anim 0.75`; bout 198's `bow: arrow:` lines say
+  "laid 25%"), and the other 75% stayed where the right hand holds the game's own arrow: off
+  the line, so its front left the bow hand. Now **the arrow is solved from its two anchors
+  every image, after the arms are posed**, whatever share the game's animation has: its nock
+  at the draw hand (the right index knuckle, where the string is held), its front on the
+  arrow rest between the bow hand's index and middle fingers, its length on the line between
+  (`src/game/ArrowNock.h`, `SolveArrow`, from `NockArrow`). Only the arms are mixed with the
+  game's animation; the arrow is mixed with the hand's grip only by the 0.25 s lock-in at the
+  nock, as before bout 197. The arrow is the game's own arrow mesh (joint 637), so there is no
+  second arrow to hide: it is the one laid.
+- **A hand drawn back further than the arrow reaches** (the game's arms pull the draw longer:
+  bout 198 logged 70 to 113 cm from the nock to the rest) slides the arrow forward along its
+  line until its front is on the rest, so it never falls off the bow. How far the arrow
+  reaches ahead of its joint is learned from the game's own draw (`Reach`: the furthest the
+  bow's grip is along the game's arrow, at least 35 cm, 10 images), logged once as `bow:
+  learned from the game's own draw (N images): the arrow's front reaches at least N cm ahead
+  of its joint ...`.
+- **The game's share of the arms while an arrow is on the string is 50%** (it was 75%; the
+  owner: "increase our control during the draw to 50%; the animation takes too much
+  control", tried live in bout 198 with `anim 0.5`). `bow_nock.txt` `anim 0.75` is bout
+  197's.
+- The `bow: arrow:` lines now say `laid N% with the arms N% the game's; its front on the rest
+  (reaches N cm), slid forward N cm`.
+- `arrow_nock_selftest` (144 checks): the arrow solved from its anchors (the rest and the nock
+  on its line, the same line from any grip, a quarter laid as in bout 198 missing the rest),
+  the slide when overdrawn, and the reach learned. `bow_anim_selftest` (81): the default
+  `anim` 0.5; the player's-share lay is gone.
+
+### The game's own bow animation, a wider nock and a shorter draw (not tested in the headset yet)
+
+- **The game animates the bow more** (the owner after bout 197: "to give more control to the
+  animation", and asked what that means: "let the game animate more: blend more of the game's
+  own draw and aim animation in (arms, string, arrow), with my hands steering less
+  exactly"). Until now Jin's arms were all the player's while the bow was out, and the nocked
+  arrow was laid on the line between the posed hands. Now, while an arrow is on the string
+  (nocked, drawing or full) and through the game's release after a shot (0.45 s), **Jin's
+  arms are 75% the game's own aim and draw** (`src/game/BowAnim.h`, `BowAnimArms`):
+  - the game's two hands, as its animation poses them, are turned together about the middle
+    of his shoulders until the game's line from the right wrist to the left lies along the
+    player's (the controllers'); then each hand goes 75% of the way from the player's to
+    that turned game hand. So the draw's length, the grip and the elbows are the game's, and
+    the line, so the aim, points where the player's hands point;
+  - the nocked arrow is laid on the hands' line only by the player's share (25%): the
+    game's own arrow in the right hand shows the rest. The string is the game's own, as
+    since bout 107 (`bow_bend.txt` poses it by the hand);
+  - the share comes in over 0.25 s at the nock, with the lock-in, and goes in 0.3 s after a
+    let-down or after the release;
+  - **the hands still decide what the game is told**: the nock at the string, the draw from
+    the pull (RT past the start), the release (the right grip), and the aim (the arrow is
+    launched along the posed arrow's line, as before).
+  - `bow_nock.txt` `anim <0 to 1>`: the game's share (0.75 by default); **`anim 0` is the old
+    arms**, all the player's, and the arrow laid fully.
+- **A little easier to attach an arrow** (the owner: "the bow needs a bigger radius from the
+  bowstring", tried live in bout 197 with `string 20`, `span 30`; then "a little easier to
+  attach an arrow"): the arrow hand nocks **within 25 cm** of the string (it was 14), **35
+  cm** up or down it from the nocking point (it was 20), and `string` may now go to 35. It
+  must still be behind the bow: a hand in front never nocks.
+- **The full draw is 30% shorter** (the owner: "30% less range to be fully drawn"): RT (the
+  game's draw) past **20 cm** from the rest (it was 28), **full at 36** (52), and a far nock
+  draws **4 cm** past the nearest after it (6). The tension runs from the start to the full
+  draw, so it scales with them, and a full draw eased off by 10% of it draws again (it was
+  5 cm). All three are in `bow_nock.txt`: `start <cm>` (5 to 60), `full <cm>` (10 to 90, at
+  least 4 past the start), `margin <cm>` (0 to 20); `start 28 full 52 margin 6` is the old
+  draw. The file is read live (ten times a second).
+- Logs: at the start and on each change, `bow: draw: ... RT past N cm, or N cm past the
+  nearest after the nock; full at N cm; the game's own aim and draw have N% of the arms ...
+  (bow_nock.txt start N, full N, margin N, anim N)`; once a second while the bow is out,
+  `bow: anim: the game's share of the arms N (bow_nock.txt anim N, N% in); <stage>, drawn N
+  cm (RT from N, full at N), tension N; the game's line turned N deg onto the hands'`. The
+  `bow: arrow:` lines give the share laid.
+- `bow_anim_selftest` (86 checks): when the game's share is wanted, its ramp, the game's
+  hands read from their joints, the short turn, the game's hands turned onto the player's
+  line (the draw length and the grip kept), the mix, the posed line pointing where the
+  player's does at every share, the arrow laid by the player's share, `bow_nock.txt`'s new
+  words and defaults, and the grips with the shorter draw. `bow_nock_selftest`,
+  `bow_grips_selftest` and `vr_bow_selftest` keep their checks on bout 193's numbers, set
+  in the tests.
+
+### The nock at the string (not tested in the headset yet)
+
+- **The arrow nocks at the bowstring, not near the bow hand** (the owner after bout 193: "I
+  want it to start hooking when I'm within a decent radius of the bowstring"). In bout 193
+  the easy nock below took an arrow 31 cm from the arrow rest, beside the bow and about 20
+  cm from the string; the arrow then sat unlaid in the hand for 10 s (marks 1 to 3), and
+  after the game shot it, the next one was shown backward through the bow ("drawn -21 cm
+  along its line, the hand's line 177.9 deg off the bow's") while the hand, 17 to 52 cm in
+  front of the bow, counted as a full draw (marks 4 to 8). Now (`src/game/BowNock.h`):
+  - **the string** is found from the bow hand's grip: the stave along the grip's -Z, the
+    string 20 cm behind the arrow rest along the grip's +Y (every logged draw of bouts 103
+    to 193 is on that side; the bow's own skeleton has its string 22.7 cm behind its grip
+    and its tips 73 cm up and down);
+  - **the zone** is a capsule round the string: the arrow hand within **14 cm** of the
+    string's line, up to 20 cm up or down it from the nocking point (the string level with
+    the rest), and **behind the bow**: a hand in front of the bow never nocks;
+  - **kept**: the snap, the tick in both hands, the 65 degree angle off square to the stave
+    (the stave checked against the bouts: the drawing hand is 14 to 47 degrees off square
+    behind it), RT past 28 cm and full at 52, and the draw 6 cm past the nearest after the
+    nock;
+  - **the draw is behind the bow only**: from the rest back to the hand, the distance within
+    60 degrees of square behind the bow, falling to 0 as the hand comes round beside it, 0
+    in front (`DrawLength`). A hand in front of the bow no longer draws, and the shown arrow
+    is never drawn backward: its nock stays on the rest until the hand is behind the bow
+    again (`ArrowNock.h`, `Line::front`).
+- `bow_nock.txt` (optional): `string <cm>` (5 to 20, the radius), `brace <cm>` (10 to 35,
+  the string behind the rest), `span <cm>` (0 to 70, up and down the string), `angle <deg>`
+  and `snap 0|1` as before. PR #44's `zone` is no longer read (said in the log).
+- Logs: `bow: nocked at the string: the arrow hand N cm from the string ..., N from the
+  nocking point, N cm behind the bow, N deg off square ...`; `bow: NOCK MISSED: ...` with
+  the nearest it came to the string and whether behind or IN FRONT OF the bow; the draw
+  lines give the draw and the hands apart; `bow: arrow: ...; the hand is in front of the
+  bow: drawn 0`.
+- `bow_nock_selftest` (86 checks): the string, the capsule, in front of the bow, the draw
+  round the bow, bout 193's own hand poses (held at the string: nocks; the full draw: 52
+  cm; mark 8, in front: drawn 0), and the grips with them. `arrow_nock_selftest`: the arrow
+  in front of the bow is drawn 0, never negative.
+
 ### The easy nock (not tested in the headset yet)
 
 - **The bow is easier to nock** (the owner: "I want the bow to be easier to nock"). From the

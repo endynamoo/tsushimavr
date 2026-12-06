@@ -43,6 +43,11 @@ void TestGameMove() {
         Check("move: it plays out", m.Update(2800, 87.6f) == Event::Nothing && m.running());
         Check("move: then the player has him", m.Update(2900, 87.6f) == Event::Done && !m.running());
         Check("move: the dash moves Jin itself", !ProfileOf(Kind::DodgeDash).pulls);
+        Check("jin: downed at no health is not dead (bout 202)", !tsv::gamemove::JinDead(true, 2, 0.0f));
+        Check("jin: alive at no health is not dead", !tsv::gamemove::JinDead(true, 0, 0.0f));
+        Check("jin: the game's dead is dead", tsv::gamemove::JinDead(true, 3, 0.0f));
+        Check("jin: unread life: no health is dead", tsv::gamemove::JinDead(false, 0, 0.0f));
+        Check("jin: unread life: health is alive", !tsv::gamemove::JinDead(false, 0, 1.0f));
     }
     {
         GameMove m;

@@ -1274,6 +1274,19 @@ set_target_properties(arrow_nock_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the draw hand with an arrow: the poses for each stage and their 0.1 s
+# blend, the pinch and the hook as posed, the nock in the hook as the solve sees it, the arrow
+# seated in the hand and the straight wrist (header only). Run:
+#   build\bin\arrow_hand_selftest.exe
+add_executable(arrow_hand_selftest tests/arrow_hand_selftest.cpp)
+target_include_directories(arrow_hand_selftest PRIVATE src)
+target_compile_options(arrow_hand_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(arrow_hand_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the easy nock (bow_nock.txt): the zone round the arrow rest, the angle
 # off square to the stave, snap, and the grips' nock and draw with them (header only). Run:
 #   build\bin\bow_nock_selftest.exe
@@ -1281,6 +1294,19 @@ add_executable(bow_nock_selftest tests/bow_nock_selftest.cpp)
 target_include_directories(bow_nock_selftest PRIVATE src)
 target_compile_options(bow_nock_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(bow_nock_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the game's own bow animation in the arms (bow_nock.txt's anim): the ramp,
+# the game's hands turned onto the player's line and mixed in, the arrow laid by the player's
+# share, and bow_nock.txt's draw words (header only). Run:
+#   build\bin\bow_anim_selftest.exe
+add_executable(bow_anim_selftest tests/bow_anim_selftest.cpp)
+target_include_directories(bow_anim_selftest PRIVATE src)
+target_compile_options(bow_anim_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(bow_anim_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

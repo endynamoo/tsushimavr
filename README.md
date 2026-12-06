@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.326** · Total working hours: **93** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.336** · Total working hours: **93** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 ## The open alpha is released: v0.1.263
 
@@ -99,7 +99,7 @@ anything that does not work for you.
 ### Weapons and gadgets
 
 - ✅ The tanto: reverse grip, sneak stabs and assassinations, dropped like the katana
-- ✅ The VR bow: an arrow from the quiver, nocked, drawn and loosed, with a little aim help
+- ✅ The VR bow, done: an arrow from the quiver in an archer's pinch, nocked by bringing it near the string, drawn with two fingers hooked on it and loosed only when you let go, with a little aim help
   (rough)
 - ✅ Gadgets on Jin's body, the game's own models: a kunai on the left forearm, the healing
   gourd on the right hip, a sticky bomb on the chest and a smoke bomb over the shoulder
@@ -165,7 +165,8 @@ What we know is rough in the alpha. If you hit something not on this list, pleas
 - **Jin's head is missing from his shadow**, because it is hidden from your view.
 - **No hand interactions yet:** doors, loot and prayers still use the game's buttons.
 - **Blocks have no sound of their own.**
-- **The bow and the gadgets are rough**, and their shading needs work.
+- ~~**The bow is rough**~~ **Fixed:** the arrow notches in its place as soon as it is near the string, its front stays on the bow, the draw is shorter, the hand holds it like an archer, and it leaves only when you let go of the grip (held past the game's 4-second limit, your hand trembles first).
+- **The gadgets are rough**, and their shading needs work.
 - **The two eyes are one game frame apart**, so fast things can look slightly different in
   each eye. A smooth 72 pairs a second needs about 144 fps.
 

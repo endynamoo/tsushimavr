@@ -98,6 +98,10 @@ vrbow::DrawOutput BowDraw(uint64_t* tick);
 void SetBowGrips(const bowgrips::Config& config);
 bowgrips::Config BowGripConfig();
 void SetBowReach(const bowgrips::Reaches& reach);
+// The game launched one of Jin's arrows (the launch hook, any thread), and whether that hook
+// is in: a launch while the mod still draws is the game's own shot (bowgrips::kGameHoldMs).
+void NoteBowLaunch();
+void SetBowLaunchWatched(bool watched);
 // Gadgets taken from places on Jin's body (torso_gadgets.txt, game/TorsoGadgets.h): their
 // settings, from the settings loop, and how far each hand is from each place, from the pose
 // (they count for 0.2 s).
