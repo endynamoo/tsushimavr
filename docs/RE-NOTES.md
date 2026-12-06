@@ -1947,6 +1947,18 @@ All [static], from the pinned exe; used by the skip probe (`skip_probe.txt`,
 - **Cinematic flags** (`+0x82C240` names them): 0x1 HandsOff, 0x2 NoPause, 0x4 Letterbox, 0x8
   TakeFive, 0x10 HideHud, 0x20 DisableGlints, 0x40 DisableRumble, 0x80 SimplePauseMenu.
 
+## Enemies deciding to defend: responses to being hit (2026-12-05, static)
+
+In full in [ENEMY-DEFEND.md](ENEMY-DEFEND.md). In short [static]: a delivered hit
+(`+0x85ABE0`) posts event 0x24 with the record (`+0x58` = the request's tags, `+0x84B610`);
+the melee node's handler `+0xA7F7C0` runs the response picker `+0xA7DD30(node, 2, tags, hit)`.
+Responses at `[node+0x28]+0x70` (0x30 each, count `+0x78`): keys `+0`/`+8`, context `+0x10`,
+state `+0x14` (6 a react mode, `+0xA85000`), stance `+0x18`, needed stance `+0x20`, flags
+`+0x24`, threshold `+0x28` (counts at `[node+0x2F0]`, `+0xA7DEF0`), chance `+0x2C`; reset on
+firing (`+0xA7DF39`). The game's melee hit adds its ability row's `+0x68` tag (`+0x871442`),
+which `+0x8594A0` expands from the hit table (`[+0x34D81C0]+0x930`, also setting the amounts
+`+0xB0`/`+0xB8`); real hits had only the blade's tags. `enemy_defend.txt` adds it.
+
 ## Enemy awareness: the meter's fill (2026-12-05, static)
 
 Found for sneak.txt `notice` (docs/SNEAK.md, `src/game/SneakNotice.cpp`). Static only (pefile

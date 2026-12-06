@@ -28,6 +28,7 @@ add_library(tsushimavr SHARED
     src/game/RealHit.cpp
     src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
+    src/game/EnemyDefend.cpp
     src/game/FakeAttack.cpp
     src/game/StandoffProbe.cpp
     src/game/Mushin.cpp
@@ -1144,6 +1145,17 @@ add_executable(heavy_swing_selftest tests/heavy_swing_selftest.cpp)
 target_include_directories(heavy_swing_selftest PRIVATE src)
 target_compile_options(heavy_swing_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(heavy_swing_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for enemies deciding to defend against real hits (header only). Run:
+#   build\bin\enemy_defend_selftest.exe
+add_executable(enemy_defend_selftest tests/enemy_defend_selftest.cpp)
+target_include_directories(enemy_defend_selftest PRIVATE src)
+target_compile_options(enemy_defend_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(enemy_defend_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

@@ -93,6 +93,7 @@
 #include "game/MoveView.h"
 #include "game/EyeAnchor.h"
 #include "game/LeanBody.h"
+#include "game/EnemyDefendGame.h"
 #include "game/EnemyDodge.h"
 #include "game/RealHit.h"
 #include "game/CombatArbiter.h"
@@ -15464,6 +15465,16 @@ void ControlThread() {
             }
             enemydodge::Set(on, chance, cooldown, ruleType);
         }
+        {
+            // enemy_defend.txt: real hits count toward the enemies' decision to defend (on with
+            // no file; "off", "game" or the most real hits; EnemyDefend.h).
+            std::ifstream file(g_dir + L"enemy_defend.txt");
+            std::string text;
+            if (file) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            }
+            enemydefend::Set(enemydefend::Parse(text, static_cast<bool>(file)));
+        }
         realhit::SetAimTarget(GetFileAttributesW((g_dir + L"aim_target.txt").c_str()) !=
                               INVALID_FILE_ATTRIBUTES);
         realhit::SetPairReact(GetFileAttributesW((g_dir + L"pair_react.txt").c_str()) !=
@@ -16818,6 +16829,8 @@ void Start(const std::wstring& moduleDir) {
     roommove::Install(reinterpret_cast<uintptr_t>(base));
     realhit::Install(reinterpret_cast<uintptr_t>(base));
     enemydodge::Install(reinterpret_cast<uintptr_t>(base));
+    // Before fakeattack: plan_probe.txt's hook takes the start of the same function.
+    enemydefend::Install(reinterpret_cast<uintptr_t>(base));
     blockhit::Install(reinterpret_cast<uintptr_t>(base));
     arrows::Install(reinterpret_cast<uintptr_t>(base));
     // Before the hit log: its probes patch the start of +0xB164A0, which this checks.
@@ -16890,6 +16903,7 @@ void Stop() {
     roommove::Remove();
     realhit::Remove();
     enemydodge::Remove();
+    enemydefend::Remove();
     blockhit::Remove();
     hitlog::Remove();
     fakeattack::Remove();

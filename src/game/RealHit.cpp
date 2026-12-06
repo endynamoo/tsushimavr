@@ -20,6 +20,7 @@
 #include "game/CombatArbiter.h"
 #include "game/ContactSparks.h"
 #include "game/FakeAttack.h"
+#include "game/EnemyDefendGame.h"
 #include "game/EnemyDodge.h"
 #include "game/EnemyGuard.h"
 #include "game/GameMove.h"
@@ -237,6 +238,9 @@ struct Hit {
     float block = 0.0f;  // block damage (Broken.h), or none
     TagList tags{};
     uint64_t extraTag = 0;  // one more tag for this hit only (+0x8594A0), or none
+    // enemy_defend.txt: the hit tag of the game attack this hit stands for (EnemyDefend.h), or
+    // none. Added as the game's melee hit adds it (+0x871442), with the mod's amounts kept.
+    uint64_t defendTag = 0;
     // It cut through his guard (Mushin.h DecideGuard): never stamped Blocked for a reaction.
     bool throughGuard = false;
     alignas(16) float at[4] = {};
@@ -320,6 +324,21 @@ bool Ask(const Hit& hit) {
             Function<AmountFn>(kBlockAmount)(g_request, hit.block);
         }
         Function<TagsFn>(kTags)(g_request, &hit.tags);
+        if (hit.defendTag != 0 && g_addTagReady.load(std::memory_order_relaxed)) {
+            // The tag brings its row of the game's hit table: its tags (what the enemies'
+            // responses to being hit look for) and its own amounts, which are not wanted here:
+            // the request's flags for them and +0xB0..+0xBF are put back as they were.
+            constexpr uint32_t kAmountBits = 0x40 | 0x400 | 0x800;
+            uint32_t bits = 0, after = 0;
+            uint8_t amounts[16] = {};
+            std::memcpy(&bits, g_request, sizeof(bits));
+            std::memcpy(amounts, g_request + 0xB0, sizeof(amounts));
+            Function<AddTagFn>(kAddTag)(g_request, hit.defendTag);
+            std::memcpy(&after, g_request, sizeof(after));
+            after = (after & ~kAmountBits) | (bits & kAmountBits);
+            std::memcpy(g_request, &after, sizeof(after));
+            std::memcpy(g_request + 0xB0, amounts, sizeof(amounts));
+        }
         const uint64_t extra = g_extraTag.load(std::memory_order_relaxed);
         if (g_addTagReady.load(std::memory_order_relaxed)) {
             if (extra != 0) {
@@ -2524,8 +2543,17 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         xr::HitLanded(1.0f, gameKills || !counter || suffering);
         return true;
     }
+    // enemy_defend.txt: the hit counts toward his decision to defend as the game's own attack
+    // does (EnemyDefend.h): its tag, and his responses to being hit raised when it arrives.
+    const bool defend = enemydefend::On();
+    if (defend) {
+        hit.defendTag = enemydefend::HitTag(hit.weapon, heavy::KeyFor(HeavyNow()));
+    }
     if (!MakeHit(hit)) {
         return false;
+    }
+    if (defend) {
+        enemydefend::NoteRealHit(target);
     }
     arbiter::NoteHit();
     Remember(landed);
