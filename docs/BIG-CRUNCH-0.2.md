@@ -1,0 +1,73 @@
+# The Big Crunch: TsushimaVR 0.2
+
+**Goal (the owner, 2026-12-05):** rebuild the game around the combat. The story mode is ripped out:
+its NPCs, quests, cutscenes and scripted tutorials. You start at a coastal village, and the rest of
+Tsushima is overrun by the Mongols. Far Cry style, you clear the whole map, plus our extra locations,
+and you manage the villages you free so they are not taken back. Content pulled from Legends mode
+where it can be.
+
+Why: the story is where most of the VR jank lives (cutscenes, scripted cameras, tutorials that stop
+time, young Jin, the scripted standoff). The combat is the mod's strongest part. 0.2 trades the
+hardest VR problems for more of the best one.
+
+## Holes to close first
+
+1. **The other open source project** (story-mode research, dropping 2026-12-06). Check its license
+   the day it drops. MIT/BSD/Apache: we can adapt code, with credit. GPL: reference only, as with
+   OFXR-Bridge, 3Dmigoto and VRto3D (docs/RESEARCH.md); nothing copied into our MIT code. Nothing in
+   this plan depends on it existing.
+2. **What erasing the story breaks.** Story scripts also unlock the map, fast travel, merchants,
+   gear upgrades and techniques. Deleting them blindly can break progression and saves. We need a
+   known clean start state: the map open, gear granted or unlockable, and no quest flags that
+   respawn story NPCs.
+3. **Saves.** Village state (freed, under attack, retaken) is ours, and the game will not save it.
+   The mod needs its own save, keyed to the game's save slot, written atomically, and versioned.
+4. **Legends mode is separate.** Its enemies (Oni, spirits), classes and arenas may sit in data the
+   open world never loads. Classes as loadouts: likely possible. Legends enemies in the open world:
+   uncertain, a research spike.
+5. **Performance.** A whole overrun map means many live enemies. Spawning must follow streaming
+   (only near the player), with limits measured in the headset, not only on a flat screen.
+6. **"Village management" is undefined.** Defence only, or resources, upgrades and recruits too? It
+   is the largest scope risk. One loop ships in 0.2; the rest waits.
+7. **No VR menus yet** beyond the guide. Management needs an interface.
+
+## Building on it
+
+- **The game's own occupation.** It already has Mongol camps, occupied villages and liberation.
+  "Overrun" means every territory starts occupied, using the game's camps and forts, plus our extra
+  spawns (`more_enemies.txt`, the systemic manager hooks in docs/RE-NOTES.md "Open-world spawns"),
+  rather than a new system from scratch.
+- **One core loop:** clear a zone's camps, and its village is freed. Freed villages get Mongol
+  raids on a timer: defend them, or they are retaken. Freed villages give upgrades: supplies, allies
+  who join your fights, fast travel.
+- **VR-native interfaces:** a war map on a table in your home village (the territory, the raids to
+  come), and a village board to manage each one. Physical objects you touch, not flat menus.
+- **Progression:** Legends-style classes or loadouts unlocked by freeing regions, in place of the
+  story's technique tree.
+- **Our own locations:** the zones, ambushes and villages the owner designs, added on top of the
+  game's map as the loop matures.
+
+## Order of work
+
+| Step | What | Done when |
+|---|---|---|
+| **0.2a** | Strip the story; a stable start at the coastal village; the mod's save | A new game starts at the village with the map open, no story NPCs, and survives save/load |
+| **0.2b** | Clear and free | Every territory starts occupied; clearing a zone's camps frees its village; the state persists |
+| **0.2c** | Raids and retaking | Freed villages are raided on a timer; losing a defence retakes the village |
+| **0.2d** | Management and the war table | The war map and village board in VR; upgrades from freed villages; Legends loadouts if the spike allows |
+
+Each step ships on its own.
+
+## Research spikes (first)
+
+1. **A clean start state** (0.2a): how a new game reaches the open world; which flags or scripts
+   unlock the map, fast travel, merchants and upgrades; what deleting or disabling story NPCs and
+   quests breaks. Static RE plus the save format.
+2. **The game's occupation and liberation** (0.2b): how territories are marked occupied or freed,
+   how camps tie to villages, and whether it can be driven by the mod.
+3. **Legends content** (0.2d): what the open world can load from Legends (classes, enemies, gear).
+4. **The other project** (when it drops): license, what it found, what we can use.
+
+## Not in 0.2
+
+Multiplayer, Legends' online co-op, a full economy, the story in any form.
