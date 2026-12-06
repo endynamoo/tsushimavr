@@ -98,6 +98,7 @@
 #include "game/MushinGame.h"
 #include "game/Standoff.h"
 #include "game/StandoffProbe.h"
+#include "game/TaskDump.h"
 #include "game/Recoil.h"
 #include "game/ReinAnchor.h"
 #include "game/ReinAttachProbe.h"
@@ -12015,6 +12016,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                             kind == CameraKind::Scripted && site == kMenuReturn);
     // The game's own sounds for the focus (GameSound.h), started and ended on the game's thread.
     gamesound::Tick();
+    taskdump::Tick();  // task_dump.txt (dev): copies the task graph when due (read-only)
     g_lastView.store(view, std::memory_order_relaxed);
 
     const uint64_t frame = probe::FrameIndex();
@@ -15924,6 +15926,7 @@ void ControlThread() {
         cutsceneskip::ReadSettings(g_dir);
         skipseek::ReadSwitch(g_dir);  // skip_seek.txt: the timeline probe (dev)
         skipprobe::ReadSwitch(g_dir);  // skip_probe.txt: the game's own skip, caught (dev)
+        taskdump::ReadSwitch(g_dir);  // task_dump.txt: the task graph to task_dump_<n>.txt (dev)
         // cutscene_arms.txt: "<share> [<calm cm/s> <busy cm/s>]", the player's share of Jin's
         // calm arms in a cutscene from his eyes (0 is off). No file: the defaults (0.5).
         {

@@ -227,6 +227,14 @@ Each returns at once while `miss_mark.txt` is off.
   from one middle view and its depth; read at start; [NATIVE-STEREO.md](NATIVE-STEREO.md)).
   `launcher_selftest` fails
   if the mod reads a switch that is in none of the three lists (settings, Debug, development).
+- **The task dump** (development switch `task_dump.txt`, `src/game/TaskDump.cpp`; read at
+  start, off without the file; read-only): once the game's task graph (story, side tales,
+  discoveries) is ready after each load, and again each time `task_dump.txt` is saved, it
+  copies every task with its state (unavailable, available, complete) and its raw bytes to
+  `task_dump_<n>.txt` in the game folder, with a log line `taskdump: N tasks ... to
+  task_dump_<n>.txt`. `python tools/task_diff.py A B` lists the tasks whose state changed and
+  the fields that look like state. How to run it on several saves:
+  [CRUNCH-START-RESEARCH.md](CRUNCH-START-RESEARCH.md), "The task dump".
 - **Recording switches**, for videos of the game's window: the development switches
   `eye_tag.txt` (a 16 px square in the top left corner says which eye each image is, black
   left and white right, to cut an AER recording per eye) and `controller_overlay.txt` (a

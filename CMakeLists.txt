@@ -22,6 +22,7 @@ add_library(tsushimavr SHARED
     src/game/CutsceneSkipGame.cpp
     src/game/SkipSeekProbe.cpp
     src/game/SkipProbeGame.cpp
+    src/game/TaskDump.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
@@ -401,6 +402,19 @@ add_executable(skip_probe_selftest tests/skip_probe_selftest.cpp)
 target_include_directories(skip_probe_selftest PRIVATE src)
 target_compile_options(skip_probe_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(skip_probe_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the task dump (src/game/TaskDumpFormat.h, header only): task_dump.txt,
+# when it dumps, the state as the game reads it, and the file's format (tools/task_diff.py).
+# Run:
+#   build\bin\task_dump_selftest.exe
+add_executable(task_dump_selftest tests/task_dump_selftest.cpp)
+target_include_directories(task_dump_selftest PRIVATE src)
+target_compile_options(task_dump_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(task_dump_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
