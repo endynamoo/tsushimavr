@@ -228,6 +228,9 @@ inline constexpr float kAdvanceLeast = 100.0f;  // cm/s: advancing at or over th
 inline constexpr float kStopUnder = 50.0f;      // cm/s: stopped under this
 inline constexpr float kTurnHold = 0.707f;      // cos 45 deg: the same way
 inline constexpr float kTurnHard = 0.5f;        // cos 60 deg: a hard turn
+inline constexpr float kStraight = 0.966f;      // cos 15 deg: straight enough to build
+inline constexpr float kTurnBleedFrom = 15.0f;  // deg/s: turning faster than this bleeds it
+inline constexpr float kTurnBleedAll = 90.0f;   // deg/s: turning this fast loses it all in 1 s
 inline constexpr float kMomentumDrop = 0.3f;    // s, from full back to 1
 inline constexpr float kMoveWindow = 0.1f;      // s, the speed's and the way's window
 inline constexpr float kHeadingWindow = 0.6f;   // s, the heading he keeps
@@ -260,6 +263,18 @@ public:
         const float hl = std::sqrt(heading_[0] * heading_[0] + heading_[1] * heading_[1]);
         const float along =
             hl > 1e-3f ? (way[0] * heading_[0] + way[1] * heading_[1]) / hl : 1.0f;
+        // How fast his way turns (deg/s), from the last update's way (the owner, bout 212: any
+        // turn loses momentum; only running straight raises it).
+        float turnRate = 0.0f;
+        if (len > 1e-3f && (prevWay_[0] != 0.0f || prevWay_[1] != 0.0f)) {
+            float c = way[0] * prevWay_[0] + way[1] * prevWay_[1];
+            c = c > 1.0f ? 1.0f : (c < -1.0f ? -1.0f : c);
+            turnRate = std::acos(c) * 57.2957795f / dt;
+        }
+        if (len > 1e-3f) {
+            prevWay_[0] = way[0];
+            prevWay_[1] = way[1];
+        }
         if (len > 1e-3f) {
             const float h = 1.0f - std::exp(-dt / kHeadingWindow);
             heading_[0] += (way[0] - heading_[0]) * h;
@@ -276,7 +291,12 @@ public:
                     heading_[1] = way[1];
                 }
             }
-        } else if (speed_ >= kAdvanceLeast && along >= kTurnHold) {
+        } else if (turnRate > kTurnBleedFrom) {
+            // Turning bleeds it: kTurnBleedAll deg/s loses all of it in one second.
+            ramp_ = Ramp::Dropping;
+            t_ -= dt * seconds * (turnRate / kTurnBleedAll);
+            if (t_ < 0.0f) t_ = 0.0f;
+        } else if (speed_ >= kAdvanceLeast && along >= kStraight) {
             ramp_ = Ramp::Building;
             t_ += dt;
             if (t_ > seconds) t_ = seconds;
@@ -294,6 +314,7 @@ public:
         t_ = 0.0f;
         sum_[0] = sum_[1] = 0.0f;
         heading_[0] = heading_[1] = 0.0f;
+        prevWay_[0] = prevWay_[1] = 0.0f;
         time_ = speed_ = 0.0f;
         ramp_ = Ramp::Off;
     }
@@ -308,6 +329,7 @@ private:
     float t_ = 0.0f;
     float sum_[2] = {};
     float heading_[2] = {};
+    float prevWay_[2] = {};
     float time_ = 0.0f;
     float speed_ = 0.0f;
     Ramp ramp_ = Ramp::Off;

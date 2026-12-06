@@ -345,7 +345,34 @@ void TestCloth() {
 
 }  // namespace
 
+// The owner, bout 212: any steady turn loses momentum; only straight running raises it.
+void TestTurnBleeds() {
+    using namespace tsv::mushinlayers;
+    Momentum m;
+    const float dt = 1.0f / 72.0f;
+    for (int i = 0; i < 72 * 4; ++i) {
+        const float step[2] = {500.0f * dt, 0.0f};
+        m.Update(step, dt, true, 1.8f, 3.0f);
+    }
+    const float full = m.factor();
+    Check("bleed: straight builds it full", full > 1.79f);
+    float a = 0.0f;
+    for (int i = 0; i < 72; ++i) {  // a steady 45 deg/s curve for one second
+        a += 45.0f * dt / 57.2957795f;
+        const float step[2] = {500.0f * dt * std::cos(a), 500.0f * dt * std::sin(a)};
+        m.Update(step, dt, true, 1.8f, 3.0f);
+    }
+    Check("bleed: a steady curve loses about half", m.factor() < full - 0.3f && m.factor() > 1.0f);
+    for (int i = 0; i < 72 * 2; ++i) {  // a tight circle: it all goes
+        a += 120.0f * dt / 57.2957795f;
+        const float step[2] = {500.0f * dt * std::cos(a), 500.0f * dt * std::sin(a)};
+        m.Update(step, dt, true, 1.8f, 3.0f);
+    }
+    Check("bleed: a tight turn loses it all", m.factor() < 1.01f);
+}
+
 int main() {
+    TestTurnBleeds();
     TestDefaults();
     TestParse();
     TestFactor();
