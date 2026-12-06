@@ -163,9 +163,18 @@ void TestPivot() {
         Check("pivot: a hand on the rest and no bow's line: none",
               !nock::Pivot(rest, close, nullptr, limit, &line));
         const float ahead[3] = {60.0f, 0.0f, 0.0f};
-        Check("pivot: a hand in front of the bow: the bow's line",
+        Check("pivot: a hand in front of the bow: the bow's line, drawn 0, the nock on the rest",
               nock::Pivot(rest, ahead, bow, limit, &line) && Angle(line.dir, bow) < 1e-5f &&
-                  line.depth < 0.0f);
+                  line.depth == 0.0f && line.front && Near(line.nock[0], rest[0], 1e-4f) &&
+                  Near(line.nock[1], rest[1], 1e-4f) && Near(line.nock[2], rest[2], 1e-4f));
+        // In front and off to the side, past the limit: still never a backward draw.
+        const float aheadSide[3] = {40.0f, 30.0f, 10.0f};
+        Check("pivot: in front and to the side: drawn 0, never negative",
+              nock::Pivot(rest, aheadSide, bow, limit, &line) && line.depth == 0.0f &&
+                  line.front);
+        const float behind[3] = {-60.0f, 0.0f, 0.0f};
+        Check("pivot: back behind the bow: drawn again, not front",
+              nock::Pivot(rest, behind, bow, limit, &line) && line.depth > 59.0f && !line.front);
         const float wild[3] = {std::nanf(""), 0.0f, 0.0f};
         Check("pivot: not a number", !nock::Pivot(rest, wild, bow, limit, &line));
     }

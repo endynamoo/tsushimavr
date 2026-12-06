@@ -6,6 +6,44 @@ has releases.
 
 ## [Unreleased]
 
+### The nock at the string (not tested in the headset yet)
+
+- **The arrow nocks at the bowstring, not near the bow hand** (the owner after bout 193: "I
+  want it to start hooking when I'm within a decent radius of the bowstring"). In bout 193
+  the easy nock below took an arrow 31 cm from the arrow rest, beside the bow and about 20
+  cm from the string; the arrow then sat unlaid in the hand for 10 s (marks 1 to 3), and
+  after the game shot it, the next one was shown backward through the bow ("drawn -21 cm
+  along its line, the hand's line 177.9 deg off the bow's") while the hand, 17 to 52 cm in
+  front of the bow, counted as a full draw (marks 4 to 8). Now (`src/game/BowNock.h`):
+  - **the string** is found from the bow hand's grip: the stave along the grip's -Z, the
+    string 20 cm behind the arrow rest along the grip's +Y (every logged draw of bouts 103
+    to 193 is on that side; the bow's own skeleton has its string 22.7 cm behind its grip
+    and its tips 73 cm up and down);
+  - **the zone** is a capsule round the string: the arrow hand within **14 cm** of the
+    string's line, up to 20 cm up or down it from the nocking point (the string level with
+    the rest), and **behind the bow**: a hand in front of the bow never nocks;
+  - **kept**: the snap, the tick in both hands, the 65 degree angle off square to the stave
+    (the stave checked against the bouts: the drawing hand is 14 to 47 degrees off square
+    behind it), RT past 28 cm and full at 52, and the draw 6 cm past the nearest after the
+    nock;
+  - **the draw is behind the bow only**: from the rest back to the hand, the distance within
+    60 degrees of square behind the bow, falling to 0 as the hand comes round beside it, 0
+    in front (`DrawLength`). A hand in front of the bow no longer draws, and the shown arrow
+    is never drawn backward: its nock stays on the rest until the hand is behind the bow
+    again (`ArrowNock.h`, `Line::front`).
+- `bow_nock.txt` (optional): `string <cm>` (5 to 20, the radius), `brace <cm>` (10 to 35,
+  the string behind the rest), `span <cm>` (0 to 70, up and down the string), `angle <deg>`
+  and `snap 0|1` as before. PR #44's `zone` is no longer read (said in the log).
+- Logs: `bow: nocked at the string: the arrow hand N cm from the string ..., N from the
+  nocking point, N cm behind the bow, N deg off square ...`; `bow: NOCK MISSED: ...` with
+  the nearest it came to the string and whether behind or IN FRONT OF the bow; the draw
+  lines give the draw and the hands apart; `bow: arrow: ...; the hand is in front of the
+  bow: drawn 0`.
+- `bow_nock_selftest` (86 checks): the string, the capsule, in front of the bow, the draw
+  round the bow, bout 193's own hand poses (held at the string: nocks; the full draw: 52
+  cm; mark 8, in front: drawn 0), and the grips with them. `arrow_nock_selftest`: the arrow
+  in front of the bow is drawn 0, never negative.
+
 ### The easy nock (not tested in the headset yet)
 
 - **The bow is easier to nock** (the owner: "I want the bow to be easier to nock"). From the

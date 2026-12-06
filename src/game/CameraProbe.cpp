@@ -11382,10 +11382,11 @@ void NockArrow(uintptr_t job, uintptr_t joints, const nativesword::Before& befor
         logTick = now;
         Log("bow: arrow: drawn %.0f cm along its line, the hand's line %.1f deg off the bow's "
             "(%.1f up, %.1f left), the arrow %.1f%s (limit %.0f), the nock %.1f cm from the hand, "
-            "laid %.0f%%%s",
+            "laid %.0f%%%s%s",
             line.depth, line.off * r, rise * r, side * r, line.pivot * r,
             line.limited ? " LIMITED" : "", limit * r, hand, share * 100.0f,
-            !lined ? " (no line)" : (laid || share <= 0.0f ? "" : " (NOT laid)"));
+            !lined ? " (no line)" : (laid || share <= 0.0f ? "" : " (NOT laid)"),
+            line.front ? "; the hand is in front of the bow: drawn 0, the nock on the rest" : "");
     }
     wasNocked = nocked;
     wasLocked = nocked && lock.on();
@@ -16017,8 +16018,8 @@ void ControlThread() {
                 }
             }
             bowgrips::Config grips = bowgrips::Parse(numbers, count);
-            // bow_nock.txt: the easy nock (BowNock.h). "zone <cm> angle <deg> snap 0|1"; no
-            // file is the defaults (on).
+            // bow_nock.txt: the nock at the string (BowNock.h). "string <cm> brace <cm> span
+            // <cm> angle <deg> snap 0|1"; no file is the defaults (on).
             {
                 std::string text;
                 std::ifstream file(g_dir + L"bow_nock.txt");
@@ -16030,16 +16031,23 @@ void ControlThread() {
             }
             const bowgrips::Config was = xr::BowGripConfig();
             static bool loggedNock = false;
-            if (!loggedNock || grips.nock.zone != was.nock.zone ||
+            if (!loggedNock || grips.nock.string != was.nock.string ||
+                grips.nock.brace != was.nock.brace || grips.nock.span != was.nock.span ||
                 grips.nock.angle != was.nock.angle ||
                 grips.nock.snap != was.nock.snap || grips.nock.read != was.nock.read) {
                 loggedNock = true;
                 if (grips.nock.snap) {
-                    Log("bow: nock: the arrow snaps onto the string within %.0f cm of the arrow "
-                        "rest, its line within %.0f deg of square to the bow; the draw starts "
-                        "6 cm past the nearest after the nock, at least at 28 (bow_nock.txt %s)",
-                        grips.nock.zone * 100.0f, grips.nock.angle,
-                        grips.nock.read ? "read" : "not there: defaults");
+                    Log("bow: nock: the arrow snaps onto the string when the arrow hand is "
+                        "within %.0f cm of the string (%.0f cm behind the arrow rest, %.0f up "
+                        "and down from the nocking point), behind the bow, its line within %.0f "
+                        "deg of square to the bow; the draw is from the rest, behind the bow "
+                        "only, and starts 6 cm past the nearest after the nock, at least at 28 "
+                        "(bow_nock.txt %s%s)",
+                        grips.nock.string * 100.0f, grips.nock.brace * 100.0f,
+                        grips.nock.span * 100.0f, grips.nock.angle,
+                        grips.nock.read ? "read" : "not there: defaults",
+                        grips.nock.oldZone ? "; its \"zone\" is no longer read: \"string\" is "
+                                             "the radius now" : "");
                 } else {
                     Log("bow: nock: snap 0, the old nock: the wrists within 20 cm (bow_nock.txt)");
                 }
