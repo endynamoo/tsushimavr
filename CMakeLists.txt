@@ -1048,6 +1048,18 @@ set_target_properties(infinite_arrows_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Jin's gadget counts: the path from the game's own count getter on this
+# build's bytes and a moved copy, unknown means shown, and when the counts are logged. Run:
+#   build\bin\gadget_counts_selftest.exe
+add_executable(gadget_counts_selftest tests/gadget_counts_selftest.cpp)
+target_include_directories(gadget_counts_selftest PRIVATE src)
+target_compile_options(gadget_counts_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(gadget_counts_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the scabbard's highlight, drawn on the software device. Run:
 #   build\bin\highlight_selftest.exe
 add_executable(highlight_selftest tests/highlight_selftest.cpp src/render/Highlight.cpp src/render/ShaderSet.cpp)

@@ -89,6 +89,7 @@
 #include "game/ViewNear.h"
 #include "game/HitLog.h"
 #include "game/HorseSword.h"
+#include "game/GadgetCounts.h"
 #include "game/InfiniteArrows.h"
 #include "game/MoreAttackers.h"
 #include "game/MoreEnemies.h"
@@ -9799,61 +9800,164 @@ float JinHealth() {
 }
 
 
-// The count of craft item `kind` in each of the inventory's three banks, for the log (the
-// one that is Jin's: JinCraftCount). -1 for one that cannot be read. Only read.
-void CraftCounts(int kind, int out[3]) {
-    constexpr uintptr_t kBanks[3] = {0xC50, 0x2F40, 0x4AE0};
-    for (int i = 0; i < 3; ++i) {
-        out[i] = -1;
-        if (g_mainImageBase && kind >= 0) {
-            ReadBytes(g_mainImageBase + infinitearrows::kInventory + kBanks[i] + 8 + kind * 4,
-                      &out[i], 4);
-        }
-    }
-}
+// Jin's gadget counts: the path from the game's own count getter (GadgetCounts.h), found once.
+// Bout 202: the old check compared the setter's bytes where the mod's own arrow count hook had
+// already put its jump, so it never passed. The getter and the code it calls are not hooked.
 
-// Whether this build picks the bank as InfiniteArrows.h says (the setter's bytes, and the
-// two tests of the byte they call). Checked once.
-bool CountReadFound() {
+// The image's .text, for the getter's signature when it is not at its place.
+bool ImageText(uint32_t* begin, uint32_t* size) {
     if (!g_mainImageBase) {
         return false;
     }
-    static const bool found = [] {
-        namespace ia = infinitearrows;
-        const auto* base = reinterpret_cast<const uint8_t*>(g_mainImageBase);
-        const bool ok =
-            std::memcmp(base + ia::kBankPick, ia::kBankPickBytes, sizeof(ia::kBankPickBytes)) ==
-                0 &&
-            std::memcmp(base + ia::kCountCheck, ia::kCountBytes, sizeof(ia::kCountBytes)) == 0 &&
-            std::memcmp(base + ia::kBankOne, ia::kBankOneBytes, sizeof(ia::kBankOneBytes)) == 0 &&
-            std::memcmp(base + ia::kBankTwo, ia::kBankTwoBytes, sizeof(ia::kBankTwoBytes)) == 0;
-        Log("gadgets: Jin's gadget counts %s (inventory +0x%X, bank by the byte +0x%X)",
-            ok ? "found: a gadget he has none of is hidden and cannot be taken"
-               : "NOT found (other bytes): every gadget is shown, as before",
-            ia::kInventory, ia::kBankByte);
-        return ok;
-    }();
-    return found;
+    const auto* base = reinterpret_cast<const uint8_t*>(g_mainImageBase);
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) {
+        return false;
+    }
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) {
+        return false;
+    }
+    const IMAGE_SECTION_HEADER* section = IMAGE_FIRST_SECTION(nt);
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section) {
+        if (std::memcmp(section->Name, ".text", 6) == 0) {
+            *begin = section->VirtualAddress;
+            *size = section->Misc.VirtualSize;
+            return true;
+        }
+    }
+    return false;
 }
 
-// Where Jin's count of craft item `kind` is now (the bank the game's setter would pick), or 0.
+const gadgetcounts::Path& CountPath() {
+    static const gadgetcounts::Path path = [] {
+        namespace gc = gadgetcounts;
+        gc::Path found;
+        uint32_t textBegin = 0, textSize = 0;
+        if (!ImageText(&textBegin, &textSize)) {
+            Log("gadgets: Jin's gadget counts NOT found (the game's .text not read): every "
+                "gadget is shown, as before");
+            return found;
+        }
+        // Only the image's own code is read.
+        const auto fetch = [&](uint32_t rva, size_t size) -> const uint8_t* {
+            if (rva < textBegin || static_cast<uint64_t>(rva) + size >
+                                       static_cast<uint64_t>(textBegin) + textSize) {
+                return nullptr;
+            }
+            return reinterpret_cast<const uint8_t*>(g_mainImageBase + rva);
+        };
+        const char* how = "at its place";
+        if (!gc::Follow(gc::kCountGet, fetch, found)) {
+            how = "by its signature";
+            sigs::Pattern pattern;
+            size_t where[2] = {};
+            const size_t n =
+                sigs::Parse(gc::kCountGetPattern, pattern)
+                    ? sigs::FindAll(reinterpret_cast<const uint8_t*>(g_mainImageBase + textBegin),
+                                    textSize, pattern, where, 1)
+                    : 0;
+            if (n == 1) {
+                gc::Follow(textBegin + static_cast<uint32_t>(where[0]), fetch, found);
+            } else {
+                Log("gadgets: the game's count getter is not at +0x%X, and its signature matches "
+                    "%zu places in .text",
+                    gc::kCountGet, n);
+            }
+        }
+        if (found.found) {
+            Log("gadgets: Jin's gadget counts found through the game's count getter +0x%X (%s): "
+                "the inventory +0x%X (+0x%X passed), the bank by the byte +0x%X (%u: +0x%X, %u: "
+                "+0x%X, else +0x%X), Jin's count at the bank +%d + kind*4; a gadget he has none "
+                "of is hidden and cannot be taken",
+                found.countGet, how, found.inventoryArg - 0x28u, found.inventoryArg,
+                found.slotByte, found.slotValue[0], found.bank[0] + 0x28, found.slotValue[1],
+                found.bank[1] + 0x28, found.bank[2] + 0x28, found.countDisp);
+        } else {
+            Log("gadgets: Jin's gadget counts NOT found (the game's count getter, its bank "
+                "getter or its save-slot tests have other bytes): every gadget is shown, as "
+                "before");
+        }
+        return found;
+    }();
+    return path;
+}
+
+bool CountReadFound() { return g_mainImageBase && CountPath().found; }
+
+// The save-slot byte the bank getter tests, or -1.
+int CountSlot() {
+    if (!CountReadFound()) {
+        return -1;
+    }
+    uint8_t slot = 0;
+    if (!ReadBytes(g_mainImageBase + CountPath().slotByte, &slot, 1)) {
+        return -1;
+    }
+    return slot;
+}
+
+// The count of craft item `kind` in each of the inventory's three banks, for the log (the
+// one that is Jin's: JinCraftCount): the bank for neither save-slot test, the first test's,
+// the second's (+0xC50, +0x2F40, +0x4AE0 on this build). -1 for one that cannot be read.
+void CraftCounts(int kind, int out[3]) {
+    for (int i = 0; i < 3; ++i) {
+        out[i] = -1;
+    }
+    if (!CountReadFound() || kind < 0 || kind >= infinitearrows::kKinds) {
+        return;
+    }
+    const gadgetcounts::Path& path = CountPath();
+    constexpr int kOrder[3] = {2, 0, 1};
+    for (int i = 0; i < 3; ++i) {
+        ReadBytes(g_mainImageBase + path.inventoryArg + path.bank[kOrder[i]] + path.countDisp +
+                      kind * 4,
+                  &out[i], 4);
+    }
+}
+
+// Where Jin's count of craft item `kind` is now (the bank the game's getter picks), or 0.
 uintptr_t JinCraftCountAt(int kind) {
-    uint8_t bank = 0;
-    if (kind < 0 || kind >= infinitearrows::kKinds || !CountReadFound() ||
-        !ReadBytes(g_mainImageBase + infinitearrows::kBankByte, &bank, 1)) {
+    const int slot = CountSlot();
+    if (kind < 0 || kind >= infinitearrows::kKinds || slot < 0) {
         return 0;
     }
-    return g_mainImageBase + infinitearrows::CountAt(bank, kind);
+    return g_mainImageBase + gadgetcounts::CountAt(CountPath(), static_cast<uint8_t>(slot), kind);
 }
 
-// Jin's count of craft item `kind`, or -1 if it cannot be read (or makes no sense).
+// Jin's count of craft item `kind`, or -1 if it cannot be read (or makes no sense): not
+// known, so the gadget is shown.
 int JinCraftCount(int kind) {
     const uintptr_t at = JinCraftCountAt(kind);
     int32_t count = -1;
-    if (!at || !ReadBytes(at, &count, 4) || count < 0 || count > 100000) {
-        return -1;
+    const bool read = at && ReadBytes(at, &count, 4);
+    return gadgetcounts::Sane(read, count);
+}
+
+// Jin's counts of the gadgets the mod draws, logged on the first read, on each load (a new
+// Jin) and on each change (a throw, a pickup, a purchase, a load's copy from the save). Pose
+// thread. Logs only.
+void WatchGadgetCounts() {
+    namespace gc = gadgetcounts;
+    if (!CountReadFound()) {
+        return;
     }
-    return count;
+    static gc::CountLog log;
+    gc::Snapshot now;
+    now.slot = CountSlot();
+    for (int i = 0; i < gc::kWatched; ++i) {
+        now.count[i] = JinCraftCount(gc::kWatchedKinds[i]);
+    }
+    const gc::Why why = log.Update(g_heroPawn.load(std::memory_order_acquire), now);
+    if (why == gc::Why::None) {
+        return;
+    }
+    const int32_t bank =
+        now.slot >= 0 ? gc::BankFor(CountPath(), static_cast<uint8_t>(now.slot)) + 0x28 : 0;
+    Log("gadgets: counts (%s): kunai %d, sticky bomb %d, smoke bomb %d (the save-slot byte %d, "
+        "the bank +0x%X; -1 is not known, so shown)",
+        gc::WhyName(why), now.count[0], now.count[1], now.count[2], now.slot,
+        static_cast<unsigned>(bank));
 }
 
 bool WriteInt32(uintptr_t address, int32_t value);
@@ -10459,26 +10563,55 @@ void ProbeGadgets() {
         Log("gadget probe: Jin's quick-fire tool is %s (%d), his saved choice %s (%d)",
             torsogadgets::AmmoName(tool), tool, torsogadgets::AmmoName(choice), choice);
     }
-    constexpr uintptr_t kInventory = 0x1CF52B0;
-    constexpr uintptr_t kBanks[3] = {0xC50, 0x2F40, 0x4AE0};
+    // The three banks in CraftCounts' order: +0xC50, +0x2F40, +0x4AE0 on this build.
+    static const char* const kBankNames[3] = {"+0xC50 (neither)", "+0x2F40 (byte 1)",
+                                              "+0x4AE0 (byte 2)"};
     int counts[3][19];
-    for (int b = 0; b < 3; ++b) {
-        for (int k = 0; k < 19; ++k) {
-            counts[b][k] = -1;
-            if (g_mainImageBase) {
-                ReadBytes(g_mainImageBase + kInventory + kBanks[b] + 8 + k * 4, &counts[b][k], 4);
-            }
+    for (int k = 0; k < 19; ++k) {
+        int three[3];
+        CraftCounts(k, three);
+        for (int b = 0; b < 3; ++b) {
+            counts[b][k] = three[b];
         }
     }
     if (countsKnown) {
         for (int k = 6; k < 19; ++k) {
             for (int b = 0; b < 3; ++b) {
                 if (counts[b][k] != lastCounts[b][k]) {
-                    Log("gadget probe: craft item %d (%s) in bank +0x%llX: %d -> %d", k,
-                        infinitearrows::KindName(k), static_cast<unsigned long long>(kBanks[b]),
-                        lastCounts[b][k], counts[b][k]);
+                    Log("gadget probe: craft item %d (%s) in bank %s: %d -> %d", k,
+                        infinitearrows::KindName(k), kBankNames[b], lastCounts[b][k],
+                        counts[b][k]);
                 }
             }
+        }
+    }
+    // One shot when the probe goes on and on each load (a new Jin): every place a gadget's
+    // count could be, so one session settles which is his: all three banks, the horse's share
+    // (bank +0x114), the one the game's getter reads (as the HUD does) and his most (the hero
+    // +0x40D8: 0 is not his yet, so the game will not select it either).
+    static uintptr_t dumpedFor = 1;
+    if (!countsKnown || (pawn && pawn != dumpedFor)) {
+        dumpedFor = pawn;
+        const int slot = CountSlot();
+        Log("gadget probe: the counts' path %s; the save-slot byte %d; Jin %llX",
+            CountReadFound() ? "found (the game's getter)" : "NOT found", slot,
+            static_cast<unsigned long long>(pawn));
+        const gadgetcounts::Path& path = CountPath();
+        for (int k = 0; k < 19; ++k) {
+            int32_t horse = -1, most = -1;
+            if (path.found && slot >= 0) {
+                ReadBytes(g_mainImageBase + path.inventoryArg +
+                              gadgetcounts::BankFor(path, static_cast<uint8_t>(slot)) + 0x114 +
+                              k * 4,
+                          &horse, 4);
+            }
+            if (pawn) {
+                ReadBytes(pawn + gadgetcounts::kHeroMost + k * 4, &most, 4);
+            }
+            Log("gadget probe: craft item %2d %-19s banks %d %d %d, his (the getter's) %d, the "
+                "horse's %d, his most %d",
+                k, infinitearrows::KindName(k), counts[0][k], counts[1][k], counts[2][k],
+                JinCraftCount(k), horse, most);
         }
     }
     std::memcpy(lastCounts, counts, sizeof(counts));
@@ -10708,6 +10841,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
     static std::mutex mutex;
     std::lock_guard lock(mutex);
     static bool placesLogged = false;
+    WatchGadgetCounts();
     ProbeGadgets();  // gadget_probe.txt
     FollowGadgetFlight(GetTickCount64());
     if (!config.on) {
@@ -17256,6 +17390,8 @@ void Start(const std::wstring& moduleDir) {
         g_arrowSpilledHook = {};
         Log("bow: the arrow counts NOT hooked (other bytes); infinite_arrows.txt does nothing");
     }
+    // Jin's gadget counts (torso_gadgets.txt): found now, so the log says it at the start.
+    CountPath();
 
     // Optional. Both or neither: one without the other would look wrong.
     if (std::memcmp(base + grass::kTileOffset, grass::kTileBytes, sizeof(grass::kTileBytes)) ==

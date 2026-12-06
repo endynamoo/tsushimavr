@@ -164,6 +164,32 @@ has releases.
   round the bow, bout 193's own hand poses (held at the string: nocks; the full draw: 52
   cm; mark 8, in front: drawn 0), and the grips with them. `arrow_nock_selftest`: the arrow
   in front of the bow is drawn 0, never negative.
+### Gadget counts are read again (not tested in the headset yet)
+
+- **A kunai, sticky bomb or smoke bomb Jin has none of is hidden and cannot be taken, now for
+  real.** Bout 202's log said `gadgets: Jin's gadget counts NOT found (other bytes)`, so every
+  gadget was shown. The address was right; the check was not: it compared the count setter's
+  bytes at `+0x52C9C9`, and the mod's own arrow count hook (`+0x52C9D1`, always installed for
+  `infinite_arrows.txt`) had already put its jump inside them, so it could never pass.
+- **The counts' path now comes from the game's own count getter** (`CRAFT_ITEM_COUNT_CUR`,
+  `+0x8E3B80`, the one the HUD's gadget counter reads through): the inventory, the bank getter
+  (`+0x523B70`), the save-slot byte and the count's place are followed from its code, at its
+  place or else by its signature (`src/game/GadgetCounts.h`). The mod does not hook any of it.
+  Same dword as before: `[+0x1CF52B0 + bank + 8 + kind*4]`, kunai 15, smoke 16, sticky 17.
+- **Unknown means shown** stays: a path not found or a count that cannot be read is -1, shown.
+- **Logs:** `gadgets: Jin's gadget counts found through the game's count getter +0x8E3B80 (at
+  its place): ...` at the start; `gadgets: counts (first read|on load|changed): kunai N, sticky
+  bomb N, smoke bomb N (the save-slot byte B, the bank +0x...)` on the first read, each load
+  and each change.
+- **`gadget_probe.txt`**: when it goes on and at each load, a table of every candidate for
+  craft items 0 to 18: all three banks, the getter's (the HUD's), the horse's share and Jin's
+  most (0: not his yet). One session settles where a count lives.
+- **Bout 202's kunai**: all three banks read 0, and the game would not select the kunai. Its
+  choice looks at the tool's ability, not the count, so this fits a Jin who has not learned the
+  kunai yet; the probe's "his most" will tell.
+- `gadget_counts_selftest` (new, 47 checks): the path on this build's bytes and a moved copy,
+  other bytes anywhere along it, the signature, unknown means shown, and when the counts are
+  logged. `CraftCountGet` and `CraftBankGet` added to `docs/SIGNATURES.md`.
 
 ### The easy nock (not tested in the headset yet)
 
