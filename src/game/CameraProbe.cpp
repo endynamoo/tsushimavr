@@ -2423,6 +2423,35 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         nativedraw::Compose(in.blade, scabbard, model);
         nativedraw::Compose(model, root, place);
         const float* v = speed.velocity();
+        // On his death the sword flies out of his hand (the owner, bout 203: "I still held my
+        // katana when I died, it should fly out"): flung away from his body, up and out, on
+        // top of the hand's own speed; then the dice roll below decides if it sticks.
+        float flung[3] = {v[0], v[1], v[2]};
+        if (realhit::JinIsDead()) {
+            static uint32_t tossSeed = static_cast<uint32_t>(GetTickCount64()) | 1u;
+            tossSeed = tossSeed * 1664525u + 1013904223u;
+            const float r1 = static_cast<float>((tossSeed >> 8) & 0xFFFF) / 65535.0f;
+            const float r2 = static_cast<float>((tossSeed >> 20) & 0xFFF) / 4095.0f;
+            float away[2] = {place[12] - root[12], place[13] - root[13]};
+            float len = std::hypot(away[0], away[1]);
+            if (len < 5.0f) {  // the hand over his middle: along the blade instead
+                away[0] = place[0];
+                away[1] = place[1];
+                len = std::hypot(away[0], away[1]);
+            }
+            if (len > 1e-3f) {
+                const float turn = (r1 - 0.5f) * 1.2f;  // up to about 35 degrees either way
+                const float c = std::cos(turn), s = std::sin(turn);
+                const float x = away[0] / len, y = away[1] / len;
+                const float across = 220.0f + 180.0f * r2;  // cm/s
+                flung[0] += (x * c - y * s) * across;
+                flung[1] += (x * s + y * c) * across;
+            }
+            flung[2] += 260.0f + 120.0f * r1;
+            Log("drop: on his death the sword flies out of his hand at %.0f cm/s",
+                std::hypot(flung[0], flung[1], flung[2]));
+            v = flung;
+        }
         nativedrop::Body katana = nativedrop::kKatana;
         katana.point = g_bladeStick.load(std::memory_order_relaxed);
         const bool ok = fallen.Drop(place, v, root[14], katana);
