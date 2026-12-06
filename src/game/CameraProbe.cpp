@@ -12555,7 +12555,7 @@ void OnSetNear(SafetyHookContext& ctx) {
         settings = g_viewNear;
     }
     const float asked = ctx.xmm1.f32[0];
-    const float given = viewnear::Near(asked, true, cutscene, settings);
+    const float given = viewnear::Near(asked, true, cutscene, settings, xr::HeadPitchDegrees());
     g_nearCalls.fetch_add(1, std::memory_order_relaxed);
     g_nearAsked.store(asked, std::memory_order_relaxed);
     g_nearGiven.store(given, std::memory_order_relaxed);

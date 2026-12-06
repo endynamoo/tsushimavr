@@ -43,6 +43,14 @@ struct Settings {
     bool on = true;
     bool gameInCutscene = false;
     float cm = kDefaultCm;
+    // Looking down (the owner, bout 184): the hollow inside Jin's chest armour shows through
+    // the neck opening of his hidden head. Past `downFrom` degrees below level the near plane
+    // grows to `downCm` by `downTo`, so the collar ring and the cavity (about 20-30 cm from the
+    // eyes) are not drawn; the hands and the hilt at the hip (50 cm and more) still are.
+    // "down_cull <cm>" sets it, "down_cull 0" turns it off.
+    float downCm = 34.0f;
+    float downFrom = 30.0f;
+    float downTo = 55.0f;
     int unknown = 0;  // words not understood, for the log
 };
 
@@ -53,6 +61,7 @@ inline Settings Parse(const char* text) {
     }
     const char* p = text;
     bool expectNumber = false;
+    bool expectDown = false;
     while (*p) {
         while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == ',') {
             ++p;
@@ -80,7 +89,10 @@ inline Settings Parse(const char* text) {
         char* end = nullptr;
         const float value = std::strtof(word, &end);
         if (end && end != word && *end == 0) {
-            if (ValidCm(value)) {
+            if (expectDown) {
+                s.downCm = value <= 0.0f ? 0.0f : (ValidCm(value) ? value : s.downCm);
+                expectDown = false;
+            } else if (ValidCm(value)) {
                 s.cm = value;
             } else {
                 ++s.unknown;
@@ -94,6 +106,8 @@ inline Settings Parse(const char* text) {
         }
         if (std::strcmp(word, "near_cull") == 0) {
             expectNumber = true;
+        } else if (std::strcmp(word, "down_cull") == 0) {
+            expectDown = true;
         } else if (std::strcmp(word, "off") == 0) {
             s.on = false;
         } else if (std::strcmp(word, "on") == 0) {
@@ -111,9 +125,17 @@ inline Settings Parse(const char* text) {
 // the mod poses (the eye view in play, or in Jin's eyes in a cutscene); `cutscene`: that
 // pose is Jin's eyes in a cutscene. Other views (shadows, reflections, the game's own shot
 // on the screen) keep the game's value.
-inline float Near(float gameCm, bool owned, bool cutscene, const Settings& s) {
+inline float Near(float gameCm, bool owned, bool cutscene, const Settings& s,
+                  float pitchDeg = 0.0f) {
     if (!s.on || !owned || (cutscene && s.gameInCutscene) || !ValidCm(s.cm)) {
         return gameCm;
+    }
+    // Looking down past downFrom: grow toward downCm (never in a cutscene, never below cm).
+    if (!cutscene && s.downCm > s.cm && std::isfinite(pitchDeg) && s.downTo > s.downFrom) {
+        const float below = -pitchDeg;
+        float k = (below - s.downFrom) / (s.downTo - s.downFrom);
+        k = k < 0.0f ? 0.0f : (k > 1.0f ? 1.0f : k);
+        return s.cm + (s.downCm - s.cm) * k;
     }
     return s.cm;
 }
