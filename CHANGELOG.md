@@ -6,6 +6,56 @@ has releases.
 
 ## [Unreleased]
 
+### The game's own bow animation, a wider nock and a shorter draw (not tested in the headset yet)
+
+- **The game animates the bow more** (the owner after bout 197: "to give more control to the
+  animation", and asked what that means: "let the game animate more: blend more of the game's
+  own draw and aim animation in (arms, string, arrow), with my hands steering less
+  exactly"). Until now Jin's arms were all the player's while the bow was out, and the nocked
+  arrow was laid on the line between the posed hands. Now, while an arrow is on the string
+  (nocked, drawing or full) and through the game's release after a shot (0.45 s), **Jin's
+  arms are 75% the game's own aim and draw** (`src/game/BowAnim.h`, `BowAnimArms`):
+  - the game's two hands, as its animation poses them, are turned together about the middle
+    of his shoulders until the game's line from the right wrist to the left lies along the
+    player's (the controllers'); then each hand goes 75% of the way from the player's to
+    that turned game hand. So the draw's length, the grip and the elbows are the game's, and
+    the line, so the aim, points where the player's hands point;
+  - the nocked arrow is laid on the hands' line only by the player's share (25%): the
+    game's own arrow in the right hand shows the rest. The string is the game's own, as
+    since bout 107 (`bow_bend.txt` poses it by the hand);
+  - the share comes in over 0.25 s at the nock, with the lock-in, and goes in 0.3 s after a
+    let-down or after the release;
+  - **the hands still decide what the game is told**: the nock at the string, the draw from
+    the pull (RT past the start), the release (the right grip), and the aim (the arrow is
+    launched along the posed arrow's line, as before).
+  - `bow_nock.txt` `anim <0 to 1>`: the game's share (0.75 by default); **`anim 0` is the old
+    arms**, all the player's, and the arrow laid fully.
+- **A little easier to attach an arrow** (the owner: "the bow needs a bigger radius from the
+  bowstring", tried live in bout 197 with `string 20`, `span 30`; then "a little easier to
+  attach an arrow"): the arrow hand nocks **within 25 cm** of the string (it was 14), **35
+  cm** up or down it from the nocking point (it was 20), and `string` may now go to 35. It
+  must still be behind the bow: a hand in front never nocks.
+- **The full draw is 30% shorter** (the owner: "30% less range to be fully drawn"): RT (the
+  game's draw) past **20 cm** from the rest (it was 28), **full at 36** (52), and a far nock
+  draws **4 cm** past the nearest after it (6). The tension runs from the start to the full
+  draw, so it scales with them, and a full draw eased off by 10% of it draws again (it was
+  5 cm). All three are in `bow_nock.txt`: `start <cm>` (5 to 60), `full <cm>` (10 to 90, at
+  least 4 past the start), `margin <cm>` (0 to 20); `start 28 full 52 margin 6` is the old
+  draw. The file is read live (ten times a second).
+- Logs: at the start and on each change, `bow: draw: ... RT past N cm, or N cm past the
+  nearest after the nock; full at N cm; the game's own aim and draw have N% of the arms ...
+  (bow_nock.txt start N, full N, margin N, anim N)`; once a second while the bow is out,
+  `bow: anim: the game's share of the arms N (bow_nock.txt anim N, N% in); <stage>, drawn N
+  cm (RT from N, full at N), tension N; the game's line turned N deg onto the hands'`. The
+  `bow: arrow:` lines give the share laid.
+- `bow_anim_selftest` (86 checks): when the game's share is wanted, its ramp, the game's
+  hands read from their joints, the short turn, the game's hands turned onto the player's
+  line (the draw length and the grip kept), the mix, the posed line pointing where the
+  player's does at every share, the arrow laid by the player's share, `bow_nock.txt`'s new
+  words and defaults, and the grips with the shorter draw. `bow_nock_selftest`,
+  `bow_grips_selftest` and `vr_bow_selftest` keep their checks on bout 193's numbers, set
+  in the tests.
+
 ### The nock at the string (not tested in the headset yet)
 
 - **The arrow nocks at the bowstring, not near the bow hand** (the owner after bout 193: "I

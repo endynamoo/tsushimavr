@@ -9,16 +9,17 @@
 //                  anywhere puts it away (LT up), as the right grip keeps the sword
 //   an arrow       the right grip at the quiver (the game's quiver at his right hip, or
 //                  behind the right shoulder) takes an arrow into the right hand
-//   nock           the arrow hand within 14 cm of the bowstring (its middle 40 cm, 20 cm
+//   nock           the arrow hand within 25 cm of the bowstring (its middle 70 cm, 20 cm
 //                  behind the arrow rest), behind the bow, its line within 65 degrees of
 //                  square to the bow (BowNock.h, bow_nock.txt): a tick in both hands. The
 //                  arrow then snaps onto its line, between the left index and middle fingers
 //                  (ArrowNock.h, with vr_bow.txt's 7th number 3)
-//   draw           pull back: past 28 cm from the rest, behind the bow (bownock::DrawLength),
-//                  the mod holds RT (the game's draw), 52 cm is full;
+//   draw           pull back: past 20 cm from the rest, behind the bow (bownock::DrawLength),
+//                  the mod holds RT (the game's draw), 36 cm is full (bow_nock.txt's start
+//                  and full);
 //                  the string's middle follows the right hand (StringFinder, PullString), and
 //                  the bow bends as far as it is pulled (arrownock::BowBend)
-//   loose          let go of the right grip: past 28 cm the mod lets go of RT and the game
+//   loose          let go of the right grip: past the start the mod lets go of RT and the game
 //                  shoots (RT is held for at least 0.18 s); before that, the arrow is let
 //                  down and no shot is made
 //
@@ -483,7 +484,7 @@ public:
             refused_ = in.tracked ? nock.inZone && !nock.angleOk : refused_;
         } else if (stage_ == vrbow::Stage::Nocked) {
             nearest_ = std::fmin(nearest_, draw_);
-            if (draw_ >= bownock::DrawStart(bowConfig.drawStart, nearest_) &&
+            if (draw_ >= bownock::DrawStart(bowConfig.drawStart, nearest_, config.nock.margin) &&
                 out.event == Event::None) {
                 stage_ = vrbow::Stage::Drawing;
                 out.event = Event::Drawing;
@@ -496,7 +497,7 @@ public:
             if (out.event == Event::None) {
                 out.event = Event::Full;
             }
-        } else if (stage_ == vrbow::Stage::Full && draw_ < bowConfig.fullDraw - 0.05f) {
+        } else if (stage_ == vrbow::Stage::Full && draw_ < vrbow::FullEased(bowConfig)) {
             stage_ = vrbow::Stage::Drawing;  // eased off: the next full draw clicks again
         }
         if (rtDown_ && stage_ != vrbow::Stage::Drawing && stage_ != vrbow::Stage::Full &&
@@ -534,7 +535,7 @@ public:
             refused_ = false;
         }
         out.drawFrom = stage_ == vrbow::Stage::Nocked
-                           ? bownock::DrawStart(bowConfig.drawStart, nearest_)
+                           ? bownock::DrawStart(bowConfig.drawStart, nearest_, config.nock.margin)
                            : bowConfig.drawStart;
         out.apart = apart_;
         out.draw = draw_;

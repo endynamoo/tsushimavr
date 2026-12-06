@@ -9,8 +9,9 @@
 // trigger, which is the game's LT (aim) as before. Then:
 //
 //   nock   press the right trigger with the right hand near the left one (20 cm)
-//   draw   pull back: past 28 cm the mod holds RT, which is the game's draw
-//   full   at 52 cm, a click in both hands
+//   draw   pull back: past 20 cm the mod holds RT, which is the game's draw
+//   full   at 36 cm, a click in both hands (28 and 52 until bout 197; both are
+//          bow_nock.txt's "start" and "full")
 //   loose  let go of the right trigger: the mod lets go of RT, and the game shoots. RT is
 //          held for at least 0.18 s, so a quick shot still reaches the game as a draw
 //
@@ -71,10 +72,12 @@ struct Config {
     int reticle = 2;
     // Metres between the hands.
     float nockRadius = 0.20f;
-    float drawStart = 0.28f;
-    // Full draw with the hands this far apart: 0.60 until bout 108 (the owner: "the bowstring
-    // less resistance ... easier to pull").
-    float fullDraw = 0.52f;
+    // Where RT starts and the full draw: bow_nock.txt's "start" and "full" (BowNock.h), set
+    // with this file's. 0.28 and 0.52 until bout 197 (the owner: "30% less range to be fully
+    // drawn"); the full draw was 0.60 until bout 108 ("the bowstring less resistance ...
+    // easier to pull").
+    float drawStart = 0.20f;
+    float fullDraw = 0.36f;
     uint32_t minHoldMs = 180;
 };
 
@@ -115,6 +118,11 @@ inline Config Parse(bool exists, const float* numbers, int count) {
 
 // ---------------------------------------------------------------------------------------
 // The draw.
+
+// A full draw eased off by this share of it draws again (and clicks again at the full draw):
+// 5 cm of the 52 until bout 197, so it scales with the draw.
+inline constexpr float kFullEase = 0.1f;
+inline float FullEased(const Config& config) { return config.fullDraw * (1.0f - kFullEase); }
 
 enum class Stage { Idle, Ready, Nocked, Drawing, Full };
 enum class Event { None, Raised, Lowered, Nocked, Missed, Unnocked, Drawing, Full, Loose };
@@ -213,7 +221,7 @@ public:
             } else if (stage_ == Stage::Drawing && apart_ >= config.fullDraw) {
                 stage_ = Stage::Full;
                 out.event = Event::Full;
-            } else if (stage_ == Stage::Full && apart_ < config.fullDraw - 0.05f) {
+            } else if (stage_ == Stage::Full && apart_ < FullEased(config)) {
                 stage_ = Stage::Drawing;  // eased off: the next full draw clicks again
             }
         }

@@ -1259,6 +1259,19 @@ set_target_properties(bow_nock_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the game's own bow animation in the arms (bow_nock.txt's anim): the ramp,
+# the game's hands turned onto the player's line and mixed in, the arrow laid by the player's
+# share, and bow_nock.txt's draw words (header only). Run:
+#   build\bin\bow_anim_selftest.exe
+add_executable(bow_anim_selftest tests/bow_anim_selftest.cpp)
+target_include_directories(bow_anim_selftest PRIVATE src)
+target_compile_options(bow_anim_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(bow_anim_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the horse call (a thumb on the rest at the mouth). Run:
 #   buildin\horse_call_selftest.exe
 add_executable(horse_call_selftest tests/horse_call_selftest.cpp)

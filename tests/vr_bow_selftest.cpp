@@ -29,9 +29,18 @@ bool Near(float a, float b, float tolerance) { return std::fabs(a - b) <= tolera
 
 constexpr float kDeg = vrbow::kDegree;
 
+// The draw these checks were made for: RT past 28 cm, full at 52 (0.7 of that since bout 197,
+// bow_nock.txt's start and full).
+vrbow::Config Bout193() {
+    vrbow::Config c;
+    c.drawStart = 0.28f;
+    c.fullDraw = 0.52f;
+    return c;
+}
+
 // The hands along one line, `apart` metres, 90 updates a second.
 struct Archer {
-    vrbow::Config config;
+    vrbow::Config config = Bout193();
     vrbow::Draw draw;
     vrbow::DrawOutput last;
     uint64_t now = 1000;

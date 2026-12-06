@@ -28,10 +28,28 @@ void Check(const char* name, bool ok) {
 
 bool Near(float a, float b, float tolerance) { return std::fabs(a - b) <= tolerance; }
 
+// The numbers these checks were made for (bout 193): the nock 14 cm round the string, 20 up
+// and down it, RT past 28 cm, 6 past the nearest, full at 52. Bout 197's defaults are 0.7 of
+// the draw and a wider nock (bow_anim_selftest checks them).
+tsv::vrbow::Config Bout193Bow() {
+    tsv::vrbow::Config c;
+    c.drawStart = 0.28f;
+    c.fullDraw = 0.52f;
+    return c;
+}
+
+grips::Config Bout193Grips() {
+    grips::Config c;
+    c.nock.string = 0.14f;
+    c.nock.span = 0.20f;
+    c.nock.margin = 0.06f;
+    return c;
+}
+
 // The hands along one line, `apart` metres, 90 updates a second.
 struct Archer {
-    tsv::vrbow::Config bowConfig;
-    grips::Config config;
+    tsv::vrbow::Config bowConfig = Bout193Bow();
+    grips::Config config = Bout193Grips();
     grips::Grips machine;
     grips::Output last;
     uint64_t now = 1000;

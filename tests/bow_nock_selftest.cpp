@@ -43,11 +43,22 @@ void Turn(float x, float y, float z, float degrees, float q[4]) {
     q[3] = std::cos(h);
 }
 
+// The numbers these checks were made for (bout 193): the string 14 cm round, 20 up and down,
+// the draw 6 cm past the nearest. Bout 197's defaults (25, 35 and 4) are checked in
+// bow_anim_selftest.
+nock::Config Bout193() {
+    nock::Config c;
+    c.string = 0.14f;
+    c.span = 0.20f;
+    c.margin = 0.06f;
+    return c;
+}
+
 void TestParse() {
     nock::Config c = nock::Parse("");
-    Check("no file: string 14 cm", Near(c.string, 0.14f, 1e-6f));
+    Check("no file: string 25 cm (bout 197)", Near(c.string, 0.25f, 1e-6f));
     Check("no file: brace 20 cm", Near(c.brace, 0.20f, 1e-6f));
-    Check("no file: span 20 cm", Near(c.span, 0.20f, 1e-6f));
+    Check("no file: span 35 cm (bout 197)", Near(c.span, 0.35f, 1e-6f));
     Check("no file: angle 65", Near(c.angle, 65.0f, 1e-6f));
     Check("no file: snap on", c.snap && !c.read && !c.oldZone);
     c = nock::Parse("string 12\nbrace 22\nspan 30\nangle 40\nsnap 0\n");
@@ -162,7 +173,7 @@ void TestDrawLength() {
 // The bow hand at the origin, the stave up (+Y), behind the bow +Z: the rest at y 0.04, the
 // nocking point at z 0.20 (the default brace).
 void TestMeasure() {
-    nock::Config c;
+    nock::Config c = Bout193();
     float q[4];
     Turn(1.0f, 0.0f, 0.0f, 90.0f, q);
     const float bow[3] = {0.0f, 0.0f, 0.0f};
@@ -246,7 +257,7 @@ void TestMeasure() {
     Check("snap 0: 25 cm does not", !k.nock && Near(k.distance, 0.25f, 1e-4f));
     Check("the draw starts at 28 after a near nock", Near(nock::DrawStart(0.28f, 0.15f), 0.28f,
                                                           1e-6f));
-    Check("and 6 cm past a far one", Near(nock::DrawStart(0.28f, 0.32f), 0.38f, 1e-6f));
+    Check("and 6 cm past a far one", Near(nock::DrawStart(0.28f, 0.32f, 0.06f), 0.38f, 1e-6f));
 }
 
 // Bout 193's own controllers (the log's "xr: hand" lines, OpenXR grips in the stage, metres).
@@ -255,7 +266,7 @@ struct Pose {
 };
 
 void TestBout193() {
-    nock::Config c;
+    nock::Config c = Bout193();
     // 22:27:25.927, nocked, held at the string: 19 cm behind the rest, 9 beside, 10 up.
     const Pose held = {{-0.848f, -0.357f, -0.728f}, {-0.747f, -0.247f, 0.358f, -0.503f},
                        {-0.614f, -0.300f, -0.657f}};
@@ -282,10 +293,24 @@ void TestBout193() {
     Check("bout 193, 66 cm out in front: drawn 0", k.front && k.draw == 0.0f);
 }
 
+// The draw these checks were made for: RT past 28 cm, full at 52 (0.7 of that since bout 197).
+tsv::vrbow::Config Bout193Bow() {
+    tsv::vrbow::Config c;
+    c.drawStart = 0.28f;
+    c.fullDraw = 0.52f;
+    return c;
+}
+
+grips::Config Bout193Grips() {
+    grips::Config c;
+    c.nock = Bout193();
+    return c;
+}
+
 // The grips: the stave up (+Y), behind the bow +Z, 90 updates a second.
 struct Archer {
-    tsv::vrbow::Config bowConfig;
-    grips::Config config;
+    tsv::vrbow::Config bowConfig = Bout193Bow();
+    grips::Config config = Bout193Grips();
     grips::Grips machine;
     grips::Output last;
     uint64_t now = 1000;
