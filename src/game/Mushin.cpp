@@ -781,7 +781,14 @@ void JinTime(float focusScale) {
     // mushin_layers.txt "jin slow": Jin is slowed with the world (no dilation on him).
     const float share =
         LayerReal(mushinlayers::kJin) ? g_jinShare.load(std::memory_order_relaxed) : 0.0f;
-    const float want = JinFactor(focusScale, share);
+    // The momentum (mushin_layers.txt "momentum"): the longer he advances, the faster, his
+    // animation with his steps (RoomMove.cpp); in steps of 0.1, as each change re-adds it.
+    const float base1 = JinFactor(focusScale, share);
+    const float momentum = base1 > 1.0f ? mushinlayers::MomentumStep(JinMomentum()) : 1.0f;
+    float want = base1 * momentum;
+    if (want > kJinMostFactor * mushinlayers::kMomentumCapMost) {
+        want = kJinMostFactor * mushinlayers::kMomentumCapMost;
+    }
     if (!held && !(want > 1.0f)) {
         return;  // the usual frame: nothing slowed, nothing on him
     }
@@ -799,8 +806,10 @@ void JinTime(float focusScale) {
             heldJin != jin ? "another Jin: a load" : "the game cleared it");
         held = false;
     }
+    const bool wasHeld = held;
     if (step.remove) {
-        const bool renewing = step.add && SameFactor(want, heldFactor);
+        // Re-added at once (a renewal, or the momentum's step): no "back to x1".
+        const bool renewing = step.add;
         if (RemoveDilation(base, heldId) && !renewing) {
             Log("%s: Jin's time back to x1 (the game's dilation %d taken away)", kName, heldId);
         }
@@ -808,12 +817,16 @@ void JinTime(float focusScale) {
     }
     if (step.add) {
         const bool renewing = step.remove && SameFactor(want, heldFactor);
+        const float wasFactor = heldFactor;
         const int id = AddDilation(base, jin, want);
         if (id >= 0 && DilationPresent(jin, id)) {
-            if (!renewing) {
+            if (!wasHeld || !step.remove) {
                 Log("%s: Jin at real speed: his own time x%.2f against the world's x%.2f (the "
                     "game's time dilation %d on Jin %llX)",
                     kName, want, focusScale, id, static_cast<unsigned long long>(jin));
+            } else if (!renewing) {
+                Log("%s: Jin's time x%.2f -> x%.2f (momentum x%.1f)", kName, wasFactor, want,
+                    momentum);
             }
             held = true;
             heldJin = jin;

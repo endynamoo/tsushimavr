@@ -198,6 +198,139 @@ void TestSites() {
           }());
 }
 
+void TestMomentumWords() {
+    Table t = Parse(false, "");
+    Check("momentum: on by default, x1.8 over 3 s",
+          Near(t.momentumCap, 1.8f) && Near(t.momentumSeconds, 3.0f));
+    t = Parse(true, "momentum 2.5 4");
+    Check("momentum: cap and seconds", Near(t.momentumCap, 2.5f) && Near(t.momentumSeconds, 4.0f) &&
+                                           t.bad == 0);
+    t = Parse(true, "momentum 0");
+    Check("momentum: 0 is off", t.momentumCap == 1.0f && t.bad == 0);
+    t = Parse(true, "Momentum OFF");
+    Check("momentum: off", t.momentumCap == 1.0f);
+    t = Parse(true, "momentum 5 3\nmomentum 1.5 0.01\nmomentum fast 3\nmomentum 2");
+    Check("momentum: out of range or wrong words are bad lines", t.bad == 4 &&
+                                                                     Near(t.momentumCap, 1.8f));
+    t = Parse(true, "momentum 1 3");
+    Check("momentum: a cap of 1 is none", t.momentumCap == 1.0f && t.bad == 0);
+    t = Parse(true, "momentum 2 2 # faster\nwind slow");
+    Check("momentum: with a comment, other lines read", Near(t.momentumCap, 2.0f) &&
+                                                            t.mode[kWind] == Mode::Slow);
+}
+
+// Jin's speed against his real speed, frame by frame at 90 Hz, walking `cmPerS` along (dx, dy).
+float Walk(Momentum& m, float seconds, float cmPerS, float dx, float dy, bool on = true,
+           float cap = 1.8f, float ramp = 3.0f) {
+    const float dt = 1.0f / 90.0f;
+    float f = m.factor();
+    const float len = std::sqrt(dx * dx + dy * dy);
+    for (float t = 0.0f; t < seconds; t += dt) {
+        const float move[2] = {dx / len * cmPerS * dt * f, dy / len * cmPerS * dt * f};
+        f = m.Update(move, dt, on, cap, ramp);
+    }
+    return f;
+}
+
+void TestMomentum() {
+    Momentum m;
+    Check("momentum: 1 at first", m.factor() == 1.0f);
+    float f = Walk(m, 1.0f, 300.0f, 1.0f, 0.0f);
+    Check("momentum: rising after 1 s", f > 1.05f && f < 1.8f);
+    const float at1 = f;
+    f = Walk(m, 1.0f, 300.0f, 1.0f, 0.0f);
+    Check("momentum: higher after 2 s", f > at1);
+    f = Walk(m, 1.2f, 300.0f, 1.0f, 0.0f);
+    Check("momentum: full after about 3 s", Near(f, 1.8f, 1e-3f));
+    f = Walk(m, 5.0f, 300.0f, 1.0f, 0.0f);
+    Check("momentum: never over the cap", Near(f, 1.8f, 1e-3f));
+    // A gentle bend (20 degrees) keeps it.
+    f = Walk(m, 1.0f, 300.0f, std::cos(0.35f), std::sin(0.35f));
+    Check("momentum: kept through a gentle bend", f > 1.75f);
+    // A hard turn (back the other way) drops it fast.
+    Walk(m, 3.0f, 300.0f, 1.0f, 0.0f);
+    f = Walk(m, 0.4f, 300.0f, -1.0f, 0.0f);
+    Check("momentum: a hard turn drops it within 0.4 s", f < 1.1f);
+    // Then he builds again in the new way.
+    f = Walk(m, 3.5f, 300.0f, -1.0f, 0.0f);
+    Check("momentum: builds again the new way", Near(f, 1.8f, 1e-3f));
+    // Stopping drops it fast.
+    // (his speed is judged over 0.1 s, so it takes about 0.25 s to fall under the stop, then
+    // 0.3 s from full to 1)
+    f = Walk(m, 0.6f, 0.0f, 1.0f, 0.0f);
+    Check("momentum: stopping drops it within 0.6 s", f == 1.0f);
+    Check("momentum: dropping", m.ramp() == Ramp::Dropping);
+    // Too slow to advance, not stopped: held.
+    Momentum h;
+    Walk(h, 1.5f, 300.0f, 0.0f, 1.0f);
+    Walk(h, 0.5f, 70.0f / h.factor(), 0.0f, 1.0f);
+    const float held = h.factor();
+    f = Walk(h, 1.0f, 70.0f / held, 0.0f, 1.0f);
+    Check("momentum: held while walking slowly", held > 1.1f && Near(f, held, 1e-4f) &&
+                                                     h.ramp() == Ramp::Holding);
+    // Off: 1, at once.
+    f = Walk(h, 0.1f, 300.0f, 0.0f, 1.0f, false);
+    Check("momentum: off is 1", f == 1.0f && h.ramp() == Ramp::Off);
+    // No cap: 1.
+    Momentum n;
+    f = Walk(n, 4.0f, 300.0f, 1.0f, 0.0f, true, 1.0f);
+    Check("momentum: a cap of 1 is none", f == 1.0f);
+    // Smooth: no step bigger than a frame's share.
+    Momentum s;
+    float last = 1.0f, jump = 0.0f;
+    for (int i = 0; i < 400; ++i) {
+        const float move[2] = {300.0f / 90.0f * last, 0.0f};
+        const float now = s.Update(move, 1.0f / 90.0f, true, 1.8f, 3.0f);
+        jump = std::fmax(jump, std::fabs(now - last));
+        last = now;
+    }
+    Check("momentum: continuous", jump < 0.01f);
+    // A game that moves him every other frame still advances (the window).
+    Momentum e;
+    for (int i = 0; i < 270; ++i) {
+        const float move[2] = {i % 2 ? 600.0f / 90.0f : 0.0f, 0.0f};
+        e.Update(move, 1.0f / 90.0f, true, 1.8f, 3.0f);
+    }
+    Check("momentum: every other frame counts", e.factor() > 1.7f);
+    // A pause or a load (a long dt) keeps it as it was.
+    const float before = e.factor();
+    const float move0[2] = {0.0f, 0.0f};
+    Check("momentum: a long dt changes nothing", e.Update(move0, 1.0f, true, 1.8f, 3.0f) == before);
+    Check("momentum: steps of 0.1", Near(MomentumStep(1.46f), 1.5f) && MomentumStep(1.0f) == 1.0f &&
+                                        Near(MomentumStep(1.8f), 1.8f) && MomentumStep(0.5f) == 1.0f);
+}
+
+void TestTravel() {
+    float step[2] = {1.0f, 0.0f};  // 1 cm in 1/90 s: 90 cm/s slowed
+    const float dt = 1.0f / 90.0f;
+    Check("travel: x10", Near(Travel(step, 10.0f, dt), 10.0f) && Near(step[0], 10.0f));
+    float same[2] = {1.0f, 2.0f};
+    Check("travel: 1 leaves it", Travel(same, 1.0f, dt) == 1.0f && same[0] == 1.0f && same[1] == 2.0f);
+    float big[2] = {20.0f, 0.0f};  // already 1800 cm/s
+    const float k = Travel(big, 10.0f, dt);
+    Check("travel: held to the most", Near(big[0] / dt, kTravelMost, 1.0f) && k < 2.0f);
+    float huge[2] = {50.0f, 0.0f};  // faster than the most already: left
+    Check("travel: never shortened", Travel(huge, 10.0f, dt) == 1.0f && huge[0] == 50.0f);
+    float none[2] = {0.0f, 0.0f};
+    Check("travel: no step stays none", Travel(none, 10.0f, dt) == 1.0f && none[0] == 0.0f);
+    float paused[2] = {1.0f, 0.0f};
+    Check("travel: a pause is left", Travel(paused, 10.0f, 0.5f) == 1.0f && paused[0] == 1.0f);
+    float bad[2] = {1.0f, 0.0f};
+    Check("travel: a bad factor is left", Travel(bad, std::nanf(""), dt) == 1.0f && bad[0] == 1.0f);
+    // The way is kept.
+    float way[2] = {3.0f, 4.0f};
+    Travel(way, 2.0f, dt);
+    Check("travel: the way is kept", Near(way[0], 6.0f) && Near(way[1], 8.0f));
+    // Over a focus at x0.10, his slowed steps make his real speed again.
+    float total = 0.0f;
+    for (int i = 0; i < 90; ++i) {
+        float s[2] = {300.0f * 0.1f * dt, 0.0f};  // 300 cm/s in game time, slowed
+        Travel(s, Factor(Mode::Real, 0.1f), dt);
+        total += s[0];
+    }
+    Check("travel: his real speed over a second", Near(total, 300.0f, 0.5f));
+}
+
 void TestCloth() {
     const float dt = 0.0011f, real = 0.011f;
     Check("cloth: the cloth layer's factor", ClothFactor(10.0f, 1.0f, false, dt, real) == 10.0f);
@@ -219,6 +352,9 @@ int main() {
     TestDecide();
     TestSites();
     TestCloth();
+    TestMomentumWords();
+    TestMomentum();
+    TestTravel();
     std::printf("mushin_layers_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

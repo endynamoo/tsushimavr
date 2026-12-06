@@ -11,6 +11,8 @@
 
 #include "common/Log.h"
 #include "game/CombatPace.h"
+#include "game/MushinGame.h"
+#include "game/MushinLayers.h"
 #include "game/RoomFollow.h"
 #include "game/StandoffDash.h"
 
@@ -39,6 +41,7 @@ std::atomic<ULONGLONG> g_gameFightTick{0};
 std::atomic<float> g_stick{0.0f};
 std::atomic<ULONGLONG> g_stickTick{0};
 std::atomic<bool> g_free{false};
+std::atomic<bool> g_onFoot{false};  // not riding or climbing (Mushin's travel, SetOnFoot)
 std::atomic<uintptr_t> g_foe{0};          // in a finisher, the enemy
 std::atomic<uintptr_t> g_dash{0};         // the standoff's dash chain: Jin to him, fast
 std::atomic<ULONGLONG> g_foeSeenTick{0};  // the enemy goes through this hook too
@@ -217,6 +220,14 @@ void OnCopy(SafetyHookContext& ctx) {
     // The game's own step this frame, before the room's: in a fight, at the player's pace.
     float step[2] = {next[0] - now[0], next[1] - now[1]};
     const float game[2] = {step[0], step[1]};
+    // Mushin's focus (MushinLayers.h Travel, the jin layer): the game's step is made at his
+    // real speed times the momentum. On foot, out of the game's pairs, finishers and the
+    // mod's pulls (the game's own or in real time already); the pace waits meanwhile, as it
+    // would judge the slowed steps.
+    const uintptr_t dash = g_dash.load(std::memory_order_relaxed);
+    const float travel = mushin::JinTravel();
+    const bool mushinTravel = travel > 1.0f && g_onFoot.load(std::memory_order_relaxed) &&
+                              !gameMoves && !foe && !dash;
     if (g_paceOn.load(std::memory_order_relaxed)) {
         const bool stickFresh = tick - g_stickTick.load(std::memory_order_relaxed) <= kFreshMs;
         const float stick = stickFresh ? g_stick.load(std::memory_order_relaxed) : 0.0f;
@@ -230,7 +241,7 @@ void OnCopy(SafetyHookContext& ctx) {
             foeNear = combatpace::FoeNear(static_cast<float>(tick - at) / 1000.0f, now,
                                           fighterPlace);
         }
-        const bool free = g_free.load(std::memory_order_relaxed) && !gameMoves;
+        const bool free = g_free.load(std::memory_order_relaxed) && !gameMoves && !mushinTravel;
         const float scale = g_pace.Update(step, dt, stick, flag || foeNear, free);
         const float gameLength = std::sqrt(game[0] * game[0] + game[1] * game[1]);
         PaceSeen& s = g_seen;
@@ -254,6 +265,8 @@ void OnCopy(SafetyHookContext& ctx) {
         s.flags = flags;
         LogPace(tick);
     }
+    const float used =
+        mushinTravel ? mushinlayers::Travel(step, travel * mushin::JinMomentum(), dt) : 1.0f;
     // Room scale waits while a pair moves him, and catches up after (its follow keeps what is
     // left to go).
     if (g_strict) {
@@ -265,6 +278,9 @@ void OnCopy(SafetyHookContext& ctx) {
     } else {
         g_mover.Update(now, next, fresh && !gameMoves ? g_left : none, dt, add);
     }
+    // The momentum judges all his travel: the game's step as made, and room scale's.
+    const float moved[2] = {step[0] + add[0], step[1] + add[1]};
+    mushin::NoteJinMove(moved, game, dt, mushinTravel, used);
     add[0] += step[0] - game[0];
     add[1] += step[1] - game[1];
     // In a finisher: toward the enemy, and he toward Jin (CombatPace.h).
@@ -279,7 +295,6 @@ void OnCopy(SafetyHookContext& ctx) {
         g_foeAdd[1].store(foeMove[1], std::memory_order_relaxed);
     }
     // The standoff's dash chain (StandoffDash.h DashPull): Jin alone, to him, fast.
-    const uintptr_t dash = g_dash.load(std::memory_order_relaxed);
     float dashPlace[2];
     if (!foe && dash && ReadPlace(dash, dashPlace)) {
         float jinMove[2];
@@ -349,6 +364,8 @@ void SetScene(bool free, uintptr_t finishing) {
         }
     }
 }
+
+void SetOnFoot(bool onFoot) { g_onFoot.store(onFoot, std::memory_order_relaxed); }
 
 void SetDash(uintptr_t foe) {
     if (g_dash.exchange(foe, std::memory_order_relaxed) != foe && foe) {

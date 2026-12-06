@@ -16,6 +16,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 
 namespace tsv::mushinlayers {
@@ -62,9 +63,20 @@ inline int LayerOf(const std::string& w) {
     return -1;
 }
 
+// Momentum (the owner, bout 209: "make it so the longer you keep advancing the faster you
+// get"): in Mushin's focus, while Jin keeps advancing the same way his speed factor rises from
+// his real speed to `cap` times it over `seconds`, and drops back fast when he stops or turns.
+inline constexpr float kMomentumCapDefault = 1.8f;
+inline constexpr float kMomentumCapMost = 3.0f;
+inline constexpr float kMomentumSecondsDefault = 3.0f;
+inline constexpr float kMomentumSecondsLeast = 0.2f;
+inline constexpr float kMomentumSecondsMost = 30.0f;
+
 struct Table {
     Mode mode[kCount] = {kDefaults[0], kDefaults[1], kDefaults[2], kDefaults[3], kDefaults[4],
                          kDefaults[5], kDefaults[6], kDefaults[7], kDefaults[8]};
+    float momentumCap = kMomentumCapDefault;  // 1: no momentum ("momentum 0")
+    float momentumSeconds = kMomentumSecondsDefault;
     bool set[kCount] = {};  // named in the file
     int bad = 0;            // lines not understood
     std::string firstBad;   // the first of them, for the log
@@ -114,6 +126,26 @@ inline Table Parse(bool exists, const std::string& text) {
             t.off = true;
             continue;
         }
+        if (words[0] == "momentum") {
+            // "momentum <cap> <seconds>", "momentum 0" or "momentum off": none.
+            if (count == 2 && (words[1] == "0" || words[1] == "off")) {
+                t.momentumCap = 1.0f;
+                continue;
+            }
+            char* end1 = nullptr;
+            char* end2 = nullptr;
+            const double cap = count == 3 ? std::strtod(words[1].c_str(), &end1) : 0.0;
+            const double sec = count == 3 ? std::strtod(words[2].c_str(), &end2) : 0.0;
+            if (count == 3 && end1 && !*end1 && end2 && !*end2 && cap >= 1.0 &&
+                cap <= kMomentumCapMost && sec >= kMomentumSecondsLeast &&
+                sec <= kMomentumSecondsMost) {
+                t.momentumCap = static_cast<float>(cap);
+                t.momentumSeconds = static_cast<float>(sec);
+            } else if (t.bad++ == 0) {
+                t.firstBad = line;
+            }
+            continue;
+        }
         const int layer = count == 2 ? LayerOf(words[0]) : -1;
         const bool real = count == 2 && words[1] == "real";
         const bool slow = count == 2 && words[1] == "slow";
@@ -161,6 +193,130 @@ inline float ClothFactor(float cloth, float jin, bool isJin, float dt, float rea
     if (dt == realDt) return 1.0f;
     const float f = isJin && jin > cloth ? jin : cloth;
     return f > 1.0f && std::isfinite(f) ? f : 1.0f;
+}
+
+// --- Jin's travel (bout 209: "Jin needs to be in the same layer as the wind, he's being slowed
+// down") ----------------------------------------------------------------------------------------
+//
+// The game's dilation on Jin speeds his animation, but his steps through the world stay slowed:
+// the entity move (+0x93FA80, the step +0x220 - +0x120) is the game's velocity times its slowed
+// dt. In the move's hook (RoomMove.cpp) the game's own step is made `travel` times longer: 1/scale
+// (his real speed) times the momentum. Only on foot and free of the game's pairs, finishers and
+// the mod's pulls (those are the game's or real time already); never faster than kTravelMost.
+
+inline constexpr float kTravelMost = 3000.0f;  // cm/s in real time, one step
+
+// The game's step (cm, X and Y) made `travel` times longer, in place, held to kTravelMost over
+// `dt` real seconds. Returns the multiplier used.
+inline float Travel(float step[2], float travel, float dt) {
+    if (!(travel > 1.0f) || !std::isfinite(travel) || !(dt > 0.0f) || dt > 0.25f) return 1.0f;
+    const float len = std::sqrt(step[0] * step[0] + step[1] * step[1]);
+    if (!std::isfinite(len) || !(len > 0.0f)) return 1.0f;
+    float k = travel;
+    const float most = kTravelMost * dt / len;
+    if (k > most) k = most > 1.0f ? most : 1.0f;
+    step[0] *= k;
+    step[1] *= k;
+    return k;
+}
+
+// The momentum's ramp: up from 1 to `cap` over `seconds` of steady advance (smooth at both
+// ends), down to 1 within kMomentumDrop when he stops or turns hard; held while he slows a
+// little or bends gently. Advance is judged on his travel in real time (the stick's or room
+// scale's), over a short window, so a game that moves him only every other frame still counts.
+inline constexpr float kAdvanceLeast = 100.0f;  // cm/s: advancing at or over this
+inline constexpr float kStopUnder = 50.0f;      // cm/s: stopped under this
+inline constexpr float kTurnHold = 0.707f;      // cos 45 deg: the same way
+inline constexpr float kTurnHard = 0.5f;        // cos 60 deg: a hard turn
+inline constexpr float kMomentumDrop = 0.3f;    // s, from full back to 1
+inline constexpr float kMoveWindow = 0.1f;      // s, the speed's and the way's window
+inline constexpr float kHeadingWindow = 0.6f;   // s, the heading he keeps
+
+enum class Ramp : uint8_t { Off, Building, Holding, Dropping };
+
+class Momentum {
+public:
+    // `move`: his travel this update (cm, X and Y, real); `dt` real s; `on`: in Mushin's focus
+    // with the jin layer real. Returns the factor (1 to cap).
+    float Update(const float move[2], float dt, bool on, float cap, float seconds) {
+        if (!on || !(cap > 1.0f) || !(seconds > 0.0f)) {
+            Reset();
+            return factor_;
+        }
+        if (!(dt > 0.0f) || dt > 0.25f || !std::isfinite(move[0]) || !std::isfinite(move[1])) {
+            return factor_;  // a pause or a load: as it was
+        }
+        const float keep = std::exp(-dt / kMoveWindow);
+        sum_[0] = sum_[0] * keep + move[0];
+        sum_[1] = sum_[1] * keep + move[1];
+        time_ = time_ * keep + dt;
+        const float len = std::sqrt(sum_[0] * sum_[0] + sum_[1] * sum_[1]);
+        speed_ = time_ > 1e-4f ? len / time_ : 0.0f;
+        float way[2] = {0.0f, 0.0f};
+        if (len > 1e-3f) {
+            way[0] = sum_[0] / len;
+            way[1] = sum_[1] / len;
+        }
+        const float hl = std::sqrt(heading_[0] * heading_[0] + heading_[1] * heading_[1]);
+        const float along =
+            hl > 1e-3f ? (way[0] * heading_[0] + way[1] * heading_[1]) / hl : 1.0f;
+        if (len > 1e-3f) {
+            const float h = 1.0f - std::exp(-dt / kHeadingWindow);
+            heading_[0] += (way[0] - heading_[0]) * h;
+            heading_[1] += (way[1] - heading_[1]) * h;
+        }
+        if (speed_ < kStopUnder || along < kTurnHard) {
+            ramp_ = Ramp::Dropping;
+            t_ -= dt * seconds / kMomentumDrop;
+            if (t_ <= 0.0f) {
+                t_ = 0.0f;
+                // A hard turn: his new way is the heading now.
+                if (along < kTurnHard && len > 1e-3f) {
+                    heading_[0] = way[0];
+                    heading_[1] = way[1];
+                }
+            }
+        } else if (speed_ >= kAdvanceLeast && along >= kTurnHold) {
+            ramp_ = Ramp::Building;
+            t_ += dt;
+            if (t_ > seconds) t_ = seconds;
+        } else {
+            ramp_ = Ramp::Holding;
+        }
+        const float x = t_ / seconds;
+        const float s = x * x * (3.0f - 2.0f * x);
+        factor_ = 1.0f + (cap - 1.0f) * s;
+        return factor_;
+    }
+
+    void Reset() {
+        factor_ = 1.0f;
+        t_ = 0.0f;
+        sum_[0] = sum_[1] = 0.0f;
+        heading_[0] = heading_[1] = 0.0f;
+        time_ = speed_ = 0.0f;
+        ramp_ = Ramp::Off;
+    }
+
+    float factor() const { return factor_; }
+    float speed() const { return speed_; }  // cm/s, real, over kMoveWindow
+    float advanced() const { return t_; }   // s of steady advance it holds
+    Ramp ramp() const { return ramp_; }
+
+private:
+    float factor_ = 1.0f;
+    float t_ = 0.0f;
+    float sum_[2] = {};
+    float heading_[2] = {};
+    float time_ = 0.0f;
+    float speed_ = 0.0f;
+    Ramp ramp_ = Ramp::Off;
+};
+
+// The momentum for Jin's dilation, in steps of 0.1 (each change re-adds it in the game).
+inline float MomentumStep(float factor) {
+    if (!(factor > 1.0f) || !std::isfinite(factor)) return 1.0f;
+    return std::floor(factor * 10.0f + 0.5f) / 10.0f;
 }
 
 // What the mod can do for each layer in this build (found statically; docs/MUSHIN.md).
@@ -269,7 +425,8 @@ inline LayerInfo Info(int layer) {
         case kJin:
             return {Support::Separated,
                     "the game's own time dilation on Jin (+0x9A9080), 1/scale, renewed each "
-                    "second; his cloth's step (+0x57E100) too"};
+                    "second; his travel (the move's step +0x93FBE5 x1/scale x the momentum) and "
+                    "his cloth's step (+0x57E100) too"};
         case kWind:
             return {Support::Separated,
                     "the wind state's time step (+0x65C2E2, +0x65C3BE) x1/scale: the trees' and "

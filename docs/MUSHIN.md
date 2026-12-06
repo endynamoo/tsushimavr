@@ -302,7 +302,7 @@ Other words: `vegetation`/`grass`/`trees` (wind), `debris` (leaves), `vfx` (part
 
 | Layer | Default | In this build |
 |---|---|---|
-| `jin` | real | **Separated**: the game's dilation on Jin (above, "Jin at real speed"); his own cloth too |
+| `jin` | real | **Separated**: the game's dilation on Jin (above, "Jin at real speed"), his travel (below) and his own cloth; with the momentum |
 | `wind` | real | **Separated**: the wind state's time step x1/scale (below) |
 | `leaves` | real | **Not separable yet**: leaves are particles (below) |
 | `particles` | slow | **Not separable yet** (below) |
@@ -331,6 +331,43 @@ the focus (slot 0x16, 0.1 under the focus's 0.3) still slows a real layer to 0.3
 | `+0x65A75A` `movss xmm2, [game dt]` | the time of day (`+0x65A5C0`: `+0xE0` stepped by dt x the rate `+0xE8`; 0 while `[+0x3497D90]` is set) | `+0x65A762`, xmm2 |
 | `+0x57E0E9` `movss xmm14, [E dt]`, joined at `+0x57E100` by the other channels (`+0x9B9BE0`) | the cloth (`+0x57E080`, each cloth of the list `+0x1EF2360`, called from `+0x579D97`); the owner's time object in rbx. Jin's dilation does not reach it (no `+0x9A92B0` there), so Jin's own cloth (rbx = `[Jin+0x2F8]`) gets the jin layer's factor; a cloth already on real dt is left | `+0x57E100`, xmm14 |
 | `+0x5BA8E5`, `+0x5BA925` `mulss xmm0, xmm7` | the sound: the game channel's scale (`+0x56F140`) x 100 goes each frame (`+0x5BA890` from the sound update `+0x5B3FC0`) to the Wwise RTPCs `global_clock_speed` (`0xB8A9787F`) and `cutscene_clock_speed` (`0x3BFEA1C6`) through the cache `+0x5B7B90`; with the layer real they get 100. What the RTPCs do is in the sound banks (most likely the slow motion's pitch) | there, xmm0 |
+
+### Jin's travel and the momentum (bout 209, UNTESTED IN GAME)
+
+Bout 209 (02:07:22 to 02:07:33): the layers ran (wind 984, cloth 5155, audio 984 steps) and Jin's
+dilation was x10, but the owner: "Jin needs to be in the same layer as the wind, he's being
+slowed down." The dilation speeds his animation (and the root-motion velocities read through
+`+0x9A92B0`), but **his steps through the world stay slowed**: the entity move (`+0x93FA80`,
+through its vtable `+0x1B8`) works out his next place `+0x220` from his velocity and the slowed
+dt (the move family `+0x93D2E0` ... `+0x93FCC0` takes the game's dt, or the real one when the
+entity's byte `+0x148` is 1), and copies it over `+0x120`. [static; which of his paths sets the
+velocity, and why the dilated velocities do not show in it, is not known: the headset said
+slowed.]
+
+**What the mod does:** in the move's hook (RoomMove.cpp, `+0x93FBE5`, the one room scale and the
+combat pace use), in Mushin's focus with the jin layer real, the game's own step (X and Y) is
+made `1/scale` times longer, times the momentum, held to 30 m/s (`MushinLayers.h Travel`). On
+foot (not riding or climbing; rolls and dodges included), and **not** while a pair holds him
+(the game's block, parry or paired moves), in a finisher or the Mushin strike's pull, or in the
+standoff's dash chain: those are the game's own alignment or the mod's real-time pulls, so the
+X move and the dash are not doubled. The combat pace waits meanwhile (it would judge the slowed
+steps and stretch them again). Room scale's own moves are never multiplied. The height is the
+game's. Log, once a second in the focus: `Mushin: Jin's travel: the game's steps N cm/s (real
+time), made up to xF (his real speed xR, momentum xM): S cm/s`. If S is far over his usual
+run (about 600 cm/s) with the momentum at 1, the game's steps were not slowed after all
+(doubled): then `momentum 0` and tell.
+
+**The momentum** (the owner: "make it so the longer you keep advancing the faster you get"):
+while Jin keeps advancing (his travel in real time, the stick's or room scale's, at 100 cm/s or
+more, within 45 degrees of the way he has kept over about 0.6 s), his speed factor rises
+smoothly from his real speed to `cap` times it over `seconds` (1.8 over 3 s). It drops back to 1
+within 0.3 s once he stops (under 50 cm/s) or turns hard (over 60 degrees: the new way is then
+his heading), and is held in between. It multiplies both his steps and his dilation (his
+animation; in steps of 0.1, as each change re-adds the game's dilation). `momentum <cap>
+<seconds>` in `mushin_layers.txt` (cap 1 to 3, seconds 0.2 to 30); `momentum 0` or `momentum
+off`: none. Log: `Mushin: momentum: building (Jin advancing at N cm/s)`, `Mushin: Jin's time
+x10.00 -> x11.00 (momentum x1.1)`, `Mushin: momentum: FULL x1.80 after 3.0 s of advance`,
+`Mushin: momentum: dropping from x1.80 (he stopped|he turned)`.
 
 **Not separable yet, and why** (each logged so as Mushin begins):
 

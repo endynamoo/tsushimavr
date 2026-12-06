@@ -6,6 +6,23 @@ has releases.
 
 ## [Unreleased]
 
+### Mushin: Jin travels at real speed, with momentum (not tested in the headset yet)
+
+- **Why** (bout 209): the wind's layer worked, but "Jin needs to be in the same layer as the
+  wind, he's being slowed down". The game's dilation on him sped his animation, not his steps
+  through the world: the entity move (`+0x93FA80`) steps his place by the slowed dt.
+- **His travel** now has the jin layer too: in the move's hook (`+0x93FBE5`, RoomMove.cpp) the
+  game's own step is made 1/scale times longer in Mushin's focus, on foot, held to 30 m/s.
+  Not in the game's pairs, finishers, the Mushin strike's pull or the standoff's dash chain (the
+  game's alignment or the mod's real-time pulls: the X move and the dash are not doubled), and
+  the combat pace waits meanwhile. Logged once a second: the game's steps and what he went.
+- **Momentum** (the owner: "make it so the longer you keep advancing the faster you get"):
+  advancing the same way, his speed (steps and animation) rises smoothly from his real speed to
+  x1.8 over 3 s, and drops back within 0.3 s when he stops or turns hard. `momentum <cap>
+  <seconds>` in `mushin_layers.txt`, `momentum 0` off. `mushin_layers_selftest` checks the
+  words, the ramp (up, full, held, a bend, a hard turn, a stop, every-other-frame steps, a
+  pause) and the step's stretch.
+
 ### Mushin's layers: the wind, Jin and his cloth keep real time; the wind swirls round Jin (not tested in the headset yet)
 
 - **Why** (bout 206): the gust ran and Jin was at real speed, but the owner did not see the

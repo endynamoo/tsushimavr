@@ -83,6 +83,17 @@ bool LayerReal(int layer);
 // `focusScale` (1: no focus of Mushin's), and the log as the focus begins and ends.
 void LayersTime(float focusScale);
 
+// Jin's travel in the focus (MushinLayers.h Travel; RoomMove.cpp's move hook). Any thread: his
+// real-speed factor for the game's steps (1/scale with the jin layer real in Mushin's focus,
+// else 1; 1 when stale).
+float JinTravel();
+// Any thread: the momentum now (1 to its cap; 1 when stale), for his steps and his dilation.
+float JinMomentum();
+// The move's hook, each of Jin's updates: his travel this update `move` (cm X and Y, the
+// game's step as made plus room scale's), the game's own step `game`, `dt` real s, `on`: the
+// travel is made now, `used`: the multiplier it used. The momentum's ramp and the log.
+void NoteJinMove(const float move[2], const float game[2], float dt, bool on, float used);
+
 // The effects' hook for each dash strike (Mushin's strike, and each strike of the standoff's
 // dash chain), as it lands on `target`: every `lightning every`-th may call lightning on him
 // (docs/MUSHIN.md "The effects"). `what` names it for the log. Any thread.

@@ -17,6 +17,7 @@
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
 #include "game/MushinLayers.h"
+#include "game/RoomMove.h"
 
 namespace tsv::mushin {
 namespace {
@@ -33,6 +34,14 @@ safetyhook::MidHook g_hooks[kSiteCount];
 bool g_hooked[kSiteCount] = {};
 std::atomic<bool> g_installed{false};
 std::atomic<uintptr_t> g_base{0};
+// Jin's travel (MushinLayers.h Travel): his real-speed factor for the move's hook, set by
+// LayersTime; the momentum (its own state on the move's thread), and its settings.
+std::atomic<float> g_jinTravel{1.0f};
+std::atomic<float> g_momentum{1.0f};
+std::atomic<uint64_t> g_momentumTick{0};
+std::atomic<float> g_momentumCap{kMomentumCapDefault};
+std::atomic<float> g_momentumSeconds{kMomentumSecondsDefault};
+Momentum g_mom;  // the move's hook only (the game's thread)
 // Jin's own cloth follows the jin layer: his time object ([Jin+0x2F8], the cloth's owner in
 // rbx at +0x57E100) and his factor, set by LayersTime.
 std::atomic<uintptr_t> g_jinTime{0};
@@ -149,7 +158,10 @@ void SetLayers(bool exists, const std::string& text) {
         g_table = t;
     }
     g_tableRead.store(true, std::memory_order_relaxed);
-    bool same = logged && was.off == t.off && was.bad == t.bad;
+    g_momentumCap.store(t.momentumCap, std::memory_order_relaxed);
+    g_momentumSeconds.store(t.momentumSeconds, std::memory_order_relaxed);
+    bool same = logged && was.off == t.off && was.bad == t.bad &&
+                was.momentumCap == t.momentumCap && was.momentumSeconds == t.momentumSeconds;
     for (int i = 0; same && i < kCount; ++i) same = was.mode[i] == t.mode[i];
     if (same) return;
     logged = true;
@@ -161,10 +173,80 @@ void SetLayers(bool exists, const std::string& text) {
         Log("%s: layer %-11s %s: %s (%s)", kName, kNames[i], ModeName(t.mode[i]), StateName(state),
             info.how);
     }
+    Log("%s: layer jin: his travel through the world too (the move's step x1/scale, on foot, "
+        "out of pairs and pulls); momentum %s",
+        kName,
+        t.momentumCap > 1.0f ? "on" : "off (\"momentum 0\")");
+    if (t.momentumCap > 1.0f) {
+        Log("%s: momentum: advancing the same way, Jin's speed rises to x%.2f his real speed "
+            "over %.1f s, and drops back in %.1f s when he stops or turns",
+            kName, t.momentumCap, t.momentumSeconds, kMomentumDrop);
+    }
     if (t.bad) {
         Log("%s: mushin_layers.txt: %d line(s) not understood, the first \"%s\" (a line is "
-            "\"<layer> slow|real\")",
+            "\"<layer> slow|real\" or \"momentum <cap> <seconds>\")",
             kName, t.bad, t.firstBad.c_str());
+    }
+}
+
+float JinTravel() {
+    if (GetTickCount64() - g_factorTick.load(std::memory_order_relaxed) >= 500) return 1.0f;
+    return g_jinTravel.load(std::memory_order_relaxed);
+}
+
+float JinMomentum() {
+    if (GetTickCount64() - g_momentumTick.load(std::memory_order_relaxed) >= 300) return 1.0f;
+    return g_momentum.load(std::memory_order_relaxed);
+}
+
+void NoteJinMove(const float move[2], const float game[2], float dt, bool on, float used) {
+    const float cap = g_momentumCap.load(std::memory_order_relaxed);
+    const float seconds = g_momentumSeconds.load(std::memory_order_relaxed);
+    const Ramp before = g_mom.ramp();
+    const float was = g_mom.factor();
+    const float f = g_mom.Update(move, dt, on, cap, seconds);
+    g_momentum.store(f, std::memory_order_relaxed);
+    g_momentumTick.store(GetTickCount64(), std::memory_order_relaxed);
+    // The ramp's log: building, full, and lost.
+    static bool full = false;
+    if (on && f >= cap - 1e-3f && !full) {
+        full = true;
+        Log("%s: momentum: FULL x%.2f after %.1f s of advance (%.0f cm/s)", kName, f,
+            g_mom.advanced(), g_mom.speed());
+    }
+    if (before != Ramp::Building && g_mom.ramp() == Ramp::Building && was <= 1.0f) {
+        Log("%s: momentum: building (Jin advancing at %.0f cm/s)", kName, g_mom.speed());
+    }
+    if (was > 1.05f && before != Ramp::Dropping && g_mom.ramp() == Ramp::Dropping) {
+        full = false;
+        Log("%s: momentum: dropping from x%.2f (%s)", kName, was,
+            g_mom.speed() < kStopUnder ? "he stopped" : "he turned");
+    }
+    if (!on) full = false;
+    // Once a second in the focus: what the game moved him, and what he went.
+    static float gameCm = 0.0f, movedCm = 0.0f, time = 0.0f, most = 1.0f;
+    static uint64_t last = 0;
+    if (!on) {
+        gameCm = movedCm = time = 0.0f;
+        most = 1.0f;
+        return;
+    }
+    if (dt > 0.0f && dt <= 0.25f) {
+        gameCm += std::sqrt(game[0] * game[0] + game[1] * game[1]);
+        movedCm += std::sqrt(move[0] * move[0] + move[1] * move[1]);
+        time += dt;
+        if (used > most) most = used;
+    }
+    const uint64_t now = GetTickCount64();
+    if (now - last >= 1000 && time > 0.0f) {
+        last = now;
+        if (movedCm > 1.0f) {
+            Log("%s: Jin's travel: the game's steps %.0f cm/s (real time), made up to x%.2f (his "
+                "real speed x%.2f, momentum x%.2f): %.0f cm/s",
+                kName, gameCm / time, most, JinTravel(), f, movedCm / time);
+        }
+        gameCm = movedCm = time = 0.0f;
+        most = 1.0f;
     }
 }
 
@@ -191,6 +273,9 @@ void LayersTime(float focusScale) {
     const bool jinCloth = focus && base && t.mode[kJin] == Mode::Real && LayerHooked(kCloth);
     g_jinTime.store(jinCloth ? ReadJinTime(base) : 0, std::memory_order_relaxed);
     g_jinCloth.store(jinCloth ? Factor(Mode::Real, focusScale) : 1.0f, std::memory_order_relaxed);
+    // His travel: the same factor as his dilation (the jin layer).
+    g_jinTravel.store(focus && t.mode[kJin] == Mode::Real ? Factor(Mode::Real, focusScale) : 1.0f,
+                      std::memory_order_relaxed);
     g_factorTick.store(GetTickCount64(), std::memory_order_relaxed);
     if (focus && !was) {
         for (int i = 0; i < kSiteCount; ++i) hitsAtStart[i] = g_hits[i].load();
@@ -207,6 +292,13 @@ void LayersTime(float focusScale) {
             jinCloth ? (g_jinTime.load() ? " (and Jin's cloth)" : " (Jin's cloth: Jin not found)")
                      : "",
             slow.empty() ? "none" : slow.c_str(), notYet.empty() ? "none" : notYet.c_str());
+        if (t.mode[kJin] == Mode::Real) {
+            Log("%s: layers: Jin's travel x%.2f %s; momentum up to x%.2f", kName,
+                Factor(Mode::Real, focusScale),
+                roommove::Ready() ? "(the move's hook)"
+                                  : "NOT made (the move's hook is not in: his steps stay slowed)",
+                g_momentumCap.load(std::memory_order_relaxed));
+        }
     } else if (!focus && was) {
         std::string steps;
         for (int i = 0; i < kSiteCount; ++i) {
