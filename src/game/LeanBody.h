@@ -9,7 +9,8 @@
 // (docs/LEAN-AND-BODY.md). Pure math, tested in tests/lean_body_selftest.cpp.
 //
 // Bout 181 (14 jank marks): the lean is the player's neck since the last recentre, and the
-// room scale does not follow while the stick moves Jin (FollowSteps), so whatever the player
+// legacy room scale does not follow while the stick moves Jin (FollowSteps; the strict one,
+// the default since 2026-12-05, does, docs/CAMERA-ANCHOR.md section 8), so whatever the player
 // drifted while running became a lean: median 14 cm and up to 45 cm at 350 cm/s or faster,
 // over 12 cm in 60% of those seconds, the neck moved up to 29 cm. Now:
 //   - the lean is limited to `max_lean` cm (sideways, in Jin's root frame),

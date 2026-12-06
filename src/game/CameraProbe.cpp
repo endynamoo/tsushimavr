@@ -701,6 +701,14 @@ std::atomic<uintptr_t> g_lastHorse{0};
 void PollSwordButtons(const wchar_t* name, const char* where, const horsesword::Plan& fallback,
                       std::atomic<bool>* on, horsesword::Plan* plan);
 std::atomic<bool> g_roomScale{false};      // room_scale.txt turns it on
+// room_scale.txt's mode (RoomFollow.h): strict (his neck kept under the player's) unless it
+// says `legacy`; and the strict wall lead, cm.
+std::atomic<bool> g_roomStrict{true};
+std::atomic<float> g_roomLead{10.0f};
+// The bubble's eye over his drawn neck base (cm, world up) in the last image, for the room
+// scale's log line.
+std::atomic<float> g_eyeOverNeck{NAN};
+std::atomic<uint64_t> g_eyeOverNeckTick{0};
 std::atomic<bool> g_anchors{false};        // anchors.txt turns it on
 std::atomic<float> g_hiltSlide{0.0f};      // cm along the hilt (see HiltAnchor.h)
 std::atomic<float> g_leftToHilt{hilt::LeftHold::kNone};  // cm, one image ago
@@ -8824,6 +8832,8 @@ void TouchSwordWorld(uintptr_t view, const float centre[16], uint64_t now) {
 // The hands go with it (they hang on the same anchor), the player's lean does not change.
 // Returns the bubble's share: 1 owns the view, 0 is today's camera (riding, a stale pose,
 // anchor_bubble.txt off). Logs once a second.
+bool RoomStrictActive();
+
 float PlaceInBubble(bool bodyHero, const float centre[16], const float rest[16],
                     const float root[3], float facing, float eye[16], uint64_t now) {
     static std::mutex mutex;
@@ -8835,7 +8845,15 @@ float PlaceInBubble(bool bodyHero, const float centre[16], const float rest[16],
     static float most = 0.0f, mostHeld = 0.0f, sum[3] = {};
     static float lowest = 1.0e9f, nearest = 1.0e9f;
     static const char* saidWhy = nullptr;
-    const anchorbubble::Settings settings = BubbleSettings();
+    static uint32_t lifted = 0;
+    static float mostLift = 0.0f;
+    // Strict room scale keeps his body under the player's neck: only the wall lead is left
+    // across the floor (AnchorBubble.h WithLead, the same ellipse as StrictLeadExcess).
+    const bool strictRoom = RoomStrictActive();
+    const anchorbubble::Settings settings =
+        strictRoom ? anchorbubble::WithLead(BubbleSettings(),
+                                            g_roomLead.load(std::memory_order_relaxed))
+                   : BubbleSettings();
     BubbleNeck neck;
     {
         std::lock_guard lock(g_bubbleNeckMutex);
@@ -8911,6 +8929,13 @@ float PlaceInBubble(bool bodyHero, const float centre[16], const float rest[16],
         anchorbubble::ToBody(rel, heading, eyeBody);
         lowest = std::fmin(lowest, eyeBody[2]);
         nearest = std::fmin(nearest, std::sqrt(rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]));
+        if (placed.lift > 0.01f) {
+            ++lifted;
+            mostLift = std::fmax(mostLift, placed.lift);
+        }
+        // For room scale's log line (FollowSteps): the eye's final height over his neck base.
+        g_eyeOverNeck.store(eyeBody[2], std::memory_order_relaxed);
+        g_eyeOverNeckTick.store(now, std::memory_order_relaxed);
     }
     if (now - logTick >= 1000) {
         if (images) {
@@ -8918,11 +8943,16 @@ float PlaceInBubble(bool bodyHero, const float centre[16], const float rest[16],
             Log("anchor: bubble (joint %d): the player's neck %.1f forward %.1f left %.1f up cm "
                 "from his drawn neck on average, %.1f at most; free %u, cushion %u, held at the "
                 "edge %u of %u images, pulled in up to %.1f cm; the eye at least %.1f cm over "
-                "his neck base and %.1f from it; share %.2f",
+                "his neck base and %.1f from it, the floor (%.0f cm) lifted it in %u images, up "
+                "to %.1f cm; %s; share %.2f",
                 settings.joint, sum[0] / n, sum[1] / n, sum[2] / n, most, zones[0], zones[1],
-                zones[2], images, mostHeld, lowest, nearest, share);
+                zones[2], images, mostHeld, lowest, nearest, settings.eyeFloor, lifted, mostLift,
+                strictRoom ? "strict room scale (the lead across the floor)" : "legacy room scale",
+                share);
         }
         logTick = now;
+        lifted = 0;
+        mostLift = 0.0f;
         images = zones[0] = zones[1] = zones[2] = 0;
         most = mostHeld = 0.0f;
         sum[0] = sum[1] = sum[2] = 0.0f;
@@ -9083,26 +9113,107 @@ bool FloorEye(bool onHero, const float centre[16], const float root[3], float ey
     return true;
 }
 
-// Room scale: asks for Jin to be moved under the player after a step. Once a second while
-// he is moved, it logs the most that the view moved by itself between two images.
+// Strict room scale is in use (room_scale.txt there and not `legacy`, the hook ready).
+bool RoomStrictActive() {
+    return g_roomScale.load(std::memory_order_relaxed) &&
+           g_roomStrict.load(std::memory_order_relaxed) && roommove::Ready();
+}
+
+// Jin can follow the player now: his own body, on foot, not climbing, rolling, in the air or in
+// one of the game's moves (g_roomOkTick, from his last pose). The legacy follow also waits while
+// the stick moves him or the view turns; the strict one does not: the stick moves him, and the
+// player's own moves are added on top.
+bool RoomFollowAllowed(bool onHero, uint64_t now, bool strict) {
+    const uint64_t ok = g_roomOkTick.load(std::memory_order_relaxed);
+    return g_roomScale.load(std::memory_order_relaxed) && roommove::Ready() && onHero &&
+           ok != 0 && now - ok <= 100 &&
+           (strict || (!xr::PlayerMoving() && !xr::PlayerTurning()));
+}
+
+// The strict lead's half axes (cm, his level frame): the bubble's, but no more than
+// room_scale.txt's lead. The bubble uses the same, so the view stops where the lead does.
+void StrictLeadAxes(const anchorbubble::Settings& bubble, float* forward, float* back,
+                    float* side) {
+    const float lead = g_roomLead.load(std::memory_order_relaxed);
+    *forward = std::fmin(bubble.forward, lead);
+    *back = std::fmin(bubble.back, lead);
+    *side = std::fmin(bubble.side, lead);
+}
+
+// What the strict lead dropped from the room (cm) and in how many images, for FollowSteps' log.
+std::atomic<float> g_roomDropped{0.0f};
+std::atomic<uint32_t> g_roomDropImages{0};
+
+// Strict room scale, in the camera's recentre step (before the view is composed): while Jin
+// cannot follow (`held`: a wall, a pair holds him; or not allowed: a climb, a roll, the air)
+// and the bubble owns the view, the player's neck may lead his by the lead's ellipse. `out`
+// gets what is past it (world X, Y, cm), to drop from the room. `eye`, `head`, `recenter` and
+// `rest` as for ComposeView (the lead does not depend on `eye`).
+bool StrictLeadExcess(const float eye[16], float facing, const cameramath::HeadSample& head,
+                      const cameramath::Recenter& recenter, const cameramath::HeadSample& rest,
+                      bool held, uint64_t now, float out[2]) {
+    out[0] = out[1] = 0.0f;
+    if (!RoomStrictActive() || !BubbleOwnsView()) {
+        return false;
+    }
+    if (!held && RoomFollowAllowed(true, now, true)) {
+        return false;
+    }
+    float view[16], restView[16], lean[3];
+    cameramath::ComposeView(eye, facing, head, recenter, view);
+    cameramath::ComposeView(eye, facing, rest, recenter, restView);
+    nativespine::NeckLean(view, restView, lean, g_neckBack.load(std::memory_order_relaxed),
+                          g_neckDown.load(std::memory_order_relaxed));
+    float forward = 0.0f, back = 0.0f, side = 0.0f;
+    StrictLeadAxes(BubbleSettings(), &forward, &back, &side);
+    roomfollow::LeadExcess(lean, g_drawnHeading.load(std::memory_order_relaxed), forward, back,
+                           side, out);
+    const float size = std::hypot(out[0], out[1]);
+    if (!(size > 1.0e-3f) || size > 200.0f) {
+        out[0] = out[1] = 0.0f;
+        return false;
+    }
+    g_roomDropped.store(g_roomDropped.load(std::memory_order_relaxed) + size,
+                        std::memory_order_relaxed);
+    g_roomDropImages.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
+// Room scale. Legacy: asks for Jin to be moved under the player after a step. Strict: asks,
+// every image, for all of the player's neck's lead (`lean`, world cm) to be moved, with the
+// room total this image's view already took in (`seen`). Once a second while he is moved it
+// logs: strict, the lag between the player's neck and his (median and most), the walls and
+// the eye over his neck base; both, the most the view moved by itself between two images.
 void FollowSteps(bool onHero, const float lean[3], const float centre[16],
-                 const cameramath::HeadSample& head, float turn, uint64_t now) {
+                 const cameramath::HeadSample& head, float turn, uint64_t now,
+                 const double seen[2]) {
     static std::mutex mutex;
     static roomfollow::Follow follow;
     static float lastEye[2] = {}, lastHead[2] = {}, lastTurn = 0.0f;
     static uint64_t lastTick = 0, logTick = 0;
     static float worst = 0.0f, loggedAdded = 0.0f, loggedPushed = 0.0f;
     static uint32_t images = 0;
+    // Strict's second.
+    static roomfollow::LagStats lag, eyeHeight;
+    static float eyeLowest = 1.0e9f;
+    static uint32_t waited = 0, walled = 0, unread = 0;
+    static unsigned loggedWalls = 0;
     std::lock_guard lock(mutex);
-    const uint64_t ok = g_roomOkTick.load(std::memory_order_relaxed);
-    const bool allowed = g_roomScale.load(std::memory_order_relaxed) && roommove::Ready() &&
-                         onHero && !xr::PlayerMoving() && !xr::PlayerTurning() && ok != 0 &&
-                         now - ok <= 100;
+    const bool strict = RoomStrictActive();
+    const bool allowed = RoomFollowAllowed(onHero, now, strict);
+    if (strict) {
+        follow = roomfollow::Follow();  // the legacy follow starts afresh if it comes back
+        if (allowed) {
+            roommove::AskStrict(lean, seen);
+        }
+    }
     const bool was = follow.following();
-    float left[2];
-    follow.Update(lean, allowed, left);
-    if (follow.following() || was) {
-        roommove::Ask(left);
+    if (!strict) {
+        float left[2];
+        follow.Update(lean, allowed, left);
+        if (follow.following() || was) {
+            roommove::Ask(left);
+        }
     }
 
     // The head's own movement, in the world. Anything else in the view's is an error.
@@ -9111,7 +9222,10 @@ void FollowSteps(bool onHero, const float lean[3], const float centre[16],
     cameramath::StageToGame(stage, game);
     cameramath::Yaw(turn, game, world);
     const float at[2] = {world[0] * 100.0f, world[1] * 100.0f};
-    if (follow.following() && was && now - lastTick <= 50 && turn == lastTurn) {
+    // Strict: not while the stick moves him or the view turns (the view goes with him then).
+    const bool moving = strict ? allowed && !xr::PlayerMoving() && !xr::PlayerTurning()
+                               : follow.following() && was;
+    if (moving && now - lastTick <= 50 && turn == lastTurn) {
         worst = std::fmax(worst, std::hypot((centre[12] - lastEye[0]) - (at[0] - lastHead[0]),
                                             (centre[13] - lastEye[1]) - (at[1] - lastHead[1])));
         ++images;
@@ -9122,6 +9236,64 @@ void FollowSteps(bool onHero, const float lean[3], const float centre[16],
     lastHead[1] = at[1];
     lastTurn = turn;
     lastTick = now;
+
+    if (strict) {
+        const roommove::State state = roommove::Read();
+        if (onHero) {
+            if (allowed && !state.game) {
+                lag.Add(std::hypot(lean[0], lean[1]));
+                walled += state.blocked ? 1 : 0;
+            } else {
+                ++waited;
+            }
+            const float eye = g_eyeOverNeck.load(std::memory_order_relaxed);
+            const uint64_t eyeTick = g_eyeOverNeckTick.load(std::memory_order_relaxed);
+            if (eyeTick != 0 && now - eyeTick <= 100 && std::isfinite(eye)) {
+                eyeHeight.Add(eye);
+                eyeLowest = std::fmin(eyeLowest, eye);
+            } else {
+                ++unread;
+            }
+        }
+        if (state.walls != loggedWalls) {
+            if (state.blocked) {
+                Log("room: strict, BLOCKED by a wall (toward %.2f, %.2f in the world): he slides "
+                    "along it; the player's neck leads him by up to %.0f cm, and the view stops "
+                    "there",
+                    state.wall[0], state.wall[1], g_roomLead.load(std::memory_order_relaxed));
+            }
+            loggedWalls = state.walls;
+        }
+        if (logTick == 0) {
+            logTick = now;
+        }
+        if (now - logTick >= 1000) {
+            const float dropped = g_roomDropped.exchange(0.0f, std::memory_order_relaxed);
+            const uint32_t dropImages = g_roomDropImages.exchange(0, std::memory_order_relaxed);
+            if (lag.seen() > 0 || dropImages > 0) {  // on foot (not riding, not a cutscene)
+                Log("room: strict, the player's neck from his: median %.1f cm, %.1f at most (%d "
+                    "images followed, %u waited%s); moved %.1f cm, pushed back %.1f cm; at a "
+                    "wall in %u images%s, the lead dropped %.1f cm in %u; the eye over his neck "
+                    "base: median %.1f cm, %.1f at least (%u images without it); the view moved "
+                    "by itself %.2f cm at most in an image (%u images)",
+                    lag.Median(), lag.most(), lag.seen(), waited,
+                    state.game ? ", a pair moves him now" : "", state.added - loggedAdded,
+                    state.pushed - loggedPushed, walled, state.blocked ? ", BLOCKED now" : "",
+                    dropped, dropImages, eyeHeight.Median(),
+                    eyeHeight.seen() ? eyeLowest : 0.0f, unread, worst, images);
+            }
+            loggedAdded = state.added;
+            loggedPushed = state.pushed;
+            lag.Reset();
+            eyeHeight.Reset();
+            eyeLowest = 1.0e9f;
+            waited = walled = unread = 0;
+            worst = 0.0f;
+            images = 0;
+            logTick = now;
+        }
+        return;
+    }
 
     if (follow.following() != was || (follow.following() && now - logTick >= 1000)) {
         const roommove::State state = roommove::Read();
@@ -12393,6 +12565,8 @@ void OnSetPose(SafetyHookContext& ctx) {
     static uint64_t anchorLogTick = 0;
     static bool anchorWasLegacy = true;
     static double anchorRoomTotal[2] = {};
+    // Room scale's total moves of Jin that the room's centre has taken in (RoomMove.h).
+    static double roomTotal[2] = {};
     static LARGE_INTEGER lastAnchorTime{};
     // Matched-pair stereo: consecutive game frames render the left and right eye
     // from one frozen centre view. Only the world's own motion differs between them;
@@ -12419,6 +12593,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         cameramath::Recenter origin;
         cameramath::HeadSample restHead;
         float facing = heading;
+        double roomSeen[2] = {0.0, 0.0};  // roomTotal, as this image's room has it
         {
             std::lock_guard lock(recenterMutex);
             // First person hangs on Jin, not on the chase camera. The boom is only
@@ -12545,7 +12720,6 @@ void OnSetPose(SafetyHookContext& ctx) {
             }
             // Jin was moved toward the player, and the camera hangs on him. The room's
             // centre moves as far, so the view stays where it is.
-            static double roomTotal[2] = {};
             const roommove::State moved = roommove::Read();
             const double move[2] = {moved.total[0] - roomTotal[0],
                                     moved.total[1] - roomTotal[1]};
@@ -12559,8 +12733,28 @@ void OnSetPose(SafetyHookContext& ctx) {
                     recenterHead.position[i] += room[i];
                 }
             }
+            // Strict room scale at a wall, or while he cannot follow on foot (a climb, a roll,
+            // a pair): the player's neck leads his by at most the lead, and there the view
+            // stops. What is past it is dropped from the room, so stepping back moves the view
+            // at once (RoomFollow.h LeadExcess; the Cyberpunk port's head_lead_limit).
+            if (onHero && !HeroRigForeign()) {
+                float excess[2];
+                if (StrictLeadExcess(eye, facing, head, recenter, recenterHead,
+                                     moved.blocked || moved.game,
+                                     now, excess)) {
+                    const double drop[2] = {excess[0], excess[1]};
+                    float room[3];
+                    roomfollow::WorldToRoom(drop, facing - recenter.yaw, room);
+                    for (int i = 0; i < 3; ++i) {
+                        recenter.position[i] += room[i];
+                        recenterHead.position[i] += room[i];
+                    }
+                }
+            }
             origin = recenter;
             restHead = recenterHead;
+            roomSeen[0] = roomTotal[0];
+            roomSeen[1] = roomTotal[1];
         }
         // Young Jin in the flashback (HeroRig.h): the view on his head, none of the body.
         const bool foreignRig = onHero && HeroRigForeign();
@@ -12615,7 +12809,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                         g_leftOnHilt.load(std::memory_order_relaxed) &&
                             g_leftToHilt.load(std::memory_order_relaxed) <= kBothHandsCm);
         blockhit::LogSparks();
-        FollowSteps(bodyHero, lean, centre, head, facing - origin.yaw, now);
+        FollowSteps(bodyHero, lean, centre, head, facing - origin.yaw, now, roomSeen);
         const float gaze = nativespine::GazeHeading(centre);
         // intro_horde.txt: more Mongols in the big story battles, where the head does not look
         // (MoreEnemies.cpp).
@@ -15049,13 +15243,16 @@ void ControlThread() {
             }
             if (changed) {
                 Log("anchor: bubble %s%s: joint %d, the eye %.0f cm in front of it and %.0f over "
-                    "(looking level); the player's neck free %.0f forward, %.0f back, %.0f to "
-                    "the sides, %.0f up, %.0f down (cm), the last %.0f cushioned; handover %.2f "
+                    "(looking level), never under %.0f cm over it (eased in from %.0f); the "
+                    "player's neck free %.0f forward, %.0f back, %.0f to "
+                    "the sides, %.0f up, %.0f down (cm; across the floor no more than the lead "
+                    "with strict room scale), the last %.0f cushioned; handover %.2f "
                     "s; near_hide %.0f cm; the near plane looking down: %s; the guard, the floor "
                     "and the auto-centre %s on foot",
                     settings.on ? "ON" : "OFF (today's camera)",
                     text.empty() ? " (the defaults)" : " (anchor_bubble.txt)", settings.joint,
-                    settings.eyeForward, settings.eyeUp, settings.forward, settings.back,
+                    settings.eyeForward, settings.eyeUp, settings.eyeFloor,
+                    settings.eyeFloor + settings.eyeRamp, settings.forward, settings.back,
                     settings.side, settings.up, settings.down, settings.soft, settings.handover,
                     settings.nearHide,
                     settings.downCull ? "view_near.txt's down_cull" : "near_cull, not grown",
@@ -15864,11 +16061,37 @@ void ControlThread() {
         if (g_roomSteps.exchange(roomSteps) != roomSteps) {
             Log("step: steps %s", roomSteps ? "ON" : "off");
         }
-        // room_scale.txt makes Jin follow the player's steps.
+        // room_scale.txt makes Jin follow the player's steps. What it holds picks the mode:
+        // strict (the default, his neck under the player's every update) or `legacy`
+        // (RoomFollow.h, docs/CAMERA-ANCHOR.md section 8).
         const bool roomScale = GetFileAttributesW((g_dir + L"room_scale.txt").c_str()) !=
                                INVALID_FILE_ATTRIBUTES;
-        if (g_roomScale.exchange(roomScale) != roomScale) {
-            Log("room: scale %s", roomScale ? "ON" : "off");
+        roomfollow::Settings roomMode;
+        if (roomScale) {
+            std::ifstream file(g_dir + L"room_scale.txt");
+            roomMode = roomfollow::Parse(std::string(std::istreambuf_iterator<char>(file),
+                                                     std::istreambuf_iterator<char>()));
+        }
+        const bool strictChanged = g_roomStrict.exchange(roomMode.strict) != roomMode.strict;
+        const bool leadChanged = g_roomLead.exchange(roomMode.lead) != roomMode.lead;
+        static bool roomSaid = false;
+        if (strictChanged || !roomSaid) {
+            roommove::SetStrict(roomMode.strict);
+        }
+        if (g_roomScale.exchange(roomScale) != roomScale || strictChanged || leadChanged ||
+            !roomSaid) {
+            if (!roomScale) {
+                Log("room: scale off");
+            } else if (roomMode.strict) {
+                Log("room: scale ON, STRICT: his neck kept under the player's every update, no "
+                    "dead zone; at a wall the player's neck leads him by up to %.0f cm, then the "
+                    "view stops (room_scale.txt: `legacy` for the follow of before)",
+                    roomMode.lead);
+            } else {
+                Log("room: scale ON, LEGACY: he follows a step of 8 cm or more, eased "
+                    "(room_scale.txt says legacy)");
+            }
+            roomSaid = true;
         }
         // recenter.txt recenters once, like holding the right stick click.
         if (DeleteFileW((g_dir + L"recenter.txt").c_str())) {

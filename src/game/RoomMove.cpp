@@ -51,11 +51,18 @@ std::atomic<ULONGLONG> g_heldTick{0};
 constexpr uintptr_t kComp = 0x9C8;        // in a person: his melee component
 constexpr uintptr_t kPairState = 0x10B0;  // in it: int, -1 when in no pair (FakeAttack.cpp)
 constexpr int kMostPauseLogs = 200;
+constexpr float kStickMoves = 0.15f;  // the move stick this far: the game moves Jin itself
 
 std::mutex g_lock;  // everything below
 roomfollow::Mover g_mover;
 float g_left[2] = {};
 ULONGLONG g_askTick = 0;
+// Strict room scale (RoomFollow.h UpdateStrict): the camera's last measure and the total it
+// had taken in.
+bool g_strict = true;
+float g_ask[2] = {};
+double g_askTotal[2] = {};
+ULONGLONG g_strictTick = 0;
 uintptr_t g_object = 0;
 DWORD g_thread = 0;
 LARGE_INTEGER g_last{};
@@ -249,7 +256,15 @@ void OnCopy(SafetyHookContext& ctx) {
     }
     // Room scale waits while a pair moves him, and catches up after (its follow keeps what is
     // left to go).
-    g_mover.Update(now, next, fresh && !gameMoves ? g_left : none, dt, add);
+    if (g_strict) {
+        const bool strictFresh = g_strictTick != 0 && tick - g_strictTick <= kFreshMs;
+        const bool stick = tick - g_stickTick.load(std::memory_order_relaxed) <= kFreshMs &&
+                           g_stick.load(std::memory_order_relaxed) >= kStickMoves;
+        g_mover.UpdateStrict(now, next, g_ask, g_askTotal, strictFresh && !gameMoves, stick, dt,
+                             add);
+    } else {
+        g_mover.Update(now, next, fresh && !gameMoves ? g_left : none, dt, add);
+    }
     add[0] += step[0] - game[0];
     add[1] += step[1] - game[1];
     // In a finisher: toward the enemy, and he toward Jin (CombatPace.h).
@@ -353,6 +368,22 @@ void Ask(const float left[2]) {
     g_askTick = GetTickCount64();
 }
 
+void SetStrict(bool strict) {
+    std::lock_guard guard(g_lock);
+    g_strict = strict;
+    g_strictTick = 0;
+    g_askTick = 0;
+}
+
+void AskStrict(const float lead[2], const double seenTotal[2]) {
+    std::lock_guard guard(g_lock);
+    g_ask[0] = lead[0];
+    g_ask[1] = lead[1];
+    g_askTotal[0] = seenTotal[0];
+    g_askTotal[1] = seenTotal[1];
+    g_strictTick = GetTickCount64();
+}
+
 State Read() {
     std::lock_guard guard(g_lock);
     return {{g_mover.total()[0], g_mover.total()[1]},
@@ -360,7 +391,9 @@ State Read() {
             g_mover.pushed(),
             g_mover.blocked(),
             g_thread,
-            g_pause.game()};
+            g_pause.game(),
+            {g_mover.blockedWay()[0], g_mover.blockedWay()[1]},
+            g_mover.blocks()};
 }
 
 }  // namespace tsv::roommove

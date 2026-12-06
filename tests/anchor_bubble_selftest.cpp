@@ -44,10 +44,15 @@ float Length(const float v[3]) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[
 void TestSettings() {
     const Settings d = Parse("");
     Check("default on", d.on && d.joint == 12 && !d.downCull);
-    Check("default eye", Near(d.eyeForward, 10.0f) && Near(d.eyeUp, 22.0f));
+    Check("default eye", Near(d.eyeForward, 14.0f) && Near(d.eyeUp, 30.0f));
+    Check("default eye floor", Near(d.eyeFloor, 12.0f) && Near(d.eyeRamp, 6.0f));
     Check("default bubble", Near(d.forward, 15.0f) && Near(d.back, 5.0f) && Near(d.side, 15.0f) &&
                                 Near(d.up, 10.0f) && Near(d.down, 5.0f) && Near(d.soft, 3.0f));
-    Check("default near hide", Near(d.nearHide, 14.0f) && Near(d.handover, 0.2f));
+    Check("default near hide off", Near(d.nearHide, 0.0f) && Near(d.handover, 0.2f));
+    const Settings f = Parse("eye_floor 15\neye_ramp 4\n");
+    Check("parse floor", Near(f.eyeFloor, 15.0f) && Near(f.eyeRamp, 4.0f));
+    const Settings g = Parse("eye_floor -3\neye_ramp 99\n");
+    Check("clamped floor", Near(g.eyeFloor, 0.0f) && Near(g.eyeRamp, 30.0f));
     const Settings s = Parse("JOINT 10\neye_forward=8 # comment\nback: 7\nsoft 2\ndown_cull 1\n"
                              "near_hide 0\nhandover 0.1\nup 12\n");
     Check("parse joint", s.joint == 10);
@@ -134,20 +139,21 @@ void TestPlace() {
     ViewAxes(0.0f, 0.0f, fwd, up);
     Placed p = Place(neck, neck, 0.0f, none, fwd, up, kBack, kDown, s);
     Check("place valid", p.valid && p.zone == Zone::Free);
-    Check("place level eye", Near(p.eye[0], 110.0f) && Near(p.eye[1], 200.0f) &&
-                                 Near(p.eye[2], 172.0f), p.eye[0]);
+    Check("place level eye", Near(p.eye[0], 114.0f) && Near(p.eye[1], 200.0f) &&
+                                 Near(p.eye[2], 180.0f), p.eye[0]);
+    Check("place level, no lift", Near(p.lift, 0.0f) && Near(p.height, 30.0f));
 
     // Jin facing +Y: the eye is in front along +Y.
     ViewAxes(1.57079633f, 0.0f, fwd, up);
     p = Place(neck, neck, 1.57079633f, none, fwd, up, kBack, kDown, s);
-    Check("place turned", Near(p.eye[0], 100.0f, 1.0e-3f) && Near(p.eye[1], 210.0f, 1.0e-3f),
+    Check("place turned", Near(p.eye[0], 100.0f, 1.0e-3f) && Near(p.eye[1], 214.0f, 1.0e-3f),
           p.eye[1]);
 
     // Inside the bubble the player's neck moves 1:1.
     ViewAxes(0.0f, 0.0f, fwd, up);
     const float lean[3] = {5.0f, 3.0f, -2.0f};
     p = Place(neck, neck, 0.0f, lean, fwd, up, kBack, kDown, s);
-    Check("place 1:1", Near(p.eye[0], 115.0f) && Near(p.eye[1], 203.0f) && Near(p.eye[2], 170.0f));
+    Check("place 1:1", Near(p.eye[0], 119.0f) && Near(p.eye[1], 203.0f) && Near(p.eye[2], 178.0f));
 
     // What his spine and legs already follow does not change the view inside the bubble.
     const float drawn[3] = {neck[0] + 4.0f, neck[1] + 2.0f, neck[2] - 1.0f};
@@ -193,7 +199,7 @@ void TestPlace() {
     const float crouch[3] = {0.0f, 0.0f, -40.0f};
     const float dropped[3] = {neck[0], neck[1], neck[2] - 38.0f};
     p = Place(neck, dropped, 0.0f, crouch, fwd, up, kBack, kDown, s);
-    Check("crouch followed", p.zone == Zone::Free && Near(p.eye[2], neck[2] + 22.0f - 40.0f),
+    Check("crouch followed", p.zone == Zone::Free && Near(p.eye[2], neck[2] + 30.0f - 40.0f),
           p.eye[2]);
     p = Place(neck, neck, 0.0f, crouch, fwd, up, kBack, kDown, s);
     Check("crouch held", p.zone == Zone::Edge && p.neck[2] - (neck[2] + pivot[2]) >= -5.0f - 1e-3f,
@@ -225,6 +231,80 @@ void TestPlace() {
     Check("place far", !Place(neck, faraway, 0.0f, none, fwd, up, kBack, kDown, s).valid);
 }
 
+// The eye's floor and the skeleton (docs/CAMERA-ANCHOR.md section 8): with the defaults (14
+// forward and 30 up of joint 12, the neck model 10.5 back and 14.7 down) looking down rotates
+// the eye about the neck pivot (3.5 forward, 15.3 up of joint 12): forward over the chest, and
+// never under the floor.
+void TestFloor() {
+    const Settings s;
+    const float neck[3] = {0.0f, 0.0f, 150.0f};
+    const float none[3] = {0.0f, 0.0f, 0.0f};
+    float fwd[3], up[3];
+    struct Row {
+        float pitch, ahead, over;
+    };
+    // Without the floor, from the neck model alone.
+    const Row rows[] = {{0.0f, 14.0f, 30.0f},   {-30.0f, 19.9f, 22.8f}, {-45.0f, 21.3f, 18.3f},
+                        {-60.0f, 21.5f, 13.6f}, {-75.0f, 20.4f, 9.0f},  {-90.0f, 18.2f, 4.8f}};
+    Settings bare = s;
+    bare.eyeFloor = 0.0f;
+    for (const Row& r : rows) {
+        ViewAxes(0.0f, r.pitch, fwd, up);
+        const Placed p = Place(neck, neck, 0.0f, none, fwd, up, kBack, kDown, bare);
+        Check("skeleton: ahead of joint 12", Near(p.eye[0] - neck[0], r.ahead, 0.1f), p.eye[0]);
+        Check("skeleton: over joint 12", Near(p.eye[2] - neck[2], r.over, 0.1f), p.eye[2] - neck[2]);
+    }
+    // With it: never under the floor, nothing at or over floor + ramp, and smooth.
+    float last = 0.0f;
+    bool smooth = true, above = true;
+    for (float pitch = 0.0f; pitch >= -90.0f; pitch -= 0.5f) {
+        ViewAxes(0.0f, pitch, fwd, up);
+        const Placed p = Place(neck, neck, 0.0f, none, fwd, up, kBack, kDown, s);
+        const float over = p.eye[2] - neck[2];
+        above = above && over >= s.eyeFloor - 1.0e-3f;
+        if (p.height >= s.eyeFloor + s.eyeRamp) {
+            Check("floor: nothing over the ramp", Near(p.lift, 0.0f), p.lift);
+        }
+        if (pitch < 0.0f) smooth = smooth && std::fabs(over - last) < 0.5f;
+        last = over;
+    }
+    Check("floor: never under it", above);
+    Check("floor: smooth with the pitch", smooth);
+    ViewAxes(0.0f, -90.0f, fwd, up);
+    Placed p = Place(neck, neck, 0.0f, none, fwd, up, kBack, kDown, s);
+    Check("floor: straight down, onto it", Near(p.eye[2] - neck[2], 12.0f, 0.01f) &&
+                                               Near(p.lift, 7.2f, 0.1f), p.lift);
+    // A real crouch his legs cannot follow, his drawn chest bent 8 cm forward: the player's
+    // neck 20 cm under his drawn one. The bubble holds the neck 5 under, the floor the eye.
+    const float drawnHigh[3] = {neck[0] + 8.0f, neck[1], neck[2] + 20.0f};
+    ViewAxes(0.0f, -70.0f, fwd, up);
+    p = Place(neck, drawnHigh, 0.0f, none, fwd, up, kBack, kDown, s);
+    Check("floor: crouched, the eye over his neck", p.eye[2] - drawnHigh[2] >= s.eyeFloor - 1.0e-3f,
+          p.eye[2] - drawnHigh[2]);
+    Settings off = s;
+    off.eyeFloor = 0.0f;
+    ViewAxes(0.0f, -90.0f, fwd, up);
+    p = Place(neck, neck, 0.0f, none, fwd, up, kBack, kDown, off);
+    Check("floor: 0 is off", Near(p.lift, 0.0f) && p.eye[2] - neck[2] < 5.0f);
+}
+
+void TestWithLead() {
+    const Settings s;
+    const Settings l = WithLead(s, 10.0f);
+    Check("lead: forward and sides", Near(l.forward, 10.0f) && Near(l.side, 10.0f));
+    Check("lead: back stays shorter", Near(l.back, 5.0f));
+    Check("lead: up and down kept", Near(l.up, s.up) && Near(l.down, s.down));
+    Check("lead: the rest kept", Near(l.eyeUp, s.eyeUp) && Near(l.eyeFloor, s.eyeFloor));
+    const Settings tight = WithLead(s, 4.0f);
+    Check("lead: tight", Near(tight.back, 4.0f) && tight.soft <= 0.9f * 4.0f + 1.0e-4f, tight.soft);
+    const Settings none = WithLead(s, 0.0f);
+    Check("lead: 0 keeps the bubble", Near(none.forward, 15.0f));
+    // Strict: a lead at the wall is held at 10 cm, in the cushion's way.
+    float out[3];
+    const float wall[3] = {30.0f, 0.0f, 0.0f};
+    Check("lead: held", Hold(wall, l, out) == Zone::Edge && out[0] <= 10.0f + 1.0e-3f, out[0]);
+}
+
 void TestHandover() {
     Handover h;
     Check("handover first snaps", Near(h.Update(true, 1.0f, 0.2f), 1.0f));
@@ -246,6 +326,8 @@ int main() {
     TestReach();
     TestHold();
     TestPlace();
+    TestFloor();
+    TestWithLead();
     TestHandover();
     std::printf("anchor_bubble_selftest: %d of %d checks passed\n", g_checks - g_failures,
                 g_checks);

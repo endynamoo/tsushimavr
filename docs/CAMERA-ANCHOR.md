@@ -1,9 +1,16 @@
 # The camera anchor and its bubble
 
 Status (2026-12-05): built on `feat/anchor-bubble` (from `test/stereo-jank`), tested offline
-(`anchor_bubble_selftest`, 75 checks; all 101 selftests pass), **not tested in the headset**. On
-by default; `anchor_bubble.txt` with `off 1` gives back today's camera (the eye anchor, the eye's
-guard and floor).
+(`anchor_bubble_selftest`, 75 checks; all 101 selftests pass). On by default; `anchor_bubble.txt`
+with `off 1` gives back today's camera (the eye anchor, the eye's guard and floor).
+
+Update (2026-12-05 night, `feat/strict-roomscale`): bout 192 with the bubble: the eye sank to 3
+to 9 cm over his neck base looking down, and the inside of the body still showed. The owner's live
+tune (`eye_up 30`, `eye_forward 14`, `near_hide 0`) was "better but needs the next fix still".
+Now **strict room scale** (his neck kept under the player's every update, the Cyberpunk port's
+model) is the default, the bubble shrinks to the wall lead, the owner's tune is the default, and
+the eye has a soft floor. See section 8. Tested offline only (`room_follow_selftest` 168 checks,
+`anchor_bubble_selftest` 195); **not tested in the headset**.
 
 The owner, bout 189: "I still see through my body. Research how the CP2077 mod handled it and
 compare our technique to theirs. The camera must be a fixed anchor with a bubble it can bounce
@@ -173,7 +180,8 @@ speed at its start. The neck slows onto the edge and never passes it, and the vi
 steps.
 
 **Past the edge**, the room scale moves Jin under the player as before (`RoomFollow.h`,
-unchanged). As he moves, the view travels with him toward the player's real head. While the stick
+unchanged). (Since section 8, strict room scale keeps him under the player all the time, and the
+bubble across the floor is only the wall lead.) As he moves, the view travels with him toward the player's real head. While the stick
 moves him (when room scale does not follow), the bubble holds the view on his body.
 
 **What it replaces on foot:** the eye's guard and floor are not run, and the auto-centre
@@ -230,12 +238,14 @@ one `name value` a line, `#` comments:
 |---|---|---|
 | `off` | - | `off 1`: today's camera (the eye anchor, the guard, the floor, the auto-centre) |
 | `joint` | 12 | the anchor: 12 (neck base) or 10 (chest; then measure `eye_up` from it) |
-| `eye_forward` | 10 | cm in front of the anchor, the eye looking level |
-| `eye_up` | 22 | cm over it |
-| `forward`, `back`, `side`, `up`, `down` | 15, 5, 15, 10, 5 | the bubble's half axes for the player's neck, cm |
+| `eye_forward` | 14 (was 10) | cm in front of the anchor, the eye looking level |
+| `eye_up` | 30 (was 22) | cm over it |
+| `eye_floor` | 12 | cm: the final eye never under this over his drawn neck base (soft); 0 off |
+| `eye_ramp` | 6 | cm: the floor eases in from `eye_floor + eye_ramp` down |
+| `forward`, `back`, `side`, `up`, `down` | 15, 5, 15, 10, 5 | the bubble's half axes for the player's neck, cm (with strict room scale, forward, back and side are no more than `room_scale.txt`'s `lead`, 10) |
 | `soft` | 3 | cm: the cushion inside the edge |
 | `handover` | 0.2 | s: the blend in and out (never in play) |
-| `near_hide` | 14 | cm: his trunk's parts this near the eye hidden on foot; 0 off |
+| `near_hide` | 0 (was 14) | cm: his trunk's parts this near the eye hidden on foot; 0 off |
 | `down_cull` | 0 | 1: keep view_near.txt's growing near plane looking down |
 
 The log:
@@ -283,3 +293,174 @@ the bubble's size (too tight, right, too loose) forward, back and down; the bob 
 jump at a handover. To tune: `eye_forward 12` or `eye_up 24` if the collar still shows looking
 down; `back 3` and `down 3` for a tighter back and bottom; `forward 20` for a looser front;
 `near_hide 0` if parts vanish that should not.
+
+## 8. Strict room scale and the camera on it (2026-12-05 night)
+
+The owner after bout 192: "do the camera and rework the room-scale movement to be super
+sensitive." The bubble only bounds the view; as long as his body stayed where it was until the
+player had stepped 8 cm (35 for a lean), the view had to be held away from where his body was not.
+The Cyberpunk port does it the other way round: the body is always under the head.
+
+Code: `src/game/RoomFollow.h` (`Settings`, `Parse`, `Mover::UpdateStrict`, `LeadExcess`,
+`LagStats`), `src/game/RoomMove.cpp` (`SetStrict`, `AskStrict`), `src/game/AnchorBubble.h`
+(`WithLead`, the eye's floor in `Place`), `src/game/CameraProbe.cpp` (`FollowSteps`,
+`StrictLeadExcess`, `RoomStrictActive`, `RoomFollowAllowed`, the recentre step, `PlaceInBubble`).
+Tests: `tests/room_follow_selftest.cpp` (168 checks), `tests/anchor_bubble_selftest.cpp` (195).
+
+### 8.1 The model (the port's `roomscale_move.rs:313-509`, `roomscale.rs` with strict on)
+
+- **Every update of the game** (the hook in `+0x93FA80`, `RoomMove.cpp`), Jin is moved by all of
+  what the player's neck (the headset less the neck model, `neck_offset.txt`) leads his. The
+  camera measures it each image (`NeckLean`, after the room has taken in what was moved) and asks
+  for it with the total it had already taken in (`AskStrict`). The hook takes off what it has
+  moved since, so an ask is moved once however many updates the game runs per image, and moves
+  the rest at once. No dead zone, no STARTED or STOPPED, no easing. Only a catch-up (after a pair,
+  a climb or the horse) meets the limit, 400 cm/s.
+- **The camera does not move when he does**: the room's centre moves as far (as before,
+  `WorldToRoom`), so the view is the headset, raw, and his body comes under it.
+- **The stick** is no longer a reason to stop. The game moves him by the stick and the player's
+  own moves are added on top. The game's own step is expected to carry on as in the last update
+  (at 150 updates a second it changes by well under a mm), so the stick is not taken for a wall.
+- **Walls** (the port's `head_lead_limit`, `roomscale_move.rs:271-302`, `roomscale.rs:487-530`):
+  our move is added after the game has checked his step, so the game answers it in the next
+  update by pushing him out of the wall along its normal. That push back (no bigger than the move)
+  is taken off the total and is at once a wall: the part of the moves toward it is left out, so he
+  slides along it; a second wall met while sliding is a corner. The player's neck may lead him by
+  the **lead** (an ellipse in his level frame: `lead`, 10 cm, forward and to the sides; the
+  bubble's 5 behind). Past it the view stops, and what is past it is dropped from the room (the
+  port's "consumed") in the recentre step, before the view is composed, so stepping back from the
+  wall moves the view at once. The wall lets go when the player's neck comes back within 1 cm of
+  his, turns away from it, or when a 0.5 cm try every 0.3 s is not pushed back (a door, a person
+  who moved away). A game's move much bigger than ours (a hit, a stagger) is its own, not a wall.
+- **While he cannot follow** on foot (climbing, rolling, in the air, a game's move, a pair that
+  holds him) the same lead holds the view and the rest is dropped, so nothing big is left to catch
+  up when it ends. Riding and cutscenes: no room scale, as before.
+- **Stairs and slopes**: only X and Y are moved; the game keeps him on the ground in its next
+  update, as before. A riser the game takes for a wall is a wall.
+- **His feet**: the steps of `NativeStep.h` are kept (cheap: his feet stay planted and step when
+  he is moved out from over them), with `no_room_steps.txt` as before.
+
+### 8.2 The camera on it
+
+With his neck always under the player's, the bubble is only the wall lead: `WithLead` cuts its
+forward, back and side half axes to `lead` while strict room scale is on. Up and down stay: room
+scale never moves him up or down (the legs' drop does). In open space the player's neck is inside
+it all the time, so the view is the headset 1:1 on his neck pivot.
+
+**The eye on the skeleton.** Joint 12 is his neck base (it "pulls up the neck and collar",
+RE-NOTES). His head joint 18 is about 10 cm over it and right above it: the old eye (joint 18
+plus 8 up) measured 17.5 to 19 cm over joint 12 standing (bout 189). His own eyes would be about
+18 cm over joint 12 and 9 in front. No joint dump of the head was read for this; these are from
+the logged heights. The owner's tune, now the default, puts the eye 30 over and 14 in front:
+about 12 cm over and 5 cm in front of his own eyes. The port does the same kind of thing (its
+camera 10 cm over the neutral eyes and 12 cm in front of the neck, `anchor.rs:35-47`), and it is
+what keeps his collar and chest outside the 16.5 cm near plane. So the skeleton check keeps 30
+and 14. The player's neck pivot (the eye less the neck model, 10.5 back and 14.7 down) lands
+3.5 cm in front of and 15.3 cm over joint 12, about 5 cm over joint 18. Nodding turns the eye
+about that pivot, so looking down brings it forward over his chest, not down into it:
+
+| Looking down (deg) | Eye in front of joint 12 (cm) | Over it, the neck model alone | With the floor (12, ramp 6) |
+|---|---|---|---|
+| 0 | 14.0 | 30.0 | 30.0 |
+| 30 | 19.9 | 22.8 | 22.8 |
+| 45 | 21.3 | 18.3 | 18.3 |
+| 60 | 21.5 | 13.6 | 14.4 |
+| 75 | 20.4 | 9.0 | 12.4 |
+| 90 | 18.2 | 4.8 | 12.0 |
+
+The old defaults (10, 22) gave 5.6 cm over at 60 degrees: the 3 to 9 cm of bout 192. A real
+head looking at its own chest also bends the lower neck, so the eye can sink further than the
+model; that and the hunched animations are what **the eye's floor** is for: the final eye is never
+under `eye_floor` (12 cm) over his drawn neck base, eased in over `eye_ramp` (6 cm) with no step
+(`LeanBody.h SoftFloorPush`, the same 12 cm as lean_body.txt's floor). It moves only the eye's
+height, and only that low. The torso cannot be in front of the eye: his body is under the neck
+pivot, behind and under the eye at every pitch.
+
+`near_hide` is off by default (the owner, bout 192); the near plane stays at near_cull.
+
+### 8.3 Settings
+
+`room_scale.txt` (the launcher's "Room scale" switch, on by default, writes it empty): there turns
+room scale on, and what it holds picks the mode. One word or `name value` a line, `#` comments:
+
+| Name | Default | What |
+|---|---|---|
+| `strict` | on | his neck kept under the player's every update (an empty file too) |
+| `legacy` | - | the follow of before: steps from 8 cm (35 for a lean), eased, not with the stick |
+| `lead` | 10 | cm (4 to 30): how far the player's neck may lead him at a wall, forward and to the sides |
+
+`anchor_bubble.txt` as in section 6, with the new defaults and `eye_floor`, `eye_ramp`.
+
+### 8.4 The log
+
+- When read: `room: scale ON, STRICT: his neck kept under the player's every update, no dead
+  zone; at a wall the player's neck leads him by up to 10 cm, then the view stops ...` (or
+  `LEGACY`, or `off`).
+- At each wall: `room: strict, BLOCKED by a wall (toward X, Y in the world): he slides along it
+  ...`.
+- Once a second: `room: strict, the player's neck from his: median M cm, X at most (N images
+  followed, W waited); moved A cm, pushed back B cm; at a wall in K images, the lead dropped D cm
+  in J; the eye over his neck base: median H cm, L at least (U images without it); the view moved
+  by itself V cm at most in an image (I images)`.
+- The bubble's line gains `the floor (12 cm) lifted it in N images, up to P cm; strict room
+  scale (the lead across the floor)`.
+
+**The expected numbers.** The camera and the hook run on one thread (bout 192: `threads: camera
+54644, Jin 54644`) at about 150 game updates a second, and the headset's pose is new 72 times a
+second. In open space the lag is what the player's neck moved since the last update. Standing,
+looking around and leaning: **median under 0.5 cm, at most about 1 cm**. Walking briskly in the
+room (1.4 m/s): median under 1 cm, at most about 2 cm (one headset frame). `pushed back` near 0
+and no walls in open space; `the view moved by itself` under 0.5 cm. At a wall: `BLOCKED`, `at a
+wall in` most images while the player leans into it, `the lead dropped` what the player walked
+past the lead. The eye: median about 25 to 30 cm standing, never under 12.
+
+### 8.5 Risks
+
+- **Sliding.** Every lean now moves his whole body, not his spine first (the port does the
+  same): bending forward to look at the ground slides him forward. His feet step when they are
+  left behind (NativeStep), but a slow lean may read as a slide. `lead` and `legacy` are the outs.
+- **Walls.** The game checks his step before our move, so a move into a wall shows him inside it
+  by up to one update's move (under 1 cm at a walk, up to 2.6 cm in a catch-up) for an update or
+  two, and by a 0.5 cm try every 0.3 s while the player leans into it. A push back under half of a
+  slanted move is taken as a wall one update later. A game's own move against ours and about as
+  big (within 1.5 times ours) is taken for a wall for at most 0.3 s.
+- **Stairs and slopes**: if the game takes a riser for a wall, he stops at it and the player's
+  neck leads by up to 10 cm; going down, the game drops him in its own update.
+- **The horse**: no room scale while riding. Mounting and dismounting hand over in 0.2 s as
+  before; what the player moved in the saddle is caught up after dismounting at up to 400 cm/s
+  (a quick slide of his body, not of the view).
+- **The game's moves and pairs**: room scale waits; the lead holds the view and drops the rest.
+- **Untested**: the lag, the walls and the eye's floor are tested offline only.
+
+## 9. The headset test for strict room scale
+
+Start from the launcher, record the bout, then the test form. `room_scale.txt` on in the
+launcher (empty), no `anchor_bubble.txt` (delete the live tune: it is now the default). The log
+must say `room: scale ON, STRICT` and `anchor: bubble ON (the defaults): joint 12, the eye 14 cm
+in front of it and 30 over (looking level), never under 12 cm over it`.
+
+1. **Standing (1 min).** Look around, lean a little each way, sway. His body stays under you;
+   nothing trails. Log: lag median under 0.5 cm, at most about 1.
+2. **Looking down (standing, walking, crouched, combat stance).** Slowly, as far as you can, and
+   toward each shoulder. His chest and belt from outside, never the armour's inside or the collar
+   ring. Log: the eye at least 12.
+3. **Stepping in the room.** Small steps (2 to 5 cm) and big ones, quick and slow, each way. He is
+   under you at once: no start or stop, no catch-up after the step. His feet step. Log: lag at
+   most about 2 cm.
+4. **Leaning far forward** (to look at the ground). Does his body sliding forward feel right, or
+   like a slide?
+5. **A wall** (and a corner, a fence, a door frame). Walk into it, lean over it, walk along it,
+   step back. The view stops about a hand's width past his body and never goes into the wall;
+   stepping back moves the view at once; along it he slides. Log: `BLOCKED`, `the lead dropped`.
+6. **Stairs and a slope**, up and down, by stepping in the room. Note any stop at a step.
+7. **The stick** while stepping or leaning: run, and step aside at the same time. He follows
+   both, with no wall where there is none.
+8. **Riding, mounting and dismounting** (1 min). No jump of the view.
+9. **Fights, a finisher, a climb.** No pull of his body after them.
+10. **The toggle.** `room_scale.txt` with `legacy`: the follow of before (log `LEGACY`). Then
+    empty again.
+
+The form: comfort 1 to 5 for steps 1, 3, 5 and 8; the inside of the body seen (where, which
+pitch); sliding (none, a little, too much); walls (stopped right, too early, too late, into it);
+stairs. To tune: `lead 6` or `lead 15` in room_scale.txt; `eye_floor 15` in anchor_bubble.txt if
+the collar still shows looking far down; `eye_up 26` if the view feels too tall.

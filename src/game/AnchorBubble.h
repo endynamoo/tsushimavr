@@ -5,6 +5,8 @@
 #include <cstring>
 #include <string>
 
+#include "game/LeanBody.h"
+
 // The anchor bubble (docs/CAMERA-ANCHOR.md). Pure math, tested in tests/anchor_bubble_selftest.cpp.
 //
 // The owner, bout 189: "I still see through my body ... The camera must be a fixed anchor with
@@ -38,17 +40,27 @@
 // anchor_bubble.txt (on with no file), one "name value" a line, # comments:
 //   off 1            today's camera (the eye anchor, the guard and the floor)
 //   joint 12         the anchor: 12 (neck base) or 10 (chest)
-//   eye_forward 10   cm in front of the anchor, the eye looking level
-//   eye_up 22        cm over it (today's eye was about 18 over it, his head joint + 8)
-//   forward 15       the bubble's half axes, cm, for the player's neck
+//   eye_forward 14   cm in front of the anchor, the eye looking level (the owner's live tune,
+//                    bout 192; was 10)
+//   eye_up 30        cm over it (bout 192; was 22). His own eyes would be about 18 over and
+//                    9 in front (his head joint 18 is about 10 over joint 12); the Cyberpunk
+//                    port also puts its camera 10 cm over the eyes and 12 in front of the neck,
+//                    which keeps his chest and collar outside the 16.5 cm near plane
+//   eye_floor 12     cm: the final eye at least this far over his drawn neck base (world up),
+//                    soft (LeanBody.h SoftFloorPush): a safety net when looking far down, in a
+//                    crouch or a hunched animation; 0 off
+//   eye_ramp 6       cm: the floor starts this far over it and eases in
+//   forward 15       the bubble's half axes, cm, for the player's neck (with strict room
+//                    scale, forward, back and side are no more than room_scale.txt's lead,
+//                    10: his body is under the player's neck, so only a wall leaves a lead)
 //   back 5
 //   side 15
 //   up 10
 //   down 5
 //   soft 3           cm: the cushion inside the edge
 //   handover 0.2     s: the blend in and out of the bubble (riding, a stale pose), never in play
-//   near_hide 14     cm: his trunk's parts (not the arms or hands) this near the eye are hidden
-//                    on foot, as in the saddle (NearCull.h); 0 off
+//   near_hide 0      cm: his trunk's parts (not the arms or hands) this near the eye are hidden
+//                    on foot, as in the saddle (NearCull.h); 0 off (the owner, bout 192; was 14)
 //   down_cull 0      1: keep view_near.txt's growing near plane looking down (it cuts the chest
 //                    open once the eye is in front of it)
 namespace tsv::anchorbubble {
@@ -56,8 +68,10 @@ namespace tsv::anchorbubble {
 struct Settings {
     bool on = true;
     int joint = 12;
-    float eyeForward = 10.0f;
-    float eyeUp = 22.0f;
+    float eyeForward = 14.0f;
+    float eyeUp = 30.0f;
+    float eyeFloor = 12.0f;
+    float eyeRamp = 6.0f;
     float forward = 15.0f;
     float back = 5.0f;
     float side = 15.0f;
@@ -65,7 +79,7 @@ struct Settings {
     float down = 5.0f;
     float soft = 3.0f;
     float handover = 0.2f;
-    float nearHide = 14.0f;
+    float nearHide = 0.0f;
     bool downCull = false;
 };
 
@@ -97,6 +111,8 @@ inline Settings Parse(const std::string& text) {
         if (!std::strcmp(name, "joint")) s.joint = value == 10.0f ? 10 : 12;
         else if (!std::strcmp(name, "eye_forward")) s.eyeForward = value;
         else if (!std::strcmp(name, "eye_up")) s.eyeUp = value;
+        else if (!std::strcmp(name, "eye_floor")) s.eyeFloor = value;
+        else if (!std::strcmp(name, "eye_ramp")) s.eyeRamp = value;
         else if (!std::strcmp(name, "forward")) s.forward = value;
         else if (!std::strcmp(name, "back")) s.back = value;
         else if (!std::strcmp(name, "side")) s.side = value;
@@ -109,6 +125,8 @@ inline Settings Parse(const std::string& text) {
     }
     s.eyeForward = Clamp(s.eyeForward, -20.0f, 40.0f);
     s.eyeUp = Clamp(s.eyeUp, 0.0f, 60.0f);
+    s.eyeFloor = Clamp(s.eyeFloor, 0.0f, 40.0f);
+    s.eyeRamp = Clamp(s.eyeRamp, 0.0f, 30.0f);
     s.forward = Clamp(s.forward, 1.0f, 100.0f);
     s.back = Clamp(s.back, 1.0f, 100.0f);
     s.side = Clamp(s.side, 1.0f, 100.0f);
@@ -191,6 +209,8 @@ struct Placed {
     float eye[3] = {};       // the eye: that neck plus the neck model, in the view's axes
     float offset[3] = {};    // the neck from the drawn pivot, before the bubble (his frame)
     float held[3] = {};      // and after it
+    float height = 0.0f;     // the eye over the drawn neck (world up), before the floor
+    float lift = 0.0f;       // what the eye's floor added to the eye's height
     Zone zone = Zone::Free;
     bool valid = false;
 };
@@ -230,8 +250,27 @@ inline Placed Place(const float bodyNeck[3], const float drawnNeck[3], float hea
         p.neck[i] = drawnNeck[i] + pivotWorld[i] + heldWorld[i];
         p.eye[i] = p.neck[i] + viewForward[i] * neckBack + viewUp[i] * neckDown;
     }
+    // The eye's floor: a safety net under the eye itself (looking far down, a crouch, a
+    // hunched animation), soft, so the view never steps.
+    p.height = p.eye[2] - drawnNeck[2];
+    p.lift = s.eyeFloor > 0.0f ? leanbody::SoftFloorPush(p.height, s.eyeFloor, s.eyeRamp) : 0.0f;
+    p.eye[2] += p.lift;
     p.valid = true;
     return p;
+}
+
+// The bubble with strict room scale (RoomFollow.h): his body is kept under the player's neck,
+// so only a wall (or a moment he cannot follow) leaves the neck ahead of his; the half axes
+// across the floor are no more than the wall lead.
+inline Settings WithLead(Settings s, float lead) {
+    if (!(lead > 0.0f)) return s;
+    s.forward = std::fmin(s.forward, lead);
+    s.back = std::fmin(s.back, lead);
+    s.side = std::fmin(s.side, lead);
+    const float shortest = std::fmin(std::fmin(std::fmin(s.forward, s.back), s.side),
+                                     std::fmin(s.up, s.down));
+    s.soft = std::fmin(s.soft, 0.9f * shortest);
+    return s;
 }
 
 // The blend in and out of the bubble: 0 is today's camera, 1 the bubble. It moves only while

@@ -781,6 +781,7 @@ set_target_properties(native_drop_selftest PROPERTIES
 add_executable(room_follow_selftest tests/room_follow_selftest.cpp)
 target_include_directories(room_follow_selftest PRIVATE src)
 target_compile_options(room_follow_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(room_follow_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 set_target_properties(room_follow_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
