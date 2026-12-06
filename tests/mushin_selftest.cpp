@@ -49,7 +49,7 @@ void TestSettings() {
     Check("settings: out of range keeps the defaults",
           Near(s.slow, 0.1f) && s.timeMs == 15000 && Near(s.damage, kDamageDefault) &&
               Near(s.reach, 800.0f));
-    s = Parse(true, "cooldown 0");
+    s = Parse(true, "timer cooldown 0");
     Check("settings: cooldown 0 is allowed", s.cooldownMs == 0);
     s = Parse(true, "resolve at 1A2C resolve int resolve probe");
     Check("settings: resolve at (hex), int, probe",
@@ -203,7 +203,7 @@ void TestTrigger() {
 }
 
 void TestLifetime() {
-    const Settings s = Parse(true, "time 3 cooldown 8");
+    const Settings s = Parse(true, "timer time 3 cooldown 8");
     // The timer.
     {
         Focus f;
@@ -262,7 +262,7 @@ void TestLifetime() {
     }
     // The longest focus (10 s and a strike at its end) still ends before the cap.
     {
-        const Settings longer = Parse(true, "time 10");
+        const Settings longer = Parse(true, "timer time 10");
         Focus f;
         Start(f, longer, 1000);
         FocusInput in = Ready(1000 + 9999);
@@ -310,7 +310,7 @@ void TestDrawCut() {
 }
 
 void TestCooldown() {
-    const Settings s = Parse(true, "time 3 cooldown 8");
+    const Settings s = Parse(true, "timer time 3 cooldown 8");
     Focus f;
     Start(f, s, 1000);
     FocusInput in = Ready(4000);
@@ -328,7 +328,7 @@ void TestCooldown() {
     in.click = true;
     out = f.Update(in, s);
     Check("cooldown: after it, the kick starts it again", out.started && out.refused == Refuse::None);
-    const Settings none = Parse(true, "cooldown 0");
+    const Settings none = Parse(true, "timer cooldown 0");
     Focus g;
     Start(g, none, 1000);
     FocusInput end = Ready(1100);
@@ -536,7 +536,30 @@ void TestEffects() {
 
 }  // namespace
 
+// The toggle (the owner, 2026-12-06): no timer; a second kick ends it.
+void TestToggle() {
+    const Settings s = Parse(true, "");
+    Check("toggle: the default", s.toggle);
+    Check("toggle: `timer` brings the timer back", !Parse(true, "timer").toggle);
+    Focus f;
+    Check("toggle: the kick starts it", Start(f, s, 1000).started && f.active());
+    FocusInput in = Ready(1000 + 120000);
+    Check("toggle: still on two minutes later", f.Update(in, s).ended == End::None && f.active());
+    in.now += 10;
+    f.Update(in, s);
+    in.now += 10;
+    in.click = true;
+    const FocusOutput out = f.Update(in, s);
+    Check("toggle: the next kick ends it", out.ended == End::Kicked && !f.active() && Near(out.scale, 1.0f));
+    in.click = false;
+    in.now += 10;
+    f.Update(in, s);
+    Check("toggle: a kick right after does not start it again", !Start(f, s, in.now + 100).started);
+    Check("toggle: a kick after the debounce does", Start(f, s, in.now + 1000).started);
+}
+
 int main() {
+    TestToggle();
     TestName();
     TestSettings();
     TestKickEdge();

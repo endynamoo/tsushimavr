@@ -437,11 +437,17 @@ void SetSettings(bool exists, const std::string& text) {
             std::snprintf(resolve, sizeof(resolve),
                           "free (Resolve not known yet: \"resolve at <hex>\" sets it)");
         }
+        char toggleText[64];
+        if (s.toggle) {
+            std::snprintf(toggleText, sizeof(toggleText), "until the next kick (a toggle)");
+        } else {
+            std::snprintf(toggleText, sizeof(toggleText), "for %.1f s (timer)", s.timeMs / 1000.0);
+        }
         Log("%s: mushin.txt: %s; the kick (L3 or the left stick pushed up, the scabbard held, the "
-            "sword in it) slows the world x%.2f for %.1f s, cooldown %.1f s, costs %s; the strike "
+            "sword in it) slows the world x%.2f %s, cooldown %.1f s, costs %s; the strike "
             "%s, %.1f times the weapon's, reach %.1f m%s%s; Jin escapes %.0f%% of the slowdown "
             "(jin); wind burst %.2f; lightning %.2f on every %d. dash strike",
-            kName, s.on ? "ON" : "off", s.slow, s.timeMs / 1000.0, s.cooldownMs / 1000.0, resolve,
+            kName, s.on ? "ON" : "off", s.slow, toggleText, s.cooldownMs / 1000.0, resolve,
             s.dash ? "dashes to the nearest enemy in front" : "is the player's own hit (nodash)",
             s.damage, s.reach / 100.0f, s.tag ? ", an extra tag on its hit" : "",
             s.resolveProbe ? "; the Resolve probe logs each heal (D-pad down)" : "",

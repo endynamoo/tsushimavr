@@ -43,6 +43,7 @@ inline constexpr uint64_t kCooldownMostMs = 120000;
 inline constexpr float kDamageDefault = 6.0f;  // times the weapon's: a basic enemy dies
 inline constexpr float kDamageLeast = 1.0f;
 inline constexpr float kDamageMost = 100.0f;
+inline constexpr uint64_t kToggleDebounceMs = 400;  // a toggle's kick, then not again so soon
 inline constexpr float kResolveDefault = 1.0f;  // the game's unit
 inline constexpr float kResolveMost = 10.0f;
 inline constexpr float kReachDefault = 800.0f;  // cm: the dash goes this far
@@ -61,6 +62,9 @@ inline constexpr int kLightningEveryMost = 20;
 
 struct Settings {
     bool on = false;          // mushin.txt is there
+    // A toggle (the owner, 2026-12-06): the kick turns it on, the next kick turns it off; no
+    // timer, no cap and no end after the strike. `timer` in mushin.txt brings the timed focus back.
+    bool toggle = true;
     float slow = kSlowDefault;
     uint64_t timeMs = kTimeDefaultMs;
     uint64_t cooldownMs = kCooldownDefaultMs;
@@ -140,6 +144,10 @@ inline Settings Parse(bool exists, const std::string& text) {
         if (w == "slow" && next && Number(words[i + 1], &v)) {
             ++i;
             if (v >= kSlowLeast && v <= kSlowMost) s.slow = static_cast<float>(v);
+        } else if (w == "toggle") {
+            s.toggle = true;
+        } else if (w == "timer") {
+            s.toggle = false;
         } else if (w == "time" && next && Number(words[i + 1], &v)) {
             ++i;
             if (v * 1000.0 >= kTimeLeastMs && v * 1000.0 <= kTimeMostMs) {
@@ -242,7 +250,7 @@ inline constexpr uint64_t kCapMs = 65000;
 // standoff's draw-cut (StandoffInput.h Hold).
 inline constexpr float kStrikeHand = 300.0f;
 
-enum class End : uint8_t { None, Timer, StrikeOver, Sheathed, Cutscene, Menu, Death, Off, Standoff, Cap };
+enum class End : uint8_t { None, Timer, StrikeOver, Sheathed, Cutscene, Menu, Death, Off, Standoff, Cap, Kicked };
 
 inline const char* EndName(End e) {
     switch (e) {
@@ -256,6 +264,7 @@ inline const char* EndName(End e) {
         case End::Off: return "mushin.txt was removed";
         case End::Standoff: return "a standoff (its kick is the focus there)";
         case End::Cap: return "the cap";
+        case End::Kicked: return "kicked off (the toggle)";
     }
     return "?";
 }
@@ -321,13 +330,14 @@ public:
             else if (in.menu) end = End::Menu;
             else if (in.standoff) end = End::Standoff;
             else if (drawnSeen_ && in.stored) end = End::Sheathed;
-            else if (struckAt_ && in.now - struckAt_ >= kAfterStrikeMs) end = End::StrikeOver;
-            else if (!struckAt_ && in.now - startAt_ >= s.timeMs) end = End::Timer;
-            else if (in.now - startAt_ >= kCapMs) end = End::Cap;
+            else if (s.toggle && kick.kicked && in.now - startAt_ >= kToggleDebounceMs) end = End::Kicked;
+            else if (!s.toggle && struckAt_ && in.now - struckAt_ >= kAfterStrikeMs) end = End::StrikeOver;
+            else if (!s.toggle && !struckAt_ && in.now - startAt_ >= s.timeMs) end = End::Timer;
+            else if (!s.toggle && in.now - startAt_ >= kCapMs) end = End::Cap;
             if (end != End::None) {
                 active_ = false;
                 out.ended = end;
-                cooldownUntil_ = in.now + s.cooldownMs;
+                cooldownUntil_ = in.now + (s.toggle ? kToggleDebounceMs : s.cooldownMs);
             } else if (!struckAt_ && in.held && in.handSpeed >= kStrikeHand &&
                        in.handSpeed < 1.0e8f) {
                 out.drawCut = true;
