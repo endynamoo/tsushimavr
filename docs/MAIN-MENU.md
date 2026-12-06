@@ -13,6 +13,10 @@ smaller but not in a corner. Taking rows out needs the row object's visibility. 
 menu's **scripts**, not in native code, so it needs the probe's run (see "Taking rows out").
 The owner also asked for the beach as the background: see "The background".
 
+**Straight to the title (2026-12-06):** the 24 s boot movie (Sony, the blue PlayStation montage,
+PlayStation Studios, Sucker Punch, Nixxes) is skipped in the boot itself, on with no file
+(`skip_splash.txt`, `off` plays it). See the last section.
+
 Build: v1053.9.1110.1020 (`GhostOfTsushima.exe`, 29,413,840 bytes). Static work used pefile
 and capstone on a copy of the exe. The game was not run. Confidence tags: **[static]** means
 read from the code, **[live]** means seen in the game, **[guess]** means inferred.
@@ -338,3 +342,132 @@ knocked out", with Start flowing from there into play with no cut. What was foun
    ... confirm the Enter key (try 1 of 2)` and `... done (the title is gone: loading ...)`.
    Return to the title from the pause menu: nothing is pressed (`gameplay came first`).
 7. Without the files, the title is the game's again from the next time it is opened.
+
+## Straight to the title (`skip_splash.txt`, on with no file)
+
+The owner: "I wanna get rid of first blue splash, sony splash, and any intro video. I want it to
+load straight to the main menu." Build v1053.9.1110.1020. The work was static (pefile and
+capstone on a copy of the exe, ffprobe on a copy of the movie). The game was not run.
+
+### What plays at boot, in order
+
+Everything from the first image to the title is **one movie**,
+`movies/cutscene/splash_pc.webm`. It is VP9, 1920x1080, 29.97 fps and **24.0 s** long
+[static, ffprobe and its frames]:
+
+| Time in the movie | What shows | The owner's name for it |
+|---|---|---|
+| 0 to 5 s | "Sony Interactive Entertainment presents", white on black | |
+| 5 to 10 s | a blue montage (Jin, a Mongol, the PlayStation shapes in blue light) | "the first blue splash" |
+| 10 to 12 s | the PlayStation Studios logo | "the Sony splash" |
+| 12 to 17 s | Sucker Punch | |
+| 18 to 24 s | Nixxes | |
+
+- **No health or epilepsy notice** exists on PC. The boot's states have none (below). The
+  English text package has no "photosensitive", "epilep" or "seizure" text, and the exe has
+  none either [static].
+- **No intro or attract video** plays before the title. The title's background is a world
+  (`ghost_title`), not a video (see "The background"). The other movies are cutscenes,
+  tutorials and Legends videos, played in the game:
+  `movies/cinematic2d/` (14 `.webm`), `movies/cutscene/` (`splash_pc.webm`, `v_credits.webm`
+  and 29 story movies), `movies/tutorial/` (202), `movies/uifullscreen/` (5). All are
+  `.webm`. There are no `.bk2`, `.bik` or `.usm` files.
+- **No splash window before D3D.** The exe has three bitmaps: a 790x445 picture of Jin on
+  white and gold (resource 105) and two strips, which are used by the MFC dialogs (Nixxes'
+  settings and error boxes). None is blue, and none is drawn at a normal boot [static, guess
+  for when the dialogs show]. Before the movie the game draws about 1 s of black (the boot's
+  Start and BeginSound states, logged below). In the headset the launcher's pre-game shows
+  black until the game takes the headset.
+
+### The boot's state machine
+
+`SetState(boot, state)` is **`+0x5A2230`** and the per-frame update is **`+0x5A24F0`**. The
+state is `[boot + 0x30]`. The names are in a table at `+0x14A2810` [static, high]:
+
+| # | State | What it does |
+|---|---|---|
+| 0 | Pending | goes to Start |
+| 1 | Start | picks the movie's name in `[boot + 0x38]`. That is `"splash_pc"`, or `"v_sp_logo"` when `[+0x149C770 + 0x5C] == 2` (a platform value; the file is not on PC). It also covers the screen in black (`+0x7281F0` [guess]). Its update waits for the user (`[+0x149C824] != -1`) and starts the trophies and KickStarter steps (`+0x5A2450` on `boot + 0x48`) |
+| 2 | BeginSound | loads the sound banks (`+0x5B77A0`). Its update waits for them (`[+0x20B6C2C] == 3`), then **`mov edx, 3; call SetState`** at `+0x5A257C` |
+| 3 | SplashMovie | entry `+0x5A1FD0`: makes the movie (`+0x7A24B0`) into `[boot + 0x40]` and plays it (`+0x7A2880`), and makes an input context into `[boot + 0x58]`. Its update ends it when the movie is over (`+0xABCD60`), or on the game's own skip (input `0x33`, only when the byte `+0x1CF5359` is set) |
+| 4 | WaitAllSound | waits for the sound banks again (the same `[+0x20B6C2C] == 3`) |
+| 5 | WaitTrophies | waits for `[boot + 0x48] > 1` |
+| 6 | WaitKickStarter | waits for `[boot + 0x48] == 5` |
+| 7 | Finalize | removes the black cover (`+0x728150` [guess]), frees `[boot + 0x58]` (null is fine), then **WarpForTitleWorld** (`+0x50FB20`, the title) |
+| 8 | Done | |
+
+GoTFix ("Skip intro video", the only PC skip found besides replacing the file) turns
+Start's `je` at `+0x5A22D8` into a `jmp`. The name then becomes `"v_sp_logo"`, a movie that is
+not on PC, so the movie fails to load and the boot goes on [guess, from its patch]. "Fast Launch (Skip Startup
+Videos)" on GamePressure is a replacement `splash_pc.webm`. The game has no launch argument
+or config key for the intro. The exe's arguments are `-benchmark`, `-nolauncher`,
+`-noStreamline`, `-allowDRSVsync`, `-fsrDebugDraw`, `-pixelAspectRatio`,
+`-enablesteamoverlay`, `-disablesteamoverlay`, `-unlockReflexOptions` and
+`-disallowDLSSGOffInMenu`, and no string names a skip [static]. (`DISABLE_CAN_SKIP_INTRO`
+and `DisableSkipMovie` are script natives for the story's movies, not the boot.)
+Replacing the game's file is ruled out (no game-derived files, and the game's own files are
+never touched).
+
+### What the mod does
+
+**One redirect in the boot.** A mid hook on SetState's first instruction (`push rbx; sub
+rsp, 0x20`) changes the state asked for from **SplashMovie (3)** to **WaitAllSound (4)**. The
+movie is never made: no file is opened, nothing is decoded, and no input context is made.
+WaitAllSound, the trophies and KickStarter waits, and Finalize's title warp run as the game
+has them. Only BeginSound's update asks for state 3 (`+0x5A257C`). The other calls into
+SetState are Start, or "the next state" from 3, 5, 6 and 7.
+
+- **Checks** before the hook goes in: SetState's 68 bytes up to its jump (`+0x5A2230`), the
+  entries' jump table (`+0x5A2424`, state 3 at `+0x5A23BB` and 4 at `+0x5A2274`), state 3's
+  entry (`jmp +0x5A1FD0`), BeginSound's `mov edx, 3; call SetState`, and the name table's
+  fourth entry (`"SplashMovie"`). If one differs, no hook goes in and the log says
+  `splash: NOT available ...`. The splash then plays.
+- **The log** of every boot (on or off): a second mid hook on the update (`+0x5A24F0`, with
+  its own 58-byte check) logs each state as the boot reaches it, with the seconds since the
+  game's process started: `splash: boot state Finalize at 6.9 s since the launch (the title
+  world loads next)`. With the skip, there is also `splash: the boot asked for SplashMovie
+  after BeginSound: sent to WaitAllSound instead at ...`.
+- **`skip_splash.txt`** (a development switch; the launcher never writes it): no file, an empty
+  one, or `on` skips. **`off`** plays the splash. `#` starts a comment, and the last word wins.
+  The file is read once at start (the boot runs once). In **safe mode** the splash plays.
+- The pure part is [`src/game/SplashSkip.h`](../src/game/SplashSkip.h) (the file, the state
+  names, the redirect), with `splash_skip_selftest`. The hooks are
+  [`src/game/SplashSkipGame.cpp`](../src/game/SplashSkipGame.cpp). The switch is in the
+  launcher's dev list (`LauncherCore.h`, checked by `launcher_selftest`) and in
+  `tools/uninstall.ps1`.
+
+**With the rest of the mod at boot:** nothing else changes. The floating screen is placed in
+front at the start as before ("menu, map or loading"), and it shows the black, then the title.
+`main_menu.txt` acts on the title as before. `auto_continue.txt` waits 2.5 s from when
+Continue shows, which is now earlier. The movie hook (`patterns: movie player running`,
+used by the cutscene POV) no longer fires at boot.
+
+**What cannot be skipped:** nothing on the list. What is left is the boot's own waits
+(sound banks, the trophies and KickStarter steps) and the title world's load. These ran
+under the movie before; now they run on black.
+
+**Timing.** Bout of 2026-12-06 01:09 (the splash played): the ASI was in at 0.0 s, the game's
+first image at 4.2 s, the movie started at 5.2 s, and the title's labels were laid out at
+32.4 s. That is the movie's 24 s plus 3.2 s for the title world. With the skip, the title
+should show at about **8 to 12 s** after the ASI is in, about 10 to 14 s from the launch.
+This is a guess: the trophies and KickStarter waits ran hidden under the movie, so their own
+length is not known. The `splash: boot state ...` lines give the real numbers.
+
+### What the owner should check
+
+1. No file needed (on by default). Start the game from the launcher, flat or in the headset.
+2. **Expected:** black for a few seconds, then the title (the katana in the grass, the menu).
+   No Sony, no blue PlayStation montage, no Sucker Punch and no Nixxes logo. The sound of the
+   title plays as before.
+3. In `tsushimavr.log`:
+   - `splash: straight to the title: ON (no skip_splash.txt: the default) ...; the boot's
+     states logged: yes`;
+   - `splash: the boot asked for SplashMovie after BeginSound: sent to WaitAllSound instead at
+     N s since the launch`;
+   - `splash: boot state Finalize at N s ...` and `boot state Done at N s ...`;
+   - no `patterns: movie player running` line before the title.
+4. Pick Start: the game loads the save as before, and the pause menu, Options and Quit work.
+5. To check the way back: write `off` in `skip_splash.txt` in the game folder and start
+   again. The 24 s splash plays (`splash: straight to the title: off (skip_splash.txt says
+   off) ...` and `boot state SplashMovie ... (the boot movie plays: 24 s)`). Then delete the
+   file.

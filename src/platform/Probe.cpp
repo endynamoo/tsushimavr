@@ -40,6 +40,7 @@
 #include "game/GameSound.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
+#include "game/SplashSkipGame.h"
 #include "game/MeleePhysics.h"
 #include "game/BowPhysics.h"
 #include "platform/CrashFormat.h"
@@ -2080,6 +2081,9 @@ bool Start() {
     DumpModules();
     if (buildSupported) {
         patterns::ScanAndHook();
+        // skip_splash.txt: straight to the title menu, the boot movie never made (on with no
+        // file; docs/MAIN-MENU.md "Straight to the title"). Before the game's first frame.
+        splashskip::Start(g_dir, crash::SafeMode());
         guard::Start(g_dir);
         camera::Start(g_dir);
         audio::Start(g_dir);

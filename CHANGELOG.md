@@ -6,6 +6,28 @@ has releases.
 
 ## [Unreleased]
 
+### Straight to the title menu: the boot movie is skipped (not tested in the game yet)
+
+- **Everything before the title was one 24 s movie**, `movies/cutscene/splash_pc.webm`:
+  "Sony Interactive Entertainment presents", the blue PlayStation montage, the PlayStation
+  Studios logo, Sucker Punch and Nixxes. There is no health or epilepsy notice on PC, no intro
+  or attract video, and no launch argument or config key for it (docs/MAIN-MENU.md, "Straight
+  to the title").
+- **The mod now skips it in the boot.** The game's boot state machine (`SetState` at
+  `+0x5A2230`) is sent from BeginSound to WaitAllSound instead of SplashMovie, so the movie
+  is never made. The sound, trophies and KickStarter waits and the title warp run as the game
+  has them. No game file is touched. The hook goes in only if the bytes match: SetState, its
+  jump table, the movie's entry, BeginSound's call and the state names. If they differ, the
+  splash plays.
+- **On with no file.** `off` in `skip_splash.txt` (a development switch, in the uninstall
+  script) plays the splash again. Safe mode plays it too.
+- **Every boot is logged** with its states and the seconds since the launch
+  (`splash: boot state Finalize at N s ...`). Measured with the splash: the title at 32 s
+  after the ASI is in. Expected now: about 8 to 12 s.
+- `src/game/SplashSkip.h` (pure, `splash_skip_selftest`: 54 checks) and
+  `src/game/SplashSkipGame.cpp`. `launcher_selftest` checks the switch is a development
+  switch, is read by the mod and is removed by the uninstall.
+
 ### The bow: the game's own shot ends the draw, grabs meant for the sword stay the sword's, the first nock is laid at once (not tested in the headset yet)
 
 - **The game shoots a drawn arrow by itself about 4.1 s after RT goes down** (bout 193 at
