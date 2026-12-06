@@ -40,8 +40,16 @@ void SetDash(uintptr_t foe);
 void SetHeld(bool held);
 
 // How far he still has to go (cm in the world, X and Y), or zero. Without a new one, it
-// stops after 0.1 s.
+// stops after 0.1 s. The legacy follow (room_scale.txt `legacy`).
 void Ask(const float left[2]);
+
+// room_scale.txt's mode: strict (the default) or the legacy follow (RoomFollow.h).
+void SetStrict(bool strict);
+// Strict: the player's neck from where it is over Jin (cm in the world, X and Y), as the
+// camera measured it with the room already moved by `seenTotal` (State::total). Each update of
+// the game moves him by what is still left of it, at once (RoomFollow.h UpdateStrict).
+// Without a new one, nothing is moved after 0.1 s.
+void AskStrict(const float lead[2], const double seenTotal[2]);
 
 struct State {
     double total[2];  // how far he has really been moved, without what the game undid
@@ -50,6 +58,8 @@ struct State {
     bool blocked;     // by a wall
     uint32_t thread;
     bool game;        // a pair moves him now: room scale waits (SetHeld)
+    float wall[2];    // while blocked: the way to the wall (unit, world X and Y)
+    unsigned walls;   // walls met, ever (strict)
 };
 State Read();
 

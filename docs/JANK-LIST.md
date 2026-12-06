@@ -96,6 +96,8 @@ Proposed: capture the deflect per enemy class as the HeavyShieldman's was (`guar
 captured class N's reaction`), so the plan is not needed; for the game's own block, end it
 on break-out as ours are (SetPairState -1), after a test that this does not crash.
 
+- **Research next (the owner, 2026-12-05): enemies take too many hits before they decide to defend.** It sorta works now, but an enemy should start guarding after the first one or two real hits, as the game's own fights do against the pad. To find: how the game's AI decides to block (its guard decision, a "times hit" or threat counter, the defend chance per archetype and difficulty, the reaction rules in the node lists the dodge code already reads), and whether real hits feed that decision at all (a real hit may skip the event the AI counts). Then raise the defend rate against real swings without making guards unbreakable.
+
 ### 5. Enemies never evade - OPEN
 
 `dodge: X is asked to evade` 130 times, played 0: `his node had no reactions at all (its list

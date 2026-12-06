@@ -30,7 +30,7 @@
 namespace tsv::collarcap {
 
 struct Settings {
-    bool on = true;
+    bool on = false;  // the owner, bout 186: the cap must not be visible; down_cull does this job
     float radius = 7.5f;
     float height = 3.0f;
     float up = 1.0f;

@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.305** · Total working hours: **93** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.326** · Total working hours: **93** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 ## The open alpha is released: v0.1.263
 
@@ -153,6 +153,7 @@ What we know is rough in the alpha. If you hit something not on this list, pleas
   fast-forwards; it is not the game's own skip.
 - **The HUD can glitch when Jin is hit**, and the game's prompts, door interacts and the
   objective marker are not always shown in your eyes.
+- ~~**Seeing inside Jin's body when looking down**~~ **Fixed:** the camera is now a fixed anchor on his upper body with a small bubble for your head, his body follows your head every frame (strict room scale, as in Cyberpunk 2077's VR port), and the eye never sinks below 18 cm over his neck.
 - **The view can shake** in some places.
 - **Standoffs:** the start works; the kick, the slow draw-cut and the chain are rough, and a
   standoff can be lost without a clear cue.
@@ -193,6 +194,12 @@ and triggers, hands together) opens it in VR.
 | *On foot* | *The sword* |
 | ![The controls guide, menus: the motion guide by prayer clap, the cutscene skip, pause and map](assets/launcher-controls-menus.png) | |
 | *Menus* | |
+
+## The title menu
+
+![The title menu: Start, Load Game and Quit Game on the left, the cursor moving between them, and a small Options in the bottom-right corner, over the katana in the silver grass](assets/title-menu.gif)
+
+*The title menu, cut down to Start, Load Game and Quit Game, with Options in the corner (in progress, behind `main_menu.txt`; the corner icons are the recording's controller overlay).*
 
 ## Clips
 

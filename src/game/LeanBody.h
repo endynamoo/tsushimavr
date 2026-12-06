@@ -9,7 +9,8 @@
 // (docs/LEAN-AND-BODY.md). Pure math, tested in tests/lean_body_selftest.cpp.
 //
 // Bout 181 (14 jank marks): the lean is the player's neck since the last recentre, and the
-// room scale does not follow while the stick moves Jin (FollowSteps), so whatever the player
+// legacy room scale does not follow while the stick moves Jin (FollowSteps; the strict one,
+// the default since 2026-12-05, does, docs/CAMERA-ANCHOR.md section 8), so whatever the player
 // drifted while running became a lean: median 14 cm and up to 45 cm at 350 cm/s or faster,
 // over 12 cm in 60% of those seconds, the neck moved up to 29 cm. Now:
 //   - the lean is limited to `max_lean` cm (sideways, in Jin's root frame),
@@ -34,6 +35,16 @@
 //   guard_back 8     cm
 //   guard_low 10     cm
 //   guard_side 20    cm
+//   eye_floor 12     cm: the eye at least this far over Jin's neck base, up his chest; 0 off
+//   eye_ramp 8       cm: the push starts this far over the floor and eases in (C1, no stop)
+//   eye_forward 3    cm: and at least this far in front of it along his facing, near the floor
+//                    (with half the ramp)
+//
+// The eye's floor (bout 187: "give it a ramp of how far it can sink down so it doesn't enter
+// the torso"): the guard measures the player's neck, so pitching the head down (the neck model
+// brings the eye about 7 cm forward and 16 cm down at 60 degrees) or a hunched Jin (crouch-walk,
+// combat stance) still put the EYE a few cm over joint 12, inside the collar. EyeFloorPush
+// bounds the final eye itself.
 namespace tsv::leanbody {
 
 struct Settings {
@@ -46,6 +57,9 @@ struct Settings {
     float guardBack = 8.0f;
     float guardLow = 10.0f;
     float guardSide = 20.0f;
+    float eyeFloor = 12.0f;  // 0: off
+    float eyeRamp = 8.0f;
+    float eyeForward = 3.0f;
 };
 
 inline float Clamp(float v, float lo, float hi) {
@@ -80,6 +94,9 @@ inline Settings Parse(const std::string& text) {
         else if (!std::strcmp(name, "guard_back")) s.guardBack = value;
         else if (!std::strcmp(name, "guard_low")) s.guardLow = value;
         else if (!std::strcmp(name, "guard_side")) s.guardSide = value;
+        else if (!std::strcmp(name, "eye_floor")) s.eyeFloor = value;
+        else if (!std::strcmp(name, "eye_ramp")) s.eyeRamp = value;
+        else if (!std::strcmp(name, "eye_forward")) s.eyeForward = value;
     }
     s.maxLean = Clamp(s.maxLean, 0.0f, 100.0f);
     s.fadeStart = Clamp(s.fadeStart, 0.0f, 2000.0f);
@@ -88,6 +105,9 @@ inline Settings Parse(const std::string& text) {
     s.guardBack = Clamp(s.guardBack, 0.0f, 50.0f);
     s.guardLow = Clamp(s.guardLow, 0.0f, 50.0f);
     s.guardSide = Clamp(s.guardSide, 0.0f, 100.0f);
+    s.eyeFloor = Clamp(s.eyeFloor, 0.0f, 40.0f);
+    s.eyeRamp = Clamp(s.eyeRamp, 0.0f, 30.0f);
+    s.eyeForward = Clamp(s.eyeForward, -20.0f, 20.0f);
     return s;
 }
 
@@ -178,6 +198,65 @@ inline float GuardPush(const float playerNeck[3], const float jinNeck[3], float 
     if (rel[2] < -low) {
         out[2] = -low - rel[2];
     }
+    return std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2]);
+}
+
+// A soft lower bound: how far `value` must go up so it stays over `floor`. Nothing at or over
+// floor + ramp; then a quadratic ease (the smooth max of value and floor, width 2 * ramp: no
+// step in the push or in its rate); at or under floor - ramp exactly onto the floor. Never
+// leaves the result under the floor. ramp 0 is the hard clamp.
+inline float SoftFloorPush(float value, float floor, float ramp) {
+    if (!std::isfinite(value) || !std::isfinite(floor)) return 0.0f;
+    const float d = value - floor;
+    if (!(ramp > 0.0f)) return d < 0.0f ? -d : 0.0f;
+    if (d >= ramp) return 0.0f;
+    if (d <= -ramp) return -d;
+    const float lifted = (d + ramp) * (d + ramp) / (4.0f * ramp);
+    return lifted - d;
+}
+
+// How near the eye is to its floor, 0 at or over floor + ramp, 1 at or under the floor,
+// smoothstep between: the forward bound uses it, as the anchor sits right over joint 12 when
+// standing (0 forward, about 23 cm up), where nothing of the torso is behind the eye.
+inline float NearFloor(float height, float floor, float ramp) {
+    if (!std::isfinite(height)) return 0.0f;
+    if (height <= floor) return 1.0f;
+    if (!(ramp > 0.0f) || height >= floor + ramp) return 0.0f;
+    const float t = (floor + ramp - height) / ramp;
+    return t * t * (3.0f - 2.0f * t);
+}
+
+// The eye's floor: how far the view must move (world, cm) so the final eye `eye` stays at
+// least `floor` cm over Jin's drawn neck base `neck` along his chest's `up` (unit, world), and
+// at least `forward` cm in front of it along his level facing `heading` (radians, world up +Z)
+// once it is near the floor (with half the ramp). Both soft. `height` gets the eye's height
+// over the neck base along `up` before the push (logged). Returns the size of the push; floor 0 is off.
+inline float EyeFloorPush(const float eye[3], const float neck[3], const float up[3],
+                          float heading, float floor, float ramp, float forward, float out[3],
+                          float* height = nullptr) {
+    out[0] = out[1] = out[2] = 0.0f;
+    if (height) *height = NAN;
+    if (!(floor > 0.0f) || !std::isfinite(heading)) return 0.0f;
+    float rel[3];
+    for (int i = 0; i < 3; ++i) {
+        rel[i] = eye[i] - neck[i];
+        if (!std::isfinite(rel[i]) || std::fabs(rel[i]) > 200.0f || !std::isfinite(up[i])) {
+            return 0.0f;
+        }
+    }
+    const float upSize = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
+    if (!(upSize > 0.5f)) return 0.0f;
+    const float u[3] = {up[0] / upSize, up[1] / upSize, up[2] / upSize};
+    const float h = rel[0] * u[0] + rel[1] * u[1] + rel[2] * u[2];
+    if (height) *height = h;
+    const float lift = SoftFloorPush(h, floor, ramp);
+    for (int i = 0; i < 3; ++i) out[i] = u[i] * lift;
+    const float fx = std::cos(heading), fy = std::sin(heading);
+    const float ahead = (rel[0] + out[0]) * fx + (rel[1] + out[1]) * fy;
+    // Half the ramp here: the eye looking down is about 7 cm ahead, and that is fine.
+    const float push = SoftFloorPush(ahead, forward, 0.5f * ramp) * NearFloor(h, floor, ramp);
+    out[0] += fx * push;
+    out[1] += fy * push;
     return std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2]);
 }
 

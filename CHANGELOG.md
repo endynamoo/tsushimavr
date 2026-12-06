@@ -6,6 +6,33 @@ has releases.
 
 ## [Unreleased]
 
+### The easy nock (not tested in the headset yet)
+
+- **The bow is easier to nock** (the owner: "I want the bow to be easier to nock"). From the
+  bow lines of bouts 103 to 191: all 12 nocks came at 19 or 20 cm, the edge of the old 20 cm
+  between the wrists, so the hand always came from further out; the hands were held 22 to 29
+  cm apart with an arrow, unnocked, in 6 of 18 one-a-second samples; and it took 0.4 to 3.4 s
+  (median 1.2) from bow and arrow in hand to the nock. Now (`src/game/BowNock.h`):
+  - **a zone of 32 cm** round the arrow rest (the top of the left fist, 4 cm up the grip);
+  - **any reasonable angle**: the arrow's line may be up to 65 degrees off square to the
+    bow's stave (the left grip's axis); only a hand along the stave, straight above or below
+    the fist, is refused;
+  - **snap**: inside the zone the arrow snaps onto the string at once (the lock-in swing
+    carries it there), with **a clear tick in both hands** (0.7 right, 0.6 left, 25 ms; it
+    was 0.35 and 0.2 for 15 ms);
+  - **the draw is as it was**: RT past 28 cm, full at 52. An arrow nocked further out draws 6
+    cm past the nearest the hands came after the nock, so a nock at 32 cm does not draw by
+    itself.
+- `bow_nock.txt` (optional): `zone <cm>` (10 to 40), `angle <deg>` (0 to 90; 90 is any),
+  `snap 0|1` (0 is the old nock: the wrists within 20 cm, no angle). On with the defaults
+  without the file.
+- Logs: `bow: nock: ...` at the start; `bow: nocked, ... the arrow N cm from the rest ..., N
+  deg off square ...; the draw starts at N cm` on each nock; `bow: NOCK MISSED: ...` when the
+  hand comes into the zone along the stave, and when an arrow is let go unnocked with the bow
+  held, with the nearest it came and its angle.
+- `bow_nock_selftest` (new, 47 checks): the file, the stave from the grip's turn, the rest,
+  the zone, the angle, snap 0, and the grips' nock, draw and misses with them.
+
 ## [0.1.263] (the open alpha, 2026-12-05)
 
 The Alpha. For players: [docs/RELEASE-NOTES-v0.1.263.md](docs/RELEASE-NOTES-v0.1.263.md).

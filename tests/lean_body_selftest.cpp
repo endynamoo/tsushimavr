@@ -162,6 +162,80 @@ void TestPlayerNeck() {
           n[0]);
 }
 
+void TestEyeFloor() {
+    // The soft floor: nothing over floor + ramp, the clamp under floor - ramp, smooth between.
+    Check("soft above", SoftFloorPush(25.0f, 12.0f, 8.0f) == 0.0f);
+    Check("soft at the top", Near(SoftFloorPush(20.0f, 12.0f, 8.0f), 0.0f));
+    Check("soft at the floor", Near(SoftFloorPush(12.0f, 12.0f, 8.0f), 2.0f),
+          SoftFloorPush(12.0f, 12.0f, 8.0f));
+    Check("soft clamps", Near(SoftFloorPush(0.0f, 12.0f, 8.0f), 12.0f));
+    Check("hard ramp 0", Near(SoftFloorPush(5.0f, 12.0f, 0.0f), 7.0f) &&
+                             SoftFloorPush(13.0f, 12.0f, 0.0f) == 0.0f);
+    bool never = true, monotone = true, smooth = true;
+    float lastOut = -1.0e9f, lastPush = SoftFloorPush(-30.0f, 12.0f, 8.0f);
+    for (float h = -30.0f; h <= 40.0f; h += 0.05f) {
+        const float push = SoftFloorPush(h, 12.0f, 8.0f);
+        const float out = h + push;
+        never = never && out >= 12.0f - 1.0e-4f;
+        monotone = monotone && out >= lastOut - 1.0e-4f;
+        smooth = smooth && std::fabs(push - lastPush) <= 0.0501f;  // no step
+        lastOut = out;
+        lastPush = push;
+    }
+    Check("soft never under", never);
+    Check("soft monotone", monotone);
+    Check("soft no step", smooth);
+    Check("near floor", NearFloor(30.0f, 12.0f, 8.0f) == 0.0f &&
+                            NearFloor(12.0f, 12.0f, 8.0f) == 1.0f &&
+                            Near(NearFloor(16.0f, 12.0f, 8.0f), 0.5f));
+
+    const float neck[3] = {100.0f, 200.0f, 150.0f};
+    const float up[3] = {0.0f, 0.0f, 1.0f};
+    float push[3], height = 0.0f;
+    // Standing: the anchor about 23 cm over joint 12, right over it: untouched.
+    const float stand[3] = {100.0f, 200.0f, 173.0f};
+    Check("standing untouched",
+          EyeFloorPush(stand, neck, up, 0.0f, 12.0f, 8.0f, 3.0f, push, &height) == 0.0f &&
+              Near(height, 23.0f));
+    // Looking down 60 degrees: 7 cm forward and 7 cm over: up to about the floor, no forward.
+    const float down[3] = {107.0f, 200.0f, 157.0f};
+    float size = EyeFloorPush(down, neck, up, 0.0f, 12.0f, 8.0f, 3.0f, push, &height);
+    Check("looking down lifted", Near(push[2], 5.0f + 9.0f / 32.0f, 0.01f) &&
+                                     Near(push[0], 0.0f) && Near(size, push[2]),
+          push[2]);
+    // Deep in the torso, 10 cm under joint 12 and 5 behind: onto the floor, and forward.
+    const float deep[3] = {95.0f, 200.0f, 140.0f};
+    EyeFloorPush(deep, neck, up, 0.0f, 12.0f, 8.0f, 3.0f, push);
+    Check("deep clamped", Near(push[2], 22.0f) && Near(push[0], 8.0f), push[0]);
+    // Facing +Y: forward is +Y.
+    const float deepY[3] = {100.0f, 195.0f, 140.0f};
+    EyeFloorPush(deepY, neck, up, 1.5707963f, 12.0f, 8.0f, 3.0f, push);
+    Check("deep facing y", Near(push[1], 8.0f, 0.01f) && Near(push[0], 0.0f, 0.01f), push[1]);
+    // Hunched 45 degrees forward: the floor is up his chest, so it pushes forward and up.
+    const float c = 0.70710678f;
+    const float hunch[3] = {c, 0.0f, c};
+    const float sunk[3] = {100.0f, 200.0f, 150.0f};
+    EyeFloorPush(sunk, neck, hunch, 0.0f, 12.0f, 8.0f, 0.0f, push, &height);
+    Check("hunched along the chest",
+          Near(height, 0.0f) && Near(push[2], 12.0f * c, 0.01f) && push[0] > 12.0f * c - 0.01f,
+          push[0]);
+    // Off, and bad input.
+    Check("floor 0 off", EyeFloorPush(deep, neck, up, 0.0f, 0.0f, 8.0f, 3.0f, push) == 0.0f);
+    const float far[3] = {600.0f, 200.0f, 150.0f};
+    Check("far ignored", EyeFloorPush(far, neck, up, 0.0f, 12.0f, 8.0f, 3.0f, push) == 0.0f);
+    const float zero[3] = {0.0f, 0.0f, 0.0f};
+    Check("no up ignored", EyeFloorPush(deep, neck, zero, 0.0f, 12.0f, 8.0f, 3.0f, push) == 0.0f);
+    // Settings.
+    const Settings d = Parse("");
+    Check("eye floor default", Near(d.eyeFloor, 12.0f) && Near(d.eyeRamp, 8.0f) &&
+                                   Near(d.eyeForward, 3.0f));
+    const Settings e = Parse("eye_floor 15\neye_ramp 5\neye_forward 2\n");
+    Check("eye floor parse", Near(e.eyeFloor, 15.0f) && Near(e.eyeRamp, 5.0f) &&
+                                 Near(e.eyeForward, 2.0f));
+    Check("eye floor off", Parse("eye_floor 0").eyeFloor == 0.0f &&
+                               Near(Parse("eye_floor 900").eyeFloor, 40.0f));
+}
+
 }  // namespace
 
 int main() {
@@ -171,6 +245,7 @@ int main() {
     TestEase();
     TestGuard();
     TestPlayerNeck();
+    TestEyeFloor();
     std::printf("lean_body: self-test %s checks=%d failures=%d\n",
                 g_failures ? "FAILED" : "PASSED", g_checks, g_failures);
     return g_failures ? 1 : 0;

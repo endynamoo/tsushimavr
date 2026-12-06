@@ -29,7 +29,7 @@ bool Near(float a, float b, float tolerance = 1.0e-3f) { return std::fabs(a - b)
 
 void TestSettings() {
     const Settings d = Parse("");
-    Check("default on", d.on);
+    Check("default off (bout 186)", !d.on);
     Check("default size", Near(d.radius, 7.5f) && Near(d.height, 3.0f), d.radius);
     Check("default place", Near(d.up, 1.0f) && Near(d.forward, 0.0f), d.up);
     const Settings s = Parse("RADIUS=9 # wider\nheight: 2\nup 3\nforward -2\n");
