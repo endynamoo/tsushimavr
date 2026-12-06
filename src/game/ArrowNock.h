@@ -11,7 +11,8 @@
 //            game's grip in the right hand and swings onto its line in 0.25 s, eased at both
 //            ends, as the sword lines up with the scabbard's mouth (NativeDraw.h, kLineUp).
 //            The string's middle eases onto the nock in the same time
-//   the line from the nock (the right index knuckle, where the string is held, as the old
+//   the line from the nock (where the right index and middle fingers hook the string,
+//            ArrowHand.h; the right index knuckle with the game's fingers, as the old
 //            knuckles' line had it) through the rest: between the bow hand's index and middle
 //            fingers, halfway along their first bones (RestPoint). The arrow is straight on it
 //   pivot    the line may turn about the rest, away from the bow's own line, by at most 12
@@ -55,7 +56,7 @@ inline constexpr float kDegree = 0.0174532925f;
 inline constexpr float kPivot = 12.0f;        // degrees, the default (bow_grips.txt's 9th number)
 inline constexpr float kKnee = 0.25f;         // the share of the limit that is eased
 inline constexpr float kShortLine = 4.0f;     // cm: a nock nearer the rest lies on the bow's line
-inline constexpr float kLockTime = 0.25f;     // s to swing onto the line
+inline constexpr float kLockTime = 0.04f;     // s to swing onto the line: at once (the owner, bout 200: "notch in its place" in the string radius)
 inline constexpr float kUnlockTime = 0.2f;    // s back to the game's grip, the arrow still held
 inline constexpr float kLooseTime = 0.04f;    // s for the string to go back after a shot
 inline constexpr float kLetDownTime = 0.15f;  // s after a let-down

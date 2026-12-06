@@ -49,6 +49,7 @@
 #include "game/ArrowAssist.h"
 #include "game/AutoCalibrate.h"
 #include "game/AutoCalibration.h"
+#include "game/ArrowHand.h"
 #include "game/ArrowNock.h"
 #include "game/CutscenePov.h"
 #include "game/CutsceneSkipGame.h"
@@ -661,6 +662,11 @@ std::atomic<bool> g_bowBend{false};        // bow_bend.txt: the hand's pull pose
 // bow_nock.txt's anim: the game's share of Jin's arms with the bow now (BowAnimArms), for the
 // arrow's log (NockArrow; the arrow is solved from the posed hands whatever it is).
 std::atomic<float> g_bowAnimShare{0.0f};
+// The right hand with an arrow (ArrowHand.h), from the last pose of his fingers (PoseFingers):
+// how far its free hold and its hook on the string are in, 0 to 1. The hook straightens the
+// player's share of the draw hand (PoseJinArms) and is where the nock is (DrawNock).
+std::atomic<float> g_arrowFree{0.0f};
+std::atomic<float> g_arrowHooked{0.0f};
 std::atomic<bool> g_blockEffects{true};    // no_block_effects.txt turns them off
 // The push on the hand that holds the drawn blade (recoil.txt, Recoil.h), in the world (cm):
 // KickBlade sets it, and the next image's right arm goes with it (PoseJinArms).
@@ -5562,14 +5568,23 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     float fistWeight[2] = {0.0f, 0.0f};
     // bow_nock.txt's anim: with an arrow on the string, the game's own aim and draw (BowAnim.h).
     // Before the loop, so that both hands are read as the game posed them.
+    // The draw hand hooked on the string (ArrowHand.h): the player's share of it points along
+    // the arrow, at the rest, so the wrist is straight; the game's share stays the game's.
+    nativearms::HandTarget players[2] = {targets[0], targets[1]};
+    const float hooked = g_arrowHooked.load(std::memory_order_relaxed);
+    if (hooked > 0.0f && frame.valid[0] && frame.valid[1]) {
+        float rest[3];
+        arrowhand::RestGuess(targets[0], rest);
+        players[1] = arrowhand::Straighten(targets[1], rest, hooked);
+    }
     nativearms::HandTarget bowHands[2]{};
-    const float bowShare = BowAnimArms(joints, count, targets, frame.valid,
+    const float bowShare = BowAnimArms(joints, count, players, frame.valid,
                                        control >= 1.0f && leftControl >= 1.0f, bowHands);
     for (int side = 0; side < 2; ++side) {
         if (!frame.valid[side]) {
             continue;
         }
-        nativearms::HandTarget target = targets[side];
+        nativearms::HandTarget target = players[side];
         if (bowShare > 0.0f) {
             target = bowHands[side];
         }
@@ -7214,9 +7229,11 @@ void LightScabbard(uintptr_t job, uintptr_t joints, const nativedraw::SwordDraw:
 // Opens his empty hands (open_hand.txt), and closes them on the hilt and the scabbard, but
 // only through their anchors (anchors.txt). Both follow the blend of his arms, so that
 // after a climb they come back together: the fingers used to wait until the arms were
-// back, 0.8 s later. Otherwise, on the horse and with the bow, they are the game's. The
-// horse is to wait for rein physics (the player).
-void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::Output& draw) {
+// back, 0.8 s later. With the bow out (`bowOut`), the right hand that has an arrow pinches it
+// and then hooks the string (ArrowHand.h). Otherwise, on the horse and with the bow, they are
+// the game's. The horse is to wait for rein physics (the player).
+void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::Output& draw,
+                 bool bowOut) {
     using nativedraw::State;
     constexpr uint32_t kEach = 25;  // joints in a hand
     static std::mutex mutex;
@@ -7225,6 +7242,7 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
     static fingers::OpenEase emptyEase[2];
     static fingers::OpenEase gripEase[fingers::kGripCount];
     static fingers::ThumbEase thumbEase;
+    static arrowhand::Blend arrowBlend;
     static int thumbLogged = -1;
     static LARGE_INTEGER last{};
     static int logged[2] = {-1, -1};
@@ -7257,13 +7275,34 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
     const bool holds[2] = {draw.hold[0] || onHilt || onBlade,
                            ((draw.hold[1] || draw.state == State::Held) && !pulled[1]) ||
                                g_tantoGrip.load(std::memory_order_relaxed)};
-    const bool grips[fingers::kGripCount] = {anchors && holds[1], anchors && onHilt,
+    // The right hand with an arrow (ArrowHand.h): free from the quiver to the nock, hooked on
+    // the string from the nock to the loose. Its own blend of 0.1 s, a cross-fade between them.
+    arrowhand::Pose arrowPose = arrowhand::Pose::None;
+    {
+        uint64_t bowTick = 0;
+        const vrbow::DrawOutput bow = xr::BowDraw(&bowTick);
+        const bool fresh = bowTick != 0 && GetTickCount64() - bowTick <= 200;
+        const bool onString = bow.stage == vrbow::Stage::Nocked ||
+                              bow.stage == vrbow::Stage::Drawing ||
+                              bow.stage == vrbow::Stage::Full;
+        arrowPose = arrowhand::PoseFor(bowOut && xr::BowConfig().on && fresh && bow.arrow,
+                                       onString);
+    }
+    arrowBlend.Update(arrowPose, dt);
+    g_arrowFree.store(arrowBlend.free(), std::memory_order_relaxed);
+    g_arrowHooked.store(arrowBlend.hooked(), std::memory_order_relaxed);
+    const bool grips[fingers::kGripCount] = {anchors && holds[1],
+                                             anchors && onHilt,
                                              anchors && draw.hold[0] && !pulled[0],
-                                             anchors && onBlade && !onHilt};
+                                             anchors && onBlade && !onHilt,
+                                             arrowPose == arrowhand::Pose::Free,
+                                             arrowPose == arrowhand::Pose::Hooked};
     float share[fingers::kGripCount];
     for (int g = 0; g < fingers::kGripCount; ++g) {
         share[g] = gripEase[g].Update(grips[g], dt) * control;
     }
+    share[fingers::kRightArrow] = arrowBlend.free() * control;
+    share[fingers::kRightDraw] = arrowBlend.hooked() * control;
     const bool touched = xr::LeftStickTouched();
     const float goal = fingers::ThumbGoal(draw.state == State::Sliding, draw.thumbUp,
                                           xr::LeftStickHeld(), touched);
@@ -7291,15 +7330,24 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         // With anchors, the open hand stays under the grip, and they blend.
         const bool open = may && !onReins && (anchors || !holds[side]);
         const float amount = openEase[side].Update(open, dt) * control;
-        const int now = side == 1 ? (grips[fingers::kRightHilt] ? 2 : open ? 1 : 0)
+        const int now = side == 1 ? (grips[fingers::kRightDraw]    ? 6
+                                     : grips[fingers::kRightArrow] ? 5
+                                     : grips[fingers::kRightHilt]  ? 2
+                                     : open                        ? 1
+                                                                   : 0)
                         : grips[fingers::kLeftHilt]     ? 2
                         : grips[fingers::kLeftScabbard] ? 3
                         : grips[fingers::kLeftBlade]    ? 4
                                                         : (open ? 1 : 0);
         if (logged[side] != now) {
-            static const char* const kPoses[] = {"has the game's pose", "OPENS",
-                                                 "CLOSES on the hilt", "CLOSES on the scabbard",
-                                                 "PINCHES the blade"};
+            static const char* const kPoses[] = {
+                "has the game's pose",
+                "OPENS",
+                "CLOSES on the hilt",
+                "CLOSES on the scabbard",
+                "PINCHES the blade",
+                "PINCHES the arrow (between the thumb and the side of the index, near its nock)",
+                "HOOKS the string (the index and middle fingers round the nock)"};
             logged[side] = now;
             Log("fingers: the %s hand %s (arms %.0f%% the player's)",
                 side == 0 ? "left" : "right", kPoses[now], control * 100.0f);
@@ -7899,7 +7947,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     WeighScabbard(job, joints, frame, draw);
     PoseLateArm(joints, count, late, draw);
     LightScabbard(job, joints, draw);
-    PoseFingers(joints, count, draw);
+    PoseFingers(joints, count, draw, bowOut);
     BendFingers(job, joints, count, draw);
     KeepOthers(joints, count, draw);
     TraceBodyGap(job, joints, count, frame);  // the combat arbiter's 'body:' lines
@@ -9679,6 +9727,26 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
 constexpr uint32_t kKnuckles[2] = {fingers::kHands[0] + fingers::kChain[0][1],
                                    fingers::kHands[1] + fingers::kChain[0][1]};
 
+// The nock, as posed: the right index knuckle with the game's fingers, and where the index and
+// middle fingers hook the string as far as they do (ArrowHand.h's HookPoint and NockAt). For
+// the arrow's line (NockArrow) and the aim (PublishKnuckles) alike, so the arrow's nock sits in
+// the hook. False if the knuckle cannot be read.
+bool DrawNock(uintptr_t joints, float out[3]) {
+    constexpr uint32_t kRight = fingers::kHands[1];
+    float knuckle[3]{}, index[3]{}, middle[3]{}, hook[3]{};
+    if (!ReadFloats(joints + kKnuckles[1] * 0x40 + 0x30, knuckle, 3)) {
+        return false;
+    }
+    const float hooked = g_arrowHooked.load(std::memory_order_relaxed);
+    const bool hookKnown =
+        hooked > 0.0f &&
+        ReadFloats(joints + (kRight + fingers::kChain[0][3]) * 0x40 + 0x30, index, 3) &&
+        ReadFloats(joints + (kRight + fingers::kChain[1][3]) * 0x40 + 0x30, middle, 3) &&
+        arrowhand::HookPoint(index, middle, hook);
+    arrowhand::NockAt(knuckle, hookKnown ? hook : nullptr, hooked, out);
+    return true;
+}
+
 // The arrow's line from Jin's drawn hands, in the world: from the right index knuckle (the
 // nock) through the left one (the arrow rest). Published by each pose of Jin (left image),
 // after every edit of his hands, for the aim (AimBow).
@@ -9705,7 +9773,7 @@ void PublishKnuckles(uintptr_t job, uintptr_t joints) {
     float root[16]{}, at[2][3]{}, world[2][3]{};
     if (!ReadFloats(job, root, 16) || !nativesword::Rigid(root) ||
         !ReadFloats(joints + kKnuckles[0] * 0x40 + 0x30, at[0], 3) ||
-        !ReadFloats(joints + kKnuckles[1] * 0x40 + 0x30, at[1], 3)) {
+        !DrawNock(joints, at[1])) {  // the right index knuckle, or the hook (ArrowHand.h)
         return;
     }
     nativedraw::ToModel(at[0], root, world[0]);
@@ -11259,7 +11327,7 @@ void NockArrow(uintptr_t job, uintptr_t joints, const nativesword::Before& befor
     if (!between && fingersRead) {
         std::memcpy(rest, index[0], sizeof(rest));  // the left index knuckle, as before
     }
-    const bool nockKnown = ReadFloats(joints + kKnuckles[1] * 0x40 + 0x30, nock, 3);
+    const bool nockKnown = DrawNock(joints, nock);  // the knuckle, or the hook (ArrowHand.h)
     float bowLocal[3]{}, forward[3]{};
     // The bow's line as learned, or +X until the game's first draw (arrownock::kBowAxis,
     // bout 201: the first nock of a session pivoted freely, not laid).
@@ -11308,11 +11376,47 @@ void NockArrow(uintptr_t job, uintptr_t joints, const nativesword::Before& befor
     // game's share of the arms (bout 198: laid only by the player's share, 25%, its front left
     // the rest). 637 is the game's own arrow mesh in the right hand: there is no other to hide.
     const float armShare = g_bowAnimShare.load(std::memory_order_relaxed);
-    if (share > 0.0f && lined &&
-        ReadFloats(joints + nativesword::kProps[0] * 0x40, held, 16) &&
+    // The arrow in the hand's own pose first (ArrowHand.h): free, its nock kPinchBack behind
+    // the pinch of the thumb and the index; hooked, its nock in the hook (the nock above). Its
+    // line is the game's grip's until the lock-in lays it. Before the game's first draw has
+    // taught the arrow's axis, its joint's +X (what every draw so far has taught).
+    const float free = g_arrowFree.load(std::memory_order_relaxed);
+    const float hooked = g_arrowHooked.load(std::memory_order_relaxed);
+    const bool heldRead = inHand && ReadFloats(joints + nativesword::kProps[0] * 0x40, held, 16);
+    bool seated = false;
+    float pinchMoved = 0.0f;
+    if (heldRead && (free > 0.0f || hooked > 0.0f)) {
+        const float* seatAxis = axis;  // learned, or the defaults every draw has shown (+X)
+        float move[3]{}, pinch[3]{};
+        static float handJoints[(fingers::kHands[1] + 25) * 16];  // under the lock
+        constexpr uint32_t kRight = fingers::kHands[1];
+        fingers::Finger index{}, thumb{};
+        if (free > 0.0f &&
+            ReadFloats(joints + kRight * 0x40, handJoints + kRight * 16, 25 * 16) &&
+            fingers::Read(handJoints, 1, 0, &index) &&
+            fingers::Read(handJoints, 1, fingers::kThumb, &thumb) &&
+            arrowhand::PinchPoint(index, thumb, pinch) &&
+            arrowhand::Seat(held, seatAxis, 0.0f, pinch, arrowhand::kPinchBack, move)) {
+            for (int k = 0; k < 3; ++k) {
+                held[12 + k] += move[k] * free;
+            }
+            pinchMoved = arrownock::Length(move);
+            seated = true;
+        }
+        if (hooked > 0.0f && nockKnown &&
+            arrowhand::Seat(held, seatAxis, 0.0f, nock, 0.0f, move)) {
+            for (int k = 0; k < 3; ++k) {
+                held[12 + k] += move[k] * hooked;
+            }
+            seated = true;
+        }
+    }
+    if (share > 0.0f && lined && heldRead &&
         arrownock::SolveArrow(held, axis, nock, rest, line, arrowReach, onLine, &slid) &&
         nativedraw::Blend(held, onLine, share, shown)) {
         laid = WriteJoint(joints, nativesword::kProps[0], shown);
+    } else if (seated) {
+        WriteJoint(joints, nativesword::kProps[0], held);
     }
 
     // Where the string's middle goes: the nock on the line, as far as the arrow is locked in.
@@ -11367,13 +11471,24 @@ void NockArrow(uintptr_t job, uintptr_t joints, const nativesword::Before& befor
         Log("bow: arrow: drawn %.0f cm along its line, the hand's line %.1f deg off the bow's "
             "(%.1f up, %.1f left), the arrow %.1f%s (limit %.0f), the nock %.1f cm from the hand, "
             "laid %.0f%%%s with the arms %.0f%% the game's; its front on the rest (reaches %.1f "
-            "cm%s), slid forward %.1f cm%s",
+            "cm%s), slid forward %.1f cm%s; the nock in the hook of the index and middle "
+            "fingers %.0f%%",
             line.depth, line.off * r, rise * r, side * r, line.pivot * r,
             line.limited ? " LIMITED" : "", limit * r, hand, share * 100.0f,
             !lined ? " (no line)" : (laid || share <= 0.0f ? "" : " (NOT laid)"),
-            armShare * 100.0f, arrowReach, reach.Known() ? "" : ": until the game's draw shows it",
-            slid,
-            line.front ? "; the hand is in front of the bow: drawn 0, the nock on the rest" : "");
+            armShare * 100.0f, arrowReach, reach.Known() ? "" : ": until the game's draw shows it", slid,
+            line.front ? "; the hand is in front of the bow: drawn 0, the nock on the rest" : "",
+            hooked * 100.0f);
+    }
+    // The free arrow, once a second while it is in the hand: how far it was moved into the
+    // pinch from the game's grip.
+    static uint64_t freeTick = 0;
+    if (inHand && !nocked && free > 0.0f && now - freeTick >= 1000) {
+        freeTick = now;
+        Log("bow: the free arrow is pinched %.0f%% (between the thumb and the side of the index, "
+            "its nock %.0f cm behind the pinch; moved %.1f cm from the game's grip; its axis %s)",
+            free * 100.0f, arrowhand::kPinchBack, pinchMoved,
+            axisLearned ? "learned" : "+X until the game's first draw teaches it");
     }
     wasNocked = nocked;
     wasLocked = nocked && lock.on();

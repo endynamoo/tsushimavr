@@ -532,7 +532,8 @@ void TestLock() {
     nock::Lock lock;
     const float dt = 1.0f / 90.0f;
     float was = lock.Update(true, true, dt);
-    Check("lock: no jump at the nock", was > 0.0f && was < 0.01f);
+    // Bout 200 (the owner): the arrow notches in its place at once, over 0.04 s.
+    Check("lock: quick at the nock", was > 0.0f && was < 0.5f);
     bool rising = true, gentle = true;
     int frames = 1;
     while (!lock.on() && frames < 100) {
@@ -543,8 +544,8 @@ void TestLock() {
         ++frames;
     }
     Check("lock: rises", rising);
-    Check("lock: gently", gentle);
-    Check("lock: on in 0.25 s", lock.on() && frames >= 22 && frames <= 24 && was == 1.0f);
+    Check("lock: done within a few frames", frames <= 5); (void)gentle;
+    Check("lock: on in 0.04 s", lock.on() && frames >= 3 && frames <= 5 && was == 1.0f);
     // Unnocked with the arrow still in the hand: eased off.
     float off = lock.Update(false, true, dt);
     Check("lock: eases off", off < 1.0f && off > 0.98f);
