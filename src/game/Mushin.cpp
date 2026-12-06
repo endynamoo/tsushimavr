@@ -748,6 +748,10 @@ void Drive(uintptr_t base, const Hands& hands) {
                 counted.hooked ? "" : "; the world's hooks are not in");
         }
     }
+    if (out.rearmed) {
+        Log("%s: the strike is ready again (the chain): the next draw-cut dashes to the next enemy", kName);
+        xr::TickPulse(0.2f);
+    }
     if (out.ended != End::None) {
         xr::TickPulse(0.35f);  // a light tick
         gamesound::PlayFocusEnd();

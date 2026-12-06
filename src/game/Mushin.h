@@ -321,6 +321,7 @@ struct FocusOutput {
     End ended = End::None;     // the focus ends now, and why: a light tick
     bool drawCut = false;      // the draw-cut this image: the strike, if an enemy is in front
     float scale = 1.0f;        // the focus slot as wanted now
+    bool rearmed = false;      // toggled on: the strike is ready again (the chain)
 };
 
 class Focus {
@@ -339,11 +340,17 @@ public:
             else if (in.cutscene) end = End::Cutscene;
             else if (in.menu) end = End::Menu;
             else if (in.standoff) end = End::Standoff;
-            else if (!s.toggle && drawnSeen_ && in.stored) end = End::Sheathed;
+            else if (drawnSeen_ && in.stored) end = End::Sheathed;  // the owner, bout 210: sheathing ends it
             else if (s.toggle && kick.kicked && in.now - startAt_ >= kToggleDebounceMs) end = End::Kicked;
             else if (!s.toggle && struckAt_ && in.now - struckAt_ >= kAfterStrikeMs) end = End::StrikeOver;
             else if (!s.toggle && !struckAt_ && in.now - startAt_ >= s.timeMs) end = End::Timer;
             else if (!s.toggle && in.now - startAt_ >= kCapMs) end = End::Cap;
+            // The chain (the owner, bout 210): toggled on, the strike re-arms once it is over, so
+            // the next draw-cut dashes to the next enemy.
+            if (end == End::None && s.toggle && struckAt_ && in.now - struckAt_ >= kAfterStrikeMs) {
+                struckAt_ = 0;
+                out.rearmed = true;
+            }
             if (end != End::None) {
                 active_ = false;
                 out.ended = end;
