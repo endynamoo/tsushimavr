@@ -10,6 +10,8 @@ Why: the story is where most of the VR jank lives (cutscenes, scripted cameras, 
 time, young Jin, the scripted standoff). The combat is the mod's strongest part. 0.2 trades the
 hardest VR problems for more of the best one.
 
+**The start (the owner, 2026-12-05):** a new game's Start begins at the fallen katana on Komoda beach, after Lord Shimura is taken: Jin wakes among the dead, his sword in the sand. The prologue before it is skipped (completed through the task graph, see docs/CRUNCH-START-RESEARCH.md). The title menu's background is that same scene, so Start flows from the menu into play at that spot with no hard cut. With a save to load, the title menu is skipped and the game goes straight into it.
+
 ## Holes to close first
 
 1. **The other open source project** (story-mode research, dropping 2026-12-06). Check its license
