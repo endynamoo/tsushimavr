@@ -45,6 +45,13 @@ inline constexpr int32_t kDead = 3;
 // Downed and suffering: no health, and not dead yet.
 inline bool Suffering(int32_t life, float health) { return life == kDowned && !(health > 0.0f); }
 
+// Jin is dead only when the game says so (his life state 3). His health can sit at 0 while
+// he is only downed and gets back up (bout 202: 10 s at 0, then up with 1): not a death, so
+// his sword stays in his hand. Unread life state: his health alone, as before.
+inline bool JinDead(bool lifeRead, int32_t life, float health) {
+    return lifeRead ? life == kDead : !(health > 0.0f);
+}
+
 // Assassination: the tanto's (Tanto.h), the game's own on an unaware enemy, never a swing's.
 // Mushin: the dash strike out of Mushin's focus (Mushin.h): X aimed at the nearest enemy in
 // front, the two pulled together (the dash), and it always lands (the player's hit after a
