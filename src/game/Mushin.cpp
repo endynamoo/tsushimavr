@@ -589,7 +589,7 @@ void Drive(uintptr_t base, const Hands& hands) {
     in.stickUp = hands.stickUp;
     in.cutscene = clockslot::CutsceneNow(now);
     in.menu = clockslot::MenuNow(now);
-    in.dead = realhit::JinIsDead();
+    in.dead = realhit::JinIsDead() || realhit::JinIsDowned();
     in.standoff = standoff;
     float resolve = 0.0f;
     // In a standoff the kick is free (its own path); elsewhere it costs Resolve when known.

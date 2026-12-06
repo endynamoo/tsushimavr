@@ -1879,6 +1879,12 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
         follow = heldFollow;
         stance.walking = heldFollow;
     }
+    if (realhit::JinIsDowned()) {  // the game's downed and revive animation has his body (bout 207)
+        stance.turn = 0.0f;
+        stance.stride = 0.0f;
+        stance.upright = 0.0f;
+        stance.control = 0.0f;
+    }
     bool feetMoved = true;
     if (riding != 0 || !g_bodyTurnOn.load(std::memory_order_relaxed) ||
         g_bodyTest.load(std::memory_order_relaxed) ||

@@ -138,6 +138,9 @@ void SetCrouched(bool crouched);
 
 // Any thread: Jin has no health left. He hits nobody, and lets go of the katana.
 bool JinIsDead();
+// Downed: no health, his life state 2 (waiting for a revive or death): not dead, but no
+// swings, no real hits, and the game has his body and arms (bout 207).
+bool JinIsDowned();
 // JinState (Jin's health and life state, for the HUD) is declared in game/JinState.h.
 
 // Allies (Sides.h). `attacker`'s attack was on Jin (BlockHit: its hit request, or a hit the

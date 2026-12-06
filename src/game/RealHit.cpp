@@ -143,6 +143,7 @@ std::atomic<bool> g_animalsReady{false};  // the game's archetype flags are as e
 std::atomic<bool> g_props{false};         // prop_hits.txt
 std::atomic<uintptr_t> g_jin{0};
 std::atomic<bool> g_dead{false};
+std::atomic<bool> g_downed{false};
 // Jin's health and life state as last read (JinState): bit 0 health read, bit 1 life read.
 std::atomic<float> g_jinHealth{0.0f};
 std::atomic<int32_t> g_jinLife{0};
@@ -2927,7 +2928,7 @@ void TantoLook(uintptr_t jin, uintptr_t ignore, ULONGLONG now) {
     }
     const bool held = feed.held && tick != 0 && now - tick <= 100;
     const bool armed = held && feed.crouched && feed.config.on && feed.config.assassinate &&
-                       !g_moving.load(std::memory_order_relaxed) && !JinIsDead();
+                       !g_moving.load(std::memory_order_relaxed) && !JinIsDead() && !JinIsDowned();
     tanto::Foe foes[4];
     uintptr_t who[4] = {};
     uint32_t flags[4] = {};
@@ -3330,6 +3331,7 @@ void SetGuardBreak(bool on) {
 }
 
 bool JinIsDead() { return g_dead.load(std::memory_order_relaxed); }
+bool JinIsDowned() { return g_downed.load(std::memory_order_relaxed); }
 
 void JinState(bool* healthRead, float* health, bool* lifeRead, int32_t* life) {
     // Not read for half a second (no Jin, a load): nothing known.
@@ -3703,6 +3705,12 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     g_jinLife.store(life, std::memory_order_relaxed);
     g_jinRead.store((healthRead ? 1 : 0) | (lifeRead ? 2 : 0), std::memory_order_relaxed);
     g_jinReadTick.store(GetTickCount64(), std::memory_order_relaxed);
+    const bool downed = healthRead && lifeRead && life == gamemove::kDowned && noHealth;
+    if (g_downed.exchange(downed, std::memory_order_relaxed) != downed) {
+        Log("real hit: Jin is %s", downed ? "DOWNED: no swings or hits, the game has his body and arms "
+                                            "(his sword stays in his hand)"
+                                          : "no longer downed: his swings and body are the player's again");
+    }
     if (g_dead.exchange(dead, std::memory_order_relaxed) != dead) {
         Log("real hit: Jin is %s", dead ? "dead: no hits, and his right hand lets go" : "alive");
     }

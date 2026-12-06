@@ -48,7 +48,7 @@ Hands ReadHands() {
                  g_bowOnHand.load(std::memory_order_relaxed)) ||
                 xr::LeftTriggerHeld();
     hands.gadget = xr::GadgetHeld(1) != torsogadgets::Item::None;
-    hands.dead = realhit::JinIsDead();
+    hands.dead = realhit::JinIsDead() || realhit::JinIsDowned();
     return hands;
 }
 
