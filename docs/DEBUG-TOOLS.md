@@ -84,7 +84,7 @@ that `tools/uninstall.ps1` removes it.
 | | `plan_probe.txt` | Every plan the game weighs for Jin (X, Y, abilities) with its rows |
 | | `combat_trace.txt` | The combat arbiter's decisions (`CombatArbiter`, from the arbiter branch) |
 | | `record_states.txt` | Jin and his last foe 20 times a second to `state_snaps.bin`; block points and moves in the log |
-| | `gadget_probe.txt` | Jin's quick-fire tool, his ammo counts, and every ammo launched near him |
+| | `gadget_probe.txt` | Jin's quick-fire tool, his ammo counts (and once on and at each load a table of every candidate: the three banks, the getter's, the horse's, his most), every ammo launched near him, and each change of his carried things (type, joint, model data, box; GADGET-RENDER-PLAN.md) |
 | | `standoff_probe.txt` | Standoff states, and Y and D-pad up as they go up (read at start) |
 | Enemy AI and directors | `wave_trace.txt` | The enemy directors' waves twice a second: each member's role and order |
 | | `enemy_census.txt` | Every second: the enemies near Jin (below) |

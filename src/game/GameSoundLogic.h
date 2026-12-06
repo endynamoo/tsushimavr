@@ -468,7 +468,8 @@ private:
 
 // Whether the PostEvent hooks are worth installing at start: the file is there (even empty or
 // "off": it is read live, so IDs can be added in the game), or the defaults mute something.
-inline bool BlockHooksWanted(bool fileThere) { return fileThere || !kDefaultBlocked.empty(); }
+// Always: the menu skip's silent presses (QuietFor) need the hooks too (bout 197).
+inline bool BlockHooksWanted(bool fileThere) { (void)fileThere; return true; }
 
 // --- The focus's own life (GameSound.cpp) ---------------------------------------------------
 

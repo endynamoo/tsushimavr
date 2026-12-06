@@ -48,6 +48,37 @@ inline constexpr uint8_t kSpilledBytes[] = {0x48, 0x8D, 0x04, 0xAB, 0x8B, 0x8C, 
                                             0x80, 0x00, 0x00, 0x00, 0x3B, 0xF1};
 inline constexpr uint32_t kReasonAt = 0x98;  // from rsp at the hook
 
+// Reading Jin's counts every frame (torso_gadgets.txt hides a gadget he has none of). The
+// inventory is the static +0x1CF52B0: every caller of the two setters passes it (`lea rcx` at
+// +0x8E27E0, +0x8E9655, +0x8F6F75, +0x8F6F95). The setter picks the bank as below (+0x52C99A
+// to +0x52C9C9): the byte +0x1D865F8 is 1 (+0x59A960): +0x2F40; 2 (+0x59A970): +0x4AE0;
+// otherwise +0xC50. So Jin's count of `kind` is [+0x1CF52B0 + bank + 8 + kind*4], the very
+// dword the setter reads at kCountCheck. No pointer to follow. The mod reads it through the
+// path GadgetCounts.h follows from the game's own getter: these bytes cannot be checked once
+// the count hook (kCountHook, inside kCountBytes) is in (bout 202).
+inline constexpr uint32_t kInventory = 0x1CF52B0;
+inline constexpr uint32_t kBankByte = 0x1D865F8;
+inline constexpr uint32_t kBankPick = 0x52C99A;  // call +0x59A960 ... cmovne rcx, r15
+inline constexpr uint8_t kBankPickBytes[] = {
+    0xE8, 0xC1, 0xDF, 0x06, 0x00, 0xBF, 0x40, 0x2F, 0x00, 0x00, 0x41, 0xBF, 0xE0, 0x4A, 0x00, 0x00,
+    0x84, 0xC0, 0x74, 0x04, 0x8B, 0xCF, 0xEB, 0x17, 0x48, 0x8D, 0x0D, 0x17, 0x56, 0x9A, 0x01, 0xE8,
+    0xB2, 0xDF, 0x06, 0x00, 0x84, 0xC0, 0xB9, 0x50, 0x0C, 0x00, 0x00, 0x49, 0x0F, 0x45, 0xCF};
+inline constexpr uint32_t kBankOne = 0x59A960;  // cmp byte [+0x1D865F8], 1; sete al; ret
+inline constexpr uint8_t kBankOneBytes[] = {0x80, 0x3D, 0x91, 0xBC, 0x7E, 0x01,
+                                            0x01, 0x0F, 0x94, 0xC0, 0xC3};
+inline constexpr uint32_t kBankTwo = 0x59A970;  // cmp byte [+0x1D865F8], 2; sete al; ret
+inline constexpr uint8_t kBankTwoBytes[] = {0x80, 0x3D, 0x81, 0xBC, 0x7E, 0x01,
+                                            0x02, 0x0F, 0x94, 0xC0, 0xC3};
+
+inline uint32_t Bank(uint8_t bankByte) {
+    return bankByte == 1 ? 0x2F40u : bankByte == 2 ? 0x4AE0u : 0xC50u;
+}
+
+// Jin's count of `kind`, from the image's base.
+inline uint32_t CountAt(uint8_t bankByte, int kind) {
+    return kInventory + Bank(bankByte) + 8u + static_cast<uint32_t>(kind) * 4u;
+}
+
 inline const char* KindName(int kind) {
     static const char* const kNames[kAmmoKinds] = {
         "ArrowNormal",       "ArrowFire",          "ArrowHeavy",    "ArrowPiercing",

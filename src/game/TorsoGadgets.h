@@ -166,6 +166,61 @@ inline int QuickFireAmmo(Item item) {
     }
 }
 
+// The craft item that counts a thing (InfiniteArrows.h KindName): 15 the kunai
+// (AmmoThrowingDagger), 16 the smoke bomb, 17 the sticky bomb; -1 not counted there (the
+// gourd's charges are the game's heal).
+inline int CraftKind(Item item) {
+    switch (item) {
+        case Item::Kunai: return 15;
+        case Item::Smoke: return 16;
+        case Item::Sticky: return 17;
+        default: return -1;
+    }
+}
+
+// The owner (2026-12-05): "when Jin has 0 of a gadget, its model on his body must not render
+// and must not be grabbable, until he gets more". None left (0) is not on him; a count not
+// known (-1: not counted, or not read) is, as before.
+inline bool OnHim(int count) { return count != 0; }
+
+// What a new reading of a count is to the log (CountWatch).
+enum class CountChange {
+    None,    // the same
+    First,   // the first reading
+    Hidden,  // down to none: not shown, not taken
+    Shown,   // up from none
+    Other,   // more or fewer, still some
+};
+
+// The last reading of each thing's count, for the log's "gadgets: kunai 0, hidden".
+class CountWatch {
+public:
+    CountChange Update(Item item, int count, int* was) {
+        const int i = static_cast<int>(item);
+        if (i < 0 || i >= kItems) {
+            return CountChange::None;
+        }
+        *was = last_[i];
+        if (seen_[i] && count == last_[i]) {
+            return CountChange::None;
+        }
+        const bool first = !seen_[i];
+        seen_[i] = true;
+        last_[i] = count;
+        if (first) {
+            return CountChange::First;
+        }
+        if (OnHim(*was) != OnHim(count)) {
+            return OnHim(count) ? CountChange::Shown : CountChange::Hidden;
+        }
+        return CountChange::Other;
+    }
+
+private:
+    bool seen_[kItems] = {};
+    int last_[kItems] = {};
+};
+
 inline const char* AmmoName(int ammo) {
     static const char* const kNames[31] = {
         "Arrow", "FireArrow", "FireArrowNoDamage", "PoisonArrow", "SpiritArrow",
@@ -1051,7 +1106,7 @@ enum class Event {
     None,
     Near,       // the hand came within reach of a place (grip not held)
     Took,       // the grip took the thing
-    Dry,        // the grip at a place with none left: taken, but empty
+    Dry,        // not sent now: a place with none left is not there (OnHim, 2026-12-05)
     AtMouth,    // the gourd came to the mouth
     LeftMouth,  // and went away
     Drank,      // RT pressed with the gourd at the mouth: the heal (or too soon after the last)
@@ -1296,9 +1351,10 @@ private:
     static constexpr uint64_t kGap = 60;  // ms between two presses of RB
 
     // The nearest built place in reach of a hand that it takes (HandTakes; with `anyHand`,
-    // also the other hand's), or None.
-    static Item Nearest(const Config& config, const Reaches& reach, int side, float* cm,
+    // also the other hand's), or None. A thing he has none of is not there (OnHim).
+    static Item Nearest(const Config& config, const Input& in, int side, float* cm,
                         bool anyHand = false) {
+        const Reaches& reach = in.reach;
         Item best = Item::None;
         *cm = -1.0f;
         if (!reach.known) {
@@ -1306,7 +1362,8 @@ private:
         }
         for (int i = 0; i < kItems; ++i) {
             const float d = reach.distance[side][i];
-            if (kPlaces[i].built && (anyHand || HandTakes(kPlaces[i].item, side)) &&
+            if (kPlaces[i].built && OnHim(in.count[i]) &&
+                (anyHand || HandTakes(kPlaces[i].item, side)) &&
                 d >= 0.0f && d <= ItemReach(config, kPlaces[i].item) && (*cm < 0.0f || d < *cm)) {
                 best = kPlaces[i].item;
                 *cm = d;
@@ -1331,7 +1388,7 @@ private:
         // 2 and 3 cm from it, a hand that came fast was taken for one passing by. That close
         // (kSureCm), a press is meant for it, settled or not.
         float sureCm = -1.0f;
-        const bool sure = Nearest(config, in.reach, side, &sureCm) != Item::None &&
+        const bool sure = Nearest(config, in, side, &sureCm) != Item::None &&
                           sureCm >= 0.0f && sureCm <= kSureCm;
         const bool settled = in.reach.settled[side] || sure;
         const bool busy = in.bowHeld || in.reach.busy[side] || in.bowPlace[side] ||
@@ -1342,13 +1399,13 @@ private:
             float nearCm = -1.0f;
             Config wide = config;
             wide.reach = 2.0f * config.reach;
-            Item nearItem = Nearest(wide, in.reach, side, &nearCm);
+            Item nearItem = Nearest(wide, in, side, &nearCm);
             float cm = -1.0f;
-            const Item inReach = Nearest(config, in.reach, side, &cm);
+            const Item inReach = Nearest(config, in, side, &cm);
             // Nothing of this hand's in reach, but the other hand's is (RG at the gourd).
             float otherCm = -1.0f;
             const Item other = inReach == Item::None
-                                   ? Nearest(config, in.reach, side, &otherCm, true)
+                                   ? Nearest(config, in, side, &otherCm, true)
                                    : Item::None;
             Miss miss = Miss::None;
             if (held_[side] != Item::None || taken_[side]) {
@@ -1388,19 +1445,15 @@ private:
         }
         if (pressed && held_[side] == Item::None && !taken_[side] && !busy) {
             float cm = -1.0f;
-            const Item item = Nearest(config, in.reach, side, &cm);
+            const Item item = Nearest(config, in, side, &cm);
             if (item != Item::None) {
                 taken_[side] = true;
                 out->distance = cm;
                 out->item = item;
-                if (in.count[static_cast<int>(item)] == 0) {
-                    out->event = Event::Dry;
-                } else {
-                    held_[side] = item;
-                    atMouth_[side] = false;
-                    out->event = Event::Took;
-                }
-            } else if (Nearest(config, in.reach, side, &cm, true) != Item::None) {
+                held_[side] = item;
+                atMouth_[side] = false;
+                out->event = Event::Took;
+            } else if (Nearest(config, in, side, &cm, true) != Item::None) {
                 // The other hand's place (RG at the gourd): nothing is taken, but the press is
                 // held back from the game until let go, as a take's would be (Miss::OtherHand
                 // above), so reaching for the gourd with the wrong hand sends no RB.
@@ -1464,7 +1517,7 @@ private:
         // A light tick on coming within reach, with the hand empty and its grip open.
         if (!grip && held_[side] == Item::None && !busy) {
             float cm = -1.0f;
-            const Item item = Nearest(config, in.reach, side, &cm);
+            const Item item = Nearest(config, in, side, &cm);
             if (item != near_[side]) {
                 near_[side] = item;
                 if (item != Item::None && out->event == Event::None) {

@@ -32,6 +32,10 @@ void Stop();
 // skip's NoteImage): runs what was asked, reads the settings when the file changed, and runs
 // the probe's window.
 void Tick();
+// Every game sound event posted in the next `ms` is dropped (the menu skip's own presses make
+// no sound). Needs the PostEvent hooks (on whenever the block list or its defaults are).
+void QuietFor(unsigned ms);
+uint32_t QuietDropped();
 
 // The focus starts (the hand on the scabbard, the hilt pushed up, the world slowed). Any
 // thread. A second start while it lasts does nothing.

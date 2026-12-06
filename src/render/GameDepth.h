@@ -158,4 +158,62 @@ inline Params ParamsFor(const Settings& s) {
     return MakeParams(s.on, s.biasCm, s.nearCm, s.farCm);
 }
 
+// The switch's file in the game's folder (docs/GADGET-RENDER-PLAN.md). Its hooks (the main
+// depth, render/MainDepth.cpp) are only installed when it is there when the game starts.
+inline constexpr const wchar_t* kSwitchFile = L"game_depth.txt";
+
+// The main depth's D3D12_RESOURCE_STATES at every present in draw_trace_2.log (2026-12-05,
+// build v1053.9.1110.1020): NON_PIXEL_SHADER_RESOURCE, the same at all four presents, never
+// aliased or discarded, its lists executed on the game's one direct queue.
+inline constexpr uint32_t kMeasuredState = 0x40;
+
+// All of game_depth.txt: the numbers of Settings on the first line that starts with one, and
+// "key=value" lines: depth_state (decimal or 0x-hex; 0 is refused) to override the measured
+// state, copy=buffer to copy through a buffer. '#' starts a comment.
+struct FileSettings {
+    Settings depth;
+    uint32_t state = kMeasuredState;
+    bool byBuffer = false;
+};
+
+inline FileSettings ParseFile(bool there, const std::string& text) {
+    FileSettings f;
+    std::string numbers;
+    size_t at = 0;
+    while (there && at < text.size()) {
+        size_t end = text.find_first_of("\r\n", at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        const size_t hash = line.find('#');
+        if (hash != std::string::npos) line.resize(hash);
+        const size_t first = line.find_first_not_of(" \t");
+        if (first == std::string::npos) continue;
+        line = line.substr(first);
+        const char c = line[0];
+        if ((c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+') {
+            if (numbers.empty()) numbers = line;
+            continue;
+        }
+        std::string key = line.substr(0, line.find_first_of("= \t"));
+        for (char& k : key) {
+            if (k >= 'A' && k <= 'Z') k = static_cast<char>(k - 'A' + 'a');
+        }
+        const size_t from = line.find_first_not_of("= \t", key.size());
+        if (from == std::string::npos) continue;
+        const std::string value = line.substr(from);
+        if (key == "depth_state") {
+            char* stop = nullptr;
+            const unsigned long n = std::strtoul(value.c_str(), &stop, 0);
+            if (stop != value.c_str() && n != 0 && n <= 0xFFFFFFul) {
+                f.state = static_cast<uint32_t>(n);
+            }
+        } else if (key == "copy") {
+            f.byBuffer = value.rfind("buffer", 0) == 0 || value.rfind("BUFFER", 0) == 0;
+        }
+    }
+    f.depth = ParseSettings(there, numbers);
+    return f;
+}
+
 }  // namespace tsv::gamedepth

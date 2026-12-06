@@ -184,7 +184,12 @@ installed then), torso gadgets on as usual. The recording runs as for every test
 - Whether the `R32_FLOAT` 2560x1440 target is written right after the main pass from the
   depth (a linear copy of the game's own), and its state at present.
 
-## 4. Then (not built yet): wiring, behind `game_depth.txt`
+## 4. Then: wiring, behind `game_depth.txt`
+
+**Built 2026-12-05** for the headset's gadget meshes (GADGET-RENDER-PLAN.md section 3):
+`draw_trace_2.log` gave the state at present, `NON_PIXEL_SHADER_RESOURCE` (0x40) at every
+present, and steps 1 to 3 below (the window's painter excepted) are on, OFF unless
+`game_depth.txt` is there at start. Step 4 is that plan's bout 1.
 
 What the trace decides:
 

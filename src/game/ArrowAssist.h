@@ -15,9 +15,9 @@
 namespace tsv::arrowassist {
 
 inline constexpr float kDegree = 0.0174532925f;
-inline constexpr float kConeDeg = 6.0f;      // across, from the line to his chest
+inline constexpr float kConeDeg = 8.6f;      // across, from the line to his chest (6, +30% then +10%: the owner, 2026-12-06)
 inline constexpr float kRiseDeg = 15.0f;     // up or down, as the player aims for the drop
-inline constexpr float kMostTurnDeg = 4.0f;  // the most the line is turned
+inline constexpr float kMostTurnDeg = 5.7f;  // the most the line is turned (4, +30% then +10%)
 inline constexpr float kNearestCm = 150.0f;  // nearer than this: point blank, no help needed
 inline constexpr float kFarthestCm = 4000.0f;
 inline constexpr float kChestCm = 130.0f;    // above his place (his feet)

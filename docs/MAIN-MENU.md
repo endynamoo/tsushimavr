@@ -3,15 +3,47 @@
 The owner (0.2 Big Crunch): "decode the main menu so we can just make it say Start, Load, Quit,
 and settings off to a corner."
 
-**Status (2026-12-05, second pass):** the first version ran in bout 188 (flat): Start showed, and
-New Game and Legends were blank. The real rows are in "The title's rows (bout 188)" below. The
-second pass (branch `feat/main-menu-2`) acts on the **title world only**, so the pause menu is
-never touched. It also blanks Sign in to PlayStation and Play Credits, and adds a **probe** to
-find the row objects. `auto_continue.txt` (its own switch, off) goes from launch straight to
-Jin. **Still a fallback:** blanked rows are still rows (gaps you can land on), and Options is
-smaller but not in a corner. Taking rows out needs the row object's visibility. That is in the
-menu's **scripts**, not in native code, so it needs the probe's run (see "Taking rows out").
-The owner also asked for the beach as the background: see "The background".
+**Status (2026-12-05, third pass, branch `feat/main-menu-3`, NOT run in the game yet):** the
+probe's run (bout 190, flat) decoded the rows: the row objects, the list that holds them, their
+places, and how the highlight shows. No cursor field was found (see "The cursor"). The third
+pass uses what was found:
+
+- **Rows taken out:** the kept rows move up into the blanked rows' places (Start, Load Game,
+  Quit Game one under the other, no gaps); the blanked rows move off the screen.
+- **The cursor skips them:** when the highlight lands on a blanked row, the mod presses Down or
+  Up once more, the way the player went.
+- **Options in a corner:** its row moves to the bottom right; the cursor still reaches it (it
+  stays between Load Game and Quit Game in the menu's order).
+- **Auto-continue calls the game's own load** of the newest save (UserLoadSlot's function), on
+  the game's thread, once. The input press stays as the fallback and no longer presses twice.
+
+Every write is behind byte and shape checks, and the game's own places are given back if the
+game keeps moving a row back. Confidence: the structure is [live] (bout 190); that writing the
+rows' places moves them on screen is [guess, medium]; the load call is [static, high] for the
+call itself and [guess, medium] for "Continue = the newest save".
+
+**Fourth pass (2026-12-05, branch `feat/main-menu-4`, NOT run in the game yet):** bout 193
+(VR, the controller) showed the collapse and the Options corner working ("the menu looks
+great"), but the cursor still stopped on the hidden rows: none of the mod's five presses moved
+it. The cause and the new skip are in "The skip, fourth pass (bout 193)" below: the press now
+waits until the player's stick is let go, is checked against the highlight, and is repeated
+once for each blanked row in a row.
+
+**Fifth pass (2026-12-05, branch `feat/main-menu-5`, NOT run in the game yet):** bout 195 (VR)
+showed the fourth pass's skip working, every press checked. The owner: "it's moving 1 time too
+many from my count": Options, drawn in the corner, was still between Load Game and Quit Game in
+the cursor's order. The owner's decision, built here (see "Options in the corner: Right and
+Left, fifth pass (bout 195)"): Up and Down visit only Start, Load Game and Quit Game; **Right**
+jumps the cursor to Options; **Left** (or Up, Down) on Options brings it back to the row it
+came from; A there opens it.
+
+The first pass (bout 188) and the second (`feat/main-menu-2`, bout 190) are described below
+where they still hold. The owner also asked for the beach as the background: see "The
+background".
+
+**Straight to the title (2026-12-06):** the 24 s boot movie (Sony, the blue PlayStation montage,
+PlayStation Studios, Sucker Punch, Nixxes) is skipped in the boot itself, on with no file
+(`skip_splash.txt`, `off` plays it). See the last section.
 
 Build: v1053.9.1110.1020 (`GhostOfTsushima.exe`, 29,413,840 bytes). Static work used pefile
 and capstone on a copy of the exe. The game was not run. Confidence tags: **[static]** means
@@ -148,6 +180,318 @@ game goes through this hook, so the mod acts only on **the title** (next section
 The ids are in `MainMenu.h` (`IsTitleRow`, `IsTitleOnlyRow`). The notice "Sign in to
 PlayStation to start earning Trophies ..." (top right) is a separate text, not a row; it is kept.
 
+## The rows, decoded from bout 190 [live, flat, English]
+
+The owner's run with `probe`: on the title, Down 7 times, Up 7 times, about one a second, 5 s
+wait, then Start. The log has 924 `mainmenu: probe` lines (the boxes, their parents, and what
+changed every 100 ms). The video (`bout190_part1.mp4`, starting 21:44:35.16) shows the menu.
+The work files (`parse.py`, `cmp.py` over the dumps) were scratch; the numbers are below.
+
+### The objects
+
+```
+text box (CTextBox, type 0xFD, vtable +0x121E728)
+  +0x38 -> row (type 0x2D, vtable +0x1142260), one a row
+    +0x38 -> list (type 0x2D, same vtable), the same for all eight rows
+      +0x38 -> menu (type 0x46, vtable +0x11602F0)
+        +0x38 -> page (type 0x2E, vtable +0x11502A8)
+```
+
+- **The rows:** each box's parent. All eight are children of one **list** (in bout 190
+  `000004967ADE3000`). The pause menu's Options boxes have other chains (no type 0x46), so the
+  shape tells the title's list apart.
+- **Siblings:** a row's next sibling is at **+0x40** and the previous at **+0x48** (also +0x50 /
+  +0x58 and +0x70 / +0x78, other lists). In bout 190: Continue -> New Game -> Legends -> Load
+  -> Sign in -> **`7160D000`** -> Credits -> Quit -> 0. `7160D000` is the title's **Options**
+  row: its box was never laid out through the hook on the title (no probe dump, and the video
+  shows Options at full size, not 70%). Its order number fits: +0x138 runs 3B, 3C, 3D, 3E,
+  3F, (40), 41, 42. Before Continue is another sibling (`7ADE4000`), not a row the mod touches.
+- **Places:** the local transform is +0x100 (scale, 1 1 1 1), +0x110 (rotation, 0 0 0 1),
+  **+0x120 (x), +0x124 (y, up)**. The rows' y: **287, 205, 123, 41, -41, (-123), -205, -287**,
+  a step of 82, centered on the list. The world translation is +0x180 / +0x184 (also +0x1C0 /
+  +0x1C4, the previous one): list (-332, 151), rows (-332, 438 - 82 k). `+0x93B370` makes the
+  world matrix from the local one (vtable +0x148, `+0x6E9110`, reads +0x110 on) and the
+  parent's joint matrices (`[parent + 0x278]`).
+- **The screen:** the UI canvas is 1920 x 1080 with its origin at the centre, y up. A box is
+  1024 wide (+0x234..+0x240: -512, -16, 512, 16) and its text is left-aligned, so a row at
+  world (-332, 438) has its text at pixel (116, 102). The video agrees: START at (78, 67) of
+  1280 x 720, LOAD GAME at 231, OPTIONS at 340, QUIT GAME at 449.
+- **The box's text colour** is +0x1FC (ARGB): `FFD4D9D2` normal, `FF000000` (black, on the
+  white brush) for the highlighted row, `FFFFFFFF` on Legends (a dim row's highlight). +0x200
+  and +0x204 are the other colours (white, `FF5D8A9E`). +0x190 / +0x194 hold the laid-out
+  text's size (Start 77.9, Load Game 163.6, a blank 7.2).
+
+### The cursor (what moves with each press)
+
+| Press (log time) | Highlight moves to | Seen as |
+|---|---|---|
+| Down 1 (45.744) | New Game | Continue +0x1FC -> D4D9D2, New Game -> 000000 |
+| Down 2 (46.511) | Enter Legends Mode | New Game -> D4D9D2, Legends -> FFFFFF |
+| Down 3 (47.494) | Load Game | Legends -> D4D9D2, Load -> 000000 |
+| Down 4 (48.590) | Sign in | Load -> D4D9D2, Sign in -> 000000 |
+| Down 5 (49.683) | Options | Sign in -> D4D9D2 (Options' box not watched) |
+| Down 6 (50.775) | Play Credits | Credits -> 000000 |
+| Down 7 (51.871) | Quit Game | Credits -> D4D9D2, Quit -> 000000 |
+| Up 1..7 (53.841 .. 01.494) | back, row by row, to Continue | the same, mirrored |
+
+- **The only bytes that step with the presses are the boxes' text colours.** Nothing in the
+  first 0x300 bytes of the rows or of the list changes with a press. The other changes are
+  animation and bookkeeping: +0x1D4 / +0x2E4 (a frame stamp, all rows together), +0x2DA (0/1
+  while the menu animates in), +0x138, +0x298, +0x2C0 (order numbers renumbered together at
+  45.5 s). The probe drops a byte after 4 changes, so later colour changes were not all
+  logged; the first four of each row were clean jumps (no fades in between).
+- **So the cursor index is not in these objects.** It is the menu script's state (or in the
+  type 0x46 menu object, which was not dumped). The rows have no native "visible", "enabled" or
+  "selectable" field in their first 0x300 bytes either: a blanked row and a kept row differ only
+  in their text (and Sign in has extra bytes at +0x60..+0xFC: its PlayStation icon [guess]).
+- At 05.869 the highlight jumped from Continue to Quit and back at 06.088: an Up press that
+  wrapped, then Down [guess; the menu wraps].
+
+### What the mod does with it (`main_menu.txt`, on by default with the file)
+
+Option (a) of the plan (a visibility field the layout honours) does not exist in what was
+seen, so the mod does (b) and (c), all on the game's thread (the main view's SetPose):
+
+1. **The plan, once a title:** after the title's rows are laid out (0.3 s after the last), the
+   mod checks the shape: box -> row -> list -> menu by the vtables above, each box's text id,
+   the siblings (+0x40 / +0x48) holding every row seen in the decoded order, and the rows' y on
+   evenly spaced slots. Options' row is found as the one sibling between Sign in's row (or the
+   row before) and Credits'. If any check fails, nothing is written for that title and the log
+   says which (`mainmenu: rows: ...; the rows are left where the game put them`).
+2. **Collapse** (`collapse`, on): the rows that stay take the slots from the top, in order:
+   Start 287, Load Game 205, Quit Game 123. The blanked rows (New Game, Enter Legends Mode,
+   Sign in to PlayStation, Play Credits) move 4000 to the right, off the screen, so the mouse
+   cannot hover them.
+3. **Options to a corner** (`options corner`, on): its row moves so that its text starts at
+   pixel (1690, 1020) of 1920 x 1080 (`options at X Y`), the bottom right. It is still a row of
+   the menu's order (between Sign in and Play Credits), but since the fifth pass Up and Down
+   pass over it and Right goes to it ("Options in the corner: Right and Left").
+4. **The writes:** each image, a row is written only while it is where the game put it or where
+   the mod put it. A row the game moves somewhere else is left alone (logged). If the game puts
+   a row back more than 40 times, the layout owns the places: the mod gives all rows back and
+   stops (logged).
+5. **The skip** (`skip`, on): each image, the boxes' colours give the highlighted row (the
+   one whose colour differs from the others'; none differing means Options, whose box is not
+   known). When it lands on a blanked row, the mod presses the way it went (+1 from the row
+   above, -1 from the row below, wrapping) until the highlight reaches a row that is shown:
+   one press a blanked row, each one checked. The third pass pressed once, at once, under the
+   player's own push, and it did nothing (bout 193); the fourth pass's timing and checks are in
+   "The skip, fourth pass (bout 193)". With Options in the corner, the skip passes over Options
+   too (fifth pass).
+
+`main_menu.txt` lines for the rows: `collapse 0`, `skip 0`, `options in place`, `options at
+1690 1020`. Taking the file away gives the rows back at the next image.
+
+**What is still not exact:**
+
+- The skip is presses, not a field: the highlight sits on a blanked row (off the screen, so
+  nothing is lit) until the player lets go of the stick and the presses go through, about
+  0.1 to 0.3 s after a flick. In VR the game's A is held back meanwhile; flat, Enter or a click
+  in that moment would still pick the hidden row. Offscreen rows cannot be clicked.
+- Options' place in the cursor's order is still the game's (Load Game -> Sign in -> Options ->
+  Play Credits -> Quit Game). The fifth pass does not change the order (the script's cursor
+  was not found); it walks the cursor through it with checked presses: Up and Down pass over
+  Options, and Right goes to it. While the presses go through, the highlight lights the rows it
+  passes for a moment, about 0.2 s each (Right from Start passes Load Game; Down from Load Game
+  to Quit Game passes Options in the corner). The blanked rows are off the screen, so nothing
+  is lit while the cursor is on them.
+- Whether the game recomputes the world transforms from +0x120 / +0x124 after the layout is
+  [guess, medium]: the rows' world places were written once at layout in bout 190, and the
+  probe's noise filter hid whether they are rewritten every frame. If they are not, the rows do
+  not move (nothing else breaks); if the layout writes +0x124 every frame, the mod sees it and
+  gives up (step 4).
+- A player on a real gamepad in flat gets arrow-key presses for the skip; the game's button
+  prompts may switch to the keyboard's for a moment.
+
+## The skip, fourth pass (bout 193)
+
+### What bout 193 shows [live, VR, the controller's stick]
+
+The owner pressed Down 4 times, then Up 4 times. The log (`bout193_log.txt`) has the player's
+stick (`input: move stick`, logged at most once a second, so each line is the first image of a
+push past 0.5), the mod's skip line, and the virtual pad's D-pad going down:
+
+| Player's push (stick) | Skip line (highlight on a blank) | Mod's D-pad down | Highlight after |
+|---|---|---|---|
+| 52.871 down (-0.62) | 52.886 New Game | 52.899 (+28 ms) | stays on New Game |
+| 54.231 down (-0.70) | 54.246 Enter Legends Mode | 54.259 (+28 ms) | stays on Legends |
+| 55.587 down (-1.00) | none (Load Game, shown) | none | Load Game |
+| 56.917 down (-0.67) | 56.936 Sign in to PlayStation | 56.945 (+28 ms) | stays on Sign in |
+| 59.112 up (0.73) | none (Load Game) | none | Load Game |
+| 00.389 up (1.00) | 00.392 Enter Legends Mode | 00.403 (+14 ms) | stays on Legends |
+| 01.684 up (0.78) | 01.689 New Game | 01.698 (+14 ms) | stays on New Game |
+| 02.907 up (0.68) | none (Start) | none | Start |
+
+- **None of the five presses moved the cursor.** Had the press at 52.899 worked, the highlight
+  would have gone on to Legends at once and logged a second skip line within a few ms. That
+  line came 1.35 s later, 15 ms after the owner's own next push. Each skip line follows a push
+  of the player's, never a press of the mod's. The Up rows agree: from Sign in, the owner's Up
+  at 59.112 reached Load Game. If the press at 56.945 had moved the cursor on to Options, that
+  Up would have landed on Sign in and logged it.
+- **The video agrees** (`bout193_part1.mp4`, start 22:17:21.746, the brush on the shown rows):
+  START's brush goes at about 52.8, and no shown row is lit until LOAD GAME at 55.6. From
+  00.35 to 02.9 nothing is lit (the cursor on Legends, then New Game), then START.
+- **How fast the highlight follows:** 3 to 19 ms after the first image of a push past 0.5
+  (52.871 -> 52.886, 54.231 -> 54.246, 56.917 -> 56.936, 00.389 -> 00.392, 01.684 -> 01.689).
+  The menu reads the pad each frame (the game ran at 160 to 190 images a second here).
+- **Was the press long enough?** Yes: 90 ms, about 6 updates of the virtual pad (the input
+  loop runs at 72 Hz) and about 15 of the game's frames. **Was it a new push?** No: each press
+  went out 14 to 28 ms after the player's push started, while the stick was still pushed the
+  same way (a flick is held for about 0.1 to 0.3 s; the stick's log does not show when it was
+  let go). The menu moves on a new push of a direction: the stick past its threshold and the
+  D-pad count as one "down" (the registrar names a script native
+  `MAP_MENU_MOVE_STICK_TO_BUTTON_MOVEMENT`). D-pad down while the stick is already down is no
+  new push, so nothing happened. [The cause: high for "the press did not register", from the
+  log and the video; medium for "because the stick was still pushed", by elimination: the
+  D-pad itself reaches the game (the standoff's D-pad up works in play).]
+- One extra press could never clear New Game and Enter Legends Mode, two blanked rows in a row.
+
+### What the mod does now (`SkipMachine`, MainMenu.h)
+
+1. **Landed:** the highlight comes to a blanked row one row from the last; the way it went
+   (+1 / -1) and the next shown row that way are worked out from the sibling order (New Game
+   down: 2 presses to Load Game; Legends up: 2 to Start; Sign in down: 1 to Options).
+2. **Wait for the player:** no press until the player's own stick (past 0.2) and D-pad have
+   been let go for **60 ms** (the virtual pad notes the player's input apart from the mod's,
+   `input::LastPlayerNav`; flat, the arrow keys). A stick that stays past 0.2 for 1.5 s without
+   moving the menu is resting off centre: the press goes out then anyway.
+3. **Press:** the D-pad that way, held **100 ms** (at least 3 frames even at 30 fps).
+4. **Check:** the highlight must move one row that way within **300 ms** (seen: under 20 ms).
+   If it lands on another blanked row, the next press goes out once this one is let go (100 ms
+   held + 80 ms up). If it lands on a shown row: done.
+5. **A press that did not move it** is sent again: the D-pad twice, then the left stick pushed
+   full (in case the menu reads only the stick in VR). After 4 misses on one row it stops and
+   says so in the log.
+6. **The player moved it** (the highlight somewhere the press does not go): the skip starts
+   over from there (a blanked row: the new way; a shown row: done).
+7. **The confirm held back (VR):** while the highlight is on a blanked row, the game's A is kept
+   up; an A pressed then stays up until it is let go, so it never picks the row the cursor goes
+   on to either.
+
+The log, a title, up to 160 lines (the skip's and the corner's together):
+
+```
+mainmenu: rows: the cursor came to blanked "New Game" (down): 2 presses to "Load Game", once the player's stick and D-pad are let go
+mainmenu: rows: press 1: the D-pad Down, 212 ms after it came to "New Game"
+mainmenu: rows: the press moved it to blanked "Enter Legends Mode" in 9 ms
+mainmenu: rows: press 2: the D-pad Down, 171 ms after it came to "Enter Legends Mode"
+mainmenu: rows: the press moved it to "Load Game" in 8 ms: done
+```
+
+The "ms after it came" is how long the player's push was held (plus 60 ms); "in N ms" is the
+menu's reaction. A `did not move it` line means the menu does not take the press even with the
+stick let go: then the next step is the script's cursor.
+
+### The cursor's own field: not found [static]
+
+- The "menu" (type 0x46, vtable `+0x11602F0`) is not a menu class. Its vtable is the rows' and
+  the list's (`+0x1142260`) slot for slot, except the two type-id slots (+0x18, +0x20): a plain
+  UI group node with no state of its own for a selection.
+- The box's text colour +0x1FC: among the text box's own code (`+0x97A5D0..+0x97C5xx`) the
+  only store is the constructor's (`+0x97A5D0`: 0x14 bytes of default colours copied to +0x1FC
+  at `+0x97A741`); the layout reads them (`+0x97BD3F`). The text box's script properties sit
+  together in the registrar (`FONT_SIZE`, `SET_TEXT_DIRECT`, `HIGHLIGHT_COLOR`, `DIM_COLOR`,
+  ...), each with a getter and a setter; the colour is most likely set through one of those by
+  the title script [guess, medium; the setters were not traced].
+- So the selected index is most likely a variable of the title's script, not a native field
+  [static, medium]. Setting it needs the script VM's variables (not decoded); a live hardware
+  watch on one box's +0x1FC during a press would name the setter and its caller. The presses
+  stay, checked as above.
+
+## Options in the corner: Right and Left, fifth pass (bout 195)
+
+### What bout 195 shows [live, VR, the controller's stick]
+
+The owner pushed Down, Down, Up, Up, Down, Up, Down, Down, Down (`bout195_log.txt`, 22:38:22 to
+22:38:35). Each push the skip had to finish ended in `done`, with every press checked (0 to
+16 ms to move, no `did not move it`):
+
+| Push | The skip | The cursor ends on |
+|---|---|---|
+| Down | New Game -> Legends -> Load Game (2 presses) | Load Game |
+| Down | Sign in -> Options (1) | **Options** (corner) |
+| Up | Sign in -> Load Game (1) | Load Game |
+| Up | Legends -> New Game -> Start (2) | Start |
+| Down, Up, Down | as the first and the fourth | Load, Start, Load |
+| Down | Sign in -> Options (1) | **Options** |
+| Down | Play Credits -> Quit Game (1) | Quit Game |
+
+From Load Game, Quit Game took two pushes: Options, in the corner, was a stop between them.
+That is the "1 time too many from my count".
+
+### The owner's decision, and what the mod does (`CornerMachine`, `MenuNav`, MainMenu.h)
+
+1. **Up and Down visit only Start, Load Game and Quit Game.** The skip passes over Options as
+   it does the blanked rows, both ways: Load Game Down lands on Sign in, then 3 checked
+   presses (Options, Play Credits, Quit Game); Quit Game Up, 3 back. While the skip passes it,
+   A is held back on Options too.
+2. **Right** (the D-pad, or the left stick pushed mostly right past 0.5) from any of the three
+   rows jumps the cursor to Options: presses through the menu's order, the skip's way (each
+   one checked against the highlight, held 100 ms, 80 ms apart, again on a miss, the D-pad
+   twice then the stick, 4 misses and it lets go). It goes the way that does not wrap (the wrap
+   is only a guess from bout 190): **Start 5 presses down, Load Game 2 down, Quit Game 2 up**.
+   The skip waits while it runs (it would otherwise press on past the blanks and Options).
+3. **On Options** the cursor stays. **Left, Up or Down** brings it back to the row Right was
+   pushed on, the same way back (Start 5 up, Load Game 2 up, Quit Game 2 down). Right there
+   does nothing. **A opens Options**, as the game does (A is not held back there).
+4. **A Right during the skip** (the cursor on a blank row) waits up to 1.5 s for the skip to
+   finish, then goes from the row it arrived on.
+5. **Nothing lands on a blank row:** the presses go through blank rows only on the way (A held
+   back the whole jump and return), and never stop there.
+
+**What Right and Left do on the title without the mod:** not known. The title's handling is
+its script (no native code to read), and no bout pushed Right or Left on the title (bouts 188
+to 195 have none). So the mod keeps them from the game in VR, whatever they do:
+
+- **On the three rows:** the player's D-pad Left and Right, and the left stick when it is
+  pushed more sideways than up or down, are kept from the game (the virtual pad;
+  `input::HoldBackNav`, renewed every image while the title's list is up). A sideways push
+  that started then stays from the game until it is let go.
+- **While the cursor goes to Options, stays there, or comes back:** every way of the player's
+  stick and D-pad is kept from the game, so his push is never a second mover; the mod's own
+  presses go through. A push still held when the cursor is back stays from the game until it
+  is let go (so it does not then move the cursor on).
+- **After A on Options:** nothing is kept (the Options screen has the pad: its sliders use
+  Left and Right). The title's list has the pad again when a row next to Options lights: the
+  player is back on the title and moved the cursor (Down: Play Credits, then the skip on to
+  Quit Game; Up: Sign in, then Load Game). Left from Options after coming back from the
+  Options screen is the game's own (the mod does not know the screen is closed until a row
+  lights).
+- **Flat:** the arrow keys reach the game as well (a key cannot be held back). Right goes to
+  Options with arrow presses; Left on Options comes back; Up and Down on Options are the game's
+  own (the skip then carries the cursor past the blanks). Enter, Space, E or a click on
+  Options counts as opening it.
+
+**Off:** `options in place` (Options stays in its row and order: Up and Down visit it, Right
+and Left are the game's) or `skip 0` (no skip and no corner).
+
+The log (up to 160 lines a title with the skip's):
+
+```
+mainmenu: rows: Right on "Load Game": 2 presses through the menu's order to Options in the corner
+mainmenu: rows: corner press 1: the D-pad Down from "Load Game" (to "Options")
+mainmenu: rows: the corner press moved it to "Sign in to PlayStation" in 9 ms
+mainmenu: rows: corner press 2: the D-pad Down from "Sign in to PlayStation" (to "Options")
+mainmenu: rows: the corner press moved it to Options in 8 ms: on Options (A opens it; Left, Up or Down back to "Load Game")
+mainmenu: rows: back from Options: 2 presses to "Load Game"
+...
+mainmenu: rows: the corner press moved it back to "Load Game" in 8 ms: done
+```
+
+and from the virtual pad `input: the player's Right kept from the game (the title menu: the
+mod moves the cursor)` and `input: the player's stick and D-pad kept from the game (the title
+menu's cursor goes to or from Options)`.
+
+**A bug fixed on the way:** the highlight on Options (whose box is not known) was found only
+in the image the cursor came there; the next image it was "not clear". The fourth pass never
+pressed on from Options, so it did not matter; the fifth does (Options is passed over), so
+the cursor now stays known on Options until another row lights.
+
+**Risks:** the Options screen's own rows may change the title's box colours in a way that reads
+as a row next to Options lit; then Left and Right in the Options screen would be kept from the
+game (a slider would not move) until the player leaves it. Nothing in the logs shows the
+Options screen open on the title yet; the first headset check settles it.
+
 ## What `main_menu.txt` does
 
 With the file there, the hook goes in. It goes in the first time the file (or
@@ -177,38 +521,38 @@ keep Options            # take a default rule away
 defaults off            # start with no rules
 log 0                   # log only the labels that were changed
 probe                   # the title rows' memory in the log (see "Taking rows out")
+collapse 0              # blanked rows stay in place (default 1: taken out, the rest moved up)
+skip 0                  # the cursor may land on blanked rows (default 1: stepped past)
+options in place        # Options stays in its row (default: options corner)
+options at 1690 1020    # Options' text start, pixels of 1920 x 1080 from the top left
 ```
 
 The pure part is [`src/game/MainMenu.h`](../src/game/MainMenu.h), with `main_menu_selftest`
-(73 checks). The hook is [`src/game/MainMenuGame.cpp`](../src/game/MainMenuGame.cpp). Both
+(213 checks, with bout 195's pushes replayed on a simulated title, and Right and Left from each
+row). The hooks are in [`src/game/MainMenuGame.cpp`](../src/game/MainMenuGame.cpp). Both
 switches are in the launcher's dev list (`LauncherCore.h`) and in `tools/uninstall.ps1`.
 
-## What the title looks like now, and what is still a fallback
+## What the title looks like now
 
-With the defaults and a save, the title reads, top to bottom:
+With the defaults and a save (seen in bouts 193 and 195), top to bottom:
 
 ```
 START
-(blank)            New Game: picking it starts a new game
-(blank)            Enter Legends Mode: picking it enters Legends
 LOAD GAME
-(blank)            Sign in to PlayStation: picking it opens the PSN sign-in
-OPTIONS            (small)
-(blank)            Play Credits: picking it plays the credits
 QUIT GAME
+                                                   OPTIONS   (small, bottom right)
 ```
 
-- **Done as asked:** the words. Only Start, Load Game, Quit Game and a small Options are shown.
-  The pause menu is untouched.
-- **Fallback:** the four blank rows are still rows. Their spacing stays, the cursor can land on
-  them (the highlight brush shows on an empty row), and picking one does what the row did.
-  Options is smaller but in its place, not in a corner.
-- **Not done: cursor skipping.** The cursor is the title script's own state. No native
-  function moves it, and the rows have no native "enabled" flag (next section). Skipping rows
-  needs the field the probe finds. Faking it with extra Down presses would need to know where
-  the cursor is, which is the same field.
+- The four blanked rows (New Game, Enter Legends Mode, Sign in to PlayStation, Play Credits)
+  are off the screen, and the cursor steps past them, and past Options: Down goes Start ->
+  Load Game -> Quit Game -> (wraps) Start (fifth pass).
+- **Right** from Start, Load Game or Quit Game goes to OPTIONS in the corner; **Left** (or Up,
+  Down) goes back to the row it came from; A on Options opens it.
+- With no save, Start is New Game (renamed) at the top, and Continue is not there.
+- The pause menu is untouched (the title world only).
+- What is not exact is listed in "The rows, decoded from bout 190", at its end.
 
-## Taking rows out and Options to a corner (researched; the probe finds the rest)
+## Taking rows out and Options to a corner: the static research (second pass)
 
 What the static work found [static]:
 
@@ -241,7 +585,8 @@ So a row is removed by changing what the script lays out, which is not reachable
    "selected" flag or a menu index. A shown/visible flag is found the same way, by comparing a
    blank row's object with a kept one.
 
-The next step, once the probe's log is in:
+The next step, once the probe's log was in (done in the third pass, "The rows, decoded from
+bout 190"):
 
 - **remove a row:** set its visibility flag, or its "skip" flag if the layout honours one, then
   re-dirty the layout;
@@ -270,11 +615,17 @@ The owner's next request: from launch straight to Jin. It is separate from the a
 `auto_continue.txt` (empty is the defaults):
 
 ```
+how auto         # the game's own load of the newest save; else the press (native: only the
+                 # load, input: only the press)
 delay 2.5        # s after Continue shows (0.5 to 20)
-presses 2        # tries while the title is still up (1 to 5)
+presses 2        # tries while the title is still up (1 to 5); a queued load ends them
 gap 3            # s between tries (1 to 20)
 key enter        # flat: enter, space or e
 ```
+
+**Third pass:** the press is now the fallback. First the mod queues the game's own load (next
+section). Bout 191 pressed A twice, at 2.5 s and 5.5 s, because the title world stays loaded
+while the save loads. A second try now waits for the game's queue: a load there ends it.
 
 The log: `mainmenu: auto-continue: the title shows Continue ...`, `... confirm the Enter key
 (try 1 of 2)`, then `... done (the title is gone: loading; 1 press)`.
@@ -282,6 +633,100 @@ The log: `mainmenu: auto-continue: the title shows Continue ...`, `... confirm t
 **Risk:** a mouse hovering over another row may hold the selection there. GoT's menus follow
 the mouse only when it moves [guess], and any move cancels the press. If Enter is not the confirm key
 on this build, `key space` or `key e` changes it.
+
+## The game's load, called directly [static]
+
+The owner (after bout 191): auto-continue "pressed A twice; find it at the actual address and
+turn it inside out for the exact behaviour". Found on a copy of the exe (pefile and capstone):
+
+### The natives
+
+The script natives table (rows `{0, -1, ptr, hash, function}` at `+0x1991xxx`, the name hash
+`+0x4E0870`) has, next to NewGame, these names, matched by hash:
+
+| Native | Function | Calls | Does |
+|---|---|---|---|
+| `UserLoadSlot(slot)` | `+0xD091C0` | `+0x99A790` -> `+0x525BB0(flow, slot)` | queues a load of `slot` (request kind 5) |
+| `UserSaveSlot(slot)` | `+0xD090B0` | `+0x99A7B0` | the save side |
+| `UserLoad`, `UserSave` | `+0xD09050` | `+0x3A3F40` (an empty function) | nothing on PC |
+| `NewGame` | `+0xD09060` | `+0x9933C0` -> `+0x525C40` | request kind 2, slot -1 |
+| `NewGamePlus` | `+0xD090A0` | `+0x9933D0` -> `+0x525CB0` | kind 3 |
+| `AutoSaveGameState` | `+0xD08F40` | `+0x987250` | |
+| `WarpToCheckpoint` | `+0xD14910` | | |
+| `QuitGame` | `+0xD116F0` | | |
+| (unnamed) | `+0xD092B0` | `+0x525BE0(flow, slot)` | kind 6 with a slot |
+| (unnamed) | `+0xD092E0` | `+0x525C10(flow, slot)` | kind 2 with a slot |
+| (unnamed) | `+0xD093E0` | `+0x525C70(flow, slot)` | kind 3 with a slot |
+| (unnamed) | `+0xD10C80` | `+0x525CF0(flow, slot)` | kind 0xA with a slot |
+| (unnamed) | `+0xD09500` | `+0x51BB00(flow)` | "a request of kind 2..6 is queued" |
+
+- **The flow** is the game-wide object at `+0x1CF52B0` (the one NewGame used, "a game-wide
+  state object"). Its requests are at `+0x91300` (an array of pointers) and `+0x91308` (the
+  count). `+0x523630(flow, kind, &existed)` returns a queued request of that kind (state
+  `+0x2C` = 0) or makes a new one (0x70 bytes, kind at `+0x28`, slot at `+0x68` = -1): asking
+  twice queues one request.
+- **`+0x525BB0` QueueLoadSlot(flow, slot):** `if (slot != -1) +0x523630(flow, 5)->slot = slot`.
+  That is all the native does; the flow's update (`+0x531xxx`) then loads it.
+- **The slot number** (`+0x531060` makes the file name, `+0x517BC0` maps names back): **0 =
+  `auto`**, 1..10 = `backup_00..09`, **11 + N = `manual_NNNN`**, then `debug_N`; + `.sav`, in
+  `Documents\Ghost of Tsushima DIRECTOR'S CUT\<steam id>\` (Documents may be OneDrive's).
+- **The title's Continue** is a script handler (its name is not in the table's matched names).
+  The only native that queues a load is UserLoadSlot, so Continue is UserLoadSlot(the newest
+  slot) [guess, medium: which slot the script picks is not in native code]. The mod's new log
+  line shows the game's own pick: a hook on `+0x525BB0`'s entry logs every load the game
+  queues: `mainmenu: the game queues a load: slot 0 (auto.sav), the game's own (the title's
+  Continue or Load Game)`. One manual Start with `main_menu.txt` or `auto_continue.txt` there
+  confirms it.
+
+### What auto-continue does now (`auto_continue.txt`, `how auto` by default)
+
+1. Install checks (both switches): the native's bytes (`8B 12 48 8D 0D .. E9 ..`, its jump to
+   `+0x99A790`), the thunk's (`48 8D 0D <flow> E9 <+0x525BB0>`), the same flow from NewGame's
+   thunk, and the exact bytes of `+0x525BB0` (38), `+0x523630` (48) and `+0x51BB00` (61). If any
+   differs, the log says which and auto-continue presses the confirm as before.
+2. When the title shows Continue and the delay is over (2.5 s), on the game's thread, **once a
+   launch**: the queue is read (no request of kind 2..6 there, else nothing is queued), the
+   newest of `auto.sav` / `manual_NNNN.sav` (by last write; backups and copies are not slots)
+   of the one player folder with saves is found, and `+0x525BB0(flow, slot)` is called. The
+   queue is read again: the kind 5 request must be there. Log: `auto-continue: ... the game's
+   load of slot 0 (auto.sav, the newest save of player 7656...) is queued (how auto)`.
+3. If anything is missing (checks, more than one player folder, no save, the request not
+   there), it says why and **presses the confirm instead** (`how native`: nothing pressed).
+4. **The double press is fixed:** after a press, the next try waits for the queue. A load
+   request there means the press was taken: `done (the game took it: a load is queued)`. In
+   bout 191 the title world stayed loaded 6.5 s after the first press while the save loaded,
+   so the second try pressed into the loading screen.
+
+`auto_continue.txt`: `how auto|native|input` (new), with `delay`, `presses`, `gap`, `key` as
+before.
+
+**Risk:** the game thread. The call is made from the main view's SetPose, the thread the
+cutscene skip already writes the game's clock from; the script calls natives from the game's
+update [guess, medium that they are the same thread]. The request is a push to a small array
+that the flow reads on its update; calling it from another thread could race with the game's
+own push (none is made while the title waits).
+
+### A black-screen boot straight into the world as Jin (the owner's next step)
+
+What it would need, from the above:
+
+- **The load itself is solved:** `+0x525BB0(flow, slot)` with the newest slot loads the save
+  with no menu input. It can be queued as soon as the flow takes requests: the title world must
+  be loaded (`+0x59BF11` queues kind 7 when the title world is up and nothing is queued; the
+  load should come after that, so the mod's precondition stays "the title world is loaded and
+  the queue holds no kind 2..6").
+- **Hiding the title:** the title world (`ghost_title`) still loads and draws for the 2.5 s
+  plus the load. Options: (1) black the main view while the title world is loaded (the mod
+  already knows it, `+0x1E9C8`), e.g. by the floating screen's own fade or a black quad in the
+  compositor; (2) queue the load the first image the title world is up, without waiting for
+  the menu's intro (the delay to 0, gated on the queue being empty); (3) skip loading the title
+  world at all by having `+0x50FB20` (WarpForTitleWorld) not run: not safe, the boot set-up
+  (user profile, kind 7) happens there.
+- **The splash and logos** before the title are a movie (`SplashMovie`, `splash_pc`); skipping
+  them is separate.
+- So: (2) + (1) gives "black from the launcher until Jin": the mod's black view from the first
+  title image, the load queued then, and the black lifted at the first gameplay image (the
+  mod's `NoteImage(gameplay)`).
 
 ## The background: the beach instead of the katana in the grass
 
@@ -314,7 +759,7 @@ knocked out", with Start flowing from there into play with no cut. What was foun
   image, and the pause menu's rows cut down). It needs the probe's run first (the pause menu is
   a tab bar of Play, Feats, Map ..., with rows of its own), and the owner's yes on the design.
 
-## What the owner should check (flat screen)
+## What the owner should check (VR or flat, about a minute)
 
 1. Put `main_menu.txt` in the game folder with one line, `probe`. Start the game from the
    launcher and wait on the title menu.
@@ -338,3 +783,180 @@ knocked out", with Start flowing from there into play with no cut. What was foun
    ... confirm the Enter key (try 1 of 2)` and `... done (the title is gone: loading ...)`.
    Return to the title from the pause menu: nothing is pressed (`gameplay came first`).
 7. Without the files, the title is the game's again from the next time it is opened.
+
+## Straight to the title (`skip_splash.txt`, on with no file)
+
+The owner: "I wanna get rid of first blue splash, sony splash, and any intro video. I want it to
+load straight to the main menu." Build v1053.9.1110.1020. The work was static (pefile and
+capstone on a copy of the exe, ffprobe on a copy of the movie). The game was not run.
+
+### What plays at boot, in order
+
+Everything from the first image to the title is **one movie**,
+`movies/cutscene/splash_pc.webm`. It is VP9, 1920x1080, 29.97 fps and **24.0 s** long
+[static, ffprobe and its frames]:
+
+| Time in the movie | What shows | The owner's name for it |
+|---|---|---|
+| 0 to 5 s | "Sony Interactive Entertainment presents", white on black | |
+| 5 to 10 s | a blue montage (Jin, a Mongol, the PlayStation shapes in blue light) | "the first blue splash" |
+| 10 to 12 s | the PlayStation Studios logo | "the Sony splash" |
+| 12 to 17 s | Sucker Punch | |
+| 18 to 24 s | Nixxes | |
+
+- **No health or epilepsy notice** exists on PC. The boot's states have none (below). The
+  English text package has no "photosensitive", "epilep" or "seizure" text, and the exe has
+  none either [static].
+- **No intro or attract video** plays before the title. The title's background is a world
+  (`ghost_title`), not a video (see "The background"). The other movies are cutscenes,
+  tutorials and Legends videos, played in the game:
+  `movies/cinematic2d/` (14 `.webm`), `movies/cutscene/` (`splash_pc.webm`, `v_credits.webm`
+  and 29 story movies), `movies/tutorial/` (202), `movies/uifullscreen/` (5). All are
+  `.webm`. There are no `.bk2`, `.bik` or `.usm` files.
+- **No splash window before D3D.** The exe has three bitmaps: a 790x445 picture of Jin on
+  white and gold (resource 105) and two strips, which are used by the MFC dialogs (Nixxes'
+  settings and error boxes). None is blue, and none is drawn at a normal boot [static, guess
+  for when the dialogs show]. Before the movie the game draws about 1 s of black (the boot's
+  Start and BeginSound states, logged below). In the headset the launcher's pre-game shows
+  black until the game takes the headset.
+
+### The boot's state machine
+
+`SetState(boot, state)` is **`+0x5A2230`** and the per-frame update is **`+0x5A24F0`**. The
+state is `[boot + 0x30]`. The names are in a table at `+0x14A2810` [static, high]:
+
+| # | State | What it does |
+|---|---|---|
+| 0 | Pending | goes to Start |
+| 1 | Start | picks the movie's name in `[boot + 0x38]`. That is `"splash_pc"`, or `"v_sp_logo"` when `[+0x149C770 + 0x5C] == 2` (a platform value; the file is not on PC). It also covers the screen in black (`+0x7281F0` [guess]). Its update waits for the user (`[+0x149C824] != -1`) and starts the trophies and KickStarter steps (`+0x5A2450` on `boot + 0x48`) |
+| 2 | BeginSound | loads the sound banks (`+0x5B77A0`). Its update waits for them (`[+0x20B6C2C] == 3`), then **`mov edx, 3; call SetState`** at `+0x5A257C` |
+| 3 | SplashMovie | entry `+0x5A1FD0`: makes the movie (`+0x7A24B0`) into `[boot + 0x40]` and plays it (`+0x7A2880`), and makes an input context into `[boot + 0x58]`. Its update ends it when the movie is over (`+0xABCD60`), or on the game's own skip (input `0x33`, only when the byte `+0x1CF5359` is set) |
+| 4 | WaitAllSound | waits for the sound banks again (the same `[+0x20B6C2C] == 3`) |
+| 5 | WaitTrophies | waits for `[boot + 0x48] > 1` |
+| 6 | WaitKickStarter | waits for `[boot + 0x48] == 5` |
+| 7 | Finalize | removes the black cover (`+0x728150` [guess]), frees `[boot + 0x58]` (null is fine), then **WarpForTitleWorld** (`+0x50FB20`, the title) |
+| 8 | Done | |
+
+GoTFix ("Skip intro video", the only PC skip found besides replacing the file) turns
+Start's `je` at `+0x5A22D8` into a `jmp`. The name then becomes `"v_sp_logo"`, a movie that is
+not on PC, so the movie fails to load and the boot goes on [guess, from its patch]. "Fast Launch (Skip Startup
+Videos)" on GamePressure is a replacement `splash_pc.webm`. The game has no launch argument
+or config key for the intro. The exe's arguments are `-benchmark`, `-nolauncher`,
+`-noStreamline`, `-allowDRSVsync`, `-fsrDebugDraw`, `-pixelAspectRatio`,
+`-enablesteamoverlay`, `-disablesteamoverlay`, `-unlockReflexOptions` and
+`-disallowDLSSGOffInMenu`, and no string names a skip [static]. (`DISABLE_CAN_SKIP_INTRO`
+and `DisableSkipMovie` are script natives for the story's movies, not the boot.)
+Replacing the game's file is ruled out (no game-derived files, and the game's own files are
+never touched).
+
+### What the mod does
+
+**One redirect in the boot.** A mid hook on SetState's first instruction (`push rbx; sub
+rsp, 0x20`) changes the state asked for from **SplashMovie (3)** to **WaitAllSound (4)**. The
+movie is never made: no file is opened, nothing is decoded, and no input context is made.
+WaitAllSound, the trophies and KickStarter waits, and Finalize's title warp run as the game
+has them. Only BeginSound's update asks for state 3 (`+0x5A257C`). The other calls into
+SetState are Start, or "the next state" from 3, 5, 6 and 7.
+
+- **Checks** before the hook goes in: SetState's 68 bytes up to its jump (`+0x5A2230`), the
+  entries' jump table (`+0x5A2424`, state 3 at `+0x5A23BB` and 4 at `+0x5A2274`), state 3's
+  entry (`jmp +0x5A1FD0`), BeginSound's `mov edx, 3; call SetState`, and the name table's
+  fourth entry (`"SplashMovie"`). If one differs, no hook goes in and the log says
+  `splash: NOT available ...`. The splash then plays.
+- **The log** of every boot (on or off): a second mid hook on the update (`+0x5A24F0`, with
+  its own 58-byte check) logs each state as the boot reaches it, with the seconds since the
+  game's process started: `splash: boot state Finalize at 6.9 s since the launch (the title
+  world loads next)`. With the skip, there is also `splash: the boot asked for SplashMovie
+  after BeginSound: sent to WaitAllSound instead at ...`.
+- **`skip_splash.txt`** (a development switch; the launcher never writes it): no file, an empty
+  one, or `on` skips. **`off`** plays the splash. `#` starts a comment, and the last word wins.
+  The file is read once at start (the boot runs once). In **safe mode** the splash plays.
+- The pure part is [`src/game/SplashSkip.h`](../src/game/SplashSkip.h) (the file, the state
+  names, the redirect), with `splash_skip_selftest`. The hooks are
+  [`src/game/SplashSkipGame.cpp`](../src/game/SplashSkipGame.cpp). The switch is in the
+  launcher's dev list (`LauncherCore.h`, checked by `launcher_selftest`) and in
+  `tools/uninstall.ps1`.
+
+**With the rest of the mod at boot:** nothing else changes. The floating screen is placed in
+front at the start as before ("menu, map or loading"), and it shows the black, then the title.
+`main_menu.txt` acts on the title as before. `auto_continue.txt` waits 2.5 s from when
+Continue shows, which is now earlier. The movie hook (`patterns: movie player running`,
+used by the cutscene POV) no longer fires at boot.
+
+**What cannot be skipped:** nothing on the list. What is left is the boot's own waits
+(sound banks, the trophies and KickStarter steps) and the title world's load. These ran
+under the movie before; now they run on black.
+
+**Timing.** Bout of 2026-12-06 01:09 (the splash played): the ASI was in at 0.0 s, the game's
+first image at 4.2 s, the movie started at 5.2 s, and the title's labels were laid out at
+32.4 s. That is the movie's 24 s plus 3.2 s for the title world. With the skip, the title
+should show at about **8 to 12 s** after the ASI is in, about 10 to 14 s from the launch.
+This is a guess: the trophies and KickStarter waits ran hidden under the movie, so their own
+length is not known. The `splash: boot state ...` lines give the real numbers.
+
+### What the owner should check
+
+1. No file needed (on by default). Start the game from the launcher, flat or in the headset.
+2. **Expected:** black for a few seconds, then the title (the katana in the grass, the menu).
+   No Sony, no blue PlayStation montage, no Sucker Punch and no Nixxes logo. The sound of the
+   title plays as before.
+3. In `tsushimavr.log`:
+   - `splash: straight to the title: ON (no skip_splash.txt: the default) ...; the boot's
+     states logged: yes`;
+   - `splash: the boot asked for SplashMovie after BeginSound: sent to WaitAllSound instead at
+     N s since the launch`;
+   - `splash: boot state Finalize at N s ...` and `boot state Done at N s ...`;
+   - no `patterns: movie player running` line before the title.
+4. Pick Start: the game loads the save as before, and the pause menu, Options and Quit work.
+5. To check the way back: write `off` in `skip_splash.txt` in the game folder and start
+   again. The 24 s splash plays (`splash: straight to the title: off (skip_splash.txt says
+   off) ...` and `boot state SplashMovie ... (the boot movie plays: 24 s)`). Then delete the
+   file.
+1. Put `main_menu.txt` (empty) in the game folder, and no `auto_continue.txt` yet. Start the
+   game from the launcher and wait on the title.
+2. **Look:** START, LOAD GAME, QUIT GAME one under the other at the top left, no gaps, and a
+   small OPTIONS at the bottom right.
+3. **Down** 3 times, slowly, with short flicks of the stick (bout 195's way): Load Game, Quit
+   Game, Start. **One flick, one row**: Options is not a stop any more. **Up** 3 times: Quit
+   Game, Load Game, Start. Each flick lights the next shown row a moment (about 0.2 to 0.6 s)
+   after the stick is let go; Load Game to Quit Game lights OPTIONS in the corner for a moment
+   on the way. The highlight never stays on an empty place or on OPTIONS. Then once with the
+   D-pad (the right stick click held, VR), and once holding the stick down (the menu's own
+   repeat). Flat: move the mouse over where the blank rows were: nothing lights up.
+4. **Right and Left**, from each row (about 1 s each way):
+   - On **Start**, push the stick (or the D-pad) **Right**: the cursor goes to OPTIONS in the
+     corner (it lights LOAD GAME a moment on the way) and stays there. Push **Left**: back on
+     START.
+   - On **Load Game**, Right: OPTIONS. Then **Down** (not Left): back on LOAD GAME.
+   - On **Quit Game**, Right: OPTIONS. Then **Up**: back on QUIT GAME.
+   - On OPTIONS, Right again: nothing. On any row, Left: nothing.
+   - Right, then **A** on OPTIONS: the Options screen opens. Move around in it, change a
+     setting with Left and Right (a slider or a switch must move), then back out (B) to the
+     title, and push Down: the cursor goes to QUIT GAME.
+   - A pressed while the cursor is still moving does nothing (it is held back).
+5. Pick **Start**: it continues the save. The log lines to read:
+   - `mainmenu: rows: 8 rows under list ... (step 82): Continue (0, 287) -> (0, 287); New Game
+     (0, 205) -> (4000, 205); ...` (the plan), and no `left where the game put them` or `given
+     back` line;
+   - `mainmenu: rows: the cursor came to blanked "..." (down): N presses to "..."`, then
+     `press 1: the D-pad Down ...` and `the press moved it to ... in N ms`, ending in `done`
+     (no `did not move it` line); Load Game Down: `came to blanked "Sign in to PlayStation"
+     (down): 3 presses to "Quit Game"`, through `passed-over "Options"`;
+   - for Right: `Right on "...": N presses through the menu's order to Options in the corner`,
+     `corner press ...`, `the corner press moved it to Options ...: on Options`, then for Left
+     `back from Options: N presses to "..."` and `moved it back to "..." ...: done`; after A
+     on Options, `A on Options: the Options screen has the pad`, and after backing out and
+     Down, `"Play Credits" lit after Options`;
+   - `input: the player's Right kept from the game ...` once a push;
+   - `mainmenu: the game's load is there: ...`, then `mainmenu: the game queues a load: slot 0
+     (auto.sav), the game's own ...`: **the slot the title's Start (Continue) loads**.
+6. **Auto-continue:** add an empty `auto_continue.txt`, keep the mouse still, start from the
+   launcher. About 2.5 s after the menu shows, the save loads with no press. The log:
+   `auto-continue: ... the game's load of slot N (name, the newest save of player ...) is
+   queued (how auto)`, then `the game queues a load: slot N ..., the mod's auto-continue`. N
+   should be the slot step 5 showed for Start.
+7. If a row did not move, or the log says `the game puts "..." back`, send the log: then the
+   layout writes the places every frame, and the next step is the layout's own slots. If in
+   the Options screen Left or Right did not change a setting, send the log too (the risk in
+   "Options in the corner").
+8. Without the files, the title is the game's again (the rows go back at the next image).

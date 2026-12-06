@@ -259,6 +259,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"skip_probe.txt",  // the game's own skip, caught in the log (SkipProbe.h)
         L"main_menu.txt",  // the title menu cut down: Start, Load, Quit, Options small (docs/MAIN-MENU.md)
         L"auto_continue.txt",  // the title's Continue confirmed once a launch: straight to Jin (MAIN-MENU.md)
+        // Straight to the title menu, the boot movie (Sony, PlayStation Studios, Sucker Punch,
+        // Nixxes) never made: on with no file, "off" in it plays it (docs/MAIN-MENU.md).
+        L"skip_splash.txt",
         L"mushin_sound.txt",  // the focus's game sounds: event, RTPC and state IDs (docs/GAME-SOUND.md)
         L"sound_block.txt",  // the game's events the mod mutes: the attack warnings (docs/GAME-SOUND.md)
         L"skip_candidate.txt",  // hold A opens the pause menu for the game's own skip (CUTSCENE-SKIP.md)
@@ -268,6 +271,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"eye_anchor.txt", L"eye_sphere_hide.txt",  // the eye anchor: its numbers, and the head hidden by its sphere (docs/EYE-ANCHOR.md)
         L"unsupported_build.txt", L"view_patch.txt",
         L"native_stereo.txt",  // both eyes from the middle view and its depth (docs/NATIVE-STEREO.md)
+        L"game_depth.txt",     // the gadget meshes behind the game's surfaces (docs/GADGET-RENDER-PLAN.md)
         L"cutscene_dof.txt",  // the game's depth of field in Jin's eyes in cutscenes (SteadyRender.h)
         L"view_near.txt",  // the near plane of the mod's views, on at 15 cm without it (ViewNear.h)
         L"sneak.txt",  // the crouch keeper's numbers, on without it (docs/SNEAK.md)

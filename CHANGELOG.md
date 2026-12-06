@@ -6,6 +6,28 @@ has releases.
 
 ## [Unreleased]
 
+### Straight to the title menu: the boot movie is skipped (not tested in the game yet)
+
+- **Everything before the title was one 24 s movie**, `movies/cutscene/splash_pc.webm`:
+  "Sony Interactive Entertainment presents", the blue PlayStation montage, the PlayStation
+  Studios logo, Sucker Punch and Nixxes. There is no health or epilepsy notice on PC, no intro
+  or attract video, and no launch argument or config key for it (docs/MAIN-MENU.md, "Straight
+  to the title").
+- **The mod now skips it in the boot.** The game's boot state machine (`SetState` at
+  `+0x5A2230`) is sent from BeginSound to WaitAllSound instead of SplashMovie, so the movie
+  is never made. The sound, trophies and KickStarter waits and the title warp run as the game
+  has them. No game file is touched. The hook goes in only if the bytes match: SetState, its
+  jump table, the movie's entry, BeginSound's call and the state names. If they differ, the
+  splash plays.
+- **On with no file.** `off` in `skip_splash.txt` (a development switch, in the uninstall
+  script) plays the splash again. Safe mode plays it too.
+- **Every boot is logged** with its states and the seconds since the launch
+  (`splash: boot state Finalize at N s ...`). Measured with the splash: the title at 32 s
+  after the ASI is in. Expected now: about 8 to 12 s.
+- `src/game/SplashSkip.h` (pure, `splash_skip_selftest`: 54 checks) and
+  `src/game/SplashSkipGame.cpp`. `launcher_selftest` checks the switch is a development
+  switch, is read by the mod and is removed by the uninstall.
+
 ### The bow: the game's own shot ends the draw, grabs meant for the sword stay the sword's, the first nock is laid at once (not tested in the headset yet)
 
 - **The game shoots a drawn arrow by itself about 4.1 s after RT goes down** (bout 193 at
@@ -213,6 +235,32 @@ has releases.
   round the bow, bout 193's own hand poses (held at the string: nocks; the full draw: 52
   cm; mark 8, in front: drawn 0), and the grips with them. `arrow_nock_selftest`: the arrow
   in front of the bow is drawn 0, never negative.
+### Gadget counts are read again (not tested in the headset yet)
+
+- **A kunai, sticky bomb or smoke bomb Jin has none of is hidden and cannot be taken, now for
+  real.** Bout 202's log said `gadgets: Jin's gadget counts NOT found (other bytes)`, so every
+  gadget was shown. The address was right; the check was not: it compared the count setter's
+  bytes at `+0x52C9C9`, and the mod's own arrow count hook (`+0x52C9D1`, always installed for
+  `infinite_arrows.txt`) had already put its jump inside them, so it could never pass.
+- **The counts' path now comes from the game's own count getter** (`CRAFT_ITEM_COUNT_CUR`,
+  `+0x8E3B80`, the one the HUD's gadget counter reads through): the inventory, the bank getter
+  (`+0x523B70`), the save-slot byte and the count's place are followed from its code, at its
+  place or else by its signature (`src/game/GadgetCounts.h`). The mod does not hook any of it.
+  Same dword as before: `[+0x1CF52B0 + bank + 8 + kind*4]`, kunai 15, smoke 16, sticky 17.
+- **Unknown means shown** stays: a path not found or a count that cannot be read is -1, shown.
+- **Logs:** `gadgets: Jin's gadget counts found through the game's count getter +0x8E3B80 (at
+  its place): ...` at the start; `gadgets: counts (first read|on load|changed): kunai N, sticky
+  bomb N, smoke bomb N (the save-slot byte B, the bank +0x...)` on the first read, each load
+  and each change.
+- **`gadget_probe.txt`**: when it goes on and at each load, a table of every candidate for
+  craft items 0 to 18: all three banks, the getter's (the HUD's), the horse's share and Jin's
+  most (0: not his yet). One session settles where a count lives.
+- **Bout 202's kunai**: all three banks read 0, and the game would not select the kunai. Its
+  choice looks at the tool's ability, not the count, so this fits a Jin who has not learned the
+  kunai yet; the probe's "his most" will tell.
+- `gadget_counts_selftest` (new, 47 checks): the path on this build's bytes and a moved copy,
+  other bytes anywhere along it, the signature, unknown means shown, and when the counts are
+  logged. `CraftCountGet` and `CraftBankGet` added to `docs/SIGNATURES.md`.
 
 ### The easy nock (not tested in the headset yet)
 

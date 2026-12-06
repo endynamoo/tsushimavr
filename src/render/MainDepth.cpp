@@ -15,11 +15,14 @@ namespace tsv::maindepth {
 namespace {
 
 std::wstring g_dir;
-bool g_hooks = false;  // native_stereo.txt was there at start
+bool g_hooks = false;          // native_stereo.txt or game_depth.txt was there at start
+bool g_stereoAtStart = false;  // native_stereo.txt was
 
 std::mutex g_settingsMutex;
 nativestereo::Settings g_settings;  // under g_settingsMutex
-std::atomic<bool> g_copyWanted{false};
+gamedepth::FileSettings g_gameDepth;  // under g_settingsMutex
+std::atomic<bool> g_copyWanted{false};    // native stereo's
+std::atomic<bool> g_depthWanted{false};   // game_depth.txt's
 std::atomic<uint64_t> g_lastPoll{0};
 
 std::atomic<uint64_t> g_lastCopyTick{0};
@@ -191,8 +194,8 @@ void STDMETHODCALLTYPE HookClearDepth(ID3D12GraphicsCommandList* self,
     }
 }
 
-std::string ReadSwitch(bool* there) {
-    const std::wstring path = g_dir + nativestereo::kSwitchFile;
+std::string ReadSwitch(bool* there, const wchar_t* name = nativestereo::kSwitchFile) {
+    const std::wstring path = g_dir + name;
     *there = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
     if (!*there) return {};
     std::ifstream file(path, std::ios::binary);
@@ -206,7 +209,7 @@ void Apply(const nativestereo::Settings& s, bool log) {
         std::lock_guard lock(g_settingsMutex);
         g_settings = s;
     }
-    g_copyWanted.store(g_hooks && s.there && s.stateKnown, std::memory_order_release);
+    g_copyWanted.store(g_stereoAtStart && s.there && s.stateKnown, std::memory_order_release);
     if (log) {
         Log("native stereo: %s; depth_state=%s0x%X grid=%d edge=%.2f ipd_scale=%.2f show_holes=%d "
             "copy=%s%s",
@@ -216,7 +219,7 @@ void Apply(const nativestereo::Settings& s, bool log) {
             s.there && !s.stateKnown
                 ? ": no depth_state= line, so no depth is copied and nothing changes "
                   "(docs/NATIVE-STEREO.md: the barrier trace gives it)"
-                : (s.there && !g_hooks ? ": it was not there at start, so its hooks are not "
+                : (s.there && !g_stereoAtStart ? ": it was not there at start, so its hooks are not "
                                          "installed (restart the game)"
                                        : ""));
     }
@@ -228,19 +231,77 @@ bool SameSettings(const nativestereo::Settings& a, const nativestereo::Settings&
            a.showHoles == b.showHoles && a.copyByBuffer == b.copyByBuffer;
 }
 
+bool SameDepth(const gamedepth::FileSettings& a, const gamedepth::FileSettings& b) {
+    return a.depth.on == b.depth.on && a.depth.biasCm == b.depth.biasCm &&
+           a.depth.nearCm == b.depth.nearCm && a.depth.farCm == b.depth.farCm &&
+           a.state == b.state && a.byBuffer == b.byBuffer;
+}
+
+void ApplyDepth(const gamedepth::FileSettings& d, bool log) {
+    {
+        std::lock_guard lock(g_settingsMutex);
+        g_gameDepth = d;
+    }
+    g_depthWanted.store(g_hooks && d.depth.on, std::memory_order_release);
+    if (log) {
+        Log("game depth: %s; depth_state=0x%X%s bias %.1f cm, near %.1f, far %.0f, copy=%s%s",
+            d.depth.on ? "game_depth.txt is there: the gadget meshes hide behind the game's "
+                         "surfaces"
+                       : "off (no game_depth.txt)",
+            d.state, d.state == gamedepth::kMeasuredState ? " (measured, draw_trace_2)" : "",
+            d.depth.biasCm, d.depth.nearCm, d.depth.farCm, d.byBuffer ? "buffer" : "direct",
+            d.depth.on && !g_hooks ? ": it was not there at start, so its hooks are not "
+                                     "installed (restart the game)"
+                                   : "");
+    }
+}
+
 }  // namespace
 
 void Init(const std::wstring& dir) {
     g_dir = dir;
     bool there = false;
     const std::string text = ReadSwitch(&there);
-    g_hooks = there;
+    bool depthThere = false;
+    const std::string depthText = ReadSwitch(&depthThere, gamedepth::kSwitchFile);
+    g_stereoAtStart = there;
+    g_hooks = there || depthThere;
     Apply(nativestereo::Parse(there, text), there);
+    ApplyDepth(gamedepth::ParseFile(depthThere, depthText), depthThere);
     g_lastPoll.store(GetTickCount64(), std::memory_order_relaxed);
 }
 
 bool HooksOn() {
     return g_hooks;
+}
+
+bool StereoAtStart() {
+    return g_stereoAtStart;
+}
+
+gamedepth::FileSettings GameDepth() {
+    std::lock_guard lock(g_settingsMutex);
+    gamedepth::FileSettings d = g_gameDepth;
+    d.depth.on = d.depth.on && g_hooks;
+    return d;
+}
+
+bool CopyState(uint32_t* state, bool* byBuffer) {
+    if (g_copyWanted.load(std::memory_order_acquire)) {
+        std::lock_guard lock(g_settingsMutex);
+        if (g_settings.stateKnown) {
+            *state = g_settings.depthState;
+            *byBuffer = g_settings.copyByBuffer;
+            return true;
+        }
+    }
+    if (g_depthWanted.load(std::memory_order_acquire)) {
+        std::lock_guard lock(g_settingsMutex);
+        *state = g_gameDepth.state;
+        *byBuffer = g_gameDepth.byBuffer;
+        return true;
+    }
+    return false;
 }
 
 void HookDevice(ID3D12Device* device) {
@@ -301,14 +362,26 @@ void Poll() {
         changed = !SameSettings(s, g_settings);
     }
     if (changed) Apply(s, true);
+    bool depthThere = false;
+    const std::string depthText = ReadSwitch(&depthThere, gamedepth::kSwitchFile);
+    const gamedepth::FileSettings d = gamedepth::ParseFile(depthThere, depthText);
+    bool depthChanged = false;
+    {
+        std::lock_guard lock(g_settingsMutex);
+        depthChanged = !SameDepth(d, g_gameDepth);
+    }
+    if (depthChanged) ApplyDepth(d, true);
     // Once every 10 s while on: how the copies go.
     static std::atomic<uint64_t> lastReport{0};
-    if (s.there && now - lastReport.load(std::memory_order_relaxed) >= 10000) {
+    if ((s.there || d.depth.on) && now - lastReport.load(std::memory_order_relaxed) >= 10000) {
         lastReport.store(now, std::memory_order_relaxed);
-        Log("native stereo: copies=%llu misses=%llu main depth %s, %s",
+        Log("%s: copies=%llu misses=%llu main depth %s, %s",
+            s.there ? "native stereo" : "game depth",
             static_cast<unsigned long long>(g_copies.load()),
             static_cast<unsigned long long>(g_misses.load()),
-            g_mainSeen.load() ? "found" : "not found yet", Active() ? "ACTIVE" : "not active");
+            g_mainSeen.load() ? "found" : "not found yet",
+            s.there ? (Active() ? "ACTIVE" : "not active")
+                    : "the gadget meshes read it");
     }
 }
 
@@ -318,7 +391,8 @@ nativestereo::Settings Current() {
 }
 
 bool CopyWanted() {
-    return g_copyWanted.load(std::memory_order_acquire);
+    return g_copyWanted.load(std::memory_order_acquire) ||
+           g_depthWanted.load(std::memory_order_acquire);
 }
 
 ID3D12Resource* Acquire(uint32_t width, uint32_t height) {
@@ -339,7 +413,7 @@ void NoteCopy(bool copied) {
 }
 
 bool Active() {
-    return CopyWanted() &&
+    return g_copyWanted.load(std::memory_order_acquire) &&
            GetTickCount64() - g_lastCopyTick.load(std::memory_order_relaxed) <= 1000;
 }
 

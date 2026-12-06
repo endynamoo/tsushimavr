@@ -393,7 +393,14 @@ void RefreshBlock(uint64_t now, bool force) {
 }
 
 // The hooks: whether the game's post of `event` is dropped. Any thread; counts it.
+std::atomic<uint64_t> g_quietUntil{0};  // QuietFor: every event dropped until then (the menu skip)
+std::atomic<uint32_t> g_quietDropped{0};
+
 bool DropEvent(uint32_t event, const char* how, uint32_t caller) {
+    if (GetTickCount64() < g_quietUntil.load(std::memory_order_relaxed)) {
+        g_quietDropped.fetch_add(1, std::memory_order_relaxed);
+        return true;  // the mod's own menu presses make no sound (the owner, bout 197)
+    }
     const BlockList* list = g_block.load(std::memory_order_acquire);
     if (!list || !Blocked(*list, event)) return false;
     bool first = false;
@@ -829,6 +836,12 @@ void Stop() {
     g_probeOn.store(false, std::memory_order_relaxed);
     g_blockHooks = false;
 }
+
+void QuietFor(unsigned ms) {
+    g_quietUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
+
+uint32_t QuietDropped() { return g_quietDropped.load(std::memory_order_relaxed); }
 
 void Tick() {
     if (!g_started.load(std::memory_order_relaxed)) return;

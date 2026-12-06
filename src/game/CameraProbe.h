@@ -66,10 +66,16 @@ bool GetEyePose(EyePose* out);
 int QuickFireTool(int want);
 
 // infinite_arrows.txt "all": a gadget taken from Jin's body with none left gets one, so RB can
-// throw it (bout 104: the kunai count was 0, and the game never took the tool). Only when
-// Jin's count reads 0 in every bank (RE-NOTES.md "Arrows, darts and bombs in the inventory"),
-// so a bank the game might be using instead is never written. `item`: TorsoGadgets.h Item.
+// throw it (bout 104: the kunai count was 0, and the game never took the tool). Written in
+// Jin's own bank, the one the game's setter picks (InfiniteArrows.h CountAt), and only when
+// it reads 0. `item`: TorsoGadgets.h Item.
 bool TopUpGadget(int item);
+
+// How many of a gadget Jin has now (`item`: TorsoGadgets.h Item; the kunai, the sticky and
+// the smoke bomb are counted), read live from the inventory every call. -1: not counted, not
+// readable on this build, or infinite_arrows.txt "all" with none left (still shown). 0: none
+// left, so it is neither drawn nor taken (TorsoGadgets.h OnHim).
+int GadgetCount(int item);
 
 // Jin's saved quick-fire choice as it is (the tool the game makes his and RB throws), or -2
 // if it cannot be read. `want` 0 to 30 then writes it over; -1 only reads.
