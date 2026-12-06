@@ -235,7 +235,7 @@ void TestBlockList() {
     Check("block: nothing muted with no file while the defaults are empty",
           !kDefaultBlocked.empty() || !Blocked(none, 0x12345678u));
     Check("block: no hooks without the file while the defaults are empty",
-          BlockHooksWanted(false) == !kDefaultBlocked.empty());
+          BlockHooksWanted(false));  // always, for QuietFor (bout 197)
     Check("block: hooks with the file", BlockHooksWanted(true));
 
     const BlockList b = ParseBlockList(
