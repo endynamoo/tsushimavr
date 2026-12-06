@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.329** · Total working hours: **99** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.420** · Total working hours: **99** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 ## The open alpha is released: v0.1.263
 
