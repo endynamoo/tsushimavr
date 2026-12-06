@@ -954,7 +954,7 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
     vrbow::DrawOutput draw;
     draw.stage = out.stage;
     draw.holdRT = out.holdRT;
-    draw.apart = out.apart;
+    draw.apart = out.draw;  // with the grips the draw, behind the bow only (BowNock.h)
     draw.tension = out.tension;
     draw.loosed = out.loosed;
     draw.heldMs = out.heldMs;
@@ -982,7 +982,9 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
     SteerAndFeelBow(pad, config, draw, out.event == bowgrips::Event::None, stickX, stickY, now);
 
     const float cm = out.apart * 100.0f;
+    const float drawn = out.draw * 100.0f;  // from the rest, behind the bow (DrawLength)
     const bowgrips::Reaches& r = in.reach;
+    const bownock::Config& nk = gripConfig.nock;
     // A refused take near the thing (or where nothing is measured): said, and a double buzz.
     const auto refused = [&](int hand, const char* grip, const char* thing,
                              const bowgrips::Reach& at, float reach) {
@@ -1042,9 +1044,10 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
         case bowgrips::Event::ArrowMissed:
             if (gripConfig.quiver == bowgrips::Quiver::None) {
                 Log("bow: NOCK MISSED: RG pressed with hands %.0f cm apart: not at the string "
-                    "(within %.0f cm of the rest and %.0f deg of square nocks; snap %d)", cm,
-                    (gripConfig.nock.snap ? gripConfig.nock.zone : config.nockRadius) * 100.0f,
-                    gripConfig.nock.angle, gripConfig.nock.snap ? 1 : 0);
+                    "(within %.0f cm of the string, %.0f behind the rest, and %.0f deg of "
+                    "square nocks; snap %d)", cm,
+                    (nk.snap ? nk.string : config.nockRadius) * 100.0f, nk.brace * 100.0f,
+                    nk.angle, nk.snap ? 1 : 0);
                 PulseHand(1, 0.5f, 25000000);
                 secondBuzz[1] = now + 90;
             } else {
@@ -1054,11 +1057,16 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
         case bowgrips::Event::Nocked:
             // The lock: a clear tick in both hands (bow_nock.txt; it was 0.35 and 0.2 for
             // 15 ms, the right hand's hard to tell from the quiver's).
-            if (gripConfig.nock.snap) {
-                Log("bow: nocked, hands %.0f cm apart, the arrow %.0f cm from the rest (within "
-                    "%.0f snaps), %.0f deg off square to the bow (within %.0f); the draw starts "
-                    "at %.0f cm", cm, out.nockCm, gripConfig.nock.zone * 100.0f, out.nockAngle,
-                    gripConfig.nock.angle, out.drawFrom * 100.0f);
+            if (out.nockString) {
+                Log("bow: nocked at the string: the arrow hand %.1f cm from the string (within "
+                    "%.0f snaps), %.1f from the nocking point (%.0f cm behind the rest), %.0f cm "
+                    "behind the bow, %.0f deg off square to it (within %.0f); hands %.0f cm "
+                    "apart, drawn %.0f; the draw starts at %.0f cm", out.nockCm,
+                    nk.string * 100.0f, out.nockPointCm, nk.brace * 100.0f, out.nockBehindCm,
+                    out.nockAngle, nk.angle, cm, drawn, out.drawFrom * 100.0f);
+            } else if (nk.snap) {
+                Log("bow: nocked, hands %.0f cm apart (the bow's turn not known: the old %.0f "
+                    "cm between the hands)", cm, config.nockRadius * 100.0f);
             } else {
                 Log("bow: nocked, hands %.0f cm apart (snap 0: within %.0f), %.0f deg off "
                     "square to the bow", cm, config.nockRadius * 100.0f, out.nockAngle);
@@ -1067,36 +1075,44 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
             PulseHand(0, 0.6f, 25000000);
             break;
         case bowgrips::Event::NockRefused:
-            Log("bow: NOCK MISSED: the arrow %.0f cm from the rest (within %.0f) but %.0f deg off "
-                "square to the bow (within %.0f takes it): along the stave", out.nockCm,
-                gripConfig.nock.zone * 100.0f, out.nockAngle, gripConfig.nock.angle);
+            Log("bow: NOCK MISSED: the arrow hand %.1f cm from the string (within %.0f), %.1f "
+                "from the nocking point, %.0f cm behind the bow, but %.0f deg off square to it "
+                "(within %.0f takes it): far along the string", out.nockCm, nk.string * 100.0f,
+                out.nockPointCm, out.nockBehindCm, out.nockAngle, nk.angle);
             break;
         case bowgrips::Event::Drawing:
-            Log("bow: drawn %.0f cm: RT down", cm);
+            Log("bow: drawn %.0f cm: RT down (hands %.0f cm apart)", drawn, cm);
             PulseHand(1, 0.25f, 10000000);
             break;
         case bowgrips::Event::Full:
-            Log("bow: drawn %.0f cm: full draw", cm);
+            Log("bow: drawn %.0f cm: full draw (hands %.0f cm apart)", drawn, cm);
             PulseHand(1, 0.7f, 20000000);
             PulseHand(0, 0.5f, 20000000);
             break;
         case bowgrips::Event::Loose:
-            Log("bow: RG let go: loosed at %.0f cm, tension %.2f (most), RT held %llu ms%s", cm,
-                out.loosed, static_cast<unsigned long long>(out.heldMs),
+            Log("bow: RG let go: loosed at %.0f cm, tension %.2f (most), RT held %llu ms%s",
+                drawn, out.loosed, static_cast<unsigned long long>(out.heldMs),
                 out.holdRT ? ", kept down to the least hold" : "");
             PulseHand(1, 1.0f, 50000000);
             PulseHand(0, 0.4f + 0.5f * out.loosed, 70000000);
             break;
         case bowgrips::Event::LetDown:
-            Log("bow: RG let go: let down at %.0f cm (not drawn past %.0f): no shot", cm,
-                config.drawStart * 100.0f);
+            Log("bow: RG let go: let down at %.0f cm (not drawn past %.0f): no shot", drawn,
+                out.drawFrom * 100.0f);
             break;
         case bowgrips::Event::Dropped:
-            if (out.bow && out.nockCm >= 0.0f) {
+            if (out.bow && out.nockCm >= 0.0f && out.nockString) {
                 Log("bow: NOCK MISSED: RG let go of the arrow before it was nocked (hands %.0f "
-                    "cm apart; the nearest it came was %.0f cm from the rest, %.0f deg off "
-                    "square to the bow; within %.0f cm and %.0f deg nocks)", cm, out.nockCm,
-                    out.nockAngle, gripConfig.nock.zone * 100.0f, gripConfig.nock.angle);
+                    "cm apart; the nearest it came was %.1f cm from the string, %.1f from the "
+                    "nocking point, %.0f cm %s the bow, %.0f deg off square to it; within %.0f "
+                    "cm of the string, behind the bow, and %.0f deg nocks)", cm, out.nockCm,
+                    out.nockPointCm, std::fabs(out.nockBehindCm),
+                    out.nockBehindCm > 0.0f ? "behind" : "IN FRONT OF", out.nockAngle,
+                    nk.string * 100.0f, nk.angle);
+            } else if (out.bow && out.nockCm >= 0.0f) {
+                Log("bow: NOCK MISSED: RG let go of the arrow before it was nocked (hands %.0f "
+                    "cm apart; the nearest it came was %.0f cm from the bow hand; within %.0f "
+                    "nocks)", cm, out.nockCm, config.nockRadius * 100.0f);
             } else {
                 Log("bow: RG let go of the arrow before it was nocked (hands %.0f cm apart%s)",
                     cm, out.bow ? "" : ", the bow not held");
@@ -1109,7 +1125,8 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
     if ((out.stage == vrbow::Stage::Drawing || out.stage == vrbow::Stage::Full) &&
         out.event == bowgrips::Event::None && now - drawnLog >= 500) {
         drawnLog = now;
-        Log("bow: drawn %.0f cm, tension %.2f", cm, out.tension);
+        Log("bow: drawn %.0f cm, tension %.2f%s", drawn, out.tension,
+            drawn <= 0.0f && cm > 10.0f ? " (the hand is not behind the bow: no draw)" : "");
     }
     if (out.holdRT != wasRT) {
         if (!out.holdRT) {

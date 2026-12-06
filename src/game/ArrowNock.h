@@ -191,12 +191,14 @@ inline float SoftLimit(float angle, float limit) {
 struct Line {
     float dir[3] = {};     // unit, from the nock through the rest: where the arrow flies
     float nock[3] = {};    // where the nock is: the hand, or where it is along a limited line
-    float depth = 0.0f;    // cm from the nock to the rest along the line: the draw
+    float depth = 0.0f;    // cm from the nock to the rest along the line: the draw, never
+                           // below 0 (a hand in front of the bow: `front`, the nock on the rest)
     float off = 0.0f;      // radians the hand's own line is off the bow's (0 if not known)
     float pivot = 0.0f;    // radians the arrow is off the bow's line, after the limit
     bool limited = false;  // the hand's line is past where the limit starts to ease
     bool onBow = false;    // the bow's line was known
     bool shortLine = false;  // the nock was within kShortLine of the rest: on the bow's line
+    bool front = false;    // the hand was in front of the rest along the line: drawn 0
 };
 
 // The arrow from the nock `hand` through `rest`, turned toward the bow's own line `bow` (a
@@ -250,6 +252,13 @@ inline bool Pivot(const float rest[3], const float hand[3], const float* bow, fl
     }
     const float back[3] = {rest[0] - hand[0], rest[1] - hand[1], rest[2] - hand[2]};
     line.depth = Dot(back, line.dir);
+    // A hand in front of the bow draws nothing (bout 193: "drawn -21 cm along its line", the
+    // arrow shown backward through the bow): the nock stays on the rest until the hand is back
+    // behind it, and the line is measured afresh from there each image.
+    if (line.depth < 0.0f) {
+        line.front = true;
+        line.depth = 0.0f;
+    }
     for (int k = 0; k < 3; ++k) {
         line.nock[k] = rest[k] - line.dir[k] * line.depth;
     }
