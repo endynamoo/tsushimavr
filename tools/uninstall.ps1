@@ -125,7 +125,7 @@ $names = @(
     'first_person_cameras.txt', 'guard_break.txt', 'guard_react.txt', 'hit_kind.txt',
     'hit_log.txt', 'hit_tag.txt', 'horse_call.txt', 'horse_gaze_steer.txt', 'melee_tags.txt',
     'pair_react.txt', 'parry_swing.txt', 'parry_timing.txt', 'plan_probe.txt',
-    'react_browse.txt', 'react_solo.txt', 'record_states.txt', 'ride_camera.txt', 'camera_legacy.txt', 'eye_anchor.txt', 'eye_sphere_hide.txt', 'sneak.txt',
+    'react_browse.txt', 'react_solo.txt', 'record_states.txt', 'ride_camera.txt', 'camera_legacy.txt', 'eye_anchor.txt', 'eye_sphere_hide.txt', 'sneak.txt', 'lean_body.txt',
     'ride_steer.txt', 'draw_trace.txt', 'native_stereo.txt', 'standoff_probe.txt', 'reins.txt', 'no_rein_mount.txt', 'rein_mount.txt', 'gadget_probe.txt', 'fake_guard.txt', 'fake_events.txt', 'pair_trace.txt', 'enemy_dodge.txt', 'guard_window_block.txt', 'wave_trace.txt', 'dxbc_shaders.txt',
     'blade_layers.txt',
     # diagnostics of the launcher's Debug tab (docs/DEBUG-TOOLS.md), and what they record

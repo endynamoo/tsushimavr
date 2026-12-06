@@ -457,6 +457,19 @@ set_target_properties(sneak_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the spine lean's limit, fade and ease and the eye's guard
+# (src/game/LeanBody.h, docs/LEAN-AND-BODY.md). Run:
+#   build\bin\lean_body_selftest.exe
+add_executable(lean_body_selftest tests/lean_body_selftest.cpp)
+target_include_directories(lean_body_selftest PRIVATE src)
+target_compile_options(lean_body_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(lean_body_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(lean_body_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the view in the game's own moves (header only). Run:
 #   build\bin\move_view_selftest.exe
 add_executable(move_view_selftest tests/move_view_selftest.cpp)

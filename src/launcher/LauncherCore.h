@@ -268,6 +268,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"cutscene_dof.txt",  // the game's depth of field in Jin's eyes in cutscenes (SteadyRender.h)
         L"view_near.txt",  // the near plane of the mod's views, on at 15 cm without it (ViewNear.h)
         L"sneak.txt",  // the crouch keeper's numbers, on without it (docs/SNEAK.md)
+        L"lean_body.txt",  // the spine lean's limit and fade, and the eye's guard, on without it (docs/LEAN-AND-BODY.md)
     };
     return all;
 }
