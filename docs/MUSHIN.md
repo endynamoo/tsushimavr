@@ -159,8 +159,9 @@ the slowdown he escapes (1, the default: his real speed; 0.5: halfway; 0: off).
 (X) and his dodges play at his normal speed; the enemies, arrows and the world stay slowed.
 Combat pace (CombatPace.h) judges his steps in real time, so it now acts as outside the focus.
 A perfect parry inside the focus still slows him with the world (the clock takes the least
-slot, 0.1). Not known [guess]: whether the cloth and hair of his body, and the game's physics
-of his sword in a hit, follow the dilation; whether a game's paired move (a finisher) desyncs
+slot, 0.1). His cloth does not follow the dilation (found later: `+0x57E080` has no
+`+0x9A92B0`), so the layers give it the same factor (below, "Layers"). Not known [guess]:
+whether the game's physics of his sword in a hit follows the dilation; whether a game's paired move (a finisher) desyncs
 with him at x10 and his foe at x0.1 (the Mushin strike is one: watch it).
 
 Log: `Mushin: Jin at real speed: his own time x10.00 against the world's x0.10 (the game's time
@@ -251,6 +252,118 @@ then try each with `breath`.
 | `rise <s>`, `hold <s>`, `ease <s>` | 0.5, 4, 3 | 0 to 30 |
 | `breath <hex>` (the effect's 64-bit ID) | none | |
 | `mouth <forward> <down>` (cm from the eyes) | 12 9 | 0 to 50 |
+| `hold fixed` (the hold does not wait for the focus's end) | the hold lasts while the focus is on | |
+| `swirl <s>` (one turn of the wind round Jin; `swirl 0` or `swirl off`: none) | 1.5 | 0.2 to 30 |
+| `leaves <hex>` (an effect for the ring; up to 4) | none | |
+| `leaves every <s>` (the ring's spawns) | 0.15 | 0.03 and up |
+| `radius <m>` (the ring round Jin) | 3 | 0.5 to 20 |
+| `ring <m>` (the ring below the eyes) | 1 | 0 to 3 |
+
+### The swirl, the leaves' ring and a held gust (after bout 207, UNTESTED IN GAME)
+
+The owner (bout 207): "Wind look good but we need more magic, maybe spin leaves and the
+environment around us like a tornado."
+
+- **The swirl.** While the gust runs, the world's wind direction turns round Jin from his gaze,
+  one turn every `swirl` (1.5) real seconds, at the gust's speed and gusts: the grass and the
+  trees swing in a circle. The world's wind is one direction, so this is the whole world's wind
+  going round, not a vortex at Jin. While the swirl runs the direction is not blended with the
+  game's (a blend toward a way that goes round would flip at the far side): it takes the gaze at
+  the gust's first frame and leaves it at its last, both when the speed is the game's own.
+- **The held gust.** The hold lasts at least `hold` (4 s) and as long as the focus is on
+  (`mushin::Active()`), then eases back over `ease`: a toggled Mushin keeps its wind until it is
+  turned off. `hold fixed` brings back the fixed hold. The gust's timing (rise, hold, ease,
+  swirl) is in real milliseconds (GetTickCount64), never the game's slowed clock: checked.
+- **The leaves' ring.** Every `leaves every` while the gust is at least half, three of the
+  game's effects are spawned round Jin (`radius` away, `ring` below the eyes, a third of a turn
+  apart) at the swirl's angle, so the ring turns with the wind (`TriggerAt +0x5B5C70`, bytes
+  checked, SEH-guarded, the game's thread). **No leaf effect's ID is known yet**, so it is off
+  until `leaves <hex>` names one. Static search (build 1110.1020): the guiding wind's leaves are
+  persistent particle systems at `wind+0xC0`, `+0xC8`, `+0xD0` (`+0x968460`; `+0x93F0B0` places
+  `+0xD0`, `+0x74CA70` sets a float parameter `0x8EC6BFF6B61907D0`), assigned from data: no ID
+  in code. The effect IDs that are in code (`+0x5B4600` Spawn callers) are not leaves:
+  `0xE21FBA0B9378E526` (step.cpp), `0xDAD0FC01BDF77981` and `0xBC32FB268FD4DA81` (aware.cpp),
+  `0xBEC8C1DA3C341B99` (blood_shot.cpp) and a few more. Next step: the library probe of "The
+  wind" above, while swiping the guiding wind. A looping effect is refused by TriggerAt (it
+  checks `[[ret+0x28]+0x78]`), so the ring needs one-shot effects.
+
+## Layers: what keeps real time in the focus (`mushin_layers.txt`, UNTESTED IN GAME)
+
+Bout 206 (01:31:24 to 01:31:39): the gust ran and Jin was at real speed (x10 against the
+world's x0.10), but the owner did not see the wind. The cause: the focus slowed the wind's own
+clock too, so the gust played in slow motion. The owner: "for mushin then we need layers of
+exclusion or inclusion and we need to separate the wind and Jin from everything."
+
+**The table.** `mushin_layers.txt` (a development switch: the defaults without it), one line per
+layer, `<layer> slow|real`; `#` starts a comment; `off` alone: every layer slowed (Jin too).
+Other words: `vegetation`/`grass`/`trees` (wind), `debris` (leaves), `vfx` (particles),
+`hair`/`banners` (cloth), `clouds`/`sky` (weather), `sound`/`pitch` (audio), `arrows`
+(projectiles). A line not understood is logged and left out.
+
+| Layer | Default | In this build |
+|---|---|---|
+| `jin` | real | **Separated**: the game's dilation on Jin (above, "Jin at real speed"); his own cloth too |
+| `wind` | real | **Separated**: the wind state's time step x1/scale (below) |
+| `leaves` | real | **Not separable yet**: leaves are particles (below) |
+| `particles` | slow | **Not separable yet** (below) |
+| `cloth` | slow | **Separated**: the cloth's time step x1/scale (hair most likely in it) |
+| `weather` | slow | **Partly**: the time of day's step; not the clouds or the scripted weather blends |
+| `audio` | slow | **Separated**: the sound's clock-speed RTPCs |
+| `enemies` | slow | **Not separable yet** (below) |
+| `projectiles` | slow | **Not separable yet** (below) |
+
+**How a layer gets real time** [static, build v1053.9.1110.1020; confidence high on the reads,
+the look untested]: the game's clock (`+0x149EDF0`, stepped by `+0x56EE80`) keeps five channels,
+each `{int ticks (1/1440 s), float dt, float frac, float scale}`: the game's (dt `+0x149EDF8`,
+slots 0 to 26), B (`+0x149EE08`, slots 0 to 9), real (`+0x149EE18`, slot 0 only), D
+(`+0x149EE28`, all 28) and E (`+0x149EE38`, slots 0 to 24). The focus slot (3, 1 or 5) is in
+every channel but the real one. For each separated layer a mid hook sits where that system has
+its dt (or its scale) in a register, and multiplies it by the same factor as Jin's, 1/scale
+(at most 20), only in Mushin's focus (not the standoff's), only while the game's thread renews
+the factors each image (stale after 0.5 s: the game's own time). 16 bytes are checked at each
+site first; on a mismatch that layer stays slowed and the log says so. A perfect parry inside
+the focus (slot 0x16, 0.1 under the focus's 0.3) still slows a real layer to 0.33, as Jin.
+
+| Site | What | Hooked at, register |
+|---|---|---|
+| `+0x65C2D9` `movss xmm11, [E dt]` | the wind (`+0x65C0E0`, the state `+0x14AD970`): its time `+0x1E0` (the vegetation's sway: `+0x5678B0` puts it in the shaders' constants at +8), the gusts' time `+0x1E4` (+0xC), the gust map's offset `+0x1C0` (speed x `GUST_TRAVEL_SPEED` x dt along `WIND_DIRECTION`) and the high-frequency map's `+0x1D0` | `+0x65C2E2`, xmm11 |
+| `+0x65C3B5` the same load | the other branch, while one of `WIND_TIME_OVERRIDE`, `GUST_TIME_OVERRIDE`, `GUST_OFFSET_OVERRIDE`, `GUST_OFFSET_HIGH_FREQ_OVERRIDE` (the environment's values 128 to 131) is set | `+0x65C3BE`, xmm11 |
+| `+0x65A75A` `movss xmm2, [game dt]` | the time of day (`+0x65A5C0`: `+0xE0` stepped by dt x the rate `+0xE8`; 0 while `[+0x3497D90]` is set) | `+0x65A762`, xmm2 |
+| `+0x57E0E9` `movss xmm14, [E dt]`, joined at `+0x57E100` by the other channels (`+0x9B9BE0`) | the cloth (`+0x57E080`, each cloth of the list `+0x1EF2360`, called from `+0x579D97`); the owner's time object in rbx. Jin's dilation does not reach it (no `+0x9A92B0` there), so Jin's own cloth (rbx = `[Jin+0x2F8]`) gets the jin layer's factor; a cloth already on real dt is left | `+0x57E100`, xmm14 |
+| `+0x5BA8E5`, `+0x5BA925` `mulss xmm0, xmm7` | the sound: the game channel's scale (`+0x56F140`) x 100 goes each frame (`+0x5BA890` from the sound update `+0x5B3FC0`) to the Wwise RTPCs `global_clock_speed` (`0xB8A9787F`) and `cutscene_clock_speed` (`0x3BFEA1C6`) through the cache `+0x5B7B90`; with the layer real they get 100. What the RTPCs do is in the sound banks (most likely the slow motion's pitch) | there, xmm0 |
+
+**Not separable yet, and why** (each logged so as Mushin begins):
+
+- **Leaves and particles.** A particle system's clock is a byte of its effect's definition
+  (`[def+0xC1]`, the def at `[psys+0x40]`: 1 B, 2 real, 3 the game's, else channel E, the
+  default), read inline at about 13 places by tick counts (spawn, age, the emitter's last tick:
+  `+0x7437FC`, `+0x7439B3`, `+0x746ED8`, `+0x74D347`, `+0x74DCEF`, `+0x74DD8A`, `+0x74E0FC`,
+  `+0x74E65B`, `+0x74E7C2`, `+0x74F6B9`, `+0x74F790`, `+0x752308`, `+0x75271C`; GetDt `+0x743230`;
+  the GPU block `[psys+0x70]+0x200..0x210` and the frame constants at `+0x74F6B9`). Switching
+  them to the real channel would age every live particle at once (E lags real by all the slow
+  motion so far). The way: a particle clock of the mod's own, equal to E until the first focus
+  and kept ahead of it for good, patched into those reads; or for leaves alone, their effects'
+  byte set to 2 before they are spawned (their IDs are not known). Not built.
+- **Enemies.** The game's dilation (`+0x9A9080`, as Jin's; the game's hit-stop already puts one
+  on both fighters) would speed their bodies, but their minds' timers read the game's clock
+  (`+0x149EDF4` about 2,120 places, `+0x149EDF8` about 300): fast bodies that think slowly. Not
+  built.
+- **Projectiles.** An entity's flight step (`+0x93D2E0` and its kin) takes the real dt when its
+  byte `+0x148` is 1, else the game's; but the ammo tick (`+0xBAC9B0`, `CMissile` `+0xC4B010`)
+  times a guided arrow's path in the game's ticks. Not built.
+- **The clouds** (`+0x775470`, the object `+0x349F490`) step on the game's ticks
+  (`+0x775794`) against stamps (`[+0x11A0]`): real time needs a tick offset of their own that
+  never goes back. **The scripted weather blends** have a selector of their own (`CLOCK_KIND`
+  `+0x2D5C`, 2 is real) with stamps to rebase. Neither built (the time of day is).
+
+**The log.** At the start, for each layer: `Mushin: layer wind real: REAL time (...)`,
+`Mushin: layer leaves real: real wanted, NOT SEPARABLE YET: slowed with the world (...)`, and
+each site `Mushin: layers: the wind's own clock ... hooked at +0x65C2E2 (the wind layer)` (or
+`NOT hooked (other bytes)`). As the focus begins: `Mushin: layers: the world x0.10; at real time
+(x10.00): wind (and Jin's cloth); slowed: particles, cloth, ...; real wanted but not split:
+leaves`; as it ends: `Mushin: layers: back to the world's time (the steps seen in the focus:
+wind 1350, wind 0, weather 0, cloth 4100, audio 0, audio 0)` (the hooks' calls: a 0 for a real
+layer means that site was not on the game's path).
 
 ## Cutting through guards (`no_guard_cut.txt`)
 

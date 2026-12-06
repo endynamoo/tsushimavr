@@ -71,6 +71,18 @@ uintptr_t TakeDashTarget();
 // slowed world; taken away exactly when the focus ends (docs/MUSHIN.md "Jin at real speed").
 void JinTime(float focusScale);
 
+// Mushin's layers (MushinLayers.h, mushin_layers.txt, docs/MUSHIN.md "Layers"): which systems
+// keep real time in the focus. Once at start (CameraProbe), after checking each site's bytes:
+// the mid hooks on the systems' time steps. They do nothing outside Mushin's focus.
+void InstallLayers(uintptr_t base);
+// The control thread: whether mushin_layers.txt is there, and its text.
+void SetLayers(bool exists, const std::string& text);
+// Any thread: the table asks real time for this layer (mushinlayers::Layer).
+bool LayerReal(int layer);
+// The game's thread, each image (from JinTime): the layers' factors for the focus slot's
+// `focusScale` (1: no focus of Mushin's), and the log as the focus begins and ends.
+void LayersTime(float focusScale);
+
 // The effects' hook for each dash strike (Mushin's strike, and each strike of the standoff's
 // dash chain), as it lands on `target`: every `lightning every`-th may call lightning on him
 // (docs/MUSHIN.md "The effects"). `what` names it for the log. Any thread.

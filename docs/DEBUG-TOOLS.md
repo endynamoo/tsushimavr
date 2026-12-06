@@ -227,7 +227,8 @@ Each returns at once while `miss_mark.txt` is off.
   `steady_render.txt`; [STEADY-RENDER.md](STEADY-RENDER.md)), `native_stereo` (both eyes made
   from one middle view and its depth; read at start; [NATIVE-STEREO.md](NATIVE-STEREO.md)),
   `mushin_wind` (Mushin's gust of the game's wind and the breath; on without it, `off` or its
-  words; [MUSHIN.md](MUSHIN.md) "The wind").
+  words; [MUSHIN.md](MUSHIN.md) "The wind"), `mushin_layers` (what keeps real time in Mushin's
+  focus, `<layer> slow|real` lines; the defaults without it; [MUSHIN.md](MUSHIN.md) "Layers").
   `launcher_selftest` fails
   if the mod reads a switch that is in none of the three lists (settings, Debug, development).
 - **Recording switches**, for videos of the game's window: the development switches
