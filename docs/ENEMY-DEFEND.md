@@ -9,6 +9,10 @@ the exe (Ghidra headless and capstone); nothing was run in the game. Confidence:
 read from the code; **medium** = inferred from the code; **unknown** = in the game's data,
 which only a live read shows (the new log lines read it).
 
+**Update 2026-12-06: the first fix was inert in the headset (bout 206).** Why, and the second
+fix (the response to Jin's attack ending, and a react-mode fallback, with a route per enemy in
+the log): [below](#bout-206-inert-and-the-second-fix-2026-12-06).
+
 ## Short answer
 
 - The game decides "defend now" in the enemy's melee behaviour node, with a **hit counter and
@@ -185,7 +189,7 @@ game side), `RealHit.cpp` (the hit).
 `enemy_defend.txt`: no file, on, at most 2. `off` (or `0`): off, real hits as before. `game`:
 the tag only, the game's own counts. `1` to `9`: at most that many real hits.
 
-Log lines (`defend:`):
+Log lines (`defend:`) of the first fix (the second fix's are [below](#log-lines-defend)):
 
 - `defend: the enemies' response to being hit found ...` at start (or NOT as expected: the tag
   is still added, no count raised).
@@ -203,10 +207,121 @@ Log lines (`defend:`):
 Selftest: `build\bin\enemy_defend_selftest.exe` (the file's words, the raise against a
 simulated game count for 1 to 3 hits, which responses a hit meets, the waiting time).
 
+## Bout 206: inert, and the second fix (2026-12-06)
+
+Bout 206 (the new game's beach fight, `tsushimavr.log` 01:30 to 01:33) and bout 203 (the
+first fix's earlier run) logged:
+
+```
+defend: weapon 360EE079600 ability 522BABA1B8C7943C: hit tag 0000000000000000 (none: ...)
+defend: class 32: 3 response(s), 0 to being hit; a real hit's tags: 00000108370F7D3C 00000002AA56E558
+defend: real hit on 360EF19F000 (class 32, stance -1): none of his 3 response(s) meets its tags
+defend: weapon ... ability 790CCCB07CE20218: hit tag 0000000000000000
+```
+
+### Why (static RE on the same exe, and the logs)
+
+1. **Class 32 is the Sniper** (an archer: `AnimalKind.h`), the one enemy at 2.5 m. It is no
+   scripted intro class. Bout 206's other real hits were on Elite Swordsmen and Pikemen, bout
+   203's on Halberdmen and an Elite Swordsman (6 real hits): **none of them produced any
+   `defend: class` or `defend: real hit` line.** (High: the log.)
+2. **Their melee node never hears a hit.** The node registers for event 0x24 only when it starts
+   (`+0xA843CC..+0xA84421`, after 0x98, 0x99, 0xD2) and only if its data's flags `+0x198` have
+   bit 18, or the node's byte `+0x4F8` is set, or **one of its responses is of context 1 or 2**.
+   The Sniper's node heard the hit (so one of the three holds for it) but has no response to
+   being hit; the melee classes' nodes did not even hear it. So for those classes "being hit"
+   is not a trigger at all, whatever the tags: their defence after hits is driven by the
+   responses to **Jin's attack ending on them** (context 0, event 0x99, keyed by the outcome:
+   Damage `617B78F8081F`, Blocked `2668B370F`, Reversed `6F09A449B038`; the picker also has
+   fixed code for `7B4C67FAB32CFE1E`, `F71579959F` and `7222B72`), by the always-on set (data
+   `+0x148`, 0x30 each, count `+0x150`, by stance and the roll `+0x318`), and by stance changes.
+   High for the registration (read from the code); medium that this is why each class was
+   silent (the 0x24 path has no other gate: `+0xA7F81E` only checks that he is the target).
+3. **The tag.** The game's melee hit `+0x871150` takes the ability key from its hit's `+0x80`
+   (= its request's `+0x50`, set by `+0x859A70(request, weapon, key)` with the weapon at
+   `+0x48`), looks up `[weapon+0x28]+0x350` (`+0x876A60` is the same lookup) and reads `+0x68`,
+   then lets the weapon's script change it (event 0x6E). The mod's lookup is the same, so a
+   0 means the row of the light opener `790CCCB07CE20218` and of the heavy attack
+   `522BABA1B8C7943C` hold no tag (-1 or 0; the old line folded "no row" into 0 too). These
+   keys are the ones the fake attack tells (FakeAttack.cpp: the opener is a transition the
+   input reasons lead to); the strikes that hit are likely other rows, or the script gives the
+   tag. Medium: the data is read only live. The tag matters only for classes that hear hits.
+
+### The second fix (`enemy_defend.txt`, unchanged words)
+
+1. **The tag, from where the game has it.** `HitTag` reads the row (and says whether it was
+   found and what it holds), and a mid hook at **`+0x871433`** (`mov rdx, [rsp+0x68]`: the tag
+   after the row and the script; 5 bytes, no jump lands inside) sees the tag each of the game's
+   own melee hits of **Jin's katana** carries (the weapon's comp `+0x5A8` is Jin's `+0x9C8`),
+   per ability. A real hit carries the row's tag, else the tag the game's hit of that ability
+   carried, else the last tag any game hit of his katana carried (logged as BORROWED), else
+   none (`ChooseTag`). Jin's own game hits on an enemy that hears hits are logged with their
+   tags, to compare with a real hit's.
+2. **The class lines for every class.** EnemyDodge's hook on the node's reaction update
+   (`+0xA87C00`, every frame per melee node) now calls a watcher (`SetNodeWatcher`). Once per
+   class it logs the node's data: its responses by context, whether it hears hits and why not,
+   its react sets (`+0x98`), react rules (`+0x130`) and standing set (`+0x150`), then each
+   response (context, keys, stance, flags, threshold, chance, state, stance it sets).
+3. **The responses to Jin's attack ending** (context 0) are raised like those to being hit,
+   for the event 0x99 that comes within 2.5 s of a real hit on him (`fake_events.txt` sends it
+   at the end of each VR swing, on by default): one that would need more than `most` fires
+   after at most `most`, with the game's own chance.
+4. **The fallback.** The watcher keeps each struck enemy's count of real hits. When a raised
+   response's count went back (it fired), or his node has a react set (`+0x310`) or any
+   reaction in its list (`+0x330`), he defends: logged with the route. When `most` real hits
+   (default 2) and a grace of 700 ms (the swing's 0x99 first) found neither, the mod starts
+   **his class's own react mode**, as a response of state 6 does: `+0xA81770(node, Jin)` picks
+   the set from his data, `+0xA85000(node, Jin, set)` puts its reactions (guard, parry, evade)
+   in his list, and his node's own update plays them against the next told swing; an evade
+   request of `enemy_dodge.txt` (rule type 0) can then play its evades. After 4 s the mod takes
+   it back (`+0xA85000(node, 0, 0)`, as `+0xA842D0` does when a node leaves state 6), only if
+   the set is still the mod's and his node is not in the game's react mode (6). A class whose
+   data gives no set is logged as having no route. Never unbreakable: his block points, the
+   guard break, the guard cut (`no_guard_cut.txt` absent, the default) and the paired deflect
+   are untouched; the count starts again after each decision. `game` has no fallback and no
+   context-0 raise.
+
+New byte checks: `+0x871433` (16 bytes), `+0xA81770` (12), `+0xA85000` (16); the fallback
+needs the picker hook and EnemyDodge's hook too.
+
+### Log lines (`defend:`)
+
+- At start: `defend: the game's melee hit tag of Jin's katana: watched; the enemies' node
+  updates: watched; the react-mode fallback: ready` (or which one is NOT).
+- `defend: class N (Name): R response(s): a to Jin's attack ending (0x99), b to his hit
+  landing, c to being hit; hears hits (0x24): yes / NO ...; react sets S, react rules Q,
+  standing set T`, then `defend: class N response i: <context>; k key(s) ...; after h hit(s),
+  chance p; sets state s, stance t`: **once per class met, whatever the route.**
+- `defend: weapon W: n of its R ability row(s) have a hit tag (+0x68); the first (key>tag): ...`
+  and `defend: weapon W ability K: its row found/NOT found (tag T); the game's own hit of it
+  seen with S; a real hit carries X (<source>)`.
+- `defend: Jin's game attack on his katana W: ability K carries hit tag T` (an X, a finisher).
+- `defend: real hit on E (class N, Name): response i to he was hit (0x24) ...: this is a of t
+  (raised from b): it may fire now (chance c)` and `defend: Jin's swing ended on E (class N,
+  Name): response i to Jin's attack on him ended (0x99) ...`.
+- **Per enemy, the route:** `defend: E (class N, Name) defends after K real hit(s): by
+  <route>`, the route one of: the game's response to being hit (event 0x24) (response i); the
+  game's response to Jin's attack ending on him (event 0x99, fake_events.txt) (response i); his
+  own reactions (a react mode or his standing set); the mod's fallback: his class's react mode
+  (+0xA81770, +0xA85000) ... set S, R reaction(s) in his list now, for 4000 ms. Or `defend: E
+  ...: K real hit(s) and NO route made him defend: ...`.
+- `defend: E ...: one update into the mod's react mode: still set / GONE ..., R reaction(s)`
+  and `defend: E ...: the mod's react mode taken back after N ms`.
+
 ## Headset check
 
 Record, then fight a group of skirmishers and one shield or dual-sword enemy with real swings
-only (no X), as in bout 174:
+only (no X), as in bout 174. After bout 206 (second fix), first look for:
+
+- one `defend: class N (Name): ... hears hits (0x24): ...` line per class met, with its
+  responses (send the log either way: it is the data the static RE could not see);
+- after the second real hit on an enemy, within about a second, one `defend: E (class N, Name)
+  defends after K real hit(s): by ...` line, and then his guard (`guard: swing ... last seen
+  open N ms ago` with N >= 0, `dodge: ... evades` instead of "no reactions at all");
+- does a struck enemy guard or evade on the next swing or two, and stop again after a few
+  seconds? Does a heavy two-hand swing still break his guard with `no_guard_cut.txt`?
+
+The first fix's checks, still valid:
 
 1. In the log: `defend: weapon ... ability 790CCCB07CE20218: hit tag` with a tag other than 0,
    and for each class fought `defend: class N: ... to being hit` with its responses.
@@ -226,7 +341,14 @@ only (no X), as in bout 174:
 ## Not done / open
 
 - The response data (thresholds, chances, keys) is read only live; the numbers above are the
-  code's, not the classes'.
+  code's, not the classes'. The class lines of the second fix log it for every class met.
+- Which rows of Jin's katana carry the tags of the strikes (the light opener's and heavy
+  attack's rows hold none): the `+0x871433` lines show them once Jin makes a game attack
+  (X, a finisher, a counter).
+- The group combat director (the squad, `+0xAED3E0`, which a response may tell) and stance
+  changes outside the responses are not driven by the mod.
+- Whether the game keeps the mod's react mode when the node is not in state 6: the "one update
+  into the mod's react mode" line tells.
 - The weapon's script override of the tag (event 0x6E) is not run for real hits.
 - Responses of context 0 (`fake_events.txt`, an attack on him ended) and the standing set
   (`+0xA88A80`) are untouched.

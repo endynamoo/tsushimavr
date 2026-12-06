@@ -23,6 +23,21 @@
 //      heavy attack for a heavy swing), as the game's own hit does: the counts are the game's;
 //   2. `most` (default 2): a response to being hit whose threshold is higher fires after at
 //      most `most` real hits (its chance is still the game's), never sooner than the game's.
+//
+// Bout 206 (2026-12-06) showed both inert. (a) The tag: the katana's rows of the light opener
+// and the heavy attack hold none (the log said 0 for both): the tag is read from the row, or
+// else from the game's own melee hits of Jin's katana (+0x871433, after the weapon's script
+// had its say), or none. (b) Only melee nodes whose class has a response of context 1 or 2
+// (or the data's flag bit 18, or node +0x4F8) listen to event 0x24 at all (+0xA843CC..
+// +0xA84421): the only class that heard a real hit was a Sniper (class 32: 3 responses, none
+// to being hit), and the Halberdmen and Elite Swordsmen of bouts 203 and 206 never did. So:
+//   3. the same raise for the responses to Jin's attack ending on him (context 0, event 0x99,
+//      fake_events.txt at the end of a VR swing) after a real hit;
+//   4. the fallback: `most` real hits and, a grace later, still no response fired and nothing
+//      in his node to play against an attack: his class's own react mode, as a response of
+//      state 6 starts it (+0xA81770 picks the set, +0xA85000 starts it), taken back after
+//      kHoldMs. His guard is the game's: block points, guard breaks and the guard cut stay.
+//   Each enemy's line says which route made him defend (RouteText).
 
 #include <cctype>
 #include <cstdint>
@@ -49,6 +64,20 @@ inline constexpr uintptr_t kResponseFlags = 0x24;
 inline constexpr uintptr_t kResponseThreshold = 0x28;
 inline constexpr uintptr_t kResponseChance = 0x2C;
 inline constexpr int kWasHit = 2;
+inline constexpr int kHisHitLanded = 1;
+inline constexpr int kAttackEnded = 0;  // event 0x99: the key is the outcome's hash
+// The node, as +0xA842D0 and +0xA85000 read it.
+inline constexpr uintptr_t kNodeMode = 0x20C;         // 6: in a react mode
+inline constexpr uintptr_t kNodeReactSet = 0x310;     // the react mode's set, or 0
+inline constexpr uintptr_t kNodeReactionCount = 0x330;  // his reactions now (0x40 each at +0x328)
+inline constexpr uintptr_t kNodeHears = 0x4F8;        // byte: listens to 0x24 anyway
+inline constexpr int kReactMode = 6;
+// The node's data (+0xA843CC, +0xA81770, +0xA88A80).
+inline constexpr uintptr_t kDataFlags = 0x198;        // bit 18: listens to 0x24 anyway
+inline constexpr uint32_t kDataHearsBit = 1u << 18;
+inline constexpr uintptr_t kDataReactSetCount = 0x98;    // sets of 0x20 at +0x90
+inline constexpr uintptr_t kDataReactRuleCount = 0x130;  // rules of 0x30 at +0x128
+inline constexpr uintptr_t kDataStandingCount = 0x150;   // the always-on set, 0x30 each at +0x148
 inline constexpr int kMostResponses = 256;
 inline constexpr int kMostKeys = 64;
 // The katana's ability rows (+0x871150: [weapon+0x28] +0x350, count +0x358, 0xE0 each; the key
@@ -140,8 +169,121 @@ inline bool ForBeingHit(int context, int needStance, int stanceNow) {
     return context == kWasHit && (needStance == -1 || needStance == stanceNow);
 }
 
+// A response the game would look at when Jin's attack on him ended (event 0x99,
+// fake_events.txt), with the same stance rule.
+inline bool ForAttackEnded(int context, int needStance, int stanceNow) {
+    return context == kAttackEnded && (needStance == -1 || needStance == stanceNow);
+}
+
+// Whether his melee node listens to event 0x24 (hits) at all, as +0xA843CC..+0xA84421 decides
+// when the node starts: the data's flag bit 18, the node's byte +0x4F8, or any response of
+// context 1 (his hit landed) or 2 (he was hit). Without it no hit reaches the picker.
+inline bool HearsHits(uint32_t dataFlags, bool nodeByte, const int* contexts, int count) {
+    if ((dataFlags & kDataHearsBit) != 0 || nodeByte) {
+        return true;
+    }
+    for (int i = 0; contexts && i < count; ++i) {
+        if (contexts[i] == kHisHitLanded || contexts[i] == kWasHit) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // A tag a hit may carry: not none, not 0.
 inline bool UsableTag(uint64_t tag) { return tag != kNoTag && tag != 0; }
+
+// Which tag a real hit carries for the ability it stands for: the katana's row's own (as
+// +0x8713E6 reads it), else the tag the game's own melee hit of Jin's katana carried for that
+// ability (seen at +0x871433: the row's, or the weapon script's, event 0x6E), else the last tag
+// any game melee hit of his katana carried, else none.
+enum class TagFrom { Row, Seen, Borrowed, None };
+struct TagChoice {
+    uint64_t tag = 0;
+    TagFrom from = TagFrom::None;
+};
+inline TagChoice ChooseTag(uint64_t rowTag, uint64_t seenSame, uint64_t seenAny) {
+    if (UsableTag(rowTag)) {
+        return {rowTag, TagFrom::Row};
+    }
+    if (UsableTag(seenSame)) {
+        return {seenSame, TagFrom::Seen};
+    }
+    if (UsableTag(seenAny)) {
+        return {seenAny, TagFrom::Borrowed};
+    }
+    return {};
+}
+inline const char* TagFromText(TagFrom from) {
+    switch (from) {
+        case TagFrom::Row: return "the ability row's own";
+        case TagFrom::Seen: return "what the game's own hit of this ability carried";
+        case TagFrom::Borrowed: return "BORROWED from the last game hit of Jin's katana";
+        case TagFrom::None: return "none: real hits carry the blade's only";
+    }
+    return "?";
+}
+
+// What made an enemy defend (the per-enemy log line).
+enum class Route { None, BeingHit, AttackEnded, HisOwn, Fallback };
+inline const char* RouteText(Route route) {
+    switch (route) {
+        case Route::BeingHit: return "the game's response to being hit (event 0x24)";
+        case Route::AttackEnded:
+            return "the game's response to Jin's attack ending on him (event 0x99, fake_events.txt)";
+        case Route::HisOwn: return "his own reactions (a react mode or his standing set)";
+        case Route::Fallback:
+            return "the mod's fallback: his class's react mode (+0xA81770, +0xA85000)";
+        case Route::None: return "no route";
+    }
+    return "?";
+}
+
+// The fallback's times (ms).
+inline constexpr uint64_t kGraceMs = 700;    // after the hit that reached `most`: the game's
+                                             // routes first (0x99 comes at the swing's end)
+inline constexpr uint64_t kSeriesMs = 6000;  // real hits further apart are a new count
+inline constexpr uint64_t kHoldMs = 4000;    // the mod's react mode is taken back after this
+inline constexpr uint64_t kEndedMs = 2500;   // a 0x99 this soon after a real hit is for it
+
+// One enemy's real hits, as his node update sees them.
+struct FoeNow {
+    int hits = 0;             // real hits in this count
+    uint64_t sinceHitMs = 0;  // since the last of them
+    bool fired = false;       // a response the mod raised has fired (its count went back)
+    bool reactSet = false;    // his node is in a react mode (+0x310)
+    int reactions = 0;        // reactions in his node's list (+0x330)
+};
+enum class Step { Nothing, Wait, Defends, Fallback, Over };
+// Nothing: no count. Wait: not yet. Defends: he defends now (say by which route). Fallback:
+// `most` real hits, a grace, and nothing to play: start his react mode (if `fallback`). Over:
+// the count ends without a defence (fewer than `most` hits, too long ago; or no fallback).
+// `most` 0 ("game"): looked at after each real hit, never the fallback.
+inline Step Decide(const FoeNow& f, int most, bool fallback) {
+    if (f.hits <= 0) {
+        return Step::Nothing;
+    }
+    if (f.fired) {
+        return Step::Defends;
+    }
+    const bool hasSome = f.reactSet || f.reactions > 0;
+    const int needed = most > 0 ? most : 1;
+    if (f.hits < needed) {
+        return f.sinceHitMs > kSeriesMs ? Step::Over : Step::Wait;
+    }
+    if (f.sinceHitMs < kGraceMs) {
+        return hasSome ? Step::Defends : Step::Wait;
+    }
+    if (hasSome) {
+        return Step::Defends;
+    }
+    return fallback && most > 0 ? Step::Fallback : Step::Over;
+}
+// The mod's react mode is taken back after kHoldMs, only if it is still the mod's (the set the
+// mod gave) and the node is not in the game's own react mode (state 6).
+inline bool TakeBack(uint64_t sinceSetMs, bool stillOurs, int mode) {
+    return stillOurs && mode != kReactMode && sinceSetMs >= kHoldMs;
+}
 
 // A real hit waiting for the game to deliver it (the hit is queued, +0x85AA40 -> +0x84D310, and
 // its event comes later): the target and when (ms). Its response is raised once.
