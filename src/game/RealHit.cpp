@@ -3133,7 +3133,48 @@ void KageHead(uintptr_t target) {
         cut ? "CUT OFF (the game's DISMEMBER, flung)" : "the game made nothing of it");
 }
 
-void KagePair(uintptr_t jin, uintptr_t ignore, uintptr_t target, ULONGLONG now) {
+float g_kageHealthAtArrival = 0.0f;  // the stab's window: his health as Jin arrived
+
+// His death after the cut: dead (life state 3), or out of health and not downed. Downed (life
+// state 2 with no health) is down for good too: the game's own suffering, not a survivor.
+bool KageDead(uintptr_t target, bool* downed) {
+    const int32_t life = LifeOf(target);
+    const bool noHealth = !(Health(target) > 0.0f);
+    *downed = life == gamemove::kDowned && noHealth;
+    return life == gamemove::kDead || noHealth;
+}
+
+// The mod's killing hit on him: the game's own hit request (RealHit's hit path, MakeHit), from a
+// ray from Jin's chest to his, through his guard, for more than his health: his death reaction
+// is the game's own hit-death. No game move: Jin's body and the tanto stay the player's.
+bool KageKill(uintptr_t jin, uintptr_t ignore, uintptr_t target, const char* when) {
+    Hit hit;
+    float plain = 25.0f;
+    const char* why = jin && ignore ? RayHitOn(jin, ignore, target, &hit, &plain)
+                                    : "Jin is not known";
+    const float health = Health(target);
+    if (why) {
+        Log("%s: the killing hit on %llX (%s): %s; again in %llu ms", kagekubi::kName,
+            static_cast<unsigned long long>(target), when, why,
+            static_cast<unsigned long long>(kagekubi::kRetryMs));
+        return false;
+    }
+    hit.amount = health + 1.0f;
+    hit.throughGuard = true;
+    const bool made = MakeHit(hit);
+    Log("%s: the killing hit on %llX (%s): %.1f into %.2f health through his guard%s",
+        kagekubi::kName, static_cast<unsigned long long>(target), when, hit.amount, health,
+        made ? "" : ": the hit FAILED");
+    if (made) {
+        arbiter::NoteHit();
+        xr::HitLanded(1.0f, true);
+    }
+    return made;
+}
+
+// A game move as the cut (kage_kubi.txt `pair assassinate|finisher|heavy`).
+void KagePair(uintptr_t jin, uintptr_t ignore, uintptr_t target, ULONGLONG now,
+              kagekubi::Pair pair) {
     Hit hit;
     float plain = 25.0f;
     const char* why = RayHitOn(jin, ignore, target, &hit, &plain);
@@ -3143,49 +3184,79 @@ void KagePair(uintptr_t jin, uintptr_t ignore, uintptr_t target, ULONGLONG now) 
         hit.amount = health + 1.0f;  // the fallback kills
         hit.throughGuard = true;
     }
-    // The game's own hit must kill: as a finisher's (half the weapon's).
-    LowerHealth(target, plain * 0.5f);
-    const kagekubi::Settings s = kagekubi::Current();
-    g_kageY.store(s.pair == kagekubi::Pair::Heavy, std::memory_order_relaxed);
-    const bool lbDown = input::LeftShoulderDown();
-    const ULONGLONG lbUp = input::LastLeftShoulderUp();
-    const uint64_t sinceLbUp = lbDown ? 0 : (lbUp ? now - lbUp : ~0ULL);
-    const bool letGo = s.pair == kagekubi::Pair::Finisher &&
-                       gamemove::GuardStopsX(gamemove::Kind::KageKubi, lbDown, sinceLbUp);
-    StartMove(gamemove::Kind::KageKubi, target, known ? &hit : nullptr, letGo);
-    {
-        std::lock_guard guard(g_moveLock);
-        g_pendingKills = true;
+    if (pair == kagekubi::Pair::Assassinate) {
+        // The tanto's own: the game's assassination button aimed at him (TantoLook's path). On
+        // an aware enemy the game may refuse it (it wants him unaware, or Jin in Vanish): his
+        // death then is the mod's killing hit (the Death step).
+        StartMove(gamemove::Kind::Assassination, target, known ? &hit : nullptr);
+        Log("%s: the PAIR on %llX %.1f m away, %u ms after the click: the game's assassination "
+            "(the tanto's button, aimed at him: +0x530), %s; the mod's killing hit if he lives",
+            kagekubi::kName, static_cast<unsigned long long>(target),
+            ApartOnGround(jin, target) / 100.0f, static_cast<unsigned>(now - g_kage.startedAt()),
+            debugtools::InFight(target) ? "he is AWARE of Jin" : "he is unaware");
+    } else {
+        // The game's own hit must kill: as a finisher's (half the weapon's).
+        LowerHealth(target, plain * 0.5f);
+        g_kageY.store(pair == kagekubi::Pair::Heavy, std::memory_order_relaxed);
+        const bool lbDown = input::LeftShoulderDown();
+        const ULONGLONG lbUp = input::LastLeftShoulderUp();
+        const uint64_t sinceLbUp = lbDown ? 0 : (lbUp ? now - lbUp : ~0ULL);
+        const bool letGo = pair == kagekubi::Pair::Finisher &&
+                           gamemove::GuardStopsX(gamemove::Kind::KageKubi, lbDown, sinceLbUp);
+        StartMove(gamemove::Kind::KageKubi, target, known ? &hit : nullptr, letGo);
+        {
+            std::lock_guard guard(g_moveLock);
+            g_pendingKills = true;
+        }
+        Log("%s: the PAIR on %llX %.1f m away, %u ms after the click: %s aimed at him (+0x530), "
+            "his health %.2f lowered to %.2f so that the game's %s kills%s%s",
+            kagekubi::kName, static_cast<unsigned long long>(target),
+            ApartOnGround(jin, target) / 100.0f, static_cast<unsigned>(now - g_kage.startedAt()),
+            pair == kagekubi::Pair::Heavy ? "Y" : "X", health, Health(target),
+            kagekubi::PairName(pair),
+            known ? "; the player's killing hit if it misses" : "; NO fallback hit: ",
+            known ? "" : why);
     }
-    Log("%s: the PAIR on %llX %.1f m away, %u ms after the click: %s aimed at him (+0x530), his "
-        "health %.2f lowered to %.2f so that the game's %s kills%s%s",
-        kagekubi::kName, static_cast<unsigned long long>(target), ApartOnGround(jin, target) / 100.0f,
-        static_cast<unsigned>(now - g_kage.startedAt()),
-        s.pair == kagekubi::Pair::Heavy ? "Y" : "X", health, Health(target),
-        kagekubi::PairName(s.pair), known ? "; the player's killing hit if it misses" : "; NO fallback hit: ",
-        known ? "" : why);
     arbiter::NoteHit();
     xr::TickPulse(0.7f);  // arrived
 }
 
+void KageEnd(uintptr_t target, ULONGLONG now, bool killed, const char* how) {
+    float place[3] = {};
+    const bool placeKnown = Read(target + 0x180, place, sizeof(place));
+    const int32_t life = LifeOf(target);
+    g_kage.Stop();
+    char why[160];
+    std::snprintf(why, sizeof(why), "%s, %llu ms after the click (life state %d, %.2f health)",
+                  how, static_cast<unsigned long long>(now - g_kage.startedAt()), life,
+                  Health(target));
+    kagekubi::Finished(target, killed, placeKnown ? place : nullptr, why);
+}
+
 void KageStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool ready) {
     if (const uintptr_t target = kagekubi::TakeTarget(); target) {
+        const kagekubi::Step step = g_kage.step();
+        const bool running = step == kagekubi::Step::Blink || step == kagekubi::Step::Strike ||
+                             step == kagekubi::Step::Pair || step == kagekubi::Step::Death;
         if (!ready || !jin || !ignore || dead || g_moving.load(std::memory_order_relaxed) ||
-            g_kage.step() == kagekubi::Step::Blink || g_kage.step() == kagekubi::Step::Pair) {
+            running) {
             kagekubi::Finished(target, false, nullptr,
                                !ready ? "real hits' game code is not as expected"
                                : dead ? "Jin is dead"
                                : g_moving.load(std::memory_order_relaxed)
                                    ? "a game move began first"
-                                   : "Jin is not known yet");
+                               : running ? "one still runs"
+                                         : "Jin is not known yet");
             return;
         }
-        g_kage.Start(now, target);
+        const kagekubi::Settings s = kagekubi::Current();
+        g_kage.Start(now, target, kagekubi::GameMovePair(s.pair));
         g_kageHeadDone = false;
         roommove::NoteFoe(target);
         roommove::SetDash(target);  // the dash's mover: to him, fast, in the black-out
-        Log("%s: BLINK to %llX, %.1f m: Jin pulled to him at the dash's speed", kagekubi::kName,
-            static_cast<unsigned long long>(target), ApartOnGround(jin, target) / 100.0f);
+        Log("%s: BLINK to %llX, %.1f m: Jin pulled to him at the dash's speed; the cut: %s",
+            kagekubi::kName, static_cast<unsigned long long>(target),
+            ApartOnGround(jin, target) / 100.0f, kagekubi::PairName(s.pair));
     }
     const uintptr_t target = static_cast<uintptr_t>(g_kage.target());
     if (g_kage.step() == kagekubi::Step::Blink) {
@@ -3198,9 +3269,21 @@ void KageStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool re
         if (!g_chainDash.live) {
             roommove::SetDash(0);
         }
-        if (event == kagekubi::Event::Arrived && !g_moving.load(std::memory_order_relaxed)) {
-            KagePair(jin, ignore, target, now);
-            return;
+        if (event == kagekubi::Event::Arrived) {
+            if (!g_kage.gameMove()) {
+                g_kageHealthAtArrival = Health(target);
+                xr::TickPulse(0.7f);  // arrived: stab now
+                Log("%s: ARRIVED at %llX %.1f m away, %u ms after the click: the tanto stays in "
+                    "the hand; a stab on him in %llu ms is the cut, else the mod's",
+                    kagekubi::kName, static_cast<unsigned long long>(target), apart / 100.0f,
+                    static_cast<unsigned>(now - g_kage.startedAt()),
+                    static_cast<unsigned long long>(kagekubi::kStabMs));
+                return;
+            }
+            if (!g_moving.load(std::memory_order_relaxed)) {
+                KagePair(jin, ignore, target, now, kagekubi::Current().pair);
+                return;
+            }
         }
         g_kage.Stop();
         kagekubi::Finished(target, false, nullptr,
@@ -3209,26 +3292,52 @@ void KageStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool re
                                                               : "a game move began first");
         return;
     }
-    if (g_kage.step() == kagekubi::Step::Pair) {
-        // The kill landed (his lowered health is gone): his head, once.
-        if (!g_kageHeadDone && !(Health(target) > 0.0f)) {
-            g_kageHeadDone = true;
-            KageHead(target);
+    if (g_kage.step() == kagekubi::Step::Strike) {
+        // The player's own stab landed (his health fell), or he is already dead.
+        bool downed = false;
+        const bool gone = KageDead(target, &downed);
+        const bool struck = gone || Health(target) < g_kageHealthAtArrival - 0.01f;
+        if (g_kage.Strike(now, struck) != kagekubi::Event::Kill) {
+            return;
         }
+        if (gone) {
+            Log("%s: the player's stab killed %llX", kagekubi::kName,
+                static_cast<unsigned long long>(target));
+        } else {
+            KageKill(jin, ignore, target, struck ? "the player's stab landed" : "no stab in time");
+        }
+    }
+    if (g_kage.step() == kagekubi::Step::Pair) {
         const bool running = g_moving.load(std::memory_order_relaxed) ||
                              g_lateHitAt.load(std::memory_order_relaxed) != 0;
         if (!g_kage.PairOver(now, running)) {
             return;
         }
-        float place[3] = {};
-        const bool placeKnown = Read(target + 0x180, place, sizeof(place));
-        const int32_t life = LifeOf(target);
-        const bool killed = !(Health(target) > 0.0f) || life == gamemove::kDead;
-        g_kage.Stop();
-        char why[96];
-        std::snprintf(why, sizeof(why), "the cut is over %llu ms after the click (life state %d)",
-                      static_cast<unsigned long long>(now - g_kage.startedAt()), life);
-        kagekubi::Finished(target, killed, placeKnown ? place : nullptr, why);
+        Log("%s: the game's %s on %llX is over (%.2f health, life state %d)", kagekubi::kName,
+            kagekubi::PairName(kagekubi::Current().pair), static_cast<unsigned long long>(target),
+            Health(target), LifeOf(target));
+    }
+    if (g_kage.step() == kagekubi::Step::Death) {
+        bool downed = false;
+        const bool gone = KageDead(target, &downed);
+        // The kill landed: his head, once (his fragment rows logged; `head` cuts one off).
+        if (gone && !g_kageHeadDone) {
+            g_kageHeadDone = true;
+            KageHead(target);
+        }
+        switch (g_kage.Death(now, gone)) {
+            case kagekubi::Event::Dead:
+                KageEnd(target, now, true, downed ? "the cut: he is DOWN (suffering)" : "the cut");
+                break;
+            case kagekubi::Event::Retry:
+                KageKill(jin, ignore, target, "he still lives after the cut");
+                break;
+            case kagekubi::Event::Survived:
+                KageEnd(target, now, false, "he SURVIVED every killing hit");
+                break;
+            default:
+                break;
+        }
     }
 }
 

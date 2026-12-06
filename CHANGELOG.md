@@ -6,6 +6,27 @@ has releases.
 
 ## [Unreleased]
 
+### Kage-Kubi: the tanto stays in the hand and the enemy always dies (bout 213; not tested in the headset yet)
+
+- **Bout 213** (the owner: "Really janky", "Getting tanto smacked into holster"): both times the
+  cut's X was a game move, so the game took the tanto back to its sheath at once
+  (`tanto: one of the game's moves has Jin's body`); the X did not land; and the run said
+  "not killed" in the very image of the mod's late hit, a moment before the game's script
+  killed him (the census had him dead 0.1 s later). So no smoke and no head rows followed.
+  Resolve was spent with `infinite_resolve.txt` on.
+- **The cut is the tanto's stab now** (`pair stab`, the default): no game move. On arrival a tick
+  in the right hand; the player's own stab on him within 0.4 s is the cut, else the mod's
+  killing hit through RealHit's hit path (through his guard, the game's own hit-death).
+- **He always dies**: his death is waited for (up to 1.5 s), and while he lives the killing hit
+  is made again every 0.3 s (up to three times). Then the head rows, the smoke and the chain.
+- **Nothing spent with `infinite_resolve.txt`**, as Mushin.
+- `pair assassinate` tries the game's tanto assassination on him (the tanto's button aimed at
+  him). An aware enemy needs Jin in status 18 Vanish for it, which the mod cannot set yet (the
+  status list at person `+0x1DE0` has no adder found). `pair finisher`/`pair heavy` keep the
+  first build's X/Y to compare.
+- `kage_kubi_selftest`: 140 checks (the stab's window, the death wait and its retries, the
+  pairs). docs/KAGE-KUBI.md "Bout 213 and the rework".
+
 ### The sword no longer puts itself away, and the scabbard does not fall with the bow (bout 208; not tested in the headset yet)
 
 The owner, after bout 208: "bunch of auto sheathes and weapons disappearing." Every event of

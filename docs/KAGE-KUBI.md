@@ -1,7 +1,51 @@
 # Kage-Kubi (影首, "Shadow Head"): the tanto's blink and cut
 
-2026-12-06, branch `feat/kage-kubi` (from `main` 9e66912). Nothing here has run in the game yet:
-everything is **UNTESTED IN GAME**, built and checked offline (`kage_kubi_selftest`, 119 checks).
+2026-12-06, branch `feat/kage-kubi` (from `main` 9e66912); reworked after bout 213 on
+`fix/kage-kubi-2` (from `test/rolling-3`): the cut is now the tanto's own stab, never a game
+move (below, "Bout 213 and the rework"). The rework is **UNTESTED IN GAME**, built and checked
+offline (`kage_kubi_selftest`, 140 checks).
+
+## Bout 213 and the rework (2026-12-06)
+
+The owner, after two Kage-Kubi in bout 213 (02:47:36 and 02:47:53): "Really janky", "Getting
+tanto smacked into holster". The log, both times:
+
+1. BEGINS, BLINK, then the PAIR with X aimed at him: as built.
+2. At once `tanto: back on its own joint 594` and `tanto: one of the game's moves has Jin's
+   body: the tanto is its`: **the game's X took the tanto back to its sheath** (the smack), as
+   any game move does (docs/TANTO.md).
+3. `finisher: the game's Kage-Kubi cut: it did not land (Jin's action changed 15 ms after X)`,
+   1.6 s after X: Jin's X swung (unarmed, the katana sheathed) and never landed.
+4. `Kage-Kubi: over (... life state 0 ...: not killed)`. **He did die**: the late hit was made
+   (`Mushin: the strike's hit on ... made late (14.0 into 12.50 health)`) in the same image, and
+   the census had him `hp 0/138 ... life 3` 0.1 s later (DualSword 06A000 the same at 02:47:55.9).
+   The judgement came an image before the game's script took the hit.
+5. So no smoke and no head rows (both wait for "killed").
+6. `1.0 Resolve spent (6.0 -> 5.0)` with `infinite_resolve.txt` on.
+
+**The rework:**
+
+- **No X or Y by default.** The cut is `pair stab`: no game move, so Jin's body and the tanto
+  stay the player's. On arrival (a tick in the right hand) the player's own tanto stab on him is
+  the cut (his health fell), or after 0.4 s the mod's own: **a killing hit through RealHit's hit
+  path** (MakeHit, a ray from Jin's chest to his, through his guard, for more than his health),
+  so his death reaction is the game's own hit-death, as for every real hit.
+- **His death is waited for, and made sure of.** After the cut the run waits up to 1.5 s for him
+  to be dead (life state 3, or no health; downed and suffering counts). Still alive 0.3 s after
+  the cut: the killing hit again, up to three times (`KageKubi.h Run::Death`). Only then the
+  head rows, the smoke and the chain.
+- **Resolve**: nothing is spent while `infinite_resolve.txt` keeps it full (as Mushin does:
+  `free (infinite_resolve.txt)`).
+- **The game's tanto assassination on him** is `pair assassinate` (an experiment):
+  StartMove(Kind::Assassination), the tanto's own button aimed at him, as TantoLook does. On an
+  aware enemy the game most likely refuses it: its stealth check (`+0x8E8E90`) takes an aware
+  enemy only while Jin has status 18 Vanish. **Vanish cannot be set yet** (static, confidence
+  high on the layout): a person's statuses are a list at `+0x1DE0` (0x28-byte entries, the kind
+  at `+4`, its end on the game clock at `+0xC`, -14400 for none; count `+0x1DE8`), read by
+  `+0x690C40`/`+0x690C60`; adding one needs the game's own adder, not found, and writing into
+  that list by hand could overrun it. If he lives after it, the Death step kills him. The game's
+  move takes the tanto as it plays (its own assassination uses it).
+- `pair finisher` and `pair heavy` are the first build's X and Y, kept only to compare.
 
 ## The owner's design
 
@@ -28,25 +72,23 @@ everything is **UNTESTED IN GAME**, built and checked offline (`kage_kubi_selfte
    head's heading, on the flat (not a tower's archer): Mushin's pick (`mushin::PickDashTarget`)
    over every enemy near, aware or not (`debugtools::AllFoesNear`, the census and the world's
    list, AllFoes.h).
-4. **The cost.** `cost` (1) Resolve, spent through Mushin's Resolve reader (`mushin.txt`'s
-   `resolve at`): free while Resolve is not found (docs/MUSHIN.md "Resolve: not found"; the
-   infinite-resolve work had nothing on `main`). The cooldown (8 s) paces it meanwhile.
+4. **The cost.** `cost` (1) Resolve, spent through Mushin's Resolve reader (Jin `+0x43A4` on
+   `test/rolling-3`, or `mushin.txt`'s `resolve at`); free while `infinite_resolve.txt` keeps it
+   full, or while Resolve cannot be read.
 5. **The black-out and the blink.** The headset goes black in 60 ms (the comfort vignette's pass:
    the same full-view fade as `snap_fade` and the cutscene fade, `xr::VignetteShape`), stays
    black `fade` (0.35 s), and comes back over 0.18 s. Meanwhile Jin is **pulled to him at the
    dash's speed** (`roommove::SetDash`, the standoff chain's and Mushin's mover: about 0.35 s for
    8 m, `StandoffDash.h DashPull`), stopping 1.1 m from him. The pull ends on arrival (1.6 m) or
    after 0.7 s; within 3 m the cut goes on, farther (a wall between) it is given up.
-6. **The cut, the game's pair.** X goes to the game **aimed at him** (`[Jin+0x9C8]+0x530`, X's
-   target, StartMove, as every finisher of the mod) with **his health lowered so that the game's
-   own hit kills** (half the weapon's, as the finisher path does): the game plays its killing
-   pair on him, Jin's move and his death reaction together (`GameMove.h Kind::KageKubi`: lands
-   by 0.8 s, "nothing started" at 0.15 s, the two pulled together, ends by Jin's action). It
-   always kills: if X misses or starts nothing, the player's killing hit (a ray from Jin's chest,
-   through his guard) is made, after Jin's move if it had started (Mushin's late hit).
-   `pair heavy` presses Y (the heavy attack) instead of X. See "The animation" below for what
-   the game plays and why this is the closest Jin-playable cut to the owner's "elite" kill.
-7. **The smoke.** When the move is over and he is dead, **the game's own smoke bomb** is dropped
+6. **The cut: the tanto's stab** (`pair stab`, the default since bout 213). No game move: the
+   tanto stays in the hand. A tick in the right hand on arrival; the player's own stab on him in
+   0.4 s is the cut, else the mod's killing hit then (RealHit's hit path, through his guard: the
+   game's own hit-death). Then his death is waited for and made sure of (the killing hit again
+   every 0.3 s, up to three times, given up at 1.5 s). `pair assassinate` tries the game's tanto
+   assassination on him instead; `pair finisher`/`pair heavy` the first build's X/Y (see "Bout
+   213 and the rework"). See "The animation" below for what the game has, and the head.
+7. **The smoke.** Once he is dead, **the game's own smoke bomb** is dropped
    on him (below), and the **assassination chain** opens.
 8. **Haptics, sound, log.** A strong pulse in both hands at the start, a tick in the right hand
    as Jin arrives and the cut goes, the hit pulse of the kill; the perfect parry's slowed sound
@@ -153,7 +195,7 @@ no file**. Words on any line; a number out of range keeps the default.
 | `cooldown <s>` | 8 | 0 to 120 |
 | `cost <n>` (Resolve, when it can be read) | 1 | 0 to 10 |
 | `fade <s>` (the black-out's hold, 0: none) | 0.35 | 0 to 1.5 |
-| `pair finisher` / `pair heavy` (X or Y) | finisher | |
+| `pair stab` / `pair assassinate` / `pair finisher` / `pair heavy` (the cut) | stab | |
 | `smoke 0` / `smoke 1` (drop the smoke on him) | 1 | |
 | `smoke cost 0` / `smoke cost 1` (one of Jin's) | 0 | |
 | `smoke time <s>` (the chain's smoke lives) | 10 | 0 to 60 |
@@ -186,7 +228,11 @@ off.
 Kage-Kubi's (the tanto in the hand): no R3`, `Kage-Kubi: the click refused: <why>` (with the
 cooldown left, the Resolve, or the enemies counted), `Kage-Kubi: BEGINS on X, d m away in front
 ...: <cost>; the black-out ...`, `Kage-Kubi: BLINK to X, d m`, `pull: Jin dashes to X`,
-`Kage-Kubi: the PAIR on X d m away, N ms after the click: X aimed at him (+0x530), his health ...
+`Kage-Kubi: ARRIVED at X d m away, N ms after the click: the tanto stays in the hand; a stab on
+him in 400 ms is the cut, else the mod's`, `Kage-Kubi: the killing hit on X (no stab in time|the
+player's stab landed|he still lives after the cut): A into H health through his guard`,
+`Kage-Kubi: over (the cut, N ms after the click (life state 3, 0.00 health) on X: KILLED; the
+smoke goes on him)`, or with a game move's pair `Kage-Kubi: the PAIR on X d m away, N ms after the click: X aimed at him (+0x530), his health ...
 lowered to ...`, the finisher lines (`finisher: the game's Kage-Kubi cut landed N ms after X` or
 `... handed back ...`), `Kage-Kubi: over (the cut is over N ms after the click (life state 3) on
 X: KILLED; the smoke goes on him)`, `Kage-Kubi: smoke: the game's smoke bomb asked for at (x, y,
@@ -223,8 +269,9 @@ default). For the smoke, Jin must have learned the smoke bomb.
 3. Crouch, draw the tanto, stand. With no enemy near, tap the right stick click: a light buzz,
    `the click refused: no enemy in front within range`.
 4. Face an enemy 3 to 8 m away (a basic swordsman first) and tap: the view goes black for about
-   a third of a second, Jin is in front of him, and the game's kill plays. Say what animation it
-   was (a head cut? which?), and how the black-out felt.
+   a third of a second, Jin is in front of him, the tanto still in the hand (no smack into the
+   sheath), and a tick in the right hand: stab him at once (or wait: at 0.4 s the mod's hit
+   kills him). He must fall every time. Say how the black-out felt and how the kill looked.
 5. Right after: a smoke bomb should land on the body and smoke rise there. Then, inside 10 s,
    crouch in the smoke with the tanto at a second enemy's neck: the assassination (even though
    he was fighting). Or tap again after 1.5 s at an enemy in front: a second blink.
@@ -233,7 +280,8 @@ default). For the smoke, Jin must have learned the smoke bomb.
 8. The `Kage-Kubi: head: ... has N fragment row(s)` lines name each enemy's rows. Then put
    `head row 0` in `kage_kubi.txt` and cut one enemy of the same kind: say what fell (head, arm,
    leg). Try rows 1, 2 ... until it is the head: that key goes in `head key <hex>`.
-   Once with `pair heavy` too: does Y's heavy kill look more like the owner's cut?
+   Once with `pair assassinate` on an aware enemy: does the game play its assassination
+   (`tanto: ...`, `finisher: the game's assassination landed`), or refuse (then the mod's hit)?
 9. Quit. **Send back**: every `Kage-Kubi:` line, the `finisher:` and `pull:` lines around them,
    the `gadgets:` lines, and the clip of each cut.
 
