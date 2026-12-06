@@ -55,20 +55,32 @@ inline constexpr float kSmokeRadiusDefault = 400.0f;  // cm
 inline constexpr float kSmokeRadiusLeast = 100.0f;
 inline constexpr float kSmokeRadiusMost = 1500.0f;
 
-// Which of the game's moves is the cut (docs/KAGE-KUBI.md "The animation").
-//   Finisher: X aimed at him (+0x530) with his health lowered so that X kills: the game's own
-//     finisher pair, the path every finisher of the mod takes (tested since bout 13).
-//   Heavy: Y (the heavy attack, Attack2) aimed at him with his health lowered: the game's
-//     heavy kill.
-enum class Pair : uint8_t { Finisher, Heavy };
+// What the cut is (docs/KAGE-KUBI.md "The cut").
+//   Stab (the default, after bout 213): no game move, so the tanto stays in the player's hand.
+//     On arrival the player's own tanto stab on him (his health falls) is the cut, or at
+//     kStabMs at the latest the mod's own: a killing hit through RealHit's hit path (through
+//     his guard), so his death reaction is the game's own hit-death.
+//   Assassinate: the game's tanto assassination on him (GameMove.h Kind::Assassination, the
+//     tanto's own button aimed at him): an experiment on aware enemies; the game takes the
+//     tanto for its move.
+//   Finisher, Heavy: X or Y aimed at him (+0x530) with his health lowered (the first build).
+//     Bout 213: the game's X took the tanto into its sheath ("smacked into holster") and did
+//     not land. Kept only to compare.
+// Whatever the cut, he dies: if he still lives after it, the mod's killing hit (kRetryMs).
+enum class Pair : uint8_t { Stab, Assassinate, Finisher, Heavy };
 
 inline const char* PairName(Pair p) {
     switch (p) {
+        case Pair::Stab: return "tanto stab";
+        case Pair::Assassinate: return "assassination";
         case Pair::Finisher: return "finisher";
         case Pair::Heavy: return "heavy";
     }
     return "?";
 }
+
+// Whether the cut is one of the game's moves (Jin's body and the tanto are the game's then).
+inline bool GameMovePair(Pair p) { return p != Pair::Stab; }
 
 // The head (docs/KAGE-KUBI.md "The animation"): the game decides in its scripts whether a kill
 // dismembers, so at the kill the mod may call the game's own dismemberment natives on him
@@ -85,8 +97,8 @@ struct Settings {
     uint64_t cooldownMs = kCooldownDefaultMs;
     float cost = kCostDefault;
     uint64_t fadeMs = kFadeDefaultMs;
-    Pair pair = Pair::Finisher;
-    bool smoke = true;        // "smoke 0" drops none
+    Pair pair = Pair::Stab;
+    bool smoke = true;       // "smoke 0" drops none
     bool smokeCost = false;   // "smoke cost 1": the dropped smoke bomb is one of Jin's
     uint64_t chainMs = kChainDefaultMs;
     uint64_t smokeMs = kSmokeDefaultMs;
@@ -155,6 +167,8 @@ inline Settings Parse(bool exists, const std::string& text) {
             if (v * 1000.0 <= kFadeMostMs) s.fadeMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
         } else if (w == "pair" && next) {
             ++i;
+            if (words[i] == "stab") s.pair = Pair::Stab;
+            if (words[i] == "assassinate") s.pair = Pair::Assassinate;
             if (words[i] == "finisher") s.pair = Pair::Finisher;
             if (words[i] == "heavy") s.pair = Pair::Heavy;
         } else if (w == "chain" && next && mushin::Number(words[i + 1], &v)) {
@@ -369,21 +383,32 @@ inline float Fade(uint64_t ms, const Settings& s) {
 // --- The blink and the pair (the camera update, RealHit.cpp) -----------------------------------
 
 // The pull: arrived within kArrive cm (the dash's, StandoffDash.h kDashArrive), or at
-// kBlinkMostMs; then the pair, if he is within kPairReach cm, else it missed (a wall between).
+// kBlinkMostMs; then the cut, if he is within kPairReach cm, else it missed (a wall between).
 inline constexpr float kArrive = 160.0f;
 inline constexpr float kPairReach = 300.0f;
 inline constexpr uint64_t kBlinkMostMs = 700;
-// The pair has Jin until the game's move is over (GameMove.h); never longer than this.
+// The stab: the player's own tanto stab on him within this after arrival is the cut (his health
+// fell); else the mod's killing hit then.
+inline constexpr uint64_t kStabMs = 400;
+// A game move's pair has Jin until the move is over (GameMove.h); never longer than this.
 inline constexpr uint64_t kPairMostMs = 4000;
+// After the cut: his death is waited for (the game's script takes a hit an image or two later:
+// bout 213 judged "not killed" in the same image as the hit, and both died 0.1 s later). Still
+// alive every kRetryMs: the mod's killing hit again, up to kMostRetries; given up at kDeathMostMs.
+inline constexpr uint64_t kRetryMs = 300;
+inline constexpr int kMostRetries = 3;
+inline constexpr uint64_t kDeathMostMs = 1500;
 
-enum class Step : uint8_t { Off, Blink, Pair, Done };
-enum class Event : uint8_t { Nothing, Arrived, TooFar, Gone };
+enum class Step : uint8_t { Off, Blink, Strike, Pair, Death, Done };
+enum class Event : uint8_t { Nothing, Arrived, TooFar, Gone, Kill, Retry, Dead, Survived };
 
 inline const char* StepName(Step s) {
     switch (s) {
         case Step::Off: return "off";
         case Step::Blink: return "blink";
+        case Step::Strike: return "strike";
         case Step::Pair: return "pair";
+        case Step::Death: return "death";
         case Step::Done: return "done";
     }
     return "?";
@@ -391,10 +416,14 @@ inline const char* StepName(Step s) {
 
 class Run {
 public:
-    void Start(uint64_t now, uint64_t target) {
+    // `gameMove`: the cut is one of the game's moves (GameMovePair), else the stab.
+    void Start(uint64_t now, uint64_t target, bool gameMove = false) {
         step_ = Step::Blink;
         at_ = now;
         target_ = target;
+        gameMove_ = gameMove;
+        retries_ = 0;
+        deathAt_ = retryAt_ = pairAt_ = 0;
     }
     // `apart`: cm on the flat to him, or below 0 when it cannot be read; `alive`: he still is.
     Event Blink(uint64_t now, float apart, bool alive) {
@@ -406,32 +435,70 @@ public:
         const bool arrived = apart >= 0.0f && apart <= kArrive;
         if (!arrived && now - at_ < kBlinkMostMs) return Event::Nothing;
         if (arrived || (apart >= 0.0f && apart <= kPairReach)) {
-            step_ = Step::Pair;
+            step_ = gameMove_ ? Step::Pair : Step::Strike;
             pairAt_ = now;
             return Event::Arrived;
         }
         step_ = Step::Done;
         return Event::TooFar;
     }
-    // The pair is over (the game's move landed and played out, or missed), or took too long.
+    // The stab's window: `struck` the player's own stab landed on him (or he is dead already).
+    // Kill: the cut is now (the caller makes the killing hit if he still lives).
+    Event Strike(uint64_t now, bool struck) {
+        if (step_ != Step::Strike) return Event::Nothing;
+        if (!struck && now - pairAt_ < kStabMs) return Event::Nothing;
+        ToDeath(now);
+        return Event::Kill;
+    }
+    // The game's move is over (it landed and played out, or missed), or took too long.
     bool PairOver(uint64_t now, bool moveRunning) {
         if (step_ != Step::Pair) return false;
         if (!moveRunning || now - pairAt_ >= kPairMostMs) {
-            step_ = Step::Done;
+            ToDeath(now);
             return true;
         }
         return false;
     }
+    // His death after the cut: Dead, a Retry of the killing hit, or Survived (given up).
+    Event Death(uint64_t now, bool dead) {
+        if (step_ != Step::Death) return Event::Nothing;
+        if (dead) {
+            step_ = Step::Done;
+            return Event::Dead;
+        }
+        if (now - deathAt_ >= kDeathMostMs) {
+            step_ = Step::Done;
+            return Event::Survived;
+        }
+        if (retries_ < kMostRetries && now - retryAt_ >= kRetryMs) {
+            ++retries_;
+            retryAt_ = now;
+            return Event::Retry;
+        }
+        return Event::Nothing;
+    }
     void Stop() { step_ = Step::Off; }
     Step step() const { return step_; }
+    bool gameMove() const { return gameMove_; }
+    int retries() const { return retries_; }
     uint64_t target() const { return target_; }
     uint64_t startedAt() const { return at_; }
+    uint64_t deathAt() const { return deathAt_; }
     uint64_t pairAt() const { return pairAt_; }
 
 private:
+    void ToDeath(uint64_t now) {
+        step_ = Step::Death;
+        deathAt_ = now;
+        retryAt_ = now;
+    }
     Step step_ = Step::Off;
+    bool gameMove_ = false;
+    int retries_ = 0;
     uint64_t at_ = 0;
     uint64_t pairAt_ = 0;
+    uint64_t deathAt_ = 0;
+    uint64_t retryAt_ = 0;
     uint64_t target_ = 0;
 };
 

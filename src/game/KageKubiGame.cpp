@@ -14,6 +14,7 @@
 #include "game/CutsceneSkipGame.h"
 #include "game/GameMove.h"
 #include "game/GameSound.h"
+#include "game/InfiniteResolveGame.h"
 #include "game/MushinGame.h"
 #include "game/RealHit.h"
 #include "game/RoomMove.h"
@@ -118,7 +119,7 @@ void SetSettings(bool exists, const std::string& text) {
         told = true;
         Log("%s: kage_kubi.txt %s: %s; the tanto in the hand and a tap of the right stick click "
             "blink Jin to the nearest enemy in front within %.1f m (a %.2f s black-out) for the "
-            "game's %s on him; cooldown %.1f s, costs %.1f Resolve (when mushin.txt's `resolve "
+            "cut (%s) on him; cooldown %.1f s, costs %.1f Resolve (when mushin.txt's `resolve "
             "at` knows it); smoke %s%s, for %.1f s within %.1f m: the next in %.1f s",
             kName, exists ? "there" : "not there (on by default)", s.on ? "ON" : "off",
             s.range / 100.0f, s.fadeMs / 1000.0, PairName(s.pair), s.cooldownMs / 1000.0,
@@ -169,7 +170,7 @@ void Drive(uintptr_t base, bool riding) {
     in.ready = base != 0 && jin != 0 && roommove::Ready();
     in.tantoHeld = realhit::TantoInHand();
     in.dead = realhit::JinIsDead();
-    in.downed = !in.dead && Downed(jin);
+    in.downed = !in.dead && (realhit::JinIsDowned() || Downed(jin));
     in.cutscene = clockslot::CutsceneNow(now);
     in.menu = clockslot::MenuNow(now);
     in.mounted = riding;
@@ -177,7 +178,9 @@ void Drive(uintptr_t base, bool riding) {
                   mushin::Active();
     in.busy = realhit::Finishing();
     float resolve = 0.0f;
-    in.resolveKnown = mushin::ReadJinResolve(base, &resolve);
+    // infinite_resolve.txt keeps Resolve full: nothing is spent (bout 213 spent 6 -> 5 with it on).
+    const bool infinite = infiniteresolve::On();
+    in.resolveKnown = !infinite && mushin::ReadJinResolve(base, &resolve);
     in.resolve = resolve;
     uint64_t left = 0;
     Refuse refused;
@@ -237,7 +240,9 @@ void Drive(uintptr_t base, bool riding) {
         g_gate.Started(now);
     }
     char cost[96] = "free (Resolve not known: mushin.txt's `resolve at`)";
-    if (in.resolveKnown && s.cost > 0.0f) {
+    if (infinite) {
+        std::snprintf(cost, sizeof(cost), "free (infinite_resolve.txt)");
+    } else if (in.resolveKnown && s.cost > 0.0f) {
         const bool spent = mushin::SpendJinResolve(base, s.cost);
         std::snprintf(cost, sizeof(cost), spent ? "%.1f Resolve spent (%.1f -> %.1f)"
                                                 : "spending %.1f Resolve FAILED (%.1f, %.1f)",
@@ -252,7 +257,7 @@ void Drive(uintptr_t base, bool riding) {
     xr::CuePulse(0.8f, 120);  // both hands: it begins
     gamesound::PlayFocusStart();
     Log("%s: BEGINS on %llX, %.1f m away in front (%d near, %d on the flat): %s; the black-out "
-        "%.2f s, the blink, then the game's %s",
+        "%.2f s, the blink, then the cut: %s",
         kName, static_cast<unsigned long long>(target), apart / 100.0f, counted.listed, dashable,
         cost, s.fadeMs / 1000.0, PairName(s.pair));
 }

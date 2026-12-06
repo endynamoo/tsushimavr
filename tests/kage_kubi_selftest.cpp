@@ -35,7 +35,7 @@ void TestSettings() {
     Check("settings: no file is ON (a development switch)", s.on);
     Check("settings: the defaults", Near(s.range, 800.0f) && s.cooldownMs == 8000 &&
                                         Near(s.cost, 1.0f) && s.fadeMs == 350 &&
-                                        s.pair == Pair::Finisher && s.smoke && !s.smokeCost &&
+                                        s.pair == Pair::Stab && s.smoke && !s.smokeCost &&
                                         s.chainMs == 1500 && s.smokeMs == 10000 &&
                                         Near(s.smokeRadius, 400.0f));
     s = Parse(true, "");
@@ -65,9 +65,22 @@ void TestSettings() {
                                                           Near(s.smokeRadius, 400.0f) &&
                                                           s.smokeMs == 10000);
     s = Parse(true, "pair nonsense");
-    Check("settings: an unknown pair keeps the finisher", s.pair == Pair::Finisher);
+    Check("settings: an unknown pair keeps the stab", s.pair == Pair::Stab);
+    s = Parse(true, "pair assassinate");
+    Check("settings: pair assassinate", s.pair == Pair::Assassinate);
+    s = Parse(true, "pair finisher");
+    Check("settings: pair finisher", s.pair == Pair::Finisher);
+    s = Parse(true, "pair heavy pair stab");
+    Check("settings: pair stab", s.pair == Pair::Stab);
     Check("settings: pair names", std::strcmp(PairName(Pair::Finisher), "finisher") == 0 &&
-                                      std::strcmp(PairName(Pair::Heavy), "heavy") == 0);
+                                      std::strcmp(PairName(Pair::Heavy), "heavy") == 0 &&
+                                      std::strcmp(PairName(Pair::Stab), "tanto stab") == 0 &&
+                                      std::strcmp(PairName(Pair::Assassinate), "assassination") == 0);
+    // Bout 213: the game's X took the tanto into its sheath. The default keeps it in the hand.
+    Check("settings: the default cut is no game move", !GameMovePair(Parse(false, "").pair));
+    Check("settings: the game's moves are game moves", GameMovePair(Pair::Assassinate) &&
+                                                          GameMovePair(Pair::Finisher) &&
+                                                          GameMovePair(Pair::Heavy));
 }
 
 void TestHead() {
@@ -213,25 +226,53 @@ void TestFade() {
 void TestRun() {
     Run run;
     Check("run: off at first", run.step() == Step::Off);
+    // The stab (the default): no game move.
     run.Start(1000, 0xABC);
-    Check("run: blink", run.step() == Step::Blink && run.target() == 0xABC);
+    Check("run: blink", run.step() == Step::Blink && run.target() == 0xABC && !run.gameMove());
     Check("run: on the way", run.Blink(1100, 500.0f, true) == Event::Nothing);
-    Check("run: arrived within 1.6 m", run.Blink(1300, 150.0f, true) == Event::Arrived &&
-                                           run.step() == Step::Pair && run.pairAt() == 1300);
-    Check("run: the pair while the move runs", !run.PairOver(1500, true));
-    Check("run: the pair over with the move", run.PairOver(1900, false) && run.step() == Step::Done);
+    Check("run: arrived within 1.6 m: the stab's window", run.Blink(1300, 150.0f, true) == Event::Arrived &&
+                                                             run.step() == Step::Strike && run.pairAt() == 1300);
+    Check("run: waits for the player's stab", run.Strike(1500, false) == Event::Nothing);
+    Check("run: the mod's cut at 0.4 s", run.Strike(1300 + kStabMs, false) == Event::Kill &&
+                                             run.step() == Step::Death);
+    Check("run: no second cut", run.Strike(1800, true) == Event::Nothing);
+    Check("run: dead: done", run.Death(1750, true) == Event::Dead && run.step() == Step::Done);
     run.Start(2000, 1);
-    Check("run: at the blink's end, close enough", run.Blink(2700, 250.0f, true) == Event::Arrived);
-    Check("run: the pair is never longer than 4 s", run.PairOver(2700 + 4000, true));
-    run.Start(3000, 1);
-    Check("run: at the blink's end, too far (a wall)", run.Blink(3700, 600.0f, true) == Event::TooFar &&
+    run.Blink(2100, 100.0f, true);
+    Check("run: the player's stab is the cut at once", run.Strike(2150, true) == Event::Kill);
+    // Bout 213: the hit's death comes an image or two later: not judged at once.
+    Check("run: not dead yet: wait", run.Death(2160, false) == Event::Nothing);
+    Check("run: still alive at 0.3 s: the killing hit again", run.Death(2150 + kRetryMs, false) == Event::Retry &&
+                                                                run.retries() == 1);
+    Check("run: not twice at once", run.Death(2150 + kRetryMs + 10, false) == Event::Nothing);
+    Check("run: again at 0.6 s", run.Death(2150 + 2 * kRetryMs, false) == Event::Retry);
+    Check("run: and 0.9 s", run.Death(2150 + 3 * kRetryMs, false) == Event::Retry && run.retries() == kMostRetries);
+    Check("run: no more retries", run.Death(2150 + 4 * kRetryMs, false) == Event::Nothing);
+    Check("run: given up at 1.5 s", run.Death(2150 + kDeathMostMs, false) == Event::Survived &&
+                                         run.step() == Step::Done);
+    // A game move's pair (pair assassinate, finisher, heavy).
+    run.Start(3000, 1, true);
+    Check("run: a game move: the pair", run.Blink(3100, 100.0f, true) == Event::Arrived &&
+                                            run.step() == Step::Pair && run.gameMove());
+    Check("run: no stab window then", run.Strike(3600, true) == Event::Nothing);
+    Check("run: the pair while the move runs", !run.PairOver(3500, true));
+    Check("run: the pair over with the move: his death next", run.PairOver(3900, false) &&
+                                                                   run.step() == Step::Death);
+    Check("run: a missed move: the mod kills him", run.Death(3900 + kRetryMs, false) == Event::Retry);
+    Check("run: then dead", run.Death(4300, true) == Event::Dead);
+    run.Start(5000, 1, true);
+    Check("run: at the blink's end, close enough", run.Blink(5700, 250.0f, true) == Event::Arrived);
+    Check("run: the pair is never longer than 4 s", run.PairOver(5700 + kPairMostMs, true));
+    run.Start(6000, 1);
+    Check("run: at the blink's end, too far (a wall)", run.Blink(6700, 600.0f, true) == Event::TooFar &&
                                                            run.step() == Step::Done);
-    run.Start(4000, 1);
-    Check("run: unreadable at the end is too far", run.Blink(4700, -1.0f, true) == Event::TooFar);
-    run.Start(5000, 1);
-    Check("run: he died on the way", run.Blink(5100, 400.0f, false) == Event::Gone);
-    Check("run: no blink event after", run.Blink(5200, 100.0f, true) == Event::Nothing);
-    Check("run: names", std::strcmp(StepName(Step::Pair), "pair") == 0);
+    run.Start(7000, 1);
+    Check("run: unreadable at the end is too far", run.Blink(7700, -1.0f, true) == Event::TooFar);
+    run.Start(8000, 1);
+    Check("run: he died on the way", run.Blink(8100, 400.0f, false) == Event::Gone);
+    Check("run: no blink event after", run.Blink(8200, 100.0f, true) == Event::Nothing);
+    Check("run: names", std::strcmp(StepName(Step::Pair), "pair") == 0 &&
+                            std::strcmp(StepName(Step::Death), "death") == 0);
 }
 
 void TestSmokeDrop() {
