@@ -252,6 +252,8 @@ std::atomic<bool> g_vrBowOn{false};
 bowgrips::Config g_bowGripConfig;  // under g_vrBowMutex, as the two below
 bowgrips::Reaches g_bowReach;
 uint64_t g_bowReachTick = 0;
+std::atomic<uint32_t> g_bowLaunches{0};      // Jin's arrows launched (NoteBowLaunch)
+std::atomic<bool> g_bowLaunchWatched{false};  // the launch hook is in
 std::atomic<uint64_t> g_bowGripTick{0};  // while the left grip holds the bow
 std::atomic<float> g_bowSteer[2] = {0.0f, 0.0f};
 std::atomic<uint64_t> g_bowSteerTick{0};
@@ -909,7 +911,9 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
     static uint64_t drawnLog = 0;
     static uint64_t secondBuzz[2] = {};  // a refused take buzzes twice
     static bool ltWas = false;
-    static uint64_t ltLogged = 0, unknownLogged = 0;
+    static uint64_t ltLogged = 0, unknownLogged = 0, elsewhereLogged = 0;
+    static uint64_t warnNext = 0;  // the next tremble before the game's hold limit
+    static bool warnLogged = false;
     if (reset) {
         machine = bowgrips::Grips();
         wasRT = false;
@@ -932,6 +936,13 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
                  HandPose(0, in.bowHand, in.bowTurn) && HandPose(1, in.drawHand, q);
     in.turnKnown = in.tracked;  // the left grip's turn: the bow's stave (BowNock.h)
     in.now = now;
+    {
+        static uint32_t launchesSeen = 0;
+        const uint32_t launches = g_bowLaunches.load(std::memory_order_acquire);
+        in.gameShot = !reset && launches != launchesSeen;
+        launchesSeen = launches;
+        in.launchWatched = g_bowLaunchWatched.load(std::memory_order_relaxed);
+    }
     const bowgrips::Output out = machine.Update(config, gripConfig, in);
 
     // The player's own LT (bow_grips.txt's 7th number): kept from the game while Jin's arms
@@ -991,9 +1002,20 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
         const bool close = bowgrips::Near(at, reach);
         const bool unknown = out.refusal == bowgrips::Refusal::NotKnown ||
                              out.refusal == bowgrips::Refusal::HandLost;
-        // With the sword out LG near the shoulder is the left hand going to the hilt or the
-        // blade, not a missed bow (it is no guard: SwordButtons.h).
-        if (close && out.refusal != bowgrips::Refusal::SwordOutNear) {
+        // A grip meant for something else (the hilt, the scabbard, the gourd, a hand in front
+        // of him): no buzz, and no REFUSED (bouts 100-199: 509 of 518 placed, each with a double
+        // buzz on top of the sword's own). Said at most every 3 s.
+        if (bowgrips::MeantElsewhere(out.refusal)) {
+            if (close && now - elsewhereLogged >= 3000) {
+                elsewhereLogged = now;
+                Log("bow: %s pressed %.0f cm from %s and %.0f from its spot: left to the other "
+                    "thing (%s); the sword %s%s", grip, at.object, thing, at.spot,
+                    bowgrips::RefusalName(out.refusal), r.swordOut ? "out" : "away",
+                    out.bow ? ", the bow held" : "");
+            }
+            return;
+        }
+        if (close) {
             PulseHand(hand, 0.5f, 25000000);
             secondBuzz[hand] = now + 90;
         }
@@ -1118,8 +1140,38 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
                     cm, out.bow ? "" : ", the bow not held");
             }
             break;
+        case bowgrips::Event::GameShot:
+            Log("bow: the GAME shot the arrow by itself, RT held %llu ms (%s; its hold limit is "
+                "about %llu): the draw ends, RT up; RG %s, then a new arrow from the quiver",
+                static_cast<unsigned long long>(out.heldMs),
+                in.gameShot ? "its launch seen" : "the launch is not watched: taken as shot",
+                static_cast<unsigned long long>(bowgrips::kGameHoldMs),
+                grips[1] ? "holds nothing until it is let go" : "is open");
+            PulseHand(1, 1.0f, 50000000);
+            PulseHand(0, 0.4f + 0.5f * out.loosed, 70000000);
+            break;
         case bowgrips::Event::None:
             break;
+    }
+    // The game's hold limit nears (kGameHoldMs): the draw hand trembles, harder to the end,
+    // so the player looses before the game does.
+    if ((out.stage == vrbow::Stage::Drawing || out.stage == vrbow::Stage::Full) &&
+        out.rtMs + bowgrips::kHoldWarnMs >= bowgrips::kGameHoldMs &&
+        out.rtMs < bowgrips::kGameHoldMs && now >= warnNext) {
+        const float left = static_cast<float>(bowgrips::kGameHoldMs - out.rtMs) /
+                           static_cast<float>(bowgrips::kHoldWarnMs);
+        PulseHand(1, 0.3f + 0.5f * (1.0f - left), 15000000);
+        warnNext = now + 110;
+        if (!warnLogged) {
+            warnLogged = true;
+            Log("bow: drawn %llu ms: the game shoots by itself at about %llu, the draw hand "
+                "trembles until then (let go of RG to shoot)",
+                static_cast<unsigned long long>(out.rtMs),
+                static_cast<unsigned long long>(bowgrips::kGameHoldMs));
+        }
+    }
+    if (!out.holdRT) {
+        warnLogged = false;
     }
     // Twice a second while drawn: how far.
     if ((out.stage == vrbow::Stage::Drawing || out.stage == vrbow::Stage::Full) &&
@@ -1186,6 +1238,12 @@ void PlayBow(input::GamepadState* pad, float stickX, float stickY, const bool gr
                  g_handPoseValid[1].load(std::memory_order_relaxed) &&
                  HandPose(0, in.bowHand, q) && HandPose(1, in.drawHand, q);
     in.trigger = pad->rightTrigger;
+    {
+        static uint32_t launchesSeen = 0;
+        const uint32_t launches = g_bowLaunches.load(std::memory_order_acquire);
+        in.gameShot = launches != launchesSeen;
+        launchesSeen = launches;
+    }
     in.now = now;
     vrbow::DrawOutput out = draw.Update(config, in);
     out.bow = out.arrow = out.stage != vrbow::Stage::Idle;
@@ -1231,6 +1289,14 @@ void PlayBow(input::GamepadState* pad, float stickX, float stickY, const bool gr
             Log("bow: LOOSE at %.0f cm, tension %.2f (most), RT held %llu ms%s", cm, out.loosed,
                 static_cast<unsigned long long>(out.heldMs),
                 out.holdRT ? ", kept down to the least hold" : "");
+            PulseHand(1, 1.0f, 50000000);
+            PulseHand(0, 0.4f + 0.5f * out.loosed, 70000000);
+            break;
+        case vrbow::Event::GameShot:
+            Log("bow: the GAME shot the arrow by itself, RT held %llu ms (its hold limit is "
+                "about %llu): the draw ends, RT up; press RT at the bow again to nock",
+                static_cast<unsigned long long>(out.heldMs),
+                static_cast<unsigned long long>(bowgrips::kGameHoldMs));
             PulseHand(1, 1.0f, 50000000);
             PulseHand(0, 0.4f + 0.5f * out.loosed, 70000000);
             break;
@@ -1356,9 +1422,12 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         std::lock_guard lock(g_vrBowMutex);
         if (g_vrBowConfig.on && g_vrBowConfig.grips && g_bowReachTick != 0 &&
             now - g_bowReachTick <= 200) {
-            in.bowPlace[0] = g_bowReach.bow.in;
+            // Not a grip in front of him, nor the right hand at the hilt (BowGrips.h): the bow
+            // and the quiver would not take it, so a gadget there may.
+            in.bowPlace[0] = g_bowReach.bow.in && !g_bowReach.bowInFront;
             // The quiver comes first, unless the hand is nearer the gourd ("nearest wins").
-            in.bowPlace[1] = g_bowReach.quiver.in &&
+            in.bowPlace[1] = g_bowReach.quiver.in && !g_bowReach.quiverInFront &&
+                             !g_bowReach.hiltFirst &&
                              !(in.reach.known &&
                                tg::GourdFirst(in.reach.distance[1][static_cast<int>(tg::Item::Gourd)],
                                               QuiverCm(g_bowReach.quiver), config.reach));
@@ -5977,6 +6046,14 @@ void SetBowReach(const bowgrips::Reaches& reach) {
     std::lock_guard lock(g_vrBowMutex);
     g_bowReach = reach;
     g_bowReachTick = GetTickCount64();
+}
+
+void NoteBowLaunch() {
+    g_bowLaunches.fetch_add(1, std::memory_order_acq_rel);
+}
+
+void SetBowLaunchWatched(bool watched) {
+    g_bowLaunchWatched.store(watched, std::memory_order_relaxed);
 }
 
 void SetGadgets(const torsogadgets::Config& config) {

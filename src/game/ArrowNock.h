@@ -448,6 +448,34 @@ private:
     int samples_ = 0;
 };
 
+// Until the game's own draw has taught them (AxisFinder, Reach), what it has taught in every
+// session so far (12 sessions, bouts 1xx-201): the arrow along its joint's +X (the game's
+// line 5.9 to 6.1 deg off it), the bow's line along its joint's +X (4.1 deg off), and the
+// front at least 72.4 to 72.8 cm ahead of the arrow's joint. Bout 201 (the owner: "one
+// instance where it was late to attach the arrow head"): the first nock of a session was
+// nocked before the game's first draw, so it pivoted freely and was not laid on its line.
+// With these the first nock is laid at once; what is learned replaces them.
+inline constexpr float kArrowAxis[3] = {1.0f, 0.0f, 0.0f};
+inline constexpr float kBowAxis[3] = {1.0f, 0.0f, 0.0f};
+inline constexpr float kArrowReach = 72.0f;
+
+// The learned direction, or `fallback` (unit, in the joint's frame) until it is known.
+// Returns whether it was learned.
+inline bool AxisOr(const AxisFinder& finder, const float fallback[3], float out[3]) {
+    if (finder.Axis(out, nullptr, nullptr)) {
+        return true;
+    }
+    for (int k = 0; k < 3; ++k) {
+        out[k] = fallback[k];
+    }
+    return false;
+}
+
+// The learned reach, or kArrowReach until it is known.
+inline float ReachOr(const Reach& reach) {
+    return reach.Known() ? reach.value() : kArrowReach;
+}
+
 // The nocked arrow solved from its two anchors, whatever posed the arms (the player's hands,
 // the game's animation, or both; BowAnim.h): its nock at the draw hand (`hand`, the right index
 // knuckle, on `line`'s nock), its length along `line` (from the nock through `rest`), and its
