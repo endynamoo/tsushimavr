@@ -1074,6 +1074,19 @@ void TestTitleBackground() {
     Check("title background: its pipeline can be left out like the other overlays", pipeline);
 }
 
+// Legends' real scene behind the title (title_scene.txt, game/TitleSceneGame.cpp): off with no
+// file and only for a live test, so the launcher never writes it. A development switch, never
+// a setting or a diagnostic.
+void TestTitleScene() {
+    bool dev = false;
+    for (const wchar_t* d : DevSwitches()) dev = dev || std::wcscmp(d, L"title_scene.txt") == 0;
+    Check("title scene: title_scene.txt is a development switch", dev);
+    Check("title scene: not a diagnostic", FindDebug(L"title_scene.txt") == nullptr);
+    for (const Setting& s : Settings()) {
+        Check("title scene: not a setting", std::wcscmp(s.file, L"title_scene.txt") != 0);
+    }
+}
+
 int main(int argc, char** argv) {
     TestTable();
     TestDebug();
@@ -1094,6 +1107,7 @@ int main(int argc, char** argv) {
     TestNoProbesShipped();
     TestSplashSkip();
     TestTitleBackground();
+    TestTitleScene();
 #ifdef TSUSHIMAVR_SOURCE_DIR
     TestSource(argc > 1 ? argv[1] : TSUSHIMAVR_SOURCE_DIR);
 #else
