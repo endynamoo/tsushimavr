@@ -29,6 +29,14 @@ it. The cause and the new skip are in "The skip, fourth pass (bout 193)" below: 
 waits until the player's stick is let go, is checked against the highlight, and is repeated
 once for each blanked row in a row.
 
+**Fifth pass (2026-12-05, branch `feat/main-menu-5`, NOT run in the game yet):** bout 195 (VR)
+showed the fourth pass's skip working, every press checked. The owner: "it's moving 1 time too
+many from my count": Options, drawn in the corner, was still between Load Game and Quit Game in
+the cursor's order. The owner's decision, built here (see "Options in the corner: Right and
+Left, fifth pass (bout 195)"): Up and Down visit only Start, Load Game and Quit Game; **Right**
+jumps the cursor to Options; **Left** (or Up, Down) on Options brings it back to the row it
+came from; A there opens it.
+
 The first pass (bout 188) and the second (`feat/main-menu-2`, bout 190) are described below
 where they still hold. The owner also asked for the beach as the background: see "The
 background".
@@ -252,7 +260,8 @@ seen, so the mod does (b) and (c), all on the game's thread (the main view's Set
    cannot hover them.
 3. **Options to a corner** (`options corner`, on): its row moves so that its text starts at
    pixel (1690, 1020) of 1920 x 1080 (`options at X Y`), the bottom right. It is still a row of
-   the menu: Down from Load Game reaches it, then Quit Game.
+   the menu's order (between Sign in and Play Credits), but since the fifth pass Up and Down
+   pass over it and Right goes to it ("Options in the corner: Right and Left").
 4. **The writes:** each image, a row is written only while it is where the game put it or where
    the mod put it. A row the game moves somewhere else is left alone (logged). If the game puts
    a row back more than 40 times, the layout owns the places: the mod gives all rows back and
@@ -263,7 +272,8 @@ seen, so the mod does (b) and (c), all on the game's thread (the main view's Set
    above, -1 from the row below, wrapping) until the highlight reaches a row that is shown:
    one press a blanked row, each one checked. The third pass pressed once, at once, under the
    player's own push, and it did nothing (bout 193); the fourth pass's timing and checks are in
-   "The skip, fourth pass (bout 193)".
+   "The skip, fourth pass (bout 193)". With Options in the corner, the skip passes over Options
+   too (fifth pass).
 
 `main_menu.txt` lines for the rows: `collapse 0`, `skip 0`, `options in place`, `options at
 1690 1020`. Taking the file away gives the rows back at the next image.
@@ -274,9 +284,13 @@ seen, so the mod does (b) and (c), all on the game's thread (the main view's Set
   nothing is lit) until the player lets go of the stick and the presses go through, about
   0.1 to 0.3 s after a flick. In VR the game's A is held back meanwhile; flat, Enter or a click
   in that moment would still pick the hidden row. Offscreen rows cannot be clicked.
-- Options' place in the cursor's order is the game's: Load Game -> Options -> Quit Game, not
-  "after Quit". Changing the order needs the script's cursor, which was not found (see "The
-  skip, fourth pass"); with presses alone it would mean pressing through Quit Game and back.
+- Options' place in the cursor's order is still the game's (Load Game -> Sign in -> Options ->
+  Play Credits -> Quit Game). The fifth pass does not change the order (the script's cursor
+  was not found); it walks the cursor through it with checked presses: Up and Down pass over
+  Options, and Right goes to it. While the presses go through, the highlight lights the rows it
+  passes for a moment, about 0.2 s each (Right from Start passes Load Game; Down from Load Game
+  to Quit Game passes Options in the corner). The blanked rows are off the screen, so nothing
+  is lit while the cursor is on them.
 - Whether the game recomputes the world transforms from +0x120 / +0x124 after the layout is
   [guess, medium]: the rows' world places were written once at layout in bout 190, and the
   probe's noise filter hid whether they are rewritten every frame. If they are not, the rows do
@@ -350,7 +364,7 @@ push past 0.5), the mod's skip line, and the virtual pad's D-pad going down:
    up; an A pressed then stays up until it is let go, so it never picks the row the cursor goes
    on to either.
 
-The log, a title, up to 80 lines:
+The log, a title, up to 160 lines (the skip's and the corner's together):
 
 ```
 mainmenu: rows: the cursor came to blanked "New Game" (down): 2 presses to "Load Game", once the player's stick and D-pad are let go
@@ -379,6 +393,100 @@ stick let go: then the next step is the script's cursor.
   [static, medium]. Setting it needs the script VM's variables (not decoded); a live hardware
   watch on one box's +0x1FC during a press would name the setter and its caller. The presses
   stay, checked as above.
+
+## Options in the corner: Right and Left, fifth pass (bout 195)
+
+### What bout 195 shows [live, VR, the controller's stick]
+
+The owner pushed Down, Down, Up, Up, Down, Up, Down, Down, Down (`bout195_log.txt`, 22:38:22 to
+22:38:35). Each push the skip had to finish ended in `done`, with every press checked (0 to
+16 ms to move, no `did not move it`):
+
+| Push | The skip | The cursor ends on |
+|---|---|---|
+| Down | New Game -> Legends -> Load Game (2 presses) | Load Game |
+| Down | Sign in -> Options (1) | **Options** (corner) |
+| Up | Sign in -> Load Game (1) | Load Game |
+| Up | Legends -> New Game -> Start (2) | Start |
+| Down, Up, Down | as the first and the fourth | Load, Start, Load |
+| Down | Sign in -> Options (1) | **Options** |
+| Down | Play Credits -> Quit Game (1) | Quit Game |
+
+From Load Game, Quit Game took two pushes: Options, in the corner, was a stop between them.
+That is the "1 time too many from my count".
+
+### The owner's decision, and what the mod does (`CornerMachine`, `MenuNav`, MainMenu.h)
+
+1. **Up and Down visit only Start, Load Game and Quit Game.** The skip passes over Options as
+   it does the blanked rows, both ways: Load Game Down lands on Sign in, then 3 checked
+   presses (Options, Play Credits, Quit Game); Quit Game Up, 3 back. While the skip passes it,
+   A is held back on Options too.
+2. **Right** (the D-pad, or the left stick pushed mostly right past 0.5) from any of the three
+   rows jumps the cursor to Options: presses through the menu's order, the skip's way (each
+   one checked against the highlight, held 100 ms, 80 ms apart, again on a miss, the D-pad
+   twice then the stick, 4 misses and it lets go). It goes the way that does not wrap (the wrap
+   is only a guess from bout 190): **Start 5 presses down, Load Game 2 down, Quit Game 2 up**.
+   The skip waits while it runs (it would otherwise press on past the blanks and Options).
+3. **On Options** the cursor stays. **Left, Up or Down** brings it back to the row Right was
+   pushed on, the same way back (Start 5 up, Load Game 2 up, Quit Game 2 down). Right there
+   does nothing. **A opens Options**, as the game does (A is not held back there).
+4. **A Right during the skip** (the cursor on a blank row) waits up to 1.5 s for the skip to
+   finish, then goes from the row it arrived on.
+5. **Nothing lands on a blank row:** the presses go through blank rows only on the way (A held
+   back the whole jump and return), and never stop there.
+
+**What Right and Left do on the title without the mod:** not known. The title's handling is
+its script (no native code to read), and no bout pushed Right or Left on the title (bouts 188
+to 195 have none). So the mod keeps them from the game in VR, whatever they do:
+
+- **On the three rows:** the player's D-pad Left and Right, and the left stick when it is
+  pushed more sideways than up or down, are kept from the game (the virtual pad;
+  `input::HoldBackNav`, renewed every image while the title's list is up). A sideways push
+  that started then stays from the game until it is let go.
+- **While the cursor goes to Options, stays there, or comes back:** every way of the player's
+  stick and D-pad is kept from the game, so his push is never a second mover; the mod's own
+  presses go through. A push still held when the cursor is back stays from the game until it
+  is let go (so it does not then move the cursor on).
+- **After A on Options:** nothing is kept (the Options screen has the pad: its sliders use
+  Left and Right). The title's list has the pad again when a row next to Options lights: the
+  player is back on the title and moved the cursor (Down: Play Credits, then the skip on to
+  Quit Game; Up: Sign in, then Load Game). Left from Options after coming back from the
+  Options screen is the game's own (the mod does not know the screen is closed until a row
+  lights).
+- **Flat:** the arrow keys reach the game as well (a key cannot be held back). Right goes to
+  Options with arrow presses; Left on Options comes back; Up and Down on Options are the game's
+  own (the skip then carries the cursor past the blanks). Enter, Space, E or a click on
+  Options counts as opening it.
+
+**Off:** `options in place` (Options stays in its row and order: Up and Down visit it, Right
+and Left are the game's) or `skip 0` (no skip and no corner).
+
+The log (up to 160 lines a title with the skip's):
+
+```
+mainmenu: rows: Right on "Load Game": 2 presses through the menu's order to Options in the corner
+mainmenu: rows: corner press 1: the D-pad Down from "Load Game" (to "Options")
+mainmenu: rows: the corner press moved it to "Sign in to PlayStation" in 9 ms
+mainmenu: rows: corner press 2: the D-pad Down from "Sign in to PlayStation" (to "Options")
+mainmenu: rows: the corner press moved it to Options in 8 ms: on Options (A opens it; Left, Up or Down back to "Load Game")
+mainmenu: rows: back from Options: 2 presses to "Load Game"
+...
+mainmenu: rows: the corner press moved it back to "Load Game" in 8 ms: done
+```
+
+and from the virtual pad `input: the player's Right kept from the game (the title menu: the
+mod moves the cursor)` and `input: the player's stick and D-pad kept from the game (the title
+menu's cursor goes to or from Options)`.
+
+**A bug fixed on the way:** the highlight on Options (whose box is not known) was found only
+in the image the cursor came there; the next image it was "not clear". The fourth pass never
+pressed on from Options, so it did not matter; the fifth does (Options is passed over), so
+the cursor now stays known on Options until another row lights.
+
+**Risks:** the Options screen's own rows may change the title's box colours in a way that reads
+as a row next to Options lit; then Left and Right in the Options screen would be kept from the
+game (a slider would not move) until the player leaves it. Nothing in the logs shows the
+Options screen open on the title yet; the first headset check settles it.
 
 ## What `main_menu.txt` does
 
@@ -416,12 +524,13 @@ options at 1690 1020    # Options' text start, pixels of 1920 x 1080 from the to
 ```
 
 The pure part is [`src/game/MainMenu.h`](../src/game/MainMenu.h), with `main_menu_selftest`
-(160 checks). The hooks are in [`src/game/MainMenuGame.cpp`](../src/game/MainMenuGame.cpp). Both
+(213 checks, with bout 195's pushes replayed on a simulated title, and Right and Left from each
+row). The hooks are in [`src/game/MainMenuGame.cpp`](../src/game/MainMenuGame.cpp). Both
 switches are in the launcher's dev list (`LauncherCore.h`) and in `tools/uninstall.ps1`.
 
 ## What the title looks like now
 
-With the defaults and a save (third pass, not yet seen in the game), top to bottom:
+With the defaults and a save (seen in bouts 193 and 195), top to bottom:
 
 ```
 START
@@ -431,8 +540,10 @@ QUIT GAME
 ```
 
 - The four blanked rows (New Game, Enter Legends Mode, Sign in to PlayStation, Play Credits)
-  are off the screen, and the cursor steps past them: Down goes Start -> Load Game -> Options
-  -> Quit Game -> (wraps) Start.
+  are off the screen, and the cursor steps past them, and past Options: Down goes Start ->
+  Load Game -> Quit Game -> (wraps) Start (fifth pass).
+- **Right** from Start, Load Game or Quit Game goes to OPTIONS in the corner; **Left** (or Up,
+  Down) goes back to the row it came from; A on Options opens it.
 - With no save, Start is New Game (renamed) at the top, and Continue is not there.
 - The pause menu is untouched (the title world only).
 - What is not exact is listed in "The rows, decoded from bout 190", at its end.
@@ -650,26 +761,47 @@ knocked out", with Start flowing from there into play with no cut. What was foun
    game from the launcher and wait on the title.
 2. **Look:** START, LOAD GAME, QUIT GAME one under the other at the top left, no gaps, and a
    small OPTIONS at the bottom right.
-3. **Down** 4 times, slowly, with short flicks of the stick (bout 193's way): Load Game,
-   Options (bottom right), Quit Game, Start. **Up** 4 times: the same, back. Each flick lights
-   the next shown row a moment (about 0.2 to 0.4 s) after the stick is let go; the highlight
-   never stays on an empty place. Then once with the D-pad (the right stick click held, VR), and
-   once holding the stick down (the menu's own repeat). Flat: move the mouse over where the
-   blank rows were: nothing lights up.
-4. Pick **Start**: it continues the save. The log lines to read:
+3. **Down** 3 times, slowly, with short flicks of the stick (bout 195's way): Load Game, Quit
+   Game, Start. **One flick, one row**: Options is not a stop any more. **Up** 3 times: Quit
+   Game, Load Game, Start. Each flick lights the next shown row a moment (about 0.2 to 0.6 s)
+   after the stick is let go; Load Game to Quit Game lights OPTIONS in the corner for a moment
+   on the way. The highlight never stays on an empty place or on OPTIONS. Then once with the
+   D-pad (the right stick click held, VR), and once holding the stick down (the menu's own
+   repeat). Flat: move the mouse over where the blank rows were: nothing lights up.
+4. **Right and Left**, from each row (about 1 s each way):
+   - On **Start**, push the stick (or the D-pad) **Right**: the cursor goes to OPTIONS in the
+     corner (it lights LOAD GAME a moment on the way) and stays there. Push **Left**: back on
+     START.
+   - On **Load Game**, Right: OPTIONS. Then **Down** (not Left): back on LOAD GAME.
+   - On **Quit Game**, Right: OPTIONS. Then **Up**: back on QUIT GAME.
+   - On OPTIONS, Right again: nothing. On any row, Left: nothing.
+   - Right, then **A** on OPTIONS: the Options screen opens. Move around in it, change a
+     setting with Left and Right (a slider or a switch must move), then back out (B) to the
+     title, and push Down: the cursor goes to QUIT GAME.
+   - A pressed while the cursor is still moving does nothing (it is held back).
+5. Pick **Start**: it continues the save. The log lines to read:
    - `mainmenu: rows: 8 rows under list ... (step 82): Continue (0, 287) -> (0, 287); New Game
      (0, 205) -> (4000, 205); ...` (the plan), and no `left where the game put them` or `given
      back` line;
    - `mainmenu: rows: the cursor came to blanked "..." (down): N presses to "..."`, then
      `press 1: the D-pad Down ...` and `the press moved it to ... in N ms`, ending in `done`
-     (no `did not move it` line);
+     (no `did not move it` line); Load Game Down: `came to blanked "Sign in to PlayStation"
+     (down): 3 presses to "Quit Game"`, through `passed-over "Options"`;
+   - for Right: `Right on "...": N presses through the menu's order to Options in the corner`,
+     `corner press ...`, `the corner press moved it to Options ...: on Options`, then for Left
+     `back from Options: N presses to "..."` and `moved it back to "..." ...: done`; after A
+     on Options, `A on Options: the Options screen has the pad`, and after backing out and
+     Down, `"Play Credits" lit after Options`;
+   - `input: the player's Right kept from the game ...` once a push;
    - `mainmenu: the game's load is there: ...`, then `mainmenu: the game queues a load: slot 0
      (auto.sav), the game's own ...`: **the slot the title's Start (Continue) loads**.
-5. **Auto-continue:** add an empty `auto_continue.txt`, keep the mouse still, start from the
+6. **Auto-continue:** add an empty `auto_continue.txt`, keep the mouse still, start from the
    launcher. About 2.5 s after the menu shows, the save loads with no press. The log:
    `auto-continue: ... the game's load of slot N (name, the newest save of player ...) is
    queued (how auto)`, then `the game queues a load: slot N ..., the mod's auto-continue`. N
-   should be the slot step 4 showed for Start.
-6. If a row did not move, or the log says `the game puts "..." back`, send the log: then the
-   layout writes the places every frame, and the next step is the layout's own slots.
-7. Without the files, the title is the game's again (the rows go back at the next image).
+   should be the slot step 5 showed for Start.
+7. If a row did not move, or the log says `the game puts "..." back`, send the log: then the
+   layout writes the places every frame, and the next step is the layout's own slots. If in
+   the Options screen Left or Right did not change a setting, send the log too (the risk in
+   "Options in the corner").
+8. Without the files, the title is the game's again (the rows go back at the next image).
