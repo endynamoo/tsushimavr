@@ -23,6 +23,7 @@ add_library(tsushimavr SHARED
     src/game/SkipSeekProbe.cpp
     src/game/SkipProbeGame.cpp
     src/game/MainMenuGame.cpp
+    src/game/SplashSkipGame.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
@@ -414,6 +415,18 @@ add_executable(main_menu_selftest tests/main_menu_selftest.cpp)
 target_include_directories(main_menu_selftest PRIVATE src)
 target_compile_options(main_menu_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(main_menu_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for straight to the title (src/game/SplashSkip.h, header only): skip_splash.txt,
+# the boot states' names and the redirect past the boot movie. Run:
+#   build\bin\splash_skip_selftest.exe
+add_executable(splash_skip_selftest tests/splash_skip_selftest.cpp)
+target_include_directories(splash_skip_selftest PRIVATE src)
+target_compile_options(splash_skip_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(splash_skip_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
