@@ -53,7 +53,9 @@ inline constexpr uint32_t kReasonAt = 0x98;  // from rsp at the hook
 // +0x8E27E0, +0x8E9655, +0x8F6F75, +0x8F6F95). The setter picks the bank as below (+0x52C99A
 // to +0x52C9C9): the byte +0x1D865F8 is 1 (+0x59A960): +0x2F40; 2 (+0x59A970): +0x4AE0;
 // otherwise +0xC50. So Jin's count of `kind` is [+0x1CF52B0 + bank + 8 + kind*4], the very
-// dword the setter reads at kCountCheck. No pointer to follow.
+// dword the setter reads at kCountCheck. No pointer to follow. The mod reads it through the
+// path GadgetCounts.h follows from the game's own getter: these bytes cannot be checked once
+// the count hook (kCountHook, inside kCountBytes) is in (bout 202).
 inline constexpr uint32_t kInventory = 0x1CF52B0;
 inline constexpr uint32_t kBankByte = 0x1D865F8;
 inline constexpr uint32_t kBankPick = 0x52C99A;  // call +0x59A960 ... cmovne rcx, r15

@@ -33,8 +33,8 @@ yet. Numbers are starting points for the headset.
   selected-tool slot is not found in memory.
 - **The counts** are craft items (RE-NOTES.md "Arrows, darts and bombs in the inventory"):
   Jin's count of kind *k* is at bank `+8 + k*4` of the inventory at `+0x1CF52B0`, in one of
-  three banks (`+0xC50`, `+0x2F40`, `+0x4AE0`); which one is Jin's depends on flags that are
-  not read yet. `infinite_arrows.txt` with "all" keeps them from going down.
+  three banks (`+0xC50`, `+0x2F40`, `+0x4AE0`), picked by the byte `+0x1D865F8` (see "None
+  left" below). `infinite_arrows.txt` with "all" keeps them from going down.
 - **What Jin carries** is the list of things at `[Jin + 0x9C8] + 0x40` (`FindThing`): the
   katana is type 7 (joint 592 stored, 637 drawn), probably the tanto 6, the bow 10 (joint 5
   stored, 639 out), probably the quiver 13 (joint 5, at his hips) and the arrow 25 (637).
@@ -283,7 +283,10 @@ Found statically (RE-NOTES.md "The ghost tools"); not seen in the game yet.
 - **`gadget_probe.txt`** (logs only): Jin's quick-fire tool and saved choice when they
   change, his ammo counts (craft items 6 to 18 in all three banks) when they change, and
   every ammo launched within 4 m of him (its class, the code that launched it, its line and
-  speed, its target).
+  speed, its target). When it goes on and at each load, one table of every place a count
+  could be, for craft items 0 to 18: `gadget probe: craft item 15 AmmoThrowingDagger banks a
+  b c, his (the getter's) n, the horse's h, his most m`. His most 0 is a gadget not his yet
+  (the game will not select it either).
 
 ### Headset steps
 
@@ -426,19 +429,27 @@ The owner: "when Jin has 0 of a gadget (the kunai, the sticky bomb, the smoke bo
 model on his body must not render and must not be grabbable, until he gets more".
 
 - **The count is read every frame** from the inventory, the same dword the game's own setter
-  reads: `[+0x1CF52B0 + bank + 8 + kind*4]`, the bank picked by the byte `+0x1D865F8` (1:
-  `+0x2F40`, 2: `+0x4AE0`, else `+0xC50`), the kind 15 the kunai, 16 the smoke bomb, 17 the
-  sticky bomb (RE-NOTES.md "Arrows, darts and bombs in the inventory"). Static: no pointer to
-  follow, no hook needed. The setter's bytes are checked once (`gadgets: Jin's gadget counts
-  found`); on another build every gadget is shown, as before.
+  writes and its HUD counter shows: `[+0x1CF52B0 + bank + 8 + kind*4]`, the bank picked by
+  the byte `+0x1D865F8` (1: `+0x2F40`, 2: `+0x4AE0`, else `+0xC50`), the kind 15 the kunai,
+  16 the smoke bomb, 17 the sticky bomb (RE-NOTES.md "Jin's gadget counts: the game's own
+  getter"). Static: no pointer to follow, no hook needed. **The path is followed from the
+  game's own count getter** (`+0x8E3B80`, else by its signature; `src/game/GadgetCounts.h`),
+  once at the start: `gadgets: Jin's gadget counts found through the game's count getter`.
+  Not found: every gadget is shown, as before (a count not known is shown).
+- **Bout 202's "NOT found"** came from the old check, which compared the setter's bytes at
+  `+0x52C9C9`: the mod's own arrow count hook (`+0x52C9D1`, always installed) had already put
+  its jump there, so the check never passed. The address was right.
 - **None left:** its place is left out (no reach, no mesh, no tick), and the gadgets' machine
   skips it too (`TorsoGadgets.h` `OnHim`), so a grip there takes nothing and is not held back:
   it reaches the game as it would anywhere else. One already in a hand stays there until it is
   thrown or put back. The gourd is not counted (its charges are the game's heal).
 - **infinite_arrows.txt "all"** still shows a gadget with none left, and taking it gives one
   (`TopUpGadget`, now written in Jin's own bank only).
-- **Log:** `gadgets: kunai 4, shown` at the first reading, `gadgets: kunai 3 (was 4)`,
-  `gadgets: kunai 0, hidden`, `gadgets: kunai 2, shown`. Each change the game makes, from the
+- **Log:** `gadgets: counts (first read|on load|changed): kunai N, sticky bomb N, smoke bomb
+  N (the save-slot byte B, the bank +0x...)` whenever Jin is read, a save loads or a count
+  changes (with or without `torso_gadgets.txt`). With the gadgets on: `gadgets: kunai 4,
+  shown` at the first reading, `gadgets: kunai 3 (was 4)`, `gadgets: kunai 0, hidden`,
+  `gadgets: kunai 2, shown`. Each change the game makes, from the
   count hook: `gadgets: the game sets the AmmoThrowingDagger count 1 -> 0; the mod reads 1
   there (the same dword)`. `NOT the same` would mean the bank is read wrong.
 

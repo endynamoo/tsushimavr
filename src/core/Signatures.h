@@ -154,6 +154,8 @@ inline constexpr Signature kSignatures[] = {
     {"ArrowSpilledKeep", 0x52CB64, "8B 8C 08 14 01 00 00 89 8C 24 80 00 00 00", 7, Resolve::Direct, 0, 0},
     {"CraftBankPick", 0x52C99A, "E8 ?? ?? ?? ?? BF 40 2F 00 00 41 BF E0 4A 00 00 84 C0 74 ?? 8B CF EB ?? 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0 B9 50 0C 00 00 49 0F 45 CF 48 8D 04 AB 8B 4C 08 08", 0, Resolve::Direct, 0, 0},
     {"SaveSlotTestTwo", 0x59A970, "80 3D ?? ?? ?? ?? 02 0F 94 C0 C3 CC", 0, Resolve::Direct, 0, 0},
+    {"CraftCountGet", 0x8E3B80, "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 33 DB 41 8B F8", 0, Resolve::Direct, 0, 0},
+    {"CraftBankGet", 0x523B70, "40 53 48 83 EC 20 48 8B D9 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0 74 ?? 48 8D 83 18 2F 00 00", 0, Resolve::Direct, 0, 0},
     {"QuickFireChoiceGet", 0x8E2C10, "48 83 EC 28 48 8B 49 38 80 B9 70 40 00 00 00 75 ?? E8 ?? ?? ?? ?? 84 C0 74 ?? 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 8B 0D ?? ?? ?? ?? 84 C0 0F 45 0D ?? ?? ?? ?? 8B C1 48 83 C4 28 C3 B8 FF FF FF FF 48 83 C4 28 C3 CC CC CC CC CC CC CC CC CC CC 48 63 C2", 0, Resolve::Direct, 0, 0},
     {"SaveSlotTest", 0x59A960, "80 3D ?? ?? ?? ?? 01 0F 94 C0 C3 CC", 0, Resolve::Direct, 0, 0},
     {"SaveSlotByte", 0x1D865F8, "80 3D ?? ?? ?? ?? 01 48 8B 6C 24 50", 0, Resolve::RipRelative, 2, 7},

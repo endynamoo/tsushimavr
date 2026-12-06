@@ -1573,6 +1573,45 @@ All [static], from the pinned exe; not seen in the game yet. Used by `infinite_a
   written. The refill's reason is let through on the horse's side. Each hook checks the
   bytes from the `lea` before it through the `cmp`.
 
+## Jin's gadget counts: the game's own getter (2026-12-06, after bout 202)
+
+All [static], from build v1053.9.1110.1020 (capstone on a copy of the exe). Used by
+`torso_gadgets.txt` and `gadget_probe.txt` (`src/game/GadgetCounts.h`, `CameraProbe.cpp`
+`CountPath`). The address above was right; only the mod's check of it was wrong.
+
+- **Bout 202's "NOT found".** The old check compared the setter's bytes from `+0x52C9C9`
+  through `+0x52C9D9`. The mod's arrow count hook (`+0x52C9D1`, `infinite_arrows.txt`) is
+  installed at the start whether the file is there or not, and its jump sits inside those
+  bytes, so the check could never pass. The bank pick and both save-slot tests matched.
+- **The getter**, `CRAFT_ITEM_COUNT_CUR`'s native `+0x8E3B80(hero, kind, mode)`: mode 0 is
+  Jin's own count: `lea rcx, [+0x1CF52D8]` (the inventory + 0x28), `call +0x523B70` (the bank),
+  `mov ebx, [rax + kind*4 + 8]`. Modes 1 and 2 add the horse's share (bank `+0x114`, when the
+  hero's float `+0x45B8` is not 0). The hero is `[+0x34DBC30]` (Jin); his most is
+  `+0x8E3C20`, the hero's `+0x40D8 + kind*4`.
+- **The bank getter** `+0x523B70(inventory + 0x28)`: `+0x59A960` (the byte `+0x1D865F8` is 1):
+  `+0x2F18`; `+0x59A970` (2): `+0x4AB8`; else `+0xC28`. From the inventory: `+0x2F40`,
+  `+0x4AE0`, `+0xC50`, the setter's own. Its 16 callers include the adjust (`+0x8E26EF`), the
+  refill (`+0x8E95DA`) and the getter. (The older note's `+0x523D00(+0x1CE05C8)` is a list's
+  insert, not the bank.)
+- **The HUD's gadget counter** reads it through the getter: `+0x8AEE70` is called with the
+  count-changed event (id 0x7B, the one the setter posts); when the event's kind (`[r8+8]`) is
+  the widget's (`+0x18`), it reads `+0x8E3B80([+0x34DBC30], kind, 0)` and shows it
+  (`+0x8BC430`). `+0x8A8980` does the same when the widget starts.
+- **The spend and the refill.** Every change still goes through the setter `+0x52C970`:
+  the adjust `+0x8E26C0` (called by the script's `ADJUST_CRAFT_ITEM_COUNT` at `+0xCF852D`, by
+  loot at `+0xAA7D7B`, purchases at `+0x8DA7C8` / `+0x8DA8CA` and rewards at `+0x6CCA7D` /
+  `+0x6D575B`), the refill from the horse `+0x8E9646`, and the script's `SET_` (`+0x8F6F80`).
+  The throw's own spend is in the scripts (no native code lowers a count otherwise). A load
+  copies the banks from the save without the setter, so the mod polls.
+- **Choosing a tool does not look at the count.** `+0x8FD1D0` (each frame) keeps the saved
+  choice only if `+0x8E8360(hero, ammo)` says Jin can use it: a table of which tools are
+  quick-fire (`+0x180B710`) and the tool's ability (`+0x180B690[ammo]` through `+0x8E87A0`).
+  So in bout 202, "the game did NOT take the tool" for the kunai with all three banks 0 fits a
+  Jin who has not learned the kunai yet; `gadget_probe.txt`'s table (his most) tells.
+- **Signatures**: `CraftCountGet` and `CraftBankGet` in `docs/SIGNATURES.md`; the mod finds the
+  getter at its place, else by `GadgetCounts.h` `kCountGetPattern` (unique in .text), and
+  follows the call and the displacements from there.
+
 ## A thrown ammo's velocity and gravity (2026-12-03, bout 68)
 
 - **`+0x370` is not the velocity.** In the tick (`+0xBAC9B0`) it is the pull added each
