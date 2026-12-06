@@ -121,7 +121,7 @@ void SetSettings(bool exists, const std::string& text) {
             "blink Jin to the nearest enemy in front within %.1f m (a %.2f s black-out) for the "
             "cut (%s) on him; cooldown %.1f s, costs %.1f Resolve (when mushin.txt's `resolve "
             "at` knows it); smoke %s%s, for %.1f s within %.1f m: the next in %.1f s",
-            kName, exists ? "there" : "not there (on by default)", s.on ? "ON" : "off",
+            kName, exists ? "there" : "not there (off until it has its animation)", s.on ? "ON" : "off",
             s.range / 100.0f, s.fadeMs / 1000.0, PairName(s.pair), s.cooldownMs / 1000.0,
             s.cost, s.smoke ? "dropped on him" : "NOT dropped (smoke 0)",
             s.smoke ? (s.smokeCost ? ", one of Jin's smoke bombs" : ", free") : "",

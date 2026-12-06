@@ -92,7 +92,7 @@ enum class Head : uint8_t { Off, Key, Row };
 inline constexpr int kMostRows = 32;
 
 struct Settings {
-    bool on = true;  // no file: on; "off" in it turns it off
+    bool on = false;  // off until it has its animation (2026-12-06): the file turns it on, "off" in it off
     float range = kRangeDefault;
     uint64_t cooldownMs = kCooldownDefaultMs;
     float cost = kCostDefault;
@@ -130,6 +130,7 @@ inline Settings Parse(bool exists, const std::string& text) {
     if (!exists) {
         return s;
     }
+    s.on = true;  // the file is there
     constexpr int kMostWords = 40;
     std::string words[kMostWords];
     int count = 0;

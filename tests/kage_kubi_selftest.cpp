@@ -32,7 +32,9 @@ void TestName() { Check("name: Kage-Kubi, one constant", std::strcmp(kName, "Kag
 
 void TestSettings() {
     Settings s = Parse(false, "");
-    Check("settings: no file is ON (a development switch)", s.on);
+    Check("settings: no file is off (until it has its animation)", !s.on);
+    s = Parse(true, "");
+    Check("settings: the file there is ON", s.on);
     Check("settings: the defaults", Near(s.range, 800.0f) && s.cooldownMs == 8000 &&
                                         Near(s.cost, 1.0f) && s.fadeMs == 350 &&
                                         s.pair == Pair::Stab && s.smoke && !s.smokeCost &&
@@ -84,7 +86,7 @@ void TestSettings() {
 }
 
 void TestHead() {
-    Settings s = Parse(false, "");
+    Settings s = Parse(true, "");
     const uint64_t keys[3] = {0x11, 0xABCDEF, 0x33};
     Check("head: off by default (only the log)", s.head == Head::Off && PickHeadRow(keys, 3, s) == -1);
     s = Parse(true, "head key abcdef");
@@ -118,7 +120,7 @@ Situation Ready(uint64_t now) {
 }
 
 void TestRefusals() {
-    const Settings s = Parse(false, "");
+    const Settings s = Parse(true, "");
     Gate gate;
     Situation in = Ready(10000);
     Check("refuse: none when all is well", gate.Check(in, s) == Refuse::None);
@@ -186,7 +188,7 @@ void TestRefusals() {
 }
 
 void TestTarget() {
-    const Settings s = Parse(false, "");
+    const Settings s = Parse(true, "");
     tsv::mushin::Foe foes[4];
     // heading 0: +X is in front.
     foes[0].dx = 500.0f;  foes[0].dy = 0.0f;    // 5 m in front
@@ -210,7 +212,7 @@ void TestTarget() {
 }
 
 void TestFade() {
-    Settings s = Parse(false, "");
+    Settings s = Parse(true, "");
     Check("fade: clear at the click", Near(Fade(0, s), 0.0f));
     Check("fade: half way in", Near(Fade(30, s), 0.5f));
     Check("fade: black once in", Near(Fade(60, s), 1.0f));
@@ -338,7 +340,7 @@ void TestLob() {
 }
 
 void TestChain() {
-    const Settings s = Parse(false, "");
+    const Settings s = Parse(true, "");
     Gate gate;
     Smoke none;
     Check("chain: no smoke, the full cooldown", CooldownMs(none, 5000, s) == 8000);

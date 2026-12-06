@@ -38,10 +38,11 @@ enum class Mode { Legends, Game };
 
 inline const char* ModeName(Mode mode) { return mode == Mode::Legends ? "legends" : "game"; }
 
-// title_background.txt. No file, or an empty one: legends. "game" is the game's own katana in
-// the grass.
+// title_background.txt. Off until finished (the owner, 2026-12-06: the real Legends scene, not
+// a grade): no file, or an empty one, is the game's own katana in the grass; "legends" turns
+// the red grade on.
 struct Settings {
-    Mode mode = Mode::Legends;
+    Mode mode = Mode::Game;
 };
 
 namespace detail {

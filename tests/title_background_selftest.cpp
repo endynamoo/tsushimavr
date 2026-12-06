@@ -47,23 +47,23 @@ Mode ModeOf(const char* text, int* bad = nullptr) {
 
 void TestFile() {
     int bad = -1;
-    Check("file: no file is legends (the default)", Settings{}.mode == Mode::Legends);
-    Check("file: empty is legends", ModeOf("", &bad) == Mode::Legends && bad == 0);
-    Check("file: blank lines are legends", ModeOf("\r\n\n  \t\n", &bad) == Mode::Legends && bad == 0);
+    Check("file: no file is the game's (until the real scene)", Settings{}.mode == Mode::Game);
+    Check("file: empty is the game's", ModeOf("", &bad) == Mode::Game && bad == 0);
+    Check("file: blank lines are the game's", ModeOf("\r\n\n  \t\n", &bad) == Mode::Game && bad == 0);
     Check("file: game", ModeOf("game", &bad) == Mode::Game && bad == 0);
     Check("file: game with a line end", ModeOf("game\r\n", &bad) == Mode::Game && bad == 0);
     Check("file: any case", ModeOf("  GaMe  ", &bad) == Mode::Game && bad == 0);
     Check("file: legends", ModeOf("legends", &bad) == Mode::Legends && bad == 0);
     Check("file: a comment after the word", ModeOf("game # the katana in the grass", &bad) == Mode::Game && bad == 0);
-    Check("file: a comment line changes nothing", ModeOf("# game", &bad) == Mode::Legends && bad == 0);
+    Check("file: a comment line changes nothing", ModeOf("# game", &bad) == Mode::Game && bad == 0);
     Check("file: the last word wins", ModeOf("game\nlegends\n", &bad) == Mode::Legends && bad == 0);
     Check("file: and the other way", ModeOf("legends\ngame\n", &bad) == Mode::Game && bad == 0);
     Check("file: an unknown word is counted and changes nothing",
-          ModeOf("red\n", &bad) == Mode::Legends && bad == 1);
+          ModeOf("red\n", &bad) == Mode::Game && bad == 1);
     Check("file: two words on a line are not understood",
-          ModeOf("game legends\n", &bad) == Mode::Legends && bad == 1);
+          ModeOf("game legends\n", &bad) == Mode::Game && bad == 1);
     Check("file: a word that only starts the same is not it",
-          ModeOf("games\nlegend\n", &bad) == Mode::Legends && bad == 2);
+          ModeOf("games\nlegend\n", &bad) == Mode::Game && bad == 2);
     Check("file: names", std::string(ModeName(Mode::Legends)) == "legends" &&
                              std::string(ModeName(Mode::Game)) == "game");
 }
