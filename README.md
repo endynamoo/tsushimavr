@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.324** · Total working hours: **93** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.326** · Total working hours: **93** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 ## The open alpha is released: v0.1.263
 
@@ -194,6 +194,12 @@ and triggers, hands together) opens it in VR.
 | *On foot* | *The sword* |
 | ![The controls guide, menus: the motion guide by prayer clap, the cutscene skip, pause and map](assets/launcher-controls-menus.png) | |
 | *Menus* | |
+
+## The title menu
+
+![The title menu: Start, Load Game and Quit Game on the left, the cursor moving between them, and a small Options in the bottom-right corner, over the katana in the silver grass](assets/title-menu.gif)
+
+*The title menu, cut down to Start, Load Game and Quit Game, with Options in the corner (in progress, behind `main_menu.txt`; the corner icons are the recording's controller overlay).*
 
 ## Clips
 
