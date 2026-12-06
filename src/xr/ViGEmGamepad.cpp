@@ -214,7 +214,23 @@ std::atomic<int> g_leftPushX{0};           // its x and y, times 1000
 std::atomic<int> g_leftPushY{0};
 std::atomic<uint64_t> g_playerNav{0};      // the player's stick or D-pad last pushed
 std::atomic<uint64_t> g_holdBackAUntil{0};
+std::atomic<uint64_t> g_playerPush[4]{};     // the player's new pushes: up, down, left, right
+std::atomic<uint64_t> g_playerA{0};          // the player's A last went down
+std::atomic<uint64_t> g_holdSidesUntil{0};   // HoldBackNav: Left and Right
+std::atomic<uint64_t> g_holdNavAllUntil{0};  // HoldBackNav: every way
 }  // namespace
+
+unsigned long long LastPlayerPush(int way) {
+    return way >= 0 && way < 4 ? g_playerPush[way].load(std::memory_order_relaxed) : 0;
+}
+
+unsigned long long LastPlayerA() { return g_playerA.load(std::memory_order_relaxed); }
+
+void HoldBackNav(unsigned ms, bool all) {
+    const uint64_t until = GetTickCount64() + ms;
+    g_holdSidesUntil.store(until, std::memory_order_relaxed);
+    if (all) g_holdNavAllUntil.store(until, std::memory_order_relaxed);
+}
 
 void PushLeftStick(float x, float y, unsigned ms) {
     g_leftPushX.store(static_cast<int>(x * 1000.0f), std::memory_order_relaxed);
@@ -335,6 +351,65 @@ void Update(const GamepadState& state) {
             state.dpadRight) {
             g_playerNav.store(GetTickCount64(), std::memory_order_relaxed);
         }
+        // Each way's new push (the stick past 0.5 along its main axis, let go below 0.3, or the
+        // D-pad): the title menu's corner reads Right, and Left, Up, Down on Options.
+        static bool wasWay[4] = {};
+        const float ax = std::fabs(sx), ay = std::fabs(sy);
+        auto along = [](float v, bool was) { return v > (was ? 0.3f : 0.5f); };
+        const bool way[4] = {
+            state.dpadUp || (sy > 0 && ay >= ax && along(ay, wasWay[0])),
+            state.dpadDown || (sy < 0 && ay >= ax && along(ay, wasWay[1])),
+            state.dpadLeft || (sx < 0 && ax > ay && along(ax, wasWay[2])),
+            state.dpadRight || (sx > 0 && ax > ay && along(ax, wasWay[3])),
+        };
+        for (int i = 0; i < 4; ++i) {
+            if (way[i] && !wasWay[i]) g_playerPush[i].store(GetTickCount64(), std::memory_order_relaxed);
+            wasWay[i] = way[i];
+        }
+        static bool aWas = false;
+        if (state.a && !aWas) g_playerA.store(GetTickCount64(), std::memory_order_relaxed);
+        aWas = state.a;
+    }
+    {
+        // The title menu's corner (main_menu.txt, MainMenu.h CornerMachine): the player's Left
+        // and Right, or every way while the mod moves the cursor to Options and back, kept from
+        // the game. A push that was down then stays from it until it is let go, so that the
+        // game never sees it start when the hold ends. The mod's own presses come after this.
+        const uint64_t now = GetTickCount64();
+        const float sx = state.leftStickX, sy = state.leftStickY;
+        const bool anyNav = sx * sx + sy * sy > 0.04f || state.dpadUp || state.dpadDown ||
+                            state.dpadLeft || state.dpadRight;
+        const bool sideNav = state.dpadLeft || state.dpadRight ||
+                             (std::fabs(sx) > 0.2f && std::fabs(sx) > std::fabs(sy));
+        static bool latchAll = false, latchSides = false, loggedAll = false, loggedSides = false;
+        if (now < g_holdNavAllUntil.load(std::memory_order_relaxed)) {
+            latchAll = anyNav;
+        } else if (latchAll && !anyNav) {
+            latchAll = false;
+        }
+        if (latchAll) {
+            effective.leftStickX = effective.leftStickY = 0.0f;
+            effective.dpadUp = effective.dpadDown = effective.dpadLeft = effective.dpadRight = false;
+            if (!loggedAll) {
+                Log("input: the player's stick and D-pad kept from the game (the title menu's cursor "
+                    "goes to or from Options)");
+            }
+        }
+        loggedAll = latchAll;
+        if (now < g_holdSidesUntil.load(std::memory_order_relaxed)) {
+            latchSides = sideNav;
+        } else if (latchSides && !sideNav) {
+            latchSides = false;
+        }
+        if (latchSides) {
+            if (std::fabs(sx) > std::fabs(sy)) effective.leftStickX = effective.leftStickY = 0.0f;
+            effective.dpadLeft = effective.dpadRight = false;
+            if (!loggedSides) {
+                Log("input: the player's %s kept from the game (the title menu: the mod moves the cursor)",
+                    (state.dpadRight || (!state.dpadLeft && sx > 0)) ? "Right" : "Left");
+            }
+        }
+        loggedSides = latchSides;
     }
     if (g_attackPulse.exchange(false, std::memory_order_relaxed) ||
         (GetTickCount64() < g_pressXUntil.load(std::memory_order_relaxed) &&

@@ -88,6 +88,17 @@ unsigned long long LastPlayerNav();
 // Keeps A up for the game for `ms`; an A pressed in that time stays up until it is let go:
 // the title menu's cursor is on a removed row (main_menu.txt).
 void HoldBackA(unsigned ms);
+// The player's own new pushes of a way on the pad (the left stick past 0.5 along its main
+// axis, or the D-pad), each the time (GetTickCount64) of the latest, 0 none: 0 up, 1 down,
+// 2 left, 3 right. The title menu's corner (MainMenu.h CornerMachine).
+unsigned long long LastPlayerPush(int way);
+// When the player's own A last went down (GetTickCount64), 0 never: Options opened.
+unsigned long long LastPlayerA();
+// Keeps the player's own left stick and D-pad from the game for `ms`: Left and Right only
+// (`all` false; a stick pushed mostly sideways is kept whole), or every way. A push down in
+// that time stays from the game until it is let go. The mod's own presses still go through.
+// The title menu: the mod moves the cursor to Options and back (MainMenu.h CornerMachine).
+void HoldBackNav(unsigned ms, bool all);
 // Holds D-pad right for `ms`: the game's own put-away of the sword, whose animation starts
 // with the flick after a fight (blade_wipe.txt, BladeWipe.h). Not the player's own D-pad right
 // (xr::StowAsked), so the mod draws the sword again if the game puts it away.

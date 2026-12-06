@@ -84,7 +84,7 @@ constexpr uintptr_t kBoxRight = 0x23C;
 constexpr float kOffScreen = 4000.0f;     // a blanked row's x moves this far right
 constexpr uint64_t kRowsSettleMs = 300;   // the rows' layout burst is over
 constexpr int kMaxRewrites = 40;          // the game put a row back this often: it owns it
-constexpr int kSkipLineBudget = 80;       // skip lines in the log, a title
+constexpr int kSkipLineBudget = 160;      // skip and corner lines in the log, a title
 
 // --- The game's load (docs/MAIN-MENU.md, "The game's load, called directly") ---------------
 // The script native UserLoadSlot(slot) (+0xD091C0: mov edx, [rdx]; lea rcx, ...; jmp) ->
@@ -207,7 +207,10 @@ struct Plan {
     bool off = false;      // a check failed, or the game owns the places: nothing more written
     bool moved = false;    // the places were written at least once
     std::vector<RowPlan> rows;  // top to bottom
-    SkipMachine skip;      // the cursor past the blanked rows (MainMenu.h)
+    MenuNav nav;  // the cursor past the blanked rows, and Right to Options and back (MainMenu.h)
+    uint64_t pushSeen[4] = {};  // the player's pushes (up, down, left, right) already taken
+    uint64_t confirmSeen = 0;   // the player's confirm already taken
+    bool inputPrimed = false;   // the pushes before the plan are not taken
     int skipLines = 0;
 };
 Plan g_plan;
@@ -467,6 +470,69 @@ uint64_t PlayerNavAt(uint64_t now) {
     return lastHeld;
 }
 
+// The player's new pushes and confirms since the last image (g_mutex held), for the corner:
+// in VR the virtual pad's (the player's own, not the mod's presses); flat the arrow keys, and
+// Enter, Space, E or the left mouse button for the confirm (the mod's own arrows are seen too,
+// but it never presses Left or Right, and Up and Down on Options are the game's when flat).
+void PlayerInput(uint64_t now, NavPush* push, bool* confirm) {
+    *push = NavPush::None;
+    *confirm = false;
+    uint64_t at[4] = {};
+    uint64_t a = 0;
+    if (input::Active()) {
+        for (int i = 0; i < 4; ++i) at[i] = input::LastPlayerPush(i);
+        a = input::LastPlayerA();
+    } else {
+        static bool was[4] = {}, aWas = false;  // the game thread only
+        static uint64_t flatAt[4] = {}, flatA = 0;
+        const int keys[4] = {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT};
+        for (int i = 0; i < 4; ++i) {
+            const bool down = (GetAsyncKeyState(keys[i]) & 0x8000) != 0;
+            if (down && !was[i]) flatAt[i] = now;
+            was[i] = down;
+            at[i] = flatAt[i];
+        }
+        bool aDown = false;
+        for (int vk : {VK_RETURN, VK_SPACE, static_cast<int>('E'), VK_LBUTTON}) {
+            aDown = aDown || (GetAsyncKeyState(vk) & 0x8000) != 0;
+        }
+        if (aDown && !aWas) flatA = now;
+        aWas = aDown;
+        a = flatA;
+    }
+    if (!g_plan.inputPrimed) {
+        for (int i = 0; i < 4; ++i) g_plan.pushSeen[i] = at[i];
+        g_plan.confirmSeen = a;
+        g_plan.inputPrimed = true;
+        return;
+    }
+    static const NavPush ways[4] = {NavPush::Up, NavPush::Down, NavPush::Left, NavPush::Right};
+    uint64_t newest = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (at[i] > g_plan.pushSeen[i]) {
+            g_plan.pushSeen[i] = at[i];
+            if (at[i] >= newest) {
+                newest = at[i];
+                *push = ways[i];
+            }
+        }
+    }
+    if (a > g_plan.confirmSeen) {
+        g_plan.confirmSeen = a;
+        *confirm = true;
+    }
+}
+
+// Options' row when it is in the corner and the cursor goes to it by Right: -1 otherwise.
+int CornerRow() {
+    if (!g_settings.skip || !g_settings.corner || g_plan.off) return -1;
+    for (size_t i = 0; i < g_plan.rows.size(); ++i) {
+        const RowPlan& r = g_plan.rows[i];
+        if (r.rank == 5 && !r.leftAlone && (r.x != r.x0 || r.y != r.y0)) return static_cast<int>(i);
+    }
+    return -1;
+}
+
 void PlanOff(const char* why) {
     g_plan.off = true;
     Log("mainmenu: rows: %s; the rows are left where the game put them", why);
@@ -653,7 +719,70 @@ void ApplyPlan(bool restore) {
     if (!restore) g_plan.moved = true;
 }
 
-// The cursor: when the highlight lands on a blanked row, one more press the way it went.
+// The corner's log line (MainMenu.h CornerMachine).
+void LogCorner(const CornerOut& c, const char* row, const char* target, const char* origin, bool sent,
+               const SkipTiming& timing) {
+    const char* way = c.press > 0 ? "Down" : "Up";
+    switch (c.event) {
+        case CornerEvent::Started:
+            Log("mainmenu: rows: Right on \"%s\": %d %s through the menu's order to Options in the corner",
+                row, c.presses, c.presses == 1 ? "press" : "presses");
+            break;
+        case CornerEvent::Queued:
+            Log("mainmenu: rows: Right while the cursor moves: to Options once it is on a row");
+            break;
+        case CornerEvent::Ignored:
+            Log("mainmenu: rows: Right on \"%s\": not one of Start, Load Game, Quit Game; nothing", row);
+            break;
+        case CornerEvent::Pressed:
+            Log("mainmenu: rows: corner press %d: %s %s from \"%s\" (to \"%s\")%s", c.presses,
+                c.kind == PressKind::Stick ? "the stick" : (input::Active() ? "the D-pad" : "the arrow key"),
+                way, row, target, sent ? "" : " (not sent: the game's window is not in front)");
+            break;
+        case CornerEvent::Stepped:
+            Log("mainmenu: rows: the corner press moved it to \"%s\" in %llu ms", row,
+                static_cast<unsigned long long>(c.latencyMs));
+            break;
+        case CornerEvent::Arrived:
+            if (c.backHome) {
+                Log("mainmenu: rows: the corner press moved it back to \"%s\" in %llu ms: done", row,
+                    static_cast<unsigned long long>(c.latencyMs));
+            } else {
+                Log("mainmenu: rows: the corner press moved it to Options in %llu ms: on Options (A "
+                    "opens it; Left, Up or Down back to \"%s\")",
+                    static_cast<unsigned long long>(c.latencyMs), origin);
+            }
+            break;
+        case CornerEvent::Returning:
+            Log("mainmenu: rows: back from Options: %d %s to \"%s\"", c.presses,
+                c.presses == 1 ? "press" : "presses", target);
+            break;
+        case CornerEvent::Missed:
+            Log("mainmenu: rows: the corner press did not move it from \"%s\" in %llu ms; again", row,
+                static_cast<unsigned long long>(timing.verifyMs));
+            break;
+        case CornerEvent::GaveUp:
+            Log("mainmenu: rows: %d corner presses did not move it from \"%s\"; the corner lets go",
+                timing.tries, row);
+            break;
+        case CornerEvent::PlayerMoved:
+            Log("mainmenu: rows: the cursor went to \"%s\", not where the corner's presses go: the corner "
+                "lets go",
+                row);
+            break;
+        case CornerEvent::Opened:
+            Log("mainmenu: rows: A on Options: the Options screen has the pad (nothing kept from the game)");
+            break;
+        case CornerEvent::Closed:
+            Log("mainmenu: rows: \"%s\" lit after Options: the title's list has the pad again", row);
+            break;
+        case CornerEvent::None:
+            break;
+    }
+}
+
+// The cursor: when the highlight lands on a blanked row, one more press the way it went; Right
+// to Options in the corner and back (CornerMachine).
 void SkipTick(uint64_t now) {
     if (g_plan.rows.empty()) return;
     std::vector<uint32_t> colours;
@@ -672,40 +801,60 @@ void SkipTick(uint64_t now) {
     }
     const int h = HighlightOf(colours);
     const int n = static_cast<int>(g_plan.rows.size());
-    const int last = g_plan.skip.Last();
+    const int last = g_plan.nav.Skip().Last();
     // None of the known boxes lit: the highlight is on the one row whose box is not known, but
-    // only when it came there from a row next to it (else it is a frame between two rows).
+    // only when it came there from a row next to it, or was there already (else it is a frame
+    // between two rows). The skip now presses on from Options, so it must stay known there.
     int high = h >= 0 ? at[static_cast<size_t>(h)] : -1;
-    if (h == -1 && boxless >= 0 && StepWay(last, boxless, n) != 0) high = boxless;
+    if (h == -1 && boxless >= 0 && (last == boxless || StepWay(last, boxless, n) != 0)) high = boxless;
     std::vector<bool> blanked;
     for (const RowPlan& r : g_plan.rows) blanked.push_back(r.blanked);
     const SkipTiming timing;
-    const SkipOut out = g_plan.skip.Tick(now, high, blanked, PlayerNavAt(now), g_settings.skip, timing);
-    // While it is on a blanked row, the game's confirm would pick that row: A is held back.
-    if (out.onBlank && input::Active()) input::HoldBackA(50);
-    bool sent = true;
-    if (out.press != 0) {
-        sent = PressStep(out.press, out.kind, static_cast<unsigned>(timing.holdMs));
-    }
-    if (out.event == SkipEvent::None || g_plan.skipLines >= kSkipLineBudget) return;
-    ++g_plan.skipLines;
     auto name = [&](int row) {
         return row >= 0 && row < n ? RowName(g_plan.rows[static_cast<size_t>(row)].tbid,
                                              g_plan.rows[static_cast<size_t>(row)].rank)
                                    : "?";
     };
-    const char* down = g_plan.skip.Way() > 0 ? "Down" : "Up";
+    // Options in the corner: Right to it, Left (or Up, Down) back; Up and Down pass over it.
+    const int options = CornerRow();
+    NavPush push = NavPush::None;
+    bool confirm = false;
+    PlayerInput(now, &push, &confirm);
+    const NavOut nav = g_plan.nav.Tick(now, high, blanked, options, push, confirm, PlayerNavAt(now),
+                                       input::Active(), g_settings.skip, timing);
+    const SkipOut& out = nav.skip;
+    const CornerOut& corner = nav.corner;
+    if (input::Active()) {
+        // While it is on a blanked row, or moving to or from Options, the game's confirm would
+        // pick a row it passes: A is held back.
+        if (nav.holdA) input::HoldBackA(50);
+        // The player's Left and Right are the corner's (every way while it moves the cursor or
+        // it rests on Options): kept from the game, renewed each image.
+        if (nav.holdSides) input::HoldBackNav(100, nav.holdAll);
+    }
+    bool sent = true;
+    if (nav.press != 0) sent = PressStep(nav.press, nav.kind, static_cast<unsigned>(timing.holdMs));
+    if (corner.event != CornerEvent::None && g_plan.skipLines < kSkipLineBudget) {
+        ++g_plan.skipLines;
+        LogCorner(corner, name(corner.row), name(corner.target), name(g_plan.nav.Corner().Origin()), sent,
+                  timing);
+    }
+    if (out.event == SkipEvent::None || g_plan.skipLines >= kSkipLineBudget) return;
+    ++g_plan.skipLines;
+    const char* down = g_plan.nav.Skip().Way() > 0 ? "Down" : "Up";
+    // Options in the corner is passed over by Up and Down, not blanked.
+    auto kind = [&](int row) { return row == options && options >= 0 ? "passed-over" : "blanked"; };
     switch (out.event) {
         case SkipEvent::Landed:
-            Log("mainmenu: rows: the cursor came to blanked \"%s\" (%s): %d %s to \"%s\", once the "
+            Log("mainmenu: rows: the cursor came to %s \"%s\" (%s): %d %s to \"%s\", once the "
                 "player's stick and D-pad are let go",
-                name(out.row), g_plan.skip.Way() > 0 ? "down" : "up", out.presses,
+                kind(out.row), name(out.row), g_plan.nav.Skip().Way() > 0 ? "down" : "up", out.presses,
                 out.presses == 1 ? "press" : "presses", name(out.target));
             break;
         case SkipEvent::Jumped:
-            Log("mainmenu: rows: the cursor jumped to blanked \"%s\" (not one row): which way is not "
+            Log("mainmenu: rows: the cursor jumped to %s \"%s\" (not one row): which way is not "
                 "known, no press",
-                name(out.row));
+                kind(out.row), name(out.row));
             break;
         case SkipEvent::Pressed:
             Log("mainmenu: rows: press %d: %s %s, %llu ms after it came to \"%s\"%s", out.presses,
@@ -714,7 +863,7 @@ void SkipTick(uint64_t now) {
                 sent ? "" : " (not sent: the game's window is not in front)");
             break;
         case SkipEvent::Stepped:
-            Log("mainmenu: rows: the press moved it to blanked \"%s\" in %llu ms", name(out.row),
+            Log("mainmenu: rows: the press moved it to %s \"%s\" in %llu ms", kind(out.row), name(out.row),
                 static_cast<unsigned long long>(out.latencyMs));
             break;
         case SkipEvent::Arrived:
@@ -1205,7 +1354,10 @@ void ReadSwitch(const std::wstring& dir) {
         Log("mainmenu: rows: blanked rows %s, the cursor %s, Options %s (%.0f, %.0f)",
             s.collapse ? "taken out (the rest moved up)" : "left in place",
             s.skip ? "steps past blanked rows" : "may land on blanked rows",
-            s.corner ? "in the corner at pixel" : "in its row, not at", s.cornerX, s.cornerY);
+            s.corner ? (s.skip ? "in the corner (Up and Down pass it; Right goes to it, Left back) at pixel"
+                               : "in the corner at pixel")
+                     : "in its row, not at",
+            s.cornerX, s.cornerY);
         for (const Rule& r : s.rules) {
             if (r.action == Action::Rename) {
                 Log("mainmenu:   \"%s\" -> \"%s\"%s%s%s", r.label.c_str(), r.to.c_str(),
