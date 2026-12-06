@@ -1,0 +1,545 @@
+#pragma once
+
+#include <cmath>
+#include <cstdint>
+#include <string>
+
+#include "game/Mushin.h"
+
+// Kage-Kubi (影首, "Shadow Head"), Jin's second ability (docs/KAGE-KUBI.md, the owner's design of
+// 2026-12-06). Pure logic, no game code, tested in tests/kage_kubi_selftest.cpp; KageKubiGame.cpp
+// and RealHit.cpp tie it to the game.
+//
+// > "A skill that you activate by holding the Tanto and clicking RS for something that blinks
+// > you to the closest enemy and cuts their head off with that elite enemy animation."
+// > "It should also drop smoke on the decapitated enemy so it can start an assassination chain."
+//
+// The trigger: the tanto in Jin's right hand and a tap of the right stick click (the R3 tap of
+// StickShift.h, which the game then never sees). The target: the nearest enemy in front within
+// `range` (Mushin's pick, the census and every enemy near, AllFoes.h). Refused with no enemy,
+// in a cutscene or a menu, on the horse, downed or dead, while a game move or a standoff has
+// Jin, while it cools down, and without the Resolve it costs (when Resolve can be read).
+// The blink: the headset goes black (`fade`), Jin is pulled to him at the dash's speed
+// (roommove::SetDash, the standoff chain's and Mushin's mover) while it is dark, and the view
+// comes back with Jin in front of him; then the pair: the game's own move on him (Pair).
+// The smoke: once he is dead, the game's own smoke bomb is dropped on him (the quick-fire tool
+// and RB, as the torso gadgets throw it, its flight turned onto him), and for `smoke time` the
+// enemies near it may be assassinated with the tanto and Kage-Kubi cools down in `chain` only.
+namespace tsv::kagekubi {
+
+// The ability's one name, for the log, the settings and the docs.
+inline constexpr const char* kName = "Kage-Kubi";
+
+// --- Settings (kage_kubi.txt, a development switch: on with no file) ------------------------
+
+inline constexpr float kRangeDefault = 800.0f;  // cm: "about 8 m"
+inline constexpr float kRangeLeast = 200.0f;
+inline constexpr float kRangeMost = 1500.0f;
+inline constexpr uint64_t kCooldownDefaultMs = 8000;
+inline constexpr uint64_t kCooldownMostMs = 120000;
+inline constexpr float kCostDefault = 1.0f;  // the game's Resolve unit (free while not known)
+inline constexpr float kCostMost = 10.0f;
+// The black-out: in over kFadeOutMs, held `fade` (long enough for an 8 m pull at the dash's
+// speed, StandoffDash.h kDashFastest), back over kFadeInMs. 0 turns it off.
+inline constexpr uint64_t kFadeDefaultMs = 350;
+inline constexpr uint64_t kFadeMostMs = 1500;
+inline constexpr uint64_t kFadeOutMs = 60;
+inline constexpr uint64_t kFadeInMs = 180;
+// The smoke chain: the smoke counts as live this long after it is dropped (the game's smoke
+// cloud lasts about that), within `smoke radius` of where it was dropped; meanwhile the next
+// Kage-Kubi waits `chain` instead of `cooldown`.
+inline constexpr uint64_t kChainDefaultMs = 1500;
+inline constexpr uint64_t kSmokeDefaultMs = 10000;
+inline constexpr uint64_t kSmokeMostMs = 60000;
+inline constexpr float kSmokeRadiusDefault = 400.0f;  // cm
+inline constexpr float kSmokeRadiusLeast = 100.0f;
+inline constexpr float kSmokeRadiusMost = 1500.0f;
+
+// Which of the game's moves is the cut (docs/KAGE-KUBI.md "The animation").
+//   Finisher: X aimed at him (+0x530) with his health lowered so that X kills: the game's own
+//     finisher pair, the path every finisher of the mod takes (tested since bout 13).
+//   Heavy: Y (the heavy attack, Attack2) aimed at him with his health lowered: the game's
+//     heavy kill.
+enum class Pair : uint8_t { Finisher, Heavy };
+
+inline const char* PairName(Pair p) {
+    switch (p) {
+        case Pair::Finisher: return "finisher";
+        case Pair::Heavy: return "heavy";
+    }
+    return "?";
+}
+
+// The head (docs/KAGE-KUBI.md "The animation"): the game decides in its scripts whether a kill
+// dismembers, so at the kill the mod may call the game's own dismemberment natives on him
+// (SETUP_DISMEMBERMENT +0x6A1010, DISMEMBER +0x68F3D0, flung off with joint -1). Which of his
+// fragment rows ([person+0x28]+0x398, 16 bytes {key, data}) is the head is not known yet: the
+// rows are always logged at the kill, and `head key <hex>` (that row, when he has it) or
+// `head row <n>` (his n-th row, an experiment) cut it. Off by default: only the log.
+enum class Head : uint8_t { Off, Key, Row };
+inline constexpr int kMostRows = 32;
+
+struct Settings {
+    bool on = true;  // no file: on; "off" in it turns it off
+    float range = kRangeDefault;
+    uint64_t cooldownMs = kCooldownDefaultMs;
+    float cost = kCostDefault;
+    uint64_t fadeMs = kFadeDefaultMs;
+    Pair pair = Pair::Finisher;
+    bool smoke = true;        // "smoke 0" drops none
+    bool smokeCost = false;   // "smoke cost 1": the dropped smoke bomb is one of Jin's
+    uint64_t chainMs = kChainDefaultMs;
+    uint64_t smokeMs = kSmokeDefaultMs;
+    float smokeRadius = kSmokeRadiusDefault;
+    Head head = Head::Off;
+    uint64_t headKey = 0;
+    int headRow = 0;
+};
+
+// Which of his `n` fragment rows (their keys) the head cut takes, or -1: none asked, or he has
+// no such row.
+inline int PickHeadRow(const uint64_t* keys, int n, const Settings& s) {
+    if (n <= 0 || n > kMostRows) return -1;
+    if (s.head == Head::Row) return s.headRow < n ? s.headRow : -1;
+    if (s.head == Head::Key) {
+        for (int i = 0; i < n; ++i) {
+            if (keys[i] == s.headKey && s.headKey != 0) return i;
+        }
+    }
+    return -1;
+}
+
+// Words on any line: "off", "range 8" (m), "cooldown 8" (s), "cost 1" (Resolve), "fade 0.35"
+// (s, 0 none), "pair finisher|heavy", "smoke 0|1", "smoke cost 0|1", "smoke time 10" (s),
+// "smoke radius 4" (m), "chain 1.5" (s), "head key <hex>", "head row <n>", "head off". A number
+// out of range leaves the default.
+inline Settings Parse(bool exists, const std::string& text) {
+    Settings s;
+    if (!exists) {
+        return s;
+    }
+    constexpr int kMostWords = 40;
+    std::string words[kMostWords];
+    int count = 0;
+    std::string word;
+    for (size_t i = 0; i <= text.size() && count < kMostWords; ++i) {
+        const char ch = i < text.size() ? text[i] : ' ';
+        if (!mushin::Spacing(ch)) {
+            word += (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch - 'A' + 'a') : ch;
+        } else if (!word.empty()) {
+            words[count++] = word;
+            word.clear();
+        }
+    }
+    for (int i = 0; i < count; ++i) {
+        const std::string& w = words[i];
+        const bool next = i + 1 < count;
+        double v = 0.0;
+        if (w == "off") {
+            s.on = false;
+        } else if (w == "on") {
+            s.on = true;
+        } else if (w == "range" && next && mushin::Number(words[i + 1], &v)) {
+            ++i;
+            if (v * 100.0 >= kRangeLeast && v * 100.0 <= kRangeMost) {
+                s.range = static_cast<float>(v * 100.0);
+            }
+        } else if (w == "cooldown" && next && mushin::Number(words[i + 1], &v)) {
+            ++i;
+            if (v * 1000.0 <= kCooldownMostMs) s.cooldownMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+        } else if (w == "cost" && next && mushin::Number(words[i + 1], &v)) {
+            ++i;
+            if (v <= kCostMost) s.cost = static_cast<float>(v);
+        } else if (w == "fade" && next && mushin::Number(words[i + 1], &v)) {
+            ++i;
+            if (v * 1000.0 <= kFadeMostMs) s.fadeMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+        } else if (w == "pair" && next) {
+            ++i;
+            if (words[i] == "finisher") s.pair = Pair::Finisher;
+            if (words[i] == "heavy") s.pair = Pair::Heavy;
+        } else if (w == "chain" && next && mushin::Number(words[i + 1], &v)) {
+            ++i;
+            if (v * 1000.0 <= kCooldownMostMs) s.chainMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+        } else if (w == "smoke" && next && words[i + 1] == "cost" && i + 2 < count) {
+            if (words[i + 2] == "0" || words[i + 2] == "1") s.smokeCost = words[i + 2] == "1";
+            i += 2;
+        } else if (w == "smoke" && next && words[i + 1] == "time" && i + 2 < count) {
+            if (mushin::Number(words[i + 2], &v) && v * 1000.0 <= kSmokeMostMs) {
+                s.smokeMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+            }
+            i += 2;
+        } else if (w == "smoke" && next && words[i + 1] == "radius" && i + 2 < count) {
+            if (mushin::Number(words[i + 2], &v) && v * 100.0 >= kSmokeRadiusLeast &&
+                v * 100.0 <= kSmokeRadiusMost) {
+                s.smokeRadius = static_cast<float>(v * 100.0);
+            }
+            i += 2;
+        } else if (w == "head" && next && words[i + 1] == "off") {
+            s.head = Head::Off;
+            ++i;
+        } else if (w == "head" && next && words[i + 1] == "key" && i + 2 < count) {
+            uint64_t key = 0;
+            if (mushin::Hex(words[i + 2], &key) && key != 0) {
+                s.head = Head::Key;
+                s.headKey = key;
+            }
+            i += 2;
+        } else if (w == "head" && next && words[i + 1] == "row" && i + 2 < count) {
+            if (mushin::Number(words[i + 2], &v) && v < kMostRows && v == std::floor(v)) {
+                s.head = Head::Row;
+                s.headRow = static_cast<int>(v);
+            }
+            i += 2;
+        } else if (w == "smoke" && next && (words[i + 1] == "0" || words[i + 1] == "1")) {
+            s.smoke = words[i + 1] == "1";
+            ++i;
+        }
+    }
+    return s;
+}
+
+// --- The trigger ------------------------------------------------------------------------------
+
+// Whether a tap of the right stick click is Kage-Kubi's (and so never the game's R3): the
+// switch on and the tanto in Jin's hand. A tap that is then refused is still taken: with the
+// tanto in the hand the click is the ability's, never sometimes the game's.
+inline bool TakesClick(bool on, bool tantoHeld) { return on && tantoHeld; }
+
+// --- Refusals ---------------------------------------------------------------------------------
+
+enum class Refuse : uint8_t {
+    None,
+    Off,
+    NotReady,  // the game's code was not as expected (byte checks): never
+    NoTanto,   // the tanto left the hand between the click and the check
+    Dead,
+    Downed,
+    Cutscene,
+    Menu,
+    Mounted,
+    Standoff,  // a standoff, its dash chain, or Mushin's focus has Jin
+    Busy,      // a game move (a finisher, an assassination, a Kage-Kubi) has Jin's body
+    Cooldown,
+    Resolve,
+    NoEnemy,
+};
+
+inline const char* RefuseName(Refuse r) {
+    switch (r) {
+        case Refuse::None: return "none";
+        case Refuse::Off: return "kage_kubi.txt says off";
+        case Refuse::NotReady: return "the game's code is not as expected";
+        case Refuse::NoTanto: return "the tanto is not in the hand";
+        case Refuse::Dead: return "Jin is dead";
+        case Refuse::Downed: return "Jin is downed";
+        case Refuse::Cutscene: return "a cutscene";
+        case Refuse::Menu: return "a menu";
+        case Refuse::Mounted: return "on the horse (or his mount cannot be read)";
+        case Refuse::Standoff: return "a standoff or Mushin has Jin";
+        case Refuse::Busy: return "a game move has Jin";
+        case Refuse::Cooldown: return "still cooling down";
+        case Refuse::Resolve: return "not enough Resolve";
+        case Refuse::NoEnemy: return "no enemy in front within range";
+    }
+    return "?";
+}
+
+struct Situation {
+    uint64_t now = 0;
+    bool ready = true;  // the game's code checked
+    bool tantoHeld = false;
+    bool dead = false;
+    bool downed = false;
+    bool cutscene = false;
+    bool menu = false;
+    bool mounted = false;
+    bool standoff = false;
+    bool busy = false;
+    bool resolveKnown = false;
+    float resolve = 0.0f;
+};
+
+// --- The smoke chain --------------------------------------------------------------------------
+
+struct Smoke {
+    uint64_t at = 0;  // when it was dropped (0: never)
+    bool placeKnown = false;
+    float place[3] = {};  // where (cm, the world)
+};
+
+// Whether the smoke dropped at `smoke.at` still counts at `now`.
+inline bool SmokeLive(const Smoke& smoke, uint64_t now, const Settings& s) {
+    return smoke.at != 0 && now >= smoke.at && now - smoke.at < s.smokeMs;
+}
+
+// Whether `at` is in the live smoke: within `smoke radius` of it on the flat, and 3 m up or down.
+inline bool InSmoke(const Smoke& smoke, uint64_t now, const Settings& s, const float at[3]) {
+    if (!SmokeLive(smoke, now, s) || !smoke.placeKnown) {
+        return false;
+    }
+    const float dx = at[0] - smoke.place[0], dy = at[1] - smoke.place[1];
+    const float dz = at[2] - smoke.place[2];
+    const float flat = std::sqrt(dx * dx + dy * dy);
+    return std::isfinite(flat) && flat <= s.smokeRadius && std::fabs(dz) <= 300.0f;
+}
+
+// The wait after a Kage-Kubi: `chain` while its smoke is live (the next blink from the smoke),
+// `cooldown` otherwise; never longer than the cooldown.
+inline uint64_t CooldownMs(const Smoke& smoke, uint64_t now, const Settings& s) {
+    if (SmokeLive(smoke, now, s)) {
+        return s.chainMs < s.cooldownMs ? s.chainMs : s.cooldownMs;
+    }
+    return s.cooldownMs;
+}
+
+// The gate: the click's refusal, in order (the first that applies), or None.
+class Gate {
+public:
+    Refuse Check(const Situation& in, const Settings& s, uint64_t* left = nullptr) const {
+        if (left) *left = 0;
+        if (!s.on) return Refuse::Off;
+        if (!in.ready) return Refuse::NotReady;
+        if (!in.tantoHeld) return Refuse::NoTanto;
+        if (in.dead) return Refuse::Dead;
+        if (in.downed) return Refuse::Downed;
+        if (in.cutscene) return Refuse::Cutscene;
+        if (in.menu) return Refuse::Menu;
+        if (in.mounted) return Refuse::Mounted;
+        if (in.standoff) return Refuse::Standoff;
+        if (in.busy || running_) return Refuse::Busy;
+        if (last_ != 0) {
+            const uint64_t wait = CooldownMs(smoke_, in.now, s);
+            if (in.now < last_ + wait) {
+                if (left) *left = last_ + wait - in.now;
+                return Refuse::Cooldown;
+            }
+        }
+        if (in.resolveKnown && s.cost > 0.0f && in.resolve + 1e-3f < s.cost) {
+            return Refuse::Resolve;
+        }
+        return Refuse::None;
+    }
+
+    // A Kage-Kubi began (the cooldown counts from here) and runs until Finished.
+    void Started(uint64_t now) {
+        last_ = now;
+        running_ = true;
+    }
+    void Finished() { running_ = false; }
+    bool running() const { return running_; }
+    uint64_t lastAt() const { return last_; }
+
+    void SmokeDropped(uint64_t now, const float* place) {
+        smoke_.at = now ? now : 1;
+        smoke_.placeKnown = place != nullptr;
+        for (int k = 0; k < 3; ++k) smoke_.place[k] = place ? place[k] : 0.0f;
+    }
+    const Smoke& smoke() const { return smoke_; }
+
+private:
+    uint64_t last_ = 0;
+    bool running_ = false;
+    Smoke smoke_;
+};
+
+// --- The target -------------------------------------------------------------------------------
+
+// The nearest enemy in front (45 degrees either side of the gaze) within range: Mushin's pick.
+inline int PickTarget(const mushin::Foe* foes, int n, bool headingKnown, float heading,
+                      const Settings& s, float* apart = nullptr) {
+    return mushin::PickDashTarget(foes, n, headingKnown, heading, s.range, apart);
+}
+
+// --- The black-out on the headset -------------------------------------------------------------
+
+// How dark the view is `ms` after the click (0 to 1): in over kFadeOutMs, held `fade`, back
+// over kFadeInMs. Nothing with `fade 0`.
+inline float Fade(uint64_t ms, const Settings& s) {
+    if (s.fadeMs == 0) return 0.0f;
+    const float t = static_cast<float>(ms);
+    const float out = static_cast<float>(kFadeOutMs);
+    const float hold = out + static_cast<float>(s.fadeMs);
+    const float end = hold + static_cast<float>(kFadeInMs);
+    if (t >= end) return 0.0f;
+    if (t < out) return t / out;
+    if (t < hold) return 1.0f;
+    return 1.0f - (t - hold) / static_cast<float>(kFadeInMs);
+}
+
+// --- The blink and the pair (the camera update, RealHit.cpp) -----------------------------------
+
+// The pull: arrived within kArrive cm (the dash's, StandoffDash.h kDashArrive), or at
+// kBlinkMostMs; then the pair, if he is within kPairReach cm, else it missed (a wall between).
+inline constexpr float kArrive = 160.0f;
+inline constexpr float kPairReach = 300.0f;
+inline constexpr uint64_t kBlinkMostMs = 700;
+// The pair has Jin until the game's move is over (GameMove.h); never longer than this.
+inline constexpr uint64_t kPairMostMs = 4000;
+
+enum class Step : uint8_t { Off, Blink, Pair, Done };
+enum class Event : uint8_t { Nothing, Arrived, TooFar, Gone };
+
+inline const char* StepName(Step s) {
+    switch (s) {
+        case Step::Off: return "off";
+        case Step::Blink: return "blink";
+        case Step::Pair: return "pair";
+        case Step::Done: return "done";
+    }
+    return "?";
+}
+
+class Run {
+public:
+    void Start(uint64_t now, uint64_t target) {
+        step_ = Step::Blink;
+        at_ = now;
+        target_ = target;
+    }
+    // `apart`: cm on the flat to him, or below 0 when it cannot be read; `alive`: he still is.
+    Event Blink(uint64_t now, float apart, bool alive) {
+        if (step_ != Step::Blink) return Event::Nothing;
+        if (!alive) {
+            step_ = Step::Done;
+            return Event::Gone;
+        }
+        const bool arrived = apart >= 0.0f && apart <= kArrive;
+        if (!arrived && now - at_ < kBlinkMostMs) return Event::Nothing;
+        if (arrived || (apart >= 0.0f && apart <= kPairReach)) {
+            step_ = Step::Pair;
+            pairAt_ = now;
+            return Event::Arrived;
+        }
+        step_ = Step::Done;
+        return Event::TooFar;
+    }
+    // The pair is over (the game's move landed and played out, or missed), or took too long.
+    bool PairOver(uint64_t now, bool moveRunning) {
+        if (step_ != Step::Pair) return false;
+        if (!moveRunning || now - pairAt_ >= kPairMostMs) {
+            step_ = Step::Done;
+            return true;
+        }
+        return false;
+    }
+    void Stop() { step_ = Step::Off; }
+    Step step() const { return step_; }
+    uint64_t target() const { return target_; }
+    uint64_t startedAt() const { return at_; }
+    uint64_t pairAt() const { return pairAt_; }
+
+private:
+    Step step_ = Step::Off;
+    uint64_t at_ = 0;
+    uint64_t pairAt_ = 0;
+    uint64_t target_ = 0;
+};
+
+// --- The smoke bomb (the pad, HeadTracking.cpp) ------------------------------------------------
+//
+// The game's own smoke bomb, as the torso gadgets throw it (docs/TORSO-GADGETS.md): ask the
+// game's quick-fire tool for the smoke bomb (19), wait until it is Jin's tool (at most
+// kSelectMostMs: else he has not learned it, or the tool cannot be read), then RB for kPressMs,
+// then the player's own choice back once it was launched (or at kRestoreMs).
+inline constexpr int kAmmoSmoke = 19;   // TorsoGadgets.h kAmmoSmoke
+inline constexpr int kCraftSmoke = 16;  // TorsoGadgets.h CraftKind(Item::Smoke)
+inline constexpr uint64_t kSelectMostMs = 400;
+inline constexpr uint64_t kPressMs = 120;
+inline constexpr uint64_t kRestoreMs = 1500;
+
+enum class DropStep : uint8_t { Idle, Select, Press, Restore };
+enum class DropEvent : uint8_t { Nothing, Selected, NotTaken, Pressed, Restored };
+
+struct DropOut {
+    int select = -1;      // ask the game for this tool (its saved choice) now
+    bool rb = false;      // hold RB on the pad
+    int restore = -1;     // put this saved choice back
+    DropEvent event = DropEvent::Nothing;
+};
+
+class SmokeDrop {
+public:
+    // A drop is asked for; `mine` the player's saved choice now (-2 not readable).
+    bool Ask(uint64_t now, int mine) {
+        if (step_ != DropStep::Idle) return false;
+        step_ = DropStep::Select;
+        at_ = now;
+        mine_ = mine;
+        return true;
+    }
+    // `tool`: the game's quick-fire tool now (-2 not readable); `launched`: the bomb's launch
+    // was seen since the press; `busy`: the torso gadgets are throwing (nothing is pressed then).
+    DropOut Update(uint64_t now, int tool, bool launched, bool busy) {
+        DropOut out;
+        switch (step_) {
+            case DropStep::Idle: break;
+            case DropStep::Select:
+                if (busy) {
+                    at_ = now;  // the gadgets' throw first
+                    break;
+                }
+                out.select = kAmmoSmoke;
+                if (tool == kAmmoSmoke) {
+                    step_ = DropStep::Press;
+                    at_ = now;
+                    out.rb = true;
+                    out.event = DropEvent::Selected;
+                } else if (now - at_ >= kSelectMostMs) {
+                    step_ = DropStep::Restore;
+                    at_ = now - kRestoreMs;  // nothing thrown: back at once
+                    out.event = DropEvent::NotTaken;
+                }
+                break;
+            case DropStep::Press:
+                out.select = kAmmoSmoke;
+                if (now - at_ < kPressMs) {
+                    out.rb = true;
+                } else {
+                    step_ = DropStep::Restore;
+                    at_ = now;
+                    out.event = DropEvent::Pressed;
+                }
+                break;
+            case DropStep::Restore:
+                if (launched || now - at_ >= kRestoreMs) {
+                    step_ = DropStep::Idle;
+                    out.restore = mine_ >= 0 && mine_ != kAmmoSmoke ? mine_ : -1;
+                    out.event = DropEvent::Restored;
+                }
+                break;
+        }
+        return out;
+    }
+    DropStep step() const { return step_; }
+    bool busy() const { return step_ != DropStep::Idle; }
+
+private:
+    DropStep step_ = DropStep::Idle;
+    uint64_t at_ = 0;
+    int mine_ = -1;
+};
+
+// The smoke bomb's count as the game sets it while Kage-Kubi's drop is under way (`window`):
+// with `smoke cost 0` the throw's spend is not written (the count stays), unless the mod gave
+// him the one he threw (`toppedUp`: he had none). Returns the count to write.
+inline int KeepCount(bool window, bool cost, bool toppedUp, int was, int wanted) {
+    if (!window || cost || toppedUp || wanted >= was) {
+        return wanted;
+    }
+    return was;
+}
+
+// With `smoke cost 0` and none left, the mod gives him one to throw (spent by the throw).
+inline bool TopUp(bool cost, int count) { return !cost && count == 0; }
+
+// The bomb's flight onto him: from `from` to `to` (cm) in `seconds` under gravity `gz` (cm/s/s,
+// below 0), the velocity to give it. False if it cannot be made (no time, not finite).
+inline bool Lob(const float from[3], const float to[3], float gz, float seconds, float out[3]) {
+    if (!(seconds > 0.05f) || !std::isfinite(gz)) return false;
+    for (int k = 0; k < 2; ++k) out[k] = (to[k] - from[k]) / seconds;
+    out[2] = (to[2] - from[2] - 0.5f * gz * seconds * seconds) / seconds;
+    return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
+}
+inline constexpr float kLobSeconds = 0.35f;
+
+}  // namespace tsv::kagekubi

@@ -56,8 +56,11 @@ inline bool JinDead(bool lifeRead, int32_t life, float health) {
 // Mushin: the dash strike out of Mushin's focus (Mushin.h): X aimed at the nearest enemy in
 // front, the two pulled together (the dash), and it always lands (the player's hit after a
 // miss, made once Jin's move is over), with the game's time slowed (so its times are long).
+// KageKubi: the tanto's blink (KageKubi.h): Jin pulled to the nearest enemy in front in a
+// black-out, then X (or Y, `pair heavy`) aimed at him with his health lowered so that it kills;
+// it always lands too (the player's killing hit after a miss), in the world's own time.
 enum class Kind { Finisher, Counter, DodgeDash, Standoff, Execution, EndSuffering, Assassination,
-                  Mushin };
+                  Mushin, KageKubi };
 
 // Jin's action (uint32, the same value twice, at +0x16D0 and +0x16D4): it goes up when he
 // starts something new, such as the attack of X (0x3C7 to 0x40C in the 55 ms after one
@@ -80,7 +83,8 @@ inline constexpr uint32_t kLetGoHoldMs = 1400;
 // and the dash strike come in the game's slow motion just after a parry or a dodge, and
 // all of them landed; ending the suffering is left as it was.
 inline bool GuardStopsX(Kind kind, bool lbDown, uint64_t sinceLetGoMs) {
-    if (kind != Kind::Finisher && kind != Kind::Execution && kind != Kind::Mushin) {
+    if (kind != Kind::Finisher && kind != Kind::Execution && kind != Kind::Mushin &&
+        kind != Kind::KageKubi) {
         return false;
     }
     return lbDown || sinceLetGoMs < kAfterGuardMs;
@@ -124,6 +128,9 @@ inline Profile ProfileOf(Kind kind) {
         // in real time than the finisher's 0.25 s, and the pull is the dash: it may cross 8 m.
         // No early "nothing started" check: Jin's action changes slowed too.
         case Kind::Mushin: return {"Mushin dash strike", 2000, 1600, true, 0, 1200, 2400};
+        // The finisher's X from 1.1 to 1.6 m in front of him (the blink's arrival), in the
+        // world's own time: a little more than the finisher to land, and its "nothing started".
+        case Kind::KageKubi: return {"Kage-Kubi cut", 800, 1600, true, 150, 1200, 2400};
     }
     return {"move", 450, 700, true, 0, 0, 0};
 }

@@ -54,6 +54,8 @@
 #include "game/RoomMove.h"
 #include "game/Clash.h"
 #include "game/HorseCall.h"
+#include "game/KageKubi.h"
+#include "game/KageKubiGame.h"
 #include "game/ReinMount.h"
 #include "game/Reins.h"
 #include "game/Standoff.h"
@@ -1338,6 +1340,59 @@ bool ThumbOnRest(int side) {
 
 // The horse call (HorseCall.h, horse_call.txt): a thumb on either thumb rest with that hand
 // at the mouth, as a whistle, presses the game's call.
+// Kage-Kubi's smoke (KageKubi.h SmokeDrop): once the cut killed him, the game's own smoke bomb
+// is asked for as Jin's quick-fire tool and thrown with RB (its flight turned onto him in the
+// ammo's launch, CameraProbe.cpp), then the player's own choice put back. With `smoke cost 0`
+// the throw's spend is kept, and with none left one is given first (spent by the throw).
+// The torso gadgets are throwing (a tool asked for, RB, a throw waiting or the player's choice
+// still to be put back): Kage-Kubi's smoke waits for them (PlayGadgets sets it).
+std::atomic<bool> g_gadgetsBusy{false};
+
+void DropKageSmoke(input::GamepadState* pad) {
+    static kagekubi::SmokeDrop drop;
+    static uint64_t pressedAt = 0;
+    const uint64_t now = GetTickCount64();
+    float place[3];
+    if (!drop.busy() && kagekubi::TakeSmokeAsk(place)) {
+        const int mine = camera::QuickFireChoice(-1);
+        drop.Ask(now, mine);
+        pressedAt = 0;
+        const kagekubi::Settings s = kagekubi::Current();
+        const int count = camera::SmokeBombCount();
+        bool given = false;
+        if (kagekubi::TopUp(s.smokeCost, count)) {
+            given = camera::GiveSmokeBomb();
+        }
+        kagekubi::NoteToppedUp(given);
+        Log("%s: smoke: Jin has %d smoke bomb(s)%s; his quick-fire choice %d; asking for the "
+            "smoke bomb (19)",
+            kagekubi::kName, count, given ? " (one given)" : s.smokeCost ? " (smoke cost 1)" : "",
+            mine);
+    }
+    if (!drop.busy()) {
+        return;
+    }
+    const int tool = camera::QuickFireTool(-1);
+    const kagekubi::DropOut out =
+        drop.Update(now, tool, kagekubi::SmokeLaunchedSince(pressedAt),
+                    g_gadgetsBusy.load(std::memory_order_relaxed));
+    if (out.select >= 0) {
+        camera::QuickFireTool(out.select);
+    }
+    if (out.rb) {
+        pad->rightShoulder = true;
+    }
+    if (out.event == kagekubi::DropEvent::Selected) {
+        pressedAt = now;  // RB goes down now
+    }
+    if (out.restore >= 0) {
+        const int was = camera::QuickFireChoice(out.restore);
+        Log("%s: smoke: the player's quick-fire choice put back to %d (it was %d)",
+            kagekubi::kName, out.restore, was);
+    }
+    kagekubi::SmokeDropEvent(out.event, now, tool);
+}
+
 void PlayHorseCall(input::GamepadState* pad) {
     namespace hc = horsecall;
     static hc::Caller caller;
@@ -1562,6 +1617,8 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         }
     }
 
+    g_gadgetsBusy.store(out.select >= 0 || out.rb || pendingCount > 0 || keeper.active(),
+                        std::memory_order_relaxed);
     if (out.hand[0].take) {
         pad->leftShoulder = false;
     }
@@ -2231,7 +2288,7 @@ freeze::Output FreezeUpdate(freeze::Prompt& prompt, bool gameplay) {
 // into Jin's eyes in a cutscene (once the first one was asked for).
 bool VignetteWanted() {
     return g_vignetteStrength != comfort::Strength::Off || (g_turnMode.snap && g_turnMode.fade) ||
-           g_cutsceneFadeWanted.load(std::memory_order_relaxed);
+           g_cutsceneFadeWanted.load(std::memory_order_relaxed) || kagekubi::FadeWanted();
 }
 
 // Snap turn: a flick of the right stick turns the view by the step at once (the camera hook
@@ -2312,6 +2369,7 @@ comfort::Shape VignetteShape() {
     if (eyes != 0) {
         fade = std::fmax(fade, cutscenepov::EntryFade(static_cast<float>(GetTickCount64() - eyes)));
     }
+    fade = std::fmax(fade, kagekubi::FadeNow());  // Kage-Kubi's black-out (KageKubi.h Fade)
     return comfort::ShapeFor(g_vignetteStrength, g_vignetteAmount.amount(), fade);
 }
 
@@ -3080,7 +3138,24 @@ void PollActions(XrTime time) {
             g_rideAimTick.store(0, std::memory_order_release);
         }
     }
-    pad.rightThumb = shift.r3;
+    // Kage-Kubi (KageKubiGame.h): a tap with the tanto in the hand is the ability's, and the
+    // game gets no R3 for it.
+    {
+        static bool r3Was = false;
+        static bool r3Taken = false;
+        if (shift.r3 && !r3Was) {
+            r3Taken = kagekubi::TakeClick();
+            if (r3Taken) {
+                Log("input: the right stick click's tap is %s's (the tanto in the hand): no R3",
+                    kagekubi::kName);
+            }
+        }
+        if (!shift.r3) {
+            r3Taken = false;
+        }
+        r3Was = shift.r3;
+        pad.rightThumb = shift.r3 && !r3Taken;
+    }
     pad.dpadUp = shift.dpad == Dpad::Up;
     pad.dpadDown = shift.dpad == Dpad::Down;
     pad.dpadLeft = shift.dpad == Dpad::Left;
@@ -3157,6 +3232,8 @@ void PollActions(XrTime time) {
     sources.Note("the bow (bow_grips.txt)", pad);
     PlayGadgets(&pad, grips, sword);  // after the sword and the bow, which come first
     sources.Note("the gadgets", pad);
+    DropKageSmoke(&pad);  // Kage-Kubi's smoke bomb, after the gadgets' own throws
+    sources.Note("Kage-Kubi's smoke", pad);
     PlayHorseCall(&pad);
     sources.Note("the horse call", pad);
     PressReinButton(&pad);  // ReinMount.h: getting on or off with the reins

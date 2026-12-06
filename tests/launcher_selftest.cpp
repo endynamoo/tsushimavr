@@ -957,6 +957,9 @@ void TestSource(const char* root) {
     Check("source: the mod reads skip_splash.txt", found.count("skip_splash.txt") == 1);
     Check("source: the uninstall script removes skip_splash.txt",
           uninstall.find("'skip_splash.txt'") != std::string::npos);
+    Check("source: the mod reads kage_kubi.txt", found.count("kage_kubi.txt") == 1);
+    Check("source: the uninstall script removes kage_kubi.txt",
+          uninstall.find("'kage_kubi.txt'") != std::string::npos);
     // The frozen tutorial's buttons (FreezePrompt.h) have no switch file: nothing to ship or remove.
     const std::string freeze = ReadAll(fs::path(root) / "src" / "xr" / "FreezePrompt.h");
     Check("source: FreezePrompt.h found", !freeze.empty());
@@ -1056,6 +1059,14 @@ void TestSplashSkip() {
     bool dev = false;
     for (const wchar_t* d : DevSwitches()) dev = dev || std::wcscmp(d, L"skip_splash.txt") == 0;
     Check("splash: skip_splash.txt is a development switch", dev);
+    // Kage-Kubi (kage_kubi.txt, game/KageKubiGame.cpp): on with no file, the same kind of switch.
+    bool kage = false;
+    for (const wchar_t* d : DevSwitches()) kage = kage || std::wcscmp(d, L"kage_kubi.txt") == 0;
+    Check("kage-kubi: kage_kubi.txt is a development switch", kage);
+    Check("kage-kubi: not a diagnostic", FindDebug(L"kage_kubi.txt") == nullptr);
+    for (const Setting& s : Settings()) {
+        Check("kage-kubi: not a setting", std::wcscmp(s.file, L"kage_kubi.txt") != 0);
+    }
     Check("splash: not a diagnostic", FindDebug(L"skip_splash.txt") == nullptr);
     for (const Setting& s : Settings()) {
         Check("splash: not a setting", std::wcscmp(s.file, L"skip_splash.txt") != 0);

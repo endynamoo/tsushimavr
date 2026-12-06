@@ -89,6 +89,8 @@
 #include "game/BodyCull.h"
 #include "game/ViewNear.h"
 #include "game/HitLog.h"
+#include "game/KageKubi.h"
+#include "game/KageKubiGame.h"
 #include "game/HorseSword.h"
 #include "game/GadgetCounts.h"
 #include "game/InfiniteArrows.h"
@@ -2402,6 +2404,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         mh.stickUp = hands.stickUp;
         mh.handSpeed = hands.handSpeed;
         mushin::Drive(g_mainImageBase, mh);
+        // Kage-Kubi (KageKubiGame.h): a right stick click with the tanto in the hand.
+        kagekubi::Drive(g_mainImageBase, HeroRiding() != 0);
     }
     if (out.scabbardDropped && !fallenScabbard.active()) {
         float model[16], place[16];
@@ -10488,6 +10492,22 @@ void OnAmmoLaunch(SafetyHookContext& ctx) {
     const uintptr_t ammo = static_cast<uintptr_t>(ctx.rcx);
     const bool probe = g_gadgetProbe.load(std::memory_order_relaxed);
     const uint64_t now = GetTickCount64();
+    // Kage-Kubi's smoke bomb (KageKubiGame.h): its flight turned onto the enemy it cut, so the
+    // smoke rises on him (it sets off where the bomb is: RE-NOTES "Where a bomb sets off").
+    if (float to[3]; ammo && kagekubi::TakeSmokeLaunch(now, to)) {
+        uintptr_t vt = 0;
+        float from[3]{}, gravity[3]{};
+        bool turned = false;
+        if (ReadPointer(ammo, &vt) && AmmoClassName(vt) && ReadFloats(ammo + 0x640, from, 3) &&
+            ReadFloats(ammo + kAmmoGravity, gravity, 3)) {
+            float v[3];
+            const float gz = gravity[2] < -1.0f ? gravity[2] : -980.0f;
+            turned = kagekubi::Lob(from, to, gz, kagekubi::kLobSeconds, v) &&
+                     SetAmmoVelocity(ammo, vt, v) && WriteInt32(ammo + 0x730, 0);
+        }
+        kagekubi::NoteSmokeLaunched(now, turned);
+        return;
+    }
     xr::GadgetThrow thrown = xr::LastGadgetThrow();
     // Within 1.5 s of a throw's RB, and not while the bow is up (its arrows are its own).
     const bool fresh = thrown.tick != 0 && now >= thrown.tick && now - thrown.tick <= 1500 &&
@@ -13049,8 +13069,27 @@ void CheckGadgetCount(const SafetyHookContext& ctx) {
         same ? "the same dword" : "NOT the same: the gadgets' counts read wrong");
 }
 
+// Kage-Kubi's smoke bomb (`smoke cost 0`): the throw's spend is not written while its drop
+// runs (KageKubiGame.h KeepSmokeCount). True when it kept the count.
+bool KeepKageSmoke(SafetyHookContext& ctx) {
+    if (static_cast<int>(ctx.rbp) != kagekubi::kCraftSmoke) {
+        return false;
+    }
+    const int was = static_cast<int>(static_cast<uint32_t>(ctx.rcx));
+    const int wanted = static_cast<int>(static_cast<uint32_t>(ctx.rsi));
+    const int keep = kagekubi::KeepSmokeCount(was, wanted);
+    if (keep == wanted) {
+        return false;
+    }
+    ctx.rsi = (ctx.rsi & ~0xFFFFFFFFull) | static_cast<uint32_t>(keep);
+    return true;
+}
+
 void OnArrowCount(SafetyHookContext& ctx) {
     CheckGadgetCount(ctx);
+    if (KeepKageSmoke(ctx)) {
+        return;
+    }
     KeepArrows(ctx, false);
 }
 void OnArrowSpilled(SafetyHookContext& ctx) { KeepArrows(ctx, true); }
@@ -16591,6 +16630,20 @@ void ControlThread() {
             }
             mushin::SetLayers(exists, text);
         }
+        // kage_kubi.txt: Kage-Kubi, the tanto's blink and cut (KageKubiGame.h,
+        // docs/KAGE-KUBI.md). A development switch: on with no file, "off" in it turns it off.
+        {
+            std::ifstream file(g_dir + L"kage_kubi.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            kagekubi::SetSettings(exists, text);
+        }
         // Mushin is locked only on a new game: the owner wants it to come after the first
         // mission's flashback teaches the standoff. A new game is told by the intro's big
         // battle (HordeBigBattle, Komoda beach) being fought before any standoff this session;
@@ -17954,6 +18007,22 @@ bool TopUpGadget(int item) {
     Log("gadgets: the %s count was 0: %s (infinite_arrows.txt says all ammo)",
         torsogadgets::Noun(static_cast<torsogadgets::Item>(item)),
         ok ? "set to 1, so RB can throw it" : "could NOT be set");
+    return ok;
+}
+
+int SmokeBombCount() {
+    return g_mainImageBase ? JinCraftCount(kagekubi::kCraftSmoke) : -1;
+}
+
+bool GiveSmokeBomb() {
+    const uintptr_t at = g_mainImageBase ? JinCraftCountAt(kagekubi::kCraftSmoke) : 0;
+    int32_t count = -1;
+    if (!at || !ReadBytes(at, &count, 4) || count != 0) {
+        return false;
+    }
+    const bool ok = WriteInt32(at, 1);
+    Log("%s: smoke: Jin had no smoke bomb: %s (smoke cost 0)", kagekubi::kName,
+        ok ? "one given, so RB throws it" : "one could NOT be given");
     return ok;
 }
 

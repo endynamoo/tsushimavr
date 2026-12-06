@@ -88,4 +88,9 @@ void LayersTime(float focusScale);
 // (docs/MUSHIN.md "The effects"). `what` names it for the log. Any thread.
 void NoteDashStrike(uintptr_t target, const char* what);
 
+// Any thread: Jin's Resolve where mushin.txt's `resolve at` says it is (Kage-Kubi's cost too).
+// False while it is not known (no `resolve at`) or cannot be read. Spend lowers it by `amount`.
+bool ReadJinResolve(uintptr_t base, float* value);
+bool SpendJinResolve(uintptr_t base, float amount);
+
 }  // namespace tsv::mushin

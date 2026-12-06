@@ -70,6 +70,10 @@ int QuickFireTool(int want);
 // Jin's own bank, the one the game's setter picks (InfiniteArrows.h CountAt), and only when
 // it reads 0. `item`: TorsoGadgets.h Item.
 bool TopUpGadget(int item);
+// Kage-Kubi's smoke (KageKubi.h, `smoke cost 0`): Jin's smoke bombs (-1 not readable), and one
+// given when he has none, so that RB throws it (the throw spends that one). Any thread.
+int SmokeBombCount();
+bool GiveSmokeBomb();
 
 // How many of a gadget Jin has now (`item`: TorsoGadgets.h Item; the kunai, the sticky and
 // the smoke bomb are counted), read live from the inventory every call. -1: not counted, not

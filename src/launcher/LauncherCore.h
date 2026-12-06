@@ -263,6 +263,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Straight to the title menu, the boot movie (Sony, PlayStation Studios, Sucker Punch,
         // Nixxes) never made: on with no file, "off" in it plays it (docs/MAIN-MENU.md).
         L"skip_splash.txt",
+        // Kage-Kubi, the tanto's blink and cut: on with no file, "off" or its numbers (range,
+        // cooldown, cost, fade, the smoke's) in it (docs/KAGE-KUBI.md).
+        L"kage_kubi.txt",
         L"mushin_sound.txt",  // the focus's game sounds: event, RTPC and state IDs (docs/GAME-SOUND.md)
         L"mushin_wind.txt",  // the focus's gust of the game's wind and the breath; on without it (MushinWind.h)
         L"mushin_layers.txt",  // what keeps real time in the focus: "<layer> slow|real" lines (MushinLayers.h)

@@ -1,0 +1,365 @@
+// Offline checks for Kage-Kubi (src/game/KageKubi.h): kage_kubi.txt, the trigger (the tanto
+// held and the right stick click), the refusals and their order, the target (the nearest in
+// front within range), the black-out, the blink and the pair, the smoke bomb's drop, its count,
+// its flight, and the smoke chain's timing.
+//
+//   build\bin\kage_kubi_selftest.exe
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#include "game/KageKubi.h"
+
+using namespace tsv::kagekubi;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+bool Near(float a, float b, float within = 1e-3f) { return std::fabs(a - b) < within; }
+
+void TestName() { Check("name: Kage-Kubi, one constant", std::strcmp(kName, "Kage-Kubi") == 0); }
+
+void TestSettings() {
+    Settings s = Parse(false, "");
+    Check("settings: no file is ON (a development switch)", s.on);
+    Check("settings: the defaults", Near(s.range, 800.0f) && s.cooldownMs == 8000 &&
+                                        Near(s.cost, 1.0f) && s.fadeMs == 350 &&
+                                        s.pair == Pair::Finisher && s.smoke && !s.smokeCost &&
+                                        s.chainMs == 1500 && s.smokeMs == 10000 &&
+                                        Near(s.smokeRadius, 400.0f));
+    s = Parse(true, "");
+    Check("settings: an empty file is on with the defaults", s.on && Near(s.range, 800.0f));
+    s = Parse(true, "off");
+    Check("settings: off", !s.on);
+    s = Parse(true, "OFF\n");
+    Check("settings: OFF, any case", !s.on);
+    s = Parse(true, "range 6\ncooldown 4 cost 2 fade 0.5 pair heavy");
+    Check("settings: range, cooldown, cost, fade, pair",
+          s.on && Near(s.range, 600.0f) && s.cooldownMs == 4000 && Near(s.cost, 2.0f) &&
+              s.fadeMs == 500 && s.pair == Pair::Heavy);
+    s = Parse(true, "range 50 cooldown 500 cost 99 fade 9");
+    Check("settings: out of range keeps the defaults",
+          Near(s.range, 800.0f) && s.cooldownMs == 8000 && Near(s.cost, 1.0f) && s.fadeMs == 350);
+    s = Parse(true, "range 1 range 15");
+    Check("settings: range bounds (1 m refused, 15 m taken)", Near(s.range, 1500.0f));
+    s = Parse(true, "fade 0 cost 0");
+    Check("settings: no fade, free", s.fadeMs == 0 && Near(s.cost, 0.0f));
+    s = Parse(true, "smoke 0");
+    Check("settings: smoke 0", !s.smoke && !s.smokeCost);
+    s = Parse(true, "smoke cost 1 smoke time 6 smoke radius 3 chain 0.5");
+    Check("settings: the smoke's words", s.smoke && s.smokeCost && s.smokeMs == 6000 &&
+                                            Near(s.smokeRadius, 300.0f) && s.chainMs == 500);
+    s = Parse(true, "smoke cost 2 smoke radius 50 smoke time 600");
+    Check("settings: the smoke's words out of range", !s.smokeCost &&
+                                                          Near(s.smokeRadius, 400.0f) &&
+                                                          s.smokeMs == 10000);
+    s = Parse(true, "pair nonsense");
+    Check("settings: an unknown pair keeps the finisher", s.pair == Pair::Finisher);
+    Check("settings: pair names", std::strcmp(PairName(Pair::Finisher), "finisher") == 0 &&
+                                      std::strcmp(PairName(Pair::Heavy), "heavy") == 0);
+}
+
+void TestHead() {
+    Settings s = Parse(false, "");
+    const uint64_t keys[3] = {0x11, 0xABCDEF, 0x33};
+    Check("head: off by default (only the log)", s.head == Head::Off && PickHeadRow(keys, 3, s) == -1);
+    s = Parse(true, "head key abcdef");
+    Check("head: key", s.head == Head::Key && s.headKey == 0xABCDEF && PickHeadRow(keys, 3, s) == 1);
+    s = Parse(true, "head key 0x99");
+    Check("head: a key he does not have", PickHeadRow(keys, 3, s) == -1);
+    s = Parse(true, "head row 2");
+    Check("head: row", s.head == Head::Row && s.headRow == 2 && PickHeadRow(keys, 3, s) == 2);
+    Check("head: a row he does not have", PickHeadRow(keys, 2, s) == -1);
+    Check("head: no rows", PickHeadRow(keys, 0, s) == -1);
+    s = Parse(true, "head row 1.5 head row 40");
+    Check("head: a row that is no row", s.head == Head::Off);
+    s = Parse(true, "head row 1 head off");
+    Check("head: off again", s.head == Head::Off);
+    s = Parse(true, "head key 0");
+    Check("head: key 0 is none", s.head == Head::Off);
+}
+
+void TestTrigger() {
+    Check("trigger: the tanto held and on takes the click", TakesClick(true, true));
+    Check("trigger: no tanto: the click is the game's R3", !TakesClick(true, false));
+    Check("trigger: off: the click is the game's R3", !TakesClick(false, true));
+    Check("trigger: neither", !TakesClick(false, false));
+}
+
+Situation Ready(uint64_t now) {
+    Situation in;
+    in.now = now;
+    in.tantoHeld = true;
+    return in;
+}
+
+void TestRefusals() {
+    const Settings s = Parse(false, "");
+    Gate gate;
+    Situation in = Ready(10000);
+    Check("refuse: none when all is well", gate.Check(in, s) == Refuse::None);
+    Settings off = s;
+    off.on = false;
+    Check("refuse: off", gate.Check(in, off) == Refuse::Off);
+    in.ready = false;
+    Check("refuse: the game's code not checked", gate.Check(in, s) == Refuse::NotReady);
+    in = Ready(10000);
+    in.tantoHeld = false;
+    Check("refuse: no tanto", gate.Check(in, s) == Refuse::NoTanto);
+    in = Ready(10000);
+    in.dead = true;
+    Check("refuse: dead", gate.Check(in, s) == Refuse::Dead);
+    in = Ready(10000);
+    in.downed = true;
+    Check("refuse: downed", gate.Check(in, s) == Refuse::Downed);
+    in = Ready(10000);
+    in.cutscene = true;
+    Check("refuse: a cutscene", gate.Check(in, s) == Refuse::Cutscene);
+    in = Ready(10000);
+    in.menu = true;
+    Check("refuse: a menu", gate.Check(in, s) == Refuse::Menu);
+    in = Ready(10000);
+    in.mounted = true;
+    Check("refuse: mounted", gate.Check(in, s) == Refuse::Mounted);
+    in = Ready(10000);
+    in.standoff = true;
+    Check("refuse: a standoff or Mushin", gate.Check(in, s) == Refuse::Standoff);
+    in = Ready(10000);
+    in.busy = true;
+    Check("refuse: a game move", gate.Check(in, s) == Refuse::Busy);
+    // The order: the first that applies.
+    in = Ready(10000);
+    in.downed = in.cutscene = in.mounted = true;
+    Check("refuse: downed before the cutscene and the horse", gate.Check(in, s) == Refuse::Downed);
+    in = Ready(10000);
+    in.cutscene = in.mounted = true;
+    Check("refuse: the cutscene before the horse", gate.Check(in, s) == Refuse::Cutscene);
+    // Resolve: only when it can be read.
+    in = Ready(10000);
+    in.resolveKnown = true;
+    in.resolve = 0.5f;
+    Check("refuse: not enough Resolve", gate.Check(in, s) == Refuse::Resolve);
+    in.resolve = 1.0f;
+    Check("refuse: just enough Resolve", gate.Check(in, s) == Refuse::None);
+    in.resolveKnown = false;
+    in.resolve = 0.0f;
+    Check("refuse: Resolve not known: free", gate.Check(in, s) == Refuse::None);
+    Settings free = s;
+    free.cost = 0.0f;
+    in.resolveKnown = true;
+    Check("refuse: cost 0 needs none", gate.Check(in, free) == Refuse::None);
+    // Running, then the cooldown.
+    gate.Started(10000);
+    in = Ready(10100);
+    Check("refuse: busy while it runs", gate.Check(in, s) == Refuse::Busy);
+    gate.Finished();
+    uint64_t left = 0;
+    Check("refuse: cooling down", gate.Check(in, s, &left) == Refuse::Cooldown && left == 7900);
+    in.now = 18000;
+    Check("refuse: the cooldown is over at 8 s", gate.Check(in, s) == Refuse::None);
+    Check("refuse: names", std::strcmp(RefuseName(Refuse::NoEnemy), "no enemy in front within range") == 0 &&
+                               std::strncmp(RefuseName(Refuse::Mounted), "on the horse", 12) == 0);
+}
+
+void TestTarget() {
+    const Settings s = Parse(false, "");
+    tsv::mushin::Foe foes[4];
+    // heading 0: +X is in front.
+    foes[0].dx = 500.0f;  foes[0].dy = 0.0f;    // 5 m in front
+    foes[1].dx = 300.0f;  foes[1].dy = 0.0f;    // 3 m in front: the nearest
+    foes[2].dx = -100.0f; foes[2].dy = 0.0f;    // 1 m behind: not in front
+    foes[3].dx = 0.0f;    foes[3].dy = 200.0f;  // 2 m to the side: 90 degrees, not in front
+    float apart = 0.0f;
+    Check("target: the nearest in front", PickTarget(foes, 4, true, 0.0f, s, &apart) == 1 &&
+                                              Near(apart, 300.0f));
+    Check("target: turned to the side, the one there",
+          PickTarget(foes, 4, true, 1.5707963f, s) == 3);
+    Check("target: turned round, the one behind", PickTarget(foes, 4, true, 3.1415926f, s) == 2);
+    tsv::mushin::Foe far[1];
+    far[0].dx = 900.0f;
+    Check("target: beyond 8 m is none", PickTarget(far, 1, true, 0.0f, s) == -1);
+    Settings wide = s;
+    wide.range = 1000.0f;
+    Check("target: range 10 takes him", PickTarget(far, 1, true, 0.0f, wide) == 0);
+    Check("target: no enemies", PickTarget(foes, 0, true, 0.0f, s) == -1);
+    Check("target: no gaze: the nearest within range", PickTarget(foes, 4, false, 0.0f, s) == 2);
+}
+
+void TestFade() {
+    Settings s = Parse(false, "");
+    Check("fade: clear at the click", Near(Fade(0, s), 0.0f));
+    Check("fade: half way in", Near(Fade(30, s), 0.5f));
+    Check("fade: black once in", Near(Fade(60, s), 1.0f));
+    Check("fade: black through the hold", Near(Fade(60 + 349, s), 1.0f));
+    Check("fade: half way back", Near(Fade(60 + 350 + 90, s), 0.5f));
+    Check("fade: clear after", Near(Fade(60 + 350 + 180, s), 0.0f) && Near(Fade(5000, s), 0.0f));
+    s.fadeMs = 0;
+    Check("fade 0: never dark", Near(Fade(100, s), 0.0f));
+    // The hold covers an 8 m pull at the dash's top speed (2200 cm/s: 0.33 s).
+    Check("fade: the hold covers the pull", kFadeDefaultMs >= 330);
+}
+
+void TestRun() {
+    Run run;
+    Check("run: off at first", run.step() == Step::Off);
+    run.Start(1000, 0xABC);
+    Check("run: blink", run.step() == Step::Blink && run.target() == 0xABC);
+    Check("run: on the way", run.Blink(1100, 500.0f, true) == Event::Nothing);
+    Check("run: arrived within 1.6 m", run.Blink(1300, 150.0f, true) == Event::Arrived &&
+                                           run.step() == Step::Pair && run.pairAt() == 1300);
+    Check("run: the pair while the move runs", !run.PairOver(1500, true));
+    Check("run: the pair over with the move", run.PairOver(1900, false) && run.step() == Step::Done);
+    run.Start(2000, 1);
+    Check("run: at the blink's end, close enough", run.Blink(2700, 250.0f, true) == Event::Arrived);
+    Check("run: the pair is never longer than 4 s", run.PairOver(2700 + 4000, true));
+    run.Start(3000, 1);
+    Check("run: at the blink's end, too far (a wall)", run.Blink(3700, 600.0f, true) == Event::TooFar &&
+                                                           run.step() == Step::Done);
+    run.Start(4000, 1);
+    Check("run: unreadable at the end is too far", run.Blink(4700, -1.0f, true) == Event::TooFar);
+    run.Start(5000, 1);
+    Check("run: he died on the way", run.Blink(5100, 400.0f, false) == Event::Gone);
+    Check("run: no blink event after", run.Blink(5200, 100.0f, true) == Event::Nothing);
+    Check("run: names", std::strcmp(StepName(Step::Pair), "pair") == 0);
+}
+
+void TestSmokeDrop() {
+    SmokeDrop drop;
+    Check("drop: idle", !drop.busy());
+    Check("drop: asked", drop.Ask(1000, 18));
+    Check("drop: not twice", !drop.Ask(1001, 18));
+    DropOut out = drop.Update(1010, 18, false, false);
+    Check("drop: asks for the smoke bomb, no RB yet", out.select == 19 && !out.rb);
+    out = drop.Update(1060, 19, false, false);
+    Check("drop: RB once it is his tool", out.rb && out.event == DropEvent::Selected);
+    out = drop.Update(1100, 19, false, false);
+    Check("drop: RB held", out.rb);
+    out = drop.Update(1060 + kPressMs, 19, false, false);
+    Check("drop: RB let go", !out.rb && out.event == DropEvent::Pressed);
+    out = drop.Update(1300, 19, false, false);
+    Check("drop: waits for the launch", out.event == DropEvent::Nothing && drop.busy());
+    out = drop.Update(1350, 19, true, false);
+    Check("drop: the player's choice back after the launch",
+          out.event == DropEvent::Restored && out.restore == 18 && !drop.busy());
+    // Not learned: the tool never becomes the smoke bomb.
+    drop.Ask(2000, 20);
+    drop.Update(2010, 20, false, false);
+    out = drop.Update(2000 + kSelectMostMs, 20, false, false);
+    Check("drop: not taken by the game", out.event == DropEvent::NotTaken && !out.rb);
+    out = drop.Update(2000 + kSelectMostMs + 1, 20, false, false);
+    Check("drop: nothing thrown: the choice back at once", out.event == DropEvent::Restored &&
+                                                              out.restore == 20);
+    // The gadgets' throw first.
+    drop.Ask(3000, 19);
+    out = drop.Update(3500, 19, false, true);
+    Check("drop: waits while the gadgets throw", !out.rb && out.select == -1);
+    out = drop.Update(3510, 19, false, false);
+    Check("drop: then RB", out.rb);
+    drop.Update(3510 + kPressMs, 19, false, false);
+    out = drop.Update(3510 + kPressMs + kRestoreMs, 19, false, false);
+    Check("drop: the smoke bomb was his own choice: nothing to put back",
+          out.event == DropEvent::Restored && out.restore == -1);
+}
+
+void TestCount() {
+    Check("count: smoke cost 0 keeps it", KeepCount(true, false, false, 3, 2) == 3);
+    Check("count: smoke cost 1 spends it", KeepCount(true, true, false, 3, 2) == 2);
+    Check("count: outside the drop the game's", KeepCount(false, false, false, 3, 2) == 2);
+    Check("count: the one the mod gave is spent", KeepCount(true, false, true, 1, 0) == 0);
+    Check("count: a pickup goes in", KeepCount(true, false, false, 2, 5) == 5);
+    Check("top up: none left and free", TopUp(false, 0));
+    Check("top up: never with smoke cost 1", !TopUp(true, 0));
+    Check("top up: not with some left", !TopUp(false, 2));
+}
+
+void TestLob() {
+    const float from[3] = {0.0f, 0.0f, 150.0f};
+    const float to[3] = {140.0f, 0.0f, 0.0f};
+    float v[3];
+    Check("lob: made", Lob(from, to, -980.0f, kLobSeconds, v));
+    // Where it is after kLobSeconds under gravity.
+    const float t = kLobSeconds;
+    const float x = from[0] + v[0] * t, z = from[2] + v[2] * t - 0.5f * 980.0f * t * t;
+    Check("lob: lands on him", Near(x, 140.0f, 0.1f) && Near(z, 0.0f, 0.1f) && Near(v[1], 0.0f));
+    Check("lob: no time is no lob", !Lob(from, to, -980.0f, 0.0f, v));
+    Check("lob: no gravity read is no lob", !Lob(from, to, NAN, kLobSeconds, v));
+}
+
+void TestChain() {
+    const Settings s = Parse(false, "");
+    Gate gate;
+    Smoke none;
+    Check("chain: no smoke, the full cooldown", CooldownMs(none, 5000, s) == 8000);
+    gate.Started(10000);
+    gate.Finished();
+    const float place[3] = {1000.0f, 2000.0f, 50.0f};
+    gate.SmokeDropped(11000, place);
+    Check("chain: the smoke is live", SmokeLive(gate.smoke(), 11000, s) &&
+                                          SmokeLive(gate.smoke(), 20999, s));
+    Check("chain: the smoke is over at 10 s", !SmokeLive(gate.smoke(), 21000, s));
+    Check("chain: the short wait while it lives", CooldownMs(gate.smoke(), 11500, s) == 1500);
+    Situation in = Ready(11400);
+    Check("chain: 1.4 s after the start: still waiting", gate.Check(in, s) == Refuse::Cooldown);
+    in.now = 11500;
+    Check("chain: 1.5 s after the start, in the smoke: blink again", gate.Check(in, s) == Refuse::None);
+    // Blink, decap, smoke, assassinate, repeat: a second run from the smoke.
+    gate.Started(11500);
+    gate.Finished();
+    in.now = 12999;
+    Check("chain: the second waits its chain too", gate.Check(in, s) == Refuse::Cooldown);
+    in.now = 13000;
+    Check("chain: and goes again", gate.Check(in, s) == Refuse::None);
+    // Once the smoke is gone the full cooldown is back.
+    gate.Started(20000);
+    gate.Finished();
+    in.now = 21500;
+    Check("chain: the smoke gone, the full cooldown", gate.Check(in, s) == Refuse::Cooldown);
+    in.now = 28000;
+    Check("chain: after it", gate.Check(in, s) == Refuse::None);
+    // A chain longer than the cooldown never makes the wait longer.
+    Settings odd = s;
+    odd.chainMs = 20000;
+    Check("chain: never longer than the cooldown", CooldownMs(gate.smoke(), 11500, odd) == 8000);
+    // Who is in the smoke (for the tanto's assassination of an aware enemy there).
+    const float inside[3] = {1300.0f, 2000.0f, 0.0f};
+    const float outside[3] = {1500.0f, 2000.0f, 0.0f};
+    const float above[3] = {1000.0f, 2000.0f, 500.0f};
+    Check("chain: 3 m from the smoke is in it", InSmoke(gate.smoke(), 12000, s, inside));
+    Check("chain: 5 m is not", !InSmoke(gate.smoke(), 12000, s, outside));
+    Check("chain: a roof above is not", !InSmoke(gate.smoke(), 12000, s, above));
+    Check("chain: not once it is over", !InSmoke(gate.smoke(), 21000, s, inside));
+    Gate noPlace;
+    noPlace.SmokeDropped(1000, nullptr);
+    Check("chain: no place known: nobody is in it, the short wait still holds",
+          !InSmoke(noPlace.smoke(), 1500, s, inside) && CooldownMs(noPlace.smoke(), 1500, s) == 1500);
+}
+
+}  // namespace
+
+int main() {
+    TestName();
+    TestSettings();
+    TestHead();
+    TestTrigger();
+    TestRefusals();
+    TestTarget();
+    TestFade();
+    TestRun();
+    TestSmokeDrop();
+    TestCount();
+    TestLob();
+    TestChain();
+    std::printf("kage_kubi_selftest: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}
