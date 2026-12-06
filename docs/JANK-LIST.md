@@ -11,6 +11,92 @@ Where a cause needs more cases, bouts 59 to 93 were read too. Scripts that pull 
 out of the logs are easy to rerun: grep `finisher: START|END`, `body: owner`, `move: JIN`,
 `miss mark`, `CRASH`.
 
+## Bout 208 (2026-12-06): the sword put itself away, weapons gone (fix/sword-sheathe-jank)
+
+The owner, after bout 208: "check all the jank it was pretty bad this time around: bunch of
+auto sheathes and weapons disappearing." The log (`build\clips\bout208_log.txt`, the same as
+the game folder's) and the recording (`bout208_part1.mp4`, starting 01:53:42.2: video seconds
+are the log's time less that), frame by frame at each event. Every sheathe, put-away, drop
+and vanish of the katana, the bow, the scabbard and the gadgets:
+
+| # | Log time (video s) | What happened | Whose | Cause |
+|---|---|---|---|---|
+| 1 | 01:53:47.0 (4.8) | L3: Mushin begins; the hilt pops up 8 cm, and `DRAWING` then `SLIDING ... out=8 game=1`: the game was asked to draw, its put-away timer held off | the kick the player's; the game's draw the mod's | A |
+| 2 | 01:53:51.3 (9.1) | Drawn by hand (`HELD`), five draw-cuts in the focus | player | - |
+| 3 | 01:53:56.2-56.96 (14.0-14.8) | `SLIDING (in)` along the held scabbard with both grips, let go at the bottom: `SHEATHED`; Mushin ends "the sword was sheathed" | player (a full put-away, slow, 0.8 s) | - |
+| 4 | 01:53:59.3 to 01:54:01.55 (17.1-19.4) | L3 (Mushin again, and off again at 00.4): hilt up, game drawn, no right hand for 1.7 s. RG at the chest (the sticky bomb 8 cm off a second before) took the raised hilt, the hand went on toward the scabbard, which pushed it back in, and let go: `SHEATHED`, the game's sword left drawn | mod | A |
+| 5 | 01:54:26.0 to 01:54:28.46 (43.8-46.3) | One LG press, 32 cm from the bow and 17 from the scabbard: `bow: LG took the bow`, and 17 ms later `the left hand TAKES the scabbard`. The game put the sword away for the bow (`STORED`, "the put-away timer is the game's again", right for the bow). LG let go: the bow put away and `drop: the scabbard FELL ... with the sword`, 45 cm off the hip (the video at 45.9 s: the sheathed katana flies off toward the enemies); the next LG force-pulled it back from 173 cm | mod | C |
+| 6 | 01:54:30.4 to 01:54:39.80 (48.2-57.6) | L3 (Mushin refused: locked): hilt up, game drawn for 9 s. RG "23 cm from the sticky bomb ... the sword goes first" took the hilt, pushed 23 cm in, let go: `SHEATHED` | mod | A |
+| 7 | 01:54:40.8 to 01:54:44.01 (58.6-61.8) | The same: L3 refused, hilt up and drawn, RG (bomb 23 cm) pushed it in: `SHEATHED` | mod | A |
+| 8 | 01:54:45.30 (63.1) | LG 29 cm from the bow's spot, the scabbard out of its reach (32 cm down it): the bow; the game put the sword away for it; let go 1.5 s later | ambiguous (the bow's rule as made) | not changed |
+| 9 | 01:54:47.7 to 01:54:52.82 (65.5-70.6) | The same as 6: L3 refused, RG (bomb 15 cm) on the raised hilt, pushed in: `SHEATHED` | mod | A |
+| 10 | 01:54:53.46 to 01:55:00.59 (71.3-78.4) | L3 refused, hilt up and drawn for 7 s while two enemies attacked. Four RG presses on the raised hilt (55.40, 56.20, 57.37, 58.22; the video shows the hand closing on the white hilt) each took the sticky bomb instead, let go at 0.3 to 1.1 m/s: "put back", the bomb gone from the hand. The fifth, at 59.75, drew it | mod | A, B |
+| 11 | 01:55:06.99 (84.8) | `ESCAPE: the hilt held at the scabbard for 1000 ms`: in a fight (4 enemies, the nearest 2.5 m, real hits at 02.4 and 04.3), the scabbard in the left hand and the sword held low beside its mouth: put away. The video: two enemies coming, the katana back in the scabbard | mod | D |
+| 12 | 01:55:10.19 | START: the bout ends | player | - |
+
+The game's put-away timer went back to the game only on the two bow takes (5 and 8), as it
+should; it was held off on every L3 (cause A). Nothing was hidden by the quiver, the gadgets'
+depth or the downed code: no `downed`, the quiver's moves and the gadget meshes are as usual.
+
+Earlier bouts: the put-away escape fired mid-fight in bouts 174 and 183 too (enemies 2 to 6 m
+off, the sword drawn again 2.8 and 4.3 s later; the game's fight flag was off in both, the
+enemy-near test on), and only in bout 170 out of a fight. The L3-starts-a-draw pattern is in
+bouts 206 and 207 once each, from when Mushin's kick began to be refused.
+
+### The causes, and one fix each
+
+- **A. The thumb's koiguchi was a draw.** The left stick click (and Mushin's kick, which pushes
+  it, whether Mushin starts or is refused) raised the hilt AND started the draw: the game drew
+  its sword, the mod showed it 8 cm up in `SLIDING` with the put-away timer held off, for as
+  long as the left grip held the scabbard. Any right press near the chest then took the raised
+  hilt (it is 8 cm nearer the chest), and the hand's way to the bomb pushed it back in (the
+  push-down); letting go left it `SHEATHED` with the game's sword drawn.
+  **Fix** (`NativeDraw.h` Step, `starts`): the koiguchi asks the game for nothing; it is the
+  standoff's koiguchi everywhere (put away, or shown so, with the hilt up). Only the right
+  hand's own pull past it starts the draw (`kStartHeld` past the lift); a hand resting on it
+  hardly moves it (`Loose` from the koiguchi); a push back down and a let go leave the game's
+  sword as it was. The draw escape (both hands, 1 s) now also waits for a still blade
+  (`BladeStill`, within `kPushFree`), so a push-down is not taken for being stuck.
+  Tests: `native_draw_selftest` `TestKoiguchi` (no press and the timer left alone, pushed in
+  and let go never drawn, 2 cm past it no draw and 5 cm a draw without a jump, the shorter pull
+  after it, shown sheathed stays so) and the updated thumb, push-down, click and standoff tests.
+- **B. The grab choice did not count a sliding hilt.** `DriveTanto`'s `katanaFree` was true
+  only for a sword put away (or shown so): with the hilt sliding (cause A's koiguchi, or a draw
+  let go of) the palm's choice had no katana, so the sticky bomb within its 12 cm won every
+  press on the hilt, and `torsogadgets` was told the gadget goes first.
+  **Fix** (`NativeDraw.h` `HiltFree`, used by the grab choice and the quiver's `hiltFirst`):
+  the hilt can be taken whenever the sword is in the scabbard and not in the right hand
+  (put away, shown so, being drawn or sliding out). Test: `TestHiltFree` (the states, and bout
+  208's 15 cm hilt against the 12 cm bomb: the katana now, the bomb by the old rule).
+- **C. One left press took the bow and the scabbard.** The bow decides on the controllers'
+  thread with the reaches of the last pose image; the scabbard on the pose thread a moment
+  later. Both took the press.
+  **Fix** (`NativeDraw.h` `GripClaim`, `CameraProbe.cpp` DriveDraw): the left grip is never the
+  scabbard's while the bow holds it, at any time in the press (the gadgets' and the tanto's
+  claim still counts as the press starts, as before). Test: `TestGripClaim` (the claims, and
+  the scabbard taken first, then the bow's claim: it stays on the hip and nothing falls).
+- **D. The put-away escape fired in fights.** It is for the stuck case of bout 163 (eight
+  refused put-aways, no enemy). Holding the sword low beside a held scabbard's mouth is also a
+  fighting stance.
+  **Fix** (`NativeDraw.h` `HiltAtMouth`, `RoomMove.cpp` `InFight`): no escape in a fight: the
+  game's fight flag, or an enemy who attacked or was hit within 8 s and 15 m (the combat pace's
+  own test; the flag alone missed bouts 174 and 183). In a fight the mouth still takes the
+  blade (`Enters`) and the pad's gesture still works. Test: `TestSheatheEscape` (never in a
+  fight, again a second after it, the mouth still takes it in a fight).
+
+### Left
+
+- **Mushin locked mid-game.** At 01:54:11 `horde: fight 1 is a big battle (4 allies near Jin)`
+  locked Mushin as if this were the new game's intro battle (`CameraProbe.cpp`
+  `enemies::HordeBigBattle`), and every kick after was refused (7 times). Its own fix: the lock
+  should need the intro itself, not any fight with four allies.
+- Event 8: a left press 29 cm from the bow's spot took the bow with the scabbard 32 cm away;
+  the bow's 45 cm reach may be wide for a hand in front of the chest.
+- The hilt's palm way in the grab choice is always "palm down", also with the scabbard held
+  across the body.
+- A sticky bomb let go under 1.2 m/s is put back (four of bout 208's were presses meant for
+  the hilt, which cause B gives back to it).
+
 ## What was fixed in this branch (feat/jank-locks)
 
 | # | Cause | Fix | Test |

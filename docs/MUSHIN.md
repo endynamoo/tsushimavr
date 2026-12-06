@@ -26,7 +26,8 @@ constant (`mushin::kName` in `src/game/Mushin.h`), so a rename is one line for t
 
 1. **The kick.** The left grip on the scabbard, the sword in it, and L3 or a firm push up of the
    left stick (over 0.7, after it was under 0.3: walking already pushed is no kick). The hilt
-   pops up (NativeDraw's thumb push, the koiguchi), both controllers give a deep pulse, and the
+   pops up (NativeDraw's thumb push, the koiguchi; only the hilt: the game is asked to draw when
+   the right hand pulls, since bout 208), both controllers give a deep pulse, and the
    world slows to `slow` (0.3) for `time` (3) real seconds. The player's hands and view stay real
    time.
 2. **Draw and cut.** Drawing the katana in the focus is the point. The first draw-cut (the drawn
