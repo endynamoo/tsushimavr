@@ -102,6 +102,18 @@ void TestMath() {
     Check("constants: vertices", VertexCount(k) == 1280u * 720u * 6u);
     Check("constants: linear depth as GameDepth",
           Near(LinearCm(k, gamedepth::DeviceDepth(77.0f)), 77.0f, 1e-3f));
+    // view_near.txt's 16.5 cm (ViewNear.h): the depth is read with the view's own near plane.
+    const Constants k165 = MakeConstants(0, 0.032f, 1.0f, 2560, 1440, s, NearCmOr(16.5f));
+    Check("constants: the view's near plane",
+          Near(LinearCm(k165, gamedepth::DeviceDepth(77.0f, 16.5f)), 77.0f, 1e-2f));
+    Check("near: unknown is the game's 10 cm", NearCmOr(0.0f) == gamedepth::kGameNearCm);
+    Check("near: the view's", NearCmOr(16.5f) == 16.5f);
+    // The world UI at 2 m: the left eye's copy moves right, the right eye's left, equally.
+    const float uiLeft = FixedDepthShiftPx(0, 0.032f, 1.0f, 1.0f, 2000.0f);
+    const float uiRight = FixedDepthShiftPx(1, 0.032f, 1.0f, 1.0f, 2000.0f);
+    Check("ui: left eye to the right", Near(uiLeft, 3.2f / 200.0f * 1000.0f, 1e-3f));
+    Check("ui: right eye mirrored", Near(uiRight, -uiLeft, 1e-5f));
+    Check("ui: no eye distance, no move", FixedDepthShiftPx(1, 0.0f, 1.0f, 1.0f, 2000.0f) == 0.0f);
     // A flat cell moves by shift / z; an edge cell goes behind, in its far corner's colour.
     const float dNear = gamedepth::DeviceDepth(50.0f), dFar = gamedepth::DeviceDepth(500.0f);
     Corner flat[4] = {{0.5f, 0.5f, dNear}, {0.51f, 0.5f, dNear}, {0.5f, 0.51f, dNear}, {0.51f, 0.51f, dNear}};

@@ -11487,6 +11487,14 @@ bool ReadCutsceneJin(uintptr_t view, float head[3], float* heading, float* age,
     return std::isfinite(head[0]) && std::isfinite(head[1]) && std::isfinite(head[2]);
 }
 
+// The near plane a view renders with (View +0x664, cm; set by View::SetNear and so by
+// view_near.txt, ViewNear.h), or 0 if unreadable. Native stereo's warp needs it to turn the
+// game's reverse-Z depth into distance (docs/NATIVE-STEREO.md).
+float ViewNearCm(uintptr_t view) {
+    float cm = 0.0f;
+    return ReadFloats(view + viewnear::kViewNear, &cm, 1) && viewnear::ValidCm(cm) ? cm : 0.0f;
+}
+
 // A scripted camera's image. True when it was put in Jin's eyes (ctx.rdx replaced and the
 // view recorded); false leaves it to the caller, which shows the game's shot.
 bool PoseCutscene(SafetyHookContext& ctx, uintptr_t view, uint32_t site, uint64_t frame,
@@ -11654,7 +11662,8 @@ bool PoseCutscene(SafetyHookContext& ctx, uintptr_t view, uint32_t site, uint64_
     thread_local float t_povPose[16];
     capture::RenderedView rendered;
     const float halfIpd = xr::HalfIpdMetres();
-    if (g_pairStereo.load(std::memory_order_relaxed) && halfIpd > 0.0f) {
+    // Native stereo (maindepth::Active, docs/NATIVE-STEREO.md): the middle view, as in play.
+    if (g_pairStereo.load(std::memory_order_relaxed) && halfIpd > 0.0f && !maindepth::Active()) {
         if (run.nextEye == 0 || now - run.pairTick > 50) {
             run.nextEye = 0;
             ++run.pairNumber;
@@ -11680,6 +11689,7 @@ bool PoseCutscene(SafetyHookContext& ctx, uintptr_t view, uint32_t site, uint64_
     rendered.tanH = tangents[0];
     rendered.tanV = tangents[1];
     rendered.aspect = viewAspect;
+    rendered.nearCm = ViewNearCm(view);
     g_povTick.store(now, std::memory_order_relaxed);
     g_povView.store(view, std::memory_order_relaxed);
     lock.unlock();
@@ -12073,6 +12083,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         rendered.head = head;
         rendered.tanH = tangents[0];
         rendered.tanV = tangents[1];
+        rendered.nearCm = ViewNearCm(view);
         {
             // With the very camera that this image is drawn with. The right eye's image
             // has the left one's pose, so its scabbard is in the same place too.

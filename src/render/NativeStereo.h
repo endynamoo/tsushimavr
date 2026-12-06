@@ -116,6 +116,23 @@ inline float ShiftNdc(float offsetCm, float tanH, float zCm) {
     return -offsetCm / (zCm * tanH);
 }
 
+// The game's UI in the eyes (xr/WorldUi.h) has no depth of its own: drawn from the middle view
+// at the same place in both eyes it would sit at infinity, behind the things it is drawn over.
+// It is moved instead as if at kUiCm: this many pixels to the right in an eye image `width`
+// wide (negative is left).
+inline constexpr float kUiCm = 200.0f;
+inline float FixedDepthShiftPx(int eye, float halfIpdMetres, float ipdScale, float tanH,
+                               float width, float zCm = kUiCm) {
+    if (!(tanH > 0.0f) || !(zCm > 0.0f)) return 0.0f;
+    return ShiftNdc(EyeOffsetCm(eye, halfIpdMetres, ipdScale), tanH, zCm) * width * 0.5f;
+}
+
+// The near plane for the depth: the view's own when it was read (ViewNear.h sets 16.5 cm by
+// default), else the game's 10 cm.
+inline float NearCmOr(float viewNearCm) {
+    return viewNearCm >= 1.0f && viewNearCm <= 120.0f ? viewNearCm : gamedepth::kGameNearCm;
+}
+
 // The shader's root constants (b0), 12 values. Layout as in stereo_reproject.hlsl.
 struct Constants {
     float shift = 0.0f;   // -offset / tanH (cm): x' = x + shift / z

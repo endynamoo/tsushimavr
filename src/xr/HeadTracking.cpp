@@ -5027,7 +5027,8 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                     g_list, rtv, g_swapchainWidth, g_swapchainHeight,
                     nativestereo::MakeConstants(static_cast<int>(eye), xr::HalfIpdMetres(),
                                                 middle.view.tanH, middle.width, middle.height,
-                                                g_reprojectSettings));
+                                                g_reprojectSettings,
+                                                nativestereo::NearCmOr(middle.view.nearCm)));
                 g_list->RSSetViewports(1, &viewport);
                 g_list->RSSetScissorRects(1, &scissor);
             }
@@ -5094,19 +5095,32 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                     D3D12_GPU_DESCRIPTOR_HANDLE before = after;
                     after.ptr += static_cast<UINT64>(2 * capture::kSlots + eyeFrame.slot) * g_srvSize;
                     before.ptr += static_cast<UINT64>(capture::kSlots + eyeFrame.slot) * g_srvSize;
+                    // Native stereo: the UI was drawn once, from the middle; it is moved to this
+                    // eye as if 2 m away (NativeStereo.h kUiCm), not left at infinity.
+                    if (reproject) {
+                        D3D12_VIEWPORT moved = viewport;
+                        moved.TopLeftX += nativestereo::FixedDepthShiftPx(
+                            static_cast<int>(eye), xr::HalfIpdMetres(),
+                            g_reprojectSettings.ipdScale, eyeFrame.view.tanH,
+                            static_cast<float>(g_swapchainWidth));
+                        g_list->RSSetViewports(1, &moved);
+                    }
                     hudlayer::RecordEyes(g_list, g_srvHeap, after, before, uiShare,
                                          worldui::EyesMode(hudlayer::Wanted()));
+                    if (reproject) {
+                        g_list->RSSetViewports(1, &viewport);
+                    }
                 }
                 // The comfort vignette, over the world and before the HUD's quads, round
                 // about where this image is looked at from (comfort_vignette.txt).
                 if (vignette::Ready()) {
-                    vignette::Draw(g_list, ShownFrustum(views, stereo ? eye : 1u, stereo),
+                    vignette::Draw(g_list, ShownFrustum(views, perEye ? eye : 1u, perEye),
                                    VignetteShape());
                 }
                 DrawCalibrationPrompt(overlayView);
                 DrawVrMenu(overlayView);  // the VR menu, over all of it (docs/VR-MENU.md)
             }
-            DrawSkipRing(views, eye, stereo, shown.vr);
+            DrawSkipRing(views, eye, perEye, shown.vr);
         } else {
             const float left[4] = {0.25f, 0.05f, 0.05f, 1.0f};
             const float right[4] = {0.05f, 0.05f, 0.25f, 1.0f};

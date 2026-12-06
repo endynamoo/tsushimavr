@@ -288,6 +288,7 @@ void HookList(IUnknown* object) {
 }
 
 void Poll() {
+    if (!g_hooks) return;  // not there at start: nothing at all, not even a read of the file
     const uint64_t now = GetTickCount64();
     uint64_t last = g_lastPoll.load(std::memory_order_relaxed);
     if (now - last < 500 || !g_lastPoll.compare_exchange_strong(last, now)) return;

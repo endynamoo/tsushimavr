@@ -26,6 +26,7 @@ struct RenderedView {
     float tanH = 0.0f;  // half-angle tangents of the rendered frustum
     float tanV = 0.0f;
     float aspect = 0.0f;  // shape of the 3D view's region in the window
+    float nearCm = 0.0f;  // the view's near plane when posed (ViewNear.h), cm; 0 = unknown
     uint64_t pair = 0;    // stereo pair number, 0 = mono
     int eye = 0;          // 0 left, 1 right; only meaningful when pair != 0
     glow::Glow scabbard;  // its highlight, where it is in this image
