@@ -31,6 +31,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <sstream>
 #include <iterator>
 #include <string>
 #include <mutex>
@@ -91,6 +92,7 @@
 #include "game/HorseSword.h"
 #include "game/GadgetCounts.h"
 #include "game/InfiniteArrows.h"
+#include "game/QuiverMesh.h"
 #include "game/MoreAttackers.h"
 #include "game/MoreEnemies.h"
 #include "game/MoveView.h"
@@ -9546,6 +9548,138 @@ bool ThingInModel(uintptr_t item, const float root[16], float out[3]) {
            nativedraw::ToLocal(world, root, out);
 }
 
+// ---------------------------------------------------------------------------------------
+// quiver_mesh.txt (QuiverMesh.h): Jin's quiver where the right grip takes arrows, and its
+// arrows as many as he has.
+
+std::mutex g_quiverMutex;
+quivermesh::Settings g_quiverSettings;  // the control thread's reading of the file
+// What the meshes draw in the quiver (MeasureBowReach, read by MeasureGadgets), in his model
+// space: the grab spot (the quiver's mouth), the quiver's up, a side for the arrows' circle.
+struct QuiverDraw {
+    bool known = false;
+    float spot[3] = {};
+    float axis[3] = {0.0f, 0.0f, 1.0f};
+    float side[3] = {1.0f, 0.0f, 0.0f};
+    int arrows = 0;  // how many are drawn
+    float lift = 0.0f;
+};
+QuiverDraw g_quiverDraw;
+
+quivermesh::Settings QuiverSettings() {
+    std::lock_guard lock(g_quiverMutex);
+    return g_quiverSettings;
+}
+
+int QuiverArrows(int* kind);  // with Jin's gadget counts, below
+
+// A carried thing's local position: +0x120 (QuiverMesh.h), the w after it left alone.
+constexpr uintptr_t kThingLocal = 0x120;
+constexpr uintptr_t kThingParent = 0x38;    // the entity it hangs on
+constexpr uintptr_t kThingAttached = 0xF4;  // a byte: on its parent's joint
+constexpr uintptr_t kParentJoints = 0x278;  // the parent's joint matrices, (joint + 1) * 0x40
+constexpr uint32_t kHidesBowAndQuiver = 0x1CF5301;  // the game's "Hide bow and quiver" option
+
+bool WriteLocal(uintptr_t item, const float local[3]) {
+    return WriteFloat(item + kThingLocal, local[0]) &&
+           WriteFloat(item + kThingLocal + 4, local[1]) &&
+           WriteFloat(item + kThingLocal + 8, local[2]);
+}
+
+// Puts the game's quiver (`item`, on `joint`) where its mouth is on the grab spot (`spot`, in
+// his model space; `root` his world matrix), or back where the game had it when `want` is
+// false. `axis` (his model space): the quiver's up, when it could be read.
+void MoveQuiver(uintptr_t item, uint32_t joint, const float root[16], const float spot[3],
+                bool want, const quivermesh::Settings& settings, float axis[3], bool* axisKnown) {
+    static quivermesh::Keeper keeper;
+    static uint64_t logged = 0;
+    static int lastWhy = -1;
+    *axisKnown = false;
+    uintptr_t parent = 0, joints = 0;
+    uint8_t attached = 0;
+    float local[3]{}, thing[16]{}, jointAt[16]{};
+    const bool readable =
+        item && joint == kBack && ReadPointer(item + kThingParent, &parent) && parent &&
+        ReadBytes(item + kThingAttached, &attached, 1) && attached &&
+        ReadFloats(item + kThingLocal, local, 3) && ReadFloats(item + 0x150, thing, 16) &&
+        nativesword::Rigid(thing) && ReadPointer(parent + kParentJoints, &joints) && joints &&
+        ReadFloats(joints + (static_cast<uintptr_t>(joint) + 1) * 0x40, jointAt, 16);
+    if (readable) {
+        // The quiver's up (its Z), turned into his model space.
+        for (int k = 0; k < 3; ++k) {
+            axis[k] = thing[8] * root[k * 4] + thing[9] * root[k * 4 + 1] +
+                      thing[10] * root[k * 4 + 2];
+        }
+        *axisKnown = std::isfinite(axis[0]) && std::isfinite(axis[1]) && std::isfinite(axis[2]);
+    }
+    const auto putBack = [&](const char* why) {
+        if (keeper.wrote() && keeper.item() == item && item) {
+            WriteLocal(item, keeper.own());
+            Log("quiver: the game's quiver put back where the game hangs it (%s)", why);
+        }
+        keeper.Forget();
+    };
+    if (!want || !readable) {
+        putBack(!want ? "quiver_mesh.txt off, move 0, or not the hip quiver"
+                      : "it cannot be read now");
+        if (want && lastWhy != 1) {
+            lastWhy = 1;
+            Log("quiver: the game's quiver (type 13) cannot be read: item %llX, joint %u, "
+                "attached %u; it is not moved",
+                static_cast<unsigned long long>(item), joint, attached);
+        } else if (!want) {
+            lastWhy = -1;
+        }
+        return;
+    }
+    if (keeper.Seen(item, local)) {
+        uint8_t hidden = 0;
+        const bool hideRead = ReadBytes(g_mainImageBase + kHidesBowAndQuiver, &hidden, 1);
+        Log("quiver: the game's quiver %llX on joint %u, its own local place (%.1f, %.1f, %.1f) "
+            "cm; the game's 'Hide bow and quiver' option (+0x%X) %s",
+            static_cast<unsigned long long>(item), joint, local[0], local[1], local[2],
+            kHidesBowAndQuiver,
+            !hideRead ? "cannot be read"
+            : hidden  ? "is ON: the game does not draw it (the mod's arrows still show)"
+                      : "is off");
+    }
+    float spotWorld[3], origin[3], next[3];
+    for (int k = 0; k < 3; ++k) {
+        spotWorld[k] = root[12 + k] + spot[0] * root[k] + spot[1] * root[4 + k] +
+                       spot[2] * root[8 + k];
+    }
+    const float up[3] = {thing[8], thing[9], thing[10]};
+    if (!quivermesh::Origin(spotWorld, up, settings.mouth, origin) ||
+        !quivermesh::LocalFor(jointAt, origin, next)) {
+        return;
+    }
+    if (!quivermesh::MoveOk(keeper.own(), next)) {
+        putBack("the move would be too far");
+        if (lastWhy != 2) {
+            lastWhy = 2;
+            Log("quiver: NOT moved: (%.1f, %.1f, %.1f) is more than %.0f cm from the game's own "
+                "(%.1f, %.1f, %.1f)",
+                next[0], next[1], next[2], quivermesh::kMostMove, keeper.own()[0],
+                keeper.own()[1], keeper.own()[2]);
+        }
+        return;
+    }
+    if (WriteLocal(item, next)) {
+        keeper.Wrote(next);
+    }
+    const uint64_t now = GetTickCount64();
+    if (lastWhy != 0 || now - logged >= 10000) {
+        const float d[3] = {next[0] - keeper.own()[0], next[1] - keeper.own()[1],
+                            next[2] - keeper.own()[2]};
+        Log("quiver: %s: its mouth (%.0f cm up its Z) on the grab spot (%.0f, %.0f, %.0f in "
+            "Jin), its local place (%.1f, %.1f, %.1f), %.1f cm from the game's own",
+            lastWhy != 0 ? "the game's quiver MOVED" : "moved", settings.mouth, spot[0],
+            spot[1], spot[2], next[0], next[1], next[2], quivermesh::Length(d));
+        lastWhy = 0;
+        logged = now;
+    }
+}
+
 // The anchors that what the grips take from his body hangs on (torsogadgets::AnchorFrame):
 // from `joints` 0 to 10 as posed (model space), the chest's axes, and the left hand as drawn
 // (`leftHand` like joint 513, or null: no wrist anchor). The gadgets, the bow's spot and the
@@ -9601,6 +9735,17 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
     static std::atomic<bool> spotsLogged{false};
     if (!config.on || !config.grips) {
         spotsLogged.store(false, std::memory_order_relaxed);
+        {
+            // No grips, no grab spot: the game's quiver goes back where the game hangs it.
+            uint32_t joint = 0;
+            float axis[3]{};
+            const float none[3]{};
+            bool axisKnown = false;
+            MoveQuiver(FindThing(kQuiverType, &joint), joint, root, none, false,
+                       QuiverSettings(), axis, &axisKnown);
+            std::lock_guard quiverLock(g_quiverMutex);
+            g_quiverDraw = QuiverDraw();
+        }
         std::lock_guard lock(g_bowMarksMutex);
         g_bowMarks = BowMarks();
         return;
@@ -9645,6 +9790,44 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
     }
     const uintptr_t quiverItem = FindThing(kQuiverType, &quiverJoint);
     const bool hip = grips.quiver == bowgrips::Quiver::Hip;
+    // quiver_mesh.txt (QuiverMesh.h): the game's quiver to the grab spot, its arrows as many
+    // as Jin has of the half bow's kind, and none left gives nothing.
+    {
+        const quivermesh::Settings quiverMesh = QuiverSettings();
+        float quiverAxis[3] = {0.0f, 0.0f, 1.0f};
+        bool quiverAxisKnown = false;
+        MoveQuiver(quiverItem, quiverJoint, root, quiverSpot,
+                   quiverMesh.on && quiverMesh.move && hip && quiverSpotKnown, quiverMesh,
+                   quiverAxis, &quiverAxisKnown);
+        int arrowKind = -1;
+        const int arrowsLeft = quiverMesh.on && hasQuiver ? QuiverArrows(&arrowKind) : -1;
+        reach.quiverEmpty = quivermesh::Empty(quiverMesh.on && hasQuiver, arrowsLeft);
+        static int loggedKind = -2, loggedLeft = -2;
+        if (quiverMesh.on && (arrowKind != loggedKind || arrowsLeft != loggedLeft)) {
+            Log("quiver: the half bow is set to %s arrows (craft item %d): %d left (-1 not "
+                "known)%s; %d drawn in the quiver",
+                quivermesh::ArrowKindName(arrowKind), arrowKind, arrowsLeft,
+                reach.quiverEmpty ? ": NONE, a grip at the quiver takes nothing" : "",
+                quivermesh::Shown(arrowsLeft, quiverMesh.arrows));
+            loggedKind = arrowKind;
+            loggedLeft = arrowsLeft;
+        } else if (!quiverMesh.on) {
+            loggedKind = loggedLeft = -2;
+        }
+        QuiverDraw shaft;
+        shaft.known = quiverMesh.on && hasQuiver && quiverSpotKnown;
+        std::memcpy(shaft.spot, quiverSpot, sizeof(shaft.spot));
+        if (quiverAxisKnown && hip) {
+            std::memcpy(shaft.axis, quiverAxis, sizeof(shaft.axis));
+        } else {
+            std::memcpy(shaft.axis, body.up, sizeof(shaft.axis));
+        }
+        std::memcpy(shaft.side, body.forward, sizeof(shaft.side));
+        shaft.arrows = quivermesh::Shown(arrowsLeft, quiverMesh.arrows);
+        shaft.lift = quiverMesh.lift;
+        std::lock_guard quiverLock(g_quiverMutex);
+        g_quiverDraw = shaft;
+    }
     const bool quiverKnown = hip && ThingInModel(quiverItem, root, quiver);
     if (valid[1] && hasQuiver) {
         reach.quiver = bowgrips::Measure(wrists[1], quiverKnown, quiver, quiverSpotKnown,
@@ -9931,6 +10114,79 @@ int JinCraftCount(int kind) {
     int32_t count = -1;
     const bool read = at && ReadBytes(at, &count, 4);
     return gadgetcounts::Sane(read, count);
+}
+
+// The half bow's arrow kind (quiver_mesh.txt, QuiverMesh.h): the inventory's equipped-ammo
+// setter, followed once at its place or by its signature; its save-slot test must read the
+// count path's byte.
+const quivermesh::EquipPath& EquipPath() {
+    static const quivermesh::EquipPath path = [] {
+        quivermesh::EquipPath found;
+        uint32_t textBegin = 0, textSize = 0;
+        if (!CountReadFound() || !ImageText(&textBegin, &textSize)) {
+            Log("quiver: the half bow's arrow kind NOT found (no count path): every arrow is "
+                "drawn and the quiver always gives one");
+            return found;
+        }
+        const auto fetch = [&](uint32_t rva, size_t size) -> const uint8_t* {
+            if (rva < textBegin || static_cast<uint64_t>(rva) + size >
+                                       static_cast<uint64_t>(textBegin) + textSize) {
+                return nullptr;
+            }
+            return reinterpret_cast<const uint8_t*>(g_mainImageBase + rva);
+        };
+        const char* how = "at its place";
+        if (!quivermesh::FollowEquip(quivermesh::kEquipSet, fetch, CountPath(), found)) {
+            how = "by its signature";
+            sigs::Pattern pattern;
+            size_t where[2] = {};
+            const size_t n =
+                sigs::Parse(quivermesh::kEquipSetPattern, pattern)
+                    ? sigs::FindAll(reinterpret_cast<const uint8_t*>(g_mainImageBase + textBegin),
+                                    textSize, pattern, where, 2)
+                    : 0;
+            if (n == 1) {
+                quivermesh::FollowEquip(textBegin + static_cast<uint32_t>(where[0]), fetch,
+                                        CountPath(), found);
+            }
+        }
+        if (found.found) {
+            Log("quiver: the half bow's arrow kind found through the equipped-ammo setter +0x%X "
+                "(%s): the inventory +0x%X, bank +0x%X when the byte +0x%X is %u, else +0x%X, "
+                "then +0x%X + gear kind %d * 4",
+                found.setter, how, found.inventory, found.bankTrue, found.slotByte,
+                found.slotValue, found.bankElse, found.table, quivermesh::kHalfBow);
+        } else {
+            Log("quiver: the half bow's arrow kind NOT found (the equipped-ammo setter has other "
+                "bytes): every arrow is drawn and the quiver always gives one");
+        }
+        return found;
+    }();
+    return path;
+}
+
+// The craft item kind of the arrows the half bow is set to, or -1 if it cannot be read.
+int HalfBowArrowKind() {
+    const int slot = CountSlot();
+    const quivermesh::EquipPath& path = EquipPath();
+    if (slot < 0 || !path.found) {
+        return -1;
+    }
+    int32_t value = -1;
+    const uint32_t at = quivermesh::EquippedAt(path, static_cast<uint8_t>(slot),
+                                               quivermesh::kHalfBow);
+    const bool read = at != 0 && ReadBytes(g_mainImageBase + at, &value, 4);
+    return quivermesh::ArrowKind(read, value);
+}
+
+// How many arrows Jin has of the kind the half bow is set to (the HUD's count), -1 not known.
+// `kind`: that kind, -1 not known.
+int QuiverArrows(int* kind) {
+    const int k = HalfBowArrowKind();
+    if (kind) {
+        *kind = k;
+    }
+    return k >= 0 ? JinCraftCount(k) : -1;
 }
 
 // Jin's counts of the gadgets the mod draws, logged on the first read, on each load (a new
@@ -11327,7 +11583,38 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 shown[count++] = mesh;
             }
         }
-        if (count != lastCount || static_cast<int>(held[0]) != lastHeld[0] ||
+        // The quiver's arrows (quiver_mesh.txt, QuiverMesh.h): as many as Jin has (at most the
+        // file's `arrows`), standing in its mouth at the grab spot; none when he has none.
+        if (meshes) {
+            QuiverDraw quiverDraw;
+            {
+                std::lock_guard quiverLock(g_quiverMutex);
+                quiverDraw = g_quiverDraw;
+            }
+            for (int i = 0; quiverDraw.known && i < quiverDraw.arrows &&
+                            count < gadgetmesh::kMostShown;
+                 ++i) {
+                quivermesh::Arrow arrow;
+                if (!quivermesh::ArrowAt(i, quiverDraw.arrows, quiverDraw.spot, quiverDraw.axis,
+                                         quiverDraw.side, quiverDraw.lift, &arrow)) {
+                    break;
+                }
+                gadgetmesh::Placed mesh;
+                mesh.shape = gadgetmesh::kArrowShaft;
+                for (int k = 0; k < 3; ++k) {
+                    mesh.origin[k] = arrow.at[k];
+                    mesh.z[k] = arrow.z[k];
+                    mesh.x[k] = arrow.x[k];
+                }
+                // y = z x x, so x, y, z turn as the shape's own axes.
+                mesh.y[0] = arrow.z[1] * arrow.x[2] - arrow.z[2] * arrow.x[1];
+                mesh.y[1] = arrow.z[2] * arrow.x[0] - arrow.z[0] * arrow.x[2];
+                mesh.y[2] = arrow.z[0] * arrow.x[1] - arrow.z[1] * arrow.x[0];
+                PlacedToWorld(world, &mesh);
+                shown[count++] = mesh;
+            }
+        }
+        if (count != lastCount ||static_cast<int>(held[0]) != lastHeld[0] ||
             static_cast<int>(held[1]) != lastHeld[1]) {
             Log("gadget meshes: %d shown (and %d of his body's occluders)%s%s%s",
                 count - occluders - capped, occluders, meshes ? "" : " (no_gadget_meshes.txt)",
@@ -16492,6 +16779,45 @@ void ControlThread() {
                 }
             }
             xr::SetBowGrips(grips);
+        }
+        // quiver_mesh.txt (QuiverMesh.h): the game's quiver where the right grip takes arrows,
+        // its arrows as many as Jin has, and none left gives nothing. On with the file.
+        {
+            const bool exists = GetFileAttributesW((g_dir + L"quiver_mesh.txt").c_str()) !=
+                                INVALID_FILE_ATTRIBUTES;
+            std::string text;
+            if (exists) {
+                std::ifstream file(g_dir + L"quiver_mesh.txt");
+                std::ostringstream all;
+                all << file.rdbuf();
+                text = all.str();
+            }
+            const quivermesh::Settings next = quivermesh::Parse(exists, text);
+            quivermesh::Settings was;
+            {
+                std::lock_guard lock(g_quiverMutex);
+                was = g_quiverSettings;
+                g_quiverSettings = next;
+            }
+            static bool loggedQuiver = false;
+            if (!loggedQuiver || next.on != was.on || next.move != was.move ||
+                next.mouth != was.mouth || next.arrows != was.arrows || next.lift != was.lift) {
+                loggedQuiver = true;
+                if (next.on) {
+                    Log("quiver: quiver_mesh.txt ON: the game's quiver %s; up to %d arrows drawn "
+                        "in it, as many as Jin has of the half bow's kind (%.0f cm lift); none "
+                        "left: a grip at the quiver takes nothing (a short empty buzz)",
+                        next.move ? "moved so its mouth is on the grab spot" : "left where the "
+                                                                                "game hangs it",
+                        next.arrows, next.lift);
+                    if (next.move) {
+                        Log("quiver: its mouth is %.0f cm up its own Z from its origin", next.mouth);
+                    }
+                } else {
+                    Log("quiver: quiver_mesh.txt off: the game's quiver where the game hangs it, "
+                        "no arrows drawn, and the quiver always gives one");
+                }
+            }
         }
         // torso_gadgets.txt: gadgets taken from places on Jin's body with the grips
         // (TorsoGadgets.h). "<reach cm> <throw m/s> <unused, was the drink's s> <heal 0 D-pad

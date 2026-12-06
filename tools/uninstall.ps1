@@ -98,7 +98,7 @@ $names = @(
     'no_room_steps.txt', 'no_upright.txt', 'no_riding_upright.txt', 'no_horse_back.txt',
     'no_climb_release.txt', 'no_roll_release.txt', 'no_thatch_hop.txt', 'stereo_on.txt',
     'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt', 'steady_render.txt', 'no_steady_render.txt', 'keep_tutorial_freeze.txt', 'more_attackers.txt',
-    'more_enemies.txt', 'intro_horde.txt', 'recoil.txt', 'vr_bow.txt', 'standoffs.txt', 'mushin.txt', 'no_guard_cut.txt', 'bow_grips.txt', 'bow_nock.txt', 'game_parry.txt',
+    'more_enemies.txt', 'intro_horde.txt', 'recoil.txt', 'vr_bow.txt', 'quiver_mesh.txt', 'standoffs.txt', 'mushin.txt', 'no_guard_cut.txt', 'bow_grips.txt', 'bow_nock.txt', 'game_parry.txt',
     'damage_by_hit.txt', 'finishers.txt', 'finisher_old_feel.txt', 'combat_pace.txt', 'animal_hits.txt', 'prop_hits.txt',
     'arrow_deflect.txt', 'infinite_arrows.txt', 'torso_gadgets.txt', 'dismount_draw.txt',
     'horse_sword.txt', 'hud.txt', 'no_floating_ui.txt', 'floating_screen.txt', 'no_hud_split.txt', 'no_clean_world.txt', 'hud_trace.txt', 'no_cutscene_pov.txt', 'cutscene_pov.txt', 'cutscene_arms.txt', 'cutscene_skip.txt', 'cutscene_skip_muted.txt', 'skip_seek.txt', 'skip_probe.txt', 'main_menu.txt', 'auto_continue.txt', 'skip_candidate.txt', 'sound_probe.txt', 'mushin_sound.txt', 'sound_block.txt',

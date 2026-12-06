@@ -6,6 +6,50 @@ has releases.
 
 ## [Unreleased]
 
+### The quiver where the grip takes arrows, its arrows the count (not tested in the headset yet)
+
+The owner: "wire the quiver mesh to align with where we grab in our lower back so we can see
+the arrows and arrow count". `quiver_mesh.txt`, on by default (`src/game/QuiverMesh.h`,
+`docs/RE-NOTES.md` "The quiver on Jin").
+
+- **The game's own quiver is moved onto the grab spot.** It is Jin's carried thing of type 13,
+  hung on joint 5; the mod writes only its local position (`+0x120`, the turn stays the game's)
+  every frame, so that its mouth, 17 cm up its own Z from its origin, is on the hip quiver's
+  grab spot (`BowGrips.h` `kHipQuiver`, a child of the belt, where the owner pressed in bout
+  121). The 17 cm is measured: in 269 pairs from bouts 152-156 the spot lay a median 17 cm up
+  the quiver's Z, 6.7 cm off its line; that 6.7 cm (the spot on the belt, the quiver on the
+  spine) is what the move takes away. The grab spot is not moved, so the reaches of bouts
+  200-203 (7 to 16 cm from it) still take. The game's own place is kept and put back when the
+  file goes, `move 0`, the shoulder quiver or the grips off; a move of more than 40 cm is not
+  made. Still the game's mesh, lit and shadowed by the game; nothing of the game is shipped.
+- **Its arrows are the count.** The game's quiver mesh has no count of its own (none of the
+  count getter's 14 callers reaches a mesh), so the mod draws its own arrows (a bamboo shaft,
+  three vanes and a nock: `render/GadgetMeshData.h` `kArrowShaft`) in the quiver's mouth, as
+  many as Jin has of the kind the half bow is set to, at most 6 (`arrows N`, 0 to 12), none at
+  0. The kind is the half bow's equipped ammo, read from the inventory where the game's
+  `EQUIPPED_AMMO` setter saves it (`+0x52C780`: gear kind 307 `Mediumbow`); its count is the
+  HUD's (the count getter). Not readable: all of them drawn, and the quiver always gives.
+  They are drawn with the gadgets' meshes (`no_gadget_meshes.txt` hides them too).
+- **None left: the quiver gives nothing.** A right grip at the quiver with no arrows of that
+  kind takes none and gets the gadgets' short empty buzz, once (`BowGrips.h` `Refusal::Empty`;
+  a hand that closed short of it and arrives too). With the bow held RB still stays from the
+  game.
+- **The file**: `off 1`, `move 0`, `mouth <cm>` (-40 to 60), `arrows <n>`, `lift <cm>` (raises
+  the drawn arrows along the quiver). In the launcher's Combat tab and `tools/uninstall.ps1`.
+- **Logs:** `quiver: quiver_mesh.txt ON: ...`; `quiver: the half bow's arrow kind found through
+  the equipped-ammo setter +0x52C780 (at its place) ...`; `quiver: the game's quiver <ptr> on
+  joint 5, its own local place (x, y, z) cm; the game's 'Hide bow and quiver' option (+0x1CF5301)
+  is off`; `quiver: the game's quiver MOVED: its mouth (17 cm up its Z) on the grab spot (...),
+  its local place (...), N cm from the game's own` (then every 10 s); `quiver: the half bow is
+  set to normal arrows (craft item 0): N left ...; M drawn in the quiver` on each change; `bow:
+  RG at the quiver (...): no arrows left of the kind the bow is set to, nothing taken`.
+- `quiver_mesh_selftest` (new, 86 checks): the file, the setter on this build's bytes and a
+  moved copy (every kept byte checked), the arrows drawn for a count, none left, the local
+  place solved through a turned and scaled joint, the 40 cm limit, the game's own kept and put
+  back, the arrows round the spot, the shape, and the grips (none left, closed short then
+  arriving). `EquipAmmoSet` and `HideBowQuiverPref` added to `docs/SIGNATURES.md`. The
+  launcher's tested settings are 42.
+
 ### Gadget counts are read again (not tested in the headset yet)
 
 - **A kunai, sticky bomb or smoke bomb Jin has none of is hidden and cannot be taken, now for
