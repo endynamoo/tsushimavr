@@ -232,6 +232,113 @@ void TestAutoSteps() {
           AutoNext(s, &after, 7000, true, false, 5000) == AutoStep::Done && after.pressed == 1);
 }
 
+
+void TestAutoQueued() {
+    const AutoSettings s;
+    AutoState st;
+    st.continueAt = 1000;
+    AutoNext(s, &st, 3500, true, false, 0, false);
+    Check("auto: a load queued after the press: no second press (bout 191)",
+          AutoNext(s, &st, 6600, true, false, 0, true) == AutoStep::Done && st.pressed == 1 &&
+              std::string(st.why).find("load is queued") != std::string::npos);
+    AutoState first;
+    first.continueAt = 1000;
+    Check("auto: a load queued before any press does not count as ours",
+          AutoNext(s, &first, 3500, true, false, 0, true) == AutoStep::Press && first.pressed == 1);
+    int bad = -1;
+    AutoSettings a = ParseAuto("", &bad);
+    Check("auto: how is auto by default", a.how == AutoHow::Auto);
+    a = ParseAuto("how native\n", &bad);
+    Check("auto: how native", bad == 0 && a.how == AutoHow::Native);
+    a = ParseAuto("HOW Input", &bad);
+    Check("auto: how input, any case", bad == 0 && a.how == AutoHow::Input);
+    a = ParseAuto("how fast", &bad);
+    Check("auto: how bad", bad == 1 && a.how == AutoHow::Auto);
+    Check("auto: how text", std::string(HowText(AutoHow::Native)) == "native");
+}
+
+void TestSaves() {
+    // +0x531060: 0 auto, 1..10 backup_00..09, 11 + N manual_NNNN.
+    Check("slot: auto", SaveNameOfSlot(0) == "auto");
+    Check("slot: backup", SaveNameOfSlot(1) == "backup_00" && SaveNameOfSlot(10) == "backup_09");
+    Check("slot: manual", SaveNameOfSlot(11) == "manual_0000" && SaveNameOfSlot(41) == "manual_0030");
+    Check("slot: debug", SaveNameOfSlot(0x271B) == "debug_0");
+    Check("slot: negative", SaveNameOfSlot(-1) == "unknown_-1");
+    Check("file: auto", SlotOfSaveFile("auto.sav") == 0 && SlotOfSaveFile("AUTO.SAV") == 0);
+    Check("file: manual", SlotOfSaveFile("manual_0030.sav") == 41 && SlotOfSaveFile("manual_0000.sav") == 11);
+    Check("file: round trip", SlotOfSaveFile(SaveNameOfSlot(23) + ".sav") == 23);
+    Check("file: backups are not Continue's", SlotOfSaveFile("backup_00.sav") == -1);
+    Check("file: copies are not slots", SlotOfSaveFile("auto_before_intro_test.sav") == -1 &&
+                                            SlotOfSaveFile("manual_12.sav") == -1 &&
+                                            SlotOfSaveFile("manual_00x1.sav") == -1 &&
+                                            SlotOfSaveFile("user.sav") == -1 && SlotOfSaveFile("auto") == -1);
+    std::vector<SaveFile> files = {{"manual_0030.sav", 500}, {"auto.sav", 900}, {"backup_00.sav", 950},
+                                   {"auto_oldsave_backup.sav", 990}, {"user.sav", 999}};
+    std::string name;
+    Check("newest: auto by its time, backups and copies skipped",
+          NewestSlot(files, &name) == 0 && name == "auto.sav");
+    files[0].writeTime = 1000;
+    Check("newest: a newer manual", NewestSlot(files, &name) == 41 && name == "manual_0030.sav");
+    Check("newest: none", NewestSlot({{"user.sav", 5}}) == -1 && NewestSlot({}) == -1);
+    Check("load kinds: 2..6", !IsLoadKind(1) && IsLoadKind(2) && IsLoadKind(kKindLoadSlot) &&
+                                  IsLoadKind(6) && !IsLoadKind(7) && !IsLoadKind(0));
+}
+
+void TestRows() {
+    Check("rank: the order", RowRank(kTbidContinue) == 0 && RowRank(kTbidOptions) == 5 &&
+                                 RowRank(kTbidQuitGame) == 7 && RowRank(0x1234) == -1);
+    // Bout 190: the eight rows' y (local, +0x124).
+    const std::vector<float> ys = {287, 205, 123, 41, -41, -123, -205, -287};
+    Check("slots: bout 190's are even", EvenSlots(ys));
+    Check("slots: a gap is not", !EvenSlots({287, 205, 41}));
+    Check("slots: upside down is not", !EvenSlots({-287, -205}));
+    Check("slots: one is not", !EvenSlots({287}));
+    // Start, New Game (blank), Legends (blank), Load, Sign in (blank), Options (corner),
+    // Credits (blank), Quit: three stay.
+    const std::vector<bool> stays = {true, false, false, true, false, false, false, true};
+    const std::vector<float> to = CompactYs(ys, stays);
+    Check("compact: Start keeps the top", to[0] == 287);
+    Check("compact: Load moves up to the 2nd slot", to[3] == 205);
+    Check("compact: Quit to the 3rd slot", to[7] == 123);
+    Check("compact: the others keep theirs", to[1] == 205 && to[5] == -123);
+    // Bout 190's colours (+0x1FC): d2 d9 d4 normal, 00 00 00 (or ff ff ff on Legends) lit.
+    const uint32_t n = 0xFFD4D9D2u, lit = 0xFF000000u, white = 0xFFFFFFFFu;
+    Check("highlight: the first", HighlightOf({lit, n, n, n, n, n, n}) == 0);
+    Check("highlight: Legends' white", HighlightOf({n, n, white, n, n, n, n}) == 2);
+    Check("highlight: the last", HighlightOf({n, n, n, n, n, n, lit}) == 6);
+    Check("highlight: none (on the row with no box)", HighlightOf({n, n, n, n, n, n, n}) == -1);
+    Check("highlight: two lit is not clear", HighlightOf({lit, lit, n, n, n}) == -2);
+    Check("highlight: alpha ignored", HighlightOf({0x00D4D9D2u, n, n, lit}) == 3);
+    Check("highlight: too few", HighlightOf({lit, n}) == -2);
+    Check("way: down", StepWay(0, 1, 8) == 1);
+    Check("way: up", StepWay(4, 3, 8) == -1);
+    Check("way: down wraps", StepWay(7, 0, 8) == 1);
+    Check("way: up wraps", StepWay(0, 7, 8) == -1);
+    Check("way: a jump is not known", StepWay(0, 3, 8) == 0 && StepWay(-1, 3, 8) == 0 &&
+                                          StepWay(2, 2, 8) == 0);
+    // The corner: bout 190's list at world (-332, 151), boxes 512 each side; the rows' text
+    // starts at pixel (116, 102 + 82 k), so Continue's place comes back.
+    float x = 0, y = 0;
+    CornerLocal(116.0f, 102.0f, 512.0f, -332.0f, 151.0f, &x, &y);
+    Check("corner: bout 190's first row comes back", std::fabs(x - 0.0f) < 1.0f && std::fabs(y - 287.0f) < 1.0f);
+    CornerLocal(1690.0f, 1020.0f, 512.0f, -332.0f, 151.0f, &x, &y);
+    Check("corner: bottom right", std::fabs(x - 1574.0f) < 0.5f && std::fabs(y - (-631.0f)) < 0.5f);
+}
+
+void TestRowSettings() {
+    int bad = -1;
+    Settings s = Parse("", &bad);
+    Check("rows: defaults", s.collapse && s.skip && s.corner && s.cornerX == 1690.0f && s.cornerY == 1020.0f);
+    s = Parse("collapse 0\nskip 0\noptions in place\n", &bad);
+    Check("rows: all off", bad == 0 && !s.collapse && !s.skip && !s.corner);
+    s = Parse("options at 1500 980\nskip\n", &bad);
+    Check("rows: options at", bad == 0 && s.corner && s.cornerX == 1500.0f && s.cornerY == 980.0f && s.skip);
+    s = Parse("options at 3000 10\noptions at 10\noptions at x y\noptions sideways\ncollapse 2\n", &bad);
+    Check("rows: bad lines", bad == 5 && s.cornerX == 1690.0f);
+    s = Parse("OPTIONS CORNER", &bad);
+    Check("rows: options corner", bad == 0 && s.corner);
+}
+
 }  // namespace
 
 int main() {
@@ -243,6 +350,10 @@ int main() {
     TestProbe();
     TestAutoParse();
     TestAutoSteps();
+    TestAutoQueued();
+    TestSaves();
+    TestRows();
+    TestRowSettings();
     std::printf("main_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
