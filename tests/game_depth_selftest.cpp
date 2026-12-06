@@ -115,6 +115,21 @@ void TestSettings() {
     Check("settings: words are ignored", ParseSettings(true, "on please").biasCm == kDefaultBiasCm);
     Check("settings: params off when off", ParamsFor(ParseSettings(false, "")).w == kOff);
     Check("settings: params on", ParamsFor(ParseSettings(true, "2")).w == 2.0f);
+
+    // game_depth.txt as a whole: the numbers' line and the keys, in any order.
+    const FileSettings none = ParseFile(false, "depth_state=0x20\n5");
+    Check("file: not there, off with the measured state",
+          !none.depth.on && none.state == kMeasuredState && !none.byBuffer);
+    const FileSettings empty = ParseFile(true, "");
+    Check("file: empty, on with the measured state (0x40)",
+          empty.depth.on && empty.state == 0x40 && empty.depth.biasCm == kDefaultBiasCm);
+    const FileSettings mixed =
+        ParseFile(true, "# the gadgets behind walls\r\ndepth_state = 0x60\r\n  2.5 12 1e6\r\ncopy=buffer\r\n");
+    Check("file: keys and numbers", mixed.state == 0x60 && mixed.byBuffer &&
+                                        mixed.depth.biasCm == 2.5f && mixed.depth.nearCm == 12.0f);
+    Check("file: state 0 is refused", ParseFile(true, "depth_state=0").state == kMeasuredState);
+    Check("file: words are not a state", ParseFile(true, "depth_state=read").state == kMeasuredState);
+    Check("file: the first numbers win", ParseFile(true, "4\n6").depth.biasCm == 4.0f);
 }
 
 void TestTexelsAndPlan() {

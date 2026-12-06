@@ -9702,6 +9702,79 @@ void FollowGadgetFlight(uint64_t now) {
 
 // gadget_probe.txt: Jin's quick-fire tool and saved choice, and his ammo counts (craft items
 // 6 to 18 in all three banks), logged when they change (pose thread). Logs only.
+// docs/GADGET-RENDER-PLAN.md (a): does the game put a gadget's own model on Jin while he
+// throws or heals? His carried things (ListThings) are slots by type (the weapon type enum,
+// its names' pointers at .data +0x17B7830: 6 Tanto, 7 Katana, 10 Mediumbow, 13 Quiver, 41
+// KatanaSaya, 42 TantoSaya, as seen live; and 2 QuickFire on joint 10, 12 Throw, 23 Heal, 25
+// GrappleRope on the right hand, ...); most have no model (box 0) until one is put in. With
+// gadget_probe.txt, each change of a thing's type, joint, data (+0x28: its model's block) or
+// box is logged, at most 600 lines a session. Only read.
+void ProbeCarriedProps() {
+    struct Seen {
+        uintptr_t item = 0;
+        int32_t type = -1;
+        uint32_t joint = 0;
+        uintptr_t data = 0;
+        bool boxed = false;
+        float box[8] = {};
+    };
+    static Seen seen[64];
+    static int seenCount = 0;
+    static int lines = 0;
+    if (lines >= 600) {
+        return;
+    }
+    CarriedThing things[64];
+    const int n = ListThings(things, 64);
+    if (n == 0) {
+        return;  // Jin not read (a load): keep the last list
+    }
+    Seen now[64];
+    for (int i = 0; i < n; ++i) {
+        Seen& s = now[i];
+        s.item = things[i].item;
+        s.type = things[i].type;
+        s.joint = things[i].joint;
+        s.boxed = things[i].boxed;
+        std::memcpy(s.box, things[i].box, sizeof(s.box));
+        ReadPointer(s.item + 0x28, &s.data);
+        const Seen* before = nullptr;
+        for (int k = 0; k < seenCount; ++k) {
+            if (seen[k].item == s.item) {
+                before = &seen[k];
+                break;
+            }
+        }
+        const bool changed = !before || before->type != s.type || before->joint != s.joint ||
+                             before->data != s.data || before->boxed != s.boxed ||
+                             std::memcmp(before->box, s.box, sizeof(s.box)) != 0;
+        if (changed && lines < 600) {
+            ++lines;
+            Log("gadget probe: thing %llX type %d %s: joint %d%s, data %llX, box %s X %.1f..%.1f "
+                "Y %.1f..%.1f Z %.1f..%.1f%s",
+                static_cast<unsigned long long>(s.item), s.type,
+                before ? "changed" : "seen", static_cast<int>(s.joint),
+                before && before->joint != s.joint ? " (was another)" : "",
+                static_cast<unsigned long long>(s.data), s.boxed ? "LOADED" : "none",
+                s.box[0], s.box[4], s.box[1], s.box[5], s.box[2], s.box[6],
+                before && before->data != s.data ? " (new data)" : "");
+        }
+    }
+    for (int k = 0; k < seenCount && lines < 600; ++k) {
+        bool still = false;
+        for (int i = 0; i < n; ++i) {
+            still = still || now[i].item == seen[k].item;
+        }
+        if (!still) {
+            ++lines;
+            Log("gadget probe: thing %llX type %d gone", static_cast<unsigned long long>(seen[k].item),
+                seen[k].type);
+        }
+    }
+    std::memcpy(seen, now, sizeof(Seen) * static_cast<size_t>(n));
+    seenCount = n;
+}
+
 void ProbeGadgets() {
     static int lastTool = -3, lastChoice = -3;
     static int lastCounts[3][19];
@@ -9750,6 +9823,7 @@ void ProbeGadgets() {
     }
     std::memcpy(lastCounts, counts, sizeof(counts));
     countsKnown = true;
+    ProbeCarriedProps();
 }
 
 // How far each controller's grip is from each place on Jin's body, in his model space, for

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 
+#include "render/GameDepth.h"
 #include "render/NativeStereo.h"
 
 struct ID3D12Device;
@@ -19,12 +20,21 @@ struct IUnknown;
 // remembers which resource each depth view handle points at (only for that format), and
 // ID3D12GraphicsCommandList::ClearDepthStencilView (47) takes the resource of a clear with both
 // flags. Both call the original first with the same arguments; nothing of the game's changes.
-// They are installed only when native_stereo.txt is there when the game starts.
+// They are installed only when native_stereo.txt or game_depth.txt (the gadget meshes behind the
+// game's surfaces, render/GameDepth.h, docs/GADGET-RENDER-PLAN.md) is there when the game starts.
 namespace tsv::maindepth {
 
-// Reads native_stereo.txt once (game start).
+// Reads native_stereo.txt and game_depth.txt once (game start).
 void Init(const std::wstring& dir);
 bool HooksOn();
+// native_stereo.txt was there at start (its pipeline is worth making).
+bool StereoAtStart();
+
+// game_depth.txt as it is now (off unless it is there and the hooks are on).
+gamedepth::FileSettings GameDepth();
+// The state and the way for this present's copy: native stereo's when it wants one, else
+// game_depth.txt's. False: no copy.
+bool CopyState(uint32_t* state, bool* byBuffer);
 
 void HookDevice(ID3D12Device* device);
 void HookList(IUnknown* list);
@@ -33,15 +43,16 @@ void HookList(IUnknown* list);
 void Poll();
 nativestereo::Settings Current();
 
-// Whether the depth copy should be made at present: the file is there with depth_state=.
+// Whether the depth copy should be made at present: native_stereo.txt is there with
+// depth_state=, or game_depth.txt is there.
 bool CopyWanted();
 // The main depth with a reference the caller releases, if one was seen of this size in the
 // last second; else null.
 ID3D12Resource* Acquire(uint32_t width, uint32_t height);
 // The capture's report after each present (render/FrameCapture.cpp).
 void NoteCopy(bool copied);
-// Whether the camera should render the middle view: copies are being made (one in the last
-// second). The headset still checks each image for its depth.
+// Whether the camera should render the middle view: native stereo wants copies and they are
+// being made (one in the last second). The headset still checks each image for its depth.
 bool Active();
 
 }  // namespace tsv::maindepth

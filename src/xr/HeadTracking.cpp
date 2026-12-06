@@ -3836,7 +3836,7 @@ void MakePipelines() {
     }
     while (g_maker.nextOverlay < kOverlayCount) {
         const Overlay& overlay = kOverlays[g_maker.nextOverlay++];
-        if (overlay.make == MakeStereoReproject && !maindepth::HooksOn()) {
+        if (overlay.make == MakeStereoReproject && !maindepth::StereoAtStart()) {
             continue;  // native stereo is off: nothing to make
         }
         if (crash::PipelineAllowed(overlay.name)) {  // or it says why not, and the next is tried
@@ -3860,6 +3860,23 @@ struct HighlightSeen {
     uint64_t since = 0;
 };
 HighlightSeen g_highlightSeen;  // XR thread only
+
+// game_depth.txt: whether the gadget meshes get the game's depth, logged when it changes (XR
+// thread only).
+void NoteGadgetDepth(bool on, bool frameHasDepth, bool used) {
+    static int last = -1;
+    const int now = !on ? 0 : used ? 1 : frameHasDepth ? 2 : 3;
+    if (now == last) {
+        return;
+    }
+    last = now;
+    Log("game depth: the gadget meshes %s",
+        now == 0   ? "have their own depth only (no game_depth.txt)"
+        : now == 1 ? "are hidden behind the game's surfaces (its depth of the same image)"
+        : now == 2 ? "do NOT use the game's depth: native stereo warps this image"
+                   : "do NOT use the game's depth yet: no copy with this image (main depth not "
+                     "found, or game_depth.txt was not there at start)");
+}
 
 void NoteHighlight(const glow::Glow& glow) {
     if (!(glow.strength > 0.0f)) {
@@ -5109,8 +5126,22 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 highlight::Draw(g_list, shown.dropped);  // the sword or scabbard on the ground
                 highlight::Draw(g_list, shown.mount);    // his horse's reins: grab to get on
                 // The torso gadgets, worn or held, lit by this eye's game image around them.
+                // game_depth.txt (docs/GADGET-RENDER-PLAN.md): hidden behind the game's own
+                // surfaces, with the main depth copied at the same present as this image. Not
+                // while native stereo warps the image (its depth is the middle view's).
+                const capture::Frame& meshFrame = g_frames[stereo ? eye : 1];
+                const gamedepth::FileSettings meshDepth = maindepth::GameDepth();
+                ID3D12Resource* meshDepthTexture =
+                    meshDepth.depth.on && meshFrame.depth && !g_reproject
+                        ? capture::SlotDepth(meshFrame.slot)
+                        : nullptr;
+                gadgetmesh::GameDepthInput meshDepthInput;
+                meshDepthInput.texture = meshDepthTexture;
+                meshDepthInput.params = gamedepth::ParamsFor(meshDepth.depth);
+                NoteGadgetDepth(meshDepth.depth.on, meshFrame.depth, meshDepthTexture != nullptr);
                 gadgetmesh::Draw(g_list, shown.meshes, rtv, g_swapchainWidth, g_swapchainHeight,
-                                 capture::SlotTexture(g_frames[stereo ? eye : 1].slot));
+                                 capture::SlotTexture(meshFrame.slot),
+                                 meshDepthTexture ? &meshDepthInput : nullptr);
                 sparks::Draw(g_list, shown.sparks);
                 // The game's prompts and markers where it drew them in this eye's world, out
                 // of a fight (xr/WorldUi.h): the UI pass's own pixels over the clean world,

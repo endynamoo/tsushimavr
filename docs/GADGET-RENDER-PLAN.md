@@ -1,0 +1,145 @@
+# The gadgets "fully shaded with the game": plan
+
+Written 2026-12-05. Nothing here was run in the game. Tags as in RE-NOTES: **[static]** read in
+the exe (build v1053.9.1110.1020), **[live]** measured before (cited), **[trace]** from
+`draw_trace_2.log` (2026-12-05 20:02, in the game folder), **[guess]** not checked.
+
+## 0. What the owner wants, and what is there
+
+The owner: the gadgets on Jin (the gourd, the kunai, the sticky and the smoke bomb), worn and
+held, "fully shaded with the game". Today they are the mod's own meshes (`render/GadgetMesh*`,
+`shaders/gadget_mesh.hlsl`; the game's models of the gourd and the kunai pair where
+`gadget_models.bin` is there, balls for the bombs), drawn over each eye's finished image in the
+headset:
+
+- **Lit roughly:** by each eye's game image around them (five loads of `t1`), so they get
+  darker in shade, but have no direction of light, no shadow of their own and cast none.
+- **No game depth:** they have a depth buffer of their own with alpha-0 shapes of Jin's arms
+  and torso (`kOccluderBall`, `kOccluderTube`), so his body hides them, but nothing else does:
+  a gourd in the hand shows through a wall, a fence or an enemy.
+
+Three ways were asked about: (a) the game's own models on Jin's skeleton, (b) our meshes with
+the game's depth and lighting, (c) better approximations.
+
+## 1. (a) The game's own models on Jin
+
+### 1.1 How the game hangs a thing on Jin [static, live]
+
+- An entity's place is its parent (`+0x38`), a joint (`+0xF0`, an int; -1 is the parent's
+  root) and an "attached" byte (`+0xF4`), with its local place at `+0x120`. `GetPosition`
+  (`+0x93C070`) reads exactly these: with a parent and the byte set, the local place times the
+  parent's joint matrix (`[parent + 0x278] + (joint + 1) * 0x40`). The ammo classes (`CAmmo`,
+  `CBomb`, `CGrenade`) use it too (RE-NOTES "Arrows in flight").
+- Jin's **carried things** (`[Jin + 0x9C8] + 0x40`, vtable `+0x1208CB0`) are such entities: the
+  mod already moves the katana between joints 592 and 637 by writing `+0xF0`, and the game
+  draws it there, fully lit and shadowed [live, RE-NOTES "Carried objects"]. That is the
+  mechanism (a) needs.
+- **Their types are the weapon type enum** (its names' pointers at `.data +0x17B7830`): every
+  type seen live matches it: 6 `Tanto` (joint 594), 7 `Katana` (592/637), 10 `Mediumbow`
+  (joint 5), 13 `Quiver` (joint 5), 41 `KatanaSaya` (592), 42 `TantoSaya` (594). The rest of
+  Jin's 19 slots, by the same table: 1 `BrutalStance`, 2 `QuickFire` (on joint 10, his chest),
+  3 `Carry`, 4 `Challenge`, 5 `StealthKill`, 22 `Interact`, 23 `Heal`, 24 `Focus`, 25
+  `GrappleRope` (joint 637; the "arrow" guess in RE-NOTES), 28 `Whistle`, 35 `Flute`, 37
+  `HeroEmote`, 57 (past the names read).
+- **Those slots are empty at rest.** In the tanto probe logs of bouts 152 to 161 (430 samples
+  each) every one of them has a box of 0 (no model): only the katana (Z -23.7..85.6), the
+  tanto (-9.4..36.1), the bow (-79.5..84.5) and type 57 (a 10 cm cube) have one [live]. Bout 39
+  listed the same 19 things 0.3 s after a gadget's RB: nothing was added for the throw [live].
+  So the game keeps a slot per use (`QuickFire`, `Heal`, `Throw` 12 is not in Jin's list) and
+  fills it, if at all, only while it plays that use. Whether it does, and with what model, is
+  what `gadget_probe.txt` now logs (section 4).
+
+### 1.2 Which gadgets have a game model at all [static, from the asset work of 2026-12-03]
+
+`tools/gadget_models.py` searched the unpacked meshes: there is no gourd, kunai or bomb prop
+for Jin's hand. The gourd (`hero_wandering_armor_bottle.xmesh`) and the bound kunai pair
+(`hero_ghost_throwing_dagger.xmesh`) exist only as parts of two armours' skinned meshes; the
+bombs have no mesh (their textures are drawn by the effects). The thrown kunai and bombs are
+ammo entities (`CAmmo`, `CGrenade`) that fly with what their prefab gives them.
+
+### 1.3 So: (a) is not available today
+
+- **The gourd and the bombs:** no model the game could hang on him. An armour part cannot be
+  borrowed: it is skinned into the armour's own mesh, loaded with that armour.
+- **The kunai:** only if the game itself puts a kunai model in a carried slot during its throw
+  (1.1). Then the slot can be kept on a joint the mod poses (as the tanto's sheath, joint 594,
+  is posed today), with the game's full lighting, shadows and depth. The probe answers it.
+- **Spawning an ammo entity and parenting it** (`+0x38`, `+0xF0`, `+0xF4`) would give the
+  thrown kunai's look, but means calling the game's spawn from the mod, keeping the entity
+  alive, unlaunched and out of physics and AI: not safe to build without the game running,
+  and not for the bombs or the gourd. Not chosen.
+
+## 2. (b) Our meshes with the game's depth and light
+
+### 2.1 Depth: ready to try [trace, static]
+
+- `draw_trace_2.log` (2026-12-05) answers what `GAME-DEPTH-PLAN.md` waited for: the main
+  view's depth (2560x1440 `D32_FLOAT_S8X24_UINT`, 1448 draws, cleared with flags 3 to depth 0:
+  reverse-Z) is in **`NON_PIXEL_SHADER_RESOURCE` (0x40) at every present**, never aliased or
+  discarded, no mismatched barrier, and its lists run on the game's one direct queue.
+- Everything else is on main already: the read-only hooks that find the main depth
+  (`render/MainDepth.cpp`, native stereo's), the copy at present into each capture slot
+  (`FrameCapture.cpp`, `GameDepthCopy`), the shader's test against it (`gadget_mesh.hlsl`
+  `t2`, `GameDepthInput`, `game_depth_selftest`).
+- **Built now** (section 3): `game_depth.txt` turns them on for the gadget meshes alone.
+
+### 2.2 Light: the game's own is not reachable yet
+
+The game is deferred (an `R16G16B16A16_FLOAT` scene target with ~370 draws [trace 1]).
+Drawing our meshes into its G-buffer pass would light and shadow them as the game's own, but
+needs the G-buffer's targets and layout, the pass's root signature and its per-frame constants,
+none of which are known; drawing into its shadow maps the same for the cascades. Weeks of
+trace reading, and fragile across builds. Not now.
+
+## 3. (c) and what was built: `game_depth.txt` (OFF by default)
+
+- **The switch:** `game_depth.txt` in the game folder **when the game starts** (the depth hooks
+  install only then). Optional text: the bias in cm, then near and far (`3 10 1e7` by
+  default), and the lines `depth_state=0x40` (the measured state; change it only from a new
+  trace) and `copy=buffer`. Deleting it while the game runs turns the depth test off.
+- **What it does:** each present copies the game's main depth into the slot with that image
+  (the same copy native stereo uses, state 0x40), and the headset draws the gadget meshes with
+  it: a mesh pixel more than the bias (3 cm) behind the game's surface is not drawn. So a wall,
+  a fence, an enemy, Jin's own hand and arm hide them. The occluder shapes stay until the
+  headset shows they are not needed.
+- **Not with native stereo** (its image is the middle view's): the meshes keep their own depth.
+  The desktop window's meshes (recordings) are drawn before the copy, so they do not use it yet.
+- **Log:** `game depth: game_depth.txt is there: ... depth_state=0x40 (measured, draw_trace_2)`,
+  `native stereo: the main depth is ...` once found, `game depth: the gadget meshes are hidden
+  behind the game's surfaces (its depth of the same image)`, and every 10 s
+  `game depth: copies=N misses=M main depth found, the gadget meshes read it`.
+- **Cost:** one 14.7 MB copy per frame on the present queue.
+
+The image-based light stays: it already follows the game's shade on Jin's body. Better
+approximations (a sun direction, a contact shadow from his body) are possible but are not "the
+game's shading"; they wait for what the owner says after the depth test.
+
+## 4. The chosen path
+
+1. **Now: (b) depth**, behind `game_depth.txt`, off by default. It fixes the worst of "flat and
+   showing through things" with no change to the game's frame.
+2. **Find out (a) for the kunai** with `gadget_probe.txt` (read only): it now also logs each
+   change of Jin's carried things: `gadget probe: thing <ptr> type <t> changed: joint <j>,
+   data <ptr>, box LOADED/none X .. Y .. Z ..`. If a kunai (or any gadget) appears in a slot
+   (type 2 `QuickFire`, 12 `Throw`, 23 `Heal` or 25) during the game's own throw or heal, that
+   slot can carry the game's own model on Jin: keep it loaded and move it with `+0xF0` to a
+   joint the mod poses, as the tanto's sheath. That is a plan of its own once the log shows it.
+3. **The bombs and the gourd** stay the mod's meshes (no game model exists), with the game's
+   depth and the image's light.
+
+## 5. Headset checks
+
+**Bout 1: the depth (`game_depth.txt` in the game folder before starting the game).**
+
+1. Outdoors on foot. Take the gourd in a hand and hold it out at a wall or a tree: it shows in
+   front; pushed into the wall it disappears where it goes in, not before.
+2. Hold it behind an enemy or a fence post: hidden behind them.
+3. Look down at the worn gadgets: whole, not cut by his armour (the bias, 3 cm; try `1` and
+   `5` as the file's text if they are).
+4. The sky and far hills never hide them; no flicker, black frame or frame-time change.
+5. The log has the `game depth:` lines above with `copies` going up and `misses` 0.
+
+**Bout 2: the probe (`gadget_probe.txt`).** Throw a kunai with the game's own RB (the right
+grip away from the gadgets), then a smoke bomb, then heal with D-pad down. Read the `gadget
+probe: thing` lines around each: a slot that gets `box LOADED` and new data during the throw
+is the way to (a).
