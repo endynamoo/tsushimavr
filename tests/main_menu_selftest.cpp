@@ -699,7 +699,8 @@ void TestCornerFromEachRow() {
         std::snprintf(label, sizeof(label), "corner %s: back (kept from the game), %d presses home", c.name,
                       c.presses);
         const NavOut* home = t.Last(CornerEvent::Arrived);
-        Check(label, t.cursor == c.from && t.modPresses - mid == c.presses && t.keptFromGame == 2 && home &&
+        // Back from Options always goes to Start (bout 198): kOptions presses up.
+        Check(label, t.cursor == 0 && t.modPresses - mid == kOptions && t.keptFromGame == 2 && home &&
                          home->corner.backHome && t.nav.Corner().State() == CornerState::Idle);
         std::snprintf(label, sizeof(label), "corner %s: never resting on a blank", c.name);
         Check(label, NeverOnBlank(t) && t.longestBlank < 400);
@@ -763,7 +764,7 @@ void TestCornerFromEachRow() {
               t.Count(CornerEvent::Queued) == 1 && t.Last(CornerEvent::Started) &&
                   t.Last(CornerEvent::Started)->corner.row == 3 && t.cursor == kOptions);
         t.Flick(NavPush::Left, 150, 1500);
-        Check("corner queued: Left back to Load", t.cursor == 3);
+        Check("corner queued: Left back to Start", t.cursor == 0);
     }
     {
         // A press the game misses: sent again, still to Options.
