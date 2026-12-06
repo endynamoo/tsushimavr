@@ -660,19 +660,23 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         Transition(backbuffer, last, D3D12_RESOURCE_STATE_PRESENT),
         Transition(slot.texture.Get(), slotState, D3D12_RESOURCE_STATE_COMMON)};
     slot.list->ResourceBarrier(2, end);
-    // Native stereo (native_stereo.txt with depth_state=): the main depth of this same frame, on
-    // the same queue after the game's own work, into the slot's depth texture. Its barriers move
-    // the game's buffer from the state the file gives to COPY_SOURCE and back (GameDepthCopy.h).
+    // Native stereo (native_stereo.txt with depth_state=) or the gadget meshes' depth
+    // (game_depth.txt): the main depth of this same frame, on the same queue after the game's own
+    // work, into the slot's depth texture. Its barriers move the game's buffer from the state the
+    // file gives to COPY_SOURCE and back (GameDepthCopy.h). The window's meshes above are drawn
+    // before it, so recordings show them without the game's depth.
     bool depthCopied = false;
     if (maindepth::CopyWanted()) {
         if (ID3D12Resource* main = maindepth::Acquire(static_cast<uint32_t>(source.Width),
                                                       source.Height)) {
-            const nativestereo::Settings ns = maindepth::Current();
-            depthCopied = ns.stateKnown &&
+            // native_stereo.txt's state, or game_depth.txt's (the gadget meshes').
+            uint32_t state = 0;
+            bool byBuffer = false;
+            depthCopied = maindepth::CopyState(&state, &byBuffer) &&
                           slot.depth.Record(device.Get(), slot.list.Get(), main,
-                                            static_cast<D3D12_RESOURCE_STATES>(ns.depthState),
-                                            ns.copyByBuffer ? gamedepth::CopyWay::Buffer
-                                                            : gamedepth::CopyWay::Direct);
+                                            static_cast<D3D12_RESOURCE_STATES>(state),
+                                            byBuffer ? gamedepth::CopyWay::Buffer
+                                                     : gamedepth::CopyWay::Direct);
             main->Release();
         }
         maindepth::NoteCopy(depthCopied);
