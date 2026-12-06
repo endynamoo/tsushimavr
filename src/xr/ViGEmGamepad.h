@@ -89,5 +89,7 @@ void SheatheGesture(unsigned holdMs, unsigned stickFromMs);
 void PressRightTrigger(unsigned ms);
 void PulseAttack();
 void FocusGame();
+// The virtual pad is there (VR: the mod presses the game's buttons through it).
+bool Active();
 
 }  // namespace tsv::input

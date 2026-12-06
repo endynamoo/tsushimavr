@@ -459,6 +459,8 @@ void Update(const GamepadState& state) {
     }
 }
 
+bool Active() { return g_client && g_pad; }
+
 void FocusGame() {
     EnsureGameFocus();
 }
