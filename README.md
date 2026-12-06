@@ -4,6 +4,8 @@
 
 # Tsushima VR
 
+**Rolling alpha: v0.1.297** · Total working hours: **93** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+
 ## The open alpha is released: v0.1.263
 
 **Download:** [TsushimaVR v0.1.263](https://github.com/endynamoo/tsushimavr/releases/tag/v0.1.263): the launcher and the zip, with the install steps on the release page.
@@ -12,7 +14,7 @@ A **VR-first conversion of Ghost of Tsushima: Director's Cut** (PC): first perso
 headset, Jin's own body following yours, and a katana you draw, swing, block and parry
 with your hands.
 
-**This marks the open alpha as released.** · **Total working hours: 89.**
+**This marks the open alpha as released.**
 
 ### How to play the alpha
 
