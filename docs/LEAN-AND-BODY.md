@@ -80,6 +80,9 @@ guard 1          0: no guard
 guard_back 8     cm
 guard_side 20    cm
 guard_low 10     cm
+eye_floor 12     cm over his neck base, up his chest; 0: no floor
+eye_ramp 8       cm: the soft zone
+eye_forward 3    cm in front of his neck base, near the floor
 ```
 
 ## After (bout 181 replayed through the new lean, ease left out)
@@ -166,3 +169,43 @@ small: the rings show at its edge; too large: it covers the armour's front rim) 
 `radius`/`up` in collar.txt. Check that the hands pass in front of it, and that it is not seen
 looking ahead. The next stage (docs/BODY-CULL-PLAN.md) brings the head back and culls in the view
 only.
+
+## The eye's floor (bout 187)
+
+The owner, bout 187 (marks 21:16:46, 21:16:52, 21:17:03): "the camera needs to be anchored
+better and given a ramp of how far it can sink down so it doesn't enter the torso." Looking or
+leaning down, crouching, or Jin hunching (crouch-walk, combat stance), the eye sank into his
+chest or collar and the inside of the armour showed. The guard measures the player's NECK, so it
+never sees the eye pitching down around it; in bout 187 it pushed in 91 of 109 images, up to
+29.4 cm, in the second the game's crouch started (21:16:43), and up to 7.2, 4.4 and 4.8 cm at
+the three marks, but it only ever bounds the neck. Standing, the anchor is about 23 cm over joint
+12 and right over it; at 60 degrees down the neck model puts the eye about 7 cm ahead and 7 cm
+over it (5 to 10 cm), and hunched lower still.
+
+The fix (`FloorEye`, every camera update, after the guard): the FINAL eye (the view's position
+after every offset) is measured against his drawn neck base (joint 12) along his chest's up
+(joint 10's up axis, published with the neck; world up when it cannot be read or is tilted more
+than about 70 degrees):
+
+- **height**: at least `eye_floor` (12) cm. Softly: nothing at or over floor + `eye_ramp`
+  (20 cm), then a quadratic ease (the smooth maximum of the eye and the floor, 2 x ramp wide, so
+  neither the push nor its rate ever steps), exactly on the floor at floor - ramp and under. The
+  eye never goes under the floor. Looking down 60 degrees: 7 cm over becomes 12.3.
+- **forward**: near the floor (weight 0 at floor + ramp, 1 at the floor, smoothstep), at least
+  `eye_forward` (3) cm in front of the neck base along his facing, with half the ramp, so the
+  eye cannot drop behind the collar's back rim. Standing (right over joint 12, 23 cm up) it does
+  nothing.
+- The whole view moves (the anchor, as the guard; the hands do not), eased over 0.05 s. On foot
+  only: not riding (the saddle's view is anchored on its own), and not in cutscenes yet (his
+  spine is not posed there, so his drawn neck is not published).
+- Logged once a second while it acts: `lean: eye floor pushed the view up X cm (Y of Z images;
+  now ... up, ... level); the eye A to B cm over Jin's neck base, C on average (...)`. Those
+  heights are the numbers to tune `eye_floor` with.
+
+Pure math in `LeanBody.h` (`SoftFloorPush`, `NearFloor`, `EyeFloorPush`), tested in
+`tests/lean_body_selftest.cpp`.
+
+In the headset: look down standing, walking, crouch-walking and in a combat stance. The view
+should stop sinking softly a hand's width over his collar, with no step; standing and looking
+ahead it must not move at all. If the inside still shows, raise `eye_floor` (15); if looking
+down feels held up, lower it or widen `eye_ramp`.
