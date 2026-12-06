@@ -260,6 +260,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"skip_probe.txt",  // the game's own skip, caught in the log (SkipProbe.h)
         L"main_menu.txt",  // the title menu cut down: Start, Load, Quit, Options small (docs/MAIN-MENU.md)
         L"auto_continue.txt",  // the title's Continue confirmed once a launch: straight to Jin (MAIN-MENU.md)
+        // Straight to the title menu, the boot movie (Sony, PlayStation Studios, Sucker Punch,
+        // Nixxes) never made: on with no file, "off" in it plays it (docs/MAIN-MENU.md).
+        L"skip_splash.txt",
         L"mushin_sound.txt",  // the focus's game sounds: event, RTPC and state IDs (docs/GAME-SOUND.md)
         L"mushin_wind.txt",  // the focus's gust of the game's wind and the breath; on without it (MushinWind.h)
         L"sound_block.txt",  // the game's events the mod mutes: the attack warnings (docs/GAME-SOUND.md)

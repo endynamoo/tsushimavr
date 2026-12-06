@@ -949,6 +949,9 @@ void TestSource(const char* root) {
         }
     }
     Check("source: switches found", found.size() > 100);
+    Check("source: the mod reads skip_splash.txt", found.count("skip_splash.txt") == 1);
+    Check("source: the uninstall script removes skip_splash.txt",
+          uninstall.find("'skip_splash.txt'") != std::string::npos);
     // The frozen tutorial's buttons (FreezePrompt.h) have no switch file: nothing to ship or remove.
     const std::string freeze = ReadAll(fs::path(root) / "src" / "xr" / "FreezePrompt.h");
     Check("source: FreezePrompt.h found", !freeze.empty());
@@ -1041,6 +1044,19 @@ void TestNewDefaults() {
     }
 }
 
+// Straight to the title (skip_splash.txt, game/SplashSkipGame.cpp): on with no file, so a
+// player's install never needs one and the launcher never writes it. "off" in it, by hand,
+// plays the boot movie again. A development switch, never a setting or a diagnostic.
+void TestSplashSkip() {
+    bool dev = false;
+    for (const wchar_t* d : DevSwitches()) dev = dev || std::wcscmp(d, L"skip_splash.txt") == 0;
+    Check("splash: skip_splash.txt is a development switch", dev);
+    Check("splash: not a diagnostic", FindDebug(L"skip_splash.txt") == nullptr);
+    for (const Setting& s : Settings()) {
+        Check("splash: not a setting", std::wcscmp(s.file, L"skip_splash.txt") != 0);
+    }
+}
+
 int main(int argc, char** argv) {
     TestTable();
     TestDebug();
@@ -1059,6 +1075,7 @@ int main(int argc, char** argv) {
     TestVersionLine();
     TestNewDefaults();
     TestNoProbesShipped();
+    TestSplashSkip();
 #ifdef TSUSHIMAVR_SOURCE_DIR
     TestSource(argc > 1 ? argv[1] : TSUSHIMAVR_SOURCE_DIR);
 #else
