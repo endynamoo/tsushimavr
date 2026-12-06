@@ -18,7 +18,7 @@ yet. Numbers are starting points for the headset.
 
 | Tool | The game's control | In the inventory (craft item kind) | Known |
 |---|---|---|---|
-| Heal (Resolve) | D-pad down, a press (bout 96: the pad's D-pad down healed; up did not) | none: it spends Resolve, which is not found yet | the button is believed, not seen; the mod can send any D-pad direction (`torso_gadgets.txt`'s 4th number) |
+| Heal (Resolve) | D-pad down, a press (bout 96: the pad's D-pad down healed; up did not) | none: it spends Resolve (Jin `+0x43A4`, found statically on 2026-12-06: RE-NOTES.md "Jin's Resolve") | the button is believed, not seen; the mod can send any D-pad direction (`torso_gadgets.txt`'s 4th number) |
 | Kunai | RB (R1) throws the selected ghost tool | 15 `AmmoThrowingDagger` | the throw is believed, not seen with the mod's RB |
 | Sticky bomb | the same | 17 `AmmoStickyBomb` | |
 | Smoke bomb | the same | 16 `AmmoSmokeBomb` | |

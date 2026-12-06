@@ -49,8 +49,9 @@ constant (`mushin::kName` in `src/game/Mushin.h`), so a rename is one line for t
 6. **The cooldown.** `cooldown` (8 s) after the end: a kick before that gets a light buzz and the
    log line `Mushin: the kick refused: still cooling down`.
 7. **Resolve.** Outside a standoff it spends `resolve` (1) of the game's Resolve; with too little,
-   a light buzz and no focus. **Resolve is not found yet** (below): until `resolve at <hex>` is
-   set in `mushin.txt`, Mushin is free and the cooldown alone paces it. In a standoff it is free.
+   a light buzz and no focus. Resolve is Jin `+0x43A4` (found statically on 2026-12-06, below;
+   not seen in the game yet), used when the game's code matched at the start. In a standoff, and
+   while `infinite_resolve.txt` keeps Resolve full, it is free; `resolve 0` makes it free too.
 
 ## Every enemy near, and the ghost standoff (after bout 156, UNTESTED IN GAME)
 
@@ -222,7 +223,7 @@ on any line:
 | `cooldown <s>` | 8 | 0 to 120 |
 | `damage <x>` (times the weapon's) | 6 | 1 to 100 |
 | `resolve <n>` (spent outside standoffs) | 1 | 0 to 10 |
-| `resolve at <hex>` (Jin's offset of Resolve) | not known: free | 1 to FFFF |
+| `resolve at <hex>` (Jin's offset of Resolve) | `43A4` (the game's, when its code matched) | 1 to FFFF |
 | `resolve int` (Resolve is an int32 there) | a float | |
 | `resolve probe` (log what a heal changes) | off | |
 | `reach <m>` (the dash) | 8 | 1 to 20 |
@@ -233,19 +234,23 @@ on any line:
 | `lightning <x>` (the chance on a dash strike) | 0.33 | 0 to 1 |
 | `lightning every <n>` (which dash strikes may) | 3 | 1 to 20 |
 
-## Resolve: not found (TODO, a probe bout)
+## Resolve: found statically (2026-12-06), not seen in the game yet
 
-Nothing in RE-NOTES, the census or the torso gadgets work has Jin's Resolve
-(docs/TORSO-GADGETS.md: "it spends Resolve, which is not found yet"). Jin's health is `+0x1974`
-(most `+0x1970`), his block points `+0x197C`/`+0x1980`; Resolve is not next to them in any
-record so far. **To find it:** put `resolve probe` in `mushin.txt`, have some Resolve, and heal
-(D-pad down, or the gourd). 1.5 s after each D-pad down the log lists every float of Jin's first
-0x4000 bytes that fell by 0.5 to 3.5 (or 50 to 300) and every int32 that fell by 1 to 3:
-`Mushin: resolve probe: Jin +0x.... fell: float a -> b, int c -> d (try "resolve at ..." in
-mushin.txt)`. Heal twice: the offset in both is Resolve. Then `resolve at <hex>` (and `resolve
-int` if it is an int) makes Mushin cost it. **Confidence: none yet** (Resolve may be in another
-object than Jin's, for example a player-progress component: then the probe finds nothing, and the
-next step is the heal's code path).
+The game calls it the "ultimate": a float on Jin at `+0x43A4`, in Resolve units, his most 3 plus
+the float `+0x4644` (docs/RE-NOTES.md "Jin's Resolve", with every address). It was past the
+probe's old 0x4000 bytes, which is why the probe could not find it; the probe now compares
+0x4800. Mushin reads and spends it there by default, when the game's code matched at the start
+(the log's `resolve: Jin's Resolve is +0x43A4 ... its setter hooked`); `resolve at <hex>` still
+overrides it. **Confidence: high, static only.**
+
+- **Mushin's spend is written straight to Jin** (the mod's thread): the game's HUD and the save's
+  copy follow at the game's next change of Resolve. Next: spend through the game's adjust
+  (`+0x8E28E0`) on the game's thread, so that both follow at once.
+- **To confirm it in the game:** with `infinite_resolve.txt` off, heal (D-pad down): the log
+  says `resolve: Jin's Resolve 3.00 -> 2.00 of 3.00 (reason ...)`. With `resolve probe` in
+  `mushin.txt` the probe should list `Jin +0x43A4 fell: float 3.000 -> 2.000` as well.
+- **While `infinite_resolve.txt` is on, Mushin is free** (the log: `costs free
+  (infinite_resolve.txt)`).
 
 ## Dismemberment: not found (plan)
 

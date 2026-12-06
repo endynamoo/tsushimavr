@@ -257,6 +257,7 @@ second, with no restart. Delete a file to return to the default.
 | `more_enemies.txt` | `<how often> <how many> <groups>` (tested: `16 8 4`) |
 | `vr_bow.txt` | Unfinished: the bow with the hands |
 | `infinite_arrows.txt` | Arrows are not used up; `all`: no ammunition is |
+| `infinite_resolve.txt` | Development: Jin's Resolve stays full (heal, revive, Ghost weapons, Mushin); not tried in the game yet |
 | `torso_gadgets.txt` | Unfinished: the gourd and kunai from Jin's body |
 | `dismount_draw.txt` | A draw in the air or right after the horse works as on foot: the scabbard's place in the saddle is kept apart from its place on foot; in the air the draw starts as the hand takes the handle and presses `X`, then `LB` every 150 ms until the game draws it (it ignored `LB` in the air in bout 65); for 3 s after landing `LB` is pressed every 150 ms. The file may name the buttons for the air (`X LB` by default) |
 | `horse_sword.txt` | The sword drawn in the saddle, and real swings from it: the draw starts as the hand takes the handle and presses `X` (the game's attack from the saddle; `LB` did nothing there in bout 65) every 150 ms until the game draws it. The file may name other buttons (`LB`, `X`, `Y`, `RB`) |

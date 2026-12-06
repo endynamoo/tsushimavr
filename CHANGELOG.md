@@ -6,6 +6,32 @@ has releases.
 
 ## [Unreleased]
 
+### Infinite Resolve, and where the game keeps Resolve (not tried in the game yet)
+
+- **Jin's Resolve is found** (static, build v1053.9.1110.1020; docs/RE-NOTES.md "Jin's
+  Resolve"). The game calls it the "ultimate": a float on Jin at `+0x43A4`, in Resolve units;
+  his most is 3 plus his stat 167 (`+0x4644`). One setter, `+0x8FB680`, makes every change:
+  the spends (the heal, the revive, the Ghost weapons and techniques, all from the game's
+  scripts through `ADJUST_ULTIMATE_CHARGES`, the adjust `+0x8E28E0`), the gains (kills,
+  parries, a safe fall) and the load from the save. The revive's offer needs 1, 2 or 3 by the
+  difficulty (`+0x8E6E60`): the "SPEND 3 RESOLVE TO REVIVE" prompt. The mod's old Resolve probe
+  only compared Jin's first 0x4000 bytes, which is why it could not find it.
+- **`infinite_resolve.txt`** (a development switch, off without the file, in the uninstall
+  script): Jin's Resolve stays at its maximum. A hook on the setter's store (`+0x8FB6AD`)
+  raises Jin's new value to his most, so nothing spends it and any change fills it; twice a
+  second the control thread also writes the most when it finds less (after a load, or when the
+  switch just turned on; the HUD may show the old count until the game's next change). The hook
+  goes in only if the setter's bytes, the maximum's getter and its 3.0 match; it logs Jin's
+  Resolve changes with or without the file (`resolve: Jin's Resolve a -> b of most`).
+- **Mushin costs Resolve now** (the owner's design): `resolve` (1) outside standoffs, read and
+  spent at Jin `+0x43A4` when the game's code matched at the start, free while
+  `infinite_resolve.txt` is on. `resolve at <hex>` in `mushin.txt` still overrides the place;
+  `resolve 0` makes it free. Its spend is written straight to Jin, so the HUD follows at the
+  game's next change. The Resolve probe now compares 0x4800 bytes.
+- Six new signatures (`ResolveSet`, `ResolveSetStore`, `ResolveAdjust`, `ResolveCurrent`,
+  `ResolveMax`, `ReviveCost`). `src/game/InfiniteResolve.h` (pure, `infinite_resolve_selftest`:
+  37 checks) and `src/game/InfiniteResolveGame.cpp`; `mushin_selftest` checks the new default.
+
 ### Straight to the title menu: the boot movie is skipped (not tested in the game yet)
 
 - **Everything before the title was one 24 s movie**, `movies/cutscene/splash_pc.webm`:

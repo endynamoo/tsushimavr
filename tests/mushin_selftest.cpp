@@ -39,8 +39,11 @@ void TestSettings() {
     s = Parse(true, "");
     Check("settings: an empty file is on with the defaults",
           s.on && Near(s.slow, 0.1f) && s.timeMs == 15000 && s.cooldownMs == 8000 &&
-              Near(s.damage, kDamageDefault) && Near(s.resolve, 1.0f) && s.resolveAt == 0 &&
+              Near(s.damage, kDamageDefault) && Near(s.resolve, 1.0f) &&
+              s.resolveAt == kResolveAtDefault && !s.resolveAtGiven && !s.resolveInt &&
               s.dash && s.tag == 0 && Near(s.reach, 800.0f));
+    Check("settings: Resolve's place is the game's (Jin +0x43A4, a float)",
+          kResolveAtDefault == 0x43A4);
     s = Parse(true, "slow 0.5\ntime 4.5\ncooldown 12\ndamage 10\nresolve 2\nreach 6");
     Check("settings: slow, time, cooldown, damage, resolve, reach",
           Near(s.slow, 0.5f) && s.timeMs == 4500 && s.cooldownMs == 12000 && Near(s.damage, 10.0f) &&
@@ -53,9 +56,13 @@ void TestSettings() {
     Check("settings: cooldown 0 is allowed", s.cooldownMs == 0);
     s = Parse(true, "resolve at 1A2C resolve int resolve probe");
     Check("settings: resolve at (hex), int, probe",
-          s.resolveAt == 0x1A2C && s.resolveInt && s.resolveProbe && Near(s.resolve, 1.0f));
+          s.resolveAt == 0x1A2C && s.resolveAtGiven && s.resolveInt && s.resolveProbe &&
+              Near(s.resolve, 1.0f));
     s = Parse(true, "resolve at 0x1990");
-    Check("settings: resolve at with 0x", s.resolveAt == 0x1990);
+    Check("settings: resolve at with 0x", s.resolveAt == 0x1990 && s.resolveAtGiven);
+    s = Parse(true, "resolve at zz");
+    Check("settings: a bad resolve at keeps the game's place",
+          s.resolveAt == kResolveAtDefault && !s.resolveAtGiven);
     s = Parse(true, "resolve 0");
     Check("settings: resolve 0 is free", Near(s.resolve, 0.0f));
     s = Parse(true, "nodash tag 7024FE720265");
