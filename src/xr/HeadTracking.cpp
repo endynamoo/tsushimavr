@@ -126,6 +126,7 @@ XrAction g_yAction = XR_NULL_HANDLE;
 XrAction g_menuAction = XR_NULL_HANDLE;
 XrAction g_leftStickClickAction = XR_NULL_HANDLE;
 XrAction g_rightStickClickAction = XR_NULL_HANDLE;
+std::atomic<uint64_t> g_rightClickTick{0};  // R3 last seen down (RightStickHeld)
 XrAction g_leftStickTouchAction = XR_NULL_HANDLE;
 XrAction g_leftRestTouchAction = XR_NULL_HANDLE;
 XrAction g_triggerAction = XR_NULL_HANDLE;
@@ -2841,7 +2842,9 @@ void PollActions(XrTime time) {
         static bool wasBoth = false;
         static uint64_t firstAt = 0;
         static int marks = 0;
-        const bool both = pad.leftThumb && BoolState(g_rightStickClickAction, g_handPaths[1]);
+        const bool right = BoolState(g_rightStickClickAction, g_handPaths[1]);
+        if (right) g_rightClickTick.store(GetTickCount64(), std::memory_order_relaxed);
+        const bool both = pad.leftThumb && right;
         const uint64_t now = GetTickCount64();
         if (both && !wasBoth) {
             if (firstAt != 0 && now - firstAt <= 1500) {
@@ -6411,6 +6414,11 @@ bool BowGripHeld() {
 bool LeftStickHeld() {
     const uint64_t tick = g_stickClickTick.load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+bool RightStickHeld() {
+    const uint64_t tick = g_rightClickTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 300;
 }
 
 bool LeftStickTouched() {

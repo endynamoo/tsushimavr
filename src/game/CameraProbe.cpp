@@ -2368,7 +2368,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     // 2026-12-04: "The blade should NOT kick up automatically"): in the standoff's wait the
     // kick does (L3 or the left stick pushed up, StandoffKick.h), shown as the thumb's push
     // (NativeDraw's koiguchi) with no draw behind it.
-    const bool click = in.thumb;
+    const bool click = in.thumb && !xr::RightStickHeld();  // both sticks: the jank mark
     const bool standoffStart = standoff::ThumbRest(
         last.hold[0], last.state == State::Stored || last.state == State::Sheathed, click);
     // mushin.txt: Mushin's kick outside standoffs pushes the hilt up the same way (MushinGame.h).
@@ -16593,7 +16593,8 @@ void ControlThread() {
                 locked = true;
                 Log("Mushin: locked (a new game: the intro battle) until Jin's first standoff");
             }
-            mushin::SetUnlocked(!locked);
+            // The owner, bout 208: Mushin must be there to rely on; the new-game lock is off.
+            mushin::SetUnlocked(true);
         }
         // no_guard_cut.txt: real hits no longer cut through enemies' guards (still in Mushin).
         mushin::SetGuardCut(GetFileAttributesW((g_dir + L"no_guard_cut.txt").c_str()) ==

@@ -329,7 +329,7 @@ public:
             else if (in.cutscene) end = End::Cutscene;
             else if (in.menu) end = End::Menu;
             else if (in.standoff) end = End::Standoff;
-            else if (drawnSeen_ && in.stored) end = End::Sheathed;
+            else if (!s.toggle && drawnSeen_ && in.stored) end = End::Sheathed;
             else if (s.toggle && kick.kicked && in.now - startAt_ >= kToggleDebounceMs) end = End::Kicked;
             else if (!s.toggle && struckAt_ && in.now - struckAt_ >= kAfterStrikeMs) end = End::StrikeOver;
             else if (!s.toggle && !struckAt_ && in.now - startAt_ >= s.timeMs) end = End::Timer;
@@ -342,7 +342,7 @@ public:
                        in.handSpeed < 1.0e8f) {
                 out.drawCut = true;
             }
-        } else if (kick.kicked && in.on && in.scabbard && !in.standoff &&
+        } else if (kick.kicked && in.on && (in.scabbard || (s.toggle && in.held)) && !in.standoff &&
                    !in.dead && !in.cutscene && !in.menu) {
             if (!in.unlocked) {
                 out.refused = Refuse::Locked;
