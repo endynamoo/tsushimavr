@@ -3,6 +3,11 @@
 Status (2026-12-04): built, tested offline (`eye_anchor_selftest`, 82 of 82 selftests pass),
 **not tested in the headset**. The default camera. `camera_legacy.txt` gives back the old one.
 
+2026-12-05: on foot, the anchor bubble (docs/CAMERA-ANCHOR.md, `anchor_bubble.txt`, on by
+default) now places the view from Jin's drawn neck base, rigidly; this resolver's spring still
+runs but its result cancels there. It still places the view in the saddle and whenever the
+bubble is off or has no fresh pose.
+
 The owner, 2026-12-04: "Rework the camera probe: make the camera a child of a sphere that
 sits inside [Jin's head], and call out everything we want from it", and "make sure we have
 a toggle in case we have to ship the old camera system".
