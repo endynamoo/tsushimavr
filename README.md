@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.353** · Total working hours: **93** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.356** · Total working hours: **93** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 ## The open alpha is released: v0.1.263
 
@@ -335,6 +335,7 @@ Physical combat is unfinished: see the [current status](docs/STATUS.md).
 | Right stick click | Tap for R3, hold 0.8 s to recenter (it buzzes) |
 | Hold right stick click, then push the left stick | D-pad (start the push within 0.8 s) |
 | Left stick click | L3 (run, gallop). With the scabbard held: Mushin, the focus |
+| Right stick click with the tanto in your hand | Kage-Kubi: a black-out blink to the nearest enemy in front (8 m), the game's killing cut on him, then smoke on him to chain assassinations |
 | Left menu button | START |
 | A / B (right), X / Y (left) | A / B, X / Y |
 | Triggers | LT, RT |
