@@ -24,7 +24,7 @@
 //            let-down in 150 ms, eased (Follow): it never jumps
 //   aim      the arrow's line, so the pivot counts; the arrow is launched from the rest
 //
-// The game's draw is still RT, held past 28 cm (BowGrips.h): the game only knows drawn or
+// The game's draw is still RT, held past 20 cm (BowGrips.h): the game only knows drawn or
 // not, so the range is shown by the bow, the string and the arrow, which follow the hand.
 //
 // Which way the arrow (joint 637) and the bow's line (joint 639) point in their own joints'

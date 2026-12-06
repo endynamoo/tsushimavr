@@ -61,6 +61,7 @@
 #include "game/BladeLayers.h"
 #include "game/PropKind.h"
 #include "game/BladeTouch.h"
+#include "game/BowAnim.h"
 #include "game/BowGrips.h"
 #include "game/ContactSparks.h"
 #include "game/TorsoGadgets.h"
@@ -657,6 +658,9 @@ std::atomic<int> g_rightPick{0};        // tanto::Pick, by the palm's way
 std::atomic<uint64_t> g_rightPickTick{0};  // when it was decided by the palm's way, 0 never
 std::atomic<bool> g_gadgetMeshes{true};    // no_gadget_meshes.txt turns them off
 std::atomic<bool> g_bowBend{false};        // bow_bend.txt: the hand's pull poses the bow
+// bow_nock.txt's anim: the game's share of Jin's arms with the bow now (BowAnimArms), for the
+// arrow's lay (NockArrow).
+std::atomic<float> g_bowAnimShare{0.0f};
 std::atomic<bool> g_blockEffects{true};    // no_block_effects.txt turns them off
 // The push on the hand that holds the drawn blade (recoil.txt, Recoil.h), in the world (cm):
 // KickBlade sets it, and the next image's right arm goes with it (PoseJinArms).
@@ -5281,6 +5285,92 @@ void FeedScabbard(const float root[16], const float scabbard[16],
     realhit::SetScabbard(feed);
 }
 
+bool BowOut(bool onHand);  // vr_bow.txt: the bow is out, on joint 639
+
+// bow_nock.txt's anim (BowAnim.h; the owner after bout 197: "let the game animate more"):
+// while an arrow is nocked or drawn, and through the game's release after a shot, Jin's arms
+// are mostly the game's own aim and draw, turned onto the player's line. `player` the hands
+// from the controllers (his model space), `own` whether both arms are the player's now (not in
+// a game's move). Returns the game's share used, with the hands to pose in `out`; 0 leaves
+// `out` alone (the player's hands, as before). Once a second while the bow is out: the share
+// and the draw.
+float BowAnimArms(uintptr_t joints, uint32_t count, const nativearms::HandTarget player[2],
+                  const bool valid[2], bool own, nativearms::HandTarget out[2]) {
+    static std::mutex mutex;
+    static bowanim::Ramp ramp;
+    static LARGE_INTEGER last{};
+    static uint64_t looseTick = 0, logTick = 0;
+    static bool wasDrawn = false;
+    static uint32_t refused = 0;
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = last.QuadPart != 0
+                         ? static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                              static_cast<double>(frequency.QuadPart))
+                         : 0.0f;
+    last = time;
+    const uint64_t now = GetTickCount64();
+    const vrbow::Config config = xr::BowConfig();
+    const bownock::Config nock = xr::BowGripConfig().nock;
+    uint64_t tick = 0;
+    const vrbow::DrawOutput draw = xr::BowDraw(&tick);
+    const bool fresh = tick != 0 && now - tick <= 200;
+    const bool bowOut = config.on && BowOut(BowOnHand());
+    const vrbow::Stage stage = fresh && bowOut ? draw.stage : vrbow::Stage::Idle;
+    const bool drawn = stage == vrbow::Stage::Drawing || stage == vrbow::Stage::Full;
+    if (wasDrawn && !drawn) {
+        looseTick = now;  // a shot (or the bow put away): the game's release plays
+    }
+    wasDrawn = drawn;
+    const bool releasing = looseTick != 0 && now - looseTick < bowanim::kReleaseMs;
+    const bool wanted = bowOut && own && valid[0] && valid[1] &&
+                        bowanim::Wanted(stage, fresh && draw.arrow, releasing);
+    const float ramped = ramp.Update(wanted, dt);
+    float share = bowanim::GameShare(nock.anim, ramped);
+    float angle = 0.0f;
+    bool aligned = false;
+    if (share > 0.0f && own && valid[0] && valid[1]) {
+        float hands[2][16]{}, uppers[2][16]{};
+        bool read = true;
+        for (int side = 0; side < 2 && read; ++side) {
+            const nativearms::ArmJoints& arm = nativearms::kArms[side];
+            read = count > arm.last && ReadFloats(joints + arm.hand * 0x40, hands[side], 16) &&
+                   ReadFloats(joints + arm.upper * 0x40, uppers[side], 16) &&
+                   nativesword::Rigid(hands[side]);
+        }
+        if (read) {
+            const nativearms::HandTarget game[2] = {bowanim::FromHand(hands[0], 0),
+                                                    bowanim::FromHand(hands[1], 1)};
+            float pivot[3];
+            for (int k = 0; k < 3; ++k) {
+                pivot[k] = 0.5f * (uppers[0][12 + k] + uppers[1][12 + k]);  // his shoulders
+            }
+            aligned = bowanim::Hands(game, player, pivot, share, out, &angle);
+        }
+        refused += aligned ? 0 : 1;
+    }
+    if (!aligned) {
+        share = 0.0f;
+    }
+    g_bowAnimShare.store(share, std::memory_order_relaxed);
+    if (bowOut && stage != vrbow::Stage::Idle && now - logTick >= 1000) {
+        logTick = now;
+        Log("bow: anim: the game's share of the arms %.2f (bow_nock.txt anim %.2f, %.0f%% "
+            "in)%s; %s%s, drawn %.0f cm (RT from %.0f, full at %.0f), tension %.2f; the game's "
+            "line turned %.1f deg onto the hands'%s",
+            share, nock.anim, ramped * 100.0f,
+            wanted ? "" : " (not wanted now: the player's arms)",
+            vrbow::StageName(stage), releasing ? " (the game's release)" : "",
+            draw.apart * 100.0f, config.drawStart * 100.0f, config.fullDraw * 100.0f,
+            draw.tension, angle / bowanim::kDegree,
+            refused > 0 ? " (the game's hands could not be turned onto it in some images)" : "");
+        refused = 0;
+    }
+    return share;
+}
+
 nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count,
                                           const HandFrame& frame,
                                           const nativesword::Before& before, float scabbard[16],
@@ -5469,11 +5559,19 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     const bool reinsFollow = g_reinsFollow.load(std::memory_order_relaxed);
     float fists[2][3] = {{NAN, NAN, NAN}, {NAN, NAN, NAN}};
     float fistWeight[2] = {0.0f, 0.0f};
+    // bow_nock.txt's anim: with an arrow on the string, the game's own aim and draw (BowAnim.h).
+    // Before the loop, so that both hands are read as the game posed them.
+    nativearms::HandTarget bowHands[2]{};
+    const float bowShare = BowAnimArms(joints, count, targets, frame.valid,
+                                       control >= 1.0f && leftControl >= 1.0f, bowHands);
     for (int side = 0; side < 2; ++side) {
         if (!frame.valid[side]) {
             continue;
         }
         nativearms::HandTarget target = targets[side];
+        if (bowShare > 0.0f) {
+            target = bowHands[side];
+        }
         if (side == 0 && draw.leftShare > 0.0f && nativesword::Rigid(scabbard)) {
             float hand[16];  // on the scabbard, or on its way back from it
             nativedraw::Compose(draw.leftHand, scabbard, hand);
@@ -11325,10 +11423,14 @@ void NockArrow(uintptr_t job, uintptr_t joints, const nativesword::Before& befor
     const bool axisKnown = arrowAxis.Axis(axis, nullptr, nullptr);
     bool laid = false;
     float held[16]{}, onLine[16]{}, shown[16]{};
-    if (share > 0.0f && lined && axisKnown &&
+    // With the game's share of the arms (bow_nock.txt's anim, BowAnim.h) the arrow is laid on
+    // the line only by the player's share: the game's own arrow in the right hand shows the rest.
+    const float laidShare =
+        bowanim::LaidShare(share, g_bowAnimShare.load(std::memory_order_relaxed));
+    if (laidShare > 0.0f && lined && axisKnown &&
         ReadFloats(joints + nativesword::kProps[0] * 0x40, held, 16) &&
         arrownock::LayArrow(held, axis, nock, line, onLine) &&
-        nativedraw::Blend(held, onLine, share, shown)) {
+        nativedraw::Blend(held, onLine, laidShare, shown)) {
         laid = WriteJoint(joints, nativesword::kProps[0], shown);
     }
 
@@ -11384,8 +11486,8 @@ void NockArrow(uintptr_t job, uintptr_t joints, const nativesword::Before& befor
             "(%.1f up, %.1f left), the arrow %.1f%s (limit %.0f), the nock %.1f cm from the hand, "
             "laid %.0f%%%s%s",
             line.depth, line.off * r, rise * r, side * r, line.pivot * r,
-            line.limited ? " LIMITED" : "", limit * r, hand, share * 100.0f,
-            !lined ? " (no line)" : (laid || share <= 0.0f ? "" : " (NOT laid)"),
+            line.limited ? " LIMITED" : "", limit * r, hand, laidShare * 100.0f,
+            !lined ? " (no line)" : (laid || laidShare <= 0.0f ? "" : " (NOT laid)"),
             line.front ? "; the hand is in front of the bow: drawn 0, the nock on the rest" : "");
     }
     wasNocked = nocked;
@@ -15956,6 +16058,20 @@ void ControlThread() {
             blockhit::SetRecoil(on, strength, settle);
             hitlog::WatchBlocks(on);
         }
+        // bow_nock.txt: the nock at the string, the draw's start and full draw, and the game's
+        // share of the arms (BowNock.h). "string <cm> brace <cm> span <cm> angle <deg> snap 0|1
+        // start <cm> full <cm> margin <cm> anim <0-1>"; no file is the defaults (on). Read
+        // first: its start and full are vr_bow.txt's draw.
+        bownock::Config nockFile;
+        {
+            std::string text;
+            std::ifstream file(g_dir + L"bow_nock.txt");
+            if (file) {
+                text.assign(std::istreambuf_iterator<char>(file),
+                            std::istreambuf_iterator<char>());
+            }
+            nockFile = bownock::Parse(text);
+        }
         // vr_bow.txt: VR archery (VrBow.h). "<mode 0-3> <aim distance m> <full stick
         // degrees> <invert pitch 0/1> <bow in hand 0/1> <grips 1 / triggers 0> <line 0-3>
         // <reticle 0-2>", all optional.
@@ -15970,7 +16086,9 @@ void ControlThread() {
                     ++count;
                 }
             }
-            const vrbow::Config bow = vrbow::Parse(exists, numbers, count);
+            vrbow::Config bow = vrbow::Parse(exists, numbers, count);
+            bow.drawStart = nockFile.start;
+            bow.fullDraw = nockFile.full;
             const vrbow::Config was = xr::BowConfig();
             if (bow.on != was.on || bow.mode != was.mode ||
                 bow.aimDistance != was.aimDistance || bow.fullStick != was.fullStick ||
@@ -16018,31 +16136,30 @@ void ControlThread() {
                 }
             }
             bowgrips::Config grips = bowgrips::Parse(numbers, count);
-            // bow_nock.txt: the nock at the string (BowNock.h). "string <cm> brace <cm> span
-            // <cm> angle <deg> snap 0|1"; no file is the defaults (on).
-            {
-                std::string text;
-                std::ifstream file(g_dir + L"bow_nock.txt");
-                if (file) {
-                    text.assign(std::istreambuf_iterator<char>(file),
-                                std::istreambuf_iterator<char>());
-                }
-                grips.nock = bownock::Parse(text);
-            }
+            grips.nock = nockFile;  // bow_nock.txt, read above
             const bowgrips::Config was = xr::BowGripConfig();
             static bool loggedNock = false;
             if (!loggedNock || grips.nock.string != was.nock.string ||
                 grips.nock.brace != was.nock.brace || grips.nock.span != was.nock.span ||
                 grips.nock.angle != was.nock.angle ||
-                grips.nock.snap != was.nock.snap || grips.nock.read != was.nock.read) {
+                grips.nock.snap != was.nock.snap || grips.nock.read != was.nock.read ||
+                grips.nock.start != was.nock.start || grips.nock.full != was.nock.full ||
+                grips.nock.margin != was.nock.margin || grips.nock.anim != was.nock.anim) {
                 loggedNock = true;
+                Log("bow: draw: from the rest, behind the bow only: RT (the game's draw) past "
+                    "%.0f cm, or %.0f cm past the nearest after the nock; full at %.0f cm; the "
+                    "game's own aim and draw have %.0f%% of the arms while an arrow is on the "
+                    "string (bow_nock.txt start %.0f, full %.0f, margin %.0f, anim %.2f%s)",
+                    grips.nock.start * 100.0f, grips.nock.margin * 100.0f,
+                    grips.nock.full * 100.0f, grips.nock.anim * 100.0f,
+                    grips.nock.start * 100.0f, grips.nock.full * 100.0f,
+                    grips.nock.margin * 100.0f, grips.nock.anim,
+                    grips.nock.anim > 0.0f ? "" : ": the arms all the player's, as before");
                 if (grips.nock.snap) {
                     Log("bow: nock: the arrow snaps onto the string when the arrow hand is "
                         "within %.0f cm of the string (%.0f cm behind the arrow rest, %.0f up "
                         "and down from the nocking point), behind the bow, its line within %.0f "
-                        "deg of square to the bow; the draw is from the rest, behind the bow "
-                        "only, and starts 6 cm past the nearest after the nock, at least at 28 "
-                        "(bow_nock.txt %s%s)",
+                        "deg of square to the bow (bow_nock.txt %s%s)",
                         grips.nock.string * 100.0f, grips.nock.brace * 100.0f,
                         grips.nock.span * 100.0f, grips.nock.angle,
                         grips.nock.read ? "read" : "not there: defaults",

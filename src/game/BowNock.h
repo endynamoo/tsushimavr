@@ -18,10 +18,12 @@
 //               own skeleton puts its string's middle 22.7 cm behind its grip and its tips
 //               73 cm up and down (bout 193); the hand that holds the string is a few cm
 //               nearer the bow than that, so 20
-//   the zone    a capsule round the string: within `string` cm (14) of the string's line, no
-//               further than `span` cm (20) up or down it from the nocking point (the string
+//   the zone    a capsule round the string: within `string` cm (25) of the string's line, no
+//               further than `span` cm (35) up or down it from the nocking point (the string
 //               level with the rest). The hand must be behind the bow: a hand in front of it
-//               never nocks, whatever the numbers
+//               never nocks, whatever the numbers. 14 and 20 until bout 197 (the owner: "the
+//               bow needs a bigger radius from the bowstring", then "a little easier to
+//               attach an arrow")
 //   angle       the arrow's line (the right hand to the rest) may be up to `angle` degrees
 //               (65) off square to the stave; only a hand far up or down the string is refused
 //   snap        1 (the default): in the zone the arrow snaps onto the string at once, the
@@ -32,14 +34,20 @@
 // behind the bow. It is the distance while the hand is within 60 degrees of square behind the
 // bow, and never more than twice how far behind the bow's plane the hand is, so it falls to 0
 // as the hand comes round beside the bow and is 0 in front of it (bout 193: a hand 25 cm in
-// front of the bow counted as drawn 52 cm, a full draw). RT past 28 cm, full at 52, as
-// before; an arrow nocked further out than that does not draw at once: the draw starts 6 cm
-// past the nearest after the nock (DrawStart).
+// front of the bow counted as drawn 52 cm, a full draw). RT past `start` (20 cm), full at
+// `full` (36); an arrow nocked further out than that does not draw at once: the draw starts
+// `margin` (4 cm) past the nearest after the nock (DrawStart). Until bout 197 those were 28,
+// 52 and 6: the owner wanted "30% less range to be fully drawn", so all three are 0.7 of that.
 //
-// bow_nock.txt: "string <cm>" (5 to 20), "brace <cm>" (10 to 35), "span <cm>" (0 to 70),
-// "angle <deg>" (0 to 90), "snap 0|1", in any order, # comments; no file is the defaults.
-// Out-of-range numbers keep the default. "zone" (PR #44's sphere round the rest) is no longer
-// read: it is noted and skipped.
+// The game's animation (BowAnim.h): `anim` (0.75) is the game's share of Jin's arms while an
+// arrow is nocked or drawn; 0 is the arms all the player's, as until bout 197.
+//
+// bow_nock.txt: "string <cm>" (5 to 35), "brace <cm>" (10 to 35), "span <cm>" (0 to 70),
+// "angle <deg>" (0 to 90), "snap 0|1", "start <cm>" (5 to 60), "full <cm>" (10 to 90, at
+// least 4 past the start), "margin <cm>" (0 to 20), "anim <0 to 1>", in any order, #
+// comments; no file is the defaults. Out-of-range numbers keep the default. "zone" (PR #44's
+// sphere round the rest) is no longer read: it is noted and skipped. Read live (ten times a
+// second), so it can be tuned while playing.
 //
 // Space: the XR stage, metres; the bow hand's turn a unit quaternion x, y, z, w.
 
@@ -50,13 +58,20 @@
 namespace tsv::bownock {
 
 inline constexpr float kDegree = 0.0174532925f;
-inline constexpr float kString = 0.14f;      // m round the string's line that nocks
+inline constexpr float kString = 0.25f;      // m round the string's line that nocks
 inline constexpr float kBrace = 0.20f;       // m from the arrow rest back to the string
-inline constexpr float kSpan = 0.20f;        // m up and down the string from the nocking point
+inline constexpr float kSpan = 0.35f;        // m up and down the string from the nocking point
 inline constexpr float kAngle = 65.0f;       // degrees, the default
 inline constexpr float kRestUp = 0.04f;      // m up the bow hand's grip to the arrow rest
-inline constexpr float kDrawMargin = 0.06f;  // m past the nearest after the nock to draw
-inline constexpr float kStringMin = 0.05f, kStringMax = 0.20f;
+inline constexpr float kDrawMargin = 0.04f;  // m past the nearest after the nock to draw
+inline constexpr float kDrawStart = 0.20f;   // m of draw where RT (the game's draw) starts
+inline constexpr float kFullDraw = 0.36f;    // m of draw for the full draw
+inline constexpr float kAnim = 0.75f;        // the game's share of the arms (BowAnim.h)
+inline constexpr float kStringMin = 0.05f, kStringMax = 0.35f;
+inline constexpr float kStartMin = 0.05f, kStartMax = 0.60f;
+inline constexpr float kFullMin = 0.10f, kFullMax = 0.90f;
+inline constexpr float kFullPastStart = 0.04f;  // m: full is at least this past the start
+inline constexpr float kMarginMax = 0.20f;
 inline constexpr float kBraceMin = 0.10f, kBraceMax = 0.35f;
 inline constexpr float kSpanMax = 0.70f;
 
@@ -66,6 +81,10 @@ struct Config {
     float span = kSpan;
     float angle = kAngle;
     bool snap = true;
+    float start = kDrawStart;   // m: RT past this much draw
+    float full = kFullDraw;     // m: the full draw
+    float margin = kDrawMargin; // m past the nearest after the nock
+    float anim = kAnim;         // 0 to 1: the game's share of the arms while nocked or drawn
     bool read = false;      // bow_nock.txt was there and had a word
     bool oldZone = false;   // it had "zone", which is no longer read
 };
@@ -83,7 +102,8 @@ inline Config Parse(const std::string& text) {
     while (in >> word) {
         for (char& ch : word) ch = static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch);
         if (word != "string" && word != "brace" && word != "span" && word != "angle" &&
-            word != "snap" && word != "zone") {
+            word != "snap" && word != "zone" && word != "start" && word != "full" &&
+            word != "margin" && word != "anim") {
             continue;
         }
         const std::streampos at = in.tellg();
@@ -107,7 +127,21 @@ inline Config Parse(const std::string& text) {
             c.snap = number != 0.0f;
         } else if (word == "zone") {
             c.oldZone = true;
+        } else if (word == "start" && number >= kStartMin * 100.0f &&
+                   number <= kStartMax * 100.0f) {
+            c.start = number / 100.0f;
+        } else if (word == "full" && number >= kFullMin * 100.0f && number <= kFullMax * 100.0f) {
+            c.full = number / 100.0f;
+        } else if (word == "margin" && number >= 0.0f && number <= kMarginMax * 100.0f) {
+            c.margin = number / 100.0f;
+        } else if (word == "anim" && number >= 0.0f && number <= 1.0f) {
+            c.anim = number;
         }
+    }
+    // A full draw that is not past the start keeps both defaults, scaled together.
+    if (!(c.full >= c.start + kFullPastStart)) {
+        c.start = kDrawStart;
+        c.full = kFullDraw;
     }
     return c;
 }
@@ -261,10 +295,10 @@ inline Check Measure(const Config& config, float oldRadius, const float bowHand[
     return c;
 }
 
-// Where the draw (RT) starts after a nock: vr_bow.txt's drawStart, or `kDrawMargin` past the
+// Where the draw (RT) starts after a nock: `start` (bow_nock.txt's), or `margin` past the
 // nearest the draw came since the nock, whichever is further.
-inline float DrawStart(float drawStart, float nearest) {
-    return std::fmax(drawStart, nearest + kDrawMargin);
+inline float DrawStart(float drawStart, float nearest, float margin = kDrawMargin) {
+    return std::fmax(drawStart, nearest + margin);
 }
 
 }  // namespace tsv::bownock
