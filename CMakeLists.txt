@@ -19,6 +19,9 @@ add_library(tsushimavr SHARED
     src/game/AudioProbe.cpp
     src/game/GameSound.cpp
     src/game/CameraProbe.cpp
+    src/game/CrunchSaveGame.cpp
+    src/crunch/CrunchSave.cpp
+    src/crunch/SaveFile.cpp
     src/game/CutsceneSkipGame.cpp
     src/game/SkipSeekProbe.cpp
     src/game/SkipProbeGame.cpp
@@ -316,6 +319,30 @@ target_compile_options(driver_stack_hook_selftest PRIVATE
 )
 add_dependencies(driver_stack_hook_selftest driver_stack_fake_nv)
 set_target_properties(driver_stack_hook_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the mod's own save for 0.2 (src/crunch/, docs/CRUNCH-SAVE.md): the
+# format's round trips, corruption recovery, the atomic replace, migrations and slot
+# detection. Writes only under %TEMP%. Run:
+#   build\bin\crunch_save_selftest.exe
+add_executable(crunch_save_selftest
+    tests/crunch_save_selftest.cpp
+    src/crunch/CrunchSave.cpp
+    src/crunch/SaveFile.cpp
+)
+target_include_directories(crunch_save_selftest PRIVATE src)
+target_compile_definitions(crunch_save_selftest PRIVATE
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+    _CRT_SECURE_NO_WARNINGS
+    UNICODE
+    _UNICODE
+)
+target_compile_options(crunch_save_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(crunch_save_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

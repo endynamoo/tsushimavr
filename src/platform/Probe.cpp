@@ -36,6 +36,7 @@
 #include "debug/DebugTools.h"
 #include "game/AudioProbe.h"
 #include "game/CameraProbe.h"
+#include "game/CrunchSaveGame.h"
 #include "game/EnemyScan.h"
 #include "game/GameSound.h"
 #include "game/ProxyBody.h"
@@ -2081,6 +2082,7 @@ bool Start() {
         audio::Start(g_dir);
         gamesound::Start(g_dir);  // the game's own sounds for the focus (docs/GAME-SOUND.md)
         debugtools::Start(g_dir);  // the Debug tab's newer diagnostics (src/debug/DebugTools.h)
+        crunchgame::Start(g_dir);  // 0.2's own save, only with crunch.txt (docs/CRUNCH-SAVE.md)
     } else {
         Log("probe: unsupported build — pattern, page-guard and camera hooks skipped");
     }
@@ -2106,6 +2108,7 @@ void Shutdown() {
     xr::Stop();
     enemy::Stop();
     debugtools::Stop();
+    crunchgame::Stop();
     audio::Stop();
     gamesound::Stop();
     camera::Stop();

@@ -110,6 +110,7 @@ $names = @(
     # the VR menu (docs/VR-MENU.md)
     'no_vr_menu.txt', 'no_prayer_pose.txt', 'prayer_pose.txt',
     # for tests and development
+    'crunch.txt',
     'audio_probe.txt', 'body_test.txt', 'body_yaw.txt', 'bone_parent_probe.txt',
     'camera_boom.txt', 'camera_eye.txt', 'camera_pitch.txt', 'camera_reset.txt',
     'camera_target.txt', 'camera_up.txt', 'camera_yaw.txt', 'cutscene_hold.txt',

@@ -230,6 +230,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"bow_grips.txt", L"camera_pitch.txt",
         L"grab_prefer.txt",  // the grabs' weights: nearness, the palm's way (GrabChoice.h)
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
+        L"crunch.txt",  // 0.2's own save, off until 0.2 (docs/CRUNCH-SAVE.md)
         L"camera_reset.txt", L"camera_target.txt", L"camera_yaw.txt",
         L"cutscene_hold.txt", L"dxbc_shaders.txt", L"enemy_guards.txt", L"finisher_old_feel.txt",
         L"no_driver_stack_fix.txt",
