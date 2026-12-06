@@ -40,6 +40,12 @@ hardest VR problems for more of the best one.
 - **One core loop:** clear a zone's camps, and its village is freed. Freed villages get Mongol
   raids on a timer: defend them, or they are retaken. Freed villages give upgrades: supplies, allies
   who join your fights, fast travel.
+- **Raids must not become a chore** (Fallout 4's "another settlement needs your help"): rare,
+  telegraphed (a signal fire you can see from afar), rewarding, and answerable by choice. Losing a
+  village should hurt, but exploring must never be punished.
+- **Variety over count:** our own locations and ambushes matter more than raw enemy numbers, so the
+  camps do not all play the same. Each camp is a 10 to 20 minute VR session: scout, choose stealth or
+  a standoff, then fight.
 - **VR-native interfaces:** a war map on a table in your home village (the territory, the raids to
   come), and a village board to manage each one. Physical objects you touch, not flat menus.
 - **Progression:** Legends-style classes or loadouts unlocked by freeing regions, in place of the
