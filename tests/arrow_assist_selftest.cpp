@@ -47,17 +47,17 @@ void TestHelp() {
     Check("help: the pitch kept", Near(dir[2], 0.0f, 1e-5f));
     Check("help: still unit", Near(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2], 1.0f, 1e-4f));
 
-    // 5.5 deg off: within the cone, turned only the most.
-    Enemy(20.0f, -5.5f, places[0]);
+    // 7.5 deg off: within the cone (8.6), turned only the most (5.7).
+    Enemy(20.0f, -7.5f, places[0]);
     float d2[3] = {1.0f, 0.0f, 0.0f};
     p = aa::Assist(from, d2, places, 1);
-    Check("most: 4 deg of 5.5", p.index == 0 && Near(p.turnDeg, -aa::kMostTurnDeg, 1e-3f));
+    Check("most: 5.7 deg of 7.5", p.index == 0 && Near(p.turnDeg, -aa::kMostTurnDeg, 1e-3f));
 
     // Outside the cone: nothing.
-    Enemy(20.0f, 8.0f, places[0]);
+    Enemy(20.0f, 10.0f, places[0]);
     float d3[3] = {1.0f, 0.0f, 0.0f};
     p = aa::Assist(from, d3, places, 1);
-    Check("cone: 8 deg off is left alone", p.index < 0 && d3[0] == 1.0f && d3[1] == 0.0f);
+    Check("cone: 10 deg off is left alone", p.index < 0 && d3[0] == 1.0f && d3[1] == 0.0f);
 
     // Aimed high for the drop: the pitch stays, the heading is helped.
     Enemy(35.0f, 2.0f, places[0]);
