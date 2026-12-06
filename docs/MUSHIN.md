@@ -54,6 +54,102 @@ constant (`mushin::kName` in `src/game/Mushin.h`), so a rename is one line for t
    not seen in the game yet), used when the game's code matched at the start. In a standoff, and
    while `infinite_resolve.txt` keeps Resolve full, it is free; `resolve 0` makes it free too.
 
+## The dive strike and a smooth chain (after bouts 210 and 212, UNTESTED IN GAME)
+
+Branch `fix/mushin-dive-strike` (from `test/rolling-3`). The owner after bout 210: "we have too
+much control of attack animation used but I recommend dive strike." After bout 212: "Give it a
+bit more animation control too", and "Swinging at those guards should've been much smoother."
+
+**What bouts 210 and 212 showed.** Every strike was X (Jin's light combo,
+`74BF08798839B183`/`84`) started "at other 0": no target of the game's, 4 to 8 m short, so it
+swung in the air. The mod judged "did not land" only after 2 s, held Jin's body all that time,
+then made its own hit 0.4 s later. A strike that did land (bout 212, 297 ms after X) still held
+the body 2.4 s, since Jin's action never changed after it. Each strike also popped Mushin's sound
+(`gamesound: focus end (Mushin had stopped without asking: popped)`) 0.45 s in, because the focus
+went stale while the game had his arms. And the chain re-armed on a fixed 1.5 s, before the late
+hit, so the next draw-cut could dash to the same enemy.
+
+**The dive: the game's own gap-closer** [static and logs, build v1053.9.1110.1020; confidence
+high that the ask is the game's own call, medium that the game starts it outside a perfect
+dodge]. The candidates, with their keys (from the `ability: JIN asks` and `move: JIN starts`
+lines of bouts 59 to 212, and the exe):
+
+| Candidate | Asked | Move | Why (not) |
+|---|---|---|---|
+| **The perfect dodge's dash strike (the dive)** | `C35806AF2D079700`, reason 117, a spec at the enemy | `9D0BD26E2ABECFEF` | **Picked.** A lunging strike at a target: it started in the frame of its ask and hit 337 ms later for 126 (bout 108, 19:04:57.854 to 58.192; bout 71, 08:54:04.513). Its permission is `DashAttack` (the exe's list at `+0x17CB580`) |
+| The standoff's strike | `D7D440FC6D06B4B3` (CStandoffHelper `+0x73A00B`, reason 117) | `D7CBEA709BDF3A9C` | Needs the standoff's paired enemy |
+| The parry counter | `C35806AF769BB7FF` | `598BA50B2450B1AC` (or `B9EA921BFD74396D`) | Covers no distance |
+| X, the light combo (the old strike) | none (X) | `74BF08798839B183`/`84` | Started at no target in bout 210 |
+| Y, the heavy | reason 118 | `522BABA1B8C7943C`/`D`/`E` | Covers no distance |
+| SprintAttack, JumpAttack (the plunge), RunBash, ChargingBull, DescendingTalons | not known | not known | Only permission names in the exe (`+0x17CB4F8` on); their ability keys are data and never logged |
+
+**How the dive is asked.** `+0x873320(gadget, {keys, int32 n}*, 1, reason, spec, -1)` is the call
+the game's own reactions use: it asks one of the gadget's abilities for its holder through
+`+0xB12630` (the plan and SetMoveState in the same call). The mod calls it on the game's thread
+(the camera update) with Jin's katana, the key, reason 117 and a target spec of its own, the
+kind-0 person spec of `+0x87E490` (vtable `+0x12099F0`, kind at `+0x30`, the person at `+0x38`,
+as the game's own spec in the logged asks), built once with its count pinned and moved to each
+target through the person's weak list (`+0x8427A0`, `+0x842890`), as FakeAttack.cpp's. Its
+`+0x150` (the impact's tick) is the game's "now" during the ask, so the game describes the move
+and plans the enemy's half. All four sites' bytes are checked first; every call is SEH-guarded
+(an exception turns the dive off until the game restarts). Jin's body is the game's from the
+ask (`GameMove.h Kind::MushinDive`, no pull of both: the roommove dash still closes the gap).
+
+**When the game does not start it, X goes.** The ask is made again on each camera update while
+Jin starts nothing, for up to 200 ms or 8 asks (`Mushin.h AskDiveAgain`), as the game asks its
+own each frame (18 times in 120 ms in bout 71). A new move of Jin's (`HitLog.cpp OnMoveState`,
+always on now) is its start. If nothing started 300 ms after the ask, X goes on him as before,
+with the same fallback hit (`Mushin: the dive: its ask started nothing ...: X instead`). With LB
+down (Jin in his guard) the strike is X at once (it lets go of LB first).
+
+**A landed strike counts.** The damage step's hook (`HitLog.cpp OnDamage`, always on) tells
+realhit of every hit by Jin; the game's own (not the mod's, which carry flag `0x10000000`) on
+the move's target is its landing, whatever it did to his health (a blocked hit leaves it the
+same). A hit on another enemy is said in the log and not counted. The late hit is only the
+fallback: when the move missed, at once if Jin's own move had ended (Mushin's kinds now end with
+his move, `GameMove.h EndsWithJinsMove`), and after the move when it landed but left a strike
+meant to kill standing.
+
+**The chain, smooth.** Mushin's strikes (the dive and X) end as Jin's own move ends after the
+hit, at least 0.25 s after it (`kMushinAfterMs`), not by a 2.4 s wait for his action; X's miss
+waits 1.2 s, not 2 s (Jin plays at his real speed in the focus; with `jin 0` every time of the
+move is stretched by `MoveStretch`, 1/slow). The chain re-arms as soon as the strike, its move
+and its late hit are over (`realhit::MushinStrikeBusy`), at least 0.4 s after it (`kRearmMs`),
+not on a fixed 1.5 s. In timer mode time comes back only once it is over too.
+
+**The next target: never a dead or dying one.** A strike meant to kill puts its enemy on the
+focus's struck list (`Mushin.h StruckList`, cleared as the focus begins): the next draw-cut picks
+the nearest of the others (`PickNextDashTarget`). Each candidate is read again as the draw-cut
+picks (`realhit::StrikableNow`: a person, health above 0, life state 0, not an ally), and the
+dash refuses a target that is dead or dying by the time it goes (bout 212). A survivor of a
+strike that was not meant to kill (a brute) may be struck again.
+
+**More of the game's animation.** As a strike starts (the dive or X) the game takes Jin's arms
+and body in 0.15 s, as for a pair of ours (`NativeFinisher.h SetQuickLetGo`), and gives them back
+over the same 0.9 s glide as a finisher. Nothing of the player's blade hits, guards or sheathes
+while it has them (`realhit::Finishing`), as before.
+
+**Mushin's sound through the strike.** While the game has Jin's arms (a finisher, the strike, a
+climb) the pose job did not run Mushin's `Drive`, so after 0.2 s the focus looked stopped and
+GameSound popped its state. `PoseJinArms` now runs it then without the hands (known false: no
+draw-cut, no sheathing, L3 kept as it was), so the focus, its sound and its hits go on, and the
+sound is popped only as Mushin ends.
+
+**Log.** `Mushin: mushin.txt: the strike's move is the game's dive ...`, `Mushin: the dive: the
+game's ability ask (+0x873320) and target spec (+0x87E490) found`, `Mushin: STRIKE (...) on X: the
+game's DIVE (its dash strike C35806AF2D079700 asked at him, reason 117: the game said yes|no
+...)`, `Mushin: the dive STARTED N ms after its first ask (K ask(s)): Jin's move 9D0BD26E2ABECFEF
+at X (the dash strike's own)`, `finisher: the game's Mushin dive strike landed N ms after X (...):
+the game's own hit on him`, `finisher: the game's Mushin dive strike ended as Jin's own move ended
+after its hit`, `finisher: the game's ... hit Y, not its enemy X`, `Mushin: the game's ... landed
+but left X standing ...: the player's hit now`, `Mushin: DRAW-CUT ... (N dead or down, K struck
+already: left out ...)`.
+
+**To check in the headset** (`strike x` in `mushin.txt` brings X back): does the dive start (the
+`STARTED` line, Jin lunging at him), from how far does it reach him, does it land (`landed ...`)
+and kill, does the next draw-cut go to the next living enemy at once, does the sound stay slowed
+through the strike.
+
 ## Every enemy near, and the ghost standoff (after bout 156, UNTESTED IN GAME)
 
 - **The dash's target is every enemy near, aware of Jin or not.** In bout 156 (17:15:47) each
@@ -443,6 +539,8 @@ on any line:
 | `resolve probe` (log what a heal changes) | off | |
 | `reach <m>` (the dash) | 8 | 1 to 20 |
 | `nodash` (the strike is the player's own hit at that damage) | the dash | |
+| `strike dive` / `strike x` (the dash's game move: the dive, or X as before) | `dive` | |
+| `dive key <hex>` (the ability the dive asks) | `C35806AF2D079700` | not 0 |
 | `tag <hex>` (one more tag on the strike's hit) | none | |
 | `jin <x>` (the share of the slowdown Jin escapes) | 1 (his real speed) | 0 to 1 |
 | `wind <x>` (the burst at the start, 0: none) | 1 | 0 to 1 |

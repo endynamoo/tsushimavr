@@ -41,7 +41,11 @@ struct Hands {
 };
 
 // The pose job, each image (CameraProbe.cpp DriveDraw, after standoff::Drive): the kick, the
-// focus's time, its end, the draw-cut and its dash target, the haptics and the log.
+// focus's time, its end, the draw-cut and its dash target, the haptics and the log. While the
+// game has Jin's arms (a finisher, the strike's own move, a climb) DriveDraw does not run: then
+// PoseJinArms calls it with Hands{} (known false), so the focus stays fresh (its sound, its
+// hits) and keeps its time; nothing of the hands counts then (bout 210: the focus went stale
+// 0.2 s into each strike and its sound was popped).
 void Drive(uintptr_t base, const Hands& hands);
 
 // The pose job, before the draw by hand: Mushin began on the last image, so NativeDraw shows
@@ -64,6 +68,17 @@ bool StrikeArmed();
 void NoteStrike(uintptr_t target);
 // RealHit's camera update: the enemy the pose job's draw-cut chose for the dash, once, or 0.
 uintptr_t TakeDashTarget();
+// Any thread: the strike's move is the game's dive (mushin.txt "strike dive", the default), not
+// X; and the ability it asks (Mushin.h kDiveAsk, or "dive key <hex>").
+bool DiveOn();
+uint64_t DiveKey();
+// RealHit, as the strike goes to the game on `target`: a strike meant to kill puts him on the
+// focus's struck list, so the chain's next draw-cut never dashes to him again (Mushin.h
+// StruckList).
+void NoteStruck(uintptr_t target, bool kills);
+// Any thread: how much slower than normal Jin's moves play now (Mushin.h MoveStretch): 1 out of
+// the focus and while he keeps his real speed in it.
+float MoveStretchNow();
 
 // The game's thread (cutsceneskip::NoteImage), each image, after the focus slot was set:
 // `focusScale` is what the slot holds for Mushin (1: no focus, or the standoff's). Jin gets the

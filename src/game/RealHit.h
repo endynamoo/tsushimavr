@@ -81,6 +81,21 @@ int LastHits(damage::Landed* out, int most);
 // Whether such a finisher runs now (from the press until just after the enemy is dead), or
 // a standoff's strike (Standoff.h).
 bool Finishing();
+// Any thread: Mushin's strike is not over: its game move (the dive or X) still has Jin's body,
+// or its late hit is still to come. The chain re-arms only after (Mushin.h FocusInput).
+bool MushinStrikeBusy();
+// Any thread: Mushin's strike has Jin's body now (the dive or X): the game's animation takes his
+// arms at once (NativeFinisher.h SetQuickLetGo), as a pair of ours does.
+bool MushinStrikeHolds();
+// Any thread: a person on foot, alive and up (life state 0, health above 0), not an ally: a
+// target for Mushin's next strike (never a dead or dying one, bout 212).
+bool StrikableNow(uintptr_t target);
+// The game's thread (HitLog.cpp, the damage step): a hit by Jin on `target`, with the request's
+// flags; the game's own (GameMove.h GameOwnHit) is its move landing.
+void NoteGameHit(uintptr_t target, uint32_t flags);
+// The game's thread (HitLog.cpp, SetMoveState state 0): Jin starts a move, key `key`, at
+// `target` (0: none): the dive's ask started it.
+void NoteJinMoveStart(uint64_t key, uintptr_t target);
 // Any thread: the drawn blade's tip speed (cm/s) of the last camera update, or -1 when no
 // swing was followed in the last 100 ms (no blade in the hand, or real_hits.txt off).
 float TipSpeed();
