@@ -1,8 +1,10 @@
 #include "game/MainMenuGame.h"
 
 #include <windows.h>
+#include <shlobj.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -61,6 +63,56 @@ constexpr size_t kMaxWatched = 24;
 constexpr uint64_t kWatchEveryMs = 100;
 constexpr int kNoisyAfter = 4;        // a byte that changed this often is noise (animation)
 constexpr int kWatchLineBudget = 800; // lines a launch
+
+// --- The rows (docs/MAIN-MENU.md, "The rows, decoded from bout 190") -----------------------
+// box (CTextBox, 0xFD) -> its row (+0x38, type 0x2D) -> the list (+0x38, type 0x2D) -> the
+// menu (+0x38, type 0x46). Siblings: next +0x40, previous +0x48. Local position +0x120 (x),
+// +0x124 (y); world +0x180, +0x184. The box: text colour +0x1FC, rectangle +0x234..+0x240.
+constexpr uintptr_t kBoxVtable = 0x121E728;
+constexpr uintptr_t kRowVtable = 0x1142260;
+constexpr uintptr_t kMenuVtable = 0x11602F0;
+constexpr uintptr_t kNextSibling = 0x40;
+constexpr uintptr_t kPrevSibling = 0x48;
+constexpr uintptr_t kLocalX = 0x120;
+constexpr uintptr_t kLocalY = 0x124;
+constexpr uintptr_t kWorldX = 0x180;
+constexpr uintptr_t kWorldY = 0x184;
+constexpr uintptr_t kBoxColour = 0x1FC;
+constexpr uintptr_t kBoxLeft = 0x234;
+constexpr uintptr_t kBoxRight = 0x23C;
+constexpr float kOffScreen = 4000.0f;     // a blanked row's x moves this far right
+constexpr uint64_t kRowsSettleMs = 300;   // the rows' layout burst is over
+constexpr int kMaxRewrites = 40;          // the game put a row back this often: it owns it
+constexpr uint64_t kSkipGapMs = 120;      // between two skip presses
+
+// --- The game's load (docs/MAIN-MENU.md, "The game's load, called directly") ---------------
+// The script native UserLoadSlot(slot) (+0xD091C0: mov edx, [rdx]; lea rcx, ...; jmp) ->
+// +0x99A790 (lea rcx, [the flow +0x1CF52B0]; jmp) -> +0x525BB0 QueueLoadSlot(flow, slot):
+// slot -1 is nothing; else a request of kind 5 (+0x523630, which reuses a queued one of the
+// same kind) gets the slot at +0x68. The flow keeps its requests at +0x91300 (pointers) and
+// +0x91308 (count), the kind at +0x28; +0x51BB00 is "a request of kind 2..6 is queued".
+constexpr uintptr_t kUserLoadSlotNative = 0xD091C0;
+constexpr uintptr_t kLoadSlotThunk = 0x99A790;
+constexpr uintptr_t kNewGameThunk = 0x9933C0;
+constexpr uintptr_t kQueueLoadSlot = 0x525BB0;
+constexpr uint8_t kQueueLoadSlotCode[] = {
+    0x83, 0xFA, 0xFF, 0x74, 0x20, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x45, 0x33, 0xC0,
+    0x8B, 0xDA, 0x41, 0x8D, 0x50, 0x05, 0xE8, 0x68, 0xDA, 0xFF, 0xFF, 0x48, 0x85,
+    0xC0, 0x74, 0x03, 0x89, 0x58, 0x68, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3};
+constexpr uintptr_t kGetRequestAt = 0x523630;
+constexpr uint8_t kGetRequestCode[] = {
+    0x48, 0x89, 0x74, 0x24, 0x10, 0x48, 0x89, 0x7C, 0x24, 0x18, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x20,
+    0x48, 0x8D, 0xB9, 0x00, 0x13, 0x09, 0x00, 0x4D, 0x8B, 0xF0, 0x48, 0x8B, 0x07, 0x8B, 0xF2, 0x48,
+    0x63, 0x4F, 0x08, 0x48, 0x8D, 0x0C, 0xC8, 0x48, 0x3B, 0xC1, 0x74, 0x1D, 0x0F, 0x1F, 0x40, 0x00};
+constexpr uintptr_t kLoadPendingAt = 0x51BB00;
+constexpr uint8_t kLoadPendingCode[] = {
+    0x48, 0x63, 0x81, 0x08, 0x13, 0x09, 0x00, 0x85, 0xC0, 0x7E, 0x2F, 0x4C, 0x8B, 0x81, 0x00, 0x13,
+    0x09, 0x00, 0x4C, 0x8B, 0xC8, 0x33, 0xC0, 0x66, 0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x49, 0x8B, 0x08, 0x8B, 0x51, 0x28, 0x83, 0xC2, 0xFE, 0x83, 0xFA, 0x04, 0x76, 0x0F, 0x48, 0xFF,
+    0xC0, 0x49, 0x83, 0xC0, 0x08, 0x49, 0x3B, 0xC1, 0x7C, 0xE6, 0x32, 0xC0, 0xC3};
+constexpr uintptr_t kFlowRequests = 0x91300;
+constexpr uintptr_t kFlowCount = 0x91308;
+constexpr uintptr_t kRequestKind = 0x28;
 
 constexpr uint64_t kMenuGapMs = 3000;  // the menu camera gone this long: a new menu next time
 constexpr size_t kMaxLabel = 120;      // longer texts are not labels: never touched
@@ -126,6 +178,47 @@ std::deque<Watched> g_watched;      // the probe's objects
 std::vector<uintptr_t> g_dumped;    // objects already dumped this launch
 int g_watchLines = 0;
 uint64_t g_lastWatch = 0;
+
+// The title's rows as the hook lays them out (g_mutex).
+struct RowSeen {
+    uint64_t tbid = 0;
+    uintptr_t box = 0;
+    uintptr_t row = 0;
+    bool blanked = false;
+};
+std::vector<RowSeen> g_rowsSeen;
+uint64_t g_lastRowSeen = 0;
+
+// What the mod does to them (g_mutex): built once a title, from the rows seen.
+struct RowPlan {
+    uint64_t tbid = 0;    // 0: Options found between its neighbours (its box not seen)
+    int rank = -1;        // RowRank
+    uintptr_t row = 0;
+    uintptr_t box = 0;    // 0: not known
+    bool blanked = false;
+    float x0 = 0, y0 = 0;  // as the game laid it out
+    float x = 0, y = 0;    // the mod's place for it
+    int rewrites = 0;
+    bool leftAlone = false;
+};
+struct Plan {
+    bool built = false;
+    bool off = false;      // a check failed, or the game owns the places: nothing more written
+    bool moved = false;    // the places were written at least once
+    std::vector<RowPlan> rows;  // top to bottom
+    int lastHigh = -1;     // the highlighted row (index into rows)
+    uint64_t lastSkip = 0;
+    int skipLines = 0;
+};
+Plan g_plan;
+
+// The game's load (auto_continue.txt): found by Install (InstallLoad).
+std::atomic<uintptr_t> g_flow{0};
+using QueueLoadFn = void(__fastcall*)(void* flow, int slot);
+QueueLoadFn g_queueLoad = nullptr;
+safetyhook::MidHook g_loadHook;
+std::atomic<bool> g_ourLoad{false};
+bool g_nativeTried = false;  // once a launch (g_mutex)
 
 const char* Keep(const std::string& text) {
     for (const std::string& t : g_texts) {
@@ -290,6 +383,494 @@ void WatchTick(uint64_t now, bool title) {
     }
 }
 
+// --- The rows: places, and the cursor past the blanked ones ----------------------------------
+
+template <typename T>
+bool ReadAt(uintptr_t p, T* v) {
+    return Copy(p, v, sizeof(T));
+}
+
+bool WriteFloat(uintptr_t p, float v) {
+    if (p < 0x10000) return false;
+    __try {
+        *reinterpret_cast<volatile float*>(p) = v;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool VtableIs(uintptr_t object, uintptr_t rva) {
+    uintptr_t vtable = 0;
+    return ReadAt(object, &vtable) && vtable == Base() + rva;
+}
+
+bool Finite(float v) { return std::isfinite(v) && std::fabs(v) < 100000.0f; }
+
+const char* RowName(uint64_t tbid, int rank) {
+    switch (rank) {
+        case 0: return "Continue";
+        case 1: return "New Game";
+        case 2: return "Enter Legends Mode";
+        case 3: return "Load Game";
+        case 4: return "Sign in to PlayStation";
+        case 5: return "Options";
+        case 6: return "Play Credits";
+        case 7: return "Quit Game";
+        default: return tbid ? "?" : "Options";
+    }
+}
+
+// One more press of the menu's Down (way > 0) or Up: the virtual pad's D-pad in VR, else the
+// arrow key, into the game's own window only.
+bool PressStep(int way) {
+    if (input::Active()) {
+        if (way > 0) {
+            input::PressDpadDown(90);
+        } else {
+            input::PressDpadUp(90);
+        }
+        return true;
+    }
+    HWND window = GetForegroundWindow();
+    DWORD process = 0;
+    if (!window || !GetWindowThreadProcessId(window, &process) || process != GetCurrentProcessId()) {
+        return false;
+    }
+    INPUT in{};
+    in.type = INPUT_KEYBOARD;
+    in.ki.wVk = static_cast<WORD>(way > 0 ? VK_DOWN : VK_UP);
+    in.ki.wScan = static_cast<WORD>(way > 0 ? 0x50 : 0x48);
+    in.ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
+    SendInput(1, &in, sizeof(INPUT));
+    static INPUT up;
+    up = in;
+    up.ki.dwFlags = KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP;
+    std::thread([] {
+        Sleep(60);
+        SendInput(1, &up, sizeof(INPUT));
+    }).detach();
+    return true;
+}
+
+void PlanOff(const char* why) {
+    g_plan.off = true;
+    Log("mainmenu: rows: %s; the rows are left where the game put them", why);
+}
+
+// The rows' plan, once the title's rows are laid out (g_mutex held). Every check must pass,
+// else nothing is written this title.
+void BuildPlan() {
+    g_plan = Plan{};
+    g_plan.built = true;
+    if (g_rowsSeen.size() < 3) return PlanOff("fewer than 3 rows seen");
+    const uintptr_t list = [] {
+        uintptr_t l = 0;
+        ReadAt(g_rowsSeen[0].row + kParent, &l);
+        return l;
+    }();
+    uintptr_t menu = 0;
+    if (!VtableIs(list, kRowVtable) || !ReadAt(list + kParent, &menu) || !VtableIs(menu, kMenuVtable)) {
+        return PlanOff("the list or its menu is not the shape decoded (vtables +0x1142260, +0x11602F0)");
+    }
+    for (const RowSeen& r : g_rowsSeen) {
+        uintptr_t parent = 0, boxParent = 0;
+        uint64_t tbid = 0;
+        if (!VtableIs(r.row, kRowVtable) || !ReadAt(r.row + kParent, &parent) || parent != list ||
+            !VtableIs(r.box, kBoxVtable) || !ReadAt(r.box + kParent, &boxParent) || boxParent != r.row ||
+            !ReadAt(r.box + kBoxTbid, &tbid) || tbid != r.tbid) {
+            return PlanOff("a row is not the shape decoded (box -> row -> list)");
+        }
+    }
+    auto isRow = [&](uintptr_t p) {
+        uintptr_t parent = 0;
+        return p >= 0x10000 && VtableIs(p, kRowVtable) && ReadAt(p + kParent, &parent) && parent == list;
+    };
+    // The siblings, first to last.
+    uintptr_t first = g_rowsSeen[0].row;
+    for (int i = 0; i < 32; ++i) {
+        uintptr_t prev = 0;
+        if (!ReadAt(first + kPrevSibling, &prev) || !isRow(prev)) break;
+        first = prev;
+    }
+    std::vector<uintptr_t> chain;
+    for (uintptr_t p = first; isRow(p) && chain.size() < 32;) {
+        chain.push_back(p);
+        uintptr_t next = 0;
+        if (!ReadAt(p + kNextSibling, &next)) break;
+        p = next;
+    }
+    // The rows among them, in the menu's order.
+    std::vector<RowPlan> rows;
+    std::vector<size_t> unknown;  // chain positions that are no seen row
+    for (size_t i = 0; i < chain.size(); ++i) {
+        const RowSeen* seen = nullptr;
+        for (const RowSeen& r : g_rowsSeen) {
+            if (r.row == chain[i]) seen = &r;
+        }
+        if (!seen) {
+            unknown.push_back(i);
+            continue;
+        }
+        RowPlan p;
+        p.tbid = seen->tbid;
+        p.rank = RowRank(seen->tbid);
+        p.row = seen->row;
+        p.box = seen->box;
+        p.blanked = seen->blanked;
+        rows.push_back(p);
+    }
+    if (rows.size() != g_rowsSeen.size()) return PlanOff("a row seen is not among the list's siblings");
+    for (size_t i = 1; i < rows.size(); ++i) {
+        if (rows[i].rank <= rows[i - 1].rank) return PlanOff("the rows are not in the order decoded");
+    }
+    // Options' box is not always laid out on the title (bout 190): its row is the one sibling
+    // between the rows before and after it.
+    bool haveOptions = false;
+    for (const RowPlan& r : rows) haveOptions = haveOptions || r.rank == 5;
+    if (!haveOptions) {
+        size_t before = 0, after = rows.size();
+        while (before < rows.size() && rows[before].rank < 5) ++before;
+        after = before;
+        if (before > 0 && after < rows.size()) {
+            size_t lo = 0, hi = chain.size();
+            for (size_t i = 0; i < chain.size(); ++i) {
+                if (chain[i] == rows[before - 1].row) lo = i;
+                if (chain[i] == rows[after].row) hi = i;
+            }
+            if (hi == lo + 2) {
+                RowPlan p;
+                p.rank = 5;
+                p.row = chain[lo + 1];
+                rows.insert(rows.begin() + static_cast<long long>(before), p);
+                haveOptions = true;
+            }
+        }
+    }
+    std::vector<float> ys;
+    for (RowPlan& r : rows) {
+        if (!ReadAt(r.row + kLocalX, &r.x0) || !ReadAt(r.row + kLocalY, &r.y0) || !Finite(r.x0) ||
+            !Finite(r.y0)) {
+            return PlanOff("a row's place cannot be read");
+        }
+        r.x = r.x0;
+        r.y = r.y0;
+        ys.push_back(r.y0);
+    }
+    if (!EvenSlots(ys)) return PlanOff("the rows are not on evenly spaced slots (the layout decoded)");
+    const Settings& s = g_settings;
+    std::vector<bool> stays;
+    for (const RowPlan& r : rows) stays.push_back(!r.blanked && !(r.rank == 5 && s.corner));
+    if (s.collapse) {
+        const std::vector<float> to = CompactYs(ys, stays);
+        for (size_t i = 0; i < rows.size(); ++i) {
+            if (stays[i]) rows[i].y = to[i];
+            if (rows[i].blanked) rows[i].x = rows[i].x0 + kOffScreen;
+        }
+    }
+    if (s.corner) {
+        float listX = 0, listY = 0, left = 0, right = 0;
+        bool width = false;
+        for (const RowPlan& r : rows) {
+            if (!width && r.box && ReadAt(r.box + kBoxLeft, &left) && ReadAt(r.box + kBoxRight, &right) &&
+                Finite(left) && Finite(right) && std::fabs(left + right) < 0.5f && right >= 50.0f &&
+                right <= 2000.0f) {
+                width = true;
+            }
+        }
+        if (!haveOptions) {
+            Log("mainmenu: rows: Options' row not found among the siblings; it stays in its place");
+        } else if (!width || !ReadAt(list + kWorldX, &listX) || !ReadAt(list + kWorldY, &listY) ||
+                   !Finite(listX) || !Finite(listY)) {
+            Log("mainmenu: rows: the list's place or the boxes' width cannot be read; Options stays");
+        } else {
+            for (RowPlan& r : rows) {
+                if (r.rank == 5) CornerLocal(s.cornerX, s.cornerY, right, listX, listY, &r.x, &r.y);
+            }
+        }
+    }
+    g_plan.rows = rows;
+    std::string text;
+    for (const RowPlan& r : rows) {
+        char b[160];
+        std::snprintf(b, sizeof(b), "%s%s (%.0f, %.0f) -> (%.0f, %.0f)", text.empty() ? "" : "; ",
+                      RowName(r.tbid, r.rank), r.x0, r.y0, r.x, r.y);
+        text += b;
+    }
+    Log("mainmenu: rows: %zu rows under list %p (step %.0f): %s", rows.size(),
+        reinterpret_cast<void*>(list), ys[0] - ys[1], text.c_str());
+}
+
+// The places, every image while the title is up (g_mutex held). A row is written only while it
+// is where the game put it or where the mod put it; a game that keeps putting it back owns it.
+void ApplyPlan(bool restore) {
+    if (g_plan.off) return;
+    for (RowPlan& r : g_plan.rows) {
+        if (r.leftAlone) continue;
+        const float wantX = restore ? r.x0 : r.x;
+        const float wantY = restore ? r.y0 : r.y;
+        float x = 0, y = 0;
+        if (!ReadAt(r.row + kLocalX, &x) || !ReadAt(r.row + kLocalY, &y)) {
+            r.leftAlone = true;
+            continue;
+        }
+        if (x == wantX && y == wantY) continue;
+        const bool atGame = x == r.x0 && y == r.y0;
+        const bool atMod = x == r.x && y == r.y;
+        if (!atGame && !atMod) {
+            r.leftAlone = true;
+            Log("mainmenu: rows: \"%s\" was moved by the game to (%.0f, %.0f); left alone",
+                RowName(r.tbid, r.rank), x, y);
+            continue;
+        }
+        if (!restore && atGame && g_plan.moved && ++r.rewrites > kMaxRewrites) {
+            // The layout puts it back every image: the places are the game's to keep.
+            Log("mainmenu: rows: the game puts \"%s\" back each time (%d writes); the rows are given "
+                "back to it",
+                RowName(r.tbid, r.rank), kMaxRewrites);
+            g_plan.off = false;
+            ApplyPlan(true);
+            g_plan.off = true;
+            return;
+        }
+        WriteFloat(r.row + kLocalX, wantX);
+        WriteFloat(r.row + kLocalY, wantY);
+    }
+    if (!restore) g_plan.moved = true;
+}
+
+// The cursor: when the highlight lands on a blanked row, one more press the way it went.
+void SkipTick(uint64_t now) {
+    if (g_plan.rows.empty()) return;
+    std::vector<uint32_t> colours;
+    std::vector<int> at;  // the row of each colour
+    int boxless = -1;
+    for (size_t i = 0; i < g_plan.rows.size(); ++i) {
+        const RowPlan& r = g_plan.rows[i];
+        uint32_t c = 0;
+        if (!r.box) {
+            boxless = static_cast<int>(i);
+            continue;
+        }
+        if (!ReadAt(r.box + kBoxColour, &c)) return;
+        colours.push_back(c);
+        at.push_back(static_cast<int>(i));
+    }
+    const int h = HighlightOf(colours);
+    if (h == -2) return;
+    const int n = static_cast<int>(g_plan.rows.size());
+    const int last = g_plan.lastHigh;
+    // None of the known boxes lit: the highlight is on the one row whose box is not known, but
+    // only when it came there from a row next to it (else it is a frame between two rows).
+    int high = h >= 0 ? at[static_cast<size_t>(h)] : -1;
+    if (h == -1 && boxless >= 0 && StepWay(last, boxless, n) != 0) high = boxless;
+    if (high < 0 || high == last) return;
+    if (!g_settings.skip || !g_plan.rows[static_cast<size_t>(high)].blanked) {
+        g_plan.lastHigh = high;
+        return;
+    }
+    int way = StepWay(last, high, n);
+    if (way == 0 && last >= 0) {
+        // A jump (the mouse, or a misread): which way is not known; no press.
+        g_plan.lastHigh = high;
+        return;
+    }
+    if (way == 0) way = 1;  // the menu opened on a blanked row
+    if (now - g_plan.lastSkip < kSkipGapMs) return;  // again at the next image
+    g_plan.lastHigh = high;
+    g_plan.lastSkip = now;
+    const bool sent = PressStep(way);
+    if (g_plan.skipLines < 24) {
+        ++g_plan.skipLines;
+        Log("mainmenu: rows: the cursor came to blanked \"%s\" (%s): %s",
+            RowName(g_plan.rows[static_cast<size_t>(high)].tbid, g_plan.rows[static_cast<size_t>(high)].rank),
+            way > 0 ? "down" : "up",
+            sent ? (way > 0 ? "one more Down" : "one more Up") : "no press (the game's window is not in front)");
+    }
+}
+
+// Every image (game thread): the rows' places and the cursor while the title is up.
+void RowsTick(uint64_t now, bool title) {
+    std::lock_guard lock(g_mutex);
+    if (!title) {
+        if (!g_rowsSeen.empty() || g_plan.built) {
+            g_rowsSeen.clear();
+            g_plan = Plan{};
+        }
+        return;
+    }
+    const bool on = g_on.load(std::memory_order_relaxed);
+    if (!on) {
+        if (g_plan.moved && !g_plan.off) {
+            ApplyPlan(true);
+            g_plan.off = true;
+            Log("mainmenu: rows: main_menu.txt is gone: the rows are back where the game put them");
+        }
+        return;
+    }
+    if (!g_plan.built) {
+        if (g_rowsSeen.empty() || now - g_lastRowSeen < kRowsSettleMs) return;
+        BuildPlan();
+    }
+    if (g_settings.collapse || g_settings.corner) ApplyPlan(false);
+    SkipTick(now);
+}
+
+// --- The game's load ---------------------------------------------------------------------------
+
+// A request of kind 2..6 (new game, load, save) in the flow's queue. `known`: it could be read.
+bool LoadQueued(bool* known) {
+    *known = false;
+    const uintptr_t flow = g_flow.load(std::memory_order_relaxed);
+    uintptr_t list = 0;
+    int32_t count = 0;
+    if (!flow || !ReadAt(flow + kFlowRequests, &list) || !ReadAt(flow + kFlowCount, &count) ||
+        count < 0 || count > 256 || (count > 0 && list < 0x10000)) {
+        return false;
+    }
+    *known = true;
+    for (int32_t i = 0; i < count; ++i) {
+        uintptr_t request = 0;
+        int32_t kind = 0;
+        if (ReadAt(list + 8 * static_cast<uintptr_t>(i), &request) &&
+            ReadAt(request + kRequestKind, &kind) && IsLoadKind(kind)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The newest save of the one player who has saves: Documents\Ghost of Tsushima DIRECTOR'S
+// CUT\<steam id>\ (auto.sav, manual_NNNN.sav). -1 with `why` when it is not clear.
+int NewestSave(std::string* name, std::string* folderText, const char** why) {
+    PWSTR docs = nullptr;
+    std::wstring root;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs)) && docs) {
+        root = std::wstring(docs) + L"\\Ghost of Tsushima DIRECTOR'S CUT\\";
+    }
+    if (docs) CoTaskMemFree(docs);
+    if (root.empty()) {
+        *why = "the Documents folder is not known";
+        return -1;
+    }
+    int found = 0, slot = -1;
+    WIN32_FIND_DATAW user{};
+    HANDLE users = FindFirstFileW((root + L"*").c_str(), &user);
+    if (users == INVALID_HANDLE_VALUE) {
+        *why = "the game's save folder is not there";
+        return -1;
+    }
+    do {
+        if (!(user.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || user.cFileName[0] == L'.') continue;
+        std::vector<SaveFile> files;
+        WIN32_FIND_DATAW f{};
+        const std::wstring dir = root + user.cFileName + L"\\";
+        HANDLE h = FindFirstFileW((dir + L"*.sav").c_str(), &f);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        do {
+            if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            char narrow[MAX_PATH] = {};
+            WideCharToMultiByte(CP_UTF8, 0, f.cFileName, -1, narrow, sizeof(narrow), nullptr, nullptr);
+            SaveFile s;
+            s.name = narrow;
+            s.writeTime = (static_cast<uint64_t>(f.ftLastWriteTime.dwHighDateTime) << 32) |
+                          f.ftLastWriteTime.dwLowDateTime;
+            files.push_back(s);
+        } while (FindNextFileW(h, &f));
+        FindClose(h);
+        std::string newest;
+        const int s = NewestSlot(files, &newest);
+        if (s < 0) continue;
+        ++found;
+        slot = s;
+        *name = newest;
+        char folder[MAX_PATH] = {};
+        WideCharToMultiByte(CP_UTF8, 0, user.cFileName, -1, folder, sizeof(folder), nullptr, nullptr);
+        *folderText = folder;
+    } while (FindNextFileW(users, &user));
+    FindClose(users);
+    if (found == 0) {
+        *why = "no auto.sav or manual_NNNN.sav";
+        return -1;
+    }
+    if (found > 1) {
+        *why = "saves of more than one player: which is this one's is not known";
+        return -1;
+    }
+    return slot;
+}
+
+bool CallQueueLoad(int slot) {
+    const uintptr_t flow = g_flow.load(std::memory_order_relaxed);
+    g_ourLoad.store(true, std::memory_order_relaxed);
+    bool ok = true;
+    __try {
+        g_queueLoad(reinterpret_cast<void*>(flow), slot);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ok = false;
+    }
+    g_ourLoad.store(false, std::memory_order_relaxed);
+    return ok;
+}
+
+// Every load request the game queues (+0x525BB0's entry): the slot, and whose it is.
+void OnQueueLoad(safetyhook::Context& ctx) {
+    const int slot = static_cast<int>(static_cast<uint32_t>(ctx.rdx));
+    if (slot == -1) return;
+    Log("mainmenu: the game queues a load: slot %d (%s.sav)%s", slot, SaveNameOfSlot(slot).c_str(),
+        g_ourLoad.load(std::memory_order_relaxed)
+            ? ", the mod's auto-continue"
+            : ", the game's own (the title's Continue or Load Game)");
+}
+
+// The rel32 target of the instruction at `rva` whose displacement is at `rva + at` and which
+// ends at `rva + end`.
+bool Rel32Target(uintptr_t rva, size_t at, size_t end, uintptr_t* target) {
+    int32_t rel = 0;
+    if (!ReadAt(Base() + rva + at, &rel)) return false;
+    *target = rva + end + static_cast<intptr_t>(rel);
+    return true;
+}
+
+// The native path's checks; the hook that logs the game's own load requests (g_mutex not held).
+void InstallLoad() {
+    uint8_t native[14] = {}, thunk[12] = {}, newGame[12] = {};
+    uintptr_t toThunk = 0, flow = 0, toQueue = 0, flowNewGame = 0;
+    const bool nativeOk = Copy(Base() + kUserLoadSlotNative, native, sizeof(native)) &&
+                          native[0] == 0x8B && native[1] == 0x12 && native[2] == 0x48 &&
+                          native[3] == 0x8D && native[4] == 0x0D && native[9] == 0xE9 &&
+                          Rel32Target(kUserLoadSlotNative, 10, 14, &toThunk) && toThunk == kLoadSlotThunk;
+    const bool thunkOk = Copy(Base() + kLoadSlotThunk, thunk, sizeof(thunk)) && thunk[0] == 0x48 &&
+                         thunk[1] == 0x8D && thunk[2] == 0x0D && thunk[7] == 0xE9 &&
+                         Rel32Target(kLoadSlotThunk, 3, 7, &flow) &&
+                         Rel32Target(kLoadSlotThunk, 8, 12, &toQueue) && toQueue == kQueueLoadSlot;
+    const bool sameFlow = Copy(Base() + kNewGameThunk, newGame, sizeof(newGame)) && newGame[0] == 0x48 &&
+                          newGame[1] == 0x8D && newGame[2] == 0x0D &&
+                          Rel32Target(kNewGameThunk, 3, 7, &flowNewGame) && flowNewGame == flow;
+    const bool queueOk = Same(kQueueLoadSlot, kQueueLoadSlotCode, sizeof(kQueueLoadSlotCode));
+    const bool requestOk = Same(kGetRequestAt, kGetRequestCode, sizeof(kGetRequestCode));
+    const bool pendingOk = Same(kLoadPendingAt, kLoadPendingCode, sizeof(kLoadPendingCode));
+    if (!(nativeOk && thunkOk && sameFlow && queueOk && requestOk && pendingOk)) {
+        Log("mainmenu: the game's load is NOT used (UserLoadSlot +0x%X %s, its thunk +0x%X %s, the "
+            "flow %s, QueueLoadSlot +0x%X %s, the request +0x%X %s, the queue +0x%X %s): "
+            "auto-continue presses the confirm",
+            static_cast<unsigned>(kUserLoadSlotNative), nativeOk ? "matches" : "DIFFERS",
+            static_cast<unsigned>(kLoadSlotThunk), thunkOk ? "matches" : "DIFFERS",
+            sameFlow ? "matches" : "DIFFERS", static_cast<unsigned>(kQueueLoadSlot),
+            queueOk ? "matches" : "DIFFERS", static_cast<unsigned>(kGetRequestAt),
+            requestOk ? "matches" : "DIFFERS", static_cast<unsigned>(kLoadPendingAt),
+            pendingOk ? "matches" : "DIFFERS");
+        return;
+    }
+    g_flow.store(Base() + flow, std::memory_order_relaxed);
+    g_queueLoad = reinterpret_cast<QueueLoadFn>(Base() + kQueueLoadSlot);
+    g_loadHook = safetyhook::create_mid(reinterpret_cast<void*>(Base() + kQueueLoadSlot), &OnQueueLoad);
+    Log("mainmenu: the game's load is there: UserLoadSlot +0x%X -> QueueLoadSlot +0x%X on the flow "
+        "+0x%llX (log of the game's own load requests: %s)",
+        static_cast<unsigned>(kUserLoadSlotNative), static_cast<unsigned>(kQueueLoadSlot),
+        static_cast<unsigned long long>(flow), g_loadHook ? "on" : "NOT, the hook failed");
+}
+
 // Presses the confirm once: the virtual pad's A in VR, else the key (flat), and only into the
 // game's own window.
 bool PressConfirm(ConfirmKey key, const char** how) {
@@ -334,14 +915,56 @@ void AutoTick(uint64_t now, bool title) {
         const uint32_t ago = static_cast<uint32_t>(now) - info.dwTime;
         lastInput = ago < now ? now - ago : 0;
     }
+    bool queueKnown = false;
+    const bool queued = LoadQueued(&queueKnown);
     std::lock_guard lock(g_mutex);
     if (g_autoState.finished) return;
     const int before = g_autoState.pressed;
     const AutoStep step = AutoNext(g_auto, &g_autoState, now, title,
-                                   g_gameplaySeen.load(std::memory_order_relaxed), lastInput);
+                                   g_gameplaySeen.load(std::memory_order_relaxed), lastInput, queued);
     if (step == AutoStep::Done) {
-        Log("mainmenu: auto-continue: done (%s; %d press%s)", g_autoState.why, g_autoState.pressed,
-            g_autoState.pressed == 1 ? "" : "es");
+        Log("mainmenu: auto-continue: done (%s; %d tr%s)", g_autoState.why, g_autoState.pressed,
+            g_autoState.pressed == 1 ? "y" : "ies");
+    } else if (step == AutoStep::Press && g_auto.how != AutoHow::Input && !g_nativeTried) {
+        // The game's own load of the newest save, once a launch, on the game's thread (this is
+        // called from the main view's SetPose, as the cutscene skip's clock is).
+        g_nativeTried = true;
+        const char* why = "";
+        std::string name, folder;
+        int slot = -1;
+        if (!g_queueLoad) {
+            why = "its checks failed (above)";
+        } else if (!queueKnown) {
+            why = "the game's queue cannot be read";
+        } else if (queued) {
+            why = "a load is queued already";
+        } else if ((slot = NewestSave(&name, &folder, &why)) >= 0) {
+            const bool called = CallQueueLoad(slot);
+            bool known = false;
+            if (called && LoadQueued(&known)) {
+                g_autoState.finished = true;
+                g_autoState.why = "the game's own load is queued";
+                Log("mainmenu: auto-continue: Continue on the title for %.1f s: the game's load of "
+                    "slot %d (%s, the newest save of player %s) is queued (how %s)",
+                    (now - g_autoState.continueAt) / 1000.0, slot, name.c_str(), folder.c_str(),
+                    HowText(g_auto.how));
+                return;
+            }
+            why = called ? "the request did not show in the game's queue" : "the call faulted";
+        }
+        Log("mainmenu: auto-continue: the game's own load is not used (%s)%s", why,
+            g_auto.how == AutoHow::Native ? "; nothing is pressed (how native)"
+                                          : "; the confirm is pressed instead");
+        if (g_auto.how == AutoHow::Native) {
+            g_autoState.finished = true;
+            g_autoState.why = "the game's load could not be used";
+            return;
+        }
+        const char* how = "";
+        const bool sent = PressConfirm(g_auto.key, &how);
+        if (!sent) g_autoState.pressed = before;
+        Log("mainmenu: auto-continue: Continue on the title for %.1f s: confirm %s (try %d of %d)",
+            (now - g_autoState.continueAt) / 1000.0, how, g_autoState.pressed, g_auto.presses);
     } else if (step == AutoStep::Press) {
         const char* how = "";
         const bool sent = PressConfirm(g_auto.key, &how);
@@ -387,6 +1010,42 @@ void OnLayout(safetyhook::Context& ctx) {
     bool seen = false;
     for (const std::string& k : g_seen) seen = seen || k == key;
     if (!seen && g_seen.size() < 256) g_seen.push_back(key);
+    if (IsTitleRow(tbid)) {
+        // The row for the rows' places and the cursor (RowsTick).
+        // Only the title's list: row -> list -> the type 0x46 menu. The pause menu's Options is
+        // laid out on the title too (bout 190), under other parents; it is not a title row.
+        uintptr_t row = 0, list = 0, menu = 0;
+        if (Copy(box + kParent, &row, sizeof(row)) && row >= 0x10000 && VtableIs(row, kRowVtable) &&
+            ReadAt(row + kParent, &list) && VtableIs(list, kRowVtable) && ReadAt(list + kParent, &menu) &&
+            VtableIs(menu, kMenuVtable)) {
+            RowSeen* seenRow = nullptr;
+            for (RowSeen& r : g_rowsSeen) {
+                if (r.box == box || RowRank(r.tbid) == RowRank(tbid)) seenRow = &r;
+            }
+            if (seenRow && (seenRow->box != box || seenRow->row != row)) {
+                g_rowsSeen.clear();  // a new title menu: built again
+                g_plan = Plan{};
+                seenRow = nullptr;
+            }
+            if (!seenRow && g_rowsSeen.size() < 8) {
+                g_rowsSeen.push_back(RowSeen{});
+                seenRow = &g_rowsSeen.back();
+            }
+            if (seenRow) {
+                const bool changed = seenRow->blanked != (d.action == Action::Hide) || seenRow->box != box;
+                seenRow->tbid = tbid;
+                seenRow->box = box;
+                seenRow->row = row;
+                seenRow->blanked = d.action == Action::Hide;
+                g_lastRowSeen = now;
+                if (changed && g_plan.built) {
+                    // The plan again, with this row (the old places given back first).
+                    if (g_plan.moved && !g_plan.off) ApplyPlan(true);
+                    g_plan = Plan{};
+                }
+            }
+        }
+    }
     switch (d.action) {
         case Action::Rename: ctx.r8 = reinterpret_cast<uintptr_t>(Keep(d.to)); break;
         case Action::Hide: ctx.r8 = reinterpret_cast<uintptr_t>(kBlank); break;
@@ -452,6 +1111,7 @@ void Install() {
     Log("mainmenu: hook on the text boxes' layout +0x%X %s",
         static_cast<unsigned>(kHookAt),
         g_hook ? "ready" : "NOT (the hook failed); the menu is left as the game has it");
+    InstallLoad();
 }
 
 std::string ReadFile(const std::wstring& path, bool* there) {
@@ -469,6 +1129,7 @@ void NoteImage(bool gameplay, bool menu) {
     if (g_ready.load(std::memory_order_relaxed)) {
         const bool title = OnTitle(now) && !g_gameplaySeen.load(std::memory_order_relaxed);
         if (g_on.load(std::memory_order_relaxed)) WatchTick(now, OnTitle(now));
+        RowsTick(now, OnTitle(now));
         AutoTick(now, title);
     }
     if (!menu) return;
@@ -492,6 +1153,10 @@ void ReadSwitch(const std::wstring& dir) {
         Log("mainmenu: rules (main_menu.txt): %zu, labels logged %s%s; %d lines not understood",
             s.rules.size(), s.log ? "all" : "only the changed ones",
             s.probe ? ", probe on (the title rows' memory)" : "", bad);
+        Log("mainmenu: rows: blanked rows %s, the cursor %s, Options %s (%.0f, %.0f)",
+            s.collapse ? "taken out (the rest moved up)" : "left in place",
+            s.skip ? "steps past blanked rows" : "may land on blanked rows",
+            s.corner ? "in the corner at pixel" : "in its row, not at", s.cornerX, s.cornerY);
         for (const Rule& r : s.rules) {
             if (r.action == Action::Rename) {
                 Log("mainmenu:   \"%s\" -> \"%s\"%s%s%s", r.label.c_str(), r.to.c_str(),
@@ -517,9 +1182,10 @@ void ReadSwitch(const std::wstring& dir) {
         int bad = 0;
         const AutoSettings a = ParseAuto(autoText, &bad);
         Log("mainmenu: auto-continue (auto_continue.txt): %.1f s after Continue shows, up to %d "
-            "tr%s %.1f s apart, %s in flat (the pad's A in VR); %d lines not understood",
+            "tr%s %.1f s apart, %s in flat (the pad's A in VR), how %s (the game's own load of "
+            "the newest save first, unless input); %d lines not understood",
             a.delayMs / 1000.0, a.presses, a.presses == 1 ? "y" : "ies", a.gapMs / 1000.0,
-            KeyText(a.key), bad);
+            KeyText(a.key), HowText(a.how), bad);
         std::lock_guard lock(g_mutex);
         g_auto = a;
     }

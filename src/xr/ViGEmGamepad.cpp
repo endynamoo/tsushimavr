@@ -204,6 +204,7 @@ std::atomic<uint64_t> g_releaseLbUntil{0};
 std::atomic<uint64_t> g_holdYUntil{0};
 std::atomic<uint64_t> g_releaseYUntil{0};
 std::atomic<uint64_t> g_pressUpUntil{0};
+std::atomic<uint64_t> g_pressDownUntil{0};
 std::atomic<uint64_t> g_pressRightUntil{0};
 std::atomic<uint64_t> g_pressRtUntil{0};
 std::atomic<uint64_t> g_stickRightFrom{0};  // the sheathe gesture's right stick
@@ -212,6 +213,10 @@ std::atomic<uint64_t> g_stickRightUntil{0};
 
 void PressDpadUp(unsigned ms) {
     g_pressUpUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+}
+
+void PressDpadDown(unsigned ms) {
+    g_pressDownUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
 }
 
 void PressDpadRight(unsigned ms) {
@@ -323,6 +328,9 @@ void Update(const GamepadState& state) {
     // while the sword is put away: the standoff's is meant for the game.
     if (GetTickCount64() < g_pressUpUntil.load(std::memory_order_relaxed)) {
         effective.dpadUp = true;
+    }
+    if (GetTickCount64() < g_pressDownUntil.load(std::memory_order_relaxed)) {
+        effective.dpadDown = true;  // the title menu's row skip (MainMenu.h)
     }
     if (GetTickCount64() < g_pressRightUntil.load(std::memory_order_relaxed)) {
         effective.dpadRight = true;  // the blade wipe's clean (BladeWipe.h)
