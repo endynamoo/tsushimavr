@@ -46,6 +46,7 @@ Press L3 at anything janky. Say "check notes" when you jump out.
 - Reins drop to the neck: the probe finds where the game ties the rein to Jin's hand.
 - True cutscene jump: all three research angles came up empty.
 - Unaware enemies are invisible to the mod (standoffs, assassinations).
-- Resolve and dismemberment offsets not found yet.
+- Dismemberment not found yet. Resolve found statically (Jin `+0x43A4`, 2026-12-06): confirm it
+  in the game (a heal logs `resolve: Jin's Resolve a -> b`), then `infinite_resolve.txt`.
 - Native stereo and game depth: researched, not merged.
 - Head and helmet check (the RC1 note).

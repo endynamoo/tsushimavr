@@ -1660,6 +1660,69 @@ and 200 to 203. Used by `quiver_mesh.txt` (`src/game/QuiverMesh.h`, `CameraProbe
   were the first usable entries. It is not the bow's arrow kind.
 - **The "Hide bow and quiver" option** is the byte `+0x1CF5301` (`hide_bow_quiver`, saved at
   `+0x5548C6`) [static]; the mod only logs it.
+## Jin's Resolve (2026-12-06, static)
+
+All [static], from build v1053.9.1110.1020 (capstone on a copy of the exe); not seen in the game
+yet. Used by `infinite_resolve.txt` (`src/game/InfiniteResolve.h`, `InfiniteResolveGame.cpp`)
+and Mushin's cost (`mushin.txt`, `Mushin.h` `kResolveAtDefault`). Signatures `ResolveSet`,
+`ResolveSetStore`, `ResolveAdjust`, `ResolveCurrent`, `ResolveMax`, `ReviveCost` in
+[SIGNATURES.md](SIGNATURES.md).
+
+- **The game calls Resolve the "ultimate".** The hero's script natives (registrar
+  `+0xE7070`, descriptors from `+0x1862068`): `FILL_ULTIMATE_BAR`, `CLEAR_ULTIMATE_BAR`,
+  `ADJUST_ULTIMATE_CHARGES`, `ULTIMATE_CHARGES_CUR`, `ULTIMATE_CHARGES_MAX`, `ULTIMATE_COST`,
+  then `REVIVE_SELF_COST` further on. The "shift by one" holds here too (the function or
+  property getter stored with a name is the previous name's): `FILL_` is `+0xCEAEE0` (jumps to
+  the fill `+0x8EAB40`), `CLEAR_` `+0xCF8560` (the clear `+0x8E5B20`), `ADJUST_` `+0xCEABC0`
+  (the adjust `+0x8E28E0`, the float delta from the script), `_CUR` the getter `+0x8EB250`,
+  `_MAX` the getter `+0x8EB310`, `ULTIMATE_COST` `+0xCF91C0` (`+0x8E6E10`: a cost times the
+  hero's stat 98 when that is above 0). The hero ability 0x8F (the ability names at
+  `.data +0x17CB3F0`) is `InfiniteUltimate`, and 0x8C `WoundedHeal`.
+- **Where it lives.** A float on the hero (Jin, `[+0x34DBC30]`) at **`+0x43A4`**, in Resolve
+  units (one per segment; the gains are 0.5 to 3). His most is **3 + the float `+0x4644`**:
+  the hero's stats are floats at `+0x43A8 + 4 * stat` (the names' pointers at
+  `.data +0x17C57A0`, where `RangedNotConsumeChance` is 148 as above), and `+0x4644` is stat 167,
+  `SamuraiMeterAmount`. `+0x8EB310`: `call +0x846CE0; movss xmm0, [rbx+0x4644]; addss xmm0,
+  [+0x13B12B0]` (3.0). `+0x8EB250` returns `+0x43A4`, or the most when the hero has
+  `InfiniteUltimate`. A copy is kept in the save's inventory: the float at `+0x1CF52B0 + bank`
+  (the bank of "Arrows, darts and bombs": `+0xC50`, `+0x2F40` or `+0x4AE0`, before the craft
+  counts at `+8`), written by `+0x52FDB0`; a reset (`+0x527A70`) sets the third bank's to 3.0
+  (`+0x527AEF`) and Jin's through the set below. **Confidence:
+  high** (one setter, the getters and the max agree; the stat index agrees with the safe fall,
+  below); not read in the game yet.
+- **The one setter**, `+0x8FB680(hero, new, reason, flag, delta)`: reads the old value
+  (`+0x8FB6A2`), stores the new one (`+0x8FB6AD`, `movss [rcx+0x43A4], xmm1`), and for the
+  local hero copies it to the save (`+0x52FDB0`) and tells the HUD (event 0xF0, `+0x8FB85A`).
+  Every write of `+0x43A4` in the code is this store, a constructor's (`+0x8DF038`) or another
+  class's -1 (`+0x4DC120`). Its eight callers: the adjust (`+0x8E2A97`), the clear
+  (`+0x8E5B48`), the fill (`+0x8EAB96`), the set `+0x8FB650` (`+0x8FB66E`; called by the new
+  game `+0x527AF9` and a network copy `+0xB33BFE`), the load from the save `+0x8E20F0`
+  (`+0x8E2330`, clamped to 0..most), a copy from an old hero to a new one (`+0x8F6881`), the most
+  changing (`+0x8F77B5`: stat 167 set, the same share kept) and the safe fall (`+0x90672C`).
+- **The spends** (the heal, the revive, the Ghost weapons and techniques) are the game's
+  scripts: no native code lowers Resolve but the adjust, the clear and the set. The adjust
+  `+0x8E28E0(hero, delta, reason, flag)`: a negative delta is made 0 when the hero has
+  `InfiniteUltimate`; a positive one is times (1 + stat 217 `UltimateGainScaleAll`, `+0x470C`)
+  and, when `+0x59A960` says so, a factor from `+0x5616A0`; the result is clamped to 0..max(old, most) and set. Its native
+  callers: `+0xBE07C3` (a gain of stat 55, `FearSnappedMeterAmount`), `+0xCC5CF1` (gains of
+  0.5, 1, 2 or 3), and the script native `+0xCEABC0` (the spends and the other gains: kills,
+  parries, by `STAT_VALUE` of `ParryMeterAmount`, `MeleeMeterAmount` and the rest).
+- **The revive.** `+0x8FBA1C` and `+0x8FBB0B` offer the wounded revive when Jin has
+  `WoundedHeal` (not ability 0x103) and `ULTIMATE_CHARGES_CUR` is at least `+0x8E6E60`: 1, 2,
+  3 or 3 by the difficulty (the table `+0x1214E10`, the index from `+0x51F3A0`), times stat 98
+  when set. So "PRESS (+) TO SPEND 3 RESOLVE TO REVIVE" is the hard difficulties' 3. The spend
+  itself is the script's.
+- **The grants.** Natively only the safe fall (`+0x906576` to `+0x90672C`, an inlined adjust of
+  stat 166 `SafeFallResolveAmount`, reason `0x2C2C4CA3AABF02`) and the two adjust callers above;
+  the rest through the script's `ADJUST_ULTIMATE_CHARGES`.
+- **The mod's hook** (`infinite_resolve.txt`): `+0x8FB6AD`, the store, where rcx = rbx = the
+  hero, xmm1 = the new value, xmm6 = the old, r8 = the reason. While on, Jin's new value is
+  raised to his most, so every spend leaves it full. The bytes from `+0x8FB69F` (`mov r14, r8`)
+  through the store, the whole of `+0x8EB310` and the 3.0 at `+0x13B12B0` are checked; the hook
+  is made at the start, file or not, and logs Jin's changes (200 lines a session). The control
+  thread writes the most to `+0x43A4` when it is lower (a load, the switch just on); the HUD may
+  show the old count until the game's next change. Granting `InfiniteUltimate` would be the
+  game's own way, but the abilities may be rebuilt each frame (not looked into).
 
 ## A thrown ammo's velocity and gravity (2026-12-03, bout 68)
 

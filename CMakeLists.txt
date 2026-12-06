@@ -34,6 +34,7 @@ add_library(tsushimavr SHARED
     src/game/StandoffProbe.cpp
     src/game/Mushin.cpp
     src/game/MushinLayers.cpp
+    src/game/InfiniteResolveGame.cpp
     src/game/Standoff.cpp
     src/game/MoreAttackers.cpp
     src/game/WaveTrace.cpp
@@ -1080,6 +1081,18 @@ add_executable(infinite_arrows_selftest tests/infinite_arrows_selftest.cpp)
 target_include_directories(infinite_arrows_selftest PRIVATE src)
 target_compile_options(infinite_arrows_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(infinite_arrows_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for infinite_resolve.txt: what the Resolve setter's hook stores, the top-up,
+# and the checked bytes. Run:
+#   build\bin\infinite_resolve_selftest.exe
+add_executable(infinite_resolve_selftest tests/infinite_resolve_selftest.cpp)
+target_include_directories(infinite_resolve_selftest PRIVATE src)
+target_compile_options(infinite_resolve_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(infinite_resolve_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

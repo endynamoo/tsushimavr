@@ -194,6 +194,53 @@ the arrows and arrow count". `quiver_mesh.txt`, on by default (`src/game/QuiverM
 - `gadget_counts_selftest` (new, 47 checks): the path on this build's bytes and a moved copy,
   other bytes anywhere along it, the signature, unknown means shown, and when the counts are
   logged. `CraftCountGet` and `CraftBankGet` added to `docs/SIGNATURES.md`.
+### Infinite Resolve, and where the game keeps Resolve (not tried in the game yet)
+
+- **Jin's Resolve is found** (static, build v1053.9.1110.1020; docs/RE-NOTES.md "Jin's
+  Resolve"). The game calls it the "ultimate": a float on Jin at `+0x43A4`, in Resolve units;
+  his most is 3 plus his stat 167 (`+0x4644`). One setter, `+0x8FB680`, makes every change:
+  the spends (the heal, the revive, the Ghost weapons and techniques, all from the game's
+  scripts through `ADJUST_ULTIMATE_CHARGES`, the adjust `+0x8E28E0`), the gains (kills,
+  parries, a safe fall) and the load from the save. The revive's offer needs 1, 2 or 3 by the
+  difficulty (`+0x8E6E60`): the "SPEND 3 RESOLVE TO REVIVE" prompt. The mod's old Resolve probe
+  only compared Jin's first 0x4000 bytes, which is why it could not find it.
+- **`infinite_resolve.txt`** (a development switch, off without the file, in the uninstall
+  script): Jin's Resolve stays at its maximum. A hook on the setter's store (`+0x8FB6AD`)
+  raises Jin's new value to his most, so nothing spends it and any change fills it; twice a
+  second the control thread also writes the most when it finds less (after a load, or when the
+  switch just turned on; the HUD may show the old count until the game's next change). The hook
+  goes in only if the setter's bytes, the maximum's getter and its 3.0 match; it logs Jin's
+  Resolve changes with or without the file (`resolve: Jin's Resolve a -> b of most`).
+- **Mushin costs Resolve now** (the owner's design): `resolve` (1) outside standoffs, read and
+  spent at Jin `+0x43A4` when the game's code matched at the start, free while
+  `infinite_resolve.txt` is on. `resolve at <hex>` in `mushin.txt` still overrides the place;
+  `resolve 0` makes it free. Its spend is written straight to Jin, so the HUD follows at the
+  game's next change. The Resolve probe now compares 0x4800 bytes.
+- Six new signatures (`ResolveSet`, `ResolveSetStore`, `ResolveAdjust`, `ResolveCurrent`,
+  `ResolveMax`, `ReviveCost`). `src/game/InfiniteResolve.h` (pure, `infinite_resolve_selftest`:
+  37 checks) and `src/game/InfiniteResolveGame.cpp`; `mushin_selftest` checks the new default.
+
+### Straight to the title menu: the boot movie is skipped (not tested in the game yet)
+
+- **Everything before the title was one 24 s movie**, `movies/cutscene/splash_pc.webm`:
+  "Sony Interactive Entertainment presents", the blue PlayStation montage, the PlayStation
+  Studios logo, Sucker Punch and Nixxes. There is no health or epilepsy notice on PC, no intro
+  or attract video, and no launch argument or config key for it (docs/MAIN-MENU.md, "Straight
+  to the title").
+- **The mod now skips it in the boot.** The game's boot state machine (`SetState` at
+  `+0x5A2230`) is sent from BeginSound to WaitAllSound instead of SplashMovie, so the movie
+  is never made. The sound, trophies and KickStarter waits and the title warp run as the game
+  has them. No game file is touched. The hook goes in only if the bytes match: SetState, its
+  jump table, the movie's entry, BeginSound's call and the state names. If they differ, the
+  splash plays.
+- **On with no file.** `off` in `skip_splash.txt` (a development switch, in the uninstall
+  script) plays the splash again. Safe mode plays it too.
+- **Every boot is logged** with its states and the seconds since the launch
+  (`splash: boot state Finalize at N s ...`). Measured with the splash: the title at 32 s
+  after the ASI is in. Expected now: about 8 to 12 s.
+- `src/game/SplashSkip.h` (pure, `splash_skip_selftest`: 54 checks) and
+  `src/game/SplashSkipGame.cpp`. `launcher_selftest` checks the switch is a development
+  switch, is read by the mod and is removed by the uninstall.
 
 ### The bow: the game's own shot ends the draw, grabs meant for the sword stay the sword's, the first nock is laid at once (not tested in the headset yet)
 

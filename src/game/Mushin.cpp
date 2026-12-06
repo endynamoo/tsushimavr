@@ -14,6 +14,7 @@
 #include "game/CutsceneSkipGame.h"
 #include "game/CameraProbe.h"
 #include "game/GameSound.h"
+#include "game/InfiniteResolveGame.h"
 #include "game/Mushin.h"
 #include "game/MushinLayers.h"
 #include "game/MushinWind.h"
@@ -30,8 +31,9 @@ constexpr uintptr_t kLocalHero = 0x34DBC30;  // Jin (StandoffWatch.h)
 // Flags older than this are not believed: the pose job stopped calling Drive.
 constexpr uint64_t kStaleMs = 200;
 constexpr int kMostFoes = 48;
-// The Resolve probe: Jin's first bytes, before a heal (D-pad down) and this long after.
-constexpr size_t kProbeBytes = 0x4000;
+// The Resolve probe: Jin's first bytes, before a heal (D-pad down) and this long after. Past
+// +0x43A4, where the static search found Resolve (docs/RE-NOTES.md "Jin's Resolve").
+constexpr size_t kProbeBytes = 0x4800;
 constexpr uint64_t kProbeAfterMs = 1500;
 
 std::mutex g_settingsLock;
@@ -349,9 +351,10 @@ void WindBurst(float strength) {
                                       "in? Without it the game's wind is not changed)");
 }
 
-// Resolve at Jin + `at` (mushin.txt "resolve at"), a float or an int32. False if not known.
+// Resolve at Jin + `at` (the game's place, or mushin.txt "resolve at"), a float or an int32.
+// False if not known: the game's place only when its code matched at the start.
 bool ReadResolve(uintptr_t jin, const Settings& s, float* value) {
-    if (!jin || !s.resolveAt) {
+    if (!jin || !s.resolveAt || (!s.resolveAtGiven && !infiniteresolve::PlaceKnown())) {
         return false;
     }
     if (s.resolveInt) {
@@ -368,6 +371,8 @@ bool ReadResolve(uintptr_t jin, const Settings& s, float* value) {
     return true;
 }
 
+// Written straight to Jin: the game's HUD and the save's copy follow at the game's next change
+// of Resolve (its setter, +0x8FB680, is the game thread's; docs/MUSHIN.md "Resolve").
 bool SpendResolve(uintptr_t jin, const Settings& s, float amount) {
     float have = 0.0f;
     if (!(amount > 0.0f) || !ReadResolve(jin, s, &have)) {
@@ -464,16 +469,18 @@ void SetSettings(bool exists, const std::string& text) {
         was.lightning != s.lightning || was.lightningEvery != s.lightningEvery ||
         (s.on && (was.slow != s.slow || was.timeMs != s.timeMs || was.cooldownMs != s.cooldownMs ||
                   was.damage != s.damage || was.resolve != s.resolve ||
-                  was.resolveAt != s.resolveAt || was.resolveInt != s.resolveInt ||
+                  was.resolveAt != s.resolveAt || was.resolveAtGiven != s.resolveAtGiven ||
+                  was.resolveInt != s.resolveInt ||
                   was.resolveProbe != s.resolveProbe || was.reach != s.reach ||
                   was.dash != s.dash || was.tag != s.tag))) {
         char resolve[96];
-        if (s.resolveAt) {
-            std::snprintf(resolve, sizeof(resolve), "%.1f Resolve (Jin +0x%X, %s)", s.resolve,
-                          s.resolveAt, s.resolveInt ? "int" : "float");
+        if (s.resolveAt && (s.resolveAtGiven || infiniteresolve::PlaceKnown())) {
+            std::snprintf(resolve, sizeof(resolve), "%.1f Resolve (Jin +0x%X, %s%s)", s.resolve,
+                          s.resolveAt, s.resolveInt ? "int" : "float",
+                          s.resolveAtGiven ? ", mushin.txt's" : "");
         } else {
             std::snprintf(resolve, sizeof(resolve),
-                          "free (Resolve not known yet: \"resolve at <hex>\" sets it)");
+                          "free (Resolve not known on this build: \"resolve at <hex>\" sets it)");
         }
         char toggleText[64];
         if (s.toggle) {
@@ -655,8 +662,10 @@ void Drive(uintptr_t base, const Hands& hands) {
     in.dead = realhit::JinIsDead() || realhit::JinIsDowned();
     in.standoff = standoff;
     float resolve = 0.0f;
-    // In a standoff the kick is free (its own path); elsewhere it costs Resolve when known.
-    in.resolveKnown = !standoff && ReadResolve(jin, s, &resolve);
+    // In a standoff the kick is free (its own path); elsewhere it costs Resolve when known, and
+    // nothing while infinite_resolve.txt keeps Resolve full.
+    const bool infinite = infiniteresolve::On();
+    in.resolveKnown = !standoff && !infinite && ReadResolve(jin, s, &resolve);
     in.unlocked = g_unlocked.load(std::memory_order_relaxed);
     in.resolve = resolve;
     in.struck = g_struck.exchange(false, std::memory_order_relaxed);
@@ -668,11 +677,17 @@ void Drive(uintptr_t base, const Hands& hands) {
         const bool spent = out.spend > 0.0f && SpendResolve(jin, s, out.spend);
         xr::CuePulse(1.0f, 220);  // deep, both hands
         char cost[80] = "free (Resolve not known)";
-        if (spent) {
+        if (standoff) {
+            std::snprintf(cost, sizeof(cost), "free (a standoff)");
+        } else if (infinite) {
+            std::snprintf(cost, sizeof(cost), "free (infinite_resolve.txt)");
+        } else if (spent) {
             std::snprintf(cost, sizeof(cost), "%.1f Resolve spent (%.1f -> %.1f)", out.spend,
                           resolve, resolve - out.spend < 0.0f ? 0.0f : resolve - out.spend);
         } else if (out.spend > 0.0f) {
             std::snprintf(cost, sizeof(cost), "spending %.1f Resolve FAILED", out.spend);
+        } else if (!(s.resolve > 0.0f)) {
+            std::snprintf(cost, sizeof(cost), "free (resolve 0)");
         } else if (s.resolveAt) {
             std::snprintf(cost, sizeof(cost), "free (Resolve %.1f could not be read)", resolve);
         }

@@ -93,6 +93,7 @@
 #include "game/GadgetCounts.h"
 #include "game/InfiniteArrows.h"
 #include "game/QuiverMesh.h"
+#include "game/InfiniteResolveGame.h"
 #include "game/MoreAttackers.h"
 #include "game/MoreEnemies.h"
 #include "game/MoveView.h"
@@ -16980,6 +16981,19 @@ void ControlThread() {
                 }
             }
         }
+        // infinite_resolve.txt: Jin's Resolve stays at its maximum (InfiniteResolve.h): the
+        // setter's hook refuses every spend, and the top-up fills it after a load. Removed, it
+        // is spent again.
+        {
+            std::ifstream file(g_dir + L"infinite_resolve.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                std::getline(file, text, '\0');
+            }
+            infiniteresolve::SetFile(exists, text);
+            infiniteresolve::TopUp(g_mainImageBase);
+        }
         // arrow_deflect.txt: "<radius cm> <lead s> <perfect lead s> <swat cm/s> <perfect
         // cm/s>", each optional. The blade swatting at an arrow presses LB just before it
         // lands (ArrowPath.h).
@@ -17782,6 +17796,8 @@ void Start(const std::wstring& moduleDir) {
         g_arrowSpilledHook = {};
         Log("bow: the arrow counts NOT hooked (other bytes); infinite_arrows.txt does nothing");
     }
+    // Optional (infinite_resolve.txt): the game's Resolve setter (InfiniteResolveGame.h).
+    infiniteresolve::Install(reinterpret_cast<uintptr_t>(base));
     // Jin's gadget counts (torso_gadgets.txt): found now, so the log says it at the start.
     CountPath();
 
@@ -17918,6 +17934,7 @@ void Stop() {
     attackers::Remove();
     enemies::Remove();
     sneak::RemoveNotice();
+    infiniteresolve::Remove();
 }
 
 bool TopUpGadget(int item) {

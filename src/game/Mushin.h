@@ -19,7 +19,8 @@
 // (NativeDraw's thumb push), and the world slows to `slow` for `time` real seconds, through the
 // game's clock: one slot, the focus slot, that the standoff's kick shares (SlotOwner). The
 // player's hands and view stay real time. Outside a standoff it spends `resolve` of the game's
-// Resolve when that can be read, and waits `cooldown` before the next.
+// Resolve (Jin +0x43A4) when that can be read, none while infinite_resolve.txt is on, and waits
+// `cooldown` before the next.
 //
 // The strike: the first draw-cut in the focus (the drawn blade, the right hand fast) is the
 // Mushin strike: Jin dashes to the nearest enemy in front (PickDashTarget) as the game's move
@@ -46,6 +47,11 @@ inline constexpr float kDamageMost = 100.0f;
 inline constexpr uint64_t kToggleDebounceMs = 400;  // a toggle's kick, then not again so soon
 inline constexpr float kResolveDefault = 1.0f;  // the game's unit
 inline constexpr float kResolveMost = 10.0f;
+// Jin + this is his Resolve, a float in the game's units (InfiniteResolve.h kResolveAt,
+// docs/RE-NOTES.md "Jin's Resolve"; static, build v1053.9.1110.1020). Used only when the
+// game's code there matched at the start (infiniteresolve::PlaceKnown), unless mushin.txt
+// gives "resolve at" itself.
+inline constexpr uint32_t kResolveAtDefault = 0x43A4;
 inline constexpr float kReachDefault = 800.0f;  // cm: the dash goes this far
 inline constexpr float kReachLeast = 100.0f;
 inline constexpr float kReachMost = 2000.0f;
@@ -70,7 +76,8 @@ struct Settings {
     uint64_t cooldownMs = kCooldownDefaultMs;
     float damage = kDamageDefault;
     float resolve = kResolveDefault;  // spent outside standoffs, when Resolve can be read
-    uint32_t resolveAt = 0;           // Jin + this is Resolve (a float); 0: not known, free
+    uint32_t resolveAt = kResolveAtDefault;  // Jin + this is Resolve (a float)
+    bool resolveAtGiven = false;      // "resolve at <hex>" in the file (not the game's checked place)
     bool resolveInt = false;          // "resolve int": it is an int32 there
     bool resolveProbe = false;        // "resolve probe": log what a heal (D-pad down) changes
     float reach = kReachDefault;
@@ -164,7 +171,10 @@ inline Settings Parse(bool exists, const std::string& text) {
             if (v * 100.0 >= kReachLeast && v * 100.0 <= kReachMost) s.reach = static_cast<float>(v * 100.0);
         } else if (w == "resolve" && next && words[i + 1] == "at" && i + 2 < count) {
             uint64_t at = 0;
-            if (Hex(words[i + 2], &at) && at > 0 && at < 0x10000) s.resolveAt = static_cast<uint32_t>(at);
+            if (Hex(words[i + 2], &at) && at > 0 && at < 0x10000) {
+                s.resolveAt = static_cast<uint32_t>(at);
+                s.resolveAtGiven = true;
+            }
             i += 2;
         } else if (w == "resolve" && next && words[i + 1] == "int") {
             s.resolveInt = true;

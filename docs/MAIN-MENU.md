@@ -960,3 +960,51 @@ length is not known. The `splash: boot state ...` lines give the real numbers.
    again. The 24 s splash plays (`splash: straight to the title: off (skip_splash.txt says
    off) ...` and `boot state SplashMovie ... (the boot movie plays: 24 s)`). Then delete the
    file.
+1. Put `main_menu.txt` (empty) in the game folder, and no `auto_continue.txt` yet. Start the
+   game from the launcher and wait on the title.
+2. **Look:** START, LOAD GAME, QUIT GAME one under the other at the top left, no gaps, and a
+   small OPTIONS at the bottom right.
+3. **Down** 3 times, slowly, with short flicks of the stick (bout 195's way): Load Game, Quit
+   Game, Start. **One flick, one row**: Options is not a stop any more. **Up** 3 times: Quit
+   Game, Load Game, Start. Each flick lights the next shown row a moment (about 0.2 to 0.6 s)
+   after the stick is let go; Load Game to Quit Game lights OPTIONS in the corner for a moment
+   on the way. The highlight never stays on an empty place or on OPTIONS. Then once with the
+   D-pad (the right stick click held, VR), and once holding the stick down (the menu's own
+   repeat). Flat: move the mouse over where the blank rows were: nothing lights up.
+4. **Right and Left**, from each row (about 1 s each way):
+   - On **Start**, push the stick (or the D-pad) **Right**: the cursor goes to OPTIONS in the
+     corner (it lights LOAD GAME a moment on the way) and stays there. Push **Left**: back on
+     START.
+   - On **Load Game**, Right: OPTIONS. Then **Down** (not Left): back on LOAD GAME.
+   - On **Quit Game**, Right: OPTIONS. Then **Up**: back on QUIT GAME.
+   - On OPTIONS, Right again: nothing. On any row, Left: nothing.
+   - Right, then **A** on OPTIONS: the Options screen opens. Move around in it, change a
+     setting with Left and Right (a slider or a switch must move), then back out (B) to the
+     title, and push Down: the cursor goes to QUIT GAME.
+   - A pressed while the cursor is still moving does nothing (it is held back).
+5. Pick **Start**: it continues the save. The log lines to read:
+   - `mainmenu: rows: 8 rows under list ... (step 82): Continue (0, 287) -> (0, 287); New Game
+     (0, 205) -> (4000, 205); ...` (the plan), and no `left where the game put them` or `given
+     back` line;
+   - `mainmenu: rows: the cursor came to blanked "..." (down): N presses to "..."`, then
+     `press 1: the D-pad Down ...` and `the press moved it to ... in N ms`, ending in `done`
+     (no `did not move it` line); Load Game Down: `came to blanked "Sign in to PlayStation"
+     (down): 3 presses to "Quit Game"`, through `passed-over "Options"`;
+   - for Right: `Right on "...": N presses through the menu's order to Options in the corner`,
+     `corner press ...`, `the corner press moved it to Options ...: on Options`, then for Left
+     `back from Options: N presses to "..."` and `moved it back to "..." ...: done`; after A
+     on Options, `A on Options: the Options screen has the pad`, and after backing out and
+     Down, `"Play Credits" lit after Options`;
+   - `input: the player's Right kept from the game ...` once a push;
+   - `mainmenu: the game's load is there: ...`, then `mainmenu: the game queues a load: slot 0
+     (auto.sav), the game's own ...`: **the slot the title's Start (Continue) loads**.
+6. **Auto-continue:** add an empty `auto_continue.txt`, keep the mouse still, start from the
+   launcher. About 2.5 s after the menu shows, the save loads with no press. The log:
+   `auto-continue: ... the game's load of slot N (name, the newest save of player ...) is
+   queued (how auto)`, then `the game queues a load: slot N ..., the mod's auto-continue`. N
+   should be the slot step 5 showed for Start.
+7. If a row did not move, or the log says `the game puts "..." back`, send the log: then the
+   layout writes the places every frame, and the next step is the layout's own slots. If in
+   the Options screen Left or Right did not change a setting, send the log too (the risk in
+   "Options in the corner").
+8. Without the files, the title is the game's again (the rows go back at the next image).

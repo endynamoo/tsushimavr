@@ -229,6 +229,12 @@ Each returns at once while `miss_mark.txt` is off.
   `mushin_wind` (Mushin's gust of the game's wind and the breath; on without it, `off` or its
   words; [MUSHIN.md](MUSHIN.md) "The wind"), `mushin_layers` (what keeps real time in Mushin's
   focus, `<layer> slow|real` lines; the defaults without it; [MUSHIN.md](MUSHIN.md) "Layers").
+  `infinite_resolve` (Jin's Resolve stays at its maximum: the heal, the revive, the Ghost
+  weapons and techniques and Mushin spend none; off without the file, its text not read, read
+  twice a second. The game's Resolve setter `+0x8FB680` is hooked at its store `+0x8FB6AD` at
+  the start, file or not, if the bytes match, and it logs Jin's changes either way:
+  `resolve: Jin's Resolve a -> b of most (reason ...)`, and while on `resolve: infinite
+  Resolve: kept at ...` and `... topped up ...`; [RE-NOTES.md](RE-NOTES.md) "Jin's Resolve").
   `launcher_selftest` fails
   if the mod reads a switch that is in none of the three lists (settings, Debug, development).
 - **Recording switches**, for videos of the game's window: the development switches
