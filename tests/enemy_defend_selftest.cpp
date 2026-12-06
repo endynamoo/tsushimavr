@@ -108,6 +108,95 @@ void TestPending() {
     Check("pending: the clock went back", !Pending(1000, 900));
 }
 
+void TestHears() {
+    using enemydefend::HearsHits;
+    // Bout 206: a Sniper (class 32) had 3 responses, none to being hit, and heard the hit; the
+    // Halberdmen and Elite Swordsmen of bouts 203 and 206 never did.
+    const int outcomeOnly[] = {0, 0, 0};
+    const int withHit[] = {0, 2};
+    const int withLanded[] = {1};
+    Check("hears: only responses to an attack ending: no", !HearsHits(0, false, outcomeOnly, 3));
+    Check("hears: a response to being hit: yes", HearsHits(0, false, withHit, 2));
+    Check("hears: a response to his hit landing: yes", HearsHits(0, false, withLanded, 1));
+    Check("hears: the data's bit 18: yes", HearsHits(enemydefend::kDataHearsBit, false, outcomeOnly, 3));
+    Check("hears: another data bit: no", !HearsHits(1u << 17, false, outcomeOnly, 3));
+    Check("hears: the node's byte: yes", HearsHits(0, true, nullptr, 0));
+    Check("hears: no responses at all: no", !HearsHits(0, false, nullptr, 0));
+    using enemydefend::ForAttackEnded;
+    Check("ended: an attack on him ended, any stance", ForAttackEnded(0, -1, 5));
+    Check("ended: his stance", ForAttackEnded(0, 2, 2) && !ForAttackEnded(0, 2, 3));
+    Check("ended: being hit is not", !ForAttackEnded(2, -1, 0));
+}
+
+void TestTag() {
+    using enemydefend::ChooseTag;
+    using enemydefend::TagFrom;
+    const uint64_t none = enemydefend::kNoTag;
+    // Bout 206: both rows held no tag (logged 0), and the game's own hit was not seen yet.
+    Check("tag: nothing anywhere is none", ChooseTag(none, 0, 0).from == TagFrom::None &&
+                                               ChooseTag(none, 0, 0).tag == 0);
+    Check("tag: a row's 0 is none", ChooseTag(0, 0, 0).from == TagFrom::None);
+    Check("tag: the row first", ChooseTag(0x1234, 0x5678, 0x9ABC).tag == 0x1234 &&
+                                    ChooseTag(0x1234, 0x5678, 0x9ABC).from == TagFrom::Row);
+    Check("tag: else what the game's hit of it carried",
+          ChooseTag(none, 0x5678, 0x9ABC).tag == 0x5678 &&
+              ChooseTag(none, 0x5678, 0x9ABC).from == TagFrom::Seen);
+    Check("tag: else borrowed", ChooseTag(none, none, 0x9ABC).tag == 0x9ABC &&
+                                    ChooseTag(none, none, 0x9ABC).from == TagFrom::Borrowed);
+    Check("tag: every source has words", enemydefend::TagFromText(TagFrom::Borrowed)[0] != '?' &&
+                                             enemydefend::TagFromText(TagFrom::None)[0] != '?');
+}
+
+void TestDecide() {
+    using enemydefend::Decide;
+    using enemydefend::FoeNow;
+    using enemydefend::Step;
+    using enemydefend::kGraceMs;
+    FoeNow f;
+    Check("decide: no hits, nothing", Decide(f, 2, true) == Step::Nothing);
+    f.hits = 1;
+    f.sinceHitMs = 50;
+    Check("decide: one of two, wait", Decide(f, 2, true) == Step::Wait);
+    f.sinceHitMs = enemydefend::kSeriesMs + 1;
+    Check("decide: one of two, long ago: over", Decide(f, 2, true) == Step::Over);
+    f.sinceHitMs = 50;
+    f.fired = true;
+    Check("decide: a raised response fired: defends", Decide(f, 2, true) == Step::Defends);
+    f.fired = false;
+    f.hits = 2;
+    Check("decide: two, within the grace, nothing to play: wait", Decide(f, 2, true) == Step::Wait);
+    f.reactions = 3;
+    Check("decide: two, reactions in his list: defends at once", Decide(f, 2, true) == Step::Defends);
+    f.reactions = 0;
+    f.sinceHitMs = kGraceMs;
+    Check("decide: two, grace over, nothing: fallback", Decide(f, 2, true) == Step::Fallback);
+    Check("decide: no fallback ready: over", Decide(f, 2, false) == Step::Over);
+    Check("decide: game (most 0): never the fallback", Decide(f, 0, true) == Step::Over);
+    f.reactSet = true;
+    Check("decide: in a react mode: defends", Decide(f, 2, true) == Step::Defends);
+    f.reactSet = false;
+    f.hits = 1;
+    Check("decide: most 1 decides after one hit", Decide(f, 1, true) == Step::Fallback);
+    Check("decide: game looks after one hit", Decide(f, 0, true) == Step::Over);
+    f.reactions = 1;
+    Check("decide: game, his own reactions: defends", Decide(f, 0, true) == Step::Defends);
+    using enemydefend::TakeBack;
+    Check("take back: after the hold", TakeBack(enemydefend::kHoldMs, true, 0));
+    Check("take back: not before", !TakeBack(enemydefend::kHoldMs - 1, true, 0));
+    Check("take back: not the game's set", !TakeBack(enemydefend::kHoldMs * 2, false, 0));
+    Check("take back: not in the game's react mode", !TakeBack(enemydefend::kHoldMs * 2, true, 6));
+    using enemydefend::Route;
+    using enemydefend::RouteText;
+    Check("route: every route has words",
+          RouteText(Route::BeingHit)[0] != '?' && RouteText(Route::AttackEnded)[0] != '?' &&
+              RouteText(Route::HisOwn)[0] != '?' && RouteText(Route::Fallback)[0] != '?' &&
+              RouteText(Route::None)[0] != '?');
+    // The grace leaves the game's own routes the first word: the 0x99 at the swing's end comes
+    // well within it.
+    Check("times: the grace is shorter than a count", kGraceMs < enemydefend::kSeriesMs);
+    Check("times: a 0x99 for a hit comes within a count", enemydefend::kEndedMs < enemydefend::kSeriesMs);
+}
+
 }  // namespace
 
 int main() {
@@ -115,6 +204,9 @@ int main() {
     TestRaised();
     TestMeet();
     TestPending();
+    TestHears();
+    TestTag();
+    TestDecide();
     std::printf("enemy_defend_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

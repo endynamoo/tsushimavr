@@ -40,5 +40,11 @@ bool On();
 // Jin's VR swing starts at this enemy (foe: the person; holder: his combat component).
 // kind: unused (0 one hand, 3 two hands). True if an evade was asked for.
 bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int kind);
+// Each update of an enemy melee node's reactions (+0xA87C00, the game's thread), before the
+// game reads the node's list: `watcher(node)`. One watcher (enemy_defend.txt, EnemyDefend.cpp);
+// nullptr removes it. NodeWatchReady: the hook is in (the game's code was as expected).
+using NodeWatcher = void (*)(uintptr_t node);
+void SetNodeWatcher(NodeWatcher watcher);
+bool NodeWatchReady();
 
 }  // namespace tsv::enemydodge

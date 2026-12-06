@@ -301,8 +301,13 @@ Foe* Slot(uintptr_t person) {
     return slot;
 }
 
+std::atomic<NodeWatcher> g_watcher{nullptr};
+
 // The node's reaction update, at its entry (rcx: the node).
 void OnReactions(SafetyHookContext& ctx) {
+    if (const NodeWatcher watcher = g_watcher.load(std::memory_order_relaxed)) {
+        watcher(ctx.rcx);
+    }
     if (g_pendingCount.load(std::memory_order_relaxed) == 0) {
         return;
     }
@@ -414,6 +419,9 @@ void Set(bool on, float chance, int cooldownMs, int ruleType) {
 }
 
 bool On() { return g_on.load(std::memory_order_relaxed) && g_ready; }
+
+void SetNodeWatcher(NodeWatcher watcher) { g_watcher.store(watcher); }
+bool NodeWatchReady() { return g_ready; }
 
 bool OnSwing(uintptr_t foe, uintptr_t /*holder*/, uintptr_t jin, int /*kind*/) {
     if (!On() || !foe || !jin) {
