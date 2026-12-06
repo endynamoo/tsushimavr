@@ -327,6 +327,129 @@ the whole registrar. [static, high]
   farmstead's task, and watch whether its Mongols return, its marker turns occupied, and it stays
   so after a save and a load. Back up the save folder first.
 
+## Built: the dump and `crunch_occupy` (0.2b, first step, 2026-12-06, not run yet)
+
+Branch `feat/crunch-occupation`. The pure rules are in `src/game/Occupation.h` (checked by
+`occupation_selftest`), the game side in `src/game/OccupationGame.cpp`, the diff in
+`tools/occupation_diff.py`. Both switches are **dev switches**, off without their file, in the
+launcher's development list and removed by the uninstaller (with the dumps they write). Nothing has
+run in the game yet.
+
+### `occupation_dump.txt` (read only)
+
+- **When:** on the game's thread (the camera hook), **once per load**: a new Jin (`[+0x34DBC30]`
+  changes on every load), then the graph ready (`[+0x33C9DF0] >= 2`), the location system up
+  (`[+0x34EA1D0] != 0`), not the title world (`game+0x1E9C8`, as MainMenuGame.cpp reads it), and the
+  gameplay camera up for 5 s without a menu or cutscene in between. Also on **Ctrl+F9** (the game's
+  window in front) or **L3+R3 held for a second** (VR).
+- **What:** the walk and the fields of "First experiment" above, as designed: every `CHeroDestination`
+  and `CNavPainting`, then every `CRoster`. For a roster, its owning task is `[[+0x33C9D18] + word*8]`
+  and its mission the game's own `+0x6CD560(graph, word)` (as `+0xB4AF70` does).
+- **Where:** `tsushimavr.log` gets a summary (how many locations, how many with an Occupied-kind
+  mission, `OCCUPIED_STATE` counts, the Occupied-kind missions by state, the locations by kind with how
+  many are occupied, the rosters). The game folder gets `occupation_dump_N.log` (one tab-separated line
+  per location and roster, with pointers, vtables as `+offset` and each task's first 0x60 bytes in hex)
+  and `occupation_dump_N.csv` (one compact row each, no pointers). N counts up from the first free
+  number; nothing is overwritten.
+- **The CSV:** `key,what,kind,occupied,t_not_occupied,s_not_occupied,t_occupied,s_occupied,t_replay,
+  s_replay,label,label_occupied,discovery,active,x,y,z,total,undefeated,dead`. A location's key is
+  `loc:<Occupied-kind task id>`, else `loc0:<NotOccupied task id>`, else `place:<label>:<x>:<y>:<z>`; a
+  roster's is `roster:<owning task id>` (numbered `#2`, `#3`... in a stable order). For a roster row,
+  `t_not_occupied/s_not_occupied` hold its **owning task** and `t_occupied/s_occupied` its **mission**.
+  `occupied` is `OCCUPIED_STATE` (1, 0, -1; -9 when the call failed). States are raw (0 Unavailable, 1
+  Locked, 2 Available, 3 Active, 4 Complete).
+- **The diff:** `python tools/occupation_diff.py OLD.csv NEW.csv`, or `--dir "<game folder>"` for the
+  two newest. It lists rows that came and went, the occupation tasks whose state changed, the
+  `OCCUPIED_STATE` changes and the rosters whose counts changed (`--all` for every changed field).
+
+### `crunch_occupy.txt` (the owner's design: the whole map starts under Mongol control)
+
+On each load, once the world has settled (the same watch as the dump; `delay <s>`, 5 s by default;
+a switch that appears while Jin is already in the world counts as a load too),
+every location's **Occupied-kind mission** (`dest+0x1C8`) that is **Unavailable (0) or Locked (1)** is
+requested **available (state 1)** through the graph's own request `+0x6C2520(graph, task, 1, 1, 0)`
+(the tester loadout's arguments), then the queue is run once (`+0x6C5B80`). Each request is logged
+(task id, its state before, the location's kind, label and place); 2 s later every requested task's
+state is read again and the log says how many changed and which did not (a set lock byte or the
+request's content gate `+0x6C4450` refuse silently). With the dump on as well, a dump is taken 4 s
+after the requests, so the load's dump shows the result.
+
+The rules (`PlanOccupation`, all in the selftest):
+
+- **Only the Occupied-kind slot** is ever requested: never the NotOccupied mission (`+0x1C0`), never the
+  replay mission (`+0x1D0`), and not a task that is also one of those for its location.
+- **Never a task in play** (Available, Active) and **never a completed one** (a place already freed),
+  unless the file says **`all`**: then completed ones are requested available too, which re-occupies
+  freed places. **`all` is RISKY**: whether a completed liberation mission put back runs again cleanly
+  (its camp respawning, its journal entry, its trophies, rules that complete it again at once) is
+  unknown ("Unknowns" 2). Use it only on a throwaway slot, with the save folder backed up.
+- **Story missions are left alone.** Only the location's occupation mission is touched, and by default
+  not a task that **more than one map location registers** (a region's or the story's; nav paintings,
+  which may share their place's mission, do not count). The mission's own kind is **not found in
+  memory yet**: its enum is `MSNK` (reflection type 0x230, names from `+0x17C00B0`: Gold 0 and its
+  companions' tales are the story, Silver the side tales, Warcamp 20, Farmstead 21, Roadblock 22), but
+  no field of a task holding it was found statically. Until it is, the dump shows the candidates, and
+  `skip <id>` (or `only <id>`, `kinds <k>`) keeps any story one out. The task heads in the dump's .log
+  are where a byte equal to 20/21/22 for camps and 0 for story missions would show the field.
+- Every task is changed once, even when two locations register it.
+- Words in the file (case-blind, `#` comments): `off`, `dry` (log only, change nothing), `all`,
+  `shared` (allow tasks several locations register), `only <id>...`, `skip <id>...`, `kinds <k>...`,
+  `delay <seconds>`. Ids in hex (`0x...`, as the dump writes them) or decimal.
+
+### What is guarded
+
+- **The build:** 19 byte checks against v1053.9.1110.1020 before anything runs (`kSpots` in
+  OccupationGame.cpp): the registry's slot function `+0x85F2A0` (`+0x194C8`, 0x10 a class), the game's
+  own walk `+0x962238` (the `lea` of `+0x1ED1FD0`) and its next pointer `+0x9622DE` (`+0x70`), the
+  location system's flag `+0x96220C`, `OCCUPIED_STATE` `+0x962080` with its reads of `+0x1C0[i]`
+  (`+0x9620C0`) and `data+0xA8` (`+0x9620DF`), the raw task state `+0x6CB490` (`[+0x33C9D30]`, 0x90 a
+  slot, `+0x54`), the registration's `data+0x98 + kind*8` (`+0x963120`), the location's kind
+  `+0xBF89F0`, the roster's counts `+0xBF6CA0` and task word `+0xB4AF70`, `+0x6CD560`, the place
+  `+0x93C070`, the title world's hash `+0x50FD50`; and, for `crunch_occupy` only, the request
+  `+0x6C2520` (its start, its readiness check of `+0x33C9DF0` and its queue at `graph+0x238`) and the
+  queue's runner `+0x6C5B80`. One failed read check: no dump and no request; one failed write check:
+  dumps only, and `crunch_occupy` says it is off.
+- **Every read** goes through SEH (`Copy`), and every call into the game (`OCCUPIED_STATE`, the place,
+  a task's mission, the request, the queue) is wrapped in SEH too. Pointers must look like heap
+  pointers (not in the image, canonical, 8-aligned) before they are followed; a walk stops at 4096
+  objects or at the first pointer that is not heap-like; a task slot under 0 is not read.
+- **The layout:** a location counts as good when its data pointer reads, its kind is in 0..0x2F and its
+  vtable is in the image. If a quarter or more of the locations are not good, `crunch_occupy` does
+  nothing and says why. The dump logs how many were not good.
+- **The world:** nothing runs in the title world, before the graph is ready, or without a Jin; a
+  request is made only if the graph is still ready on that frame.
+- **The threads:** reads and requests run on the game's thread; files and log lines are written on the
+  control thread from what the game's thread handed over.
+
+### Live test (the owner's steps)
+
+Back up `Documents\Ghost of Tsushima DIRECTOR'S CUT\<steam id>\` first, and use a **throwaway slot**
+for every step after the first: the requests are saved with the game's own progress and cannot be
+undone by deleting the switch. Start the game from TsushimaVR.exe; the flat window is enough.
+
+1. **Dump on a save.** Put an empty `occupation_dump.txt` in the game folder. Load an existing save
+   (the owner's mid-Act 1 one is the most telling) and play 5 s: `occupation_dump_1.csv` and `.log`
+   appear, and the log has the summary. Look at the kinds and how many Occupied-kind missions are
+   Unavailable.
+2. **Turn on `crunch_occupy`, reload and dump again.** Save to a throwaway slot. Put
+   `crunch_occupy.txt` in the game folder (first with the single word `dry` to see the list in the log;
+   then empty). Load that slot: after 5 s of play the log lists each request and, 2 s later, how many
+   took; 4 s after the requests `occupation_dump_2` is written. If a request names a story mission,
+   add `skip <its id>` and start again from a fresh copy of the slot.
+3. **Look at the map.** Open the map: the places the requests named should show as occupied (the
+   occupied label and marker, the danger icon), and fast travel to them should arrive at the
+   "mission incomplete" spot. Ride to one: its Mongols should be there once it streams in. Check the
+   frame rate near it (BIG-CRUNCH hole 5).
+4. **Free one farmstead and dump again.** Clear one occupied farmstead the normal way, let the game
+   show it liberated, then press Ctrl+F9 (or hold L3+R3 for a second): `occupation_dump_3`.
+5. **Diff.** `python tools/occupation_diff.py --dir "<game folder>"` (dumps 2 and 3), and dumps 1 and
+   2 by name: 1 → 2 should show the requested tasks going 0/1 → 2 and `OCCUPIED_STATE` going to 1;
+   2 → 3 the farmstead's task going 2/3 → 4, its `OCCUPIED_STATE` 1 → 0 and its rosters' undefeated
+   count to 0. Then save, reload and dump once more: the farmstead stays freed and the others stay
+   occupied (the state persists in the game's save).
+
+Send back the log, the dumps (CSV and .log) and what the map showed.
+
 ## Address list
 
 | What | Address | Confidence |

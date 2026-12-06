@@ -63,8 +63,29 @@ hardest VR problems for more of the best one.
 | **0.2b** | Clear and free | Every territory starts occupied; clearing a zone's camps frees its village; the state persists |
 | **0.2c** | Raids and retaking | Freed villages are raided on a timer; losing a defence retakes the village |
 | **0.2d** | Management and the war table | The war map and village board in VR; upgrades from freed villages; Legends loadouts if the spike allows |
+| Later | A third faction | Legends enemies and Legends-class samurai fight in the open world beside the Mongols (below) |
 
 Each step ships on its own.
+
+**0.2b's first step is built** (branch `feat/crunch-occupation`, not run yet): a read-only dump of
+every map location's occupation and every roster (`occupation_dump.txt`), and the owner's test of
+liberation, `crunch_occupy.txt`: on each load, every place whose occupation mission is not complete
+is put back under Mongol control. The steps and the live test are in
+[CRUNCH-OCCUPATION-RESEARCH.md](CRUNCH-OCCUPATION-RESEARCH.md), "Built".
+
+## Later: a third faction (the owner, 2026-12-06)
+
+After the Mongols' loop works, a third side joins the island's war:
+
+- **Legends enemies** (Oni, the spirits and their summoners) and **samurai with Legends classes and
+  costumes** (samurai, hunter, ronin, assassin), each fighting with their class's kit.
+- **An enhanced swordsman AI**: the samurai duel like Legends' best fighters, not like the open
+  world's swordsmen.
+- **Boss and special-character moves spread across the classes**: the moves the game keeps for its
+  bosses and named duellists given to ordinary members of a class, so any fight can turn into a duel.
+
+It depends on research spike 3 (what the open world can load from Legends) and on the faction rules
+(who fights whom, and whose camps these are). Not scheduled before 0.2d.
 
 ## Research spikes (first)
 

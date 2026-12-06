@@ -23,6 +23,7 @@ add_library(tsushimavr SHARED
     src/game/SkipSeekProbe.cpp
     src/game/SkipProbeGame.cpp
     src/game/MainMenuGame.cpp
+    src/game/OccupationGame.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
@@ -414,6 +415,18 @@ add_executable(main_menu_selftest tests/main_menu_selftest.cpp)
 target_include_directories(main_menu_selftest PRIVATE src)
 target_compile_options(main_menu_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(main_menu_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the Big Crunch's occupation (src/game/Occupation.h, header only):
+# crunch_occupy.txt, which tasks are requested, the dump's CSV and the load watch. Run:
+#   build\bin\occupation_selftest.exe
+add_executable(occupation_selftest tests/occupation_selftest.cpp)
+target_include_directories(occupation_selftest PRIVATE src)
+target_compile_options(occupation_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(occupation_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

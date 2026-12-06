@@ -259,6 +259,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"skip_probe.txt",  // the game's own skip, caught in the log (SkipProbe.h)
         L"main_menu.txt",  // the title menu cut down: Start, Load, Quit, Options small (docs/MAIN-MENU.md)
         L"auto_continue.txt",  // the title's Continue confirmed once a launch: straight to Jin (MAIN-MENU.md)
+        // The Big Crunch's occupation (Occupation.h, docs/CRUNCH-OCCUPATION-RESEARCH.md): the
+        // read-only dump, and the whole map put under Mongol control on each load.
+        L"occupation_dump.txt", L"crunch_occupy.txt",
         L"mushin_sound.txt",  // the focus's game sounds: event, RTPC and state IDs (docs/GAME-SOUND.md)
         L"sound_block.txt",  // the game's events the mod mutes: the attack warnings (docs/GAME-SOUND.md)
         L"skip_candidate.txt",  // hold A opens the pause menu for the game's own skip (CUTSCENE-SKIP.md)

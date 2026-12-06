@@ -54,6 +54,7 @@
 #include "game/CutsceneSkipGame.h"
 #include "game/GameSound.h"
 #include "game/MainMenuGame.h"
+#include "game/OccupationGame.h"
 #include "game/SkipProbeGame.h"
 #include "game/SkipSeekProbe.h"
 #include "game/FingerPose.h"
@@ -12489,6 +12490,9 @@ void OnSetPose(SafetyHookContext& ctx) {
     // main_menu.txt (dev): the title menu's labels are changed only while the menu camera is up.
     mainmenu::NoteImage(kind == CameraKind::Player,
                         kind == CameraKind::Scripted && site == kMenuReturn);
+    // occupation_dump.txt, crunch_occupy.txt (dev): read and request on the game's thread.
+    occupation::NoteImage(kind == CameraKind::Player,
+                          kind == CameraKind::Scripted && site == kMenuReturn);
     // The game's own sounds for the focus (GameSound.h), started and ended on the game's thread.
     gamesound::Tick();
     g_lastView.store(view, std::memory_order_relaxed);
@@ -16565,6 +16569,8 @@ void ControlThread() {
         skipseek::ReadSwitch(g_dir);  // skip_seek.txt: the timeline probe (dev)
         skipprobe::ReadSwitch(g_dir);  // skip_probe.txt: the game's own skip, caught (dev)
         mainmenu::ReadSwitch(g_dir);   // main_menu.txt: the title menu cut down (dev)
+        // occupation_dump.txt, crunch_occupy.txt: the Big Crunch's occupation (dev, Occupation.h)
+        occupation::ReadSwitch(g_dir);
         // cutscene_arms.txt: "<share> [<calm cm/s> <busy cm/s>]", the player's share of Jin's
         // calm arms in a cutscene from his eyes (0 is off). No file: the defaults (0.5).
         {
