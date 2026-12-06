@@ -142,6 +142,11 @@ std::atomic<bool> g_animalsReady{false};  // the game's archetype flags are as e
 std::atomic<bool> g_props{false};         // prop_hits.txt
 std::atomic<uintptr_t> g_jin{0};
 std::atomic<bool> g_dead{false};
+// Jin's health and life state as last read (JinState): bit 0 health read, bit 1 life read.
+std::atomic<float> g_jinHealth{0.0f};
+std::atomic<int32_t> g_jinLife{0};
+std::atomic<int> g_jinRead{0};
+std::atomic<ULONGLONG> g_jinReadTick{0};
 std::atomic<uintptr_t> g_seen{0};   // the newest weapon that Jin attacked with
 
 std::mutex g_lock;  // the blade
@@ -3298,6 +3303,16 @@ void SetGuardBreak(bool on) {
 
 bool JinIsDead() { return g_dead.load(std::memory_order_relaxed); }
 
+void JinState(bool* healthRead, float* health, bool* lifeRead, int32_t* life) {
+    // Not read for half a second (no Jin, a load): nothing known.
+    const ULONGLONG tick = g_jinReadTick.load(std::memory_order_relaxed);
+    const int read = tick && GetTickCount64() - tick <= 500 ? g_jinRead.load(std::memory_order_relaxed) : 0;
+    *healthRead = (read & 1) != 0;
+    *lifeRead = (read & 2) != 0;
+    *health = g_jinHealth.load(std::memory_order_relaxed);
+    *life = g_jinLife.load(std::memory_order_relaxed);
+}
+
 void NoteAttackerOfJin(uintptr_t attacker) {
     // The aim and the tell know him from his first attack on Jin. Before the lock: NoteFoe
     // asks IsAlly, which takes it too.
@@ -3656,6 +3671,10 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     }
     lastLife = lifeRead ? life : lastLife;
     lastNoHealth = noHealth;
+    g_jinHealth.store(health, std::memory_order_relaxed);
+    g_jinLife.store(life, std::memory_order_relaxed);
+    g_jinRead.store((healthRead ? 1 : 0) | (lifeRead ? 2 : 0), std::memory_order_relaxed);
+    g_jinReadTick.store(GetTickCount64(), std::memory_order_relaxed);
     if (g_dead.exchange(dead, std::memory_order_relaxed) != dead) {
         Log("real hit: Jin is %s", dead ? "dead: no hits, and his right hand lets go" : "alive");
     }

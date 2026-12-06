@@ -39,9 +39,11 @@ bool Wanted();
 // With haveBeforeUi, source and beforeUi are the game's UI target from after and from before
 // its UI pass of one game frame (render/HudSplit.h): then only what the UI drew is kept.
 // Without them, source is the game's image, and pass it again as beforeUi.
+// promptShare: the prompt line's share (xr/WorldUi.h PromptShare); above 0, with the parts and
+// the pair, it is drawn and Layers gives its quad too.
 bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
             D3D12_GPU_DESCRIPTOR_HANDLE source, D3D12_GPU_DESCRIPTOR_HANDLE beforeUi,
-            bool haveBeforeUi);
+            bool haveBeforeUi, float promptShare);
 void Release();
 
 // hud.txt's numbers as last read (the defaults without it).
@@ -58,8 +60,9 @@ bool RecordEyes(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
 
 // The quads for this frame, if Record drew into the HUD's image: head is the point between
 // the eyes, headOrientation the head's (x, y, z, w), both in `space`; imageTanH/V the game
-// image's. Fills up to maxQuads (hud::kParts for the parts; with fewer, the band's one) and
-// returns how many; 0 when nothing was drawn.
+// image's. Fills up to maxQuads (hud::kParts for the parts, one more for the prompt line while
+// it is drawn, hud::kMostQuads in all; with fewer than kParts, the band's one) and returns how
+// many; 0 when nothing was drawn.
 int Layers(XrSpace space, const float head[3], const float headOrientation[4],
            float imageTanH, float imageTanV, XrCompositionLayerQuad* quads, int maxQuads);
 

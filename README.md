@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.336** · Total working hours: **93** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.338** · Total working hours: **93** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 ## The open alpha is released: v0.1.263
 
@@ -151,8 +151,9 @@ What we know is rough in the alpha. If you hit something not on this list, pleas
 - **Cutscenes:** the game moves its actors for each shot, so Jin and the scene can jump
   between cuts in his eyes. Some scenes stay on the floating screen. The skip
   fast-forwards; it is not the game's own skip.
-- **The HUD can glitch when Jin is hit**, and the game's prompts, door interacts and the
-  objective marker are not always shown in your eyes.
+- **The HUD can glitch when Jin is hit** (a fix for the red on the HUD, the bow's names and the
+  heal and revive prompts in a fight is in, not yet checked in the headset), and the game's
+  prompts, door interacts and the objective marker are not always shown in your eyes.
 - ~~**Seeing inside Jin's body when looking down**~~ **Fixed:** the camera is now a fixed anchor on his upper body with a small bubble for your head, his body follows your head every frame (strict room scale, as in Cyberpunk 2077's VR port), and the eye never sinks below 18 cm over his neck.
 - **The view can shake** in some places.
 - **Standoffs:** the start works; the kick, the slow draw-cut and the chain are rough, and a

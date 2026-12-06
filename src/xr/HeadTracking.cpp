@@ -61,6 +61,7 @@
 #include "render/ControllerOverlay.h"
 #include "game/VrMenu.h"
 #include "game/PrayerPose.h"
+#include "game/JinState.h"
 #include "render/GadgetMesh.h"
 #include "render/CalibrationPanel.h"
 #include "render/SkipRing.h"
@@ -4475,6 +4476,38 @@ bool CreateHudLayer() {
                             g_swapchainHeight, g_exeDir);
 }
 
+float g_worldUiShare = 0.0f;  // WorldUiShare() of this frame, for the prompt line
+
+// The game's prompt line on a quad of its own (hud::PromptPart, xr/WorldUi.h PromptLine): where
+// the eyes do not show the game's UI (a fight), while Jin is low on health or downed. Eased as
+// the eyes' UI is.
+float PromptLineShare() {
+    static worldui::PromptLine line;
+    static worldui::Ease ease;
+    static LARGE_INTEGER last{};
+    LARGE_INTEGER now{}, frequency{};
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&frequency);
+    float dt = last.QuadPart ? static_cast<float>(static_cast<double>(now.QuadPart - last.QuadPart) /
+                                                  static_cast<double>(frequency.QuadPart))
+                             : 0.0f;
+    last = now;
+    if (dt > 0.25f) dt = 0.25f;
+    bool healthRead = false, lifeRead = false;
+    float health = 0.0f;
+    int32_t life = 0;
+    realhit::JinState(&healthRead, &health, &lifeRead, &life);
+    const bool was = line.need();
+    const bool need = line.Update(healthRead, health, lifeRead, life);
+    if (need != was) {
+        Log("hud: Jin %s (health %.1f of the most seen %.1f, life state %d%s)",
+            need ? "needs the game's prompt line (low on health or downed)" : "is past it",
+            health, line.most(), life, lifeRead ? "" : ", not read");
+    }
+    const float wanted = ease.Update(need, dt, hudlayer::CurrentSettings().promptsEase);
+    return worldui::PromptShare(g_worldUiShare, wanted);
+}
+
 // While the headset's frame is recorded: the right (or only) image's edges.
 void RecordHud(bool haveGame) {
     if (!haveGame || !g_frames[1].view.vr || ProjectionTest() || ProjectionSliceOne() ||
@@ -4502,7 +4535,8 @@ void RecordHud(bool haveGame) {
         lastNothing = nothing ? 1 : 0;
         if (nothing) Log("hud: nothing to show (the split has no pair: the game drew no HUD)");
     }
-    hudlayer::Record(g_list, g_srvHeap, srv, before, beforeUi || nothing);
+    hudlayer::Record(g_list, g_srvHeap, srv, before, beforeUi || nothing,
+                     beforeUi ? PromptLineShare() : 0.0f);
 }
 
 // At the end of the frame: the quads, if they were drawn, at the live head.
@@ -5103,6 +5137,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     const bool stereo = ShowingPair();
     const bool panel = PanelMode() && haveGame;
     const float uiShare = WorldUiShare();  // the game's UI in the eyes, out of a fight
+    g_worldUiShare = uiShare;
     // Native stereo: each eye is warped from the one middle image (its views were moved to the
     // eyes by the caller), so the overlays take this eye's view too.
     const bool reproject = g_reproject && haveGame && !panel;  // bound by the caller
@@ -5786,14 +5821,14 @@ void ThreadMain() {
             ScreenLayer(views, viewCount, rendered && !firstPerson, &screenQuad, &screenCylinder);
         // The HUD in VR: its quads over the projection, in gameplay only. The parts need a
         // layer each, besides the projection.
-        XrCompositionLayerQuad hudQuads[hud::kParts];
+        XrCompositionLayerQuad hudQuads[hud::kMostQuads];
         const int hudRoom =
-            static_cast<int>(g_maxLayers > 1 ? std::min<uint32_t>(g_maxLayers - 1, hud::kParts)
+            static_cast<int>(g_maxLayers > 1 ? std::min<uint32_t>(g_maxLayers - 1, hud::kMostQuads)
                                              : 0);
         const int hudCount = rendered && showVr && !diagnosticView
                                  ? HudQuads(views, viewCount, hudQuads, hudRoom)
                                  : 0;
-        const XrCompositionLayerBaseHeader* firstPersonLayers[1 + hud::kParts] = {
+        const XrCompositionLayerBaseHeader* firstPersonLayers[1 + hud::kMostQuads] = {
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection)};
         for (int i = 0; i < hudCount; ++i) {
             firstPersonLayers[1 + i] =

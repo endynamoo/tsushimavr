@@ -127,12 +127,72 @@ void TestShader() {
     Check("shader: no branches", text.find("if (") == std::string::npos);
 }
 
+// The prompt line in a fight (bout 202): Jin's health went 200, 120, 40, 1, 0 (downed for 10 s),
+// then up with 1. The game's "LOW HEALTH" showed at 40 and 1.
+void TestPromptLine() {
+    worldui::PromptLine line;
+    Check("prompt line: full health, not wanted", !line.Update(true, 200.0f, true, 0));
+    Check("prompt line: 120 of 200, not wanted", !line.Update(true, 120.0f, true, 0));
+    Check("prompt line: 40 of 200 is low", line.Update(true, 40.0f, true, 0));
+    Check("prompt line: 1 is low", line.Update(true, 1.0f, true, 0));
+    Check("prompt line: downed (life 2) at no health", line.Update(true, 0.0f, true, 2));
+    Check("prompt line: downed even if the health is not read", line.Update(false, 0.0f, true, 2));
+    Check("prompt line: never when dead (the game's death screen)",
+          !line.Update(true, 0.0f, true, worldui::kLifeDead));
+    Check("prompt line: no health with no life state read",
+          line.Update(true, 0.0f, false, 0));
+    Check("prompt line: nothing read, nothing wanted", !line.Update(false, 0.0f, false, 0));
+    Check("prompt line: NAN health is not low", !line.Update(true, NAN, false, 0));
+    // The most seen grows with upgrades; a save loaded hurt is not taken for full.
+    worldui::PromptLine hurt;
+    Check("prompt line: loaded at 50, low against the start's 200", hurt.Update(true, 50.0f, true, 0));
+    worldui::PromptLine strong;
+    strong.Update(true, 400.0f, true, 0);
+    Check("prompt line: the most seen counts", strong.most() == 400.0f, strong.most());
+    Check("prompt line: 100 of 400 is low", strong.Update(true, 100.0f, true, 0));
+    Check("prompt line: 150 of 400 is not", !strong.Update(true, 150.0f, true, 0));
+
+    // Its share: only where the eyes do not show the game's UI.
+    Check("prompt share: out of a fight the eyes have it", worldui::PromptShare(1.0f, 1.0f) == 0.0f);
+    Check("prompt share: in a fight, the quad", worldui::PromptShare(0.0f, 1.0f) == 1.0f);
+    Check("prompt share: in a fight, not wanted", worldui::PromptShare(0.0f, 0.0f) == 0.0f);
+    const float half = worldui::PromptShare(0.5f, 1.0f);
+    Check("prompt share: in between while the eyes fade", half > 0.4f && half < 0.6f, half);
+    Check("prompt share: clamped", worldui::PromptShare(-3.0f, 7.0f) == 1.0f);
+
+    // The part itself: under the middle, above the subtitles, clear of the other parts, and in
+    // the shader.
+    const hud::Part& p = hud::PromptPart();
+    Check("prompt part: holds the bout 202 line (v 0.59 to 0.63, u 0.37 to 0.63)",
+          p.u0 <= 0.37f && p.u1 >= 0.63f && p.v0 <= 0.59f && p.v1 >= 0.63f);
+    Check("prompt part: below the middle of the view", p.v0 > 0.5f && p.below);
+    const hud::Part* parts = hud::Parts();
+    bool clear = true;
+    for (int i = 0; i < hud::kParts; ++i) {
+        const hud::Part& q = parts[i];
+        clear = clear && !(p.u0 < q.u1 && q.u0 < p.u1 && p.v0 < q.v1 && q.v0 < p.v1);
+    }
+    Check("prompt part: overlaps no other part", clear);
+    const float pitch = hud::PartPitch(hud::Valid(hud::Settings{}), p);
+    const float subtitles = hud::PartPitch(hud::Valid(hud::Settings{}), parts[4]);
+    Check("prompt part: below the eyes, above the subtitles", pitch < -15.0f && pitch > subtitles,
+          pitch);
+    Check("prompt part: straight ahead", std::fabs(hud::PartYaw(hud::Valid(hud::Settings{}), p)) < 1.0e-4f);
+    std::ifstream file(std::string(TSUSHIMAVR_SOURCE_DIR) + "/shaders/hud.hlsl", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    char rect[96];
+    std::snprintf(rect, sizeof(rect), "PartAlpha(uv, float4(%.2f, %.2f, %.2f, %.2f)) * prompt", p.u0,
+                  p.v0, p.u1, p.v1);
+    Check("shader: the prompt line's rectangle, times its share", text.find(rect) != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
     TestFight();
     TestWanted();
     TestEase();
+    TestPromptLine();
     TestWhere();
     TestSettings();
     TestShader();
