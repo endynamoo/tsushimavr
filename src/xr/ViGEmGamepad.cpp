@@ -14,6 +14,7 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"
 #include "game/MushinGame.h"
+#include "game/OccupationGame.h"
 #include "game/Standoff.h"
 #include "game/StandoffProbe.h"
 #include "render/HudSplit.h"
@@ -526,6 +527,7 @@ void Update(const GamepadState& state) {
         g_lbUp.store(GetTickCount64(), std::memory_order_relaxed);
     }
     g_lbDown.store(effective.leftShoulder, std::memory_order_relaxed);
+    occupation::NotePad(effective.leftThumb, effective.rightThumb);  // occupation_dump.txt: L3+R3
     if (effective.leftThumb && !previous.leftThumb) {
         Log("input: L3 pressed");
         hudsplit::OnTraceButton();  // hud_trace.txt (src/render/HudSplit.h)
