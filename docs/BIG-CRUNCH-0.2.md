@@ -75,6 +75,9 @@ Each step ships on its own.
    how camps tie to villages, and whether it can be driven by the mod.
 3. **Legends content** (0.2d): what the open world can load from Legends (classes, enemies, gear).
 4. **The other project** (when it drops): license, what it found, what we can use.
+5. **Dynamic events while travelling, and Jin buffs**: the game's systemic encounter scheduler, the
+   spawn-site and road network, an event director on top of them, and where to buff Jin. Static RE in
+   [DYNAMIC-EVENTS-RESEARCH.md](DYNAMIC-EVENTS-RESEARCH.md).
 
 ## Not in 0.2
 
