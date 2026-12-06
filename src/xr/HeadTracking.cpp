@@ -1073,6 +1073,12 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
                     nk.angle, nk.snap ? 1 : 0);
                 PulseHand(1, 0.5f, 25000000);
                 secondBuzz[1] = now + 90;
+            } else if (out.refusal == bowgrips::Refusal::Empty) {
+                // None left (quiver_mesh.txt): the gadgets' empty buzz, once, no REFUSED.
+                Log("bow: RG at the quiver (%.0f cm from the game's quiver, %.0f from the "
+                    "spot): no arrows left of the kind the bow is set to, nothing taken",
+                    r.quiver.object, r.quiver.spot);
+                PulseHand(1, 0.25f, 150000000);
             } else {
                 refused(1, "RG", "the game's quiver", r.quiver, gripConfig.quiverReach);
             }

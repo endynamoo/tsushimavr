@@ -1612,6 +1612,55 @@ All [static], from build v1053.9.1110.1020 (capstone on a copy of the exe). Used
   getter at its place, else by `GadgetCounts.h` `kCountGetPattern` (unique in .text), and
   follows the call and the displacements from there.
 
+## The quiver on Jin (2026-12-06)
+
+From build v1053.9.1110.1020 (capstone on a copy of the exe) and the logs of bouts 152 to 156
+and 200 to 203. Used by `quiver_mesh.txt` (`src/game/QuiverMesh.h`, `CameraProbe.cpp`
+`MoveQuiver`, `EquipPath`). Nothing here was seen moving in the game yet.
+
+- **The quiver is a carried thing**, type 13 (the weapon type enum's `Quiver`), on joint 5 (the
+  lower spine) with the bow (type 10) when it is put away [live]. Its place, about 27 cm from
+  joint 5, was the same in every tanto-probe sample (box at data `+0x290` empty, as for every
+  thing but the blades and the bow) [live]. The gear slots behind it: the HideGearMod mask
+  `0x9000` (`+0x8BD8FC`) hides the bow and the quiver together [static].
+- **A carried thing's local place**: `+0x100` scale, `+0x110` rotation (a quaternion), `+0x120`
+  position. Vtable `+0x148` (`+0x93AF00`) makes its local matrix from them; `+0x93B370` and
+  GetPosition `+0x93C070` multiply by the parent's joint, `[[thing + 0x38] + 0x278] + (joint +
+  1) * 0x40`, when `[thing + 0x38]` is set and the byte `+0xF4` is not 0 [static]. The kept world
+  matrix is `+0x150` [live]. The mod writes `+0x120` only (the turn stays the game's) [not seen
+  in the game yet].
+- **The grab spot against the quiver**: in 269 pairs of the tanto probe's quiver (origin and Z)
+  and the reach log's spot (bouts 152-156), the spot lies a median 17 cm up the quiver's own Z
+  from its origin (2 to 32 cm), 6.7 cm off that line (median) [live, paired up to 0.6 s apart].
+  The real grabs of bouts 200-203 closed 7 to 16 cm from the spot and 21 to 28 cm from the
+  quiver's origin. So the hand goes to the quiver's mouth, about 17 cm above its origin.
+- **No arrow count on the quiver's mesh** [static, medium]: the count getter `+0x8E3B80` has 14
+  callers: the HUD's counters (`+0x8A89B4`, `+0x8AEE91`, both into `+0x8BC430`, a counter's
+  "set count" that clamps to `+0xF4` and posts event 0x1F), the crafting costs (`+0x8D91D8`,
+  `+0x971411`), shops and rewards (`+0x6CCA56`, `+0x6D571B`, `+0xAA9104`, `+0xAA963A`), quest
+  checks (`+0x755803`, `+0x75AE7E`), a menu list (`+0x5535D8`), a float for the UI (`+0xB613C2`)
+  and the script's natives (`+0xCF85A9`, `+0xCF85BD`). None reaches a gear piece or a mesh.
+  The quiver's only strings are `hide_bow_quiver`, `GearHideBowAndQuiverChanged`,
+  `QUIVER_GROUP`, `GEAR_REQUESTS_HIDDEN_BOW_AND_QUIVER`, `SHOW_ENEMY_BOW_AND_QUIVER` and
+  `DOES_TIER_HIDE_HERO_BOW_AND_QUIVER`; its materials (`hero_quiver_rank_2/3_mtl`) follow the
+  quiver's upgrade, not the count. So the mod draws the count itself.
+- **The half bow's arrow kind** [static]: `EQUIPPED_AMMO` (script property names at
+  `+0x300872`; by the shift by one its functions are the block before: the setter `+0x8DE400`,
+  the getter `+0xBF6DC0`, a gear piece's `+0x140`). The setter saves it through
+  `+0x52C780(inventory +0x1CF52B0, gear kind [def + 0x60], ammo)`: `[inventory + bank + 0x80 +
+  gear kind * 4]`, the bank `+0x3160` when `+0x59A960` is true (the byte `+0x1D865F8` is 1),
+  else `+0xE70`, then posts event 0x48. The network's `EquippedArrowKind` message (`+0x8DD260`,
+  handler `+0x8DBAB0`, event 0x2E) carries the same type (0xE4) as the setter's event. Gear
+  kinds (names at `+0x17C07F0`): 307 `Mediumbow`, 309 `Longbow`, 328 `Quiver`. The ammo is
+  taken as a craft item kind (0 ArrowNormal ... 5 ArrowSpirit) [guess from the names; the
+  value is checked to be 0 to 5, else not known].
+- **CHero `+0x6D4` is the quick-fire tool after all** [static]: `+0x8FD1D0` (each frame) gives it
+  the saved choice or the first tool Jin can use through `+0x8F6B20`, which writes `+0x6D4` and
+  `+0x6D8` and posts event 0x5E. It read `Arrow` and `FireArrow` in bout 103 because 0 and 1
+  were the first usable entries. It is not the bow's arrow kind.
+- **The "Hide bow and quiver" option** is the byte `+0x1CF5301` (`hide_bow_quiver`, saved at
+  `+0x5548C6`) [static]; the mod only logs it.
+
 ## A thrown ammo's velocity and gravity (2026-12-03, bout 68)
 
 - **`+0x370` is not the velocity.** In the tick (`+0xBAC9B0`) it is the pull added each

@@ -332,6 +332,9 @@ inline const std::vector<Setting>& Settings() {
         // "<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most> <ally harm> <keep>".
         {Tab::Combat, L"intro_horde.txt", Kind::On, L"Story battles: more enemies, the allies fall", 0, {}, {}, {}, Rule::None, false, true, "10 14 1 72 3 2 8 20 100 1\n"},
         {Tab::Combat, L"vr_bow.txt", Kind::On, L"VR archery: draw the bow with the hands, aim along them", 0, {}, {}, {}, Rule::None, false, true},
+        // The owner (2026-12-06): the quiver where the grip takes arrows, its arrows the count.
+        // On by default (every gameplay feature ships on); not headset-tested yet.
+        {Tab::Combat, L"quiver_mesh.txt", Kind::On, L"Jin's quiver sits where the right grip takes arrows, and shows as many arrows as he has (none left: none taken)", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03: every gameplay feature ships on); not
         // headset-tested yet (docs/STANDOFF-STATUS.md).
         {Tab::Combat, L"standoffs.txt", Kind::On, L"Standoffs in VR: hold the scabbard with the thumb on the thumb rest to start one, a real draw-cut strikes, then swing through the chain", 0, {}, {}, {}, Rule::None, false, true,

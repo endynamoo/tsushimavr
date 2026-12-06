@@ -1299,6 +1299,19 @@ set_target_properties(bow_grips_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for quiver_mesh.txt: the file, the half bow's arrow kind through the
+# equipped-ammo setter (this build's bytes and a moved copy), the arrows drawn for a count, the
+# game's quiver moved onto the grab spot, and none left taking nothing (header only). Run:
+#   build\bin\quiver_mesh_selftest.exe
+add_executable(quiver_mesh_selftest tests/quiver_mesh_selftest.cpp)
+target_include_directories(quiver_mesh_selftest PRIVATE src)
+target_compile_options(quiver_mesh_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(quiver_mesh_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the arrow's aim help (header only). Run:
 #   buildinrrow_assist_selftest.exe
 add_executable(arrow_assist_selftest tests/arrow_assist_selftest.cpp)
