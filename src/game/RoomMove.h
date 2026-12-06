@@ -30,6 +30,9 @@ void NoteFoe(uintptr_t person);
 // `free`: on foot, and not climbing, rolling or in a finisher. `finishing`: the enemy in a
 // finisher, or 0; the two float together until they meet.
 void SetScene(bool free, uintptr_t finishing);
+// Not riding or climbing: Mushin's focus makes his steps at his real speed (MushinLayers.h
+// Travel), rolls and dodges included.
+void SetOnFoot(bool onFoot);
 // The standoff's dash chain (StandoffDash.h): Jin alone is pulled to `foe` fast, in real time,
 // until they meet; 0 ends it. RealHit's camera update.
 void SetDash(uintptr_t foe);
