@@ -6,6 +6,38 @@ has releases.
 
 ## [Unreleased]
 
+### The arrow keeps its anchor on the bow; half the arms are yours while drawing (not tested in the headset yet)
+
+- **The arrow's front stays on the arrow rest** (the owner after bout 198: "the front of the
+  arrow lost its anchor"). Since bout 197 the nocked arrow was laid on the hands' line only by
+  the player's share of the arms (25% with `anim 0.75`; bout 198's `bow: arrow:` lines say
+  "laid 25%"), and the other 75% stayed where the right hand holds the game's own arrow: off
+  the line, so its front left the bow hand. Now **the arrow is solved from its two anchors
+  every image, after the arms are posed**, whatever share the game's animation has: its nock
+  at the draw hand (the right index knuckle, where the string is held), its front on the
+  arrow rest between the bow hand's index and middle fingers, its length on the line between
+  (`src/game/ArrowNock.h`, `SolveArrow`, from `NockArrow`). Only the arms are mixed with the
+  game's animation; the arrow is mixed with the hand's grip only by the 0.25 s lock-in at the
+  nock, as before bout 197. The arrow is the game's own arrow mesh (joint 637), so there is no
+  second arrow to hide: it is the one laid.
+- **A hand drawn back further than the arrow reaches** (the game's arms pull the draw longer:
+  bout 198 logged 70 to 113 cm from the nock to the rest) slides the arrow forward along its
+  line until its front is on the rest, so it never falls off the bow. How far the arrow
+  reaches ahead of its joint is learned from the game's own draw (`Reach`: the furthest the
+  bow's grip is along the game's arrow, at least 35 cm, 10 images), logged once as `bow:
+  learned from the game's own draw (N images): the arrow's front reaches at least N cm ahead
+  of its joint ...`.
+- **The game's share of the arms while an arrow is on the string is 50%** (it was 75%; the
+  owner: "increase our control during the draw to 50%; the animation takes too much
+  control", tried live in bout 198 with `anim 0.5`). `bow_nock.txt` `anim 0.75` is bout
+  197's.
+- The `bow: arrow:` lines now say `laid N% with the arms N% the game's; its front on the rest
+  (reaches N cm), slid forward N cm`.
+- `arrow_nock_selftest` (144 checks): the arrow solved from its anchors (the rest and the nock
+  on its line, the same line from any grip, a quarter laid as in bout 198 missing the rest),
+  the slide when overdrawn, and the reach learned. `bow_anim_selftest` (81): the default
+  `anim` 0.5; the player's-share lay is gone.
+
 ### The game's own bow animation, a wider nock and a shorter draw (not tested in the headset yet)
 
 - **The game animates the bow more** (the owner after bout 197: "to give more control to the

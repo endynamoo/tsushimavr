@@ -15,11 +15,14 @@
 //              turned together about the middle of his shoulders, the short way, until the
 //              game's line from the right wrist to the left one lies along the player's (the
 //              controllers' wrists): the game's draw, aimed where the player aims (Align)
-//   the share  each hand then goes `anim` (0.75) of the way to that turned game hand from the
+//   the share  each hand then goes `anim` (0.5) of the way to that turned game hand from the
 //              player's (Mix): the game's draw length, its grip and its elbows, the player's
-//              aim. The arrow is laid on the hands' line only by the player's share, so the
-//              game's own arrow in the right hand shows the rest; the string is the game's
-//              own (bow_bend.txt off, as since bout 107)
+//              aim. 0.75 in bout 197; the owner after bout 198: "increase our control during
+//              the draw to 50%; the animation takes too much control". Only the arms are
+//              mixed: the arrow is then solved from the posed hands (ArrowNock.h's
+//              SolveArrow, NockArrow), its nock at the right hand and its front on the rest,
+//              whatever the share (bout 198: laid only by the player's share, its front lost
+//              the rest). The string is the game's own (bow_bend.txt off, as since bout 107)
 //   the ramp   the share comes in over 0.25 s at the nock (with the lock-in), stays through
 //              the game's release for 0.45 s after a shot, and goes in 0.3 s after that or at
 //              a let-down (Ramp)
@@ -238,14 +241,6 @@ inline bool Hands(const nativearms::HandTarget game[2], const nativearms::HandTa
         out[side] = Mix(player[side], turned[side], share);
     }
     return true;
-}
-
-// How much of the arrow is laid on the hands' line (ArrowNock.h's lock-in share) with the
-// game's share of the arms: the player's share of it, so the game's own arrow shows the rest.
-inline float LaidShare(float lock, float gameShare) {
-    const float g = std::isfinite(gameShare) ? std::fmax(0.0f, std::fmin(1.0f, gameShare)) : 0.0f;
-    const float l = std::isfinite(lock) ? std::fmax(0.0f, std::fmin(1.0f, lock)) : 0.0f;
-    return l * (1.0f - g);
 }
 
 }  // namespace tsv::bowanim
