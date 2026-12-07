@@ -136,6 +136,7 @@
 #include "game/HeldBlade.h"
 #include "game/TouchBuzz.h"
 #include "game/VrBow.h"
+#include "game/WeaponPhysics.h"
 #include "game/ShadowDistance.h"
 #include "game/SteadyRender.h"
 #include "game/ProxyBody.h"
@@ -814,6 +815,14 @@ std::atomic<bool> g_roomSteps{true};       // no_room_steps.txt
 std::atomic<uint64_t> g_roomOkTick{0};     // when Jin was last on foot, not in a climb or roll
 std::atomic<bool> g_groundRays{true};      // no_ground_rays.txt
 std::atomic<bool> g_bladeStick{true};      // no_blade_stick.txt
+// weapon_physics.txt: a dropped or thrown katana, tanto or scabbard is a rigid body
+// (WeaponPhysics.h). No file is on; `off` is the old drop.
+std::mutex g_weaponPhysicsMutex;
+weaponphysics::Config g_weaponPhysics;
+weaponphysics::Config WeaponPhysicsConfig() {
+    std::lock_guard lock(g_weaponPhysicsMutex);
+    return g_weaponPhysics;
+}
 std::atomic<float> g_pullSpeed{nativedrop::kPullSpeed};  // force_pull_speed.txt, cm/s
 // How much of Jin's arms and lean the player has, 0 (climbing or rolling) to 1.
 std::atomic<float> g_control{1.0f};
@@ -2213,6 +2222,43 @@ uint64_t g_fingerSurfaceTick = 0;
 std::atomic<bool> g_swordOut{false};  // in his hand, because the player drew it
 std::atomic<bool> g_swordInUse{false};  // or being slid out or in
 
+// weapon_physics.txt: what a falling item met since the last image, and how it ended, for the
+// log ("physics: the katana BOUNCED off Stone ...", "... came to rest 1.80 s after the hand").
+// `rested` is whether it was resting before this image's update.
+void LogPhysics(nativedrop::Fallen& item, const char* name, bool rested) {
+    if (!item.physics()) {
+        return;
+    }
+    char text[256];
+    weaponphysics::Bounce bounce;
+    while (item.TakeBounce(&bounce)) {
+        weaponphysics::DescribeBounce(text, sizeof(text), name, item.rigid().shape(), bounce);
+        Log("physics: %s", text);
+    }
+    if (item.resting() && !rested) {
+        weaponphysics::DescribeEnd(text, sizeof(text), name, item.rigid().stats());
+        Log("physics: %s", text);
+    }
+}
+
+// The first rays of a drop asked at once (weapon_physics.txt): answered before its first
+// step, so that its first image of flight is looked along too.
+void AskFirst(int item, uint32_t id, const nativedrop::Fallen& fallen) {
+    nativedrop::GroundAsk ask;
+    if (fallen.physics() && g_groundRays.load(std::memory_order_relaxed) && fallen.Ask(&ask)) {
+        groundray::Post(item, id, &ask);
+    }
+}
+
+void LogPhysicsStart(const nativedrop::Fallen& item, const char* name, float above) {
+    if (!item.physics()) {
+        return;
+    }
+    char text[160];
+    weaponphysics::DescribeStart(text, sizeof(text), name, item.rigid().stats());
+    Log("physics: %s, %.0f cm above his feet", text, above);
+}
+
 // Shows the fallen sword where it is in the world. `root` is Jin's, in the world, and
 // `scabbard` is joint 592 in his space. False when there is none.
 bool ShowFallen(const float root[16], const float scabbard[16],
@@ -2359,6 +2405,24 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     nativedraw::ToModel(wrists[0], root, leftAt);
     speed.Add(hand, valid[1] ? in.dt : 0.0f);
     leftSpeed.Add(leftAt, valid[0] ? in.dt : 0.0f);
+    // How fast the katana and the scabbard turn in the hands (weapon_physics.txt): their
+    // places in the world as last shown, for the spin they leave the hand with.
+    static weaponphysics::HandSpin bladeSpin, scabbardSpin;
+    {
+        float model[16], world[16];
+        const bool blade = read && in.bladeValid && last.state == State::Held;
+        if (blade) {
+            nativedraw::Compose(in.blade, scabbard, model);
+            nativedraw::Compose(model, root, world);
+        }
+        bladeSpin.Add(blade ? world : nullptr, in.dt);
+        const bool sheath = read && last.hold[0];
+        if (sheath) {
+            nativedraw::Compose(last.scabbard, scabbard, model);
+            nativedraw::Compose(model, root, world);
+        }
+        scabbardSpin.Add(sheath ? world : nullptr, in.dt);
+    }
     uintptr_t clock = 0;
     if (ReadPointer(g_mainImageBase + nativedrop::kClockOffset, &clock)) {
         const uint64_t start = xr::StartPressTick(), y = xr::YPressTick();
@@ -2403,6 +2467,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         const bool want = g_groundRays.load(std::memory_order_relaxed) && object.Ask(&ask);
         groundray::Post(item, drops[item], want ? &ask : nullptr);
         object.Update(in.dt);
+        LogPhysics(object, item == 0 ? "katana" : name, rested);
         if (object.resting() && !rested && object.stuck()) {
             const float* p = object.place();
             Log("drop: the %s is STUCK %.1f cm in, its handle %.0f deg from straight up, "
@@ -2654,13 +2719,18 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         nativedraw::Compose(last.scabbard, scabbard, model);  // where it was shown last
         nativedraw::Compose(model, root, place);
         const float* v = leftSpeed.velocity();
-        const bool ok = fallenScabbard.Drop(place, v, root[14], nativedrop::kScabbard);
+        const bool ok = fallenScabbard.Drop(place, v, scabbardSpin.spin(), root[14],
+                                            nativedrop::kScabbard, WeaponPhysicsConfig());
         drops[1] += ok;
         Log("drop: the scabbard %s at %.0f cm/s, %.0f cm above his feet, %s",
             ok ? "FELL" : "could not fall", std::hypot(v[0], v[1], v[2]),
             place[14] - root[14],
             out.state == State::Held || out.state == State::Dropped ? "empty"
                                                                     : "with the sword");
+        if (ok) {
+            LogPhysicsStart(fallenScabbard, "scabbard", place[14] - root[14]);
+            AskFirst(1, drops[1], fallenScabbard);
+        }
     }
     if (!out.scabbardDropped && fallenScabbard.active()) {
         Log("drop: the scabbard is back (%s, %.0f cm from the hand)",
@@ -2682,6 +2752,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         // katana when I died, it should fly out"): flung away from his body, up and out, on
         // top of the hand's own speed; then the dice roll below decides if it sticks.
         float flung[3] = {v[0], v[1], v[2]};
+        float spin[3] = {bladeSpin.spin()[0], bladeSpin.spin()[1], bladeSpin.spin()[2]};
         if (realhit::JinIsDead()) {
             static uint32_t tossSeed = static_cast<uint32_t>(GetTickCount64()) | 1u;
             tossSeed = tossSeed * 1664525u + 1013904223u;
@@ -2703,16 +2774,28 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                 flung[1] += (x * s + y * c) * across;
             }
             flung[2] += 260.0f + 120.0f * r1;
+            // And it tumbles end over end, 4 to 8 rad/s, about the level line across it
+            // (weapon_physics.txt; the point-down roll below stops the tumble if it comes).
+            float across[3] = {place[9], -place[8], 0.0f};
+            const float size = std::hypot(across[0], across[1]);
+            if (size > 0.1f) {
+                for (int i = 0; i < 2; ++i) {
+                    spin[i] += across[i] / size * (4.0f + 4.0f * r2);
+                }
+            }
             Log("drop: on his death the sword flies out of his hand at %.0f cm/s",
                 std::hypot(flung[0], flung[1], flung[2]));
             v = flung;
         }
         nativedrop::Body katana = nativedrop::kKatana;
         katana.point = g_bladeStick.load(std::memory_order_relaxed);
-        const bool ok = fallen.Drop(place, v, root[14], katana);
+        const bool ok = fallen.Drop(place, v, spin, root[14], katana, WeaponPhysicsConfig());
         drops[0] += ok;
         Log("drop: the sword %s at %.0f cm/s, %.0f cm above his feet", ok ? "FELL" : "could not fall",
             std::hypot(v[0], v[1], v[2]), place[14] - root[14]);
+        if (ok) {
+            LogPhysicsStart(fallen, "katana", place[14] - root[14]);
+        }
         // The toss (dual_wield.txt): which hand let it go, and whether toward the other one.
         tossFrom = ok && !realhit::JinIsDead() ? katanaSide : -1;
         tossAt = in.now;
@@ -2749,6 +2832,9 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                 Log("drop: on his death it falls as it is (%.2f, point-down below %.2f)", roll,
                     nativedrop::kDeathPointDownChance);
             }
+        }
+        if (ok) {
+            AskFirst(0, drops[0], fallen);  // after PointDown: its rays as it will turn
         }
         blockhit::NoteSwordLeft("the sword left his hand (dropped)");
     }
@@ -4842,6 +4928,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     // Its fall, as the katana's (NativeDrop.h, groundray item 2), and where it was picked up.
     static nativedrop::Fallen fallen;
     static nativedrop::HandSpeed speed;
+    static weaponphysics::HandSpin spin;  // weapon_physics.txt: its spin in the hand
     static uint32_t drops = 0;
     static float pickFrom[16] = {};
     static uint32_t giveBacks = g_giveBacks.load(std::memory_order_relaxed);
@@ -4854,6 +4941,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     // it's speed for the throw, and its glide back to a hand (in the world).
     static nativedrop::Fallen sheathFallen;
     static nativedrop::HandSpeed sheathSpeed;
+    static weaponphysics::HandSpin sheathSpin;  // weapon_physics.txt: its spin in the hand
     static nativedrop::ForcePull sheathPull;
     static uint32_t sheathDrops = 0;
     static bool rightSheathPick = false;  // the last image: a right grip takes it from the belt
@@ -5129,6 +5217,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             const bool want = g_groundRays.load(std::memory_order_relaxed) && sheathFallen.Ask(&ask);
             groundray::Post(3, sheathDrops, want ? &ask : nullptr);
             sheathFallen.Update(dt > 0.0f && dt <= 0.5f ? dt : 0.0f);
+            LogPhysics(sheathFallen, "tanto sheath", rested);
             if (sheathFallen.resting() && !rested) {
                 Log("tanto sheath: LANDED %s, sloping %.1f deg, surface %d (%s)",
                     sheathFallen.answered() ? "on the ground (rays)" : "at foot height (no rays)",
@@ -5235,17 +5324,30 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         const bool withTanto = blade.state() == State::Stored;
         held = sheathHold.Update(hold);
         const char* hand = dualwield::SideName(held.side);
+        if (!held.dropped) {  // its turn in the hand, up to the image it lets go
+            float world[16];
+            const bool inHand = held.held && held.moved;
+            if (inHand) {
+                nativedraw::Compose(held.pose, root, world);
+            }
+            sheathSpin.Add(inHand ? world : nullptr, dt);
+        }
         if (held.dropped) {
             float world[16];
             nativedraw::Compose(held.pose, root, world);
             const float* v = sheathSpeed.velocity();
-            const bool ok = sheathFallen.Drop(world, v, root[14], scabbard::SheathBody(length));
+            const bool ok = sheathFallen.Drop(world, v, sheathSpin.spin(), root[14],
+                                              scabbard::SheathBody(length), WeaponPhysicsConfig());
             sheathDrops += ok ? 1 : 0;
             sheathPull = {};
             Log("tanto sheath: DROPPED %s by the %s hand at %.0f cm/s, %.0f cm from the belt, %.0f "
                 "cm above his feet, %s", ok ? "(it falls)" : "(could not fall: back on the body)",
                 hand, std::hypot(v[0], v[1], v[2]), held.off, world[14] - root[14],
                 withTanto ? "with the tanto in it" : "empty");
+            if (ok) {
+                LogPhysicsStart(sheathFallen, "tanto sheath", world[14] - root[14]);
+                AskFirst(3, sheathDrops, sheathFallen);
+            }
             if (!ok) {
                 hold.back = true;
                 hold.dropFrom = cfg.sheathDrop;
@@ -5408,6 +5510,19 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     nativedraw::ToModel(wrists[side], root, handWorld);
     speed.Add(handWorld, tracked[side] ? dt : 0.0f);
     {
+        float model[16], world[16];
+        bool held = false;
+        {
+            std::lock_guard pose(g_tantoPoseMutex);
+            held = g_tantoHeldKnown && blade.state() == State::Held;
+            std::memcpy(model, g_tantoHeld, sizeof(model));
+        }
+        if (held) {
+            nativedraw::Compose(model, root, world);
+        }
+        spin.Add(held ? world : nullptr, dt);
+    }
+    {
         nativedrop::GroundAsk ask;
         nativedrop::GroundAnswer answer;
         const bool rested = fallen.resting();
@@ -5418,6 +5533,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         const bool want = g_groundRays.load(std::memory_order_relaxed) && fallen.Ask(&ask);
         groundray::Post(2, drops, want ? &ask : nullptr);
         fallen.Update(dt > 0.0f && dt <= 0.5f ? dt : 0.0f);
+        LogPhysics(fallen, "tanto", rested);
         if (fallen.resting() && !rested) {
             if (fallen.stuck()) {
                 Log("tanto: STUCK %.1f cm in the ground, surface %d (%s)", fallen.depth(),
@@ -5466,13 +5582,18 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         }
         nativedraw::Compose(model, root, place);
         const float* v = speed.velocity();
-        const bool ok = shownKnown && fallen.Drop(place, v, root[14],
+        const bool ok = shownKnown && fallen.Drop(place, v, spin.spin(), root[14],
                                                   heldblade::DropBody(
-                                                      spec, g_bladeStick.load(std::memory_order_relaxed)));
+                                                      spec, g_bladeStick.load(std::memory_order_relaxed)),
+                                                  WeaponPhysicsConfig());
         drops += ok ? 1 : 0;
         Log("tanto: DROPPED %s at %.0f cm/s, %.0f cm above his feet%s", ok ? "(it falls)" : "(could not fall)",
             std::hypot(v[0], v[1], v[2]), place[14] - root[14],
             in.dead ? ", on Jin's death" : "");
+        if (ok) {
+            LogPhysicsStart(fallen, "tanto", place[14] - root[14]);
+            AskFirst(2, drops, fallen);
+        }
         // The toss (dual_wield.txt): which hand let it go, and whether toward the other one.
         tossFrom = ok && !in.dead ? side : -1;
         tossAt = GetTickCount64();
@@ -18644,6 +18765,29 @@ void ControlThread() {
             INVALID_FILE_ATTRIBUTES;
         if (g_bladeStick.exchange(bladeStick) != bladeStick) {
             Log("drop: the katana can stick in the ground: %s", bladeStick ? "ON" : "off");
+        }
+        // weapon_physics.txt: dropped and thrown weapons as rigid bodies (WeaponPhysics.h). No
+        // file is on; its words tune it, `off` is the old drop.
+        {
+            std::string text;
+            std::ifstream file(g_dir + L"weapon_physics.txt");
+            if (file) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            }
+            const weaponphysics::Config physics = weaponphysics::Parse(text);
+            static bool said = false;
+            bool changed = false;
+            {
+                std::lock_guard lock(g_weaponPhysicsMutex);
+                changed = !said || physics != g_weaponPhysics;
+                g_weaponPhysics = physics;
+            }
+            if (changed) {
+                said = true;
+                char describe[200];
+                weaponphysics::DescribeConfig(describe, sizeof(describe), physics);
+                Log("physics: weapons let go of %s (weapon_physics.txt)", describe);
+            }
         }
         // realistic_grab.txt picks things up only within reach, with no force pull.
         const bool realistic =

@@ -333,11 +333,14 @@ inline constexpr float kTether = 45.0f;  // cm from its place on the belt, at mo
 inline constexpr float kReturn = 0.08f;  // s: back to the belt (the katana's scabbard's)
 
 // What falls: from its mouth to a little past the tanto's tip, straight, no point; it
-// balances near its middle (a light, even thing).
+// balances near its middle (a light, even thing). As a rigid body (weapon_physics.txt): 0.15 kg
+// and no guard, as the katana's scabbard is a heavier one.
 inline nativedrop::Body SheathBody(float length) {
     const float l = std::isfinite(length) && length > 8.0f && length < 60.0f ? length : 26.0f;
     nativedrop::Body b{{-1.0f, l + kTantoMore}, 0.45f * l, false};
     b.curved = false;
+    b.mass = 0.15f;
+    b.guard = 0.0f;
     return b;
 }
 

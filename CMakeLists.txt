@@ -918,6 +918,17 @@ set_target_properties(native_drop_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for a weapon let go of as a rigid body (weapon_physics.txt). Run:
+#   build\bin\weapon_physics_selftest.exe
+add_executable(weapon_physics_selftest tests/weapon_physics_selftest.cpp)
+target_include_directories(weapon_physics_selftest PRIVATE src)
+target_compile_options(weapon_physics_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(weapon_physics_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for room scale. Run:
 #   build\bin\room_follow_selftest.exe
 add_executable(room_follow_selftest tests/room_follow_selftest.cpp)
