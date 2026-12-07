@@ -51,10 +51,11 @@ void TestFile() {
     Check("file: not understood", s.on && Near(s.chance, 0.5f) && s.only == -1 && bad == 5);
     s = Parse("probe\noff\n", true, &bad);
     Check("file: off", !s.on && s.probe && bad == 0);
-    s = Parse("tough 2\n", true, &bad);
-    Check("file: tough", Near(s.tough, 2.0f) && bad == 0 && Near(Parse("", true).tough, 1.25f));
-    Check("file: tough from 1 to 4", Near(Parse("tough 0.5", true).tough, 1.0f) &&
-                                          Near(Parse("tough 9", true).tough, 4.0f));
+    s = Parse("hits 3\n", true, &bad);
+    Check("file: hits", Near(s.hits, 3.0f) && bad == 0 && Near(Parse("", true).hits, 2.5f));
+    Check("file: hits from 1 to 8", Near(Parse("hits 0.5", true).hits, 1.0f) &&
+                                         Near(Parse("hits 99", true).hits, 8.0f));
+    Check("file: tough is read as hits", Near(Parse("tough 2", true).hits, 2.0f));
     s = Parse("kind 0x52857740718947E9\nkind 4c1d7fee503f5016\nkind 0\nkind zz\n", true, &bad);
     Check("file: kinds", s.kindCount == 2 && s.kinds[0] == 0x52857740718947E9ull &&
                              s.kinds[1] == 0x4C1D7FEE503F5016ull && bad == 2);
@@ -199,19 +200,72 @@ void TestKillingBlow() {
               !KillingBlow(NAN, -10.0f));
 }
 
-void TestTough() {
-    Check("tough: a hit that does not kill", Near(Tough(-50.0f, 100.0f, 1.25f), -40.0f));
-    Check("tough: a hit that kills still kills", Near(Tough(-50.0f, 40.0f, 1.25f), -50.0f) &&
-                                                     Near(Tough(-50.0f, 50.0f, 2.0f), -50.0f));
-    Check("tough: never a kill that was not",
-          !KillingBlow(60.0f, Tough(-59.0f, 60.0f, 1.25f)));
-    Check("tough: the game's killing blow as it is", Tough(-3.4e38f, 100.0f, 2.0f) == -3.4e38f);
-    Check("tough: a heal, no damage, nonsense",
-          Tough(10.0f, 50.0f, 2.0f) == 10.0f && Tough(0.0f, 50.0f, 2.0f) == 0.0f &&
-              std::isnan(Tough(NAN, 50.0f, 2.0f)));
-    Check("tough: 1 is the game's own", Tough(-50.0f, 100.0f, 1.0f) == -50.0f &&
-                                            Tough(-50.0f, 100.0f, NAN) == -50.0f);
-    Check("tough: health not read: still less", Near(Tough(-50.0f, NAN, 2.0f), -25.0f));
+void TestHits() {
+    // Bout 229: the mod's 23.7 landed as 7.9 on an Oni (a third); 138 health.
+    const float share = kOniShare;
+    Check("hits: the mod's hit, 2.5 times the hits",
+          Near(ByHits(-7.9f, 23.7f, share, 138.0f, 2.5f), -23.7f / 2.5f));
+    Check("hits: 1 is the plain enemy's", Near(ByHits(-7.9f, 23.7f, share, 138.0f, 1.0f), -23.7f));
+    Check("hits: the game's own hit undoes the Oni share",
+          Near(ByHits(-10.0f, NAN, share, 138.0f, 2.0f), -15.0f) &&
+              Near(ByHits(-10.0f, NAN, 0.5f, 138.0f, 2.0f), -10.0f));
+    Check("hits: a share that makes no sense is the Oni's",
+          Near(ByHits(-10.0f, NAN, 0.0f, 138.0f, 1.0f), -30.0f) &&
+              Near(ByHits(-10.0f, NAN, NAN, 138.0f, 1.0f), -30.0f));
+    Check("hits: the mod's hit meant to kill still kills",
+          KillingBlow(20.0f, ByHits(-7.0f, 21.0f, share, 20.0f, 2.5f)));
+    Check("hits: the game's kill stays as it is", ByHits(-50.0f, NAN, share, 40.0f, 3.0f) == -50.0f &&
+                                                       ByHits(-3.4e38f, 5.0f, share, 100.0f, 2.0f) == -3.4e38f);
+    Check("hits: a mod hit short of his health never kills",
+          !KillingBlow(60.0f, ByHits(-19.0f, 59.0f, share, 60.0f, 2.5f)));
+    Check("hits: a heal, no damage, nonsense",
+          ByHits(10.0f, 5.0f, share, 50.0f, 2.0f) == 10.0f &&
+              ByHits(0.0f, 5.0f, share, 50.0f, 2.0f) == 0.0f &&
+              std::isnan(ByHits(NAN, 5.0f, share, 50.0f, 2.0f)) &&
+              ByHits(-5.0f, 5.0f, share, 50.0f, NAN) == -5.0f);
+    Check("hits: health not read: still by hits", Near(ByHits(-5.0f, 20.0f, share, NAN, 2.0f), -10.0f));
+    // The owner's target: an Oni of 138 health and real hits of about 23: 6 for the plain, 14
+    // (the last hit, its amount at least the health left, kills as a real hit meant).
+    Check("hits: hits to kill", HitsToKill(138.0f, 23.7f, 1.0f) == 6 &&
+                                    HitsToKill(138.0f, 23.7f, 2.5f) == 14 &&
+                                    HitsToKill(100.0f, 25.0f, 2.0f) == 7 &&
+                                    HitsToKill(20.0f, 25.0f, 2.0f) == 1 &&
+                                    HitsToKill(0.0f, 25.0f, 2.0f) == 0);
+    // Bout 229 played with the fix: the plain DualSword's 6 hits become 14, not about 26 (50
+    // with the tanto).
+    float health = 138.0f;
+    int n = 0;
+    while (health > 0.0f && n < 100) {
+        health += ByHits(-23.7f * share, 23.7f, share, health, 2.5f);
+        ++n;
+    }
+    Check("hits: 138 health by hits of 23.7 at 2.5", n == HitsToKill(138.0f, 23.7f, 2.5f) && n == 14);
+
+    float s = 0.0f;
+    Check("share: of a sent hit", ShareOf(-7.9f, 23.7f, &s) && Near(s, 7.9f / 23.7f));
+    Check("share: not one that makes no sense",
+          !ShareOf(-0.1f, 23.7f, &s) && !ShareOf(-50.0f, 23.7f, &s) && !ShareOf(5.0f, 23.7f, &s) &&
+              !ShareOf(-5.0f, NAN, &s) && !ShareOf(-5.0f, 0.0f, &s));
+    Check("share: learned slowly", Near(LearnShare(kOniShare, 1.0f), kOniShare * 0.75f + 0.25f) &&
+                                       Near(LearnShare(0.5f, 9.0f), 0.5f) &&
+                                       Near(LearnShare(NAN, 0.5f), kOniShare * 0.75f + 0.125f));
+
+    static Sent sent;
+    float a = 0.0f;
+    sent.Note(0x1000, 20.0f, 100);
+    sent.Note(0x1000, 30.0f, 150);
+    sent.Note(0x2000, 40.0f, 160);
+    Check("sent: the oldest of his first", sent.Take(0x1000, 200, &a) && Near(a, 20.0f) &&
+                                               sent.Take(0x1000, 200, &a) && Near(a, 30.0f) &&
+                                               !sent.Take(0x1000, 200, &a));
+    Check("sent: too old is gone", !sent.Take(0x2000, 160 + kSentMs + 1, &a));
+    sent.Note(0x3000, 0.0f, 100);
+    sent.Note(0x3000, NAN, 100);
+    Check("sent: no amount, not noted", !sent.Take(0x3000, 100, &a));
+    for (int i = 0; i < Sent::kSize + 4; ++i) sent.Note(0x5000 + i, 1.0f + i, 1000 + i);
+    Check("sent: full, the oldest go", !sent.Take(0x5000, 1100, &a) &&
+                                           sent.Take(0x5000 + Sent::kSize + 3, 1100, &a) &&
+                                           Near(a, 1.0f + Sent::kSize + 3));
 }
 
 void TestBook() {
@@ -233,7 +287,7 @@ void TestBook() {
     Check("book: clear", book.count() == 0);
 
     // The fate of each record.
-    Record x{0x1000, kBrute, kOniBrute, 0, false};
+    Record x{0x1000, kBrute, kOniBrute, 0, false, 0};
     Check("fate: in the world, still swapped: restore",
           FateOf(x, true, true, kOniBrute, 5000) == Fate::Restore && x.outSince == 0);
     Check("fate: freed (another vtable): drop", FateOf(x, false, true, kOniBrute, 5000) == Fate::Drop);
@@ -243,7 +297,7 @@ void TestBook() {
     Check("fate: still out a while: kept", FateOf(x, true, false, kOniBrute, 5000 + kOutMs) == Fate::Keep &&
                                                 x.outSince == 5000);
     Check("fate: out too long: drop", FateOf(x, true, false, kOniBrute, 5001 + kOutMs) == Fate::Drop);
-    Record y{0x1000, kBrute, kOniBrute, 0, false};
+    Record y{0x1000, kBrute, kOniBrute, 0, false, 0};
     FateOf(y, true, false, kOniBrute, 5000);
     Check("fate: back in the world: restore, in again",
           FateOf(y, true, true, kOniBrute, 9000) == Fate::Restore && y.outSince == 0);
@@ -271,7 +325,7 @@ int main() {
     TestSwaps();
     TestChance();
     TestKillingBlow();
-    TestTough();
+    TestHits();
     TestBook();
     std::printf("legends_enemies_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
