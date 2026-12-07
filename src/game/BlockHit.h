@@ -27,6 +27,12 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands);
 // `blade`: it is a blade in the other hand (dual_wield.txt, docs/DUAL-WIELD.md), its hilt and
 // tip: then the swing that grades a parry it makes (soft, perfect, a block) is its own.
 void SetHeldGuard(const float* from, const float* to, bool blade = false);
+// Any thread (dual_wield.txt, DualWield.h): whether the first blade (the one Update is given)
+// and the second (a blade in the other hand, SetHeldGuard's) are held in REVERSE. A reverse
+// blade lies along the forearm and is swept round the elbow, so whether it swings INTO an
+// attack is by how it moves where it meets it (BladeBlock.h MotionAt), not by its tip round
+// its hilt; its parries are graded as a forward blade's otherwise. Logged "(reverse grip)".
+void SetGrips(bool firstReverse, bool secondReverse);
 
 // What stopped the blade.
 enum class Source : uint8_t {

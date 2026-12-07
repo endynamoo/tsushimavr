@@ -425,6 +425,14 @@ public:
         float blade[16] = {};  // the sword in his hand, one image ago
         bool asked = false;    // the player used the game's own way to put it away
         bool canPickUp = false;  // the right hand is at the handle of the dropped sword
+        // dual_wield.txt (DualWield.h): the hand that plays the hilt's part (`1`) is the left
+        // one, and the caller found its fist on the hilt in the scabbard (LeftFistOnHilt): its
+        // press takes the hilt wherever its wrist is (the left wrist is not where the right
+        // one's would be, kGrab[1]).
+        bool hiltInHand = false;
+        // The toss (DualWield.h Catches): that hand caught the dropped sword in the air with its
+        // grip already down: it takes it as a press would (with canPickUp).
+        bool caught = false;
         bool canPickScabbard = false;  // the left hand can take the dropped scabbard
         bool giveBack = false;   // fast travel
         bool busy = false;       // the bow is being used: do not ask for the sword
@@ -1160,7 +1168,7 @@ private:
             const float distance = std::hypot(at_[side][0] - target[0],
                                               at_[side][1] - target[1],
                                               at_[side][2] - target[2]);
-            inReach_[side] = known_[side] && distance <= kReach[side];
+            inReach_[side] = known_[side] && (distance <= kReach[side] || (side == 1 && in.hiltInHand));
             reach_[side] = known_[side] ? distance : -1.0f;
             if (side == 0 && state_ == State::Held &&
                 (in.leftOnHilt || in.leftToHilt < distance)) {
@@ -1359,7 +1367,7 @@ private:
         case State::Dropped:
             if (in.giveBack) {
                 state_ = in.drawn == 1 ? State::Sheathed : State::Stored;
-            } else if (pressed1 && in.canPickUp && known_[1]) {
+            } else if ((pressed1 || in.caught) && in.canPickUp && known_[1]) {
                 Hold();
                 armed_ = true;  // it is already away from the mouth
             }
