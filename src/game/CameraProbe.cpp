@@ -2843,15 +2843,23 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         f.dt = in.dt;
         f.riding = HeroRiding() != 0;
         iai::Drive(g_mainImageBase, f);
-        // Chi-Homura (ChiHomuraGame.h): the left grip on the scabbard, the right on the hilt,
-        // then a right stick click: the blade's life-stealing fire.
+        // Chi-Homura (ChiHomuraGame.h): the left grip on or near the scabbard, the right on or
+        // near the hilt, then a right stick click: the blade's life-stealing fire. This sword
+        // is the katana (the katana class); a floating scabbard is measured where it is.
         chihomura::Hands ch;
+        ch.weapon = chihomura::kKatanaClass;
         ch.known = hands.known;
         ch.scabbard = out.hold[0];
         ch.hilt = out.hold[1];
         ch.held = hands.held;
         ch.stored = hands.stored;
+        ch.inScabbard = out.state == State::Stored || out.state == State::Sheathed ||
+                        out.state == State::Drawing || out.state == State::Sliding;
         ch.katanaRight = g_katanaSide.load(std::memory_order_relaxed) == 1;
+        for (int side = 0; side < 2; ++side) {
+            ch.grip[side] = in.grip[side];
+            ch.reach[side] = out.reach[side];
+        }
         chihomura::Drive(g_mainImageBase, ch, HeroRiding() != 0);
     }
     if (out.scabbardDropped && !fallenScabbard.active()) {

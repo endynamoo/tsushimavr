@@ -3295,7 +3295,7 @@ void PollActions(XrTime time) {
         if (shift.r3 && !r3Was) {
             if (chihomura::TakeClick()) {
                 Log("input: the right stick click's tap is %s's (the scabbard and the hilt "
-                    "held): no crouch",
+                    "gripped, on or near): no crouch",
                     chihomura::kName);
             } else if (kagekubi::TakeClick()) {
                 Log("input: the right stick click's tap is %s's (the tanto in the hand): no crouch",
