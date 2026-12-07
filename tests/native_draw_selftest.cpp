@@ -2536,10 +2536,8 @@ void TestThumb() {
     p.in.thumb = false;
     p.in.grip[0] = true;
     p.Run(100);
-    p.in.thumb = true;
-    p.Run(100);
-    p.in.thumb = false;
-    p.Run(500);
+    p.in.thumb = true;  // held: the push lasts as long as the click (2026-12-06)
+    p.Run(600);
     // Bout 208: the push only raises the hilt (the koiguchi); the game is not asked to draw.
     Check("thumb: raises the hilt", p.drawPresses == 0 && Near(p.out.travel, kThumb, 0.05f));
     Check("thumb: stays up, put away", p.out.state == State::Stored && p.out.thumbUp > 0.98f);
@@ -2586,16 +2584,16 @@ void Raise(Player* p, bool anchors) {
     p->in.anchors = anchors;
     p->in.grip[0] = true;
     p->Run(600);
-    p->in.thumb = true;
-    p->Run(100);
-    p->in.thumb = false;
-    p->Run(500);
+    p->in.thumb = true;  // held, as the right hand takes it; let go after that, it stays
+    p->Run(600);
     Check("push down: raised, not drawn", p->out.state == State::Stored &&
                                               Near(p->out.travel, kThumb, 0.1f) &&
                                               p->drawPresses == 0);
     ToModel(kGrab[1], p->out.sword, p->in.at[1]);  // where the raised handle really is
     p->in.grip[1] = true;
     p->Run(200);
+    p->in.thumb = false;
+    p->Run(50);
     Check("push down: the right hand has the handle",
           p->out.hold[1] && Near(p->out.pull, kThumb, 0.1f) &&
               Near(p->out.travel, kThumb, 0.1f));
@@ -2627,8 +2625,8 @@ void TestPushDown() {
               p.out.travel < 0.1f && p.out.thumbUp == 0.0f &&
                   p.out.state == State::Stored && p.out.hold[1] && p.drawPresses == 0);
         // It needs the usual pull again, and not the shorter one after the thumb.
-        // The hand is 5.5 cm further in than where it is with the sword all the way in.
-        Along(&p, 5.5f + kFreeThumb + 4.0f, 700);
+        // The hand is 13.5 - kThumb cm further in than where it is with the sword all the way in.
+        Along(&p, 13.5f - kThumb + kFreeThumb + 4.0f, 700);
         Check("push down: the shorter pull is over", p.out.state == State::Sliding);
         Along(&p, 6.0f, 200);
         Check("push down: and the usual one frees it", p.out.state == State::Held);
@@ -2636,11 +2634,12 @@ void TestPushDown() {
     {
         Player p;  // half way down and out again, and then letting go of the handle
         Raise(&p, true);
-        Along(&p, -5.0f, 200);
+        p.in.thumb = true;  // L3 held again: it stays up without the hand (a push from there)
+        Along(&p, -4.5f, 200);
         p.Run(200);
         const float half = p.out.travel;
-        Check("push down: half way", half > 4.0f && half < 6.0f);
-        Along(&p, 5.0f, 200);
+        Check("push down: half way", half > 0.2f * kThumb && half < 0.6f * kThumb);
+        Along(&p, 4.5f, 200);
         p.Run(200);
         Check("push down: back up with the hand", Near(p.out.travel, kThumb, 0.2f));
         // The thumb came up too, and not only the hand: it stays when that lets go.
@@ -2652,12 +2651,14 @@ void TestPushDown() {
         p.in.grip[1] = true;
         p.Run(200);
         Check("push down: taken again", p.out.hold[1]);
-        Along(&p, -5.0f, 200);
+        Along(&p, -4.5f, 200);
         p.Run(200);
         p.in.grip[1] = false;
         p.Run(400);
         Check("push down: it stays where it was pushed to",
-              p.out.state == State::Stored && Near(p.out.travel, half, 0.3f));
+              p.out.state == State::Stored && Near(p.out.travel, half, 0.4f));
+        p.in.thumb = false;
+        p.Once();
         p.in.thumb = true;  // another click takes it up again, without a jump
         float step = 0.0f, last = p.out.travel;
         for (int i = 0; i < 40; ++i) {
@@ -2670,10 +2671,11 @@ void TestPushDown() {
     {
         Player p;  // another click while the right hand has pushed it down
         Raise(&p, true);
-        Along(&p, -6.0f, 300);
+        Along(&p, -4.5f, 300);
         p.Run(300);
         const float low = p.out.travel;
-        Check("push down: low, and still held", low > 3.0f && low < 5.0f && p.out.hold[1]);
+        Check("push down: low, and still held",
+              low > 0.25f * kThumb && low < 0.75f * kThumb && p.out.hold[1]);
         p.in.thumb = true;
         float step = 0.0f, last = p.out.travel;
         for (int i = 0; i < 40; ++i) {
@@ -2705,11 +2707,11 @@ void TestPushDown() {
         Raise(&p, true);
         Along(&p, 14.0f, 300);
         p.Run(100);
-        Check("push down: the thumb has let go by 22 cm",
-              Near(p.out.travel, 22.0f, 0.3f) && p.out.thumbUp == 0.0f);
+        Check("push down: the thumb has let go by kThumb + 14 cm",
+              Near(p.out.travel, kThumb + 14.0f, 0.3f) && p.out.thumbUp == 0.0f);
         Along(&p, 19.0f, 400);
-        Check("push down: not out at 41 cm", p.out.state == State::Sliding);
-        Along(&p, 3.0f, 100);
+        Check("push down: not out short of the thumb's pull", p.out.state == State::Sliding);
+        Along(&p, kFreeThumb - kThumb - 33.0f + 1.0f, 100);
         Check("push down: out after the shorter pull", p.out.state == State::Held);
     }
     Player off;  // without anchors, it cannot be pushed down, as before
@@ -2760,10 +2762,10 @@ void TestClickOut() {
             p.in.grip[1] = false;
             p.Run(800);
             Check("click out: put away", p.out.state == State::Sheathed && p.out.travel < 0.1f);
-            // And a click still raises it once it is in.
+            // And a click still raises it once it is in, while it is held.
             p.in.bladeValid = false;
-            click();
-            p.Run(400);
+            p.in.thumb = true;
+            p.Run(500);
             Check("click out: a click in the scabbard still raises it",
                   p.out.state == State::Sheathed && Near(p.out.travel, kThumb, 0.1f));
         }
@@ -2781,9 +2783,7 @@ void TestKoiguchi() {
         p.in.anchors = true;
         p.in.grip[0] = true;
         p.Run(600);
-        p.in.thumb = true;
-        p.Run(100);
-        p.in.thumb = false;
+        p.in.thumb = true;  // held throughout
         PutAwayHold timer;
         bool timerHeld = false;
         for (int t = 0; t < 4000; t += 14) {
@@ -2814,12 +2814,12 @@ void TestKoiguchi() {
         p.in.grip[0] = true;
         p.Run(600);
         p.in.thumb = true;
-        p.Run(100);
-        p.in.thumb = false;
-        p.Run(400);
+        p.Run(500);
         ToModel(kGrab[1], p.out.sword, p.in.at[1]);
         p.in.grip[1] = true;
         p.Run(100);
+        p.in.thumb = false;  // the right hand holds it up now
+        p.Run(50);
         Along(&p, 2.0f, 100);
         p.Run(100);
         Check("koiguchi: 2 cm past it is not a draw",
@@ -2845,8 +2845,6 @@ void TestKoiguchi() {
         p.in.grip[0] = true;
         p.Run(600);
         p.in.thumb = true;
-        p.Run(100);
-        p.in.thumb = false;
         p.Run(4000);
         Check("koiguchi: shown sheathed, it stays so with the hilt up",
               p.out.state == State::Sheathed && Near(p.out.travel, kThumb, 0.1f) &&
@@ -2855,6 +2853,112 @@ void TestKoiguchi() {
         p.Run(500);
         Check("koiguchi: let go of the scabbard, the hilt goes back down",
               p.out.state == State::Sheathed && p.out.travel < 0.5f);
+    }
+}
+
+// 2026-12-06 ("katana still not kicking up"): L3 with the left grip on the scabbard pushes the
+// hilt up a few cm (kThumb), eased, for as long as the stick is clicked, and it goes back down
+// when let go, unless the right hand holds it or a standoff runs. The game is never asked to draw
+// (bout 208). CameraProbe shows the raised sword (its thing on 637 while stored).
+void TestThumbHeld() {
+    Check("thumb held: a few cm", kThumb >= 3.0f && kThumb <= 5.0f);
+    for (const bool shownSheathed : {false, true}) {
+        Player p;
+        p.in.drawn = shownSheathed ? 1 : 0;
+        p.Run(100);
+        p.in.grip[0] = true;
+        p.Run(300);
+        const State home = shownSheathed ? State::Sheathed : State::Stored;
+        p.in.thumb = true;
+        p.Once();
+        Check("thumb held: the push is reported once, with its lift",
+              p.out.pushed && Near(p.out.lift, kThumb, 0.01f));
+        float step = 0.0f, last = p.out.travel;
+        bool rising = true;
+        for (int i = 0; i < 40; ++i) {
+            p.Once();
+            step = std::fmax(step, std::fabs(p.out.travel - last));
+            rising = rising && p.out.travel >= last - 1.0e-4f && !p.out.pushed;
+            last = p.out.travel;
+        }
+        Check("thumb held: eased up, never a jump", rising && step < 0.25f * kThumb);
+        Check("thumb held: up while the click is held",
+              Near(p.out.travel, kThumb, 0.05f) && p.out.state == home && p.drawPresses == 0);
+        p.Run(3000);
+        Check("thumb held: still up after 3 s, never drawn",
+              Near(p.out.travel, kThumb, 0.05f) && p.out.state == home && p.drawPresses == 0);
+        p.in.thumb = false;
+        step = 0.0f;
+        last = p.out.travel;
+        bool falling = true;
+        for (int i = 0; i < 60; ++i) {
+            p.Once();
+            step = std::fmax(step, std::fabs(p.out.travel - last));
+            falling = falling && p.out.travel <= last + 1.0e-4f;
+            last = p.out.travel;
+        }
+        Check("thumb held: let go, it eases back down",
+              falling && step < 0.25f * kThumb && p.out.travel < 0.05f && p.out.lift == 0.0f);
+        Check("thumb held: and it is still put away, never drawn",
+              p.out.state == home && p.drawPresses == 0 && p.out.thumbUp == 0.0f);
+    }
+    {
+        Player p;  // a kick sent for one image (Mushin's stick push) still shows
+        p.in.grip[0] = true;
+        p.Run(300);
+        p.in.thumb = true;
+        p.Once();
+        p.in.thumb = false;
+        float top = 0.0f;
+        for (int t = 0; t < static_cast<int>(kThumbShowMs) - 30; t += 14) {
+            p.Once();
+            top = std::fmax(top, p.out.travel);
+        }
+        Check("thumb held: a one-image kick shows for a moment",
+              top > 0.75f * kThumb && p.out.lift > 0.0f);
+        p.Run(800);
+        Check("thumb held: and then goes back down", p.out.travel < 0.05f && p.drawPresses == 0);
+    }
+    {
+        Player p;  // the right hand on the raised hilt keeps it up, until it lets go
+        p.in.anchors = true;
+        p.in.grip[0] = true;
+        p.Run(300);
+        p.in.thumb = true;
+        p.Run(500);
+        ToModel(kGrab[1], p.out.sword, p.in.at[1]);
+        p.in.grip[1] = true;
+        p.Run(100);
+        p.in.thumb = false;
+        p.Run(500);
+        Check("thumb held: the right hand holds it up",
+              Near(p.out.travel, kThumb, 0.1f) && p.out.hold[1] && p.drawPresses == 0);
+        p.in.grip[1] = false;
+        p.Run(800);
+        Check("thumb held: let go of both, it goes back down, never drawn",
+              p.out.travel < 0.05f && p.out.state == State::Stored && p.drawPresses == 0);
+    }
+    {
+        Player p;  // a standoff's kick holds it up after the click, for the draw-cut
+        p.in.grip[0] = true;
+        p.Run(300);
+        p.in.standoff = true;
+        p.in.thumb = true;
+        p.Run(100);
+        p.in.thumb = false;
+        p.Run(1500);
+        Check("thumb held: a standoff keeps it up",
+              Near(p.out.travel, kThumb, 0.05f) && p.out.state == State::Stored);
+        p.in.standoff = false;
+        p.Run(800);
+        Check("thumb held: the standoff over, it goes back down", p.out.travel < 0.05f);
+    }
+    {
+        Player p;  // without the scabbard held, L3 is not the thumb's (Mushin's rule)
+        p.in.thumb = true;
+        p.Run(600);
+        Check("thumb held: nothing without the left grip on the scabbard",
+              p.out.travel < 0.01f && !p.out.pushed && p.drawPresses == 0);
     }
 }
 
@@ -3453,7 +3557,6 @@ void TestWatchdog() {
         p.Run(100);
         p.in.thumb = true;
         p.Run(100);
-        p.in.thumb = false;
         const bool fired = RunUntil(&p, 6000, Escape::None, true, [] { return false; });
         Check("watchdog: not the koiguchi", !fired && p.out.state == State::Stored &&
                                                 std::fabs(p.out.travel - kThumb) < 0.5f);
@@ -3714,6 +3817,7 @@ int main() {
     TestPushDown();
     TestClickOut();
     TestKoiguchi();
+    TestThumbHeld();
     TestHiltFree();
     TestGripClaim();
     TestLetGo();
