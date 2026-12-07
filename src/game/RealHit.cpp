@@ -38,6 +38,7 @@
 #include "game/IaiGame.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
+#include "game/LegendsEnemiesGame.h"
 #include "game/MoreEnemies.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
@@ -434,6 +435,8 @@ bool SetBlock(uintptr_t person, float left) {
 
 bool MakeHit(const Hit& hit) {
     std::memset(g_request, 0, sizeof(g_request));  // so that CleanUp is safe after any step
+    // legends_enemies.txt: what this hit should do, for a swapped enemy's `hits`.
+    legends::NoteSent(hit.target, hit.amount);
     const bool asked = Ask(hit);
     const bool cleaned = CleanUp();
     if (!asked || !cleaned) {
@@ -3923,7 +3926,10 @@ dismember::Blow BlowOf(const Hit& hit, bool thrust, float speed, bool killed, fl
         b.at[k] = hit.at[k];
         b.move[k] = hit.speed[k];
         b.blade[k] = t[k] - h[k];
+        b.hilt[k] = h[k];
     }
+    b.weapon = hit.weapon;
+    b.otherBlade = g_trackTanto || g_secondTrack;
     damagepower::Swing swung;
     swung.speed = speed;
     swung.height = b.height;

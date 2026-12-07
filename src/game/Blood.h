@@ -133,13 +133,17 @@ struct Config {
     float blade = -1.0f;      // the mod's own blood on the katana (blade_wipe.txt)
     // 2026-12-07, bout 227 (the owner: the x2.5 "looks wrong on enemies' faces"): a request whose
     // place is this high above his feet (cm; 0: none) is his head or face, and keeps the game's
-    // own amount and spot size. Gash.h leaves no spots there either.
+    // own amount and spot size. Gash.h sends its spots there at the game's own amount too
+    // (CalmFace: blood.txt's factor taken back), a normal gash (bout 229).
     float face = kFaceAbove;
     // The owner, the same day: "Jin is a lot bloodier, but his sword isn't". The game's blood on
     // a blade is a spot request with no actor at a place on it (+0x781B70); x2.5 of its amount
     // hardly shows, since the blade's level stops at its limit. Requests within `katana_near` cm
     // of the player's blade get `katana` times the amount and the limits (-1: 2 x factor) and
     // `katana_size` times the spot's radius (-1: factor, the area x6.25 by default).
+    // Bout 229: in VR the game sends none (it bloodies the blade only on its own animated
+    // kills); gash.txt's katana blood (Gash.h PlanBlade) sends one on each real hit, which these
+    // factors then scale.
     float katana = -1.0f;
     float katanaSize = -1.0f;
     float katanaNear = 10.0f;

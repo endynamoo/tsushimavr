@@ -23,6 +23,8 @@ namespace {
 
 constexpr uintptr_t kHealth = 0x1974;  // float (EnemyScan.cpp)
 constexpr uintptr_t kHitAmount = 0x94;  // the damage function's hit: below 0 is damage
+constexpr uintptr_t kHitFlags = 0x90;   // its flags (kModHitFlag: the mod's own hit)
+constexpr uintptr_t kMostHealth = 0x1970;  // float, before kHealth
 
 // SetArchetype(person, archetype): mov [rsp+0x10],rsi; push rdi; sub rsp,0x20; mov rdi,rcx;
 // mov esi,edx; mov ecx,[rcx+0x3E84] (Signatures.h "SetArchetype", 21 bytes, no wildcards).
@@ -63,6 +65,8 @@ bool g_settingsKnown = false;
 std::mutex g_lock;  // the book and the seen list (the game's thread; the damage hook too)
 Book g_book;
 Seen g_seen;
+Sent g_sent;                // the mod's own hits lately (NoteSent)
+float g_share = kOniShare;  // what the game lands of a hit on a swapped enemy, learned
 uint64_t g_lastScan = 0;
 uintptr_t g_lastJin = 0;
 bool g_saidFull = false, g_saidNoWorld = false;
@@ -319,6 +323,7 @@ void Remove() {
     std::lock_guard lock(g_lock);
     g_book.Clear();
     g_seen.Clear();
+    g_sent.Clear();
     g_swapped.store(0);
 }
 
@@ -336,9 +341,10 @@ void SetSettings(bool exists, const std::string& text) {
             g_swapped.load() ? " (the swapped enemies get their own archetype back)" : "");
         return;
     }
-    Log("%s: legends_enemies.txt there: ON, chance %.2f, only %s, tough %.2f, probe %s%s%s",
+    Log("%s: legends_enemies.txt there: ON, chance %.2f, only %s, hits %.2f (a swapped enemy "
+        "takes %.2f times the hits of the plain one), probe %s%s%s",
         kName, static_cast<double>(s.chance), s.only >= 0 ? animal::Name(s.only) : "any",
-        static_cast<double>(s.tough), s.probe ? "on" : "off",
+        static_cast<double>(s.hits), static_cast<double>(s.hits), s.probe ? "on" : "off",
         bad ? ", lines not understood: " : "",
         bad ? std::to_string(bad).c_str() : "");
     if (!g_ready.load()) {
@@ -395,33 +401,69 @@ void OnDamage(uintptr_t target, uintptr_t hit) {
     if (g_swapped.load(std::memory_order_relaxed) == 0 || g_faulted.load(std::memory_order_relaxed)) {
         return;
     }
-    const float tough = Current().tough;
+    const float hits = Current().hits;
     std::lock_guard lock(g_lock);
     Record* found = g_book.Find(target);
     if (!found) return;
     float amount = 0.0f;
     if (!Read(hit + kHitAmount, &amount, sizeof(amount))) return;
     const float health = Get<float>(target + kHealth, NAN);
-    // The Oni flavour: he takes less from each hit that does not kill him.
-    const float less = Tough(amount, health, tough);
-    const bool wrote = less != amount && WriteFloat(hit + kHitAmount, less);
-    if (!found->hit && amount < 0.0f) {
-        found->hit = true;
-        Log("%s: oni %llX (%s) takes %.1f of a hit's %.1f (tough %.2f)", kName,
-            static_cast<unsigned long long>(target), animal::Name(found->to),
-            static_cast<double>(wrote ? -less : -amount), static_cast<double>(-amount),
-            static_cast<double>(tough));
+    const float most = Get<float>(target + kMostHealth, NAN);
+    const uint32_t flags = Get<uint32_t>(hit + kHitFlags, 0);
+    // The mod's own hit: what it sent, found again (the game lands a share of it on an Oni).
+    float sent = NAN, seen = NAN;
+    const bool mod = (flags & kModHitFlag) != 0;
+    if (mod && g_sent.Take(target, GetTickCount64(), &sent)) {
+        if (ShareOf(amount, sent, &seen)) {
+            g_share = LearnShare(g_share, seen);
+        }
+    } else {
+        sent = NAN;
+    }
+    // The Oni's hits (`hits`): he takes that many times the hits of the plain enemy he was.
+    const float now = ByHits(amount, sent, g_share, health, hits);
+    const bool wrote = now != amount && WriteFloat(hit + kHitAmount, now);
+    const float landed = wrote ? now : amount;
+    if (amount < 0.0f && amount > kKillAmount) {
+        ++found->hits;
+        const float plain = std::isfinite(sent) ? sent : -amount / g_share;
+        if (!found->hit) {
+            found->hit = true;
+            Log("%s: oni %llX (%s, was %s; %.0f of %.0f health): %s hit %.1f, the game would "
+                "land %.1f (x%.2f on an Oni), takes %.1f (hits %.2f): about %d such hits to kill "
+                "him, %d on the plain %s", kName, static_cast<unsigned long long>(target),
+                animal::Name(found->to), animal::Name(found->from), static_cast<double>(health),
+                static_cast<double>(most), mod ? "the mod's" : "the game's",
+                static_cast<double>(plain), static_cast<double>(-amount),
+                static_cast<double>(std::isfinite(seen) ? seen : g_share),
+                static_cast<double>(-landed), static_cast<double>(hits),
+                HitsToKill(most, plain, hits), HitsToKill(most, plain, 1.0f),
+                animal::Name(found->from));
+        } else {
+            Log("%s: oni %llX hit %d (%s): %.1f -> %.1f of %.0f health (the hit %.1f, the game "
+                "would land %.1f)", kName, static_cast<unsigned long long>(target), found->hits,
+                mod ? "the mod's" : "the game's", static_cast<double>(health),
+                static_cast<double>(health + landed), static_cast<double>(most),
+                static_cast<double>(plain), static_cast<double>(-amount));
+        }
     }
     const Record r = *found;
-    if (!KillingBlow(health, amount)) return;
+    if (!KillingBlow(health, landed)) return;
     // Before the game counts the kill: his own archetype back, so the story's counters get it
     // and no Legends one does.
+    Log("%s: oni %llX killed by hit %d", kName, static_cast<unsigned long long>(target), r.hits);
     if (ArchetypeNow(target) == r.to) {
         Restore(r, "killing blow");
     } else {
         g_book.Remove(target);
     }
     g_swapped.store(g_book.count(), std::memory_order_relaxed);
+}
+
+void NoteSent(uintptr_t target, float amount) {
+    if (g_swapped.load(std::memory_order_relaxed) == 0 || !target) return;
+    std::lock_guard lock(g_lock);
+    if (g_book.Find(target)) g_sent.Note(target, amount, GetTickCount64());
 }
 
 }  // namespace tsv::legends
