@@ -106,6 +106,7 @@ that `tools/uninstall.ps1` removes it.
 | | `debug_overlay.txt` | The body's debug lines over the view in the headset |
 | | `audio_probe.txt` | The game's audio listener and the sounds around it, once a second (read at start) |
 | | `sound_probe.txt` | The game's Wwise events, RTPCs and states within 0.5 s of each slow motion (a perfect parry or dodge), and a summary line: the IDs for `mushin_sound.txt` (read at start; [GAME-SOUND.md](GAME-SOUND.md)) |
+| | `combat_fx_probe.txt` | Read only. Each fight flag's rise and each L3: the frames from 1.5 s before to 2.5 s after (time scale, fight flag, census, fader alpha, the floats it follows) to `combat_fx_probe_<n>.log`, and a `combatfx probe: window` line. It also looks through memory for the game's radial blur: the floats that were 0 at rest, rose at the fight's start and were 0 again by +3 s (`combat_fx_probe_found_<n>.log`); the best are followed every frame from then on. Heavy: a short bout only ([COMBAT-ENTRY-FX.md](COMBAT-ENTRY-FX.md)) |
 | Fallbacks to old code (these change how it plays) | `camera_legacy.txt` | Not a log: the old camera, as before the eye anchor (no crouch follow, the whole head hidden; [EYE-ANCHOR.md](EYE-ANCHOR.md)), for a ship that cannot wait for a fix |
 
 ### The newer probes (`src/debug/DebugTools.cpp`)

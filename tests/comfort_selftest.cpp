@@ -241,7 +241,7 @@ bool Render(tsv::vignette::Frustum frustum, const Shape& shape, bool dxbc, std::
         D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
         D3D12_ROOT_PARAMETER parameter{};
         parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        parameter.Constants.Num32BitValues = 8;
+        parameter.Constants.Num32BitValues = tsv::vignette::kConstants;
         D3D12_ROOT_SIGNATURE_DESC rootDesc{};
         rootDesc.NumParameters = 1;
         rootDesc.pParameters = &parameter;
@@ -358,6 +358,7 @@ bool Render(tsv::vignette::Frustum frustum, const Shape& shape, bool dxbc, std::
 // The red channel at a pixel (white is 255, black 0), and its alpha.
 int Red(const std::vector<uint8_t>& image, UINT x, UINT y) { return image[(y * kWidth + x) * 4]; }
 int Alpha(const std::vector<uint8_t>& image, UINT x, UINT y) { return image[(y * kWidth + x) * 4 + 3]; }
+int Green(const std::vector<uint8_t>& image, UINT x, UINT y) { return image[(y * kWidth + x) * 4 + 1]; }
 
 void TestDraw() {
     // A symmetric 100 degree view (tangent 1.19 each way).
@@ -413,6 +414,23 @@ void TestDraw() {
         Check("draw: the fade darkens the middle", Red(faded, mid, mid) <= 1);
     } else {
         Check("draw: fade", false);
+    }
+    // The combat sting (CombatFx.h): the middle clear, the edges toward its dark red, as
+    // DarknessAt says; drawn by the DXBC form too.
+    std::vector<uint8_t> stung;
+    const float tint[3] = {0.35f, 0.02f, 0.02f};
+    const Shape sting = WithSting(ShapeFor(Strength::Off, 0.0f, 0.0f), 30.0f, 55.0f, 0.55f, tint);
+    if (Render(square, sting, true, &stung)) {
+        Check("draw: the sting leaves the middle clear", Red(stung, mid, mid) >= 250 && Green(stung, mid, mid) >= 250);
+        Check("draw: the sting's edge is darker", Green(stung, 0, mid) < 200 && Red(stung, 0, mid) < 230);
+        Check("draw: and red", Red(stung, 0, mid) > Green(stung, 0, mid) + 20);
+        const float s = StingAt(sting, ((0.5f / kWidth) * 2.0f - 1.0f) * t, 0.0f);
+        const float green = 255.0f * ((1.0f - s) + s * tint[1]);
+        Check("draw: the sting as StingAt says", std::fabs(static_cast<float>(Green(stung, 0, mid)) - green) <= 4.0f);
+        Check("draw: the same on each side", std::abs(Green(stung, 0, mid) - Green(stung, kWidth - 1, mid)) <= 2);
+        Check("draw: the image's alpha stays", Alpha(stung, 0, mid) == 255);
+    } else {
+        Check("draw: sting", false);
     }
     tsv::vignette::Error error;
     Check("draw: no device is refused, and says why",

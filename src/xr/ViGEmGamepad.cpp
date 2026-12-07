@@ -14,6 +14,7 @@
 
 #include "common/Log.h"
 #include "debug/DebugTools.h"
+#include "game/CombatFxProbeGame.h"
 #include "game/MushinGame.h"
 #include "game/OccupationGame.h"
 #include "game/PadInjectGame.h"
@@ -599,6 +600,7 @@ void Update(const GamepadState& state) {
     if (effective.leftThumb && !previous.leftThumb) {
         Log("input: L3 pressed");
         hudsplit::OnTraceButton();  // hud_trace.txt (src/render/HudSplit.h)
+        combatfxprobe::OnL3();      // combat_fx_probe.txt (src/game/CombatFxProbe.h)
         // In a standoff's wait with the scabbard held, L3 is the kick (StandoffKick.h), not
         // the test marker: no miss mark then.
         if (standoff::KickTakesL3()) {

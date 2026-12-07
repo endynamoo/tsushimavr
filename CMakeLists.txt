@@ -29,6 +29,7 @@ add_library(tsushimavr SHARED
     src/game/TitleSceneGame.cpp
     src/game/GamePiecesGame.cpp
     src/game/SystemicDumpGame.cpp
+    src/game/CombatFxProbeGame.cpp
     src/game/JinBuffsGame.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
@@ -1234,6 +1235,19 @@ target_compile_definitions(comfort_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
 target_compile_options(comfort_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(comfort_selftest PRIVATE d3d12 d3dcompiler dxgi)
 set_target_properties(comfort_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the "entered combat" rework (docs/COMBAT-ENTRY-FX.md), header only: the
+# combat sting (src/xr/CombatFx.h: combat_fx.txt, the pulse's course, one pulse per fight, the
+# bow's flag, its ring) and the probe's pure part (src/game/CombatFxProbe.h). Run:
+#   build\bin\combat_fx_selftest.exe
+add_executable(combat_fx_selftest tests/combat_fx_selftest.cpp)
+target_include_directories(combat_fx_selftest PRIVATE src)
+target_compile_options(combat_fx_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(combat_fx_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

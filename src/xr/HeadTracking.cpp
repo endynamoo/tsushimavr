@@ -7,6 +7,7 @@
 
 #include "xr/HeadTracking.h"
 #include "xr/Comfort.h"
+#include "xr/CombatFx.h"
 #include "xr/FloatingUi.h"
 #include "xr/HorseBack.h"
 #include "xr/HudLayer.h"
@@ -2242,6 +2243,10 @@ void SteerByReins(input::GamepadState* pad) {
 comfort::TurnMode g_turnMode;
 comfort::Strength g_vignetteStrength = comfort::Strength::Off;
 comfort::VignetteAmount g_vignetteAmount;
+// The combat sting (xr/CombatFx.h, docs/COMBAT-ENTRY-FX.md): combat_fx.txt, no_combat_fx.txt.
+combatfx::Settings g_combatFx;
+combatfx::Sting g_sting;
+float g_stingAmount = 0.0f;  // this frame's, the same for both eyes
 
 std::string ReadSmallFile(const std::wstring& path, bool* exists) {
     *exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
@@ -2288,6 +2293,29 @@ void ReadComfort() {
                 : " (the view's edges darken while the sticks move or turn Jin)");
     }
     g_vignetteStrength = strength;
+    // The combat sting: on with no file; no_combat_fx.txt or "off" in combat_fx.txt turns it off.
+    bool noFx = false;
+    ReadSmallFile(g_exeDir + L"no_combat_fx.txt", &noFx);
+    const std::string fxText = ReadSmallFile(g_exeDir + L"combat_fx.txt", &exists);
+    const combatfx::Settings fx = combatfx::Parse(exists, fxText, noFx);
+    if (first || fx.on != g_combatFx.on || fx.ms != g_combatFx.ms ||
+        fx.strength != g_combatFx.strength || fx.rearm != g_combatFx.rearm ||
+        fx.tint[0] != g_combatFx.tint[0] || fx.tint[1] != g_combatFx.tint[1] ||
+        fx.tint[2] != g_combatFx.tint[2] || fx.inner != g_combatFx.inner ||
+        fx.outer != g_combatFx.outer || fx.unknown != g_combatFx.unknown) {
+        if (fx.on) {
+            Log("combat fx: a fight's start gives a %.0f ms pulse at the view's edges (strength "
+                "%.2f, tint %.2f %.2f %.2f, clear inside %.0f degrees, full from %.0f), once a "
+                "fight: again after %.0f s without the fight flag; no haptics. The game's own "
+                "effect is left as it is (its place is not found yet: combat_fx_probe.txt)%s",
+                fx.ms, fx.strength, fx.tint[0], fx.tint[1], fx.tint[2], fx.inner, fx.outer, fx.rearm,
+                fx.unknown ? "; combat_fx.txt has words not understood" : "");
+        } else {
+            Log("combat fx: off (%s): no pulse, the game's own effect as it is",
+                fx.noFile ? "no_combat_fx.txt" : "combat_fx.txt");
+        }
+    }
+    g_combatFx = fx;
 }
 
 // Whether the image in the headset is gameplay from the head (not a menu, map or cutscene).
@@ -2341,7 +2369,8 @@ freeze::Output FreezeUpdate(freeze::Prompt& prompt, bool gameplay) {
 // into Jin's eyes in a cutscene (once the first one was asked for).
 bool VignetteWanted() {
     return g_vignetteStrength != comfort::Strength::Off || (g_turnMode.snap && g_turnMode.fade) ||
-           g_cutsceneFadeWanted.load(std::memory_order_relaxed) || kagekubi::FadeWanted();
+           g_cutsceneFadeWanted.load(std::memory_order_relaxed) || kagekubi::FadeWanted() ||
+           g_combatFx.on;  // the combat sting, made at the start: not at the first fight
 }
 
 // Snap turn: a flick of the right stick turns the view by the step at once (the camera hook
@@ -2409,6 +2438,65 @@ void UpdateVignette(float leftLength, float rightX, bool gameplay, uint64_t now)
     g_vignetteAmount.Update(motion, dt);
 }
 
+// The combat sting (xr/CombatFx.h), once a poll: the game's fight flag, whether the bow is
+// held, and the census when the flag rises (and 5 times a second while it is the bow's) give
+// the trigger; this frame's pulse goes to both eyes (VignetteShape). Logs each fight's start.
+void UpdateCombatSting(bool gameplay) {
+    static LARGE_INTEGER frequency{};
+    if (frequency.QuadPart == 0) QueryPerformanceFrequency(&frequency);
+    LARGE_INTEGER time{};
+    QueryPerformanceCounter(&time);
+    const uint64_t now = static_cast<uint64_t>(time.QuadPart / (frequency.QuadPart / 1000));
+    static uint64_t lastBow = 0;
+    if (BowGripHeld()) lastBow = now;
+    if (!g_combatFx.on) {
+        g_stingAmount = 0.0f;
+        return;
+    }
+    const bool flag = roommove::GameFight();
+    static bool wasFlag = false;
+    static uint64_t census = 0;
+    static float nearest = -1.0f;
+    static int attacking = 0;
+    if (flag && (!wasFlag || (g_sting.bowPeriod() && now - census >= 200))) {
+        census = now;
+        debugtools::NearFoe foes[24];
+        int everyone = 0;
+        const int n = debugtools::NearFoes(foes, 24, &everyone);
+        nearest = -1.0f;
+        attacking = 0;
+        for (int i = 0; i < n; ++i) {
+            const float metres = std::hypot(foes[i].dx, foes[i].dy) / 100.0f;
+            if (nearest < 0.0f || metres < nearest) nearest = metres;
+            attacking += foes[i].attacking ? 1 : 0;
+        }
+    }
+    wasFlag = flag;
+    combatfx::Inputs in;
+    in.gameplay = gameplay;
+    in.flag = flag;
+    in.bowRecent = lastBow != 0 && now - lastBow <= combatfx::kBowMs;
+    in.enemyNear = attacking > 0 || (nearest >= 0.0f && nearest <= combatfx::kEnemyNear);
+    const combatfx::Event event = g_sting.Update(in, now, g_combatFx.rearm);
+    static uint64_t lastSaid = 0;
+    if (event == combatfx::Event::Fired) {
+        Log("combat fx: a fight starts (the game's fight flag%s; nearest census enemy %.1f m, %d "
+            "attacking): the edge pulse, %.0f ms",
+            in.bowRecent ? ", the bow held but an enemy near" : "", nearest, attacking,
+            g_combatFx.ms);
+    } else if (event != combatfx::Event::None && now - lastSaid >= 5000) {
+        lastSaid = now;
+        Log("combat fx: the fight flag rose, no pulse: %s",
+            event == combatfx::Event::Bow
+                ? "the bow is held and no census enemy is near (the flag rises with the bow)"
+            : event == combatfx::Event::Debounced
+                ? "one was given this fight (again after the flag is down for the rearm)"
+                : "not in play (a cutscene or a menu)");
+    }
+    g_stingAmount =
+        gameplay ? g_sting.Amount(now, g_combatFx.ms) * g_combatFx.strength : 0.0f;
+}
+
 // What the vignette pass draws this frame.
 comfort::Shape VignetteShape() {
     float fade = 0.0f;
@@ -2423,7 +2511,11 @@ comfort::Shape VignetteShape() {
         fade = std::fmax(fade, cutscenepov::EntryFade(static_cast<float>(GetTickCount64() - eyes)));
     }
     fade = std::fmax(fade, kagekubi::FadeNow());  // Kage-Kubi's black-out (KageKubi.h Fade)
-    return comfort::ShapeFor(g_vignetteStrength, g_vignetteAmount.amount(), fade);
+    const comfort::Shape shape =
+        comfort::ShapeFor(g_vignetteStrength, g_vignetteAmount.amount(), fade);
+    // The combat sting (xr/CombatFx.h) over it, the same in both eyes.
+    return comfort::WithSting(shape, g_combatFx.inner, g_combatFx.outer, g_stingAmount,
+                              g_combatFx.tint);
 }
 
 // The frustum an eye's image is shown with, as the projection layer is given it (the frame
@@ -3071,6 +3163,7 @@ void PollActions(XrTime time) {
     // The comfort vignette follows the sticks that move and turn Jin (comfort_vignette.txt).
     UpdateVignette(shift.blockMove ? 0.0f : std::hypot(left.x, left.y), right.x, gameplay,
                    stickNow);
+    UpdateCombatSting(gameplay);  // the combat sting at a fight's start (combat_fx.txt)
     SteerByReins(&pad);  // reins.txt: held, the hands give the stick, steered as the player's
     // Pulling back on the horse (see HorseBack.h). After the D-pad, which comes first.
     {

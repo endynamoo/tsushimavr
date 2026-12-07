@@ -262,6 +262,11 @@ struct Shape {
     float innerTan = 0.0f;
     float outerTan = 0.0f;
     float fade = 0.0f;  // the whole view darkened (a snap's fade), 0 to 1
+    // The combat sting (CombatFx.h): a ring of its own, toward `tint` by `sting` at its edge.
+    float stingInnerTan = 0.0f;
+    float stingOuterTan = 0.0f;
+    float sting = 0.0f;
+    float tint[3] = {0.0f, 0.0f, 0.0f};
 };
 
 inline Shape ShapeFor(Strength strength, float amount, float fade) {
@@ -274,15 +279,41 @@ inline Shape ShapeFor(Strength strength, float amount, float fade) {
     return shape;
 }
 
+// The combat sting over a shape: its ring (half-angles in degrees, clear inside `innerDeg`),
+// `amount` (0 to 1) toward `tint` at its edge. Nothing more is drawn at 0.
+inline Shape WithSting(Shape shape, float innerDeg, float outerDeg, float amount,
+                       const float tint[3]) {
+    shape.sting = Clamp01(amount);
+    if (shape.sting <= 0.002f) {
+        shape.sting = 0.0f;
+        return shape;
+    }
+    shape.stingInnerTan = std::tan(innerDeg * 0.0174532925f);
+    shape.stingOuterTan = std::tan(outerDeg * 0.0174532925f);
+    for (int i = 0; i < 3; ++i) shape.tint[i] = Clamp01(tint[i]);
+    shape.draw = true;
+    return shape;
+}
+
+// The sting's share at a point (0 to 1): a smooth step from its inner edge to its outer, by
+// its amount.
+inline float StingAt(const Shape& shape, float x, float y) {
+    const float r = std::sqrt(x * x + y * y);
+    const float span = std::fmax(shape.stingOuterTan - shape.stingInnerTan, 1e-4f);
+    const float t = Clamp01((r - shape.stingInnerTan) / span);
+    return Clamp01(t * t * (3.0f - 2.0f * t) * shape.sting);
+}
+
 // The darkness at a point of the view whose tangents from straight ahead are (x, y), as the
 // shader computes it (shaders/vignette.hlsl), for the self-test: a smooth step from the inner
-// edge to the outer, or the fade if that is darker.
+// edge to the outer, or the fade if that is darker; then the sting over it.
 inline float DarknessAt(const Shape& shape, float x, float y) {
     const float r = std::sqrt(x * x + y * y);
     const float span = std::fmax(shape.outerTan - shape.innerTan, 1e-4f);
     const float t = Clamp01((r - shape.innerTan) / span);
     const float ring = t * t * (3.0f - 2.0f * t);
-    return std::fmax(ring, shape.fade);
+    const float dark = Clamp01(std::fmax(ring, shape.fade));
+    return 1.0f - (1.0f - dark) * (1.0f - StingAt(shape, x, y));
 }
 
 }  // namespace tsv::comfort

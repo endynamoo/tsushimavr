@@ -6,9 +6,13 @@
 
 // The comfort vignette (comfort_vignette.txt, snap_fade.txt; docs/COMFORT.md): black with
 // alpha over the game's image in the headset, darker toward the edges (shaders/vignette.hlsl).
-// Its own pipeline, made lazily with the other overlays (HeadTracking.cpp MakePipelines);
-// no_vignette_pipeline.txt keeps it from being made.
+// The combat sting (docs/COMBAT-ENTRY-FX.md) draws through it too. Its own pipeline, made
+// lazily with the other overlays (HeadTracking.cpp MakePipelines); no_vignette_pipeline.txt
+// keeps it from being made.
 namespace tsv::vignette {
+
+// The root constants the shader takes: the frustum, the shape, the sting and its tint.
+inline constexpr unsigned kConstants = 16;
 
 // The last step that failed, and its result. Empty when all is well.
 struct Error {
