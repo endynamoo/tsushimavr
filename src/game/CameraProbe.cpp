@@ -5915,6 +5915,9 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     in.drop = g_crouchDrop.load(std::memory_order_relaxed);
     in.fight = roommove::GameFight();
     in.sinceButton = button == 0 ? 1e9f : static_cast<float>(GetTickCount64() - button) / 1000.0f;
+    const uint64_t crouchButton = input::LastCrouchButton();
+    in.sinceCrouchButton =
+        crouchButton == 0 ? 1e9f : static_cast<float>(GetTickCount64() - crouchButton) / 1000.0f;
     in.dt = dt;
     const sneak::Why why = keeper.Update(settings, in);
     if (why != sneak::Why::None) {
