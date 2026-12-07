@@ -771,6 +771,9 @@ std::atomic<bool> g_handToHandOn{false};
 std::atomic<bool> g_fistClosed[2] = {};
 std::atomic<bool> g_handFree[2] = {};
 std::atomic<uint64_t> g_fistAt{0};
+// The charged punch (Charge.h, hand-to-hand H4): while it builds or waits at MAX, both empty
+// hands close into fists with their triggers alone (no grip: nothing is rewired).
+std::atomic<bool> g_chargeFists{false};
 std::atomic<uint32_t> g_giveBacks{0};     // the katana given back (a load, fast travel, alive again)
 std::atomic<float> g_crouchDrop{0.0f};    // the legs' drop (cm): the player crouches
 // Grabs by the palm's way (GrabChoice.h, bout 155): each hand's palm (out of it, Jin's model
@@ -8123,6 +8126,134 @@ void FeedScabbard(const float root[16], const float scabbard[16],
     realhit::SetScabbard(feed);
 }
 
+// The charged punch (Charge.h, hand-to-hand H4; hand_to_hand.txt, "nocharge" turns it off): both
+// triggers, then both hands round the gourd on his right hip, builds it, the controllers buzzing
+// harder with it; at MAX the right fist's next punch that lands is the charged one (RealHit.cpp
+// PunchMeet: one hit kills a normal enemy, and the launch). Each image, from FeedFists: `body`
+// his joints 0 to 10 (model space), `torso` his chest's axes. Sets `feed->charged`.
+void DriveCharge(const float* body, const nativespine::Torso& torso, realhit::FistFeed* feed) {
+    namespace tg = torsogadgets;
+    static charge::Charge machine;
+    static LARGE_INTEGER last{};
+    static uint32_t spentSeen = realhit::ChargedPunches();
+    static uint32_t chargeId = 0;
+    static uint64_t saidHands = 0;
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = last.QuadPart ? static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                                        static_cast<double>(frequency.QuadPart))
+                                   : 0.0f;
+    last = time;
+    const uint64_t now = GetTickCount64();
+    const charge::Settings& s = feed->config.charge;
+    // A charged punch landed (RealHit.cpp): all of it is spent.
+    const uint32_t spent = realhit::ChargedPunches();
+    if (spent != spentSeen) {
+        spentSeen = spent;
+        if (machine.state() != charge::State::Idle) {
+            machine.Spend();
+            Log("charge: spent by the right punch: both triggers again for the next");
+        }
+    }
+    charge::Input in;
+    in.on = unarmed::Charges(feed->config);
+    in.dt = dt;
+    const uint64_t fistAt = g_fistAt.load(std::memory_order_relaxed);
+    const bool fingers = fistAt != 0 && now - fistAt <= 200;
+    float at[2][3] = {};  // each palm in the belt's frame (forward, left, up cm from his hips)
+    bool placed[2] = {};
+    if (in.on) {
+        PosedArm arms[2];
+        {
+            std::lock_guard lock(g_leftElbowMutex);
+            arms[0] = g_posedArm[0];
+            arms[1] = g_posedArm[1];
+        }
+        tg::Body b;
+        for (int k = 0; k < 3; ++k) {
+            b.chest[k] = body[nativespine::kChest * 16 + 12 + k];
+            b.hips[k] = body[3 * 16 + 12 + k];  // joint 3 (docs/BONE-MAP.md)
+            b.forward[k] = torso.forward[k];
+            b.left[k] = torso.left[k];
+            b.up[k] = torso.up[k];
+        }
+        tg::Frame belt;
+        const bool frame = tg::AnchorFrame(b, tg::Anchor::Belt, &belt);
+        for (int side = 0; side < 2; ++side) {
+            const PosedArm& a = arms[side];
+            in.trigger[side] = xr::TriggerHeld(side);
+            in.free[side] = fingers && g_handFree[side].load(std::memory_order_relaxed);
+            const float size = unarmed::Length(a.fingers);
+            if (!frame || !a.tick || now - a.tick > 200 || !(size > 0.5f && size < 2.0f)) {
+                continue;
+            }
+            float d[3];
+            for (int k = 0; k < 3; ++k) {
+                d[k] = a.wrist[k] + a.fingers[k] / size * 7.0f - belt.at[k];  // the palm
+            }
+            at[side][0] = d[0] * belt.forward[0] + d[1] * belt.forward[1] + d[2] * belt.forward[2];
+            at[side][1] = d[0] * belt.left[0] + d[1] * belt.left[1] + d[2] * belt.left[2];
+            at[side][2] = d[0] * belt.up[0] + d[1] * belt.up[1] + d[2] * belt.up[2];
+            placed[side] = true;
+            in.inZone[side] = charge::InZone(at[side], s.zone);
+        }
+        in.gate = HeroRiding() == 1                          ? "riding"
+                  : clockslot::MenuNow(now)                   ? "a menu"
+                  : clockslot::CutsceneNow(now)               ? "a cutscene"
+                  : realhit::JinIsDead() || realhit::JinIsDowned() ? "Jin is down"
+                                                              : nullptr;
+    }
+    const charge::Said said = machine.Update(in, s);
+    const auto hands = [&](char* line, size_t size) {
+        std::snprintf(line, size,
+                      "the left palm %s{%.0f, %.0f, %.0f}, the right %s{%.0f, %.0f, %.0f} (forward, "
+                      "left, up cm from his hips; the gourd {%.1f, %.1f, %.1f}, the zone %.0f cm)",
+                      placed[0] ? (in.inZone[0] ? "IN " : "") : "not known ", at[0][0], at[0][1],
+                      at[0][2], placed[1] ? (in.inZone[1] ? "IN " : "") : "not known ", at[1][0],
+                      at[1][1], at[1][2], charge::kGourd[0], charge::kGourd[1], charge::kGourd[2],
+                      s.zone);
+    };
+    char where[320];
+    switch (said.event) {
+        case charge::Event::None: break;
+        case charge::Event::Armed:
+            hands(where, sizeof(where));
+            Log("charge: armed (triggers): both hands to the gourd on his right hip; %s", where);
+            saidHands = now;
+            break;
+        case charge::Event::Charging:
+            Log("charge: charging %d%% (MAX in %.1f s in the zone)", said.percent,
+                (1.0f - machine.power()) * s.time);
+            break;
+        case charge::Event::Max:
+            ++chargeId;
+            Log("charge: MAX: the right fist's next punch that lands is the charged one (for %.1f "
+                "s, then it falls over %.1f s); a normal enemy dies of it, an elite or a boss takes "
+                "a strong hit; both are launched %.1f m",
+                s.window, s.decay, s.launch);
+            mushin::SkillGust(1.0f);  // the wind round him and a long pulse (MushinWind.h)
+            break;
+        case charge::Event::Cancelled:
+            Log("charge: cancelled (%s)", said.why ? said.why : "?");
+            break;
+    }
+    // While armed and not yet in the zone, where the hands are, once a second (to tune `zone`).
+    if (machine.state() == charge::State::Armed && now - saidHands >= 1000) {
+        saidHands = now;
+        hands(where, sizeof(where));
+        Log("charge: armed, not both in the zone: %s", where);
+    }
+    const float buzz = machine.Buzz();
+    if (buzz > 0.0f) {
+        xr::TouchBuzz(0, buzz);
+        xr::TouchBuzz(1, buzz);
+    }
+    g_chargeFists.store(machine.Fists(), std::memory_order_relaxed);
+    feed->charged = machine.Ready();
+    feed->chargeId = chargeId;
+}
+
 // The bare hands as a weapon (Unarmed.h, hand_to_hand.txt): each closed fist's knuckles and each
 // forearm, from his arms as last posed (g_posedArm, model space), in the world for RealHit's
 // punches and BlockHit's arm guards. `root` is Jin's, `body` his joints 0 to 10 (model space),
@@ -8173,6 +8304,7 @@ void FeedFists(const float root[16], const float* body, const nativespine::Torso
         }
         feed.katanaDrawn = draw.state == nativedraw::State::Held;
     }
+    DriveCharge(body, torso, &feed);
     realhit::SetFists(feed);
 }
 
@@ -10502,8 +10634,10 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         const bool onReins = riding && xr::ReinHeld(side);
         // The grip alone closes the three last fingers, the index pointing and the thumb up;
         // the trigger too closes the whole fist.
+        // The charged punch (Charge.h): while it builds or waits, the triggers alone close them.
+        const bool chargeFist = handToHand && g_chargeFists.load(std::memory_order_relaxed);
         const bool fisting = (handToHand ? emptyHand[side] : noWeapons) && !onReins &&
-                             !xr::GadgetHasGrip(side) && xr::GripHeld(side);
+                             !xr::GadgetHasGrip(side) && (xr::GripHeld(side) || chargeFist);
         const bool pointing = fisting && !xr::TriggerHeld(side);
         g_fistClosed[side].store(handToHand && fisting && !pointing, std::memory_order_relaxed);
         g_handFree[side].store(emptyHand[side], std::memory_order_relaxed);

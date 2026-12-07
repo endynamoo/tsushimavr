@@ -69,6 +69,24 @@ void SetStrict(bool strict);
 // Without a new one, nothing is moved after 0.1 s.
 void AskStrict(const float lead[2], const double seenTotal[2]);
 
+// The charged punch's launch (Launch.h, hand-to-hand H3; the game has no launch call): `person`
+// is pushed `distance` cm along the way from Jin (`jin`) to him over `seconds`, eased out, in his
+// own move commit (as the finisher pull), up to launch::kMost people at once. `fallback` (X, Y):
+// the way if he stands on Jin. `what` names him for the log, `killed`: the punch killed him.
+// Never Jin. The camera update; false if his place could not be read.
+bool Launch(uintptr_t person, uintptr_t jin, const float fallback[2], float distance,
+            float seconds, const char* what, bool killed);
+// The camera update, each image: where to look for a wall ahead of each launched person
+// (launch::WallRay), at most `most`; a wall met goes back through LaunchWall. A flight whose man
+// has not been through the move commit for a second is ended here (its log line).
+struct LaunchRay {
+    uintptr_t person;
+    float from[3];
+    float to[3];
+};
+int LaunchRays(LaunchRay* out, int most);
+void LaunchWall(uintptr_t person, const float at[3]);
+
 struct State {
     double total[2];  // how far he has really been moved, without what the game undid
     float added;      // cm, ever

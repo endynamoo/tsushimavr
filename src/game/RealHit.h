@@ -169,8 +169,16 @@ struct FistFeed {
     float forearm[2][2][3] = {};    // [side][the elbow's end, past the wrist]
     float root[3] = {};             // Jin's root: the fists' and arms' speed is against it
     bool katanaDrawn = false;       // the katana is in a hand
+    // The charged punch (Charge.h, hand-to-hand H4): the charge is at MAX, so the right fist's
+    // next punch that lands kills a normal enemy (an elite or a boss takes a strong hit) and
+    // launches him (Launch.h). `chargeId`: which charge, new at each MAX.
+    bool charged = false;
+    uint32_t chargeId = 0;
 };
 void SetFists(const FistFeed& feed);
+// Any thread: how many charges a punch has spent (one per charge, however many it launched).
+// The pose job's charge (CameraProbe.cpp) is spent when this changes.
+uint32_t ChargedPunches();
 // Any thread: the tanto was in his hand in the last 100 ms.
 bool TantoInHand();
 // Any thread, lock-free (the game's evaluate hook: Tanto.h JudgeGameAssassination): `posed`,

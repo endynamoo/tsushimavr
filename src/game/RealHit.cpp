@@ -48,6 +48,7 @@
 #include "game/Standoff.h"
 #include "game/StandoffDash.h"
 #include "game/RayBatch.h"
+#include "game/Launch.h"
 #include "game/SwingGate.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/HeadTracking.h"
@@ -4999,6 +5000,12 @@ void SetScabbard(const ScabbardFeed& feed) {
     g_scabbardTick = GetTickCount64();
 }
 
+namespace {
+std::atomic<uint32_t> g_chargedPunches{0};
+}  // namespace
+
+uint32_t ChargedPunches() { return g_chargedPunches.load(std::memory_order_relaxed); }
+
 void SetFists(const FistFeed& feed) {
     LARGE_INTEGER time{}, frequency{};
     QueryPerformanceCounter(&time);
@@ -5248,10 +5255,40 @@ void BluntUpdate(uintptr_t jin, uintptr_t ignore, bool may, float dt) {
 
 // --- The bare hands' punches (Unarmed.h, hand_to_hand.txt, hand-to-hand H1) -----------------
 
+// The charged punch (Charge.h, hand-to-hand H4): the charge it spent and the punch that spent
+// it (unarmed::PunchSwing::number), so every person that one punch meets (up to four) is
+// launched, and no later punch. The camera update only.
+uint32_t g_chargeSpent = 0;
+unsigned g_chargeSwing = 0;
+bool g_chargeSpentAny = false;
+
+// Who `target` is for the charged punch: his archetype (+0x3E84), the game's flags for it (the
+// table at +0x1821E80; AnimalKind.h's copy if it cannot be read) and his most health (+0x1970).
+void ChargeClass(uintptr_t target, int32_t* archetype, uint32_t* flags, float* most) {
+    *archetype = -1;
+    *flags = 0;
+    *most = NAN;
+    if (!ReadValue(target + animal::kArchetype, archetype)) {
+        *archetype = -1;
+    }
+    if (animal::Known(*archetype)) {
+        if (!g_base || !ReadValue(g_base + animal::kFlagsTable + static_cast<uintptr_t>(*archetype) * 4,
+                                  flags)) {
+            *flags = animal::kTable[*archetype].flags;
+        }
+    }
+    float m = 0.0f;
+    if (ReadValue(target + 0x1970, &m) && std::isfinite(m)) {
+        *most = m;
+    }
+}
+
 // A ray of a fist met something: through the held scabbard's blunt path (BluntTarget), a person
-// takes the katana's hit by the fist's own scale (unarmed::PunchAmount). True if it was a hit.
+// takes the katana's hit by the fist's own scale (unarmed::PunchAmount). At the charge's MAX
+// (`charged`, the right fist only), it is the charged punch instead. True if it was a hit.
 bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float velocity[3], bool jab,
-               int side, const unarmed::Config& config, unarmed::PunchSwing* swing) {
+               int side, const unarmed::Config& config, unarmed::PunchSwing* swing,
+               bool charged, uint32_t chargeId) {
     Hit hit;
     float before = 0.0f, speed = 0.0f;
     const uintptr_t target = BluntTarget(jin, ray, velocity, *swing, "a fist", &hit, &before, &speed);
@@ -5270,16 +5307,116 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         unarmed::HandName(side), static_cast<unsigned long long>(target), speed, hit.amount,
         jab ? "jab" : "hook", damage::Name(damage::PartAt(height)), height, before, plain,
         config.damage, unarmed::SpeedScale(speed, config));
-    // H3 and H4 attach here, after the probes: the launch (a per-person push in RoomMove.cpp's
-    // move commit, from this hit's `hit.speed` and target) and the charged right punch's one hit,
-    // never on an elite or a boss (EliteBoss.h OneHitProof), by `side`.
-    if (!MakeHit(hit)) {
+    // H3 and H4: the charged right punch, once per charge (each person this one punch meets).
+    const bool chargedHit = side == 1 && charged && unarmed::Charges(config) &&
+                            (!g_chargeSpentAny || g_chargeSpent != chargeId ||
+                             g_chargeSwing == swing->number());
+    if (!chargedHit) {
+        if (!MakeHit(hit)) {
+            return false;
+        }
+        swing->Hit(target);
+        NoteFoe(target);
+        FeelHit(hit.amount, before);
+        return true;
+    }
+    int32_t archetype = -1;
+    uint32_t flags = 0;
+    float most = NAN;
+    ChargeClass(target, &archetype, &flags, &most);
+    const charge::Outcome outcome = charge::OutcomeFor(flags, archetype);
+    const eliteboss::Rank rank = eliteboss::RankOf(flags, archetype);
+    const float punch = hit.amount;
+    hit.amount = charge::Amount(outcome, before, plain, punch);
+    hit.throughGuard = true;
+    if (outcome == charge::Outcome::Strong) {
+        hit.block = charge::kGuardBreak;  // his guard broken too (Broken.h)
+    }
+    const bool made = MakeHit(hit);
+    const bool killed = made && !(before > hit.amount);
+    Log("charge punch: right hit %llX (%s %s, archetype %d, flags %08X, most health %.0f) at %.0f "
+        "cm/s: %s, %.1f into %.2f health (%s; the punch alone %.1f)%s",
+        static_cast<unsigned long long>(target), eliteboss::RankName(rank), animal::Name(archetype),
+        archetype, flags, most, speed, killed ? "KILLED" : "not killed", hit.amount, before,
+        outcome == charge::Outcome::Kill ? "a normal enemy: one hit kills"
+                                         : "an elite or a boss: a strong hit, no one hit kill",
+        punch, made ? "" : ": the hit FAILED");
+    if (!made) {
         return false;
     }
     swing->Hit(target);
     NoteFoe(target);
     FeelHit(hit.amount, before);
+    if (!g_chargeSpentAny || g_chargeSpent != chargeId) {
+        g_chargeSpentAny = true;
+        g_chargeSpent = chargeId;
+        g_chargeSwing = swing->number();
+        g_chargedPunches.fetch_add(1, std::memory_order_relaxed);
+        // The lightning (a placeholder, as Mushin's: the game's own is not reachable yet): a
+        // sharp tick and a strong pulse in both hands.
+        xr::TickPulse(1.0f);
+        xr::CuePulse(1.0f, 220);
+        Log("charge: effect: LIGHTNING on the punch (a placeholder: a sharp pulse in both hands)");
+    }
+    char what[64];
+    std::snprintf(what, sizeof(what), "%s %s", eliteboss::RankName(rank), animal::Name(archetype));
+    const float way[2] = {velocity[0], velocity[1]};
+    const float distance = config.charge.launch * 100.0f;
+    if (!roommove::Launch(target, jin, way, distance, config.charge.launchTime, what, killed)) {
+        Log("charge punch: %llX %s %s, NOT launched (his place could not be read)",
+            static_cast<unsigned long long>(target), what, killed ? "killed" : "hit");
+    }
     return true;
+}
+
+// The camera update: the walls ahead of the launched (RoomMove.cpp LaunchRays), cast here when
+// this thread may, else on the game's threads an image later (RayBatch.h, a blade's ray: people in
+// the way stop him too, so it starts outside him).
+void LaunchWalls(uintptr_t ignore) {
+    constexpr float kSkin = 45.0f;  // cm: a deferred ray starts out of his own body
+    static uint32_t posted = 0, next = 0;
+    static uintptr_t postedWho[launch::kMost] = {};
+    static raybatch::Answer<groundray::BladeHit> answer;
+    if (posted && groundray::TakeBlade(posted, &answer)) {
+        for (int i = 0; i < answer.count && i < launch::kMost; ++i) {
+            if (answer.hit[i]) {
+                roommove::LaunchWall(postedWho[i], answer.blade[i].at);
+            }
+        }
+        posted = 0;
+    }
+    roommove::LaunchRay rays[launch::kMost];
+    const int count = roommove::LaunchRays(rays, launch::kMost);
+    if (count <= 0 || !ignore) {
+        return;
+    }
+    if (groundray::CanCast()) {
+        for (int i = 0; i < count; ++i) {
+            float at[3], normal[3];
+            int surface = -1;
+            if (groundray::CastSolid(rays[i].from, rays[i].to, ignore, groundray::kSolidFlag, at,
+                                     normal, &surface)) {
+                roommove::LaunchWall(rays[i].person, at);
+            }
+        }
+    } else if (!posted && groundray::CanDefer()) {
+        raybatch::Ask ask;
+        ask.id = posted = 0x20000000u | (++next & 0x1FFFFFFFu);
+        ask.count = count;
+        ask.ignore = ignore;
+        for (int i = 0; i < count; ++i) {
+            float way[3] = {rays[i].to[0] - rays[i].from[0], rays[i].to[1] - rays[i].from[1], 0.0f};
+            const float size = std::hypot(way[0], way[1]);
+            const float skin = size > kSkin + 1.0f ? kSkin / size : 0.0f;
+            for (int k = 0; k < 3; ++k) {
+                ask.from[i][k] = rays[i].from[k] + way[k] * skin;
+                ask.to[i][k] = rays[i].to[k];
+            }
+            ask.use[i] = skin > 0.0f;
+            postedWho[i] = rays[i].person;
+        }
+        groundray::PostBlade(ask);
+    }
 }
 
 // Follows the fists (hand_to_hand.txt): for each closed fist, three places along its knuckles
@@ -5302,6 +5439,8 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
     static float postedVelocity[kRaysMade][3] = {};
     static int postedSide[kRaysMade] = {};
     static bool postedJab[2] = {};
+    static bool postedCharged = false;
+    static uint32_t postedChargeId = 0;
     static unarmed::Config postedConfig;
     static raybatch::Answer<groundray::BladeHit> answer;
     FistFeed feed;
@@ -5322,7 +5461,7 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
             const int side = postedSide[i];
             if (!done[side] && answer.hit[i] &&
                 PunchMeet(jin, answer.blade[i], postedVelocity[i], postedJab[side], side,
-                          postedConfig, &swings[side])) {
+                          postedConfig, &swings[side], postedCharged, postedChargeId)) {
                 done[side] = true;
             }
         }
@@ -5406,7 +5545,7 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
             groundray::BladeHit ray;
             if (!done[sideOf[i]] && groundray::CastBlade(from[i], to[i], ignore, &ray) &&
                 PunchMeet(jin, ray, velocity[i], jab[sideOf[i]], sideOf[i], feed.config,
-                          &swings[sideOf[i]])) {
+                          &swings[sideOf[i]], feed.charged, feed.chargeId)) {
                 done[sideOf[i]] = true;
             }
         }
@@ -5423,6 +5562,8 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
         std::memcpy(postedVelocity, velocity, sizeof(postedVelocity));
         std::memcpy(postedSide, sideOf, sizeof(postedSide));
         std::memcpy(postedJab, jab, sizeof(postedJab));
+        postedCharged = feed.charged;
+        postedChargeId = feed.chargeId;
         postedConfig = feed.config;
         groundray::PostBlade(ask);
     }
@@ -6108,6 +6249,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         FistUpdate(jin, ignore,
                    !dead && !Finishing() && g_on.load(std::memory_order_relaxed) &&
                        g_ready.load(std::memory_order_relaxed) && !g_failed.load());
+        LaunchWalls(ignore);  // the charged punch's launches: the walls ahead of them
     }
     blockhit::Update(jin, blade ? world[0] : nullptr,
                      blade ? world[swing::kPoints - 1] : nullptr, twoHands);

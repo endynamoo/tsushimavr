@@ -27,6 +27,7 @@ cycle; each logs a line a headset test can read.
 | The collision layer: held weapons meet; every held weapon stops at Jin, the world and a lying weapon | `src/game/WeaponCollide.h` (`weapon_collide_selftest`) | `no_weapon_collide.txt` | `collide:`, `swordbody:`, `swordtouch:` |
 | The dropped-weapon finder: a marker over every dropped weapon or scabbard, its highlight lit in the whole loaded scene | `src/game/WeaponFinder.h` (`weapon_finder_selftest`, `highlight_selftest` TestMarker) | `weapon_finder.txt` with `off` | `finder:`, `highlight: the dropped` |
 | Hand-to-hand H1 and H2: the bare hands as a WeaponDef, punches and arm guards | `src/game/Unarmed.h`, `WeaponCollide.h` `PickGuard` (`unarmed_selftest`, `weapon_collide_selftest`) | `hand_to_hand.txt` turns it ON (off without it) | `punch:`, `armguard:`, `hand-to-hand:` |
+| Hand-to-hand H3 and H4: the charged launch punch (both triggers, then the gourd; one hit kills a normal enemy, the launch) | `src/game/Charge.h`, `src/game/Launch.h`, `RoomMove.cpp` `Launch` (`charge_selftest`) | `hand_to_hand.txt` (its `nocharge` turns it off) | `charge:`, `charge punch:`, `launch:` |
 
 ## The force pull (one choice, by the aim, either hand)
 
@@ -458,8 +459,7 @@ second).
 **Why (the owner, 2026-12-07):** "start building in the hand-to-hand combat and whether we should
 couple it to the weapon system, because I want to be able to block and parry with the arm
 guards". The research and plan: `build/housekeeping/captures/HAND-TO-HAND-RESEARCH-2026-12-07.md`
-(H1 to H4). H3 (the knock-back probes and the doubled launch) and H4 (the charged punch) come
-later; H4's rule for elites and bosses is `EliteBoss.h`.
+(H1 to H4). H3 (the launch) and H4 (the charged punch) are in the next section.
 
 **Off by default:** `hand_to_hand.txt` in the game folder turns it on (the research leaves the
 default open, so it stays off until the owner's headset test). Its words: `off`, `nopunch`,
@@ -515,3 +515,69 @@ ON ...` at load; `armguard: the forearms guard (hand_to_hand.txt): ON ...` when 
    `armguard:` line; with `game_parry.txt` it says LB went to the game.
 6. Without `hand_to_hand.txt`: no `punch:` or `armguard:` lines, and the fist only with both
    hands empty, as before.
+
+## Hand-to-hand H3 and H4: the charged launch punch
+
+**Why (the owner, 2026-12-07):** "it's both triggers where the gourd is ... as long as you start
+both triggers and then you move it to where the gourd is, that's when the effect starts to build,
+and you'll feel the controllers vibrate ... once it hits max vibration, that's max power, and then
+you need to punch with your right hand to any enemy ... it should one hit kill them ... but it
+should send them flying while it does it. And this should only one hit kill normal enemies, not
+elites or bosses." (`captures/HAND-TO-HAND-RESEARCH-2026-12-07.md`, "OWNER DECISION".)
+
+**On with `hand_to_hand.txt`** (with its punches); `nocharge` turns it off. Its words:
+`charge_time 1.5` (s from nothing to MAX in the zone), `zone 25` (cm round the gourd), `window 4
+1.5` (s MAX waits for the punch, then s it takes to fall to nothing), `launch 6 0.6` (m the launch
+pushes him, then in how many s).
+
+**The gesture** (`Charge.h`, in this order; triggers only, no grips: nothing is rewired):
+
+1. Both TRIGGERS down, anywhere, both hands empty: armed. Pressed with both hands already at the
+   gourd, it waits until one leaves (triggers first, then the zone).
+2. Both hands into the loose zone round the gourd on his right hip (`zone` cm round it, from 0.6
+   of that below to 1.6 above, so it may sit higher; always right of his middle, never the clap's
+   place): the charge builds over `charge_time`, both controllers buzzing harder with it, and both
+   hands close into fists. Out of the zone before the top, it falls back.
+3. MAX: the strongest buzz, the wind round him and a long pulse (Mushin's gust, `MushinWind.h`).
+   It waits `window` s wherever the hands go, then falls over the second number (back in the zone
+   it builds again).
+4. A RIGHT-hand punch that lands at MAX (the H1 punch, at `light` or faster): a normal enemy dies
+   of it (his health and one); an elite or a boss (`EliteBoss.h IsEliteOrBoss`: the game's elite
+   and duelist flags and the named story and Legends bosses) takes a strong hit (twice the
+   katana's, through his guard, and his guard broken) and no one hit kill. Both are launched. Every
+   person that one punch meets (up to four) is, and no later punch. A sharp pulse marks it (the
+   lightning's placeholder, as Mushin's).
+5. Letting go of either trigger before the punch cancels it, as do a hand that takes something,
+   riding, a menu, a cutscene and Jin downed. After a charged punch, let go of a trigger and press
+   both again for the next.
+
+**The launch** (`Launch.h`, `RoomMove.cpp`; the game has no launch call): his next position in
+his own move commit gets a push along the way from Jin to him (as the finisher pull's), `launch`
+m over its seconds, eased out, up to four people at once. A ray at his hips ahead of him finds a
+wall (`CastSolid`, or a deferred ray on the game's threads), and the push stops 40 cm short of it;
+at a ledge it goes on. The game's own knock-back is not measured yet: 6 m is the guess for about
+double it, and each flight's log tells what really happened so it can be set.
+
+**Log:** `charge: armed (triggers): ... the left palm {..}, the right IN {..} (forward, left, up cm
+from his hips; the gourd {3.7, -23.3, -5.7}, the zone 25 cm)` (and once a second while armed, to
+tune `zone`); `charge: charging 25%`, `50%`, `75%`; `charge: MAX: ...`; `charge: cancelled (a
+trigger let go)` (or the hands left the zone, the window ran out, a hand holds something, riding,
+a menu, a cutscene, Jin is down); `charge punch: right hit 1A2B3C4D (normal Skirmisher, archetype
+0, flags 04000225, most health 80) at 900 cm/s: KILLED, 81.0 into 80.00 health (...)`; `launch:
+1A2B3C4D (normal Skirmisher) pushed 6.0 m in 0.60 s ...`; every 0.1 s `launch: 1A2B3C4D 0.20 s:
+380 cm along (the push 380, the game's 0), ... height N`; `launch: ...: a wall 3.2 m along his
+way`; at the end `charge punch: 1A2B3C4D normal Skirmisher killed, travelled 5.8 m (... the push
+5.6 of 6.0 m in 0.60 s; the game's own 0.2 m; the fastest 1980 cm/s; followed 1.10 s)`.
+
+**To test in the headset** (`hand_to_hand.txt`, `real_hits.txt`; katana sheathed, hands empty):
+
+1. Press both triggers away from the hip, then bring both hands to the gourd: `charge: armed`,
+   then `charging` and the buzz rising, then `MAX` with the wind and the strongest buzz.
+2. Punch an ordinary bandit with the right fist: `charge punch: ... KILLED`, he flies; read
+   `travelled N m` (the owner's calibration of `launch`).
+3. The same on an elite or a boss: `not killed`, `an elite or a boss: a strong hit`, launched.
+4. Punch next to a wall: `a wall ... along his way` and the push stops short of it.
+5. Let go of a trigger at MAX: `charge: cancelled (a trigger let go)`. Press the triggers with the
+   hands already at the hip: no charge until a hand leaves and comes back. Wait out `window`:
+   `the window ran out`.
+6. A clap (the VR menu) and a gourd taken with the grip still work as before.

@@ -477,6 +477,8 @@ void ProbeResolve(uintptr_t jin, uint64_t now) {
 
 }  // namespace
 
+void SkillGust(float strength) { WindBurst(strength); }
+
 std::atomic<bool> g_unlocked{false};
 
 void SetUnlocked(bool unlocked) { g_unlocked.store(unlocked, std::memory_order_relaxed); }

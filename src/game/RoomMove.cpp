@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 
@@ -11,6 +12,7 @@
 
 #include "common/Log.h"
 #include "game/CombatPace.h"
+#include "game/Launch.h"
 #include "game/MushinGame.h"
 #include "game/MushinLayers.h"
 #include "game/MoveSolveGame.h"
@@ -274,10 +276,120 @@ void DashHeight(uintptr_t object, const float now[2], const float next[2],
     }
 }
 
+// The charged punch's launches (Launch.h, hand-to-hand H3): each person's push, made in his own
+// move commit as the finisher pull's (OnFoe). Under g_launchLock; g_launching is how many, so
+// the hook, which runs for every object, looks at nothing while there are none.
+std::mutex g_launchLock;
+launch::Table g_launches;
+struct LaunchNote {
+    char what[64] = {};
+    bool killed = false;
+    ULONGLONG begun = 0;
+    ULONGLONG seen = 0;     // his last move commit
+    ULONGLONG rayAt = 0;    // the last wall ray asked
+    LONGLONG last = 0;      // QPC of his last move commit
+    float z = 0.0f;         // his height, last
+    float sampled = -1.0f;  // the flight's time of the last "launch:" sample
+    float wallSaid = launch::kNoWall;
+};
+LaunchNote g_launchNotes[launch::kMost];
+std::atomic<int> g_launching{0};
+constexpr float kLaunchSampleS = 0.1f;  // a "launch:" line this often (P3's travel, thinned)
+constexpr ULONGLONG kLaunchLostMs = 1000;
+
+int SlotOf(const launch::Flight* f) { return static_cast<int>(f - &g_launches.At(0)); }
+
+// The end of a flight: its line (charge punch: ...), into `line`.
+void LaunchDone(const launch::Flight& f, const LaunchNote& n, const char* why, char* line,
+                size_t size) {
+    char wall[64] = "";
+    if (f.walled) {
+        std::snprintf(wall, sizeof(wall), ", stopped %.1f m short of a wall",
+                      launch::kStandOff / 100.0f);
+    }
+    std::snprintf(line, size,
+                  "charge punch: %llX %s %s, travelled %.1f m (%.1f m along the way; the push "
+                  "%.1f of %.1f m in %.2f s%s; the game's own %.1f m; the fastest %.0f cm/s; "
+                  "followed %.2f s%s)",
+                  static_cast<unsigned long long>(f.who), n.what, n.killed ? "killed" : "launched",
+                  f.travelled / 100.0f, f.along / 100.0f, f.pushed / 100.0f, f.distance / 100.0f,
+                  f.elapsed, wall, f.game / 100.0f, f.peak, f.time, why);
+}
+
+void FinishLaunch(uint64_t who) {
+    g_launches.Remove(who);
+    g_launching.store(g_launches.Count(), std::memory_order_relaxed);
+}
+
+// A launched person's move commit: the push's step onto his next position. True if he is one.
+bool OnLaunched(SafetyHookContext& ctx) {
+    static LARGE_INTEGER frequency{};
+    if (frequency.QuadPart == 0) {
+        QueryPerformanceFrequency(&frequency);
+    }
+    LARGE_INTEGER time{};
+    QueryPerformanceCounter(&time);
+    char sample[256] = "", done[512] = "";
+    {
+        std::lock_guard guard(g_launchLock);
+        launch::Flight* f = g_launches.Find(ctx.rbx);
+        if (!f) {
+            return false;
+        }
+        LaunchNote& n = g_launchNotes[SlotOf(f)];
+        float now[2], next[2], add[2] = {};
+        std::memcpy(now, reinterpret_cast<const void*>(ctx.rbx + kCurrent), sizeof(now));
+        std::memcpy(next, reinterpret_cast<const void*>(ctx.rbx + kNext), sizeof(next));
+        const float dt = n.last ? static_cast<float>(static_cast<double>(time.QuadPart - n.last) /
+                                                     static_cast<double>(frequency.QuadPart))
+                                : 0.0f;
+        n.last = time.QuadPart;
+        n.seen = GetTickCount64();
+        const bool pushing = f->pushing;
+        launch::Step(*f, now, next, dt, add);
+        if (add[0] != 0.0f || add[1] != 0.0f) {
+            next[0] += add[0];
+            next[1] += add[1];
+            std::memcpy(reinterpret_cast<void*>(ctx.rbx + kNext), next, sizeof(next));
+        }
+        float z = 0.0f;
+        std::memcpy(&z, reinterpret_cast<const void*>(ctx.rbx + kNextZ), sizeof(z));
+        if (std::isfinite(z)) {
+            n.z = z;
+        }
+        if (f->time - n.sampled >= kLaunchSampleS || (pushing && !f->pushing)) {
+            n.sampled = f->time;
+            std::snprintf(sample, sizeof(sample),
+                          "launch: %llX %.2f s: %.0f cm along (the push %.0f, the game's %.0f), "
+                          "%.0f cm from the start, height %.0f%s",
+                          static_cast<unsigned long long>(f->who), f->time, f->along, f->pushed,
+                          f->game, f->travelled, n.z,
+                          pushing && !f->pushing ? (f->walled ? ": the push stops at a wall"
+                                                              : ": the push is done")
+                                                 : "");
+        }
+        if (launch::Over(*f)) {
+            LaunchDone(*f, n, "", done, sizeof(done));
+            FinishLaunch(f->who);
+        }
+    }
+    if (*sample) {
+        Log("%s", sample);
+    }
+    if (*done) {
+        Log("%s", done);
+    }
+    return true;
+}
+
 void OnCopy(SafetyHookContext& ctx) {
     const uintptr_t foe = g_foe.load(std::memory_order_relaxed);
     if (ctx.rbx && foe && ctx.rbx == foe) {
         OnFoe(ctx);
+        return;
+    }
+    if (ctx.rbx && g_launching.load(std::memory_order_relaxed) > 0 &&
+        ctx.rbx != g_jin.load(std::memory_order_relaxed) && OnLaunched(ctx)) {
         return;
     }
     if (!ctx.rbx || ctx.rbx != g_jin.load(std::memory_order_relaxed)) {
@@ -537,6 +649,125 @@ void NoteFoe(uintptr_t person) {
     if (person && person != g_jin.load(std::memory_order_relaxed)) {
         g_fighter.store(person, std::memory_order_relaxed);
         g_fighterTick.store(GetTickCount64(), std::memory_order_relaxed);
+    }
+}
+
+namespace {
+
+bool ReadPlace3(uintptr_t object, float out[3]) {
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(object + kCurrent), 3 * sizeof(float));
+        return std::isfinite(out[0] + out[1] + out[2]);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+}  // namespace
+
+bool Launch(uintptr_t person, uintptr_t jin, const float fallback[2], float distance,
+            float seconds, const char* what, bool killed) {
+    if (!person || person == jin || person == g_jin.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    float start[3], me[2];
+    if (!ReadPlace3(person, start)) {
+        return false;
+    }
+    float way[2] = {fallback[0], fallback[1]};
+    if (jin && ReadPlace(jin, me) && std::hypot(start[0] - me[0], start[1] - me[1]) >= 1.0f) {
+        way[0] = start[0] - me[0];
+        way[1] = start[1] - me[1];
+    }
+    bool begun = false;
+    float unit[2] = {};
+    {
+        std::lock_guard guard(g_launchLock);
+        launch::Flight* f = g_launches.Add(person);
+        begun = launch::Begin(f, person, start, way, distance, seconds);
+        if (begun) {
+            LaunchNote& n = g_launchNotes[SlotOf(f)];
+            n = LaunchNote{};
+            std::snprintf(n.what, sizeof(n.what), "%s", what ? what : "");
+            n.killed = killed;
+            n.begun = n.seen = GetTickCount64();
+            n.z = start[2];
+            unit[0] = f->way[0];
+            unit[1] = f->way[1];
+            g_launching.store(g_launches.Count(), std::memory_order_relaxed);
+        } else {
+            FinishLaunch(person);
+        }
+    }
+    if (begun) {
+        Log("launch: %llX (%s) pushed %.1f m in %.2f s, eased out, toward %.0f deg (from Jin "
+            "to him), from {%.0f, %.0f, %.0f}",
+            static_cast<unsigned long long>(person), what ? what : "", distance / 100.0f, seconds,
+            std::atan2(unit[1], unit[0]) * 57.2957795f, start[0], start[1], start[2]);
+    }
+    return begun;
+}
+
+int LaunchRays(LaunchRay* out, int most) {
+    if (g_launching.load(std::memory_order_relaxed) <= 0) {
+        return 0;
+    }
+    char lost[launch::kMost][512] = {};
+    int count = 0;
+    {
+        std::lock_guard guard(g_launchLock);
+        const ULONGLONG now = GetTickCount64();
+        for (int i = 0; i < launch::kMost; ++i) {
+            if (!g_launches.Used(i)) {
+                continue;
+            }
+            launch::Flight& f = g_launches.At(i);
+            LaunchNote& n = g_launchNotes[i];
+            if (now - n.seen > kLaunchLostMs) {
+                LaunchDone(f, n,
+                           f.begun ? ": he left the move commit (gone, or dead and still)"
+                                   : ": he never came through the move commit, nothing pushed",
+                           lost[i], sizeof(lost[i]));
+                FinishLaunch(f.who);
+                continue;
+            }
+            const float here[3] = {f.last[0], f.last[1], n.z};
+            if (count < most && f.pushing && now - n.rayAt >= 50 &&
+                launch::WallRay(f, here, out[count].from, out[count].to)) {
+                out[count].person = static_cast<uintptr_t>(f.who);
+                n.rayAt = now;
+                ++count;
+            }
+        }
+    }
+    for (int i = 0; i < launch::kMost; ++i) {
+        if (*lost[i]) {
+            Log("%s", lost[i]);
+        }
+    }
+    return count;
+}
+
+void LaunchWall(uintptr_t person, const float at[3]) {
+    float along = 0.0f;
+    bool nearer = false;
+    {
+        std::lock_guard guard(g_launchLock);
+        launch::Flight* f = g_launches.Find(person);
+        if (!f || !f->pushing) {
+            return;
+        }
+        along = launch::AlongOf(*f, at);
+        launch::SetWall(*f, along);
+        LaunchNote& n = g_launchNotes[SlotOf(f)];
+        nearer = f->wall < n.wallSaid - 10.0f;
+        if (nearer) {
+            n.wallSaid = f->wall;
+        }
+    }
+    if (nearer) {
+        Log("launch: %llX: a wall %.1f m along his way: the push stops %.1f m short of it",
+            static_cast<unsigned long long>(person), along / 100.0f, launch::kStandOff / 100.0f);
     }
 }
 
