@@ -7294,6 +7294,7 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
     static std::vector<float> m;
     static fingers::OpenEase openEase[2];
     static fingers::OpenEase emptyEase[2];
+    static fingers::OpenEase fistEase[2];
     static fingers::OpenEase gripEase[fingers::kGripCount];
     static fingers::ThumbEase thumbEase;
     static arrowhand::Blend arrowBlend;
@@ -7377,8 +7378,15 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
     const bool may = g_openHand.load(std::memory_order_relaxed) && known &&
                      !xr::LeftTriggerHeld();
     m.resize((fingers::kHands[1] + kEach) * 16);
+    // A fist (the owner, 2026-12-06): grip and trigger held on a hand, with no weapon in
+    // either hand (no katana, tanto, scabbard, bow or gadget), and the player's arms.
+    const bool noWeapons = known && !holds[0] && !holds[1] && !bowOut && !pulled[0] &&
+                           !pulled[1];
     for (int side = 0; side < 2; ++side) {
         const bool onReins = riding && xr::ReinHeld(side);
+        const bool fisting = noWeapons && !onReins && !xr::GadgetHasGrip(side) &&
+                             xr::GripHeld(side) && xr::TriggerHeld(side);
+        const float fist = fistEase[side].Update(fisting, dt) * control;
         const bool empty = known && !holds[side] && !onReins && !xr::LeftTriggerHeld();
         g_handEmpty[side].store(emptyEase[side].Update(empty, dt), std::memory_order_relaxed);
         // With anchors, the open hand stays under the grip, and they blend.
@@ -7387,11 +7395,13 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         const int now = side == 1 ? (grips[fingers::kRightDraw]    ? 6
                                      : grips[fingers::kRightArrow] ? 5
                                      : grips[fingers::kRightHilt]  ? 2
+                                     : fisting                     ? 7
                                      : open                        ? 1
                                                                    : 0)
                         : grips[fingers::kLeftHilt]     ? 2
                         : grips[fingers::kLeftScabbard] ? 3
                         : grips[fingers::kLeftBlade]    ? 4
+                        : fisting                       ? 7
                                                         : (open ? 1 : 0);
         if (logged[side] != now) {
             static const char* const kPoses[] = {
@@ -7401,7 +7411,8 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
                 "CLOSES on the scabbard",
                 "PINCHES the blade",
                 "PINCHES the arrow (between the thumb and the side of the index, near its nock)",
-                "HOOKS the string (the index and middle fingers round the nock)"};
+                "HOOKS the string (the index and middle fingers round the nock)",
+                "CLOSES into a fist (grip and trigger, no weapon in either hand)"};
             logged[side] = now;
             Log("fingers: the %s hand %s (arms %.0f%% the player's)",
                 side == 0 ? "left" : "right", kPoses[now], control * 100.0f);
@@ -7413,13 +7424,13 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         }
         g_fingerFree[side].store(amount * (1.0f - std::fmin(1.0f, gripped)),
                                  std::memory_order_relaxed);
-        bool wanted = amount > 0.0f;
+        bool wanted = amount > 0.0f || fist > 0.0f;
         for (int g = 0; g < fingers::kGripCount; ++g) {
             wanted = wanted || (fingers::kGripPoses[g].side == side && share[g] > 0.0f);
         }
         if (!wanted ||
             !ReadFloats(joints + hand * 0x40, m.data() + hand * 16, kEach * 16) ||
-            !fingers::PoseHand(m.data(), side, amount, share, thumb)) {
+            !fingers::PoseHand(m.data(), side, amount, share, thumb, fist)) {
             continue;
         }
         for (const auto& chain : fingers::kChain) {
