@@ -6,7 +6,7 @@
 
 **Rolling alpha: v0.1.425** · Total working hours: **103** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
-> **⚠️ v0.1.425 is the "Bleeding edge" update: experimental and untested.** A night of new combat, skills and systems went in at once, and most of it has not been tried in the headset yet. Expect bugs, back up your save, and report what breaks. If it gets in your way, the launcher can go back to v0.1.423.
+> **⚠️ v0.1.425 is the "Bleeding edge" update: experimental and untested.** A night of new combat, skills and systems went in at once, and most of it has not been tried in the headset yet. Expect bugs, back up your save, and report what breaks. If something blocks you, set it off with the launcher's switches or open an issue.
 
 **▶ Watch the dev clips and Shorts on YouTube: [@sudosecretformula](https://www.youtube.com/@sudosecretformula)**
 
