@@ -168,7 +168,7 @@ inline constexpr OverlayPipeline kOverlayPipelines[] = {
     // the controller overlay in the window, for recordings (controller_overlay.txt)
     {"controller_overlay", L"no_controller_overlay_pipeline.txt"},
     // the VR menu's panel (game/VrMenu.h), made when the menu first opens; without it, the
-    // prayer clap still opens and closes the menu (buzzes), nothing is shown
+    // menu still opens and closes (buzzes), nothing is shown
     {"vr_menu", L"no_vr_menu_pipeline.txt"},
     {"stereo_reproject", L"no_stereo_reproject_pipeline.txt"},  // native_stereo.txt's warp
     // the title's background in the Legends red (title_background.txt); without it, the

@@ -2568,9 +2568,10 @@ void ReadControllerOverlay() {
 
 // --- The VR menu (game/VrMenu.h, docs/VR-MENU.md) ------------------------------------------
 //
-// The prayer clap (both grips and both triggers, the controllers together in front of the
-// chest, nothing in the hands, held 0.3 s) opens the motion controls guide in front of the
-// player; the same clap or B closes it. While it is open the game gets a neutral pad (the menu
+// The motion controls guide in front of the player: it opens by itself once (FirstOpen) or on a
+// sign's ask (hand_signs.txt "guide"); the prayer clap (both grips and both triggers, the
+// controllers together in front of the chest, held 0.3 s) no longer opens it, it is the seal
+// stance's (game/HandSigns.h); the clap or B closes it. While it is open the game gets a neutral pad (the menu
 // button still reaches it, so the player can pause the game too): the game is not paused by
 // the mod, Jin just stands. no_vr_menu.txt turns it off (the launcher's "Motion controls guide
 // in game"). XR thread only: PollActions updates it, the eyes' drawing reads it.
@@ -2717,8 +2718,8 @@ bool VrMenuEnabled() {
         const std::wstring path = g_exeDir + L"no_vr_menu.txt";
         const bool next = GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES;
         if (first || next != enabled) {
-            Log("vr menu: %s", next ? "ON (prayer clap: both grips and triggers, hands together "
-                                      "at the chest, held 0.3 s)"
+            Log("vr menu: %s", next ? "ON (opens by itself once; the prayer clap no longer "
+                                      "opens it, it is the seal stance's; the clap or B closes it)"
                                     : "OFF (no_vr_menu.txt)");
         }
         first = false;
@@ -2881,7 +2882,7 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
             PulseHand(0, 0.5f, 40000000, haptics::Category::Menu);
             PulseHand(1, 0.5f, 40000000, haptics::Category::Menu);
             Log("vr menu: OPEN on tab %d (%s)%s", g_vrMenu.tab(),
-                g_vrMenu.first() ? "by itself, the first opening" : "prayer clap",
+                g_vrMenu.first() ? "by itself, the first opening" : "a sign's ask",
                 vrmenupanel::Ready() ? "" : "; its panel is being made");
             break;
         case vrmenu::Event::Closed:

@@ -261,8 +261,11 @@ inline constexpr Control kControls[] = {
     {Group::Gadgets, L"Chosen tool", L"Empty right grip", L"RB",
      Hand::Right, Part::Grip, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"chosen-tool.gif"},
     // --- Menus -------------------------------------------------------------------------------
-    {Group::Menus, L"Motion guide", L"Prayer clap at your chest", L"None",
-     Hand::Both, Part::GripTrigger, Spot::None, Motion::None, L"no_vr_menu.txt", Status::New, Default::On, L"motion-guide.gif"},
+    // Since the hand signs (2026-12-07) the prayer clap is the seal stance's (hand_signs.txt):
+    // the guide opens by itself once, and the launcher's Controls page has it any time; B (or
+    // the clap) closes it.
+    {Group::Menus, L"Motion guide", L"Opens once, B closes", L"None",
+     Hand::Right, Part::B, Spot::None, Motion::None, L"no_vr_menu.txt", Status::Changing, Default::On, nullptr},
     {Group::Menus, L"Skip cutscene", L"Hold A button for 2 s", L"None",
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::New, Default::On, L"skip-cutscene.gif"},
     {Group::Menus, L"Pause, map", L"Left menu button", L"Start",

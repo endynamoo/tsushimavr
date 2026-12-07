@@ -137,6 +137,7 @@ def scan(lines):
         elif text.startswith("wipe: STARTED"):
             done = at(lines, i, r"^wipe: FINISHED", 4.0, r"^wipe: CANCELLED")
             add("wipe-blade", t, 1.5, 3.5, done is not None, "FINISHED" if done else "not finished")
+        # Old logs only: since the hand signs the clap no longer opens the menu.
         elif text.startswith("vr menu: OPEN") and "prayer clap" in text:
             add("motion-guide", t, 2.0, 3.5, True, "prayer clap")
         elif text.startswith("skip: A held") and "skipping the cutscene" in text:

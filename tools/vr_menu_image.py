@@ -8,7 +8,7 @@ all pages one under the other, run-length coded. The headset's menu (render/VrMe
 shaders/vr_menu.hlsl) draws it white on a dark panel and lights the chosen tab from
 kTabLeft/kTabRight. Pages: one per context of the table (On foot, Sword, Riding, Bow, gadgets,
 Menus), then "Settings (coming)"; under the pages, the first opening's strip (kBannerTop): the
-prayer clap's line and a "Don't show again" button, drawn over the panel the first time the
+line on where the guide is any time and a "Don't show again" button, drawn over the panel the first time the
 guide opens by itself (game/VrMenu.h FirstOpen). Each guide page: the name of a control in bold and how, dim,
 under it, in two columns, a thin heading per group; a dot marks "not tested in the headset
 yet", a ring "changing soon", "Off" an option that is off by default. Before each row's words,
@@ -58,7 +58,7 @@ WHITE, HOW, DIM, LINE = 255, 178, 140, 70
 # The first opening's strip (game/VrMenu.h kBannerRows): 96 rows under the pages, so its top
 # is a whole number of strips down (the shader finds it as page kBannerTop / kBannerHeight).
 BANNER = 96
-BANNER_LINES = ['Prayer clap at your chest (both grips and triggers)', 'opens this guide any time.']
+BANNER_LINES = ['This guide opens by itself once.', "The launcher's Controls page has it any time."]
 DONT_LEFT, DONT_RIGHT, DONT_TOP, DONT_BOTTOM = 704, 984, 22, 74
 
 
@@ -129,7 +129,7 @@ def header(draw, tabs, chosen):
     close = font(SEMI, 26)
     draw.text((cx + 18, middle), 'Close', font=close, fill=WHITE, anchor='lm')
     hint = font(PLAIN, 20)
-    lines = ['Point a finger, pull its trigger', 'Right stick: tabs    B or clap: close']
+    lines = ['Point a finger, pull its trigger', 'Right stick: tabs    B: close']
     for i, words in enumerate(lines):
         box = draw.textbbox((0, 0), words, font=hint)
         x = CLOSE_LEFT - 20 - (box[2] - box[0])
