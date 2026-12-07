@@ -233,6 +233,9 @@ inline swordbody::Shape BodyShape(const Spec& s) {
                                                          : s.bladeRadius;
     }
     shape.hand[2] = s.hand;
+    // A longer blade than the katana's lets through only further (its tip moves more).
+    shape.most = swordbody::kMost *
+                 std::fmax(1.0f, (s.tip - s.guard) / (swordbody::kTo - swordbody::kFrom));
     return shape;
 }
 
