@@ -6,6 +6,45 @@ has releases.
 
 ## [Unreleased]
 
+### v0.1.430: Bloody Bug Fixing, part 2 (2026-12-07)
+
+The second release today. It fixes most of the known issues from this morning's update. **One or two more releases are coming today.**
+
+#### ✅ Done (confirmed in the headset)
+Unchanged since v0.1.429: fundamental combat, weapon physics, the L3 hilt slide-up, parry, defence, crouch, the scabbard sheathe, real hits and blocks, and the kunai.
+
+#### 🧪 New in this build (built and self-tested, not yet tried in the headset)
+- **Spearmen:**
+  - Blocks against spears and poles no longer leak damage. This was behind several deaths this morning.
+  - A still blade held across a spear's path is now a parry, and a small flick into the shaft is a perfect parry.
+  - Spears are met earlier and further out.
+- **Dismemberment:** a killing cut across the neck or a limb now takes the part off instead of turning into the game's finisher. Other kills still get finishers.
+- **Blood:** enemy faces keep normal blood. The katana itself now gets much bloodier, matching Jin.
+- **Perfect dodge:** a fast swing toward an enemy within about 5 m after a perfect dodge now plays the dive strike again.
+- **Standoffs:**
+  - Rest your right hand on the hilt and draw fast to strike. You get a buzz when the enemy makes his move.
+  - The view turns to your opponent on the walk-up, then holds still.
+- **Grass and flowers in VR:** we found why flower fields popped. The game's grass and flower distances only line up on a flat screen, and in the headset they split into bands. They're now aligned for VR, every detail change blends over 3 seconds, and both eyes always match. You can tune it in the launcher's Picture page.
+- **HUD:** the low-health red no longer bleeds into the floating HUD panels. The hit flash still shows in the world.
+- **Weapons:**
+  - They now collide with each other, even your own two when dual-wielding, with a clash, sparks, recoil and haptics.
+  - Every weapon stops at Jin's body and at walls, the same way the katana already did.
+- **Hand-to-hand (off by default, experimental):** fists hit enemies, and your forearms block and parry attacks. Parrying with an empty hand never draws the katana. Turn it on with `hand_to_hand.txt` (it needs real hits and physical blocks on).
+- **Dropped-weapon finder:** every dropped katana, tanto or scabbard gets a small orange marker above it, visible through tall grass. It pulses when it's within force-pull reach, and the highlight stays lit anywhere in the loaded area.
+- **Seamless boot (off by default, experimental):** with a save, it goes from calibration to black, then fades straight into Jin, with no title, menu or loading screen. Turn it on with `seamless_boot.txt`. The old auto-opening pause menu is gone for good.
+- **Tanto sheath:** it is now held like the katana's scabbard, up close by the mouth.
+
+#### 🛠️ Known issues (being worked on now)
+- The reins don't attach to your hands yet, and the riding controls need work.
+- Chi-Homura's fire effect still needs to be picked in the headset.
+- Iai Flash's new counter slash still needs a headset test.
+
+#### 🔜 Coming next
+The charged launch punch: hold both triggers at your hip until the controllers buzz at full power, then punch. A random arrival activity for the seamless boot, such as calling your horse. Realistic ragdoll deaths.
+
+Most new features have an off switch in the launcher if something feels wrong.
+
+
 ### v0.1.429: The Bloody Bug Fixing Update (2026-12-07)
 
 A full morning of headset testing, with many fixes and new systems built alongside it. **Expect 2 to 3 more releases today** as the rest of the fixes land.
