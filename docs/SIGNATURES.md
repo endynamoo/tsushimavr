@@ -20,8 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**154 of 166** offsets have a unique pattern.
-**158 of 170** offsets have a unique pattern.
+**163 of 175** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -109,6 +108,9 @@ globals, tables and vtables).
 | BodyPart | `+0x58D4E0` | Direct | `40 53 48 83 EC 20 48 8B 81 80 05 00 00 48 8B DA 48 85 C0 74 ?? 48 8B C8 E8 ?? ?? ?? ?? EB ?? 48 8B 41 28 48 05 90 00 00 00` | 0 | a hit's body part | `src/game/RealHit.cpp` |
 | NewHitId | `+0x84DEC0` | Direct | `8B 05 ?? ?? ?? ?? FF C0 89 05 ?? ?? ?? ?? C3` | 0 | a new hit id | `src/game/RealHit.cpp` |
 | HitWindow | `+0x87C470` | Direct | `40 53 48 83 EC 20 44 0F B6 C2 48 8B D9` | 0 | the attack window | `src/game/RealHit.cpp` |
+| AbilityEvaluate | `+0xB0EDD0` | Direct | `40 55 56 57 41 54 41 56 41 57 48 8D AC 24 38 EA FF FF` | 0 | evaluates a carried thing's plan for a reason (hooked: the assassination gate) | `src/game/FakeAttack.cpp` |
+| AbilityAsk | `+0x873320` | Direct | `48 83 EC 48 4C 8B 91 A8 05 00 00 45 8B D9 4D 85 D2 75 ?? 32 C0 48 83 C4 48 C3 48 8B 44 24 78 4C 8B CA 48 89 44 24 30` | 0 | asks one of a carried thing's abilities by key (Mushin's dive) | `src/game/RealHit.cpp` |
+| ButtonDispatch | `+0xB22530` | Direct | `41 56 B8 00 1E 00 00 E8 ?? ?? ?? ??` | 0 | asks Jin's carried things in turn for each pressed button | `docs/TANTO.md` |
 | UpdateLists | `+0x1EF27C8` | RIP (60 uses) | `48 8D 05 ?? ?? ?? ?? 4C 8D 04 D0 7D ??` | 0 | the game's update lists {entries, count} every 0x18 | `src/game/ArrowDeflect.cpp` |
 | AmmoVtable | `+0x1274618` | RIP (2 uses) | `48 8D 05 ?? ?? ?? ?? 33 F6 48 8D 8F 90 07 00 00` | 0 | vtable of CAmmo (id 0x1D) | `src/game/ArrowDeflect.cpp` |
 | BulletVtable | `+0x12748C0` | RIP (1 uses) | `48 8D 05 ?? ?? ?? ?? 48 89 07 48 8B 5C 24 40` | 0 | vtable of CBullet (id 0x21) | `src/game/ArrowDeflect.cpp` |

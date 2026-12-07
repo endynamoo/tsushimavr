@@ -142,6 +142,16 @@ struct ScabbardFeed {
 void SetScabbard(const ScabbardFeed& feed);
 // Any thread: the tanto was in his hand in the last 100 ms.
 bool TantoInHand();
+// Any thread, lock-free (the game's evaluate hook: Tanto.h JudgeGameAssassination): `posed`,
+// the VR pose fed the tanto in the last second (it does in every image while it poses Jin's
+// arms); `tanto`, it was in the right hand in the last 100 ms; `blade`, a blade was (the
+// katana or the tanto, SetBlade).
+struct RightHand {
+    bool posed = false;
+    bool tanto = false;
+    bool blade = false;
+};
+RightHand RightHandNow();
 
 // The camera update only: the game makes its own hits on that thread. `ignore` is what
 // leaves Jin out of rays, as for his hands. `jin` is 0 when he is not the one to show.

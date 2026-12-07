@@ -129,6 +129,54 @@ palm's way were seen in bout 156; **the physics below has not been seen in the h
   within 2.5 s of the last. Never on an enemy who is aware of Jin.
 - Games moves (finishers, pairs), death and riding put it back.
 
+## The game's assassinations: only with the tanto in the hand (bout 219, UNTESTED IN GAME)
+
+The owner after bout 219 (2026-12-06): "Mushin is being blocked by the assassination action. We
+have to make sure that assassinations can only happen with the Tanto in your hand. That way we
+can completely avoid this issue. When you're rushing through and you swing, all the momentum
+dies because you end up doing an assassination instead of slashing through the enemy."
+
+**What made them** [logs of bouts 213 to 219, 30 assassinations; static, build
+v1053.9.1110.1020; confidence high]. Every one began 5 to 15 ms after the mod pressed X for
+Mushin's strike at an unaware enemy (the dive refused, X instead: `docs/MUSHIN.md`). The game's
+button dispatcher (`+0xB22530`) asks Jin's carried things in turn, sorted by their type
+(`+0xB15280` compares `[[thing+0x28]+0x330]`), to plan the pressed button with the evaluator
+(`+0xB0EDD0`, called at `+0xB2287E`). Near an unaware enemy the thing of **type 5** (on no
+joint: the game's hidden tanto; the tanto at his waist is type 6) says yes with
+`0F2E52D49C0F3A98` (25 times) or `0F2E52D4830016D5` (5 times), the stealth kills, and takes the
+press before the katana (type 7) is asked. The same thing also starts the end-suffering
+(`7C81438F87D68CB5`). On a no the dispatcher says "request failed" (`+0xB15480`), frees the plan
+(`+0xB0A3C0`) and goes on to the next thing; the press is used only on a yes (`+0x5356B0` at
+`+0xB228DF`), so it goes on to the katana's own X: its light attack.
+
+**The gate** (`Tanto.h JudgeGameAssassination`, `FakeAttack.cpp RefuseAssassination`). After the
+game's evaluator says yes to a plan of Jin's, the evaluate hook reads the ability his own row
+starts (`OwnAbility`). If it is of the stealth kills' family (the key's upper half `0F2E52D4`, as
+`74BF0879` is the light combo's and `C35806AF` the counters') it is refused unless:
+the tanto is in the right hand (`realhit::RightHandNow`, the pose's feed in the last 100 ms), the
+mod presses for one itself (`gamemove::Kind::Assassination`: the tanto's neck touch and
+Kage-Kubi's `pair assassinate`, `fakeattack::AllowAssassination` for the press and 0.6 s), or no
+VR pose feeds the hands (flat play keeps the game's own rules). The refused plan is freed by the
+caller as any no is (the same way the end-suffering gate has refused X since bout 79: "refused, no
+whiff"). Nothing else is touched: the end-suffering, the dive, the katana's own moves. The hook
+is installed for this even without `fake_attack.txt`; the evaluator's bytes are checked first
+(and it has a signature, `AbilityEvaluate` in [SIGNATURES.md](SIGNATURES.md)). The game's
+on-screen assassinate prompt still shows; with the katana, X near an unaware enemy is a plain
+cut.
+
+**Log.** At the start: `assassination: the gate is in (... the evaluator +0xB0EDD0 found and
+hooked)` (or `is NOT in`). Each verdict (the first five refusals, then once a second):
+`assassination refused: katana in hand (the game's 0F2E52D49C0F3A98 on thing T, type 5, reason R;
+refusal N): the press goes on to the katana's own X` (or `nothing in hand`), then
+`assassination: after the refusal the press went to thing T (type 7, reason 0): its ability
+74BF08798839B183 (the katana's light attack)`. Allowed ones: `assassination allowed: the tanto is
+in the hand (...)`, `... the mod's own ...`, `... no VR pose feeds the hands (flat play) ...`.
+
+**To check in the headset.** Mushin's strikes on unaware enemies: no `move: JIN ... starts move
+key 0F2E52D4...` line and no stealth-kill animation; the `refused` line instead. Crouched with
+the tanto at an unaware neck: still the assassination (`tanto: ASSASSINATE`, then `allowed: the
+mod's own`).
+
 ## Its sheath in the left hand (bout 169)
 
 The owner: "We also need to be able to grab the tanto's scabbard, and it needs the same

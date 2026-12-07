@@ -2014,6 +2014,19 @@ of bouts 13 to 19 name no animal. Used by `animal_hits.txt` (`src/game/AnimalKin
   Jin's ability request is evaluated (`+0xB12630` -> `+0xB0EDD0`, script events 0x61/0x62,
   planner `+0xB0F630`). Replaying a captured info later crashed in the enemy AI
   (`+0xA43E5D`, a stale handle; bout 51).
+- **How a reason picks the move** [static, build v1053.9.1110.1020; bout 219]: the evaluator
+  `+0xB0EDD0(comp, thing, reason, {keys, n}*, u8, spec, int64, plan*)` bails if the thing is not
+  in comp `+0x40` (count `+0x48`), if thing `+0xE2` has bit 0x10, or if comp `+0x1CB8` or
+  `+0x1CC0` is set. Reason 123 (0x7B, `+0xB0F01D`): the keys straight from the thing's own moves
+  (`+0x872E00` on `[thing+0x28]`). Reason 122: the definition's `+0x3C0`, only with no current move.
+  Otherwise the moves that lead on from the thing's current one (`[thing+0x5E8]+0x30`): with keys
+  through `+0xB114C0` (groups: moves `+0x10`/`+0x18`, reasons `+0x20`/`+0x28`, script conditions
+  `+0x38`/`+0x40` checked by `+0xC879B0`); without keys reason 117 is refused (`+0xB0F07B`).
+  The button dispatcher `+0xB22530` (comp's carried things in turn, sorted by type at
+  `+0xB15280`) calls it for each button reason and, on a no, `+0xB15480` ("request failed") and
+  goes on with the press unused (`+0x5356B0` uses it only on a yes). The game's stealth kills
+  (`0F2E52D4...`) are on the thing of type 5 (no joint), which also has the end-suffering:
+  `docs/TANTO.md` "The game's assassinations".
 - **Solo reactions** [rec bout 52-53]: `+0x873320(gadget, {keys, n}*, 1, 0x75, 0, -1)` makes
   an enemy play an ability of his own weapon (rows `[gadget+0x28]+0x350`, 0xE0 each, count
   `+0x358`); only class 25 fired solo reactions (`+0xA7B0D0`) against X.

@@ -881,8 +881,9 @@ bool PointDiveSpec(uintptr_t foe) {
     }
 }
 
-// No C++ objects here (__try). The ask itself; -1 if it threw, else its answer (0 or 1).
-int CallDiveAsk(uintptr_t katana, uint64_t key) {
+// No C++ objects here (__try). The ask itself, with `reason` (Mushin.h kDiveReason: 123, by
+// its key; kDiveReasonDodge: 117, the perfect dodge's); -1 if it threw, else its answer (0, 1).
+int CallDiveAsk(uintptr_t katana, uint64_t key, int reason) {
     const uint64_t keys[1] = {key};
     struct {
         const uint64_t* keys;
@@ -895,7 +896,7 @@ int CallDiveAsk(uintptr_t katana, uint64_t key) {
         int32_t now = 0;
         std::memcpy(&now, reinterpret_cast<const void*>(g_base + kGameClock), sizeof(now));
         *due = now + 1;  // so the game describes the move (FakeAttack.cpp Plan)
-        answer = Function<DiveAskFn>(kSolo)(katana, &list, 1, mushin::kDiveReason,
+        answer = Function<DiveAskFn>(kSolo)(katana, &list, 1, reason,
                                             reinterpret_cast<uintptr_t>(g_diveSpec),
                                             int64_t{-1}) != 0;
         *due = -14400;
@@ -905,10 +906,26 @@ int CallDiveAsk(uintptr_t katana, uint64_t key) {
     return answer;
 }
 
-// The camera update: asks Jin's katana for the dive at `target`. False if it could not be asked.
-bool AskDive(uintptr_t jin, uintptr_t target, uint64_t key, const char** why, bool* yes) {
+// The key of the katana's current move ([katana+0x5E8], the evaluator's "current"), or 0: what
+// the reason-117 ask leads on from (Mushin.h kDiveReason).
+uint64_t KatanaMoveKey(uintptr_t katana) {
+    uintptr_t node = 0;
+    uint64_t key = 0;
+    if (!katana || !ReadValue(katana + 0x5E8, &node) || !ReadValue(node, &key)) {
+        return 0;
+    }
+    return key;
+}
+
+// The camera update: asks Jin's katana for the dive at `target`, with reason 123 (by its key)
+// and, if the game says no, 117 (the perfect dodge's). False if it could not be asked.
+// `yesReason`: the reason the game said yes to (0: no to both); `current`: the katana's
+// current move as it was asked (KatanaMoveKey).
+bool AskDive(uintptr_t jin, uintptr_t target, uint64_t key, const char** why, bool* yes,
+             int* yesReason = nullptr, uint64_t* current = nullptr) {
     *why = nullptr;
     *yes = false;
+    if (yesReason) *yesReason = 0;
     if (!DiveCode()) {
         *why = "the game's code is not as expected";
         return false;
@@ -923,13 +940,20 @@ bool AskDive(uintptr_t jin, uintptr_t target, uint64_t key, const char** why, bo
         g_diveCode = 0;
         return false;
     }
-    const int answer = CallDiveAsk(katana, key);
-    if (answer < 0) {
-        *why = "the ask threw (the dive is off until the game restarts)";
-        g_diveCode = 0;
-        return false;
+    if (current) *current = KatanaMoveKey(katana);
+    for (const int reason : {mushin::kDiveReason, mushin::kDiveReasonDodge}) {
+        const int answer = CallDiveAsk(katana, key, reason);
+        if (answer < 0) {
+            *why = "the ask threw (the dive is off until the game restarts)";
+            g_diveCode = 0;
+            return false;
+        }
+        if (answer != 0) {
+            *yes = true;
+            if (yesReason) *yesReason = reason;
+            break;
+        }
     }
-    *yes = answer != 0;
     return true;
 }
 
@@ -1439,6 +1463,11 @@ constexpr unsigned kFinisherPressMs = 150;
 std::mutex g_tantoLock;
 TantoFeed g_tanto;
 uint64_t g_tantoTick = 0;
+// The same, lock-free, for the game's evaluate hook (RightHandNow): when the pose last fed the
+// tanto, when the tanto was last in the hand, and when a blade (the katana or the tanto) was.
+std::atomic<uint64_t> g_tantoFedAt{0};
+std::atomic<uint64_t> g_tantoHeldAt{0};
+std::atomic<uint64_t> g_bladeHeldAt{0};
 // A held scabbard (SetScabbard, Scabbard.h): the pose's last feed, and when it came.
 std::mutex g_scabbardLock;
 ScabbardFeed g_scabbard;
@@ -1484,6 +1513,8 @@ struct DiveAsk {
     uint64_t startedKey = 0;
     uintptr_t startedAt = 0;  // the move's target, as the game started it
     bool askedOk = false;     // the last ask's answer (+0x873320's al)
+    int yesReason = 0;        // the reason the game said yes to (Mushin.h kDiveReason), 0 none
+    uint64_t katanaMove = 0;  // the katana's current move at the first ask (KatanaMoveKey)
     uint64_t moveTick = 0;    // g_jinMoves before the first ask: any change is a start
 };
 DiveAsk g_dive;
@@ -2771,11 +2802,16 @@ void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char
     mushin::NoteStruck(target, plan.kills);
     if (dive) {
         Log("%s: STRIKE (%s) on %llX: the game's DIVE (its dash strike %016llX asked at him, "
-            "reason %d: %s; the dash pulls Jin to him), %.1f damage (%.1f times the weapon's "
-            "%.1f) into %.2f health: %s; his health lowered to %.2f for it%s",
+            "reasons 123 then 117, the katana's move %016llX: %s; the dash pulls Jin to him), "
+            "%.1f damage (%.1f times the weapon's %.1f) into %.2f health: %s; his health lowered "
+            "to %.2f for it%s",
             mushin::kName, how, static_cast<unsigned long long>(target),
-            static_cast<unsigned long long>(mushin::DiveKey()), mushin::kDiveReason,
-            g_dive.askedOk ? "the game said yes" : "the game said no (X if it does not start)",
+            static_cast<unsigned long long>(mushin::DiveKey()),
+            static_cast<unsigned long long>(g_dive.katanaMove),
+            g_dive.yesReason == mushin::kDiveReason        ? "the game said yes to reason 123"
+            : g_dive.yesReason == mushin::kDiveReasonDodge ? "the game said yes to reason 117"
+                                                           : "the game said no to both (asked "
+                                                             "again; X if it does not start)",
             plan.amount, mushin::Damage(), plain, health, plan.kills ? "a kill" : "not a kill",
             Health(target),
             fallback ? "; the player's hit if it misses" : "; NO fallback hit (no ray reached him)");
@@ -3367,6 +3403,10 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
     const unsigned pressMs =
         kind == gamemove::Kind::EndSuffering ? gamemove::kEndSufferingPressMs : kFinisherPressMs;
     if (kind == gamemove::Kind::Assassination) {
+        // The mod's own assassination (the tanto's neck touch, Kage-Kubi's `pair assassinate`):
+        // the evaluate hook lets the game's assassination through for this press (Tanto.h
+        // JudgeGameAssassination; every other one needs the tanto in the hand).
+        fakeattack::AllowAssassination(GetTickCount64() + kFinisherPressMs + 600);
         // The game's own assassination button (tanto.txt `button`; Y, a GUESS: Tanto.h).
         switch (TantoButton()) {
             case tanto::Button::X: input::PressAttack(kFinisherPressMs); break;
@@ -3454,7 +3494,7 @@ bool StartDive(uintptr_t target, const Hit* fallback, const char** why) {
     }
     // Outside the lock: the ask runs the game's plan and start, and its hooks.
     bool yes = false;
-    if (!AskDive(jin, target, g_dive.key, why, &yes)) {
+    if (!AskDive(jin, target, g_dive.key, why, &yes, &g_dive.yesReason, &g_dive.katanaMove)) {
         std::lock_guard guard(g_moveLock);
         g_move.Cancel();
         g_moving.store(false, std::memory_order_relaxed);
@@ -3979,6 +4019,7 @@ void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPo
     std::lock_guard guard(g_lock);
     g_tick = model && world ? GetTickCount64() : 0;
     if (g_tick != 0) {
+        g_bladeHeldAt.store(g_tick, std::memory_order_relaxed);
         std::memcpy(g_model, model, sizeof(g_model));
         std::memcpy(g_world, world, sizeof(g_world));
     }
@@ -3988,6 +4029,23 @@ void SetTanto(const TantoFeed& feed) {
     std::lock_guard guard(g_tantoLock);
     g_tanto = feed;
     g_tantoTick = GetTickCount64();
+    g_tantoFedAt.store(g_tantoTick, std::memory_order_relaxed);
+    if (feed.held) {
+        g_tantoHeldAt.store(g_tantoTick, std::memory_order_relaxed);
+    }
+}
+
+RightHand RightHandNow() {
+    const uint64_t now = GetTickCount64();
+    const auto within = [now](const std::atomic<uint64_t>& at, uint64_t ms) {
+        const uint64_t t = at.load(std::memory_order_relaxed);
+        return t != 0 && now - t <= ms;
+    };
+    RightHand hand;
+    hand.posed = within(g_tantoFedAt, 1000);
+    hand.tanto = within(g_tantoHeldAt, 100);
+    hand.blade = within(g_bladeHeldAt, 100);
+    return hand;
 }
 
 void SetScabbard(const ScabbardFeed& feed) {
@@ -4368,10 +4426,10 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 g_dive.startedKey = g_jinMoveKey.load(std::memory_order_relaxed);
                 g_dive.startedAt = g_jinMoveTarget.load(std::memory_order_relaxed);
                 g_move.NoteStarted(now);
-                Log("%s: the dive STARTED %llu ms after its first ask (%d ask(s)): Jin's move "
-                    "%016llX at %llX%s",
+                Log("%s: the dive STARTED %llu ms after its first ask (%d ask(s), the game said "
+                    "yes to reason %d): Jin's move %016llX at %llX%s",
                     mushin::kName, static_cast<unsigned long long>(now - g_dive.firstAt),
-                    g_dive.asks, static_cast<unsigned long long>(g_dive.startedKey),
+                    g_dive.asks, g_dive.yesReason, static_cast<unsigned long long>(g_dive.startedKey),
                     static_cast<unsigned long long>(g_dive.startedAt),
                     g_dive.startedKey == mushin::kDiveMove ? " (the dash strike's own)"
                     : g_dive.startedAt == target            ? " (another move, at him)"
@@ -4464,8 +4522,14 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                     // The game refused the dive (nothing started): X now, the old way, with the
                     // same fallback hit (after the lock: StartMove takes it).
                     g_diveFallback.store(target, std::memory_order_relaxed);
-                    Log("%s: the dive: %s (%d ask(s), the game said %s): X instead", mushin::kName,
-                        why, g_dive.asks, g_dive.askedOk ? "yes" : "no");
+                    Log("%s: the dive: %s (%d ask(s), the game said %s; the katana's move was "
+                        "%016llX at the first): X instead (on an unaware enemy the press goes to "
+                        "the katana: the game's assassinations are the tanto's)",
+                        mushin::kName, why, g_dive.asks,
+                        g_dive.yesReason == mushin::kDiveReason        ? "yes to reason 123"
+                        : g_dive.yesReason == mushin::kDiveReasonDodge ? "yes to reason 117"
+                                                                       : "no to reasons 123 and 117",
+                        static_cast<unsigned long long>(g_dive.katanaMove));
                 } else if (started &&
                            (gamemove::IsMushin(g_move.kind()) ||
                             g_move.kind() == gamemove::Kind::KageKubi) &&
@@ -4525,9 +4589,11 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         g_jinMoves.load(std::memory_order_relaxed) == g_dive.moveTick) {
         const char* why = nullptr;
         bool yes = false;
-        if (AskDive(jin, g_dive.target, g_dive.key, &why, &yes)) {
+        int yesReason = 0;
+        if (AskDive(jin, g_dive.target, g_dive.key, &why, &yes, &yesReason)) {
             ++g_dive.asks;
             g_dive.askedOk = g_dive.askedOk || yes;
+            g_dive.yesReason = g_dive.yesReason ? g_dive.yesReason : yesReason;
         } else {
             g_dive.asks = mushin::kDiveMostAsks;  // no more: it fails as it is
             Log("%s: the dive could not be asked again: %s", mushin::kName, why ? why : "?");

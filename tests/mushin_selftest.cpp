@@ -571,8 +571,11 @@ void TestDive() {
     Check("dive: the default strike is the game's dive", s.strike == StrikeMove::Dive &&
                                                              s.diveKey == kDiveAsk);
     Check("dive: the keys from bouts 71 and 108",
-          kDiveAsk == 0xC35806AF2D079700ull && kDiveMove == 0x9D0BD26E2ABECFEFull &&
-              kDiveReason == 117);
+          kDiveAsk == 0xC35806AF2D079700ull && kDiveMove == 0x9D0BD26E2ABECFEFull);
+    // After bout 219 (66 of 66 asks with 117 refused): by its key (123, +0xB0F01D) first, then
+    // the perfect dodge's own reason.
+    Check("dive: asked by its key (123) first, then as the perfect dodge's (117)",
+          kDiveReason == 123 && kDiveReasonDodge == 117);
     Check("dive: strike x brings X back", Parse(true, "strike x").strike == StrikeMove::X &&
                                               Parse(true, "strike X").strike == StrikeMove::X);
     Check("dive: strike dive", Parse(true, "strike x strike dive").strike == StrikeMove::Dive);

@@ -507,9 +507,10 @@ void SetSettings(bool exists, const std::string& text) {
             s.jin * 100.0f, s.wind, s.lightning, s.lightningEvery);
         if (s.on && s.dash) {
             Log("%s: mushin.txt: the strike's move is %s%s (strike dive|x; the dive asks %016llX, "
-                "reason %d, and Jin's move %016llX should start; X if the game does not start it)",
+                "reason %d (by its key) then %d (the perfect dodge's), and Jin's move %016llX "
+                "should start; X if the game does not start it)",
                 kName, StrikeMoveName(s.strike), s.diveKey != kDiveAsk ? ", its key from dive key" : "",
-                static_cast<unsigned long long>(s.diveKey), kDiveReason,
+                static_cast<unsigned long long>(s.diveKey), kDiveReason, kDiveReasonDodge,
                 static_cast<unsigned long long>(kDiveMove));
         }
     }
