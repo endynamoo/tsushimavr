@@ -51,6 +51,10 @@ void TestFile() {
     Check("file: not understood", s.on && Near(s.chance, 0.5f) && s.only == -1 && bad == 5);
     s = Parse("probe\noff\n", true, &bad);
     Check("file: off", !s.on && s.probe && bad == 0);
+    s = Parse("tough 2\n", true, &bad);
+    Check("file: tough", Near(s.tough, 2.0f) && bad == 0 && Near(Parse("", true).tough, 1.25f));
+    Check("file: tough from 1 to 4", Near(Parse("tough 0.5", true).tough, 1.0f) &&
+                                          Near(Parse("tough 9", true).tough, 4.0f));
     Check("file: same", SameSettings(Parse("probe", true), Parse("probe\n", true)) &&
                             !SameSettings(Parse("probe", true), Parse("", true)));
 }
@@ -187,6 +191,21 @@ void TestKillingBlow() {
               !KillingBlow(NAN, -10.0f));
 }
 
+void TestTough() {
+    Check("tough: a hit that does not kill", Near(Tough(-50.0f, 100.0f, 1.25f), -40.0f));
+    Check("tough: a hit that kills still kills", Near(Tough(-50.0f, 40.0f, 1.25f), -50.0f) &&
+                                                     Near(Tough(-50.0f, 50.0f, 2.0f), -50.0f));
+    Check("tough: never a kill that was not",
+          !KillingBlow(60.0f, Tough(-59.0f, 60.0f, 1.25f)));
+    Check("tough: the game's killing blow as it is", Tough(-3.4e38f, 100.0f, 2.0f) == -3.4e38f);
+    Check("tough: a heal, no damage, nonsense",
+          Tough(10.0f, 50.0f, 2.0f) == 10.0f && Tough(0.0f, 50.0f, 2.0f) == 0.0f &&
+              std::isnan(Tough(NAN, 50.0f, 2.0f)));
+    Check("tough: 1 is the game's own", Tough(-50.0f, 100.0f, 1.0f) == -50.0f &&
+                                            Tough(-50.0f, 100.0f, NAN) == -50.0f);
+    Check("tough: health not read: still less", Near(Tough(-50.0f, NAN, 2.0f), -25.0f));
+}
+
 void TestBook() {
     static Book book;  // large: not on the stack
     Check("book: empty", book.count() == 0 && !book.Find(0x1000));
@@ -206,7 +225,7 @@ void TestBook() {
     Check("book: clear", book.count() == 0);
 
     // The fate of each record.
-    Record x{0x1000, kBrute, kOniBrute, 0};
+    Record x{0x1000, kBrute, kOniBrute, 0, false};
     Check("fate: in the world, still swapped: restore",
           FateOf(x, true, true, kOniBrute, 5000) == Fate::Restore && x.outSince == 0);
     Check("fate: freed (another vtable): drop", FateOf(x, false, true, kOniBrute, 5000) == Fate::Drop);
@@ -216,7 +235,7 @@ void TestBook() {
     Check("fate: still out a while: kept", FateOf(x, true, false, kOniBrute, 5000 + kOutMs) == Fate::Keep &&
                                                 x.outSince == 5000);
     Check("fate: out too long: drop", FateOf(x, true, false, kOniBrute, 5001 + kOutMs) == Fate::Drop);
-    Record y{0x1000, kBrute, kOniBrute, 0};
+    Record y{0x1000, kBrute, kOniBrute, 0, false};
     FateOf(y, true, false, kOniBrute, 5000);
     Check("fate: back in the world: restore, in again",
           FateOf(y, true, true, kOniBrute, 9000) == Fate::Restore && y.outSince == 0);
@@ -238,6 +257,7 @@ int main() {
     TestSwaps();
     TestChance();
     TestKillingBlow();
+    TestTough();
     TestBook();
     std::printf("legends_enemies_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

@@ -20,6 +20,9 @@
 //   chance <0..1>       the share of the game's enemies swapped (0.5); decided once per person
 //   only <archetype>    only this one swapped: a name (Brute, OniBrute) or a number, the game's
 //                       archetype before or after the swap
+//   tough <x>           the mod's Oni flavour: every hit on a swapped enemy does 1/x of its
+//                       damage (1.25; 1 is the game's own, at most 4). A blow that kills him
+//                       still kills: the real hits' and Mushin's kills stay kills.
 //   probe               the research probes' log lines (LegendsEnemiesGame.cpp)
 //   off                 as if there were no file
 
@@ -157,6 +160,7 @@ inline int32_t ArchetypeOf(const char* word) {
 // --- The chance, once per person --------------------------------------------------------------
 
 inline constexpr float kDefaultChance = 0.5f;
+inline constexpr float kDefaultTough = 1.25f, kMostTough = 4.0f;
 
 // A number in [0, 1) for this person (his address) and this run (`salt`): the same every time
 // it is asked, so a person seen again is decided the same way.
@@ -180,10 +184,12 @@ struct Settings {
     float chance = kDefaultChance;
     int32_t only = -1;
     bool probe = false;
+    float tough = kDefaultTough;
 };
 
 inline bool SameSettings(const Settings& a, const Settings& b) {
-    return a.on == b.on && a.chance == b.chance && a.only == b.only && a.probe == b.probe;
+    return a.on == b.on && a.chance == b.chance && a.only == b.only && a.probe == b.probe &&
+           a.tough == b.tough;
 }
 
 namespace detail {
@@ -239,6 +245,8 @@ inline Settings Parse(const char* text, bool exists, int* bad = nullptr) {
             s.probe = true;
         } else if (std::strcmp(key, "chance") == 0 && detail::Number(value, &v)) {
             s.chance = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+        } else if (std::strcmp(key, "tough") == 0 && detail::Number(value, &v)) {
+            s.tough = v < 1.0f ? 1.0f : (v > kMostTough ? kMostTough : v);
         } else if (std::strcmp(key, "only") == 0 && InSwaps(ArchetypeOf(value))) {
             s.only = ArchetypeOf(value);
         } else {
@@ -265,6 +273,17 @@ inline bool KillingBlow(float health, float amount) {
     if (std::isnan(amount) || !(amount < 0.0f)) return false;
     if (amount <= kKillAmount) return true;
     return std::isfinite(health) && health + amount <= 0.0f;
+}
+
+// The Oni flavour (`tough`): a hit's new amount on a swapped enemy with `health`. Damage (below
+// 0) is divided by `tough`; a blow that kills him, a heal, no damage and nonsense stay as they
+// are, so a kill is never undone and a hit never kills that would not have.
+inline float Tough(float amount, float health, float tough) {
+    if (!std::isfinite(amount) || !(amount < 0.0f) || amount <= kKillAmount ||
+        !std::isfinite(tough) || !(tough > 1.0f) || KillingBlow(health, amount)) {
+        return amount;
+    }
+    return amount / tough;
 }
 
 // --- The book of swaps -----------------------------------------------------------------------
@@ -314,6 +333,7 @@ struct Record {
     int32_t from = -1;
     int32_t to = -1;
     uint64_t outSince = 0;  // when he was first seen out of the game's world (0: in it)
+    bool hit = false;       // his first hit was logged (the Oni tag)
 };
 
 inline constexpr uint64_t kOutMs = 60000;  // out of the world this long: forgotten
@@ -343,7 +363,7 @@ public:
         if (!who || Find(who)) return false;
         for (Record& r : at_) {
             if (!r.who) {
-                r = Record{who, from, to, 0};
+                r = Record{who, from, to, 0, false};
                 return true;
             }
         }

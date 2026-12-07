@@ -71,6 +71,16 @@ T Get(uintptr_t address, T fallback) {
     return Read(address, &value, sizeof(T)) ? value : fallback;
 }
 
+bool WriteFloat(uintptr_t address, float value) {
+    if (address < 0x10000) return false;
+    __try {
+        *reinterpret_cast<volatile float*>(address) = value;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 bool CallSetArchetype(uintptr_t base, uintptr_t person, int32_t archetype) {
     if (person < 0x10000) return false;
     __try {
@@ -231,9 +241,10 @@ void SetSettings(bool exists, const std::string& text) {
             g_swapped.load() ? " (the swapped enemies get their own archetype back)" : "");
         return;
     }
-    Log("%s: legends_enemies.txt there: ON, chance %.2f, only %s, probe %s%s%s", kName,
-        static_cast<double>(s.chance), s.only >= 0 ? animal::Name(s.only) : "any",
-        s.probe ? "on" : "off", bad ? ", lines not understood: " : "",
+    Log("%s: legends_enemies.txt there: ON, chance %.2f, only %s, tough %.2f, probe %s%s%s",
+        kName, static_cast<double>(s.chance), s.only >= 0 ? animal::Name(s.only) : "any",
+        static_cast<double>(s.tough), s.probe ? "on" : "off",
+        bad ? ", lines not understood: " : "",
         bad ? std::to_string(bad).c_str() : "");
     if (!g_ready.load()) {
         Log("%s: NOT ready (see the start of the log): nothing is swapped", kName);
@@ -280,13 +291,24 @@ void OnDamage(uintptr_t target, uintptr_t hit) {
     if (g_swapped.load(std::memory_order_relaxed) == 0 || g_faulted.load(std::memory_order_relaxed)) {
         return;
     }
+    const float tough = Current().tough;
     std::lock_guard lock(g_lock);
-    const Record* found = g_book.Find(target);
+    Record* found = g_book.Find(target);
     if (!found) return;
-    const Record r = *found;
     float amount = 0.0f;
     if (!Read(hit + kHitAmount, &amount, sizeof(amount))) return;
     const float health = Get<float>(target + kHealth, NAN);
+    // The Oni flavour: he takes less from each hit that does not kill him.
+    const float less = Tough(amount, health, tough);
+    const bool wrote = less != amount && WriteFloat(hit + kHitAmount, less);
+    if (!found->hit && amount < 0.0f) {
+        found->hit = true;
+        Log("%s: oni %llX (%s) takes %.1f of a hit's %.1f (tough %.2f)", kName,
+            static_cast<unsigned long long>(target), animal::Name(found->to),
+            static_cast<double>(wrote ? -less : -amount), static_cast<double>(-amount),
+            static_cast<double>(tough));
+    }
+    const Record r = *found;
     if (!KillingBlow(health, amount)) return;
     // Before the game counts the kill: his own archetype back, so the story's counters get it
     // and no Legends one does.
