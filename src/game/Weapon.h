@@ -48,8 +48,22 @@ struct GripPose {
     bool allowed = true;
 };
 
+// A piece of the hand's own arm that a bladeless weapon (the bare hands, Unarmed.h) hits or
+// guards with: a capsule from `from` to `to` cm along a way of the arm, `radius` cm round it.
+struct ArmSegment {
+    float from = 0.0f;
+    float to = 0.0f;
+    float radius = 0.0f;
+};
+
 struct WeaponDef {
     const char* name = "";
+    // False for the bare hands (Unarmed.h HandsDef): no blade and nothing held; `strike` (along
+    // the fingers from the wrist: the knuckles) hits, and `guard` (along the forearm from the
+    // elbow, `to` past the wrist) guards. A bladed weapon has neither.
+    bool bladed = true;
+    ArmSegment strike;
+    ArmSegment guard;
     heldblade::Spec spec;          // its geometry, mass, balance, drop body (HeldBlade.h)
     WeaponClass cls{};             // ThumbPress.h: the katana class's thumb slide-up
     GripPose grips[2];             // [Forward], [Reverse]

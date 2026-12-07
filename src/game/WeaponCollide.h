@@ -562,4 +562,46 @@ private:
     unsigned held_ = 0;
 };
 
+// --- Guard surfaces: which of Jin's guards meets an enemy's attack (hand-to-hand H2) -----------
+// Every held weapon and the bare hands' forearms (Unarmed.h) are guard surfaces; each judges an
+// attack by its own reach and grade (BladeBlock.h for a blade or a scabbard, unarmed::ArmGrade
+// for a forearm). Which one meets it is one rule for all: the NEAREST of those that met it, so
+// a blade nearer the attack than an arm keeps it, and an arm nearer than the blade takes it. A
+// tie goes to the one listed first (the blade before the arms).
+enum class GuardKind : uint8_t { Blade, SecondBlade, Scabbard, Forearm };
+
+inline const char* GuardKindName(GuardKind k) {
+    switch (k) {
+        case GuardKind::SecondBlade:
+            return "the second blade";
+        case GuardKind::Scabbard:
+            return "the held scabbard";
+        case GuardKind::Forearm:
+            return "a forearm";
+        default:
+            return "the blade";
+    }
+}
+
+struct GuardHit {
+    GuardKind kind = GuardKind::Blade;
+    int side = -1;              // a forearm's: 0 the left, 1 the right
+    bool met = false;           // within its reach, and graded (not None)
+    float distance = 1.0e9f;    // cm from the attack's weapon, where they were nearest
+};
+
+// The index of the guard that meets the attack, or -1 if none met it.
+inline int PickGuard(const GuardHit* hits, int count) {
+    int best = -1;
+    for (int i = 0; i < count; ++i) {
+        if (!hits[i].met || !std::isfinite(hits[i].distance)) {
+            continue;
+        }
+        if (best < 0 || hits[i].distance < hits[best].distance) {
+            best = i;
+        }
+    }
+    return best;
+}
+
 }  // namespace tsv::weaponcollide

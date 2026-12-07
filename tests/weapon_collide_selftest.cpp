@@ -402,6 +402,32 @@ void TestLog() {
                                    gate.Allow(1250) && gate.TakeHeld() == 2);
 }
 
+// The guard surfaces (hand-to-hand H2): the nearest of those that met an attack meets it, among
+// the blade, a held guard and both forearms; one that did not meet never does.
+void TestPickGuard() {
+    using K = wc::GuardKind;
+    wc::GuardHit hits[4] = {{K::Blade, -1, true, 22.0f},
+                            {K::Scabbard, -1, true, 40.0f},
+                            {K::Forearm, 0, true, 12.0f},
+                            {K::Forearm, 1, true, 18.0f}};
+    Check("guards: the nearest of four (the left forearm)", wc::PickGuard(hits, 4) == 2);
+    hits[2].met = false;
+    Check("guards: one that did not meet never does", wc::PickGuard(hits, 4) == 3);
+    hits[0].distance = 9.0f;
+    Check("guards: the blade nearer than the arms keeps it", wc::PickGuard(hits, 4) == 0);
+    hits[3].distance = 9.0f;
+    Check("guards: a tie goes to the blade (listed first)", wc::PickGuard(hits, 4) == 0);
+    for (wc::GuardHit& h : hits) {
+        h.met = false;
+    }
+    Check("guards: none met", wc::PickGuard(hits, 4) == -1);
+    hits[1].met = true;
+    hits[1].distance = NAN;
+    Check("guards: an unreadable distance never meets", wc::PickGuard(hits, 4) == -1);
+    Check("guards: the names", std::strcmp(wc::GuardKindName(K::Forearm), "a forearm") == 0 &&
+                                   std::strcmp(wc::GuardKindName(K::Blade), "the blade") == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -415,6 +441,7 @@ int main() {
     TestTwoHands();
     TestBodyEveryDef();
     TestLog();
+    TestPickGuard();
     std::printf("weapon_collide_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

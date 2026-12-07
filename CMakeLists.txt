@@ -2247,6 +2247,18 @@ set_target_properties(weapon_finder_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Hand-to-hand H1 and H2: the bare hands as a weapon, the punch and the arm guards (Unarmed.h,
+# hand_to_hand.txt; docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/unarmed_selftest.exe
+add_executable(unarmed_selftest tests/unarmed_selftest.cpp)
+target_include_directories(unarmed_selftest PRIVATE src)
+target_compile_options(unarmed_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(unarmed_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the swing rays cast on the game's own threads (RayBatch.h, bout 163). Run:
 #   build/bin/ray_batch_selftest.exe
 add_executable(ray_batch_selftest tests/ray_batch_selftest.cpp)

@@ -1,0 +1,426 @@
+#pragma once
+
+// The bare hands as a weapon (hand-to-hand H1 and H2, docs/WEAPON-SYSTEM.md): the knuckles hit,
+// the forearms guard. No game or Windows code here, so it can be tested on its own
+// (unarmed_selftest).
+//
+// The owner, 2026-12-07: "start building in the hand-to-hand combat and whether we should couple
+// it to the weapon system, because I want to be able to block and parry with the arm guards".
+// Decided (captures/HAND-TO-HAND-RESEARCH-2026-12-07.md): the hands are part of the weapon
+// system, a WeaponDef with no blade (HandsDef). One rule for both hands, no animation locks.
+//
+// H1, the punch: a hand that is EMPTY (no katana, tanto, scabbard, sheath, gadget, rein or bow)
+// closes into a fist with its grip and its trigger, each hand on its own (FistFor). The fist's
+// knuckles are a short capsule along the fingers from the wrist (Knuckles). A fist that moves
+// at `light` cm/s or more, against Jin's own motion, casts rays as a held scabbard does, and a
+// person it meets takes the katana's hit (the game's weapon object, so it works sheathed) times
+// `damage`, by the fist's own speed scale (fists move 3 to 10 m/s, blades 16 to 53), a jab along
+// the fist's way a little more, and the body part (Damage.h). Each person once per punch.
+//
+// H2, the arm guards: each forearm (Jin's posed arm, the elbow to 3 cm past the wrist, 5 cm
+// round) meets an enemy's attack within `reach` cm, as the blade does within 60. It guards in
+// front of his torso and above his hips (ArmInFront; `always`: anywhere). How fast it swings
+// into the attack where they meet makes a soft or a perfect parry (`soft`, `perfect`; the
+// blade's Against: into the attack, not along it); a forearm whose hand holds something only
+// blocks. Which of his guards meets an attack is the collision layer's rule (WeaponCollide.h
+// PickGuard): the nearest. With the katana stored no LB goes to the game for an arm: LB would
+// draw the katana (xr/SwordButtons.h). The mod meets it itself (ArmMayPressLB).
+
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+
+#include "game/BladeBlock.h"
+#include "game/Damage.h"
+#include "game/Weapon.h"
+
+namespace tsv::unarmed {
+
+inline const char* HandName(int side) { return side == 0 ? "left" : "right"; }
+
+// --- hand_to_hand.txt --------------------------------------------------------------------------
+// On while the file is there: OFF by default until the owner's headset test. Words on any line,
+// a number after some of them; a number out of its range keeps the default.
+//   off            as if the file were not there
+//   nopunch        the fists do not hit
+//   noguard        the forearms do not guard
+//   always         a forearm guards wherever it is, not only in front of him
+//   damage <x>     a punch's share of the katana's hit (0 to 2; 0.15, the katana scabbard's)
+//   jab <x>        a jab along the fist's way does this much more (1 to 3; 1.25)
+//   light <cm/s>   the slowest fist that hits, and it does 0.6 of it (100 to 1000; 300)
+//   firm <cm/s>    all of it (above light, to 2000; 700)
+//   hard <cm/s>    1.5 of it, the most (above firm, to 3000; 1100)
+//   reach <cm>     how far from a forearm an attack is met (5 to 60; 30, half the blade's)
+//   soft <cm/s>    a forearm swung into an attack this fast is a soft parry (50 to 3000; 300)
+//   perfect <cm/s> a perfect parry (at least soft, to 5000; 600)
+inline constexpr float kDamageDefault = 0.15f;
+inline constexpr float kJabDefault = 1.25f;
+inline constexpr float kLightDefault = 300.0f;
+inline constexpr float kFirmDefault = 700.0f;
+inline constexpr float kHardDefault = 1100.0f;
+inline constexpr float kReachDefault = 0.5f * blade::kNear;  // 30
+inline constexpr float kSoftDefault = 300.0f;
+inline constexpr float kPerfectDefault = 600.0f;
+inline constexpr float kWeakest = 0.6f;    // of the punch at `light`, as Damage.h's soft cut
+inline constexpr float kStrongest = 1.5f;  // at `hard`
+
+struct Config {
+    bool on = false;
+    bool punch = true;
+    bool guard = true;
+    bool always = false;
+    float damage = kDamageDefault;
+    float jab = kJabDefault;
+    float light = kLightDefault;
+    float firm = kFirmDefault;
+    float hard = kHardDefault;
+    float reach = kReachDefault;
+    float soft = kSoftDefault;
+    float perfect = kPerfectDefault;
+};
+
+// `exists`: the file is in the game folder; `text`, what is in it.
+inline Config Parse(bool exists, const std::string& text) {
+    Config c;
+    c.on = exists;
+    std::string words[64];
+    int count = 0;
+    std::string word;
+    for (size_t i = 0; i <= text.size() && count < 64; ++i) {
+        const char ch = i < text.size() ? text[i] : ' ';
+        if (std::isspace(static_cast<unsigned char>(ch)) || ch == ',') {
+            if (!word.empty()) {
+                words[count++] = word;
+                word.clear();
+            }
+        } else {
+            word += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+    }
+    const auto number = [&](int at, float low, float high, float* out) {
+        if (at >= count) {
+            return;
+        }
+        char* end = nullptr;
+        const float v = std::strtof(words[at].c_str(), &end);
+        if (end && *end == '\0' && std::isfinite(v) && v >= low && v <= high) {
+            *out = v;
+        }
+    };
+    for (int i = 0; i < count; ++i) {
+        const std::string& w = words[i];
+        if (w == "off") {
+            c.on = false;
+        } else if (w == "nopunch") {
+            c.punch = false;
+        } else if (w == "noguard") {
+            c.guard = false;
+        } else if (w == "always") {
+            c.always = true;
+        } else if (w == "damage") {
+            number(i + 1, 0.0f, 2.0f, &c.damage);
+        } else if (w == "jab") {
+            number(i + 1, 1.0f, 3.0f, &c.jab);
+        } else if (w == "light") {
+            number(i + 1, 100.0f, 1000.0f, &c.light);
+        } else if (w == "firm") {
+            number(i + 1, 100.0f, 2000.0f, &c.firm);
+        } else if (w == "hard") {
+            number(i + 1, 100.0f, 3000.0f, &c.hard);
+        } else if (w == "reach") {
+            number(i + 1, 5.0f, 60.0f, &c.reach);
+        } else if (w == "soft") {
+            number(i + 1, 50.0f, 3000.0f, &c.soft);
+        } else if (w == "perfect") {
+            number(i + 1, 50.0f, 5000.0f, &c.perfect);
+        }
+    }
+    // The scale must rise: light, then firm, then hard; else all three are the defaults.
+    if (!(c.light < c.firm && c.firm < c.hard)) {
+        c.light = kLightDefault;
+        c.firm = kFirmDefault;
+        c.hard = kHardDefault;
+    }
+    if (!(c.perfect >= c.soft)) {
+        c.perfect = c.soft;
+    }
+    return c;
+}
+
+inline bool Punches(const Config& c) { return c.on && c.punch; }
+inline bool Guards(const Config& c) { return c.on && c.guard; }
+
+// --- The bare hands' WeaponDef -----------------------------------------------------------------
+// The knuckles sit about 9 cm from the wrist (ArrowHand.h kRestFromWrist, HandTouch.h); the
+// forearm's capsule is SwordBody.h's (5 cm round), 3 cm past the wrist for the guard on the back
+// of the hand.
+inline constexpr float kKnucklesFrom = 5.0f;
+inline constexpr float kKnucklesTo = 10.0f;
+inline constexpr float kKnucklesRadius = 4.5f;
+inline constexpr float kPastWrist = 3.0f;
+inline constexpr float kForearmRadius = 5.0f;
+
+inline weapon::WeaponDef HandsDef() {
+    weapon::WeaponDef d;
+    d.name = "the hands";
+    d.bladed = false;
+    d.strike = weapon::ArmSegment{kKnucklesFrom, kKnucklesTo, kKnucklesRadius};
+    d.guard = weapon::ArmSegment{0.0f, kPastWrist, kForearmRadius};
+    for (weapon::GripPose& g : d.grips) {
+        g.allowed = false;  // nothing is held: no grip
+    }
+    d.meetReach = 0.0f;
+    d.throwScale = 0.0f;
+    return d;
+}
+
+// --- The fist (one rule for both hands) ---------------------------------------------------------
+// What a hand holds, from the caller's state: anything at all makes it no fist's.
+struct HandHolds {
+    bool weapon = false;    // the katana or the tanto (either grip, or its second hand)
+    bool scabbard = false;  // the katana's scabbard or the tanto's sheath
+    bool pulled = false;    // something on its way to it (a force pull)
+    bool gadget = false;    // a gadget in it, or its grip goes to one
+    bool reins = false;
+    bool bow = false;       // the bow is out
+};
+
+inline bool Empty(const HandHolds& h) {
+    return !h.weapon && !h.scabbard && !h.pulled && !h.gadget && !h.reins && !h.bow;
+}
+
+// A fist: the hand empty, its grip and its trigger held (the owner's rule of 2026-12-06), each
+// hand on its own: the other hand may hold the katana.
+inline bool FistFor(const HandHolds& h, bool grip, bool trigger) { return Empty(h) && grip && trigger; }
+
+// --- Geometry (any one space, cm) ---------------------------------------------------------------
+inline float Length(const float v[3]) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
+
+// The knuckles' capsule from the wrist along the fingers' way. False if the way is unreadable.
+inline bool Knuckles(const weapon::WeaponDef& d, const float wrist[3], const float fingers[3],
+                     float from[3], float to[3]) {
+    const float size = Length(fingers);
+    if (!(size > 0.5f && size < 2.0f) || !std::isfinite(wrist[0] + wrist[1] + wrist[2])) {
+        return false;
+    }
+    for (int k = 0; k < 3; ++k) {
+        from[k] = wrist[k] + fingers[k] / size * d.strike.from;
+        to[k] = wrist[k] + fingers[k] / size * d.strike.to;
+    }
+    return true;
+}
+
+// The forearm's capsule: from the elbow (+ guard.from) to past the wrist (guard.to).
+inline bool Forearm(const weapon::WeaponDef& d, const float elbow[3], const float wrist[3],
+                    float from[3], float to[3]) {
+    float way[3] = {wrist[0] - elbow[0], wrist[1] - elbow[1], wrist[2] - elbow[2]};
+    const float size = Length(way);
+    if (!(size > 5.0f && size < 60.0f) || !std::isfinite(size)) {
+        return false;
+    }
+    for (int k = 0; k < 3; ++k) {
+        way[k] /= size;
+        from[k] = elbow[k] + way[k] * d.guard.from;
+        to[k] = wrist[k] + way[k] * d.guard.to;
+    }
+    return true;
+}
+
+// A forearm guards when its middle is in front of his torso and above his hips: arms hanging at
+// his sides block nothing by accident. `forward` and `up` his torso's (1 long), `chest` and
+// `hips` their joints' places. `always`: anywhere.
+inline constexpr float kInFront = 8.0f;  // cm in front of the chest joint's plane
+inline bool ArmInFront(const float from[3], const float to[3], const float chest[3],
+                       const float forward[3], const float up[3], const float hips[3],
+                       bool always) {
+    if (always) {
+        return true;
+    }
+    float front = 0.0f, above = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        const float middle = 0.5f * (from[k] + to[k]);
+        front += (middle - chest[k]) * forward[k];
+        above += (middle - hips[k]) * up[k];
+    }
+    return std::isfinite(front + above) && front >= kInFront && above >= 0.0f;
+}
+
+// --- The punch ----------------------------------------------------------------------------------
+// The fist's own speed scale: 0.6 at `light` (and slower), 1 at `firm`, 1.5 at `hard` and more.
+inline float SpeedScale(float speed, const Config& c) {
+    if (!std::isfinite(speed) || speed <= c.light) {
+        return kWeakest;
+    }
+    if (speed <= c.firm) {
+        return kWeakest + (1.0f - kWeakest) * (speed - c.light) / (c.firm - c.light);
+    }
+    if (speed >= c.hard) {
+        return kStrongest;
+    }
+    return 1.0f + (kStrongest - 1.0f) * (speed - c.firm) / (c.hard - c.firm);
+}
+
+// A jab: the fist moves along its own way (from the wrist to the knuckles), as a scabbard's poke
+// (Scabbard.h IsPoke: 80% of its speed).
+inline constexpr float kJabShare = 0.8f;
+inline bool IsJab(const float velocity[3], const float from[3], const float to[3]) {
+    const float axis[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+    const float length = Length(axis), speed = Length(velocity);
+    if (!(length > 0.5f) || !(speed > 1.0f)) {
+        return false;
+    }
+    const float along = (velocity[0] * axis[0] + velocity[1] * axis[1] + velocity[2] * axis[2]) / length;
+    return along >= kJabShare * speed;
+}
+
+// What a punch does, from the katana's hit there (`plain`): its share, by the fist's speed, a
+// jab's bonus and the part it lands on (`height` above his feet, cm; NaN: the body).
+inline float PunchAmount(float plain, float speed, bool jab, float height, const Config& c) {
+    const float a = plain * c.damage * SpeedScale(speed, c) * (jab ? c.jab : 1.0f) *
+                    damage::PartScale(damage::PartAt(height));
+    return std::isfinite(a) && a > 0.0f ? a : 0.0f;
+}
+
+// One punch of one fist: fast enough to hit (`light` or more), each person hit once in it, at
+// most kMost. It ends when the fist slows to half that.
+class PunchSwing {
+public:
+    static constexpr int kMost = 4;
+
+    void Update(float fastest, const Config& c) {
+        fast_ = std::isfinite(fastest) && fastest >= c.light;
+        if (!(std::isfinite(fastest) && fastest >= 0.5f * c.light)) {
+            if (count_ > 0) {
+                ++number_;
+            }
+            count_ = 0;
+        }
+    }
+    bool fast() const { return fast_; }
+    unsigned number() const { return number_; }
+    bool May(uint64_t target) const {
+        if (!fast_ || target == 0) {
+            return false;
+        }
+        for (int i = 0; i < count_; ++i) {
+            if (hit_[i] == target) {
+                return false;
+            }
+        }
+        return count_ < kMost;
+    }
+    void Hit(uint64_t target) {
+        if (count_ < kMost) {
+            hit_[count_++] = target;
+        }
+    }
+
+private:
+    bool fast_ = false;
+    int count_ = 0;
+    uint64_t hit_[kMost] = {};
+    unsigned number_ = 0;
+};
+
+// --- The arm guards -----------------------------------------------------------------------------
+// How a forearm moved just now, against Jin's root (his walk into an attack is no parry): its
+// ends each image, and where along it a place moves (cm/s), over 0.02 to 0.06 s.
+class ArmTrack {
+public:
+    void Add(double time, const float from[3], const float to[3], const float root[3]) {
+        if (!std::isfinite(time) ||
+            !std::isfinite(from[0] + from[1] + from[2] + to[0] + to[1] + to[2] + root[0] + root[1] + root[2])) {
+            return;
+        }
+        if (count_ > 0 && time < places_[next_].time) {
+            count_ = 0;  // time went back
+        }
+        next_ = (next_ + 1) % kPlaces;
+        Place& p = places_[next_];
+        p.time = time;
+        for (int k = 0; k < 3; ++k) {
+            p.from[k] = from[k] - root[k];
+            p.to[k] = to[k] - root[k];
+        }
+        count_ = count_ < kPlaces ? count_ + 1 : kPlaces;
+    }
+
+    // The motion of the place `along` it (0 the elbow's end, 1 past the wrist). False if not known.
+    bool MotionAt(float along, float out[3]) const {
+        out[0] = out[1] = out[2] = 0.0f;
+        if (count_ < 2) {
+            return false;
+        }
+        const float t = std::isfinite(along) ? std::fmax(0.0f, std::fmin(1.0f, along)) : 0.5f;
+        const Place& a = places_[next_];
+        for (int i = 1; i < count_; ++i) {
+            const Place& b = places_[(next_ - i + kPlaces) % kPlaces];
+            const double dt = a.time - b.time;
+            if (dt > 0.06) {
+                return false;
+            }
+            if (dt >= 0.02) {
+                for (int k = 0; k < 3; ++k) {
+                    const float now = a.from[k] + (a.to[k] - a.from[k]) * t;
+                    const float was = b.from[k] + (b.to[k] - b.from[k]) * t;
+                    out[k] = (now - was) / static_cast<float>(dt);
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void Clear() { count_ = 0; }
+
+private:
+    struct Place {
+        double time = 0.0;
+        float from[3] = {};
+        float to[3] = {};
+    };
+    static constexpr int kPlaces = 32;
+    Place places_[kPlaces];
+    int next_ = 0;
+    int count_ = 0;
+};
+
+// What a forearm makes of an attack it crossed at `at` (blade::Cross with the forearm as the
+// player's blade: `at.mine` is where along it), moving `arm` there (cm/s, ArmTrack). Within
+// `reach` (times a pole's kPoleReach) it is met: a block, or with its hand empty and swung into
+// the attack fast enough, a soft or a perfect parry (no turn test: an arm does not turn as a
+// wrist turns a blade). A hand that holds something only blocks with its forearm. `swing`, if
+// not null: the arm's speed there.
+inline blade::Guard ArmGrade(const blade::Crossing& at, const float arm[3], bool mayParry,
+                             const Config& c, float reachScale = 1.0f, float* swing = nullptr) {
+    const float speed = Length(arm);
+    if (swing) {
+        *swing = std::isfinite(speed) ? speed : 0.0f;
+    }
+    if (!(at.distance <= c.reach * reachScale)) {
+        return blade::Guard::None;
+    }
+    if (!mayParry || !std::isfinite(speed)) {
+        return blade::Guard::Block;
+    }
+    const blade::Guard guard = speed >= c.perfect ? blade::Guard::Perfect
+                               : speed >= c.soft  ? blade::Guard::Soft
+                                                  : blade::Guard::Block;
+    return blade::Against(guard, arm, at.move);
+}
+
+// Whether an arm's guard may press LB for the game's own block or parry: only with the katana
+// in a hand (already drawn). Stored, LB would draw it into his hand (xr/SwordButtons.h), so the
+// mod meets the attack itself.
+inline bool ArmMayPressLB(bool katanaDrawn, bool gameParry) { return katanaDrawn && gameParry; }
+
+// cm along the forearm from the elbow's end, for the log.
+inline float AlongForearm(const float from[3], const float to[3], float mine) {
+    const float way[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+    const float t = std::isfinite(mine) ? std::fmax(0.0f, std::fmin(1.0f, mine)) : 0.5f;
+    return Length(way) * t;
+}
+
+}  // namespace tsv::unarmed
