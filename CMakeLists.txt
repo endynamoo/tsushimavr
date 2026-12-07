@@ -1552,6 +1552,17 @@ set_target_properties(death_probe_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the ragdoll's core (header only: the XPBD solver, the rig maps, the pose
+# reader; docs/RAGDOLL.md B2). Run: build/bin/ragdoll_selftest.exe
+add_executable(ragdoll_selftest tests/ragdoll_selftest.cpp)
+target_include_directories(ragdoll_selftest PRIVATE src)
+target_compile_options(ragdoll_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(ragdoll_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for more blood (header only; with the game's exe, its code). Run:
 #   build\bin\blood_selftest.exe
 add_executable(blood_selftest tests/blood_selftest.cpp)
