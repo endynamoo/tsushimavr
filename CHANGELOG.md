@@ -35,6 +35,25 @@ Newest first below. What the headset has shown so far:
 - **Recordings:** the bout recordings now capture the sound of every audio device (the
   session's recording setup; `tools/record_game_audio.py` still records one).
 
+### More blood, x2.5 through the game's own blood scale (not tested in the headset yet)
+
+- **What it does** (`blood.txt`, on without it; `src/game/Blood.h`): the owner asked for all
+  blood effects up by about 150%. The game has one blood scale (the blood manager `+0x14ACE68`,
+  1.0), read through one getter (`+0x637570`) that gives 0 when the player's Blood option is
+  off. The mod scales each place that uses it, not the scale itself: the blood a hit, a blood
+  shot or a weapon puts on a body or a blade (x2.5, and its limits by the game's own rule:
+  x1.75), a blood spot's radius (x1.58: its area x2.5), `SET_BLOOD_LEVEL` (x2.5, shown at most
+  1), the particles' expressions and the GPU particles' constant (x2.5). The materials' constant
+  is left at x1 (`shader <x>` to try it). The mod's own katana blood (the wipe) is x2.5 too: a
+  stroke takes 0.24 instead of 0.6. Mud taking blood off is left alone, and with the Blood
+  option off nothing changes.
+- **Settings**: `blood <x>` (0.1 to 10, default 2.5), `off`, and each part alone: `body`,
+  `level`, `size`, `particles`, `shader`, `blade` (0 to 10), `probe` (logs up to 200 scaled
+  requests). Each of the six places is byte-checked, or found by its signature and checked by its
+  call of the getter and its lea of the manager, and logged as found or NOT found; one not found
+  keeps the game's amount. Research and the gash plan:
+  `build/housekeeping/captures/BLOOD-GASH-RESEARCH-2026-12-06.md`.
+
 ### Damage by power and body part, from the game's MeleeDamage (not tested in the headset yet)
 
 - **What a real hit does** (`damage_power.txt`, on without it; `src/game/DamagePower.h`): the

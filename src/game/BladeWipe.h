@@ -83,6 +83,9 @@ struct Config {
     float right = 0.85f;       // the most of the sword arm that the game's move gets
     float left = 0.0f;         // and of the left arm (0: it stays on the blade)
     bool probe = false;        // logs Jin's action and the sword 10 times a second
+    // How much blood a bloody blade carries (blood.txt's `blade`, by default its factor: 2.5):
+    // a stroke takes rate / amount of it, so more blood takes more strokes. Not in this file.
+    float amount = 1.0f;
 };
 
 inline float Clamp01(float v) { return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f; }  // NAN: 0
@@ -246,8 +249,9 @@ inline float Project(const float palm[3]) {
 // How much blood one stroke takes (0 to rate), by its speed along the blade (cm/s): `rate`
 // for a stroke of kFastSpeed or faster, down to kSlowShare of it for a slow one. So with the
 // default rate 0.6 a fast wipe cleans in two strokes, a slow one in four to seven.
-inline float Removed(float speed, float rate) {
-    const float r = Clamp01(rate);
+// With more blood on the blade (Config::amount above 1) a stroke takes that much less of it.
+inline float Removed(float speed, float rate, float amount = 1.0f) {
+    const float r = Clamp01(rate) / (std::isfinite(amount) && amount > 1.0f ? amount : 1.0f);
     if (!std::isfinite(speed) || speed <= 0.0f) {
         return r * kSlowShare;
     }
@@ -340,7 +344,8 @@ public:
                     if (to >= doneAt) {
                         armed_ = false;
                         strokeSpeed_ = (to - low_) / std::fmax(strokeTime_, 1.0f / 90.0f);
-                        stroke_ = std::fmin(blood_, Removed(strokeSpeed_, config.rate));
+                        stroke_ = std::fmin(blood_,
+                                            Removed(strokeSpeed_, config.rate, config.amount));
                         blood_ = std::fmax(0.0f, blood_ - stroke_);
                         ++strokes_;
                         if (blood_ <= 1.0e-4f) {

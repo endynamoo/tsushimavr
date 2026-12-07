@@ -68,6 +68,7 @@
 #include "game/BowGrips.h"
 #include "game/ContactSparks.h"
 #include "game/DamagePowerGame.h"
+#include "game/BloodGame.h"
 #include "game/DismemberGame.h"
 #include "game/TorsoGadgets.h"
 #include "game/HandTouch.h"
@@ -8061,6 +8062,7 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
             std::lock_guard settings(g_wipeMutex);
             wipeConfig = g_wipeConfig;
         }
+        wipeConfig.amount = blood::BladeAmount();  // blood.txt: more blood takes more strokes
         float blade[16]{};
         const bool bladeRead = ReadFloats(joints + nativesword::kProps[0] * 0x40, blade, 16) &&
                                nativesword::Rigid(blade);
@@ -17620,6 +17622,20 @@ void ControlThread() {
             }
             dismember::SetFile(exists, text);
         }
+        // blood.txt: on without it (x2.5, only with the game's Blood option on), `off` or
+        // `blood <x>` in it (Blood.h).
+        {
+            std::ifstream file(g_dir + L"blood.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            blood::SetFile(exists, text);
+        }
         // no_arrow_assist.txt: no help toward an enemy near the arrow's line (ArrowAssist.h).
         {
             const bool assist =
@@ -19244,6 +19260,8 @@ void Start(const std::wstring& moduleDir) {
     damagepower::Install(reinterpret_cast<uintptr_t>(base));
     // dismember.txt: the game's dismemberment and the piece's hook (DismemberGame.h).
     dismember::Install(reinterpret_cast<uintptr_t>(base));
+    // blood.txt: more blood, through the game's blood scale's readers (BloodGame.h).
+    blood::Install(reinterpret_cast<uintptr_t>(base));
     enemydodge::Install(reinterpret_cast<uintptr_t>(base));
     // Before fakeattack: plan_probe.txt's hook takes the start of the same function.
     enemydefend::Install(reinterpret_cast<uintptr_t>(base));

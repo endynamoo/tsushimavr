@@ -1,0 +1,347 @@
+// Offline checks for more blood (src/game/Blood.h, 2026-12-06):
+// 1. blood.txt's words, their ranges, and the factors each knob gets.
+// 2. The math at each hook: the amount and its limits by the game's own rule, blood taken
+//    off (mud) left alone, the option off (scale 0) left alone, the whole-body radius left alone.
+// 3. Finding the sites in a made-up image: at their places, moved (by their signatures, and
+//    checked by their calls and leas), and not taken when the getter reads another byte.
+// 4. With the game's exe (argument 1, TSUSHIMAVR_GAME_EXE, or Steam's default folder): every
+//    site at its place on the pinned build, the getter reading the Blood option, the manager
+//    +0x14ACE68 with its scale 1.0. Skipped without the exe.
+
+#define _CRT_SECURE_NO_WARNINGS  // std::getenv
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include "core/ModSwitches.h"
+#include "core/SigScan.h"
+#include "game/BladeWipe.h"
+#include "game/Blood.h"
+
+using namespace tsv::blood;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL: %s\n", name);
+    }
+}
+
+bool Near(float a, float b) {
+    return std::fabs(a - b) < 1.0e-4f;
+}
+
+// --- 1. blood.txt ------------------------------------------------------------------------------
+
+void TestParse() {
+    const Config none;
+    Check("defaults: on, x2.5", none.on && none.factor == 2.5f);
+    Factors f = Resolve(none);
+    Check("defaults: body, level, particles, blade x2.5", f.body == 2.5f && f.level == 2.5f &&
+                                                             f.particles == 2.5f && f.blade == 2.5f);
+    Check("defaults: a spot's area x2.5 (its radius by the square root)",
+          Near(f.size * f.size, 2.5f));
+    Check("defaults: the materials' constant unchanged", f.shader == 1.0f);
+    Check("an empty file is the defaults", Parse("") == Config{});
+    Check("off", !Parse("off").on);
+    f = Resolve(Parse("off"));
+    Check("off: every factor 1", f.body == 1.0f && f.level == 1.0f && f.size == 1.0f &&
+                                     f.particles == 1.0f && f.shader == 1.0f && f.blade == 1.0f);
+    Check("blood 4", Parse("blood 4").factor == 4.0f);
+    Check("the number alone", Parse("3\n").factor == 3.0f);
+    Check("factor, upper case", Parse("FACTOR 1.5").factor == 1.5f);
+    Check("blood: at most 10", Parse("blood 50").factor == 10.0f);
+    Check("blood: at least 0.1", Parse("blood 0").factor == 0.1f);
+    Check("blood without a number: the default", Parse("blood probe").factor == 2.5f &&
+                                                     Parse("blood probe").probe);
+    const Config c = Parse("blood 2; size 1, shader 1.5 particles 0 blade 1 level 3 body 2.2");
+    f = Resolve(c);
+    Check("each knob", f.body == 2.2f && f.level == 3.0f && f.size == 1.0f &&
+                           f.particles == 0.0f && f.shader == 1.5f && f.blade == 1.0f);
+    Check("a knob: at most 10", Resolve(Parse("size 99")).size == 10.0f);
+    Check("a knob: not below 0", Resolve(Parse("level -2")).level == 0.0f);
+    Check("unknown words are skipped", Parse("lots of gore 2").factor == 2.0f);
+    char text[600];
+    Check("describe: on", Describe(none, text, sizeof(text)) > 0 && std::strstr(text, "x2.50"));
+    Check("describe: off", Describe(Parse("off"), text, sizeof(text)) > 0 &&
+                               std::strstr(text, "OFF"));
+}
+
+// --- 2. The math -------------------------------------------------------------------------------
+
+void TestMath() {
+    // The game's scale 1 (the option on): amount 0.4, limit 0.5 * (1/2 + 1/2).
+    float amount = 0.4f, limit = 0.5f, read = 1.0f;
+    Check("a request: scaled", ScaleRequest(2.5f, &amount, &limit, &read));
+    Check("a request: the amount x2.5", Near(amount, 1.0f));
+    Check("a request: the limit by the game's rule (2.5 / 2 + 1 / 2 = 1.75)", Near(limit, 0.875f));
+    Check("a request: the scale read x2.5", Near(read, 2.5f));
+    // The game's scale 0 (the option off): nothing.
+    amount = 0.0f, limit = 0.0f, read = 0.0f;
+    Check("the option off: left alone", !ScaleRequest(2.5f, &amount, &limit, &read) &&
+                                            amount == 0.0f && read == 0.0f);
+    // Mud taking blood off (a negative amount): nothing.
+    amount = -0.8f, limit = 1.0f, read = 1.0f;
+    Check("taken off (mud): left alone", !ScaleRequest(2.5f, &amount, &limit, &read) &&
+                                             amount == -0.8f && limit == 1.0f && read == 1.0f);
+    amount = 0.4f, limit = 0.5f, read = 1.0f;
+    Check("x1: left alone", !ScaleRequest(1.0f, &amount, &limit, &read) && amount == 0.4f);
+    amount = NAN;
+    Check("not a number: left alone", !ScaleRequest(2.5f, &amount, &limit, &read));
+    // SET_BLOOD_LEVEL.
+    Check("level: mode 1 x2.5", Near(ScaleLevel(0.3f, 1, 2.5f), 0.75f));
+    Check("level: mode 0 (mud) alone", ScaleLevel(0.3f, 0, 2.5f) == 0.3f);
+    Check("level: 0 (a clean) alone", ScaleLevel(0.0f, 1, 2.5f) == 0.0f);
+    // A spot's radius.
+    Check("radius: x1.58", Near(ScaleRadius(10.0f, 1, 0.5f, std::sqrt(2.5f)), 10.0f * std::sqrt(2.5f)));
+    Check("radius: the whole body alone", ScaleRadius(3.4e38f, 1, 0.5f, 2.0f) == 3.4e38f);
+    Check("radius: taken off alone", ScaleRadius(10.0f, 1, -0.5f, 2.0f) == 10.0f);
+    Check("radius: mode 0 alone", ScaleRadius(10.0f, 0, 0.5f, 2.0f) == 10.0f);
+    // The particles and the materials.
+    Check("read: x2.5", ScaleRead(1.0f, 2.5f) == 2.5f);
+    Check("read: 0 stays 0 (the option off)", ScaleRead(0.0f, 2.5f) == 0.0f);
+    Check("read: x0", ScaleRead(1.0f, 0.0f) == 0.0f);
+    // The mod's own katana blood: more of it takes more strokes.
+    const float plain = tsv::bladewipe::Removed(200.0f, 0.6f);
+    const float more = tsv::bladewipe::Removed(200.0f, 0.6f, 2.5f);
+    Check("blade: a fast stroke takes 0.6", Near(plain, 0.6f));
+    Check("blade: with x2.5 blood, 0.24", Near(more, 0.24f));
+    Check("blade: less than 1 is not fewer strokes",
+          tsv::bladewipe::Removed(200.0f, 0.6f, 0.5f) == plain);
+}
+
+// --- 3. Finding the sites in a made-up image ----------------------------------------------------
+
+struct Image {
+    std::vector<uint8_t> bytes = std::vector<uint8_t>(0x4000, 0xCC);
+    void Put(uint32_t at, const char* pattern) {
+        tsv::sigs::Pattern p;
+        tsv::sigs::Parse(pattern, p);
+        for (size_t i = 0; i < p.bytes.size(); ++i) bytes[at + i] = p.keep[i] ? p.bytes[i] : 0;
+    }
+    void Rel(uint32_t insn, uint32_t dispAt, uint32_t size, uint32_t target) {
+        const int32_t d = static_cast<int32_t>(target) - static_cast<int32_t>(insn + size);
+        std::memcpy(&bytes[insn + dispAt], &d, 4);
+    }
+    const uint8_t* At(uint32_t rva, size_t size) const {
+        return rva + size <= bytes.size() ? bytes.data() + rva : nullptr;
+    }
+};
+
+constexpr uint32_t kOption = 0x3800, kManagerAt = 0x3900;
+
+// The sites at `shift` from a base place, each call and lea aimed right.
+Image Made(uint32_t shift, uint32_t option) {
+    Image m;
+    const uint32_t getter = 0x100 + shift;
+    m.Put(getter, kGetter.pattern);
+    m.Rel(getter, 2, 7, option);
+    const uint32_t amount = 0x200 + shift;
+    m.Put(amount, kAmount.pattern);
+    for (uint32_t lea : {0u, 0xCu, 0x24u}) m.Rel(amount + lea, 3, 7, kManagerAt);
+    for (uint32_t call : {7u, 0x17u, 0x38u}) m.Rel(amount + call, 1, 5, getter);
+    m.Put(0x300 + shift, kRadius.pattern);
+    m.Put(0x400 + shift, kLevelScale.pattern);
+    m.Rel(0x400 + shift, 3, 7, kManagerAt);
+    m.Rel(0x400 + shift + 7, 1, 5, getter);
+    m.Put(0x480 + shift, kLevel.pattern);
+    m.Put(0x500 + shift, kParticles.pattern);
+    m.Rel(0x500 + shift + 3, 3, 7, kManagerAt);
+    m.Rel(0x500 + shift + 0xF, 1, 5, getter);
+    // A second opcode of the same shape, reading something else: not taken.
+    m.Put(0x580 + shift, kParticles.pattern);
+    m.Rel(0x580 + shift + 3, 3, 7, 0x3A00);
+    m.Rel(0x580 + shift + 0xF, 1, 5, 0x3B00);
+    m.Put(0x600 + shift, kGpu.pattern);
+    m.Rel(0x600 + shift + 8, 1, 5, getter);
+    const uint32_t shader = 0x700 + shift, thunk = 0x780 + shift;
+    m.Put(shader, kShader.pattern);
+    m.Rel(shader + 0x10, 1, 5, thunk);
+    m.Put(thunk, kShaderThunk);
+    m.Rel(thunk, 3, 7, kManagerAt);
+    m.Rel(thunk + 7, 1, 5, getter);
+    return m;
+}
+
+Found LocateIn(const Image& m, uint32_t option) {
+    const auto fetch = [&](uint32_t rva, size_t size) { return m.At(rva, size); };
+    const auto findAll = [&](const char* pattern, uint32_t* out, size_t max) -> size_t {
+        tsv::sigs::Pattern p;
+        size_t where[8] = {};
+        if (max > 8) max = 8;
+        const size_t n = tsv::sigs::Parse(pattern, p)
+                             ? tsv::sigs::FindAll(m.bytes.data(), 0x3000, p, where, max)
+                             : 0;
+        for (size_t i = 0; i < n && i < max; ++i) out[i] = static_cast<uint32_t>(where[i]);
+        return n > max ? max : n;
+    };
+    return Locate(fetch, findAll, option);
+}
+
+void TestLocate() {
+    // Moved: none at its place on the pinned build (those are far outside the image).
+    const Image m = Made(0x10, kOption);
+    const Found f = LocateIn(m, kOption);
+    Check("moved: the getter by its signature", f.getter == 0x110);
+    Check("moved: the option", f.option == kOption);
+    Check("moved: the manager from the amount site's lea", f.manager == kManagerAt);
+    Check("moved: the amount hook", f.amount == 0x210 + kAmount.hook);
+    Check("moved: the radius hook", f.radius == 0x310 + kRadius.hook);
+    Check("moved: the level hook", f.level == 0x490 + kLevel.hook);
+    Check("moved: the particles' hook, not the other opcode", f.particles == 0x510 + kParticles.hook);
+    Check("moved: the GPU constant's hook", f.gpu == 0x610 + kGpu.hook);
+    Check("moved: the materials' hook, through its thunk", f.shader == 0x710 + kShader.hook);
+    // The getter reads another byte than the Blood option: nothing is taken.
+    const Found other = LocateIn(m, kOption + 1);
+    Check("another byte: no getter, no hooks", !other.getter && !other.amount && !other.radius &&
+                                                   !other.level && !other.particles &&
+                                                   !other.gpu && !other.shader);
+    // No option known: nothing either.
+    Check("no option: nothing", !LocateIn(m, 0).getter);
+    // A site whose call goes elsewhere is not taken.
+    Image bad = Made(0, kOption);
+    bad.Rel(0x600 + 8, 1, 5, 0x3C00);
+    const Found b = LocateIn(bad, kOption);
+    Check("a call elsewhere: that site not taken, the rest are", !b.gpu && b.amount && b.particles);
+}
+
+// --- 4. The game's exe ---------------------------------------------------------------------------
+
+struct Exe {
+    std::vector<uint8_t> file;
+    uint64_t imageBase = 0;
+    struct Section {
+        char name[9];
+        uint32_t rva, size, raw, rawSize;
+    };
+    std::vector<Section> sections;
+    const uint8_t* At(uint32_t rva, size_t size) const {
+        for (const Section& s : sections) {
+            const uint32_t n = s.size < s.rawSize ? s.size : s.rawSize;
+            if (rva >= s.rva && rva + size <= s.rva + n) return file.data() + s.raw + (rva - s.rva);
+        }
+        return nullptr;
+    }
+    const Section* Text() const {
+        for (const Section& s : sections) {
+            if (std::strcmp(s.name, ".text") == 0) return &s;
+        }
+        return nullptr;
+    }
+};
+
+bool Load(const std::string& path, Exe& e) {
+    std::ifstream f(path, std::ios::binary);
+    e.file.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    auto u16 = [&](size_t o) { uint16_t v; std::memcpy(&v, &e.file[o], 2); return v; };
+    auto u32 = [&](size_t o) { uint32_t v; std::memcpy(&v, &e.file[o], 4); return v; };
+    if (e.file.size() < 0x400 || e.file[0] != 'M' || e.file[1] != 'Z') return false;
+    const size_t pe = u32(0x3C);
+    if (pe + 24 > e.file.size() || u32(pe) != 0x00004550) return false;
+    const uint16_t count = u16(pe + 6);
+    const size_t optional = pe + 24;
+    std::memcpy(&e.imageBase, &e.file[optional + 24], 8);
+    const size_t first = optional + u16(pe + 20);
+    for (uint16_t i = 0; i < count; ++i) {
+        const size_t s = first + i * 40;
+        if (s + 40 > e.file.size()) return false;
+        Exe::Section sec{};
+        std::memcpy(sec.name, &e.file[s], 8);
+        sec.size = u32(s + 8);
+        sec.rva = u32(s + 12);
+        sec.rawSize = u32(s + 16);
+        sec.raw = u32(s + 20);
+        e.sections.push_back(sec);
+    }
+    return true;
+}
+
+void TestGame(const std::string& path) {
+    Exe exe;
+    if (!Load(path, exe)) {
+        std::printf("skipped: no game exe at %s\n", path.c_str());
+        return;
+    }
+    const Exe::Section* text = exe.Text();
+    Check("the exe has a .text section", text != nullptr);
+    if (!text) return;
+    const bool pinned = exe.file.size() == tsv::modswitch::kPinnedSize;
+    const uint8_t* textData = exe.At(text->rva, 1);
+    const size_t textSize = text->size < text->rawSize ? text->size : text->rawSize;
+    const auto fetch = [&](uint32_t rva, size_t size) { return exe.At(rva, size); };
+    const auto findAll = [&](const char* pattern, uint32_t* out, size_t max) -> size_t {
+        tsv::sigs::Pattern p;
+        size_t where[8] = {};
+        if (max > 8) max = 8;
+        const size_t n = tsv::sigs::Parse(pattern, p)
+                             ? tsv::sigs::FindAll(textData, textSize, p, where, max)
+                             : 0;
+        for (size_t i = 0; i < n && i < max; ++i) out[i] = text->rva + static_cast<uint32_t>(where[i]);
+        return n > max ? max : n;
+    };
+    const tsv::dismember::Found options = tsv::dismember::Locate(fetch, [&](const char* pattern) {
+        uint32_t at[2] = {};
+        return findAll(pattern, at, 2) == 1 ? at[0] : 0u;
+    });
+    const Found f = Locate(fetch, findAll, options.bloodOption);
+    std::printf("game exe (%s build): the option +0x%X, the getter +0x%X, the manager +0x%X; "
+                "hooks: amount +0x%X, radius +0x%X, level +0x%X, particles +0x%X, GPU +0x%X, "
+                "materials +0x%X\n",
+                pinned ? "the pinned" : "another", f.option, f.getter, f.manager, f.amount,
+                f.radius, f.level, f.particles, f.gpu, f.shader);
+    if (!pinned) return;
+    Check("pinned: the Blood option", f.option == tsv::dismember::kBloodOptionByte);
+    Check("pinned: the getter", f.getter == kGetter.rva);
+    Check("pinned: the manager", f.manager == kManager);
+    Check("pinned: the amount hook +0x9D6C2C", f.amount == 0x9D6C2C);
+    Check("pinned: the radius hook +0x9D6E5A", f.radius == 0x9D6E5A);
+    Check("pinned: the level hook +0x9DAC86", f.level == 0x9DAC86);
+    Check("pinned: the particles' hook +0x745A3E", f.particles == 0x745A3E);
+    Check("pinned: the GPU constant's hook +0x75087B", f.gpu == 0x75087B);
+    Check("pinned: the materials' hook +0xD168C5", f.shader == 0xD168C5);
+    // The scale in the exe is 1 (nothing writes it; the option's getter gives it or 0).
+    const uint8_t* scale = exe.At(kManager, 4);
+    float v = 0.0f;
+    if (scale) std::memcpy(&v, scale, 4);
+    Check("pinned: the scale is 1 in the exe", v == 1.0f);
+    // Each pattern alone: the getter's, the amount's, the radius's, the level's and the GPU's
+    // are unique; the particles' matches twice (another opcode), the materials' 32 times.
+    uint32_t at[8] = {};
+    Check("pinned: the getter's pattern once", findAll(kGetter.pattern, at, 8) == 1);
+    Check("pinned: the amount's pattern once", findAll(kAmount.pattern, at, 8) == 1);
+    Check("pinned: the radius's pattern once", findAll(kRadius.pattern, at, 8) == 1);
+    Check("pinned: the level's pattern once", findAll(kLevel.pattern, at, 8) == 1);
+    Check("pinned: the GPU's pattern once", findAll(kGpu.pattern, at, 8) == 1);
+    Check("pinned: the particles' pattern twice", findAll(kParticles.pattern, at, 8) == 2);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    TestParse();
+    TestMath();
+    TestLocate();
+    std::string exe = argc > 1 ? argv[1] : "";
+    if (exe.empty()) {
+        if (const char* env = std::getenv("TSUSHIMAVR_GAME_EXE")) exe = env;
+    }
+    if (exe.empty()) {
+        exe = "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Ghost of Tsushima DIRECTOR'S "
+              "CUT\\GhostOfTsushima.exe";
+    }
+    TestGame(exe);
+    std::printf("blood_selftest: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}
