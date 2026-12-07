@@ -2408,6 +2408,8 @@ glow::Line g_glowLine;  // the scabbard to light up, in the world (g_bladeMutex)
 uint64_t g_glowTick = 0;
 float g_fallenScabbardPlace[16] = {};
 nativedrop::ForcePull g_scabbardPull;
+// Stuck in the ground or a tree (the pull's log: a stuck thing is pulled out all the same).
+bool g_fallenStuck = false, g_fallenScabbardStuck = false;
 // The tanto (0) and its sheath (1) lying on the ground, in the world, to be lit (LightDropped),
 // and the Z on each along which the glow goes (DriveTanto).
 bool g_tantoLoose[2] = {};
@@ -3378,6 +3380,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         g_fallenScabbard = fallenScabbard.active();
         std::memcpy(g_fallenScabbardPlace, fallenScabbard.place(),
                     sizeof(g_fallenScabbardPlace));
+        g_fallenStuck = fallen.active() && fallen.stuck();
+        g_fallenScabbardStuck = fallenScabbard.active() && fallenScabbard.stuck();
     }
     if (out.hold[1] && out.state != State::Held && katanaSide == 0) {
         // The left hand on the hilt (dual_wield.txt): its place was found from its fist as it
@@ -6432,6 +6436,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     const bool gaveNow = g_giveBacks.load(std::memory_order_relaxed) != giveBacks;
     const float katanaPullSpeed = g_pullSpeed.load(std::memory_order_relaxed);
     float leftToSheath = -1.0f;
+    float leftBody = -1.0f;  // cm from the left wrist to the nearest handle on his body
     {
         // Its fall, as the tanto's (above): the rays, an answer about one image later.
         {
@@ -6484,6 +6489,12 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             left.gadget = xr::GadgetHeld(0) == torsogadgets::Item::None ? g_gadgetNear[0] : -1.0f;
             left.gadgetReach = g_gadgetReach[0];
             left.gadgetFree = left.gadget >= 0.0f;
+        }
+        for (const float d : {left.scabbardFree ? left.scabbard : -1.0f, leftToSheath,
+                              left.gadgetFree ? left.gadget : -1.0f}) {
+            if (d >= 0.0f && (leftBody < 0.0f || d < leftBody)) {
+                leftBody = d;
+            }
         }
         scabbard::LeftPick pick = scabbard::ChooseLeft(left);
         if (GrabSelects()) {
@@ -6841,8 +6852,9 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         LogPhysics(fallen, "tanto", rested);
         if (fallen.resting() && !rested) {
             if (fallen.stuck()) {
-                Log("tanto: STUCK %.1f cm in the ground, surface %d (%s)", fallen.depth(),
-                    fallen.surface(), nativedrop::SurfaceName(fallen.surface()));
+                Log("tanto: STUCK %.1f cm in %s, surface %d (%s)", fallen.depth(),
+                    fallen.inWall() ? "a tree or wall" : "the ground", fallen.surface(),
+                    nativedrop::SurfaceName(fallen.surface()));
             } else {
                 Log("tanto: LANDED %s, surface %d (%s)",
                     fallen.answered() ? "on the ground (rays)" : "at foot height (no rays)",
@@ -7142,10 +7154,12 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         rules.realistic = realistic;
         rules.pull = cfg.pull;
         rules.aimCos = tanto::AimCos(cfg.aim);
-        bool katanaLoose = false, scabbardLoose = false;
+        bool katanaLoose = false, scabbardLoose = false, katanaStuck = false, scabbardStuck = false;
         float katanaPlace[16]{}, scabbardPlace[16]{};
         {
             std::lock_guard bladeLock(g_bladeMutex);
+            katanaStuck = g_fallenStuck;
+            scabbardStuck = g_fallenScabbardStuck;
             katanaLoose = g_fallen && !g_forcePull.active();
             scabbardLoose = g_fallenScabbard && !g_scabbardPull.active();
             std::memcpy(katanaPlace, g_fallenPlace, sizeof(katanaPlace));
@@ -7167,7 +7181,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         const bool tantoLoose = out.state == State::Dropped && fallen.active();
         const bool weaponPull = g_weaponPull.load(std::memory_order_relaxed);
         bool there[tanto::kLooseKinds] = {};  // loose, whichever hand (ForcePull.h)
-        bool atBodyOf[2] = {};
+        float bodyOf[2] = {-1.0f, -1.0f};
         for (int s = 0; s < 2; ++s) {
             float at[3], origin[3], tip[3], way[3];
             const float zero[3] = {0.0f, 0.0f, 0.0f};
@@ -7204,16 +7218,25 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             measure(tanto::Loose::Tanto, tantoLoose && (s == 1 || (dual.on && dual.left)),
                     fallen.place(), tantoPart, true);
             measure(tanto::Loose::Sheath, sheathLoose, sheathFallen.place(), sheathPart, true);
-            // At his body: within kAtBody of what this hand could take there (bout 163: a
-            // re-grip after sheathing pulled the tanto from 1.3 m).
-            const auto within = [](float d) { return d >= 0.0f && d <= tanto::kAtBody; };
-            rules.atBody =
-                s == 1 ? (reach.katanaFree && within(reach.katana)) || within(rightToSheath) ||
-                             (out.state == State::Stored && !held.onGround && within(reach.tanto)) ||
-                             pick != Pick::None
-                       : (!draw.scabbardDropped && within(draw.reach[0])) || within(leftToSheath) ||
-                             lastLeft != scabbard::LeftPick::None;
-            atBodyOf[s] = rules.atBody;
+            // At his body: how far this hand is from the nearest handle it could take there
+            // (the katana's hilt, the tanto's handle or sheath, a gadget). Only a hand closing
+            // on one and not pointing at the loose thing is a re-grip (ForcePull.h
+            // AtBodyRegrip; bout 163: a re-grip after sheathing pulled the tanto from 1.3 m;
+            // bout 229: a 30 cm zone, and the grab's pick, refused the tanto stuck at his feet).
+            float body = -1.0f;
+            const float rightBody[4] = {
+                reach.katanaFree ? reach.katana : -1.0f, rightToSheath,
+                out.state == State::Stored && !held.onGround ? reach.tanto : -1.0f, reach.gadget};
+            for (const float d : rightBody) {
+                if (s == 1 && d >= 0.0f && (body < 0.0f || d < body)) {
+                    body = d;
+                }
+            }
+            if (s == 0) {
+                body = leftBody;
+            }
+            rules.bodyDistance = body;
+            bodyOf[s] = body;
             there[static_cast<int>(tanto::Loose::Katana)] = katanaLoose;
             there[static_cast<int>(tanto::Loose::Scabbard)] = scabbardLoose;
             there[static_cast<int>(tanto::Loose::Tanto)] = tantoLoose;
@@ -7284,13 +7307,19 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                     p[static_cast<int>(kind)].pull = cfg.pull;
                     p[static_cast<int>(kind)].aimDeg = cfg.aim;
                 }
+                // Stuck in the ground or a tree: pulled out all the same (the owner, bout 229).
+                p[static_cast<int>(tanto::Loose::Katana)].stuck = katanaStuck;
+                p[static_cast<int>(tanto::Loose::Scabbard)].stuck = scabbardStuck;
+                p[static_cast<int>(tanto::Loose::Tanto)].stuck = fallen.active() && fallen.stuck();
+                p[static_cast<int>(tanto::Loose::Sheath)].stuck =
+                    sheathFallen.active() && sheathFallen.stuck();
                 p[static_cast<int>(tanto::Loose::Tanto)].held = tantoOutNow;
                 p[static_cast<int>(tanto::Loose::Tanto)].handMay = s == 1 || leftBlades;
                 p[static_cast<int>(tanto::Loose::Sheath)].held = held.held;
                 gates[s].open = gateOpen;
                 gates[s].closed = realhit::JinIsDead() ? "Jin is dead" : "riding";
                 gates[s].busy = s == 0 ? leftBusy : rightBusy;
-                gates[s].atBody = atBodyOf[s];
+                gates[s].bodyDistance = bodyOf[s];
                 gates[s].realistic = realistic;
             }
             weapon::PullVerdict verdict[2];
@@ -7307,7 +7336,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 // pull, and each thing's reason.
                 if (pressedBy[s] && anyLoose) {
                     char line[640];
-                    weapon::Describe(items[s], tanto::kLooseKinds, verdict[s], line, sizeof(line));
+                    weapon::Describe(items[s], tanto::kLooseKinds, verdict[s], line, sizeof(line),
+                                     bodyOf[s]);
                     Log("pull: the %s grip %s%s%s", dualwield::SideName(s), line,
                         gateOpen ? "" : ", the gate: ", gateOpen ? "" : gates[s].closed);
                 }

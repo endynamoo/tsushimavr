@@ -67,10 +67,18 @@ up, makes it the hilt's hand, as after a catch (`pull: the LEFT hand pulls the k
 
 The reasons: not loose, in a hand, not for this hand, the hand is busy, out of reach, aim too
 wide, aim not known, the hand is at his body (a re-grip at the belt, bout 163), realistic grab,
-its pull is off (`tanto.txt nopull`), stuck (needs a yank; not built, off), cooldown (none yet),
-the gate is closed (Jin dead, riding), another scores better, the other hand takes it. And when
-a hand's claim changes (once a second at most): `pull: ready: a right grip takes the katana
-(153 cm, 12 deg off)`.
+its pull is off (`tanto.txt nopull`), cooldown (none yet), the gate is closed (Jin dead,
+riding), another scores better, the other hand takes it. And when a hand's claim changes (once
+a second at most): `pull: ready: a right grip takes the katana (153 cm, 12 deg off)`.
+
+**Always pullable** (the owner, bout 229): a loose weapon, of any class, is force pulled whether
+it lies, is stuck in the ground or is stuck in a tree; a stuck one is pulled out (its fall is
+cleared as it comes) and the line says so (`-> the tanto (110 cm, 26 deg off, stuck: pulled
+out)`). "The hand is at his body" refuses only a re-grip: the wrist within 12 cm of a handle it
+could take on his body (the katana's hilt, the tanto's handle or sheath, a gadget) and its
+fingers not within 20 degrees of the loose thing (`ForcePull.h AtBodyRegrip`). Bout 229 had a
+30 cm zone (and any grab pick): aiming down at a tanto stuck at his feet put the hand by the
+hip, and every press 59 to 135 cm away was refused.
 
 **To test in the headset:**
 

@@ -33,6 +33,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "game/ForcePull.h"
 #include "game/GrabChoice.h"
 #include "game/SheatheGuard.h"
 
@@ -425,9 +426,11 @@ inline bool KatanaMayBeTaken(State tanto) {
 // comes to the hand. The tanto had it until bout 163 took it out ("a re-grip after sheathing
 // force-pulled the dropped tanto from 1.3 m", commit 3cc8617). So, for the tanto and its sheath:
 //   - within kPullNear (nativedrop::kReach, 45 cm) a grip takes it, as it always did;
-//   - beyond, only a hand whose fingers POINT at it (within tanto.txt's `aim`), and not while
-//     the hand is at his body (within kAtBody of what it could take there: the katana's hilt,
-//     the tanto's handle, its sheath): a re-grip at the belt is for those, never a pull;
+//   - beyond, only a hand whose fingers POINT at it (within tanto.txt's `aim`), and not as a
+//     re-grip at his body (ForcePull.h AtBodyRegrip: the hand within 12 cm of what it could
+//     take there, the katana's hilt, the tanto's handle, its sheath, a gadget, and not
+//     pointing within 20 degrees of the loose thing; bout 229 had 30 cm, which refused a tanto
+//     stuck at his feet: aiming down at it puts the hand by the hip);
 //   - each hand's press goes to one loose thing: within kPullNear the nearest, beyond it the
 //     one the fingers point at most nearly. The katana's own two (the katana, for the right
 //     hand; its scabbard, for the left) need no aim, as before, so a lone katana pulls exactly
@@ -438,7 +441,6 @@ enum class Loose { None = -1, Katana = 0, Scabbard = 1, Tanto = 2, Sheath = 3 };
 inline constexpr int kLooseKinds = 4;
 inline constexpr float kPullNear = 45.0f;   // cm: nativedrop::kReach
 inline constexpr float kPullFar = 200.0f;   // cm: nativedrop::kPullReach
-inline constexpr float kAtBody = 30.0f;     // cm from what the hand could take on his body
 inline constexpr float kAimTie = 0.02f;     // of the cosine: a tie
 
 inline const char* LooseName(Loose l) {
@@ -462,7 +464,7 @@ struct PullRules {
     bool realistic = false;   // realistic_grab.txt
     bool pull = true;         // tanto.txt: `nopull` keeps the tanto's things within kPullNear
     float aimCos = 0.766f;    // cos of `aim` (40 degrees)
-    bool atBody = false;      // the hand is at his body (kAtBody)
+    float bodyDistance = -1.0f;  // cm to the nearest handle on his body, below 0 none
 };
 
 inline float AimCos(float degrees) {
@@ -483,7 +485,8 @@ inline bool Pullable(const LooseThing& t, const PullRules& r, const char** why =
         no = "further than 2 m";
     } else if (t.needsAim && !r.pull) {
         no = "nopull";
-    } else if (t.needsAim && r.atBody) {
+    } else if (t.needsAim &&
+               weapon::AtBodyRegrip(r.bodyDistance, weapon::OffDegrees(t.aim))) {
         no = "the hand is at his body";
     } else if (t.needsAim && !(t.aim >= r.aimCos)) {
         no = "the hand does not point at it";

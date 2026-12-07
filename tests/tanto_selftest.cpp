@@ -640,11 +640,19 @@ void TestForcePull() {
     Check("pull: the hand's way not known: not pulled", ChoosePull(t, r) == Loose::None);
     t[static_cast<int>(Loose::Tanto)] = Thing(40.0f, 120.0f, true);
     Check("pull: within 45 cm any grip takes it, as before", ChoosePull(t, r) == Loose::Tanto);
-    t[static_cast<int>(Loose::Tanto)] = Thing(130.0f, 10.0f, true);
-    r.atBody = true;
-    Check("pull: the hand at his body (a re-grip at the belt): never a pull",
+    t[static_cast<int>(Loose::Tanto)] = Thing(130.0f, 30.0f, true);
+    r.bodyDistance = 6.0f;
+    Check("pull: the hand on the belt, not clearly pointing (a re-grip): never a pull (bout 163)",
           ChoosePull(t, r) == Loose::None);
-    r.atBody = false;
+    t[static_cast<int>(Loose::Tanto)] = Thing(130.0f, 10.0f, true);
+    Check("pull: the hand on the belt, pointing clearly at it: pulled", ChoosePull(t, r) == Loose::Tanto);
+    // Bout 229: stuck at his feet, the hand by the hip 20 cm from the hilt, pointed at: pulled.
+    t[static_cast<int>(Loose::Tanto)] = Thing(110.0f, 30.0f, true);
+    r.bodyDistance = 20.0f;
+    Check("pull: bout 229: the hand by the hip, pointing at the tanto at his feet: pulled",
+          ChoosePull(t, r) == Loose::Tanto);
+    r.bodyDistance = -1.0f;
+    t[static_cast<int>(Loose::Tanto)] = Thing(130.0f, 10.0f, true);
     r.realistic = true;
     Check("pull: realistic_grab.txt: within 45 cm only", ChoosePull(t, r) == Loose::None);
     r.realistic = false;
@@ -657,9 +665,9 @@ void TestForcePull() {
     LooseThing k[kLooseKinds];
     k[static_cast<int>(Loose::Katana)] = Thing(150.0f, 90.0f, false);
     Check("pull: the katana alone, not pointed at: pulled as before", ChoosePull(k, r) == Loose::Katana);
-    r.atBody = true;
+    r.bodyDistance = 5.0f;
     Check("pull: the katana alone, the hand at his body: as before", ChoosePull(k, r) == Loose::Katana);
-    r.atBody = false;
+    r.bodyDistance = -1.0f;
     // Both loose: the one the hand points at.
     k[static_cast<int>(Loose::Tanto)] = Thing(120.0f, 8.0f, true);
     k[static_cast<int>(Loose::Katana)] = Thing(150.0f, 50.0f, false);
