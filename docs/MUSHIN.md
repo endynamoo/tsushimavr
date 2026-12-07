@@ -314,7 +314,9 @@ it gets disabled, everything goes back to normal."
 - **As the focus begins** (beside the wind's burst): the sky closes over 1 s (`storm rise`).
   The game's own clouds thicken to full cover and race (25 m/s), the sun, the sky and the
   ambient light dim, a haze comes in, the colours go grey, and the world turns wet: the
-  ground, the walls, the characters, puddles with rain ripples.
+  ground, the walls, the characters, puddles with rain ripples. And the game's own weather is
+  asked for **Thunder** (its rain and its storm, if the place has one; `storm rain off`: not
+  asked), below.
 - **While it lasts:** lightning near the action every 1 to 3 real seconds (`bolts every`; the
   slowed world does not slow it). Each strike lands 1.5 to 4.5 m beside one of the enemies
   within 15 m of Jin (`bolts near`), or round Jin on a ring when none is near, and **never
@@ -349,15 +351,34 @@ found all 16 of the weather's parameters by name ...`, or `N of 16 ... NOT found
 missing one is left out, none found means no storm), each entry's number and type (a Float) at
 every blend, and the particle spawn's 16 bytes (`+0x5B5C70`, MushinWind.h) before any effect.
 
-**Not found (the next step):** the rain's particles and the storm's own bolts. They belong to
-the weather maker (`CWeatherMaker`, its kinds `Clear`, `Fog`, `Fog_Heavy`, `SunBreak`, `Overcast`,
-`Precipitation`, `Precipitation_Heavy`, `Thunder`), which is driven by script data
-(`SET_WEATHER` has no native function, docs/MAIN-MENU.md); `LightningStrikeChance` is a Legends
-stat (beside the `Cursed...` curses and `BrutalLightning`), not a weather field. A callable
-strike or the bolt's effect ID would go into `bolts effect` (or a call of its own) unchanged.
+**The game's Thunder [static; a research agent's reading, the bytes and callers checked
+again].** The rain's particles and the storm's own bolts belong to the weather maker
+(`CWeatherMaker`, its kinds in its names' order: `Clear` 0, `Fog` 1, `Fog_Heavy` 2, `SunBreak` 3,
+`Overcast` 4, `Precipitation` 5, `Precipitation_Heavy` 6, `Thunder` 7). `SET_WEATHER` is script
+only (docs/MAIN-MENU.md), but the maker takes requests from code: one maker, its pointer at
+`[+0x34D7A80]` (its constructor `+0x7FD350` stores it at `+0x7FD5A0`); `+0x800490
+Add(maker, priority, kind, blend, mode, Tag**)` returns a request id (-1: full, 8 at most) and
+`+0x7FF6F0 Remove(maker, id)` takes it away; the highest priority wins (the game's own callers
+ask 1 or 2). The storm asks **Thunder at priority 100, blended, mode 2** on the game's thread as
+the sky closes, and takes it away as soon as the ease begins (the game blends back to its own in
+its own time). Checked at the start: Add's 28 bytes, Remove's 16 and the pointer's store (7, its
+displacement to `+0x34D7A80`); any differs: `Mushin: storm: the game's weather maker: ... NOT
+found ...: no Thunder asked`, and the sky and the flashes still come. A load that makes a new
+maker forgets the request (never removed on another maker). **Not known yet:** whether Thunder
+shows rain and bolts where the player fights (a place whose weather has no Thunder state keeps
+its weather: not an error); whether the maker's update runs on the same thread as the
+environment's blend (the request list has no lock; the call is made from the steady hook, the
+game's thread as far as is known); and whether a mission's scripted weather fights it.
+
+**Not found:** a lightning strike at a place. No code reads `LightningStrikeChance` (a Legends
+stat beside the `Cursed...` curses and `BrutalLightning`, not a weather field); the bolts are the
+weather's and the Legends abilities' data, their effects' IDs in the archives (the hash of their
+names is not a known one). A bolt's effect ID, once seen in the game, goes into `bolts effect`.
 
 **What to look for in the headset:** the sky going dark grey and fast within a second of the
-kick; wet, shiny ground and puddle ripples; flashes lighting the clouds and the ground every 1
+kick; the log's `the game's weather maker ... asked for Thunder ...: request N` and then real
+rain (and the game's own lightning far off) or not; `the Thunder request N taken away` as the
+focus ends; wet, shiny ground and puddle ripples; flashes lighting the clouds and the ground every 1
 to 3 s with a rumble, the log's `Mushin: storm: LIGHTNING N, D m from Jin, ... beside enemy X`
 never under 4 m; after sheathing, the sky clearing over 2 to 3 s and the log's `Mushin: storm:
 the game's weather is its own again after N s (M strikes)`. Worth a look: whether the clouds
@@ -369,6 +390,7 @@ too bright or too dim (the `flash` column of MushinStorm.h `kLook`).
 | `storm off` / `storm on` | on | |
 | `storm <x>` (how far toward the storm's look) | 1 | 0 to 1 |
 | `storm rise <s>` / `storm ease <s>` | 1 / 2.5 | 0 to 10 |
+| `storm rain off` / `storm rain on` (the game's Thunder asked for) | on | |
 | `bolts off` / `bolts on` (the sky only, or with lightning) | on | |
 | `bolts every <least> <most>` (s between strikes) | 1 3 | 0.3 to 30, most not under least |
 | `bolts near <m>` (the enemies this near are the action) | 15 | 5 to 50 |

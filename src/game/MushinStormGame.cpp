@@ -42,6 +42,7 @@ uint64_t g_startedAt = 0;  // GetTickCount64 as the storm began (the last Begin)
 std::atomic<uint32_t> g_found{0};
 std::atomic<bool> g_installed{false};
 std::atomic<bool> g_spawnOk{false};
+std::atomic<bool> g_weatherOk{false};  // the weather maker's Add, Remove and pointer matched
 
 // The game's thread only (ApplyStorm).
 uint64_t g_nextStrikeAt = 0;  // real ms; 0: not scheduled (the first comes as the sky closes)
@@ -50,6 +51,11 @@ uint64_t g_lostSince = 0;     // Active() first seen false while the storm is on
 uint64_t g_stormFor = 0;      // the storm these belong to (its start)
 uint32_t g_strikes = 0;
 bool g_writing = false;       // the last blend was written
+// The weather request (MushinStorm.h "The game's weather maker"): the maker it was made on and
+// its id (-1: none stands), and whether this storm asked already.
+uintptr_t g_requestMaker = 0;
+int g_requestId = -1;
+bool g_askedThisStorm = false;
 mushinstorm::Rolls g_rolls{0};
 
 bool ReadPointer(uintptr_t address, uintptr_t* out) {
@@ -81,6 +87,14 @@ bool SpawnBytesSame(uintptr_t base) {
     }
 }
 
+bool BytesSame(uintptr_t at, const uint8_t* bytes, size_t size) {
+    __try {
+        return std::memcmp(reinterpret_cast<const void*>(at), bytes, size) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 struct EffectTag {
     int32_t ref;  // 0: static, the game never counts or frees it
     char text[28];
@@ -90,6 +104,74 @@ const void* g_effectTagSlot = &g_effectTag;
 
 using TriggerAtFn = void(__fastcall*)(uintptr_t owner, const void* const* tag, uint64_t effect,
                                       const float* position);
+
+using WeatherAddFn = int(__fastcall*)(uintptr_t maker, int priority, int kind, int blend,
+                                     int mode, const void* const* tag);
+using WeatherRemoveFn = void(__fastcall*)(uintptr_t maker, int id);
+
+// No C++ objects here (__try). False on an exception; `*id` the game's answer (-1: full).
+bool CallWeatherAdd(uintptr_t base, uintptr_t maker, int* id) {
+    __try {
+        const auto add = reinterpret_cast<WeatherAddFn>(base + mushinstorm::kWeatherAdd);
+        *id = add(maker, mushinstorm::kRequestPriority, mushinstorm::kThunder,
+                  mushinstorm::kRequestBlend, mushinstorm::kRequestMode, &g_effectTagSlot);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallWeatherRemove(uintptr_t base, uintptr_t maker, int id) {
+    __try {
+        const auto remove = reinterpret_cast<WeatherRemoveFn>(base + mushinstorm::kWeatherRemove);
+        remove(maker, id);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The game's thread: the game's own Thunder asked for as the storm rises, taken away as it
+// eases (MushinStorm.h WeatherAsk). A maker that is not the one the request was made on (a
+// load made a new one) has no request of ours: it is forgotten, never removed there.
+void AskWeather(uintptr_t base, const mushinstorm::Settings& s, bool rising) {
+    const bool usable = g_weatherOk.load(std::memory_order_relaxed);
+    const mushinstorm::Ask ask =
+        mushinstorm::WeatherAsk(rising, s.rain, usable, g_requestId >= 0, g_askedThisStorm);
+    if (ask == mushinstorm::Ask::None) return;
+    uintptr_t maker = 0;
+    const bool read = ReadPointer(base + mushinstorm::kWeatherMaker, &maker) && maker >= 0x10000;
+    if (ask == mushinstorm::Ask::Add) {
+        g_askedThisStorm = true;
+        int id = -1;
+        if (!read) {
+            Log("%s: storm: the game's weather maker is not there (no world?): no Thunder asked",
+                kName);
+        } else if (!CallWeatherAdd(base, maker, &id)) {
+            Log("%s: storm: asking the game's weather maker for Thunder FAILED (an exception)",
+                kName);
+        } else if (id < 0) {
+            Log("%s: storm: the game's weather maker is full (8 requests): no Thunder", kName);
+        } else {
+            g_requestMaker = maker;
+            g_requestId = id;
+            Log("%s: storm: the game's weather maker %llX asked for Thunder (priority %d, blended): "
+                "request %d (the place's weather may have no Thunder: then it stays)",
+                kName, static_cast<unsigned long long>(maker), mushinstorm::kRequestPriority, id);
+        }
+        return;
+    }
+    const int id = g_requestId;
+    g_requestId = -1;
+    if (!read || maker != g_requestMaker) {
+        Log("%s: storm: the weather maker changed (a load?): request %d forgotten, not removed",
+            kName, id);
+        return;
+    }
+    const bool ok = CallWeatherRemove(base, maker, id);
+    Log("%s: storm: the Thunder request %d %s: the game's weather picks its own again", kName, id,
+        ok ? "taken away" : "NOT taken away (an exception)");
+}
 
 // No C++ objects here (__try).
 bool CallTriggerAt(uintptr_t base, uintptr_t owner, uint64_t effect, const float* position) {
@@ -171,6 +253,22 @@ void InstallStorm(uintptr_t base) {
         }
     }
     const bool spawn = SpawnBytesSame(base);
+    const bool add = BytesSame(base + mushinstorm::kWeatherAdd, mushinstorm::kWeatherAddBytes,
+                               sizeof(mushinstorm::kWeatherAddBytes));
+    const bool remove = BytesSame(base + mushinstorm::kWeatherRemove,
+                                  mushinstorm::kWeatherRemoveBytes,
+                                  sizeof(mushinstorm::kWeatherRemoveBytes));
+    const bool store = BytesSame(base + mushinstorm::kWeatherMakerStore,
+                                 mushinstorm::kWeatherMakerStoreBytes,
+                                 sizeof(mushinstorm::kWeatherMakerStoreBytes));
+    g_weatherOk.store(add && remove && store, std::memory_order_relaxed);
+    Log("%s: storm: the game's weather maker: Add (+0x%X) %s, Remove (+0x%X) %s, its pointer's "
+        "store (+0x%X) %s: %s",
+        kName, static_cast<unsigned>(mushinstorm::kWeatherAdd), add ? "found" : "NOT found",
+        static_cast<unsigned>(mushinstorm::kWeatherRemove), remove ? "found" : "NOT found",
+        static_cast<unsigned>(mushinstorm::kWeatherMakerStore), store ? "found" : "NOT found",
+        add && remove && store ? "the storm asks it for Thunder (the game's rain and bolts)"
+                               : "no Thunder asked (the sky and flashes only)");
     g_found.store(found, std::memory_order_relaxed);
     g_spawnOk.store(spawn, std::memory_order_relaxed);
     g_installed.store(true, std::memory_order_relaxed);
@@ -254,6 +352,7 @@ void ApplyStorm(uint8_t* set) {
     float weight = 0.0f;
     bool rising = false;
     uint64_t started = 0;
+    bool off = false;
     {
         std::lock_guard lock(g_lock);
         if (!g_envelope.On()) {
@@ -262,10 +361,10 @@ void ApplyStorm(uint8_t* set) {
                 Log("%s: storm: the game's weather is its own again (%u strikes)", kName,
                     g_strikes);
             }
-            return;
+            off = true;
         }
         // A missed end never leaves the storm on: the focus gone this long eases it out.
-        if (g_envelope.Rising()) {
+        if (!off && g_envelope.Rising()) {
             if (Active()) {
                 g_lostSince = 0;
             } else if (!g_lostSince) {
@@ -277,18 +376,24 @@ void ApplyStorm(uint8_t* set) {
                     kName, (now - g_lostSince) / 1000.0, g_settings.easeMs / 1000.0);
             }
         }
-        if (g_envelope.Over(now)) {
+        if (!off && g_envelope.Over(now)) {
             if (g_writing) {
                 g_writing = false;
                 Log("%s: storm: the game's weather is its own again after %.1f s (%u strikes)",
                     kName, (now - g_startedAt) / 1000.0, g_strikes);
             }
-            return;
+            off = true;
         }
         s = g_settings;
         weight = g_envelope.Weight(now);
         rising = g_envelope.Rising();
         started = g_startedAt;
+    }
+    if (off) {
+        if (g_requestId >= 0) {
+            AskWeather(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)), s, false);
+        }
+        return;
     }
     if (g_stormFor != started) {
         g_stormFor = started;
@@ -296,8 +401,10 @@ void ApplyStorm(uint8_t* set) {
         g_flashAt = 0;
         g_lostSince = 0;
         g_strikes = 0;
+        g_askedThisStorm = false;
     }
     const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    AskWeather(base, s, rising);
     // The strikes: while the sky is closed and the focus is on, every 1 to 3 real seconds.
     if (s.bolts && rising && weight >= mushinstorm::kStrikeWeight &&
         (!g_nextStrikeAt || now >= g_nextStrikeAt)) {

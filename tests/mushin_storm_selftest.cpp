@@ -54,6 +54,11 @@ void TestSettings() {
     Check("settings: storm rise and ease", s.riseMs == 2000 && s.easeMs == 3500);
     s = Parse(true, "storm rise 60");
     Check("settings: a rise over 10 s leaves the default", s.riseMs == kRiseDefaultMs);
+    s = Parse(true, "storm rain off");
+    Check("settings: storm rain off keeps the storm", s.on && !s.rain && s.bolts);
+    s = Parse(true, "storm rain off storm rain on");
+    Check("settings: storm rain on", s.rain);
+    Check("settings: the game's Thunder asked by default", Parse(false, "").rain);
     s = Parse(true, "bolts off");
     Check("settings: bolts off keeps the sky", s.on && !s.bolts);
     s = Parse(true, "bolts every 0.5 2");
@@ -233,6 +238,33 @@ void TestParameters() {
           std::memcmp(set, game, sizeof(set)) == 0);
 }
 
+void TestWeather() {
+    // Asked once as the storm rises, taken away as it eases, never twice in a storm.
+    Check("weather: asked as the storm rises", WeatherAsk(true, true, true, false, false) == Ask::Add);
+    Check("weather: not asked again in the same storm",
+          WeatherAsk(true, true, true, false, true) == Ask::None);
+    Check("weather: nothing while it stands", WeatherAsk(true, true, true, true, true) == Ask::None);
+    Check("weather: taken away as the storm eases",
+          WeatherAsk(false, true, true, true, true) == Ask::Remove);
+    Check("weather: taken away when storm rain off comes mid-storm",
+          WeatherAsk(true, false, true, true, true) == Ask::Remove);
+    Check("weather: not asked with storm rain off", WeatherAsk(true, false, true, false, false) ==
+                                                        Ask::None);
+    Check("weather: not asked when its code did not match",
+          WeatherAsk(true, true, false, false, false) == Ask::None);
+    Check("weather: taken away even when its code is unusable now",
+          WeatherAsk(false, true, false, true, true) == Ask::Remove);
+    Check("weather: nothing when none stands and the storm eases",
+          WeatherAsk(false, true, true, false, true) == Ask::None);
+    Check("weather: Thunder is the 8th kind, over the game's priorities",
+          kThunder == 7 && kRequestPriority > 2 && kRequestMode == 2 && kRequestBlend == 1);
+    // The constructor's store: mov [rip+disp], rbx at +0x7FD5A0 lands on the maker's pointer.
+    int32_t disp = 0;
+    std::memcpy(&disp, kWeatherMakerStoreBytes + 3, 4);
+    Check("weather: the pointer's store points at +0x34D7A80",
+          kWeatherMakerStore + sizeof(kWeatherMakerStoreBytes) + disp == kWeatherMaker);
+}
+
 void TestFlash() {
     bool inRange = true;
     float peak = 0.0f;
@@ -319,6 +351,7 @@ int main() {
     TestEnvelope();
     TestLook();
     TestParameters();
+    TestWeather();
     TestFlash();
     TestStrikes();
     std::printf("mushin_storm_selftest: %d checks, %d failures\n", g_checks, g_failures);

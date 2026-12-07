@@ -29,9 +29,12 @@
 //   37 DESATURATION (0); 47 to 51 WETNESS, _WALL, _PUDDLE, _STREAK, _RIPPLES and 156
 //     WETNESS_CHARACTER (0: dry), the rain's wet look and the puddles' ripples.
 // There is no rain or lightning among them: the rain's particles and the storm's own bolts
-// belong to the weather maker (CWeatherMaker, its kinds Clear ... Precipitation_Heavy, Thunder),
-// which has no native call (SET_WEATHER is script only, docs/MAIN-MENU.md). So the lightning
-// is the game's light: a strike is a double flash of the sky, the clouds and the ambient light
+// belong to the weather maker (CWeatherMaker, its kinds Clear ... Precipitation_Heavy, Thunder).
+// SET_WEATHER is script only (docs/MAIN-MENU.md), but the maker takes requests from code (below,
+// "The game's weather maker"): the storm asks it for Thunder at a priority over the game's own
+// and takes the request away as it ends ("storm rain off": not asked). No strike at a place was
+// found in the exe (the bolts are the weather's data, their effects in the archives), so a
+// strike near the action is the game's light: a strike is a double flash of the sky, the clouds and the ambient light
 // (the same parameters, for a quarter of a second), a rumble in both hands, and the game's own
 // particle effect at the strike's place when mushin.txt names one ("bolts effect <hex>", played
 // with MushinWind.h's TriggerAt; none is known yet).
@@ -42,6 +45,51 @@
 #include <string>
 
 namespace tsv::mushinstorm {
+
+// --- The game's weather maker: its Thunder asked for (checked before use) --------------------
+//
+// [static, build v1053.9.1110.1020; a research agent's reading, the bytes and the callers
+// checked again] The weather maker (CWeatherMaker) is one object; its constructor (+0x7FD350)
+// keeps it at [+0x34D7A80] (+0x7FD5A0). Weather is asked of it by requests, at most 8, the
+// highest priority first (the comparator +0x7FE950), the top one wins:
+//   +0x800490 Add(maker, int priority, int kind, int blend, int mode, Tag** tag): the request's
+//     id, or -1 when full. kind is the weather's kind (its names' order: Clear 0, Fog 1,
+//     Fog_Heavy 2, SunBreak 3, Overcast 4, Precipitation 5, Precipitation_Heavy 6, Thunder 7;
+//     the research read a player skill's component asking 7, not checked again); blend 1 eases
+//     into it;
+//     mode 2 replaces older mode-2 requests of the same priority. The game's own callers ask
+//     with priority 1 or 2 (+0x7FD87D, +0x800343, +0x8014C6, +0xBFF417).
+//   +0x7FF6F0 Remove(maker, int id): the request taken away (an unknown id does nothing); the
+//     list empty, the maker picks its own weather again (+0x154 = 1).
+// The list is at maker+0x2E18 (0x20 bytes each: priority, id, applied, kind, blend, mode, tag),
+// its count at +0x2F18. Requests do nothing while a DISABLE_WEATHER is on (maker+0x2F68), and a
+// kind the place's weather has no state of is not taken: the weather stays (not an error).
+// Whether Thunder brings the game's rain and its lightning is NOT seen in the game yet.
+inline constexpr uintptr_t kWeatherMaker = 0x34D7A80;  // the maker's pointer
+inline constexpr uintptr_t kWeatherAdd = 0x800490;
+inline constexpr uint8_t kWeatherAddBytes[28] = {
+    0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24,
+    0x18, 0x57, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x63, 0xB9, 0x18};
+inline constexpr uintptr_t kWeatherRemove = 0x7FF6F0;
+inline constexpr uint8_t kWeatherRemoveBytes[16] = {0x83, 0xFA, 0xFF, 0x74, 0x6E, 0x53, 0x48, 0x83,
+                                                    0xEC, 0x20, 0x44, 0x8B, 0xCA, 0x48, 0x8B, 0xD9};
+// The constructor's store of the pointer: `mov [rip+X], rbx` at +0x7FD5A0, X to +0x34D7A80.
+inline constexpr uintptr_t kWeatherMakerStore = 0x7FD5A0;
+inline constexpr uint8_t kWeatherMakerStoreBytes[7] = {0x48, 0x89, 0x1D, 0xD9, 0xA4, 0xCD, 0x02};
+inline constexpr int kThunder = 7;
+inline constexpr int kRequestPriority = 100;  // over every request of the game's own
+inline constexpr int kRequestBlend = 1;
+inline constexpr int kRequestMode = 2;
+
+// The request's life over a storm: asked once as the storm rises (the game's thread, the
+// functions found), taken away as soon as it eases (the game blends back to its own weather in
+// its own time, beside our ease of the sky). `held`: a request of ours stands now.
+enum class Ask : uint8_t { None, Add, Remove };
+inline Ask WeatherAsk(bool rising, bool rainOn, bool usable, bool held, bool askedThisStorm) {
+    if (held && (!rising || !rainOn)) return Ask::Remove;
+    if (!held && rising && rainOn && usable && !askedThisStorm) return Ask::Add;
+    return Ask::None;
+}
 
 // --- Settings (mushin.txt) -------------------------------------------------------------------
 
@@ -77,13 +125,14 @@ struct Settings {
     float nearCm = kNearDefault;    // "bolts near <m>": the enemies within this of Jin count
     float clearCm = kClearDefault;  // "bolts clear <m>": never closer to Jin than this
     uint64_t effect = 0;   // "bolts effect <hex>": the game's particle effect at each strike
+    bool rain = true;      // "storm rain off": no request to the game's weather (its Thunder)
 };
 
 inline bool Same(const Settings& a, const Settings& b) {
     return a.on == b.on && a.dark == b.dark && a.riseMs == b.riseMs && a.easeMs == b.easeMs &&
            a.bolts == b.bolts && a.everyLeastMs == b.everyLeastMs &&
            a.everyMostMs == b.everyMostMs && a.nearCm == b.nearCm && a.clearCm == b.clearCm &&
-           a.effect == b.effect;
+           a.effect == b.effect && a.rain == b.rain;
 }
 
 inline bool Spacing(char ch) {
@@ -119,6 +168,7 @@ inline bool Seconds(const std::string& w, uint32_t most, uint32_t* ms) {
 
 // mushin.txt's words for the storm, read from the same text as Mushin.h's Parse (which skips
 // them: none of its words starts with "storm" or "bolts"). "storm off" / "storm on", "storm
+// rain off" / "storm rain on" (the game's own Thunder weather asked for, below), "storm
 // 0.5" (how dark, 0 to 1), "storm rise 1" and "storm ease 2.5" (s), "bolts off" / "bolts on",
 // "bolts every 1 3" (s, the least and the most between strikes), "bolts near 15" (m), "bolts
 // clear 4" (m), "bolts effect <hex>". A number out of range leaves the default. No file: the
@@ -152,6 +202,9 @@ inline Settings Parse(bool exists, const std::string& text) {
             } else if (a == "on") {
                 s.on = true;
                 ++i;
+            } else if (a == "rain" && more && (words[i + 2] == "off" || words[i + 2] == "on")) {
+                s.rain = words[i + 2] == "on";
+                i += 2;
             } else if (a == "rise" && more) {
                 if (Seconds(words[i + 2], kTimeMostMs, &ms)) s.riseMs = ms;
                 i += 2;
