@@ -4,7 +4,9 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.423** · Total working hours: **101** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.425** · Total working hours: **103** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+
+> **⚠️ v0.1.425 is the "Bleeding edge" update: experimental and untested.** A night of new combat, skills and systems went in at once, and most of it has not been tried in the headset yet. Expect bugs, back up your save, and report what breaks. If it gets in your way, the launcher can go back to v0.1.423.
 
 **▶ Watch the dev clips and Shorts on YouTube: [@sudosecretformula](https://www.youtube.com/@sudosecretformula)**
 
@@ -297,134 +299,60 @@ Newest first, all recorded from the game window. From 2026-12-03 on they show th
 eye only (the mod tags each image with its eye, so the eyes never mix); the older ones show
 one eye's view, slightly brightened and corrected to the headset's shape.
 
-### Skills (2026-12-06)
+### Week of 2026-12-07
+
+![In a darkening storm, lightning strikes around Jin as Mushin slows the world; his draw-cuts dash him from one enemy to the next across the field, cutting each down](assets/mushin-storm.gif)
+
+*Mushin, work in progress: L3 with the left hand on the scabbard slows the world to a tenth, a storm rolls in with lightning
+round the enemies, and each draw-cut dashes Jin into the next one (bout 224).*
+
+![Under an open sky, an enemy's attack meets the katana held in one hand, and a burst of golden sparks marks the perfect parry](assets/perfect-parry-sparks.gif)
+
+*A perfect parry with one hand, timed with LB, and the game's own sparks (bout 220).*
+
+![Under storm clouds, Jin holds the katana in a reverse grip, the blade hanging below his fist, and cuts at an enemy coming in](assets/reverse-grip.gif)
+
+*The reverse grip: the blade below the fist, ready to cut (bout 224).*
+
+![In a field at dusk, the katana is passed from the left hand to the right and back, the fingers opening to let go and closing round the hilt to catch it](assets/katana-toss.gif)
+
+*Tossing the katana between hands: let go, and the other hand catches it (bout 225).*
+
+![On a dirt path at dusk, the katana goes back in its scabbard, the open right hand reaches to the hip, draws the tanto in a reverse grip and turns it forward](assets/tanto-reverse.gif)
+
+*Open hands, then the tanto drawn from the hip in a reverse grip (bout 224).*
+
+### Earlier (2026-11-21 to 2026-12-06)
 
 ![In Mushin's slowed time, Jin draw-cuts and dashes from one enemy to the next, cutting each down in turn](assets/mushin-chain.gif)
 
-*Mushin: L3 with the sword drawn toggles the focus; each draw-cut dashes Jin into the next
-enemy, a chain (bout 212).*
-
-![With the tanto in hand, the view blacks out, Jin is in front of the enemy and stabs him dead](assets/kage-kubi.gif)
-
-*Kage-Kubi, work in progress: with the tanto in your hand, a tap of the right stick click
-blinks Jin to the nearest enemy and stabs him (bout 217). Off by default: `kage_kubi.txt` in
-the game folder turns it on.*
-
-### Standoffs and Mushin (2026-12-04)
+*Mushin's first chain of draw-cut dashes (2026-12-06).*
 
 ![In a standoff at sunset, the enemy charges, time slows after the kick, and Jin's draw-cut from the scabbard cuts him down](assets/standoff-draw-cut.gif)
 
-*A standoff: the kick on the enemy's charge slows time, and the draw-cut from the scabbard
-ends it.*
-
-![In Mushin's slowed time, Jin draws the katana and the strike dashes him across the forest path into the enemy, who falls bleeding](assets/mushin-dash.gif)
-
-*Mushin: the world slowed to a tenth, and a hard swing dashes Jin into the enemy.*
-
-![Jin draws in Mushin's slowed time and dashes through the tall grass to cut down a swordsman](assets/mushin-dash-2.gif)
-
-*Mushin again, through the tall grass.*
-
-### The tanto (2026-12-04)
-
-![In a field of purple flowers, Jin's right hand reaches past the katana's hilt, closes on the tanto at his waist and draws it out of its sheath](assets/tanto-draw.gif)
-
-*Draw the tanto by hand: reach for it at your hip, grip and pull. The fingers close round
-its handle.*
-
-![Outside a farmhouse, a man runs at Jin, who thrusts the tanto into him; the man staggers back, comes again and is stabbed a second time](assets/tanto-stab.gif)
-
-*A real thrust with the tanto lands where the blade meets the body.*
-
-### The beach battle (2026-12-04)
-
-![On the beach at night, by a burning fire, Jin cuts through the Mongols one after another and sends one flying](assets/beach-finisher.gif)
-
-*The night battle on Komoda beach, cutting through the Mongols.*
-
-![On the burning beach, Jin blocks a samurai's swings with his katana, and sparks burst where the blades meet](assets/sparks.gif)
-
-*Blocks with the real blade on the burning beach, with sparks where the blades meet.*
-
-### Gadgets by hand (2026-12-03)
-
-Recorded in the right eye only: the mod tags each image with its eye, so the alternating eyes
-never mix. The gadgets are the game's own models, worn on Jin's body where the hand reaches
-for them, hidden behind his arms and lit by the scene around them.
+*A standoff, ended with a draw-cut from the scabbard (2026-12-04).*
 
 ![The right hand takes a kunai from the left forearm and throws it](assets/gadget-kunai.gif)
 
-*A kunai taken from the left forearm and thrown.*
-
-![In the middle of a fight, the right hand takes the gourd from the hip and lifts it to drink](assets/gadget-gourd-heal.gif)
-
-*The gourd from the hip, a drink to heal mid-fight.*
-
-![After an arrow, the right hand takes a sticky bomb from the chest and throws it, and the blast takes the enemy down](assets/gadget-sticky-bomb.gif)
-
-*A sticky bomb from the chest, thrown at an enemy.*
-
-![The right hand reaches over the shoulder for a smoke bomb and throws it, and smoke blooms](assets/gadget-smoke-bomb.gif)
-
-*A smoke bomb from over the shoulder.*
-
-![The bow is drawn and an arrow flies into an enemy](assets/bow-assisted-shot.gif)
-
-*A bow shot, helped a little onto the enemy (at most 4 degrees, sideways only).*
-
-### Combat
-
-![A spearman's thrust slides past at arm's length as Jin dodges by him, then the view rushes at the next enemy in a red blur](assets/perfect-dodge-dash-strike.gif)
-
-*A perfect dodge of a spearman's thrust, in the game's slow motion, then the dash strike
-(2026-12-03).*
-
-![The katana goes into an archer's chest face to face, the screen flashes red from another enemy's hit, and the blade comes up for the next ones](assets/finisher-archer.gif)
-
-*A finisher on an archer, then the katana comes up for the next enemies (2026-12-03).*
-
-![The katana goes down into an enemy lying by a stone lantern, then comes up as another enemy runs in along the path](assets/finisher-by-lantern.gif)
-
-*A finisher on an enemy by a stone lantern, with the next one already running in
-(2026-12-03).*
-
-![Under a tree, a spearman steps sideways out of the katana's path, and his thrust flashes the screen red](assets/spearman-sidestep.gif)
-
-![A spearman sidesteps the katana again and comes back at Jin](assets/spearman-sidestep-2.gif)
-
-*Spearmen step sideways out of the cut, then strike back (2026-12-03).*
-
-![Riding a black horse down a road, a hand reaches across to the hilt at the hip, draws the katana and holds it out to the side](assets/horse-sword-draw.gif)
-
-*Drawing the katana by hand in the saddle (2026-12-03).*
-
-![With the katana drawn, Jin rides at a red-armoured enemy and leaps from the saddle onto him, and the enemy ends up in the grass](assets/horse-leap-attack.gif)
-
-*A leap from the horse onto a red-armoured enemy (2026-12-03).*
-
-![A spearman closes in, and sparks fly where the katana meets his spear](assets/spear-clash-sparks.gif)
-
-*The combat update (2026-12-02): the real blade meets a spear, and the game makes its own
-clash, with sparks.*
-
-![A samurai's hit flashes the screen red, then his next swing meets the raised katana with sparks](assets/samurai-hit-then-block.gif)
-
-*Taking a hit, then blocking the next swing with the real blade (2026-12-02).*
-
-![Jin is hit and dies. The katana falls from his hand and lies in yellow leaves as the enemy walks up](assets/death.gif)
-
-*When Jin dies, his hand lets go of the katana (2026-12-01). It comes back after the
-load. The red flash and the text are the game's own.*
-
-![Drawing the katana with both hands, holding its hilt with both, sliding it back into the scabbard, taking real steps, touching a wall and riding](assets/progress.gif)
-
-*A two-handed draw, both hands on the hilt, putting the katana away, real steps with
-room scale, a hand on a wall, and riding (2026-12-01).*
+*Gadgets by hand: a kunai from the left forearm (2026-12-03).*
 
 ![Drawing the katana by hand, sticking it in the ground, dropping and pulling back both the katana and scabbard, and sliding the blade back in](assets/sword.gif)
 
-*Drawing the katana by hand, sticking it in the ground, dropping and pulling back the
-katana and scabbard, and sliding the blade back in (2026-11-30).*
+*The katana by hand: draw, stick in the ground, drop, pull back and sheathe (2026-11-30).*
+
+More clips:
+skills: [Kage-Kubi](assets/kage-kubi.gif) (12-06);
+Mushin: [dash](assets/mushin-dash.gif), [dash through the grass](assets/mushin-dash-2.gif) (12-04);
+the tanto: [draw](assets/tanto-draw.gif), [stab](assets/tanto-stab.gif) (12-04);
+the beach battle: [finisher](assets/beach-finisher.gif), [blocks with sparks](assets/sparks.gif) (12-04);
+gadgets: [gourd](assets/gadget-gourd-heal.gif), [sticky bomb](assets/gadget-sticky-bomb.gif),
+[smoke bomb](assets/gadget-smoke-bomb.gif), [bow](assets/bow-assisted-shot.gif) (12-03);
+combat: [perfect dodge and dash strike](assets/perfect-dodge-dash-strike.gif),
+[finisher on an archer](assets/finisher-archer.gif), [finisher by a lantern](assets/finisher-by-lantern.gif),
+[spearman sidesteps](assets/spearman-sidestep.gif) and [again](assets/spearman-sidestep-2.gif) (12-03),
+[spear clash](assets/spear-clash-sparks.gif), [hit then block](assets/samurai-hit-then-block.gif) (12-02),
+[death drops the katana](assets/death.gif), [two hands, room scale, riding](assets/progress.gif) (12-01);
+riding: [draw in the saddle](assets/horse-sword-draw.gif), [leap attack](assets/horse-leap-attack.gif) (12-03).
 
 Physical combat is unfinished: see the [current status](docs/STATUS.md).
 
