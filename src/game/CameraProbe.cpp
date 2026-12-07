@@ -230,6 +230,11 @@ foliage::EyeRecord g_foliageEyes[foliage::kEyeRecords];   // under g_foliageMute
 int g_foliageEyeAt = 0;                                    // under g_foliageMutex
 std::atomic<uint64_t> g_foliageLatchTick{0};
 std::atomic<uint64_t> g_foliageCentred{0}, g_foliageUncentred{0};
+foliage::MaskClock g_foliageClock;                         // under g_foliageMutex
+std::atomic<float> g_foliageBlendSeconds{foliage::kDefaultBlend};  // foliage.txt's blend
+std::atomic<float> g_foliageStill{foliage::kDefaultStill};         // foliage.txt's still
+std::atomic<float> g_foliageEdge{1.0f};                            // foliage.txt's edge
+std::atomic<bool> g_foliageMarkWanted{false};  // an L3 mark while riding (FoliageMark)
 std::atomic<float> g_foliageLodAdjust{NAN};  // LOD_ADJUST before the bushes layer, the last blend
 std::atomic<uint64_t> g_foliageBlendWrites{0};
 
@@ -1158,12 +1163,19 @@ double FoliageNow() {
 }
 
 // The ramps' values for the hooks. Once per stereo pair, at its left eye's pose, so both eyes
-// of a pair get the same scales; the control thread does it when no pose came for a while.
-void FoliageLatch() {
-    const double now = FoliageNow();
+// of a pair get the same scales; the control thread does it when no pose came for a while
+// (`view` null). The ramps run on the masked clock (FoliageLayers.h MaskClock): `view` is the
+// pair's centre pose (row 0 forward, row 3 the position in cm).
+void FoliageLatch(const float* view) {
+    const double real = FoliageNow();
     float v[foliage::kLayerCount] = {};
     {
         std::lock_guard lock(g_foliageMutex);
+        const double now =
+            view ? g_foliageClock.Update(real, &view[0], &view[12],
+                                         g_foliageBlendSeconds.load(std::memory_order_relaxed),
+                                         g_foliageStill.load(std::memory_order_relaxed))
+                 : g_foliageClock.Free(real);
         for (int l = 0; l < foliage::kLayerCount; ++l) v[l] = g_foliageRamps[l].Value(now);
     }
     g_grassScale.store(v[foliage::kGrass], std::memory_order_relaxed);
@@ -1192,6 +1204,7 @@ foliage::Latched FoliageLatched() {
     l.flowers = g_foliageFlowers.load(std::memory_order_relaxed);
     l.farScale = g_foliageFar.load(std::memory_order_relaxed);
     l.bushes = g_foliageBushes.load(std::memory_order_relaxed);
+    l.edge = g_foliageEdge.load(std::memory_order_relaxed);
     l.align = g_foliageAlign.load(std::memory_order_relaxed) &&
               g_foliageShaderK.load(std::memory_order_relaxed);
     return l;
@@ -17118,7 +17131,7 @@ bool PoseCutscene(SafetyHookContext& ctx, uintptr_t view, uint32_t site, uint64_
         std::memcpy(t_povPose, centre, sizeof(t_povPose));
     }
     if (rendered.pair == 0 || rendered.eye == 0) {
-        FoliageLatch();  // FoliageLayers.h, as in play
+        FoliageLatch(centre);  // FoliageLayers.h, as in play
     }
     if (rendered.pair != 0) {
         FoliageEye(rendered.pair, &t_povPose[12], &centre[12]);
@@ -17569,7 +17582,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         }
         // Foliage (FoliageLayers.h): the layers' scales once per pair, and where each eye is.
         if (rendered.pair == 0 || rendered.eye == 0) {
-            FoliageLatch();
+            FoliageLatch(centre);
         }
         if (rendered.pair != 0) {
             FoliageEye(rendered.pair, &t_pose[12], &centre[12]);
@@ -19684,12 +19697,14 @@ void PollSwordButtons(const wchar_t* name, const char* where, const horsesword::
 
 // foliage.txt's probe (FoliageLayers.h, docs/FOLIAGE-LOD.md): what the view's LOD rules are in
 // the headset, and where each grass range ends, with and without the layers. When anything moved
-// by more than 2%, at most every 5 s, and once a minute anyway.
+// by more than 2%, at most every 5 s, and once a minute anyway; and at once at an L3 mark while
+// riding (FoliageMark), with the ramps and the view's pace, so a pop can be matched to them.
 void FoliageProbe() {
     static uint64_t lastLog = 0;
     static float last[6] = {};
     const uint64_t tick = GetTickCount64();
-    if (tick - lastLog < 5000) {
+    const bool mark = g_foliageMarkWanted.exchange(false, std::memory_order_relaxed);
+    if (!mark && tick - lastLog < 5000) {
         return;
     }
     const uintptr_t view = g_lockedView.load(std::memory_order_relaxed);
@@ -19703,7 +19718,7 @@ void FoliageProbe() {
     const foliage::Latched l = FoliageLatched();
     const foliage::Distances d = foliage::Measure(s, tanV, l);
     const float now[6] = {tanV, s, lodAdjust, l.grass, l.flowers, l.farScale * 10.0f + l.bushes};
-    bool moved = tick - lastLog >= 60000;
+    bool moved = mark || tick - lastLog >= 60000;
     for (int i = 0; i < 6; ++i) {
         if (!(std::fabs(now[i] - last[i]) <= 0.02f * std::fabs(last[i]))) moved = true;
     }
@@ -19730,6 +19745,28 @@ void FoliageProbe() {
         calls ? static_cast<double>(tiles) / static_cast<double>(calls) : 0.0,
         static_cast<unsigned long long>(g_foliageCentred.load(std::memory_order_relaxed)),
         static_cast<unsigned long long>(g_foliageUncentred.load(std::memory_order_relaxed)));
+    // The view's pace (FoliageLayers.h MaskClock) and any ramp still moving.
+    float turn = 0.0f, pace = 1.0f;
+    unsigned long long cuts = 0;
+    char moving[160] = "";
+    {
+        std::lock_guard lock(g_foliageMutex);
+        const double clock = g_foliageClock.value();
+        turn = g_foliageClock.turn();
+        pace = g_foliageClock.TakePace();
+        cuts = static_cast<unsigned long long>(g_foliageClock.cuts());
+        int at = 0;
+        for (int i = 0; i < foliage::kLayerCount && at >= 0 && at < 120; ++i) {
+            const foliage::Ramp& r = g_foliageRamps[i];
+            if (r.Moving(clock)) {
+                at += std::snprintf(moving + at, sizeof(moving) - at, " %s %.2f->%.2f",
+                                    foliage::LayerName(i), r.from(), r.to());
+            }
+        }
+    }
+    Log("foliage: pace%s: the view turns %.0f deg/s; the ramps' clock ran at %.2f of real time "
+        "since the last probe; %llu cuts; moving:%s",
+        mark ? " (at an L3 mark while riding)" : "", turn, pace, cuts, moving[0] ? moving : " none");
 }
 
 void ControlThread() {
@@ -19859,8 +19896,15 @@ void ControlThread() {
         // `battle` (else steady_render.txt's grass cap), and the cap is lifted only after
         // foliage::kBattleHold s without one.
         static foliage::BattleHold foliageHold;
-        const double foliageNow = FoliageNow();
-        const bool foliageBig = foliageHold.Update(steadyBig, foliageNow);
+        const bool foliageBig = foliageHold.Update(steadyBig, FoliageNow());
+        // The ramps run on the masked clock (FoliageLayers.h MaskClock): a change goes at its
+        // blend's pace while the head turns, `still` s while the view holds still, at once at a
+        // cut.
+        double foliageNow = 0.0;
+        {
+            std::lock_guard lock(g_foliageMutex);
+            foliageNow = g_foliageClock.value();
+        }
         float foliageBlend = foliage::kDefaultBlend;
         {
             float detail = NAN;
@@ -19884,19 +19928,25 @@ void ControlThread() {
             }
             const foliage::Settings settings = foliage::Parse(text, have);
             foliageBlend = settings.blend;
+            g_foliageBlendSeconds.store(settings.blend, std::memory_order_relaxed);
+            g_foliageStill.store(settings.off ? 0.0f : settings.still, std::memory_order_relaxed);
             const float cap = std::isnan(settings.battle) ? steadyCaps.grass : settings.battle;
             const foliage::Targets targets = foliage::Cap(
                 foliage::Resolve(settings, detail, 1.0f), foliageBig, cap, foliage::kMost[foliage::kShadows]);
+            g_foliageEdge.store(targets.edge, std::memory_order_relaxed);
             static std::string lastText = "?";
             static bool lastHave = false;
             if (text != lastText || have != lastHave) {
                 lastText = text;
                 lastHave = have;
-                Log("foliage: %s; grass %.2f, flowers %.2f, far %.2f, bushes %.2f, blend %.1f s, "
-                    "battle cap %.2f, align %s, centre %s (hooks %d, shader factor %s)",
+                Log("foliage: %s; grass %.2f, flowers %.2f, far %.2f, bushes %.2f, blend %.1f s "
+                    "(%.0f s with the view still), edge %.2f, battle cap %.2f, align %s, centre %s "
+                    "(hooks %d, shader factor %s)",
                     !have ? "no foliage.txt (the defaults)" : settings.off ? "foliage.txt says off" : "foliage.txt",
                     targets.scale[foliage::kGrass], targets.scale[foliage::kFlowers],
-                    targets.scale[foliage::kFar], targets.scale[foliage::kBushes], settings.blend, cap,
+                    targets.scale[foliage::kFar], targets.scale[foliage::kBushes], settings.blend,
+                    settings.off ? settings.blend : std::fmax(settings.blend, settings.still),
+                    targets.edge, cap,
                     targets.align ? "on" : "off", targets.centre ? "on" : "off",
                     g_grassTileHook && g_grassDrawHook ? 1 : 0,
                     g_foliageShaderK.load() ? "as known" : "NOT as known: no align");
@@ -19910,8 +19960,9 @@ void ControlThread() {
                     started = g_foliageRamps[l].Retarget(targets.scale[l], foliageNow, foliageBlend);
                 }
                 if (started) {
-                    Log("foliage: layer %s scale %.2f -> %.2f over %.1f s%s", foliage::LayerName(l), from,
-                        targets.scale[l], foliageBlend, foliageBig ? " (a big battle)" : "");
+                    Log("foliage: layer %s scale %.2f -> %.2f over %.1f s of the view's pace%s",
+                        foliage::LayerName(l), from, targets.scale[l], foliageBlend,
+                        foliageBig ? " (a big battle)" : "");
                 }
                 if (started && l == foliage::kGrass) {
                     Log("grass: scale %.2f -> %.2f (hooks %d), and %llu tile and %llu draw calls "
@@ -19926,7 +19977,7 @@ void ControlThread() {
             g_foliageCentre.store(targets.centre, std::memory_order_relaxed);
             // No pose for a while (menus, the map): the control thread moves the ramps on.
             if (GetTickCount64() - g_foliageLatchTick.load(std::memory_order_relaxed) > 250) {
-                FoliageLatch();
+                FoliageLatch(nullptr);
             }
             FoliageProbe();
         }
@@ -20102,8 +20153,8 @@ void ControlThread() {
                     scale = ramp.Value(foliageNow);
                 }
                 if (started) {
-                    Log("foliage: layer shadows scale %.2f -> %.2f over %.1f s%s", from, target,
-                        foliageBlend, foliageBig ? " (a big battle)" : "");
+                    Log("foliage: layer shadows scale %.2f -> %.2f over %.1f s of the view's pace%s",
+                        from, target, foliageBlend, foliageBig ? " (a big battle)" : "");
                 }
             }
             float now = 0.0f;
@@ -22574,6 +22625,8 @@ bool TakeGadgetFallback(GadgetRelease* out) {
     --g_fallbackCount;
     return true;
 }
+
+void FoliageMark() { g_foliageMarkWanted.store(true, std::memory_order_relaxed); }
 
 int RenderedEye() {
     return g_cameraEye.load(std::memory_order_relaxed);

@@ -19,6 +19,7 @@
 #include "debug/AllFoes.h"
 #include "debug/DebugFormat.h"
 #include "game/AnimalKind.h"
+#include "game/CameraProbe.h"
 #include "game/GameMove.h"
 #include "game/RealHit.h"
 #include "platform/Probe.h"
@@ -342,8 +343,9 @@ const char* NameOf(uintptr_t who) {
 
 void WriteMiss(uint64_t press, uint32_t number, bool riding) {
     if (riding) {
-        Log("miss mark %u: L3 at %s while riding (the reins press it too): not a mark", number,
-            Clock(press).c_str());
+        Log("miss mark %u: L3 at %s while riding (the reins press it too): not a mark; the "
+            "foliage probe logs now", number, Clock(press).c_str());
+        camera::FoliageMark();  // a pop in the field: the grass layers' state (FOLIAGE-LOD.md)
         return;
     }
     static SwingSample images[SwingRing::kSize];

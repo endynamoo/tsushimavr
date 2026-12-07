@@ -69,6 +69,25 @@ inline constexpr float kDefaultBlend = 3.0f;  // s
 inline constexpr float kMostBlend = 30.0f;
 inline constexpr float kBattleHold = 5.0f;  // s without a big battle before the cap is lifted
 
+// The view's pace (MaskClock below). Every change's `blend` runs at full speed only while the
+// head turns fast or at a cut; while the view holds still it takes `still` seconds instead.
+// Bout 229: the battle cap's 3 s ramp drew the ring in by 17.6 m and the flower range by 35 m in
+// plain sight, and the owner marked it five times.
+inline constexpr float kDefaultStill = 20.0f;  // s
+inline constexpr float kMostStill = 120.0f;
+inline constexpr float kTurnSlow = 30.0f;      // deg/s: at or under it, the still pace
+inline constexpr float kTurnFast = 120.0f;     // deg/s: at or over it, the full pace
+inline constexpr float kCutCm = 300.0f;        // the view jumped this far in one pair: a cut
+inline constexpr float kCutDegrees = 45.0f;    // or turned this far
+inline constexpr double kNoViewSeconds = 0.25; // no view for this long: the full pace (menus)
+inline constexpr float kTurnSmoothing = 0.1f;  // s, the turn rate's low-pass
+
+// The morph's share of the ring (`edge`): 1 ends the morph where the tiles switch. If the shader
+// measures view depth (not read: [guess]), a blade at the side of the 109 degree view is nearer
+// in depth than in distance, so it is not yet morphed when its tile switches; an edge of
+// cos(the half FOV), about 0.6, would hide that switch too, at the cost of detail near the ring.
+inline constexpr float kLeastEdge = 0.4f;
+
 inline bool InRange(float v, float least, float most) { return v >= least && v <= most; }
 
 // foliage.txt. Words, one or more on a line, any order; unknown words are ignored.
@@ -80,6 +99,8 @@ struct Settings {
     float battle = NAN;  // the foliage layers' cap in a big battle; NAN: steady_render.txt's
     bool align = true;
     bool centre = true;
+    float still = kDefaultStill;  // s, a change's length while the view holds still
+    float edge = 1.0f;            // the morph's end, as a share of the ring
 };
 
 inline bool ReadNumber(const std::string& text, size_t& at, float& out) {
@@ -126,6 +147,10 @@ inline Settings Parse(const std::string& text, bool file = true) {
             if (ReadNumber(text, at, v) && InRange(v, 0.0f, kMostBlend)) s.blend = v;
         } else if (word == "battle") {
             if (ReadNumber(text, at, v) && InRange(v, 1.0f, 4.0f)) s.battle = v;
+        } else if (word == "still") {
+            if (ReadNumber(text, at, v) && InRange(v, 0.0f, kMostStill)) s.still = v;
+        } else if (word == "edge") {
+            if (ReadNumber(text, at, v) && InRange(v, kLeastEdge, 1.0f)) s.edge = v;
         } else if (word == "off") {
             s.off = true;
         } else if (word == "align" || word == "centre" || word == "center") {
@@ -144,6 +169,7 @@ struct Targets {
     float scale[kLayerCount] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
     bool align = false;
     bool centre = false;
+    float edge = 1.0f;
 };
 
 // `grassDetail`: grass_detail.txt's number, NAN without one. `shadow`: shadow_distance.txt's.
@@ -163,6 +189,7 @@ inline Targets Resolve(const Settings& s, float grassDetail, float shadow) {
     t.scale[kBushes] = std::isnan(s.scale[kBushes]) ? 1.0f : s.scale[kBushes];
     t.align = s.align;
     t.centre = s.centre;
+    t.edge = s.edge;
     return t;
 }
 
@@ -240,6 +267,101 @@ private:
     float dur_ = 0.0f;
 };
 
+// How fast the ramps' clock runs against real time, from the view's turn rate (deg/s):
+// blend / still while the view holds still, 1 while it turns fast, linear between. 1 when `still`
+// is not longer than `blend` (no masking), or `blend` is 0 (a step).
+inline float PaceFactor(float turn, float blend, float still) {
+    if (!(blend > 0.0f) || !(still > blend)) return 1.0f;
+    const float slow = blend / still;
+    if (!(turn > kTurnSlow)) return slow;  // NAN too
+    if (turn >= kTurnFast) return 1.0f;
+    const float u = (turn - kTurnSlow) / (kTurnFast - kTurnSlow);
+    return slow + (1.0f - slow) * u;
+}
+
+// The ramps' clock: real seconds, slowed while the view holds still, so a change of distance
+// happens mostly while the head turns, and at once at a cut (the view jumped). Updated once per
+// stereo pair with the pair's view (forward, a unit vector, and position in cm); Free() when
+// there is no view (menus, the map), at the full pace.
+class MaskClock {
+public:
+    double Update(double now, const float forward[3], const float pos[3], float blend,
+                  float still) {
+        const double dt = now - last_;
+        if (started_ && !(dt > 0.0)) return clock_;
+        if (!started_ || lostView_ || dt > kNoViewSeconds) {
+            // The first view, or the first after none for a while: the gap at the full pace.
+            if (last_ > 0.0 && dt > 0.0) clock_ += dt;
+            Start(now, forward, pos);
+            return clock_;
+        }
+        float dot = forward[0] * fwd_[0] + forward[1] * fwd_[1] + forward[2] * fwd_[2];
+        dot = dot > 1.0f ? 1.0f : (dot < -1.0f ? -1.0f : dot);
+        const float degrees = std::acos(dot) * 57.29578f;
+        const float dx = pos[0] - pos_[0], dy = pos[1] - pos_[1], dz = pos[2] - pos_[2];
+        const float cm = std::sqrt(dx * dx + dy * dy + dz * dz);
+        last_ = now;
+        for (int i = 0; i < 3; ++i) {
+            fwd_[i] = forward[i];
+            pos_[i] = pos[i];
+        }
+        if (!(degrees == degrees) || !(cm == cm)) return clock_;  // a bad view: hold
+        if (degrees >= kCutDegrees || cm >= kCutCm) {
+            ++cuts_;
+            clock_ += dt + (blend > 0.0f ? blend : 0.0f);  // finishes any change under way
+            return clock_;
+        }
+        const float rate = degrees / static_cast<float>(dt);
+        const float k = static_cast<float>(dt) / kTurnSmoothing;
+        turn_ += (rate - turn_) * (k > 1.0f ? 1.0f : k);
+        const float pace = PaceFactor(turn_, blend, still);
+        clock_ += dt * pace;
+        real_ += dt;
+        paced_ += dt * pace;
+        return clock_;
+    }
+
+    // No view (menus, the map): the clock runs at the full pace.
+    double Free(double now) {
+        if (last_ > 0.0 && now > last_) clock_ += now - last_;
+        if (now > last_) last_ = now;
+        lostView_ = true;
+        return clock_;
+    }
+
+    double value() const { return clock_; }
+    float turn() const { return turn_; }
+    uint64_t cuts() const { return cuts_; }
+    // How fast the clock ran against real time with a view (1: no masking), since the last call.
+    float TakePace() {
+        const float p = real_ > 0.0 ? static_cast<float>(paced_ / real_) : 1.0f;
+        real_ = paced_ = 0.0;
+        return p;
+    }
+
+private:
+    void Start(double now, const float forward[3], const float pos[3]) {
+        started_ = true;
+        lostView_ = false;
+        last_ = now;
+        turn_ = 0.0f;
+        for (int i = 0; i < 3; ++i) {
+            fwd_[i] = forward[i];
+            pos_[i] = pos[i];
+        }
+    }
+
+    bool started_ = false;
+    bool lostView_ = false;
+    double clock_ = 0.0;
+    double last_ = 0.0;
+    double real_ = 0.0, paced_ = 0.0;
+    float fwd_[3] = {1.0f, 0.0f, 0.0f};
+    float pos_[3] = {};
+    float turn_ = 0.0f;
+    uint64_t cuts_ = 0;
+};
+
 // The scales the hooks use, latched once per stereo pair.
 struct Latched {
     float grass = 1.0f;
@@ -247,6 +369,7 @@ struct Latched {
     float farScale = 1.0f;
     float bushes = 1.0f;
     bool align = false;
+    float edge = 1.0f;  // the morph's end, as a share of the ring
 };
 
 // The shader's factor that makes its ranges end where the CPU's rules do: tanV * k * s / boost
@@ -275,6 +398,8 @@ inline bool TileRules(float lanes[4], float& limit, const Latched& l) {
     return true;
 }
 
+inline float ValidEdge(float edge) { return InRange(edge, kLeastEdge, 1.0f) ? edge : 1.0f; }
+
 // The draw hook: the morph ramp (1000..1250) and the second range (500..2500). `s` is xmm9's
 // first lane, `tanV` the view's (+0x684), or 0 when it could not be read. Each range is left
 // alone when its values are not the expected ones.
@@ -283,7 +408,7 @@ inline void DrawRanges(float& fadeStart, float& fadeEnd, float& secondStart, flo
     const float boost = InRange(l.bushes, kLeast[kBushes], kMost[kBushes]) ? l.bushes : 1.0f;
     const float a = l.align ? AlignFactor(tanV, s, boost) : 1.0f;
     if (fadeStart == grass::kFadeStart && fadeEnd == grass::kFadeEnd) {
-        const float k = grass::ValidScale(l.grass) * a;
+        const float k = grass::ValidScale(l.grass) * a * ValidEdge(l.edge);
         fadeStart *= k;
         fadeEnd *= k;
     }
@@ -319,7 +444,7 @@ inline Distances Measure(float s, float tanV, const Latched& l) {
     const float farS = InRange(l.farScale, kLeast[kFar], kMost[kFar]) ? l.farScale : 1.0f;
     d.ring = grass::kFadeEnd * grass * base / 100.0f;
     d.farEnd = kFarEnd * farS * base / 100.0f;
-    d.morph = grass::kFadeEnd * grass * a / shader / 100.0f;
+    d.morph = grass::kFadeEnd * grass * a * ValidEdge(l.edge) / shader / 100.0f;
     d.second = kSecondEnd * flowers * a / shader / 100.0f;
     return d;
 }

@@ -246,7 +246,7 @@ built: taking the mask off by hand (HEADWEAR.md part 3).
 | Sun shadow distance (times the game's own) | `shadow_distance.txt` | 2 | 0.5 to 4 |
 | Detailed grass distance (times the game's own) | `grass_detail.txt` | 4 | 1 to 4 |
 | Grass and flower distances in the headset ([FOLIAGE-LOD.md](FOLIAGE-LOD.md)) | `foliage.txt` | layered and aligned (no file) | layered and aligned; detailed grass only, as before 2026-12-07; the game's own (`off`); other words are kept |
-| Steady performance: gameplay graphics in Jin's eyes during cutscenes ([STEADY-RENDER.md](STEADY-RENDER.md)) | `steady_render.txt` turns it on (on in the tested settings); `no_steady_render.txt` turns it off | on (tested settings) | its text: the shadow and grass caps in big story battles, `1 2` (each 1 to 4) |
+| Steady performance: gameplay graphics in Jin's eyes during cutscenes ([STEADY-RENDER.md](STEADY-RENDER.md)) | `steady_render.txt` turns it on (on in the tested settings); `no_steady_render.txt` turns it off | on (tested settings) | its text: the shadow and grass caps in big story battles, `1 3` (each 1 to 4) |
 | Menus, map and cutscenes on a big floating screen; the HUD floats in front of you (`docs/FLOATING-UI.md`) | `no_floating_ui.txt` turns it off | on | on or off; the screen's numbers in `floating_screen.txt` |
 | The HUD shows only its own pixels, copied before the game's UI pass (advanced; read at start) | `no_hud_split.txt` turns it off | on | on or off |
 | The HUD in front of you even with the floating UI off (advanced) | `hud.txt` turns it on | off | on or off; its numbers in the file, with or without the floating UI (`docs/STATUS.md`) |
