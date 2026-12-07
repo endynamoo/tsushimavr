@@ -17,6 +17,7 @@ cycle; each logs a line a headset test can read.
 | The force pull | `src/game/ForcePull.h` (`force_pull_selftest`) | `no_weapon_pull.txt` | `pull:` |
 | L3 for held weapons, the katana class's slide-up | `src/game/ThumbPress.h` (`thumb_press_selftest`) | none: the routing is unchanged | `l3:` |
 | W0: the truth at each take and release (logs only) | `src/game/ThrowRelease.h` (`throw_release_selftest`) | none: no behaviour | `weapon:`, `throw:` |
+| Sheathing by the hand's hold, not the grip button | `NativeDraw.h` (`native_draw_selftest` TestStickyInsert) | none (a regression fix) | `draw: the katana goes in held by` |
 | No sheathing in a block or a parry | `src/game/SheatheGuard.h`, `Tanto.h` (`sheathe_guard_selftest`) | `no_sheathe_guard.txt` | `tanto: sheathe refused:` |
 
 ## The force pull (one choice, by the aim, either hand)
@@ -150,3 +151,29 @@ the world is kept for the last 8 distinct samples (`weapon::HandHistory`, `Track
 **To read in the headset test:** toss each blade between the hands a few times. The `throw:`
 lines say how much the old filter lost against the hand's own motion, and the repeats share
 confirms the AER duplicate (about 50%).
+
+## Sheathing by the hand's hold, not the grip button (bout 227)
+
+**Why:** "I just tried to sheathe the katana, and I was expecting it to sheathe, and I wasn't
+able to do it. It was pretty janky." The log (12:33:29 to 12:33:31): the katana was in the hand
+with the right grip up (`draw: HELD hold=1/0 ... grips=1/0`), and at the mouth, in line, it was
+refused `NO-GRIP` (56 to 74 cm along, 2 to 7 cm off, 20 to 44 degrees). The gate asked for the
+grip button, not for the weapon being in the hand.
+
+**Now:** a weapon in the hand (`State::Held`, either hand: the left plays the hilt's part) passes
+the grip part of the gate whether its grip is pressed or not. Held without the grip, it goes in
+on the hand's hold (`stickyInsert`): it follows the hand in, and once it is deep enough (`kDeep`,
+as a let-go would need) it is put away; pulled back out it stays in the hand; pressing the grip
+on the way in makes it the usual gripped insert (put away when let go deep). The other gates are
+unchanged (not away yet, 24 cm off, the window along, the angle: 90 degrees with the scabbard in
+the left hand, the slow speed): bouts 160 to 171 had wider angles and the owner's "it will
+instantly sheath". The fumbling at 63 to 108 degrees came with `OFF` (22 to 34 cm off) as well.
+In a block or a parry, and 1.5 s after, the katana does not go in either (`SheatheGuard.h`, as
+for the tanto): `draw: sheathe refused: in a block/parry (the katana at the mouth in line, ...)`.
+
+**Log:** `draw: the katana goes in held by the right hand's hold, its grip not pressed: in once
+it is 39 cm out or less`.
+
+**To test in the headset:** with the katana held and the grip let go (when it stays in the hand),
+bring it to the mouth in line and push it in: it goes in. With the grip held, as before: let go
+when deep.

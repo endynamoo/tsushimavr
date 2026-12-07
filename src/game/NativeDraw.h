@@ -469,6 +469,9 @@ public:
         // A fight (roommove::InFight: the game's fight flag, or an enemy that attacked or was
         // hit within 8 s and 15 m): the put-away escape waits (bout 208, see HiltAtMouth).
         bool fight = false;
+        // In a block or a parry, or just after (SheatheGuard.h, the weapon system): neither the
+        // mouth nor the escape puts it away (Output guardRefused says so).
+        bool guard = false;
     };
     struct Output {
         State state = State::Unknown;
@@ -503,6 +506,11 @@ public:
         bool scabbardDropped = false;  // with the sword, if that is in it
         bool nearMouth = false;  // in his hand, with the blade pointing at the mouth
         int miss = 0;            // see Miss
+        // At the mouth in line in a block or a parry (Input guard): it would have gone in.
+        bool guardRefused = false;
+        // It goes in held by the hand's hold, the grip not pressed (bout 227): no letting go
+        // ends it, so it goes all the way in once it is deep enough (kDeep).
+        bool stickyInsert = false;
         Escape escape = Escape::None;  // the escape (kEscapeMs) fired in this image
         bool watchdog = false;         // the watchdog (kWatchdogMs) fired in this image
         State stalled = State::Unknown;  // and the state that had not moved
@@ -543,8 +551,14 @@ public:
             if (pressed && inReach_[side] && CanTake(side) && !hold_[side]) {
                 Take(side);
             }
-            if (!in.grip[side] || !known_[side] || !CanTake(side)) {
+            // Going in held by the hand's hold (no grip pressed, bout 227): the hand keeps it
+            // while it is seen; a press makes it the grip's again.
+            const bool sticky = side == 1 && stickyInsert_ && inserting_ && known_[1] && !in.grip[1];
+            if (!sticky && (!in.grip[side] || !known_[side] || !CanTake(side))) {
                 hold_[side] = false;
+            }
+            if (side == 1 && in.grip[1]) {
+                stickyInsert_ = false;
             }
             was_[side] = in.grip[side];
         }
@@ -723,6 +737,8 @@ public:
                          (state_ == State::Dropped && in.canPickUp && known_[1]);
         out.nearMouth = state_ == State::Held && nearMouth_;
         out.miss = out.nearMouth ? miss_ : 0;
+        out.guardRefused = guardRefused_ && state_ == State::Held;
+        out.stickyInsert = stickyInsert_ && inserting_;
         out.escape = escape_;
         out.watchdog = watchdog_;
         out.stalled = stalled_;
@@ -1259,7 +1275,10 @@ private:
         nearMouth_ = off <= 40.0f && along >= 30.0f && along <= kClear + 40.0f;
         // Wider than before (20 cm off, 50 in): the same day's misses were 16 to 25 cm off
         // and up to 56 cm in.
-        miss_ = (in.grip[1] ? 0 : kNoGrip) | (armed_ ? 0 : kNotAway) |
+        // The weapon in the hand by the hand's hold state, not the grip button (bout 227: a
+        // katana held with the grip let go was refused NO-GRIP at the mouth, in line). Enters
+        // is asked only while it is Held, by either hand (the left plays the hilt's part).
+        miss_ = (in.grip[1] || state_ == State::Held ? 0 : kNoGrip) | (armed_ ? 0 : kNotAway) |
                 (off <= 24.0f ? 0 : kTooFarOff) |
                 (along >= kClear - 58.0f && along <= kClear - 2.0f ? 0 : kTooFarOut) |
                 // Wider only with the left hand on the scabbard (bout 171: one-handed swings near
@@ -1352,6 +1371,9 @@ private:
         case State::Sliding:
             if (forced_ && hold_[1] && !inserting_) {
                 Hold();  // the escape's draw: the blade comes out by itself (Leave)
+            } else if (stickyInsert_ && inserting_ && hold_[1] && depth_ <= kDeep) {
+                state_ = State::Sheathed;  // held in without the grip: deep enough, it is in
+                Let();
             } else if (wasInserting && !hold_[1]) {
                 if (letGo && depth_ <= kDeep) {
                     state_ = State::Sheathed;
@@ -1375,9 +1397,15 @@ private:
             // The hand has to have left the hilt's place first: just drawn by the escape, it is
             // still there, and holding still must not put it back.
             away_ = away_ || (known_[1] && !HandAtHome());
-            if (Enters(in)) {
+            guardRefused_ = false;
+            if (Enters(in) && !in.guard) {
                 Insert();
-            } else if (Waited(HiltAtMouth(in) && away_, in.now, &sheatheSince_)) {
+                // Held by the hand's hold, the grip not pressed: it goes in on that (bout 227).
+                stickyInsert_ = !in.grip[1];
+            } else if (in.guard && miss_ == 0 && nearMouth_) {
+                guardRefused_ = true;  // a block or a parry: never put away (SheatheGuard.h)
+                sheatheSince_ = 0;
+            } else if (Waited(!in.guard && HiltAtMouth(in) && away_, in.now, &sheatheSince_)) {
                 state_ = State::Sheathed;  // the escape: put away whatever the gates say
                 Let();
                 escape_ = Escape::Sheathe;
@@ -1576,7 +1604,7 @@ private:
 
     // Lets go of the handle. The left hand keeps the scabbard while its grip is held.
     void Let() {
-        hold_[1] = thumb_ = loose_ = inserting_ = letGo_ = pushedIn_ = false;
+        hold_[1] = thumb_ = loose_ = inserting_ = letGo_ = pushedIn_ = stickyInsert_ = false;
     }
 
     State state_ = State::Unknown;
@@ -1619,6 +1647,8 @@ private:
     // The blade points into the scabbard: turned less than 90 degrees from its line, so that
     // its tip, not its back or its hilt, is toward the mouth. Enters sets it in each image.
     bool pointsIn_ = false;
+    bool stickyInsert_ = false;   // going in held by the hand's hold, no grip (bout 227)
+    bool guardRefused_ = false;   // at the mouth in a block or a parry, refused
     static constexpr float kPointsIn = 0.0f;  // cos 90 degrees
     bool armed_ = false;      // the sword has been away from the mouth since it was drawn
     // The blade's place against the scabbard one image ago, and since when it has been slow.

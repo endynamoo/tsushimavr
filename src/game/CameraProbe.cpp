@@ -2379,6 +2379,18 @@ void TrackThrowHands(const float root[16]) {
     }
 }
 
+// Seconds since Jin last guarded (SheatheGuard.h): LB down for the game, its last press or
+// release, or a blade meeting an attack. NAN when never.
+float SinceGuardNow() {
+    blockhit::Met met;
+    float metAge = -1.0f;
+    if (!blockhit::Last(&met, &metAge)) {
+        metAge = -1.0f;
+    }
+    return weapon::SinceGuard(GetTickCount64(), input::LeftShoulderDown(), input::LastLeftShoulderUp(),
+                              input::LastGuardPress(), input::LastGuardWasDodge(), metAge);
+}
+
 // W0 of the weapon system (docs/WEAPON-SYSTEM.md): what a release would have been from the
 // hand's real motion, beside what it is. `filter` the wrist's 40 ms filter (HandSpeed), `shown`
 // the shown blade's spin (HandSpin), `place` the weapon's frame (the world's), `balance` its
@@ -2562,6 +2574,9 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     in.asked = xr::StowAsked();
     in.gameMove = HeroInFinisher();  // the game's animation has the blade: no sheathing
     in.fight = roommove::InFight();  // no put-away escape in a fight (bout 208)
+    // No sheathing in a block or a parry (SheatheGuard.h), as for the tanto.
+    const float sinceGuard = SinceGuardNow();
+    in.guard = g_sheatheGuard.load(std::memory_order_relaxed) && weapon::InGuard(sinceGuard);
     in.curve = g_swordCurve.load(std::memory_order_relaxed);
     in.aim = g_anchors.load(std::memory_order_relaxed);
     in.anchors = g_anchors.load(std::memory_order_relaxed);
@@ -2904,6 +2919,21 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         g_katanaSide.store(katanaSide, std::memory_order_relaxed);
     }
     nativedraw::SwordDraw::Output out = sword.Update(in);
+    {
+        static uint64_t refusedSaid = 0;
+        if (out.guardRefused && in.now - refusedSaid >= 1000) {
+            refusedSaid = in.now;
+            Log("draw: sheathe refused: in a block/parry (the katana at the mouth in line, %.2f s "
+                "since the guard): the gesture works again after it", sinceGuard);
+        }
+        static bool stickyWas = false;
+        if (out.stickyInsert && !stickyWas) {
+            Log("draw: the katana goes in held by the %s hand's hold, its grip not pressed: in "
+                "once it is %.0f cm out or less", dualwield::SideName(g_katanaSide.load(std::memory_order_relaxed)),
+                nativedraw::kDeep);
+        }
+        stickyWas = out.stickyInsert;
+    }
     {
         standoff::Hands hands;
         hands.known = out.state != State::Unknown;
@@ -5914,17 +5944,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     // while LB is down for the game, or the blade met an attack, and kGuardHold after; and a
     // tanto in the hand that the katana comes onto the joint of moves to its spare joint.
     const bool sheatheGuard = g_sheatheGuard.load(std::memory_order_relaxed);
-    float sinceGuard = NAN;
-    {
-        blockhit::Met met;
-        float metAge = -1.0f;
-        if (!blockhit::Last(&met, &metAge)) {
-            metAge = -1.0f;
-        }
-        sinceGuard = weapon::SinceGuard(GetTickCount64(), input::LeftShoulderDown(),
-                                        input::LastLeftShoulderUp(), input::LastGuardPress(),
-                                        input::LastGuardWasDodge(), metAge);
-    }
+    const float sinceGuard = SinceGuardNow();
     const bool tantoInHand = blade.state() == State::Held || blade.state() == State::Sliding ||
                              blade.state() == State::Inserting;
     const bool guarding = weapon::InGuard(sinceGuard);

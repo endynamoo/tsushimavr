@@ -433,6 +433,94 @@ void Blade(Player* p, float out, float tilt, float off) {
     p->in.bladeValid = true;
 }
 
+// Bout 227: "I just tried to sheathe the katana [...] I wasn't able to do it." It was held
+// with the grip let go (draw: HELD hold=0/0), and the mouth refused it NO-GRIP. The weapon
+// in the hand by its hold state goes in, without the grip: brought to the mouth in line, and
+// pushed in deep enough, it is put away. Pulled back out, it stays in the hand. In a block or
+// a parry it does not go in (SheatheGuard.h).
+void StickyHeld(Player* p) {
+    DrawIt(p);
+    Blade(p, 130.0f, 0.0f, 0.0f);
+    p->Run(200);
+    // The grip let go while the hand was lost: it stays in the hand, held by its hold.
+    p->in.valid[1] = false;
+    p->Run(500);
+    p->in.grip[1] = false;
+    p->Run(50);
+    p->in.valid[1] = true;
+    p->Run(50);
+    Check("sticky: held with the grip let go", p->out.state == State::Held && !p->out.hold[1]);
+}
+
+void TestStickyInsert() {
+    {
+        Player p;
+        StickyHeld(&p);
+        Blade(&p, 80.0f, 0.0f, 0.0f);
+        for (int i = 0; i < 20 && p.out.state != State::Sliding; ++i) {
+            p.Once();
+        }
+        Check("sticky: at the mouth in line, it goes in without the grip",
+              p.out.state == State::Sliding && p.out.inserting && p.out.stickyInsert);
+        Check("sticky: no NO-GRIP", (p.out.miss & kNoGrip) == 0);
+        for (float out = 80.0f; out > 3.0f && p.out.state == State::Sliding; out -= 1.0f) {
+            Blade(&p, out, 0.0f, 0.0f);
+            p.Once();
+        }
+        Check("sticky: pushed in deep enough, it is put away", p.out.state == State::Sheathed);
+    }
+    {
+        // Pulled back out instead: in the hand again.
+        Player p;
+        StickyHeld(&p);
+        Blade(&p, 80.0f, 0.0f, 0.0f);
+        for (int i = 0; i < 20 && p.out.state != State::Sliding; ++i) {
+            p.Once();
+        }
+        for (float out = 80.0f; out < 140.0f && p.out.state == State::Sliding; out += 2.0f) {
+            Blade(&p, out, 0.0f, 0.0f);
+            p.Once();
+        }
+        Check("sticky: pulled back out, it stays in the hand", p.out.state == State::Held);
+    }
+    {
+        // In a block or a parry: refused, then in once the guard is over.
+        Player p;
+        StickyHeld(&p);
+        p.in.guard = true;
+        Blade(&p, 80.0f, 0.0f, 0.0f);
+        bool refused = false;
+        for (int i = 0; i < 40; ++i) {
+            p.Once();
+            refused = refused || p.out.guardRefused;
+        }
+        Check("guard: at the mouth in a block, it stays in the hand",
+              p.out.state == State::Held && refused);
+        p.in.guard = false;
+        for (int i = 0; i < 20 && p.out.state != State::Sliding; ++i) {
+            p.Once();
+        }
+        Check("guard: over, it goes in", p.out.state == State::Sliding && p.out.inserting);
+    }
+    {
+        // With the grip held, as before: not put away while it is gripped.
+        Player p;
+        DrawIt(&p);
+        Blade(&p, 130.0f, 0.0f, 0.0f);
+        p.Run(200);
+        Blade(&p, 80.0f, 0.0f, 0.0f);
+        for (int i = 0; i < 20 && p.out.state != State::Sliding; ++i) {
+            p.Once();
+        }
+        Check("gripped: goes in, not sticky", p.out.state == State::Sliding && !p.out.stickyInsert);
+        for (float out = 80.0f; out > 3.0f && p.out.state == State::Sliding; out -= 1.0f) {
+            Blade(&p, out, 0.0f, 0.0f);
+            p.Once();
+        }
+        Check("gripped: not put away while it is gripped", p.out.state == State::Sliding);
+    }
+}
+
 void TestInsert() {
     for (const float tilt : {-0.8f, 0.0f, 0.5f, 0.9f}) {
         Player p;
@@ -1232,7 +1320,8 @@ void TestShowTarget() {
     p.Run(50);
     p.in.valid[1] = true;
     p.Run(50);
-    Check("target: not without the grip", p.out.state == State::Held && !shows(p));
+    // Bout 227: a blade in the hand by its hold goes in without the grip, so it shows.
+    Check("target: held without the grip, it shows", p.out.state == State::Held && shows(p));
     p.in.grip[1] = true;
     Blade(&p, 75.0f, 0.4f, 0.0f);
     p.Once();
@@ -3779,6 +3868,7 @@ int main() {
     TestTwoHands();
     TestButter();
     TestInsert();
+    TestStickyInsert();
     TestHeldBeside();
     TestStraight();
     TestAttached();
