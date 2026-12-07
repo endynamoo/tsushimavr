@@ -459,29 +459,105 @@ off identity, P20/P21 small and changing), that `+0x430` is exactly slot 43's pr
    product` near 1e-6, then `probe window done`, then a `probe 10 s:` line every 10 s.
 3. Any `NOT found` or `NOT installed`: send the log; the game ran as before.
 
-## B5. Phase 2: the second render (`on`)
+## B5. Phase 2: the second render (`on`), built, not run yet
 
-See B6 for what is built; the plan in the order the spec found mattered, in our words:
+`native_stereo.txt` with `on` (instead of `probe`) at game start; the probe's lines come too.
+Everything below is checked at start in the tick's own bytes (`CheckPlan`: 67 calls with their
+targets, arguments, `edx` values and contexts, 6 history stamps where the game compares them,
+the scheduler's counters, the grass release), **only on the pinned build**; any difference:
+`sync stereo: the second render NOT available: <step> (<why>)` and `on` only probes.
+`sync_stereo_selftest` runs the same check on the exe (67 steps found, and a moved call refused
+by its name).
 
-1. **First gate**: in a 3D world, after frame end returns, freeze the clock, run frame begin and
-   the render half again with the SAME camera; success is an unchanged picture, two presents per
-   tick, no hang for 10 minutes. Abort the second render (keep the first) when the job
-   scheduler still has jobs, or a check fails.
-2. **Between the eyes**: rewind the history stamps that equal the frame counter to counter - 1
-   (AA object `+0x338AF90` +0x1C008/+0x1C00C/+0x1C010, `+0x14AD820`, `+0x33C8CEC`,
-   `+0x3503698` [spec]); run the three tail calls; restore the values the first render used up
-   (view constants `+0x34B73D0` +0x2E8/+0x3270/+0x3318, `+0x1EF1370`, `+0x1EF13B0` [spec]).
-3. **Not shared**: the right render's own instance streams (AA object +0x1D4B0, 24 pointers by
-   parity) and shadow/light buffers (`+0x33C8010`), or a wait for the left eye's GPU work; the
-   grass buffers' release (`+0x79ACD0` at the end of frame end) deferred to the right render's
-   frame end; the particle step `+0x74E5F0` left out; the cut word mirrored; object fades
-   replayed, not advanced [spec].
-4. **The right eye**: the fold of B3 at `+0x807010`; the image recorded as the pair's right eye
-   for the headset (today's matched-pair path in `CameraProbe.cpp`/`HeadTracking.cpp`).
-5. **Per-eye history**: previous-camera fields banked per eye at store previous and put back
-   before the temporal update; per-eye TAA, shadow-mask, fog and screen-effect histories;
-   per-eye CPU occlusion. Then the right eye's sky query, fog rays and particle light planes.
-6. **Size and pace**: the headset's per-eye size, the game capped to the headset's rate.
+What runs, after the tick's frame end returns (`+0x4C5081`), on the game's thread, only in a 3D
+world, with the main camera found:
+
+1. **Not now**: if the job scheduler (`+0x1A1F850`) has made more jobs (`+0x2B5C60`) than it
+   finished (`+0x2B5C64`) [static: step 46 `+0x4DBAA0` waits on exactly these], the second
+   render is skipped this tick (counted as `skipped ... (jobs still running)`).
+2. **The clock frozen** (`+0x149EDF0`, read in Clock_Update `+0x56EE80` [static]): real dt
+   [0] = 1e-4, game dts [2] [6] [14] = 0, [10] = [12] x 1e-4 (not 0: the tick's "time moves"
+   test, `ucomiss [+0x149EE18], 0`, gates store previous and four `+0x59E160` calls), the
+   particles' step [18] = [20] x 1e-4; the six restored afterwards.
+3. **History stamps** that equal the frame counter set to counter - 1 (each found where the game
+   compares it with counter - 1 [static]): lighting `+0x14AD820` (`+0x63D33E`), shadow mask
+   `+0x33C8CEC` (`+0x65F705`), screen effect `+0x3503698` (`+0xAF9882`), AA object `+0x338AF90`
+   +0x1C008/+0x1C00C/+0x1C010 (`+0xAF7D2D`, `+0x614B4E`).
+4. **The camera cut** of the first render (read at its temporal update) written again when the
+   second has none.
+5. **Each eye's previous camera** (ours, from the spec's "eye chain"): what each eye's render left
+   in the camera (+0x100, +0x140, +0x430, +0x470, +0x550, +0x670) is kept, and written as the
+   previous camera (+0x180, +0x1C0, +0x380, +0x3C0, +0x560, +0x674: what store previous would
+   write) at the entry of that eye's temporal update. So TAA, motion vectors and the grass/tree
+   wind measure each eye against its own last image. Dropped across menus, loading and a change
+   of mode; a change of mode also raises a camera cut (word >= 1, byte 1, as set cut does).
+6. **The calls**: the three tail calls between the eyes (`+0x59F850(game, 0)`, `+0x605C30`,
+   `+0x7C7DF0(+0x34D5FA0)`), frame begin (render frame, 3), the prep block the tick runs when no
+   simulation step was taken (`+0x4C4CA0`..; its audio call `+0x5B2E00(+0x20B6AD0)` left out),
+   then the render half from `+0x4C4D11` to frame end (53 calls; the particle step `+0x74E5F0`
+   left out unless `particles=1`; step 44 only when `[+0x33B09C0]` is set; step 54 only in a 3D
+   world). Each is the tick's own call with its own arguments. A fault in any of them: logged by
+   name, the second render off for the rest of the run, the first goes on.
+7. **The grass buffers**: frame end's last call (`+0x79ACD0(+0x34CB3A0)`, releases +0x98 and
+   +0xB8 through `+0x7E23A0` [static]) is skipped in the first render's frame end (a mid hook at
+   `+0x577A54` sets rip to `+0x577A60`, only when frame end was called by the tick and a second
+   render is wanted) and made by the second's; if the second does not run, the mod makes it.
+8. **The eyes**: without `eyes=1` (the default, **the first gate**) the second render uses the
+   same camera, and the camera hook makes no matched pairs while it runs (one view per tick):
+   success is an unchanged picture with two presents per tick. With `eyes=1` each tick is a whole
+   pair: the camera hook poses the left eye (as the matched pairs do, a new pair every tick), the
+   second render's slot 43 calls get the offset folded in (B3) at `+0x807010`'s entry, and the
+   pair's right-eye view (head = the right eye of the same sample) is recorded for the second
+   image (`camera::RecordSecondEye`, keyed one present after the left), so the headset's
+   matched-pair path shows the two images as one pair.
+
+Log lines: `sync stereo: the second render's 67 calls and checks found (...)`, at the first
+`the second render ran for the first time (frame N, 67 calls, X ms, the same camera as the
+first | the right eye folded in)`, every 10 s `second render 10 s: ran N (avg X ms, worst Y
+ms on the game's thread), skipped M (jobs still running)`, and on a fault `FAULTED in call
+<name>; it is off for this run`.
+
+### Test of the first gate (for the owner)
+
+1. `native_stereo.txt` with one line `on`; no `stereo_on.txt` needed (pairs are off while it
+   runs). Start from the launcher, load a save outdoors.
+2. Look for the lines above. Then 10 minutes of play: walk, ride, a fight, open the map and a
+   menu, a cutscene. Success: the picture as without the file (no flicker, no smear, grass and
+   shadows steady), no hang, `ran` close to the frame count each 10 s, `skipped` small.
+3. Compare frame rate and `avg ms` with `probe` (the second render's CPU cost) and the GPU time.
+4. Only then `eyes=1` on a second line (live: the file is read twice a second): depth should
+   appear, both eyes from one moment. Expect wrong things listed in B6.
+
+## B6. What remains (in order)
+
+- **Not run in the game at all yet.** The first gate decides whether the call list is complete:
+  the spec's order of findings says hangs and crashes came first from repeating the wrong calls.
+  The prep block's role is our reading of the tick (the spec names it but does not list it).
+- **Shared CPU-written buffers** [spec, not verified by us]: the AA object's instance streams
+  (+0x1D4B0, 24 pointers by parity) and the shadow/light buffers (`+0x33C8010`) can be
+  overwritten by the second render before the GPU drew the first. Frame end flips the render
+  frame's parity words (`+0x149F3F0` +8 and +0xC [static]), so the two renders may already use
+  different halves; whether the streams follow that parity or the frame counter is not known.
+  The spec's fix: the right render's own 2 x 12 streams and its own two buffers (engine
+  constructor `+0x7E2340`, allocator `+0x7E2A20`), or a wait for the left eye's GPU fence.
+- **The used-up values** [spec]: view constants `+0x34B73D0` +0x2E8/+0x3270/+0x3318 and
+  `+0x1EF1370`/`+0x1EF13B0`, banked at the first frame begin and restored before the second: not
+  done (no direct reference to the last two found in the code; their sizes not known).
+- **Skinning not ready** (`+0x1EF2340`): the spec skips the second render then; not done.
+- **The right eye's geometry fixes** [spec]: the sky's celestial query projects a unit quad with
+  +0x430 (with the fold it can fall behind the eye: no sun or moon in the right eye), fog builds
+  rays without the origin (bent fog in the right eye), particle light planes are the left's,
+  object fades snap (the fade word's frame stamp), CPU occlusion uses the other eye's depth.
+- **Per-eye histories in the passes**: TAA history texture (AA_Resolve `+0x615010`), shadow mask,
+  volumetric fog, screen effect: today both eyes' passes share one history texture, so with
+  `eyes=1` the right eye blends the left's image (ghosting) even though the cameras are banked.
+- **The per-eye projection**: the off-axis frustum (`EyeProjection`) is ready but not written;
+  today both eyes use the game's symmetric frustum widened to cover both (correct, wasteful).
+- **Size and pace**: render at the headset's per-eye size, cap the game to the headset's rate
+  (one tick per pair), a hang guard for the next start.
+- **Present keying**: the right eye's record is keyed one present after the left's; if presents
+  ever come out of step with ticks, an image can get the other eye's pose (the spec keys by the
+  engine's frame id in its Present wrapper `+0x434AC0`).
 
 ## Sources
 

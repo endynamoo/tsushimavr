@@ -339,6 +339,57 @@ void TestMath() {
     Check("union tangents", Near(tanH, 1.0f) && Near(tanV, 1.1f));
 }
 
+// --- Phase 2's pure parts -------------------------------------------------------------------
+
+void TestSecondRender() {
+    float c[kClockFloats];
+    for (int i = 0; i < kClockFloats; ++i) c[i] = 1.0f + i;
+    c[0] = 0.011f;
+    c[12] = 0.5f;
+    c[20] = 2.0f;
+    FreezeClock(c);
+    Check("clock: real dt tiny", Near(c[0], 1.0e-4f, 1.0e-9f));
+    Check("clock: game dts zero", c[2] == 0.0f && c[6] == 0.0f && c[14] == 0.0f);
+    Check("clock: the tick's test still sees time move", c[10] != 0.0f &&
+                                                              Near(c[10], 0.5e-4f, 1.0e-9f));
+    Check("clock: the particles' step tiny", Near(c[18], 2.0e-4f, 1.0e-9f));
+    Check("clock: the rest untouched", c[1] == 2.0f && c[12] == 0.5f && c[20] == 2.0f);
+    bool frozenOnly = true;
+    for (int i = 0; i < kClockFloats; ++i) {
+        bool listed = false;
+        for (const int k : kFrozenIndices) listed = listed || k == i;
+        const bool changed = !(i == 0 || i == 2 || i == 6 || i == 10 || i == 14 || i == 18);
+        frozenOnly = frozenOnly && (listed != changed);
+    }
+    Check("clock: the restored indices are the frozen ones", frozenOnly);
+    Check("stamp: this frame back to the last", RewoundStamp(500, 500) == 499);
+    Check("stamp: older ones left", RewoundStamp(498, 500) == 498 && RewoundStamp(0, 500) == 0);
+    int steps = 0, timed = 0, particles = 0, audio = 0, loaded = 0, context = 0;
+    for (const Step& st : kRenderSteps) {
+        ++steps;
+        timed += (st.flags & kTimeMoves) ? 1 : 0;
+        particles += (st.flags & kParticles) ? 1 : 0;
+        loaded += (st.flags & kLoadArg) ? 1 : 0;
+        context += st.ctxAt ? 1 : 0;
+    }
+    for (const Step& st : kPrepSteps) audio += (st.flags & kAudio) ? 1 : 0;
+    Check("steps: 53 in the render half", steps == 53);
+    Check("steps: 7 only while time moves", timed == 7);
+    Check("steps: one particle step, one audio call", particles == 1 && audio == 1);
+    Check("steps: one loaded argument, five contexts", loaded == 1 && context == 5);
+    Check("steps: frame view and frame end there",
+          std::strcmp(kRenderSteps[33].name, "36 frame view") == 0 &&
+              kRenderSteps[std::size(kRenderSteps) - 1].target == kFrameEnd);
+    bool ordered = true;
+    for (size_t i = 1; i < std::size(kRenderSteps); ++i) {
+        ordered = ordered && kRenderSteps[i].call > kRenderSteps[i - 1].call;
+    }
+    for (size_t i = 1; i < std::size(kPrepSteps); ++i) {
+        ordered = ordered && kPrepSteps[i].call > kPrepSteps[i - 1].call;
+    }
+    Check("steps: in the tick's order", ordered && kPrepSteps[9].call < kRenderSteps[0].call);
+}
+
 // --- 4. The game's exe --------------------------------------------------------------------------
 
 struct Text {
@@ -409,7 +460,21 @@ void TestGame(const std::string& path) {
             }
         }
     }
+    const Plan plan = CheckPlan(f, fetch);
+    // The same with one call's target moved: the plan names that step.
+    std::vector<uint8_t> copy(text.data, text.data + text.size);
+    const auto fetchCopy = [&](uint32_t rva, size_t size) -> const uint8_t* {
+        if (rva < text.rva || rva + size > text.rva + text.size) return nullptr;
+        return copy.data() + (rva - text.rva);
+    };
+    const uint32_t frameView = kRenderSteps[33].call;
+    if (frameView + 5 <= text.rva + text.size && frameView >= text.rva) copy[frameView - text.rva + 1] ^= 0x10;
+    const Plan broken = CheckPlan(f, fetchCopy);
     if (pinned) {
+        Check("pinned exe: the second render's plan", plan.ok && plan.steps == 67);
+        Check("pinned exe: a moved call refused by name",
+              !broken.ok && std::strcmp(broken.failed, "36 frame view") == 0 &&
+                  std::strcmp(broken.why, "the call") == 0);
         Check("pinned exe: every place at its offset", f.AllOk() && found == kTargets);
         Check("pinned exe: the code's globals", f.frameCounter == kFrameCounter &&
                                                     f.renderFrame == kRenderFrame &&
@@ -421,6 +486,8 @@ void TestGame(const std::string& path) {
         Check("pinned exe: each signature once, at its place",
               signatures == static_cast<int>(std::size(names)) && atPlace == signatures);
     }
+    std::printf("game exe: the second render's plan %s (%d steps%s%s)\n", plan.ok ? "ok" : "NOT ok",
+                plan.steps, plan.ok ? "" : ", failed at ", plan.ok ? "" : plan.failed);
     std::printf("game exe (%s build): %d of %d places at their offsets, links %s, frame counter "
                 "+0x%X, render frame +0x%X, the game +0x%X, world mode +0x%X; %d of %d "
                 "signatures once at their place\n",
@@ -435,6 +502,7 @@ int main(int argc, char** argv) {
     TestSwitch();
     TestPlaces();
     TestMath();
+    TestSecondRender();
     std::string exe = argc > 1 ? argv[1] : "";
     if (exe.empty()) {
         const char* env = std::getenv("TSUSHIMAVR_GAME_EXE");

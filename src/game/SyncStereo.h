@@ -437,6 +437,298 @@ Found Follow(const uint32_t (&places)[kTargets], Fetch&& fetch) {
     return f;
 }
 
+// --- Phase 2: the second render's calls ---------------------------------------------------------
+// Each is a call the tick itself makes, at a fixed place in it, with the argument the tick gives
+// it. Every one is checked in the tick's own bytes (the call's target, the `lea rcx` global, the
+// `edx` value, the `rdx` context) and only the pinned build's values are accepted: on another
+// build `on` stays off (the probe still works).
+
+inline constexpr uint32_t kContext = 0x1A28AC0;  // the current context (rdx of some calls)
+
+enum class Edx : uint8_t { None, Imm32, Zero, Dl };
+enum StepFlag : uint8_t {
+    kTimeMoves = 1,   // the tick runs it only while the clock's +0x28 (c[10]) is not 0
+    kParticles = 2,   // the particle step: left out unless particles=1 (one simulation a pair)
+    kAudio = 4,       // an audio call: never repeated
+    kWorld3d = 8,     // the tick runs it only in a 3D world (the world's mode 2 and up)
+    kLoadArg = 16,    // rcx = [global] (mov, not lea), and the call is skipped when it is 0
+};
+
+struct Step {
+    const char* name;
+    uint32_t call;    // the E8 (pinned)
+    uint32_t target;  // what it calls (pinned)
+    uint32_t argAt;   // the lea rcx (or mov rcx) before it, 0 = no argument
+    uint32_t arg;     // its global (pinned)
+    Edx edx;
+    uint32_t edxAt;
+    uint32_t edxValue;
+    uint32_t ctxAt;   // a mov rdx, [context] before it, 0 = none
+    uint8_t flags;
+};
+
+// Frame begin, as the tick calls it after the simulation.
+inline constexpr Step kBeginStep = {"frame begin", 0x4C49B7, kFrameBegin, 0x4C49B0, kRenderFrame,
+                                    Edx::Imm32, 0x4C49AB, 3, 0, 0};
+
+// The block the tick runs between the simulation and the render half when no simulation step
+// was taken this frame (bl = 0) and the clock's +0x28 is not 0 (+0x4C4CA0..+0x4C4D11).
+inline constexpr Step kPrepSteps[] = {
+    {"prep 1", 0x4C4CA7, 0x5A1610, 0x4C4CA0, kGameObject, Edx::None, 0, 0, 0, 0},
+    {"prep 2 (audio)", 0x4C4CB3, 0x5B2E00, 0x4C4CAC, 0x20B6AD0, Edx::None, 0, 0, 0, kAudio},
+    {"prep 3", 0x4C4CB8, 0x576250, 0, 0, Edx::None, 0, 0, 0, 0},
+    {"prep 4", 0x4C4CBD, 0x717FC0, 0, 0, Edx::None, 0, 0, 0, 0},
+    {"prep 5", 0x4C4CC9, 0x5A1610, 0x4C4CC2, kGameObject, Edx::None, 0, 0, 0, 0},
+    {"prep 6", 0x4C4CD7, 0x59CA60, 0x4C4CD0, kGameObject, Edx::Zero, 0x4C4CCE, 0, 0, 0},
+    {"prep 7", 0x4C4CE3, 0x7266D0, 0x4C4CDC, 0x3497D88, Edx::None, 0, 0, 0, 0},
+    {"prep 8", 0x4C4CEF, 0x7265B0, 0x4C4CE8, 0x3497D88, Edx::None, 0, 0, 0, 0},
+    {"prep 9", 0x4C4CFB, 0x5A1610, 0x4C4CF4, kGameObject, Edx::None, 0, 0, 0, 0},
+    {"prep 10", 0x4C4D0C, 0x59E160, 0x4C4D05, kGameObject, Edx::Imm32, 0x4C4D00, 2, 0, 0},
+};
+
+// The render half (+0x4C4D11 to frame end). Left out, as the spec's list does: the profiler
+// marker at +0x4C4DB1, the AA object's reset (+0x618E90, only when the frame counter moves on),
+// the stack of AA scopes at +0x4C4EE0, and the empty +0x3A3F40.
+inline constexpr Step kRenderSteps[] = {
+    {"1", 0x4C4D18, 0x5A1610, 0x4C4D11, kGameObject, Edx::None, 0, 0, 0, 0},
+    {"2", 0x4C4D24, 0x7C9E50, 0x4C4D1D, 0x17B4910, Edx::None, 0, 0, 0, 0},
+    {"3", 0x4C4D30, 0x709850, 0x4C4D29, 0x3496160, Edx::None, 0, 0, 0, 0},
+    {"4", 0x4C4D3C, 0x59CCA0, 0x4C4D35, kGameObject, Edx::None, 0, 0, 0, 0},
+    {"5", 0x4C4D48, 0x53DEF0, 0x4C4D41, 0x149D848, Edx::None, 0, 0, 0, 0},
+    {"6 store previous", 0x4C4D61, 0x59C870, 0x4C4D5A, kGameObject, Edx::None, 0, 0, 0,
+     kTimeMoves},
+    {"7", 0x4C4D6D, 0x5A1610, 0x4C4D66, kGameObject, Edx::None, 0, 0, 0, kTimeMoves},
+    {"8", 0x4C4D7E, 0x59E160, 0x4C4D77, kGameObject, Edx::Imm32, 0x4C4D72, 4, 0, kTimeMoves},
+    {"9", 0x4C4D8A, 0x59C500, 0x4C4D83, kGameObject, Edx::None, 0, 0, 0, kTimeMoves},
+    {"10", 0x4C4D9B, 0x59E160, 0x4C4D94, kGameObject, Edx::Imm32, 0x4C4D8F, 8, 0, kTimeMoves},
+    {"11", 0x4C4DAC, 0x59E160, 0x4C4DA5, kGameObject, Edx::Imm32, 0x4C4DA0, 0x10, 0, kTimeMoves},
+    {"12", 0x4C4DD3, 0x722CD0, 0x4C4DCC, 0x3497D88, Edx::None, 0, 0, 0, 0},
+    {"13", 0x4C4DDF, 0x61B270, 0x4C4DD8, 0x33A8590, Edx::None, 0, 0, 0, 0},
+    {"14", 0x4C4DEB, 0x61B5A0, 0x4C4DE4, 0x33A85B0, Edx::None, 0, 0, 0, 0},
+    {"15", 0x4C4DF7, 0x5A0DB0, 0x4C4DF0, kGameObject, Edx::None, 0, 0, 0, 0},
+    {"16", 0x4C4E03, 0x4DB1A0, 0x4C4DFC, 0x149B168, Edx::None, 0, 0, 0, 0},
+    {"17", 0x4C4E0F, 0x7AF550, 0x4C4E08, 0x34D0CB0, Edx::None, 0, 0, 0, 0},
+    {"18", 0x4C4E14, 0x69D3A0, 0, 0, Edx::None, 0, 0, 0, 0},
+    {"20 temporal", 0x4C4E2C, 0x59CCE0, 0x4C4E25, kGameObject, Edx::None, 0, 0, 0, 0},
+    {"21", 0x4C4E38, 0x7734D0, 0x4C4E31, 0x349F490, Edx::None, 0, 0, 0, 0},
+    {"22", 0x4C4E44, 0x79E4C0, 0x4C4E3D, 0x34CB9F0, Edx::None, 0, 0, 0, 0},
+    {"23", 0x4C4E50, 0x65A800, 0x4C4E49, 0x14AD970, Edx::None, 0, 0, 0, 0},
+    {"24", 0x4C4E5C, 0x65C0E0, 0x4C4E55, 0x14AD970, Edx::None, 0, 0, 0, 0},
+    {"25", 0x4C4E68, 0x65EAC0, 0x4C4E61, 0x14ADF38, Edx::None, 0, 0, 0, 0},
+    {"26", 0x4C4E74, 0x7B3B70, 0x4C4E6D, 0x34D0CB0, Edx::None, 0, 0, 0, 0},
+    {"27", 0x4C4E80, 0x782460, 0x4C4E79, 0x14B2410, Edx::None, 0, 0, 0, 0},
+    {"28", 0x4C4E8C, 0x637590, 0x4C4E85, 0x14ACE68, Edx::None, 0, 0, 0, 0},
+    {"29", 0x4C4E98, 0x6318A0, 0x4C4E91, 0x33B09E0, Edx::None, 0, 0, 0, 0},
+    {"30", 0x4C4EA4, 0x7CBC10, 0x4C4E9D, 0x17B4B10, Edx::None, 0, 0, 0, 0},
+    {"31", 0x4C4EB0, 0x619930, 0x4C4EA9, 0x338AF90, Edx::None, 0, 0, 0, 0},
+    {"32", 0x4C4ECE, 0x59E160, 0x4C4EC7, kGameObject, Edx::Imm32, 0x4C4EC2, 0x20, 0, kTimeMoves},
+    {"33", 0x4C4EDC, 0x59F850, 0x4C4ED5, kGameObject, Edx::Dl, 0x4C4ED3, 1, 0, 0},
+    {"35", 0x4C4F39, 0x632E00, 0x4C4F32, 0x33B09E0, Edx::None, 0, 0, 0x4C4F2B, 0},
+    {"36 frame view", 0x4C4F45, 0x5A0950, 0x4C4F3E, kGameObject, Edx::None, 0, 0, 0, 0},
+    {"37", 0x4C4F58, 0x666090, 0x4C4F51, 0x33C8DB0, Edx::None, 0, 0, 0x4C4F4A, 0},
+    {"38 particles", 0x4C4F6B, 0x74E5F0, 0x4C4F64, 0x349C0D0, Edx::None, 0, 0, 0x4C4F5D,
+     kParticles},
+    {"39", 0x4C4F77, 0x5A1610, 0x4C4F70, kGameObject, Edx::None, 0, 0, 0, 0},
+    {"40", 0x4C4F7C, 0x6B4E80, 0, 0, Edx::None, 0, 0, 0, 0},
+    {"41", 0x4C4FA7, 0x665F90, 0x4C4FA0, 0x33C8DB0, Edx::None, 0, 0, 0x4C4F99, 0},
+    {"42 renderables", 0x4C4FB3, 0x59FBC0, 0x4C4FAC, kGameObject, Edx::None, 0, 0, 0, 0},
+    {"43", 0x4C4FBF, 0x748B40, 0x4C4FB8, 0x349C0D0, Edx::None, 0, 0, 0, 0},
+    {"44", 0x4C4FE3, 0x6333B0, 0x4C4FD0, 0x33B09C0, Edx::None, 0, 0, 0x4C4FDC, kLoadArg},
+    {"45", 0x4C4FEF, 0x643E80, 0x4C4FE8, 0x33B3080, Edx::None, 0, 0, 0, 0},
+    {"46 jobs", 0x4C4FFB, 0x4DBAA0, 0x4C4FF4, 0x1A1F850, Edx::None, 0, 0, 0, 0},
+    {"47", 0x4C5007, 0x59F410, 0x4C5000, kGameObject, Edx::None, 0, 0, 0, 0},
+    {"48 view constants", 0x4C5013, 0x77F440, 0x4C500C, 0x34B73D0, Edx::None, 0, 0, 0, 0},
+    {"49", 0x4C502B, 0x5A0EF0, 0x4C5024, kGameObject, Edx::None, 0, 0, 0, 0},
+    {"50", 0x4C5037, 0x74D390, 0x4C5030, 0x349C0D0, Edx::None, 0, 0, 0, 0},
+    {"51", 0x4C5043, 0x7B69A0, 0x4C503C, 0x34D0CB0, Edx::None, 0, 0, 0, 0},
+    {"52", 0x4C504F, 0x7B4170, 0x4C5048, 0x34D0CB0, Edx::None, 0, 0, 0, 0},
+    {"53", 0x4C505B, 0x580CB0, 0x4C5054, 0x1ED1450, Edx::None, 0, 0, 0, 0},
+    {"54", 0x4C5070, 0x6578A0, 0, 0, Edx::None, 0, 0, 0, kWorld3d},
+    {"55 frame end", 0x4C507C, kFrameEnd, 0x4C5075, kRenderFrame, Edx::None, 0, 0, 0, 0},
+};
+
+// The tick's tail after frame end, of which these three run between the eyes too (the
+// allocator's and resources' calls do not).
+inline constexpr Step kTailSteps[] = {
+    {"tail 1", 0x4C508A, 0x59F850, 0x4C5083, kGameObject, Edx::Zero, 0x4C5081, 0, 0, 0},
+    {"tail 2", 0x4C50EF, 0x605C30, 0, 0, Edx::None, 0, 0, 0, 0},
+    {"tail 3", 0x4C5107, 0x7C7DF0, 0x4C5100, 0x34D5FA0, Edx::None, 0, 0, 0, 0},
+};
+
+// Checks one step in the tick's bytes. `why` says what was wrong.
+template <typename Fetch>
+bool CheckStep(const Step& s, Fetch&& fetch, const char** why) {
+    const uint8_t* call = fetch(s.call, 5);
+    if (!call || call[0] != 0xE8 || RelTarget(s.call, 1, 5, fetch) != s.target) {
+        *why = "the call";
+        return false;
+    }
+    if (s.argAt) {
+        const uint8_t* a = fetch(s.argAt, 7);
+        const uint8_t op = (s.flags & kLoadArg) ? 0x8B : 0x8D;
+        if (!a || a[0] != 0x48 || a[1] != op || a[2] != 0x0D ||
+            RelTarget(s.argAt, 3, 7, fetch) != s.arg) {
+            *why = "the argument";
+            return false;
+        }
+    }
+    if (s.edx != Edx::None) {
+        const uint8_t* e = fetch(s.edxAt, 5);
+        bool ok = false;
+        if (e && s.edx == Edx::Imm32) ok = e[0] == 0xBA && static_cast<uint32_t>(Int32At(e + 1)) == s.edxValue;
+        if (e && s.edx == Edx::Zero) ok = e[0] == 0x33 && e[1] == 0xD2;
+        if (e && s.edx == Edx::Dl) ok = e[0] == 0xB2 && e[1] == s.edxValue;
+        if (!ok) {
+            *why = "edx";
+            return false;
+        }
+    }
+    if (s.ctxAt) {
+        const uint8_t* c = fetch(s.ctxAt, 7);
+        if (!c || c[0] != 0x48 || c[1] != 0x8B || c[2] != 0x15 ||
+            RelTarget(s.ctxAt, 3, 7, fetch) != kContext) {
+            *why = "the context";
+            return false;
+        }
+    }
+    *why = "";
+    return true;
+}
+
+// History stamps: each temporal pass keeps its history only when its stamp is the frame counter
+// minus 1; the first render sets them to the counter. Each is checked where the game compares it.
+struct Stamp {
+    const char* name;
+    uint32_t site;        // the compare (or the AA object's field compare)
+    const char* pattern;
+    uint32_t counterAt;   // the mov of the frame counter: rel32 at +2, 6 bytes; 0 = none
+    uint32_t stampAt;     // the cmp [rip], eax: rel32 at +2, 6 bytes; 0 = a field of the AA object
+    uint32_t stamp;       // the global (pinned), or the AA object's field
+};
+inline constexpr uint32_t kAaObject = 0x338AF90;  // the AA object (step 31's argument)
+inline constexpr Stamp kStamps[] = {
+    {"lighting", 0x63D336, "8B 05 ?? ?? ?? ?? FF C8 39 05 ?? ?? ?? ??", 0x63D336, 0x63D33E,
+     0x14AD820},
+    {"shadow mask", 0x65F6F8, "8B 05 ?? ?? ?? ?? F3 41 0F 59 C0 FF C8 39 05 ?? ?? ?? ??", 0x65F6F8,
+     0x65F705, 0x33C8CEC},
+    {"screen effect", 0xAF9876, "8B 05 ?? ?? ?? ?? 45 0F 57 C0 FF C8 39 05 ?? ?? ?? ??", 0xAF9876,
+     0xAF9882, 0x3503698},
+    {"AA +0x1C00C", 0x614B46, "8B 0D ?? ?? ?? ?? FF C9 39 8F 0C C0 01 00 75 ?? 39 8F 10 C0 01 00",
+     0x614B46, 0, 0x1C00C},
+    {"AA +0x1C010", 0x614B46, "8B 0D ?? ?? ?? ?? FF C9 39 8F 0C C0 01 00 75 ?? 39 8F 10 C0 01 00",
+     0x614B46, 0, 0x1C010},
+    {"AA +0x1C008", 0xAF7D2A, "8D 42 FF 39 81 08 C0 01 00", 0, 0, 0x1C008},
+};
+
+template <typename Fetch>
+bool CheckStamp(const Stamp& s, Fetch&& fetch) {
+    const size_t n = PatternSize(s.pattern);
+    if (!n || !Matches(fetch(s.site, n), s.pattern)) return false;
+    if (s.counterAt && RelTarget(s.counterAt, 2, 6, fetch) != kFrameCounter) return false;
+    if (s.stampAt && RelTarget(s.stampAt, 2, 6, fetch) != s.stamp) return false;
+    return true;
+}
+
+// What a stamp should be before the second render: the counter's value - 1 if the first render
+// set it to the counter, else as it is.
+inline uint32_t RewoundStamp(uint32_t stamp, uint32_t counter) {
+    return stamp == counter ? counter - 1 : stamp;
+}
+
+// The job scheduler (step 46's argument): it waits until jobs done (+0x2B5C64) equals jobs
+// made (+0x2B5C60). The second render starts only when they are equal already.
+inline constexpr uint32_t kScheduler = 0x1A1F850;
+inline constexpr uint32_t kJobsMade = 0x2B5C60;
+inline constexpr uint32_t kJobsDone = 0x2B5C64;
+inline constexpr Piece kSchedulerPiece = {0x4DBAAA,
+                                          "8B 91 60 5C 2B 00 48 8B F9 8B 81 64 5C 2B 00 3B C2"};
+
+// Frame end's last call releases the grass's two per-frame buffers (+0x98, +0xB8 through the
+// engine's retire +0x7E23A0). Between the eyes it would leave the second render without them,
+// so the first render's frame end skips it (the hook sets rip past the call) and the second
+// render's frame end makes it.
+inline constexpr uint32_t kGrass = 0x34CB3A0;
+inline constexpr uint32_t kGrassRelease = 0x79ACD0;
+inline constexpr uint32_t kGrassSite = 0x577A54;   // lea rcx, grass; call release
+inline constexpr uint32_t kGrassAfter = 0x577A60;  // where frame end goes on
+inline constexpr uint32_t kFrameEndFrame = 0x28;   // frame end's return address at rsp + 0x28 there
+inline constexpr Piece kGrassPieces[] = {
+    {kGrassSite, "48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 5C 24 38"},
+    {kGrassRelease, "40 53 48 83 EC 20 48 8B D9 48 81 C1 98 00 00 00 E8"},
+};
+
+// The clock's floats the second render freezes (as the frozen tick does), by index of 4 bytes
+// in +0x149EDF0 (Clock_Update +0x56EE80): [0] real dt, [2] game dt, [6], [10] = [12] x [0]
+// (the tick's "time moves" test), [14], [18] = [20] x [0] (the particles' step).
+inline constexpr int kClockFloats = 22;
+inline void FreezeClock(float c[kClockFloats]) {
+    constexpr float kTiny = 1.0e-4f;
+    c[0] = kTiny;
+    c[2] = 0.0f;
+    c[6] = 0.0f;
+    c[10] = c[12] * kTiny;
+    c[14] = 0.0f;
+    c[18] = c[20] * kTiny;
+}
+inline constexpr int kFrozenIndices[] = {0, 2, 6, 10, 14, 18};
+
+// Everything the second render needs, checked.
+struct Plan {
+    bool ok = false;
+    const char* failed = "";   // the first step or check that was not as written
+    const char* why = "";
+    int steps = 0;              // checked steps
+};
+
+template <typename Fetch>
+Plan CheckPlan(const Found& found, Fetch&& fetch) {
+    Plan p;
+    const auto fail = [&p](const char* what, const char* why) {
+        p.ok = false;
+        p.failed = what;
+        p.why = why;
+        return p;
+    };
+    if (!found.AllOk()) return fail("the places", "not all found");
+    if (found.at[kTGameTick] != kGameTick || found.at[kTFrameEnd] != kFrameEnd ||
+        found.at[kTFrameBegin] != kFrameBegin) {
+        return fail("the tick", "not at its pinned place (another build)");
+    }
+    const char* why = "";
+    if (!CheckStep(kBeginStep, fetch, &why)) return fail(kBeginStep.name, why);
+    ++p.steps;
+    for (const Step& s : kPrepSteps) {
+        if (!CheckStep(s, fetch, &why)) return fail(s.name, why);
+        ++p.steps;
+    }
+    for (const Step& s : kRenderSteps) {
+        if (!CheckStep(s, fetch, &why)) return fail(s.name, why);
+        ++p.steps;
+    }
+    for (const Step& s : kTailSteps) {
+        if (!CheckStep(s, fetch, &why)) return fail(s.name, why);
+        ++p.steps;
+    }
+    for (const Stamp& s : kStamps) {
+        if (!CheckStamp(s, fetch)) return fail(s.name, "its compare");
+    }
+    if (!Matches(fetch(kSchedulerPiece.delta, PatternSize(kSchedulerPiece.pattern)),
+                 kSchedulerPiece.pattern)) {
+        return fail("the scheduler", "its counters");
+    }
+    for (const Piece& g : kGrassPieces) {
+        if (!Matches(fetch(g.delta, PatternSize(g.pattern)), g.pattern)) {
+            return fail("the grass release", "its bytes");
+        }
+    }
+    if (RelTarget(kGrassSite, 3, 7, fetch) != kGrass ||
+        RelTarget(kGrassSite + 7, 1, 5, fetch) != kGrassRelease) {
+        return fail("the grass release", "its call");
+    }
+    p.ok = true;
+    return p;
+}
+
 // --- The math ---------------------------------------------------------------------------------
 // Row vectors: p' = p * M, M[row * 4 + column].
 

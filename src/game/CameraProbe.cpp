@@ -896,6 +896,13 @@ std::mutex g_viewMutex;
 ViewRecord g_viewHistory[32];
 uint64_t g_viewCount = 0;
 
+// Native stereo's right eye for this tick's pair (eyes=1, game/SyncStereo.h): made with the
+// left one in the camera hook, recorded by the second render.
+std::mutex g_secondEyeMutex;
+capture::RenderedView g_secondEye;  // under g_secondEyeMutex
+uint64_t g_secondEyeFrame = 0;
+bool g_secondEyeReady = false;
+
 void RecordView(uint64_t frame, const capture::RenderedView& view) {
     std::lock_guard lock(g_viewMutex);
     if (g_viewCount) {
@@ -13837,8 +13844,14 @@ void OnSetPose(SafetyHookContext& ctx) {
         const float halfIpd = xr::HalfIpdMetres();
         // Native stereo (native_stereo.txt, docs/NATIVE-STEREO.md) renders the middle view every
         // frame, and the headset makes both eyes from it and its depth: no pairs while it runs.
-        if (g_pairStereo.load(std::memory_order_relaxed) && halfIpd > 0.0f &&
-            !maindepth::Active()) {
+        // Its part B (game/SyncStereo.h) renders twice a tick: with the same camera, no pairs;
+        // with eyes=1 every tick is a whole pair, this the left eye.
+        const bool tickPairs = syncstereo::PairsPerTick();
+        if (tickPairs) {
+            nextEye = 0;
+        }
+        if ((g_pairStereo.load(std::memory_order_relaxed) || tickPairs) && halfIpd > 0.0f &&
+            !maindepth::Active() && !syncstereo::OnePerTick()) {
             std::lock_guard lock(recenterMutex);
             if (nextEye == 0 || now - pairTick > 50) {
                 nextEye = 0;
@@ -13883,7 +13896,10 @@ void OnSetPose(SafetyHookContext& ctx) {
         LARGE_INTEGER cameraTime{};
         QueryPerformanceCounter(&cameraTime);
         g_cameraQpc.store(cameraTime.QuadPart, std::memory_order_relaxed);
-        g_cameraEye.store(rendered.pair ? rendered.eye : -1, std::memory_order_relaxed);
+        // A whole pair per tick (native stereo's second render, eyes=1) is one image to the
+        // skeleton and the hands: nothing is held for the right eye, it is drawn in the same tick.
+        g_cameraEye.store(rendered.pair && !syncstereo::PairsPerTick() ? rendered.eye : -1,
+                          std::memory_order_relaxed);
         g_gazeMinusCamera.store(
             cameramath::WrapRadians(cameramath::Heading(t_pose, t_pose + 8) - heading),
             std::memory_order_relaxed);
@@ -14006,6 +14022,17 @@ void OnSetPose(SafetyHookContext& ctx) {
         PublishEyePose(heading, eye + 12, now);
     }
     RecordView(frame, rendered);
+    {
+        std::lock_guard lock(g_secondEyeMutex);
+        g_secondEyeReady = rendered.vr && rendered.pair != 0 && rendered.eye == 0 &&
+                           syncstereo::PairsPerTick();
+        if (g_secondEyeReady) {
+            g_secondEye = rendered;
+            g_secondEye.eye = 1;
+            g_secondEye.head = cameramath::EyeSample(pairHead, 1, pairHalfIpd);
+            g_secondEyeFrame = frame;
+        }
+    }
 
     g_poseX.store(eye[12], std::memory_order_relaxed);
     g_poseY.store(eye[13], std::memory_order_relaxed);
@@ -18203,6 +18230,22 @@ uint64_t GadgetLaunchFound() {
 
 int RenderedEye() {
     return g_cameraEye.load(std::memory_order_relaxed);
+}
+
+bool RecordSecondEye() {
+    capture::RenderedView view;
+    uint64_t frame = 0;
+    {
+        std::lock_guard lock(g_secondEyeMutex);
+        if (!g_secondEyeReady) {
+            return false;
+        }
+        g_secondEyeReady = false;
+        view = g_secondEye;
+        frame = g_secondEyeFrame;
+    }
+    RecordView(frame + 1, view);
+    return true;
 }
 
 capture::RenderedView RenderedViewFor(uint64_t presentFrame) {
