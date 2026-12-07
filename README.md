@@ -70,8 +70,8 @@ anything that does not work for you.
 - ✅ Fingers that bend round what you hold
 - ✅ Hands that stop at solid things, and buzz when they touch
 - ✅ Combat haptics: feel, not warnings
-- 🟡 Sneaking: crouching for real crouches Jin, and enemies notice a crouched Jin at half
-  speed
+- ✅ Sneaking: crouching for real crouches Jin, and enemies notice a crouched Jin at half
+  speed; no more crouch-slides while running or after a sprint
 - 🟡 Downed is not dead: the game has his body until he gets up, and the sword stays in his
   hand; when he dies it flies out of it
 
@@ -80,7 +80,8 @@ anything that does not work for you.
 - ✅ Draw it from the scabbard by hand, with one hand or two, and sheathe it back
 - ✅ Drop it, throw it, pull it back to your hand, and stick it in the ground, with weight
 - ✅ The drawn blade stops at walls, rocks, trees and Jin's own body
-- 🟡 No more auto-sheathes: the thumb's push only raises the hilt, and only your own pull draws
+- ✅ No more auto-sheathes: the thumb's push only raises the hilt, only your own pull draws,
+  and holding the scabbard with the sword out never sheathes it (the tip must point in)
 - 🟡 Wipe the blood off with a pinch of the left trigger
 - 🟡 The scabbard and the tanto's sheath are solid: they block, and hit as blunt weapons
 
@@ -88,13 +89,14 @@ anything that does not work for you.
 
 - ✅ Real hits: damage by how hard and where you swing, with stabs, heavy swings and thrusts
 - ✅ The game's own blocks, soft and perfect parries, slow motion and counters, from the
-  real blade
+  real blade: with one hand or both, 30% easier than before, and spears and naginata met
+  15% further out
 - ✅ Sparks where the blade meets steel, trees, walls and rock, and a clash in the
   controllers
 - ✅ Finishers and executions, and ending a downed enemy's suffering
 - ✅ The view stays on Jin's head through the game's own moves
-- ✅ Mushin, the focus, a toggle: the left stick clicked with the scabbard held or the sword
-  drawn slows the world to a tenth until you click again or sheathe, Jin keeps his speed and
+- ✅ Mushin, the focus, a toggle: the left stick clicked with the left grip on the scabbard
+  (never the click alone) slows the world to a tenth until you click again or sheathe, Jin keeps his speed and
   the world's wind blows along his gaze; a hard swing dashes him into the nearest enemy (no
   new-game lock any more)
 - 🟡 Mushin's finer points: the next swing dashing to the next enemy, momentum while running
@@ -122,6 +124,8 @@ anything that does not work for you.
 ### Weapons and gadgets
 
 - ✅ The tanto: reverse grip, sneak stabs and assassinations, dropped like the katana
+- 🟡 Assassinations only with the tanto in your hand: with the katana, a hit on an unaware
+  enemy is a plain sword strike
 - ✅ The VR bow, done: an arrow from the quiver in an archer's pinch, nocked by bringing it near
   the string, drawn with two fingers hooked on it and loosed only when you let go, with a
   little aim help (43% more since 2026-12-06)
