@@ -12,6 +12,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "debug/AllFoes.h"
 #include "debug/DebugTools.h"
 #include "game/AnimalKind.h"
 #include "game/ArrowDeflect.h"
@@ -24,6 +25,7 @@
 #include "game/DamagePowerGame.h"
 #include "game/DeathProbeGame.h"
 #include "game/DismemberGame.h"
+#include "game/DodgeCounter.h"
 #include "game/FakeAttack.h"
 #include "game/GashGame.h"
 #include "game/EnemyDefendGame.h"
@@ -1541,7 +1543,7 @@ std::atomic<bool> g_movePulls{false};
 std::atomic<bool> g_moveLanded{false};  // the pull ends there (MovesFree)
 bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback,
                bool letGoOfLb = false);
-bool StartDive(uintptr_t target, const Hit* fallback, const char** why);
+bool StartDive(uintptr_t target, const Hit* fallback, const char** why, uint64_t key = 0);
 std::atomic<bool> g_crouched{false};
 void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char* how);
 // Mushin's strike that missed after Jin's move had started: the player's hit is made this
@@ -2180,6 +2182,10 @@ bool MeetProp(uintptr_t jin, uintptr_t prop, int type, const groundray::BladeHit
 // after Kage-Kubi's state. The gash spots it placed (gash.txt).
 int ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float before,
                 const float* hilt, const float* tip, const char* via, bool animal, bool horse);
+// The same hit as the dismemberment sees it (ToDismember, and before the finisher: bout 227).
+dismember::Blow BlowOf(const Hit& hit, bool thrust, float speed, bool killed, float before,
+                       const float* hilt, const float* tip, const char* via, bool animal,
+                       bool horse);
 // The mod's own dash hit to those effects, below (Mushin.h PlanKillEffects).
 void OwnDashEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent, float health,
                     const char* via, const char* who);
@@ -2757,6 +2763,33 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
                   tanto::AllowsGameMove(g_trackTanto) &&
                   gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
                                    thrust, guardBroken, gameKills, &kind, suffering);
+    // Bout 227: every killing swing became the game's finisher, so the cut never had the kill
+    // and nobody lost a head. A killing cut that takes a part off (DismemberGame.h Qualifies:
+    // not a thrust, power and angle as dismember.txt sets them, the neck or a limb, a row for
+    // it, his state) kills by the player's own hit instead, at once, and the cut follows his
+    // death (ToDismember below). Every other kill stays the game's finisher.
+    if (chosen && kind == gamemove::Kind::Finisher && !counter && !suffering && kills) {
+        Hit cut = hit;
+        cut.amount = std::fmax(hit.amount, g_before + 1.0f);  // the cut itself kills him
+        char why[640];
+        const bool cutOff =
+            dismember::Qualifies(BlowOf(cut, thrust, landed.speed, true, g_before, hilt, tip,
+                                        "a real hit", false, false),
+                                 why, sizeof(why));
+        Log("finisher: swing %u would kill %llX: %s: %s", g_swingNumber,
+            static_cast<unsigned long long>(target), why,
+            cutOff ? "the player's own killing cut, NO finisher" : "X for the game's finisher");
+        if (cutOff) {
+            chosen = false;
+            if (cut.amount > hit.amount) {
+                Log("damage: swing %u's cut kills by itself: %.1f raised to %.1f (%.2f health)",
+                    g_swingNumber, hit.amount, cut.amount, g_before);
+            }
+            hit.amount = cut.amount;
+            landed.amount = cut.amount;
+            landed.killed = true;
+        }
+    }
     // X while LB is down does nothing: the game keeps Jin in his guard (GameMove.h; 14 of
     // the 15 finishers that missed in bouts 13 to 22). Then the player's own hit, at once.
     const bool lbDown = input::LeftShoulderDown();
@@ -3850,6 +3883,17 @@ float g_kageHealthAtArrival = 0.0f;  // the stab's window: his health as Jin arr
 // own head cut (KageHead) stays. `hilt` and `tip` null: the blade as last fed.
 int ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float before,
                 const float* hilt, const float* tip, const char* via, bool animal, bool horse) {
+    const dismember::Blow b =
+        BlowOf(hit, thrust, speed, killed, before, hilt, tip, via, animal, horse);
+    dismember::NoteHit(b);
+    const int spots = gash::NoteHit(b);  // gash.txt: blood spots along the cut (Gash.h)
+    deathprobe::NoteHit(b, speed);  // death_probe.txt: the hit, for a death that follows
+    return spots;
+}
+
+dismember::Blow BlowOf(const Hit& hit, bool thrust, float speed, bool killed, float before,
+                       const float* hilt, const float* tip, const char* via, bool animal,
+                       bool horse) {
     dismember::Blow b;
     b.target = hit.target;
     b.jin = g_jin.load(std::memory_order_relaxed);
@@ -3888,10 +3932,7 @@ int ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float bef
     b.horse = horse;
     b.kageKubi = g_kage.target() == hit.target && g_kage.step() != kagekubi::Step::Off &&
                  g_kage.step() != kagekubi::Step::Done;
-    dismember::NoteHit(b);
-    const int spots = gash::NoteHit(b);  // gash.txt: blood spots along the cut (Gash.h)
-    deathprobe::NoteHit(b, speed);  // death_probe.txt: the hit, for a death that follows
-    return spots;
+    return b;
 }
 
 // The mod's own dash hit (Mushin's, the standoff's) to the real hit's effects (Mushin.h
@@ -4233,8 +4274,9 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
 // Mushin's dive (mushin.txt "strike dive"): Jin's body to the game's move with no X, and the
 // perfect dodge's dash strike asked of his katana at `target` (AskDive). Update asks it again
 // while nothing has started (Mushin.h AskDiveAgain) and goes to X (g_diveFallback) if the game
-// never starts it. False if it could not be asked at all (`why`): X now.
-bool StartDive(uintptr_t target, const Hit* fallback, const char** why) {
+// never starts it. False if it could not be asked at all (`why`): X now. `key`: the ability
+// asked, 0 for mushin.txt's `dive key` (the dodge counter's thrust may ask another).
+bool StartDive(uintptr_t target, const Hit* fallback, const char** why, uint64_t key) {
     const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
     *why = nullptr;
     if (!jin || !target) {
@@ -4259,7 +4301,7 @@ bool StartDive(uintptr_t target, const Hit* fallback, const char** why) {
     g_dive = DiveAsk{};
     g_dive.on = true;
     g_dive.target = target;
-    g_dive.key = mushin::DiveKey();
+    g_dive.key = key ? key : mushin::DiveKey();
     g_dive.firstAt = now;
     g_dive.moveTick = moveTick;
     {
@@ -4297,6 +4339,81 @@ bool StartDive(uintptr_t target, const Hit* fallback, const char** why) {
         g_move.NoteStarted(now);
     }
     return true;
+}
+
+// dodge_counter.txt (DodgeCounter.h): after a perfect dodge, a swing at an enemy out of the
+// blade's reach asks the dash strike (the dive) at once. Bout 227: the swing had to MEET him
+// (gamemove::Choose's DodgeDash), and 2 to 4 m away after the dodge it never did.
+std::mutex g_dodgeCounterLock;
+dodgecounter::Config g_dodgeCounter;
+uint32_t g_dodgeAskedSwing = 0;  // the camera update's own
+void DodgeCounter(uintptr_t jin) {
+    if (!g_swing.active() || !jin) {
+        return;
+    }
+    const bool window = blockhit::CounterWindow();
+    if (!window) {
+        return;  // the common case: quiet
+    }
+    dodgecounter::Config c;
+    {
+        std::lock_guard lock(g_dodgeCounterLock);
+        c = g_dodgeCounter;
+    }
+    const uint32_t number = g_swing.number();
+    const float speed = g_swing.peak();
+    const dodgecounter::Why gate =
+        dodgecounter::Gate(c, window, blockhit::CounterIsDodge(), g_dodgeAskedSwing == number,
+                           g_moving.load(std::memory_order_relaxed) || JinIsDead(), speed);
+    if (gate == dodgecounter::Why::Slow || gate == dodgecounter::Why::Asked) {
+        return;  // not yet, or done
+    }
+    g_dodgeAskedSwing = number;
+    const bool thrust = g_swing.thrust();
+    if (gate != dodgecounter::Why::Ask) {
+        Log("%s: dive not asked (%s): swing %u, a %s at %.0f cm/s", dodgecounter::kName,
+            dodgecounter::WhyText(gate), number, thrust ? "thrust" : "cut", speed);
+        return;
+    }
+    // The nearest living enemy on the flat within reach, in a wide cone of the view.
+    static debugtools::NearFoe listed[16];
+    static dodgecounter::Foe foes[16];
+    static uintptr_t who[16];
+    const int listedCount = debugtools::AllFoesNear(listed, 16, c.reach + 100.0f, nullptr);
+    int n = 0;
+    for (int i = 0; i < listedCount; ++i) {
+        if (!allfoes::Dashable(listed[i].dz) || !StrikableNow(listed[i].who)) continue;
+        foes[n].dx = listed[i].dx;
+        foes[n].dy = listed[i].dy;
+        who[n++] = listed[i].who;
+    }
+    float gaze = 0.0f;
+    const bool gazeKnown = Gaze(&gaze);
+    float apart = 0.0f, off = 0.0f;
+    const int pick = dodgecounter::Pick(foes, n, gazeKnown, gaze, c.reach, c.cone, &apart, &off);
+    if (pick < 0 || !who[pick]) {
+        Log("%s: dive not asked (no enemy within %.1f m and %.0f deg of the view%s; %d near, %d "
+            "alive on the flat): swing %u, a %s at %.0f cm/s",
+            dodgecounter::kName, c.reach / 100.0f, c.cone,
+            gazeKnown ? "" : ", the view not known: any way", listedCount, n, number,
+            thrust ? "thrust" : "cut", speed);
+        return;
+    }
+    const uint64_t key = thrust ? c.thrustKey : c.slashKey;
+    const char* why = nullptr;
+    const bool asked = StartDive(who[pick], nullptr, &why, key);
+    if (asked) {
+        blockhit::CounterUsed();
+    }
+    Log("%s: dive %s (%s): swing %u, a %s at %.0f cm/s, at %llX %.1f m and %.0f deg off the "
+        "view; key %016llX",
+        dodgecounter::kName, asked ? "asked" : "not asked",
+        !asked            ? (why ? why : "?")
+        : g_dive.started  ? "it started at once"
+        : g_dive.askedOk  ? "the game said yes; asked again until it starts, X if it never does"
+                          : "the game said no; asked again, X if it never starts",
+        number, thrust ? "thrust" : "cut", speed, static_cast<unsigned long long>(who[pick]),
+        apart / 100.0f, off, static_cast<unsigned long long>(g_dive.key ? g_dive.key : key));
 }
 
 // One of the enemies Jin fought lately (aim_target.txt's list, NoteFoe).
@@ -4656,6 +4773,21 @@ int LastHits(damage::Landed* out, int most) {
         }
     }
     return n;
+}
+
+uintptr_t JinWeapon() { return g_seen.load(std::memory_order_relaxed); }
+
+void SetDodgeCounter(const dodgecounter::Config& c) {
+    {
+        static bool said = false;
+        std::lock_guard lock(g_dodgeCounterLock);
+        if (said && c == g_dodgeCounter) return;
+        said = true;
+        g_dodgeCounter = c;
+    }
+    char words[400];
+    dodgecounter::Describe(c, words, sizeof(words));
+    Log("%s: %s", dodgecounter::kName, words);
 }
 
 void SetFinishers(bool on) {
@@ -5186,6 +5318,7 @@ void FollowTrack(uintptr_t jin, uintptr_t ignore, bool dead, bool known,
         SayRefused();
         FeedFoes(now);
         Aim(jin, now, twoHands, world[swing::kPoints - 1]);
+        DodgeCounter(jin);
     }
     {
         bool jump = false;

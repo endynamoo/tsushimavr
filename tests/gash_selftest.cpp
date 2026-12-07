@@ -77,7 +77,7 @@ void TestParse() {
           Parse("length 30 10").shortest == 30.0f && Parse("length 30 10").longest == 30.0f);
     Check("a word without its number leaves the default", Parse("radius probe").radius == 3.0f &&
                                                              Parse("radius probe").probe);
-    char text[600];
+    char text[1200];
     Check("describes the defaults", Describe(Config{}, text, sizeof(text)) > 0 &&
                                         std::strstr(text, "5 spot(s)") != nullptr);
     Check("describes off", Describe(Parse("off"), text, sizeof(text)) > 0 &&
@@ -107,6 +107,29 @@ Cut Chest() {
     c.axisKnown = true;
     c.power = 1.0f;
     return c;
+}
+
+// Bout 227: no gash spots on his head or face.
+void TestFace() {
+    Check("face: 140 by default, settable", Config{}.face == 140.0f && Parse("face 150").face == 150.0f &&
+                                                Parse("face 0").face == 0.0f);
+    Spot spots[4];
+    const float z[4] = {110.0f, 150.0f, 139.0f, 175.0f};
+    for (int i = 0; i < 4; ++i) {
+        spots[i].at[2] = 1000.0f + z[i];
+        spots[i].amount = static_cast<float>(i);
+    }
+    const int kept = KeepOffFace(spots, 4, 1000.0f, 140.0f);
+    Check("face: the spots on his head left out, the rest kept in order",
+          kept == 2 && spots[0].amount == 0.0f && spots[1].amount == 2.0f);
+    Spot all[2];
+    all[0].at[2] = 170.0f;
+    all[1].at[2] = 180.0f;
+    Check("face: 0 keeps all", KeepOffFace(all, 2, 0.0f, 0.0f) == 2);
+    Check("face: no feet keeps all", KeepOffFace(all, 2, std::nanf(""), 140.0f) == 2);
+    char text[1200];
+    Check("face: described", Describe(Config{}, text, sizeof(text)) > 0 &&
+                                 std::strstr(text, "140 cm") != nullptr);
 }
 
 void TestSpots() {
@@ -477,6 +500,7 @@ void TestGame(const std::string& path) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    TestFace();
     TestParse();
     TestSpots();
     TestJudge();

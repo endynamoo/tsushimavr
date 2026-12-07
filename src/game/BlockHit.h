@@ -7,6 +7,7 @@
 #include <cstdint>
 
 #include "game/BladeBlock.h"
+#include "game/PoleParry.h"
 #include "game/Swing.h"
 #include "render/SparkMath.h"
 
@@ -123,6 +124,9 @@ bool CounterIsDodge();
 
 // The swing speeds (cm/s) for a soft and a perfect parry. parry_swing.txt.
 void SetParrySwing(float soft, float perfect);
+
+// How a pole's thrust is parried (PoleParry.h). pole_parry.txt.
+void SetPoleParry(const blade::PoleParry& pole);
 
 // Any thread: a weapon's hit window opened or closed (+0x87C470), enemies' too.
 void WindowChanged(uintptr_t weapon, bool open);

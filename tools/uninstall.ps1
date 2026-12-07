@@ -128,7 +128,7 @@ $names = @(
     'no_move_view.txt', 'aim_target.txt', 'auto_center.txt', 'fake_attack.txt',
     'first_person_cameras.txt', 'guard_break.txt', 'guard_react.txt', 'hit_kind.txt',
     'hit_log.txt', 'hit_tag.txt', 'horse_call.txt', 'horse_gaze_steer.txt', 'melee_tags.txt',
-    'pair_react.txt', 'parry_swing.txt', 'parry_timing.txt', 'plan_probe.txt',
+    'pair_react.txt', 'parry_swing.txt', 'parry_timing.txt', 'pole_parry.txt', 'dodge_counter.txt', 'plan_probe.txt',
     'react_browse.txt', 'react_solo.txt', 'record_states.txt', 'ride_camera.txt', 'camera_legacy.txt', 'eye_anchor.txt', 'eye_sphere_hide.txt', 'sneak.txt', 'lean_body.txt', 'collar.txt', 'body_cull.txt',
     'ride_steer.txt', 'draw_trace.txt', 'native_stereo.txt', 'game_depth.txt', 'standoff_probe.txt', 'reins.txt', 'no_rein_mount.txt', 'rein_mount.txt', 'gadget_probe.txt', 'fake_guard.txt', 'fake_events.txt', 'pair_trace.txt', 'enemy_dodge.txt', 'guard_window_block.txt', 'wave_trace.txt', 'dxbc_shaders.txt', 'anchor_bubble.txt', 'enemy_defend.txt', 'enemy_block_anim.txt', 'kage_kill_anim.txt',
     'blade_layers.txt',

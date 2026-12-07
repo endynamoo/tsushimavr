@@ -3018,6 +3018,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         hands.scabbard = out.hold[0];
         hands.click = click;
         hands.stickUp = xr::LeftStickUp();
+        hands.reach = out.reach[1];
         standoff::Drive(g_mainImageBase, hands);
         // Mushin (MushinGame.h): the same kick outside a standoff, the focus, the strike.
         mushin::Hands mh;
@@ -11098,14 +11099,26 @@ void PlaceEyeAnchor(eyeanchor::Resolver& resolver, eyeanchor::CrouchGate& crouch
     if (g_climbing.load(std::memory_order_relaxed) && riding == 0) {
         list[count++] = Proposal::Make(Mode::Climbing, offset);
     }
+    // Settled in a standoff (Standoff.h Settled, bout 227): no more corrections, so the
+    // anchor is held (its spring at kStandoffHold) and the auto-centre stays off below.
+    const bool standoffSettled = standoff::Settled();
     if (standoff::Running()) {
-        list[count++] = Proposal::Make(Mode::Standoff, offset);
+        Proposal held = Proposal::Make(Mode::Standoff, offset);
+        if (standoffSettled) {
+            constexpr float kStandoffHold = 30.0f;  // s: as good as still
+            held.horizontal = kStandoffHold;
+            held.vertical = kStandoffHold;
+        }
+        list[count++] = held;
     }
     if (inMove && g_moveView.load(std::memory_order_relaxed)) {
         list[count++] = Proposal::Make(Mode::Move, offset);
     }
-    const eyeanchor::Result result =
+    eyeanchor::Result result =
         resolver.Update(list, count, liveRoot, dt, eye, g_rideTime.load(std::memory_order_relaxed));
+    if (standoffSettled && result.winner == Mode::Standoff) {
+        result.centre = false;  // settled: no auto-centre (the summary's count says so too)
+    }
     g_anchorCentre.store(!result.valid || result.centre, std::memory_order_relaxed);
     if (riding == 1 && result.valid) {
         const float moved = std::fabs(eye[2] - result.target[2]);
@@ -16725,6 +16738,10 @@ void OnSetPose(SafetyHookContext& ctx) {
             if (const float snap = xr::TakeSnapTurn(); snap != 0.0f) {
                 facing = viewHeading.Turn(snap);
             }
+            // A standoff's walk-up turns the view to its opponent (Standoff.h TakeViewTurn).
+            if (const float turn = standoff::TakeViewTurn(); turn != 0.0f) {
+                facing = viewHeading.Turn(turn);
+            }
             // Jin was moved toward the player, and the camera hangs on him. The room's
             // centre moves as far, so the view stays where it is.
             const roommove::State moved = roommove::Read();
@@ -20075,6 +20092,26 @@ void ControlThread() {
                 in[1] = read[1];
             }
             blockhit::SetParrySwing(in[0], in[1]);
+        }
+        // pole_parry.txt: how a pole's thrust is parried, "name value" lines (PoleParry.h);
+        // the defaults without it.
+        {
+            std::ifstream file(g_dir + L"pole_parry.txt");
+            std::string text;
+            if (file) {
+                text.assign(std::istreambuf_iterator<char>(file), {});
+            }
+            blockhit::SetPoleParry(blade::ParsePoleParry(text));
+        }
+        // dodge_counter.txt: after a perfect dodge, a swing at an enemy out of reach asks the
+        // dash strike (DodgeCounter.h); on without it.
+        {
+            std::ifstream file(g_dir + L"dodge_counter.txt");
+            std::string text;
+            if (file) {
+                text.assign(std::istreambuf_iterator<char>(file), {});
+            }
+            realhit::SetDodgeCounter(dodgecounter::Parse(text));
         }
         // recoil.txt: "<strength> <return seconds>" (1 and 0.3 without them). Blocks and
         // parries push the blade and the hand by the weapon, its speed and the guard.

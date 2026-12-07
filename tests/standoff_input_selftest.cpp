@@ -1069,6 +1069,99 @@ void TestHoldFromStart() {
 
 }  // namespace
 
+// Bout 227: the right hand at the hilt with no grip, then a draw, is the release; the view turns
+// in the walk-up only and holds once settled; the opponent's tell buzzes once.
+void TestTouchRelease() {
+    TouchDraw t;
+    uint64_t now = 1000;
+    const auto step = [&](float reach, float speed, bool tracked = true) {
+        now += 11;
+        return t.Update(now, reach, speed, tracked);
+    };
+    bool drew = false;
+    for (int i = 0; i < 15; ++i) drew |= step(6.0f, 20.0f);  // resting at the hilt, 165 ms
+    Check("touch: resting at the hilt is ready, no draw yet", t.ready() && !drew);
+    drew = step(10.0f, 500.0f) || step(20.0f, 600.0f) || step(30.0f, 650.0f);
+    Check("touch: drawn away fast is the draw", drew && t.rate() >= kDrawRate && t.travel() >= kTouchTravel);
+    TouchDraw pass;
+    now = 5000;
+    bool passed = false;
+    for (int i = 0; i < 3; ++i) {
+        now += 11;
+        passed |= pass.Update(now, 8.0f, 700.0f, true);  // passing by: 33 ms
+    }
+    for (int i = 0; i < 5; ++i) {
+        now += 11;
+        passed |= pass.Update(now, 30.0f + i * 10.0f, 700.0f, true);
+    }
+    Check("touch: a hand that only passes the hilt does not draw", !passed);
+    TouchDraw slow;
+    now = 9000;
+    for (int i = 0; i < 15; ++i) {
+        now += 11;
+        slow.Update(now, 5.0f, 10.0f, true);
+    }
+    bool slowDrew = false;
+    for (int i = 0; i < 10; ++i) {
+        now += 11;
+        slowDrew |= slow.Update(now, 5.0f + i * 3.0f, 150.0f, true);
+    }
+    Check("touch: a slow draw never releases", !slowDrew);
+    TouchDraw far;
+    now = 12000;
+    for (int i = 0; i < 15; ++i) {
+        now += 11;
+        far.Update(now, 4.0f, 0.0f, true);
+    }
+    now += 11;
+    Check("touch: out of reach at once after the rest counts as far", far.Update(now, -1.0f, 800.0f, true));
+    // In the Hold: the touch draw releases with the sword stored and no grip.
+    Bout b;
+    b.in.fromStart = true;
+    b.Once();
+    b.Run(400);
+    b.in.touchDraw = true;
+    b.in.touchSpeed = 700.0f;
+    b.in.touchTravel = 20.0f;
+    b.Once();
+    Check("touch: the Hold releases on it", b.releases == 1 && b.out.way == Way::DrawCut &&
+                                               b.out.speed == 700.0f);
+    Bout e;
+    e.in.fromStart = true;
+    e.Once();
+    e.in.touchDraw = true;
+    e.Once();
+    Check("touch: too early is still too early", e.releases == 0 && e.early == 1);
+}
+
+void TestStandoffView() {
+    Check("view: a turn to an enemy 90 deg left", std::fabs(TurnToward(0.0f, 0.0f, 500.0f) - 1.5707963f) < 1e-3f);
+    Check("view: one straight ahead needs none", TurnToward(0.0f, 500.0f, 10.0f) == 0.0f);
+    Check("view: one behind is capped", std::fabs(TurnToward(0.0f, -500.0f, -1.0f)) <= kTurnMost + 1e-4f);
+    Check("view: wraps the short way", TurnToward(3.0f, std::cos(-3.0f) * 400.0f, std::sin(-3.0f) * 400.0f) > 0.0f);
+    Check("view: the step is rate limited", std::fabs(TurnStep(1.0f, 0.05f) - kTurnRate * 0.05f) < 1e-4f &&
+                                                TurnStep(0.01f, 0.05f) == 0.01f &&
+                                                TurnStep(-1.0f, 0.05f) < 0.0f && TurnStep(1.0f, 0.0f) == 0.0f);
+    Check("view: settled in the wait", Settled(true, 3, 100) && Settled(true, 4, 0));
+    Check("view: settled after the walk-up's time", Settled(true, 2, kWalkUpMs) && !Settled(true, 2, 1000));
+    Check("view: never out of a standoff", !Settled(false, 3, 99999));
+    Foe foes[3];
+    foes[0].dx = 3000.0f;  // 30 m ahead: past the start's 15 m, within the wider 40 m
+    foes[1].dx = -800.0f;  // behind
+    foes[2].dx = 100.0f;
+    foes[2].dy = 900.0f;   // 84 deg off
+    Check("opponent: the far one ahead", Opponent(foes, 3, true, 0.0f, kFindFar, kFindCone) == 0);
+    Check("opponent: none ahead within reach", Opponent(foes + 1, 2, true, 0.0f, kFindFar, kFindCone) == -1);
+    Check("opponent: no gaze, the nearest", Opponent(foes, 3, false, 0.0f, kFindFar, kFindCone) == 1);
+    TellWatch tell;
+    Check("tell: nothing while idle", !tell.Update(100, -1) && !tell.Update(120, -1));
+    Check("tell: his move starting buzzes once", tell.Update(140, 0) && !tell.Update(160, 1));
+    Check("tell: the census within the quiet time does not buzz again", !tell.Fire(500));
+    Check("tell: a new move after the quiet time does", !tell.Update(1700, -1) && tell.Update(1800, 0));
+    tell.Reset();
+    Check("tell: the census alone buzzes", tell.Fire(5000));
+}
+
 // Bout 150: by default every kick slows time; the draw-cut is the timing.
 void TestKickUngraded() {
     KickBout b;
@@ -1824,6 +1917,8 @@ void TestOwnDrawCutChain() {
 }
 
 int main() {
+    TestTouchRelease();
+    TestStandoffView();
     TestStrikeOwnConfig();
     TestHoldOwn();
     TestOwnRules();

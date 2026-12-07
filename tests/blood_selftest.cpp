@@ -73,13 +73,40 @@ void TestParse() {
     Check("a knob: at most 10", Resolve(Parse("size 99")).size == 10.0f);
     Check("a knob: not below 0", Resolve(Parse("level -2")).level == 0.0f);
     Check("unknown words are skipped", Parse("lots of gore 2").factor == 2.0f);
-    char text[600];
+    char text[1200];
     Check("describe: on", Describe(none, text, sizeof(text)) > 0 && std::strstr(text, "x2.50"));
     Check("describe: off", Describe(Parse("off"), text, sizeof(text)) > 0 &&
                                std::strstr(text, "OFF"));
 }
 
 // --- 2. The math -------------------------------------------------------------------------------
+
+// Bout 227: the head and face keep the game's own blood; the katana gets more.
+void TestFaceAndKatana() {
+    const Factors d = Resolve(Parse(""));
+    Check("face: 140 cm by default", d.face == kFaceAbove && kFaceAbove == 140.0f);
+    Check("face: a place at 150 cm is his face", AtFace(150.0f, d.face) && AtFace(140.0f, d.face));
+    Check("face: the chest is not", !AtFace(120.0f, d.face) && !AtFace(-1.0f, d.face));
+    Check("face: not a number is not", !AtFace(std::nanf(""), d.face));
+    Check("face: 0 turns it off", !AtFace(170.0f, Resolve(Parse("face 0")).face));
+    Check("face: set", Resolve(Parse("face 150")).face == 150.0f &&
+                           Resolve(Parse("face 999")).face == 300.0f);
+    Check("katana: 2 x factor, its spots x factor, within 10 cm",
+          d.katana == 5.0f && d.katanaSize == 2.5f && d.katanaNear == 10.0f);
+    const Factors k = Resolve(Parse("blood 2 katana 6 katana_size 3 katana_near 15"));
+    Check("katana: set", k.katana == 6.0f && k.katanaSize == 3.0f && k.katanaNear == 15.0f &&
+                             k.body == 2.0f);
+    Check("katana: follows blood", Resolve(Parse("blood 3")).katana == 6.0f);
+    const Factors off = Resolve(Parse("off"));
+    Check("off: no face test, no katana", off.face == 0.0f && off.katana == 1.0f &&
+                                              off.katanaSize == 1.0f);
+    Check("katana: in equality", !(Parse("katana 3") == Parse("katana 4")) &&
+                                     !(Parse("face 100") == Parse("")));
+    char text[1200];
+    Check("describe: the katana and the face",
+          Describe(Parse(""), text, sizeof(text)) > 0 && std::strstr(text, "x5.00") &&
+              std::strstr(text, "140 cm"));
+}
 
 void TestMath() {
     // The game's scale 1 (the option on): amount 0.4, limit 0.5 * (1/2 + 1/2).
@@ -330,6 +357,7 @@ void TestGame(const std::string& path) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    TestFaceAndKatana();
     TestParse();
     TestMath();
     TestLocate();

@@ -70,6 +70,19 @@ std::atomic<float> g_slowScale{kSlowDefault};
 std::atomic<uint64_t> g_cutWait{kCutWaitDefaultMs};
 std::atomic<bool> g_kickGraded{false};
 constexpr bool kTelegraphHaptics = false;  // the standoff's step and attack buzzes
+// The view's turn to the first enemy during the walk-up, and the hold once settled (StandoffInput.h).
+std::atomic<float> g_turnLeft{0.0f};
+std::atomic<bool> g_walkUp{false};
+std::atomic<bool> g_settled{false};
+// The opponent: the first enemy found at the thumb's start (its place from Jin then, and the
+// gaze then), for the turn and the tell. The pose job's own.
+uintptr_t g_opponent = 0;
+float g_opponentAt[2] = {};
+float g_opponentGaze = 0.0f;
+bool g_opponentGazeKnown = false;
+uint64_t g_startTick = 0;
+constexpr uintptr_t kMeleeComp = 0x9C8;  // person: his melee component
+constexpr uintptr_t kMoveState = 0x500;  // in it: his move's phase, -1 none (GameMove.h)
 std::atomic<bool> g_kickPush{false};   // TakeKickPush, for the next image's draw by hand
 std::atomic<bool> g_kickArmed{false};  // KickTakesL3, for the pad's thread
 // The pose job's own (ThumbRest and Drive both run in DriveDraw, under its lock).
@@ -226,6 +239,62 @@ bool KickTakesL3() { return g_kickArmed.load(std::memory_order_relaxed) && Fresh
 
 bool KeepView() { return g_view.load(std::memory_order_relaxed) && Fresh(); }
 
+float TakeViewTurn() {
+    static uint64_t last = 0;
+    const uint64_t now = GetTickCount64();
+    const float dt = last && now > last ? static_cast<float>(now - last) / 1000.0f : 0.0f;
+    last = now;
+    if (!g_walkUp.load(std::memory_order_relaxed) || !Fresh()) {
+        return 0.0f;
+    }
+    const float left = g_turnLeft.load(std::memory_order_relaxed);
+    const float step = TurnStep(left, dt);
+    if (step != 0.0f) {
+        g_turnLeft.store(left - step, std::memory_order_relaxed);
+    }
+    return step;
+}
+
+bool Settled() { return g_settled.load(std::memory_order_relaxed) && Fresh(); }
+
+namespace {
+
+// The opponent from a list of foes near (AllFoesNear): the nearest in the view's cone within
+// kFindFar. Logs what it found, and why not.
+bool PickOpponent(const char* when) {
+    static debugtools::NearFoe listed[kMostFoes];
+    static Foe foes[kMostFoes];
+    debugtools::FoeCount counted;
+    const int n = debugtools::AllFoesNear(listed, kMostFoes, kFindFar, &counted);
+    for (int i = 0; i < n; ++i) {
+        foes[i].dx = listed[i].dx;
+        foes[i].dy = listed[i].dy;
+    }
+    float gaze = 0.0f;
+    const bool gazeKnown = realhit::Gaze(&gaze);
+    const int pick = Opponent(foes, n, gazeKnown, gaze, kFindFar, kFindCone);
+    if (pick < 0) {
+        Log("standoff: %s: no enemy within %.0f m and %.0f deg of the view (%d near: %d aware, %d "
+            "unaware; %d in the census, %d characters in the world%s)",
+            when, kFindFar / 100.0f, kFindCone * 57.29578f, n, counted.aware, counted.unaware,
+            counted.roster, counted.world, gazeKnown ? "" : "; the gaze not known");
+        return false;
+    }
+    g_opponent = listed[pick].who;
+    g_opponentAt[0] = foes[pick].dx;
+    g_opponentAt[1] = foes[pick].dy;
+    g_opponentGaze = gaze;
+    g_opponentGazeKnown = gazeKnown;
+    const float cm = std::sqrt(foes[pick].dx * foes[pick].dx + foes[pick].dy * foes[pick].dy);
+    Log("standoff: %s: the opponent %llX, %.1f m away, %.0f deg off the view (%s; %d near)", when,
+        static_cast<unsigned long long>(g_opponent), cm / 100.0f,
+        gazeKnown ? WrapPi(std::atan2(foes[pick].dy, foes[pick].dx) - gaze) * 57.29578f : 0.0f,
+        listed[pick].aware ? "in the census" : "not in the census", n);
+    return true;
+}
+
+}  // namespace
+
 std::atomic<bool> g_everStarted{false};
 bool EverStarted() { return g_everStarted.load(std::memory_order_relaxed); }
 
@@ -338,6 +407,11 @@ bool ThumbRest(bool scabbard, bool stored, bool click) {
             gazeKnown ? "" : ", the gaze not known");
     }
     whyWas = out.why;
+    if (out.pressUp || refused != GhostWhy::None) {
+        // Who the standoff is with: the view turns to him in the walk-up, and his tell buzzes.
+        g_opponent = 0;
+        PickOpponent("the start");
+    }
     return out.pressUp || refused != GhostWhy::None;
 }
 
@@ -454,6 +528,56 @@ void Drive(uintptr_t base, const Hands& hands) {
         Log("standoff: END (phase %d), clock %d, Jin's action %lld", phase, clock, JinAction(base));
     }
 
+    // The view (StandoffInput.h, bout 227): turned to the opponent during the walk-up only;
+    // once settled, held (no auto-centre, the eye anchor held: CameraProbe.cpp).
+    {
+        static int retries = 0;
+        static bool turned = false;
+        if (w.started) {
+            g_startTick = now;
+            g_walkUp.store(true, std::memory_order_relaxed);
+            g_turnLeft.store(0.0f, std::memory_order_relaxed);
+            retries = 0;
+            turned = false;
+        }
+        const bool settled = Settled(w.running, phase, now - g_startTick);
+        if (w.running && !settled && !turned) {
+            if (!g_opponent && retries < 4 && (w.started || (now - g_startTick) / 400 >= static_cast<uint64_t>(retries))) {
+                ++retries;
+                PickOpponent("the walk-up");
+            }
+            if (g_opponent) {
+                turned = true;
+                const float turn =
+                    g_opponentGazeKnown ? TurnToward(g_opponentGaze, g_opponentAt[0], g_opponentAt[1])
+                                        : 0.0f;
+                g_turnLeft.store(turn, std::memory_order_relaxed);
+                Log("standoff: the walk-up: the view turns %.0f deg to the opponent %llX (at most "
+                    "%.0f deg a second)%s",
+                    turn * 57.29578f, static_cast<unsigned long long>(g_opponent),
+                    kTurnRate * 57.29578f,
+                    g_opponentGazeKnown ? (turn == 0.0f ? ": already in front" : "")
+                                        : ": the gaze was not known, no turn");
+            }
+        }
+        const bool wasSettled = g_settled.exchange(settled, std::memory_order_relaxed);
+        if (settled && !wasSettled) {
+            const float left = g_turnLeft.exchange(0.0f, std::memory_order_relaxed);
+            g_walkUp.store(false, std::memory_order_relaxed);
+            Log("standoff: settled (phase %d, %llu ms after the start): the view holds (no "
+                "auto-centre, the eye anchor held) until the strike or the end%s",
+                phase, static_cast<unsigned long long>(now - g_startTick),
+                std::fabs(left) > 0.01f ? "; the rest of the walk-up's turn dropped" : "");
+        }
+        if (!w.running) {
+            g_walkUp.store(false, std::memory_order_relaxed);
+            g_turnLeft.store(0.0f, std::memory_order_relaxed);
+            if (w.ended) {
+                g_opponent = 0;
+            }
+        }
+    }
+
     // The chain's swings are watched all the time, so their speed is known when it opens.
     float forward[2] = {0.0f, 0.0f};
     {
@@ -486,6 +610,27 @@ void Drive(uintptr_t base, const Hands& hands) {
     in.pull = hands.pull;
     in.handSpeed = hands.handSpeed;
     in.tipSpeed = in.held ? realhit::TipSpeed() : -1.0f;
+    // The right hand at the hilt with no grip, then drawn away (StandoffInput.h TouchDraw).
+    {
+        static TouchDraw touch;
+        static bool readyWas = false;
+        const bool watch = w.running && hands.known && hands.stored && !hands.handle;
+        in.touchDraw = touch.Update(now, watch ? hands.reach : -1.0f, hands.handSpeed,
+                                    watch && hands.tracked);
+        in.touchSpeed = touch.rate();
+        in.touchTravel = touch.travel();
+        if (touch.ready() && !readyWas) {
+            Log("standoff: the right hand rests at the hilt (%.0f cm, no grip): a draw away from it "
+                "is the draw-cut",
+                hands.reach);
+        }
+        readyWas = touch.ready();
+        if (in.touchDraw) {
+            Log("standoff: the right hand drew away from the hilt at %.0f cm/s, %.0f cm (no grip): "
+                "the draw-cut",
+                in.touchSpeed, in.touchTravel);
+        }
+    }
     const Output out = hold.Update(in);
     if (out.holdY) {
         input::HoldY(kLeaseMs);
@@ -522,6 +667,27 @@ void Drive(uintptr_t base, const Hands& hands) {
         }
         attackers = counted;
         const CueOut c = cue.Update(w.running, w.phaseChanged, attackers);
+        // The opponent's attack tell (bout 227: the census had nobody, so no cue came, and the
+        // enemy struck first): his melee move starting, or the census's attackers. A buzz in
+        // the standoff's wait (the owner, 2026-12-07), though telegraphs are off elsewhere.
+        static TellWatch tell;
+        if (!w.running) {
+            tell.Reset();
+        } else {
+            int32_t move = -1;
+            uintptr_t comp = 0;
+            const bool read = g_opponent && ReadValue(g_opponent + kMeleeComp, &comp) &&
+                              comp >= 0x10000 && ReadValue(comp + kMoveState, &move);
+            const bool byMove = read && tell.Update(now, move);
+            const bool byCensus = !byMove && c.attack && tell.Fire(now);
+            if ((byMove || byCensus) && hold.step() == Step::Hold) {
+                xr::CuePulse(0.8f, 140);
+                Log("standoff: TELL: %s: a buzz (phase %d for %llu ms, clock %d)",
+                    byMove ? "the opponent's attack begins (his move starts)"
+                           : "an enemy in Jin's ring attacks",
+                    phase, static_cast<unsigned long long>(w.sincePhase), clock);
+            }
+        }
         if (c.strength > 0.0f) {
             // No telegraphs in VR (the owner, 2026-12-04: "take all telegraphs out ... guess where
             // the enemy's going to swing from"): the attack is still noted, but never buzzed.

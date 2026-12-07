@@ -231,11 +231,23 @@ int NoteHit(const dismember::Blow& blow) {
     cut.thrust = blow.thrust;
     cut.radiusFactor = blood::SpotRadiusFactor();
     Spot spots[kMostSpots];
-    const Plan plan = PlanSpots(c, cut, spots);
+    Plan plan = PlanSpots(c, cut, spots);
     if (plan.count == 0) {
         Log("%s: none on %llX by swing %u (%s): %s", kName,
             static_cast<unsigned long long>(blow.target), blow.swing, blow.via, plan.why);
         return 0;
+    }
+    // None on his head or face (`face`): the game's own blood there.
+    const int planned = plan.count;
+    plan.count = KeepOffFace(spots, plan.count, cut.axisKnown ? feet[2] : NAN, c.face);
+    if (plan.count < planned) {
+        Log("%s: %d of %d spot(s) on %llX by swing %u left out: his head or face (%.0f cm or more "
+            "above his feet)",
+            kName, planned - plan.count, planned, static_cast<unsigned long long>(blow.target),
+            blow.swing, c.face);
+    }
+    if (plan.count == 0) {
+        return;
     }
     Record before;
     if (c.probe) {
@@ -255,6 +267,7 @@ int NoteHit(const dismember::Blow& blow) {
         }
     }
     int placed = 0;
+    const blood::OwnRequests own;  // the gash's spots are never the katana's (blood.txt)
     for (int i = 0; i < plan.count; ++i) {
         if (!CallWorker(blow.target, spots[i], c.angle, c.angle2)) {
             g_faulted = true;

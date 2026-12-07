@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/Damage.h"
+#include "game/DodgeCounter.h"
 #include "game/GameMove.h"
 #include "game/JinState.h"
 
@@ -26,6 +27,11 @@ void SetGuards(bool on);
 void SetGuardBreak(bool on);
 // finishers.txt: a swing that would kill presses X instead, for the game's finisher.
 void SetFinishers(bool on);
+// dodge_counter.txt (DodgeCounter.h): after a perfect dodge, a swing at an enemy out of reach
+// asks the dash strike. Logs a change.
+void SetDodgeCounter(const dodgecounter::Config& config);
+// The newest weapon Jin attacked with (his katana, as a rule), or 0. Any thread.
+uintptr_t JinWeapon();
 // The game's moves play freely (the default; finisher_old_feel.txt turns it off): the
 // mod leaves all of Jin's body to the game's animation, eases in and out of it, pulls the
 // two together only until it lands, and hands back when Jin's action changes after it

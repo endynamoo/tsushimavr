@@ -134,11 +134,14 @@ struct Config {
     float kill = 1.5f;
     float power = 0.0f;
     bool wrap = true;
+    // No spot this high above his feet (cm; 0: anywhere): his head and face keep the game's own
+    // blood (bout 227, the owner: the x2.5 "looks wrong on enemies' faces"). Blood.h's `face`.
+    float face = 140.0f;
     bool operator==(const Config& o) const {
         return on == o.on && probe == o.probe && spots == o.spots && radius == o.radius &&
                amount == o.amount && limit == o.limit && angle == o.angle &&
                angle2 == o.angle2 && shortest == o.shortest && longest == o.longest &&
-               kill == o.kill && power == o.power && wrap == o.wrap;
+               kill == o.kill && power == o.power && wrap == o.wrap && face == o.face;
     }
 };
 
@@ -201,6 +204,8 @@ inline Config Parse(const std::string& text) {
             number(i + 1, 0.0f, 3.0f, &c.power);
         } else if (w == "no_wrap") {
             c.wrap = false;
+        } else if (w == "face") {
+            number(i + 1, 0.0f, 300.0f, &c.face);
         }
     }
     return c;
@@ -221,10 +226,11 @@ inline int Describe(const Config& c, char* out, size_t size) {
     return std::snprintf(out, size,
                          "ON: %d spot(s) of %.1f cm along a %.0f to %.0f cm cut (by power; a "
                          "killing cut x%.2f amount, longer), amount %.2f each (then blood.txt's), "
-                         "limit %.2f, %s, %s%s%s; only with the game's Blood option on",
+                         "limit %.2f, %s, %s%s; none %.0f cm or more above his feet (his head and "
+                         "face; 0 none)%s; only with the game's Blood option on",
                          c.spots, c.radius, c.shortest, c.longest, c.kill, c.amount, c.limit,
                          angle, c.wrap ? "bent around his body" : "a straight line", power,
-                         c.probe ? "; the probe ON" : "");
+                         c.face, c.probe ? "; the probe ON" : "");
 }
 
 // --- Who gets one --------------------------------------------------------------------------------
@@ -469,6 +475,21 @@ inline Plan PlanSpots(const Config& c, const Cut& cut, Spot out[kMostSpots]) {
     }
     p.count = n;
     return p;
+}
+
+// The spots that are not on his head or face: those under `face` cm above his feet (`feetZ`,
+// the world's height of his feet) are kept, in order, at the front; returns how many. With no
+// `face` (0) or his feet not known, all of them.
+inline int KeepOffFace(Spot spots[], int count, float feetZ, float face) {
+    if (!(face > 0.0f) || !std::isfinite(feetZ)) return count;
+    int kept = 0;
+    for (int i = 0; i < count; ++i) {
+        if (!(spots[i].at[2] - feetZ >= face)) {
+            if (kept != i) spots[kept] = spots[i];
+            ++kept;
+        }
+    }
+    return kept;
 }
 
 // --- Finding the code -----------------------------------------------------------------------------

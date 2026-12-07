@@ -43,6 +43,10 @@ struct Hands {
     bool scabbard = false;   // the left grip holds the scabbard (the kick: StandoffKick.h)
     bool click = false;      // the left stick click (L3) is down
     float stickUp = 0.0f;    // the left stick's push up, -1 to 1
+    // cm from the right hand to where its grip takes the hilt (NativeDraw out.reach), -1 out
+    // of reach: the hand at the hilt with no grip, then a draw, is the release (StandoffInput.h
+    // TouchDraw).
+    float reach = -1.0f;
 };
 
 // The pose job, each image: reads the helper's phase (image base `base`), holds or lets go of
@@ -74,6 +78,15 @@ bool KickTakesL3();
 // The camera's thread (KindOf): while the game starts or runs a standoff, its own cameras are
 // the player's, so the view stays in Jin's eyes ("screen" in standoffs.txt: not).
 bool KeepView();
+
+// The camera's thread, each update: the share of the walk-up's turn of the view to the first
+// enemy (radians, counter-clockwise as a heading), 0 when there is none (StandoffInput.h
+// TurnToward, TurnStep). Only during the walk-up.
+float TakeViewTurn();
+
+// Any thread: settled in a standoff (its wait, or past the walk-up): no corrections of the view
+// (no auto-centre, the eye anchor held) until the strike or the end.
+bool Settled();
 
 // Any thread: a game's standoff runs (Watch, with standoffs.txt on). Its kick is the focus then,
 // not Mushin's (MushinGame.h).
