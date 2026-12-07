@@ -102,6 +102,29 @@ always on now) is its start. If nothing started 300 ms after the ask, X goes on 
 with the same fallback hit (`Mushin: the dive: its ask started nothing ...: X instead`). With LB
 down (Jin in his guard) the strike is X at once (it lets go of LB first).
 
+**Asked by its key, reason 123 (bout 219, UNTESTED IN GAME).** The owner after bout 219: "it
+should just slash through the enemy and do a dive strike. If we don't have a dive strike, then we
+don't have the skill." The game said no to every one of the mod's asks with reason 117: 66 of 66
+in the logs of bouts 213 to 219, so every strike was X, and X on an unaware enemy was the game's
+assassination, which stopped Jin dead. Why [static, build v1053.9.1110.1020; confidence high on
+the branch, medium that the dive's own conditions pass outside a perfect dodge]: with a reason
+other than 122 and 123, the evaluator (`+0xB0EDD0`) looks for the key only among the moves that
+lead on from the katana's current move (`[katana+0x5E8]+0x30`, through `+0xB114C0`), in a group
+whose reasons hold the one asked and whose script conditions pass (`+0xC879B0`): the perfect
+dodge's window. With reason 123 (`+0xB0F01D: cmp reason, 0x7B`) it takes the key straight from
+the katana's own moves (`+0x872E00`), whatever he is doing, and checks only the move's own
+conditions. The game asks so itself (`00006F0921F7FEBD`, answered yes from three different current
+moves in bouts 69 to 108). So each ask is now reason 123, then 117 if the game says no to it
+(`Mushin.h kDiveReason`, `kDiveReasonDodge`); the retries and X behind them are as before, and X
+is never the game's assassination any more (`docs/TANTO.md` "The game's assassinations": the
+press goes on to the katana's own X). Log: `Mushin: STRIKE ... the game's DIVE (its dash strike
+C35806AF2D079700 asked at him, reasons 123 then 117, the katana's move K: the game said yes to
+reason 123 | yes to reason 117 | no to both ...)`, `Mushin: the dive STARTED N ms after its first
+ask (A ask(s), the game said yes to reason 123): Jin's move 9D0BD26E2ABECFEF at X (the dash
+strike's own)`, or `Mushin: the dive: its ask started nothing ... (the game said no to reasons
+123 and 117; the katana's move was K at the first): X instead`. K (the katana's current move) is
+what to look at if both are refused.
+
 **A landed strike counts.** The damage step's hook (`HitLog.cpp OnDamage`, always on) tells
 realhit of every hit by Jin; the game's own (not the mod's, which carry flag `0x10000000`) on
 the move's target is its landing, whatever it did to his health (a blocked hit leaves it the

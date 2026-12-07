@@ -75,6 +75,14 @@ void NoteContact(uintptr_t foe, int outcome);
 // are refused. EndSufferingResult: 0 nothing yet, 1 the game started it, -1 refused.
 void ExpectEndSuffering(uint64_t untilTick);
 
+// The game's own assassinations are the tanto's alone (the owner, bout 219, 2026-12-06; Tanto.h
+// JudgeGameAssassination): any plan of Jin's whose ability is a stealth kill (0F2E52D4...) is
+// refused in the evaluate hook unless the tanto is in the right hand (realhit::RightHandNow),
+// the mod presses for one itself (AllowAssassination, until `untilTick`), or no VR pose feeds
+// the hands. The game's dispatcher then gives the press to the katana's own X. The hook is
+// installed for this even without fake_attack.txt (Install). Any thread.
+void AllowAssassination(uint64_t untilTick);
+
 // Any thread: a paired reaction the mod started (fake_guard.txt) holds Jin now: the foe's pair
 // state (+0x10B0) is not -1 and his partner (+0x10B8) is Jin. The game then moves Jin's body in
 // the pair (bout 91: a shield block pulled him in, and the player's arms fought it). Who has

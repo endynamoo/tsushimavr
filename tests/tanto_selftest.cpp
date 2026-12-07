@@ -568,6 +568,41 @@ void TestJointChoice() {
               !KatanaMayBeTaken(State::Inserting) && !KatanaMayBeTaken(State::Returning));
 }
 
+// The owner, bout 219 (2026-12-06): "assassinations can only happen with the Tanto in your
+// hand." The game's stealth kills (bouts 213 to 219) are refused unless the tanto is in the
+// hand, the mod presses for one itself, or no VR pose feeds the hands; nothing else is touched.
+void TestGameAssassinationGate() {
+    const uint64_t kill = 0x0F2E52D49C0F3A98ull;   // bouts 213 to 219, X at unaware enemies
+    const uint64_t kill2 = 0x0F2E52D4830016D5ull;  // bout 214
+    Check("gate: the two stealth kills are assassinations",
+          IsGameAssassination(kill) && IsGameAssassination(kill2));
+    Check("gate: the light combo, the dive, the end-suffering are not",
+          !IsGameAssassination(0x74BF08798839B183ull) &&
+              !IsGameAssassination(0xC35806AF2D079700ull) &&
+              !IsGameAssassination(kEndSufferingAbility) && !IsGameAssassination(0));
+    Check("gate: the katana in the hand (Mushin's X): refused",
+          JudgeGameAssassination(kill, false, false, true) == AssassinVerdict::Refused);
+    Check("gate: an empty hand: refused",
+          JudgeGameAssassination(kill2, false, false, true) == AssassinVerdict::Refused);
+    Check("gate: the tanto in the hand: the game's assassination",
+          JudgeGameAssassination(kill, true, false, true) == AssassinVerdict::TantoInHand);
+    Check("gate: the mod's own press (neck touch, Kage-Kubi): allowed",
+          JudgeGameAssassination(kill, false, true, true) == AssassinVerdict::ModsOwn);
+    Check("gate: no VR pose (flat play): the game's rules",
+          JudgeGameAssassination(kill, false, false, false) == AssassinVerdict::NoHands);
+    Check("gate: anything else is never refused",
+          JudgeGameAssassination(0x74BF08798839B183ull, false, false, true) ==
+                  AssassinVerdict::NotOne &&
+              JudgeGameAssassination(kEndSufferingAbility, false, false, true) ==
+                  AssassinVerdict::NotOne);
+    Check("gate: every verdict has a text",
+          std::string(AssassinVerdictText(AssassinVerdict::Refused)) == "refused" &&
+              std::string(AssassinVerdictText(AssassinVerdict::TantoInHand)).find("tanto") !=
+                  std::string::npos);
+    Check("gate: the hidden tanto's thing is type 5, not the tanto at his waist (6)",
+          kAssassinationThing == 5 && kAssassinationThing != kType);
+}
+
 int main() {
     TestConfig();
     TestPriority();
@@ -579,6 +614,7 @@ int main() {
     TestHits();
     TestAssassination();
     TestJointChoice();
+    TestGameAssassinationGate();
     std::printf("tanto: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

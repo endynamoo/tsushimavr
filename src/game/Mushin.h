@@ -90,7 +90,21 @@ inline const char* StrikeMoveName(StrikeMove m) {
 }
 inline constexpr uint64_t kDiveAsk = 0xC35806AF2D079700ull;   // the ability asked
 inline constexpr uint64_t kDiveMove = 0x9D0BD26E2ABECFEFull;  // the move it starts
-inline constexpr int kDiveReason = 117;                       // the input reason "AI"
+//
+// Why the game said no to every one of the mod's asks (66 of 66 in the logs of bouts 213 to
+// 219, so every strike was X, and X on an unaware enemy was the game's assassination: the owner
+// after bout 219, "it should just slash through the enemy and do a dive strike. If we don't
+// have a dive strike, then we don't have the skill"). [static, build v1053.9.1110.1020] With
+// reason 117 the evaluator (+0xB0EDD0) looks for the key only among the moves that lead on from
+// the katana's current move (its +0x5E8, the list at +0x30, through +0xB114C0), and only in a
+// group whose reasons hold 117 and whose script conditions pass (+0xC879B0): the perfect
+// dodge's window. With reason 123 (+0xB0F01D: cmp reason, 0x7B) it takes the key straight from
+// the katana's own moves (+0x872E00) whatever it is doing, and only the move's own conditions
+// are checked: the game's own way to ask a move by its key (it asks 00006F0921F7FEBD so, and was
+// answered yes from three different current moves, bouts 69 to 108). So the dive is asked with
+// reason 123 first, then with 117 (the perfect dodge's, if Jin is in its window).
+inline constexpr int kDiveReason = 123;       // by its key, from any of the katana's moves
+inline constexpr int kDiveReasonDodge = 117;  // the perfect dodge's ("AI"): in its window only
 // The ask is made again on each camera update while Jin's action has not changed (the game asked
 // it 18 times in 120 ms in bout 71, until the dodge let go), up to kDiveMostAsks in kDiveAskMs.
 inline constexpr uint64_t kDiveAskMs = 200;
