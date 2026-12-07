@@ -26,6 +26,7 @@ add_library(tsushimavr SHARED
     src/game/SplashSkipGame.cpp
     src/game/OccupationGame.cpp
     src/game/TitleBackgroundGame.cpp
+    src/game/TitleSceneGame.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
@@ -475,6 +476,19 @@ target_compile_definitions(title_background_selftest PRIVATE WIN32_LEAN_AND_MEAN
 target_compile_options(title_background_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(title_background_selftest PRIVATE d3d12 d3dcompiler dxgi)
 set_target_properties(title_background_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Legends' real scene behind the title (src/game/TitleScene.h:
+# title_scene.txt, the names behind the hashes, the request's layout, what is done with each
+# warp, the hash stored for the island, when it gets its own back). Run:
+#   build\bin\title_scene_selftest.exe
+add_executable(title_scene_selftest tests/title_scene_selftest.cpp)
+target_include_directories(title_scene_selftest PRIVATE src)
+target_compile_options(title_scene_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(title_scene_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

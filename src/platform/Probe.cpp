@@ -42,6 +42,7 @@
 #include "game/ProxyInput.h"
 #include "game/SplashSkipGame.h"
 #include "game/TitleBackgroundGame.h"
+#include "game/TitleSceneGame.h"
 #include "game/MeleePhysics.h"
 #include "game/BowPhysics.h"
 #include "platform/CrashFormat.h"
@@ -2085,6 +2086,10 @@ bool Start() {
         // skip_splash.txt: straight to the title menu, the boot movie never made (on with no
         // file; docs/MAIN-MENU.md "Straight to the title"). Before the game's first frame.
         splashskip::Start(g_dir, crash::SafeMode());
+        // title_scene.txt: Legends' real menu scene behind the title (off with no file;
+        // docs/MAIN-MENU.md "The Legends scene behind the title"). Before titlebg, which
+        // leaves its grade out when the scene is shown.
+        titlescene::Start(g_dir, crash::SafeMode());
         // title_background.txt: the title's background in the Legends red in the headset
         // (legends with no file; docs/MAIN-MENU.md "The Legends background").
         titlebg::Start(g_dir, crash::SafeMode());
