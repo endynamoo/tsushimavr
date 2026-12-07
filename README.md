@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.425** · Total working hours: **103** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.426** · Total working hours: **103** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 > **⚠️ v0.1.425 is the "Bleeding edge" update: experimental and untested.** A night of new combat, skills and systems went in at once, and most of it has not been tried in the headset yet. Expect bugs, back up your save, and report what breaks. If something blocks you, set it off with the launcher's switches or open an issue.
 
@@ -432,7 +432,7 @@ is better for every report.
 
 | Tester | Roles |
 |---|---|
-| notagameaddict | Tester, QA, Designer |
+| notagameaddict ([YouTube](https://www.youtube.com/@NotAGameAddict)) | Tester, QA, Designer |
 | phoenx | Tester, QA, Designer, Software Engineer |
 
 <!-- CHANGELOG:BEGIN -->
