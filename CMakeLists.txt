@@ -37,6 +37,7 @@ add_library(tsushimavr SHARED
     src/game/StandoffProbe.cpp
     src/game/Mushin.cpp
     src/game/MushinLayers.cpp
+    src/game/MushinStormGame.cpp
     src/game/InfiniteResolveGame.cpp
     src/game/KageKubiGame.cpp
     src/game/Standoff.cpp
@@ -724,6 +725,18 @@ add_executable(mushin_wind_selftest tests/mushin_wind_selftest.cpp)
 target_include_directories(mushin_wind_selftest PRIVATE src)
 target_compile_options(mushin_wind_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(mushin_wind_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Mushin's storm: mushin.txt's storm and bolts words, the sky's ramps, the
+# look and its exact restore, the flashes and the strikes' places (header only). Run:
+#   build\bin\mushin_storm_selftest.exe
+add_executable(mushin_storm_selftest tests/mushin_storm_selftest.cpp)
+target_include_directories(mushin_storm_selftest PRIVATE src)
+target_compile_options(mushin_storm_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_storm_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

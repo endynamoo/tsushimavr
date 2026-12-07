@@ -17,6 +17,7 @@
 #include "game/InfiniteResolveGame.h"
 #include "game/Mushin.h"
 #include "game/MushinLayers.h"
+#include "game/MushinStormGame.h"
 #include "game/MushinWind.h"
 #include "game/RealHit.h"
 #include "game/Standoff.h"
@@ -727,6 +728,7 @@ void Drive(uintptr_t base, const Hands& hands) {
             cost, s.dash ? " dashes to the nearest enemy in front" : "");
         gamesound::PlayFocusStart();  // the perfect parry's slowed sound (GameSound.h)
         WindBurst(g_wind.load(std::memory_order_relaxed));  // the effects' start
+        StormBegin();  // the sky closes (MushinStorm.h, the owner 2026-12-06)
     }
     if (out.refused != Refuse::None) {
         xr::CuePulse(0.25f, 60);  // a light buzz: not now
@@ -800,6 +802,9 @@ void Drive(uintptr_t base, const Hands& hands) {
         xr::TickPulse(0.35f);  // a light tick
         gamesound::PlayFocusEnd();
         g_dashTarget.store(0, std::memory_order_relaxed);
+        // The game's weather back: at once when the world is taken away (MushinStormGame.h).
+        StormEnd(out.ended == End::Cutscene || out.ended == End::Menu ||
+                 out.ended == End::Death || out.ended == End::Off || out.ended == End::Standoff);
         Log("%s: ENDS (%s) after %.1f s: time restored; next in %.1f s", kName,
             EndName(out.ended), (now - focus.startedAt()) / 1000.0, s.cooldownMs / 1000.0);
     }
