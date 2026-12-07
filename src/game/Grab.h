@@ -39,6 +39,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -77,22 +78,28 @@ inline void Identity(float m[16]) {
     static constexpr float kI[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     std::memcpy(m, kI, sizeof(kI));
 }
-// A rigid frame: unit, perpendicular axes, a right-handed set, finite.
+// A rigid frame: unit, perpendicular axes, finite (as NativeSword.h's Rigid, within 0.02: the
+// game's joints are not exact).
 inline bool Rigid(const float m[16]) {
     for (int i = 0; i < 16; ++i) {
         if (!std::isfinite(m[i])) {
             return false;
         }
     }
-    const float* x = m;
-    const float* y = m + 4;
-    const float* z = m + 8;
+    for (int i = 0; i < 3; ++i) {
+        for (int j = i; j < 3; ++j) {
+            if (!(std::fabs(Dot3(m + i * 4, m + j * 4) - (i == j ? 1.0f : 0.0f)) < 0.02f)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+// Its axes a right-handed set (X x Y = Z).
+inline bool RightHanded(const float m[16]) {
     float c[3];
-    Cross3(x, y, c);
-    return std::fabs(Dot3(x, x) - 1.0f) < 1.0e-3f && std::fabs(Dot3(y, y) - 1.0f) < 1.0e-3f &&
-           std::fabs(Dot3(z, z) - 1.0f) < 1.0e-3f && std::fabs(Dot3(x, y)) < 1.0e-3f &&
-           std::fabs(Dot3(x, z)) < 1.0e-3f && std::fabs(Dot3(y, z)) < 1.0e-3f &&
-           Dot3(c, z) > 0.999f;
+    Cross3(m, m + 4, c);
+    return Dot3(c, m + 8) > 0.99f;
 }
 // A point of the frame's own space in the space the frame is in.
 inline void ToModel(const float local[3], const float m[16], float out[3]) {
@@ -895,6 +902,150 @@ inline Item AtPlace(int id, const float frame[16], State state, Body body, float
     h.priority = priority;
     h.hands = hands;
     return it;
+}
+
+// --- Shadow mode (phase 2): this core beside the old choosers ------------------------------------------
+// One hand's presses: at the press, what this core would take (the hover, Hover::AtPress) and a
+// copy of the hand and the items; then what the old code took with that hand within `windowMs`
+// (the first thing it holds that it did not hold at the press), or nothing by the time the grip
+// is let go or the window ends. One report per press. A press the old code answered with a thing
+// this core does not model yet (lying on the ground or flying: pick-ups, catches and pulls are
+// phase 7), or made while the hand already held something, is reported as not compared.
+struct PressRecord {
+    uint64_t at = 0;
+    int before = -1;     // what the old code had in the hand at the press (item id), -1 nothing
+    Hand hand;
+    Item items[kItemCount];
+    int count = 0;
+    Candidate pick;      // the core's (index into items)
+    Candidate runnerUp;  // the next best
+};
+
+struct PressReport {
+    int side = 1;
+    int oldTook = -1;    // item id, -1 nothing
+    int newTook = -1;    // item id, -1 nothing
+    bool compared = true;
+    const char* why = "";  // when not compared
+    PressRecord rec;
+    bool agree() const { return newTook == oldTook; }
+};
+
+class PressWatch {
+public:
+    // Each image. `holdsNow`: what the old code has in this hand now (item id, -1 nothing).
+    // `items` indexed by id (index == id). True when `out` has a report.
+    bool Update(bool grip, int holdsNow, const Hand& hand, const Item* items, int n,
+                const Hover& hover, uint64_t now, uint32_t windowMs, PressReport* out) {
+        const bool pressed = grip && !was_;
+        was_ = grip;
+        if (pressed) {
+            active_ = true;
+            rec_ = PressRecord{};
+            rec_.at = now;
+            rec_.before = holdsNow;
+            rec_.hand = hand;
+            rec_.count = n < kItemCount ? n : kItemCount;
+            for (int i = 0; i < rec_.count; ++i) {
+                rec_.items[i] = items[i];
+            }
+            rec_.pick = hover.AtPress();
+            rec_.runnerUp = Same(rec_.pick, hover.best()) ? hover.second() : hover.best();
+            return false;
+        }
+        if (!active_) {
+            return false;
+        }
+        const bool took = holdsNow >= 0 && holdsNow != rec_.before;
+        if (!took && grip && now - rec_.at < windowMs) {
+            return false;
+        }
+        active_ = false;
+        PressReport r;
+        r.side = hand.side;
+        r.rec = rec_;
+        r.oldTook = took ? holdsNow : -1;
+        r.newTook = rec_.pick.valid() && rec_.pick.item < rec_.count
+                        ? rec_.items[rec_.pick.item].id
+                        : -1;
+        if (rec_.before >= 0) {
+            r.compared = false;
+            r.why = "the hand held something at the press";
+        } else if (r.oldTook >= 0 && r.oldTook < rec_.count &&
+                   rec_.items[r.oldTook].state == State::Absent) {
+            r.compared = false;
+            r.why = "taken from the ground or the air (phase 7)";
+        }
+        *out = r;
+        return true;
+    }
+
+private:
+    bool was_ = false;
+    bool active_ = false;
+    PressRecord rec_;
+};
+
+// The old code's thing as this core saw it at the press: its best handle's measure and score
+// (whatever its reach), -1 score when it was not there or not for this hand.
+inline bool MeasureOld(const PressReport& r, Measure* m, float* score, int* handle) {
+    *score = -1.0f;
+    *handle = -1;
+    if (r.oldTook < 0 || r.oldTook >= r.rec.count) {
+        return false;
+    }
+    const Item& it = r.rec.items[r.oldTook];
+    Weights w;
+    bool any = false;
+    for (int j = 0; j < it.handleCount; ++j) {
+        const Measure mj = MeasureHandle(r.rec.hand, it, it.handles[j]);
+        if (!mj.ok) {
+            continue;
+        }
+        const float s = Score(mj, it.handles[j], w);
+        if (!any || s < *score) {
+            *m = mj;
+            *score = s;
+            *handle = j;
+            any = true;
+        }
+    }
+    return any;
+}
+
+// One line for the log: "agree: the left hand: old took scabbard, new would take scabbard
+// (score 0.31; ...)" or "DISAGREE: ...", or "not compared: ...". `weights` as the hover's.
+inline void Describe(const PressReport& r, const Weights& weights, char* out, size_t size) {
+    const char* verdict = !r.compared ? "not compared" : r.agree() ? "agree" : "DISAGREE";
+    const Candidate& p = r.rec.pick;
+    const Candidate& q = r.rec.runnerUp;
+    const char* second = q.valid() && q.item < r.rec.count ? ItemName(r.rec.items[q.item].id)
+                                                           : "nothing";
+    char oldPart[160] = "";
+    if (r.oldTook >= 0 && r.oldTook != r.newTook) {
+        Measure m;
+        float s = -1.0f;
+        int h = -1;
+        if (MeasureOld(r, &m, &s, &h)) {
+            const Handle& hd = r.rec.items[r.oldTook].handles[h];
+            std::snprintf(oldPart, sizeof(oldPart),
+                          "; the old one's %s %.0f cm (reach %.0f), along %.2f, facing %.2f, "
+                          "score %.2f",
+                          hd.name, m.distance, hd.reach, m.along, m.facing,
+                          Score(m, hd, weights));
+        }
+    }
+    const Hand& h = r.rec.hand;
+    std::snprintf(out, size,
+                  "%s: the %s hand: old took %s, new would take %s (score %.2f, %.0f cm, along "
+                  "%.2f, facing %.2f; runner-up %s %.2f%s; the palm at (%.1f %.1f %.1f) axis "
+                  "(%.2f %.2f %.2f) normal (%.2f %.2f %.2f), %.0f cm/s)%s%s",
+                  verdict, SideName(r.side), ItemName(r.oldTook), ItemName(r.newTook),
+                  p.valid() ? p.score : 0.0f, p.valid() ? p.m.distance : -1.0f,
+                  p.valid() ? p.m.along : 0.0f, p.valid() ? p.m.facing : 0.0f, second,
+                  q.valid() ? q.score : 0.0f, oldPart, h.at[0], h.at[1], h.at[2], h.axis[0],
+                  h.axis[1], h.axis[2], h.normal[0], h.normal[1], h.normal[2], h.speed,
+                  r.compared ? "" : ": ", r.compared ? "" : r.why);
 }
 
 // --- Mirroring (the selftest's "no hand magic") -------------------------------------------------------

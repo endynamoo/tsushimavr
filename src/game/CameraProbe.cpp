@@ -132,6 +132,7 @@
 #include "game/SwingGate.h"
 #include "game/Scabbard.h"
 #include "game/SwordBody.h"
+#include "game/Grab.h"
 #include "game/GrabChoice.h"
 #include "game/Tanto.h"
 #include "game/HeldBlade.h"
@@ -711,6 +712,49 @@ float g_gadgetNear[2] = {-1.0f, -1.0f};
 float g_gadgetReach[2] = {};
 std::atomic<int> g_rightPick{0};        // tanto::Pick, by the palm's way
 std::atomic<uint64_t> g_rightPickTick{0};  // when it was decided by the palm's way, 0 never
+// The grab system (Grab.h, docs/GRAB-SYSTEM.md). grab_system.txt: the shadow (phase 2, on unless
+// `noshadow`) and the selection (phase 3, on while the file is there). GrabShadow, at the end of
+// each image's pose, writes what each hand hovers (grabsys::ItemId, -1 none) and which items the
+// core models now (a bit per id: not Absent); the old paths' picks read them in the next image.
+std::mutex g_grabSysMutex;
+grabsys::Config g_grabSysConfig;  // under g_grabSysMutex
+std::atomic<bool> g_grabSelect{false};
+std::atomic<int> g_grabHover[2] = {-1, -1};
+std::atomic<uint32_t> g_grabModelled{0};
+std::atomic<uint64_t> g_grabHoverTick{0};  // 0: never
+// What DriveTanto saw of the tanto and its sheath this image, and MeasureGadgets and
+// MeasureBowReach of the gadgets, the bow and the quiver, for GrabShadow (under
+// g_grabSysMutex).
+struct GrabTantoSeen {
+    bool known = false;
+    float sheath[16] = {};  // model space, where it is shown (on the belt or in a hand)
+    float handle = -4.7f, length = 26.0f;
+    int tantoSide = -1;     // in that hand; -1 in its sheath or lying
+    bool tantoStored = false;
+    int sheathSide = -1;    // in that hand; -1 not held
+    bool sheathOnBody = false;
+    bool crouched = false;
+};
+GrabTantoSeen g_grabTanto;
+struct GrabPlacesSeen {
+    uint64_t gadgetTick = 0, bowTick = 0;
+    bool gadget[torsogadgets::kItems] = {};
+    float from[torsogadgets::kItems][3] = {}, to[torsogadgets::kItems][3] = {};
+    bool bow = false, quiver = false;
+    float bowAt[3] = {}, quiverAt[3] = {};
+};
+GrabPlacesSeen g_grabPlaces;
+
+// The gadget of a TorsoGadgets.h place as the core's item (-1 one it does not model).
+int GrabGadgetId(torsogadgets::Item item) {
+    switch (item) {
+        case torsogadgets::Item::Gourd: return grabsys::kGourd;
+        case torsogadgets::Item::Kunai: return grabsys::kKunai;
+        case torsogadgets::Item::Sticky: return grabsys::kSticky;
+        case torsogadgets::Item::Smoke: return grabsys::kSmoke;
+        default: return -1;
+    }
+}
 std::atomic<bool> g_gadgetMeshes{true};    // no_gadget_meshes.txt turns them off
 std::atomic<bool> g_bowBend{false};        // bow_bend.txt: the hand's pull poses the bow
 // bow_nock.txt's anim: the game's share of Jin's arms with the bow now (BowAnimArms), for the
@@ -5922,6 +5966,20 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                      std::memory_order_relaxed);
     g_tantoOutLeft.store(out.state != State::Stored && out.state != State::Dropped && side == 0,
                          std::memory_order_relaxed);
+    {
+        // For the grab system (GrabShadow): the tanto and its sheath as this image has them.
+        std::lock_guard grabLock(g_grabSysMutex);
+        GrabTantoSeen& g = g_grabTanto;
+        g.known = known && cfg.on && nativesword::Rigid(sheath);
+        std::memcpy(g.sheath, sheath, sizeof(g.sheath));
+        g.handle = handle;
+        g.length = length;
+        g.tantoStored = out.state == State::Stored;
+        g.tantoSide = out.state != State::Stored && out.state != State::Dropped ? side : -1;
+        g.sheathSide = held.held ? held.side : -1;
+        g.sheathOnBody = movable && !held.held && !held.onGround;
+        g.crouched = reach.crouched;
+    }
 
     std::lock_guard pose(g_tantoPoseMutex);
     TantoPose& p = g_tantoPose;
@@ -6332,6 +6390,273 @@ void TantoColliders(SheathColliders* out, bool tantoHeld) {
     }
 }
 
+// What the old code has in a hand now (grabsys::ItemId, -1 nothing): the shadow's "old took".
+int OldHolds(int side, const nativedraw::SwordDraw::Output& draw) {
+    using nativedraw::State;
+    const int katanaSide = g_katanaSide.load(std::memory_order_relaxed);
+    if (katanaSide == side && (draw.hold[1] || draw.state == State::Held)) {
+        return grabsys::kKatana;
+    }
+    if (side == 0 && g_leftOnHilt.load(std::memory_order_relaxed)) {
+        return grabsys::kKatana;  // the second hand on its hilt (HiltAnchor.h LeftHold)
+    }
+    if (side == 0 && katanaSide == 1 && draw.hold[0]) {
+        return grabsys::kScabbard;
+    }
+    if (side == 1 ? g_tantoOut.load(std::memory_order_relaxed)
+                  : g_tantoOutLeft.load(std::memory_order_relaxed)) {
+        return grabsys::kTanto;
+    }
+    if (side == 1 ? g_sheathHeldRight.load(std::memory_order_relaxed)
+                  : g_sheathHeld.load(std::memory_order_relaxed)) {
+        return grabsys::kSheath;
+    }
+    const int gadget = GrabGadgetId(xr::GadgetHeld(side));
+    if (gadget >= 0) {
+        return gadget;
+    }
+    if (side == 0 && (BowOnHand() || xr::BowGripHeld())) {
+        return grabsys::kBow;
+    }
+    if (side == 1 && g_arrowFree.load(std::memory_order_relaxed) > 0.5f) {
+        return grabsys::kQuiver;  // an arrow from it in the hand (ArrowHand.h)
+    }
+    return -1;
+}
+
+// The grab system's hover and shadow (Grab.h, docs/GRAB-SYSTEM.md, phases 2 and 3), each image
+// after the gadgets are measured. Jin's things as the core's items, from what DriveDraw,
+// DriveTanto, MeasureBowReach and MeasureGadgets saw this image (index == grabsys::ItemId; a
+// thing not known, lying or flying is Absent: pick-ups, catches and pulls stay the old code's);
+// each hand from its own measured grip (DualWield.h GripFrame, the right's the game's own, the
+// left's the game's two-hand one: the palm's centre where a held hilt's axis passes through the
+// fist, and the fist's axis), so no side-specific rule here; the hover with its hysteresis,
+// written for the old paths' picks of the next image (phase 3, grab_system.txt); and with the
+// shadow on, one line per press: what the old code took with that hand, and what this core would
+// have taken (Grab.h PressWatch, Describe). Not while riding (the reins are not items here),
+// dead, or with both the shadow and the selection off.
+void GrabShadow(const nativearms::HandTarget targets[2], const bool tracked[2],
+                const nativedraw::SwordDraw::Output& draw, const float scabbard[16]) {
+    using nativedraw::State;
+    namespace tg = torsogadgets;
+    static std::mutex mutex;
+    std::lock_guard lock(mutex);
+    grabsys::Config cfg;
+    GrabTantoSeen tanto;
+    GrabPlacesSeen places;
+    {
+        std::lock_guard grabLock(g_grabSysMutex);
+        cfg = g_grabSysConfig;
+        tanto = g_grabTanto;
+        places = g_grabPlaces;
+    }
+    static grabsys::Hover hovers[2];
+    static grabsys::PressWatch watches[2];
+    static float lastAt[2][3] = {};
+    static bool lastKnown[2] = {};
+    static LARGE_INTEGER lastTime{};
+    static int saidHover[2] = {-1, -1};
+    static int presses = 0, agreed = 0, disagreed = 0, skipped = 0;
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = lastTime.QuadPart != 0
+                         ? static_cast<float>(static_cast<double>(time.QuadPart - lastTime.QuadPart) /
+                                              static_cast<double>(frequency.QuadPart))
+                         : 0.0f;
+    lastTime = time;
+    const uint64_t now = GetTickCount64();
+    if ((!cfg.shadow && !cfg.select) || HeroRiding() != 0 || realhit::JinIsDead()) {
+        for (int side = 0; side < 2; ++side) {
+            hovers[side].Reset();
+            g_grabHover[side].store(-1, std::memory_order_relaxed);
+            lastKnown[side] = false;
+            saidHover[side] = -1;
+        }
+        g_grabHoverTick.store(0, std::memory_order_relaxed);
+        return;
+    }
+    const grabsys::Reaches& reaches = cfg.reaches;
+    float identity[16];
+    grabsys::Identity(identity);
+    grabsys::Item items[grabsys::kItemCount];
+    for (int i = 0; i < grabsys::kItemCount; ++i) {
+        items[i].id = i;
+        items[i].name = grabsys::ItemName(i);
+    }
+    const int katanaSide = g_katanaSide.load(std::memory_order_relaxed);
+    const int holds[2] = {OldHolds(0, draw), OldHolds(1, draw)};
+    // The katana and its scabbard (joint 592 and NativeDraw's places on it).
+    const bool scabbardKnown = nativesword::Rigid(scabbard) && draw.state != State::Unknown;
+    if (scabbardKnown) {
+        float sword[16], sheathFrame[16];
+        nativedraw::Compose(draw.sword, scabbard, sword);
+        nativedraw::Compose(draw.scabbard, scabbard, sheathFrame);
+        grabsys::State katana = grabsys::State::Absent;
+        if (draw.state == State::Stored || draw.state == State::Sheathed ||
+            draw.state == State::Drawing) {
+            katana = draw.scabbardDropped ? grabsys::State::Absent : grabsys::State::InSlot;
+        } else if (draw.state == State::Sliding || draw.state == State::Held) {
+            katana = grabsys::State::Held;
+            std::lock_guard blade(g_bladeMutex);
+            if (draw.state == State::Held && g_blade.tick != 0 && now - g_blade.tick <= 100) {
+                nativedraw::Compose(g_blade.matrix, scabbard, sword);  // in the hand
+            }
+        }
+        if (grabsys::Rigid(sword)) {
+            items[grabsys::kKatana] = grabsys::Katana(sword, katana, reaches);
+            items[grabsys::kKatana].heldBy = katana == grabsys::State::Held ? katanaSide : -1;
+        }
+        if (grabsys::Rigid(sheathFrame) && !draw.scabbardDropped) {
+            const bool inLeft = draw.hold[0] && katanaSide == 1;
+            items[grabsys::kScabbard] = grabsys::Scabbard(
+                sheathFrame, inLeft ? grabsys::State::Held : grabsys::State::InSlot, reaches);
+            items[grabsys::kScabbard].heldBy = inLeft ? 0 : -1;
+        }
+    }
+    // The tanto and its sheath (DriveTanto).
+    if (tanto.known && grabsys::Rigid(tanto.sheath)) {
+        float tantoFrame[16];
+        std::memcpy(tantoFrame, tanto.sheath, sizeof(tantoFrame));
+        grabsys::State state = tanto.tantoStored ? grabsys::State::InSlot : grabsys::State::Absent;
+        if (tanto.tantoSide >= 0) {
+            std::lock_guard pose(g_tantoPoseMutex);
+            if (g_tantoHeldKnown && grabsys::Rigid(g_tantoHeld)) {
+                std::memcpy(tantoFrame, g_tantoHeld, sizeof(tantoFrame));
+                state = grabsys::State::Held;
+            }
+        }
+        items[grabsys::kTanto] =
+            grabsys::Tanto(tantoFrame, state, tanto.handle, tanto.crouched, reaches);
+        items[grabsys::kTanto].heldBy = state == grabsys::State::Held ? tanto.tantoSide : -1;
+        const grabsys::State sheath = tanto.sheathSide >= 0 ? grabsys::State::Held
+                                      : tanto.sheathOnBody ? grabsys::State::InSlot
+                                                           : grabsys::State::Absent;
+        items[grabsys::kSheath] = grabsys::Sheath(tanto.sheath, sheath, tanto.length, reaches);
+        items[grabsys::kSheath].heldBy = tanto.sheathSide;
+    }
+    // The bow on his back (the game shows it only in the left hand: an engine limit, declared
+    // on the item) and the quiver (MeasureBowReach).
+    if (places.bowTick != 0 && now - places.bowTick <= 200) {
+        float at[16];
+        std::memcpy(at, identity, sizeof(at));
+        if (places.bow) {
+            std::memcpy(at + 12, places.bowAt, 3 * sizeof(float));
+            const bool out = BowOnHand();
+            items[grabsys::kBow] = grabsys::AtPlace(
+                grabsys::kBow, at, out ? grabsys::State::Held : grabsys::State::InSlot,
+                grabsys::Body::Back, reaches.bow, 1.0f / 3.0f, grabsys::kLeftHand);
+            items[grabsys::kBow].heldBy = out ? 0 : -1;
+        }
+        if (places.quiver) {
+            std::memcpy(at + 12, places.quiverAt, 3 * sizeof(float));
+            items[grabsys::kQuiver] = grabsys::AtPlace(grabsys::kQuiver, at, grabsys::State::InSlot,
+                                                       grabsys::Body::Hips, reaches.quiver, 0.0f);
+        }
+    }
+    // The gadgets (MeasureGadgets): each at its place, the kunai along the left forearm.
+    if (places.gadgetTick != 0 && now - places.gadgetTick <= 200) {
+        const tg::Item heldNow[2] = {xr::GadgetHeld(0), xr::GadgetHeld(1)};
+        for (int i = 0; i < tg::kItems; ++i) {
+            const tg::Item item = tg::kPlaces[i].item;
+            const int id = GrabGadgetId(item);
+            if (id < 0) {
+                continue;
+            }
+            const int heldBy = heldNow[0] == item ? 0 : heldNow[1] == item ? 1 : -1;
+            if (!places.gadget[i] && heldBy < 0) {
+                continue;
+            }
+            const grabsys::Body body = tg::kPlaces[i].anchor == tg::Anchor::Wrist
+                                           ? grabsys::Body::LeftForearm
+                                       : tg::kPlaces[i].anchor == tg::Anchor::Chest
+                                           ? grabsys::Body::Chest
+                                           : grabsys::Body::Belt;
+            const float reach = reaches.gadget + (item == tg::Item::Gourd ? tg::kGourdExtraCm : 0.0f);
+            items[id] = grabsys::AtPlace(id, identity,
+                                         heldBy >= 0 ? grabsys::State::Held : grabsys::State::InSlot,
+                                         body, reach, 0.5f, grabsys::kEitherHand, places.from[i],
+                                         places.to[i]);
+            items[id].heldBy = heldBy;
+        }
+    }
+    // The hands, each from its own grip.
+    grabsys::Hand hands[2];
+    for (int side = 0; side < 2; ++side) {
+        hands[side].side = side;
+        float joint[16], frame[16];
+        if (!tracked[side] || !dualwield::HandJoint(side, targets[side], joint) ||
+            !dualwield::GripFrame(side, joint, 0.0f, frame)) {
+            lastKnown[side] = false;
+            continue;
+        }
+        const float middle[3] = {0.0f, 0.0f, hilt::Middle(0.0f)};
+        float fist[3];
+        nativedraw::ToModel(middle, frame, fist);
+        grabsys::MakeHand(side, fist, frame + 8, targets[side].wrist, &hands[side]);
+        hands[side].holding = holds[side];
+        hands[side].speed =
+            lastKnown[side] && dt > 0.0f && dt < 0.5f
+                ? std::hypot(fist[0] - lastAt[side][0], fist[1] - lastAt[side][1],
+                             fist[2] - lastAt[side][2]) / dt
+                : 0.0f;
+        std::memcpy(lastAt[side], fist, sizeof(lastAt[side]));
+        lastKnown[side] = hands[side].tracked;
+    }
+    // The hover, for the old paths' picks of the next image (phase 3).
+    uint32_t modelled = 0;
+    for (int i = 0; i < grabsys::kItemCount; ++i) {
+        modelled |= items[i].state != grabsys::State::Absent ? 1u << i : 0u;
+    }
+    for (int side = 0; side < 2; ++side) {
+        const grabsys::Candidate& c =
+            hovers[side].Update(hands[side], items, grabsys::kItemCount, cfg.weights, now);
+        const int hover = c.valid() ? items[c.item].id : -1;
+        g_grabHover[side].store(hover, std::memory_order_relaxed);
+        if (cfg.select && hover != saidHover[side]) {
+            if (hover >= 0) {
+                Log("grab: the %s hand hovers the %s's %s (score %.2f, %.0f cm, along %.2f, "
+                    "facing %.2f)",
+                    grabsys::SideName(side), grabsys::ItemName(hover),
+                    items[c.item].handles[c.handle].name, c.score, c.m.distance, c.m.along,
+                    c.m.facing);
+            } else {
+                Log("grab: the %s hand hovers nothing", grabsys::SideName(side));
+            }
+        }
+        saidHover[side] = hover;
+    }
+    g_grabModelled.store(modelled, std::memory_order_relaxed);
+    g_grabHoverTick.store(now, std::memory_order_relaxed);
+    if (!cfg.shadow) {
+        return;
+    }
+    // The shadow: one line per press.
+    for (int side = 0; side < 2; ++side) {
+        grabsys::PressReport report;
+        if (!watches[side].Update(xr::GripHeld(side), holds[side], hands[side], items,
+                                  grabsys::kItemCount, hovers[side], now, 400, &report)) {
+            continue;
+        }
+        char line[640];
+        grabsys::Describe(report, cfg.weights, line, sizeof(line));
+        Log("grab shadow: %s", line);
+        ++presses;
+        if (!report.compared) {
+            ++skipped;
+        } else if (report.agree()) {
+            ++agreed;
+        } else {
+            ++disagreed;
+        }
+        if (presses % 20 == 0) {
+            Log("grab shadow: %d presses: %d agree, %d DISAGREE, %d not compared%s", presses,
+                agreed, disagreed, skipped,
+                cfg.select ? " (the selection is ON: the old paths take only the hover)" : "");
+        }
+    }
+}
+
 // A held scabbard as a weapon (Scabbard.h, scabbard.txt): the katana's in the left hand, or
 // the tanto's sheath, its ends in the world for RealHit's blocks and blunt hits. `root` is
 // Jin's, `scabbard` joint 592 as the game had it.
@@ -6667,6 +6992,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                        neckRead ? neckJoint + 12 : nullptr);  // torso_gadgets.txt
         MeasureReins(world, chest, gripsAt, frame.valid);  // reins.txt
     }
+    GrabShadow(targets, tracked, draw, scabbard);  // grab_system.txt (Grab.h): hover and shadow
     // With the sword in his hand, the left arm waits for it. A held scabbard needs it now.
     // Not with the katana in the left hand itself (dual_wield.txt): no second hand on it then.
     const int katanaSide = g_katanaSide.load(std::memory_order_relaxed);
@@ -11042,6 +11368,16 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
             valid[1] && hasQuiver &&
             bowgrips::InFront(body, bowgrips::QuiverSpot(grips.quiver), gripsAt[1], false);
     }
+    {
+        // For the grab system (GrabShadow): the bow on his back and the quiver.
+        std::lock_guard grabLock(g_grabSysMutex);
+        GrabPlacesSeen& g = g_grabPlaces;
+        g.bowTick = GetTickCount64();
+        g.bow = bowKnown || bowSpotKnown;
+        std::memcpy(g.bowAt, bowKnown ? bow : bowSpot, sizeof(g.bowAt));
+        g.quiver = hasQuiver && !reach.quiverEmpty && (quiverKnown || quiverSpotKnown);
+        std::memcpy(g.quiverAt, quiverKnown ? quiver : quiverSpot, sizeof(g.quiverAt));
+    }
     xr::SetBowReach(reach);
     {
         BowMarks marks;
@@ -12708,6 +13044,31 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             }
             firstWas[side] = reach.swordFirst[side] && close;
         }
+    }
+    {
+        // For the grab system (GrabShadow): where each gadget is taken, a point or (the kunai)
+        // a stretch along the forearm, as the reach above measures it.
+        GrabPlacesSeen seen;
+        for (int i = 0; i < tg::kItems; ++i) {
+            seen.gadget[i] = placed[i] && tg::kPlaces[i].built;
+            std::memcpy(seen.from[i], places[i], sizeof(seen.from[i]));
+            std::memcpy(seen.to[i], places[i], sizeof(seen.to[i]));
+            tg::Frame frame;
+            tg::Pose pose;
+            float from[3], to[3];
+            if (seen.gadget[i] && tg::AnchorFrame(body, tg::kPlaces[i].anchor, &frame) &&
+                tg::WornPose(tg::kPlaces[i].item, frame, places[i], &pose) &&
+                tg::GrabStretch(tg::kPlaces[i].item, pose, from, to)) {
+                std::memcpy(seen.from[i], from, sizeof(seen.from[i]));
+                std::memcpy(seen.to[i], to, sizeof(seen.to[i]));
+            }
+        }
+        std::lock_guard grabLock(g_grabSysMutex);
+        GrabPlacesSeen& g = g_grabPlaces;
+        g.gadgetTick = GetTickCount64();
+        std::memcpy(g.gadget, seen.gadget, sizeof(g.gadget));
+        std::memcpy(g.from, seen.from, sizeof(g.from));
+        std::memcpy(g.to, seen.to, sizeof(g.to));
     }
     xr::SetGadgetReach(reach);
     {
@@ -17989,6 +18350,45 @@ void ControlThread() {
                         w.priority, w.margin, w.palm > 0.0f ? "" : " (the palm's way OFF)");
                 }
                 g_grabWeights = w;
+            }
+            {
+                // grab_system.txt (Grab.h, docs/GRAB-SYSTEM.md): the shadow and the selection.
+                std::ifstream file(g_dir + L"grab_system.txt");
+                std::string words;
+                if (file) {
+                    words.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                    if (words.size() > 2048) {
+                        words.resize(2048);
+                    }
+                }
+                const grabsys::Config c = grabsys::Parse(static_cast<bool>(file), words);
+                static bool said = false;
+                std::lock_guard lock(g_grabSysMutex);
+                const grabsys::Config& was = g_grabSysConfig;
+                const grabsys::Weights& a = was.weights;
+                const grabsys::Weights& b = c.weights;
+                const grabsys::Reaches& p = was.reaches;
+                const grabsys::Reaches& q = c.reaches;
+                if (!said || was.select != c.select || was.shadow != c.shadow ||
+                    a.distance != b.distance || a.along != b.along || a.facing != b.facing ||
+                    a.priority != b.priority || a.margin != b.margin || a.exit != b.exit ||
+                    a.dwellMs != b.dwellMs || a.fastCmS != b.fastCmS || a.across != b.across ||
+                    p.hilt != q.hilt || p.mouth != q.mouth || p.tanto != q.tanto ||
+                    p.sheath != q.sheath || p.bow != q.bow || p.quiver != q.quiver ||
+                    p.gadget != q.gadget) {
+                    Log("grab system: selection %s, shadow %s; score: distance %.2f, along %.2f, "
+                        "facing %.2f, priority %.2f; hover: margin %.2f, exit %.2f, dwell %u ms, "
+                        "fast %.0f cm/s; across %.2f; reaches (cm from the palm): hilt %.0f, mouth "
+                        "%.0f, tanto %.0f, sheath %.0f, bow %.0f, quiver %.0f, gadget %.0f%s",
+                        c.select ? "ON (the press takes only the hovered handle)" : "off",
+                        c.shadow ? "on" : "off", b.distance, b.along, b.facing, b.priority,
+                        b.margin, b.exit, b.dwellMs, b.fastCmS, b.across, q.hilt, q.mouth, q.tanto,
+                        q.sheath, q.bow, q.quiver, q.gadget,
+                        c.exists ? "" : " (no grab_system.txt: the defaults)");
+                    said = true;
+                }
+                g_grabSysConfig = c;
+                g_grabSelect.store(c.select, std::memory_order_relaxed);
             }
             bool changed = false;
             {

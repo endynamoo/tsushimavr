@@ -153,7 +153,7 @@ void TestFrames() {
     float m[16];
     const float z[3] = {0.3f, -0.4f, 0.8f}, at[3] = {5.0f, -2.0f, 90.0f};
     FrameAlong(z, at, m);
-    Check("frames: FrameAlong is rigid", Rigid(m));
+    Check("frames: FrameAlong is rigid and right-handed", Rigid(m) && RightHanded(m));
     float inv[16], both[16], id[16];
     Inverse(m, inv);
     Compose(m, inv, both);
@@ -168,7 +168,7 @@ void TestFrames() {
     float mirrored[16];
     std::memcpy(mirrored, m, sizeof(m));
     MirrorFrame(mirrored);
-    Check("frames: a mirrored frame stays rigid (right-handed)", Rigid(mirrored));
+    Check("frames: a mirrored frame stays rigid and right-handed", Rigid(mirrored) && RightHanded(mirrored));
     float pm[3], pq[3] = {p[0], p[1], p[2]};
     MirrorPoint(pq);
     ToModel(pq, mirrored, pm);
@@ -642,6 +642,77 @@ void TestHiltOrMouth() {
     Check("hilt or mouth: the same for the right hand (no hand magic)", handsSame == all);
 }
 
+// --- The shadow's presses -------------------------------------------------------------------------
+void TestPressWatch() {
+    Weights w;
+    Item items[kItemCount];
+    for (int i = 0; i < kItemCount; ++i) {
+        float m[16];
+        Identity(m);
+        m[13] = 30.0f * static_cast<float>(i);
+        items[i] = AtPlace(i, m, i == kKatana ? State::Absent : State::InSlot, Body::Belt, 12.0f, 0.0f);
+    }
+    const Hand near = HandAt(30.0f * static_cast<float>(kScabbard) + 2.0f);  // at the "scabbard"
+    {
+        Hover hv;
+        PressWatch pw;
+        PressReport r;
+        hv.Update(near, items, kItemCount, w, 0);
+        Check("press: nothing before the press", !pw.Update(false, -1, near, items, kItemCount, hv, 0, 400, &r));
+        Check("press: the press itself reports nothing yet", !pw.Update(true, -1, near, items, kItemCount, hv, 10, 400, &r));
+        Check("press: waits for the old code", !pw.Update(true, -1, near, items, kItemCount, hv, 50, 400, &r));
+        Check("press: the old code took the same: one report",
+              pw.Update(true, kScabbard, near, items, kItemCount, hv, 60, 400, &r) && r.compared &&
+                  r.agree() && r.oldTook == kScabbard && r.newTook == kScabbard);
+        char line[512];
+        Describe(r, w, line, sizeof(line));
+        Check("press: the line says agree", std::strncmp(line, "agree: the right hand: old took scabbard, new would take scabbard (score", 70) == 0);
+        Check("press: one report per press", !pw.Update(true, kScabbard, near, items, kItemCount, hv, 70, 400, &r));
+    }
+    {
+        Hover hv;
+        PressWatch pw;
+        PressReport r;
+        hv.Update(near, items, kItemCount, w, 0);
+        pw.Update(true, -1, near, items, kItemCount, hv, 0, 400, &r);
+        Check("press: the old code took another thing: DISAGREE",
+              pw.Update(true, kTanto, near, items, kItemCount, hv, 30, 400, &r) && r.compared &&
+                  !r.agree() && r.oldTook == kTanto && r.newTook == kScabbard);
+        char line[512];
+        Describe(r, w, line, sizeof(line));
+        Check("press: the line says DISAGREE and the old one's numbers",
+              std::strncmp(line, "DISAGREE: the right hand: old took tanto, new would take scabbard", 60) == 0 &&
+                  std::strstr(line, "the old one's body") != nullptr);
+    }
+    {
+        Hover hv;
+        PressWatch pw;
+        PressReport r;
+        hv.Update(near, items, kItemCount, w, 0);
+        pw.Update(true, -1, near, items, kItemCount, hv, 0, 400, &r);
+        Check("press: let go with nothing taken: old took nothing",
+              pw.Update(false, -1, near, items, kItemCount, hv, 100, 400, &r) && r.oldTook == -1 &&
+                  r.newTook == kScabbard && !r.agree());
+        pw.Update(true, -1, near, items, kItemCount, hv, 200, 400, &r);
+        Check("press: held past the window with nothing taken: old took nothing",
+              !pw.Update(true, -1, near, items, kItemCount, hv, 500, 400, &r) &&
+                  pw.Update(true, -1, near, items, kItemCount, hv, 600, 400, &r) && r.oldTook == -1);
+    }
+    {
+        Hover hv;
+        PressWatch pw;
+        PressReport r;
+        hv.Update(near, items, kItemCount, w, 0);
+        pw.Update(true, kGourd, near, items, kItemCount, hv, 0, 400, &r);
+        Check("press: a hand that held something: not compared",
+              pw.Update(false, kGourd, near, items, kItemCount, hv, 100, 400, &r) && !r.compared);
+        pw.Update(true, -1, near, items, kItemCount, hv, 200, 400, &r);
+        Check("press: the old code picked up a thing this core does not model: not compared",
+              pw.Update(true, kKatana, near, items, kItemCount, hv, 220, 400, &r) && !r.compared &&
+                  std::strstr(r.why, "phase 7") != nullptr);
+    }
+}
+
 // --- The recorded presses (tests/grab_fixtures.inc) ------------------------------------------------
 constexpr float kNan = NAN;
 struct Fixture {
@@ -828,6 +899,7 @@ int main() {
     TestMirror();
     TestTake();
     TestHiltOrMouth();
+    TestPressWatch();
     TestFixtureWays();
     TestFixtureFists();
     TestFixtureReplay();
