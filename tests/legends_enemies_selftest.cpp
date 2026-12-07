@@ -55,6 +55,14 @@ void TestFile() {
     Check("file: tough", Near(s.tough, 2.0f) && bad == 0 && Near(Parse("", true).tough, 1.25f));
     Check("file: tough from 1 to 4", Near(Parse("tough 0.5", true).tough, 1.0f) &&
                                           Near(Parse("tough 9", true).tough, 4.0f));
+    s = Parse("kind 0x52857740718947E9\nkind 4c1d7fee503f5016\nkind 0\nkind zz\n", true, &bad);
+    Check("file: kinds", s.kindCount == 2 && s.kinds[0] == 0x52857740718947E9ull &&
+                             s.kinds[1] == 0x4C1D7FEE503F5016ull && bad == 2);
+    s = Parse("kind 1\nkind 2\nkind 3\nkind 4\nkind 5\nkind 6\nkind 7\nkind 8\nkind 9\n", true,
+              &bad);
+    Check("file: at most 8 kinds", s.kindCount == kMostKinds && s.kinds[7] == 8 && bad == 1);
+    Check("file: kinds differ", !SameSettings(Parse("kind 1", true), Parse("kind 2", true)) &&
+                                    SameSettings(Parse("kind 1", true), Parse("kind 0x1", true)));
     Check("file: same", SameSettings(Parse("probe", true), Parse("probe\n", true)) &&
                             !SameSettings(Parse("probe", true), Parse("", true)));
 }

@@ -23,7 +23,8 @@ swapped enemy gets his own archetype back within a quarter of a second.
 | `chance <0..1>` | `0.5` | the share of the game's enemies swapped, decided once per person |
 | `only <archetype>` | any | only this swap: a name (`Brute`, `OniBrute`, any case) or a number, on either side of the swap |
 | `tough <x>` | `1.25` | the mod's Oni flavour: each hit on a swapped enemy does 1/x of its damage (1 to 4; 1 is the game's own). A blow that kills him still kills |
-| `probe` | off | the research probes' log lines (below) |
+| `probe` | off | the research probes P1, P2 and P4 (below), logging only |
+| `kind <hex>` | | one more kind for P4 to ask about (at most 8) |
 | `off` | | as if there were no file |
 
 `#` starts a comment. A line not understood is counted in the log's ON line.
@@ -64,6 +65,17 @@ duelists and warlords, Samurai, Ronin, the intro's, villagers, animals, Una (56)
   table `+0x1821E80` (AnimalKind.h). Any difference: NOT ready, nothing is swapped.
 - A fault in SetArchetype, or an archetype that reads back as neither the old nor the new one, turns
   it off until the game restarts.
+
+## The probes (`probe`, logging only)
+
+| Probe | What the mod does | Log |
+|---|---|---|
+| **P1** archetype data | At each load, reads every archetype's data handle as ArchetypeData `+0xB60FD0` would give it (its 32 bytes checked; nothing of the game is called) | `legends: data: OniBrute 0x...` for all 82, then `legends: data: N of 82 archetypes have data`. -1 means none: whether an Oni kill would hand a reward on |
+| **P2** one swap | With `only Brute` and `chance 1`: each hostile Brute becomes OniBrute. With `probe`, each swap logs what it changed in him | `legends: probe: <id> class reads 51, data 0x... -> 0x..., flags 04000231 -> 04008031, health 300` |
+| **P4** may spawn | Every 2 s, the spawn manager's answer (`MaySpawn +0xB93120`, a read-only lookup) for each kind not yet asked: the file's `kind` words, then every entry kind of the rosters the horde's hooks have seen, with the archetype a member of that kind spawned. No member is made | `legends: may spawn 0x52857740718947E9 yes (Brute, a roster)` |
+
+P4 needs the horde's code as expected (`intro_horde.txt`'s hooks, made at start whether or not the
+file is there); without it nothing is asked. Its kind-to-archetype pairs are phase 3's start.
 
 ## The log lines
 

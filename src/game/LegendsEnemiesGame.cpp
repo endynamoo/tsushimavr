@@ -13,6 +13,7 @@
 #include "game/AnimalKind.h"
 #include "game/GameMove.h"
 #include "game/LegendsEnemies.h"
+#include "game/MoreEnemies.h"
 
 namespace tsv::legends {
 namespace {
@@ -35,6 +36,17 @@ constexpr uint8_t kFlagsOfCode[] = {0x83, 0xF9, 0xFF, 0x75, 0x03, 0x33, 0xC0, 0x
                                     0x48, 0x63, 0xC1, 0x48, 0x8D, 0x0D, 0xBE, 0x39,
                                     0xCE, 0x00, 0x8B, 0x04, 0x81, 0xC3};
 
+// ArchetypeData(archetype) +0xB60FD0: mov rax,[+0x35044E0]; test rax,rax; je; cmp ecx,0x51; ja;
+// mov rax,[rax+0x80]; movsxd rcx,ecx; mov rax,[rax+rcx*8]; ret (else -1). Probe P1 reads the
+// same table itself, only if these bytes are as here: nothing of the game is called.
+constexpr uintptr_t kArchetypeData = 0xB60FD0;
+constexpr uint8_t kArchetypeDataCode[] = {0x48, 0x8B, 0x05, 0x09, 0x35, 0x9A, 0x02, 0x48,
+                                          0x85, 0xC0, 0x74, 0x14, 0x83, 0xF9, 0x51, 0x77,
+                                          0x0F, 0x48, 0x8B, 0x80, 0x80, 0x00, 0x00, 0x00,
+                                          0x48, 0x63, 0xC9, 0x48, 0x8B, 0x04, 0xC8, 0xC3};
+constexpr uintptr_t kDataRoot = 0x35044E0, kDataTable = 0x80;
+constexpr uintptr_t kDataHandle = 0x3FE8;  // in a person: his archetype's data (SetArchetype)
+
 using SetArchetypeFn = void (*)(uintptr_t person, int32_t archetype);
 
 std::atomic<uintptr_t> g_base{0};
@@ -53,6 +65,14 @@ Seen g_seen;
 uint64_t g_lastScan = 0;
 uintptr_t g_lastJin = 0;
 bool g_saidFull = false, g_saidNoWorld = false;
+
+// The probes (`probe`): P1 once a load, P4 once a kind.
+std::atomic<bool> g_dataReady{false};  // ArchetypeData's bytes as expected
+uintptr_t g_probedJin = 0;
+constexpr int kMostAsked = 512;
+uint64_t g_asked[kMostAsked] = {};
+int g_askedCount = 0;
+uint32_t g_scans = 0;
 
 // No C++ objects in the functions with __try.
 bool Read(uintptr_t address, void* out, size_t size) {
@@ -171,6 +191,59 @@ void Sweep(bool on) {
     }
 }
 
+uint32_t GameFlags(int32_t archetype) {
+    if (!animal::Known(archetype)) return 0;
+    return Get<uint32_t>(g_base.load(std::memory_order_relaxed) + animal::kFlagsTable +
+                             static_cast<uintptr_t>(archetype) * 4,
+                         0);
+}
+
+// P1: every archetype's data handle, as ArchetypeData would give it (read only). -1 is none:
+// whether Oni rows have data in story mode (the death routine +0x69072A hands it on, very likely
+// the kill's reward).
+void ProbeData() {
+    if (!g_dataReady.load()) {
+        Log("%s: data: NOT read (ArchetypeData +0xB60FD0 is not as expected)", kName);
+        return;
+    }
+    const uintptr_t base = g_base.load(std::memory_order_relaxed);
+    const uintptr_t root = Get<uintptr_t>(base + kDataRoot, 0);
+    const uintptr_t table = root ? Get<uintptr_t>(root + kDataTable, 0) : 0;
+    if (!table) {
+        Log("%s: data: no table yet ([+0x35044E0] %llX)", kName,
+            static_cast<unsigned long long>(root));
+        return;
+    }
+    int with = 0;
+    for (int32_t a = 0; a < animal::kArchetypes; ++a) {
+        const uint64_t handle = Get<uint64_t>(table + static_cast<uintptr_t>(a) * 8, ~0ull);
+        with += handle && handle != ~0ull ? 1 : 0;
+        Log("%s: data: %s 0x%llX", kName, animal::Name(a), static_cast<unsigned long long>(handle));
+    }
+    Log("%s: data: %d of %d archetypes have data", kName, with, animal::kArchetypes);
+}
+
+// P4: the spawn manager's answer for each kind not asked yet (the file's, then the rosters'),
+// with the archetype a member of that kind spawned. Read only: no member is made.
+void Ask(uint64_t kind, int32_t archetype, const char* from) {
+    for (int i = 0; i < g_askedCount; ++i) {
+        if (g_asked[i] == kind) return;
+    }
+    if (g_askedCount >= kMostAsked) return;
+    bool yes = false;
+    if (!enemies::MaySpawnKind(kind, &yes)) return;  // the horde's code is not as expected
+    g_asked[g_askedCount++] = kind;
+    Log("%s: may spawn 0x%016llX %s (%s, %s)", kName, static_cast<unsigned long long>(kind),
+        yes ? "yes" : "no", archetype >= 0 ? animal::Name(archetype) : "nothing spawned seen", from);
+}
+
+void ProbeKinds(const Settings& s) {
+    for (int i = 0; i < s.kindCount; ++i) Ask(s.kinds[i], -1, "the file");
+    static enemies::RosterKind kinds[256];  // not on the game thread's stack
+    const int n = enemies::RosterKinds(kinds, 256);
+    for (int i = 0; i < n; ++i) Ask(kinds[i].kind, kinds[i].archetype, "a roster");
+}
+
 // Swaps `who` from `from` to `to` if he is still as he was seen. Under g_lock.
 void SwapOne(uintptr_t who, int32_t from, int32_t to) {
     if (!IsPerson(who) || ArchetypeNow(who) != from || !Alive(who) || !debugtools::InWorld(who)) {
@@ -184,9 +257,18 @@ void SwapOne(uintptr_t who, int32_t from, int32_t to) {
         }
         return;
     }
+    const uint64_t dataBefore = Get<uint64_t>(who + kDataHandle, 0);
     if (SetTo(who, to)) {
         Log("%s: swapped %llX %s -> %s", kName, static_cast<unsigned long long>(who),
             animal::Name(from), animal::Name(to));
+        if (Current().probe) {
+            // P2: what the swap changed in him.
+            Log("%s: probe: %llX class reads %d, data 0x%llX -> 0x%llX, flags %08X -> %08X, "
+                "health %.0f", kName, static_cast<unsigned long long>(who), ArchetypeNow(who),
+                static_cast<unsigned long long>(dataBefore),
+                static_cast<unsigned long long>(Get<uint64_t>(who + kDataHandle, 0)),
+                GameFlags(from), GameFlags(to), static_cast<double>(Get<float>(who + kHealth, 0.0f)));
+        }
         return;
     }
     g_book.Remove(who);
@@ -212,6 +294,7 @@ void Install(uintptr_t base) {
     const bool table = Read(base + animal::kFlagsTable, flags, sizeof(flags)) &&
                        animal::SameFlags(flags, animal::kArchetypes);
     g_ready.store(set && flagsOf && table);
+    g_dataReady.store(Matches(base, kArchetypeData, kArchetypeDataCode, sizeof(kArchetypeDataCode)));
     Log("%s: Legends enemies in normal fights: %s", kName,
         g_ready.load() ? "ready (legends_enemies.txt turns it on)"
         : !set         ? "NOT ready (SetArchetype +0x69DE50 is not as expected)"
@@ -263,6 +346,14 @@ void Tick(uintptr_t jin, bool playing) {
     debugtools::NearFoe foes[64];
     debugtools::FoeCount count;
     const int n = s.on && playing && jin ? debugtools::AllFoesNear(foes, 64, kRadiusCm, &count) : 0;
+    // The probes, outside the lock (P4 takes the horde's).
+    if (s.on && s.probe && playing && jin) {
+        if (jin != g_probedJin) {
+            g_probedJin = jin;  // P1 once a load
+            ProbeData();
+        }
+        if (g_scans++ % 8 == 0) ProbeKinds(s);  // P4 every 2 s
+    }
     std::lock_guard lock(g_lock);
     if (jin && jin != g_lastJin) {
         g_lastJin = jin;  // a load: who was seen is seen anew

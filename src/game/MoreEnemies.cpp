@@ -805,6 +805,55 @@ void SetHorde(bool on, const horde::Settings& settings) {
 
 bool HordeBigBattle() { return g_bigShared.load(std::memory_order_relaxed); }
 
+int RosterKinds(RosterKind* out, int most) {
+    if (!g_hordeReady || !out || most <= 0) {
+        return 0;
+    }
+    std::lock_guard lock(g_hordeLock);
+    int n = 0;
+    auto note = [&](uint64_t kind, int32_t archetype) {
+        if (!kind) return;
+        for (int i = 0; i < n; ++i) {
+            if (out[i].kind == kind) {
+                if (out[i].archetype < 0) out[i].archetype = archetype;
+                return;
+            }
+        }
+        if (n < most) out[n++] = RosterKind{kind, archetype};
+    };
+    for (int r = 0; r < g_rosterList.count(); ++r) {
+        const uintptr_t roster = g_rosterList.at(r);
+        if (!IsRoster(roster)) continue;
+        // Its members first: the kind and what it spawned.
+        const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
+        const int32_t members = Get<int32_t>(roster + horde::kMemberCount, 0);
+        for (int i = 0; list && i < members && i < kMostMembersRead; ++i) {
+            const uintptr_t member = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+            const uintptr_t who = Get<uintptr_t>(member + horde::kMemberPerson, 0);
+            const int32_t archetype =
+                who && IsPerson(who) ? Get<int32_t>(who + horde::kArchetype, -1) : -1;
+            if (member) note(Get<uint64_t>(member + horde::kMemberKind, 0), archetype);
+        }
+        // Then its data's entries, spawned or not.
+        const uintptr_t data = Get<uintptr_t>(roster + horde::kRosterData, 0);
+        const uintptr_t entries = Get<uintptr_t>(data + horde::kEntries, 0);
+        const int32_t count = Get<int32_t>(data + horde::kEntryCount, 0);
+        for (int i = 0; data && entries && i < count && i < kMostEntriesRead; ++i) {
+            note(Get<uint64_t>(entries + static_cast<uintptr_t>(i) * horde::kEntryStride, 0), -1);
+        }
+    }
+    return n;
+}
+
+bool MaySpawnKind(uint64_t kind, bool* answer) {
+    const uintptr_t manager = g_hordeReady ? Get<uintptr_t>(g_base + horde::kSpawnManager, 0) : 0;
+    if (!manager || !answer) {
+        return false;
+    }
+    *answer = CallMaySpawn(manager, kind);
+    return true;
+}
+
 void HordeHit(uintptr_t target, uintptr_t hit) {
     if (!g_hordeOn.load(std::memory_order_relaxed)) {
         return;

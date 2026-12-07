@@ -23,7 +23,10 @@
 //   tough <x>           the mod's Oni flavour: every hit on a swapped enemy does 1/x of its
 //                       damage (1.25; 1 is the game's own, at most 4). A blow that kills him
 //                       still kills: the real hits' and Mushin's kills stay kills.
-//   probe               the research probes' log lines (LegendsEnemiesGame.cpp)
+//   probe               the research probes' log lines (LegendsEnemiesGame.cpp): P1 every
+//                       archetype's data handle at each load, P2 each swap's before and after,
+//                       P4 the spawn manager's answer for every roster kind seen
+//   kind <hex>          one more kind for P4 to ask about (at most 8)
 //   off                 as if there were no file
 
 #include <cctype>
@@ -161,6 +164,7 @@ inline int32_t ArchetypeOf(const char* word) {
 
 inline constexpr float kDefaultChance = 0.5f;
 inline constexpr float kDefaultTough = 1.25f, kMostTough = 4.0f;
+inline constexpr int kMostKinds = 8;
 
 // A number in [0, 1) for this person (his address) and this run (`salt`): the same every time
 // it is asked, so a person seen again is decided the same way.
@@ -185,11 +189,19 @@ struct Settings {
     int32_t only = -1;
     bool probe = false;
     float tough = kDefaultTough;
+    uint64_t kinds[kMostKinds] = {};  // `kind` words, for P4
+    int kindCount = 0;
 };
 
 inline bool SameSettings(const Settings& a, const Settings& b) {
-    return a.on == b.on && a.chance == b.chance && a.only == b.only && a.probe == b.probe &&
-           a.tough == b.tough;
+    if (a.on != b.on || a.chance != b.chance || a.only != b.only || a.probe != b.probe ||
+        a.tough != b.tough || a.kindCount != b.kindCount) {
+        return false;
+    }
+    for (int i = 0; i < a.kindCount; ++i) {
+        if (a.kinds[i] != b.kinds[i]) return false;
+    }
+    return true;
 }
 
 namespace detail {
@@ -207,6 +219,15 @@ inline const char* Word(const char* at, const char* end, char* out, size_t size)
     }
     out[n] = 0;
     return at;
+}
+inline bool Hex(const char* word, uint64_t* out) {
+    if (word[0] == '0' && (word[1] == 'x' || word[1] == 'X')) word += 2;
+    if (!*word) return false;
+    char* end = nullptr;
+    const unsigned long long v = std::strtoull(word, &end, 16);
+    if (!end || *end || !v) return false;
+    *out = static_cast<uint64_t>(v);
+    return true;
 }
 inline bool Number(const char* word, float* out) {
     if (!*word) return false;
@@ -235,6 +256,7 @@ inline Settings Parse(const char* text, bool exists, int* bad = nullptr) {
         p = detail::Word(p, hash, value, sizeof(value));
         detail::Word(p, hash, extra, sizeof(extra));
         float v = 0.0f;
+        uint64_t kind = 0;
         if (!*key) {
             // an empty line or a comment
         } else if (*extra) {
@@ -245,6 +267,9 @@ inline Settings Parse(const char* text, bool exists, int* bad = nullptr) {
             s.probe = true;
         } else if (std::strcmp(key, "chance") == 0 && detail::Number(value, &v)) {
             s.chance = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+        } else if (std::strcmp(key, "kind") == 0 && detail::Hex(value, &kind) &&
+                   s.kindCount < kMostKinds) {
+            s.kinds[s.kindCount++] = kind;
         } else if (std::strcmp(key, "tough") == 0 && detail::Number(value, &v)) {
             s.tough = v < 1.0f ? 1.0f : (v > kMostTough ? kMostTough : v);
         } else if (std::strcmp(key, "only") == 0 && InSwaps(ArchetypeOf(value))) {
