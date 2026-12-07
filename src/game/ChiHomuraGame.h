@@ -1,0 +1,54 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include "game/ChiHomura.h"
+
+// Chi-Homura, the game's side (docs/CHI-HOMURA.md). The rules are in ChiHomura.h. chi_homura.txt
+// is a development switch: on with no file, "off" in it turns it off, its words tune it.
+//
+// The threads: the pose job (CameraProbe.cpp, after Kage-Kubi) publishes the pose and runs the
+// burn's clock (Drive); the pad's (HeadTracking.cpp) takes the right stick click while the pose
+// is held (TakeClick); the game's thread spawns and stops the effects (GameTick, from the steady
+// blend hook) and drains each landed hit (OnDamage, from HitLog's damage hook).
+namespace tsv::chihomura {
+
+// At start: the game's particle code checked by its bytes (logged found / not found).
+void Install(uintptr_t base);
+// At unload: the effects stopped, the probe's hook removed.
+void Remove();
+
+// The control thread: whether chi_homura.txt is there, and its text.
+void SetSettings(bool exists, const std::string& text);
+Settings Current();
+
+// The pose job's view of the hands each image.
+struct Hands {
+    bool known = false;        // the sword's state is known
+    bool scabbard = false;     // the left grip holds the scabbard
+    bool hilt = false;         // the right grip holds the hilt (NativeDraw's hold[1])
+    bool held = false;         // the katana is drawn, in the hand
+    bool stored = false;       // the katana is in its scabbard
+    bool katanaRight = true;   // the katana is the right hand's (not dual wield's left)
+};
+
+// The pose job, each image: the pose published for the pad, a click waiting checked (the gate,
+// the Resolve), the burn's end watched.
+void Drive(uintptr_t base, const Hands& hands, bool riding);
+
+// The pad's thread, as the right stick click's tap begins: whether it is Chi-Homura's (the
+// switch on, the pose held). Then neither the crouch nor Kage-Kubi gets it.
+bool TakeClick();
+
+// The game's thread, each tick (the steady blend hook): the effects started, kept, stopped.
+void GameTick();
+
+// The game's thread, at the start of the game's damage function (+0x694180(target, hit)): a hit
+// Jin lands while it burns gives him back a share of the health it took.
+void OnDamage(uintptr_t target, uintptr_t hit);
+
+// Any thread: it burns now.
+bool Active();
+
+}  // namespace tsv::chihomura

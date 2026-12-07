@@ -18,7 +18,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Run | Press left stick in | L3 | Left, StickClick | - | On | Tested |
 | Jump, climb | A button | A | Right, A | - | On | Tested |
 | Interact | Y button | Y | Left, Y | - | On | Tested |
-| Crouch | Crouch, or tap right stick in (the tap toggles the game's crouch through its own pad object, no virtual pad; with the tanto in hand the tap is Kage-Kubi) | B, crouches Jin (sneak.txt) | None, None | `no_leg_follow.txt` | On | New (the tap) |
+| Crouch | Crouch, or tap right stick in (the tap toggles the game's crouch through its own pad object, no virtual pad; with the tanto in hand the tap is Kage-Kubi; with the scabbard and the hilt gripped it is Chi-Homura) | B, crouches Jin (sneak.txt) | None, None | `no_leg_follow.txt` | On | New (the tap) |
 | D-pad | Hold right stick in, tilt left | D-pad | Both, DPad | - | On | Tested |
 
 ## Comfort
@@ -52,6 +52,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Wipe blade | Left trigger on blade, slide | D-pad right + right stick | Left, Trigger | `blade_wipe.txt` | On | New |
 | Draw tanto | Crouch, grip at waist, pull ([TANTO.md](TANTO.md)) | None | Right, Grip | `tanto.txt` | On | New |
 | Kage-Kubi | Tanto in hand, tap stick in: the right stick click, kept from the game ([KAGE-KUBI.md](KAGE-KUBI.md)) | None | Right, Stick click | `kage_kubi.txt` (a development switch, off without the file; the file turns it on) | On | New |
+| Chi-Homura | Grip scabbard + hilt, tap R3: the left grip on the scabbard, the right on the hilt (sheathed or drawn), then a tap of the right stick click, kept from the game; the blade burns and each hit heals Jin ([CHI-HOMURA.md](CHI-HOMURA.md)) | None | Both, Stick click | `chi_homura.txt` (a development switch, on without the file; "off" in it turns it off) | On | New |
 
 ## Defence
 

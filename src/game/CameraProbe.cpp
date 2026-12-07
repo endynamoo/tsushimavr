@@ -97,6 +97,7 @@
 #include "game/HitLog.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
+#include "game/ChiHomuraGame.h"
 #include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
 #include "game/HorseSword.h"
@@ -2810,6 +2811,16 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         mushin::Drive(g_mainImageBase, mh);
         // Kage-Kubi (KageKubiGame.h): a right stick click with the tanto in the hand.
         kagekubi::Drive(g_mainImageBase, HeroRiding() != 0);
+        // Chi-Homura (ChiHomuraGame.h): the left grip on the scabbard, the right on the hilt,
+        // then a right stick click: the blade's life-stealing fire.
+        chihomura::Hands ch;
+        ch.known = hands.known;
+        ch.scabbard = out.hold[0];
+        ch.hilt = out.hold[1];
+        ch.held = hands.held;
+        ch.stored = hands.stored;
+        ch.katanaRight = g_katanaSide.load(std::memory_order_relaxed) == 1;
+        chihomura::Drive(g_mainImageBase, ch, HeroRiding() != 0);
     }
     if (out.scabbardDropped && !fallenScabbard.active()) {
         float model[16], place[16];
@@ -16001,6 +16012,8 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
     mushin::ApplyWind(set);
     // Mushin's storm (mushin.txt's storm and bolts words, MushinStorm.h): the sky, the flashes.
     mushin::ApplyStorm(set);
+    // Chi-Homura's effects (ChiHomuraGame.h): spawned, kept and stopped on the game's thread.
+    chihomura::GameTick();
     const bool inEyes = cutscene && CutscenePovActive();
     if (steady::ForceEye(g_cutsceneDof.load(std::memory_order_relaxed), cutscene, inEyes)) {
         const steady::Applied eye = steady::ApplyPins(set, steady::kEyePins, steady::kEyePinCount);
@@ -18661,6 +18674,20 @@ void ControlThread() {
             }
             kagekubi::SetSettings(exists, text);
         }
+        // chi_homura.txt: Chi-Homura, the blade's life-stealing fire (ChiHomuraGame.h,
+        // docs/CHI-HOMURA.md). A development switch: on with no file, "off" in it turns it off.
+        {
+            std::ifstream file(g_dir + L"chi_homura.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            chihomura::SetSettings(exists, text);
+        }
         // Mushin is locked only on a new game: the owner wants it to come after the first
         // mission's flashback teaches the standoff. A new game is told by the intro's big
         // battle (HordeBigBattle, Komoda beach) being fought before any standoff this session;
@@ -19901,6 +19928,8 @@ void Start(const std::wstring& moduleDir) {
     CountPath();
     // Kage-Kubi's smoke bomb made at a point (SmokeAtPointGame.h): found now, logged.
     smokeatpoint::Install(reinterpret_cast<uintptr_t>(base));
+    // Chi-Homura's effects (ChiHomuraGame.h): the game's particle code, found now, logged.
+    chihomura::Install(reinterpret_cast<uintptr_t>(base));
 
     // Optional. Both or neither: one without the other would look wrong.
     if (std::memcmp(base + grass::kTileOffset, grass::kTileBytes, sizeof(grass::kTileBytes)) ==
@@ -20050,6 +20079,7 @@ void Stop() {
     enemyreaction::Remove();
     blockhit::Remove();
     hitlog::Remove();
+    chihomura::Remove();
     fakeattack::Remove();
     standoff::Remove();
     attackers::Remove();
