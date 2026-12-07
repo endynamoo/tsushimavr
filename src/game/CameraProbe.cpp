@@ -3140,6 +3140,23 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         Log("draw: the game put the sword away by itself: %s",
             out.redrawing ? "drawing it again" : in.drawn == 1 ? "drawn again" : "gave up");
     }
+    // L3 with the left grip on the scabbard (Mushin's and the standoff's kick too): the koiguchi,
+    // held while the stick is clicked (NativeDraw.h kThumb), shown by RaiseKatana. Never a draw
+    // of the game's (bout 208).
+    static bool liftWas = false;
+    if (out.pushed) {
+        Log("draw: L3 pushes the hilt up %.0f cm (%s, %.1f cm out now%s; the game is not asked to "
+            "draw)",
+            out.lift, kNames[static_cast<int>(out.state)], out.travel,
+            in.standoff ? ", a standoff: it stays up" : ", while the click is held");
+    } else if (liftWas && !(out.lift > 0.0f)) {
+        Log("draw: the thumb's push ends (%s, %.1f cm out): %s", kNames[static_cast<int>(out.state)],
+            out.travel,
+            out.hold[1]          ? "the right hand has the hilt"
+            : !out.hold[0]       ? "the scabbard was let go"
+                                 : "the click was let go, it slides back down");
+    }
+    liftWas = out.lift > 0.0f;
     if (changed || out.inserting != last.inserting || (holding && in.now - logged >= 100)) {
         logged = in.now;
         Log("draw: %s%s hold=%d/%d pull=%.0f (was %.0f) out=%.0f back=%.0f cm, axis "
@@ -4899,6 +4916,107 @@ int ListThings(CarriedThing* out, int most) {
     return n;
 }
 
+// The katana's thing is on 637 for the thumb's koiguchi (RaiseKatana), not the game's draw.
+std::atomic<bool> g_katanaRaised{false};
+
+// L3 with the left grip on the scabbard pushes the hilt up a few cm (NativeDraw.h kThumb, the
+// koiguchi) with no draw of the game's (bout 208). The model raised it, but nothing showed (the
+// owner, 2026-12-06: "katana still not kicking up"): PlaceSword puts the raised sword on 637,
+// and a STORED katana hangs on 592 with its scabbard (its thing's +0xF0, RE-NOTES.md "Sword:
+// joint 592 when stored, 637 when drawn"). Before bout 208 every L3 had the game draw, which
+// moved it onto 637 itself. So while it is raised in the scabbard (stored, or asked to draw
+// before the game has), its thing goes on 637, as the tanto's does for its own draw (tanto.txt
+// `attach`), and back on its own joint once it is all the way in. Never with the bow out (637 is
+// its arrow then) or the tanto out of its sheath (which may hang on 637). The game's own draw
+// puts it on 637 by itself, and then it is the game's.
+void RaiseKatana(const nativedraw::SwordDraw::Output& draw, bool bowOut) {
+    constexpr int32_t kKatanaType = 7;  // docs/TORSO-GADGETS.md "What Jin carries"
+    constexpr float kRaised = 0.05f;    // cm out: below this it is all the way in
+    static uintptr_t item = 0;          // the katana's thing while the mod has it on 637
+    static uint32_t own = 0;            // and the joint it came from (592)
+    static uint32_t rewrites = 0;
+    static uint64_t rewriteLog = 0;
+    const bool raised =
+        (draw.state == nativedraw::State::Stored || draw.state == nativedraw::State::Drawing) &&
+        draw.travel > kRaised;
+    if (!raised && !item) {  // the usual case: nothing to read
+        g_katanaRaised.store(false, std::memory_order_relaxed);
+        return;
+    }
+    const int drawn = g_swordDraw.load(std::memory_order_relaxed) ? SwordDrawn() : -1;
+    const bool tantoOut = g_tantoOut.load(std::memory_order_relaxed) ||
+                          g_tantoOutLeft.load(std::memory_order_relaxed);
+    const bool want = drawn == 0 && raised && !bowOut && !tantoOut;
+    if (!want && !item) {
+        g_katanaRaised.store(false, std::memory_order_relaxed);
+        return;
+    }
+    if (item && drawn == 1) {  // the game drew it: on 637 by its own hand now
+        Log("draw: the game drew the raised katana: its thing is the game's on 637");
+        item = 0;
+        g_katanaRaised.store(false, std::memory_order_relaxed);
+        return;
+    }
+    CarriedThing things[32];
+    const int n = ListThings(things, 32);
+    const CarriedThing* katana = nullptr;
+    for (int i = 0; i < n; ++i) {
+        const CarriedThing& t = things[i];
+        if (t.vtable != kCarriedThingVtable) {
+            continue;
+        }
+        if (item ? t.item == item
+                 : t.type == kKatanaType && t.joint == nativedraw::kScabbard &&
+                       // The blade's box reaches further toward the handle than the
+                       // scabbard's (-23.7 cm against -15.4, RE-NOTES.md).
+                       (!katana || (t.boxed && katana->boxed && t.box[2] < katana->box[2]))) {
+            katana = &t;
+            if (item) {
+                break;
+            }
+        }
+    }
+    if (!katana) {  // gone (a load): nothing to put back
+        if (item) {
+            Log("draw: the raised katana's thing is no longer his: left alone");
+        }
+        item = 0;
+        g_katanaRaised.store(false, std::memory_order_relaxed);
+        return;
+    }
+    const uint32_t target = nativesword::kProps[0];
+    if (!want) {
+        WriteBytesSafe(item + 0xF0, &own, 4);
+        Log("draw: the hilt is back in: the katana's thing is on its own joint %u again (%s%s)",
+            own, bowOut ? "the bow is out" : tantoOut ? "the tanto is out" : "all the way in",
+            drawn < 0 ? ", the game's sword not read" : "");
+        item = 0;
+        g_katanaRaised.store(false, std::memory_order_relaxed);
+        return;
+    }
+    if (!item) {
+        item = katana->item;
+        own = katana->joint;
+        rewrites = 0;
+        Log("draw: the raised hilt is shown: the katana's thing goes on joint %u while it is up "
+            "(from its own %u, with the scabbard; %.1f cm out)",
+            target, own, draw.travel);
+    } else if (katana->joint != target) {
+        ++rewrites;
+    }
+    if (katana->joint != target) {
+        WriteBytesSafe(item + 0xF0, &target, 4);
+    }
+    g_katanaRaised.store(true, std::memory_order_relaxed);
+    const uint64_t tick = GetTickCount64();
+    if (rewrites && tick - rewriteLog >= 1000) {
+        rewriteLog = tick;
+        Log("draw: the game put the raised katana back on joint %u: written again %u times",
+            katana->joint, rewrites);
+        rewrites = 0;
+    }
+}
+
 // What DriveTanto decided for this image, for PoseTanto after the arms are posed.
 struct TantoPose {
     uint64_t tick = 0;
@@ -5607,10 +5725,12 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     const bool bow = BowOnHand();
     // The katana's thing on 637: by its own +0xF0 (1 also in NativeDraw.h's Sheathed, drawn in
     // the game but shown in the scabbard: bouts 163 and 164), or out of its scabbard.
+    // Or raised by the thumb in the scabbard (RaiseKatana).
     const bool katanaOnJoint = tanto::KatanaOnItsJoint(
         g_swordDraw.load(std::memory_order_relaxed) ? SwordDrawn() : -1,
-        draw.state != nativedraw::State::Stored && draw.state != nativedraw::State::Sheathed &&
-            draw.state != nativedraw::State::Unknown);
+        (draw.state != nativedraw::State::Stored && draw.state != nativedraw::State::Sheathed &&
+         draw.state != nativedraw::State::Unknown) ||
+            g_katanaRaised.load(std::memory_order_relaxed));
     // Never on one joint with the katana: back to its sheath rather than change joints.
     const bool shared = tanto::SharesWithKatana(blade.state(), latch.joint(), katanaOnJoint);
     if (shared && !sharedSaid) {
@@ -9377,6 +9497,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         // A cutscene seen from his eyes: the game keeps his body; the head goes, and the
         // player has a share of his arms while the scene leaves them calm.
         PoseCutsceneArms(job, joints, count);
+        RaiseKatana({}, false);  // a hilt the thumb held up goes back on its own joint
         if (g_headJointsReady.load(std::memory_order_acquire) &&
             g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count)) {
             g_headHidden.fetch_add(1, std::memory_order_relaxed);
@@ -9384,6 +9505,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         return;
     }
     if (!InFirstPersonVr()) {
+        RaiseKatana({}, false);  // a hilt the thumb held up goes back on its own joint
         return;
     }
     if (ReuseLeftPose(g_heldJin, job, output, joints, count, PairHoldWanted())) {
@@ -9483,6 +9605,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     const bool bowOnHand = BowOnHand();
     arbiter::NoteBowOnHand(bowOnHand);  // no sword fight with the bow out (the combat arbiter)
     const bool bowOut = BowOut(bowOnHand);  // vr_bow.txt: then 637 and 639 are the arrow and bow
+    RaiseKatana(draw, bowOut);  // the thumb's koiguchi shows: the stored katana on 637
     PlaceSword(joints, scabbard, draw, bowOut);
     HoldBowThings(job, joints, bowOut);  // after HoldProps put the arrow in the right hand
     if (draw.state != nativedraw::State::Unknown && !bowOut) {
