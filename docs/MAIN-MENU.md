@@ -1125,3 +1125,55 @@ hash is read once a headset frame.
 5. The way back: delete `title_background.txt` (or write `game` in it) and start again:
    the katana in the grass as before (`title background: the game's (title_background.txt
    ...)`). Then delete the file.
+
+## The Legends scene behind the title (`title_scene.txt`; off with no file)
+
+The owner rejected the red grade ("we need an actual wiring"): the real Legends menu scene, the
+island with Legends' menu mission, behind the Ghost title. Built 2026-12-07 on
+`feat/title-and-crunch` (from the WIP `feat/title-legends-scene`); **not run yet**.
+
+### The two warps [static, build v1053.9.1110.1020; every address byte-checked at start]
+
+- Every warp goes through **RequestWarp** `+0x918350` (game `+0x1ED1FD0`, the request, the
+  params). The request (built by `+0x9239B0`) holds the package `+0x100`, the world `+0x108`
+  and the mission paths `+0x118` (0x38 each: up to five hashes, a count at `+0x28`, a value at
+  `+0x30`, added by `+0x923B70`); the params hold the flags at `+0x20`.
+- **The Ghost title:** `WarpForTitleWorld` `+0x50FB20` sends the string at `+0x1CF5280` (set at
+  boot to the literal `ghost_title` `+0x112D2A8`, refcount 0), no mission paths, flags
+  0x200303; its call returns to `+0x50FC9B`.
+- **Legends' menu:** `+0x864B30` sends world `tsu` (`+0x112ED28`) with the mission path
+  {`m_lm_menu` 0x1085E9F04A374F5D, `t_menu` 0x11E30490D44} (`+0x923B70(request, path, 1)`) and
+  flags `| 0x6622011` (bit 8 queued unless a session check says otherwise; `| 0x40` when the
+  training mission is the one asked). Same game object and package lookup as the title's.
+- A loaded world's hash goes to game `+0x1E9C8` at `+0x59C275` (in `+0x59C210`, called only by
+  the warp's LoadWorld `+0x91ABF0`); `IsTitleWorld` `+0x50FD50` compares it with
+  0x0362F519A3D60AEA. The warp's states (44, `Pending` to `Done`, names at `+0x180BD00`) change
+  through `+0x91A3A0` (state at `+0x208`).
+
+### What the switch does
+
+- **`probe`**: logs every warp request (who asked, world, package, mission paths, flags), each
+  world loaded, and each warp's state path, plus three clean-room facts beside each line: the
+  world-mode byte (game `+0x80F09`: 0 none, 1 loading, 2 a 3D world), the full-screen fade's
+  alpha (`+0x14AFF80` `+0xC`) and the skippable-scene slot (`+0x34EE7E0`). Changes nothing.
+- **`legends`**: the title's warp goes to `tsu` with Legends' menu mission path; while that island
+  is the title, its hash is stored as `ghost_title`'s, so the game's 17 title checks still say
+  "title"; the first other warp gives it its own hash back at its LoadWorld. Also `flags
+  title|legends|0x...`, `tries N` (3), `bounce S` (20 s: a title asked again that soon after the
+  island loaded means its scripts sent it back; then `ghost_title` for the rest of the launch).
+- **`mission`**: the title keeps `ghost_title` and gets Legends' menu mission path added.
+- The log: `title scene: the game's code (probe): RequestWarp +0x918350 found, ...` (each piece
+  found / NOT found), `title scene: N of 4 pieces of the game's code found` (the facts), then
+  `title scene: PROBE ...`. With any piece missing nothing is hooked and the title is the game's.
+
+### What the owner should run (flat, a throwaway save, about 3 minutes)
+
+1. Write `probe` in `title_scene.txt` in the game folder. Start the game from the launcher,
+   flat. Wait at the title 10 s, Continue into a throwaway save, wait for the island, pause,
+   quit to the title, wait 10 s, quit the game. Send `tsushimavr.log`.
+2. Expected lines: `title scene: warp asked by +0x50FC9B (WarpForTitleWorld) ... world
+   "ghost_title" (+0x112D2A8, refcount 0) ... flags 0x200303`, the world loaded lines, and one
+   `title scene: warp ... Pending > ... > Done in N s` per warp, each with `world mode`, `fade
+   alpha` and `skippable scene`.
+3. Then (only after the probe looks as expected) `legends` in the same file, the same steps; the
+   way back is deleting the file.

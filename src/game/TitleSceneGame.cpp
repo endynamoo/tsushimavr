@@ -14,6 +14,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/GamePiecesGame.h"
 #include "game/TitleScene.h"
 
 namespace tsv::titlescene {
@@ -101,6 +102,25 @@ constexpr uint8_t kIslandLiteralCode[] = {0, 0, 0, 0, 't', 's', 'u', 0};
 // lea rcx, [rip + rel32]; call +0x50FD50.
 constexpr uintptr_t kIsTitleAt = 0x50FD50;
 constexpr uintptr_t kGameLeaAt = 0x659EF9;
+
+// What the probe also reads, from the clean-room facts (captures/GOTVR-RESEARCH-2026-12-06.md
+// section 2 and 3; facts only, each found here first): the world-mode byte (game +0x80F09: 0 no
+// world, 1 loading, 2 a 3D world; its getter +0x5A05B0), the full-screen fade (RGBA, its alpha
+// at +0xC; the warp hands it to the fader at +0x91BC97, and the pass-65 draw +0x728500 reads the
+// alpha), and the current skippable-scene slot (a u64 global the scene registration stores at
+// +0x9D3474, 0 when none).
+enum FactId : int { kFactWorldMode, kFactFade, kFactFadeAlpha, kFactScene, kFactCount };
+const pieces::Piece kFacts[kFactCount] = {
+    {"the world-mode byte (+0x80F09)", 0x5A05B0, "0F B6 81 09 0F 08 00 C3"},
+    {"the full-screen fade", 0x91BC90,
+     "83 A3 28 02 00 00 BF 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8D 0D", 7, 3, 7, 0x14AFF80},
+    {"the fade's alpha (+0xC)", 0x728535, "80 7B 10 00 75 1B 0F 10 33 0F 28 C6 0F C6 C6 FF"},
+    {"the skippable-scene slot", 0x9D3470, "48 83 EC 38 48 89 0D ?? ?? ?? ?? 48 8B 0D", 4, 3, 7,
+     0x34EE7E0},
+};
+constexpr uintptr_t kWorldModeAt = 0x80F09;
+constexpr uintptr_t kFadeAlphaAt = 0xC;
+pieces::Found g_facts[kFactCount];
 
 constexpr int kLineBudget = 240;  // the probe's lines a launch
 constexpr int kTracked = 6;       // warps whose states are followed at once
@@ -229,6 +249,28 @@ double SinceLaunch() {
     return static_cast<double>(ticks(now) - ticks(created)) / 1.0e7;
 }
 
+// The research's facts now: "world mode 2, fade alpha 0.000, scene slot none".
+std::string Facts() {
+    const uintptr_t game = g_game.load(std::memory_order_relaxed);
+    char mode[16] = "?", alpha[16] = "?", scene[32] = "?";
+    if (game && g_facts[kFactWorldMode].ok(kFacts[kFactWorldMode])) {
+        std::snprintf(mode, sizeof(mode), "%u", static_cast<unsigned>(Read<uint8_t>(game + kWorldModeAt, 0xFF)));
+    }
+    if (g_facts[kFactFade].ok(kFacts[kFactFade]) && g_facts[kFactFadeAlpha].ok(kFacts[kFactFadeAlpha])) {
+        std::snprintf(alpha, sizeof(alpha), "%.3f",
+                      Read<float>(Base() + g_facts[kFactFade].data + kFadeAlphaAt, -1.0f));
+    }
+    if (g_facts[kFactScene].ok(kFacts[kFactScene])) {
+        const uintptr_t slot = Read<uintptr_t>(Base() + g_facts[kFactScene].data);
+        if (slot) {
+            std::snprintf(scene, sizeof(scene), "%s", RvaText(slot).c_str());
+        } else {
+            std::snprintf(scene, sizeof(scene), "none");
+        }
+    }
+    return std::string("world mode ") + mode + ", fade alpha " + alpha + ", skippable scene " + scene;
+}
+
 // The world loaded now, as the game object holds it.
 std::string CurrentWorld() {
     const uintptr_t game = g_game.load(std::memory_order_relaxed);
@@ -259,14 +301,14 @@ void OnRequestWarp(safetyhook::Context& ctx) {
     if ((all || r.fromTitle) && Budget()) {
         Log("title scene: warp asked by %s%s at %.1f s: world \"%s\" (%s, refcount %d), package "
             "\"%s\", mission paths %s, other list %d, checkpoint %d, flags 0x%X, +0x24 0x%X, "
-            "byte %u; the world now %s",
+            "byte %u; the world now %s; %s",
             RvaText(ret).c_str(), r.fromTitle ? " (WarpForTitleWorld)" : "", SinceLaunch(),
             Text(world).c_str(), RvaText(world).c_str(), Read<int32_t>(world, -1),
             Text(package).c_str(), Paths(pathList, r.paths).c_str(),
             Read<int32_t>(req + kReqSpawnCount, -1), Read<int32_t>(req + kReqCheckpoint, -1),
             r.flags, params ? Read<uint32_t>(params + kParamExtra) : 0u,
             params ? static_cast<unsigned>(Read<uint8_t>(params + kParamByte)) : 0u,
-            CurrentWorld().c_str());
+            CurrentWorld().c_str(), Facts().c_str());
     }
 
     if (!r.fromTitle) {
@@ -363,8 +405,8 @@ void OnWorldHash(safetyhook::Context& ctx) {
             name.c_str());
     }
     if (g_logAll.load(std::memory_order_relaxed) && Budget()) {
-        Log("title scene: the world \"%s\" is loaded at %.1f s (hash %s)", name.c_str(),
-            SinceLaunch(), HashText(computed).c_str());
+        Log("title scene: the world \"%s\" is loaded at %.1f s (hash %s); %s", name.c_str(),
+            SinceLaunch(), HashText(computed).c_str(), Facts().c_str());
     }
 }
 
@@ -401,10 +443,10 @@ void OnSetState(safetyhook::Context& ctx) {
     if (slot->states.size() < 900) slot->states += std::string(" > ") + StateName(state);
     if (state == kStateDone) {
         if (Budget()) {
-            Log("title scene: warp %s to \"%s\", flags 0x%X: %s in %.1f s", RvaText(warp).c_str(),
+            Log("title scene: warp %s to \"%s\", flags 0x%X: %s in %.1f s; %s", RvaText(warp).c_str(),
                 Text(Read<uintptr_t>(warp + kWarpWorld)).c_str(),
                 Read<uint32_t>(warp + kWarpFlags), slot->states.c_str(),
-                (GetTickCount64() - slot->since) / 1000.0);
+                (GetTickCount64() - slot->since) / 1000.0, Facts().c_str());
         }
         *slot = Tracked{};
     }
@@ -452,18 +494,27 @@ void Start(const std::wstring& dir, bool safeMode) {
                    Same(kIslandLiteral, kIslandLiteralCode, sizeof(kIslandLiteralCode));
     }
     const bool checked = warp && call && hash && state && game && adder && legends && literals;
+    const char* const notAsked = "not needed by probe";
+    Log("title scene: the game's code (%s): RequestWarp +0x%X %s, WarpForTitleWorld's call "
+        "+0x%X..+0x%X %s, the world hash's store +0x%X %s, the warp's state setter +0x%X %s, the "
+        "game object (+0x%X's lea) %s, the mission path adder +0x%X %s, Legends' menu warp "
+        "+0x864B30 %s, the world literals +0x%X / +0x%X %s",
+        ModeName(s.mode), static_cast<unsigned>(kRequestWarpAt), warp ? "found" : "NOT found",
+        static_cast<unsigned>(kTitleCallFrom), static_cast<unsigned>(kTitleCallReturn),
+        call ? "found" : "NOT found", static_cast<unsigned>(kSetHashAt), hash ? "found" : "NOT found",
+        static_cast<unsigned>(kSetStateAt), state ? "found" : "NOT found",
+        static_cast<unsigned>(kGameLeaAt), game ? "found" : "NOT found",
+        static_cast<unsigned>(kAddPathAt),
+        !ChangesScene(s.mode) ? notAsked : (adder ? "found" : "NOT found"),
+        !ChangesScene(s.mode) ? notAsked : (legends ? "found" : "NOT found"),
+        static_cast<unsigned>(kTitleLiteral), static_cast<unsigned>(kIslandLiteral),
+        !ChangesScene(s.mode) ? notAsked : (literals ? "found" : "NOT found"));
+    // The research's facts the probe logs beside each warp (optional: "?" when not found).
+    pieces::FindAll("title scene", kFacts, kFactCount, g_facts);
     if (!checked) {
-        Log("title scene: NOT available (%s asked for): RequestWarp +0x%X %s, the title's call "
-            "+0x%X %s, the hash store +0x%X %s, the state setter +0x%X %s, the game object %s, "
-            "the path adder +0x%X %s, Legends' warp +0x864B30 %s, the world literals %s "
-            "(another game build?); the title is ghost_title",
-            ModeName(s.mode), static_cast<unsigned>(kRequestWarpAt), warp ? "matches" : "DIFFERS",
-            static_cast<unsigned>(kTitleCallFrom), call ? "matches" : "DIFFERS",
-            static_cast<unsigned>(kSetHashFrom), hash ? "matches" : "DIFFERS",
-            static_cast<unsigned>(kSetStateAt), state ? "matches" : "DIFFERS",
-            game ? "matches" : "DIFFERS", static_cast<unsigned>(kAddPathAt),
-            adder ? "matches" : "DIFFERS", legends ? "matches" : "DIFFERS",
-            literals ? "match" : "DIFFER");
+        Log("title scene: NOT available (%s asked for): a piece above is NOT found (another game "
+            "build?); the title is ghost_title",
+            ModeName(s.mode));
         return;
     }
     g_game.store(game, std::memory_order_relaxed);

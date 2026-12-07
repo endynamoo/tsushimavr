@@ -27,6 +27,7 @@ add_library(tsushimavr SHARED
     src/game/OccupationGame.cpp
     src/game/TitleBackgroundGame.cpp
     src/game/TitleSceneGame.cpp
+    src/game/GamePiecesGame.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
