@@ -336,10 +336,37 @@ void TestSummary() {
 
 }  // namespace
 
+// The owner, 2026-12-06: "Mushin still has too much jank, check log. For all jank." Running, his
+// hips sit at 81 to 82 cm (bout 223 21:26:58 to 21:27:00: 9 crouch starts in 3 s of Mushin's
+// run); the latch holds no crouch there, and the button's crouch (67 to 71) still is one.
+void TestCrouchLatch() {
+    CrouchLatch run;
+    int starts = 0;
+    bool was = false;
+    for (int i = 0; i < 360; ++i) {
+        const float hips = 81.5f + 1.5f * std::sin(i * 0.7f);  // 80 to 83 cm, a run's bob
+        const bool now = run.Update(hips, true);
+        starts += now && !was ? 1 : 0;
+        was = now;
+    }
+    Check("crouch latch: a run's hips at 80 to 83 are no crouch", starts == 0);
+    Check("crouch latch: the old line read them as one", GameCrouch(81.0f, true) && GameCrouch(82.0f, true));
+    CrouchLatch button;
+    Check("crouch latch: the button's crouch is one", button.Update(70.0f, true));
+    Check("crouch latch: held as he bobs in it", button.Update(79.0f, true) && button.Update(82.0f, true));
+    Check("crouch latch: standing ends it", !button.Update(90.0f, true));
+    Check("crouch latch: not again at 80", !button.Update(80.0f, true));
+    button.Update(68.0f, true);
+    Check("crouch latch: a roll ends it", !button.Update(30.0f, true));
+    button.Update(68.0f, true);
+    Check("crouch latch: riding ends it", !button.Update(68.0f, false) && !button.on());
+}
+
 int main() {
     TestBlend();
     TestRootAtOnce();
     TestCrouch();
+    TestCrouchLatch();
     TestCentre();
     TestModes();
     TestToggle();
