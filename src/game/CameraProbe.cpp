@@ -2439,6 +2439,42 @@ void LogThrowTruth(const char* name, int side, const float filter[3], const floa
         weaponphysics::math::Length(shown));
 }
 
+// W4 of the weapon system (ThrowRelease.h; bout 226: "they float a little unrealistically [...]
+// applying force relative to the force of the user's hand"): a release from the hand's real
+// motion. Its velocity fitted from the distinct samples (a parabola, with the peak guard), its
+// spin from the hand's own turn (not the shown blade's), both times the weapon's throw scale,
+// at the weapon frame's origin (Rigid::Start adds w x com itself). False, and nothing set, with
+// no_throw_release.txt or too few samples: the old filters then. `place` the weapon's frame (the
+// world's), `balance` its centre of mass along its Z.
+std::atomic<bool> g_throwRelease{true};
+bool ThrowLaunch(const char* name, int side, const float place[16], float balance, float scale,
+                 float v[3], float spin[3]) {
+    if (!g_throwRelease.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    const weapon::HandHistory& h = g_throwHand[side == 0 ? 0 : 1];
+    float fit[3], w[3];
+    int used = 0;
+    float span = 0.0f;
+    if (!h.Velocity(fit, 2, &used, &span) || !h.Spin(w)) {
+        return false;
+    }
+    const float at[3] = {0.0f, 0.0f, balance};
+    float com[3];
+    nativedraw::ToModel(at, place, com);
+    const weapon::Launch l = weapon::LaunchFrom(fit, w, h.newest().p, place + 12, com, scale);
+    for (int k = 0; k < 3; ++k) {
+        v[k] = l.origin[k];
+        spin[k] = l.spin[k];
+    }
+    Log("throw: %s released from the %s hand at %.0f cm/s at its centre of mass (the hand %.0f, "
+        "%d samples over %.0f ms), spin %.1f rad/s, throw scale %.2f",
+        name, dualwield::SideName(side), weaponphysics::math::Length(l.com),
+        weaponphysics::math::Length(fit), used, span * 1000.0f, weaponphysics::math::Length(l.spin),
+        weapon::ValidThrowScale(scale));
+    return true;
+}
+
 void LogPhysicsStart(const nativedrop::Fallen& item, const char* name, float above) {
     if (!item.physics()) {
         return;
@@ -3042,11 +3078,22 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         nativedraw::Compose(in.blade, scabbard, model);
         nativedraw::Compose(model, root, place);
         const float* v = katanaSide == 0 ? leftSpeed.velocity() : speed.velocity();
+        // W4 (ThrowRelease.h): the hand's real motion, at its centre of mass, not on his death.
+        float real[3], realSpin[3];
+        const bool fromHand = !realhit::JinIsDead() &&
+                              ThrowLaunch("the katana", katanaSide, place, nativedrop::kKatana.balance,
+                                          weapon::KatanaDef().throwScale, real, realSpin);
+        if (fromHand) {
+            v = real;
+        }
         // On his death the sword flies out of his hand (the owner, bout 203: "I still held my
         // katana when I died, it should fly out"): flung away from his body, up and out, on
         // top of the hand's own speed; then the dice roll below decides if it sticks.
         float flung[3] = {v[0], v[1], v[2]};
         float spin[3] = {bladeSpin.spin()[0], bladeSpin.spin()[1], bladeSpin.spin()[2]};
+        if (fromHand) {
+            std::memcpy(spin, realSpin, sizeof(spin));
+        }
         if (realhit::JinIsDead()) {
             static uint32_t tossSeed = static_cast<uint32_t>(GetTickCount64()) | 1u;
             tossSeed = tossSeed * 1664525u + 1013904223u;
@@ -3173,10 +3220,12 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                     static_cast<double>(in.now - tossAt) / 1000.0);
                 const float pullSpeed = realistic ? nativedrop::kRealisticSpeed
                                                   : g_pullSpeed.load(std::memory_order_relaxed);
-                Log("throw: the katana's catch glide %.2f s from a standstill (its flight %.0f cm/s)",
-                    std::fmax(nativedrop::kPullNear, std::fmin(nativedrop::kPullFar, distance)) /
-                        nativedrop::ValidPullSpeed(pullSpeed),
-                    fallen.physics() ? fallen.rigid().speed() : -1.0f);
+                if (!g_throwRelease.load(std::memory_order_relaxed)) {
+                    Log("throw: the katana's catch glide %.2f s from a standstill (its flight %.0f cm/s)",
+                        std::fmax(nativedrop::kPullNear, std::fmin(nativedrop::kPullFar, distance)) /
+                            nativedrop::ValidPullSpeed(pullSpeed),
+                        fallen.physics() ? fallen.rigid().speed() : -1.0f);
+                }
                 xr::TickPulse(0.5f);
             }
             tossFrom = -1;
@@ -3184,10 +3233,21 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             if (g_anchors.load(std::memory_order_relaxed)) {
                 Log("anchor: picked up, %.1f cm along the hilt", slide);
             }
+            float flight[3];
+            fallen.Velocity(flight);
             std::lock_guard blade(g_bladeMutex);
-            g_forcePull.Start(fallen.place(), distance,
-                              realistic ? nativedrop::kRealisticSpeed
-                                        : g_pullSpeed.load(std::memory_order_relaxed));
+            // W4: a catch glides in at its flight's speed (HandAttach.h Blend), never stopped in
+            // mid-air; a pick-up or a pull keeps its own glide.
+            if (caughtBy >= 0 && g_throwRelease.load(std::memory_order_relaxed)) {
+                const float seconds = attach::GlideSeconds(distance, weaponphysics::math::Length(flight));
+                g_forcePull.StartGlide(fallen.place(), flight, seconds);
+                Log("throw: the katana's catch glide %.2f s, keeping its flight's %.0f cm/s",
+                    seconds, weaponphysics::math::Length(flight));
+            } else {
+                g_forcePull.Start(fallen.place(), distance,
+                                  realistic ? nativedrop::kRealisticSpeed
+                                            : g_pullSpeed.load(std::memory_order_relaxed));
+            }
         }
         fallen.Clear();
     }
@@ -5393,6 +5453,11 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     static weaponphysics::HandSpin spin;  // weapon_physics.txt: its spin in the hand
     static uint32_t drops = 0;
     static float pickFrom[16] = {};
+    // W4 (ThrowRelease.h): a caught tanto glides in from where it was caught at its flight's
+    // speed, the speed fading out as it turns into the hand, never stopped in mid-air.
+    static float catchFlight[3] = {};
+    static float catchTime = 0.0f;
+    static bool catchGlide = false;
     static uint32_t giveBacks = g_giveBacks.load(std::memory_order_relaxed);
     // The force pull (Tanto.h ChoosePull, the owner 2026-12-06: "Tanto needs force pull"): what
     // each hand's grip takes from the ground, decided in the last image (as the picks are), and
@@ -6080,7 +6145,11 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     in.pickUp = (blade.state() == State::Dropped && pressedBy[side] &&
                  pullClaim[side] == tanto::Loose::Tanto) ||
                 caughtBy >= 0;
-    in.pickTime = realistic || caughtBy >= 0
+    float flightNow[3] = {};
+    fallen.Velocity(flightNow);
+    const bool glideCatch = caughtBy >= 0 && g_throwRelease.load(std::memory_order_relaxed);
+    in.pickTime = glideCatch ? attach::GlideSeconds(lying, weaponphysics::math::Length(flightNow))
+                  : realistic || caughtBy >= 0
                       ? lying / nativedrop::kRealisticSpeed
                       : tanto::PullSeconds(lying, g_pullSpeed.load(std::memory_order_relaxed),
                                            cfg.pullSpeed);
@@ -6105,7 +6174,16 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         }
         nativedraw::Compose(model, root, place);
         const float* v = speed.velocity();
-        const bool ok = shownKnown && fallen.Drop(place, v, spin.spin(), root[14],
+        const float* turning = spin.spin();
+        // W4 (ThrowRelease.h): the hand's real motion, at its centre of mass, not on his death.
+        float real[3], realSpin[3];
+        if (shownKnown && !in.dead &&
+            ThrowLaunch("the tanto", side, place, spec.balance,
+                        weapon::TantoDef(handle, length, cfg.grip, cfg.weight).throwScale, real, realSpin)) {
+            v = real;
+            turning = realSpin;
+        }
+        const bool ok = shownKnown && fallen.Drop(place, v, turning, root[14],
                                                   heldblade::DropBody(
                                                       spec, g_bladeStick.load(std::memory_order_relaxed)),
                                                   WeaponPhysicsConfig());
@@ -6144,6 +6222,14 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         }
     } else if (out.event == Event::PickedUp) {
         std::memcpy(pickFrom, fallen.place(), sizeof(pickFrom));
+        catchGlide = glideCatch;
+        catchTime = 0.0f;
+        std::memcpy(catchFlight, flightNow, sizeof(catchFlight));
+        if (glideCatch) {
+            Log("throw: the tanto's catch glide %.2f s (at least %.2f to turn into the hand), keeping "
+                "its flight's %.0f cm/s",
+                in.pickTime, tanto::kTurnTime, weaponphysics::math::Length(flightNow));
+        }
         // The grip is how the hand meets its handle, as it lay (DualWield.h ChooseGrip; the
         // owner, 2026-12-06: "the way you grabbed it is the way it comes out"): caught, or taken
         // within reach. Pulled from afar the hand never met it: that hand's own grip.
@@ -6166,9 +6252,11 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 dualwield::SideName(tossFrom >= 0 ? tossFrom : 1 - caughtBy),
                 dualwield::SideName(caughtBy), lying,
                 static_cast<double>(GetTickCount64() - tossAt) / 1000.0);
-            Log("throw: the tanto's catch glide %.2f s from a standstill (its flight %.0f cm/s)",
-                std::fmax(tanto::kTurnTime, std::fmin(2.0f, in.pickTime)),
-                fallen.physics() ? fallen.rigid().speed() : -1.0f);
+            if (!glideCatch) {
+                Log("throw: the tanto's catch glide %.2f s from a standstill (its flight %.0f cm/s)",
+                    std::fmax(tanto::kTurnTime, std::fmin(2.0f, in.pickTime)),
+                    fallen.physics() ? fallen.rigid().speed() : -1.0f);
+            }
         } else {
             Log("tanto: force pull: PICKED UP by the %s hand, %.0f cm away, its fingers %.0f deg "
                 "off it, in %.2f s%s", dualwield::SideName(side), lying,
@@ -6588,8 +6676,18 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     // Where it lies, or where it was picked up from, in his model space now.
     p.fromGround = out.fromGround;
     if (out.state == State::Dropped || out.fromGround) {
-        if (!nativesword::Carry(out.fromGround ? pickFrom : fallen.place(), root, kIdentity,
-                                p.fallen)) {
+        float from[16];
+        std::memcpy(from, out.fromGround ? pickFrom : fallen.place(), sizeof(from));
+        catchGlide = catchGlide && out.fromGround;
+        if (catchGlide) {
+            // On along its flight, the speed fading as it turns into the hand (out.turn 0 to 1).
+            catchTime += dt > 0.0f && dt <= 0.5f ? dt : 0.0f;
+            const float keep = catchTime * (1.0f - std::fmin(1.0f, out.turn));
+            for (int k = 0; k < 3; ++k) {
+                from[12 + k] += catchFlight[k] * keep;
+            }
+        }
+        if (!nativesword::Carry(from, root, kIdentity, p.fallen)) {
             std::memcpy(p.fallen, p.sheath, sizeof(p.fallen));
         }
     }
@@ -19802,6 +19900,13 @@ void ControlThread() {
         if (g_weaponPull.exchange(weaponPull) != weaponPull) {
             Log("pull: the weapon system's force pull (one choice by the aim, either hand): %s",
                 weaponPull ? "ON" : "off (no_weapon_pull.txt: the old pulls)");
+        }
+        // no_throw_release.txt: the old release (the 40 ms filters) and catch glides (W4).
+        const bool throwRelease = GetFileAttributesW((g_dir + L"no_throw_release.txt").c_str()) ==
+                                  INVALID_FILE_ATTRIBUTES;
+        if (g_throwRelease.exchange(throwRelease) != throwRelease) {
+            Log("throw: a release from the hand's real motion, a catch at its flight's speed: %s",
+                throwRelease ? "ON" : "off (no_throw_release.txt: the old filters and glides)");
         }
         // no_weapon_grip.txt: the old grip at a take (W2, Weapon.h DecideGrip).
         const bool weaponGrip = GetFileAttributesW((g_dir + L"no_weapon_grip.txt").c_str()) ==

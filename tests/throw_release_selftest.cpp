@@ -145,6 +145,38 @@ void TestCentre() {
                                           w::ValidThrowScale(0.5f) == 0.5f);
 }
 
+// W4: the katana's catch glide (NativeDrop.h ForcePull StartGlide) leaves at the flight's
+// speed and is in the hand within 0.12 s; the old glide stopped it in mid-air for 0.23 s.
+void TestCatchGlide() {
+    const float caught[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 100, 1};
+    float hand[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 20, 0, 100, 1};
+    const float flight[3] = {350.0f, 0.0f, -50.0f};
+    nativedrop::ForcePull glide;
+    const float seconds = attach::GlideSeconds(20.0f, m::Length(flight));
+    Check("glide: starts", glide.StartGlide(caught, flight, seconds));
+    float out[16];
+    const float dt = 1.0f / 90.0f;
+    glide.Update(dt, hand, out);
+    const float early = (out[12] - caught[12]) / dt;
+    Check("glide: leaves at about its flight's speed, not from a standstill", early > 0.6f * flight[0]);
+    int images = 1;
+    float slowest = 1.0e9f, last = out[12];
+    while (glide.Update(dt, hand, out) && images < 100) {
+        slowest = std::fmin(slowest, (out[12] - last) / dt);
+        last = out[12];
+        ++images;
+    }
+    Check("glide: in the hand within 0.12 s", images * dt <= attach::kGlideMost + dt);
+    Check("glide: never goes backward on its way", slowest > -1.0f);
+    nativedrop::ForcePull old;
+    old.Start(caught, 20.0f, nativedrop::kPullSpeed);
+    old.Update(dt, hand, out);
+    Check("glide: the old pull starts from a standstill", (out[12] - caught[12]) / dt < 0.1f * flight[0]);
+    // A normal pull after a glide is a pull again.
+    Check("pull: a new pull is no glide", glide.Start(caught, 150.0f, 290.0f) && glide.Update(dt, hand, out) &&
+                                              (out[12] - caught[12]) / dt < 0.1f * flight[0]);
+}
+
 }  // namespace
 
 int main() {
@@ -152,6 +184,7 @@ int main() {
     TestFlick();
     TestRepeatsAndGaps();
     TestCentre();
+    TestCatchGlide();
     std::printf("throw_release_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

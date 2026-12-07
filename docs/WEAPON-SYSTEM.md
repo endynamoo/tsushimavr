@@ -21,6 +21,7 @@ cycle; each logs a line a headset test can read.
 | Two hands on any weapon | `src/game/TwoHand.h` (`two_hand_selftest`) | `no_two_hand.txt` | `two-hand:` |
 | W1: the core (WeaponDef, WeaponState, the grip rule) and the hand-attach core | `src/game/Weapon.h`, `src/game/HandAttach.h` (`weapon_selftest`) | none: not wired | none |
 | W2: one grip rule, the last grip (the force pull keeps it) | `Weapon.h` `DecideGrip`, `CameraProbe.cpp` `GripAtTake`, `g_weapons` | `no_weapon_grip.txt` | `grip:`, `weapon:` |
+| W4: the release from the real hand motion, the catch at flight speed | `src/game/ThrowRelease.h`, `HandAttach.h` `Blend`, `NativeDrop.h` `ForcePull::StartGlide` (`throw_release_selftest`) | `no_throw_release.txt` | `throw:` |
 | No sheathing in a block or a parry | `src/game/SheatheGuard.h`, `Tanto.h` (`sheathe_guard_selftest`) | `no_sheathe_guard.txt` | `tanto: sheathe refused:` |
 
 ## The force pull (one choice, by the aim, either hand)
@@ -271,3 +272,39 @@ pulled from afar)`.
 it, force pull it with the right hand: it arrives reverse. Take it forward, sheathe, drop, pull:
 forward. The same with the tanto. A hand across the handle at a take keeps the last grip.
 `no_weapon_grip.txt`: the old hand defaults.
+
+## W4: the release from the hand's real motion, and the catch at its flight's speed
+
+**Why (bout 226):** "When you throw weapons between your hands, they float a little
+unrealistically. They should have a bit more velocity [...] make sure that we're applying force
+relative to the force of the user's hand."
+
+**Now**, for every weapon (not on Jin's death, which keeps its fling):
+
+- **Velocity:** fitted from the hand's last distinct samples (W0's history: the second eye's
+  repeat is never a sample), a parabola over up to 5 samples within 110 ms, its slope at the
+  newest sample, and never less than 0.9 of the fastest two-sample speed in the last 60 ms.
+- **Spin:** the hand's own turn over the same samples, not the shown blade's (which Jin's arm,
+  walls and his body hold back).
+- **At the centre of mass:** the launch is `v + w x r` from the hand to the weapon's frame origin;
+  the rigid body adds its own `w x com`, so its centre leaves at the hand's speed there (a reverse
+  grip puts the centre on the other side). `WeaponPhysics.h` is unchanged.
+- **Per weapon:** `WeaponDef throwScale` (1.0 for both now) times the speed and the spin. Gravity
+  stays real (981 cm/s^2).
+- **The catch:** the katana glides into the catching hand along a Hermite curve that leaves at
+  its flight's speed, in `clamp(d / max(speed, 300), 0.04, 0.12)` s (was a standstill and at least
+  0.23 s); the tanto goes on along its flight, the speed fading as it turns into the hand (its
+  turn takes at least 0.16 s, as before). A pick-up and a force pull keep their own glides.
+
+**Log:** `throw: the katana released from the right hand at 412 cm/s at its centre of mass (the
+hand 365, 5 samples over 89 ms), spin 7.9 rad/s, throw scale 1.00`; `throw: the katana's catch
+glide 0.06 s, keeping its flight's 330 cm/s`; `throw: the tanto's catch glide 0.05 s (at least 0.16
+to turn into the hand), keeping its flight's 290 cm/s`. W0's `throw: ... the filter ...` line still
+comes with each release, for the comparison.
+
+**To test in the headset:** toss each blade from hand to hand, gently and hard: it should leave
+at the hand's speed and spin, arc under real gravity, and glide into the catching hand without
+stopping in the air. `no_throw_release.txt`: the old filters and glides.
+
+Not built: the catch assist (`catch_assist`, off by default in the design) and `XrSpaceVelocity`
+(W4b).
