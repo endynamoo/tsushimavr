@@ -693,8 +693,9 @@ void TestDive() {
     Check("chain: the list keeps the newest", struck.size() == StruckList::kMost && struck.Has(20) &&
                                                   !struck.Has(1));
 
-    // The re-arm waits for the strike to be over (its move, its late hit).
-    Settings t = Parse(true, "");
+    // The re-arm waits for the strike to be over (its move, its late hit). "settle 0": at once
+    // then (the settle has its own checks, tests/mushin_chain_selftest.cpp).
+    Settings t = Parse(true, "settle 0");
     Focus f;
     Start(f, t, 1000);
     FocusInput in = Ready(1100);

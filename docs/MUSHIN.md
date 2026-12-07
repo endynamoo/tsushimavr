@@ -915,6 +915,26 @@ leaves`; as it ends: `Mushin: layers: back to the world's time (the steps seen i
 wind 1350, wind 0, weather 0, cloth 4100, audio 0, audio 0)` (the hooks' calls: a 0 for a real
 layer means that site was not on the game's path).
 
+## The chain's pace: settle, then look and slice (2026-12-07, UNTESTED IN GAME)
+
+The owner, after four dashes in 1.3 s (12:58:25: 16.5 m, then 4.6, 5.0 and 1.7 m, each
+follow-through over 350 cm/s set off the next): "you jump around too fast to even react. It
+should be like you jump, you slice, you give it a second, you look to the next guy, and you slice.
+The slice should make you jump, but the first entry should jump you in after that."
+(`Mushin.h Focus`, `PlanDash`.)
+
+- **The first entry:** the first draw-cut of a focus dashes in (`reach first`, above), as before.
+- **The settle:** once a strike is over (its dash and hit done), no new dash for `settle` s (1.0;
+  0 to 5). Swings meanwhile are the blade's own hits on whoever is in reach.
+- **A new slice:** after the settle the hand must first come under 120 cm/s against his body; the
+  last swing's follow-through and recoil never dash.
+- **The one he looks at:** the next dash goes to the enemy within 25 degrees of the head's gaze and
+  `reach` (8 m), the nearest to the gaze line; only with no one there, the nearest in front.
+
+**Log:** `Mushin: settle: dash refused (N ms left; ...)` or `(the last swing's follow-through:
+...)`, at most twice a second; `Mushin: next target by gaze (A deg off, D m)` or `Mushin: next
+target: fallback nearest in front (...)`.
+
 ## The strike's kill effects (after bout 227, UNTESTED IN GAME)
 
 The owner, 2026-12-07: "I didn't notice any difference with dismemberment, gashes, or blood ...
@@ -1069,6 +1089,7 @@ on any line:
 | `resolve int` (Resolve is an int32 there) | a float | |
 | `resolve probe` (log what a heal changes) | off | |
 | `reach <m>` (the later dashes of a focus) | 8 | 1 to 20 |
+| `settle <s>` (after each strike of the chain, no new dash this long) | 1 | 0 to 5 |
 | `reach first <m>` (the first dash of a focus, to close the distance; below "The first dash") | 20 | 1 to 30 |
 | `nodash` (the strike is the player's own hit at that damage) | the dash | |
 | `strike own` / `strike dive` / `strike x` (the mod's own pull and hit; or the game's move: the dive, or X, as until bout 220) | `own` | |
