@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**220 of 238** offsets have a unique pattern.
+**225 of 243** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -262,6 +262,11 @@ globals, tables and vtables).
 | ParticleBloodScale | `+0x745A3E` | Direct | `F3 0F 11 44 9C 58 E9 ?? ?? ?? ?? 8D 47 FF` | 0 | mid hook: the particles' expression opcode 16 (the blood scale) | `src/game/Blood.h` |
 | GpuParticleBloodScale | `+0x75087B` | Direct | `48 8B 87 98 04 00 00 44 0F 28 BC 24 70 04 00 00` | 0 | mid hook: the GPU particles' blood scale constant | `src/game/Blood.h` |
 | MaterialBloodScale | `+0xD168C5` | Direct | `F3 0F 11 03 48 83 C4 20 5B C3 CC 40 53 48 83 EC 20 48 8B DA 48 8D 0D ?? ?? ?? ?? 48 83 C2 04` | 0 | mid hook: the materials' blood scale constant | `src/game/Blood.h` |
+| AddBloodAtFixedPos | `+0x586B80` | Direct | `48 8B C4 55 53 57 48 8D 68 B8 48 81 EC 30 01 00 00 0F 29 70 D8 0F 29 78 C8 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 00 48 8B F9 0F 28 FB 48 8D 4D 90 49 8B D8 0F 28 F1 E8 ?? ?? ?? ?? F3 0F 10 8D 88 00 00 00` | 0 | ADD_BLOOD_AT_FIXED_POS's worker (actor, amount, place*, radius, dir*, angle1, angle2, limit, fade, floor) | `src/game/Gash.h` |
+| AddBloodAtFixedPosNative | `+0xCFC9E0` | Direct | `48 83 EC 58 4C 8B C9 41 F6 C0 40 75 ??` | 0 | ADD_BLOOD_AT_FIXED_POS's native thunk (defaults: limit 1, floor -1/255) | `src/game/Gash.h` |
+| BloodHub | `+0x5874D0` | Direct | `40 53 55 56 48 83 EC 30 48 8B D9 49 8B F0` | 0 | a blood request on an actor's model [+0x2E8] and his attached things | `src/game/Gash.h` |
+| ModelBloodRequest | `+0x9D6B30` | Direct | `40 53 56 57 48 81 EC 00 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 A0 00 00 00` | 0 | a blood request on a model: amount, spot (at most 16 waiting, +0x700), level +0x714 | `src/game/Gash.h` |
+| ModelBloodRecord | `+0x9D8E80` | Direct | `40 53 56 57 48 83 EC 70 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 58` | 0 | a model's blood record [model + 0xA0 + mode * 8], made when missing | `src/game/Gash.h` |
 
 ## The GoTFix patterns on this build
 

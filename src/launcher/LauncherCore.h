@@ -247,6 +247,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
         L"dismember.txt",  // killing cuts take a head or limb off, on without it (Dismember.h)
         L"blood.txt",  // more blood (x2.5), on without it (Blood.h)
+        L"gash.txt",  // blood spots along a blade's cut, on without it (Gash.h)
         L"camera_reset.txt", L"camera_target.txt", L"camera_yaw.txt",
         L"cutscene_hold.txt", L"dxbc_shaders.txt", L"enemy_guards.txt", L"finisher_old_feel.txt",
         L"enemy_defend.txt",  // real hits count toward enemies defending, on without it (EnemyDefend.h)

@@ -271,3 +271,9 @@ BloodLevelStore       0x9DAC86  code  src/game/Blood.h          mid hook: SET_BL
 ParticleBloodScale    0x745A3E  code  src/game/Blood.h          mid hook: the particles' expression opcode 16 (the blood scale)
 GpuParticleBloodScale 0x75087B  code  src/game/Blood.h          mid hook: the GPU particles' blood scale constant
 MaterialBloodScale    0xD168C5  code  src/game/Blood.h          mid hook: the materials' blood scale constant
+# Sword gashes (src/game/Gash.h)
+AddBloodAtFixedPos    0x586B80  code  src/game/Gash.h           ADD_BLOOD_AT_FIXED_POS's worker (actor, amount, place*, radius, dir*, angle1, angle2, limit, fade, floor)
+AddBloodAtFixedPosNative 0xCFC9E0 code src/game/Gash.h          ADD_BLOOD_AT_FIXED_POS's native thunk (defaults: limit 1, floor -1/255)
+BloodHub              0x5874D0  code  src/game/Gash.h           a blood request on an actor's model [+0x2E8] and his attached things
+ModelBloodRequest     0x9D6B30  code  src/game/Gash.h           a blood request on a model: amount, spot (at most 16 waiting, +0x700), level +0x714
+ModelBloodRecord      0x9D8E80  code  src/game/Gash.h           a model's blood record [model + 0xA0 + mode * 8], made when missing

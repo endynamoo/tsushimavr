@@ -247,6 +247,11 @@ inline constexpr Signature kSignatures[] = {
     {"ParticleBloodScale", 0x745A3E, "F3 0F 11 44 9C 58 E9 ?? ?? ?? ?? 8D 47 FF", 0, Resolve::Direct, 0, 0},
     {"GpuParticleBloodScale", 0x75087B, "48 8B 87 98 04 00 00 44 0F 28 BC 24 70 04 00 00", 0, Resolve::Direct, 0, 0},
     {"MaterialBloodScale", 0xD168C5, "F3 0F 11 03 48 83 C4 20 5B C3 CC 40 53 48 83 EC 20 48 8B DA 48 8D 0D ?? ?? ?? ?? 48 83 C2 04", 0, Resolve::Direct, 0, 0},
+    {"AddBloodAtFixedPos", 0x586B80, "48 8B C4 55 53 57 48 8D 68 B8 48 81 EC 30 01 00 00 0F 29 70 D8 0F 29 78 C8 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 00 48 8B F9 0F 28 FB 48 8D 4D 90 49 8B D8 0F 28 F1 E8 ?? ?? ?? ?? F3 0F 10 8D 88 00 00 00", 0, Resolve::Direct, 0, 0},
+    {"AddBloodAtFixedPosNative", 0xCFC9E0, "48 83 EC 58 4C 8B C9 41 F6 C0 40 75 ??", 0, Resolve::Direct, 0, 0},
+    {"BloodHub", 0x5874D0, "40 53 55 56 48 83 EC 30 48 8B D9 49 8B F0", 0, Resolve::Direct, 0, 0},
+    {"ModelBloodRequest", 0x9D6B30, "40 53 56 57 48 81 EC 00 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 A0 00 00 00", 0, Resolve::Direct, 0, 0},
+    {"ModelBloodRecord", 0x9D8E80, "40 53 56 57 48 83 EC 70 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 58", 0, Resolve::Direct, 0, 0},
 };
 
 }  // namespace tsv::sigs
