@@ -19,6 +19,7 @@
 #include "game/MushinLayers.h"
 #include "game/MushinStormGame.h"
 #include "game/MushinWind.h"
+#include "game/MoveSolve.h"
 #include "game/MoveSolveGame.h"
 #include "game/RealHit.h"
 #include "game/Standoff.h"
@@ -195,6 +196,7 @@ bool RemoveDilation(uintptr_t base, int id) {
 
 // --- The effects (docs/MUSHIN.md "The effects") ---------------------------------------------
 std::atomic<float> g_wind{kWindDefault};
+std::atomic<float> g_windTrail{kWindTrailDefault};
 std::atomic<float> g_lightning{kLightningDefault};
 std::atomic<int> g_lightningEvery{kLightningEveryDefault};
 std::atomic<int> g_dashStrikes{0};
@@ -213,6 +215,18 @@ uint64_t g_gustFocusMs = 0;
 uint64_t g_gustFor = 0;  // the gust these belong to (its start)
 uint64_t g_lastLeavesMs = 0;
 uint32_t g_leafSpawns = 0;
+// The wake (MushinWind.h TrailBlend), the game's thread only: Jin's travel from his position
+// (+0x120) over real time, smoothed, so the speed is his true one whatever the clocks do.
+struct Wake {
+    float pos[3] = {};
+    float vel[2] = {};  // cm/s, smoothed
+    uint64_t atMs = 0;  // 0: no position yet
+    float heading = 0.0f;  // behind the travel, the last known
+    bool headingKnown = false;
+    float blend = 0.0f;    // smoothed toward the target
+    uint64_t loggedMs = 0;
+};
+Wake g_wake;
 
 mushinwind::Settings WindSettings() {
     std::lock_guard lock(g_windLock);
@@ -474,9 +488,10 @@ void SetSettings(bool exists, const std::string& text) {
     g_diveKey.store(s.diveKey, std::memory_order_relaxed);
     g_jinShare.store(s.on ? s.jin : 0.0f, std::memory_order_relaxed);
     g_wind.store(s.wind, std::memory_order_relaxed);
+    g_windTrail.store(s.windTrail, std::memory_order_relaxed);
     g_lightning.store(s.lightning, std::memory_order_relaxed);
     g_lightningEvery.store(s.lightningEvery, std::memory_order_relaxed);
-    if (was.on != s.on || was.jin != s.jin || was.wind != s.wind ||
+    if (was.on != s.on || was.jin != s.jin || was.wind != s.wind || was.windTrail != s.windTrail ||
         was.lightning != s.lightning || was.lightningEvery != s.lightningEvery ||
         (s.on && (was.slow != s.slow || was.timeMs != s.timeMs || was.cooldownMs != s.cooldownMs ||
                   was.damage != s.damage || was.resolve != s.resolve ||
@@ -503,12 +518,12 @@ void SetSettings(bool exists, const std::string& text) {
         Log("%s: mushin.txt: %s; the kick (L3 or the left stick pushed up, the scabbard held, the "
             "sword in it) slows the world x%.2f %s, cooldown %.1f s, costs %s; the strike "
             "%s, %.1f times the weapon's, reach %.1f m%s%s; Jin escapes %.0f%% of the slowdown "
-            "(jin); wind burst %.2f; lightning %.2f on every %d. dash strike",
+            "(jin); wind burst %.2f, trailing behind him %.2f; lightning %.2f on every %d. dash strike",
             kName, s.on ? "ON" : "off", s.slow, toggleText, s.cooldownMs / 1000.0, resolve,
             s.dash ? "dashes to the nearest enemy in front" : "is the player's own hit (nodash)",
             s.damage, s.reach / 100.0f, s.tag ? ", an extra tag on its hit" : "",
             s.resolveProbe ? "; the Resolve probe logs each heal (D-pad down)" : "",
-            s.jin * 100.0f, s.wind, s.lightning, s.lightningEvery);
+            s.jin * 100.0f, s.wind, s.windTrail, s.lightning, s.lightningEvery);
         if (s.on && s.strike == StrikeMove::Own) {
             Log("%s: mushin.txt: the strike is %s: %s; no game animation takes Jin's body in the "
                 "focus (no game move, finisher or paired reaction; strike dive|x brings the "
@@ -559,6 +574,59 @@ void SetWindSettings(bool exists, const std::string& text) {
         Log("%s: mushin_wind.txt: the wind turns round Jin once every %.2f s", kName,
             s.swirlMs / 1000.0);
     }
+}
+
+// The game's thread (ApplyWind): the wake's blend this frame, from Jin's travel; 0 outside the
+// focus or standing. Eased over kTrailSmoothMs both ways, so the wind never jumps.
+float WakeBlend(uintptr_t base, uint64_t now) {
+    Wake& w = g_wake;
+    const uintptr_t jin = base ? Jin(base) : 0;
+    float pos[3] = {};
+    const bool have = jin && ReadBytes(jin + movesolve::kPos, pos, sizeof(pos)) &&
+                      std::isfinite(pos[0]) && std::isfinite(pos[1]) && std::isfinite(pos[2]);
+    float a = 1.0f;  // this frame's share of the smoothing
+    if (!have) {
+        w.atMs = 0;
+        w.vel[0] = w.vel[1] = 0.0f;
+    } else {
+        const uint64_t dtMs = w.atMs && now > w.atMs ? now - w.atMs : 0;
+        if (w.atMs && dtMs == 0) {
+            a = 0.0f;  // the same tick: nothing new
+        } else if (dtMs > 0 && dtMs < 500) {
+            const float dt = dtMs / 1000.0f;
+            const float vx = (pos[0] - w.pos[0]) / dt, vy = (pos[1] - w.pos[1]) / dt;
+            a = std::fmin(1.0f, dtMs / mushinwind::kTrailSmoothMs);
+            if (vx * vx + vy * vy < 3000.0f * 3000.0f) {  // faster is a teleport or a load
+                w.vel[0] += (vx - w.vel[0]) * a;
+                w.vel[1] += (vy - w.vel[1]) * a;
+            }
+            std::memcpy(w.pos, pos, sizeof(pos));
+            w.atMs = now;
+        } else {
+            std::memcpy(w.pos, pos, sizeof(pos));
+            w.atMs = now;
+            w.vel[0] = w.vel[1] = 0.0f;
+            a = 0.0f;
+        }
+    }
+    float behind = 0.0f;
+    if (mushinwind::TrailHeading(w.vel, &behind)) {
+        w.heading = behind;
+        w.headingKnown = true;
+    }
+    const float speed = std::sqrt(w.vel[0] * w.vel[0] + w.vel[1] * w.vel[1]);
+    const float target = Active() && w.headingKnown
+                             ? mushinwind::TrailBlend(speed,
+                                                      g_windTrail.load(std::memory_order_relaxed))
+                             : 0.0f;
+    w.blend += (target - w.blend) * a;
+    if (w.blend < 1.0e-3f && target == 0.0f) w.blend = 0.0f;
+    if (w.blend > 0.05f && (!w.loggedMs || now - w.loggedMs >= 2000)) {
+        w.loggedMs = now;
+        Log("%s: wind: trailing behind Jin at %.0f cm/s (blend %.2f, toward %.0f deg)", kName,
+            speed, w.blend, w.heading * 180.0f / mushinwind::kPi);
+    }
+    return w.blend;
 }
 
 void ApplyWind(uint8_t* set) {
@@ -626,10 +694,15 @@ void ApplyWind(uint8_t* set) {
     }
     const float weight = mushinwind::Envelope(since, s, g_gustFocusMs);
     // The swirl: the world's one wind direction turns round Jin from his gaze.
-    const float way = heading + mushinwind::SwirlAngle(since, s);
+    const float swirlWay = heading + mushinwind::SwirlAngle(since, s);
+    // The wake: as he moves in the focus, the way eases to behind his travel.
+    const float trailBlend = WakeBlend(base, now);
+    const float way = mushinwind::BlendWay(swirlWay, g_wake.heading, trailBlend);
     const float strength = g_gustStrength.load(std::memory_order_relaxed);
-    const mushinwind::Wind out = s.swirlMs ? mushinwind::PushSwirl(game, way, weight, strength, s)
-                                           : mushinwind::Push(game, way, weight, strength, s);
+    const mushinwind::Wind pushed = s.swirlMs
+                                        ? mushinwind::PushSwirl(game, way, weight, strength, s)
+                                        : mushinwind::Push(game, way, weight, strength, s);
+    const mushinwind::Wind out = mushinwind::Trailed(game, pushed, trailBlend);
     std::memcpy(dirAt, out.dir, sizeof(out.dir));
     std::memcpy(speedAt, &out.speed, 4);
     std::memcpy(gustAt, &out.gust, 4);

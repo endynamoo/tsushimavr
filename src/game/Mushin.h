@@ -67,6 +67,8 @@ inline constexpr float kJinMostFactor = 20.0f;  // the least `slow` (0.05) escap
 // The effects (docs/MUSHIN.md "The effects"): the wind burst's strength at the start (0: none),
 // and the lightning's chance on every `lightning every`-th dash strike.
 inline constexpr float kWindDefault = 1.0f;
+// How much of the wind trails behind Jin as he moves in the focus (MushinWind.h TrailBlend).
+inline constexpr float kWindTrailDefault = 1.0f;
 inline constexpr float kLightningDefault = 0.33f;
 inline constexpr int kLightningEveryDefault = 3;
 inline constexpr int kLightningEveryMost = 20;
@@ -145,6 +147,7 @@ struct Settings {
     uint64_t tag = 0;                 // "tag <hex>": one more tag on the strike's hit (dismember)
     float jin = kJinShareDefault;     // "jin <0..1>": how much of the slowdown Jin escapes
     float wind = kWindDefault;        // "wind <0..1>": the burst at the start (0: none)
+    float windTrail = kWindTrailDefault;  // "wind trail <0..1>": the wake behind him (0: none)
     float lightning = kLightningDefault;          // "lightning <0..1>": the chance
     int lightningEvery = kLightningEveryDefault;  // "lightning every <n>": on every n-th dash
 };
@@ -249,6 +252,9 @@ inline Settings Parse(bool exists, const std::string& text) {
         } else if (w == "jin" && next && Number(words[i + 1], &v)) {
             ++i;
             if (v <= 1.0) s.jin = static_cast<float>(v);
+        } else if (w == "wind" && next && words[i + 1] == "trail" && i + 2 < count) {
+            if (Number(words[i + 2], &v) && v <= 1.0) s.windTrail = static_cast<float>(v);
+            i += 2;
         } else if (w == "wind" && next && Number(words[i + 1], &v)) {
             ++i;
             if (v <= 1.0) s.wind = static_cast<float>(v);

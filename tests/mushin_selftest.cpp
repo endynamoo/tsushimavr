@@ -578,6 +578,12 @@ void TestEffects() {
     Check("effects: out of range is the default",
           Near(s.jin, 1.0f) && Near(s.wind, 1.0f) && Near(s.lightning, 0.33f) &&
               s.lightningEvery == 3);
+    Check("effects: wind trail default 1", Near(s.windTrail, 1.0f));
+    s = Parse(true, "wind trail 0.4 wind 0.5");
+    Check("effects: wind trail 0.4, wind 0.5", Near(s.windTrail, 0.4f) && Near(s.wind, 0.5f));
+    s = Parse(true, "wind trail 3 slow 0.2");
+    Check("effects: wind trail out of range is the default, words after it",
+          Near(s.windTrail, 1.0f) && Near(s.wind, 1.0f) && Near(s.slow, 0.2f));
     s = Parse(true, "lightning every 4 slow 0.2");
     Check("effects: words after lightning every", s.lightningEvery == 4 && Near(s.slow, 0.2f));
 

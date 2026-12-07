@@ -352,6 +352,7 @@ MushinStrike`, and each chain strike in `ChainDashHit`).
 - **The wind burst** at the start (`wind <0..1>`, 1; 0 for none): a long, strong pulse in both
   hands (250 to 700 ms) and **a gust of the game's own wind** along Jin's gaze (below, "The
   wind"; `mushin_wind.txt`). `wind` scales the gust too.
+  `wind trail <0..1>` (1): as he moves, the wind trails behind him (below, "The wake").
 - **Lightning** on the enemy of every `lightning every`-th dash strike (3), with chance
   `lightning <0..1>` (0.33). The count runs over the whole game start (Mushin's single strike
   counts too). **A placeholder:** a sharp double pulse and `Mushin: effect: LIGHTNING on X
@@ -528,6 +529,19 @@ are the game's; it is never made calmer than the game's. `wind` in `mushin.txt` 
 none). Logged as `Mushin: effect: WIND from Jin along his gaze (N deg) ...`, `Mushin: wind: the
 game's wind (x, y, z), speed s, gusts g: pushed toward N deg`, `Mushin: wind: full: ...` and
 `Mushin: wind: back to the game's own after N s`.
+
+**The wake** (the owner, 2026-12-06 23:50: "For Mushin, wind should also trail behind him").
+While Jin moves in the focus, the wind also streams behind him, opposite his travel, so the
+grass, the cloth and the leaves bend back like a wake. There are no local wind sources (the
+guiding wind's own vector is read by nothing the vegetation draws), so it is a blend of the one
+world wind: its way eases from the gaze's gust (swirling) toward behind his travel as his speed
+rises, none below 50 cm/s, all from 400 cm/s up, and its rise above the game's speed grows up to
+x1.5. The two ways are mixed as unit vectors, so the swirl never flips as it passes the far side.
+His travel is his position (+0x120) over real time, smoothed over 0.25 s (a jump over 30 m/s is a
+teleport, ignored); the blend eases over the same 0.25 s, and to none as the focus ends, so the
+gust's ease and the exact return to the game's wind are as before. Standing, today's gaze gust and
+swirl. `wind trail <0..1>` in `mushin.txt` (1; 0 for none) scales it. Logged at most every 2 s as
+`Mushin: wind: trailing behind Jin at N cm/s (blend B, toward N deg)`.
 
 **How (static, build 1110.1020; confidence high on the values, medium on the look).** The
 world's wind is three of the environment's 353 blended values (SteadyRender.h): `+0x61B5A0`
