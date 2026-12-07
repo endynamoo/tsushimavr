@@ -308,6 +308,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"skip_probe.txt",  // the game's own skip, caught in the log (SkipProbe.h)
         L"main_menu.txt",  // the title menu cut down: Start, Load, Quit, Options small (docs/MAIN-MENU.md)
         L"auto_continue.txt",  // the title's Continue confirmed once a launch: straight to Jin (MAIN-MENU.md)
+        // The seamless boot: black from the calibration to Jin, then a fade (off with no file in S1;
+        // "off", fade, settle, limit, delay; captures/SEAMLESS-BOOT-RESEARCH-2026-12-07.md).
+        L"seamless_boot.txt",
         // Straight to the title menu, the boot movie (Sony, PlayStation Studios, Sucker Punch,
         // Nixxes) never made: on with no file, "off" in it plays it (docs/MAIN-MENU.md).
         L"skip_splash.txt",
@@ -331,7 +334,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The title's background in the Legends red in the headset: legends with no file,
         // "game" in it keeps the katana in the grass (docs/MAIN-MENU.md).
         L"title_background.txt",
-        L"boot_menu.txt",  // the pause menu opened once after that load, cut down: the menu scene (MAIN-MENU.md)
+        L"boot_menu.txt",  // retired 2026-12-07: ignored (the mod logs it), no pause menu after the load
         // Legends' real menu scene behind the title (off with no file): probe logs the warps,
         // legends warps the title to the island with Legends' menu mission, mission adds that
         // mission to the title's world (docs/MAIN-MENU.md).

@@ -63,6 +63,7 @@
 #include "game/Standoff.h"
 #include "game/StandoffProbe.h"
 #include "game/TitleBackgroundGame.h"
+#include "game/SeamlessBootGame.h"
 #include "render/ControllerOverlay.h"
 #include "game/VrMenu.h"
 #include "game/PrayerPose.h"
@@ -2370,7 +2371,8 @@ freeze::Output FreezeUpdate(freeze::Prompt& prompt, bool gameplay) {
 bool VignetteWanted() {
     return g_vignetteStrength != comfort::Strength::Off || (g_turnMode.snap && g_turnMode.fade) ||
            g_cutsceneFadeWanted.load(std::memory_order_relaxed) || kagekubi::FadeWanted() ||
-           g_combatFx.on;  // the combat sting, made at the start: not at the first fight
+           g_combatFx.on ||  // the combat sting, made at the start: not at the first fight
+           seamless::FadeWanted();  // the seamless boot's fade-in (made during its black)
 }
 
 // Snap turn: a flick of the right stick turns the view by the step at once (the camera hook
@@ -2511,6 +2513,7 @@ comfort::Shape VignetteShape() {
         fade = std::fmax(fade, cutscenepov::EntryFade(static_cast<float>(GetTickCount64() - eyes)));
     }
     fade = std::fmax(fade, kagekubi::FadeNow());  // Kage-Kubi's black-out (KageKubi.h Fade)
+    fade = std::fmax(fade, seamless::FadeNow());  // the seamless boot's black and fade-in
     const comfort::Shape shape =
         comfort::ShapeFor(g_vignetteStrength, g_vignetteAmount.amount(), fade);
     // The combat sting (xr/CombatFx.h) over it, the same in both eyes.
@@ -4170,6 +4173,15 @@ void MakePipelines() {
         }
         return;
     }
+    // The seamless boot (seamless_boot.txt): the vignette's pass right after the blit, while the
+    // headset is still black, so that it is there for the fade-in and its compile never shows.
+    if (!g_maker.vignetteTried && seamless::FadeWanted() && !g_maker.named) {
+        g_maker.vignetteTried = true;
+        if (crash::PipelineAllowed("vignette")) {
+            MakeNamed("vignette", MakeVignette);
+        }
+        return;
+    }
     if (!g_maker.debugTried && DebugOverlay()) {
         g_maker.debugTried = true;
         MakeNamed("xr_blit_debug", [] { return CreateBlitPso("xr_blit_debug", &g_blitDebugPso); });
@@ -4901,6 +4913,152 @@ void UpdateFloatingUi() {
 }
 
 bool FloatingUiOnHere() { return g_floatingUi.load(std::memory_order_relaxed); }
+
+// The seamless boot's black (seamless_boot.txt, game/SeamlessBoot.h): one opaque black quad fixed
+// to the head, sent instead of the floating screen while the black is held, as the launcher's
+// own cover (launcher/PreGameCalibration.cpp): a 16 x 16 swapchain written black once, 20 m
+// square at 1 m. Made the first time it is needed; if it cannot be made, the screen is sent as
+// before (the vignette's fade still darkens its image).
+XrSpace g_viewSpace = XR_NULL_HANDLE;
+XrSwapchain g_coverSwapchain = XR_NULL_HANDLE;
+bool g_coverTried = false;
+constexpr uint32_t kCoverSize = 16;
+
+void DestroyBlackCover() {
+    if (g_coverSwapchain != XR_NULL_HANDLE) {
+        xrDestroySwapchain(g_coverSwapchain);
+        g_coverSwapchain = XR_NULL_HANDLE;
+    }
+    if (g_viewSpace != XR_NULL_HANDLE) {
+        xrDestroySpace(g_viewSpace);
+        g_viewSpace = XR_NULL_HANDLE;
+    }
+    g_coverTried = false;
+}
+
+// Each of the swapchain's images cleared to black on a list of its own, waited for (XR thread).
+bool WriteCoverBlack() {
+    uint32_t count = 0;
+    if (XR_FAILED(xrEnumerateSwapchainImages(g_coverSwapchain, 0, &count, nullptr)) || count == 0) {
+        return false;
+    }
+    std::vector<XrSwapchainImageD3D12KHR> images(count, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
+    if (XR_FAILED(xrEnumerateSwapchainImages(g_coverSwapchain, count, &count,
+                                             reinterpret_cast<XrSwapchainImageBaseHeader*>(images.data())))) {
+        return false;
+    }
+    ID3D12DescriptorHeap* heap = nullptr;
+    ID3D12CommandAllocator* allocator = nullptr;
+    ID3D12GraphicsCommandList* list = nullptr;
+    D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
+    heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    heapDesc.NumDescriptors = 1;
+    bool ok = SUCCEEDED(g_device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&heap))) &&
+              SUCCEEDED(g_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                         IID_PPV_ARGS(&allocator))) &&
+              SUCCEEDED(g_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, nullptr,
+                                                    IID_PPV_ARGS(&list)));
+    if (ok) {
+        list->Close();
+    }
+    // Every image once: acquired in turn, cleared, released (XR_KHR_D3D12_enable: acquired and
+    // released in RENDER_TARGET, so no transition).
+    for (uint32_t i = 0; ok && i < count; ++i) {
+        uint32_t index = 0;
+        XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+        XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+        wait.timeout = XR_INFINITE_DURATION;
+        if (XR_FAILED(xrAcquireSwapchainImage(g_coverSwapchain, &acquire, &index))) {
+            ok = false;
+            break;
+        }
+        if (XR_FAILED(xrWaitSwapchainImage(g_coverSwapchain, &wait))) {
+            ok = false;  // an image whose wait failed is not released
+            break;
+        }
+        D3D12_RENDER_TARGET_VIEW_DESC desc{};
+        desc.Format = g_swapchainFormat;
+        desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+        const D3D12_CPU_DESCRIPTOR_HANDLE rtv = heap->GetCPUDescriptorHandleForHeapStart();
+        g_device->CreateRenderTargetView(images[index].texture, &desc, rtv);
+        allocator->Reset();
+        list->Reset(allocator, nullptr);
+        const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        list->ClearRenderTargetView(rtv, black, 0, nullptr);
+        list->Close();
+        ID3D12CommandList* lists[] = {list};
+        g_queue->ExecuteCommandLists(1, lists);
+        ++g_fenceValue;
+        g_queue->Signal(g_fence, g_fenceValue);
+        g_fence->SetEventOnCompletion(g_fenceValue, g_fenceEvent);
+        if (WaitForSingleObject(g_fenceEvent, 2000) != WAIT_OBJECT_0) {
+            ok = false;
+        }
+        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+        xrReleaseSwapchainImage(g_coverSwapchain, &release);
+    }
+    if (list) list->Release();
+    if (allocator) allocator->Release();
+    if (heap) heap->Release();
+    return ok;
+}
+
+// The cover, once (XR thread, between frames' GPU work: the last frame was waited for).
+bool MakeBlackCover() {
+    if (g_coverTried) {
+        return g_coverSwapchain != XR_NULL_HANDLE && g_viewSpace != XR_NULL_HANDLE;
+    }
+    g_coverTried = true;
+    XrReferenceSpaceCreateInfo space{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+    space.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+    space.poseInReferenceSpace = {{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f}};
+    XrSwapchainCreateInfo chain{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+    chain.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+    chain.format = static_cast<int64_t>(g_swapchainFormat);
+    chain.sampleCount = 1;
+    chain.width = kCoverSize;
+    chain.height = kCoverSize;
+    chain.faceCount = 1;
+    chain.arraySize = 1;
+    chain.mipCount = 1;
+    const char* failed = nullptr;
+    if (!g_device || !g_queue || !g_fence || g_swapchainFormat == DXGI_FORMAT_UNKNOWN) {
+        failed = "no device yet";
+    } else if (XR_FAILED(xrCreateReferenceSpace(g_session, &space, &g_viewSpace))) {
+        g_viewSpace = XR_NULL_HANDLE;
+        failed = "the VIEW space";
+    } else if (XR_FAILED(xrCreateSwapchain(g_session, &chain, &g_coverSwapchain))) {
+        g_coverSwapchain = XR_NULL_HANDLE;
+        failed = "the swapchain";
+    } else if (!WriteCoverBlack()) {
+        failed = "writing it black";
+    }
+    if (failed) {
+        Log("seamless: the black quad is NOT available (%s): the floating screen is sent, darkened by the "
+            "fade",
+            failed);
+        if (g_coverSwapchain != XR_NULL_HANDLE) {
+            xrDestroySwapchain(g_coverSwapchain);
+            g_coverSwapchain = XR_NULL_HANDLE;
+        }
+        return false;
+    }
+    Log("seamless: the black quad is ready (16 x 16, fixed to the head, 20 m at 1 m)");
+    return true;
+}
+
+// The cover's layer for this frame.
+const XrCompositionLayerBaseHeader* BlackCoverLayer(XrCompositionLayerQuad* cover) {
+    *cover = {XR_TYPE_COMPOSITION_LAYER_QUAD};
+    cover->space = g_viewSpace;
+    cover->eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+    cover->subImage.swapchain = g_coverSwapchain;
+    cover->subImage.imageRect = {{0, 0}, {static_cast<int32_t>(kCoverSize), static_cast<int32_t>(kCoverSize)}};
+    cover->subImage.imageArrayIndex = 0;
+    cover->pose = {{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.0f}};
+    cover->size = {20.0f, 20.0f};
+    return reinterpret_cast<const XrCompositionLayerBaseHeader*>(cover);
+}
 
 // The screen's layer for this frame (show: the game image is not shown from the head). Fills
 // one of quad or cylinder and returns it.
@@ -6072,6 +6230,13 @@ void ThreadMain() {
             Log("xr: showing %s", loggedPair ? "matched stereo pairs" : "one image");
         }
 
+        // The seamless boot (seamless_boot.txt): its stages, before the image is drawn (the
+        // vignette's fade is this frame's), and the black quad while it holds.
+        const seamless::Frame boot = seamless::XrTick(
+            showVr && !diagnosticView, g_actionsReady && BoolState(g_bAction, g_handPaths[1]),
+            vignette::Ready());
+        const bool cover = boot.cover && MakeBlackCover();
+
         bool rendered = false;
         if (XR_SUCCEEDED(locate) && viewCount == 2) {
             rendered = RenderTestPattern(drawViews, viewCount);
@@ -6139,7 +6304,8 @@ void ThreadMain() {
         const int hudRoom =
             static_cast<int>(g_maxLayers > 1 ? std::min<uint32_t>(g_maxLayers - 1, hud::kMostQuads)
                                              : 0);
-        const int hudCount = rendered && showVr && !diagnosticView
+        // None while the seamless boot's black or fade is on (the fade does not dim them).
+        const int hudCount = rendered && showVr && !diagnosticView && boot.hud
                                  ? HudQuads(views, viewCount, hudQuads, hudRoom)
                                  : 0;
         const XrCompositionLayerBaseHeader* firstPersonLayers[1 + hud::kMostQuads] = {
@@ -6154,6 +6320,14 @@ void ThreadMain() {
         endInfo.layerCount =
             rendered ? (firstPerson ? 1u + static_cast<uint32_t>(hudCount) : 1u) : 0u;
         endInfo.layers = rendered ? (firstPerson ? firstPersonLayers : &screenLayer) : nullptr;
+        XrCompositionLayerQuad coverQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        const XrCompositionLayerBaseHeader* coverLayer = nullptr;
+        if (cover) {
+            // Only the black: no title, no menu, no loading screen, no HUD.
+            coverLayer = BlackCoverLayer(&coverQuad);
+            endInfo.layerCount = 1u;
+            endInfo.layers = &coverLayer;
+        }
         const XrResult endResult = xrEndFrame(g_session, &endInfo);
         static bool firstFrame = false;
         // The launcher lets go of the headset at the first image with the game in it (not the
@@ -6171,12 +6345,16 @@ void ThreadMain() {
         static XrResult lastEndResult = XR_SUCCESS;
         static uint32_t lastEndLayerCount = 0xFFFFFFFFu;
         static bool lastEndProjection = false;
+        static bool lastEndCover = false;
         if (endResult != lastEndResult || endInfo.layerCount != lastEndLayerCount ||
-            firstPerson != lastEndProjection) {
+            firstPerson != lastEndProjection || cover != lastEndCover) {
             lastEndResult = endResult;
             lastEndLayerCount = endInfo.layerCount;
             lastEndProjection = firstPerson;
-            Log("xr: layer %s", firstPerson ? "projection (gameplay)" : "screen");
+            lastEndCover = cover;
+            Log("xr: layer %s", cover         ? "black quad (the seamless boot)"
+                                : firstPerson ? "projection (gameplay)"
+                                              : "screen");
             Log("xr: endFrame result=%d layers=%u projection=%d", static_cast<int>(endResult),
                 endInfo.layerCount, firstPerson ? 1 : 0);
         }
@@ -6203,6 +6381,7 @@ void ThreadMain() {
 
     g_active.store(false, std::memory_order_relaxed);
     DestroyFloor();
+    DestroyBlackCover();
     if (g_space != XR_NULL_HANDLE) {
         xrDestroySpace(g_space);
         g_space = XR_NULL_HANDLE;

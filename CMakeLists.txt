@@ -24,6 +24,7 @@ add_library(tsushimavr SHARED
     src/game/SkipProbeGame.cpp
     src/game/MainMenuGame.cpp
     src/game/SplashSkipGame.cpp
+    src/game/SeamlessBootGame.cpp
     src/game/OccupationGame.cpp
     src/game/TitleBackgroundGame.cpp
     src/game/TitleSceneGame.cpp
@@ -469,6 +470,18 @@ add_executable(splash_skip_selftest tests/splash_skip_selftest.cpp)
 target_include_directories(splash_skip_selftest PRIVATE src)
 target_compile_options(splash_skip_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(splash_skip_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the seamless boot (src/game/SeamlessBoot.h, header only): seamless_boot.txt,
+# the stages from the boot to Jin, the fallbacks and the fade-in curve. Run:
+#   build\bin\seamless_boot_selftest.exe
+add_executable(seamless_boot_selftest tests/seamless_boot_selftest.cpp)
+target_include_directories(seamless_boot_selftest PRIVATE src)
+target_compile_options(seamless_boot_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(seamless_boot_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

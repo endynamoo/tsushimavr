@@ -57,6 +57,7 @@
 #include "game/CutsceneSkipGame.h"
 #include "game/GameSound.h"
 #include "game/MainMenuGame.h"
+#include "game/SeamlessBootGame.h"
 #include "game/OccupationGame.h"
 #include "game/SystemicDumpGame.h"
 #include "game/CombatFxProbeGame.h"
@@ -16880,6 +16881,9 @@ void OnSetPose(SafetyHookContext& ctx) {
     // main_menu.txt (dev): the title menu's labels are changed only while the menu camera is up.
     mainmenu::NoteImage(kind == CameraKind::Player,
                         kind == CameraKind::Scripted && site == kMenuReturn);
+    // seamless_boot.txt (dev): the first image from Jin's eyes after the load, or a cutscene.
+    seamless::NoteImage(kind == CameraKind::Player, kind == CameraKind::Scripted && site != kMenuReturn,
+                        kind == CameraKind::Scripted && site == kMenuReturn);
     // occupation_dump.txt, crunch_occupy.txt (dev): read and request on the game's thread.
     occupation::NoteImage(kind == CameraKind::Player,
                           kind == CameraKind::Scripted && site == kMenuReturn);
@@ -21688,6 +21692,8 @@ void ControlThread() {
         cutsceneskip::ReadSettings(g_dir);
         skipseek::ReadSwitch(g_dir);  // skip_seek.txt: the timeline probe (dev)
         skipprobe::ReadSwitch(g_dir);  // skip_probe.txt: the game's own skip, caught (dev)
+        // seamless_boot.txt: black from the boot to Jin (dev; before main_menu.txt, which uses it)
+        seamless::ReadSwitch(g_dir);
         mainmenu::ReadSwitch(g_dir);   // main_menu.txt: the title menu cut down (dev)
         // occupation_dump.txt, crunch_occupy.txt: the Big Crunch's occupation (dev, Occupation.h)
         occupation::ReadSwitch(g_dir);
