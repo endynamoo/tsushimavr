@@ -55,6 +55,16 @@ void TestConfig() {
     Check("config: attach 0 moves its own joint", c.attach == 0);
     c = Parse(true, "attach 5000");
     Check("config: attach out of range keeps 637", c.attach == kAttachDefault);
+    c = Parse(true, "");
+    Check("config: the force pull on by default, 1.5 times, 40 degrees, the sheath falls past 35 cm",
+          c.pull && c.pullSpeed == kPullDefault && c.aim == kAimDefault &&
+              c.sheathDrop == kSheathDropDefault);
+    c = Parse(true, "nopull pull 2 aim 25 sheathdrop 0");
+    Check("config: nopull, pull, aim, sheathdrop", !c.pull && c.pullSpeed == 2.0f && c.aim == 25.0f &&
+                                                       c.sheathDrop == 0.0f);
+    c = Parse(true, "pull 9 aim 5 sheathdrop 500");
+    Check("config: the pull's words out of range keep the defaults",
+          c.pullSpeed == kPullDefault && c.aim == kAimDefault && c.sheathDrop == kSheathDropDefault);
     c = Parse(true, "hits reach");
     Check("config: a word with no number, and an unknown word", c.on && c.reach == kReachDefault);
 }
@@ -603,8 +613,91 @@ void TestGameAssassinationGate() {
           kAssassinationThing == 5 && kAssassinationThing != kType);
 }
 
+// The owner, 2026-12-06: "Tanto needs force pull". Bout 163 took the 2 m pull out: "a re-grip
+// after sheathing force-pulled the dropped tanto from 1.3 m".
+LooseThing Thing(float distance, float aimDeg, bool needsAim) {
+    LooseThing t;
+    t.available = true;
+    t.distance = distance;
+    t.aim = aimDeg < 0.0f ? -2.0f : std::cos(aimDeg * 3.14159265f / 180.0f);
+    t.needsAim = needsAim;
+    return t;
+}
+
+void TestForcePull() {
+    PullRules r;
+    r.aimCos = AimCos(kAimDefault);
+    LooseThing t[kLooseKinds];
+    Check("pull: nothing loose, nothing", ChoosePull(t, r) == Loose::None);
+    t[static_cast<int>(Loose::Tanto)] = Thing(130.0f, 10.0f, true);
+    Check("pull: the tanto 1.3 m away, pointed at: pulled", ChoosePull(t, r) == Loose::Tanto);
+    t[static_cast<int>(Loose::Tanto)] = Thing(130.0f, 60.0f, true);
+    const char* why = "";
+    Check("pull: not pointed at (60 deg): not pulled (bout 163)",
+          ChoosePull(t, r) == Loose::None && !Pullable(t[2], r, &why) &&
+              std::string(why).find("point") != std::string::npos);
+    t[static_cast<int>(Loose::Tanto)] = Thing(130.0f, -1.0f, true);
+    Check("pull: the hand's way not known: not pulled", ChoosePull(t, r) == Loose::None);
+    t[static_cast<int>(Loose::Tanto)] = Thing(40.0f, 120.0f, true);
+    Check("pull: within 45 cm any grip takes it, as before", ChoosePull(t, r) == Loose::Tanto);
+    t[static_cast<int>(Loose::Tanto)] = Thing(130.0f, 10.0f, true);
+    r.atBody = true;
+    Check("pull: the hand at his body (a re-grip at the belt): never a pull",
+          ChoosePull(t, r) == Loose::None);
+    r.atBody = false;
+    r.realistic = true;
+    Check("pull: realistic_grab.txt: within 45 cm only", ChoosePull(t, r) == Loose::None);
+    r.realistic = false;
+    r.pull = false;
+    Check("pull: nopull: within 45 cm only", ChoosePull(t, r) == Loose::None);
+    r.pull = true;
+    t[static_cast<int>(Loose::Tanto)] = Thing(230.0f, 0.0f, true);
+    Check("pull: further than 2 m: not", ChoosePull(t, r) == Loose::None);
+    // The katana's own pull: no aim needed, as before.
+    LooseThing k[kLooseKinds];
+    k[static_cast<int>(Loose::Katana)] = Thing(150.0f, 90.0f, false);
+    Check("pull: the katana alone, not pointed at: pulled as before", ChoosePull(k, r) == Loose::Katana);
+    r.atBody = true;
+    Check("pull: the katana alone, the hand at his body: as before", ChoosePull(k, r) == Loose::Katana);
+    r.atBody = false;
+    // Both loose: the one the hand points at.
+    k[static_cast<int>(Loose::Tanto)] = Thing(120.0f, 8.0f, true);
+    k[static_cast<int>(Loose::Katana)] = Thing(150.0f, 50.0f, false);
+    Check("pull: both loose, pointed at the tanto: the tanto", ChoosePull(k, r) == Loose::Tanto);
+    k[static_cast<int>(Loose::Katana)] = Thing(150.0f, 5.0f, false);
+    k[static_cast<int>(Loose::Tanto)] = Thing(120.0f, 30.0f, true);
+    Check("pull: both loose, pointed at the katana: the katana", ChoosePull(k, r) == Loose::Katana);
+    k[static_cast<int>(Loose::Katana)] = Thing(150.0f, 20.0f, false);
+    k[static_cast<int>(Loose::Tanto)] = Thing(120.0f, 20.3f, true);
+    Check("pull: a tie: the katana's", ChoosePull(k, r) == Loose::Katana);
+    k[static_cast<int>(Loose::Katana)] = Thing(150.0f, -1.0f, false);
+    k[static_cast<int>(Loose::Tanto)] = Thing(120.0f, 10.0f, true);
+    Check("pull: the katana's aim unknown, the tanto pointed at: the tanto",
+          ChoosePull(k, r) == Loose::Tanto);
+    k[static_cast<int>(Loose::Katana)] = Thing(30.0f, 90.0f, false);
+    Check("pull: the katana at hand beats a pull of the tanto", ChoosePull(k, r) == Loose::Katana);
+    // The tanto and its sheath: the one pointed at; a tie, the nearer.
+    LooseThing b[kLooseKinds];
+    b[static_cast<int>(Loose::Tanto)] = Thing(150.0f, 25.0f, true);
+    b[static_cast<int>(Loose::Sheath)] = Thing(100.0f, 10.0f, true);
+    Check("pull: the sheath pointed at more nearly", ChoosePull(b, r) == Loose::Sheath);
+    b[static_cast<int>(Loose::Sheath)] = Thing(100.0f, 25.0f, true);
+    Check("pull: a tie between the tanto's two: the nearer", ChoosePull(b, r) == Loose::Sheath);
+    b[static_cast<int>(Loose::Sheath)].available = false;
+    Check("pull: the sheath not there: the tanto", ChoosePull(b, r) == Loose::Tanto);
+    // Lighter than the katana: faster, by the katana's time law.
+    const float katana = 170.0f / 290.0f;
+    Check("pull: 1.5 times the katana's speed",
+          std::fabs(PullSeconds(170.0f, 290.0f, 1.5f) - katana / 1.5f) < 1e-4f);
+    Check("pull: as long from near as from 68 cm, from far as from 170",
+          PullSeconds(10.0f, 290.0f, 1.5f) == PullSeconds(68.0f, 290.0f, 1.5f) &&
+              PullSeconds(199.0f, 290.0f, 1.5f) == PullSeconds(170.0f, 290.0f, 1.5f));
+    Check("pull: a bad speed is the katana's default", PullSeconds(100.0f, NAN, 1.0f) == 100.0f / 290.0f);
+}
+
 int main() {
     TestConfig();
+    TestForcePull();
     TestPriority();
     TestPalm();
     TestReverse();
