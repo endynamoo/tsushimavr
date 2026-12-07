@@ -520,6 +520,43 @@ void TestInsert() {
     }
 }
 
+// The scabbard taken in the left hand with the sword out beside it (the owner, 2026-12-06:
+// "if you hold the katana by the holster with the scabbard empty, it will instantly sheath,
+// and we gotta make sure that doesn't happen"). In the logs of that day the blade was taken
+// in 13 times within 0.7 s of the grip, 31 to 40 cm off and turned 92 to 143 degrees the image
+// before. Holding the two must stay harmless: only a tip that goes into the mouth goes in.
+void TestHeldBeside() {
+    struct Pose {
+        float out, tilt, off;
+    };
+    // 33 cm off at 109 degrees (the edge of the old 34 cm and 110), and 20 cm off at 100.
+    for (const Pose pose : {Pose{56.0f, 1.9f, 33.0f}, Pose{56.0f, 1.75f, 20.0f}}) {
+        Player p;
+        DrawIt(&p);
+        Blade(&p, 130.0f, 0.0f, 50.0f);
+        p.Run(1500);  // well away first, and long in his hand: it may go back
+        Blade(&p, pose.out, pose.tilt, pose.off);
+        p.Run(200);
+        Check("held beside: on the hip it stays out", p.out.state == State::Held);
+        p.in.at[0][0] = kGrab[0][0];
+        p.in.grip[0] = true;
+        bool in = false;
+        for (int t = 0; t < 3000; t += 14) {  // the scabbard comes to the blade, and stays
+            Blade(&p, pose.out, pose.tilt, pose.off);
+            p.Once();
+            in = in || p.out.inserting || p.out.state != State::Held;
+        }
+        Check("held beside: the left grip does not put it away", !in && p.out.hold[0]);
+        // The tip brought into the held scabbard's mouth still goes in, turned up to 90
+        // degrees (83 here: more than on the hip).
+        Blade(&p, 130.0f, 0.6f, 0.0f);
+        p.Run(300);
+        Blade(&p, 70.0f, 1.45f, 10.0f);
+        p.Run(30);
+        Check("held beside: the tip into the mouth goes in", p.out.inserting);
+    }
+}
+
 // The sword on the scabbard: how far off their curve, and how far turned from it.
 void OnScabbard(const Player& p, float* aside, float* turned) {
     constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -564,7 +601,7 @@ void TestStraight() {
                 }
                 Blade(&p, 80.0f, tilt, 0.0f);
                 p.Run(1000);  // it comes to the line from his hand, and catches up
-                if (tilt > (held ? 1.95f : 1.35f)) {
+                if (tilt > (held ? 1.57f : 1.35f)) {
                     Check("straight: too steep", p.out.state == State::Held);
                     continue;
                 }
@@ -3268,9 +3305,15 @@ bool RunUntil(Player* p, int ms, Escape kind, bool watchdog, Done done) {
     return seen;
 }
 
-// The hilt held where the hilt of a sheathed sword is, the blade turned the wrong way.
-void HiltHome(Player* p) {
-    Blade(p, 80.0f, 2.6f, 0.0f);  // turned 150 degrees: the bout 163 misses were 91 to 161
+// The hilt held where the hilt of a sheathed sword is, the blade pushed in beside the
+// scabbard further than the mouth takes it (or, `outOfMouth`, turned 150 degrees and out of
+// the mouth: the sword held by the scabbard).
+void HiltHome(Player* p, bool outOfMouth = false) {
+    if (outOfMouth) {
+        Blade(p, 80.0f, 2.6f, 0.0f);
+    } else {
+        Blade(p, 20.0f, 1.0f, 0.0f);  // 57 degrees, and 20 cm out: in past the mouth's reach
+    }
     for (int i = 0; i < 3; ++i) {
         p->in.at[1][i] = kGrab[1][i];
         p->in.at[0][i] = kGrab[0][i];  // and the left hand takes the scabbard (bout 170)
@@ -3289,10 +3332,21 @@ void TestSheatheEscape() {
     Check("escape: not before a second at the scabbard", p.out.state == State::Held);
     const bool fired =
         RunUntil(&p, 400, Escape::Sheathe, false, [&] { return p.out.state != State::Held; });
-    Check("escape: put away at any angle after a second",
+    Check("escape: put away whatever the gates after a second",
           p.out.state == State::Sheathed && fired);
     p.Run(2000);
     Check("escape: and it stays put away, the grip still down", p.out.state == State::Sheathed);
+    // The hilt held there with the blade out of the mouth is the sword held by the scabbard
+    // (the owner, 2026-12-06: "if you hold the katana by the holster with the scabbard empty,
+    // it will instantly sheath"): it stays in his hand.
+    Player h;
+    DrawIt(&h);
+    h.Run(1500);
+    HiltHome(&h, true);
+    const bool held =
+        RunUntil(&h, 3000, Escape::Sheathe, false, [&] { return h.out.state != State::Held; });
+    Check("escape: never for a sword held by the scabbard",
+          !held && h.out.state == State::Held && h.out.hold[0]);
     Player q;
     DrawIt(&q);
     q.in.gameMove = true;
@@ -3622,6 +3676,7 @@ int main() {
     TestTwoHands();
     TestButter();
     TestInsert();
+    TestHeldBeside();
     TestStraight();
     TestAttached();
     TestTimer();

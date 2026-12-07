@@ -71,7 +71,8 @@ inline constexpr float kDeep = 0.4f * kClear;  // at most this much out: let go 
 // tried to put it away: eight times at the mouth turned 91 to 161 degrees, and four blade
 // wipes whose D-pad right the game ignored. So, whatever the gates (armed, angle, speed):
 //   - the hand on the hilt held where the hilt of a sheathed sword is (within kReach[1] of
-//     it), the right grip down, for kEscapeMs: it is put away (not in a fight, bout 208);
+//     it), the right grip down, for kEscapeMs: it is put away (not in a fight, bout 208),
+//     if the blade points into the scabbard (2026-12-06: not a sword held by the scabbard);
 //   - the right hand on the hilt and the left on the scabbard, both held, for kEscapeMs
 //     without a pull, the blade still: it is drawn (not in a standoff, where the game draws);
 //   - Drawing or Sliding that has not moved for kWatchdogMs resolves to what the game has:
@@ -1173,6 +1174,7 @@ private:
     // come out is not put back.
     bool Enters(const Input& in) {
         nearMouth_ = false;
+        pointsIn_ = false;
         miss_ = 0;
         if (scabDropped_ || in.gameMove || !in.bladeValid || !known_[1] ||
             !nativesword::Carry(in.blade, base_, kIdentity, blade_)) {
@@ -1183,13 +1185,20 @@ private:
         const float along = to[0] * z[0] + to[1] * z[1] + to[2] * z[2];
         const float off = std::hypot(to[0] - z[0] * along, to[1] - z[1] * along,
                                      to[2] - z[2] * along);
+        pointsIn_ = z[2] > kPointsIn;
         // In the headset, misses were up to 24 cm off (9 of 10), and half were turned by
         // 57 degrees or more.
         constexpr float kTurned = 0.25f;
-        // Bouts 160 to 168 (the owner: "make it easier to sheathe"): 88 misses, the blade
-        // turned 102 degrees from the scabbard's line at the median and 25 cm off. The blade
-        // is taken in up to 110 degrees turned and 34 cm off, and the insertion lines it up.
-        constexpr float kTakeTurned = -0.35f;
+        // The scabbard in the left hand takes a little more: a blade turned up to 90 degrees
+        // (kPointsIn), but no further off than on the hip. Bouts 160 to 168 (the owner: "make
+        // it easier to sheathe") had it take 110 degrees and 34 cm off, from 88 misses at a
+        // median of 102 degrees and 25 cm. That is where a sword is held beside a held
+        // scabbard (the owner, 2026-12-06: "if you hold the katana by the holster with the
+        // scabbard empty, it will instantly sheath, and we gotta make sure that doesn't
+        // happen"): in the logs of 2026-12-06, 13 times within 0.7 s of the left grip taking
+        // the scabbard, the blade 31 to 40 cm off and turned 92 to 143 degrees the image before
+        // it was taken in, and again a second after each pull back out while it was held.
+        // Only a tip that goes into the mouth goes in.
         if (off > 30.0f || along > kClear + 8.0f || z[2] < kTurned - 0.15f) {
             armed_ = true;
         }
@@ -1221,11 +1230,12 @@ private:
         // Wider than before (20 cm off, 50 in): the same day's misses were 16 to 25 cm off
         // and up to 56 cm in.
         miss_ = (in.grip[1] ? 0 : kNoGrip) | (armed_ ? 0 : kNotAway) |
-                // Wide only with the left hand on the scabbard (bout 171: one-handed swings near
-                // the hip went in mid-fight).
-                (off <= (hold_[0] ? 34.0f : 24.0f) ? 0 : kTooFarOff) |
+                (off <= 24.0f ? 0 : kTooFarOff) |
                 (along >= kClear - 58.0f && along <= kClear - 2.0f ? 0 : kTooFarOut) |
-                (z[2] >= (hold_[0] ? kTakeTurned : kTurned) ? 0 : kTooTurned) | (slow ? 0 : kTooFast);
+                // Wider only with the left hand on the scabbard (bout 171: one-handed swings near
+                // the hip went in mid-fight).
+                ((hold_[0] ? pointsIn_ : z[2] >= kTurned) ? 0 : kTooTurned) |
+                (slow ? 0 : kTooFast);
         return miss_ == 0;
     }
 
@@ -1387,8 +1397,14 @@ private:
         // left hand and the sword held low beside it, enemies within 3 to 6 m, and was drawn
         // again 2.8 to 4.3 s later; never in the stuck case it is for, which had no enemy).
         // In a fight the blade still goes in by the mouth (Enters), and the pad's gesture.
+        // And the blade points into the scabbard (kPointsIn, as Enters saw it in this image):
+        // the hilt at the mouth with the blade beside the scabbard, pushed in but not taken. A
+        // hilt held there with the blade out of the mouth is the player holding the sword by
+        // the scabbard, and stays in his hand (the owner, 2026-12-06: "if you hold the katana
+        // by the holster with the scabbard empty, it will instantly sheath"; five times in
+        // 24 s at 18:40 on 2026-12-06, no enemy near, each drawn again 1 to 4 s later).
         return !scabDropped_ && !in.gameMove && !in.fight && in.grip[1] && known_[1] &&
-               hold_[0] && HandAtHome();
+               hold_[0] && pointsIn_ && HandAtHome();
     }
 
     // The right hand is within kReach[1] of where it holds the hilt of a sheathed sword.
@@ -1569,6 +1585,10 @@ private:
     float deepest_ = 0.0f;    // on its way in: the least that was still out
     float deepestAt_[3] = {};  // and where the right hand was, on the scabbard
     bool nearMouth_ = false;
+    // The blade points into the scabbard: turned less than 90 degrees from its line, so that
+    // its tip, not its back or its hilt, is toward the mouth. Enters sets it in each image.
+    bool pointsIn_ = false;
+    static constexpr float kPointsIn = 0.0f;  // cos 90 degrees
     bool armed_ = false;      // the sword has been away from the mouth since it was drawn
     // The blade's place against the scabbard one image ago, and since when it has been slow.
     bool tipKnown_ = false;
