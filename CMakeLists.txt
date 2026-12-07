@@ -2058,6 +2058,17 @@ set_target_properties(two_hand_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Weapon system: the core, WeaponDef and WeaponState, the shared hand-attach core (Weapon.h, HandAttach.h; docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/weapon_selftest.exe
+add_executable(weapon_selftest tests/weapon_selftest.cpp)
+target_include_directories(weapon_selftest PRIVATE src)
+target_compile_options(weapon_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(weapon_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the swing rays cast on the game's own threads (RayBatch.h, bout 163). Run:
 #   build/bin/ray_batch_selftest.exe
 add_executable(ray_batch_selftest tests/ray_batch_selftest.cpp)

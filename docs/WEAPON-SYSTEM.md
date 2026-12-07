@@ -19,6 +19,7 @@ cycle; each logs a line a headset test can read.
 | W0: the truth at each take and release (logs only) | `src/game/ThrowRelease.h` (`throw_release_selftest`) | none: no behaviour | `weapon:`, `throw:` |
 | Sheathing by the hand's hold, not the grip button | `NativeDraw.h` (`native_draw_selftest` TestStickyInsert) | none (a regression fix) | `draw: the katana goes in held by` |
 | Two hands on any weapon | `src/game/TwoHand.h` (`two_hand_selftest`) | `no_two_hand.txt` | `two-hand:` |
+| W1: the core (WeaponDef, WeaponState, the grip rule) and the hand-attach core | `src/game/Weapon.h`, `src/game/HandAttach.h` (`weapon_selftest`) | none: not wired | none |
 | No sheathing in a block or a parry | `src/game/SheatheGuard.h`, `Tanto.h` (`sheathe_guard_selftest`) | `no_sheathe_guard.txt` | `tanto: sheathe refused:` |
 
 ## The force pull (one choice, by the aim, either hand)
@@ -220,3 +221,21 @@ before, now reliably). The katana in the left hand, the right grips its hilt: tw
 tanto in either hand, the other grips its pommel end: two hands. Point the blade with the support
 hand; let go of either grip. `no_two_hand.txt`: only the katana's left second, as before (with the
 core's hover gate).
+
+## W1: the core (not wired: nothing changes)
+
+- **`src/game/HandAttach.h`** (namespace `tsv::attach`): the shared core for anything a hand
+  holds at a relative grip point, the weapons now and the reins next. A hand's joint through its
+  calibration is its grip frame; a held thing sits at an offset in it (`Attach`, `OffsetOf`,
+  `GripFor`, `HandFor`); `SnapAlong` picks one of two authored offsets by the way along the
+  handle, or the caller's fallback; `Blend` brings a thing into the hand eased, or along a
+  Hermite curve that starts at its own speed; `GlideSeconds` is a catch's glide time.
+- **`src/game/Weapon.h`** (namespace `tsv::weapon`): `WeaponDef` (the geometry `heldblade::Spec`,
+  the class (`ThumbPress.h`), two `GripPose`s with `snapCos` 0.2 and `blend` 0.1 s, the
+  default grip, the handle span (`TwoHand.h`), `meetReach` 15 cm, `throwScale` 1), `KatanaDef`
+  and `TantoDef`, `WeaponState` (hand, grip, last grip), `FrameFromHand` and `HandOnWeapon`, and
+  `DecideGrip`: the grip frame's Z along the weapon's, forward at 0.2 or more, reverse at -0.2 or
+  less, else (across, not known, or a pull from afar that never met the handle) the weapon's
+  last grip. No side in the rule.
+- The poses are today's (made from `heldblade::InGrip`): over 7,200 random hands, both hands,
+  both grips and the hilt's slides, `FrameFromHand` is `heldblade::FromHand` within 1.5e-7.

@@ -1,0 +1,214 @@
+#pragma once
+
+// The weapon system's core (docs/WEAPON-SYSTEM.md, W1): a weapon is DATA (WeaponDef: its
+// geometry, its two authored grips, its handle, its class, its throw and pull numbers) and a
+// per-weapon STATE (WeaponState: which hand, which grip, its last grip). The katana and the
+// tanto are two WeaponDefs; a future weapon is a third one plus a thin game adapter. No game
+// code here, so it can be tested on its own (weapon_selftest).
+//
+// The owner, 2026-12-07: "if we need to start decoupling this code and making it more of a
+// weapon system class that it calls and inherits, let's do it like that instead. [...] let's
+// get a good forward grip and a good reverse grip. That way the weapon auto rotates to the
+// correct orientation when gripped the correct way, both for the katana and the tanto." And
+// "the force pull should respect the last grip you had on both the katana and the tanto. And
+// any other weapons that we add".
+//
+// How a weapon sits in a hand (HandAttach.h): the hand's joint, through that hand's
+// calibration, is its GRIP FRAME (the katana's forward grip frame at the top of the hilt:
+// dualwield::GripFrame(side, identity, 0)); the weapon is at its grip's pose in that frame,
+// slid `slide` cm along its own Z. The poses are W1's numbers, made from today's derived frames
+// (heldblade::InGrip), so the weapon is exactly where it was; W3 makes them tunable.
+//
+// The grip rule (DecideGrip), one rule for both hands: the grip frame's Z along the weapon's
+// Z. Clearly toward its guard (at least the pose's snapCos): FORWARD; clearly toward its pommel:
+// REVERSE; across, not known, or the hand never met the handle (a force pull from afar): the
+// weapon's LAST grip (its default before its first take). There is no hand in the rule.
+
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+
+#include "game/DualWield.h"
+#include "game/HandAttach.h"
+#include "game/HeldBlade.h"
+#include "game/ThumbPress.h"
+#include "game/TwoHand.h"
+
+namespace tsv::weapon {
+
+using Grip = dualwield::Grip;
+
+// One authored grip: the weapon in the grip frame at slide 0, how clearly along the handle the
+// hand must lie to snap to it, and its blend into the hand (W3).
+struct GripPose {
+    float pose[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float snapCos = 0.2f;  // the grab core's `across` (Grab.h)
+    float blend = 0.10f;   // s
+    bool allowed = true;
+};
+
+struct WeaponDef {
+    const char* name = "";
+    heldblade::Spec spec;          // its geometry, mass, balance, drop body (HeldBlade.h)
+    WeaponClass cls{};             // ThumbPress.h: the katana class's thumb slide-up
+    GripPose grips[2];             // [Forward], [Reverse]
+    Grip defaultGrip = Grip::Forward;  // its last grip before its first take: the weapon's
+    HandleSpan handle{};           // TwoHand.h: where a hand can hold it
+    bool slides = false;           // the hand slides along its handle (the katana's hilt)
+    float slideLow = 0.0f;         // and how far (hilt::kLowest)
+    float meetReach = 15.0f;       // cm: a take from further never met the handle (W2)
+    float throwScale = 1.0f;       // ThrowRelease.h: of the hand's speed and spin
+};
+
+inline const GripPose& PoseOf(const WeaponDef& d, Grip g) {
+    return d.grips[g == Grip::Reverse ? 1 : 0];
+}
+
+// The katana (W1: today's frames). `slide` as hilt::Middle's.
+inline WeaponDef KatanaDef(float slide = 0.0f) {
+    WeaponDef d;
+    d.name = "the katana";
+    d.spec = heldblade::Katana(slide);
+    d.cls = kKatanaClass;
+    for (int g = 0; g < 2; ++g) {
+        heldblade::Spec s = heldblade::InHand(heldblade::Katana(0.0f), 1, g == 0 ? Grip::Forward : Grip::Reverse);
+        heldblade::InGrip(s, d.grips[g].pose);
+    }
+    d.defaultGrip = Grip::Forward;
+    d.handle = HandleSpan{hilt::kBottom, hilt::kRightHigh};
+    d.slides = true;
+    d.slideLow = hilt::kLowest;
+    return d;
+}
+
+// The tanto (Tanto.h): its handle's middle, its length, tanto.txt's grip and weight.
+inline WeaponDef TantoDef(float handle, float length, float grip, float mass) {
+    WeaponDef d;
+    d.name = "the tanto";
+    d.spec = heldblade::Tanto(handle, length, grip, mass);
+    d.cls = kTantoClass;
+    for (int g = 0; g < 2; ++g) {
+        heldblade::Spec s = heldblade::InHand(d.spec, 1, g == 0 ? Grip::Forward : Grip::Reverse);
+        heldblade::InGrip(s, d.grips[g].pose);
+    }
+    d.defaultGrip = Grip::Reverse;  // bout 155
+    d.handle = HandleSpan{d.spec.pommel, d.spec.guard};
+    d.slides = false;
+    return d;
+}
+
+// --- The hand's calibration and the frames --------------------------------------------------
+// Each hand's joint to its grip frame (the katana's forward grip at the top of the hilt).
+inline bool Calibration(int side, float out[16]) {
+    return dualwield::GripFrame(side == 0 ? 0 : 1, attach::kIdentity, 0.0f, out);
+}
+
+inline float ClampSlide(const WeaponDef& d, float slide) {
+    if (!d.slides || !std::isfinite(slide)) {
+        return 0.0f;
+    }
+    return std::fmax(d.slideLow, std::fmin(0.0f, slide));
+}
+
+// The weapon's offset in the grip frame: its grip's pose, slid `slide` along its own Z.
+inline void Offset(const WeaponDef& d, Grip g, float slide, float out[16]) {
+    float along[16];
+    attach::AlongZ(-ClampSlide(d, slide), along);
+    nativedraw::Compose(along, PoseOf(d, g).pose, out);
+}
+
+// The weapon's frame from the hand of `side` (its joint, `hand`), held `g` at `slide`.
+inline bool FrameFromHand(const WeaponDef& d, int side, Grip g, float slide, const float hand[16],
+                          float out[16]) {
+    float calibration[16], grip[16], offset[16];
+    if (!Calibration(side, calibration) || !attach::GripFrame(calibration, hand, grip)) {
+        return false;
+    }
+    Offset(d, g, slide, offset);
+    return attach::Attach(offset, grip, out);
+}
+
+// The inverse: the hand's joint of `side` that holds the weapon at `frame`.
+inline bool HandOnWeapon(const WeaponDef& d, int side, Grip g, float slide, const float frame[16],
+                         float out[16]) {
+    float calibration[16], offset[16];
+    if (!Calibration(side, calibration)) {
+        return false;
+    }
+    Offset(d, g, slide, offset);
+    return attach::HandFor(calibration, offset, frame, out);
+}
+
+// --- The grip at a take ---------------------------------------------------------------------
+enum class Why : uint8_t {
+    ThumbToGuard,   // clearly forward
+    ThumbToPommel,  // clearly reverse
+    Across,         // the hand across the handle: the last grip
+    NotMet,         // the hand never met the handle (a force pull from afar): the last grip
+    Unknown,        // the hand or the weapon not known: the last grip
+    OnlyOne,        // the weapon allows one grip
+};
+
+inline const char* WhyName(Why w) {
+    switch (w) {
+        case Why::ThumbToGuard: return "the thumb toward its guard";
+        case Why::ThumbToPommel: return "the thumb toward its pommel";
+        case Why::Across: return "across the handle: its last grip";
+        case Why::NotMet: return "the hand never met the handle: its last grip";
+        case Why::Unknown: return "the hand not known: its last grip";
+        case Why::OnlyOne: return "its only grip";
+    }
+    return "?";
+}
+
+// `along`: the grip frame's Z on the weapon's Z (their dot; NAN unknown). `met`: the hand met
+// the handle (a draw, a pass, a catch, a pick-up within meetReach), not a pull from afar.
+inline Grip DecideGrip(const WeaponDef& d, float along, bool met, Grip last, Why* why = nullptr) {
+    Why w;
+    Grip g = last;
+    const bool forward = d.grips[0].allowed, reverse = d.grips[1].allowed;
+    if (forward != reverse) {
+        g = forward ? Grip::Forward : Grip::Reverse;
+        w = Why::OnlyOne;
+    } else if (!met) {
+        w = Why::NotMet;
+    } else {
+        attach::Snap snap;
+        const int way = attach::SnapAlong(along, along >= 0.0f ? d.grips[0].snapCos : d.grips[1].snapCos,
+                                          last == Grip::Reverse ? -1 : 1, &snap);
+        g = way < 0 ? Grip::Reverse : Grip::Forward;
+        w = snap == attach::Snap::Plus    ? Why::ThumbToGuard
+            : snap == attach::Snap::Minus ? Why::ThumbToPommel
+            : snap == attach::Snap::Across ? Why::Across
+                                           : Why::Unknown;
+    }
+    if (why) {
+        *why = w;
+    }
+    return g;
+}
+
+// --- The state of one weapon ----------------------------------------------------------------
+struct WeaponState {
+    int hand = -1;        // -1 in no hand
+    Grip grip = Grip::Forward;
+    Grip lastGrip = Grip::Forward;  // kept across release, drop, sheathe, pull, death, load
+    bool taken = false;   // taken at least once (lastGrip is a take's, not the default)
+    float slide = 0.0f;
+
+    static WeaponState For(const WeaponDef& d) {
+        WeaponState s;
+        s.grip = s.lastGrip = d.defaultGrip;
+        return s;
+    }
+    // A take: the hand and the grip, which becomes the last grip.
+    void Take(int side, Grip g, float at = 0.0f) {
+        hand = side;
+        grip = lastGrip = g;
+        taken = true;
+        slide = at;
+    }
+    void Release() { hand = -1; }  // the last grip stays
+};
+
+}  // namespace tsv::weapon
