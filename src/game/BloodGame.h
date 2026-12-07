@@ -19,7 +19,18 @@ void SetFile(bool exists, const std::string& text);
 // The player's blade in the world (cm), each camera update: the game's blood requests at a
 // place on it are the katana's (Blood.h Config::katana). Also logs what the face test and the
 // katana's scale did, every 5 s.
-void NoteBlade(const float hilt[3], const float tip[3]);
+// `weapon`: Jin's weapon (realhit::JinWeapon), or 0: its model ([weapon+0x2E8], as a person's)
+// is the katana's, and only requests on that model are the katana's when it is known.
+void NoteBlade(const float hilt[3], const float tip[3], uintptr_t weapon = 0);
+// The mod's own blood requests (the gash) on this thread: never the katana's, whatever their
+// place (their actor field is 0 too, and at the hit they lie on the blade's path).
+class OwnRequests {
+public:
+    OwnRequests();
+    ~OwnRequests();
+    OwnRequests(const OwnRequests&) = delete;
+    OwnRequests& operator=(const OwnRequests&) = delete;
+};
 // The mod's own katana blood (BladeWipe.h Config::amount): how much a bloody blade carries.
 float BladeAmount();
 // What the game's spots' radius is multiplied by (blood.txt `size`; 1 when its hook is not in or

@@ -4453,6 +4453,8 @@ int LastHits(damage::Landed* out, int most) {
     return n;
 }
 
+uintptr_t JinWeapon() { return g_seen.load(std::memory_order_relaxed); }
+
 void SetDodgeCounter(const dodgecounter::Config& c) {
     {
         static bool said = false;

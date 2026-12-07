@@ -1414,7 +1414,8 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
         CheckSlip(g_swordLeftWhy.load(std::memory_order_relaxed), health, health, true);
     }
     if (hilt && tip) {
-        blood::NoteBlade(hilt, tip);  // blood.txt: the game's blood on the katana (BloodGame.h)
+        // blood.txt: the game's blood on the katana (BloodGame.h), by its model when known.
+        blood::NoteBlade(hilt, tip, realhit::JinWeapon());
     }
     // No blade in the hand: a held scabbard is the stand-in (Scabbard.h).
     g_bladeIsSecond = (!hilt || !tip) && g_second;

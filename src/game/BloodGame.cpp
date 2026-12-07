@@ -36,6 +36,9 @@ constexpr uint64_t kBladeFreshMs = 250;
 std::atomic<uint32_t> g_faceKept{0}, g_faceSpots{0}, g_katanaScaled{0}, g_katanaSpots{0};
 std::atomic<float> g_katanaLast[4] = {};  // amount before, after, radius before, after
 std::atomic<uint64_t> g_summaryTick{0};
+// The katana's model ([weapon+0x2E8]), or 0 when not known: then the place decides.
+std::atomic<uintptr_t> g_katanaModel{0};
+thread_local int t_own = 0;  // OwnRequests: the mod's own requests (the gash) on this thread
 std::atomic<bool> g_probe{false};
 std::atomic<bool> g_radiusHooked{false};
 std::atomic<uint32_t> g_probeLines{0};
@@ -112,7 +115,7 @@ enum class Kind { Plain, Face, Katana };
 // over his feet), the katana (no actor, a spot within `katana_near` cm of the player's blade),
 // or anything else. `above` the height over his feet, `nearBlade` the distance from the blade (or
 // -1 each when not known).
-Kind KindOf(uintptr_t request, float* above, float* nearBlade) {
+Kind KindOf(uintptr_t request, uintptr_t model, float* above, float* nearBlade) {
     *above = -1.0f;
     *nearBlade = -1.0f;
     uint8_t onJoint = 0;
@@ -150,7 +153,11 @@ Kind KindOf(uintptr_t request, float* above, float* nearBlade) {
         }
     }
     const float reach = g_katanaNear.load(std::memory_order_relaxed);
-    if (actor == 0 && !onJoint && spot && reach > 0.0f) {
+    // The game's blood on a blade (+0x781B70) and ADD_BLOOD_AT_FIXED_POS (+0x586B80, the gash's
+    // too) both leave the actor field 0: with the katana's model known, only its own requests.
+    const uintptr_t katana = g_katanaModel.load(std::memory_order_relaxed);
+    if (actor == 0 && !onJoint && spot && reach > 0.0f && t_own == 0 &&
+        (!katana || model == katana)) {
         float hilt[3], tip[3];
         uint64_t tick = 0;
         {
@@ -177,7 +184,7 @@ bool Probing() {
 void OnAmount(SafetyHookContext& ctx) {
     if (Option() == 0) return;
     float above = -1.0f, nearBlade = -1.0f;
-    const Kind kind = KindOf(ctx.rbx, &above, &nearBlade);
+    const Kind kind = KindOf(ctx.rbx, ctx.rdi, &above, &nearBlade);
     if (kind == Kind::Face) {
         if (ctx.xmm7.f32[0] > 0.0f) g_faceKept.fetch_add(1, std::memory_order_relaxed);
         if (Probing()) {
@@ -211,7 +218,7 @@ void OnAmount(SafetyHookContext& ctx) {
 void OnRadius(SafetyHookContext& ctx) {
     if (Option() == 0) return;
     float above = -1.0f, nearBlade = -1.0f;
-    const Kind kind = KindOf(ctx.rbx, &above, &nearBlade);
+    const Kind kind = KindOf(ctx.rbx, ctx.rdi, &above, &nearBlade);
     if (kind == Kind::Face) {
         g_faceSpots.fetch_add(1, std::memory_order_relaxed);
         return;  // the game's own size
@@ -342,9 +349,32 @@ void SetFile(bool exists, const std::string& text) {
     Log("%s: %s%s", kName, words, exists ? " (blood.txt)" : " (no blood.txt: the defaults)");
 }
 
-void NoteBlade(const float hilt[3], const float tip[3]) {
+OwnRequests::OwnRequests() { ++t_own; }
+OwnRequests::~OwnRequests() { --t_own; }
+
+void NoteBlade(const float hilt[3], const float tip[3], uintptr_t weapon) {
     if (!hilt || !tip || !std::isfinite(hilt[0] + hilt[1] + hilt[2] + tip[0] + tip[1] + tip[2])) {
         return;
+    }
+    // The katana's model: [weapon+0x2E8] as a person's, if its definition takes blood
+    // ([+0x48] +0xE1 & 4, as the request checks). Logged when it changes.
+    {
+        uintptr_t model = 0, def = 0;
+        uint8_t flags = 0;
+        const bool known = weapon && ReadValue(weapon + 0x2E8, &model) && model >= 0x10000 &&
+                           ReadValue(model + 0x48, &def) && def >= 0x10000 &&
+                           ReadValue(def + 0xE1, &flags) && (flags & 4) != 0;
+        const uintptr_t use = known ? model : 0;
+        static uintptr_t weaponWas = 0;
+        if (g_katanaModel.exchange(use, std::memory_order_relaxed) != use || weapon != weaponWas) {
+            weaponWas = weapon;
+            Log("%s: the katana's blood: %s", kName,
+                known ? "its model is known ([weapon+0x2E8]): only requests on it are the katana's"
+                : weapon ? "its model is NOT known (no model at [weapon+0x2E8] that takes blood): "
+                           "a spot with no actor near the blade is taken for the katana's"
+                         : "Jin's weapon is not known yet: a spot with no actor near the blade is "
+                           "taken for the katana's");
+        }
     }
     {
         std::lock_guard guard(g_bladeLock);

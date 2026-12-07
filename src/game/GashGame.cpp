@@ -267,6 +267,7 @@ void NoteHit(const dismember::Blow& blow) {
         }
     }
     int placed = 0;
+    const blood::OwnRequests own;  // the gash's spots are never the katana's (blood.txt)
     for (int i = 0; i < plan.count; ++i) {
         if (!CallWorker(blow.target, spots[i], c.angle, c.angle2)) {
             g_faulted = true;
