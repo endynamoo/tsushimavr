@@ -132,6 +132,10 @@ globals, tables and vtables).
 | BombPrime | `+0xBB0460` | Direct | `48 89 5C 24 10 56 48 83 EC 30 0F 29 74 24 20` | 0 | a bomb's fuse: its trigger time now + the delay, when sooner | `src/game/SmokeAtPoint.h` |
 | BombSetOff | `+0xBB2550` | Direct | `48 89 5C 24 08 57 48 83 EC 20 F6 81 E2 00 00 00 04` | 0 | CBomb vtable +0x210: sets a bomb off (the hit +0xBAD500) | `docs/RE-NOTES.md` |
 | EntityStart | `+0x592300` | Direct | `48 89 5C 24 08 57 48 83 EC 40 48 8B D9 E8 ?? ?? ?? ??` | 0 | the world's start: the started bit (+0xE2 & 4), then vtable +0x120 | `docs/RE-NOTES.md` |
+| AmmoSetOwner | `+0xBAC540` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8D 99 A0 05 00 00` | 0 | an ammo's thrower (+0x5A0): its hits are his | `src/game/SmokeAtPoint.h` |
+| CraftAdjust | `+0x8E26C0` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 8B F1 4C 63 FA` | 0 | ADJUST_CRAFT_ITEM_COUNT's: a count by a delta, through the setter | `src/game/SmokeAtPoint.h` |
+| BulletLaunch | `+0xBAA290` | Direct | `40 53 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00 48 8B D9 BA 02 00 00 00` | 0 | CBullet vtable +0x228: the kunai's launch | `src/game/SmokeAtPoint.h` |
+| BombLaunch | `+0xBB0730` | Direct | `40 53 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00 48 8B D9 E8 ?? ?? ?? ?? 48 8D 54 24 70` | 0 | CBomb and CGrenade vtable +0x228: a bomb's launch | `src/game/SmokeAtPoint.h` |
 | SetMeleeWave | `+0xAF2FF0` | Direct | `48 89 5C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20 4C 8B FA` | 0 | SET_MELEE_ATTACK_WAVE (director, list) | `src/game/MoreAttackers.cpp` |
 | SetArrowWave | `+0xAF1FC0` | code | **none:** no unique pattern within 96 bytes |  | SET_ARROW_ATTACK_WAVE (director, archers, melee) | `src/game/MoreAttackers.cpp` |
 | ChooseArchers | `+0xAE97D0` | Direct | `4C 8B DC 55 57 41 57 49 8D AB 38 FF FF FF` | 0 | CHOOSE_RANGED_ATTACKERS (director, out) | `src/game/MoreAttackers.cpp` |

@@ -93,6 +93,26 @@ int QuickFireChoice(int want);
 // game's launch hook (and turned along the hand), 0 none yet.
 uint64_t GadgetLaunchFound();
 
+// A torso gadget let go fast enough to throw (TorsoGadgets.h HandOutput::direct): made at the
+// hand on the game's next frame and launched along it (SmokeAtPointGame.h Throw), its count
+// spent the game's way. The owner, 2026-12-06: "release/trigger when you let go of the grip
+// button".
+struct GadgetRelease {
+    int item = -1;        // TorsoGadgets.h Item
+    int side = 1;         // the hand that let go
+    int ammo = -1;        // its quick-fire ammo (18 the kunai, 19 the smoke, 20 the sticky bomb)
+    float dir[3] = {};    // the hand's line in the room (OpenXR stage, a unit vector)
+    float speed = 0.0f;   // the hand's m/s
+    int64_t qpc = 0;      // QueryPerformanceCounter when the grip opened
+    uint64_t tick = 0;    // GetTickCount64 then
+};
+// Whether a throw can be made at the hand now (the game's code found and never faulted).
+bool DirectThrowReady();
+// The input thread: queues a let-go for the game's next frame (at most 4 waiting).
+void ReleaseGadget(const GadgetRelease& release);
+// The input thread: a let-go the game made nothing for, to throw the old way; false: none.
+bool TakeGadgetFallback(GadgetRelease* out);
+
 // For auto calibration (AutoCalibrate.h): Jin's T-pose shape, from his posed shoulders when
 // they are fresh (else the estimate), and the game's chase camera from his head in the
 // newest image. False if Jin was not read in the last 200 ms (`chase` is then unchanged).

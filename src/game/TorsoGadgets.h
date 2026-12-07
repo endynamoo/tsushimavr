@@ -11,9 +11,13 @@
 //              LG/LT) presses the game's heal (D-pad down), once per press, and that trigger
 //              does not reach the game while it is there
 //   throw      a kunai, a sticky bomb or a smoke bomb let go while the hand moves fast
-//              (1.2 m/s) first makes it the game's selected tool (its quick-fire ammo, the
-//              tool on its wheel) and then presses RB, the game's throw; let go slower, it is
-//              put back. The thrown thing's launch is then turned along the hand (AimThrow).
+//              (1.2 m/s) is made at the hand on the game's next frame and launched along the
+//              hand (the direct throw, SmokeAtPoint.h "Thrown from the hand"); let go slower,
+//              it is put back. The owner, 2026-12-06: "All gadgets need to be dejanked and
+//              release/trigger when you let go of the grip button." Without the direct throw
+//              (its code not found, or torso_gadgets.txt's 10th number 0) the old way: the
+//              tool made the game's selected one, then RB and the game's throw animation,
+//              whose launch is turned along the hand (AimThrow), about 0.8 s after the let-go.
 //
 // The sword comes first (a hand in its reach takes the hilt or the scabbard), then the
 // bow (while it is held, both grips are its own; the right grip at the quiver takes an
@@ -730,6 +734,8 @@ struct Config {
     float leastSpeed = 1400.0f; // cm/s a thrown tool leaves at, at least (the game's own, or
                                 // its throw's, when that is more)
     uint64_t settleMs = 120;    // ms a hand stays within reach before its grip takes one
+    bool direct = true;         // a throw is made at the hand when the grip opens (false: the
+                                // quick-fire tool, then RB and the game's throw animation)
 };
 
 inline float ItemReach(const Config& config, Item item) {
@@ -738,7 +744,8 @@ inline float ItemReach(const Config& config, Item item) {
 
 // torso_gadgets.txt, off when it is not there: "<reach cm> <throw m/s> <unused> <heal 0 up
 // / 1 down / 2 left / 3 right> <mouth cm> <aim 0 the game's / 1 along the hand> <keep
-// degrees> <least throw m/s> <settle ms>", all optional. Out-of-range numbers keep the
+// degrees> <least throw m/s> <settle ms> <direct 1 made at the hand / 0 the game's RB throw>",
+// all optional. Out-of-range numbers keep the
 // default. The 3rd number was the drink's seconds at the mouth (the heal by holding the
 // gourd there, replaced by RT on 2026-12-03): it is read and ignored, so the numbers after
 // it keep their places.
@@ -768,6 +775,9 @@ inline Config Parse(bool exists, const float* numbers, int count) {
     }
     if (count > 8 && numbers[8] >= 0.0f && numbers[8] <= 600.0f) {
         config.settleMs = static_cast<uint64_t>(numbers[8]);
+    }
+    if (count > 9 && (numbers[9] == 0.0f || numbers[9] == 1.0f)) {
+        config.direct = numbers[9] == 1.0f;
     }
     return config;
 }
@@ -1110,7 +1120,8 @@ enum class Event {
     AtMouth,    // the gourd came to the mouth
     LeftMouth,  // and went away
     Drank,      // RT pressed with the gourd at the mouth: the heal (or too soon after the last)
-    Thrown,     // let go fast: its tool selected, then RB pressed for the game's throw
+    Thrown,     // let go fast: made at the hand (HandOutput::direct), or its tool selected and
+                // RB pressed for the game's throw
     PutBack,    // let go slowly, or a gourd already drunk
     Missed,     // the grip pressed near a place (within twice the reach) took nothing
 };
@@ -1180,6 +1191,7 @@ struct Input {
     float viewForward[3] = {0.0f, 0.0f, -1.0f};
     int count[kItems] = {-1, -1, -1, -1, -1, -1, -1};  // how many he has, -1 not known
     int quickFire = -2;       // the game's selected tool now (QuickFireAmmo), -2 not known
+    bool direct = false;      // the direct throw can be made now (SmokeAtPointGame ThrowReady)
     uint64_t now = 0;         // ms
 };
 
@@ -1193,6 +1205,7 @@ struct HandOutput {
     float right = 0.0f;       // with Thrown: degrees right of the view, and up
     float up = 0.0f;
     float dir[3] = {};        // with Thrown: the hand's line in the room (a unit vector)
+    bool direct = false;      // with Thrown: made at the hand on the game's next frame, no RB
     float mouth = -1.0f;      // cm from the mouth, while the gourd is held
     bool pressed = false;     // with Drank: the heal was pressed (false: too soon)
     uint64_t sinceHeal = 0;   // with Drank: ms since the last heal press
@@ -1347,6 +1360,10 @@ public:
     Item held(int side) const { return held_[side]; }
     bool taken(int side) const { return taken_[side]; }  // the grip took one (or found it dry)
 
+    // A direct throw the game made nothing for (its template not loaded, a fault): thrown the
+    // old way after all, its tool and then RB, so the let-go still throws.
+    void Fallback(int ammo) { RequestRB(ammo); }
+
 private:
     static constexpr uint64_t kGap = 60;  // ms between two presses of RB
 
@@ -1478,7 +1495,12 @@ private:
                     for (int i = 0; i < 3; ++i) {
                         out->dir[i] = dir[i];
                     }
-                    RequestRB(QuickFireAmmo(item));
+                    // The owner, 2026-12-06: "release/trigger when you let go of the grip
+                    // button". Made at the hand now: nothing to select, no RB to wait for.
+                    out->direct = config.direct && in.direct && QuickFireAmmo(item) >= 0;
+                    if (!out->direct) {
+                        RequestRB(QuickFireAmmo(item));
+                    }
                 } else {
                     out->event = Event::PutBack;
                 }

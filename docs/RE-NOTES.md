@@ -1480,7 +1480,10 @@ All [static], from the pinned exe; nothing here has been seen in the game yet. U
   `+0x12754F0`, `+0x129E948`), and its first function the per-frame call (`+0xBAB900`,
   `+0xBB0D60`, `+0xBB10D0`). The mod walks list 0: the new entries at its end each frame,
   and 2048 more round and round, and keeps up to 32 ammo whose entry and vtable match.
-- Not known: the shooter. `+0x5A0` is not it (it is what it hit).
+- The shooter: `+0x5A0` (corrected 2026-12-06 night). The owner setter `+0xBAC540(ammo, who)`
+  keeps a counted handle to the thrower there; the bow's launch `+0x8734E0` calls it first with
+  the launcher's character, and the hit `+0xBAD500` hands it to the hit record as the
+  instigator (`+0x859E00` at `+0xBAD97C`). It is not what the ammo hit.
 - **Jin's own launch** (`+0x8734E0`, after bout 21). The new arrow starts at `+0x640`,
   which in bout 21 was the bow object's place (joint 639) to the centimetre, 7 cm from the
   left controller. The mod's two hooks there (`ArrowTurn`, `ArrowLaunch`) give it the
@@ -1884,13 +1887,54 @@ from our exe.
   (CGrenade's `+0xBB09E0`: `+0xBAB170`, then the entry `+0x590` is put on the update list), then
   starts the children (`+0x2C8`). Whether a made instance is started on its own, and when, is what
   the log's `started yes|not yet` and `NOT STARTED` will show.
-- **Not used:** the owner setter some notes call Proj_SetOwner, `+0xBAC540`, writes `+0x5A0`, which
-  ours reads as what the ammo stuck in (see "Arrows in flight"); the made smoke bomb has no owner.
+- **The owner** (Proj_SetOwner in some notes), `+0xBAC540`, writes `+0x5A0`, the thrower (see
+  "A gadget thrown from the hand" below); Kage-Kubi's made smoke bomb has none.
   `+0x93B990` (Tpl_SetXform) is called by the spawn itself.
 - **Signatures:** `AmmoSpawn`, `BombPrimeNative`, `BombPrime`, `BombSetOff`, `EntityStart` in
   [SIGNATURES.md](SIGNATURES.md); the mod checks the spawn's first 202 bytes and the native and
   the fuse at their places (else finds each by its pattern) and reads the trigger's offset and the
   clock from their code (`smoke_at_point_selftest` checks them against the pinned exe).
+
+## A gadget thrown from the hand (2026-12-06 night)
+
+All [static], build v1053.9.1110.1020 (capstone); not seen in the game yet. Used by
+`torso_gadgets.txt` (`src/game/SmokeAtPoint.h` "Thrown from the hand", `SmokeAtPointGame.cpp`
+`Throw`, `CameraProbe.cpp` `ThrowReleasedGadgets`). The owner: "All gadgets need to be dejanked
+and release/trigger when you let go of the grip button."
+
+- **Why it was late.** The old throw asked the game for the tool (the saved choice), waited up to
+  150 ms for `+0x6D4` to read it (it never did: 156 to 157 ms in every logged throw, "the game did
+  NOT take the tool in time"), pressed RB for 90 ms, and the game then played its quick-fire
+  throw, whose launch came 620 to 890 ms after RB (bout 103's nine smoke bombs). About 0.8 to
+  1.05 s from the let-go, the same for the kunai, the sticky and the smoke bomb.
+- **The game's own launch** `FIRE_AMMO` `+0x8734E0(launcher, ammo, target)`: the owner
+  (`+0xBAC540`), detach (`+0x849830`), `+0x640` = its place, the flight solved (`+0x872B60`, speed
+  `+0x650`), the velocity through vtable `+0x178`, the target (vtable `+0x220`), the arrival
+  (`+0xBAC620`), then `+0xBA9C40`, which calls vtable `+0x228` for an ammo of this machine
+  (`+0x846CE0`).
+- **The class launches** (vtable `+0x228`): CBullet's `+0xBAA290` (the kunai) and CBomb's
+  `+0xBB0730` (CGrenade's too: the smoke and the sticky bomb). For this machine's ammo neither
+  solves anything: CBomb's goes straight to the base launch `+0xBA9C70`, CBullet's through
+  `+0xBAA3D0` (its spin, vtable `+0x180`) to it. So a velocity set before stays. Only another
+  machine's ammo is solved to `+0x670` at `+0x780`, or given `+0x770`.
+- **The hit's damage.** The hit makes a hit record only when the byte `+0x5A8` is set
+  (`+0xBAD8CD`): the amount `+0x5C8` (`+0x859420`), `+0x5CC` (`+0x8593E0`), an attack definition
+  at `+0x5B0` when `+0x5B8` is not 0, and the instigator `+0x5A0`. The kunai's script sets it
+  through `+0xCE5CD0` -> `+0xBAC400`; the damage is Jin's KunaiDamage, hero stat 0x6C (the stat
+  names at `.data +0x17C57A0`: 0x69 KunaiClipSize, 0x6A KunaiCooldown, 0x6C KunaiDamage), the
+  float at `+0x4558`. `+0xCE5CC0` sets the drag `+0x740`, `+0x744`.
+- **The count.** `ADJUST_CRAFT_ITEM_COUNT`'s native `+0xCF84F0` calls the adjust
+  `+0x8E26C0(hero, kind, delta, reason, flag, spill)` (spill 1 by default: the horse's share
+  first). With spill 0 it is Jin's own count, through the setter `+0x52C970`, which posts the
+  count-changed event 0x7B that the HUD's counter reads.
+- **The direct throw**: the spawn `+0xBABA70` at the held gadget's place (its X along the hand's
+  line), the owner, the kunai's hit, the velocity (the hand's line at the game's own speed,
+  `+0x650` or `+0x780`, at least `torso_gadgets.txt`'s 8th number), the arrival 0, a bomb primed
+  where it lands (a backstop: a trigger of its own that comes sooner wins), then vtable `+0x228`.
+  Signatures: `AmmoSetOwner`, `CraftAdjust`, `BulletLaunch`, `BombLaunch` in SIGNATURES.md.
+- Not known: whether the world starts a made ammo by itself (the log's `started` and the
+  `gadget throw: the ammo N made ... started` line at 0.25 s), and whether a kunai's hit with no
+  attack definition does its damage.
 
 ## Open-world spawns (2026-12-02)
 
