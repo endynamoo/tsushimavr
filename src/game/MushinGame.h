@@ -115,11 +115,11 @@ float JinMomentum();
 float DashLift();
 // The move's hook, each of Jin's updates: his travel this update `move` (cm X and Y, the
 // game's step as made plus room scale's), the game's own step `game`, `dt` real s, `on`: the
-// travel is made now, `used`: the multiplier it used, `path`: the step's path
-// (mushinlayers::Path: 0 not judged, 1 dilated, 2 slowed), `gameSpeed`: the step's speed in the
-// game's time and `velocity` the game's (cm/s). The momentum's ramp and the log.
+// travel is made now, `used`: the multiplier it used, `velocity`: his own (the game's +0x200,
+// cm/s), `target` and `factor`: the stretch's (MushinLayers.h TravelBlend), `held`: the step was
+// held to his velocity's distance (TravelBudget). The momentum's ramp and the log.
 void NoteJinMove(const float move[2], const float game[2], float dt, bool on, float used,
-                 int path, float gameSpeed, float velocity);
+                 float velocity, float target, float factor, bool held);
 
 // The effects' hook for each dash strike (Mushin's strike, and each strike of the standoff's
 // dash chain), as it lands on `target`: every `lightning every`-th may call lightning on him
