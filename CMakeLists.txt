@@ -1240,6 +1240,19 @@ set_target_properties(comfort_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the "entered combat" rework (docs/COMBAT-ENTRY-FX.md), header only: the
+# combat sting (src/xr/CombatFx.h: combat_fx.txt, the pulse's course, one pulse per fight, the
+# bow's flag, its ring) and the probe's pure part (src/game/CombatFxProbe.h). Run:
+#   build\bin\combat_fx_selftest.exe
+add_executable(combat_fx_selftest tests/combat_fx_selftest.cpp)
+target_include_directories(combat_fx_selftest PRIVATE src)
+target_compile_options(combat_fx_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(combat_fx_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the controller overlay (src/render/ControllerOverlay.h, header only: its
 # packing, layout and fills), and the overlay drawn on the software device as the shader draws
 # it. With a path, it also writes the drawn 1920 x 1080 image there as a .bmp. Run:
