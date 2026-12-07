@@ -7,6 +7,9 @@
 // The owner, 2026-12-06: "When mushin activates make it cloudy and stormy, and make lightning
 // strikes hit very close to where all the action is. And then once the sword gets put back in,
 // or it gets disabled, everything goes back to normal."
+// The night (mushin.txt's "night" words, MushinNight.h) rides on the same calls: the sun goes
+// down as the focus begins and comes back as it ends, through the game's own sun override
+// (the world's clock untouched); with the storm, a dark stormy night.
 namespace tsv::mushin {
 
 // Once at start (CameraProbe, beside InstallLayers): each of the storm's parameters is checked

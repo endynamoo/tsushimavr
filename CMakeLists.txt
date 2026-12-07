@@ -751,6 +751,18 @@ set_target_properties(mushin_storm_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Mushin's night: mushin.txt's night words, the sun's ramp round the clock,
+# the game's sun override taken and given back exactly, "night dark"'s values (header only). Run:
+#   build\bin\mushin_night_selftest.exe
+add_executable(mushin_night_selftest tests/mushin_night_selftest.cpp)
+target_include_directories(mushin_night_selftest PRIVATE src)
+target_compile_options(mushin_night_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_night_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Mushin's layers: mushin_layers.txt's table and what each layer does in the
 # focus (header only). Run:
 #   build\bin\mushin_layers_selftest.exe

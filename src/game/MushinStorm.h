@@ -368,8 +368,10 @@ inline bool Sane(float v) { return std::isfinite(v) && std::fabs(v) < 1.0e7f; }
 // The storm's value for the game's `game`, at `weight` (0..1) and `dark` (mushin.txt "storm
 // <x>"), with a strike's `flash` (0..1) on top. Weight 0 and no flash is the game's own value,
 // bit for bit. A storm only ever darkens: a Times under 1 never brightens a darker sky, and an
-// AtLeast never lowers the game's own (its rain stays its rain).
-inline float Apply(const Look& l, float game, float weight, float dark, float flash) {
+// AtLeast never lowers the game's own (its rain stays its rain). `flashGain` scales a flash's
+// gain (MushinNight.h FlashGain: brighter against Mushin's night; 1 by day).
+inline float Apply(const Look& l, float game, float weight, float dark, float flash,
+                   float flashGain = 1.0f) {
     if (!Sane(game)) return game;
     float w = weight * dark;
     if (!(w > 0.0f)) w = 0.0f;
@@ -383,7 +385,8 @@ inline float Apply(const Look& l, float game, float weight, float dark, float fl
     float out = w > 0.0f ? game + (target - game) * w : game;
     if (flash > 0.0f && l.flash > 0.0f) {
         const float f = flash > 1.0f ? 1.0f : flash;
-        out *= 1.0f + l.flash * f;
+        const float gain = flashGain > 1.0f ? flashGain : 1.0f;
+        out *= 1.0f + l.flash * f * gain;
     }
     return out;
 }

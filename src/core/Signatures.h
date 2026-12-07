@@ -294,6 +294,10 @@ inline constexpr Signature kSignatures[] = {
     {"BloodHub", 0x5874D0, "40 53 55 56 48 83 EC 30 48 8B D9 49 8B F0", 0, Resolve::Direct, 0, 0},
     {"ModelBloodRequest", 0x9D6B30, "40 53 56 57 48 81 EC 00 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 A0 00 00 00", 0, Resolve::Direct, 0, 0},
     {"ModelBloodRecord", 0x9D8E80, "40 53 56 57 48 83 EC 70 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 58", 0, Resolve::Direct, 0, 0},
+    {"TimeOfDayState", 0x14AD970, "48 8D 0D ?? ?? ?? ?? F3 44 0F 5E F0", 0, Resolve::RipRelative, 3, 7},
+    {"SunOverrideRead", 0x65B3EE, "80 3E 00 F3 0F 10 B6 E0 00 00 00 74 ??", 0, Resolve::Direct, 0, 0},
+    {"SetOverrideSunPos", 0x996690, "88 15 ?? ?? ?? ?? C3 CC CC CC CC CC CC CC CC CC 48 83 EC 28", 0, Resolve::Direct, 0, 0},
+    {"OverrideSunTime", 0x993820, "F3 0F 11 0D ?? ?? ?? ?? C3 CC CC CC CC CC CC CC 40 53 48 83 EC 20 41 8B C0", 0, Resolve::Direct, 0, 0},
 };
 
 }  // namespace tsv::sigs
