@@ -276,6 +276,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"blade_layers.txt",  // what the drawn katana stops at, and its probe (docs/BLADE-TREES.md)
         L"prayer_pose.txt",  // the VR menu's prayer pose: where the hands go (PrayerPose.h)
         L"eye_tag.txt",
+        L"no_hud_tint_guard.txt",  // the low-health vignette kept off the HUD, on without it (HudTint.h)
         L"controller_overlay.txt",  // the Touch controllers in the window, for recordings
         L"launcher_dev.txt",
         L"cutscene_pov.txt",  // POV cutscenes: limits and camera lists (docs/CUTSCENE-POV.md)

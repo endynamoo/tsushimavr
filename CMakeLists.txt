@@ -398,6 +398,20 @@ set_target_properties(hud_split_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the hit tint guard (src/render/HudTint.h, header only; its pixels in
+# src/xr/HudLayout.h TintKeep and shaders/hud.hlsl). Run:
+#   build\bin\hud_tint_selftest.exe
+add_executable(hud_tint_selftest tests/hud_tint_selftest.cpp)
+target_include_directories(hud_tint_selftest PRIVATE src)
+target_compile_options(hud_tint_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(hud_tint_selftest PRIVATE _CRT_SECURE_NO_WARNINGS
+    TSUSHIMAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+set_target_properties(hud_tint_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for POV cutscenes (src/game/CutscenePov.h, header only). Run:
 #   build\bin\cutscene_pov_selftest.exe
 add_executable(cutscene_pov_selftest tests/cutscene_pov_selftest.cpp)

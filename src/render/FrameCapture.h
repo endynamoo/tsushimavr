@@ -52,6 +52,9 @@ struct Frame {
     // The slot holds the world without the UI (HudSplitRules.h CleanWorld): the eyes may get
     // the UI pass's own pixels drawn over it again, out of a fight (xr/WorldUi.h).
     bool clean = false;
+    // The hit tint guard (render/HudTint.h) for this image's HUD: the tint's colour, and 1 while
+    // a tint the game draws in its UI pass (the low-health vignette) is kept out of the quads.
+    float tint[4] = {};
     bool depth = false;  // the game's main depth of the same frame is in SlotDepth (native stereo)
     RenderedView view;
 };

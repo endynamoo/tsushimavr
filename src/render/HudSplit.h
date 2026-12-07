@@ -59,6 +59,12 @@ Pair Find(ID3D12Resource* backbuffer, uint64_t presentFrame);
 bool WorldWithoutUi();
 void NoteWorld(bool clean);
 
+// The hit tint guard (render/HudTint.h, render/FrameCapture.cpp): on with the split unless
+// no_hud_tint_guard.txt was in the game folder at start. NoteTint counts, each image, whether its
+// HUD had a tint kept out, for the log's line.
+bool TintGuard();
+void NoteTint(bool keptOut);
+
 // hud_trace.txt (HudSplitRules.h, read at start): from the virtual pad as L3 goes down
 // (ViGEmGamepad.cpp). Writes the UI passes from 3 s before the press to 5 s after it to
 // hud_trace_<n>.log, from a thread of its own. Nothing without the file.
