@@ -645,6 +645,26 @@ std::atomic<bool> g_highlight{true};       // no_highlight.txt turns it off
 // The tanto (tanto.txt, Tanto.h, docs/TANTO.md).
 std::mutex g_tantoMutex;
 tanto::Config g_tantoConfig;              // tanto.txt (g_tantoMutex)
+// Either blade in either hand, either way (dual_wield.txt, DualWield.h, docs/DUAL-WIELD.md).
+// The owner, 2026-12-06: "Make sure both weapons can be held both ways, so reverse grip and
+// forward grip. [...] you should be able to block and attack with either one."
+std::mutex g_dualMutex;
+dualwield::Config g_dualConfig;           // dual_wield.txt (g_dualMutex)
+std::atomic<bool> g_dualOn{true};
+// Which hand holds each blade (1 the right, 0 the left) and which way (dualwield::Grip). The
+// katana's hand is the one that plays the hilt's part in NativeDraw (its `1`), the tanto's the
+// one that took it; both go back to the right hand when the blade is put away.
+std::atomic<int> g_katanaSide{1};
+std::atomic<int> g_katanaWay{0};   // Forward
+std::atomic<int> g_tantoSide{1};
+std::atomic<int> g_tantoWay{1};    // Reverse (bout 155)
+// The player's hands as PoseJinArms last found them (model space): each one's joint frame
+// (DualWield.h HandJoint) and where a blade held forward in it would point, for the grip at a
+// take and the pass.
+std::mutex g_handsMutex;
+float g_handJoint[2][16] = {};
+bool g_handJointKnown[2] = {};
+uint64_t g_handJointTick = 0;
 std::atomic<bool> g_tantoProbe{false};    // tanto_probe.txt: Jin's carried things every 2 s
 std::atomic<bool> g_tantoGrip{false};     // the right hand holds the tanto: its fingers close
 std::atomic<bool> g_tantoClaim{false};    // a right grip pressed now is the tanto's, not the katana's
@@ -3062,9 +3082,12 @@ float TouchHand(int side, const float world[16], bool active, nativearms::HandTa
 
 // The katana in the right hand, as HeldBlade.h has it: where the hand slid on its hilt.
 heldblade::Spec KatanaSpec() {
-    return heldblade::Katana(g_anchors.load(std::memory_order_relaxed)
-                                 ? g_hiltSlide.load(std::memory_order_relaxed)
-                                 : 0.0f);
+    const heldblade::Spec katana = heldblade::Katana(g_anchors.load(std::memory_order_relaxed)
+                                                         ? g_hiltSlide.load(std::memory_order_relaxed)
+                                                         : 0.0f);
+    // dual_wield.txt: in the hand that holds it, its way (DualWield.h).
+    return heldblade::InHand(katana, g_katanaSide.load(std::memory_order_relaxed),
+                             static_cast<dualwield::Grip>(g_katanaWay.load(std::memory_order_relaxed)));
 }
 
 // Keeps the drawn blade (the katana, or the tanto in its reverse grip: `blade`, HeldBlade.h)
@@ -4433,6 +4456,10 @@ struct TantoPose {
     float handle = tanto::kHandleEnd * 0.5f;
     float grip = tanto::kGripDefault;
     float weight = tanto::kWeightDefault;  // tanto.txt `weight`, of the katana's
+    // dual_wield.txt (DualWield.h): the hand that holds it (1 the right, 0 the left) and which
+    // way (its own reverse grip, or forward).
+    int side = 1;
+    dualwield::Grip way = dualwield::Grip::Reverse;
     bool crouched = false;
     bool nearMouth = false;
     uintptr_t item = 0;     // its thing, to see where the game shows it
@@ -4455,7 +4482,47 @@ bool g_tantoHeldKnown = false;
 
 // The tanto as HeldBlade.h has it, from what DriveTanto decided for this image.
 heldblade::Spec TantoSpec(const TantoPose& p) {
-    return heldblade::Tanto(p.handle, p.length, p.grip, p.weight);
+    return heldblade::InHand(heldblade::Tanto(p.handle, p.length, p.grip, p.weight), p.side, p.way);
+}
+
+// dual_wield.txt as read last (DualWield.h).
+dualwield::Config DualConfig() {
+    std::lock_guard lock(g_dualMutex);
+    return g_dualConfig;
+}
+
+// The player's hand of `side` as a joint (DualWield.h HandJoint), from PoseJinArms this image
+// or the last; false when it is not known.
+bool PlayerHandJoint(int side, float out[16]) {
+    std::lock_guard lock(g_handsMutex);
+    if (side < 0 || side > 1 || !g_handJointKnown[side] || GetTickCount64() - g_handJointTick > 100) {
+        return false;
+    }
+    std::memcpy(out, g_handJoint[side], sizeof(g_handJoint[side]));
+    return true;
+}
+
+// The grip a hand takes a blade in (DualWield.h ChooseGrip): by how the player's hand of `side`
+// lies along the blade, whose frame (its +Z from its handle to its tip, Jin's model space) is
+// `blade`; `slide` along the katana's hilt for the grip frame. Logged.
+dualwield::Grip GripAtTake(heldblade::Kind kind, int side, const float blade[16], float slide) {
+    const dualwield::Config c = DualConfig();
+    const dualwield::Grip own = heldblade::OwnGrip(kind);
+    if (!c.on || !c.gripChoice) {
+        return own;
+    }
+    float hand[16], frame[16];
+    const bool known = PlayerHandJoint(side, hand) && dualwield::GripFrame(side, hand, slide, frame);
+    float dot = NAN;
+    const dualwield::Grip way =
+        dualwield::ChooseGrip(known ? frame + 8 : nullptr, blade + 8, own, c.gripAxis, &dot);
+    Log("grip: %s TAKEN in the %s hand %s (the hand's way along it %.2f%s)",
+        heldblade::KindName(kind), dualwield::SideName(side), dualwield::GripName(way), dot,
+        !std::isfinite(dot)                ? ": the hand not known, its own grip"
+        : std::fabs(dot) < c.gripAxis      ? ": across it, its own grip"
+        : way == dualwield::Grip::Forward  ? ": the thumb toward its guard"
+                                           : ": the thumb toward its pommel");
+    return way;
 }
 
 bool BowOnHand();  // the bow is out, on joint 639 (the game's): below
@@ -4874,6 +4941,11 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     switch (out.event) {
         case Event::Took:
             takenCrouched = reach.crouched;
+            // Which way it is held (dual_wield.txt, DualWield.h): by how the hand lies along it.
+            g_tantoWay.store(static_cast<int>(GripAtTake(heldblade::Kind::Tanto,
+                                                         g_tantoSide.load(std::memory_order_relaxed),
+                                                         sheath, 0.0f)),
+                             std::memory_order_relaxed);
             Log("tanto: TAKEN (%s, the wrist %.0f cm from its handle, the katana's hilt %.0f cm; "
                 "its joint %u, %s)",
                 reach.crouched ? "crouched" : "standing", reach.tanto, reach.katana, own,
@@ -4948,6 +5020,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     p.handle = handle;
     p.grip = cfg.grip;
     p.weight = cfg.weight;
+    p.side = g_tantoSide.load(std::memory_order_relaxed);
+    p.way = static_cast<dualwield::Grip>(g_tantoWay.load(std::memory_order_relaxed));
     // Taken crouched, it stays ready to assassinate while it is out: the player may rise a
     // little to reach a standing enemy's neck.
     takenCrouched = takenCrouched && out.state != State::Stored;
@@ -5104,7 +5178,7 @@ void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count, float heading,
         float hand[16]{}, held[16]{};
         // The katana's grip turned half way: the reverse grip (bout 155), the hand `grip` cm
         // toward its guard (bout 156).
-        const bool handOk = ReadFloats(joints + nativesword::kHands[1] * 0x40, hand, 16) &&
+        const bool handOk = ReadFloats(joints + nativesword::kHands[spec.side] * 0x40, hand, 16) &&
                             heldblade::FromHand(spec, hand, held);
         if (p.state == State::Held && handOk) {
             std::memcpy(frozen, held, sizeof(frozen));
@@ -5245,13 +5319,9 @@ bool TantoHandle(nativearms::HandTarget* hand, float* share) {
     float along[16], line[16];
     nativedraw::AlongCurve(p.travel, 0.0f, along);
     nativedraw::Compose(along, p.sheath, line);
-    // In the hand it is the katana's grip turned half way (the reverse grip, bout 155): the
-    // katana's grip frame that holds it there, and the hand on that.
-    constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    float reverse[16], frame[16];
-    tanto::ReverseInGrip(p.handle, p.grip, reverse);
-    return nativesword::Carry(kIdentity, reverse, line, frame) &&  // inverse(reverse) * line
-           hilt::Grip(frame, 0.0f, hand);
+    // In the hand it is the katana's grip turned to its way (the reverse grip, bout 155, or
+    // forward: HeldBlade.h InGrip), in the hand that takes it (dual_wield.txt).
+    return heldblade::HandFor(TantoSpec(p), line, hand);
 }
 
 // Whether the tanto is all the way in the drawn right hand now (DriveTanto, this image): out
@@ -5277,6 +5347,82 @@ bool TantoHeldNow(heldblade::Spec* spec = nullptr, float* sheath = nullptr,
         *nearMouth = p.nearMouth;
     }
     return held;
+}
+
+// dual_wield.txt (DualWield.h, docs/DUAL-WIELD.md), once an image in PoseJinArms before the
+// draw: the player's hands as joints (for the grip at a take and the pass), and the flip of a
+// blade held in either hand by a quick roll of the wrist (the owner, 2026-12-06: "Like let me
+// change hand grip while holding weapons"). `targets` are the player's hands (model space).
+void DualWieldHands(const nativearms::HandTarget targets[2], const bool tracked[2]) {
+    static std::mutex mutex;
+    static dualwield::RollFlip flips[2];
+    static LARGE_INTEGER last{};
+    static uint64_t nearLogged[2] = {};
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = last.QuadPart != 0
+                         ? static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                              static_cast<double>(frequency.QuadPart))
+                         : 0.0f;
+    last = time;
+    const uint64_t now = GetTickCount64();
+    {
+        std::lock_guard hands(g_handsMutex);
+        for (int side = 0; side < 2; ++side) {
+            g_handJointKnown[side] =
+                tracked[side] && dualwield::HandJoint(side, targets[side], g_handJoint[side]);
+        }
+        g_handJointTick = now;
+    }
+    const dualwield::Config c = DualConfig();
+    if (!c.on) {
+        // As before: the katana forward and the tanto reverse, in the right hand.
+        g_katanaWay.store(static_cast<int>(dualwield::Grip::Forward), std::memory_order_relaxed);
+        g_tantoWay.store(static_cast<int>(dualwield::Grip::Reverse), std::memory_order_relaxed);
+        flips[0].Reset();
+        flips[1].Reset();
+        return;
+    }
+    const bool katanaHeld = g_swordOut.load(std::memory_order_relaxed);
+    const int katanaSide = g_katanaSide.load(std::memory_order_relaxed);
+    const bool tantoHeld = TantoHeldNow();
+    const int tantoSide = g_tantoSide.load(std::memory_order_relaxed);
+    for (int side = 0; side < 2; ++side) {
+        const bool katana = katanaHeld && katanaSide == side;
+        const bool tanto = !katana && tantoHeld && tantoSide == side;
+        // Not while one of the game's moves has his body (it has the blade then).
+        if (!c.flip || !(katana || tanto) || !tracked[side] || realhit::Finishing() ||
+            HeroInFinisher()) {
+            flips[side].Reset();
+            continue;
+        }
+        const nativearms::HandTarget& hand = targets[side];
+        const dualwield::RollFlip::Output out =
+            flips[side].Update(c, hand.fingers, hand.thumb, hand.wrist, dt);
+        if (out.flip) {
+            std::atomic<int>& way = katana ? g_katanaWay : g_tantoWay;
+            const auto turned = dualwield::Flipped(static_cast<dualwield::Grip>(way.load(std::memory_order_relaxed)));
+            way.store(static_cast<int>(turned), std::memory_order_relaxed);
+            Log("grip: %s in the %s hand flips to %s (a wrist roll of %.0f deg in %.2f s, the hand "
+                "at %.0f cm/s)",
+                katana ? "the katana" : "the tanto", dualwield::SideName(side),
+                turned == dualwield::Grip::Reverse ? "reverse" : "forward", std::fabs(out.rolled),
+                out.within, out.speed);
+            if (side == 1) {
+                xr::TickPulse(0.6f);
+            } else {
+                xr::CuePulse(0.35f, 40);
+            }
+        } else if (out.nearMiss && now - nearLogged[side] >= 1000) {
+            nearLogged[side] = now;
+            Log("grip: the %s hand rolled %.0f deg in %.2f s at %.0f cm/s: no flip (%s; a flip is "
+                "%.0f deg within %.2f s under %.0f cm/s)",
+                dualwield::SideName(side), std::fabs(out.rolled), out.within, out.speed, out.why,
+                c.flipAngle, c.flipTime, c.flipStill);
+        }
+    }
 }
 
 // The tanto's sheath where it is (on the belt or in the left hand), and the tanto lying where
@@ -5542,6 +5688,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         // Not while the game has some of his arms.
         tracked[side] = (side == 0 ? leftControl : control) >= 1.0f;
     }
+    DualWieldHands(targets, tracked);  // dual_wield.txt: the hands' joints, and the flip
     if (!(control > 0.0f)) {
         // A pair has his body, the right arm too, and the sword: only the player's left arm
         // is posed (LeftArmKeep), on the game's torso. Nothing else of the draw or the
@@ -5578,6 +5725,25 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     }
     const nativedraw::SwordDraw::Output draw =
         DriveDraw(joints, world, wrists, leftHand, tracked, scabbard);
+    {
+        // The katana's grip as its hilt is taken in the scabbard (dual_wield.txt, DualWield.h):
+        // by how the hand lies along it. From the scabbard, never as it is picked up (it keeps
+        // the way it had).
+        static bool holdWas = false;
+        const bool fromScabbard = draw.state != nativedraw::State::Held &&
+                                  draw.state != nativedraw::State::Sliding &&
+                                  draw.state != nativedraw::State::Dropped &&
+                                  draw.state != nativedraw::State::Unknown;
+        if (draw.hold[1] && !holdWas && fromScabbard && nativesword::Rigid(scabbard)) {
+            float model[16];
+            nativedraw::Compose(draw.sword, scabbard, model);
+            g_katanaWay.store(static_cast<int>(GripAtTake(heldblade::Kind::Katana,
+                                                          g_katanaSide.load(std::memory_order_relaxed),
+                                                          model, hilt::SlideFor(draw.grab))),
+                              std::memory_order_relaxed);
+        }
+        holdWas = draw.hold[1];
+    }
     DriveTanto(joints, count, world, wrists, tracked, draw, leftHand);  // tanto.txt (Tanto.h)
     FeedScabbard(world, scabbard, draw);  // scabbard.txt: a held one blocks and hits
     {
@@ -5687,7 +5853,10 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             if (!g_anchors.load(std::memory_order_relaxed) || !(share > 0.0f)) {
                 known = false;
             } else if (draw.hold[1] || (held && known)) {
-                known = hilt::Grip(draw.sword, hilt::SlideFor(draw.grab), &grip);
+                // Its way (dual_wield.txt): reverse, the hand turned round on the hilt.
+                heldblade::Spec spec = KatanaSpec();
+                spec.slide = hilt::SlideFor(draw.grab);
+                known = heldblade::HandFor(spec, draw.sword, &grip);
             }
             nativearms::HandTarget model{};
             if (known && nativesword::Rigid(scabbard)) {
@@ -7969,9 +8138,13 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
                                               g_turnShare.load(std::memory_order_relaxed))
                                   : 0.0f;  // the game has his arms, and its own grip
         float hand[16]{}, game[16]{}, steady[16]{}, joint[16]{};
+        // From the hand that holds it, its way (dual_wield.txt, HeldBlade.h): with neither
+        // changed, hilt::SwordFromHand of the right hand at its slide, as before.
+        heldblade::Spec spec = KatanaSpec();
+        spec.slide = g_hiltSlide.load(std::memory_order_relaxed);
         if (control > 0.0f &&
-            ReadFloats(joints + nativesword::kHands[1] * 0x40, hand, 16) &&
-            hilt::SwordFromHand(hand, g_hiltSlide.load(std::memory_order_relaxed), steady)) {
+            ReadFloats(joints + nativesword::kHands[spec.side] * 0x40, hand, 16) &&
+            heldblade::FromHand(spec, hand, steady)) {
             if (control >= 1.0f) {
                 WriteJoint(joints, sword, steady);
             } else if (ReadFloats(joints + sword * 0x40, game, 16) &&
@@ -16613,6 +16786,33 @@ void ControlThread() {
                 }
             }
             const tanto::Config next = tanto::Parse(exists, text);
+            {
+                // dual_wield.txt (DualWield.h, docs/DUAL-WIELD.md): no file is ON with the
+                // defaults; `off` turns it all off.
+                std::ifstream dual(g_dir + L"dual_wield.txt");
+                std::string words;
+                if (dual) {
+                    words.assign(std::istreambuf_iterator<char>(dual), std::istreambuf_iterator<char>());
+                    if (words.size() > 2048) {
+                        words.resize(2048);
+                    }
+                }
+                const dualwield::Config d = dualwield::Parse(static_cast<bool>(dual), words);
+                static bool dualSaid = false;
+                std::lock_guard lock(g_dualMutex);
+                const dualwield::Config& was = g_dualConfig;
+                if (!dualSaid || was.on != d.on || was.flip != d.flip || was.gripChoice != d.gripChoice ||
+                    was.left != d.left || was.flipAngle != d.flipAngle || was.flipTime != d.flipTime ||
+                    was.flipStill != d.flipStill || was.flipRest != d.flipRest ||
+                    was.gripAxis != d.gripAxis || was.pass != d.pass) {
+                    char text[320];
+                    dualwield::Describe(d, text, sizeof(text));
+                    Log("dual: dual_wield.txt %s", text);
+                    dualSaid = true;
+                }
+                g_dualConfig = d;
+                g_dualOn.store(d.on, std::memory_order_relaxed);
+            }
             {
                 // grab_prefer.txt: the grabs' weights (GrabChoice.h), a development knob.
                 std::ifstream prefer(g_dir + L"grab_prefer.txt");

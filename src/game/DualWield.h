@@ -313,9 +313,9 @@ public:
         out.rolled = best;
         out.within = took;
         out.speed = took > 0.0f ? bestPath / took : 0.0f;
-        const bool far = std::fabs(best) >= c.flipAngle;
+        const bool enough = std::fabs(best) >= c.flipAngle;
         const bool still = out.speed <= c.flipStill;
-        if (far && still && rest_ <= 0.0f) {
+        if (enough && still && rest_ <= 0.0f) {
             out.flip = true;
             rest_ = c.flipRest;
             // Start again: the same roll is never counted twice.
@@ -325,7 +325,7 @@ public:
         }
         if (std::fabs(best) >= c.flipAngle * (2.0f / 3.0f) && !out.flip) {
             out.nearMiss = true;
-            out.why = !far ? "not far enough" : !still ? "the hand moved too fast (a swing)"
+            out.why = !enough ? "not far enough" : !still ? "the hand moved too fast (a swing)"
                                                        : "too soon after the last flip";
         }
         return out;
