@@ -1782,6 +1782,9 @@ set_target_properties(torso_gadgets_selftest PROPERTIES
 # script, which is copied here under its installed name.
 add_executable(tsushimavr_launcher WIN32 src/launcher/Launcher.cpp src/launcher/PreGameCalibration.cpp src/launcher/Launcher.rc)
 target_include_directories(tsushimavr_launcher PRIVATE src ${openxr_SOURCE_DIR}/include)
+# Security hardening (audit 2026-12-07): the launcher's own DLL imports load from System32
+# only (0x800 = LOAD_LIBRARY_SEARCH_SYSTEM32), not from the folder it was started from.
+target_link_options(tsushimavr_launcher PRIVATE /DEPENDENTLOADFLAG:0x800)
 # The version the launcher shows under its name ("Alpha 0.1.0 · build <commit>"), and the
 # commit it was built from. CMake runs again after each commit (HEAD's log is a configure
 # dependency), so the hash stays current.
