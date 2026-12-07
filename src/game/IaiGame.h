@@ -10,9 +10,10 @@
 //
 // The threads: the pose job (CameraProbe.cpp DriveDraw, after Mushin) feeds each image of the
 // draw (Drive): the drawing hand's speed against Jin and its angle to the scabbard's line, round
-// the blade coming free; a flash picks the enemy, starts the hitch (clockslot::WantHitch) and
-// leaves the strike for RealHit's camera update (TakeStrike), which pulls Jin to him if he is
-// beyond the blade and makes the mod's own hit (RealHit.cpp IaiStep).
+// the blade coming free; a flash picks the enemy, spends the cooldown and leaves the strike for
+// RealHit's camera update (TakeStrike), which asks the game's perfect-parry counter at him by
+// key, follows it, and makes the fallback hit if the game starts nothing (RealHit.cpp IaiStep).
+// No dash, no pull, no hitch.
 namespace tsv::iai {
 
 // The control thread: whether iai.txt is there, and its text (Iai.h Parse).
@@ -40,20 +41,21 @@ void Drive(uintptr_t base, const DrawFeed& feed);
 // A flash for RealHit's camera update.
 struct Strike {
     uintptr_t target = 0;
-    uint64_t at = 0;         // GetTickCount64 at the flash
+    uint64_t at = 0;         // GetTickCount64 at the flash (its cooldown's)
     int side = 1;
     bool reverse = false;
-    bool perfect = false;
+    bool attacking = false;  // his attack was coming at Jin
     float speed = 0.0f;      // the exit, cm/s
     float across = 0.0f;     // deg
     float aim = 0.0f;        // deg off the gaze
     float apart = 0.0f;      // cm on the ground, at the flash
-    float times = 1.0f;      // times the weapon's damage
+    Settings settings;       // iai.txt at the flash (the key, kill, fallback, damage, probe)
 };
 
 // RealHit's camera update: the flash's strike, once.
 bool TakeStrike(Strike* out);
-// RealHit, as the strike is over (hit, missed or gone): for the log's tally.
-void StrikeOver(bool hit, bool killed);
+// RealHit, as the strike is over: what it came to (Iai.h Route), for the log's tally. Nothing at
+// all (no counter, no fallback hit) gives the cooldown of the flash at `at` back.
+void StrikeOver(uint64_t at, Route route, bool landed, bool killed);
 
 }  // namespace tsv::iai

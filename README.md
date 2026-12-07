@@ -112,11 +112,11 @@ anything that does not work for you.
 - 🟡 Kage-Kubi (work in progress, off by default; `kage_kubi.txt` turns it on): with the tanto
   in your hand, a tap of the right stick click blinks Jin to the nearest enemy in front, kills
   him, and drops smoke on him for a chain of assassinations
-- 🟡 Iai Flash (new, not yet tried in the headset; `iai.txt` with `off` turns it off): draw the
-  katana fast with the blade already sweeping across and the draw itself is the cut: time
-  hitches for a fifth of a second and the nearest enemy in front within 2.5 m (3 m for a strong
-  draw) takes 4x damage, 8x for a perfect one (a normal enemy dies, and a killing cut may take a
-  limb); either hand, then 6 s to cool down
+- 🟡 Iai Flash (reworked, not yet tried in the headset; `iai.txt` with `off` turns it off): draw
+  the katana fast with the blade already sweeping across, and the nearest enemy in front within
+  2 m gets the game's own perfect-parry counter slash, at normal speed, with no parry first and
+  no dash; if the game will not start it, the mod's own cut when he is within the blade's reach;
+  either hand, then 6 s to cool down
 - 🟡 Chi-Homura, the blood blaze (new, untested): grip the scabbard with the left hand and the
   hilt with the right, then tap the right stick click: for 12 s (or until you sheathe) every hit
   you land heals Jin by a quarter of its damage, for 1 Resolve; the Legends Samurai's vampire

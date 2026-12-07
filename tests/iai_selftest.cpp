@@ -1,8 +1,11 @@
-// Offline checks for the Iai Flash (src/game/Iai.h): iai.txt, the draw's exit (how fast, how far
-// across the draw line, the window round the blade coming free, either hand), the gate (Mushin
-// and the standoff take the draw as their draw-cut; the refusals and their order; the cooldown
-// and the Resolve), the grade (strong, perfect, the reach), the damage, the cut speed for the
-// dismemberment, the hitch, and the focus slot's third owner (Mushin.h Arbitrate).
+// Offline checks for the Iai Flash (src/game/Iai.h), reworked 2026-12-07: iai.txt (the new
+// words, the old ones ignored, the key), the draw's exit (how fast, how far across the draw line,
+// the window round the blade coming free, either hand), the gate (Mushin and the standoff take
+// the draw as their draw-cut; the refusals and their order; the game's counter window; the
+// cooldown, given back when nothing happened, and the Resolve), the target (in reach, in front,
+// one who is attacking first), the route after the ask (the counter, the fallback hit within the
+// blade's reach, nothing), the ask again (Mushin's dive's limits), `kill`, the fallback's damage,
+// the time scale watch and the probe's timing.
 //
 //   build\bin\iai_selftest.exe
 
@@ -33,36 +36,67 @@ void TestSettings() {
     Settings s = Parse(false, "");
     Check("settings: on with no file", s.on);
     Check("settings: the defaults",
-          Near(s.speed, 800.0f) && Near(s.strong, 1100.0f) && Near(s.across, 30.0f) &&
-              Near(s.aim, 20.0f) && Near(s.reach, 250.0f) && Near(s.dash, 300.0f) &&
-              Near(s.damage, 4.0f) && Near(s.perfect, 8.0f) && s.hitchMs == 200 &&
-              Near(s.slow, 0.25f) && s.cooldownMs == 6000 && Near(s.cost, 0.0f));
+          Near(s.speed, 800.0f) && Near(s.across, 30.0f) && Near(s.reach, 200.0f) &&
+              s.cooldownMs == 6000 && Near(s.cost, 0.0f) && s.key == 0xC35806AF769BB7FFull &&
+              !s.kill && s.fallback == Fallback::Own && Near(s.damage, 4.0f) && !s.probe &&
+              s.removed == 0 && !s.badKey);
+    Check("settings: the key is the parry counter's", s.key == kCounterAsk &&
+                                                          kCounterMove == 0x598BA50B2450B1ACull &&
+                                                          kCounterMoveB == 0xB9EA921BFD74396Dull);
     s = Parse(true, "off");
     Check("settings: off", !s.on);
-    s = Parse(true, "speed 900\nstrong 1300, across 40 aim 15 reach 2 dash 3.5 damage 5 perfect 10 "
-                    "hitch 0.15 slow 0.3 cooldown 4 cost 1");
+    s = Parse(true, "speed 900\nacross 40, reach 1.5 cooldown 4 cost 1 key 0xC35806AF2D079700 kill "
+                    "fallback none damage 6 probe");
     Check("settings: every word",
-          s.on && Near(s.speed, 900.0f) && Near(s.strong, 1300.0f) && Near(s.across, 40.0f) &&
-              Near(s.aim, 15.0f) && Near(s.reach, 200.0f) && Near(s.dash, 350.0f) &&
-              Near(s.damage, 5.0f) && Near(s.perfect, 10.0f) && s.hitchMs == 150 &&
-              Near(s.slow, 0.3f) && s.cooldownMs == 4000 && Near(s.cost, 1.0f));
-    s = Parse(true, "speed 50 across 120 reach 40 damage 0.5 hitch 2 slow 0.01 cost 50");
+          s.on && Near(s.speed, 900.0f) && Near(s.across, 40.0f) && Near(s.reach, 150.0f) &&
+              s.cooldownMs == 4000 && Near(s.cost, 1.0f) && s.key == 0xC35806AF2D079700ull &&
+              s.kill && s.fallback == Fallback::None && Near(s.damage, 6.0f) && s.probe &&
+              s.removed == 0);
+    s = Parse(true, "fallback own key C35806AF769BB7FF");
+    Check("settings: fallback own, a key without 0x",
+          s.fallback == Fallback::Own && s.key == kCounterAsk && !s.badKey);
+    s = Parse(true, "speed 50 across 120 reach 0.5 damage 0.5 cost 50 cooldown 500");
     Check("settings: out of range keeps the defaults",
-          Near(s.speed, 800.0f) && Near(s.across, 30.0f) && Near(s.reach, 250.0f) &&
-              Near(s.damage, 4.0f) && s.hitchMs == 200 && Near(s.slow, 0.25f) && Near(s.cost, 0.0f));
-    s = Parse(true, "nodash");
-    Check("settings: nodash: the strong draw reaches as far as any", Near(s.dash, s.reach));
-    s = Parse(true, "reach 4 dash 3");
-    Check("settings: the strong draw never reaches less", Near(s.dash, 400.0f));
-    s = Parse(true, "speed 1500 strong 1000 damage 9 perfect 6");
-    Check("settings: strong at least speed, perfect at least damage",
-          Near(s.strong, 1500.0f) && Near(s.perfect, 9.0f));
-    s = Parse(true, "hitch 0");
-    Check("settings: hitch 0 is none", s.hitchMs == 0 && Near(HitchScale(10, s.hitchMs, s.slow), 1.0f));
+          Near(s.speed, 800.0f) && Near(s.across, 30.0f) && Near(s.reach, 200.0f) &&
+              Near(s.damage, 4.0f) && Near(s.cost, 0.0f) && s.cooldownMs == 6000);
+    s = Parse(true, "reach 3.5");
+    Check("settings: reach at most 3 m", Near(s.reach, 200.0f));
+    s = Parse(true, "reach 1");
+    Check("settings: reach from 1 m", Near(s.reach, 100.0f));
+    s = Parse(true, "reach 3");
+    Check("settings: reach to 3 m", Near(s.reach, 300.0f));
+    // A bad or 0 key: refused, the default kept, said once.
+    s = Parse(true, "key 0");
+    Check("settings: key 0 refused", s.key == kCounterAsk && s.badKey);
+    s = Parse(true, "key zz12 speed 900");
+    Check("settings: a key that is not hex refused, the next words still read",
+          s.key == kCounterAsk && s.badKey && Near(s.speed, 900.0f));
+    s = Parse(true, "key");
+    Check("settings: key with nothing after it refused", s.key == kCounterAsk && s.badKey);
+    // The old words: ignored, their numbers too, and noted for one log line.
+    s = Parse(true, "dash 3 hitch 0.2 slow 0.25 perfect 8 aim 20 strong 1100 nodash speed 900");
+    Check("settings: the old words ignored, all seen",
+          s.removed == (kRemovedDash | kRemovedHitch | kRemovedSlow | kRemovedPerfect |
+                        kRemovedAim | kRemovedStrong | kRemovedNoDash) &&
+              Near(s.speed, 900.0f) && Near(s.reach, 200.0f));
+    s = Parse(true, "hitch 0.2 reach 1.5");
+    Check("settings: an old word's number is not the next word's", s.removed == kRemovedHitch &&
+                                                                       Near(s.reach, 150.0f));
+    char words[96];
+    DescribeRemoved(kRemovedDash | kRemovedHitch | kRemovedNoDash, words, sizeof(words));
+    Check("settings: the old words named", std::strcmp(words, "dash, hitch, nodash") == 0);
+    DescribeRemoved(0, words, sizeof(words));
+    Check("settings: none named", words[0] == 0);
+    char tiny[8];
+    DescribeRemoved(kRemovedDash | kRemovedHitch | kRemovedSlow, tiny, sizeof(tiny));
+    Check("settings: the names cut short, never past the buffer", std::strlen(tiny) < sizeof(tiny));
     Settings a = Parse(true, ""), b = Parse(false, "");
     Check("settings: equal", a == b);
-    b.cooldownMs = 1;
-    Check("settings: not equal", !(a == b));
+    b.key = 1;
+    Check("settings: not equal (key)", !(a == b));
+    b = a;
+    b.fallback = Fallback::None;
+    Check("settings: not equal (fallback)", !(a == b));
 }
 
 void TestAcross() {
@@ -195,17 +229,38 @@ void TestGate() {
     Check("gate: on horseback", c.Check(in, s) == Gate::Riding);
     in.riding = false;
     in.busy = true;
-    Check("gate: something has his body", c.Check(in, s) == Gate::Busy);
+    in.window = true;
+    Check("gate: something has his body (a game move runs)", c.Check(in, s) == Gate::Busy);
     in.busy = false;
+    Check("gate: the game's own counter window: its counter, not ours",
+          c.Check(in, s) == Gate::Window);
+    in.window = false;
     c.Struck(10000);
     in.now = 12000;
     uint64_t left = 0;
     Check("gate: cooling down", c.Check(in, s, &left) == Gate::Cooldown && left == 4000);
+    in.window = true;
+    Check("gate: the window before the cooldown", c.Check(in, s) == Gate::Window);
+    in.window = false;
     in.now = 16000;
-    Check("gate: cooled down", c.Check(in, s) == Gate::Strike);
+    Check("gate: cooled down after 6 s", c.Check(in, s) == Gate::Strike);
     in.mushin = true;
     in.now = 11000;
     Check("gate: Mushin takes it even in the cooldown", c.Check(in, s) == Gate::Mushin);
+    // The cooldown given back when nothing happened (Route::Nothing), only for its own flash.
+    {
+        Cooldown d;
+        GateInput g;
+        g.now = 20000;
+        d.Struck(20000);
+        Check("cooldown: spent", d.Check(g, s) == Gate::Cooldown);
+        Check("cooldown: not given back for another flash", !d.Refund(19000) &&
+                                                                d.Check(g, s) == Gate::Cooldown);
+        Check("cooldown: given back for its own", d.Refund(20000) && d.Check(g, s) == Gate::Strike);
+        Check("cooldown: not twice", !d.Refund(20000));
+        d.Struck(0);
+        Check("cooldown: a flash at 0 still counts, and is given back", d.Refund(0));
+    }
     // The cost.
     const Settings costly = Parse(true, "cost 1");
     Cooldown d;
@@ -224,62 +279,115 @@ void TestGate() {
     Check("gate: off", d.Check(r, Parse(true, "off")) == Gate::Off);
 }
 
-void TestGrade() {
+void TestTarget() {
     const Settings s = Parse(false, "");
-    Check("grade: 900 is not strong", !Strong(900.0f, s) && Near(ReachOf(900.0f, s), 250.0f));
-    Check("grade: 1100 is strong: the dash", Strong(1100.0f, s) && Near(ReachOf(1100.0f, s), 300.0f));
-    Check("grade: perfect: strong, across, aimed", Perfect(1340.0f, 62.0f, 10.0f, s));
-    Check("grade: not perfect: not strong", !Perfect(1000.0f, 62.0f, 10.0f, s));
-    Check("grade: not perfect: not across enough", !Perfect(1340.0f, 40.0f, 10.0f, s));
-    Check("grade: not perfect: off the gaze", !Perfect(1340.0f, 62.0f, 25.0f, s));
-    Check("grade: the damage", Near(TimesOf(false, s), 4.0f) && Near(TimesOf(true, s), 8.0f));
     // Aim.
     Check("aim: straight ahead", Near(AimDeg(180.0f, 0.0f, true, 0.0f), 0.0f, 0.1f));
     Check("aim: 45 off", Near(AimDeg(100.0f, 100.0f, true, 0.0f), 45.0f, 0.1f));
-    Check("aim: behind", Near(AimDeg(-100.0f, 0.0f, true, 0.0f), 180.0f, 0.1f));
     Check("aim: no gaze is 0", Near(AimDeg(0.0f, 100.0f, false, 0.0f), 0.0f));
-    Check("aim: the gaze turned", Near(AimDeg(0.0f, 150.0f, true, 1.5707963f), 0.0f, 0.1f));
-    // The target: Mushin's own pick, in front and within the flash's reach.
-    tsv::mushin::Foe foes[3] = {{-120.0f, 0.0f}, {280.0f, 20.0f}, {120.0f, 160.0f}};
+    // In reach (2 m), in front (45 deg either side), the nearest.
+    Foe foes[4] = {{-120.0f, 0.0f}, {280.0f, 20.0f}, {120.0f, 160.0f}, {150.0f, 30.0f}};
     float apart = 0.0f;
-    Check("target: behind him and 53 deg aside do not count, 2.8 m is beyond a flash",
-          tsv::mushin::PickDashTarget(foes, 3, true, 0.0f, ReachOf(900.0f, s), &apart) == -1);
-    Check("target: a strong draw dashes to 2.8 m",
-          tsv::mushin::PickDashTarget(foes, 3, true, 0.0f, ReachOf(1200.0f, s), &apart) == 1 &&
-              Near(apart, 280.7f, 1.0f));
+    Check("target: the nearest in front within 2 m",
+          PickTarget(foes, 4, true, 0.0f, s.reach, &apart) == 3 && Near(apart, 153.0f, 1.0f));
+    Check("target: behind, 53 deg aside, and 2.8 m (beyond reach) do not count: a plain draw",
+          PickTarget(foes, 3, true, 0.0f, s.reach, &apart) == -1);
+    Check("target: reach 3 m finds 2.8 m", PickTarget(foes, 3, true, 0.0f, 300.0f, &apart) == 1);
+    Check("target: no gaze, any way: the nearest", PickTarget(foes, 4, false, 0.0f, s.reach) == 0);
+    Check("target: none", PickTarget(foes, 0, true, 0.0f, s.reach) == -1);
+    // One who is attacking first, even if farther.
+    Foe two[3] = {{100.0f, 0.0f, false}, {180.0f, 10.0f, true}, {170.0f, -10.0f, true}};
+    Check("target: one attacking before a nearer one who is not",
+          PickTarget(two, 3, true, 0.0f, s.reach, &apart) == 2 && Near(apart, 170.3f, 1.0f));
+    two[2].dx = 250.0f;  // beyond reach: no longer counts
+    Check("target: the attacking one beyond reach does not count",
+          PickTarget(two, 3, true, 0.0f, s.reach) == 1);
+    Foe bad[2] = {{NAN, 0.0f, true}, {90.0f, 0.0f, false}};
+    Check("target: a foe at NaN is left out", PickTarget(bad, 2, true, 0.0f, s.reach) == 1);
+}
+
+void TestRoute() {
+    // Started (the game's counter) / refused (nothing started) -> the fallback within the blade's
+    // reach / nothing.
+    Check("route: the counter started", RouteAfter(true, Fallback::Own, 150.0f) == Route::Counter);
+    Check("route: started, no fallback even in reach",
+          RouteAfter(true, Fallback::Own, 50.0f) == Route::Counter);
+    Check("route: started, fallback none",
+          RouteAfter(true, Fallback::None, 300.0f) == Route::Counter);
+    Check("route: nothing started, in the blade's reach: the fallback hit",
+          RouteAfter(false, Fallback::Own, 150.0f) == Route::Fallback);
+    Check("route: nothing started, at the blade's reach exactly: the fallback hit",
+          RouteAfter(false, Fallback::Own, kBladeReach) == Route::Fallback);
+    Check("route: nothing started, beyond the blade (no pull): nothing",
+          RouteAfter(false, Fallback::Own, 170.0f) == Route::Nothing);
+    Check("route: nothing started, not known how far: nothing",
+          RouteAfter(false, Fallback::Own, -1.0f) == Route::Nothing);
+    Check("route: nothing started, fallback none: nothing",
+          RouteAfter(false, Fallback::None, 100.0f) == Route::Nothing);
+    Check("route: the blade's reach is 1.6 m", Near(kBladeReach, 160.0f));
+    Check("route: only nothing gives the cooldown back",
+          KeepsCooldown(Route::Counter) && KeepsCooldown(Route::Fallback) &&
+              !KeepsCooldown(Route::Nothing));
+    Check("route: names", std::strcmp(RouteName(Route::Fallback), "the fallback hit") == 0);
+    // The reasons and the ask again: Mushin's dive's (123 then 117; 200 ms, 8 asks).
+    Check("ask: reason 123 first, then 117", kReasons[0] == 123 && kReasons[1] == 117);
+    Check("ask: the reasons named", std::strcmp(ReasonName(123), "by its key") == 0 &&
+                                        std::strcmp(ReasonName(117), "the perfect dodge's window") == 0);
+    Check("ask: again while nothing started", AskAgain(16, 1, false));
+    Check("ask: not once it started", !AskAgain(16, 1, true));
+    Check("ask: not after 200 ms", !AskAgain(tsv::mushin::kDiveAskMs, 2, false) &&
+                                       tsv::mushin::kDiveAskMs == 200);
+    Check("ask: not past 8 asks", !AskAgain(50, tsv::mushin::kDiveMostAsks, false) &&
+                                      tsv::mushin::kDiveMostAsks == 8);
+    Check("ask: not before the first", !AskAgain(0, 0, false));
+    for (uint64_t t = 0; t < 400; t += 17) {
+        for (int n = 0; n < 12; ++n) {
+            if (AskAgain(t, n, false) != tsv::mushin::AskDiveAgain(t, n, false)) {
+                Check("ask: the same limits as Mushin's dive", false);
+                return;
+            }
+        }
+    }
+    Check("ask: the same limits as Mushin's dive", true);
+    Check("ask: the counter's moves", CounterMove(kCounterMove) && CounterMove(kCounterMoveB) &&
+                                          !CounterMove(tsv::mushin::kDiveMove) && !CounterMove(0));
 }
 
 void TestDamage() {
-    Check("damage: 8 times a 25 kills a 120", HitAmount(25.0f, 120.0f, 8.0f) > 120.0f);
+    // `kill`: lowered so that the counter kills, only if the fallback's damage would kill too.
+    Check("kill: a 100 against 4x a 25: lowered to 12.5", Near(KillLowerTo(25.0f, 100.0f, 4.0f), 12.5f));
+    Check("kill: a brute's 600 kept", Near(KillLowerTo(25.0f, 600.0f, 4.0f), 0.0f));
+    Check("kill: already under half the weapon's: kept", Near(KillLowerTo(25.0f, 10.0f, 4.0f), 0.0f));
+    Check("kill: never on NaN or nothing",
+          KillLowerTo(NAN, 100.0f, 4.0f) == 0.0f && KillLowerTo(25.0f, NAN, 4.0f) == 0.0f &&
+              KillLowerTo(25.0f, 0.0f, 4.0f) == 0.0f && KillLowerTo(0.0f, 100.0f, 4.0f) == 0.0f);
+    // The fallback hit.
     Check("damage: 4 times a 25 does 100", Near(HitAmount(25.0f, 300.0f, 4.0f), 100.0f));
     Check("damage: exactly his health is raised past it", HitAmount(25.0f, 100.0f, 4.0f) > 100.0f);
     Check("damage: never negative or NaN",
           HitAmount(NAN, 100.0f, 4.0f) == 0.0f && HitAmount(-5.0f, 100.0f, 4.0f) == 0.0f);
-    Check("damage: a brute takes it all but lives", Near(HitAmount(25.0f, 600.0f, 8.0f), 200.0f));
-    // The cut's speed for the dismemberment (DamagePower.h kCutFirm 2500).
-    Check("cut: a perfect one is firm", Near(CutSpeed(true, 900.0f, 1300.0f, 2500.0f), 2500.0f));
-    Check("cut: a perfect one keeps a faster tip", Near(CutSpeed(true, 3200.0f, 1300.0f, 2500.0f), 3200.0f));
-    Check("cut: a flash keeps the tip", Near(CutSpeed(false, 1800.0f, 1000.0f, 2500.0f), 1800.0f));
-    Check("cut: no tip: twice the hand", Near(CutSpeed(false, -1.0f, 1000.0f, 2500.0f), 2000.0f));
 }
 
-void TestHitch() {
-    Check("hitch: slow at once", Near(HitchScale(0, 200, 0.25f), 0.25f));
-    Check("hitch: slow through most of it", Near(HitchScale(110, 200, 0.25f), 0.25f));
-    Check("hitch: half way back at the end", Near(HitchScale(150, 200, 0.25f), 0.625f));
-    Check("hitch: over", Near(HitchScale(200, 200, 0.25f), 1.0f));
-    Check("hitch: long over", Near(HitchScale(100000, 200, 0.25f), 1.0f));
-    Check("hitch: slow 1 is none", Near(HitchScale(10, 200, 1.0f), 1.0f));
-    // The focus slot's third owner: never over the standoff or Mushin.
-    using tsv::mushin::Arbitrate;
-    using tsv::mushin::Owner;
-    Check("slot: the hitch alone", Arbitrate(1.0f, 1.0f, 0.25f).owner == Owner::Iai &&
-                                       Near(Arbitrate(1.0f, 1.0f, 0.25f).scale, 0.25f));
-    Check("slot: Mushin over the hitch", Arbitrate(1.0f, 0.1f, 0.25f).owner == Owner::Mushin &&
-                                             Near(Arbitrate(1.0f, 0.1f, 0.25f).scale, 0.1f));
-    Check("slot: the standoff over all", Arbitrate(0.3f, 0.1f, 0.25f).owner == Owner::Standoff);
-    Check("slot: nobody", Arbitrate(1.0f, 1.0f, 1.0f).owner == Owner::None);
-    Check("slot: the old two-way call", Arbitrate(1.0f, 0.1f).owner == Owner::Mushin);
+void TestScale() {
+    ScaleWatch w;
+    Check("scale: none read", w.reads() == 0 && Near(w.least(), -1.0f) && !w.slowed());
+    w.Add(1.0f);
+    w.Add(1.0f);
+    Check("scale: real time", w.reads() == 2 && Near(w.least(), 1.0f) && !w.slowed());
+    w.Add(NAN);
+    w.Add(-1.0f);
+    Check("scale: NaN and negative are not reads", w.reads() == 2);
+    w.Add(0.96f);
+    Check("scale: 0.96 is still real time", !w.slowed());
+    w.Add(0.1f);
+    w.Add(0.6f);
+    Check("scale: the parry's 0.10 is slowed (phase 2)", w.slowed() && Near(w.least(), 0.1f) &&
+                                                             w.reads() == 5);
+    // The probe: at once, then every 100 ms, for 1.5 s.
+    Check("probe: the first at once", ProbeDue(0, true, 0));
+    Check("probe: not 50 ms after the last", !ProbeDue(150, false, 100));
+    Check("probe: 100 ms after the last", ProbeDue(200, false, 100));
+    Check("probe: none after 1.5 s", !ProbeDue(1600, false, 1400) && !ProbeDue(1501, true, 0));
 }
 
 void TestWords() {
@@ -288,7 +396,9 @@ void TestWords() {
     Check("log: the exit's words", std::strcmp(out, "exit 1340 cm/s, across 62 deg") == 0);
     Check("log: the hands", std::strcmp(HandName(1, false), "the right hand") == 0 &&
                                 std::strcmp(HandName(0, true), "the left hand (a reverse draw)") == 0);
-    Check("log: the name", std::strcmp(kName, "iai") == 0);
+    Check("log: the name", std::strcmp(kName, "Iai") == 0);
+    Check("log: the window's gate named",
+          std::strstr(GateName(Gate::Window), "counter window") != nullptr);
 }
 
 }  // namespace
@@ -298,9 +408,10 @@ int main() {
     TestAcross();
     TestExit();
     TestGate();
-    TestGrade();
+    TestTarget();
+    TestRoute();
     TestDamage();
-    TestHitch();
+    TestScale();
     TestWords();
     std::printf("iai_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
