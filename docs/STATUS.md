@@ -117,9 +117,9 @@ runtimes are untested):
   (`open_hand.txt`).
 - **Real hits:** real swings of the katana damage enemies on foot, through the game's own
   damage system. Pokes, flicks and shaking do not. Off by default (`real_hits.txt`).
-- **Physical blocks:** put the blade across an enemy's attack. Up to 10 degrees from a right
-  angle to the attack is a perfect parry (with both hands), up to 25 a soft parry, and up to
-  45 a block. With one hand, the best is a soft parry. An attack that is met does no damage,
+- **Physical blocks:** put the blade across an enemy's attack. Up to 13 degrees from a right
+  angle to the attack is a perfect parry, up to 32.5 a soft parry, and up to 45 a block,
+  with one hand or both (2026-12-06: parries 30% easier, spears' reach 15% bigger). An attack that is met does no damage,
   with sparks, a push on the blade and a clash in the controllers. Off by default
   (`physical_blocks.txt`).
 - **The game's own blocks and parries** (`game_parry.txt`, approved in the headset on

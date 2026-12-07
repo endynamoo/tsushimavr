@@ -42,8 +42,13 @@ void TestClassifySwing() {
     Check("swing: a quick swing is a soft parry", ClassifySwing(30.0f, 1500.0f, true) == Guard::Soft);
     Check("swing: a fast swing with both hands is perfect",
           ClassifySwing(20.0f, 3000.0f, true) == Guard::Perfect);
-    Check("swing: one hand is only a block", ClassifySwing(5.0f, 9000.0f, false) == Guard::Block);
-    Check("swing: a fast swing at a bad angle is soft", ClassifySwing(40.0f, 9000.0f, true) == Guard::Soft);
+    Check("swing: one hand parries as well as two (2026-12-06)",
+          ClassifySwing(5.0f, 9000.0f, false) == Guard::Perfect &&
+              ClassifySwing(30.0f, 1500.0f, false) == Guard::Soft);
+    Check("swing: 30% easier: 30% slower swings and 30% wider angles parry",
+          ClassifySwing(44.0f, 1700.0f, true) == Guard::Perfect &&
+              ClassifySwing(5.0f, 850.0f, true) == Guard::Soft &&
+              ClassifySwing(5.0f, 830.0f, true) == Guard::Block);
     Check("swing: past 45 degrees, nothing", ClassifySwing(50.0f, 300.0f, true) == Guard::None);
     Check("swing: not a number, nothing", ClassifySwing(std::nanf(""), 300.0f, true) == Guard::None &&
                                              ClassifySwing(5.0f, std::nanf(""), true) == Guard::None);
@@ -77,9 +82,9 @@ void TestClassify() {
         Guard one;
     };
     const Case cases[] = {
-        {0.0f, Guard::Perfect, Guard::Soft},   {9.9f, Guard::Perfect, Guard::Soft},
-        {10.0f, Guard::Perfect, Guard::Soft},  {10.1f, Guard::Soft, Guard::Soft},
-        {25.0f, Guard::Soft, Guard::Soft},     {25.1f, Guard::Block, Guard::Block},
+        {0.0f, Guard::Perfect, Guard::Perfect}, {12.9f, Guard::Perfect, Guard::Perfect},
+        {13.0f, Guard::Perfect, Guard::Perfect}, {13.1f, Guard::Soft, Guard::Soft},
+        {32.5f, Guard::Soft, Guard::Soft},     {32.6f, Guard::Block, Guard::Block},
         {45.0f, Guard::Block, Guard::Block},   {45.1f, Guard::None, Guard::None},
         {90.0f, Guard::None, Guard::None},     {-1.0f, Guard::None, Guard::None},
         {kNan, Guard::None, Guard::None}};
@@ -179,7 +184,7 @@ void TestRecent() {
     recent.Add(10.10, at(65.0f, 30.0f));
     Check("recent: where they were nearest",
           Meet(recent, 10.12, true, &found) == Guard::Perfect && found.distance == 8.0f);
-    Check("recent: with one hand", Meet(recent, 10.12, false, &found) == Guard::Soft);
+    Check("recent: one hand parries as well (2026-12-06)", Meet(recent, 10.12, false, &found) == Guard::Perfect);
     Check("recent: still", Meet(recent, 10.29, true, &found) == Guard::Perfect);
     Check("recent: not for long", Meet(recent, 10.32, true, &found) == Guard::None);
     Check("recent: what it is now counts too, and not how it was",
@@ -752,6 +757,8 @@ void TestPoleDodge() {
     Check("pole: a thrust along a line close to the blade is timed by its point",
           ThrustTiming(29.0f, 0.13f));
     Check("pole: not a line far from the blade", !ThrustTiming(90.0f, 0.13f));
+    Check("pole: its reach is 15% bigger (69 cm, 2026-12-06)",
+          ThrustTiming(68.0f, 0.13f) && !ThrustTiming(70.0f, 0.13f));
     Check("pole: not a point that is not coming", !ThrustTiming(29.0f, Approach::kNever));
     Check("pole: not a number", !ThrustTiming(kNan, 0.2f) && !ThrustTiming(30.0f, kNan));
     const float hilt[3] = {0, 0, 0}, tip[3] = {100, 0, 0};
@@ -890,6 +897,15 @@ void TestNoGuardWithoutPose() {
     }
     Check("pose only: an attack that stays away is no guard",
           Meet(far, 1.25, true, &found) == Guard::None && !(found.distance <= kNear));
+    {
+        Recent pole;
+        for (int i = 0; i < 30; ++i) {
+            pole.Add(3.0 + i / 120.0, at(65.0f, 5.0f));  // 65 cm out: past a sword's 60
+        }
+        Check("pole: a thrust 65 cm out meets the blade, a sword's does not",
+              Meet(pole, 3.25, true, &found, kPoleReach) == Guard::Perfect &&
+                  Meet(pole, 3.25, true, &found) == Guard::None);
+    }
     float farEta = 0.0f;
     Check("pose only: and it is not closing",
           !far.Closing(1.25, &found, &farEta) || farEta > 1.0e8f);

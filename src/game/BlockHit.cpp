@@ -475,6 +475,11 @@ void Look(Weapon* weapon, double now) {
     weapon->recent.Add(now, blade::Cross(weapon->motion, from, tip, hilt, end, low));
 }
 
+// How far out a weapon meets the blade: a pole's thrust 15% further (BladeBlock.h).
+float ReachOf(const Weapon& weapon) {
+    return weapon.length > kPoleLength ? blade::kPoleReach : 1.0f;
+}
+
 // The one to follow it with: its own, or the one that was not used for longest.
 Weapon* Follow(uintptr_t address) {
     Weapon* use = &g_weapons[0];
@@ -628,8 +633,10 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
                               : guard == blade::Guard::Soft  ? 1
                                                              : 2]
                            .load(std::memory_order_relaxed);
-    const bool coming = at.distance <= kComing * (lead > 0.4f ? lead / 0.4f : 1.0f) && eta <= lead;
-    if (!(coming || (weapon->open && at.distance <= blade::kNear))) {
+    const float reach = ReachOf(*weapon);
+    const bool coming =
+        at.distance <= kComing * reach * (lead > 0.4f ? lead / 0.4f : 1.0f) && eta <= lead;
+    if (!(coming || (weapon->open && at.distance <= blade::kNear * reach))) {
         return;
     }
     const bool upgrade = weapon->pressed;
@@ -839,7 +846,7 @@ bool Meets(uintptr_t request) {
     blade::Guard guard = blade::Guard::None;
     if (held) {
         Look(weapon, now);
-        guard = blade::Meet(weapon->recent, now, g_twoHands, &at);
+        guard = blade::Meet(weapon->recent, now, g_twoHands, &at, ReachOf(*weapon));
         // With the game's parry, the grade is by the swing there too, not the angle alone:
         // a blade held still is a block.
         if (guard != blade::Guard::None && g_gameParry.load(std::memory_order_relaxed)) {
@@ -1134,7 +1141,7 @@ bool Clashes(uintptr_t person) {
         uint8_t open = 0;
         if (weapon.cover.Clashes(now) ||
             (ReadValue(weapon.weapon + kWindow, &open) && open == 1 &&
-             weapon.recent.Nearest(now).distance <= blade::kNear)) {
+             weapon.recent.Nearest(now).distance <= blade::kNear * ReachOf(weapon))) {
             return true;
         }
     }
