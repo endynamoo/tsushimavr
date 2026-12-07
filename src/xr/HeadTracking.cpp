@@ -5700,8 +5700,14 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 NoteHighlight(shown.scabbard);
                 highlight::Draw(g_list, shown.scabbard);
                 highlight::Draw(g_list, shown.gadget);  // torso_gadgets.txt's marker
-                highlight::Draw(g_list, shown.dropped);  // the sword or scabbard on the ground
+                // The weapons and scabbards on the ground, and their markers (weapon_finder.txt).
+                for (const glow::Glow& dropped : shown.dropped) {
+                    highlight::Draw(g_list, dropped);
+                }
                 highlight::Draw(g_list, shown.mount);    // his horse's reins: grab to get on
+                for (const glow::Glow& marker : shown.markers) {
+                    highlight::Draw(g_list, marker);
+                }
                 // The torso gadgets, worn or held, lit by this eye's game image around them.
                 // game_depth.txt (docs/GADGET-RENDER-PLAN.md): hidden behind the game's own
                 // surfaces, with the main depth copied at the same present as this image. Not

@@ -25,6 +25,7 @@ cycle; each logs a line a headset test can read.
 | No sheathing in a block or a parry | `src/game/SheatheGuard.h`, `Tanto.h` (`sheathe_guard_selftest`) | `no_sheathe_guard.txt` | `tanto: sheathe refused:` |
 | Scabbards as data: the katana scabbard's grip, the tanto's sheath held the same way | `src/game/ScabbardDef.h`, `Weapon.h` `ScabbardInHand`, `Scabbard.h` `SheathHold` (`weapon_selftest` TestScabbards) | `no_weapon_grip.txt` (the sheath where it was taken) | `grip: scabbard` |
 | The collision layer: held weapons meet; every held weapon stops at Jin, the world and a lying weapon | `src/game/WeaponCollide.h` (`weapon_collide_selftest`) | `no_weapon_collide.txt` | `collide:`, `swordbody:`, `swordtouch:` |
+| The dropped-weapon finder: a marker over every dropped weapon or scabbard, its highlight lit in the whole loaded scene | `src/game/WeaponFinder.h` (`weapon_finder_selftest`, `highlight_selftest` TestMarker) | `weapon_finder.txt` with `off` | `finder:`, `highlight: the dropped` |
 
 ## The force pull (one choice, by the aim, either hand)
 
@@ -408,3 +409,45 @@ right: it settles in the fist up near its mouth, below the tanto's guard, as the
 sits in the left hand. Drop it and pick it up (or force pull it): it arrives in the same grip.
 Draw the tanto from the held sheath and put it back. `no_weapon_grip.txt`: the sheath stays where
 it was taken, as before.
+
+## The dropped-weapon finder (weapon_finder.txt)
+
+**Why (the owner, 2026-12-07):** "can we add a sort of UI similar to the little dot they show and
+the little glowing dots? Whenever we drop a scabbard or a weapon, because right now they're almost
+impossible to find in the tall grass. When they're on the ground, that orange highlight, it should
+be lit up if you are in the radius of the game scene where the object exists."
+
+**Now** (`WeaponFinder.h`, wired in `CameraProbe.cpp LightDropped`): every weapon or scabbard
+lying in the world (the katana, its scabbard, the tanto, its sheath; a later WeaponDef or
+ScabbardDef takes one more of `finder::kMost`) has:
+
+- **A marker:** a small upright orange diamond with a hot middle, a little above it (25 cm, more
+  far away so it never sits on it), drawn by the highlight's own pipeline filled
+  (`glow::Glow::fill`, `shaders/highlight.hlsl` `info.z`), with no depth: it shows through grass
+  and terrain. Projected in each eye with that eye's camera, so it sits at one depth. Its size is
+  nearly constant in the view: 3 cm, held between 0.45 and 1.1 degrees of radius. Beyond the
+  force pull's reach (2 m from a hand) it is steady at 0.55; within it, brighter and pulsing
+  gently (0.75 to 1, every 1.4 s). Hidden while held, sheathed or being pulled.
+- **Its orange highlight** for as long as it is in the loaded scene: 1 within reach (as before),
+  `dim` (0.35) beyond it. Before, only the one nearest a hand, and only within reach.
+- **In the loaded scene:** from its drop until it is taken or pulled, given back by a load, fast
+  travel or Jin alive again (the scene it lay in is gone), or more than 1 km from Jin (marked
+  again within 900 m).
+
+`weapon_finder.txt` (on without it), words: `off` (no marker, the highlight within reach only, as
+before), `size <0.5..3>` (the marker's size), `reach_only` (the marker and the highlight within
+reach only), `dim <0..1>` (the highlight beyond reach). `no_highlight.txt` still turns the
+highlights off; the marker has only its own switch.
+
+**Log:** `finder: ON, a marker of size 1.00, the highlight 0.35 beyond the force pull's reach`;
+`finder: the katana marked at 1.2 m`; `finder: the katana taken, its marker off`; `finder: the
+tanto's sheath out of the loaded scene (a load, fast travel or Jin alive again)`; and, as before,
+`highlight: the dropped sword lit (150 cm from a hand; bright within 200, the force pull's reach)`.
+
+**To test in the headset:** drop the katana and its scabbard in tall grass and walk 10 to 20 m
+away: a small orange diamond stays over each, the same size in the view, seen through the grass,
+and each item's orange outline stays faintly lit. Walk back: within 2 m of a hand the diamond
+brightens and pulses and the outline is bright. Force pull one: its marker goes. Do the same with
+the tanto and its sheath. Fast travel with one dropped: `finder: ... out of the loaded scene`.
+Then `weapon_finder.txt` with `size 2`, `reach_only`, `dim 0.6` and `off` (each read within a
+second).

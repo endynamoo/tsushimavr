@@ -72,6 +72,7 @@
 #include "game/TwoHand.h"
 #include "game/Weapon.h"
 #include "game/WeaponCollide.h"
+#include "game/WeaponFinder.h"
 #include "game/GroundRay.h"
 #include "game/BladeLayers.h"
 #include "game/PropKind.h"
@@ -14425,23 +14426,49 @@ void ShowGadgetMarker(bool on, const float point[3], const float world[16], floa
     g_gadgetGlowTick = now;
 }
 
-// The dropped sword or scabbard on the ground, lit as the scabbard is to sheathe: faint
-// within 6 m of a hand, bright within the force pull's reach (2 m), so it can be found and
-// pulled. Only the one nearer a hand. `grips` are in his model space, `world` his root.
+// The dropped weapons and scabbards on the ground (WeaponFinder.h, weapon_finder.txt): each
+// lit as the scabbard is to sheathe while it is in the loaded scene, bright within the force
+// pull's reach (2 m) and dimmer beyond it, and marked by a small glowing diamond above it, so
+// it can be found in tall grass and pulled. With weapon_finder.txt `off`, as before the finder:
+// lit only within reach, and no marker. `grips` are in his model space, `world` his root.
 std::mutex g_droppedGlowMutex;
-glow::Line g_droppedGlow;
+glow::Line g_droppedGlow[finder::kMost];
+float g_finderAt[finder::kMost][3] = {};  // each marker's thing, its middle in the world
+float g_finderStrength[finder::kMost] = {};
+float g_finderSize = 1.0f;
 uint64_t g_droppedGlowTick = 0;
+std::mutex g_finderMutex;
+finder::Config g_finderConfig;  // weapon_finder.txt (ControlThread)
 
 void LightDropped(const float grips[2][3], const bool valid[2], const float world[16]) {
-    static glow::Fade fade;
+    // 0 the sword, 1 its scabbard, 2 the tanto, 3 its sheath (2026-12-06: force-pulled too).
+    constexpr int kThings = 4;
+    static_assert(kThings <= finder::kMost, "finder::kMost has a place for each");
+    static const char* const kNames[kThings] = {"sword", "scabbard", "tanto", "tanto's sheath"};
+    static const tanto::Loose kKinds[kThings] = {tanto::Loose::Katana, tanto::Loose::Scabbard,
+                                                 tanto::Loose::Tanto, tanto::Loose::Sheath};
+    static glow::Fade fade[kThings], markFade[kThings];
+    static finder::Tracker tracker[kThings];
+    static finder::Level shown[kThings] = {};
     static uint64_t last = 0;
-    static int shown = -1;
+    static uint32_t giveBacks = g_giveBacks.load(std::memory_order_relaxed);
+    static uint64_t sceneChangedAt = 0;
     const uint64_t now = GetTickCount64();
     const float dt = last ? static_cast<float>(now - last) / 1000.0f : 0.0f;
     last = now;
-    // 0 the sword, 1 its scabbard, 2 the tanto, 3 its sheath (2026-12-06: force-pulled too).
-    constexpr int kThings = 4;
-    static const char* const kNames[kThings] = {"sword", "scabbard", "tanto", "tanto's sheath"};
+    // A load, fast travel or Jin alive again gives the weapons back: the scene they lay in is
+    // gone. The katana's update counts it, the tanto's follows within an image or two.
+    const uint32_t gave = g_giveBacks.load(std::memory_order_relaxed);
+    if (gave != giveBacks) {
+        giveBacks = gave;
+        sceneChangedAt = now;
+    }
+    const bool sceneChanged = sceneChangedAt != 0 && now - sceneChangedAt <= 3000;
+    finder::Config config;
+    {
+        std::lock_guard lock(g_finderMutex);
+        config = g_finderConfig;
+    }
     bool fallen[kThings] = {};
     float place[kThings][16]{};
     float zRange[kThings][2] = {{-15.0f, 12.0f}, {0.0f, nativedraw::kClear}, {}, {}};
@@ -14458,58 +14485,105 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
             zRange[2 + i][1] = g_tantoLooseZ[i][1];
         }
     }
-    int which = -1;
-    float best = -1.0f;
-    const bool allowed = g_highlight.load(std::memory_order_relaxed);
-    for (int item = 0; item < kThings && allowed; ++item) {
+    const bool allowed = g_highlight.load(std::memory_order_relaxed);  // no_highlight.txt
+    const double seconds = static_cast<double>(now) / 1000.0;
+    static float keep[kThings][16] = {};
+    static float keepZ[kThings][2] = {};
+    static float strength[kThings] = {};
+    static float markAt[kThings][3] = {};
+    static float markStrength[kThings] = {};
+    glow::Line lines[finder::kMost];
+    float marks[finder::kMost] = {};
+    for (int item = 0; item < kThings; ++item) {
+        // Its middle in the world, and how far it is from Jin and from the nearer hand.
+        float middle[3] = {};
+        float fromJin = -1.0f;
+        if (fallen[item]) {
+            const float half[3] = {0.0f, 0.0f, 0.5f * (zRange[item][0] + zRange[item][1])};
+            nativedraw::ToModel(half, place[item], middle);
+            if (std::isfinite(middle[0]) && std::isfinite(middle[1]) && std::isfinite(middle[2])) {
+                fromJin = torsogadgets::Distance(middle, world + 12);
+            }
+        }
+        float hand = -1.0f;
         float at[3]{};
-        if (!fallen[item] || !nativedraw::ToLocal(place[item] + 12, world, at)) {
-            continue;
-        }
-        for (int side = 0; side < 2; ++side) {
-            if (!valid[side]) {
-                continue;
-            }
-            const float d = torsogadgets::Distance(grips[side], at);
-            if (d <= nativedrop::kPullReach && (best < 0.0f || d < best)) {  // bout 74: lit only in pull range
-                best = d;
-                which = item;
+        if (fallen[item] && nativedraw::ToLocal(place[item] + 12, world, at)) {
+            for (int side = 0; side < 2; ++side) {
+                if (valid[side]) {
+                    const float d = torsogadgets::Distance(grips[side], at);
+                    hand = hand < 0.0f ? d : std::fmin(hand, d);
+                }
             }
         }
-    }
-    if (which != shown) {
-        if (which >= 0) {
-            Log("highlight: the dropped %s lit (%.0f cm from a hand; bright within %.0f, the "
-                "force pull's reach)",
-                kNames[which], best, nativedrop::kPullReach);
+        const char* name = tanto::LooseName(kKinds[item]);
+        switch (tracker[item].Update(fallen[item], fromJin, sceneChanged)) {
+            case finder::Event::Marked:
+                Log("finder: %s marked at %.1f m", name, fromJin / 100.0f);
+                break;
+            case finder::Event::OutOfScene:
+                if (fallen[item] && fromJin > finder::kSceneCm) {
+                    Log("finder: %s out of the loaded scene (%.0f m from Jin)", name, fromJin / 100.0f);
+                } else {
+                    Log("finder: %s out of the loaded scene (%s)", name,
+                        sceneChanged ? "a load, fast travel or Jin alive again"
+                                     : "its place cannot be read");
+                }
+                break;
+            case finder::Event::Taken:
+                Log("finder: %s taken, its marker off", name);
+                break;
+            case finder::Event::None:
+                break;
         }
-        shown = which;
-    }
-    static float keep[16] = {};
-    static float keepZ[2] = {};
-    static float strength = 0.0f;
-    if (which >= 0) {
-        std::memcpy(keep, place[which], sizeof(keep));
-        keepZ[0] = zRange[which][0];
-        keepZ[1] = zRange[which][1];
-        strength = best <= nativedrop::kPullReach ? 1.0f : 0.35f;
-    }
-    glow::Line line;
-    line.strength = fade.Update(which >= 0, dt) * strength;
-    if (line.strength > 0.0f) {
-        // Along it, as the scabbard's highlight (its joint's Z, the blade's length).
-        for (int i = 0; i < glow::kPoints; ++i) {
-            // Bout 73: the sword's glow only around its grip and guard (its joint is at the
-            // grip), not down the blade; the scabbard keeps its length.
-            const float t = static_cast<float>(i) / static_cast<float>(glow::kPoints - 1);
-            // The tanto glows round its handle, its sheath along it.
-            const float z = keepZ[0] + (keepZ[1] - keepZ[0]) * t;
-            const float at[3] = {0.0f, 0.0f, z};
-            nativedraw::ToModel(at, keep, line.point[i]);
+        const finder::Level level =
+            finder::LevelOf(config, tracker[item].inScene(), hand, nativedrop::kPullReach);
+        if (level != shown[item]) {
+            if (level == finder::Level::Near && allowed) {  // bout 74: bright only in pull range
+                Log("highlight: the dropped %s lit (%.0f cm from a hand; bright within %.0f, the "
+                    "force pull's reach)",
+                    kNames[item], hand, nativedrop::kPullReach);
+            }
+            shown[item] = level;
         }
+        // The highlight: kept where it was while it fades out.
+        const float lit = allowed ? finder::HighlightStrength(config, level) : 0.0f;
+        if (lit > 0.0f) {
+            std::memcpy(keep[item], place[item], sizeof(keep[item]));
+            keepZ[item][0] = zRange[item][0];
+            keepZ[item][1] = zRange[item][1];
+            strength[item] = lit;
+        }
+        glow::Line& line = lines[item];
+        line.strength = fade[item].Update(lit > 0.0f, dt) * strength[item];
+        if (line.strength > 0.0f) {
+            // Along it, as the scabbard's highlight (its joint's Z, the blade's length).
+            for (int i = 0; i < glow::kPoints; ++i) {
+                // Bout 73: the sword's glow only around its grip and guard (its joint is at the
+                // grip), not down the blade; the scabbard keeps its length.
+                const float t = static_cast<float>(i) / static_cast<float>(glow::kPoints - 1);
+                // The tanto glows round its handle, its sheath along it.
+                const float z = keepZ[item][0] + (keepZ[item][1] - keepZ[item][0]) * t;
+                const float along[3] = {0.0f, 0.0f, z};
+                nativedraw::ToModel(along, keep[item], line.point[i]);
+            }
+        }
+        // The marker: over its middle, pulsing within reach.
+        const float mark = finder::MarkerStrength(config, level, seconds);
+        if (mark > 0.0f) {
+            std::memcpy(markAt[item], middle, sizeof(markAt[item]));
+            markStrength[item] = mark;
+        }
+        marks[item] = markFade[item].Update(mark > 0.0f, dt) * markStrength[item];
     }
     std::lock_guard lock(g_droppedGlowMutex);
-    g_droppedGlow = line;
+    for (int i = 0; i < finder::kMost; ++i) {
+        g_droppedGlow[i] = lines[i];
+        g_finderStrength[i] = marks[i];
+        if (i < kThings) {
+            std::memcpy(g_finderAt[i], markAt[i], sizeof(g_finderAt[i]));
+        }
+    }
+    g_finderSize = config.size;
     g_droppedGlowTick = now;
 }
 
@@ -17365,14 +17439,30 @@ void OnSetPose(SafetyHookContext& ctx) {
                     }
                 }
             }
-            glow::Line dropped;
             {
-                std::lock_guard lock(g_droppedGlowMutex);
-                if (g_droppedGlowTick != 0 && now - g_droppedGlowTick <= 100) {
-                    dropped = g_droppedGlow;
+                // The dropped weapons and scabbards, and their markers (WeaponFinder.h).
+                glow::Line dropped[finder::kMost];
+                float markAt[finder::kMost][3] = {};
+                float markStrength[finder::kMost] = {};
+                float markSize = 1.0f;
+                {
+                    std::lock_guard lock(g_droppedGlowMutex);
+                    if (g_droppedGlowTick != 0 && now - g_droppedGlowTick <= 100) {
+                        for (int i = 0; i < finder::kMost; ++i) {
+                            dropped[i] = g_droppedGlow[i];
+                            markStrength[i] = g_finderStrength[i];
+                            std::memcpy(markAt[i], g_finderAt[i], sizeof(markAt[i]));
+                        }
+                        markSize = g_finderSize;
+                    }
+                }
+                for (int i = 0; i < finder::kMost; ++i) {
+                    glow::Project(dropped[i], t_pose, tangents[0], tangents[1],
+                                  &rendered.dropped[i]);
+                    finder::ProjectMarker(markAt[i], markStrength[i], markSize, t_pose,
+                                          tangents[0], tangents[1], &rendered.markers[i]);
                 }
             }
-            glow::Project(dropped, t_pose, tangents[0], tangents[1], &rendered.dropped);
             glow::Line mount;
             {
                 std::lock_guard lock(g_mountGlowMutex);
@@ -19622,6 +19712,31 @@ void ControlThread() {
                 FoliageLatch();
             }
             FoliageProbe();
+        }
+        // weapon_finder.txt: the dropped-weapon finder (WeaponFinder.h), on without it. Words:
+        // off, size <0.5..3>, reach_only, dim <0..1>.
+        {
+            std::ifstream file(g_dir + L"weapon_finder.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            }
+            const finder::Config config = finder::Parse(exists, text);
+            static bool logged = false;
+            std::lock_guard lock(g_finderMutex);
+            const finder::Config& was = g_finderConfig;
+            if (!logged || was.on != config.on || was.size != config.size ||
+                was.reachOnly != config.reachOnly || was.dim != config.dim) {
+                logged = true;
+                Log("finder: %s, a marker of size %.2f%s, the highlight %.2f beyond the force "
+                    "pull's reach%s",
+                    config.on ? "ON" : "off (weapon_finder.txt: lit within reach only, as before)",
+                    config.size, config.reachOnly ? " within reach only" : "",
+                    config.on && !config.reachOnly ? config.dim : 0.0f,
+                    exists ? " (weapon_finder.txt)" : "");
+            }
+            g_finderConfig = config;
         }
         // sword_curve.txt: the radius of the blade's curve in cm, and then how far from the
         // guard it is level. A radius of 0 is straight, and a negative one bends the other
