@@ -23,14 +23,16 @@ struct Settings {
     bool on = false;
     uint64_t fadeMs = 1000;    // "fade 1.0": the fade-in (0.5 to 2.0 s)
     uint64_t settleMs = 250;   // "settle 0.25": after the ready signal (0 to 2 s)
-    uint64_t limitMs = 40000;  // "limit 40": after the load is queued (10 to 120 s)
+    uint64_t limitMs = 40000;  // "limit 40": after the load is queued, counted only while the
+                               // load is not running (10 to 120 s; see Machine::LoadBusy)
     uint64_t delayMs = 200;    // "delay 0.2": the load after Continue is laid out (0 to 5 s)
 };
 
 // The fixed times (ms).
 inline constexpr uint64_t kNoContinueMs = 1500;   // the title's labels, and no Continue among them
 inline constexpr uint64_t kNoQueueMs = 6000;      // Continue laid out, and nothing queued
-inline constexpr uint64_t kHoldLimitMs = 60000;   // from the hold's start, whatever happens
+inline constexpr uint64_t kHoldLimitMs = 60000;   // from the hold's start, while no load is queued
+inline constexpr uint64_t kLoadCapMs = 120000;    // from the load queued, whatever happens
 inline constexpr uint64_t kCutsceneMs = 1000;     // a scripted camera after the load, held
 inline constexpr uint64_t kGameFadeWaitMs = 1500; // the game's own fade not under the gate by then
 inline constexpr float kGameFadeGate = 0.1f;      // the game's fade alpha under this: its image is up
@@ -209,6 +211,19 @@ public:
         }
     }
 
+    // The game's world-mode byte (0 no world, 1 loading, 2 a 3D world; below 0: not known), each
+    // headset frame. 0 or 1 after the load was queued: the game's warp is running.
+    void NoteWorld(int mode) { worldMode_ = mode; }
+
+    // The game's load is running: the world is gone or loading, or (the byte not known) no
+    // player image yet. The black stays and the file's limit waits; only the cap, B and Escape
+    // lift it then. A world still up right after the queue (the title's) is not the load.
+    bool LoadBusy() const {
+        if (!queuedAt_) return false;
+        if (worldMode_ >= 0) return worldMode_ != 2;
+        return !playerAt_;
+    }
+
     // Each headset frame. `projection`: the headset shows from the head now; `fadeAlpha`: the
     // game's full-screen fade (below 0: not known); `bHeldSince`: B held since (0: up);
     // `escape`: Escape pressed in the game's window; `canFade`: the fade's pass is ready.
@@ -225,10 +240,15 @@ public:
                 Lift(now, "the player held B", canFade);
             } else if (escape) {
                 Lift(now, "the player pressed Escape", canFade);
-            } else if (now - startAt_ >= kHoldLimitMs) {
-                Lift(now, "the hold's limit (60 s)", canFade);
+            } else if (!queuedAt_ && now - startAt_ >= kHoldLimitMs) {
+                Lift(now, "the hold's limit (60 s, no load queued)", canFade);
+            } else if (queuedAt_ && now - queuedAt_ >= kLoadCapMs) {
+                Lift(now, LoadBusy() ? "the cap (120 s after the load was queued; the load still running)"
+                                     : "the cap (120 s after the load was queued)",
+                     canFade);
             }
         }
+        if (LoadBusy()) busyAt_ = now;
         switch (stage_) {
             case Stage::NoSave:
                 if (titleAt_ && now - titleAt_ >= kTitleSettleMs) Lift(now, "no save: the title", canFade);
@@ -251,11 +271,17 @@ public:
                     Lift(now, "nothing queued 6 s after Continue", canFade);
                 }
                 break;
-            case Stage::Loading:
-                if (scriptedSince_ && now - scriptedSince_ >= kCutsceneMs) {
+            case Stage::Loading: {
+                // A scripted camera counts not while the world-mode byte says the warp runs; the
+                // file's limit counts from the queue, or from the last tick the load ran.
+                const bool warping = worldMode_ >= 0 && LoadBusy();
+                const uint64_t limitFrom = busyAt_ > queuedAt_ ? busyAt_ : queuedAt_;
+                if (scriptedSince_ && !warping && now - scriptedSince_ >= kCutsceneMs) {
                     Lift(now, "a cutscene or dialogue first", canFade);
-                } else if (now - queuedAt_ >= settings_.limitMs) {
-                    Lift(now, "the limit after the load", canFade);
+                } else if (!LoadBusy() && now - limitFrom >= settings_.limitMs) {
+                    Lift(now, busyAt_ ? "the limit after the load (no ready signal since the load ran)"
+                                      : "the limit after the load (the load never started)",
+                         canFade);
                 } else if (playerAt_ && projection &&
                            ((fadeAlpha >= 0.0f && fadeAlpha < kGameFadeGate) ||
                             now - playerAt_ >= kGameFadeWaitMs)) {
@@ -266,6 +292,7 @@ public:
                                           : "ready: the player image, the projection, 1.5 s since that image");
                 }
                 break;
+            }
             case Stage::Settle:
                 if (now - readyAt_ >= settings_.settleMs) {
                     if (canFade) {
@@ -299,6 +326,8 @@ public:
     uint64_t queuedAt() const { return queuedAt_; }
     uint64_t playerAt() const { return playerAt_; }
     uint64_t fadeAt() const { return fadeAt_; }
+    uint64_t busyAt() const { return busyAt_; }
+    int worldMode() const { return worldMode_; }
 
     // The black is held (the quad instead of the game's image): before the fade.
     bool Holding() const {
@@ -339,6 +368,8 @@ private:
     bool queueFailed_ = false;
     uint64_t playerAt_ = 0;
     uint64_t scriptedSince_ = 0;
+    int worldMode_ = -1;    // the game's world-mode byte (-1: not known)
+    uint64_t busyAt_ = 0;   // the last tick the load was running (0: not yet)
     uint64_t readyAt_ = 0;
     float readyAlpha_ = -1.0f;
     uint64_t fadeAt_ = 0;

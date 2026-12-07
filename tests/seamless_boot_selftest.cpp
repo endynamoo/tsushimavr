@@ -265,19 +265,21 @@ void TestLimits() {
     m.NoteTitleRow(3000, true);
     m.TakeLoad(3200);
     m.NoteLoad(3200, true);
+    m.NoteWorld(2);  // the title's world stays up: the warp never starts
     Run(m, 3210, 43150, false, 1.0f);
-    Check("limit: not before 40 s", m.stage() == Stage::Loading);
+    Check("limit: not before 40 s", m.stage() == Stage::Loading && !m.LoadBusy());
     Run(m, 43161, 43300, false, 1.0f);
-    Check("limit: 40 s after the load", m.stage() == Stage::FadeIn &&
-                                            std::strcmp(m.outcome(), "the limit after the load") == 0);
-    // The hold's own limit: 60 s whatever happens.
+    Check("limit: 40 s after the load",
+          m.stage() == Stage::FadeIn &&
+              std::strcmp(m.outcome(), "the limit after the load (the load never started)") == 0);
+    // The hold's own limit: 60 s with no load queued.
     Machine n;
     n.Start(On(), true, 0);
     Run(n, 0, 59990, false, 1.0f);
     Check("hold limit: not before 60 s", n.stage() == Stage::Hold);
     Run(n, 60001, 60100, false, 1.0f);
     Check("hold limit: at 60 s", n.stage() == Stage::FadeIn &&
-                                     std::strcmp(n.outcome(), "the hold's limit (60 s)") == 0);
+                                     std::strcmp(n.outcome(), "the hold's limit (60 s, no load queued)") == 0);
     // A file's own limit.
     int bad = 0;
     Machine q;
@@ -285,6 +287,7 @@ void TestLimits() {
     q.NoteTitleRow(100, true);
     q.TakeLoad(300);
     q.NoteLoad(300, true);
+    q.NoteWorld(2);
     Run(q, 310, 10400, false, 1.0f);
     Check("limit: the file's 10 s", q.stage() == Stage::FadeIn);
 }
@@ -351,6 +354,95 @@ void TestNoFadePass() {
     Check("lift without pass: a cut", q.stage() == Stage::Done && q.cut());
 }
 
+// Ticks with the world-mode byte noted each frame, and the main view's images (`player`).
+void RunWorld(Machine& m, uint64_t from, uint64_t to, int mode, bool player, bool projection, float alpha) {
+    for (uint64_t t = from; t <= to; t += 11) {
+        m.NoteWorld(mode);
+        m.NoteImage(t, player, false);
+        m.Tick(t, projection, alpha, 0, false, true);
+    }
+}
+
+// The 17:04 run (ms since the launch): hold at 2.4 s, Continue at 33.2 s, the load queued at
+// 33.5 s, the title's world gone at 34.3 s, loading from 36.7 s, the world up and Jin's image at
+// 87.7 s (54 s after the queue). The old 60 s hold limit lifted at 62.4 s onto the loading screen.
+void TestSlowLoad() {
+    Machine m;
+    m.Start(On(), true, 2376);
+    RunWorld(m, 2376, 33200, 0, false, false, 1.0f);
+    m.NoteTitleRow(33205, true);
+    RunWorld(m, 33211, 33500, 2, false, true, 1.0f);
+    Check("slow load: the load due", m.TakeLoad(33530));
+    m.NoteLoad(33538, true);
+    RunWorld(m, 33540, 34280, 2, false, true, 1.0f);
+    Check("slow load: loading, the title's world not the load", m.stage() == Stage::Loading && !m.LoadBusy());
+    RunWorld(m, 34290, 36690, 0, false, true, 1.0f);
+    Check("slow load: the world gone is the load", m.LoadBusy());
+    RunWorld(m, 36700, 87500, 1, false, true, 1.0f);
+    Check("slow load: black at 62.4 s (the old limit)", m.stage() == Stage::Loading && m.Black(62400) == 1.0f);
+    Check("slow load: black through 87.5 s", m.stage() == Stage::Loading && m.Holding());
+    RunWorld(m, 87511, 87700, 0, false, true, 1.0f);  // the warp's last steps
+    Check("slow load: still black at the warp's end", m.stage() == Stage::Loading);
+    // The world up, Jin's image, the game's fade coming down.
+    RunWorld(m, 87711, 87900, 2, true, true, 0.5f);
+    Check("slow load: waits for the game's fade", m.stage() == Stage::Loading && !m.LoadBusy());
+    RunWorld(m, 87911, 87950, 2, true, true, 0.05f);
+    Check("slow load: ready after the load", m.stage() == Stage::Settle);
+    RunWorld(m, 87961, 88400, 2, true, true, 0.0f);
+    Check("slow load: Jin in control", m.stage() == Stage::FadeIn && std::strcmp(m.outcome(), "Jin in control") == 0);
+    Check("slow load: never lifted before the image", m.fadeAt() > m.playerAt());
+}
+
+// A load that never ends: the cap lifts 120 s after the queue, not before.
+void TestStuckLoad() {
+    Machine m;
+    m.Start(On(), true, 0);
+    m.NoteTitleRow(30000, true);
+    m.TakeLoad(30200);
+    m.NoteLoad(30200, true);
+    RunWorld(m, 30210, 150150, 1, false, true, 1.0f);
+    Check("stuck load: black until the cap", m.stage() == Stage::Loading);
+    RunWorld(m, 150200, 150300, 1, false, true, 1.0f);
+    Check("stuck load: the cap at 120 s",
+          m.stage() == Stage::FadeIn &&
+              std::strcmp(m.outcome(), "the cap (120 s after the load was queued; the load still running)") == 0);
+    // B still lifts during the load.
+    Machine n;
+    n.Start(On(), true, 0);
+    n.NoteTitleRow(1000, true);
+    n.TakeLoad(1200);
+    n.NoteLoad(1200, true);
+    RunWorld(n, 1210, 20000, 1, false, true, 1.0f);
+    for (uint64_t t = 20011; t <= 21600; t += 11) {
+        n.NoteWorld(1);
+        n.Tick(t, true, 1.0f, 20011, false, true);
+    }
+    Check("stuck load: B lifts", n.stage() == Stage::FadeIn && std::strcmp(n.outcome(), "the player held B") == 0);
+    // The world up but no ready signal (no projection): the file's limit, from the world up.
+    Machine q;
+    q.Start(On(), true, 0);
+    q.NoteTitleRow(1000, true);
+    q.TakeLoad(1200);
+    q.NoteLoad(1200, true);
+    RunWorld(q, 1210, 50000, 1, false, false, 1.0f);
+    RunWorld(q, 50011, 89900, 2, true, false, 0.0f);
+    Check("no projection: not before 40 s after the world", q.stage() == Stage::Loading);
+    RunWorld(q, 89911, 90100, 2, true, false, 0.0f);
+    Check("no projection: the limit after the world",
+          q.stage() == Stage::FadeIn &&
+              std::strcmp(q.outcome(), "the limit after the load (no ready signal since the load ran)") == 0);
+    // The byte not known: black until the player image; the cap still holds.
+    Machine u;
+    u.Start(On(), true, 0);
+    u.NoteTitleRow(1000, true);
+    u.TakeLoad(1200);
+    u.NoteLoad(1200, true);
+    Run(u, 1210, 100000, false, 1.0f);
+    Check("byte unknown: black with no player image", u.stage() == Stage::Loading && u.LoadBusy());
+    Run(u, 100011, 121300, false, 1.0f);
+    Check("byte unknown: the cap", u.stage() == Stage::FadeIn);
+}
+
 void TestQueuedFirst() {
     // The game queued the load before Continue was noted (the confirm pressed by the game itself):
     // straight to loading.
@@ -377,6 +469,8 @@ int main() {
     TestPlayerWayOut();
     TestNoFadePass();
     TestQueuedFirst();
+    TestSlowLoad();
+    TestStuckLoad();
     std::printf("seamless_boot_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
