@@ -127,6 +127,7 @@
 #include "game/Recoil.h"
 #include "game/ReinAnchor.h"
 #include "game/ReinAttachProbe.h"
+#include "game/ReinRopeProbe.h"
 #include "game/ReinFollow.h"
 #include "game/ReinMount.h"
 #include "game/RoomFollow.h"
@@ -4894,6 +4895,410 @@ void ReinAttachJin(uintptr_t job, uintptr_t joints, uint32_t count) {
     }
 }
 
+// ---------------------------------------------------------------------------------------
+// The rein rope probe (rein_rope_probe.txt, ReinRopeProbe.h; R0 of the reins work, see
+// captures/REINS-RESEARCH-2026-12-07.md section 4): the rein that is seen is its own skeleton
+// job of 13 joints at the ridden horse's root. While riding it logs that job's joints (in its
+// model space) with the horse joint nearest each and the cm to his posed palms, its parent
+// table, whether it turns with the drawn horse (FaceHorse), and for 2 s after each mount the
+// order Jin, the ridden horse and the rein are posed in, and for which eye. "try" lifts one
+// rein joint at a time. Jobs run on several threads: all of it under g_ropeMutex.
+std::atomic<bool> g_reinRope{false};
+std::mutex g_ropeMutex;
+reinrope::Plan g_ropePlan;
+constexpr uint32_t kRopeHorseMost = 160;
+struct RopeHorse {
+    uintptr_t job = 0;
+    float world[16] = {};
+    uint32_t count = 0;
+    float joints[kRopeHorseMost][3] = {};  // world cm, the game's pose (before FaceHorse)
+    float drawnHead[3] = {};               // its head (26) as drawn, after FaceHorse
+    float turn = 0.0f;                     // the drawn horse's turn from the game's, radians
+    uint64_t tick = 0;
+};
+RopeHorse g_ropeHorse;
+float g_ropePalms[2][3] = {};  // his posed palms (joints 513 and 561), world cm
+uint64_t g_ropePalmTick = 0;
+reinrope::Order g_ropeOrder;
+LARGE_INTEGER g_ropeOrderStart{};
+int g_ropeRiding = -1;
+uintptr_t g_ropeJob = 0;     // the rein's job on this ride
+uint64_t g_ropeJobTick = 0;  // its last image
+uint64_t g_ropeFirst = 0;    // first seen on this ride: the lift cycle starts here
+uint64_t g_ropeSummary = 0, g_ropeTable = 0, g_ropeTurnLog = 0, g_ropeMissLog = 0;
+int g_ropeMisses = 0;
+float g_ropeNearestMiss = 1.0e9f;
+uint32_t g_ropeImages[2] = {};  // the rein's images by eye since the last summary
+reinrope::Parents g_ropeParents;
+reinrope::Lift g_ropeLift;  // the last image's
+int g_ropeLifted = 0, g_ropeUnwritten = 0;
+
+void PollReinRopeProbe() {
+    std::string text;
+    bool on = false;
+    {
+        std::ifstream file(g_dir + L"rein_rope_probe.txt");
+        if (file) {
+            on = true;
+            text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        }
+    }
+    std::lock_guard lock(g_ropeMutex);
+    static std::string lastText;
+    static bool wasOn = false;
+    if (on == wasOn && text == lastText) {
+        return;
+    }
+    wasOn = on;
+    lastText = text;
+    reinrope::Plan plan;
+    const bool understood = reinrope::Parse(text, &plan);
+    g_ropePlan = plan;
+    g_ropeFirst = 0;  // the lift cycle starts again at the next sight of the rein
+    g_ropeLift = reinrope::Lift{};
+    g_ropeRiding = -1;
+    g_reinRope.store(on, std::memory_order_relaxed);
+    if (!on) {
+        Log("rein rope: probe off");
+    } else {
+        Log("rein rope: probe ON, %s, while riding%s", plan.what.c_str(),
+            understood ? "" : " (the file was not understood: log only)");
+    }
+}
+
+// Under g_ropeMutex: one pose for the order, and its log once the 2 s are over.
+void RopeOrderAdd(reinrope::Who who, bool right, uint64_t now) {
+    if (g_ropeOrder.Recording(now)) {
+        LARGE_INTEGER time{}, frequency{};
+        QueryPerformanceCounter(&time);
+        QueryPerformanceFrequency(&frequency);
+        g_ropeOrder.Add(who, right,
+                        static_cast<double>(time.QuadPart - g_ropeOrderStart.QuadPart) * 1000.0 /
+                            static_cast<double>(frequency.QuadPart));
+    }
+    if (!g_ropeOrder.Finish(now)) {
+        return;
+    }
+    using reinrope::Who;
+    const reinrope::Order& o = g_ropeOrder;
+    Log("rein rope: order in the 2 s after the mount: hero %d L %d R, horse %d L %d R, rein %d L "
+        "%d R; %s; the rein came after the hero's image of its own eye %d times, after the "
+        "horse's %d times",
+        o.count(Who::Hero, false), o.count(Who::Hero, true), o.count(Who::Horse, false),
+        o.count(Who::Horse, true), o.count(Who::Rein, false), o.count(Who::Rein, true),
+        o.Verdict().c_str(), o.reinAfterHero(), o.reinAfterHorse());
+    for (int from = 0; from < o.kept(); from += 12) {
+        Log("rein rope: order (eye, ms) %s", o.Sequence(from, 12).c_str());
+    }
+}
+
+// Each pose of Jin (before any edit), of the ridden horse, or of the rein: the pose order.
+// Jin's also notes the mount and the dismount.
+void ReinRopeOrder(reinrope::Who who) {
+    if (!g_reinRope.load(std::memory_order_relaxed)) {
+        return;
+    }
+    const bool right = NextImageIsRightEye();
+    const int riding = who == reinrope::Who::Hero ? HeroRiding() : -1;
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_ropeMutex);
+    if (riding >= 0 && riding != g_ropeRiding) {
+        if (riding == 1) {
+            QueryPerformanceCounter(&g_ropeOrderStart);
+            g_ropeOrder.Start(now);
+            g_ropeFirst = 0;
+            g_ropeJob = 0;
+            g_ropeMisses = 0;
+            Log("rein rope: riding: the pose order is recorded for 2 s");
+        } else if (g_ropeRiding == 1) {
+            Log("rein rope: on foot");
+        }
+        g_ropeRiding = riding;
+    }
+    RopeOrderAdd(who, right, now);
+}
+
+// The ridden horse's image: `stage` 0 every image (the order), 1 its game pose (before
+// FaceHorse), 2 its drawn head and turn (after).
+void ReinRopeHorse(uintptr_t job, uintptr_t joints, uint32_t count, int stage) {
+    if (!g_reinRope.load(std::memory_order_relaxed) || HeroRiding() != 1) {
+        return;
+    }
+    float world[16]{}, mount[3]{};
+    if (!ReadFloats(job, world, 16) || !ReadMountPosition(mount) ||
+        !(reinrope::Apart(world + 12, mount) < 150.0f)) {
+        return;  // another horse
+    }
+    if (stage == 0) {
+        ReinRopeOrder(reinrope::Who::Horse);
+        return;
+    }
+    if (count > kRopeHorseMost || count <= static_cast<uint32_t>(reinrope::kHeadJoint)) {
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    if (stage == 1) {
+        thread_local std::vector<float> m;
+        m.resize(static_cast<size_t>(count) * 16);
+        if (!ReadFloats(joints, m.data(), m.size())) {
+            return;
+        }
+        std::lock_guard lock(g_ropeMutex);
+        g_ropeHorse.job = job;
+        std::memcpy(g_ropeHorse.world, world, sizeof(world));
+        g_ropeHorse.count = count;
+        for (uint32_t j = 0; j < count; ++j) {
+            ModelToWorld(world, m.data() + j * 16 + 12, g_ropeHorse.joints[j]);
+        }
+        std::memcpy(g_ropeHorse.drawnHead, g_ropeHorse.joints[reinrope::kHeadJoint],
+                    sizeof(g_ropeHorse.drawnHead));
+        g_ropeHorse.turn = 0.0f;
+        g_ropeHorse.tick = now;
+        return;
+    }
+    float head[3]{}, saddle[3]{}, headAt[3]{}, saddleAt[3]{};
+    if (!ReadFloats(joints + reinrope::kHeadJoint * 0x40 + 0x30, head, 3) ||
+        !ReadFloats(joints + reinrope::kSaddleJoint * 0x40 + 0x30, saddle, 3)) {
+        return;
+    }
+    ModelToWorld(world, head, headAt);
+    ModelToWorld(world, saddle, saddleAt);
+    std::lock_guard lock(g_ropeMutex);
+    if (g_ropeHorse.job != job || now - g_ropeHorse.tick > 100) {
+        return;
+    }
+    const float* before = g_ropeHorse.joints[reinrope::kHeadJoint];
+    const float* seat = g_ropeHorse.joints[reinrope::kSaddleJoint];
+    std::memcpy(g_ropeHorse.drawnHead, headAt, sizeof(headAt));
+    g_ropeHorse.turn = reinrope::Wrap(std::atan2(headAt[1] - saddleAt[1], headAt[0] - saddleAt[0]) -
+                                      std::atan2(before[1] - seat[1], before[0] - seat[0]));
+}
+
+// His posed palms, after his arms are posed (PoseJinArms).
+void ReinRopeJin(uintptr_t job, uintptr_t joints, uint32_t count) {
+    if (!g_reinRope.load(std::memory_order_relaxed) || count != kHeroJoints) {
+        return;
+    }
+    float world[16]{}, hand[2][16]{};
+    if (!ReadFloats(job, world, 16) || !ReadFloats(joints + 513 * 64, hand[0], 16) ||
+        !ReadFloats(joints + 561 * 64, hand[1], 16)) {
+        return;
+    }
+    std::lock_guard lock(g_ropeMutex);
+    for (int side = 0; side < 2; ++side) {
+        ModelToWorld(world, hand[side] + 12, g_ropePalms[side]);
+    }
+    g_ropePalmTick = GetTickCount64();
+}
+
+// Under g_ropeMutex: the rein's parent table, [job+0xB0] with [job+0xF4] entries (int32, or
+// int16), and the skeleton at [job+0x100], once a ride.
+void RopeParents(uintptr_t job) {
+    uintptr_t table = 0, skeleton = 0;
+    uint32_t n = 0;
+    ReadPointer(job + 0xB0, &table);
+    ReadBytes(job + 0xF4, &n, sizeof(n));
+    ReadPointer(job + 0x100, &skeleton);
+    const int entries = n >= 2 && n <= static_cast<uint32_t>(reinrope::Parents::kMost)
+                            ? static_cast<int>(n)
+                            : static_cast<int>(reinrope::kJoints);
+    reinrope::Parents p;
+    int width = 0;
+    if (table) {
+        int32_t wide[reinrope::Parents::kMost]{};
+        int16_t narrow[reinrope::Parents::kMost]{};
+        if (ReadBytes(table, wide, static_cast<size_t>(entries) * 4)) {
+            p = reinrope::CheckParents(wide, entries);
+            width = 32;
+        }
+        if (!p.valid && ReadBytes(table, narrow, static_cast<size_t>(entries) * 2)) {
+            for (int i = 0; i < entries; ++i) {
+                wide[i] = narrow[i];
+            }
+            p = reinrope::CheckParents(wide, entries);
+            width = 16;
+        }
+    }
+    g_ropeParents = p;
+    if (p.valid) {
+        Log("rein rope: parents [%s] (int%d at %llX, %u entries at +0xF4, %d roots, %d after "
+            "their child; skeleton %llX)",
+            reinrope::ParentsText(p).c_str(), width, static_cast<unsigned long long>(table), n,
+            p.roots, p.outOfOrder, static_cast<unsigned long long>(skeleton));
+        return;
+    }
+    uint32_t words[8]{};
+    if (table) {
+        ReadBytes(table, words, sizeof(words));
+    }
+    Log("rein rope: parents not found (table %llX, %u entries at +0xF4, skeleton %llX; the "
+        "table's first words %08X %08X %08X %08X %08X %08X %08X %08X)",
+        static_cast<unsigned long long>(table), n, static_cast<unsigned long long>(skeleton),
+        words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7]);
+}
+
+// Under g_ropeMutex: the rein's joints, one line each.
+void RopeTable(uintptr_t job, const float world[16], const float* m, const float pos[][3],
+               float apart, bool palms) {
+    const float vsHorse = reinrope::Wrap(reinrope::Yaw(world) - reinrope::Yaw(g_ropeHorse.world));
+    Log("rein rope: job %llX %u joints, world %.1f cm from the ridden horse's, rigid=%d, turned "
+        "%.1f deg from it; joints in its model space (cm), the nearest horse joint (the game's "
+        "pose), the cm to the horse's head (j26) and to his posed palms%s:",
+        static_cast<unsigned long long>(job), reinrope::kJoints, apart,
+        nativesword::Rigid(world) ? 1 : 0, vsHorse * 57.2957795f,
+        palms ? "" : " (his palms not seen: -1)");
+    for (uint32_t j = 0; j < reinrope::kJoints; ++j) {
+        const float* p = m + j * 16;
+        int from = static_cast<int>(j) - 1;
+        if (g_ropeParents.valid && static_cast<int>(j) < g_ropeParents.count) {
+            from = g_ropeParents.parent[j];
+        }
+        const float origin[3] = {0.0f, 0.0f, 0.0f};
+        const float* other = from >= 0 && from < static_cast<int>(reinrope::kJoints)
+                                 ? m + from * 16 + 12
+                                 : origin;
+        float horseCm = 0.0f;
+        const int horse = reinrope::Nearest(&g_ropeHorse.joints[0][0], 3,
+                                            static_cast<int>(g_ropeHorse.count), pos[j], &horseCm);
+        Log("rein rope:   j%u at (%.1f %.1f %.1f) X(%.2f %.2f %.2f) seg %.1f cm from j%d; horse "
+            "j%d %.1f cm, head %.0f cm; L palm %.1f, R palm %.1f cm",
+            j, p[12], p[13], p[14], p[0], p[1], p[2], reinrope::Apart(p + 12, other), from, horse,
+            horseCm, reinrope::Apart(pos[j], g_ropeHorse.joints[reinrope::kHeadJoint]),
+            palms ? reinrope::Apart(pos[j], g_ropePalms[0]) : -1.0f,
+            palms ? reinrope::Apart(pos[j], g_ropePalms[1]) : -1.0f);
+    }
+}
+
+// Every skeleton job but Jin's and a known horse's (OnModelPoseDone): the rein's, on the
+// ridden horse.
+void ReinRopeJob(uintptr_t job, uintptr_t joints) {
+    if (!g_reinRope.load(std::memory_order_relaxed)) {
+        return;
+    }
+    uintptr_t countField = 0;
+    if (!ReadPointer(job + kJobCount, &countField) ||
+        static_cast<uint32_t>(countField) != reinrope::kJoints || HeroRiding() != 1) {
+        return;
+    }
+    float world[16]{};
+    float m[reinrope::kJoints * 16];
+    if (!ReadFloats(job, world, 16) || !ReadFloats(joints, m, reinrope::kJoints * 16)) {
+        return;
+    }
+    const bool right = NextImageIsRightEye();
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_ropeMutex);
+    if (!g_ropeHorse.tick || now - g_ropeHorse.tick > 200) {
+        return;
+    }
+    if (g_ropeJob && g_ropeJob != job && now - g_ropeJobTick <= 1000) {
+        return;  // this ride's rein is another job
+    }
+    const float apart = reinrope::Apart(world + 12, g_ropeHorse.world + 12);
+    if (!reinrope::IsRopeJob(reinrope::kJoints, apart)) {
+        g_ropeNearestMiss = std::fmin(g_ropeNearestMiss, apart);
+        if (!g_ropeJob && g_ropeMisses < 10 && now - g_ropeMissLog >= 2000) {
+            g_ropeMissLog = now;
+            ++g_ropeMisses;
+            Log("rein rope: no 13-joint job on the ridden horse yet (within %.0f cm); the "
+                "nearest was %.0f cm away",
+                reinrope::kOnHorseCm, g_ropeNearestMiss);
+            g_ropeNearestMiss = 1.0e9f;
+        }
+        return;
+    }
+    if (g_ropeJob != job) {
+        g_ropeJob = job;
+        g_ropeFirst = 0;
+    }
+    g_ropeJobTick = now;
+    RopeOrderAdd(reinrope::Who::Rein, right, now);
+    ++g_ropeImages[right ? 1 : 0];
+    float pos[reinrope::kJoints][3];
+    for (uint32_t j = 0; j < reinrope::kJoints; ++j) {
+        ModelToWorld(world, m + j * 16 + 12, pos[j]);
+    }
+    const bool palms = g_ropePalmTick != 0 && now - g_ropePalmTick <= 200;
+    if (g_ropeFirst == 0) {
+        g_ropeFirst = now;
+        g_ropeSummary = now;
+        g_ropeTable = now;
+        g_ropeImages[0] = g_ropeImages[1] = 0;
+        RopeParents(job);
+        RopeTable(job, world, m, pos, apart, palms);
+    } else if (now - g_ropeTable >= reinrope::kTableMs) {
+        g_ropeTable = now;
+        RopeTable(job, world, m, pos, apart, palms);
+    }
+    if (now - g_ropeSummary >= reinrope::kSummaryMs) {
+        float lCm = -1.0f, rCm = -1.0f, headCm = 0.0f, nextCm = 0.0f;
+        const int l = palms ? reinrope::Nearest(&pos[0][0], 3, reinrope::kJoints, g_ropePalms[0], &lCm) : -1;
+        const int r = palms ? reinrope::Nearest(&pos[0][0], 3, reinrope::kJoints, g_ropePalms[1], &rCm) : -1;
+        const float* head = g_ropeHorse.joints[reinrope::kHeadJoint];
+        const int bit = reinrope::Nearest(&pos[0][0], 3, reinrope::kJoints, head, &headCm);
+        int next = -1;
+        for (int j = 0; j < static_cast<int>(reinrope::kJoints); ++j) {
+            const float d = reinrope::Apart(pos[j], head);
+            if (j != bit && (next < 0 || d < nextCm)) {
+                next = j;
+                nextCm = d;
+            }
+        }
+        Log("rein rope: job %llX %.1f cm from the horse; %u images in %.1f s (L %u, R %u); his "
+            "L palm nearest j%d %.1f cm, R palm j%d %.1f cm; the horse's head nearest j%d %.0f "
+            "cm, then j%d %.0f cm",
+            static_cast<unsigned long long>(job), apart, g_ropeImages[0] + g_ropeImages[1],
+            static_cast<double>(now - g_ropeSummary) / 1000.0, g_ropeImages[0], g_ropeImages[1],
+            l, lCm, r, rCm, bit, headCm, next, nextCm);
+        g_ropeSummary = now;
+        g_ropeImages[0] = g_ropeImages[1] = 0;
+    }
+    // FaceHorse turns the drawn horse's joints while it backs up: does the rein turn too?
+    const float turn = g_ropeHorse.turn;
+    if (std::fabs(turn) > 0.0175f && now - g_ropeTurnLog >= 1000) {
+        g_ropeTurnLog = now;
+        const float yaw = reinrope::Yaw(world), horseYaw = reinrope::Yaw(g_ropeHorse.world);
+        float gameCm = 0.0f;
+        const int bit = reinrope::Nearest(&pos[0][0], 3, reinrope::kJoints,
+                                          g_ropeHorse.joints[reinrope::kHeadJoint], &gameCm);
+        Log("rein rope: the drawn horse is turned %.0f deg (FaceHorse); the rein's world is %.0f "
+            "deg from the drawn horse's and %.0f from the game's; its j%d, nearest the head, is "
+            "%.1f cm from the drawn head and %.1f from the game's",
+            turn * 57.2957795f, reinrope::Wrap(yaw - horseYaw - turn) * 57.2957795f,
+            reinrope::Wrap(yaw - horseYaw) * 57.2957795f, bit,
+            bit >= 0 ? reinrope::Apart(pos[bit], g_ropeHorse.drawnHead) : -1.0f, gameCm);
+    }
+    // "try": one joint lifted at a time, 3 s on and 3 s off.
+    const reinrope::Lift lift = reinrope::LiftAt(g_ropePlan, now - g_ropeFirst);
+    if (lift.joint < 0) {
+        return;
+    }
+    if (lift.on && (!g_ropeLift.on || lift.cycle != g_ropeLift.cycle)) {
+        Log("rein rope: TRY lift j%d by %.0f cm for 3 s (cycle %u, %.1f s after the rein was "
+            "first seen on this ride)",
+            lift.joint, reinrope::kLiftCm, lift.cycle,
+            static_cast<double>(now - g_ropeFirst) / 1000.0);
+        g_ropeLifted = g_ropeUnwritten = 0;
+    } else if (!lift.on && g_ropeLift.on) {
+        Log("rein rope: OFF j%d (lifted in %d images, %d not written)", g_ropeLift.joint,
+            g_ropeLifted, g_ropeUnwritten);
+    }
+    if (lift.on && lift.joint < static_cast<int>(reinrope::kJoints)) {
+        float up[3];
+        reinrope::UpInModel(world, reinrope::kLiftCm, up);
+        float* p = m + lift.joint * 16;
+        p[12] += up[0];
+        p[13] += up[1];
+        p[14] += up[2];
+        if (WriteJoint(joints, static_cast<uint32_t>(lift.joint), p)) {
+            ++g_ropeLifted;
+        } else {
+            ++g_ropeUnwritten;
+        }
+    }
+    g_ropeLift = lift;
+}
+
 // Returns what the sword does, and joint 592 in `scabbard`. Nothing if it stops early.
 // `before` is his own pose, before any edit (for his hands on the reins).
 // ---------------------------------------------------------------------------------------
@@ -7432,6 +7837,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     ProbeReinJoints(joints, count, true);
     ReinBisect(joints, count, false);
     ReinAttachJin(job, joints, count);  // rein_attach_probe.txt
+    ReinRopeJin(job, joints, count);    // rein_rope_probe.txt: his posed palms
 
     static std::atomic<uint64_t> lastLog{0};
     const uint64_t now = GetTickCount64();
@@ -8161,9 +8567,12 @@ void OnHorsePoseDone(uintptr_t job, uintptr_t output, uintptr_t joints) {
     if (count < 20 || count > kHeroJoints) {
         return;
     }
+    ReinRopeHorse(job, joints, count, 0);  // rein_rope_probe.txt: the pose order
     const bool wanted = HorseHoldWanted();
     if (!ReuseLeftPose(g_heldHorse, job, output, joints, count, wanted)) {
+        ReinRopeHorse(job, joints, count, 1);  // its game pose
         FaceHorse(job, joints, count);
+        ReinRopeHorse(job, joints, count, 2);  // and as drawn
         NoteReinEnds(job, joints, count);  // the reins' ends, for his hands on them
         PinReinsToHands(joints, count);    // and then to his hands (ReinFollow.h)
         ReinBisect(joints, count, true);
@@ -9497,6 +9906,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     if (!IsHeroOutput(output)) {
         deathprobe::OnPoseJob(job, joints, output);  // death_probe.txt: a traced corpse's job
         ReinAttachJob(job, joints);  // rein_attach_probe.txt
+        ReinRopeJob(job, joints);    // rein_rope_probe.txt: the rein's own skeleton
         WatchBowJob(job, joints);  // vr_bow.txt: the bow's own skeleton, while it is out
         return;
     }
@@ -9510,6 +9920,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         return;
     }
     NoteHeroRig(count, herorig::Verdict::Grown);
+    ReinRopeOrder(reinrope::Who::Hero);  // rein_rope_probe.txt: the pose order
     g_foreignHeadTick.store(0, std::memory_order_relaxed);
     PublishHeadOffset(job, joints);  // before any edit
     const int poseTest = g_poseTest.load(std::memory_order_relaxed);
@@ -18315,6 +18726,8 @@ void ControlThread() {
         }
         // rein_attach_probe.txt: what holds the rein's hand end (ReinAttachProbe.h).
         PollReinAttachProbe();
+        // rein_rope_probe.txt: the rein's own 13-joint skeleton (ReinRopeProbe.h).
+        PollReinRopeProbe();
         // open_hand.txt opens his empty hands.
         const bool openHand = GetFileAttributesW((g_dir + L"open_hand.txt").c_str()) !=
                               INVALID_FILE_ATTRIBUTES;

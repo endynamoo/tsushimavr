@@ -273,6 +273,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"proxy_arms_rest.txt", L"proxy_body.txt", L"proxy_render.txt", L"react_browse.txt",
         L"bow_bend.txt", L"calibrate_now.txt", L"calibrated_this_start.txt", L"handover_early.txt", L"handover_late.txt", L"rein_bisect.txt",
         L"rein_attach_probe.txt",  // what holds the rein's hand end (ReinAttachProbe.h)
+        L"rein_rope_probe.txt",  // the rein's own 13-joint skeleton, and its lift test (ReinRopeProbe.h)
         L"blade_layers.txt",  // what the drawn katana stops at, and its probe (docs/BLADE-TREES.md)
         L"prayer_pose.txt",  // the VR menu's prayer pose: where the hands go (PrayerPose.h)
         L"eye_tag.txt",
