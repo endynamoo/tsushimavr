@@ -6,6 +6,10 @@
 
 **Rolling alpha: v0.1.422** · Total working hours: **99** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
+**▶ Watch the dev clips and Shorts on YouTube: [@sudosecretformula](https://www.youtube.com/@sudosecretformula)**
+
+**🔬 How this is built:** an AI research effort to find the edge of what is possible: [AI Research Notes](docs/AI-RESEARCH.md)
+
 > ### 🔀 Looking for VR in the original Ghost of Tsushima? Use GoTVR.
 >
 > **[GoTVR by YouBungy](https://github.com/YouBungy/GhostofTsushimaVR)** is a 6DoF, motion-controlled VR mod for Ghost of Tsushima: Director's Cut. It covers the game you know: the story, the open world and the combat, in VR. **If you want to play vanilla Ghost of Tsushima in VR, that's the mod for you.** Go give it a star and support it. Their README credits our collision code, and we're glad to share it.
@@ -446,6 +450,10 @@ Our code is MIT (see [LICENSE](LICENSE)). We adapt MIT-licensed work from:
   pattern-scan methodology (MIT).
 - [cursey/safetyhook](https://github.com/cursey/safetyhook) — hooking (BSL-1.0).
 - [Khronos OpenXR-SDK-Source](https://github.com/KhronosGroup/OpenXR-SDK-Source) (Apache-2.0).
+
+**Clean-room research reference:** [YouBungy/GhostofTsushimaVR](https://github.com/YouBungy/GhostofTsushimaVR)
+(GoTVR). Findings were documented as a written specification and re-implemented
+independently; no code was taken.
 
 GPL projects (OFXR-Bridge, 3Dmigoto, VRto3D) are **reference only** — no code is copied.
 See [docs/RESEARCH.md](docs/RESEARCH.md) for the full license matrix.
