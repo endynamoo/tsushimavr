@@ -17,6 +17,7 @@
 #include "game/ContactSparks.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/Mushin.h"
+#include "game/MushinGame.h"
 #include "game/NativeDrop.h"
 #include "game/RealHit.h"
 #include "game/Recoil.h"
@@ -571,9 +572,25 @@ void NoteEarly(uintptr_t owner, double now) {
     }
 }
 
+// Mushin's focus: LB is not pressed for the game (Press), said at most every 2 s.
+double g_mushinNoPressLog = -10.0;
+
 // game_parry.txt: the blade is set to meet this weapon's open attack, so press LB once for it.
 void Press(Weapon* weapon, uintptr_t owner, double now) {
     if (!g_gameParry.load(std::memory_order_relaxed)) {
+        return;
+    }
+    // Not in Mushin's focus (the owner after bout 220: "it kept trying to lock me in this
+    // blocking animation"): LB makes the attack the game's block, whose paired reaction takes
+    // Jin's body (9 Blocked, 0.27 to 0.42 s each, bout 220 20:57:32 to :34). The blade's meeting
+    // is the mod's own block instead (Meets: no animation of Jin's). `strike dive|x`: as before.
+    if (mushin::Active() && mushin::StrikeMoveNow() == mushin::StrikeMove::Own) {
+        if (now - g_mushinNoPressLog >= 2.0) {
+            g_mushinNoPressLog = now;
+            Log("parry: in %s's focus no LB for the game against %llX: the game's block is a "
+                "paired animation that takes Jin's body; the mod's own block meets it",
+                mushin::kName, static_cast<unsigned long long>(owner));
+        }
         return;
     }
     // Before the dodge and slow motion below, so a press that was never used does not

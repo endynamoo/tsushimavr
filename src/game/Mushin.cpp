@@ -49,7 +49,8 @@ std::atomic<bool> g_kickCounts{false};
 std::atomic<uint64_t> g_tick{0};
 std::atomic<bool> g_struck{false};       // NoteStrike, for the next Drive
 std::atomic<uintptr_t> g_dashTarget{0};  // TakeDashTarget
-std::atomic<bool> g_dive{true};          // "strike dive|x"
+std::atomic<bool> g_dive{false};         // "strike dive"
+std::atomic<int> g_strikeMove{static_cast<int>(StrikeMove::Own)};  // "strike own|dive|x"
 std::atomic<uint64_t> g_diveKey{kDiveAsk};
 std::atomic<float> g_stretch{1.0f};      // MoveStretchNow
 std::mutex g_struckLock;
@@ -467,6 +468,7 @@ void SetSettings(bool exists, const std::string& text) {
     g_tag.store(s.tag, std::memory_order_relaxed);
     g_dash.store(s.dash, std::memory_order_relaxed);
     g_dive.store(s.strike == StrikeMove::Dive, std::memory_order_relaxed);
+    g_strikeMove.store(static_cast<int>(s.strike), std::memory_order_relaxed);
     g_diveKey.store(s.diveKey, std::memory_order_relaxed);
     g_jinShare.store(s.on ? s.jin : 0.0f, std::memory_order_relaxed);
     g_wind.store(s.wind, std::memory_order_relaxed);
@@ -505,10 +507,17 @@ void SetSettings(bool exists, const std::string& text) {
             s.damage, s.reach / 100.0f, s.tag ? ", an extra tag on its hit" : "",
             s.resolveProbe ? "; the Resolve probe logs each heal (D-pad down)" : "",
             s.jin * 100.0f, s.wind, s.lightning, s.lightningEvery);
-        if (s.on && s.dash) {
-            Log("%s: mushin.txt: the strike's move is %s%s (strike dive|x; the dive asks %016llX, "
-                "reason %d (by its key) then %d (the perfect dodge's), and Jin's move %016llX "
-                "should start; X if the game does not start it)",
+        if (s.on && s.strike == StrikeMove::Own) {
+            Log("%s: mushin.txt: the strike is %s: %s; no game animation takes Jin's body in the "
+                "focus (no game move, finisher or paired reaction; strike dive|x brings the "
+                "game's move back)",
+                kName, StrikeMoveName(s.strike),
+                s.dash ? "the mod pulls Jin to him and hits as he arrives"
+                       : "the blade's own hit (nodash)");
+        } else if (s.on && s.dash) {
+            Log("%s: mushin.txt: the strike's move is %s%s (strike own|dive|x; the dive asks "
+                "%016llX, reason %d (by its key) then %d (the perfect dodge's), and Jin's move "
+                "%016llX should start; X if the game does not start it)",
                 kName, StrikeMoveName(s.strike), s.diveKey != kDiveAsk ? ", its key from dive key" : "",
                 static_cast<unsigned long long>(s.diveKey), kDiveReason, kDiveReasonDodge,
                 static_cast<unsigned long long>(kDiveMove));
@@ -726,6 +735,18 @@ void Drive(uintptr_t base, const Hands& hands) {
             kName, out.byStick ? "the left stick pushed up" : "L3", s.slow, s.timeMs / 1000.0,
             cost, s.dash ? " dashes to the nearest enemy in front" : "");
         gamesound::PlayFocusStart();  // the perfect parry's slowed sound (GameSound.h)
+        // No game animation in the focus (Mushin.h, the owner after bout 220): a block of the
+        // mod's that still holds LB for the game (BlockHit.cpp Press, 1.6 s) would make an
+        // enemy's attack the game's block, its paired reaction on Jin. Let go of it now; in the
+        // focus the blade's blocks are the mod's own (no LB).
+        if (s.strike == StrikeMove::Own) {
+            if (const unsigned long long held = input::LeftShoulderHoldLeft(); held > 0) {
+                input::ReleaseThenHoldLeftShoulder(40, 0);
+                Log("%s: the mod's LB for the game let go (%llu ms of its hold were left): no "
+                    "game block (a paired animation) takes Jin's body in the focus",
+                    kName, held);
+            }
+        }
         WindBurst(g_wind.load(std::memory_order_relaxed));  // the effects' start
     }
     if (out.refused != Refuse::None) {
@@ -840,12 +861,16 @@ bool DashOn() { return g_dash.load(std::memory_order_relaxed); }
 
 bool StrikeArmed() { return g_armed.load(std::memory_order_relaxed) && Fresh(); }
 
-void NoteStrike(uintptr_t target) {
+StrikeMove StrikeMoveNow() {
+    return static_cast<StrikeMove>(g_strikeMove.load(std::memory_order_relaxed));
+}
+
+void NoteStrike(uintptr_t target, bool toGame) {
     g_armed.store(false, std::memory_order_relaxed);
     g_struck.store(true, std::memory_order_relaxed);
     g_dashTarget.store(0, std::memory_order_relaxed);
-    Log("%s: the strike goes to the game on %llX: time stays slowed until it is over", kName,
-        static_cast<unsigned long long>(target));
+    Log("%s: the strike %s on %llX: time stays slowed until it is over", kName,
+        toGame ? "goes to the game" : "is the mod's own", static_cast<unsigned long long>(target));
 }
 
 bool DiveOn() { return g_dive.load(std::memory_order_relaxed); }

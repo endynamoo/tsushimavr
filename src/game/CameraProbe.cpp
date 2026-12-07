@@ -1832,7 +1832,11 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             heldOwn = movesFree ? finisher.control() : 1.0f;
             if (finisher.finishing() != wasFinishing) {
                 Log("finisher: %s", !finisher.finishing() ? "END"
-                                    : pairHolds ? "START, the game has his body (a pair of ours)"
+                                    : pairHolds && arbiter::PairIsOurs()
+                                        ? "START, the game has his body (a pair of ours)"
+                                    : pairHolds ? "START, the game has his body (the game's own "
+                                                  "block or parry of an enemy's attack: its "
+                                                  "pair, not ours; its cause in 'combat: body:')"
                                                 : "START, the game has his body");
             }
             heldControl =

@@ -1339,7 +1339,10 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
     arbiter::NoteAnnounced(told);
     for (int i = 0; i < count; ++i) {
         const uintptr_t foe = toward[i].foe;
-        PlayReaction(foe, jin);
+        // pair_react.txt's captured block is a pair with Jin: none in Mushin (after bout 220).
+        if (!mushin::Active()) {
+            PlayReaction(foe, jin);
+        }
         PlaySolo(foe);
         // Once per swing, as X announces its attack once (bout 74: a warning every 350 ms of a
         // swing, every answer "no reaction", and their state machine "grinding").
@@ -2618,8 +2621,15 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         if (enemies::HordeBigBattle() && !mushin::Active() && !standoff::DashChainOn()) {
             hit.amount /= enemies::kHordeTough;
         }
-        // Mushin: every real hit in the focus does `damage` times (Mushin.h FocusAmount).
-        if (mushin::Active() || standoff::DashChainOn()) {
+        // Mushin: every real hit in the focus does `damage` times (Mushin.h FocusAmount), and
+        // since bout 220 at least the strike's `damage` times the weapon's, a kill when it
+        // suffices (MushinHitAmount): each swing that connects is the strike's own hit.
+        if (mushin::Active()) {
+            const float was = hit.amount;
+            hit.amount = mushin::MushinHitAmount(hit.amount, plain, g_before, mushin::Damage());
+            Log("damage: %s's focus: %.1f (was %.1f; at least %.1f times the weapon's %.0f)",
+                mushin::kName, hit.amount, was, mushin::Damage(), plain);
+        } else if (standoff::DashChainOn()) {
             const float was = hit.amount;
             hit.amount = mushin::FocusAmount(hit.amount, true, mushin::Damage());
             Log("damage: %s's focus: %.1f (was %.1f)", mushin::kName, hit.amount, was);
@@ -2645,7 +2655,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         return false;
     }
     // Mushin: the first hit in the focus is its strike (when the draw-cut found no enemy in
-    // front for the dash, or the blade got there first): the game's move, always landing.
+    // front for the dash, or the blade got there first): the mod's own hit since bout 220 (the
+    // game's move with `strike dive|x`), always landing.
     if (mushin::StrikeArmed() && !suffering) {
         hit.extraTag = mushin::StrikeTag() ? mushin::StrikeTag() : hit.extraTag;
         MushinStrike(target, &hit, plain, "the blade's own hit");
@@ -2692,11 +2703,17 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // every finisher away. The game assassinates when Jin sneaks: only while crouched.
     const bool unaware = !TantoInHand() && g_crouched.load(std::memory_order_relaxed) &&
                          !debugtools::InFight(target);
+    // Mushin (the owner after bout 220: "keep slicing through the enemy without getting locked
+    // into an animation or a finisher"): no game move at all in the focus, the end of a downed
+    // enemy's suffering included (inFocus above leaves it out); `strike dive|x` as before.
+    const bool mushinOwn =
+        mushin::Active() && mushin::StrikeMoveNow() == mushin::StrikeMove::Own;
     if (unaware && g_finishers.load(std::memory_order_relaxed)) {
         Log("finisher: %llX is not in a fight (unaware): no game move, so no assassination "
             "with the katana; the player's own hit", static_cast<unsigned long long>(target));
     }
-    bool chosen = !inFocus && !unaware && g_finishers.load(std::memory_order_relaxed) &&
+    bool chosen = !inFocus && !mushinOwn && !unaware &&
+                  g_finishers.load(std::memory_order_relaxed) &&
                   tanto::AllowsGameMove(TantoInHand()) &&
                   gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
                                    thrust, guardBroken, gameKills, &kind, suffering);
@@ -2729,7 +2746,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             gamemove::kLetGoForXMs);
     }
     if (suffering && !chosen) {
-        Why("a downed enemy: finishers.txt is off, so nothing ends his suffering", target, vtable);
+        Why(mushinOwn ? "a downed enemy in Mushin: ending his suffering is the game's move, and "
+                        "in the focus Jin keeps his body"
+                      : "a downed enemy: finishers.txt is off, so nothing ends his suffering",
+            target, vtable);
         return false;
     }
     if (chosen) {
@@ -2785,25 +2805,39 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     return true;
 }
 
-// Mushin's strike on `target` (Mushin.h PlanStrike): his health lowered so that the game's X
-// does `damage` times the weapon's (`plain`), X aimed at him and Jin handed to the game's move
-// (GameMove.h Kind::Mushin: the pull is the dash), and `fallback`, if known, made if X does not
-// land: it always lands. "nodash" in mushin.txt: the player's own hit at that damage instead.
+// Mushin's strike on `target` by the blade's own hit (`fallback`, Mushin.h RouteStrike): the
+// mod's own hit, now, at Mushin's damage (MushinHitAmount: at least `damage` times the weapon's
+// `plain`, a kill when it suffices), through his guard; Jin keeps his body (the owner after bout
+// 220: "keep slicing through the enemy without getting locked into an animation or a
+// finisher"). With `strike dive|x` (as until bout 220): his health lowered so that the game's X
+// does `damage` times the weapon's, X aimed at him and Jin handed to the game's move (GameMove.h
+// Kind::Mushin: the pull is the dash), and `fallback`, if known, made if X does not land.
 void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char* how) {
     const float health = Health(target);
     const mushin::StrikePlan plan = mushin::PlanStrike(plain, health, mushin::Damage());
-    mushin::NoteStrike(target);
-    if (!mushin::DashOn()) {
+    const mushin::StrikeRoute route =
+        mushin::RouteStrike(mushin::StrikeMoveNow(), mushin::DashOn(), false);
+    mushin::NoteStrike(target, route == mushin::StrikeRoute::GameMove);
+    if (route != mushin::StrikeRoute::GameMove) {
         if (fallback) {
             Hit hit = *fallback;
-            hit.amount = plan.amount;
+            hit.amount = std::fmax(hit.amount,
+                                   mushin::MushinHitAmount(plain, plain, health, mushin::Damage()));
             hit.throughGuard = true;
             const bool made = MakeHit(hit);
-            Log("%s: STRIKE (%s, nodash): the player's own hit on %llX, %.1f into %.2f health%s",
-                mushin::kName, how, static_cast<unsigned long long>(target), plan.amount, health,
-                made ? "" : ": FAILED");
-            arbiter::NoteHit();
-            FeelHit(plan.amount, health);
+            const bool kills = made && !(health > hit.amount);
+            mushin::NoteStruck(target, kills);
+            Log("%s: STRIKE (%s) on %llX: the mod's own hit, Jin keeps his body (no game move, "
+                "finisher or pair): %.1f damage (at least %.1f times the weapon's %.1f) into "
+                "%.2f health through his guard: %s%s",
+                mushin::kName, how, static_cast<unsigned long long>(target), hit.amount,
+                mushin::Damage(), plain, health, kills ? "a kill" : "not a kill",
+                made ? "" : ": the hit FAILED");
+            if (made) {
+                mushin::NoteDashStrike(target, "Mushin's strike");  // the effects' hook
+                arbiter::NoteHit();
+                FeelHit(hit.amount, health);
+            }
         }
         return;
     }
@@ -2946,6 +2980,20 @@ bool Strikable(uintptr_t target) {
 constexpr ULONGLONG kMushinDashMs = 700;
 ULONGLONG g_mushinDashAt = 0;
 
+// Mushin's own dash (Mushin.h StrikeRoute::OwnDash, after bout 220): the camera update's own.
+// Jin alone is pulled to him (roommove::SetDash, as the standoff's dash chain), and the mod's own
+// hit is made as he arrives (StepOwnDash); no game move, so Jin's body stays the player's.
+struct OwnDash {
+    uintptr_t target = 0;
+    ULONGLONG at = 0;
+    bool live = false;
+    const char* why = nullptr;  // why no hit could be made yet
+};
+OwnDash g_ownDash;
+std::atomic<bool> g_ownDashBusy{false};  // MushinStrikeBusy, for the pose job
+
+float ApartOnGround(uintptr_t jin, uintptr_t target);
+
 void DashStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target) {
     if (!mushin::StrikeArmed() || !Strikable(target) || LifeOf(target) != 0) {
         Log("%s: the dash's target %llX is gone, not a person, dead, dying or an ally: no strike",
@@ -2956,6 +3004,31 @@ void DashStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target) {
     float plain = 25.0f;
     const char* why = RayHitOn(jin, ignore, target, &hit, &plain);
     const bool known = why == nullptr;
+    const mushin::StrikeRoute route =
+        mushin::RouteStrike(mushin::StrikeMoveNow(), mushin::DashOn(), true);
+    if (route == mushin::StrikeRoute::OwnDash) {
+        const float health = Health(target);
+        const float amount = mushin::MushinHitAmount(plain, plain, health, mushin::Damage());
+        mushin::NoteStrike(target, false);
+        mushin::NoteStruck(target, !(health > amount));
+        roommove::NoteFoe(target);
+        roommove::SetDash(target);  // to his centre, fast; let go as the hit is made
+        g_ownDash = OwnDash{};
+        g_ownDash.target = target;
+        g_ownDash.at = GetTickCount64();
+        g_ownDash.live = true;
+        g_ownDashBusy.store(true, std::memory_order_relaxed);
+        Log("%s: STRIKE (the draw-cut's dash) on %llX, %.1f m away: the mod's own dash (Jin pulled "
+            "to him, no game move) and the mod's own hit as he arrives, Jin keeps his body: %.1f "
+            "damage (%.1f times the weapon's %.1f) into %.2f health: %s",
+            mushin::kName, static_cast<unsigned long long>(target),
+            ApartOnGround(jin, target) / 100.0f, amount, mushin::Damage(), plain, health,
+            !(health > amount) ? "a kill" : "not a kill");
+        return;
+    }
+    if (route != mushin::StrikeRoute::GameMove) {
+        return;  // a draw-cut with no dash (nodash): the blade's own hit is the strike
+    }
     if (!known) {
         Log("%s: the dash's fallback hit on %llX: %s (X still goes)", mushin::kName,
             static_cast<unsigned long long>(target), why);
@@ -3092,6 +3165,82 @@ void ChainDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
         roommove::SetDash(0);
         d.live = false;
     }
+}
+
+void EndOwnDash() {
+    g_ownDash.live = false;
+    g_ownDashBusy.store(false, std::memory_order_relaxed);
+    if (!g_chainDash.live) roommove::SetDash(0);
+}
+
+void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
+    OwnDash& d = g_ownDash;
+    if (!d.live) {
+        return;
+    }
+    const uintptr_t target = d.target;
+    const uint64_t since = now - d.at;
+    if (dead) {
+        Log("%s: STRIKE on %llX: MISSED, Jin died", mushin::kName,
+            static_cast<unsigned long long>(target));
+        EndOwnDash();
+        return;
+    }
+    if (!Strikable(target)) {
+        Log("%s: STRIKE on %llX: he is already dead, gone or an ally %llu ms after the draw-cut "
+            "(the blade got there first): no hit, the pull lets go",
+            mushin::kName, static_cast<unsigned long long>(target),
+            static_cast<unsigned long long>(since));
+        EndOwnDash();
+        return;
+    }
+    const float apart = jin ? ApartOnGround(jin, target) : -1.0f;
+    const mushin::OwnDashStep step = mushin::StepOwnDash(apart, since);
+    if (step == mushin::OwnDashStep::Pull) {
+        return;
+    }
+    if (step == mushin::OwnDashStep::Missed) {
+        Log("%s: STRIKE on %llX: MISSED after %llu ms (%s), %.1f m apart: the pull lets go",
+            mushin::kName, static_cast<unsigned long long>(target),
+            static_cast<unsigned long long>(since), d.why ? d.why : "?", apart / 100.0f);
+        EndOwnDash();
+        return;
+    }
+    if (g_moving.load(std::memory_order_relaxed)) {
+        d.why = "a game's move is playing (no hit into it)";
+        return;
+    }
+    if (!jin || !ignore) {
+        d.why = "Jin is not known";
+        return;
+    }
+    Hit hit;
+    float plain = 25.0f;
+    d.why = RayHitOn(jin, ignore, target, &hit, &plain);
+    if (d.why) {
+        return;  // again on the next update, until kOwnDashMs
+    }
+    const float health = Health(target);
+    hit.amount = mushin::MushinHitAmount(plain, plain, health, mushin::Damage());
+    hit.throughGuard = true;
+    if (mushin::StrikeTag()) {
+        hit.extraTag = mushin::StrikeTag();
+    }
+    const bool made = MakeHit(hit);
+    const bool kills = made && !(health > hit.amount);
+    Log("%s: STRIKE on %llX %s %llu ms after the draw-cut (%.1f m apart): the mod's own hit, Jin "
+        "keeps his body: %.1f damage (%.1f times the weapon's %.1f) into %.2f health through his "
+        "guard: %s (%.2f left)%s",
+        mushin::kName, static_cast<unsigned long long>(target),
+        step == mushin::OwnDashStep::HitArrived ? "as he arrived" : "at the dash's time",
+        static_cast<unsigned long long>(since), apart / 100.0f, hit.amount, mushin::Damage(), plain,
+        health, kills ? "a kill" : "not a kill", Health(target), made ? "" : ": the hit FAILED");
+    if (made) {
+        arbiter::NoteHit();
+        FeelHit(hit.amount, health);
+        mushin::NoteDashStrike(target, "Mushin's strike");  // the effects' hook
+    }
+    EndOwnDash();
 }
 
 // Kage-Kubi (KageKubi.h, docs/KAGE-KUBI.md), the camera update only. The pose job chose the
@@ -3966,7 +4115,8 @@ bool MushinStrikeHolds() {
 
 bool MushinStrikeBusy() {
     return MushinStrikeHolds() || g_lateHitAt.load(std::memory_order_relaxed) != 0 ||
-           g_diveFallback.load(std::memory_order_relaxed) != 0;
+           g_diveFallback.load(std::memory_order_relaxed) != 0 ||
+           g_ownDashBusy.load(std::memory_order_relaxed);
 }
 
 void NoteGameHit(uintptr_t target, uint32_t flags) {
@@ -4694,6 +4844,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     if (g_ready.load(std::memory_order_relaxed) && !g_failed.load()) {
         ChainDashStep(jin, ignore, dead, now);
     }
+    // Mushin's own dash (after bout 220): the pull, and the mod's hit as Jin arrives.
+    OwnDashStep(jin, ignore, dead, now);
     EndMushinDash(now);
     // Kage-Kubi (KageKubiGame.h): the blink to the pose job's target, then the game's cut.
     KageStep(jin, ignore, dead, now,

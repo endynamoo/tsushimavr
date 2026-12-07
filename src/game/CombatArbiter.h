@@ -204,6 +204,38 @@ struct HeldPair {
 // same rules, but the player keeps his body in it.
 inline bool GivesBody(int outcome) { return outcome == kBlocked || outcome == kReversed; }
 
+// What put Jin in the game's own pair (an enemy's attack that the game made his block or parry),
+// for its log line. Bout 220 (2026-12-06, 20:57:32 to :34): four such pairs in 2 s ("finisher:
+// START, the game has his body", 266 to 421 ms each), every one a dual swordsman's attack met
+// while the mod held LB for the game: game_parry.txt's block of an earlier attack holds LB 1.6 s
+// (BlockHit.cpp kHoldMs), so each attack of his combo in it was the game's block, and its
+// paired reaction took Jin's body. Not our real hits, and no pair of ours. The owner then:
+// "it kept trying to lock me in this blocking animation". Logged with its cause to decide what
+// comes next outside Mushin (in Mushin's focus LB is no longer pressed for the game).
+enum class GamePairCause {
+    ModLb,     // the mod's held LB (game_parry.txt: the blade's block or parry; an arrow deflect)
+    PlayerLb,  // LB down, not the mod's hold: the player's own
+    NoLb,      // LB up: the game guarded him by itself
+};
+
+inline GamePairCause CauseOfGamePair(bool lbDown, uint64_t modHoldLeftMs) {
+    if (modHoldLeftMs > 0) {
+        return GamePairCause::ModLb;
+    }
+    return lbDown ? GamePairCause::PlayerLb : GamePairCause::NoLb;
+}
+
+inline const char* GamePairCauseName(GamePairCause cause) {
+    switch (cause) {
+        case GamePairCause::ModLb:
+            return "LB down for the game from the mod's held LB (game_parry.txt: the real blade's "
+                   "block holds it 1.6 s, a parry 0.15 s; or an arrow deflect)";
+        case GamePairCause::PlayerLb: return "LB down from the player";
+        case GamePairCause::NoLb: return "LB up: the game guarded him by itself";
+    }
+    return "?";
+}
+
 enum class PairEnd {
     None,
     Limit,      // kPairHoldMs from its start: ended by us
@@ -550,6 +582,9 @@ bool MayFightWithSword();
 // The game has Jin's body: its own move (realhit::Finishing, read now) or a pair of ours.
 bool GameHasBody();
 Owner CurrentOwner();
+// The pair that holds Jin now (CurrentOwner Pair) is one of ours (FakeAttack.cpp); false: the
+// game's own on him (an enemy's attack it made his block or parry).
+bool PairIsOurs();
 // The last pair of ours was ended by the player's break-out, under kQuickBackMs ago (the
 // FinisherGate gives his arms back quickly then).
 bool BrokeOutLately();
