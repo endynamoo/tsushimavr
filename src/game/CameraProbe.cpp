@@ -20837,13 +20837,18 @@ void ControlThread() {
             if (!said || was.on != next.on || was.punch != next.punch || was.guard != next.guard ||
                 was.always != next.always || was.damage != next.damage || was.jab != next.jab ||
                 was.light != next.light || was.firm != next.firm || was.hard != next.hard ||
-                was.reach != next.reach || was.soft != next.soft || was.perfect != next.perfect) {
+                was.reach != next.reach || was.soft != next.soft || was.perfect != next.perfect ||
+                was.stagger != next.stagger || was.staggerFrom != next.staggerFrom ||
+                was.wear != next.wear) {
                 Log("hand-to-hand: %s: punches %s (%.2f of the katana's hit, from %.0f cm/s, firm "
-                    "%.0f, hard %.0f, a jab x%.2f), arm guards %s (%.0f cm, a soft parry %.0f "
-                    "cm/s, perfect %.0f, %s)",
+                    "%.0f, hard %.0f, a jab x%.2f; a stagger %s%.0f cm/s, one a person each %llu "
+                    "ms; guard wear %.2f of it a firm punch), arm guards %s (%.0f cm, a soft parry "
+                    "%.0f cm/s, perfect %.0f, %s)",
                     next.on ? "ON (hand_to_hand.txt)" : "off (no hand_to_hand.txt)",
                     unarmed::Punches(next) ? "ON" : "off", next.damage, next.light, next.firm,
-                    next.hard, next.jab, unarmed::Guards(next) ? "ON" : "off", next.reach,
+                    next.hard, next.jab, next.stagger ? "from " : "OFF (nostagger), was from ",
+                    next.staggerFrom, static_cast<unsigned long long>(unarmed::kStaggerQuietMs),
+                    next.wear, unarmed::Guards(next) ? "ON" : "off", next.reach,
                     next.soft, next.perfect, next.always ? "anywhere" : "in front of him");
                 said = true;
             }

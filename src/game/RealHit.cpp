@@ -5070,10 +5070,15 @@ void PostDeferred(uintptr_t ignore, bool props, const swing::Ray* rays, int coun
 // ally, an animal, Jin's horse) that `swing` may hit, alive, and the hit at the ray with the
 // katana's weapon object (FindKatana, sheathed too, or the last seen weapon of Jin's), its
 // speed capped, its own attack id. `hit->amount` is the katana's plain hit; `before` his health,
-// `speed` the blow's. The target, or 0.
+// `speed` the blow's. The target, or 0. `refused` (may be null): why a person the ray met took
+// no hit (null when the ray met nobody, or he was already hit in this blow).
 template <class Blow>
 uintptr_t BluntTarget(uintptr_t jin, const groundray::BladeHit& ray, const float velocity[3],
-                      const Blow& swing, const char* what, Hit* out, float* before, float* speed) {
+                      const Blow& swing, const char* what, Hit* out, float* before, float* speed,
+                      const char** refused = nullptr) {
+    const char* unused = nullptr;
+    const char*& no = refused ? *refused : unused;
+    no = nullptr;
     uintptr_t parts = 0;
     animal::Class cls = animal::Class::Other;
     const uintptr_t target = CharacterIn(jin, ray, &parts, &cls);
@@ -5081,18 +5086,27 @@ uintptr_t BluntTarget(uintptr_t jin, const groundray::BladeHit& ray, const float
         return 0;
     }
     animal::Seen seen;
-    if (Judge(target, cls, &seen) != animal::Target::Person || IsAlly(target) ||
-        !swing.May(target)) {
+    if (Judge(target, cls, &seen) != animal::Target::Person) {
+        no = "not a person (an animal, a horse or a prop)";
         return 0;
+    }
+    if (IsAlly(target)) {
+        no = "an ally";
+        return 0;
+    }
+    if (!swing.May(target)) {
+        return 0;  // already hit in this blow
     }
     *before = Health(target);
     if (!(*before > 0.0f)) {
+        no = "no health left (dead or downed)";
         return 0;
     }
     uintptr_t weapon = FindKatana(jin);
     if (!weapon) {
         weapon = g_seen.load(std::memory_order_relaxed);
         if (!weapon || OwnerOfWeapon(weapon) != jin) {
+            no = "no weapon object of Jin's to lend the hit (the katana not found)";
             return 0;
         }
     }
@@ -5103,10 +5117,12 @@ uintptr_t BluntTarget(uintptr_t jin, const groundray::BladeHit& ray, const float
             said = GetTickCount64();
             Log("blunt: no hit with %s: %s", what, why);
         }
+        no = why;
         return 0;
     }
     bool may = false;
     if (!MayHit(weapon, target, &may) || !may) {
+        no = "the game's sides do not allow it";
         return 0;
     }
     float normal = 0.0f;
@@ -5297,8 +5313,19 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
                bool charged, uint32_t chargeId) {
     Hit hit;
     float before = 0.0f, speed = 0.0f;
-    const uintptr_t target = BluntTarget(jin, ray, velocity, *swing, "a fist", &hit, &before, &speed);
+    const char* refused = nullptr;
+    const uintptr_t target =
+        BluntTarget(jin, ray, velocity, *swing, "a fist", &hit, &before, &speed, &refused);
     if (!target) {
+        if (refused) {
+            static uint64_t said = 0;
+            const uint64_t now = GetTickCount64();
+            if (now - said >= 1000) {
+                said = now;
+                Log("punch: the %s fist met a person but NO hit: %s", unarmed::HandName(side),
+                    refused);
+            }
+        }
         return false;
     }
     float feet[3] = {};
@@ -5308,24 +5335,64 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
     if (!(hit.amount > 0.0f)) {
         return false;
     }
-    Log("punch: %s hit %llX at %.0f cm/s, amount %.1f (a %s to the %s at %.0f cm, %.2f health; "
-        "the katana's %.1f times %.2f, the fist's scale %.2f)",
-        unarmed::HandName(side), static_cast<unsigned long long>(target), speed, hit.amount,
-        jab ? "jab" : "hook", damage::Name(damage::PartAt(height)), height, before, plain,
-        config.damage, unarmed::SpeedScale(speed, config));
     // H3 and H4: the charged right punch, once per charge (each person this one punch meets).
     const bool chargedHit = side == 1 && charged && unarmed::Charges(config) &&
                             (!g_chargeSpentAny || g_chargeSpent != chargeId ||
                              g_chargeSwing == swing->number());
     if (!chargedHit) {
+        // A landed punch chips his health, wears his guard toward the game's own guard break
+        // (a stun), staggers him, and buzzes the hand that punched (Unarmed.h, bout 229).
+        const broken::Guard was = GuardOf(target);
+        const float wear = was.left > broken::kEmpty ? unarmed::PunchWear(was.most, speed, config)
+                                                     : 0.0f;
+        const bool breaks = wear > 0.0f && broken::Breaks(was, wear);
+        hit.block = breaks ? broken::BreakingBlock(was, wear) : wear;
         if (!MakeHit(hit)) {
+            Log("punch: %s hit %llX at %.0f cm/s FAILED", unarmed::HandName(side),
+                static_cast<unsigned long long>(target), speed);
             return false;
         }
         swing->Hit(target);
         NoteFoe(target);
-        FeelHit(hit.amount, before);
+        xr::PunchPulse(side, unarmed::PunchFeel(speed, config));
+        const bool killed = !(before > hit.amount);
+        static unarmed::StaggerQuiet quiet;
+        const char* stagger = "no stagger (nostagger, or slower than stagger)";
+        if (killed) {
+            stagger = "no stagger (the punch killed him)";
+        } else if (breaks) {
+            stagger = "no stagger hit (the game's guard break is his reaction)";
+        } else if (!unarmed::PunchStaggers(speed, config)) {
+        } else if (!g_guardReact.load(std::memory_order_relaxed)) {
+            stagger = "no stagger (guard_react.txt 0)";
+        } else if (!g_addTagReady.load(std::memory_order_relaxed)) {
+            stagger = "no stagger (the tag hook is not in)";
+        } else if (!quiet.Take(target, GetTickCount64())) {
+            stagger = "no stagger (he staggered from a punch just now)";
+        } else {
+            Hit blocked = hit;
+            blocked.id = Function<NewIdFn>(kNewId)();
+            blocked.amount = 0.0f;
+            blocked.block = 0.0f;
+            blocked.extraTag = kBlockedTag;
+            stagger = MakeHit(blocked) ? "STAGGERS him (a blocked-tag hit, no damage)"
+                                       : "the stagger hit FAILED";
+        }
+        Log("punch: %s hit %llX at %.0f cm/s, amount %.1f (a %s to the %s at %.0f cm, %.2f health; "
+            "the katana's %.1f times %.2f, the fist's scale %.2f); guard %.1f of %.1f, wear %.1f%s; "
+            "%s%s",
+            unarmed::HandName(side), static_cast<unsigned long long>(target), speed, hit.amount,
+            jab ? "jab" : "hook", damage::Name(damage::PartAt(height)), height, before, plain,
+            config.damage, unarmed::SpeedScale(speed, config), was.left, was.most, hit.block,
+            breaks ? ": BREAKS it (the game's guard break, a stun)" : "", stagger,
+            killed ? "; KILLED" : "");
         return true;
     }
+    Log("punch: %s hit %llX at %.0f cm/s, amount %.1f (a %s to the %s at %.0f cm, %.2f health; "
+        "the katana's %.1f times %.2f, the fist's scale %.2f): the CHARGED punch",
+        unarmed::HandName(side), static_cast<unsigned long long>(target), speed, hit.amount,
+        jab ? "jab" : "hook", damage::Name(damage::PartAt(height)), height, before, plain,
+        config.damage, unarmed::SpeedScale(speed, config));
     int32_t archetype = -1;
     uint32_t flags = 0;
     float most = NAN;

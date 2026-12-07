@@ -55,6 +55,8 @@ std::atomic<float> g_dismember{kDismemberDefault};
 std::atomic<bool> g_dashOn{false};  // DashChainOn
 std::atomic<bool> g_ghostOn{true};    // standoffs.txt without "noghost"
 std::atomic<bool> g_ghostLive{false}; // GhostOn
+std::atomic<bool> g_ghostStruck{false};  // the ghost's kick or draw-cut came (OwnRules)
+std::atomic<float> g_ghostRange{kGhostRangeDefault};  // standoffs.txt "ghost range", cm
 // standoffs.txt "strike own|game" (own by default since 2026-12-06): the draw-cut and every
 // chained strike are the mod's own dash and hit (OwnRules), or the game's standoff strike.
 std::atomic<bool> g_strikeOwn{true};
@@ -172,6 +174,7 @@ void SetVr(bool exists, const std::string& text) {
     const bool dashWas = g_chainDash.exchange(c.chainDash, std::memory_order_relaxed);
     const float dismemberWas = g_dismember.exchange(c.dismember, std::memory_order_relaxed);
     const bool ghostWas = g_ghostOn.exchange(c.ghost, std::memory_order_relaxed);
+    const float rangeWas = g_ghostRange.exchange(c.ghostRangeCm, std::memory_order_relaxed);
     const uint64_t windowWas = g_kickWindow.exchange(c.kickWindowMs, std::memory_order_relaxed);
     const float scaleWas = g_slowScale.exchange(c.slow, std::memory_order_relaxed);
     const uint64_t cutWaitWas = g_cutWait.exchange(c.cutWaitMs, std::memory_order_relaxed);
@@ -182,7 +185,8 @@ void SetVr(bool exists, const std::string& text) {
                   stickWas != c.stickStart || tapWas != c.chainTap || mostWas != c.chainMost ||
                   slowWas != c.slowOnly || windowWas != c.kickWindowMs || scaleWas != c.slow ||
                   cutWaitWas != c.cutWaitMs || dashWas != c.chainDash ||
-                  dismemberWas != c.dismember || ghostWas != c.ghost || ownWas != c.strikeOwn))) {
+                  dismemberWas != c.dismember || ghostWas != c.ghost || ownWas != c.strikeOwn ||
+                  rangeWas != c.ghostRangeCm))) {
         char list[32];
         PhaseList(c.phases, list, sizeof(list));
         Log("standoff: standoffs.txt: start with the thumb on the thumb rest, hold the hilt, "
@@ -221,9 +225,12 @@ void SetVr(bool exists, const std::string& text) {
             "D-pad up, or enemies in front who do not allow one, archers and the alerted, or a "
             "fight): the kick (L3) slows time x%.2f free of Resolve, the draw-cut and each hard "
             "swing after it dash-strike the nearest, then the next, enemy, aware or not, up to "
-            "%d%s",
+            "%d%s; only on an opponent within %.0f m (ghost range); the game's block and LB stay "
+            "Jin's until the kick or the draw-cut; over if the opponent attacks first or after "
+            "%.0f s with no kick",
             c.ghost ? "ON" : "off (noghost)", static_cast<unsigned long long>(kGhostAfterMs),
-            c.slow, c.chainMost < 1 ? 1 : c.chainMost, c.ghost ? " (noghost turns it off)" : "");
+            c.slow, c.chainMost < 1 ? 1 : c.chainMost, c.ghost ? " (noghost turns it off)" : "",
+            c.ghostRangeCm / 100.0f, kGhostWaitMs / 1000.0);
     }
 }
 
@@ -305,8 +312,10 @@ bool DashChainOn() { return g_dashOn.load(std::memory_order_relaxed) && Fresh();
 bool GhostOn() { return g_ghostLive.load(std::memory_order_relaxed) && Fresh(); }
 
 bool OwnRules() {
+    // The ghost's rules only from its kick or draw-cut on: before it, the game's block and LB
+    // are Jin's (bout 229: a ghost waiting for a kick banned LB while the enemy hit him).
     return OwnRulesHold(g_strikeOwn.load(std::memory_order_relaxed), Running(), DashChainOn(),
-                        GhostOn());
+                        GhostOn() && g_ghostStruck.load(std::memory_order_relaxed));
 }
 
 bool TakeChainStrike(ChainStrike* out) {
@@ -455,6 +464,7 @@ void Drive(uintptr_t base, const Hands& hands) {
         }
         ghost = Ghost();
         g_ghostLive.store(false, std::memory_order_relaxed);
+        g_ghostStruck.store(false, std::memory_order_relaxed);
         g_ghostBegin = GhostWhy::None;
         {
             std::lock_guard lock(g_strikeLock);
@@ -762,6 +772,7 @@ void Drive(uintptr_t base, const Hands& hands) {
         clockslot::CutsceneNow(now) || clockslot::MenuNow(now) || realhit::JinIsDead();
     GhostOutput go;
     {
+        static TellWatch ghostTell;  // the opponent's attack while the ghost waits for the kick
         GhostInput gi;
         gi.now = now;
         gi.begin = g_ghostBegin;
@@ -777,6 +788,20 @@ void Drive(uintptr_t base, const Hands& hands) {
         gi.chainActive = dash.active();
         gi.slow = ki.slow;
         gi.cutWaitMs = ki.cutWaitMs;
+        gi.rangeCm = g_ghostRange.load(std::memory_order_relaxed);
+        if (gi.begin != GhostWhy::None && g_opponent) {
+            gi.opponentCm = std::sqrt(g_opponentAt[0] * g_opponentAt[0] +
+                                      g_opponentAt[1] * g_opponentAt[1]);
+        }
+        if (ghost.kickArmed() && g_opponent) {
+            int32_t move = -1;
+            uintptr_t comp = 0;
+            const bool read = ReadValue(g_opponent + kMeleeComp, &comp) && comp >= 0x10000 &&
+                              ReadValue(comp + kMoveState, &move);
+            gi.opponentAttacks = read && ghostTell.Update(now, move);
+        } else {
+            ghostTell.Reset();
+        }
         go = ghost.Update(gi);
         const int most = g_chainMost.load(std::memory_order_relaxed);
         switch (go.event) {
@@ -800,6 +825,15 @@ void Drive(uintptr_t base, const Hands& hands) {
                 Log("standoff: GHOST DRAW-CUT at %.0f cm/s%s: the first dash strike", gi.handSpeed,
                     go.kickByDrawCut ? " before any kick (time slowed from now)" : "");
                 break;
+            case GhostEvent::Refused:
+                // Distinct from the begin's single 0.6 pulse: a long, weak buzz (no standoff).
+                xr::CuePulse(0.25f, 400);
+                Log("standoff: the GHOST standoff REFUSED (%s): %s (%.1f m away, ghost range "
+                    "%.0f m in standoffs.txt); the game's block and LB stay Jin's, clock %d",
+                    GhostWhyName(go.why), GhostRefuseName(go.refused),
+                    gi.opponentCm < 0.0f ? -1.0f : gi.opponentCm / 100.0f, gi.rangeCm / 100.0f,
+                    clock);
+                break;
             case GhostEvent::Ended:
                 Log("standoff: the GHOST standoff is over (%s) after %.1f s, clock %d",
                     GhostEndName(go.end), (now - ghost.beganAt()) / 1000.0, clock);
@@ -809,6 +843,7 @@ void Drive(uintptr_t base, const Hands& hands) {
                 break;
         }
         g_ghostLive.store(ghost.active(), std::memory_order_relaxed);
+        g_ghostStruck.store(ghost.struck(), std::memory_order_relaxed);
         if (ghost.kickArmed()) {
             g_kickArmed.store(true, std::memory_order_relaxed);  // L3 is the ghost's kick
         }
@@ -987,7 +1022,7 @@ void Drive(uintptr_t base, const Hands& hands) {
     // hold (its block is a paired animation): a held one is let go as they begin.
     {
         static bool rulesWas = false;
-        const bool rules = OwnRulesHold(own, w.running, dash.active(), ghost.active());
+        const bool rules = OwnRulesHold(own, w.running, dash.active(), ghost.struck());
         if (rules && !rulesWas) {
             const unsigned long long held = input::LeftShoulderHoldLeft();
             if (held > 0) {

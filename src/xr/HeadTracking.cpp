@@ -421,6 +421,7 @@ float ClashAge() {
 
 std::atomic<float> g_hitPulse{0.0f};
 std::atomic<float> g_hitTail{0.0f};      // a kill's tail after the hit (HitLanded)
+std::atomic<float> g_punchPulse[2] = {0.0f, 0.0f};  // PunchPulse, each hand
 std::atomic<float> g_tickPulse{0.0f};    // Interaction
 std::atomic<float> g_contactTick{0.0f};  // Contact
 std::atomic<float> g_cuePulse{0.0f};  // both hands (CuePulse), with its length
@@ -510,6 +511,12 @@ void BuzzHands() {
         const haptics::Pulse t = haptics::Landed(1.0f, true).tail;
         PulseHand(1, std::min(1.0f, tail), t.ns, haptics::Category::Impact);
         tailAt = 0;
+    }
+    for (int hand = 0; hand < 2; ++hand) {
+        const float punch = g_punchPulse[hand].exchange(0.0f, std::memory_order_relaxed);
+        if (punch > 0.0f && !(hand == 1 && hit > 0.0f)) {
+            PulseHand(hand, std::min(1.0f, punch), haptics::kHitNs, haptics::Category::Impact);
+        }
     }
     const float standoffCue = g_cuePulse.exchange(0.0f, std::memory_order_relaxed);
     if (standoffCue > 0.0f) {
@@ -6475,6 +6482,17 @@ void DamageTaken(float amount, float most) {
 void HitPulse(float strength) {
     g_hitTail.store(0.0f, std::memory_order_relaxed);
     g_hitPulse.store(strength, std::memory_order_relaxed);
+}
+
+void PunchPulse(int hand, float strength) {
+    if (hand < 0 || hand > 1 || !(strength > 0.0f)) {
+        return;
+    }
+    std::atomic<float>& pulse = g_punchPulse[hand];
+    float was = pulse.load(std::memory_order_relaxed);
+    while (strength > was &&
+           !pulse.compare_exchange_weak(was, strength, std::memory_order_relaxed)) {
+    }
 }
 
 void HitLanded(float share, bool kill) {

@@ -102,10 +102,14 @@ inline constexpr uint64_t kLongestMs = 60000;
 //   slow <scale> the game's time after a perfect kick (0.05 to 1; 0.2).
 //   cut wait <s> how long (real seconds) the slowed time waits for the draw-cut (0.5 to 10; 3).
 //   noghost      no ghost standoff (StandoffGhost.h) when the game refuses one: only the log.
+//   ghost range <m>  the ghost standoff begins only on an opponent this near (2 to 40; 10).
 //   strike game  the old way: the draw-cut lets Y go for the game's own standoff strike, which
 //                takes Jin's body, and `gamechain` is reachable. `strike own` (the default since
 //                2026-12-06): the draw-cut is the mod's own dash and hit, Jin keeps his body, and
 //                no game move, finisher, pair or LB press runs in the standoff (StandoffDash.h).
+inline constexpr float kGhostRangeDefault = 1000.0f;  // cm: `ghost range` (standoffs.txt, m)
+inline constexpr float kGhostRangeLeast = 200.0f;
+inline constexpr float kGhostRangeMost = 4000.0f;
 inline constexpr int kChainMostDefault = 5;
 inline constexpr int kChainMostLimit = 5;
 struct Config {
@@ -124,6 +128,7 @@ struct Config {
     bool chainDash = true;   // the dash chain (StandoffDash.h); "gamechain": the game's own
     float dismember = 0.35f; // "dismember p": a dash chain kill's chance to dismember
     bool ghost = true;       // the ghost standoff when the game refuses ("noghost": none)
+    float ghostRangeCm = kGhostRangeDefault;  // "ghost range m": its opponent this near at most
     bool strikeOwn = true;   // "strike own|game": the mod's own dash and hit, or the game's strike
 };
 
@@ -176,6 +181,13 @@ inline Config ParseConfig(bool exists, const std::string& text) {
             c.chainDash = false;
         } else if (words[i] == "noghost") {
             c.ghost = false;
+        } else if (words[i] == "ghost" && i + 2 < count && words[i + 1] == "range") {
+            double v = 0.0;
+            if (NumberWord(words[i + 2], &v) && v * 100.0 >= kGhostRangeLeast &&
+                v * 100.0 <= kGhostRangeMost) {
+                c.ghostRangeCm = static_cast<float>(v * 100.0);
+                i += 2;
+            }
         } else if (words[i] == "strike" && i + 1 < count &&
                    (words[i + 1] == "own" || words[i + 1] == "game")) {
             c.strikeOwn = words[i + 1] == "own";

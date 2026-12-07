@@ -1529,7 +1529,112 @@ GhostInput GhostIdle(uint64_t now) {
     in.scabbard = true;
     in.slow = 0.2f;
     in.cutWaitMs = 3000;
+    in.opponentCm = 500.0f;
     return in;
+}
+
+// Bout 229 (17:31:05): a ghost standoff began on an opponent 21.2 m away, banned LB for the
+// game, and the enemy walked up and hit Jin; it lasted 41.6 s.
+void TestGhostRangeAndRules() {
+    Config c = ParseConfig(true, "");
+    Check("ghost range: 10 m by default", c.ghostRangeCm == kGhostRangeDefault && c.ghostRangeCm == 1000.0f);
+    c = ParseConfig(true, "ghost range 6 chain 2");
+    Check("ghost range: set in metres", c.ghostRangeCm == 600.0f && c.chainMost == 2 && c.ghost);
+    c = ParseConfig(true, "ghost range 99");
+    Check("ghost range: out of range ignored", c.ghostRangeCm == kGhostRangeDefault);
+    c = ParseConfig(true, "ghost range 1");
+    Check("ghost range: too short ignored", c.ghostRangeCm == kGhostRangeDefault);
+    {
+        Ghost g;
+        GhostInput in = GhostIdle(1000);
+        in.begin = GhostWhy::NoStart;
+        in.opponentCm = 2120.0f;  // bout 229
+        GhostOutput o = g.Update(in);
+        Check("ghost range: 21.2 m is refused", o.event == GhostEvent::Refused &&
+                                                     o.refused == GhostRefuse::TooFar && !g.active() &&
+                                                     o.scale == 1.0f);
+        in.opponentCm = -1.0f;
+        o = g.Update(in);
+        Check("ghost range: no opponent is refused", o.event == GhostEvent::Refused &&
+                                                          o.refused == GhostRefuse::NoOpponent && !g.active());
+        in.opponentCm = 1000.0f;
+        o = g.Update(in);
+        Check("ghost range: at the range it begins", o.event == GhostEvent::Began && g.active());
+        in.rangeCm = 600.0f;
+        Ghost g2;
+        in.opponentCm = 700.0f;
+        o = g2.Update(in);
+        Check("ghost range: the setting narrows it", o.event == GhostEvent::Refused && !g2.active());
+    }
+    {
+        // Before the kick: not struck (the game's LB is Jin's); the kick: struck.
+        Ghost g;
+        GhostInput in = GhostIdle(1000);
+        in.begin = GhostWhy::NoStart;
+        g.Update(in);
+        in.begin = GhostWhy::None;
+        Check("ghost rules: waiting is not struck", g.active() && !g.struck());
+        Check("ghost rules: LB for the game while it waits", !OwnRulesHold(true, false, false, g.struck()));
+        in.now = 1500;
+        in.click = true;
+        g.Update(in);
+        Check("ghost rules: the kick is struck", g.struck() && OwnRulesHold(true, false, false, g.struck()));
+    }
+    {
+        // A draw-cut before the kick is struck too.
+        Ghost g;
+        GhostInput in = GhostIdle(1000);
+        in.begin = GhostWhy::NoStart;
+        g.Update(in);
+        in.begin = GhostWhy::None;
+        in.now = 1200;
+        in.stored = false;
+        in.held = true;
+        in.handSpeed = 450.0f;
+        g.Update(in);
+        Check("ghost rules: the draw-cut is struck", g.struck());
+    }
+    {
+        // The opponent attacks before the kick: over.
+        Ghost g;
+        GhostInput in = GhostIdle(1000);
+        in.begin = GhostWhy::NoStart;
+        g.Update(in);
+        in.begin = GhostWhy::None;
+        in.now = 3000;
+        in.opponentAttacks = true;
+        const GhostOutput o = g.Update(in);
+        Check("ghost ends: the opponent attacks first", o.event == GhostEvent::Ended &&
+                                                           o.end == GhostEnd::Attacked && !g.active());
+    }
+    {
+        // Began for a fight: attacks were coming already, it stays.
+        Ghost g;
+        GhostInput in = GhostIdle(1000);
+        in.begin = GhostWhy::Fight;
+        g.Update(in);
+        in.begin = GhostWhy::None;
+        in.now = 1100;
+        in.opponentAttacks = true;
+        const GhostOutput o = g.Update(in);
+        Check("ghost ends: a fight's attack does not end it", o.event == GhostEvent::None && g.active());
+    }
+    {
+        // After the kick an attack does not end it (the draw-cut answers it).
+        Ghost g;
+        GhostInput in = GhostIdle(1000);
+        in.begin = GhostWhy::NoStart;
+        g.Update(in);
+        in.begin = GhostWhy::None;
+        in.now = 1500;
+        in.click = true;
+        g.Update(in);
+        in.now = 1600;
+        in.opponentAttacks = true;
+        const GhostOutput o = g.Update(in);
+        Check("ghost ends: an attack after the kick keeps it", o.event == GhostEvent::None && g.active());
+    }
+    Check("ghost ends: the wait is 8 s", kGhostWaitMs == 8000);
 }
 
 void TestGhostLife() {
@@ -1927,6 +2032,7 @@ int main() {
     TestGhostStart();
     TestGhostLife();
     TestGhostEnds();
+    TestGhostRangeAndRules();
     TestGhostDash();
     TestDashConfig();
     TestDashPick();

@@ -38,6 +38,9 @@ void NoteBlockDamage(float amount);
 void DamageTaken(float amount, float most);
 // One pulse for the right hand, when its blade hits somebody, 0 to 1. Impact.
 void HitPulse(float strength);
+// A punch landed (Unarmed.h PunchFeel): one pulse in the hand that punched (0 left, 1 right),
+// 0 to 1. Impact.
+void PunchPulse(int hand, float strength);
 // A hit landed: `share` of the target's health it took (below 0: not known), and whether it
 // killed (a longer tail). Impact.
 void HitLanded(float share, bool kill);
