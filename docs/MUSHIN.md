@@ -33,10 +33,13 @@ constant (`mushin::kName` in `src/game/Mushin.h`), so a rename is one line for t
 2. **Draw and cut.** Drawing the katana in the focus is the point. The first draw-cut (the drawn
    blade in the right hand, the wrist over 300 cm/s, as the standoff's draw-cut) is the **Mushin
    strike**: the nearest living enemy within `reach` (8 m) and 45 degrees of the head's heading
-   is the target. X goes to the game aimed at him (his `+0x530` attack target), Jin is handed to
-   the game's move (`GameMove.h Kind::Mushin`, the finisher's hand-over), and the two are pulled
-   together (`CombatPace.h Pull`, up to 6 m/s): **the dash**. If the blade touches an enemy first
-   (or nobody was in front for the dash), that hit is the strike instead, on him.
+   is the target. Since bout 220 the mod pulls Jin to him and makes its own hit as he arrives,
+   with no game animation (below, "No game animation in the focus"); until then X went to the
+   game aimed at him (his `+0x530` attack target), Jin was handed to the game's move
+   (`GameMove.h Kind::Mushin`, the finisher's hand-over), and the two were pulled together
+   (`CombatPace.h Pull`, up to 6 m/s): **the dash** (`strike dive|x` still does). If the blade
+   touches an enemy first (or nobody was in front for the dash), that hit is the strike instead,
+   on him.
 3. **It always lands.** His health is lowered just before X so that X's own hit does `damage`
    (6) times the weapon's (a kill for a basic enemy: a katana's 25 times 6 is 150). If X does
    not land, the mod's own hit is made (from the blade's ray, or for the dash a ray from Jin's
@@ -53,6 +56,55 @@ constant (`mushin::kName` in `src/game/Mushin.h`), so a rename is one line for t
    a light buzz and no focus. Resolve is Jin `+0x43A4` (found statically on 2026-12-06, below;
    not seen in the game yet), used when the game's code matched at the start. In a standoff, and
    while `infinite_resolve.txt` keeps Resolve full, it is free; `resolve 0` makes it free too.
+
+## No game animation in the focus (after bout 220, UNTESTED IN GAME)
+
+Branch `fix/mushin-no-anim`. The owner after bout 220 (2026-12-06): "When I was using the
+skill, it worked good, but the moment I went to attack the enemy, it kept trying to lock me in
+this blocking animation. So I think it's better if we just don't have animations and are just
+able to keep slicing through the enemy without getting locked into an animation or a finisher."
+
+**What locked Jin.** In Mushin (20:58:17 to :33) every strike went to the game: the dive was
+asked and refused, then X aimed at him, and the game's move held Jin 1.3 to 1.9 s a strike
+(`finisher: START, the game has his body` ... `END`); each real swing in it was `the game's move
+is playing: no hit`. Before Mushin (20:57:32 to :34) four `the game's own pair (an enemy's attack
+at him) (9 Blocked)` held him 266 to 421 ms each: a dual swordsman's combo met while the mod held
+LB for the game (`game_parry.txt`: the blade's block holds LB 1.6 s, `BlockHit.cpp kHoldMs`), so
+each attack was the game's block and its paired reaction. Not our real hits and no pair of ours
+(the `finisher: START ... (a pair of ours)` label was wrong for those; it now names the game's own).
+
+**Now, in the focus** (`strike own`, the default; `Mushin.h RouteStrike`): no game move (no dive,
+no X), no finisher, no end of a downed enemy's suffering, no killing swing handed to the game, no
+paired reaction (no deflect, no `pair_react.txt` block, and no LB pressed for the game: the
+blade's blocks are the mod's own, and an LB hold of the mod's is let go as the focus begins).
+- **The blade's strike** and every swing that connects is the mod's own hit, through his guard,
+  on every enemy the blade passes through (a stab stays in the first, `SecondTarget.h`), at
+  `MushinHitAmount`: `damage` times the weapon's (the strike's, 150 for a katana at 6) or
+  `damage` times the swing's own if that is more; a kill whenever it suffices.
+- **The draw-cut's dash** is the mod moving Jin: he alone is pulled to the enemy
+  (`roommove::SetDash`, the standoff chain's `DashPull`, the ground lift as before), his body
+  the player's, and the mod's hit is made as they are 1.6 m apart, or at 0.45 s at the latest
+  (`StepOwnDash`); the pull lets go at the hit (missed at 0.65 s if nothing could be hit).
+  `nodash` leaves it out (then the blade's own hit is the strike).
+- Kept: the slowed world, Jin's real speed and momentum, the wind, the chain (re-armed 0.4 s
+  after the hit), enemies' own hit reactions.
+- `strike dive` / `strike x` bring the game's move back for the strike, as before.
+
+**Outside Mushin** nothing changes; the game's own pairs are logged with their cause
+(`CombatArbiter.h CauseOfGamePair`).
+
+**Log.** `Mushin: mushin.txt: the strike is the mod's own hit (no game move): ...`, `Mushin:
+STRIKE (the draw-cut's dash) on X, D m away: the mod's own dash ... Jin keeps his body`, `Mushin:
+STRIKE on X as he arrived N ms after the draw-cut (...): the mod's own hit, Jin keeps his body:
+150.0 damage ...`, `Mushin: STRIKE (the blade's own hit) on X: the mod's own hit, Jin keeps his
+body ...`, `damage: Mushin's focus: N (was M; at least 6.0 times the weapon's 25)`, `parry: in
+Mushin's focus no LB for the game against X ...`, `Mushin: the mod's LB for the game let go`,
+`combat: body: the game's own pair ... ; cause: X's attack met Jin's guard, LB down for the game
+from the mod's held LB (game_parry.txt ...)` (with `IN MUSHIN'S FOCUS` if one ever happens there).
+
+**To check in the headset:** no `finisher: START` and no `combat: body:` line between `Mushin:
+BEGINS` and `ENDS`; does the dash look right without the game's run (if it slides badly,
+`nodash` in `mushin.txt`); does every connecting swing kill a basic enemy.
 
 ## The dive strike and a smooth chain (after bouts 210 and 212, UNTESTED IN GAME)
 
@@ -605,7 +657,7 @@ on any line:
 | `resolve probe` (log what a heal changes) | off | |
 | `reach <m>` (the dash) | 8 | 1 to 20 |
 | `nodash` (the strike is the player's own hit at that damage) | the dash | |
-| `strike dive` / `strike x` (the dash's game move: the dive, or X as before) | `dive` | |
+| `strike own` / `strike dive` / `strike x` (the mod's own pull and hit; or the game's move: the dive, or X, as until bout 220) | `own` | |
 | `dive key <hex>` (the ability the dive asks) | `C35806AF2D079700` | not 0 |
 | `tag <hex>` (one more tag on the strike's hit) | none | |
 | `jin <x>` (the share of the slowdown Jin escapes) | 1 (his real speed) | 0 to 1 |

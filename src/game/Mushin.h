@@ -23,10 +23,12 @@
 // `cooldown` before the next.
 //
 // The strike: the first draw-cut in the focus (the drawn blade, the right hand fast) is the
-// Mushin strike: Jin dashes to the nearest enemy in front (PickDashTarget) as the game's move
-// (realhit: the game's dive, GameMove.h Kind::MushinDive, or X, Kind::Mushin; the finisher's
-// hand-over and the dash's pull; docs/MUSHIN.md "The dive strike"), and
-// it always lands, ignores his guard and does `damage` times the weapon's (PlanStrike).
+// Mushin strike: the mod pulls Jin to the nearest enemy in front (PickDashTarget) and makes its
+// own hit as he arrives; a blade that touches an enemy first is the strike on him. No game
+// animation takes Jin's body in the focus (RouteStrike, after bout 220; `strike dive|x` brings
+// back the game's move, docs/MUSHIN.md "The dive strike"). It always lands, ignores his guard and
+// does `damage` times the weapon's (PlanStrike), as every real hit in the focus does at least
+// (MushinHitAmount).
 namespace tsv::mushin {
 
 // The ability's one name, for the log, the settings and the docs: a one-line rename.
@@ -84,9 +86,13 @@ inline constexpr int kLightningEveryMost = 20;
 // parry counter (C35806AF769BB7FF -> 598BA50B2450B1AC, no distance), the light combo (X) and the
 // heavy (522BABA1B8C7943C/D/E); SprintAttack, JumpAttack, RunBash, ChargingBull and
 // DescendingTalons are permission names in the exe whose ability keys are data only, never logged.
-enum class StrikeMove : uint8_t { Dive, X };
+// Since bout 220 the default is neither: `Own`, the mod's own hit (RouteStrike below); `strike
+// dive` and `strike x` in mushin.txt bring the game's move back, as it was until then.
+enum class StrikeMove : uint8_t { Own, Dive, X };
 inline const char* StrikeMoveName(StrikeMove m) {
-    return m == StrikeMove::Dive ? "the game's dive (the perfect dodge's dash strike)" : "X";
+    return m == StrikeMove::Own    ? "the mod's own hit (no game move)"
+           : m == StrikeMove::Dive ? "the game's dive (the perfect dodge's dash strike)"
+                                   : "X";
 }
 inline constexpr uint64_t kDiveAsk = 0xC35806AF2D079700ull;   // the ability asked
 inline constexpr uint64_t kDiveMove = 0x9D0BD26E2ABECFEFull;  // the move it starts
@@ -132,7 +138,7 @@ struct Settings {
     bool resolveProbe = false;        // "resolve probe": log what a heal (D-pad down) changes
     float reach = kReachDefault;
     bool dash = true;                 // "nodash": the strike is the player's own hit, no dash
-    StrikeMove strike = StrikeMove::Dive;  // "strike dive|x": the game's move for the dash
+    StrikeMove strike = StrikeMove::Own;   // "strike own|dive|x": the dash's hit, or the game's move
     uint64_t diveKey = kDiveAsk;      // "dive key <hex>": the ability the dive asks
     uint64_t tag = 0;                 // "tag <hex>": one more tag on the strike's hit (dismember)
     float jin = kJinShareDefault;     // "jin <0..1>": how much of the slowdown Jin escapes
@@ -179,7 +185,7 @@ inline bool Hex(const std::string& w, uint64_t* out) {
 
 // Words on any line: "slow 0.3", "time 3", "cooldown 8", "damage 6", "resolve 1",
 // "resolve at 1A2C" (hex), "resolve int", "resolve probe", "reach 8" (m), "nodash",
-// "tag 7024FE720265" (hex), "strike dive|x", "dive key C35806AF2D079700" (hex). A number out of
+// "tag 7024FE720265" (hex), "strike own|dive|x", "dive key C35806AF2D079700" (hex). A number out of
 // range leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
@@ -254,9 +260,11 @@ inline Settings Parse(bool exists, const std::string& text) {
             if (v <= 1.0) s.lightning = static_cast<float>(v);
         } else if (w == "nodash") {
             s.dash = false;
-        } else if (w == "strike" && next && (words[i + 1] == "dive" || words[i + 1] == "x" ||
-                                             words[i + 1] == "X")) {
-            s.strike = words[i + 1] == "dive" ? StrikeMove::Dive : StrikeMove::X;
+        } else if (w == "strike" && next && (words[i + 1] == "own" || words[i + 1] == "dive" ||
+                                             words[i + 1] == "x" || words[i + 1] == "X")) {
+            s.strike = words[i + 1] == "own"    ? StrikeMove::Own
+                       : words[i + 1] == "dive" ? StrikeMove::Dive
+                                                : StrikeMove::X;
             ++i;
         } else if (w == "dive" && next && words[i + 1] == "key" && i + 2 < count) {
             uint64_t key = 0;
@@ -671,6 +679,94 @@ inline GuardCut DecideGuard(bool guardCutOn, bool mushinActive) {
 // A real hit's damage in Mushin (not the strike): `damage` times, for every hit in the focus.
 inline float FocusAmount(float amount, bool mushinActive, float damage) {
     return mushinActive ? amount * damage : amount;
+}
+
+// --- No game animation in the focus (after bout 220) ----------------------------------------
+//
+// The owner after bout 220 (2026-12-06): "When I was using the skill, it worked good, but the
+// moment I went to attack the enemy, it kept trying to lock me in this blocking animation. So I
+// think it's better if we just don't have animations and are just able to keep slicing through
+// the enemy without getting locked into an animation or a finisher. And then it should be a lot
+// better after that."
+// In bout 220 every strike went to the game: the dive was asked and refused (reason 117), then X
+// aimed at him, and the game's move ("finisher: START, the game has his body") held Jin 1.3 to
+// 1.9 s a strike (20:58:19 to 20:58:33); each real swing in it was "the game's move is playing:
+// no hit". Now nothing of the game's takes Jin's body while the focus runs: no game move (no
+// dive, no X), no finisher or end of a downed enemy's suffering, no paired reaction (a deflect,
+// a captured block, the game's own block of an enemy's attack: no LB for the game) and no
+// killing swing handed to the game. Every swing that connects is the mod's own hit at Mushin's
+// damage, on every enemy the blade passes through (SecondTarget.h: the blade itself cuts on). The
+// draw-cut's dash stays, as the mod moving Jin (RoomMove.cpp's pull, StandoffDash.h DashPull):
+// his body stays the player's, and the hit is made as he arrives (StepOwnDash). The slowed world,
+// Jin's real speed and momentum and the wind are no animations and stay. "nodash" leaves the
+// dash out; "strike dive" or "strike x" bring the game's move back for the strike.
+
+// How the strike is made. `drawCut`: the draw-cut chose him for the dash (the blade has not
+// touched him); else the blade's own hit is the strike.
+enum class StrikeRoute : uint8_t {
+    OwnHit,    // the mod's own hit on him, now (the blade's ray)
+    OwnDash,   // the mod pulls Jin to him and makes its own hit as he arrives
+    GameMove,  // the game's dive or X (strike dive|x, as until bout 220)
+    None,      // nothing: a draw-cut with no dash
+};
+
+inline StrikeRoute RouteStrike(StrikeMove move, bool dash, bool drawCut) {
+    if (move != StrikeMove::Own && dash) {
+        return StrikeRoute::GameMove;
+    }
+    if (!drawCut) {
+        return StrikeRoute::OwnHit;
+    }
+    return dash ? StrikeRoute::OwnDash : StrikeRoute::None;
+}
+
+inline const char* StrikeRouteName(StrikeRoute r) {
+    switch (r) {
+        case StrikeRoute::OwnHit: return "the mod's own hit, Jin keeps his body";
+        case StrikeRoute::OwnDash: return "the mod's own dash and hit, Jin keeps his body";
+        case StrikeRoute::GameMove: return "the game's move (strike dive|x)";
+        case StrikeRoute::None: return "none";
+    }
+    return "?";
+}
+
+// The mod's dash (StrikeRoute::OwnDash), as the standoff's dash chain (StandoffDash.h): Jin
+// alone is pulled to him (DashPull: most of 8 m in about 0.35 s), the hit is made as they are
+// kOwnDashArrive apart on the ground, or at kOwnDashHitMs at the latest (a ray from Jin's chest
+// to his, from wherever he is); the pull lets go as the hit is made, and the strike is missed if
+// no hit could be made by kOwnDashMs (something stayed in between).
+inline constexpr float kOwnDashArrive = 160.0f;  // cm on the ground
+inline constexpr uint64_t kOwnDashHitMs = 450;
+inline constexpr uint64_t kOwnDashMs = 650;
+
+enum class OwnDashStep : uint8_t { Pull, HitArrived, HitInTime, Missed };
+
+// `apart`: cm on the ground between them (negative: not known); `sinceMs` since the draw-cut.
+inline OwnDashStep StepOwnDash(float apart, uint64_t sinceMs) {
+    if (sinceMs >= kOwnDashMs) {
+        return OwnDashStep::Missed;
+    }
+    if (apart >= 0.0f && apart <= kOwnDashArrive) {
+        return OwnDashStep::HitArrived;
+    }
+    return sinceMs >= kOwnDashHitMs ? OwnDashStep::HitInTime : OwnDashStep::Pull;
+}
+
+// A real hit's damage in the focus, the strike's and every other's: the strike's (`damage` times
+// the weapon's `plain`, PlanStrike), or `damage` times the hit's own `amount` (by how hard and
+// where it landed) if that is more. A kill whenever it suffices: an amount of exactly his
+// `health` is raised past it.
+inline float MushinHitAmount(float amount, float plain, float health, float damage) {
+    const float focus = amount * damage;
+    const float strike = plain * damage;
+    float a = focus > strike ? focus : strike;
+    if (!std::isfinite(a)) {
+        a = std::isfinite(strike) ? strike : 0.0f;
+    }
+    if (std::isfinite(health) && health > 0.0f && !(a > health) && !(a < health)) {
+        a = health + 1.0f;
+    }
+    return a;
 }
 
 // --- Jin at real speed in the focus (docs/MUSHIN.md "Jin at real speed") ---------------------
