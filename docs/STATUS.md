@@ -41,6 +41,7 @@ item are in [CHANGELOG.md](../CHANGELOG.md) under [Unreleased].
 | `crunch_occupy.txt`: every place back under Mongol control | Built, not run | CRUNCH-OCCUPATION-RESEARCH.md "Built" |
 | Research: dynamic events (the systemic manager, roads, Jin buffs), the head, mask and helmet, enemy defend | Docs (static RE) | `DYNAMIC-EVENTS-RESEARCH.md` (branch `research/dynamic-events`), `HEAD-MASK-HELMET-RESEARCH.md` (branch `research/head-mask-helmet`), ENEMY-DEFEND.md |
 | Recordings: the sound of every audio device | In use (the session's recording setup) | [DEBUG-TOOLS.md](DEBUG-TOOLS.md) |
+| Recordings: only the game's sound (`process_audio.exe`, process loopback) | Built and tested without the game; not yet in a bout | [DEBUG-TOOLS.md](DEBUG-TOOLS.md) |
 
 The new switches, with their defaults: [DEBUG-TOOLS.md](DEBUG-TOOLS.md), "New switches
 (2026-12-06)".

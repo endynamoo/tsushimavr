@@ -1751,3 +1751,18 @@ set_target_properties(ray_batch_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+
+# The game's own sound for the bout recordings (tools/process_audio/ProcessAudio.cpp): Windows'
+# process loopback on one process tree, so music or anything else the PC plays stays out. Run:
+#   build/bin/process_audio.exe --process GhostOfTsushima.exe --out bout221_game.wav
+add_executable(process_audio tools/process_audio/ProcessAudio.cpp)
+target_compile_options(process_audio PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(process_audio PRIVATE _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(process_audio PRIVATE mmdevapi ole32)
+set_property(TARGET process_audio PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+set_target_properties(process_audio PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
