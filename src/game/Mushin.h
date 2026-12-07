@@ -66,6 +66,9 @@ inline constexpr float kReachMost = 2000.0f;
 // triple it ... This is really only more for the first dash in to close the distance").
 inline constexpr float kReachFirstDefault = 2000.0f;  // cm ("reach first <m>")
 inline constexpr float kReachFirstMost = 3000.0f;
+// The chain's settle after each strike ("settle <s>"; Focus below, kRestHand).
+inline constexpr uint64_t kSettleDefaultMs = 1000;
+inline constexpr uint64_t kSettleMostMs = 5000;
 // Jin at his own speed in the focus (docs/MUSHIN.md "Jin at real speed"): the share of the
 // world's slowdown he escapes, 1 (normal real speed, the owner's choice) to 0 (slowed with it).
 inline constexpr float kJinShareDefault = 1.0f;
@@ -148,6 +151,7 @@ struct Settings {
     bool resolveProbe = false;        // "resolve probe": log what a heal (D-pad down) changes
     float reach = kReachDefault;           // "reach <m>": the later dashes
     float reachFirst = kReachFirstDefault; // "reach first <m>": the first dash of a focus
+    uint64_t settleMs = kSettleDefaultMs;  // "settle <s>": no new dash this long after a strike
     bool dash = true;                 // "nodash": the strike is the player's own hit, no dash
     StrikeMove strike = StrikeMove::Own;   // "strike own|dive|x": the dash's hit, or the game's move
     uint64_t diveKey = kDiveAsk;      // "dive key <hex>": the ability the dive asks
@@ -245,6 +249,9 @@ inline Settings Parse(bool exists, const std::string& text) {
         } else if (w == "damage" && next && Number(words[i + 1], &v)) {
             ++i;
             if (v >= kDamageLeast && v <= kDamageMost) s.damage = static_cast<float>(v);
+        } else if (w == "settle" && next && Number(words[i + 1], &v)) {
+            ++i;
+            if (v * 1000.0 <= kSettleMostMs) s.settleMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
         } else if (w == "reach" && next && words[i + 1] == "first" && i + 2 < count) {
             if (Number(words[i + 2], &v) && v * 100.0 >= kReachLeast &&
                 v * 100.0 <= kReachFirstMost) {
@@ -375,6 +382,12 @@ private:
 inline constexpr uint64_t kAfterStrikeMs = 1500;
 // Toggled on (the chain), the strike re-arms as soon as it is over, but never sooner than this.
 inline constexpr uint64_t kRearmMs = 400;
+// The settle (the owner, 2026-12-07, after four dashes in 1.3 s: "you jump around too fast to even
+// react. It should be like you jump, you slice, you give it a second, you look to the next guy,
+// and you slice"): once a strike is over, no new dash for `settle` s ("settle <s>", 0 to 5; swings
+// meanwhile are the blade's own hits), and then only a new slice: the hand must first come under
+// kRestHand (the last swing's follow-through and recoil never count).
+inline constexpr float kRestHand = 120.0f;  // cm/s against his body: at rest
 // Never longer than this (real ms), whatever happens.
 inline constexpr uint64_t kCapMs = 65000;
 // The draw-cut: the drawn blade in the right hand, the wrist this fast (cm/s), as the
@@ -446,6 +459,11 @@ struct FocusOutput {
     bool drawCut = false;      // the draw-cut this image: the strike, if an enemy is in front
     float scale = 1.0f;        // the focus slot as wanted now
     bool rearmed = false;      // toggled on: the strike is ready again (the chain)
+    // A draw-cut's speed now that is no dash (toggled on): in the settle (`settleLeft` ms to go)
+    // or, after it, the last swing not yet come to rest (`followThrough`).
+    bool settleRefused = false;
+    uint64_t settleLeft = 0;
+    bool followThrough = false;
 };
 
 class Focus {
@@ -475,18 +493,30 @@ public:
             // are done (bout 210: the late hit came 2.4 s after the strike, so a re-arm at 1.5 s
             // could dash to him again), and at least kRearmMs since it went to the game. Not a
             // fixed 1.5 s: bout 212's chain waited on it ("should've been much smoother").
-            if (end == End::None && s.toggle && struckAt_ && !in.strikeBusy &&
-                in.now - struckAt_ >= kRearmMs) {
+            // The settle (kSettleDefaultMs): from the moment the strike is over.
+            if (struckAt_ && in.strikeBusy) overAt_ = 0;
+            if (struckAt_ && !in.strikeBusy && !overAt_) overAt_ = in.now ? in.now : 1;
+            if (end == End::None && s.toggle && struckAt_ && overAt_ &&
+                in.now - struckAt_ >= kRearmMs && in.now - overAt_ >= s.settleMs) {
                 struckAt_ = 0;
+                overAt_ = 0;
+                needRest_ = true;  // a new slice, not the last one's follow-through
                 out.rearmed = true;
             }
             if (end != End::None) {
                 active_ = false;
                 out.ended = end;
                 cooldownUntil_ = in.now + (s.toggle ? kToggleDebounceMs : s.cooldownMs);
-            } else if (!struckAt_ && in.held && in.handSpeed >= kStrikeHand &&
-                       in.handSpeed < 1.0e8f) {
-                out.drawCut = true;
+            } else {
+                if (needRest_ && in.handSpeed < kRestHand) needRest_ = false;
+                const bool fast = in.held && in.handSpeed >= kStrikeHand && in.handSpeed < 1.0e8f;
+                if (fast && !struckAt_ && !needRest_) {
+                    out.drawCut = true;
+                } else if (fast && s.toggle) {
+                    out.settleRefused = true;
+                    out.followThrough = !struckAt_;
+                    out.settleLeft = struckAt_ ? SettleLeft(in.now, s.settleMs) : 0;
+                }
             }
         // Only with the left grip on the scabbard (the owner, 2026-12-06: "it should only
         // activate when your hand is on the scabbard and you have grip being pressed"); L3
@@ -504,6 +534,8 @@ public:
                 active_ = true;
                 drawnSeen_ = false;
                 struckAt_ = 0;
+                overAt_ = 0;
+                needRest_ = false;  // the first entry: the draw itself is the slice
                 startAt_ = in.now;
                 out.started = true;
                 out.byStick = kick.byStick;
@@ -529,7 +561,17 @@ public:
 private:
     KickEdge edge_;
     bool active_ = false;
+    // ms of the settle left: all of it while the strike is still on.
+    uint64_t SettleLeft(uint64_t now, uint64_t settleMs) const {
+        if (!overAt_) return settleMs > kRearmMs ? settleMs : kRearmMs;
+        const uint64_t a = now - overAt_ < settleMs ? settleMs - (now - overAt_) : 0;
+        const uint64_t b = now - struckAt_ < kRearmMs ? kRearmMs - (now - struckAt_) : 0;
+        return a > b ? a : b;
+    }
+
     bool drawnSeen_ = false;
+    uint64_t overAt_ = 0;     // the strike was over (not busy) from then
+    bool needRest_ = false;   // re-armed: the hand must come to rest before a new slice
     uint64_t struckAt_ = 0;
     uint64_t startAt_ = 0;
     uint64_t cooldownUntil_ = 0;
@@ -706,8 +748,15 @@ inline const char* DashKindName(DashKind k) {
     return "?";
 }
 
+// The next dash (not the first) goes to the one the player LOOKS at (the owner, 2026-12-07: "you
+// look to the next guy, and you slice"): within kGazeConeDeg of the head's heading and `reach`,
+// the nearest to the gaze line; only with no one there, the nearest in front (PickDashTarget).
+inline constexpr float kGazeConeDeg = 25.0f;
+
 struct DashPlan {
     int pick = -1;               // into `foes`, or -1
+    bool byGaze = false;         // a later dash: chosen by the gaze (else the nearest in front)
+    float gazeOff = 0.0f;        // degrees off the gaze, with byGaze
     DashKind kind = DashKind::None;
     float apart = 0.0f;          // cm to him
     float stopAt = 0.0f;         // Short: cm from him where the dash stops
@@ -746,6 +795,35 @@ inline DashPlan PlanDash(const Foe* foes, const uintptr_t* who, int n, const Str
     bool skip[kMostFoes] = {};
     for (int i = 0; i < n; ++i) skip[i] = struck.Has(who[i]);
     const float longest = first && reachFirst > reach ? reachFirst : reach;
+    if (!first && headingKnown) {
+        const float fx = std::cos(heading), fy = std::sin(heading);
+        const float cone = std::cos(kGazeConeDeg * 0.017453293f);
+        int best = -1;
+        float bestCos = -2.0f;
+        for (int i = 0; i < n; ++i) {
+            if (skip[i]) continue;
+            const float cm = std::sqrt(foes[i].dx * foes[i].dx + foes[i].dy * foes[i].dy);
+            if (!std::isfinite(cm) || cm > reach || !(cm > 1.0f)) continue;
+            const float c = (foes[i].dx * fx + foes[i].dy * fy) / cm;
+            if (c >= cone && c > bestCos) {
+                bestCos = c;
+                best = i;
+            }
+        }
+        if (best >= 0) {
+            if (skipped) {
+                int out = 0;
+                for (int i = 0; i < n; ++i) out += skip[i] ? 1 : 0;
+                *skipped = out;
+            }
+            p.pick = best;
+            p.apart = std::sqrt(foes[best].dx * foes[best].dx + foes[best].dy * foes[best].dy);
+            p.kind = DashKind::Normal;
+            p.byGaze = true;
+            p.gazeOff = std::acos(bestCos > 1.0f ? 1.0f : bestCos) * 57.29578f;
+            return p;
+        }
+    }
     float apart = 0.0f;
     int t = PickNextDashTarget(foes, who, n, struck, headingKnown, heading, longest, &apart,
                                skipped);

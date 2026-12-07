@@ -840,6 +840,19 @@ set_target_properties(mushin_kill_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Mushin's chain pace: the first entry, the settle after each strike, a new
+# slice from rest, the next target by gaze (header only).
+# Run:
+#   build\bin\mushin_chain_selftest.exe
+add_executable(mushin_chain_selftest tests/mushin_chain_selftest.cpp)
+target_include_directories(mushin_chain_selftest PRIVATE src)
+target_compile_options(mushin_chain_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_chain_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Mushin's storm: mushin.txt's storm and bolts words, the sky's ramps, the
 # look and its exact restore, the flashes and the strikes' places (header only). Run:
 #   build\bin\mushin_storm_selftest.exe

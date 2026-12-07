@@ -511,8 +511,11 @@ void SetSettings(bool exists, const std::string& text) {
                          : "a hand may rest on it as long as the player likes; only a pull "
                            "draws (\"hilt escape\" brings the one-second escape draw back)");
     }
-    if (s.on && (was.on != s.on || was.move.grip != s.move.grip || was.move.turn != s.move.turn ||
+    if (s.on && (was.on != s.on || was.settleMs != s.settleMs || was.move.grip != s.move.grip || was.move.turn != s.move.turn ||
                  was.move.stop != s.move.stop || was.move.top != s.move.top)) {
+        Log("%s: mushin.txt: the chain: after each strike %.1f s of settle (settle), then a new "
+            "slice dashes to the one he looks at (%.0f deg, %.1f m)",
+            kName, s.settleMs / 1000.0, kGazeConeDeg, s.reach / 100.0f);
         Log("%s: mushin.txt: footing in the focus: grip x%.1f (the walk/run's acceleration "
             "limit), turns x%.1f, the stop %.2f s once the stick is let go (0: the game's "
             "slide), top speed %.0f cm/s (grip, turn, stop, top)",
@@ -877,6 +880,22 @@ void Drive(uintptr_t base, const Hands& hands) {
                 RefuseName(out.refused), resolve, s.resolve, s.resolveAt);
         }
     }
+    if (out.settleRefused && s.dash) {
+        // The settle (Mushin.h kSettleDefaultMs): said at most twice a second.
+        static uint64_t loggedSettle = 0;
+        if (now - loggedSettle >= 500) {
+            loggedSettle = now;
+            if (out.followThrough) {
+                Log("%s: settle: dash refused (the last swing's follow-through: the hand at %.0f "
+                    "cm/s has not come to rest under %.0f yet)",
+                    kName, hands.bodySpeed, kRestHand);
+            } else {
+                Log("%s: settle: dash refused (%llu ms left; the hand at %.0f cm/s: the blade's "
+                    "own hit only)",
+                    kName, static_cast<unsigned long long>(out.settleLeft), hands.bodySpeed);
+            }
+        }
+    }
     if (out.drawCut && s.dash && !realhit::Finishing()) {
         // The draw-cut: the nearest enemy in front within reach is the dash's target. The camera
         // update takes it (realhit), aims X at him and hands Jin to the game's move.
@@ -932,6 +951,13 @@ void Drive(uintptr_t base, const Hands& hands) {
                             ? " (the nearest in front was further, past him)"
                             : plan.kind == DashKind::Short ? ": he is beyond reach in a group"
                                                            : "");
+                } else if (plan.byGaze) {
+                    Log("%s: next target by gaze (%.0f deg off, %.1f m)", kName, plan.gazeOff,
+                        apart / 100.0f);
+                } else {
+                    Log("%s: next target: fallback nearest in front (no one within %.0f deg of the "
+                        "gaze and %.1f m), %.1f m",
+                        kName, kGazeConeDeg, s.reach / 100.0f, apart / 100.0f);
                 }
                 Log("%s: DRAW-CUT at %.0f cm/s against his body (%.0f in the world): the dash "
                     "strike on %llX, %.1f m away (%d near, %d "
