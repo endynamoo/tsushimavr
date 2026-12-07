@@ -187,6 +187,12 @@ inline constexpr Signature kSignatures[] = {
     {"GameClockObject", 0x149EDF0, "48 8D 0D ?? ?? ?? ?? BA 18 00 00 00", 0, Resolve::RipRelative, 3, 7},
     {"PauseTimeScale", 0x59AC20, "40 53 48 83 EC 20 48 8B D9 33 D2 48 8D 0D ?? ?? ?? ??", 0, Resolve::Direct, 0, 0},
     {"ScriptTimeScale", 0x995E80, "0F 28 D1 48 8D 0D ?? ?? ?? ?? BA 15 00 00 00", 0, Resolve::Direct, 0, 0},
+    {"FindComponent", 0x88BF90, "48 89 5C 24 08 57 48 83 EC 20 48 8B 59 50 8B FA", 0, Resolve::Direct, 0, 0},
+    {"MovementOfKind", 0xB59050, "48 89 5C 24 08 57 48 83 EC 20 48 8B F9 8B DA 48 8B 49 38", 0, Resolve::Direct, 0, 0},
+    {"MovementRequest", 0xB5A320, "48 89 5C 24 10 57 48 83 EC 20 48 89 91 60 01 00 00", 0, Resolve::Direct, 0, 0},
+    {"ActionAim", 0xA2CCB0, "40 53 55 56 57 41 56 48 81 EC 80 00 00 00 0F 29 74 24 70", 0, Resolve::Direct, 0, 0},
+    {"MovementStart", 0xB5A870, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 BB 01 00 00 00", 0, Resolve::Direct, 0, 0},
+    {"DodgeStepStart", 0xAA0250, "48 89 5C 24 10 57 48 83 EC 70 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 50", 0, Resolve::Direct, 0, 0},
 };
 
 }  // namespace tsv::sigs

@@ -762,6 +762,17 @@ set_target_properties(all_foes_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for enemy sidesteps against VR swings, the pure part (header only). Run:
+#   build\bin\enemy_sidestep_selftest.exe
+add_executable(enemy_sidestep_selftest tests/enemy_sidestep_selftest.cpp)
+target_include_directories(enemy_sidestep_selftest PRIVATE src)
+target_compile_options(enemy_sidestep_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(enemy_sidestep_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for standoffs in VR, the pure part (header only). Run:
 #   build\bin\standoff_input_selftest.exe
 add_executable(standoff_input_selftest tests/standoff_input_selftest.cpp)

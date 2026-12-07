@@ -196,3 +196,11 @@ SetTimeScaleSlot      0x56F440  code  src/game/CutsceneSkipGame.cpp  sets one of
 GameClockObject       0x149EDF0 data  src/game/CutsceneSkipGame.cpp  the game's clock object (its scale at +0x10, the slots at +0x84)
 PauseTimeScale        0x59AC20  code  docs/CUTSCENE-SKIP.md     the pause: time-scale slot 9 to 0
 ScriptTimeScale       0x995E80  code  docs/CUTSCENE-SKIP.md     a script native's time scale: slot 0x15
+# Enemy sidesteps (enemy_dodge.txt; the game's own dodge through his AI movement controller, 2026-12-06)
+FindComponent         0x88BF90  code  src/game/EnemyDodge.cpp   a component by its class (list = [person + 0x9C0]; 0x21D the AI movement controller)
+MovementOfKind        0xB59050  code  src/game/EnemyDodge.cpp   the controller's movement of a kind (7 the dodge), or 0
+MovementRequest       0xB5A320  code  src/game/EnemyDodge.cpp   asks the controller for a movement (1: build its actions, do not start them); hooked: the hold
+MovementPrepare       0xB5A790  code  src/game/EnemyDodge.cpp   readies the action in a slot of the controller (+0x170 + 8 * slot)
+ActionAim             0xA2CCB0  code  src/game/EnemyDodge.cpp   turns a moving action (class 0x13E or 0x13F) toward a world direction
+MovementStart         0xB5A870  code  src/game/EnemyDodge.cpp   starts the actions in the controller's ten slots
+DodgeStepStart        0xAA0250  code  docs/RE-NOTES.md          the game's dodge step (vtable +0x122DF18 slot 2): the five calls above in order

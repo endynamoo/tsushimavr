@@ -1296,7 +1296,8 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
         // (EnemyDodge.h); then the warning is not needed.
         uintptr_t holder = 0;
         const bool evaded = enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
-                            enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0);
+                            enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0, tip,
+                                                g_tip.velocity);
         if (!evaded && g_dodgeReady.load(std::memory_order_relaxed) &&
             g_aimOn.load(std::memory_order_relaxed)) {
             Warn(foe, jin, twoHands ? 3 : 0);
