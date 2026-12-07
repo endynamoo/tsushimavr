@@ -23,6 +23,7 @@ cycle; each logs a line a headset test can read.
 | W2: one grip rule, the last grip (the force pull keeps it) | `Weapon.h` `DecideGrip`, `CameraProbe.cpp` `GripAtTake`, `g_weapons` | `no_weapon_grip.txt` | `grip:`, `weapon:` |
 | W4: the release from the real hand motion, the catch at flight speed | `src/game/ThrowRelease.h`, `HandAttach.h` `Blend`, `NativeDrop.h` `ForcePull::StartGlide` (`throw_release_selftest`) | `no_throw_release.txt` | `throw:` |
 | No sheathing in a block or a parry | `src/game/SheatheGuard.h`, `Tanto.h` (`sheathe_guard_selftest`) | `no_sheathe_guard.txt` | `tanto: sheathe refused:` |
+| The collision layer: held weapons meet; every held weapon stops at Jin, the world and a lying weapon | `src/game/WeaponCollide.h` (`weapon_collide_selftest`) | `no_weapon_collide.txt` | `collide:`, `swordbody:`, `swordtouch:` |
 
 ## The force pull (one choice, by the aim, either hand)
 
@@ -308,3 +309,66 @@ stopping in the air. `no_throw_release.txt`: the old filters and glides.
 
 Not built: the catch assist (`catch_assist`, off by default in the design) and `XrSpaceVelocity`
 (W4b).
+
+## The collision layer: weapons meet, and every held weapon stops
+
+**Why (the owner, 2026-12-07):** "make sure we have some sort of physics layer that allows weapons
+to collide with each other even when you're dual wielding them, and they should also follow the
+same rules that we've already built. They shouldn't pass through our own body, so on and so forth."
+Before, only the FIRST held blade (`DualWield.h FirstBlade`: the katana whenever it is in a hand)
+stopped at Jin (`SwordBody.h`) and at the world (`BladeTouch.h`, `physical_sword.txt`); the
+second (the tanto beside it) passed through Jin, walls and the katana.
+
+**Now** (`WeaponCollide.h`, no per-weapon code):
+
+- **A shape for every WeaponDef:** its handle (pommel to guard) and three pieces of blade (guard to
+  tip), capsules with the def's radii, its mass, its hand point (`ShapeOf`).
+- **Two held weapons are a pair** (one in each hand). Each image the nearest pieces (blade on blade,
+  or blade on the other's handle; never the two handles, the player's own fists) are pushed apart
+  where they overlap, each by its share: the lighter weapon, and one in one hand rather than two
+  (`kBothHands` 1.6), gives more (the tanto, 0.35 of the katana, about three quarters). The push is
+  a plane for each weapon, solved as the world's stop is (turned round the hand, `physical_sword.txt`
+  turn length, and moved), so the hand is drawn where its stopped weapon is.
+- **Each on its own side:** the pair remembers which side of the other each blade was on, so a fast
+  swing that would carry a blade through the other in one image stops at its near side. A push of
+  more than 30 cm (or 69 degrees) lets them pass, as Jin's body does; taken across each other, they
+  are not stopped until apart. Letting go glides back to the hands (0.12 s).
+- **Clash or touch:** a new contact at 150 cm/s or more together is a clash: sparks where they met
+  (`sparks.txt`), the clash ring in both controllers (`Clash.h`), and a recoil for each (`Recoil.h`,
+  `recoil.txt`; the lighter and one-handed one more). Slower, a touch: the contact buzz in both hands.
+  Off in the game's moves, a finisher, a pull, at a sheath, and when Jin is dead.
+- **The same rules for every held weapon:** the stop at Jin, his scabbard, the tanto's sheath and a
+  lying blade, and the stop at the world (walls, trees, props, the ground, `blade_layers.txt`) with
+  its sparks, are each weapon's own now (`kKatanaSlot`, `kTantoSlot`), so the second held weapon
+  has them too, in either hand. The arm rule is one for any weapon in either hand
+  (`ArmStopsFor`): never the forearm of the hand that holds it or of its second hand (two hands, the
+  katana's left on its hilt), never its own upper arm in reverse. A blade longer than the katana's
+  lets Jin's body through only further (`swordbody::Shape most`; the katana and tanto unchanged).
+- **A lying weapon:** a held tanto stops at the katana lying in the world, as the katana did at the
+  lying tanto (bout 169). The lying one is not moved (`WeaponPhysics.h` unchanged).
+- **Two-handing is untouched:** one weapon in both hands is no pair; its support hand never stops it.
+
+**Log:** `collide: the katana x the tanto at 42 cm along, push 1.8 cm, clash (520 cm/s together)` for
+each new contact (at most one in 250 ms; `along` from the katana's hand), and once a second while
+held against each other (`... touch (held against each other; N lines held back)`);
+`collide: the katana x the tanto: ON` / `off, <why>`; `collide: ...: let through, ...`. The second
+blade's stops log as the first's: `swordbody: the blade stops at Jin himself: ON (the tanto)`,
+`swordtouch: ON (the tanto)`, `swordtouch: the tanto: touching in ...`.
+
+**To test in the headset** (with `dual_wield.txt` on, the katana in one hand and the tanto in the
+other; `physical_sword.txt` for the world):
+
+1. Cross the blades slowly: they stop at each other, the tanto gives more, both controllers buzz.
+   Read `collide: ... touch`.
+2. Strike the tanto with the katana, hard: sparks, the clash in both hands, both blades kick back
+   and return. Read `collide: ... clash` and its speed.
+3. Swing fast through the other blade: it stops on the near side, not through. Push on hard, far
+   past it: it lets through (`let through`), and stops again from the other side once apart.
+4. The tanto in either hand: bring it into Jin's belly, legs and the other forearm: it stops
+   (`swordbody: ... (the tanto)`); into a wall or a tree: it stops (`swordtouch: the tanto:`).
+5. Drop the katana, hold the tanto, push the tanto into the lying katana: it stops
+   (`swordbody: the tanto met the other blade`); the katana does not move.
+6. Two hands on one weapon (either): nothing changes from before; the support hand's forearm does
+   not push the blade.
+7. `no_weapon_collide.txt` in the game folder: the blades pass through each other, and only the
+   katana (the first blade) stops at Jin and the world, as before.
