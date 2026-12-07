@@ -2259,6 +2259,19 @@ set_target_properties(unarmed_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Hand-to-hand H3 and H4: the charged launch punch (Charge.h: the gesture, the zone round the
+# gourd, the buzz, the cancels, the rule for elites and bosses) and the launch (Launch.h: the
+# push's path, its wall stop, four at once). Run:
+#   build/bin/charge_selftest.exe
+add_executable(charge_selftest tests/charge_selftest.cpp)
+target_include_directories(charge_selftest PRIVATE src)
+target_compile_options(charge_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(charge_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the swing rays cast on the game's own threads (RayBatch.h, bout 163). Run:
 #   build/bin/ray_batch_selftest.exe
 add_executable(ray_batch_selftest tests/ray_batch_selftest.cpp)

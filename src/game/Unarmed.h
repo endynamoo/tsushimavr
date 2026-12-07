@@ -33,6 +33,7 @@
 #include <string>
 
 #include "game/BladeBlock.h"
+#include "game/Charge.h"
 #include "game/Damage.h"
 #include "game/Weapon.h"
 
@@ -55,6 +56,14 @@ inline const char* HandName(int side) { return side == 0 ? "left" : "right"; }
 //   reach <cm>     how far from a forearm an attack is met (5 to 60; 30, half the blade's)
 //   soft <cm/s>    a forearm swung into an attack this fast is a soft parry (50 to 3000; 300)
 //   perfect <cm/s> a perfect parry (at least soft, to 5000; 600)
+// The charged launch punch (hand-to-hand H3 and H4, Charge.h, Launch.h):
+//   nocharge             no charged punch
+//   charge_time <s>      from nothing to MAX in the zone round the gourd (0.2 to 10; 1.5)
+//   zone <cm>            how far round the gourd the hands may be (5 to 80; 25)
+//   window <s> [<s>]     how long MAX waits for the punch (0.3 to 30; 4), then how long it takes
+//                        to fall to nothing (0.1 to 10; 1.5)
+//   launch <m> [<s>]     how far the launch pushes him (0 to 30; 6) and in how long (0.1 to 3;
+//                        0.6)
 inline constexpr float kDamageDefault = 0.15f;
 inline constexpr float kJabDefault = 1.25f;
 inline constexpr float kLightDefault = 300.0f;
@@ -79,6 +88,7 @@ struct Config {
     float reach = kReachDefault;
     float soft = kSoftDefault;
     float perfect = kPerfectDefault;
+    charge::Settings charge;
 };
 
 // `exists`: the file is in the game folder; `text`, what is in it.
@@ -135,6 +145,18 @@ inline Config Parse(bool exists, const std::string& text) {
             number(i + 1, 50.0f, 3000.0f, &c.soft);
         } else if (w == "perfect") {
             number(i + 1, 50.0f, 5000.0f, &c.perfect);
+        } else if (w == "nocharge") {
+            c.charge.on = false;
+        } else if (w == "charge_time") {
+            number(i + 1, 0.2f, 10.0f, &c.charge.time);
+        } else if (w == "zone") {
+            number(i + 1, 5.0f, 80.0f, &c.charge.zone);
+        } else if (w == "window") {
+            number(i + 1, 0.3f, 30.0f, &c.charge.window);
+            number(i + 2, 0.1f, 10.0f, &c.charge.decay);
+        } else if (w == "launch") {
+            number(i + 1, 0.0f, 30.0f, &c.charge.launch);
+            number(i + 2, 0.1f, 3.0f, &c.charge.launchTime);
         }
     }
     // The scale must rise: light, then firm, then hard; else all three are the defaults.
@@ -151,6 +173,8 @@ inline Config Parse(bool exists, const std::string& text) {
 
 inline bool Punches(const Config& c) { return c.on && c.punch; }
 inline bool Guards(const Config& c) { return c.on && c.guard; }
+// The charged punch: the punches on, and not "nocharge".
+inline bool Charges(const Config& c) { return Punches(c) && c.charge.on; }
 
 // --- The bare hands' WeaponDef -----------------------------------------------------------------
 // The knuckles sit about 9 cm from the wrist (ArrowHand.h kRestFromWrist, HandTouch.h); the
