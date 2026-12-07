@@ -2192,3 +2192,44 @@ Details and the mod's use: [MUSHIN.md](MUSHIN.md) "The wind".
   TriggerOn(owner, tag, effect, entity), `+0x5B9530` (stop or fade a handle). Effect IDs are
   64-bit, looked up in the library `[+0x20B6818]`. The game's update thread only (unlocked
   pools) [static, high]. No breath, wind-leaves or Ghost-stance ID is known yet.
+
+## An enemy plays one of his own reactions (2026-12-06, static, build v1053.9.1110.1020)
+
+The owner, that night: "That's exactly what we're trying to figure out right now, is how to
+get that block animation to play." The steps came from a written spec of another mod's
+findings; every address was read again in our exe and is checked at start
+(`EnemyReactionGame.cpp`, `tools/signature_targets.txt`). Nothing here touches Jin or makes a
+pair: the action is the enemy's alone.
+
+- **His half of an outcome**: `+0xB4ED70(set, code, attacker, person)`, the set at
+  `person +0x1720`; the entry's `+8` is the resource (Describe, `+0xB18C2E..+0xB18C58`; the
+  person is `r9`, read at `+0x3E84` for his class). Codes: 0 Damage, 2 Kill, 9 Blocked,
+  10 Reversed [static].
+- **An action of a resource**: StartActionByHash `+0x58D1D0(person, kind 0x3E9, hash, db)`
+  looks the hash up (`+0x9D4D70`), checks the resource's kind (`res +0x10`) is from 0x3E9 to the
+  last kind of 0x3E9's record (a table of 0xA0-byte records at `+0x17CC3CC`, filled at run time:
+  all 0 in the file), then tail-jumps to `+0x9EBC40(resource, person, 0)`, which makes the action
+  (`+0x8488A0`, `+0x846750`; null when the animator's `+0x660` has no `+0xEA` and the resource's
+  `+0x50` has entries). The mod makes the same kind check and calls `+0x9EBC40` [static].
+- **A sequence-driven action** (class `vtable +0x20` 0x13E or 0x13F, `+0xB0D767`) gets its
+  timing before the launch: `+0xA2E360(action, seq, 0)` copies it to `action +0x840`
+  (`+0xA1FE00`) and skips the sync group when `seq +0x458` is -1. Launch `+0x9EF590(action)`
+  (the game's pair start: `+0xB0D799`, `+0xB0D949`) [static].
+- **The sequence** (0x480): segments of 0xB0, count `+0x420` (1 to 6). `+0xA1FC20` inits it
+  (a leaf with no unwind entry: `+0x430`, `+0x438`, `+0x448`, `+0x450`, `+0x458`, `+0x468`,
+  `+0x470` to -1, the count 0). `+0xA22CC0(resource, mask, seq)` follows the resource's states
+  (`res +0x58` handles, `[i] -> state`, count `res +0x60`) from the last segment, choosing next
+  states the mask allows (`mask +0`: one byte per state), until 6 segments or an end state
+  (`state +0x120` bit 7). The game's own append (`+0xA23143..+0xA232C3`): `+0` the state,
+  weights at `+4` (1 for the first clip, 0 for the rest, count `+0x84`) only when `state +0xA0`
+  (its clips) is above 1, `+0x88` the time, `+0x8C` the int at `+0x10` of the resource's timing
+  entry (`res +0x150`, 0x20 each, count `+0x158`) or of the default entry `+0x34EF600`, `+0x90`
+  a rate of 1. The game's builder starts on the first state with a sync tag:
+  `+0xB3DAB0(state, 0x17, -1)` (`+0xA29C13`) [static].
+- **The mod's use**: `enemy_block_anim.txt` (on with no file): his guard stops a swing, no
+  stagger, break or paired deflect plays for it, Mushin is off, and he is idle (comp `+0x500`
+  and `+0x10B0` both -1): he plays his Blocked reaction. `kage_kill_anim.txt` (off with no
+  file): Kage-Kubi's cut plays his Kill reaction, and the mod's killing hit follows from the
+  Death step. Both untested in the headset: the `reaction:` lines say each step.
+- Not used: ActionStop `+0x849E30(action)` (the mod never makes an action it does not launch:
+  the sequence is built first).
