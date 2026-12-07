@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**227 of 245** offsets have a unique pattern.
+**235 of 253** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -269,6 +269,14 @@ globals, tables and vtables).
 | GroupTable | `+0x58A1A0` | Direct | `48 83 EC 28 48 8B 81 80 05 00 00 48 85 C0 74 ?? 48 8B C8 E8 ?? ?? ?? ?? 48 05 90 00 00 00` | 0 | a person's part groups {records, count} (+0x580 first, else the definition +0x90) | `src/game/Dismember.h` |
 | BloodOptionWriter | `+0x5548E1` | code | **none:** no unique pattern within 96 bytes |  | the prefs writer saves the Blood option as "show_blood" | `src/game/Dismember.h` |
 | BloodOption | `+0x1CF535B` | data | **none:** 1 references, none with a unique pattern |  | the player's Blood option byte (0: off) | `src/game/Dismember.h` |
+| BloodScaleGetter | `+0x637570` | Direct | `80 3D ?? ?? ?? ?? 00 74 ?? F3 0F 10 01` | 0 | the blood scale's getter: [manager+0], 0 with the Blood option off | `src/game/Blood.h` |
+| BloodManager | `+0x14ACE68` | RIP (16 uses) | `48 8D 0D ?? ?? ?? ?? 4C 8B C0 33 D2` | 0 | the blood manager; its first float is the game's blood scale (1.0) | `src/game/Blood.h` |
+| BloodAmountScaled | `+0x9D6C2C` | Direct | `F3 0F 59 C6 F3 0F 58 C6 F3 44 0F 59 C0` | 0 | mid hook: a blood request's amount and limits after the game's scale | `src/game/Blood.h` |
+| BloodSpotRadius | `+0x9D6E5A` | Direct | `0F 10 53 30 F3 0F 10 5B 40 F3 0F 10 63 44` | 0 | mid hook: a blood spot's radius (xmm1) as it is stored | `src/game/Blood.h` |
+| BloodLevelStore | `+0x9DAC86` | Direct | `E8 ?? ?? ?? ?? F3 0F 11 B0 10 07 00 00` | 5 | mid hook: SET_BLOOD_LEVEL's level (xmm6) as it is stored | `src/game/Blood.h` |
+| ParticleBloodScale | `+0x745A3E` | Direct | `F3 0F 11 44 9C 58 E9 ?? ?? ?? ?? 8D 47 FF` | 0 | mid hook: the particles' expression opcode 16 (the blood scale) | `src/game/Blood.h` |
+| GpuParticleBloodScale | `+0x75087B` | Direct | `48 8B 87 98 04 00 00 44 0F 28 BC 24 70 04 00 00` | 0 | mid hook: the GPU particles' blood scale constant | `src/game/Blood.h` |
+| MaterialBloodScale | `+0xD168C5` | Direct | `F3 0F 11 03 48 83 C4 20 5B C3 CC 40 53 48 83 EC 20 48 8B DA 48 8D 0D ?? ?? ?? ?? 48 83 C2 04` | 0 | mid hook: the materials' blood scale constant | `src/game/Blood.h` |
 
 ## The GoTFix patterns on this build
 

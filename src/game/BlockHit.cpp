@@ -19,6 +19,7 @@
 #include "game/CutsceneSkipGame.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
+#include "game/Standoff.h"
 #include "game/NativeDrop.h"
 #include "game/RealHit.h"
 #include "game/Recoil.h"
@@ -123,6 +124,7 @@ constexpr int kTips = 32;
 struct Tip {
     double time = 0.0;
     float at[3] = {};
+    float hilt[3] = {};  // the hilt itself (in the world), for a reverse blade's turn (MineAt)
 };
 Tip g_tips[kTips];
 int g_tipNext = 0;
@@ -136,6 +138,7 @@ void AddTip(double now, const float hilt[3], const float tip[3]) {
     g_tips[g_tipNext].time = now;
     for (int k = 0; k < 3; ++k) {
         g_tips[g_tipNext].at[k] = tip[k] - hilt[k];
+        g_tips[g_tipNext].hilt[k] = hilt[k];
     }
 }
 
@@ -181,6 +184,51 @@ void TipVelocity(float out[3]) {
             return;
         }
     }
+}
+
+// The same for the hilt itself (cm/s, in the world), over the same images as TipVelocity.
+void HiltVelocity(float out[3]) {
+    out[0] = out[1] = out[2] = 0.0f;
+    const Tip& a = g_tips[g_tipNext];
+    for (int j = 1; j < kTips; ++j) {
+        const Tip& b = g_tips[(g_tipNext - j + kTips) % kTips];
+        if (b.time <= 0.0 || a.time - b.time > 0.06) {
+            return;
+        }
+        if (a.time - b.time >= 0.02) {
+            const float dt = static_cast<float>(a.time - b.time);
+            for (int k = 0; k < 3; ++k) {
+                out[k] = (a.hilt[k] - b.hilt[k]) / dt;
+            }
+            return;
+        }
+    }
+}
+
+// dual_wield.txt (DualWield.h): whether the first blade and the second are held in REVERSE
+// (SetGrips), from the camera update's pose.
+std::atomic<bool> g_reverse[2] = {false, false};
+
+// The player's blade's motion into an attack it meets `mine` along it (0 its hilt, 1 its
+// tip), for blade::Against, of the tips in use (UseTips): its tip round its hilt as always
+// (TipVelocity); for a blade held in reverse, where it meets round the place it turns about
+// (BladeBlock.h MotionAt: swept by the forearm round the elbow, its part by the fist moves
+// with the fist, not with its tip).
+void MineAt(bool reverse, float mine, float out[3]) {
+    TipVelocity(out);
+    if (!reverse) {
+        return;
+    }
+    float hiltMove[3], tipMove[3];
+    HiltVelocity(hiltMove);
+    const Tip& now = g_tips[g_tipNext];
+    float tip[3];
+    for (int k = 0; k < 3; ++k) {
+        tipMove[k] = hiltMove[k] + out[k];
+        tip[k] = now.hilt[k] + now.at[k];
+    }
+    blade::MotionAt(now.hilt, tip, hiltMove, tipMove,
+                    std::isfinite(mine) ? std::fmax(0.0f, std::fmin(1.0f, mine)) : 0.5f, out);
 }
 
 // How far the blade turned in the last 0.3 s (degrees): the most between any place then and
@@ -627,6 +675,17 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
         }
         return;
     }
+    // Nor in a standoff under its own rules (`strike own`, the owner 2026-12-06: "follow the same
+    // rules as Mushin where we don't use animations ... but without Mushin").
+    if (standoff::OwnRules()) {
+        if (now - g_mushinNoPressLog >= 2.0) {
+            g_mushinNoPressLog = now;
+            Log("parry: in a standoff (strike own) no LB for the game against %llX: the game's "
+                "block is a paired animation that takes Jin's body; the mod's own block meets it",
+                static_cast<unsigned long long>(owner));
+        }
+        return;
+    }
     // Before the dodge and slow motion below, so a press that was never used does not
     // stay set through them (bout 14: one 4095 ms old was still taken for the hit).
     if (weapon->pressed && !weapon->open && now - weapon->pressedAt > kRearm) {
@@ -661,17 +720,19 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
         return;
     }
     // A second blade in the other hand (dual_wield.txt) is graded by its own swing, one hand.
+    // A blade held in reverse by its own turn where it meets (MineAt), as a forward one.
     const bool second = weapon->bySecond && g_secondBlade;
+    const bool reverse = g_reverse[second ? 1 : 0].load(std::memory_order_relaxed);
     float swing = 0.0f;
     blade::Guard guard = blade::Guard::None;
+    float mine[3] = {};
     {
         const UseTips tips(second);
         swing = Swing(now);
         guard = blade::ClassifySwing(at.off, swing, g_twoHands && !second,
                                      g_swing[0].load(std::memory_order_relaxed),
                                      g_swing[1].load(std::memory_order_relaxed), Turned(now));
-        float mine[3];
-        TipVelocity(mine);
+        MineAt(reverse, at.mine, mine);
         guard = blade::Against(guard, mine, at.move);
     }
     if (guard == blade::Guard::None || (weapon->pressed && guard == blade::Guard::Block)) {
@@ -727,8 +788,6 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     NoteGuard(weapon, owner, guard, false, now);
     if (!g_recoil.load(std::memory_order_relaxed)) {
         // With recoil.txt, when it lands (Land).
-        float mine[3];
-        TipVelocity(mine);
         const float into = -(mine[0] * at.move[0] + mine[1] * at.move[1] + mine[2] * at.move[2]);
         const float theirs = std::sqrt(at.move[0] * at.move[0] + at.move[1] * at.move[1] +
                                        at.move[2] * at.move[2]);
@@ -737,13 +796,13 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
                       AttackOf(weapon->type, weapon->length, at.move));
     }
     Log("parry: LB%s for %s by %llX, %s %.0f ms into its window, %.0f ms before they meet: %s "
-        "(%.1f cm apart, %.1f deg from a right angle, swing %.0f cm/s, turned %.0f deg, %s)",
+        "(%.1f cm apart, %.1f deg from a right angle, swing %.0f cm/s, turned %.0f deg, %s)%s",
         upgrade ? " AGAIN (the block becomes a parry)" : "",
         byPoint ? "a pole's thrust, timed by its point," : "an attack",
         static_cast<unsigned long long>(owner), weapon->open ? "in" : "BEFORE",
         weapon->open ? (now - weapon->openedAt) * 1000.0 : 0.0, eta * 1000.0f,
         blade::Name(guard), at.distance, at.off, swing, Turned(now),
-        g_twoHands ? "both hands" : "one hand");
+        g_twoHands ? "both hands" : "one hand", reverse ? " (reverse grip)" : "");
 }
 
 // What met the blade, for Show. `at` is where the blades were nearest; if they never were,
@@ -900,20 +959,22 @@ bool Meets(uintptr_t request) {
     const bool held = HasBlade();
     blade::Crossing at;
     blade::Guard guard = blade::Guard::None;
+    bool reverse = false;
     if (held) {
         Look(weapon, now);
         guard = blade::Meet(weapon->recent, now, g_twoHands, &at, ReachOf(*weapon));
+        const bool second = weapon->bySecond && g_secondBlade;  // dual_wield.txt
+        reverse = g_reverse[second ? 1 : 0].load(std::memory_order_relaxed);
         // With the game's parry, the grade is by the swing there too, not the angle alone:
         // a blade held still is a block.
         if (guard != blade::Guard::None && g_gameParry.load(std::memory_order_relaxed)) {
-            const bool second = weapon->bySecond && g_secondBlade;  // dual_wield.txt
             const UseTips tips(second);
             const float swing = Swing(now);
             guard = blade::ClassifySwing(at.off, swing, g_twoHands && !second,
                                          g_swing[0].load(std::memory_order_relaxed),
                                          g_swing[1].load(std::memory_order_relaxed), Turned(now));
             float mine[3];
-            TipVelocity(mine);
+            MineAt(reverse, at.mine, mine);
             guard = blade::Against(guard, mine, at.move);
             Log("block: no LB in time, so the mod meets it: swing %.0f cm/s", swing);
         }
@@ -923,11 +984,12 @@ bool Meets(uintptr_t request) {
     g_rest = 0;
     const char* kind = AnimalOf(owner);
     Log("block: an attack by %llX%s%s: %s (%.1f cm apart, %.1f deg from a right angle to the "
-        "attack, %.1f between the blades, %s), health %.1f",
+        "attack, %.1f between the blades, %s), health %.1f%s",
         static_cast<unsigned long long>(owner), kind ? ", an animal: " : "",
         kind ? kind : "", blade::Name(guard), at.distance, at.off,
         at.blades,
-        !held ? "no blade" : g_twoHands ? "both hands" : "one hand", g_before);
+        !held ? "no blade" : g_twoHands ? "both hands" : "one hand", g_before,
+        held && reverse ? " (reverse grip)" : "");
     if (guard == blade::Guard::None) {
         NoteHitNotMet(owner, held ? "the blade did not meet it" : "no blade", -1.0, now);
         return false;
@@ -1204,6 +1266,11 @@ bool Clashes(uintptr_t person) {
         }
     }
     return false;
+}
+
+void SetGrips(bool firstReverse, bool secondReverse) {
+    g_reverse[0].store(firstReverse, std::memory_order_relaxed);
+    g_reverse[1].store(secondReverse, std::memory_order_relaxed);
 }
 
 void SetHeldGuard(const float* from, const float* to, bool blade) {

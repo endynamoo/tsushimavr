@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 
+#include "game/OwnDash.h"
 #include "game/StandoffChain.h"
 
 // Standoffs in VR, the dash chain (docs/STANDOFF-STATUS.md, the owner after bout 153): the pure
@@ -33,9 +34,10 @@ inline constexpr float kDashConeCos = 0.0f;     // +-90 degrees of the heading
 inline constexpr uint64_t kDashGapMs = 400;
 // A strike: Jin pulled to him, the hit made on arrival (or at kDashHitMs at the latest), over at
 // kDashStrikeMs. The next swing may already strike from kDashNextMs (a quick chain).
-inline constexpr uint64_t kDashHitMs = 450;
+// The dash and its hit are the mod's own, Mushin's (OwnDash.h): one path for both.
+inline constexpr uint64_t kDashHitMs = owndash::kHitMs;
 inline constexpr uint64_t kDashNextMs = 400;
-inline constexpr uint64_t kDashStrikeMs = 650;
+inline constexpr uint64_t kDashStrikeMs = owndash::kMissMs;
 inline constexpr uint64_t kDashIdleMs = 3000;   // no strike for this long: the chain closes
 inline constexpr uint64_t kDashCapMs = 20000;   // never longer, whatever happens
 inline constexpr int kDashMostStruck = 8;
@@ -44,7 +46,7 @@ inline constexpr int kDashMostStruck = 8;
 // The finishers' pull (CombatPace.h) goes at most 6 m/s, so an 8 m dash took 1.3 s. The dash's
 // closes most of the gap in about 0.35 s: 7 m at kDashFastest, then the last of it eased.
 inline constexpr float kDashContact = 110.0f;   // cm between them: he arrived (CombatPace's)
-inline constexpr float kDashArrive = 160.0f;    // cm: near enough for the hit
+inline constexpr float kDashArrive = owndash::kArrive;  // cm: near enough for the hit
 inline constexpr float kDashPullTime = 0.05f;   // s
 inline constexpr float kDashFastest = 2200.0f;  // cm/s
 
@@ -298,5 +300,43 @@ public:
 private:
     uint32_t state_;
 };
+
+// --- The mod's own strike: no game animation in the standoff (2026-12-06) ------------------
+// > The owner (2026-12-06): "The standoff can be fixed if we follow the same rules as Mushin where
+// > we don't use animations, we just dash at and slice, but without Mushin."
+// With `strike own` (the default; `strike game` in standoffs.txt brings the game's strike back),
+// Mushin's rules hold while a standoff (the game's or the ghost's) or its chain runs, without
+// Mushin: the standoff keeps its own slow time (its slot), its kick and its draw-cut wait, but the
+// draw-cut no longer lets Y go for the game's strike. It is the first dash strike of the chain
+// (OwnDash.h: the mod pulls Jin and makes its own hit as he arrives), and every chained strike
+// after it is one too. No game move, finisher, end of a downed enemy's suffering, paired
+// reaction or LB press for the game while it runs (OwnRulesHold); the enemies still play their
+// own hit and death reactions.
+
+// Whether the standoff's own rules hold now: `strikeOwn` (not `strike game`) and a game's
+// standoff, the dash chain or the ghost standoff runs.
+inline bool OwnRulesHold(bool strikeOwn, bool running, bool chain, bool ghost) {
+    return strikeOwn && (running || chain || ghost);
+}
+
+// How many dash strikes the game's standoff's draw-cut opens with `strike own`: itself, and after
+// a perfect kick the chain of `chainMost` more (as the game's kill and its chain were before).
+inline int OwnStrikesMost(bool perfect, int chainMost) {
+    const int most = perfect ? chainMost + 1 : 1;
+    return most > kDashMostStruck ? kDashMostStruck : most;
+}
+
+// A standoff dash strike's damage: `damage` times the weapon's `plain` (Mushin's PlanStrike),
+// raised past his `health` when it kills. `oneHit`: the first strike of a perfect standoff (the
+// kick, then the draw-cut; the ghost's too) kills in one hit, whatever his health, as the game's
+// standoff kill did.
+inline float StandoffHitAmount(float plain, float health, float damage, bool oneHit) {
+    const mushin::StrikePlan plan = mushin::PlanStrike(plain, health, damage);
+    float amount = std::isfinite(plan.amount) ? plan.amount : 0.0f;
+    if ((oneHit || plan.kills) && std::isfinite(health) && !(amount > health)) {
+        amount = health + 1.0f;
+    }
+    return amount;
+}
 
 }  // namespace tsv::standoff

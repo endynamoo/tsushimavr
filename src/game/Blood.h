@@ -1,0 +1,367 @@
+#pragma once
+
+// More blood (blood.txt, 2026-12-06). The owner: "Can we increase all blood effects by like
+// 150%". On without the file; `blood <x>` sets how much (default 2.5: 150% more), `off` turns
+// it off. No game or Windows code here, so it is tested on its own (tests/blood_selftest.cpp);
+// BloodGame.cpp puts the hooks in. build/housekeeping/captures/BLOOD-GASH-RESEARCH-2026-12-06.md
+// has the research.
+//
+// [static, build v1053.9.1110.1020, disassembled 2026-12-06]
+//   The game has one blood scale: the float at the start of its blood manager +0x14ACE68
+//   (1.0 in the exe; nothing writes it). Every blood effect reads it through one getter,
+//   +0x637570, which gives 0 when the player's Blood option (+0x1CF535B, "show_blood") is off:
+//   that is how the option hides blood. Its readers (all of them, by the lea of the manager):
+//   - the blood request on a model, +0x9D6B30(model, 1, request): the amount (request +0) is
+//     multiplied by it, and its two limits (+0x5C, +0x60: how far one request may raise the
+//     level) by (scale / 2 + 1 / 2). Every blood on a body or a blade goes through it:
+//     ADD_BLOOD (+0x586A60), ..._AT_FIXED_POS (+0x586B80), ..._AT_POS_JOINT (+0x587250 ->
+//     +0x586F50), ..._AT_JOINT_OFFSET (+0x586CB0), the blood shot entity (CBloodShot,
+//     +0xC3A700), the footstep records (SET_FOOTSTEP_MUD's, person +0x1E58: +0x6A4236), the
+//     blood manager's own events (+0x637AA3) and the weapons' blood (+0x782079, +0x7827FF),
+//     most through +0x5874D0(actor, 1, request), which also passes it on to his attached
+//     things. A model takes it only if its definition has the flag ([+0x48] +0xE1 & 4) and a
+//     mask ([+0x48] +0xD0).
+//     The request (0x70 bytes): +0 amount, +0x10 the place, +0x20 the radius (FLT_MAX: the
+//     whole body), +0x30 a direction, +0x40 and +0x44 two angles (361: none), +0x48 the place
+//     is on a joint, +0x50 the actor, +0x58 the joint (-1), +0x5C and +0x60 the limits, +0x64
+//     fade with distance from the camera, +0x68 a floor. Mode 0 is mud (SET_MUD_LEVEL), and
+//     mud takes blood off: it sends a mode 1 request with a negative amount (x -0.8).
+//     A request that adds blood stores a spot (at most 16 per model until the renderer takes
+//     them: [record +0x700]), with its radius at spot +0x30 and its amount at +0x58, and
+//     raises the level [record +0x714] (at most 1).
+//   - SET_BLOOD_LEVEL's model worker +0x9DABF0: the level is multiplied by it.
+//   - the particles' expressions +0x745590: opcode 16 pushes it, so an effect made to vanish
+//     with the option off spawns or shows by it (which effects use it is in their data).
+//   - the GPU particles' frame constant +0x750876 (stored at [+0x498] +0x4A0).
+//   - a material constant +0xD168B0 (through +0x99A4C0; its table entry +0x199BA90, name
+//     hash 981F3858DA3DF2B3): how the shaders show the blood mask. Not scaled by default
+//     (`shader <x>`): what more than 1 does there is not known.
+//   The mod multiplies each read where it is used, never the scale itself, so a request that
+//   takes blood off is left alone, and with the option off (the scale 0) nothing changes.
+//
+// What is not reached: blood particle effects whose data does not read the scale (their
+// counts and sizes are in the effect files); decals on the ground (no blood decal was found:
+// the decal systems are FX_DEFERRED_DECAL_META, FX_TERRAIN_DECAL and DECAL_TRAIL_FACTORY,
+// none with a blood amount).
+
+#include <cctype>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+#include "game/Dismember.h"
+
+namespace tsv::blood {
+
+inline constexpr char kName[] = "blood";
+inline constexpr float kDefault = 2.5f;  // "increase by 150%"
+inline constexpr float kMost = 10.0f;
+inline constexpr float kWholeBody = 1.0e30f;  // a radius this big is the whole body (FLT_MAX)
+
+// --- The game's code, at its place on build v1053.9.1110.1020 --------------------------------
+
+struct Site {
+    const char* name;
+    uint32_t rva;         // where the pattern starts
+    const char* pattern;  // checked there; if not, searched for (and checked as below)
+    int32_t hook;         // the hook's place from the pattern's start (-1: none)
+    int32_t call;         // its call of the getter (an E8) from the start (-1: none)
+    int32_t lea;          // its lea of the blood manager (48 8D 0D) from the start (-1: none)
+};
+
+// The getter: cmp byte [option], 0; je; movss xmm0, [rcx]; ret; xorps xmm0, xmm0; ret.
+inline constexpr Site kGetter = {"the blood scale's getter", 0x637570,
+                                 "80 3D ?? ?? ?? ?? 00 74 05 F3 0F 10 01 C3 0F 57 C0 C3", -1, -1, -1};
+// In +0x9D6B30, mode 1: amount *= scale; limit 1 *= scale / 2 + 1 / 2; then the hook, where
+// xmm0 is the scale read a third time, about to make limit 2's factor. The hook: +0x9D6C2C.
+inline constexpr Site kAmount = {
+    "the blood request's amount and limits", 0x9D6BEF,
+    "48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8D 0D ?? ?? ?? ?? F3 0F 59 F8 E8 ?? ?? ?? ?? F3 0F 10 "
+    "35 ?? ?? ?? ?? 48 8D 0D ?? ?? ?? ?? F3 0F 59 C6 F3 0F 58 C6 F3 44 0F 59 C8 E8 ?? ?? ?? ?? F3 "
+    "0F 59 C6 F3 0F 58 C6 F3 44 0F 59 C0",
+    0x3D, 0x38, 0x24};
+// In +0x9D6B30, the spot stored: xmm1 is its radius (request +0x20), xmm7 its amount, esi the
+// mode. The hook: +0x9D6E5A.
+inline constexpr Site kRadius = {
+    "the blood spot's radius", 0x9D6E41,
+    "0F B6 4B 48 41 8D 43 01 48 8B 53 50 44 8B 43 58 0F 10 43 10 F3 0F 10 4B 20 0F 10 53 30 F3 0F "
+    "10 5B 40",
+    0x19, -1, -1};
+// In +0x9DABF0 (SET_BLOOD_LEVEL's model worker): level *= scale, for mode 1 ...
+inline constexpr Site kLevelScale = {"SET_BLOOD_LEVEL's scale", 0x9DAC34,
+                                     "48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? F3 0F 59 F0 EB ??", -1, 7, 0};
+// ... and stored: the hook on movss [rax+0x710], xmm6 (xmm6 the level, edi the mode), +0x9DAC86.
+inline constexpr Site kLevel = {
+    "SET_BLOOD_LEVEL's store", 0x9DAC7C,
+    "8B D7 48 8B CB E8 ?? ?? ?? ?? F3 0F 11 B0 10 07 00 00 C7 80 00 07 00 00 00 00 00 00", 0xA, -1,
+    -1};
+// The particles' expression opcode 16 (in +0x745590): the hook on its store of xmm0, +0x745A3E.
+inline constexpr Site kParticles = {
+    "the particles' expressions", 0x745A2A,
+    "48 63 DF 48 8D 0D ?? ?? ?? ?? FF C7 89 7D 58 E8 ?? ?? ?? ?? F3 0F 11 44 9C 58", 0x14, 0xF, 3};
+// The GPU particles' frame constant: the hook after the call (+0x75087B), xmm0 the scale.
+inline constexpr Site kGpu = {
+    "the GPU particles' constant", 0x75086E,
+    "F3 0F 11 88 8C 04 00 00 E8 ?? ?? ?? ?? 48 8B 87 98 04 00 00 44 0F 28 BC 24 70 04 00 00 F3 0F "
+    "11 80 A0 04 00 00",
+    0xD, 8, -1};
+// The material constant's getter: calls +0x99A4C0 (lea rcx, manager; jmp getter), stores xmm0;
+// the hook on the store, +0xD168C5.
+inline constexpr Site kShader = {
+    "the materials' blood constant", 0xD168B0,
+    "40 53 48 83 EC 20 48 8D 0D ?? ?? ?? ?? 48 8B DA E8 ?? ?? ?? ?? F3 0F 11 03 48 83 C4 20 5B C3",
+    0x15, 0x10, -1};
+inline constexpr char kShaderThunk[] = "48 8D 0D ?? ?? ?? ?? E9 ?? ?? ?? ??";
+inline constexpr uint32_t kManager = 0x14ACE68;  // the blood manager; its scale at +0
+
+// --- The settings -------------------------------------------------------------------------------
+
+struct Config {
+    bool on = true;
+    float factor = kDefault;
+    // Each -1: from `factor` (Resolve).
+    float body = -1.0f;       // the amount a request adds to a body or a blade
+    float level = -1.0f;      // SET_BLOOD_LEVEL (the scripts' blood on Jin and others)
+    float size = -1.0f;       // a spot's radius (default the square root: its area x factor)
+    float particles = -1.0f;  // the particles' expressions and the GPU particles' constant
+    float shader = -1.0f;     // the materials' constant (default 1: unchanged)
+    float blade = -1.0f;      // the mod's own blood on the katana (blade_wipe.txt)
+    bool probe = false;       // logs each scaled request
+    bool operator==(const Config& o) const {
+        return on == o.on && factor == o.factor && body == o.body && level == o.level &&
+               size == o.size && particles == o.particles && shader == o.shader &&
+               blade == o.blade && probe == o.probe;
+    }
+};
+
+struct Factors {
+    float body = 1.0f, level = 1.0f, size = 1.0f, particles = 1.0f, shader = 1.0f, blade = 1.0f;
+};
+
+inline Factors Resolve(const Config& c) {
+    Factors f;
+    if (!c.on) {
+        return f;
+    }
+    const auto pick = [](float set, float otherwise) { return set >= 0.0f ? set : otherwise; };
+    f.body = pick(c.body, c.factor);
+    f.level = pick(c.level, c.factor);
+    f.size = pick(c.size, std::sqrt(c.factor));
+    f.particles = pick(c.particles, c.factor);
+    f.shader = pick(c.shader, 1.0f);
+    f.blade = pick(c.blade, c.factor);
+    return f;
+}
+
+// blood.txt: words on any line, each optional: "off"; "blood <x>" (or the number alone: 0.1
+// to 10, default 2.5); "body <x>", "level <x>", "size <x>", "particles <x>", "shader <x>",
+// "blade <x>" (0 to 10 each); "probe". An empty file is the defaults.
+inline Config Parse(const std::string& text) {
+    Config c;
+    size_t at = 0;
+    const auto word = [&text, &at](std::string* out) {
+        while (at < text.size() && std::strchr(" \t\r\n,;", text[at])) {
+            ++at;
+        }
+        const size_t from = at;
+        while (at < text.size() && !std::strchr(" \t\r\n,;", text[at])) {
+            ++at;
+        }
+        *out = text.substr(from, at - from);
+        return !out->empty();
+    };
+    const auto value = [](const std::string& w, float* out) {
+        char* end = nullptr;
+        const float v = std::strtof(w.c_str(), &end);
+        if (w.empty() || end != w.c_str() + w.size() || !std::isfinite(v)) {
+            return false;
+        }
+        *out = v;
+        return true;
+    };
+    const auto limit = [](float v, float lo, float hi) { return std::fmax(lo, std::fmin(hi, v)); };
+    std::string w, n;
+    float v = 0.0f;
+    while (word(&w)) {
+        for (char& ch : w) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        float* knob = w == "body"        ? &c.body
+                      : w == "level"     ? &c.level
+                      : w == "size"      ? &c.size
+                      : w == "particles" ? &c.particles
+                      : w == "shader"    ? &c.shader
+                      : w == "blade"     ? &c.blade
+                                         : nullptr;
+        if (w == "off") {
+            c.on = false;
+        } else if (w == "on") {
+            c.on = true;
+        } else if (w == "probe") {
+            c.probe = true;
+        } else if (w == "blood" || w == "factor") {
+            const size_t back = at;
+            if (word(&n) && value(n, &v)) {
+                c.factor = limit(v, 0.1f, kMost);
+            } else {
+                at = back;
+            }
+        } else if (knob) {
+            const size_t back = at;
+            if (word(&n) && value(n, &v)) {
+                *knob = limit(v, 0.0f, kMost);
+            } else {
+                at = back;
+            }
+        } else if (value(w, &v)) {
+            c.factor = limit(v, 0.1f, kMost);
+        }
+    }
+    return c;
+}
+
+inline int Describe(const Config& c, char* out, size_t size) {
+    if (!c.on) {
+        return std::snprintf(out, size, "OFF: the game's own blood");
+    }
+    const Factors f = Resolve(c);
+    return std::snprintf(out, size,
+                         "x%.2f: a body's or a blade's blood per hit x%.2f (its limits by the "
+                         "game's own rule), SET_BLOOD_LEVEL x%.2f, a spot's radius x%.2f, the "
+                         "particles x%.2f, the materials' constant x%.2f, the mod's katana blood "
+                         "x%.2f%s; only while the game's Blood option is on",
+                         c.factor, f.body, f.level, f.size, f.particles, f.shader, f.blade,
+                         c.probe ? "; the probe ON" : "");
+}
+
+// --- The math at each hook ------------------------------------------------------------------------
+
+// The amount site: `amount` (xmm7) is the request's amount times the game's scale, `limit`
+// (xmm9) its first limit times (scale / 2 + 1 / 2), and `read` (xmm0) the scale, which the
+// game is about to turn into the second limit's factor the same way. Afterwards they are as if
+// the scale had been `read * k`. Only for blood being added (a positive amount) with the
+// option on (a positive scale): a request that takes blood off (mud) is left alone.
+inline bool ScaleRequest(float k, float* amount, float* limit, float* read) {
+    if (!(k >= 0.0f) || k == 1.0f || !std::isfinite(k) || !(*amount > 0.0f) ||
+        !std::isfinite(*amount) || !(*read > 0.0f) || !std::isfinite(*read) ||
+        !std::isfinite(*limit)) {
+        return false;
+    }
+    const float before = 0.5f * *read + 0.5f;
+    const float after = 0.5f * *read * k + 0.5f;
+    *amount *= k;
+    *limit *= after / before;
+    *read *= k;
+    return true;
+}
+
+// SET_BLOOD_LEVEL's store: mode 1 (blood; 0 is mud) and a level above 0 (not a clean).
+inline float ScaleLevel(float level, uint64_t mode, float k) {
+    if (mode != 1 || !(level > 0.0f) || !std::isfinite(level) || !(k >= 0.0f) || !std::isfinite(k)) {
+        return level;
+    }
+    return level * k;
+}
+
+// A spot's radius: mode 1, blood being added, and a real radius (not the whole body).
+inline float ScaleRadius(float radius, uint64_t mode, float amount, float k) {
+    if (mode != 1 || !(amount > 0.0f) || !(radius > 0.0f) || !(radius < kWholeBody) ||
+        !(k > 0.0f) || !std::isfinite(k)) {
+        return radius;
+    }
+    return radius * k;
+}
+
+// The scale as read for the particles and the materials: 0 (the option off) stays 0.
+inline float ScaleRead(float read, float k) {
+    if (!(read > 0.0f) || !std::isfinite(read) || !(k >= 0.0f) || !std::isfinite(k)) {
+        return read;
+    }
+    return read * k;
+}
+
+// --- Finding the sites -----------------------------------------------------------------------------
+
+struct Found {
+    uint32_t getter = 0, manager = 0, option = 0;
+    uint32_t amount = 0, radius = 0, level = 0, particles = 0, gpu = 0, shader = 0;  // hooks
+};
+
+// `fetch(rva, size)` gives the image's bytes or nullptr; `findAll(pattern, out, max)` the
+// places in .text where a pattern matches (up to max), and how many. A site is taken at its
+// place on this build, or else at the one place where it matches and its call goes to the
+// getter and its lea names the manager. `option` is the Blood option's byte (found by
+// Dismember.h's Locate from the prefs writer), which the getter must read.
+template <typename Fetch, typename FindAll>
+Found Locate(Fetch&& fetch, FindAll&& findAll, uint32_t option) {
+    using dismember::Matches;
+    using dismember::PatternSize;
+    using dismember::Target;
+    Found f;
+    const auto place = [&](const Site& s, auto&& good) -> uint32_t {
+        const size_t n = PatternSize(s.pattern);
+        if (n && Matches(fetch(s.rva, n), s.pattern) && good(s.rva)) return s.rva;
+        uint32_t at[8] = {};
+        const size_t count = findAll(s.pattern, at, 8);
+        uint32_t pick = 0;
+        for (size_t i = 0; i < count && i < 8; ++i) {
+            if (good(at[i])) {
+                if (pick) return 0;  // two: not sure which
+                pick = at[i];
+            }
+        }
+        return pick;
+    };
+    const auto calls = [&](uint32_t from) -> uint32_t {
+        const uint8_t* b = fetch(from, 5);
+        return b && b[0] == 0xE8 ? Target(from, b, 1, 5) : 0;
+    };
+    const auto names = [&](uint32_t from) -> uint32_t {
+        const uint8_t* b = fetch(from, 7);
+        return b && b[0] == 0x48 && b[1] == 0x8D && b[2] == 0x0D ? Target(from, b, 3, 7) : 0;
+    };
+    // The getter, and the option it reads.
+    f.getter = place(kGetter, [&](uint32_t at) {
+        const uint8_t* b = fetch(at, 7);
+        return b && option && Target(at, b, 2, 7) == option;
+    });
+    if (!f.getter) return f;
+    f.option = option;
+    // The manager, from the amount site's lea; the site's call goes to the getter.
+    const auto good = [&](const Site& s) {
+        return [&, s](uint32_t at) {
+            if (s.call >= 0 && calls(at + s.call) != f.getter) return false;
+            if (s.lea >= 0 && (!f.manager || names(at + s.lea) != f.manager)) return false;
+            return true;
+        };
+    };
+    const uint32_t amount = place(kAmount, [&](uint32_t at) {
+        return calls(at + kAmount.call) == f.getter && names(at + kAmount.lea) != 0 &&
+               names(at + kAmount.lea) == names(at) && calls(at + 7) == f.getter;
+    });
+    if (amount) {
+        f.manager = names(amount + kAmount.lea);
+        f.amount = amount + kAmount.hook;
+        if (const uint32_t r = place(kRadius, [](uint32_t) { return true; })) {
+            // The spot's store is in the same function, after the amount.
+            if (r > amount && r - amount < 0x400) f.radius = r + kRadius.hook;
+        }
+    }
+    if (place(kLevelScale, good(kLevelScale))) {
+        if (const uint32_t l = place(kLevel, [](uint32_t) { return true; })) f.level = l + kLevel.hook;
+    }
+    if (const uint32_t p = place(kParticles, good(kParticles))) f.particles = p + kParticles.hook;
+    if (const uint32_t g = place(kGpu, good(kGpu))) f.gpu = g + kGpu.hook;
+    const uint32_t s = place(kShader, [&](uint32_t at) {
+        const uint32_t thunk = calls(at + kShader.call);
+        const uint8_t* t = thunk ? fetch(thunk, 12) : nullptr;
+        return t && Matches(t, kShaderThunk) && f.manager && Target(thunk, t, 3, 7) == f.manager &&
+               Target(thunk + 7, t + 7, 1, 5) == f.getter;
+    });
+    if (s) f.shader = s + kShader.hook;
+    return f;
+}
+
+}  // namespace tsv::blood

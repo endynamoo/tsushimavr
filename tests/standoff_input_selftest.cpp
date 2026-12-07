@@ -1677,7 +1677,157 @@ void TestGhostDash() {
     Check("ghost dash: a new chain strikes again", o.event == DashEvent::Strike && o.count == 1 && o.target == 0xB2);
 }
 
+// `strike own` (the owner, 2026-12-06: "The standoff can be fixed if we follow the same rules as
+// Mushin where we don't use animations, we just dash at and slice, but without Mushin").
+void TestStrikeOwnConfig() {
+    Check("strike own: the default", ParseConfig(true, "").strikeOwn);
+    Check("strike own: strike game brings the game's strike back",
+          !ParseConfig(true, "strike game").strikeOwn);
+    Check("strike own: strike own", ParseConfig(true, "strike game strike own").strikeOwn);
+    const Config c = ParseConfig(true, "strike dive chain 3");
+    Check("strike own: an unknown strike word is ignored, the next word still read",
+          c.strikeOwn && c.chainMost == 3);
+    Check("strike own: with gamechain still own", ParseConfig(true, "gamechain").strikeOwn);
+}
+
+void TestHoldOwn() {
+    // The draw-cut keeps Y held (no game strike), Jin's body stays the player's, and the hand
+    // may draw again.
+    Bout b;
+    b.in.fromStart = true;
+    b.in.own = true;
+    b.Run(400);
+    b.TakeHilt();
+    b.Run(100);
+    Check("hold own: Y held, the draw frozen in the wait", b.out.holdY && b.out.freezeDraw);
+    b.Pull(900.0f, 300);
+    Check("hold own: the draw-cut is a release of the mod's own",
+          b.releases == 1 && b.out.own && b.out.way == Way::DrawCut);
+    Check("hold own: Y stays held, no Y up", b.out.holdY && !b.out.letGoY);
+    Check("hold own: the game has not his body", !b.out.gameBody);
+    Check("hold own: the draw by hand is free again", !b.out.freezeDraw);
+    Check("hold own: the step", b.hold.step() == Step::Own);
+    Check("hold own: LetGo does nothing (no game strike)",
+          b.hold.LetGo(b.in.now) == 0 && b.hold.step() == Step::Own);
+    b.Run(1000);
+    Check("hold own: still held while the game waits", b.out.holdY && !b.out.gameBody);
+    b.in.waiting = false;
+    b.Once();
+    Check("hold own: the wait over: Y up, OwnEnd, not capped",
+          b.out.event == Event::OwnEnd && b.out.letGoY && !b.out.holdY && !b.out.capped);
+    Check("hold own: no StrikeEnd, no Left", b.ends == 0 && b.left == 0);
+    Check("hold own: no game body after it", !b.out.gameBody);
+    b.Once();
+    Check("hold own: off after it", b.hold.step() == Step::Off && !b.out.holdY);
+    // Still waiting kOwnHoldMs after the strike: Y goes up, capped.
+    Bout c;
+    c.in.fromStart = true;
+    c.in.own = true;
+    c.Run(400);
+    c.TakeHilt();
+    c.Pull(900.0f, 300);
+    Check("hold own: released", c.releases == 1);
+    bool capped = false;
+    for (int t = 0; t < static_cast<int>(kOwnHoldMs) + 50 && !capped; t += 11) {
+        c.Once();
+        capped = c.out.event == Event::OwnEnd && c.out.capped && c.out.letGoY;
+    }
+    Check("hold own: at kOwnHoldMs Y goes up (capped)", capped);
+    // The standoff ending clears the hand's freedom for the next one.
+    c.in.running = c.in.waiting = false;
+    c.Once();
+    c.in.running = c.in.waiting = true;
+    c.Once();
+    Check("hold own: the next standoff freezes the draw again", c.out.freezeDraw);
+    // Without own: unchanged, the game's strike.
+    Bout d;
+    d.in.fromStart = true;
+    d.Run(400);
+    d.TakeHilt();
+    d.Pull(900.0f, 300);
+    Check("hold own: strike game still lets Y go for the game",
+          d.releases == 1 && !d.out.own && d.out.letGoY && d.out.gameBody);
+}
+
+void TestOwnRules() {
+    Check("own rules: in the game's standoff", OwnRulesHold(true, true, false, false));
+    Check("own rules: in the dash chain", OwnRulesHold(true, false, true, false));
+    Check("own rules: in the ghost standoff", OwnRulesHold(true, false, false, true));
+    Check("own rules: not outside a standoff", !OwnRulesHold(true, false, false, false));
+    Check("own rules: not with strike game", !OwnRulesHold(false, true, true, true));
+    Check("own rules: a perfect draw-cut opens itself and the chain", OwnStrikesMost(true, 5) == 6);
+    Check("own rules: chain 0: the draw-cut alone", OwnStrikesMost(true, 0) == 1);
+    Check("own rules: no perfect kick: the draw-cut alone, no chain", OwnStrikesMost(false, 5) == 1);
+    Check("own rules: never past what is remembered", OwnStrikesMost(true, 99) == kDashMostStruck);
+    // The damage: one hit kills on a perfect standoff, whatever his health.
+    Check("own rules: one hit kills a brute", StandoffHitAmount(25.0f, 1000.0f, 6.0f, true) > 1000.0f);
+    Check("own rules: one hit is at least the plan",
+          StandoffHitAmount(25.0f, 10.0f, 6.0f, true) >= 150.0f);
+    Check("own rules: a plain strike is damage times the weapon's",
+          StandoffHitAmount(25.0f, 1000.0f, 6.0f, false) == 150.0f);
+    Check("own rules: a plain strike kills when it suffices",
+          StandoffHitAmount(25.0f, 100.0f, 6.0f, false) == 150.0f);
+    Check("own rules: exactly his health is raised past it",
+          StandoffHitAmount(25.0f, 150.0f, 6.0f, false) > 150.0f);
+    // The dash is Mushin's, one path (OwnDash.h).
+    Check("own rules: one dash: the arrival",
+          kDashArrive == tsv::mushin::kOwnDashArrive && kDashArrive == tsv::owndash::kArrive);
+    Check("own rules: one dash: the times",
+          kDashHitMs == tsv::mushin::kOwnDashHitMs && kDashStrikeMs == tsv::mushin::kOwnDashMs);
+    bool same = true;
+    for (int apart = -100; apart <= 900; apart += 50) {
+        for (uint64_t t = 0; t <= 800; t += 25) {
+            same = same && tsv::owndash::StepAt(static_cast<float>(apart), t) ==
+                               tsv::mushin::StepOwnDash(static_cast<float>(apart), t);
+        }
+    }
+    Check("own rules: one dash: the steps are Mushin's", same);
+    Check("own rules: the hit is due on arrival",
+          tsv::owndash::HitDue(tsv::owndash::StepAt(kDashArrive, 10)));
+    Check("own rules: no hit while pulled",
+          !tsv::owndash::HitDue(tsv::owndash::StepAt(700.0f, 10)));
+    Check("own rules: missed is no hit",
+          !tsv::owndash::HitDue(tsv::owndash::StepAt(10.0f, kDashStrikeMs)));
+}
+
+void TestOwnDrawCutChain() {
+    // The game's standoff's draw-cut (strike own) opens the dash chain and is its first strike;
+    // after a perfect kick the chain follows (most = OwnStrikesMost), else it closes after it.
+    DashChain d;
+    DashInput in;
+    in.now = 5000;
+    in.most = OwnStrikesMost(true, 5);
+    in.open = in.force = true;
+    in.target = 0xC1;
+    in.apart = 400.0f;
+    DashOutput o = d.Update(in);
+    Check("own draw-cut: struck at once", o.event == DashEvent::Strike && o.count == 1 && o.slow);
+    in.open = in.force = false;
+    in.target = 0;
+    in.now += kDashStrikeMs;
+    o = d.Update(in);
+    Check("own draw-cut: perfect: the chain stays open for swings",
+          d.step() == DashStep::Open && d.active());
+    DashChain e;
+    in = DashInput();
+    in.now = 5000;
+    in.most = OwnStrikesMost(false, 5);
+    in.open = in.force = true;
+    in.target = 0xC2;
+    e.Update(in);
+    in.open = in.force = false;
+    in.target = 0;
+    in.now += kDashStrikeMs;
+    o = e.Update(in);
+    Check("own draw-cut: no perfect kick: closed after the one strike",
+          o.event == DashEvent::Closed && o.end == DashEnd::AllStruck && !e.active());
+}
+
 int main() {
+    TestStrikeOwnConfig();
+    TestHoldOwn();
+    TestOwnRules();
+    TestOwnDrawCutChain();
     TestGhostConfig();
     TestGhostStart();
     TestGhostLife();
