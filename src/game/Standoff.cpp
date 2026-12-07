@@ -55,6 +55,9 @@ std::atomic<float> g_dismember{kDismemberDefault};
 std::atomic<bool> g_dashOn{false};  // DashChainOn
 std::atomic<bool> g_ghostOn{true};    // standoffs.txt without "noghost"
 std::atomic<bool> g_ghostLive{false}; // GhostOn
+// standoffs.txt "strike own|game" (own by default since 2026-12-06): the draw-cut and every
+// chained strike are the mod's own dash and hit (OwnRules), or the game's standoff strike.
+std::atomic<bool> g_strikeOwn{true};
 // The thumb's start found that the game would refuse (StandoffGhost.h RefusedAtStart): the
 // ghost begins on Drive's next image. The pose job's own (ThumbRest and Drive, one lock).
 GhostWhy g_ghostBegin = GhostWhy::None;
@@ -159,13 +162,14 @@ void SetVr(bool exists, const std::string& text) {
     const uint64_t windowWas = g_kickWindow.exchange(c.kickWindowMs, std::memory_order_relaxed);
     const float scaleWas = g_slowScale.exchange(c.slow, std::memory_order_relaxed);
     const uint64_t cutWaitWas = g_cutWait.exchange(c.cutWaitMs, std::memory_order_relaxed);
+    const bool ownWas = g_strikeOwn.exchange(c.strikeOwn, std::memory_order_relaxed);
     g_kickGraded.store(c.graded, std::memory_order_relaxed);
     if (was != c.on ||
         (c.on && (phasesWas != c.phases || firstWas != c.firstPerson || anyWas != c.anyStart ||
                   stickWas != c.stickStart || tapWas != c.chainTap || mostWas != c.chainMost ||
                   slowWas != c.slowOnly || windowWas != c.kickWindowMs || scaleWas != c.slow ||
                   cutWaitWas != c.cutWaitMs || dashWas != c.chainDash ||
-                  dismemberWas != c.dismember || ghostWas != c.ghost))) {
+                  dismemberWas != c.dismember || ghostWas != c.ghost || ownWas != c.strikeOwn))) {
         char list[32];
         PhaseList(c.phases, list, sizeof(list));
         Log("standoff: standoffs.txt: start with the thumb on the thumb rest, hold the hilt, "
@@ -176,14 +180,24 @@ void SetVr(bool exists, const std::string& text) {
             c.anyStart ? "on any thumb beat (any)" : "facing enemies who allow it",
             c.stickStart ? "the left stick's touch (stick)" : "the thumb rest (the stick's touch without one)",
             c.chainMost,
-            c.chainDash ? "each hard swing a dash strike to the next nearest enemy (the dash chain)"
+            c.chainDash || c.strikeOwn
+                ? "each hard swing a dash strike to the next nearest enemy (the dash chain)"
             : c.chainTap ? "a swing taps Y (gamechain)" : "hold and release Y (gamechain hold)",
             c.slowOnly ? ", only in the game's slow motion (slowonly)" : "");
         Log("standoff: standoffs.txt: the kick (L3 or the left stick pushed up, the scabbard "
             "held): perfect within %llu ms of the enemy's attack (kick window), then time x%.2f "
             "(slow) for the draw-cut, up to %.1f s (cut wait); the chain only after a perfect kill",
             static_cast<unsigned long long>(c.kickWindowMs), c.slow, c.cutWaitMs / 1000.0);
-        if (c.chainDash) {
+        Log("standoff: the strike is %s",
+            c.strikeOwn
+                ? "the mod's own (strike own): the draw-cut keeps Y held and is the mod's own dash "
+                  "and hit, Jin keeps his body, as every chained strike after it; no game move, "
+                  "finisher, pair or LB for the game while a standoff or its chain runs (the "
+                  "game's slow time, kick and cut wait stay; strike game brings the game's strike "
+                  "back)"
+                : "the game's (strike game): the draw-cut lets Y go for the game's standoff "
+                  "strike, which has Jin's body");
+        if (c.chainDash || c.strikeOwn) {
             Log("standoff chain: up to %d dash strikes after a perfect kill (chain), each to the "
                 "next nearest living enemy within %.0f m in front (+-90 deg), %.0f ms each, the "
                 "chain closing %.0f s after its last strike; dismember chance %.2f (dismember)",
@@ -220,6 +234,11 @@ bool Running() { return g_runningAny.load(std::memory_order_relaxed) && Fresh();
 bool DashChainOn() { return g_dashOn.load(std::memory_order_relaxed) && Fresh(); }
 
 bool GhostOn() { return g_ghostLive.load(std::memory_order_relaxed) && Fresh(); }
+
+bool OwnRules() {
+    return OwnRulesHold(g_strikeOwn.load(std::memory_order_relaxed), Running(), DashChainOn(),
+                        GhostOn());
+}
 
 bool TakeChainStrike(ChainStrike* out) {
     std::lock_guard lock(g_strikeLock);
@@ -337,9 +356,10 @@ void Drive(uintptr_t base, const Hands& hands) {
     static bool toldNeverIdle = false;
     const uint64_t now = GetTickCount64();
     g_tick.store(now, std::memory_order_relaxed);
+    const bool own = g_strikeOwn.load(std::memory_order_relaxed);
     if (!g_on.load(std::memory_order_relaxed) || !base) {
         // Off: nothing of ours may be left held.
-        if (hold.step() == Step::Hold) {
+        if (hold.step() == Step::Hold || hold.step() == Step::Own) {
             input::ReleaseY(0);
             Log("standoff: standoffs.txt removed while Y was held: Y let go");
         }
@@ -452,7 +472,11 @@ void Drive(uintptr_t base, const Hands& hands) {
     // With the chain by swings, the first strike is Hold's only: after it, Y is not held again
     // in this standoff (a held Y then would be a press the game never asked for). With "hold",
     // Y is held again only after a perfect kick's kill: the chain follows only that one.
-    in.waiting = w.waiting && !(struck && (chainTap || !kick.perfect()));
+    // With `strike own` Y is never held again after the draw-cut, but the mod's own strike keeps
+    // it held while the game's wait lasts (Hold's Own: a Y up then is the game's strike).
+    const bool holdAgain = !own && !chainTap && kick.perfect();
+    in.waiting = w.waiting && (!struck || holdAgain || hold.step() == Step::Own);
+    in.own = own;
     // The kick's design: Y is held from the start of the wait, whatever the right hand does,
     // and the hilt stays seated (no push of the thumb) until the kick.
     in.fromStart = true;
@@ -470,6 +494,7 @@ void Drive(uintptr_t base, const Hands& hands) {
         input::ReleaseY(static_cast<unsigned>(kReleaseUpMs));
     }
     const bool released = out.event == Event::Release;
+    const bool ownRelease = released && out.own;  // the mod's own strike, Y still held
     if (released) {
         struck = true;
         swings.Disarm();  // the draw-cut itself is not the chain's first swing
@@ -540,9 +565,12 @@ void Drive(uintptr_t base, const Hands& hands) {
             "clock %d%s",
             KickGradeName(ko.grade), ko.byStick ? "the left stick pushed up" : "L3", since,
             static_cast<unsigned long long>(ki.windowMs), attackers, phase, clock,
-            ko.letGoY ? ": Y released at once, the game judges it" : "");
+            !ko.letGoY ? ""
+            : own      ? ": no slow time, Y stays held (strike own: the game judges nothing; the "
+                         "draw-cut is a plain strike, no chain)"
+                       : ": Y released at once, the game judges it");
     }
-    if (ko.letGoY) {
+    if (ko.letGoY && !own) {
         const uint64_t heldMs = hold.LetGo(now);
         input::ReleaseY(static_cast<unsigned>(kReleaseUpMs));
         struck = true;
@@ -555,7 +583,8 @@ void Drive(uintptr_t base, const Hands& hands) {
             ki.slow, ki.cutWaitMs / 1000.0);
     }
     if (ko.cut) {
-        Log("standoff: DRAW-CUT, Y released after %llu ms held, phase %d, clock %d",
+        Log("standoff: DRAW-CUT, %s after %llu ms held, phase %d, clock %d",
+            own ? "the mod's own dash and hit (Y stays held)" : "Y released",
             static_cast<unsigned long long>(out.heldMs), phase, clock);
     }
     if (ko.restored != Restore::None) {
@@ -622,20 +651,35 @@ void Drive(uintptr_t base, const Hands& hands) {
     // The dash chain (StandoffDash.h): after the perfect kick's kill, each hard swing dashes to
     // the next nearest enemy. It outlives the game's standoff, and keeps the time slowed. The
     // ghost's draw-cut opens it at once and is its first strike.
-    const bool chainDash = g_chainDash.load(std::memory_order_relaxed);
+    // With `strike own` the game's standoff's draw-cut opens it the same way (Y stays held): its
+    // first strike is the draw-cut's own dash and hit, the chain after a perfect kick only.
+    const bool chainDash = g_chainDash.load(std::memory_order_relaxed) || own;
     {
+        static int ownMost = 0;  // `strike own`: the draw-cut's strikes in all, while they run
         DashInput di;
         di.now = now;
-        di.released = released && chainDash && kick.perfect();
+        di.released = released && !own && chainDash && kick.perfect();
         di.gameBody = out.gameBody;
         di.abort = aborting;
         di.most = g_chainMost.load(std::memory_order_relaxed);
         di.swing = swing;
-        di.open = go.strike;
-        di.force = go.strike;
+        di.open = go.strike || ownRelease;
+        di.force = go.strike || ownRelease;
+        if (ownRelease) {
+            ownMost = OwnStrikesMost(kick.perfect(), di.most);
+        } else if (!dash.active()) {
+            ownMost = 0;
+        }
+        if (ownMost > 0) {
+            di.most = ownMost;
+        }
         if (go.strike && di.most < 1) {
             di.most = 1;  // "chain 0": the ghost's draw-cut alone
         }
+        // One hit kills on a perfect standoff: the kick, then the draw-cut (the game's standoff
+        // or the ghost's); a draw-cut before any kick is a plain strike.
+        const bool oneHitNow = (ownRelease && kick.perfect()) || (go.strike && !go.kickByDrawCut);
+        const char* drawCutName = ownRelease ? "the draw-cut" : "the ghost's draw-cut";
         static DashFoe foes[kMostFoes];
         int living = 0;
         debugtools::FoeCount counted;
@@ -680,24 +724,36 @@ void Drive(uintptr_t base, const Hands& hands) {
             strike.apart = dout.apart;
             strike.chance = g_dismember.load(std::memory_order_relaxed);
             strike.dismember = roll.Roll(strike.chance, &strike.drawn);
+            strike.drawCut = di.force;
+            strike.oneHit = di.force && oneHitNow;
             {
                 std::lock_guard lock(g_strikeLock);
                 g_strike = strike;
                 g_strikePending = true;
             }
-            Log("standoff chain: STRIKE %d of %d on %llX, %.1f m away: the dash (%s%s at %.0f "
-                "cm/s; %s, %s), phase %d, clock %d",
-                dout.count, di.most, static_cast<unsigned long long>(dout.target),
-                dout.apart / 100.0f, di.force ? "the ghost's draw-cut" : "a swing ",
-                di.force ? "" : swingaim::Name(swing.way),
-                di.force ? hands.handSpeed : swing.speed, foesSaid,
-                headingKnown ? "in front of the head" : "the gaze not known", phase, clock);
+            if (di.force) {
+                Log("standoff: STRIKE (%s) on %llX, %.1f m away: %s%s (%.0f cm/s; up to %d "
+                    "strike(s) in all; %s, %s), phase %d, clock %d",
+                    drawCutName, static_cast<unsigned long long>(dout.target),
+                    dout.apart / 100.0f,
+                    mushin::StrikeRouteName(mushin::StrikeRoute::OwnDash),
+                    strike.oneHit ? ", one hit kills (a perfect standoff)" : "",
+                    hands.handSpeed, di.most, foesSaid,
+                    headingKnown ? "in front of the head" : "the gaze not known", phase, clock);
+            } else {
+                Log("standoff chain: STRIKE %d of %d on %llX, %.1f m away: %s (a swing %s at "
+                    "%.0f cm/s; %s, %s), phase %d, clock %d",
+                    dout.count, di.most, static_cast<unsigned long long>(dout.target),
+                    dout.apart / 100.0f, mushin::StrikeRouteName(mushin::StrikeRoute::OwnDash),
+                    swingaim::Name(swing.way), swing.speed, foesSaid,
+                    headingKnown ? "in front of the head" : "the gaze not known", phase, clock);
+            }
             break;
         }
         case DashEvent::NoTarget:
             Log("standoff chain: %s at %.0f cm/s, but no living enemy not yet struck within %.0f "
                 "m in front (%s): no strike",
-                di.force ? "the ghost's draw-cut" : "a swing",
+                di.force ? drawCutName : "a swing",
                 di.force ? hands.handSpeed : swing.speed, kDashReach / 100.0f, foesSaid);
             break;
         case DashEvent::Thrust:
@@ -748,7 +804,7 @@ void Drive(uintptr_t base, const Hands& hands) {
     ci.now = now;
     ci.running = w.running;
     // The chain follows only a perfect kick's kill (the owner's design, StandoffKick.h).
-    ci.released = released && chainTap && !chainDash && kick.perfect();
+    ci.released = released && !own && chainTap && !chainDash && kick.perfect();
     ci.swing = swing;
     ci.slow = slow;
     ci.most = g_chainMost.load(std::memory_order_relaxed);
@@ -759,6 +815,25 @@ void Drive(uintptr_t base, const Hands& hands) {
     }
     if (!w.running && !chain.active() && !dash.active() && hold.step() == Step::Off) {
         struck = false;
+    }
+
+    // The standoff's own rules (`strike own`): as Mushin's focus, no LB for the game while they
+    // hold (its block is a paired animation): a held one is let go as they begin.
+    {
+        static bool rulesWas = false;
+        const bool rules = OwnRulesHold(own, w.running, dash.active(), ghost.active());
+        if (rules && !rulesWas) {
+            const unsigned long long held = input::LeftShoulderHoldLeft();
+            if (held > 0) {
+                input::ReleaseThenHoldLeftShoulder(40, 0);
+            }
+            Log("standoff: its own rules hold (strike own): no game move, finisher, pair or LB "
+                "for the game until it and its chain are over%s",
+                held > 0 ? "; the mod's LB for the game let go" : "");
+        } else if (!rules && rulesWas) {
+            Log("standoff: its own rules are over (the standoff and its chain ended)");
+        }
+        rulesWas = rules;
     }
 
     const bool starting = g_starter.starting();
@@ -788,8 +863,11 @@ void Drive(uintptr_t base, const Hands& hands) {
         if (out.way == Way::DrawCut) {
             std::snprintf(pulled, sizeof(pulled), ", pulled %.0f cm", out.travel);
         }
-        Log("standoff: RELEASE, Y up: %s at %.0f cm/s (%s)%s, Y held %llu ms, phase %d for %llu "
+        Log("standoff: %s: %s at %.0f cm/s (%s)%s, Y held %llu ms, phase %d for %llu "
             "ms, clock %d, Jin's action %lld",
+            out.own ? "RELEASE by the draw-cut, Y stays held (strike own: the mod's own dash and "
+                      "hit, no game strike)"
+                    : "RELEASE, Y up",
             WayName(out.way), out.speed, Grade(out.way, out.speed), pulled,
             static_cast<unsigned long long>(out.heldMs), phase,
             static_cast<unsigned long long>(w.sincePhase), clock, JinAction(base));
@@ -808,6 +886,19 @@ void Drive(uintptr_t base, const Hands& hands) {
     case Event::StrikeEnd:
         Log("standoff: the strike gives his body back (phase %d), clock %d, Jin's action %lld",
             phase, clock, JinAction(base));
+        break;
+    case Event::OwnEnd:
+        if (out.capped) {
+            Log("standoff: TODO the game's standoff still waits %llu ms after the mod's own "
+                "strike (phase %d): Y let go after %llu ms held; a game strike now is tagged in "
+                "'finisher: START'",
+                static_cast<unsigned long long>(kOwnHoldMs), phase,
+                static_cast<unsigned long long>(out.heldMs));
+        } else {
+            Log("standoff: the game's wait is over after the mod's own strike (phase %d): Y let "
+                "go after %llu ms held, clock %d",
+                phase, static_cast<unsigned long long>(out.heldMs), clock);
+        }
         break;
     case Event::None:
         break;

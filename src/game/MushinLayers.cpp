@@ -17,6 +17,7 @@
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
 #include "game/MushinLayers.h"
+#include "game/MoveSolveGame.h"
 #include "game/RoomMove.h"
 
 namespace tsv::mushin {
@@ -162,9 +163,10 @@ void SetLayers(bool exists, const std::string& text) {
     g_momentumCap.store(t.momentumCap, std::memory_order_relaxed);
     g_momentumSeconds.store(t.momentumSeconds, std::memory_order_relaxed);
     g_dashLift.store(t.dashLift, std::memory_order_relaxed);
+    movesolve::SetSolve(t.solve);
     bool same = logged && was.off == t.off && was.bad == t.bad &&
                 was.momentumCap == t.momentumCap && was.momentumSeconds == t.momentumSeconds &&
-                was.dashLift == t.dashLift;
+                was.dashLift == t.dashLift && was.solve == t.solve;
     for (int i = 0; same && i < kCount; ++i) same = was.mode[i] == t.mode[i];
     if (same) return;
     logged = true;
@@ -194,7 +196,7 @@ void SetLayers(bool exists, const std::string& text) {
     }
     if (t.bad) {
         Log("%s: mushin_layers.txt: %d line(s) not understood, the first \"%s\" (a line is "
-            "\"<layer> slow|real\" or \"momentum <cap> <seconds>\")",
+            "\"<layer> slow|real\", \"momentum <cap> <seconds>\" or \"solve on|off\")",
             kName, t.bad, t.firstBad.c_str());
     }
 }
@@ -212,7 +214,7 @@ float JinMomentum() {
 }
 
 void NoteJinMove(const float move[2], const float game[2], float dt, bool on, float used,
-                 int path, float gameSpeed, float velocity) {
+                 float velocity, float target, float factor, bool held) {
     const float cap = g_momentumCap.load(std::memory_order_relaxed);
     const float seconds = g_momentumSeconds.load(std::memory_order_relaxed);
     const Ramp before = g_mom.ramp();
@@ -236,49 +238,55 @@ void NoteJinMove(const float move[2], const float game[2], float dt, bool on, fl
             g_mom.speed() < kStopUnder ? "he stopped" : "he turned");
     }
     if (!on) full = false;
-    // The path's verdict as it changes (PathJudge): which way the game moved him.
-    static int lastPath = 0;
-    if (on && path != lastPath && path != 0) {
-        Log("%s: Jin's steps: %s (%.0f cm/s in the game's time, its velocity %.0f): %s", kName,
-            PathName(static_cast<Path>(path)), gameSpeed, velocity,
-            path == static_cast<int>(Path::Slowed) ? "made 1/scale times longer"
-                                                   : "left at the game's (already real speed)");
-    }
-    lastPath = on ? path : 0;
-    // Once a second in the focus: what the game moved him, by which path, and what he went.
-    static float gameCm = 0.0f, movedCm = 0.0f, time = 0.0f, most = 1.0f;
-    static float pathTime[3] = {};
-    static uint64_t last = 0;
+    // Once a second in the focus: what the game moved him, his own velocity, the stretch made
+    // (MushinLayers.h TravelBlend: its range and its biggest change in one update, to show it
+    // never jumps) and what he went.
+    static float gameCm = 0.0f, movedCm = 0.0f, time = 0.0f, most = 1.0f, least = 1e9f;
+    static float velocitySum = 0.0f, factorSum = 0.0f, lastFactor = 0.0f, jump = 0.0f;
+    static float mostFactor = 1.0f;
+    static int updates = 0, heldUpdates = 0;
     if (!on) {
-        gameCm = movedCm = time = 0.0f;
-        most = 1.0f;
-        pathTime[0] = pathTime[1] = pathTime[2] = 0.0f;
+        gameCm = movedCm = time = velocitySum = factorSum = jump = 0.0f;
+        lastFactor = 0.0f;
+        most = mostFactor = 1.0f;
+        least = 1e9f;
+        updates = heldUpdates = 0;
         return;
     }
     if (dt > 0.0f && dt <= 0.25f) {
         gameCm += std::sqrt(game[0] * game[0] + game[1] * game[1]);
         movedCm += std::sqrt(move[0] * move[0] + move[1] * move[1]);
         time += dt;
+        velocitySum += std::isfinite(velocity) ? velocity * dt : 0.0f;
+        factorSum += factor * dt;
         if (used > most) most = used;
-        if (path >= 0 && path <= 2) pathTime[path] += dt;
+        if (factor < least) least = factor;
+        if (factor > mostFactor) mostFactor = factor;
+        if (lastFactor > 0.0f && factor > 0.0f) {
+            jump = std::fmax(jump, std::fabs(std::log(factor / lastFactor)));
+        }
+        lastFactor = factor;
+        ++updates;
+        heldUpdates += held ? 1 : 0;
     }
     const uint64_t now = GetTickCount64();
+    static uint64_t last = 0;
     if (now - last >= 1000 && time > 0.0f) {
         last = now;
         if (movedCm > 1.0f) {
-            const bool slowed = pathTime[2] > pathTime[1] && pathTime[2] > pathTime[0];
-            const bool dilated = !slowed && pathTime[1] >= pathTime[0];
-            Log("%s: Jin's travel: the game's steps %.0f cm/s (real time; %.0f in its own), %s "
-                "(dilated %.0f%%, slowed %.0f%%, not judged %.0f%%), made up to x%.2f (his real "
-                "speed x%.2f, momentum x%.2f): %.0f cm/s",
-                kName, gameCm / time, gameSpeed,
-                slowed ? "SLOWED, stretched" : dilated ? "DILATED, left" : "not judged, left",
-                100.0f * pathTime[1] / time, 100.0f * pathTime[2] / time,
-                100.0f * pathTime[0] / time, most, JinTravel(), f, movedCm / time);
+            Log("%s: Jin's travel: the game's steps %.0f cm/s (real time), his own velocity %.0f "
+                "cm/s; stretched x%.2f on average (x%.2f to x%.2f, at most x%.2f in one update; "
+                "target now x%.2f), held to his velocity in %d of %d updates, made up to x%.2f "
+                "(his real speed x%.2f, momentum x%.2f): %.0f cm/s",
+                kName, gameCm / time, velocitySum / time, factorSum / time,
+                least < 1e8f ? least : 1.0f, mostFactor, std::exp(jump), target, heldUpdates,
+                updates,
+                most, JinTravel(), f, movedCm / time);
         }
-        gameCm = movedCm = time = 0.0f;
-        most = 1.0f;
-        pathTime[0] = pathTime[1] = pathTime[2] = 0.0f;
+        gameCm = movedCm = time = velocitySum = factorSum = jump = 0.0f;
+        most = mostFactor = 1.0f;
+        least = 1e9f;
+        updates = heldUpdates = 0;
     }
 }
 
@@ -325,9 +333,13 @@ void LayersTime(float focusScale) {
                      : "",
             slow.empty() ? "none" : slow.c_str(), notYet.empty() ? "none" : notYet.c_str());
         if (t.mode[kJin] == Mode::Real) {
-            Log("%s: layers: Jin's travel: each step judged dilated (left) or slowed (x%.2f) %s; "
-                "momentum up to x%.2f",
+            Log("%s: layers: Jin's travel: %s each step stretched from his own velocity over its "
+                "rate, x1 (root motion) to x%.2f (a game-time step), eased, held to his velocity "
+                "%s; momentum up to x%.2f",
                 kName,
+                movesolve::Ready() ? "the walk/run's moves on his clock in the move solve (no "
+                                     "stretch); any other move has"
+                                   : "",
                 Factor(Mode::Real, focusScale),
                 roommove::Ready() ? "(the move's hook)"
                                   : "NOT made (the move's hook is not in: his steps stay slowed)",

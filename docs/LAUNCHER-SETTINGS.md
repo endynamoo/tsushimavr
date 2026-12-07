@@ -37,6 +37,7 @@ render scale for the headset.
 | Force pull speed (cm/s) | `force_pull_speed.txt` | 290 | 20 to 1000 |
 | Dropped items lie along the ground | `no_ground_rays.txt` turns it off | on | on or off |
 | The katana can stick in the ground | `no_blade_stick.txt` turns it off | on | on or off |
+| Weapon physics (2026-12-06, WeaponPhysics.h): a thrown or dropped katana, tanto or scabbard is a rigid body: it leaves the hand with its spin, tumbles, bounces off walls and the ground by surface (stone clatters, dirt thuds, water takes it), slides, settles on the flat of its blade, and sticks point first in earth, grass and wooden walls | `weapon_physics.txt` with the words `off`, `bounce <0..3>`, `friction <0..3>`, `drag <0..5>`, `spin 0/1`, `walls 0/1`, `stick_walls 0/1`; the launcher's choices: On (no file), Lively, Without walls, Off | on, all 1 | not tested in the headset yet |
 | Blade weight (1 is the lighter one that the player chose) | `sword_weight.txt` | 1 | 0 (off) to 2 |
 | Blade weight with both hands, as a share of that | `kBothHands` in `NativeWeight.h` | 0.6 | confirmed |
 | The tanto by hand (TANTO.md): the right grip at its handle takes it (the katana first unless crouched), pulled along its sheath it comes free into the hand, slid back in at the mouth it is put away; its real hits do part of the katana's damage and never start a finisher; crouched, its tip at an unaware enemy's neck presses the game's assassination once | `tanto.txt`, words on any line: "reach <cm>" (4 to 40, 12), "neck <cm>" (5 to 60, 20), "damage <x>" (0 to 2, 0.5; 0 no hits), "crouch <cm>" (5 to 80, 20), "grip <cm>" (the hand toward its guard, -20 to 20, 2.5), "weight <x>" (of the katana's, 0 to 2, 0.35), "nodrop" (let go, it goes back to its sheath instead of falling), "button y/x/rt" (y), "attach <joint>" (the joint it is on while out, 637; 0 moves its own), "spare <joint>" (the one while the katana is out, 639), "noassassinate". It stops at walls, trees, props, the ground and Jin's body, trails, is pushed and blocks as the katana does (HeldBlade.h) | off (on in the launcher's defaults) | draw and grip seen (bout 156); physics and drop not yet |
@@ -204,6 +205,9 @@ makes swings easier.
 | He turns toward where the player walks | `no_walk_turn.txt` turns it off | on | on or off |
 | His arms can stretch a little | `no_reach_buffer.txt` turns it off | on | on or off |
 | Hide his head (mask and helmet: see below) | `show_head.txt` shows it | hidden | hidden or shown |
+| With his head shown: hide his hair from the player's view only, his shadow keeping it ([HEADWEAR.md](HEADWEAR.md)) | `hide_hair.txt` turns it on | shown | on or off (advanced); not tested in the headset |
+| With his head shown: hide his mask from the view only | `hide_mask.txt` turns it on | shown | on or off (advanced); not tested in the headset |
+| With his head shown: hide his helmet or hat from the view only | `hide_helmet.txt` turns it on | shown | on or off (advanced); not tested in the headset |
 | Eyes from the head joint: forward and up (cm) | `eye_offset.txt` | 0 8 | -50 to 50 each |
 | Controller to wrist: length and depth (cm) | `hand_offset.txt` | 2 3 | -30 to 30 each |
 | Calibrate on start: when Play is pressed, the launcher shows a panel in the headset that asks for a T-pose before the game starts (in the game instead if the game was started another way); B or 20 s without one skips it (`docs/AUTO-CALIBRATION.md`) | `no_calibration_prompt.txt` turns it off | on | on or off |
@@ -211,8 +215,9 @@ makes swings easier.
 | Reach scale: each controller moved toward or away from the head (written by calibration) | `reach.txt` | 1 | 0.75 to 1.3 (advanced) |
 | Wrist bend that starts to raise the elbow, and fully raises it (degrees) | `elbow_lift.txt` | 25 80 | 0 to 180, at least 5 apart |
 
-Still to be built: showing Jin's mask and helmet when they are worn, with a choice to
-turn that off.
+With his head shown (`show_head.txt`), the three settings above leave his hair, mask or helmet
+out of the player's view only: his shadow keeps them ([HEADWEAR.md](HEADWEAR.md)). Still to be
+built: taking the mask off by hand (HEADWEAR.md part 3).
 
 ## Comfort, riding and climbing
 

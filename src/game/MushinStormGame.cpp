@@ -13,6 +13,7 @@
 #include "debug/DebugTools.h"
 #include "game/CameraProbe.h"
 #include "game/MushinGame.h"
+#include "game/MushinNight.h"
 #include "game/MushinStorm.h"
 #include "game/MushinWind.h"
 #include "game/SteadyRender.h"
@@ -57,6 +58,28 @@ uintptr_t g_requestMaker = 0;
 int g_requestId = -1;
 bool g_askedThisStorm = false;
 mushinstorm::Rolls g_rolls{0};
+
+// The night (MushinNight.h): its settings and ramp (under g_lock), and what InstallStorm found.
+mushinnight::Settings g_night;
+mushinstorm::Envelope g_nightEnvelope;
+uint64_t g_nightStartedAt = 0;
+std::atomic<bool> g_nightOk{false};      // the sun's override and the clock checked
+std::atomic<uint32_t> g_darkFound{0};    // which of kDark were found by name (bit i)
+// The game's thread only (ApplyNight).
+bool g_nightHeld = false;                // the sun's override is ours now
+mushinnight::Kept g_nightKept;           // the game's byte and hour before it
+int g_nightWay = 1;
+uint64_t g_nightFor = 0;                 // the night these belong to (its start)
+uint64_t g_nightLostSince = 0;
+bool g_nightRefused = false;             // this night found the game's own override on
+
+// The night's ramp times, in the storm's Envelope's terms.
+mushinstorm::Settings NightTimes(const mushinnight::Settings& n) {
+    mushinstorm::Settings t;
+    t.riseMs = n.riseMs;
+    t.easeMs = n.easeMs;
+    return t;
+}
 
 bool ReadPointer(uintptr_t address, uintptr_t* out) {
     __try {
@@ -236,6 +259,196 @@ void StrikeNow(uintptr_t base, const mushinstorm::Settings& s, uint64_t now) {
     }
 }
 
+// --- The night (MushinNight.h) ----------------------------------------------------------------
+
+// The instruction at base+`at` begins with `bytes` and its displacement (`dispAt` bytes in, the
+// instruction `length` long) points at base+`want`. No C++ objects here (__try).
+bool RipIs(uintptr_t base, uintptr_t at, const uint8_t* bytes, size_t size, size_t dispAt,
+           size_t length, uintptr_t want) {
+    __try {
+        if (std::memcmp(reinterpret_cast<const void*>(base + at), bytes, size) != 0) return false;
+        int32_t disp = 0;
+        std::memcpy(&disp, reinterpret_cast<const void*>(base + at + dispAt), 4);
+        return mushinnight::RipTarget(at, length, disp) == want;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The state's byte, hour and clock (false on an exception).
+bool ReadNight(uintptr_t state, uint8_t* byte, float* hour, float* clock) {
+    __try {
+        *byte = *reinterpret_cast<const volatile uint8_t*>(state + mushinnight::kOverrideAt);
+        *hour = *reinterpret_cast<const volatile float*>(state + mushinnight::kHourAt);
+        *clock = *reinterpret_cast<const volatile float*>(state + mushinnight::kClockAt);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The hour first, then the byte (the sun's read takes the byte, then the hour: never ours with
+// a stale hour); on the way back the byte first, then the hour.
+bool WriteNight(uintptr_t state, uint8_t byte, float hour) {
+    __try {
+        auto* b = reinterpret_cast<volatile uint8_t*>(state + mushinnight::kOverrideAt);
+        auto* h = reinterpret_cast<volatile float*>(state + mushinnight::kHourAt);
+        if (byte) {
+            *h = hour;
+            *b = byte;
+        } else {
+            *b = byte;
+            *h = hour;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+const char* WayName(int way) { return way >= 0 ? "forward, through the evening" : "back"; }
+
+// "HH:MM" of an hour.
+void Clock(float hour, char (&out)[8]) {
+    const int minutes = static_cast<int>(mushinnight::Wrap(hour) * 60.0f + 0.5f) % (24 * 60);
+    std::snprintf(out, sizeof(out), "%02d:%02d", minutes / 60, minutes % 60);
+}
+
+// Once per night: the game's exposure and light values as the night begins (how dark a night
+// of the period's own weather comes out is not known statically).
+void LogNightValues(const uint8_t* set) {
+    struct Shown {
+        int id;
+        const char* name;
+    };
+    constexpr Shown kShown[] = {{0, "EXPOSURE"},          {66, "EXPOSURE_MIN"},
+                                {67, "EXPOSURE_MAX"},     {83, "SUN_BRIGHTNESS"},
+                                {85, "MOON_BRIGHTNESS"},  {208, "SKY_EXPOSURE_BIAS"}};
+    char line[384];
+    size_t at = 0;
+    for (const Shown& s : kShown) {
+        if (at >= sizeof(line) - 48) break;
+        if (!steady::EntryIs(set, s.id, steady::Float)) {
+            at += std::snprintf(line + at, sizeof(line) - at, " %s ?", s.name);
+            continue;
+        }
+        float v = 0.0f;
+        std::memcpy(&v, set + static_cast<size_t>(s.id) * steady::kEntry, 4);
+        at += std::snprintf(line + at, sizeof(line) - at, " %s %g", s.name, v);
+    }
+    int32_t adaptType = -1;
+    uint8_t adapt = 0;
+    std::memcpy(&adaptType, set + 2 * steady::kEntry + steady::kTypeAt, 4);
+    std::memcpy(&adapt, set + 2 * steady::kEntry, 1);
+    Log("%s: night: the game's values as it begins:%s; EXPOSURE_ADAPTATION %u (type %d)", kName,
+        line, static_cast<unsigned>(adapt), adaptType);
+}
+
+// The game's thread, each blend (ApplyStorm): the night's ramp, the sun's override taken,
+// written and given back, and "night dark"'s values written into `set`. Returns the night's
+// weight now (0: none), for the storm's flashes.
+float ApplyNight(uint8_t* set, uint64_t now) {
+    mushinnight::Settings n;
+    float weight = 0.0f;
+    uint64_t started = 0;
+    {
+        std::lock_guard lock(g_lock);
+        // A missed end never leaves the night on: the focus gone this long brings the day back.
+        if (g_nightEnvelope.Rising()) {
+            if (Active()) {
+                g_nightLostSince = 0;
+            } else if (!g_nightLostSince) {
+                g_nightLostSince = now;
+            } else if (now - g_nightLostSince >= kLostFocusMs) {
+                g_nightEnvelope.End(now, NightTimes(g_night), false);
+                Log("%s: night: the focus is gone without its end (%.1f s): the game's sun comes "
+                    "back in %.1f s",
+                    kName, (now - g_nightLostSince) / 1000.0, g_night.easeMs / 1000.0);
+            }
+        }
+        g_nightEnvelope.Over(now);
+        n = g_night;
+        weight = g_nightEnvelope.Weight(now);
+        started = g_nightStartedAt;
+    }
+    if (!g_nightHeld && !(weight > 0.0f)) return 0.0f;
+    if (g_nightFor != started) {
+        g_nightFor = started;
+        g_nightRefused = false;
+        g_nightLostSince = 0;
+    }
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    const uintptr_t state = base + mushinnight::kState;
+    uint8_t byte = 0;
+    float hour = 0.0f, clock = 0.0f, clockHour = 0.0f;
+    const bool read = ReadNight(state, &byte, &hour, &clock);
+    const bool clockOk = read && mushinnight::ClockHour(clock, &clockHour);
+    const bool usable = g_nightOk.load(std::memory_order_relaxed) && clockOk;
+    const float w = g_nightRefused ? 0.0f : weight;
+    char at[8], to[8];
+    switch (mushinnight::Next(w, g_nightHeld, byte, usable)) {
+        case mushinnight::Step::None:
+            break;
+        case mushinnight::Step::Refuse:
+            g_nightRefused = true;
+            Log("%s: night: the game's own sun override is on (photo mode?): no night this time",
+                kName);
+            break;
+        case mushinnight::Step::Take: {
+            g_nightKept = {byte, hour};
+            g_nightWay = mushinnight::Way(clockHour, n.hour);
+            const float h = mushinnight::NightHour(clockHour, n.hour, weight, g_nightWay);
+            if (WriteNight(state, 1, h)) {
+                g_nightHeld = true;
+                Clock(clockHour, at);
+                Clock(n.hour, to);
+                Log("%s: night: the game's sun override taken (it was %u, %.2f h): the sun goes "
+                    "from the clock's %s to %s (%s) in %.1f s; the world's clock is not touched",
+                    kName, static_cast<unsigned>(byte), hour, at, to, WayName(g_nightWay),
+                    n.riseMs / 1000.0);
+                LogNightValues(set);
+            } else {
+                g_nightRefused = true;
+                Log("%s: night: writing the sun's override FAILED (an exception): no night", kName);
+            }
+            break;
+        }
+        case mushinnight::Step::Write: {
+            // The clock unreadable for a moment: the last hour stays.
+            if (clockOk) {
+                WriteNight(state, 1,
+                           mushinnight::NightHour(clockHour, n.hour, weight, g_nightWay));
+            }
+            break;
+        }
+        case mushinnight::Step::Release: {
+            const bool ok = WriteNight(state, g_nightKept.byte, g_nightKept.hour);
+            g_nightHeld = false;
+            Clock(clockHour, at);
+            Log("%s: night: %s after %.1f s: the game's sun is its own again at the clock's %s",
+                kName, ok ? "the sun's override given back as it was" : "giving the override "
+                           "back FAILED (an exception)",
+                (now - started) / 1000.0, at);
+            break;
+        }
+    }
+    // "night dark": the environment's values, weighted as the sun (none at weight 0).
+    if (n.look == mushinnight::Look::Dark && g_nightHeld && weight > 0.0f) {
+        const uint32_t found = g_darkFound.load(std::memory_order_relaxed);
+        for (int i = 0; i < mushinnight::kDarkCount; ++i) {
+            if (!(found & (1u << i))) continue;
+            const mushinnight::Value& v = mushinnight::kDark[i];
+            if (!steady::EntryIs(set, v.id, steady::Float)) continue;
+            uint8_t* e = set + static_cast<size_t>(v.id) * steady::kEntry;
+            float game = 0.0f;
+            std::memcpy(&game, e, 4);
+            const float out = mushinnight::ApplyDark(v, game, weight);
+            if (out != game) std::memcpy(e, &out, 4);
+        }
+    }
+    return g_nightHeld ? weight : 0.0f;
+}
+
 }  // namespace
 
 void InstallStorm(uintptr_t base) {
@@ -269,6 +482,48 @@ void InstallStorm(uintptr_t base) {
         static_cast<unsigned>(mushinstorm::kWeatherMakerStore), store ? "found" : "NOT found",
         add && remove && store ? "the storm asks it for Thunder (the game's rain and bolts)"
                                : "no Thunder asked (the sky and flashes only)");
+    // The night (MushinNight.h): the sun's read of the override, the game's two setters and the
+    // sun's update naming the same state, and the clock's getter naming its clock.
+    {
+        namespace mn = mushinnight;
+        const bool sunRead = BytesSame(base + mn::kSunRead, mn::kSunReadBytes,
+                                       sizeof(mn::kSunReadBytes));
+        const bool setOverride =
+            RipIs(base, mn::kSetOverride, mn::kSetOverrideBytes, sizeof(mn::kSetOverrideBytes),
+                  mn::kSetOverrideDispAt, mn::kSetOverrideLength, mn::kState + mn::kOverrideAt);
+        const bool setHour =
+            RipIs(base, mn::kSetHour, mn::kSetHourBytes, sizeof(mn::kSetHourBytes),
+                  mn::kSetHourDispAt, mn::kSetHourLength, mn::kState + mn::kHourAt);
+        const bool update = RipIs(base, mn::kSunUpdateCall, mn::kSunUpdateCallBytes,
+                                  sizeof(mn::kSunUpdateCallBytes), mn::kSunUpdateCallDispAt,
+                                  mn::kSunUpdateCallLength, mn::kState);
+        const bool getHour =
+            RipIs(base, mn::kGetHour, mn::kGetHourBytes, sizeof(mn::kGetHourBytes),
+                  mn::kGetHourDispAt, mn::kGetHourLength, mn::kState + mn::kClockAt);
+        const bool all = sunRead && setOverride && setHour && update && getHour;
+        g_nightOk.store(all, std::memory_order_relaxed);
+        uint32_t dark = 0;
+        int darkCount = 0;
+        for (int i = 0; i < mn::kDarkCount; ++i) {
+            if (NameIs(base, mn::kDark[i].id, mn::kDark[i].name)) {
+                dark |= 1u << i;
+                ++darkCount;
+            }
+        }
+        g_darkFound.store(dark, std::memory_order_relaxed);
+        Log("%s: night: the sun's override read (+0x%X) %s, SetOverrideSunPosition (+0x%X) %s, "
+            "OverrideSunTime (+0x%X) %s, the sun's update (+0x%X) %s, the clock (+0x%X) %s; "
+            "\"night dark\"'s values %d of %d found by name: %s",
+            kName, static_cast<unsigned>(mn::kSunRead), sunRead ? "found" : "NOT found",
+            static_cast<unsigned>(mn::kSetOverride), setOverride ? "found" : "NOT found",
+            static_cast<unsigned>(mn::kSetHour), setHour ? "found" : "NOT found",
+            static_cast<unsigned>(mn::kSunUpdateCall), update ? "found" : "NOT found",
+            static_cast<unsigned>(mn::kGetHour), getHour ? "found" : "NOT found",
+            darkCount, mn::kDarkCount,
+            all ? "the focus can bring the night (the game's sun override, the world's clock "
+                  "untouched)"
+                : "no night (another build?)");
+    }
     g_found.store(found, std::memory_order_relaxed);
     g_spawnOk.store(spawn, std::memory_order_relaxed);
     g_installed.store(true, std::memory_order_relaxed);
@@ -291,15 +546,32 @@ void InstallStorm(uintptr_t base) {
 
 void SetStormSettings(bool exists, const std::string& text) {
     const mushinstorm::Settings s = mushinstorm::Parse(exists, text);
+    const mushinnight::Settings n = mushinnight::Parse(exists, text);
     mushinstorm::Settings was;
+    mushinnight::Settings nightWas;
     static bool logged = false;
     {
         std::lock_guard lock(g_lock);
         was = g_settings;
         g_settings = s;
+        nightWas = g_night;
+        g_night = n;
     }
-    if (logged && mushinstorm::Same(was, s)) return;
+    if (logged && mushinstorm::Same(was, s) && mushinnight::Same(nightWas, n)) return;
     logged = true;
+    if (!n.on) {
+        Log("%s: mushin.txt: night off: the focus leaves the game's sun alone", kName);
+    } else {
+        char to[8];
+        Clock(n.hour, to);
+        Log("%s: mushin.txt: the focus brings the night (%s, the sun to %s; \"night off\" to "
+            "keep the day): down in %.1f s, back in %.1f s (%.1f s for a cutscene, a menu or "
+            "death); the game's sun override only, the world's clock untouched",
+            kName, n.look == mushinnight::Look::Dark ? "dark" : "moonlit", to,
+            n.riseMs / 1000.0, n.easeMs / 1000.0,
+            (n.easeMs < mushinnight::kQuickEaseMs ? n.easeMs : mushinnight::kQuickEaseMs) /
+                1000.0);
+    }
     if (!s.on) {
         Log("%s: mushin.txt: storm off: the focus leaves the game's weather alone", kName);
         return;
@@ -320,6 +592,16 @@ void SetStormSettings(bool exists, const std::string& text) {
 void StormBegin() {
     const uint64_t now = GetTickCount64();
     std::lock_guard lock(g_lock);
+    // The night (MushinNight.h): the sun goes down.
+    if (g_night.on) {
+        if (!g_nightOk.load(std::memory_order_relaxed)) {
+            Log("%s: night: not brought (the sun's override was not found at the start)", kName);
+        } else {
+            g_nightEnvelope.Begin(now, NightTimes(g_night));
+            g_nightStartedAt = now;
+            Log("%s: effect: NIGHT: the sun goes down in %.1f s", kName, g_night.riseMs / 1000.0);
+        }
+    }
     if (!g_settings.on) return;
     if (!g_installed.load(std::memory_order_relaxed) ||
         g_found.load(std::memory_order_relaxed) == 0) {
@@ -335,6 +617,15 @@ void StormBegin() {
 void StormEnd(bool quick) {
     const uint64_t now = GetTickCount64();
     std::lock_guard lock(g_lock);
+    if (g_nightEnvelope.Rising()) {
+        const mushinstorm::Settings t = NightTimes(g_night);
+        g_nightEnvelope.End(now, t, quick);
+        Log("%s: night: the focus ended: the game's sun comes back in %.1f s%s", kName,
+            (quick ? (t.easeMs < mushinstorm::kQuickEaseMs ? t.easeMs : mushinstorm::kQuickEaseMs)
+                   : t.easeMs) /
+                1000.0,
+            quick ? " (at once)" : "");
+    }
     if (!g_envelope.Rising()) return;
     g_envelope.End(now, g_settings, quick);
     Log("%s: storm: the focus ended: the game's weather comes back in %.1f s%s", kName,
@@ -348,6 +639,8 @@ void StormEnd(bool quick) {
 void ApplyStorm(uint8_t* set) {
     if (!set) return;
     const uint64_t now = GetTickCount64();
+    // The night first (its own ramp; the sun's override and "night dark"'s values).
+    const float night = ApplyNight(set, now);
     mushinstorm::Settings s;
     float weight = 0.0f;
     bool rising = false;
@@ -423,7 +716,8 @@ void ApplyStorm(uint8_t* set) {
         uint8_t* at = set + static_cast<size_t>(l.id) * steady::kEntry;
         float game = 0.0f;
         std::memcpy(&game, at, 4);
-        const float out = mushinstorm::Apply(l, game, weight, s.dark, flash);
+        const float out =
+            mushinstorm::Apply(l, game, weight, s.dark, flash, mushinnight::FlashGain(night));
         if (out != game) {
             std::memcpy(at, &out, 4);
             ++written;

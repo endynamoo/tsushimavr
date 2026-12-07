@@ -289,6 +289,67 @@ void TestSwirlAndRing() {
     Check("ring: turns with the swirl", Near(d[0], 1000.0f, 0.01f) && Near(d[1], 2300.0f, 0.01f));
 }
 
+void TestWake() {
+    // The blend: none standing or below the start, all at kTrailFullSpeed and up, rising between.
+    Check("wake: standing, none", TrailBlend(0.0f, 1.0f) == 0.0f);
+    Check("wake: a sway, none", TrailBlend(kTrailStartSpeed, 1.0f) == 0.0f);
+    Check("wake: full at 400 cm/s", Near(TrailBlend(kTrailFullSpeed, 1.0f), 1.0f));
+    Check("wake: full above", Near(TrailBlend(900.0f, 1.0f), 1.0f));
+    const float mid = TrailBlend(0.5f * (kTrailStartSpeed + kTrailFullSpeed), 1.0f);
+    Check("wake: half way, half", Near(mid, 0.5f));
+    Check("wake: rises with speed", TrailBlend(150.0f, 1.0f) < TrailBlend(250.0f, 1.0f) &&
+                                        TrailBlend(250.0f, 1.0f) < TrailBlend(350.0f, 1.0f));
+    Check("wake: wind trail scales it", Near(TrailBlend(900.0f, 0.4f), 0.4f));
+    Check("wake: wind trail 0, none", TrailBlend(900.0f, 0.0f) == 0.0f);
+    Check("wake: not a number, none", TrailBlend(std::nanf(""), 1.0f) == 0.0f);
+
+    // Behind the travel: running +x, the wind blows -x; +y, -y.
+    float h = 0.0f;
+    const float runX[2] = {500.0f, 0.0f};
+    Check("wake: running +x trails -x", TrailHeading(runX, &h) && Near(std::fabs(h), kPi));
+    const float runY[2] = {0.0f, 300.0f};
+    Check("wake: running +y trails -y", TrailHeading(runY, &h) && Near(h, -0.5f * kPi));
+    const float still[2] = {0.0f, 0.0f};
+    Check("wake: standing, no heading", !TrailHeading(still, &h));
+
+    // The way: blend 0 the gaze's, 1 behind him, between on the inner arc.
+    Check("wake: blend 0 keeps the gaze", Near(BlendWay(0.3f, 2.0f, 0.0f), 0.3f));
+    Check("wake: blend 1 trails", Near(BlendWay(0.3f, 2.0f, 1.0f), 2.0f));
+    Check("wake: half of 0 and 90 deg is 45", Near(BlendWay(0.0f, 0.5f * kPi, 0.5f), 0.25f * kPi));
+    // The swirl passing the far side of the trail: no flip (a small change in, a small change out).
+    float most = 0.0f;
+    float last = BlendWay(0.0f, kPi, 0.3f);
+    for (int k = 1; k <= 720; ++k) {
+        const float way = 2.0f * kPi * k / 720.0f;
+        const float now = BlendWay(way, kPi, 0.3f);
+        float d = std::fabs(now - last);
+        if (d > kPi) d = 2.0f * kPi - d;
+        if (d > most) most = d;
+        last = now;
+    }
+    Check("wake: a swirl round the trail turns smoothly", most < 0.05f);
+    Check("wake: exactly opposite, the larger share",
+          Near(BlendWay(0.0f, kPi, 0.5f), kPi) && Near(BlendWay(0.0f, kPi, 0.49f), 0.0f, 0.05f));
+
+    // Stronger with the wake: the rise over the game's speed grows, the game's wind is untouched.
+    Settings s;
+    Wind game;
+    game.dir[0] = 1.0f;
+    game.speed = 1.0f;
+    game.gust = 1.0f;
+    const Wind pushed = PushSwirl(game, 1.0f, 1.0f, 1.0f, s);
+    Check("wake: blend 0, the push as it was",
+          Near(Trailed(game, pushed, 0.0f).speed, pushed.speed));
+    Check("wake: blend 1, the rise x1.5",
+          Near(Trailed(game, pushed, 1.0f).speed - game.speed,
+               (pushed.speed - game.speed) * (1.0f + kTrailBoost)));
+    Check("wake: no push, no boost", Near(Trailed(game, game, 1.0f).speed, game.speed));
+    // The way pushed: behind his travel at full blend, the swirl's at none.
+    const float trailWay = BlendWay(0.7f, -2.0f, 1.0f);
+    Check("wake: the wind blows behind him",
+          Near(Way(PushSwirl(game, trailWay, 1.0f, 1.0f, s)), -2.0f));
+}
+
 void TestGameSide() {
     using namespace tsv;
     // The wind's entries are in the blended set's 353, and their types are what is written.
@@ -323,6 +384,7 @@ int main() {
     TestSane();
     TestMouth();
     TestSwirlAndRing();
+    TestWake();
     TestGameSide();
     std::printf("mushin_wind_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

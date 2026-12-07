@@ -26,10 +26,20 @@ add_library(tsushimavr SHARED
     src/game/SplashSkipGame.cpp
     src/game/OccupationGame.cpp
     src/game/TitleBackgroundGame.cpp
+    src/game/TitleSceneGame.cpp
+    src/game/GamePiecesGame.cpp
+    src/game/SystemicDumpGame.cpp
+    src/game/JinBuffsGame.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
     src/game/DamagePowerGame.cpp
+    src/game/DismemberGame.cpp
+    src/game/DeathProbeGame.cpp
+    src/game/BloodGame.cpp
+    src/game/PadInjectGame.cpp
+    src/game/GashGame.cpp
+    src/game/HeadwearGame.cpp
     src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
     src/game/EnemyDefend.cpp
@@ -38,10 +48,14 @@ add_library(tsushimavr SHARED
     src/game/StandoffProbe.cpp
     src/game/Mushin.cpp
     src/game/MushinLayers.cpp
+    src/game/MoveSolveGame.cpp
     src/game/MushinStormGame.cpp
     src/game/InfiniteResolveGame.cpp
     src/game/KageKubiGame.cpp
+    src/game/IaiGame.cpp
+    src/game/ChiHomuraGame.cpp
     src/game/SmokeAtPointGame.cpp
+    src/game/SyncStereoGame.cpp
     src/game/Standoff.cpp
     src/game/MoreAttackers.cpp
     src/game/WaveTrace.cpp
@@ -474,6 +488,35 @@ set_target_properties(title_background_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Legends' real scene behind the title (src/game/TitleScene.h:
+# title_scene.txt, the names behind the hashes, the request's layout, what is done with each
+# warp, the hash stored for the island, when it gets its own back). Run:
+#   build\bin\title_scene_selftest.exe
+add_executable(title_scene_selftest tests/title_scene_selftest.cpp)
+target_include_directories(title_scene_selftest PRIVATE src)
+target_compile_options(title_scene_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(title_scene_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Big Crunch 0.2's probe and Jin's buffs (src/game/SystemicDump.h,
+# src/game/JinBuffs.h, src/game/GamePieces.h: the files, the names, the arithmetic, the
+# pieces of the game's code). Run:
+#   build\bin\systemic_dump_selftest.exe
+#   build\bin\jin_buffs_selftest.exe
+foreach(crunch_test systemic_dump_selftest jin_buffs_selftest)
+    add_executable(${crunch_test} tests/${crunch_test}.cpp)
+    target_include_directories(${crunch_test} PRIVATE src)
+    target_compile_options(${crunch_test} PRIVATE /permissive- /utf-8 /W3)
+    set_target_properties(${crunch_test} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+    )
+endforeach()
+
 # Offline checks for the game's own sounds (src/game/GameSoundLogic.h, header only): the
 # settings in mushin_sound.txt, the sound probe's window and the focus's steps. Run:
 #   build\bin\game_sound_selftest.exe
@@ -698,6 +741,19 @@ set_target_properties(grab_choice_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the grab system's core (src/game/Grab.h, docs/GRAB-SYSTEM.md): the hover
+# and its hysteresis, the take, the mirror between the hands, and the recorded presses of the
+# logs (tests/grab_fixtures.inc, tools/grab_fixtures.py). Header only. Run:
+#   build/bin/grab_selftest.exe
+add_executable(grab_selftest tests/grab_selftest.cpp)
+target_include_directories(grab_selftest PRIVATE src tests)
+target_compile_options(grab_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(grab_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the tanto: tanto.txt, which blade a grip takes, its draw and put-away,
 # its hits and the assassination's trigger (header only). Run:
 #   build/bin/tanto_selftest.exe
@@ -744,6 +800,18 @@ set_target_properties(mushin_storm_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Mushin's night: mushin.txt's night words, the sun's ramp round the clock,
+# the game's sun override taken and given back exactly, "night dark"'s values (header only). Run:
+#   build\bin\mushin_night_selftest.exe
+add_executable(mushin_night_selftest tests/mushin_night_selftest.cpp)
+target_include_directories(mushin_night_selftest PRIVATE src)
+target_compile_options(mushin_night_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_night_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Mushin's layers: mushin_layers.txt's table and what each layer does in the
 # focus (header only). Run:
 #   build\bin\mushin_layers_selftest.exe
@@ -756,12 +824,61 @@ set_target_properties(mushin_layers_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the move solve on Jin's clock (MoveSolve.h): its sites' bytes, the callers'
+# calls, the decisions (his clock, the gravity branch, the turns, what the old stretch keeps)
+# and the probe's sieve. Run:
+#   build\bin\move_solve_selftest.exe
+add_executable(move_solve_selftest tests/move_solve_selftest.cpp)
+target_include_directories(move_solve_selftest PRIVATE src)
+target_compile_options(move_solve_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(move_solve_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Kage-Kubi, the tanto's blink and cut (header only). Run:
 #   build\bin\kage_kubi_selftest.exe
 add_executable(kage_kubi_selftest tests/kage_kubi_selftest.cpp)
 target_include_directories(kage_kubi_selftest PRIVATE src)
 target_compile_options(kage_kubi_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(kage_kubi_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the Iai Flash, the draw that is a cut (header only). Run:
+#   build\bin\iai_selftest.exe
+add_executable(iai_selftest tests/iai_selftest.cpp)
+target_include_directories(iai_selftest PRIVATE src)
+target_compile_options(iai_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(iai_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Chi-Homura, the blade's life-stealing fire (header only). Run:
+#   build\bin\chi_homura_selftest.exe
+add_executable(chi_homura_selftest tests/chi_homura_selftest.cpp)
+target_include_directories(chi_homura_selftest PRIVATE src)
+target_compile_options(chi_homura_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(chi_homura_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for native stereo by rendering twice per tick (src/game/SyncStereo.h,
+# docs/NATIVE-STEREO.md part B; header only): the switch's words, every place's bytes on a made
+# image and on the game's exe when it is there, and the camera math (slot 43's product, the
+# right eye's offset folded at the left's origin, each eye's off-axis projection). Run:
+#   build\bin\sync_stereo_selftest.exe
+add_executable(sync_stereo_selftest tests/sync_stereo_selftest.cpp)
+target_include_directories(sync_stereo_selftest PRIVATE src)
+target_compile_options(sync_stereo_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(sync_stereo_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -896,6 +1013,17 @@ add_executable(native_drop_selftest tests/native_drop_selftest.cpp)
 target_include_directories(native_drop_selftest PRIVATE src)
 target_compile_options(native_drop_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(native_drop_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for a weapon let go of as a rigid body (weapon_physics.txt). Run:
+#   build\bin\weapon_physics_selftest.exe
+add_executable(weapon_physics_selftest tests/weapon_physics_selftest.cpp)
+target_include_directories(weapon_physics_selftest PRIVATE src)
+target_compile_options(weapon_physics_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(weapon_physics_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -1294,6 +1422,62 @@ target_compile_definitions(stereo_reproject_selftest PRIVATE WIN32_LEAN_AND_MEAN
 target_compile_options(stereo_reproject_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(stereo_reproject_selftest PRIVATE d3d12 d3dcompiler dxgi)
 set_target_properties(stereo_reproject_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for dismemberment (header only; with the game's exe, its code). Run:
+#   build\bin\dismember_selftest.exe
+add_executable(dismember_selftest tests/dismember_selftest.cpp)
+target_include_directories(dismember_selftest PRIVATE src)
+target_compile_options(dismember_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(dismember_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for deaths before a ragdoll (header only; with the game's exe, DROP_GADGET's
+# bytes). Run: build/bin/death_probe_selftest.exe [the game exe]
+add_executable(death_probe_selftest tests/death_probe_selftest.cpp)
+target_include_directories(death_probe_selftest PRIVATE src)
+target_compile_options(death_probe_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(death_probe_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for more blood (header only; with the game's exe, its code). Run:
+#   build\bin\blood_selftest.exe
+add_executable(blood_selftest tests/blood_selftest.cpp)
+target_include_directories(blood_selftest PRIVATE src)
+target_compile_options(blood_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(blood_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Jin's hair, mask and helmet in the view only (header only; with the
+# game's exe, its code). Run:
+#   build\bin\headwear_selftest.exe
+add_executable(headwear_selftest tests/headwear_selftest.cpp)
+target_include_directories(headwear_selftest PRIVATE src)
+target_compile_options(headwear_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(headwear_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for sword gashes (header only; with the game's exe, its code). Run:
+#   build\bin\gash_selftest.exe
+add_executable(gash_selftest tests/gash_selftest.cpp)
+target_include_directories(gash_selftest PRIVATE src)
+target_compile_options(gash_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(gash_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -1804,6 +1988,18 @@ set_target_properties(held_blade_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for either blade in either hand, held either way (DualWield.h, HeldBlade.h;
+# docs/DUAL-WIELD.md). Run:
+#   build/bin/dual_wield_selftest.exe
+add_executable(dual_wield_selftest tests/dual_wield_selftest.cpp)
+target_include_directories(dual_wield_selftest PRIVATE src)
+target_compile_options(dual_wield_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(dual_wield_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the swing rays cast on the game's own threads (RayBatch.h, bout 163). Run:
 #   build/bin/ray_batch_selftest.exe
 add_executable(ray_batch_selftest tests/ray_batch_selftest.cpp)
@@ -1825,6 +2021,18 @@ target_link_libraries(process_audio PRIVATE mmdevapi ole32)
 set_property(TARGET process_audio PROPERTY
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set_target_properties(process_audio PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the VR controllers into the game's own pad object (header only; with the
+# game's exe, its offsets and signatures too). Run:
+#   build\bin\pad_inject_selftest.exe [path\to\GhostOfTsushima.exe]
+add_executable(pad_inject_selftest tests/pad_inject_selftest.cpp)
+target_include_directories(pad_inject_selftest PRIVATE src)
+target_compile_options(pad_inject_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(pad_inject_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

@@ -19,6 +19,50 @@ Everything after the start is built and tested offline only. What the feature re
 game is still the static reading, marked **[guess]** below. Each part says whether it is
 **UNTESTED IN GAME** and whether it **NEEDS A PROBE BOUT** before it can be trusted.
 
+## No game animation: the mod's own dash and hit (2026-12-06, branch `feat/standoff-no-anim`, UNTESTED IN GAME)
+
+> The owner (2026-12-06, ~23:00): "The standoff can be fixed if we follow the same rules as
+> Mushin where we don't use animations, we just dash at and slice, but without Mushin."
+
+Mushin's rules (docs/MUSHIN.md "No game animation in the focus"), without Mushin. `strike own`
+in `standoffs.txt` is the default; `strike game` brings back everything below as it was.
+
+- **The draw-cut** (the game's standoff): Y is NOT let go, so the game plays no standoff strike.
+  `Hold` goes to `Step::Own`: Y stays held while the game's wait lasts (a Y up in the wait is the
+  game's strike), at most `kOwnHoldMs` (4 s; then Y goes up with a TODO line), the game never
+  has Jin's body (`gameBody` false, so `realhit::Finishing` stays false and the blade keeps
+  cutting), and the draw by hand is free again. The draw-cut opens the dash chain with a forced
+  first strike, as the ghost's draw-cut does: the nearest living enemy in front within 8 m.
+- **One dash, Mushin's**: `OwnDash.h` (the pull's step: hit within 1.6 m or at 0.45 s, missed at
+  0.65 s; Mushin.h and StandoffDash.h alias it) and `RealHit.cpp` `TryOwnDash` (the ray from
+  Jin's chest, the damage, the hit through his guard), run by Mushin's `OwnDashStep` and the
+  standoff's `ChainDashTry`. Jin is pulled by `roommove::SetDash`; no game move.
+- **The damage**: the first strike of a perfect standoff (the kick, then the draw-cut; the
+  ghost's kick, then its draw-cut) kills in one hit (`StandoffHitAmount`, his health + 1 at
+  least). Every other strike: `damage` (mushin.txt, 6) times the weapon's, raised past his health
+  when it kills, as the chain's always was.
+- **The chain** follows a perfect kick only (`OwnStrikesMost`: the draw-cut plus `chain N`); a
+  draw-cut with no kick is one strike. The game's one-by-one chain (`gamechain`) and a graded
+  kick's Y release are `strike game` only: with `strike own` a graded early, feint or late kick
+  gives no slow time and keeps Y held.
+- **While a standoff or its chain runs** (`standoff::OwnRules`: the game's standoff, the ghost's
+  or the dash chain): no finisher, counter, execution or end of a downed enemy's suffering, no
+  `pair_react.txt` pair, no LB for the game (`game_parry.txt`), a held mod LB let go as they
+  begin, and `StartMove` refuses any game move from any caller (its fallback hit instead).
+  Enemies still play their own hit and death reactions.
+- **Kept**: the kick, its window, its slow time x0.20 in the standoff's own clock slot, the
+  draw-cut wait, the ghost standoff, the chain's swings and dismember roll.
+
+The log: `standoff: STRIKE (the draw-cut) on X, 4.2 m away: the mod's own dash and hit, Jin keeps
+his body, one hit kills (a perfect standoff)`, then `standoff: STRIKE 1 of 6 on X ...: the mod's
+own hit on arrival ...`, and `standoff: the game's wait is over after the mod's own strike`. A
+`finisher: START` (or a game pair in `combat: body:`) during one is tagged `[IN A STANDOFF
+(strike own), ...]`: there should be none.
+
+For the bout: whether the game's standoff ends by itself once its opponent is killed with Y still
+held, and whether the hand can draw while the game's standoff runs. Research note:
+`build/housekeeping/captures/STANDOFF-NO-ANIM-2026-12-06.md`.
+
 ## The ghost standoff and every enemy near (after bout 156, branch `feat/ghost-standoff`, UNTESTED IN GAME)
 
 > "The standoff sometimes doesn't trigger, with archers and groups of 3." "Even with archers,

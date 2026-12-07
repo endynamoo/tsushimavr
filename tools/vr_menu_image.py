@@ -51,7 +51,7 @@ CONTENT_TOP, CONTENT_BOTTOM = 172, 836
 FOOTER_Y = 852
 COLUMN_GAP = 40
 HEADING = 34            # a group's heading, px
-MOST_ROW, LEAST_ROW = 58, 46
+MOST_ROW, LEAST_ROW = 58, 44  # 44: the Sword page with Chi-Homura (2026-12-06) is 45
 
 WHITE, HOW, DIM, LINE = 255, 178, 140, 70
 

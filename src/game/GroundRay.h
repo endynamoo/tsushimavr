@@ -14,7 +14,7 @@
 
 namespace tsv::groundray {
 
-inline constexpr int kItems = 3;  // 0 the katana, 1 the scabbard, 2 the tanto
+inline constexpr int kItems = 4;  // 0 the katana, 1 the scabbard, 2 the tanto, 3 its sheath
 
 // base: the game's image. If the game's code is not as expected, nothing is ever cast.
 void Install(uintptr_t base);
@@ -69,6 +69,10 @@ unsigned DeferredDropped();
 // What has the surface type Body is gone through too, in case a kind of animal is not known.
 // `surface` gets the surface type of what is met, or -1 if it is not known.
 inline constexpr uint32_t kSolidFlag = 0x2;
+// The flags that the game's ground filter for Jin keeps (+0x594F20 needs 1 or 4, RE-NOTES.md):
+// a dropped item's rays along its path (weapon_physics.txt) give CastSolid these. The measured
+// invisible wall has none of them.
+inline constexpr uint32_t kGroundFlags = 0x1 | 0x4;
 
 // What a ray met, for the log (docs/BLADE-TREES.md): the collision entry that the filter was
 // given, its flags and its owner's vtable, from the image's base (0: no owner, or not known).

@@ -56,6 +56,7 @@
 #include "game/HorseCall.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
+#include "game/ChiHomuraGame.h"
 #include "game/ReinMount.h"
 #include "game/Reins.h"
 #include "game/Standoff.h"
@@ -224,6 +225,9 @@ std::atomic<uint64_t> g_cutsceneEyesTick{0};
 std::atomic<bool> g_cutsceneFadeWanted{false};
 std::atomic<float> g_halfIpd{0.0f};
 std::atomic<float> g_needTanH{0.0f};
+// Each eye's tangents (left, right, up, down; left and down negative) from the last located views,
+// for native stereo's probe (game/SyncStereo.h). Zero before the first frame.
+std::atomic<float> g_eyeTan[2][4] = {};
 std::atomic<float> g_needTanV{0.0f};
 capture::Frame g_frames[2];  // images being displayed, left and right; XR thread only
 // Native stereo (native_stereo.txt, docs/NATIVE-STEREO.md): this headset frame makes both eyes
@@ -3187,23 +3191,28 @@ void PollActions(XrTime time) {
             g_rideAimTick.store(0, std::memory_order_release);
         }
     }
-    // Kage-Kubi (KageKubiGame.h): a tap with the tanto in the hand is the ability's, and the
-    // game gets no R3 for it.
+    // The right stick click's tap (the owner, 2026-12-06): the game's crouch, toggled through
+    // the game's own pad object (input::ToggleCrouch), never R3. Chi-Homura first
+    // (ChiHomuraGame.h): a tap with the left grip on the scabbard and the right on the hilt is
+    // its; then Kage-Kubi (KageKubiGame.h): a tap with the tanto in the hand is the ability's.
+    // The hold (recenter) and the hold with the left stick (the D-pad) are StickShift's, as
+    // before.
     {
         static bool r3Was = false;
-        static bool r3Taken = false;
         if (shift.r3 && !r3Was) {
-            r3Taken = kagekubi::TakeClick();
-            if (r3Taken) {
-                Log("input: the right stick click's tap is %s's (the tanto in the hand): no R3",
+            if (chihomura::TakeClick()) {
+                Log("input: the right stick click's tap is %s's (the scabbard and the hilt "
+                    "held): no crouch",
+                    chihomura::kName);
+            } else if (kagekubi::TakeClick()) {
+                Log("input: the right stick click's tap is %s's (the tanto in the hand): no crouch",
                     kagekubi::kName);
+            } else {
+                input::ToggleCrouch();
             }
         }
-        if (!shift.r3) {
-            r3Taken = false;
-        }
         r3Was = shift.r3;
-        pad.rightThumb = shift.r3 && !r3Taken;
+        pad.rightThumb = false;  // the game's R3 no longer comes from the tap
     }
     pad.dpadUp = shift.dpad == Dpad::Up;
     pad.dpadDown = shift.dpad == Dpad::Down;
@@ -5885,6 +5894,13 @@ void ThreadMain() {
                 0.5f * std::sqrt(ipd[0] * ipd[0] + ipd[1] * ipd[1] + ipd[2] * ipd[2]);
             g_halfIpd.store(halfIpd > 0.02f && halfIpd < 0.05f ? halfIpd : 0.0f,
                             std::memory_order_relaxed);
+            for (int e = 0; e < 2; ++e) {
+                const XrFovf& f = (e == 0 ? views[0] : otherEye).fov;
+                g_eyeTan[e][0].store(std::tan(f.angleLeft), std::memory_order_relaxed);
+                g_eyeTan[e][1].store(std::tan(f.angleRight), std::memory_order_relaxed);
+                g_eyeTan[e][2].store(std::tan(f.angleUp), std::memory_order_relaxed);
+                g_eyeTan[e][3].store(std::tan(f.angleDown), std::memory_order_relaxed);
+            }
             g_needTanH.store(needH, std::memory_order_relaxed);
             g_needTanV.store(needV, std::memory_order_relaxed);
             for (int i = 0; i < 3; ++i) {
@@ -6705,6 +6721,12 @@ float TakeSnapTurn() {
 
 float HalfIpdMetres() {
     return g_halfIpd.load(std::memory_order_relaxed);
+}
+
+bool EyeTangents(int eye, float tan[4]) {
+    if (eye < 0 || eye > 1) return false;
+    for (int i = 0; i < 4; ++i) tan[i] = g_eyeTan[eye][i].load(std::memory_order_relaxed);
+    return tan[1] - tan[0] > 1.0e-3f && tan[2] - tan[3] > 1.0e-3f;
 }
 
 bool HeadsetTangents(float* tanH, float* tanV) {

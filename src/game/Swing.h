@@ -325,6 +325,9 @@ class Swing {
 public:
     bool active() const { return active_; }
     uint32_t number() const { return number_; }  // a new one for each swing, from 1
+    // The next swing's number is above `n` at least (a second blade's own track, RealHit.cpp:
+    // never the same number as the first one's).
+    void NumberFrom(uint32_t n) { number_ = number_ < n ? n : number_; }
     // How fast a point of the blade moves (cm/s).
     float speed(int point) const {
         return point >= 0 && point < kPoints ? speed_[point] : 0.0f;

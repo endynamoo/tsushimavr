@@ -37,6 +37,11 @@ void SetScene(bool free, uintptr_t finishing);
 // Not riding or climbing: Mushin's focus makes his steps at his real speed (MushinLayers.h
 // Travel), rolls and dodges included.
 void SetOnFoot(bool onFoot);
+// Any thread: the last SetOnFoot (the move solve, MoveSolveGame.cpp).
+bool OnFoot();
+// Any thread: a pair moved Jin in his last update (the pace's pair pause: his own pair state or
+// one the combat arbiter follows); false when he has not been through the hook for 0.1 s.
+bool PairMoves();
 // Mushin's strike dash (MushinLayers.h DashZ): while it runs, where Jin will be (cm) and the
 // dash's way (radians), for the camera update's ground ray; false when no dash runs. Any thread.
 bool DashAim(float at[3], float* way);

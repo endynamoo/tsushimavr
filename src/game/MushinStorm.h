@@ -339,15 +339,18 @@ struct Look {
     float flash;       // a strike's flash at its peak: the storm's value times 1 + this
 };
 
+// Darker (the owner, 2026-12-06 ~22:20: "Can it be a darker storm?"): the sky, the clouds, the
+// sun and the ambient light lower, and each strike's flash larger, so lightning still lights the
+// field.
 inline constexpr Look kLook[] = {
     {kCloudDensity, "CLOUD_DENSITY", Op::AtLeast, 0.8f, 0.0f},  // full cover past 0.62
     {kCloudBreakDensityBias, "CLOUD_BREAK_DENSITY_BIAS", Op::AtLeast, 0.5f, 0.0f},
     {kCloudOpacity, "CLOUD_OPACITY", Op::Times, 2.0f, 0.0f},
     {kCloudSpeed, "CLOUD_SPEED", Op::AtLeast, 2500.0f, 0.0f},  // 25 m/s
-    {kCloudBrightness, "CLOUD_BRIGHTNESS", Op::Times, 0.35f, 9.0f},
-    {kSky, "SKY_BRIGHTNESS", Op::Times, 0.5f, 5.0f},
-    {kScaleDirectional, "SCALE_DIRECTIONAL_LIGHT_BRIGHTNESS", Op::Times, 0.3f, 0.0f},
-    {kAmbient, "AMBIENT_LIGHT_BRIGHTNESS", Op::Times, 0.7f, 2.5f},
+    {kCloudBrightness, "CLOUD_BRIGHTNESS", Op::Times, 0.12f, 24.0f},
+    {kSky, "SKY_BRIGHTNESS", Op::Times, 0.2f, 12.0f},
+    {kScaleDirectional, "SCALE_DIRECTIONAL_LIGHT_BRIGHTNESS", Op::Times, 0.08f, 0.0f},
+    {kAmbient, "AMBIENT_LIGHT_BRIGHTNESS", Op::Times, 0.35f, 6.0f},
     {kVolfogScattering, "VOLFOG_SCATTERING", Op::Add, 2.0f, 0.0f},
     {kDesaturation, "DESATURATION", Op::AtLeast, 0.25f, 0.0f},
     {kWetness, "WETNESS", Op::AtLeast, 1.0f, 0.0f},
@@ -365,8 +368,10 @@ inline bool Sane(float v) { return std::isfinite(v) && std::fabs(v) < 1.0e7f; }
 // The storm's value for the game's `game`, at `weight` (0..1) and `dark` (mushin.txt "storm
 // <x>"), with a strike's `flash` (0..1) on top. Weight 0 and no flash is the game's own value,
 // bit for bit. A storm only ever darkens: a Times under 1 never brightens a darker sky, and an
-// AtLeast never lowers the game's own (its rain stays its rain).
-inline float Apply(const Look& l, float game, float weight, float dark, float flash) {
+// AtLeast never lowers the game's own (its rain stays its rain). `flashGain` scales a flash's
+// gain (MushinNight.h FlashGain: brighter against Mushin's night; 1 by day).
+inline float Apply(const Look& l, float game, float weight, float dark, float flash,
+                   float flashGain = 1.0f) {
     if (!Sane(game)) return game;
     float w = weight * dark;
     if (!(w > 0.0f)) w = 0.0f;
@@ -380,7 +385,8 @@ inline float Apply(const Look& l, float game, float weight, float dark, float fl
     float out = w > 0.0f ? game + (target - game) * w : game;
     if (flash > 0.0f && l.flash > 0.0f) {
         const float f = flash > 1.0f ? 1.0f : flash;
-        out *= 1.0f + l.flash * f;
+        const float gain = flashGain > 1.0f ? flashGain : 1.0f;
+        out *= 1.0f + l.flash * f * gain;
     }
     return out;
 }

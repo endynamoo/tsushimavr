@@ -4,7 +4,9 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.424** · Total working hours: **103** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.425** · Total working hours: **103** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+
+> **⚠️ v0.1.425 is the "Bleeding edge" update: experimental and untested.** A night of new combat, skills and systems went in at once, and most of it has not been tried in the headset yet. Expect bugs, back up your save, and report what breaks. If something blocks you, set it off with the launcher's switches or open an issue.
 
 **▶ Watch the dev clips and Shorts on YouTube: [@sudosecretformula](https://www.youtube.com/@sudosecretformula)**
 
@@ -110,6 +112,15 @@ anything that does not work for you.
 - 🟡 Kage-Kubi (work in progress, off by default; `kage_kubi.txt` turns it on): with the tanto
   in your hand, a tap of the right stick click blinks Jin to the nearest enemy in front, kills
   him, and drops smoke on him for a chain of assassinations
+- 🟡 Iai Flash (new, not yet tried in the headset; `iai.txt` with `off` turns it off): draw the
+  katana fast with the blade already sweeping across and the draw itself is the cut: time
+  hitches for a fifth of a second and the nearest enemy in front within 2.5 m (3 m for a strong
+  draw) takes 4x damage, 8x for a perfect one (a normal enemy dies, and a killing cut may take a
+  limb); either hand, then 6 s to cool down
+- 🟡 Chi-Homura, the blood blaze (new, untested): grip the scabbard with the left hand and the
+  hilt with the right, then tap the right stick click: for 12 s (or until you sheathe) every hit
+  you land heals Jin by a quarter of its damage, for 1 Resolve; the Legends Samurai's vampire
+  sword fire on the blade and round Jin once its effects are found (`chi_homura.txt probe`)
 - ✅ Standoffs started by hand: a thumb on the thumb rest with the hilt held, the game's
   standoff, or the mod's own where the game would refuse one
 - 🟡 The standoff's kick, the slow draw-cut and the chain of dash strikes after it
@@ -194,8 +205,9 @@ What we know is rough in the alpha. If you hit something not on this list, pleas
 
 - **The intro mission** gets stuck in VR (its tutorials and its first standoff): play it flat.
 - **Enemies don't block real swings well yet.** Some play their guard, most just take the
-  hit, their dodges often don't play, and a finisher can go to a different enemy than the
-  one you hit. Real hits now count toward their guard (the second fix is not tested yet).
+  hit, and a finisher can go to a different enemy than the one you hit. New, not tested in
+  the headset yet: a guarding enemy plays the game's own blocked reaction, and enemies
+  sidestep with the game's own dodge (before, about 2 of 300 dodges played).
 - **Animation locks and crashes in combat** can still happen on enemy moves we haven't
   found yet.
 - **Cutscenes:** the game moves its actors for each shot, so Jin and the scene can jump
@@ -213,16 +225,24 @@ What we know is rough in the alpha. If you hit something not on this list, pleas
 - ~~**Downed, Jin is taken for dead or keeps swinging**~~ **Fixed, not tested in the headset
   yet:** downed, the game has his body and the sword stays in his hand; on his death it flies
   out.
-- **Mushin is still being tuned:** the game refuses its dive strike (the strike falls back to
-  X), and Jin's speed in the focus went too fast in one bout and too slow in the next (each step
-  is now judged; not tested yet).
+- **Mushin is still being tuned:** moving in the focus still feels sticky (fixed, not tested
+  in the headset yet: Jin's own steps, turns and falls now run on his real-time clock inside the
+  game's move solve, so no more floating falls or speed jumps). Its strikes are now your own
+  hits with no animation lock, and the storm, night sky and lightning are new.
+- ~~**Holding the scabbard sheathes the sword**~~ and ~~**crouch-slides while running**~~
+  **Fixed** (confirmed in the headset, 2026-12-06).
+- **Gadgets leave late** (0.8 to 1 s after you let go): **fixed, not tested in the headset
+  yet** (they now spawn at your hand on release).
+- **Grabbing has per-hand quirks:** a new grab system (any hand, any item, by how your hand
+  meets the handle) is being built; for now it only logs where it would choose differently.
 - **Kage-Kubi is a work in progress** (off by default): its first bout was janky (the tanto
   went back to its sheath and the enemy was not always killed). Reworked; still waits for its
   animation.
 - ~~**Seeing inside Jin's body when looking down**~~ **Fixed:** the camera is now a fixed anchor on his upper body with a small bubble for your head, his body follows your head every frame (strict room scale, as in Cyberpunk 2077's VR port), and the eye never sinks below 18 cm over his neck.
 - **The view can shake** in some places.
-- **Standoffs:** the start works; the kick, the slow draw-cut and the chain are rough, and a
-  standoff can be lost without a clear cue.
+- **Standoffs:** the start works; the kick and its timing are rough, and a standoff can be
+  lost without a clear cue. New, not tested yet: the draw-cut and the chain are your own dash
+  and hit, with no game animation.
 - **Young Jin in the flashback has no body:** you see through his eyes, and the game's
   buttons play the sparring.
 - **Sneaking:** enemies may still spot you sooner than you expect.
@@ -235,7 +255,11 @@ What we know is rough in the alpha. If you hit something not on this list, pleas
 - **The gadgets are rough**, and their shading needs work. (A gadget you have none of is now
   hidden and cannot be taken.)
 - **The two eyes are one game frame apart**, so fast things can look slightly different in
-  each eye. A smooth 72 pairs a second needs about 144 fps.
+  each eye. A smooth 72 pairs a second needs about 144 fps. Native stereo (both eyes from one
+  game frame) is being built, off by default.
+- **New and untested** (2026-12-06): dismemberment, sword gashes, 2.5x blood, weapon physics
+  (spin, bounce, sticking), the tanto's force pull and sheath, tosses between hands, and the
+  game-pad-free input (off by default).
 
 If you can see Jin's head or helmet in the headset, something is wrong: please report it.
 
@@ -338,10 +362,11 @@ Physical combat is unfinished: see the [current status](docs/STATUS.md).
 |---|---|
 | Left stick | Move where you look |
 | Right stick | Turn |
-| Right stick click | Tap for R3, hold 0.8 s to recenter (it buzzes) |
+| Right stick click | Tap to crouch or stand (the game's crouch, no R3), hold 0.8 s to recenter (it buzzes) |
 | Hold right stick click, then push the left stick | D-pad (start the push within 0.8 s) |
 | Left stick click | L3 (run, gallop). With the scabbard held or the sword drawn: Mushin, the focus, on and off |
 | Right stick click with the tanto in your hand | Work in progress, with `kage_kubi.txt` only: Kage-Kubi, a black-out blink to the nearest enemy in front (8 m), the kill, then smoke on him to chain assassinations |
+| Right stick click with the left grip on the scabbard and the right on the hilt | New: Chi-Homura, 12 s of life steal (each hit heals Jin by a quarter of its damage), 1 Resolve, 30 s cooldown |
 | Left menu button | START |
 | A / B (right), X / Y (left) | A / B, X / Y |
 | Triggers | LT, RT |

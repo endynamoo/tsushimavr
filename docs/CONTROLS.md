@@ -18,9 +18,8 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Run | Press left stick in | L3 | Left, StickClick | - | On | Tested |
 | Jump, climb | A button | A | Right, A | - | On | Tested |
 | Interact | Y button | Y | Left, Y | - | On | Tested |
-| Crouch | Crouch for real | B, crouches Jin (sneak.txt) | None, None | `no_leg_follow.txt` | On | Tested |
+| Crouch | Crouch, or tap right stick in (the tap toggles the game's crouch through its own pad object, no virtual pad; with the tanto in hand the tap is Kage-Kubi; with the scabbard and the hilt gripped it is Chi-Homura) | B, crouches Jin (sneak.txt) | None, None | `no_leg_follow.txt` | On | New (the tap) |
 | D-pad | Hold right stick in, tilt left | D-pad | Both, DPad | - | On | Tested |
-| R3 | Tap the right stick in | R3 | Right, StickClick | - | On | Tested |
 
 ## Comfort
 
@@ -40,6 +39,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Hold scabbard | Left grip on the scabbard | None | Left, Grip | `no_sword_draw.txt` | On | Tested |
 | Thumb push | Left stick in, at scabbard | None | Left, StickClick | `no_sword_draw.txt` | On | Tested |
 | Mushin | Hold scabbard, push hilt up | None | Left, Stick | `mushin.txt` | On | New |
+| Iai Flash | Draw fast, cutting across: the draw is the cut, on the nearest enemy in front within 2.5 m (3 m for a strong draw); either hand ([IAI-FLASH.md](IAI-FLASH.md)). Not a row of the launcher's table or the VR guide: it is Draw sword done fast, and the guide's Sword page is full | None | Either, Grip | `iai.txt` (a development switch, on without the file; `off` in it turns it off) | On | New |
 | Sheathe | Slide the blade in, let go | D-pad right | Right, Grip | `no_sword_draw.txt` | On | Tested |
 | Light attack | Swing | X | Right, Grip | `real_hits.txt` | On | Tested |
 | Stab | Thrust the point | X | Right, Grip | `real_hits.txt` | On | Tested |
@@ -53,6 +53,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Wipe blade | Left trigger on blade, slide | D-pad right + right stick | Left, Trigger | `blade_wipe.txt` | On | New |
 | Draw tanto | Crouch, grip at waist, pull ([TANTO.md](TANTO.md)) | None | Right, Grip | `tanto.txt` | On | New |
 | Kage-Kubi | Tanto in hand, tap stick in: the right stick click, kept from the game ([KAGE-KUBI.md](KAGE-KUBI.md)) | None | Right, Stick click | `kage_kubi.txt` (a development switch, off without the file; the file turns it on) | On | New |
+| Chi-Homura | Grip scabbard + hilt, tap R3: the left grip on the scabbard, the right on the hilt (sheathed or drawn), then a tap of the right stick click, kept from the game; the blade burns and each hit heals Jin ([CHI-HOMURA.md](CHI-HOMURA.md)) | None | Both, Stick click | `chi_homura.txt` (a development switch, on without the file; "off" in it turns it off) | On | New |
 
 ## Defence
 
@@ -147,7 +148,7 @@ Not done: the clips themselves (none recorded yet; CONTROL-CLIPS.md lists them),
 
 1. **View/Back is never sent** (`pad.back` is never set in HeadTracking.cpp). The game's map/touchpad button has no control; START opens the menus. Decided: the map gesture below (not built).
 2. **Left trigger is kept from the game in play** (bow_grips.txt 7th number 0): LT only reaches the game in menus. Bow only from the back.
-3. **Right trigger and R3 pass through**: what they do in the game (stance? focused hearing?) is not in the code; the guide just says RT, R3.
+3. **Right trigger passes through**: what it does in the game is not in the code; the guide just says RT. R3 no longer reaches the game (2026-12-06): the right stick click's tap is the crouch. In the pad presets R3 was the bow's concentration (btnk 0x0D), a second stealth binding (btnks 7 and 8) and the menus' R3; the mod logs the live list once at start ("crouch: ... is:").
 4. **An empty right grip is still RB** (throws the game's chosen tool, "Chosen tool" on the page). The guard decision removed the left grip's LB only. Should the right grip's RB go too ("empty grips must not press LB/RB")?
 5. **Gourd and quiver are both at the right hip** in the code (GourdFirst decides by distance). Decided: gourd at the right thigh, quiver at the lower back; not built, so the page marks Take gourd and Take arrow "Changing soon".
 6. **Heavy swing (Y), blade wipe, bow, reins mount/steer/gallop/let go, calibration prompt** are on by default but not confirmed in the headset: marked New.

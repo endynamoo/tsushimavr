@@ -11,6 +11,7 @@
 
 #include "common/Log.h"
 #include "game/TitleBackground.h"
+#include "game/TitleSceneGame.h"
 
 namespace tsv::titlebg {
 namespace {
@@ -81,7 +82,10 @@ void Start(const std::wstring& dir, bool safeMode) {
                                    : std::string();
     int bad = 0;
     const Settings settings = Parse(text, &bad);
-    const Mode mode = safeMode ? Mode::Game : settings.mode;
+    // title_scene.txt (legends or mission) shows Legends' real scene behind the title: the
+    // grade is not drawn over it (titlescene::Start runs first).
+    const bool scene = titlescene::ShowsScene();
+    const Mode mode = safeMode || scene ? Mode::Game : settings.mode;
 
     const bool isTitle = Same(kIsTitleAt, kIsTitleCode, sizeof(kIsTitleCode));
     const uintptr_t game = GameObject();
@@ -108,6 +112,9 @@ void Start(const std::wstring& dir, bool safeMode) {
             "title_background.txt keeps the katana in the grass)",
             source, bad, static_cast<unsigned long long>(game - Base()),
             static_cast<unsigned>(kWorldHash));
+    } else if (scene) {
+        Log("title background: off: title_scene.txt shows Legends' own scene behind the title "
+            "(%s, %d lines not understood)", source, bad);
     } else {
         Log("title background: the game's (%s%s, %d lines not understood)",
             safeMode ? "safe mode" : source,

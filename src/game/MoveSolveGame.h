@@ -1,0 +1,38 @@
+#pragma once
+
+// Jin's moves on his own clock in Mushin's focus, in the game (MoveSolve.h, docs/MUSHIN.md "The
+// move solve"), and the read-only probe of the move solve (movement_probe.txt).
+
+#include <cstdint>
+#include <string>
+
+namespace tsv::movesolve {
+
+// Once at start (CameraProbe, beside mushin::InstallLayers): every site's bytes and the callers'
+// calls are checked, each found or not found is logged, and the hooks go in. They do nothing
+// outside Mushin's focus (and without the probe).
+void Install(uintptr_t base);
+
+// The control thread: mushin_layers.txt's "solve" (on unless "solve off"). Logged when it changes,
+// with the reason when it cannot be on.
+void SetSolve(bool wanted);
+
+// The control thread: movement_probe.txt is there (`dir` the game's folder). One CSV line per
+// solve for Jin into movement_probe_<date>.csv in that folder.
+void SetProbe(bool on, const std::wstring& dir);
+
+// The game's thread, each image (mushin::JinTime): the focus slot's `focusScale` for Mushin (1:
+// none), `real` his real time's factor (1/scale with his share), `clock` the dilation the mod
+// holds on him now (real x the momentum; 1 when none). The log as the focus begins, each second
+// in it, and as it ends.
+void SetClock(float focusScale, float real, float clock);
+
+// The move's commit hook (RoomMove.cpp, +0x93FBE5), each of Jin's updates: true when every
+// solve of his since the last update ran on his clock and is one the old stretch is no longer
+// made for (the walk/run skill's, the default's).
+bool TakeCovered();
+
+// Any thread: the solve path is on and in (the "solve" word and every check).
+bool Ready();
+
+}  // namespace tsv::movesolve

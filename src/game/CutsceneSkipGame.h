@@ -34,7 +34,8 @@ void ReadSettings(const std::wstring& dir);
 
 // The game's clock slots, shared (CutsceneSkipGame.cpp): the skip's fast-forward has one, the
 // focus another: the standoff's kick (Standoff.cpp, StandoffKick.h) and Mushin (Mushin.cpp),
-// one ability with one slot and one owner at a time (Mushin.h Arbitrate: the standoff first).
+// one ability with one slot and one owner at a time (Mushin.h Arbitrate: the standoff first),
+// and the Iai Flash's short hitch (IaiGame.cpp) last.
 // Each slot is picked once from the slots the game never writes (5, 3, 1: exactly 1, with no
 // callback), never the other's, and set through the game's byte-checked SetTimeScaleSlot on the
 // game's thread (NoteImage).
@@ -49,6 +50,10 @@ namespace tsv::clockslot {
 void WantFocus(mushin::Owner who, float scale);
 // WantFocus(Owner::Standoff, scale).
 void WantStandoff(float scale);
+// The Iai Flash's hitch (Iai.h): from `at` (GetTickCount64) the focus slot holds HitchScale for
+// `ms` real ms (`slow`, then half way back to 1), below the standoff and Mushin (Arbitrate).
+// The game's thread works it out each image, so it ends on time by itself. Any thread.
+void WantHitch(uint64_t at, uint64_t ms, float slow);
 // What the focus slot holds now (1: no focus). The game's time scale (+0x149EE00) is the least
 // of its slots under 1, so the game's own slow motion is a scale under this (Mushin.h
 // GameOwnScale, BlockHit).

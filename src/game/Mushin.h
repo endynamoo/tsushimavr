@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <string>
 
+#include "game/OwnDash.h"
+
 // Mushin (無心, "no-mind": the samurai's calm, clear focus in combat), Jin's first ability
 // (docs/MUSHIN.md, the owner's design of 2026-12-04). Pure logic, no game code, tested in
 // tests/mushin_selftest.cpp; Mushin.cpp ties it to the game.
@@ -65,6 +67,8 @@ inline constexpr float kJinMostFactor = 20.0f;  // the least `slow` (0.05) escap
 // The effects (docs/MUSHIN.md "The effects"): the wind burst's strength at the start (0: none),
 // and the lightning's chance on every `lightning every`-th dash strike.
 inline constexpr float kWindDefault = 1.0f;
+// How much of the wind trails behind Jin as he moves in the focus (MushinWind.h TrailBlend).
+inline constexpr float kWindTrailDefault = 1.0f;
 inline constexpr float kLightningDefault = 0.33f;
 inline constexpr int kLightningEveryDefault = 3;
 inline constexpr int kLightningEveryMost = 20;
@@ -143,6 +147,7 @@ struct Settings {
     uint64_t tag = 0;                 // "tag <hex>": one more tag on the strike's hit (dismember)
     float jin = kJinShareDefault;     // "jin <0..1>": how much of the slowdown Jin escapes
     float wind = kWindDefault;        // "wind <0..1>": the burst at the start (0: none)
+    float windTrail = kWindTrailDefault;  // "wind trail <0..1>": the wake behind him (0: none)
     float lightning = kLightningDefault;          // "lightning <0..1>": the chance
     int lightningEvery = kLightningEveryDefault;  // "lightning every <n>": on every n-th dash
 };
@@ -247,6 +252,9 @@ inline Settings Parse(bool exists, const std::string& text) {
         } else if (w == "jin" && next && Number(words[i + 1], &v)) {
             ++i;
             if (v <= 1.0) s.jin = static_cast<float>(v);
+        } else if (w == "wind" && next && words[i + 1] == "trail" && i + 2 < count) {
+            if (Number(words[i + 2], &v) && v <= 1.0) s.windTrail = static_cast<float>(v);
+            i += 2;
         } else if (w == "wind" && next && Number(words[i + 1], &v)) {
             ++i;
             if (v <= 1.0) s.wind = static_cast<float>(v);
@@ -489,15 +497,17 @@ private:
 //
 // The standoff's kick and Mushin are one ability: they share one of the game's clock slots,
 // never the cutscene skip's. In a standoff the standoff owns it (its 6 s draw-cut window and
-// its own scale); elsewhere Mushin.
+// its own scale); elsewhere Mushin. The Iai Flash's hitch (Iai.h, a fifth of a second) is its
+// third and last owner: it never starts inside the other two, and gives way to either at once.
 
-enum class Owner : uint8_t { None, Standoff, Mushin };
+enum class Owner : uint8_t { None, Standoff, Mushin, Iai };
 
 inline const char* OwnerName(Owner o) {
     switch (o) {
         case Owner::None: return "nobody";
         case Owner::Standoff: return "the standoff";
         case Owner::Mushin: return kName;
+        case Owner::Iai: return "the Iai Flash's hitch";
     }
     return "?";
 }
@@ -507,12 +517,15 @@ struct SlotWant {
     float scale = 1.0f;
 };
 
-inline SlotWant Arbitrate(float standoff, float mushin) {
+inline SlotWant Arbitrate(float standoff, float mushin, float iai = 1.0f) {
     if (standoff < 1.0f) {
         return {Owner::Standoff, standoff};
     }
     if (mushin < 1.0f) {
         return {Owner::Mushin, mushin};
+    }
+    if (iai < 1.0f) {
+        return {Owner::Iai, iai};
     }
     return {};
 }
@@ -735,21 +748,16 @@ inline const char* StrikeRouteName(StrikeRoute r) {
 // kOwnDashArrive apart on the ground, or at kOwnDashHitMs at the latest (a ray from Jin's chest
 // to his, from wherever he is); the pull lets go as the hit is made, and the strike is missed if
 // no hit could be made by kOwnDashMs (something stayed in between).
-inline constexpr float kOwnDashArrive = 160.0f;  // cm on the ground
-inline constexpr uint64_t kOwnDashHitMs = 450;
-inline constexpr uint64_t kOwnDashMs = 650;
+// One dash for Mushin and the standoff (OwnDash.h, 2026-12-06): these are its names here.
+inline constexpr float kOwnDashArrive = owndash::kArrive;  // cm on the ground
+inline constexpr uint64_t kOwnDashHitMs = owndash::kHitMs;
+inline constexpr uint64_t kOwnDashMs = owndash::kMissMs;
 
-enum class OwnDashStep : uint8_t { Pull, HitArrived, HitInTime, Missed };
+using OwnDashStep = owndash::Step;
 
 // `apart`: cm on the ground between them (negative: not known); `sinceMs` since the draw-cut.
 inline OwnDashStep StepOwnDash(float apart, uint64_t sinceMs) {
-    if (sinceMs >= kOwnDashMs) {
-        return OwnDashStep::Missed;
-    }
-    if (apart >= 0.0f && apart <= kOwnDashArrive) {
-        return OwnDashStep::HitArrived;
-    }
-    return sinceMs >= kOwnDashHitMs ? OwnDashStep::HitInTime : OwnDashStep::Pull;
+    return owndash::StepAt(apart, sinceMs);
 }
 
 // A real hit's damage in the focus, the strike's and every other's: the strike's (`damage` times

@@ -210,6 +210,10 @@ bool PlayerDodged();
 // Half the headset's current eye distance in metres; 0 before the first frame.
 float HalfIpdMetres();
 
+// One eye's tangents from the runtime (left, right, up, down; left and down negative). False
+// before the first frame. For native stereo's probe (game/SyncStereo.h).
+bool EyeTangents(int eye, float tan[4]);
+
 // Half-angle tangents that cover both eyes' frusta. False before the first frame.
 bool HeadsetTangents(float* tanH, float* tanV);
 

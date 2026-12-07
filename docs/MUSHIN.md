@@ -85,6 +85,8 @@ blade's blocks are the mod's own, and an LB hold of the mod's is let go as the f
   (`roommove::SetDash`, the standoff chain's `DashPull`, the ground lift as before), his body
   the player's, and the mod's hit is made as they are 1.6 m apart, or at 0.45 s at the latest
   (`StepOwnDash`); the pull lets go at the hit (missed at 0.65 s if nothing could be hit).
+  Since 2026-12-06 it is one dash with the standoff's (`OwnDash.h`, `RealHit.cpp`
+  `TryOwnDash`; docs/STANDOFF-STATUS.md "No game animation").
   `nodash` leaves it out (then the blade's own hit is the strike).
 - Kept: the slowed world, Jin's real speed and momentum, the wind, the chain (re-armed 0.4 s
   after the hit), enemies' own hit reactions.
@@ -350,6 +352,7 @@ MushinStrike`, and each chain strike in `ChainDashHit`).
 - **The wind burst** at the start (`wind <0..1>`, 1; 0 for none): a long, strong pulse in both
   hands (250 to 700 ms) and **a gust of the game's own wind** along Jin's gaze (below, "The
   wind"; `mushin_wind.txt`). `wind` scales the gust too.
+  `wind trail <0..1>` (1): as he moves, the wind trails behind him (below, "The wake").
 - **Lightning** on the enemy of every `lightning every`-th dash strike (3), with chance
   `lightning <0..1>` (0.33). The count runs over the whole game start (Mushin's single strike
   counts too). **A placeholder:** a sharp double pulse and `Mushin: effect: LIGHTNING on X
@@ -449,6 +452,68 @@ too bright or too dim (the `flash` column of MushinStorm.h `kLook`).
 | `bolts clear <m>` (never closer to Jin) | 4 | 2 to 20, at most half of near |
 | `bolts effect <hex>` (the game's effect at each strike) | none | |
 
+## The night (`mushin.txt`'s `night` words, UNTESTED IN GAME)
+
+The owner (2026-12-06), about the storm: "Can it be a darker storm? Or make it night time?"
+
+- **As the focus begins:** the sun goes down to midnight over 1 s (`night hour`, `night rise`),
+  the shorter way round the clock (from 14:00 forward through the evening, from 08:00 back
+  through the dawn). With the storm on too (both are on by default): a dark stormy night, and
+  each lightning flash's gain is up to 4 times larger against it (`MushinNight.h FlashGain`).
+- **As the focus ends:** the sun comes back to where the game's clock has it over 2.5 s
+  (`night ease`; 0.4 s for a cutscene, a menu, Jin's death, a standoff or mushin.txt removed;
+  by itself if the focus goes stale for 0.6 s), and the game's sun is its own again.
+- **Visual only.** The world's clock is not touched: no time passes for the world, and the
+  period-change events, the timed-event schedule, the weather per period, the save and the
+  night sounds all keep the real time of day. Only the sun's place (and with it the
+  directional light, the moon's turn, the sky and the auto exposure, all physically based on
+  it) is the night's.
+- **The restore is exact.** The game's own sun override (its photo mode's, most likely) is taken
+  only when it is off; its byte and hour are kept and put back as they were when the ease is
+  over, and at that moment the night's hour is the clock's own, so letting go does not move the
+  sun. `night dark`'s values are written into the environment's blended set as the storm's are,
+  so at weight 0 the game's values are back bit for bit. `mushin_night_selftest` checks both.
+
+**How it was found [static, build v1053.9.1110.1020;
+build/housekeeping/captures/MUSHIN-NIGHT-2026-12-06.md].** The time of day is one static state
+at `+0x14AD970`: `+0xE0` the clock (a fraction of the day), stepped each tick (`+0x65A5C0`) and
+set by `+0x65A1B0` (which posts the period-change events). Setting the hour for real
+(`ForceHourOfDay` `+0xD09600`, the script's `+0xBC5D30`) moves the world: rejected. The sun's
+update (`+0x65B290`, from `+0x4C4E50`) reads, at `+0x65B3EE`, `cmp byte [state], 0` and then
+either the clock or the hour at `state+4` (times 1/24). The game's UI handlers
+`SetOverrideSunPosition` (`+0xD0A890` -> `+0x996690`) and `OverrideSunTime` (`+0xD0A980` ->
+`+0x993820`) are the only writers (names matched by the handler hash `+0x4E0870`). The moon is
+the game's own (its own date and time, `+0x65AD30`); the directional light is blended from the
+sun to the moon by the sun's height (`+0x65A830`).
+
+**Checked at the start** (`Mushin: night: the sun's override read (+0x65B3EE) found, ...`): the
+sun's read byte for byte, and the two setters, the sun's update call and the clock's getter
+(`+0x98BBA0`) each naming the same state through its rip-relative address; any differs: no night.
+`night dark`'s values by their names in the exe's table. The game's own override already on
+(photo mode?) as the focus begins: `the game's own sun override is on ...: no night this time`.
+
+**Not known (static):** how dark it comes out. The weather maker still picks the real period's
+weather, so a day's weather is lit by a night sun; the game's auto exposure should take it to
+its own night look, and the night's first line logs the exposure values it found
+(`Mushin: night: the game's values as it begins: EXPOSURE ... EXPOSURE_MAX ... MOON_BRIGHTNESS
+...`). `night dark` lowers the exposure's ceiling 2 stops and the moonlight to 0.35. Whether the
+moon is up is the game's (no moon: starlight only).
+
+**What to look for in the headset:** the sun sinking and the sky going to night within a second
+of the kick, the log's `Mushin: night: the game's sun override taken (it was 0, ...): the sun goes
+from the clock's HH:MM to 00:00`; the moon's light, or how dark it is (then `night dark`, or
+`night off`); with the storm, the flashes lighting the night field; after sheathing, the day
+coming back over 2 to 3 s and `the sun's override given back as it was ... the game's sun is its
+own again at the clock's HH:MM`, and the time of day the same as before the focus (minus the
+focus's few slowed seconds).
+
+| Word (mushin.txt) | Default | Range |
+|---|---|---|
+| `night off` / `night on` | on | |
+| `night moonlit` / `night dark` | moonlit | |
+| `night hour <h>` (the sun's hour at full night) | 0 (midnight) | 0 to 24 |
+| `night rise <s>` / `night ease <s>` | 1 / 2.5 | 0 to 10 |
+
 ## The wind (`mushin_wind.txt`, UNTESTED IN GAME)
 
 The owner (2026-12-06): "For Mushin, we should create an effect that blows wind out your mouth
@@ -464,6 +529,19 @@ are the game's; it is never made calmer than the game's. `wind` in `mushin.txt` 
 none). Logged as `Mushin: effect: WIND from Jin along his gaze (N deg) ...`, `Mushin: wind: the
 game's wind (x, y, z), speed s, gusts g: pushed toward N deg`, `Mushin: wind: full: ...` and
 `Mushin: wind: back to the game's own after N s`.
+
+**The wake** (the owner, 2026-12-06 23:50: "For Mushin, wind should also trail behind him").
+While Jin moves in the focus, the wind also streams behind him, opposite his travel, so the
+grass, the cloth and the leaves bend back like a wake. There are no local wind sources (the
+guiding wind's own vector is read by nothing the vegetation draws), so it is a blend of the one
+world wind: its way eases from the gaze's gust (swirling) toward behind his travel as his speed
+rises, none below 50 cm/s, all from 400 cm/s up, and its rise above the game's speed grows up to
+x1.5. The two ways are mixed as unit vectors, so the swirl never flips as it passes the far side.
+His travel is his position (+0x120) over real time, smoothed over 0.25 s (a jump over 30 m/s is a
+teleport, ignored); the blend eases over the same 0.25 s, and to none as the focus ends, so the
+gust's ease and the exact return to the game's wind are as before. Standing, today's gaze gust and
+swirl. `wind trail <0..1>` in `mushin.txt` (1; 0 for none) scales it. Logged at most every 2 s as
+`Mushin: wind: trailing behind Jin at N cm/s (blend B, toward N deg)`.
 
 **How (static, build 1110.1020; confidence high on the values, medium on the look).** The
 world's wind is three of the environment's 353 blended values (SteadyRender.h): `+0x61B5A0`
@@ -566,7 +644,7 @@ Other words: `vegetation`/`grass`/`trees` (wind), `debris` (leaves), `vfx` (part
 
 | Layer | Default | In this build |
 |---|---|---|
-| `jin` | real | **Separated**: the game's dilation on Jin (above, "Jin at real speed"), his travel (below) and his own cloth; with the momentum |
+| `jin` | real | **Separated**: the game's dilation on Jin (above, "Jin at real speed"), his moves on his own clock in the move solve (`solve`, below), else his travel stretched (below), and his own cloth; with the momentum |
 | `wind` | real | **Separated**: the wind state's time step x1/scale (below) |
 | `leaves` | real | **Not separable yet**: leaves are particles (below) |
 | `particles` | slow | **Not separable yet** (below) |
@@ -633,7 +711,15 @@ off`: none. Log: `Mushin: momentum: building (Jin advancing at N cm/s)`, `Mushin
 x10.00 -> x11.00 (momentum x1.1)`, `Mushin: momentum: FULL x1.80 after 3.0 s of advance`,
 `Mushin: momentum: dropping from x1.80 (he stopped|he turned)`.
 
-### Two paths: each step judged dilated or slowed (bouts 211 to 213, UNTESTED IN GAME)
+**A sway is no turn (after bout 223, UNTESTED IN GAME).** The turn that bleeds the momentum was
+the unsigned angle between two updates' ways, so a run's sway (his gait, each update's jitter)
+read 20 to 40 deg/s: on a straight run at full speed the ramp went dropping and building every
+other update (bout 223: 209 `dropping (he turned)` and 85 `FULL` lines in 12 s, the dilation
+x15 -> x14 -> x15 -> x14 in 33 ms at 21:27:00.741), and in a real curve it still rose. The rate
+is now signed and smoothed over 0.15 s (`MushinLayers.h kTurnWindow`): a sway cancels out, a
+held turn bleeds as before. In the headset: one `dropping` line per real turn or stop.
+
+### Two paths: each step judged dilated or slowed (bouts 211 to 213; replaced after bout 223, below)
 
 With the same x10 dilation on Jin, the game's steps for him were already at real speed in bout
 211 (173 cm/s of real time at a walk; the 1/scale stretch sent him at 17 to 22 m/s) and slowed
@@ -657,6 +743,126 @@ statically. Each step is now judged in the move's hook (`MushinLayers.h PathJudg
 - **Where it may err:** at a focus of 0.3 the bands are closer (a dilated shuffle under 270 cm/s
   in its time is in the slowed band); at 0.1 they are apart by 10 times. A slowed dodge over 900
   in the game's time is taken as dilated (left: it plays short, never too far).
+
+### One continuous stretch (after bout 223, UNTESTED IN GAME)
+
+The owner, 2026-12-06 (after bout 223): "Mushin still has too much jank, check log. For all
+jank." The audit (`build/housekeeping/captures/JANK-AUDIT-2026-12-06.md`) found the band judge
+above flipping the stretch between x1 and x10 in one step: in bout 223 a slowed verdict during
+the game's draw (21:27:08.692) was still on as Jin landed at a run (21:27:09.033, "advancing at
+1209 cm/s"), a lurch of a metre or more. Of the 40 "slowed" verdicts in bouts 215 to 223, 13 had
+the game's velocity at about the step's real speed (472 cm/s in the game's time, velocity 62):
+dilated shuffles stretched x10 into a run. And the momentum was counted twice (on his dilation
+and again on the stretch): 1374 cm/s at full momentum (bout 223 21:27:06), not about 760.
+
+**What the game does** [static, build v1053.9.1110.1020; corrected 2026-12-06 by the movement
+research, `build/housekeeping/captures/MOVEMENT-CONTROL-RESEARCH-2026-12-06.md`]: this section
+first said Jin moves by two step setters, `+0x93DA40` (a step timed by the game's dt) and
+`+0x93DAA0` (root motion). **That was wrong.** `+0x93DA40` is not one of Jin's paths: its
+callers are the horse (`+0x9CAB99`), ladders and other movers (`+0xA1382B`, `+0xB98E6C`,
+`+0xBB9181`, `+0xC34FA5` ...). Jin on foot always goes through the move solve `+0x6A1720` and
+its one call to `+0x93DAA0` (`+0x6A2D68`), which writes the next position `+0x220`, the velocity
+`+0x200` and the step's rate `+0x240` ((next - current) x 1/the game's dt; the byte `+0x148`
+only changes `+0x240`, and nothing in the solve or the skills reads it). What differs from step
+to step is how much of it came from the dilated root motion and how much from terms on the
+game's dt inside the solve (a skill's velocity x dt, gravity, the moving ground's carry, the
+acceleration limit's correction), and `+0x200` lags because the acceleration limit lets it
+change only by `accel x the game's dt` an update ("The move solve", below).
+
+**Now** (`MushinLayers.h TravelBlend`, `TravelBudget`): each step's stretch is (m / scale) x
+`|+0x200|` / `|+0x240|`, held to 1 .. m / scale: about 1 for root motion, m / scale for a
+game-time step, between for a blend. No bands and no verdict; the momentum once (x1.8 at full,
+as designed; `momentum <cap> <seconds>` raises it if it now covers too little ground). It rises
+eased in log space (a full swing in no less than 0.3 s) and falls within about 0.1 s, and the
+step made is held to his velocity's distance times the momentum and 1.1 (only an update with
+no step carries its share on), so he never goes faster than his natural speed whatever the
+ease. Under 20 cm/s of velocity it is not judged (kept), and the step is the game's.
+
+**Log**, once a second in the focus: `Mushin: Jin's travel: the game's steps N cm/s (real time),
+his own velocity V cm/s; stretched xA on average (xL to xH, at most xJ in one update; target now
+xT), held to his velocity in U of W updates, made up to xM (...): S cm/s`. S should be about V
+times the momentum; xJ near 1 (no jumps). The `Jin's steps: dilated|slowed` lines are gone.
+
+### The move solve: Jin's moves on his own clock (after bout 224, UNTESTED IN GAME)
+
+The owner, 2026-12-06: "Mushin is almost perfect, moving is still sticky since we tried a few
+times already ... see if we can't find any addresses that let us completely control movement."
+The research (`build/housekeeping/captures/MOVEMENT-CONTROL-RESEARCH-2026-12-06.md`) found every
+on-foot move of Jin's in one function, the move solve `+0x6A1720(request, flags)`: a skill fills
+a move request, and the solve adds the animation's root motion, carries him on moving ground,
+sweeps his capsule, finds and smooths the ground or integrates gravity, limits his acceleration
+and writes the result (`+0x93DAA0`). **It reads the game's dt once** (`+0x6A179B`, kept at
+`[rsp+0x50]`), and Jin's dilation never reaches it. So in the focus his root motion ran at real
+speed while his falls floated (bout 223: 63 cm in 0.9 s), his velocity `+0x200` took ten times
+longer to follow (the stretch above read it: a sticky start, a slide at the stop), and his turns
+(the walk skill's turn spring, also on the game's dt) ran at the world's speed. And the stretch
+acts after the sweep and the ground: a wall answers it a frame late, a slope keeps the old height.
+
+**Now** (`MoveSolve.h`, `MoveSolveGame.cpp`; `solve` in `mushin_layers.txt`, on unless `solve
+off`):
+
+- **The solve's dt on his clock.** A mid hook at `+0x6A17A4` (after the dt's load, before it is
+  kept): for Jin only, on foot, in no pair (his pair state, a pair the combat arbiter follows, or
+  the paired-move caller), the dt is multiplied by his clock, the dilation the mod holds on him
+  (1/scale times the momentum, x1.8 at most by default: `momentum <cap> <seconds>`), held to three
+  real dts and 0.1 s. For the walk/run skill, the default solve, the animation skills and the
+  land skill (their travel is root motion plus the solve's own terms). The jump stays on the
+  world's (its planned step is timed by the game's clock: real gravity against it would flatten
+  it), as do pairs, the horse and callers not known yet. The walk skill's own step (request
+  `+0x20`, its velocity x the game's dt; mostly 0) is put on his clock in the same hook.
+- **Falls at real time.** In the gravity branch (`+0x6A2D06`; the research named `+0x6A2D01`, the
+  no-ground entry; `+0x6A2D06` is where the forced-air entry joins it, and no jump lands inside
+  the bytes the hook takes there) the dt is his real time without the momentum.
+- **Turns on his clock.** The walk skill's dt at its turn spring (`+0xC152DF`, hooked `+0xC152E8`,
+  xmm9) and in its sub-mode 7 (`+0xC155C3`/`+0xC154CF` joined at `+0xC155D6`, xmm1; `+0xC15756`,
+  hooked `+0xC1575E`, xmm7): x his clock when the skill (vtable `+0x129AA60`, class 0x21F) is
+  Jin's. Sub-mode 6's own velocity steering (`+0xC1586A`, `+0xC15999`, `+0xC15A3F`) is not
+  hooked yet: the probe says when sub-mode 6 plays.
+- **No stretch after the collision** for an update whose solves were all the walk/run skill's or
+  the default's with the dt on his clock (`movesolve::TakeCovered` in RoomMove.cpp): the dilation
+  already made the step at his real speed times the momentum, and the game's own sweep and ground
+  answered it. Any other update (a jump, a vault, an animation skill ...) keeps the old stretch
+  above, which also still runs everything when `solve off` or a check fails.
+- **Checks** (each logged found or not found at start, `solve:` lines): 16 bytes at each of the
+  six sites (two windows for the solve's start, through its store to `[rsp+0x50]`, and for the
+  sub-mode 7 join); the E8 calls to the solve at the twelve known callers' return addresses; the
+  walk and hero skills' vtables by their class getters (`mov eax, 0x21F; ret`, `0x21E`). If the
+  solve's start does not match, `solve` is off and today's stretch runs (`solve: ... OFF: <why>`).
+  Every dt replaced is first checked to be the game's dt as just loaded.
+- **Not covered:** the moving ground's carry (ground velocity x dt) is on his clock too, so on a
+  moving boat or cart in the focus he may drift (rare). Jumps (research 4.7) are a second step.
+
+**The draw that slows a run (jank #5).** Bouts 221 to 224 do not settle it. In bout 223 the draw
+(21:27:08.072, the ability `002C301D55FDBF56`) came as he left a ledge (his root fell 63 cm in the
+next 0.9 s, the float of jank #4), so the slowing there was the fall's; in bout 224 (21:58:22 to
+21:58:24) the combat walk with the sword out made 61 to 66 cm/s with the stick at 0.6 to 0.9. No
+log of the bouts has the controller mode, so whether the draw takes the controller to mode 16
+(GoTVR: refusing it at `+0x8F7AB0` keeps the walk/run skill) is not known: the mode-16 refusal is
+**not** built. The probe logs each change of the mode (`move probe: <time> Jin's controller mode
+1 -> 16 (anim, flags .., his velocity N cm/s, in the focus)`); a draw at a run in the next bout
+answers it.
+
+**The probe** (`movement_probe.txt`, read only): one CSV line per solve for Jin to
+`movement_probe_<date>.csv` in the game's folder, every one in the focus and 2 s around it, one in
+ten elsewhere (written 2 s late, from a ring, by a thread of its own): the local time (to join
+the log), the game's frame id and the thread, the caller (`walk`, `default`, `anim`, `land`,
+`jump`, `vault`, `swim`, `pair`, `horse`, `stun`, `other` with the return address), the flags,
+the game's dt and the one used, the real dt and the game's scale, the focus, his clock and the
+momentum, on foot, pair, scaled, covered, air; the request (`+0x08`, `+0x0C`, `+0x20`, `+0x40`,
+`+0x60`, `+0x80`, `+0xC0`, `+0xE0`, `+0xE8` set); the root motion (`[[Jin+0x2F8]+0x900]`, `+0x920`,
+`+0x940`); Jin's `+0x120`, `+0x1E0`, `+0x200`, `+0x240`, `+0x6C8`, `+0x6CC`; the walk skill's
+`+0x60`, `+0x100`, `+0x108`, `+0x168`, `+0x16C`, `+0xF0`, `[+0x80]+0x18` (its caller only); the
+controller mode (the hero skill's `+0x658`); the new position and velocity (`[rbp-0x50]`,
+`[rbp-0x30]` before `+0x93DAA0`).
+
+**Log**, as the focus begins: `Mushin: solve: the move solve's dt on Jin's clock (his dilation,
+xC now: real xR, the momentum on top) ... turns at N of 3 sites ...` (or `Mushin: solve: OFF
+(<why>)`); each second in it: `Mushin: solve: A of Jin's B solves on his clock xC (walk a/b,
+default ..., anim ..., land ...; left on the world's: jump .., vault .., swim .., pair ..,
+horse .., stun .., other ..); F in the air (G at real time); turns T; the old stretch skipped in
+S of U updates`. In the headset: walk/run starts and stops crisp (no slide), turns at his speed,
+a fall off a ledge at real speed, walls and slopes without a stall; `walk a/b` with a = b and S
+near U while running.
 
 ### The strike dash runs, it does not slide or leap (after bout 213, UNTESTED IN GAME)
 
@@ -756,6 +962,7 @@ on any line:
 | `lightning <x>` (the chance on a dash strike) | 0.33 | 0 to 1 |
 | `lightning every <n>` (which dash strikes may) | 3 | 1 to 20 |
 | `storm ...`, `bolts ...` (the storm, below "The storm") | on | |
+| `night ...` (the night, below "The night") | on | |
 
 ## Resolve: found statically (2026-12-06), not seen in the game yet
 

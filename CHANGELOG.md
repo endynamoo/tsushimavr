@@ -35,6 +35,55 @@ Newest first below. What the headset has shown so far:
 - **Recordings:** the bout recordings now capture the sound of every audio device (the
   session's recording setup; `tools/record_game_audio.py` still records one).
 
+### More blood, x2.5 through the game's own blood scale (not tested in the headset yet)
+
+- **What it does** (`blood.txt`, on without it; `src/game/Blood.h`): the owner asked for all
+  blood effects up by about 150%. The game has one blood scale (the blood manager `+0x14ACE68`,
+  1.0), read through one getter (`+0x637570`) that gives 0 when the player's Blood option is
+  off. The mod scales each place that uses it, not the scale itself: the blood a hit, a blood
+  shot or a weapon puts on a body or a blade (x2.5, and its limits by the game's own rule:
+  x1.75), a blood spot's radius (x1.58: its area x2.5), `SET_BLOOD_LEVEL` (x2.5, shown at most
+  1), the particles' expressions and the GPU particles' constant (x2.5). The materials' constant
+  is left at x1 (`shader <x>` to try it). The mod's own katana blood (the wipe) is x2.5 too: a
+  stroke takes 0.24 instead of 0.6. Mud taking blood off is left alone, and with the Blood
+  option off nothing changes.
+- **Settings**: `blood <x>` (0.1 to 10, default 2.5), `off`, and each part alone: `body`,
+  `level`, `size`, `particles`, `shader`, `blade` (0 to 10), `probe` (logs up to 200 scaled
+  requests). Each of the six places is byte-checked, or found by its signature and checked by its
+  call of the getter and its lea of the manager, and logged as found or NOT found; one not found
+  keeps the game's amount. Research and the gash plan:
+  `build/housekeeping/captures/BLOOD-GASH-RESEARCH-2026-12-06.md`.
+### Weapon physics: a thrown or dropped weapon is a rigid body (not tested in the headset yet)
+
+- **Why:** the owner (2026-12-06): "better gravity simulation" for thrown and dropped weapons.
+  The research (`PHYSICS-RAGDOLL-RESEARCH-2026-12-06.md`, part A) found the old drop's gravity
+  right (981 cm/s^2) but no spin, drag, bounce or walls: it fell until the hilt reached the
+  floor, then swung flat in 0.25 s. Its path 1, our own rigid body, is built
+  (`src/game/WeaponPhysics.h`, used by `NativeDrop.h`'s `Fallen`).
+- **What it does** (`weapon_physics.txt`, on without it; `off` is the old drop): the katana
+  (1.2 kg, its centre 12 cm past the guard), the tanto and the scabbard leave the hand with
+  its velocity and its spin (the blade's turn over the last 40 ms), so a throw tumbles end
+  over end; gravity, light air drag, fixed 1/240 s steps at any frame rate. It touches the
+  world at its pommel, guard, two edge and back pairs and its tip, against planes found by 4
+  rays down and 7 along its points' paths (through people, as the drawn blade's rays), cast
+  each image: walls stop it now. Bounce and friction by surface (stone clatters, dirt thuds,
+  water takes it); on the ground it rolls onto the flat of its blade and sleeps. Point first
+  (within 45 degrees, at 150 cm/s or more, the point moving along itself) it sticks in what
+  could take it before, and in wooden walls and trees (`stick_walls 0` turns that off). On
+  Jin's death the sword also tumbles at 4 to 8 rad/s. Words: `bounce`, `friction`, `drag`,
+  `spin 0|1`, `walls 0|1`, `stick_walls 0|1`; the launcher's Sword tab: On, Lively, Without
+  walls, Off.
+- **Logged:** `physics: the katana thrown 14.2 m/s, spin 9.1 rad/s (8.7 end over end)`, each
+  `BOUNCED off Stone at 340 cm/s (its tip, a wall)`, and `bounced 2x ..., slid 34 cm, came to
+  rest 1.80 s after the hand, on Dirt` or `STUCK in Grass at 63 deg, 7.9 cm in at 520 cm/s`.
+  The old `drop:` lines stay.
+- **Tests:** `weapon_physics_selftest` (1,923 checks): free fall, drag, spin and L kept,
+  energy never gained, landings on five surfaces at three frame rates, bounce counts, point-down
+  sticks and does not sink, wood and stone walls, no tunnelling at 30 m/s, a 30 degree slope,
+  a ledge over it, a plant, no rays, a death's turn, and 900 random throws.
+- No game address is new: the rays are GroundRay.cpp's, the ones along a path its CastSolid
+  with the ground filter's flags (`0x1 | 0x4`).
+
 ### Damage by power and body part, from the game's MeleeDamage (not tested in the headset yet)
 
 - **What a real hit does** (`damage_power.txt`, on without it; `src/game/DamagePower.h`): the

@@ -52,9 +52,8 @@ Then look at every new clip before it ships (a log event is not always a good pi
 | Run | Press left stick in | `run.gif` | Click the left stick while moving: Jin breaks into a run. |
 | Jump, climb | A button | `jump-climb.gif` | Press A at a ledge or wall: Jin jumps and climbs. |
 | Interact | Y button | `interact.gif` | Press Y at a door or item: Jin opens or picks it up. |
-| Crouch | Crouch for real | `crouch.gif` | Crouch for real: Jin's body lowers with you. |
+| Crouch | Crouch, or tap right stick in | `crouch.gif` | Crouch for real: Jin's body lowers with you (a tap of the right stick click toggles the game's crouch too). |
 | D-pad | Hold right stick in, tilt left | - | No clip: the controller drawing shows the button. |
-| R3 | Tap the right stick in | - | No clip: the controller drawing shows the button. |
 
 ### Comfort
 

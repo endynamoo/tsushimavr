@@ -13,6 +13,7 @@
 #include "game/CombatPace.h"
 #include "game/MushinGame.h"
 #include "game/MushinLayers.h"
+#include "game/MoveSolveGame.h"
 #include "game/RoomFollow.h"
 #include "game/StandoffDash.h"
 
@@ -51,6 +52,9 @@ std::atomic<ULONGLONG> g_fighterTick{0};
 // A pair holds Jin (CombatPace.h PairPause): the arbiter's word, and his own pair state.
 std::atomic<bool> g_held{false};
 std::atomic<ULONGLONG> g_heldTick{0};
+// What the pace's pair pause decided in the last update, for the move solve (PairMoves).
+std::atomic<bool> g_pairMoves{false};
+std::atomic<ULONGLONG> g_pairMovesTick{0};
 constexpr uintptr_t kComp = 0x9C8;        // in a person: his melee component
 constexpr uintptr_t kPairState = 0x10B0;  // in it: int, -1 when in no pair (FakeAttack.cpp)
 constexpr int kMostPauseLogs = 200;
@@ -103,9 +107,9 @@ int ReadPairState(uintptr_t jin) {
 // The game's new velocity (+0x200, cm/s in its own time; +0x93FBE5 copies it to +0x1E0), X and
 // Y; zeros when it cannot be read or is not a number.
 constexpr uintptr_t kVelocity = 0x200;
-void ReadVelocity(uintptr_t object, float out[2]) {
+void ReadVelocity(uintptr_t object, float out[2], uintptr_t at = kVelocity) {
     __try {
-        std::memcpy(out, reinterpret_cast<const void*>(object + kVelocity), 2 * sizeof(float));
+        std::memcpy(out, reinterpret_cast<const void*>(object + at), 2 * sizeof(float));
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         out[0] = out[1] = 0.0f;
     }
@@ -114,7 +118,12 @@ void ReadVelocity(uintptr_t object, float out[2]) {
 
 combatpace::Pace g_pace;  // under g_lock
 combatpace::PairPause g_pause;  // under g_lock
-mushinlayers::PathJudge g_path;  // under g_lock: which path moved Jin in Mushin's focus
+// Mushin's travel (MushinLayers.h TravelBlend, the owner 2026-12-06): the stretch blended from
+// the game's own velocity (+0x200) and step rate (+0x240), and the step held to his velocity's
+// distance.
+mushinlayers::TravelBlend g_blend;    // under g_lock
+mushinlayers::TravelBudget g_budget;  // under g_lock
+constexpr uintptr_t kStepRate = 0x240;  // the step over the game's dt (+0x93DA40, +0x93DAA0)
 
 // The strike dash's clearance (MushinLayers.h DashZ): the ground the camera update's ray found
 // under Jin (SetDashGround), and where to look (DashAim).
@@ -305,6 +314,8 @@ void OnCopy(SafetyHookContext& ctx) {
     const float wasTime = g_pause.gameTime();
     const bool wasStale = g_pause.stale();
     const bool gameMoves = g_pause.Update(held, pairState != -1, dt);
+    g_pairMoves.store(gameMoves, std::memory_order_relaxed);
+    g_pairMovesTick.store(tick, std::memory_order_relaxed);
     if ((gameMoves != wasGame || (g_pause.stale() && !wasStale)) && g_pauseLogs < kMostPauseLogs) {
         ++g_pauseLogs;
         if (g_pause.stale() && !wasStale) {
@@ -332,6 +343,12 @@ void OnCopy(SafetyHookContext& ctx) {
     const float travel = mushin::JinTravel();
     const bool mushinTravel = travel > 1.0f && g_onFoot.load(std::memory_order_relaxed) &&
                               !gameMoves && !foe && !dash;
+    // The move solve on Jin's clock (MoveSolve.h, the owner 2026-12-06: "moving is still
+    // sticky"): when every solve of his since the last update was the walk/run skill's or the
+    // default's with its dt on his clock, the dilation already made this step at his real speed
+    // times the momentum, and the game's own capsule sweep and ground answered it: no stretch
+    // after the collision. Any other move (a jump, a vault, ...) keeps the old stretch.
+    const bool solved = movesolve::TakeCovered();
     if (g_paceOn.load(std::memory_order_relaxed)) {
         const bool stickFresh = tick - g_stickTick.load(std::memory_order_relaxed) <= kFreshMs;
         const float stick = stickFresh ? g_stick.load(std::memory_order_relaxed) : 0.0f;
@@ -369,24 +386,44 @@ void OnCopy(SafetyHookContext& ctx) {
         s.flags = flags;
         LogPace(tick);
     }
-    // Which path moved him (MushinLayers.h PathJudge, bouts 211 to 213): a step the game's
-    // dilation already made at his real speed is left (stretching it sent him 17-22 m/s in bout
-    // 211); a slowed one (bout 213: 26-43 cm/s, "speed completely gone") is made 1/scale times
-    // longer. The momentum on top either way (the owner, bout 212: more ground at full momentum).
-    mushinlayers::Path path = mushinlayers::Path::Unknown;
-    if (mushinTravel) {
-        float velocity[2] = {0.0f, 0.0f};
-        ReadVelocity(ctx.rbx, velocity);
-        path = g_path.Update(game, velocity, dt, 1.0f / travel);
+    // How much longer his step is made (MushinLayers.h TravelBlend; the owner, 2026-12-06: "Mushin
+    // still has too much jank"): his natural speed (+0x200) over the step's rate (+0x240, the
+    // step over the game's dt), times 1/scale and the momentum: about 1 for root motion the
+    // dilation already made real (bout 211's 17-22 m/s when it was stretched), 1/scale for a
+    // step timed by the game's dt (bout 213's "speed completely gone"), between for a blend.
+    // Eased, never a jump (bout 223's x1 <-> x10 flips), held to his velocity's distance.
+    float velocityNow = 0.0f, used = 1.0f;
+    bool budgetHeld = false;
+    if (mushinTravel && !solved) {
+        float velocity[2] = {0.0f, 0.0f}, rate[2] = {0.0f, 0.0f};
+        ReadVelocity(ctx.rbx, velocity, kVelocity);
+        ReadVelocity(ctx.rbx, rate, kStepRate);
+        velocityNow = std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1]);
+        const float rateNow = std::sqrt(rate[0] * rate[0] + rate[1] * rate[1]);
+        const float momentum = mushin::JinMomentum();
+        const float factor = g_blend.Update(velocityNow, rateNow, dt, 1.0f / travel, momentum);
+        const float stretched = g_budget.Apply(step, factor, velocityNow, momentum, dt);
+        budgetHeld = stretched < factor - 1e-3f;
+        // Never over kTravelMost (MushinLayers.h Travel), and never shorter than the game's.
+        const float len = std::sqrt(step[0] * step[0] + step[1] * step[1]);
+        const float limit = std::fmax(std::sqrt(game[0] * game[0] + game[1] * game[1]),
+                                      mushinlayers::kTravelMost * dt);
+        float most = 1.0f;
+        if (dt > 0.0f && len > limit && len > 0.0f) {
+            most = limit / len;
+            step[0] *= most;
+            step[1] *= most;
+        }
+        used = stretched * most;
     } else {
-        g_path.Reset();
+        g_blend.Reset();
+        g_budget.Reset();
+        if (mushinTravel) {  // the solve path: his own velocity for the log only
+            float velocity[2] = {0.0f, 0.0f};
+            ReadVelocity(ctx.rbx, velocity, kVelocity);
+            velocityNow = std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1]);
+        }
     }
-    const float used =
-        mushinTravel ? mushinlayers::Travel(step,
-                                            mushinlayers::PathStretch(path, travel,
-                                                                      mushin::JinMomentum()),
-                                            dt)
-                     : 1.0f;
     // Room scale waits while a pair moves him, and catches up after (its follow keeps what is
     // left to go).
     if (g_strict) {
@@ -400,8 +437,8 @@ void OnCopy(SafetyHookContext& ctx) {
     }
     // The momentum judges all his travel: the game's step as made, and room scale's.
     const float moved[2] = {step[0] + add[0], step[1] + add[1]};
-    mushin::NoteJinMove(moved, game, dt, mushinTravel, used, static_cast<int>(path),
-                        g_path.gameSpeed(), g_path.velocity());
+    mushin::NoteJinMove(moved, game, dt, mushinTravel, used, velocityNow, g_blend.target(),
+                        g_blend.factor(), budgetHeld);
     add[0] += step[0] - game[0];
     add[1] += step[1] - game[1];
     // In a finisher: toward the enemy, and he toward Jin (CombatPace.h).
@@ -523,6 +560,14 @@ void SetDashGround(float z) {
 }
 
 void SetOnFoot(bool onFoot) { g_onFoot.store(onFoot, std::memory_order_relaxed); }
+
+bool OnFoot() { return g_onFoot.load(std::memory_order_relaxed); }
+
+bool PairMoves() {
+    const ULONGLONG at = g_pairMovesTick.load(std::memory_order_relaxed);
+    return at != 0 && GetTickCount64() - at <= kFreshMs &&
+           g_pairMoves.load(std::memory_order_relaxed);
+}
 
 void SetDash(uintptr_t foe) {
     if (g_dash.exchange(foe, std::memory_order_relaxed) != foe && foe) {

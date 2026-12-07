@@ -105,6 +105,18 @@ inline const std::vector<Choice>& VignetteChoices() {
 // haptics.txt (src/xr/Haptics.h, docs/HAPTICS.md): the combat haptics. On by default (no file);
 // the menu's and the interactions' buzzes are the same in every choice, and telegraphs are
 // never felt.
+// weapon_physics.txt (game/WeaponPhysics.h): a dropped or thrown katana, tanto or scabbard as
+// a rigid body. No file is on; the words tune it, `off` is the old drop.
+inline const std::vector<Choice>& WeaponPhysicsChoices() {
+    static const std::vector<Choice> all = {
+        {L"On", nullptr},
+        {L"Lively (bouncier)", "bounce 1.6\n"},
+        {L"Without walls", "walls 0\n"},
+        {L"Off (the old drop)", "off\n"},
+    };
+    return all;
+}
+
 inline const std::vector<Choice>& HapticsChoices() {
     static const std::vector<Choice> all = {
         {L"On", nullptr},
@@ -155,13 +167,16 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"combat_trace.txt", DebugGroup::Combat, L"The combat arbiter's decisions, swing by swing (CombatArbiter)"},
         {L"record_states.txt", DebugGroup::Combat, L"Jin and his last foe 20 times a second to state_snaps.bin; block points and moves in the log"},
         {L"gadget_probe.txt", DebugGroup::Combat, L"Jin's quick-fire tool, his ammo counts, and every ammo launched near him"},
+        {L"death_probe.txt", DebugGroup::Combat, L"Enemies dying near Jin: the killing hit, life states, pose jobs and key joints (death_trace.csv), the dropped weapon's fall"},
         {L"standoff_probe.txt", DebugGroup::Combat, L"Standoff states, and Y and D-pad up as they go up (read when the game starts)"},
         // Enemy AI and directors
         {L"wave_trace.txt", DebugGroup::Enemies, L"The enemy directors' waves twice a second: each member's role and order (attack, wait, shoot)"},
         {L"enemy_census.txt", DebugGroup::Enemies, L"Every second: the enemies near Jin, their class, health, guard points, move and pair state, distance"},
         {L"enemy_scan.txt", DebugGroup::Enemies, L"One search of memory for characters near the view (used up; results in enemy_scan_<tick>.txt)"},
         // Body, hand-overs and IK
+        {L"headwear_probe.txt", DebugGroup::Body, L"Jin's draws every 2 s: each part's key (face, hair, mask, helmet or other), its passes (the main view, shadows), what was hidden, and the views he is drawn in (docs/HEADWEAR.md)"},
         {L"tanto_probe.txt", DebugGroup::Body, L"Jin's carried things every 2 s: type, joint, place and box, to confirm which is the tanto"},
+        {L"movement_probe.txt", DebugGroup::Body, L"One line per move of Jin's through the game's move solve to movement_probe_<date>.csv: who moved him, the time step, root motion, velocity, controller mode"},
         {L"jin_states.txt", DebugGroup::Body, L"Jin's move, pair, partner, action, health and horse as they change: who has his body"},
         {L"pose_trace.txt", DebugGroup::Body, L"20 s of camera updates and presents to pose_trace.bin: the pose's latency (used up)"},
         {L"rig_scan.txt", DebugGroup::Body, L"Searches once a second for camera and rig objects near the head"},
@@ -169,6 +184,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         // Input and markers
         {L"sync_marks.txt", DebugGroup::Markers, L"A 'mark: N' line every second, and one when a switch file comes or goes, to line a video up with the log"},
         {L"miss_mark.txt", DebugGroup::Markers, L"L3 after a swing that should have hit: the last 1.5 s of the blade, the nearest enemy, and why no hit"},
+        {L"input_probe.txt", DebugGroup::Markers, L"The game's pad object: its bits per frame, the moves' presses, the sticks, the devices and main pad, the virtual pad's lag in frames, and who reads input directly (read at start)"},
         // Rendering, audio and crashes
         {L"draw_trace.txt", DebugGroup::Rendering, L"The draw calls of a few frames to draw_trace_<n>.log, when the file is saved again in the game (read at start)"},
         {L"hud_trace.txt", DebugGroup::Rendering, L"L3 writes the HUD split's passes from 3 s before to 5 s after the press to hud_trace_<n>.log (read at start)"},
@@ -230,8 +246,15 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"bow_grips.txt", L"camera_pitch.txt",
         L"bow_nock.txt",  // the nock at the string (BowNock.h); on without it
         L"grab_prefer.txt",  // the grabs' weights: nearness, the palm's way (GrabChoice.h)
+        L"grab_system.txt",  // the grab system's selection and weights (Grab.h); its shadow runs without it
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
+        L"dual_wield.txt",  // either blade in either hand, either way, on without it (DualWield.h)
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
+        L"dismember.txt",  // killing cuts take a head or limb off, on without it (Dismember.h)
+        L"death_anims.txt",  // killing hits with the blade's real speed and tag, on without it (DeathProbe.h)
+        L"blood.txt",  // more blood (x2.5), on without it (Blood.h)
+        L"gash.txt",  // blood spots along a blade's cut, on without it (Gash.h)
+        L"headwear.txt",  // parts of his head out of the view only, by hand (Headwear.h)
         L"camera_reset.txt", L"camera_target.txt", L"camera_yaw.txt",
         L"cutscene_hold.txt", L"dxbc_shaders.txt", L"enemy_guards.txt", L"finisher_old_feel.txt",
         L"enemy_defend.txt",  // real hits count toward enemies defending, on without it (EnemyDefend.h)
@@ -269,12 +292,33 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Kage-Kubi, the tanto's blink and cut: on with no file, "off" or its numbers (range,
         // cooldown, cost, fade, the smoke's) in it (docs/KAGE-KUBI.md).
         L"kage_kubi.txt",
+        // The Iai Flash, a fast draw across the draw line is a cut: on with no file, "off" or its
+        // numbers (speed, across, reach, dash, damage, perfect, hitch, cooldown, cost) in it
+        // (docs/IAI-FLASH.md).
+        L"iai.txt",
+        // Chi-Homura, the blade's life-stealing fire: on with no file, "off", its numbers, the
+        // effects' IDs and `probe` in it (docs/CHI-HOMURA.md).
+        L"chi_homura.txt",
+        // The VR controllers into the game's own pad object, no virtual gamepad: `direct`
+        // (off without it: ViGEm; used anyway when ViGEmBus is missing), `vigem`,
+        // `ignore_blocked` (xr/PadInject.h, OPENXR-INPUT-RESEARCH-2026-12-06.md).
+        L"vr_input.txt",
         // The Big Crunch's occupation (Occupation.h, docs/CRUNCH-OCCUPATION-RESEARCH.md): the
         // read-only dump, and the whole map put under Mongol control on each load.
         L"occupation_dump.txt", L"crunch_occupy.txt",
         // The title's background in the Legends red in the headset: legends with no file,
         // "game" in it keeps the katana in the grass (docs/MAIN-MENU.md).
         L"title_background.txt",
+        L"boot_menu.txt",  // the pause menu opened once after that load, cut down: the menu scene (MAIN-MENU.md)
+        // Legends' real menu scene behind the title (off with no file): probe logs the warps,
+        // legends warps the title to the island with Legends' menu mission, mission adds that
+        // mission to the title's world (docs/MAIN-MENU.md).
+        L"title_scene.txt",
+        // Big Crunch 0.2 (docs/BIG-CRUNCH-0.2.md): the read-only probe of the game's systemic
+        // encounters, roads and every task (systemic_dump_N.log, systemic_tasks_N.csv), and
+        // Jin's buffs (damage_taken, guard_taken, resolve_gain, stat lines). Both off with no file.
+        L"systemic_dump.txt",
+        L"jin_buffs.txt",
         L"mushin_sound.txt",  // the focus's game sounds: event, RTPC and state IDs (docs/GAME-SOUND.md)
         L"mushin_wind.txt",  // the focus's gust of the game's wind and the breath; on without it (MushinWind.h)
         L"mushin_layers.txt",  // what keeps real time in the focus: "<layer> slow|real" lines (MushinLayers.h)
@@ -285,7 +329,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"riding_hide.txt", L"training_mode.txt",
         L"eye_anchor.txt", L"eye_sphere_hide.txt",  // the eye anchor: its numbers, and the head hidden by its sphere (docs/EYE-ANCHOR.md)
         L"unsupported_build.txt", L"view_patch.txt",
-        L"native_stereo.txt",  // both eyes from the middle view and its depth (docs/NATIVE-STEREO.md)
+        L"native_stereo.txt",  // both eyes from the middle view and its depth, or (probe, on) both rendered in one tick (docs/NATIVE-STEREO.md)
         L"game_depth.txt",     // the gadget meshes behind the game's surfaces (docs/GADGET-RENDER-PLAN.md)
         L"cutscene_dof.txt",  // the game's depth of field in Jin's eyes in cutscenes (SteadyRender.h)
         L"view_near.txt",  // the near plane of the mod's views, on at 15 cm without it (ViewNear.h)
@@ -312,6 +356,9 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Sword, L"sword_weight.txt", Kind::Numbers, L"Blade weight (0 is off, 1 is normal)", 1, {1.0f}, {0.0f}, {2.0f}, Rule::None, false, false},
         {Tab::Sword, L"no_ground_rays.txt", Kind::Off, L"Dropped items lie along the ground", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Sword, L"no_blade_stick.txt", Kind::Off, L"The katana can stick in the ground", 0, {}, {}, {}, Rule::None, false, false},
+        // The owner (2026-12-06): "better gravity simulation" for thrown and dropped weapons.
+        // On by default (no file); not headset-tested yet.
+        {Tab::Sword, L"weapon_physics.txt", Kind::Choice, L"Weapon physics: a thrown or dropped katana, tanto or scabbard spins, bounces off walls and the ground by what they are, slides and settles, and sticks point first in earth and wood", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &WeaponPhysicsChoices()},
         {Tab::Sword, L"physical_sword.txt", Kind::On, L"The drawn katana stops at solid things", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet (docs/BLADE-WIPE.md).
         {Tab::Sword, L"blade_wipe.txt", Kind::On, L"Wipe the blade: the left trigger pinches the drawn blade; each stroke toward the tip takes some blood, then the game's sheathe flicks it clean", 0, {}, {}, {}, Rule::None, false, true},
@@ -407,6 +454,11 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Body, L"no_walk_turn.txt", Kind::Off, L"He turns toward where you walk", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Body, L"no_reach_buffer.txt", Kind::Off, L"His arms can stretch a little", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Body, L"show_head.txt", Kind::On, L"Show his head", 0, {}, {}, {}, Rule::None, true, false},
+        // Parts of his head left out of your view only, his shadow keeping them (the beta's
+        // hair/mask/helmet toggles, docs/HEADWEAR.md). For a shown head; not headset-tested yet.
+        {Tab::Body, L"hide_hair.txt", Kind::On, L"With his head shown: hide his hair from your view (his shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
+        {Tab::Body, L"hide_mask.txt", Kind::On, L"With his head shown: hide his mask from your view (his shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
+        {Tab::Body, L"hide_helmet.txt", Kind::On, L"With his head shown: hide his helmet or hat from your view (his shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Body, L"eye_offset.txt", Kind::Numbers, L"Eyes from the head joint: forward, up (cm)", 2, {0.0f, 8.0f}, {-50.0f, -50.0f}, {50.0f, 50.0f}, Rule::None, true, false},
         // Auto calibration (docs/AUTO-CALIBRATION.md): the prompt at every start (on: the
         // owner, 2026-12-04), the gesture at any time (off), and the reach scale it writes.

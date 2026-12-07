@@ -15,6 +15,25 @@ WarpCameraReturn      0x9170CC  code  src/game/CameraProbe.cpp  SetPose return a
 WarpReadsMainView     0x9170AF  code  src/game/CameraProbe.cpp  the spawn/warp code that reads the main view
 CutsceneFovShared     0xA33664  code  docs/RE-NOTES.md          shares a function with the cutscene FOV code (not seen live)
 RenderCamera          0xAB412E  code  src/game/CameraProbe.cpp  mid hook: the render camera
+# Native stereo, rendering twice per tick (src/game/SyncStereo.h, docs/NATIVE-STEREO.md part B)
+CameraVtable2         0x1195E28 data  src/game/SyncStereo.h     a second camera class (its slot 43 is the same)
+CameraFrustum         0x808180  code  src/game/SyncStereo.h     camera slot 43: relative view-projection from +0x140 and +0x200
+SetViewProjFrustum    0x807010  code  src/game/SyncStereo.h     stores the origin +0x550, relative VP +0x430, absolute VP +0x240
+ViewProjReturn        0x808353  code  src/game/SyncStereo.h     slot 43's call of SetViewProjFrustum returns here
+CameraUpdateWorld     0x808660  code  src/game/SyncStereo.h     +0x100 to +0x140 and the culling copy +0x850, then slot 43
+CameraTemporal        0x809360  code  src/game/SyncStereo.h     once per camera per tick: the cut, an unjittered pass, a jittered pass
+CameraStorePrev       0x808A40  code  src/game/SyncStereo.h     the camera's previous fields (+0x1C0, +0x380, +0x560, +0x674)
+CameraSetCut          0x806D80  code  src/game/SyncStereo.h     writes the cut word +0x7D8 and the cut byte +0x7DC
+WindowMatrix          0x804E50  code  src/game/SyncStereo.h     the window rect +0x694 as the matrix after the projection
+GameTick              0x4C47E0  code  src/game/SyncStereo.h     the game's tick: simulate, render, frame end
+FrameBegin            0x577A80  code  src/game/SyncStereo.h     the render frame's begin (render frame, 3)
+FrameBeginReturn      0x4C49BC  code  src/game/SyncStereo.h     the tick's call of FrameBegin returns here
+FrameEnd              0x577980  code  src/game/SyncStereo.h     the CPU frame's end (render frame)
+FrameEndReturn        0x4C5081  code  src/game/SyncStereo.h     the tick's call of FrameEnd returns here: the hook
+WorldMode             0x5A05B0  code  src/game/SyncStereo.h     the world's mode byte (+0x80F09): 2 and up is a 3D world
+FrameCounter          0x1A06750 data  src/game/SyncStereo.h     u32, the tick adds 1 to it first
+RenderFrame           0x149F3F0 data  src/game/SyncStereo.h     the object FrameBegin and FrameEnd take
+GameObject            0x1ED1FD0 data  src/game/SyncStereo.h     the game (the tick's first argument to its steps)
 # Every other call of View::SetPose (return addresses: the camera's possible owners).
 # One of the 0xA3xxxx ones is the cutscene camera; which one is not known yet.
 PoseOwner5A0515       0x5A0675  code  docs/SIGNATURES.md        SetPose return: unknown owner
@@ -60,6 +79,22 @@ StepConstructor       0x689940  code  docs/RE-NOTES.md          CStep's construc
 BirdVtable            0x129C5E8 data  docs/RE-NOTES.md          CBird (type 18): not a character
 MoveCopy              0x93FA80  code  src/game/RoomMove.h       copies Jin's next position over his current one
 RoomMoveHook          0x93FBE5  code  src/game/RoomMove.cpp     hook: after the next position is checked
+# The move solve: Jin's moves on his own clock in Mushin's focus, and its probe (MoveSolve.h)
+MoveSolve             0x6A1720  code  src/game/MoveSolve.h      the move solve (request, flags): every on-foot move of Jin's
+MoveSolveDtLoad       0x6A179B  code  src/game/MoveSolve.h      movss xmm15, [the game's dt]: the solve's one read of it
+MoveSolveStartHook    0x6A17A4  code  src/game/MoveSolve.h      hook: the dt in xmm15 before [rsp+0x50] keeps it
+MoveSolveAirHook      0x6A2D06  code  src/game/MoveSolve.h      hook: the gravity branch, the dt in xmm15
+MoveSolveEndHook      0x6A2D5D  code  src/game/MoveSolve.h      hook: the new position and velocity before SetNextPosVel
+WalkSkillTurnHook     0xC152E8  code  src/game/MoveSolve.h      hook: the walk skill's turn spring dt in xmm9
+WalkSkillSteerHook    0xC155D6  code  src/game/MoveSolve.h      hook: the walk skill's sub-mode 7 steer dt in xmm1
+WalkSkillSpringHook   0xC1575E  code  src/game/MoveSolve.h      hook: the walk skill's sub-mode 7 yaw spring dt in xmm7
+WalkSkillSolveReturn  0xC141D2  code  src/game/MoveSolve.h      the walk/run skill's call of the solve returns here
+DefaultSolveReturn    0x6A31B1  code  src/game/MoveSolve.h      the default solve's call returns here
+PairSolveReturn       0xB1B7B6  code  src/game/MoveSolve.h      a paired move's call of the solve returns here
+HorseSolveReturn      0x9C71C7  code  src/game/MoveSolve.h      the riding skill's call of the solve returns here
+WalkSkillVtable       0x129AA60 data  src/game/MoveSolve.h      vtable of CIntegratedMoveSkill (class 0x21F), the walk/run skill
+HeroSkillVtable       0x12151D0 data  src/game/MoveSolve.h      vtable of CHeroSkill (class 0x21E): the controller mode at +0x658
+SetControllerMode     0x8F7AB0  code  docs/MUSHIN.md            the hero skill's SetMode (mode 16: ability, the draw's question)
 # Carried objects and the sword
 CarriedVtable         0x1208CB0 data  src/game/RealHit.cpp      Jin's sword, scabbard and other carried things
 PutAwayCheck          0x8E7AA0  code  src/game/NativeDraw.h     the idle put-away check
@@ -162,7 +197,6 @@ ArrowLaunch           0x8737A5  code  src/game/CameraProbe.cpp  hook: the arrow'
 # Arrows, darts and bombs in the inventory (infinite_arrows.txt)
 CraftCountSet         0x52C970  code  docs/RE-NOTES.md          sets a craft item's count (inventory, kind, count, reason, flag)
 CraftSpilledSet       0x52CB00  code  docs/RE-NOTES.md          sets what spilled over to the horse, the same way
-CraftCountAdjust      0x8E26C0  code  docs/RE-NOTES.md          adds to a craft item's count (hero, kind, delta, reason, flag, spill)
 CraftRefill           0x8E9590  code  docs/RE-NOTES.md          moves spilled-over ammo back to Jin, reason 0x5A68BD323ED7BB27
 CraftInventory        0x1CF52B0 data  docs/RE-NOTES.md          the inventory that holds the counts
 CraftKindNames        0x17C0540 data  docs/RE-NOTES.md          names of the 48 craft item kinds, ArrowNormal first
@@ -231,3 +265,113 @@ MovementPrepare       0xB5A790  code  src/game/EnemyDodge.cpp   readies the acti
 ActionAim             0xA2CCB0  code  src/game/EnemyDodge.cpp   turns a moving action (class 0x13E or 0x13F) toward a world direction
 MovementStart         0xB5A870  code  src/game/EnemyDodge.cpp   starts the actions in the controller's ten slots
 DodgeStepStart        0xAA0250  code  docs/RE-NOTES.md          the game's dodge step (vtable +0x122DF18 slot 2): the five calls above in order
+
+# Dismemberment (dismember.txt, Dismember.h): the game's own, which it never calls itself
+SetupDismemberment    0x6A1010  code  src/game/Dismember.h      SETUP_DISMEMBERMENT: a fragment row of his into one of his 3 slots (+0x4028)
+Dismember             0x68F3D0  code  src/game/Dismember.h      DISMEMBER: hides the slot's row, shows the stump, makes and flings the piece
+DismemberPieceMade    0x68F6EE  code  src/game/DismemberGame.cpp  hook in DISMEMBER: rax is the piece just made (+0x9D4D00)
+FragmentVelocity      0x591F50  code  src/game/Dismember.h      CDismemberFragment vtable +0x178: sets the piece's velocity
+SetLinearVelocity     0x93F840  code  src/game/Dismember.h      stores an entity's linear velocity at +0x1E0 (cm/s)
+FragmentVtable        0x1172778 data  src/game/Dismember.h      vtable of CDismemberFragment (+0x20: kind 36)
+SetBloodLevel         0x591870  code  src/game/Dismember.h      SET_BLOOD_LEVEL's worker (actor, 1, level)
+AddBloodAtPosJoint    0x587250  code  src/game/Dismember.h      ADD_BLOOD_AT_POS_JOINT's worker (its amounts not known)
+GroupTable            0x58A1A0  code  src/game/Dismember.h      a person's part groups {records, count} (+0x580 first, else the definition +0x90)
+BloodOptionWriter     0x5548E1  code  src/game/Dismember.h      the prefs writer saves the Blood option as "show_blood"
+BloodOption           0x1CF535B data  src/game/Dismember.h      the player's Blood option byte (0: off)
+# Deaths before a ragdoll (src/game/DeathProbe.h, docs/RAGDOLL.md)
+DropGadget            0xB0C490  code  src/game/DeathProbe.h     DROP_GADGET(holder, kind): drops a carried thing with its momentum, Dynamic (a log-only hook)
+# More blood (src/game/Blood.h)
+BloodScaleGetter      0x637570  code  src/game/Blood.h          the blood scale's getter: [manager+0], 0 with the Blood option off
+BloodManager          0x14ACE68 data  src/game/Blood.h          the blood manager; its first float is the game's blood scale (1.0)
+BloodAmountScaled     0x9D6C2C  code  src/game/Blood.h          mid hook: a blood request's amount and limits after the game's scale
+BloodSpotRadius       0x9D6E5A  code  src/game/Blood.h          mid hook: a blood spot's radius (xmm1) as it is stored
+BloodLevelStore       0x9DAC86  code  src/game/Blood.h          mid hook: SET_BLOOD_LEVEL's level (xmm6) as it is stored
+ParticleBloodScale    0x745A3E  code  src/game/Blood.h          mid hook: the particles' expression opcode 16 (the blood scale)
+GpuParticleBloodScale 0x75087B  code  src/game/Blood.h          mid hook: the GPU particles' blood scale constant
+MaterialBloodScale    0xD168C5  code  src/game/Blood.h          mid hook: the materials' blood scale constant
+# The VR controllers into the game's own pad object, no virtual gamepad (vr_input.txt, input_probe.txt;
+# build/housekeeping/captures/OPENXR-INPUT-RESEARCH-2026-12-06.md)
+InputPadEdges         0x53EE90  code  src/xr/PadInject.h        a pad's edge step (pressed/released bits, times), once per pad per frame: hooked, the mod's bits ORed in
+InputPadStick         0x53E790  code  src/xr/PadInject.h        a stick's step (stick, x byte, y byte, ...): hooked, the larger push wins
+InputPadMapCall       0x53DAF8  code  src/xr/PadInject.h        in the pad's update: mode(settings), column(settings), BtnkToBit(padmgr, 0x34, ...)
+InputPadEdgesCall     0x53DD1F  code  src/xr/PadInject.h        the pad's update calls the edge step
+InputStickCurves      0x53F3CB  code  src/xr/PadInject.h        +0x53F170: the y and x stick curves, then the left stick's step
+InputNxGetter         0x409270  code  src/xr/PadInject.h        NxInput = [[holder] + 0xB0]
+InputSetMode          0x44CC20  code  src/xr/PadInject.h        NxInput vtable +0x90 SetInputMode(nx, player, mode): 2 keeps the game in gamepad mode
+InputClearPressed     0x5356B0  code  src/xr/PadInject.h        ClearBtnkPressed(ctx, btnk): a move took its press (the probe's hook)
+InputXInputPoll       0x497E45  code  src/xr/PadInject.h        GamepadXInput::Poll's checks: XInput loaded, XInput enabled, XInputGetState (the probe)
+InputGlyphFamily      0x539039  code  src/xr/PadInject.h        the glyph family with no pad (the probe)
+InputBtnkToBit        0x5375C0  code  src/xr/PadInject.h        btnk to bit (padmgr, btnk, column, mode), the presets' table +0x1130200
+InputBtnkColumn       0x519CF0  code  src/xr/PadInject.h        the btnk column: 4 with the keyboard active, else the pad preset (settings +0x8C)
+InputBtnkMode         0x51A8D0  code  src/xr/PadInject.h        the btnk mode (settings +0x90)
+InputPadUpdate        0x53DA10  code  src/xr/PadInject.h        a pad's update: bits from the live device, sticks, then the edge step
+InputPadMgrUpdate     0x53E100  code  src/xr/PadInject.h        PadManager::Update, once a frame: the four pads
+InputNxGetButtonState 0x448D60  code  src/xr/PadInject.h        NxInput vtable +0xD8: key state (1 up, 4 down, 2 pressed, 8 released); the probe wraps it
+InputNxGetAnalog      0x448B30  code  src/xr/PadInject.h        NxInput vtable +0xE0: an axis (float); the probe wraps it
+InputPadManager       0x1DDDB30 data  src/xr/PadInject.h        PadManager: 4 pads from +0x30, 0x89C0 apart (bits +0x79C0, L2 +0x835C, R2 +0x8360)
+InputNxHolder         0x19AD000 data  src/xr/PadInject.h        holds the object whose +0xB0 is NxInput
+InputNxVtable         0x110F5A8 data  src/xr/PadInject.h        vtable of NxInputImpl
+InputStickCurveX      0x149E6A0 data  src/xr/PadInject.h        the x curve {-1, 1, 0, 255}
+InputStickCurveY      0x149E6B0 data  src/xr/PadInject.h        the y curve {1, -1, 0, 255} (up is 0)
+InputKeyboardActive   0x149D218 data  src/xr/PadInject.h        byte: the keyboard is the active device (column 4)
+InputGlyph            0x149D21C data  src/xr/PadInject.h        the last glyph family (2 Xbox One at start)
+InputXInputLoaded     0x19C7378 data  src/xr/PadInject.h        byte: xinput1_4 (or 9_1_0) loaded
+InputXInputEnabled    0x149A95C data  src/xr/PadInject.h        byte: XInput polled (off while an Xbox pad is on WGI)
+InputXInputGetState   0x19C7388 data  src/xr/PadInject.h        the game's XInputGetState pointer
+# Sword gashes (src/game/Gash.h)
+AddBloodAtFixedPos    0x586B80  code  src/game/Gash.h           ADD_BLOOD_AT_FIXED_POS's worker (actor, amount, place*, radius, dir*, angle1, angle2, limit, fade, floor)
+AddBloodAtFixedPosNative 0xCFC9E0 code src/game/Gash.h          ADD_BLOOD_AT_FIXED_POS's native thunk (defaults: limit 1, floor -1/255)
+BloodHub              0x5874D0  code  src/game/Gash.h           a blood request on an actor's model [+0x2E8] and his attached things
+ModelBloodRequest     0x9D6B30  code  src/game/Gash.h           a blood request on a model: amount, spot (at most 16 waiting, +0x700), level +0x714
+ModelBloodRecord      0x9D8E80  code  src/game/Gash.h           a model's blood record [model + 0xA0 + mode * 8], made when missing
+# Mushin's night (MushinNight.h): the game's own sun override, the world's clock untouched
+TimeOfDayState        0x14AD970 data  src/game/MushinNight.h    the time-of-day state: +0 the sun's override byte, +4 its hour, +0xE0 the clock (0..1)
+SunOverrideRead       0x65B3EE  code  src/game/MushinNight.h    the sun's update: the override byte and hour (x 1/24), else the clock
+SetOverrideSunPos     0x996690  code  src/game/MushinNight.h    the handler SetOverrideSunPosition's worker: mov [state], dl
+OverrideSunTime       0x993820  code  src/game/MushinNight.h    the handler OverrideSunTime's worker: movss [state+4], xmm1
+SunUpdateCall         0x4C4E49  code  src/game/MushinNight.h    the tick gives the sun's update (+0x65A800) the state
+GetHourOfDay          0x98BBA0  code  src/game/MushinNight.h    the clock x 24
+# Jin's head, hair, mask and helmet in the view only (src/game/Headwear.h, docs/HEADWEAR.md)
+SkinPaletteBinder     0xAAD940  code  src/game/Headwear.h       a skinned draw's palette binder (context, renderer, binding, extra, part, mesh, moving, origin): the probe's hook
+SkinnedDrawEmptyA     0x647341  code  src/game/Headwear.h       a skinned draw list's je past an empty mesh (mesh +0x18 & 0xFFFFFF); context rbx, binding rcx, part r15, mesh r13
+SkinnedDrawEmptyB     0xAAFC74  code  src/game/Headwear.h       the non-instanced draw's je past an empty mesh; context rsi, binding r13, part rdi, mesh rax
+NonInstancedDraw      0xAAE0C0  code  src/game/Headwear.h       the non-instanced skinned draw (record +0x10 binding, +0x18 part)
+RenderMainView        0x1EF0D40 data  src/game/Headwear.h       the main view's camera: a render context's +0x2A60 in the main view
+# Legends' real menu scene behind the Ghost title (title_scene.txt, TitleScene.h, docs/MAIN-MENU.md)
+RequestWarp           0x918350  code  src/game/TitleSceneGame.cpp  RequestWarp(game, request, params): every warp (title_scene.txt's hook)
+WarpForTitleWorld     0x50FB20  code  src/game/TitleSceneGame.cpp  the Ghost title's warp: world ghost_title (+0x1CF5280), no missions, flags 0x200303
+TitleWarpReturn       0x50FC9B  code  src/game/TitleSceneGame.cpp  WarpForTitleWorld's call of RequestWarp returns here
+LegendsMenuWarp       0x864B30  code  src/game/TitleSceneGame.cpp  Legends' menu warp: world tsu, mission path m_lm_menu > t_menu, flags | 0x6622011
+WorldHashStore        0x59C275  code  src/game/TitleSceneGame.cpp  hook: rax = the loaded world's hash, stored at game+0x1E9C8 (IsTitleWorld reads it)
+WarpSetState          0x91A3A0  code  src/game/TitleSceneGame.cpp  the warp's state setter (warp, state; +0x208): the probe's hook
+AddMissionPath        0x923B70  code  src/game/TitleSceneGame.cpp  adds a 0x38-byte mission path to a warp request's +0x118 list
+TitleWorldName        0x1CF5280 data  src/game/TitleSceneGame.cpp  the string ghost_title WarpForTitleWorld sends (the literal +0x112D2A8)
+FullScreenFade        0x14AFF80 data  src/game/TitleSceneGame.cpp  the full-screen fade, RGBA (alpha +0xC); the warp hands it to the fader
+SkippableSceneSlot    0x34EE7E0 data  src/game/TitleSceneGame.cpp  the current skippable scene (0: none), stored by its registration +0x9D3470
+# Big Crunch 0.2's read-only probe (systemic_dump.txt, SystemicDump.h)
+SystemicClassId       0x815F00  code  src/game/SystemicDump.h     CSystemicManager's class id (0x164)
+SystemicPoolCtor      0x9F2070  code  src/game/SystemicDump.h     a pool (0x10D0): kind +0x20, cap +0x28, masks +0x34/+0x38, live +0x1048..+0x1068
+SystemicPoolChooser   0x9F87E0  code  src/game/SystemicDump.h     the round-robin pool chooser (+0x234, +0x1A0, +0x10C0 against the clock)
+SystemicStateStep     0x9FE990  code  src/game/SystemicDump.h     the manager's state step (state +0x230)
+SystemicSpawn         0x9FA9F0  code  src/game/SystemicDump.h     hook (log only): rcx the pool, rdx the 4x4 it spawns at, r8 the proxy's object
+RoadNetwork           0x35059C0 data  src/game/SystemicDump.h     pointer to the CRoadNetwork: data [+0x28], roads [+0x50] (0x50 each, count +0x58)
+SpawnSiteList         0x34EEDC8 data  src/game/SystemicDump.h     the spawn-site list's head (next +0x28; kinds at [node+8]+0x40)
+TimeOfDay             0x180AF30 data  src/game/SystemicDump.h     int TODP: 0 Morning, 1 Day, 2 Sunset, 3 Night
+TaskGraph             0x33C9CF0 data  src/game/SystemicDump.h     the task graph: tasks [+0x28], rows [+0x30], nodes [+0x38], states [+0x40], counts +0x50/+0x52
+TaskRows              0x33C9D20 data  src/game/SystemicDump.h     the running rows (0x30 by word; the state +0x20, low 4 bits signed)
+TaskRowState          0x764890  code  src/game/SystemicDump.h     a task runtime's state: [graph+0x30] + [owner+0x108]+8 * 0x30 + 0x20
+TaskMissionOf         0x6D0820  code  src/game/SystemicDump.h     a task word's mission: the nodes [graph+0x38] walked up to a type 0
+TaskGraphState        0x6CB490  code  src/game/SystemicDump.h     a task's graph state: [graph+0x40] + slot * 0x90 + 0x54
+# Jin's buffs (jin_buffs.txt, JinBuffs.h)
+JinDamageJoin         0x854533  code  src/game/JinBuffs.h         hook: r12 = r13 = Jin, xmm7 the health damage, xmm9 the block damage (after Defense)
+StatGetter            0x8EB220  code  src/game/JinBuffs.h         a person's stat (person, id): [person + 0x43A8 + id*4]
+StatGetterRead        0x8EB23E  code  src/game/JinBuffs.h         hook: rdi the person, rbx the stat, xmm0 its value
+ResolveGainJoin       0x8E2A41  code  src/game/JinBuffs.h         hook: rbx the hero, xmm6 the Resolve change (a gain above 0)
+# Chi-Homura (ChiHomuraGame.cpp, docs/CHI-HOMURA.md): the game's particle effects, the drain
+ParticleSpawn         0x5B4600  code  src/game/ChiHomuraGame.cpp Spawn(out, owner, tag, effect, entity, joint, float4* offset): attached when an entity is given
+ParticleStop          0x5B9530  code  src/game/ChiHomuraGame.cpp Stop(handle, float fade): ends a kept (looping) effect
+ParticleHandleRelease 0x7E0560  code  src/game/ChiHomuraGame.cpp a particle handle's destructor once its count (+8) is 0
+ParticleLookup        0x5B54E0  code  src/game/ChiHomuraGame.cpp the library's binary search by 64-bit effect ID
+ParticleLibrary       0x20B6818 data  src/game/ChiHomuraGame.cpp the effect library: [+0x28] +0x50 entries (16 bytes, ID first), +0x58 count
+ParticleTriggerAt     0x5B5C70  code  src/game/MushinWind.h      TriggerAt(owner, tag, effect, worldPos): a one-shot at a place (Mushin's breath)
+DamageFunction        0x694180  code  src/game/HitLog.cpp        the damage function of people and Jin (target, hit): Chi-Homura's drain reads it

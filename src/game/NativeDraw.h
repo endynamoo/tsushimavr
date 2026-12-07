@@ -8,7 +8,8 @@
 //
 // The player's choices: the blade follows both hands exactly, and is free after 60% of
 // its length, or 50% once the left stick click has pushed the hilt up. The click only raises
-// the hilt (the koiguchi): the game is asked to draw when the right hand pulls. Holding the
+// the hilt (the koiguchi, kThumb), while it is held: the game is asked to draw when the right
+// hand pulls. CameraProbe's RaiseKatana shows it raised (the stored katana on 637). Holding the
 // scabbard makes it start sooner, and the scabbard only moves while it is held. The sword
 // goes back by sliding the blade in with the right grip held, and letting go of it with
 // most of the blade inside. Letting go of the right grip anywhere else drops it, and it
@@ -51,7 +52,13 @@ inline constexpr float kFree = 0.6f * kClear;       // the pull that frees it
 inline constexpr float kFreeThumb = 0.5f * kClear;  // after the thumb push
 inline constexpr float kStartHeld = 2.7f;   // pull that starts a draw, scabbard held
 inline constexpr float kStartAlone = 9.0f;
-inline constexpr float kThumb = 8.0f;       // how far the thumb pushes the hilt up
+// How far the thumb pushes the hilt up (the koiguchi), eased in and out (0.08 s). 8 cm until
+// 2026-12-06; a real thumb pushes the guard 2 to 4 cm, and the owner asked for "a few cm".
+inline constexpr float kThumb = 4.0f;
+// The push lasts while the stick is clicked: let go, the hilt goes back down (unless the right
+// hand holds it, or a standoff runs). A kick sent once (StandoffKick.h, Mushin's stick push)
+// still shows for at least this long.
+inline constexpr uint64_t kThumbShowMs = 250;
 inline constexpr float kPushFree = 2.0f;    // pushed down this far, the hilt goes back in
 // Let go further away than this, the scabbard falls. 25 until the alpha (the owner,
 // 2026-12-03: "tweak scabbard back to holster a bit higher so new players don't drop it").
@@ -425,6 +432,14 @@ public:
         float blade[16] = {};  // the sword in his hand, one image ago
         bool asked = false;    // the player used the game's own way to put it away
         bool canPickUp = false;  // the right hand is at the handle of the dropped sword
+        // dual_wield.txt (DualWield.h): the hand that plays the hilt's part (`1`) is the left
+        // one, and the caller found its fist on the hilt in the scabbard (LeftFistOnHilt): its
+        // press takes the hilt wherever its wrist is (the left wrist is not where the right
+        // one's would be, kGrab[1]).
+        bool hiltInHand = false;
+        // The toss (DualWield.h Catches): that hand caught the dropped sword in the air with its
+        // grip already down: it takes it as a press would (with canPickUp).
+        bool caught = false;
         bool canPickScabbard = false;  // the left hand can take the dropped scabbard
         bool giveBack = false;   // fast travel
         bool busy = false;       // the bow is being used: do not ask for the sword
@@ -473,6 +488,8 @@ public:
         float leftHand[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
         float leftGap = 0.0f;  // cm from the player's hand to it
         float thumbUp = 0.0f;  // how far his thumb holds the guard up, 0 to 1
+        bool pushed = false;   // the thumb pushed the hilt up in this image (L3, or a kick)
+        float lift = 0.0f;     // cm the thumb holds it up (0: it does not)
         bool moved = false;    // the scabbard is not where the game has it
         float place = 0.0f;    // 1: the sword is in the scabbard, 0: in his hand
         float travel = 0.0f;   // cm the sword is out
@@ -539,6 +556,17 @@ public:
         }
         inserting_ = inserting_ && hold_[1];
         thumb_ = hold_[0] && (thumb_ || thumbed);
+        if (thumbed) {
+            thumbAt_ = in.now;
+        }
+        // Let go of the stick, a hilt the thumb holds up in the scabbard goes back down: not
+        // while the right hand holds it (a draw or a push down goes on from there), and not in
+        // a standoff, whose kick holds it up for the draw-cut.
+        if (thumb_ && !in.thumb && !in.standoff && !hold_[1] &&
+            (state_ == State::Stored || state_ == State::Sheathed) &&
+            in.now - thumbAt_ >= kThumbShowMs) {
+            thumb_ = false;
+        }
         loose_ = loose_ || thumbed;  // for the rest of this draw
         const bool pushedAgain = thumbed && !inserting_ && Seated();
         if (thumbed) {
@@ -615,8 +643,8 @@ public:
             Leave(in.dt);
         } else if (before && thumb_) {
             // The koiguchi: the thumb holds the hilt up out of the mouth, with no draw behind
-            // it, for as long as the left hand holds the scabbard (in a standoff, and since
-            // bout 208 everywhere: see Step).
+            // it, while the left hand holds the scabbard and the click is held (in a standoff
+            // until the scabbard is let go), in a standoff and since bout 208 everywhere: see Step.
             travel_ = floor + (travel_ - floor) * back;
             rate_ = 0.0f;
         } else {
@@ -672,6 +700,8 @@ public:
                               leftHand_[14] - hand_[14]};
         out.leftGap = out.leftShare > 0.0f ? Length(gap) : 0.0f;
         // With the guard, and not once the blade is further out than a thumb can reach.
+        out.pushed = thumbed;
+        out.lift = thumb_ ? lift_ : 0.0f;
         out.thumbUp = (slides || before || state_ == State::Drawing) && thumb_ && !inserting_
                           ? std::fmax(0.0f, std::fmin(1.0f, travel_ / kThumb)) *
                                 (1.0f - SmoothStep(kThumb + 2.0f, kThumb + 8.0f, travel_))
@@ -1160,7 +1190,7 @@ private:
             const float distance = std::hypot(at_[side][0] - target[0],
                                               at_[side][1] - target[1],
                                               at_[side][2] - target[2]);
-            inReach_[side] = known_[side] && distance <= kReach[side];
+            inReach_[side] = known_[side] && (distance <= kReach[side] || (side == 1 && in.hiltInHand));
             reach_[side] = known_[side] ? distance : -1.0f;
             if (side == 0 && state_ == State::Held &&
                 (in.leftOnHilt || in.leftToHilt < distance)) {
@@ -1359,7 +1389,7 @@ private:
         case State::Dropped:
             if (in.giveBack) {
                 state_ = in.drawn == 1 ? State::Sheathed : State::Stored;
-            } else if (pressed1 && in.canPickUp && known_[1]) {
+            } else if ((pressed1 || in.caught) && in.canPickUp && known_[1]) {
                 Hold();
                 armed_ = true;  // it is already away from the mouth
             }
@@ -1556,6 +1586,7 @@ private:
     bool redrawing_ = false;
     bool was_[2] = {};
     bool thumbWas_ = false;
+    uint64_t thumbAt_ = 0;    // when the thumb last pushed the hilt up (ms)
     bool known_[2] = {};
     bool inReach_[2] = {};
     float reach_[2] = {-1.0f, -1.0f};

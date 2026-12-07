@@ -121,4 +121,10 @@ void PublishCrouch(bool crouched) {
     g_crouchMs.store(GetTickCount64(), std::memory_order_relaxed);
 }
 
+int CrouchRead() {
+    const uint64_t at = g_crouchMs.load(std::memory_order_relaxed);
+    if (at == 0 || GetTickCount64() - at > kCrouchFreshMs) return -1;
+    return g_crouched.load(std::memory_order_relaxed) ? 1 : 0;
+}
+
 }  // namespace tsv::sneak

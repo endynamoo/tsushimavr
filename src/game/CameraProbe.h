@@ -50,6 +50,15 @@ void Stop();
 // game's 3D view; see cameramath::ImageTangents for the whole image.
 capture::RenderedView RenderedViewFor(uint64_t presentFrame);
 
+// The eye of the last camera update in matched pairs (stereo_on.txt): 0 left, 1 right, -1 one
+// image (the middle view). For native stereo's probe (game/SyncStereo.h).
+int RenderedEye();
+
+// Native stereo's second render (game/SyncStereo.h, eyes=1): records the pair's right eye for
+// the image it is about to draw, from the left eye the camera hook posed this tick. False when
+// this tick's view was not a pair's left eye (the second render then draws the same camera).
+bool RecordSecondEye();
+
 
 // Latest camera palette basis/position written by the game. Safe to call from
 // another thread; returns false until the first camera-like write.

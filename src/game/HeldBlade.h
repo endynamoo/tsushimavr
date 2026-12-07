@@ -14,10 +14,18 @@
 // frame is the katana's grip turned half way round (tanto::ReverseInGrip), so its +Z runs
 // down out of the little finger's side. Every stop, push and speed below is then found in the
 // world from that frame, and so turns with it: nothing else needs to know which way it is held.
+//
+// Either hand, either way (DualWield.h, the owner, 2026-12-06: "Make sure both weapons can be
+// held both ways, so reverse grip and forward grip"): `side` says which hand's joint FromHand is
+// given (the left one's grip is the game's two-hand left grip, dualwield::GripFrame), and
+// `grip` which way the blade lies in it (InGrip). The defaults are as before: the katana
+// forward and the tanto reverse, in the right hand.
 
 #include <cmath>
+#include <cstring>
 
 #include "game/BladeTouch.h"
+#include "game/DualWield.h"
 #include "game/HiltAnchor.h"
 #include "game/NativeDraw.h"
 #include "game/NativeDrop.h"
@@ -56,7 +64,26 @@ struct Spec {
     float handle = 0.0f;
     float grip = 0.0f;
     float slide = 0.0f;
+    // Which hand holds it (1 the right, 0 the left) and which way (DualWield.h): the katana's
+    // own is forward, the tanto's reverse.
+    int side = 1;
+    dualwield::Grip way = dualwield::Grip::Forward;
 };
+
+// The grip a hand takes a blade in when its way along the handle says nothing (DualWield.h
+// ChooseGrip): the katana forward in the right hand and REVERSE in the left (the owner,
+// 2026-12-06: "Left hand pulls it out in reverse grip by default"), the tanto reverse in
+// either (bout 155).
+inline dualwield::Grip OwnGrip(Kind k, int side = 1) {
+    return dualwield::OwnGripOf(k == Kind::Tanto, side);
+}
+
+// The same blade in another hand, or held the other way.
+inline Spec InHand(Spec s, int side, dualwield::Grip way) {
+    s.side = side == 0 ? 0 : 1;
+    s.way = way;
+    return s;
+}
 
 // The katana's points: BladeTouch.h's kAlong (the pommel -20, the guard 9, the tip 85) and
 // SwordBody.h's (the guard to the tip), its radii, real hits from 5 to 85 (CameraProbe.cpp's
@@ -111,26 +138,65 @@ inline Spec Tanto(float handle, float length, float grip, float mass) {
     s.swingTo = l;
     s.handle = h;
     s.grip = grip;
+    s.way = dualwield::Grip::Reverse;
     return s;
 }
 
-// The blade's frame in Jin's model space, from his drawn right hand (its joint): the katana's
-// own grip (hilt::SwordFromHand), or for the tanto that grip turned half way round.
+// The blade in the space of the katana's FORWARD grip frame (dualwield::GripFrame: the
+// katana as the hand holds it, its fingers' middle at hilt::Middle(slide)), held its `way`:
+//   the katana forward: the grip frame itself;
+//   the katana reverse: that turned half way round the grip's Y, through the middle of the
+//     fingers (hilt::Middle), so its blade runs out of the little finger's side and its edge
+//     stays on the same side of the hand (as the tanto's reverse grip, bout 155);
+//   the tanto reverse: tanto::ReverseInGrip (its handle's `HandOn` at the fingers' middle);
+//   the tanto forward: its handle's `HandOn` at the fingers' middle, its blade along the grip.
+inline void InGrip(const Spec& s, float out[16]) {
+    const bool reverse = s.way == dualwield::Grip::Reverse;
+    for (int i = 0; i < 16; ++i) {
+        out[i] = i % 5 == 0 ? 1.0f : 0.0f;
+    }
+    if (s.kind == Kind::Tanto) {
+        if (reverse) {
+            tanto::ReverseInGrip(s.handle, s.grip, out);
+        } else {
+            out[14] = tanto::kGripMiddle - tanto::HandOn(s.handle, s.grip);
+        }
+        return;
+    }
+    if (reverse) {
+        out[0] = -1.0f;
+        out[10] = -1.0f;
+        out[14] = 2.0f * hilt::Middle(s.slide);
+    }
+}
+
+// The blade's frame in Jin's model space, from his drawn hand's joint (`hand`, the hand of
+// `s.side`): the katana's own grip (hilt::SwordFromHand, or the left hand's,
+// dualwield::GripFrame), turned to the way it is held (InGrip). The katana slides along its
+// hilt in the grip (`slide`); the tanto's hand place is in InGrip.
 inline bool FromHand(const Spec& s, const float hand[16], float out[16]) {
     float katana[16];
-    if (!hilt::SwordFromHand(hand, s.kind == Kind::Katana ? s.slide : 0.0f, katana)) {
+    if (!dualwield::GripFrame(s.side, hand, s.kind == Kind::Katana ? s.slide : 0.0f, katana)) {
         return false;
     }
-    if (s.kind == Kind::Katana) {
-        for (int i = 0; i < 16; ++i) {
-            out[i] = katana[i];
-        }
+    float in[16];
+    InGrip(s, in);
+    if (s.kind == Kind::Katana && s.way == dualwield::Grip::Forward) {
+        std::memcpy(out, katana, sizeof(katana));
         return true;
     }
-    float reverse[16];
-    tanto::ReverseInGrip(s.handle, s.grip, reverse);
-    nativedraw::Compose(reverse, katana, out);
+    nativedraw::Compose(in, katana, out);
     return nativesword::Rigid(out);
+}
+
+// The hand of `s.side` on the blade where it is `frame` (Jin's model space): the inverse of
+// FromHand, for the drawn hand kept on a handle while it slides out or in.
+inline bool HandFor(const Spec& s, const float frame[16], nativearms::HandTarget* hand) {
+    constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float in[16], grip[16];
+    InGrip(s, in);
+    return nativesword::Carry(kIdentity, in, frame, grip) &&  // inverse(in) * frame
+           dualwield::HandOnFrame(s.side, grip, s.kind == Kind::Katana ? s.slide : 0.0f, hand);
 }
 
 // BladeTouch.h's points: the pommel, the hand, the guard, two on the blade and the tip. The
@@ -178,10 +244,13 @@ inline float SwingZ(const Spec& s, int i) {
 }
 
 // What it falls as (NativeDrop.h): all of it, where it balances, and whether its point can
-// stick in the ground.
+// stick in the ground. As a rigid body (weapon_physics.txt): its mass (the katana's 1.2 kg
+// times its share) and its guard.
 inline nativedrop::Body DropBody(const Spec& s, bool point) {
     nativedrop::Body body{{s.pommel, s.tip}, s.balance, point};
     body.curved = s.curved;
+    body.mass = nativedrop::kKatana.mass * s.mass;
+    body.guard = s.guardRadius;
     return body;
 }
 // The part that can be taken hold of again.

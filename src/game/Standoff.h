@@ -16,6 +16,11 @@
 // strike then has Jin's body, as the game's finishers do. After it,
 // the chain: each real swing of the right hand taps Y for the game's next chained kill, which
 // has his body the same way.
+// That was `strike game`. Since 2026-12-06 (`strike own`, the default; the owner: "The standoff
+// can be fixed if we follow the same rules as Mushin where we don't use animations, we just dash
+// at and slice, but without Mushin"), the draw-cut keeps Y held and is the mod's own dash and
+// hit (OwnDash.h, as Mushin's), the first strike of the dash chain (StandoffDash.h), and nothing
+// of the game's takes Jin's body while the standoff or its chain runs (OwnRules).
 //
 // The probe (standoff_probe.txt, StandoffProbe.h) is separate and logs only.
 namespace tsv::standoff {
@@ -84,6 +89,8 @@ struct ChainStrike {
     bool dismember = false;  // the roll says this kill dismembers
     float drawn = 0.0f;      // the roll's draw
     float chance = 0.0f;     // standoffs.txt "dismember"
+    bool oneHit = false;     // the first strike of a perfect standoff: one hit kills
+    bool drawCut = false;    // the draw-cut's own strike (the game's standoff or the ghost's)
 };
 bool TakeChainStrike(ChainStrike* out);
 // Any thread: the dash chain lives (the time slowed for it). The blade's own hits then do
@@ -95,5 +102,9 @@ bool DashChainOn();
 bool GhostOn();
 // A standoff (the game's or the ghost's) has started in this session: unlocks Mushin.
 bool EverStarted();
+// Any thread: the standoff's own rules hold (`strike own`, the default, and a game's standoff,
+// the ghost's or the dash chain runs): no game move, finisher, end of suffering, paired reaction
+// or LB press for the game; Jin keeps his body (StandoffDash.h OwnRulesHold).
+bool OwnRules();
 
 }  // namespace tsv::standoff

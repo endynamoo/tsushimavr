@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**184 of 198** offsets have a unique pattern.
+**310 of 331** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -35,6 +35,24 @@ globals, tables and vtables).
 | WarpReadsMainView | `+0x9170AF` | Direct | `48 8B 0D ?? ?? ?? ?? 4C 8B BC 24 70 01 00 00` | 0 | the spawn/warp code that reads the main view | `src/game/CameraProbe.cpp` |
 | CutsceneFovShared | `+0xA33664` | Direct | `48 8B 4D F0 44 0F 28 A4 24 10 02 00 00` | 0 | shares a function with the cutscene FOV code (not seen live) | `docs/RE-NOTES.md` |
 | RenderCamera | `+0xAB412E` | Direct | `0F 10 4C 01 C0 0F 10 54 01 D0 0F 28 F1` | 0 | mid hook: the render camera | `src/game/CameraProbe.cpp` |
+| CameraVtable2 | `+0x1195E28` | RIP (1 uses) | `48 8D 05 ?? ?? ?? ?? C6 83 B6 06 00 00 00` | 0 | a second camera class (its slot 43 is the same) | `src/game/SyncStereo.h` |
+| CameraFrustum | `+0x808180` | Direct | `48 8B C4 48 81 EC 08 01 00 00 0F 29 70 E8 0F 29 78 D8 44 0F 29 40 C8 44 0F 29 48 B8 44 0F 29 50 A8 44 0F 29 58 98 44 0F 29 60 88 44 0F 29 A8 78 FF FF FF` | 0 | camera slot 43: relative view-projection from +0x140 and +0x200 | `src/game/SyncStereo.h` |
+| SetViewProjFrustum | `+0x807010` | Direct | `48 8B C4 48 89 58 10 55 56 57 48 81 EC D0 00 00 00` | 0 | stores the origin +0x550, relative VP +0x430, absolute VP +0x240 | `src/game/SyncStereo.h` |
+| ViewProjReturn | `+0x808353` | Direct | `0F 29 54 24 30 E8 ?? ?? ?? ?? 48 8B 4C 24 70` | 10 | slot 43's call of SetViewProjFrustum returns here | `src/game/SyncStereo.h` |
+| CameraUpdateWorld | `+0x808660` | Direct | `48 8B C4 53 48 81 EC 10 01 00 00 0F 29 70 E8 0F 29 78 D8 44 0F 29 40 C8 44 0F 29 48 B8 44 0F 29 50 A8 44 0F 29 58 98 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 A0 00 00 00 48 8B 81 30 07 00 00` | 0 | +0x100 to +0x140 and the culling copy +0x850, then slot 43 | `src/game/SyncStereo.h` |
+| CameraTemporal | `+0x809360` | Direct | `48 8B C4 48 89 58 10 57 48 81 EC B0 01 00 00` | 0 | once per camera per tick: the cut, an unjittered pass, a jittered pass | `src/game/SyncStereo.h` |
+| CameraStorePrev | `+0x808A40` | Direct | `0F 10 81 40 01 00 00 8B 81 70 06 00 00` | 0 | the camera's previous fields (+0x1C0, +0x380, +0x560, +0x674) | `src/game/SyncStereo.h` |
+| CameraSetCut | `+0x806D80` | Direct | `40 53 48 81 EC 80 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 70 48 8B D9 85 D2` | 0 | writes the cut word +0x7D8 and the cut byte +0x7DC | `src/game/SyncStereo.h` |
+| WindowMatrix | `+0x804E50` | Direct | `48 89 5C 24 10 57 48 83 EC 50 48 8B D9 48 8B FA` | 0 | the window rect +0x694 as the matrix after the projection | `src/game/SyncStereo.h` |
+| GameTick | `+0x4C47E0` | Direct | `48 89 5C 24 08 57 48 81 EC C0 00 00 00 FF 05 ?? ?? ?? ??` | 0 | the game's tick: simulate, render, frame end | `src/game/SyncStereo.h` |
+| FrameBegin | `+0x577A80` | Direct | `40 53 48 83 EC 20 83 CA 10 48 8B D9` | 0 | the render frame's begin (render frame, 3) | `src/game/SyncStereo.h` |
+| FrameBeginReturn | `+0x4C49BC` | Direct | `48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? F3 0F 10 05 ?? ?? ?? ?? 48 8D 0D ?? ?? ?? ?? 0F 57 F6` | 0 | the tick's call of FrameBegin returns here | `src/game/SyncStereo.h` |
+| FrameEnd | `+0x577980` | Direct | `48 89 5C 24 10 57 48 83 EC 20 0F B7 05 ?? ?? ?? ??` | 0 | the CPU frame's end (render frame) | `src/game/SyncStereo.h` |
+| FrameEndReturn | `+0x4C5081` | Direct | `33 D2 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 8B DF` | 0 | the tick's call of FrameEnd returns here: the hook | `src/game/SyncStereo.h` |
+| WorldMode | `+0x5A05B0` | Direct | `0F B6 81 09 0F 08 00 C3 CC CC CC CC` | 0 | the world's mode byte (+0x80F09): 2 and up is a 3D world | `src/game/SyncStereo.h` |
+| FrameCounter | `+0x1A06750` | RIP (60 uses) | `44 8B 05 ?? ?? ?? ?? BA 06 00 00 00` | 0 | u32, the tick adds 1 to it first | `src/game/SyncStereo.h` |
+| RenderFrame | `+0x149F3F0` | RIP (7 uses) | `0F 1F 00 48 8B 54 DC 20 48 8D 0D ?? ?? ?? ??` | 8 | the object FrameBegin and FrameEnd take | `src/game/SyncStereo.h` |
+| GameObject | `+0x1ED1FD0` | RIP (60 uses) | `48 8D 0D ?? ?? ?? ?? BB B9 00 00 00` | 0 | the game (the tick's first argument to its steps) | `src/game/SyncStereo.h` |
 | PoseOwner5A0515 | `+0x5A0675` | Direct | `48 8B CB E8 ?? ?? ?? ?? 48 8B 9B F0 06 00 00` | 0 | SetPose return: unknown owner | `docs/SIGNATURES.md` |
 | PoseOwnerExtraViews | `+0x642CF0` | Direct | `E8 ?? ?? ?? ?? 48 8B 97 B8 00 00 00` | 5 | SetPose return: the loop that poses extra views (seen live) | `docs/SIGNATURES.md` |
 | PoseOwnerA3332D | `+0xA3381D` | Direct | `F3 0F 10 4F 20 48 8B CB E8 ?? ?? ?? ??` | 0 | SetPose return: scripted camera, unknown | `docs/SIGNATURES.md` |
@@ -74,6 +92,21 @@ globals, tables and vtables).
 | BirdVtable | `+0x129C5E8` | RIP (2 uses) | `48 8D 05 ?? ?? ?? ?? 8B FA 48 89 01 48 8D 91 D0 05 00 00` | 0 | CBird (type 18): not a character | `docs/RE-NOTES.md` |
 | MoveCopy | `+0x93FA80` | Direct | `40 53 48 83 EC 30 48 8B 01 48 8B D9 0F 29 74 24 20 FF 90 B8 01 00 00` | 0 | copies Jin's next position over his current one | `src/game/RoomMove.h` |
 | RoomMoveHook | `+0x93FBE5` | Direct | `0F 10 83 20 02 00 00 48 8D 8B 30 01 00 00` | 0 | hook: after the next position is checked | `src/game/RoomMove.cpp` |
+| MoveSolve | `+0x6A1720` | Direct | `48 8B C4 48 89 58 10 48 89 70 18 48 89 78 20 55 41 54 41 55 41 56 41 57 48 8D A8 88 FD FF FF` | 0 | the move solve (request, flags): every on-foot move of Jin's | `src/game/MoveSolve.h` |
+| MoveSolveDtLoad | `+0x6A179B` | Direct | `F3 44 0F 10 3D ?? ?? ?? ?? 48 8D 55 E0` | 0 | movss xmm15, [the game's dt]: the solve's one read of it | `src/game/MoveSolve.h` |
+| MoveSolveStartHook | `+0x6A17A4` | Direct | `48 8D 55 E0 4C 8B F1 F3 44 0F 11 7C 24 50` | 0 | hook: the dt in xmm15 before [rsp+0x50] keeps it | `src/game/MoveSolve.h` |
+| MoveSolveAirHook | `+0x6A2D06` | Direct | `44 0F 28 6D E0 0F 28 55 D0 41 0F 28 CF` | 5 | hook: the gravity branch, the dt in xmm15 | `src/game/MoveSolve.h` |
+| MoveSolveEndHook | `+0x6A2D5D` | Direct | `4C 8D 45 D0 48 8B CE 48 8D 55 B0 E8 ?? ?? ?? ??` | 0 | hook: the new position and velocity before SetNextPosVel | `src/game/MoveSolve.h` |
+| WalkSkillTurnHook | `+0xC152E8` | Direct | `44 0F 10 40 20 41 0F 28 F0 41 0F C6 F0 AA` | 0 | hook: the walk skill's turn spring dt in xmm9 | `src/game/MoveSolve.h` |
+| WalkSkillSteerHook | `+0xC155D6` | Direct | `0F 10 30 48 8B 83 80 00 00 00 0F 28 DE` | 0 | hook: the walk skill's sub-mode 7 steer dt in xmm1 | `src/game/MoveSolve.h` |
+| WalkSkillSpringHook | `+0xC1575E` | Direct | `F3 0F 10 3D ?? ?? ?? ?? 48 8D 55 E0` | 8 | hook: the walk skill's sub-mode 7 yaw spring dt in xmm7 | `src/game/MoveSolve.h` |
+| WalkSkillSolveReturn | `+0xC141D2` | Direct | `33 C0 48 8B 8C 24 60 01 00 00 48 33 CC` | 0 | the walk/run skill's call of the solve returns here | `src/game/MoveSolve.h` |
+| DefaultSolveReturn | `+0x6A31B1` | Direct | `48 89 45 28 E8 ?? ?? ?? ?? 48 8B 4D 30` | 9 | the default solve's call returns here | `src/game/MoveSolve.h` |
+| PairSolveReturn | `+0xB1B7B6` | Direct | `E8 ?? ?? ?? ?? 44 0F 28 A4 24 70 01 00 00` | 5 | a paired move's call of the solve returns here | `src/game/MoveSolve.h` |
+| HorseSolveReturn | `+0x9C71C7` | Direct | `E9 ?? ?? ?? ?? 66 0F 6E 93 D0 00 00 00` | 0 | the riding skill's call of the solve returns here | `src/game/MoveSolve.h` |
+| WalkSkillVtable | `+0x129AA60` | RIP (1 uses) | `C7 47 60 FF FF FF FF 48 8D 05 ?? ?? ?? ??` | 7 | vtable of CIntegratedMoveSkill (class 0x21F), the walk/run skill | `src/game/MoveSolve.h` |
+| HeroSkillVtable | `+0x12151D0` | RIP (1 uses) | `48 8D 05 ?? ?? ?? ?? 49 89 07 33 F6` | 0 | vtable of CHeroSkill (class 0x21E): the controller mode at +0x658 | `src/game/MoveSolve.h` |
+| SetControllerMode | `+0x8F7AB0` | Direct | `4C 8B DC 55 56 41 56 41 57 49 8D AB B8 FE FF FF` | 0 | the hero skill's SetMode (mode 16: ability, the draw's question) | `docs/MUSHIN.md` |
 | CarriedVtable | `+0x1208CB0` | RIP (2 uses) | `48 89 BB A8 05 00 00 48 8D 05 ?? ?? ?? ??` | 7 | Jin's sword, scabbard and other carried things | `src/game/RealHit.cpp` |
 | PutAwayCheck | `+0x8E7AA0` | Direct | `F2 0F 10 2D ?? ?? ?? ?? 0F 57 E4 F2 0F 10 0D ?? ?? ?? ??` | 0 | the idle put-away check | `src/game/NativeDraw.h` |
 | PutAwayTimer | `+0x9013BF` | Direct | `48 8D 8E B0 0B 00 00 F3 0F 10 15 ?? ?? ?? ?? 8B D3` | 15 | hook: mov edx, ebx; call PutAwayCheck | `src/game/NativeDraw.h` |
@@ -132,10 +165,10 @@ globals, tables and vtables).
 | BombPrime | `+0xBB0460` | Direct | `48 89 5C 24 10 56 48 83 EC 30 0F 29 74 24 20` | 0 | a bomb's fuse: its trigger time now + the delay, when sooner | `src/game/SmokeAtPoint.h` |
 | BombSetOff | `+0xBB2550` | Direct | `48 89 5C 24 08 57 48 83 EC 20 F6 81 E2 00 00 00 04` | 0 | CBomb vtable +0x210: sets a bomb off (the hit +0xBAD500) | `docs/RE-NOTES.md` |
 | EntityStart | `+0x592300` | Direct | `48 89 5C 24 08 57 48 83 EC 40 48 8B D9 E8 ?? ?? ?? ??` | 0 | the world's start: the started bit (+0xE2 & 4), then vtable +0x120 | `docs/RE-NOTES.md` |
-| AmmoSetOwner | `+0xBAC540` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8D 99 A0 05 00 00` | 0 | an ammo's thrower (+0x5A0): its hits are his | `src/game/SmokeAtPoint.h` |
-| CraftAdjust | `+0x8E26C0` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 8B F1 4C 63 FA` | 0 | ADJUST_CRAFT_ITEM_COUNT's: a count by a delta, through the setter | `src/game/SmokeAtPoint.h` |
-| BulletLaunch | `+0xBAA290` | Direct | `40 53 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00 48 8B D9 BA 02 00 00 00` | 0 | CBullet vtable +0x228: the kunai's launch | `src/game/SmokeAtPoint.h` |
-| BombLaunch | `+0xBB0730` | Direct | `40 53 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00 48 8B D9 E8 ?? ?? ?? ?? 48 8D 54 24 70` | 0 | CBomb and CGrenade vtable +0x228: a bomb's launch | `src/game/SmokeAtPoint.h` |
+| AmmoSetOwner | `+0xBAC540` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8D 99 A0 05 00 00` | 0 | an ammo's thrower (+0x5A0, a counted handle): its hits are his | `src/game/SmokeAtPoint.h` |
+| CraftAdjust | `+0x8E26C0` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 8B F1 4C 63 FA` | 0 | ADJUST_CRAFT_ITEM_COUNT's: a count by a delta, through the setter (the HUD's event) | `src/game/SmokeAtPoint.h` |
+| BulletLaunch | `+0xBAA290` | Direct | `40 53 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00 48 8B D9 BA 02 00 00 00` | 0 | CBullet vtable +0x228: the kunai's launch (keeps the velocity given) | `src/game/SmokeAtPoint.h` |
+| BombLaunch | `+0xBB0730` | Direct | `40 53 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00 48 8B D9 E8 ?? ?? ?? ??` | 0 | CBomb and CGrenade vtable +0x228: a bomb's launch (keeps the velocity given) | `src/game/SmokeAtPoint.h` |
 | SetMeleeWave | `+0xAF2FF0` | Direct | `48 89 5C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20 4C 8B FA` | 0 | SET_MELEE_ATTACK_WAVE (director, list) | `src/game/MoreAttackers.cpp` |
 | SetArrowWave | `+0xAF1FC0` | code | **none:** no unique pattern within 96 bytes |  | SET_ARROW_ATTACK_WAVE (director, archers, melee) | `src/game/MoreAttackers.cpp` |
 | ChooseArchers | `+0xAE97D0` | Direct | `4C 8B DC 55 57 41 57 49 8D AB 38 FF FF FF` | 0 | CHOOSE_RANGED_ATTACKERS (director, out) | `src/game/MoreAttackers.cpp` |
@@ -164,7 +197,6 @@ globals, tables and vtables).
 | ArrowLaunch | `+0x8737A5` | Direct | `E8 ?? ?? ?? ?? 48 8B 07 48 8D 54 24 70` | 5 | hook: the arrow's velocity at [rsp+0x70], before it takes it | `src/game/CameraProbe.cpp` |
 | CraftCountSet | `+0x52C970` | code | **none:** no unique pattern within 96 bytes |  | sets a craft item's count (inventory, kind, count, reason, flag) | `docs/RE-NOTES.md` |
 | CraftSpilledSet | `+0x52CB00` | code | **none:** no unique pattern within 96 bytes |  | sets what spilled over to the horse, the same way | `docs/RE-NOTES.md` |
-| CraftCountAdjust | `+0x8E26C0` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 8B F1 4C 63 FA` | 0 | adds to a craft item's count (hero, kind, delta, reason, flag, spill) | `docs/RE-NOTES.md` |
 | CraftRefill | `+0x8E9590` | Direct | `48 89 5C 24 10 48 89 6C 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 40` | 0 | moves spilled-over ammo back to Jin, reason 0x5A68BD323ED7BB27 | `docs/RE-NOTES.md` |
 | CraftInventory | `+0x1CF52B0` | RIP (60 uses) | `48 8D 0D ?? ?? ?? ?? BB 00 00 01 00` | 0 | the inventory that holds the counts | `docs/RE-NOTES.md` |
 | CraftKindNames | `+0x17C0540` | data | **none:** 2 references, none with a unique pattern |  | names of the 48 craft item kinds, ArrowNormal first | `docs/RE-NOTES.md` |
@@ -226,6 +258,103 @@ globals, tables and vtables).
 | ActionAim | `+0xA2CCB0` | Direct | `40 53 55 56 57 41 56 48 81 EC 80 00 00 00 0F 29 74 24 70` | 0 | turns a moving action (class 0x13E or 0x13F) toward a world direction | `src/game/EnemyDodge.cpp` |
 | MovementStart | `+0xB5A870` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 BB 01 00 00 00` | 0 | starts the actions in the controller's ten slots | `src/game/EnemyDodge.cpp` |
 | DodgeStepStart | `+0xAA0250` | Direct | `48 89 5C 24 10 57 48 83 EC 70 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 50` | 0 | the game's dodge step (vtable +0x122DF18 slot 2): the five calls above in order | `docs/RE-NOTES.md` |
+| SetupDismemberment | `+0x6A1010` | Direct | `83 FA 02 77 ?? 48 63 C2 4C 8D 0C C1` | 0 | SETUP_DISMEMBERMENT: a fragment row of his into one of his 3 slots (+0x4028) | `src/game/Dismember.h` |
+| Dismember | `+0x68F3D0` | Direct | `4C 8B DC 41 57 48 81 EC 00 02 00 00` | 0 | DISMEMBER: hides the slot's row, shows the stump, makes and flings the piece | `src/game/Dismember.h` |
+| DismemberPieceMade | `+0x68F6EE` | Direct | `4C 8B F0 85 F6 7E ?? 4C 8B A0 E8 02 00 00` | 0 | hook in DISMEMBER: rax is the piece just made (+0x9D4D00) | `src/game/DismemberGame.cpp` |
+| FragmentVelocity | `+0x591F50` | Direct | `40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B 8B 28 03 00 00 48 85 C9 74 ?? 48 39 59 40 75 ?? 48 83 C4 20 5B E9 ?? ?? ?? ?? 48 83 C4 20 5B C3 40 53` | 0 | CDismemberFragment vtable +0x178: sets the piece's velocity | `src/game/Dismember.h` |
+| SetLinearVelocity | `+0x93F840` | code | **none:** no unique pattern within 96 bytes |  | stores an entity's linear velocity at +0x1E0 (cm/s) | `src/game/Dismember.h` |
+| FragmentVtable | `+0x1172778` | data | **none:** 1 references, none with a unique pattern |  | vtable of CDismemberFragment (+0x20: kind 36) | `src/game/Dismember.h` |
+| SetBloodLevel | `+0x591870` | Direct | `48 89 5C 24 18 56 48 83 EC 30 48 8B D9` | 0 | SET_BLOOD_LEVEL's worker (actor, 1, level) | `src/game/Dismember.h` |
+| AddBloodAtPosJoint | `+0x587250` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 70 48 8B D9 0F 29 74 24 60` | 0 | ADD_BLOOD_AT_POS_JOINT's worker (its amounts not known) | `src/game/Dismember.h` |
+| GroupTable | `+0x58A1A0` | Direct | `48 83 EC 28 48 8B 81 80 05 00 00 48 85 C0 74 ?? 48 8B C8 E8 ?? ?? ?? ?? 48 05 90 00 00 00` | 0 | a person's part groups {records, count} (+0x580 first, else the definition +0x90) | `src/game/Dismember.h` |
+| BloodOptionWriter | `+0x5548E1` | code | **none:** no unique pattern within 96 bytes |  | the prefs writer saves the Blood option as "show_blood" | `src/game/Dismember.h` |
+| BloodOption | `+0x1CF535B` | data | **none:** 1 references, none with a unique pattern |  | the player's Blood option byte (0: off) | `src/game/Dismember.h` |
+| DropGadget | `+0xB0C490` | Direct | `40 56 57 48 81 EC D8 00 00 00 48 8B 05 ?? ?? ?? ??` | 0 | DROP_GADGET(holder, kind): drops a carried thing with its momentum, Dynamic (a log-only hook) | `src/game/DeathProbe.h` |
+| BloodScaleGetter | `+0x637570` | Direct | `80 3D ?? ?? ?? ?? 00 74 ?? F3 0F 10 01` | 0 | the blood scale's getter: [manager+0], 0 with the Blood option off | `src/game/Blood.h` |
+| BloodManager | `+0x14ACE68` | RIP (16 uses) | `48 8D 0D ?? ?? ?? ?? 4C 8B C0 33 D2` | 0 | the blood manager; its first float is the game's blood scale (1.0) | `src/game/Blood.h` |
+| BloodAmountScaled | `+0x9D6C2C` | Direct | `F3 0F 59 C6 F3 0F 58 C6 F3 44 0F 59 C0` | 0 | mid hook: a blood request's amount and limits after the game's scale | `src/game/Blood.h` |
+| BloodSpotRadius | `+0x9D6E5A` | Direct | `0F 10 53 30 F3 0F 10 5B 40 F3 0F 10 63 44` | 0 | mid hook: a blood spot's radius (xmm1) as it is stored | `src/game/Blood.h` |
+| BloodLevelStore | `+0x9DAC86` | Direct | `E8 ?? ?? ?? ?? F3 0F 11 B0 10 07 00 00` | 5 | mid hook: SET_BLOOD_LEVEL's level (xmm6) as it is stored | `src/game/Blood.h` |
+| ParticleBloodScale | `+0x745A3E` | Direct | `F3 0F 11 44 9C 58 E9 ?? ?? ?? ?? 8D 47 FF` | 0 | mid hook: the particles' expression opcode 16 (the blood scale) | `src/game/Blood.h` |
+| GpuParticleBloodScale | `+0x75087B` | Direct | `48 8B 87 98 04 00 00 44 0F 28 BC 24 70 04 00 00` | 0 | mid hook: the GPU particles' blood scale constant | `src/game/Blood.h` |
+| MaterialBloodScale | `+0xD168C5` | Direct | `F3 0F 11 03 48 83 C4 20 5B C3 CC 40 53 48 83 EC 20 48 8B DA 48 8D 0D ?? ?? ?? ?? 48 83 C2 04` | 0 | mid hook: the materials' blood scale constant | `src/game/Blood.h` |
+| InputPadEdges | `+0x53EE90` | Direct | `48 83 EC 28 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 10 0F 10 81 C0 79 00 00` | 0 | a pad's edge step (pressed/released bits, times), once per pad per frame: hooked, the mod's bits ORed in | `src/xr/PadInject.h` |
+| InputPadStick | `+0x53E790` | Direct | `48 8B C4 55 53 41 54 41 56 41 57 48 8D 68 B1` | 0 | a stick's step (stick, x byte, y byte, ...): hooked, the larger push wins | `src/xr/PadInject.h` |
+| InputPadMapCall | `+0x53DAF8` | Direct | `48 89 B4 24 88 00 00 00 84 DB 0F 84 ?? ?? ?? ?? 48 8D 0D ?? ?? ?? ??` | 16 | in the pad's update: mode(settings), column(settings), BtnkToBit(padmgr, 0x34, ...) | `src/xr/PadInject.h` |
+| InputPadEdgesCall | `+0x53DD1F` | Direct | `0F 11 87 D0 79 00 00 48 8B CF E8 ?? ?? ?? ??` | 7 | the pad's update calls the edge step | `src/xr/PadInject.h` |
+| InputStickCurves | `+0x53F3CB` | Direct | `41 0F 28 C9 48 8D 0D ?? ?? ?? ?? 49 8D BE A0 79 00 00` | 0 | +0x53F170: the y and x stick curves, then the left stick's step | `src/xr/PadInject.h` |
+| InputNxGetter | `+0x409270` | Direct | `48 8B 05 ?? ?? ?? ?? 48 8B 80 B0 00 00 00` | 0 | NxInput = [[holder] + 0xB0] | `src/xr/PadInject.h` |
+| InputSetMode | `+0x44CC20` | Direct | `48 83 EC 28 48 63 C2 48 83 C0 54 48 8D 04 80` | 0 | NxInput vtable +0x90 SetInputMode(nx, player, mode): 2 keeps the game in gamepad mode | `src/xr/PadInject.h` |
+| InputClearPressed | `+0x5356B0` | code | **none:** no unique pattern within 96 bytes |  | ClearBtnkPressed(ctx, btnk): a move took its press (the probe's hook) | `src/xr/PadInject.h` |
+| InputXInputPoll | `+0x497E45` | Direct | `48 89 44 24 40 80 3D ?? ?? ?? ?? 00 48 8B D9 0F 84 ?? ?? ?? ??` | 5 | GamepadXInput::Poll's checks: XInput loaded, XInput enabled, XInputGetState (the probe) | `src/xr/PadInject.h` |
+| InputGlyphFamily | `+0x539039` | Direct | `8B 05 ?? ?? ?? ?? 48 83 C4 28 C3 8B 80 00 01 00 00` | 0 | the glyph family with no pad (the probe) | `src/xr/PadInject.h` |
+| InputBtnkToBit | `+0x5375C0` | Direct | `48 83 EC 08 4C 63 D2 4D 63 D8 41 83 FA FF` | 0 | btnk to bit (padmgr, btnk, column, mode), the presets' table +0x1130200 | `src/xr/PadInject.h` |
+| InputBtnkColumn | `+0x519CF0` | Direct | `80 3D ?? ?? ?? ?? 00 8B 81 8C 00 00 00` | 0 | the btnk column: 4 with the keyboard active, else the pad preset (settings +0x8C) | `src/xr/PadInject.h` |
+| InputBtnkMode | `+0x51A8D0` | Direct | `80 3D ?? ?? ?? ?? 00 75 ?? 80 3D ?? ?? ?? ?? 00 75 ?? 8B 81 90 00 00 00` | 0 | the btnk mode (settings +0x90) | `src/xr/PadInject.h` |
+| InputPadUpdate | `+0x53DA10` | Direct | `40 53 55 57 48 83 EC 50 83 79 08 00` | 0 | a pad's update: bits from the live device, sticks, then the edge step | `src/xr/PadInject.h` |
+| InputPadMgrUpdate | `+0x53E100` | Direct | `48 8B C4 56 48 81 EC F0 00 00 00 48 89 58 08 48 8B F1 48 89 68 10` | 0 | PadManager::Update, once a frame: the four pads | `src/xr/PadInject.h` |
+| InputNxGetButtonState | `+0x448D60` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 63 DA 48 8B F9 49 63 F0 81 FB E8 03 00 00 0F 84 ?? ?? ?? ?? 48 8B 01 FF 90 78 02 00 00 84 C0 0F 85 ?? ?? ?? ?? 81 FB 58 02 00 00 72 ?? 83 FE 13 77 ??` | 0 | NxInput vtable +0xD8: key state (1 up, 4 down, 2 pressed, 8 released); the probe wraps it | `src/xr/PadInject.h` |
+| InputNxGetAnalog | `+0x448B30` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 63 DA 48 8B F9 49 63 F0 81 FB E8 03 00 00 0F 84 ?? ?? ?? ?? 48 8B 01 FF 90 78 02 00 00 84 C0 0F 85 ?? ?? ?? ?? 81 FB 58 02 00 00 72 ?? 83 FE 13 0F 87 ?? ?? ?? ??` | 0 | NxInput vtable +0xE0: an axis (float); the probe wraps it | `src/xr/PadInject.h` |
+| InputPadManager | `+0x1DDDB30` | RIP (60 uses) | `48 8D 0D ?? ?? ?? ?? 0F 28 74 24 20` | 0 | PadManager: 4 pads from +0x30, 0x89C0 apart (bits +0x79C0, L2 +0x835C, R2 +0x8360) | `src/xr/PadInject.h` |
+| InputNxHolder | `+0x19AD000` | RIP (60 uses) | `48 83 3D ?? ?? ?? ?? 00 74 ?? 32 C0` | 0 | holds the object whose +0xB0 is NxInput | `src/xr/PadInject.h` |
+| InputNxVtable | `+0x110F5A8` | RIP (2 uses) | `48 8D 05 ?? ?? ?? ?? 48 89 01 48 8D B9 90 05 00 00` | 0 | vtable of NxInputImpl | `src/xr/PadInject.h` |
+| InputStickCurveX | `+0x149E6A0` | RIP (7 uses) | `48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 0F C6 F6 55` | 0 | the x curve {-1, 1, 0, 255} | `src/xr/PadInject.h` |
+| InputStickCurveY | `+0x149E6B0` | RIP (7 uses) | `48 8D 0D ?? ?? ?? ?? 0F 28 CE F3 0F 2C D8` | 0 | the y curve {1, -1, 0, 255} (up is 0) | `src/xr/PadInject.h` |
+| InputKeyboardActive | `+0x149D218` | RIP (41 uses) | `80 3D ?? ?? ?? ?? 00 74 ?? 41 8B D4` | 0 | byte: the keyboard is the active device (column 4) | `src/xr/PadInject.h` |
+| InputGlyph | `+0x149D21C` | RIP (2 uses) | `48 8B CE 89 05 ?? ?? ?? ?? E8 ?? ?? ?? ??` | 3 | the last glyph family (2 Xbox One at start) | `src/xr/PadInject.h` |
+| InputXInputLoaded | `+0x19C7378` | RIP (11 uses) | `88 05 ?? ?? ?? ?? 48 83 C4 28 C3 32 C0` | 0 | byte: xinput1_4 (or 9_1_0) loaded | `src/xr/PadInject.h` |
+| InputXInputEnabled | `+0x149A95C` | RIP (4 uses) | `44 88 0D ?? ?? ?? ?? 41 B0 01 8B D5` | 0 | byte: XInput polled (off while an Xbox pad is on WGI) | `src/xr/PadInject.h` |
+| InputXInputGetState | `+0x19C7388` | RIP (3 uses) | `FF 15 ?? ?? ?? ?? 8B 4C 24 20 85 C0` | 0 | the game's XInputGetState pointer | `src/xr/PadInject.h` |
+| AddBloodAtFixedPos | `+0x586B80` | Direct | `48 8B C4 55 53 57 48 8D 68 B8 48 81 EC 30 01 00 00 0F 29 70 D8 0F 29 78 C8 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 00 48 8B F9 0F 28 FB 48 8D 4D 90 49 8B D8 0F 28 F1 E8 ?? ?? ?? ?? F3 0F 10 8D 88 00 00 00` | 0 | ADD_BLOOD_AT_FIXED_POS's worker (actor, amount, place*, radius, dir*, angle1, angle2, limit, fade, floor) | `src/game/Gash.h` |
+| AddBloodAtFixedPosNative | `+0xCFC9E0` | Direct | `48 83 EC 58 4C 8B C9 41 F6 C0 40 75 ??` | 0 | ADD_BLOOD_AT_FIXED_POS's native thunk (defaults: limit 1, floor -1/255) | `src/game/Gash.h` |
+| BloodHub | `+0x5874D0` | Direct | `40 53 55 56 48 83 EC 30 48 8B D9 49 8B F0` | 0 | a blood request on an actor's model [+0x2E8] and his attached things | `src/game/Gash.h` |
+| ModelBloodRequest | `+0x9D6B30` | Direct | `40 53 56 57 48 81 EC 00 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 A0 00 00 00` | 0 | a blood request on a model: amount, spot (at most 16 waiting, +0x700), level +0x714 | `src/game/Gash.h` |
+| ModelBloodRecord | `+0x9D8E80` | Direct | `40 53 56 57 48 83 EC 70 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 58` | 0 | a model's blood record [model + 0xA0 + mode * 8], made when missing | `src/game/Gash.h` |
+| TimeOfDayState | `+0x14AD970` | RIP (60 uses) | `48 8D 0D ?? ?? ?? ?? F3 44 0F 5E F0` | 0 | the time-of-day state: +0 the sun's override byte, +4 its hour, +0xE0 the clock (0..1) | `src/game/MushinNight.h` |
+| SunOverrideRead | `+0x65B3EE` | Direct | `80 3E 00 F3 0F 10 B6 E0 00 00 00 74 ??` | 0 | the sun's update: the override byte and hour (x 1/24), else the clock | `src/game/MushinNight.h` |
+| SetOverrideSunPos | `+0x996690` | Direct | `88 15 ?? ?? ?? ?? C3 CC CC CC CC CC CC CC CC CC 48 83 EC 28` | 0 | the handler SetOverrideSunPosition's worker: mov [state], dl | `src/game/MushinNight.h` |
+| OverrideSunTime | `+0x993820` | Direct | `F3 0F 11 0D ?? ?? ?? ?? C3 CC CC CC CC CC CC CC 40 53 48 83 EC 20 41 8B C0` | 0 | the handler OverrideSunTime's worker: movss [state+4], xmm1 | `src/game/MushinNight.h` |
+| SunUpdateCall | `+0x4C4E49` | code | **none:** no unique pattern within 96 bytes |  | the tick gives the sun's update (+0x65A800) the state | `src/game/MushinNight.h` |
+| GetHourOfDay | `+0x98BBA0` | code | **none:** no unique pattern within 96 bytes |  | the clock x 24 | `src/game/MushinNight.h` |
+| SkinPaletteBinder | `+0xAAD940` | Direct | `48 8B C4 55 41 55 48 8D A8 68 FF FF FF` | 0 | a skinned draw's palette binder (context, renderer, binding, extra, part, mesh, moving, origin): the probe's hook | `src/game/Headwear.h` |
+| SkinnedDrawEmptyA | `+0x647341` | Direct | `0F 84 ?? ?? ?? ?? 4C 3B E2 74 ?? 4D 8B C4` | 0 | a skinned draw list's je past an empty mesh (mesh +0x18 & 0xFFFFFF); context rbx, binding rcx, part r15, mesh r13 | `src/game/Headwear.h` |
+| SkinnedDrawEmptyB | `+0xAAFC74` | Direct | `0F 84 ?? ?? ?? ?? 48 3B D9 74 ?? 4C 8B C3` | 0 | the non-instanced draw's je past an empty mesh; context rsi, binding r13, part rdi, mesh rax | `src/game/Headwear.h` |
+| NonInstancedDraw | `+0xAAE0C0` | Direct | `48 89 5C 24 20 55 56 57 41 54 41 55 41 56 41 57 48 81 EC 60 04 00 00` | 0 | the non-instanced skinned draw (record +0x10 binding, +0x18 part) | `src/game/Headwear.h` |
+| RenderMainView | `+0x1EF0D40` | RIP (7 uses) | `72 ?? 48 8B 05 ?? ?? ?? ?? 0F 57 D2` | 2 | the main view's camera: a render context's +0x2A60 in the main view | `src/game/Headwear.h` |
+| RequestWarp | `+0x918350` | Direct | `48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 20 83 B9 A0 00 00 00 00` | 0 | RequestWarp(game, request, params): every warp (title_scene.txt's hook) | `src/game/TitleSceneGame.cpp` |
+| WarpForTitleWorld | `+0x50FB20` | Direct | `4C 8B DC 55 53 49 8D AB A8 FE FF FF` | 0 | the Ghost title's warp: world ghost_title (+0x1CF5280), no missions, flags 0x200303 | `src/game/TitleSceneGame.cpp` |
+| TitleWarpReturn | `+0x50FC9B` | Direct | `48 8B 4C 24 38 4C 8B B4 24 40 02 00 00` | 0 | WarpForTitleWorld's call of RequestWarp returns here | `src/game/TitleSceneGame.cpp` |
+| LegendsMenuWarp | `+0x864B30` | Direct | `40 55 41 57 48 8D AC 24 28 FE FF FF` | 0 | Legends' menu warp: world tsu, mission path m_lm_menu > t_menu, flags | 0x6622011 | `src/game/TitleSceneGame.cpp` |
+| WorldHashStore | `+0x59C275` | Direct | `48 89 83 C8 E9 01 00 48 8B 5C 24 30` | 0 | hook: rax = the loaded world's hash, stored at game+0x1E9C8 (IsTitleWorld reads it) | `src/game/TitleSceneGame.cpp` |
+| WarpSetState | `+0x91A3A0` | Direct | `4C 8B DC 55 56 41 57 49 8D 6B C8 48 81 EC 20 01 00 00 48 8B 05 ?? ?? ?? ??` | 0 | the warp's state setter (warp, state; +0x208): the probe's hook | `src/game/TitleSceneGame.cpp` |
+| AddMissionPath | `+0x923B70` | Direct | `48 89 5C 24 08 57 48 83 EC 20 48 81 C1 18 01 00 00` | 0 | adds a 0x38-byte mission path to a warp request's +0x118 list | `src/game/TitleSceneGame.cpp` |
+| TitleWorldName | `+0x1CF5280` | RIP (4 uses) | `48 8B 05 ?? ?? ?? ?? 83 38 00 74 ?? F0 FF 00 48 8B 4D 78` | 0 | the string ghost_title WarpForTitleWorld sends (the literal +0x112D2A8) | `src/game/TitleSceneGame.cpp` |
+| FullScreenFade | `+0x14AFF80` | RIP (9 uses) | `83 A3 28 02 00 00 BF 48 8D 0D ?? ?? ?? ??` | 7 | the full-screen fade, RGBA (alpha +0xC); the warp hands it to the fader | `src/game/TitleSceneGame.cpp` |
+| SkippableSceneSlot | `+0x34EE7E0` | RIP (7 uses) | `48 3B 35 ?? ?? ?? ?? 75 ?? 48 8B CE` | 0 | the current skippable scene (0: none), stored by its registration +0x9D3470 | `src/game/TitleSceneGame.cpp` |
+| SystemicClassId | `+0x815F00` | Direct | `B8 64 01 00 00 C3 CC CC CC CC CC CC` | 0 | CSystemicManager's class id (0x164) | `src/game/SystemicDump.h` |
+| SystemicPoolCtor | `+0x9F2070` | Direct | `40 57 48 83 EC 50 48 89 5C 24 60 48 8B F9` | 0 | a pool (0x10D0): kind +0x20, cap +0x28, masks +0x34/+0x38, live +0x1048..+0x1068 | `src/game/SystemicDump.h` |
+| SystemicPoolChooser | `+0x9F87E0` | Direct | `48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 44 8B 89 A0 01 00 00` | 0 | the round-robin pool chooser (+0x234, +0x1A0, +0x10C0 against the clock) | `src/game/SystemicDump.h` |
+| SystemicStateStep | `+0x9FE990` | Direct | `48 89 5C 24 18 55 56 57 41 54 41 56 48 83 EC 50` | 0 | the manager's state step (state +0x230) | `src/game/SystemicDump.h` |
+| SystemicSpawn | `+0x9FA9F0` | Direct | `40 53 55 56 57 41 57 48 81 EC A0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 90 00 00 00` | 0 | hook (log only): rcx the pool, rdx the 4x4 it spawns at, r8 the proxy's object | `src/game/SystemicDump.h` |
+| RoadNetwork | `+0x35059C0` | RIP (6 uses) | `4C 8B 25 ?? ?? ?? ?? 4C 8B F1 4D 85 E4` | 0 | pointer to the CRoadNetwork: data [+0x28], roads [+0x50] (0x50 each, count +0x58) | `src/game/SystemicDump.h` |
+| SpawnSiteList | `+0x34EEDC8` | RIP (7 uses) | `48 8B 05 ?? ?? ?? ?? 4C 8B 7C 24 30` | 0 | the spawn-site list's head (next +0x28; kinds at [node+8]+0x40) | `src/game/SystemicDump.h` |
+| TimeOfDay | `+0x180AF30` | RIP (1 uses) | `89 05 ?? ?? ?? ?? 0F 29 05 ?? ?? ?? ?? E8 ?? ?? ?? ??` | 0 | int TODP: 0 Morning, 1 Day, 2 Sunset, 3 Night | `src/game/SystemicDump.h` |
+| TaskGraph | `+0x33C9CF0` | RIP (60 uses) | `48 8D 0D ?? ?? ?? ?? 41 0F B7 56 32` | 0 | the task graph: tasks [+0x28], rows [+0x30], nodes [+0x38], states [+0x40], counts +0x50/+0x52 | `src/game/SystemicDump.h` |
+| TaskRows | `+0x33C9D20` | RIP (60 uses) | `48 8B 15 ?? ?? ?? ?? 44 8B 64 24 44` | 0 | the running rows (0x30 by word; the state +0x20, low 4 bits signed) | `src/game/SystemicDump.h` |
+| TaskRowState | `+0x764890` | Direct | `48 8B 81 08 01 00 00 48 85 C0 74 ?? 48 0F BF 40 08 48 8D 0C 40 48 8B 05 ?? ?? ?? ?? 48 03 C9 8B 44 C8 20` | 0 | a task runtime's state: [graph+0x30] + [owner+0x108]+8 * 0x30 + 0x20 | `src/game/SystemicDump.h` |
+| TaskMissionOf | `+0x6D0820` | Direct | `66 83 FA FF 74 ?? 48 8B 05 ?? ?? ?? ?? 48 0F BF CA` | 0 | a task word's mission: the nodes [graph+0x38] walked up to a type 0 | `src/game/SystemicDump.h` |
+| TaskGraphState | `+0x6CB490` | Direct | `48 0F BF 41 0A 48 8D 0C C0 48 8B 05 ?? ?? ?? ?? 48 03 C9 8B 44 C8 54` | 0 | a task's graph state: [graph+0x40] + slot * 0x90 + 0x54 | `src/game/SystemicDump.h` |
+| JinDamageJoin | `+0x854533` | Direct | `44 38 7C 24 68 0F 85 ?? ?? ?? ?? 41 0F 2F FD` | 0 | hook: r12 = r13 = Jin, xmm7 the health damage, xmm9 the block damage (after Defense) | `src/game/JinBuffs.h` |
+| StatGetter | `+0x8EB220` | Direct | `48 89 5C 24 08 57 48 83 EC 20 48 63 DA 48 8B F9 E8 ?? ?? ?? ?? F3 0F 10 84 9F A8 43 00 00` | 0 | a person's stat (person, id): [person + 0x43A8 + id*4] | `src/game/JinBuffs.h` |
+| StatGetterRead | `+0x8EB23E` | Direct | `F3 0F 10 84 9F A8 43 00 00 48 8B 5C 24 30` | 9 | hook: rdi the person, rbx the stat, xmm0 its value | `src/game/JinBuffs.h` |
+| ResolveGainJoin | `+0x8E2A41` | Direct | `F3 0F 10 93 A4 43 00 00 48 8B BC 24 90 00 00 00` | 0 | hook: rbx the hero, xmm6 the Resolve change (a gain above 0) | `src/game/JinBuffs.h` |
+| ParticleSpawn | `+0x5B4600` | Direct | `40 55 57 41 56 48 83 EC 30 33 FF 49 8B E9` | 0 | Spawn(out, owner, tag, effect, entity, joint, float4* offset): attached when an entity is given | `src/game/ChiHomuraGame.cpp` |
+| ParticleStop | `+0x5B9530` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 8B 71 28` | 0 | Stop(handle, float fade): ends a kept (looping) effect | `src/game/ChiHomuraGame.cpp` |
+| ParticleHandleRelease | `+0x7E0560` | Direct | `48 85 C9 74 ?? 48 8B 01 BA 01 00 00 00 48 FF 60 10` | 0 | a particle handle's destructor once its count (+8) is 0 | `src/game/ChiHomuraGame.cpp` |
+| ParticleLookup | `+0x5B54E0` | Direct | `48 89 5C 24 18 55 56 57 48 83 EC 20 4C 8B 1D ?? ?? ?? ??` | 0 | the library's binary search by 64-bit effect ID | `src/game/ChiHomuraGame.cpp` |
+| ParticleLibrary | `+0x20B6818` | RIP (17 uses) | `4C 8B 1D ?? ?? ?? ?? 48 8B E9 4D 85 DB` | 0 | the effect library: [+0x28] +0x50 entries (16 bytes, ID first), +0x58 count | `src/game/ChiHomuraGame.cpp` |
+| ParticleTriggerAt | `+0x5B5C70` | Direct | `48 89 5C 24 08 57 48 83 EC 50 4C 89 4C 24 30` | 0 | TriggerAt(owner, tag, effect, worldPos): a one-shot at a place (Mushin's breath) | `src/game/MushinWind.h` |
+| DamageFunction | `+0x694180` | Direct | `40 55 53 56 57 41 55 41 56 48 8D 6C 24 A8` | 0 | the damage function of people and Jin (target, hit): Chi-Homura's drain reads it | `src/game/HitLog.cpp` |
 
 ## The GoTFix patterns on this build
 
