@@ -120,6 +120,7 @@
 #include "game/ReinMount.h"
 #include "game/RoomFollow.h"
 #include "game/MushinLayers.h"
+#include "game/MushinStormGame.h"
 #include "game/RoomMove.h"
 #include "game/Sneak.h"
 #include "game/SneakNotice.h"
@@ -14223,6 +14224,8 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
     SteadyDiagnose(owner, set, cutscene);
     // Mushin's gust (mushin_wind.txt, MushinWind.h): the world's wind, while one runs.
     mushin::ApplyWind(set);
+    // Mushin's storm (mushin.txt's storm and bolts words, MushinStorm.h): the sky, the flashes.
+    mushin::ApplyStorm(set);
     const bool inEyes = cutscene && CutscenePovActive();
     if (steady::ForceEye(g_cutsceneDof.load(std::memory_order_relaxed), cutscene, inEyes)) {
         const steady::Applied eye = steady::ApplyPins(set, steady::kEyePins, steady::kEyePinCount);
@@ -16696,6 +16699,7 @@ void ControlThread() {
                 }
             }
             mushin::SetSettings(exists, text);
+            mushin::SetStormSettings(exists, text);  // its "storm" and "bolts" words
         }
         // mushin_wind.txt: the focus's gust of the game's wind and the breath (MushinWind.h);
         // on without it, "off" or its words on any line.
@@ -17969,6 +17973,7 @@ void Start(const std::wstring& moduleDir) {
     // Optional (MushinLayers.h): the systems' time steps that keep real time in Mushin's focus.
     // Each site's bytes are checked; they do nothing outside the focus.
     mushin::InstallLayers(reinterpret_cast<uintptr_t>(base));
+    mushin::InstallStorm(reinterpret_cast<uintptr_t>(base));
     // Optional (ViewNear.h): the near plane of the mod's views.
     if (std::memcmp(base + viewnear::kSetNearOffset, viewnear::kSetNearBytes,
                     sizeof(viewnear::kSetNearBytes)) == 0) {
