@@ -16461,16 +16461,20 @@ void ControlThread() {
             realhit::SetHitKind(kind);
         }
         {
-            // enemy_dodge.txt: "<chance> <cooldown ms> <rule type>"; empty: 0.6 1500 1 (the
-            // evade set; the old 4 or 5 still mean 1).
+            // enemy_dodge.txt: "<chance> <cooldown ms> <rule type> [sidestep]"; empty: 0.6 1500 1
+            // (the evade set; the old 4 or 5 still mean 1). The sidestep (2026-12-06) is on
+            // unless a fourth number 0 turns it off.
             float chance = 0.6f;
-            int cooldown = 1500, ruleType = 1;
+            int cooldown = 1500, ruleType = 1, sidestep = 1;
             std::ifstream file(g_dir + L"enemy_dodge.txt");
             const bool on = static_cast<bool>(file);
-            if (on) {
-                file >> chance >> cooldown >> ruleType;
+            if (on && file >> chance >> cooldown >> ruleType) {
+                int value = 1;
+                if (file >> value) {
+                    sidestep = value;
+                }
             }
-            enemydodge::Set(on, chance, cooldown, ruleType);
+            enemydodge::Set(on, chance, cooldown, ruleType, sidestep != 0);
         }
         {
             // enemy_defend.txt: real hits count toward the enemies' decision to defend (on with

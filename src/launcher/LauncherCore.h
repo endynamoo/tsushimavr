@@ -366,7 +366,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"fake_attack.txt", Kind::On, L"Enemies react to VR swings as to Jin's own attacks", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"fake_guard.txt", Kind::On, L"Enemies take VR swings in their paired reactions (guard, stagger)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"fake_events.txt", Kind::On, L"Enemies answer the end of each VR swing (they may raise their guard)", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Combat, L"enemy_dodge.txt", Kind::On, L"Enemies use their own evades against VR swings: chance, cooldown (ms), rule type", 0, {}, {}, {}, Rule::None, true, true, "1 1200 0\n"},
+        {Tab::Combat, L"enemy_dodge.txt", Kind::On, L"Enemies sidestep VR swings with their own dodge: chance, cooldown (ms), rule type, sidestep (1 or 0)", 0, {}, {}, {}, Rule::None, true, true, "1 1200 0\n"},
         {Tab::Combat, L"window_sparks.txt", Kind::On, L"Sparks in the game's window too (for recordings)", 0, {}, {}, {}, Rule::None, true, false},
         // The owner's view (2026-12-03, the alpha's settings are the owner's own): the head
         // anchor's fallback (where the view goes from the game's chase camera when Jin cannot

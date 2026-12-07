@@ -2179,6 +2179,51 @@ firing (`+0xA7DF39`). The game's melee hit adds its ability row's `+0x68` tag (`
 which `+0x8594A0` expands from the hit table (`[+0x34D81C0]+0x930`, also setting the amounts
 `+0xB0`/`+0xB8`); real hits had only the blade's tags. `enemy_defend.txt` adds it.
 
+## Enemy sidesteps: the AI movement controller's dodge (2026-12-06, static)
+
+For enemy_dodge.txt (`src/game/EnemyDodge.cpp`, `src/game/EnemySidestep.h`). The facts came from
+a clean-room spec of another mod's findings (facts only, no code); every address below was
+checked here against build v1053.9.1110.1020 with pefile and capstone, and the mod checks the
+same bytes and calls at startup ("dodge: sidestep: ... found" or "NOT as expected (name)").
+Not yet seen live.
+
+- **Why.** The old evades (the melee node's reaction rules, "Enemy evades" in EnemyDodge.h)
+  almost never played: in the ten game-folder logs of 2026-12-06 and bout 218, about 300
+  swings asked for one and 2 played ("evades (rule 0 ...)", one class-41 enemy). Nearly every
+  ask ended "his node had no reactions at all (its list was empty)".
+- **The controller.** `+0x88BF90` FindComponent(list, class) walks `list+0x50`, `+0x50`, ...
+  and returns the component whose vtable `+0x20` gives the class. The game calls it with
+  `[person+0x9C0]` and 0x21D in 25 places (e.g. `+0x691804`): the AI movement controller. Its
+  `+0x38` is the person, `+0x160` the movement asked for, `+0x168` when, `+0x170` ten action
+  slots (slot 0 the action the movement plays). Its functions are at `+0xB5xxxx`.
+- **The game's dodge step** is a step of class 10 and movement kind 7, built by `+0xA8DAD0`
+  (vtable `+0x122DF18`; `+0xB0` the movement, `+0xC0` a world direction, `+0xD0` a float and
+  `+0xE0` a vector the aim fills). Its start, slot 2, `+0xAA0250`, does:
+  1. `+0xB59050` MovementOfKind(ctrl, 7): from `[ctrl+0x38]+0x16C0`; 0 when he has none.
+  2. `+0xB5A320` Request(ctrl, movement, 1): stores it at `+0x160`, builds its actions into the
+     slots (`+0xB566C0`) and, unless the third argument is 1, starts them.
+  3. `+0xB5A790` Prepare(ctrl, 0): readies slot 0's action (`+0x9EF2E0` with a callback).
+  4. If the action's class (its vtable `+0x20`) is 0x13E or 0x13F: `+0xA2CCB0` Aim(action,
+     &way, &options (12 zero bytes), 0, &float, &vector). `+0xA2F010` takes `way` into his own
+     frame (rotation only, `andps` with the 16-byte-aligned vector) and scales its x and y by
+     the action definition's reach (`+0xE0` backward/left, `+0xF0` forward/right): a unit
+     world direction asks for the action's full reach that way.
+  5. `+0xB5A870` Start(ctrl): `+0x9EF590` on every slot's action, skipping those with flag
+     0x10 at action `+0x162`.
+  Another step (`+0xA9C9FF`, kind 0x16) does the same with `+0xB5A720` between 2 and 3.
+- **The pitfall** (the spec): his AI asks for its next movement (kind 20) about 15 ms later
+  through `+0xB5A320` (42 callers), and that replaces the dodge. The mod hooks `+0xB5A320`
+  and lets his AI's other requests wait while slot 0 is still the dodge's action, at most
+  1.5 s; held longer, the spec says, he can be left in a T-pose.
+- **The mod's checks:** the first bytes of the six functions, the dodge step's
+  `mov edx, 7` at `+0xAA02DC` and its class test at `+0xAA032B`, its five calls at
+  `+0xAA02E5`, `+0xAA0302`, `+0xAA030D`, `+0xAA0370`, `+0xAA0379`, and `+0x691815`'s call of
+  FindComponent with 0x21D. In the signature table: FindComponent, MovementOfKind,
+  MovementRequest, ActionAim, MovementStart and DodgeStepStart have patterns; MovementPrepare
+  has none (its body is not unique), so the call at `+0xAA030D` is its check.
+- **Not done:** the step turns him toward his target first (`+0xB514C0`, then `+0x6A00C0` and
+  `+0x93F5E0` with the yaw); the mod does not (he faces Jin already in a fight).
+
 ## Enemy awareness: the meter's fill (2026-12-05, static)
 
 Found for sneak.txt `notice` (docs/SNEAK.md, `src/game/SneakNotice.cpp`). Static only (pefile

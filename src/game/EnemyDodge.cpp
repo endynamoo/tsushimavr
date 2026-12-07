@@ -10,6 +10,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/EnemySidestep.h"
 
 namespace tsv::enemydodge {
 namespace {
@@ -58,6 +59,75 @@ constexpr int kMostFoes = 64;
 constexpr int kMostPending = 8;
 constexpr uint64_t kPendingMs = 300;        // a request his node does not run within is dropped
 
+// The sidestep (EnemySidestep.h): the game's own dodge through his AI movement controller.
+struct Check {
+    const char* name;
+    uintptr_t offset;
+    uint8_t size;
+    uint8_t bytes[24];
+};
+// Addresses of build v1053.9.1110.1020 (old v1053.9.0623.1807 in brackets), from a
+// clean-room spec, each checked here by its bytes and by the game's own dodge step calling
+// them in this order (static, 2026-12-06; RE-NOTES "Enemy sidesteps").
+// FindComponent(list, class) +0x88BF90 [+0x88BB20]: walks list +0x50, +0x50, ... and returns
+// the component whose vtable +0x20 gives `class`. The game calls it with [person + 0x9C0]
+// and 0x21D for the AI movement controller (25 places, e.g. +0x691804).
+constexpr Check kFindComponent{"FindComponent", 0x88BF90, 16, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x59, 0x50, 0x8B, 0xFA}};
+// MovementOfKind(ctrl, kind) +0xB59050 [+0xB58B60]: his movement entry of that kind
+// ([ctrl + 0x38] is the person; his +0x16C0 has the set), or 0. Kind 7: the dodge.
+constexpr Check kMovementOfKind{"MovementOfKind", 0xB59050, 19, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xF9, 0x8B, 0xDA, 0x48, 0x8B, 0x49, 0x38}};
+// Request(ctrl, movement, 1) +0xB5A320 [+0xB59E30]: stores the movement at ctrl +0x160, builds
+// its actions into ctrl +0x170 (ten slots) and, unless the third argument is 1, starts them.
+// His AI calls it for every movement (42 places), so it is also where his other requests
+// wait while his dodge runs (the hold).
+constexpr Check kRequest{"Request", 0xB5A320, 17, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0x91, 0x60, 0x01, 0x00, 0x00}};
+// Prepare(ctrl, slot) +0xB5A790 [+0xB5A2A0]: readies the action in slot (+0x170 + 8 * slot).
+constexpr Check kPrepare{"Prepare", 0xB5A790, 15, {0x48, 0x83, 0xEC, 0x78, 0x48, 0x63, 0xC2, 0x4C, 0x8B, 0x94, 0xC1, 0x70, 0x01, 0x00, 0x00}};
+// Aim(action, &way, &options, 0, &out float, &out place) +0xA2CCB0 [+0xA2C7C0]: turns a
+// moving action toward `way`, a world direction (16 bytes, aligned) that +0xA2F010 takes into
+// his own frame (rotation only) and scales by the action's reach (its definition +0xE0 and
+// +0xF0), so a unit vector asks for the action's full reach that way.
+constexpr Check kAim{"Aim", 0xA2CCB0, 14, {0x40, 0x53, 0x55, 0x56, 0x57, 0x41, 0x56, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00}};
+// Start(ctrl) +0xB5A870 [+0xB5A380]: starts every action in his ten slots.
+constexpr Check kStart{"Start", 0xB5A870, 24, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0xBB, 0x01, 0x00, 0x00, 0x00, 0x48, 0x8D, 0xB9, 0x70}};
+// The game's own dodge step, +0xAA0250 (vtable +0x122DF18 slot 2; built by
+// +0xA8DAD0 as a step of class 10, kind 7): `mov rcx, [rbx+0x10]; mov edx, 7; call` the
+// lookup at +0xAA02DC, then the request, prepare, the class test (0x13E or 0x13F), aim and
+// start at these places. If the game still does exactly this, so may the mod.
+constexpr Check kDodgeStep{"DodgeStep", 0xAA02DC, 10, {0x48, 0x8B, 0x4B, 0x10, 0xBA, 0x07, 0x00, 0x00, 0x00, 0xE8}};
+constexpr Check kDodgeClassTest{"DodgeClassTest", 0xAA032B, 9, {0x05, 0xC2, 0xFE, 0xFF, 0xFF, 0x83, 0xF8, 0x01, 0x77}};
+// A place that finds the controller: mov rcx, [rcx+0x9C0] ... mov edx, 0x21D; call.
+constexpr Check kFindsController{"FindsController", 0x691804, 18, {0x48, 0x8B, 0x89, 0xC0, 0x09, 0x00, 0x00, 0x48, 0x85, 0xC9, 0x74, 0x1B, 0xBA, 0x1D, 0x02, 0x00, 0x00, 0xE8}};
+struct CallSite {
+    uintptr_t call;    // an E8 call in the game's dodge step
+    uintptr_t target;  // where it must go
+};
+constexpr CallSite kDodgeCalls[] = {
+    {0xAA02E5, 0xB59050}, {0xAA0302, 0xB5A320}, {0xAA030D, 0xB5A790},
+    {0xAA0370, 0xA2CCB0}, {0xAA0379, 0xB5A870}, {0x691815, 0x88BF90},
+};
+constexpr uintptr_t kPersonComponents = 0x9C0;  // the list FindComponent walks
+constexpr int kControllerClass = 0x21D;
+constexpr uintptr_t kControllerPerson = 0x38;
+constexpr uintptr_t kControllerAction = 0x170;  // slot 0: the action his movement plays
+constexpr int kDodgeKind = 7;
+constexpr int kAimedClassFirst = 0x13E;         // actions that can be aimed: 0x13E, 0x13F
+constexpr uintptr_t kPersonComp = 0x9C8;        // his melee component
+constexpr uintptr_t kCompMoveState = 0x500;     // -1: not attacking
+constexpr uintptr_t kCompPairState = 0x10B0;    // -1: in no reaction
+constexpr uintptr_t kPersonDead = 0x3DFC;
+constexpr uintptr_t kPersonFront = 0x150;       // his matrix's first row: his front
+constexpr uintptr_t kPersonPlace = 0x180;
+
+using FindComponentFn = uintptr_t (*)(uintptr_t list, int cls);
+using MovementOfKindFn = uintptr_t (*)(uintptr_t ctrl, int kind);
+using RequestFn = uintptr_t (*)(uintptr_t ctrl, uintptr_t movement, int dontStart);
+using PrepareFn = void (*)(uintptr_t ctrl, int slot);
+using AimFn = void (*)(uintptr_t action, const float* way, const void* options, uintptr_t zero,
+                       float* outFloat, float* outPlace);
+using StartFn = void (*)(uintptr_t ctrl);
+using ClassFn = int (*)(uintptr_t object);
+
 using EvadeTowardFn = bool (*)(uintptr_t node, uintptr_t gadget, uint64_t key, uint64_t key2,
                                float yaw, float tolerance);
 using PositionFn = const float* (*)(uintptr_t entity, float* out);
@@ -69,6 +139,12 @@ std::atomic<bool> g_on{false};
 std::atomic<float> g_chance{0.6f};
 std::atomic<int> g_cooldown{1500};
 std::atomic<int> g_ruleType{1};
+std::atomic<bool> g_sidestepOn{true};
+bool g_stepReady = false;
+safetyhook::InlineHook g_requestHook;
+std::mutex g_holdLock;
+sidestep::Holds g_holds;
+std::atomic<int> g_holdCount{0};
 
 std::mutex g_lock;
 struct Foe {
@@ -107,6 +183,9 @@ struct Pending {
     int rules = 0;      // of them, of the rule type asked for
     int directions = 0; // tried, in all
     uintptr_t set = 0;  // the node's evade set (+0x320), last seen, or 0
+    bool step = false;  // a sidestep first (EnemySidestep.h)
+    float way[2] = {};  // its direction, x and y
+    float degrees = 0;  // from straight back (away from Jin), for the log
 };
 Pending g_pending[kMostPending];
 std::atomic<int> g_pendingCount{0};
@@ -301,6 +380,167 @@ Foe* Slot(uintptr_t person) {
     return slot;
 }
 
+// The sidestep (EnemySidestep.h). Every call into the game is guarded: a fault reads as "did
+// not play", and the evade rules are tried instead, as before.
+uintptr_t FindController(uintptr_t person) {
+    uintptr_t list = 0;
+    if (!ReadValue(person + kPersonComponents, &list) || list < 0x10000) {
+        return 0;
+    }
+    const auto find = reinterpret_cast<FindComponentFn>(g_base + kFindComponent.offset);
+    __try {
+        return find(list, kControllerClass);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+uintptr_t DodgeMovement(uintptr_t ctrl) {
+    const auto movementOfKind = reinterpret_cast<MovementOfKindFn>(g_base + kMovementOfKind.offset);
+    __try {
+        return movementOfKind(ctrl, kDodgeKind);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+struct Played {
+    uintptr_t action = 0;  // his controller's +0x170 after the request
+    int actionClass = -1;
+    bool aimed = false;
+    float aimFloat = 0.0f;  // what the aim gave back (the step keeps it at +0xD0)
+    float aimPlace[4] = {};  // and its vector (the step's +0xE0)
+};
+
+// As the game's dodge step does (+0xAA02DC to +0xAA0384), with `way` for its direction.
+bool PlayDodge(uintptr_t ctrl, uintptr_t movement, const float way[2], Played* out) {
+    const auto request = g_requestHook.original<RequestFn>();
+    const auto prepare = reinterpret_cast<PrepareFn>(g_base + kPrepare.offset);
+    const auto aim = reinterpret_cast<AimFn>(g_base + kAim.offset);
+    const auto start = reinterpret_cast<StartFn>(g_base + kStart.offset);
+    alignas(16) float direction[4] = {way[0], way[1], 0.0f, 0.0f};
+    alignas(16) uint8_t options[32] = {};  // the step passes 12 zero bytes
+    alignas(16) float place[4] = {};
+    float value = 0.0f;
+    if (!request) {
+        return false;
+    }
+    __try {
+        request(ctrl, movement, 1);
+        prepare(ctrl, 0);
+        const uintptr_t action = *reinterpret_cast<const uintptr_t*>(ctrl + kControllerAction);
+        out->action = action;
+        if (action) {
+            const uintptr_t vtable = *reinterpret_cast<const uintptr_t*>(action);
+            out->actionClass = reinterpret_cast<ClassFn>(*reinterpret_cast<const uintptr_t*>(vtable + 0x20))(action);
+            if (out->actionClass == kAimedClassFirst || out->actionClass == kAimedClassFirst + 1) {
+                aim(action, direction, options, 0, &value, place);
+                out->aimed = true;
+                out->aimFloat = value;
+                std::memcpy(out->aimPlace, place, sizeof(place));
+            }
+        }
+        start(ctrl);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void UpdateHoldCount() { g_holdCount.store(g_holds.Count()); }
+
+// g_holdLock held.
+void Release(sidestep::Holds::Entry* e, const char* why, uint64_t age) {
+    static int logged = 0;
+    if (logged++ < 80) {
+        Log("sidestep: %llX's dodge ran %llu ms (%s); %d request(s) of his AI waited meanwhile",
+            static_cast<unsigned long long>(e->person), static_cast<unsigned long long>(age), why,
+            e->held);
+    }
+    g_holds.Remove(e);
+    UpdateHoldCount();
+}
+
+// Whether his AI's request waits (EnemySidestep.h, the pitfall).
+bool HoldRequest(uintptr_t ctrl, uintptr_t movement) {
+    uintptr_t now = 0;
+    ReadValue(ctrl + kControllerAction, &now);
+    std::lock_guard lock(g_holdLock);
+    sidestep::Holds::Entry* e = g_holds.Find(ctrl);
+    if (!e) {
+        return false;
+    }
+    const uint64_t age = GetTickCount64() - e->since;
+    const bool ours = movement == e->movement;
+    if (sidestep::Hold(e->action, now, ours, age)) {
+        ++e->held;
+        return true;
+    }
+    if (!ours || now != e->action || age >= sidestep::kHoldMs) {
+        Release(e, now != e->action ? "it ended" : "the time was up", age);
+    }
+    return false;
+}
+
+// The controller's request (+0xB5A320), hooked: his AI's requests wait while his dodge runs.
+uintptr_t OnRequest(uintptr_t ctrl, uintptr_t movement, int dontStart) {
+    if (g_holdCount.load(std::memory_order_relaxed) > 0 && HoldRequest(ctrl, movement)) {
+        return 0;
+    }
+    return g_requestHook.unsafe_call<uintptr_t>(ctrl, movement, dontStart);
+}
+
+// Holds whose controller asked nothing more (he died, or his AI is quiet) end by the clock.
+void ExpireHolds(uint64_t tick) {
+    if (g_holdCount.load(std::memory_order_relaxed) == 0) {
+        return;
+    }
+    std::lock_guard lock(g_holdLock);
+    for (auto& e : g_holds.entries) {
+        if (e.ctrl && tick - e.since >= sidestep::kHoldMs) {
+            Release(&e, "the time was up, no request of his AI came", tick - e.since);
+        }
+    }
+}
+
+enum class Step { Played, Busy, NoController, NoDodge, Failed };
+const char* StepText(Step s) {
+    switch (s) {
+        case Step::Played: return "played";
+        case Step::Busy: return "he began to attack or to react first";
+        case Step::NoController: return "he has no AI movement controller (component 0x21D)";
+        case Step::NoDodge: return "his controller has no dodge (movement kind 7)";
+        case Step::Failed: return "the game's dodge calls failed";
+    }
+    return "?";
+}
+
+Step Sidestep(uintptr_t person, const float way[2], Played* played) {
+    uintptr_t comp = 0;
+    int moveState = -1, pairState = -1;
+    if (ReadValue(person + kPersonComp, &comp) && comp >= 0x10000 &&
+        (!ReadValue(comp + kCompMoveState, &moveState) || moveState != -1 ||
+         !ReadValue(comp + kCompPairState, &pairState) || pairState != -1)) {
+        return Step::Busy;
+    }
+    const uintptr_t ctrl = FindController(person);
+    uintptr_t owner = 0;
+    if (!ctrl || !ReadValue(ctrl + kControllerPerson, &owner) || owner != person) {
+        return Step::NoController;
+    }
+    const uintptr_t movement = DodgeMovement(ctrl);
+    if (!movement) {
+        return Step::NoDodge;
+    }
+    if (!PlayDodge(ctrl, movement, way, played) || !played->action) {
+        return Step::Failed;
+    }
+    std::lock_guard lock(g_holdLock);
+    g_holds.Add(ctrl, person, played->action, movement, GetTickCount64());
+    UpdateHoldCount();
+    return Step::Played;
+}
+
 std::atomic<NodeWatcher> g_watcher{nullptr};
 
 // The node's reaction update, at its entry (rcx: the node).
@@ -308,6 +548,8 @@ void OnReactions(SafetyHookContext& ctx) {
     if (const NodeWatcher watcher = g_watcher.load(std::memory_order_relaxed)) {
         watcher(ctx.rcx);
     }
+    const uint64_t tick = GetTickCount64();
+    ExpireHolds(tick);
     if (g_pendingCount.load(std::memory_order_relaxed) == 0) {
         return;
     }
@@ -316,7 +558,8 @@ void OnReactions(SafetyHookContext& ctx) {
     if (!ReadValue(node + kNodePerson, &person) || !person) {
         return;
     }
-    const uint64_t tick = GetTickCount64();
+    bool step = false;
+    float way[2] = {}, degrees = 0.0f;
     {
         std::lock_guard lock(g_lock);
         for (auto& p : g_pending) {
@@ -347,11 +590,51 @@ void OnReactions(SafetyHookContext& ctx) {
             }
             if (p.person == person) {
                 jin = p.jin;
+                step = p.step;
+                way[0] = p.way[0];
+                way[1] = p.way[1];
+                degrees = p.degrees;
             }
         }
     }
     if (!jin) {
         return;
+    }
+    if (step) {
+        Played played;
+        const Step result = g_stepReady ? Sidestep(person, way, &played) : Step::Failed;
+        std::lock_guard lock(g_lock);
+        Pending* mine = nullptr;
+        for (auto& p : g_pending) {
+            if (p.person == person) {
+                mine = &p;
+            }
+        }
+        static int logged = 0;
+        if (result == Step::Played) {
+            Slot(person)->last = tick;
+            if (logged++ < 80) {
+                Log("sidestep: %llX sidesteps %s (%.0f degrees from straight back), action class "
+                    "0x%X, %s (%.2f; %.0f %.0f %.0f)",
+                    static_cast<unsigned long long>(person), sidestep::Words(degrees), degrees,
+                    static_cast<unsigned>(played.actionClass),
+                    played.aimed ? "aimed" : "NOT aimed (not a class 0x13E/0x13F action)",
+                    played.aimFloat, played.aimPlace[0], played.aimPlace[1], played.aimPlace[2]);
+            }
+        } else if (logged++ < 80) {
+            Log("sidestep: %llX: %s; %s", static_cast<unsigned long long>(person), StepText(result),
+                result == Step::Busy ? "no evade either" : "his evade rules instead");
+        }
+        if (result == Step::Played || result == Step::Busy) {
+            if (mine) {
+                *mine = Pending{};
+                g_pendingCount.fetch_sub(1);
+            }
+            return;
+        }
+        if (mine) {
+            mine->step = false;  // the evade rules, now and in his next updates
+        }
     }
     int rules = 0, tries = 0, listed = 0;
     Why why = Why::None;
@@ -394,27 +677,65 @@ void Install(uintptr_t base) {
     g_ready = static_cast<bool>(g_hook);
     Log("dodge: the game's evade code %s",
         g_ready ? "found" : "NOT as expected: enemy_dodge.txt does nothing");
+    // The sidestep: its functions' first bytes, the game's dodge step calling them in order,
+    // and a place that finds the controller as the mod does.
+    const char* wrong = nullptr;
+    for (const Check* c : {&kFindComponent, &kMovementOfKind, &kRequest, &kPrepare, &kAim, &kStart,
+                           &kDodgeStep, &kDodgeClassTest, &kFindsController}) {
+        if (!wrong && std::memcmp(reinterpret_cast<const void*>(base + c->offset), c->bytes, c->size) != 0) {
+            wrong = c->name;
+        }
+    }
+    for (const CallSite& c : kDodgeCalls) {
+        int32_t rel = 0;
+        std::memcpy(&rel, reinterpret_cast<const void*>(base + c.call + 1), sizeof(rel));
+        if (!wrong && (*reinterpret_cast<const uint8_t*>(base + c.call) != 0xE8 ||
+                       c.call + 5 + static_cast<intptr_t>(rel) != c.target)) {
+            wrong = "a call of the game's dodge step";
+        }
+    }
+    if (g_ready && !wrong) {
+        g_requestHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kRequest.offset),
+                                                  reinterpret_cast<void*>(&OnRequest));
+    }
+    g_stepReady = g_ready && static_cast<bool>(g_requestHook);
+    if (g_stepReady) {
+        Log("dodge: sidestep: the game's dodge movement found (his AI movement controller, "
+            "component 0x21D, movement kind 7; as the game's dodge step +0xAA0250 plays it)");
+    } else {
+        Log("dodge: sidestep: the game's dodge movement NOT as expected (%s): the evade rules only",
+            wrong ? wrong : (g_ready ? "the hook on its request" : "the evade code"));
+    }
 }
 
 void Remove() {
     g_ready = false;
+    g_stepReady = false;
     g_hook = {};
+    g_requestHook = {};
+    std::lock_guard lock(g_holdLock);
+    g_holds = sidestep::Holds{};
+    UpdateHoldCount();
 }
 
-void Set(bool on, float chance, int cooldownMs, int ruleType) {
+void Set(bool on, float chance, int cooldownMs, int ruleType, bool sidestep) {
     chance = chance < 0.0f ? 0.0f : (chance > 1.0f ? 1.0f : chance);
     cooldownMs = cooldownMs < 0 ? 0 : cooldownMs;
     // 1 the evade set (also the old 4 or 5), or 0. Not 2: those rules play on another gadget
     // (+0xA884BE: +0xB16A40(comp, 0x3A)), which this class does not look up.
     ruleType = ruleType == 0 ? 0 : 1;
     const bool was = g_on.exchange(on);
-    const bool changed = g_chance.exchange(chance) != chance ||
-                         g_cooldown.exchange(cooldownMs) != cooldownMs ||
-                         g_ruleType.exchange(ruleType) != ruleType;
+    // Not || : every exchange must run.
+    const bool changedChance = g_chance.exchange(chance) != chance;
+    const bool changedCooldown = g_cooldown.exchange(cooldownMs) != cooldownMs;
+    const bool changedRules = g_ruleType.exchange(ruleType) != ruleType;
+    const bool changedStep = g_sidestepOn.exchange(sidestep) != sidestep;
+    const bool changed = changedChance || changedCooldown || changedRules || changedStep;
     if (was != on || (on && changed)) {
         Log("dodge: enemy_dodge.txt: %s (chance %.2f a swing, cooldown %d ms an enemy, rules of "
-            "type %d)",
-            on ? "ON" : "off", chance, cooldownMs, ruleType);
+            "type %d, sidestep %s)",
+            on ? "ON" : "off", chance, cooldownMs, ruleType,
+            !sidestep ? "off" : (g_stepReady ? "on" : "on but NOT available"));
     }
 }
 
@@ -423,17 +744,57 @@ bool On() { return g_on.load(std::memory_order_relaxed) && g_ready; }
 void SetNodeWatcher(NodeWatcher watcher) { g_watcher.store(watcher); }
 bool NodeWatchReady() { return g_ready; }
 
-bool OnSwing(uintptr_t foe, uintptr_t /*holder*/, uintptr_t jin, int /*kind*/) {
+bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int /*kind*/, const float* tip,
+             const float* velocity) {
     if (!On() || !foe || !jin) {
         return false;
     }
+    bool step = g_stepReady && g_sidestepOn.load(std::memory_order_relaxed);
+    sidestep::Foe f;
+    float him[3] = {}, at[3] = {}, front[3] = {};
+    if (step) {
+        if (holder >= 0x10000) {
+            ReadValue(holder + kCompMoveState, &f.moveState);
+            ReadValue(holder + kCompPairState, &f.pairState);
+        }
+        ReadValue(foe + kPersonDead, &f.dead);
+        step = Read(foe + kPersonPlace, him, sizeof(him)) && Read(jin + kPersonPlace, at, sizeof(at));
+        if (Read(foe + kPersonFront, front, sizeof(front))) {
+            f.front[0] = front[0];
+            f.front[1] = front[1];
+        }
+        f.toJin[0] = at[0] - him[0];
+        f.toJin[1] = at[1] - him[1];
+    }
     std::lock_guard lock(g_lock);
     const uint64_t tick = GetTickCount64();
-    if (tick - Slot(foe)->last < static_cast<uint64_t>(g_cooldown.load())) {
-        return false;
-    }
-    if (Roll() >= g_chance.load()) {
-        return false;
+    float way[2] = {}, degrees = 0.0f;
+    if (step) {
+        const sidestep::Gate gate = sidestep::Decide(
+            f, tick - Slot(foe)->last, static_cast<uint64_t>(g_cooldown.load()), Roll(),
+            g_chance.load());
+        if (gate != sidestep::Gate::Go) {
+            static int logged = 0;
+            if (gate != sidestep::Gate::Cooldown && logged++ < 80) {
+                Log("sidestep: %llX does not sidestep: %s", static_cast<unsigned long long>(foe),
+                    sidestep::GateText(gate));
+            }
+            return false;
+        }
+        const float still[2] = {0.0f, 0.0f};
+        const float tip2[2] = {tip ? tip[0] : at[0], tip ? tip[1] : at[1]};
+        const float velocity2[2] = {velocity ? velocity[0] : still[0], velocity ? velocity[1] : still[1]};
+        step = sidestep::Away(tip2, velocity2, him, at, Roll() < 0.5f, way);
+        if (step) {
+            degrees = sidestep::DegreesFromBack(way, him, at);
+        }
+    } else {
+        if (tick - Slot(foe)->last < static_cast<uint64_t>(g_cooldown.load())) {
+            return false;
+        }
+        if (Roll() >= g_chance.load()) {
+            return false;
+        }
     }
     Pending* slot = &g_pending[0];
     for (auto& p : g_pending) {
@@ -449,10 +810,20 @@ bool OnSwing(uintptr_t foe, uintptr_t /*holder*/, uintptr_t jin, int /*kind*/) {
         g_pendingCount.fetch_add(1);
     }
     *slot = Pending{foe, jin, tick};
+    slot->step = step;
+    slot->way[0] = way[0];
+    slot->way[1] = way[1];
+    slot->degrees = degrees;
     static int logged = 0;
     if (logged++ < 80) {
-        Log("dodge: %llX is asked to evade (his melee reaction update fires it)",
-            static_cast<unsigned long long>(foe));
+        if (step) {
+            Log("dodge: %llX is asked to sidestep %s (%.0f degrees from straight back; his melee "
+                "reaction update fires it)",
+                static_cast<unsigned long long>(foe), sidestep::Words(degrees), degrees);
+        } else {
+            Log("dodge: %llX is asked to evade (his melee reaction update fires it)",
+                static_cast<unsigned long long>(foe));
+        }
     }
     return true;
 }

@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**178 of 191** offsets have a unique pattern.
+**184 of 198** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -215,6 +215,13 @@ globals, tables and vtables).
 | SequenceFinish | `+0xA22CC0` | Direct | `4C 8B DC 55 41 56 41 57 49 8D 6B B8` | 0 | (resource, mask, seq): follows the states from the first segment | `src/game/EnemyReactionGame.cpp` |
 | SegmentAppendTiming | `+0xA23290` | Direct | `4D 8D 6E 04 F3 45 0F 11 86 88 00 00 00` | 4 | the game appending a segment: its fields are checked byte for byte | `src/game/EnemyReactionGame.cpp` |
 | DefaultTiming | `+0x34EF600` | RIP (9 uses) | `48 8D 35 ?? ?? ?? ?? 4C 89 44 24 40` | 0 | a segment's timing entry when the resource has no table | `src/game/EnemyReactionGame.cpp` |
+| FindComponent | `+0x88BF90` | Direct | `48 89 5C 24 08 57 48 83 EC 20 48 8B 59 50 8B FA` | 0 | a component by its class (list = [person + 0x9C0]; 0x21D the AI movement controller) | `src/game/EnemyDodge.cpp` |
+| MovementOfKind | `+0xB59050` | Direct | `48 89 5C 24 08 57 48 83 EC 20 48 8B F9 8B DA 48 8B 49 38` | 0 | the controller's movement of a kind (7 the dodge), or 0 | `src/game/EnemyDodge.cpp` |
+| MovementRequest | `+0xB5A320` | Direct | `48 89 5C 24 10 57 48 83 EC 20 48 89 91 60 01 00 00` | 0 | asks the controller for a movement (1: build its actions, do not start them); hooked: the hold | `src/game/EnemyDodge.cpp` |
+| MovementPrepare | `+0xB5A790` | code | **none:** no unique pattern within 96 bytes |  | readies the action in a slot of the controller (+0x170 + 8 * slot) | `src/game/EnemyDodge.cpp` |
+| ActionAim | `+0xA2CCB0` | Direct | `40 53 55 56 57 41 56 48 81 EC 80 00 00 00 0F 29 74 24 70` | 0 | turns a moving action (class 0x13E or 0x13F) toward a world direction | `src/game/EnemyDodge.cpp` |
+| MovementStart | `+0xB5A870` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 BB 01 00 00 00` | 0 | starts the actions in the controller's ten slots | `src/game/EnemyDodge.cpp` |
+| DodgeStepStart | `+0xAA0250` | Direct | `48 89 5C 24 10 57 48 83 EC 70 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 50` | 0 | the game's dodge step (vtable +0x122DF18 slot 2): the five calls above in order | `docs/RE-NOTES.md` |
 
 ## The GoTFix patterns on this build
 

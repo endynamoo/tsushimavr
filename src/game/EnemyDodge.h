@@ -25,6 +25,11 @@
 // his node for kPendingMs, and its line says why it did not play ("his node had no reactions
 // at all", "none of the rule type", "no direction had room") and whether an evade set was
 // chosen, so the next bout shows which enemies can evade at all.
+//
+// 2026-12-06: those evades still almost never played (about 300 asked in the logs of the day,
+// 2 played: the node's list was empty). A swing now plays the game's own dodge through the
+// enemy's AI movement controller instead (EnemySidestep.h), away from the blade's path, and
+// falls back to the evade rules only when he has no such dodge.
 
 #include <cstdint>
 
@@ -33,13 +38,17 @@ namespace tsv::enemydodge {
 // base: the game's image. If any of the game's code is not as expected, nothing is hooked.
 void Install(uintptr_t base);
 void Remove();
-// enemy_dodge.txt: "<chance 0..1> <cooldown ms> <rule type>"; no file: off. The rule type is 1
-// (the evade set; the old values 4 and 5 mean 1), or 0 for the node's type-0 reaction rules.
-void Set(bool on, float chance, int cooldownMs, int ruleType);
+// enemy_dodge.txt: "<chance 0..1> <cooldown ms> <rule type> [sidestep]"; no file: off. The rule
+// type is 1 (the evade set; the old values 4 and 5 mean 1), or 0 for the node's type-0
+// reaction rules. sidestep: 1 (or left out) plays the game's dodge movement first, 0 the
+// evade rules only, as before 2026-12-06.
+void Set(bool on, float chance, int cooldownMs, int ruleType, bool sidestep);
 bool On();
 // Jin's VR swing starts at this enemy (foe: the person; holder: his combat component).
-// kind: unused (0 one hand, 3 two hands). True if an evade was asked for.
-bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int kind);
+// kind: unused (0 one hand, 3 two hands). tip, velocity: the blade's tip (cm) and its
+// velocity (cm/s) in the world, or nullptr. True if an evade was asked for.
+bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int kind, const float* tip,
+             const float* velocity);
 // Each update of an enemy melee node's reactions (+0xA87C00, the game's thread), before the
 // game reads the node's list: `watcher(node)`. One watcher (enemy_defend.txt, EnemyDefend.cpp);
 // nullptr removes it. NodeWatchReady: the hook is in (the game's code was as expected).

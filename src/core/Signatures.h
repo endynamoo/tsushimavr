@@ -205,6 +205,12 @@ inline constexpr Signature kSignatures[] = {
     {"SequenceFinish", 0xA22CC0, "4C 8B DC 55 41 56 41 57 49 8D 6B B8", 0, Resolve::Direct, 0, 0},
     {"SegmentAppendTiming", 0xA23290, "4D 8D 6E 04 F3 45 0F 11 86 88 00 00 00", 4, Resolve::Direct, 0, 0},
     {"DefaultTiming", 0x34EF600, "48 8D 35 ?? ?? ?? ?? 4C 89 44 24 40", 0, Resolve::RipRelative, 3, 7},
+    {"FindComponent", 0x88BF90, "48 89 5C 24 08 57 48 83 EC 20 48 8B 59 50 8B FA", 0, Resolve::Direct, 0, 0},
+    {"MovementOfKind", 0xB59050, "48 89 5C 24 08 57 48 83 EC 20 48 8B F9 8B DA 48 8B 49 38", 0, Resolve::Direct, 0, 0},
+    {"MovementRequest", 0xB5A320, "48 89 5C 24 10 57 48 83 EC 20 48 89 91 60 01 00 00", 0, Resolve::Direct, 0, 0},
+    {"ActionAim", 0xA2CCB0, "40 53 55 56 57 41 56 48 81 EC 80 00 00 00 0F 29 74 24 70", 0, Resolve::Direct, 0, 0},
+    {"MovementStart", 0xB5A870, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 BB 01 00 00 00", 0, Resolve::Direct, 0, 0},
+    {"DodgeStepStart", 0xAA0250, "48 89 5C 24 10 57 48 83 EC 70 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 50", 0, Resolve::Direct, 0, 0},
 };
 
 }  // namespace tsv::sigs

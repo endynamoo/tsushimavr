@@ -218,3 +218,11 @@ SyncTagOf             0xB3DAB0  code  src/game/EnemyReactionGame.cpp  (state, ki
 SequenceFinish        0xA22CC0  code  src/game/EnemyReactionGame.cpp  (resource, mask, seq): follows the states from the first segment
 SegmentAppendTiming   0xA23290  code  src/game/EnemyReactionGame.cpp  the game appending a segment: its fields are checked byte for byte
 DefaultTiming         0x34EF600 data  src/game/EnemyReactionGame.cpp  a segment's timing entry when the resource has no table
+# Enemy sidesteps (enemy_dodge.txt; the game's own dodge through his AI movement controller, 2026-12-06)
+FindComponent         0x88BF90  code  src/game/EnemyDodge.cpp   a component by its class (list = [person + 0x9C0]; 0x21D the AI movement controller)
+MovementOfKind        0xB59050  code  src/game/EnemyDodge.cpp   the controller's movement of a kind (7 the dodge), or 0
+MovementRequest       0xB5A320  code  src/game/EnemyDodge.cpp   asks the controller for a movement (1: build its actions, do not start them); hooked: the hold
+MovementPrepare       0xB5A790  code  src/game/EnemyDodge.cpp   readies the action in a slot of the controller (+0x170 + 8 * slot)
+ActionAim             0xA2CCB0  code  src/game/EnemyDodge.cpp   turns a moving action (class 0x13E or 0x13F) toward a world direction
+MovementStart         0xB5A870  code  src/game/EnemyDodge.cpp   starts the actions in the controller's ten slots
+DodgeStepStart        0xAA0250  code  docs/RE-NOTES.md          the game's dodge step (vtable +0x122DF18 slot 2): the five calls above in order
