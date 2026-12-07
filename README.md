@@ -4,13 +4,21 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.420** · Total working hours: **99** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.422** · Total working hours: **99** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+
+> ### 🔀 Looking for VR in the original Ghost of Tsushima? Use GoTVR.
+>
+> **[GoTVR by YouBungy](https://github.com/YouBungy/GhostofTsushimaVR)** is a 6DoF, motion-controlled VR mod for Ghost of Tsushima: Director's Cut. It covers the game you know: the story, the open world and the combat, in VR. **If you want to play vanilla Ghost of Tsushima in VR, that's the mod for you.** Go give it a star and support it. Their README credits our collision code, and we're glad to share it.
+>
+> **This project goes in a different direction: it's a total conversion.** We're building a fan-made **"1.5" expansion** on top of Ghost of Tsushima. We take content from the **Legends** mode (its enemies, classes and gear) and use it to build a **new single-player experience**, with new VR gesture attacks made for your hands. GoTVR and Tsushima VR play differently. They're two separate mods for two different experiences.
+>
+> **To avoid confusion, this project will get a new name for its stable release.**
 
 ## The open alpha is released: v0.1.263
 
 **Download:** [TsushimaVR v0.1.263](https://github.com/endynamoo/tsushimavr/releases/tag/v0.1.263): the launcher and the zip, with the install steps on the release page.
 
-A **VR-first conversion of Ghost of Tsushima: Director's Cut** (PC): first person in a
+A **VR-first total conversion built on Ghost of Tsushima: Director's Cut** (PC): first person in a
 headset, Jin's own body following yours, and a katana you draw, swing, block and parry
 with your hands.
 
