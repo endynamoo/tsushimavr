@@ -3497,6 +3497,12 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             !out.hold[0] ? "LETS GO of" : last.hold[0] ? "holds" : "TAKES", out.leftGap,
             out.back, kNames[static_cast<int>(out.state)]);
     }
+    if (out.hold[0] && !last.hold[0]) {
+        // The weapon system's scabbard (ScabbardDef.h): the game's own grip, verified.
+        const weapon::ScabbardDef def = weapon::KatanaScabbardDef();
+        Log("grip: scabbard %s by the left hand at %.1f cm from the mouth (%s)", def.name,
+            def.gripAt, in.anchors ? "the game's grip: it glides there" : "anchors off: where it was taken");
+    }
     if (out.escape == nativedraw::Escape::Sheathe) {
         Log("draw: ESCAPE: the hilt held at the scabbard for %llu ms with the right grip: put "
             "away whatever the angle (the game's timer puts it away)",
@@ -6537,9 +6543,31 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         // Back on the belt from the ground: a load, fast travel or Jin alive again (as the
         // katana's), and riding (the tanto may have to go back into it).
         hold.back = gaveNow || HeroRiding() != 0;
+        // The weapon system's grip on it (ScabbardDef.h): as the katana's scabbard is held, up
+        // near its mouth below the tanto's guard, by the same rule in either hand.
+        // no_weapon_grip.txt: held where it was taken, as before.
+        const weapon::ScabbardDef sheathDef = weapon::TantoSheathDef(length);
+        hold.gripKnown = g_weaponGrip.load(std::memory_order_relaxed) &&
+                         weapon::ScabbardInHand(sheathDef, sheathSide, 0.0f, hold.gripPose);
         const bool withTanto = blade.state() == State::Stored;
         held = sheathHold.Update(hold);
         const char* hand = dualwield::SideName(held.side);
+        if ((held.taken || held.pickedUp) && handOk) {
+            // Where the hand's fingers are on it now (the grip's middle of the fingers, carried
+            // by the hand), and where the grip has them.
+            float grip[16], fingers[3], inWorld[3], at[3] = {NAN, NAN, NAN};
+            weapon::GripHand(sheathDef, 0.0f, grip);
+            const float middle[3] = {0.0f, 0.0f, sheathDef.gripAt};
+            if (nativedraw::ToLocal(middle, grip, fingers)) {
+                nativedraw::ToModel(fingers, handPose, inWorld);
+                nativedraw::ToLocal(inWorld, held.pose, at);
+            }
+            Log("grip: scabbard %s by the %s hand at %.1f cm from the mouth (%s; the hand took it "
+                "at %.1f)", sheathDef.name, hand, hold.gripKnown ? sheathDef.gripAt : at[2],
+                hold.gripKnown ? "the katana scabbard's grip, scaled: it glides there"
+                               : "where it was taken: no_weapon_grip.txt",
+                at[2]);
+        }
         if (!held.dropped) {  // its turn in the hand, up to the image it lets go
             float world[16];
             const bool inHand = held.held && held.moved;

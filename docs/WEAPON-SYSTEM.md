@@ -23,6 +23,7 @@ cycle; each logs a line a headset test can read.
 | W2: one grip rule, the last grip (the force pull keeps it) | `Weapon.h` `DecideGrip`, `CameraProbe.cpp` `GripAtTake`, `g_weapons` | `no_weapon_grip.txt` | `grip:`, `weapon:` |
 | W4: the release from the real hand motion, the catch at flight speed | `src/game/ThrowRelease.h`, `HandAttach.h` `Blend`, `NativeDrop.h` `ForcePull::StartGlide` (`throw_release_selftest`) | `no_throw_release.txt` | `throw:` |
 | No sheathing in a block or a parry | `src/game/SheatheGuard.h`, `Tanto.h` (`sheathe_guard_selftest`) | `no_sheathe_guard.txt` | `tanto: sheathe refused:` |
+| Scabbards as data: the katana scabbard's grip, the tanto's sheath held the same way | `src/game/ScabbardDef.h`, `Weapon.h` `ScabbardInHand`, `Scabbard.h` `SheathHold` (`weapon_selftest` TestScabbards) | `no_weapon_grip.txt` (the sheath where it was taken) | `grip: scabbard` |
 | The collision layer: held weapons meet; every held weapon stops at Jin, the world and a lying weapon | `src/game/WeaponCollide.h` (`weapon_collide_selftest`) | `no_weapon_collide.txt` | `collide:`, `swordbody:`, `swordtouch:` |
 
 ## The force pull (one choice, by the aim, either hand)
@@ -372,3 +373,38 @@ other; `physical_sword.txt` for the world):
    not push the blade.
 7. `no_weapon_collide.txt` in the game folder: the blades pass through each other, and only the
    katana (the first blade) stops at Jin and the world, as before.
+
+## Scabbards as data: the tanto's sheath held as the katana's scabbard is
+
+**Why (the owner, 2026-12-07):** "The tanto scabbard needs the same grip pose that the katana
+scabbard has, and we can make that a part of the weapon system as we start to pull in kinds of
+scabbards... The tanto scabbard should be gripped up close to the guard the same way the katana
+is." The katana's scabbard snaps into the game's own left-hand grip (`NativeDraw.h HoldHand`,
+measured 2026-12-01, verified); the tanto's sheath stayed wherever the hand happened to take it
+(`Scabbard.h SheathHold`).
+
+**Now** (`ScabbardDef.h`, next to `WeaponDef`): a scabbard is data: its mouth (0 on its Z, +Z in
+toward its end), length, thickness, holster joint (the katana's 592, the tanto's 594) and the
+hand's grip on it (the hand's joint in its space: wrist, fingers' way, how deep in the palm).
+
+- **The katana's scabbard:** the verified grip, moved here unchanged (`NativeDraw.h`'s `kHold*` and
+  `HoldHand` now read it; `native_draw_selftest` unchanged): the middle of the fingers 16.7 cm
+  from the mouth.
+- **The tanto's sheath:** the same grip scaled to it: the fingers' middle as far down its length
+  as on the katana's (about 5.3 cm on a 28 cm sheath; never nearer the mouth than the fist's half
+  width plus 0.5 cm, so the fist sits below the tanto's guard), the wrist nearer its axis by how
+  much thinner it is (0.6 cm). Taken, it glides from where the hand took it into that grip in
+  0.25 s (the katana scabbard's glide); picked up or pulled from the ground, it arrives in it.
+- **One rule for both hands** (`Weapon.h ScabbardInHand`): the grip is authored as the left hand's
+  (the game's); any hand gets the same place in its grip frame through its calibration (the left
+  exactly as measured).
+
+**Log:** `grip: scabbard the tanto's sheath by the right hand at 5.3 cm from the mouth (the katana
+scabbard's grip, scaled: it glides there; the hand took it at 12.0)`; `grip: scabbard the katana's
+scabbard by the left hand at 16.7 cm from the mouth (the game's grip: it glides there)`.
+
+**To test in the headset:** take the tanto's sheath off the belt with the left hand, then with the
+right: it settles in the fist up near its mouth, below the tanto's guard, as the katana's scabbard
+sits in the left hand. Drop it and pick it up (or force pull it): it arrives in the same grip.
+Draw the tanto from the held sheath and put it back. `no_weapon_grip.txt`: the sheath stays where
+it was taken, as before.

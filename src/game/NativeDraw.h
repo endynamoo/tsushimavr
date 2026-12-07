@@ -38,6 +38,7 @@
 #include <cstring>
 
 #include "game/NativeSword.h"
+#include "game/ScabbardDef.h"
 
 namespace tsv::nativedraw {
 
@@ -345,60 +346,27 @@ inline void TurnHalf(float m[16]) {
     }
 }
 
-// Where the game's left hand holds the scabbard: 113 samples with the sword put away,
-// before any edit, 95% of them within 0.9 cm and 1.8 degrees (2026-12-01). It is joint
-// 513 in the space of joint 592, before that is turned half way. With the sword drawn, the
-// wrist was 2.6 cm from here. Its fingers hold it from Z 15.5 to 20.9.
-inline constexpr float kHoldWrist[3] = {7.66f, -6.43f, 20.86f};
-inline constexpr float kHoldX[3] = {-0.42f, 0.67f, -0.61f};
-inline constexpr float kHoldZ[3] = {-0.11f, 0.63f, 0.77f};
+// Where the game's left hand holds the scabbard: the weapon system's scabbard definition
+// (ScabbardDef.h KatanaScabbardDef), unchanged: 113 samples with the sword put away, before any
+// edit, 95% of them within 0.9 cm and 1.8 degrees (2026-12-01). It is joint 513 in the space of
+// joint 592, before that is turned half way. With the sword drawn, the wrist was 2.6 cm from
+// here. Its fingers hold it from Z 15.5 to 20.9.
+inline constexpr const float (&kHoldWrist)[3] = weapon::kKatanaHoldWrist;
+inline constexpr const float (&kHoldX)[3] = weapon::kKatanaHoldX;
+inline constexpr const float (&kHoldZ)[3] = weapon::kKatanaHoldZ;
 inline constexpr float kHoldTake = 0.15f;  // s for his hand to glide to it
 inline constexpr float kHoldMove = 0.25f;  // s for both to glide to the player's hand
 // How much deeper in the palm than that (cm): the hand is moved along its fingers (its X).
 // In the headset, the scabbard was too near the fingertips. It now crosses the hand 9.0 cm
 // along them, like the sword in the same hand, and no longer 11.4.
-inline constexpr float kHoldDeeper = 2.4f;
+inline constexpr float kHoldDeeper = weapon::kKatanaHoldDeeper;
 // The middle of its fingers (Z), which were at 18.2.
-inline constexpr float kHoldMiddle = 18.2f + kHoldX[2] * kHoldDeeper;
+inline constexpr float kHoldMiddle = weapon::kKatanaHoldMiddle;
 
 // That hand in the scabbard's space, turned by `turn` around it. There is only this one
-// place, so that the scabbard is always in the middle of the hand.
+// place, so that the scabbard is always in the middle of the hand (ScabbardDef.h GripHand).
 inline void HoldHand(float turn, float out[16]) {
-    const float c = std::cos(turn), s = std::sin(turn);
-    const auto around = [c, s](const float v[3], float to[3]) {
-        to[0] = v[0] * c - v[1] * s;
-        to[1] = v[0] * s + v[1] * c;
-        to[2] = v[2];
-    };
-    float x[3], z[3], y[3];
-    around(kHoldX, x);
-    around(kHoldZ, z);
-    const float wrist[3] = {kHoldWrist[0] + kHoldX[0] * kHoldDeeper,
-                            kHoldWrist[1] + kHoldX[1] * kHoldDeeper,
-                            kHoldWrist[2] + kHoldX[2] * kHoldDeeper};
-    around(wrist, out + 12);
-    const float size = std::hypot(x[0], x[1], x[2]);
-    for (float& v : x) {
-        v /= size;
-    }
-    const float along = x[0] * z[0] + x[1] * z[1] + x[2] * z[2];
-    for (int i = 0; i < 3; ++i) {
-        z[i] -= x[i] * along;
-    }
-    const float length = std::hypot(z[0], z[1], z[2]);
-    for (float& v : z) {
-        v /= length;
-    }
-    y[0] = z[1] * x[2] - z[2] * x[1];
-    y[1] = z[2] * x[0] - z[0] * x[2];
-    y[2] = z[0] * x[1] - z[1] * x[0];
-    for (int i = 0; i < 3; ++i) {
-        out[i] = x[i];
-        out[4 + i] = y[i];
-        out[8 + i] = z[i];
-    }
-    out[3] = out[7] = out[11] = 0.0f;
-    out[15] = 1.0f;
+    weapon::GripHand(weapon::KatanaScabbardDef(), turn, out);
 }
 
 enum class State {
