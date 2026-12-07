@@ -92,7 +92,7 @@ Then look at every new clip before it ships (a log event is not always a good pi
 |---|---|---|---|
 | Block | Blade across the attack | `block.gif` | Hold the blade across an enemy's swing: sparks. |
 | Parry | Swing into the attack | `parry.gif` | Swing into an enemy's attack as it lands. |
-| Perfect parry | One or two hands, at the last moment | `perfect-parry.gif` | One or two hands, meet the attack at the last moment: the flash. |
+| Perfect parry | One hand or both, last moment | `perfect-parry.gif` | One or two hands, meet the attack at the last moment: the flash. |
 | Deflect arrows | Swat them with the blade | `deflect-arrows.gif` | Swat an incoming arrow away with the blade. |
 | Dodge, roll | B button | `dodge-roll.gif` | Press B as an enemy attacks: Jin rolls aside. |
 

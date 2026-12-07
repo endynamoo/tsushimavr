@@ -60,7 +60,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 |---|---|---|---|---|---|---|
 | Block | Blade across the attack | LB | Right, Grip | `game_parry.txt` | On | Tested |
 | Parry | Swing into the attack | LB, timed | Right, Grip | `game_parry.txt` | On | Tested |
-| Perfect parry | One or two hands, at the last moment | LB, last moment | Both, Grip | `game_parry.txt` | On | Tested |
+| Perfect parry | One hand or both, last moment | LB, last moment | Both, Grip | `game_parry.txt` | On | Tested |
 | Deflect arrows | Swat them with the blade | LB | Right, Grip | `arrow_deflect.txt` | On | Tested |
 | Dodge, roll | B button | B | Right, B | - | On | Tested |
 

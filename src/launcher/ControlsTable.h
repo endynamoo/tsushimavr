@@ -189,7 +189,7 @@ inline constexpr Control kControls[] = {
      Hand::Right, Part::Grip, Spot::None, Motion::Still, L"game_parry.txt", Status::Tested, Default::On, L"block.gif"},
     {Group::Defence, L"Parry", L"Swing into the attack", L"LB, timed",
      Hand::Right, Part::Grip, Spot::None, Motion::Swing, L"game_parry.txt", Status::Tested, Default::On, L"parry.gif"},
-    {Group::Defence, L"Perfect parry", L"One or two hands, at the last moment", L"LB, last moment",
+    {Group::Defence, L"Perfect parry", L"One hand or both, last moment", L"LB, last moment",
      Hand::Both, Part::Grip, Spot::None, Motion::Swing, L"game_parry.txt", Status::Tested, Default::On, L"perfect-parry.gif"},
     {Group::Defence, L"Deflect arrows", L"Swat them with the blade", L"LB",
      Hand::Right, Part::Grip, Spot::None, Motion::Swing, L"arrow_deflect.txt", Status::Tested, Default::On, L"deflect-arrows.gif"},
