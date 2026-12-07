@@ -347,6 +347,57 @@ inline Wind PushSwirl(const Wind& game, float way, float weight, float strength,
     return out;
 }
 
+// --- The wake (mushin.txt "wind trail", docs/MUSHIN.md "The wind") ---------------------------
+// The owner, 2026-12-06: "For Mushin, wind should also trail behind him." The game's wind is one
+// direction for the whole world (no local sources: the guiding wind's own vector is read by
+// nothing the vegetation draws), so the wake is a blend: as Jin moves in the focus, the gust's
+// way (the gaze, swirling) eases toward behind his travel, fully above kTrailFullSpeed, and the
+// wind grows by up to kTrailBoost of the gust's own rise. Standing, the gaze's gust and swirl.
+
+inline constexpr float kTrailDefault = 1.0f;
+inline constexpr float kTrailStartSpeed = 50.0f;  // cm/s: slower is standing (a lean, a sway)
+inline constexpr float kTrailFullSpeed = 400.0f;  // cm/s: all trailing from here up
+inline constexpr float kTrailBoost = 0.5f;        // the rise above the game's speed, x1.5 at full
+inline constexpr float kTrailSmoothMs = 250.0f;   // the travel's smoothing (real time)
+
+// How much of the way trails behind Jin at `speed` cm/s: 0 standing, smoothly up to `trail`
+// (mushin.txt "wind trail", 0..1) at kTrailFullSpeed.
+inline float TrailBlend(float speed, float trail) {
+    if (!(trail > 0.0f) || !std::isfinite(speed)) return 0.0f;
+    if (trail > 1.0f) trail = 1.0f;
+    return trail * Smooth((speed - kTrailStartSpeed) / (kTrailFullSpeed - kTrailStartSpeed));
+}
+
+// Behind the travel: the way opposite the velocity's xy (radians); false if he is not moving.
+inline bool TrailHeading(const float vel[2], float* heading) {
+    const float len = std::sqrt(vel[0] * vel[0] + vel[1] * vel[1]);
+    if (!(len > 1.0f) || !std::isfinite(len)) return false;
+    *heading = std::atan2(-vel[1], -vel[0]);
+    return true;
+}
+
+// The way `blend` of the way from `way` (the gaze, swirling) to `trail`: the two unit vectors
+// mixed, so a swirl passing the far side of the trail never flips (a shorter-arc blend would).
+// Exactly opposite at an even mix there is no way: the larger share's.
+inline float BlendWay(float way, float trail, float blend) {
+    if (!(blend > 0.0f) || !std::isfinite(trail)) return way;
+    if (blend >= 1.0f) return trail;
+    const float x = (1.0f - blend) * std::cos(way) + blend * std::cos(trail);
+    const float y = (1.0f - blend) * std::sin(way) + blend * std::sin(trail);
+    if (x * x + y * y < 1.0e-8f) return blend >= 0.5f ? trail : way;
+    return std::atan2(y, x);
+}
+
+// The pushed wind `pushed` (Push/PushSwirl of `game`) stronger by the wake: its rise above the
+// game's speed times 1 + kTrailBoost * blend. No push (the game's wind), no boost.
+inline Wind Trailed(const Wind& game, const Wind& pushed, float blend) {
+    Wind out = pushed;
+    if (!(blend > 0.0f)) return out;
+    if (blend > 1.0f) blend = 1.0f;
+    out.speed = game.speed + (pushed.speed - game.speed) * (1.0f + kTrailBoost * blend);
+    return out;
+}
+
 // The leaves' ring: point `k` of kRingPoints, `radius` cm round the eyes' xy at `angle` (the
 // swirl's) plus k thirds of a turn, `ringDown` cm below the eyes.
 inline void RingPoint(const float eye[3], float angle, int k, const Settings& s, float out[3]) {
