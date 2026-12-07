@@ -290,6 +290,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Kage-Kubi, the tanto's blink and cut: on with no file, "off" or its numbers (range,
         // cooldown, cost, fade, the smoke's) in it (docs/KAGE-KUBI.md).
         L"kage_kubi.txt",
+        // The Iai Flash, a fast draw across the draw line is a cut: on with no file, "off" or its
+        // numbers (speed, across, reach, dash, damage, perfect, hitch, cooldown, cost) in it
+        // (docs/IAI-FLASH.md).
+        L"iai.txt",
         // The VR controllers into the game's own pad object, no virtual gamepad: `direct`
         // (off without it: ViGEm; used anyway when ViGEmBus is missing), `vigem`,
         // `ignore_blocked` (xr/PadInject.h, OPENXR-INPUT-RESEARCH-2026-12-06.md).

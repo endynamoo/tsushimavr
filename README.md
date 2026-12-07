@@ -110,6 +110,11 @@ anything that does not work for you.
 - 🟡 Kage-Kubi (work in progress, off by default; `kage_kubi.txt` turns it on): with the tanto
   in your hand, a tap of the right stick click blinks Jin to the nearest enemy in front, kills
   him, and drops smoke on him for a chain of assassinations
+- 🟡 Iai Flash (new, not yet tried in the headset; `iai.txt` with `off` turns it off): draw the
+  katana fast with the blade already sweeping across and the draw itself is the cut: time
+  hitches for a fifth of a second and the nearest enemy in front within 2.5 m (3 m for a strong
+  draw) takes 4x damage, 8x for a perfect one (a normal enemy dies, and a killing cut may take a
+  limb); either hand, then 6 s to cool down
 - ✅ Standoffs started by hand: a thumb on the thumb rest with the hilt held, the game's
   standoff, or the mod's own where the game would refuse one
 - 🟡 The standoff's kick, the slow draw-cut and the chain of dash strikes after it
