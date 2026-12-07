@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.422** · Total working hours: **99** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.423** · Total working hours: **101** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 **▶ Watch the dev clips and Shorts on YouTube: [@sudosecretformula](https://www.youtube.com/@sudosecretformula)**
 
@@ -114,11 +114,18 @@ anything that does not work for you.
   standoff, or the mod's own where the game would refuse one
 - 🟡 The standoff's kick, the slow draw-cut and the chain of dash strikes after it
 - 🟡 Swatting arrows away with the blade
-- 🟡 Enemies who guard against real swings (some classes deflect, most don't yet)
+- 🟡 Enemies who guard against real swings (some classes deflect, most don't yet), and now
+  play the game's own blocked reaction when they do (never taking Jin's body)
+- 🟡 Damage by power and body part, from the game's own melee damage (so it grows with Jin's
+  upgrades): pokes are weak, firm cuts as before, head and neck hits end fights
+- 🟡 Mushin without animations: every swing in the focus is your own hit, slicing through a
+  group with no finisher or paired move taking Jin's body; a storm rolls in with lightning near
+  the fight, and the sky clears when you sheathe
 
 ### Enemies
 
 - ✅ Several melee enemies attack at once, and archers shoot in turns
+- 🟡 Enemies sidestep your swings with the game's own dodge
 - ✅ Bigger fights and more groups in the open world; invasions overrun
 - 🟡 Enemies that evade and guard with their own moves (real hits now count toward their
   decision to guard, as the game's own attacks do: after one or two hits; the first try did
@@ -128,6 +135,10 @@ anything that does not work for you.
 ### Weapons and gadgets
 
 - ✅ The tanto: reverse grip, sneak stabs and assassinations, dropped like the katana
+- 🟡 Gadgets leave the hand the moment you let go of the grip (kunai, sticky and smoke bombs),
+  flying along your hand's line
+- 🟡 Empty hands: the grip alone points the index and raises the thumb; grip and trigger make
+  a fist
 - 🟡 Assassinations only with the tanto in your hand: with the katana, a hit on an unaware
   enemy is a plain sword strike
 - ✅ The VR bow, done: an arrow from the quiver in an archer's pinch, nocked by bringing it near
