@@ -10,7 +10,7 @@ namespace {
 ID3D12RootSignature* g_root = nullptr;
 ID3D12PipelineState* g_pso = nullptr;
 
-// 9 points, then the strength and the aspect.
+// 9 points, then the strength, the aspect and the fill.
 struct Constants {
     float point[glow::kPoints][4];
     float info[4];
@@ -100,6 +100,7 @@ void Draw(ID3D12GraphicsCommandList* list, const glow::Glow& glow) {
     std::memcpy(constants.point, glow.point, sizeof(constants.point));
     constants.info[0] = glow.strength;
     constants.info[1] = glow.aspect;
+    constants.info[2] = glow.fill;
     list->SetGraphicsRootSignature(g_root);
     list->SetPipelineState(g_pso);
     list->SetGraphicsRoot32BitConstants(0, kValues, &constants, 0);

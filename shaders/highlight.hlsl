@@ -56,6 +56,10 @@ float4 PSMain(VSOut i) : SV_TARGET {
     float side = saturate(best);
     float round = 0.14 + 0.30 * side * side * side;
     float soft = 1.0 - smoothstep(0.85, 1.5, best);
-    float alpha = round * soft * bright * info.x;
-    return float4(1.0, 0.42, 0.04, PICK(alpha > 0.002, alpha, 0.0));
+    // info.z, the fill (game/WeaponFinder.h's marker): a glowing dot instead, strong all over
+    // and hotter in its middle. 0 is the highlight exactly as before.
+    float filled = 0.95 - 0.45 * side * side;
+    float core = info.z * (1.0 - side) * (1.0 - side);
+    float alpha = lerp(round, filled, info.z) * soft * bright * info.x;
+    return float4(1.0, 0.42 + 0.43 * core, 0.04 + 0.3 * core, PICK(alpha > 0.002, alpha, 0.0));
 }

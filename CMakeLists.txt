@@ -2234,6 +2234,19 @@ set_target_properties(weapon_collide_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Weapon system: the dropped-weapon finder, weapon_finder.txt's words, the marker's angular size,
+# lift, diamond and both eyes, its strength and the highlight's levels, and when a thing is
+# marked, taken or out of the loaded scene (src/game/WeaponFinder.h). Run:
+#   build/bin/weapon_finder_selftest.exe
+add_executable(weapon_finder_selftest tests/weapon_finder_selftest.cpp)
+target_include_directories(weapon_finder_selftest PRIVATE src)
+target_compile_options(weapon_finder_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(weapon_finder_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the swing rays cast on the game's own threads (RayBatch.h, bout 163). Run:
 #   build/bin/ray_batch_selftest.exe
 add_executable(ray_batch_selftest tests/ray_batch_selftest.cpp)

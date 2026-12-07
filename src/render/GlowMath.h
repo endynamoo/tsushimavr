@@ -30,6 +30,8 @@ struct Line {
 struct Glow {
     float strength = 0.0f;
     float aspect = 1.0f;
+    // 0 the highlight's light on something round; 1 a filled glowing dot (game/WeaponFinder.h).
+    float fill = 0.0f;
     // X, Y, radius and brightness: 1 at the mouth, and 0 for a point that is behind
     // the eye or cannot be read.
     float point[kPoints][4] = {};
