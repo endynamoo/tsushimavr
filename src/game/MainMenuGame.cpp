@@ -115,6 +115,24 @@ constexpr uintptr_t kFlowRequests = 0x91300;
 constexpr uintptr_t kFlowCount = 0x91308;
 constexpr uintptr_t kRequestKind = 0x28;
 
+// --- The game's options pause (docs/MAIN-MENU.md, "The boot menu") --------------------------
+// CMenu's SetActive (+0x7D7D10) pauses the game for a menu whose IS_OPTIONS_MENU (+0x7FB) is
+// set: at +0x7D7D56 "cmp byte [rcx + 0x7FB], 0; lea rbx, [the game object]; je; mov edx, 4;
+// mov rcx, rbx; call Pause" (+0x59B390), which counts reason 4 at game +0x80F40 (+0x59B4CF:
+// "test sil, 4; ...; je; inc dword [rbx + 0x80F40]"). Both are checked, and the lea must name
+// the game object the title check found. The pause menu open = that count above 0.
+constexpr uintptr_t kMenuPauseAt = 0x7D7D56;
+constexpr uint8_t kMenuPauseHead[] = {0x80, 0xB9, 0xFB, 0x07, 0x00, 0x00, 0x00, 0x48, 0x8D, 0x1D};
+constexpr uint8_t kMenuPauseTail[] = {0x74, 0x12, 0xBA, 0x04, 0x00, 0x00, 0x00, 0x48, 0x8B, 0xCB, 0xE8};
+constexpr uintptr_t kPauseFn = 0x59B390;
+constexpr uintptr_t kPauseReason4At = 0x59B4CF;
+constexpr uint8_t kPauseReason4Code[] = {0x40, 0xF6, 0xC6, 0x04, 0x48, 0x8B, 0xB4, 0x24, 0x80, 0x00,
+                                         0x00, 0x00, 0x74, 0x06, 0xFF, 0x83, 0x40, 0x0F, 0x08, 0x00};
+constexpr uintptr_t kOptionsPauses = 0x80F40;
+constexpr uintptr_t kBoxDirty = 0x269;     // the box's text laid out again at its next update
+constexpr uint64_t kMenuCameraMs = 250;    // the menu camera's last image this recent: it is up
+constexpr int kBootLineBudget = 200;       // the boot menu's lines in the log, a launch
+
 constexpr uint64_t kMenuGapMs = 3000;  // the menu camera gone this long: a new menu next time
 constexpr size_t kMaxLabel = 120;      // longer texts are not labels: never touched
 
@@ -222,6 +240,51 @@ QueueLoadFn g_queueLoad = nullptr;
 safetyhook::MidHook g_loadHook;
 std::atomic<bool> g_ourLoad{false};
 bool g_nativeTried = false;  // once a launch (g_mutex)
+
+// The boot menu (boot_menu.txt): the pause menu opened once after auto-continue's load.
+std::atomic<bool> g_bootOn{false};
+std::atomic<bool> g_bootSession{false};    // the pause menu is the boot menu now
+std::atomic<bool> g_autoLoadTaken{false};  // auto-continue's load was queued or pressed
+std::atomic<bool> g_pauseKnown{false};     // the options pause count can be read (Install)
+BootSettings g_boot;                       // g_mutex, all below
+BootMachine g_bootMachine;
+struct BootBox {
+    uint64_t tbid = 0;
+    uintptr_t box = 0;
+    uintptr_t row = 0;   // its parent, when a row (vtable +0x1142260), else 0
+    uintptr_t list = 0;  // the row's parent, when the same class, else 0
+    std::string label;
+    BootRowKind kind = BootRowKind::Other;
+};
+std::vector<BootBox> g_tabBoxes;   // the pause menu's tab labels (laid out at boot, on the title)
+std::vector<BootBox> g_bootBoxes;  // the labels laid out while the boot menu is open
+uint64_t g_bootLastBox = 0;
+std::vector<std::string> g_bootLogged;
+int g_bootLines = 0;
+struct BootRowPlan {
+    uintptr_t row = 0;
+    uintptr_t box = 0;  // 0: never laid out while open
+    std::string label;
+    bool blanked = false;
+    bool start = false;
+    float x0 = 0, y0 = 0, x = 0, y = 0;
+    bool leftAlone = false;
+    int rewrites = 0;
+};
+struct BootPlan {
+    bool built = false;
+    bool off = false;
+    bool moved = false;
+    uintptr_t list = 0;
+    std::vector<BootRowPlan> rows;
+    SkipMachine skip;
+    int lastHigh = -3;     // the highlight last logged (probe)
+    uint64_t aSeen = 0;    // the player's A already taken
+    bool aPrimed = false;
+    bool flatWas = false;  // flat: the confirm key down last image
+    bool closeAsked = false;
+};
+BootPlan g_bootPlan;
 
 const char* Keep(const std::string& text) {
     for (const std::string& t : g_texts) {
@@ -1140,6 +1203,7 @@ void AutoTick(uint64_t now, bool title) {
             const bool called = CallQueueLoad(slot);
             bool known = false;
             if (called && LoadQueued(&known)) {
+                g_autoLoadTaken.store(true, std::memory_order_relaxed);  // the boot menu's cue
                 g_autoState.finished = true;
                 g_autoState.why = "the game's own load is queued";
                 Log("mainmenu: auto-continue: Continue on the title for %.1f s: the game's load of "
@@ -1161,27 +1225,541 @@ void AutoTick(uint64_t now, bool title) {
         const char* how = "";
         const bool sent = PressConfirm(g_auto.key, &how);
         if (!sent) g_autoState.pressed = before;
+        if (sent) g_autoLoadTaken.store(true, std::memory_order_relaxed);
         Log("mainmenu: auto-continue: Continue on the title for %.1f s: confirm %s (try %d of %d)",
             (now - g_autoState.continueAt) / 1000.0, how, g_autoState.pressed, g_auto.presses);
     } else if (step == AutoStep::Press) {
         const char* how = "";
         const bool sent = PressConfirm(g_auto.key, &how);
         if (!sent) g_autoState.pressed = before;  // not a try: again when the window is in front
+        if (sent) g_autoLoadTaken.store(true, std::memory_order_relaxed);
         Log("mainmenu: auto-continue: Continue on the title for %.1f s: confirm %s (try %d of %d)",
             (now - g_autoState.continueAt) / 1000.0, how, g_autoState.pressed, g_auto.presses);
     }
 }
 
+// --- The boot menu (boot_menu.txt; MainMenu.h BootMachine, docs/MAIN-MENU.md) -------------
+
+#define BOOT_LOG(...)                                   \
+    do {                                                \
+        if (g_bootLines < kBootLineBudget) {            \
+            ++g_bootLines;                              \
+            Log(__VA_ARGS__);                           \
+        }                                               \
+    } while (0)
+
+// How many options menus hold the game paused (game +0x80F40); -1 when it cannot be read.
+int OptionsPauses() {
+    const uintptr_t game = g_game.load(std::memory_order_relaxed);
+    int32_t n = -1;
+    if (!game || !g_pauseKnown.load(std::memory_order_relaxed) || !ReadAt(game + kOptionsPauses, &n) ||
+        n < 0 || n > 64) {
+        return -1;
+    }
+    return n;
+}
+
+// The pause menu is open: the game's options pause, else (or as well) the menu camera.
+bool PauseMenuUp(uint64_t now) {
+    const uint64_t last = g_lastMenu.load(std::memory_order_relaxed);
+    return OptionsPauses() > 0 || (last && now - last < kMenuCameraMs);
+}
+
+// The checks for the options pause count (Install; the game object is known by then).
+void InstallPause() {
+    const uintptr_t game = g_game.load(std::memory_order_relaxed);
+    uintptr_t lea = 0, call = 0;
+    const bool head = Same(kMenuPauseAt, kMenuPauseHead, sizeof(kMenuPauseHead));
+    const bool tail = Same(kMenuPauseAt + 14, kMenuPauseTail, sizeof(kMenuPauseTail));
+    const bool leaOk = head && Rel32Target(kMenuPauseAt + 7, 3, 7, &lea) && game && Base() + lea == game;
+    const bool callOk = tail && Rel32Target(kMenuPauseAt + 24, 1, 5, &call) && call == kPauseFn;
+    const bool count = Same(kPauseReason4At, kPauseReason4Code, sizeof(kPauseReason4Code));
+    g_pauseKnown.store(leaOk && callOk && count, std::memory_order_relaxed);
+    Log("mainmenu: the options pause count (game +0x%X) %s (SetActive's pause +0x%X %s, its game object "
+        "%s, Pause +0x%X %s)%s",
+        static_cast<unsigned>(kOptionsPauses), g_pauseKnown.load() ? "is read" : "is NOT read",
+        static_cast<unsigned>(kMenuPauseAt), head && tail ? "matches" : "DIFFERS",
+        leaOk ? "matches" : "DIFFERS", static_cast<unsigned>(kPauseReason4At),
+        count && callOk ? "matches" : "DIFFERS",
+        g_pauseKnown.load() ? "" : ": the boot menu sees the pause menu by its camera only");
+}
+
+// Marks a text box for its next layout, so that its label goes through the hook again (blanked
+// or given back). Only a box that is still the CTextBox with that text id (g_mutex held).
+bool Redo(uintptr_t box, uint64_t tbid) {
+    uint64_t now = 0;
+    if (!VtableIs(box, kBoxVtable) || !ReadAt(box + kBoxTbid, &now) || now != tbid) return false;
+    __try {
+        *reinterpret_cast<volatile uint8_t*>(box + kBoxDirty) = 1;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// START in VR (the virtual pad), the Escape key flat (into the game's window only).
+bool PressMenuKey(bool close, int tries, const char** how) {
+    if (input::Active()) {
+        if (close && tries > 1) {
+            input::PressB();  // START did not close it: B backs out of the menu (bout 197)
+            *how = "the virtual pad's B";
+        } else {
+            input::PressStart();
+            *how = "the virtual pad's START";
+        }
+        return true;
+    }
+    HWND window = GetForegroundWindow();
+    DWORD process = 0;
+    if (!window || !GetWindowThreadProcessId(window, &process) || process != GetCurrentProcessId()) {
+        *how = "nothing: the game's window is not in front";
+        return false;
+    }
+    INPUT in{};
+    in.type = INPUT_KEYBOARD;
+    in.ki.wVk = VK_ESCAPE;
+    in.ki.wScan = 0x01;
+    SendInput(1, &in, sizeof(INPUT));
+    INPUT up = in;
+    up.ki.dwFlags = KEYEVENTF_KEYUP;
+    std::thread([up]() mutable {
+        Sleep(90);
+        SendInput(1, &up, sizeof(INPUT));
+    }).detach();
+    *how = "the Escape key";
+    return true;
+}
+
+const char* KindText(BootRowKind k) {
+    return k == BootRowKind::Start ? "Start" : k == BootRowKind::Shown ? "kept" : "other";
+}
+
+// A label laid out while the boot menu is open (g_mutex not held). Renames Start, blanks the
+// tab bar's labels and the rows the plan took out; notes the rows for the plan.
+void BootLayout(safetyhook::Context& ctx, uintptr_t box, uint64_t tbid, const std::string& label,
+                uint64_t now) {
+    std::lock_guard lock(g_mutex);
+    const BootSettings& s = g_boot;
+    const BootRowKind kind = BootKind(s, label);
+    Action action = Action::Keep;
+    const char* why = "no rule";
+    if (s.trim && s.tabs && IsPauseTab(tbid)) {
+        action = Action::Hide;
+        why = "a tab of the tab bar";
+    } else if (s.trim && kind == BootRowKind::Start) {
+        action = Action::Rename;
+        why = "the row shown as Start";
+    } else if (kind == BootRowKind::Shown) {
+        why = "a row kept";
+    }
+    if (s.trim && action == Action::Keep && g_bootPlan.built && !g_bootPlan.off) {
+        for (const BootRowPlan& r : g_bootPlan.rows) {
+            if (r.box == box && r.blanked) {
+                action = Action::Hide;
+                why = "a row taken out";
+            }
+        }
+    }
+    // The row and its list, for the plan.
+    uintptr_t row = 0, list = 0;
+    if (Copy(box + kParent, &row, sizeof(row)) && row >= 0x10000 && VtableIs(row, kRowVtable)) {
+        if (!ReadAt(row + kParent, &list) || !VtableIs(list, kRowVtable)) list = 0;
+    } else {
+        row = 0;
+    }
+    if (!IsPauseTab(tbid)) {
+        BootBox* seen = nullptr;
+        for (BootBox& b : g_bootBoxes) {
+            if (b.box == box) seen = &b;
+        }
+        if (!seen && g_bootBoxes.size() < 256) {
+            g_bootBoxes.push_back(BootBox{});
+            seen = &g_bootBoxes.back();
+            g_bootLastBox = now;
+        }
+        if (seen) {
+            seen->tbid = tbid;
+            seen->box = box;
+            seen->row = row;
+            seen->list = list;
+            seen->label = label;
+            seen->kind = kind;
+        }
+    }
+    if (s.probe && (kind != BootRowKind::Other || IsPauseTab(tbid) || row)) ProbeRow(box, label, tbid);
+    switch (action) {
+        case Action::Rename: ctx.r8 = reinterpret_cast<uintptr_t>(Keep("Start")); break;
+        case Action::Hide: ctx.r8 = reinterpret_cast<uintptr_t>(kBlank); break;
+        default: break;
+    }
+    if (!s.log && action == Action::Keep) return;
+    const std::string mark = Key(label) + "|" + ActionText(action);
+    for (const std::string& m : g_bootLogged) {
+        if (m == mark) return;
+    }
+    if (g_bootLogged.size() >= 256) return;
+    g_bootLogged.push_back(mark);
+    BOOT_LOG("mainmenu: boot: label \"%s\" (text id 0x%llX, box %p, row %p, list %p) %s (%s)", label.c_str(),
+             static_cast<unsigned long long>(tbid), reinterpret_cast<void*>(box), reinterpret_cast<void*>(row),
+             reinterpret_cast<void*>(list), action == Action::Rename ? "renamed \"Start\"" : ActionText(action),
+             why);
+}
+
+// The plan for the list that holds the most of Start and the kept rows (g_mutex held).
+void BootBuildPlan() {
+    g_bootPlan = BootPlan{};
+    g_bootPlan.built = true;
+    auto off = [](const char* why) {
+        g_bootPlan.off = true;
+        BOOT_LOG("mainmenu: boot: rows: %s; the rows are the game's", why);
+    };
+    uintptr_t list = 0;
+    int best = 0;
+    for (const BootBox& a : g_bootBoxes) {
+        if (!a.list) continue;
+        int n = 0;
+        for (const BootBox& b : g_bootBoxes) {
+            if (b.list == a.list && b.kind != BootRowKind::Other) ++n;
+        }
+        if (n > best) {
+            best = n;
+            list = a.list;
+        }
+    }
+    if (!list) return off("no list holds Start, Load Game, Options or Quit Game (another tab is shown?)");
+    auto isRow = [&](uintptr_t p) {
+        uintptr_t parent = 0;
+        return p >= 0x10000 && VtableIs(p, kRowVtable) && ReadAt(p + kParent, &parent) && parent == list;
+    };
+    uintptr_t first = 0;
+    for (const BootBox& b : g_bootBoxes) {
+        if (b.list == list) first = b.row;
+    }
+    for (int i = 0; i < 32; ++i) {
+        uintptr_t prev = 0;
+        if (!ReadAt(first + kPrevSibling, &prev) || !isRow(prev)) break;
+        first = prev;
+    }
+    std::vector<BootRowIn> in;
+    std::vector<BootRowPlan> rows;
+    for (uintptr_t p = first; isRow(p) && rows.size() < 32;) {
+        BootRowPlan r;
+        r.row = p;
+        BootRowIn x;
+        for (const BootBox& b : g_bootBoxes) {
+            if (b.row == p) {
+                r.box = b.box;
+                r.label = b.label;
+                x.seen = true;
+                x.kind = b.kind;
+            }
+        }
+        if (!ReadAt(p + kLocalX, &r.x0) || !ReadAt(p + kLocalY, &r.y0) || !Finite(r.x0) || !Finite(r.y0)) {
+            return off("a row's place cannot be read");
+        }
+        r.x = r.x0;
+        r.y = r.y0;
+        x.y = r.y0;
+        in.push_back(x);
+        rows.push_back(r);
+        uintptr_t next = 0;
+        if (!ReadAt(p + kNextSibling, &next)) break;
+        p = next;
+    }
+    const BootPlanOut plan = PlanBootRows(in, true);
+    if (!plan.ok) return off(plan.why);
+    std::string text;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        BootRowPlan& r = rows[i];
+        r.blanked = plan.blanked[i];
+        r.start = static_cast<int>(i) == plan.start;
+        r.y = plan.ys[i];
+        if (r.blanked) r.x = r.x0 + kOffScreen;
+        char b[200];
+        std::snprintf(b, sizeof(b), "%s\"%s\"%s (%.0f, %.0f) -> (%.0f, %.0f)", text.empty() ? "" : "; ",
+                      r.box ? r.label.c_str() : "?", r.start ? " (Start)" : r.blanked ? " (out)" : "", r.x0,
+                      r.y0, r.x, r.y);
+        text += b;
+    }
+    g_bootPlan.list = list;
+    g_bootPlan.rows = rows;
+    BOOT_LOG("mainmenu: boot: rows: %zu under list %p (%s): %s", rows.size(), reinterpret_cast<void*>(list),
+             plan.why, text.c_str());
+    if (plan.start < 0) BOOT_LOG("mainmenu: boot: rows: no \"%s\" row in it: no Start (B closes it)", g_boot.start.c_str());
+    // The rows taken out lose their text at their next layout (the hook blanks them now).
+    for (const BootRowPlan& r : g_bootPlan.rows) {
+        if (r.blanked && r.box) {
+            uint64_t tbid = 0;
+            if (ReadAt(r.box + kBoxTbid, &tbid)) Redo(r.box, tbid);
+        }
+    }
+}
+
+// The places (g_mutex held), as the title's ApplyPlan: a row is written only while it is where
+// the game or the mod put it; a game that keeps putting it back keeps it.
+void BootApply(bool restore) {
+    if (g_bootPlan.off) return;
+    for (BootRowPlan& r : g_bootPlan.rows) {
+        if (r.leftAlone) continue;
+        const float wantX = restore ? r.x0 : r.x;
+        const float wantY = restore ? r.y0 : r.y;
+        float x = 0, y = 0;
+        if (!ReadAt(r.row + kLocalX, &x) || !ReadAt(r.row + kLocalY, &y)) {
+            r.leftAlone = true;
+            continue;
+        }
+        if (x == wantX && y == wantY) continue;
+        const bool atGame = x == r.x0 && y == r.y0;
+        const bool atMod = x == r.x && y == r.y;
+        if (!atGame && !atMod) {
+            r.leftAlone = true;
+            BOOT_LOG("mainmenu: boot: rows: \"%s\" was moved by the game to (%.0f, %.0f); left alone",
+                     r.label.c_str(), x, y);
+            continue;
+        }
+        if (!restore && atGame && g_bootPlan.moved && ++r.rewrites > kMaxRewrites) {
+            BOOT_LOG("mainmenu: boot: rows: the game puts \"%s\" back each time; the rows are given back",
+                     r.label.c_str());
+            g_bootPlan.off = false;
+            BootApply(true);
+            g_bootPlan.off = true;
+            return;
+        }
+        WriteFloat(r.row + kLocalX, wantX);
+        WriteFloat(r.row + kLocalY, wantY);
+    }
+    if (!restore) g_bootPlan.moved = true;
+}
+
+// Every image while the boot menu is open (g_mutex held): the plan, the skip past the rows
+// taken out, and Start (its A kept from the game; the close asked instead).
+void BootRows(uint64_t now) {
+    if (!g_boot.trim) return;
+    if (!g_bootPlan.built) {
+        if (g_bootBoxes.empty() || now - g_bootLastBox < kRowsSettleMs) return;
+        BootBuildPlan();
+    }
+    if (g_bootPlan.off || g_bootPlan.rows.empty()) return;
+    BootApply(false);
+    std::vector<uint32_t> colours;
+    std::vector<int> at;
+    std::vector<bool> blanked;
+    for (size_t i = 0; i < g_bootPlan.rows.size(); ++i) {
+        const BootRowPlan& r = g_bootPlan.rows[i];
+        blanked.push_back(r.blanked);
+        uint32_t c = 0;
+        if (!r.box || !ReadAt(r.box + kBoxColour, &c)) continue;
+        colours.push_back(c);
+        at.push_back(static_cast<int>(i));
+    }
+    const int h = HighlightOf(colours);
+    const int high = h >= 0 ? at[static_cast<size_t>(h)] : -1;
+    if (g_boot.probe && high != g_bootPlan.lastHigh) {
+        std::string c;
+        for (size_t i = 0; i < colours.size(); ++i) {
+            char b[24];
+            std::snprintf(b, sizeof(b), "%s%08X", i ? " " : "", colours[i]);
+            c += b;
+        }
+        BOOT_LOG("mainmenu: boot: probe: highlight on %s (colours %s)",
+                 high >= 0 ? g_bootPlan.rows[static_cast<size_t>(high)].label.c_str() : "no row seen", c.c_str());
+        g_bootPlan.lastHigh = high;
+    }
+    const SkipTiming timing;
+    const SkipOut out = g_bootPlan.skip.Tick(now, high, blanked, PlayerNavAt(now), true, timing);
+    const bool onStart = high >= 0 && g_bootPlan.rows[static_cast<size_t>(high)].start;
+    if (input::Active() && (out.onBlank || onStart)) input::HoldBackA(60);
+    if (out.press != 0) PressStep(out.press, out.kind, static_cast<unsigned>(timing.holdMs));
+    if (out.event == SkipEvent::Landed || out.event == SkipEvent::Arrived || out.event == SkipEvent::GaveUp) {
+        const BootRowPlan& r = g_bootPlan.rows[static_cast<size_t>(out.row)];
+        BOOT_LOG("mainmenu: boot: rows: %s \"%s\"%s",
+                 out.event == SkipEvent::Landed  ? "the cursor came to the row taken out"
+                 : out.event == SkipEvent::Arrived ? "the skip moved it to"
+                                                   : "the skip's presses did not move it from",
+                 r.label.c_str(), out.event == SkipEvent::Landed ? ": pressed on past it" : "");
+    }
+    // Start: the player's new A (VR) or confirm key (flat) while it is lit.
+    uint64_t a = 0;
+    bool flatNow = false;
+    if (input::Active()) {
+        a = input::LastPlayerA();
+    } else {
+        for (int vk : {VK_RETURN, VK_SPACE, static_cast<int>('E')}) {
+            flatNow = flatNow || (GetAsyncKeyState(vk) & 0x8000) != 0;
+        }
+    }
+    if (!g_bootPlan.aPrimed) {
+        g_bootPlan.aSeen = a;
+        g_bootPlan.flatWas = flatNow;
+        g_bootPlan.aPrimed = true;
+        return;
+    }
+    const bool pressed = input::Active() ? a > g_bootPlan.aSeen : flatNow && !g_bootPlan.flatWas;
+    g_bootPlan.aSeen = a;
+    g_bootPlan.flatWas = flatNow;
+    if (pressed && onStart && !g_bootPlan.closeAsked) {
+        g_bootPlan.closeAsked = true;
+        BOOT_LOG("mainmenu: boot: Start picked (%s): the menu is closed, the game goes on",
+                 input::Active() ? "A, kept from the game" : "the confirm key");
+    }
+}
+
+// The boot menu's session is over (g_mutex held): the rows' places, the tabs' and the taken-out
+// rows' labels given back (the hook no longer changes them: g_bootSession is false).
+void BootEnd() {
+    if (g_bootPlan.moved) {
+        g_bootPlan.off = false;
+        BootApply(true);
+    }
+    int redone = 0;
+    for (const BootBox& b : g_tabBoxes) redone += Redo(b.box, b.tbid) ? 1 : 0;
+    for (const BootRowPlan& r : g_bootPlan.rows) {
+        uint64_t tbid = 0;
+        if (r.box && ReadAt(r.box + kBoxTbid, &tbid)) redone += Redo(r.box, tbid) ? 1 : 0;
+    }
+    BOOT_LOG("mainmenu: boot: the pause menu is the game's again (%d labels given back; later pauses are "
+             "untouched)",
+             redone);
+    g_bootPlan = BootPlan{};
+    g_bootBoxes.clear();
+}
+
+void BootTick(uint64_t now, bool gameplay) {
+    if (!g_bootOn.load(std::memory_order_relaxed)) {
+        if (g_bootSession.exchange(false)) {
+            std::lock_guard lock(g_mutex);
+            BOOT_LOG("mainmenu: boot: boot_menu.txt is gone");
+            BootEnd();
+        }
+        return;
+    }
+    bool known = false;
+    bool title = TitleWorld(&known);
+    if (!known) title = !g_gameplaySeen.load(std::memory_order_relaxed);
+    const bool up = PauseMenuUp(now);
+    std::lock_guard lock(g_mutex);
+    if (g_bootMachine.Phase() == BootPhase::Done) return;
+    if (g_bootSession.load(std::memory_order_relaxed)) BootRows(now);
+    const BootOut o = g_bootMachine.Tick(g_boot, now, g_autoLoadTaken.load(std::memory_order_relaxed), gameplay,
+                                         up, title, g_bootPlan.closeAsked);
+    const char* how = "";
+    bool sent = true;
+    if (o.pressOpen || o.pressClose) sent = PressMenuKey(o.pressClose, o.tries, &how);
+    switch (o.event) {
+        case BootEvent::Armed:
+            BOOT_LOG("mainmenu: boot: the first gameplay image after %s: the pause menu in %.1f s",
+                     g_autoLoadTaken.load() ? "auto-continue's load" : "the start (after any)",
+                     g_boot.delayMs / 1000.0);
+            break;
+        case BootEvent::NotArmed:
+            BOOT_LOG("mainmenu: boot: gameplay came without auto-continue's load: no boot menu this launch "
+                     "(\"after any\" opens it anyway)");
+            break;
+        case BootEvent::MenuBusy:
+            BOOT_LOG("mainmenu: boot: a menu stayed up for 10 s from the first gameplay image: no press (START "
+                     "would close it), no boot menu this launch");
+            break;
+        case BootEvent::PlayerOpened:
+            BOOT_LOG("mainmenu: boot: the pause menu was up before the mod's press: the player's own, left alone");
+            break;
+        case BootEvent::Pressed:
+            BOOT_LOG("mainmenu: boot: open: %s (try %d of %d)%s", how, o.tries, g_boot.tries,
+                     sent ? "" : ": not sent");
+            break;
+        case BootEvent::Opened: {
+            g_bootSession.store(true, std::memory_order_relaxed);
+            const int n = OptionsPauses();
+            BOOT_LOG("mainmenu: boot: the pause menu is open, %llu ms after the press (options pauses %d, the menu "
+                     "camera %s): the boot menu (%s)",
+                     static_cast<unsigned long long>(o.ms), n,
+                     now - g_lastMenu.load() < kMenuCameraMs ? "up" : "not yet",
+                     g_boot.trim ? "Start, Load Game, Options, Quit Game" : "trim 0: the game's rows");
+            int redone = 0;
+            for (const BootBox& b : g_tabBoxes) {
+                if (g_boot.trim && g_boot.tabs) redone += Redo(b.box, b.tbid) ? 1 : 0;
+                if (g_boot.probe) {
+                    uint32_t c = 0;
+                    ReadAt(b.box + kBoxColour, &c);
+                    BOOT_LOG("mainmenu: boot: probe: tab \"%s\" (text id 0x%llX) box %p row %p list %p colour %08X",
+                             b.label.c_str(), static_cast<unsigned long long>(b.tbid), reinterpret_cast<void*>(b.box),
+                             reinterpret_cast<void*>(b.row), reinterpret_cast<void*>(b.list), c);
+                }
+            }
+            if (g_boot.trim && g_boot.tabs) {
+                BOOT_LOG("mainmenu: boot: %d of %zu tab labels blanked at their next layout", redone,
+                         g_tabBoxes.size());
+            }
+            break;
+        }
+        case BootEvent::GaveUp:
+            BOOT_LOG("mainmenu: boot: %d presses did not open the pause menu: no boot menu this launch", g_boot.tries);
+            break;
+        case BootEvent::ClosePressed:
+            BOOT_LOG("mainmenu: boot: close: %s (try %d)%s", how, o.tries, sent ? "" : ": not sent");
+            break;
+        case BootEvent::Closed:
+            BOOT_LOG("mainmenu: boot: closed %llu ms after Start: Jin plays on, no cut",
+                     static_cast<unsigned long long>(o.ms));
+            break;
+        case BootEvent::ClosedByPlayer:
+            BOOT_LOG("mainmenu: boot: the pause menu closed another way (B, START, or one of its rows)");
+            break;
+        case BootEvent::CloseGaveUp:
+            BOOT_LOG("mainmenu: boot: the close did not take: the menu is the game's from here");
+            break;
+        case BootEvent::Cancelled:
+            BOOT_LOG("mainmenu: boot: the title came back first: no boot menu");
+            break;
+        case BootEvent::None:
+            break;
+    }
+    if (!o.session && g_bootSession.exchange(false)) BootEnd();
+}
+
 void OnLayout(safetyhook::Context& ctx) {
     const bool rules = g_on.load(std::memory_order_relaxed);
     const bool autoOn = g_autoOn.load(std::memory_order_relaxed);
-    if (!rules && !autoOn) return;
+    const bool boot = g_bootOn.load(std::memory_order_relaxed);
+    if (!rules && !autoOn && !boot) return;
     const uint64_t now = GetTickCount64();
     const uintptr_t box = static_cast<uintptr_t>(ctx.rdi);
     uint64_t tbid = ~0ull;
     Copy(box + kBoxTbid, &tbid, sizeof(tbid));
     bool known = false;
     const bool titleWorld = TitleWorld(&known);
+    if (boot && IsPauseTab(tbid)) {
+        // The pause menu's tabs are laid out once, at boot on the title (bout 188): their boxes
+        // are kept so that the boot menu can blank them and give them back.
+        std::string label;
+        ReadLabel(static_cast<uintptr_t>(ctx.r8), &label);
+        uintptr_t row = 0, list = 0;
+        if (!Copy(box + kParent, &row, sizeof(row)) || row < 0x10000 || !VtableIs(row, kRowVtable)) row = 0;
+        if (row && (!ReadAt(row + kParent, &list) || !VtableIs(list, kRowVtable))) list = 0;
+        std::lock_guard lock(g_mutex);
+        BootBox* seen = nullptr;
+        for (BootBox& b : g_tabBoxes) {
+            if (b.box == box) seen = &b;
+        }
+        if (!seen && g_tabBoxes.size() < 32) {
+            g_tabBoxes.push_back(BootBox{});
+            seen = &g_tabBoxes.back();
+        }
+        if (seen) {
+            // The game's text, before the hook changes it below.
+            if (!Key(label).empty()) seen->label = label;
+            seen->tbid = tbid;
+            seen->box = box;
+            seen->row = row;
+            seen->list = list;
+        }
+    }
+    if (boot && g_bootSession.load(std::memory_order_relaxed) && !(known && titleWorld)) {
+        std::string label;
+        if (ReadLabel(static_cast<uintptr_t>(ctx.r8), &label) && !Key(label).empty()) {
+            BootLayout(ctx, box, tbid, label, now);
+        }
+        return;
+    }
     if (known && !titleWorld && IsTitleOnlyRow(tbid) && !g_gameplaySeen.load(std::memory_order_relaxed)) {
         // A title row outside the title world, before any gameplay: the world check is wrong
         // for this build; the menu camera decides from here on.
@@ -1310,6 +1888,7 @@ void Install() {
         static_cast<unsigned>(kHookAt),
         g_hook ? "ready" : "NOT (the hook failed); the menu is left as the game has it");
     InstallLoad();
+    InstallPause();
 }
 
 std::string ReadFile(const std::wstring& path, bool* there) {
@@ -1326,19 +1905,25 @@ void NoteImage(bool gameplay, bool menu) {
     if (gameplay) g_gameplaySeen.store(true, std::memory_order_relaxed);
     if (g_ready.load(std::memory_order_relaxed)) {
         const bool title = OnTitle(now) && !g_gameplaySeen.load(std::memory_order_relaxed);
-        if (g_on.load(std::memory_order_relaxed)) WatchTick(now, OnTitle(now));
+        // The probe's objects: the title's, or the boot menu's while it is open.
+        if (g_on.load(std::memory_order_relaxed) || g_bootSession.load(std::memory_order_relaxed)) {
+            WatchTick(now, OnTitle(now) || g_bootSession.load(std::memory_order_relaxed));
+        }
         RowsTick(now, OnTitle(now));
         AutoTick(now, title);
     }
-    if (!menu) return;
-    const uint64_t last = g_lastMenu.exchange(now, std::memory_order_relaxed);
-    if (last && now - last >= kMenuGapMs) {
-        // A new menu: its labels are noted afresh (not at the first: the title's labels
-        // are laid out before its camera's first image, and belong to it).
-        std::lock_guard lock(g_mutex);
-        g_seen.clear();
-        g_logged.clear();
+    if (menu) {
+        const uint64_t last = g_lastMenu.exchange(now, std::memory_order_relaxed);
+        if (last && now - last >= kMenuGapMs) {
+            // A new menu: its labels are noted afresh (not at the first: the title's labels
+            // are laid out before its camera's first image, and belong to it).
+            std::lock_guard lock(g_mutex);
+            g_seen.clear();
+            g_logged.clear();
+        }
     }
+    // boot_menu.txt: the pause menu opened once after auto-continue's load, cut down.
+    if (g_ready.load(std::memory_order_relaxed)) BootTick(now, gameplay);
 }
 
 void ReadSwitch(const std::wstring& dir) {
@@ -1392,7 +1977,33 @@ void ReadSwitch(const std::wstring& dir) {
     }
     lastAuto = autoOn ? autoText : "?";
 
-    if ((on || autoOn) && !g_installed) Install();
+    bool bootOn = false;
+    const std::string bootText = ReadFile(dir + L"boot_menu.txt", &bootOn);
+    static std::string lastBoot = "?";
+    if (bootOn && bootText != lastBoot) {
+        int bad = 0;
+        const BootSettings b = ParseBoot(bootText, &bad);
+        std::string show;
+        for (const std::string& x : b.show) show += (show.empty() ? "" : ", ") + x;
+        Log("mainmenu: boot menu (boot_menu.txt): the pause menu opened once %.1f s after the first gameplay "
+            "image %s, up to %d START presses; %s; Start is \"%s\", kept: %s; the tab labels %s%s; %d lines not "
+            "understood",
+            b.delayMs / 1000.0, b.afterAny ? "of the launch (after any)" : "after auto-continue's load", b.tries,
+            b.trim ? "cut down" : "not cut down (trim 0)", b.start.empty() ? "(none)" : b.start.c_str(),
+            show.empty() ? "(none)" : show.c_str(), b.tabs ? "blanked" : "kept", b.probe ? ", probe on" : "", bad);
+        std::lock_guard lock(g_mutex);
+        g_boot = b;
+    }
+    lastBoot = bootOn ? bootText : "?";
+
+    if ((on || autoOn || bootOn) && !g_installed) Install();
+    if (bootOn != g_bootOn.load(std::memory_order_relaxed)) {
+        g_bootOn.store(bootOn, std::memory_order_relaxed);
+        Log("mainmenu: boot menu %s", bootOn ? (g_ready.load(std::memory_order_relaxed)
+                                                    ? "ON (boot_menu.txt): once this launch"
+                                                    : "ON but NOT available: the pause menu is not opened")
+                                             : "off");
+    }
     if (on != g_on.load(std::memory_order_relaxed)) {
         g_on.store(on, std::memory_order_relaxed);
         Log("mainmenu: %s", on ? (g_ready.load(std::memory_order_relaxed)

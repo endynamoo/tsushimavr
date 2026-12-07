@@ -805,6 +805,227 @@ void TestRowSettings() {
     Check("rows: options corner", bad == 0 && s.corner);
 }
 
+// --- The boot menu (boot_menu.txt) ------------------------------------------------------------
+
+void TestBootParse() {
+    int bad = -1;
+    BootSettings s = ParseBoot("", &bad);
+    Check("boot: defaults", bad == 0 && !s.afterAny && s.delayMs == 400 && s.tries == 3 && s.trim && s.tabs &&
+                                !s.probe && s.log && s.start == "Save Game" && s.show.size() == 3);
+    s = ParseBoot("after any\ndelay 1.5\ntries 5\ntrim 0\ntabs keep\nprobe\nlog 0\n", &bad);
+    Check("boot: every line", bad == 0 && s.afterAny && s.delayMs == 1500 && s.tries == 5 && !s.trim && !s.tabs &&
+                                  s.probe && !s.log);
+    s = ParseBoot("start Restart From Last Checkpoint  # a comment\nshow Exit to Title Screen\nshow load game\n", &bad);
+    Check("boot: start and show keep the label's case", bad == 0 && s.start == "Restart From Last Checkpoint" &&
+                                                            s.show.size() == 4 && s.show[3] == "Exit to Title Screen");
+    s = ParseBoot("show none\nshow Quit Game\nstart none\n", &bad);
+    Check("boot: show none, then one; start none", bad == 0 && s.show.size() == 1 && s.start.empty());
+    s = ParseBoot("after later\ndelay 11\ntries 0\ntries 2.5\ntabs gone\nlog\nstart\nwhat\n", &bad);
+    Check("boot: bad lines", bad == 8 && !s.afterAny && s.delayMs == 400 && s.tries == 3 && s.tabs && s.log &&
+                                 s.start == "Save Game");
+    s = ParseBoot("AFTER ANY\r\nTabs Keep\r\n", &bad);
+    Check("boot: any case, CRLF", bad == 0 && s.afterAny && !s.tabs);
+}
+
+void TestBootKinds() {
+    const BootSettings s;
+    Check("boot kind: Save Game is Start", BootKind(s, "Save Game") == BootRowKind::Start);
+    Check("boot kind: any case, spaces", BootKind(s, "  LOAD game ") == BootRowKind::Shown);
+    Check("boot kind: Options, Quit Game", BootKind(s, "Options") == BootRowKind::Shown &&
+                                               BootKind(s, "Quit Game") == BootRowKind::Shown);
+    Check("boot kind: others", BootKind(s, "Restart From Last Checkpoint") == BootRowKind::Other &&
+                                   BootKind(s, "Map") == BootRowKind::Other && BootKind(s, "") == BootRowKind::Other);
+    BootSettings none = s;
+    none.start.clear();
+    Check("boot kind: start none", BootKind(none, "Save Game") == BootRowKind::Other);
+    // The tabs' text ids, as bout 188 logged them, and the package's rows.
+    Check("boot: the tabs", IsPauseTab(0x493A7ABD1845E903ull) && IsPauseTab(0xC83EE0348AC55DD8ull) &&
+                                IsPauseTab(0xFD3923112661BFF4ull) && IsPauseTab(0x113439B29E483399ull) &&
+                                IsPauseTab(0xCB06802232AB2FD8ull) && IsPauseTab(0xD4B4D13338C497EEull) &&
+                                IsPauseTab(0x105B1A3C2ECCF631ull) && IsPauseTab(0xD88FC7A84A16A3C1ull) &&
+                                IsPauseTab(0x1FDE31EF928F2DCEull) && IsPauseTab(0xCDFC7200E8E5DA70ull) &&
+                                IsPauseTab(0x8817E24295D48521ull));
+    Check("boot: rows and the title are no tabs", !IsPauseTab(kTbidOptions) && !IsPauseTab(kTbidLoadGame) &&
+                                                      !IsPauseTab(kTbidSaveGame) && !IsPauseTab(kTbidContinue) &&
+                                                      !IsPauseTab(kTbidPauseQuitGame));
+}
+
+BootRowIn Row(bool seen, BootRowKind k, float y) {
+    BootRowIn r;
+    r.seen = seen;
+    r.kind = k;
+    r.y = y;
+    return r;
+}
+
+void TestBootPlan() {
+    using K = BootRowKind;
+    // A list as the Options tab may have it: Save Game, Load Game, Restart, Options, Quit Game.
+    std::vector<BootRowIn> rows = {Row(true, K::Start, 200), Row(true, K::Shown, 150), Row(true, K::Other, 100),
+                                   Row(true, K::Shown, 50), Row(true, K::Shown, 0)};
+    BootPlanOut p = PlanBootRows(rows, true);
+    Check("boot plan: ok", p.ok && p.compact && p.start == 0 && p.shown == 4);
+    Check("boot plan: Restart out", !p.blanked[0] && !p.blanked[1] && p.blanked[2] && !p.blanked[3] && !p.blanked[4]);
+    Check("boot plan: the rest moved up", p.ys[0] == 200 && p.ys[1] == 150 && p.ys[3] == 100 && p.ys[4] == 50 &&
+                                              p.ys[2] == 100);
+    p = PlanBootRows(rows, false);
+    Check("boot plan: no collapse", p.ok && !p.compact && p.ys[3] == 50 && p.blanked[2]);
+    // A row never seen: nothing moves (it may be anything), the others still go.
+    rows[1].seen = false;
+    p = PlanBootRows(rows, true);
+    Check("boot plan: one not seen", p.ok && !p.compact && p.ys[4] == 0 && p.blanked[2] && !p.blanked[1] &&
+                                         std::string(p.why).find("not seen") != std::string::npos);
+    // Uneven slots: nothing moves.
+    rows[1].seen = true;
+    rows[4].y = -10;
+    p = PlanBootRows(rows, true);
+    Check("boot plan: uneven slots", p.ok && !p.compact && p.blanked[2]);
+    // The Map tab's labels: none of ours, no plan.
+    p = PlanBootRows({Row(true, K::Other, 10), Row(true, K::Other, 0)}, true);
+    Check("boot plan: no row of ours", !p.ok && p.shown == 0);
+    p = PlanBootRows({Row(true, K::Shown, 10)}, true);
+    Check("boot plan: one row", !p.ok);
+    // No Save Game: no Start, the rest still cut down.
+    p = PlanBootRows({Row(true, K::Shown, 82), Row(true, K::Other, 0), Row(true, K::Shown, -82)}, true);
+    Check("boot plan: no Start", p.ok && p.start == -1 && p.ys[2] == 0 && p.blanked[1]);
+}
+
+// Runs the machine over a script of images; each step: the time, and what the images say.
+struct BootRun {
+    BootSettings s;
+    BootMachine m;
+    std::vector<BootOut> outs;
+    BootOut Step(uint64_t now, bool armed, bool gameplay, bool up, bool title = false, bool close = false) {
+        const BootOut o = m.Tick(s, now, armed, gameplay, up, title, close);
+        outs.push_back(o);
+        return o;
+    }
+    int Opens() const {
+        int n = 0;
+        for (const BootOut& o : outs) n += o.pressOpen ? 1 : 0;
+        return n;
+    }
+    int Closes() const {
+        int n = 0;
+        for (const BootOut& o : outs) n += o.pressClose ? 1 : 0;
+        return n;
+    }
+};
+
+void TestBootMachine() {
+    {
+        BootRun r;  // the owner's flow: load, first gameplay, START, open, Start, closed
+        Check("boot: nothing on the title", r.Step(1000, true, false, false, true).event == BootEvent::None);
+        Check("boot: nothing on the loading screen", r.Step(5000, true, false, false).event == BootEvent::None);
+        Check("boot: armed at the first gameplay image", r.Step(6000, true, true, false).event == BootEvent::Armed);
+        Check("boot: waits the delay", !r.Step(6300, true, true, false).pressOpen);
+        BootOut o = r.Step(6400, true, true, false);
+        Check("boot: START after the delay", o.pressOpen && o.event == BootEvent::Pressed && o.tries == 1);
+        Check("boot: no second press while it opens", !r.Step(6450, true, false, false).pressOpen);
+        o = r.Step(6520, true, false, true);
+        Check("boot: opened", o.event == BootEvent::Opened && o.session && o.ms == 120);
+        Check("boot: session while open", r.Step(9000, true, false, true).session);
+        o = r.Step(9100, true, false, true, false, true);
+        Check("boot: Start closes", o.pressClose && o.event == BootEvent::ClosePressed && o.session);
+        Check("boot: closing", r.Step(9200, true, false, true).session);
+        Check("boot: a moment down is not closed", r.Step(9900, true, true, false).event == BootEvent::None);
+        o = r.Step(10200, true, true, false);
+        Check("boot: closed", o.event == BootEvent::Closed && !o.session && o.ms == 1100);
+        Check("boot: once a launch", r.Step(20000, true, false, true).event == BootEvent::None &&
+                                         r.m.Phase() == BootPhase::Done && r.Opens() == 1 && r.Closes() == 1);
+    }
+    {
+        BootRun r;  // no auto-continue load this launch
+        Check("boot: not armed", r.Step(6000, false, true, false).event == BootEvent::NotArmed &&
+                                     r.m.Phase() == BootPhase::Done);
+        r.Step(7000, false, true, false);
+        Check("boot: not armed: never pressed", r.Opens() == 0);
+    }
+    {
+        BootRun r;  // after any
+        r.s.afterAny = true;
+        Check("boot: after any", r.Step(6000, false, true, false).event == BootEvent::Armed);
+    }
+    {
+        BootRun r;  // the menu does not open: tries, then gives up
+        r.Step(6000, true, true, false);
+        r.Step(6400, true, true, false);
+        Check("boot: no press before the wait", !r.Step(7800, true, true, false).pressOpen);
+        BootOut o = r.Step(7900, true, true, false);
+        Check("boot: second try", o.pressOpen && o.tries == 2);
+        r.Step(9400, true, true, false);
+        r.Step(10900, true, true, false);
+        Check("boot: gave up after 3", r.outs.back().event == BootEvent::GaveUp && r.Opens() == 3);
+    }
+    {
+        BootRun r;  // the player opened it first
+        r.Step(6000, true, true, false);
+        Check("boot: player opened", r.Step(6200, true, false, true).event == BootEvent::PlayerOpened &&
+                                         r.Opens() == 0);
+    }
+    {
+        BootRun r;  // a menu up from the first gameplay image on: waited out, never pressed into
+        r.Step(6000, true, true, true);
+        Check("boot: busy: no press", !r.Step(7000, true, false, true).pressOpen && r.m.Phase() == BootPhase::Delay);
+        Check("boot: busy, then down: the delay from then", !r.Step(7100, true, true, false).pressOpen &&
+                                                                 !r.Step(7400, true, true, false).pressOpen);
+        BootOut o = r.Step(7500, true, true, false);
+        Check("boot: busy, then down: pressed", o.pressOpen && r.Opens() == 1);
+    }
+    {
+        BootRun r;  // a menu that never goes
+        r.Step(6000, true, true, true);
+        Check("boot: busy gives up", r.Step(16000, true, false, true).event == BootEvent::MenuBusy && r.Opens() == 0);
+    }
+    {
+        BootRun r;  // closed by the player (B)
+        r.Step(6000, true, true, false);
+        r.Step(6400, true, true, false);
+        r.Step(6500, true, false, true);
+        r.Step(7000, true, false, false);
+        BootOut o = r.Step(7300, true, true, false);
+        Check("boot: closed by the player", o.event == BootEvent::ClosedByPlayer && !o.session && r.Closes() == 0);
+    }
+    {
+        BootRun r;  // the close does not take: again after the wait, then gives up
+        r.Step(6000, true, true, false);
+        r.Step(6400, true, true, false);
+        r.Step(6500, true, false, true);
+        r.Step(7000, true, false, true, false, true);
+        Check("boot: no second close during the menu's close", !r.Step(9000, true, false, true).pressClose);
+        BootOut o = r.Step(9600, true, false, true);
+        Check("boot: second close", o.pressClose && o.tries == 2);
+        r.Step(12200, true, false, true);
+        r.Step(14800, true, false, true);
+        Check("boot: close gave up", r.outs.back().event == BootEvent::CloseGaveUp && r.Closes() == 3 &&
+                                         !r.outs.back().session);
+    }
+    {
+        BootRun r;  // the title came back before it opened
+        r.Step(6000, true, true, false);
+        Check("boot: cancelled", r.Step(6100, true, false, false, true).event == BootEvent::Cancelled);
+    }
+    {
+        BootRun r;  // gameplay while the title world is still loaded: not yet
+        Check("boot: not on the title", r.Step(6000, true, true, false, true).event == BootEvent::None &&
+                                            r.m.Phase() == BootPhase::Waiting);
+    }
+}
+
+// The boot menu's cursor: the skip (SkipMachine) over a cut-down list, Restart taken out.
+void TestBootSkip() {
+    SkipMachine m;
+    const std::vector<bool> blanked = {false, false, true, false, false};
+    SkipOut o = m.Tick(0, 0, blanked, 0, true);
+    o = m.Tick(100, 1, blanked, 90, true);
+    o = m.Tick(200, 2, blanked, 190, true);
+    Check("boot skip: landed on Restart", o.event == SkipEvent::Landed && o.target == 3 && o.presses == 1 && o.onBlank);
+    o = m.Tick(300, 2, blanked, 190, true);
+    Check("boot skip: pressed on", o.press == 1 && o.event == SkipEvent::Pressed);
+    o = m.Tick(320, 3, blanked, 190, true);
+    Check("boot skip: arrived on Options", o.event == SkipEvent::Arrived && !o.onBlank);
+}
+
 }  // namespace
 
 int main() {
@@ -824,6 +1045,11 @@ int main() {
     TestBout195Replay();
     TestCornerFromEachRow();
     TestRowSettings();
+    TestBootParse();
+    TestBootKinds();
+    TestBootPlan();
+    TestBootMachine();
+    TestBootSkip();
     std::printf("main_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

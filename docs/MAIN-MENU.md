@@ -37,6 +37,16 @@ Left, fifth pass (bout 195)"): Up and Down visit only Start, Load Game and Quit 
 jumps the cursor to Options; **Left** (or Up, Down) on Options brings it back to the row it
 came from; A there opens it.
 
+**Sixth pass (2026-12-06, branch `feat/pause-main-menu`, NOT run in the game yet):** the
+owner's "menu scene": auto-continue loads a save at the fallen katana on Komoda beach, and the
+**pause menu** opens by itself over the live scene as the main menu, cut down to Start (Save
+Game renamed), Load Game, Options and Quit Game; Start closes it, with no cut. The pause menu
+is decoded as far as the logs and the exe go (it opens with START, closes with B; an options
+menu pauses the game through a count at game `+0x80F40`; its tab labels are laid out once, on
+the title), and the boot menu (`boot_menu.txt`) is built on it. Its rows' tab and order were
+never on screen in a bout: its probe logs them on the first run. See "The pause menu, decoded"
+and "The boot menu".
+
 The first pass (bout 188) and the second (`feat/main-menu-2`, bout 190) are described below
 where they still hold. The owner also asked for the beach as the background: see "The
 background".
@@ -535,9 +545,11 @@ options at 1690 1020    # Options' text start, pixels of 1920 x 1080 from the to
 ```
 
 The pure part is [`src/game/MainMenu.h`](../src/game/MainMenu.h), with `main_menu_selftest`
-(213 checks, with bout 195's pushes replayed on a simulated title, and Right and Left from each
-row). The hooks are in [`src/game/MainMenuGame.cpp`](../src/game/MainMenuGame.cpp). Both
-switches are in the launcher's dev list (`LauncherCore.h`) and in `tools/uninstall.ps1`.
+(268 checks, with bout 195's pushes replayed on a simulated title, Right and Left from each
+row, and the boot menu's settings, plan and steps). The hooks are in
+[`src/game/MainMenuGame.cpp`](../src/game/MainMenuGame.cpp). The three switches
+(`main_menu.txt`, `auto_continue.txt`, `boot_menu.txt`) are in the launcher's dev list
+(`LauncherCore.h`) and in `tools/uninstall.ps1`.
 
 ## What the title looks like now
 
@@ -762,9 +774,242 @@ knocked out", with Start flowing from there into play with no cut. What was foun
   auto-continue plus "pause menu as title" gives the requested look: the beach behind the
   menu, and Start flows into play. Without the task-graph work, the save has to come from a
   real play to that moment. The task completion is not built here.
-- Not built in this pass: the "pause menu as title" step (START press after the first gameplay
-  image, and the pause menu's rows cut down). It needs the probe's run first (the pause menu is
-  a tab bar of Play, Feats, Map ..., with rows of its own), and the owner's yes on the design.
+- The owner approved the design (2026-12-05). The "pause menu as title" step is built as the
+  boot menu (`boot_menu.txt`, branch `feat/pause-main-menu`): see "The boot menu" below.
+
+## The pause menu, decoded (sixth pass)
+
+What was found from the logs of bouts 188, 189 and 197 to 199, the language package and the exe.
+No bout had the pause menu's Options tab (or whichever tab holds Load Game) on the screen, so
+its rows and their order are **not seen yet**; the boot menu's probe logs them on its first run.
+
+### How it opens and closes [live]
+
+- **START opens it** in play (bouts 189, 197, 198, 199). Within 10 ms the game's time scale is
+  0.00 (`slow motion: the game's time scale is 0.00`), and within about 120 ms the menu camera is
+  up: SetPose returning to **`+0xA38D31`**, the title's own menu camera site, scripted, fov 1.92
+  (the title's has fov 1.0). The floating screen goes in front of the head.
+- **B closes it** (bout 197: B at 22:55:19.625, the time scale back at 1.00 0.8 s later: the
+  menu's close plays first). START twice in a second (bout 197, 23:13:49) is open, then close
+  [guess, from the log alone].
+- **No native opens it.** The script natives named by hash (the table at `+0x1991xxx`, 359 rows)
+  were tested against over 100,000 made-up names (Open, Show, Push, Toggle ... with PauseMenu,
+  Menu, Pause, Options ...): only the 11 names already known matched (NewGame, UserLoadSlot,
+  QuitGame, SetPhotoModeEnabled, ...). The pause menu is the scripts' screen `PauseMenu` (57 in
+  the screens' enum); the mod opens it as the player does, with START.
+
+### What tells it apart from the title [static, high]
+
+- **The world:** the title is the `ghost_title` world (`+0x1E9C8` of the game object); the pause
+  menu opens over the loaded open world. Both use the menu camera, so the camera alone does not
+  tell them apart (the first version's test).
+- **The game's options pause:** CMenu's `SetActive(menu, on)` is **`+0x7D7D10`** (it stores
+  `+0x810`, sends the UI events 0xA0 / 0xA1). When the menu's `IS_OPTIONS_MENU` (`+0x7FB`, the
+  registrar's descriptor at `+0x1389CB`) is set, it calls **`Pause(game, 4)` `+0x59B390`** on
+  showing and **`Unpause(game, 4)` `+0x59AE50`** on hiding, on the game object `+0x1ED1FD0` (the
+  call site `+0x7D7D56`). Pause counts every pause at game `+0x80F24`, and reason 4 (an options
+  menu) at **game `+0x80F40`** (reason 1 at `+0x80F38`, reason 2 at `+0x80F3C`). So "an options
+  menu is open" is `[game + 0x80F40] > 0`.
+- The CMenu flags next to it, from the registrar: `JOYSTICK` `+0x7F8`, `SOUND_PAUSE_KIND`
+  `+0x7F9`, `REMOVE_ACTIONS` `+0x7FA`, `IS_OPTIONS_MENU` `+0x7FB`, **`IS_PAUSE_MENU` `+0x7FC`**
+  (descriptor `+0x1386C6`, a bool). `IS_PAUSE_MENU` is set from the screen's data; no native
+  code reads it in a way that was found, so the mod uses the pause count and the world.
+- That the story's pause menu is an `IS_OPTIONS_MENU` menu is [guess, medium]: the time scale
+  goes to 0 at START, which is what reason 4 does. If the count stays 0 in the first run, the
+  boot menu falls back to the menu camera outside the title world (the log says which it saw).
+
+### Its tabs and rows
+
+- **The tab bar [live, bout 188]:** its labels are laid out **once, at boot, on the title**
+  (21:24:18.68), and not again when the menu opens. The boxes are in one block, 0x600 apart:
+  Legend `0x1FDE31EF928F2DCE`, Social `0xCDFC7200E8E5DA70`, Stats `0x8817E24295D48521` (the
+  Legends ones), **Map `0x493A7ABD1845E903`, Journal `0xC83EE0348AC55DD8`, Gear
+  `0xFD3923112661BFF4`, Techniques `0x113439B29E483399`, Collections `0xCB06802232AB2FD8`**,
+  then Rewards `0xD4B4D13338C497EE`. A second group, Play `0x105B1A3C2ECCF631`, Feats
+  `0xD88FC7A84A16A3C1` and Options `0x2DC8A40FEEBA5FF2` (the title's Options id), sits under
+  box -> row -> list -> page (type 0x2E), with no type 0x46 menu (bout 190's probe). Play and
+  Feats are Legends' words [guess]; there is **no "Resume" row** in the package (only
+  "Resume tale" and "Resume "), so the pause menu closes with B or START, not a row.
+- **The shown tab's labels are laid out when it opens** (bout 189, 21:30:08.59: the Map tab's
+  "Track Location", "Recenter", "Zoom Map", "Pan Map", the journal's quests, the regions).
+  Bout 189 opened on Map.
+- **The rows the owner wants, in the language package [static]** (`lang_english_text`: a sorted
+  table of {text id, offset} rows, the text at 0x1E4 + offset):
+
+  | Label | Text id | Note |
+  |---|---|---|
+  | Save Game | `0xEC0B512B66B3B6D1` | the boot menu shows it as **Start** |
+  | Load Game | `0x898B69045E7B4ED8` | the title's own id: one row for both menus [guess] |
+  | Quit Game | `0xEC0AA155D92562F9` | the pause's (close to Save Game's id); the title's is `0x91801F22B4022E71` |
+  | Options | `0x2DC8A40FEEBA5FF2`, `0xB42A3D41145F4794`, `0x138B5C20B39C7C69`, `0x30DBC18E65034FB1` | four texts "Options" |
+  | Restart From Last Checkpoint | `0xD2F3B957738403D9` | taken out |
+  | Exit to Title Screen | `0x2C63B5DAB4AFAE93` | taken out |
+  | Paused | `0x6971ABDA90033AAC` | a heading [guess] |
+
+  Save Game and the pause's Quit Game ids differ by about 101^7: the hash of two names of the
+  same length that differ only in a few letters (`..._save_game`, `..._quit_game`) [guess], so
+  they are most likely rows of one list. Which tab holds that list is not known [guess: the
+  last tab, Options, as on the PS4].
+
+## The boot menu: the pause menu as the main menu (`boot_menu.txt`, off with no file)
+
+The owner's design: auto-continue loads a save standing at the fallen katana on Komoda beach;
+the pause menu opens over the live scene as the main menu, cut down to **Start, Load Game,
+Options, Quit Game**; Start just closes it, with no cut.
+
+### What it does (`BootMachine`, `PlanBootRows` in MainMenu.h; MainMenuGame.cpp)
+
+1. **Once a launch, after auto-continue's load.** When auto-continue queued the game's load or
+   pressed Continue, the first gameplay image (the player camera) arms it. Gameplay without that
+   load ends it for the launch (`after any` opens it after any first gameplay, for a manual
+   Continue). The title world loaded cancels it.
+2. **Opens the pause menu** 0.4 s after that image (`delay`): the virtual pad's START (VR), the
+   Escape key flat (into the game's window only). It is open when the options pause count (game
+   `+0x80F40`) is above 0, or the menu camera is up. Not open after 1.5 s: START again, up to 3
+   tries (`tries`). That Escape opens the pause menu flat is [guess, the PC default]. Never a press while a menu is already up: one that came up after the first
+   image is the player's (left alone); one up from the first image on is waited out (10 s).
+3. **While it is open (the session),** every label laid out goes through the hook:
+   - the tab bar's labels (Map, Journal, Gear, Techniques, Collections, Rewards and the Legends
+     ones; not an Options tab's) are blanked (`tabs keep` to keep them): their boxes, kept since the
+     title, are marked for a new layout (the box's `+0x269`) when the menu opens, so their text
+     goes through the hook again;
+   - **Save Game is renamed Start** (`start <label>` names another row, `start none` none);
+   - the labels laid out are noted with their row and list (box -> row -> list, the title's
+     shape). 0.3 s after the last one, the list holding the most of Start, Load Game, Options
+     and Quit Game is planned (its siblings by `+0x40` / `+0x48`): the other rows of that list
+     are **taken out** (blanked, moved 4000 to the right), and the kept ones **move up** into the
+     free slots when every row of the list was seen on even slots (else nothing moves: a row
+     never laid out may be anything). A list with none of the four is not touched: the menu
+     opened on another tab.
+   - **the skip:** the highlight is the box whose colour differs (`+0x1FC`, as on the title);
+     landing on a row taken out presses on past it the way it went (the title's `SkipMachine`,
+     each press checked, A held back meanwhile).
+4. **Start:** while Start is lit, the game's A is kept up (VR), so the game's Save Game never
+   runs. The player's A there closes the menu: START, then B if START did not (each after
+   2.5 s: the menu's close plays 0.8 s). Flat, Enter, Space or E on Start does the same with
+   Escape (flat keys cannot be kept from the game: the game also sees the confirm). Closed is
+   the pause count back at 0 and the menu camera gone for 0.3 s.
+5. **The end:** closed in any way (Start, B, START, a row of the game's), the session ends: the
+   rows go back to their places and the tabs' and rows' labels are marked for a new layout with
+   the game's text. **Later pauses are the game's**, untouched.
+
+Every write is behind checks: the hook's bytes (as for the title), `+0x7D7D56` (29 bytes, with
+its lea naming the game object the title check found and its call going to `+0x59B390`) and
+`+0x59B4CF` (20 bytes) for the pause count, the vtables of the box, row and list, the box's
+text id before each new-layout mark, and the title's rules for row places (a row the game moved
+elsewhere is left alone; one put back 40 times gives all back).
+
+`boot_menu.txt` (empty is the defaults):
+
+```
+after auto              # after auto-continue's load only (default); "after any": any first gameplay
+delay 0.4               # s after the first gameplay image (0 to 10)
+tries 3                 # START presses while it does not open (1 to 5)
+trim 0                  # it opens, but rows and tabs are the game's
+tabs keep               # the tab bar's labels stay (default: tabs hide, all but Options)
+start Save Game         # the row shown as Start; A on it closes the menu ("start none")
+show Quit Game          # a row kept (defaults: Load Game, Options, Quit Game); "show none" first
+probe                   # the boxes, their parents, the tabs' colours and the highlight in the log
+log 0                   # only the labels that were changed
+```
+
+The log, a launch (up to 200 lines):
+
+```
+mainmenu: the options pause count (game +0x80F40) is read (SetActive's pause +0x7D7D56 matches, ...)
+mainmenu: boot: the first gameplay image after auto-continue's load: the pause menu in 0.4 s
+mainmenu: boot: open: the virtual pad's START (try 1 of 3)
+mainmenu: boot: the pause menu is open, 118 ms after the press (options pauses 1, the menu camera up): the boot menu (...)
+mainmenu: boot: 9 of 11 tab labels blanked at their next layout
+mainmenu: boot: label "Save Game" (text id 0xEC0B512B66B3B6D1, box ..., row ..., list ...) renamed "Start" (the row shown as Start)
+mainmenu: boot: rows: 6 under list ... (the kept rows moved up): "Start" (Start) (0, 205) -> (0, 205); ...
+mainmenu: boot: Start picked (A, kept from the game): the menu is closed, the game goes on
+mainmenu: boot: close: the virtual pad's START (try 1)
+mainmenu: boot: closed 905 ms after Start: Jin plays on, no cut
+mainmenu: boot: the pause menu is the game's again (14 labels given back; later pauses are untouched)
+```
+
+**Not known until the first run, and what the log then shows:**
+
+- **Which tab the menu opens on.** Bout 189 opened on Map. If the list of Save Game, Load Game
+  and Quit Game is on another tab, the boot menu has nothing to cut until the player goes there
+  (`rows: no list holds Start, ...`), and the map shows with the tab labels blanked. The probe's
+  `tab "..." ... colour` lines (the lit tab's colour differs) give the tab bar's order; the next
+  step is then pressing the tab button (LB / RB in GoT [guess]) that many times after opening, or
+  `tabs keep` meanwhile. This is the largest open point.
+- **Whether `Save Game`, `Load Game`, `Quit Game` are one list** (box -> row -> list) and on even
+  slots: the `rows:` line shows it. If not, they are left where they are (`a row was not seen` /
+  `not on even slots`), only the others are taken out.
+- **Whether the pause menu is an options menu** (`options pauses 1` in the `open` line); else
+  the menu camera does the work (`options pauses 0, the menu camera up`).
+- **Whether the tabs re-lay out when marked.** If the tab labels stay, `tabs keep` is the
+  fallback; nothing else depends on it.
+- Flat, Enter on Start reaches the game too, so its Save Game may start (a save list or a save):
+  Escape then closes that first, and the second close (B / Escape after 2.5 s) the menu.
+
+### Starting it over the beach (the 0.2a start point)
+
+What the boot menu needs to show the owner's scene, in order:
+
+1. **A save standing at the fallen katana on Komoda beach**, as the newest save, so that
+   auto-continue's "the newest of auto.sav / manual_NNNN.sav" loads it. Today that save has to
+   come from a real play to that moment (after the intro's duel, Jin wakes on the beach), copied
+   in as the newest manual save. The clean way is the 0.2a start point (branch
+   `research/crunch-start`, `docs/CRUNCH-START-RESEARCH.md`): complete the intro's tasks in the
+   task graph (`+0x6C2520`, state 2, as the game's own tester loadouts do) on a new game, so the
+   game itself stands Jin on the beach and saves it as ordinary progress. That is task-graph
+   work, separate from this branch: which tasks to complete is not known yet (the research's
+   "First experiment", a read-only task-graph dump at several points of the owner's saves).
+2. **`auto_continue.txt`** (its load of the newest save, `how auto`).
+3. **`boot_menu.txt`**: the pause menu over the beach on the first gameplay image.
+4. **`main_menu.txt`** is not needed for this (the title is passed by auto-continue), but it does
+   no harm.
+
+### The black-screen hand-off (not built here)
+
+The owner's look: black from the launcher until the beach, then the beach fades in with the menu
+already open over it. What it needs, from the pieces above:
+
+1. **Black from the first title image:** the title world (`IsTitleWorld`, `+0x1E9C8`) is known
+   from its first image; the mod's VR compositor (or the floating screen's own fade) draws black
+   instead of the main view while it is loaded, and through the load (no player camera yet).
+   Auto-continue with `delay 0.5` queues the load as soon as the title's Continue is laid out
+   (see "A black-screen boot ...").
+2. **Hold the black past the first gameplay image:** that image is the boot menu's cue; keep the
+   view black through the delay and the START press, until the boot menu's `Opened` (the pause
+   count up and the menu camera's first image). The menu camera is a scripted camera at the same
+   place as the gameplay camera (the pause menu draws over the live scene), so nothing jumps.
+3. **Fade in** (0.5 to 1 s) from `Opened`, onto the open, cut-down menu: the first thing seen is
+   the beach behind START / LOAD GAME / OPTIONS / QUIT GAME. If the menu does not open (`GaveUp`,
+   `MenuBusy`, `NotArmed`), fade in anyway at once, so the player is never left in black.
+4. A time limit on the whole black (for example 60 s from the launch) that fades in whatever is
+   there, logged.
+
+The black itself (a compositor layer or a full-view quad, held by a flag the boot menu clears) is
+not in this branch; the boot menu's events are where it hooks in.
+
+### Checking the boot menu (flat, about two minutes)
+
+1. Put `boot_menu.txt` with the one line `probe` in the game folder, and an empty
+   `auto_continue.txt`. Keep a save to continue. Start the game from the launcher; keep the mouse
+   and keyboard still and the game's window in front.
+2. The title comes, the save loads by itself, and Jin is on screen. **0.4 s later the pause
+   menu opens by itself** (once).
+3. **Look:** the tab names (Map, Journal, Gear ...) are blank. If the menu shows the map
+   (another tab), note it: press the tab keys (the shoulder buttons on a pad; on the keyboard, the keys the game's
+   prompts show) to the tab with
+   Load Game. On that tab: START (where Save Game was), LOAD GAME, OPTIONS, QUIT GAME, the
+   other rows gone (or blank where they were).
+4. Move Up and Down over the rows a few times: the cursor never stays on an empty place.
+5. Pick **Start** (Enter): the menu closes and Jin plays on where he stood, no load, no cut.
+6. Press Escape: the pause menu opens as the game's own, with all its tabs and rows.
+7. Send the log. The lines to read: the `options pause count ... is read` line; `boot: open:`
+   and `boot: the pause menu is open ... (options pauses N, ...)`; the `boot: probe: tab` lines
+   (which tab is lit); every `boot: label` line; the `boot: rows:` line (the list and its rows,
+   or why it was not cut); `Start picked`, `closed ... ms after Start`; and `the pause menu is
+   the game's again`.
+8. Without `auto_continue.txt` (or with `after any` in `boot_menu.txt` and a manual Continue) the
+   same steps check it without the auto load. Without `boot_menu.txt` nothing of this happens.
 
 ## What the owner should check (VR or flat, about a minute)
 
