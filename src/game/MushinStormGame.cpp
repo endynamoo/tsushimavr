@@ -1,4 +1,5 @@
 #include "game/MushinStormGame.h"
+#include "game/Mushin.h"
 
 #include <windows.h>
 
@@ -24,7 +25,6 @@
 namespace tsv::mushin {
 namespace {
 
-constexpr const char* kName = "Mushin";
 constexpr uintptr_t kLocalHero = 0x34DBC30;  // Jin (StandoffWatch.h)
 constexpr int kMostFoes = 48;
 // The focus is believed gone when Active() stays false this long while the sky is closing or
