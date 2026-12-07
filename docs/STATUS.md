@@ -309,6 +309,8 @@ second, with no restart. Delete a file to return to the default.
 | `anchors.txt` | Hold the hilt with the game's own grip |
 | `fingers.txt` | Unfinished: fingers that bend round things |
 | `no_room_steps.txt` | Let his feet slide when he does |
+| `no_saddle_lead.txt` | Room scale on the horse: no box over the saddle for the head |
+| `no_mount_lead_zero.txt` | Room scale: keep the head's lead when he gets on or off the horse |
 | `recenter.txt` | Recenter once (the file is deleted) |
 | `eye_offset.txt` | `<forward> <up>` from Jin's head joint in cm (default `0 8`) |
 | `hand_offset.txt` | `<length> <depth>` from the grip to the wrist in cm (default `2 3`) |

@@ -131,6 +131,7 @@
 #include "game/ReinFollow.h"
 #include "game/ReinMount.h"
 #include "game/RoomFollow.h"
+#include "game/SaddleLead.h"
 #include "game/MushinLayers.h"
 #include "game/MushinStormGame.h"
 #include "game/RoomMove.h"
@@ -851,6 +852,13 @@ std::atomic<bool> g_roomScale{false};      // room_scale.txt turns it on
 // says `legacy`; and the strict wall lead, cm.
 std::atomic<bool> g_roomStrict{true};
 std::atomic<float> g_roomLead{10.0f};
+// Room scale in the saddle (SaddleLead.h): the box, no_saddle_lead.txt turns it off; the zero at
+// the mount and dismount, no_mount_lead_zero.txt; the box (cm), room_scale.txt's `saddle` line.
+std::atomic<bool> g_saddleLead{true};
+std::atomic<bool> g_mountLeadZero{true};
+std::atomic<float> g_saddleForward{15.0f};
+std::atomic<float> g_saddleBack{10.0f};
+std::atomic<float> g_saddleSide{12.0f};
 // The bubble's eye over his drawn neck base (cm, world up) in the last image, for the room
 // scale's log line.
 std::atomic<float> g_eyeOverNeck{NAN};
@@ -11498,6 +11506,71 @@ bool StrictLeadExcess(const float eye[16], float facing, const cameramath::HeadS
     return true;
 }
 
+// Room scale in the saddle (SaddleLead.h; R0 of the reins work, REINS-RESEARCH-2026-12-07.md
+// section 6, H1 and H2). Jin never follows in the saddle, so the strict lead's gates (the
+// bubble owns the view, RoomFollowAllowed) are not asked, and it runs in either mode. At each
+// mount and dismount all of the neck's lead goes in `out` (no_mount_lead_zero.txt turns that
+// off); in the saddle, from 1 s after the mount, what is past the saddle box
+// (no_saddle_lead.txt). `out` (world X, Y, cm) is dropped from the room as the strict lead's
+// excess is. Called from the camera's recentre step only.
+bool SaddleLead(const float eye[16], float facing, const cameramath::HeadSample& head,
+                const cameramath::Recenter& recenter, const cameramath::HeadSample& rest,
+                int riding, uint64_t now, float out[2]) {
+    out[0] = out[1] = 0.0f;
+    static saddlelead::Ride ride;
+    static uint64_t capLog = 0, capLast = 0;
+    static float capDropped = 0.0f, capMost = 0.0f;
+    static uint32_t capImages = 0;
+    const saddlelead::Edge edge = ride.Update(riding, now);
+    if (!g_roomScale.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    const bool zero = edge != saddlelead::Edge::None && g_mountLeadZero.load(std::memory_order_relaxed);
+    const bool box = ride.Settled(now) && g_saddleLead.load(std::memory_order_relaxed);
+    if (edge != saddlelead::Edge::None && !zero) {
+        Log("room: %s; the head's lead is kept (no_mount_lead_zero.txt)", saddlelead::EdgeName(edge));
+    }
+    if (!zero && !box) {
+        return false;
+    }
+    float view[16], restView[16], lean[3];
+    cameramath::ComposeView(eye, facing, head, recenter, view);
+    cameramath::ComposeView(eye, facing, rest, recenter, restView);
+    nativespine::NeckLean(view, restView, lean, g_neckBack.load(std::memory_order_relaxed),
+                          g_neckDown.load(std::memory_order_relaxed));
+    if (zero) {
+        const bool dropped = saddlelead::Zero(lean, out);
+        Log("room: %s: the head's lead of %.1f cm (world %.1f, %.1f) zeroed%s",
+            saddlelead::EdgeName(edge), std::hypot(lean[0], lean[1]), lean[0], lean[1],
+            dropped ? "" : " (nothing to drop, or too far: kept)");
+        return dropped;
+    }
+    saddlelead::Axes axes;
+    axes.forward = g_saddleForward.load(std::memory_order_relaxed);
+    axes.back = g_saddleBack.load(std::memory_order_relaxed);
+    axes.side = g_saddleSide.load(std::memory_order_relaxed);
+    if (!saddlelead::Excess(lean, g_drawnHeading.load(std::memory_order_relaxed), axes, out)) {
+        return false;
+    }
+    if (now - capLast > 1000) {  // a new hold: the old one's numbers are gone
+        capDropped = capMost = 0.0f;
+        capImages = 0;
+    }
+    capLast = now;
+    capDropped += std::hypot(out[0], out[1]);
+    capMost = std::fmax(capMost, std::hypot(lean[0], lean[1]));
+    ++capImages;
+    if (now - capLog >= 1000) {
+        capLog = now;
+        Log("room: saddle box: the head's lead held at the box (%.0f cm ahead, %.0f back, %.0f "
+            "to the side); %.1f cm dropped from the room in %u images, the lead up to %.0f cm",
+            axes.forward, axes.back, axes.side, capDropped, capImages, capMost);
+        capDropped = capMost = 0.0f;
+        capImages = 0;
+    }
+    return true;
+}
+
 // Room scale. Legacy: asks for Jin to be moved under the player after a step. Strict: asks,
 // every image, for all of the player's neck's lead (`lean`, world cm) to be moved, with the
 // room total this image's view already took in (`seen`). Once a second while he is moved it
@@ -16069,11 +16142,15 @@ void OnSetPose(SafetyHookContext& ctx) {
             // a pair): the player's neck leads his by at most the lead, and there the view
             // stops. What is past it is dropped from the room, so stepping back moves the view
             // at once (RoomFollow.h LeadExcess; the Cyberpunk port's head_lead_limit).
+            // In the saddle the same, by SaddleLead: a box of its own, and the lead zeroed at
+            // the mount and dismount.
             if (onHero && !HeroRigForeign()) {
                 float excess[2];
-                if (StrictLeadExcess(eye, facing, head, recenter, recenterHead,
-                                     moved.blocked || moved.game,
-                                     now, excess)) {
+                const int riding = HeroRiding();
+                if (SaddleLead(eye, facing, head, recenter, recenterHead, riding, now, excess) ||
+                    (riding != 1 && StrictLeadExcess(eye, facing, head, recenter, recenterHead,
+                                                     moved.blocked || moved.game, now,
+                                                     excess))) {
                     const double drop[2] = {excess[0], excess[1]};
                     float room[3];
                     roomfollow::WorldToRoom(drop, facing - recenter.yaw, room);
@@ -19800,10 +19877,13 @@ void ControlThread() {
         const bool roomScale = GetFileAttributesW((g_dir + L"room_scale.txt").c_str()) !=
                                INVALID_FILE_ATTRIBUTES;
         roomfollow::Settings roomMode;
+        saddlelead::Axes saddleBox;
         if (roomScale) {
             std::ifstream file(g_dir + L"room_scale.txt");
-            roomMode = roomfollow::Parse(std::string(std::istreambuf_iterator<char>(file),
-                                                     std::istreambuf_iterator<char>()));
+            const std::string text(std::istreambuf_iterator<char>(file),
+                                   std::istreambuf_iterator<char>{});
+            roomMode = roomfollow::Parse(text);
+            saddleBox = saddlelead::ParseAxes(text);
         }
         const bool strictChanged = g_roomStrict.exchange(roomMode.strict) != roomMode.strict;
         const bool leadChanged = g_roomLead.exchange(roomMode.lead) != roomMode.lead;
@@ -19825,6 +19905,30 @@ void ControlThread() {
                     "(room_scale.txt says legacy)");
             }
             roomSaid = true;
+        }
+        // Room scale in the saddle (SaddleLead.h): no_saddle_lead.txt turns the box off and
+        // no_mount_lead_zero.txt the zero at the mount and dismount; both on by default.
+        {
+            const bool saddleLead = GetFileAttributesW((g_dir + L"no_saddle_lead.txt").c_str()) ==
+                                    INVALID_FILE_ATTRIBUTES;
+            const bool mountZero = GetFileAttributesW((g_dir + L"no_mount_lead_zero.txt").c_str()) ==
+                                   INVALID_FILE_ATTRIBUTES;
+            const bool leadChanged = g_saddleLead.exchange(saddleLead) != saddleLead;
+            const bool zeroChanged = g_mountLeadZero.exchange(mountZero) != mountZero;
+            const bool forwardChanged = g_saddleForward.exchange(saddleBox.forward) != saddleBox.forward;
+            const bool backChanged = g_saddleBack.exchange(saddleBox.back) != saddleBox.back;
+            const bool sideChanged = g_saddleSide.exchange(saddleBox.side) != saddleBox.side;
+            static bool saddleSaid = false;
+            if (leadChanged || zeroChanged || forwardChanged || backChanged || sideChanged ||
+                !saddleSaid) {
+                Log("room: in the saddle: the head's lead kept in a box %.0f cm ahead, %.0f back, "
+                    "%.0f to the side: %s; zeroed at the mount and dismount: %s%s",
+                    saddleBox.forward, saddleBox.back, saddleBox.side,
+                    saddleLead ? "ON" : "off (no_saddle_lead.txt)",
+                    mountZero ? "ON" : "off (no_mount_lead_zero.txt)",
+                    roomScale ? "" : " (both wait for room scale)");
+                saddleSaid = true;
+            }
         }
         // recenter.txt recenters once, like holding the right stick click.
         if (DeleteFileW((g_dir + L"recenter.txt").c_str())) {

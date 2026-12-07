@@ -82,6 +82,8 @@ These need a setting before the launcher can change them. Most are in
 |---|---|---|---|
 | Jin follows the player's steps | `room_scale.txt` turns it on | off | on or off |
 | His legs step as he follows | `no_room_steps.txt` turns it off | on | on or off |
+| Room scale on the horse: the head stays in a box over the saddle (15 cm ahead, 10 back, 12 to the side; `saddle` in `room_scale.txt`) | `no_saddle_lead.txt` turns it off | on | on or off |
+| Room scale: the head's lead zeroed when he gets on or off the horse (no slide after) | `no_mount_lead_zero.txt` turns it off | on | on or off |
 
 These are in `src/game/RoomFollow.h` and `src/game/NativeStep.h`, and still need a
 setting:

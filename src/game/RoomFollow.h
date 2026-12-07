@@ -28,6 +28,8 @@ namespace tsv::roomfollow {
 //   strict        the default (also an empty file): his neck kept under the player's
 //   legacy        the follow of before: steps from 8 cm, eased (also "strict 0")
 //   lead 10       cm: how far the player's neck may lead him at a wall (4 to 30)
+//   saddle 15 10 12  cm: the box the neck may lead in, in the saddle (SaddleLead.h reads it;
+//                 ignored here)
 struct Settings {
     bool strict = true;
     float lead = 10.0f;

@@ -471,6 +471,9 @@ inline const std::vector<Setting>& Settings() {
         // Movement, comfort and riding
         {Tab::Movement, L"room_scale.txt", Kind::On, L"Room scale: Jin follows your real steps", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"no_room_steps.txt", Kind::Off, L"His legs step as he follows", 0, {}, {}, {}, Rule::None, false, false},
+        // Room scale in the saddle (SaddleLead.h, 2026-12-07); not headset-tested yet.
+        {Tab::Movement, L"no_saddle_lead.txt", Kind::Off, L"Room scale on the horse: your head stays in a box over the saddle", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Movement, L"no_mount_lead_zero.txt", Kind::Off, L"Room scale: getting on or off the horse starts from where you are (no slide)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_upright.txt", Kind::Off, L"Keep him upright, with auto-centre", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_riding_upright.txt", Kind::Off, L"Keep him upright on the horse", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_horse_back.txt", Kind::Off, L"Pull back on the horse to walk it backward", 0, {}, {}, {}, Rule::None, false, false},

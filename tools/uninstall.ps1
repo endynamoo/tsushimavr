@@ -95,7 +95,7 @@ $names = @(
     'no_touch_haptics.txt', 'haptics.txt', 'no_jin_arms.txt', 'no_body_follow.txt', 'no_leg_follow.txt',
     'no_body_turn.txt', 'no_walk_turn.txt', 'no_reach_buffer.txt', 'show_head.txt',
     'eye_offset.txt', 'hand_offset.txt', 'elbow_lift.txt', 'room_scale.txt',
-    'no_room_steps.txt', 'no_upright.txt', 'no_riding_upright.txt', 'no_horse_back.txt',
+    'no_room_steps.txt', 'no_saddle_lead.txt', 'no_mount_lead_zero.txt', 'no_upright.txt', 'no_riding_upright.txt', 'no_horse_back.txt',
     'no_climb_release.txt', 'no_roll_release.txt', 'no_thatch_hop.txt', 'stereo_on.txt',
     'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt', 'steady_render.txt', 'no_steady_render.txt', 'keep_tutorial_freeze.txt', 'more_attackers.txt',
     'more_enemies.txt', 'intro_horde.txt', 'recoil.txt', 'vr_bow.txt', 'quiver_mesh.txt', 'standoffs.txt', 'mushin.txt', 'mushin_wind.txt', 'mushin_layers.txt', 'kage_kubi.txt', 'iai.txt', 'no_guard_cut.txt', 'bow_grips.txt', 'bow_nock.txt', 'game_parry.txt', 'chi_homura.txt',

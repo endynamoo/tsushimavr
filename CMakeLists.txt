@@ -1765,6 +1765,19 @@ set_target_properties(rein_attach_probe_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for room scale in the saddle (SaddleLead.h): the box's numbers, the mount and
+# dismount edges, the settle time, the excess past the box and the zero (header only). Run:
+#   build\bin\saddle_lead_selftest.exe
+add_executable(saddle_lead_selftest tests/saddle_lead_selftest.cpp)
+target_include_directories(saddle_lead_selftest PRIVATE src)
+target_compile_options(saddle_lead_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(saddle_lead_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(saddle_lead_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the gadgets on Jin's body: the places, taking with the grips, what the
 # sword and the bow keep, drinking at the mouth and throwing (header only). Run:
 #   build\bin\torso_gadgets_selftest.exe
