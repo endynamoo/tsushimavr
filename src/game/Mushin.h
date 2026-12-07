@@ -393,7 +393,8 @@ public:
             else if (in.menu) end = End::Menu;
             else if (in.standoff) end = End::Standoff;
             else if (drawnSeen_ && in.stored) end = End::Sheathed;  // the owner, bout 210: sheathing ends it
-            else if (s.toggle && kick.kicked && in.now - startAt_ >= kToggleDebounceMs) end = End::Kicked;
+            // The kick that ends it needs the scabbard held too (the owner, 2026-12-06).
+            else if (s.toggle && kick.kicked && in.scabbard && in.now - startAt_ >= kToggleDebounceMs) end = End::Kicked;
             else if (!s.toggle && struckAt_ && !in.strikeBusy && in.now - struckAt_ >= kAfterStrikeMs) end = End::StrikeOver;
             else if (!s.toggle && !struckAt_ && in.now - startAt_ >= s.timeMs) end = End::Timer;
             else if (!s.toggle && in.now - startAt_ >= kCapMs) end = End::Cap;
@@ -415,7 +416,10 @@ public:
                        in.handSpeed < 1.0e8f) {
                 out.drawCut = true;
             }
-        } else if (kick.kicked && in.on && (in.scabbard || (s.toggle && in.held)) && !in.standoff &&
+        // Only with the left grip on the scabbard (the owner, 2026-12-06: "it should only
+        // activate when your hand is on the scabbard and you have grip being pressed"); L3
+        // alone, the sword drawn, used to start it too.
+        } else if (kick.kicked && in.on && in.scabbard && !in.standoff &&
                    !in.dead && !in.cutscene && !in.menu) {
             if (!in.unlocked) {
                 out.refused = Refuse::Locked;
