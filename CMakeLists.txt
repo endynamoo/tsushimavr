@@ -705,6 +705,19 @@ set_target_properties(grab_choice_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the grab system's core (src/game/Grab.h, docs/GRAB-SYSTEM.md): the hover
+# and its hysteresis, the take, the mirror between the hands, and the recorded presses of the
+# logs (tests/grab_fixtures.inc, tools/grab_fixtures.py). Header only. Run:
+#   build/bin/grab_selftest.exe
+add_executable(grab_selftest tests/grab_selftest.cpp)
+target_include_directories(grab_selftest PRIVATE src tests)
+target_compile_options(grab_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(grab_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the tanto: tanto.txt, which blade a grip takes, its draw and put-away,
 # its hits and the assassination's trigger (header only). Run:
 #   build/bin/tanto_selftest.exe
