@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**195 of 213** offsets have a unique pattern.
+**194 of 212** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -164,7 +164,6 @@ globals, tables and vtables).
 | ArrowLaunch | `+0x8737A5` | Direct | `E8 ?? ?? ?? ?? 48 8B 07 48 8D 54 24 70` | 5 | hook: the arrow's velocity at [rsp+0x70], before it takes it | `src/game/CameraProbe.cpp` |
 | CraftCountSet | `+0x52C970` | code | **none:** no unique pattern within 96 bytes |  | sets a craft item's count (inventory, kind, count, reason, flag) | `docs/RE-NOTES.md` |
 | CraftSpilledSet | `+0x52CB00` | code | **none:** no unique pattern within 96 bytes |  | sets what spilled over to the horse, the same way | `docs/RE-NOTES.md` |
-| CraftCountAdjust | `+0x8E26C0` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 8B F1 4C 63 FA` | 0 | adds to a craft item's count (hero, kind, delta, reason, flag, spill) | `docs/RE-NOTES.md` |
 | CraftRefill | `+0x8E9590` | Direct | `48 89 5C 24 10 48 89 6C 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 40` | 0 | moves spilled-over ammo back to Jin, reason 0x5A68BD323ED7BB27 | `docs/RE-NOTES.md` |
 | CraftInventory | `+0x1CF52B0` | RIP (60 uses) | `48 8D 0D ?? ?? ?? ?? BB 00 00 01 00` | 0 | the inventory that holds the counts | `docs/RE-NOTES.md` |
 | CraftKindNames | `+0x17C0540` | data | **none:** 2 references, none with a unique pattern |  | names of the 48 craft item kinds, ArrowNormal first | `docs/RE-NOTES.md` |

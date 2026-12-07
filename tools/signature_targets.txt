@@ -162,7 +162,6 @@ ArrowLaunch           0x8737A5  code  src/game/CameraProbe.cpp  hook: the arrow'
 # Arrows, darts and bombs in the inventory (infinite_arrows.txt)
 CraftCountSet         0x52C970  code  docs/RE-NOTES.md          sets a craft item's count (inventory, kind, count, reason, flag)
 CraftSpilledSet       0x52CB00  code  docs/RE-NOTES.md          sets what spilled over to the horse, the same way
-CraftCountAdjust      0x8E26C0  code  docs/RE-NOTES.md          adds to a craft item's count (hero, kind, delta, reason, flag, spill)
 CraftRefill           0x8E9590  code  docs/RE-NOTES.md          moves spilled-over ammo back to Jin, reason 0x5A68BD323ED7BB27
 CraftInventory        0x1CF52B0 data  docs/RE-NOTES.md          the inventory that holds the counts
 CraftKindNames        0x17C0540 data  docs/RE-NOTES.md          names of the 48 craft item kinds, ArrowNormal first

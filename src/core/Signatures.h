@@ -159,7 +159,6 @@ inline constexpr Signature kSignatures[] = {
     {"GrassDraw", 0x79A162, "89 7C 24 7C 89 5C 24 78 66 0F 1F 44 00 00", 0, Resolve::Direct, 0, 0},
     {"ArrowTurn", 0x873679, "0F 5C CB 0F 59 CA 0F 54 0D ?? ?? ?? ??", 0, Resolve::Direct, 0, 0},
     {"ArrowLaunch", 0x8737A5, "E8 ?? ?? ?? ?? 48 8B 07 48 8D 54 24 70", 5, Resolve::Direct, 0, 0},
-    {"CraftCountAdjust", 0x8E26C0, "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 8B F1 4C 63 FA", 0, Resolve::Direct, 0, 0},
     {"CraftRefill", 0x8E9590, "48 89 5C 24 10 48 89 6C 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 40", 0, Resolve::Direct, 0, 0},
     {"CraftInventory", 0x1CF52B0, "48 8D 0D ?? ?? ?? ?? BB 00 00 01 00", 0, Resolve::RipRelative, 3, 7},
     {"ArrowCountKeep", 0x52C9D1, "8B 4C 08 08 89 8C 24 80 00 00 00 3B F1", 4, Resolve::Direct, 0, 0},
