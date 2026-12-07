@@ -7388,8 +7388,11 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
                            !pulled[1];
     for (int side = 0; side < 2; ++side) {
         const bool onReins = riding && xr::ReinHeld(side);
+        // The grip alone closes the three last fingers, the index pointing and the thumb up;
+        // the trigger too closes the whole fist.
         const bool fisting = noWeapons && !onReins && !xr::GadgetHasGrip(side) &&
-                             xr::GripHeld(side) && xr::TriggerHeld(side);
+                             xr::GripHeld(side);
+        const bool pointing = fisting && !xr::TriggerHeld(side);
         const float fist = fistEase[side].Update(fisting, dt) * control;
         const bool empty = known && !holds[side] && !onReins && !xr::LeftTriggerHeld();
         g_handEmpty[side].store(emptyEase[side].Update(empty, dt), std::memory_order_relaxed);
@@ -7399,13 +7402,13 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         const int now = side == 1 ? (grips[fingers::kRightDraw]    ? 6
                                      : grips[fingers::kRightArrow] ? 5
                                      : grips[fingers::kRightHilt]  ? 2
-                                     : fisting                     ? 7
+                                     : fisting                     ? (pointing ? 8 : 7)
                                      : open                        ? 1
                                                                    : 0)
                         : grips[fingers::kLeftHilt]     ? 2
                         : grips[fingers::kLeftScabbard] ? 3
                         : grips[fingers::kLeftBlade]    ? 4
-                        : fisting                       ? 7
+                        : fisting                       ? (pointing ? 8 : 7)
                                                         : (open ? 1 : 0);
         if (logged[side] != now) {
             static const char* const kPoses[] = {
@@ -7416,7 +7419,8 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
                 "PINCHES the blade",
                 "PINCHES the arrow (between the thumb and the side of the index, near its nock)",
                 "HOOKS the string (the index and middle fingers round the nock)",
-                "CLOSES into a fist (grip and trigger, no weapon in either hand)"};
+                "CLOSES into a fist (grip and trigger, no weapon in either hand)",
+                "POINTS (the grip alone: the index out, the thumb up, the rest closed)"};
             logged[side] = now;
             Log("fingers: the %s hand %s (arms %.0f%% the player's)",
                 side == 0 ? "left" : "right", kPoses[now], control * 100.0f);
@@ -7434,7 +7438,7 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         }
         if (!wanted ||
             !ReadFloats(joints + hand * 0x40, m.data() + hand * 16, kEach * 16) ||
-            !fingers::PoseHand(m.data(), side, amount, share, thumb, fist)) {
+            !fingers::PoseHand(m.data(), side, amount, share, thumb, fist, pointing)) {
             continue;
         }
         for (const auto& chain : fingers::kChain) {
