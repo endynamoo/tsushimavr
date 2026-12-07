@@ -883,6 +883,18 @@ set_target_properties(legends_enemies_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for who is an elite or a boss (src/game/EliteBoss.h, header only): every
+# archetype on its real flags, and the charge punch's health cap. Run:
+#   build\bin\elite_boss_selftest.exe
+add_executable(elite_boss_selftest tests/elite_boss_selftest.cpp)
+target_include_directories(elite_boss_selftest PRIVATE src)
+target_compile_options(elite_boss_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(elite_boss_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for native stereo by rendering twice per tick (src/game/SyncStereo.h,
 # docs/NATIVE-STEREO.md part B; header only): the switch's words, every place's bytes on a made
 # image and on the game's exe when it is there, and the camera math (slot 43's product, the

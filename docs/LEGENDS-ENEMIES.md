@@ -76,6 +76,23 @@ legends: restored 1A2B3C40 (killing blow)          (or: switch off, dead)
 legends: legends_enemies.txt not there: off (the swapped enemies get their own archetype back)
 ```
 
+## Elites and bosses (for the charge punch)
+
+`src/game/EliteBoss.h` (tested in `tests/elite_boss_selftest.cpp` on all 82 archetypes) has the
+pure rule `IsEliteOrBoss(flags, archetype)`, for the charge punch that must not kill them with one
+hit (HAND-TO-HAND H4):
+
+- **Boss:** the game's `Duelist` flag (0x1000000: Khan, Samurai, the warlords, Ronin, WeaponMaster,
+  BloodBrute, IkiFinalBoss), or a Legends boss that carries no flag: Crowmaster 53, Una 56,
+  Uchitsune 57, OniLord 62.
+- **Elite:** `OniElite` (0x400000: the four Oni elites, 69 to 72), or the story's EliteSwordman 41
+  and 58, which carry no flag.
+- `OneHitProof(flags, archetype, mostHealth)` adds the research's health cap: over 300 is never one
+  hit either (the heavy axeman's 300 still is).
+
+The flags are read from the game's table at the time, so a swapped enemy is judged by his new
+archetype. None of phase 1's swaps makes an elite or a boss.
+
 ## Save safety: how we know a swap is never saved
 
 1. **Only one writer, and it is the one the mod calls.** A scan of every reference to `+0x3E84` in
