@@ -64,6 +64,7 @@
 #include "game/FingerPose.h"
 #include "game/ForcePull.h"
 #include "game/SheatheGuard.h"
+#include "game/ThumbPress.h"
 #include "game/GroundRay.h"
 #include "game/BladeLayers.h"
 #include "game/PropKind.h"
@@ -2470,7 +2471,28 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     in.valid[0] =
         in.valid[0] && nativesword::Carry(leftHand, scabbard, kIdentity, in.leftHand);
-    in.thumb = xr::LeftStickHeld();
+    {
+        // L3 through the weapon system's one arbitration point (ThumbPress.h): the slide-up is
+        // the katana class's (WeaponClass thumbSlideUp), and only a consumer listed there with
+        // blocksSlideUp could keep a press from it (none does). The log names each press's
+        // taker.
+        weapon::L3Claims l3;
+        l3.down = xr::LeftStickHeld();
+        l3.standoffKick = standoff::KickTakesL3();
+        l3.mushinKick = mushin::KickTakesL3();
+        l3.weapon = weapon::kKatanaClass;
+        l3.scabbardHeld = last.hold[0];
+        const weapon::L3Route route = weapon::RouteL3(l3);
+        in.thumb = route.slideUp;
+        static bool l3Was = false;
+        if (l3.down && !l3Was) {
+            Log("l3: the press goes to %s (the %s class's slide-up %s%s)",
+                weapon::L3UserName(route.taker), l3.weapon.name,
+                route.slideUp ? "sees it" : "does NOT see it",
+                l3.scabbardHeld ? ", the left grip on the scabbard" : ", the scabbard not held");
+        }
+        l3Was = l3.down;
+    }
     in.asked = xr::StowAsked();
     in.gameMove = HeroInFinisher();  // the game's animation has the blade: no sheathing
     in.fight = roommove::InFight();  // no put-away escape in a fight (bout 208)

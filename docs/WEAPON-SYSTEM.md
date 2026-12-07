@@ -15,6 +15,7 @@ cycle; each logs a line a headset test can read.
 | Mechanic | Header (selftest) | Switch: the old behaviour | Log |
 |---|---|---|---|
 | The force pull | `src/game/ForcePull.h` (`force_pull_selftest`) | `no_weapon_pull.txt` | `pull:` |
+| L3 for held weapons, the katana class's slide-up | `src/game/ThumbPress.h` (`thumb_press_selftest`) | none: the routing is unchanged | `l3:` |
 | No sheathing in a block or a parry | `src/game/SheatheGuard.h`, `Tanto.h` (`sheathe_guard_selftest`) | `no_sheathe_guard.txt` | `tanto: sheathe refused:` |
 
 ## The force pull (one choice, by the aim, either hand)
@@ -94,3 +95,37 @@ hand`. At most one a second for each reason.
 **To test in the headset:** draw the tanto (katana sheathed), block and parry with it, in either
 hand: it stays in the hand. Low guards at the hip: no sheathing while guarding; sheathe it a
 moment later with the gesture: it goes in. `no_sheathe_guard.txt`: as before.
+
+## L3: one arbitration point, the katana class's slide-up
+
+**Why (the owner, 2026-12-07):** "The L3 katana slide-up was verified. Let's make sure that when
+we add new skills or anything, it doesn't break this, because I noticed when we started doing
+other things, it broke the L3 katana slide-up. ... decouple it and couple it to katana-class
+weapons."
+
+**What it is now:** the slide-up (the koiguchi, `NativeDraw.h kThumb`: L3 with the left grip on
+the scabbard pushes the hilt up a few cm) is a feature of the weapon's class
+(`weapon::WeaponClass thumbSlideUp`): every katana-class weapon has it, the tanto does not. Every
+user of an L3 press is one row of `weapon::kConsumers`, in priority order:
+
+| Priority | Consumer | Takes the press from |
+|---|---|---|
+| 0 | the standoff's kick (a standoff's wait, the scabbard held) | the miss mark |
+| 1 | Mushin's kick | the miss mark |
+| 2 | the katana class's slide-up | nobody |
+| 3 | the miss mark (`miss_mark.txt`) | nobody |
+| 4 | the game (run, gallop) | nobody: L3 always reaches it |
+
+`weapon::RouteL3` is the one place that says who gets a press, on both threads (the pose job's
+draw by hand, and the pad's miss mark). A new skill that wants L3 adds a row; the only way it can
+keep a press from the slide-up is its `blocksSlideUp`, and `thumb_press_selftest` fails while
+any row has it. The kicks never block the slide-up: they push the hilt up themselves. The
+routing is exactly what was verified; no switch is needed.
+
+**Log:** each press: `l3: the press goes to the katana's slide-up (the katana class's slide-up
+sees it, the left grip on the scabbard)` (or `the standoff's kick`, `Mushin's kick`, `the miss
+mark`, `the game`).
+
+**To test in the headset:** the left grip on the scabbard, L3: the hilt slides up as before, and
+the `l3:` line names the slide-up. In a standoff's wait: the line names the standoff's kick, and
+the hilt still comes up.
