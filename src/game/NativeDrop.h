@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "game/ForcePull.h"
 #include "game/HandAttach.h"
 #include "game/NativeDraw.h"
 #include "game/NativeSword.h"
@@ -210,6 +211,7 @@ public:
     bool answered() const { return answered_; }  // by the rays
     const RestLine& line() const { return line_; }
     bool stuck() const { return stuck_; }
+    bool inWall() const { return stuck_ && physics_ && rigid_.stats().wall; }  // a tree, a wall
     float depth() const { return depth_; }  // cm in the ground, along its point
     // Under its point if that was known, or else under its middle or an end.
     int surface() const {
@@ -809,7 +811,10 @@ public:
             return false;
         }
         std::memcpy(from_, from, sizeof(from_));
-        seconds_ = std::fmax(kPullNear, std::fmin(kPullFar, distance)) / ValidPullSpeed(speed);
+        // Within reach it snaps in (ForcePull.h SnapSeconds); beyond, the pull's law.
+        seconds_ = distance <= kReach
+                       ? weapon::SnapSeconds(distance)
+                       : std::fmax(kPullNear, std::fmin(kPullFar, distance)) / ValidPullSpeed(speed);
         time_ = 0.0f;
         gliding_ = false;
         active_ = true;

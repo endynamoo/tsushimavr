@@ -572,10 +572,14 @@ void TestPull() {
                 break;
             }
         }
-        const float wanted = std::fmax(kPullNear, std::fmin(kPullFar, distance)) / kPullSpeed;
+        const float wanted = distance <= kReach
+                                 ? tsv::weapon::SnapSeconds(distance)
+                                 : std::fmax(kPullNear, std::fmin(kPullFar, distance)) / kPullSpeed;
         Check("pull: takes the right time", Near(time, wanted, 2.0f / 72.0f));
         Check("pull: rigid all the way", rigid);
-        Check("pull: starts and ends gently", first < 0.5f * step && end < 0.8f * step);
+        if (distance > kReach) {  // a snap is over in a few images
+            Check("pull: starts and ends gently", first < 0.5f * step && end < 0.8f * step);
+        }
         Check("pull: stops", !pull.active() && !pull.Update(0.01f, hand, out));
     }
     ForcePull pull;
