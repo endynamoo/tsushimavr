@@ -72,10 +72,11 @@ flip, the left hand's draw, the toss, the reverse defence) has not been seen yet
     fist (`LeftSlideOnHilt`), and the blade comes out in the way the hand took it: reverse
     unless the thumb clearly points to the guard.
   - **By the pass.** Draw it with the right hand, put the left hand on the hilt too (the two-hand
-    grip), and let go with the right: it stays in the left hand. The same with any held blade:
-    the other hand's grip within 12 cm (`pass`) of its handle takes it over at once, the hand
-    that held it lets go (`dualwield::PassTo`). The grip is decided by how the new hand takes
-    it.
+    grip), and let go with the right: it stays in the left hand. The same with any held blade,
+    either hand first: the second hand on its handle is a fake grip (docs/WEAPON-SYSTEM.md, grip
+    roles), and when the first hand lets go it holds the blade. A press alone never takes a
+    held blade over any more (bout 229: `dualwield::PassTo` was the original two-hand bug). The
+    grip is decided by how the new hand lies along it.
   - **By the toss** (below).
   So the katana can be in the left hand and the tanto drawn by the right, or the tanto drawn by
   the left and the katana by the right.

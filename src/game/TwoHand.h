@@ -24,9 +24,24 @@
 //   - it stays while that grip is held, the weapon is in the main hand, and the palm stays
 //     within kLetGo of its spot; it glides on in kTake and off in kLeave, so letting go (either
 //     hand) goes back to one hand smoothly;
-//   - the pose is solved from both hands (AimMain): the main hand keeps the weapon's place, and
-//     the support hand sets its direction (the main hand's turn by the share);
+//   - the main hand alone places and turns the weapon; the support hand is posed on the handle
+//     and never steers it (GripRoles below; the owner, 2026-12-01: "the left hand must NEVER
+//     steer the blade, only make it lighter");
 //   - the weight is NativeWeight.h's both-hands share (WeightFor's `both` = weight()).
+//
+// Grip roles (GripRoles; the owner, bout 229: "Two-handing is back, but it has the original
+// bug"): the FIRST hand to grip a weapon is its REAL grip, and owns it: its place, its turn, the
+// swing, its forward or reverse grip, the sheathe, the drop and the throw. The SECOND is a FAKE
+// grip: that hand is only posed on the handle, and never takes it, re-grips it, snaps its grip,
+// force pulls, drops it, or moves it to its own hand. By grip order, never by left or right,
+// and decided again each time the weapon is equipped. The roles reset when either hand lets go;
+// when the real hand lets go while the fake one still grips, the fake one becomes the real
+// grip, the weapon staying where it is (HandOver).
+//
+// The original bug, both halves: the support hand turned the main hand toward itself
+// (AimMain), so the second grip steered the weapon; and the other hand's grip pressed at a held
+// weapon's handle took it over (DualWield.h PassTo: the weapon jumped to the second hand,
+// its grip decided again), so with the left hand first the right could never be the second.
 
 #include <cmath>
 #include <cstdint>
@@ -176,6 +191,122 @@ private:
     float time_ = 0.0f;
 };
 
+// --- Grip roles: the first hand real, the second fake ----------------------------------------
+
+// What a hand may do with a weapon.
+enum class Act : uint8_t {
+    Take,      // take it into this hand (from its sheath, the ground, a toss, the other hand)
+    Grip,      // decide or snap its grip (forward or reverse), re-grip it
+    Steer,     // place or turn it (the swing)
+    Pull,      // force pull (this hand is busy while it holds the weapon either way)
+    Drop,      // let it fall or throw it by letting go
+    Sheathe,   // put it away
+    Reparent,  // move it to this hand's joint
+    Pose,      // be posed on its handle
+};
+
+inline const char* ActName(Act a) {
+    switch (a) {
+        case Act::Take: return "take";
+        case Act::Grip: return "grip";
+        case Act::Steer: return "steer";
+        case Act::Pull: return "pull";
+        case Act::Drop: return "drop";
+        case Act::Sheathe: return "sheathe";
+        case Act::Reparent: return "reparent";
+        case Act::Pose: return "pose";
+    }
+    return "?";
+}
+
+enum class RoleEvent : uint8_t {
+    None,
+    Equipped,    // a hand took it: that hand is the real grip
+    FakeOn,      // the other hand came onto its handle: the fake grip
+    FakeOff,     // the fake hand let go
+    HandedOver,  // the real hand let go while the fake held on: the fake one is the real grip now
+    Unequipped,  // no hand holds it
+};
+
+class GripRoles {
+public:
+    GripRoles() = default;
+    // The roles as they are now: `real` holds the weapon (-1: no hand), `fake` is the second
+    // hand on its handle (-1: none; never the real hand).
+    static GripRoles Of(int real, int fake) {
+        GripRoles r;
+        r.real_ = real == 0 || real == 1 ? real : -1;
+        r.fake_ = r.real_ >= 0 && (fake == 0 || fake == 1) && fake != r.real_ ? fake : -1;
+        return r;
+    }
+
+    // Each image: `holder` the hand the weapon system has it in (-1 none), `second` the hand
+    // posed on its handle as the second grip (-1 none). A second hand that is the holder, or with
+    // no holder, is no fake grip.
+    RoleEvent Update(int holder, int second) {
+        const GripRoles next = Of(holder, second);
+        RoleEvent e = RoleEvent::None;
+        if (next.real_ != real_) {
+            e = next.real_ < 0                           ? RoleEvent::Unequipped
+                : real_ >= 0 && fake_ == next.real_      ? RoleEvent::HandedOver
+                                                         : RoleEvent::Equipped;
+        } else if (next.fake_ != fake_) {
+            e = next.fake_ >= 0 ? RoleEvent::FakeOn : RoleEvent::FakeOff;
+        }
+        from_ = real_;
+        *this = GripRoles{next.real_, next.fake_, from_};
+        return e;
+    }
+
+    int real() const { return real_; }
+    int fake() const { return fake_; }
+    int from() const { return from_; }  // the real hand before the last Update
+    bool held() const { return real_ >= 0; }
+
+    // Whether `hand` may do `act` with this weapon. Loose or put away, any hand may take or
+    // pull it. Held, only the real hand owns it; the other hand may only be posed on its handle
+    // (the fake grip), and nothing else: no take, re-grip, snap, steer, pull, drop or move.
+    bool Allows(int hand, Act act) const {
+        if (hand != 0 && hand != 1) {
+            return false;
+        }
+        if (real_ < 0) {
+            return act == Act::Take || act == Act::Pull;
+        }
+        if (hand == real_) {
+            return act != Act::Take && act != Act::Pull && act != Act::Pose;
+        }
+        return act == Act::Pose && (fake_ < 0 || fake_ == hand);
+    }
+
+    // The real hand's grip went up while the fake one's is still down: the fake hand, which
+    // becomes the real grip (the caller moves the weapon to it where it is, its grip read from
+    // how that hand already sits on the handle). -1: no hand-over (no fake grip, the real grip
+    // still down, or the fake let go too: it falls).
+    int HandOver(bool realGrip, bool fakeGrip) const {
+        return real_ >= 0 && fake_ >= 0 && !realGrip && fakeGrip ? fake_ : -1;
+    }
+
+private:
+    GripRoles(int real, int fake, int from) : real_(real), fake_(fake), from_(from) {}
+
+    int real_ = -1;
+    int fake_ = -1;
+    int from_ = -1;
+};
+
+inline const char* RoleEventName(RoleEvent e) {
+    switch (e) {
+        case RoleEvent::None: return "none";
+        case RoleEvent::Equipped: return "equipped";
+        case RoleEvent::FakeOn: return "a fake grip on";
+        case RoleEvent::FakeOff: return "the fake grip off";
+        case RoleEvent::HandedOver: return "handed over";
+        case RoleEvent::Unequipped: return "unequipped";
+    }
+    return "?";
+}
+
 // The weapon's direction from both hands: its Z runs from the main hand's place to the support
 // hand's, (support - main) / (supportAt - mainAt). `main` and `support` are the two palms (one
 // space), `mainAt` and `supportAt` where they hold along its Z. False when they are on each
@@ -213,7 +344,8 @@ inline void TurnAbout(const float axis[3], float angle, float v[3]) {
 
 // The main hand's turn that points the weapon's Z (`now`, unit) along `want` (unit), by
 // `share` (0 to 1) and at most kMostAim: `axis` and `angle` to apply to the main hand (its
-// fingers and thumb). False when no turn is needed or it cannot be found.
+// fingers and thumb). False when no turn is needed or it cannot be found. Not applied to a
+// support hand: a fake grip never steers (GripRoles, bout 229).
 inline bool AimMain(const float now[3], const float want[3], float share, float axis[3],
                     float* angle) {
     const float c = now[0] * want[0] + now[1] * want[1] + now[2] * want[2];

@@ -208,25 +208,57 @@ had no second hand at all.
   the tanto too;
 - it stays while that grip is held, the weapon stays in the main hand, and the palm within 40 cm
   of its spot; it glides on in 0.15 s and off in 0.25 s, so either hand letting go goes back to
-  one hand smoothly (the main hand letting go is the pass, as before);
-- the pose is solved from both hands: the main hand keeps the weapon's place and is turned (by
-  the support share, up to 69 degrees) so the blade's line runs from the main hand's grip toward
-  the support hand's; the support hand goes on the handle at its spot;
+  one hand smoothly (the main hand letting go hands it over, grip roles below);
+- the main hand alone places and turns the weapon: the support hand goes on the handle at its
+  spot and never steers it (grip roles, below);
 - the weight uses `NativeWeight.h`'s both-hands share (`kBothHands` 0.6), for the tanto too, and
   real hits count it as two hands.
 
 The katana in the right hand with the left as its second keeps the verified `LeftHold` path for
 the left hand's place on the hilt; its press is now refused only when the core hovers something
-else, and it gets the same aim from both hands.
+else.
 
 **Log:** `two-hand: the tanto right + left at -11.4 cm along the handle (the main hand at -4.7)`;
 `two-hand: the tanto right + left: one hand again (the support hand let go)`; for the katana's
 left second: `two-hand: the katana right + left at -13.3 cm along the handle` and `... lets go:`.
 
-**To test in the headset:** the katana in the right hand, the left grips below it: two hands (as
-before, now reliably). The katana in the left hand, the right grips its hilt: two hands. The
-tanto in either hand, the other grips its pommel end: two hands. Point the blade with the support
-hand; let go of either grip. `no_two_hand.txt`: only the katana's left second, as before (with the
+### Grip roles: the first hand real, the second fake (bout 229)
+
+**Why:** "Two-handing is back, but it has the original bug." The owner's rule: the FIRST hand to
+grip a weapon is its REAL grip; it owns and drives it (place, turn, swing, forward or reverse
+grip, sheathe, drop, throw). The SECOND is a FAKE grip: the hand is only posed on the handle, and
+never takes, re-grips, snaps the grip, force pulls, drops or moves the weapon to itself. By grip
+order, never right = real and left = fake, decided again on every equip. (2026-12-01, the first
+left hand on the hilt: "the left hand must NEVER steer the blade, only make it lighter".)
+
+**The original bug, two halves:** the support hand turned the main hand toward itself (`AimMain`,
+up to 69 degrees), so the second grip steered the blade; and the other hand's press within 12 cm
+of a held weapon's handle took it over (`DualWield.h PassTo`: the weapon jumped to the second
+hand, its grip decided again), so with the left hand first, the right could never be the second
+hand: its press took the katana or the tanto.
+
+**Now** (`TwoHand.h weapon::GripRoles`, `two_hand_selftest`): each weapon's roles each image, the
+holder the real grip and the hand on its handle (TwoHand or LeftHold) the fake one, published as
+`g_gripReal` / `g_gripFake`. `Allows(hand, act)`: loose, any hand may take or pull it; held, the
+real hand may grip, steer, drop, sheathe, reparent; the other hand may only be posed. No
+`AimMain` on a support hand; no pass by a press (katana or tanto); a fake hand is busy for the
+force pull. The roles reset when either hand lets go; when the REAL hand lets go while the fake
+one still grips (`HandOver`), the fake one becomes the real grip and holds the weapon (no fall,
+no throw), its grip read from how that hand lies along the blade (`GripAtTake`, the nearer way:
+no flip). For the katana that grip counts as the sword's while it stays down, whatever its press
+was claimed for as the fake grip.
+
+**Log:** `grip roles: the katana: equipped: the right hand the REAL grip`; `grip roles: the
+katana: a fake grip on: the right hand the REAL grip, the left the FAKE one (...)`;
+`grip roles: the tanto: handed over: ...`; `dual: the katana HANDED OVER to the right hand
+(...)`, `dual: the tanto HANDED OVER to the left hand (...)`, `dual: the katana PASSED to the
+left hand (the right, its real grip, let go ...)`.
+
+**To test in the headset:** the katana in the right hand, the left grips below it: the blade
+follows the right hand only. The katana caught or drawn in the left hand, the right grips its
+hilt: two hands, the katana stays in the left (no jump, no flip). The tanto in either hand, the
+other grips its pommel end: the same. Let go with the first hand while the second grips: the
+second holds it, no drop. `no_two_hand.txt`: only the katana's left second, as before (with the
 core's hover gate).
 
 ## W1: the core (not wired: nothing changes)
