@@ -66,6 +66,7 @@
 #include "game/SeamlessBootGame.h"
 #include "render/ControllerOverlay.h"
 #include "game/VrMenu.h"
+#include "game/HandSigns.h"
 #include "game/PrayerPose.h"
 #include "game/JinState.h"
 #include "render/GadgetMesh.h"
@@ -87,6 +88,12 @@
 #include "platform/Probe.h"
 #include "render/FrameCapture.h"
 #include "xr/ViGEmGamepad.h"
+
+// From game/RealHit.h (not included here: its headers clash with windows.h's macros).
+namespace tsv::realhit {
+bool JinIsDead();
+bool JinIsDowned();
+}  // namespace tsv::realhit
 
 namespace tsv::xr {
 namespace {
@@ -168,6 +175,8 @@ uint64_t g_promptTick = 0;
 std::atomic<uint64_t> g_inPlayTick{0};
 bool g_gameImageDrawn = false;  // XR thread: a frame with the game's image was drawn (the launcher's hand-over)
 std::atomic<float> g_handOrientation[2][4] = {};
+// Each controller's own turn (not the prayer pose's blend): the hand signs' (HandSigns.h).
+std::atomic<float> g_handRawQ[2][4] = {};
 std::atomic<bool> g_handPoseValid[2] = {false, false};
 std::atomic<uint64_t> g_handPoseTick[2] = {0, 0};   // GetTickCount64 at the last valid pose
 bool g_handPoseEver[2] = {false, false};
@@ -2785,6 +2794,8 @@ vrmenu::Ray PointerRay(int hand, XrTime time) {
     return vrmenu::Ray();
 }
 
+bool g_guideAsk = false;  // the hand signs' "guide" spell: open the guide next frame
+
 // Once an input frame, with the player's own grips, triggers, B and right stick. Says what
 // the game may not have (vrmenu::Output); the caller takes it off the pad.
 vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b, float stickX,
@@ -2810,6 +2821,8 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
     in.inPlay = ShowingGameplay();
     in.b = b;
     in.stickX = stickX;
+    in.openAsk = g_guideAsk;  // a sign asked for the guide (hand_signs.txt "guide")
+    g_guideAsk = false;
     if (g_vrMenu.open()) {  // the pointers: only while it is open
         in.ray[0] = PointerRay(0, displayTime);
         in.ray[1] = PointerRay(1, displayTime);
@@ -2928,6 +2941,248 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
                 g_vrMenu.aim(hand).distance);
         }
         pointed[hand] = on || (pointed[hand] && g_vrMenu.open());
+    }
+    return out;
+}
+
+// --- Hand signs (game/HandSigns.h) --------------------------------------------------------
+//
+// The seal stance: the prayer clap with empty hands, held 0.3 s; then each hand tipped about
+// its own X axis makes signs, and a sign or a chain of them casts a spell. hand_signs.txt
+// (the game folder) turns it on and holds the table; off without it. XR thread only: PollActions
+// runs it after the VR menu and takes the grips and triggers off the pad while it forms, lasts,
+// and until they are all let go after it (so the charged punch, the gadgets and the fists see
+// nothing); the fists stay muted 0.3 s more (HandSignsMuteFists).
+handsigns::Recognizer g_handSigns;
+std::atomic<bool> g_signsMute{false};
+std::atomic<uint64_t> g_signsMuteTick{0};
+
+// Light ticks after an accept or a fizzle: each its own short pulse, 70 ms apart.
+struct SignTick {
+    uint64_t at = 0;
+    int hand = 0;
+    float amplitude = 0.0f;
+    uint64_t ns = 0;
+};
+SignTick g_signTicks[8];
+
+void QueueSignTick(uint64_t at, int hand, float amplitude, uint64_t ns) {
+    for (SignTick& t : g_signTicks) {
+        if (t.at == 0) {
+            t = SignTick{at, hand, amplitude, ns};
+            return;
+        }
+    }
+}
+
+void PlaySignTicks(uint64_t now) {
+    for (SignTick& t : g_signTicks) {
+        if (t.at != 0 && now >= t.at) {
+            PulseHand(t.hand, t.amplitude, t.ns, haptics::Category::Interaction);
+            t.at = 0;
+        }
+    }
+}
+
+// A spell's effect, by its id (a small registry: a new spell is one more line here).
+void CastSpell(const std::string& id) {
+    if (id == "guide") {
+        g_guideAsk = true;  // UpdateVrMenu opens it next frame
+        return;
+    }
+    if (id == "ghost_host") {
+        Log("hand signs: %s: its effect comes in the next step (logged only)", id.c_str());
+        return;
+    }
+    Log("hand signs: %s is no spell the mod knows: nothing happens", id.c_str());
+}
+
+void ReadHandSigns() {
+    static uint64_t last = 0;
+    static bool first = true;
+    static std::string seen;
+    const uint64_t now = GetTickCount64();
+    if (!first && now - last < 1000) {
+        return;
+    }
+    last = now;
+    bool exists = false;
+    const std::string text = ReadSmallFile(g_exeDir + L"hand_signs.txt", &exists);
+    const std::string key = (exists ? "1" : "0") + text;
+    if (!first && key == seen) {
+        return;
+    }
+    first = false;
+    seen = key;
+    const handsigns::Config config = handsigns::Parse(exists, text);
+    const bool was = g_handSigns.config().on;
+    g_handSigns.SetConfig(config);
+    if (!config.on) {
+        if (was) g_handSigns.Reset();
+        Log("hand signs: OFF (%s)", exists ? "\"off\" in hand_signs.txt" : "no hand_signs.txt");
+        return;
+    }
+    std::string spells;
+    for (const handsigns::Spell& spell : config.spells) {
+        spells += spells.empty() ? "" : ", ";
+        spells += spell.id + " =";
+        for (const handsigns::Sign& sign : spell.signs) spells += " " + handsigns::SignText(sign);
+    }
+    Log("hand signs: ON (seal stance: the prayer clap with empty hands, held 0.3 s; hold %.2f s, "
+        "tolerance %.0f deg, timeout %.1f s, purity %.0f deg, idle %.0f s, %s%s); %s table: %s",
+        config.hold, config.tolerance, config.timeout, config.purity, config.idle,
+        config.autocast ? "auto-cast" : "cast on the triggers' release only",
+        config.probe ? ", PROBE: angles logged in the stance" : "",
+        config.builtIn ? "the built-in" : "the file's", spells.c_str());
+    if (config.badLines > 0) {
+        Log("hand signs: %d line(s) of hand_signs.txt not understood, the first: \"%s\"",
+            config.badLines, config.firstBad.c_str());
+    }
+}
+
+// What the stance's busy checks see now.
+handsigns::Busy HandSignsBusy(bool any) {
+    handsigns::Busy busy;
+    const uint64_t now = GetTickCount64();
+    if (any || g_handSigns.state() != handsigns::State::Idle) {
+        busy.hands = VrMenuBusy();
+    }
+    {
+        std::lock_guard lock(g_swordMutex);
+        if (g_swordTick != 0 && now - g_swordTick <= 200) {
+            busy.weapon = BladeInHand(g_sword);  // the katana out, or the tanto
+        }
+    }
+    busy.weapon = busy.weapon || camera::WeaponInHand();
+    const uint64_t rideTick = g_rideTick.load(std::memory_order_acquire);
+    busy.riding = rideTick != 0 && now - rideTick <= 200;
+    busy.down = realhit::JinIsDead() || realhit::JinIsDowned();
+    busy.cutscene = CutsceneDetected() || clockslot::CutsceneNow(now);
+    busy.menu = g_vrMenu.open() || clockslot::MenuNow(now);
+    return busy;
+}
+
+// Once an input frame, after the VR menu, with the player's own grips and triggers.
+handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
+    ReadHandSigns();
+    static LARGE_INTEGER last{};
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = last.QuadPart == 0
+                         ? 0.0f
+                         : static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                              static_cast<double>(frequency.QuadPart));
+    last = time;
+    const uint64_t now = GetTickCount64();
+    PlaySignTicks(now);
+    const handsigns::Config& config = g_handSigns.config();
+    if (!config.on) {
+        g_signsMute.store(false, std::memory_order_relaxed);
+        return handsigns::Output();
+    }
+
+    handsigns::Input in;
+    in.dt = dt;
+    in.inPlay = ShowingGameplay();
+    vrmenu::Hands& hands = in.hands;
+    for (int side = 0; side < 2; ++side) {
+        hands.grip[side] = grip[side];
+        hands.trigger[side] = trigger[side];
+        const bool valid = g_handPoseValid[side].load(std::memory_order_relaxed);
+        hands.valid[side] = valid;
+        in.turnValid[side] = valid;
+        for (int i = 0; i < 3; ++i) {
+            hands.at[side][i] = g_handRaw[side][i].load(std::memory_order_relaxed);
+        }
+        for (int i = 0; i < 4; ++i) {
+            in.turn[side][i] = g_handRawQ[side][i].load(std::memory_order_relaxed);
+        }
+    }
+    hands.headValid = g_headPoseValid.load(std::memory_order_relaxed);
+    for (int i = 0; i < 3; ++i) {
+        hands.head[i] = g_headPosition[i].load(std::memory_order_relaxed);
+    }
+    for (int i = 0; i < 4; ++i) {
+        hands.headQ[i] = g_headOrientation[i].load(std::memory_order_relaxed);
+    }
+    const bool any = vrmenu::AnyPressed(hands);
+    in.busy = HandSignsBusy(any);
+
+    const handsigns::State before = g_handSigns.state();
+    const handsigns::Output out = g_handSigns.Update(in);
+    g_signsMute.store(out.muteFists, std::memory_order_relaxed);
+    if (out.muteFists) {
+        g_signsMuteTick.store(now, std::memory_order_relaxed);
+    }
+
+    // Forming: said once per squeeze, for the headset test.
+    if (before == handsigns::State::Idle && g_handSigns.state() == handsigns::State::Building) {
+        Log("hand signs: the clap forms at the chest: the grips and triggers kept from the game");
+    }
+    if (out.entered) {
+        PulseHand(0, 0.5f, 40000000, haptics::Category::Interaction);
+        PulseHand(1, 0.5f, 40000000, haptics::Category::Interaction);
+        Log("hand signs: SEAL STANCE (baselines taken; left q=(%.3f,%.3f,%.3f,%.3f), right "
+            "q=(%.3f,%.3f,%.3f,%.3f))",
+            in.turn[0][0], in.turn[0][1], in.turn[0][2], in.turn[0][3], in.turn[1][0],
+            in.turn[1][1], in.turn[1][2], in.turn[1][3]);
+    }
+    if (out.fizzled != handsigns::Fizzle::None) {
+        PulseHand(0, 0.15f, 10000000, haptics::Category::Interaction);
+        PulseHand(1, 0.15f, 10000000, haptics::Category::Interaction);
+        QueueSignTick(now + 70, 0, 0.15f, 10000000);
+        QueueSignTick(now + 70, 1, 0.15f, 10000000);
+        Log("hand signs: fizzle (%s)", handsigns::FizzleName(out.fizzled));
+    }
+    if (out.accepted > 0) {
+        const int hand = out.acceptHand;
+        for (int side = 0; side < 2; ++side) {
+            if (hand != 2 && hand != side) continue;
+            PulseHand(side, 0.35f, 25000000, haptics::Category::Interaction);
+            for (int k = 1; k < out.accepted && k < handsigns::kMaxSigns; ++k) {
+                QueueSignTick(now + 70 * static_cast<uint64_t>(k), side, 0.2f, 10000000);
+            }
+        }
+        Log("hand signs: sign %d %s%s (%s moved; left %.0f deg, right %.0f deg)", out.accepted,
+            handsigns::SignText(out.sign).c_str(), out.replaced ? ", replacing the one passed" : "",
+            hand == 2 ? "both hands" : hand == 0 ? "the left hand" : "the right hand",
+            out.hand[0].angle, out.hand[1].angle);
+    }
+    if (out.cast >= 0 && out.cast < static_cast<int>(config.spells.size())) {
+        const handsigns::Spell& spell = config.spells[out.cast];
+        PulseHand(0, 0.9f, 120000000, haptics::Category::Interaction);
+        PulseHand(1, 0.9f, 120000000, haptics::Category::Interaction);
+        std::string signs;
+        for (const handsigns::Sign& sign : spell.signs) {
+            signs += (signs.empty() ? "" : " ") + handsigns::SignText(sign);
+        }
+        Log("hand signs: CAST %s (%s)", spell.id.c_str(), signs.c_str());
+        CastSpell(spell.id);
+    }
+    if (out.cancelled != handsigns::Cancel::None) {
+        Log("hand signs: the stance ends: %s%s%s", handsigns::CancelName(out.cancelled),
+            out.cancelled == handsigns::Cancel::Busy ? ", " : "", out.busyWhy);
+    }
+
+    // P1: both hands' angles 10 times a second in the stance, the raw turns once a second.
+    if (config.probe && out.stance) {
+        static uint64_t lastAngles = 0, lastTurns = 0;
+        if (now - lastAngles >= 100) {
+            lastAngles = now;
+            Log("hand signs probe: left %+.1f deg (swing %.1f, bin %d%s), right %+.1f deg (swing "
+                "%.1f, bin %d%s), right minus left %+.1f, chain %d, triggers %.2f %.2f",
+                out.hand[0].angle, out.hand[0].swing, out.hand[0].bin,
+                out.hand[0].clear ? "" : ", UNCLEAR", out.hand[1].angle, out.hand[1].swing,
+                out.hand[1].bin, out.hand[1].clear ? "" : ", UNCLEAR", out.relative, out.chain,
+                trigger[0], trigger[1]);
+        }
+        if (now - lastTurns >= 1000) {
+            lastTurns = now;
+            Log("hand signs probe: raw left q=(%.3f,%.3f,%.3f,%.3f) right q=(%.3f,%.3f,%.3f,%.3f)",
+                in.turn[0][0], in.turn[0][1], in.turn[0][2], in.turn[0][3], in.turn[1][0],
+                in.turn[1][1], in.turn[1][2], in.turn[1][3]);
+        }
     }
     return out;
 }
@@ -3082,6 +3337,12 @@ void PollActions(XrTime time) {
         const float trigger[2] = {pad.leftTrigger, pad.rightTrigger};
         menu = UpdateVrMenu(grip, trigger, pad.b, VectorState(g_stickAction, g_handPaths[1]).x,
                             time);
+        // The seal stance (HandSigns.h): its clap forming, the stance, and until let go after.
+        const handsigns::Output signs = UpdateHandSigns(grip, trigger);
+        if (signs.blockHands) {
+            pad.leftShoulder = pad.rightShoulder = false;
+            pad.leftTrigger = pad.rightTrigger = 0.0f;
+        }
         if (menu.blockHands || menu.blockPad) {
             pad.leftShoulder = pad.rightShoulder = false;
             pad.leftTrigger = pad.rightTrigger = 0.0f;
@@ -3454,6 +3715,9 @@ void PollActions(XrTime time) {
         }
         float turn[4] = {location.pose.orientation.x, location.pose.orientation.y,
                          location.pose.orientation.z, location.pose.orientation.w};
+        for (int i = 0; i < 4; ++i) {
+            g_handRawQ[hand][i].store(turn[i], std::memory_order_relaxed);  // before any blend
+        }
         if (g_prayerShare > 0.0f && g_headPoseValid.load(std::memory_order_relaxed)) {
             // The VR menu's prayer pose: Jin's hands, not the controllers (g_handRaw).
             const float head[3] = {g_headPosition[0].load(std::memory_order_relaxed),
@@ -6852,6 +7116,12 @@ bool GripHeld(int hand) {
     }
     const uint64_t tick = g_gripTick[hand].load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+bool HandSignsMuteFists() {
+    if (g_signsMute.load(std::memory_order_relaxed)) return true;
+    const uint64_t tick = g_signsMuteTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 200;  // the XR thread stopped: not for long
 }
 
 bool TriggerHeld(int hand) {

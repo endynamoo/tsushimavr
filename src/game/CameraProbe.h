@@ -83,6 +83,9 @@ bool TopUpGadget(int item);
 // given when he has none, so that RB throws it (the throw spends that one). Any thread.
 int SmokeBombCount();
 bool GiveSmokeBomb();
+// A weapon in either of Jin's hands now (the katana, the tanto, a pulled weapon), from the
+// fingers' last pose; false when not known. Any thread (the seal stance, game/HandSigns.h).
+bool WeaponInHand();
 // `smoke cost 1` with the smoke bomb made at a point (SmokeAtPoint.h: the game spends none):
 // one of Jin's taken by the mod, when he has one; `left` the count after. Written straight to
 // his count, so the HUD's counter may show the old count until its next change. Any thread.

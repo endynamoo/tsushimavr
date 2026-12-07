@@ -64,6 +64,8 @@ bool GripHeld(int hand);
 // True while the player pulls a hand's trigger past half (0 left, 1 right), the VR menu's
 // aside. The blade wipe's pinch (BladeWipe.h). False if that is old.
 bool TriggerHeld(int hand);
+// The seal stance (game/HandSigns.h) forms or lasts, or ended under 0.3 s ago: no punches.
+bool HandSignsMuteFists();
 // True while the left grip holds the bow (BowGrips.h), whatever the trigger does.
 bool BowGripHeld();
 // The grip of that hand took a gadget (TorsoGadgets.h) and is still down: not the sword's.
