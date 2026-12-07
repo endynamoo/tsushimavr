@@ -515,6 +515,27 @@ inline bool PressCounts(Guard guard, double since, bool lbDown) {
     return lbDown || since <= kParryCounts;
 }
 
+// The same, with B (the game's dodge) pressed after LB: the dodge ends the game's guard, and
+// LB still held does not bring it back. Bout 227 (12:45:45.454 to :46.752): a block pressed
+// 1.3 s early, B 100 ms after it, LB held on; the attack went to the game, and Jin lost 54.
+inline bool PressCounts(Guard guard, double since, bool lbDown, bool dodgedSince) {
+    return !dodgedSince && PressCounts(guard, since, lbDown);
+}
+
+// After the mod met an attack itself (its request on Jin dropped), the rest of that attack
+// is the mod's too: no LB for the game against it, and every request of it dropped, until
+// its hit window shuts (and at least kCover, at most kMetHolds). Bout 227 (the owner died
+// four times, 12:41:36 to 12:45:50): the mod met a pole's attack, then pressed LB for the
+// game 10 to 53 ms later while its window was open; 60 ms after that press the rest of its
+// requests went to the game's guard, which never stopped them (70 -> 27.5 -> 1 health).
+inline constexpr double kMetHolds = 1.5;  // s
+inline bool MetAttackHolds(double sinceMet, bool windowShutSince) {
+    if (!(sinceMet >= 0.0) || sinceMet > kMetHolds) {
+        return false;
+    }
+    return sinceMet <= kCover || !windowShutSince;
+}
+
 // A parry slip (the log's "parry slip:" line): within this long after the blade was set
 // against an attack (LB pressed, or the mod met it), Jin lost health or the sword left
 // his hand.

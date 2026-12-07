@@ -556,6 +556,23 @@ void TestCover() {
     Check("cover: not at an unreadable time", !cover.Covers(6.1) && !cover.Clashes(6.1));
 }
 
+// Bout 227: an attack the mod met stays the mod's until its window shuts; a dodge after LB
+// ends the game's guard.
+void TestMetHolds() {
+    Check("met: held right after the meeting", MetAttackHolds(0.0, false) &&
+                                                   MetAttackHolds(0.06, false));
+    Check("met: held through kCover even if the window reads shut", MetAttackHolds(0.15, true));
+    Check("met: held while the window stays open (the 60 ms LB of bout 227)",
+          MetAttackHolds(0.3, false) && MetAttackHolds(1.4, false));
+    Check("met: not after the window shut", !MetAttackHolds(0.3, true));
+    Check("met: never past kMetHolds", !MetAttackHolds(1.6, false));
+    Check("met: nothing for no meeting or a bad time",
+          !MetAttackHolds(-0.1, false) && !MetAttackHolds(std::nan(""), false));
+    Check("dodge: a block held after B does not count",
+          !PressCounts(Guard::Block, 1.3, true, true) && PressCounts(Guard::Block, 1.3, true, false));
+    Check("dodge: nor a parry", !PressCounts(Guard::Soft, 0.2, true, true));
+}
+
 void TestGuardTypes() {
     using namespace tsv::enemyguard;
     const int shields[] = {17, 18, 56};
@@ -976,6 +993,7 @@ int main() {
     TestRecoil();
     TestClash();
     TestCover();
+    TestMetHolds();
     TestMotionAt();
     std::printf("block: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

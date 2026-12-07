@@ -71,6 +71,13 @@ struct Weapon {
     float health = 0.0f;   // Jin's, as LB went down
     int32_t type = -1;     // the game's type of it, or -1
     bool bySecond = false; // it crosses the held guard (the other hand's), not the blade
+    ULONGLONG pressTick = 0;  // GetTickCount64 at the last press, for a dodge after it
+    // The attack the mod met itself (BladeBlock.h MetAttackHolds): its id, when, and whether
+    // its hit window shut since.
+    uint32_t metId = kNoId;
+    double metAt = -1.0;
+    bool metShut = false;
+    bool metLogged = false;  // "no LB for the game" said for it
 };
 
 // Windows that opened or closed, from any thread, for the camera update to pick up. Every
@@ -593,6 +600,11 @@ Weapon* Follow(uintptr_t address) {
     use->landed = false;
     use->health = 0.0f;
     use->type = -1;
+    use->pressTick = 0;
+    use->metId = kNoId;
+    use->metAt = -1.0;
+    use->metShut = false;
+    use->metLogged = false;
     return use;
 }
 
@@ -634,6 +646,7 @@ void TakeWindows(uintptr_t jin, double now) {
         if (!open && weapon->open) {
             weapon->pressed = false;  // that attack is over: the next one gets its own press
             weapon->landed = false;
+            weapon->metShut = true;   // the attack the mod met is over, too
         }
         weapon->open = open;
     }
@@ -652,6 +665,23 @@ void NoteEarly(uintptr_t owner, double now) {
             g_early, static_cast<unsigned long long>(owner));
         g_early = 0;
     }
+}
+
+// Whether the attack the mod met itself still goes on (BladeBlock.h MetAttackHolds): its
+// window not shut since, as the events say or the weapon has it now.
+bool MetHolds(Weapon* weapon, double now) {
+    if (weapon->metAt < 0.0) {
+        return false;
+    }
+    uint8_t byte = 0;
+    const bool shut = weapon->metShut || (ReadValue(weapon->weapon + kWindow, &byte) && byte != 1);
+    return blade::MetAttackHolds(now - weapon->metAt, shut);
+}
+
+// Whether B (the game's dodge) was pressed after this weapon's LB (BladeBlock.h PressCounts).
+bool DodgedSince(const Weapon* weapon) {
+    return weapon->pressTick != 0 && input::LastGuardWasDodge() &&
+           input::LastGuardPress() > weapon->pressTick;
 }
 
 // Mushin's focus: LB is not pressed for the game (Press), said at most every 2 s.
@@ -683,6 +713,17 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
             Log("parry: in a standoff (strike own) no LB for the game against %llX: the game's "
                 "block is a paired animation that takes Jin's body; the mod's own block meets it",
                 static_cast<unsigned long long>(owner));
+        }
+        return;
+    }
+    // An attack the mod already met itself stays the mod's: LB now would hand the rest of its
+    // requests to the game's late guard (bout 227: four deaths to poles).
+    if (MetHolds(weapon, now)) {
+        if (!weapon->metLogged) {
+            weapon->metLogged = true;
+            Log("parry: no LB for the game against %llX: the mod met this attack %.0f ms ago, "
+                "and the rest of it is the mod's until its window shuts",
+                static_cast<unsigned long long>(owner), (now - weapon->metAt) * 1000.0);
         }
         return;
     }
@@ -759,6 +800,7 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     const bool upgrade = weapon->pressed;
     weapon->pressed = true;
     weapon->pressedAt = now;
+    weapon->pressTick = GetTickCount64();
     weapon->meetAt = now + std::fmin(eta, 1.5f);
     weapon->pressGuard = guard;
     if (!upgrade) {
@@ -922,15 +964,22 @@ bool Meets(uintptr_t request) {
     realhit::NoteAttackerOfJin(owner);  // his hit is on Jin: an enemy (Sides.h)
     Weapon* weapon = Follow(address);
     const double now = Now();
+    // The rest of an attack the mod met itself: dropped too, whatever LB does now (bout 227).
+    if (weapon->metId == id && MetHolds(weapon, now)) {
+        ++g_rest;
+        return true;
+    }
+    const bool dodged = DodgedSince(weapon);
     if (g_gameParry.load(std::memory_order_relaxed) && weapon->pressed &&
         now - weapon->pressedAt >= kTooLate &&
         !blade::PressCounts(weapon->pressGuard, now - weapon->pressedAt,
-                            input::LeftShoulderDown())) {
-        // The game cannot guard it with LB up: the mod meets it, as before game_parry.txt.
-        Log("parry: the attack by %llX comes %.0f ms after LB for a %s, and LB is up: the "
-            "mod meets it",
+                            input::LeftShoulderDown(), dodged)) {
+        // The game cannot guard it with LB up, or after a dodge: the mod meets it, as before
+        // game_parry.txt.
+        Log("parry: the attack by %llX comes %.0f ms after LB for a %s, and %s: the mod meets it",
             static_cast<unsigned long long>(owner), (now - weapon->pressedAt) * 1000.0,
-            blade::Name(weapon->pressGuard));
+            blade::Name(weapon->pressGuard),
+            dodged ? "B (a dodge) came after it" : "LB is up");
         weapon->pressed = false;
     }
     if (g_gameParry.load(std::memory_order_relaxed) && weapon->pressed &&
@@ -996,6 +1045,10 @@ bool Meets(uintptr_t request) {
     }
     NoteGuard(weapon, owner, guard, true, now);
     weapon->cover.Set(now);
+    weapon->metId = id;
+    weapon->metAt = now;
+    weapon->metShut = false;
+    weapon->metLogged = false;
     weapon->landed = true;  // the mod's own: the game's guard does not land as well
     StartGuarding(swing::GuardingWhy::Met, owner);
     Show(MetBy(weapon, owner, guard, Source::Met, at));
