@@ -1641,6 +1641,17 @@ set_target_properties(shadow_distance_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the foliage layers (header only). Run:
+#   build\bin\foliage_layers_selftest.exe
+add_executable(foliage_layers_selftest tests/foliage_layers_selftest.cpp)
+target_include_directories(foliage_layers_selftest PRIVATE src)
+target_compile_options(foliage_layers_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(foliage_layers_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for steady render (header only). Run:
 #   build\bin\steady_render_selftest.exe
 add_executable(steady_render_selftest tests/steady_render_selftest.cpp)

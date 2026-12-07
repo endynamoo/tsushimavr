@@ -92,6 +92,23 @@ Newest first below. What the headset has shown so far:
 - **Recordings:** the bout recordings now capture the sound of every audio device (the
   session's recording setup; `tools/record_game_audio.py` still records one).
 
+### Foliage layers: the grass system's distances in line in the headset (not tested in the headset yet)
+
+- **Why** (the owner, bout 227): in the flower fields, popping in the distance and a band. The
+  research (`build/housekeeping/captures/FOLIAGE-LOD-RESEARCH-2026-12-07.md`, docs/FOLIAGE-LOD.md)
+  found four grass distances made to agree at a 51.6 degree FOV: the detail ring and the far end
+  (CPU, times the view's LOD scale) and two shader ranges (divided by tanV * 2.0702). In the
+  headset they no longer agree, and the mod's 4x moved only two of them, so the field shows
+  bands whose edges pop as tiles switch. The steady governor's battle cap also snapped the grass
+  and the shadows in one frame (it explains at most one of the nine marks).
+- **What it does** (`foliage.txt`, `src/game/FoliageLayers.h`): a scale for each layer (`grass`,
+  `flowers`, `far`, `bushes`), the shader's ranges aligned with the CPU's rules (`align`), every
+  change ramped over `blend` s (3) for the grass layers and the shadows, the battle cap lifted only
+  5 s after a battle, the scales latched once per stereo pair, and both eyes' ring measured from
+  the pair's centre (`centre`). `off` is the game's own; `grass_detail.txt` keeps its meaning.
+  The launcher's Picture page has three choices. A probe logs the view's LOD rules and each
+  range's end in metres. 82 new self-test checks.
+
 ### More blood, x2.5 through the game's own blood scale (not tested in the headset yet)
 
 - **What it does** (`blood.txt`, on without it; `src/game/Blood.h`): the owner asked for all

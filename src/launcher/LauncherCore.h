@@ -92,6 +92,17 @@ inline const std::vector<Choice>& TurnChoices() {
     return all;
 }
 
+// foliage.txt (src/game/FoliageLayers.h, docs/FOLIAGE-LOD.md): no file is the layered, aligned
+// defaults; a file with other words is kept as the player's own.
+inline const std::vector<Choice>& FoliageChoices() {
+    static const std::vector<Choice> all = {
+        {L"Layered and aligned", nullptr},
+        {L"Detailed grass only, as before 2026-12-07", "flowers 1\nalign off\ncentre off\nblend 0\n"},
+        {L"The game's own distances", "off\n"},
+    };
+    return all;
+}
+
 inline const std::vector<Choice>& VignetteChoices() {
     static const std::vector<Choice> all = {
         {L"Off", nullptr},
@@ -522,6 +533,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"cutscene_arms.txt", Kind::Numbers, L"Your arms in cutscenes from Jin's eyes (share of his calm arms, 0 is off)", 1, {0.5f}, {0.0f}, {1.0f}, Rule::None, false, false},
         {Tab::Picture, L"shadow_distance.txt", Kind::Numbers, L"Sun shadow distance (times the game's own)", 1, {2.0f}, {0.5f}, {4.0f}, Rule::None, false, false},
         {Tab::Picture, L"grass_detail.txt", Kind::Numbers, L"Detailed grass distance (times the game's own)", 1, {4.0f}, {1.0f}, {4.0f}, Rule::None, false, false},
+        {Tab::Picture, L"foliage.txt", Kind::Choice, L"Grass and flower distances in the headset", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FoliageChoices()},
         // On in the tested settings (docs/STEADY-RENDER.md); not headset-tested yet. Its text:
         // the shadow and grass caps in big story battles. no_steady_render.txt turns it off.
         {Tab::Picture, L"steady_render.txt", Kind::On, L"Steady performance: gameplay graphics in Jin's eyes during cutscenes", 0, {}, {}, {}, Rule::None, false, true, "1 2\n"},
