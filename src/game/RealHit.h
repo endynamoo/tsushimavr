@@ -109,8 +109,16 @@ uintptr_t FinishTarget();
 bool StartGameMove(gamemove::Kind kind, uintptr_t target);
 
 // The pose, any thread: places along the drawn blade, the tip last, in Jin's space and in the
-// world (cm). Null when it is not in his hand.
-void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3]);
+// world (cm). Null when it is not in his hand. `tanto`: it is the tanto (its damage, no game
+// moves), else the katana.
+void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3],
+              bool tanto = false);
+// dual_wield.txt (docs/DUAL-WIELD.md): the blade in the other hand, when both hands hold one
+// (the first, SetBlade, is the right hand's). It has its own track: its own swing and cuts
+// (Meet), and it guards (BlockHit.cpp, with its own swing history); it tells no enemy of its
+// swings and never starts one of the game's moves. Null when there is none.
+void SetSecondBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3],
+                    bool tanto);
 // Any thread: the drawn blade is in Jin's right hand now (SetBlade had it in the last 100 ms).
 bool BladeInHand();
 
