@@ -69,6 +69,7 @@
 #include "game/ContactSparks.h"
 #include "game/DamagePowerGame.h"
 #include "game/BloodGame.h"
+#include "game/DeathProbeGame.h"
 #include "game/DismemberGame.h"
 #include "game/GashGame.h"
 #include "game/TorsoGadgets.h"
@@ -8938,6 +8939,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         return;
     }
     if (!IsHeroOutput(output)) {
+        deathprobe::OnPoseJob(job, joints, output);  // death_probe.txt: a traced corpse's job
         ReinAttachJob(job, joints);  // rein_attach_probe.txt
         WatchBowJob(job, joints);  // vr_bow.txt: the bow's own skeleton, while it is out
         return;
@@ -15096,6 +15098,8 @@ void OnSetPose(SafetyHookContext& ctx) {
         ThrowReleasedGadgets(jinKnown ? jin : 0);
         // dismember.txt: a killing cut waits for his death, then the part comes off.
         dismember::Step(GetTickCount64());
+        // death_probe.txt: enemies dying near Jin, traced (DeathProbeGame.h).
+        deathprobe::Step(jinKnown ? jin : 0);
         blockhit::LogSparks();
         FollowSteps(bodyHero, lean, centre, head, facing - origin.yaw, now, roomSeen);
         const float gaze = nativespine::GazeHeading(centre);
@@ -17745,6 +17749,24 @@ void ControlThread() {
             }
             dismember::SetFile(exists, text);
         }
+        // death_probe.txt (off without it) and death_anims.txt (on without it): deaths traced,
+        // and the mod's killing hits with the blade's real speed (DeathProbe.h).
+        for (const bool anims : {false, true}) {
+            std::ifstream file(g_dir + (anims ? L"death_anims.txt" : L"death_probe.txt"));
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            if (anims) {
+                deathprobe::SetAnimsFile(exists, text);
+            } else {
+                deathprobe::SetFile(exists, text);
+            }
+        }
         // blood.txt: on without it (x2.5, only with the game's Blood option on), `off` or
         // `blood <x>` in it (Blood.h).
         {
@@ -19426,6 +19448,8 @@ void Start(const std::wstring& moduleDir) {
     damagepower::Install(reinterpret_cast<uintptr_t>(base));
     // dismember.txt: the game's dismemberment and the piece's hook (DismemberGame.h).
     dismember::Install(reinterpret_cast<uintptr_t>(base));
+    // death_probe.txt / death_anims.txt: DROP_GADGET's log-only hook (DeathProbeGame.h).
+    deathprobe::Install(reinterpret_cast<uintptr_t>(base), g_dir);
     // blood.txt: more blood, through the game's blood scale's readers (BloodGame.h).
     blood::Install(reinterpret_cast<uintptr_t>(base));
     // gash.txt: the game's ADD_BLOOD_AT_FIXED_POS for spots along a cut (GashGame.h).
@@ -19506,6 +19530,7 @@ void Stop() {
     groundray::Remove();
     roommove::Remove();
     realhit::Remove();
+    deathprobe::Remove();
     enemydodge::Remove();
     enemydefend::Remove();
     enemyreaction::Remove();

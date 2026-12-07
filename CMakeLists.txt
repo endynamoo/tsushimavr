@@ -31,6 +31,7 @@ add_library(tsushimavr SHARED
     src/game/RealHit.cpp
     src/game/DamagePowerGame.cpp
     src/game/DismemberGame.cpp
+    src/game/DeathProbeGame.cpp
     src/game/BloodGame.cpp
     src/game/PadInjectGame.cpp
     src/game/GashGame.cpp
@@ -1349,6 +1350,17 @@ add_executable(dismember_selftest tests/dismember_selftest.cpp)
 target_include_directories(dismember_selftest PRIVATE src)
 target_compile_options(dismember_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(dismember_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for deaths before a ragdoll (header only; with the game's exe, DROP_GADGET's
+# bytes). Run: build/bin/death_probe_selftest.exe [the game exe]
+add_executable(death_probe_selftest tests/death_probe_selftest.cpp)
+target_include_directories(death_probe_selftest PRIVATE src)
+target_compile_options(death_probe_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(death_probe_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

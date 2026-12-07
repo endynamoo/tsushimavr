@@ -254,6 +254,7 @@ inline constexpr Signature kSignatures[] = {
     {"SetBloodLevel", 0x591870, "48 89 5C 24 18 56 48 83 EC 30 48 8B D9", 0, Resolve::Direct, 0, 0},
     {"AddBloodAtPosJoint", 0x587250, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 70 48 8B D9 0F 29 74 24 60", 0, Resolve::Direct, 0, 0},
     {"GroupTable", 0x58A1A0, "48 83 EC 28 48 8B 81 80 05 00 00 48 85 C0 74 ?? 48 8B C8 E8 ?? ?? ?? ?? 48 05 90 00 00 00", 0, Resolve::Direct, 0, 0},
+    {"DropGadget", 0xB0C490, "40 56 57 48 81 EC D8 00 00 00 48 8B 05 ?? ?? ?? ??", 0, Resolve::Direct, 0, 0},
     {"BloodScaleGetter", 0x637570, "80 3D ?? ?? ?? ?? 00 74 ?? F3 0F 10 01", 0, Resolve::Direct, 0, 0},
     {"BloodManager", 0x14ACE68, "48 8D 0D ?? ?? ?? ?? 4C 8B C0 33 D2", 0, Resolve::RipRelative, 3, 7},
     {"BloodAmountScaled", 0x9D6C2C, "F3 0F 59 C6 F3 0F 58 C6 F3 44 0F 59 C0", 0, Resolve::Direct, 0, 0},

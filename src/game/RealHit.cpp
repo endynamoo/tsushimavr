@@ -21,6 +21,7 @@
 #include "game/CombatArbiter.h"
 #include "game/ContactSparks.h"
 #include "game/DamagePowerGame.h"
+#include "game/DeathProbeGame.h"
 #include "game/DismemberGame.h"
 #include "game/FakeAttack.h"
 #include "game/GashGame.h"
@@ -2308,6 +2309,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     for (int k = 0; k < 3; ++k) {
         hit.out[k] = ray.normal[k] / normal;
     }
+    const float raw[3] = {hit.speed[0], hit.speed[1], hit.speed[2]};  // death_anims.txt
     const float speed = std::sqrt(hit.speed[0] * hit.speed[0] + hit.speed[1] * hit.speed[1] +
                                   hit.speed[2] * hit.speed[2]);
     if (speed > kFastest) {
@@ -2827,6 +2829,11 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     const bool defend = enemydefend::On();
     if (defend) {
         hit.defendTag = enemydefend::HitTag(hit.weapon, heavy::KeyFor(HeavyNow()));
+    }
+    // death_anims.txt (DeathProbe.h): a killing hit carries the blade's real speed, out against
+    // the swing and Jin's heavy attack's tag, so the game may pick a stronger death.
+    if (landed.killed) {
+        deathprobe::ShapeKill(target, hit.weapon, raw, hit.speed, hit.out, &hit.defendTag);
     }
     if (!MakeHit(hit)) {
         return false;
@@ -3497,6 +3504,7 @@ void ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float be
                  g_kage.step() != kagekubi::Step::Done;
     dismember::NoteHit(b);
     gash::NoteHit(b);  // gash.txt: blood spots along the cut (Gash.h)
+    deathprobe::NoteHit(b, speed);  // death_probe.txt: the hit, for a death that follows
 }
 
 // His death after the cut: dead (life state 3), or out of health and not downed. Downed (life
