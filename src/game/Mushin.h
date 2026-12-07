@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <string>
 
+#include "game/OwnDash.h"
+
 // Mushin (無心, "no-mind": the samurai's calm, clear focus in combat), Jin's first ability
 // (docs/MUSHIN.md, the owner's design of 2026-12-04). Pure logic, no game code, tested in
 // tests/mushin_selftest.cpp; Mushin.cpp ties it to the game.
@@ -735,21 +737,16 @@ inline const char* StrikeRouteName(StrikeRoute r) {
 // kOwnDashArrive apart on the ground, or at kOwnDashHitMs at the latest (a ray from Jin's chest
 // to his, from wherever he is); the pull lets go as the hit is made, and the strike is missed if
 // no hit could be made by kOwnDashMs (something stayed in between).
-inline constexpr float kOwnDashArrive = 160.0f;  // cm on the ground
-inline constexpr uint64_t kOwnDashHitMs = 450;
-inline constexpr uint64_t kOwnDashMs = 650;
+// One dash for Mushin and the standoff (OwnDash.h, 2026-12-06): these are its names here.
+inline constexpr float kOwnDashArrive = owndash::kArrive;  // cm on the ground
+inline constexpr uint64_t kOwnDashHitMs = owndash::kHitMs;
+inline constexpr uint64_t kOwnDashMs = owndash::kMissMs;
 
-enum class OwnDashStep : uint8_t { Pull, HitArrived, HitInTime, Missed };
+using OwnDashStep = owndash::Step;
 
 // `apart`: cm on the ground between them (negative: not known); `sinceMs` since the draw-cut.
 inline OwnDashStep StepOwnDash(float apart, uint64_t sinceMs) {
-    if (sinceMs >= kOwnDashMs) {
-        return OwnDashStep::Missed;
-    }
-    if (apart >= 0.0f && apart <= kOwnDashArrive) {
-        return OwnDashStep::HitArrived;
-    }
-    return sinceMs >= kOwnDashHitMs ? OwnDashStep::HitInTime : OwnDashStep::Pull;
+    return owndash::StepAt(apart, sinceMs);
 }
 
 // A real hit's damage in the focus, the strike's and every other's: the strike's (`damage` times

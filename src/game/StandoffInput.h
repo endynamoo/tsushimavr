@@ -70,6 +70,11 @@ inline constexpr uint64_t kReleaseUpMs = 300;
 // (bout 23), so it is never ended early.
 inline constexpr uint64_t kStrikeMinMs = 1200;
 inline constexpr uint64_t kStrikeMaxMs = 2400;
+// `strike own`: after the mod's own strike, Y stays held (a Y up in the wait is the game's
+// strike) until the game's wait is over, and at most this long (real ms): the game's standoff
+// should end once its opponent is dead [guess, for the bout]. If it still waits then, Y goes up
+// and the log says so (any game strike after it is tagged in "finisher: START").
+inline constexpr uint64_t kOwnHoldMs = 4000;
 // A standoff this long is not one: the phase is stuck, or is not what it was taken for. The
 // mod then leaves Y alone until the phase has been -1 again.
 inline constexpr uint64_t kLongestMs = 60000;
@@ -97,6 +102,10 @@ inline constexpr uint64_t kLongestMs = 60000;
 //   slow <scale> the game's time after a perfect kick (0.05 to 1; 0.2).
 //   cut wait <s> how long (real seconds) the slowed time waits for the draw-cut (0.5 to 10; 3).
 //   noghost      no ghost standoff (StandoffGhost.h) when the game refuses one: only the log.
+//   strike game  the old way: the draw-cut lets Y go for the game's own standoff strike, which
+//                takes Jin's body, and `gamechain` is reachable. `strike own` (the default since
+//                2026-12-06): the draw-cut is the mod's own dash and hit, Jin keeps his body, and
+//                no game move, finisher, pair or LB press runs in the standoff (StandoffDash.h).
 inline constexpr int kChainMostDefault = 5;
 inline constexpr int kChainMostLimit = 5;
 struct Config {
@@ -115,6 +124,7 @@ struct Config {
     bool chainDash = true;   // the dash chain (StandoffDash.h); "gamechain": the game's own
     float dismember = 0.35f; // "dismember p": a dash chain kill's chance to dismember
     bool ghost = true;       // the ghost standoff when the game refuses ("noghost": none)
+    bool strikeOwn = true;   // "strike own|game": the mod's own dash and hit, or the game's strike
 };
 
 // A number word ("600", "0.2"), or false.
@@ -166,6 +176,10 @@ inline Config ParseConfig(bool exists, const std::string& text) {
             c.chainDash = false;
         } else if (words[i] == "noghost") {
             c.ghost = false;
+        } else if (words[i] == "strike" && i + 1 < count &&
+                   (words[i + 1] == "own" || words[i + 1] == "game")) {
+            c.strikeOwn = words[i + 1] == "own";
+            ++i;
         } else if (words[i] == "dismember" && i + 1 < count) {
             double v = 0.0;
             if (NumberWord(words[i + 1], &v)) {
@@ -294,6 +308,8 @@ enum class Step : uint8_t {
     Settle,  // ready, and still: not yet for long enough
     Hold,    // Y is held for the player
     Strike,  // Y went up on a real swing: the game strikes, and has his body
+    Own,     // `strike own`: the draw-cut is the mod's own dash and hit; Y stays held, Jin's body
+             // stays the player's, until the wait ends (or kOwnHoldMs)
 };
 
 inline const char* StepName(Step s) {
@@ -302,6 +318,7 @@ inline const char* StepName(Step s) {
         case Step::Settle: return "settling";
         case Step::Hold: return "holding Y";
         case Step::Strike: return "strike";
+        case Step::Own: return "the mod's own strike (Y stays held)";
     }
     return "?";
 }
@@ -313,6 +330,7 @@ enum class Event : uint8_t {
     TooEarly,  // a swing before Y was held kMinHoldMs: ignored, Y stays down
     Left,      // the standoff (or its wait) ended with Y held: Y goes up, no strike
     StrikeEnd, // the game's strike gives his body back
+    OwnEnd,    // after the mod's own strike: the wait ended (or kOwnHoldMs), Y goes up
 };
 
 enum class Way : uint8_t { None, DrawCut, DrawnSwing };
@@ -335,6 +353,10 @@ struct Input {
     // StandoffKick.h): the game's standoff needs Y held, and the right hand need not be on
     // the hilt. False: the old way, a still hand on the hilt (or a still blade) holds it.
     bool fromStart = false;
+    // `strike own` (standoffs.txt, the default): the draw-cut does not let Y go (the game's
+    // strike would take Jin's body): it is the mod's own dash and hit, and Y stays held until the
+    // game's wait is over.
+    bool own = false;
 };
 
 struct Output {
@@ -347,6 +369,8 @@ struct Output {
     float speed = 0.0f;      // the release's speed: the pull's rate, or the tip's (cm/s)
     float travel = 0.0f;     // the draw-cut's pull in its window (cm)
     uint64_t heldMs = 0;     // how long Y was held, at a release or a TooEarly
+    bool own = false;        // with Release: the mod's own strike (Y stays held), not the game's
+    bool capped = false;     // with OwnEnd: kOwnHoldMs ran out while the game still waited
 };
 
 class Hold {
@@ -416,10 +440,31 @@ public:
                 }
                 break;
             }
+            if (in.own) {
+                // The owner (2026-12-06): "we don't use animations, we just dash at and slice":
+                // no Y up, so no game strike; the caller dashes and hits.
+                step_ = Step::Own;
+                strikeAt_ = in.now;
+                ownStruck_ = true;
+                out.own = true;
+                out.event = Event::Release;
+                break;
+            }
             step_ = Step::Strike;
             strikeAt_ = in.now;
             out.letGoY = true;
             out.event = Event::Release;
+            break;
+        }
+        case Step::Own: {
+            const bool capped = in.now - strikeAt_ >= kOwnHoldMs;
+            if (!in.waiting || capped) {
+                step_ = Step::Off;
+                out.letGoY = true;
+                out.event = Event::OwnEnd;
+                out.capped = capped && in.waiting;
+                out.heldMs = in.now - heldAt_;
+            }
             break;
         }
         case Step::Strike: {
@@ -431,11 +476,15 @@ public:
             break;
         }
         }
-        out.holdY = step_ == Step::Hold;
+        if (!in.running) {
+            ownStruck_ = false;
+        }
+        out.holdY = step_ == Step::Hold || step_ == Step::Own;
         out.gameBody = step_ == Step::Strike;
         // The game's own standoff draws the sword for its strike: no draw by hand meanwhile,
-        // and no redraw when it puts the sword away for the face-off.
-        out.freezeDraw = in.running || step_ == Step::Strike;
+        // and no redraw when it puts the sword away for the face-off. After the mod's own
+        // strike (`strike own`) the draw is the player's hand's again.
+        out.freezeDraw = (in.running && !ownStruck_) || step_ == Step::Strike;
         return out;
     }
 
@@ -508,6 +557,7 @@ private:
     uint64_t heldAt_ = 0;
     uint64_t strikeAt_ = 0;
     bool early_ = false;
+    bool ownStruck_ = false;  // the mod's own strike came in this standoff (no freeze after it)
     Sample samples_[kSamples] = {};
     int count_ = 0;
 };

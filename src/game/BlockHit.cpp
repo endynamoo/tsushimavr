@@ -19,6 +19,7 @@
 #include "game/CutsceneSkipGame.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
+#include "game/Standoff.h"
 #include "game/NativeDrop.h"
 #include "game/RealHit.h"
 #include "game/Recoil.h"
@@ -671,6 +672,17 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
             Log("parry: in %s's focus no LB for the game against %llX: the game's block is a "
                 "paired animation that takes Jin's body; the mod's own block meets it",
                 mushin::kName, static_cast<unsigned long long>(owner));
+        }
+        return;
+    }
+    // Nor in a standoff under its own rules (`strike own`, the owner 2026-12-06: "follow the same
+    // rules as Mushin where we don't use animations ... but without Mushin").
+    if (standoff::OwnRules()) {
+        if (now - g_mushinNoPressLog >= 2.0) {
+            g_mushinNoPressLog = now;
+            Log("parry: in a standoff (strike own) no LB for the game against %llX: the game's "
+                "block is a paired animation that takes Jin's body; the mod's own block meets it",
+                static_cast<unsigned long long>(owner));
         }
         return;
     }

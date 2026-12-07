@@ -1878,13 +1878,19 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             // over its animation either (bout 65: the finisher was turned 41 deg off).
             heldOwn = movesFree ? finisher.control() : 1.0f;
             if (finisher.finishing() != wasFinishing) {
-                Log("finisher: %s", !finisher.finishing() ? "END"
+                // In a standoff under its own rules (`strike own`, 2026-12-06) nothing of the
+                // game's should take his body: tagged, to find where it came from.
+                Log("finisher: %s%s", !finisher.finishing() ? "END"
                                     : pairHolds && arbiter::PairIsOurs()
                                         ? "START, the game has his body (a pair of ours)"
                                     : pairHolds ? "START, the game has his body (the game's own "
                                                   "block or parry of an enemy's attack: its "
                                                   "pair, not ours; its cause in 'combat: body:')"
-                                                : "START, the game has his body");
+                                                : "START, the game has his body",
+                    finisher.finishing() && standoff::OwnRules()
+                        ? " [IN A STANDOFF (strike own), where no game animation should take his "
+                          "body]"
+                        : "");
             }
             heldControl =
                 std::fmin(std::fmin(climb.control(), roll.control()), finisher.control());

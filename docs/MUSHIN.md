@@ -85,6 +85,8 @@ blade's blocks are the mod's own, and an LB hold of the mod's is let go as the f
   (`roommove::SetDash`, the standoff chain's `DashPull`, the ground lift as before), his body
   the player's, and the mod's hit is made as they are 1.6 m apart, or at 0.45 s at the latest
   (`StepOwnDash`); the pull lets go at the hit (missed at 0.65 s if nothing could be hit).
+  Since 2026-12-06 it is one dash with the standoff's (`OwnDash.h`, `RealHit.cpp`
+  `TryOwnDash`; docs/STANDOFF-STATUS.md "No game animation").
   `nodash` leaves it out (then the blade's own hit is the strike).
 - Kept: the slowed world, Jin's real speed and momentum, the wind, the chain (re-armed 0.4 s
   after the hit), enemies' own hit reactions.
