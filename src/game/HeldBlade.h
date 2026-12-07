@@ -70,9 +70,12 @@ struct Spec {
     dualwield::Grip way = dualwield::Grip::Forward;
 };
 
-// The blade's own grip: the katana forward, the tanto reverse (bout 155).
-inline dualwield::Grip OwnGrip(Kind k) {
-    return k == Kind::Tanto ? dualwield::Grip::Reverse : dualwield::Grip::Forward;
+// The grip a hand takes a blade in when its way along the handle says nothing (DualWield.h
+// ChooseGrip): the katana forward in the right hand and REVERSE in the left (the owner,
+// 2026-12-06: "Left hand pulls it out in reverse grip by default"), the tanto reverse in
+// either (bout 155).
+inline dualwield::Grip OwnGrip(Kind k, int side = 1) {
+    return dualwield::OwnGripOf(k == Kind::Tanto, side);
 }
 
 // The same blade in another hand, or held the other way.

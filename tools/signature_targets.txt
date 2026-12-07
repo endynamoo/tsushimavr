@@ -15,6 +15,25 @@ WarpCameraReturn      0x9170CC  code  src/game/CameraProbe.cpp  SetPose return a
 WarpReadsMainView     0x9170AF  code  src/game/CameraProbe.cpp  the spawn/warp code that reads the main view
 CutsceneFovShared     0xA33664  code  docs/RE-NOTES.md          shares a function with the cutscene FOV code (not seen live)
 RenderCamera          0xAB412E  code  src/game/CameraProbe.cpp  mid hook: the render camera
+# Native stereo, rendering twice per tick (src/game/SyncStereo.h, docs/NATIVE-STEREO.md part B)
+CameraVtable2         0x1195E28 data  src/game/SyncStereo.h     a second camera class (its slot 43 is the same)
+CameraFrustum         0x808180  code  src/game/SyncStereo.h     camera slot 43: relative view-projection from +0x140 and +0x200
+SetViewProjFrustum    0x807010  code  src/game/SyncStereo.h     stores the origin +0x550, relative VP +0x430, absolute VP +0x240
+ViewProjReturn        0x808353  code  src/game/SyncStereo.h     slot 43's call of SetViewProjFrustum returns here
+CameraUpdateWorld     0x808660  code  src/game/SyncStereo.h     +0x100 to +0x140 and the culling copy +0x850, then slot 43
+CameraTemporal        0x809360  code  src/game/SyncStereo.h     once per camera per tick: the cut, an unjittered pass, a jittered pass
+CameraStorePrev       0x808A40  code  src/game/SyncStereo.h     the camera's previous fields (+0x1C0, +0x380, +0x560, +0x674)
+CameraSetCut          0x806D80  code  src/game/SyncStereo.h     writes the cut word +0x7D8 and the cut byte +0x7DC
+WindowMatrix          0x804E50  code  src/game/SyncStereo.h     the window rect +0x694 as the matrix after the projection
+GameTick              0x4C47E0  code  src/game/SyncStereo.h     the game's tick: simulate, render, frame end
+FrameBegin            0x577A80  code  src/game/SyncStereo.h     the render frame's begin (render frame, 3)
+FrameBeginReturn      0x4C49BC  code  src/game/SyncStereo.h     the tick's call of FrameBegin returns here
+FrameEnd              0x577980  code  src/game/SyncStereo.h     the CPU frame's end (render frame)
+FrameEndReturn        0x4C5081  code  src/game/SyncStereo.h     the tick's call of FrameEnd returns here: the hook
+WorldMode             0x5A05B0  code  src/game/SyncStereo.h     the world's mode byte (+0x80F09): 2 and up is a 3D world
+FrameCounter          0x1A06750 data  src/game/SyncStereo.h     u32, the tick adds 1 to it first
+RenderFrame           0x149F3F0 data  src/game/SyncStereo.h     the object FrameBegin and FrameEnd take
+GameObject            0x1ED1FD0 data  src/game/SyncStereo.h     the game (the tick's first argument to its steps)
 # Every other call of View::SetPose (return addresses: the camera's possible owners).
 # One of the 0xA3xxxx ones is the cutscene camera; which one is not known yet.
 PoseOwner5A0515       0x5A0675  code  docs/SIGNATURES.md        SetPose return: unknown owner
@@ -162,7 +181,6 @@ ArrowLaunch           0x8737A5  code  src/game/CameraProbe.cpp  hook: the arrow'
 # Arrows, darts and bombs in the inventory (infinite_arrows.txt)
 CraftCountSet         0x52C970  code  docs/RE-NOTES.md          sets a craft item's count (inventory, kind, count, reason, flag)
 CraftSpilledSet       0x52CB00  code  docs/RE-NOTES.md          sets what spilled over to the horse, the same way
-CraftCountAdjust      0x8E26C0  code  docs/RE-NOTES.md          adds to a craft item's count (hero, kind, delta, reason, flag, spill)
 CraftRefill           0x8E9590  code  docs/RE-NOTES.md          moves spilled-over ammo back to Jin, reason 0x5A68BD323ED7BB27
 CraftInventory        0x1CF52B0 data  docs/RE-NOTES.md          the inventory that holds the counts
 CraftKindNames        0x17C0540 data  docs/RE-NOTES.md          names of the 48 craft item kinds, ArrowNormal first
@@ -231,3 +249,16 @@ MovementPrepare       0xB5A790  code  src/game/EnemyDodge.cpp   readies the acti
 ActionAim             0xA2CCB0  code  src/game/EnemyDodge.cpp   turns a moving action (class 0x13E or 0x13F) toward a world direction
 MovementStart         0xB5A870  code  src/game/EnemyDodge.cpp   starts the actions in the controller's ten slots
 DodgeStepStart        0xAA0250  code  docs/RE-NOTES.md          the game's dodge step (vtable +0x122DF18 slot 2): the five calls above in order
+
+# Dismemberment (dismember.txt, Dismember.h): the game's own, which it never calls itself
+SetupDismemberment    0x6A1010  code  src/game/Dismember.h      SETUP_DISMEMBERMENT: a fragment row of his into one of his 3 slots (+0x4028)
+Dismember             0x68F3D0  code  src/game/Dismember.h      DISMEMBER: hides the slot's row, shows the stump, makes and flings the piece
+DismemberPieceMade    0x68F6EE  code  src/game/DismemberGame.cpp  hook in DISMEMBER: rax is the piece just made (+0x9D4D00)
+FragmentVelocity      0x591F50  code  src/game/Dismember.h      CDismemberFragment vtable +0x178: sets the piece's velocity
+SetLinearVelocity     0x93F840  code  src/game/Dismember.h      stores an entity's linear velocity at +0x1E0 (cm/s)
+FragmentVtable        0x1172778 data  src/game/Dismember.h      vtable of CDismemberFragment (+0x20: kind 36)
+SetBloodLevel         0x591870  code  src/game/Dismember.h      SET_BLOOD_LEVEL's worker (actor, 1, level)
+AddBloodAtPosJoint    0x587250  code  src/game/Dismember.h      ADD_BLOOD_AT_POS_JOINT's worker (its amounts not known)
+GroupTable            0x58A1A0  code  src/game/Dismember.h      a person's part groups {records, count} (+0x580 first, else the definition +0x90)
+BloodOptionWriter     0x5548E1  code  src/game/Dismember.h      the prefs writer saves the Blood option as "show_blood"
+BloodOption           0x1CF535B data  src/game/Dismember.h      the player's Blood option byte (0: off)

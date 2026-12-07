@@ -26,12 +26,12 @@ The main view is the pointer at `+0x1EF09D0` [live], a `View` object with vtable
 | Offset | Meaning | Known from |
 |---|---|---|
 | `+0x100`, `+0x890` | pose from SetPose: rows forward, left, up, position (cm, Z up) | [live] |
-| `+0x140`, `+0x850` | final pose, derived at `+0x8081F0` | [static], values [live] |
+| `+0x140`, `+0x850` | final pose, derived at `+0x808660` (written `+0x8081F0` before 2026-12-06: the June build's place); `+0x850` is the copy that culling, shadows and streaming read | [static], values [live] |
 | `+0x200` | projection, built at `+0x8083A0` from tanH and tanV; reverse-Z: rows 2 and 3 are `(0, 0, -n/(f-n), 1)` and `(0, 0, nf/(f-n), 0)` with n, f from `+0x664`, `+0x668`, so depth = n(f-z)/((f-n)z), 1 at near, 0 at far (GAME-DEPTH-PLAN.md) | [static] |
 | `+0x664`, `+0x668` | near and far, 10 and 1e7 cm | [live] |
 | `+0x670` | vertical FOV in radians, capped at 2.967 [static] | [live] |
 | `+0x67C`, `+0x680`, `+0x684` | aspect, tanH, tanV | [live] |
-| `+0x694` | window `(-1,-1,1,1)`, turned into a matrix at `+0x8049E0` that multiplies the projection. Off-axis frusta look possible but are **untested**. | [static], value [live] |
+| `+0x694` | window `(-1,-1,1,1)`, turned into a matrix at `+0x804E50` (written `+0x8049E0` before 2026-12-06: the June build's place) that multiplies the projection: its offset lands in P20/P21, where the TAA jitter is. Off-axis frusta look possible but are **untested**. The rest of the camera, for native stereo: [NATIVE-STEREO.md](NATIVE-STEREO.md) part B. | [static], value [live] |
 | `+0x808` | Jin's pawn | [live] |
 
 - `View::SetPose(view, matrix)` is `+0x8072C0`. It only copies from `rdx` [static],

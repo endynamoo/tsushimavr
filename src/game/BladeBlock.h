@@ -93,11 +93,67 @@ inline Guard Against(Guard guard, const float mine[3], const float theirs[3]) {
     return dot < -0.17f * std::sqrt(a * b) ? guard : Guard::Block;  // within 80 degrees
 }
 
+// How the player's blade moves where it meets an attack (`along`: 0 its hilt, 1 its tip),
+// round the place along it that it turns about, from how its hilt and tip move (cm/s), for
+// Against. Its turn is its tip's motion round its hilt across it; the place it turns about is
+// where that turn best cancels the hilt's own motion across it. The answer is that turn times
+// how far the meeting place is from there along the blade (a share of its length): with the
+// turn past that place, against it before it, and nothing at it.
+//
+// Why (the owner, 2026-12-06: "Katana reverse grip should be good at defense but it's
+// currently not"): a forward blade is swung by the wrist, the elbow or the shoulder, which are
+// at its hilt or behind it, so where it meets an attack moves the way its tip moves round its
+// hilt, which is all Against was ever given. A blade held in REVERSE lies along the forearm,
+// out of the little finger's side, and is swept by the forearm round the elbow, which lies
+// along the blade some 25 cm from the fist: the part between the fist and the elbow, where a
+// cut across the forearm meets it, moves with the fist, AGAINST the way its tip moves round
+// it. So a reverse-held katana swept up into a downward cut was its tip going down with the
+// cut, and every such parry was taken for a block. With its turn about the elbow, it is a
+// parry, graded as a forward one (the same windows, one hand or both).
+inline void MotionAt(const float hilt[3], const float tip[3], const float hiltMove[3],
+                     const float tipMove[3], float along, float out[3]) {
+    out[0] = out[1] = out[2] = 0.0f;
+    float way[3], turn[3], across[3];
+    float size = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        way[k] = tip[k] - hilt[k];
+        size += way[k] * way[k];
+    }
+    if (!(size > 1.0f) || !std::isfinite(size + along)) {
+        return;
+    }
+    size = std::sqrt(size);
+    for (int k = 0; k < 3; ++k) {
+        way[k] /= size;
+    }
+    float t = 0.0f, h = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        t += (tipMove[k] - hiltMove[k]) * way[k];
+        h += hiltMove[k] * way[k];
+    }
+    float turns = 0.0f, meets = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        turn[k] = tipMove[k] - hiltMove[k] - way[k] * t;  // across the blade only
+        across[k] = hiltMove[k] - way[k] * h;
+        turns += turn[k] * turn[k];
+        meets += turn[k] * across[k];
+    }
+    if (!(turns > 1.0f) || !std::isfinite(turns + meets)) {
+        return;  // it hardly turns: a push, no swing
+    }
+    const float pivot = -meets / turns;  // along it, a share of its length
+    const float by = along - pivot;
+    for (int k = 0; k < 3; ++k) {
+        out[k] = turn[k] * by;
+    }
+}
+
 struct Crossing {
     float distance = 1.0e9f;  // cm, between the two blades
     float off = 90.0f;        // degrees from a right angle to the attack
     float blades = 90.0f;     // the same for the two blades; 90 is side by side
     float along = 0.0f;       // where on the first blade: 0 its hilt, 1 its tip
+    float mine = 0.5f;        // where on the second (the player's): 0 its hilt, 1 its tip
     float at[3] = {};         // in the middle between their nearest places
     float move[3] = {};       // how the first blade moves there (cm/s), or 0
 };
@@ -208,6 +264,7 @@ inline Crossing Cross(const float a0[3], const float a1[3], const float b0[3],
     out.blades = std::asin(cosine) * 57.29578f;  // which way they point does not matter
     out.off = out.blades;
     out.along = s;
+    out.mine = t;
     return out;
 }
 

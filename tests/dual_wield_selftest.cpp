@@ -1,9 +1,11 @@
 // Offline checks for either blade in either hand, held either way (src/game/DualWield.h and
 // HeldBlade.h; docs/DUAL-WIELD.md): dual_wield.txt, the grip chosen at the take by the hand's
-// way along the handle, the wrist-roll flip, the left hand's grip frame (the game's own
-// two-hand left grip, slid up to where the right hand holds), the katana and the tanto each
-// forward and reverse in each hand, the hand put back on a blade's handle, and who may take
-// what.
+// way along the handle (the classic rule, each hand's own default: the left hand's katana
+// reverse), the left hand's fist on the katana's hilt in its scabbard (not its mouth), the
+// toss and the catch, the left hand's grip frame (the game's own two-hand left grip, slid up
+// to where the right hand holds), the katana and the tanto each forward and reverse in each
+// hand, the hand put back on a blade's handle, who may take what, and a reverse-held katana
+// across a downward cut: a block, and swept into it by the forearm a parry (BladeBlock.h).
 //
 //   build\bin\dual_wield_selftest.exe
 
@@ -11,6 +13,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "game/BladeBlock.h"
 #include "game/DualWield.h"
 #include "game/HeldBlade.h"
 
@@ -69,26 +72,28 @@ void SomeHand(float angle, float out[16]) {
 
 void TestParse() {
     const dw::Config none = dw::Parse(false, "");
-    Check("parse: no file is ON with the defaults", none.on && !none.exists && none.flip &&
-                                                        none.gripChoice && none.left);
-    Check("parse: the default flip", none.flipAngle == 140.0f && none.flipTime == 0.4f &&
-                                         none.flipStill == 100.0f && none.flipRest == 0.8f);
+    Check("parse: no file is ON with the defaults", none.on && !none.exists && none.gripChoice &&
+                                                        none.left && none.toss);
     Check("parse: the default grip axis and pass", none.gripAxis == 0.5f && none.pass == 12.0f);
+    Check("parse: the default catch", none.catchReach == 25.0f && none.catchTime == 1.5f);
     const dw::Config off = dw::Parse(true, "off\n");
     Check("parse: off", !off.on && off.exists);
-    const dw::Config words = dw::Parse(true, "NoFlip nogripchoice\nnoleft flip_angle 170, flip_time 0.5 "
-                                             "flip_still 60 flip_rest 1.5 grip_axis 0.7 pass 20");
-    Check("parse: words", words.on && !words.flip && !words.gripChoice && !words.left);
-    Check("parse: numbers", words.flipAngle == 170.0f && words.flipTime == 0.5f &&
-                                words.flipStill == 60.0f && words.flipRest == 1.5f &&
-                                std::fabs(words.gripAxis - 0.7f) < 1e-6f && words.pass == 20.0f);
-    const dw::Config bad = dw::Parse(true, "flip_angle 20 flip_time x grip_axis 3 pass 99");
+    const dw::Config words = dw::Parse(true, "NoGripChoice\nnoleft notoss grip_axis 0.7, pass 20 "
+                                             "catch 30 catch_time 2");
+    Check("parse: words", words.on && !words.gripChoice && !words.left && !words.toss);
+    Check("parse: numbers", std::fabs(words.gripAxis - 0.7f) < 1e-6f && words.pass == 20.0f &&
+                                words.catchReach == 30.0f && words.catchTime == 2.0f);
+    // The old flip's words are read and do nothing.
+    const dw::Config old = dw::Parse(true, "noflip flip_angle 170 flip_time 0.5 flip_still 60 flip_rest 1.5");
+    Check("parse: the flip's words do nothing", old.on && old.gripChoice && old.left && old.toss);
+    const dw::Config bad = dw::Parse(true, "grip_axis 3 pass 99 catch 2 catch_time x");
     Check("parse: numbers out of range are kept at the defaults",
-          bad.flipAngle == 140.0f && bad.flipTime == 0.4f && bad.gripAxis == 0.5f &&
-              bad.pass == 12.0f);
-    char text[256];
+          bad.gripAxis == 0.5f && bad.pass == 12.0f && bad.catchReach == 25.0f &&
+              bad.catchTime == 1.5f);
+    char text[320];
     dw::Describe(none, text, sizeof(text));
-    Check("parse: described", std::strstr(text, "ON") != nullptr && std::strstr(text, "140") != nullptr);
+    Check("parse: described", std::strstr(text, "ON") != nullptr && std::strstr(text, "25") != nullptr &&
+                                  std::strstr(text, "no flip") != nullptr);
     dw::Describe(off, text, sizeof(text));
     Check("parse: described off", std::strncmp(text, "off", 3) == 0);
 }
@@ -113,7 +118,189 @@ void TestChooseGrip() {
               std::isnan(dot));
     Check("grip: flipped", dw::Flipped(dw::Grip::Forward) == dw::Grip::Reverse &&
                                dw::Flipped(dw::Grip::Reverse) == dw::Grip::Forward);
+    // Each hand's own grip, when its way says nothing (the owner, 2026-12-06: "Left hand pulls
+    // it out in reverse grip by default ... and vice versa with the tanto").
+    Check("own: the katana forward in the right hand", hb::OwnGrip(hb::Kind::Katana, 1) == dw::Grip::Forward);
+    Check("own: the katana REVERSE in the left hand", hb::OwnGrip(hb::Kind::Katana, 0) == dw::Grip::Reverse);
+    Check("own: the tanto reverse in either", hb::OwnGrip(hb::Kind::Tanto, 0) == dw::Grip::Reverse &&
+                                                   hb::OwnGrip(hb::Kind::Tanto, 1) == dw::Grip::Reverse);
+    Check("own: the katana's default is the right hand's", hb::OwnGrip(hb::Kind::Katana) == dw::Grip::Forward);
+    Check("grip: the left hand across the katana's handle is reverse",
+          dw::ChooseGrip(across, along, hb::OwnGrip(hb::Kind::Katana, 0), 0.5f) == dw::Grip::Reverse);
+    Check("grip: the left hand with its thumb toward the guard is forward",
+          dw::ChooseGrip(tilt, along, hb::OwnGrip(hb::Kind::Katana, 0), 0.5f) == dw::Grip::Forward);
 }
+
+// The left hand's fist on the katana's hilt in its scabbard, or on the scabbard's mouth.
+void TestLeftFist() {
+    float along = 0.0f, off = 0.0f;
+    const float onHilt[3] = {3.0f, -2.0f, -6.0f};
+    Check("fist: on the hilt", dw::LeftFistOnHilt(onHilt, &along, &off) && along == -6.0f &&
+                                   std::fabs(off - std::hypot(3.0f, 2.0f)) < 1e-5f);
+    const float mouth[3] = {4.0f, -3.0f, 14.0f};
+    Check("fist: on the scabbard's mouth, past the guard, is not", !dw::LeftFistOnHilt(mouth));
+    const float guard[3] = {0.0f, 0.0f, 9.0f};
+    Check("fist: at the guard is the scabbard's", !dw::LeftFistOnHilt(guard));
+    const float end[3] = {0.0f, 0.0f, -22.0f}, past[3] = {0.0f, 0.0f, -25.0f};
+    Check("fist: at the hilt's end, not past it", dw::LeftFistOnHilt(end) && !dw::LeftFistOnHilt(past));
+    const float wide[3] = {9.0f, 6.0f, 0.0f};
+    Check("fist: too far off its line", !dw::LeftFistOnHilt(wide));
+    const float bad[3] = {NAN, 0.0f, 0.0f};
+    Check("fist: unknown is not", !dw::LeftFistOnHilt(bad));
+    // Its place along the hilt: its fingers' middle where the fist is, within the hilt.
+    Check("fist: the slide", std::fabs(hilt::Middle(dw::LeftSlideOnHilt(-6.0f)) + 6.0f) < 1e-5f &&
+                                 dw::LeftSlideOnHilt(5.0f) == 0.0f &&
+                                 dw::LeftSlideOnHilt(-40.0f) == hilt::kLowest &&
+                                 dw::LeftSlideOnHilt(NAN) == 0.0f);
+    // From a real left hand: the game's own left grip on the katana, alone, finds its fist on
+    // the hilt (the frame's middle of the fingers, as DriveDraw looks for it).
+    nativearms::HandTarget grip{};
+    float joint[16], frame[16], fist[3];
+    const float middle[3] = {0.0f, 0.0f, hilt::Middle(0.0f)};
+    Check("fist: the game's left grip", hilt::LeftGrip(kIdentity, dw::LeftAloneSlide(-4.0f), 0.0f, &grip) &&
+                                            dw::HandJoint(0, grip, joint) &&
+                                            dw::GripFrame(0, joint, 0.0f, frame));
+    nativedraw::ToModel(middle, frame, fist);
+    Check("fist: found on the hilt, 4 cm down", dw::LeftFistOnHilt(fist, &along) &&
+                                                    std::fabs(dw::LeftSlideOnHilt(along) + 4.0f) < 1e-3f);
+    // The same hand 14 cm further up, on the scabbard: not the hilt.
+    joint[14] += 14.0f;
+    dw::GripFrame(0, joint, 0.0f, frame);
+    nativedraw::ToModel(middle, frame, fist);
+    Check("fist: 14 cm further up is the scabbard's", !dw::LeftFistOnHilt(fist));
+}
+
+// The toss: a blade let go, caught in the air by a free gripping hand.
+void TestToss() {
+    const dw::Config c = dw::Parse(false, "");
+    Check("catch: in the air, the grip down, near", dw::Catches(true, 0.3f, c.catchTime, true, true, 18.0f, c.catchReach));
+    Check("catch: let go with the other hand gripping 20 cm away, at once",
+          dw::Catches(true, 0.0f, c.catchTime, true, true, 20.0f, c.catchReach));
+    Check("catch: not landed", !dw::Catches(false, 0.3f, c.catchTime, true, true, 10.0f, c.catchReach));
+    Check("catch: not with the grip up", !dw::Catches(true, 0.3f, c.catchTime, false, true, 10.0f, c.catchReach));
+    Check("catch: not with the hand full", !dw::Catches(true, 0.3f, c.catchTime, true, false, 10.0f, c.catchReach));
+    Check("catch: not too far", !dw::Catches(true, 0.3f, c.catchTime, true, true, 30.0f, c.catchReach));
+    Check("catch: not too late", !dw::Catches(true, 2.0f, c.catchTime, true, true, 10.0f, c.catchReach));
+    Check("catch: not unknown", !dw::Catches(true, 0.3f, c.catchTime, true, true, NAN, c.catchReach) &&
+                                    !dw::Catches(true, NAN, c.catchTime, true, true, 10.0f, c.catchReach));
+    const float handle[3] = {0.0f, 0.0f, 100.0f}, other[3] = {40.0f, 0.0f, 105.0f};
+    const float toward[3] = {150.0f, 0.0f, 40.0f}, away[3] = {-150.0f, 0.0f, 40.0f};
+    const float down[3] = {0.0f, 0.0f, -10.0f}, slow[3] = {20.0f, 0.0f, 0.0f};
+    Check("toss: thrown toward the other hand", dw::IsToss(toward, handle, other, false, c.catchReach));
+    Check("toss: thrown away is a drop", !dw::IsToss(away, handle, other, false, c.catchReach));
+    Check("toss: too slow is a drop", !dw::IsToss(slow, handle, other, false, c.catchReach));
+    Check("toss: let go beside the other hand gripping", dw::IsToss(down, handle, other, true, 45.0f) &&
+                                                             !dw::IsToss(down, handle, other, true, c.catchReach));
+    const float distant[3] = {120.0f, 0.0f, 100.0f};
+    Check("toss: the other hand too far away is a drop", !dw::IsToss(toward, handle, distant, false, c.catchReach));
+}
+
+// A reverse-held katana across a downward cut (the owner, 2026-12-06: "Katana reverse grip
+// should be good at defense but it's currently not"). The right hand at head height, its
+// forearm level across the face (the elbow to the player's left), the katana reversed in it:
+// its blade out of the little finger's side runs back along the forearm and on past the elbow.
+// An enemy's blade comes straight down across it.
+void TestReverseDefence() {
+    // The katana held forward would point to the player's right (+X), along the hand's way past
+    // the thumb; with its edge forward (-Y). Its grip frame here, the hand from it.
+    float forward[16] = {0, 0, -1, 0,  // X down
+                         0, -1, 0, 0,  // Y forward... a right-handed frame:
+                         1, 0, 0, 0,   // Z to the right
+                         0, 0, 0, 1};
+    // Make it right-handed: Y = Z x X.
+    const float* x = forward;
+    const float* z = forward + 8;
+    float y[3];
+    nativearms::Cross(z, x, y);
+    for (int k = 0; k < 3; ++k) {
+        forward[4 + k] = y[k];
+    }
+    forward[12] = 0.0f;
+    forward[13] = 0.0f;
+    forward[14] = 170.0f;  // head height
+    nativearms::HandTarget target{};
+    float hand[16];
+    Check("reverse: a hand on that grip", hilt::Grip(forward, 0.0f, &target) && dw::HandJoint(1, target, hand));
+    const hb::Spec spec = hb::InHand(hb::Katana(0.0f), 1, dw::Grip::Reverse);
+    float frame[16];
+    Check("reverse: the katana reversed in it", hb::FromHand(spec, hand, frame));
+    // Real hits and blocks follow its swing points (CameraProbe.cpp ShowBlade: z 5 to 85 in the
+    // frame written to joint 637 from FromHand): from the fist back along the forearm.
+    float hiltAt[3], tipAt[3], fist[3];
+    Point(frame, hb::SwingZ(hb::Katana(0.0f), 0), hiltAt);
+    Point(frame, hb::SwingZ(hb::Katana(0.0f), swing::kPoints - 1), tipAt);
+    Point(forward, hilt::Middle(0.0f), fist);
+    Check("reverse: its segment starts at the fist", bladetouch::Distance(hiltAt, fist) < 6.0f);
+    Check("reverse: and runs back along the forearm (to the left), level",
+          tipAt[0] < hiltAt[0] - 75.0f && std::fabs(tipAt[2] - hiltAt[2]) < 2.0f);
+    // The enemy's blade: straight down through where the forearm is, 25 cm left of the fist.
+    blade::Motion motion;
+    blade::Recent recent;
+    for (int i = 0; i <= 12; ++i) {
+        const double t = i * 0.011;
+        const float top = 240.0f - 600.0f * static_cast<float>(t);  // coming down at 6 m/s
+        const float way[3] = {0.0f, 0.0f, -1.0f};
+        const float from[3] = {fist[0] - 25.0f, -3.0f, top};
+        motion.Add(t, from, way);
+        const float to[3] = {from[0], from[1], top - 80.0f};
+        recent.Add(t, blade::Cross(motion, from, to, hiltAt, tipAt));
+    }
+    blade::Crossing at;
+    const blade::Guard met = blade::Meet(recent, 0.132, false, &at);
+    Check("reverse: a downward cut meets it", at.distance < blade::kNear && met != blade::Guard::None);
+    Check("reverse: at a right angle to the cut", at.off < 5.0f);
+    Check("reverse: where it meets, near the fist", at.mine > 0.15f && at.mine < 0.45f);
+    // Held still: a block, one hand or both, as a forward blade.
+    Check("reverse: held still it is a block",
+          blade::ClassifySwing(at.off, 0.0f, false) == blade::Guard::Block &&
+              blade::ClassifySwing(at.off, 0.0f, true) == blade::Guard::Block);
+    // Swept up into the cut by the forearm, round the elbow 27 cm from the fist along the blade,
+    // at 24 rad/s (a snap of the forearm; a forward blade needs as fast a turn for its perfect
+    // parry): the fist goes up, the tip (past the elbow) down.
+    float elbow[3];
+    for (int k = 0; k < 3; ++k) {
+        elbow[k] = hiltAt[k] + (tipAt[k] - hiltAt[k]) * (27.0f / 80.0f);
+    }
+    const float spin[3] = {0.0f, -24.0f, 0.0f};  // round -Y: +X goes up
+    float hiltMove[3], tipMove[3], rel[3];
+    for (int k = 0; k < 3; ++k) {
+        rel[k] = hiltAt[k] - elbow[k];
+    }
+    nativearms::Cross(spin, rel, hiltMove);
+    for (int k = 0; k < 3; ++k) {
+        rel[k] = tipAt[k] - elbow[k];
+    }
+    nativearms::Cross(spin, rel, tipMove);
+    Check("reverse: the sweep, the fist up and the tip down", hiltMove[2] > 100.0f && tipMove[2] < -100.0f);
+    float tipRound[3];
+    for (int k = 0; k < 3; ++k) {
+        tipRound[k] = tipMove[k] - hiltMove[k];
+    }
+    const float swingSpeed = std::hypot(tipRound[0], tipRound[1], tipRound[2]);
+    const blade::Guard bySwing = blade::ClassifySwing(at.off, swingSpeed, false, blade::kSoftSwing,
+                                                      blade::kPerfectSwing, 60.0f);
+    Check("reverse: the sweep is fast enough for a parry, one hand", bySwing == blade::Guard::Perfect);
+    // Before: only its tip round its hilt was asked, which goes DOWN with the cut: a block.
+    Check("reverse: by its tip alone it was only a block (the old rule)",
+          blade::Against(bySwing, tipRound, at.move) == blade::Guard::Block);
+    // Now: where it meets, round the elbow it turns about, it goes UP into the cut: a parry.
+    float mine[3];
+    blade::MotionAt(hiltAt, tipAt, hiltMove, tipMove, at.mine, mine);
+    Check("reverse: where it meets it moves up into the cut", mine[2] > 0.0f);
+    Check("reverse: swept into the cut it is a perfect parry, as a forward blade's",
+          blade::Against(bySwing, mine, at.move) == blade::Guard::Perfect);
+    Check("reverse: both hands the same", blade::Against(blade::ClassifySwing(at.off, swingSpeed, true,
+                                                                              blade::kSoftSwing,
+                                                                              blade::kPerfectSwing, 60.0f),
+                                                         mine, at.move) == blade::Guard::Perfect);
+    // A slower sweep: a soft parry; swept the other way (down with the cut): a block.
+    const blade::Guard soft = blade::ClassifySwing(at.off, 0.6f * swingSpeed, false, blade::kSoftSwing,
+                                                   blade::kPerfectSwing, 60.0f);
+    Check("reverse: a slower sweep is a soft parry", blade::Against(soft, mine, at.move) == blade::Guard::Soft);
+    float back[3] = {-mine[0], -mine[1], -mine[2]};
+    Check("reverse: swept down with the cut it is a block", blade::Against(bySwing, back, at.move) == blade::Guard::Block);
+}
+
 
 // The left hand's joint as PoseJinArms builds it (like joint 513), and the right one's.
 void TestHandJoints() {
@@ -240,91 +427,6 @@ void TestBlades() {
     Check("slid: reversed round the fist", bladetouch::Distance(m1, m2) < 1e-3f);
 }
 
-// A hand that rolls its wrist round its fingers' way by `degrees` in `seconds`, while its wrist
-// goes `speed` cm/s along X. Returns the number of flips.
-int Roll(dw::RollFlip& flip, const dw::Config& c, float degrees, float seconds, float speed,
-         dw::RollFlip::Output* last = nullptr, float startDegrees = 0.0f) {
-    const float dt = 1.0f / 90.0f;
-    const int steps = static_cast<int>(seconds / dt + 0.5f);
-    const float fingers[3] = {0.0f, 1.0f, 0.0f};
-    int flips = 0;
-    static float x = 0.0f;
-    for (int i = 0; i <= steps; ++i) {
-        const float a = (startDegrees + degrees * static_cast<float>(i) / static_cast<float>(steps)) /
-                        57.2957795f;
-        const float thumb[3] = {std::sin(a), 0.0f, std::cos(a)};
-        x += speed * dt;
-        const float wrist[3] = {x, 0.0f, 100.0f};
-        const dw::RollFlip::Output out = flip.Update(c, fingers, thumb, wrist, dt);
-        flips += out.flip ? 1 : 0;
-        if (last && (out.flip || out.nearMiss)) {
-            *last = out;
-        }
-    }
-    return flips;
-}
-
-void Hold(dw::RollFlip& flip, const dw::Config& c, float seconds, float at) {
-    Roll(flip, c, 0.0f, seconds, 0.0f, nullptr, at);
-}
-
-void TestFlip() {
-    const dw::Config c = dw::Parse(false, "");
-    {
-        dw::RollFlip flip;
-        Hold(flip, c, 0.3f, 0.0f);
-        dw::RollFlip::Output out;
-        Check("flip: a quick roll of 170 deg with the hand still", Roll(flip, c, 170.0f, 0.25f, 20.0f, &out) == 1);
-        Check("flip: its numbers", out.flip && std::fabs(out.rolled) >= 140.0f && out.within <= 0.4f &&
-                                       out.speed < 100.0f);
-        Hold(flip, c, 0.2f, 170.0f);
-        Check("flip: rolled straight back is too soon", Roll(flip, c, -170.0f, 0.25f, 20.0f, nullptr, 170.0f) == 0);
-        Hold(flip, c, 1.0f, 0.0f);
-        Check("flip: the other way round, later", Roll(flip, c, -170.0f, 0.25f, 20.0f) == 1);
-    }
-    {
-        dw::RollFlip flip;
-        Hold(flip, c, 0.3f, 0.0f);
-        dw::RollFlip::Output out;
-        Check("flip: 120 deg is not enough", Roll(flip, c, 120.0f, 0.25f, 20.0f, &out) == 0);
-        Check("flip: a near miss, not far enough", out.nearMiss && std::strstr(out.why, "far") != nullptr);
-    }
-    {
-        dw::RollFlip flip;
-        Hold(flip, c, 0.3f, 0.0f);
-        dw::RollFlip::Output out;
-        Check("flip: a roll in a swing is none", Roll(flip, c, 170.0f, 0.25f, 400.0f, &out) == 0);
-        Check("flip: a near miss, too fast", out.nearMiss && std::strstr(out.why, "fast") != nullptr);
-    }
-    {
-        dw::RollFlip flip;
-        Hold(flip, c, 0.3f, 0.0f);
-        Check("flip: a slow roll of 170 deg in 1.5 s is none", Roll(flip, c, 170.0f, 1.5f, 10.0f) == 0);
-    }
-    {
-        // Tracking jitter: small turns back and forth for 3 s.
-        dw::RollFlip flip;
-        const float fingers[3] = {0.0f, 1.0f, 0.0f};
-        int flips = 0;
-        for (int i = 0; i < 270; ++i) {
-            const float a = (i % 2 ? 6.0f : -6.0f) / 57.2957795f;
-            const float thumb[3] = {std::sin(a), 0.0f, std::cos(a)};
-            const float wrist[3] = {0.0f, 0.0f, 100.0f};
-            flips += flip.Update(c, fingers, thumb, wrist, 1.0f / 90.0f).flip ? 1 : 0;
-        }
-        Check("flip: jitter is none", flips == 0);
-    }
-    {
-        // A lost image (dt too long, or not finite) starts again.
-        dw::RollFlip flip;
-        Hold(flip, c, 0.2f, 0.0f);
-        Roll(flip, c, 100.0f, 0.15f, 10.0f);
-        const float fingers[3] = {0.0f, 1.0f, 0.0f}, thumb[3] = {NAN, 0.0f, 1.0f}, wrist[3] = {};
-        flip.Update(c, fingers, thumb, wrist, 1.0f / 90.0f);
-        Check("flip: a lost hand starts again", Roll(flip, c, 100.0f, 0.15f, 10.0f, nullptr, 100.0f) == 0);
-    }
-}
-
 void TestHolds() {
     dw::Holds h;
     Check("holds: an empty hand takes the katana", dw::MayTake(h, 1, dw::Item::Katana));
@@ -355,7 +457,9 @@ int main() {
     TestHandJoints();
     TestLeftGrip();
     TestBlades();
-    TestFlip();
+    TestLeftFist();
+    TestToss();
+    TestReverseDefence();
     TestHolds();
     std::printf("dual_wield_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

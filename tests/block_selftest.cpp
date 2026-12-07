@@ -918,6 +918,43 @@ void TestNoGuardWithoutPose() {
               ClassifySwing(70.0f, 3000.0f, true) == Guard::None);
 }
 
+// Where the player's blade meets an attack, how it moves round the place it turns about
+// (BladeBlock.h MotionAt): a forward blade swung round its hilt moves with its tip; a reverse
+// one swept round the elbow (along it, 27 of 80 cm from the hilt) moves with the fist before
+// the elbow, with the tip past it (the owner, 2026-12-06: "Katana reverse grip should be good
+// at defense but it's currently not").
+void TestMotionAt() {
+    const float hilt[3] = {0.0f, 0.0f, 0.0f}, tip[3] = {-80.0f, 0.0f, 0.0f};
+    float out[3];
+    // Round the hilt: everything moves with the tip.
+    const float still[3] = {0.0f, 0.0f, 0.0f}, down[3] = {0.0f, 0.0f, -800.0f};
+    MotionAt(hilt, tip, still, down, 0.3f, out);
+    Check("motion: round the hilt, with the tip", out[2] < -200.0f && std::fabs(out[0]) < 1e-3f);
+    // Round a place 27 cm along: the hilt up 270, the tip down 530.
+    const float up[3] = {0.0f, 0.0f, 270.0f}, tipDown[3] = {0.0f, 0.0f, -530.0f};
+    MotionAt(hilt, tip, up, tipDown, 0.2f, out);
+    Check("motion: before the elbow, with the fist", out[2] > 0.0f);
+    MotionAt(hilt, tip, up, tipDown, 0.6f, out);
+    Check("motion: past the elbow, with the tip", out[2] < 0.0f);
+    MotionAt(hilt, tip, up, tipDown, 27.0f / 80.0f, out);
+    Check("motion: at the elbow, nothing", std::fabs(out[2]) < 1.0f);
+    // A push (no turn) is no motion; along the blade does not count.
+    const float push[3] = {0.0f, 0.0f, 500.0f};
+    MotionAt(hilt, tip, push, push, 0.5f, out);
+    Check("motion: a push is none", out[0] == 0.0f && out[1] == 0.0f && out[2] == 0.0f);
+    const float slide[3] = {300.0f, 0.0f, 0.0f};
+    MotionAt(hilt, tip, slide, slide, 0.5f, out);
+    Check("motion: along itself is none", out[2] == 0.0f);
+    // Unknown blade: none.
+    MotionAt(hilt, hilt, up, tipDown, 0.5f, out);
+    Check("motion: no blade, none", out[0] == 0.0f && out[1] == 0.0f && out[2] == 0.0f);
+    // The crossing says where on the player's blade it meets.
+    const float a0[3] = {-20.0f, 0.0f, 50.0f}, a1[3] = {-20.0f, 0.0f, -50.0f};
+    const Crossing at = Cross(a0, a1, hilt, tip);
+    Check("motion: where on the player's blade it meets", std::fabs(at.mine - 0.25f) < 1e-4f &&
+                                                             std::fabs(at.along - 0.5f) < 1e-4f);
+}
+
 int main() {
     TestNoGuardWithoutPose();
     TestSides();
@@ -939,6 +976,7 @@ int main() {
     TestRecoil();
     TestClash();
     TestCover();
+    TestMotionAt();
     std::printf("block: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

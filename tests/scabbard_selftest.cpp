@@ -30,6 +30,7 @@ void Check(const char* name, bool ok) {
 }
 
 constexpr float kDt = 1.0f / 90.0f;
+constexpr float kSheathDropTest = 35.0f;  // tanto.txt `sheathdrop`
 constexpr float kHandZ = 1.75f;
 constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
@@ -358,11 +359,69 @@ void TestSheathing() {
     in.along[0] = 0.98f;
     Check("sheathe: off and turned, on the belt: refused", e.Update(in).state == tanto::State::Held);
     in.sheathHeld = true;
-    Check("sheathe: the same with the sheath held: it goes in",
+    Check("sheathe: held, but not away from the mouth since it was drawn: refused",
+          e.Update(in).state == tanto::State::Held);
+    {
+        tanto::Draw::Input away = in;
+        away.tip[0] = 30.0f;  // well away from the mouth first: armed
+        e.Update(away);
+    }
+    Check("sheathe: the same with the sheath held, once away: it goes in",
           e.Update(in).state == tanto::State::Inserting);
     tanto::Draw f = Drawn();
     in.tip[0] = 20.0f;
     Check("sheathe: held, but 20 cm off: refused", f.Update(in).state == tanto::State::Held);
+}
+
+// Tonight's rule (2026-12-06, the katana's in NativeDraw.h: "if you hold the katana by the
+// holster with the scabbard empty, it will instantly sheath"): holding the sheath next to the
+// drawn tanto never puts it away by itself; only a tip that points into the mouth goes in.
+void TestHeldSheathNeverBySelf() {
+    // Turned 100 degrees, its tip at the mouth, held a long time: never in, never the escape.
+    tanto::Draw d = Drawn();
+    tanto::Draw::Input in = Step(true, false, -30.0f);
+    in.bladeKnown = true;
+    in.sheathHeld = true;
+    in.tip[2] = 1.0f;
+    in.along[2] = -0.17f;
+    in.along[0] = 0.98f;
+    bool stayed = true;
+    for (int i = 0; i < 300; ++i) {  // 4 s
+        const tanto::Draw::Output out = d.Update(in);
+        stayed = stayed && out.state == tanto::State::Held;
+    }
+    Check("held sheath: a tanto turned past 90 degrees at the mouth stays in the hand (4 s)", stayed);
+    // In line at the mouth the image the sheath is taken: not in, until away or 0.7 s.
+    tanto::Draw e = Drawn();
+    {
+        tanto::Draw::Input away = Step(true, false, -30.0f);
+        away.bladeKnown = true;
+        away.tip[0] = 40.0f;
+        e.Update(away);  // armed on the belt
+    }
+    in.along[0] = 0.0f;
+    in.along[2] = 0.95f;
+    in.tip[2] = 0.5f;
+    in.sheathTaken = true;
+    Check("held sheath: taken with the tip at the mouth: not in", e.Update(in).state == tanto::State::Held);
+    in.sheathTaken = false;
+    Check("held sheath: the next image still not", e.Update(in).state == tanto::State::Held);
+    tanto::State state = tanto::State::Held;
+    int images = 1;
+    while (state == tanto::State::Held && images < 200) {
+        state = e.Update(in).state;
+        ++images;
+    }
+    Check("held sheath: held still in line, it goes in after about 0.7 s",
+          state == tanto::State::Inserting && images >= 45 && images <= 60);
+    // On the belt nothing changed: in line at the mouth, it goes in at once.
+    tanto::Draw f = Drawn();
+    tanto::Draw::Input belt = Step(true, false, -30.0f);
+    belt.bladeKnown = true;
+    belt.tip[2] = 0.5f;
+    belt.along[2] = 0.95f;
+    Check("belt: in line at the mouth goes in at once, as before",
+          f.Update(belt).state == tanto::State::Inserting);
 }
 
 void TestLeftChoice() {
@@ -462,6 +521,108 @@ void TestHold() {
     Check("hold: a grip without the pick takes nothing", !out.held);
 }
 
+// The owner, 2026-12-06: "tanto scabbard should also be grippable and droppable".
+void TestSheathDrop() {
+    const float down[3] = {0, 0, -1}, fingers[3] = {0, 1, 0};
+    const float home[3] = {10, -15, 95}, handAt[3] = {12, -12, 97};
+    SheathHold hold;
+    SheathHold::Input in;
+    in.dt = 1.0f / 72.0f;
+    in.homeValid = true;
+    Frame(home, down, in.home);
+    in.handValid = true;
+    in.side = 1;  // the right hand
+    Frame(handAt, fingers, in.hand);
+    in.dropFrom = kSheathDropTest;
+    in.grip = in.take = true;
+    SheathHold::Output out = hold.Update(in);
+    Check("sheath drop: the right hand takes it", out.held && out.taken && out.side == 1);
+    in.take = false;
+    in.hand[12] += 80.0f;  // no tether with a drop
+    out = hold.Update(in);
+    Check("sheath drop: held 80 cm out, no tether", out.held && std::fabs(out.off - 80.0f) < 0.1f);
+    // The other hand's grip says nothing about it.
+    SheathHold::Input other = in;
+    other.side = 0;
+    other.grip = false;
+    out = hold.Update(other);
+    Check("sheath drop: the other hand's grip does not let it go", out.held && out.side == 1);
+    // Lost for a moment: kept where it was.
+    in.handValid = false;
+    out = hold.Update(in);
+    Check("sheath drop: the hand lost a moment: still held", out.held);
+    in.handValid = true;
+    in.grip = false;
+    out = hold.Update(in);
+    Check("sheath drop: let go 80 cm from the belt: it falls",
+          out.dropped && !out.held && out.onGround && out.moved && !out.released);
+    // Where it lies is the caller's (NativeDrop.h's fall).
+    const float ground[3] = {60, 40, 2};
+    const float flat[3] = {1, 0, 0};
+    Frame(ground, flat, in.lying);
+    in.lyingKnown = true;
+    for (int i = 0; i < 100; ++i) {
+        out = hold.Update(in);
+    }
+    Check("sheath drop: it lies where it fell, not back on the belt",
+          out.onGround && out.moved && std::fabs(out.pose[12] - 60.0f) < 1e-3f);
+    // A grip without the pull takes nothing; with it, the left hand takes it.
+    in.grip = true;
+    in.side = 0;
+    out = hold.Update(in);
+    Check("sheath drop: a grip without the pull leaves it", out.onGround && !out.held);
+    in.pickUp = true;
+    out = hold.Update(in);
+    Check("sheath drop: pulled into the left hand", out.held && out.pickedUp && out.side == 0 &&
+                                                        !out.onGround);
+    in.pickUp = false;
+    in.lyingKnown = false;
+    // Brought back to its place and let go there: back on the body.
+    std::memcpy(in.hand, in.home, sizeof(in.hand));
+    hold.Update(in);
+    in.hand[12] += 1.0f;  // near its place (its place in the hand is kept: a few cm)
+    in.grip = false;
+    out = hold.Update(in);
+    Check("sheath drop: let go near the belt: back, not dropped", out.released && !out.dropped);
+    for (int i = 0; i < 200; ++i) {
+        out = hold.Update(in);
+    }
+    Check("sheath drop: back on the body", !out.moved && out.off < 0.05f && !out.onGround);
+    // Dropped, then given back (a load, riding): on the belt.
+    in.grip = in.take = true;
+    in.side = 1;
+    Frame(handAt, fingers, in.hand);
+    hold.Update(in);
+    in.take = false;
+    in.hand[13] += 60.0f;
+    hold.Update(in);
+    in.grip = false;
+    out = hold.Update(in);
+    Check("sheath drop: dropped again", out.onGround);
+    in.back = true;
+    out = hold.Update(in);
+    Check("sheath drop: given back", out.released && !out.onGround);
+    in.back = false;
+    for (int i = 0; i < 200; ++i) {
+        out = hold.Update(in);
+    }
+    Check("sheath drop: given back, on the belt", !out.moved);
+    // `away` (riding, death) never drops it: back.
+    in.grip = in.take = true;
+    Frame(handAt, fingers, in.hand);
+    hold.Update(in);
+    in.take = false;
+    in.hand[13] += 60.0f;
+    hold.Update(in);
+    in.away = true;
+    out = hold.Update(in);
+    Check("sheath drop: away far from the belt goes back, never falls", out.released && !out.dropped);
+    // What falls: straight, no point, its own length.
+    const tsv::nativedrop::Body body = SheathBody(26.0f);
+    Check("sheath drop: its body", !body.point && !body.curved && body.all.to > 26.0f &&
+                                       body.all.from < 0.0f && body.balance > 0.0f);
+}
+
 }  // namespace
 
 int main() {
@@ -475,6 +636,8 @@ int main() {
     TestSheathing();
     TestLeftChoice();
     TestHold();
+    TestHeldSheathNeverBySelf();
+    TestSheathDrop();
     std::printf("scabbard_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

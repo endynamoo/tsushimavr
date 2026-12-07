@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**184 of 198** offsets have a unique pattern.
+**212 of 230** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -35,6 +35,24 @@ globals, tables and vtables).
 | WarpReadsMainView | `+0x9170AF` | Direct | `48 8B 0D ?? ?? ?? ?? 4C 8B BC 24 70 01 00 00` | 0 | the spawn/warp code that reads the main view | `src/game/CameraProbe.cpp` |
 | CutsceneFovShared | `+0xA33664` | Direct | `48 8B 4D F0 44 0F 28 A4 24 10 02 00 00` | 0 | shares a function with the cutscene FOV code (not seen live) | `docs/RE-NOTES.md` |
 | RenderCamera | `+0xAB412E` | Direct | `0F 10 4C 01 C0 0F 10 54 01 D0 0F 28 F1` | 0 | mid hook: the render camera | `src/game/CameraProbe.cpp` |
+| CameraVtable2 | `+0x1195E28` | RIP (1 uses) | `48 8D 05 ?? ?? ?? ?? C6 83 B6 06 00 00 00` | 0 | a second camera class (its slot 43 is the same) | `src/game/SyncStereo.h` |
+| CameraFrustum | `+0x808180` | Direct | `48 8B C4 48 81 EC 08 01 00 00 0F 29 70 E8 0F 29 78 D8 44 0F 29 40 C8 44 0F 29 48 B8 44 0F 29 50 A8 44 0F 29 58 98 44 0F 29 60 88 44 0F 29 A8 78 FF FF FF` | 0 | camera slot 43: relative view-projection from +0x140 and +0x200 | `src/game/SyncStereo.h` |
+| SetViewProjFrustum | `+0x807010` | Direct | `48 8B C4 48 89 58 10 55 56 57 48 81 EC D0 00 00 00` | 0 | stores the origin +0x550, relative VP +0x430, absolute VP +0x240 | `src/game/SyncStereo.h` |
+| ViewProjReturn | `+0x808353` | Direct | `0F 29 54 24 30 E8 ?? ?? ?? ?? 48 8B 4C 24 70` | 10 | slot 43's call of SetViewProjFrustum returns here | `src/game/SyncStereo.h` |
+| CameraUpdateWorld | `+0x808660` | Direct | `48 8B C4 53 48 81 EC 10 01 00 00 0F 29 70 E8 0F 29 78 D8 44 0F 29 40 C8 44 0F 29 48 B8 44 0F 29 50 A8 44 0F 29 58 98 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 A0 00 00 00 48 8B 81 30 07 00 00` | 0 | +0x100 to +0x140 and the culling copy +0x850, then slot 43 | `src/game/SyncStereo.h` |
+| CameraTemporal | `+0x809360` | Direct | `48 8B C4 48 89 58 10 57 48 81 EC B0 01 00 00` | 0 | once per camera per tick: the cut, an unjittered pass, a jittered pass | `src/game/SyncStereo.h` |
+| CameraStorePrev | `+0x808A40` | Direct | `0F 10 81 40 01 00 00 8B 81 70 06 00 00` | 0 | the camera's previous fields (+0x1C0, +0x380, +0x560, +0x674) | `src/game/SyncStereo.h` |
+| CameraSetCut | `+0x806D80` | Direct | `40 53 48 81 EC 80 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 70 48 8B D9 85 D2` | 0 | writes the cut word +0x7D8 and the cut byte +0x7DC | `src/game/SyncStereo.h` |
+| WindowMatrix | `+0x804E50` | Direct | `48 89 5C 24 10 57 48 83 EC 50 48 8B D9 48 8B FA` | 0 | the window rect +0x694 as the matrix after the projection | `src/game/SyncStereo.h` |
+| GameTick | `+0x4C47E0` | Direct | `48 89 5C 24 08 57 48 81 EC C0 00 00 00 FF 05 ?? ?? ?? ??` | 0 | the game's tick: simulate, render, frame end | `src/game/SyncStereo.h` |
+| FrameBegin | `+0x577A80` | Direct | `40 53 48 83 EC 20 83 CA 10 48 8B D9` | 0 | the render frame's begin (render frame, 3) | `src/game/SyncStereo.h` |
+| FrameBeginReturn | `+0x4C49BC` | Direct | `48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? F3 0F 10 05 ?? ?? ?? ?? 48 8D 0D ?? ?? ?? ?? 0F 57 F6` | 0 | the tick's call of FrameBegin returns here | `src/game/SyncStereo.h` |
+| FrameEnd | `+0x577980` | Direct | `48 89 5C 24 10 57 48 83 EC 20 0F B7 05 ?? ?? ?? ??` | 0 | the CPU frame's end (render frame) | `src/game/SyncStereo.h` |
+| FrameEndReturn | `+0x4C5081` | Direct | `33 D2 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 8B DF` | 0 | the tick's call of FrameEnd returns here: the hook | `src/game/SyncStereo.h` |
+| WorldMode | `+0x5A05B0` | Direct | `0F B6 81 09 0F 08 00 C3 CC CC CC CC` | 0 | the world's mode byte (+0x80F09): 2 and up is a 3D world | `src/game/SyncStereo.h` |
+| FrameCounter | `+0x1A06750` | RIP (60 uses) | `44 8B 05 ?? ?? ?? ?? BA 06 00 00 00` | 0 | u32, the tick adds 1 to it first | `src/game/SyncStereo.h` |
+| RenderFrame | `+0x149F3F0` | RIP (7 uses) | `0F 1F 00 48 8B 54 DC 20 48 8D 0D ?? ?? ?? ??` | 8 | the object FrameBegin and FrameEnd take | `src/game/SyncStereo.h` |
+| GameObject | `+0x1ED1FD0` | RIP (60 uses) | `48 8D 0D ?? ?? ?? ?? BB B9 00 00 00` | 0 | the game (the tick's first argument to its steps) | `src/game/SyncStereo.h` |
 | PoseOwner5A0515 | `+0x5A0675` | Direct | `48 8B CB E8 ?? ?? ?? ?? 48 8B 9B F0 06 00 00` | 0 | SetPose return: unknown owner | `docs/SIGNATURES.md` |
 | PoseOwnerExtraViews | `+0x642CF0` | Direct | `E8 ?? ?? ?? ?? 48 8B 97 B8 00 00 00` | 5 | SetPose return: the loop that poses extra views (seen live) | `docs/SIGNATURES.md` |
 | PoseOwnerA3332D | `+0xA3381D` | Direct | `F3 0F 10 4F 20 48 8B CB E8 ?? ?? ?? ??` | 0 | SetPose return: scripted camera, unknown | `docs/SIGNATURES.md` |
@@ -132,10 +150,10 @@ globals, tables and vtables).
 | BombPrime | `+0xBB0460` | Direct | `48 89 5C 24 10 56 48 83 EC 30 0F 29 74 24 20` | 0 | a bomb's fuse: its trigger time now + the delay, when sooner | `src/game/SmokeAtPoint.h` |
 | BombSetOff | `+0xBB2550` | Direct | `48 89 5C 24 08 57 48 83 EC 20 F6 81 E2 00 00 00 04` | 0 | CBomb vtable +0x210: sets a bomb off (the hit +0xBAD500) | `docs/RE-NOTES.md` |
 | EntityStart | `+0x592300` | Direct | `48 89 5C 24 08 57 48 83 EC 40 48 8B D9 E8 ?? ?? ?? ??` | 0 | the world's start: the started bit (+0xE2 & 4), then vtable +0x120 | `docs/RE-NOTES.md` |
-| AmmoSetOwner | `+0xBAC540` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8D 99 A0 05 00 00` | 0 | an ammo's thrower (+0x5A0): its hits are his | `src/game/SmokeAtPoint.h` |
-| CraftAdjust | `+0x8E26C0` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 8B F1 4C 63 FA` | 0 | ADJUST_CRAFT_ITEM_COUNT's: a count by a delta, through the setter | `src/game/SmokeAtPoint.h` |
-| BulletLaunch | `+0xBAA290` | Direct | `40 53 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00 48 8B D9 BA 02 00 00 00` | 0 | CBullet vtable +0x228: the kunai's launch | `src/game/SmokeAtPoint.h` |
-| BombLaunch | `+0xBB0730` | Direct | `40 53 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00 48 8B D9 E8 ?? ?? ?? ?? 48 8D 54 24 70` | 0 | CBomb and CGrenade vtable +0x228: a bomb's launch | `src/game/SmokeAtPoint.h` |
+| AmmoSetOwner | `+0xBAC540` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8D 99 A0 05 00 00` | 0 | an ammo's thrower (+0x5A0, a counted handle): its hits are his | `src/game/SmokeAtPoint.h` |
+| CraftAdjust | `+0x8E26C0` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 8B F1 4C 63 FA` | 0 | ADJUST_CRAFT_ITEM_COUNT's: a count by a delta, through the setter (the HUD's event) | `src/game/SmokeAtPoint.h` |
+| BulletLaunch | `+0xBAA290` | Direct | `40 53 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00 48 8B D9 BA 02 00 00 00` | 0 | CBullet vtable +0x228: the kunai's launch (keeps the velocity given) | `src/game/SmokeAtPoint.h` |
+| BombLaunch | `+0xBB0730` | Direct | `40 53 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00 48 8B D9 E8 ?? ?? ?? ??` | 0 | CBomb and CGrenade vtable +0x228: a bomb's launch (keeps the velocity given) | `src/game/SmokeAtPoint.h` |
 | SetMeleeWave | `+0xAF2FF0` | Direct | `48 89 5C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20 4C 8B FA` | 0 | SET_MELEE_ATTACK_WAVE (director, list) | `src/game/MoreAttackers.cpp` |
 | SetArrowWave | `+0xAF1FC0` | code | **none:** no unique pattern within 96 bytes |  | SET_ARROW_ATTACK_WAVE (director, archers, melee) | `src/game/MoreAttackers.cpp` |
 | ChooseArchers | `+0xAE97D0` | Direct | `4C 8B DC 55 57 41 57 49 8D AB 38 FF FF FF` | 0 | CHOOSE_RANGED_ATTACKERS (director, out) | `src/game/MoreAttackers.cpp` |
@@ -164,7 +182,6 @@ globals, tables and vtables).
 | ArrowLaunch | `+0x8737A5` | Direct | `E8 ?? ?? ?? ?? 48 8B 07 48 8D 54 24 70` | 5 | hook: the arrow's velocity at [rsp+0x70], before it takes it | `src/game/CameraProbe.cpp` |
 | CraftCountSet | `+0x52C970` | code | **none:** no unique pattern within 96 bytes |  | sets a craft item's count (inventory, kind, count, reason, flag) | `docs/RE-NOTES.md` |
 | CraftSpilledSet | `+0x52CB00` | code | **none:** no unique pattern within 96 bytes |  | sets what spilled over to the horse, the same way | `docs/RE-NOTES.md` |
-| CraftCountAdjust | `+0x8E26C0` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 8B F1 4C 63 FA` | 0 | adds to a craft item's count (hero, kind, delta, reason, flag, spill) | `docs/RE-NOTES.md` |
 | CraftRefill | `+0x8E9590` | Direct | `48 89 5C 24 10 48 89 6C 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 40` | 0 | moves spilled-over ammo back to Jin, reason 0x5A68BD323ED7BB27 | `docs/RE-NOTES.md` |
 | CraftInventory | `+0x1CF52B0` | RIP (60 uses) | `48 8D 0D ?? ?? ?? ?? BB 00 00 01 00` | 0 | the inventory that holds the counts | `docs/RE-NOTES.md` |
 | CraftKindNames | `+0x17C0540` | data | **none:** 2 references, none with a unique pattern |  | names of the 48 craft item kinds, ArrowNormal first | `docs/RE-NOTES.md` |
@@ -226,6 +243,17 @@ globals, tables and vtables).
 | ActionAim | `+0xA2CCB0` | Direct | `40 53 55 56 57 41 56 48 81 EC 80 00 00 00 0F 29 74 24 70` | 0 | turns a moving action (class 0x13E or 0x13F) toward a world direction | `src/game/EnemyDodge.cpp` |
 | MovementStart | `+0xB5A870` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 BB 01 00 00 00` | 0 | starts the actions in the controller's ten slots | `src/game/EnemyDodge.cpp` |
 | DodgeStepStart | `+0xAA0250` | Direct | `48 89 5C 24 10 57 48 83 EC 70 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 50` | 0 | the game's dodge step (vtable +0x122DF18 slot 2): the five calls above in order | `docs/RE-NOTES.md` |
+| SetupDismemberment | `+0x6A1010` | Direct | `83 FA 02 77 ?? 48 63 C2 4C 8D 0C C1` | 0 | SETUP_DISMEMBERMENT: a fragment row of his into one of his 3 slots (+0x4028) | `src/game/Dismember.h` |
+| Dismember | `+0x68F3D0` | Direct | `4C 8B DC 41 57 48 81 EC 00 02 00 00` | 0 | DISMEMBER: hides the slot's row, shows the stump, makes and flings the piece | `src/game/Dismember.h` |
+| DismemberPieceMade | `+0x68F6EE` | Direct | `4C 8B F0 85 F6 7E ?? 4C 8B A0 E8 02 00 00` | 0 | hook in DISMEMBER: rax is the piece just made (+0x9D4D00) | `src/game/DismemberGame.cpp` |
+| FragmentVelocity | `+0x591F50` | Direct | `40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B 8B 28 03 00 00 48 85 C9 74 ?? 48 39 59 40 75 ?? 48 83 C4 20 5B E9 ?? ?? ?? ?? 48 83 C4 20 5B C3 40 53` | 0 | CDismemberFragment vtable +0x178: sets the piece's velocity | `src/game/Dismember.h` |
+| SetLinearVelocity | `+0x93F840` | code | **none:** no unique pattern within 96 bytes |  | stores an entity's linear velocity at +0x1E0 (cm/s) | `src/game/Dismember.h` |
+| FragmentVtable | `+0x1172778` | data | **none:** 1 references, none with a unique pattern |  | vtable of CDismemberFragment (+0x20: kind 36) | `src/game/Dismember.h` |
+| SetBloodLevel | `+0x591870` | Direct | `48 89 5C 24 18 56 48 83 EC 30 48 8B D9` | 0 | SET_BLOOD_LEVEL's worker (actor, 1, level) | `src/game/Dismember.h` |
+| AddBloodAtPosJoint | `+0x587250` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 70 48 8B D9 0F 29 74 24 60` | 0 | ADD_BLOOD_AT_POS_JOINT's worker (its amounts not known) | `src/game/Dismember.h` |
+| GroupTable | `+0x58A1A0` | Direct | `48 83 EC 28 48 8B 81 80 05 00 00 48 85 C0 74 ?? 48 8B C8 E8 ?? ?? ?? ?? 48 05 90 00 00 00` | 0 | a person's part groups {records, count} (+0x580 first, else the definition +0x90) | `src/game/Dismember.h` |
+| BloodOptionWriter | `+0x5548E1` | code | **none:** no unique pattern within 96 bytes |  | the prefs writer saves the Blood option as "show_blood" | `src/game/Dismember.h` |
+| BloodOption | `+0x1CF535B` | data | **none:** 1 references, none with a unique pattern |  | the player's Blood option byte (0: off) | `src/game/Dismember.h` |
 
 ## The GoTFix patterns on this build
 

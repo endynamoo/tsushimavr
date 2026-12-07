@@ -64,9 +64,8 @@ palm's way were seen in bout 156; **the physics below has not been seen in the h
   it off with the rest).
 - **Let go anywhere else**: it **falls** where it is, as the katana does (`NativeDrop.h`: the
   three rays under it, its point stuck in soft ground when it goes in fast and straight enough,
-  `no_blade_stick.txt` as for the katana). A right grip near its handle takes it again: within
-  45 cm with `realistic_grab.txt`, else from up to 200 cm, pulled to the hand at the katana's
-  force-pull speed. The katana goes first when its hilt (or the fallen katana) is in reach too.
+  `no_blade_stick.txt` as for the katana). A grip near its handle takes it again (within 45 cm),
+  and the **force pull** (below) brings it from further.
   Jin's death drops it from his hand; a load, fast travel or Jin alive again gives it back in
   its sheath (as the katana); riding or the bow out puts it back. `nodrop` in `tanto.txt`: it
   goes back to its sheath by itself instead, as before. While it lies on the ground the right
@@ -177,6 +176,64 @@ key 0F2E52D4...` line and no stealth-kill animation; the `refused` line instead.
 the tanto at an unaware neck: still the assassination (`tanto: ASSASSINATE`, then `allowed: the
 mod's own`).
 
+## The force pull, and its sheath dropped (2026-12-06, UNTESTED IN GAME)
+
+The owner, 2026-12-06 ~22:00, in the headset: "Tanto needs force pull and tanto scabbard should
+also be grippable and droppable." Research: `build/housekeeping/captures/TANTO-PULL-SHEATH-
+RESEARCH-2026-12-06.md`. Code: `Tanto.h ChoosePull`, `Scabbard.h SheathHold`, `DriveTanto`.
+
+- **Force pull**, the katana's gesture: a grip, the tanto up to 2 m away, and it flies to the
+  hand (as the katana's, `ForcePull`'s time law, at `pull` times the katana's force-pull speed:
+  1.5, lighter). Bout 163 took the 2 m pull out ("a re-grip after sheathing force-pulled the
+  dropped tanto from 1.3 m"), so beyond 45 cm the hand's **fingers must point at it** (within
+  `aim`, 40 degrees) and the hand must not be at his body (within 30 cm of the katana's hilt, the
+  tanto's handle or its sheath). Within 45 cm any grip takes it, as before.
+- Either hand (the left with dual_wield.txt): it lands in the hand that pulled, in the grip that
+  hand meets its handle with as it lay (`GripAtTake`, a catch: the thumb toward its guard is
+  forward, toward its pommel reverse, across it its own reverse).
+- **Never fights the katana's pull**: each hand's press goes to one loose thing (the katana for
+  the right hand, its scabbard for the left, the tanto and its sheath for either): within 45 cm
+  the nearest; beyond, the one the fingers point at most nearly. The katana's need no aim (a lone
+  katana pulls exactly as before) and win a tie; `g_tantoYield` keeps DriveDraw's pull off a
+  press that went to the tanto's thing.
+- **Its sheath**: either hand takes it off the belt (the right one when its grip is nearer the
+  sheath's middle than the tanto's handle, never near the katana's hilt). Held, it blocks and hits
+  as before. Let go further than `sheathdrop` (35 cm, the katana scabbard's) from its place on the
+  belt it **falls** (the three rays, `NativeDrop.h`, straight, no point; with the tanto in it, the
+  tanto goes too); nearer, it goes **back on the body**. On the ground either grip takes it again,
+  force-pulled the same way. A load, fast travel, Jin alive again, or riding: back on the belt.
+  `sheathdrop 0`: as in bout 169 (tethered at 45 cm, never falls). The tanto can be drawn from it
+  wherever it is (a hand, the ground), and put back into it.
+- **Into a held sheath, tonight's rule** (the katana's, 548f17e): turned less than 90 degrees
+  (was 110), only once the tip has been 20 cm from the mouth or 0.7 s in the hand since it was
+  drawn or the sheath taken, and the escape needs the tip pointing in: holding the sheath never
+  sheathes by itself. On the belt nothing changed.
+- Both lie lit on the ground as the katana does (`highlight: the dropped tanto lit ...`).
+- `tanto.txt`: `pull <x>` (0.5 to 3; 1.5), `nopull`, `aim <deg>` (10 to 90; 40), `sheathdrop <cm>`
+  (0 to 100; 35).
+
+Log: `tanto: force pull ON: ...`; `tanto: force pull ready: a right grip takes the tanto (130 cm,
+its fingers 12 deg off it), before the katana's`; `tanto: force pull: PICKED UP by the left hand,
+130 cm away, its fingers 12 deg off it, in 0.30 s` (or `(within reach)`); `tanto: force pull NOT:
+the right grip 130 cm from the tanto, the hand does not point at it (its fingers 63 deg off it,
+within 40 pulls)` (or `the hand is at his body`); `tanto sheath: TAKEN in the right hand (9 cm from
+its middle), empty`; `tanto sheath: DROPPED (it falls) by the left hand at 210 cm/s, 52 cm from the
+belt, 40 cm above his feet, with the tanto in it`; `tanto sheath: LANDED ...`; `tanto sheath: force
+pull: PICKED UP by ...`; `tanto sheath: let go by the right hand 12 cm from the belt (within 35):
+back on the body`; `tanto sheath: given back ...: back on the body`.
+
+Headset test (record it):
+1. Drop the tanto 1.5 m away. Grip with the hand at your side: nothing (`force pull NOT ...`).
+   Reach the open hand toward it and grip: it flies to that hand. Try with the left hand.
+2. Note the grip it lands in: thumb toward its guard as you reach = forward.
+3. Drop both blades near each other; point at one and grip: that one comes.
+4. Sheathe the katana, re-grip at the hilt with the tanto on the ground nearby: never a pull.
+5. Take the sheath with the right hand, then the left. Hold it out at arm's length and let go: it
+   falls and lands. Point at it and grip: it flies back. Let go near the belt: back on the body.
+6. Tanto in the left hand, sheath in the right: put it away. Hold the sheath beside the drawn
+   tanto, still, for a few seconds: it must NOT go in by itself.
+7. Drop the sheath with the tanto in it; draw the tanto from it on the ground.
+
 ## Its sheath in the left hand (bout 169)
 
 The owner: "We also need to be able to grab the tanto's scabbard, and it needs the same
@@ -282,8 +339,8 @@ its own joint instead, which the mod refuses while its sheath is on it.
 - No wipe, and the left hand cannot hold it with the right (the katana's second hand).
 - On Jin's death the katana now and then turns point-down to stand in the ground; the tanto
   falls as it is.
-- The sheath does not turn on the belt or fall when let go far away (the katana's scabbard
-  does); it can be held (bout 169).
+- The sheath does not turn on the belt (the katana's scabbard does). It falls when let go far
+  away (2026-12-06). The hand that holds it does not close its fingers on it yet.
 - A held scabbard's blunt hits ignore the enemies' guards and are never the game's guard
   breaks; no sparks of its own.
 - Enemies' guards against its cuts (`EnemyGuard.h`) use the same blade, untested with it.

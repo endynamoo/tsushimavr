@@ -30,6 +30,7 @@ add_library(tsushimavr SHARED
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
     src/game/DamagePowerGame.cpp
+    src/game/DismemberGame.cpp
     src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
     src/game/EnemyDefend.cpp
@@ -42,6 +43,7 @@ add_library(tsushimavr SHARED
     src/game/InfiniteResolveGame.cpp
     src/game/KageKubiGame.cpp
     src/game/SmokeAtPointGame.cpp
+    src/game/SyncStereoGame.cpp
     src/game/Standoff.cpp
     src/game/MoreAttackers.cpp
     src/game/WaveTrace.cpp
@@ -767,6 +769,20 @@ set_target_properties(kage_kubi_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for native stereo by rendering twice per tick (src/game/SyncStereo.h,
+# docs/NATIVE-STEREO.md part B; header only): the switch's words, every place's bytes on a made
+# image and on the game's exe when it is there, and the camera math (slot 43's product, the
+# right eye's offset folded at the left's origin, each eye's off-axis projection). Run:
+#   build\bin\sync_stereo_selftest.exe
+add_executable(sync_stereo_selftest tests/sync_stereo_selftest.cpp)
+target_include_directories(sync_stereo_selftest PRIVATE src)
+target_compile_options(sync_stereo_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(sync_stereo_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the game's quick-fire ammo made at a point (Kage-Kubi's smoke bomb; header
 # only): the spawn and the fuse followed on this build's bytes and on a moved copy, the plan's
 # words, the fuse's time, and the log's verdicts. Run:
@@ -1305,6 +1321,17 @@ target_compile_definitions(stereo_reproject_selftest PRIVATE WIN32_LEAN_AND_MEAN
 target_compile_options(stereo_reproject_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(stereo_reproject_selftest PRIVATE d3d12 d3dcompiler dxgi)
 set_target_properties(stereo_reproject_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for dismemberment (header only; with the game's exe, its code). Run:
+#   build\bin\dismember_selftest.exe
+add_executable(dismember_selftest tests/dismember_selftest.cpp)
+target_include_directories(dismember_selftest PRIVATE src)
+target_compile_options(dismember_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(dismember_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

@@ -52,6 +52,43 @@ struct Part {
 inline constexpr Part kHandle{-23.7f, 0.0f};
 inline constexpr Part kScabbardBody{-15.4f, 88.5f};
 
+// How far a point is from the part of an object at `place` that can be held (cm, the same
+// space as both). Very far when anything cannot be read.
+inline float PartDistance(const float place[16], const float point[3], const Part& part) {
+    if (!std::isfinite(point[0]) || !std::isfinite(point[1]) || !std::isfinite(point[2])) {
+        return 1.0e9f;
+    }
+    float local[3];
+    if (!nativedraw::ToLocal(point, place, local)) {
+        return 1.0e9f;
+    }
+    const float z = std::fmax(part.from, std::fmin(part.to, local[2]));
+    return std::hypot(local[0], local[1], local[2] - z);
+}
+
+// The way from a point to the nearest place on that part, as a unit vector; false if they
+// are on each other or anything cannot be read.
+inline bool PartWay(const float place[16], const float point[3], const Part& part,
+                    float way[3]) {
+    float local[3];
+    if (!std::isfinite(point[0]) || !std::isfinite(point[1]) || !std::isfinite(point[2]) ||
+        !nativedraw::ToLocal(point, place, local)) {
+        return false;
+    }
+    const float closest[3] = {0.0f, 0.0f, std::fmax(part.from, std::fmin(part.to, local[2]))};
+    float at[3];
+    nativedraw::ToModel(closest, place, at);
+    const float d[3] = {at[0] - point[0], at[1] - point[1], at[2] - point[2]};
+    const float size = std::hypot(d[0], d[1], d[2]);
+    if (!(size > 1.0e-3f)) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        way[i] = d[i] / size;
+    }
+    return true;
+}
+
 // All of an object along its Z, about where it balances, and whether its far end is a
 // point that can stick in the ground.
 struct Body {
@@ -404,16 +441,7 @@ public:
 
     // How far a point is from the part of it that can be held.
     float Distance(const float point[3], const Part& part) const {
-        if (!active_ || !std::isfinite(point[0]) || !std::isfinite(point[1]) ||
-            !std::isfinite(point[2])) {
-            return 1.0e9f;
-        }
-        float local[3];
-        if (!nativedraw::ToLocal(point, place_, local)) {
-            return 1.0e9f;
-        }
-        const float z = std::fmax(part.from, std::fmin(part.to, local[2]));
-        return std::hypot(local[0], local[1], local[2] - z);
+        return active_ ? PartDistance(place_, point, part) : 1.0e9f;
     }
 
 private:

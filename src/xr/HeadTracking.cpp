@@ -224,6 +224,9 @@ std::atomic<uint64_t> g_cutsceneEyesTick{0};
 std::atomic<bool> g_cutsceneFadeWanted{false};
 std::atomic<float> g_halfIpd{0.0f};
 std::atomic<float> g_needTanH{0.0f};
+// Each eye's tangents (left, right, up, down; left and down negative) from the last located views,
+// for native stereo's probe (game/SyncStereo.h). Zero before the first frame.
+std::atomic<float> g_eyeTan[2][4] = {};
 std::atomic<float> g_needTanV{0.0f};
 capture::Frame g_frames[2];  // images being displayed, left and right; XR thread only
 // Native stereo (native_stereo.txt, docs/NATIVE-STEREO.md): this headset frame makes both eyes
@@ -5885,6 +5888,13 @@ void ThreadMain() {
                 0.5f * std::sqrt(ipd[0] * ipd[0] + ipd[1] * ipd[1] + ipd[2] * ipd[2]);
             g_halfIpd.store(halfIpd > 0.02f && halfIpd < 0.05f ? halfIpd : 0.0f,
                             std::memory_order_relaxed);
+            for (int e = 0; e < 2; ++e) {
+                const XrFovf& f = (e == 0 ? views[0] : otherEye).fov;
+                g_eyeTan[e][0].store(std::tan(f.angleLeft), std::memory_order_relaxed);
+                g_eyeTan[e][1].store(std::tan(f.angleRight), std::memory_order_relaxed);
+                g_eyeTan[e][2].store(std::tan(f.angleUp), std::memory_order_relaxed);
+                g_eyeTan[e][3].store(std::tan(f.angleDown), std::memory_order_relaxed);
+            }
             g_needTanH.store(needH, std::memory_order_relaxed);
             g_needTanV.store(needV, std::memory_order_relaxed);
             for (int i = 0; i < 3; ++i) {
@@ -6705,6 +6715,12 @@ float TakeSnapTurn() {
 
 float HalfIpdMetres() {
     return g_halfIpd.load(std::memory_order_relaxed);
+}
+
+bool EyeTangents(int eye, float tan[4]) {
+    if (eye < 0 || eye > 1) return false;
+    for (int i = 0; i < 4; ++i) tan[i] = g_eyeTan[eye][i].load(std::memory_order_relaxed);
+    return tan[1] - tan[0] > 1.0e-3f && tan[2] - tan[3] > 1.0e-3f;
 }
 
 bool HeadsetTangents(float* tanH, float* tanV) {

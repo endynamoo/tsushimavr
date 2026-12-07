@@ -245,6 +245,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
         L"dual_wield.txt",  // either blade in either hand, either way, on without it (DualWield.h)
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
+        L"dismember.txt",  // killing cuts take a head or limb off, on without it (Dismember.h)
         L"camera_reset.txt", L"camera_target.txt", L"camera_yaw.txt",
         L"cutscene_hold.txt", L"dxbc_shaders.txt", L"enemy_guards.txt", L"finisher_old_feel.txt",
         L"enemy_defend.txt",  // real hits count toward enemies defending, on without it (EnemyDefend.h)
@@ -298,7 +299,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"riding_hide.txt", L"training_mode.txt",
         L"eye_anchor.txt", L"eye_sphere_hide.txt",  // the eye anchor: its numbers, and the head hidden by its sphere (docs/EYE-ANCHOR.md)
         L"unsupported_build.txt", L"view_patch.txt",
-        L"native_stereo.txt",  // both eyes from the middle view and its depth (docs/NATIVE-STEREO.md)
+        L"native_stereo.txt",  // both eyes from the middle view and its depth, or (probe, on) both rendered in one tick (docs/NATIVE-STEREO.md)
         L"game_depth.txt",     // the gadget meshes behind the game's surfaces (docs/GADGET-RENDER-PLAN.md)
         L"cutscene_dof.txt",  // the game's depth of field in Jin's eyes in cutscenes (SteadyRender.h)
         L"view_near.txt",  // the near plane of the mod's views, on at 15 cm without it (ViewNear.h)

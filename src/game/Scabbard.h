@@ -18,8 +18,9 @@
 //     in, goes in (MouthOpen), so that sheathing is never blocked;
 //   - which thing a left grip takes: the katana's scabbard, the tanto's sheath, the bow or a
 //     gadget (ChooseLeft, GrabChoice.h's scorer);
-//   - the tanto's sheath in the left hand (SheathHold): it moves with the hand, within a
-//     tether of its place on the belt, and goes back there when it is let go;
+//   - the tanto's sheath in either hand (SheathHold): it moves with the hand; let go near its
+//     place on the belt it goes back there, far from it it falls, and it is taken (and force
+//     pulled) from the ground again (the owner, 2026-12-06);
 //   - scabbard.txt, and the blunt hits' damage (Amount, IsPoke, Swing).
 
 #include <cctype>
@@ -31,6 +32,7 @@
 
 #include "game/GrabChoice.h"
 #include "game/NativeDraw.h"
+#include "game/NativeDrop.h"
 #include "game/NativeSword.h"
 #include "game/SwordBody.h"
 
@@ -316,27 +318,60 @@ inline LeftPick ChooseLeft(const LeftReach& r, grab::Result* result = nullptr) {
     return static_cast<LeftPick>(chosen.id);
 }
 
-// --- The tanto's sheath in the left hand ---------------------------------------------------
-inline constexpr float kTether = 45.0f;  // cm from its place on the belt, at most
+// --- The tanto's sheath in a hand, on the ground, and back on the belt ---------------------
+// Bout 169: the left hand takes it, it is tethered to kTether, and let go it goes back to the
+// belt. The owner, 2026-12-06: "tanto scabbard should also be grippable and droppable". So, as
+// the katana's scabbard (NativeDraw.h: let go further than kHip from the hip, it falls):
+//   - either hand holds it (`side`, the hand whose grip and place are given);
+//   - let go further than `dropFrom` cm from its place on the belt it FALLS (the caller drops it
+//     with nativedrop::Fallen, SheathBody, and gives where it lies in `lying`), nearer it goes
+//     back on the belt (re-attached) as before; `dropFrom` 0 or less: never, and the tether;
+//   - on the ground a grip of either hand takes it again (`pickUp`, the caller's force pull
+//     brings it from where it lay): in the hand as it was last held;
+//   - `back`: from the ground (or a hand) to the belt at once (a load, fast travel, riding).
+inline constexpr float kTether = 45.0f;  // cm from its place on the belt, at most (no drop)
 inline constexpr float kReturn = 0.08f;  // s: back to the belt (the katana's scabbard's)
+
+// What falls: from its mouth to a little past the tanto's tip, straight, no point; it
+// balances near its middle (a light, even thing). As a rigid body (weapon_physics.txt): 0.15 kg
+// and no guard, as the katana's scabbard is a heavier one.
+inline nativedrop::Body SheathBody(float length) {
+    const float l = std::isfinite(length) && length > 8.0f && length < 60.0f ? length : 26.0f;
+    nativedrop::Body b{{-1.0f, l + kTantoMore}, 0.45f * l, false};
+    b.curved = false;
+    b.mass = 0.15f;
+    b.guard = 0.0f;
+    return b;
+}
 
 class SheathHold {
 public:
     struct Input {
         float dt = 0.0f;
-        bool grip = false;       // the left grip
-        bool take = false;       // that grip went down with the sheath picked
+        int side = 0;            // the hand `grip` and `hand` are for (0 left, 1 right)
+        bool grip = false;       // that hand's grip
+        bool take = false;       // that grip went down with the sheath picked (on the belt)
         bool handValid = false;
-        float hand[16] = {};     // the left hand (Jin's model space)
+        float hand[16] = {};     // that hand (Jin's model space)
         bool homeValid = false;
         float home[16] = {};     // where it rests on the belt
         bool away = false;       // let go of it now (riding, a game move, Jin dead)
+        float dropFrom = 0.0f;   // cm: let go further from home, it falls (0: never, tethered)
+        bool lyingKnown = false;
+        float lying[16] = {};    // where it lies on the ground now (Jin's model space)
+        bool pickUp = false;     // on the ground: that grip takes it again
+        bool back = false;       // on the ground or in a hand: back on the belt now
     };
     struct Output {
         bool held = false;
+        int side = 0;            // the hand that holds it
         bool moved = false;      // not where it rests: `pose` is where it is
         bool taken = false;
-        bool released = false;
+        bool released = false;   // let go, near the belt: it goes back
+        bool dropped = false;    // let go far from the belt: it falls from `pose` now
+        bool onGround = false;   // it lies (or falls) on the ground
+        bool pickedUp = false;   // taken from the ground
+        bool home = false;       // back on the belt (this image)
         float pose[16] = {};
         float off = 0.0f;        // cm from where it rests
     };
@@ -348,29 +383,62 @@ public:
             *this = SheathHold();
             return out;
         }
-        if (held_ && (!in.grip || !in.handValid || in.away)) {
-            held_ = false;
+        constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        if (in.back && (ground_ || held_)) {
+            ground_ = held_ = false;
+            moved_ = true;  // glides back from where it is
             out.released = true;
         }
-        if (!held_ && in.take && in.grip && in.handValid && !in.away &&
+        // A hand lost for a moment keeps it where it was: only the grip (or `away`) lets go.
+        if (held_ && in.side == side_ && (!in.grip || in.away)) {
+            held_ = false;
+            const float off = std::hypot(pose_[12] - in.home[12], pose_[13] - in.home[13],
+                                         pose_[14] - in.home[14]);
+            if (in.dropFrom > 0.0f && off > in.dropFrom && !in.away) {
+                ground_ = true;
+                out.dropped = true;
+            } else {
+                out.released = true;
+            }
+        }
+        if (ground_ && in.lyingKnown && nativesword::Rigid(in.lying)) {
+            std::memcpy(pose_, in.lying, sizeof(pose_));
+        }
+        if (ground_ && in.pickUp && in.grip && in.handValid && !in.away &&
+            nativesword::Rigid(in.hand)) {
+            // In the hand as it was last held (the katana's TakeScabbard); else where the hand
+            // is, along its way.
+            if (!haveGrip_) {
+                nativesword::Carry(pose_, in.hand, kIdentity, grip_);
+                haveGrip_ = true;
+            }
+            ground_ = false;
+            held_ = true;
+            side_ = in.side;
+            out.pickedUp = out.taken = true;
+        }
+        if (!held_ && !ground_ && in.take && in.grip && in.handValid && !in.away &&
             nativesword::Rigid(in.hand)) {
             const float* from = moved_ ? pose_ : in.home;
-            constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
             if (nativesword::Carry(from, in.hand, kIdentity, grip_)) {
                 held_ = true;
+                haveGrip_ = true;
+                side_ = in.side;
                 out.taken = true;
             }
         }
-        if (held_) {
+        if (held_ && in.side == side_ && in.handValid) {
             nativedraw::Compose(grip_, in.hand, pose_);
             float d[3] = {pose_[12] - in.home[12], pose_[13] - in.home[13],
                           pose_[14] - in.home[14]};
             const float away = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-            if (away > kTether) {
+            if (!(in.dropFrom > 0.0f) && away > kTether) {
                 for (int k = 0; k < 3; ++k) {
                     pose_[12 + k] = in.home[12 + k] + d[k] * kTether / away;
                 }
             }
+            moved_ = true;
+        } else if (ground_ || held_) {
             moved_ = true;
         } else if (moved_) {
             const float share = 1.0f - std::exp(-dt / kReturn);
@@ -384,9 +452,12 @@ public:
                                     pose_[9] * in.home[9] + pose_[10] * in.home[10];
                 moved_ = !(off < 0.05f && lined > 1.9999f);
             }
+            out.home = !moved_;
         }
         out.held = held_;
+        out.side = side_;
         out.moved = moved_;
+        out.onGround = ground_;
         std::memcpy(out.pose, moved_ ? pose_ : in.home, sizeof(out.pose));
         out.off = std::hypot(out.pose[12] - in.home[12], out.pose[13] - in.home[13],
                              out.pose[14] - in.home[14]);
@@ -394,10 +465,15 @@ public:
     }
 
     bool held() const { return held_; }
+    int side() const { return side_; }
+    bool onGround() const { return ground_; }
 
 private:
     bool held_ = false;
     bool moved_ = false;
+    bool ground_ = false;
+    bool haveGrip_ = false;
+    int side_ = 0;
     float grip_[16] = {};
     float pose_[16] = {};
 };

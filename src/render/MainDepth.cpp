@@ -9,6 +9,7 @@
 #include <sstream>
 
 #include "common/Log.h"
+#include "game/SyncStereo.h"
 #include "platform/VTable.h"
 
 namespace tsv::maindepth {
@@ -264,6 +265,10 @@ void Init(const std::wstring& dir) {
     const std::string text = ReadSwitch(&there);
     bool depthThere = false;
     const std::string depthText = ReadSwitch(&depthThere, gamedepth::kSwitchFile);
+    // A file with only native stereo's second-render word (`probe`, `on`: game/SyncStereo.h)
+    // and no depth_state= is not this: no depth hooks, no warp pipeline.
+    const bool syncOnly = there && syncstereo::SyncOnly(text);
+    if (syncOnly) there = false;
     g_stereoAtStart = there;
     g_hooks = there || depthThere;
     Apply(nativestereo::Parse(there, text), there);
