@@ -53,6 +53,7 @@ bool g_continueLogged = false;
 bool g_playerLogged = false;
 bool g_projectionLogged = false;
 bool g_gateLogged = false;  // the game's fade under the gate, after the first player image
+bool g_busyLogged = false;  // the load's running state last logged
 int g_probeLines = 0;
 uint64_t g_probeLast = 0;
 float g_probeAlpha = -2.0f;
@@ -153,7 +154,7 @@ void ReadSwitch(const std::wstring& dir) {
         return;
     }
     Log("seamless: ON (seamless_boot.txt): the load %.1f s after Continue, fade %.1f s, settle %.2f s, limit "
-        "%.0f s after the load; boot_menu.txt and auto_continue.txt are not used; %d lines not understood",
+        "%.0f s after the load (not while it runs; cap 120 s); boot_menu.txt and auto_continue.txt are not used; %d lines not understood",
         s.delayMs / 1000.0, s.fadeMs / 1000.0, s.settleMs / 1000.0, s.limitMs / 1000.0, bad);
     pieces::Found found[kPieceCount];
     pieces::FindAll("seamless", kPieces, kPieceCount, found);
@@ -257,6 +258,18 @@ Frame XrTick(bool projection, bool bDown, bool canFade) {
             SinceLaunchMs(), Seconds(g_machine.queuedAt(), now));
     }
     Probe(now, alpha);
+    // The world-mode byte: while the game's warp runs (no world, or loading) the black stays.
+    if (g_machine.Holding()) {
+        g_machine.NoteWorld(WorldMode());
+        const bool busy = g_machine.LoadBusy();
+        if (busy != g_busyLogged) {
+            g_busyLogged = busy;
+            Log("seamless: the game's load %s at %llu ms, %.1f s after it was queued (world mode %d)%s",
+                busy ? "is running" : "is over", SinceLaunchMs(), Seconds(g_machine.queuedAt(), now), g_machine.worldMode(),
+                busy ? ": black until the player image; the cap is 120 s after the queue"
+                     : ": the file's limit counts from here");
+        }
+    }
     const Step step = g_machine.Tick(now, projection, alpha, bSince, escape, canFade);
     if (step.changed) {
         // FadeIn and Done can come in one tick (a cut): both are logged.
