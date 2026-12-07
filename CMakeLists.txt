@@ -26,6 +26,10 @@ add_library(tsushimavr SHARED
     src/game/SplashSkipGame.cpp
     src/game/OccupationGame.cpp
     src/game/TitleBackgroundGame.cpp
+    src/game/TitleSceneGame.cpp
+    src/game/GamePiecesGame.cpp
+    src/game/SystemicDumpGame.cpp
+    src/game/JinBuffsGame.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
@@ -482,6 +486,35 @@ set_target_properties(title_background_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+
+# Offline checks for Legends' real scene behind the title (src/game/TitleScene.h:
+# title_scene.txt, the names behind the hashes, the request's layout, what is done with each
+# warp, the hash stored for the island, when it gets its own back). Run:
+#   build\bin\title_scene_selftest.exe
+add_executable(title_scene_selftest tests/title_scene_selftest.cpp)
+target_include_directories(title_scene_selftest PRIVATE src)
+target_compile_options(title_scene_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(title_scene_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Big Crunch 0.2's probe and Jin's buffs (src/game/SystemicDump.h,
+# src/game/JinBuffs.h, src/game/GamePieces.h: the files, the names, the arithmetic, the
+# pieces of the game's code). Run:
+#   build\bin\systemic_dump_selftest.exe
+#   build\bin\jin_buffs_selftest.exe
+foreach(crunch_test systemic_dump_selftest jin_buffs_selftest)
+    add_executable(${crunch_test} tests/${crunch_test}.cpp)
+    target_include_directories(${crunch_test} PRIVATE src)
+    target_compile_options(${crunch_test} PRIVATE /permissive- /utf-8 /W3)
+    set_target_properties(${crunch_test} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+    )
+endforeach()
 
 # Offline checks for the game's own sounds (src/game/GameSoundLogic.h, header only): the
 # settings in mushin_sound.txt, the sound probe's window and the focus's steps. Run:

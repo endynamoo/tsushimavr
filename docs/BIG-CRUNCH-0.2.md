@@ -77,6 +77,7 @@ Each step ships on its own.
 | `crunch_occupy.txt` (every place back under Mongol control on each load) | Built, not run yet |
 | Spike 3, Legends content | Research done (`research/crunch-legends`) |
 | Dynamic events while travelling (the owner, 2026-12-06) | **Research done** (`docs/DYNAMIC-EVENTS-RESEARCH.md`, branch `research/dynamic-events`): the game's systemic manager already schedules weighted encounters by pools, site kinds and rules; the road network and spawn sites can be read; proposed: an event director on top of it, and Jin buffs through the damage function, Resolve's gain and the stat getter |
+| The systemic probe (`systemic_dump.txt`, read only) and Jin's buffs (`jin_buffs.txt`) | Built 2026-12-07 on `feat/title-and-crunch`, not run yet (below) |
 | A third faction | **Planned** (below), not before 0.2d |
 | The mod's own save | Built (`feat/crunch-save`), off by default, waits for a live session |
 
@@ -84,6 +85,44 @@ Each step ships on its own.
 (`occupation_dump.txt`), and the owner's test of liberation, `crunch_occupy.txt`: on each load,
 every place whose occupation mission is not complete is put back under Mongol control. The steps
 and the live test are in [CRUNCH-OCCUPATION-RESEARCH.md](CRUNCH-OCCUPATION-RESEARCH.md), "Built".
+
+## Built: the systemic probe and Jin's buffs (2026-12-07, not run yet)
+
+Both are development switches, off with no file, from
+[DYNAMIC-EVENTS-RESEARCH.md](https://github.com/endynamoo/tsushimavr/blob/research/dynamic-events/docs/DYNAMIC-EVENTS-RESEARCH.md)
+(branch `research/dynamic-events`) sections 5 and 6. Every piece of the game's code they rely on
+is found first, at its place or by its pattern, and logged (`systemic dump: 38 of 38 pieces of the
+game's code found ...`, `jin buffs: 5 of 5 ...`); with a piece missing that part does nothing.
+
+- **`systemic_dump.txt`** (read only; [`src/game/SystemicDump.h`](../src/game/SystemicDump.h)):
+  once per load (5 s after the world settles) and on Ctrl+F10 or L3+R3 held 1 s, on the game's
+  thread: the systemic manager `[+0x34EEDA0]` (state, the four properties, every pool with its
+  kind, cap, live count, cooldown, radius, site and encounter masks; every weighted site kind and
+  its entries with their proxy's `SYSENCK` kind; every configured proxy; the live slots with
+  where each spawned encounter stands from Jin), the live systemic objects, the pawn count, the
+  time of day; the road network `[+0x35059C0]` (roads by kind, the ones near Jin, the nearest
+  point); the spawn-site list `[+0x34EEDC8]` near Jin by `SYSSITEK`; systemic sites, reject
+  volumes, prefecture volumes and routes near Jin; and **every task** of the task graph
+  (`+0x33C9CF0`: tasks by word `[+0x28]`, count `+0x50`) with its graph state (`[+0x40]` + slot ×
+  0x90 + 0x54: Unavailable, Locked, Available, Active, Complete), its running row's state
+  (`[+0x30]` + word × 0x30 + 0x20, low 4 bits: 1 active, 2 complete, as `+0x764890` reads it) and
+  its mission (the nodes `[+0x38]` walked up as `+0x6D0820` does) in `systemic_tasks_N.csv`:
+  the list of every task 0.2 needs before completing or suppressing any. While on, a light log
+  of the manager's state changes and every spawn (a log-only hook at `+0x9FA9F0`, in when the file
+  is there at the game's start). Words: `off`, `no_tasks`, `no_light`, `radius <m>` (300).
+  (`feat/task-dump`, not merged, has an older task dump; this one adds the running rows and
+  missions.)
+- **`jin_buffs.txt`** ([`src/game/JinBuffs.h`](../src/game/JinBuffs.h)): `damage_taken 0.6`,
+  `guard_taken 0.6`, `resolve_gain 1.5`, `stat HealingBonusScale + 0.5`, `log`, `off`; read live.
+  Jin only, three mid hooks put in the first time the file is there: the damage step's join
+  `+0x854533` (r12 = r13 = Jin, xmm7 health and xmm9 block damage, after his Defense and before
+  the lethal checks), the stat getter `+0x8EB23E` (rdi, rbx, xmm0) and AddResolve's join
+  `+0x8E2A41` (rbx, xmm6 above 0). The log: the first changes, then a count every 10 s.
+
+**The owner's run (flat, a throwaway save):** an empty `systemic_dump.txt`; load the save, ride
+a road for a minute, press Ctrl+F10 once; send `tsushimavr.log`, `systemic_dump_*.log` and
+`systemic_tasks_*.csv`. Then `damage_taken 0.6` and `resolve_gain 1.5` in `jin_buffs.txt`, take
+a few hits and parries, send the log (`jin buffs: a hit on Jin: health damage A -> B`).
 
 ## Later: a third faction (the owner, 2026-12-06)
 

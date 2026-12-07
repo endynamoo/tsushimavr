@@ -20,4 +20,7 @@ void NoteImage(bool gameplay, bool menu);
 // The pad as sent to the game: L3 and R3 both held. XR thread.
 void NotePad(bool leftThumb, bool rightThumb);
 
+// L3 and R3 both held now (as NotePad last had them): systemic_dump.txt's trigger too.
+bool PadHeld();
+
 }  // namespace tsv::occupation
