@@ -18975,6 +18975,16 @@ void ControlThread() {
             }
             blockhit::SetPoleParry(blade::ParsePoleParry(text));
         }
+        // dodge_counter.txt: after a perfect dodge, a swing at an enemy out of reach asks the
+        // dash strike (DodgeCounter.h); on without it.
+        {
+            std::ifstream file(g_dir + L"dodge_counter.txt");
+            std::string text;
+            if (file) {
+                text.assign(std::istreambuf_iterator<char>(file), {});
+            }
+            realhit::SetDodgeCounter(dodgecounter::Parse(text));
+        }
         // recoil.txt: "<strength> <return seconds>" (1 and 0.3 without them). Blocks and
         // parries push the blade and the hand by the weapon, its speed and the guard.
         {

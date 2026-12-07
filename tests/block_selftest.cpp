@@ -7,6 +7,7 @@
 #include <limits>
 
 #include "game/BladeBlock.h"
+#include "game/DodgeCounter.h"
 #include "game/PoleParry.h"
 #include "game/SlowMotion.h"
 #include "game/Clash.h"
@@ -618,6 +619,45 @@ void TestPoleParry() {
           ThrustTiming(75.0f, 0.2f, 1.30f) && !ThrustTiming(75.0f, 0.2f));
 }
 
+// Bout 227: after a perfect dodge a swing at an enemy 2 to 4 m away asks the dash strike.
+void TestDodgeCounter() {
+    using namespace tsv::dodgecounter;
+    const Config c;
+    Check("dodge counter: on, 600 cm/s, 5 m, 70 deg by default",
+          c.on && c.speed == 600.0f && c.reach == 500.0f && c.cone == 70.0f && !c.slashKey);
+    Check("dodge counter: asks in a dodge's window with a real swing",
+          Gate(c, true, true, false, false, 700.0f) == Why::Ask);
+    Check("dodge counter: not without the window", Gate(c, false, true, false, false, 900.0f) ==
+                                                       Why::NoWindow);
+    Check("dodge counter: not after a perfect parry", Gate(c, true, false, false, false, 900.0f) ==
+                                                          Why::NotDodge);
+    Check("dodge counter: once a swing", Gate(c, true, true, true, false, 900.0f) == Why::Asked);
+    Check("dodge counter: not while a move plays", Gate(c, true, true, false, true, 900.0f) ==
+                                                       Why::Moving);
+    Check("dodge counter: a slow swing waits", Gate(c, true, true, false, false, 300.0f) == Why::Slow &&
+                                                   Gate(c, true, true, false, false, kNan) == Why::Slow);
+    Check("dodge counter: off", Gate(Parse("off"), true, true, false, false, 900.0f) == Why::Off);
+    // Bout 227's: 2.6 m ahead, and one 3.1 m off to the side.
+    const Foe foes[3] = {{258.0f, 30.0f}, {0.0f, 310.0f}, {700.0f, 0.0f}};
+    float apart = 0.0f, off = 0.0f;
+    Check("dodge counter: the one in front within 5 m", Pick(foes, 3, true, 0.0f, 500.0f, 70.0f,
+                                                             &apart, &off) == 0 &&
+                                                            Near(apart, 259.7f) && off < 10.0f);
+    Check("dodge counter: 90 deg off is outside a 70 deg cone",
+          Pick(foes + 1, 1, true, 0.0f, 500.0f, 70.0f) == -1 &&
+              Pick(foes + 1, 1, true, 0.0f, 500.0f, 95.0f) == 0);
+    Check("dodge counter: 7 m is out of reach", Pick(foes + 2, 1, true, 0.0f, 500.0f, 70.0f) == -1);
+    Check("dodge counter: no view known, the nearest", Pick(foes, 3, false, 0.0f, 500.0f, 70.0f) == 0);
+    const Config set = Parse("speed 400 reach 450 cone 90 thrust_key 0x9D0BD26E2ABECFEF slash_key zz");
+    Check("dodge counter: the file's numbers", set.speed == 400.0f && set.reach == 450.0f &&
+                                                   set.cone == 90.0f &&
+                                                   set.thrustKey == 0x9D0BD26E2ABECFEFull &&
+                                                   set.slashKey == 0);
+    Check("dodge counter: clamped", Parse("speed 1").speed == 100.0f && Parse("reach 5000").reach == 1000.0f);
+    char text[400];
+    Check("dodge counter: described", Describe(c, text, sizeof(text)) > 0 && Describe(Parse("off"), text, sizeof(text)) > 0);
+}
+
 void TestGuardTypes() {
     using namespace tsv::enemyguard;
     const int shields[] = {17, 18, 56};
@@ -1040,6 +1080,7 @@ int main() {
     TestCover();
     TestMetHolds();
     TestPoleParry();
+    TestDodgeCounter();
     TestMotionAt();
     std::printf("block: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

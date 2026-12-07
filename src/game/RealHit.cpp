@@ -12,6 +12,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "debug/AllFoes.h"
 #include "debug/DebugTools.h"
 #include "game/AnimalKind.h"
 #include "game/ArrowDeflect.h"
@@ -23,6 +24,7 @@
 #include "game/DamagePowerGame.h"
 #include "game/DeathProbeGame.h"
 #include "game/DismemberGame.h"
+#include "game/DodgeCounter.h"
 #include "game/FakeAttack.h"
 #include "game/GashGame.h"
 #include "game/EnemyDefendGame.h"
@@ -1540,7 +1542,7 @@ std::atomic<bool> g_movePulls{false};
 std::atomic<bool> g_moveLanded{false};  // the pull ends there (MovesFree)
 bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback,
                bool letGoOfLb = false);
-bool StartDive(uintptr_t target, const Hit* fallback, const char** why);
+bool StartDive(uintptr_t target, const Hit* fallback, const char** why, uint64_t key = 0);
 std::atomic<bool> g_crouched{false};
 void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char* how);
 // Mushin's strike that missed after Jin's move had started: the player's hit is made this
@@ -3950,8 +3952,9 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
 // Mushin's dive (mushin.txt "strike dive"): Jin's body to the game's move with no X, and the
 // perfect dodge's dash strike asked of his katana at `target` (AskDive). Update asks it again
 // while nothing has started (Mushin.h AskDiveAgain) and goes to X (g_diveFallback) if the game
-// never starts it. False if it could not be asked at all (`why`): X now.
-bool StartDive(uintptr_t target, const Hit* fallback, const char** why) {
+// never starts it. False if it could not be asked at all (`why`): X now. `key`: the ability
+// asked, 0 for mushin.txt's `dive key` (the dodge counter's thrust may ask another).
+bool StartDive(uintptr_t target, const Hit* fallback, const char** why, uint64_t key) {
     const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
     *why = nullptr;
     if (!jin || !target) {
@@ -3976,7 +3979,7 @@ bool StartDive(uintptr_t target, const Hit* fallback, const char** why) {
     g_dive = DiveAsk{};
     g_dive.on = true;
     g_dive.target = target;
-    g_dive.key = mushin::DiveKey();
+    g_dive.key = key ? key : mushin::DiveKey();
     g_dive.firstAt = now;
     g_dive.moveTick = moveTick;
     {
@@ -4014,6 +4017,81 @@ bool StartDive(uintptr_t target, const Hit* fallback, const char** why) {
         g_move.NoteStarted(now);
     }
     return true;
+}
+
+// dodge_counter.txt (DodgeCounter.h): after a perfect dodge, a swing at an enemy out of the
+// blade's reach asks the dash strike (the dive) at once. Bout 227: the swing had to MEET him
+// (gamemove::Choose's DodgeDash), and 2 to 4 m away after the dodge it never did.
+std::mutex g_dodgeCounterLock;
+dodgecounter::Config g_dodgeCounter;
+uint32_t g_dodgeAskedSwing = 0;  // the camera update's own
+void DodgeCounter(uintptr_t jin) {
+    if (!g_swing.active() || !jin) {
+        return;
+    }
+    const bool window = blockhit::CounterWindow();
+    if (!window) {
+        return;  // the common case: quiet
+    }
+    dodgecounter::Config c;
+    {
+        std::lock_guard lock(g_dodgeCounterLock);
+        c = g_dodgeCounter;
+    }
+    const uint32_t number = g_swing.number();
+    const float speed = g_swing.peak();
+    const dodgecounter::Why gate =
+        dodgecounter::Gate(c, window, blockhit::CounterIsDodge(), g_dodgeAskedSwing == number,
+                           g_moving.load(std::memory_order_relaxed) || JinIsDead(), speed);
+    if (gate == dodgecounter::Why::Slow || gate == dodgecounter::Why::Asked) {
+        return;  // not yet, or done
+    }
+    g_dodgeAskedSwing = number;
+    const bool thrust = g_swing.thrust();
+    if (gate != dodgecounter::Why::Ask) {
+        Log("%s: dive not asked (%s): swing %u, a %s at %.0f cm/s", dodgecounter::kName,
+            dodgecounter::WhyText(gate), number, thrust ? "thrust" : "cut", speed);
+        return;
+    }
+    // The nearest living enemy on the flat within reach, in a wide cone of the view.
+    static debugtools::NearFoe listed[16];
+    static dodgecounter::Foe foes[16];
+    static uintptr_t who[16];
+    const int listedCount = debugtools::AllFoesNear(listed, 16, c.reach + 100.0f, nullptr);
+    int n = 0;
+    for (int i = 0; i < listedCount; ++i) {
+        if (!allfoes::Dashable(listed[i].dz) || !StrikableNow(listed[i].who)) continue;
+        foes[n].dx = listed[i].dx;
+        foes[n].dy = listed[i].dy;
+        who[n++] = listed[i].who;
+    }
+    float gaze = 0.0f;
+    const bool gazeKnown = Gaze(&gaze);
+    float apart = 0.0f, off = 0.0f;
+    const int pick = dodgecounter::Pick(foes, n, gazeKnown, gaze, c.reach, c.cone, &apart, &off);
+    if (pick < 0 || !who[pick]) {
+        Log("%s: dive not asked (no enemy within %.1f m and %.0f deg of the view%s; %d near, %d "
+            "alive on the flat): swing %u, a %s at %.0f cm/s",
+            dodgecounter::kName, c.reach / 100.0f, c.cone,
+            gazeKnown ? "" : ", the view not known: any way", listedCount, n, number,
+            thrust ? "thrust" : "cut", speed);
+        return;
+    }
+    const uint64_t key = thrust ? c.thrustKey : c.slashKey;
+    const char* why = nullptr;
+    const bool asked = StartDive(who[pick], nullptr, &why, key);
+    if (asked) {
+        blockhit::CounterUsed();
+    }
+    Log("%s: dive %s (%s): swing %u, a %s at %.0f cm/s, at %llX %.1f m and %.0f deg off the "
+        "view; key %016llX",
+        dodgecounter::kName, asked ? "asked" : "not asked",
+        !asked            ? (why ? why : "?")
+        : g_dive.started  ? "it started at once"
+        : g_dive.askedOk  ? "the game said yes; asked again until it starts, X if it never does"
+                          : "the game said no; asked again, X if it never starts",
+        number, thrust ? "thrust" : "cut", speed, static_cast<unsigned long long>(who[pick]),
+        apart / 100.0f, off, static_cast<unsigned long long>(g_dive.key ? g_dive.key : key));
 }
 
 // One of the enemies Jin fought lately (aim_target.txt's list, NoteFoe).
@@ -4373,6 +4451,19 @@ int LastHits(damage::Landed* out, int most) {
         }
     }
     return n;
+}
+
+void SetDodgeCounter(const dodgecounter::Config& c) {
+    {
+        static bool said = false;
+        std::lock_guard lock(g_dodgeCounterLock);
+        if (said && c == g_dodgeCounter) return;
+        said = true;
+        g_dodgeCounter = c;
+    }
+    char words[400];
+    dodgecounter::Describe(c, words, sizeof(words));
+    Log("%s: %s", dodgecounter::kName, words);
 }
 
 void SetFinishers(bool on) {
@@ -4903,6 +4994,7 @@ void FollowTrack(uintptr_t jin, uintptr_t ignore, bool dead, bool known,
         SayRefused();
         FeedFoes(now);
         Aim(jin, now, twoHands, world[swing::kPoints - 1]);
+        DodgeCounter(jin);
     }
     {
         bool jump = false;
