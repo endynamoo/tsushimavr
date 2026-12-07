@@ -156,6 +156,9 @@ struct Settings {
     // "stop <0..1>" s for the stop once the stick is let go (0: the game's slide), "top
     // <300..3000>" cm/s his fastest step.
     mushingrip::Tuning move;
+    // "hilt escape": NativeDraw's one-second escape draw with both hands on the hilt comes back
+    // (off: a resting hand never draws, the owner 2026-12-07; MushinHilt.h).
+    bool hiltEscape = false;
 };
 
 inline bool Spacing(char ch) { return ch == ' ' || ch == ',' || ch == '\t' || ch == '\n' || ch == '\r'; }
@@ -197,7 +200,7 @@ inline bool Hex(const std::string& w, uint64_t* out) {
 // Words on any line: "slow 0.3", "time 3", "cooldown 8", "damage 6", "resolve 1",
 // "resolve at 1A2C" (hex), "resolve int", "resolve probe", "reach 8" (m), "nodash",
 // "tag 7024FE720265" (hex), "strike own|dive|x", "dive key C35806AF2D079700" (hex), "grip 3",
-// "turn 2", "stop 0.08", "top 900". A number out of range leaves the default.
+// "turn 2", "stop 0.08", "top 900", "hilt escape". A number out of range leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     s.on = exists;
@@ -287,6 +290,9 @@ inline Settings Parse(bool exists, const std::string& text) {
         } else if (w == "tag" && next) {
             uint64_t tag = 0;
             if (Hex(words[i + 1], &tag)) s.tag = tag;
+            ++i;
+        } else if (w == "hilt" && next && words[i + 1] == "escape") {
+            s.hiltEscape = true;
             ++i;
         } else if (w == "grip" && next && Number(words[i + 1], &v)) {
             ++i;

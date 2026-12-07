@@ -958,6 +958,37 @@ run and swing the stick 90 degrees: he turns at once, no drift; hold a run for 3
 builds and the `move` line's `most` stays at or under 900. With the solve off (`solve off` in
 `mushin_layers.txt`) the grip and the turn say "no walk/run solve", the stop and the top still work.
 
+## The hand on the hilt (2026-12-07, UNTESTED IN GAME)
+
+The owner, 2026-12-07: "if I put my hand on the sword while I'm running, because I don't want to
+release and trigger the dive attack, it auto unsheaths the katana, which it shouldn't do. It
+should let me hold it for as long as I want." Two causes in bout 226 (the research above):
+
+- **NativeDraw.h's one-second escape** ("both hands held it at the scabbard for 1000 ms: drawn
+  without the pull", 12:13:26.224) drew a sword both hands only rested on.
+- **The draw-cut read the wrist's speed in the world**, where Jin's running counts: 16 ms later
+  "a draw-cut at 594 cm/s" with the hand still (Jin at 618 cm/s); with an enemy in reach, that is
+  the dash strike. After a strike the chain fired again from his own travel (12:02:56, 1031 and
+  1277 cm/s).
+
+**Now** (`MushinHilt.h`; `NativeDraw.h` `Input::restOnHilt`, set by CameraProbe unless
+`hilt escape`): a hand may rest on the hilt, running or standing, for as long as the player likes:
+no escape draw, and a pull starts a draw only while it moves out along the scabbard (its frame:
+running is no pull) at 30 cm/s or more past the usual 2.7 cm, so the hands' bob or a slow creep
+never draws. Letting go does nothing. Mushin's draw-cut reads the wrist's speed **against Jin's
+root** (both filtered alike, 0.04 s), so running, the dash or a pull is no draw-cut; a swing is.
+`hilt escape` in `mushin.txt` brings the one-second escape draw back.
+
+**Log:** `Mushin: hilt held N s, no draw (relative speed X cm/s at most)` once the hand has rested
+a second, every 5 s while it does, and `...: let go, nothing happens`; `Mushin: DRAW-CUT at N cm/s
+against his body (M in the world): ...`; at start `Mushin: mushin.txt: the hilt: a hand may rest
+on it as long as the player likes; only a pull draws`.
+
+**In the headset:** in the focus, run with the left hand on the scabbard and the right resting on
+the hilt for 5 s or more: no draw, no dash, the `hilt held` lines; let go: nothing. Draw with a
+pull while running: it draws at once; hold the drawn sword still while running: no `DRAW-CUT`;
+swing: the dash.
+
 ## Cutting through guards (`no_guard_cut.txt`)
 
 What the mod's guard model does with a real hit (RealHit.cpp `Meet`), and what changed:
@@ -1010,6 +1041,7 @@ on any line:
 | `turn <x>` (his turn in the focus, on top of his clock) | 2 | 1 to 4 |
 | `stop <s>` (the quick stop once the stick is let go; 0: the game's slide) | 0.08 | 0 to 1 |
 | `top <cm/s>` (his fastest step in the focus) | 900 | 300 to 3000 |
+| `hilt escape` (both hands resting on the hilt a second draw it, as before 2026-12-07) | off | |
 
 ## Resolve: found statically (2026-12-06), not seen in the game yet
 

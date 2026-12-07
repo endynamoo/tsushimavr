@@ -800,6 +800,19 @@ set_target_properties(mushin_grip_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Mushin and the hand on the hilt: a resting hand never draws or cuts, the
+# draw-cut's speed against his body, the rest's log, "hilt escape" (header only).
+# Run:
+#   build\bin\mushin_hilt_selftest.exe
+add_executable(mushin_hilt_selftest tests/mushin_hilt_selftest.cpp)
+target_include_directories(mushin_hilt_selftest PRIVATE src)
+target_compile_options(mushin_hilt_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_hilt_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Mushin's storm: mushin.txt's storm and bolts words, the sky's ramps, the
 # look and its exact restore, the flashes and the strikes' places (header only). Run:
 #   build\bin\mushin_storm_selftest.exe

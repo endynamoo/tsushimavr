@@ -40,7 +40,12 @@ struct Hands {
     bool scabbard = false;   // the left grip holds the scabbard
     bool click = false;      // L3 down
     float stickUp = 0.0f;    // the left stick's push up
-    float handSpeed = 0.0f;  // the right wrist, cm/s
+    float handSpeed = 0.0f;  // the right wrist, cm/s, in the world
+    // The right wrist against Jin's root (MushinHilt.h BodyHandSpeed), cm/s; over 1e8: not known.
+    // The draw-cut's speed: his running, a dash or a pull is no draw-cut (bout 226).
+    float bodySpeed = 1.0e9f;
+    bool handle = false;     // the right hand holds the hilt
+    bool drawing = false;    // drawing, sliding out or drawn (not resting on the hilt)
 };
 
 // The pose job, each image (CameraProbe.cpp DriveDraw, after standoff::Drive): the kick, the
@@ -91,6 +96,10 @@ float MoveStretchNow();
 // (MushinGrip.h; docs/MUSHIN.md "Footing and the hilt"). The move solve's hooks take the grip
 // and the turn (MoveSolveGame.cpp).
 mushingrip::Tuning MoveTuningNow();
+// Any thread: NativeDraw's escape draw (both hands on the hilt 1 s, no pull) is on (mushin.txt
+// "hilt escape"; off by default since 2026-12-07: a hand may rest on the hilt as long as the
+// player likes, and only a pull draws).
+bool HiltEscapeDraw();
 // The move's hook (RoomMove.cpp), each of Jin's updates, after the stretch: `step` (cm, X and Y)
 // is shortened in place by the quick stop and held to the top speed while `on` (Mushin's travel
 // in the focus: on foot, out of pairs and the strike's dash). `stick` the left stick, 0 to 1

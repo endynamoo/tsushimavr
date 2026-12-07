@@ -52,6 +52,10 @@ inline constexpr float kFree = 0.6f * kClear;       // the pull that frees it
 inline constexpr float kFreeThumb = 0.5f * kClear;  // after the thumb push
 inline constexpr float kStartHeld = 2.7f;   // pull that starts a draw, scabbard held
 inline constexpr float kStartAlone = 9.0f;
+// With Input::restOnHilt, the pull must also be moving out this fast (cm/s, over kPullRateTime)
+// to start a draw: a draw by hand is 100 cm/s or more; a resting hand's bob a few cm/s.
+inline constexpr float kDeliberatePull = 30.0f;
+inline constexpr float kPullRateTime = 0.08f;  // s
 // How far the thumb pushes the hilt up (the koiguchi), eased in and out (0.08 s). 8 cm until
 // 2026-12-06; a real thumb pushes the guard 2 to 4 cm, and the owner asked for "a few cm".
 inline constexpr float kThumb = 4.0f;
@@ -81,7 +85,8 @@ inline constexpr float kDeep = 0.4f * kClear;  // at most this much out: let go 
 //     it), the right grip down, for kEscapeMs: it is put away (not in a fight, bout 208),
 //     if the blade points into the scabbard (2026-12-06: not a sword held by the scabbard);
 //   - the right hand on the hilt and the left on the scabbard, both held, for kEscapeMs
-//     without a pull, the blade still: it is drawn (not in a standoff, where the game draws);
+//     without a pull, the blade still: it is drawn (not in a standoff, where the game draws;
+//     never with Input::restOnHilt, set in the game since 2026-12-07: a resting hand drew);
 //   - Drawing or Sliding that has not moved for kWatchdogMs resolves to what the game has:
 //     stored, or drawn (in his hand if the hand still holds it, else sheathed). The thumb's
 //     koiguchi (the left grip holds the hilt up) is the player's own, and ends when let go.
@@ -469,6 +474,12 @@ public:
         // A fight (roommove::InFight: the game's fight flag, or an enemy that attacked or was
         // hit within 8 s and 15 m): the put-away escape waits (bout 208, see HiltAtMouth).
         bool fight = false;
+        // A hand may rest on the hilt as long as the player likes (the owner, 2026-12-07: "it
+        // auto unsheaths the katana, which it shouldn't do. It should let me hold it for as long
+        // as I want"; CameraProbe sets it unless mushin.txt says "hilt escape"): no escape draw
+        // (kEscapeMs both hands on it), and a pull starts a draw only while it moves out at
+        // kDeliberatePull or more, so the hands' bob or a slow creep never does.
+        bool restOnHilt = false;
     };
     struct Output {
         State state = State::Unknown;
@@ -582,6 +593,15 @@ public:
         const State stateWas = state_;
         escape_ = Escape::None;
         watchdog_ = false;
+        // How fast the pull grows (Input::restOnHilt): from the hand's own taking of the hilt.
+        if (hold_[1] && pullKnown_ && in.dt > 0.0f && in.dt <= 0.25f && std::isfinite(pull)) {
+            pullRate_ += ((pull - lastPull_) / in.dt - pullRate_) *
+                         (1.0f - std::exp(-in.dt / kPullRateTime));
+        } else {
+            pullRate_ = 0.0f;
+        }
+        pullKnown_ = hold_[1] && std::isfinite(pull);
+        lastPull_ = pull;
         Step(in, pull, wasInserting, letGo, pressed1, released1);
         Watch(in);
         if (inserting_ && !wasSliding) {
@@ -1313,7 +1333,8 @@ private:
         const float lifted = thumb_ ? lift_ : 0.0f;
         const bool starts =
             !in.standoff && hold_[1] &&
-            (in.early || pull >= lifted + (hold_[0] ? kStartHeld : kStartAlone));
+            (in.early || pull >= lifted + (hold_[0] ? kStartHeld : kStartAlone)) &&
+            (!in.restOnHilt || in.early || pullRate_ >= kDeliberatePull);
         switch (state_) {
         case State::Stored:
             if (in.drawn == 1 && in.standoff && hold_[1]) {
@@ -1447,7 +1468,7 @@ private:
 
     // The escape's draw: both hands hold it at the scabbard (they took hold, as for a draw).
     bool BothOnIt(const Input& in) const {
-        return !in.standoff && !scabDropped_ && hold_[0] && hold_[1];
+        return !in.restOnHilt && !in.standoff && !scabDropped_ && hold_[0] && hold_[1];
     }
 
     // And the blade stays within kPushFree of where it was when that wait began: a hand that
@@ -1595,6 +1616,9 @@ private:
     bool loose_ = false;      // it has been pushed up in this draw
     bool pushedIn_ = false;   // and the right hand has pushed it down again
     float lift_ = 0.0f;       // how far the thumb holds it up (cm)
+    float pullRate_ = 0.0f;   // cm/s the pull grows, over kPullRateTime (Input::restOnHilt)
+    float lastPull_ = 0.0f;
+    bool pullKnown_ = false;
     float liftFrom_ = 0.0f;   // and how far it did before this push down
     float peak_ = 0.0f;       // the furthest out that the hand was since then
     bool inserting_ = false;  // sliding in from his hand

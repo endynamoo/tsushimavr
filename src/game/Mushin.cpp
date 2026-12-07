@@ -16,6 +16,7 @@
 #include "game/GameSound.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/Mushin.h"
+#include "game/MushinHilt.h"
 #include "game/MushinLayers.h"
 #include "game/MushinStormGame.h"
 #include "game/MushinWind.h"
@@ -61,6 +62,7 @@ std::atomic<float> g_moveGrip{mushingrip::kGripDefault};
 std::atomic<float> g_moveTurn{mushingrip::kTurnDefault};
 std::atomic<float> g_moveStop{mushingrip::kStopDefault};
 std::atomic<float> g_moveTop{mushingrip::kTopDefault};
+std::atomic<bool> g_hiltEscape{false};  // mushin.txt "hilt escape" (MushinHilt.h)
 std::mutex g_struckLock;
 StruckList g_struckList;                 // this focus's killed (or meant to be) targets
 
@@ -500,6 +502,13 @@ void SetSettings(bool exists, const std::string& text) {
     g_moveTurn.store(s.move.turn, std::memory_order_relaxed);
     g_moveStop.store(s.move.stop, std::memory_order_relaxed);
     g_moveTop.store(s.move.top, std::memory_order_relaxed);
+    if (g_hiltEscape.exchange(s.hiltEscape, std::memory_order_relaxed) != s.hiltEscape ||
+        was.on != s.on) {
+        Log("%s: mushin.txt: the hilt: %s", kName,
+            s.hiltEscape ? "both hands on it for a second draw it (hilt escape)"
+                         : "a hand may rest on it as long as the player likes; only a pull "
+                           "draws (\"hilt escape\" brings the one-second escape draw back)");
+    }
     if (s.on && (was.on != s.on || was.move.grip != s.move.grip || was.move.turn != s.move.turn ||
                  was.move.stop != s.move.stop || was.move.top != s.move.top)) {
         Log("%s: mushin.txt: footing in the focus: grip x%.1f (the walk/run's acceleration "
@@ -779,7 +788,20 @@ void Drive(uintptr_t base, const Hands& hands) {
     in.scabbard = hands.scabbard && hands.known;
     in.stored = hands.known && hands.stored;
     in.held = hands.known && hands.held;
-    in.handSpeed = hands.known ? hands.handSpeed : 0.0f;
+    // The draw-cut's speed: the wrist against his body, not in the world, where his running
+    // counted (bout 226: "a draw-cut at 594 cm/s" with the hand still, Jin at 618 cm/s).
+    in.handSpeed = hands.known ? hands.bodySpeed : 0.0f;
+    {
+        // A hand resting on the hilt of the sword in its scabbard: said, never a draw.
+        static mushinhilt::HiltRest rest;
+        const mushinhilt::RestSaid said =
+            rest.Update(hands.known && hands.handle && hands.stored, hands.drawing,
+                        hands.bodySpeed, now);
+        if (said.say && s.on) {
+            Log("%s: hilt held %.1f s, no draw (relative speed %.0f cm/s at most)%s", kName,
+                said.heldMs / 1000.0, said.most, said.letGo ? ": let go, nothing happens" : "");
+        }
+    }
     in.click = lastClick;
     in.stickUp = lastStick;
     in.strikeBusy = realhit::MushinStrikeBusy();
@@ -887,20 +909,23 @@ void Drive(uintptr_t base, const Hands& hands) {
         }
         if (pick >= 0 && who[pick]) {
             if (g_dashTarget.exchange(who[pick], std::memory_order_relaxed) == 0) {
-                Log("%s: DRAW-CUT at %.0f cm/s: the dash strike on %llX, %.1f m away (%d near, %d "
+                Log("%s: DRAW-CUT at %.0f cm/s against his body (%.0f in the world): the dash "
+                    "strike on %llX, %.1f m away (%d near, %d "
                     "for a dash: %d aware, %d unaware; %d in the world; %d dead or down, %d "
                     "struck already: left out; %s)",
-                    kName, hands.handSpeed, static_cast<unsigned long long>(who[pick]),
+                    kName, hands.bodySpeed, hands.handSpeed,
+                    static_cast<unsigned long long>(who[pick]),
                     apart / 100.0f, counted.listed, n, counted.aware, counted.unaware,
                     counted.world, gone, skipped,
                     gazeKnown ? "in front of the head" : "the gaze not known");
             }
         } else if (now - loggedNoTarget >= 1000) {
             loggedNoTarget = now;
-            Log("%s: a draw-cut at %.0f cm/s, but no enemy within %.1f m in front (%d near, %d "
+            Log("%s: a draw-cut at %.0f cm/s against his body (%.0f in the world), but no enemy "
+                "within %.1f m in front (%d near, %d "
                 "for a dash: %d aware, %d unaware; %d in the world, %d in the census; %d dead or "
                 "down, %d struck already%s): the blade's own hit is the strike when it lands",
-                kName, hands.handSpeed, s.reach / 100.0f, counted.listed, n, counted.aware,
+                kName, hands.bodySpeed, hands.handSpeed, s.reach / 100.0f, counted.listed, n, counted.aware,
                 counted.unaware, counted.world, counted.roster, gone, skipped,
                 counted.hooked ? "" : "; the world's hooks are not in");
         }
@@ -973,6 +998,8 @@ bool DiveOn() { return g_dive.load(std::memory_order_relaxed); }
 uint64_t DiveKey() { return g_diveKey.load(std::memory_order_relaxed); }
 
 float MoveStretchNow() { return Active() ? g_stretch.load(std::memory_order_relaxed) : 1.0f; }
+
+bool HiltEscapeDraw() { return g_hiltEscape.load(std::memory_order_relaxed); }
 
 mushingrip::Tuning MoveTuningNow() {
     mushingrip::Tuning t;
