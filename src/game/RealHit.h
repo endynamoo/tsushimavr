@@ -9,6 +9,7 @@
 // works out the damage, the block and the reaction. See "Real hits" in RE-NOTES.md.
 
 #include <cstdint>
+#include <string>
 
 #include "game/Scabbard.h"
 #include "game/Swing.h"
@@ -100,6 +101,13 @@ bool StrikableNow(uintptr_t target);
 // The game's thread (HitLog.cpp, the damage step): a hit by Jin on `target`, with the request's
 // flags; the game's own (GameMove.h GameOwnHit) is its move landing.
 void NoteGameHit(uintptr_t target, uint32_t flags);
+
+// Ghost Host (GhostHost.h), the hand signs' first spell. ghost_host.txt's words (CameraProbe
+// reads it); the cast (any thread: the camera update starts it); a hit with damage on Jin
+// (HitLog's damage hook: it drains Resolve while the spell is up).
+void SetGhostHost(bool exists, const std::string& text);
+void CastGhostHost();
+void NoteJinStruck(float amount);
 // The game's thread (HitLog.cpp, SetMoveState state 0): Jin starts a move, key `key`, at
 // `target` (0: none): the dive's ask started it.
 void NoteJinMoveStart(uint64_t key, uintptr_t target);

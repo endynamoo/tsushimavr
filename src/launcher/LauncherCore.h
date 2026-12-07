@@ -269,6 +269,8 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"no_weapon_collide.txt",  // held weapons pass through each other; only the first stops at Jin and the world (WeaponCollide.h)
         L"weapon_finder.txt",  // the dropped-weapon finder: markers and the highlight, on without it; off, size, reach_only, dim (WeaponFinder.h)
         L"hand_to_hand.txt",  // the bare hands: fists punch, forearms block and parry; off without it (Unarmed.h)
+        L"hand_signs.txt",  // the seal stance and its spells (HandSigns.h); off without it
+        L"ghost_host.txt",  // the Ghost Host spell (GhostHost.h): off, dry (P2), resolve probe (P3)
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
         L"dismember.txt",  // killing cuts take a head or limb off, on without it (Dismember.h)
         L"death_anims.txt",  // killing hits with the blade's real speed and tag, on without it (DeathProbe.h)
@@ -475,9 +477,11 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Hands, L"haptics.txt", Kind::Choice, L"Combat haptics: feel contact and impacts (the blade turning, blocks by how good the guard was, hits, damage)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &HapticsChoices()},
         // The owner (2026-12-04): the guide in the headset too, the start of the VR menu
         // (docs/VR-MENU.md). On by default; not headset-tested yet.
-        {Tab::Hands, L"no_vr_menu.txt", Kind::Off, L"Motion controls guide in game: a prayer clap (both grips and triggers, hands together at your chest) opens it", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Hands, L"no_vr_menu.txt", Kind::Off, L"Motion controls guide in game: it opens by itself once, after the prologue (the prayer clap is now the seal stance's)", 0, {}, {}, {}, Rule::None, false, false},
         // The owner (2026-12-04, after the menu's test): a prayer animation while it is open
-        // (game/PrayerPose.h). On by default; not headset-tested yet.
+        // (game/PrayerPose.h). On by default; not headset-tested yet. Since the hand signs
+        // (2026-12-07) it only came with a clap's opening, so it no longer shows; kept for a
+        // sign's opening later.
         {Tab::Hands, L"no_prayer_pose.txt", Kind::Off, L"While the motion controls guide is open, Jin's hands are held together in prayer", 0, {}, {}, {}, Rule::None, false, false},
         // Body
         {Tab::Body, L"no_jin_arms.txt", Kind::Off, L"Jin's arms follow yours", 0, {}, {}, {}, Rule::None, false, false},

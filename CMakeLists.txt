@@ -2119,6 +2119,31 @@ set_target_properties(vr_menu_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the hand signs (src/game/HandSigns.h): a sign's text, the spell table
+# (hand_signs.txt), the angle about each controller's X axis, the 45-degree bins, and the seal
+# stance (entering, holding, chains, casts, fizzles, cancels). Run:
+#   build/bin/hand_signs_selftest.exe
+add_executable(hand_signs_selftest tests/hand_signs_selftest.cpp)
+target_include_directories(hand_signs_selftest PRIVATE src)
+target_compile_options(hand_signs_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(hand_signs_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Ghost Host (src/game/GhostHost.h): ghost_host.txt, the anchors, the echo
+# hit and when a swing echoes, the Resolve rules and the end. Run:
+#   build/bin/ghost_host_selftest.exe
+add_executable(ghost_host_selftest tests/ghost_host_selftest.cpp)
+target_include_directories(ghost_host_selftest PRIVATE src)
+target_compile_options(ghost_host_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(ghost_host_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the prayer pose (src/game/PrayerPose.h, docs/VR-MENU.md): its words, its
 # ease in and out, where Jin's hands go while the VR menu is open, and the blend. Run:
 #   build\bin\prayer_pose_selftest.exe

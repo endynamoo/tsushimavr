@@ -411,8 +411,8 @@ void TestArt() {
     Check("art: wipe is the left trigger", LitOn(L"Wipe blade", 0) == kTrigger && LitOn(L"Wipe blade", 1) == 0);
     Check("art: heal is the right trigger", LitOn(L"Heal", 1) == kTrigger);
     Check("art: the triggers row lights both", LitOn(L"Triggers", 0) == kTrigger && LitOn(L"Triggers", 1) == kTrigger);
-    Check("art: the clap: grips and triggers, both",
-          LitOn(L"Motion guide", 0) == (kGrip | kTrigger) && LitOn(L"Motion guide", 1) == (kGrip | kTrigger));
+    Check("art: the guide opens by itself, B closes it (no clap lit)",
+          LitOn(L"Motion guide", 1) == kSecondary && LitOn(L"Motion guide", 0) == 0);
     Check("art: the standoff's thumb rest", LitOn(L"Start standoff", 0) == kRest);
     Check("art: draw sword is the right grip", LitOn(L"Draw sword", 1) == kGrip && LitOn(L"Draw sword", 0) == 0);
     Check("art: two hands lights both grips", LitOn(L"Two hands", 0) == kGrip && LitOn(L"Two hands", 1) == kGrip);

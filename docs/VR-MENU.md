@@ -11,6 +11,24 @@ Version 1 (branch `feat/vr-menu`) is the motion controls guide in the headset, o
 prayer clap, with the tab structure the settings pages will use. **Not tested in the headset
 yet.**
 
+## Since the hand signs (2026-12-07): the clap no longer opens it
+
+The prayer clap is now the **seal stance**'s (`game/HandSigns.h`, `hand_signs.txt`; see
+`build/housekeeping/captures/HAND-SIGN-SPELLS-RESEARCH.md`). The game's input sets
+`vrmenu::Input::clapOpens` false, so:
+
+- the clap never opens the menu, and the menu keeps nothing from the game for it (the seal
+  stance keeps the grips and triggers itself while it builds and runs);
+- the guide still **opens by itself once** (the first opening below), and on a sign's ask:
+  a `spell guide ...` line in `hand_signs.txt` opens it (`Input::openAsk`, no strip);
+- while it is open, the clap, B and the Close button still close it;
+- the prayer pose only came with a clap's opening, so it no longer shows;
+- the texts were changed: the Controls row "Motion guide" ("Opens by itself once"), the
+  Controls page's line, the Settings row of `no_vr_menu.txt`, and the first opening's strip
+  ("This guide opens by itself once. The launcher's Controls page has it any time.").
+
+What follows is v1 as it was built; read "the clap opens it" as history.
+
 ## What v1 does
 
 ### The prayer clap

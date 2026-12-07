@@ -796,6 +796,9 @@ std::atomic<bool> g_handToHandOn{false};
 std::atomic<bool> g_fistClosed[2] = {};
 std::atomic<bool> g_handFree[2] = {};
 std::atomic<uint64_t> g_fistAt{0};
+// A weapon in that hand (the katana, the tanto, a pulled weapon), from the same PoseFingers;
+// the seal stance's "no weapon" (WeaponInHand, game/HandSigns.h).
+std::atomic<bool> g_handWeapon[2] = {};
 // The charged punch (Charge.h, hand-to-hand H4): while it builds or waits at MAX, both empty
 // hands close into fists with their triggers alone (no grip: nothing is rewired).
 std::atomic<bool> g_chargeFists{false};
@@ -8460,7 +8463,10 @@ void FeedFists(const float root[16], const float* body, const nativespine::Torso
                 nativedraw::ToModel(from, root, feed.forearm[side][0]);
                 nativedraw::ToModel(to, root, feed.forearm[side][1]);
             }
+            // The seal stance (game/HandSigns.h) mutes the fists while it forms and lasts, and
+            // a moment after: a cast's flourish is no punch.
             if (fingers && g_fistClosed[side].load(std::memory_order_relaxed) &&
+                !xr::HandSignsMuteFists() &&
                 unarmed::Knuckles(hands, a.wrist, a.fingers, from, to)) {
                 feed.fist[side] = true;
                 nativedraw::ToModel(from, root, feed.knuckles[side][0]);
@@ -10824,6 +10830,7 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         const bool pointing = fisting && !xr::TriggerHeld(side);
         g_fistClosed[side].store(handToHand && fisting && !pointing, std::memory_order_relaxed);
         g_handFree[side].store(emptyHand[side], std::memory_order_relaxed);
+        g_handWeapon[side].store(known && (holds[side] || pulled[side]), std::memory_order_relaxed);
         g_fistAt.store(GetTickCount64(), std::memory_order_relaxed);
         const float fist = fistEase[side].Update(fisting, dt) * control;
         const bool empty = known && !holds[side] && !onReins && !xr::LeftTriggerHeld();
@@ -21125,6 +21132,20 @@ void ControlThread() {
             }
             kagekubi::SetSettings(exists, text);
         }
+        // ghost_host.txt: the Ghost Host spell (GhostHost.h, cast by a hand sign,
+        // hand_signs.txt). On with no file; "off", "dry" (P2), "resolve probe" (P3).
+        {
+            std::ifstream file(g_dir + L"ghost_host.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            realhit::SetGhostHost(exists, text);
+        }
         // iai.txt: the Iai Flash, a fast draw across the draw line is a cut (IaiGame.h,
         // docs/IAI-FLASH.md). A development switch: on with no file, "off" in it turns it off.
         {
@@ -22696,6 +22717,13 @@ bool TopUpGadget(int item) {
         torsogadgets::Noun(static_cast<torsogadgets::Item>(item)),
         ok ? "set to 1, so RB can throw it" : "could NOT be set");
     return ok;
+}
+
+bool WeaponInHand() {
+    const uint64_t at = g_fistAt.load(std::memory_order_relaxed);
+    if (at == 0 || GetTickCount64() - at > 300) return false;  // not known: no weapon seen
+    return g_handWeapon[0].load(std::memory_order_relaxed) ||
+           g_handWeapon[1].load(std::memory_order_relaxed);
 }
 
 int SmokeBombCount() {
