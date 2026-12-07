@@ -1,0 +1,289 @@
+#include "game/SeamlessBootGame.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <mutex>
+#include <string>
+
+#include "common/Log.h"
+#include "game/GamePiecesGame.h"
+#include "game/MainMenuGame.h"
+#include "game/SeamlessBoot.h"
+
+namespace tsv::seamless {
+namespace {
+
+// The game's facts read for the gate and probe P1 (as TitleSceneGame.cpp's probe reads them,
+// from captures/GOTVR-RESEARCH-2026-12-06.md's facts, each found here first): the world-mode
+// byte (game +0x80F09: 0 no world, 1 loading, 2 a 3D world; its getter +0x5A05B0) and the
+// full-screen fade (RGBA, its alpha at +0xC; the warp hands it to the fader at +0x91BC97, the
+// pass-65 draw +0x728500 reads the alpha). Read only, no hook.
+enum PieceId : int { kPieceMode, kPieceFade, kPieceAlpha, kPieceCount };
+const pieces::Piece kPieces[kPieceCount] = {
+    {"the world-mode byte (+0x80F09)", 0x5A05B0, "0F B6 81 09 0F 08 00 C3"},
+    {"the full-screen fade", 0x91BC90,
+     "83 A3 28 02 00 00 BF 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8D 0D", 7, 3, 7, 0x14AFF80},
+    {"the fade's alpha (+0xC)", 0x728535, "80 7B 10 00 75 1B 0F 10 33 0F 28 C6 0F C6 C6 FF"},
+};
+constexpr uintptr_t kWorldModeAt = 0x80F09;
+constexpr uintptr_t kFadeAlphaAt = 0xC;
+
+// Probe P1: the game's fade and world mode, sampled every 50 ms from the load queued until 3 s
+// after the first player image; a line when either changes.
+constexpr uint64_t kProbeEveryMs = 50;
+constexpr uint64_t kProbeAfterMs = 3000;
+constexpr int kProbeLineBudget = 160;
+
+std::atomic<bool> g_on{false};
+std::atomic<float> g_fade{0.0f};
+std::atomic<uint32_t> g_fadeRva{0};      // the fade's global (0: not found)
+std::atomic<bool> g_modeKnown{false};    // the world-mode byte's getter matched
+
+std::mutex g_mutex;  // all below
+Machine g_machine;
+Settings g_settings;
+bool g_continueLogged = false;
+bool g_playerLogged = false;
+bool g_projectionLogged = false;
+bool g_gateLogged = false;  // the game's fade under the gate, after the first player image
+int g_probeLines = 0;
+uint64_t g_probeLast = 0;
+float g_probeAlpha = -2.0f;
+int g_probeMode = -2;
+
+bool Copy(uintptr_t from, void* to, size_t bytes) {
+    if (from < 0x10000) return false;
+    __try {
+        std::memcpy(to, reinterpret_cast<const void*>(from), bytes);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+uintptr_t Base() { return reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)); }
+
+// The launch's age in ms (the process's creation time), for the log.
+unsigned long long SinceLaunchMs() {
+    FILETIME created{}, exited{}, kernel{}, user{}, now{};
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) return 0;
+    GetSystemTimeAsFileTime(&now);
+    const auto ticks = [](const FILETIME& t) {
+        return (static_cast<uint64_t>(t.dwHighDateTime) << 32) | t.dwLowDateTime;
+    };
+    const uint64_t a = ticks(now), b = ticks(created);
+    return a > b ? static_cast<unsigned long long>((a - b) / 10000) : 0ull;
+}
+
+// The game's full-screen fade alpha now (below 0: not known).
+float FadeAlpha() {
+    const uint32_t rva = g_fadeRva.load(std::memory_order_relaxed);
+    float alpha = -1.0f;
+    if (!rva || !Copy(Base() + rva + kFadeAlphaAt, &alpha, sizeof(alpha))) return -1.0f;
+    return std::isfinite(alpha) && alpha >= 0.0f && alpha <= 1.0f ? alpha : -1.0f;
+}
+
+// The world-mode byte now (-1: not known).
+int WorldMode() {
+    const uintptr_t game = mainmenu::GameObject();
+    uint8_t mode = 0;
+    if (!game || !g_modeKnown.load(std::memory_order_relaxed) || !Copy(game + kWorldModeAt, &mode, 1)) {
+        return -1;
+    }
+    return mode;
+}
+
+// Escape pressed while the game's window is in front.
+bool EscapeDown() {
+    if (!(GetAsyncKeyState(VK_ESCAPE) & 0x8000)) return false;
+    HWND window = GetForegroundWindow();
+    DWORD process = 0;
+    return window && GetWindowThreadProcessId(window, &process) && process == GetCurrentProcessId();
+}
+
+double Seconds(uint64_t from, uint64_t to) {
+    return from && to >= from ? static_cast<double>(to - from) / 1000.0 : -1.0;
+}
+
+// Probe P1 (g_mutex held): the fade and the world mode while the load runs.
+void Probe(uint64_t now, float alpha) {
+    const uint64_t queued = g_machine.queuedAt();
+    const uint64_t player = g_machine.playerAt();
+    if (!queued || (player && now > player + kProbeAfterMs) || now - g_probeLast < kProbeEveryMs) return;
+    g_probeLast = now;
+    const int mode = WorldMode();
+    const bool changed = mode != g_probeMode || std::fabs(alpha - g_probeAlpha) >= 0.02f ||
+                         ((alpha == 0.0f) != (g_probeAlpha == 0.0f));
+    if (player && !g_gateLogged && alpha >= 0.0f && alpha < kGameFadeGate) {
+        g_gateLogged = true;
+        Log("seamless: P1: the game's fade is under %.1f %llu ms after the first player image (alpha %.3f)",
+            kGameFadeGate, static_cast<unsigned long long>(now - player), alpha);
+    }
+    if (!changed || g_probeLines >= kProbeLineBudget) return;
+    ++g_probeLines;
+    g_probeAlpha = alpha;
+    g_probeMode = mode;
+    Log("seamless: P1: +%llu ms after the load was queued%s: fade alpha %.3f, world mode %d",
+        static_cast<unsigned long long>(now - queued), player ? " (after the player image)" : "", alpha,
+        mode);
+}
+
+}  // namespace
+
+void ReadSwitch(const std::wstring& dir) {
+    static bool read = false;  // once a launch: the hold is decided at the start
+    if (read) return;
+    read = true;
+    std::ifstream file(dir + L"seamless_boot.txt");
+    const bool there = static_cast<bool>(file);
+    const std::string text =
+        there ? std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()) : std::string();
+    int bad = 0;
+    const Settings s = Parse(text, there, &bad);
+    if (!s.on) {
+        Log("seamless: off (%s): the boot shows the title and the loading screen as before",
+            there ? "\"off\" in seamless_boot.txt" : "no seamless_boot.txt");
+        return;
+    }
+    Log("seamless: ON (seamless_boot.txt): the load %.1f s after Continue, fade %.1f s, settle %.2f s, limit "
+        "%.0f s after the load; boot_menu.txt and auto_continue.txt are not used; %d lines not understood",
+        s.delayMs / 1000.0, s.fadeMs / 1000.0, s.settleMs / 1000.0, s.limitMs / 1000.0, bad);
+    pieces::Found found[kPieceCount];
+    pieces::FindAll("seamless", kPieces, kPieceCount, found);
+    if (found[kPieceFade].ok(kPieces[kPieceFade]) && found[kPieceAlpha].ok(kPieces[kPieceAlpha])) {
+        g_fadeRva.store(found[kPieceFade].data, std::memory_order_relaxed);
+    } else {
+        Log("seamless: the game's fade cannot be read: the gate waits 1.5 s after the first player image");
+    }
+    g_modeKnown.store(found[kPieceMode].ok(kPieces[kPieceMode]), std::memory_order_relaxed);
+
+    // The save check, before the game draws anything.
+    std::string name, folder;
+    const char* why = "";
+    int players = 0;
+    const int slot = mainmenu::FindNewestSave(&name, &folder, &why, &players);
+    // More than one player: the confirm is pressed on Continue instead, which works in the black.
+    const bool save = slot >= 0 || players > 1;
+    const uint64_t now = GetTickCount64();
+    {
+        std::lock_guard lock(g_mutex);
+        g_settings = s;
+        g_machine.Start(s, save, now);
+    }
+    g_fade.store(1.0f, std::memory_order_relaxed);
+    g_on.store(true, std::memory_order_relaxed);
+    if (slot >= 0) {
+        Log("seamless: hold (a save: %s of player %s): black until Jin", name.c_str(), folder.c_str());
+    } else if (save) {
+        Log("seamless: hold (%s): black until Jin; the confirm is pressed on Continue", why);
+    } else {
+        Log("seamless: no save (%s): black until the title's labels, then a fade onto the title", why);
+    }
+    Log("seamless: stage %s at %llu ms (%s)", StageName(save ? Stage::Hold : Stage::NoSave), SinceLaunchMs(),
+        save ? "a save" : "no save");
+}
+
+bool On() { return g_on.load(std::memory_order_relaxed); }
+
+void NoteTitleRow(bool isContinue) {
+    if (!On()) return;
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_mutex);
+    g_machine.NoteTitleRow(now, isContinue);
+    if (isContinue && !g_continueLogged) {
+        g_continueLogged = true;
+        Log("seamless: Continue is laid out at %llu ms: the load in %.1f s", SinceLaunchMs(),
+            g_settings.delayMs / 1000.0);
+    }
+}
+
+bool TakeLoad() {
+    if (!On()) return false;
+    std::lock_guard lock(g_mutex);
+    return g_machine.TakeLoad(GetTickCount64());
+}
+
+void NoteLoad(bool queued, const char* how) {
+    if (!On()) return;
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_mutex);
+    g_machine.NoteLoad(now, queued);
+    if (queued) {
+        Log("seamless: load queued %.1f s after Continue at %llu ms (%s); keyboard and mouse do not cancel it",
+            Seconds(g_machine.continueAt(), now), SinceLaunchMs(), how);
+    } else {
+        Log("seamless: the load could NOT be queued (%s)", how);
+    }
+}
+
+void NoteImage(bool player, bool cutscene, bool menu) {
+    (void)menu;
+    if (!On()) return;
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_mutex);
+    if (g_machine.stage() == Stage::Done) return;
+    g_machine.NoteImage(now, player, cutscene);
+    if (player && g_machine.playerAt() && !g_playerLogged) {
+        g_playerLogged = true;
+        Log("seamless: P1: the first player image at %llu ms, %.2f s after the load was queued (fade alpha "
+            "%.3f, world mode %d)",
+            SinceLaunchMs(), Seconds(g_machine.queuedAt(), now), FadeAlpha(), WorldMode());
+    }
+}
+
+Frame XrTick(bool projection, bool bDown, bool canFade) {
+    Frame f;
+    if (!On()) {
+        g_fade.store(0.0f, std::memory_order_relaxed);
+        return f;
+    }
+    const uint64_t now = GetTickCount64();
+    static uint64_t bSince = 0;  // the headset's thread only
+    bSince = bDown ? (bSince ? bSince : now) : 0;
+    const bool escape = EscapeDown();
+    const float alpha = FadeAlpha();
+    std::lock_guard lock(g_mutex);
+    const Stage was = g_machine.stage();
+    if (projection && g_machine.queuedAt() && !g_projectionLogged) {
+        g_projectionLogged = true;
+        Log("seamless: P1: the first projection from the head at %llu ms, %.2f s after the load was queued",
+            SinceLaunchMs(), Seconds(g_machine.queuedAt(), now));
+    }
+    Probe(now, alpha);
+    const Step step = g_machine.Tick(now, projection, alpha, bSince, escape, canFade);
+    if (step.changed) {
+        // FadeIn and Done can come in one tick (a cut): both are logged.
+        if (step.stage == Stage::Done && was != Stage::FadeIn) {
+            Log("seamless: stage %s at %llu ms (%s)", StageName(Stage::FadeIn), SinceLaunchMs(),
+                g_machine.outcome());
+        }
+        if (step.stage == Stage::Settle) {
+            Log("seamless: ready (player image, projection, fade alpha %.2f) at %llu ms", g_machine.readyAlpha(),
+                SinceLaunchMs());
+        }
+        Log("seamless: stage %s at %llu ms (%s)", StageName(step.stage), SinceLaunchMs(),
+            step.stage == Stage::FadeIn || step.stage == Stage::Done ? g_machine.outcome() : step.why);
+        if (step.stage == Stage::Done) {
+            Log("seamless: faded in at %llu ms since the launch: %s (black for %.1f s%s)", SinceLaunchMs(),
+                g_machine.outcome(), Seconds(g_machine.startAt(), g_machine.fadeAt()),
+                g_machine.cut() ? ", a cut" : "");
+        }
+    }
+    g_fade.store(g_machine.Black(now), std::memory_order_relaxed);
+    f.cover = g_machine.Holding();
+    f.hud = g_machine.Hud();
+    return f;
+}
+
+float FadeNow() { return On() ? g_fade.load(std::memory_order_relaxed) : 0.0f; }
+
+bool FadeWanted() { return On(); }
+
+}  // namespace tsv::seamless
