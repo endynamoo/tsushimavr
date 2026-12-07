@@ -6,33 +6,44 @@
 #include <string>
 
 #include "game/Mushin.h"
+#include "game/OwnDash.h"
 
-// Iai Flash (居合, "being present": the sword art in which the draw IS the cut), the owner's pick
-// of 2026-12-06: a lightning draw-cut straight from the scabbard outside a standoff, so the draw
-// itself is the strike. Pure logic, no game code, tested in tests/iai_selftest.cpp; IaiGame.cpp
-// ties it to the game, docs/IAI-FLASH.md is the whole story and
-// build/housekeeping/captures/IAI-FLASH-2026-12-06.md the research.
+// Iai Flash (居合, "being present": the sword art in which the draw IS the cut). Reworked
+// 2026-12-07 (phase 1 of build/housekeeping/captures/IAI-REWORK-RESEARCH-2026-12-07.md). The
+// owner: "What this should do instead is just replace or look for the address for the perfect
+// parry slash and just do one of those, but in real-time speed instead of slow down." Pure logic,
+// no game code, tested in tests/iai_selftest.cpp; IaiGame.cpp and RealHit.cpp (IaiStep) tie it to
+// the game, docs/IAI-FLASH.md is the whole story.
 //
-// How it triggers. The blade comes free of the scabbard (NativeDraw: Sliding -> Held) with the
-// drawing hand FAST (`speed`, cm/s against Jin, the best image from kBeforeMs before the blade is
-// free to kAfterMs after) and moving ACROSS the draw line (`across` degrees or more off the
-// scabbard's axis: a straight pull up the line is a plain draw, the blade must already be cutting
-// as it leaves). Either hand: the left hand's draw is the reverse one (DualWield.h), the same rules.
-// Then the nearest enemy in front (45 degrees either side of the gaze, as Mushin's dash) within
-// `reach` (or `dash` for a strong draw, `strong` cm/s or more) is struck: a short hitch of the
-// world's time (`hitch` s at x`slow`, one owner of the focus slot, below the standoff and
-// Mushin), the mod's own hit on him (RealHit's own dash: Jin pulled to him if he is beyond the
-// blade, OwnDash.h), at `damage` times the weapon's, or `perfect` times for a PERFECT iai (strong,
-// `kPerfectAcross` across, him within `aim` degrees of the gaze): a normal enemy dies, a brute or
-// an armoured one takes heavy damage, and a killing perfect cut may dismember (Dismember.h).
-// Then `cooldown` (and `cost` Resolve, none while infinite_resolve.txt is on). No game animation
-// takes Jin's body: the hit and the pull are the mod's own.
+// How it triggers (as before). The blade comes free of the scabbard (NativeDraw: Sliding -> Held)
+// with the drawing hand FAST (`speed`, cm/s against Jin, the best image from kBeforeMs before the
+// blade is free to kAfterMs after) and moving ACROSS the draw line (`across` degrees or more off
+// the scabbard's axis). Either hand.
 //
-// Inside Mushin or a standoff it is nothing of its own: the draw is their draw-cut (their dash,
-// their damage, their slot), and the log says so.
+// What it does now. The nearest enemy in front (45 degrees either side of the gaze; one who is
+// attacking first) within `reach` (2 m: the parry counter covers no distance) gets the game's own
+// perfect-parry counter: the mod asks Jin's katana for its ability `key` (C35806AF769BB7FF) at him
+// by key, reason 123 then 117 (RealHit.cpp AskDive, the call Mushin's dive uses), and the game
+// plays it at the world's own speed. No dash, no pull, no hitch, no time slowed by the mod. If the
+// game starts nothing, `fallback own`: the mod's own hit, only if he is within the blade's 1.6 m,
+// `damage` times the weapon's. Then `cooldown` (6 s), given back when nothing at all happened.
+//
+// Inside Mushin or a standoff it is nothing of its own: the draw is their draw-cut, and the log
+// says so.
 namespace tsv::iai {
 
-inline constexpr const char* kName = "iai";
+inline constexpr const char* kName = "Iai";
+
+// --- The game's keys (static and logged, build v1053.9.1110.1020; Mushin.h, docs/MUSHIN.md) ----
+
+// The perfect parry's counter: the ability the game asks after a perfect parry and X, and the
+// moves it starts (the second maybe a variant), from the `ability:` and `move:` lines of bouts 59
+// to 212. It covers no distance.
+inline constexpr uint64_t kCounterAsk = 0xC35806AF769BB7FFull;
+inline constexpr uint64_t kCounterMove = 0x598BA50B2450B1ACull;
+inline constexpr uint64_t kCounterMoveB = 0xB9EA921BFD74396Dull;
+
+inline bool CounterMove(uint64_t key) { return key == kCounterMove || key == kCounterMoveB; }
 
 // --- Settings (iai.txt: on with no file, "off" in it turns it off) ----------------------------
 
@@ -43,30 +54,20 @@ inline constexpr const char* kName = "iai";
 inline constexpr float kSpeedDefault = 800.0f;
 inline constexpr float kSpeedLeast = 200.0f;
 inline constexpr float kSpeedMost = 4000.0f;
-// A strong draw: the dash reaches further, and it may be perfect.
-inline constexpr float kStrongDefault = 1100.0f;
 // Degrees off the draw line (the scabbard's axis) the hand must move: a pull straight along it
 // is about 0, a sweeping cut 40 to 90.
 inline constexpr float kAcrossDefault = 30.0f;
-inline constexpr float kPerfectAcross = 45.0f;
-// Degrees between the gaze and him for a perfect one.
-inline constexpr float kAimDefault = 20.0f;
-// cm on the ground: the reach of a flash, and of a strong one (the mod's own dash closes it).
-inline constexpr float kReachDefault = 250.0f;
-inline constexpr float kDashDefault = 300.0f;
-inline constexpr float kReachLeast = 50.0f;
-inline constexpr float kReachMost = 600.0f;
-// Times the weapon's damage (Mushin's 6 kills a basic enemy: Mushin.h kDamageDefault).
+// cm on the ground: how far the enemy may be. The counter covers no distance, and real parries
+// were 0.8 to 1.3 m apart; 1 to 3 m.
+inline constexpr float kReachDefault = 200.0f;
+inline constexpr float kReachLeast = 100.0f;
+inline constexpr float kReachMost = 300.0f;
+// The fallback hit: only this near (the blade's reach, OwnDash.h kArrive), never a pull.
+inline constexpr float kBladeReach = owndash::kArrive;
+// The fallback hit: times the weapon's damage.
 inline constexpr float kDamageDefault = 4.0f;
-inline constexpr float kPerfectDefault = 8.0f;
 inline constexpr float kDamageLeast = 1.0f;
 inline constexpr float kDamageMost = 100.0f;
-// The hitch: the world at x`slow` for `hitch` real ms, its last kEaseShare half way back to 1.
-inline constexpr uint64_t kHitchDefaultMs = 200;
-inline constexpr uint64_t kHitchMostMs = 600;
-inline constexpr float kSlowDefault = 0.25f;
-inline constexpr float kSlowLeast = 0.05f;
-inline constexpr float kEaseShare = 0.4f;
 inline constexpr uint64_t kCooldownDefaultMs = 6000;
 inline constexpr uint64_t kCooldownMostMs = 120000;
 inline constexpr float kCostDefault = 0.0f;  // the game's Resolve unit; 0: free
@@ -74,34 +75,58 @@ inline constexpr float kCostMost = 10.0f;
 // The window round the blade coming free (real ms).
 inline constexpr uint64_t kBeforeMs = 60;
 inline constexpr uint64_t kAfterMs = 150;
+// `probe`: the time scale and the rest every kProbeEveryMs for kProbeMs after the ask.
+inline constexpr uint64_t kProbeEveryMs = 100;
+inline constexpr uint64_t kProbeMs = 1500;
+// The run gives up after this long, whatever the game's move says (a safety net).
+inline constexpr uint64_t kRunMostMs = 4000;
+// The game's time scale under this during the counter is the game slowing time (phase 2).
+inline constexpr float kRealTime = 0.95f;
+
+enum class Fallback : uint8_t { Own, None };
+
+// The words of the first Iai Flash (12-06), now ignored with one log line.
+enum Removed : uint32_t {
+    kRemovedDash = 1u << 0,
+    kRemovedHitch = 1u << 1,
+    kRemovedSlow = 1u << 2,
+    kRemovedPerfect = 1u << 3,
+    kRemovedAim = 1u << 4,
+    kRemovedStrong = 1u << 5,
+    kRemovedNoDash = 1u << 6,
+};
+inline constexpr const char* kRemovedWords[] = {"dash", "hitch", "slow", "perfect",
+                                                "aim",  "strong", "nodash"};
+inline constexpr int kRemovedCount = 7;
 
 struct Settings {
     bool on = true;
     float speed = kSpeedDefault;
-    float strong = kStrongDefault;
     float across = kAcrossDefault;
-    float aim = kAimDefault;
     float reach = kReachDefault;
-    float dash = kDashDefault;  // "nodash": the same as reach
-    float damage = kDamageDefault;
-    float perfect = kPerfectDefault;
-    uint64_t hitchMs = kHitchDefaultMs;
-    float slow = kSlowDefault;
     uint64_t cooldownMs = kCooldownDefaultMs;
     float cost = kCostDefault;
+    uint64_t key = kCounterAsk;     // "key <hex>": the ability asked
+    bool kill = false;              // "kill": his health lowered so that the counter kills
+    Fallback fallback = Fallback::Own;
+    float damage = kDamageDefault;  // the fallback hit's, times the weapon's
+    bool probe = false;             // "probe": the time scale and the rest every 100 ms
+    uint32_t removed = 0;           // Removed bits: old words seen (ignored)
+    bool badKey = false;            // "key" with a bad or 0 number (the default kept)
 };
 
 inline bool operator==(const Settings& a, const Settings& b) {
-    return a.on == b.on && a.speed == b.speed && a.strong == b.strong && a.across == b.across &&
-           a.aim == b.aim && a.reach == b.reach && a.dash == b.dash && a.damage == b.damage &&
-           a.perfect == b.perfect && a.hitchMs == b.hitchMs && a.slow == b.slow &&
-           a.cooldownMs == b.cooldownMs && a.cost == b.cost;
+    return a.on == b.on && a.speed == b.speed && a.across == b.across && a.reach == b.reach &&
+           a.cooldownMs == b.cooldownMs && a.cost == b.cost && a.key == b.key &&
+           a.kill == b.kill && a.fallback == b.fallback && a.damage == b.damage &&
+           a.probe == b.probe && a.removed == b.removed && a.badKey == b.badKey;
 }
 
-// Words on any line: "off", "speed 800" (cm/s), "strong 1100" (cm/s), "across 30" (deg),
-// "aim 20" (deg), "reach 2.5" (m), "dash 3" (m), "nodash", "damage 4", "perfect 8" (times the
-// weapon's), "hitch 0.2" (s, 0: none), "slow 0.25", "cooldown 6" (s), "cost 1" (Resolve). A
-// number out of range leaves the default.
+// Words on any line: "off", "speed 800" (cm/s), "across 30" (deg), "reach 2" (m, 1 to 3),
+// "cooldown 6" (s), "cost 1" (Resolve), "key C35806AF769BB7FF" (hex, not 0), "kill",
+// "fallback own|none", "damage 4" (the fallback hit, times the weapon's), "probe". A number out of
+// range leaves the default. The old words (dash, hitch, slow, perfect, aim, strong, nodash) are
+// ignored, and their numbers with them.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     (void)exists;  // on with no file
@@ -118,7 +143,6 @@ inline Settings Parse(bool exists, const std::string& text) {
             word.clear();
         }
     }
-    bool noDash = false;
     for (int i = 0; i < count; ++i) {
         const std::string& w = words[i];
         const bool next = i + 1 < count;
@@ -128,42 +152,66 @@ inline Settings Parse(bool exists, const std::string& text) {
             ++i;
             return v >= least && v <= most;
         };
+        bool old = false;
+        for (int k = 0; k < kRemovedCount; ++k) {
+            if (w == kRemovedWords[k]) {
+                s.removed |= 1u << k;
+                old = true;
+                if (next && mushin::Number(words[i + 1], &v)) ++i;  // its number too
+                break;
+            }
+        }
+        if (old) {
+            continue;
+        }
         if (w == "off") {
             s.on = false;
         } else if (w == "on") {
             s.on = true;
-        } else if (w == "nodash") {
-            noDash = true;
         } else if (w == "speed") {
             if (number(kSpeedLeast, kSpeedMost)) s.speed = static_cast<float>(v);
-        } else if (w == "strong") {
-            if (number(kSpeedLeast, kSpeedMost)) s.strong = static_cast<float>(v);
         } else if (w == "across") {
             if (number(0.0, 90.0)) s.across = static_cast<float>(v);
-        } else if (w == "aim") {
-            if (number(1.0, 45.0)) s.aim = static_cast<float>(v);
         } else if (w == "reach") {
             if (number(kReachLeast / 100.0, kReachMost / 100.0)) s.reach = static_cast<float>(v * 100.0);
-        } else if (w == "dash") {
-            if (number(kReachLeast / 100.0, kReachMost / 100.0)) s.dash = static_cast<float>(v * 100.0);
-        } else if (w == "damage") {
-            if (number(kDamageLeast, kDamageMost)) s.damage = static_cast<float>(v);
-        } else if (w == "perfect") {
-            if (number(kDamageLeast, kDamageMost)) s.perfect = static_cast<float>(v);
-        } else if (w == "hitch") {
-            if (number(0.0, kHitchMostMs / 1000.0)) s.hitchMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
-        } else if (w == "slow") {
-            if (number(kSlowLeast, 1.0)) s.slow = static_cast<float>(v);
         } else if (w == "cooldown") {
             if (number(0.0, kCooldownMostMs / 1000.0)) s.cooldownMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
         } else if (w == "cost") {
             if (number(0.0, kCostMost)) s.cost = static_cast<float>(v);
+        } else if (w == "damage") {
+            if (number(kDamageLeast, kDamageMost)) s.damage = static_cast<float>(v);
+        } else if (w == "kill") {
+            s.kill = true;
+        } else if (w == "probe") {
+            s.probe = true;
+        } else if (w == "fallback" && next && (words[i + 1] == "own" || words[i + 1] == "none")) {
+            s.fallback = words[i + 1] == "own" ? Fallback::Own : Fallback::None;
+            ++i;
+        } else if (w == "key") {
+            uint64_t key = 0;
+            if (next && mushin::Hex(words[i + 1], &key) && key != 0) {
+                s.key = key;
+            } else {
+                s.badKey = true;
+            }
+            if (next) ++i;
         }
     }
-    if (s.dash < s.reach || noDash) s.dash = s.reach;  // the strong draw never reaches less
-    if (s.strong < s.speed) s.strong = s.speed;
-    if (s.perfect < s.damage) s.perfect = s.damage;
     return s;
+}
+
+// "dash, hitch" for the log: the old words seen.
+inline int DescribeRemoved(uint32_t removed, char* out, size_t size) {
+    int n = 0;
+    if (size) out[0] = 0;
+    for (int k = 0; k < kRemovedCount; ++k) {
+        if (!(removed & (1u << k))) continue;
+        const int w = std::snprintf(out + n, size > static_cast<size_t>(n) ? size - n : 0, "%s%s",
+                                    n ? ", " : "", kRemovedWords[k]);
+        if (w < 0 || static_cast<size_t>(n + w) >= size) break;
+        n += w;
+    }
+    return n;
 }
 
 // --- The draw's exit: how fast, and how far across the draw line --------------------------
@@ -335,6 +383,7 @@ enum class Gate : uint8_t {
     Scene,     // a cutscene or a menu
     Riding,
     Busy,      // the game's move, a finisher, Kage-Kubi: something has Jin's body
+    Window,    // the game's own counter window is open: the swing there is its counter
     Cooldown,
     Resolve,
 };
@@ -349,6 +398,9 @@ inline const char* GateName(Gate g) {
         case Gate::Scene: return "a cutscene or a menu";
         case Gate::Riding: return "on horseback";
         case Gate::Busy: return "something has Jin's body (a game move, a finisher, Kage-Kubi)";
+        case Gate::Window:
+            return "the game's own counter window is open (a perfect parry or dodge): a swing "
+                   "there is its counter";
         case Gate::Cooldown: return "still cooling down";
         case Gate::Resolve: return "not enough Resolve";
     }
@@ -363,6 +415,7 @@ struct GateInput {
     bool scene = false;
     bool riding = false;
     bool busy = false;
+    bool window = false;        // the game's counter window (BlockHit.h CounterWindow)
     bool resolveKnown = false;  // false while infinite_resolve.txt is on: free
     float resolve = 0.0f;
 };
@@ -371,12 +424,13 @@ class Cooldown {
 public:
     Gate Check(const GateInput& in, const Settings& s, uint64_t* left = nullptr) const {
         if (!s.on) return Gate::Off;
-        if (in.standoff) return Gate::Standoff;  // the standoff owns the slot first (Arbitrate)
+        if (in.standoff) return Gate::Standoff;
         if (in.mushin) return Gate::Mushin;
         if (in.dead) return Gate::Dead;
         if (in.scene) return Gate::Scene;
         if (in.riding) return Gate::Riding;
         if (in.busy) return Gate::Busy;
+        if (in.window) return Gate::Window;
         if (lastAt_ && in.now < lastAt_ + s.cooldownMs) {
             if (left) *left = lastAt_ + s.cooldownMs - in.now;
             return Gate::Cooldown;
@@ -385,12 +439,19 @@ public:
         return Gate::Strike;
     }
     void Struck(uint64_t now) { lastAt_ = now ? now : 1; }
+    // The flash struck at `at` did nothing at all (no counter, no fallback hit): its cooldown is
+    // given back. False if a later flash has the cooldown now (or none runs).
+    bool Refund(uint64_t at) {
+        if (!lastAt_ || lastAt_ != (at ? at : 1)) return false;
+        lastAt_ = 0;
+        return true;
+    }
 
 private:
     uint64_t lastAt_ = 0;
 };
 
-// --- The grade, the target and the damage ---------------------------------------------------
+// --- The target -----------------------------------------------------------------------------
 
 // Degrees between the gaze `heading` (radians) and a foe at (dx, dy); 0 with no heading.
 inline float AimDeg(float dx, float dy, bool headingKnown, float heading) {
@@ -401,20 +462,100 @@ inline float AimDeg(float dx, float dy, bool headingKnown, float heading) {
     return std::acos(c) * 57.2957795f;
 }
 
-inline bool Strong(float speed, const Settings& s) { return speed >= s.strong; }
+struct Foe {
+    float dx = 0.0f, dy = 0.0f;  // from Jin, cm on the ground
+    bool attacking = false;      // his attack is coming at Jin (the census)
+};
 
-// How far a flash of `speed` reaches (cm on the ground).
-inline float ReachOf(float speed, const Settings& s) { return Strong(speed, s) ? s.dash : s.reach; }
-
-// A perfect iai: strong, well across, and him near the gaze's middle.
-inline bool Perfect(float speed, float across, float aimDeg, const Settings& s) {
-    return Strong(speed, s) && across >= kPerfectAcross && aimDeg <= s.aim;
+// The enemy for the counter: within `reach` cm and 45 degrees either side of `heading` (radians;
+// any way with no heading, as Mushin.h PickDashTarget), the nearest one who is attacking, else
+// the nearest; -1 for none (a plain draw).
+inline int PickTarget(const Foe* foes, int n, bool headingKnown, float heading, float reach,
+                      float* apart = nullptr) {
+    const float fx = std::cos(heading), fy = std::sin(heading);
+    int best = -1;
+    float bestCm = 0.0f;
+    bool bestAttacking = false;
+    for (int i = 0; i < n; ++i) {
+        const float cm = std::sqrt(foes[i].dx * foes[i].dx + foes[i].dy * foes[i].dy);
+        if (!std::isfinite(cm) || cm > reach) {
+            continue;
+        }
+        if (headingKnown && cm > 1.0f &&
+            (foes[i].dx * fx + foes[i].dy * fy) / cm < mushin::kConeCos) {
+            continue;
+        }
+        const bool better = best < 0 || (foes[i].attacking && !bestAttacking) ||
+                            (foes[i].attacking == bestAttacking && cm < bestCm);
+        if (better) {
+            best = i;
+            bestCm = cm;
+            bestAttacking = foes[i].attacking;
+        }
+    }
+    if (apart && best >= 0) {
+        *apart = bestCm;
+    }
+    return best;
 }
 
-inline float TimesOf(bool perfect, const Settings& s) { return perfect ? s.perfect : s.damage; }
+// --- After the ask --------------------------------------------------------------------------
 
-// The hit's damage: `times` the weapon's `plain`; an amount of exactly his `health` is raised past
-// it (a kill whenever it suffices, as Mushin.h MushinHitAmount).
+enum class Route : uint8_t {
+    Counter,   // the game started a move of Jin's: its counter (or what it gave instead)
+    Fallback,  // it started nothing: the mod's own hit, he is within the blade's reach
+    Nothing,   // it started nothing, and no hit: the cooldown is given back
+};
+
+inline const char* RouteName(Route r) {
+    switch (r) {
+        case Route::Counter: return "the game's counter";
+        case Route::Fallback: return "the fallback hit";
+        case Route::Nothing: return "nothing";
+    }
+    return "?";
+}
+
+// `started`: a move of Jin's began after the ask (or his action changed); `apart`: cm on the
+// ground to him now (negative: not known).
+inline Route RouteAfter(bool started, Fallback fallback, float apart) {
+    if (started) return Route::Counter;
+    if (fallback == Fallback::Own && apart >= 0.0f && apart <= kBladeReach) return Route::Fallback;
+    return Route::Nothing;
+}
+
+inline bool KeepsCooldown(Route r) { return r != Route::Nothing; }
+
+// The reasons the counter is asked with, in order (Mushin.h: 123 by its key, from any of the
+// katana's moves; 117 the perfect dodge's, in its window only), and again while nothing started,
+// as Mushin's dive (Mushin.h AskDiveAgain: 200 ms, 8 asks).
+inline constexpr int kReasons[] = {mushin::kDiveReason, mushin::kDiveReasonDodge};
+inline bool AskAgain(uint64_t sinceFirst, int asked, bool started) {
+    return mushin::AskDiveAgain(sinceFirst, asked, started);
+}
+
+inline const char* ReasonName(int reason) {
+    return reason == mushin::kDiveReason        ? "by its key"
+           : reason == mushin::kDiveReasonDodge ? "the perfect dodge's window"
+                                                : "?";
+}
+
+// --- The damage -----------------------------------------------------------------------------
+
+// `kill`: his health just before the ask so that the counter kills him, or 0 to leave it as it
+// is. Only when the fallback hit (`damage` times the weapon's `plain`) would kill him too, so a
+// brute or a boss (more health) keeps his. Never raised.
+inline float KillLowerTo(float plain, float health, float damage) {
+    if (!(plain > 0.0f) || !std::isfinite(plain) || !(health > 0.0f) || !std::isfinite(health)) {
+        return 0.0f;
+    }
+    if (health > plain * damage) return 0.0f;
+    const float to = plain * 0.5f;
+    return to < health ? to : 0.0f;
+}
+
+// The fallback hit's damage: `times` the weapon's `plain`; an amount of exactly his `health` is
+// raised past it (a kill whenever it suffices, as Mushin.h MushinHitAmount).
 inline float HitAmount(float plain, float health, float times) {
     float a = plain * times;
     if (!std::isfinite(a) || a < 0.0f) a = 0.0f;
@@ -422,23 +563,31 @@ inline float HitAmount(float plain, float health, float times) {
     return a;
 }
 
-// The blade speed handed to the dismemberment and the gash (Dismember.h wants a firm cut,
-// DamagePower.h kCutFirm, for power 1): a perfect iai is a firm cut whatever the tip read; else
-// the tip's own (or twice the hand's when the tip is not known: CombatArbiter.h).
-inline float CutSpeed(bool perfect, float tip, float hand, float firm) {
-    const float own = tip > 0.0f && std::isfinite(tip) ? tip : 2.0f * hand;
-    return perfect && own < firm ? firm : own;
-}
+// --- The game's time scale during the counter -----------------------------------------------
 
-// --- The hitch ------------------------------------------------------------------------------
+// The least of the game's time scale (SlowMotion.h, +0x149EE00) read while the counter runs.
+// The slow motion after a real perfect parry belongs to the parry, not to the counter's move,
+// so an asked counter should run at 1 (phase 2 compensates if it does not).
+class ScaleWatch {
+public:
+    void Add(float scale) {
+        if (!std::isfinite(scale) || scale < 0.0f) return;
+        ++reads_;
+        if (scale < least_) least_ = scale;
+    }
+    int reads() const { return reads_; }
+    float least() const { return reads_ ? least_ : -1.0f; }  // -1: none read
+    bool slowed() const { return reads_ > 0 && least_ < kRealTime; }
 
-// The focus slot's scale `sinceMs` after the flash: `slow` for the first (1 - kEaseShare) of
-// `hitchMs`, then half way back to 1 for the rest (one step: the slot is set, and logged, three
-// times a hitch, not every image); 1 after it, and always with no hitch.
-inline float HitchScale(uint64_t sinceMs, uint64_t hitchMs, float slow) {
-    if (hitchMs == 0 || sinceMs >= hitchMs || !(slow > 0.0f) || !(slow < 1.0f)) return 1.0f;
-    const float hold = static_cast<float>(hitchMs) * (1.0f - kEaseShare);
-    return static_cast<float>(sinceMs) < hold ? slow : 0.5f * (slow + 1.0f);
+private:
+    int reads_ = 0;
+    float least_ = 1.0e9f;
+};
+
+// `probe`: a probe line is due `since` ms after the ask, the last `lastAt` ms after it (or
+// `never`).
+inline bool ProbeDue(uint64_t since, bool never, uint64_t lastAt) {
+    return since <= kProbeMs && (never || since >= lastAt + kProbeEveryMs);
 }
 
 // --- The log --------------------------------------------------------------------------------

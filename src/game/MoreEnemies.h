@@ -148,6 +148,18 @@ inline constexpr float kHordeTough = 3.0f;  // Jin's damage on story-battle enem
 // Mongol's hit on a samurai ally near Jin does <ally harm> times the damage (IntroHorde.h
 // Harms). Also notes the samurai the Mongols hit, to count the allies.
 void HordeHit(uintptr_t target, uintptr_t hit);
+// legends_enemies.txt's probe P4 (LegendsEnemiesGame.cpp), read only. The kinds (an entry's
+// first 8 bytes) of the rosters the hooks have seen, each once, with the archetype of a person
+// a member of that kind spawned (-1 if none is seen). Returns how many, at most `most`. Any
+// thread.
+struct RosterKind {
+    uint64_t kind = 0;
+    int32_t archetype = -1;
+};
+int RosterKinds(RosterKind* out, int most);
+// The game's thread: the spawn manager's answer for `kind` (MaySpawn +0xB93120, a read-only
+// lookup; no member is made). False if the horde's code is not as expected (nothing asked).
+bool MaySpawnKind(uint64_t kind, bool* answer);
 // Any thread: whether the last fight the horde counted is a big battle. Unlike the damage
 // rule's flag, it stays through the battle's cutscenes, until the fight is over or
 // intro_horde.txt is off (steady render's distance caps, SteadyRender.h).

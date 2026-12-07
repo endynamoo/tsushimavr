@@ -14,12 +14,14 @@
 
 #include "common/Log.h"
 #include "debug/DebugTools.h"
+#include "game/CombatFxProbeGame.h"
 #include "game/MushinGame.h"
 #include "game/OccupationGame.h"
 #include "game/PadInjectGame.h"
 #include "game/SneakNotice.h"
 #include "game/Standoff.h"
 #include "game/StandoffProbe.h"
+#include "game/ThumbPress.h"
 #include "render/HudSplit.h"
 #include "xr/PadHold.h"
 #include "xr/PadInject.h"
@@ -599,13 +601,21 @@ void Update(const GamepadState& state) {
     if (effective.leftThumb && !previous.leftThumb) {
         Log("input: L3 pressed");
         hudsplit::OnTraceButton();  // hud_trace.txt (src/render/HudSplit.h)
+        combatfxprobe::OnL3();      // combat_fx_probe.txt (src/game/CombatFxProbe.h)
         // In a standoff's wait with the scabbard held, L3 is the kick (StandoffKick.h), not
         // the test marker: no miss mark then.
-        if (standoff::KickTakesL3()) {
+        // Through the weapon system's one arbitration point for L3 (game/ThumbPress.h).
+        tsv::weapon::L3Claims claims;
+        claims.down = true;
+        claims.standoffKick = standoff::KickTakesL3();
+        claims.mushinKick = mushin::KickTakesL3();
+        const tsv::weapon::L3Route route = tsv::weapon::RouteL3(claims);
+        if (route.taker == tsv::weapon::L3User::StandoffKick) {
             Log("input: L3 is the standoff's kick: no miss mark");
-        } else if (mushin::KickTakesL3()) {
+        } else if (route.taker == tsv::weapon::L3User::MushinKick) {
             Log("input: L3 is Mushin's kick: no miss mark");
-        } else {
+        }
+        if (route.missMark) {
             debugtools::OnMissButton();  // miss_mark.txt (src/debug/DebugTools.h)
         }
     }

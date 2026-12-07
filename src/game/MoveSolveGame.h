@@ -35,4 +35,9 @@ bool TakeCovered();
 // Any thread: the solve path is on and in (the "solve" word and every check).
 bool Ready();
 
+// Any thread, for the "Mushin: move" log: the walk/run's acceleration limit as the game asked it
+// and as mushin.txt's "grip" made it (cm/s^2, the last seen), how many of his walk/run solves
+// were given the grip, and how many turns `turn` (both counts since the start).
+void GripSeen(float* accelGame, float* accelMade, uint32_t* gripped, uint32_t* turned);
+
 }  // namespace tsv::movesolve

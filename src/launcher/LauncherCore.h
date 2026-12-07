@@ -192,6 +192,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"debug_overlay.txt", DebugGroup::Rendering, L"The body's debug lines over the view in the headset"},
         {L"audio_probe.txt", DebugGroup::Rendering, L"The game's audio listener and the sounds around it, once a second (read when the game starts)"},
         {L"sound_probe.txt", DebugGroup::Rendering, L"The game's Wwise events, RTPCs and states around each slow motion (a perfect parry): the IDs for mushin_sound.txt and sound_block.txt, and each event the first time it plays (read when the game starts)"},
+        {L"combat_fx_probe.txt", DebugGroup::Rendering, L"The picture around each fight's start and each L3, 1.5 s before to 2.5 s after, to combat_fx_probe_<n>.log: time scale, fight flag, census, fader, and the floats it finds rising with the fight (it looks through memory: a short bout only)"},
         // Fallbacks to old code
         {L"camera_legacy.txt", DebugGroup::Fallback, L"The old camera: the view placed as before the eye anchor (no crouch follow, the whole head hidden)"},
     };
@@ -249,6 +250,11 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"grab_system.txt",  // the grab system's selection and weights (Grab.h); its shadow runs without it
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
         L"dual_wield.txt",  // either blade in either hand, either way, on without it (DualWield.h)
+        L"no_throw_release.txt",  // the old release speed (40 ms filters) and catch glides (ThrowRelease.h)
+        L"no_weapon_grip.txt",  // the old grip at a take: each hand's own grip when across or pulled (Weapon.h)
+        L"no_two_hand.txt",  // only the katana's left hand as its second, as before (TwoHand.h)
+        L"no_sheathe_guard.txt",  // a block or a parry may sheathe the tanto, as before (SheatheGuard.h)
+        L"no_weapon_pull.txt",  // the old per-weapon force pulls, not the weapon system's (ForcePull.h)
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
         L"dismember.txt",  // killing cuts take a head or limb off, on without it (Dismember.h)
         L"death_anims.txt",  // killing hits with the blade's real speed and tag, on without it (DeathProbe.h)
@@ -273,6 +279,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"proxy_arms_rest.txt", L"proxy_body.txt", L"proxy_render.txt", L"react_browse.txt",
         L"bow_bend.txt", L"calibrate_now.txt", L"calibrated_this_start.txt", L"handover_early.txt", L"handover_late.txt", L"rein_bisect.txt",
         L"rein_attach_probe.txt",  // what holds the rein's hand end (ReinAttachProbe.h)
+        L"rein_rope_probe.txt",  // the rein's own 13-joint skeleton, and its lift test (ReinRopeProbe.h)
         L"blade_layers.txt",  // what the drawn katana stops at, and its probe (docs/BLADE-TREES.md)
         L"prayer_pose.txt",  // the VR menu's prayer pose: where the hands go (PrayerPose.h)
         L"eye_tag.txt",
@@ -292,12 +299,12 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Kage-Kubi, the tanto's blink and cut: on with no file, "off" or its numbers (range,
         // cooldown, cost, fade, the smoke's) in it (docs/KAGE-KUBI.md).
         L"kage_kubi.txt",
-        // The Iai Flash, a fast draw across the draw line is a cut: on with no file, "off" or its
-        // numbers (speed, across, reach, dash, damage, perfect, hitch, cooldown, cost) in it
-        // (docs/IAI-FLASH.md).
+        // The Iai Flash, a fast draw across the draw line asks the game's parry counter: on with
+        // no file, "off" or its words (speed, across, reach, cooldown, cost, key, kill, fallback,
+        // damage, probe) in it (docs/IAI-FLASH.md).
         L"iai.txt",
         // Chi-Homura, the blade's life-stealing fire: on with no file, "off", its numbers, the
-        // effects' IDs and `probe` in it (docs/CHI-HOMURA.md).
+        // effects' IDs, `probe`, `list` and `cycle` in it (docs/CHI-HOMURA.md).
         L"chi_homura.txt",
         // The VR controllers into the game's own pad object, no virtual gamepad: `direct`
         // (off without it: ViGEm; used anyway when ViGEmBus is missing), `vigem`,
@@ -319,6 +326,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Jin's buffs (damage_taken, guard_taken, resolve_gain, stat lines). Both off with no file.
         L"systemic_dump.txt",
         L"jin_buffs.txt",
+        // Legends enemies in normal fights: the game's enemies swapped to their Oni archetypes
+        // (off with no file; chance, only, probe; docs/LEGENDS-ENEMIES.md).
+        L"legends_enemies.txt",
         L"mushin_sound.txt",  // the focus's game sounds: event, RTPC and state IDs (docs/GAME-SOUND.md)
         L"mushin_wind.txt",  // the focus's gust of the game's wind and the breath; on without it (MushinWind.h)
         L"mushin_layers.txt",  // what keeps real time in the focus: "<layer> slow|real" lines (MushinLayers.h)
@@ -341,6 +351,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Jin's Resolve kept at its maximum, for tests; off without it (InfiniteResolve.h). Not a
         // setting: the owner wants no development "infinite anything" in the players' settings.
         L"infinite_resolve.txt",
+        // The combat sting's numbers: ms, strength, tint, rearm, inner, outer, off (COMBAT-ENTRY-FX.md);
+        // on without it (no_combat_fx.txt is the setting).
+        L"combat_fx.txt",
     };
     return all;
 }
@@ -470,6 +483,9 @@ inline const std::vector<Setting>& Settings() {
         // Movement, comfort and riding
         {Tab::Movement, L"room_scale.txt", Kind::On, L"Room scale: Jin follows your real steps", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"no_room_steps.txt", Kind::Off, L"His legs step as he follows", 0, {}, {}, {}, Rule::None, false, false},
+        // Room scale in the saddle (SaddleLead.h, 2026-12-07); not headset-tested yet.
+        {Tab::Movement, L"no_saddle_lead.txt", Kind::Off, L"Room scale on the horse: your head stays in a box over the saddle", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Movement, L"no_mount_lead_zero.txt", Kind::Off, L"Room scale: getting on or off the horse starts from where you are (no slide)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_upright.txt", Kind::Off, L"Keep him upright, with auto-centre", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_riding_upright.txt", Kind::Off, L"Keep him upright on the horse", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_horse_back.txt", Kind::Off, L"Pull back on the horse to walk it backward", 0, {}, {}, {}, Rule::None, false, false},
@@ -485,6 +501,10 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Movement, L"turn_mode.txt", Kind::Choice, L"Turning", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &TurnChoices()},
         {Tab::Movement, L"snap_fade.txt", Kind::On, L"Snap fade", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"comfort_vignette.txt", Kind::Choice, L"Vignette", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &VignetteChoices()},
+        // The owner (2026-12-07): the game's "entered combat" smear, made quick for VR. On by
+        // default (no file); not headset-tested yet (docs/COMBAT-ENTRY-FX.md). Its numbers are
+        // in combat_fx.txt, a development switch.
+        {Tab::Movement, L"no_combat_fx.txt", Kind::Off, L"A fight's start: a quick dark-red pulse at the view's edges (0.3 s, the middle clear)", 0, {}, {}, {}, Rule::None, false, false},
         // Picture
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},
         // The floating UI (docs/FLOATING-UI.md) is on by default, as every gameplay feature; it

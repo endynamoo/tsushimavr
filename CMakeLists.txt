@@ -29,6 +29,7 @@ add_library(tsushimavr SHARED
     src/game/TitleSceneGame.cpp
     src/game/GamePiecesGame.cpp
     src/game/SystemicDumpGame.cpp
+    src/game/CombatFxProbeGame.cpp
     src/game/JinBuffsGame.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
@@ -54,6 +55,7 @@ add_library(tsushimavr SHARED
     src/game/KageKubiGame.cpp
     src/game/IaiGame.cpp
     src/game/ChiHomuraGame.cpp
+    src/game/LegendsEnemiesGame.cpp
     src/game/SmokeAtPointGame.cpp
     src/game/SyncStereoGame.cpp
     src/game/Standoff.cpp
@@ -788,6 +790,70 @@ set_target_properties(mushin_wind_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Mushin's footing in the focus: grip, turn, stop, top, the momentum under
+# the top, and mushin.txt's words (header only). Run:
+#   build\bin\mushin_grip_selftest.exe
+add_executable(mushin_grip_selftest tests/mushin_grip_selftest.cpp)
+target_include_directories(mushin_grip_selftest PRIVATE src)
+target_compile_options(mushin_grip_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_grip_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Mushin and the hand on the hilt: a resting hand never draws or cuts, the
+# draw-cut's speed against his body, the rest's log, "hilt escape" (header only).
+# Run:
+#   build\bin\mushin_hilt_selftest.exe
+add_executable(mushin_hilt_selftest tests/mushin_hilt_selftest.cpp)
+target_include_directories(mushin_hilt_selftest PRIVATE src)
+target_compile_options(mushin_hilt_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_hilt_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Mushin's first dash: its longer reach, a group's edge, the stop short of a
+# group beyond reach, the long dash's time (header only).
+# Run:
+#   build\bin\mushin_dash_selftest.exe
+add_executable(mushin_dash_selftest tests/mushin_dash_selftest.cpp)
+target_include_directories(mushin_dash_selftest PRIVATE src)
+target_compile_options(mushin_dash_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_dash_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the kill effects of Mushin's own dash hit: routed to dismember, gash and the
+# death's owner as a firm cut along the dash (header only).
+# Run:
+#   build\bin\mushin_kill_selftest.exe
+add_executable(mushin_kill_selftest tests/mushin_kill_selftest.cpp)
+target_include_directories(mushin_kill_selftest PRIVATE src)
+target_compile_options(mushin_kill_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_kill_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Mushin's chain pace: the first entry, the settle after each strike, a new
+# slice from rest, the next target by gaze (header only).
+# Run:
+#   build\bin\mushin_chain_selftest.exe
+add_executable(mushin_chain_selftest tests/mushin_chain_selftest.cpp)
+target_include_directories(mushin_chain_selftest PRIVATE src)
+target_compile_options(mushin_chain_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_chain_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Mushin's storm: mushin.txt's storm and bolts words, the sky's ramps, the
 # look and its exact restore, the flashes and the strikes' places (header only). Run:
 #   build\bin\mushin_storm_selftest.exe
@@ -865,6 +931,30 @@ add_executable(chi_homura_selftest tests/chi_homura_selftest.cpp)
 target_include_directories(chi_homura_selftest PRIVATE src)
 target_compile_options(chi_homura_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(chi_homura_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Legends enemies in single player (header only; docs/LEGENDS-ENEMIES.md):
+# legends_enemies.txt, every swap on the real flags, the chance, the killing blow, the book. Run:
+#   build\bin\legends_enemies_selftest.exe
+add_executable(legends_enemies_selftest tests/legends_enemies_selftest.cpp)
+target_include_directories(legends_enemies_selftest PRIVATE src)
+target_compile_options(legends_enemies_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(legends_enemies_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for who is an elite or a boss (src/game/EliteBoss.h, header only): every
+# archetype on its real flags, and the charge punch's health cap. Run:
+#   build\bin\elite_boss_selftest.exe
+add_executable(elite_boss_selftest tests/elite_boss_selftest.cpp)
+target_include_directories(elite_boss_selftest PRIVATE src)
+target_compile_options(elite_boss_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(elite_boss_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -1234,6 +1324,19 @@ target_compile_definitions(comfort_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
 target_compile_options(comfort_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(comfort_selftest PRIVATE d3d12 d3dcompiler dxgi)
 set_target_properties(comfort_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the "entered combat" rework (docs/COMBAT-ENTRY-FX.md), header only: the
+# combat sting (src/xr/CombatFx.h: combat_fx.txt, the pulse's course, one pulse per fight, the
+# bow's flag, its ring) and the probe's pure part (src/game/CombatFxProbe.h). Run:
+#   build\bin\combat_fx_selftest.exe
+add_executable(combat_fx_selftest tests/combat_fx_selftest.cpp)
+target_include_directories(combat_fx_selftest PRIVATE src)
+target_compile_options(combat_fx_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(combat_fx_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -1765,6 +1868,19 @@ set_target_properties(rein_attach_probe_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for room scale in the saddle (SaddleLead.h): the box's numbers, the mount and
+# dismount edges, the settle time, the excess past the box and the zero (header only). Run:
+#   build\bin\saddle_lead_selftest.exe
+add_executable(saddle_lead_selftest tests/saddle_lead_selftest.cpp)
+target_include_directories(saddle_lead_selftest PRIVATE src)
+target_compile_options(saddle_lead_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(saddle_lead_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(saddle_lead_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the gadgets on Jin's body: the places, taking with the grips, what the
 # sword and the bow keep, drinking at the mouth and throwing (header only). Run:
 #   build\bin\torso_gadgets_selftest.exe
@@ -1998,6 +2114,72 @@ add_executable(dual_wield_selftest tests/dual_wield_selftest.cpp)
 target_include_directories(dual_wield_selftest PRIVATE src)
 target_compile_options(dual_wield_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(dual_wield_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Weapon system: the force pull, one choice by the aim for every weapon and both hands (ForcePull.h, docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/force_pull_selftest.exe
+add_executable(force_pull_selftest tests/force_pull_selftest.cpp)
+target_include_directories(force_pull_selftest PRIVATE src)
+target_compile_options(force_pull_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(force_pull_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Weapon system: no sheathing in a block or a parry (SheatheGuard.h, Tanto.h; docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/sheathe_guard_selftest.exe
+add_executable(sheathe_guard_selftest tests/sheathe_guard_selftest.cpp)
+target_include_directories(sheathe_guard_selftest PRIVATE src)
+target_compile_options(sheathe_guard_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(sheathe_guard_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Weapon system: L3 through one arbitration point, the katana class slide-up (ThumbPress.h; docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/thumb_press_selftest.exe
+add_executable(thumb_press_selftest tests/thumb_press_selftest.cpp)
+target_include_directories(thumb_press_selftest PRIVATE src)
+target_compile_options(thumb_press_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(thumb_press_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Weapon system: a release from the real hand motion (ThrowRelease.h; docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/throw_release_selftest.exe
+add_executable(throw_release_selftest tests/throw_release_selftest.cpp)
+target_include_directories(throw_release_selftest PRIVATE src)
+target_compile_options(throw_release_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(throw_release_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Weapon system: two hands on any weapon, either hand first (TwoHand.h; docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/two_hand_selftest.exe
+add_executable(two_hand_selftest tests/two_hand_selftest.cpp)
+target_include_directories(two_hand_selftest PRIVATE src)
+target_compile_options(two_hand_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(two_hand_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Weapon system: the core, WeaponDef and WeaponState, the shared hand-attach core (Weapon.h, HandAttach.h; docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/weapon_selftest.exe
+add_executable(weapon_selftest tests/weapon_selftest.cpp)
+target_include_directories(weapon_selftest PRIVATE src)
+target_compile_options(weapon_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(weapon_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

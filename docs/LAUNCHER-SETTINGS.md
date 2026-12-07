@@ -82,6 +82,8 @@ These need a setting before the launcher can change them. Most are in
 |---|---|---|---|
 | Jin follows the player's steps | `room_scale.txt` turns it on | off | on or off |
 | His legs step as he follows | `no_room_steps.txt` turns it off | on | on or off |
+| Room scale on the horse: the head stays in a box over the saddle (15 cm ahead, 10 back, 12 to the side; `saddle` in `room_scale.txt`) | `no_saddle_lead.txt` turns it off | on | on or off |
+| Room scale: the head's lead zeroed when he gets on or off the horse (no slide after) | `no_mount_lead_zero.txt` turns it off | on | on or off |
 
 These are in `src/game/RoomFollow.h` and `src/game/NativeStep.h`, and still need a
 setting:
@@ -233,6 +235,7 @@ built: taking the mask off by hand (HEADWEAR.md part 3).
 | Turning: smooth, or snap by a step at each flick ([COMFORT.md](COMFORT.md); also on the Comfort page, which players see) | `turn_mode.txt`: `smooth`, or `snap <degrees>` (optionally `fade`) | smooth | snap 10 to 180 degrees; the launcher offers 30, 45, 60, 90 |
 | Snap fade: a quick fade to black at each snap turn | `snap_fade.txt` turns it on | off | on or off |
 | Vignette: the view's edges darken while the sticks move or turn Jin (also on the Comfort page) | `comfort_vignette.txt`: `off`, `low`, `medium` or `high` (or 0 to 3) | off | off to high |
+| A fight's start: a quick dark-red pulse at the view's edges, the middle clear ([COMBAT-ENTRY-FX.md](COMBAT-ENTRY-FX.md)) | `no_combat_fx.txt` turns it off (the game's own effect is left as it is either way, for now); its numbers in `combat_fx.txt` (development: `ms`, `strength`, `tint`, `rearm`, `inner`, `outer`, `off`) | on, 300 ms, 0.55 | 150 to 1000 ms |
 | The vignette's pipeline (made only when the vignette or the fade is on) | `no_vignette_pipeline.txt` keeps it from being made (the mod writes it after a crash in the driver's shader compiler while making it) | made | |
 
 ## Picture

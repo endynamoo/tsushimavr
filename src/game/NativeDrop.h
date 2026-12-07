@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "game/HandAttach.h"
 #include "game/NativeDraw.h"
 #include "game/NativeSword.h"
 #include "game/WeaponPhysics.h"
@@ -221,6 +222,13 @@ public:
     bool physics() const { return physics_; }
     const weaponphysics::Rigid& rigid() const { return rigid_; }
     bool TakeBounce(weaponphysics::Bounce* out) { return physics_ && rigid_.TakeBounce(out); }
+    // How fast it flies now (cm/s, the world's): for a catch that keeps its speed.
+    void Velocity(float out[3]) const {
+        const float* v = physics_ ? rigid_.velocity() : velocity_;
+        for (int i = 0; i < 3; ++i) {
+            out[i] = active_ && !resting_ ? v[i] : 0.0f;
+        }
+    }
 
     // Turns it point-down as it falls, over `seconds`, leaning by (`leanX`, `leanY`) (a
     // share of straight down). A death's drop, now and then (the owner, 2026-12-03: "fake
@@ -784,6 +792,18 @@ class ForcePull {
 public:
     bool active() const { return active_; }
 
+    // A catch (the weapon system, ThrowRelease.h W4): from where it was caught at its flight's
+    // `velocity`, along a Hermite curve that leaves at that speed and arrives in the hand in
+    // `seconds` (HandAttach.h GlideSeconds), so it never stops in mid-air.
+    bool StartGlide(const float from[16], const float velocity[3], float seconds) {
+        if (!glide_.Start(from, seconds, velocity)) {
+            return false;
+        }
+        gliding_ = true;
+        active_ = true;
+        return true;
+    }
+
     bool Start(const float from[16], float distance, float speed) {
         if (!nativesword::Rigid(from) || !std::isfinite(distance)) {
             return false;
@@ -791,6 +811,7 @@ public:
         std::memcpy(from_, from, sizeof(from_));
         seconds_ = std::fmax(kPullNear, std::fmin(kPullFar, distance)) / ValidPullSpeed(speed);
         time_ = 0.0f;
+        gliding_ = false;
         active_ = true;
         return true;
     }
@@ -799,6 +820,13 @@ public:
     bool Update(float dt, const float hand[16], float out[16]) {
         if (!active_) {
             return false;
+        }
+        if (gliding_) {
+            if (!glide_.Update(dt, hand, out)) {
+                active_ = gliding_ = false;
+                return false;
+            }
+            return true;
         }
         time_ += dt > 0.0f ? dt : 0.0f;
         if (time_ >= seconds_ ||
@@ -814,6 +842,8 @@ private:
     float from_[16] = {};
     float seconds_ = kPullNear / kPullSpeed;
     float time_ = 0.0f;
+    bool gliding_ = false;
+    attach::Blend glide_;
 };
 
 enum class Moved {

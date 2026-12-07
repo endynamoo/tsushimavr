@@ -588,9 +588,9 @@ then try each with `breath`.
 | Word in `mushin_wind.txt` | Default | Range |
 |---|---|---|
 | `off` | on (also without the file) | |
-| `speed <x>` (the game's speed times this at the peak) | 4 | 1 to 20 |
+| `speed <x>` (the game's speed times this at the peak; 4 until 2026-12-07, "tune the visual wind vortexes down just a tiny bit") | 3.5 | 1 to 20 |
 | `least <x>` (the peak's least speed) | 6 | 0 to 100 |
-| `gust <x>` (the gusts' amplitude times this) | 2 | 1 to 10 |
+| `gust <x>` (the gusts' amplitude times this; 2 until 2026-12-07) | 1.6 | 1 to 10 |
 | `rise <s>`, `hold <s>`, `ease <s>` | 0.5, 4, 3 | 0 to 30 |
 | `breath <hex>` (the effect's 64-bit ID) | none | |
 | `mouth <forward> <down>` (cm from the eyes) | 12 9 | 0 to 50 |
@@ -915,6 +915,142 @@ leaves`; as it ends: `Mushin: layers: back to the world's time (the steps seen i
 wind 1350, wind 0, weather 0, cloth 4100, audio 0, audio 0)` (the hooks' calls: a 0 for a real
 layer means that site was not on the game's path).
 
+## The chain's pace: settle, then look and slice (2026-12-07, UNTESTED IN GAME)
+
+The owner, after four dashes in 1.3 s (12:58:25: 16.5 m, then 4.6, 5.0 and 1.7 m, each
+follow-through over 350 cm/s set off the next): "you jump around too fast to even react. It
+should be like you jump, you slice, you give it a second, you look to the next guy, and you slice.
+The slice should make you jump, but the first entry should jump you in after that."
+(`Mushin.h Focus`, `PlanDash`.)
+
+- **The first entry:** the first draw-cut of a focus dashes in (`reach first`, above), as before.
+- **The settle:** once a strike is over (its dash and hit done), no new dash for `settle` s (1.0;
+  0 to 5). Swings meanwhile are the blade's own hits on whoever is in reach.
+- **A new slice:** after the settle the hand must first come under 120 cm/s against his body; the
+  last swing's follow-through and recoil never dash.
+- **The one he looks at:** the next dash goes to the enemy within 25 degrees of the head's gaze and
+  `reach` (8 m), the nearest to the gaze line; only with no one there, the nearest in front.
+
+**Log:** `Mushin: settle: dash refused (N ms left; ...)` or `(the last swing's follow-through:
+...)`, at most twice a second; `Mushin: next target by gaze (A deg off, D m)` or `Mushin: next
+target: fallback nearest in front (...)`.
+
+## The strike's kill effects (after bout 227, UNTESTED IN GAME)
+
+The owner, 2026-12-07: "I didn't notice any difference with dismemberment, gashes, or blood ...
+double check that the code is actually doing something." In bout 227 every kill was a Mushin
+STRIKE (the mod's own dash hit), and its death said "no real hit of the mod's in the last 2 s":
+the own dash hit (RealHit.cpp OwnDashStep, and the standoff's ChainDashTry) never went to
+`ToDismember`, so no dismemberment, no gashes, and the death counted as the game's.
+
+**Now** (`Mushin.h PlanKillEffects`, `RealHit.cpp OwnDashEffects`): every own dash hit that was
+made goes the real hit's way (dismember.txt, gash.txt, the death probe's owner) as a cut along the
+dash at 3000 cm/s or the blade tip's speed if faster: over a firm cut's power, so a killing strike
+may cut a part off (dismember.txt still judges it, and cuts as he dies). **Log**, one line per
+strike: `Mushin: kill effects: dismember <part> asked (power P, H cm up; cut as he dies)|none
+(<why>), gash yes|no (N spot(s)), blood xB; his death is the mod's hit's` (B: blood.txt's body
+factor); the standoff's says `standoff:` or `standoff chain:`. Then the death line should read
+`KILLED by the mod (Mushin's strike, ...)`, and dismember.txt's own lines say whether the part
+came off.
+
+## The first dash and groups (2026-12-07, UNTESTED IN GAME)
+
+The owner, 2026-12-07: "the auto-dash range to the enemy ... the threshold is kind of short right
+now. You kind of expect it to kick off earlier. So go ahead and double it or triple it ... But
+account for enemies that are closely grouped together. This is really only more for the first
+dash in to close the distance." (`Mushin.h PlanDash`.)
+
+- The **first** dash of a focus reaches `reach first` (20 m); the later ones `reach` (8 m). The
+  enemy list is read out to that distance plus 3 m.
+- **An enemy on the way** (within 3 m of the line to the target, met before it; outside the 45
+  degree cone, or he would be the target) is the group's edge: the first dash strikes him instead.
+- **A target beyond `reach` with another enemy within 3 m of him** would land Jin inside the
+  group: the first dash stops 3.5 m short of him with no hit; the draw-cut is spent and the chain
+  re-arms, so the next draw-cut (now within `reach`) is the strike. With `timer` instead of the
+  toggle, the focus ends 1.5 s after it, as after a strike.
+- A long dash is given the pull's time past 8 m (2200 cm/s: 0.55 s more for 20 m) before the
+  hit's 0.45 s and the miss's 0.65 s count (`OwnDash.h SlackMs`): no hit from far away.
+
+**Log:** `Mushin: the first dash (reach first 20.0 m, later 8.0 m): the strike|the strike on the
+group's edge ...|stops short of the group ..., N m away; K other(s) within 3.0 m of him`; for the
+short one `Mushin: DASH (the first, to close the distance) toward X, N m away: it stops 3.5 m short
+of him, outside his group, no hit` and `Mushin: DASH toward X: stopped N m from him after T ms
+(outside his group|its time|he is gone): the next draw-cut strikes`.
+
+## Footing in the focus (2026-12-07, UNTESTED IN GAME)
+
+The owner, 2026-12-07 (bout 226): "Mushin, when I activate motion, it makes the movement very ice
+skatey when it should be better than the default movement. You should have more friction and be
+able to move easier and have more control. If it means ramping the momentum and clamping it so it
+doesn't break the physics in the game, let's do that." The research:
+`build/housekeeping/captures/MUSHIN-GRIP-RESEARCH-2026-12-07.md`. In short: the build of bout 226
+had no move solve (no `solve:` line in its log), so the walk/run's acceleration limit and its turn
+ran on the world's clock while his legs ran at real speed, and the momentum (x1.8) multiplied his
+root motion on top; nothing of the mod's stopped him when the stick was let go.
+
+What is built (`MushinGrip.h`, all in the focus, on foot, out of pairs and the strike's dash):
+
+- **grip** (`grip <x>`, 3): the walk/run move's acceleration limit (the request's `+0x08`, the
+  game's 2250 cm/s^2) times `grip`, at most 30000, in the move solve's hook (`MoveSolveGame.cpp`),
+  only while its dt is on his clock. His velocity follows his run, stop and turn clips that much
+  sooner; the game's capsule sweep and ground still answer every step.
+- **turn** (`turn <x>`, 2): the walk skill's turn spring dt times `turn` on top of his clock, at
+  most 0.05 s: he faces where the stick points twice as fast as a normal run.
+- **stop** (`stop <s>`, 0.08): once the stick is let go after it was pushed (0.3, let go under
+  0.15), his walk/run step (every step when the solve is off) is shortened by `exp(-t/stop)`
+  until the game's step is under 50 cm/s, the stick is pushed again, or 1.5 s: from a 600 cm/s
+  run he stops within about 45 cm instead of the game's slide. A dodge, a jump or a vault is not
+  braked. `stop 0`: the game's slide.
+- **top** (`top <cm/s>`, 900): every step in the focus held to it. The momentum still ramps up
+  smoothly under it (`mushin_layers.txt`'s `momentum <cap> <seconds>`, x1.8 over 3 s) and is
+  lost with the stop (his speed under 50 cm/s).
+
+The stop and the top only ever shorten the game's step (`RoomMove.cpp`, after the stretch), so
+they never move Jin anywhere the game's sweep did not. `grip 1 turn 1 stop 0 top 3000` is the
+footing as before.
+
+**Log**, once a second while he moves in the focus: `Mushin: move: N cm/s (most M; top 900: held
+in H of U updates); stops S (braked B updates, stop 0.08 s); grip x3.0: the walk/run's
+acceleration limit 2250 -> 6750 cm/s^2 in K solves; turns x2.0 in T` (`no walk/run solve on his
+clock (the solve off?)` when the solve did not run). At start: `Mushin: mushin.txt: footing in the
+focus: grip x3.0 ..., turns x2.0, the stop 0.08 s ..., top speed 900 cm/s`.
+
+**In the headset:** in the focus, run and let go of the stick: he stops within about half a metre;
+run and swing the stick 90 degrees: he turns at once, no drift; hold a run for 3 s: the momentum
+builds and the `move` line's `most` stays at or under 900. With the solve off (`solve off` in
+`mushin_layers.txt`) the grip and the turn say "no walk/run solve", the stop and the top still work.
+
+## The hand on the hilt (2026-12-07, UNTESTED IN GAME)
+
+The owner, 2026-12-07: "if I put my hand on the sword while I'm running, because I don't want to
+release and trigger the dive attack, it auto unsheaths the katana, which it shouldn't do. It
+should let me hold it for as long as I want." Two causes in bout 226 (the research above):
+
+- **NativeDraw.h's one-second escape** ("both hands held it at the scabbard for 1000 ms: drawn
+  without the pull", 12:13:26.224) drew a sword both hands only rested on.
+- **The draw-cut read the wrist's speed in the world**, where Jin's running counts: 16 ms later
+  "a draw-cut at 594 cm/s" with the hand still (Jin at 618 cm/s); with an enemy in reach, that is
+  the dash strike. After a strike the chain fired again from his own travel (12:02:56, 1031 and
+  1277 cm/s).
+
+**Now** (`MushinHilt.h`; `NativeDraw.h` `Input::restOnHilt`, set by CameraProbe unless
+`hilt escape`): a hand may rest on the hilt, running or standing, for as long as the player likes:
+no escape draw, and a pull starts a draw only while it moves out along the scabbard (its frame:
+running is no pull) at 30 cm/s or more past the usual 2.7 cm, so the hands' bob or a slow creep
+never draws. Letting go does nothing. Mushin's draw-cut reads the wrist's speed **against Jin's
+root** (both filtered alike, 0.04 s), so running, the dash or a pull is no draw-cut; a swing is.
+`hilt escape` in `mushin.txt` brings the one-second escape draw back.
+
+**Log:** `Mushin: hilt held N s, no draw (relative speed X cm/s at most)` once the hand has rested
+a second, every 5 s while it does, and `...: let go, nothing happens`; `Mushin: DRAW-CUT at N cm/s
+against his body (M in the world): ...`; at start `Mushin: mushin.txt: the hilt: a hand may rest
+on it as long as the player likes; only a pull draws`.
+
+**In the headset:** in the focus, run with the left hand on the scabbard and the right resting on
+the hilt for 5 s or more: no draw, no dash, the `hilt held` lines; let go: nothing. Draw with a
+pull while running: it draws at once; hold the drawn sword still while running: no `DRAW-CUT`;
+swing: the dash.
+
 ## Cutting through guards (`no_guard_cut.txt`)
 
 What the mod's guard model does with a real hit (RealHit.cpp `Meet`), and what changed:
@@ -952,7 +1088,9 @@ on any line:
 | `resolve at <hex>` (Jin's offset of Resolve) | `43A4` (the game's, when its code matched) | 1 to FFFF |
 | `resolve int` (Resolve is an int32 there) | a float | |
 | `resolve probe` (log what a heal changes) | off | |
-| `reach <m>` (the dash) | 8 | 1 to 20 |
+| `reach <m>` (the later dashes of a focus) | 8 | 1 to 20 |
+| `settle <s>` (after each strike of the chain, no new dash this long) | 1 | 0 to 5 |
+| `reach first <m>` (the first dash of a focus, to close the distance; below "The first dash") | 20 | 1 to 30 |
 | `nodash` (the strike is the player's own hit at that damage) | the dash | |
 | `strike own` / `strike dive` / `strike x` (the mod's own pull and hit; or the game's move: the dive, or X, as until bout 220) | `own` | |
 | `dive key <hex>` (the ability the dive asks) | `C35806AF2D079700` | not 0 |
@@ -963,6 +1101,11 @@ on any line:
 | `lightning every <n>` (which dash strikes may) | 3 | 1 to 20 |
 | `storm ...`, `bolts ...` (the storm, below "The storm") | on | |
 | `night ...` (the night, below "The night") | on | |
+| `grip <x>` (the walk/run's acceleration limit in the focus, below "Footing") | 3 | 1 to 8 |
+| `turn <x>` (his turn in the focus, on top of his clock) | 2 | 1 to 4 |
+| `stop <s>` (the quick stop once the stick is let go; 0: the game's slide) | 0.08 | 0 to 1 |
+| `top <cm/s>` (his fastest step in the focus) | 900 | 300 to 3000 |
+| `hilt escape` (both hands resting on the hilt a second draw it, as before 2026-12-07) | off | |
 
 ## Resolve: found statically (2026-12-06), not seen in the game yet
 

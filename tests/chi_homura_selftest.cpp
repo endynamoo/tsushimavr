@@ -1,6 +1,8 @@
-// Offline checks for Chi-Homura (src/game/ChiHomura.h): chi_homura.txt, the pose and the click,
+// Offline checks for Chi-Homura (src/game/ChiHomura.h): chi_homura.txt, the weapon's class, the
+// pose (the owner's sheathed gesture with generous reach) and the click,
 // the refusals and their order, the burn's clock and its ends, the drain's arithmetic, the
-// blade's points, the one-shots' timing, the probe's sorting and memory, and the library search.
+// blade's points, the one-shots' timing, the probe's sorting and memory, the library's names,
+// the picks by name and the cycle, and the library search.
 //
 //   build\bin\chi_homura_selftest.exe
 
@@ -79,15 +81,89 @@ void TestSettings() {
                                                                        Near(s.probeRadius, 1200.0f));
     s = Parse(true, "probe probe radius 2");
     Check("settings: probe and its radius", s.probe && Near(s.probeRadius, 200.0f));
+    s = Parse(false, "");
+    Check("settings: no list, no cycle by default", !s.list && !s.cycle && s.cycleFrom == -1);
+    s = Parse(true, "list cycle");
+    Check("settings: list and cycle", s.list && s.cycle && s.cycleFrom == -1);
+    s = Parse(true, "cycle 40 time 30");
+    Check("settings: cycle from 40, the next word still read",
+          s.cycle && s.cycleFrom == 40 && s.timeMs == 30000);
+    s = Parse(true, "cycle 2.5");
+    Check("settings: cycle with no whole number", s.cycle && s.cycleFrom == -1);
+}
+
+// The owner's gesture: the katana sheathed, both grips pressed on or near it.
+Grips Sheathed() {
+    Grips g;
+    g.known = true;
+    g.inScabbard = true;
+    g.grip[0] = g.grip[1] = true;
+    g.reach[0] = 5.0f;
+    g.reach[1] = 4.0f;
+    return g;
 }
 
 void TestPose() {
-    Check("pose: scabbard and hilt, sheathed", PoseHeld(true, true, false, true));
-    Check("pose: scabbard and the drawn sword", PoseHeld(true, false, true, true));
-    Check("pose: no scabbard", !PoseHeld(false, true, true, true));
-    Check("pose: no hilt, nothing drawn", !PoseHeld(true, false, false, true));
-    Check("pose: the katana in the left hand is not it", !PoseHeld(true, true, true, false));
+    Check("class: the katana is of the katana class", IsKatanaClass(kKatanaClass));
+    Check("class: the tanto and nothing are not", !IsKatanaClass(kTantoClass) &&
+                                                      !IsKatanaClass(kNoWeapon));
+    Grips g = Sheathed();
+    Check("pose: sheathed, both grips near", PoseOf(g) == Pose::Held);
+    g.reach[0] = 55.0f;  // a floating scabbard, well away from the hand
+    g.reach[1] = 30.0f;
+    Check("pose: sheathed, generous reach (a floating scabbard)", PoseOf(g) == Pose::Held);
+    g.reach[0] = -1.0f;  // nothing can be taken from it: its distance is not known
+    Check("pose: sheathed, the scabbard's distance not known: the left grip is enough",
+          PoseOf(g) == Pose::Held);
+    g = Sheathed();
+    g.grip[0] = false;
+    g.hold[0] = true;  // held from before, the grip read as let go this image
+    g.grip[1] = false;
+    g.hold[1] = true;
+    Check("pose: sheathed, held by both grips", PoseOf(g) == Pose::Held);
+    g = Sheathed();
+    g.reach[0] = 61.0f;
+    Check("pose: sheathed, the left hand too far", PoseOf(g) == Pose::NoScabbard);
+    g = Sheathed();
+    g.grip[0] = false;
+    Check("pose: sheathed, no left grip", PoseOf(g) == Pose::NoScabbard);
+    g = Sheathed();
+    g.reach[1] = 36.0f;
+    Check("pose: sheathed, the right hand too far", PoseOf(g) == Pose::NoHilt);
+    g.reach[1] = -1.0f;
+    Check("pose: sheathed, the right hand's distance not known", PoseOf(g) == Pose::NoHilt);
+    g = Sheathed();
+    g.grip[1] = false;
+    Check("pose: sheathed, no right grip", PoseOf(g) == Pose::NoHilt);
+    g = Sheathed();
+    g.weapon = kTantoClass;
+    Check("pose: not of the katana class", PoseOf(g) == Pose::NotKatana);
+    g = Sheathed();
+    g.katanaRight = false;
+    Check("pose: the katana in the left hand (dual wield)", PoseOf(g) == Pose::LeftHanded);
+    g = Sheathed();
+    g.known = false;
+    Check("pose: the sword not known", PoseOf(g) == Pose::Unknown);
+    // Drawn: as before, the left grip holds the scabbard and the sword is in the hand.
+    g = Grips{};
+    g.known = true;
+    g.held = true;
+    g.hold[0] = true;
+    g.grip[0] = g.grip[1] = true;
+    g.reach[0] = 2.0f;
+    Check("pose: drawn, the scabbard held", PoseOf(g) == Pose::Held);
+    g.hold[0] = false;
+    Check("pose: drawn, the left grip only near the scabbard is not it (as before)",
+          PoseOf(g) == Pose::NoScabbard);
+    g = Sheathed();
+    g.inScabbard = false;
+    Check("pose: dropped, neither sheathed nor held", PoseOf(g) == Pose::NotSheathed);
+    Check("pose: every reason has a name",
+          std::strcmp(PoseName(Pose::NotSheathed), "?") != 0 &&
+              std::strcmp(PoseName(Pose::NoHilt), "?") != 0);
     Check("click: taken with the pose", TakesClick(true, true));
+    Check("click: cycle while it burns takes any tap", TakesClick(true, false, true));
+    Check("click: cycle, but off", !TakesClick(false, false, true));
     Check("click: off, never", !TakesClick(false, true));
     Check("click: no pose, the crouch's", !TakesClick(true, false));
 }
@@ -159,6 +235,18 @@ void TestGate() {
           burn.Check(Ready(w.now + 1000), s, &left) == Refuse::Cooldown &&
               left == s.cooldownMs - 1000);
     Check("gate: after the cooldown", burn.Check(Ready(w.now + s.cooldownMs), s) == Refuse::None);
+    Settings cycle = s;
+    cycle.cycle = true;
+    Check("gate: cycle has no cooldown", burn.Check(Ready(w.now + 10), cycle) == Refuse::None);
+    burn.Start(w.now + 10, false);
+    burn.Extend(w.now + 5000);
+    Watch c;
+    c.known = true;
+    c.sheathed = true;
+    c.now = w.now + 10 + s.timeMs;
+    Check("burn: cycle's tap starts the clock again", burn.Update(c, s) == End::None);
+    c.now = w.now + 5000 + s.timeMs;
+    Check("burn: and it ends a full time after the tap", burn.Update(c, s) == End::Time);
 }
 
 void TestBurn() {
@@ -171,11 +259,21 @@ void TestBurn() {
         w.now = 200;
         w.sheathed = true;
         Check("burn: sheathed at the start does not end it", burn.Update(w, s) == End::None);
+        w.now = 250;
+        w.sheathed = false;  // the hand on the hilt, the blade sliding in the scabbard
+        Check("burn: sliding in the scabbard is not a draw",
+              burn.Update(w, s) == End::None && !burn.drawnSeen());
+        w.now = 260;
+        w.sheathed = true;  // bout 227: the watchdog snapped it back to sheathed
+        Check("burn: sheathed again before any draw does not end it (bout 227)",
+              burn.Update(w, s) == End::None && burn.active());
         w.now = 300;
         w.sheathed = false;
+        w.drawn = true;
         Check("burn: drawn", burn.Update(w, s) == End::None && burn.drawnSeen());
         w.now = 400;
         w.sheathed = true;
+        w.drawn = false;
         Check("burn: sheathed after the draw ends it", burn.Update(w, s) == End::Sheathed &&
                                                            !burn.active() && burn.endedAt() == 400);
         Check("burn: over, nothing more", burn.Update(w, s) == End::None);
@@ -279,6 +377,48 @@ void TestProbe() {
                                         !seen.First(0xFFFFFFull, Seen::OnJin));
 }
 
+void TestNames() {
+    char out[64];
+    const char path[] = "fx/legends/fireblade_loop.pfx\0garbage";
+    Check("name: a path", LooksLikeName(path, sizeof(path), out, sizeof(out)) &&
+                              std::strcmp(out, "fx/legends/fireblade_loop.pfx") == 0);
+    const char word[] = "Ember\0";
+    Check("name: a word", LooksLikeName(word, sizeof(word), out, sizeof(out)));
+    const char shortName[] = "fx\0";
+    Check("name: too short", !LooksLikeName(shortName, sizeof(shortName), out, sizeof(out)));
+    const char digits[] = "1234567\0";
+    Check("name: digits are no name", !LooksLikeName(digits, sizeof(digits), out, sizeof(out)));
+    const unsigned char pointer[] = {0x10, 0x7A, 0x4F, 0x04, 0x05, 0, 0, 0};
+    Check("name: a pointer's bytes are none",
+          !LooksLikeName(reinterpret_cast<const char*>(pointer), sizeof(pointer), out, sizeof(out)));
+    const char open[] = {'f', 'i', 'r', 'e', '_', 'x'};
+    Check("name: no end within the bytes", !LooksLikeName(open, sizeof(open), out, sizeof(out)));
+    const char space[] = " fire\0";
+    Check("name: never starts with a space", !LooksLikeName(space, sizeof(space), out, sizeof(out)));
+    char tiny[4];
+    Check("name: never past the out", !LooksLikeName(word, sizeof(word), tiny, sizeof(tiny)));
+
+    Check("pick: the Legends fire blade",
+          NameScore("fx/legends/FireBladeLegends_loop", Place::Blade) == 7);
+    Check("pick: a burning sword", NameScore("weapon_sword_burning", Place::Blade) == 4);
+    Check("pick: a camp fire is no blade", NameScore("env/campfire_small", Place::Blade) == 0);
+    Check("pick: a fire blade's impact ranks lower",
+          NameScore("fireblade_impact", Place::Blade) < NameScore("fireblade_trail", Place::Blade));
+    Check("pick: a fire aura", NameScore("char_fire_aura", Place::Aura) == 5);
+    Check("pick: embers on the body", NameScore("hero_body_embers", Place::Aura) == 3);
+    Check("pick: a fire blade is no aura", NameScore("fireblade_loop", Place::Aura) == 0);
+    Check("pick: the vampire sword's leech", NameScore("ability_vamp_leech_beam", Place::Drain) == 5);
+    Check("pick: Spirit Pull", NameScore("spirit_pull_legends", Place::Drain) == 5);
+    Check("pick: nothing in no name", NameScore("", Place::Blade) == 0 &&
+                                          NameScore(nullptr, Place::Drain) == 0);
+    Check("pick: every place has a name", std::strcmp(PlaceName(Place::Drain), "?") != 0);
+
+    Check("cycle: the first", CycleNext(-1, 328) == 0);
+    Check("cycle: the next", CycleNext(5, 328) == 6);
+    Check("cycle: round again", CycleNext(327, 328) == 0);
+    Check("cycle: an empty library", CycleNext(-1, 0) == -1 && CycleNext(3, 0) == -1);
+}
+
 void TestLibrary() {
     // 16-byte rows, the ID first, sorted as signed numbers (negative IDs first).
     const uint64_t rows[] = {0xBEC8C1DA3C341B99ull, 0, 0xE21FBA0B9378E526ull, 0,
@@ -303,6 +443,7 @@ int main() {
     TestDrain();
     TestPlaces();
     TestProbe();
+    TestNames();
     TestLibrary();
     std::printf("chi_homura_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

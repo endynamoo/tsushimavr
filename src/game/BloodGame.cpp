@@ -225,6 +225,10 @@ void SetFile(bool exists, const std::string& text) {
     Log("%s: %s%s", kName, words, exists ? " (blood.txt)" : " (no blood.txt: the defaults)");
 }
 
+float BodyAmount() {
+    return g_body.load(std::memory_order_relaxed);
+}
+
 float BladeAmount() {
     return g_blade.load(std::memory_order_relaxed);
 }

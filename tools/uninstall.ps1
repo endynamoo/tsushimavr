@@ -88,25 +88,25 @@ $names = @(
     'no_ground_rays.txt', 'no_blade_stick.txt', 'weapon_physics.txt', 'no_highlight.txt', 'bow_bend.txt', 'eye_tag.txt', 'controller_overlay.txt', 'launcher_dev.txt', 'no_heavy_swing.txt', 'no_arrow_assist.txt', 'no_gadget_meshes.txt', 'no_sword_hold.txt',
     'no_sword_turn.txt', 'sword_curve.txt', 'real_hits.txt', 'physical_blocks.txt',
     'no_block_effects.txt', 'window_sparks.txt', 'enemy_guards.txt', 'physical_sword.txt',
-    'no_sword_body.txt', 'blade_wipe.txt', 'tanto.txt', 'tanto_probe.txt', 'movement_probe.txt', 'grab_prefer.txt', 'grab_system.txt', 'scabbard.txt', 'dual_wield.txt',
+    'no_sword_body.txt', 'blade_wipe.txt', 'tanto.txt', 'tanto_probe.txt', 'movement_probe.txt', 'grab_prefer.txt', 'grab_system.txt', 'scabbard.txt', 'dual_wield.txt', 'no_throw_release.txt', 'no_weapon_grip.txt', 'no_two_hand.txt', 'no_sheathe_guard.txt', 'no_weapon_pull.txt',
     'sparks.txt',
     'anchors.txt', 'no_rein_anchors.txt', 'no_reins_follow_hands.txt',
     'hand_touch.txt', 'self_touch.txt', 'open_hand.txt', 'fingers.txt',
     'no_touch_haptics.txt', 'haptics.txt', 'no_jin_arms.txt', 'no_body_follow.txt', 'no_leg_follow.txt',
     'no_body_turn.txt', 'no_walk_turn.txt', 'no_reach_buffer.txt', 'show_head.txt',
     'eye_offset.txt', 'hand_offset.txt', 'elbow_lift.txt', 'room_scale.txt',
-    'no_room_steps.txt', 'no_upright.txt', 'no_riding_upright.txt', 'no_horse_back.txt',
+    'no_room_steps.txt', 'no_saddle_lead.txt', 'no_mount_lead_zero.txt', 'no_upright.txt', 'no_riding_upright.txt', 'no_horse_back.txt',
     'no_climb_release.txt', 'no_roll_release.txt', 'no_thatch_hop.txt', 'stereo_on.txt',
     'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt', 'steady_render.txt', 'no_steady_render.txt', 'keep_tutorial_freeze.txt', 'more_attackers.txt',
     'more_enemies.txt', 'intro_horde.txt', 'recoil.txt', 'vr_bow.txt', 'quiver_mesh.txt', 'standoffs.txt', 'mushin.txt', 'mushin_wind.txt', 'mushin_layers.txt', 'kage_kubi.txt', 'iai.txt', 'no_guard_cut.txt', 'bow_grips.txt', 'bow_nock.txt', 'game_parry.txt', 'chi_homura.txt',
     'damage_by_hit.txt', 'damage_power.txt', 'dismember.txt', 'death_anims.txt', 'death_probe.txt', 'blood.txt', 'gash.txt', 'finishers.txt', 'finisher_old_feel.txt', 'combat_pace.txt', 'animal_hits.txt', 'prop_hits.txt',
     'arrow_deflect.txt', 'infinite_arrows.txt', 'infinite_resolve.txt', 'torso_gadgets.txt', 'dismount_draw.txt',
-    'horse_sword.txt', 'hud.txt', 'no_floating_ui.txt', 'floating_screen.txt', 'no_hud_split.txt', 'no_clean_world.txt', 'hud_trace.txt', 'no_cutscene_pov.txt', 'cutscene_pov.txt', 'cutscene_arms.txt', 'cutscene_skip.txt', 'title_scene.txt', 'systemic_dump.txt', 'jin_buffs.txt', 'cutscene_skip_muted.txt', 'skip_seek.txt', 'skip_probe.txt', 'main_menu.txt', 'auto_continue.txt', 'boot_menu.txt', 'skip_splash.txt', 'skip_candidate.txt', 'sound_probe.txt', 'mushin_sound.txt', 'sound_block.txt', 'occupation_dump.txt', 'crunch_occupy.txt', 'title_background.txt',
+    'horse_sword.txt', 'hud.txt', 'no_floating_ui.txt', 'floating_screen.txt', 'no_hud_split.txt', 'no_clean_world.txt', 'hud_trace.txt', 'no_cutscene_pov.txt', 'cutscene_pov.txt', 'cutscene_arms.txt', 'cutscene_skip.txt', 'title_scene.txt', 'systemic_dump.txt', 'jin_buffs.txt', 'legends_enemies.txt', 'cutscene_skip_muted.txt', 'skip_seek.txt', 'skip_probe.txt', 'main_menu.txt', 'auto_continue.txt', 'boot_menu.txt', 'skip_splash.txt', 'skip_candidate.txt', 'sound_probe.txt', 'mushin_sound.txt', 'sound_block.txt', 'occupation_dump.txt', 'crunch_occupy.txt', 'title_background.txt',
     # auto calibration (docs/AUTO-CALIBRATION.md): the switch, the launcher's request, the
     # reach scale and the record (its backups are *.before_calibration, below)
     'auto_calibrate.txt', 'calibrate_now.txt', 'reach.txt', 'calibration.ini',
-    'no_calibration_prompt.txt', 'calibrated_this_start.txt', 'handover_early.txt', 'handover_late.txt', 'rein_bisect.txt', 'rein_attach_probe.txt',
-    'turn_mode.txt', 'snap_fade.txt', 'comfort_vignette.txt',
+    'no_calibration_prompt.txt', 'calibrated_this_start.txt', 'handover_early.txt', 'handover_late.txt', 'rein_bisect.txt', 'rein_attach_probe.txt', 'rein_rope_probe.txt',
+    'turn_mode.txt', 'snap_fade.txt', 'comfort_vignette.txt', 'no_combat_fx.txt', 'combat_fx.txt',
     # Jin's head parts in the view only (docs/HEADWEAR.md)
     'hide_hair.txt', 'hide_mask.txt', 'hide_helmet.txt', 'headwear.txt', 'headwear_probe.txt',
     # the VR menu (docs/VR-MENU.md)
@@ -133,10 +133,10 @@ $names = @(
     'ride_steer.txt', 'draw_trace.txt', 'native_stereo.txt', 'game_depth.txt', 'standoff_probe.txt', 'reins.txt', 'no_rein_mount.txt', 'rein_mount.txt', 'gadget_probe.txt', 'fake_guard.txt', 'fake_events.txt', 'pair_trace.txt', 'enemy_dodge.txt', 'guard_window_block.txt', 'wave_trace.txt', 'dxbc_shaders.txt', 'anchor_bubble.txt', 'enemy_defend.txt', 'enemy_block_anim.txt', 'kage_kill_anim.txt',
     'blade_layers.txt',
     # diagnostics of the launcher's Debug tab (docs/DEBUG-TOOLS.md), and what they record
-    'combat_trace.txt', 'miss_mark.txt', 'sync_marks.txt', 'enemy_census.txt', 'jin_states.txt',
+    'combat_trace.txt', 'miss_mark.txt', 'sync_marks.txt', 'enemy_census.txt', 'jin_states.txt', 'combat_fx_probe.txt',
     'hit_snaps.bin', 'state_snaps.bin', 'death_trace.csv', 'recording.txt'
 )
-$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log', 'hud_trace_*.log', 'occupation_dump_*.log', 'occupation_dump_*.csv', 'systemic_dump_*.log', 'systemic_tasks_*.csv', '*.before_calibration')
+$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log', 'hud_trace_*.log', 'combat_fx_probe_*.log', 'occupation_dump_*.log', 'occupation_dump_*.csv', 'systemic_dump_*.log', 'systemic_tasks_*.csv', '*.before_calibration')
 $removed = 0
 foreach ($name in $names) {
     $path = Join-Path $GameDir $name

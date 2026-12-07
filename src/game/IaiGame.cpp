@@ -11,6 +11,7 @@
 #include "common/Log.h"
 #include "debug/AllFoes.h"
 #include "debug/DebugTools.h"
+#include "game/BlockHit.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/KageKubiGame.h"
@@ -33,7 +34,11 @@ Settings g_settings;
 bool g_logged = false;
 Strike g_strike;          // under g_lock
 bool g_strikeWaiting = false;
+Cooldown g_cooldown;      // under g_lock: Drive spends it, StrikeOver may give it back
 std::atomic<int> g_flashes{0};
+std::atomic<int> g_counters{0};
+std::atomic<int> g_landed{0};
+std::atomic<int> g_fallbacks{0};
 std::atomic<int> g_kills{0};
 
 // The drawing wrist's speed against Jin (model space), from the pose job's images.
@@ -85,14 +90,33 @@ void LogSettings(const Settings& s, bool exists) {
     } else {
         std::snprintf(cost, sizeof(cost), "no Resolve");
     }
+    char fallback[96];
+    if (s.fallback == Fallback::Own) {
+        std::snprintf(fallback, sizeof(fallback),
+                      "the mod's own hit (%.1fx the weapon's) if he is within %.1f m", s.damage,
+                      kBladeReach / 100.0f);
+    } else {
+        std::snprintf(fallback, sizeof(fallback), "nothing (fallback none)");
+    }
     Log("%s: iai.txt%s: Iai Flash ON: a draw whose hand leaves the scabbard at %.0f cm/s or more "
-        "and %.0f deg or more across the draw line strikes the nearest enemy in front within "
-        "%.1f m (%.1f m from %.0f cm/s: the mod's own dash) at %.1fx the weapon's (PERFECT: "
-        "%.0f cm/s, %.0f deg across, within %.0f deg of the gaze: %.1fx); the world x%.2f for "
-        "%.2f s; cooldown %.1f s, %s; inside Mushin or a standoff it is their draw-cut",
-        kName, exists ? "" : " (none: the defaults)", s.speed, s.across, s.reach / 100.0f,
-        s.dash / 100.0f, s.strong, s.damage, s.strong, kPerfectAcross, s.aim, s.perfect, s.slow,
-        s.hitchMs / 1000.0, s.cooldownMs / 1000.0, cost);
+        "and %.0f deg or more across the draw line asks the game's perfect-parry counter "
+        "(%016llX, reasons 123 then 117) at the nearest enemy in front within %.1f m, at the "
+        "world's own speed (no dash, no pull, no hitch)%s; if the game starts nothing: %s; "
+        "cooldown %.1f s (given back if nothing happened), %s%s",
+        kName, exists ? "" : " (none: the defaults)", s.speed, s.across,
+        static_cast<unsigned long long>(s.key), s.reach / 100.0f,
+        s.kill ? "; `kill`: his health lowered so that it kills, unless he is a brute" : "",
+        fallback, s.cooldownMs / 1000.0, cost, s.probe ? "; `probe` on" : "");
+    if (s.badKey) {
+        Log("%s: iai.txt: `key` needs a hex number that is not 0: the default %016llX kept", kName,
+            static_cast<unsigned long long>(kCounterAsk));
+    }
+    if (s.removed) {
+        char words[96];
+        DescribeRemoved(s.removed, words, sizeof(words));
+        Log("%s: iai.txt: ignored (words of the first Iai Flash, which had a dash and a hitch): %s",
+            kName, words);
+    }
 }
 
 }  // namespace
@@ -119,7 +143,6 @@ Settings Current() {
 void Drive(uintptr_t base, const DrawFeed& feed) {
     static ExitWatch watch;
     static WristSpeed wrist;
-    static Cooldown cooldown;
     static int lastSide = -1;
     const uint64_t now = GetTickCount64();
     const Settings s = Current();
@@ -166,12 +189,17 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
     g.scene = clockslot::CutsceneNow(now) || clockslot::MenuNow(now);
     g.riding = feed.riding;
     g.busy = realhit::Finishing() || kagekubi::Running() || realhit::MushinStrikeBusy();
+    g.window = blockhit::CounterWindow();
     float resolve = 0.0f;
     const bool infinite = infiniteresolve::On();
     g.resolveKnown = !infinite && s.cost > 0.0f && mushin::ReadJinResolve(base, &resolve);
     g.resolve = resolve;
     uint64_t left = 0;
-    const Gate gate = cooldown.Check(g, s, &left);
+    Gate gate = Gate::Strike;
+    {
+        std::lock_guard lock(g_lock);
+        gate = g_cooldown.Check(g, s, &left);
+    }
     if (gate == Gate::Mushin || gate == Gate::Standoff) {
         Log("%s: the draw by %s (%s) is a flash's, but %s", kName, hand, words, GateName(gate));
         return;
@@ -192,10 +220,10 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
         Log("%s: not a flash by %s: %s, but %s", kName, hand, words, GateName(gate));
         return;
     }
-    // The nearest enemy in front within its reach: alive and up, on the flat (Mushin's census).
-    const float reach = ReachOf(exit.speed, s);
+    // The nearest enemy in front within reach, one who is attacking first: alive and up, on the
+    // flat (Mushin's census).
     static debugtools::NearFoe listed[kMostFoes];
-    static mushin::Foe foes[kMostFoes];
+    static Foe foes[kMostFoes];
     static uintptr_t who[kMostFoes];
     debugtools::FoeCount counted;
     const int listedCount =
@@ -206,33 +234,31 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
         if (!realhit::StrikableNow(listed[i].who)) continue;
         foes[n].dx = listed[i].dx;
         foes[n].dy = listed[i].dy;
+        foes[n].attacking = listed[i].attacking;
         who[n++] = listed[i].who;
     }
     float gaze = 0.0f;
     const bool gazeKnown = realhit::Gaze(&gaze);
     float apart = 0.0f;
-    const int pick = mushin::PickDashTarget(foes, n, gazeKnown, gaze, reach, &apart);
+    const int pick = PickTarget(foes, n, gazeKnown, gaze, s.reach, &apart);
     if (pick < 0 || !who[pick]) {
         Log("%s: not a flash by %s: %s: no enemy within %.1f m in front (%d near, %d alive on "
-            "the flat%s): a plain draw",
-            kName, hand, words, reach / 100.0f, counted.listed, n,
+            "the flat%s): a plain draw, no cooldown spent",
+            kName, hand, words, s.reach / 100.0f, counted.listed, n,
             gazeKnown ? "" : "; the gaze not known: any way");
         return;
     }
-    const float aim = AimDeg(foes[pick].dx, foes[pick].dy, gazeKnown, gaze);
-    const bool perfect = Perfect(exit.speed, exit.across, aim, s);
     Strike strike;
     strike.target = who[pick];
     strike.at = now;
     strike.side = feed.side;
     strike.reverse = feed.reverse;
-    strike.perfect = perfect;
+    strike.attacking = foes[pick].attacking;
     strike.speed = exit.speed;
     strike.across = exit.across;
-    strike.aim = aim;
+    strike.aim = AimDeg(foes[pick].dx, foes[pick].dy, gazeKnown, gaze);
     strike.apart = apart;
-    strike.times = TimesOf(perfect, s);
-    cooldown.Struck(now);
+    strike.settings = s;
     char cost[96] = "free (cost 0)";
     if (infinite && s.cost > 0.0f) {
         std::snprintf(cost, sizeof(cost), "free (infinite_resolve.txt)");
@@ -247,18 +273,17 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
     }
     {
         std::lock_guard lock(g_lock);
+        g_cooldown.Struck(now);
         g_strike = strike;
         g_strikeWaiting = true;
     }
-    clockslot::WantHitch(now, s.hitchMs, s.slow);
-    xr::CuePulse(1.0f, perfect ? 110u : 70u);  // sharp, both hands: the flash
+    xr::CuePulse(1.0f, 70u);  // sharp, both hands: the flash
     g_flashes.fetch_add(1, std::memory_order_relaxed);
-    Log("%s: FLASH by %s: %s, on %llX %.1f m (%.0f deg off the gaze%s): %s%.1fx the weapon's; "
-        "the world x%.2f for %.2f s; the mod's own %s; cooldown %.1f s, %s",
-        kName, hand, words, static_cast<unsigned long long>(strike.target), apart / 100.0f, aim,
-        gazeKnown ? "" : ", the gaze not known", perfect ? "PERFECT, " : "", strike.times, s.slow,
-        s.hitchMs / 1000.0, apart > mushin::kOwnDashArrive ? "dash and hit" : "hit (in reach)",
-        s.cooldownMs / 1000.0, cost);
+    Log("%s: FLASH by %s: %s, on %llX %.1f m (%.0f deg off the gaze%s%s): the game's "
+        "perfect-parry counter asked at him, at the world's own speed; cooldown %.1f s, %s",
+        kName, hand, words, static_cast<unsigned long long>(strike.target), apart / 100.0f,
+        strike.aim, gazeKnown ? "" : ", the gaze not known",
+        strike.attacking ? ", his attack coming" : "", s.cooldownMs / 1000.0, cost);
 }
 
 bool TakeStrike(Strike* out) {
@@ -269,9 +294,21 @@ bool TakeStrike(Strike* out) {
     return true;
 }
 
-void StrikeOver(bool hit, bool killed) {
-    if (hit && killed) g_kills.fetch_add(1, std::memory_order_relaxed);
-    Log("%s: %d flash(es) this start, %d kill(s)", kName, g_flashes.load(std::memory_order_relaxed),
+void StrikeOver(uint64_t at, Route route, bool landed, bool killed) {
+    bool refunded = false;
+    if (!KeepsCooldown(route)) {
+        std::lock_guard lock(g_lock);
+        refunded = g_cooldown.Refund(at);
+    }
+    if (route == Route::Counter) g_counters.fetch_add(1, std::memory_order_relaxed);
+    if (route == Route::Counter && landed) g_landed.fetch_add(1, std::memory_order_relaxed);
+    if (route == Route::Fallback) g_fallbacks.fetch_add(1, std::memory_order_relaxed);
+    if (landed && killed) g_kills.fetch_add(1, std::memory_order_relaxed);
+    Log("%s: %s%s; %d flash(es) this start: %d counter(s) started, %d landed, %d fallback hit(s), "
+        "%d kill(s)",
+        kName, RouteName(route), refunded ? " (the cooldown given back)" : "",
+        g_flashes.load(std::memory_order_relaxed), g_counters.load(std::memory_order_relaxed),
+        g_landed.load(std::memory_order_relaxed), g_fallbacks.load(std::memory_order_relaxed),
         g_kills.load(std::memory_order_relaxed));
 }
 

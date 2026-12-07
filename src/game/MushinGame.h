@@ -40,7 +40,12 @@ struct Hands {
     bool scabbard = false;   // the left grip holds the scabbard
     bool click = false;      // L3 down
     float stickUp = 0.0f;    // the left stick's push up
-    float handSpeed = 0.0f;  // the right wrist, cm/s
+    float handSpeed = 0.0f;  // the right wrist, cm/s, in the world
+    // The right wrist against Jin's root (MushinHilt.h BodyHandSpeed), cm/s; over 1e8: not known.
+    // The draw-cut's speed: his running, a dash or a pull is no draw-cut (bout 226).
+    float bodySpeed = 1.0e9f;
+    bool handle = false;     // the right hand holds the hilt
+    bool drawing = false;    // drawing, sliding out or drawn (not resting on the hilt)
 };
 
 // The pose job, each image (CameraProbe.cpp DriveDraw, after standoff::Drive): the kick, the
@@ -74,6 +79,9 @@ StrikeMove StrikeMoveNow();
 void NoteStrike(uintptr_t target, bool toGame);
 // RealHit's camera update: the enemy the pose job's draw-cut chose for the dash, once, or 0.
 uintptr_t TakeDashTarget();
+// RealHit's camera update, with the target just taken: the first dash stops this many cm short of
+// him, with no hit (Mushin.h PlanDash, a group beyond `reach`), or 0: the strike as before.
+float DashStopShort();
 // Any thread: the strike's move is the game's dive (mushin.txt "strike dive"; the default since
 // bout 220 is the mod's own hit, "strike own"); and the ability it asks (Mushin.h kDiveAsk, or
 // "dive key <hex>").
@@ -86,6 +94,21 @@ void NoteStruck(uintptr_t target, bool kills);
 // Any thread: how much slower than normal Jin's moves play now (Mushin.h MoveStretch): 1 out of
 // the focus and while he keeps his real speed in it.
 float MoveStretchNow();
+
+// Any thread: his footing in the focus, mushin.txt's "grip", "turn", "stop" and "top"
+// (MushinGrip.h; docs/MUSHIN.md "Footing and the hilt"). The move solve's hooks take the grip
+// and the turn (MoveSolveGame.cpp).
+mushingrip::Tuning MoveTuningNow();
+// Any thread: NativeDraw's escape draw (both hands on the hilt 1 s, no pull) is on (mushin.txt
+// "hilt escape"; off by default since 2026-12-07: a hand may rest on the hilt as long as the
+// player likes, and only a pull draws).
+bool HiltEscapeDraw();
+// The move's hook (RoomMove.cpp), each of Jin's updates, after the stretch: `step` (cm, X and Y)
+// is shortened in place by the quick stop and held to the top speed while `on` (Mushin's travel
+// in the focus: on foot, out of pairs and the strike's dash). `stick` the left stick, 0 to 1
+// (negative: not known); `footing`: the step is his walk/run's (the solve's walk and default
+// moves, or every step when the solve is off). Logs "Mushin: move: ..." once a second.
+void FootingStep(float step[2], float dt, float stick, bool on, bool footing);
 
 // The game's thread (cutsceneskip::NoteImage), each image, after the focus slot was set:
 // `focusScale` is what the slot holds for Mushin (1: no focus, or the standoff's). Jin gets the

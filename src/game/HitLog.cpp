@@ -15,6 +15,7 @@
 #include "game/BlockHit.h"
 #include "game/ChiHomuraGame.h"
 #include "game/Broken.h"
+#include "game/LegendsEnemiesGame.h"
 #include "game/MoreEnemies.h"
 #include "game/RealHit.h"
 #include "xr/HeadTracking.h"
@@ -235,6 +236,9 @@ void Route(const safetyhook::Context& ctx, char* text, size_t size) {
 void OnDamage(safetyhook::Context& ctx) {
     const uintptr_t target = ctx.rcx;
     const uintptr_t hit = ctx.rdx;
+    // legends_enemies.txt: a killing blow on a swapped enemy gives him his own archetype back
+    // first, so the game counts the story's kill (LegendsEnemiesGame.h).
+    legends::OnDamage(target, hit);
     // intro_horde.txt: in a big story battle the Mongols' hits on samurai allies do more
     // damage, so the allies fall over the fight (MoreEnemies.cpp HordeHit).
     enemies::HordeHit(target, hit);

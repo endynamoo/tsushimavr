@@ -21,9 +21,17 @@ effects are data in the archives: no effect ID for them is in the code.
 
 ## How it plays
 
-1. **The pose**: the left grip holds the scabbard and the right grip holds the katana's hilt,
-   sheathed or drawn (NativeDraw's `hold[0]` and `hold[1]`, or the sword in the right hand). The
-   katana in the left hand (dual wield) is not it.
+1. **The pose** (`chihomura::PoseOf`, a weapon of the katana class: `IsKatanaClass`, to move
+   into the weapon system's `weapon::WeaponClass`). The owner, 2026-12-07: "Even if the scabbard
+   is floating or whatever, just go ahead and allow it to be triggered whenever you put the
+   katana-class weapons sheathed and do that gesture." **Sheathed** (stored, sheathed, being
+   drawn, or sliding with the blade still in it): the left grip holds the scabbard or is pressed
+   within 60 cm of it (or anywhere, when its distance is not known), and the right grip holds
+   the hilt or is pressed within 35 cm of it (NativeDraw's `hold` and `reach`). **Drawn**: as
+   before, the left grip holds the scabbard and the sword is in the right hand. The katana in
+   the left hand (dual wield) is not it. Every tap it does not take is logged with its reason
+   (`Chi-Homura: the click refused: the right grip is not on or near the hilt (the tap goes on
+   to Kage-Kubi or the crouch)`).
 2. **The click**: a tap of the right stick click (R3, read through OpenXR's right stick click
    action and StickShift's tap). With the pose held the tap is Chi-Homura's: neither the game's
    crouch nor Kage-Kubi gets it (`input: the right stick click's tap is Chi-Homura's`).
@@ -33,7 +41,8 @@ effects are data in the archives: no effect ID for them is in the code.
 4. **It lights**: the cost is spent (Mushin's way: `mushin.txt`'s `resolve at`; free while
    Resolve is not known, free with `infinite_resolve.txt`), both hands buzz, the focus sound
    plays, and `Chi-Homura: BEGINS (the sword sheathed|drawn): ...`.
-5. **While it burns** (12 s, or until the sword goes back into its scabbard after it was drawn):
+5. **While it burns** (12 s, or until the sword goes back into its scabbard after it was drawn
+   out into the hand; a blade that only slid in the scabbard is no draw, bout 227):
    every hit Jin (or his weapon) lands on a person of another team gives Jin back `steal` (25%)
    of the health the hit took, never above his most, never reviving him
    (`Chi-Homura: drain N: X lost 40.0 (amount -40.0): Jin 50.0 -> 60.0 of 150.0`), with a tick
@@ -63,6 +72,28 @@ then released as the game does); a one-shot is spawned again every `every` (0.4 
 **The fallback until the IDs are found:** no blade or aura effect (logged once a burn:
 `no blade effect named (FALLBACK: effect <hex> ...)`), the blood shot at each drain, the buzzes
 and the focus sound. The heal works without any effect.
+
+### The library's list, the picks by name, and `cycle` (2026-12-07)
+
+Bout 227 lit it with nothing named: nothing showed. Now, when no blade or aura effect is named
+(or with `list` in `chi_homura.txt`), the first burn reads the loaded library (`[+0x20B6818]`,
+the entries Lookup `+0x5B54E0` searches, and each entry's runtime record `[[lib+0xF0]+i*8]`) and
+logs every effect once: `Chi-Homura: list 17/328: <hex> (<name>) [+8 <hex>, record <addr>]`.
+A name is looked for in the entry's other 8 bytes and the record's first 0x100 bytes (text in
+place, a pointer to text, or to the game's counted string); whether the shipped game keeps any
+is what the first list shows.
+
+- **Names found**: the blade, the aura and the drain are picked by name when none is named
+  (`NameScore`: a fire on a blade or sword, `FireBladeLegends` first; a fire, ember or aura on
+  a body; the vampire sword's leech or drain), logged as `Chi-Homura: effect: blade <hex>
+  (<name>) picked by its name`. A named `effect`/`aura`/`drain` always wins.
+- **No names** (`list: NO names in the library`): put `cycle` in `chi_homura.txt`. Light it,
+  draw the sword, and each R3 tap while it burns puts the library's next effect on the blade
+  (`Chi-Homura: cycle 17/328: blade <hex> (...)`), with a light buzz; the tap restarts its clock
+  and there is no cooldown. `cycle <n>` starts at the n-th. Then name the ones that look right
+  with `effect <hex>` and `aura <hex>` and take `cycle` out.
+
+Each spawn is logged once: `Chi-Homura: effect: blade <hex> (<name>) spawned on ...`.
 
 ### Finding the IDs: `probe`
 

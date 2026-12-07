@@ -184,13 +184,13 @@ void SetFile(bool exists, const std::string& text) {
     Log("%s: %s%s", kName, words, exists ? " (gash.txt)" : " (no gash.txt: the defaults)");
 }
 
-void NoteHit(const dismember::Blow& blow) {
+int NoteHit(const dismember::Blow& blow) {
     if (!g_installed.load(std::memory_order_acquire) || !blow.target) {
-        return;
+        return 0;
     }
     const Config c = Current();
     if (!c.on) {
-        return;
+        return 0;
     }
     uintptr_t model = 0, def = 0, mask = 0;
     uint8_t flags = 0;
@@ -214,7 +214,7 @@ void NoteHit(const dismember::Blow& blow) {
                 static_cast<unsigned long long>(blow.target), blow.swing, blow.via, blow.power,
                 WhyText(why));
         }
-        return;
+        return 0;
     }
     Cut cut;
     for (int k = 0; k < 3; ++k) {
@@ -235,7 +235,7 @@ void NoteHit(const dismember::Blow& blow) {
     if (plan.count == 0) {
         Log("%s: none on %llX by swing %u (%s): %s", kName,
             static_cast<unsigned long long>(blow.target), blow.swing, blow.via, plan.why);
-        return;
+        return 0;
     }
     Record before;
     if (c.probe) {
@@ -275,7 +275,7 @@ void NoteHit(const dismember::Blow& blow) {
                 static_cast<unsigned long long>(after.at), after.spots, after.level);
         }
     }
-    if (placed == 0) return;
+    if (placed == 0) return 0;
     char shape[160];
     if (plan.single) {
         std::snprintf(shape, sizeof(shape), "one deep spot (%s)", plan.why);
@@ -290,6 +290,7 @@ void NoteHit(const dismember::Blow& blow) {
         blow.power, blow.killed ? ", KILLING" : "", blow.thrust ? ", a thrust" : "", blow.at[0],
         blow.at[1], blow.at[2], shape, spots[0].drawn, spots[0].radius, cut.radiusFactor,
         spots[0].amount, spots[0].limit);
+    return placed;
 }
 
 }  // namespace tsv::gash

@@ -35,4 +35,19 @@ inline Step StepAt(float apart, uint64_t sinceMs) {
 
 inline bool HitDue(Step s) { return s == Step::HitArrived || s == Step::HitInTime; }
 
+// A dash longer than kNear (the first dash of a focus closes up to 20 m, Mushin.h PlanDash) is
+// given the pull's time for the rest of the way (StandoffDash.h kDashFastest, 2200 cm/s) before
+// kHitMs and kMissMs count, so the hit is never made from far away at 0.45 s.
+inline constexpr float kNear = 800.0f;     // cm
+inline constexpr float kPullSpeed = 2200.0f;  // cm/s
+inline uint64_t SlackMs(float apart) {
+    if (!(apart > kNear) || !(apart < 1.0e5f)) return 0;
+    return static_cast<uint64_t>((apart - kNear) / kPullSpeed * 1000.0f + 0.5f);
+}
+
+// The dash's time with the slack taken off (never under 0).
+inline uint64_t SinceLessSlack(uint64_t sinceMs, uint64_t slackMs) {
+    return sinceMs > slackMs ? sinceMs - slackMs : 0;
+}
+
 }  // namespace tsv::owndash

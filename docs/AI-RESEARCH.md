@@ -57,6 +57,19 @@ The agents move fast; the guardrails keep that speed safe for the developer's ac
 5. **Clean-room research.** Another modder's VR mod (GoTVR) has no licence, so one agent reads it and writes a facts-only spec; implementers read only the spec, never the source. The research is credited in our README.
 6. **Human gates.** Every GitHub write goes through Sentinel; merges and releases need the owner's click; nothing touches the owner's saves or installs without asking.
 
+## Testing in waves with a test sheet
+
+The owner estimates this workflow is most likely a 2 to 3 times speed-up on testing. It started on 2026-12-07.
+
+One running test sheet holds every feature: a "ready to test now" list at the top, then unverified, then verified at the bottom, plus a queue of the next agent tasks and a list of known bugs with the bout and time. The owner tests small items in the headset and reports each result in a line or two. Each report goes straight to work while the owner moves on to the next item.
+
+- **Owner:** tests one small item, reports, and moves to the next without waiting.
+- **Claude:** reads the log for that moment, updates the sheet, and sends the finding to a running agent or queues a new one.
+- **Agents (up to 5):** research first, then build, in separate worktrees, while testing goes on.
+- **Back to the headset:** finished builds go in at the next restart, and their items return to the top of the sheet for retest.
+
+Testing and building run at the same time in a back-and-forth wave, instead of one long test, then one long fix. A feature is verified only when the owner confirms it in the headset.
+
 ## Results so far
 
 In 99 working hours (before the 2026-12-06 night session), the project went from nothing to a public open alpha and a rolling release line.
