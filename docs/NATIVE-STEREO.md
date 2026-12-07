@@ -429,7 +429,9 @@ How each eye's camera is made (`src/game/SyncStereo.h`, tested in `sync_stereo_s
   game, the world's mode byte). Anything missing: no hooks at all, the game as before.
 - Four read-only mid hooks: where frame end returns into the tick (`+0x4C5081`), and the first
   instruction of slot 43, the temporal update and store previous (each only counts the calls on
-  the main camera).
+  the main camera); the temporal update's also puts back each eye's previous camera, with `on`
+  only). When the second render's calls are all found (B5), two more that do nothing until
+  `on`: SetViewProjFrustum's first instruction and frame end's grass release.
 - Per frame (the first 300 after start or after each edit of the file; `probe_frames=N`,
   `probe_every=N`), in a 3D world, two lines: the camera as the first render left it
   (`slot43 xN temporal xN store-prev xN cut`, position and forward, `+0x550` and how far it
