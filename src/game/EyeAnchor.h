@@ -177,6 +177,32 @@ inline bool GameCrouch(float hips, bool onFoot) {
            hips <= nativeposture::kHipsTall;
 }
 
+// The game's crouch, latched (the owner, 2026-12-06: "Mushin still has too much jank, check
+// log. For all jank."). Running, his hips sit at 81 to 82 cm, right on the kHipsTall line, so
+// GameCrouch alone read a crouch starting and ending several times a second while he ran or
+// stood with the sword: 205 "the game's crouch STARTS (hips 81|82 cm up)" in bouts 218 to 223,
+// 9 of them in three seconds of Mushin's run (bout 223 21:26:58 to 21:27:00), each one the
+// anchor's crouch proposal winning (its 0.12 s height spring, not the on foot 0.25 s, held
+// 0.6 s more by CrouchGate). The crouch holds his hips at 67 to 71 (bout 174): the latch
+// starts at or under kCrouchEnter and ends over kHipsTall (or in a roll, or off his feet).
+inline constexpr float kCrouchEnter = 76.0f;  // cm over his root
+
+class CrouchLatch {
+public:
+    bool Update(float hips, bool onFoot) {
+        if (!GameCrouch(hips, onFoot)) {
+            on_ = false;
+        } else if (hips <= kCrouchEnter) {
+            on_ = true;
+        }
+        return on_;
+    }
+    bool on() const { return on_; }
+
+private:
+    bool on_ = false;
+};
+
 // The height (over his root, cm) the anchor follows in the game's crouch: his head's, but not
 // more than `maxDrop` under his learnt standing head (`standing`, `known`: StandingHead).
 // Commit 8cdded3 held it at the standing height (a drop of 0) and the owner found "the camera

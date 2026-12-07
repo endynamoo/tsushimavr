@@ -633,7 +633,15 @@ off`: none. Log: `Mushin: momentum: building (Jin advancing at N cm/s)`, `Mushin
 x10.00 -> x11.00 (momentum x1.1)`, `Mushin: momentum: FULL x1.80 after 3.0 s of advance`,
 `Mushin: momentum: dropping from x1.80 (he stopped|he turned)`.
 
-### Two paths: each step judged dilated or slowed (bouts 211 to 213, UNTESTED IN GAME)
+**A sway is no turn (after bout 223, UNTESTED IN GAME).** The turn that bleeds the momentum was
+the unsigned angle between two updates' ways, so a run's sway (his gait, each update's jitter)
+read 20 to 40 deg/s: on a straight run at full speed the ramp went dropping and building every
+other update (bout 223: 209 `dropping (he turned)` and 85 `FULL` lines in 12 s, the dilation
+x15 -> x14 -> x15 -> x14 in 33 ms at 21:27:00.741), and in a real curve it still rose. The rate
+is now signed and smoothed over 0.15 s (`MushinLayers.h kTurnWindow`): a sway cancels out, a
+held turn bleeds as before. In the headset: one `dropping` line per real turn or stop.
+
+### Two paths: each step judged dilated or slowed (bouts 211 to 213; replaced after bout 223, below)
 
 With the same x10 dilation on Jin, the game's steps for him were already at real speed in bout
 211 (173 cm/s of real time at a walk; the 1/scale stretch sent him at 17 to 22 m/s) and slowed
@@ -657,6 +665,38 @@ statically. Each step is now judged in the move's hook (`MushinLayers.h PathJudg
 - **Where it may err:** at a focus of 0.3 the bands are closer (a dilated shuffle under 270 cm/s
   in its time is in the slowed band); at 0.1 they are apart by 10 times. A slowed dodge over 900
   in the game's time is taken as dilated (left: it plays short, never too far).
+
+### One continuous stretch (after bout 223, UNTESTED IN GAME)
+
+The owner, 2026-12-06 (after bout 223): "Mushin still has too much jank, check log. For all
+jank." The audit (`build/housekeeping/captures/JANK-AUDIT-2026-12-06.md`) found the band judge
+above flipping the stretch between x1 and x10 in one step: in bout 223 a slowed verdict during
+the game's draw (21:27:08.692) was still on as Jin landed at a run (21:27:09.033, "advancing at
+1209 cm/s"), a lurch of a metre or more. Of the 40 "slowed" verdicts in bouts 215 to 223, 13 had
+the game's velocity at about the step's real speed (472 cm/s in the game's time, velocity 62):
+dilated shuffles stretched x10 into a run. And the momentum was counted twice (on his dilation
+and again on the stretch): 1374 cm/s at full momentum (bout 223 21:27:06), not about 760.
+
+**What the game does** [static, build v1053.9.1110.1020, read again 2026-12-06]: both of the
+entity's step setters write the step's rate over the game's dt to `+0x240` (`+0x93DA40`,
+`+0x93DAA0`: (next - current) x 1/dt, the game's dt unless the byte `+0x148` is 1), in the same
+call as the velocity `+0x200`. `+0x93DA40` (a step timed by the game's dt, slowed in the focus)
+writes that same rate to `+0x200`; `+0x93DAA0` (his animation's root motion, whose clip the
+dilation speeds) writes the clip's own velocity, his natural speed.
+
+**Now** (`MushinLayers.h TravelBlend`, `TravelBudget`): each step's stretch is (m / scale) x
+`|+0x200|` / `|+0x240|`, held to 1 .. m / scale: about 1 for root motion, m / scale for a
+game-time step, between for a blend. No bands and no verdict; the momentum once (x1.8 at full,
+as designed; `momentum <cap> <seconds>` raises it if it now covers too little ground). It rises
+eased in log space (a full swing in no less than 0.3 s) and falls within about 0.1 s, and the
+step made is held to his velocity's distance times the momentum and 1.1 (only an update with
+no step carries its share on), so he never goes faster than his natural speed whatever the
+ease. Under 20 cm/s of velocity it is not judged (kept), and the step is the game's.
+
+**Log**, once a second in the focus: `Mushin: Jin's travel: the game's steps N cm/s (real time),
+his own velocity V cm/s; stretched xA on average (xL to xH, at most xJ in one update; target now
+xT), held to his velocity in U of W updates, made up to xM (...): S cm/s`. S should be about V
+times the momentum; xJ near 1 (no jumps). The `Jin's steps: dilated|slowed` lines are gone.
 
 ### The strike dash runs, it does not slide or leap (after bout 213, UNTESTED IN GAME)
 

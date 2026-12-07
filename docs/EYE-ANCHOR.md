@@ -53,7 +53,7 @@ a weight (0 to 1), a priority, and time constants (horizontal and vertical):
 |---|---|---|---|---|---|
 | `foot` | always, with Jin readable | his head | 10 | 0.25 / 0.25 s | yes |
 | `room` | room scale moved him under the player in this image (`RoomMove.h` total changed) | his head | 20 | 0.25 / 0.25 s | yes |
-| `crouch` | the game's crouch on foot (hips 40 to 70 cm over his root), and 0.6 s after it (`CrouchGate`) | his head, followed down (`CrouchHeight`) | 40 | 0.25 / **0.12 s** (`eye_anchor.txt`) | yes |
+| `crouch` | the game's crouch on foot (hips 40 to 76 cm over his root to start, until over 82: `CrouchLatch`), and 0.6 s after it (`CrouchGate`) | his head, followed down (`CrouchHeight`) | 40 | 0.25 / **0.12 s** (`eye_anchor.txt`) | yes |
 | `ride` | in the saddle | his head; the height smoothed again against the horse (`ride_camera.txt`) | 50 | 0.25 / 0.25 s, then RideHeight 0.2 s | yes (the saddle's own centring) |
 | `climb` | the game climbs with him (`TurnJin`'s climb state) | his head | 60 | 0.25 / 0.25 s | **no** |
 | `standoff` | a standoff runs (`Standoff.h Running`) | his head | 70 | 0.25 / 0.25 s | yes |
@@ -82,6 +82,13 @@ steady move as the old 0.25 s first-order smoothing, and smooths the walk's bob 
    `anchor: proposing foot crouch; winner crouch (foot 12, crouch 140 of 152 images); up to 3.1 cm from its target; auto-centre 152/152; eye offset 0.0 forward 8.0 up cm`.
    And `anchor: the game's crouch STARTS (hips 55 cm up, head 128 cm, standing 168 cm): the
    anchor follows his head` / `... ends` as the crouch button goes down and up.
+
+**The crouch's gap (after bout 223, UNTESTED IN GAME).** Running, his hips sit at 81 to 82 cm,
+on the old 82 cm line: the crouch started and ended several times a second (205 false starts in
+bouts 218 to 223, 9 in three seconds of Mushin's run), each time the crouch's 0.12 s height
+spring won over the on foot 0.25 s. The crouch now starts at or under 76 cm and ends over 82
+(`EyeAnchor.h CrouchLatch`; the button's crouch holds 67 to 71). In the log: no `crouch STARTS
+(hips 81|82 cm up)` while running.
 
 **The crouch.** In the game's crouch the anchor follows his (upright) head down, at most
 `crouch drop` (60 cm, `eye_anchor.txt`) under his learnt standing head, eased by the crouch's

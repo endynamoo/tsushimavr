@@ -300,114 +300,117 @@ void TestMomentum() {
                                         Near(MomentumStep(1.8f), 1.8f) && MomentumStep(0.5f) == 1.0f);
 }
 
-// The judge fed `seconds` of 90 Hz steps of `realCmPerS` (real time) at `scale`, with the game's
-// velocity `velocity` (cm/s in its time); every other frame empty if `jitter`.
-Path Feed(PathJudge& j, float seconds, float realCmPerS, float scale, float velocity = 0.0f,
-          bool jitter = false) {
-    const float dt = 1.0f / 90.0f;
-    Path p = j.path();
-    int i = 0;
-    for (float t = 0.0f; t < seconds; t += dt, ++i) {
-        const float k = jitter ? (i % 2 ? 2.0f : 0.0f) : 1.0f;
-        const float step[2] = {realCmPerS * dt * k, 0.0f};
-        const float v[2] = {velocity, 0.0f};
-        p = j.Update(step, v, dt, scale);
-    }
-    return p;
+// One update of Jin's travel in the focus, as the move's hook makes it (RoomMove.cpp): the game's
+// step at `realCmPerS` of real time, his velocity `velocity` (+0x200) and the step's rate over
+// the game's dt (+0x240, `rate`); the blend, the budget and kTravelMost. Returns the step made.
+float Made(TravelBlend& blend, TravelBudget& budget, float realCmPerS, float velocity, float rate,
+           float scale, float momentum, float dt) {
+    float step[2] = {realCmPerS * dt, 0.0f};
+    const float factor = blend.Update(velocity, rate, dt, scale, momentum);
+    budget.Apply(step, factor, velocity, momentum, dt);
+    Travel(step, 1.0f, dt);
+    return step[0];
 }
 
-void TestPaths() {
-    // Bout 211: dilated steps, 173 cm/s of real time at x0.10 (1730 in the game's time).
-    PathJudge a;
-    Check("path: not judged at first", a.path() == Path::Unknown);
-    Check("path: bout 211's walk is dilated", Feed(a, 0.5f, 173.0f, 0.1f) == Path::Dilated);
-    Check("path: dilated is left (x1), the momentum on top",
-          PathStretch(Path::Dilated, 10.0f, 1.0f) == 1.0f &&
-              Near(PathStretch(Path::Dilated, 10.0f, 1.8f), 1.8f));
-    Check("path: bout 212's run is dilated", Feed(a, 0.5f, 748.0f, 0.1f) == Path::Dilated);
-    // Bout 213: slowed steps, 26 to 43 cm/s of real time at x0.10 (260 to 430 in its time).
-    PathJudge b;
-    Check("path: bout 213's steps are slowed", Feed(b, 0.5f, 35.0f, 0.1f) == Path::Slowed);
-    Check("path: slowed is stretched by 1/scale", Near(PathStretch(Path::Slowed, 10.0f, 1.0f), 10.0f));
-    Check("path: slowed, the momentum on top", Near(PathStretch(Path::Slowed, 10.0f, 1.5f), 15.0f));
-    Check("path: not judged is left", PathStretch(Path::Unknown, 10.0f, 1.0f) == 1.0f);
-    Check("path: bout 213's run slowed", Feed(b, 0.5f, 60.0f, 0.1f) == Path::Slowed);
-    // Slow to start stretching: not before kPathSure of slowed walking.
-    PathJudge c;
-    Check("path: not slowed after 0.2 s", Feed(c, 0.2f, 35.0f, 0.1f) == Path::Unknown);
-    Check("path: slowed after 0.4 s", Feed(c, 0.2f, 35.0f, 0.1f) == Path::Slowed);
-    // Quick to stop: from slowed to dilated within about 0.1 s of dilated steps.
-    Check("path: dilated within 0.15 s", Feed(c, 0.15f, 300.0f, 0.1f) == Path::Dilated);
-    // And back: slowed again only after kPathSure.
-    Check("path: back to slowed is slow", Feed(c, 0.15f, 35.0f, 0.1f) == Path::Dilated);
-    Check("path: back to slowed", Feed(c, 0.5f, 35.0f, 0.1f) == Path::Slowed);
-    // The game's velocity over the most is dilated, whatever the step.
-    PathJudge d;
-    Check("path: a dilated velocity", Feed(d, 0.3f, 35.0f, 0.1f, 3000.0f) == Path::Dilated);
-    PathJudge d2;
-    Check("path: a usual velocity is no sign", Feed(d2, 0.5f, 35.0f, 0.1f, 350.0f) == Path::Slowed);
-    // Standing keeps the verdict a while, then forgets it.
-    PathJudge e;
-    Feed(e, 0.5f, 35.0f, 0.1f);
-    Check("path: standing keeps it", Feed(e, 0.3f, 0.0f, 0.1f) == Path::Slowed);
-    Check("path: standing long forgets it", Feed(e, 0.6f, 0.0f, 0.1f) == Path::Unknown);
-    // Starting from standing on the dilated path never stretches: the speed passes through the
-    // slowed range for less than kPathSure, then is dilated.
-    PathJudge f;
-    bool stretched = false;
+// The owner, 2026-12-06 (after bout 223): "Mushin still has too much jank, check log. For all
+// jank." His travel's stretch now comes from the game's own numbers, smoothly: no x1 <-> x10.
+void TestBlend() {
     const float dt = 1.0f / 90.0f;
-    for (int i = 0; i < 90; ++i) {
-        const float speed = 300.0f * (i + 1) / 90.0f * 0.5f + (i > 20 ? 150.0f : 0.0f);  // accelerating
-        const float step[2] = {speed * dt, 0.0f};
-        const float v[2] = {0.0f, 0.0f};
-        if (f.Update(step, v, dt, 0.1f) == Path::Slowed) stretched = true;
+    // The target: root motion (rate (m/scale) x his velocity) is left; a game-time step (rate =
+    // his velocity) is stretched m/scale; between is between.
+    Check("blend: root motion is left", Near(StretchTarget(425.0f, 4250.0f, 0.1f), 1.0f));
+    Check("blend: a game-time step x1/scale", Near(StretchTarget(424.0f, 425.0f, 0.1f), 10.0f, 0.05f));
+    Check("blend: the momentum on a game-time step", Near(StretchTarget(400.0f, 400.0f, 0.1f, 1.8f), 18.0f));
+    Check("blend: the momentum's root motion is left (no x1.8 squared)",
+          Near(StretchTarget(425.0f, 425.0f * 18.0f, 0.1f, 1.8f), 1.0f));
+    Check("blend: a blend is between", Near(StretchTarget(400.0f, 2000.0f, 0.1f), 2.0f));
+    // Bout 223's "slowed" verdicts with the velocity at the step's real speed (472 cm/s in the
+    // game's time, velocity 62; 489 / 43; 358 / 30): dilated shuffles, no x10 any more.
+    Check("blend: bout 223's shuffles are not stretched x10",
+          StretchTarget(62.0f, 4720.0f, 0.1f) < 1.01f && StretchTarget(43.0f, 4890.0f, 0.1f) < 1.01f);
+    Check("blend: too slow to judge", StretchTarget(10.0f, 100.0f, 0.1f) < 0.0f);
+    Check("blend: no focus is not judged", StretchTarget(400.0f, 400.0f, 1.0f) < 0.0f);
+    Check("blend: no rate is not judged", StretchTarget(400.0f, 0.0f, 0.1f) < 0.0f);
+    Check("blend: not a number", StretchTarget(std::nanf(""), 400.0f, 0.1f) < 0.0f);
+    Check("blend: held to the most", Near(StretchTarget(400.0f, 1.0f, 0.1f), 10.0f) &&
+                                         Near(StretchMost(0.01f, 1.0f), kMostFactor));
+
+    // The first judged step is taken as it is; standing keeps it.
+    TravelBlend a;
+    Check("blend: x1 before any step", a.factor() == 1.0f && !a.known());
+    Check("blend: the first step at once", Near(a.Update(400.0f, 400.0f, dt, 0.1f), 10.0f, 0.05f));
+    Check("blend: standing keeps it", Near(a.Update(5.0f, 0.0f, dt, 0.1f), 10.0f, 0.05f));
+    // A switch to root motion: down within 0.1 s.
+    for (int i = 0; i < 9; ++i) a.Update(400.0f, 4000.0f, dt, 0.1f);
+    Check("blend: down within 0.1 s", a.factor() < 1.2f);
+    // And back up, smoothly: never a jump, all of it within 0.6 s.
+    float jump = 0.0f, last = a.factor();
+    for (int i = 0; i < 54; ++i) {
+        const float now = a.Update(400.0f, 400.0f, dt, 0.1f);
+        jump = std::fmax(jump, std::fabs(std::log(now / last)));
+        last = now;
     }
-    Check("path: starting on the dilated path never stretches", !stretched && f.path() == Path::Dilated);
-    // A game that moves him every other frame is judged by its average.
-    PathJudge g;
-    Check("path: every other frame, slowed", Feed(g, 0.6f, 35.0f, 0.1f, 0.0f, true) == Path::Slowed);
-    PathJudge h;
-    Check("path: every other frame, dilated", Feed(h, 0.6f, 173.0f, 0.1f, 0.0f, true) == Path::Dilated);
-    // In between (a slowed dodge, or a dilated shuffle): no new verdict.
-    PathJudge m;
-    Feed(m, 0.5f, 35.0f, 0.1f);
-    Check("path: in between keeps it", Feed(m, 0.5f, 75.0f, 0.1f) == Path::Slowed);
-    // At the focus's 0.3: a slowed run 750 is 225 cm/s of real time, a dilated walk 150 is 150.
-    PathJudge n;
-    Check("path: at 0.3 a dilated walk", Feed(n, 0.5f, 300.0f, 0.3f) == Path::Dilated);
-    PathJudge o;
-    Check("path: at 0.3 a slowed walk", Feed(o, 0.5f, 60.0f, 0.3f) == Path::Slowed);
-    // Not in a focus, or a pause: nothing judged.
-    PathJudge q;
-    Check("path: no focus is not judged", Feed(q, 0.5f, 35.0f, 1.0f) == Path::Unknown);
-    const float step[2] = {5.0f, 0.0f}, v[2] = {0.0f, 0.0f};
-    Check("path: a pause changes nothing", q.Update(step, v, 1.0f, 0.1f) == Path::Unknown);
-    q.Reset();
-    Check("path: reset", q.path() == Path::Unknown && q.gameSpeed() == 0.0f);
-    // Over a second of bout 213's steps, judged and stretched, he goes his real speed.
-    PathJudge r;
-    Feed(r, 0.5f, 35.0f, 0.1f);
-    float total = 0.0f;
-    for (int i = 0; i < 90; ++i) {
-        float s[2] = {35.0f * dt, 0.0f};
-        const float v0[2] = {0.0f, 0.0f};
-        const Path p = r.Update(s, v0, dt, 0.1f);
-        Travel(s, PathStretch(p, 10.0f, 1.0f), dt);
-        total += s[0];
+    Check("blend: up with no jump", jump <= std::log(10.0f) * dt / kBlendFull + 1e-4f);
+    Check("blend: up within 0.6 s", a.factor() > 9.5f);
+    Check("blend: a pause changes nothing", Near(a.Update(400.0f, 4000.0f, 1.0f, 0.1f), a.factor()));
+    a.Reset();
+    Check("blend: reset", a.factor() == 1.0f && !a.known());
+    Check("blend: no focus resets", Near(a.Update(400.0f, 400.0f, dt, 0.1f), 10.0f, 0.05f) &&
+                                        a.Update(400.0f, 400.0f, dt, 1.0f) == 1.0f && !a.known());
+
+    // Bout 223 (21:27:08.7 to 09.1): game-time steps during the draw (24 cm/s of real time,
+    // velocity 218), then on landing root motion at 450 cm/s (rate 4500). The judge stretched
+    // the first real-speed steps x10 (1209 cm/s); now he never goes over 1.1 times his velocity.
+    TravelBlend b;
+    TravelBudget g;
+    float slowTotal = 0.0f;
+    for (int i = 0; i < 36; ++i) slowTotal += Made(b, g, 21.8f, 218.0f, 218.0f, 0.1f, 1.0f, dt);
+    Check("blend: the draw's game-time steps at his velocity", Near(slowTotal / (36 * dt), 218.0f, 15.0f));
+    float fastest = 0.0f, landTotal = 0.0f;
+    for (int i = 0; i < 45; ++i) {
+        const float made = Made(b, g, 450.0f, 450.0f, 4500.0f, 0.1f, 1.0f, dt);
+        fastest = std::fmax(fastest, made / dt);
+        landTotal += made;
     }
-    Check("path: bout 213 back at his real speed", Near(total, 350.0f, 1.0f));
-    // And bout 211's, left: his real speed, not 17 m/s.
-    PathJudge w;
-    Feed(w, 0.5f, 173.0f, 0.1f);
-    total = 0.0f;
+    Check("blend: no lurch on landing", fastest <= 450.0f * kBudgetMargin + 1.0f);
+    Check("blend: and then the game's own run", Near(landTotal / (45 * dt), 450.0f, 25.0f));
+
+    // At full momentum (x1.8, on his dilation too): root motion at 425 x 1.8 = 765 cm/s is left,
+    // not made 1374 (bout 223 21:27:06: x1.8 squared).
+    TravelBlend c;
+    TravelBudget h;
+    float run = 0.0f;
+    for (int i = 0; i < 90; ++i) run += Made(c, h, 765.0f, 425.0f, 425.0f * 18.0f, 0.1f, 1.8f, dt);
+    Check("blend: full momentum is x1.8 once", Near(run, 765.0f, 5.0f));
+    // A game-time run at full momentum: 425 cm/s natural, x1.8.
+    TravelBlend d;
+    TravelBudget k;
+    run = 0.0f;
+    for (int i = 0; i < 90; ++i) run += Made(d, k, 42.5f, 425.0f, 425.0f, 0.1f, 1.8f, dt);
+    Check("blend: a game-time run at full momentum x1.8", Near(run, 765.0f, 25.0f));
+
+    // A game that moves him every other update (a zero step, then a double): the budget keeps
+    // the distance.
+    TravelBlend e;
+    TravelBudget m;
+    float every = 0.0f;
     for (int i = 0; i < 90; ++i) {
-        float s[2] = {173.0f * dt, 0.0f};
-        const float v0[2] = {0.0f, 0.0f};
-        const Path p = w.Update(s, v0, dt, 0.1f);
-        Travel(s, PathStretch(p, 10.0f, 1.0f), dt);
-        total += s[0];
+        float step[2] = {i % 2 ? 2.0f * 30.0f * dt : 0.0f, 0.0f};  // 30 cm/s of real time
+        const float f = e.Update(300.0f, i % 2 ? 300.0f : 0.0f, dt, 0.1f, 1.0f);
+        m.Apply(step, f, 300.0f, 1.0f, dt);
+        every += step[0];
     }
-    Check("path: bout 211 not doubled", Near(total, 173.0f, 1.0f));
+    Check("blend: every other update keeps the distance", Near(every, 300.0f, 15.0f));
+    // Never below the game's own step, and a step with no velocity known is the blend's.
+    TravelBudget n;
+    float shortStep[2] = {10.0f, 0.0f};
+    Check("budget: never below the game's", n.Apply(shortStep, 3.0f, 30.0f, 1.0f, dt) == 1.0f &&
+                                                  shortStep[0] == 10.0f);
+    float unknown[2] = {1.0f, 0.0f};
+    Check("budget: no velocity known, the game's step",
+          n.Apply(unknown, 3.0f, 0.0f, 1.0f, dt) == 1.0f && unknown[0] == 1.0f);
+    float none[2] = {1.0f, 0.0f};
+    Check("budget: x1 is left", n.Apply(none, 1.0f, 300.0f, 1.0f, dt) == 1.0f && none[0] == 1.0f);
 }
 
 // The strike dash's clearance: "dash lift", the ease, and the height over the ground (no arc).
@@ -529,7 +532,9 @@ void TestTurnBleeds() {
     const float full = m.factor();
     Check("bleed: straight builds it full", full > 1.79f);
     float a = 0.0f;
-    for (int i = 0; i < 72; ++i) {  // a steady 45 deg/s curve for one second
+    // A steady 45 deg/s curve for one second, and the kTurnWindow its smoothed rate takes to
+    // show (2026-12-06: the rate is smoothed so that a run's sway is no turn).
+    for (int i = 0; i < 72 + static_cast<int>(72 * kTurnWindow); ++i) {
         a += 45.0f * dt / 57.2957795f;
         const float step[2] = {500.0f * dt * std::cos(a), 500.0f * dt * std::sin(a)};
         m.Update(step, dt, true, 1.8f, 3.0f);
@@ -543,8 +548,53 @@ void TestTurnBleeds() {
     Check("bleed: a tight turn loses it all", m.factor() < 1.01f);
 }
 
+
+// The owner, 2026-12-06: "Mushin still has too much jank, check log. For all jank." Bout 223: a
+// straight run's sway read as turns every other update ("dropping (he turned)" 209 times in
+// 12 s, the dilation x15 -> x14 -> x15 in 33 ms). The sway is no turn; a held curve still is.
+void TestSwayIsNoTurn() {
+    using namespace tsv::mushinlayers;
+    const float dt = 1.0f / 120.0f;
+    Momentum m;
+    int flips = 0;
+    Ramp last = Ramp::Off;
+    float lowAfterFull = 9.0f;
+    bool full = false;
+    float side = 0.0f;
+    for (int i = 0; i < 120 * 5; ++i) {
+        // 1379 cm/s (bout 223 21:27:05), his gait swaying him 3 cm either side at 3 Hz, and the
+        // way jittering 0.4 degrees either side each update (the unsigned rate flipped the ramp
+        // over 100 times in these 5 s).
+        const float nowSide = 3.0f * std::sin(2.0f * 3.14159265f * 3.0f * i * dt);
+        const float lateral = nowSide - side;
+        side = nowSide;
+        const float a = (i % 2 ? 0.4f : -0.4f) / 57.2957795f;
+        const float fwd = 1379.0f * dt;
+        const float step[2] = {fwd * std::cos(a) - lateral * std::sin(a),
+                               fwd * std::sin(a) + lateral * std::cos(a)};
+        const float f = m.Update(step, dt, true, 1.8f, 3.0f);
+        if (m.ramp() == Ramp::Dropping && last != Ramp::Dropping) ++flips;
+        last = m.ramp();
+        if (f > 1.799f) full = true;
+        if (full) lowAfterFull = std::fmin(lowAfterFull, f);
+    }
+    Check("sway: a straight run builds to full", full);
+    Check("sway: never read as a turn", flips == 0);
+    Check("sway: and stays full", lowAfterFull > 1.79f);
+    // A curve of 25 deg/s held (bout 223 21:26:58: the stick 63 to 76 degrees aside) bleeds it.
+    float a = 0.0f;
+    for (int i = 0; i < 120; ++i) {
+        a += 25.0f * dt / 57.2957795f;
+        const float sway = (i % 2 ? 0.4f : -0.4f) / 57.2957795f;
+        const float step[2] = {600.0f * dt * std::cos(a + sway), 600.0f * dt * std::sin(a + sway)};
+        m.Update(step, dt, true, 1.8f, 3.0f);
+    }
+    Check("sway: a held curve still bleeds", m.factor() < 1.75f && std::fabs(m.turn()) > 15.0f);
+}
+
 int main() {
     TestTurnBleeds();
+    TestSwayIsNoTurn();
     TestDefaults();
     TestParse();
     TestFactor();
@@ -554,7 +604,7 @@ int main() {
     TestMomentumWords();
     TestMomentum();
     TestTravel();
-    TestPaths();
+    TestBlend();
     TestDashLift();
     std::printf("mushin_layers_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

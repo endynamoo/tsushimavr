@@ -5975,6 +5975,7 @@ void PublishHeadOffset(uintptr_t job, uintptr_t joints) {
     {
         static std::mutex standingMutex;
         static nativeposture::StandingHead standing;
+        static eyeanchor::CrouchLatch crouchLatch;  // the game's crouch, with a gap (EyeAnchor.h)
         static LARGE_INTEGER standingTime{};
         static int said = -1;
         std::lock_guard lock(standingMutex);
@@ -5995,10 +5996,12 @@ void PublishHeadOffset(uintptr_t job, uintptr_t joints) {
                 std::lock_guard settingsLock(g_anchorSettingsMutex);
                 drop = g_anchorSettings.crouchDrop;
             }
-            gameCrouch = eyeanchor::GameCrouch(hipsUp, onFoot);
+            gameCrouch = crouchLatch.Update(hipsUp, onFoot);
             KeepCrouch(hipsUp, onFoot, dt);
-            const float followUp = eyeanchor::CrouchHeight(
-                headUp, hipsUp, standing.standing(), standing.known(), onFoot, drop);
+            const float followUp =
+                gameCrouch ? eyeanchor::CrouchHeight(headUp, hipsUp, standing.standing(),
+                                                     standing.known(), onFoot, drop)
+                           : headUp;
             if (std::isfinite(followUp) && followUp != headUp) {
                 for (int i = 0; i < 3; ++i) {
                     follow[i] += up[i] * (followUp - headUp);
