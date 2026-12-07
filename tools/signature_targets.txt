@@ -262,3 +262,12 @@ AddBloodAtPosJoint    0x587250  code  src/game/Dismember.h      ADD_BLOOD_AT_POS
 GroupTable            0x58A1A0  code  src/game/Dismember.h      a person's part groups {records, count} (+0x580 first, else the definition +0x90)
 BloodOptionWriter     0x5548E1  code  src/game/Dismember.h      the prefs writer saves the Blood option as "show_blood"
 BloodOption           0x1CF535B data  src/game/Dismember.h      the player's Blood option byte (0: off)
+# More blood (src/game/Blood.h)
+BloodScaleGetter      0x637570  code  src/game/Blood.h          the blood scale's getter: [manager+0], 0 with the Blood option off
+BloodManager          0x14ACE68 data  src/game/Blood.h          the blood manager; its first float is the game's blood scale (1.0)
+BloodAmountScaled     0x9D6C2C  code  src/game/Blood.h          mid hook: a blood request's amount and limits after the game's scale
+BloodSpotRadius       0x9D6E5A  code  src/game/Blood.h          mid hook: a blood spot's radius (xmm1) as it is stored
+BloodLevelStore       0x9DAC86  code  src/game/Blood.h          mid hook: SET_BLOOD_LEVEL's level (xmm6) as it is stored
+ParticleBloodScale    0x745A3E  code  src/game/Blood.h          mid hook: the particles' expression opcode 16 (the blood scale)
+GpuParticleBloodScale 0x75087B  code  src/game/Blood.h          mid hook: the GPU particles' blood scale constant
+MaterialBloodScale    0xD168C5  code  src/game/Blood.h          mid hook: the materials' blood scale constant
