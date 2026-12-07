@@ -41,6 +41,7 @@ void TestRegistry() {
     Check("registry: remove", r.Remove(0x2000) && r.count() == 2);
     Check("registry: remove again: not there", !r.Remove(0x2000) && r.count() == 2);
     Check("registry: remove one never added", !r.Remove(0x9000));
+    Check("registry: has", r.Has(0x1000) && r.Has(0x3000) && !r.Has(0x2000) && !r.Has(0));
     const int n = r.Snapshot(out, 8);
     bool has1 = false, has2 = false, has3 = false;
     for (int i = 0; i < n; ++i) {

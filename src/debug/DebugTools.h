@@ -85,6 +85,11 @@ int AllFoesNear(NearFoe* out, int most, float radius, FoeCount* count);
 // world's hooks. Any thread.
 int AlliesNear(NearFoe* out, int most, float radius, FoeCount* count);
 
+// Whether the game has `who` in its world now (the add and take hooks' set, AllFoes.h). False
+// without the hooks. For legends_enemies.txt (LegendsEnemiesGame.cpp), which writes to a
+// swapped enemy only while the game still has him. Any thread.
+bool InWorld(uintptr_t who);
+
 // Whether `who` is in a fight with Jin as the same roster finds it: a wave director's member,
 // in Jin's ring of incoming attacks, his attack target or his pair partner. For the tanto's
 // assassination (Tanto.h), which is never on an enemy aware of Jin. Any thread.

@@ -101,6 +101,7 @@
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
 #include "game/ChiHomuraGame.h"
+#include "game/LegendsEnemiesGame.h"
 #include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
 #include "game/HorseSword.h"
@@ -15742,6 +15743,9 @@ void OnSetPose(SafetyHookContext& ctx) {
         // intro_horde.txt: more Mongols in the big story battles, where the head does not look
         // (MoreEnemies.cpp).
         enemies::HordeTick(centre + 12, gaze, bodyHero);
+        // legends_enemies.txt: the game's enemies swapped to their Oni archetypes, and back
+        // (LegendsEnemiesGame.h).
+        legends::Tick(jinKnown ? jin : 0, bodyHero);
         {
             // The left stick steers the horse from its own heading, not from the view.
             const uint64_t horseTick = g_horseHeadingTick.load(std::memory_order_acquire);
@@ -18856,6 +18860,20 @@ void ControlThread() {
             }
             chihomura::SetSettings(exists, text);
         }
+        // legends_enemies.txt: the game's enemies swapped to their Oni archetypes in normal
+        // fights (LegendsEnemiesGame.h, docs/LEGENDS-ENEMIES.md). Off with no file.
+        {
+            std::ifstream file(g_dir + L"legends_enemies.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            legends::SetSettings(exists, text);
+        }
         // Mushin is locked only on a new game: the owner wants it to come after the first
         // mission's flashback teaches the standoff. A new game is told by the intro's big
         // battle (HordeBigBattle, Komoda beach) being fought before any standoff this session;
@@ -20101,6 +20119,8 @@ void Start(const std::wstring& moduleDir) {
     smokeatpoint::Install(reinterpret_cast<uintptr_t>(base));
     // Chi-Homura's effects (ChiHomuraGame.h): the game's particle code, found now, logged.
     chihomura::Install(reinterpret_cast<uintptr_t>(base));
+    // Legends enemies in normal fights (LegendsEnemiesGame.h): SetArchetype checked, logged.
+    legends::Install(reinterpret_cast<uintptr_t>(base));
 
     // Optional. Both or neither: one without the other would look wrong.
     if (std::memcmp(base + grass::kTileOffset, grass::kTileBytes, sizeof(grass::kTileBytes)) ==
@@ -20253,6 +20273,7 @@ void Stop() {
     blockhit::Remove();
     hitlog::Remove();
     chihomura::Remove();
+    legends::Remove();
     fakeattack::Remove();
     standoff::Remove();
     attackers::Remove();

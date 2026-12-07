@@ -54,6 +54,7 @@ add_library(tsushimavr SHARED
     src/game/KageKubiGame.cpp
     src/game/IaiGame.cpp
     src/game/ChiHomuraGame.cpp
+    src/game/LegendsEnemiesGame.cpp
     src/game/SmokeAtPointGame.cpp
     src/game/SyncStereoGame.cpp
     src/game/Standoff.cpp
@@ -865,6 +866,18 @@ add_executable(chi_homura_selftest tests/chi_homura_selftest.cpp)
 target_include_directories(chi_homura_selftest PRIVATE src)
 target_compile_options(chi_homura_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(chi_homura_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Legends enemies in single player (header only; docs/LEGENDS-ENEMIES.md):
+# legends_enemies.txt, every swap on the real flags, the chance, the killing blow, the book. Run:
+#   build\bin\legends_enemies_selftest.exe
+add_executable(legends_enemies_selftest tests/legends_enemies_selftest.cpp)
+target_include_directories(legends_enemies_selftest PRIVATE src)
+target_compile_options(legends_enemies_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(legends_enemies_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
