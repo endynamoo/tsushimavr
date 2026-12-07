@@ -342,6 +342,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Jin's Resolve kept at its maximum, for tests; off without it (InfiniteResolve.h). Not a
         // setting: the owner wants no development "infinite anything" in the players' settings.
         L"infinite_resolve.txt",
+        // The combat sting's numbers: ms, strength, tint, rearm, inner, outer, off (COMBAT-ENTRY-FX.md);
+        // on without it (no_combat_fx.txt is the setting).
+        L"combat_fx.txt",
     };
     return all;
 }
@@ -486,6 +489,10 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Movement, L"turn_mode.txt", Kind::Choice, L"Turning", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &TurnChoices()},
         {Tab::Movement, L"snap_fade.txt", Kind::On, L"Snap fade", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"comfort_vignette.txt", Kind::Choice, L"Vignette", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &VignetteChoices()},
+        // The owner (2026-12-07): the game's "entered combat" smear, made quick for VR. On by
+        // default (no file); not headset-tested yet (docs/COMBAT-ENTRY-FX.md). Its numbers are
+        // in combat_fx.txt, a development switch.
+        {Tab::Movement, L"no_combat_fx.txt", Kind::Off, L"A fight's start: a quick dark-red pulse at the view's edges (0.3 s, the middle clear)", 0, {}, {}, {}, Rule::None, false, false},
         // Picture
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},
         // The floating UI (docs/FLOATING-UI.md) is on by default, as every gameplay feature; it

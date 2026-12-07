@@ -9,9 +9,14 @@
 // The ring is round in the view, not in the image: each pixel's tangents from straight ahead
 // come from the frustum the image is shown with (an asymmetric one per eye), so the clear
 // middle is centred on where the eye looks and is the same size in both eyes.
+//
+// The combat sting (docs/COMBAT-ENTRY-FX.md, src/xr/CombatFx.h) is a ring of its own over that,
+// toward a colour (dark with a slight red) instead of black; at 0 it changes nothing.
 cbuffer Constants : register(b0) {
     float4 frustum;  // the tangents of the image's left, right, up and down edges (left, down < 0)
     float4 shape;    // the clear middle's tangent, the dark edge's, the whole view's fade, unused
+    float4 sting;    // the sting's clear middle's tangent, its edge's, its amount, unused
+    float4 tint;     // the sting's colour (rgb), unused
 };
 struct VSOut {
     float4 position : SV_POSITION;
@@ -29,5 +34,9 @@ float4 PSMain(VSOut i) : SV_TARGET {
     float r = length(t);
     float ring = smoothstep(shape.x, max(shape.y, shape.x + 1e-4), r);
     float dark = saturate(max(ring, shape.z));
-    return float4(0.0, 0.0, 0.0, dark);
+    // Black by `dark`, over the sting's colour by `s`: blended over the image by the alpha.
+    float s = saturate(smoothstep(sting.x, max(sting.y, sting.x + 1e-4), r) * sting.z);
+    float alpha = 1.0 - (1.0 - dark) * (1.0 - s);
+    float3 colour = tint.rgb * (s * (1.0 - dark) / max(alpha, 1e-4));
+    return float4(colour, alpha);
 }

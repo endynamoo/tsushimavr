@@ -11,9 +11,11 @@ ID3D12PipelineState* g_pso = nullptr;
 struct Constants {
     float frustum[4];
     float shape[4];
+    float sting[4];
+    float tint[4];
 };
 constexpr UINT kValues = sizeof(Constants) / sizeof(float);
-static_assert(kValues == 8);
+static_assert(kValues == kConstants);
 
 bool Fail(Error* error, const char* step, HRESULT result) {
     if (error) {
@@ -91,7 +93,9 @@ void Draw(ID3D12GraphicsCommandList* list, const Frustum& frustum, const comfort
         return;
     }
     const Constants constants{{frustum.left, frustum.right, frustum.up, frustum.down},
-                              {shape.innerTan, shape.outerTan, shape.fade, 0.0f}};
+                              {shape.innerTan, shape.outerTan, shape.fade, 0.0f},
+                              {shape.stingInnerTan, shape.stingOuterTan, shape.sting, 0.0f},
+                              {shape.tint[0], shape.tint[1], shape.tint[2], 0.0f}};
     list->SetGraphicsRootSignature(g_root);
     list->SetPipelineState(g_pso);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

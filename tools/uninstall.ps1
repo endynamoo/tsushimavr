@@ -106,7 +106,7 @@ $names = @(
     # reach scale and the record (its backups are *.before_calibration, below)
     'auto_calibrate.txt', 'calibrate_now.txt', 'reach.txt', 'calibration.ini',
     'no_calibration_prompt.txt', 'calibrated_this_start.txt', 'handover_early.txt', 'handover_late.txt', 'rein_bisect.txt', 'rein_attach_probe.txt',
-    'turn_mode.txt', 'snap_fade.txt', 'comfort_vignette.txt',
+    'turn_mode.txt', 'snap_fade.txt', 'comfort_vignette.txt', 'no_combat_fx.txt', 'combat_fx.txt',
     # Jin's head parts in the view only (docs/HEADWEAR.md)
     'hide_hair.txt', 'hide_mask.txt', 'hide_helmet.txt', 'headwear.txt', 'headwear_probe.txt',
     # the VR menu (docs/VR-MENU.md)

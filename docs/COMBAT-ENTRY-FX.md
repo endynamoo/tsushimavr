@@ -11,6 +11,52 @@ through the comfort vignette's pass. The game's lens switches (`ScreenEffects`,
 `MotionBlurScale`, `Vignette`, `DOFQuality`) are all 0 for VR already and the smear still
 plays, so none of them is it.
 
+## The pulse: on by default
+
+`src/xr/CombatFx.h` (pure, `tests/combat_fx_selftest.cpp`), drawn by the comfort vignette's pass
+(`Comfort.h` `WithSting`, `render/Vignette.cpp`, `shaders/vignette.hlsl`; `HeadTracking.cpp`
+`UpdateCombatSting`, `VignetteShape`). Once per fight entry, the edges of the view close in for
+300 ms, dark with a slight red, the middle clear: up in 50 ms, held 60 ms, eased back to nothing
+by 300 ms. The ring is round about where each eye looks (each eye's own frustum), clear inside
+30 degrees, at its full strength (0.55) from 55 degrees out, and the same in both eyes (one value
+a frame). Nothing in the middle of the view moves. No haptics: that is the owner's call.
+
+The research's ring (clear to 45 degrees, full from 70) is not used: a headset shows about 45 to
+55 degrees to each side, so it was all but outside the view (0.02 of its darkness at 50
+degrees). This one gives about 0.8 of it at 50 degrees.
+
+| File | What |
+|---|---|
+| no file | on: 300 ms, strength 0.55, tint 0.35 0.02 0.02, rearm 10 s, ring 30 to 55 degrees |
+| `no_combat_fx.txt` | no pulse, and the game's own effect as it is (the setting, Movement tab) |
+| `combat_fx.txt` | development; one word a line or on one line: `ms 300` (150 to 1000), `strength 0.55` (0 to 1), `tint 0.35 0.02 0.02` (0 to 1 each), `rearm 10` (2 to 120 s), `inner 30` and `outer 55` (degrees, 10 to 85), `off` |
+
+**The trigger** is the game's fight flag on Jin (`roommove::GameFight`, Jin `+0x5AC & 0x20`).
+
+- **One pulse per fight.** After a pulse the next waits until the flag has been down for
+  `rearm` seconds, so a flicker of the flag or a horde's waves give one pulse.
+- **The bow.** The flag also rises when the bow is drawn, with no enemy anywhere
+  (`docs/FLOATING-UI.md`; bout 226: 146 ms after `bow: LG took the bow`). A rise within 1.5 s of
+  the bow held, with no census enemy within 20 m or attacking, is the bow's: no pulse. If an
+  enemy shows up while that flag stays up, it is a fight after all, and the pulse comes then.
+- **Not in play** (a cutscene, a menu, the map): no pulse, and that fight's pulse is used up.
+
+**The caveats.** An unaware camp is not in the census, so drawing the bow near one gives no
+pulse; a fight that starts with the bow drawn and no enemy near pulses only once an enemy is in
+the census. The flag's rise may lead or lag the game's own smear: the probe measures it.
+
+The log: `combat fx: a fight's start gives a 300 ms pulse ...` (at the start and on each change),
+`combat fx: a fight starts (the game's fight flag; nearest census enemy 12.0 m, 1 attacking):
+the edge pulse, 300 ms`, and `combat fx: the fight flag rose, no pulse: <why>` (at most every
+5 s).
+
+## The game's radial blur: still on
+
+Turning off only the game's radial blur in play (the research's phase 2) waits for the probe
+bout: the exe gives no place to write (above), and writing a float found live without the
+owner's bout to confirm it is not safe. Until then the game's own smear still plays, with the
+pulse over it; `no_combat_fx.txt` takes the pulse away.
+
 ## The probe: `combat_fx_probe.txt`
 
 Development, read only, off with no file and in safe mode (`src/game/CombatFxProbe.h`,
