@@ -17,6 +17,7 @@
 #include "render/GadgetMesh.h"
 #include "render/HudSplit.h"
 #include "render/HudSplitRules.h"
+#include "render/HudTint.h"
 #include "render/GameDepthCopy.h"
 #include "render/MainDepth.h"
 #include "render/PoseTrace.h"
@@ -39,7 +40,18 @@ struct Slot {
     ComPtr<ID3D12Resource> strip;  // trace only: readback of the image centre
     uint64_t stripFence = 0;       // fence value of an unread strip, 0 = none
     gamedepth::DepthCopy depth;    // native stereo: the game's main depth of this image
+    // The hit tint guard (render/HudTint.h): rows of beforeUi and afterUi, read back.
+    ComPtr<ID3D12Resource> tintRows;
+    uint64_t tintFence = 0;  // fence value of unread rows, 0 = none
+    uint64_t tintFrame = 0;  // the image's presentFrame, for the log
+    UINT tintWidth = 0;
+    UINT tintPitch = 0;
+    bool tintBgra = false;
 };
+
+// The most points one reading takes (hudtint::kRows rows of at most kTintColumns).
+constexpr int kTintColumns = 512;
+constexpr int kTintMost = hudtint::kRows * kTintColumns;
 
 struct State {
     std::mutex mutex;
@@ -64,6 +76,11 @@ struct State {
     controlleroverlay::Painter controllers;
     DXGI_FORMAT controllersFormat = DXGI_FORMAT_UNKNOWN;
     bool controllersReady = false;
+    // The hit tint guard (render/HudTint.h): what the rows said, held; and room for one reading.
+    hudtint::Guard tint;
+    bool tintLogged = false;  // the episode's start was logged (its end is then logged too)
+    hudtint::Sample tintSamples[kTintMost];
+    bool tintUse[kTintMost];
 };
 
 std::atomic<bool> g_windowSparks{false};
@@ -252,6 +269,131 @@ D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* resource, D3D12_RESOURCE_STATE
     barrier.Transition.StateBefore = before;
     barrier.Transition.StateAfter = after;
     return barrier;
+}
+
+// The hit tint guard (render/HudTint.h): hudtint::kRows rows of the slot's copies from before and
+// after the UI pass (both in COMMON, left there) into the slot's readback buffer, read a few images
+// later by ReadTints. False when they cannot be read (another format, sizes that differ).
+bool RecordTintRows(Slot& slot, ID3D12Device* device, ID3D12GraphicsCommandList* list) {
+    if (!slot.beforeUi || !slot.afterUi) return false;
+    const D3D12_RESOURCE_DESC after = slot.afterUi->GetDesc();
+    const D3D12_RESOURCE_DESC before = slot.beforeUi->GetDesc();
+    bool bgra = false;
+    if (!hudtint::Readable(static_cast<uint32_t>(after.Format), &bgra) || after.Width < 256 ||
+        after.Height < 64 || after.Width > 16384 || before.Width != after.Width ||
+        before.Height != after.Height || before.Format != after.Format) {
+        return false;
+    }
+    const UINT width = static_cast<UINT>(after.Width);
+    // Each row at a placed footprint: its offset 512-aligned, its pitch 256-aligned.
+    const UINT align = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+    const UINT pitch = (width * 4 + align - 1) / align * align;
+    const UINT64 size = static_cast<UINT64>(pitch) * 2 * hudtint::kRows;
+    if (slot.tintRows && slot.tintRows->GetDesc().Width < size) slot.tintRows.Reset();
+    if (!slot.tintRows) {
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        desc.Width = size;
+        desc.Height = 1;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.SampleDesc = {1, 0};
+        desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                   D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                   IID_PPV_ARGS(&slot.tintRows)))) {
+            static bool logged = false;
+            slot.tintRows.Reset();
+            return LogOnce(&logged, "the hit tint guard's readback failed", E_FAIL);
+        }
+    }
+    ID3D12Resource* const images[2] = {slot.beforeUi.Get(), slot.afterUi.Get()};
+    const D3D12_RESOURCE_BARRIER in[2] = {
+        Transition(images[0], D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE),
+        Transition(images[1], D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE)};
+    list->ResourceBarrier(2, in);
+    for (int k = 0; k < 2; ++k) {
+        for (int i = 0; i < hudtint::kRows; ++i) {
+            D3D12_TEXTURE_COPY_LOCATION to{};
+            to.pResource = slot.tintRows.Get();
+            to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            to.PlacedFootprint.Offset = static_cast<UINT64>(pitch) * (k * hudtint::kRows + i);
+            to.PlacedFootprint.Footprint = {after.Format, width, 1, 1, pitch};
+            D3D12_TEXTURE_COPY_LOCATION from{};
+            from.pResource = images[k];
+            from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            const UINT y = hudtint::RowY(i, after.Height);
+            const D3D12_BOX box{0, y, 0, width, y + 1, 1};
+            list->CopyTextureRegion(&to, 0, 0, 0, &from, &box);
+        }
+    }
+    const D3D12_RESOURCE_BARRIER out[2] = {
+        Transition(images[0], D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON),
+        Transition(images[1], D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON)};
+    list->ResourceBarrier(2, out);
+    slot.tintWidth = width;
+    slot.tintPitch = pitch;
+    slot.tintBgra = bgra;
+    return true;
+}
+
+// The guard's turns, in the log: its start at most every hudtint::kLogGapMs, and the end of each
+// start that was logged.
+void NoteTintChange(State& s, hudtint::Change change, const hudtint::Verdict* v, uint64_t frame,
+                    uint64_t now) {
+    if (change == hudtint::Change::Started && v && s.tint.Report(now)) {
+        s.tintLogged = true;
+        Log("hud: hit tint kept out of the UI (%.0f%% of the screen, frame %llu; colour %.2f %.2f "
+            "%.2f, %.0f%% of the changed points on its lines; render/HudTint.h)",
+            v->share * 100.0f, static_cast<unsigned long long>(frame), v->colour[0], v->colour[1],
+            v->colour[2], v->coherent * 100.0f);
+    } else if (change == hudtint::Change::Ended && s.tintLogged) {
+        s.tintLogged = false;
+        Log("hud: the hit tint is gone (kept out of the UI for %.1f s)",
+            static_cast<double>(s.tint.heldMs()) / 1000.0);
+    }
+}
+
+// The rows of the slots whose copies are done, oldest first: each a reading for the guard.
+void ReadTints(State& s, uint64_t completed) {
+    for (;;) {
+        int at = -1;
+        for (int i = 0; i < kSlots; ++i) {
+            const Slot& slot = s.slots[i];
+            if (slot.tintFence && slot.tintFence <= completed &&
+                (at < 0 || slot.tintFence < s.slots[at].tintFence)) {
+                at = i;
+            }
+        }
+        if (at < 0) break;
+        Slot& slot = s.slots[at];
+        slot.tintFence = 0;
+        void* mapped = nullptr;
+        const D3D12_RANGE all{0, static_cast<SIZE_T>(slot.tintPitch) * 2 * hudtint::kRows};
+        if (!slot.tintRows || FAILED(slot.tintRows->Map(0, &all, &mapped)) || !mapped) continue;
+        int step = hudtint::kStep;
+        while (static_cast<int>(slot.tintWidth) / step > kTintColumns) step *= 2;
+        int n = 0;
+        for (int i = 0; i < hudtint::kRows; ++i) {
+            const uint8_t* pre = static_cast<const uint8_t*>(mapped) +
+                                 static_cast<size_t>(slot.tintPitch) * i;
+            const uint8_t* post = static_cast<const uint8_t*>(mapped) +
+                                  static_cast<size_t>(slot.tintPitch) * (hudtint::kRows + i);
+            for (UINT x = static_cast<UINT>(step / 2); x < slot.tintWidth && n < kTintMost;
+                 x += static_cast<UINT>(step)) {
+                hudtint::Decode(pre + x * 4, slot.tintBgra, s.tintSamples[n].pre);
+                hudtint::Decode(post + x * 4, slot.tintBgra, s.tintSamples[n].post);
+                ++n;
+            }
+        }
+        const D3D12_RANGE nothingWritten{0, 0};
+        slot.tintRows->Unmap(0, &nothingWritten);
+        const hudtint::Verdict v = hudtint::Classify(s.tintSamples, n, s.tintUse);
+        const uint64_t now = GetTickCount64();
+        NoteTintChange(s, s.tint.Update(v, now), &v, slot.tintFrame, now);
+    }
 }
 
 // One of the HUD split's images (render/HudSplit.h, in COMMON) into the slot's own texture of
@@ -496,6 +638,8 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     const uint64_t completed = s.fence->GetCompletedValue();
     const bool tracing = trace::Enabled();
     ReadStrips(s, completed);  // before a slot and its strip are reused
+    ReadTints(s, completed);   // the same for the hit tint guard's rows
+    NoteTintChange(s, s.tint.Tick(GetTickCount64()), nullptr, presentFrame, GetTickCount64());
     int pick = -1;
     for (int i = 0; i < kSlots; ++i) {
         // Keep the three newest images, so a finished eye is not recycled while
@@ -558,6 +702,12 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     const bool haveBeforeUi =
         split && CopyAside(device.Get(), slot.list.Get(), slot.beforeUi, split.before) &&
         CopyAside(device.Get(), slot.list.Get(), slot.afterUi, split.after);
+    // The hit tint guard (render/HudTint.h): rows of this pair for a later reading, and what the
+    // readings so far hold, for this image's HUD.
+    const bool tintGuard = hudsplit::TintGuard() && haveBeforeUi;
+    const bool tintRows = tintGuard && RecordTintRows(slot, device.Get(), slot.list.Get());
+    const bool tintKept = tintGuard && s.tint.on();
+    hudsplit::NoteTint(tintKept);
     hudsplit::LogSecond(haveBeforeUi ? split : hudsplit::Pair{}, presentFrame);
     // With the split working and no pair, the HUD shows nothing rather than the key's bright
     // world (bout 131: the sky in the HUD while the game drew no HUD).
@@ -691,6 +841,8 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     slot.fenceValue = ++s.lastValue;
     presentQueue->Signal(s.fence.Get(), slot.fenceValue);
     slot.stripFence = strip ? slot.fenceValue : 0;
+    slot.tintFence = tintRows ? slot.fenceValue : 0;
+    slot.tintFrame = presentFrame;
     if (tracing) {
         trace::Present(slot.fenceValue, presentFrame, view.tanH,
                        static_cast<uint32_t>(source.Width), view.head.orientation);
@@ -703,6 +855,8 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     slot.frame.beforeUi = haveBeforeUi;
     slot.frame.hudNothing = hudNothing;
     slot.frame.clean = cleanWorld;
+    for (int c = 0; c < 3; ++c) slot.frame.tint[c] = tintKept ? s.tint.colour()[c] : 0.0f;
+    slot.frame.tint[3] = tintKept ? 1.0f : 0.0f;
     slot.frame.depth = depthCopied;
     slot.frame.view = view;
     ++s.stats.submitted;

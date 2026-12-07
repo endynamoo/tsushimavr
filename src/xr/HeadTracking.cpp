@@ -4819,7 +4819,7 @@ void RecordHud(bool haveGame) {
         if (nothing) Log("hud: nothing to show (the split has no pair: the game drew no HUD)");
     }
     hudlayer::Record(g_list, g_srvHeap, srv, before, beforeUi || nothing,
-                     beforeUi ? PromptLineShare() : 0.0f);
+                     beforeUi ? PromptLineShare() : 0.0f, g_frames[1].tint);
 }
 
 // At the end of the frame: the quads, if they were drawn, at the live head.

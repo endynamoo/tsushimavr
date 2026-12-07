@@ -40,10 +40,11 @@ bool Wanted();
 // its UI pass of one game frame (render/HudSplit.h): then only what the UI drew is kept.
 // Without them, source is the game's image, and pass it again as beforeUi.
 // promptShare: the prompt line's share (xr/WorldUi.h PromptShare); above 0, with the parts and
-// the pair, it is drawn and Layers gives its quad too.
+// the pair, it is drawn and Layers gives its quad too. tint: the image's hit tint guard
+// (capture::Frame::tint: colour and level; null or level 0 for none).
 bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
             D3D12_GPU_DESCRIPTOR_HANDLE source, D3D12_GPU_DESCRIPTOR_HANDLE beforeUi,
-            bool haveBeforeUi, float promptShare);
+            bool haveBeforeUi, float promptShare, const float* tint = nullptr);
 void Release();
 
 // hud.txt's numbers as last read (the defaults without it).
