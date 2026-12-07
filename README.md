@@ -279,17 +279,16 @@ one eye's view, slightly brightened and corrected to the headset's shape.
 
 ![In a darkening storm, lightning strikes around Jin as Mushin slows the world; his draw-cuts dash him from one enemy to the next across the field, cutting each down](assets/mushin-storm.gif)
 
-*Mushin, work in progress: L3 slows the world to a tenth, a storm rolls in with lightning
+*Mushin, work in progress: L3 with the left hand on the scabbard slows the world to a tenth, a storm rolls in with lightning
 round the enemies, and each draw-cut dashes Jin into the next one (bout 224).*
 
 ![Under an open sky, an enemy's attack meets the katana held in one hand, and a burst of golden sparks marks the perfect parry](assets/perfect-parry-sparks.gif)
 
 *A perfect parry with one hand, timed with LB, and the game's own sparks (bout 220).*
 
-![Under storm clouds, Jin's right hand rolls the katana round into a reverse grip, the blade hanging below his fist, then cuts at an enemy coming in](assets/reverse-grip.gif)
+![Under storm clouds, Jin holds the katana in a reverse grip, the blade hanging below his fist, and cuts at an enemy coming in](assets/reverse-grip.gif)
 
-*The reverse grip: roll the wrist and the katana flips round in your hand, ready to cut
-(bout 224).*
+*The reverse grip: the blade below the fist, ready to cut (bout 224).*
 
 ![In a field at dusk, the katana is passed from the left hand to the right and back, the fingers opening to let go and closing round the hilt to catch it](assets/katana-toss.gif)
 
