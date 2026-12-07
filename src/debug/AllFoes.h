@@ -108,6 +108,19 @@ public:
         return n;
     }
 
+    // Whether `who` is in the set now.
+    bool Has(uintptr_t who) const {
+        if (!who) {
+            return false;
+        }
+        for (const auto& s : slots_) {
+            if (s.load(std::memory_order_relaxed) == who) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     int count() const { return count_.load(std::memory_order_relaxed); }
     int missed() const { return full_.load(std::memory_order_relaxed); }  // no room for them
 

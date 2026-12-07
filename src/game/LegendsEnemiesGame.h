@@ -1,0 +1,32 @@
+#pragma once
+
+// Legends enemies in single player, the game's side (docs/LEGENDS-ENEMIES.md). The rules are in
+// LegendsEnemies.h. legends_enemies.txt is a development switch: off with no file.
+//
+// The threads: the control thread reads the file (SetSettings); the game's thread looks at the
+// enemies four times a second and swaps or restores their archetype (Tick, from the camera
+// update, after the horde's), and sees each hit before the game applies it (OnDamage, from
+// HitLog's damage hook): a killing blow on a swapped enemy gives him his own archetype back
+// first, so the game counts the kill as the story's.
+
+#include <cstdint>
+#include <string>
+
+namespace tsv::legends {
+
+// At start: the game's code checked by its bytes (logged ready / NOT ready).
+void Install(uintptr_t base);
+// At unload: forgets the swaps (writes nothing: the game is going).
+void Remove();
+
+// The control thread: whether legends_enemies.txt is there, and its text.
+void SetSettings(bool exists, const std::string& text);
+
+// The game's thread, each camera update: Jin (0 if not known) and whether he is played (not a
+// cutscene or a menu). Swaps the enemies that are due, and restores them when the file goes.
+void Tick(uintptr_t jin, bool playing);
+
+// The game's thread, at the start of the game's damage function (+0x694180(target, hit)).
+void OnDamage(uintptr_t target, uintptr_t hit);
+
+}  // namespace tsv::legends

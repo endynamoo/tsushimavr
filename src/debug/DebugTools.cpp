@@ -848,6 +848,10 @@ int AlliesNear(NearFoe* out, int most, float radius, FoeCount* count) {
     return n;
 }
 
+bool InWorld(uintptr_t who) {
+    return g_worldHooked.load(std::memory_order_relaxed) && g_world.Has(who);
+}
+
 bool InFight(uintptr_t who) {
     static Roster roster;  // large: not on the stack
     static std::mutex lock;
