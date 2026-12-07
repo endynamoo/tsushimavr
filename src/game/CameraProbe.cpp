@@ -7743,6 +7743,35 @@ void TantoColliders(SheathColliders* out, bool tantoHeld) {
     }
 }
 
+// The katana lying where it fell (or falling), as the other blade for a held tanto (the
+// weapon system: a held weapon bumps one lying in the world, as the katana does the tanto;
+// WeaponPhysics.h is untouched, the lying one does not move). `world` is Jin's root.
+void LyingKatanaCollider(const float world[16], SheathColliders* out) {
+    bool lying = false;
+    float place[16]{};
+    {
+        std::lock_guard blade(g_bladeMutex);
+        lying = g_fallen && !g_forcePull.active();
+        std::memcpy(place, g_fallenPlace, sizeof(place));
+    }
+    if (!lying || out->other || !nativesword::Rigid(place)) {
+        return;
+    }
+    const float a[3] = {0.0f, 0.0f, bladetouch::kAlong[2]};
+    const float b[3] = {0.0f, 0.0f, bladetouch::kAlong[bladetouch::kTip]};
+    float inWorld[3], from[3], to[3];
+    nativedraw::ToModel(a, place, inWorld);
+    if (!nativedraw::ToLocal(inWorld, world, from)) {
+        return;
+    }
+    nativedraw::ToModel(b, place, inWorld);
+    if (!nativedraw::ToLocal(inWorld, world, to)) {
+        return;
+    }
+    swordbody::Set(from, to, bladetouch::kRadius[3], &out->otherBlade);
+    out->other = true;
+}
+
 // What the old code has in a hand now (grabsys::ItemId, -1 nothing): the shadow's "old took".
 int OldHolds(int side, const nativedraw::SwordDraw::Output& draw) {
     using nativedraw::State;
@@ -8556,6 +8585,9 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             sheaths.katana = nativesword::Rigid(sheaths.katanaPose);
         }
         TantoColliders(&sheaths, isTanto);
+        if (isTanto && weaponCollide) {
+            LyingKatanaCollider(world, &sheaths);  // the katana lying in the world, too
+        }
         const TwoHandNow& t = two[slot];
         const int support = t.active && t.main == side ? t.support : -1;
         const char* bodyWhy = why ? why : gameMove ? "one of the game's moves" : nullptr;
