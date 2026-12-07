@@ -249,6 +249,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"grab_system.txt",  // the grab system's selection and weights (Grab.h); its shadow runs without it
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
         L"dual_wield.txt",  // either blade in either hand, either way, on without it (DualWield.h)
+        L"no_weapon_pull.txt",  // the old per-weapon force pulls, not the weapon system's (ForcePull.h)
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
         L"dismember.txt",  // killing cuts take a head or limb off, on without it (Dismember.h)
         L"death_anims.txt",  // killing hits with the blade's real speed and tag, on without it (DeathProbe.h)

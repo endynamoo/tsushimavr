@@ -1,0 +1,68 @@
+# The weapon system
+
+The owner, 2026-12-07 (headset, bout 226): "if we need to start decoupling this code and making
+it more of a weapon system class that it calls and inherits, let's do it like that instead."
+And: "we should code this into the weapon system as a check as well, so that we can start
+decoupling our mechanics from these weapons and start coupling them into an actual system that
+the weapons pull from."
+
+The design and its research, with file and line references:
+`build/housekeeping/captures/WEAPON-SYSTEM-RESEARCH-2026-12-07.md`. Each mechanic below is a
+pure header (no game or Windows code, its own selftest) that every weapon plugs into, wired in
+`CameraProbe.cpp`. Each has a game-folder switch that puts the old behaviour back for one test
+cycle; each logs a line a headset test can read.
+
+| Mechanic | Header (selftest) | Switch: the old behaviour | Log |
+|---|---|---|---|
+| The force pull | `src/game/ForcePull.h` (`force_pull_selftest`) | `no_weapon_pull.txt` | `pull:` |
+
+## The force pull (one choice, by the aim, either hand)
+
+**Why (bout 226, 12:05 to 12:13):** "I'm trying to force pull and it's not working with the
+katana", and "it's easier to force pull with the right hand, and some things can't be force
+pulled with the left hand". The log showed:
+
+- the katana was measured for the **right** hand only, so the left grip "took nothing" at 193 cm;
+- within 45 cm a grip took the tanto whatever the hand pointed at (44 cm, 78 to 92 degrees off),
+  and that claim made the katana's pick-up yield (`tanto: force pull ready: ... before the
+  katana's`);
+- the katana needed no aim and the tanto did, so the two were scored by different rules.
+
+(The `pull=0` in the `draw:` lines is the draw's own slide out of the scabbard, not the force
+pull: it is always 0 for a dropped sword. The right hand did pull the katana, at 12:12:01.)
+
+**The rule now** (`weapon::Choose`, `weapon::ChooseBoth`), for every weapon and both hands:
+
+- within 20 cm of the wrist a thing is at the hand: taken whatever the aim, the nearest first;
+- beyond, up to its reach (2 m), only a hand whose fingers point at it: within the thing's cone
+  (the katana and its scabbard 45 degrees, the tanto and its sheath `tanto.txt aim`, 40), and
+  at least 60 degrees within 45 cm (picking a blade up off the floor is not a careful point);
+- the lowest score wins: the degrees off the fingers plus 0.05 per cm (2 m costs 10 degrees).
+  There is no fixed order of weapons;
+- one thing is never claimed by both hands: the better score keeps it, the other hand takes its
+  own next best;
+- what a hand may hold at all is the item's, not the hand's: either blade in either hand (with
+  `dual_wield.txt`'s left), the katana's scabbard in the left (the draw machine holds it there).
+
+The left hand now force pulls the katana: its press, with the katana its claim and the right grip
+up, makes it the hilt's hand, as after a catch (`pull: the LEFT hand pulls the katana`).
+
+**The pull check:** every grip press with anything loose logs one line, naming the target or
+"no pull" and, for each other thing, why not:
+
+    pull: the left grip -> the katana (193 cm, 12 deg off) | the katana's scabbard: not loose | the tanto: aim too wide (44 cm, 85 deg, over 60) | the tanto's sheath: not loose
+
+The reasons: not loose, in a hand, not for this hand, the hand is busy, out of reach, aim too
+wide, aim not known, the hand is at his body (a re-grip at the belt, bout 163), realistic grab,
+its pull is off (`tanto.txt nopull`), stuck (needs a yank; not built, off), cooldown (none yet),
+the gate is closed (Jin dead, riding), another scores better, the other hand takes it. And when
+a hand's claim changes (once a second at most): `pull: ready: a right grip takes the katana
+(153 cm, 12 deg off)`.
+
+**To test in the headset:**
+
+1. Drop the katana and the tanto 1 to 2 m apart. Point either hand at either one and grip: that
+   one comes, with either hand. Read the `pull:` line for each press.
+2. The tanto at your feet (within 45 cm), the hand pointing away at the katana: the katana comes.
+3. Both hands pointing at the katana, both grips: the better-pointed hand gets it.
+4. `no_weapon_pull.txt` in the game folder: the old pulls (the katana by the right hand only).

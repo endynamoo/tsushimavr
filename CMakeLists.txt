@@ -2003,6 +2003,17 @@ set_target_properties(dual_wield_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Weapon system: the force pull, one choice by the aim for every weapon and both hands (ForcePull.h, docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/force_pull_selftest.exe
+add_executable(force_pull_selftest tests/force_pull_selftest.cpp)
+target_include_directories(force_pull_selftest PRIVATE src)
+target_compile_options(force_pull_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(force_pull_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the swing rays cast on the game's own threads (RayBatch.h, bout 163). Run:
 #   build/bin/ray_batch_selftest.exe
 add_executable(ray_batch_selftest tests/ray_batch_selftest.cpp)
