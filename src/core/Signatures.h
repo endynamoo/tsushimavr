@@ -288,6 +288,11 @@ inline constexpr Signature kSignatures[] = {
     {"InputXInputLoaded", 0x19C7378, "88 05 ?? ?? ?? ?? 48 83 C4 28 C3 32 C0", 0, Resolve::RipRelative, 2, 6},
     {"InputXInputEnabled", 0x149A95C, "44 88 0D ?? ?? ?? ?? 41 B0 01 8B D5", 0, Resolve::RipRelative, 3, 7},
     {"InputXInputGetState", 0x19C7388, "FF 15 ?? ?? ?? ?? 8B 4C 24 20 85 C0", 0, Resolve::RipRelative, 2, 6},
+    {"AddBloodAtFixedPos", 0x586B80, "48 8B C4 55 53 57 48 8D 68 B8 48 81 EC 30 01 00 00 0F 29 70 D8 0F 29 78 C8 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 00 48 8B F9 0F 28 FB 48 8D 4D 90 49 8B D8 0F 28 F1 E8 ?? ?? ?? ?? F3 0F 10 8D 88 00 00 00", 0, Resolve::Direct, 0, 0},
+    {"AddBloodAtFixedPosNative", 0xCFC9E0, "48 83 EC 58 4C 8B C9 41 F6 C0 40 75 ??", 0, Resolve::Direct, 0, 0},
+    {"BloodHub", 0x5874D0, "40 53 55 56 48 83 EC 30 48 8B D9 49 8B F0", 0, Resolve::Direct, 0, 0},
+    {"ModelBloodRequest", 0x9D6B30, "40 53 56 57 48 81 EC 00 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 A0 00 00 00", 0, Resolve::Direct, 0, 0},
+    {"ModelBloodRecord", 0x9D8E80, "40 53 56 57 48 83 EC 70 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 58", 0, Resolve::Direct, 0, 0},
 };
 
 }  // namespace tsv::sigs

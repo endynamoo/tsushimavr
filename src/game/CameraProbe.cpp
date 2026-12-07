@@ -70,6 +70,7 @@
 #include "game/DamagePowerGame.h"
 #include "game/BloodGame.h"
 #include "game/DismemberGame.h"
+#include "game/GashGame.h"
 #include "game/TorsoGadgets.h"
 #include "game/HandTouch.h"
 #include "game/HeroRig.h"
@@ -17758,6 +17759,20 @@ void ControlThread() {
             }
             blood::SetFile(exists, text);
         }
+        // gash.txt: on without it (blood spots along a blade's cut, only with the game's Blood
+        // option on), `off` or `probe` in it (Gash.h).
+        {
+            std::ifstream file(g_dir + L"gash.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            gash::SetFile(exists, text);
+        }
         // no_arrow_assist.txt: no help toward an enemy near the arrow's line (ArrowAssist.h).
         {
             const bool assist =
@@ -19413,6 +19428,8 @@ void Start(const std::wstring& moduleDir) {
     dismember::Install(reinterpret_cast<uintptr_t>(base));
     // blood.txt: more blood, through the game's blood scale's readers (BloodGame.h).
     blood::Install(reinterpret_cast<uintptr_t>(base));
+    // gash.txt: the game's ADD_BLOOD_AT_FIXED_POS for spots along a cut (GashGame.h).
+    gash::Install(reinterpret_cast<uintptr_t>(base));
     enemydodge::Install(reinterpret_cast<uintptr_t>(base));
     // Before fakeattack: plan_probe.txt's hook takes the start of the same function.
     enemydefend::Install(reinterpret_cast<uintptr_t>(base));

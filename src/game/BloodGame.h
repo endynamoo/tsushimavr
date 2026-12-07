@@ -18,5 +18,8 @@ void Install(uintptr_t base);
 void SetFile(bool exists, const std::string& text);
 // The mod's own katana blood (BladeWipe.h Config::amount): how much a bloody blade carries.
 float BladeAmount();
+// What the game's spots' radius is multiplied by (blood.txt `size`; 1 when its hook is not in or
+// it leaves the radius alone), so that gash.txt can send a radius that is drawn as asked.
+float SpotRadiusFactor();
 
 }  // namespace tsv::blood

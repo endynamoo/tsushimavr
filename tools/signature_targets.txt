@@ -316,3 +316,9 @@ InputGlyph            0x149D21C data  src/xr/PadInject.h        the last glyph f
 InputXInputLoaded     0x19C7378 data  src/xr/PadInject.h        byte: xinput1_4 (or 9_1_0) loaded
 InputXInputEnabled    0x149A95C data  src/xr/PadInject.h        byte: XInput polled (off while an Xbox pad is on WGI)
 InputXInputGetState   0x19C7388 data  src/xr/PadInject.h        the game's XInputGetState pointer
+# Sword gashes (src/game/Gash.h)
+AddBloodAtFixedPos    0x586B80  code  src/game/Gash.h           ADD_BLOOD_AT_FIXED_POS's worker (actor, amount, place*, radius, dir*, angle1, angle2, limit, fade, floor)
+AddBloodAtFixedPosNative 0xCFC9E0 code src/game/Gash.h          ADD_BLOOD_AT_FIXED_POS's native thunk (defaults: limit 1, floor -1/255)
+BloodHub              0x5874D0  code  src/game/Gash.h           a blood request on an actor's model [+0x2E8] and his attached things
+ModelBloodRequest     0x9D6B30  code  src/game/Gash.h           a blood request on a model: amount, spot (at most 16 waiting, +0x700), level +0x714
+ModelBloodRecord      0x9D8E80  code  src/game/Gash.h           a model's blood record [model + 0xA0 + mode * 8], made when missing

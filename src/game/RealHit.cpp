@@ -23,6 +23,7 @@
 #include "game/DamagePowerGame.h"
 #include "game/DismemberGame.h"
 #include "game/FakeAttack.h"
+#include "game/GashGame.h"
 #include "game/EnemyDefendGame.h"
 #include "game/EnemyDodge.h"
 #include "game/EnemyGuard.h"
@@ -3495,6 +3496,7 @@ void ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float be
     b.kageKubi = g_kage.target() == hit.target && g_kage.step() != kagekubi::Step::Off &&
                  g_kage.step() != kagekubi::Step::Done;
     dismember::NoteHit(b);
+    gash::NoteHit(b);  // gash.txt: blood spots along the cut (Gash.h)
 }
 
 // His death after the cut: dead (life state 3), or out of health and not downed. Downed (life

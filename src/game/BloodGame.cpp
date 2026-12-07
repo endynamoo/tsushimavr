@@ -26,6 +26,7 @@ SafetyHookMid g_amountHook, g_radiusHook, g_levelHook, g_particlesHook, g_gpuHoo
 std::atomic<float> g_body{1.0f}, g_level{1.0f}, g_size{1.0f}, g_particles{1.0f}, g_shader{1.0f},
     g_blade{1.0f};
 std::atomic<bool> g_probe{false};
+std::atomic<bool> g_radiusHooked{false};
 std::atomic<uint32_t> g_probeLines{0};
 constexpr uint32_t kMostProbeLines = 200;
 
@@ -204,6 +205,7 @@ void Install(uintptr_t base) {
     hook(f.particles, kParticles, g_particlesHook, &OnParticles);
     hook(f.gpu, kGpu, g_gpuHook, &OnParticles);
     hook(f.shader, kShader, g_shaderHook, &OnShader);
+    g_radiusHooked.store(static_cast<bool>(g_radiusHook), std::memory_order_relaxed);
     std::lock_guard guard(g_lock);
     Apply(g_config);
 }
@@ -225,6 +227,13 @@ void SetFile(bool exists, const std::string& text) {
 
 float BladeAmount() {
     return g_blade.load(std::memory_order_relaxed);
+}
+
+float SpotRadiusFactor() {
+    if (!g_radiusHooked.load(std::memory_order_relaxed)) return 1.0f;
+    const float k = g_size.load(std::memory_order_relaxed);
+    // ScaleRadius leaves the radius alone for a factor of 0 or less (or not a number).
+    return k > 0.0f && std::isfinite(k) ? k : 1.0f;
 }
 
 }  // namespace tsv::blood

@@ -33,6 +33,7 @@ add_library(tsushimavr SHARED
     src/game/DismemberGame.cpp
     src/game/BloodGame.cpp
     src/game/PadInjectGame.cpp
+    src/game/GashGame.cpp
     src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
     src/game/EnemyDefend.cpp
@@ -1359,6 +1360,17 @@ add_executable(blood_selftest tests/blood_selftest.cpp)
 target_include_directories(blood_selftest PRIVATE src)
 target_compile_options(blood_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(blood_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for sword gashes (header only; with the game's exe, its code). Run:
+#   build\bin\gash_selftest.exe
+add_executable(gash_selftest tests/gash_selftest.cpp)
+target_include_directories(gash_selftest PRIVATE src)
+target_compile_options(gash_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(gash_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
