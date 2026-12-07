@@ -73,6 +73,7 @@
 #include "game/Weapon.h"
 #include "game/WeaponCollide.h"
 #include "game/WeaponFinder.h"
+#include "game/Unarmed.h"
 #include "game/GroundRay.h"
 #include "game/BladeLayers.h"
 #include "game/PropKind.h"
@@ -761,6 +762,15 @@ std::atomic<bool> g_twoHand{true};
 // scabbard.txt (Scabbard.h): a held scabbard or sheath blocks and hits (g_scabbardMutex).
 std::mutex g_scabbardMutex;
 scabbard::Config g_scabbardConfig;
+// hand_to_hand.txt (Unarmed.h, hand-to-hand H1 and H2): the bare hands punch and the forearms
+// guard (g_handToHandMutex); OFF without the file. From the last PoseFingers (g_fistAt: when):
+// each hand's closed fist, and whether it is empty.
+std::mutex g_handToHandMutex;
+unarmed::Config g_handToHand;
+std::atomic<bool> g_handToHandOn{false};
+std::atomic<bool> g_fistClosed[2] = {};
+std::atomic<bool> g_handFree[2] = {};
+std::atomic<uint64_t> g_fistAt{0};
 std::atomic<uint32_t> g_giveBacks{0};     // the katana given back (a load, fast travel, alive again)
 std::atomic<float> g_crouchDrop{0.0f};    // the legs' drop (cm): the player crouches
 // Grabs by the palm's way (GrabChoice.h, bout 155): each hand's palm (out of it, Jin's model
@@ -8113,6 +8123,59 @@ void FeedScabbard(const float root[16], const float scabbard[16],
     realhit::SetScabbard(feed);
 }
 
+// The bare hands as a weapon (Unarmed.h, hand_to_hand.txt): each closed fist's knuckles and each
+// forearm, from his arms as last posed (g_posedArm, model space), in the world for RealHit's
+// punches and BlockHit's arm guards. `root` is Jin's, `body` his joints 0 to 10 (model space),
+// `torso` his chest's axes.
+void FeedFists(const float root[16], const float* body, const nativespine::Torso& torso,
+               const nativedraw::SwordDraw::Output& draw) {
+    realhit::FistFeed feed;
+    {
+        std::lock_guard lock(g_handToHandMutex);
+        feed.config = g_handToHand;
+    }
+    if (feed.config.on) {
+        PosedArm arms[2];
+        {
+            std::lock_guard lock(g_leftElbowMutex);
+            arms[0] = g_posedArm[0];
+            arms[1] = g_posedArm[1];
+        }
+        const uint64_t now = GetTickCount64();
+        const uint64_t fistAt = g_fistAt.load(std::memory_order_relaxed);
+        const bool fingers = fistAt != 0 && now - fistAt <= 200;
+        const weapon::WeaponDef hands = unarmed::HandsDef();
+        const float* chest = body + nativespine::kChest * 16 + 12;
+        const float* hips = body + 3 * 16 + 12;  // joint 3 (docs/BONE-MAP.md)
+        for (int side = 0; side < 2; ++side) {
+            const PosedArm& a = arms[side];
+            if (!a.tick || now - a.tick > 200) {
+                continue;
+            }
+            float from[3], to[3];
+            if (unarmed::Forearm(hands, a.elbow, a.wrist, from, to)) {
+                feed.arm[side] = true;
+                feed.guards[side] = unarmed::ArmInFront(from, to, chest, torso.forward, torso.up,
+                                                        hips, feed.config.always);
+                feed.mayParry[side] = fingers && g_handFree[side].load(std::memory_order_relaxed);
+                nativedraw::ToModel(from, root, feed.forearm[side][0]);
+                nativedraw::ToModel(to, root, feed.forearm[side][1]);
+            }
+            if (fingers && g_fistClosed[side].load(std::memory_order_relaxed) &&
+                unarmed::Knuckles(hands, a.wrist, a.fingers, from, to)) {
+                feed.fist[side] = true;
+                nativedraw::ToModel(from, root, feed.knuckles[side][0]);
+                nativedraw::ToModel(to, root, feed.knuckles[side][1]);
+            }
+        }
+        for (int k = 0; k < 3; ++k) {
+            feed.root[k] = root[12 + k];
+        }
+        feed.katanaDrawn = draw.state == nativedraw::State::Held;
+    }
+    realhit::SetFists(feed);
+}
+
 bool BowOut(bool onHand);  // vr_bow.txt: the bow is out, on joint 639
 
 // bow_nock.txt's anim (BowAnim.h; the owner after bout 197: "let the game animate more"):
@@ -8374,6 +8437,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     }
     DriveTanto(joints, count, world, wrists, tracked, draw, leftHand);  // tanto.txt (Tanto.h)
     FeedScabbard(world, scabbard, draw);  // scabbard.txt: a held one blocks and hits
+    FeedFists(world, chest, torso, draw);  // hand_to_hand.txt: the fists punch, the arms guard
     {
         float eye[3];  // the view, in his model space
         toModel(frame.eyeFromRoot, eye);
@@ -9895,7 +9959,7 @@ void KickBlade(uintptr_t job, uintptr_t joints, bool held, uint32_t sword, float
     blockhit::Met met;
     float age = 0.0f;
     const bool any = blockhit::Last(&met, &age);
-    const bool fresh = any && met.number != seen;
+    const bool fresh = any && met.number != seen && met.arm < 0;  // an arm's guard pushes no blade
     seen = any ? met.number : seen;
     float strength = 1.0f, settle = recoil::kSettle;
     const bool full = blockhit::RecoilOn(&strength, &settle);
@@ -10419,13 +10483,31 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
     // either hand (no katana, tanto, scabbard, bow or gadget), and the player's arms.
     const bool noWeapons = known && !holds[0] && !holds[1] && !bowOut && !pulled[0] &&
                            !pulled[1];
+    // hand_to_hand.txt (Unarmed.h): one rule for both hands, each on its own: a fist for any
+    // EMPTY hand (the other may hold the katana). Without it, as before (both hands empty).
+    const bool handToHand = g_handToHandOn.load(std::memory_order_relaxed);
+    bool emptyHand[2] = {};
+    for (int side = 0; side < 2; ++side) {
+        unarmed::HandHolds h;
+        h.weapon = holds[side];
+        h.scabbard = side == 0 ? draw.hold[0] || g_sheathHeld.load(std::memory_order_relaxed)
+                               : g_sheathHeldRight.load(std::memory_order_relaxed);
+        h.pulled = pulled[side];
+        h.gadget = xr::GadgetHasGrip(side);
+        h.reins = riding && xr::ReinHeld(side);
+        h.bow = bowOut;
+        emptyHand[side] = known && unarmed::Empty(h);
+    }
     for (int side = 0; side < 2; ++side) {
         const bool onReins = riding && xr::ReinHeld(side);
         // The grip alone closes the three last fingers, the index pointing and the thumb up;
         // the trigger too closes the whole fist.
-        const bool fisting = noWeapons && !onReins && !xr::GadgetHasGrip(side) &&
-                             xr::GripHeld(side);
+        const bool fisting = (handToHand ? emptyHand[side] : noWeapons) && !onReins &&
+                             !xr::GadgetHasGrip(side) && xr::GripHeld(side);
         const bool pointing = fisting && !xr::TriggerHeld(side);
+        g_fistClosed[side].store(handToHand && fisting && !pointing, std::memory_order_relaxed);
+        g_handFree[side].store(emptyHand[side], std::memory_order_relaxed);
+        g_fistAt.store(GetTickCount64(), std::memory_order_relaxed);
         const float fist = fistEase[side].Update(fisting, dt) * control;
         const bool empty = known && !holds[side] && !onReins && !xr::LeftTriggerHeld();
         g_handEmpty[side].store(emptyEase[side].Update(empty, dt), std::memory_order_relaxed);
@@ -10452,7 +10534,8 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
                 "PINCHES the blade",
                 "PINCHES the arrow (between the thumb and the side of the index, near its nock)",
                 "HOOKS the string (the index and middle fingers round the nock)",
-                "CLOSES into a fist (grip and trigger, no weapon in either hand)",
+                "CLOSES into a fist (grip and trigger, no weapon in the hand; hand_to_hand.txt: "
+                "each hand on its own, else neither may hold one)",
                 "POINTS (the grip alone: the index out, the thumb up, the rest closed)"};
             logged[side] = now;
             Log("fingers: the %s hand %s (arms %.0f%% the player's)",
@@ -20428,6 +20511,38 @@ void ControlThread() {
                 said = true;
             }
             g_scabbardConfig = next;
+        }
+        // hand_to_hand.txt: the bare hands as a weapon (Unarmed.h, hand-to-hand H1 and H2): the
+        // fists punch, the forearms guard. OFF without the file, until the owner's headset test.
+        {
+            std::ifstream file(g_dir + L"hand_to_hand.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            const unarmed::Config next = unarmed::Parse(exists, text);
+            std::lock_guard lock(g_handToHandMutex);
+            const unarmed::Config& was = g_handToHand;
+            static bool said = false;
+            if (!said || was.on != next.on || was.punch != next.punch || was.guard != next.guard ||
+                was.always != next.always || was.damage != next.damage || was.jab != next.jab ||
+                was.light != next.light || was.firm != next.firm || was.hard != next.hard ||
+                was.reach != next.reach || was.soft != next.soft || was.perfect != next.perfect) {
+                Log("hand-to-hand: %s: punches %s (%.2f of the katana's hit, from %.0f cm/s, firm "
+                    "%.0f, hard %.0f, a jab x%.2f), arm guards %s (%.0f cm, a soft parry %.0f "
+                    "cm/s, perfect %.0f, %s)",
+                    next.on ? "ON (hand_to_hand.txt)" : "off (no hand_to_hand.txt)",
+                    unarmed::Punches(next) ? "ON" : "off", next.damage, next.light, next.firm,
+                    next.hard, next.jab, unarmed::Guards(next) ? "ON" : "off", next.reach,
+                    next.soft, next.perfect, next.always ? "anywhere" : "in front of him");
+                said = true;
+            }
+            g_handToHand = next;
+            g_handToHandOn.store(next.on, std::memory_order_relaxed);
         }
         // tanto.txt: the tanto by hand and its assassinations (Tanto.h, docs/TANTO.md). Its
         // words ("reach 12", "neck 20", "damage 0.5", ...) may be on any line.

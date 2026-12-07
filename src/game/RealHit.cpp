@@ -1522,6 +1522,13 @@ std::atomic<uint64_t> g_bladeHeldAt{0};
 std::mutex g_scabbardLock;
 ScabbardFeed g_scabbard;
 uint64_t g_scabbardTick = 0;
+// The bare hands (SetFists, Unarmed.h, hand_to_hand.txt): the pose's last feed, when it came
+// (GetTickCount64), its own time (QPC seconds) and number, so each feed is followed once.
+std::mutex g_fistLock;
+FistFeed g_fists;
+uint64_t g_fistTick = 0;
+double g_fistTime = 0.0;
+uint32_t g_fistNumber = 0;
 float TantoDamage() {
     std::lock_guard guard(g_tantoLock);
     return g_tanto.config.damage;
@@ -4992,6 +4999,17 @@ void SetScabbard(const ScabbardFeed& feed) {
     g_scabbardTick = GetTickCount64();
 }
 
+void SetFists(const FistFeed& feed) {
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    std::lock_guard guard(g_fistLock);
+    g_fists = feed;
+    g_fistTick = GetTickCount64();
+    g_fistTime = static_cast<double>(time.QuadPart) / static_cast<double>(frequency.QuadPart);
+    ++g_fistNumber;
+}
+
 bool TantoInHand() {
     std::lock_guard guard(g_tantoLock);
     return g_tanto.held && g_tantoTick != 0 && GetTickCount64() - g_tantoTick <= 100;
@@ -5035,67 +5053,86 @@ void PostDeferred(uintptr_t ignore, bool props, const swing::Ray* rays, int coun
 
 // --- A held scabbard's blunt hits (Scabbard.h, scabbard.txt) -------------------------------
 
-// A ray of the held scabbard met something: a person (never an ally, an animal, Jin's horse)
-// takes the katana's hit times its blunt share. Its own attack id, no guard, no finisher, not
-// kept for LastHits (no cuts or dismemberment). True if it was a hit.
-bool BluntMeet(uintptr_t jin, const groundray::BladeHit& ray, const float velocity[3],
-               bool poke, const ScabbardFeed& feed, scabbard::Swing* swing) {
+// A ray of a blunt blow (a held scabbard, a fist: `what`) met something: a person (never an
+// ally, an animal, Jin's horse) that `swing` may hit, alive, and the hit at the ray with the
+// katana's weapon object (FindKatana, sheathed too, or the last seen weapon of Jin's), its
+// speed capped, its own attack id. `hit->amount` is the katana's plain hit; `before` his health,
+// `speed` the blow's. The target, or 0.
+template <class Blow>
+uintptr_t BluntTarget(uintptr_t jin, const groundray::BladeHit& ray, const float velocity[3],
+                      const Blow& swing, const char* what, Hit* out, float* before, float* speed) {
     uintptr_t parts = 0;
     animal::Class cls = animal::Class::Other;
     const uintptr_t target = CharacterIn(jin, ray, &parts, &cls);
     if (!target || parts != target + kPartsOf) {
-        return false;
+        return 0;
     }
     animal::Seen seen;
     if (Judge(target, cls, &seen) != animal::Target::Person || IsAlly(target) ||
-        !swing->May(target)) {
-        return false;
+        !swing.May(target)) {
+        return 0;
     }
-    const float before = Health(target);
-    if (!(before > 0.0f)) {
-        return false;
+    *before = Health(target);
+    if (!(*before > 0.0f)) {
+        return 0;
     }
     uintptr_t weapon = FindKatana(jin);
     if (!weapon) {
         weapon = g_seen.load(std::memory_order_relaxed);
         if (!weapon || OwnerOfWeapon(weapon) != jin) {
-            return false;
+            return 0;
         }
     }
-    Hit hit;
+    Hit& hit = *out;
     if (const char* why = ReadWeapon(weapon, &hit)) {
         static uint64_t said = 0;
         if (GetTickCount64() - said >= 2000) {
             said = GetTickCount64();
-            Log("blunt: no hit with %s: %s", scabbard::KindName(feed.kind), why);
+            Log("blunt: no hit with %s: %s", what, why);
         }
-        return false;
+        return 0;
     }
     bool may = false;
     if (!MayHit(weapon, target, &may) || !may) {
-        return false;
+        return 0;
     }
-    float normal = 0.0f, speed = 0.0f;
+    float normal = 0.0f;
+    *speed = 0.0f;
     for (int k = 0; k < 3; ++k) {
         hit.at[k] = ray.at[k];
         hit.speed[k] = velocity[k];
         normal += ray.normal[k] * ray.normal[k];
-        speed += velocity[k] * velocity[k];
+        *speed += velocity[k] * velocity[k];
     }
     normal = std::sqrt(normal);
-    speed = std::sqrt(speed);
-    if (!(normal > 0.9f && normal < 1.1f) || !std::isfinite(speed)) {
-        return false;
+    *speed = std::sqrt(*speed);
+    if (!(normal > 0.9f && normal < 1.1f) || !std::isfinite(*speed)) {
+        return 0;
     }
     for (int k = 0; k < 3; ++k) {
         hit.out[k] = ray.normal[k] / normal;
-        hit.speed[k] *= speed > kFastest ? kFastest / speed : 1.0f;
+        hit.speed[k] *= *speed > kFastest ? kFastest / *speed : 1.0f;
     }
     hit.at[3] = 1.0f;
     hit.speed[3] = 3.0f;
     hit.target = target;
     hit.targetPart = ray.part;
     hit.id = Function<NewIdFn>(kNewId)();
+    return target;
+}
+
+// A ray of the held scabbard met something: a person (never an ally, an animal, Jin's horse)
+// takes the katana's hit times its blunt share. Its own attack id, no guard, no finisher, not
+// kept for LastHits (no cuts or dismemberment). True if it was a hit.
+bool BluntMeet(uintptr_t jin, const groundray::BladeHit& ray, const float velocity[3],
+               bool poke, const ScabbardFeed& feed, scabbard::Swing* swing) {
+    Hit hit;
+    float before = 0.0f, speed = 0.0f;
+    const uintptr_t target =
+        BluntTarget(jin, ray, velocity, *swing, scabbard::KindName(feed.kind), &hit, &before, &speed);
+    if (!target) {
+        return false;
+    }
     const float plain = hit.amount;
     hit.amount = scabbard::Amount(plain, feed.kind, poke, feed.config);
     if (!(hit.amount > 0.0f)) {
@@ -5207,6 +5244,188 @@ void BluntUpdate(uintptr_t jin, uintptr_t ignore, bool may, float dt) {
     }
     std::memcpy(last, now, sizeof(last));
     lastKnown = true;
+}
+
+// --- The bare hands' punches (Unarmed.h, hand_to_hand.txt, hand-to-hand H1) -----------------
+
+// A ray of a fist met something: through the held scabbard's blunt path (BluntTarget), a person
+// takes the katana's hit by the fist's own scale (unarmed::PunchAmount). True if it was a hit.
+bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float velocity[3], bool jab,
+               int side, const unarmed::Config& config, unarmed::PunchSwing* swing) {
+    Hit hit;
+    float before = 0.0f, speed = 0.0f;
+    const uintptr_t target = BluntTarget(jin, ray, velocity, *swing, "a fist", &hit, &before, &speed);
+    if (!target) {
+        return false;
+    }
+    float feet[3] = {};
+    const float height = ReadValue(target + 0x180, &feet) ? ray.at[2] - feet[2] : NAN;
+    const float plain = hit.amount;
+    hit.amount = unarmed::PunchAmount(plain, speed, jab, height, config);
+    if (!(hit.amount > 0.0f)) {
+        return false;
+    }
+    Log("punch: %s hit %llX at %.0f cm/s, amount %.1f (a %s to the %s at %.0f cm, %.2f health; "
+        "the katana's %.1f times %.2f, the fist's scale %.2f)",
+        unarmed::HandName(side), static_cast<unsigned long long>(target), speed, hit.amount,
+        jab ? "jab" : "hook", damage::Name(damage::PartAt(height)), height, before, plain,
+        config.damage, unarmed::SpeedScale(speed, config));
+    // H3 and H4 attach here, after the probes: the launch (a per-person push in RoomMove.cpp's
+    // move commit, from this hit's `hit.speed` and target) and the charged right punch's one hit,
+    // never on an elite or a boss (EliteBoss.h OneHitProof), by `side`.
+    if (!MakeHit(hit)) {
+        return false;
+    }
+    swing->Hit(target);
+    NoteFoe(target);
+    FeelHit(hit.amount, before);
+    return true;
+}
+
+// Follows the fists (hand_to_hand.txt): for each closed fist, three places along its knuckles
+// and the line between their ends, once per feed; while it moves fast enough against Jin's root
+// (unarmed::PunchSwing), their rays, cast here or on the game's threads an image later, as
+// BluntUpdate's.
+void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
+    constexpr int kPlaces = 3;
+    constexpr int kEach = kPlaces + 1;
+    constexpr int kRaysMade = 2 * kEach;
+    static_assert(kRaysMade <= raybatch::kRays, "RayBatch.h holds the fists' rays");
+    static unarmed::PunchSwing swings[2];
+    static float last[2][kPlaces][3] = {};
+    static bool lastKnown[2] = {};
+    static float lastRoot[3] = {};
+    static bool rootKnown = false;
+    static double lastTime = 0.0;
+    static uint32_t lastNumber = 0;
+    static uint32_t posted = 0, next = 0;
+    static float postedVelocity[kRaysMade][3] = {};
+    static int postedSide[kRaysMade] = {};
+    static bool postedJab[2] = {};
+    static unarmed::Config postedConfig;
+    static raybatch::Answer<groundray::BladeHit> answer;
+    FistFeed feed;
+    bool fresh = false;
+    double time = 0.0;
+    uint32_t number = 0;
+    {
+        std::lock_guard guard(g_fistLock);
+        feed = g_fists;
+        fresh = g_fistTick != 0 && GetTickCount64() - g_fistTick <= 100;
+        time = g_fistTime;
+        number = g_fistNumber;
+    }
+    const bool on = may && fresh && jin && ignore && unarmed::Punches(feed.config);
+    if (posted && groundray::TakeBlade(posted, &answer)) {
+        bool done[2] = {};
+        for (int i = 0; i < answer.count && on; ++i) {
+            const int side = postedSide[i];
+            if (!done[side] && answer.hit[i] &&
+                PunchMeet(jin, answer.blade[i], postedVelocity[i], postedJab[side], side,
+                          postedConfig, &swings[side])) {
+                done[side] = true;
+            }
+        }
+        posted = 0;
+    }
+    if (!on) {
+        for (int side = 0; side < 2; ++side) {
+            lastKnown[side] = false;
+            swings[side].Update(0.0f, feed.config);
+        }
+        rootKnown = false;
+        return;
+    }
+    if (number == lastNumber) {
+        return;  // the same feed: each is followed once
+    }
+    lastNumber = number;
+    const float dt = static_cast<float>(time - lastTime);
+    lastTime = time;
+    const bool timed = rootKnown && dt > 0.0f && dt <= 0.5f;
+    float rootMove[3] = {};
+    for (int k = 0; k < 3 && timed; ++k) {
+        rootMove[k] = (feed.root[k] - lastRoot[k]) / dt;  // Jin's own motion: not the fist's
+    }
+    float from[kRaysMade][3], to[kRaysMade][3], velocity[kRaysMade][3];
+    int sideOf[kRaysMade] = {};
+    int count = 0;
+    bool jab[2] = {};
+    for (int side = 0; side < 2; ++side) {
+        if (!feed.fist[side]) {
+            lastKnown[side] = false;
+            swings[side].Update(0.0f, feed.config);
+            continue;
+        }
+        const float* a = feed.knuckles[side][0];
+        const float* b = feed.knuckles[side][1];
+        float now[kPlaces][3];
+        for (int i = 0; i < kPlaces; ++i) {
+            const float t = static_cast<float>(i) / (kPlaces - 1);
+            for (int k = 0; k < 3; ++k) {
+                now[i][k] = a[k] + (b[k] - a[k]) * t;
+            }
+        }
+        const bool known = timed && lastKnown[side];
+        float v[kEach][3] = {};
+        float fastest = 0.0f;
+        bool jump = false;
+        for (int i = 0; i < kPlaces && known; ++i) {
+            float size = 0.0f;
+            for (int k = 0; k < 3; ++k) {
+                v[i][k] = (now[i][k] - last[side][i][k]) / dt - rootMove[k];
+                size += v[i][k] * v[i][k];
+            }
+            size = std::sqrt(size);
+            jump = jump || !(size <= swing::kFastest);
+            fastest = std::fmax(fastest, size);
+        }
+        std::memcpy(v[kPlaces], v[kPlaces - 1], sizeof(v[kPlaces]));
+        swings[side].Update(known && !jump ? fastest : 0.0f, feed.config);
+        if (known && !jump && swings[side].fast()) {
+            jab[side] = unarmed::IsJab(v[kPlaces - 1], a, b);
+            for (int i = 0; i < kEach; ++i) {
+                std::memcpy(from[count], i < kPlaces ? last[side][i] : a, sizeof(from[count]));
+                std::memcpy(to[count], i < kPlaces ? now[i] : b, sizeof(to[count]));
+                std::memcpy(velocity[count], v[i], sizeof(velocity[count]));
+                sideOf[count] = side;
+                ++count;
+            }
+        }
+        std::memcpy(last[side], now, sizeof(last[side]));
+        lastKnown[side] = true;
+    }
+    std::memcpy(lastRoot, feed.root, sizeof(lastRoot));
+    rootKnown = true;
+    if (count == 0) {
+        return;
+    }
+    if (groundray::CanCast()) {
+        bool done[2] = {};
+        for (int i = 0; i < count; ++i) {
+            groundray::BladeHit ray;
+            if (!done[sideOf[i]] && groundray::CastBlade(from[i], to[i], ignore, &ray) &&
+                PunchMeet(jin, ray, velocity[i], jab[sideOf[i]], sideOf[i], feed.config,
+                          &swings[sideOf[i]])) {
+                done[sideOf[i]] = true;
+            }
+        }
+    } else if (!posted && groundray::CanDefer()) {
+        raybatch::Ask ask;
+        ask.id = posted = 0x40000000u | (++next & 0x3FFFFFFFu);
+        ask.count = count;
+        ask.ignore = ignore;
+        for (int i = 0; i < count; ++i) {
+            std::memcpy(ask.from[i], from[i], sizeof(ask.from[i]));
+            std::memcpy(ask.to[i], to[i], sizeof(ask.to[i]));
+            ask.use[i] = true;
+        }
+        std::memcpy(postedVelocity, velocity, sizeof(postedVelocity));
+        std::memcpy(postedSide, sideOf, sizeof(postedSide));
+        std::memcpy(postedJab, jab, sizeof(postedJab));
+        postedConfig = feed.config;
+        groundray::PostBlade(ask);
+    }
 }
 
 // Judges the answers that came, as the loop in Update judges its own rays: in order, the
@@ -5863,6 +6082,32 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                     !dead && !Finishing() && g_on.load(std::memory_order_relaxed) &&
                         g_ready.load(std::memory_order_relaxed) && !g_failed.load(),
                     dt);
+        // The bare hands (hand_to_hand.txt, Unarmed.h): the forearms guard, the fists punch.
+        FistFeed fists;
+        bool fistsFresh = false;
+        {
+            std::lock_guard guard(g_fistLock);
+            fists = g_fists;
+            fistsFresh = g_fistTick != 0 && now - g_fistTick <= 100;
+        }
+        blockhit::ArmGuards arms;
+        arms.on = fistsFresh && !dead && !Finishing() && unarmed::Guards(fists.config);
+        arms.reach = fists.config.reach;
+        arms.soft = fists.config.soft;
+        arms.perfect = fists.config.perfect;
+        for (int side = 0; side < 2; ++side) {
+            arms.known[side] = fists.arm[side];
+            arms.guards[side] = fists.arm[side] && fists.guards[side];
+            arms.mayParry[side] = fists.mayParry[side];
+            std::memcpy(arms.from[side], fists.forearm[side][0], sizeof(arms.from[side]));
+            std::memcpy(arms.to[side], fists.forearm[side][1], sizeof(arms.to[side]));
+        }
+        std::memcpy(arms.root, fists.root, sizeof(arms.root));
+        arms.katanaDrawn = fists.katanaDrawn;
+        blockhit::SetArmGuards(arms);
+        FistUpdate(jin, ignore,
+                   !dead && !Finishing() && g_on.load(std::memory_order_relaxed) &&
+                       g_ready.load(std::memory_order_relaxed) && !g_failed.load());
     }
     blockhit::Update(jin, blade ? world[0] : nullptr,
                      blade ? world[swing::kPoints - 1] : nullptr, twoHands);

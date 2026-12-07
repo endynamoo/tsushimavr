@@ -28,6 +28,26 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands);
 // `blade`: it is a blade in the other hand (dual_wield.txt, docs/DUAL-WIELD.md), its hilt and
 // tip: then the swing that grades a parry it makes (soft, perfect, a block) is its own.
 void SetHeldGuard(const float* from, const float* to, bool blade = false);
+// The camera update only, before Update: the bare hands' forearms (hand_to_hand.txt, Unarmed.h,
+// hand-to-hand H2). Each that guards now meets an attack within the config's reach, as a blade
+// of the player's; the nearest of the blade, the held guard and the forearms that met it takes
+// it (WeaponCollide.h PickGuard). A forearm parries by its own swing into the attack, and only
+// blocks while its hand holds something. LB goes to the game for an arm only with the katana in
+// a hand (Unarmed.h ArmMayPressLB): stored, the mod meets the attack. Logged "armguard:".
+struct ArmGuards {
+    bool on = false;             // hand_to_hand.txt's arm guards (Unarmed.h Guards)
+    float reach = 30.0f;         // its numbers (Unarmed.h Config): cm
+    float soft = 300.0f;         // cm/s
+    float perfect = 600.0f;      // cm/s
+    bool known[2] = {};          // the forearm's place is known this image
+    bool guards[2] = {};         // and it guards now (Unarmed.h ArmInFront)
+    bool mayParry[2] = {};       // its hand is empty: it may parry
+    float from[2][3] = {};       // the elbow's end, in the world (cm)
+    float to[2][3] = {};         // 3 cm past the wrist
+    float root[3] = {};          // Jin's root: the arm's swing is against it
+    bool katanaDrawn = false;    // the katana is in a hand (drawn in the game)
+};
+void SetArmGuards(const ArmGuards& arms);
 // Any thread (dual_wield.txt, DualWield.h): whether the first blade (the one Update is given)
 // and the second (a blade in the other hand, SetHeldGuard's) are held in REVERSE. A reverse
 // blade lies along the forearm and is swept round the elbow, so whether it swings INTO an
@@ -61,6 +81,9 @@ struct Met {
     float off = -1.0f;
     float along = -1.0f;
     float swing = -1.0f;
+    // The forearm that met it (hand_to_hand.txt): 0 the left, 1 the right; -1 a blade or a held
+    // guard. No blade is pushed back for an arm's guard.
+    int arm = -1;
 };
 // `age` is in seconds. False if there was none.
 bool Last(Met* met, float* age);

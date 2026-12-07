@@ -26,6 +26,7 @@ cycle; each logs a line a headset test can read.
 | Scabbards as data: the katana scabbard's grip, the tanto's sheath held the same way | `src/game/ScabbardDef.h`, `Weapon.h` `ScabbardInHand`, `Scabbard.h` `SheathHold` (`weapon_selftest` TestScabbards) | `no_weapon_grip.txt` (the sheath where it was taken) | `grip: scabbard` |
 | The collision layer: held weapons meet; every held weapon stops at Jin, the world and a lying weapon | `src/game/WeaponCollide.h` (`weapon_collide_selftest`) | `no_weapon_collide.txt` | `collide:`, `swordbody:`, `swordtouch:` |
 | The dropped-weapon finder: a marker over every dropped weapon or scabbard, its highlight lit in the whole loaded scene | `src/game/WeaponFinder.h` (`weapon_finder_selftest`, `highlight_selftest` TestMarker) | `weapon_finder.txt` with `off` | `finder:`, `highlight: the dropped` |
+| Hand-to-hand H1 and H2: the bare hands as a WeaponDef, punches and arm guards | `src/game/Unarmed.h`, `WeaponCollide.h` `PickGuard` (`unarmed_selftest`, `weapon_collide_selftest`) | `hand_to_hand.txt` turns it ON (off without it) | `punch:`, `armguard:`, `hand-to-hand:` |
 
 ## The force pull (one choice, by the aim, either hand)
 
@@ -451,3 +452,66 @@ brightens and pulses and the outline is bright. Force pull one: its marker goes.
 the tanto and its sheath. Fast travel with one dropped: `finder: ... out of the loaded scene`.
 Then `weapon_finder.txt` with `size 2`, `reach_only`, `dim 0.6` and `off` (each read within a
 second).
+
+## Hand-to-hand H1 and H2: the bare hands, punches and arm guards
+
+**Why (the owner, 2026-12-07):** "start building in the hand-to-hand combat and whether we should
+couple it to the weapon system, because I want to be able to block and parry with the arm
+guards". The research and plan: `build/housekeeping/captures/HAND-TO-HAND-RESEARCH-2026-12-07.md`
+(H1 to H4). H3 (the knock-back probes and the doubled launch) and H4 (the charged punch) come
+later; H4's rule for elites and bosses is `EliteBoss.h`.
+
+**Off by default:** `hand_to_hand.txt` in the game folder turns it on (the research leaves the
+default open, so it stays off until the owner's headset test). Its words: `off`, `nopunch`,
+`noguard`, `always` (the forearms guard anywhere, not only in front of him), `damage 0.15` (a
+punch's share of the katana's hit), `jab 1.25`, `light 300`, `firm 700`, `hard 1100` (the fist's
+speed scale, cm/s: 0.6, 1 and 1.5 of it), `reach 30` (cm), `soft 300`, `perfect 600` (the arm's
+parry speeds, cm/s). Real hits (`real_hits.txt`) and physical blocks (`physical_blocks.txt`) must
+be on.
+
+**Now** (`Unarmed.h`, the weapon system's one rule for both hands):
+
+- **The hands are a WeaponDef with no blade** (`HandsDef`: `bladed` false, nothing to grip or
+  throw): the knuckles are its hit segment (5 to 10 cm from the wrist along the fingers, 4.5 cm
+  round), the forearms its guard surfaces (the elbow to 3 cm past the wrist, 5 cm round), from
+  Jin's posed arms (what the player sees).
+- **A fist per hand:** grip plus trigger on an EMPTY hand (no katana, tanto, scabbard, sheath,
+  gadget, rein, bow or pull), each hand on its own: the left fist works with the katana in the
+  right. Without the file, as before (both hands empty).
+- **The punch:** a closed fist moving at `light` or more against Jin's own motion casts rays
+  from its knuckles, as a held scabbard does, and goes through the scabbard's blunt-hit path
+  with the katana's game object as the weapon (so it works sheathed): people only, never an
+  ally, each person once per punch, at most four. Its amount: the katana's hit x `damage` x the
+  fist's own speed scale (fists move 3 to 10 m/s, blades 16 to 53) x 1.25 for a jab along the
+  fist's way x the body part (the head twice, the legs 0.75).
+- **The arm guards:** each forearm in front of his torso and above his hips meets an enemy's
+  attack within `reach` cm (the blade's 60 halved; a pole's 15% further). Which of his guards
+  meets it is the collision layer's rule (`PickGuard`): the nearest of the blade, the held guard
+  and the forearms that met it, so a blade nearer the attack keeps it. A forearm swung into the
+  attack at `soft` or `perfect` cm/s where they meet is a soft or a perfect parry (the blade's
+  rule: into the attack, not along it; no turn test); held still, a block. A forearm whose hand
+  holds something only blocks.
+- **No LB with the katana stored:** LB would draw the katana into his hand, so an arm's guard is
+  met by the mod itself (no damage, sparks, the clash in the controllers; no blade is pushed
+  back). With the katana in a hand and `game_parry.txt`, an arm nearer the attack than the blade
+  presses LB as the blade would, for the game's own block or parry.
+
+**Log:** `punch: right hit 1A2B3C4D at 640 cm/s, amount 5.5 (a jab to the body at 120 cm, 80.00
+health; the katana's 40.0 times 0.15, the fist's scale 0.94)`; `armguard: left parried 1A2B3C4D
+(14 cm along the forearm): a soft parry, 11.2 cm apart, the arm's swing 410 cm/s, the mod meets it
+(the blade: none in the hand, -1.0 cm)`; `armguard: left blocked ... LB for the game's guard (the
+katana is in a hand), 120 ms before they meet`; `hand-to-hand: ON (hand_to_hand.txt): punches
+ON ...` at load; `armguard: the forearms guard (hand_to_hand.txt): ON ...` when it turns on.
+
+**To test in the headset** (`hand_to_hand.txt`, `real_hits.txt`, `physical_blocks.txt`):
+
+1. Katana sheathed. Close a fist (grip and trigger) and jab and hook an idle bandit, five punches
+   with each hand: read `punch:` (speed, amount, jab or hook). A slow push does not hit.
+2. Katana in the right hand: close the left fist and punch: it hits (`punch: left`).
+3. Katana sheathed, raise a forearm in front of you into ten attacks, held still: `armguard: ...
+   blocked`, no damage, no katana drawn. Then swing it into them: `parried`.
+4. Arms hanging at your sides: an attack is not blocked by them.
+5. Katana in the right hand, block with the left forearm nearer the attack than the blade: the
+   `armguard:` line; with `game_parry.txt` it says LB went to the game.
+6. Without `hand_to_hand.txt`: no `punch:` or `armguard:` lines, and the fist only with both
+   hands empty, as before.
