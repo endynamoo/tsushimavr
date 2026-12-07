@@ -19,7 +19,7 @@
 //     left hand (hilt::kLeftWrist and its fingers and thumb, 208 samples on 2026-12-01), slid up
 //     the hilt to where the right hand holds it alone. Every blade's frame is made from it
 //     (HeldBlade.h FromHand), so a blade in the left hand turns with the left hand.
-//   - Which hand's blade is the one the full real-hit path follows (MainSide), and who may take
+//   - Which blade is the one the full real-hit path follows (FirstBlade), and who may take
 //     what (Holds, MayTake): each thing in one hand at most, each hand one thing.
 
 #include <cctype>

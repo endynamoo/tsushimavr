@@ -77,20 +77,29 @@ way), and the wiring in `CameraProbe.cpp` (`DualWieldHands`, `DriveDraw`, `Drive
   two has its **own swing history** (its tip round its hilt), so a parry's grade (soft, perfect,
   block) is by the swing of the blade that meets it, never the other one's. One hand or both:
   the same `Meet`, `ClassifySwing` and physical LB as before.
-- **Real hits** (`RealHit.cpp`): each held blade has its own track: its own swing
-  (`swing::Swing`: speed, sweep, thrust), its own last places, rays and world speed. The first
-  track (the right hand's blade, or the left's when the right holds none: `dualwield::MainSide`)
-  is the full path as before: the enemies told of its swings, the heavy swing, the aim, the
-  game's finishers and counters. The second track makes its own cuts (the same `Meet`: guards,
-  shields, damage by power, the tanto's half damage by its own kind), but tells nobody and
-  never starts one of the game's moves (finisher, counter, assassination): a game move has
-  Jin's body and both blades. Its swings are numbered from 1,000,000 up, so they are never
-  taken for the first track's.
+- **The first blade and the second** (`dualwield::FirstBlade`): the katana whenever it is in a
+  hand (either), else the tanto. Chosen by what is held, not by the hand, so that a blade
+  turning into one hand never takes the first track from the other for a moment; and the tanto
+  has no finishers anyway.
+- **Real hits** (`RealHit.cpp FollowTrack`): each held blade has its own track: its own swing
+  (`swing::Swing`: speed, sweep, thrust, heavy), its own last places, rays (also the ones cast
+  on the game's threads an image later) and world speed. The first track is the full path as
+  before: the enemies told of its swings, the heavy swing, the aim, the game's finishers and
+  counters. The second track (`SetSecondBlade`; the swing state swapped in, `SwapTrack`) makes
+  its own cuts (the same `Meet`: guards, shields, damage by power, the tanto's half damage by
+  its own kind), but tells nobody and never starts one of the game's moves (finisher, counter,
+  assassination: `finisher: swing N of the second hand's blade would kill ...: its own hit`): a
+  game move has Jin's body and both blades. Its swings are numbered from 1,000,000 up, so they
+  are never taken for the first track's.
 
 ### What renders where
 
 - The katana is on joint 637 whenever the game has it drawn (as before); the mod writes 637
-  from whichever hand holds it.
+  from whichever hand holds it (`heldblade::FromHand` on joint 561 or 513).
+- The stops at walls, trees, props, the ground and Jin's body (`TouchSword`, `StopSwordAtBody`),
+  the weight and the push on a block (`KickBlade`) are the first blade's, in the hand that holds
+  it (the other hand's forearm and palm are then the ones it stops at). The second blade has
+  none of them yet.
 - The tanto is put on 637 while out, or 639 while the katana is on 637 (`spare`, bout 164),
   chosen as it leaves its sheath (`AttachLatch`); the mod writes that joint from whichever
   hand holds it. The game itself never shows a weapon in the left hand outside the bow (639);
@@ -108,8 +117,9 @@ way), and the wiring in `CameraProbe.cpp` (`DualWieldHands`, `DriveDraw`, `Drive
   it, its own grip)`.
 - `dual: the katana PASSED to the left hand (...)`, `dual: the tanto PASSED to the right hand`.
 - `tanto: TAKEN by the left hand (...)` and the tanto's usual lines.
-- `block: a second blade guards too (the tanto, left hand)`.
-- `real hit: the second blade (the tanto, left hand) ...` on its cuts.
+- `block: a second blade in the other hand guards too, by its own swing (dual_wield.txt)`.
+- `real hit: a second blade in the other hand (the tanto): its own swings and cuts`, then the
+  usual `real hit:` and `damage:` lines for its cuts (swing numbers from 1000000).
 
 ## Headset test
 
@@ -132,7 +142,7 @@ Record it (`record-every-test`). Start on foot, katana sheathed, tanto on the be
 7. **Blocks.** Against an enemy, block with either blade: sparks and a block. Parry with the
    blade that swings into his attack.
 8. **Hits.** Cut an enemy with each blade: both hit (`real hit:` lines; the tanto at half).
-   A killing swing with the right-hand blade may still be the game's finisher; with the left
+   A killing swing with the katana may still be the game's finisher; with the tanto beside it
    it is a plain cut.
 9. **What to look for.** The left hand's grip on a blade (the fingers round the handle, not
    through it; the blade out of the thumb's side forward); the reverse katana's edge facing out;
@@ -141,7 +151,10 @@ Record it (`record-every-test`). Start on foot, katana sheathed, tanto on the be
 ## Left to do
 
 - The left hand drawing the katana from its scabbard (above).
-- The left-hand blade does not stop at walls or Jin's body while the right hand holds a blade
-  too (the stops follow one blade, the right hand's then); alone in the left hand, it does.
-- Two hands on the tanto; the left hand as the second hand on a left-held katana.
+- The second blade (the tanto while the katana is in the other hand) does not stop at walls or
+  Jin's body, trail or get pushed; alone, in either hand, it does.
+- A grip chosen at the take only from the scabbard or the sheath: a blade picked up from the
+  ground, or passed, keeps the way it was held.
+- The two-hand grip on a katana held in the left hand (the right as the second hand), and on the
+  tanto.
 - The game's own finishers with the left hand's blade (it cuts only).

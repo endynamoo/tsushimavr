@@ -650,7 +650,6 @@ tanto::Config g_tantoConfig;              // tanto.txt (g_tantoMutex)
 // forward grip. [...] you should be able to block and attack with either one."
 std::mutex g_dualMutex;
 dualwield::Config g_dualConfig;           // dual_wield.txt (g_dualMutex)
-std::atomic<bool> g_dualOn{true};
 // dual_wield.txt as read last.
 dualwield::Config DualConfig() {
     std::lock_guard lock(g_dualMutex);
@@ -2428,14 +2427,16 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     float rightNearHilt = -1.0f;
     {
         const dualwield::Config dual = DualConfig();
-        static bool rightWas = false, leftWas = false;
+        static bool rightWas = false;
         const bool rightDown = xr::GripHeld(1), leftDown = xr::GripHeld(0);
-        const bool rightPressed = rightDown && !rightWas, leftPressed = leftDown && !leftWas;
+        const bool rightPressed = rightDown && !rightWas;
         rightWas = rightDown;
-        leftWas = leftDown;
-        (void)leftPressed;
         const bool heldWas = last.state == State::Held && !(last.place > 0.0f);
-        if (katanaSide != 1 && (!heldWas || !dual.on || !dual.left)) {
+        // Back to the right hand once it is out of the left: put away, dropped or not known
+        // (never while the left hand slides it into the scabbard).
+        const bool gone = last.state == State::Stored || last.state == State::Sheathed ||
+                          last.state == State::Dropped || last.state == State::Unknown;
+        if (katanaSide != 1 && (gone || !dual.on || !dual.left)) {
             katanaSide = 1;
             Log("dual: the katana is the right hand's again (%s)",
                 !dual.on || !dual.left ? "dual_wield.txt" : "out of the hand");
@@ -2667,13 +2668,15 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     // A right grip that takes the tanto (or holds it) is no RB for the game either.
     buttons.inReach[1] = out.inReach[1] || g_tantoClaim.load(std::memory_order_relaxed) ||
                          g_tantoOut.load(std::memory_order_relaxed);
+    // The katana in the left hand (dual_wield.txt): the left grip is its, and a right grip
+    // near its hilt is the pass (also in the image it passes back), never the game's RB.
     if (katanaSide == 0) {
-        // The katana in the left hand (dual_wield.txt): the left grip is its, and a right grip
-        // near its hilt is the pass, never the game's RB.
         buttons.inReach[0] = true;
-        buttons.inReach[1] = (rightNearHilt >= 0.0f && rightNearHilt <= DualConfig().pass) ||
-                             g_tantoClaim.load(std::memory_order_relaxed) ||
+        buttons.inReach[1] = g_tantoClaim.load(std::memory_order_relaxed) ||
                              g_tantoOut.load(std::memory_order_relaxed);
+    }
+    if (rightNearHilt >= 0.0f && rightNearHilt <= DualConfig().pass) {
+        buttons.inReach[1] = true;
     }
     buttons.draw = out.pressDraw;
     const int press = out.drawTry >= 0 && out.drawTry < plan.count ? out.drawTry : 0;
@@ -17018,7 +17021,6 @@ void ControlThread() {
                     dualSaid = true;
                 }
                 g_dualConfig = d;
-                g_dualOn.store(d.on, std::memory_order_relaxed);
             }
             {
                 // grab_prefer.txt: the grabs' weights (GrabChoice.h), a development knob.

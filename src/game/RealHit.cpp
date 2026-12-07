@@ -4556,7 +4556,7 @@ void TakeDeferred(uintptr_t jin, uintptr_t ignore) {
 }
 
 // Follows one held blade's swing and casts its rays (Meet, MeetProp): `main` is the first
-// track (the right hand's blade, or the only one), with the enemies told of its swings, the
+// track (the katana whenever it is in a hand, else the tanto: DualWield.h FirstBlade), with the enemies told of its swings, the
 // aim, the heavy swing and the game's moves; else the second hand's blade (dual_wield.txt),
 // whose state the caller has swapped in (SwapTrack): its own swing and cuts only. `known`: the
 // pose fed it in the last 100 ms.
