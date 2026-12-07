@@ -8,6 +8,8 @@
 
 **▶ Watch the dev clips and Shorts on YouTube: [@sudosecretformula](https://www.youtube.com/@sudosecretformula)**
 
+**🔬 How this is built:** an AI research effort to find the edge of what is possible: [AI Research Notes](docs/AI-RESEARCH.md)
+
 > ### 🔀 Looking for VR in the original Ghost of Tsushima? Use GoTVR.
 >
 > **[GoTVR by YouBungy](https://github.com/YouBungy/GhostofTsushimaVR)** is a 6DoF, motion-controlled VR mod for Ghost of Tsushima: Director's Cut. It covers the game you know: the story, the open world and the combat, in VR. **If you want to play vanilla Ghost of Tsushima in VR, that's the mod for you.** Go give it a star and support it. Their README credits our collision code, and we're glad to share it.
