@@ -48,7 +48,7 @@ inline const char* HandName(int side) { return side == 0 ? "left" : "right"; }
 //   nopunch        the fists do not hit
 //   noguard        the forearms do not guard
 //   always         a forearm guards wherever it is, not only in front of him
-//   damage <x>     a punch's share of the katana's hit (0 to 2; 0.15, the katana scabbard's)
+//   damage <x>     a punch's share of the katana's hit (0 to 2; 0.5: ~10 firm punches, 120 health)
 //   jab <x>        a jab along the fist's way does this much more (1 to 3; 1.25)
 //   light <cm/s>   the slowest fist that hits, and it does 0.6 of it (100 to 1000; 300)
 //   firm <cm/s>    all of it (above light, to 2000; 700)
@@ -56,6 +56,10 @@ inline const char* HandName(int side) { return side == 0 ? "left" : "right"; }
 //   reach <cm>     how far from a forearm an attack is met (5 to 60; 30, half the blade's)
 //   soft <cm/s>    a forearm swung into an attack this fast is a soft parry (50 to 3000; 300)
 //   perfect <cm/s> a perfect parry (at least soft, to 5000; 600)
+//   nostagger      a punch only chips health: no stagger hit
+//   stagger <cm/s> the slowest landed punch that also staggers him (100 to 3000; light, 300)
+//   wear <x>       the share of his guard's block points a firm punch takes, so punches wear
+//                  it down to the game's own guard break, a stun (0 to 1; 0.15)
 // The charged launch punch (hand-to-hand H3 and H4, Charge.h, Launch.h):
 //   nocharge             no charged punch
 //   charge_time <s>      from nothing to MAX in the zone round the gourd (0.2 to 10; 1.5)
@@ -64,7 +68,10 @@ inline const char* HandName(int side) { return side == 0 ? "left" : "right"; }
 //                        to fall to nothing (0.1 to 10; 1.5)
 //   launch <m> [<s>]     how far the launch pushes him (0 to 30; 6) and in how long (0.1 to 3;
 //                        0.6)
-inline constexpr float kDamageDefault = 0.15f;
+// 0.5 since bout 229 (was 0.15, the scabbard's: 2.5 to 7 of a bandit's 120 read as nothing).
+// With the katana's plain 25: a firm punch to the body 12.5, so about 10 solid punches fell a
+// 120-health enemy (the owner: 8 to 12), a light one 7.5, a hard one 18.75.
+inline constexpr float kDamageDefault = 0.5f;
 inline constexpr float kJabDefault = 1.25f;
 inline constexpr float kLightDefault = 300.0f;
 inline constexpr float kFirmDefault = 700.0f;
@@ -74,6 +81,8 @@ inline constexpr float kSoftDefault = 300.0f;
 inline constexpr float kPerfectDefault = 600.0f;
 inline constexpr float kWeakest = 0.6f;    // of the punch at `light`, as Damage.h's soft cut
 inline constexpr float kStrongest = 1.5f;  // at `hard`
+inline constexpr float kWearDefault = 0.15f;   // of his guard's most, by a firm punch
+inline constexpr uint64_t kStaggerQuietMs = 800;  // one stagger a person this often at most
 
 struct Config {
     bool on = false;
@@ -88,6 +97,9 @@ struct Config {
     float reach = kReachDefault;
     float soft = kSoftDefault;
     float perfect = kPerfectDefault;
+    bool stagger = true;              // "nostagger": a landed punch only chips health
+    float staggerFrom = kLightDefault;  // "stagger <cm/s>": the slowest punch that staggers
+    float wear = kWearDefault;          // "wear <x>": guard wear of a firm punch
     charge::Settings charge;
 };
 
@@ -145,6 +157,12 @@ inline Config Parse(bool exists, const std::string& text) {
             number(i + 1, 50.0f, 3000.0f, &c.soft);
         } else if (w == "perfect") {
             number(i + 1, 50.0f, 5000.0f, &c.perfect);
+        } else if (w == "nostagger") {
+            c.stagger = false;
+        } else if (w == "stagger") {
+            number(i + 1, 100.0f, 3000.0f, &c.staggerFrom);
+        } else if (w == "wear") {
+            number(i + 1, 0.0f, 1.0f, &c.wear);
         } else if (w == "nocharge") {
             c.charge.on = false;
         } else if (w == "charge_time") {
@@ -306,6 +324,71 @@ inline float PunchAmount(float plain, float speed, bool jab, float height, const
                     damage::PartScale(damage::PartAt(height));
     return std::isfinite(a) && a > 0.0f ? a : 0.0f;
 }
+
+// --- What a landed punch does besides its health (bout 229, 2026-12-07) ------------------------
+// The owner: punches should stagger or stun and chip a little damage, more for faster ones. In
+// bout 229 seven punches landed (17:31:51 to 17:32:15, 2.5 to 7.0 of a bandit's 120) with no
+// stagger of their own and only the right hand's faint hit pulse, so they read as no damage.
+// Now each landed punch also:
+//   - wears his guard by `wear` of its most at a firm punch (the speed scale, 0.6 to 1.5 times),
+//     as the game's heavy attacks do (Broken.h): a few punches reach the game's own guard break,
+//     a stun he is open in;
+//   - staggers him (a second hit with no damage and the blocked tag, as a strong two-hand swing
+//     into his guard does, RealHit.cpp WearGuard) at `stagger` cm/s or faster, one a person
+//     every kStaggerQuietMs;
+//   - buzzes the hand that punched (PunchFeel), more for faster.
+
+// Block damage of a landed punch on a guard of `most` block points, or 0.
+inline float PunchWear(float most, float speed, const Config& c) {
+    if (!std::isfinite(most) || !(most > 0.0f) || !(c.wear > 0.0f)) {
+        return 0.0f;
+    }
+    const float w = most * c.wear * SpeedScale(speed, c);
+    return std::isfinite(w) && w > 0.0f ? w : 0.0f;
+}
+
+// Whether a landed punch at `speed` staggers (the quiet time aside).
+inline bool PunchStaggers(float speed, const Config& c) {
+    return c.stagger && std::isfinite(speed) && speed >= c.staggerFrom;
+}
+
+// How strongly the punching hand buzzes, 0.35 (light) to 0.8 (hard).
+inline float PunchFeel(float speed, const Config& c) {
+    const float t = (SpeedScale(speed, c) - kWeakest) / (kStrongest - kWeakest);
+    return 0.35f + 0.45f * (t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t));
+}
+
+// One stagger a person every kStaggerQuietMs: a flurry of jabs is not a stun lock.
+class StaggerQuiet {
+public:
+    static constexpr int kKept = 8;
+    // True (and noted) if `target` may stagger now.
+    bool Take(uint64_t target, uint64_t now) {
+        if (target == 0) {
+            return false;
+        }
+        int slot = 0;
+        for (int i = 0; i < kKept; ++i) {
+            if (who_[i] == target) {
+                if (now - at_[i] < kStaggerQuietMs) {
+                    return false;
+                }
+                slot = i;
+                break;
+            }
+            if (at_[i] < at_[slot]) {
+                slot = i;  // the oldest (or an empty one)
+            }
+        }
+        who_[slot] = target;
+        at_[slot] = now;
+        return true;
+    }
+
+private:
+    uint64_t who_[kKept] = {};
+    uint64_t at_[kKept] = {};
+};
 
 // One punch of one fist: fast enough to hit (`light` or more), each person hit once in it, at
 // most kMost. It ends when the fist slows to half that.
