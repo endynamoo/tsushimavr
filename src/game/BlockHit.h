@@ -24,7 +24,9 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands);
 // The camera update only, before Update: a held scabbard or sheath (Scabbard.h, scabbard.txt),
 // its ends in the world (cm), or null. It guards as a stand-in for the blade: alone when no
 // blade is in the hand, else against each weapon whichever of the two is nearer it.
-void SetHeldGuard(const float* from, const float* to);
+// `blade`: it is a blade in the other hand (dual_wield.txt, docs/DUAL-WIELD.md), its hilt and
+// tip: then the swing that grades a parry it makes (soft, perfect, a block) is its own.
+void SetHeldGuard(const float* from, const float* to, bool blade = false);
 
 // What stopped the blade.
 enum class Source : uint8_t {

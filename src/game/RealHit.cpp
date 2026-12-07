@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <utility>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -159,6 +160,16 @@ std::mutex g_lock;  // the blade
 float g_model[swing::kPoints][3] = {};
 float g_world[swing::kPoints][3] = {};
 ULONGLONG g_tick = 0;
+bool g_mainTanto = false;  // the blade SetBlade has is the tanto
+// The second hand's blade (SetSecondBlade, dual_wield.txt), under its own lock.
+std::mutex g_secondLock;
+float g_model2[swing::kPoints][3] = {};
+float g_world2[swing::kPoints][3] = {};
+ULONGLONG g_tick2 = 0;
+bool g_secondTanto = false;
+// The camera update's own, while a blade is followed (Update): which one it is.
+bool g_trackTanto = false;   // the tanto: its damage, and no game moves
+bool g_secondTrack = false;  // the second hand's: its own cuts only, no game moves, no telling
 
 // What a request refers to keeps the address of the reference. So it is never on the stack,
 // and is always released.
@@ -2606,8 +2617,9 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             HeavyWords(words, sizeof(words));
             Log("damage: %s: %.1f (was %.1f)", words, hit.amount, was);
         }
-        // The tanto (tanto.txt `damage`): less than the katana (the owner, 2026-12-04).
-        if (TantoInHand()) {
+        // The tanto (tanto.txt `damage`): less than the katana (the owner, 2026-12-04). The blade
+        // followed now (dual_wield.txt: either hand's).
+        if (g_trackTanto) {
             const float was = hit.amount;
             hit.amount = tanto::HitAmount(hit.amount, TantoDamage());
             Log("tanto: a real hit does %.1f (the katana's %.1f, times %.2f)", hit.amount, was,
@@ -2701,7 +2713,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // player's own hit instead.
     // Bout 171: the beach's Mongols are in no roster the mod lists, so "not in a fight" took
     // every finisher away. The game assassinates when Jin sneaks: only while crouched.
-    const bool unaware = !TantoInHand() && g_crouched.load(std::memory_order_relaxed) &&
+    const bool unaware = !g_trackTanto && g_crouched.load(std::memory_order_relaxed) &&
                          !debugtools::InFight(target);
     // Mushin (the owner after bout 220: "keep slicing through the enemy without getting locked
     // into an animation or a finisher"): no game move at all in the focus, the end of a downed
@@ -2712,9 +2724,16 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         Log("finisher: %llX is not in a fight (unaware): no game move, so no assassination "
             "with the katana; the player's own hit", static_cast<unsigned long long>(target));
     }
-    bool chosen = !inFocus && !mushinOwn && !unaware &&
+    // The second hand's blade (dual_wield.txt) never starts one of the game's moves: the game
+    // would take Jin's body and the other blade with it. Its own cut instead.
+    if (g_secondTrack && kills && g_finishers.load(std::memory_order_relaxed)) {
+        Log("finisher: swing %u of the second hand's blade would kill %llX: its own hit (no game "
+            "move from the second hand)",
+            g_swingNumber, static_cast<unsigned long long>(target));
+    }
+    bool chosen = !inFocus && !mushinOwn && !unaware && !g_secondTrack &&
                   g_finishers.load(std::memory_order_relaxed) &&
-                  tanto::AllowsGameMove(TantoInHand()) &&
+                  tanto::AllowsGameMove(g_trackTanto) &&
                   gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
                                    thrust, guardBroken, gameKills, &kind, suffering);
     // X while LB is down does nothing: the game keeps Jin in his guard (GameMove.h; 14 of
@@ -4214,13 +4233,32 @@ int HostileSide() {
     return g_hostile.hostile();
 }
 
-void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3]) {
+void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3],
+              bool tanto) {
     std::lock_guard guard(g_lock);
     g_tick = model && world ? GetTickCount64() : 0;
     if (g_tick != 0) {
         g_bladeHeldAt.store(g_tick, std::memory_order_relaxed);
         std::memcpy(g_model, model, sizeof(g_model));
         std::memcpy(g_world, world, sizeof(g_world));
+        g_mainTanto = tanto;
+    }
+}
+
+void SetSecondBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3],
+                    bool tanto) {
+    std::lock_guard guard(g_secondLock);
+    const ULONGLONG was = g_tick2;
+    g_tick2 = model && world ? GetTickCount64() : 0;
+    if (g_tick2 != 0) {
+        g_bladeHeldAt.store(g_tick2, std::memory_order_relaxed);
+        std::memcpy(g_model2, model, sizeof(g_model2));
+        std::memcpy(g_world2, world, sizeof(g_world2));
+        if (was == 0 || g_tick2 - was > 500 || g_secondTanto != tanto) {
+            Log("real hit: a second blade in the other hand (%s): its own swings and cuts",
+                tanto ? "the tanto" : "the katana");
+        }
+        g_secondTanto = tanto;
     }
 }
 
@@ -4515,6 +4553,228 @@ void TakeDeferred(uintptr_t jin, uintptr_t ignore) {
         }
         g_deferred.Remove(n);
     }
+}
+
+// Follows one held blade's swing and casts its rays (Meet, MeetProp): `main` is the first
+// track (the right hand's blade, or the only one), with the enemies told of its swings, the
+// aim, the heavy swing and the game's moves; else the second hand's blade (dual_wield.txt),
+// whose state the caller has swapped in (SwapTrack): its own swing and cuts only. `known`: the
+// pose fed it in the last 100 ms.
+void FollowTrack(uintptr_t jin, uintptr_t ignore, bool dead, bool known,
+                 const float model[swing::kPoints][3], const float world[swing::kPoints][3],
+                 float dt, ULONGLONG now, bool twoHands, bool main, LARGE_INTEGER time,
+                 LARGE_INTEGER frequency) {
+    const swinggate::Shut shut = swinggate::WhyShut(
+        dead, g_on.load(std::memory_order_relaxed), g_ready.load(std::memory_order_relaxed),
+        g_failed.load(), jin && ignore, known,
+        groundray::CanCast() || groundray::CanDefer());  // RayBatch.h: or on the game's threads
+    if (main) {
+        // With the blade in his hand but the path shut, once a second, and once as it opens
+        // (bout 163: no swing was seen for a minute, and the log never said why).
+        static ULONGLONG shutLogged = 0, shutSince = 0;
+        static unsigned shutImages = 0;
+        static swinggate::Shut shutWas = swinggate::Shut::Open;
+        const bool told = known && shut != swinggate::Shut::Open &&
+                          shut != swinggate::Shut::Off && shut != swinggate::Shut::Dead;
+        if (told) {
+            shutSince = shutImages == 0 ? now : shutSince;
+            ++shutImages;
+            if (now - shutLogged >= 1000) {
+                Log("real hit: no swings: %s (thread %lu, %u image(s) with the blade, %.1f s)",
+                    swinggate::Name(shut), GetCurrentThreadId(), shutImages,
+                    static_cast<double>(now - shutSince) / 1000.0);
+                shutLogged = now;
+            }
+            shutWas = shut;
+        } else if (shut == swinggate::Shut::Open && shutImages != 0) {
+            Log("real hit: swings open again on thread %lu (shut %.1f s: %s)",
+                GetCurrentThreadId(), static_cast<double>(now - shutSince) / 1000.0,
+                swinggate::Name(shutWas));
+            shutImages = 0;
+        }
+    }
+    if (shut != swinggate::Shut::Open) {
+        g_deferred.Clear();
+        Stop();
+        if (!main) {
+            return;  // the second blade tells nobody, so it has nothing to end
+        }
+        // The swing is over with the blade out of the hand (put away, dropped, the bow out),
+        // and so is a fake attack of it: no blade, no swing (the combat arbiter).
+        if (g_wasActive) {
+            g_wasActive = false;
+            arbiter::OnSwingEnd();
+        }
+        fakeattack::Update(false);
+        return;
+    }
+    g_swing.Update(model, dt);
+    if (main) {
+        Follow(now);
+        FollowWear(now);
+        g_tipSpeed.store(g_swing.speed(swing::kPoints - 1), std::memory_order_relaxed);
+        g_tipTick.store(now, std::memory_order_relaxed);
+        SayRefused();
+        FeedFoes(now);
+        Aim(jin, now, twoHands, world[swing::kPoints - 1]);
+    }
+    {
+        bool jump = false;
+        float speeds[swing::kPoints];
+        for (int i = 0; i < swing::kPoints; ++i) {
+            const float d[3] = {world[i][0] - g_worldWas[i][0], world[i][1] - g_worldWas[i][1],
+                                world[i][2] - g_worldWas[i][2]};
+            const float moved = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            speeds[i] = dt > 0.0f ? moved / dt : 0.0f;
+            jump = jump || moved > swing::kFarthest || !(speeds[i] <= swing::kFastest);
+        }
+        for (int i = 0; i < swing::kPoints; ++i) {
+            g_worldSpeed[i] = g_worldKnown && !jump && dt > 0.0f ? speeds[i] : 0.0f;
+        }
+        std::memcpy(g_worldWas, world, sizeof(world));
+        g_worldKnown = true;
+        float at[3];
+        if (main && Read(jin + 0x180, at, sizeof(at)) && dt > 0.0f) {  // once an image
+            const float d[3] = {at[0] - g_jinWas[0], at[1] - g_jinWas[1], 0.0f};
+            const float speed = std::sqrt(d[0] * d[0] + d[1] * d[1]) / dt;
+            // While a pair of the game's holds Jin (his hit reaction, a block or a parry: his
+            // comp +0x10B0 is not -1), the game moves him, not the player: that is no run-up,
+            // and must not ask more of a cut (bout 106: knocked back at 425 cm/s by a
+            // spike-shieldman, the next cuts of 44 and 67 cm were judged flicks).
+            int pairState = -1;
+            uintptr_t jinComp = 0;
+            const bool held = Read(jin + 0x9C8, &jinComp, sizeof(jinComp)) && jinComp >= 0x10000 &&
+                              Read(jinComp + 0x10B0, &pairState, sizeof(pairState)) &&
+                              pairState != -1;
+            if (g_jinKnown && speed < swing::kFastest && !held) {
+                g_run += (speed - g_run) * (1.0f - std::exp(-dt / 0.15f));
+            } else {
+                g_run = 0.0f;
+            }
+            std::memcpy(g_jinWas, at, sizeof(at));
+            g_jinKnown = true;
+        }
+    }
+    g_since = std::fmin(g_since + dt, swing::kStill);
+    float most = 0.0f;
+    for (int i = 0; i < swing::kPoints && g_lastKnown; ++i) {
+        for (int k = 0; k < 3; ++k) {
+            most = std::fmax(most, std::fabs(world[i][k] - g_last[i][k]));
+        }
+    }
+    TakeDeferred(jin, ignore);  // the rays of earlier images, cast on the game's threads
+    if (g_lastKnown && most < 0.001f) {
+        return;  // the other image of a stereo pair
+    }
+    if (main) {
+        debugtools::SwingImage(world[0], world[swing::kPoints - 1], g_swing.speed(swing::kPoints - 1),
+                               g_swing.active(), g_swing.spent(), g_swing.number(), g_run);
+    }
+    if (g_lastKnown && g_swing.active() && !g_swing.spent() && most <= swing::kFarthest) {
+        // Where the blade went, and where it is now: more than the drawn one (BladeReach.h).
+        swing::Ray rays[swing::kMostRays];
+        const int count = swing::Rays(g_last, world, rays);
+        bool hit = false;
+        const bool props = g_props.load(std::memory_order_relaxed);
+        // No ray of the game's on this thread yet (bout 163): the hook at the start of the
+        // game's ray function casts them on its own thread, and TakeDeferred judges them.
+        const bool here = groundray::CanCast();
+        if (!here) {
+            PostDeferred(ignore, props, rays, count, world);
+        }
+        for (int i = 0; i < count && here && !hit && !g_failed.load(); ++i) {
+            groundray::BladeHit ray;
+            if (g_swing.speed(rays[i].point) < swing::kTouch) {
+                continue;
+            }
+            if (groundray::CastBlade(rays[i].from, rays[i].to, ignore, &ray)) {
+                const int point = i < 3 * swing::kReach ? rays[i].point
+                                                        : swing::Nearest(world, ray.at);
+                hit = Meet(jin, ignore, ray, point, g_last[point], world[point], world[0],
+                           world[swing::kPoints - 1]);
+            }
+            // prop_hits.txt: breakables on the way, whatever their flags (PropKind.h).
+            groundray::BladeHit propRay;
+            int type = -1;
+            if (!hit && props) {
+                if (const uintptr_t prop =
+                        groundray::CastProp(rays[i].from, rays[i].to, ignore, &propRay, &type)) {
+                    const int point = i < 3 * swing::kReach ? rays[i].point
+                                                            : swing::Nearest(world, propRay.at);
+                    MeetProp(jin, prop, type, propRay, point, g_last[point], world[point],
+                             world[0], world[swing::kPoints - 1]);
+                }
+            }
+        }
+        if (main) {
+            debugtools::SwingRays(count, hit);  // miss_mark.txt (posted ones: judged later)
+        }
+        LARGE_INTEGER done{};
+        QueryPerformanceCounter(&done);
+        g_slowest = std::fmax(g_slowest,
+                              1.0e6 * static_cast<double>(done.QuadPart - time.QuadPart) /
+                                  static_cast<double>(frequency.QuadPart));
+        if (now - g_slowTick >= 5000) {
+            g_slowTick = now;
+            Log("real hit: %d rays a swing image, %.0f us at most", count, g_slowest);
+            g_slowest = 0.0;
+        }
+    }
+    std::memcpy(g_last, world, sizeof(g_last));
+    g_lastKnown = true;
+    g_since = 0.0f;
+}
+
+// The second hand's blade (dual_wield.txt): all of a swing's state, swapped in for the while it
+// is followed (SwapTrack), so that Meet, the rays and the deferred rays work on it unchanged.
+// Its swings are numbered from kSecondSwings, never the first track's numbers.
+constexpr uint32_t kSecondSwings = 1000000;
+struct Track {
+    Track() { swing.NumberFrom(kSecondSwings); }
+    swing::Swing swing;
+    float last[swing::kPoints][3] = {};
+    bool lastKnown = false;
+    float since = 0.0f;
+    float worldSpeed[swing::kPoints] = {};
+    float worldWas[swing::kPoints][3] = {};
+    bool worldKnown = false;
+    bool wasActive = false;
+    bool fightThisSwing = false;
+    bool toldThisSwing = false;
+    heavy::Latch heavy;
+    uintptr_t toldFoes[fakeattack::kMostFoes] = {};
+    int toldCount = 0;
+    bool toldHeavy = false;
+    uint64_t toldImpactMs = 0;
+    uint32_t metSwing = 0;
+    uint32_t swingNumber = 0;
+    uint32_t attackId = 0;
+    raybatch::Pending<swing::kPoints> deferred;
+    TipTrack tip;
+};
+Track g_otherTrack;  // the camera update's own
+
+void SwapTrack(Track& t) {
+    std::swap(g_swing, t.swing);
+    std::swap(g_last, t.last);
+    std::swap(g_lastKnown, t.lastKnown);
+    std::swap(g_since, t.since);
+    std::swap(g_worldSpeed, t.worldSpeed);
+    std::swap(g_worldWas, t.worldWas);
+    std::swap(g_worldKnown, t.worldKnown);
+    std::swap(g_wasActive, t.wasActive);
+    std::swap(g_fightThisSwing, t.fightThisSwing);
+    std::swap(g_toldThisSwing, t.toldThisSwing);
+    std::swap(g_heavy, t.heavy);
+    std::swap(g_toldFoes, t.toldFoes);
+    std::swap(g_toldCount, t.toldCount);
+    std::swap(g_toldHeavy, t.toldHeavy);
+    std::swap(g_toldImpactMs, t.toldImpactMs);
+    std::swap(g_metSwing, t.metSwing);
+    std::swap(g_swingNumber, t.swingNumber);
+    std::swap(g_attackId, t.attackId);
+    std::swap(g_deferred, t.deferred);
+    std::swap(g_tip, t.tip);
 }
 
 }  // namespace
@@ -4857,6 +5117,17 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         known = swinggate::Fresh(g_tick, now, 100);  // ShowBlade's thread may be ahead
         std::memcpy(model, g_model, sizeof(model));
         std::memcpy(world, g_world, sizeof(world));
+        g_trackTanto = g_mainTanto;
+    }
+    // The second hand's blade (dual_wield.txt, SetSecondBlade).
+    float model2[swing::kPoints][3], world2[swing::kPoints][3];
+    bool known2 = false, tanto2 = false;
+    {
+        std::lock_guard guard(g_secondLock);
+        known2 = swinggate::Fresh(g_tick2, now, 100);
+        std::memcpy(model2, g_model2, sizeof(model2));
+        std::memcpy(world2, g_world2, sizeof(world2));
+        tanto2 = g_secondTanto;
     }
     g_twoHands = twoHands;
     // In the game's finisher or counter, no guard of the blade's: an LB press then turned
@@ -4874,7 +5145,14 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         }
         const bool guards = fresh && held.held && !dead && !Finishing() &&
                             scabbard::Blocks(held.config);
-        blockhit::SetHeldGuard(guards ? held.from : nullptr, guards ? held.to : nullptr);
+        // A blade in the other hand guards as a blade, with its own swing (dual_wield.txt);
+        // the hand that holds it holds no scabbard.
+        const bool second = known2 && !dead && !Finishing();
+        if (second) {
+            blockhit::SetHeldGuard(world2[0], world2[swing::kPoints - 1], true);
+        } else {
+            blockhit::SetHeldGuard(guards ? held.from : nullptr, guards ? held.to : nullptr);
+        }
         BluntUpdate(jin, ignore,
                     !dead && !Finishing() && g_on.load(std::memory_order_relaxed) &&
                         g_ready.load(std::memory_order_relaxed) && !g_failed.load(),
@@ -4888,156 +5166,23 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     if (g_ready.load(std::memory_order_relaxed) && !g_failed.load()) {
         TantoLook(jin, ignore, now);
     }
-    const swinggate::Shut shut = swinggate::WhyShut(
-        dead, g_on.load(std::memory_order_relaxed), g_ready.load(std::memory_order_relaxed),
-        g_failed.load(), jin && ignore, known,
-        groundray::CanCast() || groundray::CanDefer());  // RayBatch.h: or on the game's threads
-    {
-        // With the blade in his hand but the path shut, once a second, and once as it opens
-        // (bout 163: no swing was seen for a minute, and the log never said why).
-        static ULONGLONG shutLogged = 0, shutSince = 0;
-        static unsigned shutImages = 0;
-        static swinggate::Shut shutWas = swinggate::Shut::Open;
-        const bool told = known && shut != swinggate::Shut::Open &&
-                          shut != swinggate::Shut::Off && shut != swinggate::Shut::Dead;
-        if (told) {
-            shutSince = shutImages == 0 ? now : shutSince;
-            ++shutImages;
-            if (now - shutLogged >= 1000) {
-                Log("real hit: no swings: %s (thread %lu, %u image(s) with the blade, %.1f s)",
-                    swinggate::Name(shut), GetCurrentThreadId(), shutImages,
-                    static_cast<double>(now - shutSince) / 1000.0);
-                shutLogged = now;
-            }
-            shutWas = shut;
-        } else if (shut == swinggate::Shut::Open && shutImages != 0) {
-            Log("real hit: swings open again on thread %lu (shut %.1f s: %s)",
-                GetCurrentThreadId(), static_cast<double>(now - shutSince) / 1000.0,
-                swinggate::Name(shutWas));
-            shutImages = 0;
-        }
+    FollowTrack(jin, ignore, dead, known, model, world, dt, now, twoHands, true, time, frequency);
+    // The second hand's blade (dual_wield.txt): its own track, swapped in. Followed while it
+    // is fed, and once more after, so that its swing ends.
+    static bool secondWas = false;
+    if (known2 || secondWas) {
+        const bool twoWas = g_twoHands;
+        SwapTrack(g_otherTrack);
+        g_secondTrack = true;
+        g_trackTanto = tanto2;
+        g_twoHands = false;
+        FollowTrack(jin, ignore, dead, known2 && !Finishing(), model2, world2, dt, now, false, false,
+                    time, frequency);
+        g_twoHands = twoWas;
+        g_secondTrack = false;
+        SwapTrack(g_otherTrack);
     }
-    if (shut != swinggate::Shut::Open) {
-        g_deferred.Clear();
-        Stop();
-        // The swing is over with the blade out of the hand (put away, dropped, the bow out),
-        // and so is a fake attack of it: no blade, no swing (the combat arbiter).
-        if (g_wasActive) {
-            g_wasActive = false;
-            arbiter::OnSwingEnd();
-        }
-        fakeattack::Update(false);
-        return;
-    }
-    Follow(now);
-    FollowWear(now);
-    g_swing.Update(model, dt);
-    g_tipSpeed.store(g_swing.speed(swing::kPoints - 1), std::memory_order_relaxed);
-    g_tipTick.store(now, std::memory_order_relaxed);
-    SayRefused();
-    FeedFoes(now);
-    Aim(jin, now, twoHands, world[swing::kPoints - 1]);
-    {
-        bool jump = false;
-        float speeds[swing::kPoints];
-        for (int i = 0; i < swing::kPoints; ++i) {
-            const float d[3] = {world[i][0] - g_worldWas[i][0], world[i][1] - g_worldWas[i][1],
-                                world[i][2] - g_worldWas[i][2]};
-            const float moved = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-            speeds[i] = dt > 0.0f ? moved / dt : 0.0f;
-            jump = jump || moved > swing::kFarthest || !(speeds[i] <= swing::kFastest);
-        }
-        for (int i = 0; i < swing::kPoints; ++i) {
-            g_worldSpeed[i] = g_worldKnown && !jump && dt > 0.0f ? speeds[i] : 0.0f;
-        }
-        std::memcpy(g_worldWas, world, sizeof(world));
-        g_worldKnown = true;
-        float at[3];
-        if (Read(jin + 0x180, at, sizeof(at)) && dt > 0.0f) {
-            const float d[3] = {at[0] - g_jinWas[0], at[1] - g_jinWas[1], 0.0f};
-            const float speed = std::sqrt(d[0] * d[0] + d[1] * d[1]) / dt;
-            // While a pair of the game's holds Jin (his hit reaction, a block or a parry: his
-            // comp +0x10B0 is not -1), the game moves him, not the player: that is no run-up,
-            // and must not ask more of a cut (bout 106: knocked back at 425 cm/s by a
-            // spike-shieldman, the next cuts of 44 and 67 cm were judged flicks).
-            int pairState = -1;
-            uintptr_t jinComp = 0;
-            const bool held = Read(jin + 0x9C8, &jinComp, sizeof(jinComp)) && jinComp >= 0x10000 &&
-                              Read(jinComp + 0x10B0, &pairState, sizeof(pairState)) &&
-                              pairState != -1;
-            if (g_jinKnown && speed < swing::kFastest && !held) {
-                g_run += (speed - g_run) * (1.0f - std::exp(-dt / 0.15f));
-            } else {
-                g_run = 0.0f;
-            }
-            std::memcpy(g_jinWas, at, sizeof(at));
-            g_jinKnown = true;
-        }
-    }
-    g_since = std::fmin(g_since + dt, swing::kStill);
-    float most = 0.0f;
-    for (int i = 0; i < swing::kPoints && g_lastKnown; ++i) {
-        for (int k = 0; k < 3; ++k) {
-            most = std::fmax(most, std::fabs(world[i][k] - g_last[i][k]));
-        }
-    }
-    TakeDeferred(jin, ignore);  // the rays of earlier images, cast on the game's threads
-    if (g_lastKnown && most < 0.001f) {
-        return;  // the other image of a stereo pair
-    }
-    debugtools::SwingImage(world[0], world[swing::kPoints - 1], g_swing.speed(swing::kPoints - 1),
-                           g_swing.active(), g_swing.spent(), g_swing.number(), g_run);
-    if (g_lastKnown && g_swing.active() && !g_swing.spent() && most <= swing::kFarthest) {
-        // Where the blade went, and where it is now: more than the drawn one (BladeReach.h).
-        swing::Ray rays[swing::kMostRays];
-        const int count = swing::Rays(g_last, world, rays);
-        bool hit = false;
-        const bool props = g_props.load(std::memory_order_relaxed);
-        // No ray of the game's on this thread yet (bout 163): the hook at the start of the
-        // game's ray function casts them on its own thread, and TakeDeferred judges them.
-        const bool here = groundray::CanCast();
-        if (!here) {
-            PostDeferred(ignore, props, rays, count, world);
-        }
-        for (int i = 0; i < count && here && !hit && !g_failed.load(); ++i) {
-            groundray::BladeHit ray;
-            if (g_swing.speed(rays[i].point) < swing::kTouch) {
-                continue;
-            }
-            if (groundray::CastBlade(rays[i].from, rays[i].to, ignore, &ray)) {
-                const int point = i < 3 * swing::kReach ? rays[i].point
-                                                        : swing::Nearest(world, ray.at);
-                hit = Meet(jin, ignore, ray, point, g_last[point], world[point], world[0],
-                           world[swing::kPoints - 1]);
-            }
-            // prop_hits.txt: breakables on the way, whatever their flags (PropKind.h).
-            groundray::BladeHit propRay;
-            int type = -1;
-            if (!hit && props) {
-                if (const uintptr_t prop =
-                        groundray::CastProp(rays[i].from, rays[i].to, ignore, &propRay, &type)) {
-                    const int point = i < 3 * swing::kReach ? rays[i].point
-                                                            : swing::Nearest(world, propRay.at);
-                    MeetProp(jin, prop, type, propRay, point, g_last[point], world[point],
-                             world[0], world[swing::kPoints - 1]);
-                }
-            }
-        }
-        debugtools::SwingRays(count, hit);  // miss_mark.txt (posted ones: judged later)
-        LARGE_INTEGER done{};
-        QueryPerformanceCounter(&done);
-        g_slowest = std::fmax(g_slowest,
-                              1.0e6 * static_cast<double>(done.QuadPart - time.QuadPart) /
-                                  static_cast<double>(frequency.QuadPart));
-        if (now - g_slowTick >= 5000) {
-            g_slowTick = now;
-            Log("real hit: %d rays a swing image, %.0f us at most", count, g_slowest);
-            g_slowest = 0.0;
-        }
-    }
-    std::memcpy(g_last, world, sizeof(g_last));
-    g_lastKnown = true;
-    g_since = 0.0f;
+    secondWas = known2;
 }
 
 void SetCrouched(bool crouched) { g_crouched.store(crouched, std::memory_order_relaxed); }

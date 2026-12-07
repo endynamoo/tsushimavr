@@ -341,9 +341,10 @@ void TestHolds() {
     Check("pass: not too far, not held, not a full hand",
           !dw::PassTo(true, 15.0f, 12.0f, true) && !dw::PassTo(false, 5.0f, 12.0f, true) &&
               !dw::PassTo(true, 5.0f, 12.0f, false) && !dw::PassTo(true, NAN, 12.0f, true));
-    Check("main: the right hand's blade first", dw::MainSide(true, true) == 1 &&
-                                                    dw::MainSide(false, true) == 0 &&
-                                                    dw::MainSide(false, false) == -1);
+    Check("first: the katana whenever it is held", dw::FirstBlade(true, true) == dw::First::Katana &&
+                                                       dw::FirstBlade(true, false) == dw::First::Katana);
+    Check("first: else the tanto", dw::FirstBlade(false, true) == dw::First::Tanto &&
+                                       dw::FirstBlade(false, false) == dw::First::None);
 }
 
 }  // namespace

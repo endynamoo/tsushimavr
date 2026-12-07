@@ -403,12 +403,15 @@ inline bool PassTo(bool pressed, float distance, float reach, bool otherEmpty) {
            distance <= reach;
 }
 
-// Which held blade the full real-hit path follows (RealHit.cpp's first track, with the
-// enemies told of its swings, the heavy swing and the game's finishers): the right hand's if
-// it holds one, else the left's; -1 none. The other blade has the second track (its own swing
-// and its own cuts, no telling and no finisher).
-inline int MainSide(bool rightBlade, bool leftBlade) {
-    return rightBlade ? 1 : leftBlade ? 0 : -1;
+// Which held blade is the first (RealHit.cpp's first track, with the enemies told of its
+// swings, the heavy swing and the game's finishers; the one that stops at walls and Jin): the
+// katana whenever it is in a hand, whichever (the tanto has no finishers anyway), else the
+// tanto. The other has the second track (its own swing and cuts, no telling, no game move).
+// The first blade is chosen by what is held, not by the hand, so that a blade turning into one
+// hand never takes the first track from the one in the other for a moment.
+enum class First : uint8_t { None, Katana, Tanto };
+inline First FirstBlade(bool katanaHeld, bool tantoHeld) {
+    return katanaHeld ? First::Katana : tantoHeld ? First::Tanto : First::None;
 }
 
 }  // namespace tsv::dualwield
