@@ -52,6 +52,13 @@ inline constexpr float kTie = 0.5f;          // of the score
 inline constexpr int kMostItems = 8;
 inline constexpr float kAtBodyClose = 12.0f;   // cm: the hand closing on a handle on his body
 inline constexpr float kAtBodyAimDeg = 20.0f;  // a clear point beats the handle at his body
+// The snap (the owner, 2026-12-07: "a little quicker when you hit the grab button ... it waits
+// a little bit to actually start grabbing it"): a thing taken within kNear comes into the hand
+// in kSnapLeast (at the hand) to kSnapMost (at kNear), not over the pull's law (as long from
+// 68 cm as from nearer: 0.16 to 0.23 s). A catch's glide is as short (HandAttach.h kGlideMost).
+inline constexpr float kSnapLeast = 0.05f;  // s
+inline constexpr float kSnapMost = 0.08f;   // s
+inline constexpr float kCatchAhead = 5.0f;  // cm: a toss this much beyond the catch reach
 
 // Why a thing is not what a grip pulls.
 enum class Why : uint8_t {
@@ -141,6 +148,21 @@ inline bool AtBodyRegrip(float bodyDistance, float offDeg) {
         return false;
     }
     return !(offDeg <= kAtBodyAimDeg);
+}
+
+// How long a thing `distance` cm from the wrist takes to snap into the hand (within kNear).
+inline float SnapSeconds(float distance) {
+    const float d = std::isfinite(distance) ? std::fmax(0.0f, std::fmin(kNear, distance)) : kNear;
+    return kSnapLeast + (kSnapMost - kSnapLeast) * d / kNear;
+}
+
+// Whether a grip press now is a catch of a blade in the air (so the hand's other claims, a
+// handle the grab hovers at his body, a gadget's reach, never take it): the toss is in the air
+// and its handle within the catch `reach` (and kCatchAhead: it is coming) of a hand that holds
+// nothing.
+inline bool CatchTakesPress(bool flying, float distance, float reach, bool handHolds) {
+    return flying && !handHolds && std::isfinite(distance) && distance >= 0.0f &&
+           std::isfinite(reach) && distance <= reach + kCatchAhead;
 }
 
 // The cone for a thing at `distance` (degrees).

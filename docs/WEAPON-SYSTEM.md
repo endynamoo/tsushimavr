@@ -305,13 +305,21 @@ relative to the force of the user's hand."
 - **Per weapon:** `WeaponDef throwScale` (1.0 for both now) times the speed and the spin. Gravity
   stays real (981 cm/s^2).
 - **The catch:** the katana glides into the catching hand along a Hermite curve that leaves at
-  its flight's speed, in `clamp(d / max(speed, 300), 0.04, 0.12)` s (was a standstill and at least
+  its flight's speed, in `clamp(d / max(speed, 300), 0.04, 0.08)` s (was a standstill and at least
   0.23 s); the tanto goes on along its flight, the speed fading as it turns into the hand (its
-  turn takes at least 0.16 s, as before). A pick-up and a force pull keep their own glides.
+  turn at least 0.05 s, was 0.16). A force pull from beyond 45 cm keeps its own glide.
+- **The snap** (2026-12-07, the owner: "a little quicker when you hit the grab button"): a weapon
+  taken within 45 cm (the katana, its scabbard, the tanto, its sheath) comes into the hand in 50
+  ms (at the hand) to 80 ms (at 45 cm), `ForcePull.h SnapSeconds`, not over the pull's law (as
+  long from 68 cm as from nearer: 0.16 to 0.23 s). A toss within the catch reach (25 cm, and 5
+  more: it is coming) of a free hand makes that hand's press the catch's, whatever the grab
+  hovers or a gadget's reach (`CatchTakesPress`). The CAUGHT line says how long the grip had been
+  down: `toss: ... CAUGHT (its handle 18 cm from the wrist, 0.21 s after it was let go; the grip
+  down 9 ms before the take)` (", held before it was let go" when it was).
 
 **Log:** `throw: the katana released from the right hand at 412 cm/s at its centre of mass (the
 hand 365, 5 samples over 89 ms), spin 7.9 rad/s, throw scale 1.00`; `throw: the katana's catch
-glide 0.06 s, keeping its flight's 330 cm/s`; `throw: the tanto's catch glide 0.05 s (at least 0.16
+glide 0.06 s, keeping its flight's 330 cm/s`; `throw: the tanto's catch glide 0.05 s (at least 0.05
 to turn into the hand), keeping its flight's 290 cm/s`. W0's `throw: ... the filter ...` line still
 comes with each release, for the comparison.
 

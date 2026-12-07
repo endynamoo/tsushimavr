@@ -367,6 +367,24 @@ void TestDrop() {
         out = d.Update(Step(true, false, -30.0f));
     }
     Check("pick up: in the hand", out.turn == 1.0f && !out.fromGround);
+    {
+        // The snap: taken within reach (or caught), in the hand within 80 ms, not the 0.16 s
+        // turn it once had at the least.
+        Draw s = Drawn();
+        Draw::Output o = s.Update(Step(false, false, -30.0f));
+        Check("snap: dropped first", o.state == State::Dropped);
+        Draw::Input snap = Step(true, false, -30.0f);
+        snap.pickUp = true;
+        snap.pickTime = PullSeconds(20.0f, 290.0f, 1.5f);
+        o = s.Update(snap);
+        int images = 0;
+        while (o.turn < 1.0f && images < 100) {
+            o = s.Update(Step(true, false, -30.0f));
+            ++images;
+        }
+        Check("snap: picked up from 20 cm, in the hand within 80 ms",
+              o.turn == 1.0f && images * (1.0f / 72.0f) <= 0.08f + 1.0f / 72.0f);
+    }
     // A grip that is not near it does nothing.
     d.Update(Step(false, false, -30.0f));
     out = d.Update(Step(true, false, -30.0f));
@@ -697,9 +715,15 @@ void TestForcePull() {
     const float katana = 170.0f / 290.0f;
     Check("pull: 1.5 times the katana's speed",
           std::fabs(PullSeconds(170.0f, 290.0f, 1.5f) - katana / 1.5f) < 1e-4f);
-    Check("pull: as long from near as from 68 cm, from far as from 170",
-          PullSeconds(10.0f, 290.0f, 1.5f) == PullSeconds(68.0f, 290.0f, 1.5f) &&
+    Check("pull: as long from 46 cm as from 68 cm, from far as from 170",
+          PullSeconds(46.0f, 290.0f, 1.5f) == PullSeconds(68.0f, 290.0f, 1.5f) &&
               PullSeconds(199.0f, 290.0f, 1.5f) == PullSeconds(170.0f, 290.0f, 1.5f));
+    // The snap (2026-12-07: "a little quicker when you hit the grab button"): within 45 cm it
+    // comes in 50 to 80 ms, whatever the pull's speed.
+    Check("snap: at the hand 50 ms", std::fabs(PullSeconds(0.0f, 290.0f, 1.5f) - 0.05f) < 1e-5f);
+    Check("snap: at 45 cm 80 ms", std::fabs(PullSeconds(45.0f, 290.0f, 1.5f) - 0.08f) < 1e-5f);
+    Check("snap: at 20 cm under 70 ms, faster than the old 0.16 s",
+          PullSeconds(20.0f, 290.0f, 1.5f) < 0.07f && PullSeconds(20.0f, 20.0f, 0.1f) < 0.07f);
     Check("pull: a bad speed is the katana's default", PullSeconds(100.0f, NAN, 1.0f) == 100.0f / 290.0f);
 }
 

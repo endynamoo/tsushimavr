@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "game/ForcePull.h"
 #include "game/HandAttach.h"
 #include "game/NativeDraw.h"
 #include "game/NativeSword.h"
@@ -810,7 +811,10 @@ public:
             return false;
         }
         std::memcpy(from_, from, sizeof(from_));
-        seconds_ = std::fmax(kPullNear, std::fmin(kPullFar, distance)) / ValidPullSpeed(speed);
+        // Within reach it snaps in (ForcePull.h SnapSeconds); beyond, the pull's law.
+        seconds_ = distance <= kReach
+                       ? weapon::SnapSeconds(distance)
+                       : std::fmax(kPullNear, std::fmin(kPullFar, distance)) / ValidPullSpeed(speed);
         time_ = 0.0f;
         gliding_ = false;
         active_ = true;

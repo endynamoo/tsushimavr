@@ -733,6 +733,12 @@ std::atomic<bool> g_tantoOut{false};      // the tanto is out of its sheath (the
 // dual_wield.txt: the same for the left hand (the tanto drawn or taken over by it).
 std::atomic<bool> g_tantoOutLeft{false};   // out of its sheath, in the left hand's care
 std::atomic<bool> g_tantoClaimLeft{false};  // a left grip pressed now is the tanto's
+// A toss in the air within that hand's catch reach (ForcePull.h CatchTakesPress): a press is
+// the catch's, never a hovered handle's or a gadget's (the owner, 2026-12-07: snappier catches).
+std::atomic<bool> g_katanaCatchable[2] = {};
+std::atomic<bool> g_tantoCatchable[2] = {};
+// When each hand's grip last went down (GetTickCount64): a catch logs how long after.
+std::atomic<uint64_t> g_gripDownAt[2] = {};
 // The tanto's sheath in the left hand (Scabbard.h, bout 169): a left grip pressed now is the
 // sheath's (not the katana's scabbard's), and the sheath is held.
 std::atomic<bool> g_sheathClaim{false};
@@ -2701,6 +2707,18 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                               xr::GadgetHeld(side) != torsogadgets::Item::None;
             other = !mine || busy;
         }
+        // A toss of the katana coming to this hand: its press is the catch's, whatever the grab
+        // hovers or a gadget's reach (only a hand that holds something else is not free).
+        if (g_katanaCatchable[side].load(std::memory_order_relaxed) &&
+            !g_tantoCatchable[side].load(std::memory_order_relaxed)) {
+            other = xr::GadgetHeld(side) != torsogadgets::Item::None ||
+                    (side == 1 && (g_tantoOut.load(std::memory_order_relaxed) ||
+                                   g_sheathHeldRight.load(std::memory_order_relaxed))) ||
+                    (side == 0 && (g_sheathHeld.load(std::memory_order_relaxed) ||
+                                   g_tantoOutLeft.load(std::memory_order_relaxed)));
+        } else if (g_tantoCatchable[side].load(std::memory_order_relaxed)) {
+            other = true;  // the tanto's catch
+        }
         const bool sword = claims[side].Update(held, other, side == 0 && xr::BowGripHeld());
         in.grip[side] = sword && !(side == 1 && realhit::JinIsDead());
     }
@@ -2929,6 +2947,16 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         const dualwield::Config dual = DualConfig();
         static bool rightWas = false, leftWas = false;
         const bool rightDown = xr::GripHeld(1), leftDown = xr::GripHeld(0);
+        {
+            static bool downWas[2] = {};
+            const bool down[2] = {leftDown, rightDown};
+            for (int s = 0; s < 2; ++s) {
+                if (down[s] && !downWas[s]) {
+                    g_gripDownAt[s].store(in.now, std::memory_order_relaxed);
+                }
+                downWas[s] = down[s];
+            }
+        }
         const bool rightPressed = rightDown && !rightWas;
         rightWas = rightDown;
         // The left grip as the sword's (its claims above: not a gadget's, the tanto's, its
@@ -3035,9 +3063,16 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         // The toss: in the air, a free hand whose grip (as the sword's) is down catches it when
         // its handle comes within `catch` of that wrist; the other hand is asked first.
         const bool flying = last.state == State::Dropped && fallen.active() && !fallen.resting();
+        bool catchable[2] = {};
         if (dual.on && dual.toss && flying && tossFrom >= 0 && !realhit::JinIsDead() &&
             HeroRiding() == 0) {
             const float age = static_cast<float>(in.now - tossAt) / 1000.0f;
+            for (int s = 0; s < 2; ++s) {
+                const float d = fallen.Distance(s == 0 ? leftAt : hand, nativedrop::kHandle);
+                catchable[s] = (s == 1 || dual.left) && valid[s] && age <= dual.catchTime &&
+                               weapon::CatchTakesPress(true, d, dual.catchReach,
+                                                       s == 0 && last.hold[0]);
+            }
             for (int k = 0; k < 2 && caughtBy < 0; ++k) {
                 const int side = k == 0 ? 1 - tossFrom : tossFrom;
                 if (side == 0 && !dual.left) {
@@ -3057,6 +3092,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                 }
             }
         }
+        g_katanaCatchable[0].store(catchable[0] && caughtBy < 0, std::memory_order_relaxed);
+        g_katanaCatchable[1].store(catchable[1] && caughtBy < 0, std::memory_order_relaxed);
         if (tossFrom >= 0 && caughtBy < 0 &&
             (!fallen.active() || fallen.resting() ||
              static_cast<float>(in.now - tossAt) / 1000.0f > dual.catchTime)) {
@@ -3335,11 +3372,15 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                                                                         : "force pulled from afar")),
                               std::memory_order_relaxed);
             if (caughtBy >= 0) {
+                const uint64_t downAt = g_gripDownAt[caughtBy].load(std::memory_order_relaxed);
                 Log("toss: the katana from the %s to the %s hand: CAUGHT (its handle %.0f cm from "
-                    "the wrist, %.2f s after it was let go)",
+                    "the wrist, %.2f s after it was let go; the grip down %lld ms before the "
+                    "take%s)",
                     dualwield::SideName(tossFrom >= 0 ? tossFrom : 1 - caughtBy),
                     dualwield::SideName(caughtBy), distance,
-                    static_cast<double>(in.now - tossAt) / 1000.0);
+                    static_cast<double>(in.now - tossAt) / 1000.0,
+                    downAt != 0 ? static_cast<long long>(in.now - downAt) : -1LL,
+                    downAt != 0 && downAt < tossAt ? ", held before it was let go" : "");
                 const float pullSpeed = realistic ? nativedrop::kRealisticSpeed
                                                   : g_pullSpeed.load(std::memory_order_relaxed);
                 if (!g_throwRelease.load(std::memory_order_relaxed)) {
@@ -6346,10 +6387,19 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         // as it is picked up (GripAtTake, below).
         const uint64_t tick = GetTickCount64();
         const bool flying = blade.state() == State::Dropped && fallen.active() && !fallen.resting();
+        bool tantoCatchable[2] = {};
         if (dual.on && dual.toss && flying && tossFrom >= 0 && !realhit::JinIsDead()) {
             const float age = static_cast<float>(tick - tossAt) / 1000.0f;
             const nativedrop::Part part =
                 heldblade::Handle(heldblade::Tanto(handle, length, cfg.grip, cfg.weight));
+            for (int s = 0; s < 2; ++s) {
+                float at[3];
+                nativedraw::ToModel(wrists[s], root, at);
+                tantoCatchable[s] = (s == 1 || dual.left) && age <= dual.catchTime &&
+                                    weapon::CatchTakesPress(true, fallen.Distance(at, part),
+                                                            dual.catchReach,
+                                                            !(s == 0 ? leftFree : rightFree));
+            }
             for (int k = 0; k < 2 && caughtBy < 0; ++k) {
                 const int s = k == 0 ? 1 - tossFrom : tossFrom;
                 if (s == 0 && !dual.left) {
@@ -6365,6 +6415,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 }
             }
         }
+        g_tantoCatchable[0].store(tantoCatchable[0] && caughtBy < 0, std::memory_order_relaxed);
+        g_tantoCatchable[1].store(tantoCatchable[1] && caughtBy < 0, std::memory_order_relaxed);
         if (tossFrom >= 0 && caughtBy < 0 &&
             (!fallen.active() || fallen.resting() ||
              static_cast<float>(tick - tossAt) / 1000.0f > dual.catchTime)) {
@@ -6411,7 +6463,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         }
         passNear[0] = nearNow[0];
         passNear[1] = nearNow[1];
-        g_tantoClaimLeft.store(leftPick || nearNow[0], std::memory_order_relaxed);
+        g_tantoClaimLeft.store(leftPick || nearNow[0] || tantoCatchable[0], std::memory_order_relaxed);
         rightPassNear = nearNow[1];  // the right press is the pass (g_tantoClaim, below)
         g_weapons[kTantoSlot].hand.store(side, std::memory_order_relaxed);
     }
@@ -6960,7 +7012,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         if (glideCatch) {
             Log("throw: the tanto's catch glide %.2f s (at least %.2f to turn into the hand), keeping "
                 "its flight's %.0f cm/s",
-                in.pickTime, tanto::kTurnTime, weaponphysics::math::Length(flightNow));
+                in.pickTime, weapon::kSnapLeast, weaponphysics::math::Length(flightNow));
         }
         // The grip is how the hand meets its handle, as it lay (DualWield.h ChooseGrip; the
         // owner, 2026-12-06: "the way you grabbed it is the way it comes out"): caught, or taken
@@ -6979,14 +7031,18 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                                                                    : "force pulled from afar")),
                          std::memory_order_relaxed);
         if (caughtBy >= 0) {
+            const uint64_t nowTake = GetTickCount64();
+            const uint64_t downAt = g_gripDownAt[caughtBy].load(std::memory_order_relaxed);
             Log("toss: the tanto from the %s to the %s hand: CAUGHT (its handle %.0f cm from the "
-                "wrist, %.2f s after it was let go)",
+                "wrist, %.2f s after it was let go; the grip down %lld ms before the take%s)",
                 dualwield::SideName(tossFrom >= 0 ? tossFrom : 1 - caughtBy),
                 dualwield::SideName(caughtBy), lying,
-                static_cast<double>(GetTickCount64() - tossAt) / 1000.0);
+                static_cast<double>(nowTake - tossAt) / 1000.0,
+                downAt != 0 && downAt <= nowTake ? static_cast<long long>(nowTake - downAt) : -1LL,
+                downAt != 0 && downAt < tossAt ? ", held before it was let go" : "");
             if (!glideCatch) {
                 Log("throw: the tanto's catch glide %.2f s from a standstill (its flight %.0f cm/s)",
-                    std::fmax(tanto::kTurnTime, std::fmin(2.0f, in.pickTime)),
+                    std::fmax(weapon::kSnapLeast, std::fmin(2.0f, in.pickTime)),
                     fallen.physics() ? fallen.rigid().speed() : -1.0f);
             }
         } else {
@@ -7373,7 +7429,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         g_tantoClaimLeft.store(true, std::memory_order_relaxed);
     }
     lastPick = pick;
-    g_tantoClaim.store(pick == Pick::Tanto || pullRight || rightPassNear || rightSheathNow,
+    g_tantoClaim.store(pick == Pick::Tanto || pullRight || rightPassNear || rightSheathNow ||
+                           g_tantoCatchable[1].load(std::memory_order_relaxed),
                        std::memory_order_relaxed);
     g_tantoGrip.store(out.hold, std::memory_order_relaxed);
     // Lying where it fell, the right hand is free (gadgets, RB) unless a grip there takes it.
@@ -15016,7 +15073,9 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         // dual_wield.txt: the katana's hand plays NativeDraw's 1 (the left one with the katana
         // in it), and a blade in the left hand keeps it busy too.
         const bool katanaLeft = g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed) == 0;
+        // A toss coming to this hand: its press is the catch's (ForcePull.h CatchTakesPress).
         reach.busy[side] = draw.hold[katanaLeft ? 1 - side : side] ||
+                           g_katanaCatchable[side].load(std::memory_order_relaxed) ||
                            (katanaLeft && side == 0 && draw.state == nativedraw::State::Held) ||
                            (side == 1 && (g_tantoOut.load(std::memory_order_relaxed) ||
                                           g_tantoClaim.load(std::memory_order_relaxed) ||

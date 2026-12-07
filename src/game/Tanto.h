@@ -534,9 +534,13 @@ inline Loose ChoosePull(const LooseThing (&things)[kLooseKinds], const PullRules
     return static_cast<Loose>(best);
 }
 
-// How long it takes to come to the hand: the katana's ForcePull law (NativeDrop.h: as long from
-// 68 cm as from nearer, from 170 as from further), at the katana's speed times `pull`.
+// How long it takes to come to the hand: within kPullNear a snap (ForcePull.h SnapSeconds, 50
+// to 80 ms); beyond, the katana's ForcePull law (NativeDrop.h: as long from 68 cm as from
+// nearer, from 170 as from further), at the katana's speed times `pull`.
 inline float PullSeconds(float distance, float katanaSpeed, float pull) {
+    if (std::isfinite(distance) && distance <= kPullNear) {
+        return weapon::SnapSeconds(distance);
+    }
     const float speed = (std::isfinite(katanaSpeed) && katanaSpeed >= 20.0f ? katanaSpeed : 290.0f) *
                         (std::isfinite(pull) && pull > 0.0f ? pull : kPullDefault);
     const float d = std::isfinite(distance) ? std::fmax(68.0f, std::fmin(170.0f, distance)) : 68.0f;
@@ -752,7 +756,8 @@ public:
                     turn_ = 0.0f;
                     armed_ = false;
                     heldFor_ = 0.0f;
-                    turnTime_ = std::fmax(kTurnTime, std::fmin(2.0f, in.pickTime));
+                    // A snap or a catch's glide as short as it is (ForcePull.h kSnapLeast).
+                    turnTime_ = std::fmax(weapon::kSnapLeast, std::fmin(2.0f, in.pickTime));
                     fromGround_ = true;
                     out.event = Event::PickedUp;
                 }

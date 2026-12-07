@@ -184,7 +184,8 @@ void TestBlend() {
     const float v[3] = {300.0f, 0.0f, 0.0f};
     const float seconds = attach::GlideSeconds(10.0f, 300.0f);
     Check("glide: 10 cm at 300 cm/s: 0.04 s (the least)", std::fabs(seconds - 0.04f) < 1e-5f);
-    Check("glide: never longer than 0.12 s", attach::GlideSeconds(100.0f, 0.0f) == attach::kGlideMost);
+    Check("glide: never longer than 0.08 s (the snap)",
+          attach::GlideSeconds(100.0f, 0.0f) == attach::kGlideMost && attach::kGlideMost == 0.08f);
     b.Start(still, 0.1f, v);
     b.Update(0.001f, hand, out);
     const float speed = (out[12] - still[12]) / 0.001f;

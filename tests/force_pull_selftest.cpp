@@ -248,6 +248,27 @@ void TestAlwaysPullable() {
     Check("regrip: within 12 cm, aim not known", w::AtBodyRegrip(3.0f, NAN));
 }
 
+// The snap and the catch (the owner, 2026-12-07: "a little quicker when you hit the grab
+// button ... it waits a little bit to actually start grabbing it"). Bout 229's tosses: the
+// katana 11 cm from the left wrist 150 ms before the take, which came at 5 cm.
+void TestSnapAndCatch() {
+    Check("snap: at the hand 50 ms", std::fabs(w::SnapSeconds(0.0f) - 0.05f) < 1e-6f);
+    Check("snap: at 45 cm 80 ms", std::fabs(w::SnapSeconds(45.0f) - 0.08f) < 1e-6f);
+    Check("snap: never past 80 ms", w::SnapSeconds(300.0f) == w::kSnapMost &&
+                                        w::SnapSeconds(NAN) == w::kSnapMost);
+    Check("snap: never under 50 ms", w::SnapSeconds(-10.0f) == w::kSnapLeast);
+    Check("snap: nearer is sooner", w::SnapSeconds(10.0f) < w::SnapSeconds(30.0f));
+    // A press with the toss within the catch reach (25 cm) is the catch's.
+    Check("catch: 11 cm from a free hand: the press catches", w::CatchTakesPress(true, 11.0f, 25.0f, false));
+    Check("catch: 24 cm: the press catches", w::CatchTakesPress(true, 24.0f, 25.0f, false));
+    Check("catch: 29 cm, coming: the press catches", w::CatchTakesPress(true, 29.0f, 25.0f, false));
+    Check("catch: 40 cm: not yet", !w::CatchTakesPress(true, 40.0f, 25.0f, false));
+    Check("catch: lying, not in the air: not a catch", !w::CatchTakesPress(false, 10.0f, 25.0f, false));
+    Check("catch: the hand holds something: not", !w::CatchTakesPress(true, 10.0f, 25.0f, true));
+    Check("catch: not measured: not", !w::CatchTakesPress(true, NAN, 25.0f, false) &&
+                                          !w::CatchTakesPress(true, -1.0f, 25.0f, false));
+}
+
 void TestTouch() {
     w::PullItem items[kCount];
     Scene(items);
@@ -351,6 +372,7 @@ int main() {
     TestAimBeatsOrder();
     TestReasons();
     TestAlwaysPullable();
+    TestSnapAndCatch();
     TestTouch();
     TestBoth();
     TestMirror();
