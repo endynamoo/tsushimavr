@@ -588,9 +588,9 @@ then try each with `breath`.
 | Word in `mushin_wind.txt` | Default | Range |
 |---|---|---|
 | `off` | on (also without the file) | |
-| `speed <x>` (the game's speed times this at the peak) | 4 | 1 to 20 |
+| `speed <x>` (the game's speed times this at the peak; 4 until 2026-12-07, "tune the visual wind vortexes down just a tiny bit") | 3.5 | 1 to 20 |
 | `least <x>` (the peak's least speed) | 6 | 0 to 100 |
-| `gust <x>` (the gusts' amplitude times this) | 2 | 1 to 10 |
+| `gust <x>` (the gusts' amplitude times this; 2 until 2026-12-07) | 1.6 | 1 to 10 |
 | `rise <s>`, `hold <s>`, `ease <s>` | 0.5, 4, 3 | 0 to 30 |
 | `breath <hex>` (the effect's 64-bit ID) | none | |
 | `mouth <forward> <down>` (cm from the eyes) | 12 9 | 0 to 50 |
@@ -915,6 +915,30 @@ leaves`; as it ends: `Mushin: layers: back to the world's time (the steps seen i
 wind 1350, wind 0, weather 0, cloth 4100, audio 0, audio 0)` (the hooks' calls: a 0 for a real
 layer means that site was not on the game's path).
 
+## The first dash and groups (2026-12-07, UNTESTED IN GAME)
+
+The owner, 2026-12-07: "the auto-dash range to the enemy ... the threshold is kind of short right
+now. You kind of expect it to kick off earlier. So go ahead and double it or triple it ... But
+account for enemies that are closely grouped together. This is really only more for the first
+dash in to close the distance." (`Mushin.h PlanDash`.)
+
+- The **first** dash of a focus reaches `reach first` (20 m); the later ones `reach` (8 m). The
+  enemy list is read out to that distance plus 3 m.
+- **An enemy on the way** (within 3 m of the line to the target, met before it; outside the 45
+  degree cone, or he would be the target) is the group's edge: the first dash strikes him instead.
+- **A target beyond `reach` with another enemy within 3 m of him** would land Jin inside the
+  group: the first dash stops 3.5 m short of him with no hit; the draw-cut is spent and the chain
+  re-arms, so the next draw-cut (now within `reach`) is the strike. With `timer` instead of the
+  toggle, the focus ends 1.5 s after it, as after a strike.
+- A long dash is given the pull's time past 8 m (2200 cm/s: 0.55 s more for 20 m) before the
+  hit's 0.45 s and the miss's 0.65 s count (`OwnDash.h SlackMs`): no hit from far away.
+
+**Log:** `Mushin: the first dash (reach first 20.0 m, later 8.0 m): the strike|the strike on the
+group's edge ...|stops short of the group ..., N m away; K other(s) within 3.0 m of him`; for the
+short one `Mushin: DASH (the first, to close the distance) toward X, N m away: it stops 3.5 m short
+of him, outside his group, no hit` and `Mushin: DASH toward X: stopped N m from him after T ms
+(outside his group|its time|he is gone): the next draw-cut strikes`.
+
 ## Footing in the focus (2026-12-07, UNTESTED IN GAME)
 
 The owner, 2026-12-07 (bout 226): "Mushin, when I activate motion, it makes the movement very ice
@@ -1026,7 +1050,8 @@ on any line:
 | `resolve at <hex>` (Jin's offset of Resolve) | `43A4` (the game's, when its code matched) | 1 to FFFF |
 | `resolve int` (Resolve is an int32 there) | a float | |
 | `resolve probe` (log what a heal changes) | off | |
-| `reach <m>` (the dash) | 8 | 1 to 20 |
+| `reach <m>` (the later dashes of a focus) | 8 | 1 to 20 |
+| `reach first <m>` (the first dash of a focus, to close the distance; below "The first dash") | 20 | 1 to 30 |
 | `nodash` (the strike is the player's own hit at that damage) | the dash | |
 | `strike own` / `strike dive` / `strike x` (the mod's own pull and hit; or the game's move: the dive, or X, as until bout 220) | `own` | |
 | `dive key <hex>` (the ability the dive asks) | `C35806AF2D079700` | not 0 |

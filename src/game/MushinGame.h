@@ -79,6 +79,9 @@ StrikeMove StrikeMoveNow();
 void NoteStrike(uintptr_t target, bool toGame);
 // RealHit's camera update: the enemy the pose job's draw-cut chose for the dash, once, or 0.
 uintptr_t TakeDashTarget();
+// RealHit's camera update, with the target just taken: the first dash stops this many cm short of
+// him, with no hit (Mushin.h PlanDash, a group beyond `reach`), or 0: the strike as before.
+float DashStopShort();
 // Any thread: the strike's move is the game's dive (mushin.txt "strike dive"; the default since
 // bout 220 is the mod's own hit, "strike own"); and the ability it asks (Mushin.h kDiveAsk, or
 // "dive key <hex>").

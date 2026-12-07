@@ -53,6 +53,8 @@ std::atomic<bool> g_kickCounts{false};
 std::atomic<uint64_t> g_tick{0};
 std::atomic<bool> g_struck{false};       // NoteStrike, for the next Drive
 std::atomic<uintptr_t> g_dashTarget{0};  // TakeDashTarget
+std::atomic<float> g_dashStop{0.0f};      // DashStopShort: the first dash stops this short (cm)
+bool g_firstDashDone = false;             // the pose job's: this focus has dashed once
 std::atomic<bool> g_dive{false};         // "strike dive"
 std::atomic<int> g_strikeMove{static_cast<int>(StrikeMove::Own)};  // "strike own|dive|x"
 std::atomic<uint64_t> g_diveKey{kDiveAsk};
@@ -523,6 +525,7 @@ void SetSettings(bool exists, const std::string& text) {
                   was.resolveAt != s.resolveAt || was.resolveAtGiven != s.resolveAtGiven ||
                   was.resolveInt != s.resolveInt ||
                   was.resolveProbe != s.resolveProbe || was.reach != s.reach ||
+                  was.reachFirst != s.reachFirst ||
                   was.dash != s.dash || was.tag != s.tag || was.strike != s.strike ||
                   was.diveKey != s.diveKey))) {
         char resolve[96];
@@ -542,11 +545,11 @@ void SetSettings(bool exists, const std::string& text) {
         }
         Log("%s: mushin.txt: %s; the kick (L3 or the left stick pushed up, the scabbard held, the "
             "sword in it) slows the world x%.2f %s, cooldown %.1f s, costs %s; the strike "
-            "%s, %.1f times the weapon's, reach %.1f m%s%s; Jin escapes %.0f%% of the slowdown "
+            "%s, %.1f times the weapon's, reach %.1f m (the first dash %.1f m)%s%s; Jin escapes %.0f%% of the slowdown "
             "(jin); wind burst %.2f, trailing behind him %.2f; lightning %.2f on every %d. dash strike",
             kName, s.on ? "ON" : "off", s.slow, toggleText, s.cooldownMs / 1000.0, resolve,
             s.dash ? "dashes to the nearest enemy in front" : "is the player's own hit (nodash)",
-            s.damage, s.reach / 100.0f, s.tag ? ", an extra tag on its hit" : "",
+            s.damage, s.reach / 100.0f, s.reachFirst / 100.0f, s.tag ? ", an extra tag on its hit" : "",
             s.resolveProbe ? "; the Resolve probe logs each heal (D-pad down)" : "",
             s.jin * 100.0f, s.wind, s.windTrail, s.lightning, s.lightningEvery);
         if (s.on && s.strike == StrikeMove::Own) {
@@ -825,6 +828,7 @@ void Drive(uintptr_t base, const Hands& hands) {
             std::lock_guard lock(g_struckLock);
             g_struckList.Clear();  // a new focus: anyone may be struck
         }
+        g_firstDashDone = false;  // its first dash closes the distance (reach first)
         g_push.store(true, std::memory_order_relaxed);  // the hilt comes up
         const bool spent = out.spend > 0.0f && SpendResolve(jin, s, out.spend);
         xr::CuePulse(1.0f, 220);  // deep, both hands
@@ -882,8 +886,12 @@ void Drive(uintptr_t base, const Hands& hands) {
         static Foe foes[kMostFoes];
         static uintptr_t who[kMostFoes];
         debugtools::FoeCount counted;
-        const int listedCount =
-            debugtools::AllFoesNear(listed, kMostFoes, allfoes::kDefaultRadius, &counted);
+        // The first dash of a focus closes the distance (reach first, 20 m); later ones `reach`.
+        const bool first = !g_firstDashDone;
+        const float longest = first && s.reachFirst > s.reach ? s.reachFirst : s.reach;
+        const int listedCount = debugtools::AllFoesNear(
+            listed, kMostFoes, std::fmax(allfoes::kDefaultRadius, longest + mushin::kGroupCm),
+            &counted);
         int n = 0, gone = 0;
         for (int i = 0; i < listedCount; ++i) {
             if (!allfoes::Dashable(listed[i].dz)) continue;  // a tower's archer: no dash on the flat
@@ -901,14 +909,30 @@ void Drive(uintptr_t base, const Hands& hands) {
         const bool gazeKnown = realhit::Gaze(&gaze);
         float apart = 0.0f;
         int skipped = 0;
-        int pick = -1;
+        DashPlan plan;
         {
             std::lock_guard lock(g_struckLock);
-            pick = PickNextDashTarget(foes, who, n, g_struckList, gazeKnown, gaze, s.reach, &apart,
-                                      &skipped);
+            plan = PlanDash(foes, who, n, g_struckList, gazeKnown, gaze, s.reach, s.reachFirst,
+                            first, &skipped);
         }
+        const int pick = plan.pick;
+        apart = plan.apart;
         if (pick >= 0 && who[pick]) {
-            if (g_dashTarget.exchange(who[pick], std::memory_order_relaxed) == 0) {
+            if (g_dashTarget.load(std::memory_order_relaxed) == 0) {
+                g_dashStop.store(plan.kind == DashKind::Short ? plan.stopAt : 0.0f,
+                                 std::memory_order_relaxed);
+                g_dashTarget.store(who[pick], std::memory_order_relaxed);
+                g_firstDashDone = true;
+                if (first) {
+                    Log("%s: the first dash (reach first %.1f m, later %.1f m): %s, %.1f m away; "
+                        "%d other(s) within %.1f m of him%s",
+                        kName, s.reachFirst / 100.0f, s.reach / 100.0f, DashKindName(plan.kind),
+                        apart / 100.0f, plan.crowd, kGroupCm / 100.0f,
+                        plan.kind == DashKind::Edge
+                            ? " (the nearest in front was further, past him)"
+                            : plan.kind == DashKind::Short ? ": he is beyond reach in a group"
+                                                           : "");
+                }
                 Log("%s: DRAW-CUT at %.0f cm/s against his body (%.0f in the world): the dash "
                     "strike on %llX, %.1f m away (%d near, %d "
                     "for a dash: %d aware, %d unaware; %d in the world; %d dead or down, %d "
@@ -925,7 +949,8 @@ void Drive(uintptr_t base, const Hands& hands) {
                 "within %.1f m in front (%d near, %d "
                 "for a dash: %d aware, %d unaware; %d in the world, %d in the census; %d dead or "
                 "down, %d struck already%s): the blade's own hit is the strike when it lands",
-                kName, hands.bodySpeed, hands.handSpeed, s.reach / 100.0f, counted.listed, n, counted.aware,
+                kName, hands.bodySpeed, hands.handSpeed, longest / 100.0f, counted.listed, n,
+                counted.aware,
                 counted.unaware, counted.world, counted.roster, gone, skipped,
                 counted.hooked ? "" : "; the world's hooks are not in");
         }
@@ -1074,6 +1099,8 @@ void NoteStruck(uintptr_t target, bool kills) {
     std::lock_guard lock(g_struckLock);
     g_struckList.Add(target);
 }
+
+float DashStopShort() { return g_dashStop.load(std::memory_order_relaxed); }
 
 uintptr_t TakeDashTarget() {
     if (!StrikeArmed()) {

@@ -813,6 +813,19 @@ set_target_properties(mushin_hilt_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Mushin's first dash: its longer reach, a group's edge, the stop short of a
+# group beyond reach, the long dash's time (header only).
+# Run:
+#   build\bin\mushin_dash_selftest.exe
+add_executable(mushin_dash_selftest tests/mushin_dash_selftest.cpp)
+target_include_directories(mushin_dash_selftest PRIVATE src)
+target_compile_options(mushin_dash_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_dash_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Mushin's storm: mushin.txt's storm and bolts words, the sky's ramps, the
 # look and its exact restore, the flashes and the strikes' places (header only). Run:
 #   build\bin\mushin_storm_selftest.exe

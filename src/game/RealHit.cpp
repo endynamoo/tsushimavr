@@ -3037,6 +3037,10 @@ struct OwnDash {
     ULONGLONG at = 0;
     bool live = false;
     const char* why = nullptr;  // why no hit could be made yet
+    // The first dash of a focus (Mushin.h PlanDash): its pull's time past 8 m (OwnDash.h
+    // SlackMs), and, beyond reach in a group, where it stops short with no hit (cm; 0: a strike).
+    uint64_t slackMs = 0;
+    float stopAt = 0.0f;
 };
 OwnDash g_ownDash;
 std::atomic<bool> g_ownDashBusy{false};  // MushinStrikeBusy, for the pose job
@@ -3055,6 +3059,25 @@ void DashStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target) {
     const bool known = why == nullptr;
     const mushin::StrikeRoute route =
         mushin::RouteStrike(mushin::StrikeMoveNow(), mushin::DashOn(), true);
+    if (route == mushin::StrikeRoute::OwnDash && mushin::DashStopShort() > 0.0f) {
+        // The first dash into a group beyond reach: it closes the distance and stops short.
+        const float apart = ApartOnGround(jin, target);
+        mushin::NoteStrike(target, false);  // the draw-cut is spent; the chain re-arms
+        roommove::NoteFoe(target);
+        roommove::SetDash(target);
+        g_ownDash = OwnDash{};
+        g_ownDash.target = target;
+        g_ownDash.at = GetTickCount64();
+        g_ownDash.live = true;
+        g_ownDash.stopAt = mushin::DashStopShort();
+        g_ownDash.slackMs = owndash::SlackMs(apart);
+        g_ownDashBusy.store(true, std::memory_order_relaxed);
+        Log("%s: DASH (the first, to close the distance) toward %llX, %.1f m away: it stops %.1f m "
+            "short of him, outside his group, no hit",
+            mushin::kName, static_cast<unsigned long long>(target), apart / 100.0f,
+            g_ownDash.stopAt / 100.0f);
+        return;
+    }
     if (route == mushin::StrikeRoute::OwnDash) {
         const float health = Health(target);
         const float amount = mushin::MushinHitAmount(plain, plain, health, mushin::Damage());
@@ -3066,6 +3089,7 @@ void DashStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target) {
         g_ownDash.target = target;
         g_ownDash.at = GetTickCount64();
         g_ownDash.live = true;
+        g_ownDash.slackMs = owndash::SlackMs(ApartOnGround(jin, target));
         g_ownDashBusy.store(true, std::memory_order_relaxed);
         Log("%s: STRIKE (the draw-cut's dash) on %llX, %.1f m away: the mod's own dash (Jin pulled "
             "to him, no game move) and the mod's own hit as he arrives, Jin keeps his body: %.1f "
@@ -3303,11 +3327,24 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
         return;
     }
     const uintptr_t target = d.target;
-    const uint64_t since = now - d.at;
+    const uint64_t since = owndash::SinceLessSlack(now - d.at, d.slackMs);
     if (dead) {
         Log("%s: STRIKE on %llX: MISSED, Jin died", mushin::kName,
             static_cast<unsigned long long>(target));
         EndOwnDash();
+        return;
+    }
+    if (d.stopAt > 0.0f) {
+        // The short dash: the pull lets go at the standoff distance (or its time), no hit.
+        const float apart = jin && Strikable(target) ? ApartOnGround(jin, target) : -1.0f;
+        if (apart < 0.0f || apart <= d.stopAt || since >= owndash::kMissMs) {
+            Log("%s: DASH toward %llX: stopped %.1f m from him after %llu ms (%s): the next "
+                "draw-cut strikes",
+                mushin::kName, static_cast<unsigned long long>(target), apart / 100.0f,
+                static_cast<unsigned long long>(now - d.at),
+                apart < 0.0f ? "he is gone" : apart <= d.stopAt ? "outside his group" : "its time");
+            EndOwnDash();
+        }
         return;
     }
     const DashTry t = TryOwnDash(jin, ignore, target, since, DashDamage::Mushin, false);
