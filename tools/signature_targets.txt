@@ -331,3 +331,9 @@ SetOverrideSunPos     0x996690  code  src/game/MushinNight.h    the handler SetO
 OverrideSunTime       0x993820  code  src/game/MushinNight.h    the handler OverrideSunTime's worker: movss [state+4], xmm1
 SunUpdateCall         0x4C4E49  code  src/game/MushinNight.h    the tick gives the sun's update (+0x65A800) the state
 GetHourOfDay          0x98BBA0  code  src/game/MushinNight.h    the clock x 24
+# Jin's head, hair, mask and helmet in the view only (src/game/Headwear.h, docs/HEADWEAR.md)
+SkinPaletteBinder     0xAAD940  code  src/game/Headwear.h       a skinned draw's palette binder (context, renderer, binding, extra, part, mesh, moving, origin): the probe's hook
+SkinnedDrawEmptyA     0x647341  code  src/game/Headwear.h       a skinned draw list's je past an empty mesh (mesh +0x18 & 0xFFFFFF); context rbx, binding rcx, part r15, mesh r13
+SkinnedDrawEmptyB     0xAAFC74  code  src/game/Headwear.h       the non-instanced draw's je past an empty mesh; context rsi, binding r13, part rdi, mesh rax
+NonInstancedDraw      0xAAE0C0  code  src/game/Headwear.h       the non-instanced skinned draw (record +0x10 binding, +0x18 part)
+RenderMainView        0x1EF0D40 data  src/game/Headwear.h       the main view's camera: a render context's +0x2A60 in the main view

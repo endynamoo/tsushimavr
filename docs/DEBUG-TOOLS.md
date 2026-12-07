@@ -91,6 +91,7 @@ that `tools/uninstall.ps1` removes it.
 | | `enemy_census.txt` | Every second: the enemies near Jin (below) |
 | | `enemy_scan.txt` | One search of memory for characters near the view (used up; `enemy_scan_<tick>.txt`) |
 | Body, hand-overs and IK | `movement_probe.txt` | One CSV line per move solve of Jin's to `movement_probe_<date>.csv` (every one in Mushin's focus and 2 s around it, one in ten elsewhere): the caller, flags, the time step (the game's and the one used), the move request, root motion, his position and velocities, the walk skill, the controller mode, the result; the controller mode's changes in the log ([MUSHIN.md](MUSHIN.md) "The move solve") |
+| | `headwear_probe.txt` | Every 2 s, `headwear probe:` lines: the draws at both skips, Jin's draws by pass (the main view, shadows, other), what was hidden, the views he is drawn in; each of his part keys (face, hair, mask, helmet, other; built in or not), its index count, palette group, passes and the binder's calls (moving, pre-skinned); the whole table every 20 s. Read only ([HEADWEAR.md](HEADWEAR.md)) |
 | | `tanto_probe.txt` | Every 2 s, Jin's carried things: type, joint, place, box, shared joints (TANTO.md) |
 | | `jin_states.txt` | Jin's states as they change: who has his body (below) |
 | | `pose_trace.txt` | 20 s of camera updates and presents to `pose_trace.bin` (used up) |
@@ -222,6 +223,8 @@ Each returns at once while `miss_mark.txt` is off.
   `no_thatch_hide`, `no_move_view`, `auto_center`, `bow_grips`, `cutscene_hold`,
   `cutscene_skip` (and the mark `cutscene_skip_muted` it leaves while a skip mutes the game;
   [CUTSCENE-SKIP.md](CUTSCENE-SKIP.md)), `dxbc_shaders`,
+  `headwear` (parts of Jin's head out of the view only by hand: `face`, `all`, `kind`, own
+  keys; [HEADWEAR.md](HEADWEAR.md)),
   `enemy_guards`, `enemy_defend` (real hits count toward enemies defending, on without it;
   [ENEMY-DEFEND.md](ENEMY-DEFEND.md)), `finisher_old_feel`, `focus_game`, `hand_mount*`, `legacy_camera_hooks`,
   `recenter`, `training_mode`, `unsupported_build`, `view_patch`, `no_driver_stack_fix`

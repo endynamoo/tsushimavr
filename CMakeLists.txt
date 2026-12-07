@@ -35,6 +35,7 @@ add_library(tsushimavr SHARED
     src/game/BloodGame.cpp
     src/game/PadInjectGame.cpp
     src/game/GashGame.cpp
+    src/game/HeadwearGame.cpp
     src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
     src/game/EnemyDefend.cpp
@@ -1409,6 +1410,18 @@ add_executable(blood_selftest tests/blood_selftest.cpp)
 target_include_directories(blood_selftest PRIVATE src)
 target_compile_options(blood_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(blood_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Jin's hair, mask and helmet in the view only (header only; with the
+# game's exe, its code). Run:
+#   build\bin\headwear_selftest.exe
+add_executable(headwear_selftest tests/headwear_selftest.cpp)
+target_include_directories(headwear_selftest PRIVATE src)
+target_compile_options(headwear_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(headwear_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

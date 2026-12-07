@@ -174,6 +174,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"enemy_census.txt", DebugGroup::Enemies, L"Every second: the enemies near Jin, their class, health, guard points, move and pair state, distance"},
         {L"enemy_scan.txt", DebugGroup::Enemies, L"One search of memory for characters near the view (used up; results in enemy_scan_<tick>.txt)"},
         // Body, hand-overs and IK
+        {L"headwear_probe.txt", DebugGroup::Body, L"Jin's draws every 2 s: each part's key (face, hair, mask, helmet or other), its passes (the main view, shadows), what was hidden, and the views he is drawn in (docs/HEADWEAR.md)"},
         {L"tanto_probe.txt", DebugGroup::Body, L"Jin's carried things every 2 s: type, joint, place and box, to confirm which is the tanto"},
         {L"movement_probe.txt", DebugGroup::Body, L"One line per move of Jin's through the game's move solve to movement_probe_<date>.csv: who moved him, the time step, root motion, velocity, controller mode"},
         {L"jin_states.txt", DebugGroup::Body, L"Jin's move, pair, partner, action, health and horse as they change: who has his body"},
@@ -253,6 +254,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"death_anims.txt",  // killing hits with the blade's real speed and tag, on without it (DeathProbe.h)
         L"blood.txt",  // more blood (x2.5), on without it (Blood.h)
         L"gash.txt",  // blood spots along a blade's cut, on without it (Gash.h)
+        L"headwear.txt",  // parts of his head out of the view only, by hand (Headwear.h)
         L"camera_reset.txt", L"camera_target.txt", L"camera_yaw.txt",
         L"cutscene_hold.txt", L"dxbc_shaders.txt", L"enemy_guards.txt", L"finisher_old_feel.txt",
         L"enemy_defend.txt",  // real hits count toward enemies defending, on without it (EnemyDefend.h)
@@ -439,6 +441,11 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Body, L"no_walk_turn.txt", Kind::Off, L"He turns toward where you walk", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Body, L"no_reach_buffer.txt", Kind::Off, L"His arms can stretch a little", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Body, L"show_head.txt", Kind::On, L"Show his head", 0, {}, {}, {}, Rule::None, true, false},
+        // Parts of his head left out of your view only, his shadow keeping them (the beta's
+        // hair/mask/helmet toggles, docs/HEADWEAR.md). For a shown head; not headset-tested yet.
+        {Tab::Body, L"hide_hair.txt", Kind::On, L"With his head shown: hide his hair from your view (his shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
+        {Tab::Body, L"hide_mask.txt", Kind::On, L"With his head shown: hide his mask from your view (his shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
+        {Tab::Body, L"hide_helmet.txt", Kind::On, L"With his head shown: hide his helmet or hat from your view (his shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Body, L"eye_offset.txt", Kind::Numbers, L"Eyes from the head joint: forward, up (cm)", 2, {0.0f, 8.0f}, {-50.0f, -50.0f}, {50.0f, 50.0f}, Rule::None, true, false},
         // Auto calibration (docs/AUTO-CALIBRATION.md): the prompt at every start (on: the
         // owner, 2026-12-04), the gesture at any time (off), and the reach scale it writes.

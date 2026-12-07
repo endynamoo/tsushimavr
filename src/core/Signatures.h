@@ -298,6 +298,11 @@ inline constexpr Signature kSignatures[] = {
     {"SunOverrideRead", 0x65B3EE, "80 3E 00 F3 0F 10 B6 E0 00 00 00 74 ??", 0, Resolve::Direct, 0, 0},
     {"SetOverrideSunPos", 0x996690, "88 15 ?? ?? ?? ?? C3 CC CC CC CC CC CC CC CC CC 48 83 EC 28", 0, Resolve::Direct, 0, 0},
     {"OverrideSunTime", 0x993820, "F3 0F 11 0D ?? ?? ?? ?? C3 CC CC CC CC CC CC CC 40 53 48 83 EC 20 41 8B C0", 0, Resolve::Direct, 0, 0},
+    {"SkinPaletteBinder", 0xAAD940, "48 8B C4 55 41 55 48 8D A8 68 FF FF FF", 0, Resolve::Direct, 0, 0},
+    {"SkinnedDrawEmptyA", 0x647341, "0F 84 ?? ?? ?? ?? 4C 3B E2 74 ?? 4D 8B C4", 0, Resolve::Direct, 0, 0},
+    {"SkinnedDrawEmptyB", 0xAAFC74, "0F 84 ?? ?? ?? ?? 48 3B D9 74 ?? 4C 8B C3", 0, Resolve::Direct, 0, 0},
+    {"NonInstancedDraw", 0xAAE0C0, "48 89 5C 24 20 55 56 57 41 54 41 55 41 56 41 57 48 81 EC 60 04 00 00", 0, Resolve::Direct, 0, 0},
+    {"RenderMainView", 0x1EF0D40, "72 ?? 48 8B 05 ?? ?? ?? ?? 0F 57 D2", 2, Resolve::RipRelative, 3, 7},
 };
 
 }  // namespace tsv::sigs
