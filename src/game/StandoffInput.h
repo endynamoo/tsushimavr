@@ -357,6 +357,11 @@ struct Input {
     // strike would take Jin's body): it is the mod's own dash and hit, and Y stays held until the
     // game's wait is over.
     bool own = false;
+    // TouchDraw: the right hand at the hilt with no grip, then drawn away fast (bout 227). With
+    // the sword stored it is the draw-cut too, at `touchSpeed` over `touchTravel` cm.
+    bool touchDraw = false;
+    float touchSpeed = 0.0f;
+    float touchTravel = 0.0f;
 };
 
 struct Output {
@@ -421,6 +426,11 @@ public:
                 if (DrawCut(in.now, &out.speed, &out.travel)) {
                     way = Way::DrawCut;
                 }
+            } else if (in.stored && in.touchDraw) {
+                count_ = 0;
+                way = Way::DrawCut;  // the hand at the hilt, drawn away: no grip needed
+                out.speed = in.touchSpeed;
+                out.travel = in.touchTravel;
             } else {
                 count_ = 0;  // the pull starts again when the hand takes the hilt again
                 if (in.held && bladeSpeed >= (in.tipSpeed >= 0.0f ? kDrawnSwing : kDrawnHand)) {
@@ -570,6 +580,149 @@ inline const char* Grade(Way way, float speed) {
     return "draw-cut";
 }
 
+// --- The release by the hand at the hilt (2026-12-07) ----------------------------------------
+// Bout 227 (12:44:07 to :16): the standoff held Y for the player with "the right hand free" and
+// grips=1/0 the whole time: the right hand never took the hilt with its grip, so no draw-cut
+// could come, the enemy struck first, and the owner had expected to release it himself. Now the
+// right hand AT the hilt (within kTouchHilt cm of where its grip would take hold, NativeDraw
+// out.reach), resting there kTouchDwellMs, then drawn away from it at kDrawRate or more and
+// kTouchTravel cm further within kTouchWindowMs, is the draw-cut too, grip or not. A hand that
+// only passes the hilt (no dwell) does not count.
+inline constexpr float kTouchHilt = 12.0f;          // cm
+inline constexpr uint64_t kTouchDwellMs = 120;
+inline constexpr uint64_t kTouchWindowMs = 350;
+inline constexpr float kTouchTravel = 12.0f;         // cm
+inline constexpr float kTouchFar = 60.0f;            // cm: out of reach (-1) after a touch
+
+class TouchDraw {
+public:
+    // `reach`: cm from the right hand to where its grip takes the hilt (-1: out of reach);
+    // `speed`: the right wrist, cm/s; `tracked`: the hand is tracked. True on the image the
+    // draw is seen; `rate` and `travel` then say how fast and how far.
+    bool Update(uint64_t now, float reach, float speed, bool tracked) {
+        if (!tracked || !std::isfinite(speed)) {
+            touching_ = false;
+            ready_ = false;
+            return false;
+        }
+        const bool at = reach >= 0.0f && reach <= kTouchHilt;
+        if (at) {
+            if (!touching_) {
+                touching_ = true;
+                touchSince_ = now;
+                closest_ = reach;
+            }
+            closest_ = reach < closest_ ? reach : closest_;
+            if (now - touchSince_ >= kTouchDwellMs) {
+                ready_ = true;
+                leftAt_ = now;
+            }
+            return false;
+        }
+        touching_ = false;
+        if (!ready_) {
+            return false;
+        }
+        if (now - leftAt_ > kTouchWindowMs) {
+            ready_ = false;
+            return false;
+        }
+        const float away = reach >= 0.0f ? reach : kTouchFar;
+        if (away - closest_ >= kTouchTravel && speed >= kDrawRate) {
+            ready_ = false;
+            rate_ = speed;
+            travel_ = away - closest_;
+            return true;
+        }
+        return false;
+    }
+    bool ready() const { return ready_; }
+    float rate() const { return rate_; }
+    float travel() const { return travel_; }
+
+private:
+    bool touching_ = false;
+    bool ready_ = false;
+    uint64_t touchSince_ = 0;
+    uint64_t leftAt_ = 0;
+    float closest_ = 0.0f;
+    float rate_ = 0.0f;
+    float travel_ = 0.0f;
+};
+
+// --- The view in a standoff (2026-12-07) -------------------------------------------------------
+// Bout 227: "anchor: proposing foot room standoff; winner standoff ... auto-centre 80/80" every
+// second of the standoff: the view was corrected the whole time. Now the view turns to the
+// first enemy found (a cone of the view, out to kFindFar) during the walk-up only, at most
+// kTurnRate, at most kTurnMost in all, and not for less than kTurnLeast; once settled (the
+// helper's wait, phase 3 or later, or kWalkUpMs after the start), no more corrections: no
+// auto-centre and the anchor held (CameraProbe.cpp) until the strike or the end.
+inline constexpr float kFindFar = 4000.0f;          // cm: the start's second, wider search
+inline constexpr float kFindCone = 1.0471976f;      // rad: 60 degrees either side of the view
+inline constexpr float kTurnRate = 1.5707963f;      // rad/s: 90 degrees a second
+inline constexpr float kTurnMost = 2.6179939f;      // rad: 150 degrees
+inline constexpr float kTurnLeast = 0.0872665f;     // rad: 5 degrees
+inline constexpr uint64_t kWalkUpMs = 2500;
+inline constexpr int kWaitPhase = 3;
+
+inline float WrapPi(float a) {
+    if (!std::isfinite(a)) return 0.0f;
+    while (a > 3.14159265f) a -= 6.2831853f;
+    while (a < -3.14159265f) a += 6.2831853f;
+    return a;
+}
+
+// The turn from `gaze` (heading, radians) to an enemy at (dx, dy) from Jin: 0 when it is under
+// kTurnLeast, capped at kTurnMost either way.
+inline float TurnToward(float gaze, float dx, float dy) {
+    if (!(std::fabs(dx) + std::fabs(dy) > 1.0f)) return 0.0f;
+    const float d = WrapPi(std::atan2(dy, dx) - gaze);
+    if (std::fabs(d) < kTurnLeast) return 0.0f;
+    return d > kTurnMost ? kTurnMost : d < -kTurnMost ? -kTurnMost : d;
+}
+
+// The share of `left` (radians) to turn in `dt` seconds: at most kTurnRate.
+inline float TurnStep(float left, float dt) {
+    if (!std::isfinite(left) || !(dt > 0.0f)) return 0.0f;
+    const float most = kTurnRate * (dt > 0.1f ? 0.1f : dt);
+    return left > most ? most : left < -most ? -most : left;
+}
+
+// Settled in the standoff: running, and in the helper's wait (phase 3 or later) or past the
+// walk-up's time.
+inline bool Settled(bool running, int phase, uint64_t sinceStart) {
+    return running && (phase >= kWaitPhase || sinceStart >= kWalkUpMs);
+}
+
+// The enemy's attack tell: his melee move (his comp +0x500, -1 none) starting. True on the
+// rising edge, at most once in kTellQuietMs.
+inline constexpr uint64_t kTellQuietMs = 1500;
+class TellWatch {
+public:
+    bool Update(uint64_t now, int moveState) {
+        const bool moving = moveState >= 0;
+        const bool rose = moving && !was_;
+        was_ = moving;
+        if (!rose || (fired_ && now - firedAt_ < kTellQuietMs)) return false;
+        fired_ = true;
+        firedAt_ = now;
+        return true;
+    }
+    // Another source of the same tell (the census's attackers): the quiet time is shared.
+    bool Fire(uint64_t now) {
+        if (fired_ && now - firedAt_ < kTellQuietMs) return false;
+        fired_ = true;
+        firedAt_ = now;
+        return true;
+    }
+    void Reset() { *this = TellWatch(); }
+
+private:
+    bool was_ = false;
+    bool fired_ = false;
+    uint64_t firedAt_ = 0;
+};
+
 // --- The start: the thumb rests on the held scabbard ----------------------------------------
 // The owner (2026-12-04): "Grip it and then your thumb stays on the thumb rest". The left grip
 // holds the scabbard, and the left thumb rests on the controller's thumb rest (its capacitive
@@ -630,6 +783,24 @@ inline Ahead FoesAhead(const Foe* foes, int n, float gaze) {
         a.nearest = a.nearest < 0.0f || cm < a.nearest ? cm : a.nearest;
     }
     return a;
+}
+
+// The nearest of `foes` within `reach` and `cone` (radians either side) of `gaze`, or -1;
+// with no gaze known, the nearest within reach.
+inline int Opponent(const Foe* foes, int n, bool gazeKnown, float gaze, float reach, float cone) {
+    int best = -1;
+    float bestCm = reach;
+    for (int i = 0; i < n; ++i) {
+        const float cm = std::sqrt(foes[i].dx * foes[i].dx + foes[i].dy * foes[i].dy);
+        if (!std::isfinite(cm) || cm > bestCm) continue;
+        if (gazeKnown && cm > 1.0f &&
+            std::fabs(WrapPi(std::atan2(foes[i].dy, foes[i].dx) - gaze)) > cone) {
+            continue;
+        }
+        best = i;
+        bestCm = cm;
+    }
+    return best;
 }
 
 enum class StartWhy : uint8_t {
