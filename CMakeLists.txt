@@ -2081,6 +2081,72 @@ set_target_properties(dual_wield_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Weapon system: the force pull, one choice by the aim for every weapon and both hands (ForcePull.h, docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/force_pull_selftest.exe
+add_executable(force_pull_selftest tests/force_pull_selftest.cpp)
+target_include_directories(force_pull_selftest PRIVATE src)
+target_compile_options(force_pull_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(force_pull_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Weapon system: no sheathing in a block or a parry (SheatheGuard.h, Tanto.h; docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/sheathe_guard_selftest.exe
+add_executable(sheathe_guard_selftest tests/sheathe_guard_selftest.cpp)
+target_include_directories(sheathe_guard_selftest PRIVATE src)
+target_compile_options(sheathe_guard_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(sheathe_guard_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Weapon system: L3 through one arbitration point, the katana class slide-up (ThumbPress.h; docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/thumb_press_selftest.exe
+add_executable(thumb_press_selftest tests/thumb_press_selftest.cpp)
+target_include_directories(thumb_press_selftest PRIVATE src)
+target_compile_options(thumb_press_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(thumb_press_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Weapon system: a release from the real hand motion (ThrowRelease.h; docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/throw_release_selftest.exe
+add_executable(throw_release_selftest tests/throw_release_selftest.cpp)
+target_include_directories(throw_release_selftest PRIVATE src)
+target_compile_options(throw_release_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(throw_release_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Weapon system: two hands on any weapon, either hand first (TwoHand.h; docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/two_hand_selftest.exe
+add_executable(two_hand_selftest tests/two_hand_selftest.cpp)
+target_include_directories(two_hand_selftest PRIVATE src)
+target_compile_options(two_hand_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(two_hand_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Weapon system: the core, WeaponDef and WeaponState, the shared hand-attach core (Weapon.h, HandAttach.h; docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/weapon_selftest.exe
+add_executable(weapon_selftest tests/weapon_selftest.cpp)
+target_include_directories(weapon_selftest PRIVATE src)
+target_compile_options(weapon_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(weapon_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the swing rays cast on the game's own threads (RayBatch.h, bout 163). Run:
 #   build/bin/ray_batch_selftest.exe
 add_executable(ray_batch_selftest tests/ray_batch_selftest.cpp)

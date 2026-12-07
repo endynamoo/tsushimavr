@@ -34,6 +34,7 @@
 #include <string>
 
 #include "game/GrabChoice.h"
+#include "game/SheatheGuard.h"
 
 namespace tsv::tanto {
 
@@ -387,6 +388,16 @@ public:
         return joint_;
     }
     uint32_t joint() const { return joint_; }
+    // The katana came onto its joint in a block or a parry (SheatheGuard.h): out of its
+    // sheath, it moves to the spare joint rather than go back. False when it is not on the
+    // katana's joint, or there is no spare.
+    bool ToSpare(const Config& c) {
+        if (joint_ != kKatanaJoint || c.spare == kNoJoint || c.spare == kKatanaJoint || c.spare == 0) {
+            return false;
+        }
+        joint_ = c.spare;
+        return true;
+    }
 
 private:
     uint32_t joint_ = kNoJoint;
@@ -590,6 +601,9 @@ public:
         bool giveBack = false;  // dropped: back in its sheath (a death, a load, fast travel)
         bool sheathHeld = false;  // its sheath is in a hand: wider to go in, but armed
         bool sheathTaken = false;  // and it was taken in this image: not armed again yet
+        // In a block or a parry, or just after (SheatheGuard.h): its tip at the mouth neither
+        // starts it in nor escapes it in. The gesture works again once that time is over.
+        bool guard = false;
     };
     struct Output {
         State state = State::Stored;
@@ -600,6 +614,8 @@ public:
         bool nearMouth = false;  // in the hand with its tip near the mouth: light it up
         bool fromGround = false;  // turning into the hand from where it fell, not its sheath
         bool escaped = false;     // put away by the escape (kEscapeTime at the mouth)
+        // What `guard` refused in this image (SheatheGuard.h: Insert or Escape), or None.
+        weapon::Sheathe refused = weapon::Sheathe::None;
     };
 
     Output Update(const Input& in) {
@@ -674,6 +690,14 @@ public:
                                             kEscapeReach &&
                                         (!in.sheathHeld || (pointsIn && armed_));
                 escape_ = tipAtMouth ? escape_ + dt : 0.0f;
+                if (in.guard && escape_ >= kEscapeTime) {
+                    out.refused = weapon::Sheathe::Escape;
+                    escape_ = 0.0f;  // held there again after the guard: a full second
+                }
+                const bool enters = atMouth && lined && mayEnter && turn_ >= 1.0f && in.handValid;
+                if (in.guard && enters && in.grip && out.refused == weapon::Sheathe::None) {
+                    out.refused = weapon::Sheathe::Insert;
+                }
                 if (escape_ >= kEscapeTime) {
                     Back(&out);  // the escape: whatever its angle
                     out.event = Event::Sheathed;
@@ -683,7 +707,7 @@ public:
                     Drop(&out);  // let go away from its sheath: it falls where it is
                 } else if (!in.grip) {
                     Back(&out);
-                } else if (atMouth && lined && mayEnter && turn_ >= 1.0f && in.handValid) {
+                } else if (enters && !in.guard) {
                     state_ = State::Inserting;
                     escape_ = 0.0f;
                     start_ = in.hand[2];

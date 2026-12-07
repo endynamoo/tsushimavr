@@ -250,6 +250,11 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"grab_system.txt",  // the grab system's selection and weights (Grab.h); its shadow runs without it
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
         L"dual_wield.txt",  // either blade in either hand, either way, on without it (DualWield.h)
+        L"no_throw_release.txt",  // the old release speed (40 ms filters) and catch glides (ThrowRelease.h)
+        L"no_weapon_grip.txt",  // the old grip at a take: each hand's own grip when across or pulled (Weapon.h)
+        L"no_two_hand.txt",  // only the katana's left hand as its second, as before (TwoHand.h)
+        L"no_sheathe_guard.txt",  // a block or a parry may sheathe the tanto, as before (SheatheGuard.h)
+        L"no_weapon_pull.txt",  // the old per-weapon force pulls, not the weapon system's (ForcePull.h)
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
         L"dismember.txt",  // killing cuts take a head or limb off, on without it (Dismember.h)
         L"death_anims.txt",  // killing hits with the blade's real speed and tag, on without it (DeathProbe.h)

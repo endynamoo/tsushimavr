@@ -1,0 +1,310 @@
+# The weapon system
+
+The owner, 2026-12-07 (headset, bout 226): "if we need to start decoupling this code and making
+it more of a weapon system class that it calls and inherits, let's do it like that instead."
+And: "we should code this into the weapon system as a check as well, so that we can start
+decoupling our mechanics from these weapons and start coupling them into an actual system that
+the weapons pull from."
+
+The design and its research, with file and line references:
+`build/housekeeping/captures/WEAPON-SYSTEM-RESEARCH-2026-12-07.md`. Each mechanic below is a
+pure header (no game or Windows code, its own selftest) that every weapon plugs into, wired in
+`CameraProbe.cpp`. Each has a game-folder switch that puts the old behaviour back for one test
+cycle; each logs a line a headset test can read.
+
+| Mechanic | Header (selftest) | Switch: the old behaviour | Log |
+|---|---|---|---|
+| The force pull | `src/game/ForcePull.h` (`force_pull_selftest`) | `no_weapon_pull.txt` | `pull:` |
+| L3 for held weapons, the katana class's slide-up | `src/game/ThumbPress.h` (`thumb_press_selftest`) | none: the routing is unchanged | `l3:` |
+| W0: the truth at each take and release (logs only) | `src/game/ThrowRelease.h` (`throw_release_selftest`) | none: no behaviour | `weapon:`, `throw:` |
+| Sheathing by the hand's hold, not the grip button | `NativeDraw.h` (`native_draw_selftest` TestStickyInsert) | none (a regression fix) | `draw: the katana goes in held by` |
+| Two hands on any weapon | `src/game/TwoHand.h` (`two_hand_selftest`) | `no_two_hand.txt` | `two-hand:` |
+| W1: the core (WeaponDef, WeaponState, the grip rule) and the hand-attach core | `src/game/Weapon.h`, `src/game/HandAttach.h` (`weapon_selftest`) | none: not wired | none |
+| W2: one grip rule, the last grip (the force pull keeps it) | `Weapon.h` `DecideGrip`, `CameraProbe.cpp` `GripAtTake`, `g_weapons` | `no_weapon_grip.txt` | `grip:`, `weapon:` |
+| W4: the release from the real hand motion, the catch at flight speed | `src/game/ThrowRelease.h`, `HandAttach.h` `Blend`, `NativeDrop.h` `ForcePull::StartGlide` (`throw_release_selftest`) | `no_throw_release.txt` | `throw:` |
+| No sheathing in a block or a parry | `src/game/SheatheGuard.h`, `Tanto.h` (`sheathe_guard_selftest`) | `no_sheathe_guard.txt` | `tanto: sheathe refused:` |
+
+## The force pull (one choice, by the aim, either hand)
+
+**Why (bout 226, 12:05 to 12:13):** "I'm trying to force pull and it's not working with the
+katana", and "it's easier to force pull with the right hand, and some things can't be force
+pulled with the left hand". The log showed:
+
+- the katana was measured for the **right** hand only, so the left grip "took nothing" at 193 cm;
+- within 45 cm a grip took the tanto whatever the hand pointed at (44 cm, 78 to 92 degrees off),
+  and that claim made the katana's pick-up yield (`tanto: force pull ready: ... before the
+  katana's`);
+- the katana needed no aim and the tanto did, so the two were scored by different rules.
+
+(The `pull=0` in the `draw:` lines is the draw's own slide out of the scabbard, not the force
+pull: it is always 0 for a dropped sword. The right hand did pull the katana, at 12:12:01.)
+
+**The rule now** (`weapon::Choose`, `weapon::ChooseBoth`), for every weapon and both hands:
+
+- within 20 cm of the wrist a thing is at the hand: taken whatever the aim, the nearest first;
+- beyond, up to its reach (2 m), only a hand whose fingers point at it: within the thing's cone
+  (the katana and its scabbard 45 degrees, the tanto and its sheath `tanto.txt aim`, 40), and
+  at least 60 degrees within 45 cm (picking a blade up off the floor is not a careful point);
+- the lowest score wins: the degrees off the fingers plus 0.05 per cm (2 m costs 10 degrees).
+  There is no fixed order of weapons;
+- one thing is never claimed by both hands: the better score keeps it, the other hand takes its
+  own next best;
+- what a hand may hold at all is the item's, not the hand's: either blade in either hand (with
+  `dual_wield.txt`'s left), the katana's scabbard in the left (the draw machine holds it there).
+
+The left hand now force pulls the katana: its press, with the katana its claim and the right grip
+up, makes it the hilt's hand, as after a catch (`pull: the LEFT hand pulls the katana`).
+
+**The pull check:** every grip press with anything loose logs one line, naming the target or
+"no pull" and, for each other thing, why not:
+
+    pull: the left grip -> the katana (193 cm, 12 deg off) | the katana's scabbard: not loose | the tanto: aim too wide (44 cm, 85 deg, over 60) | the tanto's sheath: not loose
+
+The reasons: not loose, in a hand, not for this hand, the hand is busy, out of reach, aim too
+wide, aim not known, the hand is at his body (a re-grip at the belt, bout 163), realistic grab,
+its pull is off (`tanto.txt nopull`), stuck (needs a yank; not built, off), cooldown (none yet),
+the gate is closed (Jin dead, riding), another scores better, the other hand takes it. And when
+a hand's claim changes (once a second at most): `pull: ready: a right grip takes the katana
+(153 cm, 12 deg off)`.
+
+**To test in the headset:**
+
+1. Drop the katana and the tanto 1 to 2 m apart. Point either hand at either one and grip: that
+   one comes, with either hand. Read the `pull:` line for each press.
+2. The tanto at your feet (within 45 cm), the hand pointing away at the katana: the katana comes.
+3. Both hands pointing at the katana, both grips: the better-pointed hand gets it.
+4. `no_weapon_pull.txt` in the game folder: the old pulls (the katana by the right hand only).
+
+## No sheathing in a block or a parry
+
+**Why (bout 226):** "with the tanto, when you block or parry with it, it can end up sheathed."
+The log (12:05:55): `draw: SHEATHED ... game=1`, then `tanto: the katana came onto its joint 637
+while it was IN THE HAND: back to its sheath`. The game had drawn its katana (its block draws
+it; that time with no LB down for the game, so it draws it for its own reasons too), and a tanto
+that left its sheath while the katana was in its scabbard hangs on the katana's joint 637
+(`tanto::AttachLatch`); the two never share a joint, so the tanto went home. A parry that turns
+into the game's own move went home the same way (`one of the game's moves has Jin's body: the
+tanto is its`, 12:05:59), and a reverse-grip guard low at the hip can hold its tip at the
+sheath's mouth (the insert, or the one-second escape).
+
+**The rule now:** a weapon never goes into its sheath during a block or a parry, or for 1.5 s
+after one (LB down for the game, LB's last press or release, or the blade meeting an attack).
+Only the deliberate gesture puts it away, and only outside that time. A tanto in the hand that
+the katana comes onto the joint of moves to its spare joint (`tanto.txt spare`, 639) and stays
+in the hand, at any time. Riding, the bow and Jin's death still put it away.
+
+**Log:** `tanto: sheathe refused: in a block/parry (its tip lined up at the mouth, 0.42 s since
+the guard): the gesture works again after the guard`; `tanto: sheathe refused: the game's block
+drew the katana onto its joint: it moves to joint 639`; `... (a game move ...): it stays in the
+hand`. At most one a second for each reason.
+
+**To test in the headset:** draw the tanto (katana sheathed), block and parry with it, in either
+hand: it stays in the hand. Low guards at the hip: no sheathing while guarding; sheathe it a
+moment later with the gesture: it goes in. `no_sheathe_guard.txt`: as before.
+
+## L3: one arbitration point, the katana class's slide-up
+
+**Why (the owner, 2026-12-07):** "The L3 katana slide-up was verified. Let's make sure that when
+we add new skills or anything, it doesn't break this, because I noticed when we started doing
+other things, it broke the L3 katana slide-up. ... decouple it and couple it to katana-class
+weapons."
+
+**What it is now:** the slide-up (the koiguchi, `NativeDraw.h kThumb`: L3 with the left grip on
+the scabbard pushes the hilt up a few cm) is a feature of the weapon's class
+(`weapon::WeaponClass thumbSlideUp`): every katana-class weapon has it, the tanto does not. Every
+user of an L3 press is one row of `weapon::kConsumers`, in priority order:
+
+| Priority | Consumer | Takes the press from |
+|---|---|---|
+| 0 | the standoff's kick (a standoff's wait, the scabbard held) | the miss mark |
+| 1 | Mushin's kick | the miss mark |
+| 2 | the katana class's slide-up | nobody |
+| 3 | the miss mark (`miss_mark.txt`) | nobody |
+| 4 | the game (run, gallop) | nobody: L3 always reaches it |
+
+`weapon::RouteL3` is the one place that says who gets a press, on both threads (the pose job's
+draw by hand, and the pad's miss mark). A new skill that wants L3 adds a row; the only way it can
+keep a press from the slide-up is its `blocksSlideUp`, and `thumb_press_selftest` fails while
+any row has it. The kicks never block the slide-up: they push the hilt up themselves. The
+routing is exactly what was verified; no switch is needed.
+
+**Log:** each press: `l3: the press goes to the katana's slide-up (the katana class's slide-up
+sees it, the left grip on the scabbard)` (or `the standoff's kick`, `Mushin's kick`, `the miss
+mark`, `the game`).
+
+**To test in the headset:** the left grip on the scabbard, L3: the hilt slides up as before, and
+the `l3:` line names the slide-up. In a standoff's wait: the line names the standoff's kick, and
+the hilt still comes up.
+
+## W0: the truth at each take and release (logs only)
+
+No behaviour changes. Each fresh sample of the hands (not the right eye's repeat of the AER
+pair) now has a number and a time (`g_handSampleSeq`, `SampleHands`), and each hand's joint in
+the world is kept for the last 8 distinct samples (`weapon::HandHistory`, `TrackThrowHands`).
+
+- **At each take** (draw, pass, catch, pick-up, pull), after the `grip:` line: `weapon: the
+  katana taken by the left hand: along -0.84 (forward pose 147 deg off, reverse 33); its last
+  grip FORWARD; the one rule would give REVERSE; given REVERSE (drawn from its scabbard)`.
+- **At each release** (katana and tanto, not on Jin's death): `throw: the katana from the right
+  hand: the filter 183 cm/s, the hand's fit 240 (a parabola 262; 5 samples over 89 ms; 50% of
+  samples were repeats), at its centre of mass 281; spin: the hand 6.1 rad/s, the shown blade
+  4.2`.
+- **At each catch:** `throw: the katana's catch glide 0.23 s from a standstill (its flight 310
+  cm/s)`.
+
+**To read in the headset test:** toss each blade between the hands a few times. The `throw:`
+lines say how much the old filter lost against the hand's own motion, and the repeats share
+confirms the AER duplicate (about 50%).
+
+## Sheathing by the hand's hold, not the grip button (bout 227)
+
+**Why:** "I just tried to sheathe the katana, and I was expecting it to sheathe, and I wasn't
+able to do it. It was pretty janky." The log (12:33:29 to 12:33:31): the katana was in the hand
+with the right grip up (`draw: HELD hold=1/0 ... grips=1/0`), and at the mouth, in line, it was
+refused `NO-GRIP` (56 to 74 cm along, 2 to 7 cm off, 20 to 44 degrees). The gate asked for the
+grip button, not for the weapon being in the hand.
+
+**Now:** a weapon in the hand (`State::Held`, either hand: the left plays the hilt's part) passes
+the grip part of the gate whether its grip is pressed or not. Held without the grip, it goes in
+on the hand's hold (`stickyInsert`): it follows the hand in, and once it is deep enough (`kDeep`,
+as a let-go would need) it is put away; pulled back out it stays in the hand; pressing the grip
+on the way in makes it the usual gripped insert (put away when let go deep). The other gates are
+unchanged (not away yet, 24 cm off, the window along, the angle: 90 degrees with the scabbard in
+the left hand, the slow speed): bouts 160 to 171 had wider angles and the owner's "it will
+instantly sheath". The fumbling at 63 to 108 degrees came with `OFF` (22 to 34 cm off) as well.
+In a block or a parry, and 1.5 s after, the katana does not go in either (`SheatheGuard.h`, as
+for the tanto): `draw: sheathe refused: in a block/parry (the katana at the mouth in line, ...)`.
+
+**Log:** `draw: the katana goes in held by the right hand's hold, its grip not pressed: in once
+it is 34 cm out or less`.
+
+**To test in the headset:** with the katana held and the grip let go (when it stays in the hand),
+bring it to the mouth in line and push it in: it goes in. With the grip held, as before: let go
+when deep.
+
+## Two hands on any weapon (bout 227)
+
+**Why:** "we still need to account for two-handing everything that can be two-handed. If the
+hands fit and you can grip them, you should be able to two-hand it, even if it's a little tanto.
+Right now, all the two-handing is broken." The only two-hand grip was the katana's in the RIGHT
+hand with the left as its second (`HiltAnchor.h LeftHold`). With `grab_system.txt`'s selection on
+(it is in the owner's folder), a new left press took the hilt only when the grab core hovered the
+katana for the left hand, and the core seldom hovers a blade the other hand already holds: the
+bout 227 log has three takes in ten minutes. The katana in the left hand, and the tanto in either,
+had no second hand at all.
+
+**Now** (`weapon::TwoHand`), one rule whichever hand holds it first:
+
+- each weapon has its handle span along its Z (the katana's hilt -20 to 6 cm, the tanto's handle
+  -9.4 to its guard at 0) and the main hand's place on it;
+- the other hand's grip going down with its palm (the controller's grip) within 12 cm of the
+  span joins as the support hand, at its own spot: at least 4.8 cm from the main hand's middle
+  (a support fist may cup the main one) and up to 6 cm past the pommel end, so two hands fit on
+  the tanto too;
+- it stays while that grip is held, the weapon stays in the main hand, and the palm within 40 cm
+  of its spot; it glides on in 0.15 s and off in 0.25 s, so either hand letting go goes back to
+  one hand smoothly (the main hand letting go is the pass, as before);
+- the pose is solved from both hands: the main hand keeps the weapon's place and is turned (by
+  the support share, up to 69 degrees) so the blade's line runs from the main hand's grip toward
+  the support hand's; the support hand goes on the handle at its spot;
+- the weight uses `NativeWeight.h`'s both-hands share (`kBothHands` 0.6), for the tanto too, and
+  real hits count it as two hands.
+
+The katana in the right hand with the left as its second keeps the verified `LeftHold` path for
+the left hand's place on the hilt; its press is now refused only when the core hovers something
+else, and it gets the same aim from both hands.
+
+**Log:** `two-hand: the tanto right + left at -11.4 cm along the handle (the main hand at -4.7)`;
+`two-hand: the tanto right + left: one hand again (the support hand let go)`; for the katana's
+left second: `two-hand: the katana right + left at -13.3 cm along the handle` and `... lets go:`.
+
+**To test in the headset:** the katana in the right hand, the left grips below it: two hands (as
+before, now reliably). The katana in the left hand, the right grips its hilt: two hands. The
+tanto in either hand, the other grips its pommel end: two hands. Point the blade with the support
+hand; let go of either grip. `no_two_hand.txt`: only the katana's left second, as before (with the
+core's hover gate).
+
+## W1: the core (not wired: nothing changes)
+
+- **`src/game/HandAttach.h`** (namespace `tsv::attach`): the shared core for anything a hand
+  holds at a relative grip point, the weapons now and the reins next. A hand's joint through its
+  calibration is its grip frame; a held thing sits at an offset in it (`Attach`, `OffsetOf`,
+  `GripFor`, `HandFor`); `SnapAlong` picks one of two authored offsets by the way along the
+  handle, or the caller's fallback; `Blend` brings a thing into the hand eased, or along a
+  Hermite curve that starts at its own speed; `GlideSeconds` is a catch's glide time.
+- **`src/game/Weapon.h`** (namespace `tsv::weapon`): `WeaponDef` (the geometry `heldblade::Spec`,
+  the class (`ThumbPress.h`), two `GripPose`s with `snapCos` 0.2 and `blend` 0.1 s, the
+  default grip, the handle span (`TwoHand.h`), `meetReach` 15 cm, `throwScale` 1), `KatanaDef`
+  and `TantoDef`, `WeaponState` (hand, grip, last grip), `FrameFromHand` and `HandOnWeapon`, and
+  `DecideGrip`: the grip frame's Z along the weapon's, forward at 0.2 or more, reverse at -0.2 or
+  less, else (across, not known, or a pull from afar that never met the handle) the weapon's
+  last grip. No side in the rule.
+- The poses are today's (made from `heldblade::InGrip`): over 7,200 random hands, both hands,
+  both grips and the hilt's slides, `FrameFromHand` is `heldblade::FromHand` within 1.5e-7.
+
+## W2: one grip rule for both hands, and the last grip
+
+**Why (the owner, 2026-12-07):** "the force pull should respect the last grip you had on both
+the katana and the tanto. And any other weapons that we add", and no "left hand, right hand
+magic". Every pick-up from further than 45 cm (each force pull) took the hand's own default (the
+katana forward in the right hand and reverse in the left, the tanto reverse in either), and the
+dead band (within 60 degrees of across the handle) did the same.
+
+**Now:**
+
+- `g_weapons[2]` (the katana's and the tanto's `hand`, `grip` and `lastGrip`) replaces
+  `g_katanaSide`, `g_katanaWay`, `g_tantoSide` and `g_tantoWay`. The last grip starts at the
+  weapon's default (the katana forward, the tanto reverse) and is kept across release, drop,
+  sheathe, pull, death and load; every take sets it.
+- `GripAtTake` asks `weapon::DecideGrip`: the grip frame's Z along the blade at least 0.2
+  (`snapCos`, the grab core's `across`; was `grip_axis` 0.5) is forward, at most -0.2 reverse;
+  across, not known, or a hand that never met the handle is the weapon's **last grip**. A
+  pick-up meets the handle only if caught or within `meetReach` 15 cm (was 45): a pull from
+  further always brings it back in its last grip. No side in the rule (`OwnGripOf` is only the
+  switch's fallback now; `dual_wield.txt off` and `nogripchoice` are unchanged).
+
+**Log:** `grip: the katana TAKEN by the left hand: reverse (the hand never met the handle: its
+last grip REVERSE; force pulled from afar)`, and `weapon: the katana taken by the left hand:
+along 0.91 (forward pose 24 deg off, reverse 156); its last grip REVERSE; given REVERSE (force
+pulled from afar)`.
+
+**To test in the headset:** take the katana reverse (left hand, thumb toward the pommel), drop
+it, force pull it with the right hand: it arrives reverse. Take it forward, sheathe, drop, pull:
+forward. The same with the tanto. A hand across the handle at a take keeps the last grip.
+`no_weapon_grip.txt`: the old hand defaults.
+
+## W4: the release from the hand's real motion, and the catch at its flight's speed
+
+**Why (bout 226):** "When you throw weapons between your hands, they float a little
+unrealistically. They should have a bit more velocity [...] make sure that we're applying force
+relative to the force of the user's hand."
+
+**Now**, for every weapon (not on Jin's death, which keeps its fling):
+
+- **Velocity:** fitted from the hand's last distinct samples (W0's history: the second eye's
+  repeat is never a sample), a parabola over up to 5 samples within 110 ms, its slope at the
+  newest sample, and never less than 0.9 of the fastest two-sample speed in the last 60 ms.
+- **Spin:** the hand's own turn over the same samples, not the shown blade's (which Jin's arm,
+  walls and his body hold back).
+- **At the centre of mass:** the launch is `v + w x r` from the hand to the weapon's frame origin;
+  the rigid body adds its own `w x com`, so its centre leaves at the hand's speed there (a reverse
+  grip puts the centre on the other side). `WeaponPhysics.h` is unchanged.
+- **Per weapon:** `WeaponDef throwScale` (1.0 for both now) times the speed and the spin. Gravity
+  stays real (981 cm/s^2).
+- **The catch:** the katana glides into the catching hand along a Hermite curve that leaves at
+  its flight's speed, in `clamp(d / max(speed, 300), 0.04, 0.12)` s (was a standstill and at least
+  0.23 s); the tanto goes on along its flight, the speed fading as it turns into the hand (its
+  turn takes at least 0.16 s, as before). A pick-up and a force pull keep their own glides.
+
+**Log:** `throw: the katana released from the right hand at 412 cm/s at its centre of mass (the
+hand 365, 5 samples over 89 ms), spin 7.9 rad/s, throw scale 1.00`; `throw: the katana's catch
+glide 0.06 s, keeping its flight's 330 cm/s`; `throw: the tanto's catch glide 0.05 s (at least 0.16
+to turn into the hand), keeping its flight's 290 cm/s`. W0's `throw: ... the filter ...` line still
+comes with each release, for the comparison.
+
+**To test in the headset:** toss each blade from hand to hand, gently and hard: it should leave
+at the hand's speed and spin, arc under real gravity, and glide into the catching hand without
+stopping in the air. `no_throw_release.txt`: the old filters and glides.
+
+Not built: the catch assist (`catch_assist`, off by default in the design) and `XrSpaceVelocity`
+(W4b).
