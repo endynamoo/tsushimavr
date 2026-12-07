@@ -1,4 +1,5 @@
-// Offline checks for Chi-Homura (src/game/ChiHomura.h): chi_homura.txt, the pose and the click,
+// Offline checks for Chi-Homura (src/game/ChiHomura.h): chi_homura.txt, the weapon's class, the
+// pose (the owner's sheathed gesture with generous reach) and the click,
 // the refusals and their order, the burn's clock and its ends, the drain's arithmetic, the
 // blade's points, the one-shots' timing, the probe's sorting and memory, and the library search.
 //
@@ -81,12 +82,75 @@ void TestSettings() {
     Check("settings: probe and its radius", s.probe && Near(s.probeRadius, 200.0f));
 }
 
+// The owner's gesture: the katana sheathed, both grips pressed on or near it.
+Grips Sheathed() {
+    Grips g;
+    g.known = true;
+    g.inScabbard = true;
+    g.grip[0] = g.grip[1] = true;
+    g.reach[0] = 5.0f;
+    g.reach[1] = 4.0f;
+    return g;
+}
+
 void TestPose() {
-    Check("pose: scabbard and hilt, sheathed", PoseHeld(true, true, false, true));
-    Check("pose: scabbard and the drawn sword", PoseHeld(true, false, true, true));
-    Check("pose: no scabbard", !PoseHeld(false, true, true, true));
-    Check("pose: no hilt, nothing drawn", !PoseHeld(true, false, false, true));
-    Check("pose: the katana in the left hand is not it", !PoseHeld(true, true, true, false));
+    Check("class: the katana is of the katana class", IsKatanaClass(kKatanaClass));
+    Check("class: the tanto and nothing are not", !IsKatanaClass(kTantoClass) &&
+                                                      !IsKatanaClass(kNoWeapon));
+    Grips g = Sheathed();
+    Check("pose: sheathed, both grips near", PoseOf(g) == Pose::Held);
+    g.reach[0] = 55.0f;  // a floating scabbard, well away from the hand
+    g.reach[1] = 30.0f;
+    Check("pose: sheathed, generous reach (a floating scabbard)", PoseOf(g) == Pose::Held);
+    g.reach[0] = -1.0f;  // nothing can be taken from it: its distance is not known
+    Check("pose: sheathed, the scabbard's distance not known: the left grip is enough",
+          PoseOf(g) == Pose::Held);
+    g = Sheathed();
+    g.grip[0] = false;
+    g.hold[0] = true;  // held from before, the grip read as let go this image
+    g.grip[1] = false;
+    g.hold[1] = true;
+    Check("pose: sheathed, held by both grips", PoseOf(g) == Pose::Held);
+    g = Sheathed();
+    g.reach[0] = 61.0f;
+    Check("pose: sheathed, the left hand too far", PoseOf(g) == Pose::NoScabbard);
+    g = Sheathed();
+    g.grip[0] = false;
+    Check("pose: sheathed, no left grip", PoseOf(g) == Pose::NoScabbard);
+    g = Sheathed();
+    g.reach[1] = 36.0f;
+    Check("pose: sheathed, the right hand too far", PoseOf(g) == Pose::NoHilt);
+    g.reach[1] = -1.0f;
+    Check("pose: sheathed, the right hand's distance not known", PoseOf(g) == Pose::NoHilt);
+    g = Sheathed();
+    g.grip[1] = false;
+    Check("pose: sheathed, no right grip", PoseOf(g) == Pose::NoHilt);
+    g = Sheathed();
+    g.weapon = kTantoClass;
+    Check("pose: not of the katana class", PoseOf(g) == Pose::NotKatana);
+    g = Sheathed();
+    g.katanaRight = false;
+    Check("pose: the katana in the left hand (dual wield)", PoseOf(g) == Pose::LeftHanded);
+    g = Sheathed();
+    g.known = false;
+    Check("pose: the sword not known", PoseOf(g) == Pose::Unknown);
+    // Drawn: as before, the left grip holds the scabbard and the sword is in the hand.
+    g = Grips{};
+    g.known = true;
+    g.held = true;
+    g.hold[0] = true;
+    g.grip[0] = g.grip[1] = true;
+    g.reach[0] = 2.0f;
+    Check("pose: drawn, the scabbard held", PoseOf(g) == Pose::Held);
+    g.hold[0] = false;
+    Check("pose: drawn, the left grip only near the scabbard is not it (as before)",
+          PoseOf(g) == Pose::NoScabbard);
+    g = Sheathed();
+    g.inScabbard = false;
+    Check("pose: dropped, neither sheathed nor held", PoseOf(g) == Pose::NotSheathed);
+    Check("pose: every reason has a name",
+          std::strcmp(PoseName(Pose::NotSheathed), "?") != 0 &&
+              std::strcmp(PoseName(Pose::NoHilt), "?") != 0);
     Check("click: taken with the pose", TakesClick(true, true));
     Check("click: off, never", !TakesClick(false, true));
     Check("click: no pose, the crouch's", !TakesClick(true, false));
@@ -171,11 +235,21 @@ void TestBurn() {
         w.now = 200;
         w.sheathed = true;
         Check("burn: sheathed at the start does not end it", burn.Update(w, s) == End::None);
+        w.now = 250;
+        w.sheathed = false;  // the hand on the hilt, the blade sliding in the scabbard
+        Check("burn: sliding in the scabbard is not a draw",
+              burn.Update(w, s) == End::None && !burn.drawnSeen());
+        w.now = 260;
+        w.sheathed = true;  // bout 227: the watchdog snapped it back to sheathed
+        Check("burn: sheathed again before any draw does not end it (bout 227)",
+              burn.Update(w, s) == End::None && burn.active());
         w.now = 300;
         w.sheathed = false;
+        w.drawn = true;
         Check("burn: drawn", burn.Update(w, s) == End::None && burn.drawnSeen());
         w.now = 400;
         w.sheathed = true;
+        w.drawn = false;
         Check("burn: sheathed after the draw ends it", burn.Update(w, s) == End::Sheathed &&
                                                            !burn.active() && burn.endedAt() == 400);
         Check("burn: over, nothing more", burn.Update(w, s) == End::None);

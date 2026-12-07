@@ -119,6 +119,7 @@ Burn g_burn;
 
 std::atomic<bool> g_on{true};
 std::atomic<bool> g_pose{false};
+std::atomic<uint8_t> g_poseWhy{static_cast<uint8_t>(Pose::Unknown)};  // PoseOf, for the log
 std::atomic<uint64_t> g_poseTick{0};
 std::atomic<uint64_t> g_click{0};
 std::atomic<bool> g_active{false};
@@ -531,16 +532,38 @@ Settings Current() {
 
 bool TakeClick() {
     const uint64_t now = GetTickCount64();
-    const bool pose = g_pose.load(std::memory_order_relaxed) &&
-                      now - g_poseTick.load(std::memory_order_relaxed) <= kPoseFreshMs;
-    if (!TakesClick(g_on.load(std::memory_order_relaxed), pose)) return false;
+    const bool on = g_on.load(std::memory_order_relaxed);
+    const bool fresh = now - g_poseTick.load(std::memory_order_relaxed) <= kPoseFreshMs;
+    const bool pose = g_pose.load(std::memory_order_relaxed) && fresh;
+    if (!TakesClick(on, pose)) {
+        // Every tap it does not take, and why: it goes on to Kage-Kubi or the crouch.
+        Log("%s: the click refused: %s (the tap goes on to Kage-Kubi or the crouch)", kName,
+            !on      ? RefuseName(Refuse::Off)
+            : !fresh ? "the sword's pose is not fresh (its job is not running)"
+                     : PoseName(static_cast<Pose>(g_poseWhy.load(std::memory_order_relaxed))));
+        return false;
+    }
     g_click.store(now, std::memory_order_relaxed);
     return true;
 }
 
 void Drive(uintptr_t base, const Hands& hands, bool riding) {
     const uint64_t now = GetTickCount64();
-    const bool pose = hands.known && PoseHeld(hands.scabbard, hands.hilt, hands.held, hands.katanaRight);
+    Grips g;
+    g.weapon = hands.weapon;
+    g.known = hands.known;
+    g.katanaRight = hands.katanaRight;
+    g.inScabbard = hands.inScabbard;
+    g.held = hands.held;
+    g.hold[0] = hands.scabbard;
+    g.hold[1] = hands.hilt;
+    for (int side = 0; side < 2; ++side) {
+        g.grip[side] = hands.grip[side];
+        g.reach[side] = hands.reach[side];
+    }
+    const Pose why = PoseOf(g);
+    const bool pose = why == Pose::Held;
+    g_poseWhy.store(static_cast<uint8_t>(why), std::memory_order_relaxed);
     g_pose.store(pose, std::memory_order_relaxed);
     g_poseTick.store(now, std::memory_order_relaxed);
     const Settings s = Current();
@@ -554,6 +577,7 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
         w.on = s.on;
         w.known = hands.known;
         w.sheathed = hands.stored;
+        w.drawn = hands.held;
         w.dead = dead || downed;
         w.cutscene = cutscene;
         w.menu = menu;
@@ -594,7 +618,7 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
     {
         std::lock_guard lock(g_lock);
         refused = g_burn.Check(in, s, &left);
-        if (refused == Refuse::None) g_burn.Start(now, hands.known && !hands.stored);
+        if (refused == Refuse::None) g_burn.Start(now, hands.known && hands.held);
     }
     if (refused != Refuse::None) {
         xr::CuePulse(0.25f, 60);  // a light buzz: not now
@@ -602,6 +626,8 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
             Log("%s: the click refused: %s (%.1f s left)", kName, RefuseName(refused), left / 1000.0);
         } else if (refused == Refuse::Resolve) {
             Log("%s: the click refused: %s (%.1f of %.1f)", kName, RefuseName(refused), resolve, s.cost);
+        } else if (refused == Refuse::NoPose) {
+            Log("%s: the click refused: %s (%s)", kName, RefuseName(refused), PoseName(why));
         } else {
             Log("%s: the click refused: %s", kName, RefuseName(refused));
         }
@@ -626,7 +652,11 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
     xr::CuePulse(0.8f, 160);  // both hands: it lights
     gamesound::PlayFocusStart();
     Log("%s: BEGINS (the sword %s): %s; %.1f s, %.0f%% of each hit's damage back to Jin%s", kName,
-        !hands.known ? "not known" : hands.stored ? "sheathed" : "drawn", cost, s.timeMs / 1000.0,
+        !hands.known  ? "not known"
+        : hands.held  ? "drawn"
+        : hands.inScabbard ? "sheathed"
+                           : "on the ground",
+        cost, s.timeMs / 1000.0,
         s.steal * 100.0f, g_ready.load() == 1 ? "" : "; NO effects (the particle code not found)");
 }
 

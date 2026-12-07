@@ -21,9 +21,17 @@ effects are data in the archives: no effect ID for them is in the code.
 
 ## How it plays
 
-1. **The pose**: the left grip holds the scabbard and the right grip holds the katana's hilt,
-   sheathed or drawn (NativeDraw's `hold[0]` and `hold[1]`, or the sword in the right hand). The
-   katana in the left hand (dual wield) is not it.
+1. **The pose** (`chihomura::PoseOf`, a weapon of the katana class: `IsKatanaClass`, to move
+   into the weapon system's `weapon::WeaponClass`). The owner, 2026-12-07: "Even if the scabbard
+   is floating or whatever, just go ahead and allow it to be triggered whenever you put the
+   katana-class weapons sheathed and do that gesture." **Sheathed** (stored, sheathed, being
+   drawn, or sliding with the blade still in it): the left grip holds the scabbard or is pressed
+   within 60 cm of it (or anywhere, when its distance is not known), and the right grip holds
+   the hilt or is pressed within 35 cm of it (NativeDraw's `hold` and `reach`). **Drawn**: as
+   before, the left grip holds the scabbard and the sword is in the right hand. The katana in
+   the left hand (dual wield) is not it. Every tap it does not take is logged with its reason
+   (`Chi-Homura: the click refused: the right grip is not on or near the hilt (the tap goes on
+   to Kage-Kubi or the crouch)`).
 2. **The click**: a tap of the right stick click (R3, read through OpenXR's right stick click
    action and StickShift's tap). With the pose held the tap is Chi-Homura's: neither the game's
    crouch nor Kage-Kubi gets it (`input: the right stick click's tap is Chi-Homura's`).
@@ -33,7 +41,8 @@ effects are data in the archives: no effect ID for them is in the code.
 4. **It lights**: the cost is spent (Mushin's way: `mushin.txt`'s `resolve at`; free while
    Resolve is not known, free with `infinite_resolve.txt`), both hands buzz, the focus sound
    plays, and `Chi-Homura: BEGINS (the sword sheathed|drawn): ...`.
-5. **While it burns** (12 s, or until the sword goes back into its scabbard after it was drawn):
+5. **While it burns** (12 s, or until the sword goes back into its scabbard after it was drawn
+   out into the hand; a blade that only slid in the scabbard is no draw, bout 227):
    every hit Jin (or his weapon) lands on a person of another team gives Jin back `steal` (25%)
    of the health the hit took, never above his most, never reviving him
    (`Chi-Homura: drain N: X lost 40.0 (amount -40.0): Jin 50.0 -> 60.0 of 150.0`), with a tick

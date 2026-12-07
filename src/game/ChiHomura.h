@@ -221,13 +221,87 @@ inline Settings Parse(bool exists, const std::string& text) {
     return s;
 }
 
+// --- The weapon's class -------------------------------------------------------------------------
+
+// Chi-Homura is a skill of the katana CLASS, not of one sword. The weapon system being built on
+// feat/weapon-system (docs/WEAPON-SYSTEM.md there) names a class `weapon::WeaponClass` with its
+// traits (`kKatanaClass`, `kTantoClass`); when it lands, `katanaClass` here becomes a trait of
+// that class and IsKatanaClass its one test. Until then the class lives here, in its own names.
+struct WeaponClass {
+    const char* name = "";
+    bool katanaClass = false;  // drawn from a scabbard by the hilt: Chi-Homura's pose is its
+};
+inline constexpr WeaponClass kKatanaClass{"katana", true};
+inline constexpr WeaponClass kTantoClass{"tanto", false};
+inline constexpr WeaponClass kNoWeapon{"none", false};
+
+inline bool IsKatanaClass(const WeaponClass& w) { return w.katanaClass; }
+
 // --- The pose and the click ---------------------------------------------------------------------
 
-// The pose: the left grip holds the scabbard, and the right grip the katana's hilt (sheathed: the
-// right hand on the handle; drawn: the sword in the right hand). The katana in the left hand
-// (dual wield) is not it.
-inline bool PoseHeld(bool scabbardHeld, bool rightOnHilt, bool swordInRightHand, bool katanaRight) {
-    return katanaRight && scabbardHeld && (rightOnHilt || swordInRightHand);
+// The owner (2026-12-07, headset): "Even if the scabbard is floating or whatever, just go ahead
+// and allow it to be triggered whenever you put the katana-class weapons sheathed and do that
+// gesture." So with the blade in its scabbard the hands only have to be ON or NEAR it, as the
+// sword's own state reports them (NativeDraw.h `hold` and `reach`): a held grip counts, and so
+// does a pressed grip within these of where it would take hold. A scabbard that is not where the
+// game has it (moved, floating) is measured where it is, and the left hand's distance is not
+// known at all when nothing can be taken from it: then its pressed grip is enough.
+inline constexpr float kNearScabbard = 60.0f;  // cm (the draw itself takes hold within 24)
+inline constexpr float kNearHilt = 35.0f;      // cm (the draw itself takes hold within 20)
+
+// The hands and the sword, as the pose job sees them each image.
+struct Grips {
+    WeaponClass weapon = kKatanaClass;  // the weapon whose scabbard and hilt these are
+    bool known = false;        // the sword's state is known
+    bool katanaRight = true;   // the katana is the right hand's (not dual wield's left)
+    bool inScabbard = false;   // the blade is in its scabbard (stored, sheathed, being drawn,
+                               // or sliding with the blade still in it)
+    bool held = false;         // drawn, in the hand
+    bool grip[2] = {};         // the sword's grips pressed (left, right)
+    bool hold[2] = {};         // the left grip holds the scabbard, the right the hilt
+    float reach[2] = {-1.0f, -1.0f};  // cm from each hand to where it takes hold, below 0 not known
+};
+
+// Why the pose is (or is not) Chi-Homura's.
+enum class Pose : uint8_t {
+    Held,
+    NotKatana,    // the weapon is not of the katana class
+    LeftHanded,   // the katana is the left hand's (dual wield)
+    Unknown,      // the sword's state is not known
+    NoScabbard,   // the left grip is not on or near the scabbard
+    NoHilt,       // the right grip is not on or near the hilt
+    NotSheathed,  // the blade is neither in its scabbard nor in the hand (dropped)
+};
+
+inline const char* PoseName(Pose p) {
+    switch (p) {
+        case Pose::Held: return "held";
+        case Pose::NotKatana: return "the weapon is not of the katana class";
+        case Pose::LeftHanded: return "the katana is in the left hand (dual wield)";
+        case Pose::Unknown: return "the sword's state is not known";
+        case Pose::NoScabbard: return "the left grip is not on or near the scabbard";
+        case Pose::NoHilt: return "the right grip is not on or near the hilt";
+        case Pose::NotSheathed: return "the sword is neither sheathed nor in the hand";
+    }
+    return "?";
+}
+
+// The gate's pose. Sheathed (the owner's gesture): the left grip on or near the scabbard and the
+// right grip on or near the hilt. Drawn (as before): the left grip holds the scabbard and the
+// sword is in the right hand.
+inline Pose PoseOf(const Grips& g) {
+    if (!IsKatanaClass(g.weapon)) return Pose::NotKatana;
+    if (!g.katanaRight) return Pose::LeftHanded;
+    if (!g.known) return Pose::Unknown;
+    if (g.inScabbard) {
+        const bool left = g.hold[0] || (g.grip[0] && (g.reach[0] < 0.0f || g.reach[0] <= kNearScabbard));
+        const bool right = g.hold[1] || (g.grip[1] && g.reach[1] >= 0.0f && g.reach[1] <= kNearHilt);
+        if (!left) return Pose::NoScabbard;
+        if (!right) return Pose::NoHilt;
+        return Pose::Held;
+    }
+    if (g.held) return g.hold[0] ? Pose::Held : Pose::NoScabbard;
+    return Pose::NotSheathed;
 }
 
 // Whether a tap of the right stick click is Chi-Homura's (and so never the game's crouch nor
@@ -306,7 +380,11 @@ struct Watch {
     uint64_t now = 0;
     bool on = true;
     bool known = false;   // the sword's state is known
+    // In its scabbard (stored or sheathed). A blade that only slides in the scabbard, with the
+    // hand on the hilt and nothing pulled, is neither drawn nor sheathed: bout 227 began there
+    // and the watchdog's snap back to sheathed ended it as "sheathed after a draw" 6.6 s in.
     bool sheathed = false;
+    bool drawn = false;   // out, in the hand: only this counts as the draw before a sheathe
     bool dead = false;    // dead or downed
     bool cutscene = false;
     bool menu = false;
@@ -348,7 +426,7 @@ public:
     End Update(const Watch& w, const Settings& s) {
         if (!active_) return End::None;
         End end = End::None;
-        if (w.known && !w.sheathed) drawnSeen_ = true;
+        if (w.known && w.drawn) drawnSeen_ = true;
         if (!w.on) {
             end = End::Off;
         } else if (w.dead) {

@@ -25,12 +25,16 @@ Settings Current();
 
 // The pose job's view of the hands each image.
 struct Hands {
+    WeaponClass weapon = kKatanaClass;  // the weapon these grips are on (IsKatanaClass)
     bool known = false;        // the sword's state is known
     bool scabbard = false;     // the left grip holds the scabbard
     bool hilt = false;         // the right grip holds the hilt (NativeDraw's hold[1])
     bool held = false;         // the katana is drawn, in the hand
-    bool stored = false;       // the katana is in its scabbard
+    bool stored = false;       // the katana is in its scabbard (stored or sheathed)
+    bool inScabbard = false;   // the blade is in it: stored, sheathed, being drawn or sliding
     bool katanaRight = true;   // the katana is the right hand's (not dual wield's left)
+    bool grip[2] = {};         // the sword's grips pressed (left, right)
+    float reach[2] = {-1.0f, -1.0f};  // cm from each hand to where it takes hold (NativeDraw)
 };
 
 // The pose job, each image: the pose published for the pad, a click waiting checked (the gate,
