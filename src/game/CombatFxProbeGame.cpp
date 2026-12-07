@@ -44,6 +44,7 @@ constexpr int64_t kCalmMs = 5000;        // calm play before the rest is noted
 constexpr int64_t kRestAgainMs = 180000; // and noted again after this
 constexpr int64_t kFlagLookMs = 100;     // the look after a flag's rise (an L3 looks at once)
 constexpr int kFoundLines = 24;
+constexpr int64_t kLookMostMs = 8000;  // a look through memory stops after this
 
 std::atomic<bool> g_on{false};
 std::atomic<bool> g_started{false};
@@ -178,6 +179,12 @@ void NoteRest() {
                                 VirtualQuery(reinterpret_cast<void*>(a), &m, sizeof(m)) == sizeof(m);
          a = reinterpret_cast<uintptr_t>(m.BaseAddress) + m.RegionSize) {
         if (g_stop.load(std::memory_order_relaxed)) return;
+        if (NowMs() - start > kLookMostMs) {
+            full = true;  // slow memory (a mapped GPU heap?): what was noted is kept
+            Log("combatfx probe: the rest took over %lld s: stopped there",
+                static_cast<long long>(kLookMostMs / 1000));
+            break;
+        }
         if (!Scannable(m, gameBase, gameEnd)) continue;
         ++regions;
         const uintptr_t from = reinterpret_cast<uintptr_t>(m.BaseAddress);
@@ -227,6 +234,7 @@ void LookForRisen(int64_t trigger, Why why) {
     static uint8_t page[kPage];
     uint16_t risen[kPageRiseMost];
     for (size_t i = 0; i < g_pageCount && g_candCount < kMaxCandidates; ++i) {
+        if ((i & 1023) == 0 && NowMs() - start > kLookMostMs) break;  // slow memory: enough
         if (!Copy(g_pages[i].at, page, kPage)) continue;
         const int k = RisenInPage(page, g_pages[i].mask, risen);
         if (k < 0) {
