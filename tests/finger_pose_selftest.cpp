@@ -245,6 +245,36 @@ void TestReact() {
     }
     Check("react: never in it, and smooth", rises && smooth);
 
+    // A fist (2026-12-06): grip and trigger with no weapon close the hand to kFist.
+    for (int side = 0; side < 2; ++side) {
+        Skeleton s;
+        const float none[kGripCount] = {};
+        const bool changed = PoseHand(s.m.data(), side, 1.0f, none, 0.0f, 1.0f);
+        bool closed = changed;
+        for (int f = 0; f < kFingers; ++f) {
+            Finger after;
+            closed = closed && Read(s.m.data(), side, f, &after);
+            for (int k = 0; k < 3 && closed; ++k) {
+                closed = std::fabs(after.bend[k] - kFist[f][k]) < 3.0f * kDegree;
+            }
+        }
+        Check("fist: grip and trigger close the hand", closed);
+        Skeleton t;
+        Check("fist: nothing at 0", !PoseHand(t.m.data(), side, 0.0f, none, 0.0f, 0.0f));
+        Skeleton u;
+        PoseHand(u.m.data(), side, 1.0f, none, 0.0f, 1.0f, true);
+        bool points = true;
+        for (int f = 0; f < kFingers; ++f) {
+            Finger after;
+            points = points && Read(u.m.data(), side, f, &after);
+            for (int k = 0; k < 3 && points; ++k) {
+                const float want = kPointing[f] ? kOpen[f][k] : kFist[f][k];
+                points = std::fabs(after.bend[k] - want) < 3.0f * kDegree;
+            }
+        }
+        Check("fist: the grip alone points the index and raises the thumb", points);
+    }
+
     for (int side = 0; side < 2; ++side) {
         const float palm = PalmY(side);
         for (int f = 0; f < kThumb; ++f) {

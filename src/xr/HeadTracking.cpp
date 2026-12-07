@@ -1528,6 +1528,32 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         in.count[i] = camera::GadgetCount(i);
     }
     in.quickFire = camera::QuickFireTool(-1);  // -2 when it cannot be read: RB at once
+    // The owner, 2026-12-06: "All gadgets need to be dejanked and release/trigger when you let
+    // go of the grip button." A throw is made at the hand on the game's next frame (the camera
+    // update, CameraProbe.cpp ThrowReleasedGadgets) instead of waiting for the quick-fire tool
+    // (150 ms, never taken), RB (90 ms) and the game's throw animation (620 to 890 ms).
+    in.direct = camera::DirectThrowReady();
+    // The throws in the order they were made, each waiting for its RB (out.press).
+    static GadgetThrow pending[3];
+    static int pendingCount = 0;
+    {
+        // A direct throw the game made nothing for: the old way after all.
+        camera::GadgetRelease back;
+        while (camera::TakeGadgetFallback(&back)) {
+            machine.Fallback(back.ammo);
+            if (pendingCount < 3) {
+                GadgetThrow& next = pending[pendingCount++];
+                next.item = static_cast<tg::Item>(back.item);
+                next.ammo = back.ammo;
+                next.speed = back.speed;
+                for (int i = 0; i < 3; ++i) {
+                    next.dir[i] = back.dir[i];
+                }
+            }
+            Log("gadgets: the %s was not made at the hand: thrown the old way (its tool, then RB)",
+                tg::Noun(static_cast<tg::Item>(back.item)));
+        }
+    }
     const tg::Output out = machine.Update(config, in);
     for (int side = 0; side < 2; ++side) {
         g_gadgetGrip[side].store(grips[side] && machine.taken(side), std::memory_order_relaxed);
@@ -1552,12 +1578,24 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         camera::QuickFireTool(out.select);
     }
     asked = out.select;
-    // The throws in the order they were made, each waiting for its RB (out.press).
-    static GadgetThrow pending[3];
-    static int pendingCount = 0;
     for (int side = 0; side < 2; ++side) {
         const tg::HandOutput& hand = out.hand[side];
-        if (hand.event == tg::Event::Thrown && pendingCount < 3) {
+        if (hand.event == tg::Event::Thrown && hand.direct) {
+            // Made at the hand on the game's next frame (its line and speed from now).
+            camera::GadgetRelease release;
+            release.item = static_cast<int>(hand.item);
+            release.side = side;
+            release.ammo = tg::QuickFireAmmo(hand.item);
+            release.speed = hand.speed;
+            for (int i = 0; i < 3; ++i) {
+                release.dir[i] = hand.dir[i];
+            }
+            LARGE_INTEGER qpc{};
+            QueryPerformanceCounter(&qpc);
+            release.qpc = qpc.QuadPart;
+            release.tick = now;
+            camera::ReleaseGadget(release);
+        } else if (hand.event == tg::Event::Thrown && pendingCount < 3) {
             GadgetThrow& next = pending[pendingCount++];
             next.item = hand.item;
             next.ammo = tg::QuickFireAmmo(hand.item);
@@ -1721,10 +1759,19 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
                 }
                 break;
             case tg::Event::Thrown:
+                if (hand.direct) {
+                    Log("gadgets: %s let go at %.1f m/s by %s, %.0f deg right of the view and "
+                        "%.0f up: made at the hand on the game's next frame (%s, no RB)",
+                        tg::Noun(hand.item), hand.speed, grip, hand.right, hand.up,
+                        tg::AmmoName(tg::QuickFireAmmo(hand.item)));
+                    PulseHand(side, 0.6f, 30000000);
+                    break;
+                }
                 Log("gadgets: %s thrown at %.1f m/s by %s, %.0f deg right of the view and %.0f "
-                    "up: its tool (%s) is selected, then RB throws it",
+                    "up: its tool (%s) is selected, then RB throws it%s",
                     tg::Noun(hand.item), hand.speed, grip, hand.right, hand.up,
-                    tg::AmmoName(tg::QuickFireAmmo(hand.item)));
+                    tg::AmmoName(tg::QuickFireAmmo(hand.item)),
+                    config.direct ? " (the direct throw is not ready: the old way)" : "");
                 PulseHand(side, 0.6f, 30000000);
                 break;
             case tg::Event::PutBack:

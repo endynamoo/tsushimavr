@@ -22,8 +22,10 @@
 //   - the player's own crouch (the legs' drop, NativeLegs.h; the tanto's "crouched") crouches
 //     Jin too: one B when the player goes down and Jin stands, one more when the player stands
 //     up again, if it was the keeper that crouched him;
-//   - a crouch that ends with no button pressed (not B, A, X, Y, LB, L3, a trigger) is put back
-//     with one B: nothing the player asked for stood him up;
+//   - a crouch that a B began (the player's or the keeper's own) and that ends with no button
+//     pressed (not B, A, X, Y, LB, L3, a trigger) is put back with one B: nothing the player
+//     asked for stood him up. Only one B began: the hips also dip with no crouch at all (see
+//     "Bout 218" at the keeper);
 //   - never in a fight (B is the dodge there), never off his feet, riding, climbing or in the
 //     game's moves, at most one B a second, and it gives up after 3 tries that did not take.
 //
@@ -153,6 +155,8 @@ struct Input {
     bool fight = false;      // the game's fight flag
     float sinceButton = 1e9f;  // s since the last button that may stand him up (B, A, X, Y,
                                // LB, L3, a trigger), whoever pressed it
+    float sinceCrouchButton = 1e9f;  // s since B (the game's crouch toggle) last went down for
+                                     // the game, whoever pressed it
     float dt = 0.0f;
 };
 
@@ -174,6 +178,20 @@ inline constexpr float kCooldown = 1.0f;     // s between the keeper's B presses
 inline constexpr int kMostTries = 3;         // B presses that did not take, then it stops
 inline constexpr float kTriesForget = 10.0f; // s of a crouch that held: the tries start again
 inline constexpr float kOwnPress = 1.5f;     // s a crouch's end is the keeper's own B
+inline constexpr float kCrouchStart = 1.0f;  // s from a B to the crouch read, for "B began it"
+
+// Bout 218, 2026-12-06. The owner: "I was trying to walk and it looked like Jin started dodging
+// or crouching and sliding." The keeper did it. Clicking L3 (the sprint) dips his hips to 73 to
+// 80 cm, under the crouch line, for one to four seconds while he runs at 500 to 600 cm/s; the
+// hips read that as the game's crouch (20:27:26.4, 0.18 s after L3, "crouch ON (hips 73 cm up)").
+// When the sprint settled, his hips rose over 86 more than 0.8 s after the L3 click, so the
+// crouch "ended with no button", and 0.25 s later the keeper pressed B at a run (20:27:28.585,
+// "his crouch ended with no button: put back"): a real crouch at a run, hips 51 to 68. Seven
+// such B presses in three minutes; six followed a "crouch" that no B had begun: four sprints
+// (read 0.12 to 1.1 s after an L3), a landing (20:27:59.6, hips 57) and his getting up after he
+// died (20:28:25.9). The game's crouch is a toggle on B, so a crouch read that no B began is his
+// pose (a sprint, a landing, getting up, a slope), not the toggle, and there is nothing to put
+// back. In bout 218 a B began each real crouch 0.15 to 0.6 s before it was read (kCrouchStart).
 
 class Keeper {
 public:
@@ -193,7 +211,14 @@ public:
             bodyHeld_ = false;
             standingFor_ = 0.0f;
             was_ = in.known && in.crouched;
+            if (!was_) byButton_ = false;
             return Why::None;
+        }
+        // A crouch read begins: did a B begin it (the pad's, or the keeper's own a moment ago)?
+        if (in.crouched && !was_) {
+            const float sinceB = in.sinceCrouchButton < sincePress_ ? in.sinceCrouchButton
+                                                                     : sincePress_;
+            byButton_ = sinceB >= 0.0f && sinceB <= kCrouchStart;
         }
         const bool quiet = in.sinceButton >= kButtonQuiet;
         // A button stood him up while the player is down: the player's choice wins until they
@@ -203,8 +228,9 @@ public:
             bodyHeld_ = false;
             restoreArmed_ = false;
         }
-        // Ended with no button, and not by the keeper's own B (its stand-up a moment ago).
-        if (was_ && !in.crouched && quiet && s.keep && sincePress_ >= kOwnPress) {
+        // Ended with no button, and not by the keeper's own B (its stand-up a moment ago). Only
+        // a crouch a B began (bout 218: a sprint's dip is no crouch to put back).
+        if (was_ && !in.crouched && quiet && s.keep && sincePress_ >= kOwnPress && byButton_) {
             restoreArmed_ = true;
         }
         if (in.crouched) {
@@ -241,12 +267,14 @@ public:
     int tries() const { return tries_; }
     bool bodyHeld() const { return bodyHeld_; }
     bool gaveUp() const { return tries_ >= kMostTries; }
+    bool byButton() const { return byButton_; }  // the crouch read now (or last) began with a B
 
 private:
     bool was_ = false;
     bool bodyHeld_ = false;
     bool veto_ = false;
     bool restoreArmed_ = false;
+    bool byButton_ = false;
     float downFor_ = 0.0f;
     float upFor_ = 0.0f;
     float standingFor_ = 0.0f;

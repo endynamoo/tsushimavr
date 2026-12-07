@@ -270,7 +270,7 @@ tab; "Debug" the Debug page. **Tested** says whether the headset has seen it.
 | `mushin_wind.txt` | Dev | **On** | The focus's gust of the game's wind along Jin's gaze: `off`, `speed`, `least`, `gust`, `rise`, `hold` (`hold fixed` for the old 4 s), `ease`, `swirl` (the wind turning round Jin), `breath <hex>` and `leaves <hex>` (off until an effect ID is known), `mouth`, `radius`, `ring` ([MUSHIN.md](MUSHIN.md) "The wind") | The gust ran (bout 206) |
 | `mushin_layers.txt` | Dev | The defaults: `jin`, `wind` and `leaves` real, the rest slowed | `<layer> slow\|real` lines for `jin`, `wind`, `leaves`, `particles`, `cloth`, `weather`, `audio`, `enemies`, `projectiles`; `momentum <cap> <seconds>` (x1.8 over 3 s; `momentum 0` off); `dash lift <cm>` (5; 0 to 30, `0` the game's height) ([MUSHIN.md](MUSHIN.md) "Layers") | The wind's layer yes (bout 209); the rest not yet |
 | `infinite_resolve.txt` | Dev | Off | Jin's Resolve stays at its maximum (above); Mushin and Kage-Kubi spend none while it is on | On in bout 213, not confirmed |
-| `kage_kubi.txt` | Dev | Off (work in progress; the file, even empty, turns it on) | Kage-Kubi with the tanto and a tap of the right stick click: `off`, `range`, `cooldown`, `cost`, `fade`, `pair stab\|assassinate\|finisher\|heavy` (stab), `smoke`, `smoke cost`, `smoke time`, `smoke radius`, `chain`, `head key`, `head row` ([KAGE-KUBI.md](KAGE-KUBI.md) "Settings") | Bout 213 (janky); the rework not yet |
+| `kage_kubi.txt` | Dev | Off (work in progress; the file, even empty, turns it on) | Kage-Kubi with the tanto and a tap of the right stick click: `off`, `range`, `cooldown`, `cost`, `fade`, `pair stab\|assassinate\|finisher\|heavy` (stab), `smoke`, `smoke cost`, `smoke time`, `smoke radius`, `smoke at target\|start\|both` (target), `smoke way spawn\|throw` (spawn), `smoke fuse`, `chain`, `head key`, `head row` ([KAGE-KUBI.md](KAGE-KUBI.md) "Settings") | Bout 213 (janky); the rework not yet |
 | `occupation_dump.txt` | Dev | Off | Read only: once per load (and Ctrl+F9, or L3+R3 held 1 s) every map location, nav painting and roster to `occupation_dump_N.log` and `.csv` in the game folder; `tools/occupation_diff.py` diffs two ([CRUNCH-OCCUPATION-RESEARCH.md](CRUNCH-OCCUPATION-RESEARCH.md) "Built") | Run: 638 locations, 308 with occupation missions |
 | `crunch_occupy.txt` | Dev | Off | On each load, every location's Occupied-kind mission that is Unavailable or Locked is requested Available (the whole map under Mongol control); `dry`, `all` (risky), `shared`, `only`, `skip`, `kinds`, `delay` | Not run yet |
 | `no_title_grade_pipeline.txt` | - | Off | The title grade's pipeline is not made (as the other overlays' `no_*_pipeline.txt`) | - |
@@ -279,6 +279,25 @@ tab; "Debug" the Debug page. **Tested** says whether the headset has seen it.
 **Recordings (2026-12-06):** the bout recordings now take the sound of every audio device, so
 the game's sound is there whichever device it plays to (the session's recording setup;
 `tools/record_game_audio.py` in the repository still records one device, WASAPI loopback).
+
+**Only the game's sound (2026-12-06, after bout 220):** loopback of a device takes everything
+the PC plays, so the owner's music got into bout 220 and the clip could not be posted. Record
+bouts with `process_audio.exe` instead (built by CMake from `tools/process_audio/ProcessAudio.cpp`
+into `build/bin`), which takes only the game's process tree, through Windows' process loopback
+(Windows 10 build 20348+ / Windows 11), on whichever device the game plays to:
+
+    build/bin/process_audio.exe --process GhostOfTsushima.exe --out bout221_game.wav
+    python tools/record_game_audio.py bout221_game.wav --process GhostOfTsushima.exe   (the same)
+
+It waits for the game to start, writes 48 kHz 16-bit stereo, and writes `OUT.start` as before
+(the epoch of the first sample, `%.6f`). The silences are filled by the wall clock and each
+packet goes where its timestamp says, so the WAV's length is the time recorded and it lines up
+with the video. The header is rewritten every second (a crash leaves a playable file). It stops
+on `OUT.stop`, when the game exits, or on Ctrl+C; `--pid N` instead of `--process`, `--verbose`
+logs each gap placed. Tested without the game: a PowerShell playing a sound while another played
+Alarm01 got only its own sound (Alarm01's match 0.003, the other's 0.815), sounds 28 to 38 ms
+after the call that played them, and the length within 16 ms of the wall clock over 20 s (also
+with every packet thrown away, `--test-drop-packets`).
 
 ## What the reports say
 

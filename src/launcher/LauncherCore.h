@@ -231,9 +231,12 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"bow_nock.txt",  // the nock at the string (BowNock.h); on without it
         L"grab_prefer.txt",  // the grabs' weights: nearness, the palm's way (GrabChoice.h)
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
+        L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
         L"camera_reset.txt", L"camera_target.txt", L"camera_yaw.txt",
         L"cutscene_hold.txt", L"dxbc_shaders.txt", L"enemy_guards.txt", L"finisher_old_feel.txt",
         L"enemy_defend.txt",  // real hits count toward enemies defending, on without it (EnemyDefend.h)
+        L"enemy_block_anim.txt",  // a guarded swing plays his own block, on without it (EnemyReaction.h)
+        L"kage_kill_anim.txt",  // Kage-Kubi's cut plays his own Kill reaction, off without it
         L"no_driver_stack_fix.txt",
         L"no_steady_render.txt",  // steady render off, over steady_render.txt (SteadyRender.h)
         L"keep_tutorial_freeze.txt",  // the tutorials' time stops kept (CutsceneSkipGame.cpp)
@@ -363,7 +366,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"fake_attack.txt", Kind::On, L"Enemies react to VR swings as to Jin's own attacks", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"fake_guard.txt", Kind::On, L"Enemies take VR swings in their paired reactions (guard, stagger)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"fake_events.txt", Kind::On, L"Enemies answer the end of each VR swing (they may raise their guard)", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Combat, L"enemy_dodge.txt", Kind::On, L"Enemies use their own evades against VR swings: chance, cooldown (ms), rule type", 0, {}, {}, {}, Rule::None, true, true, "1 1200 0\n"},
+        {Tab::Combat, L"enemy_dodge.txt", Kind::On, L"Enemies sidestep VR swings with their own dodge: chance, cooldown (ms), rule type, sidestep (1 or 0)", 0, {}, {}, {}, Rule::None, true, true, "1 1200 0\n"},
         {Tab::Combat, L"window_sparks.txt", Kind::On, L"Sparks in the game's window too (for recordings)", 0, {}, {}, {}, Rule::None, true, false},
         // The owner's view (2026-12-03, the alpha's settings are the owner's own): the head
         // anchor's fallback (where the view goes from the game's chase camera when Jin cannot

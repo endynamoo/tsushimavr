@@ -638,6 +638,60 @@ inline float HitAmount(float amount, float scale) {
 }
 inline bool AllowsGameMove(bool tantoInHand) { return !tantoInHand; }
 
+// --- The game's own assassinations: the tanto's alone (the owner, bout 219, 2026-12-06) ------
+// "Mushin is being blocked by the assassination action. We have to make sure that
+// assassinations can only happen with the Tanto in your hand. That way we can completely avoid
+// this issue. When you're rushing through and you swing, all the momentum dies because you end
+// up doing an assassination instead of slashing through the enemy."
+// What made them [logs of bouts 213 to 219; static, build v1053.9.1110.1020]: every one of the
+// 30 assassinations in the game folder's logs began 5 to 15 ms after the mod pressed X for
+// Mushin's strike at an unaware enemy (the dive refused, X instead). The game's input
+// dispatcher (+0xB22530) asks each of Jin's carried things in turn (sorted by their type,
+// +0xB15280) to plan the pressed button through the evaluator (+0xB0EDD0). Near an unaware
+// enemy the thing of type 5 (on no joint: the game's hidden tanto, whose moves are also the
+// end-suffering 7C81438F87D68CB5) says yes with 0F2E52D49C0F3A98 or 0F2E52D4830016D5, the
+// stealth kills, and takes the press before the katana (type 7) is asked. Refused, the
+// dispatcher frees the plan, says "request failed" (+0xB15480) and goes on to the next thing
+// with the press unused (it is used only on a yes, +0x5356B0): the katana's own X.
+// So the mod's evaluate hook (FakeAttack.cpp) refuses every plan whose ability is of the
+// stealth kills' family (the key's upper half, as 74BF0879 is the light combo's and C35806AF
+// the counters') unless the tanto is in the player's hand, the mod starts an assassination
+// itself (the tanto's neck touch, Kage-Kubi's `pair assassinate`), or no VR pose feeds the
+// hands (flat play: the game's own rules).
+inline constexpr uint32_t kAssassinationFamily = 0x0F2E52D4u;
+inline constexpr int32_t kAssassinationThing = 5;  // the carried thing they start on (bout 219)
+inline constexpr uint64_t kEndSufferingAbility = 0x7C81438F87D68CB5ull;  // on it too, never refused
+inline bool IsGameAssassination(uint64_t ability) {
+    return ability != 0 && static_cast<uint32_t>(ability >> 32) == kAssassinationFamily;
+}
+
+enum class AssassinVerdict : uint8_t {
+    NotOne,       // not an assassination: the game decides
+    TantoInHand,  // the game's assassination goes
+    ModsOwn,      // the mod pressed for it (Kind::Assassination)
+    NoHands,      // no VR pose feeds the hands: flat play keeps the game's rules
+    Refused,      // the katana or an empty hand: the press goes on to the katana's X
+};
+inline AssassinVerdict JudgeGameAssassination(uint64_t ability, bool tantoInHand, bool modsOwn,
+                                              bool handsPosed) {
+    if (!IsGameAssassination(ability)) return AssassinVerdict::NotOne;
+    if (tantoInHand) return AssassinVerdict::TantoInHand;
+    if (modsOwn) return AssassinVerdict::ModsOwn;
+    if (!handsPosed) return AssassinVerdict::NoHands;
+    return AssassinVerdict::Refused;
+}
+inline const char* AssassinVerdictText(AssassinVerdict v) {
+    switch (v) {
+        case AssassinVerdict::NotOne: return "not an assassination";
+        case AssassinVerdict::TantoInHand: return "allowed: the tanto is in the hand";
+        case AssassinVerdict::ModsOwn: return "allowed: the mod's own (the tanto's neck touch or "
+                                              "Kage-Kubi)";
+        case AssassinVerdict::NoHands: return "allowed: no VR pose feeds the hands (flat play)";
+        case AssassinVerdict::Refused: return "refused";
+    }
+    return "?";
+}
+
 // --- The assassination ----------------------------------------------------------------------
 // Crouched, the tanto in the hand, its tip within `neck` cm of an unaware enemy's neck: the
 // game's assassination button, once. Once for each approach: not again until the tip has been

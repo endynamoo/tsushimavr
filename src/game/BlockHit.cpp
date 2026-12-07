@@ -17,6 +17,7 @@
 #include "game/ContactSparks.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/Mushin.h"
+#include "game/MushinGame.h"
 #include "game/NativeDrop.h"
 #include "game/RealHit.h"
 #include "game/Recoil.h"
@@ -475,6 +476,11 @@ void Look(Weapon* weapon, double now) {
     weapon->recent.Add(now, blade::Cross(weapon->motion, from, tip, hilt, end, low));
 }
 
+// How far out a weapon meets the blade: a pole's thrust 15% further (BladeBlock.h).
+float ReachOf(const Weapon& weapon) {
+    return weapon.length > kPoleLength ? blade::kPoleReach : 1.0f;
+}
+
 // The one to follow it with: its own, or the one that was not used for longest.
 Weapon* Follow(uintptr_t address) {
     Weapon* use = &g_weapons[0];
@@ -566,9 +572,25 @@ void NoteEarly(uintptr_t owner, double now) {
     }
 }
 
+// Mushin's focus: LB is not pressed for the game (Press), said at most every 2 s.
+double g_mushinNoPressLog = -10.0;
+
 // game_parry.txt: the blade is set to meet this weapon's open attack, so press LB once for it.
 void Press(Weapon* weapon, uintptr_t owner, double now) {
     if (!g_gameParry.load(std::memory_order_relaxed)) {
+        return;
+    }
+    // Not in Mushin's focus (the owner after bout 220: "it kept trying to lock me in this
+    // blocking animation"): LB makes the attack the game's block, whose paired reaction takes
+    // Jin's body (9 Blocked, 0.27 to 0.42 s each, bout 220 20:57:32 to :34). The blade's meeting
+    // is the mod's own block instead (Meets: no animation of Jin's). `strike dive|x`: as before.
+    if (mushin::Active() && mushin::StrikeMoveNow() == mushin::StrikeMove::Own) {
+        if (now - g_mushinNoPressLog >= 2.0) {
+            g_mushinNoPressLog = now;
+            Log("parry: in %s's focus no LB for the game against %llX: the game's block is a "
+                "paired animation that takes Jin's body; the mod's own block meets it",
+                mushin::kName, static_cast<unsigned long long>(owner));
+        }
         return;
     }
     // Before the dodge and slow motion below, so a press that was never used does not
@@ -628,8 +650,10 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
                               : guard == blade::Guard::Soft  ? 1
                                                              : 2]
                            .load(std::memory_order_relaxed);
-    const bool coming = at.distance <= kComing * (lead > 0.4f ? lead / 0.4f : 1.0f) && eta <= lead;
-    if (!(coming || (weapon->open && at.distance <= blade::kNear))) {
+    const float reach = ReachOf(*weapon);
+    const bool coming =
+        at.distance <= kComing * reach * (lead > 0.4f ? lead / 0.4f : 1.0f) && eta <= lead;
+    if (!(coming || (weapon->open && at.distance <= blade::kNear * reach))) {
         return;
     }
     const bool upgrade = weapon->pressed;
@@ -839,7 +863,7 @@ bool Meets(uintptr_t request) {
     blade::Guard guard = blade::Guard::None;
     if (held) {
         Look(weapon, now);
-        guard = blade::Meet(weapon->recent, now, g_twoHands, &at);
+        guard = blade::Meet(weapon->recent, now, g_twoHands, &at, ReachOf(*weapon));
         // With the game's parry, the grade is by the swing there too, not the angle alone:
         // a blade held still is a block.
         if (guard != blade::Guard::None && g_gameParry.load(std::memory_order_relaxed)) {
@@ -1134,7 +1158,7 @@ bool Clashes(uintptr_t person) {
         uint8_t open = 0;
         if (weapon.cover.Clashes(now) ||
             (ReadValue(weapon.weapon + kWindow, &open) && open == 1 &&
-             weapon.recent.Nearest(now).distance <= blade::kNear)) {
+             weapon.recent.Nearest(now).distance <= blade::kNear * ReachOf(weapon))) {
             return true;
         }
     }

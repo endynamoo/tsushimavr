@@ -456,6 +456,61 @@ void TestStrike() {
     Check("strike: damage 1: X's own (a kill only if X kills)", !p.kills && Near(p.lowerTo, 30.0f));
 }
 
+// No game animation in the focus. The owner after bout 220 (2026-12-06): "it's better if we
+// just don't have animations and are just able to keep slicing through the enemy without
+// getting locked into an animation or a finisher." Bout 220's strikes were the game's move (the
+// dive refused, then X), holding Jin 1.3 to 1.9 s each.
+void TestNoAnimation() {
+    const Settings s = Parse(true, "");
+    Check("no anim: by default the blade's strike is the mod's own hit",
+          RouteStrike(s.strike, s.dash, false) == StrikeRoute::OwnHit);
+    Check("no anim: by default the draw-cut is the mod's own dash, not the game's move",
+          RouteStrike(s.strike, s.dash, true) == StrikeRoute::OwnDash);
+    Check("no anim: nodash: the blade's own hit, and the draw-cut does nothing",
+          RouteStrike(StrikeMove::Own, false, false) == StrikeRoute::OwnHit &&
+              RouteStrike(StrikeMove::Own, false, true) == StrikeRoute::None);
+    Check("no anim: strike dive|x bring the game's move back (behind the switch)",
+          RouteStrike(StrikeMove::Dive, true, true) == StrikeRoute::GameMove &&
+              RouteStrike(StrikeMove::X, true, false) == StrikeRoute::GameMove);
+    Check("no anim: strike x with nodash stays the own hit, as before",
+          RouteStrike(StrikeMove::X, false, false) == StrikeRoute::OwnHit);
+    // The log line's words: "Mushin: STRIKE ... the mod's own hit, Jin keeps his body".
+    Check("no anim: the route's words for the log",
+          std::strstr(StrikeRouteName(StrikeRoute::OwnHit), "the mod's own hit, Jin keeps his body") !=
+                  nullptr &&
+              std::strstr(StrikeRouteName(StrikeRoute::OwnDash), "Jin keeps his body") != nullptr);
+
+    // The own dash: pulled until near, the hit as he arrives or at its time, then missed.
+    Check("no anim: dash: pulled while far", StepOwnDash(500.0f, 100) == OwnDashStep::Pull);
+    Check("no anim: dash: the hit as he arrives",
+          StepOwnDash(kOwnDashArrive, 120) == OwnDashStep::HitArrived);
+    Check("no anim: dash: the hit at its time though still far",
+          StepOwnDash(400.0f, kOwnDashHitMs) == OwnDashStep::HitInTime);
+    Check("no anim: dash: apart not known waits, then hits at its time",
+          StepOwnDash(-1.0f, 50) == OwnDashStep::Pull &&
+              StepOwnDash(-1.0f, kOwnDashHitMs + 10) == OwnDashStep::HitInTime);
+    Check("no anim: dash: missed (the pull lets go) at kOwnDashMs",
+          StepOwnDash(50.0f, kOwnDashMs) == OwnDashStep::Missed);
+    Check("no anim: dash: the times in order", kOwnDashHitMs < kOwnDashMs);
+
+    // Every hit that connects: at least the strike's damage (6 times the weapon's), a kill
+    // when it suffices, more if the swing itself was stronger.
+    Check("no anim: a weak cut still does the strike's 150",
+          Near(MushinHitAmount(10.0f, 25.0f, 400.0f, 6.0f), 150.0f));
+    Check("no anim: a hard cut does its own six times",
+          Near(MushinHitAmount(54.7f, 25.0f, 400.0f, 6.0f), 54.7f * 6.0f));
+    Check("no anim: kills a basic enemy (93 health)", MushinHitAmount(15.0f, 25.0f, 92.92f, 6.0f) > 92.92f);
+    Check("no anim: exactly his health is raised past it",
+          MushinHitAmount(25.0f, 25.0f, 150.0f, 6.0f) > 150.0f);
+    Check("no anim: a brute (300) is not killed by one", MushinHitAmount(15.0f, 25.0f, 300.0f, 6.0f) < 300.0f);
+    Check("no anim: damage 1: the weapon's at least",
+          Near(MushinHitAmount(10.0f, 25.0f, 400.0f, 1.0f), 25.0f));
+    Check("no anim: a health not read leaves the amount",
+          Near(MushinHitAmount(10.0f, 25.0f, NAN, 6.0f), 150.0f) &&
+              Near(MushinHitAmount(10.0f, 25.0f, 0.0f, 6.0f), 150.0f));
+    Check("no anim: never NaN", std::isfinite(MushinHitAmount(NAN, 25.0f, 100.0f, 6.0f)));
+}
+
 void TestGuardCut() {
     Check("guard: on by default: Jin cuts through", DecideGuard(true, false) == GuardCut::Cut);
     Check("guard: off: his guard stops it", DecideGuard(false, false) == GuardCut::Kept);
@@ -568,22 +623,27 @@ void TestToggle() {
 // The dive strike (the owner after bout 210) and the chain's next target (bouts 210 and 212).
 void TestDive() {
     Settings s = Parse(true, "");
-    Check("dive: the default strike is the game's dive", s.strike == StrikeMove::Dive &&
-                                                             s.diveKey == kDiveAsk);
+    Check("dive: the default strike is the mod's own since bout 220, the dive's key kept",
+          s.strike == StrikeMove::Own && s.diveKey == kDiveAsk);
     Check("dive: the keys from bouts 71 and 108",
-          kDiveAsk == 0xC35806AF2D079700ull && kDiveMove == 0x9D0BD26E2ABECFEFull &&
-              kDiveReason == 117);
+          kDiveAsk == 0xC35806AF2D079700ull && kDiveMove == 0x9D0BD26E2ABECFEFull);
+    // After bout 219 (66 of 66 asks with 117 refused): by its key (123, +0xB0F01D) first, then
+    // the perfect dodge's own reason.
+    Check("dive: asked by its key (123) first, then as the perfect dodge's (117)",
+          kDiveReason == 123 && kDiveReasonDodge == 117);
     Check("dive: strike x brings X back", Parse(true, "strike x").strike == StrikeMove::X &&
                                               Parse(true, "strike X").strike == StrikeMove::X);
     Check("dive: strike dive", Parse(true, "strike x strike dive").strike == StrikeMove::Dive);
+    Check("dive: strike own", Parse(true, "strike dive strike own").strike == StrikeMove::Own);
     Check("dive: an unknown strike leaves the default",
-          Parse(true, "strike lunge").strike == StrikeMove::Dive);
+          Parse(true, "strike lunge").strike == StrikeMove::Own);
     s = Parse(true, "dive key 0x598BA50B2450B1AC damage 8");
     Check("dive: dive key (hex), and the words after it", s.diveKey == 0x598BA50B2450B1ACull &&
                                                               Near(s.damage, 8.0f));
     Check("dive: dive key 0 is refused", Parse(true, "dive key 0").diveKey == kDiveAsk);
     Check("dive: names", std::strcmp(StrikeMoveName(StrikeMove::Dive), "X") != 0 &&
-                             std::strcmp(StrikeMoveName(StrikeMove::X), "X") == 0);
+                             std::strcmp(StrikeMoveName(StrikeMove::X), "X") == 0 &&
+                             std::strstr(StrikeMoveName(StrikeMove::Own), "own") != nullptr);
     // The ask again: while nothing started, within kDiveAskMs and kDiveMostAsks.
     Check("dive: asked again while nothing started", AskDiveAgain(16, 1, false));
     Check("dive: not once it started", !AskDiveAgain(16, 1, true));
@@ -700,6 +760,7 @@ int main() {
     TestSlot();
     TestDashTarget();
     TestStrike();
+    TestNoAnimation();
     TestGuardCut();
     TestJinTime();
     TestEffects();

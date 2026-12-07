@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.422** · Total working hours: **99** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.423** · Total working hours: **101** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 **▶ Watch the dev clips and Shorts on YouTube: [@sudosecretformula](https://www.youtube.com/@sudosecretformula)**
 
@@ -74,8 +74,8 @@ anything that does not work for you.
 - ✅ Fingers that bend round what you hold
 - ✅ Hands that stop at solid things, and buzz when they touch
 - ✅ Combat haptics: feel, not warnings
-- 🟡 Sneaking: crouching for real crouches Jin, and enemies notice a crouched Jin at half
-  speed
+- ✅ Sneaking: crouching for real crouches Jin, and enemies notice a crouched Jin at half
+  speed; no more crouch-slides while running or after a sprint
 - 🟡 Downed is not dead: the game has his body until he gets up, and the sword stays in his
   hand; when he dies it flies out of it
 
@@ -84,7 +84,8 @@ anything that does not work for you.
 - ✅ Draw it from the scabbard by hand, with one hand or two, and sheathe it back
 - ✅ Drop it, throw it, pull it back to your hand, and stick it in the ground, with weight
 - ✅ The drawn blade stops at walls, rocks, trees and Jin's own body
-- 🟡 No more auto-sheathes: the thumb's push only raises the hilt, and only your own pull draws
+- ✅ No more auto-sheathes: the thumb's push only raises the hilt, only your own pull draws,
+  and holding the scabbard with the sword out never sheathes it (the tip must point in)
 - 🟡 Wipe the blood off with a pinch of the left trigger
 - 🟡 The scabbard and the tanto's sheath are solid: they block, and hit as blunt weapons
 
@@ -92,13 +93,14 @@ anything that does not work for you.
 
 - ✅ Real hits: damage by how hard and where you swing, with stabs, heavy swings and thrusts
 - ✅ The game's own blocks, soft and perfect parries, slow motion and counters, from the
-  real blade
+  real blade: with one hand or both, 30% easier than before, and spears and naginata met
+  15% further out
 - ✅ Sparks where the blade meets steel, trees, walls and rock, and a clash in the
   controllers
 - ✅ Finishers and executions, and ending a downed enemy's suffering
 - ✅ The view stays on Jin's head through the game's own moves
-- ✅ Mushin, the focus, a toggle: the left stick clicked with the scabbard held or the sword
-  drawn slows the world to a tenth until you click again or sheathe, Jin keeps his speed and
+- ✅ Mushin, the focus, a toggle: the left stick clicked with the left grip on the scabbard
+  (never the click alone) slows the world to a tenth until you click again or sheathe, Jin keeps his speed and
   the world's wind blows along his gaze; a hard swing dashes him into the nearest enemy (no
   new-game lock any more)
 - 🟡 Mushin's finer points: the next swing dashing to the next enemy, momentum while running
@@ -112,11 +114,18 @@ anything that does not work for you.
   standoff, or the mod's own where the game would refuse one
 - 🟡 The standoff's kick, the slow draw-cut and the chain of dash strikes after it
 - 🟡 Swatting arrows away with the blade
-- 🟡 Enemies who guard against real swings (some classes deflect, most don't yet)
+- 🟡 Enemies who guard against real swings (some classes deflect, most don't yet), and now
+  play the game's own blocked reaction when they do (never taking Jin's body)
+- 🟡 Damage by power and body part, from the game's own melee damage (so it grows with Jin's
+  upgrades): pokes are weak, firm cuts as before, head and neck hits end fights
+- 🟡 Mushin without animations: every swing in the focus is your own hit, slicing through a
+  group with no finisher or paired move taking Jin's body; a storm rolls in with lightning near
+  the fight, and the sky clears when you sheathe
 
 ### Enemies
 
 - ✅ Several melee enemies attack at once, and archers shoot in turns
+- 🟡 Enemies sidestep your swings with the game's own dodge
 - ✅ Bigger fights and more groups in the open world; invasions overrun
 - 🟡 Enemies that evade and guard with their own moves (real hits now count toward their
   decision to guard, as the game's own attacks do: after one or two hits; the first try did
@@ -126,6 +135,12 @@ anything that does not work for you.
 ### Weapons and gadgets
 
 - ✅ The tanto: reverse grip, sneak stabs and assassinations, dropped like the katana
+- 🟡 Gadgets leave the hand the moment you let go of the grip (kunai, sticky and smoke bombs),
+  flying along your hand's line
+- 🟡 Empty hands: the grip alone points the index and raises the thumb; grip and trigger make
+  a fist
+- 🟡 Assassinations only with the tanto in your hand: with the katana, a hit on an unaware
+  enemy is a plain sword strike
 - ✅ The VR bow, done: an arrow from the quiver in an archer's pinch, nocked by bringing it near
   the string, drawn with two fingers hooked on it and loosed only when you let go, with a
   little aim help (43% more since 2026-12-06)

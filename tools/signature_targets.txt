@@ -97,6 +97,10 @@ HitAllowed            0x846E00  code  src/game/RealHit.cpp      whether two side
 BodyPart              0x58D4E0  code  src/game/RealHit.cpp      a hit's body part
 NewHitId              0x84DEC0  code  src/game/RealHit.cpp      a new hit id
 HitWindow             0x87C470  code  src/game/RealHit.cpp      the attack window
+# Jin's abilities: the game's assassinations are the tanto's alone, and Mushin's dive (Tanto.h, Mushin.h)
+AbilityEvaluate       0xB0EDD0  code  src/game/FakeAttack.cpp   evaluates a carried thing's plan for a reason (hooked: the assassination gate)
+AbilityAsk            0x873320  code  src/game/RealHit.cpp      asks one of a carried thing's abilities by key (Mushin's dive)
+ButtonDispatch        0xB22530  code  docs/TANTO.md             asks Jin's carried things in turn for each pressed button
 # Arrows in flight (ArrowDeflect.cpp)
 UpdateLists           0x1EF27C8 data  src/game/ArrowDeflect.cpp the game's update lists {entries, count} every 0x18
 AmmoVtable            0x1274618 data  src/game/ArrowDeflect.cpp vtable of CAmmo (id 0x1D)
@@ -114,6 +118,17 @@ AmmoTick              0xBAC9B0  code  docs/RE-NOTES.md          the ammo's tick:
 AmmoLaunch            0xBA9C70  code  docs/RE-NOTES.md          launches any ammo
 AmmoFireAtTarget      0xBA9B30  code  docs/RE-NOTES.md          solves the flight to a target, then launches
 AmmoHit               0xBAD500  code  docs/RE-NOTES.md          an ammo's hit (on Jin, with no id)
+# Quick-fire ammo made at a point, no throw (SmokeAtPoint.h, Kage-Kubi's smoke bomb)
+AmmoSpawn             0xBABA70  code  src/game/SmokeAtPoint.h   makes quick-fire ammo (0 to 30) at a matrix, launches nothing
+BombPrimeNative       0xCE6880  code  src/game/SmokeAtPoint.h   PRIME's native: the bomb's trigger (+0x7B0), then the fuse
+BombPrime             0xBB0460  code  src/game/SmokeAtPoint.h   a bomb's fuse: its trigger time now + the delay, when sooner
+BombSetOff            0xBB2550  code  docs/RE-NOTES.md          CBomb vtable +0x210: sets a bomb off (the hit +0xBAD500)
+EntityStart           0x592300  code  docs/RE-NOTES.md          the world's start: the started bit (+0xE2 & 4), then vtable +0x120
+# A torso gadget thrown from the hand, no throw animation (SmokeAtPoint.h "Thrown from the hand")
+AmmoSetOwner          0xBAC540  code  src/game/SmokeAtPoint.h   an ammo's thrower (+0x5A0, a counted handle): its hits are his
+CraftAdjust           0x8E26C0  code  src/game/SmokeAtPoint.h   ADJUST_CRAFT_ITEM_COUNT's: a count by a delta, through the setter (the HUD's event)
+BulletLaunch          0xBAA290  code  src/game/SmokeAtPoint.h   CBullet vtable +0x228: the kunai's launch (keeps the velocity given)
+BombLaunch            0xBB0730  code  src/game/SmokeAtPoint.h   CBomb and CGrenade vtable +0x228: a bomb's launch (keeps the velocity given)
 # Enemies: who attacks at once (MoreAttackers.h)
 SetMeleeWave          0xAF2FF0  code  src/game/MoreAttackers.cpp  SET_MELEE_ATTACK_WAVE (director, list)
 SetArrowWave          0xAF1FC0  code  src/game/MoreAttackers.cpp  SET_ARROW_ATTACK_WAVE (director, archers, melee)
@@ -196,3 +211,23 @@ SetTimeScaleSlot      0x56F440  code  src/game/CutsceneSkipGame.cpp  sets one of
 GameClockObject       0x149EDF0 data  src/game/CutsceneSkipGame.cpp  the game's clock object (its scale at +0x10, the slots at +0x84)
 PauseTimeScale        0x59AC20  code  docs/CUTSCENE-SKIP.md     the pause: time-scale slot 9 to 0
 ScriptTimeScale       0x995E80  code  docs/CUTSCENE-SKIP.md     a script native's time scale: slot 0x15
+# An enemy plays his own reaction (EnemyReaction.h: enemy_block_anim.txt, kage_kill_anim.txt)
+ReactionOf            0xB4ED70  code  src/game/EnemyReactionGame.cpp  his half of an outcome: (person +0x1720, code, attacker, person), entry +8 the resource
+StartActionByHash     0x58D1D0  code  src/game/EnemyReactionGame.cpp  an action of a resource by hash; its kind check and tail jump are read at start
+ActionKinds           0x17CC3CC data  src/game/EnemyReactionGame.cpp  the resource kinds' records (0xA0 each), filled at run time: the last kind of each
+ActionMake            0x9EBC40  code  src/game/EnemyReactionGame.cpp  (resource, person, 0): makes the action, StartActionByHash's tail jump
+ActionSetSequence     0xA2E360  code  src/game/EnemyReactionGame.cpp  (action, seq, 0): a sequence-driven action's timing, before the launch
+ActionLaunch          0x9EF590  code  src/game/EnemyReactionGame.cpp  (action): starts it
+SequenceInit          0xA1FC20  code  src/game/EnemyReactionGame.cpp  a timing sequence with no segments
+SyncTagOf             0xB3DAB0  code  src/game/EnemyReactionGame.cpp  (state, kind, key): a state's tag of a kind (0x17 sync)
+SequenceFinish        0xA22CC0  code  src/game/EnemyReactionGame.cpp  (resource, mask, seq): follows the states from the first segment
+SegmentAppendTiming   0xA23290  code  src/game/EnemyReactionGame.cpp  the game appending a segment: its fields are checked byte for byte
+DefaultTiming         0x34EF600 data  src/game/EnemyReactionGame.cpp  a segment's timing entry when the resource has no table
+# Enemy sidesteps (enemy_dodge.txt; the game's own dodge through his AI movement controller, 2026-12-06)
+FindComponent         0x88BF90  code  src/game/EnemyDodge.cpp   a component by its class (list = [person + 0x9C0]; 0x21D the AI movement controller)
+MovementOfKind        0xB59050  code  src/game/EnemyDodge.cpp   the controller's movement of a kind (7 the dodge), or 0
+MovementRequest       0xB5A320  code  src/game/EnemyDodge.cpp   asks the controller for a movement (1: build its actions, do not start them); hooked: the hold
+MovementPrepare       0xB5A790  code  src/game/EnemyDodge.cpp   readies the action in a slot of the controller (+0x170 + 8 * slot)
+ActionAim             0xA2CCB0  code  src/game/EnemyDodge.cpp   turns a moving action (class 0x13E or 0x13F) toward a world direction
+MovementStart         0xB5A870  code  src/game/EnemyDodge.cpp   starts the actions in the controller's ten slots
+DodgeStepStart        0xAA0250  code  docs/RE-NOTES.md          the game's dodge step (vtable +0x122DF18 slot 2): the five calls above in order

@@ -1,0 +1,31 @@
+#pragma once
+
+#include <cstdint>
+
+#include "game/EnemyReaction.h"
+
+// An enemy plays one of his own reactions, the game's side (EnemyReaction.h has the rules and
+// what the game does). Every game address is checked at start (its bytes, and the two places
+// the game's own code reaches through); one that is not as expected leaves the mod as it was
+// before, with a `reaction:` line saying which. A call into the game that faults turns it off
+// until the game restarts.
+namespace tsv::enemyreaction {
+
+void Install(uintptr_t base);
+void Remove();
+bool Ready();
+
+// The control thread: enemy_block_anim.txt and kage_kill_anim.txt (EnemyReaction.h Switch).
+void SetSwitches(Switch block, Switch kill);
+
+// The game thread, RealHit: his guard (weapon, shield or guard window) stopped swing `swing` of
+// the player's blade. `skip` (GuardSkip) says why another of the game's reactions plays for it,
+// or is nullptr: then he plays his own Blocked reaction (enemy_block_anim.txt). True if it
+// started.
+bool OnGuarded(uintptr_t person, uintptr_t jin, uint32_t swing, const char* skip);
+
+// The game thread, Kage-Kubi's cut (kage_kill_anim.txt, off by default): he plays his own Kill
+// reaction. True if it started; the caller's killing hit then waits for the Death step.
+bool OnKageCut(uintptr_t person, uintptr_t jin);
+
+}  // namespace tsv::enemyreaction

@@ -3,15 +3,18 @@
 #include <cstdint>
 #include <string>
 
+#include "game/Mushin.h"
+
 // Mushin, the game's side (docs/MUSHIN.md). The rules are in Mushin.h. mushin.txt turns it on
 // (on in the launcher's tested settings: the owner's rule, every gameplay feature ships on).
 //
 // With the left grip on the scabbard and the sword in it, the kick (L3 or a firm push up of the
 // left stick) pushes the hilt up and slows the world (the focus slot, shared with the
 // standoff's kick) for a few real seconds. The first draw-cut in it is the Mushin strike: the
-// game's move on the nearest enemy in front, with the dash (realhit, GameMove.h Kind::Mushin),
-// always landing, through his guard, `damage` times the weapon's. Every real hit in the focus
-// cuts through guards and does `damage` times too.
+// mod pulls Jin to the nearest enemy in front and makes its own hit as he arrives (realhit;
+// since bout 220 no game move: Mushin.h RouteStrike), always landing, through his guard,
+// `damage` times the weapon's. Every real hit in the focus cuts through guards and does at least
+// that much (Mushin.h MushinHitAmount), and no game animation takes Jin's body.
 namespace tsv::mushin {
 
 // The control thread: whether mushin.txt is there, and its text (Mushin.h Parse).
@@ -58,18 +61,22 @@ bool KickTakesL3();
 bool Active();
 // Any thread: the strike's (and the focus's hits') damage, times the weapon's.
 float Damage();
-// Any thread: the strike dashes (the game's move); "nodash" in mushin.txt: the player's own hit.
+// Any thread: the strike dashes (the mod's pull); "nodash" in mushin.txt: the blade's own hit only.
 bool DashOn();
 // Any thread: one more tag for the strike's hit (mushin.txt "tag"), or 0.
 uint64_t StrikeTag();
 // Any thread: the strike may still come (the focus runs, nothing handed to the game yet).
 bool StrikeArmed();
-// RealHit, as the strike goes to the game (X): the focus keeps time slowed until it is over.
-void NoteStrike(uintptr_t target);
+// Any thread: how the strike is made (mushin.txt "strike own|dive|x"; Mushin.h RouteStrike).
+StrikeMove StrikeMoveNow();
+// RealHit, as the strike is made (the mod's own, or handed to the game's move: `toGame`): the
+// focus keeps time slowed until it is over.
+void NoteStrike(uintptr_t target, bool toGame);
 // RealHit's camera update: the enemy the pose job's draw-cut chose for the dash, once, or 0.
 uintptr_t TakeDashTarget();
-// Any thread: the strike's move is the game's dive (mushin.txt "strike dive", the default), not
-// X; and the ability it asks (Mushin.h kDiveAsk, or "dive key <hex>").
+// Any thread: the strike's move is the game's dive (mushin.txt "strike dive"; the default since
+// bout 220 is the mod's own hit, "strike own"); and the ability it asks (Mushin.h kDiveAsk, or
+// "dive key <hex>").
 bool DiveOn();
 uint64_t DiveKey();
 // RealHit, as the strike goes to the game on `target`: a strike meant to kill puts him on the

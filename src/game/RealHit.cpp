@@ -19,10 +19,12 @@
 #include "game/Broken.h"
 #include "game/CombatArbiter.h"
 #include "game/ContactSparks.h"
+#include "game/DamagePowerGame.h"
 #include "game/FakeAttack.h"
 #include "game/EnemyDefendGame.h"
 #include "game/EnemyDodge.h"
 #include "game/EnemyGuard.h"
+#include "game/EnemyReactionGame.h"
 #include "game/GameMove.h"
 #include "game/GroundRay.h"
 #include "game/HeavySwing.h"
@@ -530,6 +532,31 @@ void HeavyWords(char* out, size_t size) {
     std::snprintf(out, size, "a heavy swing: %s", what);
 }
 
+// damage_power.txt (DamagePower.h): the amount of a real hit from the game's MeleeDamage, by
+// the swing's power and the body part, logged. False when it is off: the old way then.
+bool DamageByPower(float weapon, const damage::Landed& landed, bool thrust, float* amount) {
+    const damagepower::Config config = damagepower::Current();
+    float melee = NAN, scale = NAN;
+    damagepower::ReadMelee(g_jin.load(std::memory_order_relaxed), &melee, &scale);
+    if (!config.on) {
+        Log("damage: the game's MeleeDamage %.1f (scale %.2f); damage_power.txt is off", melee,
+            scale);
+        return false;
+    }
+    damagepower::Swing swing;
+    swing.speed = landed.speed;
+    swing.height = landed.height;
+    swing.thrust = thrust;
+    swing.heavy = HeavyNow() && !thrust;
+    swing.twoHands = g_heavy.number() == g_swing.number() && g_heavy.verdict().twoHands;
+    const damagepower::Result result = damagepower::Compute(config, melee, weapon, swing);
+    char words[320];
+    damagepower::Describe(config, swing, result, melee, words, sizeof(words));
+    Log("damage: %s (MeleeDamageScale %.2f)", words, scale);
+    *amount = result.amount;
+    return true;
+}
+
 bool WriteTarget(uintptr_t slot, uintptr_t value) {
     if (slot < 0x10000) {
         return false;
@@ -881,8 +908,9 @@ bool PointDiveSpec(uintptr_t foe) {
     }
 }
 
-// No C++ objects here (__try). The ask itself; -1 if it threw, else its answer (0 or 1).
-int CallDiveAsk(uintptr_t katana, uint64_t key) {
+// No C++ objects here (__try). The ask itself, with `reason` (Mushin.h kDiveReason: 123, by
+// its key; kDiveReasonDodge: 117, the perfect dodge's); -1 if it threw, else its answer (0, 1).
+int CallDiveAsk(uintptr_t katana, uint64_t key, int reason) {
     const uint64_t keys[1] = {key};
     struct {
         const uint64_t* keys;
@@ -895,7 +923,7 @@ int CallDiveAsk(uintptr_t katana, uint64_t key) {
         int32_t now = 0;
         std::memcpy(&now, reinterpret_cast<const void*>(g_base + kGameClock), sizeof(now));
         *due = now + 1;  // so the game describes the move (FakeAttack.cpp Plan)
-        answer = Function<DiveAskFn>(kSolo)(katana, &list, 1, mushin::kDiveReason,
+        answer = Function<DiveAskFn>(kSolo)(katana, &list, 1, reason,
                                             reinterpret_cast<uintptr_t>(g_diveSpec),
                                             int64_t{-1}) != 0;
         *due = -14400;
@@ -905,10 +933,26 @@ int CallDiveAsk(uintptr_t katana, uint64_t key) {
     return answer;
 }
 
-// The camera update: asks Jin's katana for the dive at `target`. False if it could not be asked.
-bool AskDive(uintptr_t jin, uintptr_t target, uint64_t key, const char** why, bool* yes) {
+// The key of the katana's current move ([katana+0x5E8], the evaluator's "current"), or 0: what
+// the reason-117 ask leads on from (Mushin.h kDiveReason).
+uint64_t KatanaMoveKey(uintptr_t katana) {
+    uintptr_t node = 0;
+    uint64_t key = 0;
+    if (!katana || !ReadValue(katana + 0x5E8, &node) || !ReadValue(node, &key)) {
+        return 0;
+    }
+    return key;
+}
+
+// The camera update: asks Jin's katana for the dive at `target`, with reason 123 (by its key)
+// and, if the game says no, 117 (the perfect dodge's). False if it could not be asked.
+// `yesReason`: the reason the game said yes to (0: no to both); `current`: the katana's
+// current move as it was asked (KatanaMoveKey).
+bool AskDive(uintptr_t jin, uintptr_t target, uint64_t key, const char** why, bool* yes,
+             int* yesReason = nullptr, uint64_t* current = nullptr) {
     *why = nullptr;
     *yes = false;
+    if (yesReason) *yesReason = 0;
     if (!DiveCode()) {
         *why = "the game's code is not as expected";
         return false;
@@ -923,13 +967,20 @@ bool AskDive(uintptr_t jin, uintptr_t target, uint64_t key, const char** why, bo
         g_diveCode = 0;
         return false;
     }
-    const int answer = CallDiveAsk(katana, key);
-    if (answer < 0) {
-        *why = "the ask threw (the dive is off until the game restarts)";
-        g_diveCode = 0;
-        return false;
+    if (current) *current = KatanaMoveKey(katana);
+    for (const int reason : {mushin::kDiveReason, mushin::kDiveReasonDodge}) {
+        const int answer = CallDiveAsk(katana, key, reason);
+        if (answer < 0) {
+            *why = "the ask threw (the dive is off until the game restarts)";
+            g_diveCode = 0;
+            return false;
+        }
+        if (answer != 0) {
+            *yes = true;
+            if (yesReason) *yesReason = reason;
+            break;
+        }
     }
-    *yes = answer != 0;
     return true;
 }
 
@@ -1288,7 +1339,10 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
     arbiter::NoteAnnounced(told);
     for (int i = 0; i < count; ++i) {
         const uintptr_t foe = toward[i].foe;
-        PlayReaction(foe, jin);
+        // pair_react.txt's captured block is a pair with Jin: none in Mushin (after bout 220).
+        if (!mushin::Active()) {
+            PlayReaction(foe, jin);
+        }
         PlaySolo(foe);
         // Once per swing, as X announces its attack once (bout 74: a warning every 350 ms of a
         // swing, every answer "no reaction", and their state machine "grinding").
@@ -1296,7 +1350,8 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
         // (EnemyDodge.h); then the warning is not needed.
         uintptr_t holder = 0;
         const bool evaded = enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
-                            enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0);
+                            enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0, tip,
+                                                g_tip.velocity);
         if (!evaded && g_dodgeReady.load(std::memory_order_relaxed) &&
             g_aimOn.load(std::memory_order_relaxed)) {
             Warn(foe, jin, twoHands ? 3 : 0);
@@ -1439,6 +1494,11 @@ constexpr unsigned kFinisherPressMs = 150;
 std::mutex g_tantoLock;
 TantoFeed g_tanto;
 uint64_t g_tantoTick = 0;
+// The same, lock-free, for the game's evaluate hook (RightHandNow): when the pose last fed the
+// tanto, when the tanto was last in the hand, and when a blade (the katana or the tanto) was.
+std::atomic<uint64_t> g_tantoFedAt{0};
+std::atomic<uint64_t> g_tantoHeldAt{0};
+std::atomic<uint64_t> g_bladeHeldAt{0};
 // A held scabbard (SetScabbard, Scabbard.h): the pose's last feed, and when it came.
 std::mutex g_scabbardLock;
 ScabbardFeed g_scabbard;
@@ -1484,6 +1544,8 @@ struct DiveAsk {
     uint64_t startedKey = 0;
     uintptr_t startedAt = 0;  // the move's target, as the game started it
     bool askedOk = false;     // the last ask's answer (+0x873320's al)
+    int yesReason = 0;        // the reason the game said yes to (Mushin.h kDiveReason), 0 none
+    uint64_t katanaMove = 0;  // the katana's current move at the first ask (KatanaMoveKey)
     uint64_t moveTick = 0;    // g_jinMoves before the first ask: any change is a start
 };
 DiveAsk g_dive;
@@ -1850,13 +1912,14 @@ bool MeantAfter(const AfterGuard& after, float speed, bool thrust, bool counter)
 // `heavyHit`: Jin's heavy attack (HeavySwing.h), which wears it as the game's Y does (with or
 // without guard_break.txt) and breaks a shield's guard at once; `shield`: a shield stopped it.
 // `paired`: his paired deflect plays the contact, so a heavy makes no staggering hit into it.
-void WearGuard(const Hit& hit, uintptr_t owner, int point, bool thrust, bool heavyHit = false,
+// True if it made a hit the game reacts to (a break or a stagger: his reaction is the game's).
+bool WearGuard(const Hit& hit, uintptr_t owner, int point, bool thrust, bool heavyHit = false,
                bool shield = false, bool paired = false) {
     if (owner != hit.target) {
         Log("guard: swing %u is stopped by the shield of %llX, who covers %llX: no wear",
             g_swing.number(), static_cast<unsigned long long>(owner),
             static_cast<unsigned long long>(hit.target));
-        return;
+        return false;
     }
     const AfterGuard after = SinceGuard(hit.target);
     const float speed = Meets(point);
@@ -1869,7 +1932,7 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point, bool thrust, bool hea
         Log("guard: swing %u wears nothing (%s at %.0f cm/s%s, %.2f of %.2f block points)",
             g_swing.number(), thrust ? "a thrust" : "a cut", speed,
             after.since < swing::kAfterGuardMs ? " just after a guard" : "", was.left, was.most);
-        return;
+        return false;
     }
     const bool breaks = heavyWear ? heavy::BreaksGuard(shield, was, wear) : broken::Breaks(was, wear);
     const bool strong = g_twoHands && speed >= kStaggerSpeed;
@@ -1882,12 +1945,12 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point, bool thrust, bool hea
         worn.amount = 0.0f;
         worn.block = broken::BreakingBlock(was, wear);
         if (!MakeHit(worn)) {
-            return;
+            return false;
         }
     } else if (!SetBlock(hit.target, broken::Left(was, wear))) {
         Log("guard: swing %u could not set the block points of %llX", g_swing.number(),
             static_cast<unsigned long long>(hit.target));
-        return;
+        return false;
     } else if (staggers) {
         // A strong two-hand swing into his guard staggers him (the owner, bout 34), and so does
         // Jin's heavy attack: a hit with no damage and the blocked tag (the wear is set above).
@@ -1897,7 +1960,7 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point, bool thrust, bool hea
         blocked.block = 0.0f;
         blocked.extraTag = kBlockedTag;
         if (!MakeHit(blocked)) {
-            return;
+            return false;
         }
     }
     g_worn = hit.target;
@@ -1924,6 +1987,7 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point, bool thrust, bool hea
         : heavyHit && paired          ? "worn, no hit (his paired deflect is his reaction)"
                                       : "worn, no hit",
         heavyWords);
+    return breaks || staggers;
 }
 
 // Whether `person` carries a shield (EnemyGuard.h IsShield) among his things, and its type: a
@@ -2358,11 +2422,17 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         // and breaks a shield's guard (HeavySwing.h); his own guard window counts as his shield
         // when he carries one.
         const bool heavyHit = HeavyNow() && !thrust;
+        bool gameReaction = false;  // WearGuard made a stagger or a break
         if (g_guardBreak.load(std::memory_order_relaxed) || heavyHit) {
             const bool shield = enemyguard::IsShield(guard.type) ||
                                 (byWindow && CarriesShield(target, nullptr));
-            WearGuard(hit, guard.owner, point, thrust, heavyHit, shield, deflect);
+            gameReaction = WearGuard(hit, guard.owner, point, thrust, heavyHit, shield, deflect);
         }
+        // He plays his own Blocked reaction, driven by the game, when nothing else of the game's
+        // plays for this stop and Mushin is off: his action alone, never a pair that takes Jin's
+        // body (EnemyReactionGame.h; enemy_block_anim.txt).
+        enemyreaction::OnGuarded(guard.owner ? guard.owner : target, jin, g_swing.number(),
+                                 enemyreaction::GuardSkip(deflect, gameReaction, mushin::Active()));
         fakeattack::NoteContact(target, 9);  // fake_events.txt: he blocked it
         arbiter::NoteContact(9);
         return true;
@@ -2518,13 +2588,18 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             landed.at[k] = ray.at[k];
             landed.move[k] = hit.speed[k];
         }
+        // damage_power.txt: the game's MeleeDamage by power and part, heavy swings in it.
+        bool byPower = false;
         if (g_damageByHit.load(std::memory_order_relaxed)) {
-            hit.amount = damage::Amount(plain, landed.speed, height);
-            Log("damage: %s at %.0f cm, %.0f cm/s: %.1f of the weapon's %.0f",
-                damage::Name(landed.part), height, landed.speed, hit.amount, plain);
+            byPower = DamageByPower(plain, landed, thrust, &hit.amount);
+            if (!byPower) {
+                hit.amount = damage::Amount(plain, landed.speed, height);
+                Log("damage: %s at %.0f cm, %.0f cm/s: %.1f of the weapon's %.0f",
+                    damage::Name(landed.part), height, landed.speed, hit.amount, plain);
+            }
         }
         // Jin's heavy attack lands at least 1.25 of a firm cut there (HeavySwing.h).
-        if (HeavyNow() && !thrust) {
+        if (HeavyNow() && !thrust && !byPower) {
             const float was = hit.amount;
             hit.amount = heavy::HealthAmount(hit.amount, damage::Amount(plain, damage::kFirm, height));
             char words[96];
@@ -2546,8 +2621,15 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         if (enemies::HordeBigBattle() && !mushin::Active() && !standoff::DashChainOn()) {
             hit.amount /= enemies::kHordeTough;
         }
-        // Mushin: every real hit in the focus does `damage` times (Mushin.h FocusAmount).
-        if (mushin::Active() || standoff::DashChainOn()) {
+        // Mushin: every real hit in the focus does `damage` times (Mushin.h FocusAmount), and
+        // since bout 220 at least the strike's `damage` times the weapon's, a kill when it
+        // suffices (MushinHitAmount): each swing that connects is the strike's own hit.
+        if (mushin::Active()) {
+            const float was = hit.amount;
+            hit.amount = mushin::MushinHitAmount(hit.amount, plain, g_before, mushin::Damage());
+            Log("damage: %s's focus: %.1f (was %.1f; at least %.1f times the weapon's %.0f)",
+                mushin::kName, hit.amount, was, mushin::Damage(), plain);
+        } else if (standoff::DashChainOn()) {
             const float was = hit.amount;
             hit.amount = mushin::FocusAmount(hit.amount, true, mushin::Damage());
             Log("damage: %s's focus: %.1f (was %.1f)", mushin::kName, hit.amount, was);
@@ -2573,7 +2655,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         return false;
     }
     // Mushin: the first hit in the focus is its strike (when the draw-cut found no enemy in
-    // front for the dash, or the blade got there first): the game's move, always landing.
+    // front for the dash, or the blade got there first): the mod's own hit since bout 220 (the
+    // game's move with `strike dive|x`), always landing.
     if (mushin::StrikeArmed() && !suffering) {
         hit.extraTag = mushin::StrikeTag() ? mushin::StrikeTag() : hit.extraTag;
         MushinStrike(target, &hit, plain, "the blade's own hit");
@@ -2620,11 +2703,17 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // every finisher away. The game assassinates when Jin sneaks: only while crouched.
     const bool unaware = !TantoInHand() && g_crouched.load(std::memory_order_relaxed) &&
                          !debugtools::InFight(target);
+    // Mushin (the owner after bout 220: "keep slicing through the enemy without getting locked
+    // into an animation or a finisher"): no game move at all in the focus, the end of a downed
+    // enemy's suffering included (inFocus above leaves it out); `strike dive|x` as before.
+    const bool mushinOwn =
+        mushin::Active() && mushin::StrikeMoveNow() == mushin::StrikeMove::Own;
     if (unaware && g_finishers.load(std::memory_order_relaxed)) {
         Log("finisher: %llX is not in a fight (unaware): no game move, so no assassination "
             "with the katana; the player's own hit", static_cast<unsigned long long>(target));
     }
-    bool chosen = !inFocus && !unaware && g_finishers.load(std::memory_order_relaxed) &&
+    bool chosen = !inFocus && !mushinOwn && !unaware &&
+                  g_finishers.load(std::memory_order_relaxed) &&
                   tanto::AllowsGameMove(TantoInHand()) &&
                   gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
                                    thrust, guardBroken, gameKills, &kind, suffering);
@@ -2657,7 +2746,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             gamemove::kLetGoForXMs);
     }
     if (suffering && !chosen) {
-        Why("a downed enemy: finishers.txt is off, so nothing ends his suffering", target, vtable);
+        Why(mushinOwn ? "a downed enemy in Mushin: ending his suffering is the game's move, and "
+                        "in the focus Jin keeps his body"
+                      : "a downed enemy: finishers.txt is off, so nothing ends his suffering",
+            target, vtable);
         return false;
     }
     if (chosen) {
@@ -2713,25 +2805,39 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     return true;
 }
 
-// Mushin's strike on `target` (Mushin.h PlanStrike): his health lowered so that the game's X
-// does `damage` times the weapon's (`plain`), X aimed at him and Jin handed to the game's move
-// (GameMove.h Kind::Mushin: the pull is the dash), and `fallback`, if known, made if X does not
-// land: it always lands. "nodash" in mushin.txt: the player's own hit at that damage instead.
+// Mushin's strike on `target` by the blade's own hit (`fallback`, Mushin.h RouteStrike): the
+// mod's own hit, now, at Mushin's damage (MushinHitAmount: at least `damage` times the weapon's
+// `plain`, a kill when it suffices), through his guard; Jin keeps his body (the owner after bout
+// 220: "keep slicing through the enemy without getting locked into an animation or a
+// finisher"). With `strike dive|x` (as until bout 220): his health lowered so that the game's X
+// does `damage` times the weapon's, X aimed at him and Jin handed to the game's move (GameMove.h
+// Kind::Mushin: the pull is the dash), and `fallback`, if known, made if X does not land.
 void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char* how) {
     const float health = Health(target);
     const mushin::StrikePlan plan = mushin::PlanStrike(plain, health, mushin::Damage());
-    mushin::NoteStrike(target);
-    if (!mushin::DashOn()) {
+    const mushin::StrikeRoute route =
+        mushin::RouteStrike(mushin::StrikeMoveNow(), mushin::DashOn(), false);
+    mushin::NoteStrike(target, route == mushin::StrikeRoute::GameMove);
+    if (route != mushin::StrikeRoute::GameMove) {
         if (fallback) {
             Hit hit = *fallback;
-            hit.amount = plan.amount;
+            hit.amount = std::fmax(hit.amount,
+                                   mushin::MushinHitAmount(plain, plain, health, mushin::Damage()));
             hit.throughGuard = true;
             const bool made = MakeHit(hit);
-            Log("%s: STRIKE (%s, nodash): the player's own hit on %llX, %.1f into %.2f health%s",
-                mushin::kName, how, static_cast<unsigned long long>(target), plan.amount, health,
-                made ? "" : ": FAILED");
-            arbiter::NoteHit();
-            FeelHit(plan.amount, health);
+            const bool kills = made && !(health > hit.amount);
+            mushin::NoteStruck(target, kills);
+            Log("%s: STRIKE (%s) on %llX: the mod's own hit, Jin keeps his body (no game move, "
+                "finisher or pair): %.1f damage (at least %.1f times the weapon's %.1f) into "
+                "%.2f health through his guard: %s%s",
+                mushin::kName, how, static_cast<unsigned long long>(target), hit.amount,
+                mushin::Damage(), plain, health, kills ? "a kill" : "not a kill",
+                made ? "" : ": the hit FAILED");
+            if (made) {
+                mushin::NoteDashStrike(target, "Mushin's strike");  // the effects' hook
+                arbiter::NoteHit();
+                FeelHit(hit.amount, health);
+            }
         }
         return;
     }
@@ -2771,11 +2877,16 @@ void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char
     mushin::NoteStruck(target, plan.kills);
     if (dive) {
         Log("%s: STRIKE (%s) on %llX: the game's DIVE (its dash strike %016llX asked at him, "
-            "reason %d: %s; the dash pulls Jin to him), %.1f damage (%.1f times the weapon's "
-            "%.1f) into %.2f health: %s; his health lowered to %.2f for it%s",
+            "reasons 123 then 117, the katana's move %016llX: %s; the dash pulls Jin to him), "
+            "%.1f damage (%.1f times the weapon's %.1f) into %.2f health: %s; his health lowered "
+            "to %.2f for it%s",
             mushin::kName, how, static_cast<unsigned long long>(target),
-            static_cast<unsigned long long>(mushin::DiveKey()), mushin::kDiveReason,
-            g_dive.askedOk ? "the game said yes" : "the game said no (X if it does not start)",
+            static_cast<unsigned long long>(mushin::DiveKey()),
+            static_cast<unsigned long long>(g_dive.katanaMove),
+            g_dive.yesReason == mushin::kDiveReason        ? "the game said yes to reason 123"
+            : g_dive.yesReason == mushin::kDiveReasonDodge ? "the game said yes to reason 117"
+                                                           : "the game said no to both (asked "
+                                                             "again; X if it does not start)",
             plan.amount, mushin::Damage(), plain, health, plan.kills ? "a kill" : "not a kill",
             Health(target),
             fallback ? "; the player's hit if it misses" : "; NO fallback hit (no ray reached him)");
@@ -2869,6 +2980,20 @@ bool Strikable(uintptr_t target) {
 constexpr ULONGLONG kMushinDashMs = 700;
 ULONGLONG g_mushinDashAt = 0;
 
+// Mushin's own dash (Mushin.h StrikeRoute::OwnDash, after bout 220): the camera update's own.
+// Jin alone is pulled to him (roommove::SetDash, as the standoff's dash chain), and the mod's own
+// hit is made as he arrives (StepOwnDash); no game move, so Jin's body stays the player's.
+struct OwnDash {
+    uintptr_t target = 0;
+    ULONGLONG at = 0;
+    bool live = false;
+    const char* why = nullptr;  // why no hit could be made yet
+};
+OwnDash g_ownDash;
+std::atomic<bool> g_ownDashBusy{false};  // MushinStrikeBusy, for the pose job
+
+float ApartOnGround(uintptr_t jin, uintptr_t target);
+
 void DashStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target) {
     if (!mushin::StrikeArmed() || !Strikable(target) || LifeOf(target) != 0) {
         Log("%s: the dash's target %llX is gone, not a person, dead, dying or an ally: no strike",
@@ -2879,6 +3004,31 @@ void DashStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target) {
     float plain = 25.0f;
     const char* why = RayHitOn(jin, ignore, target, &hit, &plain);
     const bool known = why == nullptr;
+    const mushin::StrikeRoute route =
+        mushin::RouteStrike(mushin::StrikeMoveNow(), mushin::DashOn(), true);
+    if (route == mushin::StrikeRoute::OwnDash) {
+        const float health = Health(target);
+        const float amount = mushin::MushinHitAmount(plain, plain, health, mushin::Damage());
+        mushin::NoteStrike(target, false);
+        mushin::NoteStruck(target, !(health > amount));
+        roommove::NoteFoe(target);
+        roommove::SetDash(target);  // to his centre, fast; let go as the hit is made
+        g_ownDash = OwnDash{};
+        g_ownDash.target = target;
+        g_ownDash.at = GetTickCount64();
+        g_ownDash.live = true;
+        g_ownDashBusy.store(true, std::memory_order_relaxed);
+        Log("%s: STRIKE (the draw-cut's dash) on %llX, %.1f m away: the mod's own dash (Jin pulled "
+            "to him, no game move) and the mod's own hit as he arrives, Jin keeps his body: %.1f "
+            "damage (%.1f times the weapon's %.1f) into %.2f health: %s",
+            mushin::kName, static_cast<unsigned long long>(target),
+            ApartOnGround(jin, target) / 100.0f, amount, mushin::Damage(), plain, health,
+            !(health > amount) ? "a kill" : "not a kill");
+        return;
+    }
+    if (route != mushin::StrikeRoute::GameMove) {
+        return;  // a draw-cut with no dash (nodash): the blade's own hit is the strike
+    }
     if (!known) {
         Log("%s: the dash's fallback hit on %llX: %s (X still goes)", mushin::kName,
             static_cast<unsigned long long>(target), why);
@@ -3015,6 +3165,82 @@ void ChainDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
         roommove::SetDash(0);
         d.live = false;
     }
+}
+
+void EndOwnDash() {
+    g_ownDash.live = false;
+    g_ownDashBusy.store(false, std::memory_order_relaxed);
+    if (!g_chainDash.live) roommove::SetDash(0);
+}
+
+void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
+    OwnDash& d = g_ownDash;
+    if (!d.live) {
+        return;
+    }
+    const uintptr_t target = d.target;
+    const uint64_t since = now - d.at;
+    if (dead) {
+        Log("%s: STRIKE on %llX: MISSED, Jin died", mushin::kName,
+            static_cast<unsigned long long>(target));
+        EndOwnDash();
+        return;
+    }
+    if (!Strikable(target)) {
+        Log("%s: STRIKE on %llX: he is already dead, gone or an ally %llu ms after the draw-cut "
+            "(the blade got there first): no hit, the pull lets go",
+            mushin::kName, static_cast<unsigned long long>(target),
+            static_cast<unsigned long long>(since));
+        EndOwnDash();
+        return;
+    }
+    const float apart = jin ? ApartOnGround(jin, target) : -1.0f;
+    const mushin::OwnDashStep step = mushin::StepOwnDash(apart, since);
+    if (step == mushin::OwnDashStep::Pull) {
+        return;
+    }
+    if (step == mushin::OwnDashStep::Missed) {
+        Log("%s: STRIKE on %llX: MISSED after %llu ms (%s), %.1f m apart: the pull lets go",
+            mushin::kName, static_cast<unsigned long long>(target),
+            static_cast<unsigned long long>(since), d.why ? d.why : "?", apart / 100.0f);
+        EndOwnDash();
+        return;
+    }
+    if (g_moving.load(std::memory_order_relaxed)) {
+        d.why = "a game's move is playing (no hit into it)";
+        return;
+    }
+    if (!jin || !ignore) {
+        d.why = "Jin is not known";
+        return;
+    }
+    Hit hit;
+    float plain = 25.0f;
+    d.why = RayHitOn(jin, ignore, target, &hit, &plain);
+    if (d.why) {
+        return;  // again on the next update, until kOwnDashMs
+    }
+    const float health = Health(target);
+    hit.amount = mushin::MushinHitAmount(plain, plain, health, mushin::Damage());
+    hit.throughGuard = true;
+    if (mushin::StrikeTag()) {
+        hit.extraTag = mushin::StrikeTag();
+    }
+    const bool made = MakeHit(hit);
+    const bool kills = made && !(health > hit.amount);
+    Log("%s: STRIKE on %llX %s %llu ms after the draw-cut (%.1f m apart): the mod's own hit, Jin "
+        "keeps his body: %.1f damage (%.1f times the weapon's %.1f) into %.2f health through his "
+        "guard: %s (%.2f left)%s",
+        mushin::kName, static_cast<unsigned long long>(target),
+        step == mushin::OwnDashStep::HitArrived ? "as he arrived" : "at the dash's time",
+        static_cast<unsigned long long>(since), apart / 100.0f, hit.amount, mushin::Damage(), plain,
+        health, kills ? "a kill" : "not a kill", Health(target), made ? "" : ": the hit FAILED");
+    if (made) {
+        arbiter::NoteHit();
+        FeelHit(hit.amount, health);
+        mushin::NoteDashStrike(target, "Mushin's strike");  // the effects' hook
+    }
+    EndOwnDash();
 }
 
 // Kage-Kubi (KageKubi.h, docs/KAGE-KUBI.md), the camera update only. The pose job chose the
@@ -3254,6 +3480,7 @@ void KageStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool re
         g_kageHeadDone = false;
         roommove::NoteFoe(target);
         roommove::SetDash(target);  // the dash's mover: to him, fast, in the black-out
+        kagekubi::BlinkBegan(jin);  // `smoke at start`: the smoke where Jin leaves
         Log("%s: BLINK to %llX, %.1f m: Jin pulled to him at the dash's speed; the cut: %s",
             kagekubi::kName, static_cast<unsigned long long>(target),
             ApartOnGround(jin, target) / 100.0f, kagekubi::PairName(s.pair));
@@ -3303,6 +3530,13 @@ void KageStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool re
         if (gone) {
             Log("%s: the player's stab killed %llX", kagekubi::kName,
                 static_cast<unsigned long long>(target));
+        } else if (enemyreaction::OnKageCut(target, jin)) {
+            // kage_kill_anim.txt: his own Kill reaction plays, the game's connecting kill; the
+            // mod's killing hit stays the fallback, from the Death step (kagekubi::kRetryMs).
+            Log("%s: the cut on %llX is his own Kill reaction (%s); the killing hit waits %llu ms",
+                kagekubi::kName, static_cast<unsigned long long>(target),
+                struck ? "the player's stab landed" : "no stab in time",
+                static_cast<unsigned long long>(kagekubi::kRetryMs));
         } else {
             KageKill(jin, ignore, target, struck ? "the player's stab landed" : "no stab in time");
         }
@@ -3367,6 +3601,10 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
     const unsigned pressMs =
         kind == gamemove::Kind::EndSuffering ? gamemove::kEndSufferingPressMs : kFinisherPressMs;
     if (kind == gamemove::Kind::Assassination) {
+        // The mod's own assassination (the tanto's neck touch, Kage-Kubi's `pair assassinate`):
+        // the evaluate hook lets the game's assassination through for this press (Tanto.h
+        // JudgeGameAssassination; every other one needs the tanto in the hand).
+        fakeattack::AllowAssassination(GetTickCount64() + kFinisherPressMs + 600);
         // The game's own assassination button (tanto.txt `button`; Y, a GUESS: Tanto.h).
         switch (TantoButton()) {
             case tanto::Button::X: input::PressAttack(kFinisherPressMs); break;
@@ -3454,7 +3692,7 @@ bool StartDive(uintptr_t target, const Hit* fallback, const char** why) {
     }
     // Outside the lock: the ask runs the game's plan and start, and its hooks.
     bool yes = false;
-    if (!AskDive(jin, target, g_dive.key, why, &yes)) {
+    if (!AskDive(jin, target, g_dive.key, why, &yes, &g_dive.yesReason, &g_dive.katanaMove)) {
         std::lock_guard guard(g_moveLock);
         g_move.Cancel();
         g_moving.store(false, std::memory_order_relaxed);
@@ -3877,7 +4115,8 @@ bool MushinStrikeHolds() {
 
 bool MushinStrikeBusy() {
     return MushinStrikeHolds() || g_lateHitAt.load(std::memory_order_relaxed) != 0 ||
-           g_diveFallback.load(std::memory_order_relaxed) != 0;
+           g_diveFallback.load(std::memory_order_relaxed) != 0 ||
+           g_ownDashBusy.load(std::memory_order_relaxed);
 }
 
 void NoteGameHit(uintptr_t target, uint32_t flags) {
@@ -3979,6 +4218,7 @@ void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPo
     std::lock_guard guard(g_lock);
     g_tick = model && world ? GetTickCount64() : 0;
     if (g_tick != 0) {
+        g_bladeHeldAt.store(g_tick, std::memory_order_relaxed);
         std::memcpy(g_model, model, sizeof(g_model));
         std::memcpy(g_world, world, sizeof(g_world));
     }
@@ -3988,6 +4228,23 @@ void SetTanto(const TantoFeed& feed) {
     std::lock_guard guard(g_tantoLock);
     g_tanto = feed;
     g_tantoTick = GetTickCount64();
+    g_tantoFedAt.store(g_tantoTick, std::memory_order_relaxed);
+    if (feed.held) {
+        g_tantoHeldAt.store(g_tantoTick, std::memory_order_relaxed);
+    }
+}
+
+RightHand RightHandNow() {
+    const uint64_t now = GetTickCount64();
+    const auto within = [now](const std::atomic<uint64_t>& at, uint64_t ms) {
+        const uint64_t t = at.load(std::memory_order_relaxed);
+        return t != 0 && now - t <= ms;
+    };
+    RightHand hand;
+    hand.posed = within(g_tantoFedAt, 1000);
+    hand.tanto = within(g_tantoHeldAt, 100);
+    hand.blade = within(g_bladeHeldAt, 100);
+    return hand;
 }
 
 void SetScabbard(const ScabbardFeed& feed) {
@@ -4368,10 +4625,10 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 g_dive.startedKey = g_jinMoveKey.load(std::memory_order_relaxed);
                 g_dive.startedAt = g_jinMoveTarget.load(std::memory_order_relaxed);
                 g_move.NoteStarted(now);
-                Log("%s: the dive STARTED %llu ms after its first ask (%d ask(s)): Jin's move "
-                    "%016llX at %llX%s",
+                Log("%s: the dive STARTED %llu ms after its first ask (%d ask(s), the game said "
+                    "yes to reason %d): Jin's move %016llX at %llX%s",
                     mushin::kName, static_cast<unsigned long long>(now - g_dive.firstAt),
-                    g_dive.asks, static_cast<unsigned long long>(g_dive.startedKey),
+                    g_dive.asks, g_dive.yesReason, static_cast<unsigned long long>(g_dive.startedKey),
                     static_cast<unsigned long long>(g_dive.startedAt),
                     g_dive.startedKey == mushin::kDiveMove ? " (the dash strike's own)"
                     : g_dive.startedAt == target            ? " (another move, at him)"
@@ -4464,8 +4721,14 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                     // The game refused the dive (nothing started): X now, the old way, with the
                     // same fallback hit (after the lock: StartMove takes it).
                     g_diveFallback.store(target, std::memory_order_relaxed);
-                    Log("%s: the dive: %s (%d ask(s), the game said %s): X instead", mushin::kName,
-                        why, g_dive.asks, g_dive.askedOk ? "yes" : "no");
+                    Log("%s: the dive: %s (%d ask(s), the game said %s; the katana's move was "
+                        "%016llX at the first): X instead (on an unaware enemy the press goes to "
+                        "the katana: the game's assassinations are the tanto's)",
+                        mushin::kName, why, g_dive.asks,
+                        g_dive.yesReason == mushin::kDiveReason        ? "yes to reason 123"
+                        : g_dive.yesReason == mushin::kDiveReasonDodge ? "yes to reason 117"
+                                                                       : "no to reasons 123 and 117",
+                        static_cast<unsigned long long>(g_dive.katanaMove));
                 } else if (started &&
                            (gamemove::IsMushin(g_move.kind()) ||
                             g_move.kind() == gamemove::Kind::KageKubi) &&
@@ -4525,9 +4788,11 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         g_jinMoves.load(std::memory_order_relaxed) == g_dive.moveTick) {
         const char* why = nullptr;
         bool yes = false;
-        if (AskDive(jin, g_dive.target, g_dive.key, &why, &yes)) {
+        int yesReason = 0;
+        if (AskDive(jin, g_dive.target, g_dive.key, &why, &yes, &yesReason)) {
             ++g_dive.asks;
             g_dive.askedOk = g_dive.askedOk || yes;
+            g_dive.yesReason = g_dive.yesReason ? g_dive.yesReason : yesReason;
         } else {
             g_dive.asks = mushin::kDiveMostAsks;  // no more: it fails as it is
             Log("%s: the dive could not be asked again: %s", mushin::kName, why ? why : "?");
@@ -4579,6 +4844,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     if (g_ready.load(std::memory_order_relaxed) && !g_failed.load()) {
         ChainDashStep(jin, ignore, dead, now);
     }
+    // Mushin's own dash (after bout 220): the pull, and the mod's hit as Jin arrives.
+    OwnDashStep(jin, ignore, dead, now);
     EndMushinDash(now);
     // Kage-Kubi (KageKubiGame.h): the blink to the pose job's target, then the game's cut.
     KageStep(jin, ignore, dead, now,

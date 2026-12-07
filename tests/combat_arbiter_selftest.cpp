@@ -452,6 +452,21 @@ void TestTrace() {
 
 }  // namespace
 
+// The game's own pair on Jin, by its cause (bout 220, 2026-12-06, 20:57:32 to :34: four block
+// pairs in 2 s while the mod held LB for game_parry.txt's block; the owner: "it kept trying to
+// lock me in this blocking animation").
+void TestGamePairCause() {
+    Check("cause: the mod's hold is the mod's LB, whatever the pad says",
+          CauseOfGamePair(true, 900) == GamePairCause::ModLb &&
+              CauseOfGamePair(false, 40) == GamePairCause::ModLb);
+    Check("cause: LB down with no hold of the mod's is the player's",
+          CauseOfGamePair(true, 0) == GamePairCause::PlayerLb);
+    Check("cause: LB up: the game's own guard", CauseOfGamePair(false, 0) == GamePairCause::NoLb);
+    Check("cause: the words name game_parry.txt for the mod's LB",
+          std::strstr(GamePairCauseName(GamePairCause::ModLb), "game_parry.txt") != nullptr &&
+              std::strstr(GamePairCauseName(GamePairCause::NoLb), "LB up") != nullptr);
+}
+
 int main() {
     TestGate();
     TestHand();
@@ -459,6 +474,7 @@ int main() {
     TestBody();
     TestLine();
     TestTrace();
+    TestGamePairCause();
     std::printf("combat arbiter: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

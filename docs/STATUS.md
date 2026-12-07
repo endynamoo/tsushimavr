@@ -41,6 +41,7 @@ item are in [CHANGELOG.md](../CHANGELOG.md) under [Unreleased].
 | `crunch_occupy.txt`: every place back under Mongol control | Built, not run | CRUNCH-OCCUPATION-RESEARCH.md "Built" |
 | Research: dynamic events (the systemic manager, roads, Jin buffs), the head, mask and helmet, enemy defend | Docs (static RE) | `DYNAMIC-EVENTS-RESEARCH.md` (branch `research/dynamic-events`), `HEAD-MASK-HELMET-RESEARCH.md` (branch `research/head-mask-helmet`), ENEMY-DEFEND.md |
 | Recordings: the sound of every audio device | In use (the session's recording setup) | [DEBUG-TOOLS.md](DEBUG-TOOLS.md) |
+| Recordings: only the game's sound (`process_audio.exe`, process loopback) | Built and tested without the game; not yet in a bout | [DEBUG-TOOLS.md](DEBUG-TOOLS.md) |
 
 The new switches, with their defaults: [DEBUG-TOOLS.md](DEBUG-TOOLS.md), "New switches
 (2026-12-06)".
@@ -117,9 +118,9 @@ runtimes are untested):
   (`open_hand.txt`).
 - **Real hits:** real swings of the katana damage enemies on foot, through the game's own
   damage system. Pokes, flicks and shaking do not. Off by default (`real_hits.txt`).
-- **Physical blocks:** put the blade across an enemy's attack. Up to 10 degrees from a right
-  angle to the attack is a perfect parry (with both hands), up to 25 a soft parry, and up to
-  45 a block. With one hand, the best is a soft parry. An attack that is met does no damage,
+- **Physical blocks:** put the blade across an enemy's attack. Up to 13 degrees from a right
+  angle to the attack is a perfect parry, up to 32.5 a soft parry, and up to 45 a block,
+  with one hand or both (2026-12-06: parries 30% easier, spears' reach 15% bigger). An attack that is met does no damage,
   with sparks, a push on the blade and a clash in the controllers. Off by default
   (`physical_blocks.txt`).
 - **The game's own blocks and parries** (`game_parry.txt`, approved in the headset on
@@ -131,6 +132,8 @@ runtimes are untested):
   and pole attacks can be dodged.
 - **Damage by hit** (`damage_by_hit.txt`): by how hard and where a swing or stab lands.
   Jin's own damage is halved, as real swings come more often.
+  Its base is the game's MeleeDamage, so it grows with the sword upgrades
+  (`damage_power.txt`, on without it: power and body part, the head and neck most).
 - **Finishers and executions** (`finishers.txt`): a swing that would kill becomes the game's
   finisher (X is pressed for it), not on a guarding enemy; a stab into a broken guard is the
   execution; any swing with X held for 0.9 s ends a downed enemy's suffering. The view holds

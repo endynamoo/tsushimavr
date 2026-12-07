@@ -1480,7 +1480,10 @@ All [static], from the pinned exe; nothing here has been seen in the game yet. U
   `+0x12754F0`, `+0x129E948`), and its first function the per-frame call (`+0xBAB900`,
   `+0xBB0D60`, `+0xBB10D0`). The mod walks list 0: the new entries at its end each frame,
   and 2048 more round and round, and keeps up to 32 ammo whose entry and vtable match.
-- Not known: the shooter. `+0x5A0` is not it (it is what it hit).
+- The shooter: `+0x5A0` (corrected 2026-12-06 night). The owner setter `+0xBAC540(ammo, who)`
+  keeps a counted handle to the thrower there; the bow's launch `+0x8734E0` calls it first with
+  the launcher's character, and the hit `+0xBAD500` hands it to the hit record as the
+  instigator (`+0x859E00` at `+0xBAD97C`). It is not what the ammo hit.
 - **Jin's own launch** (`+0x8734E0`, after bout 21). The new arrow starts at `+0x640`,
   which in bout 21 was the bow object's place (joint 639) to the centimetre, 7 cm from the
   left controller. The mod's two hooks there (`ArrowTurn`, `ArrowLaunch`) give it the
@@ -1845,6 +1848,94 @@ it can be thrown".
   in time") and was thrown anyway: the saved choice is what the game used. `+0x6D4` is
   probably not the quick-fire tool.
 
+## The smoke bomb made at a point (2026-12-06)
+
+All [static], from the pinned exe (capstone); not seen in the game yet. Used by
+`src/game/SmokeAtPoint.h` and `SmokeAtPointGame.cpp` for Kage-Kubi's smoke (docs/KAGE-KUBI.md),
+after its quick-fire throw logged `the game did NOT take the smoke bomb in 400 ms (its tool 0)`.
+A reviewer's notes on another mod named the spawn and its kinds; everything below was read again
+from our exe.
+
+- **The spawn** `+0xBABA70(ammo, const float matrix[16])` -> the ammo object or 0. `cmp ecx, 0x1E`
+  (kinds 0 to 30), the template looked up by `+0x659010` with the kind's id from a table of 31
+  at `+0x1274C00` (19, the smoke bomb: id 0x2A), the matrix copied with rows 0 to 2's w cleared
+  (`+0x1274570`) and row 3's w set to 1 (`+0x110D0D0`), the template placed there
+  (`+0x93B990`), an instance made (`+0x5A3AB0(template, 0)`), its object (`+0x9D4CA0`) kept only
+  when vtable `+0x20` returns 0x1D to 0x21 (else the instance is freed, `+0x9D6100`), detached
+  (`+0x849830(object, 0, 0xF)`: vtable `+0x30`, SetParent), and `+0x640` (the launch place) set
+  to its place. **Nothing launches it**: the byte `+0x678` stays 0, so the flight never runs and
+  it stays where it was made. Its only caller is `+0x986D90(?, ammo, entity)`, which spawns at an
+  entity's matrix (`+0x150..+0x180`, or `+0x93B370`) for the script native `+0xD0A740` (args:
+  `+8` the kind, `+0x10` the entity; it keeps a counted handle to the result).
+- **The classes' ids** (vtable `+0x20`, `mov eax, id; ret`): CAmmo 0x1D (`+0x813C10`), CBomb 0x1E
+  (`+0x813F70`), CMissile 0x1F (`+0x4E9120`), CGrenade 0x20 (`+0x791920`), CBullet 0x21
+  (`+0x813FC0`).
+- **The fuse.** PRIME's native `+0xCE6880` is `mov rax, rdx; xor r8d, r8d; lea rdx, [rcx+0x7B0];
+  movss xmm3, [rax]; jmp +0xBB0460`. `+0xBB0460(bomb, trigger, who, seconds)`: if `+0x846CE0(bomb)`
+  (`+0xDC` is -1, or `[+0xB8]+4` is the local byte: the bomb is this machine's), the trigger time
+  is `(clock / 1440 + seconds) * 1440 + 0.5` (the clock `[+0x149EDF4]`, clamped to an int), and
+  only if sooner than the old one it is written with `+4` = 0, `+0x80` = who (a counted handle)
+  and `+0x88` = 0. A trigger struct is reset by `+0xBA96F0` (time 0x7FFFFFFF, `+0xA0..+0xD0`
+  zero, `+0xE0` 0x100).
+- **Set off, launched or not.** CBomb's per-frame call `+0xBB0D60` (on the list entry, the bomb
+  at `-0x590`) copies a sooner pending trigger (`+0x8A0`) to `+0x7B0`, then, once the clock is past
+  `+0x7B0`, checks the water (`+0x634CD0`: the fizzle) and calls vtable `+0x210`: CGrenade's
+  `+0xBB2550` needs the started bit (`+0xE2 & 4`) and the bomb this machine's (or `+0xA30`), and
+  calls `+0xBB22F0` and the hit `+0xBAD500(bomb, bomb + 0x7B0)` (which needs the started bit too).
+  Nothing there looks at `+0x678`.
+- **Started.** The world's start `+0x592300(entity)` sets `+0xE2 |= 4` and calls vtable `+0x120`
+  (CGrenade's `+0xBB09E0`: `+0xBAB170`, then the entry `+0x590` is put on the update list), then
+  starts the children (`+0x2C8`). Whether a made instance is started on its own, and when, is what
+  the log's `started yes|not yet` and `NOT STARTED` will show.
+- **The owner** (Proj_SetOwner in some notes), `+0xBAC540`, writes `+0x5A0`, the thrower (see
+  "A gadget thrown from the hand" below); Kage-Kubi's made smoke bomb has none.
+  `+0x93B990` (Tpl_SetXform) is called by the spawn itself.
+- **Signatures:** `AmmoSpawn`, `BombPrimeNative`, `BombPrime`, `BombSetOff`, `EntityStart` in
+  [SIGNATURES.md](SIGNATURES.md); the mod checks the spawn's first 202 bytes and the native and
+  the fuse at their places (else finds each by its pattern) and reads the trigger's offset and the
+  clock from their code (`smoke_at_point_selftest` checks them against the pinned exe).
+
+## A gadget thrown from the hand (2026-12-06 night)
+
+All [static], build v1053.9.1110.1020 (capstone); not seen in the game yet. Used by
+`torso_gadgets.txt` (`src/game/SmokeAtPoint.h` "Thrown from the hand", `SmokeAtPointGame.cpp`
+`Throw`, `CameraProbe.cpp` `ThrowReleasedGadgets`). The owner: "All gadgets need to be dejanked
+and release/trigger when you let go of the grip button."
+
+- **Why it was late.** The old throw asked the game for the tool (the saved choice), waited up to
+  150 ms for `+0x6D4` to read it (it never did: 156 to 157 ms in every logged throw, "the game did
+  NOT take the tool in time"), pressed RB for 90 ms, and the game then played its quick-fire
+  throw, whose launch came 620 to 890 ms after RB (bout 103's nine smoke bombs). About 0.8 to
+  1.05 s from the let-go, the same for the kunai, the sticky and the smoke bomb.
+- **The game's own launch** `FIRE_AMMO` `+0x8734E0(launcher, ammo, target)`: the owner
+  (`+0xBAC540`), detach (`+0x849830`), `+0x640` = its place, the flight solved (`+0x872B60`, speed
+  `+0x650`), the velocity through vtable `+0x178`, the target (vtable `+0x220`), the arrival
+  (`+0xBAC620`), then `+0xBA9C40`, which calls vtable `+0x228` for an ammo of this machine
+  (`+0x846CE0`).
+- **The class launches** (vtable `+0x228`): CBullet's `+0xBAA290` (the kunai) and CBomb's
+  `+0xBB0730` (CGrenade's too: the smoke and the sticky bomb). For this machine's ammo neither
+  solves anything: CBomb's goes straight to the base launch `+0xBA9C70`, CBullet's through
+  `+0xBAA3D0` (its spin, vtable `+0x180`) to it. So a velocity set before stays. Only another
+  machine's ammo is solved to `+0x670` at `+0x780`, or given `+0x770`.
+- **The hit's damage.** The hit makes a hit record only when the byte `+0x5A8` is set
+  (`+0xBAD8CD`): the amount `+0x5C8` (`+0x859420`), `+0x5CC` (`+0x8593E0`), an attack definition
+  at `+0x5B0` when `+0x5B8` is not 0, and the instigator `+0x5A0`. The kunai's script sets it
+  through `+0xCE5CD0` -> `+0xBAC400`; the damage is Jin's KunaiDamage, hero stat 0x6C (the stat
+  names at `.data +0x17C57A0`: 0x69 KunaiClipSize, 0x6A KunaiCooldown, 0x6C KunaiDamage), the
+  float at `+0x4558`. `+0xCE5CC0` sets the drag `+0x740`, `+0x744`.
+- **The count.** `ADJUST_CRAFT_ITEM_COUNT`'s native `+0xCF84F0` calls the adjust
+  `+0x8E26C0(hero, kind, delta, reason, flag, spill)` (spill 1 by default: the horse's share
+  first). With spill 0 it is Jin's own count, through the setter `+0x52C970`, which posts the
+  count-changed event 0x7B that the HUD's counter reads.
+- **The direct throw**: the spawn `+0xBABA70` at the held gadget's place (its X along the hand's
+  line), the owner, the kunai's hit, the velocity (the hand's line at the game's own speed,
+  `+0x650` or `+0x780`, at least `torso_gadgets.txt`'s 8th number), the arrival 0, a bomb primed
+  where it lands (a backstop: a trigger of its own that comes sooner wins), then vtable `+0x228`.
+  Signatures: `AmmoSetOwner`, `CraftAdjust`, `BulletLaunch`, `BombLaunch` in SIGNATURES.md.
+- Not known: whether the world starts a made ammo by itself (the log's `started` and the
+  `gadget throw: the ammo N made ... started` line at 0.25 s), and whether a kunai's hit with no
+  attack definition does its damage.
+
 ## Open-world spawns (2026-12-02)
 
 All [static]; not seen in the game yet. Used by `more_enemies.txt`
@@ -2014,6 +2105,19 @@ of bouts 13 to 19 name no animal. Used by `animal_hits.txt` (`src/game/AnimalKin
   Jin's ability request is evaluated (`+0xB12630` -> `+0xB0EDD0`, script events 0x61/0x62,
   planner `+0xB0F630`). Replaying a captured info later crashed in the enemy AI
   (`+0xA43E5D`, a stale handle; bout 51).
+- **How a reason picks the move** [static, build v1053.9.1110.1020; bout 219]: the evaluator
+  `+0xB0EDD0(comp, thing, reason, {keys, n}*, u8, spec, int64, plan*)` bails if the thing is not
+  in comp `+0x40` (count `+0x48`), if thing `+0xE2` has bit 0x10, or if comp `+0x1CB8` or
+  `+0x1CC0` is set. Reason 123 (0x7B, `+0xB0F01D`): the keys straight from the thing's own moves
+  (`+0x872E00` on `[thing+0x28]`). Reason 122: the definition's `+0x3C0`, only with no current move.
+  Otherwise the moves that lead on from the thing's current one (`[thing+0x5E8]+0x30`): with keys
+  through `+0xB114C0` (groups: moves `+0x10`/`+0x18`, reasons `+0x20`/`+0x28`, script conditions
+  `+0x38`/`+0x40` checked by `+0xC879B0`); without keys reason 117 is refused (`+0xB0F07B`).
+  The button dispatcher `+0xB22530` (comp's carried things in turn, sorted by type at
+  `+0xB15280`) calls it for each button reason and, on a no, `+0xB15480` ("request failed") and
+  goes on with the press unused (`+0x5356B0` uses it only on a yes). The game's stealth kills
+  (`0F2E52D4...`) are on the thing of type 5 (no joint), which also has the end-suffering:
+  `docs/TANTO.md` "The game's assassinations".
 - **Solo reactions** [rec bout 52-53]: `+0x873320(gadget, {keys, n}*, 1, 0x75, 0, -1)` makes
   an enemy play an ability of his own weapon (rows `[gadget+0x28]+0x350`, 0xE0 each, count
   `+0x358`); only class 25 fired solo reactions (`+0xA7B0D0`) against X.
@@ -2119,6 +2223,51 @@ firing (`+0xA7DF39`). The game's melee hit adds its ability row's `+0x68` tag (`
 which `+0x8594A0` expands from the hit table (`[+0x34D81C0]+0x930`, also setting the amounts
 `+0xB0`/`+0xB8`); real hits had only the blade's tags. `enemy_defend.txt` adds it.
 
+## Enemy sidesteps: the AI movement controller's dodge (2026-12-06, static)
+
+For enemy_dodge.txt (`src/game/EnemyDodge.cpp`, `src/game/EnemySidestep.h`). The facts came from
+a clean-room spec of another mod's findings (facts only, no code); every address below was
+checked here against build v1053.9.1110.1020 with pefile and capstone, and the mod checks the
+same bytes and calls at startup ("dodge: sidestep: ... found" or "NOT as expected (name)").
+Not yet seen live.
+
+- **Why.** The old evades (the melee node's reaction rules, "Enemy evades" in EnemyDodge.h)
+  almost never played: in the ten game-folder logs of 2026-12-06 and bout 218, about 300
+  swings asked for one and 2 played ("evades (rule 0 ...)", one class-41 enemy). Nearly every
+  ask ended "his node had no reactions at all (its list was empty)".
+- **The controller.** `+0x88BF90` FindComponent(list, class) walks `list+0x50`, `+0x50`, ...
+  and returns the component whose vtable `+0x20` gives the class. The game calls it with
+  `[person+0x9C0]` and 0x21D in 25 places (e.g. `+0x691804`): the AI movement controller. Its
+  `+0x38` is the person, `+0x160` the movement asked for, `+0x168` when, `+0x170` ten action
+  slots (slot 0 the action the movement plays). Its functions are at `+0xB5xxxx`.
+- **The game's dodge step** is a step of class 10 and movement kind 7, built by `+0xA8DAD0`
+  (vtable `+0x122DF18`; `+0xB0` the movement, `+0xC0` a world direction, `+0xD0` a float and
+  `+0xE0` a vector the aim fills). Its start, slot 2, `+0xAA0250`, does:
+  1. `+0xB59050` MovementOfKind(ctrl, 7): from `[ctrl+0x38]+0x16C0`; 0 when he has none.
+  2. `+0xB5A320` Request(ctrl, movement, 1): stores it at `+0x160`, builds its actions into the
+     slots (`+0xB566C0`) and, unless the third argument is 1, starts them.
+  3. `+0xB5A790` Prepare(ctrl, 0): readies slot 0's action (`+0x9EF2E0` with a callback).
+  4. If the action's class (its vtable `+0x20`) is 0x13E or 0x13F: `+0xA2CCB0` Aim(action,
+     &way, &options (12 zero bytes), 0, &float, &vector). `+0xA2F010` takes `way` into his own
+     frame (rotation only, `andps` with the 16-byte-aligned vector) and scales its x and y by
+     the action definition's reach (`+0xE0` backward/left, `+0xF0` forward/right): a unit
+     world direction asks for the action's full reach that way.
+  5. `+0xB5A870` Start(ctrl): `+0x9EF590` on every slot's action, skipping those with flag
+     0x10 at action `+0x162`.
+  Another step (`+0xA9C9FF`, kind 0x16) does the same with `+0xB5A720` between 2 and 3.
+- **The pitfall** (the spec): his AI asks for its next movement (kind 20) about 15 ms later
+  through `+0xB5A320` (42 callers), and that replaces the dodge. The mod hooks `+0xB5A320`
+  and lets his AI's other requests wait while slot 0 is still the dodge's action, at most
+  1.5 s; held longer, the spec says, he can be left in a T-pose.
+- **The mod's checks:** the first bytes of the six functions, the dodge step's
+  `mov edx, 7` at `+0xAA02DC` and its class test at `+0xAA032B`, its five calls at
+  `+0xAA02E5`, `+0xAA0302`, `+0xAA030D`, `+0xAA0370`, `+0xAA0379`, and `+0x691815`'s call of
+  FindComponent with 0x21D. In the signature table: FindComponent, MovementOfKind,
+  MovementRequest, ActionAim, MovementStart and DodgeStepStart have patterns; MovementPrepare
+  has none (its body is not unique), so the call at `+0xAA030D` is its check.
+- **Not done:** the step turns him toward his target first (`+0xB514C0`, then `+0x6A00C0` and
+  `+0x93F5E0` with the yaw); the mod does not (he faces Jin already in a fight).
+
 ## Enemy awareness: the meter's fill (2026-12-05, static)
 
 Found for sneak.txt `notice` (docs/SNEAK.md, `src/game/SneakNotice.cpp`). Static only (pefile
@@ -2192,3 +2341,44 @@ Details and the mod's use: [MUSHIN.md](MUSHIN.md) "The wind".
   TriggerOn(owner, tag, effect, entity), `+0x5B9530` (stop or fade a handle). Effect IDs are
   64-bit, looked up in the library `[+0x20B6818]`. The game's update thread only (unlocked
   pools) [static, high]. No breath, wind-leaves or Ghost-stance ID is known yet.
+
+## An enemy plays one of his own reactions (2026-12-06, static, build v1053.9.1110.1020)
+
+The owner, that night: "That's exactly what we're trying to figure out right now, is how to
+get that block animation to play." The steps came from a written spec of another mod's
+findings; every address was read again in our exe and is checked at start
+(`EnemyReactionGame.cpp`, `tools/signature_targets.txt`). Nothing here touches Jin or makes a
+pair: the action is the enemy's alone.
+
+- **His half of an outcome**: `+0xB4ED70(set, code, attacker, person)`, the set at
+  `person +0x1720`; the entry's `+8` is the resource (Describe, `+0xB18C2E..+0xB18C58`; the
+  person is `r9`, read at `+0x3E84` for his class). Codes: 0 Damage, 2 Kill, 9 Blocked,
+  10 Reversed [static].
+- **An action of a resource**: StartActionByHash `+0x58D1D0(person, kind 0x3E9, hash, db)`
+  looks the hash up (`+0x9D4D70`), checks the resource's kind (`res +0x10`) is from 0x3E9 to the
+  last kind of 0x3E9's record (a table of 0xA0-byte records at `+0x17CC3CC`, filled at run time:
+  all 0 in the file), then tail-jumps to `+0x9EBC40(resource, person, 0)`, which makes the action
+  (`+0x8488A0`, `+0x846750`; null when the animator's `+0x660` has no `+0xEA` and the resource's
+  `+0x50` has entries). The mod makes the same kind check and calls `+0x9EBC40` [static].
+- **A sequence-driven action** (class `vtable +0x20` 0x13E or 0x13F, `+0xB0D767`) gets its
+  timing before the launch: `+0xA2E360(action, seq, 0)` copies it to `action +0x840`
+  (`+0xA1FE00`) and skips the sync group when `seq +0x458` is -1. Launch `+0x9EF590(action)`
+  (the game's pair start: `+0xB0D799`, `+0xB0D949`) [static].
+- **The sequence** (0x480): segments of 0xB0, count `+0x420` (1 to 6). `+0xA1FC20` inits it
+  (a leaf with no unwind entry: `+0x430`, `+0x438`, `+0x448`, `+0x450`, `+0x458`, `+0x468`,
+  `+0x470` to -1, the count 0). `+0xA22CC0(resource, mask, seq)` follows the resource's states
+  (`res +0x58` handles, `[i] -> state`, count `res +0x60`) from the last segment, choosing next
+  states the mask allows (`mask +0`: one byte per state), until 6 segments or an end state
+  (`state +0x120` bit 7). The game's own append (`+0xA23143..+0xA232C3`): `+0` the state,
+  weights at `+4` (1 for the first clip, 0 for the rest, count `+0x84`) only when `state +0xA0`
+  (its clips) is above 1, `+0x88` the time, `+0x8C` the int at `+0x10` of the resource's timing
+  entry (`res +0x150`, 0x20 each, count `+0x158`) or of the default entry `+0x34EF600`, `+0x90`
+  a rate of 1. The game's builder starts on the first state with a sync tag:
+  `+0xB3DAB0(state, 0x17, -1)` (`+0xA29C13`) [static].
+- **The mod's use**: `enemy_block_anim.txt` (on with no file): his guard stops a swing, no
+  stagger, break or paired deflect plays for it, Mushin is off, and he is idle (comp `+0x500`
+  and `+0x10B0` both -1): he plays his Blocked reaction. `kage_kill_anim.txt` (off with no
+  file): Kage-Kubi's cut plays his Kill reaction, and the mod's killing hit follows from the
+  Death step. Both untested in the headset: the `reaction:` lines say each step.
+- Not used: ActionStop `+0x849E30(action)` (the mod never makes an action it does not launch:
+  the sequence is built first).

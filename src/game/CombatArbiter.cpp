@@ -7,10 +7,12 @@
 
 #include "common/Log.h"
 #include "game/FakeAttack.h"
+#include "game/MushinGame.h"
 #include "game/RealHit.h"
 #include "game/RoomMove.h"
 #include "game/TorsoGadgets.h"
 #include "xr/HeadTracking.h"
+#include "xr/ViGEmGamepad.h"
 
 namespace tsv::arbiter {
 namespace {
@@ -30,6 +32,7 @@ bool g_followedOurs = false;   // that hold is a pair of ours (else the game's o
 std::atomic<int> g_owner{static_cast<int>(Owner::Player)};
 std::atomic<float> g_handSpeed{0.0f};
 std::atomic<uint64_t> g_brokeOutMs{0};  // the last break-out, 0 none since the last hold began
+std::atomic<bool> g_pairOurs{false};  // the hold followed now is a pair of ours
 std::atomic<bool> g_bowOnHand{false};
 std::atomic<uint64_t> g_bowTick{0};
 constexpr uint64_t kBowFreshMs = 200;  // the pose job's word on the bow, at most this old
@@ -103,6 +106,8 @@ Owner CurrentOwner() {
                : Owner::Player;
 }
 
+bool PairIsOurs() { return g_pairOurs.load(std::memory_order_relaxed); }
+
 bool BrokeOutLately() {
     const uint64_t at = g_brokeOutMs.load(std::memory_order_relaxed);
     return at != 0 && GetTickCount64() - at < kQuickBackMs;
@@ -146,6 +151,7 @@ void Update() {
     bool write = false;
     bool holdBegan = false;
     int holdOutcome = -1;
+    uintptr_t holdFoe = 0;
     float speed = 0.0f;
     {
         std::lock_guard lock(g_mutex);
@@ -161,6 +167,7 @@ void Update() {
             g_followedHold = g_body.holdStart();
             holdBegan = true;
             holdOutcome = pair.outcome;
+            holdFoe = view.foe;
             g_followedOurs = ours;
         }
         Follow(step, now);
@@ -176,11 +183,28 @@ void Update() {
         g_brokeOutMs.store(now, std::memory_order_relaxed);
     }
     if (holdBegan) {
-        Log("combat: body: %s (%d %s) holds Jin: %s for at most %llu ms",
+        g_pairOurs.store(ours, std::memory_order_relaxed);
+        char cause[320] = "";
+        if (!ours) {
+            // The game's own: what made it (CauseOfGamePair, bout 220).
+            const bool lbDown = input::LeftShoulderDown();
+            const unsigned long long held = input::LeftShoulderHoldLeft();
+            const unsigned long long pressed = input::LastGuardPress();
+            std::snprintf(cause, sizeof(cause),
+                          "; cause: %llX's attack met Jin's guard, %s (%llu ms of the mod's hold "
+                          "left; LB or B last pressed %lld ms ago)%s",
+                          static_cast<unsigned long long>(holdFoe),
+                          GamePairCauseName(CauseOfGamePair(lbDown, held)), held,
+                          pressed ? static_cast<long long>(now - pressed) : -1LL,
+                          mushin::Active() ? "; IN MUSHIN'S FOCUS, where no game animation "
+                                             "should take his body"
+                                           : "");
+        }
+        Log("combat: body: %s (%d %s) holds Jin: %s for at most %llu ms%s",
             g_followedOurs ? "a pair of ours" : "the game's own pair (an enemy's attack at him)",
             holdOutcome, OutcomeName(holdOutcome),
             GivesBody(holdOutcome) ? "the game has his body" : "his body stays the player's",
-            static_cast<unsigned long long>(kPairHoldMs));
+            static_cast<unsigned long long>(kPairHoldMs), cause);
     }
     int endedPairs = 0;
     if (step.endPair && g_followedOurs) {

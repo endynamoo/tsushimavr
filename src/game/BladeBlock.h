@@ -4,8 +4,11 @@
 // tested on its own (block_selftest).
 //
 // The player's rule is how far the blade is from a right angle to the attack, which is the
-// way the enemy's blade moves there: up to 10 degrees is a perfect parry (with both hands),
-// up to 25 a soft one, and up to 45 a block. If it hardly moves, it is the angle between the
+// way the enemy's blade moves there: up to 13 degrees is a perfect parry, up to 32.5 a soft
+// one, and up to 45 a block. One hand or both hands parry alike (owner, 2026-12-06: "for
+// maximum fun"); the parry windows are 30% easier than before (10 and 25 degrees, swings of
+// 1200 and 2400 cm/s, a 45 degree turn, 35 degrees off), and a pole's (spear, naginata)
+// reach to meet the blade is 15% bigger. If it hardly moves, it is the angle between the
 // two blades.
 // The left hand never steers the blade: it only counts as the second hand.
 
@@ -15,10 +18,12 @@ namespace tsv::blade {
 
 enum class Guard { None, Block, Soft, Perfect };
 
-inline constexpr float kPerfect = 10.0f;  // degrees from a right angle
-inline constexpr float kSoft = 25.0f;
+inline constexpr float kEasier = 1.3f;  // the parry windows, 30% wider (2026-12-06)
+inline constexpr float kPerfect = 10.0f * kEasier;  // degrees from a right angle
+inline constexpr float kSoft = 25.0f * kEasier;
 inline constexpr float kBlock = 45.0f;
 inline constexpr float kNear = 60.0f;     // cm between the blades: they meet
+inline constexpr float kPoleReach = 1.15f;  // a pole's thrust meets the blade 15% further out
 inline constexpr float kMoving = 100.0f;  // cm/s of the enemy's blade there
 inline constexpr double kRecent = 0.25;   // s before the hit that count
 
@@ -33,37 +38,35 @@ inline const char* Name(Guard guard) {
                                    : "none";
 }
 
-// `off` is in degrees from a right angle. With one hand, the best is a soft parry.
-inline Guard Classify(float off, bool twoHands) {
+// `off` is in degrees from a right angle. One hand or both: either can parry perfectly.
+inline Guard Classify(float off, bool /*twoHands*/) {
     if (!(off >= 0.0f && off <= kBlock)) {  // not a number, too
         return Guard::None;
     }
     if (off > kSoft) {
         return Guard::Block;
     }
-    return off <= kPerfect && twoHands ? Guard::Perfect : Guard::Soft;
+    return off <= kPerfect ? Guard::Perfect : Guard::Soft;
 }
 
 // The game's parry (game_parry.txt): what a met attack becomes, by how fast the player's
 // blade swings into it (cm/s of its tip round its hilt, its fastest just now: a push does
 // not count) as well as its angle. Holding the blade
-// still is a block; a quick swing a soft parry; a fast one, with both hands and near a right
-// angle, a perfect parry. Fast is a firm strike, not one that would hurt the hand.
-inline constexpr float kSoftSwing = 1200.0f;
-inline constexpr float kPerfectSwing = 2400.0f;
+// still is a block; a quick swing a soft parry; a fast one near a right angle a perfect
+// parry, with one hand or both. Fast is a firm strike, not one that would hurt the hand.
+// 30% easier since 2026-12-06: 30% slower swings, and a 30% smaller turn.
+inline constexpr float kSoftSwing = 1200.0f * (2.0f - kEasier);  // 840
+inline constexpr float kPerfectSwing = 2400.0f * (2.0f - kEasier);  // 1680
 
 // A perfect parry also needs the blade to turn this much (degrees) in the swing: the wrist
 // turns into it, so holding still and pushing does not count.
-inline constexpr float kPerfectTurn = 45.0f;
-inline constexpr float kPerfectOff = 35.0f;  // degrees from a right angle, at most
+inline constexpr float kPerfectTurn = 45.0f * (2.0f - kEasier);  // 31.5
+inline constexpr float kPerfectOff = 35.0f * kEasier;  // degrees from a right angle, at most
 
-inline Guard ClassifySwing(float off, float swing, bool twoHands, float soft = kSoftSwing,
+inline Guard ClassifySwing(float off, float swing, bool /*twoHands*/, float soft = kSoftSwing,
                            float perfect = kPerfectSwing, float turned = 180.0f) {
     if (!(off >= 0.0f && off <= kBlock) || !(swing >= 0.0f)) {
         return Guard::None;
-    }
-    if (!twoHands) {
-        return Guard::Block;  // a parry takes both hands
     }
     if (swing >= perfect && off <= kPerfectOff && turned >= kPerfectTurn) {
         return Guard::Perfect;
@@ -294,7 +297,7 @@ inline float PointToBlade(const float p[3], const float b0[3], const float b1[3]
 // Whether to use the point's: its blades' lines are close enough to meet, and the point
 // is coming.
 inline bool ThrustTiming(float linesApart, float pointEta) {
-    return std::isfinite(linesApart) && linesApart <= kNear && std::isfinite(pointEta) &&
+    return std::isfinite(linesApart) && linesApart <= kNear * kPoleReach && std::isfinite(pointEta) &&
            pointEta < Approach::kNever;
 }
 
@@ -345,12 +348,12 @@ public:
     }
 
     // Where the angle was best in that time, of the places near enough to meet.
-    Crossing Best(double now) const {
+    Crossing Best(double now, float reach = 1.0f) const {
         Crossing best;
         for (int i = 0; i < count_; ++i) {
             const int at = (next_ - i + kSamples) % kSamples;
             const double age = now - time_[at];
-            if (age >= 0.0 && age <= kRecent && crossing_[at].distance <= kNear &&
+            if (age >= 0.0 && age <= kRecent && crossing_[at].distance <= kNear * reach &&
                 crossing_[at].off < best.off) {
                 best = crossing_[at];
             }
@@ -397,16 +400,18 @@ private:
 
 // What the player's blade makes of an attack now. If the angle is wrong where they were
 // nearest, but was right just before, that is a block. It is never a parry.
-inline Guard Meet(const Recent& recent, double now, bool twoHands, Crossing* at) {
+// `reach`: kPoleReach for a pole, so its thrust meets the blade further out.
+inline Guard Meet(const Recent& recent, double now, bool twoHands, Crossing* at,
+                  float reach = 1.0f) {
     *at = recent.Nearest(now);
-    if (!(at->distance <= kNear)) {
+    if (!(at->distance <= kNear * reach)) {
         return Guard::None;
     }
     const Guard guard = Classify(at->off, twoHands);
     if (guard != Guard::None) {
         return guard;
     }
-    const Crossing best = recent.Best(now);
+    const Crossing best = recent.Best(now, reach);
     if (Classify(best.off, twoHands) == Guard::None) {
         return Guard::None;
     }

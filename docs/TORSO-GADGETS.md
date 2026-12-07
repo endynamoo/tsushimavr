@@ -456,3 +456,43 @@ model on his body must not render and must not be grabbable, until he gets more"
 **Headset check.** Throw every kunai (or sticky or smoke bomb) until none are left: the one on
 the forearm disappears with the last throw and a grip there does nothing of the gadgets'.
 Pick up or buy more: it is back. The log has the lines above, with `the same dword`.
+
+## 12. Let go and it flies (2026-12-06 night)
+
+The owner: "All gadgets need to be dejanked and release/trigger when you let go of the grip
+button. Right now it happens very delayed for all gadgets, we gotta speed it up."
+
+**Why it was late** (the logs b181, live2 and 2026-12-06 00:39, and bout 103): the let-go was seen
+at once, then the mod asked the game for the tool and waited for it to take it. It never did
+(`+0x6D4` is not the quick-fire tool), so every throw waited the whole 150 ms: `RB pressed for
+the kunai's throw after 156 ms: the game did NOT take the tool in time`, four times of four. RB
+was then held for 90 ms, and the game played its own quick-fire throw, which launched the ammo
+620 to 890 ms after RB. About 0.8 to 1.05 s in all, the same for the kunai, the sticky bomb and
+the smoke bomb (the black powder bomb, the firecracker and the rest are not on him yet).
+
+**Now** (RE-NOTES.md "A gadget thrown from the hand"): the let-go fast enough to throw is made at
+the hand on the game's next frame, with no tool asked for and no RB. The game's own ammo is made
+where the held gadget was drawn, Jin is made its owner (its hits are his), the kunai gets his
+KunaiDamage, and it is launched along the hand's line at the game's own speed (at least the 8th
+number, 14 m/s). A bomb is also primed to go off where it first comes down (the sticky a second
+later), in case the made bomb has no trigger of its own. Its count goes down through the game's
+own adjust, so the HUD's counter follows. The player's quick-fire choice is never touched.
+If the game's code is not found, or the game makes nothing, it is thrown the old way. The 10th
+number of `torso_gadgets.txt` at 0 also keeps the old way.
+
+**Log:** at the start `gadget throw: the ammo's owner setter found +0xBAC540 ... a gadget let go
+is made at the hand on the game's next frame`, and `gadget throw: the game's count adjust found`.
+Each throw: `gadgets: kunai let go at N m/s by RG, ...: made at the hand on the game's next frame`
+and `gadget: kunai released at grip-up +N ms, velocity (x, y, z) cm/s = N m/s along the hand
+(...): CBullet <address>, owner Jin (+0x5A0), its hit Jin's KunaiDamage N; launched yes, started
+yes; kunai 5 -> 4 (the game's adjust: the HUD follows)`. A quarter second later `gadget throw: the
+ammo 18 made 250 ms ago ...: waiting|GONE ...; started yes`. When it cannot: `gadget: ... NOT made
+at the hand (why): thrown the old way`.
+
+**Headset check.** Throw each of the kunai, the sticky bomb and the smoke bomb at an enemy.
+- It should leave the hand as the grip opens; `+N ms` should be under 30.
+- It flies where the hand threw it. The counter on the HUD goes down by one each throw.
+- A kunai that hits an enemy hurts him. A sticky bomb sticks and goes off; a smoke bomb smokes
+  where it lands.
+- Look for `launched NO`, `started not yet` in the 0.25 s line, `owner NOT Jin` or `its hit NOT
+  set`: each says which part did not take.

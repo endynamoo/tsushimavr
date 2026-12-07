@@ -53,6 +53,10 @@ unsigned long long LastDpadDownPress();
 // last down for the game, the player's or the mod's (GetTickCount64), or 0. The crouch keeper
 // (game/Sneak.h) leaves alone a crouch one of them ended.
 unsigned long long LastStandButton();
+// When B (the game's crouch toggle out of a fight) last went down for the game, the player's or
+// the mod's (GetTickCount64), or 0. The crouch keeper puts back only a crouch a B began (bout
+// 218: a sprint's dip of his hips is no crouch; game/Sneak.h).
+unsigned long long LastCrouchButton();
 // Whether that press was B (a dodge), not LB.
 bool LastGuardWasDodge();
 // Whether LB is down for the game now: the player's, or a hold of the mod's (also one asked

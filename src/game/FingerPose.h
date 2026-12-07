@@ -340,6 +340,16 @@ inline constexpr float kOpen[kFingers][3] = {
     {15.0f * kDegree, 26.0f * kDegree, 11.0f * kDegree},
     {14.0f * kDegree, 5.0f * kDegree, 12.0f * kDegree}};
 
+// A closed fist (the owner, 2026-12-06: "close your hands if you grip and hold the trigger
+// with no weapons in either hand"): each finger near its most bend (kMostBend), the little
+// finger the most; the thumb folded over the index and middle.
+inline constexpr float kFist[kFingers][3] = {
+    {76.0f * kDegree, 92.0f * kDegree, 58.0f * kDegree},
+    {78.0f * kDegree, 94.0f * kDegree, 60.0f * kDegree},
+    {80.0f * kDegree, 95.0f * kDegree, 61.0f * kDegree},
+    {80.0f * kDegree, 96.0f * kDegree, 62.0f * kDegree},
+    {26.0f * kDegree, 32.0f * kDegree, 38.0f * kDegree}};
+
 // From as it is (amount 0) to open (1).
 inline void OpenTurns(const Finger& finger, int index, float amount, float out[3]) {
     const float share = amount > 0.0f ? std::fmin(1.0f, amount) : 0.0f;  // not NAN
@@ -520,9 +530,13 @@ private:
 // Poses a hand's fingers: the game's pose, the open hand (`open`, 0 to 1), and each grip
 // (`grip`, 0 to 1). The grips come before the open hand. Those of the other hand are
 // left out. Changes nothing with all of them at 0, and returns whether it changed any.
-// `thumb` is for the scabbard (see ScabbardThumb).
+// `thumb` is for the scabbard (see ScabbardThumb). `fist` (0 to 1) closes the hand into a
+// fist (kFist), under the grips and over the open hand. `pointing`: the index finger and the
+// thumb stay as they were, open (the grip alone, the owner, 2026-12-06: "the index finger is
+// pointed out and the thumb pointed up ... in their previous state").
+inline constexpr bool kPointing[kFingers] = {true, false, false, false, true};
 inline bool PoseHand(float* joints, int side, float open, const float grip[kGripCount],
-                     float thumb = 0.0f) {
+                     float thumb = 0.0f, float fist = 0.0f, bool pointing = false) {
     GripPose poses[kGripCount];
     std::memcpy(poses, kGripPoses, sizeof(poses));
     ScabbardThumb(thumb, &poses[kLeftScabbard]);
@@ -537,8 +551,10 @@ inline bool PoseHand(float* joints, int side, float open, const float grip[kGrip
         one /= std::fmax(1.0f, all);
     }
     all = std::fmin(1.0f, all);
-    const float opened = (open > 0.0f ? std::fmin(1.0f, open) : 0.0f) * (1.0f - all);
-    if (!(all > 0.0f) && !(opened > 0.0f)) {
+    const float fisted = (fist > 0.0f ? std::fmin(1.0f, fist) : 0.0f) * (1.0f - all);
+    const float opened =
+        (open > 0.0f ? std::fmin(1.0f, open) : 0.0f) * (1.0f - all) * (1.0f - fisted);
+    if (!(all > 0.0f) && !(opened > 0.0f) && !(fisted > 0.0f)) {
         return false;
     }
     bool changed = false;
@@ -549,7 +565,9 @@ inline bool PoseHand(float* joints, int side, float open, const float grip[kGrip
         }
         float turn[3];
         for (int k = 0; k < 3; ++k) {
-            turn[k] = (kOpen[i][k] - finger.bend[k]) * opened;
+            const bool stays = pointing && kPointing[i];
+            turn[k] = (kOpen[i][k] - finger.bend[k]) * (opened + (stays ? fisted : 0.0f)) +
+                      (kFist[i][k] - finger.bend[k]) * (stays ? 0.0f : fisted);
             for (int g = 0; g < kGripCount; ++g) {
                 if (i != kThumb || k > 0 || !poses[g].base) {
                     turn[k] += (poses[g].bend[i][k] * kDegree - finger.bend[k]) * share[g];

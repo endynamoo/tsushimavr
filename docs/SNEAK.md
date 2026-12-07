@@ -43,7 +43,11 @@ root standing or walking, 68 to 71 in the crouch, 24 to 34 in a roll.
   only if it was the keeper that crouched him (a crouch of the player's own B stays).
 - **A crouch that ends with no button is put back.** If his crouch ends and no button that
   may stand him up (A, B, X, Y, LB, RB, L3, LT, RT, the player's or the mod's) was down in the
-  0.8 s before, one B 0.25 s later. Nothing the player asked for stood him up.
+  0.8 s before, one B 0.25 s later. Nothing the player asked for stood him up. Only a crouch
+  that a B began (read within 1 s of a B, the player's or the keeper's): bout 218 (2026-12-06,
+  the owner: "I was trying to walk and it looked like Jin started dodging or crouching and
+  sliding") had seven such B presses at a run, six of them after a sprint's dip of his hips
+  (73 to 80 cm after L3), a landing or his getting up, none of which is the game's crouch.
 - **Never** in a fight (the game's fight flag: B is the dodge there), off his feet (riding, in
   the air, in a finisher, the mod without control), in a scripted shot or for 2 s after one, or
   within 0.8 s of a button. At most one B a second; after 3 presses that did not crouch him it

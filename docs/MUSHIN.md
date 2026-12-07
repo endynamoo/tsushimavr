@@ -33,10 +33,13 @@ constant (`mushin::kName` in `src/game/Mushin.h`), so a rename is one line for t
 2. **Draw and cut.** Drawing the katana in the focus is the point. The first draw-cut (the drawn
    blade in the right hand, the wrist over 300 cm/s, as the standoff's draw-cut) is the **Mushin
    strike**: the nearest living enemy within `reach` (8 m) and 45 degrees of the head's heading
-   is the target. X goes to the game aimed at him (his `+0x530` attack target), Jin is handed to
-   the game's move (`GameMove.h Kind::Mushin`, the finisher's hand-over), and the two are pulled
-   together (`CombatPace.h Pull`, up to 6 m/s): **the dash**. If the blade touches an enemy first
-   (or nobody was in front for the dash), that hit is the strike instead, on him.
+   is the target. Since bout 220 the mod pulls Jin to him and makes its own hit as he arrives,
+   with no game animation (below, "No game animation in the focus"); until then X went to the
+   game aimed at him (his `+0x530` attack target), Jin was handed to the game's move
+   (`GameMove.h Kind::Mushin`, the finisher's hand-over), and the two were pulled together
+   (`CombatPace.h Pull`, up to 6 m/s): **the dash** (`strike dive|x` still does). If the blade
+   touches an enemy first (or nobody was in front for the dash), that hit is the strike instead,
+   on him.
 3. **It always lands.** His health is lowered just before X so that X's own hit does `damage`
    (6) times the weapon's (a kill for a basic enemy: a katana's 25 times 6 is 150). If X does
    not land, the mod's own hit is made (from the blade's ray, or for the dash a ray from Jin's
@@ -53,6 +56,55 @@ constant (`mushin::kName` in `src/game/Mushin.h`), so a rename is one line for t
    a light buzz and no focus. Resolve is Jin `+0x43A4` (found statically on 2026-12-06, below;
    not seen in the game yet), used when the game's code matched at the start. In a standoff, and
    while `infinite_resolve.txt` keeps Resolve full, it is free; `resolve 0` makes it free too.
+
+## No game animation in the focus (after bout 220, UNTESTED IN GAME)
+
+Branch `fix/mushin-no-anim`. The owner after bout 220 (2026-12-06): "When I was using the
+skill, it worked good, but the moment I went to attack the enemy, it kept trying to lock me in
+this blocking animation. So I think it's better if we just don't have animations and are just
+able to keep slicing through the enemy without getting locked into an animation or a finisher."
+
+**What locked Jin.** In Mushin (20:58:17 to :33) every strike went to the game: the dive was
+asked and refused, then X aimed at him, and the game's move held Jin 1.3 to 1.9 s a strike
+(`finisher: START, the game has his body` ... `END`); each real swing in it was `the game's move
+is playing: no hit`. Before Mushin (20:57:32 to :34) four `the game's own pair (an enemy's attack
+at him) (9 Blocked)` held him 266 to 421 ms each: a dual swordsman's combo met while the mod held
+LB for the game (`game_parry.txt`: the blade's block holds LB 1.6 s, `BlockHit.cpp kHoldMs`), so
+each attack was the game's block and its paired reaction. Not our real hits and no pair of ours
+(the `finisher: START ... (a pair of ours)` label was wrong for those; it now names the game's own).
+
+**Now, in the focus** (`strike own`, the default; `Mushin.h RouteStrike`): no game move (no dive,
+no X), no finisher, no end of a downed enemy's suffering, no killing swing handed to the game, no
+paired reaction (no deflect, no `pair_react.txt` block, and no LB pressed for the game: the
+blade's blocks are the mod's own, and an LB hold of the mod's is let go as the focus begins).
+- **The blade's strike** and every swing that connects is the mod's own hit, through his guard,
+  on every enemy the blade passes through (a stab stays in the first, `SecondTarget.h`), at
+  `MushinHitAmount`: `damage` times the weapon's (the strike's, 150 for a katana at 6) or
+  `damage` times the swing's own if that is more; a kill whenever it suffices.
+- **The draw-cut's dash** is the mod moving Jin: he alone is pulled to the enemy
+  (`roommove::SetDash`, the standoff chain's `DashPull`, the ground lift as before), his body
+  the player's, and the mod's hit is made as they are 1.6 m apart, or at 0.45 s at the latest
+  (`StepOwnDash`); the pull lets go at the hit (missed at 0.65 s if nothing could be hit).
+  `nodash` leaves it out (then the blade's own hit is the strike).
+- Kept: the slowed world, Jin's real speed and momentum, the wind, the chain (re-armed 0.4 s
+  after the hit), enemies' own hit reactions.
+- `strike dive` / `strike x` bring the game's move back for the strike, as before.
+
+**Outside Mushin** nothing changes; the game's own pairs are logged with their cause
+(`CombatArbiter.h CauseOfGamePair`).
+
+**Log.** `Mushin: mushin.txt: the strike is the mod's own hit (no game move): ...`, `Mushin:
+STRIKE (the draw-cut's dash) on X, D m away: the mod's own dash ... Jin keeps his body`, `Mushin:
+STRIKE on X as he arrived N ms after the draw-cut (...): the mod's own hit, Jin keeps his body:
+150.0 damage ...`, `Mushin: STRIKE (the blade's own hit) on X: the mod's own hit, Jin keeps his
+body ...`, `damage: Mushin's focus: N (was M; at least 6.0 times the weapon's 25)`, `parry: in
+Mushin's focus no LB for the game against X ...`, `Mushin: the mod's LB for the game let go`,
+`combat: body: the game's own pair ... ; cause: X's attack met Jin's guard, LB down for the game
+from the mod's held LB (game_parry.txt ...)` (with `IN MUSHIN'S FOCUS` if one ever happens there).
+
+**To check in the headset:** no `finisher: START` and no `combat: body:` line between `Mushin:
+BEGINS` and `ENDS`; does the dash look right without the game's run (if it slides badly,
+`nodash` in `mushin.txt`); does every connecting swing kill a basic enemy.
 
 ## The dive strike and a smooth chain (after bouts 210 and 212, UNTESTED IN GAME)
 
@@ -101,6 +153,29 @@ own each frame (18 times in 120 ms in bout 71). A new move of Jin's (`HitLog.cpp
 always on now) is its start. If nothing started 300 ms after the ask, X goes on him as before,
 with the same fallback hit (`Mushin: the dive: its ask started nothing ...: X instead`). With LB
 down (Jin in his guard) the strike is X at once (it lets go of LB first).
+
+**Asked by its key, reason 123 (bout 219, UNTESTED IN GAME).** The owner after bout 219: "it
+should just slash through the enemy and do a dive strike. If we don't have a dive strike, then we
+don't have the skill." The game said no to every one of the mod's asks with reason 117: 66 of 66
+in the logs of bouts 213 to 219, so every strike was X, and X on an unaware enemy was the game's
+assassination, which stopped Jin dead. Why [static, build v1053.9.1110.1020; confidence high on
+the branch, medium that the dive's own conditions pass outside a perfect dodge]: with a reason
+other than 122 and 123, the evaluator (`+0xB0EDD0`) looks for the key only among the moves that
+lead on from the katana's current move (`[katana+0x5E8]+0x30`, through `+0xB114C0`), in a group
+whose reasons hold the one asked and whose script conditions pass (`+0xC879B0`): the perfect
+dodge's window. With reason 123 (`+0xB0F01D: cmp reason, 0x7B`) it takes the key straight from
+the katana's own moves (`+0x872E00`), whatever he is doing, and checks only the move's own
+conditions. The game asks so itself (`00006F0921F7FEBD`, answered yes from three different current
+moves in bouts 69 to 108). So each ask is now reason 123, then 117 if the game says no to it
+(`Mushin.h kDiveReason`, `kDiveReasonDodge`); the retries and X behind them are as before, and X
+is never the game's assassination any more (`docs/TANTO.md` "The game's assassinations": the
+press goes on to the katana's own X). Log: `Mushin: STRIKE ... the game's DIVE (its dash strike
+C35806AF2D079700 asked at him, reasons 123 then 117, the katana's move K: the game said yes to
+reason 123 | yes to reason 117 | no to both ...)`, `Mushin: the dive STARTED N ms after its first
+ask (A ask(s), the game said yes to reason 123): Jin's move 9D0BD26E2ABECFEF at X (the dash
+strike's own)`, or `Mushin: the dive: its ask started nothing ... (the game said no to reasons
+123 and 117; the katana's move was K at the first): X instead`. K (the katana's current move) is
+what to look at if both are refused.
 
 **A landed strike counts.** The damage step's hook (`HitLog.cpp OnDamage`, always on) tells
 realhit of every hit by Jin; the game's own (not the mod's, which carry flag `0x10000000`) on
@@ -280,8 +355,99 @@ MushinStrike`, and each chain strike in `ChainDashHit`).
   counts too). **A placeholder:** a sharp double pulse and `Mushin: effect: LIGHTNING on X
   (dash strike N, ...)`; a miss logs `lightning rolled r, not under c`. The game has a storm's
   `LightningStrikeChance` (a weather field) and `Thunder`, but no way to call a strike on a
-  place is found. Next step: find the weather's lightning spawn (the code that reads
-  `LightningStrikeChance`) and its position argument.
+  place is found. The storm (below) brings lightning of its own all through the focus.
+
+## The storm (`mushin.txt`'s `storm` and `bolts` words, UNTESTED IN GAME)
+
+The owner (2026-12-06): "When mushin activates make it cloudy and stormy, and make lightning
+strikes hit very close to where all the action is. And then once the sword gets put back in, or
+it gets disabled, everything goes back to normal."
+
+- **As the focus begins** (beside the wind's burst): the sky closes over 1 s (`storm rise`).
+  The game's own clouds thicken to full cover and race (25 m/s), the sun, the sky and the
+  ambient light dim, a haze comes in, the colours go grey, and the world turns wet: the
+  ground, the walls, the characters, puddles with rain ripples. And the game's own weather is
+  asked for **Thunder** (its rain and its storm, if the place has one; `storm rain off`: not
+  asked), below.
+- **While it lasts:** lightning near the action every 1 to 3 real seconds (`bolts every`; the
+  slowed world does not slow it). Each strike lands 1.5 to 4.5 m beside one of the enemies
+  within 15 m of Jin (`bolts near`), or round Jin on a ring when none is near, and **never
+  within 4 m of Jin** (`bolts clear`; a place too close is pushed out). The first comes as the
+  sky is closed (0.6 of the way). A strike is the game's light: a double flash of the sky, the
+  clouds and the ambient light over 0.4 s, and a rumble in both hands (0.6 at 4 m, 0.2 at 15 m).
+  With `bolts effect <hex>`, the game's particle effect of that ID is played at its place too.
+- **As the focus ends** (sheathed, kicked off, the timer, the strike over): the game's weather
+  comes back over 2.5 s (`storm ease`). **At once** (0.4 s) for a cutscene, a menu, Jin's
+  death, a standoff or mushin.txt removed. If the focus ever goes without its end (stale for
+  0.6 s), the storm eases out by itself.
+- **The restore is exact by construction.** The storm is written into the environment's
+  blended set right after the game's blend copies it (the steady hook, as the wind): the game
+  copies its own values again every blend, and the storm writes nothing once its weight is 0.
+  Nothing is saved or put back; whatever the game's weather did meanwhile (a scripted change,
+  the time of day) is what returns. `mushin_storm_selftest` checks the set byte for byte.
+
+**How it was found [static, build v1053.9.1110.1020].** The weather the player sees is the
+environment's 353 blended parameters (SteadyRender.h; their names at `+0x181E2D0`, the exe's
+defaults at `+0x181F9F0` and its notes beside them). The storm's: `CLOUD_DENSITY` (244, "full
+coverage happens around 0.62"; to at least 0.8), `CLOUD_BREAK_DENSITY_BIAS` (251, closes the
+sun's gap; at least 0.5), `CLOUD_OPACITY` (256, x2), `CLOUD_SPEED` (243, cm/s; at least 2500),
+`CLOUD_BRIGHTNESS` (157, x0.35), `SKY_BRIGHTNESS` (8, x0.5), `SCALE_DIRECTIONAL_LIGHT_BRIGHTNESS`
+(6, x0.3), `AMBIENT_LIGHT_BRIGHTNESS` (7, x0.7), `VOLFOG_SCATTERING` (9, +2 log units),
+`DESATURATION` (37, at least 0.25) and the wetness: `WETNESS` (47), `_WALL` (48), `_PUDDLE`
+(49, 0.7), `_STREAK` (50), `_RIPPLES` (51), `WETNESS_CHARACTER` (156, 0.8). A storm only darkens
+and wets: a game sky already darker or wetter keeps its own. The flash multiplies the sky (x6 at
+its peak), the clouds (x10) and the ambient light (x3.5).
+
+**Checked at the start:** each parameter by its name in the exe's own table (`Mushin: storm:
+found all 16 of the weather's parameters by name ...`, or `N of 16 ... NOT found: NAME(id)`; a
+missing one is left out, none found means no storm), each entry's number and type (a Float) at
+every blend, and the particle spawn's 16 bytes (`+0x5B5C70`, MushinWind.h) before any effect.
+
+**The game's Thunder [static; a research agent's reading, the bytes and callers checked
+again].** The rain's particles and the storm's own bolts belong to the weather maker
+(`CWeatherMaker`, its kinds in its names' order: `Clear` 0, `Fog` 1, `Fog_Heavy` 2, `SunBreak` 3,
+`Overcast` 4, `Precipitation` 5, `Precipitation_Heavy` 6, `Thunder` 7). `SET_WEATHER` is script
+only (docs/MAIN-MENU.md), but the maker takes requests from code: one maker, its pointer at
+`[+0x34D7A80]` (its constructor `+0x7FD350` stores it at `+0x7FD5A0`); `+0x800490
+Add(maker, priority, kind, blend, mode, Tag**)` returns a request id (-1: full, 8 at most) and
+`+0x7FF6F0 Remove(maker, id)` takes it away; the highest priority wins (the game's own callers
+ask 1 or 2). The storm asks **Thunder at priority 100, blended, mode 2** on the game's thread as
+the sky closes, and takes it away as soon as the ease begins (the game blends back to its own in
+its own time). Checked at the start: Add's 28 bytes, Remove's 16 and the pointer's store (7, its
+displacement to `+0x34D7A80`); any differs: `Mushin: storm: the game's weather maker: ... NOT
+found ...: no Thunder asked`, and the sky and the flashes still come. A load that makes a new
+maker forgets the request (never removed on another maker). **Not known yet:** whether Thunder
+shows rain and bolts where the player fights (a place whose weather has no Thunder state keeps
+its weather: not an error); whether the maker's update runs on the same thread as the
+environment's blend (the request list has no lock; the call is made from the steady hook, the
+game's thread as far as is known); and whether a mission's scripted weather fights it.
+
+**Not found:** a lightning strike at a place. No code reads `LightningStrikeChance` (a Legends
+stat beside the `Cursed...` curses and `BrutalLightning`, not a weather field); the bolts are the
+weather's and the Legends abilities' data, their effects' IDs in the archives (the hash of their
+names is not a known one). A bolt's effect ID, once seen in the game, goes into `bolts effect`.
+
+**What to look for in the headset:** the sky going dark grey and fast within a second of the
+kick; the log's `the game's weather maker ... asked for Thunder ...: request N` and then real
+rain (and the game's own lightning far off) or not; `the Thunder request N taken away` as the
+focus ends; wet, shiny ground and puddle ripples; flashes lighting the clouds and the ground every 1
+to 3 s with a rumble, the log's `Mushin: storm: LIGHTNING N, D m from Jin, ... beside enemy X`
+never under 4 m; after sheathing, the sky clearing over 2 to 3 s and the log's `Mushin: storm:
+the game's weather is its own again after N s (M strikes)`. Worth a look: whether the clouds
+follow at once (they step on the game's slowed ticks, MushinLayers.h) and whether the flash is
+too bright or too dim (the `flash` column of MushinStorm.h `kLook`).
+
+| Word (mushin.txt) | Default | Range |
+|---|---|---|
+| `storm off` / `storm on` | on | |
+| `storm <x>` (how far toward the storm's look) | 1 | 0 to 1 |
+| `storm rise <s>` / `storm ease <s>` | 1 / 2.5 | 0 to 10 |
+| `storm rain off` / `storm rain on` (the game's Thunder asked for) | on | |
+| `bolts off` / `bolts on` (the sky only, or with lightning) | on | |
+| `bolts every <least> <most>` (s between strikes) | 1 3 | 0.3 to 30, most not under least |
+| `bolts near <m>` (the enemies this near are the action) | 15 | 5 to 50 |
+| `bolts clear <m>` (never closer to Jin) | 4 | 2 to 20, at most half of near |
+| `bolts effect <hex>` (the game's effect at each strike) | none | |
 
 ## The wind (`mushin_wind.txt`, UNTESTED IN GAME)
 
@@ -582,13 +748,14 @@ on any line:
 | `resolve probe` (log what a heal changes) | off | |
 | `reach <m>` (the dash) | 8 | 1 to 20 |
 | `nodash` (the strike is the player's own hit at that damage) | the dash | |
-| `strike dive` / `strike x` (the dash's game move: the dive, or X as before) | `dive` | |
+| `strike own` / `strike dive` / `strike x` (the mod's own pull and hit; or the game's move: the dive, or X, as until bout 220) | `own` | |
 | `dive key <hex>` (the ability the dive asks) | `C35806AF2D079700` | not 0 |
 | `tag <hex>` (one more tag on the strike's hit) | none | |
 | `jin <x>` (the share of the slowdown Jin escapes) | 1 (his real speed) | 0 to 1 |
 | `wind <x>` (the burst at the start, 0: none) | 1 | 0 to 1 |
 | `lightning <x>` (the chance on a dash strike) | 0.33 | 0 to 1 |
 | `lightning every <n>` (which dash strikes may) | 3 | 1 to 20 |
+| `storm ...`, `bolts ...` (the storm, below "The storm") | on | |
 
 ## Resolve: found statically (2026-12-06), not seen in the game yet
 
@@ -633,7 +800,8 @@ cm/s: the dash strike on X, D m away`, `Mushin: STRIKE (the draw-cut's dash) on 
 dash strike ..., 150.0 damage ...: a kill; his health lowered to ...`, `finisher: the game's
 Mushin dash strike landed N ms after X` (or `... handed back, the player's hit is made`, or `...
 it always lands: the player's hit in N ms`), `Mushin: ENDS (why) after N s: time restored`,
-`Mushin: the kick refused: (still cooling down|not enough Resolve)`, `guard: ... cuts through his
+`Mushin: effect: STORM: the sky closes in 1.0 s`, `Mushin: storm: LIGHTNING N, D m from Jin, ...`,
+`Mushin: storm: the game's weather is its own again after N s`, `Mushin: the kick refused: (still cooling down|not enough Resolve)`, `guard: ... cuts through his
 guard (guard cut|Mushin)`, `damage: Mushin's focus: N (was M)`, `real hit: swing N at X not
 taken: it already hit 1 this swing, and a stab stays in the first body (...)`.
 

@@ -29,15 +29,19 @@ add_library(tsushimavr SHARED
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
+    src/game/DamagePowerGame.cpp
     src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
     src/game/EnemyDefend.cpp
+    src/game/EnemyReactionGame.cpp
     src/game/FakeAttack.cpp
     src/game/StandoffProbe.cpp
     src/game/Mushin.cpp
     src/game/MushinLayers.cpp
+    src/game/MushinStormGame.cpp
     src/game/InfiniteResolveGame.cpp
     src/game/KageKubiGame.cpp
+    src/game/SmokeAtPointGame.cpp
     src/game/Standoff.cpp
     src/game/MoreAttackers.cpp
     src/game/WaveTrace.cpp
@@ -728,6 +732,18 @@ set_target_properties(mushin_wind_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Mushin's storm: mushin.txt's storm and bolts words, the sky's ramps, the
+# look and its exact restore, the flashes and the strikes' places (header only). Run:
+#   build\bin\mushin_storm_selftest.exe
+add_executable(mushin_storm_selftest tests/mushin_storm_selftest.cpp)
+target_include_directories(mushin_storm_selftest PRIVATE src)
+target_compile_options(mushin_storm_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_storm_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Mushin's layers: mushin_layers.txt's table and what each layer does in the
 # focus (header only). Run:
 #   build\bin\mushin_layers_selftest.exe
@@ -751,12 +767,36 @@ set_target_properties(kage_kubi_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the game's quick-fire ammo made at a point (Kage-Kubi's smoke bomb; header
+# only): the spawn and the fuse followed on this build's bytes and on a moved copy, the plan's
+# words, the fuse's time, and the log's verdicts. Run:
+#   build\bin\smoke_at_point_selftest.exe
+add_executable(smoke_at_point_selftest tests/smoke_at_point_selftest.cpp)
+target_include_directories(smoke_at_point_selftest PRIVATE src)
+target_compile_options(smoke_at_point_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(smoke_at_point_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for every enemy near Jin, aware or not, and one stab one body (header only). Run:
 #   build\bin\all_foes_selftest.exe
 add_executable(all_foes_selftest tests/all_foes_selftest.cpp)
 target_include_directories(all_foes_selftest PRIVATE src)
 target_compile_options(all_foes_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(all_foes_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for enemy sidesteps against VR swings, the pure part (header only). Run:
+#   build\bin\enemy_sidestep_selftest.exe
+add_executable(enemy_sidestep_selftest tests/enemy_sidestep_selftest.cpp)
+target_include_directories(enemy_sidestep_selftest PRIVATE src)
+target_compile_options(enemy_sidestep_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(enemy_sidestep_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -1030,6 +1070,18 @@ set_target_properties(combat_arbiter_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for an enemy playing his own reaction (src/game/EnemyReaction.h): the first
+# segment of the timing sequence, who may play, the switches and the gap per enemy. Run:
+#   build\bin\enemy_reaction_selftest.exe
+add_executable(enemy_reaction_selftest tests/enemy_reaction_selftest.cpp)
+target_include_directories(enemy_reaction_selftest PRIVATE src)
+target_compile_options(enemy_reaction_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(enemy_reaction_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the sparks of a block, drawn on the software device. Run:
 #   build\bin\sparks_selftest.exe
 add_executable(sparks_selftest tests/sparks_selftest.cpp src/render/Sparks.cpp src/render/ShaderSet.cpp)
@@ -1242,6 +1294,17 @@ target_compile_definitions(stereo_reproject_selftest PRIVATE WIN32_LEAN_AND_MEAN
 target_compile_options(stereo_reproject_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(stereo_reproject_selftest PRIVATE d3d12 d3dcompiler dxgi)
 set_target_properties(stereo_reproject_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for damage by power and body part (header only). Run:
+#   build\bin\damage_power_selftest.exe
+add_executable(damage_power_selftest tests/damage_power_selftest.cpp)
+target_include_directories(damage_power_selftest PRIVATE src)
+target_compile_options(damage_power_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(damage_power_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -1747,6 +1810,21 @@ add_executable(ray_batch_selftest tests/ray_batch_selftest.cpp)
 target_include_directories(ray_batch_selftest PRIVATE src)
 target_compile_options(ray_batch_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(ray_batch_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# The game's own sound for the bout recordings (tools/process_audio/ProcessAudio.cpp): Windows'
+# process loopback on one process tree, so music or anything else the PC plays stays out. Run:
+#   build/bin/process_audio.exe --process GhostOfTsushima.exe --out bout221_game.wav
+add_executable(process_audio tools/process_audio/ProcessAudio.cpp)
+target_compile_options(process_audio PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(process_audio PRIVATE _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(process_audio PRIVATE mmdevapi ole32)
+set_property(TARGET process_audio PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+set_target_properties(process_audio PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
