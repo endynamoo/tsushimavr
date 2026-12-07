@@ -826,6 +826,19 @@ set_target_properties(mushin_dash_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the kill effects of Mushin's own dash hit: routed to dismember, gash and the
+# death's owner as a firm cut along the dash (header only).
+# Run:
+#   build\bin\mushin_kill_selftest.exe
+add_executable(mushin_kill_selftest tests/mushin_kill_selftest.cpp)
+target_include_directories(mushin_kill_selftest PRIVATE src)
+target_compile_options(mushin_kill_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_kill_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Mushin's storm: mushin.txt's storm and bolts words, the sky's ramps, the
 # look and its exact restore, the flashes and the strikes' places (header only). Run:
 #   build\bin\mushin_storm_selftest.exe

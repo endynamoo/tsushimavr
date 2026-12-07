@@ -18,7 +18,7 @@ namespace tsv::gash {
 void Install(uintptr_t base);
 // From the control thread: gash.txt's state and text (logs a change). No file: on.
 void SetFile(bool exists, const std::string& text);
-// The camera update only (the game's thread, where every hit is made).
-void NoteHit(const dismember::Blow& blow);
+// The camera update only (the game's thread, where every hit is made). The spots placed (0: none).
+int NoteHit(const dismember::Blow& blow);
 
 }  // namespace tsv::gash

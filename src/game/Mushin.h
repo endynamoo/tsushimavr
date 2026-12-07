@@ -779,6 +779,49 @@ inline DashPlan PlanDash(const Foe* foes, const uintptr_t* who, int n, const Str
     return p;
 }
 
+// --- The kill effects of the mod's own strike (the owner, bout 227) ---------------------------
+//
+// "I didn't notice any difference with dismemberment, gashes, or blood ... double check that the
+// code is actually doing something." Mushin's (and the standoff's) own dash hit went past the
+// real hit's effects: no dismemberment, no gashes, and the death counted as the game's. Each one
+// made now goes the real hit's way (RealHit ToDismember: dismember.txt, gash.txt, the death
+// probe), as a cut along the dash at least kStrikeCutSpeed fast: a firm cut's power (over 1,
+// DamagePower.h kCutFirm 2500), so a killing strike may cut a part off.
+inline constexpr float kStrikeCutSpeed = 3000.0f;  // cm/s
+
+struct KillEffects {
+    bool route = false;     // to the real hit's effects (dismember, gash, the death's owner)
+    bool kill = false;      // a killing cut (only that may dismember)
+    float speed = 0.0f;     // the cut's speed, cm/s
+    float move[3] = {};     // the cut's motion: along the dash, on the ground (0: not known)
+    const char* why = "";
+};
+
+// `made`: the hit was made; `health` his before it, `amount` the hit's; `way` Jin to him on the
+// ground (cm, any length); `tipSpeed` the blade's tip now (cm/s; a faster swing counts).
+inline KillEffects PlanKillEffects(bool made, float health, float amount, const float way[2],
+                                   float tipSpeed) {
+    KillEffects k;
+    if (!made) {
+        k.why = "the hit failed";
+        return k;
+    }
+    k.route = true;
+    k.kill = !(health > amount);
+    k.speed = std::isfinite(tipSpeed) && tipSpeed > kStrikeCutSpeed && tipSpeed < 1.0e5f
+                  ? tipSpeed
+                  : kStrikeCutSpeed;
+    const float len = way && std::isfinite(way[0]) && std::isfinite(way[1])
+                          ? std::sqrt(way[0] * way[0] + way[1] * way[1])
+                          : 0.0f;
+    if (len > 1.0e-3f) {
+        k.move[0] = way[0] / len * k.speed;
+        k.move[1] = way[1] / len * k.speed;
+    }
+    k.why = k.kill ? "a killing cut" : "not a kill: the gash only";
+    return k;
+}
+
 // --- The strike's damage --------------------------------------------------------------------
 
 struct StrikePlan {

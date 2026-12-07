@@ -915,6 +915,24 @@ leaves`; as it ends: `Mushin: layers: back to the world's time (the steps seen i
 wind 1350, wind 0, weather 0, cloth 4100, audio 0, audio 0)` (the hooks' calls: a 0 for a real
 layer means that site was not on the game's path).
 
+## The strike's kill effects (after bout 227, UNTESTED IN GAME)
+
+The owner, 2026-12-07: "I didn't notice any difference with dismemberment, gashes, or blood ...
+double check that the code is actually doing something." In bout 227 every kill was a Mushin
+STRIKE (the mod's own dash hit), and its death said "no real hit of the mod's in the last 2 s":
+the own dash hit (RealHit.cpp OwnDashStep, and the standoff's ChainDashTry) never went to
+`ToDismember`, so no dismemberment, no gashes, and the death counted as the game's.
+
+**Now** (`Mushin.h PlanKillEffects`, `RealHit.cpp OwnDashEffects`): every own dash hit that was
+made goes the real hit's way (dismember.txt, gash.txt, the death probe's owner) as a cut along the
+dash at 3000 cm/s or the blade tip's speed if faster: over a firm cut's power, so a killing strike
+may cut a part off (dismember.txt still judges it, and cuts as he dies). **Log**, one line per
+strike: `Mushin: kill effects: dismember <part> asked (power P, H cm up; cut as he dies)|none
+(<why>), gash yes|no (N spot(s)), blood xB; his death is the mod's hit's` (B: blood.txt's body
+factor); the standoff's says `standoff:` or `standoff chain:`. Then the death line should read
+`KILLED by the mod (Mushin's strike, ...)`, and dismember.txt's own lines say whether the part
+came off.
+
 ## The first dash and groups (2026-12-07, UNTESTED IN GAME)
 
 The owner, 2026-12-07: "the auto-dash range to the enemy ... the threshold is kind of short right
