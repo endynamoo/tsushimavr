@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <mutex>
@@ -10,6 +11,7 @@
 #include "common/Log.h"
 #include "core/SigScan.h"
 #include "game/SmokeAtPoint.h"
+#include "game/TorsoGadgets.h"
 
 namespace tsv::smokeatpoint {
 namespace {
@@ -23,6 +25,17 @@ std::atomic<SpawnFn> g_spawn{nullptr};
 std::atomic<PrimeFn> g_prime{nullptr};
 std::atomic<bool> g_broken{false};  // the game's code faulted once: never called again
 
+// The direct throw (SmokeAtPoint.h "Thrown from the hand").
+using SetOwnerFn = void(__fastcall*)(uintptr_t ammo, uintptr_t owner);
+using SetVelocityFn = void(__fastcall*)(uintptr_t ammo, const float* velocity);
+using LaunchFn = void(__fastcall*)(uintptr_t ammo);
+using AdjustFn = void(__fastcall*)(uintptr_t hero, int kind, int delta, uint64_t reason, bool flag,
+                                   bool spill);
+ThrowFound g_throw;
+std::atomic<bool> g_throwBroken{false};  // a faulted owner, velocity or launch: the old throw
+std::atomic<bool> g_adjustBroken{false};
+std::atomic<uintptr_t> g_launching{0};
+
 // The made ammo whose fate is logged (Watch).
 struct Made {
     uintptr_t object = 0;
@@ -30,6 +43,7 @@ struct Made {
     uint64_t at = 0;
     int ammo = -1;
     bool early = false;  // the 0.25 s line was written
+    const char* label = "smoke at a point";  // the log's: Kage-Kubi's smoke, or a gadget throw
 };
 constexpr int kMostWatched = 4;
 constexpr uint64_t kEarlyMs = 250;
@@ -76,6 +90,54 @@ bool CallSpawn(SpawnFn spawn, int ammo, const float* matrix, uintptr_t* out) {
 bool CallPrime(PrimeFn prime, uintptr_t bomb, uintptr_t trigger, float seconds) {
     __try {
         prime(bomb, trigger, 0, seconds);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallSetOwner(SetOwnerFn fn, uintptr_t ammo, uintptr_t owner) {
+    __try {
+        fn(ammo, owner);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallSetVelocity(SetVelocityFn fn, uintptr_t ammo, const float* velocity) {
+    __try {
+        fn(ammo, velocity);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallLaunch(LaunchFn fn, uintptr_t ammo) {
+    __try {
+        fn(ammo);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallAdjust(AdjustFn fn, uintptr_t hero, int kind, int delta) {
+    __try {
+        fn(hero, kind, delta, 0, false, false);  // no spill: Jin's own count, the HUD's
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool WriteBytes(uintptr_t address, const void* value, size_t size) {
+    if (address < 0x10000) {
+        return false;
+    }
+    __try {
+        std::memcpy(reinterpret_cast<void*>(address), value, size);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -153,16 +215,75 @@ Reading ReadMade(const Made& m) {
 void LogMade(const Made& m, const Reading& r, uint64_t since, Verdict v) {
     float at[3] = {};
     const bool placed = r.read && r.sameClass && ReadValue(m.object + kPlaceAt, &at);
-    Log("smoke at a point: the ammo %d made %llu ms ago (%llX): %s; started %s, list slot %d, "
+    Log("%s: the ammo %d made %llu ms ago (%llX): %s; started %s, list slot %d, "
         "trigger %d, clock %d (%+.2f s)%s",
-        m.ammo, static_cast<unsigned long long>(since), static_cast<unsigned long long>(m.object),
+        m.label, m.ammo, static_cast<unsigned long long>(since),
+        static_cast<unsigned long long>(m.object),
         VerdictName(v), !r.read ? "?" : (r.flags & kStartedBit) ? "yes" : "NO", r.slot, r.trigger,
         r.clock,
         r.trigger != kNoTrigger ? (r.clock - r.trigger) / kTicksPerSecond : 0.0,
         placed ? "" : " (its place not read)");
     if (placed) {
-        Log("smoke at a point: ... it is at (%.0f, %.0f, %.0f)", at[0], at[1], at[2]);
+        Log("%s: ... it is at (%.0f, %.0f, %.0f)", m.label, at[0], at[1], at[2]);
     }
+}
+
+// A made ammo, watched for the log (Watch).
+void Keep(uintptr_t object, uintptr_t vtable, int ammo, const char* label) {
+    std::lock_guard lock(g_lock);
+    int slot = 0;
+    for (int i = 0; i < kMostWatched; ++i) {
+        if (!g_made[i].object) {
+            slot = i;
+            break;
+        }
+        if (g_made[i].at < g_made[slot].at) slot = i;  // full: the oldest goes
+    }
+    g_made[slot] = Made{object, vtable, GetTickCount64(), ammo, false, label};
+}
+
+// The direct throw's parts (SmokeAtPoint.h "Thrown from the hand"): each at its place, else by
+// its signature (the velocity setter has a twin, so only at its place). Logged found or not.
+template <typename Fetch>
+void InstallThrow(uint32_t textBegin, uint32_t textSize, bool spawn, Fetch&& fetch) {
+    ThrowFound t = FollowThrow(kSetOwner, kCraftAdjust, kBulletLaunch, kBombLaunch, kSetVelocity,
+                               kStatGetter, fetch);
+    const char* how[5] = {"at its place", "at its place", "at its place", "at its place",
+                          "at its place"};
+    const auto search = [&](uint32_t* at, const char* pattern, size_t size, int k) {
+        if (*at) return;
+        size_t count = 0;
+        const uint32_t found = FindOnce(textBegin, textSize, pattern, &count);
+        if (found && Matches(fetch(found, size), pattern, size)) {
+            *at = found;
+            how[k] = "by its signature";
+        }
+    };
+    search(&t.ownerAt, kSetOwnerPattern, kSetOwnerSize, 0);
+    search(&t.adjustAt, kCraftAdjustPattern, kCraftAdjustSize, 1);
+    search(&t.bulletAt, kBulletLaunchPattern, kBulletLaunchSize, 2);
+    search(&t.bombAt, kBombLaunchPattern, kBombLaunchSize, 3);
+    search(&t.statAt, kStatGetterPattern, kStatGetterSize, 4);
+    g_throw = t;
+    const auto name = [](uint32_t at) { return at ? "found" : "NOT found"; };
+    Log("gadget throw: the ammo's owner setter %s +0x%X (%s), CBullet's launch %s +0x%X, the "
+        "bombs' launch %s +0x%X (%s), the velocity setter %s +0x%X (at its place only), the "
+        "spawn %s: a gadget let go %s",
+        name(t.ownerAt), t.ownerAt ? t.ownerAt : kSetOwner, how[0], name(t.bulletAt),
+        t.bulletAt ? t.bulletAt : kBulletLaunch, name(t.bombAt), t.bombAt ? t.bombAt : kBombLaunch,
+        how[2], name(t.velocityAt), kSetVelocity, spawn ? "found" : "NOT found",
+        t.Ready() && spawn ? "is made at the hand on the game's next frame and launched along it "
+                             "(no quick-fire tool, no RB, no throw animation)"
+                           : "is thrown the old way (the quick-fire tool, then RB and the game's "
+                             "throw animation, about 0.8 s late)");
+    Log("gadget throw: the game's count adjust %s +0x%X (%s): %s; Jin's KunaiDamage (stat 0x%X, "
+        "+0x%X) %s through the stat getter +0x%X",
+        name(t.adjustAt), t.adjustAt ? t.adjustAt : kCraftAdjust, how[1],
+        t.adjustAt ? "each throw spends one the game's way, and the HUD's counter follows"
+                   : "each throw's count is written straight (the HUD may show the old one until "
+                     "its next change)",
+        kKunaiDamageStat, kKunaiDamageAt, t.statAt ? "read" : "NOT read (other bytes)",
+        t.statAt ? t.statAt : kStatGetter);
 }
 
 }  // namespace
@@ -227,6 +348,7 @@ void Install(uintptr_t base) {
             "and may never go off, so Kage-Kubi throws the smoke bomb the old way",
             kPrimeNative, primeCount);
     }
+    InstallThrow(textBegin, textSize, f.spawn, fetch);
 }
 
 bool Ready(bool* fused) {
@@ -300,18 +422,7 @@ uintptr_t Spawn(int ammo, const float place[3], float lift, float fuse, const ch
         ClassName(classId), classId, fused, trigger, clock,
         trigger != kNoTrigger ? (trigger - clock) / kTicksPerSecond : 0.0,
         (flags & kStartedBit) ? "yes" : "not yet", kPrefabAt, prefab ? "set" : "EMPTY");
-    {
-        std::lock_guard lock(g_lock);
-        int slot = 0;
-        for (int i = 0; i < kMostWatched; ++i) {
-            if (!g_made[i].object) {
-                slot = i;
-                break;
-            }
-            if (g_made[i].at < g_made[slot].at) slot = i;  // full: the oldest goes
-        }
-        g_made[slot] = Made{object, vtable, GetTickCount64(), ammo, false};
-    }
+    Keep(object, vtable, ammo, "smoke at a point");
     return object;
 }
 
@@ -332,6 +443,145 @@ void Watch() {
             LogMade(m, r, since, v);
         }
     }
+}
+
+bool ThrowReady() {
+    return Ready() && g_throw.Ready() && !g_throwBroken.load(std::memory_order_relaxed);
+}
+
+uintptr_t Launching() { return g_launching.load(std::memory_order_acquire); }
+
+ThrowMade Throw(const ThrowAsk& ask) {
+    namespace tg = torsogadgets;
+    ThrowMade made;
+    const SpawnFn spawn = g_spawn.load(std::memory_order_relaxed);
+    if (!ThrowReady() || !spawn) {
+        made.fail = "the direct throw is not ready (a part not found, or the game's code faulted)";
+        return made;
+    }
+    const float lineLength = tg::Length(ask.line);
+    if (!KindTaken(ask.ammo, g_found.mostKind) || !PlaceSane(ask.place) || !ask.thrower ||
+        !(lineLength > 1.0e-4f) || !std::isfinite(lineLength)) {
+        made.fail = !KindTaken(ask.ammo, g_found.mostKind) ? "a kind the spawn does not take"
+                    : !PlaceSane(ask.place)                 ? "the hand's place is not sane"
+                    : !ask.thrower                          ? "Jin is not known"
+                                                            : "no line from the hand";
+        return made;
+    }
+    const float dir[3] = {ask.line[0] / lineLength, ask.line[1] / lineLength,
+                          ask.line[2] / lineLength};
+    const float pointing[3] = {dir[0] * 1000.0f, dir[1] * 1000.0f, dir[2] * 1000.0f};
+    float matrix[16];
+    ThrowMatrix(ask.place, pointing, matrix);
+    uintptr_t object = 0;
+    if (!CallSpawn(spawn, ask.ammo, matrix, &object)) {
+        g_broken.store(true, std::memory_order_relaxed);
+        made.fail = "the game's spawn FAULTED (never called again this session)";
+        return made;
+    }
+    if (!object) {
+        made.fail = "the game made nothing (its template not loaded here)";
+        return made;
+    }
+    uintptr_t vtable = 0, launchSlot = 0, velocitySlot = 0;
+    made.classId = ClassOf(object, &vtable);
+    const uint32_t launch = LaunchFor(made.classId, g_throw);
+    if (!launch || !ReadValue(vtable + kVtableLaunch, &launchSlot) ||
+        launchSlot != g_base + launch || !ReadValue(vtable + kVtableSetVelocity, &velocitySlot) ||
+        velocitySlot != g_base + g_throw.velocityAt) {
+        // Made but not launched: it stays where it is (a kunai in the air, a bomb at the hand).
+        made.fail = "its class is not one the direct throw launches (or other launches in its "
+                    "vtable): left unlaunched";
+        made.object = 0;
+        Keep(object, vtable, ask.ammo, "gadget throw (NOT launched)");
+        return made;
+    }
+    made.object = object;
+    // The owner first, as FIRE_AMMO does: its hits are Jin's, and it ignores him.
+    const auto setOwner = reinterpret_cast<SetOwnerFn>(g_base + g_throw.ownerAt);
+    if (!CallSetOwner(setOwner, object, ask.thrower)) {
+        g_throwBroken.store(true, std::memory_order_relaxed);
+    }
+    uintptr_t owner = 0;
+    made.owner = ReadValue(object + kOwnerAt, &owner) && owner == ask.thrower;
+    // The kunai's hit: Jin's KunaiDamage, as its script would set it (+0xCE5CD0).
+    if (made.classId == kClassBullet) {
+        uint8_t on = 0;
+        ReadValue(object + kAttackOnAt, &on);
+        float damage = 0.0f;
+        if (on) {
+            made.attack = 2;
+            ReadValue(object + kAttackDamageAt, &made.damage);
+        } else if (g_throw.statAt && ReadValue(ask.thrower + kKunaiDamageAt, &damage) &&
+                   SaneDamage(damage)) {
+            const float second = 0.0f;
+            const uint8_t one = 1;
+            if (WriteBytes(object + kAttackDamageAt, &damage, sizeof(damage)) &&
+                WriteBytes(object + kAttackSecondAt, &second, sizeof(second)) &&
+                WriteBytes(object + kAttackOnAt, &one, sizeof(one))) {
+                made.attack = 1;
+                made.damage = damage;
+            }
+        }
+    }
+    ReadValue(object + kOwnSpeedAt, &made.ownSpeed);
+    ReadValue(object + kThrowSpeedAt, &made.throwSpeed);
+    made.speed = tg::ThrowSpeed(made.ownSpeed, made.throwSpeed, ask.least);
+    alignas(16) float v[4] = {dir[0] * made.speed, dir[1] * made.speed, dir[2] * made.speed, 0.0f};
+    const auto setVelocity = reinterpret_cast<SetVelocityFn>(velocitySlot);
+    const int32_t arrived = 0;  // no target: never steered back to one (as the bow's arrows)
+    if (!CallSetVelocity(setVelocity, object, v) ||
+        !WriteBytes(object + kArrivalAt, &arrived, sizeof(arrived))) {
+        g_throwBroken.store(true, std::memory_order_relaxed);
+    }
+    // A bomb's backstop fuse: where it first comes down to his feet's height.
+    if (Fuses(made.classId)) {
+        float gravity[3] = {};
+        ReadValue(object + 0x370, &gravity);
+        const float pull = std::isfinite(gravity[2]) && gravity[2] < -1.0f ? gravity[2] : -980.0f;
+        float landing[3] = {}, seconds = 0.0f;
+        const bool known = tg::LandingPoint(ask.place, v, pull, ask.groundZ, 10.0f, landing,
+                                            &seconds);
+        const float fuse = BackstopFuse(ask.ammo, known, seconds);
+        const PrimeFn prime = g_prime.load(std::memory_order_relaxed);
+        if (prime && CallPrime(prime, object, object + g_found.triggerAt, fuse)) {
+            made.fuse = fuse;
+        }
+    }
+    g_launching.store(object, std::memory_order_release);
+    const bool launched = CallLaunch(reinterpret_cast<LaunchFn>(launchSlot), object);
+    g_launching.store(0, std::memory_order_release);
+    if (!launched) {
+        g_throwBroken.store(true, std::memory_order_relaxed);
+        made.fail = "its launch FAULTED (the direct throw is off for this session)";
+    }
+    // Another machine's launch would solve its own flight: given again if it did.
+    float now[3] = {};
+    if (ReadValue(object + kVelocityAt, &now) &&
+        (std::fabs(now[0] - v[0]) > 1.0f || std::fabs(now[1] - v[1]) > 1.0f ||
+         std::fabs(now[2] - v[2]) > 1.0f)) {
+        made.velocityKept = false;
+        CallSetVelocity(setVelocity, object, v);
+    }
+    std::memcpy(made.velocity, v, sizeof(made.velocity));
+    uint8_t flag = 0, flags = 0;
+    made.launched = ReadValue(object + kLaunchedAt, &flag) && flag != 0;
+    made.started = ReadValue(object + kFlagsAt, &flags) && (flags & kStartedBit) != 0;
+    Keep(object, vtable, ask.ammo, "gadget throw");
+    return made;
+}
+
+bool Spend(uintptr_t jin, int kind) {
+    if (!g_throw.adjustAt || !jin || g_adjustBroken.load(std::memory_order_relaxed) || kind < 0 ||
+        kind >= 0x13) {
+        return false;
+    }
+    if (!CallAdjust(reinterpret_cast<AdjustFn>(g_base + g_throw.adjustAt), jin, kind, -1)) {
+        g_adjustBroken.store(true, std::memory_order_relaxed);
+        Log("gadget throw: the game's count adjust FAULTED: counts are written straight from now");
+        return false;
+    }
+    return true;
 }
 
 }  // namespace tsv::smokeatpoint

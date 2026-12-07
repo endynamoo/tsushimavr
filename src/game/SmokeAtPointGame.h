@@ -23,4 +23,47 @@ uintptr_t Spawn(int ammo, const float place[3], float lift, float fuse, const ch
 // or not) at about 0.25 s and at the end (at most 2 s).
 void Watch();
 
+// --- A torso gadget thrown from the hand (SmokeAtPoint.h "Thrown from the hand") -------------
+
+// The direct throw can be made: the spawn, the owner, both launches and the velocity setter
+// were found, and the game's code never faulted. False: the old throw (the quick-fire tool, RB).
+bool ThrowReady();
+
+struct ThrowAsk {
+    int ammo = -1;               // 18 the kunai, 19 the smoke bomb, 20 the sticky bomb
+    float place[3] = {};         // cm, the world: where the hand let go of it
+    float line[3] = {};          // the hand's line, game space (any length)
+    float least = 1400.0f;       // cm/s it leaves at, at least (TorsoGadgets.h ThrowSpeed)
+    float groundZ = 0.0f;        // Jin's feet (cm): a bomb's backstop fuse is where it lands
+    uintptr_t thrower = 0;       // Jin (CHero): its owner, and his KunaiDamage
+};
+
+struct ThrowMade {
+    uintptr_t object = 0;        // 0: nothing made (`fail` says why)
+    const char* fail = "";
+    int classId = -1;
+    float velocity[3] = {};      // cm/s, as launched
+    float speed = 0.0f;
+    float ownSpeed = 0.0f;       // its +0x650, and a bomb's throw speed +0x780
+    float throwSpeed = 0.0f;
+    bool owner = false;          // +0x5A0 is the thrower
+    int attack = 0;              // the kunai's hit: 0 not set, 1 set to KunaiDamage, 2 its own
+    float damage = 0.0f;
+    bool launched = false;       // +0x678
+    bool velocityKept = true;    // the launch kept it (else it was given again after)
+    bool started = false;        // the world's started bit (+0xE2 & 4) right after
+    float fuse = -1.0f;          // a bomb's backstop fuse (s), -1 none
+};
+
+// The game's thread (the camera update): makes `ask.ammo` at the hand, Jin its owner, the
+// kunai's damage his, and launches it along the hand. Logged by the caller; failures say why.
+ThrowMade Throw(const ThrowAsk& ask);
+
+// The ammo Throw is launching now (its launch passes the mod's launch hook: leave it), or 0.
+uintptr_t Launching();
+
+// Jin's count of craft kind `kind` (15 to 17) lowered by one through the game's own adjust, so
+// the HUD's counter follows (false: the adjust not found, or it faulted). The game's thread.
+bool Spend(uintptr_t jin, int kind);
+
 }  // namespace tsv::smokeatpoint

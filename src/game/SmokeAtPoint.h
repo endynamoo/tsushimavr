@@ -188,8 +188,6 @@ Found Follow(uint32_t spawnAt, uint32_t nativeAt, Fetch&& fetch) {
     return f;
 }
 
-// --- Making it ----------------------------------------------------------------------------------
-
 // The matrix the spawn takes: upright (the game's z is up), at `place` (cm) raised by `lift`.
 inline void Matrix(const float place[3], float lift, float out[16]) {
     for (int i = 0; i < 16; ++i) out[i] = (i % 5 == 0) ? 1.0f : 0.0f;
@@ -197,6 +195,177 @@ inline void Matrix(const float place[3], float lift, float out[16]) {
     out[13] = place[1];
     out[14] = place[2] + lift;
 }
+
+// --- Thrown from the hand (the torso gadgets, 2026-12-06 night) ---------------------------------
+//
+// The owner, 2026-12-06: "All gadgets need to be dejanked and release/trigger when you let go of
+// the grip button. Right now it happens very delayed for all gadgets, we gotta speed it up."
+// The old throw made the gadget the game's quick-fire tool, waited up to 150 ms for the game to
+// take it (it never did: +0x6D4 is not that tool, so every throw waited the whole 150 ms), held
+// RB for 90 ms, and then the game played its own quick-fire throw, whose animation launched the
+// ammo 620 to 890 ms after RB (bout 103). Now the gadget is made at the hand on the game's next
+// frame after the grip opens and launched there along the hand, as the game's own launch does
+// it (FIRE_AMMO +0x8734E0, all [static] on build v1053.9.1110.1020, capstone):
+//   - the owner: +0xBAC540(ammo, hero) keeps a counted handle to the thrower at +0x5A0 (FIRE_AMMO
+//     calls it first with the launcher's character). The ammo's hit +0xBAD500 hands +0x5A0 to the
+//     hit record as its instigator (+0x859E00 at +0xBAD97C), so a hit is Jin's. (RE-NOTES "Arrows
+//     in flight" read +0x5A0 as what it stuck in: it is who threw it.)
+//   - the damage: the hit makes a hit record only when the byte +0x5A8 is set, with the amount at
+//     +0x5C8 (and +0x5CC). The kunai's script sets it (+0xCE5CD0 -> +0xBAC400) with Jin's
+//     KunaiDamage, stat 0x6C, the float at the hero's +0x43A8 + 4 * 0x6C (the stat names at .data
+//     +0x17C57A0 say so). Bombs hurt through their trigger effect, not this.
+//   - the velocity through vtable +0x178 (+0x591F50, it stores +0x1E0), then the class's launch,
+//     vtable +0x228: CBullet's +0xBAA290 (the kunai), CBomb's and CGrenade's +0xBB0730 (the
+//     bombs). For an ammo of this machine (+0x846CE0) both keep the velocity given and call the
+//     base launch +0xBA9C70 (which sets +0x678 and starts the flight); only another machine's
+//     solves a flight to a target.
+//   - the count: the game's own adjust +0x8E26C0(hero, craft kind, delta, reason, flag, spill),
+//     ADJUST_CRAFT_ITEM_COUNT's (+0xCF84F0), which ends in the setter +0x52C970 and posts the
+//     count-changed event (0x7B) the HUD's gadget counter listens to.
+// Each is checked at its place, else found by its signature (unique in .text on this build); a
+// missing one turns the direct throw off (the old RB throw) or, for the count, writes it straight.
+
+inline constexpr uint32_t kSetOwner = 0xBAC540;
+inline constexpr char kSetOwnerPattern[] =
+    "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8D 99 A0 05 00 00 48 8B F1 48 8B 0B 48 8B FA "
+    "48 3B D1 0F 84 ?? ?? ?? ?? 48 85 C9 74 0C 48 83 C1 10 48 8B D3 E8 ?? ?? ?? ?? 48 89 3B";
+inline constexpr size_t kSetOwnerSize = 60;
+inline constexpr uint32_t kCraftAdjust = 0x8E26C0;
+inline constexpr char kCraftAdjustPattern[] =
+    "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 8B F1 "
+    "4C 63 FA 48 8D 0D ?? ?? ?? ?? 4D 8B E9 45 8B F0 E8 ?? ?? ?? ?? 48 8B CE 46 8B 64 B8 08";
+inline constexpr size_t kCraftAdjustSize = 60;
+inline constexpr uint32_t kBulletLaunch = 0xBAA290;
+inline constexpr char kBulletLaunchPattern[] =
+    "40 53 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00 48 8B D9 BA "
+    "02 00 00 00 48 81 C1 00 03 00 00 E8 ?? ?? ?? ?? 48 8B CB E8 ?? ?? ?? ?? 48 8D 54 24 70 48 8B "
+    "CB E8 ?? ?? ?? ?? 0F 10 00 0F 11 83 D0 07 00 00";
+inline constexpr size_t kBulletLaunchSize = 78;
+inline constexpr uint32_t kBombLaunch = 0xBB0730;
+inline constexpr char kBombLaunchPattern[] =
+    "40 53 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00 48 8B D9 E8 "
+    "?? ?? ?? ?? 48 8D 54 24 70 48 8B CB E8 ?? ?? ?? ?? 48 8D 8B 00 03 00 00 BA 02 00 00 00 0F 10 "
+    "00 0F 11 83 90 09 00 00";
+inline constexpr size_t kBombLaunchSize = 70;
+// Not unique (a twin at +0x591F80): checked at its place only, and the ammo's vtable +0x178
+// must hold it.
+inline constexpr uint32_t kSetVelocity = 0x591F50;
+inline constexpr char kSetVelocityPattern[] =
+    "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B 8B 28 03 00 00 48 85 C9 74 10 48 39 59 40 75 "
+    "0A 48 83 C4 20 5B E9";
+inline constexpr size_t kSetVelocitySize = 38;
+// The stat getter (DamagePower.h kGetter): its read is `movss xmm0, [rdi + rbx*4 + 0x43A8]`.
+inline constexpr uint32_t kStatGetter = 0x8EB220;
+inline constexpr char kStatGetterPattern[] =
+    "48 89 5C 24 08 57 48 83 EC 20 48 63 DA 48 8B F9 E8 ?? ?? ?? ?? F3 0F 10 84 9F A8 43 00 00";
+inline constexpr size_t kStatGetterSize = 30;
+
+// The thrown ammo's fields.
+inline constexpr uint32_t kOwnerAt = 0x5A0;         // the thrower (a counted handle, +0xBAC540)
+inline constexpr uint32_t kAttackOnAt = 0x5A8;      // byte: its hit makes a hit record
+inline constexpr uint32_t kAttackDamageAt = 0x5C8;  // the hit's amount
+inline constexpr uint32_t kAttackSecondAt = 0x5CC;  // the script's second number (0 unless given)
+inline constexpr uint32_t kVelocityAt = 0x1E0;      // cm/s (vtable +0x178 stores it)
+inline constexpr uint32_t kArrivalAt = 0x730;       // the clock it arrives at its target
+inline constexpr uint32_t kOwnSpeedAt = 0x650;      // FIRE_AMMO's solve speed for it (cm/s)
+inline constexpr uint32_t kThrowSpeedAt = 0x780;    // a bomb's throw speed (cm/s)
+inline constexpr uint32_t kVtableSetVelocity = 0x178;
+inline constexpr uint32_t kVtableLaunch = 0x228;
+// Jin's KunaiDamage: the hero's stat 0x6C.
+inline constexpr uint32_t kKunaiDamageStat = 0x6C;
+inline constexpr uint32_t kKunaiDamageAt = 0x43A8 + 4 * kKunaiDamageStat;  // 0x4558
+
+struct ThrowFound {
+    uint32_t ownerAt = 0;     // +0xBAC540, 0 not found
+    uint32_t adjustAt = 0;    // +0x8E26C0
+    uint32_t bulletAt = 0;    // +0xBAA290
+    uint32_t bombAt = 0;      // +0xBB0730
+    uint32_t velocityAt = 0;  // +0x591F50
+    uint32_t statAt = 0;      // +0x8EB220
+    // What the direct throw needs: the owner, both launches and the velocity setter (with the
+    // spawn, Found::spawn). The count and the kunai's damage have a way without theirs.
+    bool Ready() const { return ownerAt && bulletAt && bombAt && velocityAt; }
+};
+
+// Checks each at the place given (0: skip it). `fetch(rva, size)` as for Follow.
+template <typename Fetch>
+ThrowFound FollowThrow(uint32_t owner, uint32_t adjust, uint32_t bullet, uint32_t bomb,
+                       uint32_t velocity, uint32_t stat, Fetch&& fetch) {
+    ThrowFound f;
+    const auto at = [&](uint32_t rva, const char* pattern, size_t size) -> uint32_t {
+        return rva && Matches(fetch(rva, size), pattern, size) ? rva : 0;
+    };
+    f.ownerAt = at(owner, kSetOwnerPattern, kSetOwnerSize);
+    f.adjustAt = at(adjust, kCraftAdjustPattern, kCraftAdjustSize);
+    f.bulletAt = at(bullet, kBulletLaunchPattern, kBulletLaunchSize);
+    f.bombAt = at(bomb, kBombLaunchPattern, kBombLaunchSize);
+    f.velocityAt = at(velocity, kSetVelocityPattern, kSetVelocitySize);
+    f.statAt = at(stat, kStatGetterPattern, kStatGetterSize);
+    return f;
+}
+
+// The launch a class's vtable +0x228 must hold: CBullet's for the kunai, CBomb's for the bombs
+// (CGrenade inherits it); 0 for a class the direct throw does not launch.
+inline uint32_t LaunchFor(int classId, const ThrowFound& f) {
+    switch (classId) {
+        case kClassBullet: return f.bulletAt;
+        case kClassBomb:
+        case kClassGrenade: return f.bombAt;
+    }
+    return 0;
+}
+
+// A KunaiDamage that can be one (the game's own; the kunai does 30 to 100 or so).
+inline bool SaneDamage(float v) { return std::isfinite(v) && v > 0.0f && v <= 5000.0f; }
+
+// The matrix a thrown thing is made with: at `place` (cm), its X along `velocity` and its Z as
+// near the world's up as that allows (rows X, Y, Z, place, as Matrix). A velocity that is nothing
+// or straight up or down: upright, as Matrix.
+inline void ThrowMatrix(const float place[3], const float velocity[3], float out[16]) {
+    Matrix(place, 0.0f, out);
+    const float len = std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1] +
+                                velocity[2] * velocity[2]);
+    if (!(len > 1.0f) || !std::isfinite(len)) return;
+    const float x[3] = {velocity[0] / len, velocity[1] / len, velocity[2] / len};
+    // Y = up x X (his left when X is forward), Z = X x Y.
+    float y[3] = {-x[1], x[0], 0.0f};
+    const float ly = std::sqrt(y[0] * y[0] + y[1] * y[1]);
+    if (!(ly > 0.05f)) return;  // within 3 degrees of straight up or down
+    y[0] /= ly;
+    y[1] /= ly;
+    const float z[3] = {x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2],
+                        x[0] * y[1] - x[1] * y[0]};
+    for (int k = 0; k < 3; ++k) {
+        out[k] = x[k];
+        out[4 + k] = y[k];
+        out[8 + k] = z[k];
+    }
+}
+
+// A thrown bomb's fuse, as a backstop: the game's scripts give its own throw its triggers (on
+// impact, when stuck ...), and one made here may have none, so it is primed to go off where it
+// first comes down to Jin's feet's height (`landing` seconds, LandingPoint), the sticky bomb
+// kStickyAfter later (it sticks first), within kFuseLeast..kFuseLongest. A trigger of its own that
+// comes sooner still wins (PRIME only makes the trigger sooner). Not known: kFuseUnknown.
+inline constexpr float kFuseLeast = 0.25f;
+inline constexpr float kFuseLongest = 4.0f;
+inline constexpr float kFuseUnknown = 2.5f;
+inline constexpr float kStickyAfter = 1.0f;
+
+inline float BackstopFuse(int ammo, bool landingKnown, float landing) {
+    float s = landingKnown && std::isfinite(landing) && landing > 0.0f ? landing : kFuseUnknown;
+    if (ammo == kAmmoSticky) s += kStickyAfter;
+    return s < kFuseLeast ? kFuseLeast : s > kFuseLongest ? kFuseLongest : s;
+}
+
+// Milliseconds from `from` to `to` on a performance counter of `frequency` ticks a second
+// (0 when not known or backwards).
+inline double MsBetween(int64_t from, int64_t to, int64_t frequency) {
+    if (from <= 0 || to < from || frequency <= 0) return 0.0;
+    return static_cast<double>(to - from) * 1000.0 / static_cast<double>(frequency);
+}
+
+// --- Making it ----------------------------------------------------------------------------------
 
 // Whether a place can be given to the game: finite, and inside the world (about 40 km).
 inline bool PlaceSane(const float place[3]) {
@@ -322,7 +491,7 @@ inline Verdict Judge(const Reading& r, uint64_t sinceMs) {
 inline const char* VerdictName(Verdict v) {
     switch (v) {
         case Verdict::Waiting: return "waiting";
-        case Verdict::Gone: return "GONE (set off: the smoke should be there)";
+        case Verdict::Gone: return "GONE (set off or done: a smoke bomb's smoke should be there)";
         case Verdict::NotStarted: return "NOT STARTED by the world (no update, no smoke)";
         case Verdict::Stuck: return "STUCK: its trigger passed and it did not set off";
     }

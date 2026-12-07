@@ -124,6 +124,11 @@ BombPrimeNative       0xCE6880  code  src/game/SmokeAtPoint.h   PRIME's native: 
 BombPrime             0xBB0460  code  src/game/SmokeAtPoint.h   a bomb's fuse: its trigger time now + the delay, when sooner
 BombSetOff            0xBB2550  code  docs/RE-NOTES.md          CBomb vtable +0x210: sets a bomb off (the hit +0xBAD500)
 EntityStart           0x592300  code  docs/RE-NOTES.md          the world's start: the started bit (+0xE2 & 4), then vtable +0x120
+# A torso gadget thrown from the hand, no throw animation (SmokeAtPoint.h "Thrown from the hand")
+AmmoSetOwner          0xBAC540  code  src/game/SmokeAtPoint.h   an ammo's thrower (+0x5A0, a counted handle): its hits are his
+CraftAdjust           0x8E26C0  code  src/game/SmokeAtPoint.h   ADJUST_CRAFT_ITEM_COUNT's: a count by a delta, through the setter (the HUD's event)
+BulletLaunch          0xBAA290  code  src/game/SmokeAtPoint.h   CBullet vtable +0x228: the kunai's launch (keeps the velocity given)
+BombLaunch            0xBB0730  code  src/game/SmokeAtPoint.h   CBomb and CGrenade vtable +0x228: a bomb's launch (keeps the velocity given)
 # Enemies: who attacks at once (MoreAttackers.h)
 SetMeleeWave          0xAF2FF0  code  src/game/MoreAttackers.cpp  SET_MELEE_ATTACK_WAVE (director, list)
 SetArrowWave          0xAF1FC0  code  src/game/MoreAttackers.cpp  SET_ARROW_ATTACK_WAVE (director, archers, melee)

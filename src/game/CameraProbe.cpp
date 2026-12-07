@@ -93,6 +93,7 @@
 #include "game/HitLog.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
+#include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
 #include "game/HorseSword.h"
 #include "game/GadgetCounts.h"
@@ -10546,9 +10547,29 @@ GadgetFlight g_gadgetFlight;
 // The RB press (GadgetThrow::tick) whose launch was found last (GadgetLaunchFound).
 std::atomic<uint64_t> g_gadgetLaunchFound{0};
 
+// The direct throw (SmokeAtPointGame.h Throw): the let-gos waiting for the game's next frame,
+// those it made nothing for (thrown the old way after all), and where each hand held its
+// gadget last (MeasureGadgets: the world, as its mesh was drawn), under g_releaseMutex.
+std::mutex g_releaseMutex;
+constexpr int kMostReleases = 4;
+GadgetRelease g_releases[kMostReleases];
+int g_releaseCount = 0;
+GadgetRelease g_fallbacks[kMostReleases];
+int g_fallbackCount = 0;
+struct HeldWorld {
+    uint64_t tick = 0;
+    int item = -1;
+    float at[3] = {};  // the held gadget's middle (cm, the world)
+};
+HeldWorld g_heldWorld[2];
+
 void OnAmmoLaunch(SafetyHookContext& ctx) {
     namespace tg = torsogadgets;
     const uintptr_t ammo = static_cast<uintptr_t>(ctx.rcx);
+    // A gadget made at the hand (ThrowReleasedGadgets): its velocity is the hand's already.
+    if (ammo && ammo == smokeatpoint::Launching()) {
+        return;
+    }
     const bool probe = g_gadgetProbe.load(std::memory_order_relaxed);
     const uint64_t now = GetTickCount64();
     // Kage-Kubi's smoke bomb (KageKubiGame.h): its flight turned onto the enemy it cut, so the
@@ -10908,6 +10929,131 @@ void ProbeCarriedProps() {
     }
     std::memcpy(seen, now, sizeof(Seen) * static_cast<size_t>(n));
     seenCount = n;
+}
+
+// One of Jin's craft kind `kind` taken straight from his count (when the game's adjust is not
+// found): the HUD's counter may show the old count until its next change.
+bool SpendStraight(int kind, int* left) {
+    const uintptr_t at = g_mainImageBase ? JinCraftCountAt(kind) : 0;
+    int32_t count = -1;
+    if (!at || !ReadBytes(at, &count, 4) || count < 1) {
+        if (left) *left = count;
+        return false;
+    }
+    const bool ok = WriteInt32(at, count - 1);
+    if (left) *left = ok ? count - 1 : count;
+    return ok;
+}
+
+// The camera update (the game's thread): each gadget let go since the last one, made at the
+// hand and launched along it, its count spent; one the game made nothing for goes back to the
+// input thread, which throws it the old way.
+void ThrowReleasedGadgets(uintptr_t jin) {
+    namespace tg = torsogadgets;
+    GadgetRelease releases[kMostReleases];
+    int count = 0;
+    HeldWorld held[2];
+    {
+        std::lock_guard lock(g_releaseMutex);
+        if (g_releaseCount == 0) {
+            return;
+        }
+        count = g_releaseCount;
+        std::copy(g_releases, g_releases + count, releases);
+        g_releaseCount = 0;
+        held[0] = g_heldWorld[0];
+        held[1] = g_heldWorld[1];
+    }
+    HandFrame frame;
+    {
+        std::lock_guard lock(g_handMutex);
+        frame = g_handFrame;
+    }
+    const tg::Config config = xr::GadgetConfig();
+    const uint64_t now = GetTickCount64();
+    LARGE_INTEGER qpc{}, frequency{};
+    QueryPerformanceCounter(&qpc);
+    QueryPerformanceFrequency(&frequency);
+    float feet[3] = {};
+    const bool jinPlaced = jin && ReadFloats(jin + kPawnPosition, feet, 3);
+    for (int r = 0; r < count; ++r) {
+        const GadgetRelease& release = releases[r];
+        const tg::Item item = static_cast<tg::Item>(release.item);
+        const double ms = smokeatpoint::MsBetween(release.qpc, qpc.QuadPart, frequency.QuadPart);
+        // Where the hand let go: its gadget as last drawn (one pose update before, at most
+        // 150 ms), else the root's frame can not place it: the old throw.
+        const int side = release.side == 0 ? 0 : 1;
+        const bool placeKnown = held[side].tick != 0 && now - held[side].tick <= 150 &&
+                                held[side].item == release.item;
+        const bool frameKnown = frame.tick != 0 && now - frame.tick <= 500;
+        smokeatpoint::ThrowAsk ask;
+        ask.ammo = release.ammo;
+        std::memcpy(ask.place, held[side].at, sizeof(ask.place));
+        tg::RoomToGame(release.dir, frame.turn, ask.line);
+        ask.least = config.leastSpeed;
+        ask.groundZ = jinPlaced ? feet[2] : held[side].at[2] - 100.0f;
+        ask.thrower = jin;
+        smokeatpoint::ThrowMade made;
+        if (!placeKnown || !frameKnown || !jin) {
+            made.fail = !jin          ? "Jin is not known"
+                        : !frameKnown ? "the room's heading is not known"
+                                      : "where the hand held it is not known (not drawn lately)";
+        } else {
+            made = smokeatpoint::Throw(ask);
+        }
+        if (!made.object) {
+            Log("gadget: %s released at grip-up +%.0f ms: NOT made at the hand (%s): thrown the "
+                "old way (its tool, then RB)",
+                tg::Noun(item), ms, made.fail);
+            std::lock_guard lock(g_releaseMutex);
+            if (g_fallbackCount < kMostReleases) {
+                g_fallbacks[g_fallbackCount++] = release;
+            }
+            continue;
+        }
+        // Its count: the game's own adjust (the HUD follows), else written straight.
+        const int kind = tg::CraftKind(item);
+        const int before = kind >= 0 ? JinCraftCount(kind) : -1;
+        const bool adjusted = kind >= 0 && smokeatpoint::Spend(jin, kind);
+        int after = kind >= 0 ? JinCraftCount(kind) : -1;
+        bool straight = false;
+        if (kind >= 0 && !adjusted) {
+            straight = SpendStraight(kind, &after);
+        }
+        float heading = 0.0f, pitch = 0.0f;
+        vrbow::Angles(made.velocity, &heading, &pitch);
+        char attack[96] = "";
+        if (made.attack == 1) {
+            std::snprintf(attack, sizeof(attack), ", its hit Jin's KunaiDamage %.0f", made.damage);
+        } else if (made.attack == 2) {
+            std::snprintf(attack, sizeof(attack), ", its hit its own %.0f", made.damage);
+        } else if (made.classId == smokeatpoint::kClassBullet) {
+            std::snprintf(attack, sizeof(attack), ", its hit NOT set (no damage on a hit)");
+        }
+        char fuse[64] = "";
+        if (made.fuse >= 0.0f) {
+            std::snprintf(fuse, sizeof(fuse), ", a backstop fuse of %.2f s", made.fuse);
+        }
+        Log("gadget: %s released at grip-up +%.0f ms, velocity (%.0f, %.0f, %.0f) cm/s = %.1f m/s "
+            "along the hand (heading %.1f pitch %.1f; the hand %.1f m/s; the game's own %.0f, its "
+            "throw's %.0f, at least %.0f cm/s), from (%.0f, %.0f, %.0f): %s %llX, owner %s%s%s; "
+            "launched %s%s, started %s; %s %d -> %d (%s)",
+            tg::Noun(item), ms, made.velocity[0], made.velocity[1], made.velocity[2],
+            made.speed / 100.0f, heading / vrbow::kDegree, pitch / vrbow::kDegree, release.speed,
+            made.ownSpeed, made.throwSpeed, config.leastSpeed, ask.place[0], ask.place[1],
+            ask.place[2], smokeatpoint::ClassName(made.classId),
+            static_cast<unsigned long long>(made.object), made.owner ? "Jin (+0x5A0)" : "NOT Jin",
+            attack, fuse, made.launched ? "yes" : "NO",
+            made.velocityKept ? "" : " (its velocity given again after the launch)",
+            made.started ? "yes" : "not yet", tg::Noun(item), before, after,
+            adjusted   ? "the game's adjust: the HUD follows"
+            : straight ? "written straight: the HUD may show the old count"
+            : kind < 0 ? "not counted"
+                       : "NOT spent");
+        if (made.fail[0]) {
+            Log("gadget: %s: %s", tg::Noun(item), made.fail);
+        }
+    }
 }
 
 void ProbeGadgets() {
@@ -11540,6 +11686,19 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         lastMeshTick = meshTick;
         const tg::Item held[2] = {xr::GadgetHeld(0), xr::GadgetHeld(1)};
         const bool meshes = g_gadgetMeshes.load(std::memory_order_relaxed);
+        // Where each held gadget is in the world, as its mesh is drawn (meshes or not): the
+        // direct throw makes it there when the hand lets go (ThrowReleasedGadgets).
+        for (int side = 0; side < 2; ++side) {
+            gadgetmesh::Placed there;
+            if (held[side] != tg::Item::None && handsTracked[side] &&
+                HeldPlace(hands[side], side, &there)) {
+                PlacedToWorld(world, &there);
+                std::lock_guard release(g_releaseMutex);
+                g_heldWorld[side].tick = meshTick;
+                g_heldWorld[side].item = static_cast<int>(held[side]);
+                std::memcpy(g_heldWorld[side].at, there.origin, sizeof(there.origin));
+            }
+        }
         // First his own arms, hands and body, never seen: their depth hides what is behind
         // them (gadgetmesh::kOccluderBall, kOccluderTube; bout 115, "the correct Z-depth").
         if (meshes) {
@@ -13820,6 +13979,8 @@ void OnSetPose(SafetyHookContext& ctx) {
         realhit::Update(jinKnown ? jin : 0, ignore,
                         g_leftOnHilt.load(std::memory_order_relaxed) &&
                             g_leftToHilt.load(std::memory_order_relaxed) <= kBothHandsCm);
+        // The torso gadgets let go since the last frame, made at the hand now.
+        ThrowReleasedGadgets(jinKnown ? jin : 0);
         blockhit::LogSparks();
         FollowSteps(bodyHero, lean, centre, head, facing - origin.yaw, now, roomSeen);
         const float gaze = nativespine::GazeHeading(centre);
@@ -17056,11 +17217,11 @@ void ControlThread() {
         {
             const bool exists = GetFileAttributesW((g_dir + L"torso_gadgets.txt").c_str()) !=
                                 INVALID_FILE_ATTRIBUTES;
-            float numbers[9] = {};
+            float numbers[10] = {};
             int count = 0;
             if (exists) {
                 std::ifstream file(g_dir + L"torso_gadgets.txt");
-                while (count < 9 && file >> numbers[count]) {
+                while (count < 10 && file >> numbers[count]) {
                     ++count;
                 }
             }
@@ -17070,7 +17231,8 @@ void ControlThread() {
                 gadgets.throwSpeed != was.throwSpeed || gadgets.heal != was.heal ||
                 gadgets.mouthRadius != was.mouthRadius || gadgets.aim != was.aim ||
                 gadgets.keepDegrees != was.keepDegrees ||
-                gadgets.leastSpeed != was.leastSpeed || gadgets.settleMs != was.settleMs) {
+                gadgets.leastSpeed != was.leastSpeed || gadgets.settleMs != was.settleMs ||
+                gadgets.direct != was.direct) {
                 if (gadgets.on) {
                     Log("gadgets: torso_gadgets.txt ON: a grip within %.0f cm of a kunai (on "
                         "the left forearm, right hand only), a sticky bomb (chest pouch, "
@@ -17079,14 +17241,17 @@ void ControlThread() {
                         "%.0f cm of the mouth: the trigger of its hand (RG/RT, LG/LT) presses "
                         "%s (the heal, one per press, %.1f s apart at least) and that trigger "
                         "does not reach the game while it is there; a tool let go at "
-                        "%.1f m/s or more is made the game's selected tool, then RB throws "
-                        "it, launched %s (the game's own line kept within %.0f deg of the "
-                        "hand's) at %.0f m/s or the game's speed when more, with its gravity; a "
-                        "hand takes after %llu ms in reach, and never when the sword's hilt or "
-                        "scabbard is in its reach or nearer",
+                        "%.1f m/s or more is %s, launched %s (the game's own line kept within "
+                        "%.0f deg of the hand's, the old way) at %.0f m/s or the game's speed "
+                        "when more, with its gravity; a hand takes after %llu ms in reach, and "
+                        "never when the sword's hilt or scabbard is in its reach or nearer",
                         gadgets.reach, gadgets.mouthRadius,
                         torsogadgets::HealButtonName(gadgets.heal),
                         static_cast<float>(gadgets.healGapMs) / 1000.0f, gadgets.throwSpeed,
+                        gadgets.direct ? "made at the hand on the game's next frame (no RB; the "
+                                         "old way only if the game's code is not found)"
+                                       : "made the game's selected tool, then RB throws it (10th "
+                                         "number 0, the old way)",
                         gadgets.aim ? "along the hand" : "where the game aims (6th number 0)",
                         gadgets.keepDegrees, gadgets.leastSpeed / 100.0f,
                         static_cast<unsigned long long>(gadgets.settleMs));
@@ -18200,6 +18365,28 @@ int QuickFireChoice(int want) {
 
 uint64_t GadgetLaunchFound() {
     return g_gadgetLaunchFound.load(std::memory_order_acquire);
+}
+
+bool DirectThrowReady() { return smokeatpoint::ThrowReady(); }
+
+void ReleaseGadget(const GadgetRelease& release) {
+    std::lock_guard lock(g_releaseMutex);
+    if (g_releaseCount < kMostReleases) {
+        g_releases[g_releaseCount++] = release;
+    }
+}
+
+bool TakeGadgetFallback(GadgetRelease* out) {
+    std::lock_guard lock(g_releaseMutex);
+    if (g_fallbackCount == 0) {
+        return false;
+    }
+    *out = g_fallbacks[0];
+    for (int i = 1; i < g_fallbackCount; ++i) {
+        g_fallbacks[i - 1] = g_fallbacks[i];
+    }
+    --g_fallbackCount;
+    return true;
 }
 
 capture::RenderedView RenderedViewFor(uint64_t presentFrame) {

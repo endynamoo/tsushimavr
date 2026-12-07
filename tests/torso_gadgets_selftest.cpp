@@ -53,6 +53,7 @@ struct Player {
     int count[tg::kItems] = {-1, -1, -1, -1, -1, -1, -1};
     int quickFire = -2;  // the game's tool, -2 not known
     bool follow = false;  // the game takes the tool asked for on the next update
+    bool direct = false;  // the direct throw can be made (SmokeAtPointGame ThrowReady)
     int events[2][16] = {};
     int rbPresses = 0;
     int healPresses = 0;
@@ -106,6 +107,7 @@ struct Player {
         }
         in.now = now;
         in.quickFire = quickFire;
+        in.direct = direct;
         in.trigger[0] = trig[0];
         in.trigger[1] = trig[1];
         in.bowTrigger[0] = bowTrig[0];
@@ -306,6 +308,13 @@ void TestConfig() {
     const float aim[7] = {12.0f, 1.2f, 0.5f, 0.0f, 14.0f, 0.0f, 0.0f};
     config = tg::Parse(true, aim, 7);
     Check("config: the game's aim, nothing kept", !config.aim && config.keepDegrees == 0.0f);
+    Check("config: the direct throw by default", config.direct);
+    const float old[10] = {12.0f, 1.2f, 0.5f, 1.0f, 14.0f, 1.0f, 12.0f, 14.0f, 120.0f, 0.0f};
+    config = tg::Parse(true, old, 10);
+    Check("config: 10th number 0, the game's RB throw", !config.direct);
+    const float odd[10] = {12.0f, 1.2f, 0.5f, 1.0f, 14.0f, 1.0f, 12.0f, 14.0f, 120.0f, 0.5f};
+    config = tg::Parse(true, odd, 10);
+    Check("config: 10th number neither 0 nor 1 keeps it", config.direct);
     Check("config: names", tg::HealButtonName(tg::HealButton::Left)[0] == 'D');
 }
 
@@ -587,6 +596,122 @@ void TestThrow() {
     player.grip[0] = false;
     player.Step();
     player.count[Index(Item::Kunai)] = -1;
+}
+
+// The owner, 2026-12-06: "All gadgets need to be dejanked and release/trigger when you let go
+// of the grip button. Right now it happens very delayed for all gadgets." The old way waited
+// up to selectMs (150) for a tool the game never took (bouts b181 and live2: RB 156 to 157 ms
+// after the let-go, "the game did NOT take the tool in time"), then held RB for 90 ms before the
+// game's own throw animation. The direct throw is thrown on the let-go's own update: nothing to
+// select, no RB.
+void TestDirect() {
+    const Item kinds[3] = {Item::Kunai, Item::Sticky, Item::Smoke};
+    for (const Item item : kinds) {
+        Player player;
+        player.direct = true;
+        player.quickFire = 0;  // the game's tool Arrow, as every bout logged it
+        player.At(1, item, 6.0f);
+        player.Step();
+        player.grip[1] = true;
+        player.Step();
+        const std::string name = std::string("direct ") + tg::Noun(item);
+        Check((name + ": taken").c_str(), player.last.hand[1].held == item);
+        player.Swing(1, 0.4f, 110);
+        player.grip[1] = false;
+        player.Step();
+        Check((name + ": thrown on the let-go's own update").c_str(),
+              player.last.hand[1].event == Event::Thrown && player.last.hand[1].direct);
+        Check((name + ": its line and speed").c_str(),
+              player.last.hand[1].speed > 3.0f && player.last.hand[1].dir[2] < -0.9f);
+        Check((name + ": nothing selected, no RB").c_str(),
+              player.last.select < 0 && !player.last.rb && player.last.press == tg::Press::None);
+        player.Wait(400);
+        Check((name + ": no RB, ever").c_str(), player.rbPresses == 0);
+    }
+    {
+        // A slow let-go is still put back.
+        Player player;
+        player.direct = true;
+        player.At(1, Item::Kunai, 6.0f);
+        player.Step();
+        player.grip[1] = true;
+        player.Step();
+        player.Swing(1, 0.02f, 110);
+        player.grip[1] = false;
+        player.Step();
+        Check("direct: slow is put back", player.last.hand[1].event == Event::PutBack &&
+                                              !player.last.hand[1].direct);
+    }
+    {
+        // Both hands at once: two direct throws, no RB.
+        Player player;
+        player.direct = true;
+        player.At(0, Item::Sticky, 6.0f);
+        player.At(1, Item::Kunai, 6.0f);
+        player.Step();
+        player.grip[0] = player.grip[1] = true;
+        player.Step();
+        for (int s = 0; s < 10; ++s) {
+            player.hand[0][2] -= 0.04f;
+            player.hand[1][2] -= 0.04f;
+            player.Step();
+        }
+        player.grip[0] = player.grip[1] = false;
+        player.Step();
+        Check("direct: both hands", player.last.hand[0].direct && player.last.hand[1].direct);
+        player.Wait(300);
+        Check("direct: both hands, no RB", player.rbPresses == 0);
+    }
+    {
+        // The game made nothing for it: thrown the old way after all (RB at once, its tool not
+        // known here).
+        Player player;
+        player.direct = true;
+        player.machine.Fallback(tg::kAmmoKunai);
+        player.Step();
+        Check("direct: the fallback presses RB", player.last.rb && player.rbPresses == 1 &&
+                                                     player.last.pressAmmo == tg::kAmmoKunai);
+    }
+    {
+        // torso_gadgets.txt's 10th number 0: the old way, and how late it is when the game
+        // never takes the tool (every bout so far): RB selectMs after the let-go.
+        Player player;
+        player.direct = true;
+        player.config.direct = false;
+        player.quickFire = 0;
+        player.At(1, Item::Kunai, 6.0f);
+        player.Step();
+        player.grip[1] = true;
+        player.Step();
+        player.Swing(1, 0.4f, 110);
+        player.grip[1] = false;
+        player.Step();
+        const uint64_t letGo = player.now;
+        Check("old way: thrown, not direct", player.last.hand[1].event == Event::Thrown &&
+                                                 !player.last.hand[1].direct &&
+                                                 player.last.select == tg::kAmmoKunai);
+        uint64_t pressed = 0;
+        for (int t = 0; t < 40 && !pressed; ++t) {
+            player.Step();
+            if (player.last.press != tg::Press::None) pressed = player.now;
+        }
+        Check("old way: RB only after the 150 ms wait for the tool",
+              pressed >= letGo + player.config.selectMs &&
+                  player.last.press == tg::Press::TimedOut);
+    }
+    {
+        // Not ready (the game's code not found): the old way.
+        Player player;
+        player.At(1, Item::Smoke, 6.0f);
+        player.Step();
+        player.grip[1] = true;
+        player.Step();
+        player.Swing(1, 0.4f, 110);
+        player.grip[1] = false;
+        player.Step();
+        Check("not ready: the old way", player.last.hand[1].event == Event::Thrown &&
+                                            !player.last.hand[1].direct && player.last.rb);
+    }
 }
 
 void TestCounts() {
@@ -1327,6 +1452,7 @@ int main() {
     TestMath();
     TestTakeAndDrink();
     TestThrow();
+    TestDirect();
     TestCounts();
     TestWhoComesFirst();
     TestTools();
