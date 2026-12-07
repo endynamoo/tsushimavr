@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.423** · Total working hours: **101** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.424** · Total working hours: **103** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 **▶ Watch the dev clips and Shorts on YouTube: [@sudosecretformula](https://www.youtube.com/@sudosecretformula)**
 
