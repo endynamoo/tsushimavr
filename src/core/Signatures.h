@@ -330,6 +330,13 @@ inline constexpr Signature kSignatures[] = {
     {"StatGetter", 0x8EB220, "48 89 5C 24 08 57 48 83 EC 20 48 63 DA 48 8B F9 E8 ?? ?? ?? ?? F3 0F 10 84 9F A8 43 00 00", 0, Resolve::Direct, 0, 0},
     {"StatGetterRead", 0x8EB23E, "F3 0F 10 84 9F A8 43 00 00 48 8B 5C 24 30", 9, Resolve::Direct, 0, 0},
     {"ResolveGainJoin", 0x8E2A41, "F3 0F 10 93 A4 43 00 00 48 8B BC 24 90 00 00 00", 0, Resolve::Direct, 0, 0},
+    {"ParticleSpawn", 0x5B4600, "40 55 57 41 56 48 83 EC 30 33 FF 49 8B E9", 0, Resolve::Direct, 0, 0},
+    {"ParticleStop", 0x5B9530, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 8B 71 28", 0, Resolve::Direct, 0, 0},
+    {"ParticleHandleRelease", 0x7E0560, "48 85 C9 74 ?? 48 8B 01 BA 01 00 00 00 48 FF 60 10", 0, Resolve::Direct, 0, 0},
+    {"ParticleLookup", 0x5B54E0, "48 89 5C 24 18 55 56 57 48 83 EC 20 4C 8B 1D ?? ?? ?? ??", 0, Resolve::Direct, 0, 0},
+    {"ParticleLibrary", 0x20B6818, "4C 8B 1D ?? ?? ?? ?? 48 8B E9 4D 85 DB", 0, Resolve::RipRelative, 3, 7},
+    {"ParticleTriggerAt", 0x5B5C70, "48 89 5C 24 08 57 48 83 EC 50 4C 89 4C 24 30", 0, Resolve::Direct, 0, 0},
+    {"DamageFunction", 0x694180, "40 55 53 56 57 41 55 41 56 48 8D 6C 24 A8", 0, Resolve::Direct, 0, 0},
 };
 
 }  // namespace tsv::sigs

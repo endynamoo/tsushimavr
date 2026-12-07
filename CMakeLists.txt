@@ -53,6 +53,7 @@ add_library(tsushimavr SHARED
     src/game/InfiniteResolveGame.cpp
     src/game/KageKubiGame.cpp
     src/game/IaiGame.cpp
+    src/game/ChiHomuraGame.cpp
     src/game/SmokeAtPointGame.cpp
     src/game/SyncStereoGame.cpp
     src/game/Standoff.cpp
@@ -853,6 +854,17 @@ add_executable(iai_selftest tests/iai_selftest.cpp)
 target_include_directories(iai_selftest PRIVATE src)
 target_compile_options(iai_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(iai_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Chi-Homura, the blade's life-stealing fire (header only). Run:
+#   build\bin\chi_homura_selftest.exe
+add_executable(chi_homura_selftest tests/chi_homura_selftest.cpp)
+target_include_directories(chi_homura_selftest PRIVATE src)
+target_compile_options(chi_homura_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(chi_homura_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

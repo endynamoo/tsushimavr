@@ -56,6 +56,7 @@
 #include "game/HorseCall.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
+#include "game/ChiHomuraGame.h"
 #include "game/ReinMount.h"
 #include "game/Reins.h"
 #include "game/Standoff.h"
@@ -3191,13 +3192,19 @@ void PollActions(XrTime time) {
         }
     }
     // The right stick click's tap (the owner, 2026-12-06): the game's crouch, toggled through
-    // the game's own pad object (input::ToggleCrouch), never R3. Kage-Kubi first
-    // (KageKubiGame.h): a tap with the tanto in the hand is the ability's. The hold (recenter)
-    // and the hold with the left stick (the D-pad) are StickShift's, as before.
+    // the game's own pad object (input::ToggleCrouch), never R3. Chi-Homura first
+    // (ChiHomuraGame.h): a tap with the left grip on the scabbard and the right on the hilt is
+    // its; then Kage-Kubi (KageKubiGame.h): a tap with the tanto in the hand is the ability's.
+    // The hold (recenter) and the hold with the left stick (the D-pad) are StickShift's, as
+    // before.
     {
         static bool r3Was = false;
         if (shift.r3 && !r3Was) {
-            if (kagekubi::TakeClick()) {
+            if (chihomura::TakeClick()) {
+                Log("input: the right stick click's tap is %s's (the scabbard and the hilt "
+                    "held): no crouch",
+                    chihomura::kName);
+            } else if (kagekubi::TakeClick()) {
                 Log("input: the right stick click's tap is %s's (the tanto in the hand): no crouch",
                     kagekubi::kName);
             } else {

@@ -115,6 +115,10 @@ anything that does not work for you.
   hitches for a fifth of a second and the nearest enemy in front within 2.5 m (3 m for a strong
   draw) takes 4x damage, 8x for a perfect one (a normal enemy dies, and a killing cut may take a
   limb); either hand, then 6 s to cool down
+- 🟡 Chi-Homura, the blood blaze (new, untested): grip the scabbard with the left hand and the
+  hilt with the right, then tap the right stick click: for 12 s (or until you sheathe) every hit
+  you land heals Jin by a quarter of its damage, for 1 Resolve; the Legends Samurai's vampire
+  sword fire on the blade and round Jin once its effects are found (`chi_homura.txt probe`)
 - ✅ Standoffs started by hand: a thumb on the thumb rest with the hilt held, the game's
   standoff, or the mod's own where the game would refuse one
 - 🟡 The standoff's kick, the slow draw-cut and the chain of dash strikes after it
@@ -434,6 +438,7 @@ Physical combat is unfinished: see the [current status](docs/STATUS.md).
 | Hold right stick click, then push the left stick | D-pad (start the push within 0.8 s) |
 | Left stick click | L3 (run, gallop). With the scabbard held or the sword drawn: Mushin, the focus, on and off |
 | Right stick click with the tanto in your hand | Work in progress, with `kage_kubi.txt` only: Kage-Kubi, a black-out blink to the nearest enemy in front (8 m), the kill, then smoke on him to chain assassinations |
+| Right stick click with the left grip on the scabbard and the right on the hilt | New: Chi-Homura, 12 s of life steal (each hit heals Jin by a quarter of its damage), 1 Resolve, 30 s cooldown |
 | Left menu button | START |
 | A / B (right), X / Y (left) | A / B, X / Y |
 | Triggers | LT, RT |

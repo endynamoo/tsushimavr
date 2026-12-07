@@ -1,0 +1,490 @@
+#pragma once
+
+#include <cmath>
+#include <cstdint>
+#include <string>
+
+#include "game/Mushin.h"
+
+// Chi-Homura (血焔, "blood blaze"), a life-stealing fire on Jin's katana (docs/CHI-HOMURA.md, the
+// owner's design of 2026-12-06). Pure logic, no game code, tested in
+// tests/chi_homura_selftest.cpp; ChiHomuraGame.cpp ties it to the game.
+//
+// > "Research what the Legends samurai drain health skill is. I want to use its sword graphics
+// > for a skill that needs a name relating to life steal and fire. Left grip on scabbard, right
+// > grip on katana, R3 click and the effect starts on sword and around Jin to give him an aura
+// > of it."
+//
+// The Legends ability is the Samurai's Spirit Pull, inside the exe the vampire sword
+// (`RoleAbilityVampsword`, `VampLeech`, `VampSwordHeal`, beside `FireBladeLegends`):
+// build/housekeeping/captures/LIFE-FIRE-SKILL-2026-12-06.md.
+//
+// The trigger: the left grip on the scabbard and the right grip on the katana's hilt (the sword
+// sheathed or drawn), then a tap of the right stick click (R3), which the game then never sees
+// (it comes before the crouch and Kage-Kubi's tanto tap). While it burns (`time`, or until the
+// sword goes back into its scabbard after it was drawn), each hit Jin lands gives him back a
+// share (`steal`) of the health it took. The game's effects: on the blade (`effect <hex>`,
+// attached to the katana at points along it), round Jin (`aura <hex>`, attached to him) and on
+// each drained enemy (`drain <hex>`). An ID the game has not loaded is never spawned.
+namespace tsv::chihomura {
+
+// The skill's one name, for the log, the settings and the docs.
+inline constexpr const char* kName = "Chi-Homura";
+
+// --- Settings (chi_homura.txt, a development switch: on with no file) ------------------------
+
+inline constexpr uint64_t kTimeDefaultMs = 12000;
+inline constexpr uint64_t kTimeLeastMs = 1000;
+inline constexpr uint64_t kTimeMostMs = 120000;
+inline constexpr float kStealDefault = 0.25f;  // of the health a hit took
+inline constexpr float kStealMost = 2.0f;
+inline constexpr uint64_t kCooldownDefaultMs = 30000;
+inline constexpr uint64_t kCooldownMostMs = 600000;
+inline constexpr float kCostDefault = 1.0f;  // the game's Resolve unit (free while not known)
+inline constexpr float kCostMost = 10.0f;
+inline constexpr int kMostIds = 4;  // effect IDs per place
+// The blade: points along the katana's local Z (cm from its root), one effect each.
+inline constexpr int kBladePointsDefault = 3;
+inline constexpr int kBladePointsMost = 8;
+inline constexpr float kBladeFromDefault = 20.0f;
+inline constexpr float kBladeToDefault = 80.0f;
+inline constexpr float kBladeMost = 150.0f;
+// The aura: on Jin's root (his feet), this far up.
+inline constexpr float kAuraUpDefault = 90.0f;
+inline constexpr float kAuraUpMost = 250.0f;
+// The drain: the effect on the enemy, this far above his feet.
+inline constexpr float kDrainUp = 120.0f;
+// A one-shot effect (not a looping one) is spawned again this often while it burns.
+inline constexpr uint64_t kEveryDefaultMs = 400;
+inline constexpr uint64_t kEveryLeastMs = 50;
+inline constexpr uint64_t kEveryMostMs = 10000;
+// A looping effect fades out over this at the end (seconds, the game's Stop).
+inline constexpr float kFadeDefault = 0.4f;
+inline constexpr float kFadeMost = 5.0f;
+// The probe: effects spawned within this of Jin (cm) are logged too.
+inline constexpr float kProbeRadiusDefault = 500.0f;
+inline constexpr float kProbeRadiusMost = 5000.0f;
+// The drain's default effect: the blood shot the game spawns in its own code (+0xC3A7E4,
+// blood_shot.cpp), so a drain shows even before the probe finds the vampire sword's.
+inline constexpr uint64_t kBloodShot = 0xBEC8C1DA3C341B99ull;
+
+struct Ids {
+    uint64_t id[kMostIds] = {};
+    int count = 0;
+    void Add(uint64_t v) {
+        if (v != 0 && v != ~0ull && count < kMostIds) id[count++] = v;
+    }
+};
+
+struct Settings {
+    bool on = true;  // on with no file; "off" in it turns it off
+    uint64_t timeMs = kTimeDefaultMs;
+    float steal = kStealDefault;
+    uint64_t cooldownMs = kCooldownDefaultMs;
+    float cost = kCostDefault;
+    bool sheatheEnds = true;  // "sheathe 0": it burns its whole time
+    Ids blade;                // "effect <hex>" (up to 4)
+    Ids aura;                 // "aura <hex>" (up to 4)
+    uint64_t drain = kBloodShot;  // "drain <hex>", "drain 0" none
+    int bladePoints = kBladePointsDefault;
+    float bladeFrom = kBladeFromDefault;
+    float bladeTo = kBladeToDefault;
+    int bladeJoint = -1;  // "blade joint <n>": the katana's joint (-1 its root)
+    float auraUp = kAuraUpDefault;
+    int auraJoint = -1;   // "aura joint <n>": Jin's joint (-1 his root)
+    uint64_t everyMs = kEveryDefaultMs;
+    float fade = kFadeDefault;
+    bool probe = false;   // "probe": log the effects the game spawns near Jin (read only)
+    float probeRadius = kProbeRadiusDefault;
+};
+
+namespace detail {
+// A whole number, -1 allowed (joints).
+inline bool Joint(const std::string& w, int* out) {
+    if (w == "-1" || w == "root") {
+        *out = -1;
+        return true;
+    }
+    double v = 0.0;
+    if (!mushin::Number(w, &v) || v != std::floor(v) || v > 4095.0) return false;
+    *out = static_cast<int>(v);
+    return true;
+}
+inline bool Seconds(const std::string& w, uint64_t least, uint64_t most, uint64_t* out) {
+    double v = 0.0;
+    if (!mushin::Number(w, &v)) return false;
+    const double ms = v * 1000.0;
+    if (ms < static_cast<double>(least) || ms > static_cast<double>(most)) return false;
+    *out = static_cast<uint64_t>(ms + 0.5);
+    return true;
+}
+}  // namespace detail
+
+// Words on any line: "off", "on", "time 12" (s), "steal 0.25" (of the damage), "cooldown 30" (s),
+// "cost 1" (Resolve), "sheathe 0|1", "effect <hex>" (the blade's, up to 4), "aura <hex>" (up to
+// 4), "drain <hex>" ("drain 0": none), "blade points 3", "blade from 20" / "blade to 80" (cm),
+// "blade joint <n>", "aura up 90" (cm), "aura joint <n>", "every 0.4" (s), "fade 0.4" (s),
+// "probe", "probe radius 5" (m). A number out of range leaves the default.
+inline Settings Parse(bool exists, const std::string& text) {
+    Settings s;
+    if (!exists) {
+        return s;
+    }
+    constexpr int kMostWords = 64;
+    std::string words[kMostWords];
+    int count = 0;
+    std::string word;
+    for (size_t i = 0; i <= text.size() && count < kMostWords; ++i) {
+        const char ch = i < text.size() ? text[i] : ' ';
+        if (!mushin::Spacing(ch)) {
+            word += (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch - 'A' + 'a') : ch;
+        } else if (!word.empty()) {
+            words[count++] = word;
+            word.clear();
+        }
+    }
+    for (int i = 0; i < count; ++i) {
+        const std::string& w = words[i];
+        const bool next = i + 1 < count;
+        const std::string& n1 = next ? words[i + 1] : w;
+        const bool next2 = i + 2 < count;
+        double v = 0.0;
+        uint64_t id = 0;
+        if (w == "off") {
+            s.on = false;
+        } else if (w == "on") {
+            s.on = true;
+        } else if (w == "probe" && next && n1 == "radius" && next2) {
+            if (mushin::Number(words[i + 2], &v) && v * 100.0 <= kProbeRadiusMost && v > 0.0) {
+                s.probeRadius = static_cast<float>(v * 100.0);
+            }
+            i += 2;
+        } else if (w == "probe") {
+            s.probe = true;
+        } else if (w == "time" && next) {
+            detail::Seconds(n1, kTimeLeastMs, kTimeMostMs, &s.timeMs);
+            ++i;
+        } else if (w == "cooldown" && next) {
+            detail::Seconds(n1, 0, kCooldownMostMs, &s.cooldownMs);
+            ++i;
+        } else if (w == "every" && next) {
+            detail::Seconds(n1, kEveryLeastMs, kEveryMostMs, &s.everyMs);
+            ++i;
+        } else if (w == "steal" && next) {
+            if (mushin::Number(n1, &v) && v <= kStealMost) s.steal = static_cast<float>(v);
+            ++i;
+        } else if (w == "cost" && next) {
+            if (mushin::Number(n1, &v) && v <= kCostMost) s.cost = static_cast<float>(v);
+            ++i;
+        } else if (w == "fade" && next) {
+            if (mushin::Number(n1, &v) && v <= kFadeMost) s.fade = static_cast<float>(v);
+            ++i;
+        } else if (w == "sheathe" && next && (n1 == "0" || n1 == "1")) {
+            s.sheatheEnds = n1 == "1";
+            ++i;
+        } else if (w == "effect" && next) {
+            if (mushin::Hex(n1, &id)) s.blade.Add(id);
+            ++i;
+        } else if (w == "aura" && next && n1 == "up" && next2) {
+            if (mushin::Number(words[i + 2], &v) && v <= kAuraUpMost) {
+                s.auraUp = static_cast<float>(v);
+            }
+            i += 2;
+        } else if (w == "aura" && next && n1 == "joint" && next2) {
+            detail::Joint(words[i + 2], &s.auraJoint);
+            i += 2;
+        } else if (w == "aura" && next) {
+            if (mushin::Hex(n1, &id)) s.aura.Add(id);
+            ++i;
+        } else if (w == "drain" && next) {
+            if (n1 == "0" || n1 == "off") {
+                s.drain = 0;
+            } else if (mushin::Hex(n1, &id) && id != ~0ull) {
+                s.drain = id;
+            }
+            ++i;
+        } else if (w == "blade" && next && next2) {
+            const std::string& n2 = words[i + 2];
+            if (n1 == "points" && mushin::Number(n2, &v) && v == std::floor(v) && v >= 1.0 &&
+                v <= kBladePointsMost) {
+                s.bladePoints = static_cast<int>(v);
+            } else if (n1 == "from" && mushin::Number(n2, &v) && v <= kBladeMost) {
+                s.bladeFrom = static_cast<float>(v);
+            } else if (n1 == "to" && mushin::Number(n2, &v) && v <= kBladeMost) {
+                s.bladeTo = static_cast<float>(v);
+            } else if (n1 == "joint") {
+                detail::Joint(n2, &s.bladeJoint);
+            }
+            i += 2;
+        }
+    }
+    return s;
+}
+
+// --- The pose and the click ---------------------------------------------------------------------
+
+// The pose: the left grip holds the scabbard, and the right grip the katana's hilt (sheathed: the
+// right hand on the handle; drawn: the sword in the right hand). The katana in the left hand
+// (dual wield) is not it.
+inline bool PoseHeld(bool scabbardHeld, bool rightOnHilt, bool swordInRightHand, bool katanaRight) {
+    return katanaRight && scabbardHeld && (rightOnHilt || swordInRightHand);
+}
+
+// Whether a tap of the right stick click is Chi-Homura's (and so never the game's crouch nor
+// Kage-Kubi's): the switch on and the pose held. A tap that is then refused is still taken.
+inline bool TakesClick(bool on, bool pose) { return on && pose; }
+
+// --- Refusals ---------------------------------------------------------------------------------
+
+enum class Refuse : uint8_t {
+    None,
+    Off,
+    NotReady,  // no Jin
+    NoPose,    // the pose was let go between the click and the check
+    Dead,
+    Downed,
+    Cutscene,
+    Menu,
+    Mounted,
+    Busy,      // a game move (a finisher, an assassination) or Kage-Kubi has Jin
+    Burning,   // it burns already
+    Cooldown,
+    Resolve,
+};
+
+inline const char* RefuseName(Refuse r) {
+    switch (r) {
+        case Refuse::None: return "none";
+        case Refuse::Off: return "chi_homura.txt says off";
+        case Refuse::NotReady: return "Jin is not found";
+        case Refuse::NoPose: return "the grips let go of the scabbard or the hilt";
+        case Refuse::Dead: return "Jin is dead";
+        case Refuse::Downed: return "Jin is downed";
+        case Refuse::Cutscene: return "a cutscene";
+        case Refuse::Menu: return "a menu";
+        case Refuse::Mounted: return "on the horse";
+        case Refuse::Busy: return "a game move or Kage-Kubi has Jin";
+        case Refuse::Burning: return "it burns already";
+        case Refuse::Cooldown: return "still cooling down";
+        case Refuse::Resolve: return "not enough Resolve";
+    }
+    return "?";
+}
+
+struct Situation {
+    uint64_t now = 0;
+    bool ready = true;
+    bool pose = false;
+    bool dead = false;
+    bool downed = false;
+    bool cutscene = false;
+    bool menu = false;
+    bool mounted = false;
+    bool busy = false;
+    bool resolveKnown = false;
+    float resolve = 0.0f;
+};
+
+// --- The burn ---------------------------------------------------------------------------------
+
+enum class End : uint8_t { None, Time, Sheathed, Dead, Cutscene, Menu, Off };
+
+inline const char* EndName(End e) {
+    switch (e) {
+        case End::None: return "none";
+        case End::Time: return "its time is up";
+        case End::Sheathed: return "the sword went back into its scabbard";
+        case End::Dead: return "Jin is dead or downed";
+        case End::Cutscene: return "a cutscene";
+        case End::Menu: return "a menu";
+        case End::Off: return "chi_homura.txt says off";
+    }
+    return "?";
+}
+
+struct Watch {
+    uint64_t now = 0;
+    bool on = true;
+    bool known = false;   // the sword's state is known
+    bool sheathed = false;
+    bool dead = false;    // dead or downed
+    bool cutscene = false;
+    bool menu = false;
+};
+
+// The click's gate and the burn's clock. The cooldown counts from the end.
+class Burn {
+public:
+    Refuse Check(const Situation& in, const Settings& s, uint64_t* left = nullptr) const {
+        if (left) *left = 0;
+        if (!s.on) return Refuse::Off;
+        if (!in.ready) return Refuse::NotReady;
+        if (!in.pose) return Refuse::NoPose;
+        if (in.dead) return Refuse::Dead;
+        if (in.downed) return Refuse::Downed;
+        if (in.cutscene) return Refuse::Cutscene;
+        if (in.menu) return Refuse::Menu;
+        if (in.mounted) return Refuse::Mounted;
+        if (in.busy) return Refuse::Busy;
+        if (active_) return Refuse::Burning;
+        if (endedAt_ != 0 && in.now < endedAt_ + s.cooldownMs) {
+            if (left) *left = endedAt_ + s.cooldownMs - in.now;
+            return Refuse::Cooldown;
+        }
+        if (in.resolveKnown && s.cost > 0.0f && in.resolve + 1e-3f < s.cost) {
+            return Refuse::Resolve;
+        }
+        return Refuse::None;
+    }
+
+    // It begins at `now`; `drawn` whether the sword is out of its scabbard now.
+    void Start(uint64_t now, bool drawn) {
+        active_ = true;
+        startedAt_ = now;
+        drawnSeen_ = drawn;
+    }
+
+    // Each image while it burns: the reason it ends now, or None.
+    End Update(const Watch& w, const Settings& s) {
+        if (!active_) return End::None;
+        End end = End::None;
+        if (w.known && !w.sheathed) drawnSeen_ = true;
+        if (!w.on) {
+            end = End::Off;
+        } else if (w.dead) {
+            end = End::Dead;
+        } else if (w.cutscene) {
+            end = End::Cutscene;
+        } else if (w.menu) {
+            end = End::Menu;
+        } else if (s.sheatheEnds && w.known && w.sheathed && drawnSeen_) {
+            end = End::Sheathed;
+        } else if (w.now >= startedAt_ + s.timeMs) {
+            end = End::Time;
+        }
+        if (end != End::None) {
+            active_ = false;
+            endedAt_ = w.now ? w.now : 1;
+        }
+        return end;
+    }
+
+    bool active() const { return active_; }
+    uint64_t startedAt() const { return startedAt_; }
+    uint64_t endedAt() const { return endedAt_; }
+    bool drawnSeen() const { return drawnSeen_; }
+
+private:
+    bool active_ = false;
+    bool drawnSeen_ = false;
+    uint64_t startedAt_ = 0;
+    uint64_t endedAt_ = 0;
+};
+
+// --- The drain ----------------------------------------------------------------------------------
+
+// What a hit took from its target: the game's amount (below 0 is damage; its killing blow is
+// -3.4e38) kept to the health he had. 0 for no damage, a heal, or a target already at 0.
+inline float Dealt(float amount, float targetHealth) {
+    if (!std::isfinite(targetHealth) || !(targetHealth > 0.0f)) return 0.0f;
+    if (std::isnan(amount) || !(amount < 0.0f)) return 0.0f;
+    const float took = -amount;  // +inf for -inf: kept below
+    return took < targetHealth ? took : targetHealth;
+}
+
+// Jin's health after a drain of `share` of `dealt`, never above `most`, never lowered. Returns
+// `health` unchanged when he is at 0 (dead or downed: a drain never revives) or nothing reads.
+inline float Drained(float health, float most, float dealt, float share) {
+    if (!std::isfinite(health) || !std::isfinite(most) || !(health > 0.0f) || !(most > 0.0f)) {
+        return health;
+    }
+    if (!(dealt > 0.0f) || !(share > 0.0f) || !std::isfinite(dealt)) return health;
+    const float after = health + dealt * share;
+    if (!std::isfinite(after)) return health;
+    if (after > most) return health < most ? most : health;
+    return after;
+}
+
+// --- The effects' places ------------------------------------------------------------------------
+
+// The `i`-th of `n` points along the blade (cm along its local Z): spread evenly from `from` to
+// `to`, the middle one when there is only one.
+inline float BladePoint(int i, int n, float from, float to) {
+    if (n <= 1) return 0.5f * (from + to);
+    if (i < 0) i = 0;
+    if (i > n - 1) i = n - 1;
+    return from + (to - from) * static_cast<float>(i) / static_cast<float>(n - 1);
+}
+
+// Whether a one-shot effect is due again (`last` 0: never spawned).
+inline bool Due(uint64_t now, uint64_t last, uint64_t everyMs) {
+    return last == 0 || now >= last + everyMs;
+}
+
+// --- The probe ----------------------------------------------------------------------------------
+
+// Where a spawned effect is, as the probe sees it.
+enum class Seen : uint8_t { Elsewhere, OnJin, OnJinsThing, ByJin, NearJin };
+
+inline const char* SeenName(Seen s) {
+    switch (s) {
+        case Seen::Elsewhere: return "elsewhere";
+        case Seen::OnJin: return "ON JIN";
+        case Seen::OnJinsThing: return "on one of Jin's things (katana, scabbard, ...)";
+        case Seen::ByJin: return "spawned by Jin";
+        case Seen::NearJin: return "near Jin";
+    }
+    return "?";
+}
+
+// `entityIsJin`, `entityIsJins` (its parent or its holder is Jin), `ownerIsJin`, and
+// `distance` (cm from Jin's feet to its place, below 0 when not known).
+inline Seen Classify(bool entityIsJin, bool entityIsJins, bool ownerIsJin, float distance,
+                     float radius) {
+    if (entityIsJin) return Seen::OnJin;
+    if (entityIsJins) return Seen::OnJinsThing;
+    if (ownerIsJin) return Seen::ByJin;
+    if (distance >= 0.0f && distance <= radius) return Seen::NearJin;
+    return Seen::Elsewhere;
+}
+
+// The probe's memory of what it logged: each effect ID once per place kind.
+class Seen1 {
+public:
+    static constexpr int kMost = 512;
+    // True the first time (id, kind) is seen; false after, or once full.
+    bool First(uint64_t id, Seen kind) {
+        const uint64_t key = id ^ (static_cast<uint64_t>(kind) * 0x9E3779B97F4A7C15ull);
+        for (int i = 0; i < count_; ++i) {
+            if (keys_[i] == key) return false;
+        }
+        if (count_ >= kMost) return false;
+        keys_[count_++] = key;
+        return true;
+    }
+    int count() const { return count_; }
+
+private:
+    uint64_t keys_[kMost] = {};
+    int count_ = 0;
+};
+
+// The game's effect library: a sorted array of 16-byte entries, the 64-bit ID first (the game
+// compares them signed, +0x5B5526). Whether `id` is in it.
+inline bool InLibrary(const uint64_t* entries, int count, uint64_t id) {
+    int lo = 0, hi = count - 1;
+    const int64_t want = static_cast<int64_t>(id);
+    while (lo <= hi) {
+        const int mid = lo + (hi - lo) / 2;
+        const int64_t got = static_cast<int64_t>(entries[mid * 2]);
+        if (got == want) return true;
+        if (got < want) {
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    return false;
+}
+
+}  // namespace tsv::chihomura

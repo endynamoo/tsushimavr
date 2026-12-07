@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**303 of 324** offsets have a unique pattern.
+**310 of 331** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -348,6 +348,13 @@ globals, tables and vtables).
 | StatGetter | `+0x8EB220` | Direct | `48 89 5C 24 08 57 48 83 EC 20 48 63 DA 48 8B F9 E8 ?? ?? ?? ?? F3 0F 10 84 9F A8 43 00 00` | 0 | a person's stat (person, id): [person + 0x43A8 + id*4] | `src/game/JinBuffs.h` |
 | StatGetterRead | `+0x8EB23E` | Direct | `F3 0F 10 84 9F A8 43 00 00 48 8B 5C 24 30` | 9 | hook: rdi the person, rbx the stat, xmm0 its value | `src/game/JinBuffs.h` |
 | ResolveGainJoin | `+0x8E2A41` | Direct | `F3 0F 10 93 A4 43 00 00 48 8B BC 24 90 00 00 00` | 0 | hook: rbx the hero, xmm6 the Resolve change (a gain above 0) | `src/game/JinBuffs.h` |
+| ParticleSpawn | `+0x5B4600` | Direct | `40 55 57 41 56 48 83 EC 30 33 FF 49 8B E9` | 0 | Spawn(out, owner, tag, effect, entity, joint, float4* offset): attached when an entity is given | `src/game/ChiHomuraGame.cpp` |
+| ParticleStop | `+0x5B9530` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 8B 71 28` | 0 | Stop(handle, float fade): ends a kept (looping) effect | `src/game/ChiHomuraGame.cpp` |
+| ParticleHandleRelease | `+0x7E0560` | Direct | `48 85 C9 74 ?? 48 8B 01 BA 01 00 00 00 48 FF 60 10` | 0 | a particle handle's destructor once its count (+8) is 0 | `src/game/ChiHomuraGame.cpp` |
+| ParticleLookup | `+0x5B54E0` | Direct | `48 89 5C 24 18 55 56 57 48 83 EC 20 4C 8B 1D ?? ?? ?? ??` | 0 | the library's binary search by 64-bit effect ID | `src/game/ChiHomuraGame.cpp` |
+| ParticleLibrary | `+0x20B6818` | RIP (17 uses) | `4C 8B 1D ?? ?? ?? ?? 48 8B E9 4D 85 DB` | 0 | the effect library: [+0x28] +0x50 entries (16 bytes, ID first), +0x58 count | `src/game/ChiHomuraGame.cpp` |
+| ParticleTriggerAt | `+0x5B5C70` | Direct | `48 89 5C 24 08 57 48 83 EC 50 4C 89 4C 24 30` | 0 | TriggerAt(owner, tag, effect, worldPos): a one-shot at a place (Mushin's breath) | `src/game/MushinWind.h` |
+| DamageFunction | `+0x694180` | Direct | `40 55 53 56 57 41 55 41 56 48 8D 6C 24 A8` | 0 | the damage function of people and Jin (target, hit): Chi-Homura's drain reads it | `src/game/HitLog.cpp` |
 
 ## The GoTFix patterns on this build
 

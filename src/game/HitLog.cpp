@@ -13,6 +13,7 @@
 
 #include "common/Log.h"
 #include "game/BlockHit.h"
+#include "game/ChiHomuraGame.h"
 #include "game/Broken.h"
 #include "game/MoreEnemies.h"
 #include "game/RealHit.h"
@@ -237,6 +238,9 @@ void OnDamage(safetyhook::Context& ctx) {
     // intro_horde.txt: in a big story battle the Mongols' hits on samurai allies do more
     // damage, so the allies fall over the fight (MoreEnemies.cpp HordeHit).
     enemies::HordeHit(target, hit);
+    // chi_homura.txt: while Chi-Homura burns, a hit Jin lands gives him back a share of the
+    // health it takes (ChiHomuraGame.h). Before the damage: the amount and his health now.
+    chihomura::OnDamage(target, hit);
     {
         // Every enemy Jin fights, for the aim of his VR swings (realhit::NoteFoe).
         uintptr_t by = 0;

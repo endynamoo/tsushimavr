@@ -367,3 +367,11 @@ JinDamageJoin         0x854533  code  src/game/JinBuffs.h         hook: r12 = r1
 StatGetter            0x8EB220  code  src/game/JinBuffs.h         a person's stat (person, id): [person + 0x43A8 + id*4]
 StatGetterRead        0x8EB23E  code  src/game/JinBuffs.h         hook: rdi the person, rbx the stat, xmm0 its value
 ResolveGainJoin       0x8E2A41  code  src/game/JinBuffs.h         hook: rbx the hero, xmm6 the Resolve change (a gain above 0)
+# Chi-Homura (ChiHomuraGame.cpp, docs/CHI-HOMURA.md): the game's particle effects, the drain
+ParticleSpawn         0x5B4600  code  src/game/ChiHomuraGame.cpp Spawn(out, owner, tag, effect, entity, joint, float4* offset): attached when an entity is given
+ParticleStop          0x5B9530  code  src/game/ChiHomuraGame.cpp Stop(handle, float fade): ends a kept (looping) effect
+ParticleHandleRelease 0x7E0560  code  src/game/ChiHomuraGame.cpp a particle handle's destructor once its count (+8) is 0
+ParticleLookup        0x5B54E0  code  src/game/ChiHomuraGame.cpp the library's binary search by 64-bit effect ID
+ParticleLibrary       0x20B6818 data  src/game/ChiHomuraGame.cpp the effect library: [+0x28] +0x50 entries (16 bytes, ID first), +0x58 count
+ParticleTriggerAt     0x5B5C70  code  src/game/MushinWind.h      TriggerAt(owner, tag, effect, worldPos): a one-shot at a place (Mushin's breath)
+DamageFunction        0x694180  code  src/game/HitLog.cpp        the damage function of people and Jin (target, hit): Chi-Homura's drain reads it
