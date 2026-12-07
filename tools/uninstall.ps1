@@ -160,6 +160,25 @@ if ((Test-Path -LiteralPath $assets) -and -not (Get-ChildItem -LiteralPath $asse
 # The release's licences and manifest, what the launcher's installer wrote (installed.txt),
 # its staging folder ('update') and the dated backups of earlier versions (backup-*).
 $docs = Join-Path $GameDir 'TsushimaVR'
+# Security hardening (audit 2026-12-07): a folder link (junction or symlink) is removed itself
+# and never followed, so a link planted inside these folders can't make the uninstaller delete
+# files somewhere else. Windows PowerShell 5.1's Remove-Item -Recurse can follow junctions.
+function Remove-TreeNoLinks([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        if ($item.PSIsContainer) { [IO.Directory]::Delete($item.FullName, $false) } else { [IO.File]::Delete($item.FullName) }
+        return
+    }
+    if ($item.PSIsContainer) {
+        foreach ($child in @(Get-ChildItem -LiteralPath $item.FullName -Force -ErrorAction SilentlyContinue)) {
+            Remove-TreeNoLinks $child.FullName
+        }
+        [IO.Directory]::Delete($item.FullName, $false)
+    } else {
+        Remove-Item -LiteralPath $item.FullName -Force
+    }
+}
 foreach ($name in 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'manifest.txt', 'installed.txt') {
     $path = Join-Path $docs $name
     if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force; $removed++ }
@@ -167,13 +186,13 @@ foreach ($name in 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'manifest.txt', 'installe
 if (Test-Path -LiteralPath $docs) {
     # 'clips': the Controls page's clips (docs/CONTROL-CLIPS.md).
     foreach ($folder in @(Get-ChildItem -LiteralPath $docs -Directory -Filter 'backup-*') + @(Get-ChildItem -LiteralPath $docs -Directory -Filter 'update') + @(Get-ChildItem -LiteralPath $docs -Directory -Filter 'clips')) {
-        Remove-Item -LiteralPath $folder.FullName -Recurse -Force; $removed++
+        Remove-TreeNoLinks $folder.FullName; $removed++
     }
 }
 # The launcher's own log and downloads (the installer's), outside the game folder.
 $launcherData = Join-Path $env:LOCALAPPDATA 'TsushimaVR'
 if ($env:LOCALAPPDATA -and (Test-Path -LiteralPath $launcherData)) {
-    Remove-Item -LiteralPath $launcherData -Recurse -Force; $removed++
+    Remove-TreeNoLinks $launcherData; $removed++
 }
 # The mod's preview of the headset's image (HeadTracking.cpp WritePreviewBmp), in %TEMP%.
 if ($env:TEMP) {

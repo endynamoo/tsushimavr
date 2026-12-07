@@ -2911,7 +2911,14 @@ void Uninstall() {
     if (!game.empty() && game.back() == L'\\') game.pop_back();  // or it escapes the quote
     const std::wstring args = L"-NoProfile -ExecutionPolicy Bypass -File \"" + script + L"\" -GameDir \"" + game +
                               L"\" -Yes -WaitFor " + std::to_wstring(GetCurrentProcessId());
-    ShellExecuteW(nullptr, L"open", L"powershell.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+    // PowerShell by its full path in System32 (audit 2026-12-07), never a powershell.exe that
+    // a search of the current folder or PATH might find first.
+    wchar_t system[MAX_PATH] = {};
+    const UINT length = GetSystemDirectoryW(system, MAX_PATH);
+    const std::wstring powershell = (length > 0 && length < MAX_PATH ? std::wstring(system, length)
+                                                                     : std::wstring(L"C:\\Windows\\System32")) +
+                                    L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+    ShellExecuteW(nullptr, L"open", powershell.c_str(), args.c_str(), nullptr, SW_SHOWNORMAL);
     DestroyWindow(g_window);
 }
 
@@ -3943,6 +3950,11 @@ int WriteTested(const std::wstring& folder) {
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+    // Security hardening (audit 2026-12-07): any DLL loaded by name from here on comes from
+    // System32 only, never from the folder the launcher was started from (e.g. Downloads),
+    // where a planted DLL could otherwise be picked up. The load-time imports get the same
+    // rule from the linker's /DEPENDENTLOADFLAG (CMakeLists.txt).
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     int count = 0;
     if (wchar_t** args = CommandLineToArgvW(GetCommandLineW(), &count)) {
         const bool write = count == 3 && std::wcscmp(args[1], L"--write-tested-settings") == 0;
