@@ -497,17 +497,15 @@ private:
 //
 // The standoff's kick and Mushin are one ability: they share one of the game's clock slots,
 // never the cutscene skip's. In a standoff the standoff owns it (its 6 s draw-cut window and
-// its own scale); elsewhere Mushin. The Iai Flash's hitch (Iai.h, a fifth of a second) is its
-// third and last owner: it never starts inside the other two, and gives way to either at once.
+// its own scale); elsewhere Mushin.
 
-enum class Owner : uint8_t { None, Standoff, Mushin, Iai };
+enum class Owner : uint8_t { None, Standoff, Mushin };
 
 inline const char* OwnerName(Owner o) {
     switch (o) {
         case Owner::None: return "nobody";
         case Owner::Standoff: return "the standoff";
         case Owner::Mushin: return kName;
-        case Owner::Iai: return "the Iai Flash's hitch";
     }
     return "?";
 }
@@ -517,15 +515,12 @@ struct SlotWant {
     float scale = 1.0f;
 };
 
-inline SlotWant Arbitrate(float standoff, float mushin, float iai = 1.0f) {
+inline SlotWant Arbitrate(float standoff, float mushin) {
     if (standoff < 1.0f) {
         return {Owner::Standoff, standoff};
     }
     if (mushin < 1.0f) {
         return {Owner::Mushin, mushin};
-    }
-    if (iai < 1.0f) {
-        return {Owner::Iai, iai};
     }
     return {};
 }

@@ -62,11 +62,16 @@ inline bool JinDead(bool lifeRead, int32_t life, float health) {
 // MushinDive: Mushin's strike as the game's dive (Mushin.h StrikeMove::Dive): no X, the mod asks
 // the perfect dodge's dash strike itself, aimed at the enemy; X (Kind::Mushin) if it does not
 // start. Jin moves by himself in it (the roommove dash still closes the gap).
+// IaiCounter: the Iai Flash (Iai.h): no X, the mod asks the perfect parry's counter itself, by its
+// key, at the enemy in reach, outside any parry; no pull, at the world's own speed.
 enum class Kind { Finisher, Counter, DodgeDash, Standoff, Execution, EndSuffering, Assassination,
-                  Mushin, KageKubi, MushinDive };
+                  Mushin, KageKubi, MushinDive, IaiCounter };
 
 // The kinds that are Mushin's strike (the late hit makes them always land).
 inline bool IsMushin(Kind kind) { return kind == Kind::Mushin || kind == Kind::MushinDive; }
+
+// The kinds the mod asks of Jin's katana by key (RealHit.cpp AskDive), with no X.
+inline bool AskedByKey(Kind kind) { return kind == Kind::MushinDive || kind == Kind::IaiCounter; }
 
 // Jin's action (uint32, the same value twice, at +0x16D0 and +0x16D4): it goes up when he
 // starts something new, such as the attack of X (0x3C7 to 0x40C in the 55 ms after one
@@ -144,6 +149,9 @@ inline Profile ProfileOf(Kind kind) {
         // checked: an ask the game refused changed nothing, and X goes instead. 1.2 s to land,
         // as the roommove dash may need 0.35 s to close 8 m first. After it, as the dash strike.
         case Kind::MushinDive: return {"Mushin dive strike", 1200, 1000, false, 300, 600, 1600};
+        // The Iai Flash's counter (Iai.h): the parry counter's own timing (Counter), asked by key
+        // as the dive is (its start checked at 300 ms), and no pull: it covers no distance.
+        case Kind::IaiCounter: return {"Iai counter", 800, 1200, false, 300, 800, 1800};
     }
     return {"move", 450, 700, true, 0, 0, 0};
 }
@@ -209,7 +217,7 @@ inline constexpr uint32_t kMushinAfterMs = 250;
 // held 0.2 s more for nothing; the late hit then waited another 0.4 s).
 inline bool EndsWithJinsMove(Kind kind) {
     return kind == Kind::Finisher || kind == Kind::Counter || kind == Kind::DodgeDash ||
-           IsMushin(kind);
+           IsMushin(kind) || kind == Kind::IaiCounter;
 }
 
 // A hit the game itself made by Jin (the damage step's request, not one of the mod's: those carry

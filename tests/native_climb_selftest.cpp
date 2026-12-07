@@ -208,6 +208,44 @@ void TestGameMove() {
               slow.profile().startMs == 3000 && slow.profile().landMs == 12000 &&
                   slow.stretch() == 10.0f &&
                   slow.Update(1300, 12.5f, 0x10, -1) == Event::Nothing);
+        // The Iai Flash's counter (Iai.h, 2026-12-07): the parry counter's timing, asked by key
+        // as the dive (its start checked), no pull, never a Mushin strike, not stopped by LB.
+        const Profile iai = ProfileOf(Kind::IaiCounter);
+        Check("iai: the counter's profile",
+              std::strcmp(iai.name, "Iai counter") == 0 && iai.landMs == 800 &&
+                  iai.afterMs == 1200 && !iai.pulls && iai.startMs == 300 &&
+                  iai.endMinMs == 800 && iai.endMaxMs == 1800);
+        Check("iai: the counter's landing and end as the game's own counter",
+              iai.landMs == ProfileOf(Kind::Counter).landMs &&
+                  iai.endMinMs == ProfileOf(Kind::Counter).endMinMs &&
+                  iai.endMaxMs == ProfileOf(Kind::Counter).endMaxMs);
+        Check("iai: ends with Jin's move, not a Mushin strike",
+              EndsWithJinsMove(Kind::IaiCounter) && !IsMushin(Kind::IaiCounter));
+        Check("iai: asked by key as the dive, X is not",
+              AskedByKey(Kind::IaiCounter) && AskedByKey(Kind::MushinDive) &&
+                  !AskedByKey(Kind::Mushin) && !AskedByKey(Kind::Counter));
+        Check("iai: LB does not stop it (no X)",
+              !GuardStopsX(Kind::IaiCounter, true, 0) && !GuardStopsX(Kind::IaiCounter, false, 10));
+        GameMove refusedIai;
+        refusedIai.Start(Kind::IaiCounter, 1000, 80.0f, 0x10, false, 1.0f, -1);
+        Check("iai: nothing started in 300 ms: NotStarted (the fallback)",
+              refusedIai.Update(1200, 80.0f, 0x10, -1) == Event::Nothing &&
+                  refusedIai.Update(1300, 80.0f, 0x10, -1) == Event::NotStarted &&
+                  refusedIai.actionAfter() < 0 && refusedIai.landedAfter() == 0);
+        GameMove landsIai;
+        landsIai.Start(Kind::IaiCounter, 1000, 80.0f, 0x10, false, 1.0f, -1);
+        landsIai.NoteStarted(1000);
+        Check("iai: started in the ask's frame, landed 250 ms after",
+              landsIai.Update(1250, 30.0f, 0x14, 2) == Event::Landed &&
+                  landsIai.landedAfter() == 250 && landsIai.actionAfter() >= 0);
+        GameMove missIai;
+        missIai.Start(Kind::IaiCounter, 1000, 80.0f, 0x10, false, 1.0f, -1);
+        missIai.NoteStarted(1000);
+        Check("iai: its move over with nothing landed: missed, the body handed back",
+              missIai.Update(1200, 80.0f, 0x14, 3) == Event::Nothing &&
+                  missIai.Update(1400, 80.0f, 0x14, -1) == Event::Nothing &&
+                  missIai.Update(1560, 80.0f, 0x14, -1) == Event::Missed &&
+                  missIai.missedByJinsMove() && missIai.landedAfter() == 0);
         GameMove other;
         other.Start(Kind::Finisher, 1000, 50.0f, 0x10);
         Check("finisher: the stretch is 1 unless given", other.stretch() == 1.0f &&

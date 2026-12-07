@@ -3130,7 +3130,6 @@ enum class DashDamage : uint8_t {
     Mushin,          // MushinHitAmount, and the strike's tag
     Standoff,        // StandoffHitAmount: `damage` times the weapon's, a kill when it suffices
     StandoffOneHit,  // the first strike of a perfect standoff: one hit kills
-    Iai,             // the Iai Flash (Iai.h HitAmount): `times` the weapon's
 };
 
 struct DashTry {
@@ -3148,9 +3147,9 @@ struct DashTry {
 };
 
 // One image of a dash on `target`, `sinceMs` after it began. `force`: the hit now if it can be
-// made (the chain's next strike began), whatever the step. `times`: DashDamage::Iai's.
+// made (the chain's next strike began), whatever the step.
 DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t sinceMs,
-                   DashDamage damage, bool force, float times = 1.0f) {
+                   DashDamage damage, bool force) {
     DashTry t;
     if (!Strikable(target)) {
         t.gone = true;
@@ -3181,8 +3180,6 @@ DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t s
         if (mushin::StrikeTag()) {
             hit.extraTag = mushin::StrikeTag();
         }
-    } else if (damage == DashDamage::Iai) {
-        hit.amount = iai::HitAmount(t.plain, t.health, times);
     } else {
         hit.amount = standoff::StandoffHitAmount(t.plain, t.health, mushin::Damage(),
                                                  damage == DashDamage::StandoffOneHit);
@@ -3347,106 +3344,343 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
     EndOwnDash();
 }
 
-// The Iai Flash (Iai.h, docs/IAI-FLASH.md), the camera update only: the pose job saw a draw that
-// left the scabbard fast and across, and chose the enemy (IaiGame.cpp). Here the mod's own hit is
-// made on him, through his guard, at the flash's damage: at once if he is within the blade's
-// reach (OwnDash.h kArrive), else Jin is pulled to him first (roommove::SetDash) and the hit is
-// made as he arrives, as Mushin's own dash (TryOwnDash). No game move: Jin keeps his body. A
-// killing hit goes to the dismemberment and the gashes (ToDismember) with the cut's speed.
+// The Iai Flash (Iai.h, docs/IAI-FLASH.md; reworked 2026-12-07), the camera update only: the
+// pose job saw a draw that left the scabbard fast and across, and chose the enemy in reach
+// (IaiGame.cpp). Here the game's own perfect-parry counter is asked of Jin's katana at him by its
+// key (AskDive: reason 123, then 117), as Mushin's dive is, and Jin is handed to that move
+// (Kind::IaiCounter: no X, no pull, the world's own speed). It is asked again while nothing has
+// started (Iai.h AskAgain). If the game starts nothing, the mod's own hit, only if he is within
+// the blade's reach (Iai.h RouteAfter); else nothing, and the cooldown is given back. No dash, no
+// pull, no hitch. Its own state: the Update block above runs the move as any of the game's.
 struct IaiRun {
     iai::Strike strike;
     bool live = false;
-    bool pulled = false;        // the dash's pull is ours
-    const char* why = nullptr;  // why no hit could be made yet
+    bool asked = false;         // the ask was made: our Kind::IaiCounter move is g_move
+    uint64_t firstAt = 0;       // the first ask (GetTickCount64)
+    uint64_t moveStart = 0;     // g_move.startedAt() of ours
+    uint64_t moveTick = 0;      // g_jinMoves before the first ask: any change is a start
+    int asks = 0;
+    int yesReason = 0;          // the reason the game first said yes to, 0 none
+    bool started = false;       // a move of Jin's began after the ask (NoteJinMoveStart)
+    uint64_t startedKey = 0;
+    uintptr_t startedAt = 0;
+    uint64_t katanaMove = 0;    // the katana's current move at the first ask (KatanaMoveKey)
+    const char* why = nullptr;  // why the ask could not be made
+    float before = 0.0f;        // his health just before the ask (after `kill`)
+    iai::ScaleWatch scale;      // the game's time scale while it runs
+    bool probed = false;
+    uint64_t probeAt = 0;       // ms after the first ask, of the last `probe` line
 };
 IaiRun g_iai;
 
-void EndIai() {
-    if (g_iai.pulled && !g_chainDash.live && !g_ownDash.live) roommove::SetDash(0);
+// The counter began (a move of Jin's after the ask): the move's start check is met.
+void IaiNoteStart(IaiRun& r, uint64_t now) {
+    r.started = true;
+    r.startedKey = g_jinMoveKey.load(std::memory_order_relaxed);
+    r.startedAt = g_jinMoveTarget.load(std::memory_order_relaxed);
+    {
+        std::lock_guard guard(g_moveLock);
+        if (g_move.running() && g_move.kind() == gamemove::Kind::IaiCounter &&
+            g_move.startedAt() == r.moveStart) {
+            g_move.NoteStarted(now);
+        }
+    }
+    Log("%s: the counter STARTED %llu ms after its first ask (%d ask(s), the game said yes to "
+        "reason %d): Jin's move %016llX at %llX%s",
+        iai::kName, static_cast<unsigned long long>(now - r.firstAt), r.asks, r.yesReason,
+        static_cast<unsigned long long>(r.startedKey),
+        static_cast<unsigned long long>(r.startedAt),
+        iai::CounterMove(r.startedKey)            ? " (the parry counter's own)"
+        : r.startedAt == r.strike.target          ? " (another move, at him)"
+                                                  : " (another move)");
+}
+
+// Jin's body to the game's move with no X, and the counter asked of his katana at the target
+// (AskDive), as StartDive does for Mushin's dive. False if it could not be asked at all (`r.why`).
+bool StartIaiCounter(uintptr_t jin, IaiRun& r, uint64_t now) {
+    const uintptr_t target = r.strike.target;
+    uintptr_t holder = 0;
+    int32_t moveBefore = gamemove::kMoveStateUnknown;
+    if (ReadValue(jin + kHolder, &holder) && holder >= 0x10000) {
+        uintptr_t was = 0;
+        ReadValue(holder + kAttackTarget, &was);
+        if (was != target) {
+            WriteTarget(holder + kAttackTarget, target);  // as X's: the game's target is him
+        }
+        if (!ReadValue(holder + gamemove::kMoveStateOffset, &moveBefore)) {
+            moveBefore = gamemove::kMoveStateUnknown;
+        }
+    }
+    const int64_t action = JinAction(jin);
+    r.firstAt = now;
+    r.moveTick = g_jinMoves.load(std::memory_order_relaxed);
+    {
+        std::lock_guard guard(g_moveLock);
+        g_dive = DiveAsk{};  // no dive runs
+        g_pendingHit = Hit{};
+        g_pendingKnown = false;  // the fallback is IaiStep's own
+        g_pendingKills = false;
+        g_finishTarget.store(target, std::memory_order_relaxed);
+        g_moveXAt.store(now, std::memory_order_relaxed);
+        g_move.Start(gamemove::Kind::IaiCounter, now,
+                     MoveValue(gamemove::Kind::IaiCounter, target), action, false, 1.0f,
+                     moveBefore);
+        r.moveStart = g_move.startedAt();
+        g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
+        g_moveLanded.store(false, std::memory_order_relaxed);
+        g_move.SetEndByAction(g_movesFree.load(std::memory_order_relaxed));
+        g_moveActed.store(false, std::memory_order_relaxed);
+        g_moveIsEndSuffering.store(false, std::memory_order_relaxed);
+        g_moveIsMushin.store(false, std::memory_order_relaxed);
+        g_moving.store(true, std::memory_order_relaxed);
+    }
+    // Outside the lock: the ask runs the game's plan and start, and its hooks.
+    bool yes = false;
+    if (!AskDive(jin, target, r.strike.settings.key, &r.why, &yes, &r.yesReason, &r.katanaMove)) {
+        std::lock_guard guard(g_moveLock);
+        g_move.Cancel();
+        g_moving.store(false, std::memory_order_relaxed);
+        return false;
+    }
+    r.asked = true;
+    r.asks = 1;
+    return true;
+}
+
+// The run is over (the move ended, or it could not be asked): the counter, the fallback hit or
+// nothing (Iai.h RouteAfter), the time scale, and the tally. `landedAfter`, `actionAfter`: our
+// move's (GameMove), 0 and -1 if it never ran.
+void IaiFinish(uintptr_t jin, uintptr_t ignore, IaiRun& r, uint64_t now, uint64_t landedAfter,
+               int64_t actionAfter, const char* note) {
+    const iai::Strike& k = r.strike;
+    const iai::Settings& s = k.settings;
+    const uintptr_t target = k.target;
+    const bool started = r.started || landedAfter > 0;
+    const bool alive = StrikableNow(target);
+    const float apart = jin && alive ? ApartOnGround(jin, target) : -1.0f;
+    iai::Route route = iai::RouteAfter(started, s.fallback, apart);
+    bool landed = false, killed = false;
+    char tail[96] = "";
+    if (note) {
+        std::snprintf(tail, sizeof(tail), " (%s)", note);
+    }
+    if (route == iai::Route::Counter) {
+        landed = landedAfter > 0;
+        killed = landed && (!(Health(target) > 0.0f) || LifeOf(target) == gamemove::kDead);
+        Log("%s: the counter on %llX: %s %llu ms after the ask; %.2f health left (%.2f before), "
+            "life state %d%s",
+            iai::kName, static_cast<unsigned long long>(target),
+            landed ? "LANDED" : "did not land (its move had started: no hit of the mod's), over",
+            static_cast<unsigned long long>(landed ? landedAfter : now - r.firstAt),
+            Health(target), r.before, LifeOf(target), tail);
+    } else if (route == iai::Route::Fallback) {
+        Hit hit;
+        float plain = 25.0f;
+        const char* why = ignore ? RayHitOn(jin, ignore, target, &hit, &plain) : "Jin is not known";
+        if (why) {
+            Log("%s: fallback hit on %llX %.1f m: FAILED (%s)%s", iai::kName,
+                static_cast<unsigned long long>(target), apart / 100.0f, why, tail);
+            route = iai::Route::Nothing;
+        } else {
+            const float health = Health(target);
+            hit.amount = iai::HitAmount(plain, health, s.damage);
+            hit.throughGuard = true;
+            const bool made = MakeHit(hit);
+            killed = made && !(health > hit.amount);
+            landed = made;
+            Log("%s: fallback hit on %llX %.1f m (the game started no counter: %d ask(s), %s; "
+                "Jin's action %s): %.1f damage (%.1fx the weapon's %.1f) into %.2f health "
+                "through his guard: %s (%.2f left)%s%s",
+                iai::kName, static_cast<unsigned long long>(target), apart / 100.0f, r.asks,
+                !r.asked ? "it could not be asked"
+                : r.yesReason ? "the game said yes but started nothing"
+                              : "the game said no to reasons 123 and 117",
+                actionAfter >= 0 ? "changed" : "did not change", hit.amount, s.damage, plain,
+                health, killed ? "a kill" : "not a kill", Health(target),
+                made ? "" : ": the hit FAILED", tail);
+            if (made) {
+                arbiter::NoteHit();
+                FeelHit(hit.amount, health);
+                const float tip = TipSpeed();
+                ToDismember(hit, false, tip > 0.0f ? tip : 2.0f * k.speed, killed, health,
+                            nullptr, nullptr, "iai flash", false, false);
+            } else {
+                route = iai::Route::Nothing;
+            }
+        }
+    } else {
+        char why[96];
+        if (!alive) {
+            std::snprintf(why, sizeof(why), "he is dead, down, gone or an ally now");
+        } else if (s.fallback == iai::Fallback::None) {
+            std::snprintf(why, sizeof(why), "`fallback none`");
+        } else if (apart < 0.0f) {
+            std::snprintf(why, sizeof(why), "how far he is is not known");
+        } else {
+            std::snprintf(why, sizeof(why), "%.1f m is beyond the blade's %.1f m", apart / 100.0f,
+                          iai::kBladeReach / 100.0f);
+        }
+        Log("%s: no counter and no fallback hit on %llX: the game started nothing (%d ask(s), %s), "
+            "and %s%s",
+            iai::kName, static_cast<unsigned long long>(target), r.asks,
+            !r.asked ? (r.why ? r.why : "it could not be asked")
+            : r.yesReason ? "the game said yes but started nothing"
+                          : "the game said no to reasons 123 and 117",
+            why, tail);
+    }
+    if (r.asked) {
+        Log("%s: time scale during the counter: %.2f (the least of %d read(s) over %llu ms)%s",
+            iai::kName, r.scale.least(), r.scale.reads(),
+            static_cast<unsigned long long>(now - r.firstAt),
+            r.scale.reads() == 0 ? ": not read"
+            : r.scale.slowed()   ? ": the game SLOWED time during it (phase 2 keeps it at 1)"
+                                 : ": real time");
+    }
+    iai::StrikeOver(k.at, route, landed, killed);
     g_iai = IaiRun{};
+}
+
+// The ask, as the flash's strike arrives: `kill` first, then the counter (StartIaiCounter), and
+// its log lines, one per reason as the game answered (AskDive asks 117 only after 123's no).
+void IaiAsk(uintptr_t jin, uintptr_t ignore, IaiRun& r, uint64_t now) {
+    const iai::Settings& s = r.strike.settings;
+    const uintptr_t target = r.strike.target;
+    char kill[128] = "";
+    if (s.kill) {
+        Hit hit;
+        float plain = 25.0f;
+        RayHitOn(jin, ignore, target, &hit, &plain);  // the weapon's damage, even with no ray
+        const float health = Health(target);
+        const float to = iai::KillLowerTo(plain, health, s.damage);
+        if (to > 0.0f) {
+            LowerHealth(target, to);
+            std::snprintf(kill, sizeof(kill), "; `kill`: his health %.2f lowered to %.2f", health,
+                          Health(target));
+        } else {
+            std::snprintf(kill, sizeof(kill),
+                          "; `kill`: his %.2f health is more than %.1fx the weapon's %.1f: kept",
+                          health, s.damage, plain);
+        }
+    }
+    r.before = Health(target);
+    const bool lb = input::LeftShoulderDown();
+    const float apart = ApartOnGround(jin, target);
+    const bool asked = StartIaiCounter(jin, r, now);
+    char about[224];
+    std::snprintf(about, sizeof(about), "%016llX at %llX %.1f m, the katana's move %016llX%s%s",
+                  static_cast<unsigned long long>(s.key), static_cast<unsigned long long>(target),
+                  apart / 100.0f, static_cast<unsigned long long>(r.katanaMove),
+                  lb ? ", LB down" : "", kill);
+    const int first = iai::kReasons[0], second = iai::kReasons[1];
+    if (!asked) {
+        Log("%s: counter asked (reason %d): no (%s; %s)", iai::kName, first,
+            r.why ? r.why : "it could not be asked", about);
+        IaiFinish(jin, ignore, r, now, 0, -1, nullptr);
+        return;
+    }
+    if (r.yesReason == first) {
+        Log("%s: counter asked (reason %d): yes (%s; %s)", iai::kName, first,
+            iai::ReasonName(first), about);
+    } else {
+        Log("%s: counter asked (reason %d): no (the game refused it %s; %s)", iai::kName, first,
+            iai::ReasonName(first), about);
+        Log("%s: counter asked (reason %d): %s (%s%s)", iai::kName, second,
+            r.yesReason == second ? "yes" : "no", iai::ReasonName(second),
+            r.yesReason == second ? ""
+                                  : "; asked again for up to 200 ms or 8 asks, then the fallback");
+    }
+    if (g_jinMoves.load(std::memory_order_relaxed) != r.moveTick) {
+        IaiNoteStart(r, now);  // in the same call, as the game's own
+    }
 }
 
 void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool ready) {
     iai::Strike next;
     if (iai::TakeStrike(&next)) {
         if (g_iai.live) {
-            Log("%s: the strike on %llX: dropped, a new flash began", iai::kName,
-                static_cast<unsigned long long>(g_iai.strike.target));
-            EndIai();
+            IaiFinish(jin, ignore, g_iai, now, 0, -1, "a new flash began");
         }
-        if (!ready || !jin || !ignore) {
-            Log("%s: the flash on %llX: no hit (%s)", iai::kName,
-                static_cast<unsigned long long>(next.target),
-                !ready ? "real hits are off or not ready" : "Jin is not known");
-            iai::StrikeOver(false, false);
+        const char* why = !ready                 ? "real hits are off or not ready"
+                          : !jin || !ignore      ? "Jin is not known"
+                          : dead                 ? "Jin is dead"
+                          : !StrikableNow(next.target) ? "he is dead, down, gone or an ally now"
+                          : g_moving.load(std::memory_order_relaxed)
+                              ? "a game's move took Jin's body first"
+                              : nullptr;
+        if (why) {
+            Log("%s: the flash on %llX: nothing (%s)", iai::kName,
+                static_cast<unsigned long long>(next.target), why);
+            iai::StrikeOver(next.at, iai::Route::Nothing, false, false);
             return;
         }
+        g_iai = IaiRun{};
         g_iai.strike = next;
         g_iai.live = true;
         roommove::NoteFoe(next.target);
-        const float apart = ApartOnGround(jin, next.target);
-        if (apart > owndash::kArrive) {
-            roommove::SetDash(next.target);  // to his centre, fast; let go as the hit is made
-            g_iai.pulled = true;
-        }
+        IaiAsk(jin, ignore, g_iai, now);
+        return;
     }
     IaiRun& r = g_iai;
     if (!r.live) {
         return;
     }
     const iai::Strike& k = r.strike;
-    const uint64_t since = now - k.at;
-    char words[64];
-    iai::DescribeExit(k.speed, k.across, words, sizeof(words));
-    const char* hand = iai::HandName(k.side, k.reverse);
-    if (dead) {
-        Log("%s: the flash on %llX: MISSED, Jin died", iai::kName,
-            static_cast<unsigned long long>(k.target));
-        iai::StrikeOver(false, false);
-        EndIai();
-        return;
+    const uint64_t since = now - r.firstAt;
+    const float scale = blockhit::GameTimeScale();
+    r.scale.Add(scale);
+    if (!r.started && g_jinMoves.load(std::memory_order_relaxed) != r.moveTick) {
+        IaiNoteStart(r, now);
     }
-    const DashTry t = TryOwnDash(jin, ignore, k.target, since, DashDamage::Iai, false, k.times);
-    if (t.gone) {
-        Log("%s: FLASH by %s: %s, on %llX: he was already dead, gone or an ally %llu ms after the "
-            "draw (the blade got there first): no hit",
-            iai::kName, hand, words, static_cast<unsigned long long>(k.target),
-            static_cast<unsigned long long>(since));
-        iai::StrikeOver(false, false);
-        EndIai();
-        return;
-    }
-    if (t.step == owndash::Step::Missed) {
-        Log("%s: FLASH by %s: %s, on %llX: MISSED after %llu ms (%s), %.1f m apart", iai::kName,
-            hand, words, static_cast<unsigned long long>(k.target),
-            static_cast<unsigned long long>(since), r.why ? r.why : "?", t.apart / 100.0f);
-        iai::StrikeOver(false, false);
-        EndIai();
-        return;
-    }
-    if (!t.sent) {
-        if (t.due) {
-            r.why = t.why;  // again on the next update, until the dash's time is over
+    bool ours = false, running = false;
+    uint64_t landedAfter = 0;
+    int64_t actionAfter = -1;
+    {
+        std::lock_guard guard(g_moveLock);
+        ours = g_move.kind() == gamemove::Kind::IaiCounter && g_move.startedAt() == r.moveStart;
+        running = ours && g_move.running();
+        if (ours) {
+            landedAfter = g_move.landedAfter();
+            actionAfter = g_move.actionAfter();
         }
+    }
+    // Asked again while nothing started (as Mushin's dive, Mushin.h AskDiveAgain).
+    if (running && jin && iai::AskAgain(since, r.asks, r.started) &&
+        g_jinMoves.load(std::memory_order_relaxed) == r.moveTick) {
+        const char* why = nullptr;
+        bool yes = false;
+        int yesReason = 0;
+        if (AskDive(jin, k.target, k.settings.key, &why, &yes, &yesReason)) {
+            ++r.asks;
+            if (yes && !r.yesReason) {
+                r.yesReason = yesReason;
+                Log("%s: counter asked (reason %d): yes (%s; ask %d, %llu ms after the first)",
+                    iai::kName, yesReason, iai::ReasonName(yesReason), r.asks,
+                    static_cast<unsigned long long>(since));
+            }
+        } else {
+            r.asks = mushin::kDiveMostAsks;  // no more: it ends as it is
+            Log("%s: counter asked (reason %d): no (%s; not asked again)", iai::kName,
+                iai::kReasons[0], why ? why : "?");
+        }
+    }
+    if (k.settings.probe && iai::ProbeDue(since, !r.probed, r.probeAt)) {
+        r.probed = true;
+        r.probeAt = since;
+        Log("%s: probe +%llu ms: time scale %.2f, the katana's move %016llX, his health %.2f, "
+            "%.1f m apart%s",
+            iai::kName, static_cast<unsigned long long>(since), scale,
+            static_cast<unsigned long long>(jin ? KatanaMoveKey(FindKatana(jin)) : 0),
+            Health(k.target), jin ? ApartOnGround(jin, k.target) / 100.0f : -0.01f,
+            r.started ? ", the counter started" : "");
+    }
+    if (running && !dead && since < iai::kRunMostMs) {
         return;
     }
-    const bool kills = t.made && !(t.health > t.amount);
-    Log("%s: FLASH by %s: %s, on %llX %.1f m: %.0fx damage, %s (%s%.1f into %.2f health, the "
-        "weapon's %.1f; the mod's own hit %s %llu ms after the draw, through his guard; %.2f "
-        "left)%s",
-        iai::kName, hand, words, static_cast<unsigned long long>(k.target), k.apart / 100.0f,
-        k.times, kills ? "a kill" : "not a kill", k.perfect ? "PERFECT; " : "", t.amount,
-        t.health, t.plain, t.step == owndash::Step::HitArrived ? "on arrival" : "at the dash's time",
-        static_cast<unsigned long long>(since), Health(k.target),
-        t.made ? "" : ": the hit FAILED");
-    if (t.made) {
-        // The dismemberment and the gashes (TryOwnDash felt it and told the arbiter): a perfect iai is a firm cut (Iai.h CutSpeed).
-        const float tip = TipSpeed();
-        ToDismember(t.hit, false, iai::CutSpeed(k.perfect, tip, k.speed, damagepower::kCutFirm),
-                    kills, t.health, nullptr, nullptr, "iai flash", false, false);
-    }
-    iai::StrikeOver(t.made, kills);
-    EndIai();
+    IaiFinish(jin, ignore, r, now, landedAfter, actionAfter,
+              dead                        ? "Jin died"
+              : since >= iai::kRunMostMs  ? "its time ran out"
+              : !ours                     ? "another of the game's moves took its place"
+                                          : nullptr);
 }
 
 // Kage-Kubi (KageKubi.h, docs/KAGE-KUBI.md), the camera update only. The pose job chose the
@@ -5208,7 +5442,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 if (event == gamemove::Event::NotStarted) {
                     std::snprintf(why, sizeof(why),
                                   "%s started nothing in %u ms (Jin's action is still %lld)",
-                                  g_move.kind() == gamemove::Kind::MushinDive ? "its ask" : "X",
+                                  gamemove::AskedByKey(g_move.kind()) ? "its ask" : "X",
                                   g_move.profile().startMs, static_cast<long long>(JinAction(jin)));
                 } else if (g_move.missedByJinsMove()) {
                     std::snprintf(why, sizeof(why),
@@ -5353,7 +5587,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     }
     // Mushin's own dash (after bout 220): the pull, and the mod's hit as Jin arrives.
     OwnDashStep(jin, ignore, dead, now);
-    // The Iai Flash (IaiGame.h): its strike, the pull if he is beyond the blade, the hit.
+    // The Iai Flash (IaiGame.h): the game's counter asked at him, followed; the fallback hit.
     IaiStep(jin, ignore, dead, now,
             g_on.load(std::memory_order_relaxed) && g_ready.load(std::memory_order_relaxed) &&
                 !g_failed.load());
