@@ -63,6 +63,7 @@
 #include "game/SkipSeekProbe.h"
 #include "game/FingerPose.h"
 #include "game/ForcePull.h"
+#include "game/SheatheGuard.h"
 #include "game/GroundRay.h"
 #include "game/BladeLayers.h"
 #include "game/PropKind.h"
@@ -710,6 +711,8 @@ std::atomic<bool> g_tantoYield[2] = {};
 // hand only, with no aim; the tanto first within 45 cm).
 std::atomic<int> g_pullClaim[2] = {-1, -1};
 std::atomic<bool> g_weaponPull{true};
+// No sheathing in a block or a parry (SheatheGuard.h, bout 226); no_sheathe_guard.txt: as before.
+std::atomic<bool> g_sheatheGuard{true};
 // scabbard.txt (Scabbard.h): a held scabbard or sheath blocks and hits (g_scabbardMutex).
 std::mutex g_scabbardMutex;
 scabbard::Config g_scabbardConfig;
@@ -5789,6 +5792,52 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         (draw.state != nativedraw::State::Stored && draw.state != nativedraw::State::Sheathed &&
          draw.state != nativedraw::State::Unknown) ||
             g_katanaRaised.load(std::memory_order_relaxed));
+    // No sheathing in a block or a parry (SheatheGuard.h; bout 226: "with the tanto, when you
+    // block or parry with it, it can end up sheathed"): the gesture and a game move are refused
+    // while LB is down for the game, or the blade met an attack, and kGuardHold after; and a
+    // tanto in the hand that the katana comes onto the joint of moves to its spare joint.
+    const bool sheatheGuard = g_sheatheGuard.load(std::memory_order_relaxed);
+    float sinceGuard = NAN;
+    {
+        blockhit::Met met;
+        float metAge = -1.0f;
+        if (!blockhit::Last(&met, &metAge)) {
+            metAge = -1.0f;
+        }
+        sinceGuard = weapon::SinceGuard(GetTickCount64(), input::LeftShoulderDown(),
+                                        input::LastLeftShoulderUp(), input::LastGuardPress(),
+                                        input::LastGuardWasDodge(), metAge);
+    }
+    const bool tantoInHand = blade.state() == State::Held || blade.state() == State::Sliding ||
+                             blade.state() == State::Inserting;
+    const bool guarding = weapon::InGuard(sinceGuard);
+    static uint64_t refusedSaid[8] = {};
+    const auto sayRefused = [&](weapon::Sheathe why, const char* more) {
+        const uint64_t nowMs = GetTickCount64();
+        uint64_t& said = refusedSaid[static_cast<int>(why) & 7];
+        if (nowMs - said < 1000) {
+            return;
+        }
+        said = nowMs;
+        if (guarding) {
+            Log("tanto: sheathe refused: in a block/parry (%s, %.2f s since the guard)%s",
+                weapon::SheatheName(why), sinceGuard, more);
+        } else {
+            Log("tanto: sheathe refused: %s%s", weapon::SheatheName(why), more);
+        }
+    };
+    in.guard = sheatheGuard && guarding && tantoInHand;
+    if (in.gameMove && tantoInHand &&
+        weapon::Refuse(sheatheGuard, guarding, weapon::Sheathe::GameMove)) {
+        in.gameMove = false;
+        sayRefused(weapon::Sheathe::GameMove, ": it stays in the hand");
+    }
+    if (blade.state() == State::Held && tanto::SharesWithKatana(blade.state(), latch.joint(), katanaOnJoint) &&
+        weapon::Refuse(sheatheGuard, guarding, weapon::Sheathe::KatanaOnJoint) && latch.ToSpare(cfg)) {
+        char more[64];
+        std::snprintf(more, sizeof(more), ": it moves to joint %u", latch.joint());
+        sayRefused(weapon::Sheathe::KatanaOnJoint, more);
+    }
     // Never on one joint with the katana: back to its sheath rather than change joints.
     const bool shared = tanto::SharesWithKatana(blade.state(), latch.joint(), katanaOnJoint);
     if (shared && !sharedSaid) {
@@ -5866,6 +5915,9 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     giveBacks = gave;
     const State before = blade.state();
     const tanto::Draw::Output out = blade.Update(in);
+    if (out.refused != weapon::Sheathe::None) {
+        sayRefused(out.refused, ": the gesture works again after the guard");
+    }
     if (out.event == Event::Dropped) {
         // From where it was shown in the hand last, at the hand's speed.
         float model[16], place[16];
@@ -19427,6 +19479,13 @@ void ControlThread() {
         if (g_weaponPull.exchange(weaponPull) != weaponPull) {
             Log("pull: the weapon system's force pull (one choice by the aim, either hand): %s",
                 weaponPull ? "ON" : "off (no_weapon_pull.txt: the old pulls)");
+        }
+        // no_sheathe_guard.txt: a block or a parry may sheathe the tanto again (SheatheGuard.h).
+        const bool sheatheGuard = GetFileAttributesW((g_dir + L"no_sheathe_guard.txt").c_str()) ==
+                                  INVALID_FILE_ATTRIBUTES;
+        if (g_sheatheGuard.exchange(sheatheGuard) != sheatheGuard) {
+            Log("tanto: no sheathing in a block or a parry: %s",
+                sheatheGuard ? "ON" : "off (no_sheathe_guard.txt)");
         }
         // physical_sword.txt makes the drawn katana stop at solid things, with the hand.
         // Optional: `<turn length> <flags>`, default `30 0x2` (BladeTouch.h, CastSolid).

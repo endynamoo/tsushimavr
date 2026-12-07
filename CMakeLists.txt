@@ -2014,6 +2014,17 @@ set_target_properties(force_pull_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Weapon system: no sheathing in a block or a parry (SheatheGuard.h, Tanto.h; docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/sheathe_guard_selftest.exe
+add_executable(sheathe_guard_selftest tests/sheathe_guard_selftest.cpp)
+target_include_directories(sheathe_guard_selftest PRIVATE src)
+target_compile_options(sheathe_guard_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(sheathe_guard_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the swing rays cast on the game's own threads (RayBatch.h, bout 163). Run:
 #   build/bin/ray_batch_selftest.exe
 add_executable(ray_batch_selftest tests/ray_batch_selftest.cpp)

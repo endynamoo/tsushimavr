@@ -15,6 +15,7 @@ cycle; each logs a line a headset test can read.
 | Mechanic | Header (selftest) | Switch: the old behaviour | Log |
 |---|---|---|---|
 | The force pull | `src/game/ForcePull.h` (`force_pull_selftest`) | `no_weapon_pull.txt` | `pull:` |
+| No sheathing in a block or a parry | `src/game/SheatheGuard.h`, `Tanto.h` (`sheathe_guard_selftest`) | `no_sheathe_guard.txt` | `tanto: sheathe refused:` |
 
 ## The force pull (one choice, by the aim, either hand)
 
@@ -66,3 +67,30 @@ a hand's claim changes (once a second at most): `pull: ready: a right grip takes
 2. The tanto at your feet (within 45 cm), the hand pointing away at the katana: the katana comes.
 3. Both hands pointing at the katana, both grips: the better-pointed hand gets it.
 4. `no_weapon_pull.txt` in the game folder: the old pulls (the katana by the right hand only).
+
+## No sheathing in a block or a parry
+
+**Why (bout 226):** "with the tanto, when you block or parry with it, it can end up sheathed."
+The log (12:05:55): `draw: SHEATHED ... game=1`, then `tanto: the katana came onto its joint 637
+while it was IN THE HAND: back to its sheath`. The game had drawn its katana (its block draws
+it; that time with no LB down for the game, so it draws it for its own reasons too), and a tanto
+that left its sheath while the katana was in its scabbard hangs on the katana's joint 637
+(`tanto::AttachLatch`); the two never share a joint, so the tanto went home. A parry that turns
+into the game's own move went home the same way (`one of the game's moves has Jin's body: the
+tanto is its`, 12:05:59), and a reverse-grip guard low at the hip can hold its tip at the
+sheath's mouth (the insert, or the one-second escape).
+
+**The rule now:** a weapon never goes into its sheath during a block or a parry, or for 1.5 s
+after one (LB down for the game, LB's last press or release, or the blade meeting an attack).
+Only the deliberate gesture puts it away, and only outside that time. A tanto in the hand that
+the katana comes onto the joint of moves to its spare joint (`tanto.txt spare`, 639) and stays
+in the hand, at any time. Riding, the bow and Jin's death still put it away.
+
+**Log:** `tanto: sheathe refused: in a block/parry (its tip lined up at the mouth, 0.42 s since
+the guard): the gesture works again after the guard`; `tanto: sheathe refused: the game's block
+drew the katana onto its joint: it moves to joint 639`; `... (a game move ...): it stays in the
+hand`. At most one a second for each reason.
+
+**To test in the headset:** draw the tanto (katana sheathed), block and parry with it, in either
+hand: it stays in the hand. Low guards at the hip: no sheathing while guarding; sheathe it a
+moment later with the gesture: it goes in. `no_sheathe_guard.txt`: as before.
