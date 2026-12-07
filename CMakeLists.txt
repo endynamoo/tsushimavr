@@ -29,6 +29,7 @@ add_library(tsushimavr SHARED
     src/game/TitleSceneGame.cpp
     src/game/GamePiecesGame.cpp
     src/game/SystemicDumpGame.cpp
+    src/game/CombatFxProbeGame.cpp
     src/game/JinBuffsGame.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp

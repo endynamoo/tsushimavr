@@ -192,6 +192,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"debug_overlay.txt", DebugGroup::Rendering, L"The body's debug lines over the view in the headset"},
         {L"audio_probe.txt", DebugGroup::Rendering, L"The game's audio listener and the sounds around it, once a second (read when the game starts)"},
         {L"sound_probe.txt", DebugGroup::Rendering, L"The game's Wwise events, RTPCs and states around each slow motion (a perfect parry): the IDs for mushin_sound.txt and sound_block.txt, and each event the first time it plays (read when the game starts)"},
+        {L"combat_fx_probe.txt", DebugGroup::Rendering, L"The picture around each fight's start and each L3, 1.5 s before to 2.5 s after, to combat_fx_probe_<n>.log: time scale, fight flag, census, fader, and the floats it finds rising with the fight (it looks through memory: a short bout only)"},
         // Fallbacks to old code
         {L"camera_legacy.txt", DebugGroup::Fallback, L"The old camera: the view placed as before the eye anchor (no crouch follow, the whole head hidden)"},
     };

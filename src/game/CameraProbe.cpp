@@ -58,6 +58,7 @@
 #include "game/MainMenuGame.h"
 #include "game/OccupationGame.h"
 #include "game/SystemicDumpGame.h"
+#include "game/CombatFxProbeGame.h"
 #include "game/JinBuffsGame.h"
 #include "game/SkipProbeGame.h"
 #include "game/SkipSeekProbe.h"
@@ -15412,6 +15413,8 @@ void OnSetPose(SafetyHookContext& ctx) {
                             kind == CameraKind::Scripted && site == kMenuReturn);
     // The game's own sounds for the focus (GameSound.h), started and ended on the game's thread.
     gamesound::Tick();
+    // combat_fx_probe.txt (dev, read only): the picture around a fight's start (CombatFxProbe.h).
+    combatfxprobe::NoteImage(kind == CameraKind::Player);
     g_lastView.store(view, std::memory_order_relaxed);
 
     const uint64_t frame = probe::FrameIndex();
@@ -19887,6 +19890,8 @@ void ControlThread() {
         // systemic_dump.txt, jin_buffs.txt: Big Crunch 0.2's probe and Jin's buffs (dev)
         systemicdump::ReadSwitch(g_dir);
         jinbuffs::ReadSwitch(g_dir);
+        // combat_fx_probe.txt: the picture around a fight's start (dev, read only, CombatFxProbe.h)
+        combatfxprobe::ReadSwitch(g_dir);
         // cutscene_arms.txt: "<share> [<calm cm/s> <busy cm/s>]", the player's share of Jin's
         // calm arms in a cutscene from his eyes (0 is off). No file: the defaults (0.5).
         {
@@ -20261,6 +20266,7 @@ void Stop() {
     infiniteresolve::Remove();
     jinbuffs::Remove();
     systemicdump::Remove();
+    combatfxprobe::Remove();
 }
 
 bool TopUpGadget(int item) {

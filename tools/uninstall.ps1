@@ -133,10 +133,10 @@ $names = @(
     'ride_steer.txt', 'draw_trace.txt', 'native_stereo.txt', 'game_depth.txt', 'standoff_probe.txt', 'reins.txt', 'no_rein_mount.txt', 'rein_mount.txt', 'gadget_probe.txt', 'fake_guard.txt', 'fake_events.txt', 'pair_trace.txt', 'enemy_dodge.txt', 'guard_window_block.txt', 'wave_trace.txt', 'dxbc_shaders.txt', 'anchor_bubble.txt', 'enemy_defend.txt', 'enemy_block_anim.txt', 'kage_kill_anim.txt',
     'blade_layers.txt',
     # diagnostics of the launcher's Debug tab (docs/DEBUG-TOOLS.md), and what they record
-    'combat_trace.txt', 'miss_mark.txt', 'sync_marks.txt', 'enemy_census.txt', 'jin_states.txt',
+    'combat_trace.txt', 'miss_mark.txt', 'sync_marks.txt', 'enemy_census.txt', 'jin_states.txt', 'combat_fx_probe.txt',
     'hit_snaps.bin', 'state_snaps.bin', 'death_trace.csv', 'recording.txt'
 )
-$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log', 'hud_trace_*.log', 'occupation_dump_*.log', 'occupation_dump_*.csv', 'systemic_dump_*.log', 'systemic_tasks_*.csv', '*.before_calibration')
+$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log', 'hud_trace_*.log', 'combat_fx_probe_*.log', 'occupation_dump_*.log', 'occupation_dump_*.csv', 'systemic_dump_*.log', 'systemic_tasks_*.csv', '*.before_calibration')
 $removed = 0
 foreach ($name in $names) {
     $path = Join-Path $GameDir $name
