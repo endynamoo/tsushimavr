@@ -3254,6 +3254,7 @@ void KageStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool re
         g_kageHeadDone = false;
         roommove::NoteFoe(target);
         roommove::SetDash(target);  // the dash's mover: to him, fast, in the black-out
+        kagekubi::BlinkBegan(jin);  // `smoke at start`: the smoke where Jin leaves
         Log("%s: BLINK to %llX, %.1f m: Jin pulled to him at the dash's speed; the cut: %s",
             kagekubi::kName, static_cast<unsigned long long>(target),
             ApartOnGround(jin, target) / 100.0f, kagekubi::PairName(s.pair));

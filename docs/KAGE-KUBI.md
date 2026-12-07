@@ -88,8 +88,9 @@ tanto smacked into holster". The log, both times:
    every 0.3 s, up to three times, given up at 1.5 s). `pair assassinate` tries the game's tanto
    assassination on him instead; `pair finisher`/`pair heavy` the first build's X/Y (see "Bout
    213 and the rework"). See "The animation" below for what the game has, and the head.
-7. **The smoke.** Once he is dead, **the game's own smoke bomb** is dropped
-   on him (below), and the **assassination chain** opens.
+7. **The smoke.** Once he is dead, **the game's own smoke bomb** is made on him and goes off at
+   once (below; `smoke at start|both` also where Jin leaves), and the **assassination chain**
+   opens.
 8. **Haptics, sound, log.** A strong pulse in both hands at the start, a tick in the right hand
    as Jin arrives and the cut goes, the hit pulse of the kill; the perfect parry's slowed sound
    (`gamesound::PlayFocusStart`) from the click to the end. Every step is logged (below).
@@ -99,8 +100,23 @@ tanto smacked into holster". The log, both times:
 The owner (2026-12-06): "should also drop smoke on the decapitated enemy so it can start an
 assassination chain."
 
-- **The game's own smoke bomb, thrown the game's way** (docs/TORSO-GADGETS.md, RE-NOTES "The ghost
-  tools" and "Where a bomb sets off"): Kage-Kubi asks the game's quick-fire tool for the smoke
+- **The game's own smoke bomb, made where it goes off** (2026-12-06, `src/game/SmokeAtPoint.h`,
+  RE-NOTES "The smoke bomb made at a point"). The throw below failed in the headset ("the game did
+  NOT take the smoke bomb in 400 ms (its tool 0)"), so the bomb is now made at the place with the
+  game's own ammo spawn (`+0xBABA70`, ammo 19, an upright matrix 10 cm above his feet: no throw,
+  no quick-fire choice, no RB, nothing for the player to see but the smoke) and fused by the
+  game's own PRIME (`+0xBB0460`, 0 s: `smoke fuse`), so its per-frame call sets it off at once and
+  the smoke is the game's own (the prefab the bomb carries, at the bomb). It is made on the game's
+  thread (RealHit's camera update, where the run ends). Found at the start by its bytes, else its
+  signature (`smoke at a point: ... found` or `NOT found` in the log); not found, or `smoke way
+  throw`, it is thrown the old way below. It need not be learned.
+- **Where** (`smoke at`): `target` (the default) on the dead enemy, the chain's smoke; `start`
+  where Jin leaves as the blink begins (he vanishes in it, the chain opens there); `both` (two
+  smoke bombs, the chain moves to the target's). The default is the target: the start's cloud
+  rises behind the player during the black-out and is seen only by turning round, while the
+  target's wraps the player and the body as the view comes back, and blinds the next enemies.
+- **The old throw, thrown the game's way** (`smoke way throw`, or the spawn not found;
+  docs/TORSO-GADGETS.md, RE-NOTES "The ghost tools" and "Where a bomb sets off"): Kage-Kubi asks the game's quick-fire tool for the smoke
   bomb (19, the saved choice the game makes Jin's tool on its next frame), waits until
   `CHero+0x6D4` reads 19 (at most 0.4 s: else he has not learned it, and nothing is thrown), holds
   RB for 0.12 s, and puts the player's own choice back once the launch was seen (or after 1.5 s).
@@ -112,11 +128,15 @@ assassination chain."
   1.1 m from him.
 - **What the smoke does is the game's**: its own cloud blinds the enemies in it, as a thrown smoke
   bomb does.
-- **The cost.** `smoke cost 0` (the default): the throw's spend is not written (the inventory's
+- **The cost of the made bomb.** `smoke cost 0` (the default): free, since Kage-Kubi already costs
+  Resolve and the smoke is part of the ability; the log still says Jin's count. `smoke cost 1`:
+  one of Jin's (written to his count, so the HUD's counter may lag until its next change), and
+  with none left there is no smoke and no chain.
+- **The cost of the old throw.** `smoke cost 0` (the default): the throw's spend is not written (the inventory's
   count setter `+0x52C970`, the hook `infinite_arrows.txt` uses, byte-checked), and with none left
   the mod gives one first, which the throw spends. `smoke cost 1`: it is one of Jin's, and with
   none left there is no smoke. Either way he must have learned the smoke bomb.
-- **The chain** (`KageKubi.h CooldownMs`, `InSmoke`): from RB, for `smoke time` (10 s), within
+- **The chain** (`KageKubi.h CooldownMs`, `InSmoke`): from the made bomb (or RB), for `smoke time` (10 s), within
   `smoke radius` (4 m) of the dead enemy:
   - **the next Kage-Kubi** waits `chain` (1.5 s) instead of `cooldown`: blink, cut, smoke,
     blink again. A second Kage-Kubi from the smoke keeps the short wait while the first smoke
@@ -199,6 +219,9 @@ turns it on. Words on any line; a number out of range keeps the default.
 | `pair stab` / `pair assassinate` / `pair finisher` / `pair heavy` (the cut) | stab | |
 | `smoke 0` / `smoke 1` (drop the smoke on him) | 1 | |
 | `smoke cost 0` / `smoke cost 1` (one of Jin's) | 0 | |
+| `smoke at target` / `smoke at start` / `smoke at both` (where it goes) | target | |
+| `smoke way spawn` / `smoke way throw` (made there, or the old throw) | spawn | |
+| `smoke fuse <s>` (the made bomb goes off after) | 0 | 0 to 3 |
 | `smoke time <s>` (the chain's smoke lives) | 10 | 0 to 60 |
 | `smoke radius <m>` (who is in it) | 4 | 1 to 15 |
 | `chain <s>` (the next Kage-Kubi from the smoke) | 1.5 | 0 to 120 |
@@ -219,7 +242,12 @@ off.
   given up after 0.6 s (`the camera update never took the target`).
 - **No ammo launch hook**: the smoke falls at Jin's feet (beside him). **No count hook**: the
   smoke bomb is spent as the game spends it.
-- **Smoke bomb not learned**: `the game did NOT take the smoke bomb`, no smoke, no chain.
+- **The made bomb not found** (other bytes): `smoke at a point: ... NOT found`, and the old throw.
+  **Its call faults**: caught, never called again this session, and the old throw.
+  **The game makes nothing**: `the game made nothing for ammo 19`, and the old throw.
+  **It does not go off**: the log says `NOT STARTED` or `STUCK` (below); no smoke, the chain open.
+- **Smoke bomb not learned** (the old throw only): `the game did NOT take the smoke bomb`, no
+  smoke, no chain.
 - **Never stuck**: a watchdog ends a run after 6.7 s; the pair never holds Jin longer than 4 s
   (and GameMove's own 3 s safety net).
 
@@ -236,7 +264,14 @@ player's stab landed|he still lives after the cut): A into H health through his 
 smoke goes on him)`, or with a game move's pair `Kage-Kubi: the PAIR on X d m away, N ms after the click: X aimed at him (+0x530), his health ...
 lowered to ...`, the finisher lines (`finisher: the game's Kage-Kubi cut landed N ms after X` or
 `... handed back ...`), `Kage-Kubi: over (the cut is over N ms after the click (life state 3) on
-X: KILLED; the smoke goes on him)`, `Kage-Kubi: smoke: the game's smoke bomb asked for at (x, y,
+X: KILLED; the smoke made on him)`, the made bomb's lines: `smoke at a point: ammo 19 MADE at (x,
+y, z) for at the target (where he died), no throw: X, CGrenade (0x20); fused by the game's PRIME,
+its trigger T, the clock C (0.00 s); started yes|not yet; its smoke prefab (+0x6C0) set|EMPTY`,
+`Kage-Kubi: smoke at the target (where he died): the game's smoke bomb MADE there, no throw, fuse
+0.00 s; Jin's smoke bombs N, none spent (smoke cost 0); the chain is open ...`, then `smoke at a
+point: the ammo 19 made N ms ago (X): waiting|GONE (set off: the smoke should be there)|NOT
+STARTED by the world|STUCK ...; started, list slot, trigger, clock` (at 0.25 s and at the end, at
+most 2 s). With the old throw: `Kage-Kubi: smoke: the game's smoke bomb asked for at (x, y,
 z)`, `Kage-Kubi: smoke: Jin has N smoke bomb(s) ...`, `Kage-Kubi: smoke: the game's tool is the
 smoke bomb (19): RB`, `Kage-Kubi: smoke: RB went to the game with the smoke bomb: the chain is
 open for 10.0 s ...`, `Kage-Kubi: smoke: the smoke bomb launched N ms after RB, its flight turned
@@ -249,22 +284,25 @@ onto him`, `Kage-Kubi: smoke: the game sets the smoke bombs 3 -> 2: kept (smoke 
   the fade, the blink and pair steps, the smoke drop's steps, its count and lob, the chain),
   tested by `tests/kage_kubi_selftest.cpp`.
 - `src/game/KageKubiGame.h/.cpp`: the threads' glue (the click, the pose job's checks and pick,
-  the fade, the smoke's hand-offs).
+  the fade, the smoke's hand-offs: `MakeSmoke`, `BlinkBegan`, `Finished`).
+- `src/game/SmokeAtPoint.h` (the spawn's and the fuse's bytes, the plan's words, the verdicts;
+  `tests/smoke_at_point_selftest.cpp`, which also checks the pinned exe) and
+  `src/game/SmokeAtPointGame.h/.cpp` (found at the start, the guarded calls, the watch).
 - `src/game/RealHit.cpp` `KageStep`, `KagePair`, `KageHead`: the blink, the game's move and the head (camera update);
   `TantoLook`: the smoke's assassinations.
 - `src/xr/HeadTracking.cpp`: the click (beside `pad.rightThumb`), the black-out
   (`VignetteShape`), `DropKageSmoke` (the pad's smoke drop).
 - `src/game/CameraProbe.cpp`: `kage_kubi.txt`, `kagekubi::Drive` after Mushin's,
   `KeepKageSmoke` (the count setter), the lob in `OnAmmoLaunch`, `SmokeBombCount`,
-  `GiveSmokeBomb`.
+  `GiveSmokeBomb`, `SpendSmokeBomb`, `smokeatpoint::Install`.
 - `src/game/GameMove.h` `Kind::KageKubi`; `src/game/MushinGame.h` `ReadJinResolve`,
   `SpendJinResolve`.
 
 ## Headset steps (the first bout)
 
 Deploy, start the recording, start the game from `TsushimaVR.exe`. No file is needed (on by
-default: since 2026-12-06 make `kage_kubi.txt`, empty, to turn it on). For the smoke, Jin must
-have learned the smoke bomb.
+default: since 2026-12-06 make `kage_kubi.txt`, empty, to turn it on). The made smoke bomb needs
+nothing learned; only the old throw (`smoke way throw`) needs the smoke bomb learned.
 
 1. Check the log's start: `Kage-Kubi: kage_kubi.txt there: ON ...` (without the file: `not there (off until it has its
    animation): off`).
@@ -275,7 +313,10 @@ have learned the smoke bomb.
    a third of a second, Jin is in front of him, the tanto still in the hand (no smack into the
    sheath), and a tick in the right hand: stab him at once (or wait: at 0.4 s the mod's hit
    kills him). He must fall every time. Say how the black-out felt and how the kill looked.
-5. Right after: a smoke bomb should land on the body and smoke rise there. Then, inside 10 s,
+5. Right after: smoke should rise from the body at once, with no throw seen and no bomb in the
+   air (`smoke at a point: ... GONE (set off ...)`). Say whether it looked like the game's own
+   smoke bomb and whether anything looked janky (a bomb lying there, a late puff). Once with
+   `smoke at start` and once with `smoke at both` in `kage_kubi.txt`: which reads better? Then, inside 10 s,
    crouch in the smoke with the tanto at a second enemy's neck: the assassination (even though
    he was fighting). Or tap again after 1.5 s at an enemy in front: a second blink.
 6. Tap again at once (under 1.5 s): `still cooling down`. After the smoke is gone, the full 8 s.
@@ -285,7 +326,7 @@ have learned the smoke bomb.
    leg). Try rows 1, 2 ... until it is the head: that key goes in `head key <hex>`.
    Once with `pair assassinate` on an aware enemy: does the game play its assassination
    (`tanto: ...`, `finisher: the game's assassination landed`), or refuse (then the mod's hit)?
-9. Quit. **Send back**: every `Kage-Kubi:` line, the `finisher:` and `pull:` lines around them,
+9. Quit. **Send back**: every `Kage-Kubi:` and `smoke at a point:` line, the `finisher:` and `pull:` lines around them,
    the `gadgets:` lines, and the clip of each cut.
 
 ## Future work

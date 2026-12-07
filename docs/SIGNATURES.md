@@ -20,8 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**154 of 166** offsets have a unique pattern.
-**158 of 170** offsets have a unique pattern.
+**165 of 177** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -125,6 +124,11 @@ globals, tables and vtables).
 | AmmoLaunch | `+0xBA9C70` | Direct | `4C 8B DC 49 89 5B 18 49 89 7B 20 55` | 0 | launches any ammo | `docs/RE-NOTES.md` |
 | AmmoFireAtTarget | `+0xBA9B30` | Direct | `48 89 5C 24 18 57 48 81 EC A0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00` | 0 | solves the flight to a target, then launches | `docs/RE-NOTES.md` |
 | AmmoHit | `+0xBAD500` | Direct | `4C 8B DC 55 56 57 49 8D AB 08 FE FF FF` | 0 | an ammo's hit (on Jin, with no id) | `docs/RE-NOTES.md` |
+| AmmoSpawn | `+0xBABA70` | Direct | `48 89 5C 24 10 57 48 81 EC 80 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 70 48 8B FA 83 F9 1E` | 0 | makes quick-fire ammo (0 to 30) at a matrix, launches nothing | `src/game/SmokeAtPoint.h` |
+| BombPrimeNative | `+0xCE6880` | Direct | `48 8B C2 45 33 C0 48 8D 91 B0 07 00 00` | 0 | PRIME's native: the bomb's trigger (+0x7B0), then the fuse | `src/game/SmokeAtPoint.h` |
+| BombPrime | `+0xBB0460` | Direct | `48 89 5C 24 10 56 48 83 EC 30 0F 29 74 24 20` | 0 | a bomb's fuse: its trigger time now + the delay, when sooner | `src/game/SmokeAtPoint.h` |
+| BombSetOff | `+0xBB2550` | Direct | `48 89 5C 24 08 57 48 83 EC 20 F6 81 E2 00 00 00 04` | 0 | CBomb vtable +0x210: sets a bomb off (the hit +0xBAD500) | `docs/RE-NOTES.md` |
+| EntityStart | `+0x592300` | Direct | `48 89 5C 24 08 57 48 83 EC 40 48 8B D9 E8 ?? ?? ?? ??` | 0 | the world's start: the started bit (+0xE2 & 4), then vtable +0x120 | `docs/RE-NOTES.md` |
 | SetMeleeWave | `+0xAF2FF0` | Direct | `48 89 5C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20 4C 8B FA` | 0 | SET_MELEE_ATTACK_WAVE (director, list) | `src/game/MoreAttackers.cpp` |
 | SetArrowWave | `+0xAF1FC0` | code | **none:** no unique pattern within 96 bytes |  | SET_ARROW_ATTACK_WAVE (director, archers, melee) | `src/game/MoreAttackers.cpp` |
 | ChooseArchers | `+0xAE97D0` | Direct | `4C 8B DC 55 57 41 57 49 8D AB 38 FF FF FF` | 0 | CHOOSE_RANGED_ATTACKERS (director, out) | `src/game/MoreAttackers.cpp` |

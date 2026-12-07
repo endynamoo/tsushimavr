@@ -74,6 +74,10 @@ bool TopUpGadget(int item);
 // given when he has none, so that RB throws it (the throw spends that one). Any thread.
 int SmokeBombCount();
 bool GiveSmokeBomb();
+// `smoke cost 1` with the smoke bomb made at a point (SmokeAtPoint.h: the game spends none):
+// one of Jin's taken by the mod, when he has one; `left` the count after. Written straight to
+// his count, so the HUD's counter may show the old count until its next change. Any thread.
+bool SpendSmokeBomb(int* left);
 
 // How many of a gadget Jin has now (`item`: TorsoGadgets.h Item; the kunai, the sticky and
 // the smoke bomb are counted), read live from the inventory every call. -1: not counted, not

@@ -114,6 +114,12 @@ AmmoTick              0xBAC9B0  code  docs/RE-NOTES.md          the ammo's tick:
 AmmoLaunch            0xBA9C70  code  docs/RE-NOTES.md          launches any ammo
 AmmoFireAtTarget      0xBA9B30  code  docs/RE-NOTES.md          solves the flight to a target, then launches
 AmmoHit               0xBAD500  code  docs/RE-NOTES.md          an ammo's hit (on Jin, with no id)
+# Quick-fire ammo made at a point, no throw (SmokeAtPoint.h, Kage-Kubi's smoke bomb)
+AmmoSpawn             0xBABA70  code  src/game/SmokeAtPoint.h   makes quick-fire ammo (0 to 30) at a matrix, launches nothing
+BombPrimeNative       0xCE6880  code  src/game/SmokeAtPoint.h   PRIME's native: the bomb's trigger (+0x7B0), then the fuse
+BombPrime             0xBB0460  code  src/game/SmokeAtPoint.h   a bomb's fuse: its trigger time now + the delay, when sooner
+BombSetOff            0xBB2550  code  docs/RE-NOTES.md          CBomb vtable +0x210: sets a bomb off (the hit +0xBAD500)
+EntityStart           0x592300  code  docs/RE-NOTES.md          the world's start: the started bit (+0xE2 & 4), then vtable +0x120
 # Enemies: who attacks at once (MoreAttackers.h)
 SetMeleeWave          0xAF2FF0  code  src/game/MoreAttackers.cpp  SET_MELEE_ATTACK_WAVE (director, list)
 SetArrowWave          0xAF1FC0  code  src/game/MoreAttackers.cpp  SET_ARROW_ATTACK_WAVE (director, archers, melee)

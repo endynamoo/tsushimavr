@@ -29,8 +29,12 @@ void Drive(uintptr_t base, bool riding);
 
 // RealHit's camera update: the target of a Kage-Kubi that began, once, or 0.
 uintptr_t TakeTarget();
+// RealHit's camera update (the game's thread), as the blink begins: with `smoke at start` or
+// `both` (SmokeAtPoint.h Plan), the game's smoke bomb is made where Jin leaves.
+void BlinkBegan(uintptr_t jin);
 // RealHit, when its run is over (`why` for the log): the next may come after the cooldown.
-// `killed`: the pair killed him; `place` (or null) where he lies: the smoke goes there.
+// `killed`: the pair killed him; `place` (or null) where he lies: the smoke goes there (the
+// game's thread: made there at once, SmokeAtPoint.h; else thrown the old way by the pad).
 void Finished(uintptr_t target, bool killed, const float* place, const char* why);
 // Any thread: a Kage-Kubi runs (from the click to its end).
 bool Running();

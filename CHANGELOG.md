@@ -35,6 +35,25 @@ Newest first below. What the headset has shown so far:
 - **Recordings:** the bout recordings now capture the sound of every audio device (the
   session's recording setup; `tools/record_game_audio.py` still records one).
 
+### Kage-Kubi's smoke: the game's smoke bomb made where it goes off (not tested in the game yet)
+
+- **Why:** the headset logged `the game did NOT take the smoke bomb in 400 ms (its tool 0)`: asking
+  the quick-fire tool for the smoke bomb and pressing RB did not take, so there was no smoke and
+  no chain.
+- **Now** (`src/game/SmokeAtPoint.h`, `SmokeAtPointGame.cpp`; RE-NOTES "The smoke bomb made at a
+  point"): the game's own ammo spawn (`+0xBABA70`) makes the smoke bomb (19) on the dead enemy
+  with no throw, and the game's own PRIME (`+0xBB0460`, reached through its native `+0xCE6880`)
+  fuses it to go off at once, so the game's smoke rises there. Any quick-fire ammo can be made the
+  same way (the kunai 18, the sticky bomb 20). Found at the start by its bytes, else its
+  signature, and logged; not found, its call faulting, or the game making nothing, Kage-Kubi
+  throws it the old way. The log follows each made bomb (started, set off, or not) for 2 s.
+- **Switches** (`kage_kubi.txt`): `smoke at target|start|both` (target: on the body; start: where
+  Jin leaves as the blink begins), `smoke way spawn|throw`, `smoke fuse <s>`. `smoke cost 0` (the
+  default) keeps it free and logs Jin's count; `smoke cost 1` takes one of his.
+- **Tests:** `smoke_at_point_selftest` (the bytes followed on this build and a moved copy, the
+  pinned exe's three patterns found once at their offsets, the words, the fuse's time, the log's
+  verdicts); five new rows in the signature table.
+
 ### The title menu in the Legends red, in the headset (not tested in the game yet)
 
 - **Where the backgrounds come from** (docs/MAIN-MENU.md, "The Legends background"): the
