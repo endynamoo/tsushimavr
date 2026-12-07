@@ -1845,6 +1845,53 @@ it can be thrown".
   in time") and was thrown anyway: the saved choice is what the game used. `+0x6D4` is
   probably not the quick-fire tool.
 
+## The smoke bomb made at a point (2026-12-06)
+
+All [static], from the pinned exe (capstone); not seen in the game yet. Used by
+`src/game/SmokeAtPoint.h` and `SmokeAtPointGame.cpp` for Kage-Kubi's smoke (docs/KAGE-KUBI.md),
+after its quick-fire throw logged `the game did NOT take the smoke bomb in 400 ms (its tool 0)`.
+A reviewer's notes on another mod named the spawn and its kinds; everything below was read again
+from our exe.
+
+- **The spawn** `+0xBABA70(ammo, const float matrix[16])` -> the ammo object or 0. `cmp ecx, 0x1E`
+  (kinds 0 to 30), the template looked up by `+0x659010` with the kind's id from a table of 31
+  at `+0x1274C00` (19, the smoke bomb: id 0x2A), the matrix copied with rows 0 to 2's w cleared
+  (`+0x1274570`) and row 3's w set to 1 (`+0x110D0D0`), the template placed there
+  (`+0x93B990`), an instance made (`+0x5A3AB0(template, 0)`), its object (`+0x9D4CA0`) kept only
+  when vtable `+0x20` returns 0x1D to 0x21 (else the instance is freed, `+0x9D6100`), detached
+  (`+0x849830(object, 0, 0xF)`: vtable `+0x30`, SetParent), and `+0x640` (the launch place) set
+  to its place. **Nothing launches it**: the byte `+0x678` stays 0, so the flight never runs and
+  it stays where it was made. Its only caller is `+0x986D90(?, ammo, entity)`, which spawns at an
+  entity's matrix (`+0x150..+0x180`, or `+0x93B370`) for the script native `+0xD0A740` (args:
+  `+8` the kind, `+0x10` the entity; it keeps a counted handle to the result).
+- **The classes' ids** (vtable `+0x20`, `mov eax, id; ret`): CAmmo 0x1D (`+0x813C10`), CBomb 0x1E
+  (`+0x813F70`), CMissile 0x1F (`+0x4E9120`), CGrenade 0x20 (`+0x791920`), CBullet 0x21
+  (`+0x813FC0`).
+- **The fuse.** PRIME's native `+0xCE6880` is `mov rax, rdx; xor r8d, r8d; lea rdx, [rcx+0x7B0];
+  movss xmm3, [rax]; jmp +0xBB0460`. `+0xBB0460(bomb, trigger, who, seconds)`: if `+0x846CE0(bomb)`
+  (`+0xDC` is -1, or `[+0xB8]+4` is the local byte: the bomb is this machine's), the trigger time
+  is `(clock / 1440 + seconds) * 1440 + 0.5` (the clock `[+0x149EDF4]`, clamped to an int), and
+  only if sooner than the old one it is written with `+4` = 0, `+0x80` = who (a counted handle)
+  and `+0x88` = 0. A trigger struct is reset by `+0xBA96F0` (time 0x7FFFFFFF, `+0xA0..+0xD0`
+  zero, `+0xE0` 0x100).
+- **Set off, launched or not.** CBomb's per-frame call `+0xBB0D60` (on the list entry, the bomb
+  at `-0x590`) copies a sooner pending trigger (`+0x8A0`) to `+0x7B0`, then, once the clock is past
+  `+0x7B0`, checks the water (`+0x634CD0`: the fizzle) and calls vtable `+0x210`: CGrenade's
+  `+0xBB2550` needs the started bit (`+0xE2 & 4`) and the bomb this machine's (or `+0xA30`), and
+  calls `+0xBB22F0` and the hit `+0xBAD500(bomb, bomb + 0x7B0)` (which needs the started bit too).
+  Nothing there looks at `+0x678`.
+- **Started.** The world's start `+0x592300(entity)` sets `+0xE2 |= 4` and calls vtable `+0x120`
+  (CGrenade's `+0xBB09E0`: `+0xBAB170`, then the entry `+0x590` is put on the update list), then
+  starts the children (`+0x2C8`). Whether a made instance is started on its own, and when, is what
+  the log's `started yes|not yet` and `NOT STARTED` will show.
+- **Not used:** the owner setter some notes call Proj_SetOwner, `+0xBAC540`, writes `+0x5A0`, which
+  ours reads as what the ammo stuck in (see "Arrows in flight"); the made smoke bomb has no owner.
+  `+0x93B990` (Tpl_SetXform) is called by the spawn itself.
+- **Signatures:** `AmmoSpawn`, `BombPrimeNative`, `BombPrime`, `BombSetOff`, `EntityStart` in
+  [SIGNATURES.md](SIGNATURES.md); the mod checks the spawn's first 202 bytes and the native and
+  the fuse at their places (else finds each by its pattern) and reads the trigger's offset and the
+  clock from their code (`smoke_at_point_selftest` checks them against the pinned exe).
+
 ## Open-world spawns (2026-12-02)
 
 All [static]; not seen in the game yet. Used by `more_enemies.txt`

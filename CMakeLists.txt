@@ -40,6 +40,7 @@ add_library(tsushimavr SHARED
     src/game/MushinLayers.cpp
     src/game/InfiniteResolveGame.cpp
     src/game/KageKubiGame.cpp
+    src/game/SmokeAtPointGame.cpp
     src/game/Standoff.cpp
     src/game/MoreAttackers.cpp
     src/game/WaveTrace.cpp
@@ -748,6 +749,19 @@ add_executable(kage_kubi_selftest tests/kage_kubi_selftest.cpp)
 target_include_directories(kage_kubi_selftest PRIVATE src)
 target_compile_options(kage_kubi_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(kage_kubi_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the game's quick-fire ammo made at a point (Kage-Kubi's smoke bomb; header
+# only): the spawn and the fuse followed on this build's bytes and on a moved copy, the plan's
+# words, the fuse's time, and the log's verdicts. Run:
+#   build\bin\smoke_at_point_selftest.exe
+add_executable(smoke_at_point_selftest tests/smoke_at_point_selftest.cpp)
+target_include_directories(smoke_at_point_selftest PRIVATE src)
+target_compile_options(smoke_at_point_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(smoke_at_point_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

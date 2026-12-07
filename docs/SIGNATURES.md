@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**170 of 183** offsets have a unique pattern.
+**178 of 191** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -108,6 +108,9 @@ globals, tables and vtables).
 | BodyPart | `+0x58D4E0` | Direct | `40 53 48 83 EC 20 48 8B 81 80 05 00 00 48 8B DA 48 85 C0 74 ?? 48 8B C8 E8 ?? ?? ?? ?? EB ?? 48 8B 41 28 48 05 90 00 00 00` | 0 | a hit's body part | `src/game/RealHit.cpp` |
 | NewHitId | `+0x84DEC0` | Direct | `8B 05 ?? ?? ?? ?? FF C0 89 05 ?? ?? ?? ?? C3` | 0 | a new hit id | `src/game/RealHit.cpp` |
 | HitWindow | `+0x87C470` | Direct | `40 53 48 83 EC 20 44 0F B6 C2 48 8B D9` | 0 | the attack window | `src/game/RealHit.cpp` |
+| AbilityEvaluate | `+0xB0EDD0` | Direct | `40 55 56 57 41 54 41 56 41 57 48 8D AC 24 38 EA FF FF` | 0 | evaluates a carried thing's plan for a reason (hooked: the assassination gate) | `src/game/FakeAttack.cpp` |
+| AbilityAsk | `+0x873320` | Direct | `48 83 EC 48 4C 8B 91 A8 05 00 00 45 8B D9 4D 85 D2 75 ?? 32 C0 48 83 C4 48 C3 48 8B 44 24 78 4C 8B CA 48 89 44 24 30` | 0 | asks one of a carried thing's abilities by key (Mushin's dive) | `src/game/RealHit.cpp` |
+| ButtonDispatch | `+0xB22530` | Direct | `41 56 B8 00 1E 00 00 E8 ?? ?? ?? ??` | 0 | asks Jin's carried things in turn for each pressed button | `docs/TANTO.md` |
 | UpdateLists | `+0x1EF27C8` | RIP (60 uses) | `48 8D 05 ?? ?? ?? ?? 4C 8D 04 D0 7D ??` | 0 | the game's update lists {entries, count} every 0x18 | `src/game/ArrowDeflect.cpp` |
 | AmmoVtable | `+0x1274618` | RIP (2 uses) | `48 8D 05 ?? ?? ?? ?? 33 F6 48 8D 8F 90 07 00 00` | 0 | vtable of CAmmo (id 0x1D) | `src/game/ArrowDeflect.cpp` |
 | BulletVtable | `+0x12748C0` | RIP (1 uses) | `48 8D 05 ?? ?? ?? ?? 48 89 07 48 8B 5C 24 40` | 0 | vtable of CBullet (id 0x21) | `src/game/ArrowDeflect.cpp` |
@@ -124,6 +127,11 @@ globals, tables and vtables).
 | AmmoLaunch | `+0xBA9C70` | Direct | `4C 8B DC 49 89 5B 18 49 89 7B 20 55` | 0 | launches any ammo | `docs/RE-NOTES.md` |
 | AmmoFireAtTarget | `+0xBA9B30` | Direct | `48 89 5C 24 18 57 48 81 EC A0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00` | 0 | solves the flight to a target, then launches | `docs/RE-NOTES.md` |
 | AmmoHit | `+0xBAD500` | Direct | `4C 8B DC 55 56 57 49 8D AB 08 FE FF FF` | 0 | an ammo's hit (on Jin, with no id) | `docs/RE-NOTES.md` |
+| AmmoSpawn | `+0xBABA70` | Direct | `48 89 5C 24 10 57 48 81 EC 80 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 70 48 8B FA 83 F9 1E` | 0 | makes quick-fire ammo (0 to 30) at a matrix, launches nothing | `src/game/SmokeAtPoint.h` |
+| BombPrimeNative | `+0xCE6880` | Direct | `48 8B C2 45 33 C0 48 8D 91 B0 07 00 00` | 0 | PRIME's native: the bomb's trigger (+0x7B0), then the fuse | `src/game/SmokeAtPoint.h` |
+| BombPrime | `+0xBB0460` | Direct | `48 89 5C 24 10 56 48 83 EC 30 0F 29 74 24 20` | 0 | a bomb's fuse: its trigger time now + the delay, when sooner | `src/game/SmokeAtPoint.h` |
+| BombSetOff | `+0xBB2550` | Direct | `48 89 5C 24 08 57 48 83 EC 20 F6 81 E2 00 00 00 04` | 0 | CBomb vtable +0x210: sets a bomb off (the hit +0xBAD500) | `docs/RE-NOTES.md` |
+| EntityStart | `+0x592300` | Direct | `48 89 5C 24 08 57 48 83 EC 40 48 8B D9 E8 ?? ?? ?? ??` | 0 | the world's start: the started bit (+0xE2 & 4), then vtable +0x120 | `docs/RE-NOTES.md` |
 | SetMeleeWave | `+0xAF2FF0` | Direct | `48 89 5C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20 4C 8B FA` | 0 | SET_MELEE_ATTACK_WAVE (director, list) | `src/game/MoreAttackers.cpp` |
 | SetArrowWave | `+0xAF1FC0` | code | **none:** no unique pattern within 96 bytes |  | SET_ARROW_ATTACK_WAVE (director, archers, melee) | `src/game/MoreAttackers.cpp` |
 | ChooseArchers | `+0xAE97D0` | Direct | `4C 8B DC 55 57 41 57 49 8D AB 38 FF FF FF` | 0 | CHOOSE_RANGED_ATTACKERS (director, out) | `src/game/MoreAttackers.cpp` |
@@ -211,7 +219,7 @@ globals, tables and vtables).
 ## The GoTFix patterns on this build
 
 `src/platform/PatternScan.cpp` carries GoTFix's patterns from the 2024 build. On
-`v1053.9.0623.1807`:
+`v1053.9.1110.1020`:
 
 | Name | Matches | Where (offset applied) |
 |---|---|---|

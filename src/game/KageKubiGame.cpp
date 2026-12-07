@@ -11,6 +11,7 @@
 #include "common/Log.h"
 #include "debug/AllFoes.h"
 #include "debug/DebugTools.h"
+#include "game/CameraProbe.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/GameMove.h"
 #include "game/GameSound.h"
@@ -18,6 +19,8 @@
 #include "game/MushinGame.h"
 #include "game/RealHit.h"
 #include "game/RoomMove.h"
+#include "game/SmokeAtPoint.h"
+#include "game/SmokeAtPointGame.h"
 #include "game/Standoff.h"
 #include "xr/HeadTracking.h"
 
@@ -38,8 +41,9 @@ constexpr uint64_t kWindowAskMs = 5000;
 constexpr uint64_t kWindowAfterMs = 1000;
 constexpr uint64_t kLaunchMostMs = 1500;
 
-std::mutex g_lock;  // g_settings, g_gate, g_smokePlace
+std::mutex g_lock;  // g_settings, g_plan, g_gate, g_smokePlace
 Settings g_settings;
+smokeatpoint::Plan g_plan;  // where the smoke goes, and how (SmokeAtPoint.h)
 Gate g_gate;
 float g_smokePlace[3] = {};
 
@@ -99,15 +103,81 @@ void EndRun(const char* why) {
     Log("%s: over (%s)", kName, why);
 }
 
+// The game's thread (RealHit's camera update): Kage-Kubi's smoke at `place`, the game's own
+// smoke bomb made there and set off at once (SmokeAtPoint.h, no throw, nothing selected, no
+// RB), and the chain opened there. Cannot: not that way (`smoke way throw`, the spawn or the
+// fuse not found, or the game made nothing), and the caller may throw it.
+enum class Smoked : uint8_t { Made, None, Cannot };
+Smoked MakeSmoke(const float place[3], const char* where) {
+    Settings s;
+    smokeatpoint::Plan plan;
+    {
+        std::lock_guard lock(g_lock);
+        s = g_settings;
+        plan = g_plan;
+    }
+    bool fused = false;
+    if (plan.way != smokeatpoint::Way::Spawn || !smokeatpoint::Ready(&fused) || !fused) {
+        return Smoked::Cannot;
+    }
+    const int count = camera::SmokeBombCount();
+    if (s.smokeCost && count < 1) {
+        Log("%s: smoke %s: Jin has %d smoke bomb(s) and `smoke cost 1`: none made, no chain", kName,
+            where, count);
+        return Smoked::None;  // no throw either
+    }
+    if (!smokeatpoint::Spawn(smokeatpoint::kAmmoSmoke, place, plan.lift, plan.fuse, where)) {
+        return Smoked::Cannot;
+    }
+    int left = count;
+    const bool spent = s.smokeCost && camera::SpendSmokeBomb(&left);
+    const uint64_t now = GetTickCount64();
+    {
+        std::lock_guard lock(g_lock);
+        g_gate.SmokeDropped(now, place);
+    }
+    char paid[96];
+    if (!s.smokeCost) {
+        std::snprintf(paid, sizeof(paid), "Jin's smoke bombs %d, none spent (smoke cost 0)", count);
+    } else {
+        std::snprintf(paid, sizeof(paid), "Jin's smoke bombs %d -> %d (smoke cost 1%s)", count, left,
+                      spent ? "" : ": the spend FAILED");
+    }
+    Log("%s: smoke %s: the game's smoke bomb MADE there, no throw, fuse %.2f s; %s; the chain is "
+        "open for %.1f s within %.1f m (the next Kage-Kubi in %.1f s, the tanto assassinates in it)",
+        kName, where, plan.fuse, paid, s.smokeMs / 1000.0, s.smokeRadius / 100.0f,
+        (s.chainMs < s.cooldownMs ? s.chainMs : s.cooldownMs) / 1000.0);
+    return Smoked::Made;
+}
+
 }  // namespace
 
 void SetSettings(bool exists, const std::string& text) {
     const Settings s = Parse(exists, text);
+    const smokeatpoint::Plan plan = smokeatpoint::ParsePlan(text);
     Settings was;
+    smokeatpoint::Plan planWas;
     {
         std::lock_guard lock(g_lock);
         was = g_settings;
         g_settings = s;
+        planWas = g_plan;
+        g_plan = plan;
+    }
+    static bool planTold = false;
+    if (!planTold || planWas.at != plan.at || planWas.way != plan.way || planWas.fuse != plan.fuse) {
+        planTold = true;
+        bool fused = false;
+        const bool ready = smokeatpoint::Ready(&fused) && fused;
+        Log("%s: the smoke %s, %s, fuse %.2f s (kage_kubi.txt `smoke at start|target|both`, "
+            "`smoke way spawn|throw`, `smoke fuse <s>`)",
+            kName, smokeatpoint::AtName(plan.at),
+            plan.way == smokeatpoint::Way::Throw
+                ? "thrown the old way (the quick-fire tool and RB; at the target only)"
+            : ready ? "the game's smoke bomb made there with no throw"
+                    : "the game's smoke bomb made there NOT FOUND: thrown the old way (at the "
+                      "target only)",
+            plan.fuse);
     }
     g_on.store(s.on, std::memory_order_relaxed);
     g_fadeMs.store(s.fadeMs, std::memory_order_relaxed);
@@ -144,6 +214,7 @@ bool TakeClick() {
 }
 
 void Drive(uintptr_t base, bool riding) {
+    smokeatpoint::Watch();  // what the made smoke bombs did, for the log
     const uint64_t now = GetTickCount64();
     // Never stuck: a run RealHit never took, or that never ended.
     if (const uint64_t started = g_startedAt.load(std::memory_order_relaxed); started) {
@@ -264,20 +335,56 @@ void Drive(uintptr_t base, bool riding) {
 
 uintptr_t TakeTarget() { return g_target.exchange(0, std::memory_order_relaxed); }
 
+void BlinkBegan(uintptr_t jin) {
+    smokeatpoint::Plan plan;
+    bool smoke = false;
+    {
+        std::lock_guard lock(g_lock);
+        plan = g_plan;
+        smoke = g_settings.smoke;
+    }
+    if (!smoke || !smokeatpoint::AtStart(plan)) {
+        return;
+    }
+    float place[3] = {};
+    if (!jin || !ReadValue(jin + 0x180, &place)) {  // his feet (RealHit.cpp reads the same)
+        Log("%s: smoke at the blink's start: Jin's place not read: none", kName);
+        return;
+    }
+    if (MakeSmoke(place, "at the blink's start (where Jin leaves)") == Smoked::Cannot) {
+        Log("%s: smoke at the blink's start: not made (`smoke way throw`, or the made smoke bomb "
+            "not found); the old throw is only for the target",
+            kName);
+    }
+}
+
 void Finished(uintptr_t target, bool killed, const float* place, const char* why) {
     const Settings s = Current();
-    const bool smoke = killed && s.smoke && place != nullptr;
-    if (smoke) {
+    smokeatpoint::Plan plan;
+    {
         std::lock_guard lock(g_lock);
-        std::memcpy(g_smokePlace, place, sizeof(g_smokePlace));
+        plan = g_plan;
     }
-    if (smoke) {
+    const bool smoke = killed && s.smoke && place != nullptr && smokeatpoint::AtTarget(plan);
+    // The game's smoke bomb made on him; else thrown the old way (the pad's DropKageSmoke).
+    const Smoked smoked = smoke ? MakeSmoke(place, "at the target (where he died)") : Smoked::None;
+    const bool made = smoked == Smoked::Made;
+    if (smoke && smoked == Smoked::Cannot) {
+        {
+            std::lock_guard lock(g_lock);
+            std::memcpy(g_smokePlace, place, sizeof(g_smokePlace));
+        }
         g_smokeAsk.store(true, std::memory_order_relaxed);
     }
     char line[256];
     std::snprintf(line, sizeof(line), "%s on %llX: %s%s", why,
                   static_cast<unsigned long long>(target), killed ? "KILLED" : "not killed",
-                  smoke ? "; the smoke goes on him" : killed && !s.smoke ? "; smoke 0: none" : "");
+                  made    ? "; the smoke made on him"
+                  : smoke && smoked == Smoked::Cannot ? "; the smoke thrown on him (the old way)"
+                  : smoke ? "; none of Jin's smoke bombs left (smoke cost 1): no smoke"
+                  : killed && !s.smoke ? "; smoke 0: none"
+                  : killed && !smokeatpoint::AtTarget(plan) ? "; `smoke at start`: none on him"
+                                                            : "");
     EndRun(line);
 }
 

@@ -93,6 +93,7 @@
 #include "game/HitLog.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
+#include "game/SmokeAtPointGame.h"
 #include "game/HorseSword.h"
 #include "game/GadgetCounts.h"
 #include "game/InfiniteArrows.h"
@@ -17926,6 +17927,8 @@ void Start(const std::wstring& moduleDir) {
     infiniteresolve::Install(reinterpret_cast<uintptr_t>(base));
     // Jin's gadget counts (torso_gadgets.txt): found now, so the log says it at the start.
     CountPath();
+    // Kage-Kubi's smoke bomb made at a point (SmokeAtPointGame.h): found now, logged.
+    smokeatpoint::Install(reinterpret_cast<uintptr_t>(base));
 
     // Optional. Both or neither: one without the other would look wrong.
     if (std::memcmp(base + grass::kTileOffset, grass::kTileBytes, sizeof(grass::kTileBytes)) ==
@@ -18101,6 +18104,18 @@ bool GiveSmokeBomb() {
     const bool ok = WriteInt32(at, 1);
     Log("%s: smoke: Jin had no smoke bomb: %s (smoke cost 0)", kagekubi::kName,
         ok ? "one given, so RB throws it" : "one could NOT be given");
+    return ok;
+}
+
+bool SpendSmokeBomb(int* left) {
+    const uintptr_t at = g_mainImageBase ? JinCraftCountAt(kagekubi::kCraftSmoke) : 0;
+    int32_t count = -1;
+    if (!at || !ReadBytes(at, &count, 4) || count < 1) {
+        if (left) *left = count;
+        return false;
+    }
+    const bool ok = WriteInt32(at, count - 1);
+    if (left) *left = ok ? count - 1 : count;
     return ok;
 }
 
