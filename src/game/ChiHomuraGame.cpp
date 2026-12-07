@@ -68,6 +68,9 @@ constexpr Code kLookup{0x5B54E0,
                        19};
 constexpr uintptr_t kLibrary = 0x20B6818;  // [+0x28]: +0x50 the entries (16 bytes), +0x58 count
 constexpr uintptr_t kLibTable = 0x28, kLibEntries = 0x50, kLibCount = 0x58;
+// Lookup gives back the found entry's runtime record, [[lib+0xF0] + index*8] (record+0x80 its
+// state, +0x90 what Spawn plays): the list (`list`) looks for a name in the entry and there.
+constexpr uintptr_t kLibRecords = 0xF0;
 constexpr int32_t kLibMost = 1 << 20;
 constexpr uintptr_t kHandleRefs = 0x8, kHandleState = 0x28, kStateLoops = 0x78;
 
@@ -249,6 +252,7 @@ struct Slot {
     uintptr_t kept = 0;   // a looping effect's handle, kept until the end
     uint64_t last = 0;    // when a one-shot was last spawned
     bool told = false;
+    bool tell = false;    // the first point of its effect: its spawn is logged
 };
 constexpr int kMostSlots = kMostIds * kBladePointsMost + kMostIds;
 Slot g_slots[kMostSlots];
@@ -273,14 +277,147 @@ void StopAll(uintptr_t base, float fade, const char* why) {
     g_bladeOn = 0;
 }
 
+// --- The library's list (`list`, `cycle`, the picks by name; the game's thread only) -----------
+
+struct Listed {
+    uint64_t id;
+    uint64_t second;   // the entry's other 8 bytes
+    uintptr_t record;  // its runtime record, or 0
+    char name[64];     // a name or a path found in the entry or its record, or ""
+};
+constexpr int kMostListed = 2048;
+Listed g_list[kMostListed];
+int g_listCount = 0;
+int g_listNamed = 0;
+uintptr_t g_listEntries = 0;  // the entries the list was read from (a new library: read again)
+int32_t g_listFrom = 0;       // and their count
+bool g_listLogged = false;
+int g_cycleAt = -1;           // `cycle`: the library's index on the blade now
+int g_cycleFromUsed = -1;     // the `cycle <n>` already applied
+std::atomic<int> g_cycleAsk{0};
+std::atomic<bool> g_listAsk{false};
+std::atomic<bool> g_cycleOn{false};
+uint64_t g_drainUse = 0;      // the drain's effect this burn (named, picked, or the blood shot)
+
+// A name at `address`, read with a guard. No C++ objects (Read's __try is its own).
+bool NameAt(uintptr_t address, char* out, size_t size) {
+    if (address < 0x10000 || address > 0x7FFFFFFFFFFFull) return false;
+    char bytes[64] = {};
+    size_t got = sizeof(bytes);
+    if (!Read(address, bytes, got)) {
+        got = 24;  // a short name just before the end of its page
+        if (!Read(address, bytes, got)) return false;
+    }
+    return LooksLikeName(bytes, got, out, size);
+}
+
+// A name for an entry: its other 8 bytes as a pointer, then the record's first 0x100 bytes, in
+// place, as pointers to text, or as pointers to the game's counted strings (the text at +4).
+void FindName(uint64_t second, uintptr_t record, char* out, size_t size) {
+    out[0] = 0;
+    if (NameAt(static_cast<uintptr_t>(second), out, size)) return;
+    uint8_t bytes[0x100];
+    if (!record || !Read(record, bytes, sizeof(bytes))) return;
+    for (size_t off = 0; off < sizeof(bytes); off += 8) {
+        if (LooksLikeName(reinterpret_cast<const char*>(bytes + off), sizeof(bytes) - off, out,
+                          size)) {
+            return;
+        }
+    }
+    for (size_t off = 0; off + 8 <= sizeof(bytes); off += 8) {
+        uint64_t q = 0;
+        std::memcpy(&q, bytes + off, sizeof(q));
+        if (NameAt(static_cast<uintptr_t>(q), out, size) ||
+            NameAt(static_cast<uintptr_t>(q) + 4, out, size)) {
+            return;
+        }
+    }
+    out[0] = 0;
+}
+
+// The library read into g_list (again only when it changed). False when it cannot be read.
+bool ReadLibrary(uintptr_t base) {
+    uintptr_t lib = 0, table = 0, entries = 0, records = 0;
+    int32_t count = 0;
+    if (!ReadValue(base + kLibrary, &lib) || !ReadValue(lib + kLibTable, &table) ||
+        !ReadValue(table + kLibEntries, &entries) || !ReadValue(table + kLibCount, &count) ||
+        count <= 0 || count > kLibMost || entries < 0x10000) {
+        return false;
+    }
+    if (entries == g_listEntries && count == g_listFrom && g_listCount > 0) return true;
+    ReadValue(lib + kLibRecords, &records);
+    g_listEntries = entries;
+    g_listFrom = count;
+    g_listCount = 0;
+    g_listNamed = 0;
+    g_listLogged = false;
+    g_cycleAt = -1;
+    const int n = count < kMostListed ? count : kMostListed;
+    for (int i = 0; i < n; ++i) {
+        uint64_t entry[2] = {};
+        if (!Read(entries + static_cast<uintptr_t>(i) * 16, entry, sizeof(entry))) break;
+        Listed& l = g_list[g_listCount++];
+        l.id = entry[0];
+        l.second = entry[1];
+        l.record = 0;
+        if (records >= 0x10000) ReadValue(records + static_cast<uintptr_t>(i) * 8, &l.record);
+        FindName(l.second, l.record, l.name, sizeof(l.name));
+        if (l.name[0]) ++g_listNamed;
+    }
+    return g_listCount > 0;
+}
+
+const char* ListedName(uint64_t id) {
+    for (int i = 0; i < g_listCount; ++i) {
+        if (g_list[i].id == id) return g_list[i].name[0] ? g_list[i].name : "no name";
+    }
+    return g_listCount ? "not listed" : "no name";
+}
+
+// Every effect in the library, once a library (`list`, or by itself when none is named).
+void LogLibrary(const char* why) {
+    if (g_listLogged) return;
+    g_listLogged = true;
+    Log("%s: list (%s): the library holds %d effect(s), %d listed, %d with a name found", kName,
+        why, g_listFrom, g_listCount, g_listNamed);
+    for (int i = 0; i < g_listCount; ++i) {
+        const Listed& l = g_list[i];
+        Log("%s: list %d/%d: %016llX (%s) [+8 %016llX, record %llX]", kName, i, g_listCount,
+            static_cast<unsigned long long>(l.id), l.name[0] ? l.name : "no name",
+            static_cast<unsigned long long>(l.second), static_cast<unsigned long long>(l.record));
+    }
+    if (g_listNamed == 0) {
+        Log("%s: list: NO names in the library. To find the fire: `cycle` in chi_homura.txt, "
+            "light it, draw the sword, and each R3 tap puts the next effect on the blade "
+            "(`Chi-Homura: cycle i/n: blade <hex>`); then `effect <hex>` (and `aura <hex>`) for the "
+            "ones that look right",
+            kName);
+    }
+}
+
+// The best effect by its name for a place, or 0.
+uint64_t Pick(Place place, int* scoreOut) {
+    uint64_t best = 0;
+    int bestScore = 0;
+    for (int i = 0; i < g_listCount; ++i) {
+        const int score = NameScore(g_list[i].name, place);
+        if (score > bestScore) {
+            bestScore = score;
+            best = g_list[i].id;
+        }
+    }
+    *scoreOut = bestScore;
+    return best;
+}
+
 void Begin(uintptr_t base, const Settings& s) {
     StopAll(base, 0.0f, "a new burn");
     g_slotCount = 0;
     int32_t libraryCount = -1;
     InLoadedLibrary(base, 0, &libraryCount);
-    char used[512];
+    char used[640];
     int at = std::snprintf(used, sizeof(used), "the library holds %d effect(s);", libraryCount);
-    auto add = [&](uint64_t id, bool blade, float z, int32_t joint) {
+    auto add = [&](uint64_t id, bool blade, float z, int32_t joint, bool tell) {
         if (g_slotCount >= kMostSlots) return;
         Slot& slot = g_slots[g_slotCount++];
         slot = Slot{};
@@ -288,40 +425,122 @@ void Begin(uintptr_t base, const Settings& s) {
         slot.blade = blade;
         slot.offset[2] = z;
         slot.joint = joint;
+        slot.tell = tell;
     };
-    for (int k = 0; k < s.blade.count; ++k) {
+    auto addBlade = [&](uint64_t id) {
+        for (int p = 0; p < s.bladePoints; ++p) {
+            add(id, true, BladePoint(p, s.bladePoints, s.bladeFrom, s.bladeTo), s.bladeJoint, p == 0);
+        }
+    };
+    auto note = [&](const char* text) {
+        if (at > 0 && at < static_cast<int>(sizeof(used)) - 128) {
+            at += std::snprintf(used + at, sizeof(used) - at, "%s", text);
+        }
+    };
+    // The list: for `list`, `cycle`, and the picks when nothing is named.
+    const bool unnamed = s.blade.count == 0 || s.aura.count == 0;
+    const bool listed = (s.list || s.cycle || unnamed) && ReadLibrary(base);
+    if (listed && (s.list || unnamed)) {
+        LogLibrary(s.list ? "`list`" : "no effect named");
+    }
+    if (s.cycle && listed) {
+        if (s.cycleFrom >= 0 && s.cycleFrom != g_cycleFromUsed) {
+            g_cycleFromUsed = s.cycleFrom;
+            g_cycleAt = s.cycleFrom < g_listCount ? s.cycleFrom : g_listCount - 1;
+        } else if (g_cycleAt < 0) {
+            g_cycleAt = CycleNext(-1, g_listCount);
+        }
+        const Listed& l = g_list[g_cycleAt];
+        Log("%s: cycle %d/%d: blade %016llX (%s): each R3 tap while it burns puts the next one on",
+            kName, g_cycleAt, g_listCount, static_cast<unsigned long long>(l.id),
+            l.name[0] ? l.name : "no name");
+        addBlade(l.id);
+        note(" CYCLE on the blade;");
+    }
+    for (int k = 0; k < s.blade.count && !s.cycle; ++k) {
         const uint64_t id = s.blade.id[k];
         const bool loaded = InLoadedLibrary(base, id);
-        if (at > 0 && at < static_cast<int>(sizeof(used)) - 96) {
-            at += std::snprintf(used + at, sizeof(used) - at, " blade %016llX %s;",
-                                static_cast<unsigned long long>(id),
-                                loaded ? "loaded" : "NOT in the library (not spawned)");
-        }
-        if (!loaded) continue;
-        for (int p = 0; p < s.bladePoints; ++p) {
-            add(id, true, BladePoint(p, s.bladePoints, s.bladeFrom, s.bladeTo), s.bladeJoint);
-        }
+        char text[96];
+        std::snprintf(text, sizeof(text), " blade %016llX %s;", static_cast<unsigned long long>(id),
+                      loaded ? "loaded" : "NOT in the library (not spawned)");
+        note(text);
+        if (loaded) addBlade(id);
     }
     for (int k = 0; k < s.aura.count; ++k) {
         const uint64_t id = s.aura.id[k];
         const bool loaded = InLoadedLibrary(base, id);
-        if (at > 0 && at < static_cast<int>(sizeof(used)) - 96) {
-            at += std::snprintf(used + at, sizeof(used) - at, " aura %016llX %s;",
-                                static_cast<unsigned long long>(id),
-                                loaded ? "loaded" : "NOT in the library (not spawned)");
+        char text[96];
+        std::snprintf(text, sizeof(text), " aura %016llX %s;", static_cast<unsigned long long>(id),
+                      loaded ? "loaded" : "NOT in the library (not spawned)");
+        note(text);
+        if (loaded) add(id, false, s.auraUp, s.auraJoint, true);
+    }
+    // Nothing named: the best by name, when the library has names.
+    int score = 0;
+    if (s.blade.count == 0 && !s.cycle && listed) {
+        const uint64_t id = Pick(Place::Blade, &score);
+        if (id) {
+            Log("%s: effect: blade %016llX (%s) picked by its name (score %d)", kName,
+                static_cast<unsigned long long>(id), ListedName(id), score);
+            addBlade(id);
+        } else {
+            Log("%s: effect: blade none picked (no name fits: `cycle` finds one)", kName);
         }
-        if (loaded) add(id, false, s.auraUp, s.auraJoint);
+    }
+    if (s.aura.count == 0 && listed) {
+        const uint64_t id = Pick(Place::Aura, &score);
+        if (id) {
+            Log("%s: effect: aura %016llX (%s) picked by its name (score %d)", kName,
+                static_cast<unsigned long long>(id), ListedName(id), score);
+            add(id, false, s.auraUp, s.auraJoint, true);
+        } else {
+            Log("%s: effect: aura none picked (no name fits)", kName);
+        }
+    }
+    g_drainUse = s.drain && InLoadedLibrary(base, s.drain) ? s.drain : 0;
+    if (!g_drainUse && s.drain == kBloodShot && listed) {
+        const uint64_t id = Pick(Place::Drain, &score);
+        if (id) {
+            g_drainUse = id;
+            Log("%s: effect: drain %016llX (%s) picked by its name (score %d)", kName,
+                static_cast<unsigned long long>(id), ListedName(id), score);
+        }
     }
     g_burning = true;
     Log("%s: the effects: %s%s%s", kName, used,
-        s.blade.count ? "" : " no blade effect named (FALLBACK: `effect <hex>` in chi_homura.txt);",
+        s.blade.count || s.cycle ? "" : " no blade effect named (FALLBACK: `effect <hex>` in chi_homura.txt, or `cycle`);",
         s.aura.count ? "" : " no aura effect named (FALLBACK: `aura <hex>` in chi_homura.txt);");
-    Log("%s: the drain's effect on each drained enemy: %s", kName,
-        !s.drain ? "none (drain 0)"
-        : InLoadedLibrary(base, s.drain)
-            ? (s.drain == kBloodShot ? "the game's blood shot (the FALLBACK: `drain <hex>` names another)"
-                                     : "the one chi_homura.txt names")
-            : "NOT in the library: none");
+    Log("%s: the drain's effect on each drained enemy: %s %016llX", kName,
+        !s.drain                   ? "none (drain 0)"
+        : g_drainUse == kBloodShot ? "the game's blood shot (the FALLBACK: `drain <hex>` names another)"
+        : g_drainUse == s.drain    ? "the one chi_homura.txt names"
+        : g_drainUse               ? "picked by its name"
+                                   : "NOT in the library: none",
+        static_cast<unsigned long long>(g_drainUse));
+}
+
+// `cycle`: the blade's effect swapped for the library's next one (an R3 tap while it burns).
+void CycleOn(uintptr_t base, const Settings& s, int steps) {
+    if (g_listCount <= 0) return;
+    int kept = 0;
+    for (int i = 0; i < g_slotCount; ++i) {
+        if (!g_slots[i].blade) g_slots[kept++] = g_slots[i];
+        else if (g_slots[i].kept) Let(base, g_slots[i].kept, true, 0.0f);
+    }
+    g_slotCount = kept;
+    for (int k = 0; k < steps; ++k) g_cycleAt = CycleNext(g_cycleAt, g_listCount);
+    const Listed& l = g_list[g_cycleAt];
+    Log("%s: cycle %d/%d: blade %016llX (%s)", kName, g_cycleAt, g_listCount,
+        static_cast<unsigned long long>(l.id), l.name[0] ? l.name : "no name");
+    for (int p = 0; p < s.bladePoints && g_slotCount < kMostSlots; ++p) {
+        Slot& slot = g_slots[g_slotCount++];
+        slot = Slot{};
+        slot.id = l.id;
+        slot.blade = true;
+        slot.offset[2] = BladePoint(p, s.bladePoints, s.bladeFrom, s.bladeTo);
+        slot.joint = s.bladeJoint;
+        slot.tell = p == 0;
+    }
 }
 
 void KeepBurning(uintptr_t base, const Settings& s, uint64_t now) {
@@ -354,12 +573,14 @@ void KeepBurning(uintptr_t base, const Settings& s, uint64_t now) {
         const bool loops = handle && Loops(handle);
         if (!slot.told) {
             slot.told = true;
-            Log("%s: %s effect %016llX %s on %llX joint %d, %.0f cm along%s", kName,
-                slot.blade ? "the blade's" : "the aura's", static_cast<unsigned long long>(slot.id),
-                handle ? "SPAWNED" : "NOT spawned (no handle or an exception)",
-                static_cast<unsigned long long>(entity), slot.joint, slot.offset[2],
-                !handle ? "" : loops ? ": it loops, kept to the end" : ": a one-shot, spawned again "
-                                                                      "while it burns");
+            if (slot.tell) {
+                Log("%s: effect: %s %016llX (%s) %s on %llX joint %d, %.0f cm along%s", kName,
+                    slot.blade ? "blade" : "aura", static_cast<unsigned long long>(slot.id),
+                    ListedName(slot.id), handle ? "spawned" : "NOT spawned (no handle or an exception)",
+                    static_cast<unsigned long long>(entity), slot.joint, slot.offset[2],
+                    !handle ? "" : loops ? ": it loops, kept to the end" : ": a one-shot, spawned again "
+                                                                          "while it burns");
+            }
         }
         if (!handle) continue;
         if (loops) {
@@ -504,24 +725,28 @@ void SetSettings(bool exists, const std::string& text) {
         g_settings = s;
     }
     g_on.store(s.on, std::memory_order_relaxed);
+    g_cycleOn.store(s.cycle, std::memory_order_relaxed);
+    if (s.list && !was.list) g_listAsk.store(true, std::memory_order_relaxed);
     SetProbe(s.probe, s.probeRadius);
     static bool told = false;
     const bool changed = was.on != s.on || was.timeMs != s.timeMs || was.steal != s.steal ||
                          was.cooldownMs != s.cooldownMs || was.cost != s.cost ||
                          was.blade.count != s.blade.count || was.aura.count != s.aura.count ||
                          was.drain != s.drain || was.sheatheEnds != s.sheatheEnds ||
-                         was.bladePoints != s.bladePoints || was.everyMs != s.everyMs;
+                         was.bladePoints != s.bladePoints || was.everyMs != s.everyMs ||
+                         was.list != s.list || was.cycle != s.cycle || was.cycleFrom != s.cycleFrom;
     if (!told || changed) {
         told = true;
         Log("%s: chi_homura.txt %s: %s; the left grip on the scabbard, the right on the hilt, then "
             "a tap of the right stick click: %.1f s (%s), %.0f%% of each hit's damage back to Jin, "
             "cooldown %.1f s, %.1f Resolve; blade effect(s) %d at %d point(s) %.0f-%.0f cm, aura "
-            "effect(s) %d, drain %016llX, one-shots again every %.2f s%s",
+            "effect(s) %d, drain %016llX, one-shots again every %.2f s%s%s%s",
             kName, exists ? "there" : "not there (on by default)", s.on ? "ON" : "off",
             s.timeMs / 1000.0, s.sheatheEnds ? "or until sheathed after a draw" : "sheathing does not end it",
             s.steal * 100.0f, s.cooldownMs / 1000.0, s.cost, s.blade.count, s.bladePoints,
             s.bladeFrom, s.bladeTo, s.aura.count, static_cast<unsigned long long>(s.drain),
-            s.everyMs / 1000.0, s.probe ? "; PROBE on" : "");
+            s.everyMs / 1000.0, s.probe ? "; PROBE on" : "", s.list ? "; LIST" : "",
+            s.cycle ? "; CYCLE (each R3 tap while it burns: the next effect on the blade)" : "");
     }
 }
 
@@ -535,7 +760,9 @@ bool TakeClick() {
     const bool on = g_on.load(std::memory_order_relaxed);
     const bool fresh = now - g_poseTick.load(std::memory_order_relaxed) <= kPoseFreshMs;
     const bool pose = g_pose.load(std::memory_order_relaxed) && fresh;
-    if (!TakesClick(on, pose)) {
+    const bool cycling = g_cycleOn.load(std::memory_order_relaxed) &&
+                         g_active.load(std::memory_order_relaxed);
+    if (!TakesClick(on, pose, cycling)) {
         // Every tap it does not take, and why: it goes on to Kage-Kubi or the crouch.
         Log("%s: the click refused: %s (the tap goes on to Kage-Kubi or the crouch)", kName,
             !on      ? RefuseName(Refuse::Off)
@@ -596,6 +823,16 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
     if (!click) return;
     if (now - click > kClickFreshMs) {
         Log("%s: a click %llu ms old: not taken", kName, static_cast<unsigned long long>(now - click));
+        return;
+    }
+    if (s.cycle && g_active.load(std::memory_order_relaxed)) {
+        {
+            std::lock_guard lock(g_lock);
+            g_burn.Extend(now);
+        }
+        g_cycleAsk.fetch_add(1, std::memory_order_relaxed);
+        xr::CuePulse(0.4f, 60);
+        Log("%s: cycle: the next effect asked (the burn's clock starts again)", kName);
         return;
     }
     const uintptr_t jin = Jin(base);
@@ -687,6 +924,14 @@ void GameTick() {
         return;
     }
     if (ask == 1 && effects && g_active.load(std::memory_order_relaxed)) Begin(base, s);
+    const int cycles = g_cycleAsk.exchange(0, std::memory_order_relaxed);
+    if (cycles > 0 && g_burning && effects && s.cycle) CycleOn(base, s, cycles);
+    // `list`: asked at any time, kept until the library can be read (not loaded in the menus).
+    if (g_listAsk.load(std::memory_order_relaxed) && effects && ReadLibrary(base)) {
+        g_listAsk.store(false, std::memory_order_relaxed);
+        g_listLogged = false;
+        LogLibrary("`list`");
+    }
     if (g_burning && effects) KeepBurning(base, s, now);
     // The drains' effects.
     DrainAt waiting[kMostQueued];
@@ -697,12 +942,12 @@ void GameTick() {
         std::memcpy(waiting, g_queue, sizeof(DrainAt) * static_cast<size_t>(n));
         g_queued = 0;
     }
-    if (n && effects && s.drain && InLoadedLibrary(base, s.drain)) {
+    if (n && effects && s.drain && g_drainUse && InLoadedLibrary(base, g_drainUse)) {
         const uintptr_t jin = Jin(base);
         for (int i = 0; i < n && jin; ++i) {
             alignas(16) float at[4];
             std::memcpy(at, waiting[i].at, sizeof(at));
-            const uintptr_t handle = CallSpawn(base, jin, s.drain, 0, -1, at);
+            const uintptr_t handle = CallSpawn(base, jin, g_drainUse, 0, -1, at);
             if (handle) Let(base, handle, Loops(handle), 0.0f);  // a looping one ends at once
         }
     }

@@ -96,6 +96,11 @@ struct Settings {
     float fade = kFadeDefault;
     bool probe = false;   // "probe": log the effects the game spawns near Jin (read only)
     float probeRadius = kProbeRadiusDefault;
+    bool list = false;    // "list": log every effect in the library once (also done by itself
+                          // once when no blade or aura effect is named)
+    bool cycle = false;   // "cycle": each R3 tap while it burns puts the library's next effect
+                          // on the blade, its ID logged (no cooldown, the clock restarts)
+    int cycleFrom = -1;   // "cycle <n>": start at the library's n-th effect (from 0)
 };
 
 namespace detail {
@@ -124,7 +129,8 @@ inline bool Seconds(const std::string& w, uint64_t least, uint64_t most, uint64_
 // "cost 1" (Resolve), "sheathe 0|1", "effect <hex>" (the blade's, up to 4), "aura <hex>" (up to
 // 4), "drain <hex>" ("drain 0": none), "blade points 3", "blade from 20" / "blade to 80" (cm),
 // "blade joint <n>", "aura up 90" (cm), "aura joint <n>", "every 0.4" (s), "fade 0.4" (s),
-// "probe", "probe radius 5" (m). A number out of range leaves the default.
+// "probe", "probe radius 5" (m), "list", "cycle", "cycle <n>". A number out of range leaves the
+// default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     if (!exists) {
@@ -161,6 +167,14 @@ inline Settings Parse(bool exists, const std::string& text) {
             i += 2;
         } else if (w == "probe") {
             s.probe = true;
+        } else if (w == "list") {
+            s.list = true;
+        } else if (w == "cycle") {
+            s.cycle = true;
+            if (next && mushin::Number(n1, &v) && v == std::floor(v) && v >= 0.0 && v < 1048576.0) {
+                s.cycleFrom = static_cast<int>(v);
+                ++i;
+            }
         } else if (w == "time" && next) {
             detail::Seconds(n1, kTimeLeastMs, kTimeMostMs, &s.timeMs);
             ++i;
@@ -306,7 +320,10 @@ inline Pose PoseOf(const Grips& g) {
 
 // Whether a tap of the right stick click is Chi-Homura's (and so never the game's crouch nor
 // Kage-Kubi's): the switch on and the pose held. A tap that is then refused is still taken.
-inline bool TakesClick(bool on, bool pose) { return on && pose; }
+// With `cycle`, every tap while it burns is its (the next effect), whatever the hands do.
+inline bool TakesClick(bool on, bool pose, bool cycleBurning = false) {
+    return on && (pose || cycleBurning);
+}
 
 // --- Refusals ---------------------------------------------------------------------------------
 
@@ -405,8 +422,9 @@ public:
         if (in.mounted) return Refuse::Mounted;
         if (in.busy) return Refuse::Busy;
         if (active_) return Refuse::Burning;
-        if (endedAt_ != 0 && in.now < endedAt_ + s.cooldownMs) {
-            if (left) *left = endedAt_ + s.cooldownMs - in.now;
+        const uint64_t cooldown = s.cycle ? 0 : s.cooldownMs;  // `cycle`: a search, no wait
+        if (endedAt_ != 0 && in.now < endedAt_ + cooldown) {
+            if (left) *left = endedAt_ + cooldown - in.now;
             return Refuse::Cooldown;
         }
         if (in.resolveKnown && s.cost > 0.0f && in.resolve + 1e-3f < s.cost) {
@@ -420,6 +438,11 @@ public:
         active_ = true;
         startedAt_ = now;
         drawnSeen_ = drawn;
+    }
+
+    // `cycle`: a tap while it burns starts its clock again, so the search is never cut short.
+    void Extend(uint64_t now) {
+        if (active_) startedAt_ = now;
     }
 
     // Each image while it burns: the reason it ends now, or None.
@@ -546,6 +569,106 @@ private:
     uint64_t keys_[kMost] = {};
     int count_ = 0;
 };
+
+// --- The library's names -------------------------------------------------------------------------
+
+// Whether `n` bytes read from the game's memory start with a name or a path: 4 to 63 of letters,
+// digits and _ . / \ : - (a space inside), at least 3 letters, ended by a 0 within the `n`. Copied
+// to `out` when it is.
+inline bool LooksLikeName(const char* bytes, size_t n, char* out, size_t outSize) {
+    size_t len = 0;
+    int letters = 0;
+    for (; len < n; ++len) {
+        const char c = bytes[len];
+        if (c == 0) break;
+        const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        const bool ok = letter || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '/' ||
+                        c == '\\' || c == ':' || c == '-' || (c == ' ' && len > 0);
+        if (!ok) return false;
+        letters += letter ? 1 : 0;
+    }
+    if (len == n || len < 4 || len > 63 || letters < 3 || len + 1 > outSize) return false;
+    for (size_t i = 0; i < len; ++i) out[i] = bytes[i];
+    out[len] = 0;
+    return true;
+}
+
+// Where an effect is put, for choosing one by its name.
+enum class Place : uint8_t { Blade, Aura, Drain };
+
+inline const char* PlaceName(Place p) {
+    switch (p) {
+        case Place::Blade: return "blade";
+        case Place::Aura: return "aura";
+        case Place::Drain: return "drain";
+    }
+    return "?";
+}
+
+namespace detail {
+inline bool Has(const std::string& low, const char* word) {
+    return low.find(word) != std::string::npos;
+}
+}  // namespace detail
+
+// How well an effect's name fits a place, 0 not at all. The blade: a fire on a blade or a sword
+// (the Legends `FireBladeLegends`, Way of the Flame's burning sword); the aura: a fire, an ember
+// or an aura on a body; the drain: the vampire sword's leech or drain (the Legends Spirit Pull).
+inline int NameScore(const char* name, Place place) {
+    if (!name || !name[0]) return 0;
+    std::string low;
+    for (const char* c = name; *c; ++c) {
+        low += (*c >= 'A' && *c <= 'Z') ? static_cast<char>(*c - 'A' + 'a') : *c;
+    }
+    using detail::Has;
+    const bool fire = Has(low, "fire") || Has(low, "flame") || Has(low, "burn") ||
+                      Has(low, "ember") || Has(low, "blaze") || Has(low, "ignit") ||
+                      Has(low, "inferno");
+    const bool weapon = Has(low, "blade") || Has(low, "sword") || Has(low, "katana") ||
+                        Has(low, "weapon") || Has(low, "melee");
+    const bool burst = Has(low, "impact") || Has(low, "explo") || Has(low, "_hit");
+    int score = 0;
+    switch (place) {
+        case Place::Blade:
+            if (Has(low, "fireblade") || Has(low, "fire_blade") || Has(low, "flameblade") ||
+                Has(low, "flame_blade") || Has(low, "burningblade") || Has(low, "burning_blade") ||
+                Has(low, "firesword") || Has(low, "fire_sword") || Has(low, "burning_sword")) {
+                score = 6;
+            } else if (fire && weapon) {
+                score = 4;
+            }
+            break;
+        case Place::Aura:
+            if (Has(low, "aura") && (fire || Has(low, "vamp"))) {
+                score = 5;
+            } else if (fire && !weapon &&
+                       (Has(low, "aura") || Has(low, "body") || Has(low, "char") ||
+                        Has(low, "hero") || Has(low, "player") || Has(low, "self") ||
+                        Has(low, "ember"))) {
+                score = 3;
+            }
+            break;
+        case Place::Drain:
+            if (Has(low, "vamp") || Has(low, "leech") || Has(low, "drain") ||
+                Has(low, "siphon") || Has(low, "lifesteal") || Has(low, "life_steal")) {
+                score = 5;
+            } else if (Has(low, "spirit") && Has(low, "pull")) {
+                score = 4;
+            }
+            break;
+    }
+    if (score > 0 && Has(low, "legend")) ++score;
+    if (score > 1 && burst) score -= 1;
+    return score;
+}
+
+// `cycle`: the index of the next effect to try, from `at` (below 0: none yet) in a library of
+// `count`, wrapping round; -1 for an empty library.
+inline int CycleNext(int at, int count) {
+    if (count <= 0) return -1;
+    if (at < 0) return 0;
+    return (at + 1) % count;
+}
 
 // The game's effect library: a sorted array of 16-byte entries, the 64-bit ID first (the game
 // compares them signed, +0x5B5526). Whether `id` is in it.

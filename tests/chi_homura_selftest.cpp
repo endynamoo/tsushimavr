@@ -1,7 +1,8 @@
 // Offline checks for Chi-Homura (src/game/ChiHomura.h): chi_homura.txt, the weapon's class, the
 // pose (the owner's sheathed gesture with generous reach) and the click,
 // the refusals and their order, the burn's clock and its ends, the drain's arithmetic, the
-// blade's points, the one-shots' timing, the probe's sorting and memory, and the library search.
+// blade's points, the one-shots' timing, the probe's sorting and memory, the library's names,
+// the picks by name and the cycle, and the library search.
 //
 //   build\bin\chi_homura_selftest.exe
 
@@ -80,6 +81,15 @@ void TestSettings() {
                                                                        Near(s.probeRadius, 1200.0f));
     s = Parse(true, "probe probe radius 2");
     Check("settings: probe and its radius", s.probe && Near(s.probeRadius, 200.0f));
+    s = Parse(false, "");
+    Check("settings: no list, no cycle by default", !s.list && !s.cycle && s.cycleFrom == -1);
+    s = Parse(true, "list cycle");
+    Check("settings: list and cycle", s.list && s.cycle && s.cycleFrom == -1);
+    s = Parse(true, "cycle 40 time 30");
+    Check("settings: cycle from 40, the next word still read",
+          s.cycle && s.cycleFrom == 40 && s.timeMs == 30000);
+    s = Parse(true, "cycle 2.5");
+    Check("settings: cycle with no whole number", s.cycle && s.cycleFrom == -1);
 }
 
 // The owner's gesture: the katana sheathed, both grips pressed on or near it.
@@ -152,6 +162,8 @@ void TestPose() {
           std::strcmp(PoseName(Pose::NotSheathed), "?") != 0 &&
               std::strcmp(PoseName(Pose::NoHilt), "?") != 0);
     Check("click: taken with the pose", TakesClick(true, true));
+    Check("click: cycle while it burns takes any tap", TakesClick(true, false, true));
+    Check("click: cycle, but off", !TakesClick(false, false, true));
     Check("click: off, never", !TakesClick(false, true));
     Check("click: no pose, the crouch's", !TakesClick(true, false));
 }
@@ -223,6 +235,18 @@ void TestGate() {
           burn.Check(Ready(w.now + 1000), s, &left) == Refuse::Cooldown &&
               left == s.cooldownMs - 1000);
     Check("gate: after the cooldown", burn.Check(Ready(w.now + s.cooldownMs), s) == Refuse::None);
+    Settings cycle = s;
+    cycle.cycle = true;
+    Check("gate: cycle has no cooldown", burn.Check(Ready(w.now + 10), cycle) == Refuse::None);
+    burn.Start(w.now + 10, false);
+    burn.Extend(w.now + 5000);
+    Watch c;
+    c.known = true;
+    c.sheathed = true;
+    c.now = w.now + 10 + s.timeMs;
+    Check("burn: cycle's tap starts the clock again", burn.Update(c, s) == End::None);
+    c.now = w.now + 5000 + s.timeMs;
+    Check("burn: and it ends a full time after the tap", burn.Update(c, s) == End::Time);
 }
 
 void TestBurn() {
@@ -353,6 +377,48 @@ void TestProbe() {
                                         !seen.First(0xFFFFFFull, Seen::OnJin));
 }
 
+void TestNames() {
+    char out[64];
+    const char path[] = "fx/legends/fireblade_loop.pfx\0garbage";
+    Check("name: a path", LooksLikeName(path, sizeof(path), out, sizeof(out)) &&
+                              std::strcmp(out, "fx/legends/fireblade_loop.pfx") == 0);
+    const char word[] = "Ember\0";
+    Check("name: a word", LooksLikeName(word, sizeof(word), out, sizeof(out)));
+    const char shortName[] = "fx\0";
+    Check("name: too short", !LooksLikeName(shortName, sizeof(shortName), out, sizeof(out)));
+    const char digits[] = "1234567\0";
+    Check("name: digits are no name", !LooksLikeName(digits, sizeof(digits), out, sizeof(out)));
+    const unsigned char pointer[] = {0x10, 0x7A, 0x4F, 0x04, 0x05, 0, 0, 0};
+    Check("name: a pointer's bytes are none",
+          !LooksLikeName(reinterpret_cast<const char*>(pointer), sizeof(pointer), out, sizeof(out)));
+    const char open[] = {'f', 'i', 'r', 'e', '_', 'x'};
+    Check("name: no end within the bytes", !LooksLikeName(open, sizeof(open), out, sizeof(out)));
+    const char space[] = " fire\0";
+    Check("name: never starts with a space", !LooksLikeName(space, sizeof(space), out, sizeof(out)));
+    char tiny[4];
+    Check("name: never past the out", !LooksLikeName(word, sizeof(word), tiny, sizeof(tiny)));
+
+    Check("pick: the Legends fire blade",
+          NameScore("fx/legends/FireBladeLegends_loop", Place::Blade) == 7);
+    Check("pick: a burning sword", NameScore("weapon_sword_burning", Place::Blade) == 4);
+    Check("pick: a camp fire is no blade", NameScore("env/campfire_small", Place::Blade) == 0);
+    Check("pick: a fire blade's impact ranks lower",
+          NameScore("fireblade_impact", Place::Blade) < NameScore("fireblade_trail", Place::Blade));
+    Check("pick: a fire aura", NameScore("char_fire_aura", Place::Aura) == 5);
+    Check("pick: embers on the body", NameScore("hero_body_embers", Place::Aura) == 3);
+    Check("pick: a fire blade is no aura", NameScore("fireblade_loop", Place::Aura) == 0);
+    Check("pick: the vampire sword's leech", NameScore("ability_vamp_leech_beam", Place::Drain) == 5);
+    Check("pick: Spirit Pull", NameScore("spirit_pull_legends", Place::Drain) == 5);
+    Check("pick: nothing in no name", NameScore("", Place::Blade) == 0 &&
+                                          NameScore(nullptr, Place::Drain) == 0);
+    Check("pick: every place has a name", std::strcmp(PlaceName(Place::Drain), "?") != 0);
+
+    Check("cycle: the first", CycleNext(-1, 328) == 0);
+    Check("cycle: the next", CycleNext(5, 328) == 6);
+    Check("cycle: round again", CycleNext(327, 328) == 0);
+    Check("cycle: an empty library", CycleNext(-1, 0) == -1 && CycleNext(3, 0) == -1);
+}
+
 void TestLibrary() {
     // 16-byte rows, the ID first, sorted as signed numbers (negative IDs first).
     const uint64_t rows[] = {0xBEC8C1DA3C341B99ull, 0, 0xE21FBA0B9378E526ull, 0,
@@ -377,6 +443,7 @@ int main() {
     TestDrain();
     TestPlaces();
     TestProbe();
+    TestNames();
     TestLibrary();
     std::printf("chi_homura_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

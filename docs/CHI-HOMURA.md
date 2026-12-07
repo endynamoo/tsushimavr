@@ -73,6 +73,28 @@ then released as the game does); a one-shot is spawned again every `every` (0.4 
 `no blade effect named (FALLBACK: effect <hex> ...)`), the blood shot at each drain, the buzzes
 and the focus sound. The heal works without any effect.
 
+### The library's list, the picks by name, and `cycle` (2026-12-07)
+
+Bout 227 lit it with nothing named: nothing showed. Now, when no blade or aura effect is named
+(or with `list` in `chi_homura.txt`), the first burn reads the loaded library (`[+0x20B6818]`,
+the entries Lookup `+0x5B54E0` searches, and each entry's runtime record `[[lib+0xF0]+i*8]`) and
+logs every effect once: `Chi-Homura: list 17/328: <hex> (<name>) [+8 <hex>, record <addr>]`.
+A name is looked for in the entry's other 8 bytes and the record's first 0x100 bytes (text in
+place, a pointer to text, or to the game's counted string); whether the shipped game keeps any
+is what the first list shows.
+
+- **Names found**: the blade, the aura and the drain are picked by name when none is named
+  (`NameScore`: a fire on a blade or sword, `FireBladeLegends` first; a fire, ember or aura on
+  a body; the vampire sword's leech or drain), logged as `Chi-Homura: effect: blade <hex>
+  (<name>) picked by its name`. A named `effect`/`aura`/`drain` always wins.
+- **No names** (`list: NO names in the library`): put `cycle` in `chi_homura.txt`. Light it,
+  draw the sword, and each R3 tap while it burns puts the library's next effect on the blade
+  (`Chi-Homura: cycle 17/328: blade <hex> (...)`), with a light buzz; the tap restarts its clock
+  and there is no cooldown. `cycle <n>` starts at the n-th. Then name the ones that look right
+  with `effect <hex>` and `aura <hex>` and take `cycle` out.
+
+Each spawn is logged once: `Chi-Homura: effect: blade <hex> (<name>) spawned on ...`.
+
 ### Finding the IDs: `probe`
 
 `chi_homura.txt` with `probe` hooks the game's spawn (read only, its bytes checked) and logs

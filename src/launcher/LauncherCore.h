@@ -297,7 +297,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // (docs/IAI-FLASH.md).
         L"iai.txt",
         // Chi-Homura, the blade's life-stealing fire: on with no file, "off", its numbers, the
-        // effects' IDs and `probe` in it (docs/CHI-HOMURA.md).
+        // effects' IDs, `probe`, `list` and `cycle` in it (docs/CHI-HOMURA.md).
         L"chi_homura.txt",
         // The VR controllers into the game's own pad object, no virtual gamepad: `direct`
         // (off without it: ViGEm; used anyway when ViGEmBus is missing), `vigem`,
