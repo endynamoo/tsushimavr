@@ -104,6 +104,7 @@
 #include "game/EyeAnchor.h"
 #include "game/LeanBody.h"
 #include "game/EnemyDefendGame.h"
+#include "game/EnemyReactionGame.h"
 #include "game/EnemyDodge.h"
 #include "game/RealHit.h"
 #include "game/CombatArbiter.h"
@@ -16480,6 +16481,21 @@ void ControlThread() {
             }
             enemydefend::Set(enemydefend::Parse(text, static_cast<bool>(file)));
         }
+        {
+            // enemy_block_anim.txt (on with no file) and kage_kill_anim.txt (off with no file):
+            // an enemy plays his own Blocked or Kill reaction (EnemyReaction.h).
+            std::ifstream block(g_dir + L"enemy_block_anim.txt");
+            std::ifstream kill(g_dir + L"kage_kill_anim.txt");
+            std::string blockText, killText;
+            if (block) {
+                blockText.assign(std::istreambuf_iterator<char>(block), std::istreambuf_iterator<char>());
+            }
+            if (kill) {
+                killText.assign(std::istreambuf_iterator<char>(kill), std::istreambuf_iterator<char>());
+            }
+            enemyreaction::SetSwitches(enemyreaction::ParseBlock(blockText, static_cast<bool>(block)),
+                                       enemyreaction::ParseKill(killText, static_cast<bool>(kill)));
+        }
         realhit::SetAimTarget(GetFileAttributesW((g_dir + L"aim_target.txt").c_str()) !=
                               INVALID_FILE_ATTRIBUTES);
         realhit::SetPairReact(GetFileAttributesW((g_dir + L"pair_react.txt").c_str()) !=
@@ -17966,6 +17982,8 @@ void Start(const std::wstring& moduleDir) {
     enemydodge::Install(reinterpret_cast<uintptr_t>(base));
     // Before fakeattack: plan_probe.txt's hook takes the start of the same function.
     enemydefend::Install(reinterpret_cast<uintptr_t>(base));
+    // Optional: without it, a guarded swing shows only the sparks (EnemyReactionGame.h).
+    enemyreaction::Install(reinterpret_cast<uintptr_t>(base));
     blockhit::Install(reinterpret_cast<uintptr_t>(base));
     arrows::Install(reinterpret_cast<uintptr_t>(base));
     // Before the hit log: its probes patch the start of +0xB164A0, which this checks.
@@ -18039,6 +18057,7 @@ void Stop() {
     realhit::Remove();
     enemydodge::Remove();
     enemydefend::Remove();
+    enemyreaction::Remove();
     blockhit::Remove();
     hitlog::Remove();
     fakeattack::Remove();

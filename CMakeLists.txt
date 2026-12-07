@@ -33,6 +33,7 @@ add_library(tsushimavr SHARED
     src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
     src/game/EnemyDefend.cpp
+    src/game/EnemyReactionGame.cpp
     src/game/FakeAttack.cpp
     src/game/StandoffProbe.cpp
     src/game/Mushin.cpp
@@ -1026,6 +1027,18 @@ add_executable(combat_arbiter_selftest tests/combat_arbiter_selftest.cpp)
 target_include_directories(combat_arbiter_selftest PRIVATE src)
 target_compile_options(combat_arbiter_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(combat_arbiter_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for an enemy playing his own reaction (src/game/EnemyReaction.h): the first
+# segment of the timing sequence, who may play, the switches and the gap per enemy. Run:
+#   build\bin\enemy_reaction_selftest.exe
+add_executable(enemy_reaction_selftest tests/enemy_reaction_selftest.cpp)
+target_include_directories(enemy_reaction_selftest PRIVATE src)
+target_compile_options(enemy_reaction_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(enemy_reaction_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

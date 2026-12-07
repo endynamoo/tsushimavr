@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**163 of 175** offsets have a unique pattern.
+**170 of 183** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -108,9 +108,6 @@ globals, tables and vtables).
 | BodyPart | `+0x58D4E0` | Direct | `40 53 48 83 EC 20 48 8B 81 80 05 00 00 48 8B DA 48 85 C0 74 ?? 48 8B C8 E8 ?? ?? ?? ?? EB ?? 48 8B 41 28 48 05 90 00 00 00` | 0 | a hit's body part | `src/game/RealHit.cpp` |
 | NewHitId | `+0x84DEC0` | Direct | `8B 05 ?? ?? ?? ?? FF C0 89 05 ?? ?? ?? ?? C3` | 0 | a new hit id | `src/game/RealHit.cpp` |
 | HitWindow | `+0x87C470` | Direct | `40 53 48 83 EC 20 44 0F B6 C2 48 8B D9` | 0 | the attack window | `src/game/RealHit.cpp` |
-| AbilityEvaluate | `+0xB0EDD0` | Direct | `40 55 56 57 41 54 41 56 41 57 48 8D AC 24 38 EA FF FF` | 0 | evaluates a carried thing's plan for a reason (hooked: the assassination gate) | `src/game/FakeAttack.cpp` |
-| AbilityAsk | `+0x873320` | Direct | `48 83 EC 48 4C 8B 91 A8 05 00 00 45 8B D9 4D 85 D2 75 ?? 32 C0 48 83 C4 48 C3 48 8B 44 24 78 4C 8B CA 48 89 44 24 30` | 0 | asks one of a carried thing's abilities by key (Mushin's dive) | `src/game/RealHit.cpp` |
-| ButtonDispatch | `+0xB22530` | Direct | `41 56 B8 00 1E 00 00 E8 ?? ?? ?? ??` | 0 | asks Jin's carried things in turn for each pressed button | `docs/TANTO.md` |
 | UpdateLists | `+0x1EF27C8` | RIP (60 uses) | `48 8D 05 ?? ?? ?? ?? 4C 8D 04 D0 7D ??` | 0 | the game's update lists {entries, count} every 0x18 | `src/game/ArrowDeflect.cpp` |
 | AmmoVtable | `+0x1274618` | RIP (2 uses) | `48 8D 05 ?? ?? ?? ?? 33 F6 48 8D 8F 90 07 00 00` | 0 | vtable of CAmmo (id 0x1D) | `src/game/ArrowDeflect.cpp` |
 | BulletVtable | `+0x12748C0` | RIP (1 uses) | `48 8D 05 ?? ?? ?? ?? 48 89 07 48 8B 5C 24 40` | 0 | vtable of CBullet (id 0x21) | `src/game/ArrowDeflect.cpp` |
@@ -199,11 +196,22 @@ globals, tables and vtables).
 | GameClockObject | `+0x149EDF0` | RIP (28 uses) | `48 8D 0D ?? ?? ?? ?? BA 18 00 00 00` | 0 | the game's clock object (its scale at +0x10, the slots at +0x84) | `src/game/CutsceneSkipGame.cpp` |
 | PauseTimeScale | `+0x59AC20` | Direct | `40 53 48 83 EC 20 48 8B D9 33 D2 48 8D 0D ?? ?? ?? ??` | 0 | the pause: time-scale slot 9 to 0 | `docs/CUTSCENE-SKIP.md` |
 | ScriptTimeScale | `+0x995E80` | Direct | `0F 28 D1 48 8D 0D ?? ?? ?? ?? BA 15 00 00 00` | 0 | a script native's time scale: slot 0x15 | `docs/CUTSCENE-SKIP.md` |
+| ReactionOf | `+0xB4ED70` | Direct | `89 54 24 10 48 89 4C 24 08 55 53 56 48 8D 6C 24 F0` | 0 | his half of an outcome: (person +0x1720, code, attacker, person), entry +8 the resource | `src/game/EnemyReactionGame.cpp` |
+| StartActionByHash | `+0x58D1D0` | code | **none:** no unique pattern within 96 bytes |  | an action of a resource by hash; its kind check and tail jump are read at start | `src/game/EnemyReactionGame.cpp` |
+| ActionKinds | `+0x17CC3CC` | RIP (34 uses) | `4C 8D 3D ?? ?? ?? ?? 48 83 7B 28 00` | 0 | the resource kinds' records (0xA0 each), filled at run time: the last kind of each | `src/game/EnemyReactionGame.cpp` |
+| ActionMake | `+0x9EBC40` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 48 8B E9 49 8B F0 48 8B CA 48 8B FA E8 ?? ?? ?? ?? 48 8B 87 F8 02 00 00 33 DB 48 8B 90 60 06 00 00 48 85 D2 74 ?? 66 39 9A EA 00 00 00 0F 95 C0 EB ?? 8B C3 84 C0 75 ?? 48 8B 45 50 48 85 C0 74 ?? 83 78 18 00 7E ??` | 0 | (resource, person, 0): makes the action, StartActionByHash's tail jump | `src/game/EnemyReactionGame.cpp` |
+| ActionSetSequence | `+0xA2E360` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F9 49 8B F0 48 81 C1 40 08 00 00` | 0 | (action, seq, 0): a sequence-driven action's timing, before the launch | `src/game/EnemyReactionGame.cpp` |
+| ActionLaunch | `+0x9EF590` | Direct | `4C 8B DC 56 48 83 EC 60 0F B6 81 62 01 00 00` | 0 | (action): starts it | `src/game/EnemyReactionGame.cpp` |
+| SequenceInit | `+0xA1FC20` | Direct | `33 C0 C7 81 30 04 00 00 FF FF FF FF` | 0 | a timing sequence with no segments | `src/game/EnemyReactionGame.cpp` |
+| SyncTagOf | `+0xB3DAB0` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 48 8B 59 78` | 0 | (state, kind, key): a state's tag of a kind (0x17 sync) | `src/game/EnemyReactionGame.cpp` |
+| SequenceFinish | `+0xA22CC0` | Direct | `4C 8B DC 55 41 56 41 57 49 8D 6B B8` | 0 | (resource, mask, seq): follows the states from the first segment | `src/game/EnemyReactionGame.cpp` |
+| SegmentAppendTiming | `+0xA23290` | Direct | `4D 8D 6E 04 F3 45 0F 11 86 88 00 00 00` | 4 | the game appending a segment: its fields are checked byte for byte | `src/game/EnemyReactionGame.cpp` |
+| DefaultTiming | `+0x34EF600` | RIP (9 uses) | `48 8D 35 ?? ?? ?? ?? 4C 89 44 24 40` | 0 | a segment's timing entry when the resource has no table | `src/game/EnemyReactionGame.cpp` |
 
 ## The GoTFix patterns on this build
 
 `src/platform/PatternScan.cpp` carries GoTFix's patterns from the 2024 build. On
-`v1053.9.1110.1020`:
+`v1053.9.0623.1807`:
 
 | Name | Matches | Where (offset applied) |
 |---|---|---|

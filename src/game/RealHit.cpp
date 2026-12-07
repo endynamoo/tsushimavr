@@ -24,6 +24,7 @@
 #include "game/EnemyDefendGame.h"
 #include "game/EnemyDodge.h"
 #include "game/EnemyGuard.h"
+#include "game/EnemyReactionGame.h"
 #include "game/GameMove.h"
 #include "game/GroundRay.h"
 #include "game/HeavySwing.h"
@@ -1907,13 +1908,14 @@ bool MeantAfter(const AfterGuard& after, float speed, bool thrust, bool counter)
 // `heavyHit`: Jin's heavy attack (HeavySwing.h), which wears it as the game's Y does (with or
 // without guard_break.txt) and breaks a shield's guard at once; `shield`: a shield stopped it.
 // `paired`: his paired deflect plays the contact, so a heavy makes no staggering hit into it.
-void WearGuard(const Hit& hit, uintptr_t owner, int point, bool thrust, bool heavyHit = false,
+// True if it made a hit the game reacts to (a break or a stagger: his reaction is the game's).
+bool WearGuard(const Hit& hit, uintptr_t owner, int point, bool thrust, bool heavyHit = false,
                bool shield = false, bool paired = false) {
     if (owner != hit.target) {
         Log("guard: swing %u is stopped by the shield of %llX, who covers %llX: no wear",
             g_swing.number(), static_cast<unsigned long long>(owner),
             static_cast<unsigned long long>(hit.target));
-        return;
+        return false;
     }
     const AfterGuard after = SinceGuard(hit.target);
     const float speed = Meets(point);
@@ -1926,7 +1928,7 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point, bool thrust, bool hea
         Log("guard: swing %u wears nothing (%s at %.0f cm/s%s, %.2f of %.2f block points)",
             g_swing.number(), thrust ? "a thrust" : "a cut", speed,
             after.since < swing::kAfterGuardMs ? " just after a guard" : "", was.left, was.most);
-        return;
+        return false;
     }
     const bool breaks = heavyWear ? heavy::BreaksGuard(shield, was, wear) : broken::Breaks(was, wear);
     const bool strong = g_twoHands && speed >= kStaggerSpeed;
@@ -1939,12 +1941,12 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point, bool thrust, bool hea
         worn.amount = 0.0f;
         worn.block = broken::BreakingBlock(was, wear);
         if (!MakeHit(worn)) {
-            return;
+            return false;
         }
     } else if (!SetBlock(hit.target, broken::Left(was, wear))) {
         Log("guard: swing %u could not set the block points of %llX", g_swing.number(),
             static_cast<unsigned long long>(hit.target));
-        return;
+        return false;
     } else if (staggers) {
         // A strong two-hand swing into his guard staggers him (the owner, bout 34), and so does
         // Jin's heavy attack: a hit with no damage and the blocked tag (the wear is set above).
@@ -1954,7 +1956,7 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point, bool thrust, bool hea
         blocked.block = 0.0f;
         blocked.extraTag = kBlockedTag;
         if (!MakeHit(blocked)) {
-            return;
+            return false;
         }
     }
     g_worn = hit.target;
@@ -1981,6 +1983,7 @@ void WearGuard(const Hit& hit, uintptr_t owner, int point, bool thrust, bool hea
         : heavyHit && paired          ? "worn, no hit (his paired deflect is his reaction)"
                                       : "worn, no hit",
         heavyWords);
+    return breaks || staggers;
 }
 
 // Whether `person` carries a shield (EnemyGuard.h IsShield) among his things, and its type: a
@@ -2415,11 +2418,17 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         // and breaks a shield's guard (HeavySwing.h); his own guard window counts as his shield
         // when he carries one.
         const bool heavyHit = HeavyNow() && !thrust;
+        bool gameReaction = false;  // WearGuard made a stagger or a break
         if (g_guardBreak.load(std::memory_order_relaxed) || heavyHit) {
             const bool shield = enemyguard::IsShield(guard.type) ||
                                 (byWindow && CarriesShield(target, nullptr));
-            WearGuard(hit, guard.owner, point, thrust, heavyHit, shield, deflect);
+            gameReaction = WearGuard(hit, guard.owner, point, thrust, heavyHit, shield, deflect);
         }
+        // He plays his own Blocked reaction, driven by the game, when nothing else of the game's
+        // plays for this stop and Mushin is off: his action alone, never a pair that takes Jin's
+        // body (EnemyReactionGame.h; enemy_block_anim.txt).
+        enemyreaction::OnGuarded(guard.owner ? guard.owner : target, jin, g_swing.number(),
+                                 enemyreaction::GuardSkip(deflect, gameReaction, mushin::Active()));
         fakeattack::NoteContact(target, 9);  // fake_events.txt: he blocked it
         arbiter::NoteContact(9);
         return true;
@@ -3370,6 +3379,13 @@ void KageStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool re
         if (gone) {
             Log("%s: the player's stab killed %llX", kagekubi::kName,
                 static_cast<unsigned long long>(target));
+        } else if (enemyreaction::OnKageCut(target, jin)) {
+            // kage_kill_anim.txt: his own Kill reaction plays, the game's connecting kill; the
+            // mod's killing hit stays the fallback, from the Death step (kagekubi::kRetryMs).
+            Log("%s: the cut on %llX is his own Kill reaction (%s); the killing hit waits %llu ms",
+                kagekubi::kName, static_cast<unsigned long long>(target),
+                struck ? "the player's stab landed" : "no stab in time",
+                static_cast<unsigned long long>(kagekubi::kRetryMs));
         } else {
             KageKill(jin, ignore, target, struck ? "the player's stab landed" : "no stab in time");
         }
