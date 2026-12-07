@@ -87,6 +87,17 @@ void NoteStruck(uintptr_t target, bool kills);
 // the focus and while he keeps his real speed in it.
 float MoveStretchNow();
 
+// Any thread: his footing in the focus, mushin.txt's "grip", "turn", "stop" and "top"
+// (MushinGrip.h; docs/MUSHIN.md "Footing and the hilt"). The move solve's hooks take the grip
+// and the turn (MoveSolveGame.cpp).
+mushingrip::Tuning MoveTuningNow();
+// The move's hook (RoomMove.cpp), each of Jin's updates, after the stretch: `step` (cm, X and Y)
+// is shortened in place by the quick stop and held to the top speed while `on` (Mushin's travel
+// in the focus: on foot, out of pairs and the strike's dash). `stick` the left stick, 0 to 1
+// (negative: not known); `footing`: the step is his walk/run's (the solve's walk and default
+// moves, or every step when the solve is off). Logs "Mushin: move: ..." once a second.
+void FootingStep(float step[2], float dt, float stick, bool on, bool footing);
+
 // The game's thread (cutsceneskip::NoteImage), each image, after the focus slot was set:
 // `focusScale` is what the slot holds for Mushin (1: no focus, or the standoff's). Jin gets the
 // game's own time dilation of 1/scale (mushin.txt "jin"), so he keeps his real speed in the

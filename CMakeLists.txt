@@ -788,6 +788,18 @@ set_target_properties(mushin_wind_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Mushin's footing in the focus: grip, turn, stop, top, the momentum under
+# the top, and mushin.txt's words (header only). Run:
+#   build\bin\mushin_grip_selftest.exe
+add_executable(mushin_grip_selftest tests/mushin_grip_selftest.cpp)
+target_include_directories(mushin_grip_selftest PRIVATE src)
+target_compile_options(mushin_grip_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_grip_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Mushin's storm: mushin.txt's storm and bolts words, the sky's ramps, the
 # look and its exact restore, the flashes and the strikes' places (header only). Run:
 #   build\bin\mushin_storm_selftest.exe

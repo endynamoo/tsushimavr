@@ -915,6 +915,49 @@ leaves`; as it ends: `Mushin: layers: back to the world's time (the steps seen i
 wind 1350, wind 0, weather 0, cloth 4100, audio 0, audio 0)` (the hooks' calls: a 0 for a real
 layer means that site was not on the game's path).
 
+## Footing in the focus (2026-12-07, UNTESTED IN GAME)
+
+The owner, 2026-12-07 (bout 226): "Mushin, when I activate motion, it makes the movement very ice
+skatey when it should be better than the default movement. You should have more friction and be
+able to move easier and have more control. If it means ramping the momentum and clamping it so it
+doesn't break the physics in the game, let's do that." The research:
+`build/housekeeping/captures/MUSHIN-GRIP-RESEARCH-2026-12-07.md`. In short: the build of bout 226
+had no move solve (no `solve:` line in its log), so the walk/run's acceleration limit and its turn
+ran on the world's clock while his legs ran at real speed, and the momentum (x1.8) multiplied his
+root motion on top; nothing of the mod's stopped him when the stick was let go.
+
+What is built (`MushinGrip.h`, all in the focus, on foot, out of pairs and the strike's dash):
+
+- **grip** (`grip <x>`, 3): the walk/run move's acceleration limit (the request's `+0x08`, the
+  game's 2250 cm/s^2) times `grip`, at most 30000, in the move solve's hook (`MoveSolveGame.cpp`),
+  only while its dt is on his clock. His velocity follows his run, stop and turn clips that much
+  sooner; the game's capsule sweep and ground still answer every step.
+- **turn** (`turn <x>`, 2): the walk skill's turn spring dt times `turn` on top of his clock, at
+  most 0.05 s: he faces where the stick points twice as fast as a normal run.
+- **stop** (`stop <s>`, 0.08): once the stick is let go after it was pushed (0.3, let go under
+  0.15), his walk/run step (every step when the solve is off) is shortened by `exp(-t/stop)`
+  until the game's step is under 50 cm/s, the stick is pushed again, or 1.5 s: from a 600 cm/s
+  run he stops within about 45 cm instead of the game's slide. A dodge, a jump or a vault is not
+  braked. `stop 0`: the game's slide.
+- **top** (`top <cm/s>`, 900): every step in the focus held to it. The momentum still ramps up
+  smoothly under it (`mushin_layers.txt`'s `momentum <cap> <seconds>`, x1.8 over 3 s) and is
+  lost with the stop (his speed under 50 cm/s).
+
+The stop and the top only ever shorten the game's step (`RoomMove.cpp`, after the stretch), so
+they never move Jin anywhere the game's sweep did not. `grip 1 turn 1 stop 0 top 3000` is the
+footing as before.
+
+**Log**, once a second while he moves in the focus: `Mushin: move: N cm/s (most M; top 900: held
+in H of U updates); stops S (braked B updates, stop 0.08 s); grip x3.0: the walk/run's
+acceleration limit 2250 -> 6750 cm/s^2 in K solves; turns x2.0 in T` (`no walk/run solve on his
+clock (the solve off?)` when the solve did not run). At start: `Mushin: mushin.txt: footing in the
+focus: grip x3.0 ..., turns x2.0, the stop 0.08 s ..., top speed 900 cm/s`.
+
+**In the headset:** in the focus, run and let go of the stick: he stops within about half a metre;
+run and swing the stick 90 degrees: he turns at once, no drift; hold a run for 3 s: the momentum
+builds and the `move` line's `most` stays at or under 900. With the solve off (`solve off` in
+`mushin_layers.txt`) the grip and the turn say "no walk/run solve", the stop and the top still work.
+
 ## Cutting through guards (`no_guard_cut.txt`)
 
 What the mod's guard model does with a real hit (RealHit.cpp `Meet`), and what changed:
@@ -963,6 +1006,10 @@ on any line:
 | `lightning every <n>` (which dash strikes may) | 3 | 1 to 20 |
 | `storm ...`, `bolts ...` (the storm, below "The storm") | on | |
 | `night ...` (the night, below "The night") | on | |
+| `grip <x>` (the walk/run's acceleration limit in the focus, below "Footing") | 3 | 1 to 8 |
+| `turn <x>` (his turn in the focus, on top of his clock) | 2 | 1 to 4 |
+| `stop <s>` (the quick stop once the stick is let go; 0: the game's slide) | 0.08 | 0 to 1 |
+| `top <cm/s>` (his fastest step in the focus) | 900 | 300 to 3000 |
 
 ## Resolve: found statically (2026-12-06), not seen in the game yet
 

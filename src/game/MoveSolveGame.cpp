@@ -55,6 +55,12 @@ std::atomic<uint32_t> g_commits{0};
 std::atomic<uint32_t> g_skipped{0};
 std::atomic<uint32_t> g_lastSolves{0};
 std::atomic<uint32_t> g_lastCovered{0};
+// mushin.txt's "grip" and "turn" (MushinGrip.h): the walk/run's acceleration limit as asked and as
+// made, the last seen, and how many solves and turns were given them.
+std::atomic<float> g_accelGame{0.0f};
+std::atomic<float> g_accelMade{0.0f};
+std::atomic<uint32_t> g_gripped{0};
+std::atomic<uint32_t> g_turned{0};
 
 bool HookIn(Role role) {
     for (int i = 0; i < kSiteCount; ++i) {
@@ -142,6 +148,23 @@ bool ScaleStep(uintptr_t request, float k) {
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
+    }
+}
+
+// The walk/run's acceleration limit (request +0x08, cm/s^2, flag 0x10) made firmer by mushin.txt's
+// "grip" (MushinGrip.h GripAccel). The game's as it asked is kept for the log.
+void GripRequest(uintptr_t request, float grip) {
+    __try {
+        float* accel = reinterpret_cast<float*>(request + 0x08);
+        const float was = *accel;
+        const float made = mushingrip::GripAccel(was, grip);
+        if (made != was) {
+            *accel = made;
+            g_accelGame.store(was, std::memory_order_relaxed);
+            g_accelMade.store(made, std::memory_order_relaxed);
+            g_gripped.fetch_add(1, std::memory_order_relaxed);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
 }
 
@@ -316,6 +339,9 @@ void OnSolveStart(SafetyHookContext& ctx) {
     if (plan.scale) {
         ctx.xmm15.f32[0] = plan.dt;
         if (plan.step) ScaleStep(ctx.rcx, plan.k);
+        // His footing (the owner, 2026-12-07: "very ice skatey"): the walk/run's acceleration
+        // limit `grip` times firmer, so his velocity follows the run, stop and turn sooner.
+        if (caller == Caller::WalkRun) GripRequest(ctx.rcx, mushin::MoveTuningNow().grip);
         g_scaled[static_cast<int>(caller)].fetch_add(1, std::memory_order_relaxed);
     }
     g_solvesAll.fetch_add(1, std::memory_order_relaxed);
@@ -372,10 +398,13 @@ void OnTurn(SafetyHookContext& ctx) {
     const uintptr_t jin = ReadPtr(base + kLocalHero);
     if (!jin || !IsJinsWalkSkill(base, skill, jin)) return;
     const bool pair = roommove::PairMoves();
-    const float out = TurnDt(c, true, roommove::OnFoot(), pair, dt, ReadFloat(base + kRealDt));
+    const float clockDt = TurnDt(c, true, roommove::OnFoot(), pair, dt, ReadFloat(base + kRealDt));
+    // Sharper than a normal run (mushin.txt "turn", MushinGrip.h TurnDt): on top of his clock.
+    const float out = mushingrip::TurnDt(clockDt, dt, mushin::MoveTuningNow().turn);
     if (out != dt) {
         reg.f32[0] = out;
         g_turns.fetch_add(1, std::memory_order_relaxed);
+        if (out != clockDt) g_turned.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
@@ -724,5 +753,12 @@ bool TakeCovered() {
 }
 
 bool Ready() { return OffReason() == nullptr; }
+
+void GripSeen(float* accelGame, float* accelMade, uint32_t* gripped, uint32_t* turned) {
+    *accelGame = g_accelGame.load(std::memory_order_relaxed);
+    *accelMade = g_accelMade.load(std::memory_order_relaxed);
+    *gripped = g_gripped.load(std::memory_order_relaxed);
+    *turned = g_turned.load(std::memory_order_relaxed);
+}
 
 }  // namespace tsv::movesolve

@@ -56,6 +56,11 @@ std::atomic<bool> g_dive{false};         // "strike dive"
 std::atomic<int> g_strikeMove{static_cast<int>(StrikeMove::Own)};  // "strike own|dive|x"
 std::atomic<uint64_t> g_diveKey{kDiveAsk};
 std::atomic<float> g_stretch{1.0f};      // MoveStretchNow
+// His footing in the focus (mushin.txt "grip", "turn", "stop", "top"; MushinGrip.h).
+std::atomic<float> g_moveGrip{mushingrip::kGripDefault};
+std::atomic<float> g_moveTurn{mushingrip::kTurnDefault};
+std::atomic<float> g_moveStop{mushingrip::kStopDefault};
+std::atomic<float> g_moveTop{mushingrip::kTopDefault};
 std::mutex g_struckLock;
 StruckList g_struckList;                 // this focus's killed (or meant to be) targets
 
@@ -491,6 +496,17 @@ void SetSettings(bool exists, const std::string& text) {
     g_windTrail.store(s.windTrail, std::memory_order_relaxed);
     g_lightning.store(s.lightning, std::memory_order_relaxed);
     g_lightningEvery.store(s.lightningEvery, std::memory_order_relaxed);
+    g_moveGrip.store(s.move.grip, std::memory_order_relaxed);
+    g_moveTurn.store(s.move.turn, std::memory_order_relaxed);
+    g_moveStop.store(s.move.stop, std::memory_order_relaxed);
+    g_moveTop.store(s.move.top, std::memory_order_relaxed);
+    if (s.on && (was.on != s.on || was.move.grip != s.move.grip || was.move.turn != s.move.turn ||
+                 was.move.stop != s.move.stop || was.move.top != s.move.top)) {
+        Log("%s: mushin.txt: footing in the focus: grip x%.1f (the walk/run's acceleration "
+            "limit), turns x%.1f, the stop %.2f s once the stick is let go (0: the game's "
+            "slide), top speed %.0f cm/s (grip, turn, stop, top)",
+            kName, s.move.grip, s.move.turn, s.move.stop, s.move.top);
+    }
     if (was.on != s.on || was.jin != s.jin || was.wind != s.wind || was.windTrail != s.windTrail ||
         was.lightning != s.lightning || was.lightningEvery != s.lightningEvery ||
         (s.on && (was.slow != s.slow || was.timeMs != s.timeMs || was.cooldownMs != s.cooldownMs ||
@@ -957,6 +973,74 @@ bool DiveOn() { return g_dive.load(std::memory_order_relaxed); }
 uint64_t DiveKey() { return g_diveKey.load(std::memory_order_relaxed); }
 
 float MoveStretchNow() { return Active() ? g_stretch.load(std::memory_order_relaxed) : 1.0f; }
+
+mushingrip::Tuning MoveTuningNow() {
+    mushingrip::Tuning t;
+    t.grip = g_moveGrip.load(std::memory_order_relaxed);
+    t.turn = g_moveTurn.load(std::memory_order_relaxed);
+    t.stop = g_moveStop.load(std::memory_order_relaxed);
+    t.top = g_moveTop.load(std::memory_order_relaxed);
+    return t;
+}
+
+void FootingStep(float step[2], float dt, float stick, bool on, bool footing) {
+    static mushingrip::Brake brake;
+    // Once a second while he moves in the focus (the move hook's thread only).
+    static uint64_t lastLog = 0;
+    static uint32_t updates = 0, held = 0, stops0 = 0, braked0 = 0, solves0 = 0, turns0 = 0;
+    static float distance = 0.0f, time = 0.0f, most = 0.0f;
+    const uint64_t now = GetTickCount64();
+    if (!on) {
+        brake.Reset();
+        updates = held = 0;
+        distance = time = most = 0.0f;
+        lastLog = 0;
+        return;
+    }
+    const mushingrip::Tuning t = MoveTuningNow();
+    const mushingrip::StepDone d = mushingrip::Step(&brake, step, dt, stick, footing, t);
+    if (lastLog == 0) {
+        float a = 0.0f, b = 0.0f;
+        movesolve::GripSeen(&a, &b, &solves0, &turns0);
+        stops0 = brake.stops();
+        braked0 = brake.braked();
+        lastLog = now;
+    }
+    ++updates;
+    held += d.top < 1.0f ? 1 : 0;
+    if (dt > 0.0f && dt <= 0.25f && std::isfinite(d.speed)) {
+        distance += d.speed * dt;
+        time += dt;
+        most = std::fmax(most, d.speed);
+    }
+    if (now - lastLog < 1000) return;
+    float accelGame = 0.0f, accelMade = 0.0f;
+    uint32_t solves = 0, turns = 0;
+    movesolve::GripSeen(&accelGame, &accelMade, &solves, &turns);
+    const uint32_t stops = brake.stops() - stops0, braked = brake.braked() - braked0;
+    const float average = time > 0.0f ? distance / time : 0.0f;
+    if (average >= mushingrip::kStoppedUnder || stops > 0 || braked > 0) {
+        char grip[160];
+        if (solves != solves0) {
+            std::snprintf(grip, sizeof(grip),
+                          "the walk/run's acceleration limit %.0f -> %.0f cm/s^2 in %u solves",
+                          accelGame, accelMade, solves - solves0);
+        } else {
+            std::snprintf(grip, sizeof(grip), "no walk/run solve on his clock (the solve off?)");
+        }
+        Log("%s: move: %.0f cm/s (most %.0f; top %.0f: held in %u of %u updates); stops %u "
+            "(braked %u updates, stop %.2f s); grip x%.1f: %s; turns x%.1f in %u",
+            kName, average, most, t.top, held, updates, stops, braked, t.stop, t.grip, grip,
+            t.turn, turns - turns0);
+    }
+    updates = held = 0;
+    distance = time = most = 0.0f;
+    stops0 = brake.stops();
+    braked0 = brake.braked();
+    solves0 = solves;
+    turns0 = turns;
+    lastLog = now;
+}
 
 void NoteStruck(uintptr_t target, bool kills) {
     if (!kills || !target) return;

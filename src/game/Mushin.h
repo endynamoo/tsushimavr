@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "game/MushinGrip.h"
 #include "game/OwnDash.h"
 
 // Mushin (無心, "no-mind": the samurai's calm, clear focus in combat), Jin's first ability
@@ -150,6 +151,11 @@ struct Settings {
     float windTrail = kWindTrailDefault;  // "wind trail <0..1>": the wake behind him (0: none)
     float lightning = kLightningDefault;          // "lightning <0..1>": the chance
     int lightningEvery = kLightningEveryDefault;  // "lightning every <n>": on every n-th dash
+    // His footing in the focus (MushinGrip.h, the owner 2026-12-07: "very ice skatey"): "grip
+    // <1..8>" the walk/run's acceleration limit times this, "turn <1..4>" his turn times this,
+    // "stop <0..1>" s for the stop once the stick is let go (0: the game's slide), "top
+    // <300..3000>" cm/s his fastest step.
+    mushingrip::Tuning move;
 };
 
 inline bool Spacing(char ch) { return ch == ' ' || ch == ',' || ch == '\t' || ch == '\n' || ch == '\r'; }
@@ -190,12 +196,12 @@ inline bool Hex(const std::string& w, uint64_t* out) {
 
 // Words on any line: "slow 0.3", "time 3", "cooldown 8", "damage 6", "resolve 1",
 // "resolve at 1A2C" (hex), "resolve int", "resolve probe", "reach 8" (m), "nodash",
-// "tag 7024FE720265" (hex), "strike own|dive|x", "dive key C35806AF2D079700" (hex). A number out of
-// range leaves the default.
+// "tag 7024FE720265" (hex), "strike own|dive|x", "dive key C35806AF2D079700" (hex), "grip 3",
+// "turn 2", "stop 0.08", "top 900". A number out of range leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     s.on = exists;
-    constexpr int kMostWords = 40;
+    constexpr int kMostWords = 64;
     std::string words[kMostWords];
     int count = 0;
     std::string word;
@@ -282,6 +288,24 @@ inline Settings Parse(bool exists, const std::string& text) {
             uint64_t tag = 0;
             if (Hex(words[i + 1], &tag)) s.tag = tag;
             ++i;
+        } else if (w == "grip" && next && Number(words[i + 1], &v)) {
+            ++i;
+            if (v >= mushingrip::kGripLeast && v <= mushingrip::kGripMost) {
+                s.move.grip = static_cast<float>(v);
+            }
+        } else if (w == "turn" && next && Number(words[i + 1], &v)) {
+            ++i;
+            if (v >= mushingrip::kTurnLeast && v <= mushingrip::kTurnMost) {
+                s.move.turn = static_cast<float>(v);
+            }
+        } else if (w == "stop" && next && Number(words[i + 1], &v)) {
+            ++i;
+            if (v <= mushingrip::kStopMost) s.move.stop = static_cast<float>(v);
+        } else if (w == "top" && next && Number(words[i + 1], &v)) {
+            ++i;
+            if (v >= mushingrip::kTopLeast && v <= mushingrip::kTopMost) {
+                s.move.top = static_cast<float>(v);
+            }
         }
     }
     return s;

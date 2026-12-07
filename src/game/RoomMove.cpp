@@ -424,6 +424,13 @@ void OnCopy(SafetyHookContext& ctx) {
             velocityNow = std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1]);
         }
     }
+    // Mushin's footing (MushinGrip.h, the owner 2026-12-07: "very ice skatey"): a quick stop once
+    // the stick is let go, and every step held to the top speed. Only ever shorter.
+    {
+        const bool stickFresh = tick - g_stickTick.load(std::memory_order_relaxed) <= kFreshMs;
+        mushin::FootingStep(step, dt, stickFresh ? g_stick.load(std::memory_order_relaxed) : -1.0f,
+                            mushinTravel, solved || !movesolve::Ready());
+    }
     // Room scale waits while a pair moves him, and catches up after (its follow keeps what is
     // left to go).
     if (g_strict) {
