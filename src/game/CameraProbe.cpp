@@ -139,6 +139,7 @@
 #include "game/SteadyRender.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
+#include "game/SyncStereoGame.h"
 #include "platform/CallSiteState.h"
 #include "platform/PatternScan.h"
 #include "xr/HeadTracking.h"
@@ -683,6 +684,13 @@ std::atomic<bool> g_tantoClaimLeft{false};  // a left grip pressed now is the ta
 // sheath's (not the katana's scabbard's), and the sheath is held.
 std::atomic<bool> g_sheathClaim{false};
 std::atomic<bool> g_sheathHeld{false};
+// The owner, 2026-12-06: "Tanto needs force pull and tanto scabbard should also be grippable
+// and droppable" (Tanto.h ChoosePull, Scabbard.h SheathHold). The sheath in the RIGHT hand
+// (g_sheathHeld is the left's); and each hand's grip that goes to the tanto's loose thing (the
+// tanto or its sheath on the ground) in the next image, so the katana's own pull of the same
+// hand (DriveDraw: canPickUp, canPickScabbard) leaves that press alone.
+std::atomic<bool> g_sheathHeldRight{false};
+std::atomic<bool> g_tantoYield[2] = {};
 // scabbard.txt (Scabbard.h): a held scabbard or sheath blocks and hits (g_scabbardMutex).
 std::mutex g_scabbardMutex;
 scabbard::Config g_scabbardConfig;
@@ -694,6 +702,7 @@ std::atomic<float> g_crouchDrop{0.0f};    // the legs' drop (cm): the player cro
 std::mutex g_grabMutex;
 float g_palm[2][3] = {};
 uint64_t g_palmTick[2] = {};
+float g_fingersWay[2][3] = {};  // each hand's fingers' way (Jin's model space): the force pull's aim
 grab::Weights g_grabWeights;
 float g_gadgetNear[2] = {-1.0f, -1.0f};
 float g_gadgetReach[2] = {};
@@ -925,6 +934,13 @@ struct ViewRecord {
 std::mutex g_viewMutex;
 ViewRecord g_viewHistory[32];
 uint64_t g_viewCount = 0;
+
+// Native stereo's right eye for this tick's pair (eyes=1, game/SyncStereo.h): made with the
+// left one in the camera hook, recorded by the second render.
+std::mutex g_secondEyeMutex;
+capture::RenderedView g_secondEye;  // under g_secondEyeMutex
+uint64_t g_secondEyeFrame = 0;
+bool g_secondEyeReady = false;
 
 void RecordView(uint64_t frame, const capture::RenderedView& view) {
     std::lock_guard lock(g_viewMutex);
@@ -2149,6 +2165,11 @@ glow::Line g_glowLine;  // the scabbard to light up, in the world (g_bladeMutex)
 uint64_t g_glowTick = 0;
 float g_fallenScabbardPlace[16] = {};
 nativedrop::ForcePull g_scabbardPull;
+// The tanto (0) and its sheath (1) lying on the ground, in the world, to be lit (LightDropped),
+// and the Z on each along which the glow goes (DriveTanto).
+bool g_tantoLoose[2] = {};
+float g_tantoLoosePlace[2][16] = {};
+float g_tantoLooseZ[2][2] = {};
 // Hands that stop at solid things. The pose says where the player's hands are, the camera
 // update finds what they touch, and the pose uses it.
 std::mutex g_touchMutex;
@@ -2274,7 +2295,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         const bool held = xr::GripHeld(side);
         const bool other = xr::GadgetHasGrip(side) ||
                            (side == 1 && (g_tantoClaim.load(std::memory_order_relaxed) ||
-                                          g_tantoOut.load(std::memory_order_relaxed))) ||
+                                          g_tantoOut.load(std::memory_order_relaxed) ||
+                                          g_sheathHeldRight.load(std::memory_order_relaxed))) ||
                            (side == 0 && (g_sheathClaim.load(std::memory_order_relaxed) ||
                                           g_sheathHeld.load(std::memory_order_relaxed) ||
                                           g_tantoClaimLeft.load(std::memory_order_relaxed) ||
@@ -2400,14 +2422,18 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     float distance = 0.0f;
     if (fallen.active() && valid[1]) {
         distance = fallen.Distance(hand, nativedrop::kHandle);
-        in.canPickUp = distance <= nativedrop::PickUpReach(realistic);
+        // Not the press that pulls the tanto or its sheath instead (Tanto.h ChoosePull: the
+        // one the hand points at, 2026-12-06).
+        in.canPickUp = distance <= nativedrop::PickUpReach(realistic) &&
+                       !g_tantoYield[1].load(std::memory_order_relaxed);
     }
     fall(1, fallenScabbard, "scabbard");
     float leftDistance = 0.0f;
     if (fallenScabbard.active() && valid[0]) {
         leftDistance = fallenScabbard.Distance(leftAt, nativedrop::kScabbardBody);
         in.canPickScabbard = leftDistance <= nativedrop::PickUpReach(realistic) &&
-                             !in.leftOnHilt && !(in.leftToHilt < leftDistance);
+                             !in.leftOnHilt && !(in.leftToHilt < leftDistance) &&
+                             !g_tantoYield[0].load(std::memory_order_relaxed);
     }
     // standoffs.txt: in a standoff a pull on the hilt is the draw-cut that lets Y go, and the
     // game draws for its strike (Standoff.h). From the last image's step. The left thumb
@@ -2507,7 +2533,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         }
         const bool rightEmpty = xr::GadgetHeld(1) == torsogadgets::Item::None &&
                                 !g_tantoOut.load(std::memory_order_relaxed) &&
-                                !g_tantoClaim.load(std::memory_order_relaxed);
+                                !g_tantoClaim.load(std::memory_order_relaxed) &&
+                                !g_sheathHeldRight.load(std::memory_order_relaxed);
         if (dual.on && dual.left && heldWas && !realhit::JinIsDead()) {
             if (katanaSide == 1 && !in.grip[1] && g_leftOnHilt.load(std::memory_order_relaxed) &&
                 leftDown) {
@@ -2808,13 +2835,15 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                            blockhit::GameParry()));
     // A right grip that takes the tanto (or holds it) is no RB for the game either.
     buttons.inReach[1] = out.inReach[1] || g_tantoClaim.load(std::memory_order_relaxed) ||
-                         g_tantoOut.load(std::memory_order_relaxed);
+                         g_tantoOut.load(std::memory_order_relaxed) ||
+                         g_sheathHeldRight.load(std::memory_order_relaxed);
     // The katana in the left hand (dual_wield.txt): the left grip is its, and a right grip
     // near its hilt is the pass (also in the image it passes back), never the game's RB.
     if (katanaSide == 0) {
         buttons.inReach[0] = true;
         buttons.inReach[1] = g_tantoClaim.load(std::memory_order_relaxed) ||
-                             g_tantoOut.load(std::memory_order_relaxed);
+                             g_tantoOut.load(std::memory_order_relaxed) ||
+                             g_sheathHeldRight.load(std::memory_order_relaxed);
     }
     if (rightNearHilt >= 0.0f && rightNearHilt <= DualConfig().pass) {
         buttons.inReach[1] = true;
@@ -4808,8 +4837,22 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     static nativedrop::HandSpeed speed;
     static uint32_t drops = 0;
     static float pickFrom[16] = {};
-    static bool pickClaim = false;  // the last image: a right grip now takes it from the ground
     static uint32_t giveBacks = g_giveBacks.load(std::memory_order_relaxed);
+    // The force pull (Tanto.h ChoosePull, the owner 2026-12-06: "Tanto needs force pull"): what
+    // each hand's grip takes from the ground, decided in the last image (as the picks are), and
+    // that image's measures for the log.
+    static tanto::Loose pullClaim[2] = {tanto::Loose::None, tanto::Loose::None};
+    static tanto::LooseThing pullThings[2][tanto::kLooseKinds];
+    // Its sheath on the ground (Scabbard.h SheathHold; groundray item 3), the hand that holds
+    // it's speed for the throw, and its glide back to a hand (in the world).
+    static nativedrop::Fallen sheathFallen;
+    static nativedrop::HandSpeed sheathSpeed;
+    static nativedrop::ForcePull sheathPull;
+    static uint32_t sheathDrops = 0;
+    static bool rightSheathPick = false;  // the last image: a right grip takes it from the belt
+    static float rightToSheathWas = -1.0f;  // and how far the right wrist was from its middle
+    static float sheathWas[16] = {};      // where it was shown last, if not on the belt
+    static bool sheathWasMoved = false;
     // Its sheath in the left hand (Scabbard.h): the hold, its joint on the hips while it rests
     // (so that a moved joint is never read back as where it rests), and the left grip's pick.
     static scabbard::SheathHold sheathHold;
@@ -4834,6 +4877,12 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                       !realhit::JinIsDead();
     const bool pressed = grip && !gripWas;
     gripWas = grip;
+    const bool leftGrip = xr::GripHeld(0) && xr::GadgetHeld(0) == torsogadgets::Item::None &&
+                          !realhit::JinIsDead();
+    static bool leftWas = false;
+    const bool leftPressed = leftGrip && !leftWas;
+    leftWas = leftGrip;
+    const bool pressedBy[2] = {leftPressed, pressed};
 
     CarriedThing things[32];
     const int n = cfg.on ? ListThings(things, 32) : 0;
@@ -4918,16 +4967,17 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     static bool tossed = false;
     int caughtBy = -1;
     bool rightPassNear = false;  // the right grip is near the handle of the tanto in the left
-    const bool leftGrip = xr::GripHeld(0) && xr::GadgetHeld(0) == torsogadgets::Item::None &&
-                          !realhit::JinIsDead();
     {
-        static bool leftWas = false;
         static bool leftPick = false;          // the last image: a left grip takes it from its sheath
         static bool passNear[2] = {};          // the last image: that hand's grip takes it over
-        const bool leftPressed = leftGrip && !leftWas;
-        leftWas = leftGrip;
         if (blade.state() == State::Stored || blade.state() == State::Dropped) {
             side = 1;  // put away or lying where it fell: the right hand's again
+        }
+        // Pulled from the ground by the left hand: it lands there (the right press, if both
+        // pull at once, keeps it the right's).
+        if (blade.state() == State::Dropped && leftPressed && !pressed &&
+            pullClaim[0] == tanto::Loose::Tanto) {
+            side = 0;
         }
         const bool katanaInLeft = g_katanaSide.load(std::memory_order_relaxed) == 0 &&
                                   draw.state == nativedraw::State::Held;
@@ -4938,15 +4988,21 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                               xr::GadgetHeld(0) == torsogadgets::Item::None && !BowOnHand() &&
                               !xr::BowGripHeld() && !g_leftOnHilt.load(std::memory_order_relaxed) &&
                               HeroRiding() == 0;
+        // Nor with the tanto's sheath in the right hand (feat/tanto-pull-sheath): it neither
+        // catches a toss nor takes a pass then.
         const bool rightFree = tracked[1] && !katanaInRight &&
-                               xr::GadgetHeld(1) == torsogadgets::Item::None;
+                               xr::GadgetHeld(1) == torsogadgets::Item::None &&
+                               !g_sheathHeldRight.load(std::memory_order_relaxed);
         leftTake = leftPressed && leftPick && blade.state() == State::Stored;
         float toHandle = -1.0f, toMiddle = -1.0f;
         if (known && tracked[0]) {
             const float h[3] = {0.0f, 0.0f, handle}, m[3] = {0.0f, 0.0f, 0.5f * length};
             float hAt[3], mAt[3];
-            nativedraw::ToModel(h, sheath, hAt);
-            nativedraw::ToModel(m, sheath, mAt);
+            // Its sheath as it was shown last: in the right hand, or on the ground, the tanto
+            // is drawn from there (2026-12-06).
+            const float* from = sheathWasMoved ? sheathWas : sheath;
+            nativedraw::ToModel(h, from, hAt);
+            nativedraw::ToModel(m, from, mAt);
             toHandle = std::hypot(wrists[0][0] - hAt[0], wrists[0][1] - hAt[1], wrists[0][2] - hAt[2]);
             toMiddle = std::hypot(wrists[0][0] - mAt[0], wrists[0][1] - mAt[1], wrists[0][2] - mAt[2]);
         }
@@ -5033,19 +5089,53 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         g_tantoSide.store(side, std::memory_order_relaxed);
     }
 
-    // Its sheath in the left hand (Scabbard.h, bout 169): a left grip near it takes it, if it
-    // scores best of the katana's scabbard, the sheath, the bow and the gadgets. Only while the
-    // tanto is moved by another joint (`attach`, 637 by default), so that 594 carries only the
-    // sheath, or the sheath with the tanto in it.
+    // Its sheath (Scabbard.h SheathHold). Bout 169: the left grip took it off the belt, tethered,
+    // and let go it went back. The owner, 2026-12-06: "tanto scabbard should also be grippable
+    // and droppable". Now, as the katana's scabbard: either hand takes it (the left as before,
+    // by ChooseLeft; the right when its grip is nearer the sheath's middle than the tanto's
+    // handle, rightSheathPick), let go further than `sheathdrop` (35 cm) from its place on the
+    // belt it FALLS (groundray item 3, the three rays and the landing of NativeDrop.h), nearer
+    // it goes back on the body; on the ground either grip takes it again, pulled to the hand
+    // (Tanto.h ChoosePull, its own glide). With the tanto in it, the tanto goes with it. Only
+    // while the tanto is moved by another joint (`attach`, 637 by default), so that 594 carries
+    // only the sheath, or the sheath with the tanto in it.
     float sheathHome[16]{};
     std::memcpy(sheathHome, sheath, sizeof(sheathHome));
     scabbard::SheathHold::Output held;
+    const bool bowUp = BowOnHand() || xr::BowGripHeld();
+    const bool movable = known && cfg.attach != 0 && own == tanto::kJoint;
+    const bool tantoInRight = blade.state() != State::Stored && blade.state() != State::Dropped &&
+                              side == 1;
+    const bool gaveNow = g_giveBacks.load(std::memory_order_relaxed) != giveBacks;
+    const float katanaPullSpeed = g_pullSpeed.load(std::memory_order_relaxed);
+    float leftToSheath = -1.0f;
     {
-        const bool leftGrip = xr::GripHeld(0) && !realhit::JinIsDead();
-        const bool leftPressed = leftGrip && !leftGripWas;
-        leftGripWas = leftGrip;
-        const bool bowUp = BowOnHand() || xr::BowGripHeld();
-        const bool movable = known && cfg.attach != 0 && own == tanto::kJoint;
+        // Its fall, as the tanto's (above): the rays, an answer about one image later.
+        {
+            nativedrop::GroundAsk ask;
+            nativedrop::GroundAnswer answer;
+            const bool rested = sheathFallen.resting();
+            if (groundray::Take(3, sheathDrops, &ask, &answer) &&
+                g_groundRays.load(std::memory_order_relaxed)) {
+                sheathFallen.Answer(ask, answer);
+            }
+            const bool want = g_groundRays.load(std::memory_order_relaxed) && sheathFallen.Ask(&ask);
+            groundray::Post(3, sheathDrops, want ? &ask : nullptr);
+            sheathFallen.Update(dt > 0.0f && dt <= 0.5f ? dt : 0.0f);
+            if (sheathFallen.resting() && !rested) {
+                Log("tanto sheath: LANDED %s, sloping %.1f deg, surface %d (%s)",
+                    sheathFallen.answered() ? "on the ground (rays)" : "at foot height (no rays)",
+                    std::atan(sheathFallen.line().rise) * 57.29578f, sheathFallen.surface(),
+                    nativedrop::SurfaceName(sheathFallen.surface()));
+            }
+        }
+        const bool gripBy[2] = {xr::GripHeld(0) && !realhit::JinIsDead(),
+                                xr::GripHeld(1) && !realhit::JinIsDead()};
+        const bool leftPressedAny = gripBy[0] && !leftGripWas;
+        leftGripWas = gripBy[0];
+        static bool rightGripWas = false;
+        const bool rightPressedAny = gripBy[1] && !rightGripWas;
+        rightGripWas = gripBy[1];
         scabbard::LeftReach left;
         left.scabbard = draw.hold[0] ? 0.0f : draw.reach[0];
         left.scabbardFree = !draw.scabbardDropped && draw.reach[0] >= 0.0f;
@@ -5058,7 +5148,9 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         }
         left.sheathFree = movable && tracked[0] && !draw.hold[0] && !bowUp &&
                           xr::GadgetHeld(0) == torsogadgets::Item::None &&
-                          !g_leftOnHilt.load(std::memory_order_relaxed) && HeroRiding() == 0;
+                          !g_leftOnHilt.load(std::memory_order_relaxed) && HeroRiding() == 0 &&
+                          !sheathHold.held() && !sheathHold.onGround();
+        leftToSheath = left.sheathFree ? left.sheath : -1.0f;
         {
             std::lock_guard palm(g_grabMutex);
             const uint64_t tick = GetTickCount64();
@@ -5077,32 +5169,134 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 "gadget %.0f)", scabbard::LeftName(pick), left.sheath, left.scabbard, left.gadget);
         }
         saidPick = pick;
+        // Which hand the hold is given: the one that holds it, else the one that takes it from
+        // the belt (the last image's pick) or from the ground (the last image's pull).
+        int sheathSide = sheathHold.held() ? sheathHold.side() : 0;
+        bool take = false, pickUp = false;
+        if (!sheathHold.held()) {
+            const bool leftTakes = leftPressedAny && lastLeft == scabbard::LeftPick::Sheath &&
+                                   !xr::GadgetHasGrip(0) && !leftTake &&
+                                   !g_tantoClaimLeft.load(std::memory_order_relaxed) && side != 0;
+            const bool rightTakes = rightPressedAny && rightSheathPick && !xr::GadgetHasGrip(1) &&
+                                    !tantoInRight;
+            if (sheathHold.onGround()) {
+                if (leftPressed && pullClaim[0] == tanto::Loose::Sheath) {
+                    sheathSide = 0;
+                    pickUp = true;
+                } else if (pressed && pullClaim[1] == tanto::Loose::Sheath) {
+                    sheathSide = 1;
+                    pickUp = true;
+                }
+            } else if (leftTakes) {
+                sheathSide = 0;
+                take = true;
+            } else if (rightTakes) {
+                sheathSide = 1;
+                take = true;
+            }
+        }
+        float handPose[16]{};
+        bool handOk = false;
+        if (sheathSide == 0) {
+            std::memcpy(handPose, leftHand, sizeof(handPose));
+            handOk = tracked[0] && nativesword::Rigid(leftHand);
+        } else {
+            handOk = tracked[1] && PlayerHandJoint(1, handPose) && nativesword::Rigid(handPose);
+        }
+        // The throw: the speed of the hand that holds it, up to the image it lets go.
+        float handAt[3]{};
+        nativedraw::ToModel(wrists[sheathHold.side()], root, handAt);
+        sheathSpeed.Add(handAt, sheathHold.held() && tracked[sheathHold.side()] ? dt : 0.0f);
         scabbard::SheathHold::Input hold;
         hold.dt = dt;
-        hold.grip = leftGrip;
-        hold.take = leftPressed && lastLeft == scabbard::LeftPick::Sheath &&
-                    !xr::GadgetHasGrip(0) && !leftTake &&
-                    !g_tantoClaimLeft.load(std::memory_order_relaxed) && side != 0;
-        hold.handValid = tracked[0] && nativesword::Rigid(leftHand);
-        std::memcpy(hold.hand, leftHand, sizeof(hold.hand));
+        hold.side = sheathSide;
+        hold.grip = gripBy[sheathSide];
+        hold.take = take;
+        hold.pickUp = pickUp;
+        hold.handValid = handOk;
+        std::memcpy(hold.hand, handPose, sizeof(hold.hand));
         hold.homeValid = movable;
         std::memcpy(hold.home, sheath, sizeof(hold.home));
         hold.away = HeroRiding() != 0 || HeroInFinisher() || realhit::Finishing() ||
                     realhit::JinIsDead() || bowUp;
+        hold.dropFrom = cfg.sheathDrop;
+        hold.lyingKnown = sheathFallen.active() &&
+                          nativesword::Carry(sheathFallen.place(), root, kIdentity, hold.lying);
+        // Back on the belt from the ground: a load, fast travel or Jin alive again (as the
+        // katana's), and riding (the tanto may have to go back into it).
+        hold.back = gaveNow || HeroRiding() != 0;
+        const bool withTanto = blade.state() == State::Stored;
         held = sheathHold.Update(hold);
-        if (held.taken) {
-            Log("sheath: the tanto's sheath TAKEN in the left hand");
+        const char* hand = dualwield::SideName(held.side);
+        if (held.dropped) {
+            float world[16];
+            nativedraw::Compose(held.pose, root, world);
+            const float* v = sheathSpeed.velocity();
+            const bool ok = sheathFallen.Drop(world, v, root[14], scabbard::SheathBody(length));
+            sheathDrops += ok ? 1 : 0;
+            sheathPull = {};
+            Log("tanto sheath: DROPPED %s by the %s hand at %.0f cm/s, %.0f cm from the belt, %.0f "
+                "cm above his feet, %s", ok ? "(it falls)" : "(could not fall: back on the body)",
+                hand, std::hypot(v[0], v[1], v[2]), held.off, world[14] - root[14],
+                withTanto ? "with the tanto in it" : "empty");
+            if (!ok) {
+                hold.back = true;
+                hold.dropFrom = cfg.sheathDrop;
+                held = sheathHold.Update(hold);
+            }
+        } else if (held.pickedUp) {
+            const tanto::LooseThing& t = pullThings[held.side][static_cast<int>(tanto::Loose::Sheath)];
+            const bool realistic = g_realisticGrab.load(std::memory_order_relaxed);
+            {
+                const float speed = realistic ? nativedrop::kRealisticSpeed
+                                              : std::fmin(1000.0f, katanaPullSpeed * cfg.pullSpeed);
+                sheathPull.Start(sheathFallen.place(), t.distance, speed);
+            }
+            Log("tanto sheath: force pull: PICKED UP by the %s hand, %.0f cm away, its fingers "
+                "%.0f deg off it, in %.2f s%s", hand, t.distance,
+                t.aim >= -1.0f ? std::acos(std::fmin(1.0f, t.aim)) * 57.29578f : -1.0f,
+                tanto::PullSeconds(t.distance, katanaPullSpeed, cfg.pullSpeed),
+                t.distance <= tanto::kPullNear ? " (within reach)" : "");
+            xr::TickPulse(0.5f);
+            sheathFallen.Clear();
+        } else if (held.taken) {
+            Log("tanto sheath: TAKEN in the %s hand (%.0f cm from its middle), %s", hand,
+                held.side == 0 ? left.sheath : rightToSheathWas,
+                withTanto ? "with the tanto in it" : "empty");
             xr::TickPulse(0.4f);
         } else if (held.released) {
-            Log("sheath: the tanto's sheath let go %.0f cm from the belt: back to it", held.off);
+            if (hold.back) {
+                Log("tanto sheath: %s: back on the body (from %.0f cm away)",
+                    gaveNow ? "given back (a load, fast travel, or Jin alive again)" : "riding",
+                    held.off);
+                sheathFallen.Clear();
+            } else {
+                Log("tanto sheath: let go by the %s hand %.0f cm from the belt (within %.0f%s): back "
+                    "on the body", hand, held.off, cfg.sheathDrop,
+                    hold.away ? ", or riding, a game move, the bow, death" : "");
+            }
+        }
+        if (!held.held || !held.moved) {
+            sheathPull = {};
         }
         lastLeft = pick;
         g_sheathClaim.store(pick == scabbard::LeftPick::Sheath, std::memory_order_relaxed);
-        g_sheathHeld.store(held.held, std::memory_order_relaxed);
+        g_sheathHeld.store(held.held && held.side == 0, std::memory_order_relaxed);
+        g_sheathHeldRight.store(held.held && held.side == 1, std::memory_order_relaxed);
         if (held.moved) {
             std::memcpy(sheath, held.pose, sizeof(sheath));
+            // On its way from the ground to the hand: from where it lay (ForcePull, in the world).
+            float target[16], glide[16], model[16];
+            nativedraw::Compose(held.pose, root, target);
+            if (sheathPull.active() && sheathPull.Update(dt > 0.0f && dt <= 0.5f ? dt : 0.0f,
+                                                         target, glide) &&
+                nativesword::Carry(glide, root, kIdentity, model)) {
+                std::memcpy(sheath, model, sizeof(sheath));
+            }
         }
         sheathMovedWas = held.moved;
+        sheathWasMoved = held.moved;
+        std::memcpy(sheathWas, sheath, sizeof(sheathWas));
     }
 
     // Which blade the right grip takes (the owner: the katana, unless crouched).
@@ -5122,7 +5316,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                       tanto::TantoMayBeTaken(draw.state == nativedraw::State::Held &&
                                                  g_katanaSide.load(std::memory_order_relaxed) == 1,
                                              draw.hold[1] && g_katanaSide.load(std::memory_order_relaxed) == 1) &&
-                      xr::GadgetHeld(1) == torsogadgets::Item::None && !xr::LeftTriggerHeld();
+                      xr::GadgetHeld(1) == torsogadgets::Item::None && !xr::LeftTriggerHeld() &&
+                      !(held.held && held.side == 1);  // the right hand holds its sheath
     reach.crouched = tanto::Crouched(g_crouchDrop.load(std::memory_order_relaxed), cfg.crouch,
                                      HeroRiding() != 0);
     {
@@ -5163,7 +5358,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     in.known = known;
     in.grip = side == 0 ? leftGrip : grip;  // the hand that holds it (dual_wield.txt)
     // DriveDraw took this press's claim from the last image's pick (g_tantoClaim): so does this.
-    in.take = (side == 1 && pressed && lastPick == Pick::Tanto) || leftTake;
+    in.take = (side == 1 && pressed && lastPick == Pick::Tanto && !rightSheathPick) || leftTake;
     in.handValid = known && tracked[side] && nativedraw::ToLocal(wrists[side], sheath, in.hand);
     in.length = length;
     {
@@ -5229,23 +5424,27 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     }
     const heldblade::Spec spec = heldblade::Tanto(handle, length, cfg.grip, cfg.weight);
     const bool realistic = g_realisticGrab.load(std::memory_order_relaxed);
-    const float lying = fallen.active() && tracked[side]  // the hand that takes it (a catch: either)
+    // From the ground (Tanto.h ChoosePull): the hand whose grip the last image gave it, within
+    // 45 cm as always, or pulled from up to 2 m by a hand that points at it (the owner,
+    // 2026-12-06: "Tanto needs force pull"; bout 163 took the 2 m pull out for a re-grip at the
+    // belt, which the aim and the body's reach now keep out). Or caught in the air by a free
+    // gripping hand (the toss, DualWield.h Catches; `side` is the catching hand then): its grip
+    // is down already, and it is within the catch's reach.
+    const tanto::LooseThing& pulled = pullThings[side][static_cast<int>(tanto::Loose::Tanto)];
+    const float lying = caughtBy >= 0 && fallen.active()
                             ? fallen.Distance(handWorld, heldblade::Handle(spec))
-                            : 1.0e9f;
-    // A right grip near where it lies takes it again (the katana's reach: 45 cm with
-    // realistic_grab.txt, else its force pull's), unless that grip is the katana's (its hilt,
-    // or the fallen katana, in reach) or the right hand holds something.
-    const bool mayPick = blade.state() == State::Dropped && !draw.inReach[1] && !draw.hold[1] &&
-                         draw.state != nativedraw::State::Held &&
-                         xr::GadgetHeld(1) == torsogadgets::Item::None &&
-                         lying <= nativedrop::PickUpReach(true);  // no force pull (bout 163)
-    in.pickUp = (pressed && pickClaim) || caughtBy >= 0;  // a catch: the grip is down already
-    in.pickTime = lying / (realistic ? nativedrop::kRealisticSpeed
-                                     : g_pullSpeed.load(std::memory_order_relaxed));
-    pickClaim = mayPick;
+                            : pulled.distance;
+    in.pickUp = (blade.state() == State::Dropped && pressedBy[side] &&
+                 pullClaim[side] == tanto::Loose::Tanto) ||
+                caughtBy >= 0;
+    in.pickTime = realistic || caughtBy >= 0
+                      ? lying / nativedrop::kRealisticSpeed
+                      : tanto::PullSeconds(lying, g_pullSpeed.load(std::memory_order_relaxed),
+                                           cfg.pullSpeed);
     const uint32_t gave = g_giveBacks.load(std::memory_order_relaxed);
     in.giveBack = gave != giveBacks || shared;
-    in.sheathHeld = held.held;  // wider to go in (Tanto.h kAlignHeld)
+    in.sheathHeld = held.held;  // wider to go in (Tanto.h kAlignHeld), but armed first
+    in.sheathTaken = held.taken;
     giveBacks = gave;
     const State before = blade.state();
     const tanto::Draw::Output out = blade.Update(in);
@@ -5291,15 +5490,17 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         }
     } else if (out.event == Event::PickedUp) {
         std::memcpy(pickFrom, fallen.place(), sizeof(pickFrom));
-        Log("tanto: PICKED UP, %.0f cm from the hand, in %.2f s%s", lying, in.pickTime,
-            realistic ? " (realistic grab)" : " (force pull)");
-        // The classic rule (the owner, 2026-12-06): the way the hand met its handle.
-        float model[16];
-        const bool placeKnown = nativesword::Carry(fallen.place(), root, kIdentity, model);
+        // The grip is how the hand meets its handle, as it lay (DualWield.h ChooseGrip; the
+        // owner, 2026-12-06: "the way you grabbed it is the way it comes out"): caught, or taken
+        // within reach. Pulled from afar the hand never met it: that hand's own grip.
+        float lay[16];
+        const bool close = caughtBy >= 0 || lying <= nativedrop::kReach;
+        const bool layKnown = close && nativesword::Carry(fallen.place(), root, kIdentity, lay);
         g_tantoWay.store(static_cast<int>(GripAtTake(heldblade::Kind::Tanto, side,
-                                                     placeKnown ? model : nullptr, 0.0f,
+                                                     layKnown ? lay : nullptr, 0.0f,
                                                      caughtBy >= 0 ? "caught in the air"
-                                                                   : "picked up")),
+                                                     : close       ? "picked up"
+                                                                   : "force pulled from afar")),
                          std::memory_order_relaxed);
         if (caughtBy >= 0) {
             Log("toss: the tanto from the %s to the %s hand: CAUGHT (its handle %.0f cm from the "
@@ -5307,6 +5508,14 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 dualwield::SideName(tossFrom >= 0 ? tossFrom : 1 - caughtBy),
                 dualwield::SideName(caughtBy), lying,
                 static_cast<double>(GetTickCount64() - tossAt) / 1000.0);
+        } else {
+            Log("tanto: force pull: PICKED UP by the %s hand, %.0f cm away, its fingers %.0f deg "
+                "off it, in %.2f s%s", dualwield::SideName(side), lying,
+                pulled.aim >= -1.0f ? std::acos(std::fmin(1.0f, pulled.aim)) * 57.29578f : -1.0f,
+                in.pickTime,
+                realistic                         ? " (realistic grab)"
+                : lying <= tanto::kPullNear       ? " (within reach)"
+                                                  : "");
         }
         tossFrom = -1;
         tossed = false;
@@ -5415,8 +5624,169 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         }
         sayWhy = why;
     }
+    // The right hand takes its sheath off the belt (2026-12-06: "tanto scabbard should also be
+    // grippable"): within its reach of the sheath's middle (Scabbard.h kSheathReach, the left
+    // hand's), and nearer it than the tanto's handle; never while the right grip would take the
+    // katana or a gadget, near the katana's hilt (the katana first), or with the right hand busy.
+    float rightToSheath = -1.0f;
+    if (movable && tracked[1] && !held.held && !held.onGround) {
+        const float middle[3] = {0.0f, 0.0f, 0.5f * length};
+        float at[3];
+        nativedraw::ToModel(middle, sheath, at);
+        rightToSheath = std::hypot(wrists[1][0] - at[0], wrists[1][1] - at[1], wrists[1][2] - at[2]);
+    }
+    const bool katanaInRightNow = g_katanaSide.load(std::memory_order_relaxed) == 1 &&
+                                  (draw.state == nativedraw::State::Held || draw.hold[1]);
+    const bool katanaInLeftNow = g_katanaSide.load(std::memory_order_relaxed) == 0 &&
+                                 draw.state == nativedraw::State::Held;
+    const bool tantoOutNow = out.state != State::Stored && out.state != State::Dropped;
+    const bool rightBusy = !tracked[1] || katanaInRightNow || (tantoOutNow && side == 1) ||
+                           xr::GadgetHeld(1) != torsogadgets::Item::None ||
+                           (held.held && held.side == 1) || HeroRiding() != 0;
+    const bool leftBusy = !tracked[0] || draw.hold[0] || katanaInLeftNow ||
+                          (tantoOutNow && side == 0) || (held.held && held.side == 0) ||
+                          xr::GadgetHeld(0) != torsogadgets::Item::None || BowOnHand() ||
+                          xr::BowGripHeld() || g_leftOnHilt.load(std::memory_order_relaxed) ||
+                          HeroRiding() != 0;
+    const bool nearHilt = reach.katanaFree && reach.katana >= 0.0f &&
+                          reach.katana <= reach.katanaLimit + tanto::kStandMargin;
+    const bool rightSheathNow =
+        !rightBusy && !bowUp && rightToSheath >= 0.0f && rightToSheath <= scabbard::kSheathReach &&
+        !nearHilt && (pick == Pick::None || (pick == Pick::Tanto && rightToSheath < reach.tanto));
+    if (rightSheathNow != rightSheathPick) {
+        Log("tanto sheath: the right grip %s (its middle %.0f cm, the tanto's handle %.0f)",
+            rightSheathNow ? "would take it" : "would no longer take it", rightToSheath, reach.tanto);
+    }
+    rightSheathPick = rightSheathNow;
+    rightToSheathWas = rightToSheath;
+
+    // The force pull (Tanto.h ChoosePull), for the next image's presses: each hand's grip takes
+    // one loose thing. The katana's own two as DriveDraw has them (g_fallen, g_fallenScabbard),
+    // the tanto and its sheath here; all measured in the world, from the wrist to the part that
+    // is held, and against the hand's fingers' way.
+    {
+        tanto::PullRules rules;
+        rules.realistic = realistic;
+        rules.pull = cfg.pull;
+        rules.aimCos = tanto::AimCos(cfg.aim);
+        bool katanaLoose = false, scabbardLoose = false;
+        float katanaPlace[16]{}, scabbardPlace[16]{};
+        {
+            std::lock_guard bladeLock(g_bladeMutex);
+            katanaLoose = g_fallen && !g_forcePull.active();
+            scabbardLoose = g_fallenScabbard && !g_scabbardPull.active();
+            std::memcpy(katanaPlace, g_fallenPlace, sizeof(katanaPlace));
+            std::memcpy(scabbardPlace, g_fallenScabbardPlace, sizeof(scabbardPlace));
+        }
+        float fingers[2][3]{};
+        bool fingersKnown[2] = {};
+        {
+            std::lock_guard palm(g_grabMutex);
+            const uint64_t tick = GetTickCount64();
+            for (int s = 0; s < 2; ++s) {
+                fingersKnown[s] = tracked[s] && g_palmTick[s] != 0 && tick - g_palmTick[s] <= 100;
+                std::memcpy(fingers[s], g_fingersWay[s], sizeof(fingers[s]));
+            }
+        }
+        const nativedrop::Part tantoPart = heldblade::Handle(spec);
+        const nativedrop::Part sheathPart{0.0f, length + scabbard::kTantoMore};
+        const bool sheathLoose = held.onGround && sheathFallen.active() && !sheathPull.active();
+        const bool tantoLoose = out.state == State::Dropped && fallen.active();
+        for (int s = 0; s < 2; ++s) {
+            float at[3], origin[3], tip[3], way[3];
+            const float zero[3] = {0.0f, 0.0f, 0.0f};
+            nativedraw::ToModel(wrists[s], root, at);
+            nativedraw::ToModel(zero, root, origin);
+            nativedraw::ToModel(fingers[s], root, tip);
+            for (int k = 0; k < 3; ++k) {
+                way[k] = tip[k] - origin[k];  // the fingers' way, in the world
+            }
+            const bool busy = s == 0 ? leftBusy : rightBusy;
+            tanto::LooseThing (&things)[tanto::kLooseKinds] = pullThings[s];
+            const auto measure = [&](tanto::Loose kind, bool there, const float place[16],
+                                     const nativedrop::Part& part, bool needsAim) {
+                tanto::LooseThing& t = things[static_cast<int>(kind)];
+                t = tanto::LooseThing{};
+                t.needsAim = needsAim;
+                if (!there || busy) {
+                    return;
+                }
+                t.available = true;
+                t.distance = nativedrop::PartDistance(place, at, part);
+                float to[3];
+                if (fingersKnown[s] && nativedrop::PartWay(place, at, part, to)) {
+                    t.aim = way[0] * to[0] + way[1] * to[1] + way[2] * to[2];
+                }
+            };
+            measure(tanto::Loose::Katana, s == 1 && katanaLoose, katanaPlace, nativedrop::kHandle,
+                    false);
+            measure(tanto::Loose::Scabbard, s == 0 && scabbardLoose, scabbardPlace,
+                    nativedrop::kScabbardBody, false);
+            measure(tanto::Loose::Tanto, tantoLoose && (s == 1 || (dual.on && dual.left)),
+                    fallen.place(), tantoPart, true);
+            measure(tanto::Loose::Sheath, sheathLoose, sheathFallen.place(), sheathPart, true);
+            // At his body: within kAtBody of what this hand could take there (bout 163: a
+            // re-grip after sheathing pulled the tanto from 1.3 m).
+            const auto within = [](float d) { return d >= 0.0f && d <= tanto::kAtBody; };
+            rules.atBody =
+                s == 1 ? (reach.katanaFree && within(reach.katana)) || within(rightToSheath) ||
+                             (out.state == State::Stored && !held.onGround && within(reach.tanto)) ||
+                             pick != Pick::None
+                       : (!draw.scabbardDropped && within(draw.reach[0])) || within(leftToSheath) ||
+                             lastLeft != scabbard::LeftPick::None;
+            const tanto::Loose claim = tanto::ChoosePull(things, rules);
+            // A grip that pulled nothing with a tanto thing beyond reach: why, for the log.
+            if (pressedBy[s] && pullClaim[s] == tanto::Loose::None) {
+                for (const tanto::Loose kind : {tanto::Loose::Tanto, tanto::Loose::Sheath}) {
+                    const tanto::LooseThing& t = things[static_cast<int>(kind)];
+                    const char* whyNot = "";
+                    if (t.available && t.distance > tanto::kPullNear &&
+                        t.distance <= tanto::kPullFar && !tanto::Pullable(t, rules, &whyNot)) {
+                        Log("tanto: force pull NOT: the %s grip %.0f cm from %s, %s (its fingers "
+                            "%.0f deg off it, within %.0f pulls)", dualwield::SideName(s),
+                            t.distance, tanto::LooseName(kind), whyNot,
+                            t.aim >= -1.0f ? std::acos(std::fmin(1.0f, t.aim)) * 57.29578f : -1.0f,
+                            cfg.aim);
+                    }
+                }
+            }
+            static uint64_t readySaid[2] = {};
+            const uint64_t nowMs = GetTickCount64();
+            if (claim != pullClaim[s] && nowMs - readySaid[s] >= 1000 &&
+                (claim == tanto::Loose::Tanto || claim == tanto::Loose::Sheath)) {
+                readySaid[s] = nowMs;
+                const tanto::LooseThing& t = things[static_cast<int>(claim)];
+                Log("tanto: force pull ready: a %s grip takes %s (%.0f cm, its fingers %.0f deg "
+                    "off it)%s", dualwield::SideName(s), tanto::LooseName(claim), t.distance,
+                    t.aim >= -1.0f ? std::acos(std::fmin(1.0f, t.aim)) * 57.29578f : -1.0f,
+                    (s == 1 && things[0].available) || (s == 0 && things[1].available)
+                        ? ", before the katana's"
+                        : "");
+            }
+            pullClaim[s] = claim;
+            g_tantoYield[s].store(claim == tanto::Loose::Tanto || claim == tanto::Loose::Sheath,
+                                  std::memory_order_relaxed);
+        }
+        // Lit on the ground as the katana's (LightDropped): the tanto at its handle, the sheath
+        // along it.
+        std::lock_guard bladeLock(g_bladeMutex);
+        g_tantoLoose[0] = tantoLoose;
+        std::memcpy(g_tantoLoosePlace[0], fallen.place(), sizeof(g_tantoLoosePlace[0]));
+        g_tantoLooseZ[0][0] = tantoPart.from;
+        g_tantoLooseZ[0][1] = tantoPart.to + 3.0f;
+        g_tantoLoose[1] = sheathLoose;
+        std::memcpy(g_tantoLoosePlace[1], sheathFallen.place(), sizeof(g_tantoLoosePlace[1]));
+        g_tantoLooseZ[1][0] = sheathPart.from;
+        g_tantoLooseZ[1][1] = sheathPart.to;
+    }
+    const bool pullRight = pullClaim[1] == tanto::Loose::Tanto || pullClaim[1] == tanto::Loose::Sheath;
+    const bool pullLeft = pullClaim[0] == tanto::Loose::Tanto || pullClaim[0] == tanto::Loose::Sheath;
+    if (pullLeft) {
+        g_tantoClaimLeft.store(true, std::memory_order_relaxed);
+    }
     lastPick = pick;
-    g_tantoClaim.store(pick == Pick::Tanto || pickClaim || rightPassNear, std::memory_order_relaxed);
+    g_tantoClaim.store(pick == Pick::Tanto || pullRight || rightPassNear || rightSheathNow,
+                       std::memory_order_relaxed);
     g_tantoGrip.store(out.hold, std::memory_order_relaxed);
     // Lying where it fell, the right hand is free (gadgets, RB) unless a grip there takes it.
     g_tantoOut.store(out.state != State::Stored && out.state != State::Dropped && side == 1,
@@ -5438,7 +5808,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     p.sheathHeld = held.held;
     p.sheathJoint = own;
     p.sheathMoved = held.moved && known &&
-                    scabbard::MovedJoint(jointModel, sheathHome, held.pose, p.sheathJointPose);
+                    scabbard::MovedJoint(jointModel, sheathHome, sheath, p.sheathJointPose);
     p.length = length;
     p.handle = handle;
     p.grip = cfg.grip;
@@ -6069,6 +6439,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         {
             std::lock_guard palm(g_grabMutex);  // for the grabs (GrabChoice.h)
             grab::PalmOf(side, axes[0], g_palm[side]);
+            std::memcpy(g_fingersWay[side], targets[side].fingers, sizeof(g_fingersWay[side]));
             g_palmTick[side] = GetTickCount64();
         }
         std::memcpy(wrists[side], targets[side].wrist, sizeof(wrists[side]));
@@ -11876,19 +12247,29 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
     const uint64_t now = GetTickCount64();
     const float dt = last ? static_cast<float>(now - last) / 1000.0f : 0.0f;
     last = now;
-    bool fallen[2] = {};
-    float place[2][16]{};
+    // 0 the sword, 1 its scabbard, 2 the tanto, 3 its sheath (2026-12-06: force-pulled too).
+    constexpr int kThings = 4;
+    static const char* const kNames[kThings] = {"sword", "scabbard", "tanto", "tanto's sheath"};
+    bool fallen[kThings] = {};
+    float place[kThings][16]{};
+    float zRange[kThings][2] = {{-15.0f, 12.0f}, {0.0f, nativedraw::kClear}, {}, {}};
     {
         std::lock_guard blade(g_bladeMutex);
         fallen[0] = g_fallen && !g_forcePull.active();
         fallen[1] = g_fallenScabbard && !g_scabbardPull.active();
         std::memcpy(place[0], g_fallenPlace, sizeof(place[0]));
         std::memcpy(place[1], g_fallenScabbardPlace, sizeof(place[1]));
+        for (int i = 0; i < 2; ++i) {
+            fallen[2 + i] = g_tantoLoose[i];
+            std::memcpy(place[2 + i], g_tantoLoosePlace[i], sizeof(place[2 + i]));
+            zRange[2 + i][0] = g_tantoLooseZ[i][0];
+            zRange[2 + i][1] = g_tantoLooseZ[i][1];
+        }
     }
     int which = -1;
     float best = -1.0f;
     const bool allowed = g_highlight.load(std::memory_order_relaxed);
-    for (int item = 0; item < 2 && allowed; ++item) {
+    for (int item = 0; item < kThings && allowed; ++item) {
         float at[3]{};
         if (!fallen[item] || !nativedraw::ToLocal(place[item] + 12, world, at)) {
             continue;
@@ -11908,14 +12289,17 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
         if (which >= 0) {
             Log("highlight: the dropped %s lit (%.0f cm from a hand; bright within %.0f, the "
                 "force pull's reach)",
-                which == 0 ? "sword" : "scabbard", best, nativedrop::kPullReach);
+                kNames[which], best, nativedrop::kPullReach);
         }
         shown = which;
     }
     static float keep[16] = {};
+    static float keepZ[2] = {};
     static float strength = 0.0f;
     if (which >= 0) {
         std::memcpy(keep, place[which], sizeof(keep));
+        keepZ[0] = zRange[which][0];
+        keepZ[1] = zRange[which][1];
         strength = best <= nativedrop::kPullReach ? 1.0f : 0.35f;
     }
     glow::Line line;
@@ -11926,7 +12310,8 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
             // Bout 73: the sword's glow only around its grip and guard (its joint is at the
             // grip), not down the blade; the scabbard keeps its length.
             const float t = static_cast<float>(i) / static_cast<float>(glow::kPoints - 1);
-            const float z = shown == 0 ? -15.0f + 27.0f * t : nativedraw::kClear * t;
+            // The tanto glows round its handle, its sheath along it.
+            const float z = keepZ[0] + (keepZ[1] - keepZ[0]) * t;
             const float at[3] = {0.0f, 0.0f, z};
             nativedraw::ToModel(at, keep, line.point[i]);
         }
@@ -12121,7 +12506,8 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         reach.busy[side] = draw.hold[katanaLeft ? 1 - side : side] ||
                            (katanaLeft && side == 0 && draw.state == nativedraw::State::Held) ||
                            (side == 1 && (g_tantoOut.load(std::memory_order_relaxed) ||
-                                          g_tantoClaim.load(std::memory_order_relaxed))) ||
+                                          g_tantoClaim.load(std::memory_order_relaxed) ||
+                                          g_sheathHeldRight.load(std::memory_order_relaxed))) ||
                            (side == 0 && (g_sheathHeld.load(std::memory_order_relaxed) ||
                                           g_tantoOutLeft.load(std::memory_order_relaxed) ||
                                           g_tantoClaimLeft.load(std::memory_order_relaxed)));
@@ -14596,8 +14982,14 @@ void OnSetPose(SafetyHookContext& ctx) {
         const float halfIpd = xr::HalfIpdMetres();
         // Native stereo (native_stereo.txt, docs/NATIVE-STEREO.md) renders the middle view every
         // frame, and the headset makes both eyes from it and its depth: no pairs while it runs.
-        if (g_pairStereo.load(std::memory_order_relaxed) && halfIpd > 0.0f &&
-            !maindepth::Active()) {
+        // Its part B (game/SyncStereo.h) renders twice a tick: with the same camera, no pairs;
+        // with eyes=1 every tick is a whole pair, this the left eye.
+        const bool tickPairs = syncstereo::PairsPerTick();
+        if (tickPairs) {
+            nextEye = 0;
+        }
+        if ((g_pairStereo.load(std::memory_order_relaxed) || tickPairs) && halfIpd > 0.0f &&
+            !maindepth::Active() && !syncstereo::OnePerTick()) {
             std::lock_guard lock(recenterMutex);
             if (nextEye == 0 || now - pairTick > 50) {
                 nextEye = 0;
@@ -14642,7 +15034,10 @@ void OnSetPose(SafetyHookContext& ctx) {
         LARGE_INTEGER cameraTime{};
         QueryPerformanceCounter(&cameraTime);
         g_cameraQpc.store(cameraTime.QuadPart, std::memory_order_relaxed);
-        g_cameraEye.store(rendered.pair ? rendered.eye : -1, std::memory_order_relaxed);
+        // A whole pair per tick (native stereo's second render, eyes=1) is one image to the
+        // skeleton and the hands: nothing is held for the right eye, it is drawn in the same tick.
+        g_cameraEye.store(rendered.pair && !syncstereo::PairsPerTick() ? rendered.eye : -1,
+                          std::memory_order_relaxed);
         g_gazeMinusCamera.store(
             cameramath::WrapRadians(cameramath::Heading(t_pose, t_pose + 8) - heading),
             std::memory_order_relaxed);
@@ -14765,6 +15160,17 @@ void OnSetPose(SafetyHookContext& ctx) {
         PublishEyePose(heading, eye + 12, now);
     }
     RecordView(frame, rendered);
+    {
+        std::lock_guard lock(g_secondEyeMutex);
+        g_secondEyeReady = rendered.vr && rendered.pair != 0 && rendered.eye == 0 &&
+                           syncstereo::PairsPerTick();
+        if (g_secondEyeReady) {
+            g_secondEye = rendered;
+            g_secondEye.eye = 1;
+            g_secondEye.head = cameramath::EyeSample(pairHead, 1, pairHalfIpd);
+            g_secondEyeFrame = frame;
+        }
+    }
 
     g_poseX.store(eye[12], std::memory_order_relaxed);
     g_poseY.store(eye[13], std::memory_order_relaxed);
@@ -17449,7 +17855,9 @@ void ControlThread() {
                           was.grip != next.grip || was.button != next.button ||
                           was.attach != next.attach || was.assassinate != next.assassinate ||
                           was.weight != next.weight || was.drop != next.drop ||
-                          was.spare != next.spare;
+                          was.spare != next.spare || was.pull != next.pull ||
+                          was.pullSpeed != next.pullSpeed || was.aim != next.aim ||
+                          was.sheathDrop != next.sheathDrop;
                 g_tantoConfig = next;
             }
             if (changed && next.on) {
@@ -17462,6 +17870,18 @@ void ControlThread() {
                     next.neck, tanto::ButtonName(next.button),
                     next.attach ? ", attach (an experiment)" : "", next.grip, next.weight,
                     next.drop ? "falls" : "goes back to its sheath", next.spare);
+                if (next.pull) {
+                    Log("tanto: force pull ON: from up to %.0f cm by a hand whose fingers point "
+                        "within %.0f deg of it (within %.0f cm any grip), at %.2f times the "
+                        "katana's speed; its sheath, let go further than %.0f cm from the belt, %s",
+                        tanto::kPullFar, next.aim, tanto::kPullNear, next.pullSpeed,
+                        next.sheathDrop, next.sheathDrop > 0.0f ? "falls" : "never falls (tethered)");
+                } else {
+                    Log("tanto: force pull off (nopull): taken from the ground within %.0f cm; its "
+                        "sheath, let go further than %.0f cm from the belt, %s",
+                        tanto::kPullNear, next.sheathDrop,
+                        next.sheathDrop > 0.0f ? "falls" : "never falls (tethered)");
+                }
             } else if (changed) {
                 Log("tanto: tanto.txt off");
             }
@@ -18777,6 +19197,9 @@ void Start(const std::wstring& moduleDir) {
     // Each site's bytes are checked; they do nothing outside the focus.
     mushin::InstallLayers(reinterpret_cast<uintptr_t>(base));
     mushin::InstallStorm(reinterpret_cast<uintptr_t>(base));
+    // Optional (SyncStereo.h): native stereo's probe and second render, only with a word in
+    // native_stereo.txt at start; every place checked by its bytes first.
+    syncstereo::Install(reinterpret_cast<uintptr_t>(base), g_dir);
     // Optional (ViewNear.h): the near plane of the mod's views.
     if (std::memcmp(base + viewnear::kSetNearOffset, viewnear::kSetNearBytes,
                     sizeof(viewnear::kSetNearBytes)) == 0) {
@@ -19026,6 +19449,26 @@ bool TakeGadgetFallback(GadgetRelease* out) {
         g_fallbacks[i - 1] = g_fallbacks[i];
     }
     --g_fallbackCount;
+    return true;
+}
+
+int RenderedEye() {
+    return g_cameraEye.load(std::memory_order_relaxed);
+}
+
+bool RecordSecondEye() {
+    capture::RenderedView view;
+    uint64_t frame = 0;
+    {
+        std::lock_guard lock(g_secondEyeMutex);
+        if (!g_secondEyeReady) {
+            return false;
+        }
+        g_secondEyeReady = false;
+        view = g_secondEye;
+        frame = g_secondEyeFrame;
+    }
+    RecordView(frame + 1, view);
     return true;
 }
 

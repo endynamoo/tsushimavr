@@ -339,15 +339,18 @@ struct Look {
     float flash;       // a strike's flash at its peak: the storm's value times 1 + this
 };
 
+// Darker (the owner, 2026-12-06 ~22:20: "Can it be a darker storm?"): the sky, the clouds, the
+// sun and the ambient light lower, and each strike's flash larger, so lightning still lights the
+// field.
 inline constexpr Look kLook[] = {
     {kCloudDensity, "CLOUD_DENSITY", Op::AtLeast, 0.8f, 0.0f},  // full cover past 0.62
     {kCloudBreakDensityBias, "CLOUD_BREAK_DENSITY_BIAS", Op::AtLeast, 0.5f, 0.0f},
     {kCloudOpacity, "CLOUD_OPACITY", Op::Times, 2.0f, 0.0f},
     {kCloudSpeed, "CLOUD_SPEED", Op::AtLeast, 2500.0f, 0.0f},  // 25 m/s
-    {kCloudBrightness, "CLOUD_BRIGHTNESS", Op::Times, 0.35f, 9.0f},
-    {kSky, "SKY_BRIGHTNESS", Op::Times, 0.5f, 5.0f},
-    {kScaleDirectional, "SCALE_DIRECTIONAL_LIGHT_BRIGHTNESS", Op::Times, 0.3f, 0.0f},
-    {kAmbient, "AMBIENT_LIGHT_BRIGHTNESS", Op::Times, 0.7f, 2.5f},
+    {kCloudBrightness, "CLOUD_BRIGHTNESS", Op::Times, 0.12f, 24.0f},
+    {kSky, "SKY_BRIGHTNESS", Op::Times, 0.2f, 12.0f},
+    {kScaleDirectional, "SCALE_DIRECTIONAL_LIGHT_BRIGHTNESS", Op::Times, 0.08f, 0.0f},
+    {kAmbient, "AMBIENT_LIGHT_BRIGHTNESS", Op::Times, 0.35f, 6.0f},
     {kVolfogScattering, "VOLFOG_SCATTERING", Op::Add, 2.0f, 0.0f},
     {kDesaturation, "DESATURATION", Op::AtLeast, 0.25f, 0.0f},
     {kWetness, "WETNESS", Op::AtLeast, 1.0f, 0.0f},
