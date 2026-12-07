@@ -1,4 +1,84 @@
-# Reins: grip, mount and dismount (status 2026-12-03)
+# Reins: grip, mount and dismount (status 2026-12-03, corrected 2026-12-07)
+
+## Read first: where this stands on 2026-12-07
+
+The sections below are the history, oldest first. Where they disagree with this section, this
+section is right. The design for what comes next is
+`build/housekeeping/captures/REINS-RESEARCH-2026-12-07.md` (phases R0 to R5).
+
+- **Mounting is RT, not Y.** A grab at the lit bar at the front of the saddle presses **RT**,
+  the game's mount (49282da; the owner, bout 167: "only right trigger mounts the horse"). Y
+  never mounted. `rein_mount.txt` can still name the buttons (Y, B, A, X or RT).
+- **Getting off.** Letting go of the reins in the saddle no longer dismounts (bout 134): the
+  reins drop and the horse stands. `letgo` in `rein_mount.txt` brings the old dismount back.
+  The game's own dismount is **A** (bouts 134 and 226); Y in the saddle did not dismount.
+- **The rein that is seen is not on the horse.** It is its own skeleton job of **13 joints**.
+  Its world matrix is at the horse's root (0 cm), its joint 3 lies about 6.9 cm from Jin's
+  posed left palm and its joint 9 about 5.8 cm from his right (bouts 146 to 155, the line `rein
+  attach probe: ... other skeleton jobs within 4 m of the horse: [... 13 joints 0 cm: L j3 6.9
+  cm, R j9 5.8 cm]`). Every horse has one.
+- **The horse's own joints do not carry it.** ReinFollow and ReinAnchor move the horse's
+  joints 10 and 11, and nothing changes on screen (bouts 141 to 143 lifted 10/11, 46/47 and 59
+  to 90). 46 and 47 are the horse's eye, not the bit.
+- **The game glues the rein ends to Jin's posed palms** (rider-driven tack, LRein 0x10 and
+  RRein 0x20), even when his hand is open and posed by the mod (bout 139). So the reins look
+  held by both palms, always.
+- **Next (R1):** pose the 13-joint job ourselves, the way the bow's string is (`WatchBowJob`):
+  the grab point at the palm, the span from the bit laid with FABRIK, the free rein draped to
+  the saddle front. That needs the joint map from the probe below.
+
+## What to test in the headset (R0, 2026-12-07)
+
+Branch `feat/reins-grab`. Built, and all 137 selftests pass (`rein_attach_probe_selftest`
+70 checks, the new `saddle_lead_selftest` 27). Nothing here has been tried in the headset.
+
+Start the game from the launcher. Record the bout. Nothing here changes how the reins work.
+
+### 1. The rein rope probe (about 2 minutes)
+
+1. Put a file `rein_rope_probe.txt` in the game folder with one word in it: `try`. (An empty
+   file, or `log`, logs only and lifts nothing.)
+2. Get on the horse. Let go of the reins, and keep both hands still in your lap. Do not ride.
+   Stand still for **80 s** and look down at the reins the whole time.
+3. Every 6 s one joint of the rein is lifted 15 cm for 3 s, j0 first, up to j12. Watch which
+   piece of the rein jumps up each time. If nothing ever moves, say so: then a write to the
+   rein is not seen.
+4. Then ride: walk forward 5 s, pull the left stick back to back up for 3 s (the drawn horse
+   turns while it backs up), and get off with A.
+5. Delete `rein_rope_probe.txt` and send the log and the recording.
+
+Log lines to look for (all start with `rein rope:`):
+- `probe ON, lift j0 to j12 in turn ...`: the file was read.
+- `riding: the pose order is recorded for 2 s`, then `order in the 2 s after the mount: hero
+  ... horse ... rein ...; the rein is posed once per eye` (or `once a frame`), and `order (eye,
+  ms) hero L 0.0, horse L 0.4, rein L 0.6, ...`: the order of the poses in a frame.
+- `job ... 13 joints, world ... cm from the ridden horse's` with 13 lines `j0 at (...) X(...) seg
+  ... cm from j..; horse j.. ... cm, head .. cm; L palm .., R palm .. cm`: the joint map. The
+  joints nearest the horse's head are at the bit.
+- `parents [-1,0,1,...]` or `parents not found (...)`: the parent table.
+- Every 2 s: `job ... ; his L palm nearest j3 ... R palm j9 ...; the horse's head nearest j..`.
+- `TRY lift j5 by 15 cm for 3 s (cycle 5, 30.2 s after ...)` and `OFF j5 (lifted in 270 images,
+  0 not written)`: match each one to the recording by its time.
+- While backing up: `the drawn horse is turned .. deg (FaceHorse); the rein's world is .. deg
+  from the drawn horse's ...`: whether the rein turns with the drawn horse.
+- `no 13-joint job on the ridden horse yet`: the rein was not found (send the log).
+
+### 2. Room scale in the saddle (about 2 minutes, room scale on)
+
+These are on by default. `no_saddle_lead.txt` turns the box off and `no_mount_lead_zero.txt`
+turns the zero off.
+
+1. Get on the horse. The log says `room: he got on the horse: the head's lead of .. cm ...
+   zeroed`.
+2. Stand still on the horse and lean or step forward, back and to each side, as far as you
+   can. The view should stop about 15 cm ahead, 10 cm back and 12 cm to the side of where you
+   sat, and come back at once when you sit back. The log says `room: saddle box: the head's
+   lead held at the box ...` at most once a second while it holds.
+3. Ride at a walk and a gallop and lean the same way: the same stop.
+4. Lean far to one side, and get off with A while leaning. The log says `room: he got off: the
+   head's lead of .. cm ... zeroed`. Jin must not slide along the ground after he lands.
+5. Say whether the stop felt too tight or too loose. The box can be changed with a line
+   `saddle 15 10 12` (ahead, back, side, in cm) in `room_scale.txt`.
 
 Branch `feat/reins-grip`. These changes answer what the owner asked for after bouts 106 to 108:
 
@@ -52,10 +132,12 @@ pressed at the reins takes the reins and not the kunai.
   - the sword is put away and the bow is down (otherwise Y is the heavy attack);
   - the press is nearer the reins than the hilt or scabbard, and nearer than any gadget.
 
-  Then the mod presses **Y** once for 150 ms. Y is added after SwordButtons, which drops
-  Y while the sword is put away. The grip is swallowed until it is let go. If it is still
+  Then the mod presses the game's mount once. (This said Y; since 49282da it is **RT**,
+  250 ms, and Y never mounted.) The grip is swallowed until it is let go. If it is still
   held when he is in the saddle, it **holds the reins** (`Input::carry`) with no new press.
-- **Getting off.** The dismount waits until a hand has held the reins on this ride. After
+- **Getting off.** (Off since bout 134: letting go drops the reins and the horse stands;
+  `letgo` in `rein_mount.txt` brings this back. The game's own dismount is A.) The dismount
+  waits until a hand has held the reins on this ride. After
   that, if no hand is on the reins for **1 s**, the mod presses **Y** once. The timer
   pauses while either hand holds the sword (drawn), the bow or a gadget. After the
   weapon, the player has **3 s** to take the reins again. Taking the reins again re-arms
@@ -65,7 +147,8 @@ pressed at the reins takes the reins and not the kunai.
 - **Settings.** `no_rein_mount.txt` turns this off and is a new launcher setting, on by
   default. `rein_mount.txt` can name the buttons and set the times:
   `<mount button> <dismount button> <let go s> <reach on foot cm> <after a weapon s>`, with
-  the buttons Y, B, A or X. The uninstall script removes both files.
+  the buttons Y, B, A, X or RT (RT and Y by default since 49282da). The uninstall script
+  removes both files.
 
 Every step is logged with the `reins:` prefix. The logs cover the take, the carry, arming,
 the dismount, a refusal, and a press that went to something nearer. On foot near the horse,
@@ -91,8 +174,7 @@ a line every second gives how far each controller is from its reins.
      on`).
 
    Unknowns:
-   - **Is Y the game's mount?** This is a guess from VR-INTERACTIONS-PLAN.md. If it is not,
-     set the button in `rein_mount.txt`.
+   - **Is Y the game's mount?** Answered: no. RT is (49282da, bout 167).
    - **Does the game accept the press** from where the hand reaches?
    - **Does the horse's palette update while he is on foot?** The `on foot by his horse`
      log line shows the distances. If it never appears, the horse is not read.
@@ -100,7 +182,7 @@ a line every second gives how far each controller is from its reins.
      session still needs Y.
 6. **Dismount by letting go.** Let go of both grips while riding: Jin should get off after
    about 1 s. Unknowns:
-   - **Is Y the game's dismount?** If it is not, set it in `rein_mount.txt`.
+   - **Is Y the game's dismount?** Answered: no. A is (bout 134).
    - **Is 1 s too short or too long?**
    - **Is the dismount safe while moving?** A gallop dismount may be a jump-off.
 
@@ -180,8 +262,8 @@ where the ends were sent, and the hands still follow the player.
 
 ## Not done
 
-- Pressing Y yourself still mounts and dismounts, so the game's interact button is not
-  blocked for the horse.
+- The game's own buttons (RT to get on, A to get off) still work, so they are not blocked
+  for the horse.
 - Other horses (not his last) cannot be mounted by grabbing them.
 - No retry when the game ignores a mount or dismount press. The player presses again or
   takes the reins again.
