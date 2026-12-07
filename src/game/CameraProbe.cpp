@@ -113,6 +113,7 @@
 #include "game/RealHit.h"
 #include "game/CombatArbiter.h"
 #include "game/FakeAttack.h"
+#include "game/MoveSolveGame.h"
 #include "game/MushinGame.h"
 #include "game/Standoff.h"
 #include "game/StandoffProbe.h"
@@ -18091,6 +18092,10 @@ void ControlThread() {
             }
             mushin::SetLayers(exists, text);
         }
+        // movement_probe.txt: one CSV line per move solve of Jin's (MoveSolveGame.h), read only.
+        movesolve::SetProbe(GetFileAttributesW((g_dir + L"movement_probe.txt").c_str()) !=
+                                INVALID_FILE_ATTRIBUTES,
+                            g_dir);
         // kage_kubi.txt: Kage-Kubi, the tanto's blink and cut (KageKubiGame.h,
         // docs/KAGE-KUBI.md). A development switch: on with no file, "off" in it turns it off.
         {
@@ -19362,6 +19367,8 @@ void Start(const std::wstring& moduleDir) {
     // Optional (MushinLayers.h): the systems' time steps that keep real time in Mushin's focus.
     // Each site's bytes are checked; they do nothing outside the focus.
     mushin::InstallLayers(reinterpret_cast<uintptr_t>(base));
+    // Optional (MoveSolve.h): Jin's moves on his own clock in the move solve, and its probe.
+    movesolve::Install(reinterpret_cast<uintptr_t>(base));
     mushin::InstallStorm(reinterpret_cast<uintptr_t>(base));
     // Optional (SyncStereo.h): native stereo's probe and second render, only with a word in
     // native_stereo.txt at start; every place checked by its bytes first.

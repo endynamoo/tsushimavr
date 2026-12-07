@@ -174,6 +174,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"enemy_scan.txt", DebugGroup::Enemies, L"One search of memory for characters near the view (used up; results in enemy_scan_<tick>.txt)"},
         // Body, hand-overs and IK
         {L"tanto_probe.txt", DebugGroup::Body, L"Jin's carried things every 2 s: type, joint, place and box, to confirm which is the tanto"},
+        {L"movement_probe.txt", DebugGroup::Body, L"One line per move of Jin's through the game's move solve to movement_probe_<date>.csv: who moved him, the time step, root motion, velocity, controller mode"},
         {L"jin_states.txt", DebugGroup::Body, L"Jin's move, pair, partner, action, health and horse as they change: who has his body"},
         {L"pose_trace.txt", DebugGroup::Body, L"20 s of camera updates and presents to pose_trace.bin: the pose's latency (used up)"},
         {L"rig_scan.txt", DebugGroup::Body, L"Searches once a second for camera and rig objects near the head"},

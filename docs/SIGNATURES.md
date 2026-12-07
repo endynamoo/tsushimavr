@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**220 of 238** offsets have a unique pattern.
+**235 of 253** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -92,6 +92,21 @@ globals, tables and vtables).
 | BirdVtable | `+0x129C5E8` | RIP (2 uses) | `48 8D 05 ?? ?? ?? ?? 8B FA 48 89 01 48 8D 91 D0 05 00 00` | 0 | CBird (type 18): not a character | `docs/RE-NOTES.md` |
 | MoveCopy | `+0x93FA80` | Direct | `40 53 48 83 EC 30 48 8B 01 48 8B D9 0F 29 74 24 20 FF 90 B8 01 00 00` | 0 | copies Jin's next position over his current one | `src/game/RoomMove.h` |
 | RoomMoveHook | `+0x93FBE5` | Direct | `0F 10 83 20 02 00 00 48 8D 8B 30 01 00 00` | 0 | hook: after the next position is checked | `src/game/RoomMove.cpp` |
+| MoveSolve | `+0x6A1720` | Direct | `48 8B C4 48 89 58 10 48 89 70 18 48 89 78 20 55 41 54 41 55 41 56 41 57 48 8D A8 88 FD FF FF` | 0 | the move solve (request, flags): every on-foot move of Jin's | `src/game/MoveSolve.h` |
+| MoveSolveDtLoad | `+0x6A179B` | Direct | `F3 44 0F 10 3D ?? ?? ?? ?? 48 8D 55 E0` | 0 | movss xmm15, [the game's dt]: the solve's one read of it | `src/game/MoveSolve.h` |
+| MoveSolveStartHook | `+0x6A17A4` | Direct | `48 8D 55 E0 4C 8B F1 F3 44 0F 11 7C 24 50` | 0 | hook: the dt in xmm15 before [rsp+0x50] keeps it | `src/game/MoveSolve.h` |
+| MoveSolveAirHook | `+0x6A2D06` | Direct | `44 0F 28 6D E0 0F 28 55 D0 41 0F 28 CF` | 5 | hook: the gravity branch, the dt in xmm15 | `src/game/MoveSolve.h` |
+| MoveSolveEndHook | `+0x6A2D5D` | Direct | `4C 8D 45 D0 48 8B CE 48 8D 55 B0 E8 ?? ?? ?? ??` | 0 | hook: the new position and velocity before SetNextPosVel | `src/game/MoveSolve.h` |
+| WalkSkillTurnHook | `+0xC152E8` | Direct | `44 0F 10 40 20 41 0F 28 F0 41 0F C6 F0 AA` | 0 | hook: the walk skill's turn spring dt in xmm9 | `src/game/MoveSolve.h` |
+| WalkSkillSteerHook | `+0xC155D6` | Direct | `0F 10 30 48 8B 83 80 00 00 00 0F 28 DE` | 0 | hook: the walk skill's sub-mode 7 steer dt in xmm1 | `src/game/MoveSolve.h` |
+| WalkSkillSpringHook | `+0xC1575E` | Direct | `F3 0F 10 3D ?? ?? ?? ?? 48 8D 55 E0` | 8 | hook: the walk skill's sub-mode 7 yaw spring dt in xmm7 | `src/game/MoveSolve.h` |
+| WalkSkillSolveReturn | `+0xC141D2` | Direct | `33 C0 48 8B 8C 24 60 01 00 00 48 33 CC` | 0 | the walk/run skill's call of the solve returns here | `src/game/MoveSolve.h` |
+| DefaultSolveReturn | `+0x6A31B1` | Direct | `48 89 45 28 E8 ?? ?? ?? ?? 48 8B 4D 30` | 9 | the default solve's call returns here | `src/game/MoveSolve.h` |
+| PairSolveReturn | `+0xB1B7B6` | Direct | `E8 ?? ?? ?? ?? 44 0F 28 A4 24 70 01 00 00` | 5 | a paired move's call of the solve returns here | `src/game/MoveSolve.h` |
+| HorseSolveReturn | `+0x9C71C7` | Direct | `E9 ?? ?? ?? ?? 66 0F 6E 93 D0 00 00 00` | 0 | the riding skill's call of the solve returns here | `src/game/MoveSolve.h` |
+| WalkSkillVtable | `+0x129AA60` | RIP (1 uses) | `C7 47 60 FF FF FF FF 48 8D 05 ?? ?? ?? ??` | 7 | vtable of CIntegratedMoveSkill (class 0x21F), the walk/run skill | `src/game/MoveSolve.h` |
+| HeroSkillVtable | `+0x12151D0` | RIP (1 uses) | `48 8D 05 ?? ?? ?? ?? 49 89 07 33 F6` | 0 | vtable of CHeroSkill (class 0x21E): the controller mode at +0x658 | `src/game/MoveSolve.h` |
+| SetControllerMode | `+0x8F7AB0` | Direct | `4C 8B DC 55 56 41 56 41 57 49 8D AB B8 FE FF FF` | 0 | the hero skill's SetMode (mode 16: ability, the draw's question) | `docs/MUSHIN.md` |
 | CarriedVtable | `+0x1208CB0` | RIP (2 uses) | `48 89 BB A8 05 00 00 48 8D 05 ?? ?? ?? ??` | 7 | Jin's sword, scabbard and other carried things | `src/game/RealHit.cpp` |
 | PutAwayCheck | `+0x8E7AA0` | Direct | `F2 0F 10 2D ?? ?? ?? ?? 0F 57 E4 F2 0F 10 0D ?? ?? ?? ??` | 0 | the idle put-away check | `src/game/NativeDraw.h` |
 | PutAwayTimer | `+0x9013BF` | Direct | `48 8D 8E B0 0B 00 00 F3 0F 10 15 ?? ?? ?? ?? 8B D3` | 15 | hook: mov edx, ebx; call PutAwayCheck | `src/game/NativeDraw.h` |

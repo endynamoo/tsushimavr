@@ -40,6 +40,7 @@ add_library(tsushimavr SHARED
     src/game/StandoffProbe.cpp
     src/game/Mushin.cpp
     src/game/MushinLayers.cpp
+    src/game/MoveSolveGame.cpp
     src/game/MushinStormGame.cpp
     src/game/InfiniteResolveGame.cpp
     src/game/KageKubiGame.cpp
@@ -754,6 +755,19 @@ add_executable(mushin_layers_selftest tests/mushin_layers_selftest.cpp)
 target_include_directories(mushin_layers_selftest PRIVATE src)
 target_compile_options(mushin_layers_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(mushin_layers_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the move solve on Jin's clock (MoveSolve.h): its sites' bytes, the callers'
+# calls, the decisions (his clock, the gravity branch, the turns, what the old stretch keeps)
+# and the probe's sieve. Run:
+#   build\bin\move_solve_selftest.exe
+add_executable(move_solve_selftest tests/move_solve_selftest.cpp)
+target_include_directories(move_solve_selftest PRIVATE src)
+target_compile_options(move_solve_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(move_solve_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

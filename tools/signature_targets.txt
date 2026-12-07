@@ -79,6 +79,22 @@ StepConstructor       0x689940  code  docs/RE-NOTES.md          CStep's construc
 BirdVtable            0x129C5E8 data  docs/RE-NOTES.md          CBird (type 18): not a character
 MoveCopy              0x93FA80  code  src/game/RoomMove.h       copies Jin's next position over his current one
 RoomMoveHook          0x93FBE5  code  src/game/RoomMove.cpp     hook: after the next position is checked
+# The move solve: Jin's moves on his own clock in Mushin's focus, and its probe (MoveSolve.h)
+MoveSolve             0x6A1720  code  src/game/MoveSolve.h      the move solve (request, flags): every on-foot move of Jin's
+MoveSolveDtLoad       0x6A179B  code  src/game/MoveSolve.h      movss xmm15, [the game's dt]: the solve's one read of it
+MoveSolveStartHook    0x6A17A4  code  src/game/MoveSolve.h      hook: the dt in xmm15 before [rsp+0x50] keeps it
+MoveSolveAirHook      0x6A2D06  code  src/game/MoveSolve.h      hook: the gravity branch, the dt in xmm15
+MoveSolveEndHook      0x6A2D5D  code  src/game/MoveSolve.h      hook: the new position and velocity before SetNextPosVel
+WalkSkillTurnHook     0xC152E8  code  src/game/MoveSolve.h      hook: the walk skill's turn spring dt in xmm9
+WalkSkillSteerHook    0xC155D6  code  src/game/MoveSolve.h      hook: the walk skill's sub-mode 7 steer dt in xmm1
+WalkSkillSpringHook   0xC1575E  code  src/game/MoveSolve.h      hook: the walk skill's sub-mode 7 yaw spring dt in xmm7
+WalkSkillSolveReturn  0xC141D2  code  src/game/MoveSolve.h      the walk/run skill's call of the solve returns here
+DefaultSolveReturn    0x6A31B1  code  src/game/MoveSolve.h      the default solve's call returns here
+PairSolveReturn       0xB1B7B6  code  src/game/MoveSolve.h      a paired move's call of the solve returns here
+HorseSolveReturn      0x9C71C7  code  src/game/MoveSolve.h      the riding skill's call of the solve returns here
+WalkSkillVtable       0x129AA60 data  src/game/MoveSolve.h      vtable of CIntegratedMoveSkill (class 0x21F), the walk/run skill
+HeroSkillVtable       0x12151D0 data  src/game/MoveSolve.h      vtable of CHeroSkill (class 0x21E): the controller mode at +0x658
+SetControllerMode     0x8F7AB0  code  docs/MUSHIN.md            the hero skill's SetMode (mode 16: ability, the draw's question)
 # Carried objects and the sword
 CarriedVtable         0x1208CB0 data  src/game/RealHit.cpp      Jin's sword, scabbard and other carried things
 PutAwayCheck          0x8E7AA0  code  src/game/NativeDraw.h     the idle put-away check

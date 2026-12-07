@@ -19,6 +19,7 @@
 #include "game/MushinLayers.h"
 #include "game/MushinStormGame.h"
 #include "game/MushinWind.h"
+#include "game/MoveSolveGame.h"
 #include "game/RealHit.h"
 #include "game/Standoff.h"
 #include "game/SteadyRender.h"
@@ -914,6 +915,13 @@ void JinTime(float focusScale) {
     // animation with his steps (RoomMove.cpp); in steps of 0.1, as each change re-adds it.
     const float base1 = JinFactor(focusScale, share);
     const float momentum = base1 > 1.0f ? mushinlayers::MomentumStep(JinMomentum()) : 1.0f;
+    // The move solve (MoveSolveGame.h): his clock, the dilation held on him as this image ends
+    // (his real time x the momentum; 1 when none), on every way out of here.
+    struct Publish {
+        float scale;
+        float real;
+        ~Publish() { movesolve::SetClock(scale, real, held ? heldFactor : 1.0f); }
+    } publish{focusScale, base1};
     float want = base1 * momentum;
     if (want > kJinMostFactor * mushinlayers::kMomentumCapMost) {
         want = kJinMostFactor * mushinlayers::kMomentumCapMost;

@@ -78,6 +78,9 @@ struct Table {
     float momentumCap = kMomentumCapDefault;  // 1: no momentum ("momentum 0")
     float momentumSeconds = kMomentumSecondsDefault;
     float dashLift = 5.0f;  // cm over the ground in the strike's dash ("dash lift <cm>"; 0 off)
+    // "solve on|off": Jin's moves on his own clock in the move solve (MoveSolve.h), on unless
+    // "solve off"; off, his steps are stretched after the collision as before.
+    bool solve = true;
     bool set[kCount] = {};  // named in the file
     int bad = 0;            // lines not understood
     std::string firstBad;   // the first of them, for the log
@@ -137,6 +140,17 @@ inline Table Parse(bool exists, const std::string& text) {
                 t.dashLift = 0.0f;
             } else if (end && !*end && cm >= 0.0 && cm <= 30.0) {
                 t.dashLift = static_cast<float>(cm);
+            } else if (t.bad++ == 0) {
+                t.firstBad = line;
+            }
+            continue;
+        }
+        if (words[0] == "solve") {
+            // "solve", "solve on|1", "solve off|0".
+            if (count == 1 || (count == 2 && (words[1] == "on" || words[1] == "1"))) {
+                t.solve = true;
+            } else if (count == 2 && (words[1] == "off" || words[1] == "0")) {
+                t.solve = false;
             } else if (t.bad++ == 0) {
                 t.firstBad = line;
             }
@@ -658,7 +672,8 @@ inline LayerInfo Info(int layer) {
         case kJin:
             return {Support::Separated,
                     "the game's own time dilation on Jin (+0x9A9080), 1/scale, renewed each "
-                    "second; his travel (the move's step +0x93FBE5 x1/scale x the momentum) and "
+                    "second; his moves' own time in the move solve (+0x6A17A4, \"solve\"), else "
+                    "his travel stretched (the move's step +0x93FBE5 x1/scale x the momentum) and "
                     "his cloth's step (+0x57E100) too"};
         case kWind:
             return {Support::Separated,
