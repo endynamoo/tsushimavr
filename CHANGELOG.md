@@ -6,6 +6,63 @@ has releases.
 
 ## [Unreleased]
 
+### v0.1.429: The Bloody Bug Fixing Update (2026-12-07)
+
+A full morning of headset testing, with many fixes and new systems built alongside it. **Expect 2 to 3 more releases today** as the rest of the fixes land.
+
+This changelog comes straight from our running test sheet, in three parts: what's confirmed in the headset, what's in this build but still waiting for a headset test, and the known issues we're working on.
+
+#### ✅ Done (confirmed in the headset)
+- **Fundamental combat is complete.** Enemies block, sidestep and parry you, and defend after real hits. Damage follows how hard you swing.
+- **Weapon physics is complete.** Thrown and dropped weapons bounce off stone and thud into dirt, stick in trees, and roll down slopes. A throw carries your hand's force and spin.
+- **The L3 katana hilt slide-up** works. It now belongs to the katana itself, so new skills can't break it.
+- **Still confirmed from earlier:**
+  - Parry (one or two hands, more forgiving), defence and crouch.
+  - The scabbard sheathe and Mushin's left-grip start.
+  - Real hits, blocks, sparks, the clash, and the sword draw, drop and force pull.
+  - The kunai.
+
+#### 🧪 New in this build (built and self-tested, not yet tried in the headset)
+- **A new weapon system.** Every weapon now shares one set of rules:
+  - **Force pull** aims where your fingers point, for every weapon and both hands. The left hand can now pull the katana, and the tanto no longer takes every pull first.
+  - **Grips** follow one rule for both hands. A force-pulled weapon comes back in the grip you last used.
+  - **Two-handing** works for any weapon your hands fit on, the tanto included, whichever hand grabbed first.
+  - **Sheathing** the katana works while it's in your hand, with or without the grip pressed.
+  - **Tossing** a weapon between hands uses your hand's real speed and spin, and a catch keeps its momentum. No more floating.
+  - **The tanto** no longer sheathes itself when you block or parry with it.
+- **Mushin:**
+  - Movement grips the ground. No more ice skating: you stop within about half a metre and turn without drift.
+  - Resting your hand on the hilt while running never draws the sword.
+  - The first dash reaches up to 20 m. After each strike you get about a second to settle, then the next dash goes to the enemy you're looking at. Groups are handled.
+  - Mushin and standoff kills now dismember, gash and bleed.
+  - The wind is toned down a little.
+- **Iai Flash, reworked:** a fast draw now triggers the game's own perfect-parry counter slash at normal speed. The old dash is gone.
+- **Chi-Homura:**
+  - It starts with the katana sheathed: hand on the scabbard and the hilt, then R3. A floating scabbard is fine.
+  - It no longer ends early.
+  - It has a tool to find the right fire effect.
+- **"Entered combat" effect:** a quick 300 ms dark-red edge pulse when a fight starts, made for VR.
+- **Horse:**
+  - Room scale in the saddle: your head's lead stays in a saddle-sized box, and it resets when you mount or dismount. This stops Jin sliding after you get off.
+  - A rein probe, the first step to putting the reins in your hands.
+- **Legends enemies in single player (off by default, experimental):** some normal enemies become their Oni versions. Turn it on with `legends_enemies.txt`.
+
+#### 🛠️ Known issues (being worked on now)
+- Blocks against spearmen can still leak damage, and parrying spears is too hard.
+- Dismemberment rarely triggers, because a killing swing usually becomes the game's finisher.
+- The red hit flash bleeds into the HUD a moment later.
+- Flowers and grass pop in while you run through fields.
+- Extra blood looks wrong on enemies' faces, and the sword doesn't show the extra blood yet.
+- The perfect dodge's dive slash or stab doesn't fire, because the enemy is often just out of reach.
+- Standoffs: the release should be fully yours, and the camera keeps correcting during the standoff.
+- The reins don't attach to your hands yet, and the riding controls need work.
+
+#### 🔜 Coming next
+Hand-to-hand combat with arm-guard blocks and a charged launch punch, weapons colliding with each other (even when dual-wielding), the tanto scabbard grip, a marker for dropped weapons, a seamless boot straight into the game, and real Legends Oni.
+
+As always, this is a rolling alpha. If something feels wrong, most new features have an off switch in the launcher.
+
+
 ### The session of 2026-12-06 (bouts 200 to 217), in short
 
 Newest first below. What the headset has shown so far:
