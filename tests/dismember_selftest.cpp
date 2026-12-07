@@ -525,11 +525,75 @@ void TestGame(const std::string& path) {
 
 }  // namespace
 
+// Bout 227: a killing cut that qualifies beats the game's finisher; `head_row` picks the head.
+void TestFinisherCut() {
+    RowInfo rows[2];
+    rows[0].key = 0x218BEF2E38174589ULL;
+    rows[1].key = 0x3D1DB7463D0B575CULL;
+    const Config none = Parse("power 0.8");
+    Check("head_row: none by default", none.headRow == -1);
+    Check("head_row: no row named, no head row",
+          ChooseRow(none, rows, 2, Part::Head, Side::Any, -1).index < 0);
+    const Config hr = Parse("power 0.8 head_row 1");
+    RowPick p = ChooseRow(hr, rows, 2, Part::Head, Side::Any, -1);
+    Check("head_row 1: a neck cut takes row 1", hr.headRow == 1 && p.index == 1 &&
+                                                    p.how == How::HeadRow && p.part == Part::Head);
+    Check("head_row: not for a leg", ChooseRow(hr, rows, 2, Part::Leg, Side::Any, -1).index < 0);
+    const Config named = Parse("row 218BEF2E38174589 head head_row 1");
+    p = ChooseRow(named, rows, 2, Part::Head, Side::Any, -1);
+    Check("head_row: a row named head wins", p.index == 0 && p.how == How::Table);
+    Check("head_row: out of range is ignored", Parse("head_row 40").headRow == -1);
+    Check("head_row: in equality", !(Parse("head_row 0") == Parse("head_row 1")));
+
+    Swing s;
+    s.killed = true;
+    s.power = 0.99f;
+    s.across = 70.0f;
+    s.acrossKnown = true;
+    Victim v;
+    v.rows = 2;
+    v.bloodOption = 1;
+    const Config c = Parse("power 0.8 row 218BEF2E38174589 head");
+    const RowPick head = ChooseRow(c, rows, 2, Part::Head, Side::Any, -1);
+    Check("finisher cut: a firm neck cut takes the head",
+          JudgeFinisherCut(c, s, v, Part::Head, head) == Why::Cut);
+    Swing weak = s;
+    weak.power = 0.5f;
+    Check("finisher cut: a weak cut stays the finisher",
+          JudgeFinisherCut(c, weak, v, Part::Head, head) == Why::Weak);
+    Swing thrust = s;
+    thrust.thrust = true;
+    Check("finisher cut: a thrust stays the finisher",
+          JudgeFinisherCut(c, thrust, v, Part::Head, head) == Why::Thrust);
+    Swing along = s;
+    along.across = 20.0f;
+    Check("finisher cut: along the neck stays the finisher",
+          JudgeFinisherCut(c, along, v, Part::Head, head) == Why::Along);
+    const RowPick body = ChooseRow(c, rows, 2, Part::Body, Side::Any, -1);
+    Check("finisher cut: the body has no row", JudgeFinisherCut(c, s, v, Part::Body, body) ==
+                                                   Why::NoRow);
+    RowPick learned;
+    learned.index = 1;
+    learned.how = How::Collider;
+    learned.part = Part::Body;
+    Check("finisher cut: a learned row on the body is no limb",
+          JudgeFinisherCut(c, s, v, Part::Body, learned) == Why::NotLimb);
+    Victim off = v;
+    off.bloodOption = 0;
+    Check("finisher cut: the Blood option off stays the finisher",
+          JudgeFinisherCut(c, s, off, Part::Head, head) == Why::BloodOff);
+    const Config noHead = Parse("power 0.8 row 218BEF2E38174589 head parts arms legs");
+    Check("finisher cut: the head not in parts",
+          JudgeFinisherCut(noHead, s, v, Part::Head, head) == Why::PartOff);
+    Check("finisher cut: the reason has words", std::strlen(WhyText(Why::NotLimb)) > 10);
+}
+
 int main(int argc, char** argv) {
     TestParse();
     TestGeometry();
     TestDecision();
     TestRows();
+    TestFinisherCut();
     TestPush();
     TestLocate();
     std::string exe = argc > 1 ? argv[1] : "";

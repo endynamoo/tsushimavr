@@ -2179,6 +2179,10 @@ bool MeetProp(uintptr_t jin, uintptr_t prop, int type, const groundray::BladeHit
 // after Kage-Kubi's state.
 void ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float before,
                  const float* hilt, const float* tip, const char* via, bool animal, bool horse);
+// The same hit as the dismemberment sees it (ToDismember, and before the finisher: bout 227).
+dismember::Blow BlowOf(const Hit& hit, bool thrust, float speed, bool killed, float before,
+                       const float* hilt, const float* tip, const char* via, bool animal,
+                       bool horse);
 
 // Something is in the blade's way at `point`. True if it was a hit. `hilt` is where the
 // drawn blade starts: it reaches further than that blade, but not through walls.
@@ -2753,6 +2757,33 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
                   tanto::AllowsGameMove(g_trackTanto) &&
                   gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
                                    thrust, guardBroken, gameKills, &kind, suffering);
+    // Bout 227: every killing swing became the game's finisher, so the cut never had the kill
+    // and nobody lost a head. A killing cut that takes a part off (DismemberGame.h Qualifies:
+    // not a thrust, power and angle as dismember.txt sets them, the neck or a limb, a row for
+    // it, his state) kills by the player's own hit instead, at once, and the cut follows his
+    // death (ToDismember below). Every other kill stays the game's finisher.
+    if (chosen && kind == gamemove::Kind::Finisher && !counter && !suffering && kills) {
+        Hit cut = hit;
+        cut.amount = std::fmax(hit.amount, g_before + 1.0f);  // the cut itself kills him
+        char why[640];
+        const bool cutOff =
+            dismember::Qualifies(BlowOf(cut, thrust, landed.speed, true, g_before, hilt, tip,
+                                        "a real hit", false, false),
+                                 why, sizeof(why));
+        Log("finisher: swing %u would kill %llX: %s: %s", g_swingNumber,
+            static_cast<unsigned long long>(target), why,
+            cutOff ? "the player's own killing cut, NO finisher" : "X for the game's finisher");
+        if (cutOff) {
+            chosen = false;
+            if (cut.amount > hit.amount) {
+                Log("damage: swing %u's cut kills by itself: %.1f raised to %.1f (%.2f health)",
+                    g_swingNumber, hit.amount, cut.amount, g_before);
+            }
+            hit.amount = cut.amount;
+            landed.amount = cut.amount;
+            landed.killed = true;
+        }
+    }
     // X while LB is down does nothing: the game keeps Jin in his guard (GameMove.h; 14 of
     // the 15 finishers that missed in bouts 13 to 22). Then the player's own hit, at once.
     const bool lbDown = input::LeftShoulderDown();
@@ -3572,6 +3603,16 @@ float g_kageHealthAtArrival = 0.0f;  // the stab's window: his health as Jin arr
 // own head cut (KageHead) stays. `hilt` and `tip` null: the blade as last fed.
 void ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float before,
                  const float* hilt, const float* tip, const char* via, bool animal, bool horse) {
+    const dismember::Blow b =
+        BlowOf(hit, thrust, speed, killed, before, hilt, tip, via, animal, horse);
+    dismember::NoteHit(b);
+    gash::NoteHit(b);  // gash.txt: blood spots along the cut (Gash.h)
+    deathprobe::NoteHit(b, speed);  // death_probe.txt: the hit, for a death that follows
+}
+
+dismember::Blow BlowOf(const Hit& hit, bool thrust, float speed, bool killed, float before,
+                       const float* hilt, const float* tip, const char* via, bool animal,
+                       bool horse) {
     dismember::Blow b;
     b.target = hit.target;
     b.jin = g_jin.load(std::memory_order_relaxed);
@@ -3610,9 +3651,7 @@ void ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float be
     b.horse = horse;
     b.kageKubi = g_kage.target() == hit.target && g_kage.step() != kagekubi::Step::Off &&
                  g_kage.step() != kagekubi::Step::Done;
-    dismember::NoteHit(b);
-    gash::NoteHit(b);  // gash.txt: blood spots along the cut (Gash.h)
-    deathprobe::NoteHit(b, speed);  // death_probe.txt: the hit, for a death that follows
+    return b;
 }
 
 // His death after the cut: dead (life state 3), or out of health and not downed. Downed (life

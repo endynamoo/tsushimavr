@@ -398,6 +398,51 @@ struct Pending {
 };
 Pending g_pending[8];
 
+// What the blow struck (NoteHit, Qualifies): the collider's entry, his rig, the part (the bone
+// the blade met on Jin's rig, else by height, DamagePower.h's lines) and the angle across it.
+struct Struck {
+    int32_t entries = 0;
+    int32_t joints = 0;
+    uintptr_t hashes = 0;
+    bool rig = false;
+    int bone = -1;
+};
+
+void Prepare(const Blow& blow, const Rows& rows, bool read, Pending* out, Struck* st) {
+    Pending& p = *out;
+    p = Pending();
+    p.blow = blow;
+    p.collider = ColliderIndex(blow.target, blow.collider, &st->entries);
+    const uintptr_t rigDef = rows.groups ? rows.groupDef : rows.def;
+    st->rig = read && Rig(rigDef, &st->joints, &st->hashes);
+    const bool jins = st->rig && SharesJinsRig(blow.jin, rigDef);
+    const int32_t joints = st->joints;
+    float boneD = NAN, along = 0.0f;
+    const int bone = jins ? PickBone(
+                                blow.at,
+                                [&](int j, float out[3]) {
+                                    return JointPlace(blow.target, joints, j, out);
+                                },
+                                &boneD, &along)
+                          : -1;
+    float axis[3] = {0.0f, 0.0f, 1.0f};  // upright, without a bone
+    if (bone >= 0) {
+        p.part = kBones[bone].part;
+        p.side = kBones[bone].side;
+        p.bone = kBones[bone].name;
+        float a[3], z[3];
+        if (JointPlace(blow.target, joints, kBones[bone].from, a) &&
+            JointPlace(blow.target, joints, kBones[bone].to, z)) {
+            for (int k = 0; k < 3; ++k) axis[k] = z[k] - a[k];
+        }
+        p.joint = along < 0.5f ? kBones[bone].from : kBones[bone].to;
+    } else {
+        p.part = PartAtHeight(blow.height);
+    }
+    p.across = AcrossDegrees(axis, blow.blade, blow.move, &p.acrossKnown);
+    st->bone = bone;
+}
+
 uintptr_t g_cut[32] = {};  // targets cut already
 int g_cutNext = 0;
 uint64_t g_pieces[32] = {};  // when each piece was made
@@ -502,11 +547,8 @@ void NotCut(const Pending& p, Why why, const char* more = "") {
         WhyText(why), more);
 }
 
-void Cut(Pending& p, uint64_t now) {
-    const Config c = Current();
-    const Blow& b = p.blow;
-    Rows rows;
-    const bool read = ReadRows(b.target, &rows);
+// Who he is and the game's state, for JudgeVictim; `slot` the first free one, or -1.
+Victim VictimOf(const Blow& b, const Rows& rows, bool read, uint64_t now, int* slot) {
     Victim v;
     v.jin = b.target == b.jin;
     v.ally = b.ally;
@@ -517,11 +559,11 @@ void Cut(Pending& p, uint64_t now) {
     uintptr_t slots[kSlots] = {1, 1, 1};
     Read(b.target + kSlotsAt, slots, sizeof(slots));
     v.freeSlots = 0;
-    int slot = -1;
+    *slot = -1;
     for (int k = 0; k < kSlots; ++k) {
         if (slots[k] == 0) {
             ++v.freeSlots;
-            if (slot < 0) slot = k;
+            if (*slot < 0) *slot = k;
         }
     }
     v.alreadyCut = WasCut(b.target);
@@ -529,6 +571,30 @@ void Cut(Pending& p, uint64_t now) {
     v.bloodOption = BloodOption();
     v.codeFound = g_found.cut();
     v.faulted = g_faulted;
+    return v;
+}
+
+// His rows as a list for the log: "0:218BEF2E38174589(kind 538, 0 ranges) ...".
+void RowList(const Rows& rows, char* list, size_t size) {
+    size_t used = 0;
+    list[0] = '\0';
+    for (int i = 0; i < rows.count && used + 64 < size; ++i) {
+        const int n = std::snprintf(list + used, size - used, "%s%d:%016llX(kind %d, %d range%s)",
+                                    i ? " " : "", i,
+                                    static_cast<unsigned long long>(rows.row[i].key),
+                                    rows.row[i].pieceKind, rows.row[i].info.ranges,
+                                    rows.row[i].info.ranges == 1 ? "" : "s");
+        used += n > 0 ? static_cast<size_t>(n) : 0;
+    }
+}
+
+void Cut(Pending& p, uint64_t now) {
+    const Config c = Current();
+    const Blow& b = p.blow;
+    Rows rows;
+    const bool read = ReadRows(b.target, &rows);
+    int slot = -1;
+    const Victim v = VictimOf(b, rows, read, now, &slot);
     if (const Why why = JudgeVictim(c, v); why != Why::Cut) {
         NotCut(p, why);
         return;
@@ -537,17 +603,11 @@ void Cut(Pending& p, uint64_t now) {
     for (int i = 0; i < rows.count; ++i) infos[i] = rows.row[i].info;
     const RowPick pick = ChooseRow(c, infos, rows.count, p.part, p.side, p.collider);
     if (pick.index < 0) {
-        char list[400] = "";
-        size_t used = 0;
-        for (int i = 0; i < rows.count && used < sizeof(list) - 64; ++i) {
-            const int n = std::snprintf(list + used, sizeof(list) - used, "%s%016llX(%d range%s)",
-                                        i ? " " : "", static_cast<unsigned long long>(rows.row[i].key),
-                                        rows.row[i].info.ranges,
-                                        rows.row[i].info.ranges == 1 ? "" : "s");
-            used += n > 0 ? static_cast<size_t>(n) : 0;
-        }
-        char more[480];
-        std::snprintf(more, sizeof(more), " (collider %d; his rows %s; `row <hex> <part>` names one)",
+        char list[400];
+        RowList(rows, list, sizeof(list));
+        char more[520];
+        std::snprintf(more, sizeof(more),
+                      " (collider %d; his rows %s; `row <hex> <part>` or `head_row <i>` names one)",
                       p.collider, list);
         NotCut(p, Why::NoRow, more);
         return;
@@ -644,10 +704,16 @@ void Cut(Pending& p, uint64_t now) {
     char partName[40];
     std::snprintf(partName, sizeof(partName), "%s%s", SideName(pick.side), PartName(part));
     for (char* ch = partName; *ch; ++ch) *ch = static_cast<char>(std::toupper(*ch));
-    Log("%s: %llX %s cut by swing %u (%s; power %.2f, %s%s%s): row %d %016llX (%s) slot %d, %s; %s",
+    char list[400];
+    RowList(rows, list, sizeof(list));
+    Log("%s: %llX %s cut by swing %u (%s; power %.2f, %s%s%s; struck %s%s %s at %.0f cm): row %d "
+        "%016llX, piece kind %d (%s) slot %d, %s; %s; his rows %s. If what fell is not his %s, "
+        "name the row in dismember.txt (`row %016llX <part>`)",
         kName, static_cast<unsigned long long>(b.target), partName, b.swing, b.via, b.power, across,
-        p.bone ? ", the " : "", p.bone ? p.bone : "", pick.index,
-        static_cast<unsigned long long>(row.key), HowName(pick.how), slot, pushed, blood);
+        p.bone ? ", the " : "", p.bone ? p.bone : "", SideName(p.side), PartName(p.part),
+        p.bone ? "(bone)" : "(by height)", b.height, pick.index,
+        static_cast<unsigned long long>(row.key), row.pieceKind, HowName(pick.how), slot, pushed,
+        blood, list, PartName(part), static_cast<unsigned long long>(row.key));
 }
 
 }  // namespace
@@ -729,40 +795,14 @@ void NoteHit(const Blow& blow) {
     }
     Rows rows;
     const bool read = ReadRows(blow.target, &rows);
-    int32_t entries = 0;
-    const int collider = ColliderIndex(blow.target, blow.collider, &entries);
-    const uintptr_t rigDef = rows.groups ? rows.groupDef : rows.def;
-    int32_t joints = 0;
-    uintptr_t hashes = 0;
-    const bool rig = read && Rig(rigDef, &joints, &hashes);
-    const bool jins = rig && SharesJinsRig(blow.jin, rigDef);
-    // The part: the bone the blade met on Jin's rig, else by height (DamagePower.h's lines).
     Pending p;
-    p.blow = blow;
-    p.collider = collider;
-    float boneD = NAN, along = 0.0f;
-    const int bone = jins ? PickBone(
-                                blow.at,
-                                [&](int j, float out[3]) {
-                                    return JointPlace(blow.target, joints, j, out);
-                                },
-                                &boneD, &along)
-                          : -1;
-    float axis[3] = {0.0f, 0.0f, 1.0f};  // upright, without a bone
-    if (bone >= 0) {
-        p.part = kBones[bone].part;
-        p.side = kBones[bone].side;
-        p.bone = kBones[bone].name;
-        float a[3], z[3];
-        if (JointPlace(blow.target, joints, kBones[bone].from, a) &&
-            JointPlace(blow.target, joints, kBones[bone].to, z)) {
-            for (int k = 0; k < 3; ++k) axis[k] = z[k] - a[k];
-        }
-        p.joint = along < 0.5f ? kBones[bone].from : kBones[bone].to;
-    } else {
-        p.part = PartAtHeight(blow.height);
-    }
-    p.across = AcrossDegrees(axis, blow.blade, blow.move, &p.acrossKnown);
+    Struck st;
+    Prepare(blow, rows, read, &p, &st);
+    const int collider = p.collider;
+    const int32_t entries = st.entries, joints = st.joints;
+    const uintptr_t hashes = st.hashes;
+    const bool rig = st.rig;
+    const int bone = st.bone;
     if (c.probe && read) {
         ProbeClass(blow.target, blow.jin, rows);
         float jointD = NAN;
@@ -811,6 +851,58 @@ void NoteHit(const Blow& blow) {
         }
     }
     g_pending[0] = p;  // the oldest goes
+}
+
+bool Qualifies(const Blow& blow, char* text, size_t size) {
+    const auto say = [&](const char* line) {
+        if (text && size) std::snprintf(text, size, "%s", line);
+    };
+    if (!g_installed.load(std::memory_order_acquire) || !blow.target) {
+        say("the game's dismemberment code is not in");
+        return false;
+    }
+    const Config c = Current();
+    Rows rows;
+    const bool read = ReadRows(blow.target, &rows);
+    Pending p;
+    Struck st;
+    Prepare(blow, rows, read, &p, &st);
+    Swing s;
+    s.killed = blow.killed;
+    s.thrust = blow.thrust;
+    s.power = blow.power;
+    s.across = p.across;
+    s.acrossKnown = p.acrossKnown;
+    int slot = -1;
+    const Victim v = VictimOf(blow, rows, read, GetTickCount64(), &slot);
+    RowInfo infos[kMostRows];
+    for (int i = 0; i < rows.count; ++i) infos[i] = rows.row[i].info;
+    const RowPick pick = ChooseRow(c, infos, rows.count, p.part, p.side, p.collider);
+    const Why why = JudgeFinisherCut(c, s, v, p.part, pick);
+    char list[400];
+    RowList(rows, list, sizeof(list));
+    const Part part = pick.part != Part::None && pick.part != Part::Body ? pick.part : p.part;
+    if (text && size) {
+        if (why == Why::Cut) {
+            std::snprintf(text, size,
+                          "the cut takes his %s%s off (struck %s%s%s%s at %.0f cm, %s; power %.2f, "
+                          "across %.0f deg): row %d %016llX, piece kind %d (%s)",
+                          SideName(pick.side), PartName(part), SideName(p.side), PartName(p.part),
+                          p.bone ? " at the " : "", p.bone ? p.bone : "", blow.height,
+                          p.bone ? "bone" : "by height", blow.power, p.across, pick.index,
+                          static_cast<unsigned long long>(rows.row[pick.index].key),
+                          rows.row[pick.index].pieceKind, HowName(pick.how));
+        } else {
+            std::snprintf(text, size,
+                          "no cut: %s (struck %s%s%s%s at %.0f cm, %s; power %.2f, across %.0f "
+                          "deg%s; his rows %s)",
+                          WhyText(why), SideName(p.side), PartName(p.part), p.bone ? " at the " : "",
+                          p.bone ? p.bone : "", blow.height, p.bone ? "bone" : "by height",
+                          blow.power, p.across, p.acrossKnown ? "" : ", not known",
+                          read ? list : "not read");
+        }
+    }
+    return why == Why::Cut;
 }
 
 void Step(uint64_t now) {
