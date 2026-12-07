@@ -4271,6 +4271,158 @@ float StopSwordAtBody(uintptr_t joints, const float* chest, const nativespine::T
     return stopper.touching() ? touchbuzz::Strength(-stopper.pushed()) : 0.0f;
 }
 
+// The weapon system's collision layer (WeaponCollide.h, docs/WEAPON-SYSTEM.md): with a weapon
+// in each hand, the two meet and stop each on its own side. Once an image in PoseJinArms,
+// before the arms: each weapon from the player's hand (Jin's model space), the pair's push for
+// each (stopBlade moves the hand that holds it, before Jin's and the world's stops), and at a
+// clash its sparks (sparks.txt), the clash in both controllers and a recoil for each weapon
+// (recoil.txt). Index 0 the katana, 1 the tanto (kKatanaSlot, kTantoSlot).
+struct WeaponPairNow {
+    bool on[2] = {};                 // a push or a recoil for this weapon
+    bladetouch::Correction fix[2];   // the pair's push, round the player's hand point
+    bladetouch::Correction kick[2];  // the clash's recoil, after it
+    float pivot[2][3] = {};          // the player's hand point on it
+    float buzz[2] = {};              // held against the other: the contact buzz
+    bool touching = false;
+};
+
+// `held`: a weapon in each hand; `why`: null when they may stop, or why not (they glide back).
+// `sides` the hands, `specs` the weapons (HeldBlade.h), `hands` how many hands on each.
+WeaponPairNow CollideWeapons(const float world[16], const nativearms::HandTarget players[2],
+                             const bool valid[2], const int sides[2],
+                             const heldblade::Spec specs[2], const float hands[2], bool held,
+                             const char* why) {
+    static std::mutex mutex;
+    static weaponcollide::Pair pair;
+    static recoil::Recoil kicks[2];
+    static weaponcollide::Gate gate(250);
+    static weaponcollide::Gate throughGate(1000);
+    static LARGE_INTEGER last{};
+    static uint64_t heldTick = 0;
+    static float most = 0.0f;
+    static const char* whyWas = "";
+    static unsigned bursts = 0;
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    last = time;
+    const uint64_t now = GetTickCount64();
+    WeaponPairNow out;
+    const char* names[2] = {heldblade::KindName(specs[0].kind), heldblade::KindName(specs[1].kind)};
+    float frames[2][16]{};
+    weaponcollide::Shape shapes[2];
+    bool known = held;
+    const float radius = g_swordCurve.load(std::memory_order_relaxed);
+    const float level = g_swordLevel.load(std::memory_order_relaxed);
+    for (int w = 0; w < 2; ++w) {
+        float hand[16];
+        known = known && sides[w] >= 0 && sides[w] < 2 && valid[sides[w]] &&
+                dualwield::HandJoint(sides[w], players[sides[w]], hand) &&
+                heldblade::FromHand(specs[w], hand, frames[w]);
+        shapes[w] = weaponcollide::ShapeOf(specs[w]);
+        if (specs[w].curved) {
+            for (int i = 0; i < weaponcollide::kPoints; ++i) {
+                shapes[w].local[i][1] = nativedraw::CurveY(shapes[w].local[i][2], radius, level);
+            }
+            shapes[w].hand[1] = nativedraw::CurveY(shapes[w].hand[2], radius, level);
+        }
+    }
+    const char* reason = !held ? "not one in each hand" : !known ? "a hand not known" : why ? why : "";
+    if (std::strcmp(reason, whyWas) != 0) {
+        Log("collide: %s x %s: %s%s", names[0], names[1], *reason ? "off, " : "ON", reason);
+        whyWas = reason;
+    }
+    if (!known) {
+        pair.Reset();
+        kicks[0] = kicks[1] = recoil::Recoil();
+        return out;
+    }
+    const weaponcollide::Result r =
+        pair.Update(frames[0], shapes[0], hands[0], frames[1], shapes[1], hands[1], why == nullptr,
+                    dt, g_swordTurnLength.load(std::memory_order_relaxed));
+    out.touching = r.touching;
+    for (int w = 0; w < 2; ++w) {
+        out.on[w] = true;
+        out.fix[w] = r.fix[w];
+        std::memcpy(out.pivot[w], r.pivot[w], sizeof(out.pivot[w]));
+        out.buzz[w] = r.touching ? touchbuzz::Strength(-r.push) : 0.0f;
+    }
+    const bool clash = r.event == weaponcollide::Event::Clash;
+    if (clash) {
+        // Sparks where they met, as hard as they came together (ContactSparks.h's burst).
+        if (blockhit::ContactSparks()) {
+            sparks::Burst burst;
+            nativedraw::ToModel(r.at, world, burst.at);
+            for (int k = 0; k < 3; ++k) {
+                float way = 0.0f;
+                for (int row = 0; row < 3; ++row) {
+                    way += r.n[row] * world[row * 4 + k];
+                }
+                burst.away[k] = way + (k == 2 ? 0.6f : 0.0f);
+            }
+            const float hard = (r.speed - weaponcollide::kClash) / (600.0f - weaponcollide::kClash);
+            burst.power = 0.35f + 0.65f * std::fmax(0.0f, std::fmin(1.0f, hard));
+            burst.seed = 0x9E3779B9u * ++bursts;
+            burst.size = 1.0f;  // a clash's (SparkMath.h)
+            blockhit::Contact(&burst, 3, false);  // SolidMetal: steel on steel
+        }
+        // The clash in both controllers (Clash.h), as heavy as they came together.
+        xr::Clash(blade::Guard::Block, true,
+                  std::fmax(0.5f, std::fmin(1.5f, r.speed / 400.0f)));
+        // A recoil for each (Recoil.h): the lighter one, and the one in one hand, more.
+        float strength = 1.0f, settle = recoil::kSettle;
+        if (blockhit::RecoilOn(&strength, &settle)) {
+            const float m[2] = {shapes[0].mass * (hands[0] > 1.0f ? weaponcollide::kBothHands : 1.0f),
+                                shapes[1].mass * (hands[1] > 1.0f ? weaponcollide::kBothHands : 1.0f)};
+            for (int w = 0; w < 2; ++w) {
+                recoil::Hit hit;
+                hit.guard = blade::Guard::Block;
+                hit.twoHands = hands[w] > 1.0f;
+                hit.weapon = recoil::Weapon::Sword;
+                hit.speed = r.speed;
+                hit.lever = w == 0 ? r.along : recoil::LeverOf(frames[1], shapes[1].hand[2], r.at);
+                const float share = 2.0f * m[1 - w] / (m[0] + m[1]);
+                const recoil::Kick kick = recoil::Plan(hit, strength * share, settle);
+                const float push[3] = {w == 0 ? r.n[0] : -r.n[0], w == 0 ? r.n[1] : -r.n[1],
+                                       w == 0 ? r.n[2] : -r.n[2]};
+                kicks[w].Push(frames[w] + 8, push, kick);
+            }
+        }
+    }
+    for (int w = 0; w < 2; ++w) {
+        float turn[3], shift[3];
+        if (kicks[w].Update(dt, turn, shift)) {
+            std::memcpy(out.kick[w].turn, turn, sizeof(turn));
+            std::memcpy(out.kick[w].move, shift, sizeof(shift));
+        }
+    }
+    // The log: each new contact (at most one in 250 ms), and once a second while held apart.
+    char text[192];
+    if ((clash || r.event == weaponcollide::Event::Touch) && gate.Allow(now)) {
+        weaponcollide::Format(text, sizeof(text), names[0], names[1], r.along, r.push, clash);
+        Log("%s (%.0f cm/s together)", text, r.speed);
+        heldTick = now;
+        most = 0.0f;
+    } else if (r.event == weaponcollide::Event::Through && throughGate.Allow(now)) {
+        Log("collide: %s x %s: let through, a push of more than %.0f cm (or %.0f deg) to keep "
+            "them apart; they stop again once apart",
+            names[0], names[1], weaponcollide::kMost, weaponcollide::kMostTurn * 57.2957795f);
+    }
+    if (r.touching) {
+        most = std::fmax(most, r.push);
+        if (now - heldTick >= 1000) {
+            weaponcollide::Format(text, sizeof(text), names[0], names[1], r.along, most, false);
+            Log("%s (held against each other; %u lines held back)", text, gate.TakeHeld());
+            heldTick = now;
+            most = 0.0f;
+        }
+    }
+    return out;
+}
+
 // The stronger of the two, without small steps.
 void FeelTouch(int side, float self, float surface) {
     static std::mutex mutex;
@@ -8346,10 +8498,44 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     // right hand that holds it is turned and moved, and the blade, placed from it, goes too).
     // Not in the game's finishers and counters, climbs and rolls (it has his body then), and
     // not while it is pulled to the hand or about to go in its scabbard or sheath.
+    // The two held weapons meet (WeaponCollide.h): their pushes, for stopBlade.
+    WeaponPairNow pairNow;
+    {
+        const int sides[2] = {katanaSide, tantoSide};
+        const heldblade::Spec specs[2] = {KatanaSpec(), tantoBlade};
+        const float hands[2] = {1.0f + two[kKatanaSlot].weight, 1.0f + two[kTantoSlot].weight};
+        bool pulled = false;
+        {
+            std::lock_guard lock(g_bladeMutex);
+            pulled = g_forcePull.active();
+        }
+        const char* why = realhit::Finishing()                    ? "a finisher"
+                          : control < 1.0f || leftControl < 1.0f ? "the game has his arms"
+                          : realhit::JinIsDead()                  ? "Jin is dead"
+                          : HeroInFinisher()                      ? "one of the game's moves"
+                          : pulled                                ? "pulled to the hand"
+                          : draw.nearMouth || tantoMouth          ? "at a sheath"
+                                                                  : nullptr;
+        pairNow = CollideWeapons(world, players, frame.valid, sides, specs, hands,
+                                 secondSide >= 0, why);
+    }
     const auto stopBlade = [&](int side, bool held, const heldblade::Spec& blade,
                                nativearms::HandTarget* target) -> float {
         const bool isTanto = blade.kind == heldblade::Kind::Tanto;
         const int slot = isTanto ? kTantoSlot : kKatanaSlot;
+        // The other held weapon first (WeaponCollide.h), then the clash's recoil: Jin and the
+        // world stop it from there.
+        float pairBuzz = 0.0f;
+        if (held && pairNow.on[slot]) {
+            const float* pivot = pairNow.pivot[slot];
+            swordbody::MoveHand(pairNow.fix[slot], pivot, target->wrist, target->fingers,
+                                target->thumb);
+            float moved[3];
+            bladetouch::Place(pairNow.fix[slot], pivot, pivot, moved);
+            swordbody::MoveHand(pairNow.kick[slot], moved, target->wrist, target->fingers,
+                                target->thumb);
+            pairBuzz = pairNow.buzz[slot];
+        }
         bool pulled = false;
         {
             std::lock_guard lock(g_bladeMutex);
@@ -8381,7 +8567,11 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                     : StopSwordAtBody<kKatanaSlot>(joints, chest, torso, scabbard, held, bodyWhy,
                                                    !gameMove, blade, sheathPath, sheaths, support,
                                                    target);
-        return std::fmax(TouchSword(world, held, why, blade, slot, target), bodyBuzz);
+        const float touchBuzz = TouchSword(world, held, why, blade, slot, target);
+        if (held && pairNow.touching) {
+            g_swordTouching[slot].store(true, std::memory_order_relaxed);  // no trailing into it
+        }
+        return std::fmax(std::fmax(touchBuzz, bodyBuzz), pairBuzz);
     };
     for (int side = 0; side < 2; ++side) {
         if (!frame.valid[side]) {
