@@ -7,6 +7,7 @@
 #include <limits>
 
 #include "game/BladeBlock.h"
+#include "game/PoleParry.h"
 #include "game/SlowMotion.h"
 #include "game/Clash.h"
 #include "game/EnemyGuard.h"
@@ -573,6 +574,50 @@ void TestMetHolds() {
     Check("dodge: nor a parry", !PressCounts(Guard::Soft, 0.2, true, true));
 }
 
+// Bout 227: a still blade across a thrust's line is a parry; a small flick into the shaft a
+// perfect one; along with the thrust only a block.
+void TestPoleParry() {
+    const PoleParry p;
+    const float still[3] = {0.0f, 0.0f, 0.0f};
+    const float thrust[3] = {0.0f, 700.0f, 0.0f};    // along the shaft, toward Jin
+    const float across[3] = {500.0f, 0.0f, 0.0f};    // a flick across the shaft
+    const float along[3] = {0.0f, 500.0f, 0.0f};     // the blade going with the thrust
+    Check("pole: a still guard across the line is a soft parry",
+          ClassifyPoleThrust(30.0f, 0.0f, 0.0f, still, thrust, p) == Guard::Soft &&
+              ClassifyPoleThrust(44.0f, 50.0f, 2.0f, still, thrust, p) == Guard::Soft);
+    Check("pole: a small flick into the shaft is a perfect parry",
+          ClassifyPoleThrust(20.0f, 480.0f, 10.0f, across, thrust, p) == Guard::Perfect);
+    Check("pole: the same flick for a sword's grade is only a block",
+          ClassifySwing(20.0f, 480.0f, false, kSoftSwing, kPerfectSwing, 10.0f) == Guard::Block);
+    Check("pole: a flick along with the thrust is no perfect parry",
+          ClassifyPoleThrust(20.0f, 480.0f, 10.0f, along, thrust, p) == Guard::Soft);
+    Check("pole: wider than a sword's 45 degrees still meets it",
+          ClassifyPoleThrust(48.0f, 0.0f, 0.0f, still, thrust, p) == Guard::Block &&
+              ClassifyPoleThrust(55.0f, 0.0f, 0.0f, still, thrust, p) == Guard::None);
+    Check("pole: not a number meets nothing",
+          ClassifyPoleThrust(kNan, 0.0f, 0.0f, still, thrust, p) == Guard::None);
+    PoleParry off = ParsePoleParry("still 0\n");
+    Check("pole: still 0 makes a still guard a block",
+          ClassifyPoleThrust(30.0f, 0.0f, 0.0f, still, thrust, off) == Guard::Block);
+    Check("pole: a swing into it is still soft with still 0",
+          ClassifyPoleThrust(30.0f, 600.0f, 2.0f, across, thrust, off) == Guard::Soft);
+    Check("pole: LB at contact for a parry, early for a block",
+          Near(PoleLead(Guard::Soft, p, 1.2f), 0.20f) && Near(PoleLead(Guard::Perfect, p, 1.2f), 0.12f) &&
+              Near(PoleLead(Guard::Block, p, 1.2f), 1.2f));
+    const PoleParry read = ParsePoleParry(
+        "# poles\nacross = 40\nPERFECT_SWING: 300\nperfect_turn 5\nreach 1.5\nsoft_lead 0.15\n"
+        "perfect_lead 0.08\nblock_off 99\nbogus 3\n");
+    Check("pole: the file's numbers", Near(read.across, 40.0f) && Near(read.perfectSwing, 300.0f) &&
+                                          Near(read.perfectTurn, 5.0f) && Near(read.reach, 1.5f) &&
+                                          Near(read.softLead, 0.15f) &&
+                                          Near(read.perfectLead, 0.08f) && Near(read.blockOff, 70.0f));
+    const PoleParry empty = ParsePoleParry("");
+    Check("pole: no file, the defaults", SamePoleParry(empty, p) && Near(p.reach, 1.30f) &&
+                                             p.reach > kPoleReach);
+    Check("pole: thrust timing by the wider reach",
+          ThrustTiming(75.0f, 0.2f, 1.30f) && !ThrustTiming(75.0f, 0.2f));
+}
+
 void TestGuardTypes() {
     using namespace tsv::enemyguard;
     const int shields[] = {17, 18, 56};
@@ -994,6 +1039,7 @@ int main() {
     TestClash();
     TestCover();
     TestMetHolds();
+    TestPoleParry();
     TestMotionAt();
     std::printf("block: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

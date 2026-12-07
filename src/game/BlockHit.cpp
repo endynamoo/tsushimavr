@@ -21,6 +21,7 @@
 #include "game/MushinGame.h"
 #include "game/Standoff.h"
 #include "game/NativeDrop.h"
+#include "game/PoleParry.h"
 #include "game/RealHit.h"
 #include "game/Recoil.h"
 #include "xr/HeadTracking.h"
@@ -124,6 +125,13 @@ constexpr double kTooLate = 0.06;   // s: a hit this soon after the press, the g
 std::atomic<float> g_lead[3] = {0.10f, 0.25f, 1.20f};
 // parry_swing.txt: <soft> <perfect>, the swing speeds in cm/s.
 std::atomic<float> g_swing[2] = {blade::kSoftSwing, blade::kPerfectSwing};
+// pole_parry.txt (PoleParry.h): how a pole's thrust is parried.
+std::mutex g_poleLock;
+blade::PoleParry g_pole;
+blade::PoleParry Pole() {
+    std::lock_guard lock(g_poleLock);
+    return g_pole;
+}
 
 // Where the player's blade tip was just now, from its hilt, for how fast it turns. A push
 // or a thrust moves the hilt with it, so it is not a swing.
@@ -565,9 +573,9 @@ void Look(Weapon* weapon, double now) {
     weapon->recent.Add(now, blade::Cross(weapon->motion, from, tip, hilt, end, low));
 }
 
-// How far out a weapon meets the blade: a pole's thrust 15% further (BladeBlock.h).
+// How far out a weapon meets the blade: a pole's thrust further (pole_parry.txt `reach`).
 float ReachOf(const Weapon& weapon) {
-    return weapon.length > kPoleLength ? blade::kPoleReach : 1.0f;
+    return weapon.length > kPoleLength ? Pole().reach : 1.0f;
 }
 
 // The one to follow it with: its own, or the one that was not used for longest.
@@ -746,11 +754,14 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     float eta = 0.0f;
     bool closing = weapon->recent.Closing(now, &at, &eta);
     bool byPoint = false;
-    if (weapon->length > kPoleLength) {
+    const bool pole = weapon->length > kPoleLength;
+    const blade::PoleParry poleParry = Pole();
+    if (pole) {
         // A thrust: timed by its point (BladeBlock.h ThrustTiming).
         const blade::Crossing closest = weapon->recent.Nearest(now);
         const float pointEta = weapon->approach.eta();
-        if (blade::ThrustTiming(closest.distance, pointEta) && (!closing || pointEta < eta)) {
+        if (blade::ThrustTiming(closest.distance, pointEta, poleParry.reach) &&
+            (!closing || pointEta < eta)) {
             at = closest;
             eta = pointEta;
             closing = true;
@@ -767,14 +778,17 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     float swing = 0.0f;
     blade::Guard guard = blade::Guard::None;
     float mine[3] = {};
+    float turned = 0.0f;
     {
         const UseTips tips(second);
         swing = Swing(now);
+        turned = Turned(now);
         guard = blade::ClassifySwing(at.off, swing, g_twoHands && !second,
                                      g_swing[0].load(std::memory_order_relaxed),
-                                     g_swing[1].load(std::memory_order_relaxed), Turned(now));
+                                     g_swing[1].load(std::memory_order_relaxed), turned);
         MineAt(reverse, at.mine, mine);
-        guard = blade::Against(guard, mine, at.move);
+        guard = pole ? blade::ClassifyPoleThrust(at.off, swing, turned, mine, at.move, poleParry)
+                     : blade::Against(guard, mine, at.move);
     }
     if (guard == blade::Guard::None || (weapon->pressed && guard == blade::Guard::Block)) {
         return;
@@ -787,10 +801,14 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
         NoteEarly(owner, now);
         return;
     }
-    const float lead = g_lead[guard == blade::Guard::Perfect ? 0
-                              : guard == blade::Guard::Soft  ? 1
-                                                             : 2]
-                           .load(std::memory_order_relaxed);
+    float lead = g_lead[guard == blade::Guard::Perfect ? 0
+                        : guard == blade::Guard::Soft  ? 1
+                                                       : 2]
+                     .load(std::memory_order_relaxed);
+    if (pole) {
+        // A pole's parry at contact, not early (pole_parry.txt soft_lead, perfect_lead).
+        lead = blade::PoleLead(guard, poleParry, g_lead[2].load(std::memory_order_relaxed));
+    }
     const float reach = ReachOf(*weapon);
     const bool coming =
         at.distance <= kComing * reach * (lead > 0.4f ? lead / 0.4f : 1.0f) && eta <= lead;
@@ -838,13 +856,17 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
                       AttackOf(weapon->type, weapon->length, at.move));
     }
     Log("parry: LB%s for %s by %llX, %s %.0f ms into its window, %.0f ms before they meet: %s "
-        "(%.1f cm apart, %.1f deg from a right angle, swing %.0f cm/s, turned %.0f deg, %s)%s",
+        "(%.1f cm apart, %.1f deg from a right angle, swing %.0f cm/s, turned %.0f deg, %s)%s%s",
         upgrade ? " AGAIN (the block becomes a parry)" : "",
-        byPoint ? "a pole's thrust, timed by its point," : "an attack",
+        byPoint ? "a pole's thrust, timed by its point," : pole ? "a pole's attack" : "an attack",
         static_cast<unsigned long long>(owner), weapon->open ? "in" : "BEFORE",
         weapon->open ? (now - weapon->openedAt) * 1000.0 : 0.0, eta * 1000.0f,
-        blade::Name(guard), at.distance, at.off, swing, Turned(now),
-        g_twoHands ? "both hands" : "one hand", reverse ? " (reverse grip)" : "");
+        blade::Name(guard), at.distance, at.off, swing, turned,
+        g_twoHands ? "both hands" : "one hand", reverse ? " (reverse grip)" : "",
+        !pole                            ? ""
+        : guard == blade::Guard::Perfect ? " (pole: a flick into the shaft)"
+        : guard == blade::Guard::Soft    ? " (pole: the blade across its line)"
+                                         : " (pole: not across its line)");
 }
 
 // What met the blade, for Show. `at` is where the blades were nearest; if they never were,
@@ -1019,12 +1041,15 @@ bool Meets(uintptr_t request) {
         if (guard != blade::Guard::None && g_gameParry.load(std::memory_order_relaxed)) {
             const UseTips tips(second);
             const float swing = Swing(now);
+            const float turned = Turned(now);
             guard = blade::ClassifySwing(at.off, swing, g_twoHands && !second,
                                          g_swing[0].load(std::memory_order_relaxed),
-                                         g_swing[1].load(std::memory_order_relaxed), Turned(now));
+                                         g_swing[1].load(std::memory_order_relaxed), turned);
             float mine[3];
             MineAt(reverse, at.mine, mine);
-            guard = blade::Against(guard, mine, at.move);
+            guard = weapon->length > kPoleLength
+                        ? blade::ClassifyPoleThrust(at.off, swing, turned, mine, at.move, Pole())
+                        : blade::Against(guard, mine, at.move);
             Log("block: no LB in time, so the mod meets it: swing %.0f cm/s", swing);
         }
     }
@@ -1213,6 +1238,24 @@ void SetParrySwing(float soft, float perfect) {
     const bool perfectChanged = g_swing[1].exchange(perfect) != perfect;
     if (softChanged || perfectChanged) {
         Log("parry: a soft parry needs a swing of %.0f cm/s, a perfect one %.0f", soft, perfect);
+    }
+}
+
+void SetPoleParry(const blade::PoleParry& p) {
+    bool changed = false;
+    {
+        std::lock_guard lock(g_poleLock);
+        changed = !blade::SamePoleParry(g_pole, p);
+        g_pole = p;
+    }
+    if (changed) {
+        Log("parry: poles (pole_parry.txt): a still blade across the thrust's line %s (within %.0f "
+            "deg), a perfect parry by a flick of %.0f cm/s and %.0f deg (within %.0f deg), a soft "
+            "one by %.0f cm/s; a guard meets it up to %.0f deg, %.2f times further out; LB %.0f "
+            "and %.0f ms before the point meets the blade",
+            p.still ? "is a soft parry" : "is a block", p.across, p.perfectSwing, p.perfectTurn,
+            p.perfectOff, p.softSwing, p.blockOff, p.reach, p.softLead * 1000.0f,
+            p.perfectLead * 1000.0f);
     }
 }
 

@@ -269,6 +269,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"legacy_camera_hooks.txt", L"neck_offset.txt", L"no_horse_hold.txt", L"no_horse_straight.txt",
         L"no_horse_turn.txt", L"no_move_view.txt", L"no_pair_hold.txt", L"no_square.txt",
         L"no_thatch_hide.txt", L"pair_react.txt", L"parry_swing.txt", L"parry_timing.txt",
+        L"pole_parry.txt",  // a pole's thrust parried: across its line, a flick (PoleParry.h)
         L"pose_latency.txt", L"pose_test.txt", L"proj_slice1.txt", L"proj_test.txt",
         L"proxy_arms_rest.txt", L"proxy_body.txt", L"proxy_render.txt", L"react_browse.txt",
         L"bow_bend.txt", L"calibrate_now.txt", L"calibrated_this_start.txt", L"handover_early.txt", L"handover_late.txt", L"rein_bisect.txt",

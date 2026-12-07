@@ -217,7 +217,9 @@ Each returns at once while `miss_mark.txt` is off.
 - **Development switches** (`DevSwitches()` in `LauncherCore.h`): experiments and knobs that
   change how the game plays: the `camera_*`, `stereo_ipd`/`stereo_toe`, `proj_*`, `first_person*`
   and `proxy_*` files, `react_*`, `pair_react`, `aim_target`, `guard_break`, `guard_react`,
-  `guard_window_block`, `hit_kind`, `hit_tag`, `parry_timing`, `parry_swing`, `pose_latency`,
+  `guard_window_block`, `hit_kind`, `hit_tag`, `parry_timing`, `parry_swing`,
+  `pole_parry` (a pole's thrust: a still blade across its line is a soft parry, a small flick
+  into the shaft a perfect one, LB at contact; `src/game/PoleParry.h`), `pose_latency`,
   `pose_test`, `body_test`, `body_yaw`, `neck_offset`, `ride_camera`, `ride_steer`,
   `horse_call`, `horse_gaze_steer`, `riding_hide`, `no_horse_*`, `no_pair_hold`, `no_square`,
   `no_thatch_hide`, `no_move_view`, `auto_center`, `bow_grips`, `cutscene_hold`,

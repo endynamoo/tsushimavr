@@ -353,8 +353,8 @@ inline float PointToBlade(const float p[3], const float b0[3], const float b1[3]
 // landed. Its time to meet is how soon its point reaches the blade instead (Approach).
 // Whether to use the point's: its blades' lines are close enough to meet, and the point
 // is coming.
-inline bool ThrustTiming(float linesApart, float pointEta) {
-    return std::isfinite(linesApart) && linesApart <= kNear * kPoleReach && std::isfinite(pointEta) &&
+inline bool ThrustTiming(float linesApart, float pointEta, float reach = kPoleReach) {
+    return std::isfinite(linesApart) && linesApart <= kNear * reach && std::isfinite(pointEta) &&
            pointEta < Approach::kNever;
 }
 

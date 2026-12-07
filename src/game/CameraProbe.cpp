@@ -18965,6 +18965,16 @@ void ControlThread() {
             }
             blockhit::SetParrySwing(in[0], in[1]);
         }
+        // pole_parry.txt: how a pole's thrust is parried, "name value" lines (PoleParry.h);
+        // the defaults without it.
+        {
+            std::ifstream file(g_dir + L"pole_parry.txt");
+            std::string text;
+            if (file) {
+                text.assign(std::istreambuf_iterator<char>(file), {});
+            }
+            blockhit::SetPoleParry(blade::ParsePoleParry(text));
+        }
         // recoil.txt: "<strength> <return seconds>" (1 and 0.3 without them). Blocks and
         // parries push the blade and the hand by the weapon, its speed and the guard.
         {
