@@ -745,6 +745,36 @@ struct GrabPlacesSeen {
 };
 GrabPlacesSeen g_grabPlaces;
 
+// Phase 3 (grab_system.txt there): the selection goes through the core while its hover is fresh
+// (GrabShadow wrote it within 200 ms); else the old choosers decide, as before.
+bool GrabSelects() {
+    if (!g_grabSelect.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    const uint64_t tick = g_grabHoverTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+int GrabHover(int side) {
+    return side == 0 || side == 1 ? g_grabHover[side].load(std::memory_order_relaxed) : -1;
+}
+
+// Whether the old path for thing `id` (grabsys::ItemId) may take a press of hand `side` now:
+// the press takes only the hovered handle; with nothing hovered, only a thing the core does not
+// model now (lying on the ground or flying: the old pick-ups, catches and pulls, phase 7).
+// Always with the selection off.
+bool GrabAllows(int side, int id) {
+    if (!GrabSelects()) {
+        return true;
+    }
+    const int hover = GrabHover(side);
+    if (hover >= 0) {
+        return hover == id;
+    }
+    return id < 0 || id >= 32 ||
+           ((g_grabModelled.load(std::memory_order_relaxed) >> id) & 1u) == 0;
+}
+
 // The gadget of a TorsoGadgets.h place as the core's item (-1 one it does not model).
 int GrabGadgetId(torsogadgets::Item item) {
     switch (item) {
@@ -2391,14 +2421,31 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         // hands are exclusive (Tanto.h KatanaMayBeTaken, bout 164).
         static nativedraw::GripClaim claims[2];
         const bool held = xr::GripHeld(side);
-        const bool other = xr::GadgetHasGrip(side) ||
-                           (side == 1 && (g_tantoClaim.load(std::memory_order_relaxed) ||
-                                          g_tantoOut.load(std::memory_order_relaxed) ||
-                                          g_sheathHeldRight.load(std::memory_order_relaxed))) ||
-                           (side == 0 && (g_sheathClaim.load(std::memory_order_relaxed) ||
-                                          g_sheathHeld.load(std::memory_order_relaxed) ||
-                                          g_tantoClaimLeft.load(std::memory_order_relaxed) ||
-                                          g_tantoOutLeft.load(std::memory_order_relaxed)));
+        bool other = xr::GadgetHasGrip(side) ||
+                     (side == 1 && (g_tantoClaim.load(std::memory_order_relaxed) ||
+                                    g_tantoOut.load(std::memory_order_relaxed) ||
+                                    g_sheathHeldRight.load(std::memory_order_relaxed))) ||
+                     (side == 0 && (g_sheathClaim.load(std::memory_order_relaxed) ||
+                                    g_sheathHeld.load(std::memory_order_relaxed) ||
+                                    g_tantoClaimLeft.load(std::memory_order_relaxed) ||
+                                    g_tantoOutLeft.load(std::memory_order_relaxed)));
+        if (GrabSelects()) {
+            // grab_system.txt (phase 3): the sword's press only when the core hovers its hilt
+            // (either hand) or its scabbard (the left; not the hilt of the katana in the right
+            // hand: that is LeftHold's second hand). A hand that holds something else hovers
+            // nothing. With nothing hovered, the old pick-ups of a dropped sword stay.
+            const bool katanaInRight = g_katanaSide.load(std::memory_order_relaxed) == 1 &&
+                                       last.state == State::Held;
+            const bool mine = (GrabAllows(side, grabsys::kKatana) &&
+                               !(side == 0 && katanaInRight)) ||
+                              (side == 0 && GrabAllows(0, grabsys::kScabbard));
+            const bool busy = (side == 1 && (g_tantoOut.load(std::memory_order_relaxed) ||
+                                             g_sheathHeldRight.load(std::memory_order_relaxed))) ||
+                              (side == 0 && (g_sheathHeld.load(std::memory_order_relaxed) ||
+                                             g_tantoOutLeft.load(std::memory_order_relaxed))) ||
+                              xr::GadgetHeld(side) != torsogadgets::Item::None;
+            other = !mine || busy;
+        }
         const bool sword = claims[side].Update(held, other, side == 0 && xr::BowGripHeld());
         in.grip[side] = sword && !(side == 1 && realhit::JinIsDead());
     }
@@ -2617,8 +2664,11 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             const float middle[3] = {0.0f, 0.0f, hilt::Middle(0.0f)};
             if (dualwield::GripFrame(0, in.leftHand, 0.0f, frame)) {
                 nativedraw::ToModel(middle, frame, fist);
-                if (nativedraw::ToLocal(fist, last.sword, local) &&
-                    dualwield::LeftFistOnHilt(local, &along, &off)) {
+                const bool onLine = nativedraw::ToLocal(fist, last.sword, local) &&
+                                    dualwield::LeftFistOnHilt(local, &along, &off);
+                // grab_system.txt (phase 3): the hilt when the core hovers it, the scabbard when
+                // it hovers that (the nearest handle to the palm tells them apart).
+                if (GrabSelects() ? GrabHover(0) == grabsys::kKatana : onLine) {
                     katanaSide = 0;
                     in.hiltInHand = true;
                     const float slide = dualwield::LeftSlideOnHilt(along);
@@ -5146,9 +5196,12 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             toHandle = std::hypot(wrists[0][0] - hAt[0], wrists[0][1] - hAt[1], wrists[0][2] - hAt[2]);
             toMiddle = std::hypot(wrists[0][0] - mAt[0], wrists[0][1] - mAt[1], wrists[0][2] - mAt[2]);
         }
+        // grab_system.txt (phase 3): when the core hovers its handle, not by the wrist's reach.
+        const bool leftNear = GrabSelects() ? GrabHover(0) == grabsys::kTanto
+                                            : toHandle >= 0.0f && toHandle <= cfg.reach &&
+                                                  toHandle < toMiddle;
         leftPick = dual.on && dual.left && cfg.on && known && leftFree &&
-                   blade.state() == State::Stored && toHandle >= 0.0f && toHandle <= cfg.reach &&
-                   toHandle < toMiddle;
+                   blade.state() == State::Stored && leftNear;
         if (leftTake) {
             side = 0;
             Log("tanto: TAKEN by the left hand (the wrist %.0f cm from its handle, %.0f from its "
@@ -5302,7 +5355,16 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             left.gadgetReach = g_gadgetReach[0];
             left.gadgetFree = left.gadget >= 0.0f;
         }
-        const scabbard::LeftPick pick = scabbard::ChooseLeft(left);
+        scabbard::LeftPick pick = scabbard::ChooseLeft(left);
+        if (GrabSelects()) {
+            // grab_system.txt (phase 3): what the core hovers for the left hand.
+            const int hover = GrabHover(0);
+            pick = hover == grabsys::kScabbard ? scabbard::LeftPick::Scabbard
+                   : hover == grabsys::kSheath ? scabbard::LeftPick::Sheath
+                   : hover == grabsys::kBow    ? scabbard::LeftPick::Bow
+                   : hover >= grabsys::kGourd  ? scabbard::LeftPick::Gadget
+                                               : scabbard::LeftPick::None;
+        }
         static scabbard::LeftPick saidPick = scabbard::LeftPick::None;
         if (pick != saidPick && (pick == scabbard::LeftPick::Sheath ||
                                  saidPick == scabbard::LeftPick::Sheath)) {
@@ -5484,7 +5546,15 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         reach.gadgetReach = g_gadgetReach[1];
     }
     grab::Result scores;
-    const Pick pick = tanto::Choose(reach, &scores);
+    Pick pick = tanto::Choose(reach, &scores);
+    if (GrabSelects()) {
+        // grab_system.txt (phase 3): what the core hovers for the right hand.
+        const int hover = GrabHover(1);
+        pick = hover == grabsys::kKatana  ? Pick::Katana
+               : hover == grabsys::kTanto ? (reach.tantoFree ? Pick::Tanto : Pick::None)
+               : hover >= grabsys::kGourd ? Pick::Gadget
+                                          : Pick::None;
+    }
     g_rightPick.store(static_cast<int>(pick), std::memory_order_relaxed);
     g_rightPickTick.store(reach.palmKnown && reach.weights.palm > 0.0f ? GetTickCount64() : 0,
                           std::memory_order_relaxed);
@@ -5823,9 +5893,13 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                           HeroRiding() != 0;
     const bool nearHilt = reach.katanaFree && reach.katana >= 0.0f &&
                           reach.katana <= reach.katanaLimit + tanto::kStandMargin;
+    // grab_system.txt (phase 3): when the core hovers it for the right hand.
     const bool rightSheathNow =
-        !rightBusy && !bowUp && rightToSheath >= 0.0f && rightToSheath <= scabbard::kSheathReach &&
-        !nearHilt && (pick == Pick::None || (pick == Pick::Tanto && rightToSheath < reach.tanto));
+        GrabSelects()
+            ? !rightBusy && !bowUp && rightToSheath >= 0.0f && GrabHover(1) == grabsys::kSheath
+            : !rightBusy && !bowUp && rightToSheath >= 0.0f &&
+                  rightToSheath <= scabbard::kSheathReach && !nearHilt &&
+                  (pick == Pick::None || (pick == Pick::Tanto && rightToSheath < reach.tanto));
     if (rightSheathNow != rightSheathPick) {
         Log("tanto sheath: the right grip %s (its middle %.0f cm, the tanto's handle %.0f)",
             rightSheathNow ? "would take it" : "would no longer take it", rightToSheath, reach.tanto);
@@ -8536,7 +8610,10 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
                 input::PressDpadRight(kWipePressMs);
             }
         }
-        hold.Update(held, xr::GripHeld(0) && !wiper.holds(), wrist,
+        // grab_system.txt (phase 3): a new press takes the hilt as the second hand only when
+        // the core hovers the katana for the left hand; a hold goes on as before.
+        const bool second = held && (hold.hold() || GrabAllows(0, grabsys::kKatana));
+        hold.Update(second, xr::GripHeld(0) && !wiper.holds(), wrist,
                     g_hiltSlide.load(std::memory_order_relaxed),
                     held ? hilt::LeftTurnFor(sword, late.real, hold.turn()) : NAN, dt);
         nativearms::HandTarget target = late.target;
@@ -11378,6 +11455,23 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
         g.quiver = hasQuiver && !reach.quiverEmpty && (quiverKnown || quiverSpotKnown);
         std::memcpy(g.quiverAt, quiverKnown ? quiver : quiverSpot, sizeof(g.quiverAt));
     }
+    if (GrabSelects()) {
+        // grab_system.txt (phase 3): a grip at the bow or the quiver takes it only when the core
+        // hovers it; else the press is "meant for something else" (BowGrips.h InFront: no
+        // refusal buzz), and the gadgets are not held off by the bow's place.
+        if (!GrabAllows(0, grabsys::kBow)) {
+            reach.bowInFront = true;
+        } else if (GrabHover(0) == grabsys::kBow) {
+            reach.scabbardFirst = false;
+            reach.bowInFront = false;
+        }
+        if (!GrabAllows(1, grabsys::kQuiver)) {
+            reach.quiverInFront = true;
+        } else if (GrabHover(1) == grabsys::kQuiver) {
+            reach.hiltFirst = false;
+            reach.quiverInFront = false;
+        }
+    }
     xr::SetBowReach(reach);
     {
         BowMarks marks;
@@ -13069,6 +13163,26 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         std::memcpy(g.gadget, seen.gadget, sizeof(g.gadget));
         std::memcpy(g.from, seen.from, sizeof(g.from));
         std::memcpy(g.to, seen.to, sizeof(g.to));
+    }
+    if (GrabSelects()) {
+        // grab_system.txt (phase 3): a hand takes only the gadget the core hovers for it, at
+        // once (the core's hover has its own dwell and its fast-hand rule): every other place is
+        // out of that hand's reach (so its marker goes too, and the gourd no longer holds off
+        // the quiver), and the sword no longer goes first.
+        for (int side = 0; side < 2; ++side) {
+            const int hover = GrabHover(side);
+            bool hovered = false;
+            for (int i = 0; i < tg::kItems; ++i) {
+                const int id = GrabGadgetId(tg::kPlaces[i].item);
+                if (id >= 0 && id == hover) {
+                    hovered = true;
+                } else {
+                    reach.distance[side][i] = -1.0f;
+                }
+            }
+            reach.swordFirst[side] = !hovered;
+            reach.settled[side] = reach.settled[side] || hovered;
+        }
     }
     xr::SetGadgetReach(reach);
     {
