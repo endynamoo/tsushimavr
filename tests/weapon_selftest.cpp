@@ -105,20 +105,20 @@ void TestEquivalence() {
 void TestDecide() {
     const w::WeaponDef katana = w::KatanaDef();
     const w::WeaponDef tanto = w::TantoDef(-4.7f, 36.1f, tanto::kGripDefault, tanto::kWeightDefault);
-    w::Why why;
+    w::GripWhy why;
     Check("decide: along the guard: forward", w::DecideGrip(katana, 0.8f, true, G::Reverse, &why) == G::Forward &&
-                                                  why == w::Why::ThumbToGuard);
+                                                  why == w::GripWhy::ThumbToGuard);
     Check("decide: toward the pommel: reverse", w::DecideGrip(katana, -0.8f, true, G::Forward, &why) == G::Reverse &&
-                                                    why == w::Why::ThumbToPommel);
+                                                    why == w::GripWhy::ThumbToPommel);
     Check("decide: snapCos 0.2: 0.25 is forward", w::DecideGrip(katana, 0.25f, true, G::Reverse) == G::Forward);
     Check("decide: across: the last grip, reverse", w::DecideGrip(katana, 0.1f, true, G::Reverse, &why) == G::Reverse &&
-                                                        why == w::Why::Across);
+                                                        why == w::GripWhy::Across);
     Check("decide: across: the last grip, forward", w::DecideGrip(katana, -0.1f, true, G::Forward) == G::Forward);
     Check("decide: not known: the last grip", w::DecideGrip(tanto, NAN, true, G::Forward, &why) == G::Forward &&
-                                                  why == w::Why::Unknown);
+                                                  why == w::GripWhy::Unknown);
     // The force pull: the hand never met the handle: the last grip, whatever the hand.
     Check("decide: pulled from afar keeps reverse", w::DecideGrip(katana, 0.95f, false, G::Reverse, &why) == G::Reverse &&
-                                                        why == w::Why::NotMet);
+                                                        why == w::GripWhy::NotMet);
     Check("decide: pulled from afar keeps forward", w::DecideGrip(tanto, -0.95f, false, G::Forward) == G::Forward);
     // Last grip: take reverse, drop, pull: reverse. Take forward, sheathe, pull: forward.
     w::WeaponState s = w::WeaponState::For(katana);
@@ -213,9 +213,9 @@ void TestPlugIn() {
     spear.grips[1].allowed = false;
     spear.defaultGrip = G::Forward;
     spear.handle = w::HandleSpan{-60.0f, 60.0f};
-    w::Why why;
+    w::GripWhy why;
     Check("plug-in: a forward-only weapon is always forward",
-          w::DecideGrip(spear, -0.9f, true, G::Forward, &why) == G::Forward && why == w::Why::OnlyOne);
+          w::DecideGrip(spear, -0.9f, true, G::Forward, &why) == G::Forward && why == w::GripWhy::OnlyOne);
     float hand[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 100, 1}, out[16];
     Check("plug-in: its frame from either hand", w::FrameFromHand(spear, 0, G::Forward, 0.0f, hand, out) &&
                                                      w::FrameFromHand(spear, 1, G::Forward, 0.0f, hand, out));

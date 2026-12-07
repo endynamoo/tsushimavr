@@ -88,7 +88,7 @@ $names = @(
     'no_ground_rays.txt', 'no_blade_stick.txt', 'weapon_physics.txt', 'no_highlight.txt', 'bow_bend.txt', 'eye_tag.txt', 'controller_overlay.txt', 'launcher_dev.txt', 'no_heavy_swing.txt', 'no_arrow_assist.txt', 'no_gadget_meshes.txt', 'no_sword_hold.txt',
     'no_sword_turn.txt', 'sword_curve.txt', 'real_hits.txt', 'physical_blocks.txt',
     'no_block_effects.txt', 'window_sparks.txt', 'enemy_guards.txt', 'physical_sword.txt',
-    'no_sword_body.txt', 'blade_wipe.txt', 'tanto.txt', 'tanto_probe.txt', 'movement_probe.txt', 'grab_prefer.txt', 'grab_system.txt', 'scabbard.txt', 'dual_wield.txt', 'no_two_hand.txt', 'no_sheathe_guard.txt', 'no_weapon_pull.txt',
+    'no_sword_body.txt', 'blade_wipe.txt', 'tanto.txt', 'tanto_probe.txt', 'movement_probe.txt', 'grab_prefer.txt', 'grab_system.txt', 'scabbard.txt', 'dual_wield.txt', 'no_weapon_grip.txt', 'no_two_hand.txt', 'no_sheathe_guard.txt', 'no_weapon_pull.txt',
     'sparks.txt',
     'anchors.txt', 'no_rein_anchors.txt', 'no_reins_follow_hands.txt',
     'hand_touch.txt', 'self_touch.txt', 'open_hand.txt', 'fingers.txt',

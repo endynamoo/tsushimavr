@@ -20,6 +20,7 @@ cycle; each logs a line a headset test can read.
 | Sheathing by the hand's hold, not the grip button | `NativeDraw.h` (`native_draw_selftest` TestStickyInsert) | none (a regression fix) | `draw: the katana goes in held by` |
 | Two hands on any weapon | `src/game/TwoHand.h` (`two_hand_selftest`) | `no_two_hand.txt` | `two-hand:` |
 | W1: the core (WeaponDef, WeaponState, the grip rule) and the hand-attach core | `src/game/Weapon.h`, `src/game/HandAttach.h` (`weapon_selftest`) | none: not wired | none |
+| W2: one grip rule, the last grip (the force pull keeps it) | `Weapon.h` `DecideGrip`, `CameraProbe.cpp` `GripAtTake`, `g_weapons` | `no_weapon_grip.txt` | `grip:`, `weapon:` |
 | No sheathing in a block or a parry | `src/game/SheatheGuard.h`, `Tanto.h` (`sheathe_guard_selftest`) | `no_sheathe_guard.txt` | `tanto: sheathe refused:` |
 
 ## The force pull (one choice, by the aim, either hand)
@@ -239,3 +240,34 @@ core's hover gate).
   last grip. No side in the rule.
 - The poses are today's (made from `heldblade::InGrip`): over 7,200 random hands, both hands,
   both grips and the hilt's slides, `FrameFromHand` is `heldblade::FromHand` within 1.5e-7.
+
+## W2: one grip rule for both hands, and the last grip
+
+**Why (the owner, 2026-12-07):** "the force pull should respect the last grip you had on both
+the katana and the tanto. And any other weapons that we add", and no "left hand, right hand
+magic". Every pick-up from further than 45 cm (each force pull) took the hand's own default (the
+katana forward in the right hand and reverse in the left, the tanto reverse in either), and the
+dead band (within 60 degrees of across the handle) did the same.
+
+**Now:**
+
+- `g_weapons[2]` (the katana's and the tanto's `hand`, `grip` and `lastGrip`) replaces
+  `g_katanaSide`, `g_katanaWay`, `g_tantoSide` and `g_tantoWay`. The last grip starts at the
+  weapon's default (the katana forward, the tanto reverse) and is kept across release, drop,
+  sheathe, pull, death and load; every take sets it.
+- `GripAtTake` asks `weapon::DecideGrip`: the grip frame's Z along the blade at least 0.2
+  (`snapCos`, the grab core's `across`; was `grip_axis` 0.5) is forward, at most -0.2 reverse;
+  across, not known, or a hand that never met the handle is the weapon's **last grip**. A
+  pick-up meets the handle only if caught or within `meetReach` 15 cm (was 45): a pull from
+  further always brings it back in its last grip. No side in the rule (`OwnGripOf` is only the
+  switch's fallback now; `dual_wield.txt off` and `nogripchoice` are unchanged).
+
+**Log:** `grip: the katana TAKEN by the left hand: reverse (the hand never met the handle: its
+last grip REVERSE; force pulled from afar)`, and `weapon: the katana taken by the left hand:
+along 0.91 (forward pose 24 deg off, reverse 156); its last grip REVERSE; given REVERSE (force
+pulled from afar)`.
+
+**To test in the headset:** take the katana reverse (left hand, thumb toward the pommel), drop
+it, force pull it with the right hand: it arrives reverse. Take it forward, sheathe, drop, pull:
+forward. The same with the tanto. A hand across the handle at a take keeps the last grip.
+`no_weapon_grip.txt`: the old hand defaults.

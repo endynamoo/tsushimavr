@@ -140,7 +140,7 @@ inline bool HandOnWeapon(const WeaponDef& d, int side, Grip g, float slide, cons
 }
 
 // --- The grip at a take ---------------------------------------------------------------------
-enum class Why : uint8_t {
+enum class GripWhy : uint8_t {
     ThumbToGuard,   // clearly forward
     ThumbToPommel,  // clearly reverse
     Across,         // the hand across the handle: the last grip
@@ -149,38 +149,38 @@ enum class Why : uint8_t {
     OnlyOne,        // the weapon allows one grip
 };
 
-inline const char* WhyName(Why w) {
+inline const char* GripWhyName(GripWhy w) {
     switch (w) {
-        case Why::ThumbToGuard: return "the thumb toward its guard";
-        case Why::ThumbToPommel: return "the thumb toward its pommel";
-        case Why::Across: return "across the handle: its last grip";
-        case Why::NotMet: return "the hand never met the handle: its last grip";
-        case Why::Unknown: return "the hand not known: its last grip";
-        case Why::OnlyOne: return "its only grip";
+        case GripWhy::ThumbToGuard: return "the thumb toward its guard";
+        case GripWhy::ThumbToPommel: return "the thumb toward its pommel";
+        case GripWhy::Across: return "across the handle: its last grip";
+        case GripWhy::NotMet: return "the hand never met the handle: its last grip";
+        case GripWhy::Unknown: return "the hand not known: its last grip";
+        case GripWhy::OnlyOne: return "its only grip";
     }
     return "?";
 }
 
 // `along`: the grip frame's Z on the weapon's Z (their dot; NAN unknown). `met`: the hand met
 // the handle (a draw, a pass, a catch, a pick-up within meetReach), not a pull from afar.
-inline Grip DecideGrip(const WeaponDef& d, float along, bool met, Grip last, Why* why = nullptr) {
-    Why w;
+inline Grip DecideGrip(const WeaponDef& d, float along, bool met, Grip last, GripWhy* why = nullptr) {
+    GripWhy w;
     Grip g = last;
     const bool forward = d.grips[0].allowed, reverse = d.grips[1].allowed;
     if (forward != reverse) {
         g = forward ? Grip::Forward : Grip::Reverse;
-        w = Why::OnlyOne;
+        w = GripWhy::OnlyOne;
     } else if (!met) {
-        w = Why::NotMet;
+        w = GripWhy::NotMet;
     } else {
         attach::Snap snap;
         const int way = attach::SnapAlong(along, along >= 0.0f ? d.grips[0].snapCos : d.grips[1].snapCos,
                                           last == Grip::Reverse ? -1 : 1, &snap);
         g = way < 0 ? Grip::Reverse : Grip::Forward;
-        w = snap == attach::Snap::Plus    ? Why::ThumbToGuard
-            : snap == attach::Snap::Minus ? Why::ThumbToPommel
-            : snap == attach::Snap::Across ? Why::Across
-                                           : Why::Unknown;
+        w = snap == attach::Snap::Plus    ? GripWhy::ThumbToGuard
+            : snap == attach::Snap::Minus ? GripWhy::ThumbToPommel
+            : snap == attach::Snap::Across ? GripWhy::Across
+                                           : GripWhy::Unknown;
     }
     if (why) {
         *why = w;
