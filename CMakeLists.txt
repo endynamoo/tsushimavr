@@ -30,6 +30,7 @@ add_library(tsushimavr SHARED
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
     src/game/DamagePowerGame.cpp
+    src/game/DismemberGame.cpp
     src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
     src/game/EnemyDefend.cpp
@@ -1294,6 +1295,17 @@ target_compile_definitions(stereo_reproject_selftest PRIVATE WIN32_LEAN_AND_MEAN
 target_compile_options(stereo_reproject_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(stereo_reproject_selftest PRIVATE d3d12 d3dcompiler dxgi)
 set_target_properties(stereo_reproject_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for dismemberment (header only; with the game's exe, its code). Run:
+#   build\bin\dismember_selftest.exe
+add_executable(dismember_selftest tests/dismember_selftest.cpp)
+target_include_directories(dismember_selftest PRIVATE src)
+target_compile_options(dismember_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(dismember_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

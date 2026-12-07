@@ -21,6 +21,7 @@
 #include "game/CombatArbiter.h"
 #include "game/ContactSparks.h"
 #include "game/DamagePowerGame.h"
+#include "game/DismemberGame.h"
 #include "game/FakeAttack.h"
 #include "game/EnemyDefendGame.h"
 #include "game/EnemyDodge.h"
@@ -2170,6 +2171,11 @@ bool MeetProp(uintptr_t jin, uintptr_t prop, int type, const groundray::BladeHit
     return true;
 }
 
+// dismember.txt (DismemberGame.h): a real hit that landed, for the probe and the cut. Below,
+// after Kage-Kubi's state.
+void ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float before,
+                 const float* hilt, const float* tip, const char* via, bool animal, bool horse);
+
 // Something is in the blade's way at `point`. True if it was a hit. `hilt` is where the
 // drawn blade starts: it reaches further than that blade, but not through walls.
 bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int point,
@@ -2574,6 +2580,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         }
         arbiter::NoteHit();
         FeelHit(hit.amount, g_before);
+        ToDismember(hit, thrust, speed, !(g_before > hit.amount), g_before, hilt, tip,
+                    "a real hit on an animal", true, seen.cls == animal::Class::Horse);
         return true;
     }
     Log("real hit: swing %u id %u target %llX (%.2f health) point %d at %.0f cm/s, amount %.0f, "
@@ -2821,6 +2829,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     arbiter::NoteHit();
     Remember(landed);
     FeelHit(hit.amount, g_before);
+    ToDismember(hit, thrust, landed.speed, landed.killed, g_before, hilt, tip, "a real hit",
+                false, false);
     return true;
 }
 
@@ -2856,6 +2866,10 @@ void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char
                 mushin::NoteDashStrike(target, "Mushin's strike");  // the effects' hook
                 arbiter::NoteHit();
                 FeelHit(hit.amount, health);
+                ToDismember(hit, false, std::sqrt(hit.speed[0] * hit.speed[0] +
+                                                  hit.speed[1] * hit.speed[1] +
+                                                  hit.speed[2] * hit.speed[2]),
+                            kills, health, nullptr, nullptr, "Mushin's strike", false, false);
             }
         }
         return;
@@ -3379,6 +3393,52 @@ void KageHead(uintptr_t target) {
 }
 
 float g_kageHealthAtArrival = 0.0f;  // the stab's window: his health as Jin arrived
+
+// dismember.txt (Dismember.h, docs/DISMEMBER.md): every real hit that landed goes to the probe,
+// and a killing cut waits there for his death to cut the part off. Not Kage-Kubi's target: its
+// own head cut (KageHead) stays. `hilt` and `tip` null: the blade as last fed.
+void ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float before,
+                 const float* hilt, const float* tip, const char* via, bool animal, bool horse) {
+    dismember::Blow b;
+    b.target = hit.target;
+    b.jin = g_jin.load(std::memory_order_relaxed);
+    b.collider = hit.targetPart;
+    b.swing = g_swingNumber;
+    b.via = via;
+    float h[3] = {}, t[3] = {};
+    if (hilt && tip) {
+        std::memcpy(h, hilt, sizeof(h));
+        std::memcpy(t, tip, sizeof(t));
+    } else {
+        std::lock_guard guard(g_lock);
+        std::memcpy(h, g_world[0], sizeof(h));
+        std::memcpy(t, g_world[swing::kPoints - 1], sizeof(t));
+    }
+    float feet[3] = {};
+    b.height = ReadValue(hit.target + 0x180, &feet) ? hit.at[2] - feet[2] : NAN;
+    for (int k = 0; k < 3; ++k) {
+        b.at[k] = hit.at[k];
+        b.move[k] = hit.speed[k];
+        b.blade[k] = t[k] - h[k];
+    }
+    damagepower::Swing swung;
+    swung.speed = speed;
+    swung.height = b.height;
+    swung.thrust = thrust;
+    swung.heavy = HeavyNow() && !thrust;
+    swung.twoHands = g_heavy.number() == g_swing.number() && g_heavy.verdict().twoHands;
+    b.power = damagepower::Power(damagepower::Current(), swung);
+    b.health = before;
+    b.amount = hit.amount;
+    b.thrust = thrust;
+    b.killed = killed;
+    b.ally = !animal && IsAlly(hit.target);
+    b.animal = animal;
+    b.horse = horse;
+    b.kageKubi = g_kage.target() == hit.target && g_kage.step() != kagekubi::Step::Off &&
+                 g_kage.step() != kagekubi::Step::Done;
+    dismember::NoteHit(b);
+}
 
 // His death after the cut: dead (life state 3), or out of health and not downed. Downed (life
 // state 2 with no health) is down for good too: the game's own suffering, not a survivor.

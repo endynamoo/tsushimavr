@@ -231,3 +231,16 @@ MovementPrepare       0xB5A790  code  src/game/EnemyDodge.cpp   readies the acti
 ActionAim             0xA2CCB0  code  src/game/EnemyDodge.cpp   turns a moving action (class 0x13E or 0x13F) toward a world direction
 MovementStart         0xB5A870  code  src/game/EnemyDodge.cpp   starts the actions in the controller's ten slots
 DodgeStepStart        0xAA0250  code  docs/RE-NOTES.md          the game's dodge step (vtable +0x122DF18 slot 2): the five calls above in order
+
+# Dismemberment (dismember.txt, Dismember.h): the game's own, which it never calls itself
+SetupDismemberment    0x6A1010  code  src/game/Dismember.h      SETUP_DISMEMBERMENT: a fragment row of his into one of his 3 slots (+0x4028)
+Dismember             0x68F3D0  code  src/game/Dismember.h      DISMEMBER: hides the slot's row, shows the stump, makes and flings the piece
+DismemberPieceMade    0x68F6EE  code  src/game/DismemberGame.cpp  hook in DISMEMBER: rax is the piece just made (+0x9D4D00)
+FragmentVelocity      0x591F50  code  src/game/Dismember.h      CDismemberFragment vtable +0x178: sets the piece's velocity
+SetLinearVelocity     0x93F840  code  src/game/Dismember.h      stores an entity's linear velocity at +0x1E0 (cm/s)
+FragmentVtable        0x1172778 data  src/game/Dismember.h      vtable of CDismemberFragment (+0x20: kind 36)
+SetBloodLevel         0x591870  code  src/game/Dismember.h      SET_BLOOD_LEVEL's worker (actor, 1, level)
+AddBloodAtPosJoint    0x587250  code  src/game/Dismember.h      ADD_BLOOD_AT_POS_JOINT's worker (its amounts not known)
+GroupTable            0x58A1A0  code  src/game/Dismember.h      a person's part groups {records, count} (+0x580 first, else the definition +0x90)
+BloodOptionWriter     0x5548E1  code  src/game/Dismember.h      the prefs writer saves the Blood option as "show_blood"
+BloodOption           0x1CF535B data  src/game/Dismember.h      the player's Blood option byte (0: off)

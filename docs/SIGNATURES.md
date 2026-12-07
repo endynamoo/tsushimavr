@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**184 of 198** offsets have a unique pattern.
+**195 of 213** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -132,10 +132,10 @@ globals, tables and vtables).
 | BombPrime | `+0xBB0460` | Direct | `48 89 5C 24 10 56 48 83 EC 30 0F 29 74 24 20` | 0 | a bomb's fuse: its trigger time now + the delay, when sooner | `src/game/SmokeAtPoint.h` |
 | BombSetOff | `+0xBB2550` | Direct | `48 89 5C 24 08 57 48 83 EC 20 F6 81 E2 00 00 00 04` | 0 | CBomb vtable +0x210: sets a bomb off (the hit +0xBAD500) | `docs/RE-NOTES.md` |
 | EntityStart | `+0x592300` | Direct | `48 89 5C 24 08 57 48 83 EC 40 48 8B D9 E8 ?? ?? ?? ??` | 0 | the world's start: the started bit (+0xE2 & 4), then vtable +0x120 | `docs/RE-NOTES.md` |
-| AmmoSetOwner | `+0xBAC540` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8D 99 A0 05 00 00` | 0 | an ammo's thrower (+0x5A0): its hits are his | `src/game/SmokeAtPoint.h` |
-| CraftAdjust | `+0x8E26C0` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 8B F1 4C 63 FA` | 0 | ADJUST_CRAFT_ITEM_COUNT's: a count by a delta, through the setter | `src/game/SmokeAtPoint.h` |
-| BulletLaunch | `+0xBAA290` | Direct | `40 53 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00 48 8B D9 BA 02 00 00 00` | 0 | CBullet vtable +0x228: the kunai's launch | `src/game/SmokeAtPoint.h` |
-| BombLaunch | `+0xBB0730` | Direct | `40 53 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00 48 8B D9 E8 ?? ?? ?? ?? 48 8D 54 24 70` | 0 | CBomb and CGrenade vtable +0x228: a bomb's launch | `src/game/SmokeAtPoint.h` |
+| AmmoSetOwner | `+0xBAC540` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8D 99 A0 05 00 00` | 0 | an ammo's thrower (+0x5A0, a counted handle): its hits are his | `src/game/SmokeAtPoint.h` |
+| CraftAdjust | `+0x8E26C0` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 8B F1 4C 63 FA` | 0 | ADJUST_CRAFT_ITEM_COUNT's: a count by a delta, through the setter (the HUD's event) | `src/game/SmokeAtPoint.h` |
+| BulletLaunch | `+0xBAA290` | Direct | `40 53 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00 48 8B D9 BA 02 00 00 00` | 0 | CBullet vtable +0x228: the kunai's launch (keeps the velocity given) | `src/game/SmokeAtPoint.h` |
+| BombLaunch | `+0xBB0730` | Direct | `40 53 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00 48 8B D9 E8 ?? ?? ?? ??` | 0 | CBomb and CGrenade vtable +0x228: a bomb's launch (keeps the velocity given) | `src/game/SmokeAtPoint.h` |
 | SetMeleeWave | `+0xAF2FF0` | Direct | `48 89 5C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20 4C 8B FA` | 0 | SET_MELEE_ATTACK_WAVE (director, list) | `src/game/MoreAttackers.cpp` |
 | SetArrowWave | `+0xAF1FC0` | code | **none:** no unique pattern within 96 bytes |  | SET_ARROW_ATTACK_WAVE (director, archers, melee) | `src/game/MoreAttackers.cpp` |
 | ChooseArchers | `+0xAE97D0` | Direct | `4C 8B DC 55 57 41 57 49 8D AB 38 FF FF FF` | 0 | CHOOSE_RANGED_ATTACKERS (director, out) | `src/game/MoreAttackers.cpp` |
@@ -226,6 +226,17 @@ globals, tables and vtables).
 | ActionAim | `+0xA2CCB0` | Direct | `40 53 55 56 57 41 56 48 81 EC 80 00 00 00 0F 29 74 24 70` | 0 | turns a moving action (class 0x13E or 0x13F) toward a world direction | `src/game/EnemyDodge.cpp` |
 | MovementStart | `+0xB5A870` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 BB 01 00 00 00` | 0 | starts the actions in the controller's ten slots | `src/game/EnemyDodge.cpp` |
 | DodgeStepStart | `+0xAA0250` | Direct | `48 89 5C 24 10 57 48 83 EC 70 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 50` | 0 | the game's dodge step (vtable +0x122DF18 slot 2): the five calls above in order | `docs/RE-NOTES.md` |
+| SetupDismemberment | `+0x6A1010` | Direct | `83 FA 02 77 ?? 48 63 C2 4C 8D 0C C1` | 0 | SETUP_DISMEMBERMENT: a fragment row of his into one of his 3 slots (+0x4028) | `src/game/Dismember.h` |
+| Dismember | `+0x68F3D0` | Direct | `4C 8B DC 41 57 48 81 EC 00 02 00 00` | 0 | DISMEMBER: hides the slot's row, shows the stump, makes and flings the piece | `src/game/Dismember.h` |
+| DismemberPieceMade | `+0x68F6EE` | Direct | `4C 8B F0 85 F6 7E ?? 4C 8B A0 E8 02 00 00` | 0 | hook in DISMEMBER: rax is the piece just made (+0x9D4D00) | `src/game/DismemberGame.cpp` |
+| FragmentVelocity | `+0x591F50` | Direct | `40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B 8B 28 03 00 00 48 85 C9 74 ?? 48 39 59 40 75 ?? 48 83 C4 20 5B E9 ?? ?? ?? ?? 48 83 C4 20 5B C3 40 53` | 0 | CDismemberFragment vtable +0x178: sets the piece's velocity | `src/game/Dismember.h` |
+| SetLinearVelocity | `+0x93F840` | code | **none:** no unique pattern within 96 bytes |  | stores an entity's linear velocity at +0x1E0 (cm/s) | `src/game/Dismember.h` |
+| FragmentVtable | `+0x1172778` | data | **none:** 1 references, none with a unique pattern |  | vtable of CDismemberFragment (+0x20: kind 36) | `src/game/Dismember.h` |
+| SetBloodLevel | `+0x591870` | Direct | `48 89 5C 24 18 56 48 83 EC 30 48 8B D9` | 0 | SET_BLOOD_LEVEL's worker (actor, 1, level) | `src/game/Dismember.h` |
+| AddBloodAtPosJoint | `+0x587250` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 70 48 8B D9 0F 29 74 24 60` | 0 | ADD_BLOOD_AT_POS_JOINT's worker (its amounts not known) | `src/game/Dismember.h` |
+| GroupTable | `+0x58A1A0` | Direct | `48 83 EC 28 48 8B 81 80 05 00 00 48 85 C0 74 ?? 48 8B C8 E8 ?? ?? ?? ?? 48 05 90 00 00 00` | 0 | a person's part groups {records, count} (+0x580 first, else the definition +0x90) | `src/game/Dismember.h` |
+| BloodOptionWriter | `+0x5548E1` | code | **none:** no unique pattern within 96 bytes |  | the prefs writer saves the Blood option as "show_blood" | `src/game/Dismember.h` |
+| BloodOption | `+0x1CF535B` | data | **none:** 1 references, none with a unique pattern |  | the player's Blood option byte (0: off) | `src/game/Dismember.h` |
 
 ## The GoTFix patterns on this build
 

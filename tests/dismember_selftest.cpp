@@ -1,0 +1,546 @@
+// Offline checks for dismemberment (src/game/Dismember.h, 2026-12-06):
+// 1. dismember.txt's words, their ranges, `parts` and `row`.
+// 2. The part by height, the bone the blade met, and the angle across the limb.
+// 3. The swing's tests (killing, no thrust, power, across) and the victim's gates (Jin, allies,
+//    horses, Kage-Kubi's target, the Blood option, rows, slots, pieces).
+// 4. The row: the table, then the row whose groups hold the struck collider.
+// 5. The push along the blade.
+// 6. Finding the code: at its place, moved (by its signature), other bytes; the piece's hook
+//    inside DISMEMBER; the Blood option through its writer and its name.
+// 7. With the game's exe (argument 1, TSUSHIMAVR_GAME_EXE, or Steam's default folder): every
+//    piece at its place on the pinned build, the unique signatures once, the natives' thunks
+//    to their targets, and CDismemberFragment's vtable (+0x20 the kind 36, +0x178 the velocity
+//    setter +0x93F840). Skipped without the exe.
+
+#define _CRT_SECURE_NO_WARNINGS  // std::getenv
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "core/ModSwitches.h"
+#include "game/Dismember.h"
+
+using namespace tsv::dismember;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+bool Near(float a, float b, float eps = 0.01f) { return std::fabs(a - b) <= eps; }
+
+// --- 1. The words ------------------------------------------------------------------------------
+
+void TestParse() {
+    const Config d = Parse("");
+    Check("no words: probe and cut on", d.probe && d.cut && !d.said);
+    Check("defaults: power 1, across 45, push 0.3, most 900, lift 150, blood 1, max 6",
+          d.power == 1.0f && d.across == 45.0f && d.push == 0.3f && d.pushMost == 900.0f &&
+              d.lift == 150.0f && d.blood == 1.0f && d.most == 6);
+    Check("defaults: no spot, the Blood option followed, all parts",
+          !d.spot && !d.ignoreBloodOption && d.head && d.arms && d.legs && d.rowCount == 0);
+    const Config off = Parse("off");
+    Check("off: nothing", !off.probe && !off.cut);
+    const Config probe = Parse("probe");
+    Check("probe: the logs, no cut", probe.probe && !probe.cut);
+    const Config on = Parse("ON");
+    Check("on (any case): both", on.probe && on.cut && on.said);
+    const Config quiet = Parse("on quiet");
+    Check("quiet: the cut, no probe lines", !quiet.probe && quiet.cut);
+    const Config n = Parse("power 1.4\nacross 60, push 0.5 push_most 1200 lift 0 blood 0.5 max 3");
+    Check("numbers", n.power == 1.4f && n.across == 60.0f && n.push == 0.5f &&
+                         n.pushMost == 1200.0f && n.lift == 0.0f && n.blood == 0.5f && n.most == 3);
+    const Config bad = Parse("power 9 across 120 push -1 push_most x blood 2 max 50 lift 5000");
+    Check("out of range: the defaults", bad.power == 1.0f && bad.across == 45.0f &&
+                                            bad.push == 0.3f && bad.pushMost == 900.0f &&
+                                            bad.blood == 1.0f && bad.most == 6 && bad.lift == 150.0f);
+    const Config words = Parse("spot ignore_blood_option");
+    Check("spot and ignore_blood_option", words.spot && words.ignoreBloodOption);
+    const Config parts = Parse("parts head legs");
+    Check("parts head legs", parts.head && !parts.arms && parts.legs);
+    const Config arms = Parse("parts arms\nparts head");
+    Check("parts twice: both lists", arms.head && arms.arms && !arms.legs);
+    const Config rows = Parse("row 218BEF2E38174589 head row 0x3D1DB7463D0B575C arm_l row zz leg "
+                              "row 1234 elbow");
+    Check("row: two good ones", rows.rowCount == 2 && rows.rows[0].key == 0x218BEF2E38174589ULL &&
+                                    rows.rows[0].part == Part::Head &&
+                                    rows.rows[1].key == 0x3D1DB7463D0B575CULL &&
+                                    rows.rows[1].part == Part::Arm &&
+                                    rows.rows[1].side == Side::Left);
+    Check("equal configs", Parse("power 1.4") == Parse("power 1.4") &&
+                               !(Parse("power 1.4") == Parse("power 1.5")) &&
+                               !(Parse("row 12 head") == Parse("row 12 leg")));
+    char text[600];
+    Check("described", DescribeConfig(d, text, sizeof(text)) > 0 &&
+                           std::strstr(text, "the cut ON") && std::strstr(text, "Blood option"));
+}
+
+// --- 2. Parts, bones, across -------------------------------------------------------------------
+
+void TestGeometry() {
+    Check("height: head from 145", PartAtHeight(150.0f) == Part::Head &&
+                                       PartAtHeight(145.0f) == Part::Head);
+    Check("height: legs under 85", PartAtHeight(84.0f) == Part::Leg);
+    Check("height: body between", PartAtHeight(110.0f) == Part::Body);
+    Check("height: not known", PartAtHeight(NAN) == Part::None);
+
+    const float a[3] = {0, 0, 0}, b[3] = {0, 0, 10};
+    float t = -1.0f;
+    const float p1[3] = {3, 0, 5};
+    Check("segment: beside the middle", Near(SegmentDistance(p1, a, b, &t), 3.0f) && Near(t, 0.5f));
+    const float p2[3] = {0, 4, 13};
+    Check("segment: past the end", Near(SegmentDistance(p2, a, b, &t), 5.0f) && Near(t, 1.0f));
+    Check("segment: a point", Near(SegmentDistance(p1, a, a, &t), std::sqrt(34.0f)) && t == 0.0f);
+
+    // A body on Jin's rig: the neck upright at x 0, the left upper arm out along y.
+    std::map<int, std::vector<float>> joints = {
+        {12, {0, 0, 150}}, {17, {0, 0, 165}},   {499, {0, 20, 145}}, {505, {0, 48, 145}},
+        {513, {0, 72, 145}}, {546, {0, -20, 145}}, {553, {0, -48, 145}}, {561, {0, -72, 145}},
+        {595, {0, 10, 95}},  {596, {0, 10, 50}},  {597, {0, 10, 8}},  {616, {0, -10, 95}},
+        {617, {0, -10, 50}}, {618, {0, -10, 8}},
+    };
+    const auto at = [&](int j, float out[3]) {
+        const auto it = joints.find(j);
+        if (it == joints.end()) return false;
+        for (int k = 0; k < 3; ++k) out[k] = it->second[k];
+        return true;
+    };
+    float dist = 0.0f, along = 0.0f;
+    const float neck[3] = {4, 0, 157};
+    int bone = PickBone(neck, at, &dist, &along);
+    Check("bone: the neck", bone == 0 && kBones[bone].part == Part::Head && Near(dist, 4.0f));
+    const float upper[3] = {0, 30, 150};
+    bone = PickBone(upper, at, &dist, &along);
+    Check("bone: the left upper arm (nearer than the neck)",
+          bone >= 0 && kBones[bone].part == Part::Arm && kBones[bone].side == Side::Left &&
+              std::strcmp(kBones[bone].name, "upper arm") == 0);
+    const float shin[3] = {3, -10, 30};
+    bone = PickBone(shin, at, &dist, &along);
+    Check("bone: the right shin", bone >= 0 && kBones[bone].part == Part::Leg &&
+                                       kBones[bone].side == Side::Right &&
+                                       std::strcmp(kBones[bone].name, "shin") == 0);
+    const float chest[3] = {25, 0, 120};
+    Check("bone: none (the chest, off every bone)", PickBone(chest, at, &dist, &along) == -1 &&
+                                                        std::isnan(dist));
+    const auto none = [](int, float*) { return false; };
+    Check("bone: no joints read", PickBone(neck, none, &dist, &along) == -1);
+
+    const float up[3] = {0, 0, 1};
+    bool known = false;
+    const float bladeFlat[3] = {0, 90, 0}, moveFlat[3] = {3000, 0, 0};
+    Check("across: a flat swing through an upright neck is 90",
+          Near(AcrossDegrees(up, bladeFlat, moveFlat, &known), 90.0f, 0.1f) && known);
+    const float bladeUp[3] = {0, 0, 90};
+    Check("across: a blade held upright, moved sideways, slices along it: 0",
+          Near(AcrossDegrees(up, bladeUp, moveFlat, &known), 0.0f, 0.1f) && known);
+    const float moveDiag[3] = {2000, 0, -2000};
+    Check("across: a 45-degree downward cut is 45",
+          Near(AcrossDegrees(up, bladeFlat, moveDiag, &known), 45.0f, 0.1f) && known);
+    const float moveAlong[3] = {0, 2000, 0};
+    AcrossDegrees(up, bladeFlat, moveAlong, &known);
+    Check("across: a blade moving along itself has no plane", !known);
+    const float zero[3] = {0, 0, 0};
+    AcrossDegrees(up, zero, moveFlat, &known);
+    Check("across: no blade, not known", !known);
+}
+
+// --- 3. The decision -----------------------------------------------------------------------------
+
+void TestDecision() {
+    const Config c = Parse("");
+    Swing s;
+    s.killed = true;
+    s.power = 1.2f;
+    s.across = 70.0f;
+    s.acrossKnown = true;
+    Check("swing: a firm killing cut across", JudgeSwing(c, s) == Why::Cut);
+    Swing w = s;
+    w.killed = false;
+    Check("swing: not killing", JudgeSwing(c, w) == Why::NotKilled);
+    w = s;
+    w.thrust = true;
+    Check("swing: a thrust", JudgeSwing(c, w) == Why::Thrust);
+    w = s;
+    w.power = 0.9f;
+    Check("swing: weak", JudgeSwing(c, w) == Why::Weak);
+    w.power = NAN;
+    Check("swing: power not a number is weak", JudgeSwing(c, w) == Why::Weak);
+    w = s;
+    w.across = 30.0f;
+    Check("swing: along the limb", JudgeSwing(c, w) == Why::Along);
+    w.acrossKnown = false;
+    Check("swing: no plane", JudgeSwing(c, w) == Why::NoPlane);
+    Check("swing: `across 0` tests no angle", JudgeSwing(Parse("across 0"), w) == Why::Cut);
+
+    Victim v;
+    v.rows = 2;
+    v.bloodOption = 1;
+    Check("victim: an enemy with rows", JudgeVictim(c, v) == Why::Cut);
+    Check("victim: off", JudgeVictim(Parse("off"), v) == Why::Off);
+    Check("victim: probe only", JudgeVictim(Parse("probe"), v) == Why::ProbeOnly);
+    Victim x = v;
+    x.jin = true;
+    Check("victim: Jin", JudgeVictim(c, x) == Why::Jin);
+    x = v;
+    x.ally = true;
+    Check("victim: an ally", JudgeVictim(c, x) == Why::Ally);
+    x = v;
+    x.animal = true;
+    x.horse = true;
+    Check("victim: a horse, even with rows", JudgeVictim(c, x) == Why::Horse);
+    x.horse = false;
+    Check("victim: an animal with rows", JudgeVictim(c, x) == Why::Cut);
+    x.rows = 0;
+    Check("victim: an animal without rows", JudgeVictim(c, x) == Why::AnimalNoRows);
+    x = v;
+    x.rows = 0;
+    Check("victim: a person without rows", JudgeVictim(c, x) == Why::NoRows);
+    x = v;
+    x.kageKubi = true;
+    Check("victim: Kage-Kubi's target", JudgeVictim(c, x) == Why::KageKubi);
+    x = v;
+    x.bloodOption = 0;
+    Check("victim: Blood off", JudgeVictim(c, x) == Why::BloodOff);
+    Check("victim: Blood off, ignored", JudgeVictim(Parse("ignore_blood_option"), x) == Why::Cut);
+    x.bloodOption = -1;
+    Check("victim: Blood not known", JudgeVictim(c, x) == Why::BloodUnknown);
+    x = v;
+    x.freeSlots = 0;
+    Check("victim: slots full", JudgeVictim(c, x) == Why::SlotsFull);
+    x = v;
+    x.alreadyCut = true;
+    Check("victim: cut already", JudgeVictim(c, x) == Why::AlreadyCut);
+    x = v;
+    x.piecesAlive = 6;
+    Check("victim: too many pieces", JudgeVictim(c, x) == Why::TooMany);
+    Check("victim: `max 7` allows a seventh", JudgeVictim(Parse("max 7"), x) == Why::Cut);
+    x = v;
+    x.codeFound = false;
+    Check("victim: the code not found", JudgeVictim(c, x) == Why::CodeMissing);
+    x = v;
+    x.faulted = true;
+    Check("victim: faulted earlier", JudgeVictim(c, x) == Why::Faulted);
+    Check("every reason has words", std::strlen(WhyText(Why::Lived)) > 5 &&
+                                        std::strlen(WhyText(Why::Downed)) > 5 &&
+                                        std::strcmp(WhyText(Why::Cut), "cut") == 0);
+    Check("parts allowed", PartAllowed(Parse("parts head"), Part::Head) &&
+                               !PartAllowed(Parse("parts head"), Part::Arm) &&
+                               !PartAllowed(c, Part::Body));
+}
+
+// --- 4. The row --------------------------------------------------------------------------------
+
+void TestRows() {
+    RowInfo rows[2];
+    rows[0].key = 0x218BEF2E38174589ULL;
+    rows[0].ranges = 1;
+    rows[0].lo[0] = 10;
+    rows[0].hi[0] = 14;
+    rows[1].key = 0x3D1DB7463D0B575CULL;
+    rows[1].ranges = 2;
+    rows[1].lo[0] = 20;
+    rows[1].hi[0] = 22;
+    rows[1].lo[1] = 30;
+    rows[1].hi[1] = 31;
+    const Config c = Parse("");
+    RowPick p = ChooseRow(c, rows, 2, Part::Head, Side::Any, 12);
+    Check("row: learned from the collider", p.index == 0 && p.how == How::Collider &&
+                                                p.part == Part::Head);
+    p = ChooseRow(c, rows, 2, Part::Body, Side::Any, 30);
+    Check("row: learned, a second range", p.index == 1 && p.how == How::Collider &&
+                                              p.part == Part::Body);
+    p = ChooseRow(c, rows, 2, Part::Head, Side::Any, 14);
+    Check("row: the range's end is not in it", p.index == -1 && p.how == How::None);
+    p = ChooseRow(c, rows, 2, Part::Head, Side::Any, -1);
+    Check("row: no collider, no table: none", p.index == -1);
+    const Config t = Parse("row 3D1DB7463D0B575C head row 218BEF2E38174589 arm_r");
+    p = ChooseRow(t, rows, 2, Part::Head, Side::Any, 12);
+    Check("row: the table first, over the collider", p.index == 1 && p.how == How::Table &&
+                                                         p.part == Part::Head);
+    p = ChooseRow(t, rows, 2, Part::Arm, Side::Right, -1);
+    Check("row: the table, arm on the right side", p.index == 0 && p.how == How::Table &&
+                                                       p.side == Side::Right);
+    p = ChooseRow(t, rows, 2, Part::Arm, Side::Left, -1);
+    Check("row: the table, not the other arm", p.index == -1);
+    p = ChooseRow(t, rows, 2, Part::Arm, Side::Any, -1);
+    Check("row: the table, an arm of an unknown side", p.index == 0);
+    p = ChooseRow(t, rows, 2, Part::Body, Side::Any, 21);
+    Check("row: by height only the body: no table, the collider's row named by the table",
+          p.index == 1 && p.how == How::Collider && p.part == Part::Head);
+    Check("row: holds", HoldsCollider(rows[1], 20) && !HoldsCollider(rows[1], 22) &&
+                            !HoldsCollider(rows[1], -1));
+    RowEntry e;
+    Check("no built-in rows yet (the probe tells)", !TablePart(c, 0, &e) &&
+                                                        !TablePart(c, rows[0].key, &e));
+}
+
+// --- 5. The push -------------------------------------------------------------------------------
+
+void TestPush() {
+    const Config c = Parse("");
+    float v[3];
+    const float move[3] = {2000, 0, 0};
+    float speed = Push(c, move, v);
+    Check("push: 0.3 of 20 m/s along it, and 1.5 m/s up",
+          Near(v[0], 600.0f) && Near(v[1], 0.0f) && Near(v[2], 150.0f) &&
+              Near(speed, std::sqrt(600.0f * 600.0f + 150.0f * 150.0f), 0.1f));
+    const float fast[3] = {0, -6000, 0};
+    Push(c, fast, v);
+    Check("push: at most 900 cm/s along", Near(v[1], -900.0f) && Near(v[2], 150.0f));
+    const float still[3] = {0, 0, 0};
+    speed = Push(c, still, v);
+    Check("push: no motion: only the lift", Near(v[0], 0.0f) && Near(v[2], 150.0f) &&
+                                                Near(speed, 150.0f));
+    speed = Push(Parse("push 0 lift 0"), move, v);
+    Check("push: none at all", speed == 0.0f);
+}
+
+// --- 6. Finding the code -------------------------------------------------------------------------
+
+std::vector<uint8_t> Bytes(const char* pattern, uint8_t fill = 0x11) {
+    tsv::sigs::Pattern p;
+    tsv::sigs::Parse(pattern, p);
+    std::vector<uint8_t> out(p.bytes.size());
+    for (size_t i = 0; i < out.size(); ++i) out[i] = p.keep[i] ? p.bytes[i] : fill;
+    return out;
+}
+
+struct Image {
+    std::map<uint32_t, std::vector<uint8_t>> pieces;
+    void Put(uint32_t rva, const std::vector<uint8_t>& b) { pieces[rva] = b; }
+    const uint8_t* At(uint32_t rva, size_t size) const {
+        for (const auto& [start, bytes] : pieces) {
+            if (rva >= start && rva + size <= start + bytes.size()) return bytes.data() + (rva - start);
+        }
+        return nullptr;
+    }
+};
+
+// The writer: movzx r8d, [rip + X] then lea rdx, [rip + Y], X and Y given.
+std::vector<uint8_t> Writer(uint32_t at, uint32_t option, uint32_t name) {
+    std::vector<uint8_t> b = {0x44, 0x0F, 0xB6, 0x05, 0, 0, 0, 0, 0x48, 0x8D, 0x15, 0, 0, 0, 0};
+    const int32_t d1 = static_cast<int32_t>(option - (at + 8));
+    const int32_t d2 = static_cast<int32_t>(name - (at + 15));
+    std::memcpy(&b[4], &d1, 4);
+    std::memcpy(&b[11], &d2, 4);
+    return b;
+}
+
+void TestLocate() {
+    Image img;
+    img.Put(kSetup.rva, Bytes(kSetup.pattern));
+    std::vector<uint8_t> dis = Bytes(kDismember.pattern);
+    dis.resize(kPieceCallFrom + 12, 0x90);
+    const std::vector<uint8_t> call = Bytes(kPieceMadePattern);
+    std::memcpy(&dis[kPieceCallFrom], call.data(), call.size());
+    img.Put(kDismember.rva, dis);
+    img.Put(kBloodLevel.rva, Bytes(kBloodLevel.pattern));
+    img.Put(kBloodAt.rva, Bytes(kBloodAt.pattern));
+    img.Put(kGroups.rva, Bytes(kGroups.pattern));
+    img.Put(kBloodOption.rva, Writer(kBloodOption.rva, kBloodOptionByte, 0x1133160));
+    img.Put(0x1133160, std::vector<uint8_t>(kBloodOptionName, kBloodOptionName + sizeof(kBloodOptionName)));
+    const auto fetch = [&](uint32_t rva, size_t size) { return img.At(rva, size); };
+    const auto nowhere = [](const char*) -> uint32_t { return 0; };
+    Found f = Locate(fetch, nowhere);
+    Check("found at their places", f.setup == kSetup.rva && f.dismember == kDismember.rva &&
+                                       f.bloodLevel == kBloodLevel.rva && f.bloodAt == kBloodAt.rva &&
+                                       f.groups == kGroups.rva && f.cut());
+    Check("the piece's hook inside DISMEMBER", f.pieceHook == 0x68F6EE);
+    Check("the Blood option through its writer", f.bloodOption == kBloodOptionByte);
+
+    // Moved: SETUP elsewhere, found by its signature; other bytes at DISMEMBER's call.
+    Image moved = img;
+    moved.pieces.erase(kSetup.rva);
+    moved.Put(0x700000, Bytes(kSetup.pattern));
+    moved.pieces[kDismember.rva][kPieceCallFrom + 5] = 0x90;
+    moved.Put(0x1133160, std::vector<uint8_t>{'s', 'h', 'o', 'w', '_', 'g', 'o', 'r', 'e', 0, 0});
+    const auto fetch2 = [&](uint32_t rva, size_t size) { return moved.At(rva, size); };
+    const auto find = [](const char* pattern) -> uint32_t {
+        return std::strcmp(pattern, kSetup.pattern) == 0 ? 0x700000u : 0u;
+    };
+    f = Locate(fetch2, find);
+    Check("moved: SETUP by its signature", f.setup == 0x700000 && f.cut());
+    Check("other bytes at the piece's call: no hook", f.pieceHook == 0);
+    Check("another name at the writer's lea: the option not known", f.bloodOption == 0);
+
+    Image empty;
+    const auto fetch3 = [&](uint32_t rva, size_t size) { return empty.At(rva, size); };
+    f = Locate(fetch3, nowhere);
+    Check("nothing found: no cut", !f.cut() && !f.pieceHook && !f.bloodLevel && !f.bloodOption);
+}
+
+// --- 7. The game's exe ---------------------------------------------------------------------------
+
+struct Exe {
+    std::vector<uint8_t> file;
+    uint64_t imageBase = 0;
+    struct Section {
+        char name[9];
+        uint32_t rva, size, raw, rawSize;
+    };
+    std::vector<Section> sections;
+    const uint8_t* At(uint32_t rva, size_t size) const {
+        for (const Section& s : sections) {
+            const uint32_t n = s.size < s.rawSize ? s.size : s.rawSize;
+            if (rva >= s.rva && rva + size <= s.rva + n) return file.data() + s.raw + (rva - s.rva);
+        }
+        return nullptr;
+    }
+    const Section* Text() const {
+        for (const Section& s : sections) {
+            if (std::strcmp(s.name, ".text") == 0) return &s;
+        }
+        return nullptr;
+    }
+};
+
+bool Load(const std::string& path, Exe& e) {
+    std::ifstream f(path, std::ios::binary);
+    e.file.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    auto u16 = [&](size_t o) { uint16_t v; std::memcpy(&v, &e.file[o], 2); return v; };
+    auto u32 = [&](size_t o) { uint32_t v; std::memcpy(&v, &e.file[o], 4); return v; };
+    if (e.file.size() < 0x400 || e.file[0] != 'M' || e.file[1] != 'Z') return false;
+    const size_t pe = u32(0x3C);
+    if (pe + 24 > e.file.size() || u32(pe) != 0x00004550) return false;
+    const uint16_t count = u16(pe + 6);
+    const size_t optional = pe + 24;
+    std::memcpy(&e.imageBase, &e.file[optional + 24], 8);
+    const size_t first = optional + u16(pe + 20);
+    for (uint16_t i = 0; i < count; ++i) {
+        const size_t s = first + i * 40;
+        if (s + 40 > e.file.size()) return false;
+        Exe::Section sec{};
+        std::memcpy(sec.name, &e.file[s], 8);
+        sec.size = u32(s + 8);
+        sec.rva = u32(s + 12);
+        sec.rawSize = u32(s + 16);
+        sec.raw = u32(s + 20);
+        e.sections.push_back(sec);
+    }
+    return true;
+}
+
+void TestGame(const std::string& path) {
+    Exe exe;
+    if (!Load(path, exe)) {
+        std::printf("skipped: no game exe at %s\n", path.c_str());
+        return;
+    }
+    const Exe::Section* text = exe.Text();
+    Check("the exe has a .text section", text != nullptr);
+    if (!text) return;
+    const bool pinned = exe.file.size() == tsv::modswitch::kPinnedSize;
+    const uint8_t* textData = exe.At(text->rva, 1);
+    const size_t textSize = text->size < text->rawSize ? text->size : text->rawSize;
+    const auto count = [&](const char* pattern, uint32_t* at) {
+        tsv::sigs::Pattern p;
+        size_t where[2] = {};
+        const size_t n = tsv::sigs::Parse(pattern, p)
+                             ? tsv::sigs::FindAll(textData, textSize, p, where, 1)
+                             : 0;
+        *at = n == 1 ? text->rva + static_cast<uint32_t>(where[0]) : 0;
+        return n;
+    };
+    const auto fetch = [&](uint32_t rva, size_t size) { return exe.At(rva, size); };
+    const auto find = [&](const char* pattern) -> uint32_t {
+        uint32_t at = 0;
+        return count(pattern, &at) == 1 ? at : 0;
+    };
+    const Found f = Locate(fetch, find);
+    std::printf("game exe (%s build): SETUP +0x%X, DISMEMBER +0x%X, the piece's hook +0x%X, "
+                "SET_BLOOD_LEVEL +0x%X, ADD_BLOOD_AT_POS_JOINT +0x%X, the groups +0x%X, the "
+                "Blood option +0x%X\n",
+                pinned ? "the pinned" : "another", f.setup, f.dismember, f.pieceHook, f.bloodLevel,
+                f.bloodAt, f.groups, f.bloodOption);
+    if (!pinned) return;
+    Check("pinned: everything at its place",
+          f.setup == kSetup.rva && f.dismember == kDismember.rva && f.pieceHook == 0x68F6EE &&
+              f.bloodLevel == kBloodLevel.rva && f.bloodAt == kBloodAt.rva &&
+              f.groups == kGroups.rva && f.bloodOption == kBloodOptionByte);
+    for (const Piece* p : {&kSetup, &kDismember, &kBloodLevel, &kBloodAt, &kGroups}) {
+        uint32_t at = 0;
+        const size_t n = count(p->pattern, &at);
+        char name[160];
+        std::snprintf(name, sizeof(name), "pinned: %s's signature once, at its place", p->name);
+        Check(name, n == 1 && at == p->rva);
+    }
+    // The natives' thunks jump to the targets.
+    const auto rel = [&](uint32_t insn, size_t dispAt, size_t size) -> uint32_t {
+        const uint8_t* b = exe.At(insn, size);
+        return b ? Target(insn, b, dispAt, size) : 0;
+    };
+    Check("pinned: DISMEMBER's native (both ways) to +0x68F3D0",
+          rel(kDismemberThunk + 0x13, 1, 5) == kDismember.rva &&
+              rel(kDismemberThunk + 0x1E, 1, 5) == kDismember.rva);
+    Check("pinned: SETUP_DISMEMBERMENT's native to +0x6A1010", rel(kSetupThunk + 6, 1, 5) == kSetup.rva);
+    Check("pinned: SET_BLOOD_LEVEL's native to +0x591870 with mode 1",
+          rel(kBloodLevelThunk + 9, 1, 5) == kBloodLevel.rva &&
+              Matches(exe.At(kBloodLevelThunk, 9), "F3 0F 10 12 BA 01 00 00 00"));
+    Check("pinned: ADD_BLOOD_AT_POS_JOINT's native calls +0x587250",
+          rel(kBloodAtThunk + 0x86, 1, 5) == kBloodAt.rva);
+    Check("pinned: the piece's call is to +0x9D4D00", rel(kDismember.rva + kPieceCallFrom, 1, 5) == 0x9D4D00);
+    // CDismemberFragment's vtable.
+    const auto slot = [&](uint32_t vt, uint32_t at) -> uint32_t {
+        const uint8_t* b = exe.At(vt + at, 8);
+        uint64_t va = 0;
+        if (b) std::memcpy(&va, b, 8);
+        return va > exe.imageBase ? static_cast<uint32_t>(va - exe.imageBase) : 0;
+    };
+    const uint32_t kind = slot(kPieceVtable, 0x20);
+    const uint32_t velocity = slot(kPieceVtable, 0x178);
+    Check("pinned: the piece's vtable +0x20 says 36 (CDismemberFragment)",
+          Matches(exe.At(kind, 6), kPieceKindGetter));
+    const uint8_t* v = exe.At(velocity, PatternSize(kPieceVelocityPattern));
+    Check("pinned: its +0x178 is the velocity thunk", velocity == 0x591F50 &&
+                                                         Matches(v, kPieceVelocityPattern));
+    const uint32_t setter = v ? Target(velocity + kPieceVelocityCall, v + kPieceVelocityCall, 1, 5) : 0;
+    Check("pinned: which calls the setter +0x93F840",
+          setter == kSetVelocity && Matches(exe.At(setter, PatternSize(kSetVelocityPattern)),
+                                            kSetVelocityPattern));
+    // The setter stores at the piece's +0x1E0: movups [rcx+0x1E0], xmm3.
+    const uint8_t* store = exe.At(kSetVelocity + 0x5D, 7);
+    Check("pinned: the setter stores the velocity at +0x1E0",
+          store && Matches(store, "0F 11 99 E0 01 00 00"));
+    // The game's own push: 50 (cm/s) at +0x113E370.
+    const uint8_t* fifty = exe.At(0x113E370, 4);
+    float game = 0.0f;
+    if (fifty) std::memcpy(&game, fifty, 4);
+    Check("pinned: the game's own push is 50", game == 50.0f);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    TestParse();
+    TestGeometry();
+    TestDecision();
+    TestRows();
+    TestPush();
+    TestLocate();
+    std::string exe = argc > 1 ? argv[1] : "";
+    if (exe.empty()) {
+        if (const char* env = std::getenv("TSUSHIMAVR_GAME_EXE")) exe = env;
+    }
+    if (exe.empty()) {
+        exe = "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Ghost of Tsushima DIRECTOR'S "
+              "CUT\\GhostOfTsushima.exe";
+    }
+    TestGame(exe);
+    std::printf("dismember_selftest: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}
