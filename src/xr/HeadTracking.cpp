@@ -93,6 +93,7 @@
 namespace tsv::realhit {
 bool JinIsDead();
 bool JinIsDowned();
+void CastGhostHost();
 }  // namespace tsv::realhit
 
 namespace tsv::xr {
@@ -2991,7 +2992,7 @@ void CastSpell(const std::string& id) {
         return;
     }
     if (id == "ghost_host") {
-        Log("hand signs: %s: its effect comes in the next step (logged only)", id.c_str());
+        realhit::CastGhostHost();  // the camera update starts it (GhostHost.h, ghost_host.txt)
         return;
     }
     Log("hand signs: %s is no spell the mod knows: nothing happens", id.c_str());

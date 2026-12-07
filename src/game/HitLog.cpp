@@ -260,6 +260,11 @@ void OnDamage(safetyhook::Context& ctx) {
                 }
             } else if (t == kHeroVtable && b == kEnemyVtable) {
                 realhit::NoteFoe(by);
+                // Ghost Host (GhostHost.h) drains Resolve for each hit Jin takes with damage.
+                float amount = 0.0f;
+                if (Read(hit + 0x94, &amount, 4) && std::isfinite(amount)) {
+                    realhit::NoteJinStruck(amount);
+                }
             }
         }
     }

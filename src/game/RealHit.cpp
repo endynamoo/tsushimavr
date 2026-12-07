@@ -33,6 +33,9 @@
 #include "game/EnemyGuard.h"
 #include "game/EnemyReactionGame.h"
 #include "game/GameMove.h"
+#include "game/GhostHost.h"
+#include "game/InfiniteResolveGame.h"
+#include "game/CutsceneSkipGame.h"
 #include "game/GroundRay.h"
 #include "game/HeavySwing.h"
 #include "game/IaiGame.h"
@@ -538,6 +541,27 @@ int g_toldCount = 0;
 bool g_toldHeavy = false;
 uint64_t g_toldImpactMs = 0;
 uint32_t g_metSwing = 0;  // the last swing whose blade met somebody (a hit or his guard)
+
+// Who the blade met in the last few swings (a hit or his guard), for Ghost Host's echo: the
+// enemy Jin's own blade met in a swing gets no echo of it. The camera update's own.
+struct BladeMet {
+    uint32_t swing = 0;
+    uintptr_t target = 0;
+};
+BladeMet g_bladeMet[16];
+int g_bladeMetNext = 0;
+
+void NoteBladeMet(uint32_t swing, uintptr_t target) {
+    g_bladeMet[g_bladeMetNext] = BladeMet{swing, target};
+    g_bladeMetNext = (g_bladeMetNext + 1) % 16;
+}
+
+bool BladeMetIn(uint32_t swing, uintptr_t target) {
+    for (const BladeMet& m : g_bladeMet) {
+        if (m.swing == swing && m.target == target) return true;
+    }
+    return false;
+}
 
 // The swing now is Jin's heavy attack.
 bool HeavyNow() {
@@ -2435,6 +2459,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             return false;
         }
         g_metSwing = g_swing.number();
+        NoteBladeMet(g_swing.number(), target);
         g_guardedTarget.store(target, std::memory_order_relaxed);
         g_guardedAt.store(GetTickCount64(), std::memory_order_relaxed);
         Log("guard: swing %u at %llX (%.2f health) is stopped by a thing of type %d%s%s",
@@ -2572,6 +2597,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         ++people;
     }
     g_metSwing = g_swing.number();
+    NoteBladeMet(g_swing.number(), target);
     char thrustNote[200];
     ThrustNote(stroke, deep, thrustNote, sizeof(thrustNote));
     if (g_swingNumber != g_swing.number()) {
@@ -3001,14 +3027,19 @@ void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char
 
 // A hit on `target` from a ray from Jin's chest to his (not touched by the blade): Mushin's dash
 // and the standoff's dash chain. `plain`: the weapon's damage (a katana's 25 if it is not read).
-// Null when `hit` is ready, else why not.
-const char* RayHitOn(uintptr_t jin, uintptr_t ignore, uintptr_t target, Hit* hit, float* plain) {
+// `origin`: the ray from there instead of Jin's chest (Ghost Host's ghost, GhostHost.h); `met`:
+// where the ray met him. Null when `hit` is ready, else why not.
+const char* RayHitOn(uintptr_t jin, uintptr_t ignore, uintptr_t target, Hit* hit, float* plain,
+                     const float* origin = nullptr, groundray::BladeHit* met = nullptr) {
     *plain = 25.0f;  // a katana's, as logged (RE-NOTES "Real hits"), if the weapon's is not read
     float from[3] = {}, there[3] = {};
     if (!Read(jin + 0x180, from, sizeof(from)) || !Read(target + 0x180, there, sizeof(there))) {
         return "the two cannot be read";
     }
     from[2] += 130.0f;  // the chest
+    if (origin) {
+        for (int k = 0; k < 3; ++k) from[k] = origin[k];
+    }
     there[2] += 110.0f;
     float dir[3] = {there[0] - from[0], there[1] - from[1], there[2] - from[2]};
     const float length = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
@@ -3042,6 +3073,7 @@ const char* RayHitOn(uintptr_t jin, uintptr_t ignore, uintptr_t target, Hit* hit
     if (!MayHit(weapon, target, &may) || !may) {
         return "the game does not allow the hit";
     }
+    if (met) *met = ray;
     float normal = 0.0f;
     for (int k = 0; k < 3; ++k) {
         hit->at[k] = ray.at[k];
@@ -5839,7 +5871,302 @@ void SwapTrack(Track& t) {
     std::swap(g_tip, t.tip);
 }
 
+
+// --- Ghost Host (GhostHost.h): the hand-sign spell's echo strikes --------------------------
+//
+// The cast comes from the XR thread (CastGhostHost); everything else is the camera update's
+// own (GhostHostStep, in Update next to the dashes, where rays may be cast).
+std::mutex g_ghostLock;
+ghosthost::Config g_ghostConfig;  // ghost_host.txt (SetGhostHost)
+std::atomic<bool> g_ghostAsk{false};
+std::atomic<uint32_t> g_jinStruck{0};  // hits on Jin with damage (NoteJinStruck)
+
+struct GhostRun {
+    bool live = false;
+    uint64_t at = 0;
+    uint64_t listedAt = 0;
+    uintptr_t foes[ghosthost::kMostGhosts] = {};
+    int count = 0;
+    ghosthost::EchoTimer echo;
+    uint32_t struckSeen = 0;
+    int swings = 0;     // echoed
+    int hits = 0;       // echo hits made
+    int taken = 0;      // hits Jin took
+    float spent = 0.0f; // Resolve taken (cast included)
+};
+GhostRun g_ghost;  // the camera update's own
+
+ghosthost::Config GhostConfig() {
+    std::lock_guard lock(g_ghostLock);
+    return g_ghostConfig;
+}
+
+// The enemies in the fight near Jin, added to the ghosts (up to `most`); the dead let go.
+void GhostList(const ghosthost::Config& c, GhostRun& r) {
+    int kept = 0;
+    for (int i = 0; i < r.count; ++i) {
+        if (Strikable(r.foes[i]) && LifeOf(r.foes[i]) == 0) r.foes[kept++] = r.foes[i];
+    }
+    r.count = kept;
+    debugtools::NearFoe listed[32];
+    debugtools::FoeCount count;
+    const int n = debugtools::AllFoesNear(listed, 32, c.range * 100.0f, &count);
+    for (int i = 0; i < n && r.count < c.most && r.count < ghosthost::kMostGhosts; ++i) {
+        const uintptr_t who = listed[i].who;
+        if (!who || !(listed[i].aware || FoughtLately(who) || debugtools::InFight(who))) continue;
+        if (!Strikable(who) || LifeOf(who) != 0) continue;
+        bool have = false;
+        for (int k = 0; k < r.count && !have; ++k) have = r.foes[k] == who;
+        if (!have) r.foes[r.count++] = who;
+    }
+}
+
+// The ghost's anchor for `foe`, at chest height (the world, cm).
+bool GhostAnchor(uintptr_t jin, uintptr_t foe, float anchorCm, float out[3], float* apart) {
+    float a[3] = {}, b[3] = {};
+    if (!Read(jin + 0x180, a, sizeof(a)) || !Read(foe + 0x180, b, sizeof(b))) return false;
+    float flat[2];
+    if (!ghosthost::Anchor(a, b, anchorCm, flat)) return false;
+    out[0] = flat[0];
+    out[1] = flat[1];
+    out[2] = b[2] + 130.0f;
+    if (apart) *apart = std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]));
+    return true;
+}
+
+// Sparks where a ghost stands or strikes (sparks.txt shows them; the newest two are drawn).
+void GhostSparks(const float at[3], float power) {
+    static uint32_t count = 0;
+    sparks::Burst burst;
+    for (int k = 0; k < 3; ++k) {
+        burst.at[k] = at[k];
+        burst.away[k] = k == 2 ? 1.0f : 0.0f;
+    }
+    burst.power = power;
+    burst.size = 0.6f;
+    burst.seed = 0x27D4EB2Fu * ++count;
+    blockhit::Contact(&burst, -1, true);
+}
+
+bool GhostResolve(float* value) { return mushin::ReadJinResolve(g_base, value); }
+
+void GhostSpend(const ghosthost::Config& c, GhostRun& r, float amount, const char* what) {
+    if (!(amount > 0.0f) || c.dry) return;
+    if (infiniteresolve::On()) return;  // free (its hook raises every write anyway)
+    float before = 0.0f, after = 0.0f;
+    const bool known = GhostResolve(&before);
+    const bool spent = known && mushin::SpendJinResolve(g_base, amount);
+    GhostResolve(&after);
+    if (spent) r.spent += amount;
+    Log("%s: %.2f Resolve for %s: %s", ghosthost::kName, amount, what,
+        !known   ? "Resolve is not known (mushin.txt `resolve at`): not spent"
+        : spent  ? "spent"
+                 : "the write FAILED");
+    if (spent) Log("%s: Resolve %.2f -> %.2f", ghosthost::kName, before, after);
+}
+
+void GhostStart(uintptr_t jin, const ghosthost::Config& c, uint64_t now, bool dead) {
+    if (!c.on) {
+        Log("%s: cast, but ghost_host.txt says \"off\": nothing happens", ghosthost::kName);
+        return;
+    }
+    if (!jin || dead) {
+        Log("%s: cast, but Jin is not known or down: nothing happens", ghosthost::kName);
+        return;
+    }
+    if (g_ghost.live) {
+        Log("%s: cast again while it is up: refused (it ends by itself)", ghosthost::kName);
+        xr::TickPulse(0.2f);
+        return;
+    }
+    float resolve = 0.0f;
+    const bool known = GhostResolve(&resolve);
+    const bool free = infiniteresolve::On();
+    if (c.resolveProbe) {
+        // P3: a direct write of -0.5; does the HUD's bar follow?
+        float after = 0.0f;
+        const bool wrote = known && mushin::SpendJinResolve(g_base, 0.5f);
+        const bool read = GhostResolve(&after);
+        Log("%s: RESOLVE PROBE: before %.3f%s, a direct write of -0.5 %s, after %.3f%s: say "
+            "whether the HUD's Resolve bar moved now (or only at the game's next change)",
+            ghosthost::kName, resolve, known ? "" : " (NOT known)", wrote ? "made" : "NOT made",
+            after, read ? "" : " (NOT read)");
+        if (read) resolve = after;
+    }
+    if (!ghosthost::MayCast(c, known, resolve, free)) {
+        Log("%s: refused: %.2f Resolve, it costs %.2f", ghosthost::kName, resolve, c.cost);
+        xr::TickPulse(0.2f);
+        return;
+    }
+    g_ghost = GhostRun{};
+    g_ghost.live = true;
+    g_ghost.at = now;
+    g_ghost.listedAt = now;
+    g_ghost.struckSeen = g_jinStruck.load(std::memory_order_relaxed);
+    g_ghost.echo.Skip(g_swing.number());  // the swing now (if any) is not echoed
+    GhostList(c, g_ghost);
+    GhostSpend(c, g_ghost, c.cost, "the cast");
+    mushin::SkillGust(0.6f);  // the clone's wind (mushin_wind.txt), and a long pulse
+    char list[ghosthost::kMostGhosts * 32] = "";
+    for (int i = 0; i < g_ghost.count; ++i) {
+        float anchor[3], apart = 0.0f;
+        const bool placed = GhostAnchor(jin, g_ghost.foes[i], c.anchor, anchor, &apart);
+        if (placed) GhostSparks(anchor, 0.7f);
+        char one[48];
+        std::snprintf(one, sizeof(one), "%s%llX %.1f m", i ? ", " : "",
+                      static_cast<unsigned long long>(g_ghost.foes[i]), apart / 100.0f);
+        std::strncat(list, one, sizeof(list) - std::strlen(list) - 1);
+    }
+    Log("%s: UP%s: %d ghost(s) (%s), %.0f%% of the weapon's damage per echo, %.0f s, %.2f "
+        "Resolve a hit dealt, %.2f a hit taken%s",
+        ghosthost::kName, c.dry ? " (DRY: no hits, no Resolve)" : "", g_ghost.count,
+        g_ghost.count ? list : "no enemy in the fight yet", c.echo * 100.0f, c.time, c.perHit,
+        c.perTaken, free ? " (infinite_resolve.txt: free)" : "");
+}
+
+// The echo of swing `number`: one hit on every ghosted enemy Jin's blade did not meet.
+void GhostEcho(uintptr_t jin, uintptr_t ignore, const ghosthost::Config& c, uint32_t number) {
+    const bool heavy = g_heavyOn.load(std::memory_order_relaxed) && g_heavy.HeavyIn(number);
+    int made = 0, tried = 0;
+    for (int i = 0; i < g_ghost.count; ++i) {
+        const uintptr_t foe = g_ghost.foes[i];
+        if (!Strikable(foe) || LifeOf(foe) != 0) continue;
+        if (BladeMetIn(number, foe)) {
+            if (c.dry) {
+                Log("%s DRY: swing %u: %llX skipped (Jin's own blade met him)", ghosthost::kName,
+                    number, static_cast<unsigned long long>(foe));
+            }
+            continue;
+        }
+        ++tried;
+        float anchor[3], apart = 0.0f;
+        if (!GhostAnchor(jin, foe, c.anchor, anchor, &apart)) continue;
+        Hit hit;
+        float plain = 25.0f;
+        groundray::BladeHit met;
+        const char* why = RayHitOn(jin, ignore, foe, &hit, &plain, anchor, &met);
+        const bool guarding = (g_pairOn.load(std::memory_order_relaxed) && ReactingToJin(foe)) ||
+                              (g_soloOn.load(std::memory_order_relaxed) && SoloReactingNow(foe));
+        const float health = Health(foe);
+        hit.amount = ghosthost::EchoAmount(plain, c.echo);
+        hit.throughGuard = heavy;
+        if (c.dry || why) {
+            Log("%s%s: swing %u on %llX, %.1f m from Jin: %s; %s, %.1f damage (%.0f%% of %.1f) "
+                "into %.2f health%s",
+                ghosthost::kName, c.dry ? " DRY" : "", number, static_cast<unsigned long long>(foe),
+                apart / 100.0f, why ? why : "the ray from his ghost reaches him",
+                guarding ? (heavy ? "he guards, a heavy swing: through it" : "he guards: blocked")
+                         : "not guarding",
+                hit.amount, c.echo * 100.0f, plain, health, c.dry ? " (no hit: dry)" : ": no hit");
+            continue;
+        }
+        if (!MakeHit(hit)) continue;
+        ++made;
+        GhostSparks(met.at, 0.8f);
+        Log("%s: swing %u: echo hit on %llX, %.1f m away, %.1f damage into %.2f health%s",
+            ghosthost::kName, number, static_cast<unsigned long long>(foe), apart / 100.0f,
+            hit.amount, health,
+            guarding ? (heavy ? " (he guards: a heavy swing goes through)" : " (he guards: blocked)")
+                     : "");
+    }
+    ++g_ghost.swings;
+    g_ghost.hits += made;
+    if (made > 0) {
+        char what[64];
+        std::snprintf(what, sizeof(what), "%d echo hit(s) of swing %u", made, number);
+        GhostSpend(c, g_ghost, ghosthost::Drain(c, made, 0), what);
+    } else if (tried == 0 && !c.dry) {
+        Log("%s: swing %u: no ghosted enemy to echo on (%d ghost(s))", ghosthost::kName, number,
+            g_ghost.count);
+    }
+}
+
+void GhostHostStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now) {
+    const bool ask = g_ghostAsk.exchange(false, std::memory_order_relaxed);
+    if (!ask && !g_ghost.live) return;
+    const ghosthost::Config c = GhostConfig();
+    const bool may = g_ready.load(std::memory_order_relaxed) && !g_failed.load();
+    if (ask) {
+        if (!may) {
+            Log("%s: cast, but the real hits are not ready (or failed): nothing happens",
+                ghosthost::kName);
+        } else {
+            GhostStart(jin, c, now, dead);
+        }
+    }
+    if (!g_ghost.live) return;
+    if (now - g_ghost.listedAt >= 1000) {  // newcomers to the fight get a ghost too
+        g_ghost.listedAt = now;
+        GhostList(c, g_ghost);
+    }
+    // Hits Jin took while it lasts.
+    const uint32_t struck = g_jinStruck.load(std::memory_order_relaxed);
+    const int taken = static_cast<int>(struck - g_ghost.struckSeen);
+    g_ghost.struckSeen = struck;
+    if (taken > 0) {
+        g_ghost.taken += taken;
+        char what[48];
+        std::snprintf(what, sizeof(what), "%d hit(s) Jin took", taken);
+        GhostSpend(c, g_ghost, ghosthost::Drain(c, 0, taken), what);
+    }
+    // The player's swings: each that is a cut or a thrust, fast enough, echoes at its end.
+    const bool qualified = g_swing.active() && g_swing.peak() >= c.speed &&
+                           g_swing.Judge(100.0f, g_run).stroke != swing::Stroke::None;
+    const uint32_t echo = g_ghost.echo.Update(g_swing.number(), g_swing.active(), qualified, now);
+    if (echo != 0 && jin && ignore && may && !dead && !g_moving.load(std::memory_order_relaxed)) {
+        GhostEcho(jin, ignore, c, echo);
+    }
+    ghosthost::World w;
+    w.down = dead || g_downed.load(std::memory_order_relaxed);
+    w.riding = g_mounts.mount() != 0;
+    w.cutscene = clockslot::CutsceneNow(now);
+    w.menu = clockslot::MenuNow(now);
+    w.resolveKnown = GhostResolve(&w.resolve);
+    w.free = infiniteresolve::On();
+    w.foes = g_ghost.count;
+    const ghosthost::End end = ghosthost::EndNow(c, w, now - g_ghost.at);
+    if (end != ghosthost::End::None) {
+        g_ghost.live = false;
+        mushin::SkillGust(0.3f);
+        Log("%s: ENDS (%s) after %.1f s: %d swing(s) echoed, %d echo hit(s), %d hit(s) taken, "
+            "%.2f Resolve spent",
+            ghosthost::kName, ghosthost::EndName(end), (now - g_ghost.at) / 1000.0,
+            g_ghost.swings, g_ghost.hits, g_ghost.taken, g_ghost.spent);
+    }
+}
+
 }  // namespace
+
+void SetGhostHost(bool exists, const std::string& text) {
+    const ghosthost::Config c = ghosthost::Parse(exists, text);
+    ghosthost::Config was;
+    {
+        std::lock_guard lock(g_ghostLock);
+        was = g_ghostConfig;
+        g_ghostConfig = c;
+    }
+    static bool told = false;
+    if (!told || was.on != c.on || was.dry != c.dry || was.resolveProbe != c.resolveProbe ||
+        was.echo != c.echo || was.time != c.time || was.range != c.range || was.most != c.most ||
+        was.cost != c.cost || was.perHit != c.perHit || was.perTaken != c.perTaken ||
+        was.speed != c.speed || was.anchor != c.anchor) {
+        told = true;
+        Log("%s: ghost_host.txt %s: %s%s%s; echo %.2f of the weapon's damage, %.0f s, within %.0f m, "
+            "at most %d ghosts %.0f cm in front of each, cost %.2f, %.2f a hit dealt, %.2f a hit "
+            "taken, swings from %.0f cm/s%s",
+            ghosthost::kName, exists ? "there" : "not there", c.on ? "ON" : "OFF",
+            c.dry ? ", DRY (P2: logs, no hits, no Resolve)" : "",
+            c.resolveProbe ? ", RESOLVE PROBE (P3)" : "", c.echo, c.time, c.range, c.most,
+            c.anchor, c.cost, c.perHit, c.perTaken, c.speed,
+            c.badLines ? " (some lines not understood)" : "");
+    }
+}
+
+void CastGhostHost() { g_ghostAsk.store(true, std::memory_order_relaxed); }
+
+void NoteJinStruck(float amount) {
+    if (amount > 0.0f) g_jinStruck.fetch_add(1, std::memory_order_relaxed);
+}
 
 void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     static LARGE_INTEGER last{};
@@ -6176,6 +6503,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     // Kage-Kubi (KageKubiGame.h): the blink to the pose job's target, then the game's cut.
     KageStep(jin, ignore, dead, now,
              g_ready.load(std::memory_order_relaxed) && !g_failed.load());
+    // Ghost Host (GhostHost.h): the cast, the echo of each swing, the drain and the end.
+    GhostHostStep(jin, ignore, dead, now);
     float model[swing::kPoints][3], world[swing::kPoints][3];
     bool known = false;
     {

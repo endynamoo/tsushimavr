@@ -20904,6 +20904,20 @@ void ControlThread() {
             }
             kagekubi::SetSettings(exists, text);
         }
+        // ghost_host.txt: the Ghost Host spell (GhostHost.h, cast by a hand sign,
+        // hand_signs.txt). On with no file; "off", "dry" (P2), "resolve probe" (P3).
+        {
+            std::ifstream file(g_dir + L"ghost_host.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            realhit::SetGhostHost(exists, text);
+        }
         // iai.txt: the Iai Flash, a fast draw across the draw line is a cut (IaiGame.h,
         // docs/IAI-FLASH.md). A development switch: on with no file, "off" in it turns it off.
         {
