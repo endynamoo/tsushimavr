@@ -99,7 +99,7 @@ $names = @(
     'no_climb_release.txt', 'no_roll_release.txt', 'no_thatch_hop.txt', 'stereo_on.txt',
     'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt', 'steady_render.txt', 'no_steady_render.txt', 'keep_tutorial_freeze.txt', 'more_attackers.txt',
     'more_enemies.txt', 'intro_horde.txt', 'recoil.txt', 'vr_bow.txt', 'quiver_mesh.txt', 'standoffs.txt', 'mushin.txt', 'mushin_wind.txt', 'mushin_layers.txt', 'kage_kubi.txt', 'no_guard_cut.txt', 'bow_grips.txt', 'bow_nock.txt', 'game_parry.txt',
-    'damage_by_hit.txt', 'damage_power.txt', 'dismember.txt', 'blood.txt', 'finishers.txt', 'finisher_old_feel.txt', 'combat_pace.txt', 'animal_hits.txt', 'prop_hits.txt',
+    'damage_by_hit.txt', 'damage_power.txt', 'dismember.txt', 'death_anims.txt', 'death_probe.txt', 'blood.txt', 'finishers.txt', 'finisher_old_feel.txt', 'combat_pace.txt', 'animal_hits.txt', 'prop_hits.txt',
     'arrow_deflect.txt', 'infinite_arrows.txt', 'infinite_resolve.txt', 'torso_gadgets.txt', 'dismount_draw.txt',
     'horse_sword.txt', 'hud.txt', 'no_floating_ui.txt', 'floating_screen.txt', 'no_hud_split.txt', 'no_clean_world.txt', 'hud_trace.txt', 'no_cutscene_pov.txt', 'cutscene_pov.txt', 'cutscene_arms.txt', 'cutscene_skip.txt', 'cutscene_skip_muted.txt', 'skip_seek.txt', 'skip_probe.txt', 'main_menu.txt', 'auto_continue.txt', 'skip_splash.txt', 'skip_candidate.txt', 'sound_probe.txt', 'mushin_sound.txt', 'sound_block.txt', 'occupation_dump.txt', 'crunch_occupy.txt', 'title_background.txt',
     # auto calibration (docs/AUTO-CALIBRATION.md): the switch, the launcher's request, the
@@ -130,7 +130,7 @@ $names = @(
     'blade_layers.txt',
     # diagnostics of the launcher's Debug tab (docs/DEBUG-TOOLS.md), and what they record
     'combat_trace.txt', 'miss_mark.txt', 'sync_marks.txt', 'enemy_census.txt', 'jin_states.txt',
-    'hit_snaps.bin', 'state_snaps.bin', 'recording.txt'
+    'hit_snaps.bin', 'state_snaps.bin', 'death_trace.csv', 'recording.txt'
 )
 $patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log', 'hud_trace_*.log', 'occupation_dump_*.log', 'occupation_dump_*.csv', '*.before_calibration')
 $removed = 0

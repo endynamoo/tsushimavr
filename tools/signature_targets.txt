@@ -278,6 +278,8 @@ AddBloodAtPosJoint    0x587250  code  src/game/Dismember.h      ADD_BLOOD_AT_POS
 GroupTable            0x58A1A0  code  src/game/Dismember.h      a person's part groups {records, count} (+0x580 first, else the definition +0x90)
 BloodOptionWriter     0x5548E1  code  src/game/Dismember.h      the prefs writer saves the Blood option as "show_blood"
 BloodOption           0x1CF535B data  src/game/Dismember.h      the player's Blood option byte (0: off)
+# Deaths before a ragdoll (src/game/DeathProbe.h, docs/RAGDOLL.md)
+DropGadget            0xB0C490  code  src/game/DeathProbe.h     DROP_GADGET(holder, kind): drops a carried thing with its momentum, Dynamic (a log-only hook)
 # More blood (src/game/Blood.h)
 BloodScaleGetter      0x637570  code  src/game/Blood.h          the blood scale's getter: [manager+0], 0 with the Blood option off
 BloodManager          0x14ACE68 data  src/game/Blood.h          the blood manager; its first float is the game's blood scale (1.0)

@@ -85,6 +85,7 @@ that `tools/uninstall.ps1` removes it.
 | | `combat_trace.txt` | The combat arbiter's decisions (`CombatArbiter`, from the arbiter branch) |
 | | `record_states.txt` | Jin and his last foe 20 times a second to `state_snaps.bin`; block points and moves in the log |
 | | `gadget_probe.txt` | Jin's quick-fire tool, his ammo counts (and once on and at each load a table of every candidate: the three banks, the getter's, the horse's, his most), every ammo launched near him, and each change of his carried things (type, joint, model data, box; GADGET-RENDER-PLAN.md) |
+| | `death_probe.txt` | Enemies dying within 15 m: the killing hit, life states, pose jobs, key joints at 30 Hz (`death_trace.csv`), the dropped weapon's fall; `write 20` raises a still corpse 20 cm for 1 s (docs/RAGDOLL.md) |
 | | `standoff_probe.txt` | Standoff states, and Y and D-pad up as they go up (read at start) |
 | Enemy AI and directors | `wave_trace.txt` | The enemy directors' waves twice a second: each member's role and order |
 | | `enemy_census.txt` | Every second: the enemies near Jin (below) |
