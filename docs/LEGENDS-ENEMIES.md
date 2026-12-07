@@ -53,7 +53,8 @@ duelists and warlords, Samurai, Ronin, the intro's, villagers, animals, Una (56)
   `SetArchetype +0x69DE50(person, oni)` is called, under SEH, and the archetype is read back.
 - The killing blow: the damage function's hook (`+0x694180`, at its start) sees a hit on a swapped
   enemy that takes his health to 0 or less (or the game's -3.4e38) and calls SetArchetype with his
-  own archetype first, so the game counts the kill with it, and no Legends counter or trophy does.
+  own archetype first, so the game counts the kill as the story's, not toward a Legends counter or
+  trophy (that they share the kill counters is the research's guess, finding 6).
 - The Oni flavour, in the same hook: a hit on a swapped enemy that does not kill him does 1/`tough`
   of its damage (the hit's amount, `+0x94`, written under SEH, as the horde's ally harm does). A
   hit that kills him is left as it is, so the real hits' and Mushin's planned kills stay kills and
@@ -82,11 +83,17 @@ file is there); without it nothing is asked. Its kind-to-archetype pairs are pha
 ```
 legends: Legends enemies in normal fights: ready (legends_enemies.txt turns it on)
 legends: legends_enemies.txt there: ON, chance 0.50, only any, tough 1.25, probe off
+legends: archetype 10 Brute flags 04000231 normal
+legends: archetype 51 OniBrute flags 04008031 normal
 legends: swapped 1A2B3C40 Brute -> OniBrute
 legends: oni 1A2B3C40 (OniBrute) takes 40.0 of a hit's 50.0 (tough 1.25)
 legends: restored 1A2B3C40 (killing blow)          (or: switch off, dead)
 legends: legends_enemies.txt not there: off (the swapped enemies get their own archetype back)
 ```
+
+`legends: archetype <n> <name> flags <hex> elite|boss|normal` comes once a run for each class among
+the enemies near Jin and each swap's new class: the game's flags read from its table then, and the
+rank by `EliteBoss.h`.
 
 ## Elites and bosses (for the charge punch)
 
@@ -112,7 +119,8 @@ archetype. None of phase 1's swaps makes an elite or a boss.
    `+0x69DE8D`, inside SetArchetype. The other write is to a stack slot (`[rsp+0x3E84]` in
    `+0xE7070`). SetArchetype has no direct callers; its one reference is the script registrar's
    (`+0x188F4E`). So a character's archetype comes from his prefab's script property when he is
-   spawned, and a load spawns him again from the prefab [static].
+   spawned, and a load spawns him again from the prefab [static; a copy of a whole block of the
+   character would not show in this scan, and none that carries it is known].
 2. **SetArchetype writes only the character.** Its code (`+0x69DE50` to `+0x69DF83`) moves him
    between the per-archetype groups (`[person+0x16F8]`), writes `+0x3E84` and the data handle
    `+0x3FE8`, and touches `+0x3ED8` only when Shaman (74) is on either side, which the mod never

@@ -311,6 +311,23 @@ inline float Tough(float amount, float health, float tough) {
     return amount / tough;
 }
 
+// --- The log ---------------------------------------------------------------------------------
+
+// The classes already named in the log ("legends: archetype <n> <name> flags <hex> <rank>"),
+// once each a run.
+class Classes {
+public:
+    // True the first time `archetype` (one of the table's) is asked.
+    bool First(int32_t archetype) {
+        if (!animal::Known(archetype) || said_[archetype]) return false;
+        said_[archetype] = true;
+        return true;
+    }
+
+private:
+    bool said_[animal::kArchetypes] = {};
+};
+
 // --- The book of swaps -----------------------------------------------------------------------
 
 // The persons first seen in the list, and when (to swap one a second after he appears).

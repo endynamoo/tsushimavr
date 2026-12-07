@@ -248,6 +248,12 @@ void TestBook() {
     Check("fate: back in the world: restore, in again",
           FateOf(y, true, true, kOniBrute, 9000) == Fate::Restore && y.outSince == 0);
 
+    // The classes named once each.
+    static Classes classes;
+    Check("classes: first", classes.First(kBrute) && classes.First(kOniBrute));
+    Check("classes: once", !classes.First(kBrute) && !classes.First(kOniBrute));
+    Check("classes: not the table's", !classes.First(-1) && !classes.First(82));
+
     // The seen list: swapped a second after he is first seen.
     static Seen seen;
     Check("seen: first", seen.Note(0x1000, 100) == 100);

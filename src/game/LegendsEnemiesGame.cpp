@@ -11,6 +11,7 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"
 #include "game/AnimalKind.h"
+#include "game/EliteBoss.h"
 #include "game/GameMove.h"
 #include "game/LegendsEnemies.h"
 #include "game/MoreEnemies.h"
@@ -73,6 +74,7 @@ constexpr int kMostAsked = 512;
 uint64_t g_asked[kMostAsked] = {};
 int g_askedCount = 0;
 uint32_t g_scans = 0;
+Classes g_classes;  // named in the log once each (the game's thread)
 
 // No C++ objects in the functions with __try.
 bool Read(uintptr_t address, void* out, size_t size) {
@@ -172,7 +174,7 @@ void Restore(const Record& r, const char* why) {
 
 // Every record looked at: the gone dropped, the dead restored, all restored when off.
 void Sweep(bool on) {
-    Record all[Book::kSize];
+    static Record all[Book::kSize];  // under g_lock; not on the game thread's stack
     const int n = g_book.Snapshot(all, Book::kSize);
     const uint64_t ms = GetTickCount64();
     for (int i = 0; i < n && !g_faulted.load(); ++i) {
@@ -196,6 +198,15 @@ uint32_t GameFlags(int32_t archetype) {
     return Get<uint32_t>(g_base.load(std::memory_order_relaxed) + animal::kFlagsTable +
                              static_cast<uintptr_t>(archetype) * 4,
                          0);
+}
+
+// Once a class: its number, name, the game's flags now and what the charge punch makes of it
+// (EliteBoss.h).
+void NameClass(int32_t archetype) {
+    if (!g_classes.First(archetype)) return;
+    const uint32_t flags = GameFlags(archetype);
+    Log("%s: archetype %d %s flags %08X %s", kName, archetype, animal::Name(archetype), flags,
+        eliteboss::RankName(eliteboss::RankOf(flags, archetype)));
 }
 
 // P1: every archetype's data handle, as ArchetypeData would give it (read only). -1 is none:
@@ -259,6 +270,7 @@ void SwapOne(uintptr_t who, int32_t from, int32_t to) {
     }
     const uint64_t dataBefore = Get<uint64_t>(who + kDataHandle, 0);
     if (SetTo(who, to)) {
+        NameClass(to);
         Log("%s: swapped %llX %s -> %s", kName, static_cast<unsigned long long>(who),
             animal::Name(from), animal::Name(to));
         if (Current().probe) {
@@ -368,6 +380,7 @@ void Tick(uintptr_t jin, bool playing) {
     for (int i = 0; i < n && count.hooked && !g_faulted.load(); ++i) {
         const debugtools::NearFoe& f = foes[i];
         if (!f.who || g_book.Find(f.who)) continue;
+        NameClass(f.archetype);
         const int32_t to = TargetFor(f.archetype, s.only);
         if (to < 0 || !Chosen(f.who, g_salt, s.chance)) continue;
         const uint64_t first = g_seen.Note(f.who, now);
