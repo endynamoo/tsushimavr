@@ -566,7 +566,7 @@ Other words: `vegetation`/`grass`/`trees` (wind), `debris` (leaves), `vfx` (part
 
 | Layer | Default | In this build |
 |---|---|---|
-| `jin` | real | **Separated**: the game's dilation on Jin (above, "Jin at real speed"), his travel (below) and his own cloth; with the momentum |
+| `jin` | real | **Separated**: the game's dilation on Jin (above, "Jin at real speed"), his moves on his own clock in the move solve (`solve`, below), else his travel stretched (below), and his own cloth; with the momentum |
 | `wind` | real | **Separated**: the wind state's time step x1/scale (below) |
 | `leaves` | real | **Not separable yet**: leaves are particles (below) |
 | `particles` | slow | **Not separable yet** (below) |
@@ -677,12 +677,19 @@ the game's velocity at about the step's real speed (472 cm/s in the game's time,
 dilated shuffles stretched x10 into a run. And the momentum was counted twice (on his dilation
 and again on the stretch): 1374 cm/s at full momentum (bout 223 21:27:06), not about 760.
 
-**What the game does** [static, build v1053.9.1110.1020, read again 2026-12-06]: both of the
-entity's step setters write the step's rate over the game's dt to `+0x240` (`+0x93DA40`,
-`+0x93DAA0`: (next - current) x 1/dt, the game's dt unless the byte `+0x148` is 1), in the same
-call as the velocity `+0x200`. `+0x93DA40` (a step timed by the game's dt, slowed in the focus)
-writes that same rate to `+0x200`; `+0x93DAA0` (his animation's root motion, whose clip the
-dilation speeds) writes the clip's own velocity, his natural speed.
+**What the game does** [static, build v1053.9.1110.1020; corrected 2026-12-06 by the movement
+research, `build/housekeeping/captures/MOVEMENT-CONTROL-RESEARCH-2026-12-06.md`]: this section
+first said Jin moves by two step setters, `+0x93DA40` (a step timed by the game's dt) and
+`+0x93DAA0` (root motion). **That was wrong.** `+0x93DA40` is not one of Jin's paths: its
+callers are the horse (`+0x9CAB99`), ladders and other movers (`+0xA1382B`, `+0xB98E6C`,
+`+0xBB9181`, `+0xC34FA5` ...). Jin on foot always goes through the move solve `+0x6A1720` and
+its one call to `+0x93DAA0` (`+0x6A2D68`), which writes the next position `+0x220`, the velocity
+`+0x200` and the step's rate `+0x240` ((next - current) x 1/the game's dt; the byte `+0x148`
+only changes `+0x240`, and nothing in the solve or the skills reads it). What differs from step
+to step is how much of it came from the dilated root motion and how much from terms on the
+game's dt inside the solve (a skill's velocity x dt, gravity, the moving ground's carry, the
+acceleration limit's correction), and `+0x200` lags because the acceleration limit lets it
+change only by `accel x the game's dt` an update ("The move solve", below).
 
 **Now** (`MushinLayers.h TravelBlend`, `TravelBudget`): each step's stretch is (m / scale) x
 `|+0x200|` / `|+0x240|`, held to 1 .. m / scale: about 1 for root motion, m / scale for a
@@ -697,6 +704,87 @@ ease. Under 20 cm/s of velocity it is not judged (kept), and the step is the gam
 his own velocity V cm/s; stretched xA on average (xL to xH, at most xJ in one update; target now
 xT), held to his velocity in U of W updates, made up to xM (...): S cm/s`. S should be about V
 times the momentum; xJ near 1 (no jumps). The `Jin's steps: dilated|slowed` lines are gone.
+
+### The move solve: Jin's moves on his own clock (after bout 224, UNTESTED IN GAME)
+
+The owner, 2026-12-06: "Mushin is almost perfect, moving is still sticky since we tried a few
+times already ... see if we can't find any addresses that let us completely control movement."
+The research (`build/housekeeping/captures/MOVEMENT-CONTROL-RESEARCH-2026-12-06.md`) found every
+on-foot move of Jin's in one function, the move solve `+0x6A1720(request, flags)`: a skill fills
+a move request, and the solve adds the animation's root motion, carries him on moving ground,
+sweeps his capsule, finds and smooths the ground or integrates gravity, limits his acceleration
+and writes the result (`+0x93DAA0`). **It reads the game's dt once** (`+0x6A179B`, kept at
+`[rsp+0x50]`), and Jin's dilation never reaches it. So in the focus his root motion ran at real
+speed while his falls floated (bout 223: 63 cm in 0.9 s), his velocity `+0x200` took ten times
+longer to follow (the stretch above read it: a sticky start, a slide at the stop), and his turns
+(the walk skill's turn spring, also on the game's dt) ran at the world's speed. And the stretch
+acts after the sweep and the ground: a wall answers it a frame late, a slope keeps the old height.
+
+**Now** (`MoveSolve.h`, `MoveSolveGame.cpp`; `solve` in `mushin_layers.txt`, on unless `solve
+off`):
+
+- **The solve's dt on his clock.** A mid hook at `+0x6A17A4` (after the dt's load, before it is
+  kept): for Jin only, on foot, in no pair (his pair state, a pair the combat arbiter follows, or
+  the paired-move caller), the dt is multiplied by his clock, the dilation the mod holds on him
+  (1/scale times the momentum, x1.8 at most by default: `momentum <cap> <seconds>`), held to three
+  real dts and 0.1 s. For the walk/run skill, the default solve, the animation skills and the
+  land skill (their travel is root motion plus the solve's own terms). The jump stays on the
+  world's (its planned step is timed by the game's clock: real gravity against it would flatten
+  it), as do pairs, the horse and callers not known yet. The walk skill's own step (request
+  `+0x20`, its velocity x the game's dt; mostly 0) is put on his clock in the same hook.
+- **Falls at real time.** In the gravity branch (`+0x6A2D06`; the research named `+0x6A2D01`, the
+  no-ground entry; `+0x6A2D06` is where the forced-air entry joins it, and no jump lands inside
+  the bytes the hook takes there) the dt is his real time without the momentum.
+- **Turns on his clock.** The walk skill's dt at its turn spring (`+0xC152DF`, hooked `+0xC152E8`,
+  xmm9) and in its sub-mode 7 (`+0xC155C3`/`+0xC154CF` joined at `+0xC155D6`, xmm1; `+0xC15756`,
+  hooked `+0xC1575E`, xmm7): x his clock when the skill (vtable `+0x129AA60`, class 0x21F) is
+  Jin's. Sub-mode 6's own velocity steering (`+0xC1586A`, `+0xC15999`, `+0xC15A3F`) is not
+  hooked yet: the probe says when sub-mode 6 plays.
+- **No stretch after the collision** for an update whose solves were all the walk/run skill's or
+  the default's with the dt on his clock (`movesolve::TakeCovered` in RoomMove.cpp): the dilation
+  already made the step at his real speed times the momentum, and the game's own sweep and ground
+  answered it. Any other update (a jump, a vault, an animation skill ...) keeps the old stretch
+  above, which also still runs everything when `solve off` or a check fails.
+- **Checks** (each logged found or not found at start, `solve:` lines): 16 bytes at each of the
+  six sites (two windows for the solve's start, through its store to `[rsp+0x50]`, and for the
+  sub-mode 7 join); the E8 calls to the solve at the twelve known callers' return addresses; the
+  walk and hero skills' vtables by their class getters (`mov eax, 0x21F; ret`, `0x21E`). If the
+  solve's start does not match, `solve` is off and today's stretch runs (`solve: ... OFF: <why>`).
+  Every dt replaced is first checked to be the game's dt as just loaded.
+- **Not covered:** the moving ground's carry (ground velocity x dt) is on his clock too, so on a
+  moving boat or cart in the focus he may drift (rare). Jumps (research 4.7) are a second step.
+
+**The draw that slows a run (jank #5).** Bouts 221 to 224 do not settle it. In bout 223 the draw
+(21:27:08.072, the ability `002C301D55FDBF56`) came as he left a ledge (his root fell 63 cm in the
+next 0.9 s, the float of jank #4), so the slowing there was the fall's; in bout 224 (21:58:22 to
+21:58:24) the combat walk with the sword out made 61 to 66 cm/s with the stick at 0.6 to 0.9. No
+log of the bouts has the controller mode, so whether the draw takes the controller to mode 16
+(GoTVR: refusing it at `+0x8F7AB0` keeps the walk/run skill) is not known: the mode-16 refusal is
+**not** built. The probe logs each change of the mode (`move probe: <time> Jin's controller mode
+1 -> 16 (anim, flags .., his velocity N cm/s, in the focus)`); a draw at a run in the next bout
+answers it.
+
+**The probe** (`movement_probe.txt`, read only): one CSV line per solve for Jin to
+`movement_probe_<date>.csv` in the game's folder, every one in the focus and 2 s around it, one in
+ten elsewhere (written 2 s late, from a ring, by a thread of its own): the local time (to join
+the log), the game's frame id and the thread, the caller (`walk`, `default`, `anim`, `land`,
+`jump`, `vault`, `swim`, `pair`, `horse`, `stun`, `other` with the return address), the flags,
+the game's dt and the one used, the real dt and the game's scale, the focus, his clock and the
+momentum, on foot, pair, scaled, covered, air; the request (`+0x08`, `+0x0C`, `+0x20`, `+0x40`,
+`+0x60`, `+0x80`, `+0xC0`, `+0xE0`, `+0xE8` set); the root motion (`[[Jin+0x2F8]+0x900]`, `+0x920`,
+`+0x940`); Jin's `+0x120`, `+0x1E0`, `+0x200`, `+0x240`, `+0x6C8`, `+0x6CC`; the walk skill's
+`+0x60`, `+0x100`, `+0x108`, `+0x168`, `+0x16C`, `+0xF0`, `[+0x80]+0x18` (its caller only); the
+controller mode (the hero skill's `+0x658`); the new position and velocity (`[rbp-0x50]`,
+`[rbp-0x30]` before `+0x93DAA0`).
+
+**Log**, as the focus begins: `Mushin: solve: the move solve's dt on Jin's clock (his dilation,
+xC now: real xR, the momentum on top) ... turns at N of 3 sites ...` (or `Mushin: solve: OFF
+(<why>)`); each second in it: `Mushin: solve: A of Jin's B solves on his clock xC (walk a/b,
+default ..., anim ..., land ...; left on the world's: jump .., vault .., swim .., pair ..,
+horse .., stun .., other ..); F in the air (G at real time); turns T; the old stretch skipped in
+S of U updates`. In the headset: walk/run starts and stops crisp (no slide), turns at his speed,
+a fall off a ledge at real speed, walls and slopes without a stall; `walk a/b` with a = b and S
+near U while running.
 
 ### The strike dash runs, it does not slide or leap (after bout 213, UNTESTED IN GAME)
 

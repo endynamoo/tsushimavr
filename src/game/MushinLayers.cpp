@@ -17,6 +17,7 @@
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
 #include "game/MushinLayers.h"
+#include "game/MoveSolveGame.h"
 #include "game/RoomMove.h"
 
 namespace tsv::mushin {
@@ -162,9 +163,10 @@ void SetLayers(bool exists, const std::string& text) {
     g_momentumCap.store(t.momentumCap, std::memory_order_relaxed);
     g_momentumSeconds.store(t.momentumSeconds, std::memory_order_relaxed);
     g_dashLift.store(t.dashLift, std::memory_order_relaxed);
+    movesolve::SetSolve(t.solve);
     bool same = logged && was.off == t.off && was.bad == t.bad &&
                 was.momentumCap == t.momentumCap && was.momentumSeconds == t.momentumSeconds &&
-                was.dashLift == t.dashLift;
+                was.dashLift == t.dashLift && was.solve == t.solve;
     for (int i = 0; same && i < kCount; ++i) same = was.mode[i] == t.mode[i];
     if (same) return;
     logged = true;
@@ -194,7 +196,7 @@ void SetLayers(bool exists, const std::string& text) {
     }
     if (t.bad) {
         Log("%s: mushin_layers.txt: %d line(s) not understood, the first \"%s\" (a line is "
-            "\"<layer> slow|real\" or \"momentum <cap> <seconds>\")",
+            "\"<layer> slow|real\", \"momentum <cap> <seconds>\" or \"solve on|off\")",
             kName, t.bad, t.firstBad.c_str());
     }
 }
@@ -331,10 +333,13 @@ void LayersTime(float focusScale) {
                      : "",
             slow.empty() ? "none" : slow.c_str(), notYet.empty() ? "none" : notYet.c_str());
         if (t.mode[kJin] == Mode::Real) {
-            Log("%s: layers: Jin's travel: each step stretched from his own velocity over its "
+            Log("%s: layers: Jin's travel: %s each step stretched from his own velocity over its "
                 "rate, x1 (root motion) to x%.2f (a game-time step), eased, held to his velocity "
                 "%s; momentum up to x%.2f",
                 kName,
+                movesolve::Ready() ? "the walk/run's moves on his clock in the move solve (no "
+                                     "stretch); any other move has"
+                                   : "",
                 Factor(Mode::Real, focusScale),
                 roommove::Ready() ? "(the move's hook)"
                                   : "NOT made (the move's hook is not in: his steps stay slowed)",

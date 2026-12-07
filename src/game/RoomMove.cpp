@@ -13,6 +13,7 @@
 #include "game/CombatPace.h"
 #include "game/MushinGame.h"
 #include "game/MushinLayers.h"
+#include "game/MoveSolveGame.h"
 #include "game/RoomFollow.h"
 #include "game/StandoffDash.h"
 
@@ -51,6 +52,9 @@ std::atomic<ULONGLONG> g_fighterTick{0};
 // A pair holds Jin (CombatPace.h PairPause): the arbiter's word, and his own pair state.
 std::atomic<bool> g_held{false};
 std::atomic<ULONGLONG> g_heldTick{0};
+// What the pace's pair pause decided in the last update, for the move solve (PairMoves).
+std::atomic<bool> g_pairMoves{false};
+std::atomic<ULONGLONG> g_pairMovesTick{0};
 constexpr uintptr_t kComp = 0x9C8;        // in a person: his melee component
 constexpr uintptr_t kPairState = 0x10B0;  // in it: int, -1 when in no pair (FakeAttack.cpp)
 constexpr int kMostPauseLogs = 200;
@@ -310,6 +314,8 @@ void OnCopy(SafetyHookContext& ctx) {
     const float wasTime = g_pause.gameTime();
     const bool wasStale = g_pause.stale();
     const bool gameMoves = g_pause.Update(held, pairState != -1, dt);
+    g_pairMoves.store(gameMoves, std::memory_order_relaxed);
+    g_pairMovesTick.store(tick, std::memory_order_relaxed);
     if ((gameMoves != wasGame || (g_pause.stale() && !wasStale)) && g_pauseLogs < kMostPauseLogs) {
         ++g_pauseLogs;
         if (g_pause.stale() && !wasStale) {
@@ -337,6 +343,12 @@ void OnCopy(SafetyHookContext& ctx) {
     const float travel = mushin::JinTravel();
     const bool mushinTravel = travel > 1.0f && g_onFoot.load(std::memory_order_relaxed) &&
                               !gameMoves && !foe && !dash;
+    // The move solve on Jin's clock (MoveSolve.h, the owner 2026-12-06: "moving is still
+    // sticky"): when every solve of his since the last update was the walk/run skill's or the
+    // default's with its dt on his clock, the dilation already made this step at his real speed
+    // times the momentum, and the game's own capsule sweep and ground answered it: no stretch
+    // after the collision. Any other move (a jump, a vault, ...) keeps the old stretch.
+    const bool solved = movesolve::TakeCovered();
     if (g_paceOn.load(std::memory_order_relaxed)) {
         const bool stickFresh = tick - g_stickTick.load(std::memory_order_relaxed) <= kFreshMs;
         const float stick = stickFresh ? g_stick.load(std::memory_order_relaxed) : 0.0f;
@@ -382,7 +394,7 @@ void OnCopy(SafetyHookContext& ctx) {
     // Eased, never a jump (bout 223's x1 <-> x10 flips), held to his velocity's distance.
     float velocityNow = 0.0f, used = 1.0f;
     bool budgetHeld = false;
-    if (mushinTravel) {
+    if (mushinTravel && !solved) {
         float velocity[2] = {0.0f, 0.0f}, rate[2] = {0.0f, 0.0f};
         ReadVelocity(ctx.rbx, velocity, kVelocity);
         ReadVelocity(ctx.rbx, rate, kStepRate);
@@ -406,6 +418,11 @@ void OnCopy(SafetyHookContext& ctx) {
     } else {
         g_blend.Reset();
         g_budget.Reset();
+        if (mushinTravel) {  // the solve path: his own velocity for the log only
+            float velocity[2] = {0.0f, 0.0f};
+            ReadVelocity(ctx.rbx, velocity, kVelocity);
+            velocityNow = std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1]);
+        }
     }
     // Room scale waits while a pair moves him, and catches up after (its follow keeps what is
     // left to go).
@@ -543,6 +560,14 @@ void SetDashGround(float z) {
 }
 
 void SetOnFoot(bool onFoot) { g_onFoot.store(onFoot, std::memory_order_relaxed); }
+
+bool OnFoot() { return g_onFoot.load(std::memory_order_relaxed); }
+
+bool PairMoves() {
+    const ULONGLONG at = g_pairMovesTick.load(std::memory_order_relaxed);
+    return at != 0 && GetTickCount64() - at <= kFreshMs &&
+           g_pairMoves.load(std::memory_order_relaxed);
+}
 
 void SetDash(uintptr_t foe) {
     if (g_dash.exchange(foe, std::memory_order_relaxed) != foe && foe) {
