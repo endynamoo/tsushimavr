@@ -451,6 +451,68 @@ too bright or too dim (the `flash` column of MushinStorm.h `kLook`).
 | `bolts clear <m>` (never closer to Jin) | 4 | 2 to 20, at most half of near |
 | `bolts effect <hex>` (the game's effect at each strike) | none | |
 
+## The night (`mushin.txt`'s `night` words, UNTESTED IN GAME)
+
+The owner (2026-12-06), about the storm: "Can it be a darker storm? Or make it night time?"
+
+- **As the focus begins:** the sun goes down to midnight over 1 s (`night hour`, `night rise`),
+  the shorter way round the clock (from 14:00 forward through the evening, from 08:00 back
+  through the dawn). With the storm on too (both are on by default): a dark stormy night, and
+  each lightning flash's gain is up to 4 times larger against it (`MushinNight.h FlashGain`).
+- **As the focus ends:** the sun comes back to where the game's clock has it over 2.5 s
+  (`night ease`; 0.4 s for a cutscene, a menu, Jin's death, a standoff or mushin.txt removed;
+  by itself if the focus goes stale for 0.6 s), and the game's sun is its own again.
+- **Visual only.** The world's clock is not touched: no time passes for the world, and the
+  period-change events, the timed-event schedule, the weather per period, the save and the
+  night sounds all keep the real time of day. Only the sun's place (and with it the
+  directional light, the moon's turn, the sky and the auto exposure, all physically based on
+  it) is the night's.
+- **The restore is exact.** The game's own sun override (its photo mode's, most likely) is taken
+  only when it is off; its byte and hour are kept and put back as they were when the ease is
+  over, and at that moment the night's hour is the clock's own, so letting go does not move the
+  sun. `night dark`'s values are written into the environment's blended set as the storm's are,
+  so at weight 0 the game's values are back bit for bit. `mushin_night_selftest` checks both.
+
+**How it was found [static, build v1053.9.1110.1020;
+build/housekeeping/captures/MUSHIN-NIGHT-2026-12-06.md].** The time of day is one static state
+at `+0x14AD970`: `+0xE0` the clock (a fraction of the day), stepped each tick (`+0x65A5C0`) and
+set by `+0x65A1B0` (which posts the period-change events). Setting the hour for real
+(`ForceHourOfDay` `+0xD09600`, the script's `+0xBC5D30`) moves the world: rejected. The sun's
+update (`+0x65B290`, from `+0x4C4E50`) reads, at `+0x65B3EE`, `cmp byte [state], 0` and then
+either the clock or the hour at `state+4` (times 1/24). The game's UI handlers
+`SetOverrideSunPosition` (`+0xD0A890` -> `+0x996690`) and `OverrideSunTime` (`+0xD0A980` ->
+`+0x993820`) are the only writers (names matched by the handler hash `+0x4E0870`). The moon is
+the game's own (its own date and time, `+0x65AD30`); the directional light is blended from the
+sun to the moon by the sun's height (`+0x65A830`).
+
+**Checked at the start** (`Mushin: night: the sun's override read (+0x65B3EE) found, ...`): the
+sun's read byte for byte, and the two setters, the sun's update call and the clock's getter
+(`+0x98BBA0`) each naming the same state through its rip-relative address; any differs: no night.
+`night dark`'s values by their names in the exe's table. The game's own override already on
+(photo mode?) as the focus begins: `the game's own sun override is on ...: no night this time`.
+
+**Not known (static):** how dark it comes out. The weather maker still picks the real period's
+weather, so a day's weather is lit by a night sun; the game's auto exposure should take it to
+its own night look, and the night's first line logs the exposure values it found
+(`Mushin: night: the game's values as it begins: EXPOSURE ... EXPOSURE_MAX ... MOON_BRIGHTNESS
+...`). `night dark` lowers the exposure's ceiling 2 stops and the moonlight to 0.35. Whether the
+moon is up is the game's (no moon: starlight only).
+
+**What to look for in the headset:** the sun sinking and the sky going to night within a second
+of the kick, the log's `Mushin: night: the game's sun override taken (it was 0, ...): the sun goes
+from the clock's HH:MM to 00:00`; the moon's light, or how dark it is (then `night dark`, or
+`night off`); with the storm, the flashes lighting the night field; after sheathing, the day
+coming back over 2 to 3 s and `the sun's override given back as it was ... the game's sun is its
+own again at the clock's HH:MM`, and the time of day the same as before the focus (minus the
+focus's few slowed seconds).
+
+| Word (mushin.txt) | Default | Range |
+|---|---|---|
+| `night off` / `night on` | on | |
+| `night moonlit` / `night dark` | moonlit | |
+| `night hour <h>` (the sun's hour at full night) | 0 (midnight) | 0 to 24 |
+| `night rise <s>` / `night ease <s>` | 1 / 2.5 | 0 to 10 |
+
 ## The wind (`mushin_wind.txt`, UNTESTED IN GAME)
 
 The owner (2026-12-06): "For Mushin, we should create an effect that blows wind out your mouth
@@ -886,6 +948,7 @@ on any line:
 | `lightning <x>` (the chance on a dash strike) | 0.33 | 0 to 1 |
 | `lightning every <n>` (which dash strikes may) | 3 | 1 to 20 |
 | `storm ...`, `bolts ...` (the storm, below "The storm") | on | |
+| `night ...` (the night, below "The night") | on | |
 
 ## Resolve: found statically (2026-12-06), not seen in the game yet
 

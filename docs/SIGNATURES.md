@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**235 of 253** offsets have a unique pattern.
+**239 of 259** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -277,6 +277,12 @@ globals, tables and vtables).
 | ParticleBloodScale | `+0x745A3E` | Direct | `F3 0F 11 44 9C 58 E9 ?? ?? ?? ?? 8D 47 FF` | 0 | mid hook: the particles' expression opcode 16 (the blood scale) | `src/game/Blood.h` |
 | GpuParticleBloodScale | `+0x75087B` | Direct | `48 8B 87 98 04 00 00 44 0F 28 BC 24 70 04 00 00` | 0 | mid hook: the GPU particles' blood scale constant | `src/game/Blood.h` |
 | MaterialBloodScale | `+0xD168C5` | Direct | `F3 0F 11 03 48 83 C4 20 5B C3 CC 40 53 48 83 EC 20 48 8B DA 48 8D 0D ?? ?? ?? ?? 48 83 C2 04` | 0 | mid hook: the materials' blood scale constant | `src/game/Blood.h` |
+| TimeOfDayState | `+0x14AD970` | RIP (60 uses) | `48 8D 0D ?? ?? ?? ?? F3 44 0F 5E F0` | 0 | the time-of-day state: +0 the sun's override byte, +4 its hour, +0xE0 the clock (0..1) | `src/game/MushinNight.h` |
+| SunOverrideRead | `+0x65B3EE` | Direct | `80 3E 00 F3 0F 10 B6 E0 00 00 00 74 ??` | 0 | the sun's update: the override byte and hour (x 1/24), else the clock | `src/game/MushinNight.h` |
+| SetOverrideSunPos | `+0x996690` | Direct | `88 15 ?? ?? ?? ?? C3 CC CC CC CC CC CC CC CC CC 48 83 EC 28` | 0 | the handler SetOverrideSunPosition's worker: mov [state], dl | `src/game/MushinNight.h` |
+| OverrideSunTime | `+0x993820` | Direct | `F3 0F 11 0D ?? ?? ?? ?? C3 CC CC CC CC CC CC CC 40 53 48 83 EC 20 41 8B C0` | 0 | the handler OverrideSunTime's worker: movss [state+4], xmm1 | `src/game/MushinNight.h` |
+| SunUpdateCall | `+0x4C4E49` | code | **none:** no unique pattern within 96 bytes |  | the tick gives the sun's update (+0x65A800) the state | `src/game/MushinNight.h` |
+| GetHourOfDay | `+0x98BBA0` | code | **none:** no unique pattern within 96 bytes |  | the clock x 24 | `src/game/MushinNight.h` |
 
 ## The GoTFix patterns on this build
 

@@ -262,6 +262,10 @@ inline constexpr Signature kSignatures[] = {
     {"ParticleBloodScale", 0x745A3E, "F3 0F 11 44 9C 58 E9 ?? ?? ?? ?? 8D 47 FF", 0, Resolve::Direct, 0, 0},
     {"GpuParticleBloodScale", 0x75087B, "48 8B 87 98 04 00 00 44 0F 28 BC 24 70 04 00 00", 0, Resolve::Direct, 0, 0},
     {"MaterialBloodScale", 0xD168C5, "F3 0F 11 03 48 83 C4 20 5B C3 CC 40 53 48 83 EC 20 48 8B DA 48 8D 0D ?? ?? ?? ?? 48 83 C2 04", 0, Resolve::Direct, 0, 0},
+    {"TimeOfDayState", 0x14AD970, "48 8D 0D ?? ?? ?? ?? F3 44 0F 5E F0", 0, Resolve::RipRelative, 3, 7},
+    {"SunOverrideRead", 0x65B3EE, "80 3E 00 F3 0F 10 B6 E0 00 00 00 74 ??", 0, Resolve::Direct, 0, 0},
+    {"SetOverrideSunPos", 0x996690, "88 15 ?? ?? ?? ?? C3 CC CC CC CC CC CC CC CC CC 48 83 EC 28", 0, Resolve::Direct, 0, 0},
+    {"OverrideSunTime", 0x993820, "F3 0F 11 0D ?? ?? ?? ?? C3 CC CC CC CC CC CC CC 40 53 48 83 EC 20 41 8B C0", 0, Resolve::Direct, 0, 0},
 };
 
 }  // namespace tsv::sigs
