@@ -19,6 +19,7 @@
 #include "game/Broken.h"
 #include "game/CombatArbiter.h"
 #include "game/ContactSparks.h"
+#include "game/DamagePowerGame.h"
 #include "game/FakeAttack.h"
 #include "game/EnemyDefendGame.h"
 #include "game/EnemyDodge.h"
@@ -528,6 +529,31 @@ void HeavyWords(char* out, size_t size) {
     char what[64];
     heavy::Describe(g_heavy.verdict(), what, sizeof(what));
     std::snprintf(out, size, "a heavy swing: %s", what);
+}
+
+// damage_power.txt (DamagePower.h): the amount of a real hit from the game's MeleeDamage, by
+// the swing's power and the body part, logged. False when it is off: the old way then.
+bool DamageByPower(float weapon, const damage::Landed& landed, bool thrust, float* amount) {
+    const damagepower::Config config = damagepower::Current();
+    float melee = NAN, scale = NAN;
+    damagepower::ReadMelee(g_jin.load(std::memory_order_relaxed), &melee, &scale);
+    if (!config.on) {
+        Log("damage: the game's MeleeDamage %.1f (scale %.2f); damage_power.txt is off", melee,
+            scale);
+        return false;
+    }
+    damagepower::Swing swing;
+    swing.speed = landed.speed;
+    swing.height = landed.height;
+    swing.thrust = thrust;
+    swing.heavy = HeavyNow() && !thrust;
+    swing.twoHands = g_heavy.number() == g_swing.number() && g_heavy.verdict().twoHands;
+    const damagepower::Result result = damagepower::Compute(config, melee, weapon, swing);
+    char words[320];
+    damagepower::Describe(config, swing, result, melee, words, sizeof(words));
+    Log("damage: %s (MeleeDamageScale %.2f)", words, scale);
+    *amount = result.amount;
+    return true;
 }
 
 bool WriteTarget(uintptr_t slot, uintptr_t value) {
@@ -2549,13 +2575,18 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             landed.at[k] = ray.at[k];
             landed.move[k] = hit.speed[k];
         }
+        // damage_power.txt: the game's MeleeDamage by power and part, heavy swings in it.
+        bool byPower = false;
         if (g_damageByHit.load(std::memory_order_relaxed)) {
-            hit.amount = damage::Amount(plain, landed.speed, height);
-            Log("damage: %s at %.0f cm, %.0f cm/s: %.1f of the weapon's %.0f",
-                damage::Name(landed.part), height, landed.speed, hit.amount, plain);
+            byPower = DamageByPower(plain, landed, thrust, &hit.amount);
+            if (!byPower) {
+                hit.amount = damage::Amount(plain, landed.speed, height);
+                Log("damage: %s at %.0f cm, %.0f cm/s: %.1f of the weapon's %.0f",
+                    damage::Name(landed.part), height, landed.speed, hit.amount, plain);
+            }
         }
         // Jin's heavy attack lands at least 1.25 of a firm cut there (HeavySwing.h).
-        if (HeavyNow() && !thrust) {
+        if (HeavyNow() && !thrust && !byPower) {
             const float was = hit.amount;
             hit.amount = heavy::HealthAmount(hit.amount, damage::Amount(plain, damage::kFirm, height));
             char words[96];

@@ -29,6 +29,7 @@ add_library(tsushimavr SHARED
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
+    src/game/DamagePowerGame.cpp
     src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
     src/game/EnemyDefend.cpp
@@ -1242,6 +1243,17 @@ target_compile_definitions(stereo_reproject_selftest PRIVATE WIN32_LEAN_AND_MEAN
 target_compile_options(stereo_reproject_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(stereo_reproject_selftest PRIVATE d3d12 d3dcompiler dxgi)
 set_target_properties(stereo_reproject_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for damage by power and body part (header only). Run:
+#   build\bin\damage_power_selftest.exe
+add_executable(damage_power_selftest tests/damage_power_selftest.cpp)
+target_include_directories(damage_power_selftest PRIVATE src)
+target_compile_options(damage_power_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(damage_power_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

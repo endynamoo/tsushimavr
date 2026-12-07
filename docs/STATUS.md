@@ -131,6 +131,8 @@ runtimes are untested):
   and pole attacks can be dodged.
 - **Damage by hit** (`damage_by_hit.txt`): by how hard and where a swing or stab lands.
   Jin's own damage is halved, as real swings come more often.
+  Its base is the game's MeleeDamage, so it grows with the sword upgrades
+  (`damage_power.txt`, on without it: power and body part, the head and neck most).
 - **Finishers and executions** (`finishers.txt`): a swing that would kill becomes the game's
   finisher (X is pressed for it), not on a guarding enemy; a stab into a broken guard is the
   execution; any swing with X held for 0.9 s ends a downed enemy's suffering. The view holds
