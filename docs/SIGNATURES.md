@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**266 of 285** offsets have a unique pattern.
+**271 of 290** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -309,6 +309,11 @@ globals, tables and vtables).
 | BloodHub | `+0x5874D0` | Direct | `40 53 55 56 48 83 EC 30 48 8B D9 49 8B F0` | 0 | a blood request on an actor's model [+0x2E8] and his attached things | `src/game/Gash.h` |
 | ModelBloodRequest | `+0x9D6B30` | Direct | `40 53 56 57 48 81 EC 00 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 A0 00 00 00` | 0 | a blood request on a model: amount, spot (at most 16 waiting, +0x700), level +0x714 | `src/game/Gash.h` |
 | ModelBloodRecord | `+0x9D8E80` | Direct | `40 53 56 57 48 83 EC 70 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 58` | 0 | a model's blood record [model + 0xA0 + mode * 8], made when missing | `src/game/Gash.h` |
+| SkinPaletteBinder | `+0xAAD940` | Direct | `48 8B C4 55 41 55 48 8D A8 68 FF FF FF` | 0 | a skinned draw's palette binder (context, renderer, binding, extra, part, mesh, moving, origin): the probe's hook | `src/game/Headwear.h` |
+| SkinnedDrawEmptyA | `+0x647341` | Direct | `0F 84 ?? ?? ?? ?? 4C 3B E2 74 ?? 4D 8B C4` | 0 | a skinned draw list's je past an empty mesh (mesh +0x18 & 0xFFFFFF); context rbx, binding rcx, part r15, mesh r13 | `src/game/Headwear.h` |
+| SkinnedDrawEmptyB | `+0xAAFC74` | Direct | `0F 84 ?? ?? ?? ?? 48 3B D9 74 ?? 4C 8B C3` | 0 | the non-instanced draw's je past an empty mesh; context rsi, binding r13, part rdi, mesh rax | `src/game/Headwear.h` |
+| NonInstancedDraw | `+0xAAE0C0` | Direct | `48 89 5C 24 20 55 56 57 41 54 41 55 41 56 41 57 48 81 EC 60 04 00 00` | 0 | the non-instanced skinned draw (record +0x10 binding, +0x18 part) | `src/game/Headwear.h` |
+| RenderMainView | `+0x1EF0D40` | RIP (7 uses) | `72 ?? 48 8B 05 ?? ?? ?? ?? 0F 57 D2` | 2 | the main view's camera: a render context's +0x2A60 in the main view | `src/game/Headwear.h` |
 
 ## The GoTFix patterns on this build
 

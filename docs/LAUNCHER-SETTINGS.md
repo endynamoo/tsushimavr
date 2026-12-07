@@ -205,6 +205,9 @@ makes swings easier.
 | He turns toward where the player walks | `no_walk_turn.txt` turns it off | on | on or off |
 | His arms can stretch a little | `no_reach_buffer.txt` turns it off | on | on or off |
 | Hide his head (mask and helmet: see below) | `show_head.txt` shows it | hidden | hidden or shown |
+| With his head shown: hide his hair from the player's view only, his shadow keeping it ([HEADWEAR.md](HEADWEAR.md)) | `hide_hair.txt` turns it on | shown | on or off (advanced); not tested in the headset |
+| With his head shown: hide his mask from the view only | `hide_mask.txt` turns it on | shown | on or off (advanced); not tested in the headset |
+| With his head shown: hide his helmet or hat from the view only | `hide_helmet.txt` turns it on | shown | on or off (advanced); not tested in the headset |
 | Eyes from the head joint: forward and up (cm) | `eye_offset.txt` | 0 8 | -50 to 50 each |
 | Controller to wrist: length and depth (cm) | `hand_offset.txt` | 2 3 | -30 to 30 each |
 | Calibrate on start: when Play is pressed, the launcher shows a panel in the headset that asks for a T-pose before the game starts (in the game instead if the game was started another way); B or 20 s without one skips it (`docs/AUTO-CALIBRATION.md`) | `no_calibration_prompt.txt` turns it off | on | on or off |
@@ -212,8 +215,9 @@ makes swings easier.
 | Reach scale: each controller moved toward or away from the head (written by calibration) | `reach.txt` | 1 | 0.75 to 1.3 (advanced) |
 | Wrist bend that starts to raise the elbow, and fully raises it (degrees) | `elbow_lift.txt` | 25 80 | 0 to 180, at least 5 apart |
 
-Still to be built: showing Jin's mask and helmet when they are worn, with a choice to
-turn that off.
+With his head shown (`show_head.txt`), the three settings above leave his hair, mask or helmet
+out of the player's view only: his shadow keeps them ([HEADWEAR.md](HEADWEAR.md)). Still to be
+built: taking the mask off by hand (HEADWEAR.md part 3).
 
 ## Comfort, riding and climbing
 

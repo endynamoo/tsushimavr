@@ -322,3 +322,9 @@ AddBloodAtFixedPosNative 0xCFC9E0 code src/game/Gash.h          ADD_BLOOD_AT_FIX
 BloodHub              0x5874D0  code  src/game/Gash.h           a blood request on an actor's model [+0x2E8] and his attached things
 ModelBloodRequest     0x9D6B30  code  src/game/Gash.h           a blood request on a model: amount, spot (at most 16 waiting, +0x700), level +0x714
 ModelBloodRecord      0x9D8E80  code  src/game/Gash.h           a model's blood record [model + 0xA0 + mode * 8], made when missing
+# Jin's head, hair, mask and helmet in the view only (src/game/Headwear.h, docs/HEADWEAR.md)
+SkinPaletteBinder     0xAAD940  code  src/game/Headwear.h       a skinned draw's palette binder (context, renderer, binding, extra, part, mesh, moving, origin): the probe's hook
+SkinnedDrawEmptyA     0x647341  code  src/game/Headwear.h       a skinned draw list's je past an empty mesh (mesh +0x18 & 0xFFFFFF); context rbx, binding rcx, part r15, mesh r13
+SkinnedDrawEmptyB     0xAAFC74  code  src/game/Headwear.h       the non-instanced draw's je past an empty mesh; context rsi, binding r13, part rdi, mesh rax
+NonInstancedDraw      0xAAE0C0  code  src/game/Headwear.h       the non-instanced skinned draw (record +0x10 binding, +0x18 part)
+RenderMainView        0x1EF0D40 data  src/game/Headwear.h       the main view's camera: a render context's +0x2A60 in the main view

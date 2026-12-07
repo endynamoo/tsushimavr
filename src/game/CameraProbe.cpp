@@ -71,6 +71,7 @@
 #include "game/BloodGame.h"
 #include "game/DismemberGame.h"
 #include "game/GashGame.h"
+#include "game/HeadwearGame.h"
 #include "game/TorsoGadgets.h"
 #include "game/HandTouch.h"
 #include "game/HeroRig.h"
@@ -8971,6 +8972,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     if (CutscenePovActive()) {
         // A cutscene seen from his eyes: the game keeps his body; the head goes, and the
         // player has a share of his arms while the scene leaves them calm.
+        headwear::NoteFirstPerson();  // his hidden parts stay out of the view
         PoseCutsceneArms(job, joints, count);
         if (g_headJointsReady.load(std::memory_order_acquire) &&
             g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count)) {
@@ -8981,6 +8983,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     if (!InFirstPersonVr()) {
         return;
     }
+    headwear::NoteFirstPerson();  // hide_hair.txt and the rest: only through his eyes
     if (ReuseLeftPose(g_heldJin, job, output, joints, count, PairHoldWanted())) {
         return;  // already has every edit, including the hidden head
     }
@@ -17773,6 +17776,10 @@ void ControlThread() {
             }
             gash::SetFile(exists, text);
         }
+        // Jin's hair, mask and helmet left out of the view only, his shadow keeping them, and
+        // the read-only probe (HeadwearGame.h): the launcher's three files, headwear.txt and
+        // headwear_probe.txt.
+        headwear::Poll(g_dir);
         // no_arrow_assist.txt: no help toward an enemy near the arrow's line (ArrowAssist.h).
         {
             const bool assist =
@@ -19430,6 +19437,8 @@ void Start(const std::wstring& moduleDir) {
     blood::Install(reinterpret_cast<uintptr_t>(base));
     // gash.txt: the game's ADD_BLOOD_AT_FIXED_POS for spots along a cut (GashGame.h).
     gash::Install(reinterpret_cast<uintptr_t>(base));
+    // Jin's hair, mask and helmet in the view only: the empty-mesh skips (HeadwearGame.h).
+    headwear::Install(reinterpret_cast<uintptr_t>(base));
     enemydodge::Install(reinterpret_cast<uintptr_t>(base));
     // Before fakeattack: plan_probe.txt's hook takes the start of the same function.
     enemydefend::Install(reinterpret_cast<uintptr_t>(base));

@@ -293,6 +293,11 @@ inline constexpr Signature kSignatures[] = {
     {"BloodHub", 0x5874D0, "40 53 55 56 48 83 EC 30 48 8B D9 49 8B F0", 0, Resolve::Direct, 0, 0},
     {"ModelBloodRequest", 0x9D6B30, "40 53 56 57 48 81 EC 00 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 A0 00 00 00", 0, Resolve::Direct, 0, 0},
     {"ModelBloodRecord", 0x9D8E80, "40 53 56 57 48 83 EC 70 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 58", 0, Resolve::Direct, 0, 0},
+    {"SkinPaletteBinder", 0xAAD940, "48 8B C4 55 41 55 48 8D A8 68 FF FF FF", 0, Resolve::Direct, 0, 0},
+    {"SkinnedDrawEmptyA", 0x647341, "0F 84 ?? ?? ?? ?? 4C 3B E2 74 ?? 4D 8B C4", 0, Resolve::Direct, 0, 0},
+    {"SkinnedDrawEmptyB", 0xAAFC74, "0F 84 ?? ?? ?? ?? 48 3B D9 74 ?? 4C 8B C3", 0, Resolve::Direct, 0, 0},
+    {"NonInstancedDraw", 0xAAE0C0, "48 89 5C 24 20 55 56 57 41 54 41 55 41 56 41 57 48 81 EC 60 04 00 00", 0, Resolve::Direct, 0, 0},
+    {"RenderMainView", 0x1EF0D40, "72 ?? 48 8B 05 ?? ?? ?? ?? 0F 57 D2", 2, Resolve::RipRelative, 3, 7},
 };
 
 }  // namespace tsv::sigs
