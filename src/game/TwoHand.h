@@ -1,0 +1,234 @@
+#pragma once
+
+// Two hands on one weapon, for every weapon (the weapon system, docs/WEAPON-SYSTEM.md). No game
+// code here, so it can be tested on its own (two_hand_selftest).
+//
+// The owner, bout 227: "with this new weapon equipping system, we still need to account for
+// two-handing everything that can be two-handed. If the hands fit and you can grip them, you
+// should be able to two-hand it, even if it's a little tanto. Right now, all the two-handing
+// is broken."
+//
+// Why it broke: the only two-hand grip was the katana's, held in the RIGHT hand, with the left
+// as the second (HiltAnchor.h LeftHold); with grab_system.txt's selection on, a new left press
+// took the hilt only when the grab core hovered the katana for the left hand, and the core
+// rarely hovers a blade the other hand already holds. The katana in the left hand and the
+// tanto in either had no second hand at all.
+//
+// The mechanic here, one rule whichever hand holds it first:
+//   - each weapon declares its handle span (HandleSpan: the grippable length behind the guard,
+//     along its own Z) and the place of the main hand on it;
+//   - the OTHER hand's grip going down with its palm within kJoinReach of the span joins it as
+//     the support hand, at its own spot on the handle (SupportSpot: where its palm is, kept a
+//     fist from the main hand; a short handle lets the support hand hang over the pommel end by
+//     up to kOverhang, so two hands fit even on the tanto);
+//   - it stays while that grip is held, the weapon is in the main hand, and the palm stays
+//     within kLetGo of its spot; it glides on in kTake and off in kLeave, so letting go (either
+//     hand) goes back to one hand smoothly;
+//   - the pose is solved from both hands (AimMain): the main hand keeps the weapon's place, and
+//     the support hand sets its direction (the main hand's turn by the share);
+//   - the weight is NativeWeight.h's both-hands share (WeightFor's `both` = weight()).
+
+#include <cmath>
+#include <cstdint>
+
+namespace tsv::weapon {
+
+struct HandleSpan {
+    float from = 0.0f;  // cm along the weapon's Z: the pommel end of the grip
+    float to = 0.0f;    // the guard end
+};
+
+inline constexpr float kFist = 8.0f;        // cm of handle a fist takes
+// A support fist may cup the main one (its middle kSpread from the main hand's, not a whole
+// fist) and hang past the pommel end by kOverhang: that is how two hands hold a tanto.
+inline constexpr float kSpread = 0.6f * kFist;
+inline constexpr float kOverhang = 6.0f;
+inline constexpr float kJoinReach = 12.0f;  // cm from the palm to the handle to join
+inline constexpr float kTwoLetGo = 40.0f;   // cm from its spot: it lets go
+inline constexpr float kTwoTake = 0.15f;    // s to glide on
+inline constexpr float kTwoLeave = 0.25f;   // and off
+inline constexpr float kMostAim = 1.2f;     // rad the support hand may turn the weapon
+
+// Where a support hand may hold, nearest to `want` (cm along Z), with the main hand's fist at
+// `main`: within [from - kOverhang, to], at least kSpread from the main hand's middle. NAN when
+// there is no room (a handle shorter than that).
+inline float SupportSpot(const HandleSpan& span, float main, float want) {
+    if (!std::isfinite(span.from) || !std::isfinite(span.to) || !(span.to > span.from) ||
+        !std::isfinite(main) || !std::isfinite(want)) {
+        return NAN;
+    }
+    const float low = span.from - kOverhang + 0.5f * kFist;  // the support fist's middle
+    const float high = span.to - 0.5f * kFist;
+    float best = NAN, bestOff = 1.0e9f;
+    // Below the main hand, and above it.
+    const float ranges[2][2] = {{low, main - kSpread}, {main + kSpread, high}};
+    for (const auto& r : ranges) {
+        if (r[0] > r[1]) {
+            continue;
+        }
+        const float at = std::fmax(r[0], std::fmin(r[1], want));
+        const float off = std::fabs(at - want);
+        if (off < bestOff) {
+            bestOff = off;
+            best = at;
+        }
+    }
+    return best;
+}
+
+// Whether the hands fit on this handle at all.
+inline bool HandsFit(const HandleSpan& span, float main) {
+    return std::isfinite(SupportSpot(span, main, main));
+}
+
+// How far a palm (in the weapon's frame, cm) is from the handle's line within the span.
+inline float FromHandle(const HandleSpan& span, const float palm[3]) {
+    const float z = std::fmax(span.from - kOverhang, std::fmin(span.to, palm[2]));
+    return std::hypot(palm[0], palm[1], palm[2] - z);
+}
+
+enum class TwoEvent : uint8_t { None, Joined, Left };
+
+struct TwoHandInput {
+    bool held = false;        // the weapon is in the main hand
+    int main = -1;            // which hand holds it (0 left, 1 right)
+    float mainAt = 0.0f;      // cm along its Z where the main hand holds
+    bool grip[2] = {};        // each hand's grip is down
+    bool free[2] = {};        // each hand holds nothing else
+    bool known[2] = {};       // each hand is tracked
+    float palm[2][3] = {};    // each hand's palm (its controller's grip), in the weapon's frame
+    float dt = 0.0f;
+};
+
+class TwoHand {
+public:
+    // `why` gets why it left (a literal), for the log.
+    TwoEvent Update(const TwoHandInput& in, const HandleSpan& span, const char** why = nullptr) {
+        TwoEvent event = TwoEvent::None;
+        const char* reason = "";
+        const int other = in.main == 0 ? 1 : in.main == 1 ? 0 : -1;
+        bool pressed = false;
+        if (other >= 0) {
+            pressed = in.grip[other] && !was_[other];
+        }
+        for (int s = 0; s < 2; ++s) {
+            was_[s] = in.grip[s];
+        }
+        if (hold_) {
+            float stay = 1.0e9f;
+            if (other == support_ && in.known[support_]) {
+                const float* p = in.palm[support_];
+                stay = std::hypot(p[0], p[1], p[2] - spot_);
+            }
+            if (!in.held || in.main != main_) {
+                reason = !in.held ? "the main hand let go" : "the weapon changed hands";
+            } else if (!in.grip[support_]) {
+                reason = "the support hand let go";
+            } else if (!in.known[support_]) {
+                reason = "the support hand was lost";
+            } else if (!(stay <= kTwoLetGo)) {
+                reason = "the support hand moved away";
+            }
+            if (reason[0] != '\0') {
+                hold_ = false;
+                event = TwoEvent::Left;
+            }
+        } else if (in.held && other >= 0 && pressed && in.free[other] && in.known[other] &&
+                   FromHandle(span, in.palm[other]) <= kJoinReach) {
+            const float at = SupportSpot(span, in.mainAt, in.palm[other][2]);
+            if (std::isfinite(at)) {
+                hold_ = true;
+                main_ = in.main;
+                support_ = other;
+                spot_ = at;
+                event = TwoEvent::Joined;
+            } else {
+                reason = "no room for a second fist";
+            }
+        }
+        if (in.dt >= 0.0f && std::isfinite(in.dt)) {
+            time_ = hold_ ? std::fmin(1.0f, time_ + in.dt / kTwoTake)
+                          : std::fmax(0.0f, time_ - in.dt / kTwoLeave);
+        }
+        if (why) {
+            *why = reason;
+        }
+        return event;
+    }
+
+    bool hold() const { return hold_; }
+    int main() const { return main_; }
+    int support() const { return support_; }
+    float spot() const { return spot_; }
+    // 0 to 1, eased: the support hand's share (on the handle, the weight, the aim).
+    float weight() const {
+        const float t = time_;
+        return t * t * (3.0f - 2.0f * t);
+    }
+    void Clear() { *this = TwoHand(); }
+
+private:
+    bool was_[2] = {true, true};  // a grip that is already down joins nothing
+    bool hold_ = false;
+    int main_ = -1;
+    int support_ = -1;
+    float spot_ = 0.0f;
+    float time_ = 0.0f;
+};
+
+// The weapon's direction from both hands: its Z runs from the main hand's place to the support
+// hand's, (support - main) / (supportAt - mainAt). `main` and `support` are the two palms (one
+// space), `mainAt` and `supportAt` where they hold along its Z. False when they are on each
+// other or the spots are.
+inline bool BothHandsAxis(const float main[3], const float support[3], float mainAt, float supportAt,
+                          float out[3]) {
+    const float along = supportAt - mainAt;
+    if (!(std::fabs(along) > 1.0f)) {
+        return false;
+    }
+    float d[3];
+    for (int k = 0; k < 3; ++k) {
+        d[k] = (support[k] - main[k]) / along;
+    }
+    const float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (!(l > 1.0e-3f) || !std::isfinite(l)) {
+        return false;
+    }
+    for (int k = 0; k < 3; ++k) {
+        out[k] = d[k] / l;
+    }
+    return true;
+}
+
+// Turns `v` about the unit `axis` by `angle` (Rodrigues).
+inline void TurnAbout(const float axis[3], float angle, float v[3]) {
+    const float c = std::cos(angle), s = std::sin(angle);
+    const float d = axis[0] * v[0] + axis[1] * v[1] + axis[2] * v[2];
+    const float x[3] = {axis[1] * v[2] - axis[2] * v[1], axis[2] * v[0] - axis[0] * v[2],
+                        axis[0] * v[1] - axis[1] * v[0]};
+    for (int k = 0; k < 3; ++k) {
+        v[k] = v[k] * c + x[k] * s + axis[k] * d * (1.0f - c);
+    }
+}
+
+// The main hand's turn that points the weapon's Z (`now`, unit) along `want` (unit), by
+// `share` (0 to 1) and at most kMostAim: `axis` and `angle` to apply to the main hand (its
+// fingers and thumb). False when no turn is needed or it cannot be found.
+inline bool AimMain(const float now[3], const float want[3], float share, float axis[3],
+                    float* angle) {
+    const float c = now[0] * want[0] + now[1] * want[1] + now[2] * want[2];
+    float x[3] = {now[1] * want[2] - now[2] * want[1], now[2] * want[0] - now[0] * want[2],
+                  now[0] * want[1] - now[1] * want[0]};
+    const float s = std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+    if (!(s > 1.0e-5f) || !std::isfinite(c) || !(share > 0.0f)) {
+        return false;
+    }
+    for (int k = 0; k < 3; ++k) {
+        axis[k] = x[k] / s;
+    }
+    const float full = std::atan2(s, c);
+    *angle = std::fmin(kMostAim, full) * std::fmin(1.0f, share);
+    return true;
+}
+
+}  // namespace tsv::weapon

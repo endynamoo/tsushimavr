@@ -66,6 +66,7 @@
 #include "game/SheatheGuard.h"
 #include "game/ThumbPress.h"
 #include "game/ThrowRelease.h"
+#include "game/TwoHand.h"
 #include "game/GroundRay.h"
 #include "game/BladeLayers.h"
 #include "game/PropKind.h"
@@ -715,6 +716,12 @@ std::atomic<int> g_pullClaim[2] = {-1, -1};
 std::atomic<bool> g_weaponPull{true};
 // No sheathing in a block or a parry (SheatheGuard.h, bout 226); no_sheathe_guard.txt: as before.
 std::atomic<bool> g_sheatheGuard{true};
+// Two hands on one weapon (TwoHand.h): each weapon's support-hand share (0 the katana, 1 the
+// tanto), for its weight (NativeWeight.h's both hands) and real hits' two hands. The katana in
+// the right hand with the left as the second keeps its own path (HiltAnchor.h LeftHold:
+// g_leftShare); every other pair is the weapon system's. no_two_hand.txt: as before.
+std::atomic<float> g_twoHandShare[2] = {};
+std::atomic<bool> g_twoHand{true};
 // scabbard.txt (Scabbard.h): a held scabbard or sheath blocks and hits (g_scabbardMutex).
 std::mutex g_scabbardMutex;
 scabbard::Config g_scabbardConfig;
@@ -6714,7 +6721,8 @@ void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count, float heading,
                         !g_swordTouching.load(std::memory_order_relaxed) &&
                         !(realhit::MovesFree() && realhit::Finishing());
         const float w = heldblade::Weight(
-            spec, nativeweight::WeightFor(g_swordWeight.load(std::memory_order_relaxed), 0.0f));
+            spec, nativeweight::WeightFor(g_swordWeight.load(std::memory_order_relaxed),
+                                          g_twoHandShare[1].load(std::memory_order_relaxed)));
         if (!inHand && !p.nearMouth) {
             weight = nativeweight::Blade();
         } else if (weight.Update(world, heading, w, on, dt, moved, spec.hand) &&
@@ -7564,6 +7572,106 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     heldblade::Spec tantoBlade;
     const bool tantoInHand = TantoHeldNow(&tantoBlade, tantoSheath, &tantoMouth);
     const dualwield::First first = dualwield::FirstBlade(katanaInHand, tantoInHand);
+    // Two hands on one weapon (TwoHand.h, the weapon system): the other hand's grip at the
+    // handle of a held blade joins it as the support hand, either hand first, the katana and
+    // the tanto alike. The katana in the right hand with the left as its second is the verified
+    // LeftHold (PoseLateArm); every other pair is here. The support hand goes on the handle at
+    // its spot, and the main hand turns the blade toward it (AimMain).
+    struct TwoHandNow {
+        bool active = false;   // a support hand is on (weight > 0)
+        int main = -1, support = -1;
+        float weight = 0.0f;
+        float mainAt = 0.0f, spot = 0.0f;
+        float frame[16] = {};  // the blade, model space, as shown last
+        bool katana = false;
+    };
+    TwoHandNow two[2];  // 0 the katana, 1 the tanto
+    {
+        static weapon::TwoHand machine[2];
+        static bool leftHoldWas = false;
+        const bool on = g_twoHand.load(std::memory_order_relaxed);
+        float katanaFrame[16]{}, tantoFrame[16]{};
+        const bool katanaFrameKnown = katanaInHand && nativesword::Rigid(scabbard) &&
+                                      (nativedraw::Compose(draw.sword, scabbard, katanaFrame), true) &&
+                                      nativesword::Rigid(katanaFrame);
+        bool tantoFrameKnown = false;
+        {
+            std::lock_guard pose(g_tantoPoseMutex);
+            tantoFrameKnown = tantoInHand && g_tantoHeldKnown && nativesword::Rigid(g_tantoHeld);
+            std::memcpy(tantoFrame, g_tantoHeld, sizeof(tantoFrame));
+        }
+        bool free[2] = {};
+        for (int s = 0; s < 2; ++s) {
+            free[s] = !(katanaInHand && katanaSide == s) && !(tantoInHand && tantoSide == s) &&
+                      !(s == 0 && (draw.hold[0] || BowOnHand() || xr::BowGripHeld())) &&
+                      !(s == katanaSide && draw.hold[1]) &&
+                      xr::GadgetHeld(s) == torsogadgets::Item::None &&
+                      !(s == 0 ? g_sheathHeld : g_sheathHeldRight).load(std::memory_order_relaxed) &&
+                      HeroRiding() == 0;
+        }
+        const weapon::HandleSpan spans[2] = {{hilt::kBottom, hilt::kRightHigh},
+                                             {2.0f * tantoBlade.handle, tantoBlade.guard}};
+        static const char* const kNamesTwo[2] = {"the katana", "the tanto"};
+        for (int k = 0; k < 2; ++k) {
+            const bool isKatana = k == 0;
+            const int mainSide = isKatana ? katanaSide : tantoSide;
+            const bool held = isKatana ? katanaFrameKnown : tantoFrameKnown;
+            const float* frameNow = isKatana ? katanaFrame : tantoFrame;
+            // The katana in the right hand with the left as the second: LeftHold's.
+            const bool leftHolds = isKatana && mainSide == 1;
+            weapon::TwoHandInput in;
+            in.held = on && held && !leftHolds && control >= 1.0f;
+            in.main = mainSide;
+            in.mainAt = isKatana ? hilt::Middle(g_hiltSlide.load(std::memory_order_relaxed))
+                                 : tantoBlade.hand;
+            in.dt = 1.0f / 90.0f;
+            for (int s = 0; s < 2; ++s) {
+                in.grip[s] = xr::GripHeld(s);
+                in.free[s] = free[s];
+                in.known[s] = frame.valid[s] && held &&
+                              nativedraw::ToLocal(gripsAt[s], frameNow, in.palm[s]);
+            }
+            const char* why = "";
+            const weapon::TwoEvent e = machine[k].Update(in, spans[k], &why);
+            if (e == weapon::TwoEvent::Joined) {
+                Log("two-hand: %s %s + %s at %.1f cm along the handle (the main hand at %.1f)",
+                    kNamesTwo[k], dualwield::SideName(machine[k].main()),
+                    dualwield::SideName(machine[k].support()), machine[k].spot(), in.mainAt);
+            } else if (e == weapon::TwoEvent::Left) {
+                Log("two-hand: %s %s + %s: one hand again (%s)", kNamesTwo[k],
+                    dualwield::SideName(machine[k].main()), dualwield::SideName(machine[k].support()),
+                    why);
+            }
+            TwoHandNow& t = two[k];
+            t.katana = isKatana;
+            std::memcpy(t.frame, frameNow, sizeof(t.frame));
+            if (leftHolds) {
+                // LeftHold's share and place (g_leftShare, g_leftSlide), for the aim and the log.
+                const float share = g_leftShare.load(std::memory_order_relaxed);
+                const bool holds = g_leftOnHilt.load(std::memory_order_relaxed);
+                if (holds != leftHoldWas) {
+                    Log("two-hand: the katana right + left %s %.1f cm along the handle",
+                        holds ? "at" : "lets go:", hilt::kLeftWrist[2] + g_leftSlide.load(std::memory_order_relaxed));
+                }
+                leftHoldWas = holds;
+                t.active = on && katanaFrameKnown && share > 0.0f;
+                t.main = 1;
+                t.support = 0;
+                t.weight = share;
+                t.mainAt = in.mainAt;
+                t.spot = dualwield::kLeftMiddle + g_leftSlide.load(std::memory_order_relaxed);
+                g_twoHandShare[k].store(0.0f, std::memory_order_relaxed);
+                continue;
+            }
+            t.active = machine[k].weight() > 0.0f && held && machine[k].main() == mainSide;
+            t.main = machine[k].main();
+            t.support = machine[k].support();
+            t.weight = t.active ? machine[k].weight() : 0.0f;
+            t.mainAt = in.mainAt;
+            t.spot = machine[k].spot();
+            g_twoHandShare[k].store(t.weight, std::memory_order_relaxed);
+        }
+    }
     const int bladeSide = first == dualwield::First::Tanto ? tantoSide
                           : first == dualwield::First::Katana ? katanaSide
                                                               : katanaSide;
@@ -7655,6 +7763,36 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             if (TantoHandle(&onTanto, &share)) {
                 hilt::Glide(onTanto, share, &target);
                 anchored = true;
+            }
+        }
+        // Two hands (TwoHand.h): the support hand on the handle at its spot (not the katana's
+        // left as its second: LeftHold has that one, later), and the main hand turning the
+        // blade toward the support hand.
+        for (const TwoHandNow& t : two) {
+            if (!t.active) {
+                continue;
+            }
+            if (side == t.support && !(t.katana && t.main == 1)) {
+                // A frame whose hilt::Middle(0) is at the spot, for the hand of this side.
+                float at[16];
+                std::memcpy(at, t.frame, sizeof(at));
+                const float by = t.spot - hilt::Middle(0.0f);
+                for (int k = 0; k < 3; ++k) {
+                    at[12 + k] += t.frame[8 + k] * by;
+                }
+                nativearms::HandTarget onHandle{};
+                if (dualwield::HandOnFrame(side, at, 0.0f, &onHandle)) {
+                    hilt::Glide(onHandle, t.weight, &target);
+                    anchored = true;
+                }
+            } else if (side == t.main && frame.valid[t.support]) {
+                float want[3], turnAxis[3], angle = 0.0f;
+                const float now[3] = {t.frame[8], t.frame[9], t.frame[10]};
+                if (weapon::BothHandsAxis(gripsAt[t.main], gripsAt[t.support], t.mainAt, t.spot, want) &&
+                    weapon::AimMain(now, want, t.weight, turnAxis, &angle)) {
+                    weapon::TurnAbout(turnAxis, angle, target.fingers);
+                    weapon::TurnAbout(turnAxis, angle, target.thumb);
+                }
             }
         }
         float swordBuzz = 0.0f;
@@ -8770,7 +8908,8 @@ void WeighBlade(uintptr_t job, uintptr_t joints, const HandFrame& frame,
     nativedraw::Compose(joint, root, world);
     const float weight =
         nativeweight::WeightFor(g_swordWeight.load(std::memory_order_relaxed),
-                                g_leftShare.load(std::memory_order_relaxed));
+                                std::fmax(g_leftShare.load(std::memory_order_relaxed),
+                                          g_twoHandShare[0].load(std::memory_order_relaxed)));
     const bool moved = blade.Update(world, frame.turn, weight, on, dt, shown,
                                     g_anchors.load(std::memory_order_relaxed)
                                         ? hilt::Middle(g_hiltSlide.load(std::memory_order_relaxed))
@@ -9072,7 +9211,10 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         }
         // grab_system.txt (phase 3): a new press takes the hilt as the second hand only when
         // the core hovers the katana for the left hand; a hold goes on as before.
-        const bool second = held && (hold.hold() || GrabAllows(0, grabsys::kKatana));
+        // Bout 227 ("all the two-handing is broken"): the core seldom hovers a blade the other
+        // hand holds, so a press is refused only when it hovers something else (TwoHand.h).
+        const bool second = held && (hold.hold() || GrabAllows(0, grabsys::kKatana) ||
+                                     (g_twoHand.load(std::memory_order_relaxed) && GrabHover(0) < 0));
         hold.Update(second, xr::GripHeld(0) && !wiper.holds(), wrist,
                     g_hiltSlide.load(std::memory_order_relaxed),
                     held ? hilt::LeftTurnFor(sword, late.real, hold.turn()) : NAN, dt);
@@ -16033,8 +16175,10 @@ void OnSetPose(SafetyHookContext& ctx) {
         // Both hands: the left one holds the hilt, and the player's real left hand is on it
         // too, not only its grip held from further off (one hand would swing it then).
         realhit::Update(jinKnown ? jin : 0, ignore,
-                        g_leftOnHilt.load(std::memory_order_relaxed) &&
-                            g_leftToHilt.load(std::memory_order_relaxed) <= kBothHandsCm);
+                        (g_leftOnHilt.load(std::memory_order_relaxed) &&
+                         g_leftToHilt.load(std::memory_order_relaxed) <= kBothHandsCm) ||
+                            g_twoHandShare[0].load(std::memory_order_relaxed) >= 1.0f ||
+                            g_twoHandShare[1].load(std::memory_order_relaxed) >= 1.0f);
         // The torso gadgets let go since the last frame, made at the hand now.
         ThrowReleasedGadgets(jinKnown ? jin : 0);
         // dismember.txt: a killing cut waits for his death, then the part comes off.
@@ -19622,6 +19766,13 @@ void ControlThread() {
         if (g_weaponPull.exchange(weaponPull) != weaponPull) {
             Log("pull: the weapon system's force pull (one choice by the aim, either hand): %s",
                 weaponPull ? "ON" : "off (no_weapon_pull.txt: the old pulls)");
+        }
+        // no_two_hand.txt: only the katana's left hand as its second, as before (TwoHand.h).
+        const bool twoHand = GetFileAttributesW((g_dir + L"no_two_hand.txt").c_str()) ==
+                             INVALID_FILE_ATTRIBUTES;
+        if (g_twoHand.exchange(twoHand) != twoHand) {
+            Log("two-hand: either weapon, either hand first: %s",
+                twoHand ? "ON" : "off (no_two_hand.txt: the katana's left hand only)");
         }
         // no_sheathe_guard.txt: a block or a parry may sheathe the tanto again (SheatheGuard.h).
         const bool sheatheGuard = GetFileAttributesW((g_dir + L"no_sheathe_guard.txt").c_str()) ==

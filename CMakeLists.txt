@@ -2047,6 +2047,17 @@ set_target_properties(throw_release_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Weapon system: two hands on any weapon, either hand first (TwoHand.h; docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/two_hand_selftest.exe
+add_executable(two_hand_selftest tests/two_hand_selftest.cpp)
+target_include_directories(two_hand_selftest PRIVATE src)
+target_compile_options(two_hand_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(two_hand_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the swing rays cast on the game's own threads (RayBatch.h, bout 163). Run:
 #   build/bin/ray_batch_selftest.exe
 add_executable(ray_batch_selftest tests/ray_batch_selftest.cpp)

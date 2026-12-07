@@ -18,6 +18,7 @@ cycle; each logs a line a headset test can read.
 | L3 for held weapons, the katana class's slide-up | `src/game/ThumbPress.h` (`thumb_press_selftest`) | none: the routing is unchanged | `l3:` |
 | W0: the truth at each take and release (logs only) | `src/game/ThrowRelease.h` (`throw_release_selftest`) | none: no behaviour | `weapon:`, `throw:` |
 | Sheathing by the hand's hold, not the grip button | `NativeDraw.h` (`native_draw_selftest` TestStickyInsert) | none (a regression fix) | `draw: the katana goes in held by` |
+| Two hands on any weapon | `src/game/TwoHand.h` (`two_hand_selftest`) | `no_two_hand.txt` | `two-hand:` |
 | No sheathing in a block or a parry | `src/game/SheatheGuard.h`, `Tanto.h` (`sheathe_guard_selftest`) | `no_sheathe_guard.txt` | `tanto: sheathe refused:` |
 
 ## The force pull (one choice, by the aim, either hand)
@@ -172,8 +173,50 @@ In a block or a parry, and 1.5 s after, the katana does not go in either (`Sheat
 for the tanto): `draw: sheathe refused: in a block/parry (the katana at the mouth in line, ...)`.
 
 **Log:** `draw: the katana goes in held by the right hand's hold, its grip not pressed: in once
-it is 39 cm out or less`.
+it is 34 cm out or less`.
 
 **To test in the headset:** with the katana held and the grip let go (when it stays in the hand),
 bring it to the mouth in line and push it in: it goes in. With the grip held, as before: let go
 when deep.
+
+## Two hands on any weapon (bout 227)
+
+**Why:** "we still need to account for two-handing everything that can be two-handed. If the
+hands fit and you can grip them, you should be able to two-hand it, even if it's a little tanto.
+Right now, all the two-handing is broken." The only two-hand grip was the katana's in the RIGHT
+hand with the left as its second (`HiltAnchor.h LeftHold`). With `grab_system.txt`'s selection on
+(it is in the owner's folder), a new left press took the hilt only when the grab core hovered the
+katana for the left hand, and the core seldom hovers a blade the other hand already holds: the
+bout 227 log has three takes in ten minutes. The katana in the left hand, and the tanto in either,
+had no second hand at all.
+
+**Now** (`weapon::TwoHand`), one rule whichever hand holds it first:
+
+- each weapon has its handle span along its Z (the katana's hilt -20 to 6 cm, the tanto's handle
+  -9.4 to its guard at 0) and the main hand's place on it;
+- the other hand's grip going down with its palm (the controller's grip) within 12 cm of the
+  span joins as the support hand, at its own spot: at least 4.8 cm from the main hand's middle
+  (a support fist may cup the main one) and up to 6 cm past the pommel end, so two hands fit on
+  the tanto too;
+- it stays while that grip is held, the weapon stays in the main hand, and the palm within 40 cm
+  of its spot; it glides on in 0.15 s and off in 0.25 s, so either hand letting go goes back to
+  one hand smoothly (the main hand letting go is the pass, as before);
+- the pose is solved from both hands: the main hand keeps the weapon's place and is turned (by
+  the support share, up to 69 degrees) so the blade's line runs from the main hand's grip toward
+  the support hand's; the support hand goes on the handle at its spot;
+- the weight uses `NativeWeight.h`'s both-hands share (`kBothHands` 0.6), for the tanto too, and
+  real hits count it as two hands.
+
+The katana in the right hand with the left as its second keeps the verified `LeftHold` path for
+the left hand's place on the hilt; its press is now refused only when the core hovers something
+else, and it gets the same aim from both hands.
+
+**Log:** `two-hand: the tanto right + left at -11.4 cm along the handle (the main hand at -4.7)`;
+`two-hand: the tanto right + left: one hand again (the support hand let go)`; for the katana's
+left second: `two-hand: the katana right + left at -13.3 cm along the handle` and `... lets go:`.
+
+**To test in the headset:** the katana in the right hand, the left grips below it: two hands (as
+before, now reliably). The katana in the left hand, the right grips its hilt: two hands. The
+tanto in either hand, the other grips its pommel end: two hands. Point the blade with the support
+hand; let go of either grip. `no_two_hand.txt`: only the katana's left second, as before (with the
+core's hover gate).
