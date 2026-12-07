@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**212 of 230** offsets have a unique pattern.
+**238 of 257** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -254,6 +254,33 @@ globals, tables and vtables).
 | GroupTable | `+0x58A1A0` | Direct | `48 83 EC 28 48 8B 81 80 05 00 00 48 85 C0 74 ?? 48 8B C8 E8 ?? ?? ?? ?? 48 05 90 00 00 00` | 0 | a person's part groups {records, count} (+0x580 first, else the definition +0x90) | `src/game/Dismember.h` |
 | BloodOptionWriter | `+0x5548E1` | code | **none:** no unique pattern within 96 bytes |  | the prefs writer saves the Blood option as "show_blood" | `src/game/Dismember.h` |
 | BloodOption | `+0x1CF535B` | data | **none:** 1 references, none with a unique pattern |  | the player's Blood option byte (0: off) | `src/game/Dismember.h` |
+| InputPadEdges | `+0x53EE90` | Direct | `48 83 EC 28 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 10 0F 10 81 C0 79 00 00` | 0 | a pad's edge step (pressed/released bits, times), once per pad per frame: hooked, the mod's bits ORed in | `src/xr/PadInject.h` |
+| InputPadStick | `+0x53E790` | Direct | `48 8B C4 55 53 41 54 41 56 41 57 48 8D 68 B1` | 0 | a stick's step (stick, x byte, y byte, ...): hooked, the larger push wins | `src/xr/PadInject.h` |
+| InputPadMapCall | `+0x53DAF8` | Direct | `48 89 B4 24 88 00 00 00 84 DB 0F 84 ?? ?? ?? ?? 48 8D 0D ?? ?? ?? ??` | 16 | in the pad's update: mode(settings), column(settings), BtnkToBit(padmgr, 0x34, ...) | `src/xr/PadInject.h` |
+| InputPadEdgesCall | `+0x53DD1F` | Direct | `0F 11 87 D0 79 00 00 48 8B CF E8 ?? ?? ?? ??` | 7 | the pad's update calls the edge step | `src/xr/PadInject.h` |
+| InputStickCurves | `+0x53F3CB` | Direct | `41 0F 28 C9 48 8D 0D ?? ?? ?? ?? 49 8D BE A0 79 00 00` | 0 | +0x53F170: the y and x stick curves, then the left stick's step | `src/xr/PadInject.h` |
+| InputNxGetter | `+0x409270` | Direct | `48 8B 05 ?? ?? ?? ?? 48 8B 80 B0 00 00 00` | 0 | NxInput = [[holder] + 0xB0] | `src/xr/PadInject.h` |
+| InputSetMode | `+0x44CC20` | Direct | `48 83 EC 28 48 63 C2 48 83 C0 54 48 8D 04 80` | 0 | NxInput vtable +0x90 SetInputMode(nx, player, mode): 2 keeps the game in gamepad mode | `src/xr/PadInject.h` |
+| InputClearPressed | `+0x5356B0` | code | **none:** no unique pattern within 96 bytes |  | ClearBtnkPressed(ctx, btnk): a move took its press (the probe's hook) | `src/xr/PadInject.h` |
+| InputXInputPoll | `+0x497E45` | Direct | `48 89 44 24 40 80 3D ?? ?? ?? ?? 00 48 8B D9 0F 84 ?? ?? ?? ??` | 5 | GamepadXInput::Poll's checks: XInput loaded, XInput enabled, XInputGetState (the probe) | `src/xr/PadInject.h` |
+| InputGlyphFamily | `+0x539039` | Direct | `8B 05 ?? ?? ?? ?? 48 83 C4 28 C3 8B 80 00 01 00 00` | 0 | the glyph family with no pad (the probe) | `src/xr/PadInject.h` |
+| InputBtnkToBit | `+0x5375C0` | Direct | `48 83 EC 08 4C 63 D2 4D 63 D8 41 83 FA FF` | 0 | btnk to bit (padmgr, btnk, column, mode), the presets' table +0x1130200 | `src/xr/PadInject.h` |
+| InputBtnkColumn | `+0x519CF0` | Direct | `80 3D ?? ?? ?? ?? 00 8B 81 8C 00 00 00` | 0 | the btnk column: 4 with the keyboard active, else the pad preset (settings +0x8C) | `src/xr/PadInject.h` |
+| InputBtnkMode | `+0x51A8D0` | Direct | `80 3D ?? ?? ?? ?? 00 75 ?? 80 3D ?? ?? ?? ?? 00 75 ?? 8B 81 90 00 00 00` | 0 | the btnk mode (settings +0x90) | `src/xr/PadInject.h` |
+| InputPadUpdate | `+0x53DA10` | Direct | `40 53 55 57 48 83 EC 50 83 79 08 00` | 0 | a pad's update: bits from the live device, sticks, then the edge step | `src/xr/PadInject.h` |
+| InputPadMgrUpdate | `+0x53E100` | Direct | `48 8B C4 56 48 81 EC F0 00 00 00 48 89 58 08 48 8B F1 48 89 68 10` | 0 | PadManager::Update, once a frame: the four pads | `src/xr/PadInject.h` |
+| InputNxGetButtonState | `+0x448D60` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 63 DA 48 8B F9 49 63 F0 81 FB E8 03 00 00 0F 84 ?? ?? ?? ?? 48 8B 01 FF 90 78 02 00 00 84 C0 0F 85 ?? ?? ?? ?? 81 FB 58 02 00 00 72 ?? 83 FE 13 77 ??` | 0 | NxInput vtable +0xD8: key state (1 up, 4 down, 2 pressed, 8 released); the probe wraps it | `src/xr/PadInject.h` |
+| InputNxGetAnalog | `+0x448B30` | Direct | `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 63 DA 48 8B F9 49 63 F0 81 FB E8 03 00 00 0F 84 ?? ?? ?? ?? 48 8B 01 FF 90 78 02 00 00 84 C0 0F 85 ?? ?? ?? ?? 81 FB 58 02 00 00 72 ?? 83 FE 13 0F 87 ?? ?? ?? ??` | 0 | NxInput vtable +0xE0: an axis (float); the probe wraps it | `src/xr/PadInject.h` |
+| InputPadManager | `+0x1DDDB30` | RIP (60 uses) | `48 8D 0D ?? ?? ?? ?? 0F 28 74 24 20` | 0 | PadManager: 4 pads from +0x30, 0x89C0 apart (bits +0x79C0, L2 +0x835C, R2 +0x8360) | `src/xr/PadInject.h` |
+| InputNxHolder | `+0x19AD000` | RIP (60 uses) | `48 83 3D ?? ?? ?? ?? 00 74 ?? 32 C0` | 0 | holds the object whose +0xB0 is NxInput | `src/xr/PadInject.h` |
+| InputNxVtable | `+0x110F5A8` | RIP (2 uses) | `48 8D 05 ?? ?? ?? ?? 48 89 01 48 8D B9 90 05 00 00` | 0 | vtable of NxInputImpl | `src/xr/PadInject.h` |
+| InputStickCurveX | `+0x149E6A0` | RIP (7 uses) | `48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 0F C6 F6 55` | 0 | the x curve {-1, 1, 0, 255} | `src/xr/PadInject.h` |
+| InputStickCurveY | `+0x149E6B0` | RIP (7 uses) | `48 8D 0D ?? ?? ?? ?? 0F 28 CE F3 0F 2C D8` | 0 | the y curve {1, -1, 0, 255} (up is 0) | `src/xr/PadInject.h` |
+| InputKeyboardActive | `+0x149D218` | RIP (41 uses) | `80 3D ?? ?? ?? ?? 00 74 ?? 41 8B D4` | 0 | byte: the keyboard is the active device (column 4) | `src/xr/PadInject.h` |
+| InputGlyph | `+0x149D21C` | RIP (2 uses) | `48 8B CE 89 05 ?? ?? ?? ?? E8 ?? ?? ?? ??` | 3 | the last glyph family (2 Xbox One at start) | `src/xr/PadInject.h` |
+| InputXInputLoaded | `+0x19C7378` | RIP (11 uses) | `88 05 ?? ?? ?? ?? 48 83 C4 28 C3 32 C0` | 0 | byte: xinput1_4 (or 9_1_0) loaded | `src/xr/PadInject.h` |
+| InputXInputEnabled | `+0x149A95C` | RIP (4 uses) | `44 88 0D ?? ?? ?? ?? 41 B0 01 8B D5` | 0 | byte: XInput polled (off while an Xbox pad is on WGI) | `src/xr/PadInject.h` |
+| InputXInputGetState | `+0x19C7388` | RIP (3 uses) | `FF 15 ?? ?? ?? ?? 8B 4C 24 20 85 C0` | 0 | the game's XInputGetState pointer | `src/xr/PadInject.h` |
 
 ## The GoTFix patterns on this build
 

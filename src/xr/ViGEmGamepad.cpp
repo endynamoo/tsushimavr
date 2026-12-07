@@ -1,4 +1,5 @@
-// Virtual Xbox 360 pad driven by OpenXR controller actions.
+// The game's buttons from the OpenXR controller actions: a virtual Xbox 360 pad (ViGEm), or the
+// game's own pad object (vr_input.txt `direct`, or no ViGEmBus; xr/PadInject.h).
 
 #include "xr/ViGEmGamepad.h"
 
@@ -15,10 +16,13 @@
 #include "debug/DebugTools.h"
 #include "game/MushinGame.h"
 #include "game/OccupationGame.h"
+#include "game/PadInjectGame.h"
+#include "game/SneakNotice.h"
 #include "game/Standoff.h"
 #include "game/StandoffProbe.h"
 #include "render/HudSplit.h"
 #include "xr/PadHold.h"
+#include "xr/PadInject.h"
 
 namespace tsv::input {
 namespace {
@@ -126,12 +130,67 @@ BYTE Trigger(float value) {
     return static_cast<BYTE>(value * 255.0f);
 }
 
+// The mod's own folder (the game's), for vr_input.txt and input_probe.txt.
+std::wstring ModDir() {
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                           GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&ModDir), &self);
+    wchar_t path[MAX_PATH]{};
+    GetModuleFileNameW(self, path, MAX_PATH);
+    std::wstring dir = path;
+    const size_t slash = dir.find_last_of(L"\\/");
+    dir.resize(slash == std::wstring::npos ? 0 : slash + 1);
+    return dir;
+}
+
+bool ConnectVigem();
+
 }  // namespace
 
 bool Start() {
-    if (g_client) {
+    if (g_client || padinject::Full()) {
         return true;
     }
+    // The game's own pad object (xr/PadInject.h): found and hooked once. The right stick
+    // click's crouch goes that way whichever way the rest goes.
+    static bool installed = false;
+    if (!installed) {
+        installed = true;
+        padinject::Install(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)), ModDir());
+    }
+    const padinject::Settings settings = padinject::CurrentSettings();
+    if (settings.direct && padinject::SetFull(true)) {
+        Log("input: vr_input.txt says direct: the VR controllers go into the game's own pad "
+            "object (buttons, triggers and sticks), no virtual pad");
+        return true;
+    }
+    if (settings.direct) {
+        Log("input: vr_input.txt says direct, but the game's pad object was NOT found: the "
+            "virtual pad (ViGEm) instead");
+    }
+    const bool vigem = ConnectVigem();
+    padinject::Backend backend = padinject::Choose(settings, vigem, padinject::FullReady());
+    if (backend == padinject::Backend::Direct && !padinject::SetFull(true)) {
+        backend = padinject::Backend::None;
+    }
+    if (backend == padinject::Backend::Direct) {
+        Log("input: NO VIRTUAL PAD (ViGEmBus missing or not opened): the VR controllers go into "
+            "the game's own pad object instead (direct), no driver needed");
+    } else if (backend == padinject::Backend::Vigem) {
+        Log("input: the VR controllers press the game's buttons through %s",
+            padinject::BackendName(backend));
+    } else {
+        Log("input: NO WAY to press the game's buttons: no virtual pad, and the game's pad "
+            "object %s",
+            padinject::FullReady() ? "not used (vr_input.txt says vigem)" : "NOT found");
+    }
+    return backend != padinject::Backend::None;
+}
+
+namespace {
+
+bool ConnectVigem() {
     g_client = vigem_alloc();
     if (!g_client) {
         Log("input: vigem_alloc failed");
@@ -180,7 +239,11 @@ bool Start() {
     return true;
 }
 
+}  // namespace
+
 void Stop() {
+    padinject::SetFull(false);
+    padinject::Uninstall();
     if (g_client && g_pad) {
         vigem_target_remove(g_client, g_pad);
         vigem_target_free(g_pad);
@@ -341,7 +404,8 @@ void NoteSources(const char* lt, const char* lb) {
 }
 
 void Update(const GamepadState& state) {
-    if (!g_client || !g_pad) {
+    const bool direct = padinject::Full();
+    if (!direct && (!g_client || !g_pad)) {
         return;
     }
     GamepadState effective = state;
@@ -566,6 +630,19 @@ void Update(const GamepadState& state) {
         EnsureGameFocus();
     }
     previous = effective;
+    {
+        // input_probe.txt: what the mod just put down, for the lag to the game's frame.
+        static padinject::TriggerBits triggers;
+        static uint64_t sent = 0;
+        const uint64_t bits = padinject::ButtonBits(effective) |
+                              triggers.Update(effective.leftTrigger, effective.rightTrigger);
+        padinject::NoteSent(bits & ~sent);
+        sent = bits;
+    }
+    if (direct) {
+        padinject::Submit(effective);  // the game's own pad object, on its next frame
+        return;
+    }
     XUSB_REPORT report{};
     if (effective.a) report.wButtons |= XUSB_GAMEPAD_A;
     if (effective.b) report.wButtons |= XUSB_GAMEPAD_B;
@@ -595,7 +672,26 @@ void Update(const GamepadState& state) {
     }
 }
 
-bool Active() { return g_client && g_pad; }
+bool Active() { return (g_client && g_pad) || padinject::Full(); }
+
+void ToggleCrouch() {
+    const uint64_t now = GetTickCount64();
+    // As a B press for the crouch keeper (game/Sneak.h): a real press, which it may put back.
+    g_crouchButton.store(now, std::memory_order_relaxed);
+    g_standButton.store(now, std::memory_order_relaxed);
+    g_guardPress.store(now, std::memory_order_relaxed);
+    g_guardWasB.store(true, std::memory_order_relaxed);
+    const int crouched = sneak::CrouchRead();
+    const char* toggles = crouched == 1 ? "off" : crouched == 0 ? "ON" : "ON/off (not known which)";
+    if (padinject::PressCrouch()) {
+        Log("crouch: R3 tap toggles crouch %s (the game's own pad object, no virtual pad)", toggles);
+        return;
+    }
+    PressB();
+    Log("crouch: R3 tap toggles crouch %s: THE GAME'S PAD OBJECT WAS NOT FOUND at start (see "
+        "the \"input: direct\" lines), so it is a B press on the virtual pad",
+        toggles);
+}
 
 void FocusGame() {
     EnsureGameFocus();

@@ -115,7 +115,13 @@ void SheatheGesture(unsigned holdMs, unsigned stickFromMs);
 void PressRightTrigger(unsigned ms);
 void PulseAttack();
 void FocusGame();
-// The virtual pad is there (VR: the mod presses the game's buttons through it).
+// The mod presses the game's buttons (VR): through the virtual pad (ViGEm), or straight into
+// the game's own pad object (vr_input.txt `direct`, or no ViGEmBus: game/PadInjectGame.h).
 bool Active();
+// The right stick click's tap: the game's crouch, toggled. Through the game's own pad object
+// (its crouch btnk mapped to its bit, B in every pad preset), never the virtual pad; only if
+// that was not found at start, a B press on the virtual pad (logged). Counts as a real B for
+// the crouch keeper (LastCrouchButton, LastStandButton).
+void ToggleCrouch();
 
 }  // namespace tsv::input

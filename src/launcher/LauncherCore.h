@@ -169,6 +169,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         // Input and markers
         {L"sync_marks.txt", DebugGroup::Markers, L"A 'mark: N' line every second, and one when a switch file comes or goes, to line a video up with the log"},
         {L"miss_mark.txt", DebugGroup::Markers, L"L3 after a swing that should have hit: the last 1.5 s of the blade, the nearest enemy, and why no hit"},
+        {L"input_probe.txt", DebugGroup::Markers, L"The game's pad object: its bits per frame, the moves' presses, the sticks, the devices and main pad, the virtual pad's lag in frames, and who reads input directly (read at start)"},
         // Rendering, audio and crashes
         {L"draw_trace.txt", DebugGroup::Rendering, L"The draw calls of a few frames to draw_trace_<n>.log, when the file is saved again in the game (read at start)"},
         {L"hud_trace.txt", DebugGroup::Rendering, L"L3 writes the HUD split's passes from 3 s before to 5 s after the press to hud_trace_<n>.log (read at start)"},
@@ -271,6 +272,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Kage-Kubi, the tanto's blink and cut: on with no file, "off" or its numbers (range,
         // cooldown, cost, fade, the smoke's) in it (docs/KAGE-KUBI.md).
         L"kage_kubi.txt",
+        // The VR controllers into the game's own pad object, no virtual gamepad: `direct`
+        // (off without it: ViGEm; used anyway when ViGEmBus is missing), `vigem`,
+        // `ignore_blocked` (xr/PadInject.h, OPENXR-INPUT-RESEARCH-2026-12-06.md).
+        L"vr_input.txt",
         // The Big Crunch's occupation (Occupation.h, docs/CRUNCH-OCCUPATION-RESEARCH.md): the
         // read-only dump, and the whole map put under Mongol control on each load.
         L"occupation_dump.txt", L"crunch_occupy.txt",

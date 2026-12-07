@@ -1,0 +1,49 @@
+#pragma once
+
+// The game side of xr/PadInject.h: the VR controllers into the game's own pad object
+// (vr_input.txt `direct`), the right stick click's crouch (always, through the same pad
+// object), and the read-only probe (input_probe.txt).
+//
+// Every piece is found at its offset by its bytes, or by its signature (core/Signatures.h),
+// and logged found or NOT found. Nothing found, nothing is hooked: the virtual pad stays.
+
+#include <cstdint>
+#include <string>
+
+#include "xr/PadInject.h"
+#include "xr/ViGEmGamepad.h"
+
+namespace tsv::padinject {
+
+// Once, from input::Start: reads vr_input.txt and input_probe.txt in `dir`, finds the game's
+// pieces and hooks the edge step (and the stick step, the probe's). `base`: the game's image.
+void Install(uintptr_t base, const std::wstring& dir);
+// Restores the probe's NxInput vtable slots (the hooks go with the mod).
+void Uninstall();
+
+// vr_input.txt as read at start.
+Settings CurrentSettings();
+// The bits and the crouch can reach the game's pad object.
+bool Ready();
+// The sticks' hook is made.
+bool SticksReady();
+// The whole pad can go this way: the bits, and the sticks' step and curves found.
+bool FullReady();
+
+// From input::Start: the whole pad goes this way from now on (the stick hook is made here if
+// it was not), or not. False when it cannot (the sticks' hook not made): nothing changes then.
+bool SetFull(bool full);
+bool Full();
+
+// From the mod's input thread, each update: the pad as the game should get it (the VR
+// controllers and the mod's own presses). Only with SetFull(true).
+void Submit(const input::GamepadState& pad);
+
+// The game's crouch, once: btnk 6 mapped by the game to its bit (B in every pad preset),
+// held kCrouchFrames game frames. False when the pad object cannot be reached.
+bool PressCrouch();
+
+// The probe's lag: the raw bits the mod just put down for the game (either way in).
+void NoteSent(uint64_t risingBits);
+
+}  // namespace tsv::padinject

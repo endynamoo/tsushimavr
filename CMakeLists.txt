@@ -31,6 +31,7 @@ add_library(tsushimavr SHARED
     src/game/RealHit.cpp
     src/game/DamagePowerGame.cpp
     src/game/DismemberGame.cpp
+    src/game/PadInjectGame.cpp
     src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
     src/game/EnemyDefend.cpp
@@ -1321,6 +1322,18 @@ add_executable(dismember_selftest tests/dismember_selftest.cpp)
 target_include_directories(dismember_selftest PRIVATE src)
 target_compile_options(dismember_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(dismember_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the VR controllers into the game's own pad object (header only; with the
+# game's exe, its offsets and signatures too). Run:
+#   build\bin\pad_inject_selftest.exe [path\to\GhostOfTsushima.exe]
+add_executable(pad_inject_selftest tests/pad_inject_selftest.cpp)
+target_include_directories(pad_inject_selftest PRIVATE src)
+target_compile_options(pad_inject_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(pad_inject_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
