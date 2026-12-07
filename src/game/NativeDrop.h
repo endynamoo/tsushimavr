@@ -8,6 +8,10 @@
 // is when he walks away. While it falls it asks for three rays straight down: under its
 // bottom, middle and top, where it would lie. Without an answer, the floor is the height of
 // his feet when it was let go.
+//
+// weapon_physics.txt (on unless it says `off`, 2026-12-06): it is a real rigid body instead
+// (WeaponPhysics.h), with its spin, bounces, walls and settling, and the same API here: the
+// callers ask, answer and update as before, and Drop takes the hand's spin and the switch.
 
 #include <cmath>
 #include <cstdint>
@@ -15,6 +19,7 @@
 
 #include "game/NativeDraw.h"
 #include "game/NativeSword.h"
+#include "game/WeaponPhysics.h"
 
 namespace tsv::nativedrop {
 
@@ -54,19 +59,23 @@ struct Body {
     float balance;
     bool point;
     bool curved = true;  // the katana's curve toward its +Y; the tanto is straight
+    // weapon_physics.txt (WeaponPhysics.h MakeShape): kg (0: 1.1 kg a metre), and its guard's
+    // radius in cm (0: none, as a scabbard).
+    float mass = 0.0f;
+    float guard = 0.0f;
 };
-inline constexpr Body kKatana{{-23.7f, 85.6f}, 12.0f, true};
-inline constexpr Body kScabbard{{-15.4f, 88.5f}, 36.5f, false};
+inline constexpr Body kKatana{{-23.7f, 85.6f}, 12.0f, true, true, 1.2f, 3.8f};
+inline constexpr Body kScabbard{{-15.4f, 88.5f}, 36.5f, false, true, 0.5f, 0.0f};
 
 // A point sticks in when it goes into the ground at least this fast, and within 45
 // degrees of straight in. Or when it was already in the ground, and let go slowly.
-inline constexpr float kStickCos = 0.7071f;
+inline constexpr float kStickCos = weaponphysics::kStickCos;
 // A death's drop turns point-down this often (Fallen::PointDown; the owner, 2026-12-03).
 inline constexpr float kDeathPointDownChance = 1.0f / 3.0f;
-inline constexpr float kStickSpeed = 150.0f;   // cm/s into the ground: it goes in least
-inline constexpr float kStickFast = 900.0f;    // and most
-inline constexpr float kStickLeast = 6.0f;     // cm in, along the point
-inline constexpr float kStickMost = 12.0f;
+inline constexpr float kStickSpeed = weaponphysics::kStickSpeed;  // cm/s into the ground: it goes in least
+inline constexpr float kStickFast = weaponphysics::kStickFast;    // and most
+inline constexpr float kStickLeast = weaponphysics::kStickLeast;  // cm in, along the point
+inline constexpr float kStickMost = weaponphysics::kStickMost;
 inline constexpr float kPlantLeast = 3.0f;     // cm in the ground when it was let go
 inline constexpr float kPlantMost = 30.0f;
 inline constexpr float kPlantSpeed = 150.0f;   // cm/s at most, any way
@@ -77,48 +86,36 @@ inline constexpr float kEndGap = 3.0f;       // cm from each end to its ray
 inline constexpr float kRayUp = 20.0f;       // a ray starts this far above, and 1 cm more
                                              // for each cm along (a 45 degree slope)
 inline constexpr float kRayDown = 2000.0f;   // cm down from there
-inline constexpr float kAnswerWait = 0.15f;  // s without an answer, then his feet's height
+inline constexpr float kAnswerWait = weaponphysics::kAnswerWait;  // s without an answer, then
+                                                                  // his feet's height
 inline constexpr float kMostRise = 1.19f;    // it lies at 50 degrees at most
 
-// The game's surface types, in the order of its table of names (+0x17B6AC0).
-inline constexpr const char* kSurfaces[] = {
-    "Unspecified", "Leaves", "Stone",   "SolidMetal", "Ice",   "Bamboo", "Water",
-    "Wood",        "Body",   "Dirt",    "Grass",      "Gravel", "Tile",   "Fabric",
-    "Sand",        "Snow",   "Leather", "Ash",        "Mud",   "PackedDirt", "Straw",
-    "Puddle",      "Moss",   "RiverRock", "RedGoo",   "Ink"};
-inline constexpr int kSurfaceCount = static_cast<int>(sizeof(kSurfaces) / sizeof(kSurfaces[0]));
-inline constexpr int kNoSurface = -1;  // not looked up
-
-inline const char* SurfaceName(int surface) {
-    return surface >= 0 && surface < kSurfaceCount ? kSurfaces[surface] : "not known";
-}
-
-// A blade lies down on water and hard things. On a body it would be left in the air when
-// that moves. It can stick in everything else, and in what is not known.
-inline bool CanStick(int surface) {
-    switch (surface) {
-        case 2:   // Stone
-        case 3:   // SolidMetal
-        case 4:   // Ice
-        case 6:   // Water
-        case 8:   // Body
-        case 12:  // Tile
-        case 21:  // Puddle
-        case 23:  // RiverRock
-            return false;
-        default:
-            return true;
-    }
-}
+// The game's surface types, in the order of its table of names (+0x17B6AC0; WeaponPhysics.h
+// has the table). A blade lies down on water and hard things, and can stick in everything
+// else, and in what is not known.
+using weaponphysics::kNoSurface;
+using weaponphysics::kSurfaceCount;
+using weaponphysics::kSurfaces;
+using weaponphysics::SurfaceName;
+inline bool CanStick(int surface) { return weaponphysics::CanStickIn(surface); }
 
 // Where the rays straight down start, and the object's height then. The first three are
 // where it would lie. The last is at its point, if it could stick in.
-inline constexpr int kRays = 4;
+//
+// weapon_physics.txt: the first four look down under its points (the fourth under its tip as
+// before), and rays 4 to 10 look along the paths of its points (`sweep`, from `from` to `to`,
+// through people as GroundRay.h CastSolid; WeaponPhysics.h Shape::sweep). `level` is each
+// point's height when asked.
+inline constexpr int kRays = 4 + weaponphysics::Shape::kSweeps;
 inline constexpr int kTip = 3;
+inline constexpr int kFirstSweep = 4;
 struct GroundAsk {
     float from[kRays][3];
     bool use[kRays];
     float z;
+    float to[kRays][3];
+    bool sweep[kRays];
+    float level[kRays];
 };
 
 struct GroundAnswer {
@@ -126,6 +123,7 @@ struct GroundAnswer {
     float height[kRays];
     float normal[kRays][3];
     int surface[kRays];
+    float at[kRays][3];  // where it hit (a down ray: under `from`, at `height`)
 };
 
 // A line along the ground: its height at the object's origin, and how much it rises for
@@ -176,7 +174,16 @@ public:
     bool stuck() const { return stuck_; }
     float depth() const { return depth_; }  // cm in the ground, along its point
     // Under its point if that was known, or else under its middle or an end.
-    int surface() const { return tipKnown_ ? tipSurface_ : surface_; }
+    int surface() const {
+        if (physics_) {
+            return rigid_.stats().surface;
+        }
+        return tipKnown_ ? tipSurface_ : surface_;
+    }
+    // weapon_physics.txt: a rigid body (WeaponPhysics.h), with its numbers for the log.
+    bool physics() const { return physics_; }
+    const weaponphysics::Rigid& rigid() const { return rigid_; }
+    bool TakeBounce(weaponphysics::Bounce* out) { return physics_ && rigid_.TakeBounce(out); }
 
     // Turns it point-down as it falls, over `seconds`, leaning by (`leanX`, `leanY`) (a
     // share of straight down). A death's drop, now and then (the owner, 2026-12-03: "fake
@@ -213,10 +220,33 @@ public:
             turnTo_[4 + i] = y[i];
             turnTo_[8 + i] = z[i];
         }
+        if (physics_) {
+            rigid_.TurnTo(turnTo_, seconds);
+            return;
+        }
         turn_ = 0.0f;
         turnTime_ = std::fmax(0.05f, seconds);
     }
-    bool turning() const { return turnTime_ > 0.0f && turn_ < 1.0f; }
+    bool turning() const {
+        return physics_ ? rigid_.turning() : turnTime_ > 0.0f && turn_ < 1.0f;
+    }
+
+    // weapon_physics.txt: as Drop below, as a rigid body with the hand's `spin` (rad/s, the
+    // world's; null: none). With the switch off, the old drop.
+    bool Drop(const float place[16], const float velocity[3], const float spin[3], float floor,
+              const Body& body, const weaponphysics::Config& config) {
+        if (!Drop(place, velocity, floor, body)) {
+            return false;
+        }
+        if (!config.on) {
+            return true;
+        }
+        const weaponphysics::Shape shape = weaponphysics::MakeShape(
+            body.all.from, body.all.to, body.balance, body.curved, body.mass, body.guard);
+        physics_ = rigid_.Start(place, velocity, spin, shape, floor, config);
+        rigid_.SetPoint(body.point);
+        return true;
+    }
 
     // False, and nothing changes, unless everything can be read. The speed is limited.
     bool Drop(const float place[16], const float velocity[3], float floor,
@@ -245,6 +275,8 @@ public:
         turnTime_ = 0.0f;
         tipKnown_ = false;
         tipSurface_ = surface_ = kNoSurface;
+        physics_ = false;
+        rigid_.Clear();
         tipAsked_ = false;
         missed_ = false;
         stuck_ = false;
@@ -257,8 +289,18 @@ public:
 
     // Which rays it needs now. False once it has landed.
     bool Ask(GroundAsk* ask) const {
-        if (!active_ || lying_ > 0.0f || stuck_) {
+        if (!active_ || lying_ > 0.0f || stuck_ || (physics_ && resting_)) {
             return false;
+        }
+        for (int i = 0; i < kRays; ++i) {
+            ask->use[i] = ask->sweep[i] = false;
+            ask->level[i] = place_[14];
+            for (int k = 0; k < 3; ++k) {
+                ask->from[i][k] = ask->to[i][k] = place_[12 + k];
+            }
+        }
+        if (physics_) {
+            return PhysicsAsk(ask);
         }
         float along[2], at[3];
         Heading(place_, along);
@@ -288,6 +330,10 @@ public:
         Points(at);
         RestLine line;
         if (!active_ || lying_ > 0.0f || stuck_) {
+            return;
+        }
+        if (physics_) {
+            PhysicsAnswer(ask, ground);
             return;
         }
         const float* n = ground.normal[kTip];
@@ -334,6 +380,20 @@ public:
         if (!active_ || resting_ || !(dt > 0.0f)) {
             return;
         }
+        if (physics_) {
+            rigid_.Update(dt);
+            rigid_.Place(place_);
+            stuck_ = rigid_.stuck();
+            depth_ = rigid_.depth();
+            resting_ = rigid_.asleep();
+            answered_ = answered_ || rigid_.groundKnown();
+            if (resting_) {  // its slope, for the log
+                const float flat = std::hypot(place_[8], place_[9]);
+                line_.rise = flat > 1.0e-3f ? place_[10] / flat : 0.0f;
+                line_.height = place_[14];
+            }
+            return;
+        }
         // In short steps, so that a long image cannot fall through the floor.
         for (float left = std::fmin(dt, 0.25f); left > 1.0e-5f && !resting_;) {
             const float step = std::fmin(left, 0.005f);
@@ -357,6 +417,75 @@ public:
     }
 
 private:
+    // weapon_physics.txt: rays straight down under three of its points and its tip, and along
+    // the paths of its points (unless `walls 0`).
+    bool PhysicsAsk(GroundAsk* ask) const {
+        const weaponphysics::Shape& shape = rigid_.shape();
+        const int down[kFirstSweep] = {shape.down[0], shape.down[1], shape.down[2], shape.tip};
+        for (int k = 0; k < kFirstSweep; ++k) {
+            float p[3];
+            rigid_.PointAt(down[k], p);
+            ask->from[k][0] = p[0];
+            ask->from[k][1] = p[1];
+            ask->from[k][2] = p[2] + kRayUp;
+            ask->level[k] = p[2];
+            ask->use[k] = true;
+        }
+        if (rigid_.config().walls) {
+            for (int k = 0; k < kRays - kFirstSweep; ++k) {
+                const int i = kFirstSweep + k;
+                ask->use[i] = ask->sweep[i] =
+                    rigid_.Path(shape.sweep[k], shape.part[k], ask->from[i], ask->to[i]);
+            }
+        }
+        ask->z = place_[14];
+        return true;
+    }
+
+    void PhysicsAnswer(const GroundAsk& ask, const GroundAnswer& ground) {
+        const float* tn = ground.normal[kTip];
+        tipKnown_ = ask.use[kTip] && ground.hit[kTip] && std::isfinite(ground.height[kTip]) &&
+                    std::isfinite(tn[0]) && std::isfinite(tn[1]) && tn[2] > 0.5f && tn[2] < 1.01f;
+        if (tipKnown_) {
+            tipAt_[0] = ask.from[kTip][0];
+            tipAt_[1] = ask.from[kTip][1];
+            tipAt_[2] = ground.height[kTip];
+            std::memcpy(tipUp_, tn, sizeof(tipUp_));
+            tipSurface_ = ground.surface[kTip];
+            if (!tipAsked_ && body_.point && Plant()) {
+                rigid_.Freeze(place_, depth_);
+                return;
+            }
+        }
+        // Ground no higher than a point was, but by how far it could have sunk in since: not
+        // a ledge over it (a point in the ground already is pushed out by the others' planes).
+        const float allow = 4.0f + rigid_.speed() * 0.05f;
+        tipAsked_ = tipAsked_ || tipKnown_;
+        for (int k = 0; k < kFirstSweep; ++k) {
+            if (!ask.use[k]) {
+                continue;
+            }
+            const float* n = ground.normal[k];
+            const bool ok = ground.hit[k] && std::isfinite(ground.height[k]) &&
+                            std::isfinite(n[0]) && std::isfinite(n[1]) && std::isfinite(n[2]) &&
+                            n[2] > 0.1f && ground.surface[k] != 8 &&  // not a Body
+                            ground.height[k] <= ask.level[k] + allow;
+            if (ok) {
+                const float at[3] = {ask.from[k][0], ask.from[k][1], ground.height[k]};
+                rigid_.SetGround(k, at, n, ground.surface[k]);
+                answered_ = true;
+            } else {
+                rigid_.SetGround(k, nullptr, nullptr, kNoSurface);
+            }
+        }
+        for (int i = kFirstSweep; i < kRays; ++i) {
+            if (ask.use[i] && ask.sweep[i] && ground.hit[i] && ground.surface[i] != 8) {
+                rigid_.AddSweep(ground.at[i], ground.normal[i], ground.surface[i]);
+            }
+        }
+        seen_ = ask.z;
+    }
+
     // Its point, and the way it goes in. The blade is curved, toward its +Y.
     void Tip(const float place[16], float at[3], float into[3]) const {
         const float end = body_.all.to;
@@ -590,6 +719,8 @@ private:
     float slideTime_ = 0.03f;
     float slideFrom_[3] = {};
     float slideWay_[3] = {};
+    bool physics_ = false;  // weapon_physics.txt
+    weaponphysics::Rigid rigid_;
 };
 
 // How fast a hand has moved over its last 0.1 s, for a throw.

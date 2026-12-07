@@ -105,6 +105,18 @@ inline const std::vector<Choice>& VignetteChoices() {
 // haptics.txt (src/xr/Haptics.h, docs/HAPTICS.md): the combat haptics. On by default (no file);
 // the menu's and the interactions' buzzes are the same in every choice, and telegraphs are
 // never felt.
+// weapon_physics.txt (game/WeaponPhysics.h): a dropped or thrown katana, tanto or scabbard as
+// a rigid body. No file is on; the words tune it, `off` is the old drop.
+inline const std::vector<Choice>& WeaponPhysicsChoices() {
+    static const std::vector<Choice> all = {
+        {L"On", nullptr},
+        {L"Lively (bouncier)", "bounce 1.6\n"},
+        {L"Without walls", "walls 0\n"},
+        {L"Off (the old drop)", "off\n"},
+    };
+    return all;
+}
+
 inline const std::vector<Choice>& HapticsChoices() {
     static const std::vector<Choice> all = {
         {L"On", nullptr},
@@ -313,6 +325,9 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Sword, L"sword_weight.txt", Kind::Numbers, L"Blade weight (0 is off, 1 is normal)", 1, {1.0f}, {0.0f}, {2.0f}, Rule::None, false, false},
         {Tab::Sword, L"no_ground_rays.txt", Kind::Off, L"Dropped items lie along the ground", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Sword, L"no_blade_stick.txt", Kind::Off, L"The katana can stick in the ground", 0, {}, {}, {}, Rule::None, false, false},
+        // The owner (2026-12-06): "better gravity simulation" for thrown and dropped weapons.
+        // On by default (no file); not headset-tested yet.
+        {Tab::Sword, L"weapon_physics.txt", Kind::Choice, L"Weapon physics: a thrown or dropped katana, tanto or scabbard spins, bounces off walls and the ground by what they are, slides and settles, and sticks point first in earth and wood", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &WeaponPhysicsChoices()},
         {Tab::Sword, L"physical_sword.txt", Kind::On, L"The drawn katana stops at solid things", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet (docs/BLADE-WIPE.md).
         {Tab::Sword, L"blade_wipe.txt", Kind::On, L"Wipe the blade: the left trigger pinches the drawn blade; each stroke toward the tip takes some blood, then the game's sheathe flicks it clean", 0, {}, {}, {}, Rule::None, false, true},

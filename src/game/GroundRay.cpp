@@ -430,8 +430,22 @@ void AnswerAll(uintptr_t ignore) {
         }
         nativedrop::GroundAnswer answer{};
         for (int i = 0; i < nativedrop::kRays; ++i) {
-            answer.hit[i] = ask.use[i] && Cast(ask.from[i], ignore, &answer.height[i],
-                                               answer.normal[i], &answer.surface[i]);
+            if (!ask.use[i]) {
+                continue;
+            }
+            if (ask.sweep[i]) {
+                // Along a path (weapon_physics.txt): what the ground filter keeps, but not
+                // people, horses or what anybody carries (CastSolid).
+                answer.hit[i] = CastSolid(ask.from[i], ask.to[i], ignore, kGroundFlags,
+                                          answer.at[i], answer.normal[i], &answer.surface[i]);
+                answer.height[i] = answer.at[i][2];
+                continue;
+            }
+            answer.hit[i] = Cast(ask.from[i], ignore, &answer.height[i], answer.normal[i],
+                                 &answer.surface[i]);
+            answer.at[i][0] = ask.from[i][0];
+            answer.at[i][1] = ask.from[i][1];
+            answer.at[i][2] = answer.height[i];
         }
         std::lock_guard guard(g_lock);
         Slot& slot = g_slots[item];

@@ -241,10 +241,13 @@ inline float SwingZ(const Spec& s, int i) {
 }
 
 // What it falls as (NativeDrop.h): all of it, where it balances, and whether its point can
-// stick in the ground.
+// stick in the ground. As a rigid body (weapon_physics.txt): its mass (the katana's 1.2 kg
+// times its share) and its guard.
 inline nativedrop::Body DropBody(const Spec& s, bool point) {
     nativedrop::Body body{{s.pommel, s.tip}, s.balance, point};
     body.curved = s.curved;
+    body.mass = nativedrop::kKatana.mass * s.mass;
+    body.guard = s.guardRadius;
     return body;
 }
 // The part that can be taken hold of again.
