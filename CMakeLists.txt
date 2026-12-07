@@ -47,6 +47,7 @@ add_library(tsushimavr SHARED
     src/game/MushinStormGame.cpp
     src/game/InfiniteResolveGame.cpp
     src/game/KageKubiGame.cpp
+    src/game/IaiGame.cpp
     src/game/SmokeAtPointGame.cpp
     src/game/SyncStereoGame.cpp
     src/game/Standoff.cpp
@@ -782,6 +783,17 @@ add_executable(kage_kubi_selftest tests/kage_kubi_selftest.cpp)
 target_include_directories(kage_kubi_selftest PRIVATE src)
 target_compile_options(kage_kubi_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(kage_kubi_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the Iai Flash, the draw that is a cut (header only). Run:
+#   build\bin\iai_selftest.exe
+add_executable(iai_selftest tests/iai_selftest.cpp)
+target_include_directories(iai_selftest PRIVATE src)
+target_compile_options(iai_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(iai_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

@@ -100,6 +100,7 @@
 #include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
 #include "game/HorseSword.h"
+#include "game/IaiGame.h"
 #include "game/GadgetCounts.h"
 #include "game/InfiniteArrows.h"
 #include "game/QuiverMesh.h"
@@ -2716,6 +2717,24 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         mushin::Drive(g_mainImageBase, mh);
         // Kage-Kubi (KageKubiGame.h): a right stick click with the tanto in the hand.
         kagekubi::Drive(g_mainImageBase, HeroRiding() != 0);
+        // The Iai Flash (IaiGame.h): a draw whose hand leaves the scabbard fast and across the
+        // draw line is a cut. Either hand: the one that holds the katana (DualWield.h).
+        iai::DrawFeed f;
+        f.known = hands.known;
+        f.freed = last.state == State::Sliding && !last.inserting && out.state == State::Held;
+        f.held = out.state == State::Held;
+        f.side = g_katanaSide.load(std::memory_order_relaxed) == 0 ? 0 : 1;
+        f.reverse = g_katanaWay.load(std::memory_order_relaxed) ==
+                    static_cast<int>(dualwield::Grip::Reverse);
+        f.wristValid = valid[f.side];
+        std::memcpy(f.wrist, wrists[f.side], sizeof(f.wrist));
+        float line[16];
+        nativedraw::Compose(out.scabbard, scabbard, line);  // the scabbard as shown, his model
+        f.axisValid = read;
+        std::memcpy(f.axis, line + 8, sizeof(f.axis));
+        f.dt = in.dt;
+        f.riding = HeroRiding() != 0;
+        iai::Drive(g_mainImageBase, f);
     }
     if (out.scabbardDropped && !fallenScabbard.active()) {
         float model[16], place[16];
@@ -18146,6 +18165,20 @@ void ControlThread() {
                 }
             }
             kagekubi::SetSettings(exists, text);
+        }
+        // iai.txt: the Iai Flash, a fast draw across the draw line is a cut (IaiGame.h,
+        // docs/IAI-FLASH.md). A development switch: on with no file, "off" in it turns it off.
+        {
+            std::ifstream file(g_dir + L"iai.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            iai::SetSettings(exists, text);
         }
         // Mushin is locked only on a new game: the owner wants it to come after the first
         // mission's flashback teaches the standoff. A new game is told by the intro's big

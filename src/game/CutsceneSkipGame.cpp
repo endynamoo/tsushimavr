@@ -16,6 +16,7 @@
 
 #include "common/Log.h"
 #include "game/CutsceneSkip.h"
+#include "game/Iai.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
 #include "game/SkipProbeGame.h"
@@ -136,6 +137,19 @@ Settings CurrentSettings() {
 // of its own, never the skip's (Mushin.h SlotOwner). In a standoff the standoff owns it.
 std::atomic<float> g_standoffWant{1.0f};
 std::atomic<float> g_mushinWant{1.0f};
+// The Iai Flash's hitch (Iai.h HitchScale): when it began (GetTickCount64, 0 none), how long and
+// how slow. The game's thread works the scale out from these each image, so the hitch ends on
+// time even if the pose job that asked for it stops (the game takes Jin's arms).
+std::atomic<uint64_t> g_iaiAt{0};
+std::atomic<uint64_t> g_iaiMs{0};
+std::atomic<float> g_iaiSlow{1.0f};
+
+float IaiWant(uint64_t now) {
+    const uint64_t at = g_iaiAt.load(std::memory_order_relaxed);
+    if (!at || now < at) return 1.0f;
+    return iai::HitchScale(now - at, g_iaiMs.load(std::memory_order_relaxed),
+                           g_iaiSlow.load(std::memory_order_relaxed));
+}
 std::atomic<float> g_focusApplied{1.0f};  // FocusScale, for any thread
 int g_standoffSlot = -1;  // the focus slot
 float g_standoffApplied = 1.0f;
@@ -372,7 +386,8 @@ void NoteImage(bool scripted, bool gameplay, bool menu) {
     }
     // The focus slot (the standoff's kick or Mushin), also put back if the game reset it.
     const mushin::SlotWant focus = mushin::Arbitrate(g_standoffWant.load(std::memory_order_relaxed),
-                                                     g_mushinWant.load(std::memory_order_relaxed));
+                                                     g_mushinWant.load(std::memory_order_relaxed),
+                                                     IaiWant(GetTickCount64()));
     if (focus.owner != mushin::Owner::None) g_focusOwner = focus.owner;
     const float standoff = focus.scale;
     if (standoff != g_standoffApplied ||
@@ -550,7 +565,8 @@ void WantFocus(mushin::Owner who, float scale) {
     // If the game's thread has not looked for a second (a loading screen), the end of the slow
     // motion is put back from here.
     const mushin::SlotWant want = mushin::Arbitrate(g_standoffWant.load(std::memory_order_relaxed),
-                                                    g_mushinWant.load(std::memory_order_relaxed));
+                                                    g_mushinWant.load(std::memory_order_relaxed),
+                                                    IaiWant(GetTickCount64()));
     if (want.scale == 1.0f &&
         GetTickCount64() - g_lastGameApply.load(std::memory_order_relaxed) > 1000) {
         std::lock_guard lock(g_slotMutex);
@@ -561,6 +577,13 @@ void WantFocus(mushin::Owner who, float scale) {
 }
 
 void WantStandoff(float scale) { WantFocus(mushin::Owner::Standoff, scale); }
+
+void WantHitch(uint64_t at, uint64_t ms, float slow) {
+    using namespace cutsceneskip;
+    g_iaiMs.store(ms, std::memory_order_relaxed);
+    g_iaiSlow.store(slow, std::memory_order_relaxed);
+    g_iaiAt.store(ms ? at : 0, std::memory_order_relaxed);
+}
 
 float FocusScale() { return cutsceneskip::g_focusApplied.load(std::memory_order_relaxed); }
 

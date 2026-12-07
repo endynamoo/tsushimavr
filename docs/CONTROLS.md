@@ -39,6 +39,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Hold scabbard | Left grip on the scabbard | None | Left, Grip | `no_sword_draw.txt` | On | Tested |
 | Thumb push | Left stick in, at scabbard | None | Left, StickClick | `no_sword_draw.txt` | On | Tested |
 | Mushin | Hold scabbard, push hilt up | None | Left, Stick | `mushin.txt` | On | New |
+| Iai Flash | Draw fast, cutting across: the draw is the cut, on the nearest enemy in front within 2.5 m (3 m for a strong draw); either hand ([IAI-FLASH.md](IAI-FLASH.md)). Not a row of the launcher's table or the VR guide: it is Draw sword done fast, and the guide's Sword page is full | None | Either, Grip | `iai.txt` (a development switch, on without the file; `off` in it turns it off) | On | New |
 | Sheathe | Slide the blade in, let go | D-pad right | Right, Grip | `no_sword_draw.txt` | On | Tested |
 | Light attack | Swing | X | Right, Grip | `real_hits.txt` | On | Tested |
 | Stab | Thrust the point | X | Right, Grip | `real_hits.txt` | On | Tested |

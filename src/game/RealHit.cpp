@@ -32,6 +32,7 @@
 #include "game/GameMove.h"
 #include "game/GroundRay.h"
 #include "game/HeavySwing.h"
+#include "game/IaiGame.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
 #include "game/MoreEnemies.h"
@@ -3129,6 +3130,7 @@ enum class DashDamage : uint8_t {
     Mushin,          // MushinHitAmount, and the strike's tag
     Standoff,        // StandoffHitAmount: `damage` times the weapon's, a kill when it suffices
     StandoffOneHit,  // the first strike of a perfect standoff: one hit kills
+    Iai,             // the Iai Flash (Iai.h HitAmount): `times` the weapon's
 };
 
 struct DashTry {
@@ -3142,12 +3144,13 @@ struct DashTry {
     float plain = 25.0f;        // the weapon's damage
     float health = 0.0f;        // his, before the hit
     float amount = 0.0f;
+    Hit hit;                    // the hit made (with `sent`)
 };
 
 // One image of a dash on `target`, `sinceMs` after it began. `force`: the hit now if it can be
-// made (the chain's next strike began), whatever the step.
+// made (the chain's next strike began), whatever the step. `times`: DashDamage::Iai's.
 DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t sinceMs,
-                   DashDamage damage, bool force) {
+                   DashDamage damage, bool force, float times = 1.0f) {
     DashTry t;
     if (!Strikable(target)) {
         t.gone = true;
@@ -3178,6 +3181,8 @@ DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t s
         if (mushin::StrikeTag()) {
             hit.extraTag = mushin::StrikeTag();
         }
+    } else if (damage == DashDamage::Iai) {
+        hit.amount = iai::HitAmount(t.plain, t.health, times);
     } else {
         hit.amount = standoff::StandoffHitAmount(t.plain, t.health, mushin::Damage(),
                                                  damage == DashDamage::StandoffOneHit);
@@ -3185,6 +3190,7 @@ DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t s
     hit.throughGuard = true;
     t.amount = hit.amount;
     t.sent = true;
+    t.hit = hit;
     t.made = MakeHit(hit);
     if (t.made) {
         arbiter::NoteHit();
@@ -3339,6 +3345,108 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
         mushin::NoteDashStrike(target, "Mushin's strike");  // the effects' hook
     }
     EndOwnDash();
+}
+
+// The Iai Flash (Iai.h, docs/IAI-FLASH.md), the camera update only: the pose job saw a draw that
+// left the scabbard fast and across, and chose the enemy (IaiGame.cpp). Here the mod's own hit is
+// made on him, through his guard, at the flash's damage: at once if he is within the blade's
+// reach (OwnDash.h kArrive), else Jin is pulled to him first (roommove::SetDash) and the hit is
+// made as he arrives, as Mushin's own dash (TryOwnDash). No game move: Jin keeps his body. A
+// killing hit goes to the dismemberment and the gashes (ToDismember) with the cut's speed.
+struct IaiRun {
+    iai::Strike strike;
+    bool live = false;
+    bool pulled = false;        // the dash's pull is ours
+    const char* why = nullptr;  // why no hit could be made yet
+};
+IaiRun g_iai;
+
+void EndIai() {
+    if (g_iai.pulled && !g_chainDash.live && !g_ownDash.live) roommove::SetDash(0);
+    g_iai = IaiRun{};
+}
+
+void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool ready) {
+    iai::Strike next;
+    if (iai::TakeStrike(&next)) {
+        if (g_iai.live) {
+            Log("%s: the strike on %llX: dropped, a new flash began", iai::kName,
+                static_cast<unsigned long long>(g_iai.strike.target));
+            EndIai();
+        }
+        if (!ready || !jin || !ignore) {
+            Log("%s: the flash on %llX: no hit (%s)", iai::kName,
+                static_cast<unsigned long long>(next.target),
+                !ready ? "real hits are off or not ready" : "Jin is not known");
+            iai::StrikeOver(false, false);
+            return;
+        }
+        g_iai.strike = next;
+        g_iai.live = true;
+        roommove::NoteFoe(next.target);
+        const float apart = ApartOnGround(jin, next.target);
+        if (apart > owndash::kArrive) {
+            roommove::SetDash(next.target);  // to his centre, fast; let go as the hit is made
+            g_iai.pulled = true;
+        }
+    }
+    IaiRun& r = g_iai;
+    if (!r.live) {
+        return;
+    }
+    const iai::Strike& k = r.strike;
+    const uint64_t since = now - k.at;
+    char words[64];
+    iai::DescribeExit(k.speed, k.across, words, sizeof(words));
+    const char* hand = iai::HandName(k.side, k.reverse);
+    if (dead) {
+        Log("%s: the flash on %llX: MISSED, Jin died", iai::kName,
+            static_cast<unsigned long long>(k.target));
+        iai::StrikeOver(false, false);
+        EndIai();
+        return;
+    }
+    const DashTry t = TryOwnDash(jin, ignore, k.target, since, DashDamage::Iai, false, k.times);
+    if (t.gone) {
+        Log("%s: FLASH by %s: %s, on %llX: he was already dead, gone or an ally %llu ms after the "
+            "draw (the blade got there first): no hit",
+            iai::kName, hand, words, static_cast<unsigned long long>(k.target),
+            static_cast<unsigned long long>(since));
+        iai::StrikeOver(false, false);
+        EndIai();
+        return;
+    }
+    if (t.step == owndash::Step::Missed) {
+        Log("%s: FLASH by %s: %s, on %llX: MISSED after %llu ms (%s), %.1f m apart", iai::kName,
+            hand, words, static_cast<unsigned long long>(k.target),
+            static_cast<unsigned long long>(since), r.why ? r.why : "?", t.apart / 100.0f);
+        iai::StrikeOver(false, false);
+        EndIai();
+        return;
+    }
+    if (!t.sent) {
+        if (t.due) {
+            r.why = t.why;  // again on the next update, until the dash's time is over
+        }
+        return;
+    }
+    const bool kills = t.made && !(t.health > t.amount);
+    Log("%s: FLASH by %s: %s, on %llX %.1f m: %.0fx damage, %s (%s%.1f into %.2f health, the "
+        "weapon's %.1f; the mod's own hit %s %llu ms after the draw, through his guard; %.2f "
+        "left)%s",
+        iai::kName, hand, words, static_cast<unsigned long long>(k.target), k.apart / 100.0f,
+        k.times, kills ? "a kill" : "not a kill", k.perfect ? "PERFECT; " : "", t.amount,
+        t.health, t.plain, t.step == owndash::Step::HitArrived ? "on arrival" : "at the dash's time",
+        static_cast<unsigned long long>(since), Health(k.target),
+        t.made ? "" : ": the hit FAILED");
+    if (t.made) {
+        // The dismemberment and the gashes (TryOwnDash felt it and told the arbiter): a perfect iai is a firm cut (Iai.h CutSpeed).
+        const float tip = TipSpeed();
+        ToDismember(t.hit, false, iai::CutSpeed(k.perfect, tip, k.speed, damagepower::kCutFirm),
+                    kills, t.health, nullptr, nullptr, "iai flash", false, false);
+    }
+    iai::StrikeOver(t.made, kills);
+    EndIai();
 }
 
 // Kage-Kubi (KageKubi.h, docs/KAGE-KUBI.md), the camera update only. The pose job chose the
@@ -5245,6 +5353,10 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     }
     // Mushin's own dash (after bout 220): the pull, and the mod's hit as Jin arrives.
     OwnDashStep(jin, ignore, dead, now);
+    // The Iai Flash (IaiGame.h): its strike, the pull if he is beyond the blade, the hit.
+    IaiStep(jin, ignore, dead, now,
+            g_on.load(std::memory_order_relaxed) && g_ready.load(std::memory_order_relaxed) &&
+                !g_failed.load());
     EndMushinDash(now);
     // Kage-Kubi (KageKubiGame.h): the blink to the pose job's target, then the game's cut.
     KageStep(jin, ignore, dead, now,
