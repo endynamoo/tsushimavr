@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**266 of 285** offsets have a unique pattern.
+**293 of 312** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -309,6 +309,33 @@ globals, tables and vtables).
 | BloodHub | `+0x5874D0` | Direct | `40 53 55 56 48 83 EC 30 48 8B D9 49 8B F0` | 0 | a blood request on an actor's model [+0x2E8] and his attached things | `src/game/Gash.h` |
 | ModelBloodRequest | `+0x9D6B30` | Direct | `40 53 56 57 48 81 EC 00 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 A0 00 00 00` | 0 | a blood request on a model: amount, spot (at most 16 waiting, +0x700), level +0x714 | `src/game/Gash.h` |
 | ModelBloodRecord | `+0x9D8E80` | Direct | `40 53 56 57 48 83 EC 70 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 58` | 0 | a model's blood record [model + 0xA0 + mode * 8], made when missing | `src/game/Gash.h` |
+| RequestWarp | `+0x918350` | Direct | `48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 20 83 B9 A0 00 00 00 00` | 0 | RequestWarp(game, request, params): every warp (title_scene.txt's hook) | `src/game/TitleSceneGame.cpp` |
+| WarpForTitleWorld | `+0x50FB20` | Direct | `4C 8B DC 55 53 49 8D AB A8 FE FF FF` | 0 | the Ghost title's warp: world ghost_title (+0x1CF5280), no missions, flags 0x200303 | `src/game/TitleSceneGame.cpp` |
+| TitleWarpReturn | `+0x50FC9B` | Direct | `48 8B 4C 24 38 4C 8B B4 24 40 02 00 00` | 0 | WarpForTitleWorld's call of RequestWarp returns here | `src/game/TitleSceneGame.cpp` |
+| LegendsMenuWarp | `+0x864B30` | Direct | `40 55 41 57 48 8D AC 24 28 FE FF FF` | 0 | Legends' menu warp: world tsu, mission path m_lm_menu > t_menu, flags | 0x6622011 | `src/game/TitleSceneGame.cpp` |
+| WorldHashStore | `+0x59C275` | Direct | `48 89 83 C8 E9 01 00 48 8B 5C 24 30` | 0 | hook: rax = the loaded world's hash, stored at game+0x1E9C8 (IsTitleWorld reads it) | `src/game/TitleSceneGame.cpp` |
+| WarpSetState | `+0x91A3A0` | Direct | `4C 8B DC 55 56 41 57 49 8D 6B C8 48 81 EC 20 01 00 00 48 8B 05 ?? ?? ?? ??` | 0 | the warp's state setter (warp, state; +0x208): the probe's hook | `src/game/TitleSceneGame.cpp` |
+| AddMissionPath | `+0x923B70` | Direct | `48 89 5C 24 08 57 48 83 EC 20 48 81 C1 18 01 00 00` | 0 | adds a 0x38-byte mission path to a warp request's +0x118 list | `src/game/TitleSceneGame.cpp` |
+| TitleWorldName | `+0x1CF5280` | RIP (4 uses) | `48 8B 05 ?? ?? ?? ?? 83 38 00 74 ?? F0 FF 00 48 8B 4D 78` | 0 | the string ghost_title WarpForTitleWorld sends (the literal +0x112D2A8) | `src/game/TitleSceneGame.cpp` |
+| FullScreenFade | `+0x14AFF80` | RIP (9 uses) | `83 A3 28 02 00 00 BF 48 8D 0D ?? ?? ?? ??` | 7 | the full-screen fade, RGBA (alpha +0xC); the warp hands it to the fader | `src/game/TitleSceneGame.cpp` |
+| SkippableSceneSlot | `+0x34EE7E0` | RIP (7 uses) | `48 3B 35 ?? ?? ?? ?? 75 ?? 48 8B CE` | 0 | the current skippable scene (0: none), stored by its registration +0x9D3470 | `src/game/TitleSceneGame.cpp` |
+| SystemicClassId | `+0x815F00` | Direct | `B8 64 01 00 00 C3 CC CC CC CC CC CC` | 0 | CSystemicManager's class id (0x164) | `src/game/SystemicDump.h` |
+| SystemicPoolCtor | `+0x9F2070` | Direct | `40 57 48 83 EC 50 48 89 5C 24 60 48 8B F9` | 0 | a pool (0x10D0): kind +0x20, cap +0x28, masks +0x34/+0x38, live +0x1048..+0x1068 | `src/game/SystemicDump.h` |
+| SystemicPoolChooser | `+0x9F87E0` | Direct | `48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 44 8B 89 A0 01 00 00` | 0 | the round-robin pool chooser (+0x234, +0x1A0, +0x10C0 against the clock) | `src/game/SystemicDump.h` |
+| SystemicStateStep | `+0x9FE990` | Direct | `48 89 5C 24 18 55 56 57 41 54 41 56 48 83 EC 50` | 0 | the manager's state step (state +0x230) | `src/game/SystemicDump.h` |
+| SystemicSpawn | `+0x9FA9F0` | Direct | `40 53 55 56 57 41 57 48 81 EC A0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 90 00 00 00` | 0 | hook (log only): rcx the pool, rdx the 4x4 it spawns at, r8 the proxy's object | `src/game/SystemicDump.h` |
+| RoadNetwork | `+0x35059C0` | RIP (6 uses) | `4C 8B 25 ?? ?? ?? ?? 4C 8B F1 4D 85 E4` | 0 | pointer to the CRoadNetwork: data [+0x28], roads [+0x50] (0x50 each, count +0x58) | `src/game/SystemicDump.h` |
+| SpawnSiteList | `+0x34EEDC8` | RIP (7 uses) | `48 8B 05 ?? ?? ?? ?? 4C 8B 7C 24 30` | 0 | the spawn-site list's head (next +0x28; kinds at [node+8]+0x40) | `src/game/SystemicDump.h` |
+| TimeOfDay | `+0x180AF30` | RIP (1 uses) | `89 05 ?? ?? ?? ?? 0F 29 05 ?? ?? ?? ?? E8 ?? ?? ?? ??` | 0 | int TODP: 0 Morning, 1 Day, 2 Sunset, 3 Night | `src/game/SystemicDump.h` |
+| TaskGraph | `+0x33C9CF0` | RIP (60 uses) | `48 8D 0D ?? ?? ?? ?? 41 0F B7 56 32` | 0 | the task graph: tasks [+0x28], rows [+0x30], nodes [+0x38], states [+0x40], counts +0x50/+0x52 | `src/game/SystemicDump.h` |
+| TaskRows | `+0x33C9D20` | RIP (60 uses) | `48 8B 15 ?? ?? ?? ?? 44 8B 64 24 44` | 0 | the running rows (0x30 by word; the state +0x20, low 4 bits signed) | `src/game/SystemicDump.h` |
+| TaskRowState | `+0x764890` | Direct | `48 8B 81 08 01 00 00 48 85 C0 74 ?? 48 0F BF 40 08 48 8D 0C 40 48 8B 05 ?? ?? ?? ?? 48 03 C9 8B 44 C8 20` | 0 | a task runtime's state: [graph+0x30] + [owner+0x108]+8 * 0x30 + 0x20 | `src/game/SystemicDump.h` |
+| TaskMissionOf | `+0x6D0820` | Direct | `66 83 FA FF 74 ?? 48 8B 05 ?? ?? ?? ?? 48 0F BF CA` | 0 | a task word's mission: the nodes [graph+0x38] walked up to a type 0 | `src/game/SystemicDump.h` |
+| TaskGraphState | `+0x6CB490` | Direct | `48 0F BF 41 0A 48 8D 0C C0 48 8B 05 ?? ?? ?? ?? 48 03 C9 8B 44 C8 54` | 0 | a task's graph state: [graph+0x40] + slot * 0x90 + 0x54 | `src/game/SystemicDump.h` |
+| JinDamageJoin | `+0x854533` | Direct | `44 38 7C 24 68 0F 85 ?? ?? ?? ?? 41 0F 2F FD` | 0 | hook: r12 = r13 = Jin, xmm7 the health damage, xmm9 the block damage (after Defense) | `src/game/JinBuffs.h` |
+| StatGetter | `+0x8EB220` | Direct | `48 89 5C 24 08 57 48 83 EC 20 48 63 DA 48 8B F9 E8 ?? ?? ?? ?? F3 0F 10 84 9F A8 43 00 00` | 0 | a person's stat (person, id): [person + 0x43A8 + id*4] | `src/game/JinBuffs.h` |
+| StatGetterRead | `+0x8EB23E` | Direct | `F3 0F 10 84 9F A8 43 00 00 48 8B 5C 24 30` | 9 | hook: rdi the person, rbx the stat, xmm0 its value | `src/game/JinBuffs.h` |
+| ResolveGainJoin | `+0x8E2A41` | Direct | `F3 0F 10 93 A4 43 00 00 48 8B BC 24 90 00 00 00` | 0 | hook: rbx the hero, xmm6 the Resolve change (a gain above 0) | `src/game/JinBuffs.h` |
 
 ## The GoTFix patterns on this build
 

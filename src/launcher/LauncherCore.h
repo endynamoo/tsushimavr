@@ -301,6 +301,11 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // legends warps the title to the island with Legends' menu mission, mission adds that
         // mission to the title's world (docs/MAIN-MENU.md).
         L"title_scene.txt",
+        // Big Crunch 0.2 (docs/BIG-CRUNCH-0.2.md): the read-only probe of the game's systemic
+        // encounters, roads and every task (systemic_dump_N.log, systemic_tasks_N.csv), and
+        // Jin's buffs (damage_taken, guard_taken, resolve_gain, stat lines). Both off with no file.
+        L"systemic_dump.txt",
+        L"jin_buffs.txt",
         L"mushin_sound.txt",  // the focus's game sounds: event, RTPC and state IDs (docs/GAME-SOUND.md)
         L"mushin_wind.txt",  // the focus's gust of the game's wind and the breath; on without it (MushinWind.h)
         L"mushin_layers.txt",  // what keeps real time in the focus: "<layer> slow|real" lines (MushinLayers.h)

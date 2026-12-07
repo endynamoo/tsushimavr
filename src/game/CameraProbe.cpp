@@ -57,6 +57,8 @@
 #include "game/GameSound.h"
 #include "game/MainMenuGame.h"
 #include "game/OccupationGame.h"
+#include "game/SystemicDumpGame.h"
+#include "game/JinBuffsGame.h"
 #include "game/SkipProbeGame.h"
 #include "game/SkipSeekProbe.h"
 #include "game/FingerPose.h"
@@ -14772,6 +14774,9 @@ void OnSetPose(SafetyHookContext& ctx) {
     // occupation_dump.txt, crunch_occupy.txt (dev): read and request on the game's thread.
     occupation::NoteImage(kind == CameraKind::Player,
                           kind == CameraKind::Scripted && site == kMenuReturn);
+    // systemic_dump.txt (dev, Big Crunch 0.2): the read-only dumps, on the game's thread.
+    systemicdump::NoteImage(kind == CameraKind::Player,
+                            kind == CameraKind::Scripted && site == kMenuReturn);
     // The game's own sounds for the focus (GameSound.h), started and ended on the game's thread.
     gamesound::Tick();
     g_lastView.store(view, std::memory_order_relaxed);
@@ -19153,6 +19158,9 @@ void ControlThread() {
         mainmenu::ReadSwitch(g_dir);   // main_menu.txt: the title menu cut down (dev)
         // occupation_dump.txt, crunch_occupy.txt: the Big Crunch's occupation (dev, Occupation.h)
         occupation::ReadSwitch(g_dir);
+        // systemic_dump.txt, jin_buffs.txt: Big Crunch 0.2's probe and Jin's buffs (dev)
+        systemicdump::ReadSwitch(g_dir);
+        jinbuffs::ReadSwitch(g_dir);
         // cutscene_arms.txt: "<share> [<calm cm/s> <busy cm/s>]", the player's share of Jin's
         // calm arms in a cutscene from his eyes (0 is off). No file: the defaults (0.5).
         {
@@ -19517,6 +19525,8 @@ void Stop() {
     enemies::Remove();
     sneak::RemoveNotice();
     infiniteresolve::Remove();
+    jinbuffs::Remove();
+    systemicdump::Remove();
 }
 
 bool TopUpGadget(int item) {

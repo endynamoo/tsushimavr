@@ -1,0 +1,221 @@
+#include "game/JinBuffsGame.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include <safetyhook.hpp>
+
+#include "common/Log.h"
+#include "game/GamePiecesGame.h"
+#include "game/IntroHorde.h"
+#include "game/JinBuffs.h"
+
+namespace tsv::jinbuffs {
+namespace {
+
+constexpr const char* kTag = "jin buffs";
+constexpr int kMostFirstLines = 20;   // of each kind, without "log"
+constexpr int kMostLogAllLines = 3000;
+constexpr uint64_t kSummaryMs = 10000;
+
+uintptr_t g_base = 0;
+pieces::Found g_found[kPieceCount];
+safetyhook::MidHook g_damageHook, g_statHook, g_resolveHook;
+std::mutex g_installMutex;
+bool g_installTried = false;  // g_installMutex
+std::atomic<bool> g_safe{false};  // safe mode: never hooked
+
+// The live settings: immutable copies, the old ones kept (a handful per launch).
+const Settings kOff{};
+std::atomic<const Settings*> g_live{&kOff};
+std::vector<std::unique_ptr<Settings>> g_kept;  // control thread
+
+std::atomic<int> g_damageLines{0}, g_resolveLines{0}, g_statLines{0}, g_allLines{0};
+std::atomic<uint32_t> g_damageHits{0}, g_resolveHits{0}, g_statHits{0};
+std::atomic<uint64_t> g_statSaid[(kMostStatId + 64) / 64] = {};  // stats logged since the change
+std::atomic<float> g_damageWas{0.0f}, g_damageNow{0.0f}, g_resolveWas{0.0f}, g_resolveNow{0.0f};
+
+uintptr_t Jin() {
+    const uintptr_t jin = *reinterpret_cast<const volatile uintptr_t*>(g_base + horde::kLocalHero);
+    return jin >= 0x10000 ? jin : 0;
+}
+
+void Add(std::atomic<float>& sum, float v) {
+    float was = sum.load(std::memory_order_relaxed);
+    while (!sum.compare_exchange_weak(was, was + v, std::memory_order_relaxed)) {
+    }
+}
+
+bool Say(std::atomic<int>& firstLines, const Settings& s) {
+    if (s.logAll) return g_allLines.fetch_add(1, std::memory_order_relaxed) < kMostLogAllLines;
+    return firstLines.fetch_add(1, std::memory_order_relaxed) < kMostFirstLines;
+}
+
+// The damage step's join (+0x854533): r12 the target, r13 it again when it is a hero, xmm7 the
+// health damage, xmm9 the block damage.
+void OnDamage(safetyhook::Context& ctx) {
+    const Settings* s = g_live.load(std::memory_order_acquire);
+    if (!s->on || (s->damageTaken == 1.0f && s->guardTaken == 1.0f)) return;
+    const uintptr_t jin = Jin();
+    if (!jin || ctx.r12 != jin || ctx.r13 != jin) return;
+    const float hp = ctx.xmm7.f32[0], block = ctx.xmm9.f32[0];
+    const float hpNow = ScaleDamage(hp, s->damageTaken);
+    const float blockNow = ScaleDamage(block, s->guardTaken);
+    if (hpNow == hp && blockNow == block) return;
+    ctx.xmm7.f32[0] = hpNow;
+    ctx.xmm9.f32[0] = blockNow;
+    g_damageHits.fetch_add(1, std::memory_order_relaxed);
+    Add(g_damageWas, hp > 0.0f ? hp : 0.0f);
+    Add(g_damageNow, hpNow > 0.0f ? hpNow : 0.0f);
+    if (Say(g_damageLines, *s)) {
+        Log("%s: a hit on Jin: health damage %.1f -> %.1f (x%.2f), guard %.1f -> %.1f (x%.2f)",
+            kTag, hp, hpNow, s->damageTaken, block, blockNow, s->guardTaken);
+    }
+}
+
+// The stat getter after its read (+0x8EB23E): rdi the person, rbx the stat, xmm0 its value.
+void OnStat(safetyhook::Context& ctx) {
+    const Settings* s = g_live.load(std::memory_order_acquire);
+    if (!s->on || !s->statCount) return;
+    if (ctx.rdi != Jin()) return;
+    const int id = static_cast<int>(static_cast<int64_t>(ctx.rbx));
+    const StatRule* r = RuleFor(*s, id);
+    if (!r) return;
+    const float was = ctx.xmm0.f32[0];
+    const float now = ApplyStat(*r, was);
+    if (!std::isfinite(now)) return;
+    ctx.xmm0.f32[0] = now;
+    g_statHits.fetch_add(1, std::memory_order_relaxed);
+    const uint64_t bit = 1ull << (id & 63);
+    const bool first = id >= 0 && id <= kMostStatId &&
+                       !(g_statSaid[id >> 6].fetch_or(bit, std::memory_order_relaxed) & bit);
+    if ((first || s->logAll) && Say(g_statLines, *s)) {
+        const char* name = NameOfStat(id);
+        Log("%s: Jin's stat 0x%X%s%s%s read: %.3f -> %.3f (%c %.3f)", kTag, id, name ? " (" : "",
+            name ? name : "", name ? ")" : "", was, now, r->op, r->value);
+    }
+}
+
+// AddResolve's join (+0x8E2A41): rbx the hero, xmm6 the change.
+void OnResolve(safetyhook::Context& ctx) {
+    const Settings* s = g_live.load(std::memory_order_acquire);
+    if (!s->on || s->resolveGain == 1.0f) return;
+    if (ctx.rbx != Jin()) return;
+    const float was = ctx.xmm6.f32[0];
+    const float now = ScaleGain(was, s->resolveGain);
+    if (now == was) return;
+    ctx.xmm6.f32[0] = now;
+    g_resolveHits.fetch_add(1, std::memory_order_relaxed);
+    Add(g_resolveWas, was);
+    Add(g_resolveNow, now);
+    if (Say(g_resolveLines, *s)) {
+        Log("%s: a Resolve gain for Jin: %.3f -> %.3f (x%.2f)", kTag, was, now, s->resolveGain);
+    }
+}
+
+void Install() {
+    std::lock_guard lock(g_installMutex);
+    if (g_installTried) return;
+    g_installTried = true;
+    g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    pieces::FindAll(kTag, kPieces, kPieceCount, g_found);
+    const auto ok = [](PieceId id) { return g_found[id].ok(kPieces[id]); };
+    const uint32_t join = g_found[kDamageJoin].at + kDamageHookFrom;
+    const bool damage = ok(kDamageTarget) && ok(kDamageJoin) &&
+                        join - g_found[kDamageTarget].at == kDamageTargetFrom;
+    const bool stat = ok(kStatGetter);
+    const bool resolve = ok(kResolveAdd) && ok(kResolveJoin) &&
+                         g_found[kResolveJoin].at - g_found[kResolveAdd].at == kResolveJoinFrom;
+    if (damage) g_damageHook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + join), &OnDamage);
+    if (stat) {
+        g_statHook = safetyhook::create_mid(
+            reinterpret_cast<void*>(g_base + g_found[kStatGetter].at + kStatHookFrom), &OnStat);
+    }
+    if (resolve) {
+        g_resolveHook = safetyhook::create_mid(
+            reinterpret_cast<void*>(g_base + g_found[kResolveJoin].at), &OnResolve);
+    }
+    const auto said = [](bool found, const safetyhook::MidHook& h) {
+        return !found ? "NOT found" : (h ? "hooked" : "the hook FAILED");
+    };
+    Log("%s: the damage step's join (+0x%X) %s, the stat getter (+0x%X) %s, AddResolve's join "
+        "(+0x%X) %s",
+        kTag, join, said(damage, g_damageHook), g_found[kStatGetter].at + kStatHookFrom,
+        said(stat, g_statHook), g_found[kResolveJoin].at, said(resolve, g_resolveHook));
+}
+
+std::string ReadText(const std::wstring& path, bool* present) {
+    std::ifstream file(path, std::ios::binary);
+    *present = static_cast<bool>(file);
+    if (!file) return {};
+    return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+}
+
+}  // namespace
+
+void Start(const std::wstring& dir, bool safeMode) {
+    if (GetFileAttributesW((dir + L"jin_buffs.txt").c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    if (safeMode) {
+        g_safe.store(true, std::memory_order_relaxed);
+        Log("%s: off (safe mode)", kTag);
+        return;
+    }
+    Install();
+}
+
+void ReadSwitch(const std::wstring& dir) {
+    static std::string lastText = "?";
+    static bool lastPresent = false;
+    bool present = false;
+    const std::string text = ReadText(dir + L"jin_buffs.txt", &present);
+    if (text != lastText || present != lastPresent) {
+        lastText = text;
+        lastPresent = present;
+        int bad = 0;
+        auto s = std::make_unique<Settings>(Parse(text, present, &bad));
+        if (g_safe.load(std::memory_order_relaxed)) s->on = false;
+        if (s->on) Install();
+        const bool any = g_damageHook || g_statHook || g_resolveHook;
+        if (present || g_live.load(std::memory_order_relaxed) != &kOff) {
+            Log("%s: jin_buffs.txt %s (%d lines not understood)%s", kTag, Describe(*s).c_str(), bad,
+                s->on && !any ? "; NO hook is in: nothing changes" : "");
+        }
+        for (auto& word : g_statSaid) word.store(0, std::memory_order_relaxed);
+        g_damageLines.store(0, std::memory_order_relaxed);
+        g_resolveLines.store(0, std::memory_order_relaxed);
+        g_statLines.store(0, std::memory_order_relaxed);
+        g_live.store(s.get(), std::memory_order_release);
+        g_kept.push_back(std::move(s));
+    }
+    // A count every 10 s while something changed.
+    static uint64_t lastSummary = 0;
+    const uint64_t now = GetTickCount64();
+    if (now - lastSummary < kSummaryMs) return;
+    lastSummary = now;
+    const uint32_t hits = g_damageHits.exchange(0, std::memory_order_relaxed);
+    const uint32_t gains = g_resolveHits.exchange(0, std::memory_order_relaxed);
+    const uint32_t stats = g_statHits.exchange(0, std::memory_order_relaxed);
+    const float dWas = g_damageWas.exchange(0.0f), dNow = g_damageNow.exchange(0.0f);
+    const float rWas = g_resolveWas.exchange(0.0f), rNow = g_resolveNow.exchange(0.0f);
+    if (hits || gains || stats) {
+        Log("%s: in the last 10 s: %u hits on Jin scaled (health damage %.0f -> %.0f), %u "
+            "Resolve gains (%.2f -> %.2f), %u stat reads changed",
+            kTag, hits, dWas, dNow, gains, rWas, rNow, stats);
+    }
+}
+
+void Remove() {
+    g_damageHook = {};
+    g_statHook = {};
+    g_resolveHook = {};
+}
+
+}  // namespace tsv::jinbuffs

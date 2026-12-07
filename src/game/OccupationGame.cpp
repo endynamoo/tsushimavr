@@ -545,6 +545,8 @@ void NotePad(bool leftThumb, bool rightThumb) {
     g_padHeld.store(leftThumb && rightThumb, std::memory_order_relaxed);
 }
 
+bool PadHeld() { return g_padHeld.load(std::memory_order_relaxed); }
+
 void NoteImage(bool gameplay, bool menu) {
     const bool dumpOn = g_dumpOn.load(std::memory_order_relaxed);
     const bool occupyOn = g_occupyOn.load(std::memory_order_relaxed);
