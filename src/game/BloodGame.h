@@ -16,6 +16,10 @@ namespace tsv::blood {
 void Install(uintptr_t base);
 // From the control thread: blood.txt's state and text (logs a change). No file: on, x2.5.
 void SetFile(bool exists, const std::string& text);
+// The player's blade in the world (cm), each camera update: the game's blood requests at a
+// place on it are the katana's (Blood.h Config::katana). Also logs what the face test and the
+// katana's scale did, every 5 s.
+void NoteBlade(const float hilt[3], const float tip[3]);
 // The mod's own katana blood (BladeWipe.h Config::amount): how much a bloody blade carries.
 float BladeAmount();
 // What the game's spots' radius is multiplied by (blood.txt `size`; 1 when its hook is not in or

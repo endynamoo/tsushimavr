@@ -15,6 +15,7 @@
 #include "common/Log.h"
 #include "game/AnimalKind.h"
 #include "game/BladeBlock.h"
+#include "game/BloodGame.h"
 #include "game/ContactSparks.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/Mushin.h"
@@ -1411,6 +1412,9 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
     if (left != 0 && tick - left <= 200) {
         const float health = Health();
         CheckSlip(g_swordLeftWhy.load(std::memory_order_relaxed), health, health, true);
+    }
+    if (hilt && tip) {
+        blood::NoteBlade(hilt, tip);  // blood.txt: the game's blood on the katana (BloodGame.h)
     }
     // No blade in the hand: a held scabbard is the stand-in (Scabbard.h).
     g_bladeIsSecond = (!hilt || !tip) && g_second;
