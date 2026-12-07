@@ -1,0 +1,90 @@
+#include "game/DamagePowerGame.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <mutex>
+
+#include "common/Log.h"
+
+namespace tsv::damagepower {
+namespace {
+
+std::atomic<bool> g_known{false};  // the getter is as expected: the stats are at kStatsAt
+std::mutex g_lock;
+Config g_config;  // g_lock
+bool g_said = false;
+
+// No C++ objects here: it must not need unwinding.
+bool ReadFloat(uintptr_t address, float* out) {
+    if (address < 0x10000) {
+        return false;
+    }
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(address), sizeof(float));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+}  // namespace
+
+void Install(uintptr_t base) {
+    const bool same = std::memcmp(reinterpret_cast<const void*>(base + kGetter), kGetterBytes,
+                                  sizeof(kGetterBytes)) == 0;
+    g_known.store(same, std::memory_order_relaxed);
+    if (same) {
+        Log("damage: the game's MeleeDamage is Jin's stat 0x%X (+0x%X; the getter +0x%X is as "
+            "expected): real hits do it by power and body part (damage_power.txt)",
+            kMeleeDamage, kMeleeDamageAt, kGetter);
+    } else {
+        Log("damage: the stat getter +0x%X is NOT as expected: real hits by power and body part "
+            "use the weapon's own amount",
+            kGetter);
+    }
+}
+
+void SetFile(bool exists, const std::string& text) {
+    const Config next = exists ? Parse(text) : Config{};
+    std::lock_guard guard(g_lock);
+    if (g_said && next == g_config) {
+        return;
+    }
+    g_said = true;
+    g_config = next;
+    if (!next.on) {
+        Log("damage: by power and body part off (damage_power.txt says off): the weapon's own "
+            "amount by how hard and where (Damage.h)");
+        return;
+    }
+    Log("damage: by power and body part ON%s: a firm body cut %.2f of the game's MeleeDamage, a "
+        "soft one %.2f of that, a hard one %.2f, heavy up to %.2f; head x%.2f, neck x%.2f, legs "
+        "x%.2f; at most x%.2f",
+        exists ? " (damage_power.txt)" : "", next.strength, next.soft, next.most, next.heavy,
+        next.head, next.neck, next.legs, next.cap);
+}
+
+Config Current() {
+    std::lock_guard guard(g_lock);
+    return g_config;
+}
+
+void ReadMelee(uintptr_t jin, float* damage, float* scale) {
+    *damage = NAN;
+    *scale = NAN;
+    if (!g_known.load(std::memory_order_relaxed) || !jin) {
+        return;
+    }
+    float value = 0.0f;
+    if (ReadFloat(jin + kMeleeDamageAt, &value)) {
+        *damage = value;
+    }
+    if (ReadFloat(jin + kMeleeDamageScaleAt, &value)) {
+        *scale = value;
+    }
+}
+
+}  // namespace tsv::damagepower

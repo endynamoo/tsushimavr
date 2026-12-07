@@ -67,6 +67,7 @@
 #include "game/BowAnim.h"
 #include "game/BowGrips.h"
 #include "game/ContactSparks.h"
+#include "game/DamagePowerGame.h"
 #include "game/TorsoGadgets.h"
 #include "game/HandTouch.h"
 #include "game/HeroRig.h"
@@ -16396,6 +16397,20 @@ void ControlThread() {
                           INVALID_FILE_ATTRIBUTES);
         realhit::SetDamageByHit(GetFileAttributesW((g_dir + L"damage_by_hit.txt").c_str()) !=
                                 INVALID_FILE_ATTRIBUTES);
+        // damage_power.txt: on without it, `off` in it turns it off, and its words tune it
+        // (DamagePower.h): real hits do the game's MeleeDamage by power and body part.
+        {
+            std::ifstream file(g_dir + L"damage_power.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            damagepower::SetFile(exists, text);
+        }
         // no_arrow_assist.txt: no help toward an enemy near the arrow's line (ArrowAssist.h).
         {
             const bool assist =
@@ -17946,6 +17961,8 @@ void Start(const std::wstring& moduleDir) {
     // Optional: without it, Jin does not follow the player's steps.
     roommove::Install(reinterpret_cast<uintptr_t>(base));
     realhit::Install(reinterpret_cast<uintptr_t>(base));
+    // damage_power.txt: Jin's MeleeDamage, if the stat getter is as expected (DamagePowerGame.h).
+    damagepower::Install(reinterpret_cast<uintptr_t>(base));
     enemydodge::Install(reinterpret_cast<uintptr_t>(base));
     // Before fakeattack: plan_probe.txt's hook takes the start of the same function.
     enemydefend::Install(reinterpret_cast<uintptr_t>(base));
