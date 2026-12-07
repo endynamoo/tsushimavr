@@ -50,6 +50,10 @@ void Stop();
 // game's 3D view; see cameramath::ImageTangents for the whole image.
 capture::RenderedView RenderedViewFor(uint64_t presentFrame);
 
+// An L3 mark while riding (debug/DebugTools.cpp): the foliage probe logs at once, with the
+// ramps and the view's pace (FoliageLayers.h, docs/FOLIAGE-LOD.md).
+void FoliageMark();
+
 // The eye of the last camera update in matched pairs (stereo_on.txt): 0 left, 1 right, -1 one
 // image (the middle view). For native stereo's probe (game/SyncStereo.h).
 int RenderedEye();

@@ -196,7 +196,9 @@ inline int Differs(const uint8_t* now, const uint8_t* before, int* out, int most
 // far burning ships and the horde do not pay for them too. steady_render.txt holds the two
 // caps: "<shadow> <grass>", 1 is the game's own. Without numbers, the defaults.
 inline constexpr float kBigShadowCap = 1.0f;
-inline constexpr float kBigGrassCap = 2.0f;
+// 3, not 2, since bout 229: the cap's shrink was seen (35 m to 18 m of ring); 3 draws it in by
+// 9 m, and FoliageLayers.h's MaskClock makes it while the head turns.
+inline constexpr float kBigGrassCap = 3.0f;
 
 struct Caps {
     float shadow = kBigShadowCap;
