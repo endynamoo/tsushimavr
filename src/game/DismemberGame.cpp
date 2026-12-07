@@ -1,0 +1,838 @@
+#include "game/DismemberGame.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cctype>
+#include <cmath>
+#include <cstddef>
+#include <cstring>
+#include <mutex>
+
+#include <safetyhook.hpp>
+
+#include "common/Log.h"
+
+namespace tsv::dismember {
+namespace {
+
+// His health and life state (RealHit.cpp, GameMove.h): 0 alive, 2 downed, 3 dead.
+constexpr uintptr_t kHealth = 0x1974;
+constexpr uintptr_t kLifeState = 0x3DFC;
+constexpr int32_t kDowned = 2;
+constexpr int32_t kDead = 3;
+// For his death after the killing hit: the game's script takes a hit an image or more after it
+// is made (docs/KAGE-KUBI.md, bout 213), as Kage-Kubi waits.
+constexpr uint64_t kWaitMs = 1500;
+constexpr uint64_t kPieceLifeMs = 20000;  // the game despawns a piece 10 to 20 s after the cut
+
+uintptr_t g_base = 0;
+Found g_found;
+std::atomic<bool> g_installed{false};
+SafetyHookMid g_pieceHook;
+thread_local bool t_cutting = false;  // inside the mod's own DISMEMBER call
+thread_local uintptr_t t_piece = 0;   // the piece it made
+
+std::mutex g_lock;
+Config g_config;  // g_lock
+bool g_said = false;
+
+bool g_faulted = false;  // the camera update's own from here on
+
+// No C++ objects here: it must not need unwinding.
+bool Read(uintptr_t address, void* out, size_t size) {
+    if (address < 0x10000) {
+        return false;
+    }
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(address), size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+template <typename T>
+bool ReadValue(uintptr_t address, T* out) {
+    return Read(address, out, sizeof(T));
+}
+
+// The image's .text, from its own headers.
+bool ImageText(uintptr_t base, uint32_t* begin, uint32_t* size, uint32_t* image) {
+    IMAGE_DOS_HEADER dos{};
+    if (!ReadValue(base, &dos) || dos.e_magic != IMAGE_DOS_SIGNATURE) {
+        return false;
+    }
+    IMAGE_NT_HEADERS64 nt{};
+    const uintptr_t ntAt = base + static_cast<uint32_t>(dos.e_lfanew);
+    if (!ReadValue(ntAt, &nt) || nt.Signature != IMAGE_NT_SIGNATURE) {
+        return false;
+    }
+    *image = nt.OptionalHeader.SizeOfImage;
+    const uintptr_t sections = ntAt + offsetof(IMAGE_NT_HEADERS64, OptionalHeader) +
+                               nt.FileHeader.SizeOfOptionalHeader;
+    for (int i = 0; i < nt.FileHeader.NumberOfSections; ++i) {
+        IMAGE_SECTION_HEADER s{};
+        if (!ReadValue(sections + i * sizeof(IMAGE_SECTION_HEADER), &s)) {
+            return false;
+        }
+        if (std::memcmp(s.Name, ".text\0\0\0", 8) == 0) {
+            *begin = s.VirtualAddress;
+            *size = s.Misc.VirtualSize;
+            return true;
+        }
+    }
+    return false;
+}
+
+void OnPieceMade(SafetyHookContext& ctx) {
+    if (t_cutting) {
+        t_piece = static_cast<uintptr_t>(ctx.rax);
+    }
+}
+
+// --- His rows, groups and joints ---------------------------------------------------------------
+
+using GroupsFn = uintptr_t(__fastcall*)(uintptr_t person);
+using SetupFn = void(__fastcall*)(uintptr_t person, int slot, uint64_t key);
+using DismemberFn = void(__fastcall*)(uintptr_t person, int slot, uint64_t joint);
+using BloodLevelFn = void(__fastcall*)(uintptr_t actor, int mode, float level);
+using BloodAtFn = void(__fastcall*)(uintptr_t actor, float a, uint64_t joint, const float* pos,
+                                    float b, const float* dir, float c, float d, float e,
+                                    bool f, float g);
+using VelocityFn = void(__fastcall*)(uintptr_t piece, const float* velocity);
+
+// The group table {ptr, count} (+0x58A1A0, which reads person+0x580 first), or false.
+bool GroupTable(uintptr_t person, uintptr_t* records, int32_t* count, uintptr_t* def) {
+    uintptr_t table = 0;
+    if (g_found.groups) {
+        __try {
+            table = reinterpret_cast<GroupsFn>(g_base + g_found.groups)(person);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            table = 0;
+        }
+    } else {
+        uintptr_t other = 1, d = 0;
+        if (ReadValue(person + 0x580, &other) && other == 0 && ReadValue(person + kDefAt, &d) &&
+            d >= 0x10000) {
+            table = d + 0x90;
+        }
+    }
+    if (table < 0x10000 || !ReadValue(table, records) || !ReadValue(table + 8, count) ||
+        *count < 0 || *count > 4096 || (*count > 0 && *records < 0x10000)) {
+        return false;
+    }
+    *def = table - 0x90;
+    return true;
+}
+
+struct Group {
+    uint16_t index = 0;
+    uint64_t hash = 0;
+    uint16_t mesh[2] = {}, physics[2] = {};
+    int32_t children = 0;
+};
+
+bool ReadGroup(uintptr_t records, int32_t count, uint16_t index, Group* g) {
+    g->index = index;
+    if (index >= count) return false;
+    const uintptr_t rec = records + static_cast<uintptr_t>(index) * kGroupSize;
+    if (!Read(rec, g->mesh, 4) || !Read(rec + 4, g->physics, 4)) return false;
+    ReadValue(rec + 0x38, &g->children);
+    // The sorted index after the records: {u64 hash, record*}.
+    const uintptr_t sorted = records + static_cast<uintptr_t>(count) * kGroupSize;
+    for (int32_t i = 0; i < count; ++i) {
+        uintptr_t r = 0;
+        if (ReadValue(sorted + i * 16 + 8, &r) && r == rec) {
+            ReadValue(sorted + i * 16, &g->hash);
+            break;
+        }
+    }
+    return true;
+}
+
+struct RowRead {
+    uint64_t key = 0;
+    uintptr_t data = 0;
+    int32_t defs = 0;       // [data+0x28]: DISMEMBER needs at least 1
+    uintptr_t fragment = 0; // its first fragment def, when its class is 0x2EA
+    int32_t hideCount = 0, stumpCount = 0;
+    uint16_t hide[kMostGroups] = {};
+    uint16_t stump[16] = {};
+    int32_t pieceKind = 0;
+    RowInfo info;
+};
+
+struct Rows {
+    uintptr_t def = 0;        // [person+0x28]
+    uintptr_t groupDef = 0;   // the group table's (+0x580 first)
+    uintptr_t records = 0;
+    int32_t groupCount = 0;
+    bool groups = false;
+    int count = 0;
+    RowRead row[kMostRows];
+};
+
+bool ReadRows(uintptr_t person, Rows* out) {
+    uintptr_t rows = 0;
+    int32_t count = 0;
+    if (!ReadValue(person + kDefAt, &out->def) || out->def < 0x10000 ||
+        !ReadValue(out->def + kRowsAt, &rows) || !ReadValue(out->def + kRowCountAt, &count) ||
+        count < 0 || count > 4096 || (count > 0 && rows < 0x10000)) {
+        return false;
+    }
+    out->count = count < kMostRows ? count : kMostRows;
+    out->groups = GroupTable(person, &out->records, &out->groupCount, &out->groupDef);
+    for (int i = 0; i < out->count; ++i) {
+        RowRead& r = out->row[i];
+        ReadValue(rows + i * 16, &r.key);
+        r.info.key = r.key;
+        if (!ReadValue(rows + i * 16 + 8, &r.data) || r.data < 0x10000) continue;
+        ReadValue(r.data + kRowDefCountAt, &r.defs);
+        uintptr_t list = 0, first = 0, fragment = 0;
+        int32_t cls = 0;
+        if (!ReadValue(r.data + kRowDefsAt, &list) || !ReadValue(list, &first) ||
+            !ReadValue(first, &fragment) || !ReadValue(fragment + 0x10, &cls) ||
+            cls != kFragmentClass) {
+            continue;
+        }
+        r.fragment = fragment;
+        uintptr_t hide = 0, stump = 0;
+        ReadValue(fragment + kHideAt, &hide);
+        ReadValue(fragment + kHideAt + 8, &r.hideCount);
+        ReadValue(fragment + kStumpAt, &stump);
+        ReadValue(fragment + kStumpAt + 8, &r.stumpCount);
+        ReadValue(fragment + kPieceKindAt, &r.pieceKind);
+        r.hideCount = r.hideCount < 0 ? 0 : r.hideCount > kMostGroups ? kMostGroups : r.hideCount;
+        r.stumpCount = r.stumpCount < 0 ? 0 : r.stumpCount > 16 ? 16 : r.stumpCount;
+        if (r.hideCount && !Read(hide, r.hide, r.hideCount * 2)) r.hideCount = 0;
+        if (r.stumpCount && !Read(stump, r.stump, r.stumpCount * 2)) r.stumpCount = 0;
+        if (!out->groups) continue;
+        for (int k = 0; k < r.hideCount && r.info.ranges < kMostRanges; ++k) {
+            Group g;
+            if (ReadGroup(out->records, out->groupCount, r.hide[k], &g) &&
+                g.physics[0] < g.physics[1]) {
+                r.info.lo[r.info.ranges] = g.physics[0];
+                r.info.hi[r.info.ranges] = g.physics[1];
+                ++r.info.ranges;
+            }
+        }
+    }
+    return true;
+}
+
+// The struck physics entry's index in person+0x300's array, or -1.
+int ColliderIndex(uintptr_t person, uintptr_t collider, int32_t* entries) {
+    uintptr_t array = 0;
+    *entries = 0;
+    if (!collider || !ReadValue(person + kPhysicsAt + 0x18, &array) ||
+        !ReadValue(person + kPhysicsAt + 0x20, entries) || *entries <= 0 || array < 0x10000 ||
+        collider < array) {
+        return -1;
+    }
+    const uintptr_t off = collider - array;
+    if (off % kPhysicsEntry != 0 || off / kPhysicsEntry >= static_cast<uintptr_t>(*entries)) {
+        return -1;
+    }
+    return static_cast<int>(off / kPhysicsEntry);
+}
+
+// His rig: the joint count and hashes ([def+0x190] -> [+0x18]: count +0x18, hashes +0x20).
+bool Rig(uintptr_t def, int32_t* count, uintptr_t* hashes) {
+    uintptr_t skeleton = 0, rig = 0;
+    return def >= 0x10000 && ReadValue(def + kSkeletonAt, &skeleton) && skeleton >= 0x10000 &&
+           ReadValue(skeleton + 0x18, &rig) && rig >= 0x10000 &&
+           ReadValue(rig + 0x18, count) && *count > 0 && *count <= kMostJoints &&
+           ReadValue(rig + 0x20, hashes) && *hashes >= 0x10000;
+}
+
+uint64_t JointHash(uintptr_t hashes, int32_t count, int joint) {
+    uint64_t h = 0;
+    return joint >= 0 && joint < count && ReadValue(hashes + joint * 8, &h) ? h : 0;
+}
+
+bool JointPlace(uintptr_t person, int32_t count, int joint, float out[3]) {
+    uintptr_t palette = 0;
+    return joint >= 0 && joint < count && ReadValue(person + kJointsAt, &palette) &&
+           Read(palette + static_cast<uintptr_t>(joint + 1) * 0x40 + 0x30, out, 12) &&
+           std::isfinite(out[0] + out[1] + out[2]);
+}
+
+// Jin's joint hashes at kRigCheck, once per Jin.
+uintptr_t g_rigJin = 0;
+int32_t g_rigJinCount = 0;
+uint64_t g_rigJinHash[kRigChecks] = {};
+
+// He has Jin's 655-joint rig at the bones' joints (the same hashes): kBones apply to him.
+bool SharesJinsRig(uintptr_t jin, uintptr_t def) {
+    if (jin && jin != g_rigJin) {
+        uintptr_t jinDef = 0, hashes = 0;
+        int32_t count = 0;
+        g_rigJinCount = 0;
+        if (ReadValue(jin + kDefAt, &jinDef) && Rig(jinDef, &count, &hashes) && count == kJinJoints) {
+            g_rigJin = jin;
+            g_rigJinCount = count;
+            for (int i = 0; i < kRigChecks; ++i) g_rigJinHash[i] = JointHash(hashes, count, kRigCheck[i]);
+        }
+    }
+    int32_t count = 0;
+    uintptr_t hashes = 0;
+    if (!g_rigJinCount || !Rig(def, &count, &hashes) || count != g_rigJinCount) return false;
+    for (int i = 0; i < kRigChecks; ++i) {
+        if (!g_rigJinHash[i] || JointHash(hashes, count, kRigCheck[i]) != g_rigJinHash[i]) return false;
+    }
+    return true;
+}
+
+// The nearest of his joints to `at`, or -1.
+int NearestJoint(uintptr_t person, int32_t count, const float at[3], float* distance) {
+    uintptr_t palette = 0;
+    *distance = NAN;
+    if (!ReadValue(person + kJointsAt, &palette) || palette < 0x10000) return -1;
+    int best = -1;
+    float bestD = 1e30f;
+    for (int j = 0; j < count; ++j) {
+        float p[3];
+        if (!Read(palette + static_cast<uintptr_t>(j + 1) * 0x40 + 0x30, p, 12)) break;
+        const float d[3] = {p[0] - at[0], p[1] - at[1], p[2] - at[2]};
+        const float dd = Dot(d, d);
+        if (std::isfinite(dd) && dd < bestD) {
+            bestD = dd;
+            best = j;
+        }
+    }
+    if (best >= 0) *distance = std::sqrt(bestD);
+    return best;
+}
+
+// --- The probe ---------------------------------------------------------------------------------
+
+uintptr_t g_probed[64] = {};  // definitions logged already
+int g_probedNext = 0;
+
+void ProbeClass(uintptr_t person, uintptr_t jin, const Rows& rows) {
+    for (uintptr_t d : g_probed) {
+        if (d == rows.def) return;
+    }
+    g_probed[g_probedNext] = rows.def;
+    g_probedNext = (g_probedNext + 1) % 64;
+    uintptr_t vt = 0, model = 0, stages = 0;
+    uint8_t bloody = 0;
+    ReadValue(person, &vt);
+    ReadValue(rows.def + kModelAt, &model);
+    ReadValue(rows.def + kBloodyAt, &bloody);
+    ReadValue(rows.def + kStagesAt, &stages);
+    int32_t joints = 0, physics = 0;
+    uintptr_t hashes = 0, array = 0;
+    const bool rig = Rig(rows.groups ? rows.groupDef : rows.def, &joints, &hashes);
+    ReadValue(person + kPhysicsAt + 0x18, &array);
+    ReadValue(person + kPhysicsAt + 0x20, &physics);
+    uintptr_t slots[kSlots] = {};
+    Read(person + kSlotsAt, slots, sizeof(slots));
+    Log("%s: probe %llX (vtable +0x%llX): definition %llX (model %llX, IS_BLOODY %u, stage table "
+        "%llX), %d fragment row(s), %d group(s)%s, %d joint(s)%s, %d physics entries, slots "
+        "%llX %llX %llX",
+        kName, static_cast<unsigned long long>(person),
+        static_cast<unsigned long long>(vt > g_base ? vt - g_base : 0),
+        static_cast<unsigned long long>(rows.def), static_cast<unsigned long long>(model),
+        static_cast<unsigned>(bloody), static_cast<unsigned long long>(stages), rows.count, rows.groupCount,
+        rows.groups ? "" : " (the group table NOT read)", rig ? joints : 0,
+        !rig                              ? " (the rig NOT read)"
+        : SharesJinsRig(jin, rows.groups ? rows.groupDef : rows.def)
+            ? " (Jin's rig: the same hashes at the neck, arms and legs)"
+            : " (NOT Jin's rig)",
+        physics, static_cast<unsigned long long>(slots[0]),
+        static_cast<unsigned long long>(slots[1]), static_cast<unsigned long long>(slots[2]));
+    for (int i = 0; i < rows.count; ++i) {
+        const RowRead& r = rows.row[i];
+        int32_t cls = 0;
+        if (r.fragment) ReadValue(r.fragment + 0x10, &cls);
+        char hide[700] = "", stump[160] = "";
+        size_t used = 0;
+        for (int k = 0; k < r.hideCount && used < sizeof(hide) - 96; ++k) {
+            Group g;
+            const bool read = rows.groups && ReadGroup(rows.records, rows.groupCount, r.hide[k], &g);
+            const int n = read ? std::snprintf(hide + used, sizeof(hide) - used,
+                                               "%s%u=%016llX(mesh %u-%u, physics %u-%u%s%d)",
+                                               k ? " " : "", r.hide[k],
+                                               static_cast<unsigned long long>(g.hash), g.mesh[0],
+                                               g.mesh[1], g.physics[0], g.physics[1],
+                                               g.children > 0 ? ", CHILDREN " : ", children ",
+                                               g.children)
+                               : std::snprintf(hide + used, sizeof(hide) - used, "%s%u(?)",
+                                               k ? " " : "", r.hide[k]);
+            used += n > 0 ? static_cast<size_t>(n) : 0;
+        }
+        used = 0;
+        for (int k = 0; k < r.stumpCount && used < sizeof(stump) - 12; ++k) {
+            const int n = std::snprintf(stump + used, sizeof(stump) - used, "%s%u", k ? " " : "",
+                                        r.stump[k]);
+            used += n > 0 ? static_cast<size_t>(n) : 0;
+        }
+        RowEntry e;
+        Config c = Current();
+        const bool named = TablePart(c, r.key, &e);
+        Log("%s: probe ... row %d %016llX: data %llX, %d fragment def(s), class 0x%X%s, piece "
+            "kind %d%s%s; hides %d group(s): %s; stumps %d: %s",
+            kName, i, static_cast<unsigned long long>(r.key),
+            static_cast<unsigned long long>(r.data), r.defs, cls,
+            cls == kFragmentClass ? "" : " (NOT 0x2EA)", r.pieceKind,
+            named ? "; the table says " : "", named ? PartName(e.part) : "", r.hideCount, hide,
+            r.stumpCount, stump);
+    }
+}
+
+// --- The cut -------------------------------------------------------------------------------------
+
+struct Pending {
+    Blow blow;
+    uint64_t tick = 0;
+    Part part = Part::None;
+    Side side = Side::Any;
+    const char* bone = nullptr;  // kBones' name, or null
+    int joint = -1;              // the cut joint, for the blood
+    int collider = -1;
+    float across = 0.0f;
+    bool acrossKnown = false;
+    bool live = false;
+};
+Pending g_pending[8];
+
+uintptr_t g_cut[32] = {};  // targets cut already
+int g_cutNext = 0;
+uint64_t g_pieces[32] = {};  // when each piece was made
+int g_piecesNext = 0;
+
+bool WasCut(uintptr_t target) {
+    for (uintptr_t t : g_cut) {
+        if (t == target) return true;
+    }
+    return false;
+}
+
+int PiecesAlive(uint64_t now) {
+    int n = 0;
+    for (uint64_t t : g_pieces) {
+        if (t && now - t < kPieceLifeMs) ++n;
+    }
+    return n;
+}
+
+int BloodOption() {
+    uint8_t v = 0;
+    if (!g_found.bloodOption || !ReadValue(g_base + g_found.bloodOption, &v)) return -1;
+    return v ? 1 : 0;
+}
+
+// SETUP then DISMEMBER(-1). 0: cut; 1: SETUP put no row in the slot; 2: a fault.
+int CallCut(uintptr_t person, int slot, uint64_t key, uintptr_t* piece) {
+    t_piece = 0;
+    t_cutting = true;
+    int result = 0;
+    __try {
+        reinterpret_cast<SetupFn>(g_base + g_found.setup)(person, slot, key);
+        const uintptr_t set =
+            *reinterpret_cast<const uintptr_t*>(person + kSlotsAt + slot * 8);
+        if (set < 0x10000) {
+            result = 1;
+        } else {
+            reinterpret_cast<DismemberFn>(g_base + g_found.dismember)(person, slot, ~0ULL);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        result = 2;
+    }
+    t_cutting = false;
+    *piece = t_piece;
+    return result;
+}
+
+// The piece's velocity setter (vtable +0x178), when the piece is a CDismemberFragment whose
+// +0x178 is the setter above; else 0.
+uintptr_t PieceSetter(uintptr_t piece, uintptr_t* vtable) {
+    uintptr_t vt = 0, kind = 0, setter = 0;
+    uint8_t kindCode[6] = {}, setterCode[32] = {}, inner[32] = {};
+    if (!ReadValue(piece, &vt) || !ReadValue(vt + 0x20, &kind) || !Read(kind, kindCode, 6) ||
+        !Matches(kindCode, kPieceKindGetter) || !ReadValue(vt + 0x178, &setter) ||
+        !Read(setter, setterCode, sizeof(setterCode)) ||
+        !Matches(setterCode, kPieceVelocityPattern)) {
+        return 0;
+    }
+    const uintptr_t call = setter + kPieceVelocityCall;
+    const uintptr_t target = static_cast<uintptr_t>(
+        static_cast<int64_t>(call) + 5 + Int32At(setterCode + kPieceVelocityCall + 1));
+    if (!Read(target, inner, sizeof(inner)) || !Matches(inner, kSetVelocityPattern)) return 0;
+    *vtable = vt;
+    return setter;
+}
+
+bool CallVelocity(uintptr_t setter, uintptr_t piece, const float* velocity) {
+    __try {
+        reinterpret_cast<VelocityFn>(setter)(piece, velocity);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallBloodLevel(uintptr_t person, float level) {
+    __try {
+        reinterpret_cast<BloodLevelFn>(g_base + g_found.bloodLevel)(person, 1, level);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// ADD_BLOOD_AT_POS_JOINT as its native calls it, with guessed amounts (`spot`, unverified).
+bool CallBloodAt(uintptr_t person, uint64_t joint, const float* at, const float* dir) {
+    __try {
+        reinterpret_cast<BloodAtFn>(g_base + g_found.bloodAt)(person, 1.0f, joint, at, 1.0f, dir,
+                                                              1.0f, 1.0f, 1.0f, true,
+                                                              -1.0f / 255.0f);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void NotCut(const Pending& p, Why why, const char* more = "") {
+    Log("%s: not cut: %llX by swing %u (%s, %s%s%s%s): %s%s", kName,
+        static_cast<unsigned long long>(p.blow.target), p.blow.swing, p.blow.via,
+        SideName(p.side), PartName(p.part), p.bone ? " at the " : "", p.bone ? p.bone : "",
+        WhyText(why), more);
+}
+
+void Cut(Pending& p, uint64_t now) {
+    const Config c = Current();
+    const Blow& b = p.blow;
+    Rows rows;
+    const bool read = ReadRows(b.target, &rows);
+    Victim v;
+    v.jin = b.target == b.jin;
+    v.ally = b.ally;
+    v.animal = b.animal;
+    v.horse = b.horse;
+    v.kageKubi = b.kageKubi;
+    v.rows = read ? rows.count : 0;
+    uintptr_t slots[kSlots] = {1, 1, 1};
+    Read(b.target + kSlotsAt, slots, sizeof(slots));
+    v.freeSlots = 0;
+    int slot = -1;
+    for (int k = 0; k < kSlots; ++k) {
+        if (slots[k] == 0) {
+            ++v.freeSlots;
+            if (slot < 0) slot = k;
+        }
+    }
+    v.alreadyCut = WasCut(b.target);
+    v.piecesAlive = PiecesAlive(now);
+    v.bloodOption = BloodOption();
+    v.codeFound = g_found.cut();
+    v.faulted = g_faulted;
+    if (const Why why = JudgeVictim(c, v); why != Why::Cut) {
+        NotCut(p, why);
+        return;
+    }
+    RowInfo infos[kMostRows];
+    for (int i = 0; i < rows.count; ++i) infos[i] = rows.row[i].info;
+    const RowPick pick = ChooseRow(c, infos, rows.count, p.part, p.side, p.collider);
+    if (pick.index < 0) {
+        char list[400] = "";
+        size_t used = 0;
+        for (int i = 0; i < rows.count && used < sizeof(list) - 64; ++i) {
+            const int n = std::snprintf(list + used, sizeof(list) - used, "%s%016llX(%d range%s)",
+                                        i ? " " : "", static_cast<unsigned long long>(rows.row[i].key),
+                                        rows.row[i].info.ranges,
+                                        rows.row[i].info.ranges == 1 ? "" : "s");
+            used += n > 0 ? static_cast<size_t>(n) : 0;
+        }
+        char more[480];
+        std::snprintf(more, sizeof(more), " (collider %d; his rows %s; `row <hex> <part>` names one)",
+                      p.collider, list);
+        NotCut(p, Why::NoRow, more);
+        return;
+    }
+    const Part part = pick.part;
+    const bool known = part == Part::Head || part == Part::Arm || part == Part::Leg;
+    if (known ? !PartAllowed(c, part) : !(c.head && c.arms && c.legs)) {
+        NotCut(p, Why::PartOff);
+        return;
+    }
+    const RowRead& row = rows.row[pick.index];
+    uintptr_t piece = 0;
+    const int result = CallCut(b.target, slot, row.key, &piece);
+    if (result == 2) {
+        g_faulted = true;
+        Log("%s: the game's SETUP_DISMEMBERMENT or DISMEMBER FAULTED on %llX (row %016llX, slot "
+            "%d): no more cuts until the game restarts",
+            kName, static_cast<unsigned long long>(b.target),
+            static_cast<unsigned long long>(row.key), slot);
+        return;
+    }
+    if (result == 1) {
+        Log("%s: not cut: SETUP_DISMEMBERMENT put no row %016llX in %llX's slot %d", kName,
+            static_cast<unsigned long long>(row.key), static_cast<unsigned long long>(b.target),
+            slot);
+        return;
+    }
+    g_cut[g_cutNext] = b.target;
+    g_cutNext = (g_cutNext + 1) % 32;
+    g_pieces[g_piecesNext] = now;
+    g_piecesNext = (g_piecesNext + 1) % 32;
+    // The push: along the blade.
+    char pushed[200];
+    alignas(16) float velocity[4] = {};
+    const float speed = Push(c, b.move, velocity);
+    uintptr_t vt = 0;
+    const uintptr_t setter = piece ? PieceSetter(piece, &vt) : 0;
+    if (!piece) {
+        std::snprintf(pushed, sizeof(pushed), "no piece handed over (%s): the game's own push",
+                      g_found.pieceHook ? "the hook saw none" : "the hook is not in");
+    } else if (!setter) {
+        std::snprintf(pushed, sizeof(pushed),
+                      "piece %llX NOT a CDismemberFragment with the expected velocity setter: the "
+                      "game's own push",
+                      static_cast<unsigned long long>(piece));
+    } else if (!(speed > 0.0f) || !CallVelocity(setter, piece, velocity)) {
+        std::snprintf(pushed, sizeof(pushed), "piece %llX: %s: the game's own push",
+                      static_cast<unsigned long long>(piece),
+                      speed > 0.0f ? "its velocity setter FAULTED" : "`push` and `lift` are 0");
+    } else {
+        float back[3] = {};
+        ReadValue(piece + kPieceVelocityAt, &back);
+        int32_t despawn = 0;
+        ReadValue(piece + kPieceDespawnAt, &despawn);
+        std::snprintf(pushed, sizeof(pushed),
+                      "piece %llX (vtable +0x%llX) pushed %.1f m/s (reads back %.0f %.0f %.0f "
+                      "cm/s; despawn tick %d)",
+                      static_cast<unsigned long long>(piece),
+                      static_cast<unsigned long long>(vt > g_base ? vt - g_base : 0),
+                      speed / 100.0f, back[0], back[1], back[2], despawn);
+    }
+    // Blood: only with the game's Blood option on.
+    char blood[160] = "no blood (the game's Blood option is off)";
+    if (v.bloodOption == 1) {
+        if (c.blood > 0.0f && g_found.bloodLevel) {
+            const bool ok = CallBloodLevel(b.target, c.blood);
+            std::snprintf(blood, sizeof(blood), "his blood level %.2f%s", c.blood,
+                          ok ? "" : " FAULTED");
+        } else {
+            std::snprintf(blood, sizeof(blood), "no blood level (%s)",
+                          c.blood > 0.0f ? "SET_BLOOD_LEVEL not found" : "`blood 0`");
+        }
+        if (c.spot && g_found.bloodAt) {
+            uintptr_t hashes = 0;
+            int32_t joints = 0;
+            const uint64_t hash = p.joint >= 0 && Rig(rows.groups ? rows.groupDef : rows.def,
+                                                      &joints, &hashes)
+                                      ? JointHash(hashes, joints, p.joint)
+                                      : 0;
+            alignas(16) const float at[4] = {b.at[0], b.at[1], b.at[2], 1.0f};
+            alignas(16) const float dir[4] = {b.move[0], b.move[1], b.move[2], 0.0f};
+            const bool ok = CallBloodAt(b.target, hash, at, dir);
+            const size_t n = std::strlen(blood);
+            std::snprintf(blood + n, sizeof(blood) - n, ", a spot at joint %d (%016llX)%s",
+                          p.joint, static_cast<unsigned long long>(hash), ok ? "" : " FAULTED");
+        }
+    }
+    char across[48];
+    if (p.acrossKnown) {
+        std::snprintf(across, sizeof(across), "across %.0f deg", p.across);
+    } else {
+        std::snprintf(across, sizeof(across), "across not known");
+    }
+    char partName[40];
+    std::snprintf(partName, sizeof(partName), "%s%s", SideName(pick.side), PartName(part));
+    for (char* ch = partName; *ch; ++ch) *ch = static_cast<char>(std::toupper(*ch));
+    Log("%s: %llX %s cut by swing %u (%s; power %.2f, %s%s%s): row %d %016llX (%s) slot %d, %s; %s",
+        kName, static_cast<unsigned long long>(b.target), partName, b.swing, b.via, b.power, across,
+        p.bone ? ", the " : "", p.bone ? p.bone : "", pick.index,
+        static_cast<unsigned long long>(row.key), HowName(pick.how), slot, pushed, blood);
+}
+
+}  // namespace
+
+void Install(uintptr_t base) {
+    g_base = base;
+    uint32_t textBegin = 0, textSize = 0, image = 0;
+    if (!base || !ImageText(base, &textBegin, &textSize, &image)) {
+        Log("%s: NOT found (the game's .text not read): no cuts", kName);
+        return;
+    }
+    const auto fetch = [&](uint32_t rva, size_t size) -> const uint8_t* {
+        // Code in .text, and the option's name in .rdata: anywhere in the image.
+        if (static_cast<uint64_t>(rva) + size > image) return nullptr;
+        return reinterpret_cast<const uint8_t*>(base + rva);
+    };
+    const auto find = [&](const char* pattern) -> uint32_t {
+        sigs::Pattern p;
+        size_t where[2] = {};
+        const size_t n = sigs::Parse(pattern, p)
+                             ? sigs::FindAll(reinterpret_cast<const uint8_t*>(base + textBegin),
+                                             textSize, p, where, 1)
+                             : 0;
+        return n == 1 ? textBegin + static_cast<uint32_t>(where[0]) : 0;
+    };
+    Found f = Locate(fetch, find);
+    if (f.bloodOption >= image) f.bloodOption = 0;
+    g_found = f;
+    const auto said = [](uint32_t at, const Piece& p) {
+        Log("%s: %s %s (+0x%X%s)", kName, p.name, at ? "found" : "NOT found", at ? at : p.rva,
+            at && at != p.rva ? ", by its signature" : "");
+    };
+    said(f.setup, kSetup);
+    said(f.dismember, kDismember);
+    said(f.groups, kGroups);
+    said(f.bloodLevel, kBloodLevel);
+    said(f.bloodAt, kBloodAt);
+    Log("%s: the Blood option %s (+0x%X, saved as \"%s\" by +0x%X)", kName,
+        f.bloodOption ? "found" : "NOT found: no cut unless ignore_blood_option",
+        f.bloodOption ? f.bloodOption : kBloodOptionByte, kBloodOptionName, kBloodOption.rva);
+    if (f.pieceHook) {
+        g_pieceHook = safetyhook::create_mid(reinterpret_cast<void*>(base + f.pieceHook),
+                                             &OnPieceMade);
+    }
+    Log("%s: the piece's hook %s (+0x%X, in DISMEMBER after +0x9D4D00)%s", kName,
+        g_pieceHook ? "installed" : "NOT installed", f.pieceHook ? f.pieceHook : 0x68F6EEu,
+        g_pieceHook ? "" : ": a cut piece keeps the game's own push");
+    if (!f.cut()) {
+        Log("%s: the game's dismemberment NOT found: no cuts (the probe still logs)", kName);
+    }
+    g_installed.store(true, std::memory_order_release);
+}
+
+void SetFile(bool exists, const std::string& text) {
+    const Config next = exists ? Parse(text) : Config{};
+    std::lock_guard guard(g_lock);
+    if (g_said && next == g_config) {
+        return;
+    }
+    g_said = true;
+    g_config = next;
+    char words[800];
+    DescribeConfig(next, words, sizeof(words));
+    Log("%s: %s%s", kName, words, exists ? " (dismember.txt)" : " (no dismember.txt: the defaults)");
+}
+
+Config Current() {
+    std::lock_guard guard(g_lock);
+    return g_config;
+}
+
+void NoteHit(const Blow& blow) {
+    if (!g_installed.load(std::memory_order_acquire) || !blow.target) {
+        return;
+    }
+    const Config c = Current();
+    if (!c.probe && !c.cut) {
+        return;
+    }
+    Rows rows;
+    const bool read = ReadRows(blow.target, &rows);
+    int32_t entries = 0;
+    const int collider = ColliderIndex(blow.target, blow.collider, &entries);
+    const uintptr_t rigDef = rows.groups ? rows.groupDef : rows.def;
+    int32_t joints = 0;
+    uintptr_t hashes = 0;
+    const bool rig = read && Rig(rigDef, &joints, &hashes);
+    const bool jins = rig && SharesJinsRig(blow.jin, rigDef);
+    // The part: the bone the blade met on Jin's rig, else by height (DamagePower.h's lines).
+    Pending p;
+    p.blow = blow;
+    p.collider = collider;
+    float boneD = NAN, along = 0.0f;
+    const int bone = jins ? PickBone(
+                                blow.at,
+                                [&](int j, float out[3]) {
+                                    return JointPlace(blow.target, joints, j, out);
+                                },
+                                &boneD, &along)
+                          : -1;
+    float axis[3] = {0.0f, 0.0f, 1.0f};  // upright, without a bone
+    if (bone >= 0) {
+        p.part = kBones[bone].part;
+        p.side = kBones[bone].side;
+        p.bone = kBones[bone].name;
+        float a[3], z[3];
+        if (JointPlace(blow.target, joints, kBones[bone].from, a) &&
+            JointPlace(blow.target, joints, kBones[bone].to, z)) {
+            for (int k = 0; k < 3; ++k) axis[k] = z[k] - a[k];
+        }
+        p.joint = along < 0.5f ? kBones[bone].from : kBones[bone].to;
+    } else {
+        p.part = PartAtHeight(blow.height);
+    }
+    p.across = AcrossDegrees(axis, blow.blade, blow.move, &p.acrossKnown);
+    if (c.probe && read) {
+        ProbeClass(blow.target, blow.jin, rows);
+        float jointD = NAN;
+        const int joint = rig ? NearestJoint(blow.target, joints, blow.at, &jointD) : -1;
+        char holders[160] = "";
+        size_t used = 0;
+        for (int i = 0; i < rows.count && used < sizeof(holders) - 24; ++i) {
+            if (HoldsCollider(rows.row[i].info, collider)) {
+                const int n = std::snprintf(holders + used, sizeof(holders) - used, "%s%d",
+                                            used ? "," : "", i);
+                used += n > 0 ? static_cast<size_t>(n) : 0;
+            }
+        }
+        Log("%s: probe hit %llX by swing %u (%s): collider %llX = entry %d of %d%s%s; nearest "
+            "joint %d (%016llX, %.1f cm); %s%s%s at %.0f cm; %s %.0f deg; power %.2f%s%s",
+            kName, static_cast<unsigned long long>(blow.target), blow.swing, blow.via,
+            static_cast<unsigned long long>(blow.collider), collider, entries,
+            collider < 0 ? " (NOT in his physics array)" : used ? ", in row(s) " : ", in no row",
+            holders, joint, static_cast<unsigned long long>(JointHash(hashes, joints, joint)),
+            jointD, SideName(p.side), PartName(p.part),
+            bone >= 0 ? " (bone)" : " (by height)", blow.height,
+            p.acrossKnown ? "across" : "across NOT known,", p.across, blow.power,
+            blow.thrust ? ", a thrust" : "", blow.killed ? ", KILLS" : "");
+    }
+    if (!c.cut || !blow.killed) {
+        return;
+    }
+    Swing s;
+    s.killed = blow.killed;
+    s.thrust = blow.thrust;
+    s.power = blow.power;
+    s.across = p.across;
+    s.acrossKnown = p.acrossKnown;
+    if (const Why why = JudgeSwing(c, s); why != Why::Cut) {
+        char more[64];
+        std::snprintf(more, sizeof(more), " (power %.2f, across %.0f deg)", blow.power, p.across);
+        NotCut(p, why, more);
+        return;
+    }
+    p.tick = GetTickCount64();
+    p.live = true;
+    for (Pending& slot : g_pending) {
+        if (!slot.live || slot.blow.target == blow.target) {
+            slot = p;
+            return;
+        }
+    }
+    g_pending[0] = p;  // the oldest goes
+}
+
+void Step(uint64_t now) {
+    for (Pending& p : g_pending) {
+        if (!p.live) continue;
+        float health = 1.0f;
+        int32_t life = -1;
+        const bool healthRead = ReadValue(p.blow.target + kHealth, &health);
+        ReadValue(p.blow.target + kLifeState, &life);
+        const bool noHealth = healthRead && !(health > 0.0f);
+        // Dead, or out of health and not downed (a downed one may still die in the wait).
+        if (life == kDead || (noHealth && life != kDowned)) {
+            p.live = false;
+            Cut(p, now);
+        } else if (now - p.tick > kWaitMs) {
+            p.live = false;
+            char more[64];
+            std::snprintf(more, sizeof(more), " (%.2f health, life state %d after %llu ms)",
+                          health, life, static_cast<unsigned long long>(now - p.tick));
+            NotCut(p, life == kDowned && noHealth ? Why::Downed : Why::Lived, more);
+        }
+    }
+}
+
+}  // namespace tsv::dismember

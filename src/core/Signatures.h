@@ -211,6 +211,13 @@ inline constexpr Signature kSignatures[] = {
     {"ActionAim", 0xA2CCB0, "40 53 55 56 57 41 56 48 81 EC 80 00 00 00 0F 29 74 24 70", 0, Resolve::Direct, 0, 0},
     {"MovementStart", 0xB5A870, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 BB 01 00 00 00", 0, Resolve::Direct, 0, 0},
     {"DodgeStepStart", 0xAA0250, "48 89 5C 24 10 57 48 83 EC 70 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 50", 0, Resolve::Direct, 0, 0},
+    {"SetupDismemberment", 0x6A1010, "83 FA 02 77 ?? 48 63 C2 4C 8D 0C C1", 0, Resolve::Direct, 0, 0},
+    {"Dismember", 0x68F3D0, "4C 8B DC 41 57 48 81 EC 00 02 00 00", 0, Resolve::Direct, 0, 0},
+    {"DismemberPieceMade", 0x68F6EE, "4C 8B F0 85 F6 7E ?? 4C 8B A0 E8 02 00 00", 0, Resolve::Direct, 0, 0},
+    {"FragmentVelocity", 0x591F50, "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B 8B 28 03 00 00 48 85 C9 74 ?? 48 39 59 40 75 ?? 48 83 C4 20 5B E9 ?? ?? ?? ?? 48 83 C4 20 5B C3 40 53", 0, Resolve::Direct, 0, 0},
+    {"SetBloodLevel", 0x591870, "48 89 5C 24 18 56 48 83 EC 30 48 8B D9", 0, Resolve::Direct, 0, 0},
+    {"AddBloodAtPosJoint", 0x587250, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 70 48 8B D9 0F 29 74 24 60", 0, Resolve::Direct, 0, 0},
+    {"GroupTable", 0x58A1A0, "48 83 EC 28 48 8B 81 80 05 00 00 48 85 C0 74 ?? 48 8B C8 E8 ?? ?? ?? ?? 48 05 90 00 00 00", 0, Resolve::Direct, 0, 0},
 };
 
 }  // namespace tsv::sigs

@@ -1,0 +1,47 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include "game/Dismember.h"
+
+// dismember.txt (Dismember.h, docs/DISMEMBER.md): the game's side. Install checks the game's
+// dismemberment code and hooks the moment DISMEMBER makes its piece (only to hand the piece to
+// the mod's own call). RealHit gives every real hit to NoteHit: the probe logs what it struck,
+// and a killing cut waits in Step for his death, then cuts the part off with the game's own
+// SETUP_DISMEMBERMENT and DISMEMBER, pushes the piece along the blade and bloodies him. Any
+// failure leaves things as they were before (no cut), with the reason in the log.
+namespace tsv::dismember {
+
+// One real hit, as RealHit made it. Places in the world, cm; the motion in cm/s.
+struct Blow {
+    uintptr_t target = 0;
+    uintptr_t jin = 0;
+    uintptr_t collider = 0;  // the ray's collision entry (RealHit Hit::targetPart), or 0
+    unsigned swing = 0;
+    const char* via = "a real hit";
+    float at[3] = {};
+    float move[3] = {};   // the blade's motion where it met
+    float blade[3] = {};  // hilt to tip, or all 0 when not known
+    float height = NAN;   // above his feet
+    float power = 0.0f;   // DamagePower.h Power
+    float health = 0.0f;  // before the hit
+    float amount = 0.0f;
+    bool thrust = false;
+    bool killed = false;
+    bool ally = false;
+    bool animal = false;
+    bool horse = false;
+    bool kageKubi = false;  // Kage-Kubi's target: it cuts the head itself (RealHit KageHead)
+};
+
+// base: the game's image.
+void Install(uintptr_t base);
+// From the control thread: the file's state and text (logs a change). No file: on.
+void SetFile(bool exists, const std::string& text);
+Config Current();
+// The camera update only (the game's thread, where every hit is made).
+void NoteHit(const Blow& blow);
+void Step(uint64_t now);
+
+}  // namespace tsv::dismember

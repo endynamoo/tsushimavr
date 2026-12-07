@@ -232,6 +232,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"grab_prefer.txt",  // the grabs' weights: nearness, the palm's way (GrabChoice.h)
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
+        L"dismember.txt",  // killing cuts take a head or limb off, on without it (Dismember.h)
         L"camera_reset.txt", L"camera_target.txt", L"camera_yaw.txt",
         L"cutscene_hold.txt", L"dxbc_shaders.txt", L"enemy_guards.txt", L"finisher_old_feel.txt",
         L"enemy_defend.txt",  // real hits count toward enemies defending, on without it (EnemyDefend.h)

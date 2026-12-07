@@ -1,0 +1,721 @@
+#pragma once
+
+// Dismemberment (dismember.txt, 2026-12-06): a killing real hit cuts the head or a limb off with
+// the game's own dismemberment, which the game has but never calls itself. No game or Windows
+// code here, so it is tested on its own (tests/dismember_selftest.cpp); DismemberGame.cpp reads
+// the enemy and calls the game with it. docs/DISMEMBER.md has the whole story, and
+// build/housekeeping/captures/DISMEMBERMENT-RESEARCH-2026-12-06.md the research.
+//
+// [static, build v1053.9.1110.1020, disassembled 2026-12-06]
+//   SETUP_DISMEMBERMENT +0x6A1010(person, slot 0..2, u64 row key): the row of that key in his
+//     definition's rows ([[person+0x28]+0x398], 16 bytes {key, data}, count +0x3A0) goes in his
+//     slot (person+0x4028 + slot*8); with no such row the slot stays 0.
+//   DISMEMBER +0x68F3D0(person, slot, u64 joint or -1): hides the row's groups on him (the u16
+//     group indices at fragment def +0x330, count +0x338: mesh, physics, attachments), shows the
+//     stump groups (+0x340), makes the cut piece (+0x5A3B10, then +0x9D4D00 gives it), and with
+//     -1 lets it go (+0x849830 moves it off his children to the world), makes it dynamic,
+//     gives it 50 cm/s along its own motion (vtable +0x178) and a little spin (+0x180), and
+//     despawns it 10 to 20 s later (+0x5C8). No blood. The piece is not his child after that,
+//     so DROP's walk over person+0x2C8 cannot find it: a mid hook just after +0x9D4D00 hands it
+//     over (kPieceMade), only while the mod's own call runs.
+//   The piece's vtable +0x178 (CDismemberFragment +0x591F50) calls +0x93F840, which stores the
+//     linear velocity at +0x1E0 (zero when tiny; nothing while it is still attached). DROP
+//     +0x68FC80 pairs it with +0x93FE50, the getter: it is the velocity, in the world's cm/s.
+//   SET_BLOOD_LEVEL's native is `movss xmm2, [rdx]; mov edx, 1; jmp +0x591870`: the body's
+//     blood (the render model's level, +0x9DABF0). ADD_BLOOD_AT_POS_JOINT +0x587250(actor,
+//     float, u64 joint hash, float3* pos, float, float3* dir, float, float, float 1, bool 1,
+//     float -1/255): the meaning of its floats is NOT known, so `spot` is off by default.
+//   The player's Blood option: the prefs writer saves the byte +0x1CF535B under the name
+//     "show_blood" (+0x5548E1, the lea after it names the string); 0 is off.
+//   The group table +0x58A1A0(person) -> {ptr, count}, 0x40-byte records, then a sorted
+//     {u64 hash, record*} index (+0x58D4E0). A record's u16 range [+4, +6) is the physics
+//     entries it hides: person+0x300's array [+0x18], 0x28 bytes each, count [+0x20] (+0x9E32D0,
+//     and +0x9E3510 takes an entry's index as (entry - array) / 0x28). The blade's ray gives
+//     such an entry (RealHit: [part+0x10] is person+0x300), so a row whose groups hold the
+//     struck entry is the part the blade met: the learned row.
+//   The skeleton: [def+0x190] -> [+0x18] = the rig: joint count +0x18 (int), joint hashes +0x20
+//     (u64 each; +0x9E5640). His world joints: [person+0x278] + (joint + 1) * 0x40, place +0x30.
+//
+// What is not known yet (the probe's logs tell): which row is which part, class by class (bout
+// 217's basic swordsman: rows 218BEF2E38174589 and 3D1DB7463D0B575C); whether enemies share
+// Jin's 655-joint rig (BONE-MAP.md: the probe compares the joint hashes); whether the struck
+// entry lies in a row's physics ranges. None of the calls has been run in the game yet.
+
+#include <cctype>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+#include "core/SigScan.h"
+
+namespace tsv::dismember {
+
+inline constexpr char kName[] = "dismember";
+
+// --- The game's code, at its place on build v1053.9.1110.1020, and its signature -------------
+
+struct Piece {
+    const char* name;
+    uint32_t rva;
+    const char* pattern;
+    bool unique;  // the pattern matches once in .text: it can be searched for on another build
+};
+
+inline constexpr Piece kSetup = {
+    "SETUP_DISMEMBERMENT", 0x6A1010,
+    "83 FA 02 77 ?? 48 63 C2 4C 8D 0C C1 49 C7 81 28 40 00 00 00 00 00 00 48 8B 49 28 48 8B 81 "
+    "98 03",
+    true};
+inline constexpr Piece kDismember = {
+    "DISMEMBER", 0x68F3D0,
+    "4C 8B DC 41 57 48 81 EC 00 02 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 70 01 00 00 "
+    "48 63 C2 4C 8B F9 4C 89 84 24 20 01 00 00 48 8B 84 C1",
+    true};
+// In DISMEMBER: `call +0x9D4D00; mov r14, rax; test esi, esi; jle`. The hook goes on the mov,
+// where rax is the piece.
+inline constexpr uint32_t kPieceCallFrom = 0x319;  // from DISMEMBER's start
+inline constexpr uint32_t kPieceHookFrom = 0x31E;
+inline constexpr char kPieceMadePattern[] = "E8 ?? ?? ?? ?? 4C 8B F0 85 F6 7E ??";
+inline constexpr Piece kBloodLevel = {
+    "SET_BLOOD_LEVEL's worker", 0x591870,
+    "48 89 5C 24 18 56 48 83 EC 30 48 8B D9 0F 29 74 24 20 48 8B 89 E8 02 00 00 0F 28 F2 8B F2 "
+    "E8 ??",
+    true};
+inline constexpr Piece kBloodAt = {
+    "ADD_BLOOD_AT_POS_JOINT's worker", 0x587250,
+    "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 70 48 8B D9 0F 29 74 24 60 48 8B 89 80 05 00 00 "
+    "49 8B",
+    true};
+inline constexpr Piece kGroups = {
+    "the group table", 0x58A1A0,
+    "48 83 EC 28 48 8B 81 80 05 00 00 48 85 C0 74 ?? 48 8B C8 E8 ?? ?? ?? ?? 48 05 90 00 00 00 "
+    "48 83",
+    true};
+// The prefs writer: movzx r8d, byte [rip+X] (the option); lea rdx, [rip+Y] (its name).
+inline constexpr Piece kBloodOption = {"the Blood option's writer", 0x5548E1,
+                                       "44 0F B6 05 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ??", false};
+inline constexpr uint32_t kBloodOptionByte = 0x1CF535B;
+inline constexpr char kBloodOptionName[] = "show_blood";
+// The piece's class (vtable +0x20) and its velocity setter (vtable +0x178), checked on each
+// piece through its own vtable.
+inline constexpr char kPieceKindGetter[] = "B8 24 00 00 00 C3";  // CDismemberFragment, 36
+inline constexpr char kPieceVelocityPattern[] =
+    "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B 8B 28 03 00 00 48 85 C9 74 ?? 48 39 59 40 "
+    "75 ??";
+inline constexpr uint32_t kPieceVelocityCall = 9;  // the E8 to +0x93F840
+inline constexpr char kSetVelocityPattern[] =
+    "48 83 79 38 00 74 ?? 0F 10 0A 0F 57 C0 0F C2 C8 00 0F 50 C1 83 E0 07 3C 07 0F 85 ?? ?? ?? "
+    "?? 0F";
+inline constexpr uint32_t kSetVelocity = 0x93F840;
+inline constexpr uint32_t kPieceVtable = 0x1172778;  // for the log and the selftest
+// The natives' thunks (selftest only: the pairing with the targets above).
+inline constexpr uint32_t kDismemberThunk = 0xCFDF30;  // jmp at +0x13 and +0x1E
+inline constexpr uint32_t kSetupThunk = 0xCFE760;      // jmp at +6
+inline constexpr uint32_t kBloodLevelThunk = 0xCFD210; // jmp at +9
+inline constexpr uint32_t kBloodAtThunk = 0xCEF2B0;    // call at +0x86
+
+// --- His fields ------------------------------------------------------------------------------
+inline constexpr uint32_t kDefAt = 0x28;
+inline constexpr uint32_t kRowsAt = 0x398;  // in the definition
+inline constexpr uint32_t kRowCountAt = 0x3A0;
+inline constexpr uint32_t kSlotsAt = 0x4028;  // 3 slots
+inline constexpr int kSlots = 3;
+inline constexpr uint32_t kRowDefsAt = 0x20;    // in a row's data: its fragment defs
+inline constexpr uint32_t kRowDefCountAt = 0x28;
+inline constexpr int32_t kFragmentClass = 0x2EA;  // [fragment def + 0x10]
+inline constexpr uint32_t kHideAt = 0x330;   // u16 group indices, count +0x338
+inline constexpr uint32_t kStumpAt = 0x340;  // count +0x348
+inline constexpr uint32_t kShowAt = 0x350;   // on the piece, parallel to +0x330
+inline constexpr uint32_t kPieceKindAt = 0x50;
+inline constexpr int kMostGroups = 64;  // DISMEMBER's own limit
+inline constexpr uint32_t kGroupSize = 0x40;
+inline constexpr uint32_t kPhysicsAt = 0x300;  // person+0x300: [+0x18] entries, [+0x20] count
+inline constexpr uint32_t kPhysicsEntry = 0x28;
+inline constexpr uint32_t kBloodyAt = 0x10B;   // IS_BLOODY: [def+0x10B]
+inline constexpr uint32_t kStagesAt = 0x2D8;   // the scenery stage table (approach c): logged
+inline constexpr uint32_t kModelAt = 0x18;     // [def+0x18], given to the piece's spawn
+inline constexpr uint32_t kSkeletonAt = 0x190;
+inline constexpr uint32_t kJointsAt = 0x278;
+inline constexpr uint32_t kPieceVelocityAt = 0x1E0;
+inline constexpr uint32_t kPieceDespawnAt = 0x5C8;
+inline constexpr int kMostRows = 16;
+inline constexpr int kMostJoints = 2048;
+
+// --- The parts ---------------------------------------------------------------------------------
+enum class Part : uint8_t { None, Head, Arm, Leg, Body };
+enum class Side : uint8_t { Any, Left, Right };
+
+inline const char* PartName(Part p) {
+    switch (p) {
+        case Part::Head: return "head";
+        case Part::Arm: return "arm";
+        case Part::Leg: return "leg";
+        case Part::Body: return "body";
+        default: return "none";
+    }
+}
+inline const char* SideName(Side s) {
+    return s == Side::Left ? "left " : s == Side::Right ? "right " : "";
+}
+
+// The cuttable bones on Jin's 655-joint rig (docs/BONE-MAP.md), used when the probe finds that
+// the enemy has the same joint hashes there. `radius`: how far from the bone the blade's meeting
+// point may be, cm.
+struct Bone {
+    Part part;
+    Side side;
+    const char* name;
+    int from, to;
+    float radius;
+};
+inline constexpr Bone kBones[] = {
+    {Part::Head, Side::Any, "neck", 12, 17, 10.0f},
+    {Part::Arm, Side::Left, "upper arm", 499, 505, 8.0f},
+    {Part::Arm, Side::Left, "forearm", 505, 513, 7.0f},
+    {Part::Arm, Side::Right, "upper arm", 546, 553, 8.0f},
+    {Part::Arm, Side::Right, "forearm", 553, 561, 7.0f},
+    {Part::Leg, Side::Left, "thigh", 595, 596, 11.0f},
+    {Part::Leg, Side::Left, "shin", 596, 597, 9.0f},
+    {Part::Leg, Side::Right, "thigh", 616, 617, 11.0f},
+    {Part::Leg, Side::Right, "shin", 617, 618, 9.0f},
+};
+inline constexpr int kBoneCount = static_cast<int>(sizeof(kBones) / sizeof(kBones[0]));
+inline constexpr int kJinJoints = 655;
+// The joints whose hashes must equal Jin's for the bones above to be used on him.
+inline constexpr int kRigCheck[] = {12, 17, 499, 505, 513, 546, 553, 561, 595, 597, 616, 618};
+inline constexpr int kRigChecks = static_cast<int>(sizeof(kRigCheck) / sizeof(kRigCheck[0]));
+
+// The part by height above his feet, without bones (DamagePower.h's lines): the head and neck
+// from 145 cm, the legs below 85 cm; between them the body (an arm cannot be told from it).
+inline constexpr float kNeckAbove = 145.0f;
+inline constexpr float kLegsBelow = 85.0f;
+inline Part PartAtHeight(float height) {
+    if (!std::isfinite(height)) return Part::None;
+    return height >= kNeckAbove ? Part::Head : height < kLegsBelow ? Part::Leg : Part::Body;
+}
+
+// --- dismember.txt -------------------------------------------------------------------------------
+// Words on any line: "off" (nothing), "probe" (the logs only, no cut), "on" (both; the default,
+// also with no file), "quiet" (no probe lines), "power 1" (the least DamagePower power for a
+// cut), "across 45" (the least angle between the limb and the blade's swept plane, degrees),
+// "push 0.3" (of the blade's speed to the piece), "push_most 900" (cm/s), "lift 150" (cm/s up),
+// "blood 1" (the body's blood level after a cut; 0 none), "spot" (also blood at the cut, whose
+// arguments are not known), "ignore_blood_option" (cut although the player turned Blood off),
+// "max 6" (pieces at once), "parts head arms legs" (which may be cut), "row <hex> <part>"
+// (that row is that part: head, arm, arm_l, arm_r, leg, leg_l, leg_r).
+inline constexpr int kMostTable = 16;
+
+struct RowEntry {
+    uint64_t key = 0;
+    Part part = Part::None;
+    Side side = Side::Any;
+};
+
+struct Config {
+    bool probe = true;
+    bool cut = true;
+    float power = 1.0f;       // 0 to 3
+    float across = 45.0f;     // 0 to 90
+    float push = 0.3f;        // 0 to 2
+    float pushMost = 900.0f;  // 0 to 5000
+    float lift = 150.0f;      // 0 to 1000
+    float blood = 1.0f;       // 0 to 1
+    bool spot = false;
+    bool ignoreBloodOption = false;
+    int most = 6;  // 1 to 20
+    bool head = true, arms = true, legs = true;
+    RowEntry rows[kMostTable];
+    int rowCount = 0;
+    bool said = false;  // a word was given (for the log)
+};
+
+inline bool operator==(const Config& a, const Config& b) {
+    if (a.rowCount != b.rowCount) return false;
+    for (int i = 0; i < a.rowCount; ++i) {
+        if (a.rows[i].key != b.rows[i].key || a.rows[i].part != b.rows[i].part ||
+            a.rows[i].side != b.rows[i].side) {
+            return false;
+        }
+    }
+    return a.probe == b.probe && a.cut == b.cut && a.power == b.power && a.across == b.across &&
+           a.push == b.push && a.pushMost == b.pushMost && a.lift == b.lift &&
+           a.blood == b.blood && a.spot == b.spot && a.ignoreBloodOption == b.ignoreBloodOption &&
+           a.most == b.most && a.head == b.head && a.arms == b.arms && a.legs == b.legs;
+}
+
+inline bool ParsePart(const std::string& w, Part* part, Side* side) {
+    *side = Side::Any;
+    if (w == "head" || w == "neck") *part = Part::Head;
+    else if (w == "arm") *part = Part::Arm;
+    else if (w == "arm_l" || w == "arml" || w == "left_arm") { *part = Part::Arm; *side = Side::Left; }
+    else if (w == "arm_r" || w == "armr" || w == "right_arm") { *part = Part::Arm; *side = Side::Right; }
+    else if (w == "leg") *part = Part::Leg;
+    else if (w == "leg_l" || w == "legl" || w == "left_leg") { *part = Part::Leg; *side = Side::Left; }
+    else if (w == "leg_r" || w == "legr" || w == "right_leg") { *part = Part::Leg; *side = Side::Right; }
+    else return false;
+    return true;
+}
+
+inline bool ParseKey(const std::string& w, uint64_t* key) {
+    std::string s = w;
+    if (s.size() > 2 && s[0] == '0' && s[1] == 'x') s = s.substr(2);
+    if (s.empty() || s.size() > 16) return false;
+    for (char c : s) {
+        if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
+    }
+    *key = std::strtoull(s.c_str(), nullptr, 16);
+    return *key != 0;
+}
+
+inline Config Parse(const std::string& text) {
+    Config c;
+    std::string words[96];
+    int count = 0;
+    std::string word;
+    for (size_t i = 0; i <= text.size() && count < 96; ++i) {
+        const char ch = i < text.size() ? text[i] : ' ';
+        if (std::isspace(static_cast<unsigned char>(ch)) || ch == ',') {
+            if (!word.empty()) {
+                words[count++] = word;
+                word.clear();
+            }
+        } else {
+            word += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+    }
+    const auto number = [&](int at, float low, float high, float* out) {
+        if (at >= count) return;
+        char* end = nullptr;
+        const float v = std::strtof(words[at].c_str(), &end);
+        if (end && *end == '\0' && std::isfinite(v) && v >= low && v <= high) *out = v;
+    };
+    bool partsGiven = false;
+    for (int i = 0; i < count; ++i) {
+        const std::string& w = words[i];
+        if (w == "off") {
+            c.probe = false;
+            c.cut = false;
+        } else if (w == "probe") {
+            c.probe = true;
+            c.cut = false;
+        } else if (w == "on") {
+            c.cut = true;
+        } else if (w == "quiet") {
+            c.probe = false;
+        } else if (w == "power") {
+            number(i + 1, 0.0f, 3.0f, &c.power);
+        } else if (w == "across") {
+            number(i + 1, 0.0f, 90.0f, &c.across);
+        } else if (w == "push") {
+            number(i + 1, 0.0f, 2.0f, &c.push);
+        } else if (w == "push_most") {
+            number(i + 1, 0.0f, 5000.0f, &c.pushMost);
+        } else if (w == "lift") {
+            number(i + 1, 0.0f, 1000.0f, &c.lift);
+        } else if (w == "blood") {
+            number(i + 1, 0.0f, 1.0f, &c.blood);
+        } else if (w == "spot") {
+            c.spot = true;
+        } else if (w == "ignore_blood_option") {
+            c.ignoreBloodOption = true;
+        } else if (w == "max") {
+            float v = static_cast<float>(c.most);
+            number(i + 1, 1.0f, 20.0f, &v);
+            c.most = static_cast<int>(v);
+        } else if (w == "parts") {
+            if (!partsGiven) {
+                c.head = c.arms = c.legs = false;
+                partsGiven = true;
+            }
+            for (int k = i + 1; k < count; ++k) {
+                if (words[k] == "head") c.head = true;
+                else if (words[k] == "arms") c.arms = true;
+                else if (words[k] == "legs") c.legs = true;
+                else break;
+            }
+        } else if (w == "row" && i + 2 < count && c.rowCount < kMostTable) {
+            RowEntry e;
+            if (ParseKey(words[i + 1], &e.key) && ParsePart(words[i + 2], &e.part, &e.side)) {
+                c.rows[c.rowCount++] = e;
+            }
+        }
+    }
+    c.said = count > 0;
+    return c;
+}
+
+inline bool PartAllowed(const Config& c, Part p) {
+    return (p == Part::Head && c.head) || (p == Part::Arm && c.arms) || (p == Part::Leg && c.legs);
+}
+
+// Rows known from the probe's logs, by their key (a row key is the class's own fragment row;
+// the same key on another class is the same part). Empty until a bout tells: bout 217's basic
+// swordsman has 218BEF2E38174589 and 3D1DB7463D0B575C, and which is the head is not known.
+inline constexpr RowEntry kKnownRows[] = {
+    {0, Part::None, Side::Any},  // none yet
+};
+
+// --- Geometry ------------------------------------------------------------------------------------
+inline float Dot(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+inline float Length(const float a[3]) { return std::sqrt(Dot(a, a)); }
+inline void Cross(const float a[3], const float b[3], float out[3]) {
+    out[0] = a[1] * b[2] - a[2] * b[1];
+    out[1] = a[2] * b[0] - a[0] * b[2];
+    out[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+// The distance from `p` to the segment a..b, and where along it (0 at a, 1 at b).
+inline float SegmentDistance(const float p[3], const float a[3], const float b[3], float* along) {
+    const float ab[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    const float ap[3] = {p[0] - a[0], p[1] - a[1], p[2] - a[2]};
+    const float len2 = Dot(ab, ab);
+    float t = len2 > 1e-6f ? Dot(ap, ab) / len2 : 0.0f;
+    t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+    const float d[3] = {ap[0] - ab[0] * t, ap[1] - ab[1] * t, ap[2] - ab[2] * t};
+    if (along) *along = t;
+    return Length(d);
+}
+
+// The angle (degrees, 0 to 90) between the limb's axis and the plane the blade sweeps: the
+// blade (hilt to tip) and its motion span the plane; 90 is a clean cut across the limb, 0 a
+// slice along it. `known` is false when the blade moves along itself (no plane).
+inline float AcrossDegrees(const float axis[3], const float blade[3], const float move[3],
+                           bool* known) {
+    float n[3];
+    Cross(blade, move, n);
+    const float nl = Length(n), al = Length(axis);
+    const float bl = Length(blade), ml = Length(move);
+    *known = std::isfinite(nl) && al > 1e-4f && bl > 1e-4f && ml > 1e-4f && nl > 0.05f * bl * ml;
+    if (!*known) return 0.0f;
+    float s = std::fabs(Dot(axis, n)) / (al * nl);
+    s = s > 1.0f ? 1.0f : s;
+    return std::asin(s) * 57.29578f;
+}
+
+// The bone the blade met: the nearest of kBones to `at` within its radius, or -1. `joints` gives
+// a joint's world place (false if unread).
+template <typename JointAt>
+int PickBone(const float at[3], JointAt&& joints, float* distance, float* along) {
+    int best = -1;
+    float bestD = 1e30f;
+    for (int i = 0; i < kBoneCount; ++i) {
+        float a[3], b[3];
+        if (!joints(kBones[i].from, a) || !joints(kBones[i].to, b)) continue;
+        float t = 0.0f;
+        const float d = SegmentDistance(at, a, b, &t);
+        if (d <= kBones[i].radius && d < bestD) {
+            best = i;
+            bestD = d;
+            if (along) *along = t;
+        }
+    }
+    if (distance) *distance = best >= 0 ? bestD : NAN;
+    return best;
+}
+
+// --- The decision ------------------------------------------------------------------------------
+
+// The swing as it met him.
+struct Swing {
+    bool killed = false;  // the hit's damage reaches his health
+    bool thrust = false;
+    float power = 0.0f;   // DamagePower.h Power
+    float across = 0.0f;  // AcrossDegrees
+    bool acrossKnown = false;
+};
+
+enum class Why : uint8_t {
+    Cut,
+    Off,
+    ProbeOnly,
+    NotKilled,
+    Thrust,
+    Weak,
+    Along,
+    NoPlane,
+    Jin,
+    Ally,
+    Horse,
+    AnimalNoRows,
+    KageKubi,
+    BloodOff,
+    BloodUnknown,
+    CodeMissing,
+    NoRows,
+    SlotsFull,
+    TooMany,
+    AlreadyCut,
+    PartOff,
+    NoRow,
+    Downed,
+    Lived,
+    Faulted,
+};
+
+inline const char* WhyText(Why w) {
+    switch (w) {
+        case Why::Cut: return "cut";
+        case Why::Off: return "dismember.txt says off";
+        case Why::ProbeOnly: return "dismember.txt says probe (logs only)";
+        case Why::NotKilled: return "the hit does not kill him";
+        case Why::Thrust: return "a thrust, not a cut";
+        case Why::Weak: return "not a firm cut (power under `power`)";
+        case Why::Along: return "the blade went along the limb, not across it (under `across`)";
+        case Why::NoPlane: return "the blade moved along itself (no cutting plane)";
+        case Why::Jin: return "Jin himself";
+        case Why::Ally: return "one of Jin's allies";
+        case Why::Horse: return "a horse";
+        case Why::AnimalNoRows: return "an animal with no fragment rows";
+        case Why::KageKubi: return "Kage-Kubi's target: its own head cut";
+        case Why::BloodOff: return "the player turned the game's Blood option off "
+                                   "(ignore_blood_option overrides)";
+        case Why::BloodUnknown: return "the game's Blood option is not known (its writer was not "
+                                       "found; ignore_blood_option overrides)";
+        case Why::CodeMissing: return "the game's dismemberment code was not found";
+        case Why::NoRows: return "he has no fragment rows";
+        case Why::SlotsFull: return "his three dismemberment slots are taken";
+        case Why::TooMany: return "too many cut pieces lie about (`max`)";
+        case Why::AlreadyCut: return "he was cut already";
+        case Why::PartOff: return "that part is not in `parts`";
+        case Why::NoRow: return "no row is known for the part struck";
+        case Why::Downed: return "he is downed (suffering), not dead";
+        case Why::Lived: return "he did not die in time";
+        case Why::Faulted: return "the game's code faulted earlier: off until the game restarts";
+    }
+    return "?";
+}
+
+// The swing's own tests (the blade): a killing, firm cut across the limb.
+inline Why JudgeSwing(const Config& c, const Swing& s) {
+    if (!s.killed) return Why::NotKilled;
+    if (s.thrust) return Why::Thrust;
+    if (!(s.power >= c.power)) return Why::Weak;
+    if (c.across > 0.0f) {
+        if (!s.acrossKnown) return Why::NoPlane;
+        if (!(s.across >= c.across)) return Why::Along;
+    }
+    return Why::Cut;
+}
+
+// Who he is, and the game's state.
+struct Victim {
+    bool jin = false;
+    bool ally = false;
+    bool animal = false;
+    bool horse = false;
+    bool kageKubi = false;
+    int rows = 0;
+    int freeSlots = kSlots;
+    bool alreadyCut = false;
+    int piecesAlive = 0;
+    int bloodOption = -1;  // -1 not known, 0 off, 1 on
+    bool codeFound = true;
+    bool faulted = false;
+};
+
+inline Why JudgeVictim(const Config& c, const Victim& v) {
+    if (!c.cut) return c.probe ? Why::ProbeOnly : Why::Off;
+    if (v.faulted) return Why::Faulted;
+    if (!v.codeFound) return Why::CodeMissing;
+    if (v.jin) return Why::Jin;
+    if (v.ally) return Why::Ally;
+    if (v.horse) return Why::Horse;
+    if (v.kageKubi) return Why::KageKubi;
+    if (!c.ignoreBloodOption) {
+        if (v.bloodOption == 0) return Why::BloodOff;
+        if (v.bloodOption < 0) return Why::BloodUnknown;
+    }
+    if (v.rows <= 0) return v.animal ? Why::AnimalNoRows : Why::NoRows;
+    if (v.alreadyCut) return Why::AlreadyCut;
+    if (v.freeSlots <= 0) return Why::SlotsFull;
+    if (v.piecesAlive >= c.most) return Why::TooMany;
+    return Why::Cut;
+}
+
+// --- The row ---------------------------------------------------------------------------------------
+
+inline constexpr int kMostRanges = 8;
+struct RowInfo {
+    uint64_t key = 0;
+    int ranges = 0;  // the physics ranges of the groups it hides
+    uint16_t lo[kMostRanges] = {}, hi[kMostRanges] = {};
+};
+
+enum class How : uint8_t { None, Table, Collider };
+inline const char* HowName(How h) {
+    return h == How::Table      ? "the row table"
+           : h == How::Collider ? "learned: its groups hold the struck collider"
+                                : "none";
+}
+
+struct RowPick {
+    int index = -1;
+    How how = How::None;
+    Part part = Part::None;  // the table's part (or the struck one, learned)
+    Side side = Side::Any;
+};
+
+inline bool HoldsCollider(const RowInfo& r, int collider) {
+    if (collider < 0) return false;
+    for (int k = 0; k < r.ranges && k < kMostRanges; ++k) {
+        if (collider >= r.lo[k] && collider < r.hi[k]) return true;
+    }
+    return false;
+}
+
+// The table's part for a row key: dismember.txt's `row` first, then kKnownRows.
+inline bool TablePart(const Config& c, uint64_t key, RowEntry* out) {
+    for (int i = 0; i < c.rowCount; ++i) {
+        if (c.rows[i].key == key) {
+            *out = c.rows[i];
+            return true;
+        }
+    }
+    for (const RowEntry& e : kKnownRows) {
+        if (e.key != 0 && e.key == key) {
+            *out = e;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Which of his rows to cut for the `part` struck on `side` (Any when not known), with the
+// struck physics entry `collider` (-1 if not known): a row the table names for that part first,
+// then the row whose groups hold the collider (whatever the height says, the blade met it).
+inline RowPick ChooseRow(const Config& c, const RowInfo* rows, int n, Part part, Side side,
+                         int collider) {
+    RowPick pick;
+    for (int i = 0; i < n; ++i) {
+        RowEntry e;
+        if (part != Part::None && part != Part::Body && TablePart(c, rows[i].key, &e) &&
+            e.part == part && (e.side == Side::Any || side == Side::Any || e.side == side)) {
+            pick.index = i;
+            pick.how = How::Table;
+            pick.part = e.part;
+            pick.side = e.side != Side::Any ? e.side : side;
+            return pick;
+        }
+    }
+    for (int i = 0; i < n; ++i) {
+        if (HoldsCollider(rows[i], collider)) {
+            pick.index = i;
+            pick.how = How::Collider;
+            RowEntry e;
+            if (TablePart(c, rows[i].key, &e)) {
+                pick.part = e.part;
+                pick.side = e.side;
+            } else {
+                pick.part = part;
+                pick.side = side;
+            }
+            return pick;
+        }
+    }
+    return pick;
+}
+
+// --- The push ----------------------------------------------------------------------------------
+// The piece's velocity (cm/s): along the blade's motion at `push` of its speed, at most
+// `pushMost`, and `lift` up. The game's own is 50 cm/s along the piece's own motion.
+inline float Push(const Config& c, const float move[3], float out[3]) {
+    const float speed = Length(move);
+    float along = std::isfinite(speed) ? speed * c.push : 0.0f;
+    along = along > c.pushMost ? c.pushMost : along;
+    for (int k = 0; k < 3; ++k) {
+        out[k] = speed > 1e-3f ? move[k] / speed * along : 0.0f;
+    }
+    out[2] += c.lift;
+    return Length(out);
+}
+
+// --- Finding the code -----------------------------------------------------------------------------
+
+inline bool Matches(const uint8_t* bytes, const char* pattern) {
+    sigs::Pattern p;
+    if (!bytes || !sigs::Parse(pattern, p)) return false;
+    for (size_t i = 0; i < p.bytes.size(); ++i) {
+        if (p.keep[i] && bytes[i] != p.bytes[i]) return false;
+    }
+    return true;
+}
+
+inline size_t PatternSize(const char* pattern) {
+    sigs::Pattern p;
+    return sigs::Parse(pattern, p) ? p.bytes.size() : 0;
+}
+
+inline int32_t Int32At(const uint8_t* p) {
+    int32_t v = 0;
+    std::memcpy(&v, p, 4);
+    return v;
+}
+
+// The target of a rel32 at `insn + dispAt` of an instruction `size` long at `rva`.
+inline uint32_t Target(uint32_t rva, const uint8_t* insn, size_t dispAt, size_t size) {
+    return static_cast<uint32_t>(static_cast<int64_t>(rva) + static_cast<int64_t>(size) +
+                                 Int32At(insn + dispAt));
+}
+
+struct Found {
+    uint32_t setup = 0, dismember = 0, pieceHook = 0, bloodLevel = 0, bloodAt = 0, groups = 0;
+    uint32_t bloodOption = 0;  // the option's byte, or 0
+    bool cut() const { return setup && dismember; }
+};
+
+// Finds every piece at its place, or (`find`, for the unique ones) by its signature. `fetch(rva,
+// size)` gives the image's bytes or nullptr; `find(pattern)` gives the only match's rva or 0.
+template <typename Fetch, typename Find>
+Found Locate(Fetch&& fetch, Find&& find) {
+    Found f;
+    const auto at = [&](const Piece& p) -> uint32_t {
+        const size_t n = PatternSize(p.pattern);
+        if (n && Matches(fetch(p.rva, n), p.pattern)) return p.rva;
+        return p.unique ? find(p.pattern) : 0;
+    };
+    f.setup = at(kSetup);
+    f.dismember = at(kDismember);
+    if (f.dismember) {
+        const uint32_t call = f.dismember + kPieceCallFrom;
+        if (Matches(fetch(call, PatternSize(kPieceMadePattern)), kPieceMadePattern)) {
+            f.pieceHook = f.dismember + kPieceHookFrom;
+        }
+    }
+    f.bloodLevel = at(kBloodLevel);
+    f.bloodAt = at(kBloodAt);
+    f.groups = at(kGroups);
+    // The option: the writer's movzx reads it, and its lea names "show_blood".
+    if (const uint8_t* w = fetch(kBloodOption.rva, 15); Matches(w, kBloodOption.pattern)) {
+        const uint32_t option = Target(kBloodOption.rva, w, 4, 8);
+        const uint32_t name = Target(kBloodOption.rva + 8, w + 8, 3, 7);
+        const uint8_t* text = fetch(name, sizeof(kBloodOptionName));
+        if (text && std::memcmp(text, kBloodOptionName, sizeof(kBloodOptionName)) == 0) {
+            f.bloodOption = option;
+        }
+    }
+    return f;
+}
+
+// --- The log -----------------------------------------------------------------------------------
+
+inline int DescribeConfig(const Config& c, char* out, size_t size) {
+    return std::snprintf(
+        out, size,
+        "%s%s; a killing cut with power %.2f or more, %.0f deg or more across the limb; parts%s%s%s; "
+        "the piece pushed %.2f of the blade's speed (at most %.0f cm/s) and %.0f cm/s up; blood "
+        "level %.2f%s; %s; at most %d pieces; %d row(s) in the table",
+        c.cut ? "the cut ON" : "the cut off", c.probe ? ", the probe ON" : ", the probe off",
+        c.power, c.across, c.head ? " head" : "", c.arms ? " arms" : "", c.legs ? " legs" : "",
+        c.push, c.pushMost, c.lift, c.blood,
+        c.spot ? ", and a blood spot at the cut (its amounts are guesses)"
+               : ", no blood spot at the cut (ADD_BLOOD_AT_POS_JOINT's amounts are not known: "
+                 "`spot` tries it)",
+        c.ignoreBloodOption ? "the game's Blood option IGNORED" : "follows the game's Blood option",
+        c.most, c.rowCount);
+}
+
+}  // namespace tsv::dismember

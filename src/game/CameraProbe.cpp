@@ -68,6 +68,7 @@
 #include "game/BowGrips.h"
 #include "game/ContactSparks.h"
 #include "game/DamagePowerGame.h"
+#include "game/DismemberGame.h"
 #include "game/TorsoGadgets.h"
 #include "game/HandTouch.h"
 #include "game/HeroRig.h"
@@ -13820,6 +13821,8 @@ void OnSetPose(SafetyHookContext& ctx) {
         realhit::Update(jinKnown ? jin : 0, ignore,
                         g_leftOnHilt.load(std::memory_order_relaxed) &&
                             g_leftToHilt.load(std::memory_order_relaxed) <= kBothHandsCm);
+        // dismember.txt: a killing cut waits for his death, then the part comes off.
+        dismember::Step(GetTickCount64());
         blockhit::LogSparks();
         FollowSteps(bodyHero, lean, centre, head, facing - origin.yaw, now, roomSeen);
         const float gaze = nativespine::GazeHeading(centre);
@@ -16435,6 +16438,20 @@ void ControlThread() {
             }
             damagepower::SetFile(exists, text);
         }
+        // dismember.txt: on without it (the probe and the cut, following the game's Blood
+        // option), `off` or `probe` in it, and its words tune it (Dismember.h).
+        {
+            std::ifstream file(g_dir + L"dismember.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            dismember::SetFile(exists, text);
+        }
         // no_arrow_assist.txt: no help toward an enemy near the arrow's line (ArrowAssist.h).
         {
             const bool assist =
@@ -18010,6 +18027,8 @@ void Start(const std::wstring& moduleDir) {
     realhit::Install(reinterpret_cast<uintptr_t>(base));
     // damage_power.txt: Jin's MeleeDamage, if the stat getter is as expected (DamagePowerGame.h).
     damagepower::Install(reinterpret_cast<uintptr_t>(base));
+    // dismember.txt: the game's dismemberment and the piece's hook (DismemberGame.h).
+    dismember::Install(reinterpret_cast<uintptr_t>(base));
     enemydodge::Install(reinterpret_cast<uintptr_t>(base));
     // Before fakeattack: plan_probe.txt's hook takes the start of the same function.
     enemydefend::Install(reinterpret_cast<uintptr_t>(base));
