@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**184 of 198** offsets have a unique pattern.
+**202 of 216** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -35,6 +35,24 @@ globals, tables and vtables).
 | WarpReadsMainView | `+0x9170AF` | Direct | `48 8B 0D ?? ?? ?? ?? 4C 8B BC 24 70 01 00 00` | 0 | the spawn/warp code that reads the main view | `src/game/CameraProbe.cpp` |
 | CutsceneFovShared | `+0xA33664` | Direct | `48 8B 4D F0 44 0F 28 A4 24 10 02 00 00` | 0 | shares a function with the cutscene FOV code (not seen live) | `docs/RE-NOTES.md` |
 | RenderCamera | `+0xAB412E` | Direct | `0F 10 4C 01 C0 0F 10 54 01 D0 0F 28 F1` | 0 | mid hook: the render camera | `src/game/CameraProbe.cpp` |
+| CameraVtable2 | `+0x1195E28` | RIP (1 uses) | `48 8D 05 ?? ?? ?? ?? C6 83 B6 06 00 00 00` | 0 | a second camera class (its slot 43 is the same) | `src/game/SyncStereo.h` |
+| CameraFrustum | `+0x808180` | Direct | `48 8B C4 48 81 EC 08 01 00 00 0F 29 70 E8 0F 29 78 D8 44 0F 29 40 C8 44 0F 29 48 B8 44 0F 29 50 A8 44 0F 29 58 98 44 0F 29 60 88 44 0F 29 A8 78 FF FF FF` | 0 | camera slot 43: relative view-projection from +0x140 and +0x200 | `src/game/SyncStereo.h` |
+| SetViewProjFrustum | `+0x807010` | Direct | `48 8B C4 48 89 58 10 55 56 57 48 81 EC D0 00 00 00` | 0 | stores the origin +0x550, relative VP +0x430, absolute VP +0x240 | `src/game/SyncStereo.h` |
+| ViewProjReturn | `+0x808353` | Direct | `0F 29 54 24 30 E8 ?? ?? ?? ?? 48 8B 4C 24 70` | 10 | slot 43's call of SetViewProjFrustum returns here | `src/game/SyncStereo.h` |
+| CameraUpdateWorld | `+0x808660` | Direct | `48 8B C4 53 48 81 EC 10 01 00 00 0F 29 70 E8 0F 29 78 D8 44 0F 29 40 C8 44 0F 29 48 B8 44 0F 29 50 A8 44 0F 29 58 98 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 A0 00 00 00 48 8B 81 30 07 00 00` | 0 | +0x100 to +0x140 and the culling copy +0x850, then slot 43 | `src/game/SyncStereo.h` |
+| CameraTemporal | `+0x809360` | Direct | `48 8B C4 48 89 58 10 57 48 81 EC B0 01 00 00` | 0 | once per camera per tick: the cut, an unjittered pass, a jittered pass | `src/game/SyncStereo.h` |
+| CameraStorePrev | `+0x808A40` | Direct | `0F 10 81 40 01 00 00 8B 81 70 06 00 00` | 0 | the camera's previous fields (+0x1C0, +0x380, +0x560, +0x674) | `src/game/SyncStereo.h` |
+| CameraSetCut | `+0x806D80` | Direct | `40 53 48 81 EC 80 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 70 48 8B D9 85 D2` | 0 | writes the cut word +0x7D8 and the cut byte +0x7DC | `src/game/SyncStereo.h` |
+| WindowMatrix | `+0x804E50` | Direct | `48 89 5C 24 10 57 48 83 EC 50 48 8B D9 48 8B FA` | 0 | the window rect +0x694 as the matrix after the projection | `src/game/SyncStereo.h` |
+| GameTick | `+0x4C47E0` | Direct | `48 89 5C 24 08 57 48 81 EC C0 00 00 00 FF 05 ?? ?? ?? ??` | 0 | the game's tick: simulate, render, frame end | `src/game/SyncStereo.h` |
+| FrameBegin | `+0x577A80` | Direct | `40 53 48 83 EC 20 83 CA 10 48 8B D9` | 0 | the render frame's begin (render frame, 3) | `src/game/SyncStereo.h` |
+| FrameBeginReturn | `+0x4C49BC` | Direct | `48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? F3 0F 10 05 ?? ?? ?? ?? 48 8D 0D ?? ?? ?? ?? 0F 57 F6` | 0 | the tick's call of FrameBegin returns here | `src/game/SyncStereo.h` |
+| FrameEnd | `+0x577980` | Direct | `48 89 5C 24 10 57 48 83 EC 20 0F B7 05 ?? ?? ?? ??` | 0 | the CPU frame's end (render frame) | `src/game/SyncStereo.h` |
+| FrameEndReturn | `+0x4C5081` | Direct | `33 D2 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 8B DF` | 0 | the tick's call of FrameEnd returns here: the hook | `src/game/SyncStereo.h` |
+| WorldMode | `+0x5A05B0` | Direct | `0F B6 81 09 0F 08 00 C3 CC CC CC CC` | 0 | the world's mode byte (+0x80F09): 2 and up is a 3D world | `src/game/SyncStereo.h` |
+| FrameCounter | `+0x1A06750` | RIP (60 uses) | `44 8B 05 ?? ?? ?? ?? BA 06 00 00 00` | 0 | u32, the tick adds 1 to it first | `src/game/SyncStereo.h` |
+| RenderFrame | `+0x149F3F0` | RIP (7 uses) | `0F 1F 00 48 8B 54 DC 20 48 8D 0D ?? ?? ?? ??` | 8 | the object FrameBegin and FrameEnd take | `src/game/SyncStereo.h` |
+| GameObject | `+0x1ED1FD0` | RIP (60 uses) | `48 8D 0D ?? ?? ?? ?? BB B9 00 00 00` | 0 | the game (the tick's first argument to its steps) | `src/game/SyncStereo.h` |
 | PoseOwner5A0515 | `+0x5A0675` | Direct | `48 8B CB E8 ?? ?? ?? ?? 48 8B 9B F0 06 00 00` | 0 | SetPose return: unknown owner | `docs/SIGNATURES.md` |
 | PoseOwnerExtraViews | `+0x642CF0` | Direct | `E8 ?? ?? ?? ?? 48 8B 97 B8 00 00 00` | 5 | SetPose return: the loop that poses extra views (seen live) | `docs/SIGNATURES.md` |
 | PoseOwnerA3332D | `+0xA3381D` | Direct | `F3 0F 10 4F 20 48 8B CB E8 ?? ?? ?? ??` | 0 | SetPose return: scripted camera, unknown | `docs/SIGNATURES.md` |

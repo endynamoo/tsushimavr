@@ -41,6 +41,7 @@ add_library(tsushimavr SHARED
     src/game/InfiniteResolveGame.cpp
     src/game/KageKubiGame.cpp
     src/game/SmokeAtPointGame.cpp
+    src/game/SyncStereoGame.cpp
     src/game/Standoff.cpp
     src/game/MoreAttackers.cpp
     src/game/WaveTrace.cpp
@@ -749,6 +750,20 @@ add_executable(kage_kubi_selftest tests/kage_kubi_selftest.cpp)
 target_include_directories(kage_kubi_selftest PRIVATE src)
 target_compile_options(kage_kubi_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(kage_kubi_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for native stereo by rendering twice per tick (src/game/SyncStereo.h,
+# docs/NATIVE-STEREO.md part B; header only): the switch's words, every place's bytes on a made
+# image and on the game's exe when it is there, and the camera math (slot 43's product, the
+# right eye's offset folded at the left's origin, each eye's off-axis projection). Run:
+#   build\bin\sync_stereo_selftest.exe
+add_executable(sync_stereo_selftest tests/sync_stereo_selftest.cpp)
+target_include_directories(sync_stereo_selftest PRIVATE src)
+target_compile_options(sync_stereo_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(sync_stereo_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

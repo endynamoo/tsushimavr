@@ -136,6 +136,7 @@
 #include "game/SteadyRender.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
+#include "game/SyncStereoGame.h"
 #include "platform/CallSiteState.h"
 #include "platform/PatternScan.h"
 #include "xr/HeadTracking.h"
@@ -17969,6 +17970,9 @@ void Start(const std::wstring& moduleDir) {
     // Optional (MushinLayers.h): the systems' time steps that keep real time in Mushin's focus.
     // Each site's bytes are checked; they do nothing outside the focus.
     mushin::InstallLayers(reinterpret_cast<uintptr_t>(base));
+    // Optional (SyncStereo.h): native stereo's probe and second render, only with a word in
+    // native_stereo.txt at start; every place checked by its bytes first.
+    syncstereo::Install(reinterpret_cast<uintptr_t>(base), g_dir);
     // Optional (ViewNear.h): the near plane of the mod's views.
     if (std::memcmp(base + viewnear::kSetNearOffset, viewnear::kSetNearBytes,
                     sizeof(viewnear::kSetNearBytes)) == 0) {
@@ -18195,6 +18199,10 @@ int QuickFireChoice(int want) {
 
 uint64_t GadgetLaunchFound() {
     return g_gadgetLaunchFound.load(std::memory_order_acquire);
+}
+
+int RenderedEye() {
+    return g_cameraEye.load(std::memory_order_relaxed);
 }
 
 capture::RenderedView RenderedViewFor(uint64_t presentFrame) {

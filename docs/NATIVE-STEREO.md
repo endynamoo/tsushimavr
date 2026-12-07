@@ -1,5 +1,9 @@
 # Native (synchronous) stereo: research, the chosen path, and the first step
 
+Two ways, one switch file: **part A** (sections 1-7) makes both eyes from one rendered view and
+its depth; **part B** (2026-12-06, after section 7) renders both eyes in one game tick, the
+engine running its render half twice. Part B's places are all checked in our exe.
+
 Written 2026-12-03; brought onto main 2026-12-05 (branch `feat/depth-stereo`, section 4b).
 Nothing here has been run in the game or the headset yet. Tags as in
 RE-NOTES: **[static]** read in code or the exe, **[live]/[screen]** measured before (cited),
@@ -85,6 +89,8 @@ What each variant would take:
 - **Replay the command lists** with the other eye's camera: GPU-driven indirect draws and
   culling depend on the camera, the constants live in GPU buffers the game writes; the CP
   plan's verdict, "do not pretend D3D12 command replay is equivalent", holds here.
+
+(2026-12-06: the "render twice per tick" variant is now mapped and started: part B.)
 
 Verdict: **not the first step.** Keep a timeboxed RE task (who reads `VIEW_SPLIT_SCREEN`, how
 the `+0x642BEB` views are submitted) in parallel.
@@ -326,6 +332,156 @@ and send the log and `dred.txt`.
 - Things without depth too wrong: keep AER for those scenes, or blend toward ipd 0 for
   translucent-heavy views.
 - In parallel, the timeboxed RE for a real second view (3a).
+
+# Part B: both eyes rendered in one tick (2026-12-06)
+
+The owner (2026-12-06): "Start implementing native stereo, we need to find both eye camera
+addresses." This part is the "render twice per tick" variant of section 3a, which section 3
+had left as unknown RE. It is built in a clean room: the only source about another mod's
+approach is a facts-only specification written by a separate reviewer (addresses, layouts, call
+order and pitfalls, no code). **Every address here was checked again in our own exe** (build
+v1053.9.1110.1020, static disassembly only; the game was not run), and is checked by its bytes
+again when the mod starts. Tags as above; **[spec]** marks a claim taken from the specification
+and not yet checked by us.
+
+## B1. The idea
+
+The game's tick (`+0x4C47E0`) simulates the world once, then renders it once, and ends the
+render with the CPU frame's end (`+0x577980`). Right after that call returns, the render half
+of the tick can be called a second time, with the game's clock frozen and the camera set for
+the other eye. Both eyes then come from the same moment (no AER), at the headset's rate (one
+tick per pair, not two), each with the game's full renderer (lighting, shadows, fog, TAA). The
+cost is a second full render (GPU roughly doubles, plus 5-7 ms of CPU [spec]). It does not use
+depth reprojection (part A) at all; the two can share `native_stereo.txt` but not run together.
+
+## B2. Verified places (build v1053.9.1110.1020) [static]
+
+All of these are in `tools/signature_targets.txt` (18 new targets, each with a unique signature
+in `src/core/Signatures.h`), in `src/game/SyncStereo.h` with the bytes the mod checks, and in
+`tests/sync_stereo_selftest.cpp`, which checks them in the exe when it is there.
+
+| Place | RVA | What our disassembly shows |
+|---|---|---|
+| Main camera pointer | `+0x1EF09D0` | (known) the main `View`; its class `+0x1155820` |
+| Second camera class | `+0x1195E28` | its vtable slot 43 is the same function as the first class's |
+| **Camera slot 43** ("frustum update") | `+0x808180` | vtable slot 43 of both classes. Reads the world matrix `+0x140` (rows forward F, left L, up U) and the projection `+0x200`..`+0x23F`, builds a rotation-only view (columns: right = -L, up = U, forward = F), multiplies it by the projection (row vectors), puts the position `+0x170` (w = 1) at `[rsp+0x20]` and the product at `[rsp+0x30]`, and calls the next function at `+0x80834E` (returns to `+0x808353`) |
+| **Set view-projection and frustum** | `+0x807010` | `(camera, origin[4], relative VP[16])`: origin to `+0x550`, VP to `+0x430`..`+0x46F`, its inverse to `+0x4B0`, the absolute VP to `+0x240`..`+0x27F`, culling planes from `+0x4F0` (through `+0x804040`) |
+| World update | `+0x808660` | writes `+0x140`..`+0x17F` from the pose, copies it to `+0x850`..`+0x88F`, then calls slot 43 (`call [rax+0x158]`). Our RE-NOTES had `+0x8081F0` here: that is the June build's place, now corrected |
+| **Temporal update** | `+0x809360` | first tests the cut word `+0x7D8`; with a cut, previous := current. Then saves the window `+0x694`, sets it to identity and calls slots 42 and 43 (`[rax+0x150]`, `[rax+0x158]`), then restores it and calls them again |
+| **Store previous** | `+0x808A40` | `+0x140` block to `+0x1C0`, `+0x100` block to `+0x180`, `+0x430` to `+0x380`, `+0x470` to `+0x3C0`, `+0x550` to `+0x560`, `+0x670` to `+0x674`. (The `+0x3C0` block, the previous unjittered VP, is not in the spec.) |
+| Rebuild projection | `+0x8083A0` | (known) P00 = 1/tanH (`+0x680`), P11 = 1/tanV (`+0x684`), row 2 = (0, 0, -n/(f-n), 1), row 3 = (0, 0, nf/(f-n), 0), then times the window's matrix |
+| Window to matrix | `+0x804E50` | rect (x0, y0, x1, y1) to scale 2/(x1-x0), 2/(y1-y0) and offset -(x0+x1)/(x1-x0), -(y0+y1)/(y1-y0) in row 3, so the offset lands in P20/P21 (with P23 = +1): that is where the TAA jitter is. RE-NOTES had `+0x8049E0`: the June place, corrected |
+| Set cut | `+0x806D80` | `(camera, value)`; 0 clears the cut word `+0x7D8` and the cut byte `+0x7DC` |
+| **Game tick** | `+0x4C47E0` | first adds 1 to the frame counter `+0x1A06750` |
+| Frame begin | `+0x577A80` | called by the tick at `+0x4C49B7` with the render frame `+0x149F3F0` and 3; returns to `+0x4C49BC` |
+| **Frame end** | `+0x577980` | called by the tick at `+0x4C507C` with the same render frame; **returns to `+0x4C5081`**, the hook's place (9 bytes, `xor edx, edx; lea rcx, game`, nothing jumps into them) |
+| World mode | `+0x5A05B0` | `movzx eax, byte [rcx+0x80F09]; ret`, called on the game `+0x1ED1FD0` just before frame end; 2 and up is a 3D world |
+
+The camera's fields used, all confirmed by the code above: `+0x140` world matrix, `+0x170` its
+position, `+0x180`..`+0x1FF` previous pose and world, `+0x200` projection (P20/P21 the window
+offset), `+0x240` absolute VP, `+0x380` previous relative VP, `+0x430` relative VP, `+0x470`
+unjittered relative VP, `+0x4B0` inverse VP, `+0x550` origin, `+0x560` previous origin,
+`+0x664`/`+0x668` near/far, `+0x670` vertical FOV, `+0x674` previous FOV, `+0x67C` aspect,
+`+0x680`/`+0x684` tanH/tanV, `+0x694` window, `+0x7D8` cut word, `+0x7DC` cut byte, `+0x850`
+culling copy of `+0x140`.
+
+The tick's render half, as our disassembly lists it (the spec's step list matched every call
+and argument we read): after frame begin and the simulation, a block at `+0x4C4BDE` or
+`+0x4C4CA0` (the second when `bl` is 0 and the clock's `+0x149EE18` is not 0), then from
+`+0x4C4D11` 50-odd calls on fixed globals ending in the world's mode check, frame end, and a
+tail (`+0x59F850(game, 0)`, a stack of AA scopes, `+0x605C30`, `+0x7C7DF0(+0x34D5FA0)`, ...).
+`+0x3A3F40`, called often in between, is an empty function (`ret 0`). Whether
+`+0x149EE18` is non-zero decides `+0x59C870` (store previous's caller) and the `+0x59E160`
+calls with 4, 8, 0x10 and 0x20.
+
+Spec addresses that did not check out: none. The three "inferred" ones (world update `+0x808660`,
+set cut `+0x806D80`, window matrix `+0x804E50`) are right. Our own `+0x8081F0` and `+0x8049E0`
+were June values (now fixed in RE-NOTES).
+
+## B3. The eyes
+
+How each eye's camera is made (`src/game/SyncStereo.h`, tested in `sync_stereo_selftest`):
+
+- **One camera object, posed twice.** The left render keeps today's camera path (View::SetPose
+  with the left eye, as the matched pairs do). For the right render the camera is **not** moved:
+  the renderer works relative to the camera's origin (`+0x550`), and what the first render's
+  simulation half gathered is relative to that origin [spec]. So the right render keeps the left
+  eye's origin, and the eye's offset d = right - left is folded into the relative VP as a
+  translation: VP' = T(-d) VP (row 3 minus d . rows 0-2). The origin plus VP' is exactly the
+  right eye (`FoldOffset`, checked to 1e-4 on four points). The place to do it is the entry of
+  `+0x807010` when it is called from slot 43 (return address `+0x808353`) on the main camera
+  during the right render: the VP is slot 43's own stack copy, passed in `r8`.
+- **Projection**: each eye's off-axis frustum from the runtime's four angles, P00 = 2/(r-l),
+  P11 = 2/(u-d), P20 = -s(r+l)/(r-l) plus the game's own P20 (its jitter), P21 likewise, the
+  depth rows kept, refused unless |P23| = 1 (`EyeProjection`). Not used by the first gate: the
+  game's symmetric frustum, widened to cover both eyes as today (`OnRebuildProjection`), is
+  declared to OpenXR as it is.
+- **Culling** reads `+0x850` (the game's matrix) and tanH/tanV; with the left eye there and
+  the union of both eyes' tangents (as today), the right eye is 6.4 cm off: fine for a start.
+
+## B4. Phase 1: the probe (built)
+
+`native_stereo.txt` with the word `probe` (a line of its own) at game start:
+
+- `src/game/SyncStereoGame.cpp` checks every place of B2 by its bytes (at its place, else by its
+  generated signature), logs each `found at its place` / `found by its signature` / `NOT
+  found`, the links between them, and what the code says (frame counter, render frame, the
+  game, the world's mode byte). Anything missing: no hooks at all, the game as before.
+- Four read-only mid hooks: where frame end returns into the tick (`+0x4C5081`), and the first
+  instruction of slot 43, the temporal update and store previous (each only counts the calls on
+  the main camera).
+- Per frame (the first 300 after start or after each edit of the file; `probe_frames=N`,
+  `probe_every=N`), in a 3D world, two lines: the camera as the first render left it
+  (`slot43 xN temporal xN store-prev xN cut`, position and forward, `+0x550` and how far it
+  moved since the previous frame, `+0x850`, P00 P11 P20 P21 P22 P32 P23, tanH tanV FOV aspect
+  near, the window rect, and `+0x430 vs slot 43's product`: the largest difference between
+  the stored VP and the one recomputed from `+0x140` and `+0x200`); then the eyes (the AER eye
+  drawn, half the eye distance, both eye positions and d, each eye's tangents and off-axis
+  P00 P11 P20 P21, the union tangents, and `fold`: the fold's error on a point 5 m ahead).
+- Every 10 s: `sync stereo: probe 10 s: ...` (frame ends, frames outside a 3D world, the range
+  of calls per frame, cuts, the worst `+0x430` difference).
+- The depth reprojection (part A) stays off with a file that has only the word (no depth hooks,
+  no warp pipeline): `render/MainDepth.cpp` checks `syncstereo::SyncOnly`.
+
+What the probe answers before phase 2 writes anything: that the hook runs once per tick (frame
+ends = ticks), how many times slot 43 runs on the main camera per tick (the spec says 5-6), that
+the temporal update and store previous run once each, that the window carries the jitter (rect
+off identity, P20/P21 small and changing), that `+0x430` is exactly slot 43's product (error near
+1e-6: our reading of slot 43 is right, so the fold will be), and that `+0x550` is `+0x170`.
+
+### Test (for the owner; nothing changes on screen)
+
+1. `native_stereo.txt` in the game folder with one line: `probe`. Start from the launcher, load
+   a save, walk 20 s outdoors, turn, ride a few seconds.
+2. The log must have: 12 `sync stereo: ... found at its place` lines, `links: ... yes` six
+   times, `camera vtables ... are slot 43 (found)`, `sync stereo: hooked (...)`, then
+   `probe frame N:` and `probe frame N eyes:` lines with consecutive N, and `+0x430 vs slot 43's
+   product` near 1e-6, then `probe window done`, then a `probe 10 s:` line every 10 s.
+3. Any `NOT found` or `NOT installed`: send the log; the game ran as before.
+
+## B5. Phase 2: the second render (`on`)
+
+See B6 for what is built; the plan in the order the spec found mattered, in our words:
+
+1. **First gate**: in a 3D world, after frame end returns, freeze the clock, run frame begin and
+   the render half again with the SAME camera; success is an unchanged picture, two presents per
+   tick, no hang for 10 minutes. Abort the second render (keep the first) when the job
+   scheduler still has jobs, or a check fails.
+2. **Between the eyes**: rewind the history stamps that equal the frame counter to counter - 1
+   (AA object `+0x338AF90` +0x1C008/+0x1C00C/+0x1C010, `+0x14AD820`, `+0x33C8CEC`,
+   `+0x3503698` [spec]); run the three tail calls; restore the values the first render used up
+   (view constants `+0x34B73D0` +0x2E8/+0x3270/+0x3318, `+0x1EF1370`, `+0x1EF13B0` [spec]).
+3. **Not shared**: the right render's own instance streams (AA object +0x1D4B0, 24 pointers by
+   parity) and shadow/light buffers (`+0x33C8010`), or a wait for the left eye's GPU work; the
+   grass buffers' release (`+0x79ACD0` at the end of frame end) deferred to the right render's
+   frame end; the particle step `+0x74E5F0` left out; the cut word mirrored; object fades
+   replayed, not advanced [spec].
+4. **The right eye**: the fold of B3 at `+0x807010`; the image recorded as the pair's right eye
+   for the headset (today's matched-pair path in `CameraProbe.cpp`/`HeadTracking.cpp`).
+5. **Per-eye history**: previous-camera fields banked per eye at store previous and put back
+   before the temporal update; per-eye TAA, shadow-mask, fog and screen-effect histories;
+   per-eye CPU occlusion. Then the right eye's sky query, fog rays and particle light planes.
+6. **Size and pace**: the headset's per-eye size, the game capped to the headset's rate.
 
 ## Sources
 
