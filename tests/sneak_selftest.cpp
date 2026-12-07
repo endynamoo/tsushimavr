@@ -63,17 +63,25 @@ void TestSettings() {
     Check("settings: clamped", w.bodyDrop == 80.0f && w.notice == 0.1f);
 }
 
-// One step of the keeper; `since` is the time since the last button (s).
+// One step of the keeper; `since` is the time since the last button (s), `sinceB` since the
+// last B (the crouch toggle).
 Why Step(Keeper& k, const Settings& s, bool crouched, float drop, float since = 9.0f,
-         bool fight = false, bool known = true) {
+         bool fight = false, bool known = true, float sinceB = 1e9f) {
     Input in;
     in.known = known;
     in.crouched = crouched;
     in.drop = drop;
     in.fight = fight;
     in.sinceButton = since;
+    in.sinceCrouchButton = sinceB;
     in.dt = kDt;
     return k.Update(s, in);
+}
+
+// The player presses B and the crouch is read 0.3 s later; then it holds for `seconds`.
+void PressBAndCrouch(Keeper& k, const Settings& s, float seconds) {
+    Step(k, s, true, 0.0f, 0.3f, false, true, 0.3f);
+    for (float t = 0.0f; t < seconds; t += kDt) Step(k, s, true, 0.0f, 0.3f + t, false, true, 0.3f + t);
 }
 
 Why RunKeeper(Keeper& k, const Settings& s, float seconds, bool crouched, float drop,
@@ -125,33 +133,111 @@ void TestBody() {
 void TestRestore() {
     const Settings s;
     Keeper k;
-    RunKeeper(k, s, 2.0f, true, 0.0f);
+    PressBAndCrouch(k, s, 2.0f);
+    Check("restore: B's crouch began with B", k.byButton());
     Check("restore: a crouch that ends with no button is put back",
           RunKeeper(k, s, 0.5f, false, 0.0f) == Why::Restore);
     Check("restore: once", RunKeeper(k, s, 2.0f, false, 0.0f) == Why::None);
 
     Keeper b;
-    RunKeeper(b, s, 2.0f, true, 0.0f);
+    PressBAndCrouch(b, s, 2.0f);
     Step(b, s, false, 0.0f, 0.1f);  // a button stood him up
     Check("restore: not after a button", RunKeeper(b, s, 3.0f, false, 0.0f, 9.0f) == Why::None);
 
+    // Bout 218: a crouch read with no B before it is his pose, not the toggle.
+    Keeper noB;
+    RunKeeper(noB, s, 2.0f, true, 0.0f);
+    Check("restore: a crouch no B began is not put back",
+          !noB.byButton() && RunKeeper(noB, s, 2.0f, false, 0.0f) == Why::None);
+    Keeper lateB;
+    Step(lateB, s, true, 0.0f, 2.5f, false, true, 2.5f);  // the last B 2.5 s before
+    RunKeeper(lateB, s, 2.0f, true, 0.0f);
+    Check("restore: nor one read 2.5 s after a B (bout 218, after he died)",
+          RunKeeper(lateB, s, 2.0f, false, 0.0f) == Why::None);
+
     Keeper fight;
-    RunKeeper(fight, s, 2.0f, true, 0.0f);
+    PressBAndCrouch(fight, s, 2.0f);
     Check("restore: never in a fight (B is the dodge)",
           RunKeeper(fight, s, 2.0f, false, 0.0f, 9.0f, true) == Why::None);
     Check("restore: nor after it", RunKeeper(fight, s, 2.0f, false, 0.0f) == Why::None);
     Check("body: never in a fight", RunKeeper(fight, s, 2.0f, false, 40.0f, 9.0f, true) == Why::None);
 
     Keeper scene;
-    RunKeeper(scene, s, 2.0f, true, 0.0f);
+    PressBAndCrouch(scene, s, 2.0f);
     for (int i = 0; i < 60; ++i) Step(scene, s, false, 0.0f, 9.0f, false, false);  // a scene
     Check("restore: not after a scene stood him up", RunKeeper(scene, s, 2.0f, false, 0.0f) == Why::None);
 
     Settings off;
     off.keep = false;
     Keeper none;
-    RunKeeper(none, off, 2.0f, true, 0.0f);
+    PressBAndCrouch(none, off, 2.0f);
     Check("restore: keep = 0 does nothing", RunKeeper(none, off, 2.0f, false, 0.0f) == Why::None);
+}
+
+// The crouch sense and the keeper together, as KeepCrouch runs them, on his hips over his root.
+struct Run218 {
+    CrouchSense sense;
+    Keeper keeper;
+    Settings settings;
+    float sinceButton = 9.0f;  // L3, B, ...
+    float sinceB = 1e9f;
+    int presses = 0;
+    bool sawCrouch = false;
+
+    void Hips(float hips, float seconds) {
+        for (float t = 0.0f; t < seconds; t += kDt) {
+            const bool crouched = sense.Update(hips, true, kDt);
+            sawCrouch = sawCrouch || crouched;
+            Input in;
+            in.known = sense.known();
+            in.crouched = crouched;
+            in.sinceButton = sinceButton;
+            in.sinceCrouchButton = sinceB;
+            in.dt = kDt;
+            if (keeper.Update(settings, in) != Why::None) {
+                ++presses;
+                sinceButton = 0.0f;  // the keeper's B reaches the pad
+                sinceB = 0.0f;
+            }
+            sinceButton += kDt;
+            sinceB += kDt;
+        }
+    }
+};
+
+// Bout 218, 2026-12-06: "I was trying to walk and it looked like Jin started dodging or crouching
+// and sliding." The log's own numbers, 20:27:17 to 20:27:29.
+void TestBout218() {
+    Run218 r;
+    r.Hips(96.0f, 1.0f);  // standing
+    // Walking with the katana drawn: his hips at 81 to 83 (the anchor's 82 line flipped 110
+    // times); between the sense's two lines, so no crouch.
+    for (int i = 0; i < 300; ++i) r.Hips(81.0f + static_cast<float>(i % 3), kDt);
+    Check("bout 218: the katana walk at 81 to 83 is no crouch", !r.sawCrouch && r.presses == 0);
+    // L3 (the sprint) at 20:27:26.2: his hips dip to 79 then 73 for 1.95 s at 581 cm/s, then
+    // rise to 87 to 96 (28.3), 2.1 s after the click.
+    r.sinceButton = 0.0f;
+    r.Hips(79.0f, 0.2f);
+    r.Hips(73.0f, 1.75f);
+    Check("bout 218: the sprint's dip reads as a crouch (the misread)", r.sense.crouched());
+    r.Hips(87.0f, 0.3f);
+    r.Hips(96.0f, 1.5f);
+    // Before: "his crouch ended with no button: put back" at 28.585, and a crouch at a run.
+    Check("bout 218: no B when the sprint's dip ends", r.presses == 0,
+          static_cast<float>(r.presses));
+    // A landing (20:27:59.6, hips 57 for 0.37 s) with no B either.
+    r.Hips(57.0f, 0.37f);
+    r.Hips(96.0f, 1.5f);
+    Check("bout 218: no B after a landing", r.presses == 0, static_cast<float>(r.presses));
+    // The game's crouch of the player's B (read 0.15 s later, hips 66 to 70), stood up by
+    // nothing the player pressed: still put back.
+    r.sinceButton = 0.0f;
+    r.sinceB = 0.0f;
+    r.Hips(96.0f, 0.15f);
+    r.Hips(68.0f, 5.0f);
+    r.Hips(95.0f, 1.0f);
+    Check("bout 218: a crouch of B's that ends with no button is still put back",
+          r.presses == 1, static_cast<float>(r.presses));
 }
 
 void TestGiveUp() {
@@ -202,6 +288,7 @@ int main() {
     TestSettings();
     TestBody();
     TestRestore();
+    TestBout218();
     TestGiveUp();
     TestNotice();
     std::printf("sneak: self-test %s checks=%d failures=%d\n", g_failures ? "FAILED" : "PASSED",

@@ -197,6 +197,7 @@ namespace {
 std::atomic<uint64_t> g_pressAUntil{0};
 std::atomic<uint64_t> g_pressBUntil{0};
 std::atomic<uint64_t> g_standButton{0};  // LastStandButton
+std::atomic<uint64_t> g_crouchButton{0};  // LastCrouchButton
 std::atomic<uint64_t> g_pressStartUntil{0};
 std::atomic<uint64_t> g_holdLbUntil{0};
 std::atomic<uint64_t> g_pressXUntil{0};
@@ -509,7 +510,10 @@ void Update(const GamepadState& state) {
     }
     static GamepadState previous{};
     if (effective.a && !previous.a) Log("input: A pressed");
-    if (effective.b && !previous.b) Log("input: B pressed");
+    if (effective.b && !previous.b) {
+        Log("input: B pressed");
+        g_crouchButton.store(GetTickCount64(), std::memory_order_relaxed);
+    }
     if ((effective.b && !previous.b) || (effective.leftShoulder && !previous.leftShoulder)) {
         g_guardPress.store(GetTickCount64(), std::memory_order_relaxed);
         g_guardWasB.store(effective.b && !previous.b, std::memory_order_relaxed);
@@ -603,6 +607,7 @@ void PulseAttack() {
 
 unsigned long long LastGuardPress() { return g_guardPress.load(std::memory_order_relaxed); }
 unsigned long long LastStandButton() { return g_standButton.load(std::memory_order_relaxed); }
+unsigned long long LastCrouchButton() { return g_crouchButton.load(std::memory_order_relaxed); }
 unsigned long long LastDpadDownPress() { return g_dpadDownPress.load(std::memory_order_relaxed); }
 bool LastGuardWasDodge() { return g_guardWasB.load(std::memory_order_relaxed); }
 
