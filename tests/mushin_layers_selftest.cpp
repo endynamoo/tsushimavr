@@ -532,7 +532,9 @@ void TestTurnBleeds() {
     const float full = m.factor();
     Check("bleed: straight builds it full", full > 1.79f);
     float a = 0.0f;
-    for (int i = 0; i < 72; ++i) {  // a steady 45 deg/s curve for one second
+    // A steady 45 deg/s curve for one second, and the kTurnWindow its smoothed rate takes to
+    // show (2026-12-06: the rate is smoothed so that a run's sway is no turn).
+    for (int i = 0; i < 72 + static_cast<int>(72 * kTurnWindow); ++i) {
         a += 45.0f * dt / 57.2957795f;
         const float step[2] = {500.0f * dt * std::cos(a), 500.0f * dt * std::sin(a)};
         m.Update(step, dt, true, 1.8f, 3.0f);
@@ -546,8 +548,53 @@ void TestTurnBleeds() {
     Check("bleed: a tight turn loses it all", m.factor() < 1.01f);
 }
 
+
+// The owner, 2026-12-06: "Mushin still has too much jank, check log. For all jank." Bout 223: a
+// straight run's sway read as turns every other update ("dropping (he turned)" 209 times in
+// 12 s, the dilation x15 -> x14 -> x15 in 33 ms). The sway is no turn; a held curve still is.
+void TestSwayIsNoTurn() {
+    using namespace tsv::mushinlayers;
+    const float dt = 1.0f / 120.0f;
+    Momentum m;
+    int flips = 0;
+    Ramp last = Ramp::Off;
+    float lowAfterFull = 9.0f;
+    bool full = false;
+    float side = 0.0f;
+    for (int i = 0; i < 120 * 5; ++i) {
+        // 1379 cm/s (bout 223 21:27:05), his gait swaying him 3 cm either side at 3 Hz, and the
+        // way jittering 0.4 degrees either side each update (the unsigned rate flipped the ramp
+        // over 100 times in these 5 s).
+        const float nowSide = 3.0f * std::sin(2.0f * 3.14159265f * 3.0f * i * dt);
+        const float lateral = nowSide - side;
+        side = nowSide;
+        const float a = (i % 2 ? 0.4f : -0.4f) / 57.2957795f;
+        const float fwd = 1379.0f * dt;
+        const float step[2] = {fwd * std::cos(a) - lateral * std::sin(a),
+                               fwd * std::sin(a) + lateral * std::cos(a)};
+        const float f = m.Update(step, dt, true, 1.8f, 3.0f);
+        if (m.ramp() == Ramp::Dropping && last != Ramp::Dropping) ++flips;
+        last = m.ramp();
+        if (f > 1.799f) full = true;
+        if (full) lowAfterFull = std::fmin(lowAfterFull, f);
+    }
+    Check("sway: a straight run builds to full", full);
+    Check("sway: never read as a turn", flips == 0);
+    Check("sway: and stays full", lowAfterFull > 1.79f);
+    // A curve of 25 deg/s held (bout 223 21:26:58: the stick 63 to 76 degrees aside) bleeds it.
+    float a = 0.0f;
+    for (int i = 0; i < 120; ++i) {
+        a += 25.0f * dt / 57.2957795f;
+        const float sway = (i % 2 ? 0.4f : -0.4f) / 57.2957795f;
+        const float step[2] = {600.0f * dt * std::cos(a + sway), 600.0f * dt * std::sin(a + sway)};
+        m.Update(step, dt, true, 1.8f, 3.0f);
+    }
+    Check("sway: a held curve still bleeds", m.factor() < 1.75f && std::fabs(m.turn()) > 15.0f);
+}
+
 int main() {
     TestTurnBleeds();
+    TestSwayIsNoTurn();
     TestDefaults();
     TestParse();
     TestFactor();

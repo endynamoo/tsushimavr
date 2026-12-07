@@ -430,6 +430,17 @@ inline constexpr float kTurnBleedAll = 90.0f;   // deg/s: turning this fast lose
 inline constexpr float kMomentumDrop = 0.3f;    // s, from full back to 1
 inline constexpr float kMoveWindow = 0.1f;      // s, the speed's and the way's window
 inline constexpr float kHeadingWindow = 0.6f;   // s, the heading he keeps
+// The turn rate, smoothed with its sign (the owner, 2026-12-06: "Mushin still has too much
+// jank, check log. For all jank."). It was the angle between two updates' ways, unsigned: a
+// run's sway of a few tenths of a degree an update reads 20 to 40 deg/s at 90 to 120 updates a
+// second, so on a straight run at full speed the ramp went Dropping and Building every other
+// update (bout 223 21:26:58 to 21:27:10: 209 "dropping (he turned)" lines and 85 "FULL" in
+// 12 s), his dilation flicked x15 -> x14 -> x15 -> x14 in 33 ms (21:27:00.741 to .774), and
+// in a real curve (21:26:58 to 21:27:01, the stick 63 to 76 degrees aside) it still rose x1.06
+// to x1.49 on the updates the noise read under kTurnBleedFrom. Signed and smoothed, a sway
+// (his gait's, about 3 Hz, and each update's jitter) cancels out and a held turn reads its own
+// rate.
+inline constexpr float kTurnWindow = 0.15f;     // s, the signed turn rate's smoothing
 
 enum class Ramp : uint8_t { Off, Building, Holding, Dropping };
 
@@ -459,14 +470,16 @@ public:
         const float hl = std::sqrt(heading_[0] * heading_[0] + heading_[1] * heading_[1]);
         const float along =
             hl > 1e-3f ? (way[0] * heading_[0] + way[1] * heading_[1]) / hl : 1.0f;
-        // How fast his way turns (deg/s), from the last update's way (the owner, bout 212: any
-        // turn loses momentum; only running straight raises it).
-        float turnRate = 0.0f;
+        // How fast his way turns (deg/s), from the last update's way, signed and smoothed over
+        // kTurnWindow (the owner, bout 212: any turn loses momentum; only running straight
+        // raises it; 2026-12-06: a run's sway is no turn).
         if (len > 1e-3f && (prevWay_[0] != 0.0f || prevWay_[1] != 0.0f)) {
-            float c = way[0] * prevWay_[0] + way[1] * prevWay_[1];
-            c = c > 1.0f ? 1.0f : (c < -1.0f ? -1.0f : c);
-            turnRate = std::acos(c) * 57.2957795f / dt;
+            const float cross = prevWay_[0] * way[1] - prevWay_[1] * way[0];
+            const float dot = prevWay_[0] * way[0] + prevWay_[1] * way[1];
+            const float now = std::atan2(cross, dot) * 57.2957795f / dt;
+            turn_ += (now - turn_) * (1.0f - std::exp(-dt / kTurnWindow));
         }
+        const float turnRate = std::fabs(turn_);
         if (len > 1e-3f) {
             prevWay_[0] = way[0];
             prevWay_[1] = way[1];
@@ -511,12 +524,13 @@ public:
         sum_[0] = sum_[1] = 0.0f;
         heading_[0] = heading_[1] = 0.0f;
         prevWay_[0] = prevWay_[1] = 0.0f;
-        time_ = speed_ = 0.0f;
+        time_ = speed_ = turn_ = 0.0f;
         ramp_ = Ramp::Off;
     }
 
     float factor() const { return factor_; }
     float speed() const { return speed_; }  // cm/s, real, over kMoveWindow
+    float turn() const { return turn_; }    // deg/s, signed, over kTurnWindow
     float advanced() const { return t_; }   // s of steady advance it holds
     Ramp ramp() const { return ramp_; }
 
@@ -528,6 +542,7 @@ private:
     float prevWay_[2] = {};
     float time_ = 0.0f;
     float speed_ = 0.0f;
+    float turn_ = 0.0f;
     Ramp ramp_ = Ramp::Off;
 };
 

@@ -633,6 +633,14 @@ off`: none. Log: `Mushin: momentum: building (Jin advancing at N cm/s)`, `Mushin
 x10.00 -> x11.00 (momentum x1.1)`, `Mushin: momentum: FULL x1.80 after 3.0 s of advance`,
 `Mushin: momentum: dropping from x1.80 (he stopped|he turned)`.
 
+**A sway is no turn (after bout 223, UNTESTED IN GAME).** The turn that bleeds the momentum was
+the unsigned angle between two updates' ways, so a run's sway (his gait, each update's jitter)
+read 20 to 40 deg/s: on a straight run at full speed the ramp went dropping and building every
+other update (bout 223: 209 `dropping (he turned)` and 85 `FULL` lines in 12 s, the dilation
+x15 -> x14 -> x15 -> x14 in 33 ms at 21:27:00.741), and in a real curve it still rose. The rate
+is now signed and smoothed over 0.15 s (`MushinLayers.h kTurnWindow`): a sway cancels out, a
+held turn bleeds as before. In the headset: one `dropping` line per real turn or stop.
+
 ### Two paths: each step judged dilated or slowed (bouts 211 to 213; replaced after bout 223, below)
 
 With the same x10 dilation on Jin, the game's steps for him were already at real speed in bout
