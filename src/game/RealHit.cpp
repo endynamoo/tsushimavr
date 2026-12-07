@@ -3926,7 +3926,10 @@ dismember::Blow BlowOf(const Hit& hit, bool thrust, float speed, bool killed, fl
         b.at[k] = hit.at[k];
         b.move[k] = hit.speed[k];
         b.blade[k] = t[k] - h[k];
+        b.hilt[k] = h[k];
     }
+    b.weapon = hit.weapon;
+    b.otherBlade = g_trackTanto || g_secondTrack;
     damagepower::Swing swung;
     swung.speed = speed;
     swung.height = b.height;

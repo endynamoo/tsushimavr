@@ -109,7 +109,7 @@ Cut Chest() {
     return c;
 }
 
-// Bout 227: no gash spots on his head or face.
+// Bout 227: his head and face keep the game's own amount. Bout 229: a normal gash there, not none.
 void TestFace() {
     Check("face: 140 by default, settable", Config{}.face == 140.0f && Parse("face 150").face == 150.0f &&
                                                 Parse("face 0").face == 0.0f);
@@ -117,19 +117,88 @@ void TestFace() {
     const float z[4] = {110.0f, 150.0f, 139.0f, 175.0f};
     for (int i = 0; i < 4; ++i) {
         spots[i].at[2] = 1000.0f + z[i];
-        spots[i].amount = static_cast<float>(i);
+        spots[i].amount = 2.5f;
+        spots[i].limit = 0.6f;
+        spots[i].radius = 2.0f;
     }
-    const int kept = KeepOffFace(spots, 4, 1000.0f, 140.0f);
-    Check("face: the spots on his head left out, the rest kept in order",
-          kept == 2 && spots[0].amount == 0.0f && spots[1].amount == 2.0f);
+    const int calmed = CalmFace(spots, 4, 1000.0f, 140.0f, 2.5f);
+    Check("face: the spots on his head kept, at the game's own amount",
+          calmed == 2 && Near(spots[1].amount, 1.0f) && Near(spots[3].amount, 1.0f) &&
+              Near(spots[1].limit, 0.6f / 1.75f));
+    Check("face: the rest as they were", Near(spots[0].amount, 2.5f) && Near(spots[2].amount, 2.5f) &&
+                                             Near(spots[0].limit, 0.6f));
+    Check("face: every spot the same size", spots[1].radius == 2.0f && spots[0].radius == 2.0f);
+    // After blood.txt's x2.5 (amount) and its limit rule, the face spot is the game's own.
+    Check("face: blood.txt then gives the plain amount back",
+          Near(spots[1].amount * 2.5f, 2.5f / 2.5f * 2.5f) &&
+              Near(spots[1].limit * (0.5f * 2.5f + 0.5f), 0.6f));
     Spot all[2];
     all[0].at[2] = 170.0f;
     all[1].at[2] = 180.0f;
-    Check("face: 0 keeps all", KeepOffFace(all, 2, 0.0f, 0.0f) == 2);
-    Check("face: no feet keeps all", KeepOffFace(all, 2, std::nanf(""), 140.0f) == 2);
+    all[0].amount = all[1].amount = 1.0f;
+    Check("face: 0 changes none", CalmFace(all, 2, 0.0f, 0.0f, 2.5f) == 0 && all[0].amount == 1.0f);
+    Check("face: no feet changes none", CalmFace(all, 2, std::nanf(""), 140.0f, 2.5f) == 0);
+    Check("face: no factor changes none", CalmFace(all, 2, 0.0f, 140.0f, 0.0f) == 0 &&
+                                              CalmFace(all, 2, 0.0f, 140.0f, NAN) == 0);
     char text[1200];
     Check("face: described", Describe(Config{}, text, sizeof(text)) > 0 &&
-                                 std::strstr(text, "140 cm") != nullptr);
+                                 std::strstr(text, "140 cm") != nullptr &&
+                                 std::strstr(text, "katana") != nullptr);
+}
+
+// Bout 229: the katana's own blood from each real hit.
+void TestBlade() {
+    Check("katana: on by default, 0.4", Config{}.katana && Near(Config{}.katanaAmount, 0.4f));
+    Check("katana: the words", !Parse("no_katana").katana &&
+                                   Near(Parse("katana_amount 1.5").katanaAmount, 1.5f) &&
+                                   Near(Parse("katana_amount 9").katanaAmount, 0.4f));
+    BladeCut cut;
+    cut.hilt[0] = 0.0f;
+    cut.blade[2] = 100.0f;  // a blade straight up, 100 cm
+    cut.at[0] = 10.0f;
+    cut.at[2] = 60.0f;      // met 60 cm up, 10 cm off its line
+    cut.move[0] = 500.0f;
+    cut.power = 1.0f;
+    Spot s[kMostBladeSpots];
+    BladePlan p = PlanBlade(Config{}, cut, s);
+    Check("katana: a cut, 3 spots around where it met", p.count == 3 && Near(p.share, 0.6f) &&
+                                                            Near(s[1].at[2], 60.0f) &&
+                                                            Near(s[0].at[2], 54.0f) &&
+                                                            Near(s[2].at[2], 66.0f));
+    Check("katana: on the blade's line", Near(s[0].at[0], 0.0f) && Near(s[2].at[1], 0.0f) &&
+                                             s[0].at[3] == 1.0f && s[0].dir[3] == 0.0f);
+    Check("katana: its direction the motion", Near(s[1].dir[0], 1.0f));
+    Check("katana: amount and limit", s[0].amount > 0.3f && s[0].amount < 0.5f &&
+                                          Near(s[0].limit, kBladeLimit) &&
+                                          Near(s[0].radius, kBladeRadius));
+    cut.killed = true;
+    p = PlanBlade(Config{}, cut, s);
+    Check("katana: a kill, more and more blood", p.count == kMostBladeSpots &&
+                                                     s[0].amount > 0.5f &&
+                                                     Near(s[0].limit, kBladeLimit * 1.5f));
+    cut.killed = false;
+    cut.thrust = true;
+    p = PlanBlade(Config{}, cut, s);
+    Check("katana: a thrust, toward the tip", p.count == 3 && Near(s[0].at[2], 60.0f) &&
+                                                  Near(s[2].at[2], 72.0f));
+    cut.thrust = false;
+    cut.at[2] = 2.0f;
+    p = PlanBlade(Config{}, cut, s);
+    Check("katana: never on the hilt", Near(p.share, kBladeFrom) && s[0].at[2] >= kBladeFrom * 100.0f - 1e-3f);
+    cut.at[2] = 140.0f;
+    p = PlanBlade(Config{}, cut, s);
+    Check("katana: never past the tip", Near(p.share, kBladeTo) && s[2].at[2] <= kBladeTo * 100.0f + 1e-3f);
+    cut.move[0] = 0.0f;
+    cut.at[2] = 50.0f;
+    p = PlanBlade(Config{}, cut, s);
+    Check("katana: no motion: along the blade", p.count == 3 && Near(s[0].dir[2], 1.0f));
+    Check("katana: none with no_katana", PlanBlade(Parse("no_katana"), cut, s).count == 0);
+    Check("katana: none with amount 0", PlanBlade(Parse("katana_amount 0"), cut, s).count == 0);
+    BladeCut none;
+    Check("katana: none without the blade", PlanBlade(Config{}, none, s).count == 0);
+    none.blade[2] = 100.0f;
+    none.at[0] = NAN;
+    Check("katana: none without the place", PlanBlade(Config{}, none, s).count == 0);
 }
 
 void TestSpots() {
@@ -501,6 +570,7 @@ void TestGame(const std::string& path) {
 
 int main(int argc, char** argv) {
     TestFace();
+    TestBlade();
     TestParse();
     TestSpots();
     TestJudge();
