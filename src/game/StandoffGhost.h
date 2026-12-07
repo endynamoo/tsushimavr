@@ -25,14 +25,21 @@
 //     up to `chain N`); archers too; it always lands, at Mushin's damage, through his guard;
 //   - a draw-cut before the kick strikes too (it is the same strike, the time slowed from
 //     then): the kick is the focus, not a gate;
+//   - it never begins when the opponent the start picked is farther than `ghost range`
+//     (standoffs.txt, 10 m by default) or there is none: a distinct "refused" buzz and a log
+//     instead (bout 229, 17:31:05: a ghost standoff began on an enemy 21.2 m away, who walked
+//     up and hit Jin while the LB for the game was banned);
+//   - until the kick or the draw-cut, the game's own block and LB stay Jin's (struck() is
+//     false: the standoff's own rules hold only from the kick on, OwnRulesHold);
 //   - it ends when the chain is over, kGhostWaitMs after it began with no kick and no
-//     draw-cut, `cut wait` after the kick with no draw-cut, when the game's own standoff
+//     draw-cut, when the opponent's attack begins before the kick or the draw-cut (unless it
+//     began for a fight, where attacks were already coming), `cut wait` after the kick with no draw-cut, when the game's own standoff
 //     begins after all, or on Jin's death, a menu or a cutscene.
 // "noghost" in standoffs.txt turns it off (then the game's refusal is only logged, as before).
 namespace tsv::standoff {
 
 inline constexpr uint64_t kGhostAfterMs = 1000;   // D-pad up without a standoff this long
-inline constexpr uint64_t kGhostWaitMs = 10000;   // no kick or draw-cut this long: over
+inline constexpr uint64_t kGhostWaitMs = 8000;    // no kick or draw-cut this long: over
 inline constexpr float kGhostCutHand = mushin::kStrikeHand;  // cm/s: the draw-cut's wrist
 
 enum class GhostWhy : uint8_t { None, NoStart, NotAllowed, Fight };
@@ -63,6 +70,18 @@ inline GhostWhy RefusedAtStart(bool ghost, StartWhy why, const Ahead& ahead) {
     return GhostWhy::None;
 }
 
+// Why the ghost did not begin when it would have.
+enum class GhostRefuse : uint8_t { None, NoOpponent, TooFar };
+
+inline const char* GhostRefuseName(GhostRefuse r) {
+    switch (r) {
+        case GhostRefuse::None: return "none";
+        case GhostRefuse::NoOpponent: return "no opponent found in front";
+        case GhostRefuse::TooFar: return "the opponent is beyond the ghost range";
+    }
+    return "?";
+}
+
 enum class GhostStep : uint8_t { Off, Wait, Slow, Chain };
 
 inline const char* GhostStepName(GhostStep s) {
@@ -75,22 +94,24 @@ inline const char* GhostStepName(GhostStep s) {
     return "?";
 }
 
-enum class GhostEnd : uint8_t { None, NoKick, NoCut, ChainOver, GameStandoff, Aborted, Off };
+enum class GhostEnd : uint8_t { None, NoKick, NoCut, ChainOver, GameStandoff, Aborted, Off, Attacked };
 
 inline const char* GhostEndName(GhostEnd e) {
     switch (e) {
         case GhostEnd::None: return "none";
-        case GhostEnd::NoKick: return "no kick and no draw-cut in 10 s";
+        case GhostEnd::NoKick: return "no kick and no draw-cut in 8 s";
         case GhostEnd::NoCut: return "no draw-cut in the cut wait after the kick";
         case GhostEnd::ChainOver: return "the dash chain is over";
         case GhostEnd::GameStandoff: return "the game's own standoff began after all";
         case GhostEnd::Aborted: return "Jin died, a menu or a cutscene";
         case GhostEnd::Off: return "standoffs.txt removed or noghost";
+        case GhostEnd::Attacked:
+            return "the opponent attacked before the kick or the draw-cut (the game's block is Jin's)";
     }
     return "?";
 }
 
-enum class GhostEvent : uint8_t { None, Began, Kicked, DrawCut, Ended };
+enum class GhostEvent : uint8_t { None, Began, Kicked, DrawCut, Ended, Refused };
 
 struct GhostInput {
     uint64_t now = 0;
@@ -106,12 +127,16 @@ struct GhostInput {
     bool chainActive = false;  // the dash chain lives (after the draw-cut)
     float slow = 0.2f;         // standoffs.txt "slow"
     uint64_t cutWaitMs = 3000; // standoffs.txt "cut wait"
+    float opponentCm = -1.0f;  // with begin: the opponent's distance on the flat (<0: none)
+    float rangeCm = kGhostRangeDefault;  // standoffs.txt "ghost range"
+    bool opponentAttacks = false;  // the opponent's attack begins on this image
 };
 
 struct GhostOutput {
     GhostEvent event = GhostEvent::None;
     GhostEnd end = GhostEnd::None;
     GhostWhy why = GhostWhy::None;  // with Began
+    GhostRefuse refused = GhostRefuse::None;  // with Refused
     bool kickPush = false;   // the hilt comes up (NativeDraw's koiguchi)
     bool strike = false;     // the draw-cut: open the dash chain and strike now
     bool kickByDrawCut = false;  // the draw-cut came before any kick
@@ -125,7 +150,18 @@ public:
         const mushin::Kicked kick = edge_.Update(in.click, 0.0f);  // the click only (bout 155)
         if (step_ == GhostStep::Off) {
             if (in.begin != GhostWhy::None && in.on && !in.abort && !in.gameStandoff) {
+                const GhostRefuse no = in.opponentCm < 0.0f     ? GhostRefuse::NoOpponent
+                                       : in.opponentCm > in.rangeCm ? GhostRefuse::TooFar
+                                                                    : GhostRefuse::None;
+                if (no != GhostRefuse::None) {
+                    out.event = GhostEvent::Refused;
+                    out.refused = no;
+                    out.why = in.begin;
+                    out.scale = 1.0f;
+                    return out;
+                }
                 step_ = GhostStep::Wait;
+                why_ = in.begin;
                 beganAt_ = in.now;
                 slowAt_ = 0;
                 chainSeen_ = false;
@@ -151,6 +187,8 @@ public:
                         slowAt_ = in.now;
                         out.event = GhostEvent::Kicked;
                         out.kickPush = true;
+                    } else if (in.opponentAttacks && why_ != GhostWhy::Fight) {
+                        end = GhostEnd::Attacked;
                     } else if (in.now - beganAt_ >= kGhostWaitMs) {
                         end = GhostEnd::NoKick;
                     }
@@ -189,6 +227,9 @@ public:
     bool active() const { return step_ != GhostStep::Off; }
     // L3 is the ghost's kick now (not the test marker, not Mushin's).
     bool kickArmed() const { return step_ == GhostStep::Wait; }
+    // The kick or the draw-cut came: the standoff's own rules (no LB for the game) hold now.
+    // Before it the game's own block and LB stay Jin's.
+    bool struck() const { return step_ == GhostStep::Slow || step_ == GhostStep::Chain; }
     uint64_t beganAt() const { return beganAt_; }
 
 private:
@@ -203,6 +244,7 @@ private:
 
     mushin::KickEdge edge_;
     GhostStep step_ = GhostStep::Off;
+    GhostWhy why_ = GhostWhy::None;
     uint64_t beganAt_ = 0;
     uint64_t slowAt_ = 0;
     uint64_t cutAt_ = 0;
