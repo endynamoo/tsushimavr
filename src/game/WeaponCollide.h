@@ -321,18 +321,18 @@ public:
             Remember(PA, PB, moved);
             return Finish(out, a, frameA, b, frameB);
         }
-        Near near = Nearest(PA, a, PB, b, side_, sideKnown_);
+        Near meet = Nearest(PA, a, PB, b, side_, sideKnown_);
         if (!valid_) {
             valid_ = true;
-            if (near.found && near.gap < -kSlop) {
+            if (meet.found && meet.gap < -kSlop) {
                 passing_ = true;  // began in each other: not stopped until they are apart
                 ++started_;
             }
         }
-        if (passing_ && (!near.found || near.gap > 0.0f)) {
+        if (passing_ && (!meet.found || meet.gap > 0.0f)) {
             passing_ = false;
         }
-        const bool contact = near.found && near.gap < -kSlop && !passing_;
+        const bool contact = meet.found && meet.gap < -kSlop && !passing_;
         Correction fix[2];
         if (contact) {
             const float mA = a.mass * Hands(handsA), mB = b.mass * Hands(handsB);
@@ -340,12 +340,12 @@ public:
             bladetouch::Plane planes[2][kRounds];
             int count = 0;
             float n[3];
-            std::memcpy(n, near.n, sizeof(n));
+            std::memcpy(n, meet.n, sizeof(n));
             for (int round = 0; round < kRounds; ++round) {
                 float DA[kPoints][3], DB[kPoints][3];
                 Points(a, frameA, fix[0], DA);
                 Points(b, frameB, fix[1], DB);
-                const Near now = round == 0 ? near : Nearest(DA, a, DB, b, n, true);
+                const Near now = round == 0 ? meet : Nearest(DA, a, DB, b, n, true);
                 if (!now.found || !(now.gap < -kSlop)) {
                     break;
                 }
@@ -386,7 +386,7 @@ public:
                 ++through_;
                 fix[0] = fix[1] = Correction();
                 for (int k = 0; k < 3; ++k) {
-                    side_[k] = -near.n[k];
+                    side_[k] = -meet.n[k];
                 }
                 sideKnown_ = true;
                 out.event = Event::Through;
@@ -395,16 +395,16 @@ public:
             } else {
                 // Where they meet, how far along A, and how fast they came together.
                 float playerA[3], playerB[3];
-                Lerp(PA[near.a], PA[near.a + 1], near.s, playerA);
-                Lerp(PB[near.b], PB[near.b + 1], near.t, playerB);
+                Lerp(PA[meet.a], PA[meet.a + 1], meet.s, playerA);
+                Lerp(PB[meet.b], PB[meet.b + 1], meet.t, playerB);
                 if (moved && speedOk) {
                     float wasA[3], wasB[3], closing = 0.0f;
-                    Lerp(lastA_[near.a], lastA_[near.a + 1], near.s, wasA);
-                    Lerp(lastB_[near.b], lastB_[near.b + 1], near.t, wasB);
+                    Lerp(lastA_[meet.a], lastA_[meet.a + 1], meet.s, wasA);
+                    Lerp(lastB_[meet.b], lastB_[meet.b + 1], meet.t, wasB);
                     for (int k = 0; k < 3; ++k) {
                         const float vA = (playerA[k] - wasA[k]) / since_;
                         const float vB = (playerB[k] - wasB[k]) / since_;
-                        closing -= (vA - vB) * near.n[k];
+                        closing -= (vA - vB) * meet.n[k];
                     }
                     speed_ = std::fmax(0.0f, closing);
                 }
@@ -416,15 +416,15 @@ public:
                 float along[3];
                 for (int k = 0; k < 3; ++k) {
                     along[k] = playerA[k] - out.pivot[0][k];
-                    out.at[k] = playerA[k] - near.n[k] * near.rA;
-                    out.n[k] = near.n[k];
+                    out.at[k] = playerA[k] - meet.n[k] * meet.rA;
+                    out.n[k] = meet.n[k];
                 }
                 float axis[3];
                 for (int k = 0; k < 3; ++k) {
                     axis[k] = frameA[8 + k];
                 }
                 out.along = Dot(along, axis);
-                std::memcpy(side_, near.n, sizeof(side_));
+                std::memcpy(side_, meet.n, sizeof(side_));
                 sideKnown_ = true;
                 glide_[0] = glide_[1] = Correction();  // held again: from where the planes have it
                 fix_[0] = fix[0];
@@ -435,8 +435,8 @@ public:
                 LetGo();
             }
             touching_ = false;
-            if (near.found) {
-                std::memcpy(side_, near.n, sizeof(side_));
+            if (meet.found) {
+                std::memcpy(side_, meet.n, sizeof(side_));
                 sideKnown_ = true;
             }
             if (moved && speedOk) {
