@@ -148,6 +148,166 @@ with selftests, then B3, the game's side, on this probe's code. If 1 comes out n
 probe is the job's scheduling: what stops a corpse's job, and whether the world palette at
 `+0xB2E7F9` can be written instead.
 
+## Phase B2, as built (branch `feat/ragdoll-b2`): the core
+
+Bout 227 (`build/housekeeping/captures/DEATH-TRACES-2026-12-07.md`) answered questions 1 and 2:
+yes. A corpse gets one pose job per frame for as long as it exists, at `[person+0x278]+0x40`.
+Question 3 came out no: enemy rigs have 653, 637 or 641 joints, not Jin's 655. Question 5 (the
+`write 20` test) was not run. So B2 went ahead; B3's write side waits.
+
+`src/game/Ragdoll.h` (the solver) and `src/game/RagdollRig.h` (the rig maps and the reader) are
+pure headers: no game memory, no threads, no clocks, no allocation, no globals.
+`tests/ragdoll_selftest.cpp` tests them with 149 checks.
+
+### What it provides
+
+- **12 bodies**, as capsules:
+  - pelvis (hip to hip), abdomen, chest, head (neck to skull, plus 8 cm);
+  - upper arms and forearms (the hand carried, plus 8 cm);
+  - thighs and shins (the foot carried, plus 3 cm).
+
+  Masses use research B.4's shares of 85 kg. The skull, hands and feet ride on their bodies.
+- **XPBD** (Mueller et al. 2020): 8 substeps with one solve each.
+  - Joints are positional, solved twice per substep.
+  - **Limits:**
+    - cone and twist: spine joints 30° / ±20°; neck 50° / ±60°; hips a 70° cone tilted 45°
+      forward (115° forward, 25° back) / ±35°; shoulders a 95° cone tilted out and forward /
+      ±70°;
+    - hinges: knees -3..150°, elbows -3..145°.
+
+  Each body's frame is anatomical and built from the joints' places at the start. So no rig's
+  bone axes matter, and the selftest gives every joint an odd rotation to prove it.
+- **The ground:** a plane, a height field of up to 8×8 points (bilinear), or a callback.
+  - Static friction 0.9 and dynamic 0.7.
+  - Restitution 0.05, only for fast hits, so bodies rest.
+- **Self-collision** between capsules that are not neighbours. A pair already touching in the
+  first pose keeps that depth, never deeper, and the allowance shrinks as it comes apart: no
+  pop.
+- **Damping:** air, plus a damping per joint (the spine the most). **Sleep** after 0.5 s still,
+  once the drives are off. A hit wakes it.
+- **`Init(now, &before, dt)`:** the world pose, plus the pose `dt` earlier for every body's
+  velocity and spin. The root's motion is in it because both are world poses. Speeds are capped
+  at 25 m/s.
+- **Drives toward the clip** (`SetTargets` every job): k0·exp(-t/τ).
+  - τ is 0.15 s for the legs, 0.20 for the arms, 0.25 for the trunk and 0.35 for the neck, so
+    the knees buckle first and the head lolls last.
+  - All drives are off at 0.8 s.
+  - An optional root drive pulls the pelvis to the clip's world place. It is off by default,
+    so the body falls from the start.
+- **The killing blow:**
+  - `KillImpulse` = the blade's velocity × 4 kg × 0.6 × power, at most 200 N s.
+  - `ApplyHit` puts 30% of it into the whole body by mass, and 70% at the point, into the
+    nearest body.
+- **Blending:** `BlendWeight(t, ms)` is a smoothstep from 0 to 1 over N ms. `BlendPose(anim,
+  ragdoll, w)` blends role by role.
+- **Safety:**
+  - A dt of 0, below 0 or not finite does nothing (pause, cutscene).
+  - A dt over 50 ms is cut, with no catch-up.
+  - A step that makes a NaN is undone, and the ragdoll reports failed (B3 then gives the body
+    back to the game).
+- **Rig maps** (`RagdollRig.h`):
+  - `kJinRig` (655) and the placeholders `kRig653`, `kRig637` and `kRig641` (all -1);
+  - `FindRig(count)` returns only a complete map;
+  - `MapByHash(hashes, count, kRoleHash, ...)` builds a map from joint hashes. `kRoleHash` is
+    all 0 until B3 logs Jin's.
+- **The reader's pure part:** `ReadPose(joints, count, world, rig, 0.01f, &pose)` takes the hook's
+  model-space joints (16 floats each, rows X, Y, Z, place) times the job's world matrix, and turns
+  cm into m. It accepts a scaled world matrix. It refuses a wrong count, an unmapped rig, a NaN
+  or a mirror.
+
+### What the selftest shows (2026-12-07, Release, this PC)
+
+| Case | Result |
+|---|---|
+| Full drives and the root drive, 3 s | pelvis 0.5 cm, head 0.6 cm, hands 1.0 cm at most; the knees follow a 60° clip bend to 60-61° |
+| Limp, dropped 1 m and tipped | energy never above the start, no quarter second gains; 1673 → 95 J; 0.5 cm deepest; joints 0.4 cm apart at most; limits +1.1°; asleep at 3.1 s |
+| 30 random hits of up to 52 N s | hinges +0.5°, cones +1.9°, twists +0.9° over; the least bend -3.5° (knees never backwards) |
+| A 25 m/s cut at the chest, power 1 | he topples backwards: head 2.1 m behind, lying. From behind: forwards 2.2 m. No blow: he folds 0.7 m back |
+| Power 0.5 / 1 / 2 | pelvis kicked 0.11 / 0.21 / 0.42 m/s; a 1000 m/s blade at power 5 is capped (0.71 m/s) |
+| 45, 60, 72, 90, 120, 144 Hz | no energy gain; 0.3-0.9 cm deepest; joints ≤ 0.5 cm apart; asleep at 1.8-2.6 s; the pelvis rests at the same height (2 cm) |
+| A 0.25 s hitch, and 4 fps for 6 s | cut to 50 ms, sane |
+| 20° slope | settles; slides 0.4 cm in 2 s more |
+| A 30 cm step in a height field; a callback | settles on it; the callback matches the plane |
+| Mushin's x0.10 (ten jobs of 1/900 s) | the head goes where one job of 1/90 s puts it, within 6% of its 79 cm travel |
+| Self-collision | a shin across the other leg: 11 cm deep without, 0.2 cm with; a forearm across the belly: 16 cm without, 0 with |
+| Determinism | the same inputs give the same bits, with another ragdoll stepping in between |
+
+### The budget
+
+- **5.3 µs per body** at 8 substeps with self-collision: 63 µs per awake step of one ragdoll.
+- Without self-collision it is 4.7 µs per body. With 4 substeps it is 2.8.
+- Six live ragdolls at 90 Hz cost about 380 µs a frame on the game's thread, about 3.4% of
+  11.1 ms. Asleep, a ragdoll costs nothing but its pose copy.
+- For B3: 4 substeps beyond about 10 m, and sleep, keep a Mushin chain of 5 corpses cheap.
+
+### What B3 needs from the game
+
+1. **The rig maps for 653, 637 and 641** (the table below): the joint of each role.
+   - The best way is by hash. Log Jin's 17 role joints' hashes once (the dismember probe reads
+     hashes at `kRigCheck` the same way) into `kRoleHash`. Then `MapByHash` maps each enemy rig
+     at its first death and logs the result.
+   - Or fill the table from a palette dump of each rig, as `docs/BONE-MAP.md` was for Jin.
+2. **The pose:** at `OnModelPoseDone`, read the job's model joints (rsi, 0x40 apart), its world
+   matrix (`[rbx]..[rbx+0x30]`) and its count (`[rbx+0xF8]`), then `ReadPose`. Keep the
+   frame before: Init takes velocities from two frames and the world clock's dt between them.
+3. **When to start:** at the kill (life 0→3, or 2/3 within 300 ms of a real hit), not at the
+   clip's end. The clips run 2.5-4.5 s and carry the root up to 1.3 m. The drives show the
+   clip's start, then give way.
+4. **The killing hit:** its point (world, m), the blade's uncapped velocity (m/s, before
+   `kFastest`) and DamagePower's power. Mushin's dash strikes must reach `NoteHit` first
+   (DEATH-TRACES section 0).
+5. **The ground:** at the start, a 3×3 grid of rays 1.2 m apart around the pelvis into a
+   `Ground::Field`, then a few rays a frame under the lowest bodies (`SetGround`), or a callback
+   over `GroundRay`.
+6. **The world's clock:** dt from it (Mushin's x0.10 included). Call `Step` only when a pose
+   job came; nothing integrates across a pause.
+7. **The write (after `write 20` sticks):**
+   - for each body's joint: model = GetPose's joint × inverse(job world), × 100 for cm;
+   - every other joint goes with its nearest body ancestor's new × old⁻¹ (the subtrees are
+     contiguous index ranges);
+   - write every job for the corpse's life (asleep, it is a copy), or the game's last pose
+     comes back.
+8. **Caps and gates:** 4-6 live (bout 227 saw 5 at once); none beyond 30 m. Off for cutscenes,
+   finishers' pair moves, allies, animals and horses.
+9. **The hands start empty.** The game drops the weapon itself about 0.14 s after the death, so
+   the ragdoll holds nothing.
+10. **Gravity:** the game's loose weapons fall at 12 m/s², not 9.81. `Config::gravity` is
+    9.81; B4 tunes it by eye.
+
+### Rig maps to fill (B3)
+
+| Role | Jin 655 | 653 (Mongols, Halberdman, FlashGrenadier) | 637 (bandits) | 641 (bandit skirmisher) |
+|---|---|---|---|---|
+| pelvis | 3 | ? | ? | ? |
+| abdomen | 5 | ? | ? | ? |
+| chest | 10 | ? | ? | ? |
+| neck | 12 | ? | ? | ? |
+| head (skull) | 17 | ? | ? | ? |
+| left upper arm | 499 | ? | ? | ? |
+| left forearm | 505 | ? | ? | ? |
+| left hand | 513 | ? | ? | ? |
+| right upper arm | 546 | ? | ? | ? |
+| right forearm | 553 | ? | ? | ? |
+| right hand | 561 | ? | ? | ? |
+| left thigh | 595 | ? | ? | ? |
+| left shin | 596 | ? | ? | ? |
+| left foot | 597 | ? | ? | ? |
+| right thigh | 616 | ? | ? | ? |
+| right shin | 617 | ? | ? | ? |
+| right foot | 618 | ? | ? | ? |
+
+Jin's column is from `docs/BONE-MAP.md` and `Dismember.h` `kBones`. The other columns go into
+`RagdollRig.h` `kRig653`, `kRig637` and `kRig641`. A rig is used only once every role is filled.
+
+### Known limits (for B4 and B6)
+
+- The frames come from the joints' places in the first pose. A body that starts deeply bent gets
+  its limit centres a little off. The limits are wide enough for that.
+- The clavicles, the neck links 13-16 and the spine joints 4 and 7 are carried rigidly.
+- There are no walls or rocks yet, and the feet are not bodies.
+- The values (τ, impulse share, friction, limits) are first guesses for B4's tuning with the
+  owner.
+
 ## Files
 
 - `src/game/DeathProbe.h`: the words, the hit's shaping, the key joints, the pose's motion,
@@ -158,3 +318,8 @@ probe is the job's scheduling: what stops a corpse's job, and whether the world 
   one atomic load while nothing is traced), and the `DROP_GADGET` hook.
 - `RealHit.cpp`: the raw blade motion is kept before the 1287 cap, `ShapeKill` runs before the
   mod's killing `MakeHit`, and `NoteHit` is called next to dismember's.
+- `src/game/Ragdoll.h`: the ragdoll's core (B2): the bodies, the XPBD solver, the drives, the
+  ground, the killing blow, the blend.
+- `src/game/RagdollRig.h`: the rig maps (Jin's, and the enemy rigs to fill), mapping by hash, and
+  the reader from the pose hook's buffers.
+- `tests/ragdoll_selftest.cpp`: their selftest, with the numbers above and the time per body.
