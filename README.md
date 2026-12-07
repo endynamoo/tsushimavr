@@ -412,7 +412,7 @@ Physical combat is unfinished: see the [current status](docs/STATUS.md).
 |---|---|
 | Left stick | Move where you look |
 | Right stick | Turn |
-| Right stick click | Tap for R3, hold 0.8 s to recenter (it buzzes) |
+| Right stick click | Tap to crouch or stand (the game's crouch, no R3), hold 0.8 s to recenter (it buzzes) |
 | Hold right stick click, then push the left stick | D-pad (start the push within 0.8 s) |
 | Left stick click | L3 (run, gallop). With the scabbard held or the sword drawn: Mushin, the focus, on and off |
 | Right stick click with the tanto in your hand | Work in progress, with `kage_kubi.txt` only: Kage-Kubi, a black-out blink to the nearest enemy in front (8 m), the kill, then smoke on him to chain assassinations |

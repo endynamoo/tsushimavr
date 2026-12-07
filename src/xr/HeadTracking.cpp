@@ -3190,23 +3190,22 @@ void PollActions(XrTime time) {
             g_rideAimTick.store(0, std::memory_order_release);
         }
     }
-    // Kage-Kubi (KageKubiGame.h): a tap with the tanto in the hand is the ability's, and the
-    // game gets no R3 for it.
+    // The right stick click's tap (the owner, 2026-12-06): the game's crouch, toggled through
+    // the game's own pad object (input::ToggleCrouch), never R3. Kage-Kubi first
+    // (KageKubiGame.h): a tap with the tanto in the hand is the ability's. The hold (recenter)
+    // and the hold with the left stick (the D-pad) are StickShift's, as before.
     {
         static bool r3Was = false;
-        static bool r3Taken = false;
         if (shift.r3 && !r3Was) {
-            r3Taken = kagekubi::TakeClick();
-            if (r3Taken) {
-                Log("input: the right stick click's tap is %s's (the tanto in the hand): no R3",
+            if (kagekubi::TakeClick()) {
+                Log("input: the right stick click's tap is %s's (the tanto in the hand): no crouch",
                     kagekubi::kName);
+            } else {
+                input::ToggleCrouch();
             }
         }
-        if (!shift.r3) {
-            r3Taken = false;
-        }
         r3Was = shift.r3;
-        pad.rightThumb = shift.r3 && !r3Taken;
+        pad.rightThumb = false;  // the game's R3 no longer comes from the tap
     }
     pad.dpadUp = shift.dpad == Dpad::Up;
     pad.dpadDown = shift.dpad == Dpad::Down;

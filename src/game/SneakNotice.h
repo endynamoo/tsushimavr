@@ -16,5 +16,8 @@ void RemoveNotice();
 void SetNotice(float notice);
 // From the pose (CameraProbe.cpp KeepCrouch): the keeper's read of the game's crouch.
 void PublishCrouch(bool crouched);
+// The keeper's last read: 1 crouched, 0 standing, -1 not known (none in the last 0.5 s). For
+// the right stick click's crouch toggle, which logs ON or off.
+int CrouchRead();
 
 }  // namespace tsv::sneak

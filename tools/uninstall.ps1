@@ -109,6 +109,8 @@ $names = @(
     'turn_mode.txt', 'snap_fade.txt', 'comfort_vignette.txt',
     # the VR menu (docs/VR-MENU.md)
     'no_vr_menu.txt', 'no_prayer_pose.txt', 'prayer_pose.txt',
+    # the VR controllers' way into the game (xr/PadInject.h) and its probe
+    'vr_input.txt', 'input_probe.txt',
     # for tests and development
     'audio_probe.txt', 'body_test.txt', 'body_yaw.txt', 'bone_parent_probe.txt',
     'camera_boom.txt', 'camera_eye.txt', 'camera_pitch.txt', 'camera_reset.txt',

@@ -32,6 +32,7 @@ add_library(tsushimavr SHARED
     src/game/DamagePowerGame.cpp
     src/game/DismemberGame.cpp
     src/game/BloodGame.cpp
+    src/game/PadInjectGame.cpp
     src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
     src/game/EnemyDefend.cpp
@@ -1193,7 +1194,8 @@ set_target_properties(arrow_selftest PROPERTIES
 )
 
 # Offline checks for the recoil of the blade and the hand on a block or a parry. Run:
-#   buildinecoil_selftest.exe
+#   buildin
+ecoil_selftest.exe
 add_executable(recoil_selftest tests/recoil_selftest.cpp)
 target_include_directories(recoil_selftest PRIVATE src)
 target_compile_options(recoil_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -1358,6 +1360,13 @@ add_executable(blood_selftest tests/blood_selftest.cpp)
 target_include_directories(blood_selftest PRIVATE src)
 target_compile_options(blood_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(blood_selftest PROPERTIES
+# Offline checks for the VR controllers into the game's own pad object (header only; with the
+# game's exe, its offsets and signatures too). Run:
+#   build\bin\pad_inject_selftest.exe [path\to\GhostOfTsushima.exe]
+add_executable(pad_inject_selftest tests/pad_inject_selftest.cpp)
+target_include_directories(pad_inject_selftest PRIVATE src)
+target_compile_options(pad_inject_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(pad_inject_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -1597,7 +1606,8 @@ set_target_properties(reins_selftest PROPERTIES
 
 # Offline checks for getting on and off the horse with the reins: the mount press on foot,
 # the grip carried into the saddle, and the dismount after letting go (header only). Run:
-#   buildinein_mount_selftest.exe
+#   buildin
+ein_mount_selftest.exe
 add_executable(rein_mount_selftest tests/rein_mount_selftest.cpp)
 target_include_directories(rein_mount_selftest PRIVATE src)
 target_compile_options(rein_mount_selftest PRIVATE /permissive- /utf-8 /W3)

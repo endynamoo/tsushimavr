@@ -287,3 +287,32 @@ BloodLevelStore       0x9DAC86  code  src/game/Blood.h          mid hook: SET_BL
 ParticleBloodScale    0x745A3E  code  src/game/Blood.h          mid hook: the particles' expression opcode 16 (the blood scale)
 GpuParticleBloodScale 0x75087B  code  src/game/Blood.h          mid hook: the GPU particles' blood scale constant
 MaterialBloodScale    0xD168C5  code  src/game/Blood.h          mid hook: the materials' blood scale constant
+# The VR controllers into the game's own pad object, no virtual gamepad (vr_input.txt, input_probe.txt;
+# build/housekeeping/captures/OPENXR-INPUT-RESEARCH-2026-12-06.md)
+InputPadEdges         0x53EE90  code  src/xr/PadInject.h        a pad's edge step (pressed/released bits, times), once per pad per frame: hooked, the mod's bits ORed in
+InputPadStick         0x53E790  code  src/xr/PadInject.h        a stick's step (stick, x byte, y byte, ...): hooked, the larger push wins
+InputPadMapCall       0x53DAF8  code  src/xr/PadInject.h        in the pad's update: mode(settings), column(settings), BtnkToBit(padmgr, 0x34, ...)
+InputPadEdgesCall     0x53DD1F  code  src/xr/PadInject.h        the pad's update calls the edge step
+InputStickCurves      0x53F3CB  code  src/xr/PadInject.h        +0x53F170: the y and x stick curves, then the left stick's step
+InputNxGetter         0x409270  code  src/xr/PadInject.h        NxInput = [[holder] + 0xB0]
+InputSetMode          0x44CC20  code  src/xr/PadInject.h        NxInput vtable +0x90 SetInputMode(nx, player, mode): 2 keeps the game in gamepad mode
+InputClearPressed     0x5356B0  code  src/xr/PadInject.h        ClearBtnkPressed(ctx, btnk): a move took its press (the probe's hook)
+InputXInputPoll       0x497E45  code  src/xr/PadInject.h        GamepadXInput::Poll's checks: XInput loaded, XInput enabled, XInputGetState (the probe)
+InputGlyphFamily      0x539039  code  src/xr/PadInject.h        the glyph family with no pad (the probe)
+InputBtnkToBit        0x5375C0  code  src/xr/PadInject.h        btnk to bit (padmgr, btnk, column, mode), the presets' table +0x1130200
+InputBtnkColumn       0x519CF0  code  src/xr/PadInject.h        the btnk column: 4 with the keyboard active, else the pad preset (settings +0x8C)
+InputBtnkMode         0x51A8D0  code  src/xr/PadInject.h        the btnk mode (settings +0x90)
+InputPadUpdate        0x53DA10  code  src/xr/PadInject.h        a pad's update: bits from the live device, sticks, then the edge step
+InputPadMgrUpdate     0x53E100  code  src/xr/PadInject.h        PadManager::Update, once a frame: the four pads
+InputNxGetButtonState 0x448D60  code  src/xr/PadInject.h        NxInput vtable +0xD8: key state (1 up, 4 down, 2 pressed, 8 released); the probe wraps it
+InputNxGetAnalog      0x448B30  code  src/xr/PadInject.h        NxInput vtable +0xE0: an axis (float); the probe wraps it
+InputPadManager       0x1DDDB30 data  src/xr/PadInject.h        PadManager: 4 pads from +0x30, 0x89C0 apart (bits +0x79C0, L2 +0x835C, R2 +0x8360)
+InputNxHolder         0x19AD000 data  src/xr/PadInject.h        holds the object whose +0xB0 is NxInput
+InputNxVtable         0x110F5A8 data  src/xr/PadInject.h        vtable of NxInputImpl
+InputStickCurveX      0x149E6A0 data  src/xr/PadInject.h        the x curve {-1, 1, 0, 255}
+InputStickCurveY      0x149E6B0 data  src/xr/PadInject.h        the y curve {1, -1, 0, 255} (up is 0)
+InputKeyboardActive   0x149D218 data  src/xr/PadInject.h        byte: the keyboard is the active device (column 4)
+InputGlyph            0x149D21C data  src/xr/PadInject.h        the last glyph family (2 Xbox One at start)
+InputXInputLoaded     0x19C7378 data  src/xr/PadInject.h        byte: xinput1_4 (or 9_1_0) loaded
+InputXInputEnabled    0x149A95C data  src/xr/PadInject.h        byte: XInput polled (off while an Xbox pad is on WGI)
+InputXInputGetState   0x19C7388 data  src/xr/PadInject.h        the game's XInputGetState pointer
