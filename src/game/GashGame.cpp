@@ -247,7 +247,7 @@ int NoteHit(const dismember::Blow& blow) {
             blow.swing, c.face);
     }
     if (plan.count == 0) {
-        return;
+        return 0;
     }
     Record before;
     if (c.probe) {
