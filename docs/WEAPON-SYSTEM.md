@@ -16,6 +16,7 @@ cycle; each logs a line a headset test can read.
 |---|---|---|---|
 | The force pull | `src/game/ForcePull.h` (`force_pull_selftest`) | `no_weapon_pull.txt` | `pull:` |
 | L3 for held weapons, the katana class's slide-up | `src/game/ThumbPress.h` (`thumb_press_selftest`) | none: the routing is unchanged | `l3:` |
+| W0: the truth at each take and release (logs only) | `src/game/ThrowRelease.h` (`throw_release_selftest`) | none: no behaviour | `weapon:`, `throw:` |
 | No sheathing in a block or a parry | `src/game/SheatheGuard.h`, `Tanto.h` (`sheathe_guard_selftest`) | `no_sheathe_guard.txt` | `tanto: sheathe refused:` |
 
 ## The force pull (one choice, by the aim, either hand)
@@ -129,3 +130,23 @@ mark`, `the game`).
 **To test in the headset:** the left grip on the scabbard, L3: the hilt slides up as before, and
 the `l3:` line names the slide-up. In a standoff's wait: the line names the standoff's kick, and
 the hilt still comes up.
+
+## W0: the truth at each take and release (logs only)
+
+No behaviour changes. Each fresh sample of the hands (not the right eye's repeat of the AER
+pair) now has a number and a time (`g_handSampleSeq`, `SampleHands`), and each hand's joint in
+the world is kept for the last 8 distinct samples (`weapon::HandHistory`, `TrackThrowHands`).
+
+- **At each take** (draw, pass, catch, pick-up, pull), after the `grip:` line: `weapon: the
+  katana taken by the left hand: along -0.84 (forward pose 147 deg off, reverse 33); its last
+  grip FORWARD; the one rule would give REVERSE; given REVERSE (drawn from its scabbard)`.
+- **At each release** (katana and tanto, not on Jin's death): `throw: the katana from the right
+  hand: the filter 183 cm/s, the hand's fit 240 (a parabola 262; 5 samples over 89 ms; 50% of
+  samples were repeats), at its centre of mass 281; spin: the hand 6.1 rad/s, the shown blade
+  4.2`.
+- **At each catch:** `throw: the katana's catch glide 0.23 s from a standstill (its flight 310
+  cm/s)`.
+
+**To read in the headset test:** toss each blade between the hands a few times. The `throw:`
+lines say how much the old filter lost against the hand's own motion, and the repeats share
+confirms the AER duplicate (about 50%).

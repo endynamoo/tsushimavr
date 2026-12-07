@@ -65,6 +65,7 @@
 #include "game/ForcePull.h"
 #include "game/SheatheGuard.h"
 #include "game/ThumbPress.h"
+#include "game/ThrowRelease.h"
 #include "game/GroundRay.h"
 #include "game/BladeLayers.h"
 #include "game/PropKind.h"
@@ -1256,6 +1257,11 @@ bool NextImageIsRightEye() {
     return g_cameraEye.load(std::memory_order_relaxed) == 0;
 }
 
+// Each fresh sample of the hands (not the right eye's repeat) gets a number and its time (s,
+// QPC), for the weapon system's throws (ThrowRelease.h HandHistory: a repeat is no sample).
+std::atomic<uint64_t> g_handSampleSeq{0};
+std::atomic<double> g_handSampleTime{0.0};
+
 HandFrame SampleHands() {
     static HandFrame held;  // guarded by g_handMutex
     std::lock_guard lock(g_handMutex);
@@ -1265,6 +1271,14 @@ HandFrame SampleHands() {
         return held;
     }
     held = g_handFrame;
+    {
+        LARGE_INTEGER time{}, frequency{};
+        QueryPerformanceCounter(&time);
+        QueryPerformanceFrequency(&frequency);
+        g_handSampleTime.store(static_cast<double>(time.QuadPart) / static_cast<double>(frequency.QuadPart),
+                               std::memory_order_relaxed);
+        g_handSampleSeq.fetch_add(1, std::memory_order_relaxed);
+    }
     for (int side = 0; side < 2; ++side) {
         const uint64_t tick = xr::HandPoseTickMs(side);
         held.valid[side] = tick != 0 && now - tick <= 100 &&
@@ -2344,6 +2358,58 @@ void AskFirst(int item, uint32_t id, const nativedrop::Fallen& fallen) {
     }
 }
 
+bool PlayerHandJoint(int side, float out[16]);  // below
+
+// The weapon system's hand history for throws (ThrowRelease.h): each hand's joint in the
+// world, once for each fresh sample of the hands (g_handSampleSeq). The pose job only:
+// TrackThrowHands from DriveDraw, read by DriveDraw and DriveTanto in the same image.
+weapon::HandHistory g_throwHand[2];
+
+void TrackThrowHands(const float root[16]) {
+    const uint64_t seq = g_handSampleSeq.load(std::memory_order_relaxed);
+    const double t = g_handSampleTime.load(std::memory_order_relaxed);
+    for (int side = 0; side < 2; ++side) {
+        float joint[16], world[16];
+        if (!PlayerHandJoint(side, joint)) {
+            g_throwHand[side].Clear();
+            continue;
+        }
+        nativedraw::Compose(joint, root, world);
+        g_throwHand[side].Add(seq, t, world);
+    }
+}
+
+// W0 of the weapon system (docs/WEAPON-SYSTEM.md): what a release would have been from the
+// hand's real motion, beside what it is. `filter` the wrist's 40 ms filter (HandSpeed), `shown`
+// the shown blade's spin (HandSpin), `place` the weapon's frame (the world's), `balance` its
+// centre of mass along its Z. One line for each release: "throw: ...".
+void LogThrowTruth(const char* name, int side, const float filter[3], const float shown[3],
+                   const float place[16], float balance) {
+    const weapon::HandHistory& h = g_throwHand[side == 0 ? 0 : 1];
+    float fit[3], fit2[3], w[3];
+    int used = 0;
+    float span = 0.0f;
+    const bool known = h.Velocity(fit, 1, &used, &span);
+    h.Velocity(fit2, 2);
+    h.Spin(w);
+    float com[3] = {NAN, NAN, NAN};
+    if (known) {
+        const float at[3] = {0.0f, 0.0f, balance};
+        float point[3];
+        nativedraw::ToModel(at, place, point);
+        weapon::AtPoint(fit, w, h.newest().p, point, com);
+    }
+    const double all = static_cast<double>(h.distinct() + h.repeats());
+    Log("throw: %s from the %s hand: the filter %.0f cm/s, the hand's fit %.0f (a parabola %.0f; "
+        "%d samples over %.0f ms; %.0f%% of samples were repeats), at its centre of mass %.0f; "
+        "spin: the hand %.1f rad/s, the shown blade %.1f",
+        name, dualwield::SideName(side), weaponphysics::math::Length(filter),
+        known ? weaponphysics::math::Length(fit) : -1.0f, known ? weaponphysics::math::Length(fit2) : -1.0f,
+        used, span * 1000.0f, all > 0.0 ? 100.0 * static_cast<double>(h.repeats()) / all : 0.0,
+        known ? weaponphysics::math::Length(com) : -1.0f, weaponphysics::math::Length(w),
+        weaponphysics::math::Length(shown));
+}
+
 void LogPhysicsStart(const nativedrop::Fallen& item, const char* name, float above) {
     if (!item.physics()) {
         return;
@@ -2536,6 +2602,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     nativedraw::ToModel(wrists[1], root, hand);  // in the world
     nativedraw::ToModel(wrists[0], root, leftAt);
     speed.Add(hand, valid[1] ? in.dt : 0.0f);
+    TrackThrowHands(root);  // the weapon system's throws (ThrowRelease.h)
     leftSpeed.Add(leftAt, valid[0] ? in.dt : 0.0f);
     // How fast the katana and the scabbard turn in the hands (weapon_physics.txt): their
     // places in the world as last shown, for the spin they leave the hand with.
@@ -2973,6 +3040,10 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         drops[0] += ok;
         Log("drop: the sword %s at %.0f cm/s, %.0f cm above his feet", ok ? "FELL" : "could not fall",
             std::hypot(v[0], v[1], v[2]), place[14] - root[14]);
+        if (ok && !realhit::JinIsDead()) {
+            LogThrowTruth("the katana", katanaSide, katanaSide == 0 ? leftSpeed.velocity() : speed.velocity(),
+                          bladeSpin.spin(), place, nativedrop::kKatana.balance);
+        }
         if (ok) {
             LogPhysicsStart(fallen, "katana", place[14] - root[14]);
         }
@@ -3047,6 +3118,12 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                     dualwield::SideName(tossFrom >= 0 ? tossFrom : 1 - caughtBy),
                     dualwield::SideName(caughtBy), distance,
                     static_cast<double>(in.now - tossAt) / 1000.0);
+                const float pullSpeed = realistic ? nativedrop::kRealisticSpeed
+                                                  : g_pullSpeed.load(std::memory_order_relaxed);
+                Log("throw: the katana's catch glide %.2f s from a standstill (its flight %.0f cm/s)",
+                    std::fmax(nativedrop::kPullNear, std::fmin(nativedrop::kPullFar, distance)) /
+                        nativedrop::ValidPullSpeed(pullSpeed),
+                    fallen.physics() ? fallen.rigid().speed() : -1.0f);
                 xr::TickPulse(0.5f);
             }
             tossFrom = -1;
@@ -5194,6 +5271,24 @@ dualwield::Grip GripAtTake(heldblade::Kind kind, int side, const float* blade, f
     Log("grip: %s TAKEN by the %s hand: %s (%s; %s)", heldblade::KindName(kind),
         dualwield::SideName(side), way == dualwield::Grip::Reverse ? "reverse" : "forward", why,
         how);
+    // W0 of the weapon system (docs/WEAPON-SYSTEM.md): the thumb's way along the handle, how
+    // far the hand is from each pose, and what the weapon's last grip would have given.
+    static int lastWay[2] = {-1, -1};
+    const int k = kind == heldblade::Kind::Tanto ? 1 : 0;
+    const dualwield::Grip last =
+        lastWay[k] < 0 ? (kind == heldblade::Kind::Tanto ? dualwield::Grip::Reverse : dualwield::Grip::Forward)
+                       : static_cast<dualwield::Grip>(lastWay[k]);
+    Log("weapon: %s taken by the %s hand: along %.2f (forward pose %.0f deg off, reverse %.0f); "
+        "its last grip %s; the one rule would give %s; given %s (%s)",
+        heldblade::KindName(kind), dualwield::SideName(side), dot,
+        std::isfinite(dot) ? std::acos(std::fmax(-1.0f, std::fmin(1.0f, dot))) * 57.29578f : -1.0f,
+        std::isfinite(dot) ? std::acos(std::fmax(-1.0f, std::fmin(1.0f, -dot))) * 57.29578f : -1.0f,
+        lastWay[k] < 0 ? "none yet" : dualwield::GripName(last),
+        dualwield::GripName(std::isfinite(dot) && blade && std::fabs(dot) >= 0.2f
+                                ? (dot > 0.0f ? dualwield::Grip::Forward : dualwield::Grip::Reverse)
+                                : last),
+        dualwield::GripName(way), how);
+    lastWay[k] = static_cast<int>(way);
     return way;
 }
 
@@ -5959,6 +6054,9 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         Log("tanto: DROPPED %s at %.0f cm/s, %.0f cm above his feet%s", ok ? "(it falls)" : "(could not fall)",
             std::hypot(v[0], v[1], v[2]), place[14] - root[14],
             in.dead ? ", on Jin's death" : "");
+        if (ok && !in.dead) {
+            LogThrowTruth("the tanto", side, v, spin.spin(), place, spec.balance);
+        }
         if (ok) {
             LogPhysicsStart(fallen, "tanto", place[14] - root[14]);
             AskFirst(2, drops, fallen);
@@ -6005,6 +6103,9 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 dualwield::SideName(tossFrom >= 0 ? tossFrom : 1 - caughtBy),
                 dualwield::SideName(caughtBy), lying,
                 static_cast<double>(GetTickCount64() - tossAt) / 1000.0);
+            Log("throw: the tanto's catch glide %.2f s from a standstill (its flight %.0f cm/s)",
+                std::fmax(tanto::kTurnTime, std::fmin(2.0f, in.pickTime)),
+                fallen.physics() ? fallen.rigid().speed() : -1.0f);
         } else {
             Log("tanto: force pull: PICKED UP by the %s hand, %.0f cm away, its fingers %.0f deg "
                 "off it, in %.2f s%s", dualwield::SideName(side), lying,
