@@ -20,6 +20,7 @@
 #include "game/Broken.h"
 #include "game/CombatArbiter.h"
 #include "game/ContactSparks.h"
+#include "game/BloodGame.h"
 #include "game/DamagePowerGame.h"
 #include "game/DeathProbeGame.h"
 #include "game/DismemberGame.h"
@@ -2176,9 +2177,12 @@ bool MeetProp(uintptr_t jin, uintptr_t prop, int type, const groundray::BladeHit
 }
 
 // dismember.txt (DismemberGame.h): a real hit that landed, for the probe and the cut. Below,
-// after Kage-Kubi's state.
-void ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float before,
-                 const float* hilt, const float* tip, const char* via, bool animal, bool horse);
+// after Kage-Kubi's state. The gash spots it placed (gash.txt).
+int ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float before,
+                const float* hilt, const float* tip, const char* via, bool animal, bool horse);
+// The mod's own dash hit to those effects, below (Mushin.h PlanKillEffects).
+void OwnDashEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent, float health,
+                    const char* via, const char* who);
 
 // Something is in the blade's way at `point`. True if it was a hit. `hilt` is where the
 // drawn blade starts: it reaches further than that blade, but not through walls.
@@ -3037,6 +3041,10 @@ struct OwnDash {
     ULONGLONG at = 0;
     bool live = false;
     const char* why = nullptr;  // why no hit could be made yet
+    // The first dash of a focus (Mushin.h PlanDash): its pull's time past 8 m (OwnDash.h
+    // SlackMs), and, beyond reach in a group, where it stops short with no hit (cm; 0: a strike).
+    uint64_t slackMs = 0;
+    float stopAt = 0.0f;
 };
 OwnDash g_ownDash;
 std::atomic<bool> g_ownDashBusy{false};  // MushinStrikeBusy, for the pose job
@@ -3055,6 +3063,25 @@ void DashStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target) {
     const bool known = why == nullptr;
     const mushin::StrikeRoute route =
         mushin::RouteStrike(mushin::StrikeMoveNow(), mushin::DashOn(), true);
+    if (route == mushin::StrikeRoute::OwnDash && mushin::DashStopShort() > 0.0f) {
+        // The first dash into a group beyond reach: it closes the distance and stops short.
+        const float apart = ApartOnGround(jin, target);
+        mushin::NoteStrike(target, false);  // the draw-cut is spent; the chain re-arms
+        roommove::NoteFoe(target);
+        roommove::SetDash(target);
+        g_ownDash = OwnDash{};
+        g_ownDash.target = target;
+        g_ownDash.at = GetTickCount64();
+        g_ownDash.live = true;
+        g_ownDash.stopAt = mushin::DashStopShort();
+        g_ownDash.slackMs = owndash::SlackMs(apart);
+        g_ownDashBusy.store(true, std::memory_order_relaxed);
+        Log("%s: DASH (the first, to close the distance) toward %llX, %.1f m away: it stops %.1f m "
+            "short of him, outside his group, no hit",
+            mushin::kName, static_cast<unsigned long long>(target), apart / 100.0f,
+            g_ownDash.stopAt / 100.0f);
+        return;
+    }
     if (route == mushin::StrikeRoute::OwnDash) {
         const float health = Health(target);
         const float amount = mushin::MushinHitAmount(plain, plain, health, mushin::Damage());
@@ -3066,6 +3093,7 @@ void DashStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target) {
         g_ownDash.target = target;
         g_ownDash.at = GetTickCount64();
         g_ownDash.live = true;
+        g_ownDash.slackMs = owndash::SlackMs(ApartOnGround(jin, target));
         g_ownDashBusy.store(true, std::memory_order_relaxed);
         Log("%s: STRIKE (the draw-cut's dash) on %llX, %.1f m away: the mod's own dash (Jin pulled "
             "to him, no game move) and the mod's own hit as he arrives, Jin keeps his body: %.1f "
@@ -3250,6 +3278,8 @@ void ChainDashTry(uintptr_t jin, uintptr_t ignore, ChainDash& d, ULONGLONG now, 
         mushin::NoteDashStrike(target, d.strike.drawCut ? "the standoff's draw-cut"
                                                         : "a chain strike");  // the effects' hook
     }
+    OwnDashEffects(jin, target, t.hit, t.made, t.health,
+                   d.strike.drawCut ? "the standoff's draw-cut" : "a standoff chain strike", who);
 }
 
 void ChainDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
@@ -3303,11 +3333,24 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
         return;
     }
     const uintptr_t target = d.target;
-    const uint64_t since = now - d.at;
+    const uint64_t since = owndash::SinceLessSlack(now - d.at, d.slackMs);
     if (dead) {
         Log("%s: STRIKE on %llX: MISSED, Jin died", mushin::kName,
             static_cast<unsigned long long>(target));
         EndOwnDash();
+        return;
+    }
+    if (d.stopAt > 0.0f) {
+        // The short dash: the pull lets go at the standoff distance (or its time), no hit.
+        const float apart = jin && Strikable(target) ? ApartOnGround(jin, target) : -1.0f;
+        if (apart < 0.0f || apart <= d.stopAt || since >= owndash::kMissMs) {
+            Log("%s: DASH toward %llX: stopped %.1f m from him after %llu ms (%s): the next "
+                "draw-cut strikes",
+                mushin::kName, static_cast<unsigned long long>(target), apart / 100.0f,
+                static_cast<unsigned long long>(now - d.at),
+                apart < 0.0f ? "he is gone" : apart <= d.stopAt ? "outside his group" : "its time");
+            EndOwnDash();
+        }
         return;
     }
     const DashTry t = TryOwnDash(jin, ignore, target, since, DashDamage::Mushin, false);
@@ -3344,6 +3387,7 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
     if (t.made) {
         mushin::NoteDashStrike(target, "Mushin's strike");  // the effects' hook
     }
+    OwnDashEffects(jin, target, t.hit, t.made, t.health, "Mushin's strike", mushin::kName);
     EndOwnDash();
 }
 
@@ -3570,8 +3614,8 @@ float g_kageHealthAtArrival = 0.0f;  // the stab's window: his health as Jin arr
 // dismember.txt (Dismember.h, docs/DISMEMBER.md): every real hit that landed goes to the probe,
 // and a killing cut waits there for his death to cut the part off. Not Kage-Kubi's target: its
 // own head cut (KageHead) stays. `hilt` and `tip` null: the blade as last fed.
-void ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float before,
-                 const float* hilt, const float* tip, const char* via, bool animal, bool horse) {
+int ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float before,
+                const float* hilt, const float* tip, const char* via, bool animal, bool horse) {
     dismember::Blow b;
     b.target = hit.target;
     b.jin = g_jin.load(std::memory_order_relaxed);
@@ -3611,8 +3655,52 @@ void ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float be
     b.kageKubi = g_kage.target() == hit.target && g_kage.step() != kagekubi::Step::Off &&
                  g_kage.step() != kagekubi::Step::Done;
     dismember::NoteHit(b);
-    gash::NoteHit(b);  // gash.txt: blood spots along the cut (Gash.h)
+    const int spots = gash::NoteHit(b);  // gash.txt: blood spots along the cut (Gash.h)
     deathprobe::NoteHit(b, speed);  // death_probe.txt: the hit, for a death that follows
+    return spots;
+}
+
+// The mod's own dash hit (Mushin's, the standoff's) to the real hit's effects (Mushin.h
+// PlanKillEffects, the owner after bout 227): dismember.txt, gash.txt and the death's owner, as
+// a firm cut along the dash. One line: what was asked.
+void OwnDashEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent, float health,
+                    const char* via, const char* who) {
+    float a[3] = {}, b[3] = {};
+    float way[2] = {NAN, NAN};
+    if (jin && Read(jin + 0x180, a, sizeof(a)) && Read(target + 0x180, b, sizeof(b))) {
+        way[0] = b[0] - a[0];
+        way[1] = b[1] - a[1];
+    }
+    const mushin::KillEffects k =
+        mushin::PlanKillEffects(sent, health, made.amount, way, TipSpeed());
+    if (!k.route) {
+        Log("%s: kill effects: none (%s)", who, k.why);
+        return;
+    }
+    Hit hit = made;
+    for (int i = 0; i < 3; ++i) hit.speed[i] = k.move[i];
+    const int spots = ToDismember(hit, false, k.speed, k.kill, health, nullptr, nullptr, via,
+                                  false, false);
+    char cut[160];
+    const dismember::Config dc = dismember::Current();
+    damagepower::Swing swung;
+    swung.speed = k.speed;
+    const float power = damagepower::Power(damagepower::Current(), swung);
+    float feet[3] = {};
+    const float height = ReadValue(target + 0x180, &feet) ? made.at[2] - feet[2] : NAN;
+    if (!k.kill) {
+        std::snprintf(cut, sizeof(cut), "none (%s)", k.why);
+    } else if (!dc.cut) {
+        std::snprintf(cut, sizeof(cut), "none (dismember.txt's cut is off)");
+    } else if (!(power >= dc.power)) {
+        std::snprintf(cut, sizeof(cut), "none (power %.2f under %.2f)", power, dc.power);
+    } else {
+        std::snprintf(cut, sizeof(cut), "%s asked (power %.2f, %.0f cm up; cut as he dies)",
+                      dismember::PartName(dismember::PartAtHeight(height)), power, height);
+    }
+    Log("%s: kill effects: dismember %s, gash %s (%d spot(s)), blood x%.2f; his death is the "
+        "mod's hit's",
+        who, cut, spots > 0 ? "yes" : "no", spots, blood::BodyAmount());
 }
 
 // His death after the cut: dead (life state 3), or out of health and not downed. Downed (life

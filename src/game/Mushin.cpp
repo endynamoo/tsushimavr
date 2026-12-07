@@ -16,6 +16,7 @@
 #include "game/GameSound.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/Mushin.h"
+#include "game/MushinHilt.h"
 #include "game/MushinLayers.h"
 #include "game/MushinStormGame.h"
 #include "game/MushinWind.h"
@@ -52,10 +53,18 @@ std::atomic<bool> g_kickCounts{false};
 std::atomic<uint64_t> g_tick{0};
 std::atomic<bool> g_struck{false};       // NoteStrike, for the next Drive
 std::atomic<uintptr_t> g_dashTarget{0};  // TakeDashTarget
+std::atomic<float> g_dashStop{0.0f};      // DashStopShort: the first dash stops this short (cm)
+bool g_firstDashDone = false;             // the pose job's: this focus has dashed once
 std::atomic<bool> g_dive{false};         // "strike dive"
 std::atomic<int> g_strikeMove{static_cast<int>(StrikeMove::Own)};  // "strike own|dive|x"
 std::atomic<uint64_t> g_diveKey{kDiveAsk};
 std::atomic<float> g_stretch{1.0f};      // MoveStretchNow
+// His footing in the focus (mushin.txt "grip", "turn", "stop", "top"; MushinGrip.h).
+std::atomic<float> g_moveGrip{mushingrip::kGripDefault};
+std::atomic<float> g_moveTurn{mushingrip::kTurnDefault};
+std::atomic<float> g_moveStop{mushingrip::kStopDefault};
+std::atomic<float> g_moveTop{mushingrip::kTopDefault};
+std::atomic<bool> g_hiltEscape{false};  // mushin.txt "hilt escape" (MushinHilt.h)
 std::mutex g_struckLock;
 StruckList g_struckList;                 // this focus's killed (or meant to be) targets
 
@@ -491,6 +500,24 @@ void SetSettings(bool exists, const std::string& text) {
     g_windTrail.store(s.windTrail, std::memory_order_relaxed);
     g_lightning.store(s.lightning, std::memory_order_relaxed);
     g_lightningEvery.store(s.lightningEvery, std::memory_order_relaxed);
+    g_moveGrip.store(s.move.grip, std::memory_order_relaxed);
+    g_moveTurn.store(s.move.turn, std::memory_order_relaxed);
+    g_moveStop.store(s.move.stop, std::memory_order_relaxed);
+    g_moveTop.store(s.move.top, std::memory_order_relaxed);
+    if (g_hiltEscape.exchange(s.hiltEscape, std::memory_order_relaxed) != s.hiltEscape ||
+        was.on != s.on) {
+        Log("%s: mushin.txt: the hilt: %s", kName,
+            s.hiltEscape ? "both hands on it for a second draw it (hilt escape)"
+                         : "a hand may rest on it as long as the player likes; only a pull "
+                           "draws (\"hilt escape\" brings the one-second escape draw back)");
+    }
+    if (s.on && (was.on != s.on || was.move.grip != s.move.grip || was.move.turn != s.move.turn ||
+                 was.move.stop != s.move.stop || was.move.top != s.move.top)) {
+        Log("%s: mushin.txt: footing in the focus: grip x%.1f (the walk/run's acceleration "
+            "limit), turns x%.1f, the stop %.2f s once the stick is let go (0: the game's "
+            "slide), top speed %.0f cm/s (grip, turn, stop, top)",
+            kName, s.move.grip, s.move.turn, s.move.stop, s.move.top);
+    }
     if (was.on != s.on || was.jin != s.jin || was.wind != s.wind || was.windTrail != s.windTrail ||
         was.lightning != s.lightning || was.lightningEvery != s.lightningEvery ||
         (s.on && (was.slow != s.slow || was.timeMs != s.timeMs || was.cooldownMs != s.cooldownMs ||
@@ -498,6 +525,7 @@ void SetSettings(bool exists, const std::string& text) {
                   was.resolveAt != s.resolveAt || was.resolveAtGiven != s.resolveAtGiven ||
                   was.resolveInt != s.resolveInt ||
                   was.resolveProbe != s.resolveProbe || was.reach != s.reach ||
+                  was.reachFirst != s.reachFirst ||
                   was.dash != s.dash || was.tag != s.tag || was.strike != s.strike ||
                   was.diveKey != s.diveKey))) {
         char resolve[96];
@@ -517,11 +545,11 @@ void SetSettings(bool exists, const std::string& text) {
         }
         Log("%s: mushin.txt: %s; the kick (L3 or the left stick pushed up, the scabbard held, the "
             "sword in it) slows the world x%.2f %s, cooldown %.1f s, costs %s; the strike "
-            "%s, %.1f times the weapon's, reach %.1f m%s%s; Jin escapes %.0f%% of the slowdown "
+            "%s, %.1f times the weapon's, reach %.1f m (the first dash %.1f m)%s%s; Jin escapes %.0f%% of the slowdown "
             "(jin); wind burst %.2f, trailing behind him %.2f; lightning %.2f on every %d. dash strike",
             kName, s.on ? "ON" : "off", s.slow, toggleText, s.cooldownMs / 1000.0, resolve,
             s.dash ? "dashes to the nearest enemy in front" : "is the player's own hit (nodash)",
-            s.damage, s.reach / 100.0f, s.tag ? ", an extra tag on its hit" : "",
+            s.damage, s.reach / 100.0f, s.reachFirst / 100.0f, s.tag ? ", an extra tag on its hit" : "",
             s.resolveProbe ? "; the Resolve probe logs each heal (D-pad down)" : "",
             s.jin * 100.0f, s.wind, s.windTrail, s.lightning, s.lightningEvery);
         if (s.on && s.strike == StrikeMove::Own) {
@@ -763,7 +791,20 @@ void Drive(uintptr_t base, const Hands& hands) {
     in.scabbard = hands.scabbard && hands.known;
     in.stored = hands.known && hands.stored;
     in.held = hands.known && hands.held;
-    in.handSpeed = hands.known ? hands.handSpeed : 0.0f;
+    // The draw-cut's speed: the wrist against his body, not in the world, where his running
+    // counted (bout 226: "a draw-cut at 594 cm/s" with the hand still, Jin at 618 cm/s).
+    in.handSpeed = hands.known ? hands.bodySpeed : 0.0f;
+    {
+        // A hand resting on the hilt of the sword in its scabbard: said, never a draw.
+        static mushinhilt::HiltRest rest;
+        const mushinhilt::RestSaid said =
+            rest.Update(hands.known && hands.handle && hands.stored, hands.drawing,
+                        hands.bodySpeed, now);
+        if (said.say && s.on) {
+            Log("%s: hilt held %.1f s, no draw (relative speed %.0f cm/s at most)%s", kName,
+                said.heldMs / 1000.0, said.most, said.letGo ? ": let go, nothing happens" : "");
+        }
+    }
     in.click = lastClick;
     in.stickUp = lastStick;
     in.strikeBusy = realhit::MushinStrikeBusy();
@@ -787,6 +828,7 @@ void Drive(uintptr_t base, const Hands& hands) {
             std::lock_guard lock(g_struckLock);
             g_struckList.Clear();  // a new focus: anyone may be struck
         }
+        g_firstDashDone = false;  // its first dash closes the distance (reach first)
         g_push.store(true, std::memory_order_relaxed);  // the hilt comes up
         const bool spent = out.spend > 0.0f && SpendResolve(jin, s, out.spend);
         xr::CuePulse(1.0f, 220);  // deep, both hands
@@ -844,8 +886,12 @@ void Drive(uintptr_t base, const Hands& hands) {
         static Foe foes[kMostFoes];
         static uintptr_t who[kMostFoes];
         debugtools::FoeCount counted;
-        const int listedCount =
-            debugtools::AllFoesNear(listed, kMostFoes, allfoes::kDefaultRadius, &counted);
+        // The first dash of a focus closes the distance (reach first, 20 m); later ones `reach`.
+        const bool first = !g_firstDashDone;
+        const float longest = first && s.reachFirst > s.reach ? s.reachFirst : s.reach;
+        const int listedCount = debugtools::AllFoesNear(
+            listed, kMostFoes, std::fmax(allfoes::kDefaultRadius, longest + mushin::kGroupCm),
+            &counted);
         int n = 0, gone = 0;
         for (int i = 0; i < listedCount; ++i) {
             if (!allfoes::Dashable(listed[i].dz)) continue;  // a tower's archer: no dash on the flat
@@ -863,28 +909,48 @@ void Drive(uintptr_t base, const Hands& hands) {
         const bool gazeKnown = realhit::Gaze(&gaze);
         float apart = 0.0f;
         int skipped = 0;
-        int pick = -1;
+        DashPlan plan;
         {
             std::lock_guard lock(g_struckLock);
-            pick = PickNextDashTarget(foes, who, n, g_struckList, gazeKnown, gaze, s.reach, &apart,
-                                      &skipped);
+            plan = PlanDash(foes, who, n, g_struckList, gazeKnown, gaze, s.reach, s.reachFirst,
+                            first, &skipped);
         }
+        const int pick = plan.pick;
+        apart = plan.apart;
         if (pick >= 0 && who[pick]) {
-            if (g_dashTarget.exchange(who[pick], std::memory_order_relaxed) == 0) {
-                Log("%s: DRAW-CUT at %.0f cm/s: the dash strike on %llX, %.1f m away (%d near, %d "
+            if (g_dashTarget.load(std::memory_order_relaxed) == 0) {
+                g_dashStop.store(plan.kind == DashKind::Short ? plan.stopAt : 0.0f,
+                                 std::memory_order_relaxed);
+                g_dashTarget.store(who[pick], std::memory_order_relaxed);
+                g_firstDashDone = true;
+                if (first) {
+                    Log("%s: the first dash (reach first %.1f m, later %.1f m): %s, %.1f m away; "
+                        "%d other(s) within %.1f m of him%s",
+                        kName, s.reachFirst / 100.0f, s.reach / 100.0f, DashKindName(plan.kind),
+                        apart / 100.0f, plan.crowd, kGroupCm / 100.0f,
+                        plan.kind == DashKind::Edge
+                            ? " (the nearest in front was further, past him)"
+                            : plan.kind == DashKind::Short ? ": he is beyond reach in a group"
+                                                           : "");
+                }
+                Log("%s: DRAW-CUT at %.0f cm/s against his body (%.0f in the world): the dash "
+                    "strike on %llX, %.1f m away (%d near, %d "
                     "for a dash: %d aware, %d unaware; %d in the world; %d dead or down, %d "
                     "struck already: left out; %s)",
-                    kName, hands.handSpeed, static_cast<unsigned long long>(who[pick]),
+                    kName, hands.bodySpeed, hands.handSpeed,
+                    static_cast<unsigned long long>(who[pick]),
                     apart / 100.0f, counted.listed, n, counted.aware, counted.unaware,
                     counted.world, gone, skipped,
                     gazeKnown ? "in front of the head" : "the gaze not known");
             }
         } else if (now - loggedNoTarget >= 1000) {
             loggedNoTarget = now;
-            Log("%s: a draw-cut at %.0f cm/s, but no enemy within %.1f m in front (%d near, %d "
+            Log("%s: a draw-cut at %.0f cm/s against his body (%.0f in the world), but no enemy "
+                "within %.1f m in front (%d near, %d "
                 "for a dash: %d aware, %d unaware; %d in the world, %d in the census; %d dead or "
                 "down, %d struck already%s): the blade's own hit is the strike when it lands",
-                kName, hands.handSpeed, s.reach / 100.0f, counted.listed, n, counted.aware,
+                kName, hands.bodySpeed, hands.handSpeed, longest / 100.0f, counted.listed, n,
+                counted.aware,
                 counted.unaware, counted.world, counted.roster, gone, skipped,
                 counted.hooked ? "" : "; the world's hooks are not in");
         }
@@ -958,11 +1024,83 @@ uint64_t DiveKey() { return g_diveKey.load(std::memory_order_relaxed); }
 
 float MoveStretchNow() { return Active() ? g_stretch.load(std::memory_order_relaxed) : 1.0f; }
 
+bool HiltEscapeDraw() { return g_hiltEscape.load(std::memory_order_relaxed); }
+
+mushingrip::Tuning MoveTuningNow() {
+    mushingrip::Tuning t;
+    t.grip = g_moveGrip.load(std::memory_order_relaxed);
+    t.turn = g_moveTurn.load(std::memory_order_relaxed);
+    t.stop = g_moveStop.load(std::memory_order_relaxed);
+    t.top = g_moveTop.load(std::memory_order_relaxed);
+    return t;
+}
+
+void FootingStep(float step[2], float dt, float stick, bool on, bool footing) {
+    static mushingrip::Brake brake;
+    // Once a second while he moves in the focus (the move hook's thread only).
+    static uint64_t lastLog = 0;
+    static uint32_t updates = 0, held = 0, stops0 = 0, braked0 = 0, solves0 = 0, turns0 = 0;
+    static float distance = 0.0f, time = 0.0f, most = 0.0f;
+    const uint64_t now = GetTickCount64();
+    if (!on) {
+        brake.Reset();
+        updates = held = 0;
+        distance = time = most = 0.0f;
+        lastLog = 0;
+        return;
+    }
+    const mushingrip::Tuning t = MoveTuningNow();
+    const mushingrip::StepDone d = mushingrip::Step(&brake, step, dt, stick, footing, t);
+    if (lastLog == 0) {
+        float a = 0.0f, b = 0.0f;
+        movesolve::GripSeen(&a, &b, &solves0, &turns0);
+        stops0 = brake.stops();
+        braked0 = brake.braked();
+        lastLog = now;
+    }
+    ++updates;
+    held += d.top < 1.0f ? 1 : 0;
+    if (dt > 0.0f && dt <= 0.25f && std::isfinite(d.speed)) {
+        distance += d.speed * dt;
+        time += dt;
+        most = std::fmax(most, d.speed);
+    }
+    if (now - lastLog < 1000) return;
+    float accelGame = 0.0f, accelMade = 0.0f;
+    uint32_t solves = 0, turns = 0;
+    movesolve::GripSeen(&accelGame, &accelMade, &solves, &turns);
+    const uint32_t stops = brake.stops() - stops0, braked = brake.braked() - braked0;
+    const float average = time > 0.0f ? distance / time : 0.0f;
+    if (average >= mushingrip::kStoppedUnder || stops > 0 || braked > 0) {
+        char grip[160];
+        if (solves != solves0) {
+            std::snprintf(grip, sizeof(grip),
+                          "the walk/run's acceleration limit %.0f -> %.0f cm/s^2 in %u solves",
+                          accelGame, accelMade, solves - solves0);
+        } else {
+            std::snprintf(grip, sizeof(grip), "no walk/run solve on his clock (the solve off?)");
+        }
+        Log("%s: move: %.0f cm/s (most %.0f; top %.0f: held in %u of %u updates); stops %u "
+            "(braked %u updates, stop %.2f s); grip x%.1f: %s; turns x%.1f in %u",
+            kName, average, most, t.top, held, updates, stops, braked, t.stop, t.grip, grip,
+            t.turn, turns - turns0);
+    }
+    updates = held = 0;
+    distance = time = most = 0.0f;
+    stops0 = brake.stops();
+    braked0 = brake.braked();
+    solves0 = solves;
+    turns0 = turns;
+    lastLog = now;
+}
+
 void NoteStruck(uintptr_t target, bool kills) {
     if (!kills || !target) return;
     std::lock_guard lock(g_struckLock);
     g_struckList.Add(target);
 }
+
+float DashStopShort() { return g_dashStop.load(std::memory_order_relaxed); }
 
 uintptr_t TakeDashTarget() {
     if (!StrikeArmed()) {

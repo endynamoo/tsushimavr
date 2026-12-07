@@ -121,7 +121,9 @@ void TestAngles() {
 }
 
 void TestPush() {
-    const Settings s;  // speed x4, at least 6, gusts x2
+    Settings s;  // speed x4, at least 6, gusts x2 (the defaults until 2026-12-07)
+    s.speed = 4.0f;
+    s.gust = 2.0f;
     Wind game;
     game.dir[0] = 0.0f;  // the game's wind blows north (+y), length 2
     game.dir[1] = 2.0f;

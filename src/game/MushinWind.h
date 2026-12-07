@@ -49,11 +49,11 @@ inline constexpr uint8_t kTriggerAtBytes[16] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x
 
 // --- Settings (mushin_wind.txt) -------------------------------------------------------------
 
-inline constexpr float kSpeedDefault = 4.0f;  // the game's speed times this at the peak
+inline constexpr float kSpeedDefault = 3.5f;  // the game's speed times this at the peak (4 until 2026-12-07)
 inline constexpr float kSpeedMost = 20.0f;
 inline constexpr float kLeastDefault = 6.0f;  // and at least this (the exe's default is 1)
 inline constexpr float kLeastMost = 100.0f;
-inline constexpr float kGustDefault = 2.0f;  // the gusts' amplitude times this
+inline constexpr float kGustDefault = 1.6f;  // the gusts' amplitude times this (2 until 2026-12-07)
 inline constexpr float kGustMost = 10.0f;
 inline constexpr uint32_t kRiseDefaultMs = 500;   // up to full in this long
 inline constexpr uint32_t kHoldDefaultMs = 4000;  // full this long

@@ -123,6 +123,7 @@
 #include "game/FakeAttack.h"
 #include "game/MoveSolveGame.h"
 #include "game/MushinGame.h"
+#include "game/MushinHilt.h"
 #include "game/Standoff.h"
 #include "game/StandoffProbe.h"
 #include "game/Recoil.h"
@@ -2473,6 +2474,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     in.asked = xr::StowAsked();
     in.gameMove = HeroInFinisher();  // the game's animation has the blade: no sheathing
     in.fight = roommove::InFight();  // no put-away escape in a fight (bout 208)
+    in.restOnHilt = !mushin::HiltEscapeDraw();  // a resting hand never draws (MushinHilt.h)
     in.curve = g_swordCurve.load(std::memory_order_relaxed);
     in.aim = g_anchors.load(std::memory_order_relaxed);
     in.anchors = g_anchors.load(std::memory_order_relaxed);
@@ -2514,6 +2516,9 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     nativedraw::ToModel(wrists[0], root, leftAt);
     speed.Add(hand, valid[1] ? in.dt : 0.0f);
     leftSpeed.Add(leftAt, valid[0] ? in.dt : 0.0f);
+    // The right wrist against Jin's root (MushinHilt.h): his running is no draw-cut.
+    static mushinhilt::BodyHandSpeed bodySpeed;
+    bodySpeed.Add(hand, root + 12, valid[1] ? in.dt : 0.0f);
     // How fast the katana and the scabbard turn in the hands (weapon_physics.txt): their
     // places in the world as last shown, for the spin they leave the hand with.
     static weaponphysics::HandSpin bladeSpin, scabbardSpin;
@@ -2822,6 +2827,10 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         mh.click = hands.click;
         mh.stickUp = hands.stickUp;
         mh.handSpeed = hands.handSpeed;
+        mh.bodySpeed = valid[1] && bodySpeed.known() ? bodySpeed.speed() : 1.0e9f;
+        mh.handle = out.hold[1];
+        mh.drawing = out.state == State::Drawing || out.state == State::Sliding ||
+                     out.state == State::Held;
         mushin::Drive(g_mainImageBase, mh);
         // Kage-Kubi (KageKubiGame.h): a right stick click with the tanto in the hand.
         kagekubi::Drive(g_mainImageBase, HeroRiding() != 0);

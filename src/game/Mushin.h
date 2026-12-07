@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "game/MushinGrip.h"
 #include "game/OwnDash.h"
 
 // Mushin (無心, "no-mind": the samurai's calm, clear focus in combat), Jin's first ability
@@ -60,6 +61,11 @@ inline constexpr uint32_t kResolveAtDefault = 0x43A4;
 inline constexpr float kReachDefault = 800.0f;  // cm: the dash goes this far
 inline constexpr float kReachLeast = 100.0f;
 inline constexpr float kReachMost = 2000.0f;
+// The first dash of a focus closes the distance (the owner, 2026-12-07: "the threshold is kind
+// of short right now. You kind of expect it to kick off earlier. So go ahead and double it or
+// triple it ... This is really only more for the first dash in to close the distance").
+inline constexpr float kReachFirstDefault = 2000.0f;  // cm ("reach first <m>")
+inline constexpr float kReachFirstMost = 3000.0f;
 // Jin at his own speed in the focus (docs/MUSHIN.md "Jin at real speed"): the share of the
 // world's slowdown he escapes, 1 (normal real speed, the owner's choice) to 0 (slowed with it).
 inline constexpr float kJinShareDefault = 1.0f;
@@ -120,7 +126,7 @@ inline constexpr int kDiveReasonDodge = 117;  // the perfect dodge's ("AI"): in 
 inline constexpr uint64_t kDiveAskMs = 200;
 inline constexpr int kDiveMostAsks = 8;
 
-// Whether the dive is asked again now: `asked` asks so far, the first `sinceFirst` ms ago, and
+// Whether the dive is asked again now: `asked` asks so longest, the first `sinceFirst` ms ago, and
 // whether Jin has started something since (his action changed, or a move of his began).
 inline bool AskDiveAgain(uint64_t sinceFirst, int asked, bool started) {
     return !started && asked > 0 && asked < kDiveMostAsks && sinceFirst < kDiveAskMs;
@@ -140,7 +146,8 @@ struct Settings {
     bool resolveAtGiven = false;      // "resolve at <hex>" in the file (not the game's checked place)
     bool resolveInt = false;          // "resolve int": it is an int32 there
     bool resolveProbe = false;        // "resolve probe": log what a heal (D-pad down) changes
-    float reach = kReachDefault;
+    float reach = kReachDefault;           // "reach <m>": the later dashes
+    float reachFirst = kReachFirstDefault; // "reach first <m>": the first dash of a focus
     bool dash = true;                 // "nodash": the strike is the player's own hit, no dash
     StrikeMove strike = StrikeMove::Own;   // "strike own|dive|x": the dash's hit, or the game's move
     uint64_t diveKey = kDiveAsk;      // "dive key <hex>": the ability the dive asks
@@ -150,6 +157,14 @@ struct Settings {
     float windTrail = kWindTrailDefault;  // "wind trail <0..1>": the wake behind him (0: none)
     float lightning = kLightningDefault;          // "lightning <0..1>": the chance
     int lightningEvery = kLightningEveryDefault;  // "lightning every <n>": on every n-th dash
+    // His footing in the focus (MushinGrip.h, the owner 2026-12-07: "very ice skatey"): "grip
+    // <1..8>" the walk/run's acceleration limit times this, "turn <1..4>" his turn times this,
+    // "stop <0..1>" s for the stop once the stick is let go (0: the game's slide), "top
+    // <300..3000>" cm/s his fastest step.
+    mushingrip::Tuning move;
+    // "hilt escape": NativeDraw's one-second escape draw with both hands on the hilt comes back
+    // (off: a resting hand never draws, the owner 2026-12-07; MushinHilt.h).
+    bool hiltEscape = false;
 };
 
 inline bool Spacing(char ch) { return ch == ' ' || ch == ',' || ch == '\t' || ch == '\n' || ch == '\r'; }
@@ -190,12 +205,12 @@ inline bool Hex(const std::string& w, uint64_t* out) {
 
 // Words on any line: "slow 0.3", "time 3", "cooldown 8", "damage 6", "resolve 1",
 // "resolve at 1A2C" (hex), "resolve int", "resolve probe", "reach 8" (m), "nodash",
-// "tag 7024FE720265" (hex), "strike own|dive|x", "dive key C35806AF2D079700" (hex). A number out of
-// range leaves the default.
+// "tag 7024FE720265" (hex), "strike own|dive|x", "dive key C35806AF2D079700" (hex), "grip 3",
+// "turn 2", "stop 0.08", "top 900", "hilt escape". A number out of range leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     s.on = exists;
-    constexpr int kMostWords = 40;
+    constexpr int kMostWords = 64;
     std::string words[kMostWords];
     int count = 0;
     std::string word;
@@ -230,6 +245,12 @@ inline Settings Parse(bool exists, const std::string& text) {
         } else if (w == "damage" && next && Number(words[i + 1], &v)) {
             ++i;
             if (v >= kDamageLeast && v <= kDamageMost) s.damage = static_cast<float>(v);
+        } else if (w == "reach" && next && words[i + 1] == "first" && i + 2 < count) {
+            if (Number(words[i + 2], &v) && v * 100.0 >= kReachLeast &&
+                v * 100.0 <= kReachFirstMost) {
+                s.reachFirst = static_cast<float>(v * 100.0);
+            }
+            i += 2;
         } else if (w == "reach" && next && Number(words[i + 1], &v)) {
             ++i;
             if (v * 100.0 >= kReachLeast && v * 100.0 <= kReachMost) s.reach = static_cast<float>(v * 100.0);
@@ -282,6 +303,27 @@ inline Settings Parse(bool exists, const std::string& text) {
             uint64_t tag = 0;
             if (Hex(words[i + 1], &tag)) s.tag = tag;
             ++i;
+        } else if (w == "hilt" && next && words[i + 1] == "escape") {
+            s.hiltEscape = true;
+            ++i;
+        } else if (w == "grip" && next && Number(words[i + 1], &v)) {
+            ++i;
+            if (v >= mushingrip::kGripLeast && v <= mushingrip::kGripMost) {
+                s.move.grip = static_cast<float>(v);
+            }
+        } else if (w == "turn" && next && Number(words[i + 1], &v)) {
+            ++i;
+            if (v >= mushingrip::kTurnLeast && v <= mushingrip::kTurnMost) {
+                s.move.turn = static_cast<float>(v);
+            }
+        } else if (w == "stop" && next && Number(words[i + 1], &v)) {
+            ++i;
+            if (v <= mushingrip::kStopMost) s.move.stop = static_cast<float>(v);
+        } else if (w == "top" && next && Number(words[i + 1], &v)) {
+            ++i;
+            if (v >= mushingrip::kTopLeast && v <= mushingrip::kTopMost) {
+                s.move.top = static_cast<float>(v);
+            }
         }
     }
     return s;
@@ -637,6 +679,147 @@ inline int PickNextDashTarget(const Foe* foes, const uintptr_t* who, int n, cons
     if (skipped) *skipped = out;
     const int pick = PickDashTarget(left, m, headingKnown, heading, reach, apart);
     return pick >= 0 ? index[pick] : -1;
+}
+
+// --- The first dash and a group (the owner, 2026-12-07) -------------------------------------
+//
+// "But account for enemies that are closely grouped together." The first dash of a focus reaches
+// `reachFirst` (20 m) to close the distance; later ones `reach` (8 m). For the first:
+//   - an enemy within kGroupCm of the way there, met before the target, is the edge of the
+//     group: the dash goes to him instead (Edge), never through the group to the far one;
+//   - a target beyond `reach` with another enemy within kGroupCm of him would land Jin inside
+//     the group: the dash stops kStandoffCm short of him, with no hit (Short); the next
+//     draw-cut, now within `reach`, is the strike.
+// Within `reach` everything is as before (Normal).
+inline constexpr float kGroupCm = 300.0f;
+inline constexpr float kStandoffCm = 350.0f;
+
+enum class DashKind : uint8_t { None, Normal, Edge, Short };
+
+inline const char* DashKindName(DashKind k) {
+    switch (k) {
+        case DashKind::None: return "none";
+        case DashKind::Normal: return "the strike";
+        case DashKind::Edge: return "the strike on the group's edge (one on the way, met first)";
+        case DashKind::Short: return "stops short of the group (no hit: closes the distance)";
+    }
+    return "?";
+}
+
+struct DashPlan {
+    int pick = -1;               // into `foes`, or -1
+    DashKind kind = DashKind::None;
+    float apart = 0.0f;          // cm to him
+    float stopAt = 0.0f;         // Short: cm from him where the dash stops
+    int crowd = 0;               // others within kGroupCm of him
+    int wanted = -1;             // the nearest in front before the group was seen (Edge's)
+};
+
+// Whether `o` lies within kGroupCm of the way from Jin (the origin) to `t`, met before Jin is
+// at the strike's distance from `t`: how far along it (cm), or a negative.
+inline float OnTheWay(const Foe& o, const Foe& t) {
+    const float len = std::sqrt(t.dx * t.dx + t.dy * t.dy);
+    if (!(len > 1.0f)) return -1.0f;
+    const float along = (o.dx * t.dx + o.dy * t.dy) / len;
+    if (!(along > 0.0f) || along >= len - owndash::kArrive) return -1.0f;
+    const float side = std::fabs(o.dx * t.dy - o.dy * t.dx) / len;
+    return side <= kGroupCm ? along : -1.0f;
+}
+
+inline int CrowdAround(const Foe* foes, const bool* skip, int n, int t) {
+    int c = 0;
+    for (int i = 0; i < n; ++i) {
+        if (i == t || skip[i]) continue;
+        const float dx = foes[i].dx - foes[t].dx, dy = foes[i].dy - foes[t].dy;
+        if (dx * dx + dy * dy <= kGroupCm * kGroupCm) ++c;
+    }
+    return c;
+}
+
+// The dash for a draw-cut: `first` the first of this focus. Those in `struck` are left out.
+inline DashPlan PlanDash(const Foe* foes, const uintptr_t* who, int n, const StruckList& struck,
+                         bool headingKnown, float heading, float reach, float reachFirst,
+                         bool first, int* skipped = nullptr) {
+    DashPlan p;
+    constexpr int kMostFoes = 64;
+    if (n > kMostFoes) n = kMostFoes;
+    bool skip[kMostFoes] = {};
+    for (int i = 0; i < n; ++i) skip[i] = struck.Has(who[i]);
+    const float longest = first && reachFirst > reach ? reachFirst : reach;
+    float apart = 0.0f;
+    int t = PickNextDashTarget(foes, who, n, struck, headingKnown, heading, longest, &apart,
+                               skipped);
+    if (t < 0) return p;
+    p.pick = t;
+    p.apart = apart;
+    p.kind = DashKind::Normal;
+    if (!first) return p;
+    int edge = -1;
+    float nearest = 1.0e9f;
+    for (int i = 0; i < n; ++i) {
+        if (i == t || skip[i]) continue;
+        const float along = OnTheWay(foes[i], foes[t]);
+        if (along >= 0.0f && along < nearest) {
+            nearest = along;
+            edge = i;
+        }
+    }
+    if (edge >= 0) {
+        p.wanted = t;
+        t = edge;
+        p.pick = t;
+        p.apart = std::sqrt(foes[t].dx * foes[t].dx + foes[t].dy * foes[t].dy);
+        p.kind = DashKind::Edge;
+    }
+    p.crowd = CrowdAround(foes, skip, n, t);
+    if (p.crowd > 0 && p.apart > reach) {
+        p.kind = DashKind::Short;
+        p.stopAt = kStandoffCm;
+    }
+    return p;
+}
+
+// --- The kill effects of the mod's own strike (the owner, bout 227) ---------------------------
+//
+// "I didn't notice any difference with dismemberment, gashes, or blood ... double check that the
+// code is actually doing something." Mushin's (and the standoff's) own dash hit went past the
+// real hit's effects: no dismemberment, no gashes, and the death counted as the game's. Each one
+// made now goes the real hit's way (RealHit ToDismember: dismember.txt, gash.txt, the death
+// probe), as a cut along the dash at least kStrikeCutSpeed fast: a firm cut's power (over 1,
+// DamagePower.h kCutFirm 2500), so a killing strike may cut a part off.
+inline constexpr float kStrikeCutSpeed = 3000.0f;  // cm/s
+
+struct KillEffects {
+    bool route = false;     // to the real hit's effects (dismember, gash, the death's owner)
+    bool kill = false;      // a killing cut (only that may dismember)
+    float speed = 0.0f;     // the cut's speed, cm/s
+    float move[3] = {};     // the cut's motion: along the dash, on the ground (0: not known)
+    const char* why = "";
+};
+
+// `made`: the hit was made; `health` his before it, `amount` the hit's; `way` Jin to him on the
+// ground (cm, any length); `tipSpeed` the blade's tip now (cm/s; a faster swing counts).
+inline KillEffects PlanKillEffects(bool made, float health, float amount, const float way[2],
+                                   float tipSpeed) {
+    KillEffects k;
+    if (!made) {
+        k.why = "the hit failed";
+        return k;
+    }
+    k.route = true;
+    k.kill = !(health > amount);
+    k.speed = std::isfinite(tipSpeed) && tipSpeed > kStrikeCutSpeed && tipSpeed < 1.0e5f
+                  ? tipSpeed
+                  : kStrikeCutSpeed;
+    const float len = way && std::isfinite(way[0]) && std::isfinite(way[1])
+                          ? std::sqrt(way[0] * way[0] + way[1] * way[1])
+                          : 0.0f;
+    if (len > 1.0e-3f) {
+        k.move[0] = way[0] / len * k.speed;
+        k.move[1] = way[1] / len * k.speed;
+    }
+    k.why = k.kill ? "a killing cut" : "not a kill: the gash only";
+    return k;
 }
 
 // --- The strike's damage --------------------------------------------------------------------

@@ -789,6 +789,57 @@ set_target_properties(mushin_wind_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Mushin's footing in the focus: grip, turn, stop, top, the momentum under
+# the top, and mushin.txt's words (header only). Run:
+#   build\bin\mushin_grip_selftest.exe
+add_executable(mushin_grip_selftest tests/mushin_grip_selftest.cpp)
+target_include_directories(mushin_grip_selftest PRIVATE src)
+target_compile_options(mushin_grip_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_grip_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Mushin and the hand on the hilt: a resting hand never draws or cuts, the
+# draw-cut's speed against his body, the rest's log, "hilt escape" (header only).
+# Run:
+#   build\bin\mushin_hilt_selftest.exe
+add_executable(mushin_hilt_selftest tests/mushin_hilt_selftest.cpp)
+target_include_directories(mushin_hilt_selftest PRIVATE src)
+target_compile_options(mushin_hilt_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_hilt_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Mushin's first dash: its longer reach, a group's edge, the stop short of a
+# group beyond reach, the long dash's time (header only).
+# Run:
+#   build\bin\mushin_dash_selftest.exe
+add_executable(mushin_dash_selftest tests/mushin_dash_selftest.cpp)
+target_include_directories(mushin_dash_selftest PRIVATE src)
+target_compile_options(mushin_dash_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_dash_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the kill effects of Mushin's own dash hit: routed to dismember, gash and the
+# death's owner as a firm cut along the dash (header only).
+# Run:
+#   build\bin\mushin_kill_selftest.exe
+add_executable(mushin_kill_selftest tests/mushin_kill_selftest.cpp)
+target_include_directories(mushin_kill_selftest PRIVATE src)
+target_compile_options(mushin_kill_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_kill_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Mushin's storm: mushin.txt's storm and bolts words, the sky's ramps, the
 # look and its exact restore, the flashes and the strikes' places (header only). Run:
 #   build\bin\mushin_storm_selftest.exe
