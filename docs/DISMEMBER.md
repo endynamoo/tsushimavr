@@ -49,6 +49,28 @@ killing real hit:
    (+0x587250) at the cut, with guessed amounts: **off by default**, its floats' meanings are
    not known.
 
+## The cut before the finisher (2026-12-07, bout 227)
+
+With `finishers.txt` every killing swing pressed X for the game's finisher, so the cut never had
+the kill (bout 227: no dismemberment at all). Now, when a swing would become the finisher,
+`dismember::Qualifies` first asks whether its cut would take a part off: a killing cut, not a
+thrust, `power` and `across` as set, the neck or a limb (by bone, by height or by the row table),
+a row for it (the table, a learned collider, or `head_row`), and his state (Blood option, rows,
+slots, pieces). If so, the swing is the player's own killing hit (its damage raised to his
+health if the game's own attack would have killed but the swing alone would not), the finisher
+is not started, and the cut follows his death as before. Every other kill stays the finisher.
+The log: `finisher: swing N would kill X: the cut takes his HEAD off (struck head at 152 cm, by
+height; ...): row 0 ..., piece kind 538 (the row table): the player's own killing cut, NO
+finisher`, or `... no cut: <why> (...; his rows 0:...(kind 538, 0 ranges) 1:...): X for the
+game's finisher`.
+
+**The rows.** Bout 227's enemies (model F496EF4DCE: swordsmen, spearmen) all had two rows,
+`218BEF2E38174589` (piece kind 538) and `3D1DB7463D0B575C` (piece kind 573), each hiding four
+groups, with physics ranges 0-0: a struck collider never falls in a row, so only the table or
+`head_row` can name one. The game folder's dismember.txt names the first as the head, a guess:
+the cut's log line names the row, its piece kind and how it was chosen, and says how to rename
+it if what fell was not the part. `head_row 0` or `head_row 1` is the quick A/B.
+
 ## dismember.txt
 
 On **without the file** (probe and cut, following the game's Blood option). Words on any line:
@@ -70,6 +92,7 @@ On **without the file** (probe and cut, following the game's Blood option). Word
 | `max <n>` | 6 | pieces at once |
 | `parts head arms legs` | all | which may be cut |
 | `row <hex> <part>` | | that row is that part: `head`, `arm`, `arm_l`, `arm_r`, `leg`, `leg_l`, `leg_r` |
+| `head_row <i>` | -1 | with no row named head, a neck cut takes his row i (an A/B) |
 
 ## The logs
 

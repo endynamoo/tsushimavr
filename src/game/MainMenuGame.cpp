@@ -20,6 +20,7 @@
 
 #include "common/Log.h"
 #include "game/MainMenu.h"
+#include "game/SeamlessBootGame.h"
 #include "xr/ViGEmGamepad.h"
 
 namespace tsv::mainmenu {
@@ -1002,8 +1003,9 @@ bool LoadQueued(bool* known) {
 }
 
 // The newest save of the one player who has saves: Documents\Ghost of Tsushima DIRECTOR'S
-// CUT\<steam id>\ (auto.sav, manual_NNNN.sav). -1 with `why` when it is not clear.
-int NewestSave(std::string* name, std::string* folderText, const char** why) {
+// CUT\<steam id>\ (auto.sav, manual_NNNN.sav). -1 with `why` when it is not clear. `players`
+// (if given): how many player folders hold saves.
+int NewestSave(std::string* name, std::string* folderText, const char** why, int* players = nullptr) {
     PWSTR docs = nullptr;
     std::wstring root;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs)) && docs) {
@@ -1050,6 +1052,7 @@ int NewestSave(std::string* name, std::string* folderText, const char** why) {
         *folderText = folder;
     } while (FindNextFileW(users, &user));
     FindClose(users);
+    if (players) *players = found;
     if (found == 0) {
         *why = "no auto.sav or manual_NNNN.sav";
         return -1;
@@ -1168,7 +1171,8 @@ bool PressConfirm(ConfirmKey key, const char** how) {
 }
 
 void AutoTick(uint64_t now, bool title) {
-    if (!g_autoOn.load(std::memory_order_relaxed)) return;
+    // seamless_boot.txt replaces it: its own delay, and no cancel on keyboard or mouse input.
+    if (!g_autoOn.load(std::memory_order_relaxed) || seamless::On()) return;
     LASTINPUTINFO info{sizeof(info), 0};
     uint64_t lastInput = 0;
     if (GetLastInputInfo(&info)) {
@@ -1238,7 +1242,47 @@ void AutoTick(uint64_t now, bool title) {
     }
 }
 
+// The seamless boot's load (seamless_boot.txt, SeamlessBoot.h): 0.2 s after Continue is laid
+// out, the game's own load of the newest save, as auto-continue does it; else the confirm on
+// Continue. Keyboard and mouse input never cancel it (on 2026-12-07 at 12:21 it was cancelled 31
+// ms after Continue showed). Game thread.
+void SeamlessLoad() {
+    if (!seamless::TakeLoad()) return;
+    bool queueKnown = false;
+    if (LoadQueued(&queueKnown)) {
+        seamless::NoteLoad(true, "a load was queued already");
+        return;
+    }
+    std::lock_guard lock(g_mutex);
+    const char* why = "";
+    std::string name, folder;
+    int slot = -1;
+    if (!g_queueLoad) {
+        why = "the game's load: its checks failed (above)";
+    } else if (!queueKnown) {
+        why = "the game's queue cannot be read";
+    } else if ((slot = NewestSave(&name, &folder, &why)) >= 0) {
+        g_nativeTried = true;
+        bool known = false;
+        if (CallQueueLoad(slot) && LoadQueued(&known)) {
+            g_autoLoadTaken.store(true, std::memory_order_relaxed);
+            const std::string how = "the game's own load of slot " + std::to_string(slot) + ", " + name +
+                                    ", the newest save of player " + folder;
+            seamless::NoteLoad(true, how.c_str());
+            return;
+        }
+        why = "the game's load did not show in its queue";
+    }
+    const char* how = "";
+    const bool sent = PressConfirm(g_auto.key, &how);
+    if (sent) g_autoLoadTaken.store(true, std::memory_order_relaxed);
+    const std::string text = std::string(why) + "; the confirm instead: " + how;
+    seamless::NoteLoad(sent, text.c_str());
+}
+
 // --- The boot menu (boot_menu.txt; MainMenu.h BootMachine, docs/MAIN-MENU.md) -------------
+// Retired on 2026-12-07 (the owner: the game pauses by itself when the focus goes): the switch
+// is ignored and never armed (ReadSwitch logs it); the code stays.
 
 #define BOOT_LOG(...)                                   \
     do {                                                \
@@ -1718,9 +1762,10 @@ void BootTick(uint64_t now, bool gameplay) {
 
 void OnLayout(safetyhook::Context& ctx) {
     const bool rules = g_on.load(std::memory_order_relaxed);
-    const bool autoOn = g_autoOn.load(std::memory_order_relaxed);
+    const bool seamlessOn = seamless::On();
+    const bool autoOn = g_autoOn.load(std::memory_order_relaxed) && !seamlessOn;
     const bool boot = g_bootOn.load(std::memory_order_relaxed);
-    if (!rules && !autoOn && !boot) return;
+    if (!rules && !autoOn && !boot && !seamlessOn) return;
     const uint64_t now = GetTickCount64();
     const uintptr_t box = static_cast<uintptr_t>(ctx.rdi);
     uint64_t tbid = ~0ull;
@@ -1771,6 +1816,10 @@ void OnLayout(safetyhook::Context& ctx) {
     if (!OnTitle(now)) return;
     std::string label;
     if (!ReadLabel(static_cast<uintptr_t>(ctx.r8), &label) || Key(label).empty()) return;
+    if (seamlessOn && !g_gameplaySeen.load(std::memory_order_relaxed) &&
+        (IsTitleRow(tbid) || Key(label) == "CONTINUE")) {
+        seamless::NoteTitleRow(tbid == kTbidContinue || Key(label) == "CONTINUE");
+    }
     std::lock_guard lock(g_mutex);
     if (autoOn && !g_autoState.continueAt && !g_autoState.finished &&
         (tbid == kTbidContinue || Key(label) == "CONTINUE")) {
@@ -1900,6 +1949,12 @@ std::string ReadFile(const std::wstring& path, bool* there) {
 
 }  // namespace
 
+int FindNewestSave(std::string* name, std::string* folder, const char** why, int* players) {
+    return NewestSave(name, folder, why, players);
+}
+
+uintptr_t GameObject() { return g_game.load(std::memory_order_relaxed); }
+
 void NoteImage(bool gameplay, bool menu) {
     const uint64_t now = GetTickCount64();
     if (gameplay) g_gameplaySeen.store(true, std::memory_order_relaxed);
@@ -1911,6 +1966,7 @@ void NoteImage(bool gameplay, bool menu) {
         }
         RowsTick(now, OnTitle(now));
         AutoTick(now, title);
+        SeamlessLoad();
     }
     if (menu) {
         const uint64_t last = g_lastMenu.exchange(now, std::memory_order_relaxed);
@@ -1977,33 +2033,19 @@ void ReadSwitch(const std::wstring& dir) {
     }
     lastAuto = autoOn ? autoText : "?";
 
-    bool bootOn = false;
-    const std::string bootText = ReadFile(dir + L"boot_menu.txt", &bootOn);
-    static std::string lastBoot = "?";
-    if (bootOn && bootText != lastBoot) {
-        int bad = 0;
-        const BootSettings b = ParseBoot(bootText, &bad);
-        std::string show;
-        for (const std::string& x : b.show) show += (show.empty() ? "" : ", ") + x;
-        Log("mainmenu: boot menu (boot_menu.txt): the pause menu opened once %.1f s after the first gameplay "
-            "image %s, up to %d START presses; %s; Start is \"%s\", kept: %s; the tab labels %s%s; %d lines not "
-            "understood",
-            b.delayMs / 1000.0, b.afterAny ? "of the launch (after any)" : "after auto-continue's load", b.tries,
-            b.trim ? "cut down" : "not cut down (trim 0)", b.start.empty() ? "(none)" : b.start.c_str(),
-            show.empty() ? "(none)" : show.c_str(), b.tabs ? "blanked" : "kept", b.probe ? ", probe on" : "", bad);
-        std::lock_guard lock(g_mutex);
-        g_boot = b;
+    // boot_menu.txt is retired (2026-12-07): no pause menu opens after the load, with the
+    // seamless boot or without it. The file is only noted.
+    bool bootThere = false;
+    ReadFile(dir + L"boot_menu.txt", &bootThere);
+    static bool bootNoted = false;
+    if (bootThere && !bootNoted) {
+        bootNoted = true;
+        Log("mainmenu: boot menu: boot_menu.txt is retired and ignored (2026-12-07: the game pauses by itself "
+            "when the focus goes); no pause menu opens after the load%s",
+            seamless::On() ? ", and the seamless boot replaces it" : "");
     }
-    lastBoot = bootOn ? bootText : "?";
 
-    if ((on || autoOn || bootOn) && !g_installed) Install();
-    if (bootOn != g_bootOn.load(std::memory_order_relaxed)) {
-        g_bootOn.store(bootOn, std::memory_order_relaxed);
-        Log("mainmenu: boot menu %s", bootOn ? (g_ready.load(std::memory_order_relaxed)
-                                                    ? "ON (boot_menu.txt): once this launch"
-                                                    : "ON but NOT available: the pause menu is not opened")
-                                             : "off");
-    }
+    if ((on || autoOn || seamless::On()) && !g_installed) Install();
     if (on != g_on.load(std::memory_order_relaxed)) {
         g_on.store(on, std::memory_order_relaxed);
         Log("mainmenu: %s", on ? (g_ready.load(std::memory_order_relaxed)

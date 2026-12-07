@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/Damage.h"
+#include "game/DodgeCounter.h"
 #include "game/GameMove.h"
 #include "game/JinState.h"
 
@@ -12,6 +13,7 @@
 #include "game/Scabbard.h"
 #include "game/Swing.h"
 #include "game/Tanto.h"
+#include "game/Unarmed.h"
 
 namespace tsv::realhit {
 
@@ -26,6 +28,11 @@ void SetGuards(bool on);
 void SetGuardBreak(bool on);
 // finishers.txt: a swing that would kill presses X instead, for the game's finisher.
 void SetFinishers(bool on);
+// dodge_counter.txt (DodgeCounter.h): after a perfect dodge, a swing at an enemy out of reach
+// asks the dash strike. Logs a change.
+void SetDodgeCounter(const dodgecounter::Config& config);
+// The newest weapon Jin attacked with (his katana, as a rule), or 0. Any thread.
+uintptr_t JinWeapon();
 // The game's moves play freely (the default; finisher_old_feel.txt turns it off): the
 // mod leaves all of Jin's body to the game's animation, eases in and out of it, pulls the
 // two together only until it lands, and hands back when Jin's action changes after it
@@ -148,6 +155,22 @@ struct ScabbardFeed {
     scabbard::Config config;
 };
 void SetScabbard(const ScabbardFeed& feed);
+// The bare hands (Unarmed.h, hand_to_hand.txt, hand-to-hand H1 and H2): from the pose, in each
+// image, in the world (cm). A closed fist's knuckles punch (through the held scabbard's blunt
+// path, with the katana's weapon object, so it works sheathed); each forearm that guards goes to
+// BlockHit (blockhit::SetArmGuards).
+struct FistFeed {
+    unarmed::Config config;
+    bool fist[2] = {};              // a closed fist (unarmed::FistFor), 0 the left
+    float knuckles[2][2][3] = {};   // [side][from the wrist's side, to the fingers']
+    bool arm[2] = {};               // the forearm's place is known
+    bool guards[2] = {};            // and it guards now (unarmed::ArmInFront)
+    bool mayParry[2] = {};          // its hand is empty
+    float forearm[2][2][3] = {};    // [side][the elbow's end, past the wrist]
+    float root[3] = {};             // Jin's root: the fists' and arms' speed is against it
+    bool katanaDrawn = false;       // the katana is in a hand
+};
+void SetFists(const FistFeed& feed);
 // Any thread: the tanto was in his hand in the last 100 ms.
 bool TantoInHand();
 // Any thread, lock-free (the game's evaluate hook: Tanto.h JudgeGameAssassination): `posed`,

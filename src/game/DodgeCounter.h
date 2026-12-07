@@ -1,0 +1,165 @@
+#pragma once
+
+// The perfect dodge's dash strike, by a swing at an enemy out of reach (dodge_counter.txt,
+// 2026-12-07). No game code here, so it is tested on its own (block_selftest).
+//
+// Bout 227: after a perfect dodge (B), the game's slow motion is the counter window
+// (BlockHit.cpp CounterWindow, CounterIsDodge), and a swing becomes the game's dash strike only
+// if it MEETS an enemy (RealHit.cpp: gamemove::Choose, Kind::DodgeDash). After a dodge the
+// enemy is 2 to 4 m away, so the blade meets nobody and nothing fires: the one perfect dodge of
+// the session (12:35:11.487, slow motion from 11.652) had swings at 484 and 353 cm/s toward
+// enemies 2.6 and 3.1 m away, and no strike.
+//
+// Now, in a dodge's counter window, a real swing (its tip at `speed` cm/s or more) asks the dive
+// at once (RealHit.cpp StartDive: the dash strike C35806AF2D079700, reasons 123 then 117, the
+// game's X if it says no) at the nearest living enemy within `reach` cm and `cone` degrees of
+// the view, once per swing. A thrust asks `thrust_key` (0: the same dash strike: no stab of the
+// game's after a dodge is known yet), a cut `slash_key` (0: Mushin's dive key).
+
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+namespace tsv::dodgecounter {
+
+inline constexpr char kName[] = "dodge counter";
+
+struct Config {
+    bool on = true;
+    float speed = 600.0f;  // cm/s of the tip, at least
+    float reach = 500.0f;  // cm to the enemy, at most
+    float cone = 70.0f;    // degrees either side of the view
+    uint64_t slashKey = 0;  // 0: the dive's own (mushin.txt `dive key`)
+    uint64_t thrustKey = 0;
+    bool operator==(const Config& o) const {
+        return on == o.on && speed == o.speed && reach == o.reach && cone == o.cone &&
+               slashKey == o.slashKey && thrustKey == o.thrustKey;
+    }
+};
+
+// dodge_counter.txt: words on any line, each optional: "off"; "on"; "speed <cm/s>" (100 to
+// 5000); "reach <cm>" (100 to 1000); "cone <deg>" (10 to 180); "slash_key <hex>" and
+// "thrust_key <hex>". No file: the defaults (on).
+inline Config Parse(const std::string& text) {
+    Config c;
+    std::string words[32];
+    int count = 0;
+    std::string word;
+    for (size_t i = 0; i <= text.size() && count < 32; ++i) {
+        const char ch = i < text.size() ? text[i] : ' ';
+        if (std::isspace(static_cast<unsigned char>(ch)) || ch == ',' || ch == ';' || ch == '=') {
+            if (!word.empty()) {
+                words[count++] = word;
+                word.clear();
+            }
+        } else {
+            word += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+    }
+    const auto number = [&](int at, float low, float high, float* out) {
+        if (at >= count) return;
+        char* end = nullptr;
+        const float v = std::strtof(words[at].c_str(), &end);
+        if (end && *end == '\0' && std::isfinite(v)) *out = std::fmin(std::fmax(v, low), high);
+    };
+    const auto key = [&](int at, uint64_t* out) {
+        if (at >= count) return;
+        std::string s = words[at];
+        if (s.size() > 2 && s[0] == '0' && s[1] == 'x') s = s.substr(2);
+        if (s.empty() || s.size() > 16) return;
+        for (const char ch : s) {
+            if (!std::isxdigit(static_cast<unsigned char>(ch))) return;
+        }
+        *out = std::strtoull(s.c_str(), nullptr, 16);
+    };
+    for (int i = 0; i < count; ++i) {
+        const std::string& w = words[i];
+        if (w == "off") c.on = false;
+        else if (w == "on") c.on = true;
+        else if (w == "speed") number(i + 1, 100.0f, 5000.0f, &c.speed);
+        else if (w == "reach") number(i + 1, 100.0f, 1000.0f, &c.reach);
+        else if (w == "cone") number(i + 1, 10.0f, 180.0f, &c.cone);
+        else if (w == "slash_key") key(i + 1, &c.slashKey);
+        else if (w == "thrust_key") key(i + 1, &c.thrustKey);
+    }
+    return c;
+}
+
+enum class Why : uint8_t { Ask, Off, NoWindow, NotDodge, Asked, Moving, Slow };
+
+inline const char* WhyText(Why w) {
+    switch (w) {
+        case Why::Ask: return "asked";
+        case Why::Off: return "dodge_counter.txt says off";
+        case Why::NoWindow: return "no counter window";
+        case Why::NotDodge: return "the window is a perfect parry's, not a dodge's";
+        case Why::Asked: return "asked already for this swing";
+        case Why::Moving: return "a game move has Jin's body";
+        case Why::Slow: return "the swing is too slow";
+    }
+    return "?";
+}
+
+// Whether this swing asks the dash strike now: in a dodge's counter window, the first time
+// the swing's tip is fast enough, with no game move playing.
+inline Why Gate(const Config& c, bool window, bool dodge, bool askedThisSwing, bool moving,
+                float speed) {
+    if (!c.on) return Why::Off;
+    if (!window) return Why::NoWindow;
+    if (!dodge) return Why::NotDodge;
+    if (askedThisSwing) return Why::Asked;
+    if (moving) return Why::Moving;
+    if (!(speed >= c.speed)) return Why::Slow;
+    return Why::Ask;
+}
+
+struct Foe {
+    float dx = 0.0f, dy = 0.0f;  // from Jin, cm
+};
+
+// The nearest of `foes` within `reach` cm and `cone` degrees of `heading` (radians), or -1.
+// With no heading known, the nearest within reach. `apart` (cm) and `off` (degrees from the
+// heading) for the one picked.
+inline int Pick(const Foe* foes, int n, bool headingKnown, float heading, float reach, float cone,
+                float* apart = nullptr, float* off = nullptr) {
+    const float fx = std::cos(heading), fy = std::sin(heading);
+    const float coneCos = std::cos(cone * 0.017453293f);
+    int best = -1;
+    float bestCm = reach;
+    float bestOff = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        const float cm = std::sqrt(foes[i].dx * foes[i].dx + foes[i].dy * foes[i].dy);
+        if (!std::isfinite(cm) || cm > bestCm) continue;
+        float o = 0.0f;
+        if (headingKnown && cm > 1.0f) {
+            const float c = (foes[i].dx * fx + foes[i].dy * fy) / cm;
+            if (c < coneCos) continue;
+            o = std::acos(std::fmin(1.0f, std::fmax(-1.0f, c))) * 57.29578f;
+        }
+        best = i;
+        bestCm = cm;
+        bestOff = o;
+    }
+    if (best >= 0) {
+        if (apart) *apart = bestCm;
+        if (off) *off = bestOff;
+    }
+    return best;
+}
+
+inline int Describe(const Config& c, char* out, size_t size) {
+    if (!c.on) return std::snprintf(out, size, "OFF: a swing in a dodge's window must meet him");
+    return std::snprintf(out, size,
+                         "ON: in a perfect dodge's counter window a swing of %.0f cm/s or more asks "
+                         "the dash strike at once, at the nearest enemy within %.1f m and %.0f deg "
+                         "of the view; a cut asks %016llX, a thrust %016llX (0: the dive's own)",
+                         c.speed, c.reach / 100.0f, c.cone,
+                         static_cast<unsigned long long>(c.slashKey),
+                         static_cast<unsigned long long>(c.thrustKey));
+}
+
+}  // namespace tsv::dodgecounter

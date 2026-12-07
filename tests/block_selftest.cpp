@@ -7,6 +7,8 @@
 #include <limits>
 
 #include "game/BladeBlock.h"
+#include "game/DodgeCounter.h"
+#include "game/PoleParry.h"
 #include "game/SlowMotion.h"
 #include "game/Clash.h"
 #include "game/EnemyGuard.h"
@@ -556,6 +558,106 @@ void TestCover() {
     Check("cover: not at an unreadable time", !cover.Covers(6.1) && !cover.Clashes(6.1));
 }
 
+// Bout 227: an attack the mod met stays the mod's until its window shuts; a dodge after LB
+// ends the game's guard.
+void TestMetHolds() {
+    Check("met: held right after the meeting", MetAttackHolds(0.0, false) &&
+                                                   MetAttackHolds(0.06, false));
+    Check("met: held through kCover even if the window reads shut", MetAttackHolds(0.15, true));
+    Check("met: held while the window stays open (the 60 ms LB of bout 227)",
+          MetAttackHolds(0.3, false) && MetAttackHolds(1.4, false));
+    Check("met: not after the window shut", !MetAttackHolds(0.3, true));
+    Check("met: never past kMetHolds", !MetAttackHolds(1.6, false));
+    Check("met: nothing for no meeting or a bad time",
+          !MetAttackHolds(-0.1, false) && !MetAttackHolds(std::nan(""), false));
+    Check("dodge: a block held after B does not count",
+          !PressCounts(Guard::Block, 1.3, true, true) && PressCounts(Guard::Block, 1.3, true, false));
+    Check("dodge: nor a parry", !PressCounts(Guard::Soft, 0.2, true, true));
+}
+
+// Bout 227: a still blade across a thrust's line is a parry; a small flick into the shaft a
+// perfect one; along with the thrust only a block.
+void TestPoleParry() {
+    const PoleParry p;
+    const float still[3] = {0.0f, 0.0f, 0.0f};
+    const float thrust[3] = {0.0f, 700.0f, 0.0f};    // along the shaft, toward Jin
+    const float across[3] = {500.0f, 0.0f, 0.0f};    // a flick across the shaft
+    const float along[3] = {0.0f, 500.0f, 0.0f};     // the blade going with the thrust
+    Check("pole: a still guard across the line is a soft parry",
+          ClassifyPoleThrust(30.0f, 0.0f, 0.0f, still, thrust, p) == Guard::Soft &&
+              ClassifyPoleThrust(44.0f, 50.0f, 2.0f, still, thrust, p) == Guard::Soft);
+    Check("pole: a small flick into the shaft is a perfect parry",
+          ClassifyPoleThrust(20.0f, 480.0f, 10.0f, across, thrust, p) == Guard::Perfect);
+    Check("pole: the same flick for a sword's grade is only a block",
+          ClassifySwing(20.0f, 480.0f, false, kSoftSwing, kPerfectSwing, 10.0f) == Guard::Block);
+    Check("pole: a flick along with the thrust is no perfect parry",
+          ClassifyPoleThrust(20.0f, 480.0f, 10.0f, along, thrust, p) == Guard::Soft);
+    Check("pole: wider than a sword's 45 degrees still meets it",
+          ClassifyPoleThrust(48.0f, 0.0f, 0.0f, still, thrust, p) == Guard::Block &&
+              ClassifyPoleThrust(55.0f, 0.0f, 0.0f, still, thrust, p) == Guard::None);
+    Check("pole: not a number meets nothing",
+          ClassifyPoleThrust(kNan, 0.0f, 0.0f, still, thrust, p) == Guard::None);
+    PoleParry off = ParsePoleParry("still 0\n");
+    Check("pole: still 0 makes a still guard a block",
+          ClassifyPoleThrust(30.0f, 0.0f, 0.0f, still, thrust, off) == Guard::Block);
+    Check("pole: a swing into it is still soft with still 0",
+          ClassifyPoleThrust(30.0f, 600.0f, 2.0f, across, thrust, off) == Guard::Soft);
+    Check("pole: LB at contact for a parry, early for a block",
+          Near(PoleLead(Guard::Soft, p, 1.2f), 0.20f) && Near(PoleLead(Guard::Perfect, p, 1.2f), 0.12f) &&
+              Near(PoleLead(Guard::Block, p, 1.2f), 1.2f));
+    const PoleParry read = ParsePoleParry(
+        "# poles\nacross = 40\nPERFECT_SWING: 300\nperfect_turn 5\nreach 1.5\nsoft_lead 0.15\n"
+        "perfect_lead 0.08\nblock_off 99\nbogus 3\n");
+    Check("pole: the file's numbers", Near(read.across, 40.0f) && Near(read.perfectSwing, 300.0f) &&
+                                          Near(read.perfectTurn, 5.0f) && Near(read.reach, 1.5f) &&
+                                          Near(read.softLead, 0.15f) &&
+                                          Near(read.perfectLead, 0.08f) && Near(read.blockOff, 70.0f));
+    const PoleParry empty = ParsePoleParry("");
+    Check("pole: no file, the defaults", SamePoleParry(empty, p) && Near(p.reach, 1.30f) &&
+                                             p.reach > kPoleReach);
+    Check("pole: thrust timing by the wider reach",
+          ThrustTiming(75.0f, 0.2f, 1.30f) && !ThrustTiming(75.0f, 0.2f));
+}
+
+// Bout 227: after a perfect dodge a swing at an enemy 2 to 4 m away asks the dash strike.
+void TestDodgeCounter() {
+    using namespace tsv::dodgecounter;
+    const Config c;
+    Check("dodge counter: on, 600 cm/s, 5 m, 70 deg by default",
+          c.on && c.speed == 600.0f && c.reach == 500.0f && c.cone == 70.0f && !c.slashKey);
+    Check("dodge counter: asks in a dodge's window with a real swing",
+          Gate(c, true, true, false, false, 700.0f) == Why::Ask);
+    Check("dodge counter: not without the window", Gate(c, false, true, false, false, 900.0f) ==
+                                                       Why::NoWindow);
+    Check("dodge counter: not after a perfect parry", Gate(c, true, false, false, false, 900.0f) ==
+                                                          Why::NotDodge);
+    Check("dodge counter: once a swing", Gate(c, true, true, true, false, 900.0f) == Why::Asked);
+    Check("dodge counter: not while a move plays", Gate(c, true, true, false, true, 900.0f) ==
+                                                       Why::Moving);
+    Check("dodge counter: a slow swing waits", Gate(c, true, true, false, false, 300.0f) == Why::Slow &&
+                                                   Gate(c, true, true, false, false, kNan) == Why::Slow);
+    Check("dodge counter: off", Gate(Parse("off"), true, true, false, false, 900.0f) == Why::Off);
+    // Bout 227's: 2.6 m ahead, and one 3.1 m off to the side.
+    const Foe foes[3] = {{258.0f, 30.0f}, {0.0f, 310.0f}, {700.0f, 0.0f}};
+    float apart = 0.0f, off = 0.0f;
+    Check("dodge counter: the one in front within 5 m", Pick(foes, 3, true, 0.0f, 500.0f, 70.0f,
+                                                             &apart, &off) == 0 &&
+                                                            Near(apart, 259.7f) && off < 10.0f);
+    Check("dodge counter: 90 deg off is outside a 70 deg cone",
+          Pick(foes + 1, 1, true, 0.0f, 500.0f, 70.0f) == -1 &&
+              Pick(foes + 1, 1, true, 0.0f, 500.0f, 95.0f) == 0);
+    Check("dodge counter: 7 m is out of reach", Pick(foes + 2, 1, true, 0.0f, 500.0f, 70.0f) == -1);
+    Check("dodge counter: no view known, the nearest", Pick(foes, 3, false, 0.0f, 500.0f, 70.0f) == 0);
+    const Config set = Parse("speed 400 reach 450 cone 90 thrust_key 0x9D0BD26E2ABECFEF slash_key zz");
+    Check("dodge counter: the file's numbers", set.speed == 400.0f && set.reach == 450.0f &&
+                                                   set.cone == 90.0f &&
+                                                   set.thrustKey == 0x9D0BD26E2ABECFEFull &&
+                                                   set.slashKey == 0);
+    Check("dodge counter: clamped", Parse("speed 1").speed == 100.0f && Parse("reach 5000").reach == 1000.0f);
+    char text[400];
+    Check("dodge counter: described", Describe(c, text, sizeof(text)) > 0 && Describe(Parse("off"), text, sizeof(text)) > 0);
+}
+
 void TestGuardTypes() {
     using namespace tsv::enemyguard;
     const int shields[] = {17, 18, 56};
@@ -976,6 +1078,9 @@ int main() {
     TestRecoil();
     TestClash();
     TestCover();
+    TestMetHolds();
+    TestPoleParry();
+    TestDodgeCounter();
     TestMotionAt();
     std::printf("block: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

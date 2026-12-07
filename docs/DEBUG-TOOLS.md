@@ -218,7 +218,12 @@ Each returns at once while `miss_mark.txt` is off.
 - **Development switches** (`DevSwitches()` in `LauncherCore.h`): experiments and knobs that
   change how the game plays: the `camera_*`, `stereo_ipd`/`stereo_toe`, `proj_*`, `first_person*`
   and `proxy_*` files, `react_*`, `pair_react`, `aim_target`, `guard_break`, `guard_react`,
-  `guard_window_block`, `hit_kind`, `hit_tag`, `parry_timing`, `parry_swing`, `pose_latency`,
+  `guard_window_block`, `hit_kind`, `hit_tag`, `parry_timing`, `parry_swing`,
+  `pole_parry` (a pole's thrust: a still blade across its line is a soft parry, a small flick
+  into the shaft a perfect one, LB at contact; `src/game/PoleParry.h`), `dodge_counter`
+  (after a perfect dodge a swing at an enemy within 5 m asks the dash strike at once; on
+  without it, `off`, `speed`, `reach`, `cone`, `slash_key`, `thrust_key`;
+  `src/game/DodgeCounter.h`), `pose_latency`,
   `pose_test`, `body_test`, `body_yaw`, `neck_offset`, `ride_camera`, `ride_steer`,
   `horse_call`, `horse_gaze_steer`, `riding_hide`, `no_horse_*`, `no_pair_hold`, `no_square`,
   `no_thatch_hide`, `no_move_view`, `auto_center`, `bow_grips`, `cutscene_hold`,
@@ -286,6 +291,7 @@ tab; "Debug" the Debug page. **Tested** says whether the headset has seen it.
 | `systemic_dump.txt` | Dev | Off | Read only (Big Crunch 0.2): once per load (and Ctrl+F10, or L3+R3 held 1 s) the systemic manager's pools, entries, proxies and live encounters, the roads and spawn sites near Jin, the director's classes near him and every task with its graph and running state to `systemic_dump_N.log` and `systemic_tasks_N.csv`; a light log of the manager's states and every spawn; `off`, `no_tasks`, `no_light`, `radius <m>` ([BIG-CRUNCH-0.2.md](BIG-CRUNCH-0.2.md) "Built: the systemic probe and Jin's buffs") | Not yet |
 | `jin_buffs.txt` | Dev | Off | Jin only: `damage_taken <f>`, `guard_taken <f>` (the damage step's join +0x854533), `resolve_gain <f>` (+0x8E2A41), `stat <id or name> x\|+\|= <v>` (the stat getter +0x8EB23E), `log`, `off`; read live, hooked the first time the file is there | Not yet |
 | `legends_enemies.txt` | Dev | Off | Legends enemies in normal fights: the game's enemies swapped to their Oni archetypes through SetArchetype +0x69DE50, and back on the killing blow or when the file goes; `chance <0..1>`, `only <archetype>`, `probe`, `off` ([LEGENDS-ENEMIES.md](LEGENDS-ENEMIES.md)) | Not yet |
+| `no_hud_tint_guard.txt` | Dev | **On**: the hit tint guard (2026-12-07) | Read at start: turns off the guard that keeps a coloured tint the game draws in its UI pass (the low-health vignette after a hit) off the HUD's quads ([FLOATING-UI.md](FLOATING-UI.md) "Jin hurt: the red kept off the HUD") | Not yet |
 | `no_title_grade_pipeline.txt` | - | Off | The title grade's pipeline is not made (as the other overlays' `no_*_pipeline.txt`) | - |
 | `boot_menu.txt` | - | - | Not read by any code on `test/rolling-3` yet | - |
 

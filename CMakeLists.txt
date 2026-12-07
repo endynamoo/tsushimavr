@@ -24,6 +24,7 @@ add_library(tsushimavr SHARED
     src/game/SkipProbeGame.cpp
     src/game/MainMenuGame.cpp
     src/game/SplashSkipGame.cpp
+    src/game/SeamlessBootGame.cpp
     src/game/OccupationGame.cpp
     src/game/TitleBackgroundGame.cpp
     src/game/TitleSceneGame.cpp
@@ -400,6 +401,20 @@ set_target_properties(hud_split_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the hit tint guard (src/render/HudTint.h, header only; its pixels in
+# src/xr/HudLayout.h TintKeep and shaders/hud.hlsl). Run:
+#   build\bin\hud_tint_selftest.exe
+add_executable(hud_tint_selftest tests/hud_tint_selftest.cpp)
+target_include_directories(hud_tint_selftest PRIVATE src)
+target_compile_options(hud_tint_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(hud_tint_selftest PRIVATE _CRT_SECURE_NO_WARNINGS
+    TSUSHIMAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+set_target_properties(hud_tint_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for POV cutscenes (src/game/CutscenePov.h, header only). Run:
 #   build\bin\cutscene_pov_selftest.exe
 add_executable(cutscene_pov_selftest tests/cutscene_pov_selftest.cpp)
@@ -455,6 +470,18 @@ add_executable(splash_skip_selftest tests/splash_skip_selftest.cpp)
 target_include_directories(splash_skip_selftest PRIVATE src)
 target_compile_options(splash_skip_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(splash_skip_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the seamless boot (src/game/SeamlessBoot.h, header only): seamless_boot.txt,
+# the stages from the boot to Jin, the fallbacks and the fade-in curve. Run:
+#   build\bin\seamless_boot_selftest.exe
+add_executable(seamless_boot_selftest tests/seamless_boot_selftest.cpp)
+target_include_directories(seamless_boot_selftest PRIVATE src)
+target_compile_options(seamless_boot_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(seamless_boot_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -1641,6 +1668,17 @@ set_target_properties(shadow_distance_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the foliage layers (header only). Run:
+#   build\bin\foliage_layers_selftest.exe
+add_executable(foliage_layers_selftest tests/foliage_layers_selftest.cpp)
+target_include_directories(foliage_layers_selftest PRIVATE src)
+target_compile_options(foliage_layers_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(foliage_layers_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for steady render (header only). Run:
 #   build\bin\steady_render_selftest.exe
 add_executable(steady_render_selftest tests/steady_render_selftest.cpp)
@@ -2180,6 +2218,42 @@ add_executable(weapon_selftest tests/weapon_selftest.cpp)
 target_include_directories(weapon_selftest PRIVATE src)
 target_compile_options(weapon_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(weapon_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Weapon system: the collision layer, two held weapons meet and stay each on its side, the body stop for every WeaponDef (WeaponCollide.h; docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/weapon_collide_selftest.exe
+add_executable(weapon_collide_selftest tests/weapon_collide_selftest.cpp)
+target_include_directories(weapon_collide_selftest PRIVATE src)
+target_compile_options(weapon_collide_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(weapon_collide_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Weapon system: the dropped-weapon finder, weapon_finder.txt's words, the marker's angular size,
+# lift, diamond and both eyes, its strength and the highlight's levels, and when a thing is
+# marked, taken or out of the loaded scene (src/game/WeaponFinder.h). Run:
+#   build/bin/weapon_finder_selftest.exe
+add_executable(weapon_finder_selftest tests/weapon_finder_selftest.cpp)
+target_include_directories(weapon_finder_selftest PRIVATE src)
+target_compile_options(weapon_finder_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(weapon_finder_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Hand-to-hand H1 and H2: the bare hands as a weapon, the punch and the arm guards (Unarmed.h,
+# hand_to_hand.txt; docs/WEAPON-SYSTEM.md). Run:
+#   build/bin/unarmed_selftest.exe
+add_executable(unarmed_selftest tests/unarmed_selftest.cpp)
+target_include_directories(unarmed_selftest PRIVATE src)
+target_compile_options(unarmed_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(unarmed_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

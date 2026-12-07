@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <random>
 
+#include "game/Scabbard.h"
 #include "game/Weapon.h"
 
 using namespace tsv;
@@ -224,6 +225,108 @@ void TestPlugIn() {
           w::KatanaDef().cls.thumbSlideUp && !spear.cls.thumbSlideUp);
 }
 
+// The scabbards (ScabbardDef.h): the katana's grip is the verified one, unchanged; the tanto's
+// sheath is held the same way, scaled to it, near its mouth below the tanto's guard; either hand
+// by the same rule; SheathHold glides into it.
+void TestScabbards() {
+    const w::ScabbardDef katana = w::KatanaScabbardDef();
+    Check("scabbard: the katana's numbers are Scabbard.h's and NativeDraw.h's",
+          katana.length == scabbard::kKatanaTo && katana.radius == scabbard::kKatanaRadius &&
+              katana.holster == nativedraw::kScabbard && katana.gripAt == nativedraw::kHoldMiddle &&
+              std::fabs(katana.gripAt - 16.74f) < 0.01f);
+    const float turns[2] = {0.0f, 3.1415927f};
+    float worst = 0.0f;
+    for (float turn : turns) {
+        float own[16], inverse[16], in[16];
+        nativedraw::HoldHand(turn, own);
+        nativesword::Carry(attach::kIdentity, own, attach::kIdentity, inverse);
+        w::ScabbardInHand(katana, 0, turn, in);
+        worst = std::fmax(worst, Apart(in, inverse));
+    }
+    Check("scabbard: the katana's in the left hand is the game's grip, unchanged", worst < 1e-6f);
+    // As recorded (NativeDraw.h's test): the wrist and its fingers' way.
+    float hand[16];
+    w::GripHand(katana, 0.0f, hand);
+    Check("scabbard: the katana's grip as recorded",
+          std::fabs(hand[12] - 6.65f) < 0.02f && std::fabs(hand[13] + 4.82f) < 0.02f &&
+              std::fabs(hand[14] - 19.40f) < 0.02f && std::fabs(hand[0] + 0.42f) < 0.02f);
+
+    for (float length : {26.0f, 36.1f}) {
+        const w::ScabbardDef sheath = w::TantoSheathDef(length);
+        char name[96];
+        std::snprintf(name, sizeof(name), "sheath %.0f: Scabbard.h's and Tanto.h's numbers", length);
+        Check(name, sheath.length == length + scabbard::kTantoMore &&
+                        sheath.radius == scabbard::kTantoRadius && sheath.holster == tanto::kJoint &&
+                        !sheath.curved);
+        // Near its mouth: as far down it as on the katana's, the fist clear of the guard.
+        const float share = sheath.gripAt / sheath.length, katanaShare = katana.gripAt / katana.length;
+        std::snprintf(name, sizeof(name), "sheath %.0f: gripped near its mouth, below the guard", length);
+        Check(name, sheath.gripAt - w::kFingerHalf >= w::kGuardRoom - 1e-4f &&
+                        sheath.gripAt < 0.35f * sheath.length &&
+                        (std::fabs(share - katanaShare) < 1e-4f || sheath.gripAt == w::kFingerHalf + w::kGuardRoom));
+        float k[16], t[16];
+        w::GripHand(katana, 0.0f, k);
+        w::GripHand(sheath, 0.0f, t);
+        // The same hand's turn; moved down with the fingers, and nearer the thinner axis.
+        float turned = 0.0f;
+        for (int i = 0; i < 11; ++i) {
+            turned = std::fmax(turned, std::fabs(k[i] - t[i]));
+        }
+        const float outK = std::hypot(k[12], k[13]), outT = std::hypot(t[12], t[13]);
+        std::snprintf(name, sizeof(name), "sheath %.0f: the katana's grip, scaled", length);
+        Check(name, turned < 1e-6f &&
+                        std::fabs((t[14] - k[14]) - (sheath.gripAt - katana.gripAt)) < 1e-3f &&
+                        std::fabs((outK - outT) - (katana.radius - sheath.radius)) < 1e-3f &&
+                        std::fabs(k[12] * t[13] - k[13] * t[12]) < 1e-3f);
+        // One rule for both hands: the same place in each hand's grip frame.
+        float in[2][16], cal[2][16], off[2][16];
+        bool ok = true;
+        for (int side = 0; side < 2; ++side) {
+            ok = ok && w::ScabbardInHand(sheath, side, 0.0f, in[side]) && nativesword::Rigid(in[side]) &&
+                 w::Calibration(side, cal[side]) && attach::OffsetOf(in[side], cal[side], off[side]);
+        }
+        std::snprintf(name, sizeof(name), "sheath %.0f: one grip for both hands", length);
+        Check(name, ok && Apart(off[0], off[1]) < 1e-4f);
+        // From a hand: where ScabbardFromHand puts it, the hand holds it by the grip.
+        float joint[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 20, 100, 1}, frame[16], back[16];
+        std::snprintf(name, sizeof(name), "sheath %.0f: the hand on it is the grip", length);
+        Check(name, w::ScabbardFromHand(sheath, 0, 0.0f, joint, frame) &&
+                        nativesword::Carry(joint, frame, attach::kIdentity, back) && Apart(back, t) < 1e-4f);
+    }
+
+    // SheathHold: taken, it glides from where it was taken into the grip, then follows the hand.
+    const w::ScabbardDef sheath = w::TantoSheathDef(26.0f);
+    scabbard::SheathHold hold;
+    scabbard::SheathHold::Input in;
+    in.dt = 1.0f / 90.0f;
+    in.side = 1;
+    in.grip = true;
+    in.take = true;
+    in.handValid = true;
+    in.homeValid = true;
+    const float home[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 20, -10, 100, 1};
+    const float handAt[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 25, -12, 95, 1};
+    std::memcpy(in.home, home, sizeof(home));
+    std::memcpy(in.hand, handAt, sizeof(handAt));
+    in.gripKnown = w::ScabbardInHand(sheath, 1, 0.0f, in.gripPose);
+    scabbard::SheathHold::Output out = hold.Update(in);
+    Check("sheath hold: taken where it was (its glide just begun)", out.taken && Apart(out.pose, home) < 0.2f);
+    in.take = false;
+    for (int i = 0; i < 30; ++i) {
+        out = hold.Update(in);
+    }
+    float want[16];
+    w::ScabbardFromHand(sheath, 1, 0.0f, handAt, want);
+    Check("sheath hold: glided into the grip", out.held && Apart(out.pose, want) < 1e-4f);
+    scabbard::SheathHold plain;
+    in.take = true;
+    in.gripKnown = false;
+    plain.Update(in);
+    in.take = false;
+    out = plain.Update(in);
+    Check("sheath hold: without the grip, held where it was taken (as before)", Apart(out.pose, home) < 1e-4f);
+}
+
 }  // namespace
 
 int main() {
@@ -231,6 +334,7 @@ int main() {
     TestDecide();
     TestBlend();
     TestPlugIn();
+    TestScabbards();
     std::printf("weapon_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

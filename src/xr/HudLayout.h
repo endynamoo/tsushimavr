@@ -510,6 +510,11 @@ struct Wash {
     float strength[kWashProbes] = {};
     float error = 0.0f;  // the changed probes' root mean square distance from their lines
     float fit = 1.0f;    // 1: a wash; 0: no wash explains the change
+    // The hit tint guard (render/HudTint.h): 1 while the present thread holds a tint up. full is
+    // then at least the guard, c is the guard's colour, and WashKeep never empties the quads
+    // (TintKeep drops the tint's pixels instead). probesFull is the probes' own full.
+    float guard = 0.0f;
+    float probesFull = 0.0f;
 };
 
 // Solves m x = r for a 3 x 3 m (row by row) by its adjugate; false when m is singular.
@@ -529,9 +534,12 @@ inline bool Solve3(const float m[9], const float r[3], float x[3]) {
     return true;
 }
 
-// post and pre at WashProbes(), in its order.
-inline Wash FitWash(const float (*post)[3], const float (*pre)[3], float mask) {
+// post and pre at WashProbes(), in its order. guardColour and guard: the hit tint guard's colour
+// and level (render/HudTint.h Guard; the shader's `tint`), none by default.
+inline Wash FitWash(const float (*post)[3], const float (*pre)[3], float mask,
+                    const float* guardColour = nullptr, float guard = 0.0f) {
     Wash wash;
+    guard = guardColour ? Clamp(guard, 0.0f, 1.0f) : 0.0f;
     const WashProbe* probes = WashProbes();
     float counted[kWashGroups] = {};
     float cover[kWashProbes] = {};
@@ -570,6 +578,10 @@ inline Wash FitWash(const float (*post)[3], const float (*pre)[3], float mask) {
     float colour[3] = {prior[0], prior[1], prior[2]};
     Solve3(m, r, colour);
     for (int i = 0; i < 3; ++i) wash.colour[i] = Clamp(colour[i], 0.0f, 1.0f);
+    // The guard's colour, measured over the whole image (and the probes' strengths along it).
+    for (int i = 0; i < 3; ++i) {
+        if (guard > 0.0f) wash.colour[i] += guard * (Clamp(guardColour[i], 0.0f, 1.0f) - wash.colour[i]);
+    }
     float squares = 0.0f, covered = 0.0f;
     for (int p = 0; p < kWashProbes; ++p) {
         float toward = 0.0f, length = 0.0f;
@@ -590,6 +602,9 @@ inline Wash FitWash(const float (*post)[3], const float (*pre)[3], float mask) {
     }
     wash.error = covered > 1.0e-6f ? std::sqrt(squares / covered) : 0.0f;
     wash.fit = 1.0f - Smooth(mask, 3.0f * mask, wash.error);
+    wash.probesFull = wash.full;
+    wash.guard = guard;
+    wash.full = std::fmax(wash.full, guard);
     return wash;
 }
 
@@ -633,8 +648,60 @@ inline void WashPre(const Wash& wash, float strength, const float pre[3], float 
 }
 
 // How much of the quads is kept: all without a wash or under one, nothing under a layer that
-// is no wash.
-inline float WashKeep(const Wash& wash) { return 1.0f - wash.full * (1.0f - wash.fit); }
+// is no wash. Never nothing while the tint guard is on: the low-health vignette is no clean wash
+// (its blood is textured), and the HUD must stay while Jin is hurt.
+inline float WashKeep(const Wash& wash) {
+    return 1.0f - wash.probesFull * (1.0f - wash.fit) * (1.0f - wash.guard);
+}
+
+// --- The hit tint guard (render/HudTint.h, 2026-12-07) ---------------------------------------
+//
+// While the present thread holds a coloured tint up (the low-health vignette), what each pixel of
+// the quads keeps: nothing where its change from pre is a move towards the tint's colour c, with
+// or without a move towards black (the vignette, and its darker blood): post - pre =
+// a (c - pre) + b (0 - pre) with a, b >= 0, what is left over under kTintOff0 to kTintOff1 of the
+// change, and a at least kTintToward. a is not held to 1, so a c measured short of the tint (its
+// lines are nearly parallel over a scene of like colours) still takes the pixels the vignette took
+// past it. White text, the resolve's dots and gold icons over it need a move towards white, which
+// no a and b give: they stay. A bright red HUD element mostly stays too; a dark red one is dropped
+// while a red tint is up. The shader (shaders/hud.hlsl) does the same.
+inline constexpr float kTintOff0 = 0.25f;
+inline constexpr float kTintOff1 = 0.50f;
+inline constexpr float kTintToward = 0.05f;
+
+// 1 keeps the pixel, 0 drops it. pre is the image from before the UI pass; colour and guard as
+// FitWash's.
+inline float TintKeep(const float post[3], const float pre[3], const float colour[3], float guard) {
+    guard = Clamp(guard, 0.0f, 1.0f);
+    float aa = 0.0f, bb = 0.0f, ab = 0.0f, da = 0.0f, db = 0.0f, dd = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        const float a = colour[i] - pre[i];
+        const float b = -pre[i];
+        const float d = post[i] - pre[i];
+        aa += a * a;
+        bb += b * b;
+        ab += a * b;
+        da += d * a;
+        db += d * b;
+        dd += d * d;
+    }
+    // Towards c alone, and towards c and black together where both are 0 or more.
+    const float one = std::fmax(da / std::fmax(aa, 0.0001f), 0.0f);
+    const float det = aa * bb - ab * ab;
+    const float two = (da * bb - db * ab) / std::fmax(det, 1.0e-6f);
+    const float black = (db * aa - da * ab) / std::fmax(det, 1.0e-6f);
+    const bool both = two >= 0.0f && black >= 0.0f && det > 1.0e-6f;
+    const float a = both ? two : one;
+    const float b = both ? black : 0.0f;
+    float off = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        const float e = post[i] - pre[i] - a * (colour[i] - pre[i]) + b * pre[i];
+        off += e * e;
+    }
+    const float offShare = std::sqrt(off) / std::fmax(std::sqrt(dd), 0.001f);
+    const float tinted = (1.0f - Smooth(kTintOff0, kTintOff1, offShare)) * Smooth(0.0f, kTintToward, a);
+    return 1.0f - tinted * guard;
+}
 
 // MaskPixel under the wash at (u, v): what the shader gives each pixel of the quads.
 inline float MaskPixelWash(const float post[3], const float pre[3], float mask, const Wash& wash,
@@ -642,7 +709,7 @@ inline float MaskPixelWash(const float post[3], const float pre[3], float mask, 
     float under[3];
     WashPre(wash, PixelStrength(wash, WashStrength(wash, u, v), post, pre), pre, under);
     const float a = MaskPixel(post, under, mask, out);
-    const float keep = WashKeep(wash);
+    const float keep = WashKeep(wash) * TintKeep(post, pre, wash.colour, wash.guard);
     for (int i = 0; i < 3; ++i) out[i] *= keep;
     return a * keep;
 }

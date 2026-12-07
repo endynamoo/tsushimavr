@@ -80,7 +80,9 @@ The view's switches between his eyes and the screen still change the quality at 
 Big battles: the control thread caps the scales it reads from `shadow_distance.txt` and
 `grass_detail.txt` while `enemies::HordeBigBattle()` (needs `intro_horde.txt`; it stays
 true through the battle's cutscenes, until the fight is quiet for long or the horde is off).
-Each change is logged by the shadow and grass lines as before.
+Each change is logged by the shadow and grass lines as before. Since 2026-12-07 the caps ramp
+over `foliage.txt`'s blend (3 s) and are lifted 5 s after the battle ([FOLIAGE-LOD.md](FOLIAGE-LOD.md));
+`foliage.txt`'s `battle <x>` overrides the grass cap.
 
 ### The log
 

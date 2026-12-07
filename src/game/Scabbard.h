@@ -331,6 +331,7 @@ inline LeftPick ChooseLeft(const LeftReach& r, grab::Result* result = nullptr) {
 //   - `back`: from the ground (or a hand) to the belt at once (a load, fast travel, riding).
 inline constexpr float kTether = 45.0f;  // cm from its place on the belt, at most (no drop)
 inline constexpr float kReturn = 0.08f;  // s: back to the belt (the katana's scabbard's)
+inline constexpr float kGripGlide = nativedraw::kHoldMove;  // s into its grip, as the katana's scabbard
 
 // What falls: from its mouth to a little past the tanto's tip, straight, no point; it
 // balances near its middle (a light, even thing). As a rigid body (weapon_physics.txt): 0.15 kg
@@ -361,6 +362,11 @@ public:
         float lying[16] = {};    // where it lies on the ground now (Jin's model space)
         bool pickUp = false;     // on the ground: that grip takes it again
         bool back = false;       // on the ground or in a hand: back on the belt now
+        // The weapon system's grip (Weapon.h ScabbardInHand, ScabbardDef.h): the sheath in
+        // that hand's joint space, as the katana's scabbard is held. Taken, it glides there
+        // from where it was taken (kGripGlide); not known: held where it was taken, as before.
+        bool gripKnown = false;
+        float gripPose[16] = {};
     };
     struct Output {
         bool held = false;
@@ -408,10 +414,15 @@ public:
             nativesword::Rigid(in.hand)) {
             // In the hand as it was last held (the katana's TakeScabbard); else where the hand
             // is, along its way.
-            if (!haveGrip_) {
+            if (in.gripKnown && nativesword::Rigid(in.gripPose)) {
+                std::memcpy(grip_, in.gripPose, sizeof(grip_));  // the pull brings it there
+                haveGrip_ = true;
+            } else if (!haveGrip_) {
                 nativesword::Carry(pose_, in.hand, kIdentity, grip_);
                 haveGrip_ = true;
             }
+            std::memcpy(gripFrom_, grip_, sizeof(gripFrom_));
+            glide_ = 1.0f;
             ground_ = false;
             held_ = true;
             side_ = in.side;
@@ -425,9 +436,19 @@ public:
                 haveGrip_ = true;
                 side_ = in.side;
                 out.taken = true;
+                std::memcpy(gripFrom_, grip_, sizeof(gripFrom_));  // from where it was taken
+                glide_ = 0.0f;
             }
         }
         if (held_ && in.side == side_ && in.handValid) {
+            if (in.gripKnown && nativesword::Rigid(in.gripPose)) {
+                // Into the weapon system's grip, as the katana's scabbard glides into its own.
+                glide_ = std::fmin(1.0f, glide_ + dt / kGripGlide);
+                if (!nativedraw::Blend(gripFrom_, in.gripPose,
+                                       nativedraw::SmoothStep(0.0f, 1.0f, glide_), grip_)) {
+                    std::memcpy(grip_, in.gripPose, sizeof(grip_));
+                }
+            }
             nativedraw::Compose(grip_, in.hand, pose_);
             float d[3] = {pose_[12] - in.home[12], pose_[13] - in.home[13],
                           pose_[14] - in.home[14]};
@@ -475,6 +496,8 @@ private:
     bool haveGrip_ = false;
     int side_ = 0;
     float grip_[16] = {};
+    float gripFrom_[16] = {};
+    float glide_ = 1.0f;
     float pose_[16] = {};
 };
 

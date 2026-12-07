@@ -31,6 +31,7 @@
 #include "game/DualWield.h"
 #include "game/HandAttach.h"
 #include "game/HeldBlade.h"
+#include "game/ScabbardDef.h"
 #include "game/ThumbPress.h"
 #include "game/TwoHand.h"
 
@@ -47,8 +48,22 @@ struct GripPose {
     bool allowed = true;
 };
 
+// A piece of the hand's own arm that a bladeless weapon (the bare hands, Unarmed.h) hits or
+// guards with: a capsule from `from` to `to` cm along a way of the arm, `radius` cm round it.
+struct ArmSegment {
+    float from = 0.0f;
+    float to = 0.0f;
+    float radius = 0.0f;
+};
+
 struct WeaponDef {
     const char* name = "";
+    // False for the bare hands (Unarmed.h HandsDef): no blade and nothing held; `strike` (along
+    // the fingers from the wrist: the knuckles) hits, and `guard` (along the forearm from the
+    // elbow, `to` past the wrist) guards. A bladed weapon has neither.
+    bool bladed = true;
+    ArmSegment strike;
+    ArmSegment guard;
     heldblade::Spec spec;          // its geometry, mass, balance, drop body (HeldBlade.h)
     WeaponClass cls{};             // ThumbPress.h: the katana class's thumb slide-up
     GripPose grips[2];             // [Forward], [Reverse]
@@ -137,6 +152,37 @@ inline bool HandOnWeapon(const WeaponDef& d, int side, Grip g, float slide, cons
     }
     Offset(d, g, slide, offset);
     return attach::HandFor(calibration, offset, frame, out);
+}
+
+// --- Scabbards (ScabbardDef.h) ---------------------------------------------------------------
+// The scabbard in the joint's space of the hand of `side`, held by its def's grip, its joint
+// turned `turn` round its Z (GripHand). The grip is authored as the left hand's (the game's own
+// on the katana's scabbard), so the left gets it exactly; any hand gets the same place in its
+// grip frame, through its calibration: one rule for both hands.
+inline bool ScabbardInHand(const ScabbardDef& d, int side, float turn, float out[16]) {
+    float hand[16], left[16];
+    GripHand(d, turn, hand);
+    if (!nativesword::Carry(attach::kIdentity, hand, attach::kIdentity, left)) {  // its inverse
+        return false;
+    }
+    if (side == 0) {
+        std::memcpy(out, left, sizeof(left));
+        return true;
+    }
+    float leftCalibration[16], calibration[16], offset[16];
+    return Calibration(0, leftCalibration) && attach::OffsetOf(left, leftCalibration, offset) &&
+           Calibration(side, calibration) && attach::Attach(offset, calibration, out);
+}
+
+// The scabbard's frame, held by the hand of `side` at its joint `hand` (the same space).
+inline bool ScabbardFromHand(const ScabbardDef& d, int side, float turn, const float hand[16],
+                             float out[16]) {
+    float in[16];
+    if (!ScabbardInHand(d, side, turn, in) || !nativesword::Rigid(hand)) {
+        return false;
+    }
+    nativedraw::Compose(in, hand, out);
+    return nativesword::Rigid(out);
 }
 
 // --- The grip at a take ---------------------------------------------------------------------

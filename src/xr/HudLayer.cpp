@@ -47,7 +47,7 @@ bool CreatePipeline(DXGI_FORMAT format) {
     HRESULT hr = S_OK;
     ID3DBlob* error = nullptr;
     // t0: the game's image; t1: the same from before its UI pass (render/HudSplit.h), in a
-    // table of its own because the two are not next to each other in the heap; b0: 12 numbers.
+    // table of its own because the two are not next to each other in the heap; b0: 16 numbers.
     // All seen by the vertex shader too: it finds the wash (HudLayout.h FitWash) once for the
     // image, at its probes.
     D3D12_DESCRIPTOR_RANGE ranges[2]{};
@@ -64,7 +64,7 @@ bool CreatePipeline(DXGI_FORMAT format) {
     parameter[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     parameter[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     parameter[1].Constants.ShaderRegister = 0;
-    parameter[1].Constants.Num32BitValues = 12;
+    parameter[1].Constants.Num32BitValues = 16;
     parameter[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     parameter[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     parameter[2].DescriptorTable.NumDescriptorRanges = 1;
@@ -280,7 +280,7 @@ bool Wanted() {
 
 bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
             D3D12_GPU_DESCRIPTOR_HANDLE source, D3D12_GPU_DESCRIPTOR_HANDLE beforeUi,
-            bool haveBeforeUi, float promptShare) {
+            bool haveBeforeUi, float promptShare, const float* tint) {
     g_drawn = false;
     g_promptShare = 0.0f;
     if (!g_ready || !list || !heap || g_acquired) {
@@ -321,16 +321,20 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     list->SetGraphicsRootDescriptorTable(0, source);
     list->SetGraphicsRootDescriptorTable(2, beforeUi);
     // shaders/hud.hlsl: info (band, opacity, key, layout), mask (on, threshold, full layer, -),
-    // extra (the prompt line's share: only with the parts and the split's pair).
+    // extra (the prompt line's share: only with the parts and the split's pair), tint (the hit
+    // tint guard's colour and level: render/HudTint.h, only with the pair).
     const float prompt = g_settings.layout == 1 && haveBeforeUi && promptShare > 0.0f
                              ? (promptShare < 1.0f ? promptShare : 1.0f)
                              : 0.0f;
-    const float constants[12] = {g_settings.band,   g_settings.opacity,
+    const bool guard = haveBeforeUi && tint && tint[3] > 0.0f;
+    const float constants[16] = {g_settings.band,   g_settings.opacity,
                                  g_settings.key,    static_cast<float>(g_settings.layout),
                                  haveBeforeUi ? 1.0f : 0.0f, g_settings.mask,
                                  g_settings.fullLayer ? 1.0f : 0.0f, 0.0f,
-                                 prompt, 0.0f, 0.0f, 0.0f};
-    list->SetGraphicsRoot32BitConstants(1, 12, constants, 0);
+                                 prompt, 0.0f, 0.0f, 0.0f,
+                                 guard ? tint[0] : 0.0f, guard ? tint[1] : 0.0f,
+                                 guard ? tint[2] : 0.0f, guard ? (tint[3] < 1.0f ? tint[3] : 1.0f) : 0.0f};
+    list->SetGraphicsRoot32BitConstants(1, 16, constants, 0);
     // Which way the HUD is cut, for the log when it changes.
     static int lastWay = -1;
     if (lastWay != (haveBeforeUi ? 1 : 0)) {
@@ -376,12 +380,13 @@ bool RecordEyes(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     list->SetGraphicsRootDescriptorTable(2, before);
     // shaders/hud.hlsl: info (band, the UI's share, no key, layout), mask (the split's pair,
     // threshold, full layer, where: xr/WorldUi.h EyesMode), extra (no prompt line: the eyes
-    // never leave it out).
+    // never leave it out), tint (no guard: the eyes keep what the game shows).
     const float share = weight > 1.0f ? 1.0f : weight;
-    const float constants[12] = {g_settings.band, share, 0.0f, static_cast<float>(g_settings.layout),
+    const float constants[16] = {g_settings.band, share, 0.0f, static_cast<float>(g_settings.layout),
                                  1.0f, g_settings.mask, g_settings.fullLayer ? 1.0f : 0.0f, mode,
+                                 0.0f, 0.0f, 0.0f, 0.0f,
                                  0.0f, 0.0f, 0.0f, 0.0f};
-    list->SetGraphicsRoot32BitConstants(1, 12, constants, 0);
+    list->SetGraphicsRoot32BitConstants(1, 16, constants, 0);
     list->SetPipelineState(g_eyePso);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     list->DrawInstanced(3, 1, 0, 0);

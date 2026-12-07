@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "game/CameraMath.h"
+#include "game/WeaponFinder.h"
 #include "render/GadgetMeshData.h"
 #include "render/GlowMath.h"
 #include "render/SparkMath.h"
@@ -31,7 +32,10 @@ struct RenderedView {
     int eye = 0;          // 0 left, 1 right; only meaningful when pair != 0
     glow::Glow scabbard;  // its highlight, where it is in this image
     glow::Glow gadget;    // the torso gadget a hand is near or holds (torso_gadgets.txt)
-    glow::Glow dropped;   // the dropped sword or scabbard (no_highlight.txt turns it off)
+    // The dropped weapons and scabbards (no_highlight.txt turns them off), and the markers over
+    // them (weapon_finder.txt, game/WeaponFinder.h).
+    glow::Glow dropped[finder::kMost];
+    glow::Glow markers[finder::kMost];
     glow::Glow mount;     // his horse's reins at the saddle, on foot: grab there to get on
     gadgetmesh::Shown meshes;  // the torso gadgets' meshes, on the body or in a hand
     sparks::Shown sparks;  // of the last block, where they are in this image
@@ -52,6 +56,9 @@ struct Frame {
     // The slot holds the world without the UI (HudSplitRules.h CleanWorld): the eyes may get
     // the UI pass's own pixels drawn over it again, out of a fight (xr/WorldUi.h).
     bool clean = false;
+    // The hit tint guard (render/HudTint.h) for this image's HUD: the tint's colour, and 1 while
+    // a tint the game draws in its UI pass (the low-health vignette) is kept out of the quads.
+    float tint[4] = {};
     bool depth = false;  // the game's main depth of the same frame is in SlotDepth (native stereo)
     RenderedView view;
 };

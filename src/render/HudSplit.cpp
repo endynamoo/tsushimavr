@@ -23,6 +23,8 @@ using List = ID3D12GraphicsCommandList;
 bool g_enabled = false;
 bool g_worldWithoutUi = true;  // no_clean_world.txt turns it off
 std::atomic<uint32_t> g_cleanImages{0};
+bool g_tintGuard = true;  // no_hud_tint_guard.txt turns it off (render/HudTint.h)
+std::atomic<uint32_t> g_tintImages{0};
 // Set when a copy faulted (Guarded): the split stays off for the session.
 std::atomic<bool> g_broken{false};
 
@@ -107,6 +109,34 @@ std::atomic<uint32_t> g_afterByBarrier{0};
 std::atomic<uint32_t> g_afterByClose{0};
 std::atomic<uint32_t> g_failures{0};
 std::atomic<uint32_t> g_empties{0};  // pairs of a UI pass that drew nothing (EmptyPassPair)
+// UI binds of a frame on a second (or later) command list: the pair's copies are made in one
+// list, so another list's draws may fall outside them. While Jin is hurt the game binds the UI
+// target a fourth time on about one image in three (its low-health vignette, render/HudTint.h):
+// this says whether that bind is on a list of its own.
+std::atomic<uint32_t> g_otherListBinds{0};
+std::mutex g_bindListsMutex;
+uint64_t g_bindListsFrame = 0;
+uintptr_t g_bindLists[4] = {};
+
+void NoteBindList(uintptr_t list, uint64_t frame) {
+    std::lock_guard lock(g_bindListsMutex);
+    if (frame != g_bindListsFrame) {
+        g_bindListsFrame = frame;
+        for (uintptr_t& l : g_bindLists) l = 0;
+    }
+    for (int i = 0; i < 4; ++i) {
+        if (g_bindLists[i] == list) {
+            if (i > 0) g_otherListBinds.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        if (!g_bindLists[i]) {
+            g_bindLists[i] = list;
+            if (i > 0) g_otherListBinds.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+    }
+    g_otherListBinds.fetch_add(1, std::memory_order_relaxed);
+}
 
 // ---------------------------------------------------------------- hud_trace.txt
 //
@@ -963,6 +993,7 @@ void STDMETHODCALLTYPE HookTargets(List* self, UINT count, const D3D12_CPU_DESCR
                           g_backbufferHeight.load(std::memory_order_relaxed), 0, 1};
     if (!UiPassBind(target, backbuffer, reinterpret_cast<uintptr_t>(depth), uiDepth)) return;
     g_uiBinds.fetch_add(1, std::memory_order_relaxed);
+    NoteBindList(reinterpret_cast<uintptr_t>(self), probe::FrameIndex());
     NoteBound(self, reinterpret_cast<uintptr_t>(first), probe::FrameIndex());
     r.target = first;
     const uintptr_t key = reinterpret_cast<uintptr_t>(first);
@@ -1059,10 +1090,15 @@ void Init(const std::wstring& dir) {
                                      "draws (no_hud_split.txt turns it off)"
                         : off      ? "off (no_hud_split.txt): the HUD uses the key"
                                    : "off (no_floating_ui.txt)");
+    g_tintGuard = GetFileAttributesW((dir + L"no_hud_tint_guard.txt").c_str()) ==
+                  INVALID_FILE_ATTRIBUTES;
     if (g_enabled) {
         Log("hud split: the eyes get the world without the UI: %s",
             g_worldWithoutUi ? "ON (no_clean_world.txt turns it off)"
                              : "off (no_clean_world.txt): the eyes keep the UI");
+        Log("hud split: the hit tint guard (a coloured tint the UI pass draws over much of the "
+            "image, the low-health vignette, kept off the HUD): %s",
+            g_tintGuard ? "ON (no_hud_tint_guard.txt turns it off)" : "off (no_hud_tint_guard.txt)");
     }
     // hud_trace.txt (HudSplitRules.h): read at start, as the hooks it needs are put in then.
     g_dir = dir;
@@ -1135,6 +1171,12 @@ void NoteWorld(bool clean) {
 }
 
 bool Working() { return g_enabled && !g_broken.load(std::memory_order_acquire); }
+
+bool TintGuard() { return Working() && g_tintGuard; }
+
+void NoteTint(bool keptOut) {
+    if (keptOut) g_tintImages.fetch_add(1, std::memory_order_relaxed);
+}
 
 void HookDevice(ID3D12Device* device) {
     if (!g_enabled || !device) return;
@@ -1247,11 +1289,13 @@ void LogSecond(const Pair& pair, uint64_t presentFrame) {
     const uint32_t byClose = g_afterByClose.exchange(0, std::memory_order_relaxed);
     const bool working = Working();
     Log("hud split: in the last second %u UI depth clears, %u binds of a target with the UI "
-        "depth, %u copies before the UI and %u after it (%u at a barrier, %u at the list's "
-        "end), %u passes that drew nothing (both copies the world); %u of %u images had the "
-        "pair%s; %u gave the eyes the world without the UI%s",
+        "depth (%u on a frame's second list), %u copies before the UI and %u after it (%u at a "
+        "barrier, %u at the list's end), %u passes that drew nothing (both copies the world); %u "
+        "of %u images had the pair%s; %u gave the eyes the world without the UI%s; %u had a tint "
+        "kept out of the UI",
         g_clears.exchange(0, std::memory_order_relaxed),
         g_uiBinds.exchange(0, std::memory_order_relaxed),
+        g_otherListBinds.exchange(0, std::memory_order_relaxed),
         g_copies.exchange(0, std::memory_order_relaxed), byBarrier + byClose, byBarrier, byClose,
         g_empties.exchange(0, std::memory_order_relaxed),
         withCopy, presents,
@@ -1259,7 +1303,8 @@ void LogSecond(const Pair& pair, uint64_t presentFrame) {
         : working            ? " (the others show nothing: no UI drawn, or a copy missed)"
                              : " (the split is off: the HUD uses the key)",
         g_cleanImages.exchange(0, std::memory_order_relaxed),
-        g_worldWithoutUi ? "" : " (no_clean_world.txt)");
+        g_worldWithoutUi ? "" : " (no_clean_world.txt)",
+        g_tintImages.exchange(0, std::memory_order_relaxed));
     // The pairing, for this image: both copies are of one UI pass (one ring entry, one list),
     // recorded at these frames, for the image presented at presentFrame.
     if (pair) {

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "game/CameraMath.h"
+#include "game/WeaponFinder.h"
 #include "render/Highlight.h"
 #include "render/ShaderSet.h"
 
@@ -485,6 +486,44 @@ void TestBothKinds() {
     }
 }
 
+// The dropped-weapon finder's marker (game/WeaponFinder.h): the same pipeline, filled. A dot
+// that covers what is under it, hotter in its middle, and only where the diamond is; the
+// highlight's own light (no fill) over the same place is much fainter in its middle.
+void TestMarker() {
+    // 10 m ahead, with a narrow view so that the marker is about 20 pixels across.
+    const float at[3] = {1000.0f, 0.0f, -finder::kLiftCm};
+    glow::Glow marker;
+    Check("marker: projected", finder::ProjectMarker(at, 1.0f, 1.0f, kCamera, 0.05f, 0.05f, &marker));
+    std::vector<uint8_t> filled, plainLight;
+    glow::Glow unfilled = marker;
+    unfilled.fill = 0.0f;
+    const bool drawn = Render(DXGI_FORMAT_R8G8B8A8_UNORM, marker, &filled) &&
+                       Render(DXGI_FORMAT_R8G8B8A8_UNORM, unfilled, &plainLight);
+    Check("marker: drawn on the software device", drawn);
+    if (!drawn) {
+        return;
+    }
+    const auto pixel = [](const std::vector<uint8_t>& image, int x, int y) {
+        return &image[(y * kWidth + x) * 4];
+    };
+    const auto plain = [](const uint8_t* p) {
+        return p[0] == 0 && p[1] == 0 && p[2] == 255 && p[3] == 255;
+    };
+    const int r = static_cast<int>(marker.point[glow::kPoints / 2][2] * kHeight / 2.0f);
+    const uint8_t* middle = pixel(filled, kWidth / 2, kHeight / 2 - 1);
+    std::printf("  marker: %d pixels radius, its middle %d %d %d\n", r, middle[0], middle[1], middle[2]);
+    Check("marker: a size that is seen", r >= 10 && r <= 40);
+    Check("marker: its middle covers what is under it", middle[0] > 200 && middle[2] < 130);
+    Check("marker: hotter in its middle than the highlight's orange", middle[1] > 0.6f * 255.0f * 0.85f);
+    Check("marker: much stronger than the highlight's light",
+          middle[0] > 3 * pixel(plainLight, kWidth / 2, kHeight / 2 - 1)[0]);
+    Check("marker: lit up toward its top", !plain(pixel(filled, kWidth / 2, kHeight / 2 - 1 - r)));
+    Check("marker: a diamond, not wide at its top",
+          plain(pixel(filled, kWidth / 2 + r + r / 2, kHeight / 2 - 1 - r)));
+    Check("marker: nothing beside it", plain(pixel(filled, kWidth / 2 + 2 * r, kHeight / 2 - 1)) &&
+                                           plain(pixel(filled, 2, 2)));
+}
+
 // --- The straight form against the loop form -----------------------------------------------
 //
 // On 2026-12-03 the owner saw no highlight with the NVIDIA build, whose highlight.hlsl is
@@ -781,6 +820,7 @@ int main() {
     TestAgainstHeadset();
     TestFade();
     TestDraw();
+    TestMarker();
     TestStraightAgainstLoop();
     std::printf("highlight: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

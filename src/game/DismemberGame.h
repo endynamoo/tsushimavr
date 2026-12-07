@@ -42,6 +42,11 @@ void SetFile(bool exists, const std::string& text);
 Config Current();
 // The camera update only (the game's thread, where every hit is made).
 void NoteHit(const Blow& blow);
+// Whether this killing blow, as it lands, would take a part off (JudgeFinisherCut: the cut's
+// own tests, his state before his death, a row for the neck or limb struck): RealHit then makes
+// it the player's own killing hit instead of the game's finisher. `text` gets the reason, for
+// the log. Changes nothing. The camera update only.
+bool Qualifies(const Blow& blow, char* text, size_t size);
 void Step(uint64_t now);
 
 }  // namespace tsv::dismember

@@ -230,6 +230,9 @@ struct Config {
     bool head = true, arms = true, legs = true;
     RowEntry rows[kMostTable];
     int rowCount = 0;
+    // `head_row <i>`: with no row named head, a neck cut takes his row i (an A/B: bout 227's
+    // enemies all had the two rows 218BEF2E38174589 and 3D1DB7463D0B575C). -1: none.
+    int headRow = -1;
     bool said = false;  // a word was given (for the log)
 };
 
@@ -244,7 +247,8 @@ inline bool operator==(const Config& a, const Config& b) {
     return a.probe == b.probe && a.cut == b.cut && a.power == b.power && a.across == b.across &&
            a.push == b.push && a.pushMost == b.pushMost && a.lift == b.lift &&
            a.blood == b.blood && a.spot == b.spot && a.ignoreBloodOption == b.ignoreBloodOption &&
-           a.most == b.most && a.head == b.head && a.arms == b.arms && a.legs == b.legs;
+           a.most == b.most && a.head == b.head && a.arms == b.arms && a.legs == b.legs &&
+           a.headRow == b.headRow;
 }
 
 inline bool ParsePart(const std::string& w, Part* part, Side* side) {
@@ -337,6 +341,10 @@ inline Config Parse(const std::string& text) {
                 else if (words[k] == "legs") c.legs = true;
                 else break;
             }
+        } else if (w == "head_row") {
+            float v = static_cast<float>(c.headRow);
+            number(i + 1, -1.0f, static_cast<float>(kMostRows - 1), &v);
+            c.headRow = static_cast<int>(v);
         } else if (w == "row" && i + 2 < count && c.rowCount < kMostTable) {
             RowEntry e;
             if (ParseKey(words[i + 1], &e.key) && ParsePart(words[i + 2], &e.part, &e.side)) {
@@ -454,6 +462,7 @@ enum class Why : uint8_t {
     Downed,
     Lived,
     Faulted,
+    NotLimb,
 };
 
 inline const char* WhyText(Why w) {
@@ -485,6 +494,7 @@ inline const char* WhyText(Why w) {
         case Why::Downed: return "he is downed (suffering), not dead";
         case Why::Lived: return "he did not die in time";
         case Why::Faulted: return "the game's code faulted earlier: off until the game restarts";
+        case Why::NotLimb: return "not the neck or a limb (by bone or height)";
     }
     return "?";
 }
@@ -545,10 +555,11 @@ struct RowInfo {
     uint16_t lo[kMostRanges] = {}, hi[kMostRanges] = {};
 };
 
-enum class How : uint8_t { None, Table, Collider };
+enum class How : uint8_t { None, Table, Collider, HeadRow };
 inline const char* HowName(How h) {
     return h == How::Table      ? "the row table"
            : h == How::Collider ? "learned: its groups hold the struck collider"
+           : h == How::HeadRow  ? "`head_row` in dismember.txt, a guess"
                                 : "none";
 }
 
@@ -616,7 +627,36 @@ inline RowPick ChooseRow(const Config& c, const RowInfo* rows, int n, Part part,
             return pick;
         }
     }
+    // `head_row`: no row named head and none learned, a neck cut takes the row it gives.
+    if (part == Part::Head && c.headRow >= 0 && c.headRow < n) {
+        bool named = false;
+        for (int i = 0; i < n; ++i) {
+            RowEntry e;
+            named |= TablePart(c, rows[i].key, &e) && e.part == Part::Head;
+        }
+        if (!named) {
+            pick.index = c.headRow;
+            pick.how = How::HeadRow;
+            pick.part = Part::Head;
+            pick.side = Side::Any;
+        }
+    }
     return pick;
+}
+
+// Bout 227: every killing swing became the game's finisher (X), so the cut never had the kill.
+// A killing CUT that qualifies (JudgeSwing, JudgeVictim before his death, a row for the part,
+// and the part the neck or a limb, by bone, height or the row table) kills by the cut itself
+// and takes the part off; every other kill stays the game's finisher.
+inline Why JudgeFinisherCut(const Config& c, const Swing& s, const Victim& v, Part struck,
+                            const RowPick& pick) {
+    if (const Why why = JudgeSwing(c, s); why != Why::Cut) return why;
+    if (const Why why = JudgeVictim(c, v); why != Why::Cut) return why;
+    if (pick.index < 0) return Why::NoRow;
+    const Part part = pick.part != Part::None && pick.part != Part::Body ? pick.part : struck;
+    if (part != Part::Head && part != Part::Arm && part != Part::Leg) return Why::NotLimb;
+    if (!PartAllowed(c, part)) return Why::PartOff;
+    return Why::Cut;
 }
 
 // --- The push ----------------------------------------------------------------------------------
@@ -707,7 +747,8 @@ inline int DescribeConfig(const Config& c, char* out, size_t size) {
         out, size,
         "%s%s; a killing cut with power %.2f or more, %.0f deg or more across the limb; parts%s%s%s; "
         "the piece pushed %.2f of the blade's speed (at most %.0f cm/s) and %.0f cm/s up; blood "
-        "level %.2f%s; %s; at most %d pieces; %d row(s) in the table",
+        "level %.2f%s; %s; at most %d pieces; %d row(s) in the table; head_row %d; a killing cut "
+        "that qualifies takes the part off instead of the game's finisher",
         c.cut ? "the cut ON" : "the cut off", c.probe ? ", the probe ON" : ", the probe off",
         c.power, c.across, c.head ? " head" : "", c.arms ? " arms" : "", c.legs ? " legs" : "",
         c.push, c.pushMost, c.lift, c.blood,
@@ -715,7 +756,7 @@ inline int DescribeConfig(const Config& c, char* out, size_t size) {
                : ", no blood spot at the cut (ADD_BLOOD_AT_POS_JOINT's amounts are not known: "
                  "`spot` tries it)",
         c.ignoreBloodOption ? "the game's Blood option IGNORED" : "follows the game's Blood option",
-        c.most, c.rowCount);
+        c.most, c.rowCount, c.headRow);
 }
 
 }  // namespace tsv::dismember

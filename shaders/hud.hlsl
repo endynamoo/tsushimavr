@@ -21,6 +21,8 @@ cbuffer Hud : register(b0) {
                    // quads, 1 the eyes without the quads' parts, 2 the eyes, all of the image
                    // (xr/WorldUi.h EyesMode: the game's prompts in the world)
     float4 extra;  // x: the prompt line's share (xr/WorldUi.h PromptShare; 0 for the eyes)
+    float4 tint;   // the hit tint guard (render/HudTint.h): its colour, and 1 as long as it
+                   // holds a tint up (0 for the eyes, and with no_hud_tint_guard.txt)
 };
 Texture2D<float4> source : register(t0);
 Texture2D<float4> beforeUi : register(t1);
@@ -201,6 +203,9 @@ VSOut VSMain(uint id : SV_VertexID) {
     float solved = step(1e-18, abs(det));
     float3 colour = (c0 * r.x + c1 * r.y + c2 * r.z) / (det + (1.0 - solved));
     colour = saturate(lerp(prior, colour, solved));
+    // The guard's colour, measured over the whole image (HudLayout.h FitWash's guardColour).
+    float guard = saturate(tint.w);
+    colour = lerp(colour, saturate(tint.rgb), guard);
     float2 e = float2(0.0, 0.0);
     o.a0 = float4(Strength(P0, colour, t, e), Strength(P1, colour, t, e),
                   Strength(P2, colour, t, e), Strength(P3, colour, t, e));
@@ -223,8 +228,8 @@ VSOut VSMain(uint id : SV_VertexID) {
     float error = sqrt(e.x / max(e.y, 0.000001) * step(0.000001, e.y));
     float fit = 1.0 - smoothstep(t, 3.0 * t, error);
     full = full * saturate(mask.z);
-    o.wash = float4(colour, full);
-    o.keep = 1.0 - full * (1.0 - fit);  // WashKeep
+    o.wash = float4(colour, max(full, guard));
+    o.keep = 1.0 - full * (1.0 - fit) * (1.0 - guard);  // WashKeep: never empty under the guard
     return o;
 }
 
@@ -311,6 +316,7 @@ float4 PSMain(VSOut input) : SV_Target {
     Weigh(uv, P34, input.a8.z, sum);
     Weigh(uv, P35, input.a8.w, sum);
     // PixelStrength: the pixel's own, within kWashTolerance (0.25) of the probes'.
+    float3 pre0 = pre;
     float3 to = input.wash.rgb - pre;
     float went = dot(post - pre, to) / max(dot(to, to), 0.0001);
     float strength = saturate(clamp(went, sum.x / sum.y - 0.25, sum.x / sum.y + 0.25));
@@ -332,8 +338,28 @@ float4 PSMain(VSOut input) : SV_Target {
     float3 own3 = (post - (1.0 - least) * pre) / max(least, 0.0001);
     float own = max(own3.r, max(own3.g, own3.b));
     float keepLight = smoothstep(0.05, 0.15, own);
-    maskAlpha = maskAlpha * keepLight * input.keep;
-    maskColor = maskColor * keepLight * input.keep;
+    // The hit tint guard: HudLayout.h TintKeep. A change that is a move towards the tint's colour
+    // (to), with or without one towards black (the blood), is the low-health vignette: dropped
+    // as long as the guard holds. White text and gold icons need a move towards white: they stay.
+    float3 moved = post - pre0;
+    float3 dark = -pre0;
+    float aa = dot(to, to);
+    float bb = dot(dark, dark);
+    float ab = dot(to, dark);
+    float da = dot(moved, to);
+    float db = dot(moved, dark);
+    float one = max(da / max(aa, 0.0001), 0.0);
+    float det = aa * bb - ab * ab;
+    float two = (da * bb - db * ab) / max(det, 0.000001);
+    float black = (db * aa - da * ab) / max(det, 0.000001);
+    float both = step(0.0, two) * step(0.0, black) * step(0.000001, det);
+    float towards = lerp(one, two, both);
+    float3 left = moved - towards * to - both * black * dark;
+    float offShare = length(left) / max(length(moved), 0.001);
+    float tinted = (1.0 - smoothstep(0.25, 0.50, offShare)) * smoothstep(0.0, 0.05, towards);
+    float tintKeep = 1.0 - tinted * saturate(tint.w);
+    maskAlpha = maskAlpha * keepLight * input.keep * tintKeep;
+    maskColor = maskColor * keepLight * input.keep * tintKeep;
 
     float useMask = saturate(mask.x);
     float a = lerp(keyAlpha, maskAlpha, useMask);

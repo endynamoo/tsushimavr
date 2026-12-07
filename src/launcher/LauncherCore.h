@@ -92,6 +92,17 @@ inline const std::vector<Choice>& TurnChoices() {
     return all;
 }
 
+// foliage.txt (src/game/FoliageLayers.h, docs/FOLIAGE-LOD.md): no file is the layered, aligned
+// defaults; a file with other words is kept as the player's own.
+inline const std::vector<Choice>& FoliageChoices() {
+    static const std::vector<Choice> all = {
+        {L"Layered and aligned", nullptr},
+        {L"Detailed grass only, as before 2026-12-07", "flowers 1\nalign off\ncentre off\nblend 0\n"},
+        {L"The game's own distances", "off\n"},
+    };
+    return all;
+}
+
 inline const std::vector<Choice>& VignetteChoices() {
     static const std::vector<Choice> all = {
         {L"Off", nullptr},
@@ -255,6 +266,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"no_two_hand.txt",  // only the katana's left hand as its second, as before (TwoHand.h)
         L"no_sheathe_guard.txt",  // a block or a parry may sheathe the tanto, as before (SheatheGuard.h)
         L"no_weapon_pull.txt",  // the old per-weapon force pulls, not the weapon system's (ForcePull.h)
+        L"no_weapon_collide.txt",  // held weapons pass through each other; only the first stops at Jin and the world (WeaponCollide.h)
+        L"weapon_finder.txt",  // the dropped-weapon finder: markers and the highlight, on without it; off, size, reach_only, dim (WeaponFinder.h)
+        L"hand_to_hand.txt",  // the bare hands: fists punch, forearms block and parry; off without it (Unarmed.h)
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
         L"dismember.txt",  // killing cuts take a head or limb off, on without it (Dismember.h)
         L"death_anims.txt",  // killing hits with the blade's real speed and tag, on without it (DeathProbe.h)
@@ -275,6 +289,8 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"legacy_camera_hooks.txt", L"neck_offset.txt", L"no_horse_hold.txt", L"no_horse_straight.txt",
         L"no_horse_turn.txt", L"no_move_view.txt", L"no_pair_hold.txt", L"no_square.txt",
         L"no_thatch_hide.txt", L"pair_react.txt", L"parry_swing.txt", L"parry_timing.txt",
+        L"pole_parry.txt",  // a pole's thrust parried: across its line, a flick (PoleParry.h)
+        L"dodge_counter.txt",  // after a perfect dodge, a swing asks the dash strike (DodgeCounter.h)
         L"pose_latency.txt", L"pose_test.txt", L"proj_slice1.txt", L"proj_test.txt",
         L"proxy_arms_rest.txt", L"proxy_body.txt", L"proxy_render.txt", L"react_browse.txt",
         L"bow_bend.txt", L"calibrate_now.txt", L"calibrated_this_start.txt", L"handover_early.txt", L"handover_late.txt", L"rein_bisect.txt",
@@ -283,6 +299,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"blade_layers.txt",  // what the drawn katana stops at, and its probe (docs/BLADE-TREES.md)
         L"prayer_pose.txt",  // the VR menu's prayer pose: where the hands go (PrayerPose.h)
         L"eye_tag.txt",
+        L"no_hud_tint_guard.txt",  // the low-health vignette kept off the HUD, on without it (HudTint.h)
         L"controller_overlay.txt",  // the Touch controllers in the window, for recordings
         L"launcher_dev.txt",
         L"cutscene_pov.txt",  // POV cutscenes: limits and camera lists (docs/CUTSCENE-POV.md)
@@ -293,6 +310,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"skip_probe.txt",  // the game's own skip, caught in the log (SkipProbe.h)
         L"main_menu.txt",  // the title menu cut down: Start, Load, Quit, Options small (docs/MAIN-MENU.md)
         L"auto_continue.txt",  // the title's Continue confirmed once a launch: straight to Jin (MAIN-MENU.md)
+        // The seamless boot: black from the calibration to Jin, then a fade (off with no file in S1;
+        // "off", fade, settle, limit, delay; captures/SEAMLESS-BOOT-RESEARCH-2026-12-07.md).
+        L"seamless_boot.txt",
         // Straight to the title menu, the boot movie (Sony, PlayStation Studios, Sucker Punch,
         // Nixxes) never made: on with no file, "off" in it plays it (docs/MAIN-MENU.md).
         L"skip_splash.txt",
@@ -316,7 +336,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The title's background in the Legends red in the headset: legends with no file,
         // "game" in it keeps the katana in the grass (docs/MAIN-MENU.md).
         L"title_background.txt",
-        L"boot_menu.txt",  // the pause menu opened once after that load, cut down: the menu scene (MAIN-MENU.md)
+        L"boot_menu.txt",  // retired 2026-12-07: ignored (the mod logs it), no pause menu after the load
         // Legends' real menu scene behind the title (off with no file): probe logs the warps,
         // legends warps the title to the island with Legends' menu mission, mission adds that
         // mission to the title's world (docs/MAIN-MENU.md).
@@ -520,6 +540,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"cutscene_arms.txt", Kind::Numbers, L"Your arms in cutscenes from Jin's eyes (share of his calm arms, 0 is off)", 1, {0.5f}, {0.0f}, {1.0f}, Rule::None, false, false},
         {Tab::Picture, L"shadow_distance.txt", Kind::Numbers, L"Sun shadow distance (times the game's own)", 1, {2.0f}, {0.5f}, {4.0f}, Rule::None, false, false},
         {Tab::Picture, L"grass_detail.txt", Kind::Numbers, L"Detailed grass distance (times the game's own)", 1, {4.0f}, {1.0f}, {4.0f}, Rule::None, false, false},
+        {Tab::Picture, L"foliage.txt", Kind::Choice, L"Grass and flower distances in the headset", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FoliageChoices()},
         // On in the tested settings (docs/STEADY-RENDER.md); not headset-tested yet. Its text:
         // the shadow and grass caps in big story battles. no_steady_render.txt turns it off.
         {Tab::Picture, L"steady_render.txt", Kind::On, L"Steady performance: gameplay graphics in Jin's eyes during cutscenes", 0, {}, {}, {}, Rule::None, false, true, "1 2\n"},

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 // The title menu's game side (main_menu.txt in the game folder, a dev switch, off with no
@@ -16,5 +17,13 @@ void ReadSwitch(const std::wstring& dir);
 
 // Every image of the main view (as cutsceneskip::NoteImage has them). Game thread.
 void NoteImage(bool gameplay, bool menu);
+
+// The newest save of the one player who has saves (in the game's folder in Documents, as
+// auto-continue finds it): its slot, or -1 with `why`. `players`: how many player folders hold
+// saves. The seamless boot's check at the start (SeamlessBootGame.cpp).
+int FindNewestSave(std::string* name, std::string* folder, const char** why, int* players);
+
+// The game object the title world check found (0: not found, or not looked for yet).
+uintptr_t GameObject();
 
 }  // namespace tsv::mainmenu

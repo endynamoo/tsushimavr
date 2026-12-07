@@ -23,6 +23,10 @@ cycle; each logs a line a headset test can read.
 | W2: one grip rule, the last grip (the force pull keeps it) | `Weapon.h` `DecideGrip`, `CameraProbe.cpp` `GripAtTake`, `g_weapons` | `no_weapon_grip.txt` | `grip:`, `weapon:` |
 | W4: the release from the real hand motion, the catch at flight speed | `src/game/ThrowRelease.h`, `HandAttach.h` `Blend`, `NativeDrop.h` `ForcePull::StartGlide` (`throw_release_selftest`) | `no_throw_release.txt` | `throw:` |
 | No sheathing in a block or a parry | `src/game/SheatheGuard.h`, `Tanto.h` (`sheathe_guard_selftest`) | `no_sheathe_guard.txt` | `tanto: sheathe refused:` |
+| Scabbards as data: the katana scabbard's grip, the tanto's sheath held the same way | `src/game/ScabbardDef.h`, `Weapon.h` `ScabbardInHand`, `Scabbard.h` `SheathHold` (`weapon_selftest` TestScabbards) | `no_weapon_grip.txt` (the sheath where it was taken) | `grip: scabbard` |
+| The collision layer: held weapons meet; every held weapon stops at Jin, the world and a lying weapon | `src/game/WeaponCollide.h` (`weapon_collide_selftest`) | `no_weapon_collide.txt` | `collide:`, `swordbody:`, `swordtouch:` |
+| The dropped-weapon finder: a marker over every dropped weapon or scabbard, its highlight lit in the whole loaded scene | `src/game/WeaponFinder.h` (`weapon_finder_selftest`, `highlight_selftest` TestMarker) | `weapon_finder.txt` with `off` | `finder:`, `highlight: the dropped` |
+| Hand-to-hand H1 and H2: the bare hands as a WeaponDef, punches and arm guards | `src/game/Unarmed.h`, `WeaponCollide.h` `PickGuard` (`unarmed_selftest`, `weapon_collide_selftest`) | `hand_to_hand.txt` turns it ON (off without it) | `punch:`, `armguard:`, `hand-to-hand:` |
 
 ## The force pull (one choice, by the aim, either hand)
 
@@ -308,3 +312,206 @@ stopping in the air. `no_throw_release.txt`: the old filters and glides.
 
 Not built: the catch assist (`catch_assist`, off by default in the design) and `XrSpaceVelocity`
 (W4b).
+
+## The collision layer: weapons meet, and every held weapon stops
+
+**Why (the owner, 2026-12-07):** "make sure we have some sort of physics layer that allows weapons
+to collide with each other even when you're dual wielding them, and they should also follow the
+same rules that we've already built. They shouldn't pass through our own body, so on and so forth."
+Before, only the FIRST held blade (`DualWield.h FirstBlade`: the katana whenever it is in a hand)
+stopped at Jin (`SwordBody.h`) and at the world (`BladeTouch.h`, `physical_sword.txt`); the
+second (the tanto beside it) passed through Jin, walls and the katana.
+
+**Now** (`WeaponCollide.h`, no per-weapon code):
+
+- **A shape for every WeaponDef:** its handle (pommel to guard) and three pieces of blade (guard to
+  tip), capsules with the def's radii, its mass, its hand point (`ShapeOf`).
+- **Two held weapons are a pair** (one in each hand). Each image the nearest pieces (blade on blade,
+  or blade on the other's handle; never the two handles, the player's own fists) are pushed apart
+  where they overlap, each by its share: the lighter weapon, and one in one hand rather than two
+  (`kBothHands` 1.6), gives more (the tanto, 0.35 of the katana, about three quarters). The push is
+  a plane for each weapon, solved as the world's stop is (turned round the hand, `physical_sword.txt`
+  turn length, and moved), so the hand is drawn where its stopped weapon is.
+- **Each on its own side:** the pair remembers which side of the other each blade was on, so a fast
+  swing that would carry a blade through the other in one image stops at its near side. A push of
+  more than 30 cm (or 69 degrees) lets them pass, as Jin's body does; taken across each other, they
+  are not stopped until apart. Letting go glides back to the hands (0.12 s).
+- **Clash or touch:** a new contact at 150 cm/s or more together is a clash: sparks where they met
+  (`sparks.txt`), the clash ring in both controllers (`Clash.h`), and a recoil for each (`Recoil.h`,
+  `recoil.txt`; the lighter and one-handed one more). Slower, a touch: the contact buzz in both hands.
+  Off in the game's moves, a finisher, a pull, at a sheath, and when Jin is dead.
+- **The same rules for every held weapon:** the stop at Jin, his scabbard, the tanto's sheath and a
+  lying blade, and the stop at the world (walls, trees, props, the ground, `blade_layers.txt`) with
+  its sparks, are each weapon's own now (`kKatanaSlot`, `kTantoSlot`), so the second held weapon
+  has them too, in either hand. The arm rule is one for any weapon in either hand
+  (`ArmStopsFor`): never the forearm of the hand that holds it or of its second hand (two hands, the
+  katana's left on its hilt), never its own upper arm in reverse. A blade longer than the katana's
+  lets Jin's body through only further (`swordbody::Shape most`; the katana and tanto unchanged).
+- **A lying weapon:** a held tanto stops at the katana lying in the world, as the katana did at the
+  lying tanto (bout 169). The lying one is not moved (`WeaponPhysics.h` unchanged).
+- **Two-handing is untouched:** one weapon in both hands is no pair; its support hand never stops it.
+
+**Log:** `collide: the katana x the tanto at 42 cm along, push 1.8 cm, clash (520 cm/s together)` for
+each new contact (at most one in 250 ms; `along` from the katana's hand), and once a second while
+held against each other (`... touch (held against each other; N lines held back)`);
+`collide: the katana x the tanto: ON` / `off, <why>`; `collide: ...: let through, ...`. The second
+blade's stops log as the first's: `swordbody: the blade stops at Jin himself: ON (the tanto)`,
+`swordtouch: ON (the tanto)`, `swordtouch: the tanto: touching in ...`.
+
+**To test in the headset** (with `dual_wield.txt` on, the katana in one hand and the tanto in the
+other; `physical_sword.txt` for the world):
+
+1. Cross the blades slowly: they stop at each other, the tanto gives more, both controllers buzz.
+   Read `collide: ... touch`.
+2. Strike the tanto with the katana, hard: sparks, the clash in both hands, both blades kick back
+   and return. Read `collide: ... clash` and its speed.
+3. Swing fast through the other blade: it stops on the near side, not through. Push on hard, far
+   past it: it lets through (`let through`), and stops again from the other side once apart.
+4. The tanto in either hand: bring it into Jin's belly, legs and the other forearm: it stops
+   (`swordbody: ... (the tanto)`); into a wall or a tree: it stops (`swordtouch: the tanto:`).
+5. Drop the katana, hold the tanto, push the tanto into the lying katana: it stops
+   (`swordbody: the tanto met the other blade`); the katana does not move.
+6. Two hands on one weapon (either): nothing changes from before; the support hand's forearm does
+   not push the blade.
+7. `no_weapon_collide.txt` in the game folder: the blades pass through each other, and only the
+   katana (the first blade) stops at Jin and the world, as before.
+
+## Scabbards as data: the tanto's sheath held as the katana's scabbard is
+
+**Why (the owner, 2026-12-07):** "The tanto scabbard needs the same grip pose that the katana
+scabbard has, and we can make that a part of the weapon system as we start to pull in kinds of
+scabbards... The tanto scabbard should be gripped up close to the guard the same way the katana
+is." The katana's scabbard snaps into the game's own left-hand grip (`NativeDraw.h HoldHand`,
+measured 2026-12-01, verified); the tanto's sheath stayed wherever the hand happened to take it
+(`Scabbard.h SheathHold`).
+
+**Now** (`ScabbardDef.h`, next to `WeaponDef`): a scabbard is data: its mouth (0 on its Z, +Z in
+toward its end), length, thickness, holster joint (the katana's 592, the tanto's 594) and the
+hand's grip on it (the hand's joint in its space: wrist, fingers' way, how deep in the palm).
+
+- **The katana's scabbard:** the verified grip, moved here unchanged (`NativeDraw.h`'s `kHold*` and
+  `HoldHand` now read it; `native_draw_selftest` unchanged): the middle of the fingers 16.7 cm
+  from the mouth.
+- **The tanto's sheath:** the same grip scaled to it: the fingers' middle as far down its length
+  as on the katana's (about 5.3 cm on a 28 cm sheath; never nearer the mouth than the fist's half
+  width plus 0.5 cm, so the fist sits below the tanto's guard), the wrist nearer its axis by how
+  much thinner it is (0.6 cm). Taken, it glides from where the hand took it into that grip in
+  0.25 s (the katana scabbard's glide); picked up or pulled from the ground, it arrives in it.
+- **One rule for both hands** (`Weapon.h ScabbardInHand`): the grip is authored as the left hand's
+  (the game's); any hand gets the same place in its grip frame through its calibration (the left
+  exactly as measured).
+
+**Log:** `grip: scabbard the tanto's sheath by the right hand at 5.3 cm from the mouth (the katana
+scabbard's grip, scaled: it glides there; the hand took it at 12.0)`; `grip: scabbard the katana's
+scabbard by the left hand at 16.7 cm from the mouth (the game's grip: it glides there)`.
+
+**To test in the headset:** take the tanto's sheath off the belt with the left hand, then with the
+right: it settles in the fist up near its mouth, below the tanto's guard, as the katana's scabbard
+sits in the left hand. Drop it and pick it up (or force pull it): it arrives in the same grip.
+Draw the tanto from the held sheath and put it back. `no_weapon_grip.txt`: the sheath stays where
+it was taken, as before.
+
+## The dropped-weapon finder (weapon_finder.txt)
+
+**Why (the owner, 2026-12-07):** "can we add a sort of UI similar to the little dot they show and
+the little glowing dots? Whenever we drop a scabbard or a weapon, because right now they're almost
+impossible to find in the tall grass. When they're on the ground, that orange highlight, it should
+be lit up if you are in the radius of the game scene where the object exists."
+
+**Now** (`WeaponFinder.h`, wired in `CameraProbe.cpp LightDropped`): every weapon or scabbard
+lying in the world (the katana, its scabbard, the tanto, its sheath; a later WeaponDef or
+ScabbardDef takes one more of `finder::kMost`) has:
+
+- **A marker:** a small upright orange diamond with a hot middle, a little above it (25 cm, more
+  far away so it never sits on it), drawn by the highlight's own pipeline filled
+  (`glow::Glow::fill`, `shaders/highlight.hlsl` `info.z`), with no depth: it shows through grass
+  and terrain. Projected in each eye with that eye's camera, so it sits at one depth. Its size is
+  nearly constant in the view: 3 cm, held between 0.45 and 1.1 degrees of radius. Beyond the
+  force pull's reach (2 m from a hand) it is steady at 0.55; within it, brighter and pulsing
+  gently (0.75 to 1, every 1.4 s). Hidden while held, sheathed or being pulled.
+- **Its orange highlight** for as long as it is in the loaded scene: 1 within reach (as before),
+  `dim` (0.35) beyond it. Before, only the one nearest a hand, and only within reach.
+- **In the loaded scene:** from its drop until it is taken or pulled, given back by a load, fast
+  travel or Jin alive again (the scene it lay in is gone), or more than 1 km from Jin (marked
+  again within 900 m).
+
+`weapon_finder.txt` (on without it), words: `off` (no marker, the highlight within reach only, as
+before), `size <0.5..3>` (the marker's size), `reach_only` (the marker and the highlight within
+reach only), `dim <0..1>` (the highlight beyond reach). `no_highlight.txt` still turns the
+highlights off; the marker has only its own switch.
+
+**Log:** `finder: ON, a marker of size 1.00, the highlight 0.35 beyond the force pull's reach`;
+`finder: the katana marked at 1.2 m`; `finder: the katana taken, its marker off`; `finder: the
+tanto's sheath out of the loaded scene (a load, fast travel or Jin alive again)`; and, as before,
+`highlight: the dropped sword lit (150 cm from a hand; bright within 200, the force pull's reach)`.
+
+**To test in the headset:** drop the katana and its scabbard in tall grass and walk 10 to 20 m
+away: a small orange diamond stays over each, the same size in the view, seen through the grass,
+and each item's orange outline stays faintly lit. Walk back: within 2 m of a hand the diamond
+brightens and pulses and the outline is bright. Force pull one: its marker goes. Do the same with
+the tanto and its sheath. Fast travel with one dropped: `finder: ... out of the loaded scene`.
+Then `weapon_finder.txt` with `size 2`, `reach_only`, `dim 0.6` and `off` (each read within a
+second).
+
+## Hand-to-hand H1 and H2: the bare hands, punches and arm guards
+
+**Why (the owner, 2026-12-07):** "start building in the hand-to-hand combat and whether we should
+couple it to the weapon system, because I want to be able to block and parry with the arm
+guards". The research and plan: `build/housekeeping/captures/HAND-TO-HAND-RESEARCH-2026-12-07.md`
+(H1 to H4). H3 (the knock-back probes and the doubled launch) and H4 (the charged punch) come
+later; H4's rule for elites and bosses is `EliteBoss.h`.
+
+**Off by default:** `hand_to_hand.txt` in the game folder turns it on (the research leaves the
+default open, so it stays off until the owner's headset test). Its words: `off`, `nopunch`,
+`noguard`, `always` (the forearms guard anywhere, not only in front of him), `damage 0.15` (a
+punch's share of the katana's hit), `jab 1.25`, `light 300`, `firm 700`, `hard 1100` (the fist's
+speed scale, cm/s: 0.6, 1 and 1.5 of it), `reach 30` (cm), `soft 300`, `perfect 600` (the arm's
+parry speeds, cm/s). Real hits (`real_hits.txt`) and physical blocks (`physical_blocks.txt`) must
+be on.
+
+**Now** (`Unarmed.h`, the weapon system's one rule for both hands):
+
+- **The hands are a WeaponDef with no blade** (`HandsDef`: `bladed` false, nothing to grip or
+  throw): the knuckles are its hit segment (5 to 10 cm from the wrist along the fingers, 4.5 cm
+  round), the forearms its guard surfaces (the elbow to 3 cm past the wrist, 5 cm round), from
+  Jin's posed arms (what the player sees).
+- **A fist per hand:** grip plus trigger on an EMPTY hand (no katana, tanto, scabbard, sheath,
+  gadget, rein, bow or pull), each hand on its own: the left fist works with the katana in the
+  right. Without the file, as before (both hands empty).
+- **The punch:** a closed fist moving at `light` or more against Jin's own motion casts rays
+  from its knuckles, as a held scabbard does, and goes through the scabbard's blunt-hit path
+  with the katana's game object as the weapon (so it works sheathed): people only, never an
+  ally, each person once per punch, at most four. Its amount: the katana's hit x `damage` x the
+  fist's own speed scale (fists move 3 to 10 m/s, blades 16 to 53) x 1.25 for a jab along the
+  fist's way x the body part (the head twice, the legs 0.75).
+- **The arm guards:** each forearm in front of his torso and above his hips meets an enemy's
+  attack within `reach` cm (the blade's 60 halved; a pole's 15% further). Which of his guards
+  meets it is the collision layer's rule (`PickGuard`): the nearest of the blade, the held guard
+  and the forearms that met it, so a blade nearer the attack keeps it. A forearm swung into the
+  attack at `soft` or `perfect` cm/s where they meet is a soft or a perfect parry (the blade's
+  rule: into the attack, not along it; no turn test); held still, a block. A forearm whose hand
+  holds something only blocks.
+- **No LB with the katana stored:** LB would draw the katana into his hand, so an arm's guard is
+  met by the mod itself (no damage, sparks, the clash in the controllers; no blade is pushed
+  back). With the katana in a hand and `game_parry.txt`, an arm nearer the attack than the blade
+  presses LB as the blade would, for the game's own block or parry.
+
+**Log:** `punch: right hit 1A2B3C4D at 640 cm/s, amount 5.5 (a jab to the body at 120 cm, 80.00
+health; the katana's 40.0 times 0.15, the fist's scale 0.94)`; `armguard: left parried 1A2B3C4D
+(14 cm along the forearm): a soft parry, 11.2 cm apart, the arm's swing 410 cm/s, the mod meets it
+(the blade: none in the hand, -1.0 cm)`; `armguard: left blocked ... LB for the game's guard (the
+katana is in a hand), 120 ms before they meet`; `hand-to-hand: ON (hand_to_hand.txt): punches
+ON ...` at load; `armguard: the forearms guard (hand_to_hand.txt): ON ...` when it turns on.
+
+**To test in the headset** (`hand_to_hand.txt`, `real_hits.txt`, `physical_blocks.txt`):
+
+1. Katana sheathed. Close a fist (grip and trigger) and jab and hook an idle bandit, five punches
+   with each hand: read `punch:` (speed, amount, jab or hook). A slow push does not hit.
+2. Katana in the right hand: close the left fist and punch: it hits (`punch: left`).
+3. Katana sheathed, raise a forearm in front of you into ten attacks, held still: `armguard: ...
+   blocked`, no damage, no katana drawn. Then swing it into them: `parried`.
+4. Arms hanging at your sides: an attack is not blocked by them.
+5. Katana in the right hand, block with the left forearm nearer the attack than the blade: the
+   `armguard:` line; with `game_parry.txt` it says LB went to the game.
+6. Without `hand_to_hand.txt`: no `punch:` or `armguard:` lines, and the fist only with both
+   hands empty, as before.

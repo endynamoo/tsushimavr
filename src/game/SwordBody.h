@@ -78,6 +78,9 @@ struct Shape {
     float local[kSamples][3] = {};
     float radius[kSamples] = {};
     float hand[3] = {};
+    // cm of any place from the player's: lets it through (kMost; a weapon longer than the
+    // katana's blade, by its length: the same turn moves its tip further).
+    float most = kMost;
 };
 
 // A straight sword held at `handZ` along it (hilt::Middle). The caller may add the curve.
@@ -422,7 +425,7 @@ public:
             bladetouch::Place(fix, pivot, player[i], now);
             size = std::fmax(size, Distance(now, player[i]));
         }
-        if (planeCount > 0 && (!(size <= kMost) || !(bladetouch::Angle(fix) <= kMostTurn))) {
+        if (planeCount > 0 && (!(size <= shape.most) || !(bladetouch::Angle(fix) <= kMostTurn))) {
             // Pushed too far through him: it goes through what held it, and glides there.
             passing_ |= met;
             ++through_;

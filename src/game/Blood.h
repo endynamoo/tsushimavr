@@ -61,6 +61,7 @@ inline constexpr char kName[] = "blood";
 inline constexpr float kDefault = 2.5f;  // "increase by 150%"
 inline constexpr float kMost = 10.0f;
 inline constexpr float kWholeBody = 1.0e30f;  // a radius this big is the whole body (FLT_MAX)
+inline constexpr float kFaceAbove = 140.0f;   // cm above his feet: his head and face
 
 // --- The game's code, at its place on build v1053.9.1110.1020 --------------------------------
 
@@ -130,16 +131,31 @@ struct Config {
     float particles = -1.0f;  // the particles' expressions and the GPU particles' constant
     float shader = -1.0f;     // the materials' constant (default 1: unchanged)
     float blade = -1.0f;      // the mod's own blood on the katana (blade_wipe.txt)
+    // 2026-12-07, bout 227 (the owner: the x2.5 "looks wrong on enemies' faces"): a request whose
+    // place is this high above his feet (cm; 0: none) is his head or face, and keeps the game's
+    // own amount and spot size. Gash.h leaves no spots there either.
+    float face = kFaceAbove;
+    // The owner, the same day: "Jin is a lot bloodier, but his sword isn't". The game's blood on
+    // a blade is a spot request with no actor at a place on it (+0x781B70); x2.5 of its amount
+    // hardly shows, since the blade's level stops at its limit. Requests within `katana_near` cm
+    // of the player's blade get `katana` times the amount and the limits (-1: 2 x factor) and
+    // `katana_size` times the spot's radius (-1: factor, the area x6.25 by default).
+    float katana = -1.0f;
+    float katanaSize = -1.0f;
+    float katanaNear = 10.0f;
     bool probe = false;       // logs each scaled request
     bool operator==(const Config& o) const {
         return on == o.on && factor == o.factor && body == o.body && level == o.level &&
                size == o.size && particles == o.particles && shader == o.shader &&
-               blade == o.blade && probe == o.probe;
+               blade == o.blade && face == o.face && katana == o.katana &&
+               katanaSize == o.katanaSize && katanaNear == o.katanaNear && probe == o.probe;
     }
 };
 
 struct Factors {
     float body = 1.0f, level = 1.0f, size = 1.0f, particles = 1.0f, shader = 1.0f, blade = 1.0f;
+    float face = 0.0f;  // cm above his feet; 0: no face test
+    float katana = 1.0f, katanaSize = 1.0f, katanaNear = 0.0f;
 };
 
 inline Factors Resolve(const Config& c) {
@@ -154,7 +170,16 @@ inline Factors Resolve(const Config& c) {
     f.particles = pick(c.particles, c.factor);
     f.shader = pick(c.shader, 1.0f);
     f.blade = pick(c.blade, c.factor);
+    f.face = c.face;
+    f.katana = pick(c.katana, 2.0f * c.factor);
+    f.katanaSize = pick(c.katanaSize, c.factor);
+    f.katanaNear = c.katanaNear;
     return f;
+}
+
+// Whether a place `above` cm over his feet is his head or face (`face` from Resolve; 0 none).
+inline bool AtFace(float above, float face) {
+    return face > 0.0f && std::isfinite(above) && std::isfinite(face) && above >= face;
 }
 
 // blood.txt: words on any line, each optional: "off"; "blood <x>" (or the number alone: 0.1
@@ -194,8 +219,17 @@ inline Config Parse(const std::string& text) {
                       : w == "particles" ? &c.particles
                       : w == "shader"    ? &c.shader
                       : w == "blade"     ? &c.blade
+                      : w == "katana"    ? &c.katana
+                      : w == "katana_size" ? &c.katanaSize
                                          : nullptr;
-        if (w == "off") {
+        if (w == "face" || w == "katana_near") {
+            const size_t back = at;
+            if (word(&n) && value(n, &v)) {
+                (w == "face" ? c.face : c.katanaNear) = limit(v, 0.0f, 300.0f);
+            } else {
+                at = back;
+            }
+        } else if (w == "off") {
             c.on = false;
         } else if (w == "on") {
             c.on = true;
@@ -231,8 +265,14 @@ inline int Describe(const Config& c, char* out, size_t size) {
                          "x%.2f: a body's or a blade's blood per hit x%.2f (its limits by the "
                          "game's own rule), SET_BLOOD_LEVEL x%.2f, a spot's radius x%.2f, the "
                          "particles x%.2f, the materials' constant x%.2f, the mod's katana blood "
-                         "x%.2f%s; only while the game's Blood option is on",
+                         "(the wipe's strokes) x%.2f; the game's blood on the katana (within %.0f "
+                         "cm of the player's blade) x%.2f, its spots' radius x%.2f; a request at his "
+                         "head or face (%.0f cm or more above his feet; 0 none) and its spot at "
+                         "the game's own amount%s; only "
+                         "while the game's Blood option is on",
                          c.factor, f.body, f.level, f.size, f.particles, f.shader, f.blade,
+                         f.katanaNear, f.katana, f.katanaSize,
+                         f.face,
                          c.probe ? "; the probe ON" : "");
 }
 

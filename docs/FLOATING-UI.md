@@ -370,6 +370,51 @@ flag 1, nearest census enemy -1.0 m ...)` says which signs it had. With the red 
 quads, a hit has no red at all in VR when the red is drawn in the UI pass (the eyes are the world
 without the UI); the haptics' damage thud is the cue.
 
+### Jin hurt: the red kept off the HUD (2026-12-07)
+
+The owner, 2026-12-07: "When you get hit, it flashes red in the VR view, which is correct. But
+then after that, there's a slight delay and it seems to bleed into the UI." The research is in
+`build/housekeeping/captures/HUD-RED-BLEED-2026-12-07.md`. In short:
+
+- *The pairs are right.* `image P shows entry E` compares two counters (the image's frame and
+  the ring's copy number); before and after are always copied in one frame and one list.
+- *The flash is not in the UI pass:* it is in the eyes, which show the image from before it.
+  The fix of bout 202 above assumed it was.
+- *The red that reaches the HUD is the low-health vignette, drawn in the UI pass.* In four
+  sessions the UI pass binds its target a fourth time on about one image in three, starting 2 to
+  7 s after a hit that leaves Jin low on health and lasting while he is hurt (10 to 37 s). The
+  vignette is red, strongest at the corners (the quads), pulses, and has the blood's texture:
+  the wash's probes (the middle and the edges' middles) missed it or followed it only in part.
+  Which draw it is was not traced (`hud_trace.txt` and L3 while Jin is hurt would say); every UI
+  draw is the same full-viewport quad, so it cannot be left out by its draw call.
+
+*The fix, the hit tint guard* (`src/render/HudTint.h`, `FrameCapture.cpp`, `HudLayout.h
+TintKeep`, `shaders/hud.hlsl`): with each pair, 13 rows of both images (dense at the top and the
+bottom) go to a readback buffer; a few images later the present thread samples every 16th pixel
+(about 2,000 points). A **tint** is up when at least 10 % of the points changed along lines that
+meet at one coloured colour (60 % of the changed points on them, the colour neither near black
+nor grey; each line one vote, those that miss the estimate counting less, so the HUD's white text
+does not pull it): the HUD's own changes are a few % and point elsewhere; the letterbox (black)
+and the area banner's veil (grey) are not coloured and are left to the rules above. The guard
+holds it 0.75 s past the last image that had it, over the pulses and the fade, with the colour of
+the reading that covered the most. While it holds, the quads take the wash as up with the guard's
+colour, are never emptied for a poor fit, and drop each pixel whose change is a move towards that
+colour, with or without a move towards black (the vignette and its darker blood). White text, the
+resolve's dots and gold icons need a move towards white and stay; a dark red HUD element is
+dropped while a red tint is up. The eyes are not touched: the flash and the vignette stay in the
+view. In `hud_tint_selftest`'s synthetic vignette the wash of bout 202 alone already clears a
+strong vignette, but leaves 1,556 red pixels on the quads at 35 % and 259 at 20 % (its pulses and
+its fade: the probes' groups fall under their cover); with the guard, none at any strength.
+
+The log: `hud: hit tint kept out of the UI (N% of the screen, frame F; colour r g b, M% of the
+changed points on its lines)` at most every 5 s, `hud: the hit tint is gone (kept out of the UI
+for T s)`, and in the line once a second `... binds of a target with the UI depth (K on a frame's
+second list) ...; N had a tint kept out of the UI`. K says whether the vignette's fourth bind is
+on a list of its own (the pair's copies are made in one list). `no_hud_tint_guard.txt` in the
+game folder at start turns the guard off (the launcher's development list; the uninstaller
+removes it). Checked offline: `hud_tint_selftest` (the readings, the hold, the pixels, and a
+synthetic vignette with the HUD over it: red left on the quads without the guard, none with it).
+
 ### Prompts in the world, out of a fight (bout 174, 2026-12-04)
 
 The owner, bout 174: "You can't see quest objectives, and you can't see where the interact
@@ -523,6 +568,13 @@ Log lines (all start with `floating ui:`):
 
 Bout 126 saw the first version: the layout too high, and the scene showing on the HUD's
 parts. Nothing since then has been seen in a headset. In particular:
+
+0000. **Jin hurt: the red kept off the HUD (2026-12-07).** In a fight, take hits until Jin is
+   low on health (the game's "LOW HEALTH" line). The flash shows in the view as before; after
+   it, no red on the HUD's panels (health, resolve, tools, the objective), and the panels do not
+   go empty while Jin is hurt. The log has `hud: hit tint kept out of the UI` a few seconds after
+   the hit and `N had a tint kept out of the UI` in the lines that follow. If red remains, put
+   `hud_trace.txt` in the game folder before the game starts and press L3 while Jin is hurt.
 
 000. **Jin hit, the bow's names, the prompt line (bout 202, 2026-12-06).** With the recording
    on, and `hud_trace.txt` in the game folder (launcher, Debug, Rendering) before the game
