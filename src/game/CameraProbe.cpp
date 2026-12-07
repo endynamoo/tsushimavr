@@ -46,6 +46,7 @@
 #include "render/MainDepth.h"
 #include "render/PoseTrace.h"
 #include "game/GrassDetail.h"
+#include "game/FoliageLayers.h"
 #include "debug/DebugTools.h"
 #include "game/ArrowAssist.h"
 #include "game/AutoCalibrate.h"
@@ -196,9 +197,26 @@ std::atomic<bool> g_gadgetProbe{false};  // gadget_probe.txt: logs only
 SafetyHookMid g_arrowCountHook;    // Jin's arrow counts are set (infinite_arrows.txt)
 SafetyHookMid g_arrowSpilledHook;  // the horse's, on Iki (infinite_arrows.txt)
 std::atomic<int> g_infiniteArrows{0};  // infinitearrows::Mode, as an int
-std::atomic<float> g_grassScale{1.0f};  // grass_detail.txt
+std::atomic<float> g_grassScale{1.0f};  // the grass layer's, latched (foliage.txt, grass_detail.txt)
 std::atomic<uint64_t> g_grassTileCalls{0};  // since it last changed
 std::atomic<uint64_t> g_grassDrawCalls{0};
+std::atomic<uint64_t> g_grassTiles{0};  // tiles the tile pass was given, since the last log
+// foliage.txt (FoliageLayers.h, docs/FOLIAGE-LOD.md): the other layers' scales as the hooks use
+// them, latched once per stereo pair (FoliageLatch) from the ramps the control thread aims.
+std::atomic<float> g_foliageFlowers{1.0f};
+std::atomic<float> g_foliageFar{1.0f};
+std::atomic<float> g_foliageBushes{1.0f};
+std::atomic<bool> g_foliageAlign{false};
+std::atomic<bool> g_foliageCentre{false};
+std::atomic<bool> g_foliageShaderK{false};  // the shader's factor is the one FoliageLayers.h knows
+std::mutex g_foliageMutex;                   // the ramps and the eye records
+foliage::Ramp g_foliageRamps[foliage::kLayerCount];       // under g_foliageMutex
+foliage::EyeRecord g_foliageEyes[foliage::kEyeRecords];   // under g_foliageMutex
+int g_foliageEyeAt = 0;                                    // under g_foliageMutex
+std::atomic<uint64_t> g_foliageLatchTick{0};
+std::atomic<uint64_t> g_foliageCentred{0}, g_foliageUncentred{0};
+std::atomic<float> g_foliageLodAdjust{NAN};  // LOD_ADJUST before the bushes layer, the last blend
+std::atomic<uint64_t> g_foliageBlendWrites{0};
 
 // Main module image range (set in Start).
 uintptr_t g_mainImageBase = 0;
@@ -1063,6 +1081,58 @@ bool ReadPointer(uintptr_t address, uintptr_t* out) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+// Seconds, for the foliage ramps (FoliageLayers.h).
+double FoliageNow() {
+    static const double perSecond = [] {
+        LARGE_INTEGER f{};
+        QueryPerformanceFrequency(&f);
+        return static_cast<double>(f.QuadPart);
+    }();
+    LARGE_INTEGER t{};
+    QueryPerformanceCounter(&t);
+    return static_cast<double>(t.QuadPart) / perSecond;
+}
+
+// The ramps' values for the hooks. Once per stereo pair, at its left eye's pose, so both eyes
+// of a pair get the same scales; the control thread does it when no pose came for a while.
+void FoliageLatch() {
+    const double now = FoliageNow();
+    float v[foliage::kLayerCount] = {};
+    {
+        std::lock_guard lock(g_foliageMutex);
+        for (int l = 0; l < foliage::kLayerCount; ++l) v[l] = g_foliageRamps[l].Value(now);
+    }
+    g_grassScale.store(v[foliage::kGrass], std::memory_order_relaxed);
+    g_foliageFlowers.store(v[foliage::kFlowers], std::memory_order_relaxed);
+    g_foliageFar.store(v[foliage::kFar], std::memory_order_relaxed);
+    g_foliageBushes.store(v[foliage::kBushes], std::memory_order_relaxed);
+    g_foliageLatchTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+// Where an eye of a stereo pair was posed, and the pair's centre (cm, the pose's row 3), for
+// the tile pass (FoliageLayers.h CentreFor).
+void FoliageEye(uint64_t pair, const float eye[3], const float centre[3]) {
+    std::lock_guard lock(g_foliageMutex);
+    foliage::EyeRecord& r = g_foliageEyes[g_foliageEyeAt];
+    g_foliageEyeAt = (g_foliageEyeAt + 1) % foliage::kEyeRecords;
+    r.pair = pair;
+    for (int i = 0; i < 3; ++i) {
+        r.eye[i] = eye[i];
+        r.centre[i] = centre[i];
+    }
+}
+
+foliage::Latched FoliageLatched() {
+    foliage::Latched l;
+    l.grass = g_grassScale.load(std::memory_order_relaxed);
+    l.flowers = g_foliageFlowers.load(std::memory_order_relaxed);
+    l.farScale = g_foliageFar.load(std::memory_order_relaxed);
+    l.bushes = g_foliageBushes.load(std::memory_order_relaxed);
+    l.align = g_foliageAlign.load(std::memory_order_relaxed) &&
+              g_foliageShaderK.load(std::memory_order_relaxed);
+    return l;
 }
 
 void RememberHeroPalette(uintptr_t palette) {
@@ -15355,6 +15425,12 @@ bool PoseCutscene(SafetyHookContext& ctx, uintptr_t view, uint32_t site, uint64_
         run.nextEye = 0;
         std::memcpy(t_povPose, centre, sizeof(t_povPose));
     }
+    if (rendered.pair == 0 || rendered.eye == 0) {
+        FoliageLatch();  // FoliageLayers.h, as in play
+    }
+    if (rendered.pair != 0) {
+        FoliageEye(rendered.pair, &t_povPose[12], &centre[12]);
+    }
     ctx.rdx = reinterpret_cast<uintptr_t>(t_povPose);
     rendered.why = floatui::Why::Play;  // in Jin's eyes: the floating UI stays away
     rendered.vr = true;
@@ -15780,6 +15856,13 @@ void OnSetPose(SafetyHookContext& ctx) {
             nextEye = 0;
             std::memcpy(t_pose, centre, sizeof(t_pose));
         }
+        // Foliage (FoliageLayers.h): the layers' scales once per pair, and where each eye is.
+        if (rendered.pair == 0 || rendered.eye == 0) {
+            FoliageLatch();
+        }
+        if (rendered.pair != 0) {
+            FoliageEye(rendered.pair, &t_pose[12], &centre[12]);
+        }
         if (bodyHero) {
             HandFrame frame;
             frame.tick = now;
@@ -16084,9 +16167,38 @@ void OnSwordTimer(SafetyHookContext& ctx) {
     }
 }
 
+// The grass tile pass (GrassDetail.h kTileOffset, FoliageLayers.h TileRules): xmm15 is the
+// view's LOD scale s, xmm13 the ring's 1250^2, xmm11 (and [rsp+0x40]) the camera it measures
+// from, r14 to [rsp+0x28] the tiles (0x48 bytes each).
 void OnGrassTiles(SafetyHookContext& ctx) {
     g_grassTileCalls.fetch_add(1, std::memory_order_relaxed);
-    grass::ScaleTileLimit(ctx.xmm13.f32[0], g_grassScale.load(std::memory_order_relaxed));
+    uintptr_t end = 0;
+    if (ReadPointer(static_cast<uintptr_t>(ctx.rsp) + 0x28, &end) && end >= ctx.r14 &&
+        end - ctx.r14 < 0x48ull * 1000000ull) {
+        g_grassTiles.fetch_add((end - ctx.r14) / 0x48, std::memory_order_relaxed);
+    }
+    foliage::TileRules(ctx.xmm15.f32, ctx.xmm13.f32[0], FoliageLatched());
+    if (!g_foliageCentre.load(std::memory_order_relaxed)) {
+        return;
+    }
+    // Both eyes of a pair measure from its centre, so they make the same ring.
+    const float camera[3] = {ctx.xmm11.f32[0], ctx.xmm11.f32[1], ctx.xmm11.f32[2]};
+    float centre[3] = {};
+    bool found = false;
+    {
+        std::lock_guard lock(g_foliageMutex);
+        found = foliage::CentreFor(camera, g_foliageEyes, foliage::kEyeRecords, centre);
+    }
+    if (!found) {
+        g_foliageUncentred.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    g_foliageCentred.fetch_add(1, std::memory_order_relaxed);
+    float* kept = reinterpret_cast<float*>(static_cast<uintptr_t>(ctx.rsp) + 0x40);
+    for (int i = 0; i < 3; ++i) {
+        ctx.xmm11.f32[i] = centre[i];
+        kept[i] = centre[i];
+    }
 }
 
 // The parameter's name from the game's table, or "" (SteadyRender.h kNamesTable).
@@ -16148,6 +16260,34 @@ void SteadyDiagnose(uintptr_t owner, const uint8_t* set, bool cutscene) {
     Log("%s%s", line, n > 24 ? " ..." : "");
 }
 
+void FoliageBlend(uint8_t* set) {
+    if (!steady::EntryIs(set, foliage::kLodAdjustId, steady::Float)) {
+        return;
+    }
+    float lod = 0.0f;
+    std::memcpy(&lod, set + foliage::kLodAdjustId * steady::kEntry, 4);
+    g_foliageLodAdjust.store(lod, std::memory_order_relaxed);
+    const float bushes = g_foliageBushes.load(std::memory_order_relaxed);
+    const float farS = g_foliageFar.load(std::memory_order_relaxed);
+    if (bushes != 1.0f && foliage::InRange(bushes, foliage::kLeast[foliage::kBushes],
+                                           foliage::kMost[foliage::kBushes])) {
+        lod *= bushes;
+        std::memcpy(set + foliage::kLodAdjustId * steady::kEntry, &lod, 4);
+        g_foliageBlendWrites.fetch_add(1, std::memory_order_relaxed);
+    }
+    // The sheen's fade is scaled by LOD_ADJUST already, so by far / bushes here.
+    const float m = farS / (bushes > 0.0f ? bushes : 1.0f);
+    if (m != 1.0f && foliage::InRange(farS, foliage::kLeast[foliage::kFar], foliage::kMost[foliage::kFar])) {
+        for (int id : {foliage::kSpecFadeStartId, foliage::kSpecFadeEndId}) {
+            if (!steady::EntryIs(set, id, steady::Float)) continue;
+            float v = 0.0f;
+            std::memcpy(&v, set + static_cast<size_t>(id) * steady::kEntry, 4);
+            v *= m;
+            std::memcpy(set + static_cast<size_t>(id) * steady::kEntry, &v, 4);
+        }
+    }
+}
+
 void OnSteadyBlend(SafetyHookContext& ctx) {
     g_steadyBlends.fetch_add(1, std::memory_order_relaxed);
     const uintptr_t owner = static_cast<uintptr_t>(ctx.rdi);
@@ -16158,6 +16298,11 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
     }
     const bool cutscene = g_povRunActive.load(std::memory_order_relaxed);
     SteadyDiagnose(owner, set, cutscene);
+    // Foliage (FoliageLayers.h): the bushes layer multiplies LOD_ADJUST (every mesh's LOD; the
+    // grass hooks take it back out), and the far layer moves the terrain's grass sheen fade with
+    // the grass's far end ("scaled by LODAdjust so that it can match the distance at which
+    // grass is drawn"). The blend writes the set afresh each time, so once per blend.
+    FoliageBlend(set);
     // Mushin's gust (mushin_wind.txt, MushinWind.h): the world's wind, while one runs.
     mushin::ApplyWind(set);
     // Mushin's storm (mushin.txt's storm and bolts words, MushinStorm.h): the sky, the flashes.
@@ -16186,10 +16331,20 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
     }
 }
 
+// The grass draw pass (GrassDetail.h kDrawOffset, FoliageLayers.h DrawRanges): xmm14..xmm13
+// the morph ramp, xmm12..xmm11 the second range, xmm9 the view's LOD scale s; [rbp-0x60] the
+// view drawn, whose tanV (+0x684) the game's +0x806C00 gives the shader.
 void OnGrassDraw(SafetyHookContext& ctx) {
     g_grassDrawCalls.fetch_add(1, std::memory_order_relaxed);
-    grass::ScaleFade(ctx.xmm14.f32[0], ctx.xmm13.f32[0],
-                     g_grassScale.load(std::memory_order_relaxed));
+    const foliage::Latched l = FoliageLatched();
+    float tanV = 0.0f;
+    uintptr_t view = 0;
+    if (l.align && ReadPointer(static_cast<uintptr_t>(ctx.rbp) - 0x60, &view) && view &&
+        !ReadFloats(view + 0x684, &tanV, 1)) {
+        tanV = 0.0f;
+    }
+    foliage::DrawRanges(ctx.xmm14.f32[0], ctx.xmm13.f32[0], ctx.xmm12.f32[0], ctx.xmm11.f32[0],
+                        ctx.xmm9.f32[0], tanV, l);
 }
 
 bool WriteFloat(uintptr_t address, float value) {
@@ -17800,6 +17955,56 @@ void PollSwordButtons(const wchar_t* name, const char* where, const horsesword::
     }
 }
 
+// foliage.txt's probe (FoliageLayers.h, docs/FOLIAGE-LOD.md): what the view's LOD rules are in
+// the headset, and where each grass range ends, with and without the layers. When anything moved
+// by more than 2%, at most every 5 s, and once a minute anyway.
+void FoliageProbe() {
+    static uint64_t lastLog = 0;
+    static float last[6] = {};
+    const uint64_t tick = GetTickCount64();
+    if (tick - lastLog < 5000) {
+        return;
+    }
+    const uintptr_t view = g_lockedView.load(std::memory_order_relaxed);
+    float lens[9] = {};  // +0x670 fov, +0x674, +0x678, +0x67C aspect, tanH, tanV, +0x688 ...
+    if (!view || !ReadFloats(view + 0x670, lens, 9)) {
+        return;
+    }
+    const float tanV = lens[5];
+    const float s = lens[6];
+    const float lodAdjust = g_foliageLodAdjust.load(std::memory_order_relaxed);
+    const foliage::Latched l = FoliageLatched();
+    const foliage::Distances d = foliage::Measure(s, tanV, l);
+    const float now[6] = {tanV, s, lodAdjust, l.grass, l.flowers, l.farScale * 10.0f + l.bushes};
+    bool moved = tick - lastLog >= 60000;
+    for (int i = 0; i < 6; ++i) {
+        if (!(std::fabs(now[i] - last[i]) <= 0.02f * std::fabs(last[i]))) moved = true;
+    }
+    if (!moved) {
+        return;
+    }
+    lastLog = tick;
+    std::memcpy(last, now, sizeof(last));
+    // The LOD quality setting's object (+0x808C90 reads it): its row index and reference FOV.
+    int32_t row = -1;
+    float reference = 0.0f;
+    const uintptr_t settings = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + 0x1A07108;
+    ReadFloats(settings + 0x1C4, &reference, 1);
+    ReadFloats(settings + 0x194, reinterpret_cast<float*>(&row), 1);
+    const uint64_t calls = g_grassTileCalls.load(std::memory_order_relaxed);
+    const uint64_t tiles = g_grassTiles.load(std::memory_order_relaxed);
+    Log("foliage: probe: view fov %.3f rad (+0x678 %.3f, the setting's reference %.3f, row %d), "
+        "tanV %.3f, LOD scales %.3f %.3f %.3f, LOD_ADJUST %.2f; the game's: ring %.1f m, morph end "
+        "%.1f m, second range end %.1f m, far end %.0f m; with the layers: ring %.1f m, morph end "
+        "%.1f m, second range end %.1f m, far end %.0f m; %.0f tiles a call; eyes centred %llu, "
+        "not %llu",
+        lens[0], lens[2], reference, row, tanV, s, lens[7], lens[8], lodAdjust, d.gameRing,
+        d.gameMorph, d.gameSecond, d.gameFar, d.ring, d.morph, d.second, d.farEnd,
+        calls ? static_cast<double>(tiles) / static_cast<double>(calls) : 0.0,
+        static_cast<unsigned long long>(g_foliageCentred.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(g_foliageUncentred.load(std::memory_order_relaxed)));
+}
+
 void ControlThread() {
     const std::wstring targetPath = g_dir + L"camera_target.txt";
     const std::wstring yawPath = g_dir + L"camera_yaw.txt";
@@ -17919,24 +18124,84 @@ void ControlThread() {
                     static_cast<unsigned long long>(g_steadySkips.load()), names);
             }
         }
-        // grass_detail.txt: how many times further the detailed blades reach (1 to 4).
-        // 1 is the game's own. Without a number, the default is used. Capped in a big battle
-        // (steady_render.txt, above).
+        // foliage.txt (FoliageLayers.h, docs/FOLIAGE-LOD.md): a scale for each of the grass
+        // system's distances (grass, flowers, far, bushes), aligned with each other in the
+        // headset, every change ramped over `blend` s. Without its grass word,
+        // grass_detail.txt's number is the grass's (1 to 4; 1 is the game's own; without a
+        // number, 4). In a big battle (steady_render.txt, above) the layers are capped at
+        // `battle` (else steady_render.txt's grass cap), and the cap is lifted only after
+        // foliage::kBattleHold s without one.
+        static foliage::BattleHold foliageHold;
+        const double foliageNow = FoliageNow();
+        const bool foliageBig = foliageHold.Update(steadyBig, foliageNow);
+        float foliageBlend = foliage::kDefaultBlend;
         {
-            float scale = 0.0f;
-            std::ifstream file(g_dir + L"grass_detail.txt");
-            if (!(file >> scale)) {
-                scale = grass::kDefaultScale;
+            float detail = NAN;
+            {
+                std::ifstream file(g_dir + L"grass_detail.txt");
+                float v = 0.0f;
+                if (file >> v) {
+                    detail = v;
+                }
             }
-            scale = grass::ValidScale(
-                steady::CapScale(grass::ValidScale(scale), steadyBig, steadyCaps.grass));
-            const float old = g_grassScale.exchange(scale);
-            if (old != scale) {
-                Log("grass: scale=%.2f (hooks %d), and %llu tile and %llu draw calls at %.2f",
-                    scale, g_grassTileHook && g_grassDrawHook ? 1 : 0,
-                    static_cast<unsigned long long>(g_grassTileCalls.exchange(0)),
-                    static_cast<unsigned long long>(g_grassDrawCalls.exchange(0)), old);
+            std::string text;
+            bool have = false;
+            {
+                std::ifstream file(g_dir + L"foliage.txt");
+                if (file) {
+                    have = true;
+                    std::ostringstream all;
+                    all << file.rdbuf();
+                    text = all.str();
+                }
             }
+            const foliage::Settings settings = foliage::Parse(text, have);
+            foliageBlend = settings.blend;
+            const float cap = std::isnan(settings.battle) ? steadyCaps.grass : settings.battle;
+            const foliage::Targets targets = foliage::Cap(
+                foliage::Resolve(settings, detail, 1.0f), foliageBig, cap, foliage::kMost[foliage::kShadows]);
+            static std::string lastText = "?";
+            static bool lastHave = false;
+            if (text != lastText || have != lastHave) {
+                lastText = text;
+                lastHave = have;
+                Log("foliage: %s; grass %.2f, flowers %.2f, far %.2f, bushes %.2f, blend %.1f s, "
+                    "battle cap %.2f, align %s, centre %s (hooks %d, shader factor %s)",
+                    !have ? "no foliage.txt (the defaults)" : settings.off ? "foliage.txt says off" : "foliage.txt",
+                    targets.scale[foliage::kGrass], targets.scale[foliage::kFlowers],
+                    targets.scale[foliage::kFar], targets.scale[foliage::kBushes], settings.blend, cap,
+                    targets.align ? "on" : "off", targets.centre ? "on" : "off",
+                    g_grassTileHook && g_grassDrawHook ? 1 : 0,
+                    g_foliageShaderK.load() ? "as known" : "NOT as known: no align");
+            }
+            for (int l = foliage::kGrass; l <= foliage::kBushes; ++l) {
+                float from = 0.0f;
+                bool started = false;
+                {
+                    std::lock_guard lock(g_foliageMutex);
+                    from = g_foliageRamps[l].Value(foliageNow);
+                    started = g_foliageRamps[l].Retarget(targets.scale[l], foliageNow, foliageBlend);
+                }
+                if (started) {
+                    Log("foliage: layer %s scale %.2f -> %.2f over %.1f s%s", foliage::LayerName(l), from,
+                        targets.scale[l], foliageBlend, foliageBig ? " (a big battle)" : "");
+                }
+                if (started && l == foliage::kGrass) {
+                    Log("grass: scale %.2f -> %.2f (hooks %d), and %llu tile and %llu draw calls "
+                        "(%llu tiles) since the last change",
+                        from, targets.scale[l], g_grassTileHook && g_grassDrawHook ? 1 : 0,
+                        static_cast<unsigned long long>(g_grassTileCalls.exchange(0)),
+                        static_cast<unsigned long long>(g_grassDrawCalls.exchange(0)),
+                        static_cast<unsigned long long>(g_grassTiles.exchange(0)));
+                }
+            }
+            g_foliageAlign.store(targets.align, std::memory_order_relaxed);
+            g_foliageCentre.store(targets.centre, std::memory_order_relaxed);
+            // No pose for a while (menus, the map): the control thread moves the ramps on.
+            if (GetTickCount64() - g_foliageLatchTick.load(std::memory_order_relaxed) > 250) {
+                FoliageLatch();
+            }
+            FoliageProbe();
         }
         // sword_curve.txt: the radius of the blade's curve in cm, and then how far from the
         // guard it is level. A radius of 0 is straight, and a negative one bends the other
@@ -18071,17 +18336,35 @@ void ControlThread() {
             if (!(file >> scale)) {
                 scale = shadows::kDefaultScale;
             }
-            scale = steady::CapScale(scale, steadyBig, steadyCaps.shadow);  // steady_render.txt
+            // steady_render.txt, held as the foliage's is (FoliageLayers.h BattleHold).
+            const float target = steady::CapScale(scale, foliageBig, steadyCaps.shadow);
+            // Ramped over foliage.txt's blend (FoliageLayers.h), in this thread's steps.
+            {
+                static foliage::Ramp& ramp = g_foliageRamps[foliage::kShadows];
+                float from = 0.0f;
+                bool started = false;
+                {
+                    std::lock_guard lock(g_foliageMutex);
+                    from = ramp.Value(foliageNow);
+                    started = ramp.Retarget(target, foliageNow, foliageBlend);
+                    scale = ramp.Value(foliageNow);
+                }
+                if (started) {
+                    Log("foliage: layer shadows scale %.2f -> %.2f over %.1f s%s", from, target,
+                        foliageBlend, foliageBig ? " (a big battle)" : "");
+                }
+            }
             float now = 0.0f;
             if (ReadFloats(address, &now, 1)) {
                 const float want = distance.Update(now, scale);
                 const bool wrote = want != now && WriteFloat(address, want);
-                // Each new scale or game value, or a failed write, but not every poll.
-                if (scale != lastScale || (scale != 0.0f && distance.base() != lastBase) ||
+                // Each new scale (the ramp's end) or game value, or a failed write, but not
+                // every poll.
+                if (target != lastScale || (scale != 0.0f && distance.base() != lastBase) ||
                     (want != now && !wrote && wroteLast)) {
-                    Log("shadows: scale=%.2f, game %.0f cm, was %.0f, now %.0f%s", scale,
+                    Log("shadows: scale=%.2f, game %.0f cm, was %.0f, now %.0f%s", target,
                         distance.base(), now, want, want != now && !wrote ? " (FAILED)" : "");
-                    lastScale = scale;
+                    lastScale = target;
                     lastBase = distance.base();
                 }
                 wroteLast = wrote;
@@ -20137,7 +20420,11 @@ void Start(const std::wstring& moduleDir) {
                      : "steady: the volumes' blend NOT hooked (other bytes); steady_render.txt "
                        "only caps the distances in big battles");
     if (g_grassTileHook && g_grassDrawHook) {
-        Log("grass: hooked");
+        float k = 0.0f;
+        std::memcpy(&k, base + foliage::kShaderKOffset, sizeof(k));
+        g_foliageShaderK.store(k == foliage::kShaderK);
+        Log("grass: hooked; the shader's factor %.6f %s", k,
+            k == foliage::kShaderK ? "as known (foliage.txt's align works)" : "NOT as known: align is off");
     } else {
         g_grassTileHook = {};
         g_grassDrawHook = {};
