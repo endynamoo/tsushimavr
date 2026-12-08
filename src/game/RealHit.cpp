@@ -3487,6 +3487,156 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
 // started (Iai.h AskAgain). If the game starts nothing, the mod's own hit, only if he is within
 // the blade's reach (Iai.h RouteAfter); else nothing, and the cooldown is given back. No dash, no
 // pull, no hitch. Its own state: the Update block above runs the move as any of the game's.
+// Iai Flash, rework 2 (Iai.h, bout 230): the mod's own cut on `target`, found for sure. Bout 230's
+// one fallback FAILED at 0.8 m, "no ray reached him", with RayHitOn's one ray from Jin's chest.
+// Here, in order: a fan of rays at him (from Jin's chest, his hips, his chest 80 cm behind him,
+// above him down at the enemy's waist, and from 1.2 m beyond the enemy back at him: the first
+// ray that meets HIS collision part counts), and if none does, his own first collision part
+// with no ray at all (the list at +0x318, stride 0x28, each part's +0x10 his +0x300, RE-NOTES
+// "Collision parts": checked before it is used) at his chest. The cut goes along Jin to him at
+// 800 cm/s, as RayHitOn's. `how` says which; null when `hit` is ready, else why not.
+constexpr uintptr_t kPartList = 0x318;  // in an object: its collision parts (stride 0x28)
+constexpr uintptr_t kPartStride = 0x28;
+constexpr int kMostParts = 32;
+
+uintptr_t FirstPartOf(uintptr_t target) {
+    uintptr_t list = 0;
+    if (!ReadValue(target + kPartList, &list) || list < 0x10000) {
+        return 0;
+    }
+    for (int i = 0; i < kMostParts; ++i) {
+        const uintptr_t part = list + static_cast<uintptr_t>(i) * kPartStride;
+        uintptr_t parts = 0, owner = 0;
+        if (!ReadValue(part + 0x10, &parts)) {
+            return 0;
+        }
+        if (parts == target + kPartsOf && ReadValue(parts + 0x10, &owner) && owner == target) {
+            return part;
+        }
+    }
+    return 0;
+}
+
+const char* IaiCut(uintptr_t jin, uintptr_t ignore, uintptr_t target, Hit* hit, float* plain,
+                   const char** how) {
+    *plain = 25.0f;
+    *how = "none";
+    float me[3] = {}, him[3] = {};
+    if (!Read(jin + 0x180, me, sizeof(me)) || !Read(target + 0x180, him, sizeof(him))) {
+        return "the two cannot be read";
+    }
+    float way[3] = {him[0] - me[0], him[1] - me[1], 0.0f};
+    float flat = std::sqrt(way[0] * way[0] + way[1] * way[1]);
+    if (!(flat > 1.0f) || !std::isfinite(flat)) {
+        way[0] = 1.0f;  // on one spot: any way along the ground
+        way[1] = 0.0f;
+        flat = 1.0f;
+    } else {
+        way[0] /= flat;
+        way[1] /= flat;
+    }
+    uintptr_t weapon = FindKatana(jin);
+    if (!weapon) {
+        weapon = g_seen.load(std::memory_order_relaxed);
+        if (weapon && OwnerOfWeapon(weapon) != jin) weapon = 0;
+    }
+    if (!weapon) {
+        return "Jin's katana is not known";
+    }
+    if (const char* why = ReadWeapon(weapon, hit)) {
+        return why;
+    }
+    *plain = hit->amount;
+    bool may = false;
+    if (!MayHit(weapon, target, &may) || !may) {
+        return "the game does not allow the hit";
+    }
+    struct Ray {
+        const char* name;
+        float from[3];
+        float to[3];
+    };
+    const auto at = [&](const float base[3], float back, float up, float out[3]) {
+        out[0] = base[0] + way[0] * back;
+        out[1] = base[1] + way[1] * back;
+        out[2] = base[2] + up;
+    };
+    Ray rays[5];
+    rays[0].name = "a ray from his chest";
+    at(me, 0.0f, 130.0f, rays[0].from);
+    at(him, 40.0f, 110.0f, rays[0].to);
+    rays[1].name = "a ray from his hips";
+    at(me, 0.0f, 90.0f, rays[1].from);
+    at(him, 40.0f, 90.0f, rays[1].to);
+    rays[2].name = "a ray from behind him";
+    at(me, -80.0f, 130.0f, rays[2].from);
+    at(him, 40.0f, 120.0f, rays[2].to);
+    rays[3].name = "a ray from above him";
+    at(me, 0.0f, 190.0f, rays[3].from);
+    at(him, 30.0f, 80.0f, rays[3].to);
+    rays[4].name = "a ray from beyond the enemy, back at him";
+    at(him, 120.0f, 110.0f, rays[4].from);
+    at(him, -40.0f, 110.0f, rays[4].to);
+    groundray::BladeHit met;
+    bool found = false;
+    for (const Ray& r : rays) {
+        groundray::BladeHit ray;
+        uintptr_t parts = 0;
+        if (groundray::CastBlade(r.from, r.to, ignore, &ray) &&
+            CharacterIn(jin, ray, &parts) == target && parts == target + kPartsOf) {
+            met = ray;
+            *how = r.name;
+            found = true;
+            break;
+        }
+    }
+    float normal = 0.0f;
+    if (found) {
+        for (int k = 0; k < 3; ++k) normal += met.normal[k] * met.normal[k];
+        normal = std::sqrt(normal);
+    } else {
+        met = groundray::BladeHit{};
+        met.part = FirstPartOf(target);
+        if (!met.part) {
+            return "no ray reached him, and his collision parts could not be read";
+        }
+        at(him, 0.0f, 120.0f, met.at);
+        *how = "no ray reached him: his own collision part, at his chest";
+    }
+    for (int k = 0; k < 3; ++k) {
+        hit->at[k] = met.at[k];
+        hit->speed[k] = (k < 2 ? way[k] : 0.0f) * 800.0f;  // a fast cut, from Jin to him
+        hit->out[k] = normal > 0.5f ? met.normal[k] / normal : (k < 2 ? -way[k] : 0.0f);
+    }
+    hit->at[3] = 1.0f;
+    hit->speed[3] = 3.0f;
+    hit->target = target;
+    hit->targetPart = met.part;
+    hit->id = Function<NewIdFn>(kNewId)();
+    return nullptr;
+}
+
+// The own cut made (`hit` from IaiCut): `damage` times the weapon's through his guard, his
+// reaction the game's own to the hit, the hit's pulse and his cut. True if it was made.
+bool IaiMakeCut(Hit& hit, float plain, float damage, float exitSpeed, bool* killed,
+                float* before) {
+    const float health = Health(hit.target);
+    *before = health;
+    hit.amount = iai::HitAmount(plain, health, damage);
+    hit.throughGuard = true;
+    const bool made = MakeHit(hit);
+    *killed = made && !(health > hit.amount);
+    if (made) {
+        arbiter::NoteHit();
+        roommove::NoteFoe(hit.target);
+        FeelHit(hit.amount, health);
+        const float tip = TipSpeed();
+        ToDismember(hit, false, tip > 0.0f ? tip : 2.0f * exitSpeed, *killed, health, nullptr,
+                    nullptr, "iai flash", false, false);
+    }
+    return made;
+}
+
 struct IaiRun {
     iai::Strike strike;
     bool live = false;
@@ -3572,7 +3722,8 @@ bool StartIaiCounter(uintptr_t jin, IaiRun& r, uint64_t now) {
     }
     // Outside the lock: the ask runs the game's plan and start, and its hooks.
     bool yes = false;
-    if (!AskDive(jin, target, r.strike.settings.key, &r.why, &yes, &r.yesReason, &r.katanaMove)) {
+    if (!AskDive(jin, target, iai::AskKey(r.strike.settings), &r.why, &yes, &r.yesReason,
+                 &r.katanaMove)) {
         std::lock_guard guard(g_moveLock);
         g_move.Cancel();
         g_moving.store(false, std::memory_order_relaxed);
@@ -3594,7 +3745,7 @@ void IaiFinish(uintptr_t jin, uintptr_t ignore, IaiRun& r, uint64_t now, uint64_
     const bool started = r.started || landedAfter > 0;
     const bool alive = StrikableNow(target);
     const float apart = jin && alive ? ApartOnGround(jin, target) : -1.0f;
-    iai::Route route = iai::RouteAfter(started, s.fallback, apart);
+    iai::Route route = iai::RouteAfter(started, s.fallback, apart, s.reach + iai::kReachSlack);
     bool landed = false, killed = false;
     char tail[96] = "";
     if (note) {
@@ -3612,35 +3763,29 @@ void IaiFinish(uintptr_t jin, uintptr_t ignore, IaiRun& r, uint64_t now, uint64_
     } else if (route == iai::Route::Fallback) {
         Hit hit;
         float plain = 25.0f;
-        const char* why = ignore ? RayHitOn(jin, ignore, target, &hit, &plain) : "Jin is not known";
+        const char* how = "none";
+        const char* why =
+            ignore ? IaiCut(jin, ignore, target, &hit, &plain, &how) : "Jin is not known";
         if (why) {
             Log("%s: fallback hit on %llX %.1f m: FAILED (%s)%s", iai::kName,
                 static_cast<unsigned long long>(target), apart / 100.0f, why, tail);
             route = iai::Route::Nothing;
         } else {
-            const float health = Health(target);
-            hit.amount = iai::HitAmount(plain, health, s.damage);
-            hit.throughGuard = true;
-            const bool made = MakeHit(hit);
-            killed = made && !(health > hit.amount);
+            float health = 0.0f;
+            const bool made = IaiMakeCut(hit, plain, s.damage, k.speed, &killed, &health);
             landed = made;
-            Log("%s: fallback hit on %llX %.1f m (the game started no counter: %d ask(s), %s; "
-                "Jin's action %s): %.1f damage (%.1fx the weapon's %.1f) into %.2f health "
-                "through his guard: %s (%.2f left)%s%s",
-                iai::kName, static_cast<unsigned long long>(target), apart / 100.0f, r.asks,
+            Log("%s: fallback hit on %llX %.1f m by %s (the game started nothing: %d ask(s) of "
+                "%016llX, %s; Jin's action %s): %.1f damage (%.1fx the weapon's %.1f) into %.2f "
+                "health through his guard: %s (%.2f left)%s%s",
+                iai::kName, static_cast<unsigned long long>(target), apart / 100.0f, how, r.asks,
+                static_cast<unsigned long long>(iai::AskKey(s)),
                 !r.asked ? "it could not be asked"
                 : r.yesReason ? "the game said yes but started nothing"
                               : "the game said no to reasons 123 and 117",
                 actionAfter >= 0 ? "changed" : "did not change", hit.amount, s.damage, plain,
                 health, killed ? "a kill" : "not a kill", Health(target),
                 made ? "" : ": the hit FAILED", tail);
-            if (made) {
-                arbiter::NoteHit();
-                FeelHit(hit.amount, health);
-                const float tip = TipSpeed();
-                ToDismember(hit, false, tip > 0.0f ? tip : 2.0f * k.speed, killed, health,
-                            nullptr, nullptr, "iai flash", false, false);
-            } else {
+            if (!made) {
                 route = iai::Route::Nothing;
             }
         }
@@ -3653,8 +3798,8 @@ void IaiFinish(uintptr_t jin, uintptr_t ignore, IaiRun& r, uint64_t now, uint64_
         } else if (apart < 0.0f) {
             std::snprintf(why, sizeof(why), "how far he is is not known");
         } else {
-            std::snprintf(why, sizeof(why), "%.1f m is beyond the blade's %.1f m", apart / 100.0f,
-                          iai::kBladeReach / 100.0f);
+            std::snprintf(why, sizeof(why), "%.1f m is beyond the own cut's %.1f m",
+                          apart / 100.0f, (s.reach + iai::kReachSlack) / 100.0f);
         }
         Log("%s: no counter and no fallback hit on %llX: the game started nothing (%d ask(s), %s), "
             "and %s%s",
@@ -3704,7 +3849,7 @@ void IaiAsk(uintptr_t jin, uintptr_t ignore, IaiRun& r, uint64_t now) {
     const bool asked = StartIaiCounter(jin, r, now);
     char about[224];
     std::snprintf(about, sizeof(about), "%016llX at %llX %.1f m, the katana's move %016llX%s%s",
-                  static_cast<unsigned long long>(s.key), static_cast<unsigned long long>(target),
+                  static_cast<unsigned long long>(iai::AskKey(s)), static_cast<unsigned long long>(target),
                   apart / 100.0f, static_cast<unsigned long long>(r.katanaMove),
                   lb ? ", LB down" : "", kill);
     const int first = iai::kReasons[0], second = iai::kReasons[1];
@@ -3730,6 +3875,35 @@ void IaiAsk(uintptr_t jin, uintptr_t ignore, IaiRun& r, uint64_t now) {
     }
 }
 
+// `strike own` (the default, rework 2): no game move asked; the own cut at once, Jin keeps his
+// body. `kill` lowers nothing here: the cut's own damage decides.
+void IaiOwnStrike(uintptr_t jin, uintptr_t ignore, const iai::Strike& k) {
+    const iai::Settings& s = k.settings;
+    const float apart = ApartOnGround(jin, k.target);
+    Hit hit;
+    float plain = 25.0f;
+    const char* how = "none";
+    const char* why = IaiCut(jin, ignore, k.target, &hit, &plain, &how);
+    bool killed = false, made = false;
+    float health = Health(k.target);
+    if (!why) {
+        made = IaiMakeCut(hit, plain, s.damage, k.speed, &killed, &health);
+    }
+    if (made) {
+        Log("%s: the OWN CUT on %llX %.1f m by %s (no game move: Jin keeps his body): %.1f "
+            "damage (%.1fx the weapon's %.1f) into %.2f health through his guard: %s (%.2f "
+            "left), his reaction the game's own to the hit",
+            iai::kName, static_cast<unsigned long long>(k.target), apart / 100.0f, how,
+            hit.amount, s.damage, plain, health, killed ? "a kill" : "not a kill",
+            Health(k.target));
+    } else {
+        Log("%s: the own cut on %llX %.1f m: FAILED (%s)", iai::kName,
+            static_cast<unsigned long long>(k.target), apart / 100.0f,
+            why ? why : "the hit was not made");
+    }
+    iai::StrikeOver(k.at, made ? iai::Route::Own : iai::Route::Nothing, made, killed);
+}
+
 void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool ready) {
     iai::Strike next;
     if (iai::TakeStrike(&next)) {
@@ -3747,6 +3921,10 @@ void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool rea
             Log("%s: the flash on %llX: nothing (%s)", iai::kName,
                 static_cast<unsigned long long>(next.target), why);
             iai::StrikeOver(next.at, iai::Route::Nothing, false, false);
+            return;
+        }
+        if (next.settings.strike == iai::StrikeKind::Own) {
+            IaiOwnStrike(jin, ignore, next);
             return;
         }
         g_iai = IaiRun{};
@@ -3785,7 +3963,7 @@ void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool rea
         const char* why = nullptr;
         bool yes = false;
         int yesReason = 0;
-        if (AskDive(jin, k.target, k.settings.key, &why, &yes, &yesReason)) {
+        if (AskDive(jin, k.target, iai::AskKey(k.settings), &why, &yes, &yesReason)) {
             ++r.asks;
             if (yes && !r.yesReason) {
                 r.yesReason = yesReason;
