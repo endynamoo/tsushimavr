@@ -36,6 +36,7 @@
 #include "game/Backstab.h"
 #include "game/DrawSheathe.h"
 #include "game/ForcePull.h"
+#include "game/WeaponObjects.h"
 #include "game/GrabChoice.h"
 #include "game/SheatheGuard.h"
 
@@ -464,14 +465,10 @@ inline constexpr float kPullNear = 45.0f;   // cm: nativedrop::kReach
 inline constexpr float kPullFar = 250.0f;   // cm: nativedrop::kPullReach
 inline constexpr float kAimTie = 0.02f;     // of the cosine: a tie
 
+// Its name is its entry's in the weapon system's table (WeaponObjects.h).
 inline const char* LooseName(Loose l) {
-    switch (l) {
-        case Loose::Katana: return "the katana";
-        case Loose::Scabbard: return "the katana's scabbard";
-        case Loose::Tanto: return "the tanto";
-        case Loose::Sheath: return "the tanto's sheath";
-        default: return "nothing";
-    }
+    const weapon::ObjectDef* d = weapon::Objects().At(static_cast<int>(l));
+    return d ? d->name : "nothing";
 }
 
 struct LooseThing {
