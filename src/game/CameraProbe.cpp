@@ -84,6 +84,7 @@
 #include "game/DamagePowerGame.h"
 #include "game/BloodGame.h"
 #include "game/DeathProbeGame.h"
+#include "game/HandInteractGame.h"
 #include "game/EnemyWeaponProbeGame.h"
 #include "game/RagdollGame.h"
 #include "game/DismemberGame.h"
@@ -9013,6 +9014,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                        world, targets, tracked, elbow,
                        neckRead ? neckJoint + 12 : nullptr);  // torso_gadgets.txt
         MeasureReins(world, chest, gripsAt, frame.valid);  // reins.txt
+        handinteract::Measure(world, gripsAt, frame.valid);  // hand_interact.txt
     }
     GrabShadow(targets, tracked, draw, scabbard);  // grab_system.txt (Grab.h): hover and shadow
     // With the sword in his hand, the left arm waits for it. A held scabbard needs it now.
@@ -22926,6 +22928,8 @@ void Start(const std::wstring& moduleDir) {
     dismember::Install(reinterpret_cast<uintptr_t>(base));
     // death_probe.txt / death_anims.txt: DROP_GADGET's log-only hook (DeathProbeGame.h).
     deathprobe::Install(reinterpret_cast<uintptr_t>(base), g_dir);
+    // hand_interact.txt: the game's interact notifier, followed (HandInteractGame.h).
+    handinteract::Install(reinterpret_cast<uintptr_t>(base));
     // ragdoll.txt and enemy_weapons.txt (RagdollGame.h, EnemyWeaponProbeGame.h).
     ragdoll::Install(reinterpret_cast<uintptr_t>(base));
     enemyweapons::Install(reinterpret_cast<uintptr_t>(base));
@@ -23012,6 +23016,7 @@ void Stop() {
     roommove::Remove();
     realhit::Remove();
     deathprobe::Remove();
+    handinteract::Remove();
     ragdoll::Remove();
     enemyweapons::Remove();
     enemydodge::Remove();
