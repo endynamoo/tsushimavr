@@ -64,6 +64,9 @@ float HeadPitchDegrees();
 bool HandPose(int hand, float position[3], float orientation[4]);
 // True while the player holds the grip (0 left, 1 right). False if that is old.
 bool GripHeld(int hand);
+// The controller's pointing ray (its aim pose's -Z) in its grip pose's axes: the runtime's
+// fixed offset between the two (ForcePull.h PointingAxis). False before the aim pose is seen.
+bool AimInGrip(int hand, float out[3]);
 // True while the player pulls a hand's trigger past half (0 left, 1 right), the VR menu's
 // aside. The blade wipe's pinch (BladeWipe.h). False if that is old.
 bool TriggerHeld(int hand);

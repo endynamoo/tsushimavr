@@ -164,6 +164,9 @@ XrPath g_handPaths[2] = {XR_NULL_PATH, XR_NULL_PATH};
 bool g_actionsReady = false;
 XrSpace g_handSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 XrSpace g_aimSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+// The aim pose's -Z in the grip pose's axes, each hand (AimInGrip), and whether it is known.
+std::atomic<float> g_aimInGrip[2][3] = {};
+std::atomic<bool> g_aimInGripKnown[2] = {};
 std::atomic<float> g_handPosition[2][3] = {};
 // The controllers as tracked, before the reach scale (reach.txt, AutoCalibrate.h).
 std::atomic<float> g_handRaw[2][3] = {};
@@ -3984,6 +3987,33 @@ void PollActions(XrTime time) {
             continue;
         }
         g_handPoseEver[hand] = true;
+        // The pointing ray in the grip's axes (the force pull's aim, roll-invariant: bout 232).
+        if (g_aimSpace[hand] != XR_NULL_HANDLE) {
+            XrSpaceLocation aim{XR_TYPE_SPACE_LOCATION};
+            if (XR_SUCCEEDED(xrLocateSpace(g_aimSpace[hand], g_handSpace[hand], time, &aim)) &&
+                (aim.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
+                const float x = aim.pose.orientation.x, y = aim.pose.orientation.y,
+                            z = aim.pose.orientation.z, w = aim.pose.orientation.w;
+                const float ray[3] = {-2.0f * (x * z + w * y), -2.0f * (y * z - w * x),
+                                      -(1.0f - 2.0f * (x * x + y * y))};
+                const float n = std::sqrt(ray[0] * ray[0] + ray[1] * ray[1] + ray[2] * ray[2]);
+                if (std::isfinite(n) && n > 0.5f) {
+                    for (int k = 0; k < 3; ++k) {
+                        g_aimInGrip[hand][k].store(ray[k] / n, std::memory_order_relaxed);
+                    }
+                    const bool first = !g_aimInGripKnown[hand].exchange(true, std::memory_order_relaxed);
+                    if (first) {
+                        // Its angle from the grip's -Y (the fingers' way the pull used before).
+                        const float off = std::acos(std::fmax(-1.0f, std::fmin(1.0f, -ray[1] / n))) *
+                                          57.2957795f;
+                        Log("aim: the %s controller's pointing ray, in its grip's axes (%.2f %.2f "
+                            "%.2f): %.0f deg from the grip's fingers' way (-Y); the force pull aims "
+                            "along it (roll-invariant)",
+                            hand == 0 ? "left" : "right", ray[0] / n, ray[1] / n, ray[2] / n, off);
+                    }
+                }
+            }
+        }
         const float raw[3] = {location.pose.position.x, location.pose.position.y,
                               location.pose.position.z};
         // reach.txt: each hand is moved toward or away from the head by the player's scale, so
@@ -7403,6 +7433,16 @@ bool GadgetHasGrip(int hand) {
         }
     }
     return false;
+}
+
+bool AimInGrip(int hand, float out[3]) {
+    if (hand < 0 || hand > 1 || !g_aimInGripKnown[hand].load(std::memory_order_relaxed)) {
+        return false;
+    }
+    for (int k = 0; k < 3; ++k) {
+        out[k] = g_aimInGrip[hand][k].load(std::memory_order_relaxed);
+    }
+    return true;
 }
 
 bool GripHeld(int hand) {

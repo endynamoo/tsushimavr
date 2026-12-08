@@ -90,7 +90,7 @@ void TestReasons() {
     w::PullItem items[kCount];
     Scene(items);
     w::PullGate gate;
-    items[kKatana] = Loose("the katana", 230.0f, 5.0f);
+    items[kKatana] = Loose("the katana", 260.0f, 5.0f);  // over the 250 cm reach (bout 232)
     w::PullVerdict v = w::Choose(items, kCount, gate);
     Check("reason: out of reach", v.target < 0 && v.why[kKatana] == w::Why::OutOfReach);
     Check("reason: not loose", v.why[kTanto] == w::Why::NotLoose);
@@ -152,7 +152,7 @@ void TestReasons() {
     w::Describe(items, kCount, v, line, sizeof(line));
     const std::string s = line;
     Check("line: names the target", s.find("-> the katana (153 cm, 12 deg off)") == 0);
-    Check("line: the tanto's reason", s.find("the tanto: aim too wide (44 cm, 85 deg, over 60)") !=
+    Check("line: the tanto's reason", s.find("the tanto: aim too wide (44 cm, 85 deg, over 70)") !=
                                           std::string::npos);
     Check("line: the scabbard not loose", s.find("the katana's scabbard: not loose") != std::string::npos);
     w::PullItem none[kCount];

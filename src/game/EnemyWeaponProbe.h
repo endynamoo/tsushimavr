@@ -296,15 +296,16 @@ private:
 
 // A loose enemy weapon as one hand's PullItem: its handle (cm from the wrist), the cosine from the
 // fingers' way to it (below -1: not known). Never stuck (a dropped weapon lies), never held.
-inline weapon::PullItem AsPullItem(const char* name, float distance, float aim) {
-    weapon::PullItem p;
-    p.name = name;
-    p.loose = true;
-    p.distance = distance;
-    p.aim = aim;
-    p.reach = weapon::kReachDefault;
-    p.aimDeg = weapon::kAimDefaultDeg;
-    return p;
+// Its class's pull (ForcePull.h ForeignWeaponPull): the same rule as the mod's own weapons.
+inline weapon::PullItem AsPullItem(const char* name, float distance, float aim, bool recent = false) {
+    weapon::PullSpec spec = weapon::ForeignWeaponPull();
+    spec.name = name;
+    weapon::PullSeen seen;
+    seen.loose = true;
+    seen.distance = distance;
+    seen.aim = aim;
+    seen.recent = recent;
+    return weapon::MakeItem(spec, seen);
 }
 
 }  // namespace tsv::enemyweapons
