@@ -55,6 +55,8 @@
 #include "game/ProxyInput.h"
 #include "game/ProxyRenderer.h"
 #include "game/RoomMove.h"
+#include "game/Sneak.h"
+#include "game/SneakNotice.h"
 #include "game/Clash.h"
 #include "game/HorseCall.h"
 #include "game/KageKubi.h"
@@ -100,6 +102,9 @@ void CastGhostHost();
 
 namespace tsv::xr {
 namespace {
+
+// The crouch tap at a run (game/Sneak.h RunCrouch, bout 230): the run ends first.
+sneak::RunCrouch g_runCrouch;
 
 std::atomic<bool> g_running{false};
 std::atomic<bool> g_active{false};
@@ -3589,10 +3594,46 @@ void PollActions(XrTime time) {
                 Log("input: the right stick click's tap is %s's (the tanto in the hand): no crouch",
                     kagekubi::kName);
             } else {
-                input::ToggleCrouch();
+                const float speed = roommove::JinSpeed();
+                const int crouched = sneak::CrouchRead();
+                const sneak::RunCrouchEvent e =
+                    g_runCrouch.Tap(sneak::RunCrouchOn(), speed, crouched);
+                if (e == sneak::RunCrouchEvent::PressNow) {
+                    input::ToggleCrouch();
+                } else {
+                    // Bout 230 (Sneak.h RunCrouch): at a run the game makes the crouch press a
+                    // quick dip and runs on; the run ends first, with the stick let go.
+                    Log("crouch: %s (%.0f cm/s, the stick %.2f, the crouch read %d)",
+                        sneak::RunCrouchName(e), speed, std::hypot(left.x, left.y), crouched);
+                }
             }
         }
         r3Was = shift.r3;
+        {
+            static uint64_t runCrouchTick = 0;
+            const uint64_t tick = GetTickCount64();
+            const float dt = runCrouchTick == 0 ? 0.0f
+                                                : static_cast<float>(tick - runCrouchTick) / 1000.0f;
+            runCrouchTick = tick;
+            const float speed = roommove::JinSpeed();
+            bool letGo = false;
+            const sneak::RunCrouchEvent e =
+                g_runCrouch.Update(dt, speed, sneak::CrouchRead(), &letGo);
+            if (e == sneak::RunCrouchEvent::PressStopped) {
+                Log("crouch: %s after %.0f ms with the stick let go (%.0f cm/s now%s)",
+                    sneak::RunCrouchName(e), g_runCrouch.stopped() * 1000.0f, speed,
+                    g_runCrouch.retried() ? ", the second try" : "");
+                input::ToggleCrouch();
+            } else if (e != sneak::RunCrouchEvent::None) {
+                Log("crouch: %s (%.2f s after the press, %.0f cm/s, the stick %.2f)",
+                    sneak::RunCrouchName(e), g_runCrouch.at(), speed,
+                    std::hypot(left.x, left.y));
+            }
+            if (letGo) {
+                pad.leftStickX = 0.0f;
+                pad.leftStickY = 0.0f;
+            }
+        }
         pad.rightThumb = false;  // the game's R3 no longer comes from the tap
     }
     pad.dpadUp = shift.dpad == Dpad::Up;

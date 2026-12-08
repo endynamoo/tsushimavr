@@ -20658,11 +20658,13 @@ void ControlThread() {
                 g_sneakSaid = true;
             }
             sneak::SetNotice(settings.notice);
+            sneak::SetRunCrouch(settings.runCrouch);
             if (changed) {
                 Log("sneak: keep=%d body=%d body_drop=%.0f cm notice=%.2f (the rate the enemies' "
-                    "awareness of Jin fills, times notice while he is crouched)",
+                    "awareness of Jin fills, times notice while he is crouched) run_crouch=%d "
+                    "(a crouch tap at a run ends the run first)",
                     settings.keep ? 1 : 0, settings.body ? 1 : 0, settings.bodyDrop,
-                    settings.notice);
+                    settings.notice, settings.runCrouch ? 1 : 0);
             }
         }
         // lean_body.txt: the spine lean's limit, fade and ease, and the eye's guard

@@ -283,6 +283,96 @@ void TestNotice() {
 
 }  // namespace
 
+// Bout 230: a crouch tap at a run (436-464 cm/s) was a quick dip and he ran on.
+void TestRunCrouch() {
+    {
+        RunCrouch r;
+        Check("run crouch: a walk presses at once", r.Tap(true, 200.0f, 0) == RunCrouchEvent::PressNow);
+        RunCrouch off;
+        Check("run crouch: off presses at once", off.Tap(false, 450.0f, 0) == RunCrouchEvent::PressNow);
+        RunCrouch up;
+        Check("run crouch: standing up at a run presses at once",
+              up.Tap(true, 450.0f, 1) == RunCrouchEvent::PressNow);
+        RunCrouch unknown;
+        Check("run crouch: speed not known presses at once",
+              unknown.Tap(true, -1.0f, 0) == RunCrouchEvent::PressNow);
+    }
+    {
+        // Bout 230's run: the stick let go until he slows, then the press; then held.
+        RunCrouch r;
+        Check("run crouch: at 450 the stick lets go", r.Tap(true, 450.0f, 0) == RunCrouchEvent::Stopping);
+        bool block = false;
+        RunCrouchEvent e = r.Update(kDt, 450.0f, 0, &block);
+        Check("run crouch: still fast: let go, no press", e == RunCrouchEvent::None && block);
+        e = r.Update(kDt, 200.0f, 0, &block);
+        Check("run crouch: slow but under the least stop waits", e == RunCrouchEvent::None && block);
+        float t = 2.0f * kDt;
+        while (e == RunCrouchEvent::None && t < 1.0f) {
+            e = r.Update(kDt, 200.0f, 0, &block);
+            t += kDt;
+        }
+        Check("run crouch: pressed once slow and past the least stop",
+              e == RunCrouchEvent::PressStopped && !block && t >= kStopLeast && t < 0.2f, t);
+        e = RunCrouchEvent::None;
+        for (int i = 0; i < 200 && e == RunCrouchEvent::None; ++i) e = r.Update(kDt, 220.0f, 1, &block);
+        Check("run crouch: the crouch-walk holds", e == RunCrouchEvent::Held && !block);
+    }
+    {
+        // The run never slows (a slope, a load): the stop times out and presses anyway.
+        RunCrouch r;
+        r.Tap(true, 450.0f, 0);
+        bool block = false;
+        RunCrouchEvent e = RunCrouchEvent::None;
+        float t = 0.0f;
+        while (e == RunCrouchEvent::None && t < 2.0f) {
+            e = r.Update(kDt, 450.0f, 0, &block);
+            t += kDt;
+        }
+        Check("run crouch: the stop times out and presses", e == RunCrouchEvent::PressStopped &&
+              t >= kStopMost - 0.001f && t < kStopMost + 0.05f, t);
+        // The crouch starts, then the game stands him up at a run: one more try, a longer stop.
+        r.Update(kDt, 300.0f, 1, &block);
+        e = r.Update(kDt, 450.0f, 0, &block);
+        Check("run crouch: a pop at a run tries again", e == RunCrouchEvent::Popped && block &&
+              r.stopping() && r.retried());
+        e = RunCrouchEvent::None;
+        t = 0.0f;
+        while (e == RunCrouchEvent::None && t < 2.0f) {
+            e = r.Update(kDt, 450.0f, 0, &block);
+            t += kDt;
+        }
+        Check("run crouch: the second stop is longer", e == RunCrouchEvent::PressStopped &&
+              t >= 2.0f * kStopMost - 0.001f, t);
+        r.Update(kDt, 300.0f, 1, &block);
+        e = r.Update(kDt, 450.0f, 0, &block);
+        Check("run crouch: a second pop is left as it is", e == RunCrouchEvent::PoppedAgain &&
+              !block && !r.stopping() && !r.watching());
+    }
+    {
+        RunCrouch r;
+        r.Tap(true, 450.0f, 0);
+        Check("run crouch: a second tap while it waits cancels",
+              r.Tap(true, 450.0f, 0) == RunCrouchEvent::Cancelled && !r.stopping());
+        bool block = true;
+        Check("run crouch: cancelled lets the stick be",
+              r.Update(kDt, 450.0f, 0, &block) == RunCrouchEvent::None && !block);
+    }
+    {
+        RunCrouch r;
+        r.Tap(true, 200.0f, 0);
+        bool block = false;
+        RunCrouchEvent e = RunCrouchEvent::None;
+        for (int i = 0; i < 200 && e == RunCrouchEvent::None; ++i) e = r.Update(kDt, 0.0f, 0, &block);
+        Check("run crouch: no crouch read is said", e == RunCrouchEvent::NotSeen);
+        r.Tap(true, 100.0f, 0);
+        r.Update(kDt, 100.0f, 1, &block);
+        e = r.Update(kDt, 100.0f, 0, &block);
+        Check("run crouch: an end at a walk is said, no retry", e == RunCrouchEvent::Ended && !block);
+    }
+    Check("settings: run_crouch on by default", Parse("").runCrouch);
+    Check("settings: run_crouch 0", !Parse("run_crouch 0").runCrouch);
+}
+
 int main() {
     TestSense();
     TestSettings();
@@ -291,6 +381,7 @@ int main() {
     TestBout218();
     TestGiveUp();
     TestNotice();
+    TestRunCrouch();
     std::printf("sneak: self-test %s checks=%d failures=%d\n", g_failures ? "FAILED" : "PASSED",
                 g_checks, g_failures);
     return g_failures ? 1 : 0;

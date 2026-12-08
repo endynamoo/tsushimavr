@@ -16,6 +16,10 @@ bool Ready();
 // The game's own fight flag on Jin (+0x5AC & 0x20, the same the combat pace reads), as of the
 // last time he went through the hook; false when he has not for 0.5 s. Any thread.
 bool GameFight();
+// Jin's own speed on the ground (cm/s, the game's step before the mod's, eased over ~0.1 s), or
+// -1 when he has not been through the hook for 0.25 s. Any thread (the crouch at a run,
+// Sneak.h RunCrouch).
+float JinSpeed();
 // A fight as the combat pace takes it: the game's flag, or the last enemy who attacked or was
 // hit (NoteFoe) within combatpace::kFightHold s and kFightReach cm of Jin. The flag alone
 // missed the fights of bouts 174 and 183. Any thread (NativeDraw.h's put-away escape).
