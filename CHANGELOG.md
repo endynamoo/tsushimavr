@@ -6,6 +6,10 @@ has releases.
 
 ## [Unreleased]
 
+### v0.1.431: README refresh (2026-12-07)
+
+The README is rewritten for where the mod stands today: a download-and-play section, what's confirmed in the headset this week, what's waiting for a test, what the next build fixes, the weapon system, hand-to-hand, the skills, known issues, what's coming next, updated controls, and new and replaced clips. Total working hours: 109.
+
 ### v0.1.430: Bloody Bug Fixing, part 2 (2026-12-07)
 
 The second release today. It fixes most of the known issues from this morning's update. **One or two more releases are coming today.**
