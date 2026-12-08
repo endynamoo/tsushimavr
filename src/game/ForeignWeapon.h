@@ -80,6 +80,16 @@ inline const char* NameOf(int32_t type) {
     }
 }
 
+// As the highlight names it ("the dropped enemy's saber lit").
+inline const char* LitOf(int32_t type) {
+    switch (type) {
+        case 7: return "enemy's katana";
+        case 8: case 9: return "enemy's saber";
+        case 49: return "enemy's elite sword";
+        default: return "enemy's weapon";
+    }
+}
+
 inline constexpr weapon::WeaponClass kForeignClass{"an enemy's sword", false};
 
 // Its geometry along its Z (the blade's way; its origin, the game's handle, is where an
@@ -316,6 +326,56 @@ inline const char* MustLetGo(const HandsNow& h, int side) {
     }
     return nullptr;
 }
+
+// What the hand of `side` has of a take in `phase` by the hand `holderSide`, for every gate of
+// that hand as the katana's: `held` closes the fingers round it and makes the hand hold
+// something (the fist gate's "holds nothing" is false: its grip and trigger never make a free
+// fist that drops it; Unarmed.h HandHolds.weapon), `coming` is a pull on its way (HandHolds.
+// pulled). Either makes the hand busy for the force pull (ForcePull.h HandHolds.weapon).
+struct InHand {
+    bool held = false;
+    bool coming = false;
+    bool any() const { return held || coming; }
+};
+inline InHand InHandOf(Phase phase, int holderSide, int side) {
+    InHand h;
+    if (side < 0 || side > 1 || side != holderSide) {
+        return h;
+    }
+    h.held = phase == Phase::Held;
+    h.coming = phase == Phase::Asked || phase == Phase::Coming;
+    return h;
+}
+
+// The katana's release rule (NativeDraw.h State::Held: "Only letting go drops it, and never a
+// hand that was lost"), for a taken weapon's hand: it is let go only by a release of the grip
+// seen while the hand is known, and stays let go until the grip is pressed again. A grip that
+// reads up while the hand is lost does not drop it. One per take (`take`): the press that took
+// it had the grip down. (Bout 239, 17:41:49.533: the take's own press was a 0.17 s tap among
+// refused presses, so it was let go mid-glide, as the katana would be; the hand also counted as
+// EMPTY to the fist gate and the fingers, fixed with Busy in CameraProbe.cpp's `holds`.)
+class GripHold {
+public:
+    // True while the hand has let go (MustLetGo's "the grip let go").
+    bool Update(uint32_t take, bool grip, bool handKnown) {
+        if (!started_ || take != take_) {
+            started_ = true;
+            take_ = take;
+            was_ = true;
+            letGo_ = false;
+        }
+        const bool released = was_ && !grip;
+        letGo_ = (letGo_ || (released && handKnown)) && !grip;
+        was_ = grip;
+        return letGo_;
+    }
+
+private:
+    bool started_ = false;
+    uint32_t take_ = 0;
+    bool was_ = false;
+    bool letGo_ = false;
+};
 
 // Its blade for real hits and blocks (RealHit.h): the FIRST blade with no other blade in a
 // hand, the SECOND with the katana or the tanto in the other one (dual_wield.txt's tracks).

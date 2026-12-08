@@ -39,9 +39,10 @@
 
 namespace tsv::finder {
 
-// Things marked at once: the katana, its scabbard, the tanto, its sheath. A new weapon or
-// scabbard that can lie in the world takes one more.
-inline constexpr int kMost = 4;
+// Things marked at once: the katana, its scabbard, the tanto, its sheath, and up to four loose
+// enemy weapons (the weapon system's dynamic entries, WeaponObjects.h; bout 239). A new weapon
+// or scabbard that can lie in the world takes one more.
+inline constexpr int kMost = 8;
 
 inline constexpr float kSceneCm = 100000.0f;  // 1 km from Jin: beyond, out of the scene
 inline constexpr float kSceneBackCm = 90000.0f;  // and back in within this
