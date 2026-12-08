@@ -42,6 +42,16 @@
 //   rope left 1 4 3    the left rein's chain, bit first, hand end last (2 to 8 joints of 13)
 //   rope right 7 10 9  the right's
 //   rope reach 10      the most a grab spot keeps from the palm, cm (2 to 30)
+// The free reins (ReinFree.h, 2026-12-08), with the rope on:
+//   auto_grab off      the default: a rein no hand holds hangs from its bit to the saddle front
+//                      with its own physics, and his hands are not on the reins until a grip
+//                      takes them (also "rope auto_grab off")
+//   auto_grab on       as before: a rein no hand holds is the game's (its end in his palm)
+//   rope length auto   one rein's length, cm (30 to 300); auto: 1.2 times its bit to its rest
+//   rope rest left 2   the job's joint a free rein's end hangs at (rope rest right 8)
+//   rope neck auto     the neck the free reins lie on: auto, off, or its radius in cm (1 to 40)
+//   rope both 2        cm: a hand about as near both reins (or between them) takes both
+//   rope settle 0.5    s: a let-go rein's end goes back to the saddle over about this
 // No reins.txt: off.
 //
 // No game code here: tested in tests/rein_rope_selftest.cpp. CameraProbe.cpp reads the rein
@@ -77,12 +87,34 @@ struct Config {
     float both = 2.0f;       // cm: a hand this close to both reins' nearest spots takes both
     float blendIn = 0.15f;   // s
     float blendOut = 0.25f;  // s
+    // The free reins (ReinFree.h, 2026-12-08). auto_grab off (the default): a rein no hand holds
+    // hangs from its bit to the saddle front with its own physics, and his hands are not on the
+    // reins until a grip takes them. auto_grab on: as before, the game's pose for a rein no hand
+    // holds (its hand end in his palm).
+    bool autoGrab = false;
+    float length = 0.0f;           // cm, one rein from its bit to its hand end; 0: auto
+    int rest[kReins] = {2, 8};     // the joint a free rein's hand end hangs at (the saddle front)
+    float neck = -1.0f;            // cm, the neck the free reins lie on; -1 auto, 0 none
+    float settle = 0.5f;           // s: a let-go rein's end goes back to the saddle over this
 };
 
 inline bool Same(const Config& a, const Config& b) {
     return a.mode == b.mode && std::memcmp(a.chain, b.chain, sizeof(a.chain)) == 0 &&
            a.links[0] == b.links[0] && a.links[1] == b.links[1] && a.reach == b.reach &&
-           a.both == b.both && a.blendIn == b.blendIn && a.blendOut == b.blendOut;
+           a.both == b.both && a.blendIn == b.blendIn && a.blendOut == b.blendOut &&
+           a.autoGrab == b.autoGrab && a.length == b.length && a.rest[0] == b.rest[0] &&
+           a.rest[1] == b.rest[1] && a.neck == b.neck && a.settle == b.settle;
+}
+
+// A number of a reins.txt word, within [lo, hi]; false when it is not one.
+inline bool WordNumber(const std::string& w, float lo, float hi, float* out) {
+    char* end = nullptr;
+    const float v = std::strtof(w.c_str(), &end);
+    if (!end || *end != '\0' || end == w.c_str() || !std::isfinite(v) || v < lo || v > hi) {
+        return false;
+    }
+    *out = v;
+    return true;
 }
 
 // A chain of 2 to kMostLinks distinct joints of the job.
@@ -119,7 +151,65 @@ inline Config Parse(bool exists, const std::string& text, int* bad = nullptr) {
         for (std::string word; in >> word;) {
             w.push_back(word);
         }
-        if (w.empty() || w[0] != "rope") {
+        if (w.empty()) {
+            continue;
+        }
+        // "auto_grab on|off" (also "rope auto_grab ..."): the game's hands on a free rein, or not.
+        if (w[0] == "auto_grab" || (w[0] == "rope" && w.size() >= 2 && w[1] == "auto_grab")) {
+            const size_t at = w[0] == "auto_grab" ? 1 : 2;
+            if (w.size() == at + 1 && (w[at] == "on" || w[at] == "off")) {
+                c.autoGrab = w[at] == "on";
+            } else {
+                ++wrong;
+            }
+            continue;
+        }
+        if (w[0] != "rope") {
+            continue;
+        }
+        if (w.size() == 3 && w[1] == "length") {
+            float v = 0.0f;
+            if (w[2] == "auto") {
+                c.length = 0.0f;
+            } else if (WordNumber(w[2], 30.0f, 300.0f, &v)) {
+                c.length = v;
+            } else {
+                ++wrong;
+            }
+            continue;
+        }
+        if (w.size() == 3 && w[1] == "neck") {
+            float v = 0.0f;
+            if (w[2] == "auto") {
+                c.neck = -1.0f;
+            } else if (w[2] == "off") {
+                c.neck = 0.0f;
+            } else if (WordNumber(w[2], 1.0f, 40.0f, &v)) {
+                c.neck = v;
+            } else {
+                ++wrong;
+            }
+            continue;
+        }
+        if (w.size() == 3 && (w[1] == "both" || w[1] == "settle")) {
+            float v = 0.0f;
+            if (w[1] == "both" && WordNumber(w[2], 0.0f, 20.0f, &v)) {
+                c.both = v;
+            } else if (w[1] == "settle" && WordNumber(w[2], 0.05f, 5.0f, &v)) {
+                c.settle = v;
+            } else {
+                ++wrong;
+            }
+            continue;
+        }
+        if (w.size() == 4 && w[1] == "rest" && (w[2] == "left" || w[2] == "right")) {
+            float v = 0.0f;
+            if (WordNumber(w[3], 0.0f, static_cast<float>(kJobJoints - 1), &v) &&
+                v == std::floor(v)) {
+                c.rest[w[2] == "left" ? 0 : 1] = static_cast<int>(v);
+            } else {
+                ++wrong;
+            }
             continue;
         }
         if (w.size() == 2 && (w[1] == "on" || w[1] == "off" || w[1] == "probe")) {
