@@ -9393,9 +9393,23 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         static bool leftHoldWas = false;
         const bool on = g_twoHand.load(std::memory_order_relaxed);
         float katanaFrame[16]{}, tantoFrame[16]{};
-        const bool katanaFrameKnown = katanaInHand && nativesword::Rigid(scabbard) &&
-                                      (nativedraw::Compose(draw.sword, scabbard, katanaFrame), true) &&
-                                      nativesword::Rigid(katanaFrame);
+        // The katana as shown in the hand (joint 637, PlaceSword's g_blade), as the grab core
+        // has it. Bout 232 (the owner: "I still can't two-hand the katana if I pick it up with
+        // my left hand first"): this was draw.sword, NativeDraw's place for the sword along its
+        // scabbard's curve, which is not where it is once it is in a hand; the right-main
+        // katana never used it (LeftHold), so only the left-main katana's second hand missed
+        // its handle (TwoHand.h ShownFrame).
+        bool katanaFrameKnown = false;
+        if (katanaInHand && nativesword::Rigid(scabbard)) {
+            std::lock_guard blade(g_bladeMutex);
+            float shown[16];
+            const bool fresh = g_blade.tick != 0 && GetTickCount64() - g_blade.tick <= 100;
+            if (fresh) {
+                nativedraw::Compose(g_blade.matrix, scabbard, shown);
+            }
+            katanaFrameKnown = weapon::ShownFrame(fresh, shown, katanaFrame) &&
+                               nativesword::Rigid(katanaFrame);
+        }
         bool tantoFrameKnown = false;
         {
             std::lock_guard pose(g_tantoPoseMutex);

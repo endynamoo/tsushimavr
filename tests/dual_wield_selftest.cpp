@@ -455,10 +455,10 @@ void TestHolds() {
 // left_roll (owner, bout 230): the left hand's blade turned about its handle, and the hand put
 // back on a rolled frame lands where it held it.
 void TestLeftRoll() {
-    Check("left_roll: default 90", dw::Parse(false, "").leftRoll == 90.0f);
-    Check("left_roll: -90 read", dw::Parse(true, "left_roll -90").leftRoll == -90.0f);
+    Check("left_roll: default -90 (bout 232)", dw::Parse(false, "").leftRoll == -90.0f);
+    Check("left_roll: 90 read", dw::Parse(true, "left_roll 90").leftRoll == 90.0f);
     Check("left_roll: 0 read", dw::Parse(true, "left_roll 0").leftRoll == 0.0f);
-    Check("left_roll: out of range ignored", dw::Parse(true, "left_roll 400").leftRoll == 90.0f);
+    Check("left_roll: out of range ignored", dw::Parse(true, "left_roll 400").leftRoll == -90.0f);
     float m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1};
     dw::RollAboutZ(m, 90.0f);
     Check("roll: X turns to Y, Z and the place stay",
@@ -517,6 +517,7 @@ void TestPinch() {
 }
 
 int main() {
+    Check("left_roll: the live default is -90 too (bout 232)", dw::g_leftRoll.load() == -90.0f);
     TestParse();
     TestChooseGrip();
     TestHandJoints();

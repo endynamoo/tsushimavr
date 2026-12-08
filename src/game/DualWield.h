@@ -71,12 +71,12 @@ namespace tsv::dualwield {
 //                     it, just automatically assume they're just trying to reverse their grip."
 //   nopinch           no second blade pinched in a hand that holds one (Pinch below); one
 //                     press still takes one blade
-//   left_roll <deg>   turns a blade in the LEFT hand about its own handle (-180 to 180; 90).
+//   left_roll <deg>   turns a blade in the LEFT hand about its own handle (-180 to 180; -90).
 //                     The left hand's frame is the game's two-hand left grip, which sits about a
 //                     quarter turn from the right hand's solo grip (owner, bout 230, 2026-12-08:
 //                     "the left hand needs to have the same katana angle orientation as the
-//                     right hand ... about 90 degrees apart"). -90 turns the other way; 0 is the
-//                     old frame.
+//                     right hand ... about 90 degrees apart"). The default is -90: the owner, bout
+//                     232, set -90 live (90 needed another 180 degrees); 0 is the old frame.
 // The words of the wrist-roll flip (noflip, flip_angle, flip_time, flip_still, flip_rest) are
 // read and do nothing: there is no flip any more (the owner, 2026-12-06).
 struct Config {
@@ -89,14 +89,14 @@ struct Config {
     float pass = 12.0f;        // cm
     float catchReach = 25.0f;  // cm
     float catchTime = 1.5f;    // s
-    float leftRoll = 90.0f;    // degrees, about the handle (GripFrame's +Z)
+    float leftRoll = -90.0f;   // degrees, about the handle (GripFrame's +Z)
     float flipSpin = 4.0f;     // rad/s: a toss spun this hard is caught in the other grip
     bool pinch = true;         // a second blade pinched in the hand that holds the first
 };
 
 
 // left_roll as read last (dual_wield.txt), for GripFrame and HandOnFrame. Set by the reader.
-inline std::atomic<float> g_leftRoll{90.0f};
+inline std::atomic<float> g_leftRoll{-90.0f};
 
 // Turns `m`'s X and Y rows about its own Z row (the handle) by `degrees`; Z and the place stay.
 inline void RollAboutZ(float m[16], float degrees) {
