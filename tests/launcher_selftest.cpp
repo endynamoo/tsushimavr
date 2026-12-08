@@ -929,7 +929,8 @@ void TestSource(const char* root) {
     // development switch: a new switch has to be put in one of the three lists.
     std::set<std::string> known = {Narrow(tsv::modswitch::kFlatFile), Narrow(tsv::modswitch::kRuntimeFile),
                                    "safe_mode.txt", "tsushimavr_progress.txt",
-                                   "tsushimavr_state.txt"};  // the mod's own state (game/VrMenu.h guide_seen)
+                                   "tsushimavr_state.txt",   // the mod's own state (game/VrMenu.h guide_seen)
+                                   "fortress_changes.txt"};  // fortress.txt reoccupy's record (Fortress.h)
     for (const Setting& s : Settings()) known.insert(Narrow(s.file));
     for (const wchar_t* f : DevSwitches()) known.insert(Narrow(f));
     // As safe_mode.txt: the mod writes these itself after a crash in the driver's shader
