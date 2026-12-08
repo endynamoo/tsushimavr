@@ -26,6 +26,16 @@ void NoteTitleRow(bool isContinue);
 bool TakeLoad();
 void NoteLoad(bool queued, const char* how);
 
+// The early load (the boot's end, mainmenu's hook on the title's warp; game thread). WantEarly:
+// the load may replace the title's warp now (once). NoteEarly: it was queued, or why not.
+// NoteEarlyWarp: its warp is up, the boot ends with no title. NoteEarlyFallback: no warp came,
+// the title's warp runs after all. EarlyFailed: that happened this launch.
+bool WantEarly();
+void NoteEarly(bool queued, const char* how);
+void NoteEarlyWarp(int warps);
+void NoteEarlyFallback(const char* why);
+bool EarlyFailed();
+
 // Every image of the main view (CameraProbe's SetPose): Jin's eyes, a scripted camera that is
 // not the menu's, or the menu's. Game thread.
 void NoteImage(bool player, bool cutscene, bool menu);

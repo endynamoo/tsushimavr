@@ -153,9 +153,12 @@ void ReadSwitch(const std::wstring& dir) {
             there ? "\"off\" in seamless_boot.txt" : "no seamless_boot.txt");
         return;
     }
-    Log("seamless: ON (seamless_boot.txt): the load %.1f s after Continue, fade %.1f s, settle %.2f s, limit "
-        "%.0f s after the load (not while it runs; cap 120 s); boot_menu.txt and auto_continue.txt are not used; %d lines not understood",
-        s.delayMs / 1000.0, s.fadeMs / 1000.0, s.settleMs / 1000.0, s.limitMs / 1000.0, bad);
+    Log("seamless: ON (seamless_boot.txt): early %s (the load at the boot's end, no title; else %.1f s after "
+        "Continue), the fade from %s, fade %.1f s, settle %.2f s, limit %.0f s after the load (not while it "
+        "runs; cap 120 s); boot_menu.txt and auto_continue.txt are not used; %d lines not understood",
+        s.early ? "on" : "off", s.delayMs / 1000.0,
+        s.start == FadeStart::Image ? "the first player image (start image)" : "the game's fade done (start game)",
+        s.fadeMs / 1000.0, s.settleMs / 1000.0, s.limitMs / 1000.0, bad);
     pieces::Found found[kPieceCount];
     pieces::FindAll("seamless", kPieces, kPieceCount, found);
     if (found[kPieceFade].ok(kPieces[kPieceFade]) && found[kPieceAlpha].ok(kPieces[kPieceAlpha])) {
@@ -218,10 +221,56 @@ void NoteLoad(bool queued, const char* how) {
     g_machine.NoteLoad(now, queued);
     if (queued) {
         Log("seamless: load queued %.1f s after Continue at %llu ms (%s); keyboard and mouse do not cancel it",
-            Seconds(g_machine.continueAt(), now), SinceLaunchMs(), how);
+            g_machine.continueAt() ? Seconds(g_machine.continueAt(), now) : -1.0, SinceLaunchMs(), how);
     } else {
         Log("seamless: the load could NOT be queued (%s)", how);
     }
+}
+
+bool WantEarly() {
+    if (!On()) return false;
+    std::lock_guard lock(g_mutex);
+    return g_machine.WantEarly();
+}
+
+void NoteEarly(bool queued, const char* how) {
+    if (!On()) return;
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_mutex);
+    if (queued) {
+        g_machine.NoteEarly(now);
+        Log("seamless: early: the load is queued at the boot's end at %llu ms, instead of the title's warp (%s); "
+            "the title's warp runs after all if no warp is up in %.0f s",
+            SinceLaunchMs(), how, kEarlyWaitMs / 1000.0);
+    } else {
+        Log("seamless: early: not used (%s): the title's warp, then its Continue", how);
+    }
+}
+
+void NoteEarlyWarp(int warps) {
+    if (!On()) return;
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_mutex);
+    g_machine.NoteEarlyWarp(now);
+    Log("seamless: early: the load's warp is up at %llu ms, %.2f s after the queue (%d warp%s): the boot ends "
+        "with no title",
+        SinceLaunchMs(), Seconds(g_machine.earlyAt(), now), warps, warps == 1 ? "" : "s");
+}
+
+void NoteEarlyFallback(const char* why) {
+    if (!On()) return;
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_mutex);
+    Log("seamless: early: FALLBACK at %llu ms, %.1f s after the queue (%s): the title's warp after all, then "
+        "its Continue",
+        SinceLaunchMs(), Seconds(g_machine.earlyAt(), now), why);
+    g_machine.NoteEarlyFallback();
+}
+
+bool EarlyFailed() {
+    if (!On()) return false;
+    std::lock_guard lock(g_mutex);
+    return g_machine.earlyFailed();
 }
 
 void NoteImage(bool player, bool cutscene, bool menu) {
@@ -284,9 +333,10 @@ Frame XrTick(bool projection, bool bDown, bool canFade) {
         Log("seamless: stage %s at %llu ms (%s)", StageName(step.stage), SinceLaunchMs(),
             step.stage == Stage::FadeIn || step.stage == Stage::Done ? g_machine.outcome() : step.why);
         if (step.stage == Stage::Done) {
-            Log("seamless: faded in at %llu ms since the launch: %s (black for %.1f s%s)", SinceLaunchMs(),
-                g_machine.outcome(), Seconds(g_machine.startAt(), g_machine.fadeAt()),
-                g_machine.cut() ? ", a cut" : "");
+            Log("seamless: faded in at %llu ms since the launch: %s (black for %.1f s%s; the fade began %.2f s "
+                "after the first player image)",
+                SinceLaunchMs(), g_machine.outcome(), Seconds(g_machine.startAt(), g_machine.fadeAt()),
+                g_machine.cut() ? ", a cut" : "", Seconds(g_machine.playerAt(), g_machine.fadeAt()));
         }
     }
     g_fade.store(g_machine.Black(now), std::memory_order_relaxed);

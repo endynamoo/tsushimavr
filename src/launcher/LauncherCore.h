@@ -317,7 +317,8 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"main_menu.txt",  // the title menu cut down: Start, Load, Quit, Options small (docs/MAIN-MENU.md)
         L"auto_continue.txt",  // the title's Continue confirmed once a launch: straight to Jin (MAIN-MENU.md)
         // The seamless boot: black from the calibration to Jin, then a fade (off with no file in S1;
-        // "off", fade, settle, limit, delay; captures/SEAMLESS-BOOT-RESEARCH-2026-12-07.md).
+        // "off", fade, settle, limit, delay, early, start; captures/SEAMLESS-BOOT-RESEARCH-2026-12-07.md
+        // and captures/SEAMLESS-FAST-2026-12-08.md).
         L"seamless_boot.txt",
         // Straight to the title menu, the boot movie (Sony, PlayStation Studios, Sucker Punch,
         // Nixxes) never made: on with no file, "off" in it plays it (docs/MAIN-MENU.md).

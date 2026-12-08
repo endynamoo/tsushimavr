@@ -2,10 +2,14 @@
 
 // The seamless boot, stage S1 (seamless_boot.txt; captures/SEAMLESS-BOOT-RESEARCH-2026-12-07.md).
 // With a save found at the start, the headset stays black from the launcher's calibration until
-// Jin is in control: no title, no menu and no loading screen. The title's Continue queues the
-// game's own load of the newest save 0.2 s after it is laid out; once the first image from Jin's
-// eyes is in the headset and the game's own fade is (nearly) done, the black lifts over 1 s.
-// Without a save the black lifts onto the title once its labels are laid out.
+// Jin is in control: no title, no menu and no loading screen. The fast boot (2026-12-08,
+// captures/SEAMLESS-FAST-2026-12-08.md): at the boot's end the game's own load of the newest save
+// is queued instead of the title's warp ("early"), so the title world is never loaded; if that
+// load starts no warp in 3 s, the title's warp runs after all and its Continue queues the load
+// 0.2 s after it is laid out, as before. The black lifts over 0.5 s from the first image from
+// Jin's eyes in the headset, together with the game's own fade, so his arrival move is seen
+// ("start game" waits for the game's fade instead, as before). Without a save the black lifts
+// onto the title once its labels are laid out.
 //
 // Pure logic, tested offline by seamless_boot_selftest: the file, the stages and the curve. The
 // game side is SeamlessBootGame.cpp; the black quad and the fade are in xr/HeadTracking.cpp.
@@ -19,13 +23,19 @@ namespace tsv::seamless {
 
 // seamless_boot.txt. S1: off with no file (until a headset run passes); the file there turns it
 // on, "off" in it turns it off again. Numbers in seconds.
+// When the fade starts: at the first player image with the projection (image, the default), or
+// once the game's own fade is nearly done (game: the first version's gate).
+enum class FadeStart { Image, Game };
+
 struct Settings {
     bool on = false;
-    uint64_t fadeMs = 1000;    // "fade 1.0": the fade-in (0.5 to 2.0 s)
-    uint64_t settleMs = 250;   // "settle 0.25": after the ready signal (0 to 2 s)
+    uint64_t fadeMs = 500;     // "fade 0.5": the fade-in (0.2 to 2.0 s)
+    uint64_t settleMs = 0;     // "settle 0": after the ready signal (0 to 2 s)
     uint64_t limitMs = 40000;  // "limit 40": after the load is queued, counted only while the
                                // load is not running (10 to 120 s; see Machine::LoadBusy)
     uint64_t delayMs = 200;    // "delay 0.2": the load after Continue is laid out (0 to 5 s)
+    bool early = true;         // "early on|off": the load at the boot's end, instead of the title
+    FadeStart start = FadeStart::Image;  // "start image|game"
 };
 
 // The fixed times (ms).
@@ -39,6 +49,8 @@ inline constexpr float kGameFadeGate = 0.1f;      // the game's fade alpha under
 inline constexpr uint64_t kBHoldMs = 1500;        // B held this long: the black lifts
 inline constexpr uint64_t kNoFadeWaitMs = 3000;   // the fade's pass not ready: wait, then a cut
 inline constexpr uint64_t kTitleSettleMs = 500;   // no save: the title's labels, then its fade
+inline constexpr uint64_t kEarlyWaitMs = 3000;    // the early load: no warp by then, the title after all
+inline constexpr uint64_t kEarlyLiftMs = 12000;   // the early load: no warp and no title by then: lift
 
 namespace detail {
 
@@ -63,8 +75,9 @@ inline bool Seconds(const std::string& text, double lo, double hi, uint64_t* ms)
 
 }  // namespace detail
 
-// One line: "on", "off", "fade 1.0", "settle 0.25", "limit 40", "delay 0.2", empty, or a "#"
-// comment (also after the words). False if it is not understood: it then changes nothing.
+// One line: "on", "off", "fade 0.5", "settle 0", "limit 40", "delay 0.2", "early on|off",
+// "start image|game", empty, or a "#" comment (also after the words). False if it is not
+// understood: it then changes nothing.
 inline bool ParseLine(std::string line, Settings* s) {
     const size_t hash = line.find('#');
     if (hash != std::string::npos) line.resize(hash);
@@ -94,7 +107,17 @@ inline bool ParseLine(std::string line, Settings* s) {
         return false;
     }
     const std::string& value = words[1];
-    if (word == "fade") return detail::Seconds(value, 0.5, 2.0, &s->fadeMs);
+    if (word == "early") {
+        if (value != "on" && value != "off") return false;
+        s->early = value == "on";
+        return true;
+    }
+    if (word == "start") {
+        if (value != "image" && value != "game") return false;
+        s->start = value == "image" ? FadeStart::Image : FadeStart::Game;
+        return true;
+    }
+    if (word == "fade") return detail::Seconds(value, 0.2, 2.0, &s->fadeMs);
     if (word == "settle") return detail::Seconds(value, 0.0, 2.0, &s->settleMs);
     if (word == "limit") return detail::Seconds(value, 10.0, 120.0, &s->limitMs);
     if (word == "delay") return detail::Seconds(value, 0.0, 5.0, &s->delayMs);
@@ -128,6 +151,17 @@ inline float FadeBlack(double t, double T) {
     const double u = x * x * (3.0 - 2.0 * x);
     const double black = 1.0 - std::pow(u, 2.2);
     return black < 0.0 ? 0.0f : black > 1.0 ? 1.0f : static_cast<float>(black);
+}
+
+// The early load (the boot's end), each time the boot would warp to the title while it waits:
+// a warp of its own up (taken: the boot ends with no title), still nothing after kEarlyWaitMs (3 s)
+// (fallback: the title's warp after all), or wait.
+enum class EarlyStep { Wait, Taken, Fallback };
+
+inline EarlyStep EarlyNext(uint64_t now, uint64_t queuedAt, bool warpUp) {
+    if (warpUp) return EarlyStep::Taken;
+    if (now >= queuedAt && now - queuedAt >= kEarlyWaitMs) return EarlyStep::Fallback;
+    return EarlyStep::Wait;
 }
 
 enum class Stage {
@@ -190,6 +224,40 @@ public:
         return true;
     }
 
+    // The early load is wanted now: a save, the hold on, the switch's "early" on, nothing queued
+    // and not tried yet this launch.
+    bool WantEarly() const {
+        return stage_ == Stage::Hold && settings_.early && !queuedAt_ && !earlyTried_;
+    }
+
+    // The boot's title warp was replaced by the game's own load of the newest save.
+    void NoteEarly(uint64_t now) {
+        earlyTried_ = true;
+        early_ = true;
+        earlyAt_ = now;
+        loadTaken_ = true;
+        if (!queuedAt_) queuedAt_ = now;
+    }
+
+    // The early load's warp is up: the boot ends with no title.
+    void NoteEarlyWarp(uint64_t now) {
+        if (early_ && !earlyWarpAt_) earlyWarpAt_ = now;
+    }
+
+    // The early load started no warp: the title's warp runs after all, and its Continue queues
+    // the load as before (back to Hold).
+    void NoteEarlyFallback() {
+        if (!early_ || earlyWarpAt_) return;  // its warp seen: too late to fall back
+        early_ = false;
+        earlyFailed_ = true;
+        loadTaken_ = false;
+        queuedAt_ = 0;
+        busyAt_ = 0;
+        playerAt_ = 0;
+        scriptedSince_ = 0;
+        if (stage_ == Stage::Loading) To(Stage::Hold, "the early load started no warp: the title after all");
+    }
+
     // The load was queued (the game's own, or the confirm pressed), or could not be.
     void NoteLoad(uint64_t now, bool queued) {
         if (queued) {
@@ -236,13 +304,13 @@ public:
             return out;
         }
         if (Holding()) {
-            if (bHeldSince && now - bHeldSince >= kBHoldMs) {
+            if (bHeldSince && Since(now, bHeldSince) >= kBHoldMs) {
                 Lift(now, "the player held B", canFade);
             } else if (escape) {
                 Lift(now, "the player pressed Escape", canFade);
-            } else if (!queuedAt_ && now - startAt_ >= kHoldLimitMs) {
+            } else if (!queuedAt_ && Since(now, startAt_) >= kHoldLimitMs) {
                 Lift(now, "the hold's limit (60 s, no load queued)", canFade);
-            } else if (queuedAt_ && now - queuedAt_ >= kLoadCapMs) {
+            } else if (queuedAt_ && Since(now, queuedAt_) >= kLoadCapMs) {
                 Lift(now, LoadBusy() ? "the cap (120 s after the load was queued; the load still running)"
                                      : "the cap (120 s after the load was queued)",
                      canFade);
@@ -251,14 +319,15 @@ public:
         if (LoadBusy()) busyAt_ = now;
         switch (stage_) {
             case Stage::NoSave:
-                if (titleAt_ && now - titleAt_ >= kTitleSettleMs) Lift(now, "no save: the title", canFade);
+                if (titleAt_ && Since(now, titleAt_) >= kTitleSettleMs) Lift(now, "no save: the title", canFade);
                 break;
             case Stage::Hold:
                 if (queuedAt_) {
-                    To(Stage::Loading, "the load is queued");
+                    To(Stage::Loading, early_ ? "the load is queued at the boot's end (no title)"
+                                              : "the load is queued");
                 } else if (continueAt_) {
                     To(Stage::Title, "Continue is laid out");
-                } else if (titleAt_ && now - titleAt_ >= kNoContinueMs) {
+                } else if (titleAt_ && Since(now, titleAt_) >= kNoContinueMs) {
                     Lift(now, "no Continue on the title", canFade);
                 }
                 break;
@@ -267,7 +336,7 @@ public:
                     To(Stage::Loading, "the load is queued");
                 } else if (queueFailed_) {
                     Lift(now, "the load could not be queued", canFade);
-                } else if (now - continueAt_ >= kNoQueueMs) {
+                } else if (Since(now, continueAt_) >= kNoQueueMs) {
                     Lift(now, "nothing queued 6 s after Continue", canFade);
                 }
                 break;
@@ -276,34 +345,41 @@ public:
                 // file's limit counts from the queue, or from the last tick the load ran.
                 const bool warping = worldMode_ >= 0 && LoadBusy();
                 const uint64_t limitFrom = busyAt_ > queuedAt_ ? busyAt_ : queuedAt_;
-                if (scriptedSince_ && !warping && now - scriptedSince_ >= kCutsceneMs) {
+                const bool gameFadeDone = fadeAlpha >= 0.0f && fadeAlpha < kGameFadeGate;
+                if (early_ && !earlyWarpAt_ && Since(now, earlyAt_) >= kEarlyLiftMs) {
+                    // Neither the early load's warp nor the title's: never stuck black.
+                    Lift(now, "the early load started no warp, and no title came", canFade);
+                } else if (scriptedSince_ && !warping && Since(now, scriptedSince_) >= kCutsceneMs) {
                     Lift(now, "a cutscene or dialogue first", canFade);
-                } else if (!LoadBusy() && now - limitFrom >= settings_.limitMs) {
+                } else if (!LoadBusy() && Since(now, limitFrom) >= settings_.limitMs) {
                     Lift(now, busyAt_ ? "the limit after the load (no ready signal since the load ran)"
                                       : "the limit after the load (the load never started)",
                          canFade);
-                } else if (playerAt_ && projection &&
-                           ((fadeAlpha >= 0.0f && fadeAlpha < kGameFadeGate) ||
-                            now - playerAt_ >= kGameFadeWaitMs)) {
+                } else if (playerAt_ && projection && settings_.start == FadeStart::Image) {
+                    // The fade starts with the game's own: his arrival move is seen.
                     readyAt_ = now;
                     readyAlpha_ = fadeAlpha;
-                    To(Stage::Settle, fadeAlpha >= 0.0f && fadeAlpha < kGameFadeGate
+                    To(Stage::Settle, "ready: the player image and the projection (start image)");
+                } else if (playerAt_ && projection && (gameFadeDone || Since(now, playerAt_) >= kGameFadeWaitMs)) {
+                    readyAt_ = now;
+                    readyAlpha_ = fadeAlpha;
+                    To(Stage::Settle, gameFadeDone
                                           ? "ready: the player image, the projection, the game's fade done"
                                           : "ready: the player image, the projection, 1.5 s since that image");
                 }
                 break;
             }
             case Stage::Settle:
-                if (now - readyAt_ >= settings_.settleMs) {
+                if (Since(now, readyAt_) >= settings_.settleMs) {
                     if (canFade) {
                         Lift(now, "Jin in control", true);
-                    } else if (now - readyAt_ >= settings_.settleMs + kNoFadeWaitMs) {
+                    } else if (Since(now, readyAt_) >= settings_.settleMs + kNoFadeWaitMs) {
                         Lift(now, "Jin in control (a cut: the fade's pass is not there)", false);
                     }
                 }
                 break;
             case Stage::FadeIn:
-                if (cut_ || now - fadeAt_ >= settings_.fadeMs) {
+                if (cut_ || Since(now, fadeAt_) >= settings_.fadeMs) {
                     stage_ = Stage::Done;
                 }
                 break;
@@ -328,6 +404,11 @@ public:
     uint64_t fadeAt() const { return fadeAt_; }
     uint64_t busyAt() const { return busyAt_; }
     int worldMode() const { return worldMode_; }
+    const Settings& settings() const { return settings_; }
+    bool early() const { return early_; }
+    bool earlyFailed() const { return earlyFailed_; }
+    uint64_t earlyAt() const { return earlyAt_; }
+    uint64_t earlyWarpAt() const { return earlyWarpAt_; }
 
     // The black is held (the quad instead of the game's image): before the fade.
     bool Holding() const {
@@ -338,12 +419,16 @@ public:
     float Black(uint64_t now) const {
         if (Holding()) return 1.0f;
         if (stage_ != Stage::FadeIn || cut_) return 0.0f;
-        return FadeBlack(static_cast<double>(now - fadeAt_), static_cast<double>(settings_.fadeMs));
+        return FadeBlack(static_cast<double>(now) - static_cast<double>(fadeAt_),
+                         static_cast<double>(settings_.fadeMs));
     }
     // The HUD's quads (they are not dimmed by the fade): only once it is over.
     bool Hud() const { return stage_ == Stage::Off || stage_ == Stage::Done; }
 
 private:
+    // Time since `at` (0 when `at` is later: the game's thread may note a moment after the
+    // headset's thread read its clock).
+    static uint64_t Since(uint64_t now, uint64_t at) { return now >= at ? now - at : 0; }
     void To(Stage s, const char* why) {
         stage_ = s;
         why_ = why;
@@ -364,6 +449,11 @@ private:
     uint64_t titleAt_ = 0;
     uint64_t continueAt_ = 0;
     bool loadTaken_ = false;
+    bool earlyTried_ = false;   // the early load was tried this launch
+    bool early_ = false;        // the load queued is the early one (not yet fallen back)
+    bool earlyFailed_ = false;  // the early load fell back to the title
+    uint64_t earlyAt_ = 0;
+    uint64_t earlyWarpAt_ = 0;
     uint64_t queuedAt_ = 0;
     bool queueFailed_ = false;
     uint64_t playerAt_ = 0;
