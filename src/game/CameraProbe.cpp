@@ -726,6 +726,9 @@ constexpr int kKatanaSlot = 0;
 constexpr int kTantoSlot = 1;
 WeaponSlot g_weapons[2] = {{1, 0, 0},   // the katana: forward
                            {1, 1, 1}};  // the tanto: reverse (bout 155)
+// The spin of each weapon's last toss (rad/s; NAN: none since its last take), for
+// dualwield::CatchGrip: a spun toss is caught in the other grip (flip_spin).
+std::atomic<float> g_tossSpin[2] = {NAN, NAN};
 // no_weapon_grip.txt: the old grip at a take (the hand's own grip when across, or from afar).
 std::atomic<bool> g_weaponGrip{true};
 // The player's hands as PoseJinArms last found them (model space): each one's joint frame
@@ -2612,6 +2615,8 @@ bool ThrowLaunch(const char* name, int side, const float place[16], float balanc
         v[k] = l.origin[k];
         spin[k] = l.spin[k];
     }
+    g_tossSpin[std::strstr(name, "tanto") ? kTantoSlot : kKatanaSlot].store(
+        weaponphysics::math::Length(l.spin), std::memory_order_relaxed);
     Log("throw: %s released from the %s hand at %.0f cm/s at its centre of mass (the hand %.0f, "
         "%d samples over %.0f ms), spin %.1f rad/s, throw scale %.2f",
         name, dualwield::SideName(side), weaponphysics::math::Length(l.com),
@@ -6377,6 +6382,17 @@ dualwield::Grip GripAtTake(heldblade::Kind kind, int side, const float* blade, f
         } else {
             std::snprintf(why, sizeof(why), "the thumb toward its %s, %.2f",
                           way == dualwield::Grip::Forward ? "guard" : "pommel", dot);
+        }
+    }
+    {
+        const float spun = g_tossSpin[k].exchange(NAN, std::memory_order_relaxed);
+        if (how && std::strstr(how, "caught") && std::isfinite(spun)) {
+            const dualwield::Grip flipped = dualwield::CatchGrip(way, last, spun, c.flipSpin);
+            if (flipped != way || (c.flipSpin > 0.0f && spun >= c.flipSpin)) {
+                std::snprintf(why, sizeof(why), "a spun toss, %.1f rad/s: the other grip from its %s",
+                              spun, dualwield::GripName(last));
+                way = flipped;
+            }
         }
     }
     Log("grip: %s TAKEN by the %s hand: %s (%s; %s)", heldblade::KindName(kind),
@@ -21244,7 +21260,8 @@ void ControlThread() {
                 if (!dualSaid || was.on != d.on || was.gripChoice != d.gripChoice ||
                     was.left != d.left || was.toss != d.toss || was.gripAxis != d.gripAxis ||
                     was.pass != d.pass || was.catchReach != d.catchReach ||
-                    was.catchTime != d.catchTime || was.leftRoll != d.leftRoll) {
+                    was.catchTime != d.catchTime || was.leftRoll != d.leftRoll ||
+                    was.flipSpin != d.flipSpin) {
                     char text[320];
                     dualwield::Describe(d, text, sizeof(text));
                     Log("dual: dual_wield.txt %s", text);

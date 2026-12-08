@@ -484,6 +484,14 @@ void TestLeftRoll() {
         Check("left roll: turned by the roll", std::fabs(side - std::cos(roll * 0.017453292f)) < 1e-3f);
     }
     dw::g_leftRoll.store(90.0f);
+    Check("flip_spin: default 4", dw::Parse(false, "").flipSpin == 4.0f);
+    Check("flip_spin: 0 read", dw::Parse(true, "flip_spin 0").flipSpin == 0.0f);
+    using G = dw::Grip;
+    Check("catch: a spun toss flips forward to reverse", dw::CatchGrip(G::Forward, G::Forward, 11.0f, 4.0f) == G::Reverse);
+    Check("catch: a spun toss flips reverse to forward", dw::CatchGrip(G::Reverse, G::Reverse, 5.5f, 4.0f) == G::Forward);
+    Check("catch: a gentle toss keeps the hand's way", dw::CatchGrip(G::Reverse, G::Forward, 2.0f, 4.0f) == G::Reverse);
+    Check("catch: flip_spin 0 never flips", dw::CatchGrip(G::Forward, G::Forward, 30.0f, 0.0f) == G::Forward);
+    Check("catch: no spin known keeps the way", dw::CatchGrip(G::Forward, G::Forward, NAN, 4.0f) == G::Forward);
 }
 
 int main() {

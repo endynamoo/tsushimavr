@@ -65,6 +65,10 @@ namespace tsv::dualwield {
 //   catch <cm>        a free hand whose grip is down catches a blade in the air whose handle
 //                     comes this near its wrist (10 to 40; 25)
 //   catch_time <s>    for this long after it was let go (0.3 to 3; 1.5)
+//   flip_spin <rad/s> a blade tossed with at least this much spin is caught in the OTHER grip
+//                     from the one it left the hand in (0 to 50; 4; 0 never). The owner, bout 230:
+//                     "When people throw it up and they twist their hands and they try to grab
+//                     it, just automatically assume they're just trying to reverse their grip."
 //   left_roll <deg>   turns a blade in the LEFT hand about its own handle (-180 to 180; 90).
 //                     The left hand's frame is the game's two-hand left grip, which sits about a
 //                     quarter turn from the right hand's solo grip (owner, bout 230, 2026-12-08:
@@ -84,7 +88,9 @@ struct Config {
     float catchReach = 25.0f;  // cm
     float catchTime = 1.5f;    // s
     float leftRoll = 90.0f;    // degrees, about the handle (GripFrame's +Z)
+    float flipSpin = 4.0f;     // rad/s: a toss spun this hard is caught in the other grip
 };
+
 
 // left_roll as read last (dual_wield.txt), for GripFrame and HandOnFrame. Set by the reader.
 inline std::atomic<float> g_leftRoll{90.0f};
@@ -150,6 +156,8 @@ inline Config Parse(bool exists, const std::string& text) {
             number(i + 1, 10.0f, 40.0f, &c.catchReach);
         } else if (w == "catch_time") {
             number(i + 1, 0.3f, 3.0f, &c.catchTime);
+        } else if (w == "flip_spin") {
+            number(i + 1, 0.0f, 50.0f, &c.flipSpin);
         } else if (w == "left_roll") {
             number(i + 1, -180.0f, 180.0f, &c.leftRoll);
         }
@@ -178,6 +186,15 @@ inline void Describe(const Config& c, char* out, size_t size) {
 
 // --- The grip ------------------------------------------------------------------------------
 enum class Grip : uint8_t { Forward, Reverse };
+
+// The grip a tossed blade is caught in: the other one from its grip at the release when the
+// toss spun at least `flipSpin` rad/s (flipSpin > 0), else what the hand's way chose (`chosen`).
+inline Grip CatchGrip(Grip chosen, Grip atRelease, float spin, float flipSpin) {
+    if (flipSpin > 0.0f && std::isfinite(spin) && spin >= flipSpin) {
+        return atRelease == Grip::Forward ? Grip::Reverse : Grip::Forward;
+    }
+    return chosen;
+}
 
 inline const char* GripName(Grip g) { return g == Grip::Reverse ? "REVERSE" : "FORWARD"; }
 inline Grip Flipped(Grip g) { return g == Grip::Reverse ? Grip::Forward : Grip::Reverse; }
