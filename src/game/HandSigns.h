@@ -43,18 +43,33 @@
 // until all four are let go, and the fists stay muted kMuteAfterS after that.
 //
 // Spells come from hand_signs.txt (the game folder; the feature is off without it):
-//   spell <id> <sign> [<sign> ...]   a sign: L<deg>, R<deg> or both (L-45R+90); steps of 45
+//   spell <id> [as <effect>] <sign> [<sign> ...]
+//                                    a sign: L<deg>, R<deg> or both (L-45R+90); steps of
+//                                    `step`. `as`: several chains may cast one effect (the
+//                                    effects the mod knows: ghost_host, guide); without it the
+//                                    id is the effect.
 //   hold <s>  tolerance <deg>  timeout <s>  purity <deg>  idle <s>
+//   step <deg>                       15, 30, 45 (the default) or 90: the angles' steps
 //   noautocast                       only cast on the triggers' release
 //   probe                            log both hands' angles while in the stance (P1)
 //   off                              the same as no file
 // With no valid spell line the built-in table is used: ghost_host = R+90.
 //
+// Angles and diagonals (2026-12-08, the sign library's second form): a hand's angle may name
+// its axis, x (the default, the tip about the palm's normal, as above), y or z (OpenXR's grip
+// pose: y up the hand when it points ahead, z back toward the wrist), and two or three at once
+// make a diagonal: Rx+90 is R+90, Ry-45 a turn about y, Rx+45y+45 a tip and a turn together.
+// While no spell names y or z, the recognizer is exactly the first form (the swing-twist
+// split and `purity`). Once one does, each hand's turn since the baseline is taken as a
+// rotation vector (its axis times its angle, in the hand's frame, signs as x's: + is -twist),
+// each axis binned on its own; a hand is clear only when all three are within `tolerance` of a
+// step, and `purity` is not used.
+//
 // Pure: tested in tests/hand_signs_selftest.cpp; xr/HeadTracking.cpp runs it on the XR thread.
 namespace tsv::handsigns {
 
 inline constexpr int kMaxSigns = 6;
-inline constexpr float kStep = 45.0f;
+inline constexpr float kStep = 45.0f;  // the default step
 inline constexpr float kApartCancel = 0.20f;  // m between the controllers
 inline constexpr float kApartS = 0.30f;       // that long
 inline constexpr float kMuteAfterS = 0.30f;   // the fists stay muted after the stance
@@ -65,65 +80,111 @@ inline constexpr const char* kDefaultTable = "spell ghost_host R+90\n";
 
 // --- A sign -------------------------------------------------------------------------------
 
-// Each hand's bin: -3..4 (45-degree steps; 4 is 180, -4 is written as 4).
+// Each hand's bin about x (l, r), and about y and z (ly, lz, ry, rz): steps of `step` degrees,
+// -(half - 1)..half where half = 180 / step (with 45: -3..4; 4 is 180, -4 is written as 4).
 struct Sign {
     int l = 0;
     int r = 0;
-    bool Neutral() const { return l == 0 && r == 0; }
-    bool operator==(const Sign& o) const { return l == o.l && r == o.r; }
+    int ly = 0;
+    int lz = 0;
+    int ry = 0;
+    int rz = 0;
+    bool Neutral() const { return l == 0 && r == 0 && ly == 0 && lz == 0 && ry == 0 && rz == 0; }
+    bool OffAxis() const { return ly != 0 || lz != 0 || ry != 0 || rz != 0; }
+    bool operator==(const Sign& o) const {
+        return l == o.l && r == o.r && ly == o.ly && lz == o.lz && ry == o.ry && rz == o.rz;
+    }
     bool operator!=(const Sign& o) const { return !(*this == o); }
 };
 
-inline int NormalBin(int bin) {
-    bin %= 8;
-    if (bin <= -4) bin += 8;
-    if (bin > 4) bin -= 8;
-    return bin;  // -3..4
+// The steps allowed: each divides 180.
+inline bool StepOk(float step) {
+    return step == 15.0f || step == 30.0f || step == 45.0f || step == 90.0f;
 }
 
-// "L-45R+90", "R+90", "L+180"; neutral is "0".
-inline std::string SignText(const Sign& s) {
+inline int NormalBin(int bin, float step = kStep) {
+    const int half = static_cast<int>(180.0f / step + 0.5f);
+    const int full = 2 * half;
+    bin %= full;
+    if (bin <= -half) bin += full;
+    if (bin > half) bin -= full;
+    return bin;  // -(half - 1)..half
+}
+
+// "L-45R+90", "R+90", "L+180", "Rx+45y+45", "Ly-90"; neutral is "0".
+inline std::string SignText(const Sign& s, float step = kStep) {
     std::string text;
-    auto add = [&](char hand, int bin) {
-        if (bin == 0) return;
-        const int deg = bin * 45;
-        text += hand;
-        text += deg > 0 ? "+" : "-";
-        text += std::to_string(deg > 0 ? deg : -deg);
+    const int unit = static_cast<int>(step + 0.5f);
+    auto angle = [&](char axis, int bin, bool named) {
+        const int deg = bin * unit;
+        if (named) text += axis;
+        text += deg >= 0 ? "+" : "-";
+        text += std::to_string(deg >= 0 ? deg : -deg);
     };
-    add('L', s.l);
-    add('R', s.r);
+    auto add = [&](char hand, int x, int y, int z) {
+        if (x == 0 && y == 0 && z == 0) return;
+        text += hand;
+        const bool named = y != 0 || z != 0;
+        if (x != 0) angle('x', x, named);
+        if (y != 0) angle('y', y, true);
+        if (z != 0) angle('z', z, true);
+    };
+    add('L', s.l, s.ly, s.lz);
+    add('R', s.r, s.ry, s.rz);
     return text.empty() ? "0" : text;
 }
 
-// One sign's text: L and/or R, each with a whole number of degrees, a step of 45 in -180..180
-// (+ optional). A hand not named is upright. False if it is not a sign, or both upright.
-inline bool ParseSign(const std::string& text, Sign* out) {
+// One sign's text: L and/or R, each with one or more angles, each an optional axis (x, y or z;
+// x when not named) and a whole number of degrees, a step of `step` in -180..180 (+ optional).
+// A hand not named is upright. False if it is not a sign, or both upright.
+inline bool ParseSign(const std::string& text, Sign* out, float step = kStep) {
     Sign s;
     bool seen[2] = {false, false};
     size_t i = 0;
-    if (text.empty()) return false;
+    if (text.empty() || !StepOk(step)) return false;
+    const int unit = static_cast<int>(step + 0.5f);
+    auto digit = [&](size_t at) { return at < text.size() && text[at] >= '0' && text[at] <= '9'; };
     while (i < text.size()) {
         const char hand = text[i];
         const int side = hand == 'L' || hand == 'l' ? 0 : hand == 'R' || hand == 'r' ? 1 : -1;
         if (side < 0 || seen[side]) return false;
         seen[side] = true;
         ++i;
-        int sign = 1;
-        if (i < text.size() && (text[i] == '+' || text[i] == '-')) {
-            sign = text[i] == '-' ? -1 : 1;
-            ++i;
+        bool axisSeen[3] = {false, false, false};
+        int angles = 0;
+        // Angles until the next hand or the end.
+        while (i < text.size() && text[i] != 'L' && text[i] != 'l' && text[i] != 'R' &&
+               text[i] != 'r') {
+            int axis = 0;
+            const char a = text[i];
+            if (a == 'x' || a == 'X' || a == 'y' || a == 'Y' || a == 'z' || a == 'Z') {
+                axis = a == 'x' || a == 'X' ? 0 : a == 'y' || a == 'Y' ? 1 : 2;
+                ++i;
+            } else if (angles > 0) {
+                return false;  // a second angle must name its axis
+            }
+            if (axisSeen[axis]) return false;
+            axisSeen[axis] = true;
+            int sign = 1;
+            if (i < text.size() && (text[i] == '+' || text[i] == '-')) {
+                sign = text[i] == '-' ? -1 : 1;
+                ++i;
+            }
+            if (!digit(i)) return false;
+            int deg = 0;
+            while (digit(i)) {
+                deg = deg * 10 + (text[i] - '0');
+                if (deg > 360) return false;
+                ++i;
+            }
+            if (deg % unit != 0 || deg > 180) return false;
+            const int bin = NormalBin(sign * deg / unit, step);
+            int* slot = side == 0 ? (axis == 0 ? &s.l : axis == 1 ? &s.ly : &s.lz)
+                                  : (axis == 0 ? &s.r : axis == 1 ? &s.ry : &s.rz);
+            *slot = bin;
+            ++angles;
         }
-        if (i >= text.size() || text[i] < '0' || text[i] > '9') return false;
-        int deg = 0;
-        while (i < text.size() && text[i] >= '0' && text[i] <= '9') {
-            deg = deg * 10 + (text[i] - '0');
-            if (deg > 360) return false;
-            ++i;
-        }
-        if (deg % 45 != 0 || deg > 180) return false;
-        const int bin = NormalBin(sign * deg / 45);
-        (side == 0 ? s.l : s.r) = bin;
+        if (angles == 0) return false;
     }
     if (s.Neutral()) return false;
     *out = s;
@@ -134,6 +195,7 @@ inline bool ParseSign(const std::string& text, Sign* out) {
 
 struct Spell {
     std::string id;
+    std::string effect;  // what it casts (`as`; else the id)
     std::vector<Sign> signs;
 };
 
@@ -148,6 +210,8 @@ struct Config {
     float idle = 8.0f;        // s in the stance with no sign
     bool autocast = true;
     bool probe = false;
+    float step = kStep;       // degrees between bins (15, 30, 45, 90)
+    bool axes = false;        // some spell names y or z: the rotation-vector recognizer
     int badLines = 0;         // lines not understood (the log says the first)
     std::string firstBad;
 };
@@ -197,12 +261,18 @@ inline bool ParseLine(const std::string& raw, Config* config, bool* off) {
     if (w.empty()) return true;
     const std::string& key = w[0];
     if (key == "spell") {
-        if (w.size() < 3 || w.size() > 2 + static_cast<size_t>(kMaxSigns)) return false;
+        size_t first = 2;
         Spell spell;
-        spell.id = w[1];
-        for (size_t i = 2; i < w.size(); ++i) {
+        spell.id = w.size() > 1 ? w[1] : "";
+        spell.effect = spell.id;
+        if (w.size() > 3 && w[2] == "as") {
+            spell.effect = w[3];
+            first = 4;
+        }
+        if (w.size() < first + 1 || w.size() > first + static_cast<size_t>(kMaxSigns)) return false;
+        for (size_t i = first; i < w.size(); ++i) {
             Sign s;
-            if (!ParseSign(w[i], &s)) return false;
+            if (!ParseSign(w[i], &s, config->step)) return false;
             spell.signs.push_back(s);
         }
         for (const Spell& other : config->spells) {
@@ -229,6 +299,12 @@ inline bool ParseLine(const std::string& raw, Config* config, bool* off) {
     if (key == "timeout") return Number(w[1], 0.5f, 10.0f, &config->timeout);
     if (key == "purity") return Number(w[1], 5.0f, 90.0f, &config->purity);
     if (key == "idle") return Number(w[1], 1.0f, 60.0f, &config->idle);
+    if (key == "step") {
+        float step = 0.0f;
+        if (!Number(w[1], 15.0f, 90.0f, &step) || !StepOk(step)) return false;
+        config->step = step;
+        return true;
+    }
     return false;
 }
 
@@ -236,6 +312,18 @@ inline bool ParseLine(const std::string& raw, Config* config, bool* off) {
 inline Config Parse(bool exists, const std::string& text) {
     Config config;
     bool off = false;
+    // The step first, wherever its line is: the spells' angles are read in it.
+    for (size_t at = 0; at < text.size();) {
+        const std::string line = vrmenu::NextLine(text, &at);
+        std::string bare = line;
+        const size_t hash = bare.find('#');
+        if (hash != std::string::npos) bare.resize(hash);
+        const std::vector<std::string> w = Words(Trim(bare));
+        float step = 0.0f;
+        if (w.size() == 2 && w[0] == "step" && Number(w[1], 15.0f, 90.0f, &step) && StepOk(step)) {
+            config.step = step;
+        }
+    }
     for (size_t at = 0; at < text.size();) {
         const std::string line = vrmenu::NextLine(text, &at);
         if (!ParseLine(line, &config, &off)) {
@@ -246,8 +334,18 @@ inline Config Parse(bool exists, const std::string& text) {
     if (config.builtIn) {
         bool unused = false;
         Config table;
-        ParseLine(kDefaultTable, &table, &unused);
+        table.step = config.step;
+        if (!ParseLine(kDefaultTable, &table, &unused)) {  // R+90 needs a step of 45 or 90 (or 15, 30)
+            table.step = kStep;
+            ParseLine(kDefaultTable, &table, &unused);
+        }
         config.spells = table.spells;
+    }
+    // A tolerance at or past half a step would reach the next bin.
+    config.tolerance = std::fmin(config.tolerance, 0.5f * config.step - 0.5f);
+    config.axes = false;
+    for (const Spell& spell : config.spells) {
+        for (const Sign& sign : spell.signs) config.axes = config.axes || sign.OffAxis();
     }
     config.on = exists && !off;
     return config;
@@ -315,13 +413,46 @@ inline bool Angle(const float q0[4], const float q[4], float* angle, float* swin
 }
 
 // The bin of `angle` with hysteresis: within `tolerance` of a step that step, else `last`.
-inline int Quantize(float angle, int last, float tolerance) {
+inline int Quantize(float angle, int last, float tolerance, float step = kStep) {
     if (!std::isfinite(angle)) return last;
-    const float steps = angle / kStep;
+    const float steps = angle / step;
     const int nearest = static_cast<int>(std::lround(steps));
-    const float off = std::fabs(angle - kStep * static_cast<float>(nearest));
-    if (off <= tolerance) return NormalBin(nearest);
+    const float off = std::fabs(angle - step * static_cast<float>(nearest));
+    if (off <= tolerance) return NormalBin(nearest, step);
     return last;
+}
+
+// Within `tolerance` of a step (no hysteresis).
+inline bool OnStep(float angle, float tolerance, float step = kStep) {
+    if (!std::isfinite(angle)) return false;
+    const float nearest = step * static_cast<float>(std::lround(angle / step));
+    return std::fabs(angle - nearest) <= tolerance;
+}
+
+// One hand's turn from `q0` to `q` as a rotation vector in the hand's frame (degrees about x,
+// y and z, each with x's sign convention: + is the negative turn, so +90 about x is the
+// fingertips tipped forward). False if either is no turn.
+inline bool AxisAngles(const float q0[4], const float q[4], float out[3]) {
+    float a[4], b[4];
+    if (!Normalized(q0, a) || !Normalized(q, b)) return false;
+    const float inverse[4] = {-a[0], -a[1], -a[2], a[3]};
+    float d[4];
+    Multiply(inverse, b, d);
+    if (d[3] < 0.0f) {
+        for (int i = 0; i < 4; ++i) d[i] = -d[i];
+    }
+    const float v = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (!(v > 1e-6f)) {
+        out[0] = out[1] = out[2] = 0.0f;
+        return true;
+    }
+    const float angle = 2.0f * std::atan2(v, d[3]) * kDegrees;  // 0..180
+    for (int i = 0; i < 3; ++i) {
+        float c = -angle * d[i] / v;
+        if (c == 0.0f) c = 0.0f;  // no -0
+        out[i] = c;
+    }
+    return true;
 }
 
 // --- The recognizer -----------------------------------------------------------------------
@@ -394,7 +525,11 @@ struct HandState {
     float angle = 0.0f;  // degrees, + forward
     float swing = 0.0f;  // degrees off the axis
     int bin = 0;
-    bool clear = false;  // swing within purity
+    bool clear = false;  // swing within purity (with axes: all three on a step)
+    float angleY = 0.0f; // with axes: degrees about y and z (the rotation vector's)
+    float angleZ = 0.0f;
+    int binY = 0;
+    int binZ = 0;
 };
 
 enum class State { Idle, Building, Stance, After };
@@ -562,6 +697,27 @@ private:
         bool clear = tracked;
         for (int side = 0; side < 2 && tracked; ++side) {
             HandState& h = hand_[side];
+            if (config_.axes) {
+                float v[3];
+                if (!AxisAngles(base_[side], in.turn[side], v)) {
+                    clear = false;
+                    continue;
+                }
+                const float step = config_.step, tol = config_.tolerance;
+                h.angle = v[0];
+                h.angleY = v[1];
+                h.angleZ = v[2];
+                h.swing = std::sqrt(v[1] * v[1] + v[2] * v[2]);
+                h.clear = OnStep(v[0], tol, step) && OnStep(v[1], tol, step) &&
+                          OnStep(v[2], tol, step);
+                if (h.clear) {
+                    h.bin = Quantize(v[0], h.bin, tol, step);
+                    h.binY = Quantize(v[1], h.binY, tol, step);
+                    h.binZ = Quantize(v[2], h.binZ, tol, step);
+                }
+                clear = clear && h.clear;
+                continue;
+            }
             float angle = 0.0f, swing = 0.0f;
             if (!Angle(base_[side], in.turn[side], &angle, &swing)) {
                 clear = false;
@@ -570,10 +726,18 @@ private:
             h.angle = angle;
             h.swing = swing;
             h.clear = swing <= config_.purity;
-            if (h.clear) h.bin = Quantize(angle, h.bin, config_.tolerance);
+            if (h.clear) h.bin = Quantize(angle, h.bin, config_.tolerance, config_.step);
             clear = clear && h.clear;
         }
-        const Sign now{hand_[0].bin, hand_[1].bin};
+        Sign now;
+        now.l = hand_[0].bin;
+        now.r = hand_[1].bin;
+        if (config_.axes) {
+            now.ly = hand_[0].binY;
+            now.lz = hand_[0].binZ;
+            now.ry = hand_[1].binY;
+            now.rz = hand_[1].binZ;
+        }
 
         // The chain's timeout.
         if (!chain_.empty()) {
@@ -625,19 +789,30 @@ private:
         sinceAccept_ = 0.0f;
         // The hand that moved, from the last sign (or neutral).
         const Sign from = neutralSince_ ? Sign() : lastAccepted_;
-        const bool movedL = sign.l != from.l, movedR = sign.r != from.r;
+        const bool movedL = sign.l != from.l || sign.ly != from.ly || sign.lz != from.lz;
+        const bool movedR = sign.r != from.r || sign.ry != from.ry || sign.rz != from.rz;
         out->acceptHand = movedL && movedR ? 2 : movedL ? 0 : 1;
         // Passed on the way: one hand went on the same way from the last sign, no neutral
         // between; the last sign is replaced.
         bool replace = false;
         if (!neutralSince_ && !chain_.empty() && chain_.back() == lastAccepted_) {
-            auto further = [](int a, int b) {  // b is a went on the same way
+            const int half = static_cast<int>(180.0f / config_.step + 0.5f);
+            auto further = [half](int a, int b) {  // b is a went on the same way
                 return a != 0 && b != 0 && (a > 0) == (b > 0) && std::abs(b) > std::abs(a) &&
-                       std::abs(b) <= 4;
+                       std::abs(b) <= half;
             };
+            // Exactly one of the six angles changed, and it went on the same way.
             const Sign& last = lastAccepted_;
-            replace = (last.r == sign.r && further(last.l, sign.l)) ||
-                      (last.l == sign.l && further(last.r, sign.r));
+            const int was[6] = {last.l, last.r, last.ly, last.lz, last.ry, last.rz};
+            const int is[6] = {sign.l, sign.r, sign.ly, sign.lz, sign.ry, sign.rz};
+            int changed = -1, count = 0;
+            for (int i = 0; i < 6; ++i) {
+                if (was[i] != is[i]) {
+                    changed = i;
+                    ++count;
+                }
+            }
+            replace = count == 1 && further(was[changed], is[changed]);
         }
         lastAccepted_ = sign;
         neutralSince_ = false;

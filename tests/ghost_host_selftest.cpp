@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 #include "game/GhostHost.h"
 
@@ -137,6 +138,88 @@ void TestRules() {
     Check("end: off", gh::EndNow(off, w, 10) == gh::End::Off);
 }
 
+void TestDonors() {
+    gh::Donor mongol;
+    mongol.fighter = mongol.maySpawn = mongol.alive = true;
+    mongol.sameAsFoe = true;
+    mongol.meters = 5.0f;
+    gh::Donor samurai = mongol;
+    samurai.sameAsFoe = false;
+    samurai.japanese = samurai.ally = true;
+    samurai.meters = 60.0f;
+    gh::Donor ronin = samurai;
+    ronin.ally = false;
+    ronin.meters = 2.0f;
+    gh::Donor villager = samurai;
+    villager.fighter = false;
+    gh::Donor refused = samurai;
+    refused.maySpawn = false;
+    Check("donor: no fighter, none", gh::DonorScore(villager) < 0.0f);
+    Check("donor: not spawnable, none", gh::DonorScore(refused) < 0.0f);
+    Check("donor: an ally first, though farther", gh::DonorScore(samurai) > gh::DonorScore(ronin));
+    Check("donor: Japanese before the enemy's own roster", gh::DonorScore(ronin) > gh::DonorScore(mongol));
+    Check("donor: the enemy's own roster is still one", gh::DonorScore(mongol) >= 0.0f);
+    const gh::Donor all[] = {villager, mongol, ronin, samurai, refused};
+    Check("donor: best", gh::BestDonor(all, 5) == 3);
+    const gh::Donor none[] = {villager, refused};
+    Check("donor: none", gh::BestDonor(none, 2) == -1 && gh::BestDonor(all, 0) == -1);
+    gh::Donor nearer = samurai;
+    nearer.meters = 10.0f;
+    const gh::Donor two[] = {samurai, nearer};
+    Check("donor: the nearer of two allies", gh::BestDonor(two, 2) == 1);
+}
+
+void TestAttackKeys() {
+    gh::AttackKeys k;
+    Check("keys: none", k.Pick(3, 0) == 0 && k.Total() == 0);
+    k.Note(3, 0xA, 100);
+    k.Note(3, 0xB, 200);
+    k.Note(3, 0xB, 300);
+    k.Note(5, 0xC, 300);
+    Check("keys: by archetype", k.Count(3) == 2 && k.Count(5) == 1 && k.Total() == 3);
+    Check("keys: most seen first", k.Pick(3, 0) == 0xB && k.Pick(3, 1) == 0xA && k.Pick(3, 2) == 0xB);
+    Check("keys: other archetype", k.Pick(5, 7) == 0xC && k.Pick(9, 0) == 0);
+    k.Note(-1, 0xD, 400);
+    k.Note(3, 0, 400);
+    Check("keys: nonsense not kept", k.Total() == 3);
+    for (uint64_t key = 0x10; key < 0x18; ++key) k.Note(3, key, 500 + key);
+    Check("keys: at most four an archetype", k.Count(3) == gh::AttackKeys::kPerArchetype && k.Count(5) == 1);
+    for (int a = 10; a < 50; ++a) k.Note(a, 0x100 + a, 1000 + a);
+    Check("keys: the table stays full, not over", k.Total() == gh::AttackKeys::kSize);
+}
+
+void TestClones() {
+    using gh::Clone;
+    using gh::CloneDo;
+    Check("clone: waits to appear", gh::CloneNext(Clone::Asked, 100, false, false, NAN) == CloneDo::Nothing);
+    Check("clone: appeared: turned", gh::CloneNext(Clone::Asked, 100, true, true, 500.0f) == CloneDo::Turn);
+    Check("clone: never appeared: given up", gh::CloneNext(Clone::Asked, gh::kAppearMs, false, false, NAN) == CloneDo::GiveUp);
+    Check("clone: far from its anchor: led", gh::CloneNext(Clone::Turned, 9000, true, true, 300.0f) == CloneDo::Lead);
+    Check("clone: at its anchor: left be", gh::CloneNext(Clone::Turned, 9000, true, true, 20.0f) == CloneDo::Nothing);
+    Check("clone: died: the echo", gh::CloneNext(Clone::Turned, 9000, true, false, 20.0f) == CloneDo::Echo);
+    Check("clone: failed: the echo", gh::CloneNext(Clone::Failed, 0, false, false, NAN) == CloneDo::Echo &&
+                                         gh::CloneNext(Clone::None, 0, false, false, NAN) == CloneDo::Echo);
+    Check("clone: names", std::string(gh::CloneName(Clone::Turned)).size() > 0);
+    const float at[2] = {0.0f, 0.0f};
+    float step[2];
+    const float near[2] = {20.0f, 0.0f};
+    gh::LeadStep(at, near, 0.016f, step);
+    Check("lead: within the leash, nothing", step[0] == 0.0f && step[1] == 0.0f);
+    const float walk[2] = {0.0f, 1000.0f};
+    gh::LeadStep(at, walk, 0.02f, step);
+    Check("lead: a walk's step", Near(step[0], 0.0f) && Near(step[1], gh::kWalkCmS * 0.02f));
+    gh::LeadStep(at, walk, 1.0f, step);
+    Check("lead: a hitch is not a leap", Near(step[1], gh::kWalkCmS * 0.1f));
+    const float far[2] = {3000.0f, -4000.0f};
+    gh::LeadStep(at, far, 0.016f, step);
+    Check("lead: from far, at once", Near(step[0], 3000.0f) && Near(step[1], -4000.0f));
+    const float almost[2] = {40.0f, 0.0f};
+    gh::LeadStep(at, almost, 1.0f, step);
+    Check("lead: stops short, inside the leash", step[0] > 0.0f && step[0] <= 40.0f - gh::kLeashCm * 0.5f + 0.01f);
+    gh::LeadStep(at, walk, 0.0f, step);
+    Check("lead: no time, no step", step[0] == 0.0f && step[1] == 0.0f);
+}
+
 }  // namespace
 
 int main() {
@@ -145,6 +228,9 @@ int main() {
     TestAmount();
     TestEcho();
     TestRules();
+    TestDonors();
+    TestAttackKeys();
+    TestClones();
     std::printf("ghost_host_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

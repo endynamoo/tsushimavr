@@ -523,6 +523,133 @@ void TestCancels() {
     }
 }
 
+// --- The second form: axes, diagonals, steps, `as` ------------------------------------------
+
+// The baseline turned by `degrees` about the hand's own unit axis (x, y, z), in the sign's
+// convention (+ is the negative turn, as Tipped's x).
+void Turned(int side, float x, float y, float z, float degrees, float q[4]) {
+    float base[4], turn[4];
+    Base(side, base);
+    AxisAngle(x, y, z, -degrees, turn);
+    hs::Multiply(base, turn, q);
+}
+
+void TestAxesText() {
+    hs::Sign s;
+    Check("axes: Rx+90 is R+90", hs::ParseSign("Rx+90", &s) && s == hs::Sign{0, 2});
+    Check("axes: Ry-45", hs::ParseSign("Ry-45", &s) && s.ry == -1 && s.r == 0 && s.OffAxis());
+    Check("axes: a diagonal", hs::ParseSign("Rx+45y+45", &s) && s.r == 1 && s.ry == 1 && s.rz == 0);
+    Check("axes: both hands, z", hs::ParseSign("Lz+90R+90", &s) && s.lz == 2 && s.r == 2 && s.l == 0);
+    Check("axes: upper case axes", hs::ParseSign("LY+45Z-45", &s) && s.ly == 1 && s.lz == -1);
+    Check("axes: an axis twice", !hs::ParseSign("Ry+45y+90", &s));
+    Check("axes: a second angle names its axis", !hs::ParseSign("R+45+45", &s));
+    Check("axes: a hand with no angle", !hs::ParseSign("LR+90", &s) && !hs::ParseSign("Rx", &s));
+    Check("axes: all upright is no sign", !hs::ParseSign("Rx0y0", &s));
+    Check("axes: text", hs::SignText(hs::Sign{0, 1, 0, 0, 1, 0}) == "Rx+45y+45" &&
+                            hs::SignText(hs::Sign{0, 0, 0, 2, 0, 0}) == "Lz+90" &&
+                            hs::SignText(hs::Sign{2, 0}) == "L+90");
+    const char* texts[] = {"Rx+45y+45", "Ly-90", "Lz+180R-45", "Lx-135z+45Ry+90"};
+    for (const char* t : texts) {
+        hs::Sign a, b;
+        Check("axes: round trip", hs::ParseSign(t, &a) && hs::ParseSign(hs::SignText(a), &b) && a == b);
+    }
+    // Steps.
+    Check("step: 30 takes R+30", hs::ParseSign("R+30", &s, 30.0f) && s.r == 1);
+    Check("step: 30 refuses R+45", !hs::ParseSign("R+45", &s, 30.0f));
+    Check("step: 30's 180 is bin 6", hs::ParseSign("L-180", &s, 30.0f) && s.l == 6);
+    Check("step: 30's text", hs::SignText(hs::Sign{0, -5}, 30.0f) == "R-150");
+    Check("step: 90", hs::ParseSign("R+90", &s, 90.0f) && s.r == 1 && !hs::ParseSign("R+45", &s, 90.0f));
+    Check("step: not 20", !hs::ParseSign("R+40", &s, 20.0f) && !hs::StepOk(20.0f));
+    Check("step: bins of 30", hs::Quantize(62.0f, 0, 7.0f, 30.0f) == 2 && hs::Quantize(45.0f, 1, 7.0f, 30.0f) == 1 &&
+                                  hs::Quantize(-179.0f, 0, 7.0f, 30.0f) == 6);
+    Check("step: NormalBin of 15", hs::NormalBin(13, 15.0f) == -11 && hs::NormalBin(-12, 15.0f) == 12);
+}
+
+void TestAxesTable() {
+    const hs::Config c = hs::Parse(true,
+                                   "spell left_host as ghost_host L+90\n"
+                                   "spell ghost_host R+90\n"
+                                   "spell sweep Ry+45 Ry+90\n");
+    Check("as: three spells, none bad", c.spells.size() == 3 && c.badLines == 0);
+    Check("as: the effect", c.spells[0].id == "left_host" && c.spells[0].effect == "ghost_host" &&
+                                c.spells[1].effect == "ghost_host" && c.spells[2].effect == "sweep");
+    Check("as: a y angle turns the axes on", c.axes);
+    Check("as: x only keeps the first form", !hs::Parse(true, "spell a R+90 L+45\n").axes &&
+                                                 !hs::Parse(true, "").axes);
+    Check("as: `as` with no sign is bad", hs::Parse(true, "spell a as b\n").badLines == 1);
+    const hs::Config st = hs::Parse(true, "spell a R+30\nstep 30\n");
+    Check("step: read first, wherever it is", st.step == 30.0f && st.spells.size() == 1 && st.badLines == 0 &&
+                                                  st.spells[0].signs[0].r == 1);
+    Check("step: the tolerance stays under half a step", st.tolerance < 15.0f &&
+                                                             hs::Parse(true, "step 15\n").tolerance <= 7.0f);
+    Check("step: bad steps", hs::Parse(true, "step 20\n").badLines == 1 && hs::Parse(true, "step 20\n").step == 45.0f);
+    const hs::Config built = hs::Parse(true, "step 30\n");
+    Check("step: the built-in table in another step", built.builtIn && built.spells.size() == 1 &&
+                                                          built.spells[0].signs[0].r == 3);
+}
+
+void TestAxesRecognizer() {
+    float v[3];
+    float q0[4], q[4];
+    Base(1, q0);
+    Turned(1, 0.0f, 1.0f, 0.0f, 45.0f, q);
+    Check("axes: a y turn's vector", hs::AxisAngles(q0, q, v) && Near(v[0], 0.0f, 0.2f) && Near(v[1], 45.0f, 0.2f) &&
+                                         Near(v[2], 0.0f, 0.2f));
+    Turned(1, 1.0f, 0.0f, 0.0f, 90.0f, q);
+    float angle = 0.0f, swing = 0.0f;
+    Check("axes: x agrees with the first form", hs::AxisAngles(q0, q, v) && hs::Angle(q0, q, &angle, &swing) &&
+                                                     Near(v[0], angle, 0.2f) && Near(v[0], 90.0f, 0.2f));
+    // A y sign casts.
+    hs::Recognizer r = Make("spell sweep Ry+45\nspell host R+90\n");
+    Check("axes: enter", Enter(&r));
+    hs::Input in = Clap();
+    Turned(1, 0.0f, 1.0f, 0.0f, 45.0f, in.turn[1]);
+    Seen s = Run(&r, in, 0.4f);
+    Check("axes: Ry+45 casts sweep", s.cast == 0 && s.hand == 1);
+    // A diagonal (x and y at once, as one turn about the diagonal axis): Rx+45y+45 is a turn of
+    // 63.6 degrees about (1, 1, 0) / sqrt 2.
+    hs::Recognizer d = Make("spell diag Rx+45y+45\nspell host R+90\n");
+    Check("diagonal: enter", Enter(&d));
+    in = Clap();
+    Turned(1, 0.70710678f, 0.70710678f, 0.0f, 63.6396f, in.turn[1]);
+    s = Run(&d, in, 0.4f);
+    Check("diagonal: casts", s.cast == 0);
+    // Between steps on an axis: unclear, nothing.
+    hs::Recognizer u = Make("spell sweep Ry+45\nspell host R+90\n");
+    Enter(&u);
+    in = Clap();
+    Turned(1, 0.0f, 1.0f, 0.0f, 25.0f, in.turn[1]);
+    s = Run(&u, in, 0.5f);
+    Check("axes: between steps, nothing", s.accepted == 0 && s.cast < 0 && !s.last.hand[1].clear);
+    // The x-only sign still works in the axes form.
+    hs::Recognizer x = Make("spell sweep Ry+45\nspell host R+90\n");
+    Enter(&x);
+    s = Run(&x, Sign(Clap(), 0.0f, 90.0f), 0.4f);
+    Check("axes: R+90 still casts", s.cast == 1);
+    // Passed on the way about y: Ry+45 on the way to Ry+90 is replaced (no spell is Ry+45 alone).
+    hs::Recognizer w = Make("spell far Ry+90\nspell host R+90\n");
+    Enter(&w);
+    in = Clap();
+    Turned(1, 0.0f, 1.0f, 0.0f, 45.0f, in.turn[1]);
+    s = Run(&w, in, 0.35f);
+    const bool first = s.accepted == 1;
+    Turned(1, 0.0f, 1.0f, 0.0f, 90.0f, in.turn[1]);
+    s = Run(&w, in, 0.35f);
+    Check("axes: passed on the way, replaced, cast", first && s.replaced && s.cast == 0);
+    // A sequence: two signs on different axes.
+    hs::Recognizer q2 = Make("spell two Ry+45 Lz-45\nspell host R+90\n");
+    Enter(&q2);
+    in = Clap();
+    Turned(1, 0.0f, 1.0f, 0.0f, 45.0f, in.turn[1]);
+    s = Run(&q2, in, 0.35f);
+    const bool one = s.accepted == 1 && s.cast < 0;
+    s = Run(&q2, Clap(), 0.35f);  // back to neutral
+    in = Clap();
+    Turned(0, 0.0f, 0.0f, 1.0f, -45.0f, in.turn[0]);
+    s = Run(&q2, in, 0.35f);
+    Check("axes: a sequence of two axes casts", one && s.cast == 0 && s.hand == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -534,6 +661,9 @@ int main() {
     TestGhostHost();
     TestChains();
     TestCancels();
+    TestAxesText();
+    TestAxesTable();
+    TestAxesRecognizer();
     std::printf("hand_signs_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -3048,14 +3048,20 @@ void ReadHandSigns() {
     std::string spells;
     for (const handsigns::Spell& spell : config.spells) {
         spells += spells.empty() ? "" : ", ";
-        spells += spell.id + " =";
-        for (const handsigns::Sign& sign : spell.signs) spells += " " + handsigns::SignText(sign);
+        spells += spell.id;
+        if (spell.effect != spell.id) spells += " (as " + spell.effect + ")";
+        spells += " =";
+        for (const handsigns::Sign& sign : spell.signs) {
+            spells += " " + handsigns::SignText(sign, config.step);
+        }
     }
     Log("hand signs: ON (seal stance: the prayer clap with empty hands, held 0.3 s; hold %.2f s, "
-        "tolerance %.0f deg, timeout %.1f s, purity %.0f deg, idle %.0f s, %s%s); %s table: %s",
-        config.hold, config.tolerance, config.timeout, config.purity, config.idle,
+        "tolerance %.1f deg, steps of %.0f deg, timeout %.1f s, purity %.0f deg, idle %.0f s, "
+        "%s%s%s); %s table: %s",
+        config.hold, config.tolerance, config.step, config.timeout, config.purity, config.idle,
         config.autocast ? "auto-cast" : "cast on the triggers' release only",
         config.probe ? ", PROBE: angles logged in the stance" : "",
+        config.axes ? ", AXES: each hand's x, y and z angles (some spell names y or z)" : "",
         config.builtIn ? "the built-in" : "the file's", spells.c_str());
     if (config.badLines > 0) {
         Log("hand signs: %d line(s) of hand_signs.txt not understood, the first: \"%s\"",
@@ -3168,7 +3174,7 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
             }
         }
         Log("hand signs: sign %d %s%s (%s moved; left %.0f deg, right %.0f deg)", out.accepted,
-            handsigns::SignText(out.sign).c_str(), out.replaced ? ", replacing the one passed" : "",
+            handsigns::SignText(out.sign, config.step).c_str(), out.replaced ? ", replacing the one passed" : "",
             hand == 2 ? "both hands" : hand == 0 ? "the left hand" : "the right hand",
             out.hand[0].angle, out.hand[1].angle);
     }
@@ -3178,10 +3184,12 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
         PulseHand(1, 0.9f, 120000000, haptics::Category::Interaction);
         std::string signs;
         for (const handsigns::Sign& sign : spell.signs) {
-            signs += (signs.empty() ? "" : " ") + handsigns::SignText(sign);
+            signs += (signs.empty() ? "" : " ") + handsigns::SignText(sign, config.step);
         }
-        Log("hand signs: CAST %s (%s)", spell.id.c_str(), signs.c_str());
-        CastSpell(spell.id);
+        Log("hand signs: CAST %s (%s)%s%s", spell.id.c_str(), signs.c_str(),
+            spell.effect != spell.id ? " as " : "",
+            spell.effect != spell.id ? spell.effect.c_str() : "");
+        CastSpell(spell.effect);
     }
     if (out.cancelled != handsigns::Cancel::None) {
         Log("hand signs: the stance ends: %s%s%s", handsigns::CancelName(out.cancelled),
@@ -3199,6 +3207,12 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
                 out.hand[0].clear ? "" : ", UNCLEAR", out.hand[1].angle, out.hand[1].swing,
                 out.hand[1].bin, out.hand[1].clear ? "" : ", UNCLEAR", out.relative, out.chain,
                 trigger[0], trigger[1]);
+        }
+        if (config.axes && now - lastAngles < 5) {  // the y and z angles, with the line above
+            Log("hand signs probe: left y %+.1f z %+.1f (bins %d %d), right y %+.1f z %+.1f (bins "
+                "%d %d)",
+                out.hand[0].angleY, out.hand[0].angleZ, out.hand[0].binY, out.hand[0].binZ,
+                out.hand[1].angleY, out.hand[1].angleZ, out.hand[1].binY, out.hand[1].binZ);
         }
         if (now - lastTurns >= 1000) {
             lastTurns = now;
