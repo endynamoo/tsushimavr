@@ -8,7 +8,9 @@
 #include <cstdio>
 #include <string>
 
+#include "game/GameMove.h"
 #include "game/Tanto.h"
+#include "game/TantoImpale.h"
 
 using namespace tsv::tanto;
 namespace grab = tsv::grab;
@@ -727,6 +729,100 @@ void TestForcePull() {
     Check("pull: a bad speed is the katana's default", PullSeconds(100.0f, NAN, 1.0f) == 100.0f / 290.0f);
 }
 
+// tanto_impale.txt (TantoImpale.h): a tanto perfect parry -> the dive.
+void TestImpale() {
+    namespace ti = tsv::tantoimpale;
+    namespace gm = tsv::gamemove;
+    ti::Config c = ti::Parse(false, "on");
+    Check("impale: no file is off", c.mode == ti::Mode::Off);
+    c = ti::Parse(true, "");
+    Check("impale: an empty file is on, with the defaults",
+          c.mode == ti::Mode::On && c.speed == 500.0f && c.reach == 500.0f && c.cone == 45.0f &&
+              c.grace == 300.0f && !c.thrustOnly && c.key == 0);
+    Check("impale: probe and off", ti::Parse(true, "probe").mode == ti::Mode::Probe &&
+                                       ti::Parse(true, "off").mode == ti::Mode::Off &&
+                                       ti::Parse(true, "probe\non").mode == ti::Mode::On);
+    c = ti::Parse(true, "speed 650, reach 420 cone 60 grace 500 thrust_only key 0xC35806AF2D079700");
+    Check("impale: every word", c.speed == 650.0f && c.reach == 420.0f && c.cone == 60.0f &&
+                                    c.grace == 500.0f && c.thrustOnly &&
+                                    c.key == 0xC35806AF2D079700ull);
+    c = ti::Parse(true, "speed 1 reach 9000 cone 1 grace 99999 key zz");
+    Check("impale: clamped, a bad key ignored", c.speed == 100.0f && c.reach == 1000.0f &&
+                                                    c.cone == 10.0f && c.grace == 1500.0f &&
+                                                    c.key == 0);
+
+    // The window: a parry's opens it, a dodge's never; grace after; one ask spends it.
+    ti::Window w;
+    Check("window: a dodge's does not open it",
+          w.Update(1000, true, true) == ti::Window::Event::None && !w.Live(1000, 300.0f));
+    Check("window: a parry's opens it", w.Update(2000, true, false) == ti::Window::Event::Opened &&
+                                            w.Live(2000, 300.0f) && w.count() == 1);
+    Check("window: no event while it stays open", w.Update(2100, true, false) ==
+                                                      ti::Window::Event::None);
+    Check("window: closes with the slow motion", w.Update(3400, false, false) ==
+                                                     ti::Window::Event::Closed && !w.open());
+    Check("window: the grace", w.Live(3700, 300.0f) && !w.Live(3701, 300.0f) &&
+                                   !w.Live(3401, 0.0f));
+    w.Update(5000, true, false);
+    w.Use();
+    Check("window: one ask spends it", !w.Live(5001, 300.0f) && w.used() && w.count() == 2);
+    w.Update(6000, false, false);
+    Check("window: spent stays spent in the grace", !w.Live(6100, 300.0f));
+    Check("window: a new parry opens it fresh", w.Update(7000, true, false) ==
+                                                    ti::Window::Event::Opened &&
+                                                    w.Live(7000, 300.0f) && !w.used());
+    Check("window: a counted window turning into a dodge's closes it",
+          w.Update(7100, true, true) == ti::Window::Event::Closed);
+
+    // The gate.
+    const ti::Config on = ti::Parse(true, "");
+    Check("gate: a thrust in the window with the tanto asks",
+          ti::Gate(on, true, true, false, false, false, 825.0f, true) == ti::Why::Ask);
+    Check("gate: a cut asks too", ti::Gate(on, true, true, false, false, false, 3638.0f, false) ==
+                                      ti::Why::Ask);
+    Check("gate: thrust_only refuses a cut",
+          ti::Gate(ti::Parse(true, "thrust_only"), true, true, false, false, false, 900.0f, false) ==
+              ti::Why::NotThrust);
+    Check("gate: off", ti::Gate(ti::Parse(true, "off"), true, true, false, false, false, 900.0f,
+                                true) == ti::Why::Off);
+    Check("gate: probe still judges (the caller logs only)",
+          ti::Gate(ti::Parse(true, "probe"), true, true, false, false, false, 900.0f, true) ==
+              ti::Why::Ask);
+    Check("gate: no window", ti::Gate(on, false, true, false, false, false, 900.0f, true) ==
+                                 ti::Why::NoWindow);
+    Check("gate: the katana is not the tanto's", ti::Gate(on, true, false, false, false, false,
+                                                          900.0f, true) == ti::Why::NotTanto);
+    Check("gate: once a swing", ti::Gate(on, true, true, true, false, false, 900.0f, true) ==
+                                    ti::Why::Asked);
+    Check("gate: a slow swing waits",
+          ti::Gate(on, true, true, false, false, false, 400.0f, true) == ti::Why::Slow &&
+              ti::Gate(on, true, true, false, false, false, NAN, true) == ti::Why::Slow);
+    Check("gate: not in a game move", ti::Gate(on, true, true, false, true, false, 900.0f, true) ==
+                                          ti::Why::Moving);
+    Check("gate: not dead", ti::Gate(on, true, true, false, false, true, 900.0f, true) ==
+                                ti::Why::Dead);
+    Check("gate: the quiet ones", ti::Quiet(ti::Why::NoWindow) && ti::Quiet(ti::Why::Slow) &&
+                                      ti::Quiet(ti::Why::Asked) && ti::Quiet(ti::Why::NotTanto) &&
+                                      !ti::Quiet(ti::Why::Moving) && !ti::Quiet(ti::Why::NotThrust) &&
+                                      !ti::Quiet(ti::Why::Ask));
+    Check("fallback: X only in the slow motion", ti::FallbackX(true) && !ti::FallbackX(false));
+    char text[400];
+    Check("impale: described", ti::Describe(on, text, sizeof(text)) > 0 &&
+                                   ti::Describe(ti::Parse(true, "probe"), text, sizeof(text)) > 0 &&
+                                   ti::Describe(ti::Config{}, text, sizeof(text)) > 0);
+
+    // The move: asked by key as the dive, not Mushin's; the tanto's hit path still makes none.
+    Check("move: the impale is a dive asked by key, not Mushin's",
+          gm::AskedByKey(gm::Kind::TantoImpale) && gm::IsDive(gm::Kind::TantoImpale) &&
+              gm::IsDive(gm::Kind::MushinDive) && !gm::IsDive(gm::Kind::IaiCounter) &&
+              !gm::IsMushin(gm::Kind::TantoImpale) && gm::EndsWithJinsMove(gm::Kind::TantoImpale));
+    const gm::Profile p = gm::ProfileOf(gm::Kind::TantoImpale);
+    const gm::Profile d = gm::ProfileOf(gm::Kind::MushinDive);
+    Check("move: the dive's timing, no pull", !p.pulls && p.startMs == 300 &&
+                                                  p.landMs == d.landMs && p.afterMs == d.afterMs);
+    Check("move: the tanto's own rule stands", !AllowsGameMove(true) && AllowsGameMove(false));
+}
+
 int main() {
     TestConfig();
     TestForcePull();
@@ -740,6 +836,7 @@ int main() {
     TestAssassination();
     TestJointChoice();
     TestGameAssassinationGate();
+    TestImpale();
     std::printf("tanto: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

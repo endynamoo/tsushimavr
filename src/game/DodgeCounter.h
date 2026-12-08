@@ -110,8 +110,10 @@ inline Why Gate(const Config& c, bool window, bool dodge, bool askedThisSwing, b
                 float speed) {
     if (!c.on) return Why::Off;
     if (!window) return Why::NoWindow;
-    if (!dodge) return Why::NotDodge;
+    // Asked before NotDodge: a refused swing in a parry's window is said once, not each image
+    // (272 lines in one window, TANTO-PARRY-IMPALE-RESEARCH 2).
     if (askedThisSwing) return Why::Asked;
+    if (!dodge) return Why::NotDodge;
     if (moving) return Why::Moving;
     if (!(speed >= c.speed)) return Why::Slow;
     return Why::Ask;
