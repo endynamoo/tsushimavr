@@ -66,6 +66,30 @@ void TestBackCone() {
     Check("cone: straight behind is 0", Near(BackAngle(forward, him, behind), 0.0f));
     Check("cone: straight in front is 180", Near(BackAngle(forward, him, front), 180.0f));
     Check("cone: at his side is 90", Near(BackAngle(forward, him, side), 90.0f));
+    // Bout 237's question: is the front read the wrong way round? Facing +X, Jin at -X is
+    // behind (0), wherever he stands in the world and however long the front is.
+    {
+        const float fwd[3] = {0.7f, 0.0f, 0.3f};
+        const float at[3] = {-57649.0f, -583701.0f, 3921.0f};
+        const float jinBehind[3] = {-57649.0f - 90.0f, -583701.0f, 3920.0f};
+        const float jinFront[3] = {-57649.0f + 90.0f, -583701.0f, 3920.0f};
+        Check("cone: facing +X, Jin at -X is 0 (behind)", Near(BackAngle(fwd, at, jinBehind), 0.0f, 0.05f));
+        Check("cone: facing +X, Jin at +X is 180 (in front)",
+              Near(BackAngle(fwd, at, jinFront), 180.0f, 0.05f));
+        const float fy[3] = {0, -1, 0};
+        const float jinNorth[3] = {0, 50, 0};
+        Check("cone: facing -Y, Jin at +Y is 0", Near(BackAngle(fy, him, jinNorth), 0.0f));
+        float u[2] = {9, 9};
+        Check("flat unit: made one long", FlatUnit(3.0f, 4.0f, u) && Near(u[0], 0.6f, 1e-5f) &&
+                                             Near(u[1], 0.8f, 1e-5f));
+        Check("flat unit: none for nothing", !FlatUnit(0.0f, 0.0f, u) && u[0] == 0.0f && u[1] == 0.0f);
+        Check("flat unit: none for NaN", !FlatUnit(NAN, 1.0f, u));
+        // The angle is the front's and the way to Jin's: back = acos(-front . toJin).
+        float f[2], t[2];
+        FlatUnit(fwd[0], fwd[1], f);
+        FlatUnit(jinBehind[0] - at[0], jinBehind[1] - at[1], t);
+        Check("flat unit: behind means the two point apart", Near(f[0] * t[0] + f[1] * t[1], -1.0f, 1e-5f));
+    }
     const float at60[3] = {-80.0f * std::cos(60.0f / 57.29578f), 80.0f * std::sin(60.0f / 57.29578f), 0};
     const float at80[3] = {-80.0f * std::cos(80.0f / 57.29578f), 80.0f * std::sin(80.0f / 57.29578f), 0};
     Check("cone: 60 deg round is 60", Near(BackAngle(forward, him, at60), 60.0f, 0.05f));

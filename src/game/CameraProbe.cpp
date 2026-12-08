@@ -22190,8 +22190,8 @@ void ControlThread() {
                 std::lock_guard lock(g_tantoMutex);
                 const tanto::Config& was = g_tantoConfig;
                 changed = was.on != next.on || was.reach != next.reach || was.neck != next.neck ||
-                          was.damage != next.damage || was.crouch != next.crouch ||
-                          was.grip != next.grip || was.button != next.button ||
+                          was.damage != next.damage || was.stab != next.stab ||
+                          was.crouch != next.crouch || was.grip != next.grip || was.button != next.button ||
                           was.attach != next.attach || was.assassinate != next.assassinate ||
                           was.weight != next.weight || was.drop != next.drop ||
                           was.spare != next.spare || was.pull != next.pull ||
@@ -22206,11 +22206,12 @@ void ControlThread() {
             }
             if (changed && next.on) {
                 Log("tanto: tanto.txt ON: taken within %.0f cm of its handle (the katana first "
-                    "unless crouched %.0f cm), hits at %.2f of the katana's and no finishers, "
-                    "assassinations %s (its tip within %.0f cm of an unaware neck, button %s)%s; "
+                    "unless crouched %.0f cm), hits at %.2f of the katana's (stabs %.2f) and no "
+                    "finishers, assassinations %s (its tip within %.0f cm of an unaware neck, button %s)%s; "
                     "the hand %.1f cm toward its guard, weight %.2f of the katana's, let go it "
                     "%s, on joint %u while the katana is out",
-                    next.reach, next.crouch, next.damage, next.assassinate ? "ON" : "off",
+                    next.reach, next.crouch, next.damage, next.stab,
+                    next.assassinate ? "ON" : "off",
                     next.neck, tanto::ButtonName(next.button),
                     next.attach ? ", attach (an experiment)" : "", next.grip, next.weight,
                     next.drop ? "falls" : "goes back to its sheath", next.spare);

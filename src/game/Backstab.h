@@ -70,6 +70,23 @@ inline float BackAngle(const float forward[3], const float him[3], const float j
     return std::acos(c) * 57.29578f;
 }
 
+// A direction on the flat, made one long, for the log: false (and 0, 0) when it has none.
+// Bout 237 (2026-12-08): three stabs at a brute's neck read 164, 162 and 178 degrees from his
+// back. His front is his matrix's first row (+0x150, EnemyGuard.h: it points at Jin in a fight
+// 76% of the time within 30 degrees), and the same brute "saw" Jin by it for 26 of his
+// sidesteps that bout and had him behind 3 times; the stabs were from his front. The log now
+// gives both directions, so a wrong front would show.
+inline bool FlatUnit(float x, float y, float out[2]) {
+    const float n = std::sqrt(x * x + y * y);
+    if (!std::isfinite(n) || n < 1e-6f) {
+        out[0] = out[1] = 0.0f;
+        return false;
+    }
+    out[0] = x / n;
+    out[1] = y / n;
+    return true;
+}
+
 // The back-cone gate: Jin within `cone` degrees of the middle of his back.
 inline bool InBackCone(float angle, float cone) { return std::isfinite(angle) && angle <= cone; }
 

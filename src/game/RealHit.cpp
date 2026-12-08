@@ -46,6 +46,8 @@
 #include "game/IaiGame.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
+#include "game/HitRefusals.h"
+#include "game/LegendsEnemies.h"
 #include "game/LegendsEnemiesGame.h"
 #include "game/MoreEnemies.h"
 #include "game/Mushin.h"
@@ -457,7 +459,23 @@ bool MakeHit(const Hit& hit) {
     return asked && cleaned;
 }
 
+// Every refused real hit, by reason, said once every 10 s (HitRefusals.h). The game's thread.
+hitrefusals::Tally g_refusals;
+void TallySay(uint64_t now) {
+    if (!g_refusals.Due(now)) return;
+    char text[512];
+    g_refusals.Format(text, sizeof(text));
+    Log("real hit: refused in the last %llu s (blade images, not swings): %d: %s",
+        static_cast<unsigned long long>(hitrefusals::kEveryMs / 1000), g_refusals.total(), text);
+    g_refusals.Clear(now);
+}
+void Tally(const char* why) {
+    g_refusals.Add(why);
+    TallySay(GetTickCount64());
+}
+
 void Why(const char* why, uintptr_t target, uintptr_t vtable) {
+    Tally(why);
     debugtools::SwingRefused(why, target);  // miss_mark.txt
     static ULONGLONG logged = 0;
     const ULONGLONG now = GetTickCount64();
@@ -1574,6 +1592,10 @@ float TantoDamage() {
     std::lock_guard guard(g_tantoLock);
     return g_tanto.config.damage;
 }
+float TantoStab() {
+    std::lock_guard guard(g_tantoLock);
+    return g_tanto.config.stab;
+}
 tanto::Button TantoButton() {
     std::lock_guard guard(g_tantoLock);
     return g_tanto.config.button;
@@ -1981,10 +2003,14 @@ AfterGuard SinceGuard(uintptr_t target) {
     return after;
 }
 
+// The blade that meets someone now (Meet): Swing.h BladeScale of its length, so that the tanto's
+// cuts and counters are judged for a short blade (bout 237).
+float g_bladeScale = 1.0f;
+
 // Whether the blade meeting him this fast is a hit the player meant, after both.
 bool MeantAfter(const AfterGuard& after, float speed, bool thrust, bool counter) {
-    return swing::Meant(speed, thrust, after.since, counter, after.guardFor) &&
-           swing::MayHitWhileGuarding(speed, thrust, after.guarding);
+    return swing::Meant(speed, thrust, after.since, counter, after.guardFor, g_bladeScale) &&
+           swing::MayHitWhileGuarding(speed, thrust, after.guarding, g_bladeScale);
 }
 
 // guard_break.txt: a swing that `owner`'s guard stopped wears his block points down by how
@@ -2343,19 +2369,30 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
     }
     in.neck = backstab::Distance(landed->at, neck);
     const backstab::Why why = backstab::Judge(c, in);
+    // His front and the way to Jin on the flat (Backstab.h FlatUnit), once a swing.
+    float front[2] = {}, toJin[2] = {};
+    backstab::FlatUnit(forward[0], forward[1], front);
+    backstab::FlatUnit(me[0] - him[0], me[1] - him[1], toJin);
     if (why != backstab::Why::Yes) {
         // Near misses, for the headset test: a tanto stab that was close to one.
-        static ULONGLONG told = 0;
-        if (c.on && in.tanto && why != backstab::Why::NotStab && GetTickCount64() - told >= 250) {
-            told = GetTickCount64();
+        static uint32_t told = 0;
+        if (c.on && in.tanto && why != backstab::Why::NotStab && told != g_swing.number()) {
+            told = g_swing.number();
             Log("backstab: swing %u at %llX: no, %s (Jin %.0f deg from the middle of his back, "
-                "within %.0f; the blade %.0f cm from his neck%s, within %.0f; a %s at %.0f cm/s)",
+                "within %.0f: his front %.2f %.2f, to Jin %.2f %.2f, %.0f cm; the blade %.0f cm "
+                "from his neck%s, within %.0f; a %s at %.0f cm/s)",
                 g_swing.number(), static_cast<unsigned long long>(target), backstab::WhyText(why),
-                in.backAngle, c.cone, in.neck, byJoint ? " joint" : " by height", c.reach,
-                thrust ? "thrust" : "cut", in.speed);
+                in.backAngle, c.cone, front[0], front[1], toJin[0], toJin[1],
+                std::sqrt((me[0] - him[0]) * (me[0] - him[0]) + (me[1] - him[1]) * (me[1] - him[1])),
+                in.neck, byJoint ? " joint" : " by height", c.reach, thrust ? "thrust" : "cut",
+                in.speed);
         }
         return BackstabResult::None;
     }
+    Log("backstab: swing %u at %llX: YES (Jin %.0f deg from the middle of his back: his front "
+        "%.2f %.2f, to Jin %.2f %.2f; the blade %.0f cm from his neck%s)",
+        g_swing.number(), static_cast<unsigned long long>(target), in.backAngle, front[0],
+        front[1], toJin[0], toJin[1], in.neck, byJoint ? " joint" : " by height");
     int32_t archetype = -1;
     uint32_t flags = 0;
     float most = NAN;
@@ -2490,6 +2527,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     }
     PersonSparks(target, ray, from, to);
     ReadValue(target, &vtable);
+    g_bladeScale = swing::BladeScale(backstab::Distance(hilt, tip));
     animal::Seen seen;
     const animal::Target judged = Judge(target, cls, &seen);
     if (judged == animal::Target::None) {
@@ -2525,7 +2563,19 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // enemy only by a clearly meant cut (MeantAfter, below). After a guard with the blade
     // (not a parry), a clearly meant counter-cut lands past swing::kPhysicalNoHitMs (bout 160).
     if (const swing::Guarding guarding = blockhit::GuardingFor(target);
-        swing::GuardKeepsOff(guarding, Meets(point))) {
+        swing::GuardKeepsOff(guarding, Meets(point), g_bladeScale)) {
+        static ULONGLONG told = 0;
+        if (GetTickCount64() - told >= 500) {
+            told = GetTickCount64();
+            Log("real hit: swing %u at %llX: Jin guarded %llu ms ago (%s), %s; %.0f cm/s, %.0f "
+                "needed after %llu ms",
+                g_swing.number(), static_cast<unsigned long long>(target), guarding.since,
+                swing::Name(guarding.why),
+                guarding.guardFor == swing::GuardFor::This ? "against him" : "against nobody known",
+                Meets(point), swing::GuardedTouch(g_bladeScale),
+                guarding.why == swing::GuardingWhy::Parry ? swing::kParryNoHitMs
+                                                           : swing::kPhysicalNoHitMs);
+        }
         Why(guarding.guardFor == swing::GuardFor::This ? "Jin guarded just now, against him"
                                                        : "Jin guarded just now",
             target, vtable);
@@ -2538,7 +2588,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     }
     deep /= std::fmax(1.0f, std::sqrt(length));
     const float run = isAnimal ? animal::RunCredit(riding, g_run) : g_run;
-    const swing::Judged stroke = g_swing.Judge(deep, run);
+    const swing::Judged stroke = g_swing.Judge(deep, run, g_bladeScale);
     if (stroke.stroke == swing::Stroke::None) {
         NoteRefused(deep, run);
         static ULONGLONG logged = 0;
@@ -2547,8 +2597,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             Log("real hit: none, only a %s (%.0f cm swept, %.0f by the hand, %.0f forward with "
                 "%.0f by the hand, %.0f deep; %.0f needed, running %.0f cm/s)",
                 g_swing.thrust() ? "poke" : "flick", g_swing.swept(), g_swing.hand(),
-                g_swing.travel(), g_swing.thrustHand(), deep, swing::CutNeeded(run), run);
+                g_swing.travel(), g_swing.thrustHand(), deep, swing::CutNeeded(run) * g_bladeScale,
+                run);
         }
+        Tally(g_swing.thrust() ? "only a poke" : "only a flick");
         debugtools::SwingRefused(g_swing.thrust() ? "only a poke" : "only a flick", target);
         return false;
     }
@@ -2771,8 +2823,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
                                              ? g_worldSpeed[point]
                                              : 0.0f)
                      : Meets(point);
-        const bool afterPress = swing::Meant(speed, thrust, after.since, counter, after.guardFor);
-        if (!afterPress || !swing::MayHitWhileGuarding(speed, thrust, after.guarding)) {
+        const bool afterPress =
+            swing::Meant(speed, thrust, after.since, counter, after.guardFor, g_bladeScale);
+        if (!afterPress ||
+            !swing::MayHitWhileGuarding(speed, thrust, after.guarding, g_bladeScale)) {
             static ULONGLONG logged = 0;
             if (GetTickCount64() - logged >= 250) {
                 logged = GetTickCount64();
@@ -2804,6 +2858,9 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
                     g_swing.number(), static_cast<unsigned long long>(target),
                     thrust ? "a thrust" : "a cut", speed, guardText);
             }
+            Tally(after.guarding.on() ? "not meant (Jin's guard just before)"
+                  : after.since < swing::kAfterGuardMs ? "not meant (just after LB or B)"
+                                                       : "not meant (too slow)");
             return false;
         }
         if (!counter && after.since < swing::kNoHitAfterGuardMs &&
@@ -2941,17 +2998,28 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
                 g_trackForeign);
         } else if (g_trackTanto) {
             const float was = hit.amount;
-            hit.amount = tanto::HitAmount(hit.amount, TantoDamage());
-            Log("tanto: a real hit does %.1f (the katana's %.1f, times %.2f)", hit.amount, was,
-                TantoDamage());
+            const float share = thrust ? TantoStab() : TantoDamage();
+            hit.amount = tanto::HitAmount(hit.amount, TantoDamage(), TantoStab(), thrust);
+            Log("tanto: a real hit does %.1f (the katana's %.1f, times %.2f: tanto.txt's %s)",
+                hit.amount, was, share, thrust ? "stab" : "damage");
             if (!(hit.amount > 0.0f)) {
                 Why("the tanto's damage is 0 (tanto.txt)", target, vtable);
                 return false;
             }
         }
-        // A story big battle (intro_horde.txt): its Mongols are tougher (MoreEnemies.h).
+        // A story big battle (intro_horde.txt): its Mongols are tougher (MoreEnemies.h), but
+        // not a swapped Oni: his legends_enemies.txt `hits` already do that (bout 237: both, so
+        // an OniBrute took 1/7.5 of every hit).
         if (enemies::HordeBigBattle() && !mushin::Active()) {
-            hit.amount /= enemies::kHordeTough;
+            const bool swapped = legends::Swapped(target);
+            hit.amount /= legends::StoryBattleDivisor(true, swapped, enemies::kHordeTough);
+            static ULONGLONG told = 0;
+            if (swapped && GetTickCount64() - told >= 10000) {
+                told = GetTickCount64();
+                Log("damage: %llX is a swapped Oni: not the story battle's 1/%.0f as well (his "
+                    "legends_enemies.txt hits instead)",
+                    static_cast<unsigned long long>(target), enemies::kHordeTough);
+            }
         }
         // Mushin: every real hit in the focus does `damage` times (Mushin.h FocusAmount), and
         // since bout 220 at least the strike's `damage` times the weapon's, a kill when it
@@ -7550,6 +7618,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     }
     // tanto_impale.txt (TantoImpale.h): the parry window's life, and the probe's lines.
     TantoImpaleWatch(jin, now);
+    TallySay(GetTickCount64());
     // The second hand's blade (dual_wield.txt, SetSecondBlade).
     float model2[swing::kPoints][3], world2[swing::kPoints][3];
     bool known2 = false, tanto2 = false;

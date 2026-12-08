@@ -445,6 +445,15 @@ void TestHits() {
     Check("hits: 0 is none", HitAmount(25.0f, 0.0f) == 0.0f);
     Check("hits: at most double", HitAmount(10.0f, 5.0f) == 20.0f);
     Check("hits: NAN is none", HitAmount(NAN, 0.5f) == 0.0f);
+    Check("hits: a stab does tanto.txt's stab (1.0), a cut its damage (0.5)",
+          HitAmount(18.0f, 0.5f, 1.0f, true) == 18.0f && HitAmount(18.0f, 0.5f, 1.0f, false) == 9.0f);
+    Check("hits: stab 0 is no stab", HitAmount(18.0f, 0.5f, 0.0f, true) == 0.0f);
+    Check("stab: the default", Parse(true, "").stab == kStabDefault && kStabDefault == 1.0f);
+    Check("stab: read", Parse(true, "stab 0.75").stab == 0.75f && Parse(true, "damage 0.3 stab 1.5").damage == 0.3f &&
+                            Parse(true, "damage 0.3 stab 1.5").stab == 1.5f);
+    Check("stab: out of range keeps the default", Parse(true, "stab 3").stab == kStabDefault &&
+                                                    Parse(true, "stab -1").stab == kStabDefault);
+    Check("stab: not the backstab's words", Parse(true, "backstab cut 600").stab == kStabDefault);
     Check("hits: no finishers with the tanto", !AllowsGameMove(true) && AllowsGameMove(false));
 }
 
