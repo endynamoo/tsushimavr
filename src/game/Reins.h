@@ -175,6 +175,12 @@ struct Pose {
     bool rein = false;
     float reinEnd[2][3] = {};
     float reinBit[2][3] = {};
+    // The free reins as drawn (ReinFree.h, auto_grab off): each rope, bit first, in the horse's
+    // frame. When known, only they are the reins: a press near them takes them, the bar no more.
+    static constexpr int kRopeMost = 16;
+    bool rope = false;
+    int ropePoints[2] = {0, 0};
+    float ropeLine[2][kRopeMost][3] = {};
 };
 
 // cm from `p` to the segment from `a` to `b`.
@@ -237,6 +243,21 @@ inline float Distance(const Config& c, const float hips[3], const float p[3]) {
 
 // cm from `p` to the reins: the bar, or either rein as it is seen, whichever is nearer.
 inline float ReinDistance(const Config& c, const Pose& pose, const float p[3]) {
+    if (pose.rope) {
+        float d = -1.0f;
+        for (int side = 0; side < 2; ++side) {
+            for (int i = 0; i + 1 < pose.ropePoints[side] && i + 1 < Pose::kRopeMost; ++i) {
+                const float s =
+                    SegmentDistance(p, pose.ropeLine[side][i], pose.ropeLine[side][i + 1]);
+                if (std::isfinite(s) && (d < 0.0f || s < d)) {
+                    d = s;
+                }
+            }
+        }
+        if (d >= 0.0f) {
+            return d;
+        }
+    }
     float d = Distance(c, pose.hips, p);
     if (pose.rein) {
         for (int side = 0; side < 2; ++side) {
