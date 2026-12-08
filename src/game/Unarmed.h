@@ -36,6 +36,7 @@
 #include "game/Charge.h"
 #include "game/Damage.h"
 #include "game/FistGate.h"
+#include "game/HeadKnock.h"
 #include "game/HandWeapon.h"
 #include "game/Weapon.h"
 
@@ -76,6 +77,10 @@ inline const char* HandName(int side) { return side == 0 ? "left" : "right"; }
 //                        in it no grip takes a weapon, the bow, a gadget or the reins (on)
 //   fist_form on|off     an empty hand whose trigger is squeezed takes nothing with its grip
 //                        either, so closing a fist at the hip never draws (on)
+// The head punch (HeadKnock.h, the owner 2026-12-08):
+//   head_ragdoll on|off  a punch to the head with a katana heavy attack's force knocks him down
+//                        (a boss: a heavy stagger) (on)
+//   head_knock <m>       how far it knocks a normal enemy back (0 to 10; 1.5; an elite half)
 // 0.5 since bout 229 (was 0.15, the scabbard's: 2.5 to 7 of a bandit's 120 read as nothing).
 // With the katana's plain 25: a firm punch to the body 12.5, so about 10 solid punches fell a
 // 120-health enemy (the owner: 8 to 12), a light one 7.5, a hard one 18.75.
@@ -110,6 +115,7 @@ struct Config {
     float wear = kWearDefault;          // "wear <x>": guard wear of a firm punch
     charge::Settings charge;
     handtohand::Settings gate;  // fist_gate, fist_form (FistGate.h)
+    headknock::Settings head;   // head_ragdoll, head_knock (HeadKnock.h)
 };
 
 // `exists`: the file is in the game folder; `text`, what is in it.
@@ -181,8 +187,10 @@ inline Config Parse(bool exists, const std::string& text) {
         } else if (w == "window") {
             number(i + 1, 0.3f, 30.0f, &c.charge.window);
             number(i + 2, 0.1f, 10.0f, &c.charge.decay);
-        } else if (w == "fist_gate" || w == "fist_form") {
-            bool* flag = w == "fist_gate" ? &c.gate.on : &c.gate.form;
+        } else if (w == "head_knock") {
+            number(i + 1, 0.0f, 10.0f, &c.head.knock);
+        } else if (w == "fist_gate" || w == "fist_form" || w == "head_ragdoll") {
+            bool* flag = w == "fist_gate" ? &c.gate.on : w == "fist_form" ? &c.gate.form : &c.head.on;
             if (i + 1 < count && (words[i + 1] == "on" || words[i + 1] == "off")) {
                 *flag = words[i + 1] == "on";
                 ++i;  // "off" here is the switch's, not the file's

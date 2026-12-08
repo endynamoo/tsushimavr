@@ -4,9 +4,11 @@
 //
 //   build\bin\fist_gate_selftest.exe
 
+#include <cmath>
 #include <cstdio>
 
 #include "game/FistGate.h"
+#include "game/HeadKnock.h"
 #include "game/Unarmed.h"
 
 using namespace tsv;
@@ -132,6 +134,56 @@ void TestConfig() {
     Check("config: fist_gate without a word keeps the default", bare.gate.on);
 }
 
+void TestHeadKnock() {
+    namespace k = tsv::headknock;
+    const unarmed::Config plain = unarmed::Parse(true, "");
+    const weapon::SpeedBand band = unarmed::BandOf(plain);
+    Check("head: the heavy attack's force is the katana's scale at heavy::kTwoHandSpeed",
+          std::fabs(k::HeavyScale() - damage::SpeedScale(heavy::kTwoHandSpeed)) < 1e-5f);
+    const float t = k::Threshold(band);
+    Check("head: the threshold reaches that force on the fist's band",
+          weapon::ScaleAt(band, t) >= k::HeavyScale() - 1e-4f &&
+              weapon::ScaleAt(band, t - 5.0f) < k::HeavyScale());
+    Check("head: today 2500 cm/s is the katana's firm, so the fist's firm (700)",
+          std::fabs(t - 700.0f) < 1.0f);
+    Check("head: the inverse holds over the band",
+          std::fabs(weapon::ScaleAt(band, k::SpeedFor(band, 1.3f)) - 1.3f) < 1e-3f &&
+              std::fabs(weapon::ScaleAt(band, k::SpeedFor(band, 0.8f)) - 0.8f) < 1e-3f);
+    const float head = 170.0f, body = 120.0f;
+    using R = k::Result;
+    using eliteboss::Rank;
+    Check("head: a hard punch to the head knocks a normal enemy down",
+          k::Decide(plain.head, head, 900.0f, band, Rank::Normal, false, false) == R::Knock);
+    Check("head: an elite too", k::Decide(plain.head, head, 900.0f, band, Rank::Elite, false, false) == R::Knock);
+    Check("head: a boss takes a heavy stagger",
+          k::Decide(plain.head, head, 900.0f, band, Rank::Boss, false, false) == R::Stagger);
+    Check("head: at the threshold it counts", k::Decide(plain.head, head, t, band, Rank::Normal, false, false) == R::Knock);
+    Check("head: a soft punch does not",
+          k::Decide(plain.head, head, 500.0f, band, Rank::Normal, false, false) == R::TooSoft);
+    Check("head: the body does not", k::Decide(plain.head, body, 2000.0f, band, Rank::Normal, false, false) == R::NotHead);
+    Check("head: unknown height is the body",
+          k::Decide(plain.head, NAN, 2000.0f, band, Rank::Normal, false, false) == R::NotHead);
+    Check("head: an animal does not", k::Decide(plain.head, head, 2000.0f, band, Rank::Normal, true, false) == R::Animal);
+    Check("head: a killing punch leaves him to the death ragdoll",
+          k::Decide(plain.head, head, 2000.0f, band, Rank::Normal, false, true) == R::Killed);
+    Check("head: NaN speed is too soft", k::Decide(plain.head, head, NAN, band, Rank::Normal, false, false) == R::TooSoft);
+    const unarmed::Config off = unarmed::Parse(true, "head_ragdoll off");
+    Check("head: head_ragdoll off", off.on && !off.head.on &&
+                                        k::Decide(off.head, head, 2000.0f, band, Rank::Normal, false, false) == R::Off);
+    Check("head: on by default, 1.5 m", plain.head.on && std::fabs(plain.head.knock - 1.5f) < 1e-5f);
+    const unarmed::Config far = unarmed::Parse(true, "head_knock 3");
+    Check("head: head_knock 3", std::fabs(far.head.knock - 3.0f) < 1e-5f);
+    Check("head: head_knock out of range keeps 1.5",
+          std::fabs(unarmed::Parse(true, "head_knock 20").head.knock - 1.5f) < 1e-5f);
+    Check("head: knock distances (normal, elite half, boss none)",
+          std::fabs(k::KnockDistance(plain.head, Rank::Normal) - 150.0f) < 1e-3f &&
+              std::fabs(k::KnockDistance(plain.head, Rank::Elite) - 75.0f) < 1e-3f &&
+              k::KnockDistance(plain.head, Rank::Boss) == 0.0f);
+    const unarmed::Config faster = unarmed::Parse(true, "light 400 firm 900 hard 1300");
+    Check("head: the threshold follows the fist's band (firm 900)",
+          std::fabs(k::Threshold(unarmed::BandOf(faster)) - 900.0f) < 1.0f);
+}
+
 }  // namespace
 
 int main() {
@@ -139,6 +191,7 @@ int main() {
     TestStance();
     TestSuppress();
     TestConfig();
+    TestHeadKnock();
     std::printf("fist_gate_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
