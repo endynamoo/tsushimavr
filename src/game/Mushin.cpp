@@ -25,7 +25,7 @@
 #include "game/MoveSolve.h"
 #include "game/MoveSolveGame.h"
 #include "game/RealHit.h"
-#include "game/Standoff.h"
+#include "game/ChallengeGame.h"
 #include "game/SteadyRender.h"
 #include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
@@ -790,9 +790,9 @@ void Drive(uintptr_t base, const Hands& hands) {
         ProbeResolve(jin, now);
     }
 
-    // The standoff's dash chain outlives the game's standoff: its kick is still the focus then.
-    // The ghost standoff (the game refused one) has its own kick and focus too.
-    const bool standoff = standoff::Running() || standoff::DashChainOn() || standoff::GhostOn();
+    // A challenge (ChallengeGame.h, which replaced the scripted standoff) owns the focus slot for
+    // its slow beats: no focus of Mushin's while it runs.
+    const bool standoff = challenge::Active();
 
     // Without the hands (the game has his arms: PoseJinArms), L3 keeps its last state, so the
     // hands' return makes no kick edge of a click held through it.

@@ -52,7 +52,7 @@ bool DashAim(float at[3], float* way);
 // The camera update: the ground's height under Jin for the dash (the higher of the rays at him
 // and ahead). Used for kGroundFreshMs.
 void SetDashGround(float z);
-// The standoff's dash chain (StandoffDash.h): Jin alone is pulled to `foe` fast, in real time,
+// The mod's own dash (OwnDash.h DashPull): Jin alone is pulled to `foe` fast, in real time,
 // until they meet; 0 ends it. RealHit's camera update.
 void SetDash(uintptr_t foe);
 // The combat arbiter, each camera update: a pair it follows holds Jin (a pair of ours, or the

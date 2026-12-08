@@ -417,7 +417,7 @@ inline const char* EndName(End e) {
         case End::Menu: return "a menu";
         case End::Death: return "Jin died";
         case End::Off: return "mushin.txt was removed";
-        case End::Standoff: return "a standoff (its kick is the focus there)";
+        case End::Standoff: return "a challenge (its slow beats own the focus slot)";
         case End::Cap: return "the cap";
         case End::Kicked: return "kicked off (the toggle)";
     }
@@ -431,7 +431,7 @@ inline const char* RefuseName(Refuse r) {
         case Refuse::None: return "none";
         case Refuse::Cooldown: return "still cooling down";
         case Refuse::Resolve: return "not enough Resolve";
-        case Refuse::Locked: return "locked until Jin's first standoff";
+        case Refuse::Locked: return "locked until Jin's first challenge";
     }
     return "?";
 }
@@ -448,7 +448,7 @@ struct FocusInput {
     bool cutscene = false;     // a scripted camera or a movie
     bool menu = false;         // the pause menu or the title
     bool dead = false;         // Jin has no health
-    bool standoff = false;     // the game's standoff runs (its kick is the focus there)
+    bool standoff = false;     // a challenge runs (ChallengeGame.h: its slow beats own the focus)
     bool resolveKnown = false; // Resolve can be read
     // The owner: on a new game, not before the first mission's flashback teaches the standoff.
     // Locked only after the intro battle is seen and before any standoff (CameraProbe.cpp).
@@ -599,7 +599,7 @@ enum class Owner : uint8_t { None, Standoff, Mushin };
 inline const char* OwnerName(Owner o) {
     switch (o) {
         case Owner::None: return "nobody";
-        case Owner::Standoff: return "the standoff";
+        case Owner::Standoff: return "the challenge";
         case Owner::Mushin: return kName;
     }
     return "?";

@@ -26,7 +26,7 @@ inline const wchar_t* GroupName(Group g) {
         case Group::Bow: return L"Bow";
         case Group::Gadgets: return L"Gadgets";
         case Group::Horse: return L"Horse";
-        case Group::Standoffs: return L"Standoffs";
+        case Group::Standoffs: return L"Challenge";
         case Group::Comfort: return L"Comfort";
         case Group::Menus: return L"Menus";
         default: return L"";
@@ -198,13 +198,11 @@ inline constexpr Control kControls[] = {
      Hand::Right, Part::Grip, Spot::None, Motion::Swing, L"arrow_deflect.txt", Status::Tested, Default::On, L"deflect-arrows.gif"},
     {Group::Defence, L"Dodge, roll", L"B button", L"B",
      Hand::Right, Part::B, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"dodge-roll.gif"},
-    // --- Standoffs ---------------------------------------------------------------------------
-    {Group::Standoffs, L"Start standoff", L"Grip scabbard, left thumb rest", L"D-pad up",
-     Hand::Left, Part::ThumbRest, Spot::LeftHip, Motion::None, L"standoffs.txt", Status::Changing, Default::On, L"start-standoff.gif"},
-    {Group::Standoffs, L"Wait", L"Right hand still on the hilt", L"Hold Y",
-     Hand::Right, Part::Grip, Spot::Hilt, Motion::Still, L"standoffs.txt", Status::Changing, Default::On, L"wait.gif"},
-    {Group::Standoffs, L"Strike", L"Draw-cut as he attacks", L"Release Y",
-     Hand::Right, Part::Grip, Spot::Hilt, Motion::Pull, L"standoffs.txt", Status::Changing, Default::On, L"strike.gif"},
+    // --- The challenge (it replaced the scripted standoff, 2026-12-08: docs/CHALLENGE.md) ------
+    {Group::Standoffs, L"Start challenge", L"Grip scabbard, left thumb rest", L"None",
+     Hand::Left, Part::ThumbRest, Spot::LeftHip, Motion::None, L"challenge.txt", Status::Changing, Default::On, L"start-standoff.gif"},
+    {Group::Standoffs, L"Flash", L"Any draw or pull, foe ahead", L"None",
+     Hand::Either, Part::Grip, Spot::None, Motion::Pull, L"challenge.txt", Status::Changing, Default::On, nullptr},
     // --- Horse -------------------------------------------------------------------------------
     {Group::Horse, L"Call horse", L"Thumb rest, hand at mouth", L"D-pad left",
      Hand::Either, Part::ThumbRest, Spot::Mouth, Motion::None, nullptr, Status::Tested, Default::On, L"call-horse.gif"},

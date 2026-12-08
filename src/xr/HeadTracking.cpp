@@ -66,7 +66,6 @@
 #include "game/HandInteractGame.h"
 #include "game/ReinMount.h"
 #include "game/Reins.h"
-#include "game/Standoff.h"
 #include "game/StandoffProbe.h"
 #include "game/TitleBackgroundGame.h"
 #include "game/SeamlessBootGame.h"
@@ -2993,7 +2992,6 @@ vrmenu::Busy VrMenuBusy() {
         const uint64_t rein = g_reinHeldTick[side].load(std::memory_order_relaxed);
         busy.reins = busy.reins || (rein != 0 && now - rein <= 300);
     }
-    busy.standoff = standoff::KeepView() || standoff::FreezeDraw();
     float fill = 0.0f, alpha = 0.0f;
     bool skipping = false;
     busy.skip = cutsceneskip::Ring(&fill, &alpha, &skipping) || cutsceneskip::Skipping();

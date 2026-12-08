@@ -68,7 +68,7 @@ add_library(tsushimavr SHARED
     src/game/LegendsEnemiesGame.cpp
     src/game/SmokeAtPointGame.cpp
     src/game/SyncStereoGame.cpp
-    src/game/Standoff.cpp
+    src/game/ChallengeGame.cpp
     src/game/MoreAttackers.cpp
     src/game/WaveTrace.cpp
     src/game/MoreEnemies.cpp
@@ -1083,12 +1083,12 @@ set_target_properties(enemy_sidestep_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
-# Offline checks for standoffs in VR, the pure part (header only). Run:
-#   build\bin\standoff_input_selftest.exe
-add_executable(standoff_input_selftest tests/standoff_input_selftest.cpp)
-target_include_directories(standoff_input_selftest PRIVATE src)
-target_compile_options(standoff_input_selftest PRIVATE /permissive- /utf-8 /W3)
-set_target_properties(standoff_input_selftest PROPERTIES
+# Offline checks for the challenge, which replaced the scripted standoff (header only). Run:
+#   build\bin\challenge_selftest.exe
+add_executable(challenge_selftest tests/challenge_selftest.cpp)
+target_include_directories(challenge_selftest PRIVATE src)
+target_compile_options(challenge_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(challenge_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

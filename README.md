@@ -121,9 +121,9 @@ anything that does not work for you.
   hilt with the right, then tap the right stick click: for 12 s (or until you sheathe) every hit
   you land heals Jin by a quarter of its damage, for 1 Resolve; the Legends Samurai's vampire
   sword fire on the blade and round Jin once its effects are found (`chi_homura.txt probe`)
-- ✅ Standoffs started by hand: a thumb on the thumb rest with the hilt held, the game's
-  standoff, or the mod's own where the game would refuse one
-- 🟡 The standoff's kick, the slow draw-cut and the chain of dash strikes after it
+- 🟡 The challenge (new, untested; it replaced the scripted standoff): a thumb on the thumb rest
+  with the scabbard held sends the enemies in front at Jin; then any draw or pull is an Iai
+  Flash, each cut that lands slows time, and the cuts chain (docs/CHALLENGE.md)
 - 🟡 Swatting arrows away with the blade
 - 🟡 Enemies who guard against real swings (some classes deflect, most don't yet), and now
   play the game's own blocked reaction when they do (never taking Jin's body)
@@ -240,9 +240,8 @@ What we know is rough in the alpha. If you hit something not on this list, pleas
   animation.
 - ~~**Seeing inside Jin's body when looking down**~~ **Fixed:** the camera is now a fixed anchor on his upper body with a small bubble for your head, his body follows your head every frame (strict room scale, as in Cyberpunk 2077's VR port), and the eye never sinks below 18 cm over his neck.
 - **The view can shake** in some places.
-- **Standoffs:** the start works; the kick and its timing are rough, and a standoff can be
-  lost without a clear cue. New, not tested yet: the draw-cut and the chain are your own dash
-  and hit, with no game animation.
+- **Standoffs:** the scripted standoff is gone (2026-12-08); the challenge replaces it and is
+  not tested yet.
 - **Young Jin in the flashback has no body:** you see through his eyes, and the game's
   buttons play the sparring.
 - **Sneaking:** enemies may still spot you sooner than you expect.
@@ -372,7 +371,7 @@ Physical combat is unfinished: see the [current status](docs/STATUS.md).
 | Triggers | LT, RT |
 | Right grip | Hold it to draw and keep hold of the katana. Let go to drop, throw or put it away. Near a dropped katana, pulls it to your hand. Otherwise RB |
 | Left grip | Hold the scabbard, or pull a dropped one to your hand. Otherwise LB |
-| A thumb on the thumb rest, the hilt held | Start a standoff |
+| A thumb on the thumb rest, the scabbard held | Start a challenge |
 | Hold A for 2 s in a cutscene | Fast-forward it (B stops) |
 | RT near your horse | Mount |
 | D-pad left, or a thumb on a thumb rest with the hand at your mouth | Call the horse |
