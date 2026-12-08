@@ -45,6 +45,7 @@
 #include "render/GadgetMeshData.h"
 #include "render/MainDepth.h"
 #include "render/PoseTrace.h"
+#include "render/UpscaleGame.h"
 #include "game/GhostClones.h"
 #include "game/GrassDetail.h"
 #include "game/FoliageLayers.h"
@@ -23735,6 +23736,9 @@ void Start(const std::wstring& moduleDir) {
     // Optional (SyncStereo.h): native stereo's probe and second render, only with a word in
     // native_stereo.txt at start; every place checked by its bytes first.
     syncstereo::Install(reinterpret_cast<uintptr_t>(base), g_dir);
+    // upscale.txt (render/UpscaleGame.h, docs/UPSCALE.md): with `fsr`, a watch on the game's
+    // FidelityFX calls through its import table (logs only; nothing is changed in them).
+    upscale::Install(reinterpret_cast<uintptr_t>(base), g_dir);
     // Optional (ViewNear.h): the near plane of the mod's views.
     if (std::memcmp(base + viewnear::kSetNearOffset, viewnear::kSetNearBytes,
                     sizeof(viewnear::kSetNearBytes)) == 0) {

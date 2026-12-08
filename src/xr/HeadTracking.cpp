@@ -87,6 +87,7 @@
 #include "render/ShaderSet.h"
 #include "render/Sparks.h"
 #include "render/TitleGrade.h"
+#include "render/UpscaleGame.h"
 #include "render/Vignette.h"
 #include "platform/CrashFormat.h"
 #include "platform/CrashGuard.h"
@@ -605,6 +606,7 @@ void RotateVector(const float q[4], const float v[3], float out[3]) {
 ID3D12RootSignature* g_rootSignature = nullptr;
 ID3D12PipelineState* g_blitPso = nullptr;       // shaders/xr_blit.hlsl
 ID3D12PipelineState* g_blitDebugPso = nullptr;  // xr_blit_debug.hlsl, with debug_overlay.txt
+ID3D12PipelineState* g_blitSharpPso = nullptr;  // xr_blit_sharp.hlsl, with upscale.txt's sharpening
 ID3D12DescriptorHeap* g_srvHeap = nullptr;
 UINT g_srvSize = 0;
 
@@ -4831,6 +4833,7 @@ struct PipelineMaker {
     bool debugTried = false;
     int nextOverlay = 0;  // into kOverlays; its size when all were tried
     bool vignetteTried = false;  // made after them, and only once a comfort file asks for it
+    bool sharpenTried = false;   // the same, once upscale.txt asks for sharpening
     bool titleGradeTried = false;  // right after the blit, when the Legends red is wanted
     uint64_t gameShownAt = 0;
     uint64_t lastMadeAt = 0;
@@ -5126,6 +5129,16 @@ void MakePipelines() {
         return;
     }
     if (g_maker.nextOverlay >= kOverlayCount) {
+        // The sharpened blit (upscale.txt, docs/UPSCALE.md), after all of the others, or at once
+        // when the file asks for it later; no_sharpen_pipeline.txt leaves it out.
+        if (!g_maker.sharpenTried && upscale::Current().sharpen > 0.0f && !g_maker.named &&
+            now - g_maker.lastMadeAt >= kOverlaysApartMs) {
+            g_maker.sharpenTried = true;
+            if (crash::PipelineAllowed("sharpen")) {
+                MakeNamed("sharpen", [] { return CreateBlitPso("xr_blit_sharp", &g_blitSharpPso); });
+            }
+            return;
+        }
         // The comfort vignette, after all of the others, 3 s after the last one (or at once
         // when a comfort file asks for it later); no_vignette_pipeline.txt leaves it out.
         if (!g_maker.vignetteTried && VignetteWanted() && !g_maker.named &&
@@ -6501,6 +6514,12 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     g_gameImageDrawn = g_gameImageDrawn || haveGame;
     // The debug lines have a blit of their own (debug_overlay.txt, made when first asked for).
     ID3D12PipelineState* const blit = DebugOverlay() && g_blitDebugPso ? g_blitDebugPso : g_blitPso;
+    // upscale.txt's sharpening (render/Upscale.h): the game's image through RCAS, each eye's on
+    // its own (no history), in place of the plain blit. Not with the debug lines (their b2).
+    upscale::Poll();
+    const float sharpen = upscale::Current().sharpen;
+    ID3D12PipelineState* const sharpBlit =
+        sharpen > 0.0f && blit == g_blitPso && g_blitSharpPso ? g_blitSharpPso : nullptr;
     const bool stereo = ShowingPair();
     const bool panel = PanelMode() && haveGame;
     const float uiShare = WorldUiShare();  // the game's UI in the eyes, out of a fight
@@ -6577,9 +6596,15 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
             g_list->SetDescriptorHeaps(1, heaps);
             g_list->SetGraphicsRootDescriptorTable(0, srv);
-            g_list->SetPipelineState(blit);
+            g_list->SetPipelineState(sharpBlit && !reproject ? sharpBlit : blit);
             g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             SetOverlayConstants(overlayView, false);
+            if (sharpBlit && !reproject) {
+                const capture::Frame& shownFrame = g_frames[stereo ? eye : 1];
+                const upscale::SharpConstants sharp =
+                    upscale::Constants(sharpen, shownFrame.width, shownFrame.height);
+                g_list->SetGraphicsRoot32BitConstants(2, 16, sharp.values, 0);
+            }
             if (!reproject) {
                 g_list->DrawInstanced(3, 1, 0, 0);
             }

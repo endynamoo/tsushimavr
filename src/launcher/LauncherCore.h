@@ -103,6 +103,20 @@ inline const std::vector<Choice>& FoliageChoices() {
     return all;
 }
 
+// upscale.txt (render/Upscale.h, docs/UPSCALE.md): a sharper picture. Off by default; not
+// headset-tested yet. "The game's FSR" needs FSR (native AA or the upscaler) in the game's
+// graphics; on a Radeon RX 9000 with AMD Software's FSR switch on, that FSR is FSR 4.
+inline const std::vector<Choice>& UpscaleChoices() {
+    static const std::vector<Choice> all = {
+        {L"Off", nullptr},
+        {L"Sharpen, light", "sharpen 0.3\n"},
+        {L"Sharpen, medium", "sharpen 0.6\n"},
+        {L"Sharpen, strong", "sharpen 1\n"},
+        {L"The game's FSR (FSR 4 on a Radeon RX 9000), checked in the log, sharpened lightly", "fsr sharpen 0.3\n"},
+    };
+    return all;
+}
+
 inline const std::vector<Choice>& VignetteChoices() {
     static const std::vector<Choice> all = {
         {L"Off", nullptr},
@@ -572,6 +586,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"cutscene_arms.txt", Kind::Numbers, L"Your arms in cutscenes from Jin's eyes (share of his calm arms, 0 is off)", 1, {0.5f}, {0.0f}, {1.0f}, Rule::None, false, false},
         {Tab::Picture, L"shadow_distance.txt", Kind::Numbers, L"Sun shadow distance (times the game's own)", 1, {2.0f}, {0.5f}, {4.0f}, Rule::None, false, false},
         {Tab::Picture, L"grass_detail.txt", Kind::Numbers, L"Detailed grass distance (times the game's own)", 1, {4.0f}, {1.0f}, {4.0f}, Rule::None, false, false},
+        {Tab::Picture, L"upscale.txt", Kind::Choice, L"Sharpness: each eye's image sharpened (RCAS), or the game's FSR / FSR 4", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &UpscaleChoices()},
         {Tab::Picture, L"foliage.txt", Kind::Choice, L"Grass and flower distances in the headset", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FoliageChoices()},
         // On in the tested settings (docs/STEADY-RENDER.md); not headset-tested yet. Its text:
         // the shadow and grass caps in big story battles. no_steady_render.txt turns it off.
