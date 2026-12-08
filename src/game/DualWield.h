@@ -34,6 +34,7 @@
 //   - Which blade is the one the full real-hit path follows (FirstBlade), and who may take
 //     what (Holds, MayTake): each thing in one hand at most, each hand one thing.
 
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -64,6 +65,12 @@ namespace tsv::dualwield {
 //   catch <cm>        a free hand whose grip is down catches a blade in the air whose handle
 //                     comes this near its wrist (10 to 40; 25)
 //   catch_time <s>    for this long after it was let go (0.3 to 3; 1.5)
+//   left_roll <deg>   turns a blade in the LEFT hand about its own handle (-180 to 180; 90).
+//                     The left hand's frame is the game's two-hand left grip, which sits about a
+//                     quarter turn from the right hand's solo grip (owner, bout 230, 2026-12-08:
+//                     "the left hand needs to have the same katana angle orientation as the
+//                     right hand ... about 90 degrees apart"). -90 turns the other way; 0 is the
+//                     old frame.
 // The words of the wrist-roll flip (noflip, flip_angle, flip_time, flip_still, flip_rest) are
 // read and do nothing: there is no flip any more (the owner, 2026-12-06).
 struct Config {
@@ -76,7 +83,25 @@ struct Config {
     float pass = 12.0f;        // cm
     float catchReach = 25.0f;  // cm
     float catchTime = 1.5f;    // s
+    float leftRoll = 90.0f;    // degrees, about the handle (GripFrame's +Z)
 };
+
+// left_roll as read last (dual_wield.txt), for GripFrame and HandOnFrame. Set by the reader.
+inline std::atomic<float> g_leftRoll{90.0f};
+
+// Turns `m`'s X and Y rows about its own Z row (the handle) by `degrees`; Z and the place stay.
+inline void RollAboutZ(float m[16], float degrees) {
+    if (!std::isfinite(degrees) || degrees == 0.0f) {
+        return;
+    }
+    const float r = degrees * 0.017453292f;
+    const float c = std::cos(r), s = std::sin(r);
+    for (int i = 0; i < 3; ++i) {
+        const float x = m[i], y = m[4 + i];
+        m[i] = c * x + s * y;
+        m[4 + i] = -s * x + c * y;
+    }
+}
 
 inline Config Parse(bool exists, const std::string& text) {
     Config c;
@@ -125,6 +150,8 @@ inline Config Parse(bool exists, const std::string& text) {
             number(i + 1, 10.0f, 40.0f, &c.catchReach);
         } else if (w == "catch_time") {
             number(i + 1, 0.3f, 3.0f, &c.catchTime);
+        } else if (w == "left_roll") {
+            number(i + 1, -180.0f, 180.0f, &c.leftRoll);
         }
     }
     return c;
@@ -143,9 +170,9 @@ inline void Describe(const Config& c, char* out, size_t size) {
     } else {
         std::snprintf(toss, sizeof(toss), "no toss");
     }
-    std::snprintf(out, size, "ON (%s; %s; %s; no flip while held)%s",
+    std::snprintf(out, size, "ON (%s; %s; %s; the left hand's blade turned %.0f deg; no flip while held)%s",
                   c.gripChoice ? "the grip by the hand's way at the take" : "each hand's own grip",
-                  c.left ? "blades in the left hand too" : "no blade in the left hand", toss,
+                  c.left ? "blades in the left hand too" : "no blade in the left hand", toss, c.leftRoll,
                   c.exists ? "" : " (no dual_wield.txt: the defaults)");
 }
 
@@ -230,8 +257,12 @@ inline bool GripFrame(int side, const float hand[16], float slide, float out[16]
     const float s = std::fmax(hilt::kLowest, std::fmin(0.0f, slide));
     nativearms::HandTarget grip{};
     float joint[16];
-    return hilt::LeftGrip(kIdentity, LeftAloneSlide(s), 0.0f, &grip) &&
-           HandJoint(0, grip, joint) && nativesword::Carry(kIdentity, joint, hand, out);
+    if (!(hilt::LeftGrip(kIdentity, LeftAloneSlide(s), 0.0f, &grip) &&
+          HandJoint(0, grip, joint) && nativesword::Carry(kIdentity, joint, hand, out))) {
+        return false;
+    }
+    RollAboutZ(out, g_leftRoll.load(std::memory_order_relaxed));
+    return true;
 }
 
 // The hand on a blade's grip frame (the inverse of GripFrame): where the hand of `side` goes
@@ -242,7 +273,12 @@ inline bool HandOnFrame(int side, const float frame[16], float slide,
         return hilt::Grip(frame, slide, out);
     }
     const float s = std::fmax(hilt::kLowest, std::fmin(0.0f, std::isfinite(slide) ? slide : 0.0f));
-    return hilt::LeftGrip(frame, LeftAloneSlide(s), 0.0f, out);
+    float unrolled[16];
+    for (int i = 0; i < 16; ++i) {
+        unrolled[i] = frame[i];
+    }
+    RollAboutZ(unrolled, -g_leftRoll.load(std::memory_order_relaxed));
+    return hilt::LeftGrip(unrolled, LeftAloneSlide(s), 0.0f, out);
 }
 
 // --- What each hand holds -------------------------------------------------------------------

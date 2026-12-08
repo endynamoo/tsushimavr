@@ -21244,13 +21244,14 @@ void ControlThread() {
                 if (!dualSaid || was.on != d.on || was.gripChoice != d.gripChoice ||
                     was.left != d.left || was.toss != d.toss || was.gripAxis != d.gripAxis ||
                     was.pass != d.pass || was.catchReach != d.catchReach ||
-                    was.catchTime != d.catchTime) {
+                    was.catchTime != d.catchTime || was.leftRoll != d.leftRoll) {
                     char text[320];
                     dualwield::Describe(d, text, sizeof(text));
                     Log("dual: dual_wield.txt %s", text);
                     dualSaid = true;
                 }
                 g_dualConfig = d;
+                dualwield::g_leftRoll.store(d.on ? d.leftRoll : 0.0f, std::memory_order_relaxed);
             }
             {
                 // grab_prefer.txt: the grabs' weights (GrabChoice.h), a development knob.
