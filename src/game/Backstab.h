@@ -17,11 +17,10 @@
 //      type-5 thing's stealth kill by key, reason 123, as Mushin's dive is asked), with the
 //      game's stealth check told to skip its awareness test for him alone, for that ask alone
 //      (FakeAttack.cpp AllowStealthKill). The game plays its paired kill if it agrees;
-//   2. the game refuses: a normal enemy dies by the mod's killing hit (his health and one more,
-//      through his guard); an elite takes the HEAVY backstab: `heavy` of his most health and a
-//      stagger (the blocked-tag hit), once every kHeavyQuietMs on him;
-//   3. a boss is never asked (no one-stab boss kill; HAND-TO-HAND H4's rule, EliteBoss.h): the
-//      heavy backstab.
+//   2. the game refuses: he dies by the mod's killing hit (his health and one more, through his
+//      guard), whatever his rank.
+//   3. bosses too. The owner, 2026-12-08: "Backstabs work if you can get them on a boss. We'll
+//      just make the boss a beast." (The HEAVY backstab below is kept but no longer chosen.)
 // The neck is his own joint where his rig names Jin's neck joint (DismemberGame.cpp NeckPoint),
 // else kNeckAbove over his feet. No game or Windows code here (backstab_selftest).
 
@@ -147,8 +146,8 @@ inline const char* RankName(Rank r) {
     return r == Rank::Boss ? "boss" : r == Rank::Elite ? "elite" : "normal";
 }
 
-// Whether the game's paired kill is asked at all: never for a boss.
-inline bool AskPairedKill(Rank r) { return r != Rank::Boss; }
+// Whether the game's paired kill is asked at all: of everyone, bosses too (2026-12-08).
+inline bool AskPairedKill(Rank) { return true; }
 
 enum class Outcome : uint8_t {
     PairedKill,   // the game said yes: its assassination plays
@@ -169,10 +168,9 @@ inline const char* OutcomeText(Outcome o) {
 
 // `gameYes`: the game agreed to its assassination (false when not asked). `quiet`: a heavy
 // backstab on him is allowed now (HeavyQuiet).
-inline Outcome Decide(Rank r, bool gameYes, bool quiet) {
+inline Outcome Decide(Rank r, bool gameYes, bool /*quiet*/) {
     if (gameYes && AskPairedKill(r)) return Outcome::PairedKill;
-    if (r == Rank::Normal) return Outcome::KillingHit;
-    return quiet ? Outcome::Heavy : Outcome::Plain;
+    return Outcome::KillingHit;  // any rank: a backstab that lands kills (2026-12-08)
 }
 
 // The killing hit: his health and one more, never less than the stab's own.

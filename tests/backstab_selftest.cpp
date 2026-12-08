@@ -177,17 +177,17 @@ void TestJudge() {
 void TestOutcome() {
     Check("outcome: a normal enemy is asked", AskPairedKill(Rank::Normal));
     Check("outcome: an elite is asked", AskPairedKill(Rank::Elite));
-    Check("outcome: a boss is never asked", !AskPairedKill(Rank::Boss));
+    Check("outcome: a boss is asked too", AskPairedKill(Rank::Boss));
     Check("outcome: yes is the paired kill", Decide(Rank::Normal, true, true) == Outcome::PairedKill);
     Check("outcome: an elite's yes is the paired kill", Decide(Rank::Elite, true, true) == Outcome::PairedKill);
-    Check("outcome: a boss's yes is ignored", Decide(Rank::Boss, true, true) == Outcome::Heavy);
+    Check("outcome: a boss's yes is the paired kill", Decide(Rank::Boss, true, true) == Outcome::PairedKill);
     Check("outcome: a normal enemy refused: the killing hit",
           Decide(Rank::Normal, false, true) == Outcome::KillingHit);
     Check("outcome: the killing hit has no quiet time",
           Decide(Rank::Normal, false, false) == Outcome::KillingHit);
-    Check("outcome: an elite refused: heavy", Decide(Rank::Elite, false, true) == Outcome::Heavy);
-    Check("outcome: an elite, heavy just now: plain", Decide(Rank::Elite, false, false) == Outcome::Plain);
-    Check("outcome: a boss: heavy", Decide(Rank::Boss, false, true) == Outcome::Heavy);
+    Check("outcome: an elite refused: the killing hit", Decide(Rank::Elite, false, true) == Outcome::KillingHit);
+    Check("outcome: an elite, no quiet time: still the killing hit", Decide(Rank::Elite, false, false) == Outcome::KillingHit);
+    Check("outcome: a boss refused: the killing hit", Decide(Rank::Boss, false, true) == Outcome::KillingHit);
     Check("outcome: the killing hit kills", KillAmount(3.0f, 146.8f) > 146.8f);
     Check("outcome: the killing hit is never less than the stab", KillAmount(50.0f, 10.0f) == 50.0f);
     Check("outcome: heavy is a share of his most health", Near(HeavyAmount(3.0f, 200.0f, 0.4f), 80.0f));

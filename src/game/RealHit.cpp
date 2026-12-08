@@ -2373,7 +2373,7 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
                   g_swing.number(), thrust ? "thrust" : "short cut", in.speed, in.backAngle,
                   in.neck, byJoint ? "his joint " : "by height", byJoint ? joint : 0);
     const bool aware = FoughtLately(target) || debugtools::InFight(target);
-    // The game's paired kill, asked first (never of a boss).
+    // The game's paired kill, asked first (of everyone, bosses too).
     bool asked = false;
     uint64_t yesKey = 0;
     const char* askWhy = nullptr;
@@ -2460,7 +2460,7 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
         "stab alone %.1f)",
         static_cast<unsigned long long>(target), backstab::RankName(rank), animal::Name(archetype),
         aware ? "AWARE of Jin" : "unaware", most, where, backstab::OutcomeText(fallback),
-        rank == backstab::Rank::Boss ? " (a boss: no paired kill is asked)" : "", own.amount,
+        rank == backstab::Rank::Boss ? " (a boss)" : "", own.amount,
         before, hit->amount);
     *hit = own;
     landed->amount = own.amount;
