@@ -4,6 +4,7 @@
 #include "game/DodgeCounter.h"
 #include "game/GameMove.h"
 #include "game/JinState.h"
+#include "game/ParryKick.h"
 
 // Real swings of the drawn katana hit enemies, through the game's own damage system. It
 // works out the damage, the block and the reaction. See "Real hits" in RE-NOTES.md.
@@ -176,6 +177,7 @@ struct FistFeed {
     bool mayParry[2] = {};          // its hand is empty
     float forearm[2][2][3] = {};    // [side][the elbow's end, past the wrist]
     float root[3] = {};             // Jin's root: the fists' and arms' speed is against it
+    float forward[3] = {};          // his torso's forward (1 long), in the world
     bool katanaDrawn = false;       // the katana is in a hand
     // The charged punch (Charge.h, hand-to-hand H4): the charge is at MAX, so the right fist's
     // next punch that lands kills a normal enemy (an elite or a boss takes a strong hit) and
@@ -184,6 +186,9 @@ struct FistFeed {
     uint32_t chargeId = 0;
 };
 void SetFists(const FistFeed& feed);
+// parry_kick.txt (ParryKick.h): a perfect arm parry, then an arm swing, kicks the parried
+// attacker. The control thread.
+void SetParryKick(const parrykick::Settings& settings);
 // Any thread: how many charges a punch has spent (one per charge, however many it launched).
 // The pose job's charge (CameraProbe.cpp) is spent when this changes.
 uint32_t ChargedPunches();

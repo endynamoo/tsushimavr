@@ -361,6 +361,20 @@ struct LastGuard {
     float health = 0.0f;
 };
 LastGuard g_lastGuard;
+// The last perfect arm parry (LastArmPerfect, the parry kick).
+std::mutex g_armPerfectLock;
+ArmPerfect g_armPerfect;
+void NoteArmPerfect(uintptr_t owner, int arm, bool byMod, float swing) {
+    std::lock_guard lock(g_armPerfectLock);
+    const uint32_t number = g_armPerfect.number + 1;
+    g_armPerfect = ArmPerfect{};
+    g_armPerfect.number = number == 0 ? 1 : number;
+    g_armPerfect.owner = owner;
+    g_armPerfect.arm = arm;
+    g_armPerfect.tick = GetTickCount64();
+    g_armPerfect.byMod = byMod;
+    g_armPerfect.swing = swing;
+}
 struct LastUnmet {
     double at = -1.0;
     uintptr_t owner = 0;
@@ -1021,6 +1035,7 @@ void PressArm(Weapon* weapon, uintptr_t owner, double now) {
     }
     if (guard == blade::Guard::Perfect) {
         g_perfectTick.store(GetTickCount64(), std::memory_order_relaxed);
+        NoteArmPerfect(owner, side, false, swing);
     }
     {
         std::lock_guard lock(g_guardFoesLock);
@@ -1251,6 +1266,9 @@ bool Meets(uintptr_t request) {
                           held ? blade::Name(guard) : "none in the hand", held ? at.distance : -1.0f);
             LogArm(side, armGuard, owner, armAt, armSwing, how);
             NoteGuard(weapon, owner, armGuard, true, now);
+            if (armGuard == blade::Guard::Perfect) {
+                NoteArmPerfect(owner, side, true, armSwing);
+            }
             weapon->cover.Set(now);
             weapon->metId = id;  // the rest of it stays the mod's (MetHolds)
             weapon->metAt = now;
@@ -1475,6 +1493,15 @@ void WindowChanged(uintptr_t weapon, bool open) {
 void NoteSwordLeft(const char* why) {
     g_swordLeftWhy.store(why ? why : "the sword left his hand", std::memory_order_relaxed);
     g_swordLeftTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+bool LastArmPerfect(ArmPerfect* out) {
+    std::lock_guard lock(g_armPerfectLock);
+    if (g_armPerfect.number == 0) {
+        return false;
+    }
+    *out = g_armPerfect;
+    return true;
 }
 
 bool Last(Met* met, float* age) {

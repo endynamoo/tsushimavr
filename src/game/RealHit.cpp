@@ -1557,6 +1557,13 @@ FistFeed g_fists;
 uint64_t g_fistTick = 0;
 double g_fistTime = 0.0;
 uint32_t g_fistNumber = 0;
+// The parry kick (ParryKick.h, parry_kick.txt, SetParryKick): its settings, and the man it just
+// kicked, whom the swing's own punch then leaves alone (once: the kick is the swing's hit).
+std::mutex g_parryKickLock;
+parrykick::Settings g_parryKick;
+std::atomic<uintptr_t> g_kickedFoe{0};
+std::atomic<uint64_t> g_kickedTick{0};
+constexpr uint64_t kKickedNoPunchMs = 400;
 float TantoDamage() {
     std::lock_guard guard(g_tantoLock);
     return g_tanto.config.damage;
@@ -5044,6 +5051,11 @@ std::atomic<uint32_t> g_chargedPunches{0};
 
 uint32_t ChargedPunches() { return g_chargedPunches.load(std::memory_order_relaxed); }
 
+void SetParryKick(const parrykick::Settings& settings) {
+    std::lock_guard lock(g_parryKickLock);
+    g_parryKick = settings;
+}
+
 void SetFists(const FistFeed& feed) {
     LARGE_INTEGER time{}, frequency{};
     QueryPerformanceCounter(&time);
@@ -5362,6 +5374,12 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         }
         return false;
     }
+    // The swing that kicked him (the parry kick) is no punch on him too, and spends no charge.
+    if (target == g_kickedFoe.load(std::memory_order_relaxed) &&
+        GetTickCount64() - g_kickedTick.load(std::memory_order_relaxed) < kKickedNoPunchMs) {
+        swing->Hit(target);
+        return false;
+    }
     float feet[3] = {};
     const float height = ReadValue(target + 0x180, &feet) ? ray.at[2] - feet[2] : NAN;
     const float plain = hit.amount;
@@ -5526,6 +5544,247 @@ void LaunchWalls(uintptr_t ignore) {
         }
         groundray::PostBlade(ask);
     }
+}
+
+// The parry kick (ParryKick.h, parry_kick.txt; captures/H2H-PARRY-KICK-RESEARCH-2026-12-07.md
+// P0 and P1). Each new pose feed: a perfect arm parry (blockhit::LastArmPerfect) arms it; the
+// fastest forearm's wrist end against Jin's root is the swing; the parried attacker is the only
+// target. `probe` logs only (and with `ask`, asks the game's kick by key at him, K2); otherwise
+// the mod's kick: the hand weapon's hardest strike x damage through his guard, his own Stun or
+// guard-break reaction (or a stagger for a boss), and the charged punch's launch.
+void ParryKickUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
+    static parrykick::Machine machine;
+    static float last[2][3] = {};
+    static bool lastKnown[2] = {};
+    static float lastRoot[3] = {};
+    static double lastTime = 0.0;
+    static uint32_t lastNumber = 0;
+    static parrykick::Why lastWhy = parrykick::Why::Idle;
+    static uint32_t whyParry = 0;
+    static float bestSwing = 0.0f;
+    // `ask` (K2): what happened 0.5 s after the game's kick was asked.
+    static uintptr_t askedAt = 0;
+    static uint64_t askedTick = 0, askedMove = 0;
+    static bool askedDrawn = false;
+    parrykick::Settings s;
+    {
+        std::lock_guard lock(g_parryKickLock);
+        s = g_parryKick;
+    }
+    FistFeed feed;
+    bool fresh = false;
+    double time = 0.0;
+    uint32_t number = 0;
+    {
+        std::lock_guard guard(g_fistLock);
+        feed = g_fists;
+        fresh = g_fistTick != 0 && GetTickCount64() - g_fistTick <= 100;
+        time = g_fistTime;
+        number = g_fistNumber;
+    }
+    const uint64_t now = GetTickCount64();
+    if (askedTick && now - askedTick >= 500) {
+        const uintptr_t katana = jin ? FindKatana(jin) : 0;
+        const uint64_t move = katana ? KatanaMoveKey(katana) : 0;
+        Log("parry kick (probe K2): 0.5 s after the ask at %llX: the katana's move %016llX (was "
+            "%016llX: %s), the katana %s (was %s)",
+            static_cast<unsigned long long>(askedAt), static_cast<unsigned long long>(move),
+            static_cast<unsigned long long>(askedMove), move != askedMove ? "CHANGED" : "the same",
+            feed.katanaDrawn ? "IN A HAND" : "stored", askedDrawn ? "in a hand" : "stored");
+        askedTick = 0;
+    }
+    if (s.mode == parrykick::Mode::Off || !jin || !fresh || !unarmed::Guards(feed.config)) {
+        machine.Clear();
+        lastKnown[0] = lastKnown[1] = false;
+        lastNumber = number;
+        return;
+    }
+    blockhit::ArmPerfect p;
+    if (blockhit::LastArmPerfect(&p)) {
+        parrykick::Parry parry;
+        parry.number = p.number;
+        parry.owner = p.owner;
+        parry.arm = p.arm;
+        parry.atMs = p.tick;
+        parry.byMod = p.byMod;
+        if (machine.Arm(parry, now, s)) {
+            whyParry = p.number;
+            lastWhy = parrykick::Why::Waiting;
+            bestSwing = 0.0f;
+            if (s.mode == parrykick::Mode::Kick) {
+                xr::PunchPulse(p.arm == 0 ? 0 : 1, 0.5f);  // ready (the probe only logs)
+            }
+            Log("parry kick: ARMED by a perfect %s arm parry of %llX (%s, the arm's swing %.0f "
+                "cm/s): a swing of %.0f cm/s within %u ms kicks him%s",
+                unarmed::HandName(p.arm == 0 ? 0 : 1), static_cast<unsigned long long>(p.owner),
+                p.byMod ? "the mod met it" : "LB for the game's guard", p.swing, s.swing,
+                s.windowMs, s.mode == parrykick::Mode::Probe ? " (PROBE: logs only)" : "");
+        }
+    }
+    if (number == lastNumber) {
+        return;  // the same feed
+    }
+    lastNumber = number;
+    const float dt = static_cast<float>(time - lastTime);
+    lastTime = time;
+    // The swing: the fastest forearm's wrist end against Jin's root.
+    parrykick::Swing fastest;
+    for (int side = 0; side < 2; ++side) {
+        if (!feed.arm[side]) {
+            lastKnown[side] = false;
+            continue;
+        }
+        const float* wrist = feed.forearm[side][1];
+        if (lastKnown[side] && dt > 0.0f && dt <= 0.5f) {
+            float v[3], size = 0.0f;
+            for (int k = 0; k < 3; ++k) {
+                v[k] = (wrist[k] - last[side][k]) / dt - (feed.root[k] - lastRoot[k]) / dt;
+                size += v[k] * v[k];
+            }
+            size = std::sqrt(size);
+            if (std::isfinite(size) && size <= swing::kFastest && size > fastest.speed) {
+                fastest.known = true;
+                fastest.arm = side;
+                fastest.speed = size;
+                std::memcpy(fastest.way, v, sizeof(fastest.way));
+            }
+        }
+        std::memcpy(last[side], wrist, sizeof(last[side]));
+        lastKnown[side] = true;
+    }
+    std::memcpy(lastRoot, feed.root, sizeof(lastRoot));
+    if (!machine.armed()) {
+        return;
+    }
+    const uintptr_t foe = static_cast<uintptr_t>(machine.parry().owner);
+    parrykick::Target target;
+    float jinAt[3] = {}, foeAt[3] = {};
+    target.strikable = StrikableNow(foe) && Read(jin + 0x180, jinAt, sizeof(jinAt)) &&
+                       Read(foe + 0x180, foeAt, sizeof(foeAt));
+    target.toHim[0] = foeAt[0] - jinAt[0];
+    target.toHim[1] = foeAt[1] - jinAt[1];
+    const float forward[2] = {feed.forward[0], feed.forward[1]};
+    const bool slowAfterBlade = machine.parry().byMod && blockhit::SlowMotion();
+    const bool busy = !may || mushin::Active() || standoff::OwnRules() ||
+                      g_moving.load(std::memory_order_relaxed) || slowAfterBlade;
+    if (fastest.known) {
+        bestSwing = std::fmax(bestSwing, fastest.speed);
+    }
+    const parrykick::Why why = machine.Step(now, fastest, target, forward, busy, s);
+    const float apart = parrykick::FlatLength(target.toHim);
+    if (why != parrykick::Why::Kick) {
+        // Each reason once per parry (and the window's end), so the log says why no kick.
+        if (why != lastWhy && why != parrykick::Why::Waiting && why != parrykick::Why::Idle) {
+            Log("parry kick: %s: %s (the %s arm %.0f cm/s, the fastest yet %.0f; he is %.1f m "
+                "away, %.0f deg off Jin's facing; the swing %.0f deg off him)",
+                why == parrykick::Why::Expired ? "NO kick" : "not yet",
+                parrykick::WhyName(why), fastest.arm == 0 ? "left" : "right", fastest.speed, bestSwing,
+                apart / 100.0f, parrykick::FlatAngle(forward, target.toHim),
+                parrykick::FlatAngle(fastest.way, target.toHim));
+        }
+        lastWhy = why;
+        return;
+    }
+    lastWhy = why;
+    int32_t archetype = -1;
+    uint32_t flags = 0;
+    float most = NAN;
+    ChargeClass(foe, &archetype, &flags, &most);
+    const eliteboss::Rank rank = eliteboss::RankOf(flags, archetype);
+    const parrykick::Effect effect = parrykick::EffectFor(rank);
+    const weapon::HandWeaponDef hands = unarmed::BareHands(feed.config);
+    const float launch = s.launch * effect.launchShare;
+    char what[64];
+    std::snprintf(what, sizeof(what), "%s %s", eliteboss::RankName(rank), animal::Name(archetype));
+    const char* armName = unarmed::HandName(fastest.arm == 0 ? 0 : 1);
+    if (s.mode == parrykick::Mode::Probe) {
+        Log("parry kick (PROBE): WOULD kick %llX (%s, archetype %d, flags %08X) with the %s arm "
+            "at %.0f cm/s, %.1f m away, %u ms after the parry: %.2fx the hardest punch through "
+            "his guard%s, %s%s, launched %.1f m",
+            static_cast<unsigned long long>(foe), what, archetype, flags, armName, fastest.speed,
+            apart / 100.0f, static_cast<unsigned>(now - machine.parry().atMs), s.damage,
+            effect.guardBreak ? " and his guard broken" : "", parrykick::ReactionName(effect.reaction),
+            effect.stagger ? " (a stagger)" : "", launch / 100.0f);
+        if (s.ask) {
+            const uintptr_t katana = FindKatana(jin);
+            askedMove = katana ? KatanaMoveKey(katana) : 0;
+            askedDrawn = feed.katanaDrawn;
+            const char* no = nullptr;
+            bool yes = false;
+            int reason = 0;
+            uint64_t current = 0;
+            const bool asked = AskDive(jin, foe, s.key, &no, &yes, &reason, &current);
+            Log("parry kick (probe K2): asked the game's kick %016llX at %llX (the katana %s, its "
+                "move %016llX): %s%s%s",
+                static_cast<unsigned long long>(s.key), static_cast<unsigned long long>(foe),
+                askedDrawn ? "in a hand" : "stored", static_cast<unsigned long long>(current),
+                !asked ? "could NOT be asked: " : yes ? "the game said YES" : "the game said no",
+                !asked ? (no ? no : "?") : "", asked && yes ? (reason == 123 ? " (reason 123)" : " (reason 117)") : "");
+            if (asked) {
+                askedAt = foe;
+                askedTick = now;
+            }
+        }
+        return;
+    }
+    // The mod's kick (P1).
+    Hit hit;
+    float plain = 25.0f;
+    const char* no = ignore ? RayHitOn(jin, ignore, foe, &hit, &plain) : "Jin is not known";
+    if (no) {
+        Log("parry kick: on %llX (%s) FAILED: %s", static_cast<unsigned long long>(foe), what, no);
+        return;
+    }
+    const float before = Health(foe);
+    hit.amount = parrykick::KickAmount(hands, plain, s);
+    hit.throughGuard = true;
+    if (effect.guardBreak) {
+        hit.block = charge::kGuardBreak;
+    }
+    const bool made = hit.amount > 0.0f && MakeHit(hit);
+    const bool killed = made && !(before > hit.amount);
+    if (made) {
+        g_kickedFoe.store(foe, std::memory_order_relaxed);
+        g_kickedTick.store(now, std::memory_order_relaxed);
+        NoteFoe(foe);
+        arbiter::NoteHit();
+        xr::PunchPulse(fastest.arm == 0 ? 0 : 1, 1.0f);
+        xr::CuePulse(0.6f, 120);
+    }
+    const char* reaction = "none";
+    if (!made) {
+        reaction = "none (the hit failed)";
+    } else if (killed) {
+        reaction = "none (the kick killed him)";
+    } else if (effect.reaction != parrykick::kReactionNone) {
+        reaction = enemyreaction::OnKicked(foe, jin, effect.reaction) ? parrykick::ReactionName(effect.reaction)
+                                                                      : "his reaction did NOT start";
+    } else if (effect.stagger && g_guardReact.load(std::memory_order_relaxed) &&
+               g_addTagReady.load(std::memory_order_relaxed)) {
+        Hit blocked = hit;
+        blocked.id = Function<NewIdFn>(kNewId)();
+        blocked.amount = 0.0f;
+        blocked.block = 0.0f;
+        blocked.extraTag = kBlockedTag;
+        reaction = MakeHit(blocked) ? "a stagger (a blocked-tag hit)" : "the stagger hit FAILED";
+    } else if (effect.stagger) {
+        reaction = "no stagger (guard_react.txt 0, or the tag hook is not in)";
+    }
+    bool launched = false;
+    if (made && launch > 0.0f) {
+        const float way[2] = {target.toHim[0], target.toHim[1]};
+        launched = roommove::Launch(foe, jin, way, launch, s.launchTime, what, killed);
+    }
+    Log("parry kick: KICKED %llX (%s, archetype %d, flags %08X) with the %s arm at %.0f cm/s, %.1f "
+        "m away, %u ms after the parry: %.1f into %.2f health (%.2fx the hardest punch, the "
+        "katana's %.1f), through his guard%s%s; %s; %s%s",
+        static_cast<unsigned long long>(foe), what, archetype, flags, armName, fastest.speed,
+        apart / 100.0f, static_cast<unsigned>(now - machine.parry().atMs), hit.amount, before,
+        s.damage, plain, effect.guardBreak ? ", his guard BROKEN" : "",
+        made ? "" : ": the hit FAILED", reaction,
+        launch > 0.0f ? (launched ? "launched" : "NOT launched (his place could not be read)")
+                      : "no launch (a boss or a duel, or launch 0)",
+        killed ? "; KILLED" : "");
 }
 
 // Follows the fists (hand_to_hand.txt): for each closed fist, three places along its knuckles
@@ -6652,6 +6911,10 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         std::memcpy(arms.root, fists.root, sizeof(arms.root));
         arms.katanaDrawn = fists.katanaDrawn;
         blockhit::SetArmGuards(arms);
+        // Before the punches: a swing that kicks is no punch on him too.
+        ParryKickUpdate(jin, ignore,
+                        !dead && !Finishing() && g_on.load(std::memory_order_relaxed) &&
+                            g_ready.load(std::memory_order_relaxed) && !g_failed.load());
         FistUpdate(jin, ignore,
                    !dead && !Finishing() && g_on.load(std::memory_order_relaxed) &&
                        g_ready.load(std::memory_order_relaxed) && !g_failed.load());

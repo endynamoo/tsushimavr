@@ -2308,6 +2308,19 @@ set_target_properties(hand_weapon_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Hand-to-hand: the parry kick (ParryKick.h, parry_kick.txt): the switch, the machine (a perfect
+# arm parry, the window, the swing, the target, once per parry), the rank table and the hit.
+# Run:
+#   build/bin/parry_kick_selftest.exe
+add_executable(parry_kick_selftest tests/parry_kick_selftest.cpp)
+target_include_directories(parry_kick_selftest PRIVATE src)
+target_compile_options(parry_kick_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(parry_kick_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Hand-to-hand H3 and H4: the charged launch punch (Charge.h: the gesture, the zone round the
 # gourd, the buzz, the cancels, the rule for elites and bosses) and the launch (Launch.h: the
 # push's path, its wall stop, four at once). Run:

@@ -670,3 +670,77 @@ One set of rules serves every hand weapon: `ScaleAt`, `StrikeAmount`, `StrikeWea
 
 **Next:** equipping one (a mesh on the hand, a slot in the weapon state), and the blade's
 extend and retract on a gesture.
+
+## Hand-to-hand: the perfect arm parry, then Jin's launching kick (parry_kick.txt)
+
+**Why (the owner, 2026-12-07):** "If you get a perfect parry with hand-to-hand, when you swing your
+arms, Jin should do that kick that he does to launch enemies, and the enemies should get launched
+with that kick." Research and plan: `build/housekeeping/captures/H2H-PARRY-KICK-RESEARCH-2026-12-07.md`
+(P0: probes K0 and K1; P1: the mod's kick). Built here: the P0 probe (logs only) and P1.
+
+**Off by default.** `parry_kick.txt` in the game folder turns on the mod's kick; the word `probe`
+makes it log only. It needs `hand_to_hand.txt` (the arm guards), `real_hits.txt` and
+`physical_blocks.txt`. Its words: `off`, `probe`, `ask` (with `probe`: also ask the game's kick by
+key at him, probe K2), `key C558A7367555F00A` (the Typhoon Kick), `window 1200` (ms after the
+parry), `after 120` (ms: the parry's own follow-through is no kick), `swing 700` (cm/s of the
+fastest forearm against Jin's root), `cone 60` (degrees off him: Jin's facing and the swing's
+flat way), `reach 2.5` (m), `damage 2` (of the hardest punch), `launch 4 0.5` (m, s).
+
+**The rule** (`ParryKick.h`, `RealHit.cpp ParryKickUpdate`):
+
+1. A **perfect arm parry** arms it (`blockhit::LastArmPerfect`, on either path: the mod meets it
+   with the katana stored, or LB for the game's guard with it in a hand). A short buzz in the
+   parrying hand says it is ready (not with `probe`). Only the man parried can be kicked.
+2. Within `window` ms (not in the first `after` ms) a forearm swung at `swing` cm/s or faster
+   toward him (a swing mostly up or down counts by Jin's facing alone) kicks, once per parry.
+3. He must be alive, a person, no ally, within `reach` and in front of Jin. Not during Mushin, a
+   standoff, a game move, or the game's slow motion after a blade parry.
+4. **The kick** (no game move, so Jin's body stays the player's and the view does not move): the
+   hand weapon's hardest strike (the bare hands' knuckles at `hard`, `HandWeapon.h`) times
+   `damage`, through his guard. By his rank: a normal enemy plays his own Stun reaction and is
+   launched `launch` m (the charged punch's launch, `roommove::Launch`, which stops short of
+   walls); an elite's guard is broken (his Break reaction) and he flies half as far; a boss or a
+   duelist only staggers (no launch). A hard pulse in the kicking hand and a short one in both.
+   The swing that kicks is no punch on him too, and spends no charge.
+
+**Log:** at load `parry kick: ON (the mod's kick) (parry_kick.txt): a swing of 700 cm/s 120 to
+1200 ms after a perfect arm parry, ...`; `parry kick: ARMED by a perfect left arm parry of 1A2B3C
+(the mod met it, the arm's swing 640 cm/s) ...`; once per reason `parry kick: not yet: he is
+beyond reach (...)`; `parry kick: NO kick: the window ran out (... the fastest yet 520 ...)`;
+`parry kick: KICKED 1A2B3C (normal Skirmisher, ...) with the right arm at 910 cm/s, 1.4 m away, 430
+ms after the parry: 37.5 into 80.00 health (...); his Stun reaction; launched`, then the launch's
+own `launch:` lines and its end line (still named `charge punch: ... travelled N m`). With `probe`: `parry kick (PROBE): WOULD kick ...`; with `probe ask`: `parry
+kick (probe K2): asked the game's kick C558A7367555F00A at ... the game said YES (reason 123)` and,
+0.5 s later, `... the katana's move ... (CHANGED / the same), the katana IN A HAND / stored`.
+
+**To test in the headset.** Do them in this order; each step's log lines are what to read.
+
+- **P0 / K0 (no build, flat game, pad in hand):** with `record_states.txt` and `pair_trace.txt` in
+  the game folder, in the Wind stance hold Y on an enemy for the Typhoon Kick, 3 times; then do
+  any other kick of Jin's you mean by "that kick", 3 times. Read the `ability: JIN asks` and
+  `move: JIN starts move key` lines: is the kick's key `C558A7367555F00A`?
+- **P0 / K1 (no build):** copy `mushin.txt` aside, add `strike dive` and
+  `dive key C558A7367555F00A` to it, and do Mushin's draw-cut toward an enemy, 3 times in the Stone
+  stance and 3 in the Wind stance. Read `Mushin: ... the dive STARTED ... Jin's move K`, or the
+  asks refused. Put `mushin.txt` back afterwards.
+- **P0 / K6 and the probe:** `hand_to_hand.txt` plus `parry_kick.txt` containing `probe`. Katana
+  sheathed, swing a forearm hard into 10 attacks: count `parried ... a perfect` against `a soft
+  parry` in the `armguard:` lines (if perfects are rare, lower `perfect` in
+  `hand_to_hand.txt`). After each perfect (`parry kick: ARMED`), swing either arm at him within
+  about a second: `parry kick (PROBE): WOULD kick ...`, and nothing happens to him. Swing away from
+  him once, wait it out once: `not yet: the swing does not go toward him`, `NO kick: the window
+  ran out`.
+- **P0 / K2:** `parry_kick.txt` with `probe` and `ask` (both words). Katana sheathed, 5 perfect
+  arm parries each followed by a swing: read `parry kick (probe K2): ... the game said YES/no` and
+  the 0.5 s line: did Jin kick, did the katana come into his hand (`IN A HAND`), and did the view
+  move? Then remove `ask`.
+- **P1, the mod's kick:** `parry_kick.txt` empty (no `probe`). Perfect-parry an ordinary bandit,
+  then swing an arm at him: he takes a strong hit, staggers in his own stun, and flies about 4 m
+  (`parry kick: KICKED`, then the launch's end line, which is still named `charge punch: ... travelled N m`). Do it 3 times in the open, once next
+  to a wall (he stops short of it) and once next to a ledge (he goes over). Then once on an elite
+  (`his guard BROKEN`, about 2 m) and once on a boss or in a duel (`a stagger`, no launch).
+  Check that a blade parry with the katana drawn (the game's slow motion) never kicks.
+- Say how it felt: the window (1.2 s), the swing speed (700), the distance (4 m).
+
+**Next (P3, not built):** Jin's real Typhoon Kick as a game move (`kick_move on`), only if K1 and
+K2 show the game starts it without drawing the katana, and K5 shows it is comfortable.
