@@ -854,6 +854,56 @@ bool MaySpawnKind(uint64_t kind, bool* answer) {
     return true;
 }
 
+int ReinforceRoster(uintptr_t roster, int n, int firstEntry, const char** why) {
+    const char* dummy = nullptr;
+    const char*& reason = why ? *why : dummy;
+    reason = "";
+    if (!g_hordeReady) {
+        reason = "the roster code is not as expected";
+        return 0;
+    }
+    if (n <= 0) return 0;
+    std::lock_guard lock(g_hordeLock);
+    const uintptr_t manager = Get<uintptr_t>(g_base + horde::kSpawnManager, 0);
+    if (!manager) {
+        reason = "no spawn manager";
+        return 0;
+    }
+    if (!IsRoster(roster)) {
+        reason = "not a roster (its vtable)";
+        return 0;
+    }
+    const uintptr_t data = Get<uintptr_t>(roster + horde::kRosterData, 0);
+    const uintptr_t entries = Get<uintptr_t>(data + horde::kEntries, 0);
+    const int32_t count = Get<int32_t>(data + horde::kEntryCount, 0);
+    if (!data || !entries || count <= 0 || count > kMostEntriesRead) {
+        reason = "the roster has no entries";
+        return 0;
+    }
+    int made = 0, refused = 0;
+    for (int k = 0; k < count * 2 && made < n; ++k) {
+        const int i = (firstEntry + k) % count;
+        const uintptr_t entry = entries + static_cast<uintptr_t>(i) * horde::kEntryStride;
+        const uint64_t kind = Get<uint64_t>(entry, 0);
+        if (!kind || !CallMaySpawn(manager, kind)) {
+            ++refused;
+            continue;
+        }
+        const int32_t index = Get<int32_t>(roster + horde::kMemberCount, -1);
+        if (index < 0 || index >= 4096) {
+            reason = "the roster's member count did not read";
+            break;
+        }
+        if (CallMake(manager, roster, entry, index)) {
+            ++made;
+        } else {
+            reason = "MakeMember made nothing";
+        }
+    }
+    if (made == 0 && !*reason) reason = refused ? "the spawn manager refused every entry" : "none";
+    return made;
+}
+
 void HordeHit(uintptr_t target, uintptr_t hit) {
     if (!g_hordeOn.load(std::memory_order_relaxed)) {
         return;

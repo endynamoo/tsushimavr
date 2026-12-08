@@ -60,6 +60,7 @@
 #include "game/SeamlessBootGame.h"
 #include "game/OccupationGame.h"
 #include "game/SystemicDumpGame.h"
+#include "game/FortressGame.h"
 #include "game/CombatFxProbeGame.h"
 #include "game/JinBuffsGame.h"
 #include "game/SkipProbeGame.h"
@@ -17801,6 +17802,10 @@ void OnSetPose(SafetyHookContext& ctx) {
     // occupation_dump.txt, crunch_occupy.txt (dev): read and request on the game's thread.
     occupation::NoteImage(kind == CameraKind::Player,
                           kind == CameraKind::Scripted && site == kMenuReturn);
+    // fortress.txt (dev, Big Crunch): the fortresses near Jin, their garrisons and the
+    // counter-attack (Fortress.h), on the game's thread.
+    fortress::NoteImage(kind == CameraKind::Player,
+                        kind == CameraKind::Scripted && site == kMenuReturn);
     // systemic_dump.txt (dev, Big Crunch 0.2): the read-only dumps, on the game's thread.
     systemicdump::NoteImage(kind == CameraKind::Player,
                             kind == CameraKind::Scripted && site == kMenuReturn);
@@ -22827,6 +22832,8 @@ void ControlThread() {
         mainmenu::ReadSwitch(g_dir);   // main_menu.txt: the title menu cut down (dev)
         // occupation_dump.txt, crunch_occupy.txt: the Big Crunch's occupation (dev, Occupation.h)
         occupation::ReadSwitch(g_dir);
+        // fortress.txt: the fortress loop's first slice (dev, Fortress.h, docs/FORTRESS.md)
+        fortress::ReadSwitch(g_dir);
         // systemic_dump.txt, jin_buffs.txt: Big Crunch 0.2's probe and Jin's buffs (dev)
         systemicdump::ReadSwitch(g_dir);
         jinbuffs::ReadSwitch(g_dir);

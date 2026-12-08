@@ -339,6 +339,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The Big Crunch's occupation (Occupation.h, docs/CRUNCH-OCCUPATION-RESEARCH.md): the
         // read-only dump, and the whole map put under Mongol control on each load.
         L"occupation_dump.txt", L"crunch_occupy.txt",
+        // The fortress loop's first slice (Fortress.h, docs/FORTRESS.md): the fortresses near
+        // Jin and their garrisons logged (probe, or an empty file), and the counter-attack on a
+        // fortress just liberated (counter).
+        L"fortress.txt",
         // The title's background in the Legends red in the headset: legends with no file,
         // "game" in it keeps the katana in the grass (docs/MAIN-MENU.md).
         L"title_background.txt",

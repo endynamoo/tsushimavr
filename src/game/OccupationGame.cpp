@@ -602,6 +602,39 @@ void NoteImage(bool gameplay, bool menu) {
     }
 }
 
+bool ReadLocations(std::vector<Location>* out, int* bad) {
+    if (!out) return false;
+    out->clear();
+    CheckCode();
+    if (g_readOk.load(std::memory_order_relaxed) != 1) return false;
+    if (!GraphReady() || !LocationsUp() || TitleWorld()) return false;
+    Dump d;
+    Take(&d, false);
+    if (bad) *bad = d.bad;
+    *out = std::move(d.locations);
+    return true;
+}
+
+bool PlaceOf(uintptr_t object, float out[3]) {
+    CheckCode();
+    if (g_readOk.load(std::memory_order_relaxed) != 1 || !HeapLike(object)) return false;
+    float p[4] = {};
+    if (!CallPosition(object, p)) return false;
+    for (int i = 0; i < 3; ++i) {
+        if (!(p[i] > -1.0e8f && p[i] < 1.0e8f)) return false;  // NaN and the infinities too
+    }
+    if (p[0] == 0.0f && p[1] == 0.0f && p[2] == 0.0f) return false;
+    out[0] = p[0];
+    out[1] = p[1];
+    out[2] = p[2];
+    return true;
+}
+
+uintptr_t JinNow() {
+    CheckCode();
+    return g_readOk.load(std::memory_order_relaxed) == 1 ? Jin() : 0;
+}
+
 namespace {
 
 std::string ReadText(const std::wstring& path, bool* present) {

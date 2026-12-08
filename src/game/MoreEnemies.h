@@ -160,6 +160,13 @@ int RosterKinds(RosterKind* out, int most);
 // The game's thread: the spawn manager's answer for `kind` (MaySpawn +0xB93120, a read-only
 // lookup; no member is made). False if the horde's code is not as expected (nothing asked).
 bool MaySpawnKind(uint64_t kind, bool* answer);
+// fortress.txt's counter-attack (FortressGame.cpp, docs/FORTRESS.md), the game's thread: up to
+// `n` new members of `roster`, made as the roster's own start makes them (MaySpawn, MakeMember,
+// AddToList), from its data's entries in turn starting at `firstEntry`. The caller makes sure
+// the roster is live (found this frame in a live encounter's list). Returns how many were made;
+// `why` says why fewer. Nothing if the horde's code is not as expected (intro_horde.txt need
+// not be on: only its byte checks and roster hooks are used).
+int ReinforceRoster(uintptr_t roster, int n, int firstEntry, const char** why);
 // Any thread: whether the last fight the horde counted is a big battle. Unlike the damage
 // rule's flag, it stays through the battle's cutscenes, until the fight is over or
 // intro_horde.txt is off (steady render's distance caps, SteadyRender.h).
