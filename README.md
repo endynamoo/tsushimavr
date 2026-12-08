@@ -306,6 +306,10 @@ gadgets, and in menus.
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
 
+![By a sunny riverbank, a bear circles Jin; he sidesteps its charges with the tanto in his hand, then drives the tanto into it, and the bear and Jin both go down](assets/bear-tanto.gif)
+
+*A tanto against a bear, and a fight that goes all the way: Jin reads its charges, steps out of the way, and finishes it with one last stab. He goes down with it, both of them dead on the riverbank (he gets back up after, off camera). Every dodge and stab is the player's own body, with no animation lock (2026-12-08, bout 231).*
+
 ![In a grassy field under a grey sky, the katana is tossed from the right hand to the left and back, each hand catching it by the hilt in the air](assets/katana-toss.gif)
 
 *Tossing the katana between hands, caught in the air by the hilt (2026-12-07, bout 229).*
