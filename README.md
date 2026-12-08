@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.439** · Total working hours: **112** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.440** · Total working hours: **112** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -326,6 +326,10 @@ gadgets, and in menus.
 ## Clips
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
+
+![In a grassy field, the tanto meets a spearman's attack in a burst of sparks; he comes in again with the spear raised, and Jin parries and drives the tanto into him](assets/tanto-parry-impale.gif)
+
+*A perfect parry with the tanto, finished with a stab. The parry is read from the blades meeting, the game agrees and slows time, and the thrust that follows plays the game's own tanto impale, with the tanto kept in the hand (2026-12-08, bout 239).*
 
 ![On a sunny dirt path, the spearman's thrusts are turned aside by the tanto in one hand, each meeting of the blades a clean parry](assets/tanto-spear-parry.gif)
 
