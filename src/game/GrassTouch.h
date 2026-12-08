@@ -10,8 +10,10 @@
 // DISPLACEMENT_BEND_SCALE and DISPLACEMENT_TWIST_SCALE, and meshes whose material has
 // `InteractiveDeformation` (the bushes, the tall flowers) with the environment's
 // DISPLACEMENT_SCALE_FOR_GEOM. Trees, rocks and buildings do not read it. So a collider is fed
-// by spawning a displacement effect where it is, attached to one of Jin's joints: the game moves
-// it with the joint every frame, and both eyes see the same map.
+// by starting the game's displacement particle system (a psys resource, kind 0x3C8, found by its
+// name hash in a prefab table: EFFECT-CATALOGUE-2026-12-08.md) once per point, as Jin's child,
+// with its local place and parent joint set on the instance (docs/GRASS-TOUCH.md): the game
+// moves it with the joint every frame, and both eyes see the same map.
 //
 // The shapes the owner asked for (2026-12-08): one big cylinder for the body and legs, and a
 // few capsules for the forearms and hands (elbow -> wrist -> fingertip). Each is fed as points
@@ -23,6 +25,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+
+#include "game/EffectCatalogue.h"
 
 namespace tsv::grasstouch {
 
@@ -51,6 +55,16 @@ inline constexpr int kMostEffects = 4;
 inline constexpr int kMostEmitters = 64;
 inline constexpr int kMostPerCapsule = 12;
 
+// The displacement psys tried when grass_touch.txt names none, in order. `grass_displacement`:
+// its hash (0x7A8D3E8B2642E9B8) is in core_common.sprig (always loaded) four times, in records
+// of one kind [data]; `PsysGrassDisplacement` is the exe's own name for it (index 3 of the
+// code-known prefabs at +0x17BC610) [static]; the others are guesses. Which table holds it is
+// only known in the game (`probe`).
+inline constexpr const char* kDefaultNames[] = {"grass_displacement", "PsysGrassDisplacement",
+                                                "fx_grass_displacement", "grassdisplacement"};
+inline constexpr int kDefaultNameCount =
+    static_cast<int>(sizeof(kDefaultNames) / sizeof(kDefaultNames[0]));
+
 // Plausible bone lengths (cm); outside them the palette is not Jin's posed arm (a load, a
 // cutscene's stand-in): no arm emitters are placed.
 inline constexpr float kLeastForearm = 12.0f, kMostForearm = 45.0f;
@@ -67,9 +81,15 @@ struct Settings {
     float bodyRadius = kDefaultBody;
     float handRadius = kDefaultHands;
     float strength = 1.0f;  // more emitters closer together: the game's map adds them up
+    // The displacement psys by name hash (`effect <hex|name>`); none: kDefaultNames.
     uint64_t effect[kMostEffects] = {};
     int effects = 0;
 };
+
+// `effect <word>`: a psys name hash in hex, or a name (hashed as the game does, lower case).
+// A name is 6 to 64 letters, digits and `_`, with at least one letter that is not a hex digit
+// or an `_` (so a short hex-looking word is read as hex, and junk is refused).
+inline bool ReadEffect(const std::string& word, uint64_t* out);
 
 inline bool ReadHex(const std::string& word, uint64_t* out) {
     if (word.empty() || word.size() > 18) return false;
@@ -90,8 +110,24 @@ inline bool ReadFloat(const std::string& word, float* out) {
     return true;
 }
 
+inline bool ReadEffect(const std::string& word, uint64_t* out) {
+    if (ReadHex(word, out)) return true;
+    if (word.size() < 6 || word.size() > 64) return false;
+    bool named = false;
+    for (const char c : word) {
+        const bool letter = c >= 'a' && c <= 'z';
+        const bool digit = c >= '0' && c <= '9';
+        if (!letter && !digit && c != '_') return false;
+        if (c == '_' || (letter && c > 'f')) named = true;
+    }
+    if (!named) return false;
+    *out = fxcat::NameHash(word);
+    return *out != 0;
+}
+
 // Words, any order, `#` starts a comment; unknown words are ignored, numbers out of range too.
-//   off | probe | body <cm> | body off | hands <cm> | hands off | strength <x> | effect <hex>
+//   off | probe | body <cm> | body off | hands <cm> | hands off | strength <x> |
+//   effect <hex|name>
 inline Settings Parse(const std::string& text, bool file = true) {
     Settings s;
     s.file = file;
@@ -149,7 +185,7 @@ inline Settings Parse(const std::string& text, bool file = true) {
         } else if (w == "strength" && ReadFloat(next, &v)) {
             if (v >= kLeastStrength && v <= kMostStrength) s.strength = v;
             ++i;
-        } else if (w == "effect" && ReadHex(next, &id)) {
+        } else if (w == "effect" && ReadEffect(next, &id)) {
             bool seen = false;
             for (int k = 0; k < s.effects; ++k) seen = seen || s.effect[k] == id;
             if (!seen && s.effects < kMostEffects) s.effect[s.effects++] = id;
@@ -276,8 +312,8 @@ inline int ArmCapsules(const ArmJoints& j, float radius, Capsule* out, int room)
 
 // --- The emitters and their packing --------------------------------------------------------------
 
-// One spawned effect: attached to `joint` (kRootJoint: the entity) at `local` in its frame. The
-// spawn takes a float4 (x, y, z, 1).
+// One psys instance: attached to `joint` (kRootJoint: the entity's own matrix, palette entry 0)
+// at `local` in its frame. The instance's local place is a float4 at +0x120 (x, y, z; w unread).
 struct Emitter {
     int part = kBody;
     int32_t joint = kRootJoint;

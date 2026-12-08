@@ -71,6 +71,22 @@ int main() {
         Check("parse: 0 and junk not effects", Parse("effect 0 effect zz").effects == 0);
         Check("parse: -1 not an effect", Parse("effect FFFFFFFFFFFFFFFF").effects == 0);
     }
+    {
+        // The psys by name: hashed as the game does (lower case, h * 101 + c).
+        Check("names: grass_displacement's hash (core_common.sprig)",
+              tsv::fxcat::NameHash("grass_displacement") == 0x7A8D3E8B2642E9B8ull);
+        Check("names: PsysGrassDisplacement's hash",
+              tsv::fxcat::NameHash("PsysGrassDisplacement") == 0xA2D879AFCF107020ull);
+        const Settings s = Parse("effect Grass_Displacement effect psysgrassdisplacement\n");
+        Check("parse: names hashed (any case)",
+              s.effects == 2 && s.effect[0] == 0x7A8D3E8B2642E9B8ull &&
+                  s.effect[1] == 0xA2D879AFCF107020ull);
+        Check("parse: a short or odd word is not a name",
+              Parse("effect zz effect grass! effect ffffff_ effect grass-touch").effects == 1);
+        Check("parse: a hex-looking word stays hex", Parse("effect abcdef").effect[0] == 0xABCDEF);
+        Check("defaults: grass_displacement tried first",
+              kDefaultNameCount >= 2 && std::string(kDefaultNames[0]) == "grass_displacement");
+    }
     Check("parse: off then on", Parse("off on").on);
     Check("same: equal", SameShapes(Parse("body 40"), Parse("body 40")));
     Check("same: a radius differs", !SameShapes(Parse("body 40"), Parse("body 41")));
