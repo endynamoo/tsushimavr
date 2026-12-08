@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.436** · Total working hours: **112** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.437** · Total working hours: **112** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -436,6 +436,14 @@ is better for every report.
 |---|---|
 | notagameaddict ([YouTube](https://www.youtube.com/@NotAGameAddict)) | Tester, QA, Designer, Marketing |
 | phoenx | Tester, QA, Designer, Software Engineer |
+
+### Translations
+
+| Language | By |
+|---|---|
+| Russian | DenailS ([YouTube](https://www.youtube.com/watch?v=80mMZkIUpGo), [Telegram](https://t.me/DenailSGamers)) — the guide and the translation are on his Telegram |
+
+Made a translation? **Feel free to send a PR if you would like**, and we'll add it here.
 
 <!-- CHANGELOG:BEGIN -->
 <!-- CHANGELOG:END -->
