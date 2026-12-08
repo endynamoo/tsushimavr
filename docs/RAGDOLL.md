@@ -308,6 +308,89 @@ Jin's column is from `docs/BONE-MAP.md` and `Dismember.h` `kBones`. The other co
 - The values (τ, impulse share, friction, limits) are first guesses for B4's tuning with the
   owner.
 
+## Phase B3, as built (branch `feat/ragdoll-b3`): the game's side
+
+`ragdoll.txt` (off without it). Words: `probe` (the default with the file: simulate and log,
+write nothing), `on` (write), `off`; `max 4` (live ragdolls, 1-6), `range 30` (m), `blend 150`
+(ms from the clip to the ragdoll), `gravity 9.81`, `substeps 8`, `stall 250` (ms without a job
+that counts as a stall), `hit 1` (the blow's impulse, x), `quiet`. Any change of the file gives
+every live body back to the game.
+
+### What it does
+
+1. **Jin's role hashes.** Once per Jin, his rig's joint hashes at `kJinRig`'s 17 roles are read
+   and logged (`ragdoll: Jin's role joint hashes ...`). That line fills `RagdollRig.h`
+   `kRoleHash` later; until then they are learned at run time.
+2. **The death.** The camera update watches the hostile people within `range` (as the death
+   probe does). Life 0 to 3, or 0 to 2 with the mod's killing hit in the last 300 ms, is a
+   death. Not taken (logged with the reason): a finisher's pair move on him
+   (`realhit::Finishing`), the cap, too far, Jin's hashes not known, his rig not mapped.
+3. **His rig** is mapped by hash (`MapByHash` with Jin's hashes) and logged once per rig:
+   `ragdoll: the N-joint rig ... MAPPED by Jin's hashes: pelvis 3, ...` or `NOT mapped`.
+4. **The ground**: a 3x3 grid of `CastSolid` rays, 120 cm apart, around his feet (the ground
+   flags, as a dropped item's), then again under the pelvis once it moved 60 cm (not asleep).
+5. **The pose hook** (`OnPoseJob`, after the death probe's): the slot's job (`[person+0x278]
+   + 0x40`) is read whole (model joints, world matrix, count), `ReadPose` gives the clip's
+   world pose. The first job is kept; the second inits the ragdoll with the velocities between
+   them and puts the mod's killing blow in (`ApplyHit`: its point, the blade's motion, its
+   power). Then each job: the drives follow the clip until 0.8 s, `Step` by the world's dt
+   (`RagdollDrive.h Clock`: the gap between jobs times the game's time scale `+0x149EE00`;
+   nothing across a stall or a pause, never a catch-up), `GetPose`, and the clip blended into
+   the ragdoll over `blend` ms.
+6. **The write** (`on` only), every job for the corpse's life:
+   - the job's parent table `[job+0xB0]` (int32, else int16) with `[job+0xF4]` entries must be
+     a tree in order, of the rig's count, and fit the roles (each body's joint under its parent
+     body's, the skull, hands and feet under theirs). Otherwise nothing is written and the line
+     says why; the ragdoll is still simulated for the log;
+   - each role's move `W x Old^-1 x New x W^-1` (model space, cm) is applied to every joint it
+     owns (the nearest role at or above it: fingers go with the hand, the head's joints with
+     the skull). Joints above the pelvis keep the clip;
+   - the result must be finite and within 6 m of his root, or the body goes back.
+7. **The write check** (the `write 20` question, built in): the camera update compares the
+   palette's pelvis with the pelvis written. After 10 checks it logs `the write STICKS` or
+   `does NOT stick`; a write that does not stick gives the body back.
+8. **Fail safe.** A NaN in the solver, a joint count that changes, an unreadable job, a bad
+   tree, a write that does not stick, the person gone or alive again: the slot is released with
+   the reason (`ragdoll: X released (...)`) and the game's own pose comes back. An asleep corpse
+   beyond `range` gives its slot to a new death.
+
+The per-second line: `ragdoll: X at T s (world clock): jobs, steps, writes; the clip's weight;
+his pelvis N cm from the clip's; ASLEEP or moving; us a step`.
+
+`src/game/RagdollDrive.h` is its pure part (the words, the gates, the tree and owners, the
+role moves, the clock, the ground grid, the write check, the blow's units);
+`tests/ragdoll_drive_selftest.cpp` tests it with 84 checks, among them the whole round on a
+synthetic 30-joint rig (read through a turned, moved world matrix, simulated, written, read
+again: the blend within 0.1 mm, fingers riding their hand). `src/game/RagdollGame.cpp` is the
+game's side.
+
+### Headset steps (B3)
+
+1. **The write test first** (question 5): `death_probe.txt` with `seconds 8 write 20`, no
+   `ragdoll.txt`. Kill 2 or 3 (one real swing, one finisher). Watch the body float 20 cm for
+   1 s, 1-3 s after it settles. The log: `the write test: ... the write STUCK`.
+2. **Probe:** `ragdoll.txt` empty (or `probe`). Kill 4-6 of mixed classes (a 653-joint Mongol,
+   a 637-joint bandit). The log must have Jin's role hashes, one `MAPPED` line per rig, `the
+   tree read`, `TAKEN` per death and the per-second lines. Nothing changes on screen.
+3. **On:** `ragdoll.txt` with `on`. Kill 4-6 with real swings, and one in Mushin. Watch: the
+   body should fall with the blow, not slump; no pop at the start (the blend) or when it
+   settles; nothing stretched (hands, head, feet). The log: `the write STICKS`, `ASLEEP`, no
+   `released` before the body is gone.
+4. Bring back `tsushimavr.log` (the `ragdoll:` and `death:` lines) and the recording.
+
+### Enemy weapons E0 (`enemy_weapons.txt`), fed by the same deaths
+
+Off without the file; read only. At a death within `range` (15 m) his things are listed
+(`eweapon: X died with N thing(s), drawn W; weapon objects: ... joint J at x y z in its frame`,
+the game's grip), and each weapon among them is followed: once it is let go or Dynamic, one
+line with its type and class, box and length, handle (the origin), blade way, parent, joint,
+local place, drop group (`def+0x340`, -1 despawns), collision parts and motion kind; then
+`at rest`, `moved again`, `GONE`, a line every `every` s (1) for `watch` s (120), and `STILL
+THERE ... after Jin was N m away`. With `pull`, every grip press near a loose one logs `pull: the
+right grip SEES enemy weapon W ...: it WOULD be pulled` or why not; nothing is taken (E3 does
+that). `src/game/EnemyWeaponProbe.h` (pure) and `tests/enemy_weapon_probe_selftest.cpp` (37
+checks); `src/game/EnemyWeaponProbeGame.cpp` reads the game.
+
 ## Files
 
 - `src/game/DeathProbe.h`: the words, the hit's shaping, the key joints, the pose's motion,

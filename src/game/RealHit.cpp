@@ -24,6 +24,7 @@
 #include "game/BloodGame.h"
 #include "game/DamagePowerGame.h"
 #include "game/DeathProbeGame.h"
+#include "game/RagdollGame.h"
 #include "game/DismemberGame.h"
 #include "game/DodgeCounter.h"
 #include "game/TantoImpale.h"
@@ -3946,6 +3947,7 @@ int ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float bef
     dismember::NoteHit(b);
     const int spots = gash::NoteHit(b);  // gash.txt: blood spots along the cut (Gash.h)
     deathprobe::NoteHit(b, speed);  // death_probe.txt: the hit, for a death that follows
+    ragdoll::NoteHit(b);  // ragdoll.txt: the killing blow's push (RagdollGame.h)
     return spots;
 }
 
