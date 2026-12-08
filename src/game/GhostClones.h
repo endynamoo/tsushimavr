@@ -1,0 +1,43 @@
+#pragma once
+
+#include <cstdint>
+
+#include "game/GhostHost.h"
+
+// Ghost Host's visible clones (ghost_host.txt "visible" and "visible probe"; GhostHost.h has
+// the rules, build/housekeeping/captures/GHOST-HOST-VISIBLE-RESEARCH-2026-12-08.md the
+// research). Each ghosted enemy gets a real person of the game's: a new member of a roster the
+// horde's hooks keep (MoreEnemies.cpp MakeClone), turned to Jin's side when it appears
+// (faction Japanese written to +0x3670, the hero relationship Buddy through the game's own
+// setter +0x69F4B0), led to the ghost's anchor in front of the enemy (RoomMove.cpp Lead), and
+// asked one of its own weapon's attacks at that enemy on each echoed swing (+0x873320, reason
+// 123, a target spec of its own). A ghost whose clone could not be made, died or went, is the
+// invisible echo, as before. Everything is logged, as nothing of it has been seen in the game.
+namespace tsv::ghostclones {
+
+// base: the game's image. Checks the bytes of every function it calls; without them, no
+// clone is ever made (the log says which).
+void Install(uintptr_t base);
+
+// Any thread: `person` is one of the clones now (RealHit's ally check, Ghost Host's list).
+bool IsClone(uintptr_t person);
+
+// The camera update (RealHit.cpp GhostHostStep), the game's thread.
+// On the cast: "visible probe" logs what a clone would be made from; "visible" starts them.
+void Begin(const ghosthost::Config& c, uintptr_t jin, const uintptr_t* foes, int n, uint64_t now);
+// Each frame while the spell is up: clones for new ghosts, the ones that appeared turned, all
+// led to their anchors.
+void Step(const ghosthost::Config& c, uintptr_t jin, const uintptr_t* foes, int n, uint64_t now);
+// An echoed swing: each clone that is up is asked an attack at its enemy. Returns how many the
+// game took.
+int Swing(const ghosthost::Config& c, uint32_t number);
+// The clone standing for `foe`, up and alive, or 0 (the echo's ray starts at it then).
+uintptr_t CloneFor(uintptr_t foe);
+// The spell ends: every clone is taken out of its roster again.
+void End(const char* why);
+
+// Any thread (BlockHit's hit request): `attacker` swung `weapon` at Jin. Its current ability's
+// key is learned for his archetype (GhostHost.h AttackKeys).
+void NoteAttack(uintptr_t attacker, uintptr_t weapon);
+
+}  // namespace tsv::ghostclones

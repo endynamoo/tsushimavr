@@ -172,4 +172,34 @@ int ReinforceRoster(uintptr_t roster, int n, int firstEntry, const char** why);
 // intro_horde.txt is off (steady render's distance caps, SteadyRender.h).
 bool HordeBigBattle();
 
+// Ghost Host's visible clones (GhostHost.h "visible", GhostClones.cpp), through the rosters the
+// horde's hooks keep (always kept, intro_horde.txt or not). The game thread (the camera update).
+struct CloneDonor {
+    uintptr_t roster = 0;
+    uintptr_t member = 0;    // the member seen
+    uintptr_t person = 0;    // its person now
+    uint64_t kind = 0;       // its entry's first 8 bytes
+    int32_t archetype = -1;
+    int32_t faction = -1;    // +0x3670
+    int32_t relation = -1;   // +0x367C, the hero relationship
+    float at[3] = {};
+    bool alive = false;
+    bool fighter = false;    // not a villager or an animal
+    bool heroTeam = false;   // its team byte is the hero's
+    bool maySpawn = false;   // the spawn manager takes its kind now
+};
+// One donor a roster with a person in the world now (its member nearest `around`), at most
+// `most`; the nearest rosters first. 0 if the horde's code is not as expected.
+int CloneDonors(const float around[3], CloneDonor* out, int most);
+// The roster member `person` is, or 0 (and its roster in `roster`).
+uintptr_t RosterMemberOf(uintptr_t person, uintptr_t* roster);
+// A new member of `roster` made from the entry `member` was made from, as the roster's start
+// makes one (MaySpawn, MakeMember, AddToList). 0 and `why` if not.
+uintptr_t MakeClone(uintptr_t roster, uintptr_t member, const char** why);
+// The person of a member we made (0 until it appears).
+uintptr_t ClonePerson(uintptr_t member);
+// Takes a member we made out of its roster again and lets it go (its person with it, if the
+// game takes it away: the research's live check).
+bool ReleaseClone(uintptr_t roster, uintptr_t member);
+
 }  // namespace tsv::enemies

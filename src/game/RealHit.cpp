@@ -35,6 +35,7 @@
 #include "game/EnemyGuard.h"
 #include "game/EnemyReactionGame.h"
 #include "game/GameMove.h"
+#include "game/GhostClones.h"
 #include "game/GhostHost.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/CutsceneSkipGame.h"
@@ -5176,6 +5177,7 @@ void NoteAttackerOfJin(uintptr_t attacker) {
 }
 
 bool IsAlly(uintptr_t person) {
+    if (ghostclones::IsClone(person)) return true;  // Ghost Host's visible clones
     const int side = SideOf(person);
     std::lock_guard lock(g_sidesLock);
     return g_hostile.Ally(side);
@@ -6461,6 +6463,7 @@ void GhostList(const ghosthost::Config& c, GhostRun& r) {
     for (int i = 0; i < n && r.count < c.most && r.count < ghosthost::kMostGhosts; ++i) {
         const uintptr_t who = listed[i].who;
         if (!who || !(listed[i].aware || FoughtLately(who) || debugtools::InFight(who))) continue;
+        if (ghostclones::IsClone(who)) continue;
         if (!Strikable(who) || LifeOf(who) != 0) continue;
         bool have = false;
         for (int k = 0; k < r.count && !have; ++k) have = r.foes[k] == who;
@@ -6478,6 +6481,14 @@ bool GhostAnchor(uintptr_t jin, uintptr_t foe, float anchorCm, float out[3], flo
     out[1] = flat[1];
     out[2] = b[2] + 130.0f;
     if (apart) *apart = std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]));
+    // A visible clone up for him (ghost_host.txt "visible"): the echo comes from its chest.
+    float c[3] = {};
+    const uintptr_t clone = ghostclones::CloneFor(foe);
+    if (clone && Read(clone + 0x180, c, sizeof(c)) && std::isfinite(c[0] + c[1] + c[2])) {
+        out[0] = c[0];
+        out[1] = c[1];
+        out[2] = c[2] + 130.0f;
+    }
     return true;
 }
 
@@ -6564,6 +6575,7 @@ void GhostStart(uintptr_t jin, const ghosthost::Config& c, uint64_t now, bool de
                       static_cast<unsigned long long>(g_ghost.foes[i]), apart / 100.0f);
         std::strncat(list, one, sizeof(list) - std::strlen(list) - 1);
     }
+    ghostclones::Begin(c, jin, g_ghost.foes, g_ghost.count, now);
     Log("%s: UP%s: %d ghost(s) (%s), %.0f%% of the weapon's damage per echo, %.0f s, %.2f "
         "Resolve a hit dealt, %.2f a hit taken%s",
         ghosthost::kName, c.dry ? " (DRY: no hits, no Resolve)" : "", g_ghost.count,
@@ -6646,6 +6658,7 @@ void GhostHostStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now) {
         g_ghost.listedAt = now;
         GhostList(c, g_ghost);
     }
+    ghostclones::Step(c, jin, g_ghost.foes, g_ghost.count, now);  // "visible": the clones
     // Hits Jin took while it lasts.
     const uint32_t struck = g_jinStruck.load(std::memory_order_relaxed);
     const int taken = static_cast<int>(struck - g_ghost.struckSeen);
@@ -6661,6 +6674,7 @@ void GhostHostStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now) {
                            g_swing.Judge(100.0f, g_run).stroke != swing::Stroke::None;
     const uint32_t echo = g_ghost.echo.Update(g_swing.number(), g_swing.active(), qualified, now);
     if (echo != 0 && jin && ignore && may && !dead && !g_moving.load(std::memory_order_relaxed)) {
+        ghostclones::Swing(c, echo);  // "visible": each clone is asked an attack at its enemy
         GhostEcho(jin, ignore, c, echo);
     }
     ghosthost::World w;
@@ -6674,6 +6688,7 @@ void GhostHostStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now) {
     const ghosthost::End end = ghosthost::EndNow(c, w, now - g_ghost.at);
     if (end != ghosthost::End::None) {
         g_ghost.live = false;
+        ghostclones::End(ghosthost::EndName(end));
         mushin::SkillGust(0.3f);
         Log("%s: ENDS (%s) after %.1f s: %d swing(s) echoed, %d echo hit(s), %d hit(s) taken, "
             "%.2f Resolve spent",
@@ -6696,16 +6711,23 @@ void SetGhostHost(bool exists, const std::string& text) {
     if (!told || was.on != c.on || was.dry != c.dry || was.resolveProbe != c.resolveProbe ||
         was.echo != c.echo || was.time != c.time || was.range != c.range || was.most != c.most ||
         was.cost != c.cost || was.perHit != c.perHit || was.perTaken != c.perTaken ||
-        was.speed != c.speed || was.anchor != c.anchor) {
+        was.speed != c.speed || was.anchor != c.anchor || was.visible != c.visible ||
+        was.visibleProbe != c.visibleProbe || was.attackKey != c.attackKey) {
         told = true;
         Log("%s: ghost_host.txt %s: %s%s%s; echo %.2f of the weapon's damage, %.0f s, within %.0f m, "
             "at most %d ghosts %.0f cm in front of each, cost %.2f, %.2f a hit dealt, %.2f a hit "
-            "taken, swings from %.0f cm/s%s",
+            "taken, swings from %.0f cm/s%s%s%s",
             ghosthost::kName, exists ? "there" : "not there", c.on ? "ON" : "OFF",
             c.dry ? ", DRY (P2: logs, no hits, no Resolve)" : "",
             c.resolveProbe ? ", RESOLVE PROBE (P3)" : "", c.echo, c.time, c.range, c.most,
             c.anchor, c.cost, c.perHit, c.perTaken, c.speed,
+            c.visible ? "; VISIBLE: real clones of the game's (the echo where none is made)" : "",
+            c.visibleProbe ? "; VISIBLE PROBE (read only)" : "",
             c.badLines ? " (some lines not understood)" : "");
+        if (c.attackKey) {
+            Log("%s: each clone is asked the attack %016llX", ghosthost::kName,
+                static_cast<unsigned long long>(c.attackKey));
+        }
     }
 }
 

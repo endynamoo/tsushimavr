@@ -12,6 +12,7 @@
 
 #include "common/Log.h"
 #include "game/CombatPace.h"
+#include "game/GhostHost.h"
 #include "game/Launch.h"
 #include "game/MushinGame.h"
 #include "game/MushinLayers.h"
@@ -382,6 +383,58 @@ bool OnLaunched(SafetyHookContext& ctx) {
     return true;
 }
 
+// Ghost Host's clones (Lead): each one's anchor, renewed by the camera update.
+struct Led {
+    uintptr_t who = 0;
+    float to[2] = {};
+    ULONGLONG asked = 0;  // the last Lead
+    LONGLONG last = 0;    // QPC of his last move commit
+};
+std::mutex g_ledLock;
+Led g_led[kMostLed];
+std::atomic<int> g_leading{0};
+constexpr ULONGLONG kLedStaleMs = 500;
+
+int CountLed() {
+    int n = 0;
+    for (const Led& l : g_led) n += l.who != 0;
+    return n;
+}
+
+// A led person's move commit: his step toward his anchor. True if he is one.
+bool OnLed(SafetyHookContext& ctx) {
+    static LARGE_INTEGER frequency{};
+    if (frequency.QuadPart == 0) {
+        QueryPerformanceFrequency(&frequency);
+    }
+    LARGE_INTEGER time{};
+    QueryPerformanceCounter(&time);
+    std::lock_guard guard(g_ledLock);
+    for (Led& l : g_led) {
+        if (l.who != ctx.rbx) continue;
+        if (GetTickCount64() - l.asked > kLedStaleMs) {
+            l = Led{};
+            g_leading.store(CountLed(), std::memory_order_relaxed);
+            return false;
+        }
+        const float dt = l.last ? static_cast<float>(static_cast<double>(time.QuadPart - l.last) /
+                                                     static_cast<double>(frequency.QuadPart))
+                                : 0.0f;
+        l.last = time.QuadPart;
+        float now[2], next[2], add[2];
+        std::memcpy(now, reinterpret_cast<const void*>(ctx.rbx + kCurrent), sizeof(now));
+        std::memcpy(next, reinterpret_cast<const void*>(ctx.rbx + kNext), sizeof(next));
+        ghosthost::LeadStep(now, l.to, dt, add);
+        if ((add[0] != 0.0f || add[1] != 0.0f) && std::isfinite(add[0] + add[1])) {
+            next[0] += add[0];
+            next[1] += add[1];
+            std::memcpy(reinterpret_cast<void*>(ctx.rbx + kNext), next, sizeof(next));
+        }
+        return true;
+    }
+    return false;
+}
+
 void OnCopy(SafetyHookContext& ctx) {
     const uintptr_t foe = g_foe.load(std::memory_order_relaxed);
     if (ctx.rbx && foe && ctx.rbx == foe) {
@@ -390,6 +443,10 @@ void OnCopy(SafetyHookContext& ctx) {
     }
     if (ctx.rbx && g_launching.load(std::memory_order_relaxed) > 0 &&
         ctx.rbx != g_jin.load(std::memory_order_relaxed) && OnLaunched(ctx)) {
+        return;
+    }
+    if (ctx.rbx && g_leading.load(std::memory_order_relaxed) > 0 &&
+        ctx.rbx != g_jin.load(std::memory_order_relaxed) && OnLed(ctx)) {
         return;
     }
     if (!ctx.rbx || ctx.rbx != g_jin.load(std::memory_order_relaxed)) {
@@ -851,6 +908,37 @@ State Read() {
             g_pause.game(),
             {g_mover.blockedWay()[0], g_mover.blockedWay()[1]},
             g_mover.blocks()};
+}
+
+void Lead(uintptr_t person, const float to[2]) {
+    if (!person || !to || person == g_jin.load(std::memory_order_relaxed) ||
+        !std::isfinite(to[0] + to[1])) {
+        return;
+    }
+    std::lock_guard guard(g_ledLock);
+    Led* slot = nullptr;
+    for (Led& l : g_led) {
+        if (l.who == person) {
+            slot = &l;
+            break;
+        }
+        if (!slot && !l.who) slot = &l;
+    }
+    if (!slot) return;
+    if (slot->who != person) *slot = Led{};
+    slot->who = person;
+    slot->to[0] = to[0];
+    slot->to[1] = to[1];
+    slot->asked = GetTickCount64();
+    g_leading.store(CountLed(), std::memory_order_relaxed);
+}
+
+void Unlead(uintptr_t person) {
+    std::lock_guard guard(g_ledLock);
+    for (Led& l : g_led) {
+        if (person && l.who == person) l = Led{};
+    }
+    g_leading.store(CountLed(), std::memory_order_relaxed);
 }
 
 }  // namespace tsv::roommove

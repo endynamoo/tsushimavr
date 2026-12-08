@@ -18,6 +18,7 @@
 #include "game/BloodGame.h"
 #include "game/ContactSparks.h"
 #include "game/CutsceneSkipGame.h"
+#include "game/GhostClones.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
 #include "game/Standoff.h"
@@ -1168,6 +1169,7 @@ bool Meets(uintptr_t request) {
         return false;
     }
     realhit::NoteAttackerOfJin(owner);  // his hit is on Jin: an enemy (Sides.h)
+    ghostclones::NoteAttack(owner, address);  // Ghost Host's clones learn his attack's key
     Weapon* weapon = Follow(address);
     const double now = Now();
     // The rest of an attack the mod met itself: dropped too, whatever LB does now (bout 227).

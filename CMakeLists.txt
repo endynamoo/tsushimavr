@@ -68,6 +68,7 @@ add_library(tsushimavr SHARED
     src/game/MoreAttackers.cpp
     src/game/WaveTrace.cpp
     src/game/MoreEnemies.cpp
+    src/game/GhostClones.cpp
     src/game/SneakNotice.cpp
     src/game/RoomMove.cpp
     src/game/BlockHit.cpp
