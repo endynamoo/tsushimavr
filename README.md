@@ -314,9 +314,9 @@ Newest first, all recorded from the game window. From 2026-12-03 on they show th
 
 *The reverse grip (bout 224).*
 
-![In a field at dusk, the katana is passed from the left hand to the right and back, the fingers opening to let go and closing round the hilt to catch it](assets/katana-toss.gif)
+![In a grassy field under a grey sky, the katana is tossed from the right hand to the left and back, each hand catching it by the hilt in the air](assets/katana-toss.gif)
 
-*Tossing the katana between hands (bout 225).*
+*Tossing the katana between hands, caught in the air by the hilt (2026-12-07, bout 229).*
 
 ![On a dirt path at dusk, the katana goes back in its scabbard, the open right hand reaches to the hip, draws the tanto in a reverse grip and turns it forward](assets/tanto-reverse.gif)
 
