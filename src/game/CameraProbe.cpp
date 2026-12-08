@@ -4728,12 +4728,16 @@ void LightMount(const float ends[2][3], float nearest) {
     g_mountGlowTick = now;
 }
 
-// Getting on by walking or jumping to his horse (auto_mount.txt, AutoMount.h): where his feet
-// are from its saddle's front, how fast they move toward it and up, and how fast the horse
-// moves. Before the arms (PoseJinArms), so it runs while the game has them too (a jump).
+// Getting on by walking or jumping to his horse (AutoMount.h, the auto interactions' horse kind):
+// where his feet are from its saddle's front, how fast they move toward it and up, whether he
+// faces it, and how fast the horse moves. Before the arms (PoseJinArms), so it runs while the
+// game has them too (a jump). His horse is the one he rode last; when that one is gone or far,
+// his own horse in the game's world (DebugTools HeroHorseInWorld, twice a second), which then
+// becomes the last one (the reins' highlight and grab use it too).
 void MeasureAutoMount(const float world[16]) {
     static std::mutex mutex;
     static automount::Velocity jin, horse;
+    static uint64_t lookedAt = 0;
     std::lock_guard lock(mutex);
     LARGE_INTEGER qpc{}, qpf{};
     QueryPerformanceCounter(&qpc);
@@ -4742,9 +4746,51 @@ void MeasureAutoMount(const float world[16]) {
     automount::Seen seen;
     seen.riding = HeroRiding();
     float ends[2][3];
-    if (seen.riding == 0 && LastHorseReins(ends)) {
-        seen.place = automount::Locate(ends, world);
-        seen.horse = seen.place.known;
+    if (seen.riding == 0) {
+        bool have = LastHorseReins(ends);
+        const bool lastOk = have;
+        const float lookPast = 1000.0f;  // cm: the last one farther than this is looked past
+        const bool close =
+            have && std::hypot(ends[0][0] - world[12], ends[0][1] - world[13]) <= lookPast;
+        const uint64_t now = GetTickCount64();
+        if (!close && now - lookedAt >= 500) {
+            lookedAt = now;
+            const uintptr_t own = debugtools::HeroHorseInWorld(world + 12, 3000.0f);
+            const uintptr_t last = g_lastHorse.load(std::memory_order_relaxed);
+            if (own && own != last) {
+                g_lastHorse.store(own, std::memory_order_relaxed);
+                float ownEnds[2][3];
+                if (LastHorseReins(ownEnds)) {
+                    std::memcpy(ends, ownEnds, sizeof(ends));
+                    have = true;
+                    seen.fromWorld = true;
+                    Log("auto interact: his own horse found in the game's world (%llX, %.0f m "
+                        "away; the last ridden %llX %s): it is his horse now",
+                        static_cast<unsigned long long>(own),
+                        std::hypot(ends[0][0] - world[12], ends[0][1] - world[13]) / 100.0f,
+                        static_cast<unsigned long long>(last),
+                        last == 0 ? "none" : lastOk ? "far" : "gone");
+                } else {
+                    g_lastHorse.store(last, std::memory_order_relaxed);  // its reins not readable
+                }
+            }
+        }
+        if (have) {
+            seen.place = automount::Locate(ends, world);
+            seen.horse = seen.place.known;
+        }
+    }
+    float saddle[3] = {};  // his root to the saddle's front, his model space
+    if (seen.horse) {
+        float mid[3];
+        for (int k = 0; k < 3; ++k) {
+            mid[k] = (ends[0][k] + ends[1][k]) * 0.5f - world[12 + k];
+        }
+        for (int r = 0; r < 3; ++r) {
+            saddle[r] = mid[0] * world[r * 4] + mid[1] * world[r * 4 + 1] + mid[2] * world[r * 4 + 2];
+        }
+        // His root's rows are unit length; the facing is its forward, (1, 0) in his model space.
+        seen.facingCos = automount::FacingCos(saddle);
     }
     // His feet's velocity, in his model space.
     if (jin.Update(seconds, world + 12)) {
@@ -4756,15 +4802,6 @@ void MeasureAutoMount(const float world[16]) {
         seen.moved = true;
         seen.rise = model[2];
         if (seen.horse) {
-            float saddle[3];  // his root to the saddle's front, his model space
-            for (int r = 0; r < 3; ++r) {
-                float mid[3];
-                for (int k = 0; k < 3; ++k) {
-                    mid[k] = (ends[0][k] + ends[1][k]) * 0.5f - world[12 + k];
-                }
-                saddle[r] = mid[0] * world[r * 4] + mid[1] * world[r * 4 + 1] +
-                            mid[2] * world[r * 4 + 2];
-            }
             seen.approach = automount::Approach(model, saddle);
         }
     }

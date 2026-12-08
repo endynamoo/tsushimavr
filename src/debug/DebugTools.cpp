@@ -854,6 +854,29 @@ bool InWorld(uintptr_t who) {
     return g_worldHooked.load(std::memory_order_relaxed) && g_world.Has(who);
 }
 
+uintptr_t HeroHorseInWorld(const float around[3], float radius) {
+    static uintptr_t world[allfoes::Registry::kSize];
+    static std::mutex lock;
+    std::lock_guard guard(lock);
+    if (!g_worldHooked.load(std::memory_order_relaxed) || !around) return 0;
+    const int seen = g_world.Snapshot(world, allfoes::Registry::kSize);
+    uintptr_t best = 0;
+    float bestFlat = radius;
+    for (int i = 0; i < seen; ++i) {
+        const uintptr_t who = world[i];
+        if (!who || VtableOf(who) != animal::kHorseVtable) continue;
+        if (Get<uint8_t>(who + animal::kHeroHorse, 0) == 0) continue;
+        float at[3] = {};
+        if (!Read(who + kPlace, at, sizeof(at)) || !std::isfinite(at[0] + at[1] + at[2])) continue;
+        const float flat = allfoes::Flat(at[0] - around[0], at[1] - around[1]);
+        if (flat <= bestFlat) {
+            bestFlat = flat;
+            best = who;
+        }
+    }
+    return best;
+}
+
 bool InFight(uintptr_t who) {
     static Roster roster;  // large: not on the stack
     static std::mutex lock;

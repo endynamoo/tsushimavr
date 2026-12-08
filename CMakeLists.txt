@@ -2089,6 +2089,18 @@ set_target_properties(hand_interact_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the auto interactions (AutoInteract.h): the registry, auto_interact.txt and
+# the older files' words, the gate after a dismount, the shared machine, each kind's defaults. Run:
+#   buildinuto_interact_selftest.exe
+add_executable(auto_interact_selftest tests/auto_interact_selftest.cpp)
+target_include_directories(auto_interact_selftest PRIVATE src)
+target_compile_options(auto_interact_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(auto_interact_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the walk-through traversals (AutoTraverse.h): the file's words, which
 # interacts are traversals, the gates, walking into it, once per approach; with the game's exe,
 # the fields and functions it reads and calls. Run:
