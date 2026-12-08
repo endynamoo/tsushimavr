@@ -11747,12 +11747,12 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         // Bout 234: the katana's real blood, taken where the hand passes (a strip every few cm),
         // and the game's clean at the end (GashGame.h, on the camera update).
         if (std::isfinite(wiper.stripZ())) {
-            gash::QueueWipe(wiper.stripZ(), wiper.stripStrength());
+            gash::QueueWipe(weapon::BladeId::Katana, wiper.stripZ(), wiper.stripStrength());
         }
         if (wipeEvent == bladewipe::Event::Finished) {
             g_wipeDoneTick.store(GetTickCount64(), std::memory_order_relaxed);
             if (bladewipe::Cleans(wipeConfig.trigger)) {
-                gash::QueueClean();
+                gash::QueueClean(weapon::BladeId::Katana);
             }
             if (wipeConfig.trigger == bladewipe::Trigger::Gesture) {
                 input::SheatheGesture(wipeConfig.holdMs, wipeConfig.stickMs);

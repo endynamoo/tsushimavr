@@ -2453,6 +2453,18 @@ set_target_properties(weapon_objects_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Weapon system: each blade's blood profile (WeaponBlood.h) - the katana's and the tanto's
+# shape, the spots along a short blade and a long one, and the blade a hit bloodies. Run:
+#   build/bin/weapon_blood_selftest.exe
+add_executable(weapon_blood_selftest tests/weapon_blood_selftest.cpp)
+target_include_directories(weapon_blood_selftest PRIVATE src)
+target_compile_options(weapon_blood_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(weapon_blood_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Bout 234: why the world rays found nothing (RayWatch.h), and the force pull's aim at the whole
 # loose thing (NativeDrop.h PartAim). Run:
 #   build/bin/ray_watch_selftest.exe

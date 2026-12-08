@@ -50,6 +50,9 @@ std::atomic<float> g_katanaLast[4] = {};  // amount before, after, radius before
 std::atomic<uint64_t> g_summaryTick{0};
 // The katana's model ([weapon+0x2E8]), or 0 when not known: then the place decides.
 std::atomic<uintptr_t> g_katanaModel{0};
+// Another blade's model (the tanto's, NoteBladeModel), or 0: its own requests (no actor) are a
+// blade's too, scaled as the katana's.
+std::atomic<uintptr_t> g_otherBladeModel{0};
 thread_local int t_own = 0;  // OwnRequests: the mod's own requests (the gash) on this thread
 std::atomic<bool> g_probe{false};
 std::atomic<bool> g_radiusHooked{false};
@@ -190,6 +193,12 @@ Kind KindOf(uintptr_t request, uintptr_t model, float* above, float* nearBlade,
             *nearBlade = 0.0f;
             return Kind::Katana;
         }
+    }
+    // Another blade (the tanto, WeaponBlood.h): its own requests, as the katana's.
+    if (const uintptr_t other = g_otherBladeModel.load(std::memory_order_relaxed);
+        other && model == other && actor == 0 && (onJoint || spot)) {
+        *nearBlade = 0.0f;
+        return Kind::Katana;
     }
     const float reach = g_katanaNear.load(std::memory_order_relaxed);
     // The game's blood on a blade (+0x781B70) and ADD_BLOOD_AT_FIXED_POS (+0x586B80, the gash's
@@ -438,6 +447,14 @@ void SetFile(bool exists, const std::string& text) {
 
 float BodyAmount() {
     return g_body.load(std::memory_order_relaxed);
+}
+
+void NoteBladeModel(uintptr_t model) {
+    if (g_otherBladeModel.exchange(model, std::memory_order_relaxed) != model && model) {
+        Log("%s: another blade's model %llX (the tanto's): its own blood requests are scaled as "
+            "the katana's",
+            kName, static_cast<unsigned long long>(model));
+    }
 }
 
 OwnRequests::OwnRequests() { ++t_own; }
