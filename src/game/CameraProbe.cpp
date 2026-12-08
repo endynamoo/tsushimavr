@@ -9359,6 +9359,48 @@ void DriveCharge(const float* body, const nativespine::Torso& torso, realhit::Fi
     feed->chargeId = chargeId;
 }
 
+// The fist gate (FistGate.h): an empty hand that moves at a punch's speed (`light`, but at least
+// kRefusedLogFloor: an open hand moving at 35 cm/s is just a hand moving) and may not punch (open)
+// is refused: the log says so, once a second at most, so a headset test shows why a swing hit
+// nobody.
+constexpr float kRefusedLogFloor = 150.0f;  // cm/s
+void NoteRefusedPunch(int side, const PosedArm& a, uint64_t now, const unarmed::Config& config,
+                      bool mayPunch, bool closed, const xr::FistStance& gate) {
+    static float last[2][3] = {};
+    static uint64_t lastAt[2] = {};
+    static uint64_t lastTick[2] = {};
+    static uint64_t said = 0;
+    if (a.tick == lastTick[side]) {
+        return;  // the same pose
+    }
+    const uint64_t was = lastAt[side];
+    float moved[3];
+    for (int k = 0; k < 3; ++k) {
+        moved[k] = a.wrist[k] - last[side][k];
+        last[side][k] = a.wrist[k];
+    }
+    lastAt[side] = a.tick;
+    lastTick[side] = a.tick;
+    // Only an empty hand: a blade's swing is no punch.
+    if (!config.gate.on || !unarmed::Punches(config) || mayPunch || was == 0 ||
+        !g_handFree[side].load(std::memory_order_relaxed) ||
+        a.tick <= was || a.tick - was > 100) {
+        return;
+    }
+    const float speed = unarmed::Length(moved) * 1000.0f / static_cast<float>(a.tick - was);
+    if (speed < std::fmax(config.light, kRefusedLogFloor) || now - said < 1000) {
+        return;
+    }
+    said = now;
+    Log("hand-to-hand: the %s hand's punch (%.0f cm/s) is REFUSED: %s", unarmed::HandName(side),
+        speed,
+        !gate.gate          ? "the fist gate has no fresh grips"
+        : !gate.fist[side]  ? "the hand is open (squeeze its grip and trigger)"
+        : !gate.punch[side] ? "the hand holds something (no free fist)"
+        : !closed           ? "the fist is not posed closed"
+                            : "the seal stance mutes the fists");
+}
+
 // The bare hands as a weapon (Unarmed.h, hand_to_hand.txt): each closed fist's knuckles and each
 // forearm, from his arms as last posed (g_posedArm, model space), in the world for RealHit's
 // punches and BlockHit's arm guards. `root` is Jin's, `body` his joints 0 to 10 (model space),
@@ -9381,6 +9423,7 @@ void FeedFists(const float root[16], const float* body, const nativespine::Torso
         const uint64_t fistAt = g_fistAt.load(std::memory_order_relaxed);
         const bool fingers = fistAt != 0 && now - fistAt <= 200;
         const weapon::WeaponDef hands = unarmed::BareHands(feed.config).base;  // HandWeapon.h
+        const xr::FistStance gate = xr::FistGateNow();
         const float* chest = body + nativespine::kChest * 16 + 12;
         const float* hips = body + 3 * 16 + 12;  // joint 3 (docs/BONE-MAP.md)
         for (int side = 0; side < 2; ++side) {
@@ -9399,13 +9442,18 @@ void FeedFists(const float root[16], const float* body, const nativespine::Torso
             }
             // The seal stance (game/HandSigns.h) mutes the fists while it forms and lasts, and
             // a moment after: a cast's flourish is no punch.
-            if (fingers && g_fistClosed[side].load(std::memory_order_relaxed) &&
-                !xr::HandSignsMuteFists() &&
+            // The fist gate (FistGate.h, hand_to_hand.txt fist_gate): only a free fist (an empty
+            // hand squeezed into a fist; the other hand may hold a weapon) may punch.
+            const bool closed = fingers && g_fistClosed[side].load(std::memory_order_relaxed);
+            const bool mayPunch = handtohand::MayPunch(feed.config.gate, gate.punch[side], closed);
+            if (mayPunch && !xr::HandSignsMuteFists() &&
                 unarmed::Knuckles(hands, a.wrist, a.fingers, from, to)) {
                 feed.fist[side] = true;
                 nativedraw::ToModel(from, root, feed.knuckles[side][0]);
                 nativedraw::ToModel(to, root, feed.knuckles[side][1]);
             }
+            // A hand moving at a punch's speed that may not punch: said once a second at most.
+            NoteRefusedPunch(side, a, now, feed.config, mayPunch, closed, gate);
         }
         for (int k = 0; k < 3; ++k) {
             feed.root[k] = root[12 + k];
@@ -11867,6 +11915,10 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
     // EMPTY hand (the other may hold the katana). Without it, as before (both hands empty).
     const bool handToHand = g_handToHandOn.load(std::memory_order_relaxed);
     bool emptyHand[2] = {};
+    bool gateEmpty[2] = {};
+    const auto gadgetTaken = [](int side) {
+        return xr::GadgetHeld(side) != torsogadgets::Item::None;
+    };
     for (int side = 0; side < 2; ++side) {
         unarmed::HandHolds h;
         h.weapon = holds[side];
@@ -11877,15 +11929,33 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         h.reins = riding && xr::ReinHeld(side);
         h.bow = bowOut;
         emptyHand[side] = known && unarmed::Empty(h);
+        // The fist gate's "holds nothing" (FistGate.h): a gadget only when TAKEN, not when the
+        // hand is merely in a gadget's reach (a fist passing the belt stays a fist).
+        h.gadget = gadgetTaken(side);
+        gateEmpty[side] = known && unarmed::Empty(h);
     }
+    {
+        handtohand::Settings gateSettings;
+        {
+            std::lock_guard lock(g_handToHandMutex);
+            gateSettings = g_handToHand.gate;
+        }
+        xr::SetFistGate(gateSettings, handToHand, gateEmpty);
+    }
+    // A free fist (FistGate.h): a gadget's reach never opens it (its grip grabs nothing).
+    const xr::FistStance fistGate = xr::FistGateNow();
     for (int side = 0; side < 2; ++side) {
         const bool onReins = riding && xr::ReinHeld(side);
         // The grip alone closes the three last fingers, the index pointing and the thumb up;
         // the trigger too closes the whole fist.
         // The charged punch (Charge.h): while it builds or waits, the triggers alone close them.
         const bool chargeFist = handToHand && g_chargeFists.load(std::memory_order_relaxed);
-        const bool fisting = (handToHand ? emptyHand[side] : noWeapons) && !onReins &&
-                             !xr::GadgetHasGrip(side) && (xr::GripHeld(side) || chargeFist);
+        // The player's own grip (xr::FistGripHeld): the fist gate keeps it from grabs, not
+        // from the fists.
+        const bool freeFist = fistGate.punch[side] && gateEmpty[side];
+        const bool fisting = (handToHand ? (emptyHand[side] || freeFist) : noWeapons) &&
+                             !onReins && (freeFist || !xr::GadgetHasGrip(side)) &&
+                             (xr::FistGripHeld(side) || chargeFist);
         const bool pointing = fisting && !xr::TriggerHeld(side);
         // A hand on the free reins closes round the rope (rope fist, bout 234: "the grab anchors
         // need to be improved for the hands"): the whole fist, the thumb over it.

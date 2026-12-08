@@ -6190,6 +6190,61 @@ void ChargeClass(uintptr_t target, int32_t* archetype, uint32_t* flags, float* m
     }
 }
 
+// The head punch (HeadKnock.h, hand_to_hand.txt head_ragdoll): a landed punch to his head with
+// a katana heavy attack's force knocks him down, the parry kick's way (his own Stun or guard
+// break, and a knock-back); a boss takes a heavy stagger. Every head punch is logged. True if it
+// gave him his reaction (`reaction` says which); false leaves the punch's own stagger.
+bool HeadPunch(uintptr_t jin, uintptr_t target, const Hit& hit, float height, float speed,
+               const float velocity[3], bool beast, bool killed, int side,
+               const unarmed::Config& config, const char** reaction) {
+    if (damage::PartAt(height) != damage::Part::Head) {
+        return false;
+    }
+    int32_t archetype = -1;
+    uint32_t flags = 0;
+    float most = NAN;
+    ChargeClass(target, &archetype, &flags, &most);
+    const eliteboss::Rank rank = eliteboss::RankOf(flags, archetype);
+    const headknock::Result r = headknock::Decide(config.head, height, speed, rank, beast, killed);
+    const char* did = "";
+    bool took = false;
+    if (r == headknock::Result::Knock) {
+        const int code = parrykick::EffectFor(rank).reaction;
+        const bool reacted = code != parrykick::kReactionNone && enemyreaction::OnKicked(target, jin, code);
+        bool launched = false;
+        const float distance = headknock::KnockDistance(config.head, rank);
+        if (distance > 0.0f) {
+            const float way[2] = {velocity[0], velocity[1]};
+            launched = roommove::Launch(target, jin, way, distance, headknock::kKnockSeconds,
+                                        "a head punch", false);
+        }
+        did = reacted ? (launched ? "his reaction played, knocked back" : "his reaction played")
+                      : launched ? "his reaction did NOT start; knocked back"
+                                 : "his reaction did NOT start, no knock-back";
+        took = reacted || launched;
+        *reaction = took ? "KNOCKED DOWN (a head punch)" : "the head knock-down FAILED";
+    } else if (r == headknock::Result::Stagger) {
+        if (g_guardReact.load(std::memory_order_relaxed) &&
+            g_addTagReady.load(std::memory_order_relaxed)) {
+            Hit blocked = hit;
+            blocked.id = Function<NewIdFn>(kNewId)();
+            blocked.amount = 0.0f;
+            blocked.block = 0.0f;
+            blocked.extraTag = kBlockedTag;
+            took = MakeHit(blocked);
+            did = took ? "a blocked-tag hit" : "the stagger hit FAILED";
+        } else {
+            did = "no stagger (guard_react.txt 0, or the tag hook is not in)";
+        }
+        *reaction = took ? "a heavy STAGGER (a head punch on a boss)" : "the head stagger FAILED";
+    }
+    Log("head punch: %s fist on %llX (%s) at %.0f cm/s, head_speed %.0f: %s%s%s",
+        unarmed::HandName(side), static_cast<unsigned long long>(target),
+        eliteboss::RankName(rank), speed, config.head.speed, headknock::Name(r),
+        *did ? "; " : "", did);
+    return took;
+}
+
 // A ray of a fist met something: through the held scabbard's blunt path (BluntTarget), a person
 // takes the katana's hit by the fist's own scale. The fist is the bare hands' hand weapon
 // (unarmed::BareHands, HandWeapon.h): its knuckles' strike, its speed band, its wear, its
@@ -6256,7 +6311,10 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         const bool killed = !(before > hit.amount);
         static weapon::StaggerQuiet quiet;
         const char* stagger = "no stagger (nostagger, or slower than stagger)";
-        if (killed) {
+        const char* head = nullptr;  // the head punch's knock-down (HeadKnock.h)
+        if (HeadPunch(jin, target, hit, height, speed, velocity, beast, killed, side, config, &head)) {
+            stagger = head;
+        } else if (killed) {
             stagger = "no stagger (the punch killed him)";
         } else if (beast) {
             stagger = "no stagger (an animal: damage only)";

@@ -210,6 +210,19 @@ bool g_cylinderExtension = false;
 uint32_t g_maxLayers = 16;  // the least OpenXR allows a runtime
 std::atomic<uint64_t> g_gripTick[2] = {0, 0};  // GetTickCount64 while held, or 0
 std::atomic<uint64_t> g_triggerTick[2] = {0, 0};  // the same for each trigger (pulled past half)
+// The fist gate (game/FistGate.h): the player's own grips for the fists (g_gripTick is the grip
+// for grabs, 0 while the gate keeps it), the pose job's feed, and the gate's last answer.
+std::atomic<uint64_t> g_fistGripTick[2] = {0, 0};
+std::mutex g_fistGateMutex;
+handtohand::Settings g_fistGateSettings;
+bool g_fistGateOn = false;
+bool g_fistGateEmpty[2] = {};
+uint64_t g_fistGateFeedTick = 0;
+std::atomic<bool> g_fistGateKnown{false};
+std::atomic<bool> g_fistStance{false};
+std::atomic<bool> g_fistClosedGate[2] = {};
+std::atomic<bool> g_fistPunchGate[2] = {};
+std::atomic<uint64_t> g_fistGateTick{0};
 std::atomic<uint64_t> g_stickClickTick{0};
 std::atomic<uint64_t> g_stickTouchTick{0};
 // The left thumb's sensors, for the standoff's start (LeftThumbSensors): -1 not there, 0, 1.
@@ -3859,6 +3872,80 @@ void DrawVrMenu(const XrView& view) {
     }
 }
 
+// The fist gate (game/FistGate.h): the player's grips and triggers as they reach the pad here
+// (after the VR menu and the seal stance, which keep them from everything), the pose job's feed
+// of which hands hold nothing. Logs the stance's start and end.
+handtohand::Output UpdateFistGate(const input::GamepadState& pad) {
+    static handtohand::Gate gate;
+    handtohand::Settings settings;
+    bool on = false, empty[2] = {}, fresh = false;
+    const uint64_t now = GetTickCount64();
+    {
+        std::lock_guard lock(g_fistGateMutex);
+        settings = g_fistGateSettings;
+        on = g_fistGateOn;
+        empty[0] = g_fistGateEmpty[0];
+        empty[1] = g_fistGateEmpty[1];
+        fresh = g_fistGateFeedTick != 0 && now - g_fistGateFeedTick <= 300;
+    }
+    settings.on = settings.on && on;
+    // The grips as the pad has them: past half, or nothing (the analog squeeze when known).
+    float grip[2] = {pad.leftShoulder ? 1.0f : 0.0f, pad.rightShoulder ? 1.0f : 0.0f};
+    for (int side = 0; side < 2 && g_actionsReady; ++side) {
+        if (grip[side] > 0.0f) {
+            grip[side] = FloatState(g_gripAction, g_handPaths[side]);
+        }
+    }
+    const float trigger[2] = {pad.leftTrigger, pad.rightTrigger};
+    const handtohand::Output out = gate.Update(grip, trigger, empty, fresh, now, settings);
+    if (out.event == handtohand::Event::Entered) {
+        Log("hand-to-hand: ENTERS the full stance (both hands free fists, grips %.2f/%.2f, "
+            "triggers %.2f/%.2f): neither hand grabs",
+            grip[0], grip[1], trigger[0], trigger[1]);
+    } else if (out.event == handtohand::Event::Left) {
+        Log("hand-to-hand: LEAVES the full stance (%s; left %s, right %s)",
+            handtohand::WhyName(out.why), out.fist[0] ? "a fist" : "open",
+            out.fist[1] ? "a fist" : "open");
+    }
+    // Each hand's free fist: it punches, its grip takes nothing.
+    for (int side = 0; side < 2; ++side) {
+        if (out.handEvent[side] == handtohand::Event::Entered) {
+            Log("hand-to-hand: the %s hand is a FREE FIST (grip %.2f, trigger %.2f): it punches; "
+                "its grip takes nothing (the %s hand %s)",
+                side == 0 ? "left" : "right", grip[side], trigger[side],
+                side == 0 ? "right" : "left", empty[1 - side] ? "is empty" : "keeps its weapon");
+        } else if (out.handEvent[side] == handtohand::Event::Left) {
+            Log("hand-to-hand: the %s hand is no free fist now (%s): no punches, its grip grabs "
+                "again",
+                side == 0 ? "left" : "right",
+                !settings.on || !fresh ? "the gate is off or the hands are not known"
+                : !empty[side]         ? "it holds something"
+                                       : "it opened");
+        }
+    }
+    // An empty hand closing trigger-first: its grip's press was kept (once a second at most).
+    static uint64_t formLogged = 0;
+    static bool formWas[2] = {};
+    for (int side = 0; side < 2; ++side) {
+        const bool own = side == 0 ? pad.leftShoulder : pad.rightShoulder;
+        const bool form = !out.punch[side] && out.suppress[side] && own;
+        if (form && !formWas[side] && now - formLogged >= 1000) {
+            formLogged = now;
+            Log("hand-to-hand: the %s grip closes a fist (its trigger first): it takes nothing",
+                side == 0 ? "left" : "right");
+        }
+        formWas[side] = form;
+    }
+    g_fistGateKnown.store(settings.on && fresh, std::memory_order_relaxed);
+    g_fistStance.store(out.stance, std::memory_order_relaxed);
+    g_fistClosedGate[0].store(out.fist[0], std::memory_order_relaxed);
+    g_fistClosedGate[1].store(out.fist[1], std::memory_order_relaxed);
+    g_fistPunchGate[0].store(out.punch[0], std::memory_order_relaxed);
+    g_fistPunchGate[1].store(out.punch[1], std::memory_order_relaxed);
+    g_fistGateTick.store(now, std::memory_order_relaxed);
+    return out;
+}
+
 void PollActions(XrTime time) {
     if (!g_actionsReady) {
         return;
@@ -3948,12 +4035,31 @@ void PollActions(XrTime time) {
             pad.a = pad.x = pad.y = pad.leftThumb = false;
         }
     }
+    // The fist gate (game/FistGate.h, hand_to_hand.txt fist_gate): a free fist's grip takes
+    // nothing and its trigger stays off the game's pad; an empty hand closing trigger-first takes
+    // nothing either. The other hand, with its weapon, is untouched. The fists keep the real
+    // grips and triggers (g_fistGripTick, g_triggerTick).
+    const bool ownGrip[2] = {pad.leftShoulder, pad.rightShoulder};
+    const float ownTrigger[2] = {pad.leftTrigger, pad.rightTrigger};
+    const handtohand::Output gate = UpdateFistGate(pad);
+    if (gate.suppress[0]) pad.leftShoulder = false;
+    if (gate.suppress[1]) pad.rightShoulder = false;
+    if (gate.stripTrigger[0]) pad.leftTrigger = 0.0f;
+    if (gate.stripTrigger[1]) pad.rightTrigger = 0.0f;
+    sources.Note("the fist gate", pad);
     TakeReins(&pad);  // reins.txt: a grip that holds the reins reaches nothing else (Reins.h)
     sources.Note("the reins", pad);
     g_gripTick[0].store(pad.leftShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
     g_gripTick[1].store(pad.rightShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
-    g_triggerTick[0].store(pad.leftTrigger > 0.5f ? GetTickCount64() : 0, std::memory_order_relaxed);
-    g_triggerTick[1].store(pad.rightTrigger > 0.5f ? GetTickCount64() : 0, std::memory_order_relaxed);
+    for (int side = 0; side < 2; ++side) {
+        const bool fistGrip = (side == 0 ? pad.leftShoulder : pad.rightShoulder) ||
+                              (gate.suppress[side] && ownGrip[side]);
+        g_fistGripTick[side].store(fistGrip ? GetTickCount64() : 0, std::memory_order_relaxed);
+        const float trigger = gate.stripTrigger[side] ? ownTrigger[side]
+                              : side == 0              ? pad.leftTrigger
+                                                       : pad.rightTrigger;
+        g_triggerTick[side].store(trigger > 0.5f ? GetTickCount64() : 0, std::memory_order_relaxed);
+    }
     const bool grips[2] = {pad.leftShoulder, pad.rightShoulder};  // the player's own
     {
         // The player's own presses, before anything blocks or adds one.
@@ -7840,6 +7946,38 @@ bool GripHeld(int hand) {
     }
     const uint64_t tick = g_gripTick[hand].load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+bool FistGripHeld(int hand) {
+    if (hand < 0 || hand > 1) {
+        return false;
+    }
+    const uint64_t tick = g_fistGripTick[hand].load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+void SetFistGate(const handtohand::Settings& settings, bool on, const bool empty[2]) {
+    std::lock_guard lock(g_fistGateMutex);
+    g_fistGateSettings = settings;
+    g_fistGateOn = on;
+    g_fistGateEmpty[0] = empty[0];
+    g_fistGateEmpty[1] = empty[1];
+    g_fistGateFeedTick = GetTickCount64();
+}
+
+FistStance FistGateNow() {
+    FistStance s;
+    const uint64_t tick = g_fistGateTick.load(std::memory_order_relaxed);
+    if (tick == 0 || GetTickCount64() - tick > 200) {
+        return s;  // the XR thread stopped: no stance
+    }
+    s.gate = g_fistGateKnown.load(std::memory_order_relaxed);
+    s.stance = s.gate && g_fistStance.load(std::memory_order_relaxed);
+    s.fist[0] = g_fistClosedGate[0].load(std::memory_order_relaxed);
+    s.fist[1] = g_fistClosedGate[1].load(std::memory_order_relaxed);
+    s.punch[0] = s.gate && g_fistPunchGate[0].load(std::memory_order_relaxed);
+    s.punch[1] = s.gate && g_fistPunchGate[1].load(std::memory_order_relaxed);
+    return s;
 }
 
 bool HandSignsMuteFists() {
