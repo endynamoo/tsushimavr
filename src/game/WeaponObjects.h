@@ -177,4 +177,82 @@ inline bool ClaimFor(const ObjectTable& table, int claim, Drive drive) {
     return d && d->drive == drive;
 }
 
+// --- Dynamic entries: things the world lends (an enemy's dropped weapon) ---------------------
+// The owner, bout 239: "I was able to pick up an enemy katana. But it dropped too fast, and it
+// was way too hard to force pull. Look at where the force pull code lives and make sure it's in
+// a place all the weapons can reach, perhaps the weapon system class."
+//
+// Before this, an enemy's weapon (enemy_weapons.txt `take`, ForeignWeapon.h) was scored by a
+// second path after the mod's own four (CameraProbe.cpp's old ForeignPull): one hand at a time
+// (no ChooseBoth), no press grace, its own "pull:" line, and its aim measured at the point of
+// its HANDLE nearest the wrist, where the katana's is the best point of the WHOLE thing
+// (NativeDrop.h PartAim, bout 234). A saber lying 78 cm off, pointed at along its blade, was
+// "aim too wide" in about fifteen presses (17:41:3x-17:41:55).
+//
+// Now each loose enemy weapon is one more entry of this table for the image: a blade, either
+// hand, the default pull's numbers - the katana's cone, reach, near cone and press grace - and
+// the same BuildItems / ChooseBoth / Describe as the katana. Its press is not the katana's or
+// the tanto's update's (Drive::Other): the foreign take answers it (DynamicIndex).
+inline constexpr int kMostDynamic = kMostItems - kBuiltInObjects;
+
+// An enemy's (or any lent) blade: `name` as the "pull:" line names it, `lit` the highlight's.
+inline ObjectDef LentBladeObject(const char* name, const char* lit) {
+    return ObjectDef{name, lit, ObjectKind::Blade, HandRule::Either, PullTuning::Default,
+                     Drive::Other, -1};
+}
+
+// The table with `count` dynamic entries after `base`'s (at most kMostDynamic: the rest are
+// left out). Entry i of `extra` is at index kBuiltInObjects + i when `base` is the default's.
+inline ObjectTable WithDynamic(const ObjectTable& base, const ObjectDef* extra, int count) {
+    ObjectTable t = base;
+    for (int i = 0; extra && i < count; ++i) {
+        if (t.Add(extra[i]) < 0) {
+            break;
+        }
+    }
+    return t;
+}
+
+// Which dynamic entry a claim is (-1: one of the mod's own, or none).
+inline int DynamicIndex(const ObjectTable& table, int claim) {
+    return claim >= kBuiltInObjects && claim < table.count ? claim - kBuiltInObjects : -1;
+}
+
+// How a hand measures a loose thing, as the mod's own (CameraProbe.cpp DriveTanto's `measure`):
+// the wrist's distance to the part that is held (`handleFrom` to `handleTo`, world cm), and the
+// aim at the best of kLooseAimSamples places along the whole of it (`wholeFrom` to `wholeTo`):
+// the largest cosine between the pointing way (`way`, null: not known) and the way to it.
+inline constexpr int kLooseAimSamples = 17;  // NativeDrop.h kAimSamples
+inline void MeasureLoose(const float wrist[3], const float* way, const float handleFrom[3],
+                         const float handleTo[3], const float wholeFrom[3],
+                         const float wholeTo[3], float* distance, float* aim) {
+    Measure(wrist, nullptr, handleFrom, handleTo, distance, aim);
+    *aim = -2.0f;
+    if (!way) {
+        return;
+    }
+    const float w = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+    if (!std::isfinite(w) || w < 1.0e-6f) {
+        return;
+    }
+    float best = -2.0f;
+    for (int i = 0; i < kLooseAimSamples; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kLooseAimSamples - 1);
+        float d[3];
+        for (int k = 0; k < 3; ++k) {
+            d[k] = wholeFrom[k] + (wholeTo[k] - wholeFrom[k]) * t - wrist[k];
+        }
+        const float size = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        if (!std::isfinite(size)) {
+            continue;
+        }
+        if (size < 1.0e-3f) {
+            *aim = 1.0f;  // the hand is on it
+            return;
+        }
+        best = std::fmax(best, (way[0] * d[0] + way[1] * d[1] + way[2] * d[2]) / (size * w));
+    }
+    *aim = best;
+}
+
 }  // namespace tsv::weapon
