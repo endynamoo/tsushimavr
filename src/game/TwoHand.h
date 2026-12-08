@@ -342,6 +342,49 @@ inline void TurnAbout(const float axis[3], float angle, float v[3]) {
     }
 }
 
+// --- The second hand's turn round the handle ---------------------------------------------------
+// Left-hand mode (bout 230, captures/LEFT-HAND-MODE-RESEARCH-2026-12-08.md): the fake grip is
+// posed in that hand's own two-hand grip on the handle, and turned round the handle (the
+// handle's +Z) to follow the player's own hand, as the verified left second hand on the katana
+// is (HiltAnchor.h LeftTurnFor): otherwise the arm twists to reach one fixed grip whatever the
+// player's hand does. For any hand and any handle.
+
+inline constexpr float kTurnEase = 0.06f;  // s to turn with the player (hilt::LeftHold kTurn)
+
+// How far (rad, about +Z) to turn a hand posed on a handle so that it lies as much like the
+// player's as it can: `ownFingers`, `ownThumb` the posed hand's ways, `realFingers`,
+// `realThumb` the player's, all in the handle's space (only X and Y count). A hand that points
+// along the handle says nothing about it: `last` is kept (0 if it is not a number).
+inline float HandleTurn(const float ownFingers[3], const float ownThumb[3],
+                        const float realFingers[3], const float realThumb[3], float last) {
+    const float keep = std::isfinite(last) ? last : 0.0f;
+    const float* const own[2] = {ownFingers, ownThumb};
+    const float* const real[2] = {realFingers, realThumb};
+    float c = 0.0f, s = 0.0f;
+    for (int i = 0; i < 2; ++i) {
+        c += own[i][0] * real[i][0] + own[i][1] * real[i][1];
+        s += own[i][0] * real[i][1] - own[i][1] * real[i][0];
+    }
+    if (!std::isfinite(c) || !std::isfinite(s)) {
+        return keep;
+    }
+    return std::hypot(c, s) > 0.25f ? std::atan2(s, c) : keep;
+}
+
+// Eases a turn `now` toward `want` the short way round, over kTurnEase. `snap`: at once (the
+// hand just came onto the handle).
+inline float EaseTurn(float now, float want, float dt, bool snap) {
+    if (!std::isfinite(want)) {
+        return std::isfinite(now) ? now : 0.0f;
+    }
+    if (snap || !std::isfinite(now)) {
+        return std::remainder(want, 6.2831853f);
+    }
+    const float by = std::remainder(want - now, 6.2831853f);
+    const float share = dt > 0.0f && std::isfinite(dt) ? 1.0f - std::exp(-dt / kTurnEase) : 0.0f;
+    return std::remainder(now + by * share, 6.2831853f);
+}
+
 // The main hand's turn that points the weapon's Z (`now`, unit) along `want` (unit), by
 // `share` (0 to 1) and at most kMostAim: `axis` and `angle` to apply to the main hand (its
 // fingers and thumb). False when no turn is needed or it cannot be found. Not applied to a

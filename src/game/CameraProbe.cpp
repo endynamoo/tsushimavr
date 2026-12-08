@@ -9379,11 +9379,22 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         // left as its second: LeftHold has that one, later). It is the FAKE grip (GripRoles,
         // bout 229): posed only, it never turns the blade; the main hand alone steers it (the
         // support hand's AimMain turn of the main hand was the original bug).
-        for (const TwoHandNow& t : two) {
-            if (!t.active) {
+        // Left-hand mode (bout 230, captures/LEFT-HAND-MODE-RESEARCH-2026-12-08.md): the second
+        // hand is posed in ITS OWN two-hand grip on the blade (the right: the game's hilt::Grip;
+        // the left: the game's two-hand left grip, hilt::LeftGrip, with no left_roll: the blade's
+        // frame is no grip frame), turned round the handle to follow the player's own hand
+        // (TwoHand.h HandleTurn), as LeftHold turns the verified left second hand.
+        for (int slot = 0; slot < 2; ++slot) {
+            const TwoHandNow& t = two[slot];
+            static float turnNow[2] = {};
+            static bool turnOn[2] = {};
+            if (!t.active || side != t.support) {
+                if (!t.active) {
+                    turnOn[slot] = false;
+                }
                 continue;
             }
-            if (side == t.support && !(t.katana && t.main == 1) &&
+            if (!(t.katana && t.main == 1) &&
                 RolesOf(t.katana ? kKatanaSlot : kTantoSlot).Allows(side, weapon::Act::Pose)) {
                 // A frame whose hilt::Middle(0) is at the spot, for the hand of this side.
                 float at[16];
@@ -9392,8 +9403,28 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                 for (int k = 0; k < 3; ++k) {
                     at[12 + k] += t.frame[8 + k] * by;
                 }
+                const auto pose = [side](const float* frame, nativearms::HandTarget* out) {
+                    return side == 1 ? hilt::Grip(frame, 0.0f, out)
+                                     : hilt::LeftGrip(frame, dualwield::LeftAloneSlide(0.0f), 0.0f, out);
+                };
                 nativearms::HandTarget onHandle{};
-                if (dualwield::HandOnFrame(side, at, 0.0f, &onHandle)) {
+                if (pose(at, &onHandle)) {
+                    float own[2][3], real[2][3];
+                    for (int row = 0; row < 2; ++row) {
+                        own[0][row] = nativearms::Dot(onHandle.fingers, at + row * 4);
+                        own[1][row] = nativearms::Dot(onHandle.thumb, at + row * 4);
+                        real[0][row] = nativearms::Dot(players[side].fingers, at + row * 4);
+                        real[1][row] = nativearms::Dot(players[side].thumb, at + row * 4);
+                    }
+                    own[0][2] = own[1][2] = real[0][2] = real[1][2] = 0.0f;
+                    const float want = weapon::HandleTurn(own[0], own[1], real[0], real[1], turnNow[slot]);
+                    turnNow[slot] = weapon::EaseTurn(turnNow[slot], want, 1.0f / 90.0f, !turnOn[slot]);
+                    turnOn[slot] = true;
+                    dualwield::RollAboutZ(at, turnNow[slot] * 57.29578f);
+                    nativearms::HandTarget turned{};
+                    if (pose(at, &turned)) {
+                        onHandle = turned;
+                    }
                     hilt::Glide(onHandle, t.weight, &target);
                     anchored = true;
                 }
@@ -11008,9 +11039,15 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
     const int tantoSide = g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed);
     const bool katanaHolds = (draw.hold[1] || draw.state == State::Held) && !pulled[1];
     const bool tantoHolds = g_tantoGrip.load(std::memory_order_relaxed);
-    const bool leftBlade = (katanaHolds && katanaSide == 0) || (tantoHolds && tantoSide == 0);
+    // A second, fake grip on a weapon (TwoHand.h GripRoles) holds its handle too (left-hand
+    // mode, bout 230: "the right hand doesn't know how to grip when it's not the main hand"; it
+    // POINTED, as an empty hand on the grip button): it closes on the handle, as on the hilt.
+    const bool fake[2] = {FakeGripHand(0), FakeGripHand(1)};
+    const bool leftBlade = (katanaHolds && katanaSide == 0) || (tantoHolds && tantoSide == 0) ||
+                           fake[0];
     const bool holds[2] = {(draw.hold[0] && katanaSide == 1) || onHilt || onBlade || leftBlade,
-                           (katanaHolds && katanaSide == 1) || (tantoHolds && tantoSide == 1)};
+                           (katanaHolds && katanaSide == 1) || (tantoHolds && tantoSide == 1) ||
+                               fake[1]};
     // The right hand with an arrow (ArrowHand.h): free from the quiver to the nock, hooked on
     // the string from the nock to the loose. Its own blend of 0.1 s, a cross-fade between them.
     arrowhand::Pose arrowPose = arrowhand::Pose::None;

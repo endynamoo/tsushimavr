@@ -393,6 +393,26 @@ void TestRolesCore() {
     Check("roles: Of without a holder has no fake", w::GripRoles::Of(-1, 0).fake() < 0);
 }
 
+// The second hand's turn round the handle (left-hand mode, bout 230).
+void TestHandleTurn() {
+    const float fingers[3] = {1.0f, 0.0f, 0.3f}, thumb[3] = {0.0f, 1.0f, 0.5f};
+    Check("turn: hands that agree turn nothing",
+          std::fabs(w::HandleTurn(fingers, thumb, fingers, thumb, 1.0f)) < 1e-5f);
+    const float qf[3] = {0.0f, 1.0f, 0.3f}, qt[3] = {-1.0f, 0.0f, 0.5f};
+    Check("turn: a quarter turn", std::fabs(w::HandleTurn(fingers, thumb, qf, qt, 0.0f) - 1.5707963f) < 1e-4f);
+    const float hf[3] = {-1.0f, 0.0f, 0.3f}, ht[3] = {0.0f, -1.0f, 0.5f};
+    Check("turn: a half turn",
+          std::fabs(std::fabs(w::HandleTurn(fingers, thumb, hf, ht, 0.0f)) - 3.1415927f) < 1e-4f);
+    const float along[3] = {0.0f, 0.0f, 1.0f};
+    Check("turn: a hand along the handle keeps the last", w::HandleTurn(fingers, thumb, along, along, 0.7f) == 0.7f);
+    Check("turn: not a number keeps 0", w::HandleTurn(fingers, thumb, along, along, NAN) == 0.0f);
+    Check("turn: snap", std::fabs(w::EaseTurn(0.0f, 1.0f, 0.01f, true) - 1.0f) < 1e-6f);
+    const float eased = w::EaseTurn(0.0f, 1.0f, 0.06f, false);
+    Check("turn: eased part way", eased > 0.5f && eased < 0.7f);
+    const float shortWay = w::EaseTurn(3.0f, -3.0f, 1.0f, false);
+    Check("turn: the short way round", std::fabs(std::remainder(shortWay + 3.0f, 6.2831853f)) < 0.01f);
+}
+
 }  // namespace
 
 int main() {
@@ -406,6 +426,7 @@ int main() {
     TestRolesOrder("tanto", kTanto, kTantoMain, -11.0f);
     TestHandOver("katana", kKatana, kKatanaMain, -12.0f);
     TestHandOver("tanto", kTanto, kTantoMain, -11.0f);
+    TestHandleTurn();
     std::printf("two_hand_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
