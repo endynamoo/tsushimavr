@@ -236,6 +236,9 @@ std::atomic<uint64_t> g_stowTick{0};
 std::atomic<uint64_t> g_startPress{0};
 std::atomic<uint64_t> g_yPress{0};
 std::atomic<uint64_t> g_leftTriggerTick{0};
+// While the player's LT reaches the game after the bow (bow_grips.txt keeps it from the game
+// unless its 7th number lets it through): the game's own bow aim, for the reins (bout 239).
+std::atomic<uint64_t> g_ltToGameTick{0};
 std::mutex g_swordMutex;
 SwordState g_sword;
 uint64_t g_swordTick = 0;  // GetTickCount64 of the last SetSword
@@ -2592,7 +2595,11 @@ void TakeReins(input::GamepadState* pad) {
             sword = g_sword;
         }
     }
-    const bool bow = LeftTriggerHeld();
+    // The bow: the left grip holds it, or the player's LT reaches the game (its aim). A finger
+    // resting on LT that the bow keeps from the game is no bow: before bout 239 any LT past 0.2
+    // made both hands "hold the bow" and the reins refused them.
+    const uint64_t ltGame = g_ltToGameTick.load(std::memory_order_relaxed);
+    const bool bow = BowGripHeld() || (ltGame != 0 && now - ltGame <= 200);
     in.busy[0] = sword.scabbard || bow || g_gadgetGrip[0].load(std::memory_order_relaxed);
     in.busy[1] = sword.handle || (sword.known && !sword.stored) || bow ||
                  g_gadgetGrip[1].load(std::memory_order_relaxed);
@@ -2679,11 +2686,12 @@ void TakeReins(input::GamepadState* pad) {
                 PulseHand(side, 0.15f, 12000000);
                 break;
             case reins::Event::Took:
-                Log("reins: %s TOOK the reins (%.0f cm from them; the hand at %.0f %.0f %.0f "
-                    "from the hips %.0f %.0f %.0f, horse frame cm); the grip reaches nothing "
-                    "else while held",
-                    ReinGrip(side), out.distance[side], at[0], at[1], at[2], in.pose.hips[0],
-                    in.pose.hips[1], in.pose.hips[2]);
+                Log("reins: %s TOOK the reins (%.0f cm from them, the %s rein nearest; the hand "
+                    "at %.0f %.0f %.0f from the hips %.0f %.0f %.0f, horse frame cm); the grip "
+                    "reaches nothing else while held",
+                    ReinGrip(side), out.distance[side],
+                    out.nearest[side] == 0 ? "left" : out.nearest[side] == 1 ? "right" : "bar's",
+                    at[0], at[1], at[2], in.pose.hips[0], in.pose.hips[1], in.pose.hips[2]);
                 PulseHand(side, 0.5f, 35000000);
                 break;
             case reins::Event::Carried:
@@ -2717,9 +2725,20 @@ void TakeReins(input::GamepadState* pad) {
                 Log("reins: %s let go of the reins: off the horse", ReinGrip(side));
                 break;
             case reins::Event::Shielded:
-                Log("reins: %s pressed %.0f cm from the reins (past their %.0f): kept from the "
-                    "sword and scabbard (%.0f cm from them)",
-                    ReinGrip(side), out.distance[side], config.guard, in.pose.other[side]);
+                Log("reins: %s pressed %.0f cm from the reins (past their %.0f; the %s rein "
+                    "nearest): not taken, kept from the sword and scabbard (%.0f cm from them)",
+                    ReinGrip(side), out.distance[side], config.guard,
+                    out.nearest[side] == 0 ? "left" : out.nearest[side] == 1 ? "right" : "bar's",
+                    in.pose.other[side]);
+                break;
+            case reins::Event::Far:
+                Log("reins: %s pressed %.0f cm from the reins (the %s rein nearest; reach %.0f, "
+                    "guard %.0f): too far, not taken (the hand at %.0f %.0f %.0f from the hips "
+                    "%.0f %.0f %.0f, horse frame cm)",
+                    ReinGrip(side), out.distance[side],
+                    out.nearest[side] == 0 ? "left" : out.nearest[side] == 1 ? "right" : "bar's",
+                    config.reach, config.guard, at[0], at[1], at[2], in.pose.hips[0],
+                    in.pose.hips[1], in.pose.hips[2]);
                 break;
             case reins::Event::None:
                 break;
@@ -3903,7 +3922,7 @@ void DrawVrMenu(const XrView& view) {
 // The fist gate (game/FistGate.h): the player's grips and triggers as they reach the pad here
 // (after the VR menu and the seal stance, which keep them from everything), the pose job's feed
 // of which hands hold nothing. Logs the stance's start and end.
-handtohand::Output UpdateFistGate(const input::GamepadState& pad) {
+handtohand::Output UpdateFistGate(const input::GamepadState& pad, bool sparedOut[2]) {
     static handtohand::Gate gate;
     handtohand::Settings settings;
     bool on = false, empty[2] = {}, fresh = false;
@@ -3917,6 +3936,24 @@ handtohand::Output UpdateFistGate(const input::GamepadState& pad) {
         fresh = g_fistGateFeedTick != 0 && now - g_fistGateFeedTick <= 300;
     }
     settings.on = settings.on && on;
+    // In the saddle a hand at the reins is no free fist: its grip reaches them (Reins.h
+    // SparesFistGate, bout 239: a rider closes his whole hand, grip and trigger, round a rein).
+    bool spared[2] = {};
+    {
+        reins::Pose pose;
+        {
+            std::lock_guard lock(g_reinMutex);
+            if (g_reinPoseTick != 0 && now - g_reinPoseTick <= 300) {
+                pose = g_reinPose;
+            }
+        }
+        for (int side = 0; side < 2; ++side) {
+            spared[side] = settings.on && empty[side] &&
+                           reins::SparesFistGate(g_reinConfig, pose, side);
+            empty[side] = empty[side] && !spared[side];
+            sparedOut[side] = spared[side];
+        }
+    }
     // The grips as the pad has them: past half, or nothing (the analog squeeze when known).
     float grip[2] = {pad.leftShoulder ? 1.0f : 0.0f, pad.rightShoulder ? 1.0f : 0.0f};
     for (int side = 0; side < 2 && g_actionsReady; ++side) {
@@ -3949,6 +3986,22 @@ handtohand::Output UpdateFistGate(const input::GamepadState& pad) {
                 !settings.on || !fresh ? "the gate is off or the hands are not known"
                 : !empty[side]         ? "it holds something"
                                        : "it opened");
+        }
+    }
+    // A grip pressed with the trigger at the reins: spared, logged (once a second at most).
+    {
+        static uint64_t sparedLogged = 0;
+        static bool sparedWas[2] = {};
+        for (int side = 0; side < 2; ++side) {
+            const bool own = side == 0 ? pad.leftShoulder : pad.rightShoulder;
+            const bool now2 = spared[side] && own && trigger[side] >= settings.enter;
+            if (now2 && !sparedWas[side] && now - sparedLogged >= 1000) {
+                sparedLogged = now;
+                Log("hand-to-hand: the %s grip closes with its trigger at the reins (%s): the fist "
+                    "gate lets it take them",
+                    side == 0 ? "left" : "right", "in the saddle");
+            }
+            sparedWas[side] = now2;
         }
     }
     // An empty hand closing trigger-first: its grip's press was kept (once a second at most).
@@ -4069,7 +4122,15 @@ void PollActions(XrTime time) {
     // grips and triggers (g_fistGripTick, g_triggerTick).
     const bool ownGrip[2] = {pad.leftShoulder, pad.rightShoulder};
     const float ownTrigger[2] = {pad.leftTrigger, pad.rightTrigger};
-    const handtohand::Output gate = UpdateFistGate(pad);
+    bool atReins[2] = {};
+    handtohand::Output gate = UpdateFistGate(pad, atReins);
+    // A hand on the reins, or an empty one gripping at them in the saddle: its trigger closes the
+    // fist round the rein, and stays off the game's pad as a free fist's does (bout 239: grip and
+    // trigger round a rein must not swing or aim).
+    for (int side = 0; side < 2; ++side) {
+        gate.stripTrigger[side] =
+            gate.stripTrigger[side] || (atReins[side] && ownGrip[side]) || ReinHeld(side);
+    }
     if (gate.suppress[0]) pad.leftShoulder = false;
     if (gate.suppress[1]) pad.rightShoulder = false;
     if (gate.stripTrigger[0]) pad.leftTrigger = 0.0f;
@@ -4414,6 +4475,7 @@ void PollActions(XrTime time) {
     }
     lastSword = sword;
     PlayBow(&pad, right.x, right.y, grips);
+    g_ltToGameTick.store(pad.leftTrigger > 0.3f ? GetTickCount64() : 0, std::memory_order_relaxed);
     sources.Note("the bow (bow_grips.txt)", pad);
     PlayGadgets(&pad, grips, sword);  // after the sword and the bow, which come first
     sources.Note("the gadgets", pad);

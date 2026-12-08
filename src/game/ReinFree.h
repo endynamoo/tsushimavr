@@ -49,7 +49,8 @@ using rope::kMostLinks;
 using rope::kReins;
 
 inline constexpr int kNodes = 13;                // points of one rope (12 segments)
-inline constexpr int kShape = kNodes + 2;        // and the grabs between them, as drawn
+inline constexpr int kShape = kNodes + 2 * kHands;  // and the grabs between them (an entry
+                                                    // and an exit a hand), as drawn
 inline constexpr float kStep = 1.0f / 120.0f;    // s
 inline constexpr int kMostSteps = 8;             // per image; a longer gap is dropped
 inline constexpr int kRounds = 32;               // constraint rounds per step
@@ -79,6 +80,7 @@ inline constexpr float kArcBack = 50.0f;         // cm/s, and going back along t
 inline constexpr float kJointIn = 0.5f;          // s for a drawn joint to ease into a fist
 inline constexpr float kRelease = 0.2f;          // s the drawn rein eases from its held shape
 inline constexpr float kAimFull = 0.3f;          // cos: the fist's axis is used fully past this
+inline constexpr float kBothApart = 1.0f;        // cm: both reins in one fist, each this off its middle
 
 struct Input {
     float pts[kReins][kMostLinks][3] = {};  // the game's pose of each rein's chain, bit first
@@ -106,6 +108,14 @@ struct Grip {
     float fist[3] = {};       // the fist's middle in the palm frame (rope::Config::fist)
     float axis[3] = {};       // the fist's axis in the palm frame, toward the rope's hand end
     float w = 0.0f;           // how far the spot has eased into the fist (0 to 1)
+    // The rope through the fist (rope through): half the fist's width, and where the rope was
+    // that far before and after the spot at the press (palm frame), eased onto the axis.
+    float half = 0.0f;
+    float entry0[3] = {};
+    float exit0[3] = {};
+    float lastPair[2][3] = {};  // last image's entry and exit targets
+    bool drawn = false;       // the spot was found on the rein as drawn (its joints), not the rope
+    float found = -1.0f;      // cm from the hand (fist or palm) to the rein where it was found
 };
 
 struct Hand {
@@ -129,6 +139,9 @@ struct Output {
     float neck[kReins] = {0.0f, 0.0f};    // cm, the neck's radius in use
     bool reset[kReins] = {false, false};
     bool took[kHands] = {false, false};
+    // A grip that holds the reins (Reins.h) but took no rope this image: 1 his palm is not seen,
+    // 2 no rope is going (or none was found). 0: none.
+    int refused[kHands] = {0, 0};
     bool letGo[kHands] = {false, false};
     int steps = 0;
     // A drawn joint at a grab (the fist): the rope's direction there along the fist's axis, by
@@ -136,7 +149,11 @@ struct Output {
     float aim[kReins][kMostLinks][3] = {};
     float aimShare[kReins][kMostLinks] = {};
     int atGrab[kReins][kMostLinks] = {};
+    int role[kReins][kMostLinks] = {};       // PlaceJoints': 1 entry, 2 exit, 3 middle, 0 none
     float fistOff[kHands] = {-1.0f, -1.0f};  // cm from the fist's middle to the rope, -1 none
+    // The most two drawn joints are apart along a held rein next to a hand (cm, -1 none held):
+    // the rope through a fist is drawn between joints this close.
+    float nearHand[kReins] = {-1.0f, -1.0f};
 };
 
 inline float Clamp(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -186,6 +203,132 @@ inline float NearestOnNeck(const float neck[][3], int n, const float p[3], float
     return best;
 }
 
+// The spot of a curve (a polyline, `arcs` its points' places along the rope, cm from the bit)
+// nearest `p`: its place along the rope, not the nearest point's. seg -1 when it has none.
+struct CurveSpot {
+    int seg = -1;
+    float arc = 0.0f;
+    float cm = -1.0f;
+    float at[3] = {};
+};
+inline CurveSpot NearestOnCurve(const float pts[][3], const float arcs[], int n, const float p[3]) {
+    CurveSpot out;
+    if (n < 2 || !rope::Finite3(p)) {
+        return out;
+    }
+    const rope::Spot s = rope::Closest(pts, n, p);
+    if (s.seg < 0 || !std::isfinite(s.cm)) {
+        return out;
+    }
+    out.seg = s.seg;
+    out.arc = arcs[s.seg] + s.t * (arcs[s.seg + 1] - arcs[s.seg]);
+    out.cm = s.cm;
+    std::memcpy(out.at, s.at, sizeof(out.at));
+    return out;
+}
+
+// A grip pulled further from the one before it (or the bit, at `prevS`) than the rope between
+// them (`need` cm, straight): its middle `s` slides along the rope toward the hand end so that
+// its entry (`half` before it) has the rope it needs, a little more (kSlip); never back, never
+// past `cap`.
+inline float SlideGrip(float prevS, float need, float s, float half, float cap) {
+    const float want = prevS + need * kSlip + half;
+    return Clamp(want, s, cap > s ? cap : s);
+}
+
+// Where a rein's drawn joints go along the rope (cm from the bit), with `k` grips on it (their
+// middles `s`, bit first, and their hands). Joint 0 is the bit. With `half` > 0 and two joints
+// a grip to spare, each grip has two: its entry (s - half) and its exit (s + half), so the rope
+// runs straight through the fist between two joints; with fewer, each grip has one, at its
+// middle (the grips nearest the hand end first when there are more grips than joints). The
+// joints left over are spread along the rope where it is longest between two of them (from the
+// bit, between the grips and past the last: the tail, its last joint at the rope's end), so the
+// joints near the hands are close (2 * half apart) and none is wasted. With no grip: the
+// game's spacing (`frac`). `atGrab`: the hand at each joint, -1 none; `role`: 1 entry, 2 exit,
+// 3 the middle, 0 none.
+inline void PlaceJoints(int n, float L, const float frac[], int k, const float s[],
+                        const int hand[], float half, float arcs[], int atGrab[], int role[]) {
+    for (int j = 0; j < n; ++j) {
+        arcs[j] = frac[j] * L;
+        atGrab[j] = -1;
+        role[j] = 0;
+    }
+    const int slots = n - 1;
+    if (k <= 0 || slots <= 0 || !(L > 0.0f)) {
+        return;
+    }
+    constexpr int kMost = rope::kMostLinks;
+    float at[kMost];
+    int who[kMost], what[kMost];
+    int count = 0;
+    const bool pair = half > 0.0f && slots >= 2 * k;
+    const int first = slots >= k ? 0 : k - slots;  // too few joints: the last grips have them
+    for (int i = first; i < k && count < kMost; ++i) {
+        if (pair) {
+            at[count] = s[i] - half;
+            who[count] = hand[i];
+            what[count++] = 1;
+            at[count] = s[i] + half;
+            who[count] = hand[i];
+            what[count++] = 2;
+        } else {
+            at[count] = s[i];
+            who[count] = hand[i];
+            what[count++] = 3;
+        }
+    }
+    // The spans: 0 from the bit to the first anchor, i between anchors i-1 and i (none inside a
+    // grip's own entry and exit), `count` the tail. Each extra joint goes where the rope is
+    // longest a joint.
+    int extra[kMost + 1] = {};
+    float span[kMost + 1];
+    bool open[kMost + 1];
+    for (int i = 0; i <= count; ++i) {
+        const float a = i == 0 ? 0.0f : at[i - 1];
+        const float b = i == count ? L : at[i];
+        span[i] = b - a;
+        open[i] = span[i] > 1.0f && !(i > 0 && i < count && what[i - 1] == 1 && what[i] == 2);
+    }
+    for (int left = slots - count; left > 0; --left) {
+        int best = -1;
+        float most = 0.0f;
+        for (int i = 0; i <= count; ++i) {
+            const float each = span[i] / static_cast<float>(extra[i] + 1);
+            if (open[i] && (best < 0 || each > most)) {
+                best = i;
+                most = each;
+            }
+        }
+        if (best < 0) {
+            break;
+        }
+        ++extra[best];
+    }
+    int j = 1;
+    for (int i = 0; i <= count && j < n; ++i) {
+        const float a = i == 0 ? 0.0f : at[i - 1];
+        for (int e = 1; e <= extra[i] && j < n; ++e) {
+            // Inner spans split evenly; the tail's last joint is the rope's end.
+            const float share = i == count ? static_cast<float>(e) / extra[i]
+                                           : static_cast<float>(e) / (extra[i] + 1);
+            arcs[j++] = a + span[i] * share;
+        }
+        if (i < count && j < n) {
+            arcs[j] = at[i];
+            atGrab[j] = who[i];
+            role[j] = what[i];
+            ++j;
+        }
+    }
+    // A joint that found no place (none should): the rope's end.
+    for (; j < n; ++j) {
+        arcs[j] = L;
+    }
+    for (j = 1; j < n; ++j) {
+        arcs[j] = Clamp(arcs[j], arcs[j - 1], L);
+    }
+}
+
 class FreeRope {
 public:
     void Reset() { *this = FreeRope{}; }
@@ -214,6 +357,8 @@ public:
     const float (*shape(int r) const)[3] { return s_[r].shape; }
     const float* shapeArc(int r) const { return s_[r].arc; }
     int shapeCount(int r) const { return s_[r].shapeN; }
+    // Where each drawn joint is along the rope (cm from the bit), as last drawn.
+    const float* jointArcs(int r) const { return s_[r].jointArc; }
 
     Output Update(const rope::Config& c, const Input& in) {
         Output out;
@@ -228,9 +373,15 @@ public:
         // The presses and the let-gos.
         for (int h = 0; h < kHands; ++h) {
             Hand& hand = hands_[h];
-            if (in.held[h] && !hand.held && in.palmOk[h]) {
-                if (Take(c, in.palm[h], h, &hand)) {
+            if (in.held[h] && !hand.held) {
+                // A grip that holds the reins (Reins.h) and has no rope yet: it takes one now,
+                // or says why not (and tries again next image).
+                if (!in.palmOk[h]) {
+                    out.refused[h] = 1;
+                } else if (Take(c, in.palm[h], h, &hand)) {
                     out.took[h] = true;
+                } else {
+                    out.refused[h] = 2;
                 }
             } else if (!in.held[h] && hand.held) {
                 for (int r = 0; r < kReins; ++r) {
@@ -268,11 +419,13 @@ public:
                 }
             }
         }
-        // This image's targets for each rope.
+        // This image's targets for each rope: each grip's middle, or (rope through) its entry
+        // and its exit on the fist's axis, `half` before and after the middle.
         struct Pin {
             float s = 0.0f;
-            float from[3] = {};
-            float to[3] = {};
+            float half = 0.0f;
+            float from[2][3] = {};
+            float to[2][3] = {};
             Grip* grip = nullptr;
         };
         Pin pins[kReins][kHands];
@@ -302,7 +455,21 @@ public:
                 Pin& p = pins[r][pinCount[r]++];
                 p.grip = &g;
                 p.s = g.s;
-                rope::Transform(in.palm[h], g.local, p.to);
+                p.half = g.half;
+                if (g.half > 0.0f) {
+                    float entry[3], exit[3];
+                    for (int a = 0; a < 3; ++a) {
+                        const float e = g.fist[a] - g.axis[a] * g.half;
+                        const float x = g.fist[a] + g.axis[a] * g.half;
+                        entry[a] = g.entry0[a] + (e - g.entry0[a]) * g.w;
+                        exit[a] = g.exit0[a] + (x - g.exit0[a]) * g.w;
+                    }
+                    rope::Transform(in.palm[h], entry, p.to[0]);
+                    rope::Transform(in.palm[h], exit, p.to[1]);
+                } else {
+                    rope::Transform(in.palm[h], g.local, p.to[0]);
+                    std::memcpy(p.to[1], p.to[0], sizeof(p.to[1]));
+                }
             }
             // By their place along the rope, bit first.
             Pin* list = pins[r];
@@ -318,17 +485,19 @@ public:
             float prevS = 0.0f;
             for (int i = 0; i < pinCount[r]; ++i) {
                 Pin& p = list[i];
-                const float need = rope::Apart(p.to, prev);
-                float avail = p.s - prevS;
+                const float need = rope::Apart(p.to[0], prev);
+                float avail = p.s - p.half - prevS;
                 if (need > avail) {
-                    const float cap = i + 1 < pinCount[r] ? list[i + 1].s : st.L;
+                    const float cap = (i + 1 < pinCount[r] ? list[i + 1].s - list[i + 1].half - 1.0f
+                                                           : st.L) -
+                                      p.half;
                     // It slips a little more than it must, so the rope is not pulled straight.
-                    const float slide = Clamp(prevS + need * kSlip, p.s, cap);
+                    const float slide = SlideGrip(prevS, need, p.s, p.half, cap);
                     if (slide > p.s) {
                         out.slid[r] += slide - p.s;
                         p.s = slide;
                         p.grip->s = slide;
-                        avail = p.s - prevS;
+                        avail = p.s - p.half - prevS;
                     }
                 }
                 if (need > kTautShare * give * avail) {
@@ -336,16 +505,27 @@ public:
                         out.taut[r] = std::fmax(
                             out.taut[r], avail > 1.0e-3f ? need / (give * avail) : 99.0f);
                     }
+                    // The grip (its entry and exit together) stops short of the hand.
                     const float k = need > 1.0e-6f ? kTautShare * give * avail / need : 0.0f;
+                    float shift[3];
                     for (int a = 0; a < 3; ++a) {
-                        p.to[a] = prev[a] + (p.to[a] - prev[a]) * k;
+                        shift[a] = prev[a] + (p.to[0][a] - prev[a]) * k - p.to[0][a];
+                    }
+                    for (int e = 0; e < 2; ++e) {
+                        for (int a = 0; a < 3; ++a) {
+                            p.to[e][a] += shift[a];
+                        }
                     }
                 }
-                std::memcpy(p.from, p.grip->lastOk ? p.grip->last : p.to, sizeof(p.from));
-                std::memcpy(p.grip->last, p.to, sizeof(p.grip->last));
-                p.grip->lastOk = true;
-                prev = p.to;
-                prevS = p.s;
+                Grip& g = *p.grip;
+                for (int e = 0; e < 2; ++e) {
+                    std::memcpy(p.from[e], g.lastOk ? g.lastPair[e] : p.to[e], sizeof(p.from[e]));
+                    std::memcpy(g.lastPair[e], p.to[e], sizeof(g.lastPair[e]));
+                }
+                std::memcpy(g.last, p.to[0], sizeof(g.last));
+                g.lastOk = true;
+                prev = p.to[1];
+                prevS = p.s + p.half;
             }
             // A free end hangs at its rest, never further than the rope reaches.
             if (in.restOk[r] && rope::Finite3(in.rest[r])) {
@@ -364,8 +544,8 @@ public:
             bool lies = hasRest[r];
             if (lies && pinCount[r] > 0) {
                 const Pin& last = list[pinCount[r] - 1];
-                const float tail = st.L - last.s;
-                const float d = rope::Apart(last.to, restTo[r]);
+                const float tail = st.L - last.s - last.half;
+                const float d = rope::Apart(last.to[1], restTo[r]);
                 lies = st.hangOk ? d < kLift * tail && !st.tailTaut : d < kRelay * tail;
             }
             if (!lies) {
@@ -407,16 +587,22 @@ public:
                 const float f = static_cast<float>(k + 1) / static_cast<float>(steps);
                 float bit[3];
                 rope::Lerp3(bitFrom[r], bitTo[r], f, bit);
-                Target targets[kHands];
+                Target targets[2 * kHands];
+                int count = 0;
                 for (int i = 0; i < pinCount[r]; ++i) {
-                    targets[i].s = pins[r][i].s;
-                    rope::Lerp3(pins[r][i].from, pins[r][i].to, f, targets[i].at);
+                    const Pin& p = pins[r][i];
+                    const int ends = p.half > 0.0f ? 2 : 1;
+                    for (int e = 0; e < ends; ++e) {
+                        Target& t = targets[count++];
+                        t.s = ends == 2 ? (e == 0 ? p.s - p.half : p.s + p.half) : p.s;
+                        rope::Lerp3(p.from[e], p.to[e], f, t.at);
+                    }
                 }
                 float hang[3];
                 if (st.hangOk) {
                     rope::Lerp3(hangFrom[r], st.hang, f, hang);
                 }
-                Step(st, in, bit, targets, pinCount[r], st.hangOk ? hang : nullptr, h);
+                Step(st, in, bit, targets, count, st.hangOk ? hang : nullptr, h);
             }
             // A rope that went wrong starts again from the game's pose.
             bool sane = true;
@@ -439,7 +625,7 @@ public:
             // Is the rein past the last grab pulled long against its end on the saddle?
             st.tailTaut = false;
             if (st.hangOk && pinCount[r] > 0 && steps > 0) {
-                const float last = pins[r][pinCount[r] - 1].s;
+                const float last = pins[r][pinCount[r] - 1].s + pins[r][pinCount[r] - 1].half;
                 float arc = 0.0f;
                 for (int i = 0; i + 1 < st.shapeN; ++i) {
                     if (st.arc[i] >= last - 1.0e-3f) {
@@ -463,7 +649,7 @@ public:
                 continue;
             }
             float arcs[kMostLinks];
-            JointArcs(c, r, n, dt, arcs, out.atGrab[r]);
+            JointArcs(c, r, n, dt, arcs, out.atGrab[r], out.role[r]);
             bool finite = true;
             for (int j = 0; j < n; ++j) {
                 float at[3];
@@ -496,6 +682,19 @@ public:
                 sr.shownOk = true;
             }
             out.write[r] = true;
+            // The drawn joints either side of each fist, along the rope.
+            for (int h = 0; h < kHands; ++h) {
+                const Grip& g = hands_[h].rein[r];
+                if (!g.on) {
+                    continue;
+                }
+                for (int j = 0; j + 1 < n; ++j) {
+                    if (arcs[j] <= g.s + 1.0e-3f && g.s <= arcs[j + 1] + 1.0e-3f) {
+                        out.nearHand[r] = std::fmax(out.nearHand[r], arcs[j + 1] - arcs[j]);
+                        break;
+                    }
+                }
+            }
             // A joint at a fist: the rope through it along the fist's axis.
             for (int j = 1; j + 1 < n; ++j) {
                 const int h = out.atGrab[r][j];
@@ -551,56 +750,62 @@ public:
     }
 
     // The arcs (cm from the bit) the rein's joints are drawn at: the game's spacing, but a held
-    // rein has a middle joint in each fist (nearest first, in order along the rope), so its mesh
-    // bends at the hand and the hand is never off the drawn rein. Each joint moves along the rope
-    // at most kArcSpeed (no pop at a take or a let-go). `atGrab`: the hand at each joint, or -1.
+    // rein has its joints at each fist (PlaceJoints: with rope through an entry and an exit, so
+    // the drawn rope runs straight through the hand; else one in the middle), the rest spread
+    // along the rope, so its mesh never bends at a hand and the hand is never off the drawn rein.
+    // A joint eases to its place over kJointIn s from the take and moves along the rope at most
+    // kArcSpeed (kArcBack going back): no pop at a take or a let-go. `atGrab`: the hand at each
+    // joint, or -1; `role`: PlaceJoints'.
     void JointArcs(const rope::Config& c, int r, int n, float dt, float arcs[kMostLinks],
-                   int atGrab[kMostLinks]) {
+                   int atGrab[kMostLinks], int role[kMostLinks]) {
         Strand& st = s_[r];
+        float free[kMostLinks];
         float target[kMostLinks];
         bool exact[kMostLinks] = {};
         for (int j = 0; j < n; ++j) {
-            target[j] = st.frac[j] * st.L;
+            free[j] = st.frac[j] * st.L;
+            target[j] = free[j];
             atGrab[j] = -1;
+            role[j] = 0;
         }
         if (c.fist) {
-            // The grabs on this rein, by their place along it.
+            // The grips on this rein, by their place along it.
             int who[kHands];
+            float at[kHands];
             int k = 0;
+            float half = 0.0f;
             for (int h = 0; h < kHands; ++h) {
-                if (hands_[h].rein[r].on) {
-                    who[k++] = h;
+                const Grip& g = hands_[h].rein[r];
+                if (g.on) {
+                    who[k] = h;
+                    at[k++] = g.s;
+                    half = std::fmax(half, g.half);
                 }
             }
-            if (k == 2 && hands_[who[1]].rein[r].s < hands_[who[0]].rein[r].s) {
+            if (k == 2 && at[1] < at[0]) {
                 const int t = who[0];
                 who[0] = who[1];
                 who[1] = t;
+                const float u = at[0];
+                at[0] = at[1];
+                at[1] = u;
             }
-            int from = 1;
-            for (int i = 0; i < k; ++i) {
-                const float s = hands_[who[i]].rein[r].s;
-                int best = -1;
-                for (int j = from; j + 1 < n; ++j) {
-                    if (best < 0 || std::fabs(target[j] - s) < std::fabs(target[best] - s)) {
-                        best = j;
-                    }
+            float placed[kMostLinks];
+            PlaceJoints(n, st.L, st.frac, k, at, who, half, placed, atGrab, role);
+            for (int j = 1; j < n; ++j) {
+                if (atGrab[j] >= 0) {
+                    // An anchor eases there from its free place, then stays at the fist.
+                    const float w = Smooth(hands_[atGrab[j]].rein[r].age / kJointIn);
+                    target[j] = w >= 1.0f ? placed[j] : free[j] + (placed[j] - free[j]) * w;
+                    exact[j] = w >= 1.0f;
+                } else {
+                    target[j] = placed[j];
                 }
-                if (best < 0) {
-                    break;
-                }
-                // Fewer middle joints than hands: the first hand along the rope has it. It
-                // eases there over kJointIn s from where it was, then stays in the fist.
-                const float w = Smooth(hands_[who[i]].rein[r].age / kJointIn);
-                target[best] = w >= 1.0f ? s : target[best] + (s - target[best]) * w;
-                atGrab[best] = who[i];
-                exact[best] = w >= 1.0f;
-                from = best + 1;
             }
-            // In order along the rope, 1 cm apart at least.
-            for (int j = 1; j + 1 < n; ++j) {
+            // In order along the rope, 1 cm apart at least (the anchors as placed).
+            for (int j = 1; j < n; ++j) {
                 if (atGrab[j] < 0) {
-                    target[j] = Clamp(target[j], target[j - 1] + 1.0f, st.L - 1.0f);
+                    target[j] = Clamp(target[j], target[j - 1] + (j + 1 < n ? 1.0f : 0.0f), st.L);
                 }
             }
         }
@@ -744,21 +949,39 @@ private:
         return rad >= 3.0f ? rad : 0.0f;
     }
 
-    // A press: the rope nearest the palm at its nearest spot; both ropes when the other is
-    // about as near, or the hand is between them (one hand in the middle).
+    // A press: the rein nearest the hand at its nearest spot (the closest point along the
+    // curve, as an arc-length place, not the nearest joint); both reins when the other is about
+    // as near, or the hand is between them (one hand in the middle). The hand is its fist's
+    // middle (rope fist; else the palm), and each rein is both the rope and the rein as drawn
+    // (its joints: what the player sees and reaches for), whichever is nearer.
     bool Take(const rope::Config& c, const float palm[16], int side, Hand* hand) const {
         float inverse[16];
         if (!rope::Finite16(palm) || !rope::Inverse(palm, inverse)) {
             return false;
         }
-        const float at[3] = {palm[12], palm[13], palm[14]};
-        rope::Spot spots[kReins];
+        const float mirror = side == 0 ? -1.0f : 1.0f;
+        float at[3] = {palm[12], palm[13], palm[14]};
+        if (c.fist) {
+            const float fist[3] = {mirror * c.fistAt[0], mirror * c.fistAt[1],
+                                   mirror * c.fistAt[2]};
+            rope::Transform(palm, fist, at);
+        }
+        CurveSpot spots[kReins];
+        bool drawn[kReins] = {false, false};
         int best = -1;
         for (int r = 0; r < kReins; ++r) {
-            if (!s_[r].ready) {
+            const Strand& st = s_[r];
+            if (!st.ready) {
                 continue;
             }
-            spots[r] = rope::Closest(s_[r].shape, s_[r].shapeN, at);
+            spots[r] = NearestOnCurve(st.shape, st.arc, st.shapeN, at);
+            if (st.shownOk && st.arcOk && st.links >= 2) {
+                const CurveSpot d = NearestOnCurve(st.shown, st.jointArc, st.links, at);
+                if (d.seg >= 0 && (spots[r].seg < 0 || d.cm < spots[r].cm)) {
+                    spots[r] = d;
+                    drawn[r] = true;
+                }
+            }
             if (spots[r].seg >= 0 && (best < 0 || spots[r].cm < spots[best].cm)) {
                 best = r;
             }
@@ -779,6 +1002,7 @@ private:
             take[other] = asNear || between;
         }
         Hand h;
+        const bool through = c.fist && c.through && std::isfinite(c.throughCm);
         for (int r = 0; r < kReins; ++r) {
             if (!take[r]) {
                 continue;
@@ -786,16 +1010,36 @@ private:
             const Strand& st = s_[r];
             Grip& g = h.rein[r];
             g.on = true;
-            const int i = spots[r].seg;
-            g.s = Clamp(st.arc[i] + spots[r].t * (st.arc[i + 1] - st.arc[i]), 0.5f * st.seg, st.L);
+            g.drawn = drawn[r];
+            g.found = spots[r].cm;
+            g.half = through ? 0.5f * Clamp(c.throughCm, 4.0f, 20.0f) : 0.0f;
+            if (g.half > 0.0f && st.L < 4.0f * g.half) {
+                g.half = 0.25f * st.L;  // a very short rope: the fist no wider than a quarter
+            }
+            const float lo = std::fmax(0.5f * st.seg, g.half + 1.0f);
+            g.s = Clamp(spots[r].arc, lo, st.L - g.half);
+            // Another hand's grip on this rein already: not inside its fist.
+            const Grip& o = hands_[1 - side].rein[r];
+            if (o.on) {
+                const float gap = o.half + g.half + 1.0f;
+                if (std::fabs(g.s - o.s) < gap) {
+                    const float up = o.s + gap, down = o.s - gap;
+                    g.s = (g.s >= o.s && up <= st.L - g.half) || down < lo ? up : down;
+                    g.s = Clamp(g.s, lo, st.L - g.half);
+                }
+            }
             float spot[3];
             At(r, g.s, spot);
             g.cm = rope::Apart(spot, at);
             rope::Transform(inverse, spot, g.local0);
             std::memcpy(g.local, g.local0, sizeof(g.local));
+            float entry[3], exit[3];
+            At(r, g.s - g.half, entry);
+            At(r, g.s + g.half, exit);
+            rope::Transform(inverse, entry, g.entry0);
+            rope::Transform(inverse, exit, g.exit0);
             // The fist: its middle and its axis (the left hand's mirrored), the axis turned
             // toward the rope's hand end as the rope runs through the hand now.
-            const float mirror = side == 0 ? -1.0f : 1.0f;
             float before[3], after[3], b[3], a[3];
             At(r, std::fmax(0.0f, g.s - 2.0f), before);
             At(r, std::fmin(st.L, g.s + 2.0f), after);
@@ -816,6 +1060,21 @@ private:
         }
         if (!h.held) {
             return false;
+        }
+        // Both reins in one fist: side by side across it, 1 cm each way, not one in the other.
+        if (take[0] && take[1] && c.fist) {
+            const float up[3] = {0.0f, 0.0f, 1.0f};
+            float across[3];
+            rope::Cross(h.rein[0].axis, up, across);
+            const float l = rope::Len(across);
+            if (l > 1.0e-3f) {
+                for (int r = 0; r < kReins; ++r) {
+                    const float sign = r == 0 ? 1.0f : -1.0f;
+                    for (int k = 0; k < 3; ++k) {
+                        h.rein[r].fist[k] += sign * kBothApart * across[k] / l;
+                    }
+                }
+            }
         }
         *hand = h;
         return true;
@@ -864,7 +1123,7 @@ private:
         // between them (on a point when it is one), so a grab never pulls on the points around
         // it by more than their own segment. Fixed: the bit, the grabs, a free end at its rest.
         constexpr int kMost = kShape;
-        float extra[kHands][3];
+        float extra[2 * kHands][3];
         float* at[kMost];
         float arc[kMost];
         bool fixed[kMost];

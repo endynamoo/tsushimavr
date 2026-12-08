@@ -5692,6 +5692,8 @@ float g_ropeLine[2][reinfree::kShape][3] = {};  // the free reins as they are, w
 int g_ropeLineCount[2] = {0, 0};
 bool g_ropeLineOk[2] = {false, false};
 uint64_t g_ropeLineTick = 0;
+float g_ropeDrawn[2][rope::kMostLinks][3] = {};  // each rein as drawn (its joints), world cm
+int g_ropeDrawnCount[2] = {0, 0};
 
 rope::Mode RopeMode() {
     return static_cast<rope::Mode>(g_ropeMode.load(std::memory_order_relaxed));
@@ -5740,6 +5742,7 @@ void PollReinRope() {
     g_ropeFree.Reset();
     g_ropeLineOk[0] = g_ropeLineOk[1] = false;
     g_ropeLineCount[0] = g_ropeLineCount[1] = 0;
+    g_ropeDrawnCount[0] = g_ropeDrawnCount[1] = 0;
     g_ropeAutoGrab.store(next.autoGrab, std::memory_order_relaxed);
     g_ropeFist.store(next.fist, std::memory_order_relaxed);
     g_ropeMode.store(static_cast<int>(next.mode), std::memory_order_relaxed);
@@ -5754,12 +5757,22 @@ void PollReinRope() {
         std::snprintf(neck, sizeof(neck),
                       next.neck < 0.0f ? "auto" : next.neck == 0.0f ? "none" : "%.0f cm",
                       next.neck);
-        char fist[200];
-        if (next.fist) {
+        char fist[400];
+        if (next.fist && next.through) {
+            std::snprintf(fist, sizeof(fist),
+                          "fist ON: a held rein eases into his closed fist (%.1f %.1f %.1f cm in "
+                          "the right palm, the left mirrored); rope through ON: it runs straight "
+                          "through the fist on its grip axis, pinned and drawn at an entry and an "
+                          "exit %.0f cm apart, and slides through it; the rope gives up to %.2f "
+                          "before it leaves the fist",
+                          next.fistAt[0], next.fistAt[1], next.fistAt[2], next.throughCm,
+                          next.give);
+        } else if (next.fist) {
             std::snprintf(fist, sizeof(fist),
                           "fist ON: a held rein eases into his closed fist (%.1f %.1f %.1f cm in "
                           "the right palm, the left mirrored), a middle joint drawn in it along "
-                          "the fist's axis; the rope gives up to %.2f before it leaves the fist",
+                          "the fist's axis (rope through off); the rope gives up to %.2f before "
+                          "it leaves the fist",
                           next.fistAt[0], next.fistAt[1], next.fistAt[2], next.give);
         } else {
             std::snprintf(fist, sizeof(fist), "fist off (rope give %.2f)", next.give);
@@ -6195,6 +6208,15 @@ void RopeLineForReins(const float world[16], float turn, reins::Pose* pose) {
         }
         pose->ropePoints[side] = points;
         pose->rope = true;
+        // And as drawn (bout 239: the player reaches for the rein he sees).
+        static_assert(rope::kMostLinks <= reins::Pose::kDrawnMost, "the drawn rein fits");
+        const int drawn = g_ropeDrawnCount[side];
+        for (int i = 0; i < drawn; ++i) {
+            float model[3];
+            rope::Transform(fromWorld, g_ropeDrawn[side][i], model);
+            reins::ToHorse(model, turn, pose->ropeDrawn[side][i]);
+        }
+        pose->drawnPoints[side] = drawn >= 2 ? drawn : 0;
     }
 }
 
@@ -6269,16 +6291,31 @@ void RopeFreeImage(uintptr_t job, uintptr_t joints, const float world[16], const
             for (int r = 0; r < rope::kReins; ++r) {
                 if (hand.rein[r].on) {
                     Log("reins rope: %s took the %s rein %.0f cm from its bit (of %.0f), its spot "
-                        "%.1f cm from the palm%s",
+                        "%.1f cm from the %s, found on the rein as %s%s; %s",
                         h == 0 ? "LG" : "RG", kRein[r], hand.rein[r].s, g_ropeFree.length(r),
-                        hand.rein[r].cm,
-                        hand.rein[1 - r].on && r == 1 ? " (both reins in one hand)" : "");
+                        hand.rein[r].found, c.fist ? "fist" : "palm",
+                        hand.rein[r].drawn ? "drawn" : "simulated",
+                        hand.rein[1 - r].on && r == 1 ? " (both reins in one hand)" : "",
+                        hand.rein[r].half > 0.0f
+                            ? "the rope runs through the fist on its grip axis"
+                            : "one point in the fist");
                 }
             }
         }
         if (out.letGo[h]) {
             Log("reins rope: %s let go: the free rein hangs back to the saddle over %.2f s",
                 h == 0 ? "LG" : "RG", c.settle);
+        }
+        // A grip that holds the reins but took no rope: why, once a press (bout 239).
+        static bool refusedTold[rope::kHands] = {};
+        if (out.refused[h] != 0 && !refusedTold[h]) {
+            refusedTold[h] = true;
+            Log("reins rope: %s holds the reins but took no rein yet: %s (tried again each image)",
+                h == 0 ? "LG" : "RG",
+                out.refused[h] == 1 ? "his posed palm is not seen" : "no rein rope is going");
+        }
+        if (!in.held[h] || out.took[h]) {
+            refusedTold[h] = false;
         }
     }
     for (int r = 0; r < rope::kReins; ++r) {
@@ -6329,9 +6366,11 @@ void RopeFreeImage(uintptr_t job, uintptr_t joints, const float world[16], const
                 }
             }
         }
-        Log("reins rope: fists: LG %.1f cm from its rope (joint j%d in it), RG %.1f (j%d); the "
-            "rope gives up to %.2f, taut L %.2f R %.2f",
-            out.fistOff[0], at[0], out.fistOff[1], at[1], c.give, out.taut[0], out.taut[1]);
+        Log("reins rope: fists: LG %.1f cm from its rope (joint j%d at it), RG %.1f (j%d); the "
+            "drawn joints either side of a hand %.1f cm apart on the left rein, %.1f on the "
+            "right (rope through %s, %.0f cm); the rope gives up to %.2f, taut L %.2f R %.2f",
+            out.fistOff[0], at[0], out.fistOff[1], at[1], out.nearHand[0], out.nearHand[1],
+            c.through ? "on" : "off", c.throughCm, c.give, out.taut[0], out.taut[1]);
     }
     // The reins as drawn, in the world, for a grip to find (MeasureReins, Reins.h).
     for (int r = 0; r < rope::kReins; ++r) {
@@ -6339,6 +6378,10 @@ void RopeFreeImage(uintptr_t job, uintptr_t joints, const float world[16], const
         g_ropeLineCount[r] = g_ropeLineOk[r] ? out.lineCount[r] : 0;
         for (int i = 0; i < g_ropeLineCount[r]; ++i) {
             ModelToWorld(world, out.line[r][i], g_ropeLine[r][i]);
+        }
+        g_ropeDrawnCount[r] = write && out.write[r] ? c.links[r] : 0;
+        for (int i = 0; i < g_ropeDrawnCount[r]; ++i) {
+            ModelToWorld(world, out.pts[r][i], g_ropeDrawn[r][i]);
         }
     }
     g_ropeLineTick = now;
