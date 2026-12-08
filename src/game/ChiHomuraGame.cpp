@@ -568,6 +568,18 @@ void KeepBurning(uintptr_t base, const Settings& s, uint64_t now) {
         if (!entity || !Due(now, slot.last, s.everyMs)) continue;
         alignas(16) float offset[4];
         std::memcpy(offset, slot.offset, sizeof(offset));
+        // A joint index on the katana object crashed the game (bout 230, 12:16:05: "blade joint
+        // 637", Jin's hand joint, read past the katana's own few joints). The katana's effects
+        // always go on its origin; joints are only for effects on Jin, whose rig has them.
+        if (slot.blade && slot.joint >= 0) {
+            static bool said = false;
+            if (!said) {
+                said = true;
+                Log("%s: blade joint %d refused: the katana object has no such joint (its effects go on "
+                    "its origin, joint -1)", kName, slot.joint);
+            }
+            slot.joint = -1;
+        }
         const uintptr_t handle = CallSpawn(base, jin, slot.id, entity, slot.joint, offset);
         slot.last = now ? now : 1;
         const bool loops = handle && Loops(handle);
