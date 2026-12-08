@@ -64,14 +64,21 @@ inline bool JinDead(bool lifeRead, int32_t life, float health) {
 // start. Jin moves by himself in it (the roommove dash still closes the gap).
 // IaiCounter: the Iai Flash (Iai.h): no X, the mod asks the perfect parry's counter itself, by its
 // key, at the enemy in reach, outside any parry; no pull, at the world's own speed.
+// TantoImpale: the tanto's perfect parry -> the dive (TantoImpale.h): asked by key as MushinDive,
+// but not Mushin's (no late hit, no Mushin stretch); the tanto stays in the hand through it.
 enum class Kind { Finisher, Counter, DodgeDash, Standoff, Execution, EndSuffering, Assassination,
-                  Mushin, KageKubi, MushinDive, IaiCounter };
+                  Mushin, KageKubi, MushinDive, IaiCounter, TantoImpale };
 
 // The kinds that are Mushin's strike (the late hit makes them always land).
 inline bool IsMushin(Kind kind) { return kind == Kind::Mushin || kind == Kind::MushinDive; }
 
 // The kinds the mod asks of Jin's katana by key (RealHit.cpp AskDive), with no X.
-inline bool AskedByKey(Kind kind) { return kind == Kind::MushinDive || kind == Kind::IaiCounter; }
+inline bool AskedByKey(Kind kind) {
+    return kind == Kind::MushinDive || kind == Kind::IaiCounter || kind == Kind::TantoImpale;
+}
+
+// The kinds asked as the dive (RealHit.cpp StartDive): asked again while nothing started.
+inline bool IsDive(Kind kind) { return kind == Kind::MushinDive || kind == Kind::TantoImpale; }
 
 // Jin's action (uint32, the same value twice, at +0x16D0 and +0x16D4): it goes up when he
 // starts something new, such as the attack of X (0x3C7 to 0x40C in the 55 ms after one
@@ -152,6 +159,8 @@ inline Profile ProfileOf(Kind kind) {
         // The Iai Flash's counter (Iai.h): the parry counter's own timing (Counter), asked by key
         // as the dive is (its start checked at 300 ms), and no pull: it covers no distance.
         case Kind::IaiCounter: return {"Iai counter", 800, 1200, false, 300, 800, 1800};
+        // The tanto's impale (TantoImpale.h): the dive's own timing, asked from 1 to 5 m.
+        case Kind::TantoImpale: return {"tanto impale", 1200, 1000, false, 300, 600, 1600};
     }
     return {"move", 450, 700, true, 0, 0, 0};
 }
@@ -217,7 +226,7 @@ inline constexpr uint32_t kMushinAfterMs = 250;
 // held 0.2 s more for nothing; the late hit then waited another 0.4 s).
 inline bool EndsWithJinsMove(Kind kind) {
     return kind == Kind::Finisher || kind == Kind::Counter || kind == Kind::DodgeDash ||
-           IsMushin(kind) || kind == Kind::IaiCounter;
+           IsMushin(kind) || kind == Kind::IaiCounter || kind == Kind::TantoImpale;
 }
 
 // A hit the game itself made by Jin (the damage step's request, not one of the mod's: those carry

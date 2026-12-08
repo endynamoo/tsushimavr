@@ -6940,6 +6940,38 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         in.gameMove = false;
         sayRefused(weapon::Sheathe::GameMove, ": it stays in the hand");
     }
+    // The tanto impale (TantoImpale.h): its move is the tanto's own, however long it runs past
+    // the guard's hold: the tanto stays in the hand (the research's bout-213 smack: the game's
+    // move took it back to its sheath).
+    const bool impale = realhit::TantoImpaleRunning();
+    if (in.gameMove && tantoInHand && impale) {
+        in.gameMove = false;
+        sayRefused(weapon::Sheathe::GameMove, ": the tanto impale's move: it stays in the hand");
+    }
+    // What the impale shows (the research's P2/P3), each 0.1 s of its move: the tanto's state and
+    // joint, the katana's draw state (Sheathed: shown in its scabbard), the grip.
+    {
+        static uint64_t shownAt = 0;
+        static bool wasImpale = false;
+        static const char* const kDrawNames[] = {"Unknown", "Stored",   "Drawing", "Sliding",
+                                                 "Held",    "Sheathed", "Dropped"};
+        const int drawAt = static_cast<int>(draw.state);
+        const char* drawName = drawAt >= 0 && drawAt < 7 ? kDrawNames[drawAt] : "?";
+        const uint64_t nowMs = GetTickCount64();
+        if (impale && (!wasImpale || nowMs - shownAt >= 100)) {
+            shownAt = nowMs;
+            Log("tanto impale: in the move: the tanto %s on joint %u, the katana's draw %s%s, "
+                "grip %d, game move %d",
+                tanto::StateName(blade.state()), latch.joint(), drawName,
+                g_katanaRaised.load(std::memory_order_relaxed) ? " (raised)" : "",
+                g_weapons[kTantoSlot].grip.load(std::memory_order_relaxed),
+                HeroInFinisher() || realhit::Finishing() ? 1 : 0);
+        } else if (!impale && wasImpale) {
+            Log("tanto impale: the move is over: the tanto %s on joint %u, the katana's draw %s",
+                tanto::StateName(blade.state()), latch.joint(), drawName);
+        }
+        wasImpale = impale;
+    }
     if (blade.state() == State::Held && tanto::SharesWithKatana(blade.state(), latch.joint(), katanaOnJoint) &&
         weapon::Refuse(sheatheGuard, guarding, weapon::Sheathe::KatanaOnJoint) && latch.ToSpare(cfg)) {
         char more[64];
@@ -21335,6 +21367,17 @@ void ControlThread() {
                 text.assign(std::istreambuf_iterator<char>(file), {});
             }
             realhit::SetDodgeCounter(dodgecounter::Parse(text));
+        }
+        // tanto_impale.txt: after a tanto perfect parry, a real swing at an enemy within reach
+        // asks the dive (TantoImpale.h); "probe" logs only; off without it.
+        {
+            std::ifstream file(g_dir + L"tanto_impale.txt");
+            std::string text;
+            const bool exists = static_cast<bool>(file);
+            if (file) {
+                text.assign(std::istreambuf_iterator<char>(file), {});
+            }
+            realhit::SetTantoImpale(tantoimpale::Parse(exists, text));
         }
         // recoil.txt: "<strength> <return seconds>" (1 and 0.3 without them). Blocks and
         // parries push the blade and the hand by the weapon, its speed and the guard.
