@@ -23,6 +23,22 @@ forearms, shoot the bow and throw gadgets.
 >
 > **To avoid confusion, this project will get a new name for its stable release.**
 
+## 📣 Pre-beta this Friday, beta next Friday
+
+- **Pre-beta: Friday, December 11, 2026.**
+- **Beta: Friday, December 18, 2026.**
+
+The beta is where Tsushima VR turns into its own game. It's gated on these features:
+
+- ✅ **Fundamental combat, complete.** Enemies block, sidestep and parry you, and damage follows how hard and where you swing. This is done and confirmed in the headset.
+- 🥷 **Jutsu spells:** hand signs made with your controllers, starting with **Ghost Host**, echoes of Jin that copy your swings on every enemy.
+- 👹 **New enemies**, from the Legends mode.
+- ⚔️ **New weapons:** enemies' dropped weapons, and hand-to-hand weapons such as iron claws and gauntlets with retractable blades.
+- 🌍 **A more physical world:** ragdoll deaths, reins in your hands, and weapons that stick, bounce and roll.
+- 🧍 **A more physical Jin.**
+- 🏯 **Fortress systems** that start to show where the game is going, and how its systems will be redone.
+- 📜 **No story mode.** The game's own story is out from the beta on. We're making a new one.
+
 ## Download and play
 
 **Get the newest release:** [Releases](https://github.com/endynamoo/tsushimavr/releases/latest). Each one has the

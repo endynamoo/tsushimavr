@@ -6,6 +6,10 @@ has releases.
 
 ## [Unreleased]
 
+### Announced: pre-beta on Friday 2026-12-11, beta on Friday 2026-12-18
+
+The beta is gated on jutsu spells (hand signs, starting with Ghost Host), fundamental combat (complete), new enemies, new weapons, a more physical world and a more physical Jin, and fortress systems that show the game's new direction. There's no story mode from the beta on: a new story is being made.
+
 ### v0.1.433: README refresh (2026-12-07)
 
 The README is rewritten for where the mod stands today: a download-and-play section, what's confirmed in the headset this week, what's waiting for a test, what the next build fixes, the weapon system, hand-to-hand, the skills, known issues, what's coming next, updated controls, and new and replaced clips, with a clearer katana toss at the top. Total working hours: 109. The game files are the same as v0.1.430.
