@@ -387,6 +387,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"eye_anchor.txt", L"eye_sphere_hide.txt",  // the eye anchor: its numbers, and the head hidden by its sphere (docs/EYE-ANCHOR.md)
         L"unsupported_build.txt", L"view_patch.txt",
         L"native_stereo.txt",  // both eyes from the middle view and its depth, or (probe, on) both rendered in one tick (docs/NATIVE-STEREO.md)
+        L"native_stereo_try.txt",  // written by the mod: native_stereo.txt `on`'s crash guard in its first minute (docs/NATIVE-STEREO.md B5)
         L"game_depth.txt",     // the gadget meshes behind the game's surfaces (docs/GADGET-RENDER-PLAN.md)
         L"cutscene_dof.txt",  // the game's depth of field in Jin's eyes in cutscenes (SteadyRender.h)
         L"view_near.txt",  // the near plane of the mod's views, on at 15 cm without it (ViewNear.h)

@@ -17,7 +17,8 @@
 // a word on a line of its own:
 //   probe   read only: per frame, the camera's fields and both eyes' intended view and
 //           projection are logged ("sync stereo: probe ...")
-//   on      the second render (part B, phase 2; the first gate: see docs/NATIVE-STEREO.md)
+//   on      the second render (part B, phase 2): both eyes in one tick (eyes=0: the first
+//           gate, the same camera twice; see docs/NATIVE-STEREO.md)
 //   off     nothing (the same as no word)
 // Its hooks are only installed when the word is there at game start.
 
@@ -42,9 +43,15 @@ struct Settings {
     Mode mode = Mode::Off;
     int probeFrames = 300;  // frames logged after each change of the file (probe_frames=)
     int probeEvery = 1;     // every Nth frame of those (probe_every=)
-    bool eyes = false;      // on: the second render gets the right eye (eyes=1); else the same
-                            // camera as the first (the first gate: an unchanged picture)
+    bool eyes = true;       // on: the second render is the right eye (the default since
+                            // 2026-12-08); eyes=0 gives it the same camera as the first (the
+                            // first gate: an unchanged picture, two presents per tick)
     bool particles = false; // on: the particle step runs in the second render too (particles=1)
+    bool eyeHistory = false;  // on: each eye's previous camera banked (eye_history=1); off: the
+                              // previous camera is the other eye's, as the shared TAA history
+                              // texture is (see docs/NATIVE-STEREO.md B5)
+    int waitMs = 3;           // on: how long the second render waits for the job scheduler to
+                              // finish before it skips a tick (wait_ms=0..8)
 };
 
 inline const char* ModeName(Mode m) {
@@ -106,9 +113,14 @@ inline Settings ParseSwitch(bool there, const std::string& text) {
                 const long n = std::strtol(v, &stop, 10);
                 if (stop != v && n >= 1 && n <= 1000) s.probeEvery = static_cast<int>(n);
             } else if (key == "eyes") {
-                s.eyes = value[0] == '1' || value == "on" || value == "yes";
+                s.eyes = !(value.empty() || value[0] == '0' || value == "off" || value == "no");
             } else if (key == "particles") {
                 s.particles = value[0] == '1' || value == "on" || value == "yes";
+            } else if (key == "eye_history") {
+                s.eyeHistory = value[0] == '1' || value == "on" || value == "yes";
+            } else if (key == "wait_ms") {
+                const long n = std::strtol(v, &stop, 10);
+                if (stop != v && n >= 0 && n <= 8) s.waitMs = static_cast<int>(n);
             }
         }
         if (end == text.size()) break;
@@ -822,6 +834,122 @@ inline float MaxDiff(const float a[16], const float b[16]) {
     float m = 0.0f;
     for (int i = 0; i < 16; ++i) m = std::fmax(m, std::fabs(a[i] - b[i]));
     return m;
+}
+
+// --- The exe's own bytes ------------------------------------------------------------------------
+// The places are checked in the exe file's .text, not in memory: the mod's other hooks (the
+// camera's RebuildProjection hook, CameraProbe.cpp) change the first bytes of functions in
+// memory, and the check would refuse them (2026-12-06..08: "RebuildProjection NOT found", so
+// `on` only probed). The file is what the code is; the calls go to the functions' entries in
+// memory, hooks and all, as the game's own calls do.
+
+struct FileText {
+    const uint8_t* data = nullptr;  // the .text section's raw bytes in the file
+    size_t size = 0;                // the smaller of its raw and virtual sizes
+    uint32_t rva = 0;               // its RVA
+    uint32_t virtualSize = 0;
+};
+
+// The .text section of a PE file read as it is on disk; false if it is not one.
+inline bool TextOfFile(const uint8_t* file, size_t size, FileText* out) {
+    const auto u16 = [&](size_t o) { uint16_t v; std::memcpy(&v, file + o, 2); return v; };
+    const auto u32 = [&](size_t o) { uint32_t v; std::memcpy(&v, file + o, 4); return v; };
+    if (!file || size < 0x400 || file[0] != 'M' || file[1] != 'Z') return false;
+    const size_t pe = u32(0x3C);
+    if (pe + 24 > size || u32(pe) != 0x00004550) return false;
+    const uint16_t count = u16(pe + 6);
+    const size_t first = pe + 24 + u16(pe + 20);
+    for (uint16_t i = 0; i < count; ++i) {
+        const size_t s = first + static_cast<size_t>(i) * 40;
+        if (s + 40 > size) return false;
+        if (std::memcmp(file + s, ".text\0\0\0", 8) == 0) {
+            const uint32_t virt = u32(s + 8), rva = u32(s + 12), raw = u32(s + 16), at = u32(s + 20);
+            const size_t n = virt < raw ? virt : raw;
+            if (static_cast<size_t>(at) + n > size) return false;
+            *out = FileText{file + at, n, rva, virt};
+            return true;
+        }
+    }
+    return false;
+}
+
+// The bytes of `t` at an RVA, or nullptr outside it.
+inline const uint8_t* FetchText(const FileText& t, uint32_t rva, size_t size) {
+    if (!t.data || rva < t.rva || static_cast<uint64_t>(rva) + size > static_cast<uint64_t>(t.rva) + t.size) {
+        return nullptr;
+    }
+    return t.data + (rva - t.rva);
+}
+
+// --- Health: when `on` falls back to the alternating eyes (AER) ----------------------------------
+// Counted by the frame end's hook over a window of the game's ticks in a 3D world with the
+// second render wanted. Any of these, twice in a row, turns the second render off for the run
+// and the camera back to alternating eyes (stereo_on.txt's pairs), so the headset keeps depth.
+
+struct HealthWindow {
+    uint64_t ticks = 0;        // ticks that wanted a second render: a 3D world, and with the
+                               // eyes, a first render that was the left eye of a pair
+    uint64_t ran = 0;          // second renders that ran
+    uint64_t busy = 0;         // ticks skipped: the jobs were still running after the wait
+    uint64_t presents = 0;     // the game's presents over the same ticks
+    uint64_t headsetFrames = 0;  // headset frames that showed a game image from the head
+    uint64_t headsetPairs = 0;   // of those, frames that showed a matched pair
+};
+
+enum class Verdict : uint8_t {
+    Wait,            // too few ticks to say
+    Good,
+    Busy,            // under half the ticks had their second render: the jobs never finish
+    NoPresent,       // the second render did not make a present of its own
+    ExtraPresents,   // more presents than renders: the eyes cannot be told apart
+    NoPairs,         // the headset did not get the pairs
+};
+
+inline const char* VerdictName(Verdict v) {
+    switch (v) {
+        case Verdict::Wait: return "too few ticks yet";
+        case Verdict::Good: return "good";
+        case Verdict::Busy:
+            return "the second render was skipped in over half the ticks (jobs still running)";
+        case Verdict::NoPresent: return "the second render made no present of its own";
+        case Verdict::ExtraPresents:
+            return "more presents than renders (the eyes cannot be told apart)";
+        case Verdict::NoPairs: return "the headset did not show the pairs";
+    }
+    return "?";
+}
+
+inline constexpr uint64_t kHealthTicks = 120;  // the least a window judges (2 s at 60 ticks/s)
+
+// Each tick presents once for its first render and once for each second render that ran.
+inline Verdict Judge(const HealthWindow& w, bool eyes) {
+    if (w.ticks < kHealthTicks) return Verdict::Wait;
+    if (w.ran * 2 < w.ticks) return Verdict::Busy;
+    const uint64_t expected = w.ticks + w.ran;
+    if (w.presents * 2 < w.ticks * 2 + w.ran) return Verdict::NoPresent;  // under ticks + ran/2
+    if (w.presents * 4 > expected * 5) return Verdict::ExtraPresents;     // over 1.25 x
+    if (eyes && w.ran >= kHealthTicks && w.headsetFrames >= kHealthTicks &&
+        w.headsetPairs * 2 < w.headsetFrames) {
+        return Verdict::NoPairs;
+    }
+    return Verdict::Good;
+}
+
+// Two bad windows in a row: fall back. Returns true when this verdict makes it so.
+struct HealthJudge {
+    Verdict last = Verdict::Wait;
+    int bad = 0;
+    bool Add(Verdict v) {
+        if (v == Verdict::Wait) return false;
+        last = v;
+        bad = v == Verdict::Good ? 0 : bad + 1;
+        return bad >= 2;
+    }
+};
+
+// Events per second over a span in milliseconds (0 for an empty span).
+inline double PerSecond(uint64_t count, uint64_t ms) {
+    return ms ? 1000.0 * static_cast<double>(count) / static_cast<double>(ms) : 0.0;
 }
 
 }  // namespace tsv::syncstereo

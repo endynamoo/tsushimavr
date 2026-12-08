@@ -227,6 +227,10 @@ float HalfIpdMetres();
 // before the first frame. For native stereo's probe (game/SyncStereo.h).
 bool EyeTangents(int eye, float tan[4]);
 
+// Headset frames that showed a game image from the head, and of those the ones that showed a
+// matched stereo pair (both counted since start). For native stereo's health (SyncStereo.h).
+void ShownCounts(uint64_t* frames, uint64_t* pairs);
+
 // Half-angle tangents that cover both eyes' frusta. False before the first frame.
 bool HeadsetTangents(float* tanH, float* tanV);
 
