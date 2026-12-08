@@ -1,0 +1,52 @@
+#pragma once
+
+#include <cstdint>
+
+#include "game/EnemyWeaponProbeGame.h"
+#include "game/ForeignWeapon.h"
+
+// enemy_weapons.txt `take` (ForeignWeapon.h, E3): the game's side. The pose's thread asks for a
+// take, writes the weapon's place each image and lets it go; the camera update (the game's
+// thread) makes it Keyframed at the take and Dynamic at the release, and sees it despawn.
+namespace tsv::foreignweapon {
+
+void Install(uintptr_t base);
+void Remove();
+// The game's code is as expected (SetMotionKind found): a take may be asked.
+bool Ready();
+
+// --- The pose's thread --------------------------------------------------------------------------
+// The hand of `side` holds a taken weapon, or it is coming to it.
+bool Busy(int side);
+// A take of `l` by the hand of `side`, from `distance` cm, held `grip`, as enemy_weapons.txt
+// has it (`turn`, `slide`, `damage`). False (and logged) when it cannot be.
+bool AskTake(int side, const enemyweapons::Loose& l, float distance, weapon::Grip grip,
+             const enemyweapons::Switch& sw);
+
+// What is taken now, for the pose.
+struct Now {
+    Phase phase = Phase::Idle;
+    int side = -1;
+    uintptr_t weapon = 0;
+    weapon::Grip grip = weapon::Grip::Forward;
+    float distance = 0.0f;
+    Foreign foreign;
+    float from[16] = {};   // where it was when it was taken (the world's, unit rows)
+    uint32_t take = 0;     // a new number for each take
+};
+bool NowTaken(Now* out);
+// The glide is over: it is in the hand.
+void Arrived(uint32_t take);
+// Its place this image (the world's, unit rows): written to the game's object at once, and
+// again by the camera update.
+void Place(uint32_t take, const float world[16]);
+// The hand is not known this image (the game has the arm, tracking lost): the last place is
+// kept and written again, so the hold does not time out while the pose runs.
+void Keep(uint32_t take);
+// Let go with the hand's launch (cm/s and rad/s, the world's; null: none), and why.
+void Let(uint32_t take, const float velocity[3], const float spin[3], const char* why);
+
+// --- The camera update (the game's thread) --------------------------------------------------------
+void Step(uintptr_t jin);
+
+}  // namespace tsv::foreignweapon

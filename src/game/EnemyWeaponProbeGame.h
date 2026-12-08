@@ -25,7 +25,15 @@ struct Loose {
     int32_t type = -1;
     Class cls = Class::Other;
     float from[3] = {}, to[3] = {};
+    float frame[16] = {};          // its world matrix (+0x150) as last read
+    float low = 0.0f, high = 0.0f;  // its box along its blade (cm)
 };
 bool NearestLoose(const float wrist[3], Loose* out);
+// Any thread: every loose one (`pull` or `take`), nearest `wrist` first, at most `most`.
+int AllLoose(const float wrist[3], Loose* out, int most);
+// Any thread (ForeignWeapon, E3): `weapon` is in Jin's hand or on its way there (true), or not
+// any more (false). A taken one is never published as loose, and its life is not followed
+// while it is taken.
+void SetTaken(uintptr_t weapon, bool taken);
 
 }  // namespace tsv::enemyweapons

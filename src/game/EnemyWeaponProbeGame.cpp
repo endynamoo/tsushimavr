@@ -25,6 +25,7 @@ using deathprobe::kPalette;
 using deathprobe::kPlace;
 
 constexpr float kAwayCm = 5000.0f;  // Jin this far from a weapon, then back: "after Jin was away"
+constexpr float kTakeDropCm = 10000.0f;  // `take`: followed until gone, or Jin this far from it
 
 uintptr_t g_base = 0;
 std::atomic<bool> g_installed{false};
@@ -85,8 +86,18 @@ struct Followed {
     bool awaySaid = false;
     float place[3] = {NAN, NAN, NAN};
     float axis[3] = {0.0f, 0.0f, 1.0f};
+    float frame[16] = {};
+    bool frameKnown = false;
 };
 Followed g_followed[kMostFollowed];
+
+// Taken by Jin (SetTaken, any thread).
+std::mutex g_takenLock;
+uintptr_t g_taken = 0;  // g_takenLock
+bool IsTaken(uintptr_t w) {
+    std::lock_guard guard(g_takenLock);
+    return w != 0 && w == g_taken;
+}
 
 struct Watched {
     uintptr_t person = 0;
@@ -231,6 +242,19 @@ void Snapshot(uintptr_t person, int32_t archetype, const Switch& sw, double now)
             if (f.on && f.weapon == w) slot = &f;  // already followed
         }
         if (slot) continue;
+        if (active >= sw.most && sw.take) {
+            // `take` keeps them until they are gone: the oldest one not in Jin's hand makes room.
+            Followed* oldest = nullptr;
+            for (Followed& f : g_followed) {
+                if (f.on && !IsTaken(f.weapon) && (!oldest || f.start < oldest->start)) oldest = &f;
+            }
+            if (oldest) {
+                Log("%s: %llX (type %d) no longer followed: the oldest, for a new death", kName,
+                    static_cast<unsigned long long>(oldest->weapon), oldest->type);
+                *oldest = Followed{};
+                --active;
+            }
+        }
         if (active >= sw.most) continue;
         for (Followed& f : g_followed) {
             if (!f.on) {
@@ -263,7 +287,10 @@ void Publish(const Switch& sw) {
     Loose list[kMostFollowed];
     int n = 0;
     for (const Followed& f : g_followed) {
-        if (!sw.pull || !f.on || !f.life.Loose() || !Pullable(f.cls) || !std::isfinite(f.place[0])) continue;
+        if (!sw.pull || !f.on || !f.life.Loose() || !Pullable(f.cls) || !std::isfinite(f.place[0]) ||
+            IsTaken(f.weapon)) {
+            continue;
+        }
         Loose& l = list[n++];
         l.weapon = f.weapon;
         l.type = f.type;
@@ -272,6 +299,12 @@ void Publish(const Switch& sw) {
             l.from[k] = f.place[k] - f.axis[k] * 10.0f;
             l.to[k] = f.place[k] + f.axis[k] * 10.0f;
         }
+        std::memcpy(l.frame, f.frame, sizeof(l.frame));
+        if (!f.frameKnown) {
+            for (int k = 0; k < 16; ++k) l.frame[k] = NAN;
+        }
+        l.low = f.low[2];
+        l.high = f.high[2];
     }
     std::lock_guard guard(g_looseLock);
     std::memcpy(g_loose, list, sizeof(Loose) * static_cast<size_t>(n));
@@ -368,11 +401,16 @@ void Step(uintptr_t jin) {
         const float t = static_cast<float>(now - f.start);
         Look l;
         ReadLook(f.weapon, &l);
-        const Event e = f.life.Update(t, l);
+        // In Jin's hand (E3 `take`): only whether it is still there; its life resumes once it
+        // is let go.
+        const bool taken = IsTaken(f.weapon);
+        const Event e = taken ? (l.readable ? Event::None : f.life.Update(t, l)) : f.life.Update(t, l);
         if (l.readable && std::isfinite(l.place[0])) std::memcpy(f.place, l.place, sizeof(f.place));
         float m[16];
         if (l.readable && Read(f.weapon + kMatrix, m, sizeof(m))) {
             for (int k = 0; k < 3; ++k) f.axis[k] = m[8 + k];
+            std::memcpy(f.frame, m, sizeof(m));
+            f.frameKnown = true;
         }
         if ((e == Event::LetGo || e == Event::Dynamic) && !f.fullSaid) SayFull(f, t, jin);
         if (e == Event::Rest || e == Event::Moved || e == Event::Gone) {
@@ -389,7 +427,10 @@ void Step(uintptr_t jin) {
                     static_cast<unsigned long long>(f.weapon), f.type, t, f.farthest / 100.0f);
             }
         }
-        if (f.life.Gone() || t >= sw.watch) {
+        // `take`: followed while it is there and Jin is within kTakeDropCm, so it stays pullable.
+        const bool over = sw.take ? (std::isfinite(fromJin) && fromJin > kTakeDropCm && !taken)
+                                  : t >= sw.watch;
+        if (f.life.Gone() || over) {
             if (!f.life.Gone()) {
                 Log("%s: %llX (type %d) done at %.0f s: still there (%s), %.0f cm from Jin", kName,
                     static_cast<unsigned long long>(f.weapon), f.type, t,
@@ -398,7 +439,7 @@ void Step(uintptr_t jin) {
             f = Followed{};
             continue;
         }
-        if (now - f.lastLine >= sw.every) {
+        if (now - f.lastLine >= sw.every && t < sw.watch && !taken) {
             f.lastLine = now;
             Log("%s: %llX (type %d) at %.1f s: %s, parent %llX, motion kind %d, %.0f cm/s, %.0f cm from Jin",
                 kName, static_cast<unsigned long long>(f.weapon), f.type, t,
@@ -407,6 +448,48 @@ void Step(uintptr_t jin) {
         }
     }
     Publish(sw);
+}
+
+int AllLoose(const float wrist[3], Loose* out, int most) {
+    std::lock_guard guard(g_looseLock);
+    int order[kMostFollowed];
+    float d[kMostFollowed];
+    int n = 0;
+    for (int i = 0; i < g_looseCount; ++i) {
+        float mid[3];
+        for (int k = 0; k < 3; ++k) mid[k] = 0.5f * (g_loose[i].from[k] + g_loose[i].to[k]);
+        d[i] = Apart(mid, wrist);
+        int at = n++;
+        while (at > 0 && d[order[at - 1]] > d[i]) {
+            order[at] = order[at - 1];
+            --at;
+        }
+        order[at] = i;
+    }
+    const int count = n < most ? n : most;
+    for (int i = 0; i < count; ++i) out[i] = g_loose[order[i]];
+    return count;
+}
+
+void SetTaken(uintptr_t weapon, bool taken) {
+    {
+        std::lock_guard guard(g_takenLock);
+        if (taken) {
+            g_taken = weapon;
+        } else if (g_taken == weapon) {
+            g_taken = 0;
+        }
+    }
+    if (taken) {
+        // Out of the published list at once, not at the next camera update.
+        std::lock_guard guard(g_looseLock);
+        for (int i = 0; i < g_looseCount; ++i) {
+            if (g_loose[i].weapon == weapon) {
+                g_loose[i] = g_loose[--g_looseCount];
+                break;
+            }
+        }
+    }
 }
 
 bool NearestLoose(const float wrist[3], Loose* out) {

@@ -85,6 +85,7 @@
 #include "game/BloodGame.h"
 #include "game/DeathProbeGame.h"
 #include "game/EnemyWeaponProbeGame.h"
+#include "game/ForeignWeaponGame.h"
 #include "game/RagdollGame.h"
 #include "game/DismemberGame.h"
 #include "game/GashGame.h"
@@ -6396,6 +6397,95 @@ dualwield::Grip GripAtTake(heldblade::Kind kind, int side, const float* blade, f
 
 bool BowOnHand();  // the bow is out, on joint 639 (the game's): below
 
+// enemy_weapons.txt `pull` (E0) and `take` (E3, ForeignWeapon.h), for the hand of `side` in
+// DriveTanto's force pull: the loose enemy weapons (EnemyWeaponProbeGame.h AllLoose) are scored
+// with the hand's own `count` items by the weapon system's one rule (weapon::Choose: at the hand
+// within 20 cm whatever the aim, else pointed at within 2 m). True when, with `take`, a sword is
+// the winner: the hand's claim is then the enemy weapon's, and a press (`pressed`) takes it with
+// the one grip rule (Weapon.h DecideGrip: the hand along its blade, or the last grip from afar).
+// `wrist` and `way` are the hand's in the world, `root` Jin's.
+bool ForeignPull(int side, bool pressed, const weapon::PullItem* own, int count, const weapon::PullGate& gate,
+                 const float wrist[3], const float* way, const float root[16]) {
+    static weapon::Grip lastGrip = weapon::Grip::Forward;  // every enemy weapon's last grip
+    const enemyweapons::Switch sw = enemyweapons::Current();
+    if (!sw.on || !sw.pull) {
+        return false;
+    }
+    constexpr int kMostForeign = weapon::kMostItems - tanto::kLooseKinds;
+    enemyweapons::Loose foreign[kMostForeign];
+    const int n = enemyweapons::AllLoose(wrist, foreign, count + kMostForeign <= weapon::kMostItems
+                                                             ? kMostForeign
+                                                             : weapon::kMostItems - count);
+    if (n <= 0) {
+        return false;
+    }
+    weapon::PullItem seen[weapon::kMostItems];
+    for (int i = 0; i < count; ++i) {
+        seen[i] = own[i];
+    }
+    float distance[kMostForeign] = {};
+    for (int i = 0; i < n; ++i) {
+        float aim = -2.0f;
+        weapon::Measure(wrist, way, foreign[i].from, foreign[i].to, &distance[i], &aim);
+        seen[count + i] = enemyweapons::AsPullItem("an enemy weapon", distance[i], aim);
+    }
+    weapon::PullGate g = gate;
+    g.busy = g.busy || foreignweapon::Busy(side);
+    const weapon::PullVerdict v = weapon::Choose(seen, count + n, g);
+    const int won = v.target >= count ? v.target - count : -1;
+    const bool takes = sw.take && won >= 0 && foreignweapon::Takeable(foreign[won].type);
+    if (!pressed) {
+        return takes;
+    }
+    if (!sw.take) {
+        const int at = won >= 0 ? won : 0;
+        Log("pull: the %s grip SEES enemy weapon %llX (type %d, %s, %.0f cm, %.0f deg off): it %s "
+            "(enemy_weapons.txt pull: seen only, not taken)",
+            dualwield::SideName(side), static_cast<unsigned long long>(foreign[at].weapon), foreign[at].type,
+            enemyweapons::ClassName(foreign[at].cls), distance[at],
+            std::isfinite(v.offDeg[count + at]) ? v.offDeg[count + at] : -1.0f,
+            v.target == count + at ? "WOULD be pulled" : weapon::WhyName(v.why[count + at]));
+        return false;
+    }
+    if (won < 0) {
+        Log("pull: the %s grip: no enemy weapon taken (the nearest, %llX type %d at %.0f cm: %s)",
+            dualwield::SideName(side), static_cast<unsigned long long>(foreign[0].weapon), foreign[0].type,
+            distance[0], weapon::WhyName(v.why[count]));
+        return false;
+    }
+    const enemyweapons::Loose& l = foreign[won];
+    if (!takes) {
+        Log("pull: the %s grip -> enemy weapon %llX (type %d, %s): not taken yet (E3 takes swords only)",
+            dualwield::SideName(side), static_cast<unsigned long long>(l.weapon), l.type,
+            enemyweapons::TypeName(l.type));
+        return false;
+    }
+    // The one grip rule: the hand's grip frame along its blade, met within its meetReach; a
+    // pull from afar keeps the last grip.
+    const foreignweapon::Foreign f = foreignweapon::Make(l.type, l.low, l.high, sw.turn, sw.slide, sw.damage);
+    float along = NAN;
+    float hand[16], calibration[16], grip[16], weaponFrame[16];
+    if (f.ok && PlayerHandJoint(side, hand) && weapon::Calibration(side, calibration) &&
+        attach::GripFrame(calibration, hand, grip) && foreignweapon::Unscaled(l.frame, weaponFrame)) {
+        float z[3];
+        for (int k = 0; k < 3; ++k) {  // the grip's Z in the world (a way: no place)
+            z[k] = grip[8] * root[k] + grip[9] * root[4 + k] + grip[10] * root[8 + k];
+        }
+        along = z[0] * weaponFrame[8] + z[1] * weaponFrame[9] + z[2] * weaponFrame[10];
+    }
+    weapon::GripWhy why = weapon::GripWhy::Unknown;
+    const weapon::Grip held =
+        f.ok ? weapon::DecideGrip(f.def, along, distance[won] <= f.def.meetReach, lastGrip, &why) : lastGrip;
+    Log("pull: the %s grip TAKES enemy weapon %llX (type %d, %s, %.0f cm, %.0f deg off): %s (%s, along %.2f)",
+        dualwield::SideName(side), static_cast<unsigned long long>(l.weapon), l.type, enemyweapons::TypeName(l.type),
+        distance[won], std::isfinite(v.offDeg[v.target]) ? v.offDeg[v.target] : -1.0f,
+        held == weapon::Grip::Reverse ? "reverse" : "forward", weapon::GripWhyName(why), along);
+    if (foreignweapon::AskTake(side, l, distance[won], held, sw)) {
+        lastGrip = held;
+    }
+    return true;
+}
+
 // The katana's and the tanto's reach for the right grip, and the tanto's draw (Tanto.h). After
 // DriveDraw, in the same image: `wrists` the player's (model space), `root` Jin's.
 void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const float wrists[2][3],
@@ -7477,12 +7567,13 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     const bool rightBusy = !tracked[1] || katanaInRightNow || (tantoOutNow && side == 1) ||
                            xr::GadgetHeld(1) != torsogadgets::Item::None ||
                            (held.held && held.side == 1) || HeroRiding() != 0 ||
-                           FakeGripHand(1);  // the second, fake grip on a weapon (TwoHand.h)
+                           FakeGripHand(1) ||  // the second, fake grip on a weapon (TwoHand.h)
+                           foreignweapon::Busy(1);  // an enemy's weapon (enemy_weapons.txt take)
     const bool leftBusy = !tracked[0] || draw.hold[0] || katanaInLeftNow || FakeGripHand(0) ||
                           (tantoOutNow && side == 0) || (held.held && held.side == 0) ||
                           xr::GadgetHeld(0) != torsogadgets::Item::None || BowOnHand() ||
                           xr::BowGripHeld() || g_leftOnHilt.load(std::memory_order_relaxed) ||
-                          HeroRiding() != 0;
+                          HeroRiding() != 0 || foreignweapon::Busy(0);
     const bool nearHilt = reach.katanaFree && reach.katana >= 0.0f &&
                           reach.katana <= reach.katanaLimit + tanto::kStandMargin;
     // grab_system.txt (phase 3): when the core hovers it for the right hand.
@@ -7710,27 +7801,15 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 g_tantoYield[s].store(claim == tanto::Loose::Tanto || claim == tanto::Loose::Sheath,
                                       std::memory_order_relaxed);
                 g_pullClaim[s].store(static_cast<int>(claim), std::memory_order_relaxed);
-                // enemy_weapons.txt `pull` (E0): the pull SEES the nearest loose enemy weapon.
-                // A copy of this hand's items with it added says whether it would be taken;
-                // the real choice above is not changed and nothing is taken.
-                enemyweapons::Loose foreign;
-                if (pressedBy[s] && enemyweapons::NearestLoose(wristWorld[s], &foreign)) {
-                    weapon::PullItem seen[weapon::kMostItems];
-                    for (int i = 0; i < tanto::kLooseKinds; ++i) {
-                        seen[i] = items[s][i];
-                    }
-                    float distance = 0.0f, aim = -2.0f;
-                    weapon::Measure(wristWorld[s], fingersKnown[s] ? wayWorld[s] : nullptr,
-                                    foreign.from, foreign.to, &distance, &aim);
-                    const int at = tanto::kLooseKinds;
-                    seen[at] = enemyweapons::AsPullItem("an enemy weapon", distance, aim);
-                    const weapon::PullVerdict v = weapon::Choose(seen, at + 1, gates[s]);
-                    Log("pull: the %s grip SEES enemy weapon %llX (type %d, %s, %.0f cm, %.0f deg "
-                        "off): it %s (enemy_weapons.txt pull: seen only, not taken)",
-                        dualwield::SideName(s), static_cast<unsigned long long>(foreign.weapon),
-                        foreign.type, enemyweapons::ClassName(foreign.cls), distance,
-                        std::isfinite(v.offDeg[at]) ? v.offDeg[at] : -1.0f,
-                        v.target == at ? "WOULD be pulled" : weapon::WhyName(v.why[at]));
+                // enemy_weapons.txt `pull` (E0) and `take` (E3, ForeignWeapon.h): the loose
+                // enemy weapons scored with this hand's items by the same rule (ForeignPull).
+                // With `take`, one that wins is this hand's claim (the mod's own claim goes) and
+                // the press takes it; with `pull` alone, the press only says what it would do.
+                if (ForeignPull(s, pressedBy[s], items[s], tanto::kLooseKinds, gates[s], wristWorld[s],
+                                fingersKnown[s] ? wayWorld[s] : nullptr, root)) {
+                    pullClaim[s] = tanto::Loose::None;
+                    g_tantoYield[s].store(false, std::memory_order_relaxed);
+                    g_pullClaim[s].store(static_cast<int>(tanto::Loose::None), std::memory_order_relaxed);
                 }
             }
         }
@@ -8138,6 +8217,97 @@ bool TantoHeldNow(heldblade::Spec* spec = nullptr, float* sheath = nullptr,
         *nearMouth = p.nearMouth;
     }
     return held;
+}
+
+// enemy_weapons.txt `take` (ForeignWeapon.h, E3), once an image at the end of the pose, after
+// PoseTanto: a taken enemy weapon glides into the hand (the snap, or the force pull's law) and
+// is then held at the hand by its def's grip (Weapon.h FrameFromHand, as the katana and the
+// tanto); its place goes to the game's object (ForeignWeaponGame.h Place). Held, its blade is
+// the first blade for real hits and blocks, or the second beside the katana or the tanto
+// (dual_wield.txt's tracks). The hand lets it go when its grip goes up (thrown with the hand's
+// real motion, ThrowRelease.h W4), when the katana or the tanto comes into it, on Jin's death
+// and riding (ForeignWeapon.h MustLetGo).
+void PoseForeign(uintptr_t job, bool katanaHeld) {
+    static uint32_t gliding = 0;  // the take whose glide runs
+    static attach::Blend blend;
+    static LARGE_INTEGER lastTime{};
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    float dt = lastTime.QuadPart ? static_cast<float>(static_cast<double>(time.QuadPart - lastTime.QuadPart) /
+                                                      static_cast<double>(frequency.QuadPart))
+                                 : 0.0f;
+    lastTime = time;
+    if (!(dt >= 0.0f) || dt > 0.25f) {
+        dt = 0.0f;
+    }
+    foreignweapon::Now now;
+    if (!foreignweapon::NowTaken(&now) ||
+        (now.phase != foreignweapon::Phase::Coming && now.phase != foreignweapon::Phase::Held)) {
+        gliding = 0;
+        return;
+    }
+    float root[16];
+    if (!ReadFloats(job, root, 16) || !nativesword::Rigid(root)) {
+        return;  // the game's thread keeps its last place
+    }
+    const int side = now.side;
+    const bool tantoHeld = TantoHeldNow();
+    foreignweapon::HandsNow hands;
+    for (int k = 0; k < 2; ++k) {
+        hands.gripHeld[k] = xr::GripHeld(k);
+    }
+    hands.katanaHand = katanaHeld ? g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed) : -1;
+    hands.tantoHand = tantoHeld ? g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed) : -1;
+    hands.dead = realhit::JinIsDead();
+    hands.riding = HeroRiding() != 0;
+    const weapon::WeaponDef& def = now.foreign.def;
+    float hand[16], model[16], world[16];
+    const bool known = PlayerHandJoint(side, hand) &&
+                       weapon::FrameFromHand(def, side, now.grip, 0.0f, hand, model);
+    if (known) {
+        nativedraw::Compose(model, root, world);
+    }
+    if (const char* why = foreignweapon::MustLetGo(hands, side)) {
+        float v[3] = {}, spin[3] = {};
+        const bool launched = known && now.phase == foreignweapon::Phase::Held && !hands.dead &&
+                              ThrowLaunch(def.name, side, world, def.spec.balance, def.throwScale, v, spin);
+        foreignweapon::Let(now.take, launched ? v : nullptr, launched ? spin : nullptr, why);
+        gliding = 0;
+        return;
+    }
+    if (!known) {
+        foreignweapon::Keep(now.take);  // the hand not known this image: where it was written last
+        return;
+    }
+    if (now.phase == foreignweapon::Phase::Coming) {
+        if (gliding != now.take) {
+            gliding = now.take;
+            if (!blend.Start(now.from, foreignweapon::ComeSeconds(now.distance,
+                                                                  g_pullSpeed.load(std::memory_order_relaxed)))) {
+                blend.Stop();
+            }
+        }
+        float shown[16];
+        if (blend.Update(dt, world, shown)) {
+            foreignweapon::Place(now.take, shown);
+            return;
+        }
+        foreignweapon::Arrived(now.take);
+    }
+    foreignweapon::Place(now.take, world);
+    // Its blade: real hits (its share of the katana's) and blocks, along its own length.
+    float points[swing::kPoints][3], pointsWorld[swing::kPoints][3];
+    for (int i = 0; i < swing::kPoints; ++i) {
+        const float at[3] = {0.0f, 0.0f, foreignweapon::SwingZ(now.foreign, i)};
+        nativedraw::ToModel(at, model, points[i]);
+        nativedraw::ToModel(points[i], root, pointsWorld[i]);
+    }
+    if (foreignweapon::RoleOf(katanaHeld, tantoHeld) == foreignweapon::Role::Second) {
+        realhit::SetSecondBlade(points, pointsWorld, false, now.foreign.damage);
+    } else {
+        realhit::SetBlade(points, pointsWorld, false, now.foreign.damage);
+    }
 }
 
 // dual_wield.txt (DualWield.h, docs/DUAL-WIELD.md), once an image in PoseJinArms before the
@@ -11727,6 +11897,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     ShowBlade(job, bladeHeld ? unpushed : nullptr);
     PoseTanto(job, joints, count, frame.turn, late.recoil,
               bladeHeld);  // tanto.txt: after ShowBlade, its blade instead (or the second)
+    PoseForeign(job, bladeHeld);  // enemy_weapons.txt take: an enemy's weapon in a hand (E3)
     if (tantoOut && !bladeHeld) {
         // Its push as the katana's: on the joint it hangs on while out (only when it is that
         // joint's own place, tanto.txt `attach`), round the hand on its handle.
@@ -17960,6 +18131,8 @@ void OnSetPose(SafetyHookContext& ctx) {
         ragdoll::Step(jinKnown ? jin : 0, ignore);
         // enemy_weapons.txt: dead enemies' weapons followed (EnemyWeaponProbeGame.h).
         enemyweapons::Step(jinKnown ? jin : 0);
+        // enemy_weapons.txt `take`: a taken enemy weapon's game calls (ForeignWeaponGame.h).
+        foreignweapon::Step(jinKnown ? jin : 0);
         blockhit::LogSparks();
         FollowSteps(bodyHero, lean, centre, head, facing - origin.yaw, now, roomSeen);
         const float gaze = nativespine::GazeHeading(centre);
@@ -22929,6 +23102,7 @@ void Start(const std::wstring& moduleDir) {
     // ragdoll.txt and enemy_weapons.txt (RagdollGame.h, EnemyWeaponProbeGame.h).
     ragdoll::Install(reinterpret_cast<uintptr_t>(base));
     enemyweapons::Install(reinterpret_cast<uintptr_t>(base));
+    foreignweapon::Install(reinterpret_cast<uintptr_t>(base));  // its `take` (E3)
     // blood.txt: more blood, through the game's blood scale's readers (BloodGame.h).
     blood::Install(reinterpret_cast<uintptr_t>(base));
     // gash.txt: the game's ADD_BLOOD_AT_FIXED_POS for spots along a cut (GashGame.h).
@@ -23013,6 +23187,7 @@ void Stop() {
     realhit::Remove();
     deathprobe::Remove();
     ragdoll::Remove();
+    foreignweapon::Remove();
     enemyweapons::Remove();
     enemydodge::Remove();
     enemydefend::Remove();

@@ -391,6 +391,55 @@ right grip SEES enemy weapon W ...: it WOULD be pulled` or why not; nothing is t
 that). `src/game/EnemyWeaponProbe.h` (pure) and `tests/enemy_weapon_probe_selftest.cpp` (37
 checks); `src/game/EnemyWeaponProbeGame.cpp` reads the game.
 
+### Enemy weapons E3 (`enemy_weapons.txt` with `take`): a dead swordsman's sword in the hand
+
+`take` (it implies `pull`): the loose enemy weapons are scored with the hand's own loose things
+by the weapon system's one pull rule (`weapon::Choose`: at the hand within 20 cm whatever the
+aim, else pointed at within 2 m). A sword that wins (katana 7, sabers 8 and 9, the elite sword
+49) is that hand's claim, and its grip press takes it: `pull: the right grip TAKES enemy weapon
+W (type 8, saber, 120 cm, 9 deg off): forward (...)`. Spears, halberds, axes, maces and shields
+are seen but not taken yet (E4, E5). One enemy weapon at a time; a busy hand (the katana, the
+tanto, a sheath, a gadget, the bow) takes none, and a hand that holds one takes nothing else.
+
+**How the world object is driven (research H1):** the game's own weapon object is moved, not
+hidden behind a copy, so it keeps the game's mesh, light and shadow and needs no game file. On
+the game's thread it is made Keyframed (`SetMotionKind +0x9E4770`, found by its bytes, kind 1),
+its velocity and spin zeroed (its vtable's +0x178/+0x180, the ammo throw's setters, checked);
+then it glides into the hand (the snap within 45 cm, the force pull's law beyond) and is held at
+the hand by its def's grip (`Weapon.h FrameFromHand`; the hand at its origin, forward or
+reverse by the one grip rule, the last grip from afar). Its place is written every image at
++0x150 (at the game's own scale), +0x120 and +0x110 (when the game's quaternion matches its
+rows). Let go, it is made Dynamic again with the hand's real launch (`ThrowRelease.h`, W4):
+the game's own drop, so it falls and lies under the game's physics and can be taken again.
+
+**Using it:** held, its blade (from about its guard to its tip) is the first blade for real hits
+and blocks, or the second one beside the katana or the tanto (`dual_wield.txt`'s tracks). Its
+hits use the katana's weapon object (as the tanto's) at its class's share (`foreign: a real hit
+does ...`: a katana and the elite sword 1.0, a saber 0.9, or `damage`); it never starts one of
+the game's moves. It lets go when the grip goes up, when the katana or the tanto comes into its
+hand, on Jin's death, riding, a menu or cutscene (no place from the pose for 0.5 s), and when
+the game changes its motion kind; a despawn ends the hold (`is GONE from the right hand`).
+
+**Fail safe:** a vtable that is not a weapon's, a parent that is not 0, a matrix that is not a
+frame, setters that are not the expected ones, `SetMotionKind` not found or not taking: `foreign:
+could NOT take W (...): ...; it is left alone`, and nothing is written.
+
+**Words:** `take`, `turn 0` (degrees round its blade in the hand, for its edge), `slide 0` (cm:
+the hand up its handle), `damage 0` (of the katana's hit; 0 its class's). **Not yet:** the
+held weapon does not stop at walls or Jin's body (the `WeaponCollide.h` slots are the katana's
+and the tanto's), no two hands on it, no weight trail; spears and the rest (E4, E5).
+`src/game/ForeignWeapon.h` (pure), `tests/foreign_weapon_selftest.cpp` (74 checks),
+`src/game/ForeignWeaponGame.cpp` (the game's side), `CameraProbe.cpp` `ForeignPull` and
+`PoseForeign`.
+
+**In the headset:** `enemy_weapons.txt` with `take`. Kill a swordsman (a bandit skirmisher has a
+saber); wait for his sword to drop. (1) Grip at it within 20 cm: it snaps into the hand. (2) Drop
+it, point at it from 1-2 m and grip: it flies to the hand. (3) Hit an enemy with it, block an
+attack, parry one. (4) Throw it: it flies and lands under the game's physics. (5) Draw the katana
+with the other hand and fight two-handed; draw it with the holding hand: the sword drops. Read
+the `foreign:` and `pull: ... TAKES` lines; `held in the right hand: the game's +0x150 was at
+most N cm from the place written` says whether the game keeps the writes (0 cm: it does).
+
 ## Files
 
 - `src/game/DeathProbe.h`: the words, the hit's shaping, the key joints, the pose's motion,

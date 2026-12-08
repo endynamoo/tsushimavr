@@ -39,6 +39,7 @@ add_library(tsushimavr SHARED
     src/game/DismemberGame.cpp
     src/game/DeathProbeGame.cpp
     src/game/EnemyWeaponProbeGame.cpp
+    src/game/ForeignWeaponGame.cpp
     src/game/RagdollGame.cpp
     src/game/BloodGame.cpp
     src/game/PadInjectGame.cpp
@@ -1612,6 +1613,18 @@ add_executable(ragdoll_drive_selftest tests/ragdoll_drive_selftest.cpp)
 target_include_directories(ragdoll_drive_selftest PRIVATE src)
 target_compile_options(ragdoll_drive_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(ragdoll_drive_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for taking a dead enemy's sword (header only: ForeignWeapon.h, enemy weapons
+# E3: the def from its type and box, the grips, the take's states, the rules while it is held,
+# the writes' maths). Run: build/bin/foreign_weapon_selftest.exe
+add_executable(foreign_weapon_selftest tests/foreign_weapon_selftest.cpp)
+target_include_directories(foreign_weapon_selftest PRIVATE src)
+target_compile_options(foreign_weapon_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(foreign_weapon_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
