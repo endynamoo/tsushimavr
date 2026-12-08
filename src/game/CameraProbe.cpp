@@ -4638,6 +4638,7 @@ struct LateArm {
     float recoil[3] = {};  // how far the right hand was pushed (recoil.txt), in Jin's space
     float rein = 0.0f;     // how far the hand is on the reins (ReinAnchor.h), 0 to 1
     float bladeBuzz = 0.0f;  // the second weapon in this hand stopped (the weapon system), 0 to 1
+    float onTanto = 0.0f;    // how far the hand is on the tanto's handle as it slides (0 to 1)
 };
 
 torsogadgets::Body BodyAnchors(const float* joints, const nativespine::Torso& torso,
@@ -6873,8 +6874,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         // Back on the belt from the ground: a load, fast travel or Jin alive again (as the
         // katana's), and riding (the tanto may have to go back into it).
         hold.back = gaveNow || HeroRiding() != 0;
-        // The weapon system's grip on it (ScabbardDef.h): as the katana's scabbard is held, up
-        // near its mouth below the tanto's guard, by the same rule in either hand.
+        // The weapon system's grip on it (ScabbardDef.h TantoSheathDef): its own, the fist up
+        // under the tanto's guard, the thumb up toward it (bout 230), the same in either hand.
         // no_weapon_grip.txt: held where it was taken, as before.
         const weapon::ScabbardDef sheathDef = weapon::TantoSheathDef(length);
         hold.gripKnown = g_weaponGrip.load(std::memory_order_relaxed) &&
@@ -6894,7 +6895,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             }
             Log("grip: scabbard %s by the %s hand at %.1f cm from the mouth (%s; the hand took it "
                 "at %.1f)", sheathDef.name, hand, hold.gripKnown ? sheathDef.gripAt : at[2],
-                hold.gripKnown ? "the katana scabbard's grip, scaled: it glides there"
+                hold.gripKnown ? "its own grip, the fist up under the guard: it glides there"
                                : "where it was taken: no_weapon_grip.txt",
                 at[2]);
         }
@@ -7080,6 +7081,9 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     // DriveDraw took this press's claim from the last image's pick (g_tantoClaim): so does this.
     in.take = (side == 1 && pressed && lastPick == Pick::Tanto && !rightSheathPick) || leftTake;
     in.handValid = known && tracked[side] && nativedraw::ToLocal(wrists[side], sheath, in.hand);
+    // The left hand draws it across his body (bout 230): its whole pull out of the mouth counts
+    // (Tanto.h DrawTravel), not only what runs along the sheath at his front right.
+    in.loose = side == 0;
     in.length = length;
     {
         std::lock_guard pose(g_tantoPoseMutex);
@@ -9313,6 +9317,18 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             hilt::Glide(rein.grip[side], rein.weight[side], &target);  // on the saddle
         }
         if (side == 0 && late->waits) {
+            // The left hand drawing the tanto with the katana in the right (bout 230, 11:58: the
+            // late arm skipped the handle's anchor below, so the hand never stayed on the handle
+            // as it slid, and the draw was let go): on its handle, as it slides, here.
+            late->onTanto = 0.0f;
+            if (side == tantoSide && g_anchors.load(std::memory_order_relaxed)) {
+                nativearms::HandTarget onTanto{};
+                float share = 0.0f;
+                if (TantoHandle(&onTanto, &share)) {
+                    hilt::Glide(onTanto, share, &target);
+                    late->onTanto = share;
+                }
+            }
             // The second weapon in this hand (the tanto beside the katana in the right) stops
             // now: the late arm starts from here.
             late->bladeBuzz = side == secondSide ? stopBlade(side, true, tantoBlade, &target) : 0.0f;
@@ -10860,11 +10876,13 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         // A hand on the reins (late.rein) stays on them, as one on the hilt does.
         const float selfBuzz = StopAtSelf(
             0, joints, late.control,
-            std::fmax(std::fmax(std::fmax(hold.weight(), draw.leftShare), late.rein),
+            std::fmax(std::fmax(std::fmax(std::fmax(hold.weight(), draw.leftShare), late.rein),
+                                late.onTanto),
                       onBlade ? wiper.weight() : 0.0f),
             &target);
         const float buzz = TouchHand(
-            0, late.world, late.control >= 1.0f && !known && !onBlade && !(late.rein > 0.0f),
+            0, late.world, late.control >= 1.0f && !known && !onBlade && !(late.rein > 0.0f) &&
+                               !(late.onTanto > 0.0f),
             &target);
         // blade_wipe.txt: a light buzz while the hand slides on the blade, smoothed with the
         // rest, and a crisp tick when the wipe is done, not smoothed.
@@ -11069,7 +11087,11 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
                                              anchors && draw.hold[0] && !pulled[0],
                                              anchors && onBlade && !onHilt,
                                              arrowPose == arrowhand::Pose::Free,
-                                             arrowPose == arrowhand::Pose::Hooked};
+                                             arrowPose == arrowhand::Pose::Hooked,
+                                             // Round the tanto's sheath (bout 230: it never
+                                             // closed), in either hand.
+                                             anchors && g_sheathHeld.load(std::memory_order_relaxed),
+                                             anchors && g_sheathHeldRight.load(std::memory_order_relaxed)};
     float share[fingers::kGripCount];
     for (int g = 0; g < fingers::kGripCount; ++g) {
         share[g] = gripEase[g].Update(grips[g], dt) * control;
@@ -11137,12 +11159,14 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         const int now = side == 1 ? (grips[fingers::kRightDraw]    ? 6
                                      : grips[fingers::kRightArrow] ? 5
                                      : grips[fingers::kRightHilt]  ? 2
+                                     : grips[fingers::kRightSheath] ? 9
                                      : fisting                     ? (pointing ? 8 : 7)
                                      : open                        ? 1
                                                                    : 0)
                         : grips[fingers::kLeftHilt]     ? 2
                         : grips[fingers::kLeftScabbard] ? 3
                         : grips[fingers::kLeftBlade]    ? 4
+                        : grips[fingers::kLeftSheath]   ? 9
                         : fisting                       ? (pointing ? 8 : 7)
                                                         : (open ? 1 : 0);
         if (logged[side] != now) {
@@ -11156,7 +11180,8 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
                 "HOOKS the string (the index and middle fingers round the nock)",
                 "CLOSES into a fist (grip and trigger, no weapon in the hand; hand_to_hand.txt: "
                 "each hand on its own, else neither may hold one)",
-                "POINTS (the grip alone: the index out, the thumb up, the rest closed)"};
+                "POINTS (the grip alone: the index out, the thumb up, the rest closed)",
+                "CLOSES on the tanto's sheath"};
             logged[side] = now;
             Log("fingers: the %s hand %s (arms %.0f%% the player's)",
                 side == 0 ? "left" : "right", kPoses[now], control * 100.0f);

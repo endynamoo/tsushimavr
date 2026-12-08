@@ -823,6 +823,34 @@ void TestImpale() {
     Check("move: the tanto's own rule stands", !AllowsGameMove(true) && AllowsGameMove(false));
 }
 
+// The left hand's loose draw across the body (bout 230): its whole pull out of the mouth.
+void TestLooseDraw() {
+    const float along[3] = {0.0f, 0.0f, -10.0f}, aside[3] = {9.0f, 0.0f, -4.0f};
+    const float back[3] = {0.0f, 5.0f, 3.0f}, square[3] = {10.0f, 0.0f, -1.0f};
+    Check("loose: along the line counts the same", tsv::tanto::DrawTravel(along, false) == 10.0f &&
+                                                       tsv::tanto::DrawTravel(along, true) == 10.0f);
+    Check("loose: the right hand counts only along the line", tsv::tanto::DrawTravel(aside, false) == 4.0f);
+    Check("loose: the left hand counts its whole pull out",
+          std::fabs(tsv::tanto::DrawTravel(aside, true) - std::hypot(9.0f, 4.0f)) < 1e-4f);
+    Check("loose: never into the sheath", tsv::tanto::DrawTravel(back, true) == 0.0f);
+    Check("loose: nearly square to the line counts only the line", tsv::tanto::DrawTravel(square, true) == 1.0f);
+    // The machine: a left hand pulled out to its side comes free.
+    Draw d;
+    Draw::Input in = Step(true, true, 0.0f);
+    in.loose = true;
+    d.Update(in);
+    in = Step(true, false, 0.0f);
+    in.loose = true;
+    in.hand[0] = 20.0f;
+    in.hand[2] = -12.0f;
+    const Draw::Output out = d.Update(in);
+    Check("loose: a left pull to its side frees it", out.state == State::Held && out.event == Event::Freed);
+    Draw r;
+    r.Update(Step(true, true, 0.0f));
+    in.loose = false;
+    Check("loose: the same pull by the right hand does not", r.Update(in).state == State::Sliding);
+}
+
 int main() {
     TestConfig();
     TestForcePull();
@@ -831,6 +859,7 @@ int main() {
     TestReverse();
     TestDrop();
     TestDraw();
+    TestLooseDraw();
     TestAnchor();
     TestHits();
     TestAssassination();
