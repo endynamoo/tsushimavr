@@ -155,6 +155,7 @@
 #include "game/ReinRopeProbe.h"
 #include "game/ReinFollow.h"
 #include "game/ReinMount.h"
+#include "game/AutoMount.h"
 #include "game/RoomFollow.h"
 #include "game/SaddleLead.h"
 #include "game/MushinLayers.h"
@@ -4720,6 +4721,56 @@ void LightMount(const float ends[2][3], float nearest) {
     std::lock_guard lock(g_mountGlowMutex);
     g_mountGlow = line;
     g_mountGlowTick = now;
+}
+
+// Getting on by walking or jumping to his horse (auto_mount.txt, AutoMount.h): where his feet
+// are from its saddle's front, how fast they move toward it and up, and how fast the horse
+// moves. Before the arms (PoseJinArms), so it runs while the game has them too (a jump).
+void MeasureAutoMount(const float world[16]) {
+    static std::mutex mutex;
+    static automount::Velocity jin, horse;
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER qpc{}, qpf{};
+    QueryPerformanceCounter(&qpc);
+    QueryPerformanceFrequency(&qpf);
+    const double seconds = static_cast<double>(qpc.QuadPart) / static_cast<double>(qpf.QuadPart);
+    automount::Seen seen;
+    seen.riding = HeroRiding();
+    float ends[2][3];
+    if (seen.riding == 0 && LastHorseReins(ends)) {
+        seen.place = automount::Locate(ends, world);
+        seen.horse = seen.place.known;
+    }
+    // His feet's velocity, in his model space.
+    if (jin.Update(seconds, world + 12)) {
+        const float* v = jin.value();
+        float model[3];
+        for (int r = 0; r < 3; ++r) {
+            model[r] = v[0] * world[r * 4] + v[1] * world[r * 4 + 1] + v[2] * world[r * 4 + 2];
+        }
+        seen.moved = true;
+        seen.rise = model[2];
+        if (seen.horse) {
+            float saddle[3];  // his root to the saddle's front, his model space
+            for (int r = 0; r < 3; ++r) {
+                float mid[3];
+                for (int k = 0; k < 3; ++k) {
+                    mid[k] = (ends[0][k] + ends[1][k]) * 0.5f - world[12 + k];
+                }
+                saddle[r] = mid[0] * world[r * 4] + mid[1] * world[r * 4 + 1] +
+                            mid[2] * world[r * 4 + 2];
+            }
+            seen.approach = automount::Approach(model, saddle);
+        }
+    }
+    const uintptr_t mount = seen.riding == 0 ? g_lastHorse.load(std::memory_order_relaxed) : 0;
+    uintptr_t vtable = 0;
+    float at[3];
+    if (mount && ReadPointer(mount, &vtable) && vtable == g_mainImageBase + kHorseVtable &&
+        ReadFloats(mount + kPawnPosition, at, 3) && horse.Update(seconds, at)) {
+        seen.horseSpeed = horse.speed();
+    }
+    xr::SetAutoMountSeen(seen);
 }
 
 void RopeLineForReins(const float world[16], float turn, reins::Pose* pose);
@@ -9401,6 +9452,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             return {};  // not the rigid root matrix this conversion needs
         }
     }
+    MeasureAutoMount(world);  // auto_mount.txt (AutoMount.h)
     // Directions from game space to Jin's root frame.
     const auto toModel = [&world](const float v[3], float out[3]) {
         for (int row = 0; row < 3; ++row) {

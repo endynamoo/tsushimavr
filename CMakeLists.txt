@@ -1974,6 +1974,18 @@ set_target_properties(rein_mount_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for getting on the horse by walking or jumping to it (AutoMount.h): the file's
+# words, the gate after a dismount, the zone around the saddle, and when RT is pressed. Run:
+#   buildinuto_mount_selftest.exe
+add_executable(auto_mount_selftest tests/auto_mount_selftest.cpp)
+target_include_directories(auto_mount_selftest PRIVATE src)
+target_compile_options(auto_mount_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(auto_mount_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the game's interacts by hand (HandInteract.h): the file's words, the grab at
 # the game's current interact, the gates, the push at a door, the prayer. Run:
 #   build\bin\hand_interact_selftest.exe

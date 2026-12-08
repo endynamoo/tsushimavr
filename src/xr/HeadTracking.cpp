@@ -65,6 +65,7 @@
 #include "game/HandInteract.h"
 #include "game/HandInteractGame.h"
 #include "game/ReinMount.h"
+#include "game/AutoMount.h"
 #include "game/Reins.h"
 #include "game/StandoffProbe.h"
 #include "game/TitleBackgroundGame.h"
@@ -1985,6 +1986,147 @@ void PressReinButton(input::GamepadState* pad) {
         case reinmount::Button::A: pad->a = true; break;
         case reinmount::Button::RT: pad->rightTrigger = 1.0f; break;
         case reinmount::Button::X: pad->x = true; break;
+    }
+}
+
+// Getting on by walking or jumping to his horse (game/AutoMount.h, auto_mount.txt): on without
+// the file. CameraProbe measures (SetAutoMountSeen); this presses RT, the game's own mount,
+// after everything else, and never takes the player's own RT.
+std::mutex g_autoSeenMutex;
+automount::Seen g_autoSeen;  // under g_autoSeenMutex, as the tick
+uint64_t g_autoSeenTick = 0;
+
+void ReadAutoMount(automount::Config* config) {
+    static uint64_t read = 0;
+    const uint64_t now = GetTickCount64();
+    if (read != 0 && now - read < 2000) {
+        return;
+    }
+    read = now;
+    char text[256] = {};
+    bool exists = false;
+    {
+        std::ifstream file(g_exeDir + L"auto_mount.txt");
+        if (file) {
+            exists = true;
+            file.read(text, sizeof(text) - 1);  // what was read stays, ended by a 0
+        }
+    }
+    const automount::Config next = automount::Parse(exists ? text : nullptr);
+    static bool logged = false;
+    if (!logged || !automount::Same(next, *config)) {
+        logged = true;
+        if (next.on) {
+            Log("auto mount: %s: on foot within %.0f cm of his horse's saddle (%.0f behind, %.0f "
+                "ahead), moving to it or jumping, presses RT to get on; after a dismount none for "
+                "%.1f s, then %.0f cm and %.0f cm/s toward it, easing to the full range over "
+                "%.1f s; never while the horse goes over %.0f cm/s",
+                next.probe ? "PROBE (logs only, never presses)" : "ON", next.range,
+                next.range * automount::kBehind, next.range * automount::kAhead, next.cooldown,
+                next.range * automount::kHardScale, automount::kHardApproach, next.ease,
+                automount::kHorseFast);
+        } else {
+            Log("auto mount: off (auto_mount.txt says off): RT and the reins' grab still mount");
+        }
+    }
+    *config = next;
+}
+
+void PlayAutoMount(input::GamepadState* pad, const SwordState& sword, bool blocked) {
+    static automount::Config config;
+    static automount::AutoMount machine;
+    ReadAutoMount(&config);
+    const uint64_t now = GetTickCount64();
+    automount::Input in;
+    in.now = now;
+    {
+        std::lock_guard lock(g_autoSeenMutex);
+        if (g_autoSeenTick != 0 && now - g_autoSeenTick <= 300) {
+            in.seen = g_autoSeen;
+        }
+    }
+    in.play = !blocked && !CutsceneDetected() && !clockslot::CutsceneNow(now);
+    in.busy = (sword.known && !sword.stored) || LeftTriggerHeld() ||
+              g_gadgetGrip[0].load(std::memory_order_relaxed) ||
+              g_gadgetGrip[1].load(std::memory_order_relaxed);
+    const automount::Output out = machine.Update(config, in);
+    const automount::Seen& s = in.seen;
+    const automount::Place& p = s.place;
+    // The gate and the zone, once a second while his horse is near (two full zones).
+    static uint64_t lastNear = 0;
+    const float full = automount::Reach(p, config.range);
+    if (config.on && s.riding == 0 && s.horse && full <= 2.0f && now - lastNear >= 1000) {
+        lastNear = now;
+        Log("auto mount: gate %s (%.1f s off; zone %.0f cm, %.0f%% eased, needs %.0f cm/s); his "
+            "feet %.0f fwd %.0f left %.0f up cm from the saddle, %.2f of the zone (%.2f of the "
+            "full); toward it %.0f cm/s, up %.0f; the horse %.0f cm/s%s%s",
+            automount::GateName(out.gate.state), out.off, out.zone, out.gate.eased * 100.0f,
+            out.gate.approach, p.forward, p.left, p.up, out.reach, full, s.approach, s.rise,
+            s.horseSpeed, out.inZone ? "; IN the zone" : "", out.moving ? ", moving to it" : "");
+    }
+    static uint64_t lastRefusal = 0;
+    const bool refusal = out.event == automount::Event::TooFast ||
+                         out.event == automount::Event::Busy ||
+                         out.event == automount::Event::NotPlay;
+    if (refusal && now - lastRefusal < 1000) {
+        // once a second
+    } else {
+        if (refusal) {
+            lastRefusal = now;
+        }
+        switch (out.event) {
+            case automount::Event::Dismounted:
+                Log("auto mount: he got off: gate SHUT for %.1f s, then hard (%.0f cm, %.0f cm/s "
+                    "toward the horse), easy after %.1f s more",
+                    config.cooldown, config.range * automount::kHardScale,
+                    automount::kHardApproach, config.ease);
+                break;
+            case automount::Event::Gate:
+                Log("auto mount: gate %s (%.1f s off): zone %.0f cm, needs %.0f cm/s toward the "
+                    "horse",
+                    automount::GateName(out.gate.state), out.off, out.zone, out.gate.approach);
+                break;
+            case automount::Event::Mount:
+            case automount::Event::Retry:
+                Log("auto mount: %s RT to get on (press %d of %d): his feet %.0f fwd %.0f left %.0f "
+                    "up cm from the saddle, %.2f of the %.0f cm zone (gate %s), toward it %.0f "
+                    "cm/s, up %.0f, the horse %.0f cm/s",
+                    out.event == automount::Event::Mount ? "IN RANGE:" : "still on foot:",
+                    out.tries, automount::kTries, p.forward, p.left, p.up, out.reach, out.zone,
+                    automount::GateName(out.gate.state), s.approach, s.rise, s.horseSpeed);
+                if (out.event == automount::Event::Mount) {
+                    PulseHand(0, 0.3f, 25000000);
+                    PulseHand(1, 0.3f, 25000000);
+                }
+                break;
+            case automount::Event::Probe:
+                Log("auto mount: PROBE: would press RT now: his feet %.0f fwd %.0f left %.0f up "
+                    "cm, %.2f of the %.0f cm zone (gate %s), toward it %.0f cm/s, up %.0f, the "
+                    "horse %.0f cm/s",
+                    p.forward, p.left, p.up, out.reach, out.zone,
+                    automount::GateName(out.gate.state), s.approach, s.rise, s.horseSpeed);
+                break;
+            case automount::Event::TooFast:
+                Log("auto mount: in range, but the horse moves %.0f cm/s (over %.0f): not pressed",
+                    s.horseSpeed, automount::kHorseFast);
+                break;
+            case automount::Event::Busy:
+                Log("auto mount: in range, but the sword is drawn, the bow up or a gadget in "
+                    "hand: not pressed");
+                break;
+            case automount::Event::NotPlay:
+                Log("auto mount: in range, but a cutscene or a menu: not pressed");
+                break;
+            case automount::Event::Spent:
+                Log("auto mount: %d presses and still on foot: step out of the zone to try again",
+                    automount::kTries);
+                break;
+            case automount::Event::None:
+                break;
+        }
+    }
+    if (out.press) {
+        pad->rightTrigger = 1.0f;
     }
 }
 
@@ -3938,6 +4080,9 @@ void PollActions(XrTime time) {
     sources.Note("the hand interacts", pad);
     PressReinButton(&pad);  // ReinMount.h: getting on or off with the reins
     sources.Note("the reins' button", pad);
+    // auto_mount.txt (AutoMount.h): in range of his horse, walking or jumping to it: RT.
+    PlayAutoMount(&pad, sword, menu.blockHands || menu.blockPad || !gameplay);
+    sources.Note("the auto mount", pad);
     // Last: with a blade in his hand nothing above brings the bow out with LT either.
     const bool ltKeptLate = KeepLeftTrigger(sword, &pad);
     KeepPinchTrigger(sword, &pad);
@@ -7544,6 +7689,12 @@ bool RideHeading(float* aim) {
     const uint64_t tick = g_rideAimTick.load(std::memory_order_acquire);
     *aim = g_rideAim.load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+void SetAutoMountSeen(const automount::Seen& seen) {
+    std::lock_guard lock(g_autoSeenMutex);
+    g_autoSeen = seen;
+    g_autoSeenTick = GetTickCount64();
 }
 
 void SetReinPose(const reins::Pose& pose) {
