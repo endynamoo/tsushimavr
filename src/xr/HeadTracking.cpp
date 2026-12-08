@@ -4183,8 +4183,12 @@ void PollActions(XrTime time) {
             const float speed = roommove::JinSpeed();
             bool letGo = false;
             const sneak::RunCrouchEvent e =
-                g_runCrouch.Update(dt, speed, sneak::CrouchRead(), &letGo);
-            if (e == sneak::RunCrouchEvent::PressStopped) {
+                g_runCrouch.Update(dt, speed, sneak::CrouchRead(), &letGo, sneak::HipsRead());
+            if (e == sneak::RunCrouchEvent::Retry) {
+                Log("crouch: %s (%.2f s after the press, %.0f cm/s, hips %.0f cm up)",
+                    sneak::RunCrouchName(e), sneak::kWatch, speed, sneak::HipsRead());
+                input::ToggleCrouch(true);
+            } else if (e == sneak::RunCrouchEvent::PressStopped) {
                 Log("crouch: %s after %.0f ms with the stick let go (%.0f cm/s now%s)",
                     sneak::RunCrouchName(e), g_runCrouch.stopped() * 1000.0f, speed,
                     g_runCrouch.retried() ? ", the second try" : "");

@@ -15,10 +15,13 @@ void RemoveNotice();
 // From the control thread: sneak.txt's `notice` (0.1 to 1).
 void SetNotice(float notice);
 // From the pose (CameraProbe.cpp KeepCrouch): the keeper's read of the game's crouch.
-void PublishCrouch(bool crouched);
-// The keeper's last read: 1 crouched, 0 standing, -1 not known (none in the last 0.5 s). For
-// the right stick click's crouch toggle, which logs ON or off.
+// `firm`: CrouchSense::firm (the hips say it plainly); `hips`: cm over his root.
+void PublishCrouch(bool crouched, bool firm, float hips);
+// The keeper's last read: 1 crouched, 0 standing, -1 not known (none in the last 0.5 s, or the
+// hips between the two lines: Sneak.h CrouchSense::firm). For the right stick click's toggle.
 int CrouchRead();
+// His hips (cm over his root) as last published, NAN when stale.
+float HipsRead();
 // sneak.txt `run_crouch` (Sneak.h RunCrouch): the control thread sets it, the input reads it.
 void SetRunCrouch(bool on);
 bool RunCrouchOn();
