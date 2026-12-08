@@ -6,6 +6,8 @@
 
 **Rolling alpha: v0.1.436** · Total working hours: **112** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
+*The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
+
 A **VR-first total conversion built on Ghost of Tsushima: Director's Cut** (PC). You play in
 first person in a headset. Jin's body follows yours, and you fight with your own hands: draw,
 swing, block, parry, throw and pull back the katana and the tanto, punch and block with your
