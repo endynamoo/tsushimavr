@@ -410,6 +410,9 @@ Our code is MIT (see [LICENSE](LICENSE)). We adapt MIT-licensed work from:
 - [Lyall/GoTFix](https://github.com/Lyall/GoTFix) — Ghost of Tsushima signatures and
   pattern-scan methodology (MIT).
 - [cursey/safetyhook](https://github.com/cursey/safetyhook) — hooking (BSL-1.0).
+- [AMD FidelityFX](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) — RCAS
+  sharpening (from FSR 1) and the FidelityFX API's structure layouts (MIT). No AMD DLLs
+  are shipped; the game's own FSR (and the driver's FSR 4) does the upscaling.
 - [Khronos OpenXR-SDK-Source](https://github.com/KhronosGroup/OpenXR-SDK-Source) (Apache-2.0).
 
 **Clean-room research reference:** [YouBungy/GhostofTsushimaVR](https://github.com/YouBungy/GhostofTsushimaVR)
