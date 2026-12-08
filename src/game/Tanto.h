@@ -33,6 +33,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "game/Backstab.h"
 #include "game/DrawSheathe.h"
 #include "game/ForcePull.h"
 #include "game/GrabChoice.h"
@@ -72,7 +73,9 @@ inline constexpr float kNeckAbove = 150.0f;  // cm over an enemy's feet (Damage.
 //   spare <joint> the joint it hangs on instead while the katana is out of its scabbard (drawn,
 //                 or dropped: the katana is on 637 then); 1 to 1023, 639 (the left hand's: the
 //                 bow's when it is out; a GUESS that nothing else is on it otherwise)
-//   noassassinate no assassinations, only the blade
+//   noassassinate no assassinations, only the blade (the neck touch; the backstab has its own)
+//   backstab on|off, backstab cone <deg>, backstab reach <cm>, backstab cut <cm/s>,
+//   backstab heavy <x>: a stab at the neck from behind, aware or not (Backstab.h)
 // The force pull and its sheath (the owner, 2026-12-06: "Tanto needs force pull and tanto
 // scabbard should also be grippable and droppable"; ChoosePull, Scabbard.h SheathHold):
 //   pull <x>      how fast it (and its sheath) comes to the hand, of the katana's force pull's
@@ -110,6 +113,7 @@ struct Config {
     float pullSpeed = kPullDefault;
     float aim = kAimDefault;
     float sheathDrop = kSheathDropDefault;
+    backstab::Config backstab;
 };
 
 inline const char* ButtonName(Button b) {
@@ -174,6 +178,21 @@ inline Config Parse(bool exists, const std::string& text) {
                                                        : c.button;
         } else if (w == "noassassinate") {
             c.assassinate = false;
+        } else if (w == "backstab" && i + 1 < count) {
+            const std::string& b = words[i + 1];
+            if (b == "on") {
+                c.backstab.on = true;
+            } else if (b == "off") {
+                c.backstab.on = false;
+            } else if (b == "cone") {
+                number(i + 2, 10.0f, 180.0f, &c.backstab.cone);
+            } else if (b == "reach") {
+                number(i + 2, 5.0f, 60.0f, &c.backstab.reach);
+            } else if (b == "cut") {
+                number(i + 2, 150.0f, 3000.0f, &c.backstab.cut);
+            } else if (b == "heavy") {
+                number(i + 2, 0.05f, 1.0f, &c.backstab.heavy);
+            }
         } else if (w == "nopull") {
             c.pull = false;
         } else if (w == "pull") {

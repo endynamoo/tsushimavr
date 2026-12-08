@@ -51,5 +51,9 @@ void NoteHit(const Blow& blow);
 // the log. Changes nothing. The camera update only.
 bool Qualifies(const Blow& blow, char* text, size_t size);
 void Step(uint64_t now);
+// The backstab (Backstab.h): his neck in the world, the joint of his rig that has the name of Jin's
+// neck joint (13, else 12 or 14; any rig that shares the name, not only Jin's own). False if his
+// rig has none or it cannot be read (`joint` -1). The camera update only.
+bool NeckPoint(uintptr_t jin, uintptr_t person, float out[3], int* joint);
 
 }  // namespace tsv::dismember

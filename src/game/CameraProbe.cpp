@@ -22147,7 +22147,12 @@ void ControlThread() {
                           was.weight != next.weight || was.drop != next.drop ||
                           was.spare != next.spare || was.pull != next.pull ||
                           was.pullSpeed != next.pullSpeed || was.aim != next.aim ||
-                          was.sheathDrop != next.sheathDrop;
+                          was.sheathDrop != next.sheathDrop ||
+                          was.backstab.on != next.backstab.on ||
+                          was.backstab.cone != next.backstab.cone ||
+                          was.backstab.reach != next.backstab.reach ||
+                          was.backstab.cut != next.backstab.cut ||
+                          was.backstab.heavy != next.backstab.heavy;
                 g_tantoConfig = next;
             }
             if (changed && next.on) {
@@ -22160,6 +22165,18 @@ void ControlThread() {
                     next.neck, tanto::ButtonName(next.button),
                     next.attach ? ", attach (an experiment)" : "", next.grip, next.weight,
                     next.drop ? "falls" : "goes back to its sheath", next.spare);
+                if (next.backstab.on) {
+                    Log("tanto: backstab ON: a thrust (or a cut of %.0f cm/s or more over %.0f cm "
+                        "at most) that meets him within %.0f cm of his neck, Jin within %.0f deg "
+                        "of the middle of his back, aware or not: the game's assassination asked "
+                        "at him; refused, a normal enemy's killing hit, an elite's heavy "
+                        "backstab (%.2f of his most health and a stagger); a boss is never asked: "
+                        "the heavy backstab",
+                        next.backstab.cut, backstab::kShortCut, next.backstab.reach,
+                        next.backstab.cone, next.backstab.heavy);
+                } else {
+                    Log("tanto: backstab off (tanto.txt `backstab off`)");
+                }
                 if (next.pull) {
                     Log("tanto: force pull ON: from up to %.0f cm by a hand whose fingers point "
                         "within %.0f deg of it (within %.0f cm any grip), at %.2f times the "

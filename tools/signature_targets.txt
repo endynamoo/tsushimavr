@@ -134,6 +134,7 @@ NewHitId              0x84DEC0  code  src/game/RealHit.cpp      a new hit id
 HitWindow             0x87C470  code  src/game/RealHit.cpp      the attack window
 # Jin's abilities: the game's assassinations are the tanto's alone, and Mushin's dive (Tanto.h, Mushin.h)
 AbilityEvaluate       0xB0EDD0  code  src/game/FakeAttack.cpp   evaluates a carried thing's plan for a reason (hooked: the assassination gate)
+StealthCheck          0x8E8E90  code  src/game/FakeAttack.cpp   may the hero stealth-kill the target (hooked: the backstab skips its awareness test)
 AbilityAsk            0x873320  code  src/game/RealHit.cpp      asks one of a carried thing's abilities by key (Mushin's dive)
 ButtonDispatch        0xB22530  code  docs/TANTO.md             asks Jin's carried things in turn for each pressed button
 # Arrows in flight (ArrowDeflect.cpp)
