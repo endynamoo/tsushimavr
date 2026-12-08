@@ -1998,6 +1998,19 @@ set_target_properties(hand_interact_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the walk-through traversals (AutoTraverse.h): the file's words, which
+# interacts are traversals, the gates, walking into it, once per approach; with the game's exe,
+# the fields and functions it reads and calls. Run:
+#   buildinuto_traverse_selftest.exe
+add_executable(auto_traverse_selftest tests/auto_traverse_selftest.cpp)
+target_include_directories(auto_traverse_selftest PRIVATE src)
+target_compile_options(auto_traverse_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(auto_traverse_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Jin's hands on the reins: the reins' ends from the horse's joints, the
 # fist, the game's hand and the made one, and the hold's easing and letting go (header only).
 # Run:

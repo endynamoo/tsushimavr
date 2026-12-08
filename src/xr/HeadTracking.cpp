@@ -62,6 +62,7 @@
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
 #include "game/ChiHomuraGame.h"
+#include "game/AutoTraverse.h"
 #include "game/HandInteract.h"
 #include "game/HandInteractGame.h"
 #include "game/ReinMount.h"
@@ -2130,6 +2131,24 @@ void PlayAutoMount(input::GamepadState* pad, const SwordState& sword, bool block
     }
 }
 
+// A fight for the interacts: the game's own flag, or an enemy within 15 m (looked at 4 times a
+// second). The hand interacts and the traversals (auto_traverse.txt) both ask.
+bool InteractFight(uint64_t now) {
+    static uint64_t lookedAt = 0;
+    static bool foeNear = false;
+    if (now - lookedAt >= 250) {
+        lookedAt = now;
+        debugtools::NearFoe foes[16];
+        int everyone = 0;
+        const int n = debugtools::NearFoes(foes, 16, &everyone);
+        foeNear = false;
+        for (int i = 0; i < n; ++i) {
+            foeNear = foeNear || std::hypot(foes[i].dx, foes[i].dy) <= 1500.0f;
+        }
+    }
+    return roommove::GameFight() || foeNear;
+}
+
 // The game's interacts by hand (game/HandInteract.h, hand_interact.txt; off without it): a grip
 // at the game's current interact, an open hand pushed at a door's, or the palms together near a
 // shrine presses the game's button (Y). After the sword, the bow, the gadgets and the horse
@@ -2237,21 +2256,7 @@ void PlayInteract(input::GamepadState* pad, const bool grips[2], const SwordStat
     }
     in.swordOut = sword.known && (!sword.stored || sword.moving || sword.tanto);
     in.bowUp = bow;
-    {
-        static uint64_t lookedAt = 0;
-        static bool foeNear = false;
-        if (now - lookedAt >= 250) {
-            lookedAt = now;
-            debugtools::NearFoe foes[16];
-            int everyone = 0;
-            const int n = debugtools::NearFoes(foes, 16, &everyone);
-            foeNear = false;
-            for (int i = 0; i < n; ++i) {
-                foeNear = foeNear || std::hypot(foes[i].dx, foes[i].dy) <= 1500.0f;
-            }
-        }
-        in.fight = roommove::GameFight() || foeNear;
-    }
+    in.fight = InteractFight(now);
     in.blocked = blocked;
     const hi::Output out = machine.Update(config, in);
     const char* hand = out.side == 0 ? "LG" : out.side == 1 ? "RG" : "both hands";
@@ -2326,6 +2331,109 @@ void PlayInteract(input::GamepadState* pad, const bool grips[2], const SwordStat
                 hi::kName, line[0], line[1], current >= 0 ? "yes" : "none",
                 in.palms ? "together" : "apart", in.forward[0], in.forward[1]);
         }
+    }
+}
+
+// Squeeze-throughs and the other walk-through traversals (game/AutoTraverse.h,
+// auto_traverse.txt; on without it): when the game's CURRENT interact is a traversal and Jin
+// walks into it, Y is tapped for him (or the game's SetState with `setstate`). After the hand
+// interacts, so a grip there comes first; never in a fight, a menu or a cutscene.
+void PlayTraverse(input::GamepadState* pad, const SwordState& sword, bool blocked) {
+    namespace at = autotraverse;
+    namespace hi = handinteract;
+    static at::Config config;
+    static at::Machine machine;
+    static uint64_t read = 0;
+    const uint64_t now = GetTickCount64();
+    if (read == 0 || now - read >= 2000) {
+        read = now;
+        const std::wstring path = g_exeDir + L"auto_traverse.txt";
+        const bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+        std::string text;
+        if (exists) {
+            std::ifstream file(path);
+            std::getline(file, text, '\0');
+        }
+        const at::Config next = at::Parse(exists, text);
+        static bool logged = false;
+        if (!logged || next != config) {
+            logged = true;
+            char words[400];
+            at::Describe(next, words, sizeof(words));
+            Log("%s: %s%s%s", at::kName, words,
+                exists ? " (auto_traverse.txt)" : " (no auto_traverse.txt: on)",
+                next.on && !hi::Hooked() ? "; the game's interacts are NOT followed (no hook): "
+                                           "nothing is taken"
+                                         : "");
+        }
+        config = next;
+        hi::SetTraverse(next);
+    }
+    at::Input in;
+    in.now = now;
+    hi::Scene scene;
+    if (hi::LatestScene(&scene, 300)) {
+        const int current = hi::Current(scene);
+        if (current >= 0) {
+            const hi::Target& t = scene.t[current];
+            in.current = t.id;
+            in.traversal = at::Classify(config, t.facts, nullptr) == at::Kind::Traversal;
+            in.placed = t.jin >= 0.0f && (t.toward[0] != 0.0f || t.toward[1] != 0.0f);
+            in.distance = t.jin;
+            in.toward[0] = t.toward[0];
+            in.toward[1] = t.toward[1];
+        }
+        in.jinKnown = scene.jinKnown;
+        in.facing[0] = scene.facing[0];
+        in.facing[1] = scene.facing[1];
+        in.velocity[0] = scene.velocity[0];
+        in.velocity[1] = scene.velocity[1];
+    }
+    in.stick = std::fmin(1.0f, std::hypot(pad->leftStickX, pad->leftStickY));
+    in.blocked = blocked;
+    in.fight = in.current && in.traversal && InteractFight(now);
+    in.swordOut = sword.known && (!sword.stored || sword.moving || sword.tanto);
+    const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
+    in.bowUp = LeftTriggerHeld() || (bowTick != 0 && now - bowTick <= 200);
+    {
+        std::lock_guard lock(g_reinMutex);
+        const bool fresh = g_reinPoseTick != 0 && now - g_reinPoseTick <= 300;
+        in.riding = fresh && g_reinPose.known && g_reinPose.riding;
+    }
+    const at::Output out = machine.Update(config, in);
+    const float along = in.jinKnown ? at::Dot2(in.velocity, in.facing) : 0.0f;
+    switch (out.event) {
+        case at::Event::Take:
+            hi::NoteTaken(out.target);
+            if (config.setState) {
+                const bool asked = hi::RequestSetState(out.target);
+                Log("%s: interact %llX taken (walking %.0f cm/s, stick %.2f, %.0f cm): %s",
+                    at::kName, static_cast<unsigned long long>(out.target), along, in.stick,
+                    in.distance, asked ? "SetState(2) asked" : "SetState NOT as expected: nothing");
+            } else {
+                Log("%s: interact %llX taken (walking %.0f cm/s, stick %.2f, %.0f cm): Y down",
+                    at::kName, static_cast<unsigned long long>(out.target), along, in.stick,
+                    in.distance);
+            }
+            break;
+        case at::Event::Would:
+            Log("%s: interact %llX WOULD be taken (walking %.0f cm/s, stick %.2f, %.0f cm; probe)",
+                at::kName, static_cast<unsigned long long>(out.target), along, in.stick,
+                in.distance);
+            break;
+        case at::Event::TapEnd:
+            Log("%s: interact %llX: Y up", at::kName, static_cast<unsigned long long>(out.target));
+            break;
+        case at::Event::None: break;
+    }
+    if (out.press) pad->y = true;
+    // The probe: once a second while a traversal is the prompt, why it is (not) taken.
+    static uint64_t lastWhy = 0;
+    if (config.on && config.probe && in.current && in.traversal && now - lastWhy >= 1000) {
+        lastWhy = now;
+        Log("%s: the prompt %llX is a traversal: %s (walking %.0f cm/s, stick %.2f, %s)",
+            at::kName, static_cast<unsigned long long>(in.current), at::WhyText(out.why), along,
+            in.stick, in.placed ? "placed" : "no place");
     }
 }
 
@@ -4078,6 +4186,9 @@ void PollActions(XrTime time) {
     // hand_interact.txt (HandInteract.h): a hand at the game's current interact presses Y.
     PlayInteract(&pad, grips, sword, menu.blockHands || menu.blockPad || !gameplay);
     sources.Note("the hand interacts", pad);
+    // auto_traverse.txt (AutoTraverse.h): walking into a squeeze takes it.
+    PlayTraverse(&pad, sword, menu.blockHands || menu.blockPad || !gameplay);
+    sources.Note("the walk-through traversals", pad);
     PressReinButton(&pad);  // ReinMount.h: getting on or off with the reins
     sources.Note("the reins' button", pad);
     // auto_mount.txt (AutoMount.h): in range of his horse, walking or jumping to it: RT.

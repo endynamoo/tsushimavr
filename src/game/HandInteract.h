@@ -51,6 +51,8 @@
 #include <sstream>
 #include <string>
 
+#include "game/AutoTraverse.h"
+
 namespace tsv::handinteract {
 
 inline constexpr const char* kName = "hand interact";
@@ -219,13 +221,19 @@ struct Target {
     int state = -1;
     bool door = false;    // a CDoor in its owner chain
     float hand[2] = {-1.0f, -1.0f};  // cm from each hand (its nearest point), -1 not known
-    float jin = -1.0f;    // cm from Jin
+    float jin = -1.0f;    // cm from Jin, -1 when no place of it could be read
+    float toward[2] = {0.0f, 0.0f};  // the way from Jin to it (level, unit), with jin >= 0
+    autotraverse::Facts facts;       // what it is (auto_traverse.txt)
 };
 
 struct Scene {
     bool known = false;
     int count = 0;
-    Target t[kMostTargets];
+    Target t[kMostTargets];  // the placed ones nearest Jin first, then the ones with no place
+    // Jin, from his root between camera updates (auto_traverse.txt).
+    bool jinKnown = false;
+    float facing[2] = {1.0f, 0.0f};   // his forward (level, unit)
+    float velocity[2] = {0.0f, 0.0f}; // cm/s, level: his own step and the room walk
 };
 
 // The game's current one (state 1); with several, the nearest to Jin. -1 none.
