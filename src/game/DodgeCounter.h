@@ -15,6 +15,12 @@
 // game's X if it says no) at the nearest living enemy within `reach` cm and `cone` degrees of
 // the view, once per swing. A thrust asks `thrust_key` (0: the same dash strike: no stab of the
 // game's after a dodge is known yet), a cut `slash_key` (0: Mushin's dive key).
+//
+// 2026-12-08: the game refused all three asks of the day: asked at the slow motion's first
+// image and for only 200 ms, while Jin was still in his dodge. The game's own X, later, started
+// a row of the same ability. Now the ask is made on every image through the slow motion and a
+// little after (Mushin.h AskDiveInWindow), X only then
+// (build/housekeeping/captures/DIVE-RESEARCH-2026-12-08.md).
 
 #include <cctype>
 #include <cmath>

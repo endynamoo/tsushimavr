@@ -110,6 +110,14 @@ inline const char* StrikeMoveName(StrikeMove m) {
 }
 inline constexpr uint64_t kDiveAsk = 0xC35806AF2D079700ull;   // the ability asked
 inline constexpr uint64_t kDiveMove = 0x9D0BD26E2ABECFEFull;  // the move it starts
+// The ability is a name for four rows of the katana's (its +0x360 list, read live 2026-12-08:
+// DIVE-RESEARCH-2026-12-08.md), of which the game starts the one whose own conditions pass: the
+// dash strike 9D0BD26E2ABECFEF, and E67A4894AAAB7606 (the X after a perfect dodge started it in
+// the 2026-12-08 log, a paired kill both times), 2F29C02A0D2562AB and A9200AE201B3E152.
+inline bool DiveRow(uint64_t move) {
+    return move == kDiveMove || move == 0xE67A4894AAAB7606ull || move == 0x2F29C02A0D2562ABull ||
+           move == 0xA9200AE201B3E152ull;
+}
 //
 // Why the game said no to every one of the mod's asks (66 of 66 in the logs of bouts 213 to
 // 219, so every strike was X, and X on an unaware enemy was the game's assassination: the owner
@@ -134,6 +142,28 @@ inline constexpr int kDiveMostAsks = 8;
 // whether Jin has started something since (his action changed, or a move of his began).
 inline bool AskDiveAgain(uint64_t sinceFirst, int asked, bool started) {
     return !started && asked > 0 && asked < kDiveMostAsks && sinceFirst < kDiveAskMs;
+}
+
+// The dive asked in the game's counter window (the slow motion of a perfect dodge or parry:
+// RealHit.cpp DodgeCounter, TantoImpale). Why the dodge's were refused (the log of 2026-12-08,
+// build/housekeeping/captures/DIVE-RESEARCH-2026-12-08.md): asked at the first image of the
+// slow motion (157 to 235 ms after B) and for only 200 ms (8 asks) of real time, which at the
+// time scale 0.10 is 20 ms of the game's: Jin was still in the dodge (his action unchanged),
+// and the game said no to both reasons each time. The game's own X, pressed by the fallback at
+// +300 ms, started the same ability's counter (E67A4894AAAB7606, a row of C35806AF2D079700) at
+// +500 ms, 140 to 200 ms after the slow motion ended; the tanto parry's ask, made 740 ms into
+// its window as the parry's pair let go, started the dive at once. So in a window the ask is
+// made on every image until the dive starts: while the slow motion lasts and
+// kDiveWindowGraceMs after it ends, up to kDiveWindowMostMs after the first ask; X only then.
+inline constexpr uint64_t kDiveWindowGraceMs = 200;
+inline constexpr uint64_t kDiveWindowMostMs = 900;  // under the dive's 1.2 s to land
+inline constexpr int kDiveWindowMostAsks = 150;      // a safety net (about 110 images in 900 ms)
+// `slowNow`: the game's slow motion still on; `sinceSlowEnded`: how long ago it ended (when
+// not on). `started`: Jin's move began since the first ask.
+inline bool AskDiveInWindow(uint64_t sinceFirst, int asked, bool started, bool slowNow,
+                            uint64_t sinceSlowEnded) {
+    return !started && asked > 0 && asked < kDiveWindowMostAsks &&
+           sinceFirst < kDiveWindowMostMs && (slowNow || sinceSlowEnded < kDiveWindowGraceMs);
 }
 
 struct Settings {
