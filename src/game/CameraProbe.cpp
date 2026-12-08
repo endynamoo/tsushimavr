@@ -70,6 +70,7 @@
 #include "game/SkipSeekProbe.h"
 #include "game/FingerPose.h"
 #include "game/ForcePull.h"
+#include "game/WeaponObjects.h"
 #include "game/SheatheGuard.h"
 #include "game/ThumbPress.h"
 #include "game/ThrowRelease.h"
@@ -7248,13 +7249,14 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         int sheathSide = sheathHold.held() ? sheathHold.side() : 0;
         bool take = false, pickUp = false;
         if (!sheathHold.held()) {
-            // A press whose pull claims a loose weapon is the pull's, not the sheath's at his hip
-            // (ForcePull.h HolsterYields; bout 232), unless the hand is on the sheath's grip.
-            const auto weaponClaim = [&](int s) {
-                return pullClaim[s] == tanto::Loose::Katana || pullClaim[s] == tanto::Loose::Tanto;
-            };
-            const bool leftYields = weapon::HolsterYields(weaponClaim(0), left.sheath);
-            const bool rightYields = weapon::HolsterYields(weaponClaim(1), rightToSheathWas);
+            // A press whose pull claims a loose thing - any in the weapon system's table, a
+            // blade or a scabbard (WeaponObjects.h ClaimBeatsHolster; bout 232, bout 237) - is
+            // the pull's, not the sheath's at his hip, unless the hand is on the sheath's grip.
+            const weapon::ObjectTable& objects = weapon::Objects();
+            const bool leftYields = weapon::ClaimBeatsHolster(
+                objects, static_cast<int>(pullClaim[0]), left.sheath);
+            const bool rightYields = weapon::ClaimBeatsHolster(
+                objects, static_cast<int>(pullClaim[1]), rightToSheathWas);
             const bool leftTakes = leftPressedAny && lastLeft == scabbard::LeftPick::Sheath &&
                                    !xr::GadgetHasGrip(0) && !leftTake &&
                                    !g_tantoClaimLeft.load(std::memory_order_relaxed) && side != 0 &&
@@ -7263,7 +7265,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                                     !tantoInRight && !rightYields;
             if ((leftPressedAny && lastLeft == scabbard::LeftPick::Sheath && leftYields) ||
                 (rightPressedAny && rightSheathPick && rightYields)) {
-                Log("sheath: NOT taken: the %s press pulls %s (a pull at a loose weapon beats the "
+                Log("sheath: NOT taken: the %s press pulls %s (a pull at a loose thing beats the "
                     "sheath at his hip, the hand off its grip)",
                     leftPressedAny && leftYields ? "left" : "right",
                     tanto::LooseName(pullClaim[leftPressedAny && leftYields ? 0 : 1]));
@@ -8213,7 +8215,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                         : "");
             }
             pullClaim[s] = claim;
-            g_tantoYield[s].store(claim == tanto::Loose::Tanto || claim == tanto::Loose::Sheath,
+            g_tantoYield[s].store(weapon::ClaimFor(weapon::Objects(), static_cast<int>(claim),
+                                                   weapon::Drive::Tanto),
                                   std::memory_order_relaxed);
             g_pullClaim[s].store(static_cast<int>(claim), std::memory_order_relaxed);
         }
@@ -8227,42 +8230,40 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             const bool gateOpen = !realhit::JinIsDead() && HeroRiding() == 0;
             weapon::PullItem items[2][weapon::kMostItems];
             weapon::PullGate gates[2];
-            // Each class's pull data (ForcePull.h), one rule for all of them.
-            const weapon::PullSpec specs[tanto::kLooseKinds] = {
-                weapon::KatanaPull(), weapon::ScabbardPull(), weapon::TantoPull(cfg.aim, cfg.pull),
-                weapon::SheathPull(cfg.aim, cfg.pull)};
-            static_assert(static_cast<int>(tanto::Loose::Katana) == 0 &&
-                              static_cast<int>(tanto::Loose::Scabbard) == 1 &&
-                              static_cast<int>(tanto::Loose::Tanto) == 2 &&
-                              static_cast<int>(tanto::Loose::Sheath) == 3 && tanto::kLooseKinds == 4,
-                          "the specs follow tanto::Loose");
+            // Each thing's entry in the weapon system's table (WeaponObjects.h): its hands, its
+            // pull's numbers and name. What is read here is only what the game shows of it now
+            // (loose, held, stuck) and what each hand measures; no thing has pull code of its own.
+            const weapon::ObjectTable& objects = weapon::Objects();
+            static_assert(static_cast<int>(tanto::Loose::Katana) == weapon::kKatanaObject &&
+                              static_cast<int>(tanto::Loose::Scabbard) == weapon::kKatanaScabbardObject &&
+                              static_cast<int>(tanto::Loose::Tanto) == weapon::kTantoObject &&
+                              static_cast<int>(tanto::Loose::Sheath) == weapon::kTantoSheathObject &&
+                              tanto::kLooseKinds == weapon::kBuiltInObjects,
+                          "tanto::Loose follows the weapon system's table");
+            weapon::PullTunings tunings;
+            tunings.tantoAimDeg = cfg.aim;
+            tunings.tantoPull = cfg.pull;
+            weapon::ObjectSeen seenNow[weapon::kMostItems];
+            for (int i = 0; i < tanto::kLooseKinds; ++i) {
+                seenNow[i].loose = there[i];
+            }
+            seenNow[weapon::kKatanaObject].held = katanaHeldNow;
+            seenNow[weapon::kKatanaObject].stuck = katanaStuck;
+            seenNow[weapon::kKatanaScabbardObject].held = draw.hold[0];
+            seenNow[weapon::kKatanaScabbardObject].stuck = scabbardStuck;
+            seenNow[weapon::kTantoObject].held = tantoOutNow;
+            seenNow[weapon::kTantoObject].stuck = fallen.active() && fallen.stuck();
+            seenNow[weapon::kTantoSheathObject].held = held.held;
+            seenNow[weapon::kTantoSheathObject].stuck = sheathFallen.active() && sheathFallen.stuck();
             const uint64_t memoryNow = GetTickCount64();
             for (int s = 0; s < 2; ++s) {
+                weapon::PullSeen measured[weapon::kMostItems];
                 for (int i = 0; i < tanto::kLooseKinds; ++i) {
-                    const tanto::LooseThing& t = pullThings[s][i];
-                    weapon::PullSeen seen;
-                    seen.loose = there[i];
-                    seen.distance = t.distance;
-                    seen.aim = t.aim;
-                    seen.recent = pullMemory[s].Recent(i, memoryNow);
-                    weapon::PullSpec spec = specs[i];
-                    spec.name = tanto::LooseName(static_cast<tanto::Loose>(i));
-                    items[s][i] = weapon::MakeItem(spec, seen);
+                    measured[i].distance = pullThings[s][i].distance;
+                    measured[i].aim = pullThings[s][i].aim;
+                    measured[i].recent = pullMemory[s].Recent(i, memoryNow);
                 }
-                weapon::PullItem* p = items[s];
-                p[static_cast<int>(tanto::Loose::Katana)].held = katanaHeldNow;
-                p[static_cast<int>(tanto::Loose::Katana)].handMay = s == 1 || leftBlades;
-                p[static_cast<int>(tanto::Loose::Scabbard)].held = draw.hold[0];
-                p[static_cast<int>(tanto::Loose::Scabbard)].handMay = s == 0;
-                // Stuck in the ground or a tree: pulled out all the same (the owner, bout 229).
-                p[static_cast<int>(tanto::Loose::Katana)].stuck = katanaStuck;
-                p[static_cast<int>(tanto::Loose::Scabbard)].stuck = scabbardStuck;
-                p[static_cast<int>(tanto::Loose::Tanto)].stuck = fallen.active() && fallen.stuck();
-                p[static_cast<int>(tanto::Loose::Sheath)].stuck =
-                    sheathFallen.active() && sheathFallen.stuck();
-                p[static_cast<int>(tanto::Loose::Tanto)].held = tantoOutNow;
-                p[static_cast<int>(tanto::Loose::Tanto)].handMay = s == 1 || leftBlades;
-                p[static_cast<int>(tanto::Loose::Sheath)].held = held.held;
+                weapon::BuildItems(objects, tunings, seenNow, measured, s, leftBlades, items[s]);
                 gates[s].open = gateOpen;
                 gates[s].closed = realhit::JinIsDead() ? "Jin is dead" : "riding";
                 gates[s].busy = s == 0 ? leftBusy : rightBusy;
@@ -8298,7 +8299,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 }
                 pullClaim[s] = claim;
                 pullMemory[s].Note(verdict[s].target, memoryNow);
-                g_tantoYield[s].store(claim == tanto::Loose::Tanto || claim == tanto::Loose::Sheath,
+                g_tantoYield[s].store(weapon::ClaimFor(objects, verdict[s].target,
+                                                       weapon::Drive::Tanto),
                                       std::memory_order_relaxed);
                 g_pullClaim[s].store(static_cast<int>(claim), std::memory_order_relaxed);
                 // enemy_weapons.txt `pull` (E0) and `take` (E3, ForeignWeapon.h): the loose
@@ -8325,8 +8327,11 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         g_tantoLooseZ[1][0] = sheathPart.from;
         g_tantoLooseZ[1][1] = sheathPart.to;
     }
-    const bool pullRight = pullClaim[1] == tanto::Loose::Tanto || pullClaim[1] == tanto::Loose::Sheath;
-    const bool pullLeft = pullClaim[0] == tanto::Loose::Tanto || pullClaim[0] == tanto::Loose::Sheath;
+    // A claim on a thing this update moves (WeaponObjects.h Drive::Tanto) is this update's press.
+    const bool pullRight = weapon::ClaimFor(weapon::Objects(), static_cast<int>(pullClaim[1]),
+                                            weapon::Drive::Tanto);
+    const bool pullLeft = weapon::ClaimFor(weapon::Objects(), static_cast<int>(pullClaim[0]),
+                                           weapon::Drive::Tanto);
     if (pullLeft) {
         g_tantoClaimLeft.store(true, std::memory_order_relaxed);
     }
@@ -15917,9 +15922,8 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
     // 0 the sword, 1 its scabbard, 2 the tanto, 3 its sheath (2026-12-06: force-pulled too).
     constexpr int kThings = 4;
     static_assert(kThings <= finder::kMost, "finder::kMost has a place for each");
-    static const char* const kNames[kThings] = {"sword", "scabbard", "tanto", "tanto's sheath"};
-    static const tanto::Loose kKinds[kThings] = {tanto::Loose::Katana, tanto::Loose::Scabbard,
-                                                 tanto::Loose::Tanto, tanto::Loose::Sheath};
+    // Their names are their entries' in the weapon system's table (WeaponObjects.h).
+    const weapon::ObjectTable& objects = weapon::Objects();
     static glow::Fade fade[kThings], markFade[kThings];
     static finder::Tracker tracker[kThings];
     static finder::Level shown[kThings] = {};
@@ -15988,7 +15992,7 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
                 }
             }
         }
-        const char* name = tanto::LooseName(kKinds[item]);
+        const char* name = objects.defs[item].name;
         switch (tracker[item].Update(fallen[item], fromJin, sceneChanged)) {
             case finder::Event::Marked:
                 Log("finder: %s marked at %.1f m", name, fromJin / 100.0f);
@@ -16014,7 +16018,7 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
             if (level == finder::Level::Near && allowed) {  // bout 74: bright only in pull range
                 Log("highlight: the dropped %s lit (%.0f cm from a hand; bright within %.0f, the "
                     "force pull's reach)",
-                    kNames[item], hand, nativedrop::kPullReach);
+                    objects.defs[item].lit, hand, nativedrop::kPullReach);
             }
             shown[item] = level;
         }

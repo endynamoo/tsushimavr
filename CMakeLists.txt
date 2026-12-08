@@ -2402,6 +2402,19 @@ set_target_properties(force_pull_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Weapon system: every blade and scabbard is one entry in one table (WeaponObjects.h); a dropped
+# scabbard or sheath is pulled by the same path as a blade, and a new entry needs no pull code
+# (bout 237). Run:
+#   build/bin/weapon_objects_selftest.exe
+add_executable(weapon_objects_selftest tests/weapon_objects_selftest.cpp)
+target_include_directories(weapon_objects_selftest PRIVATE src)
+target_compile_options(weapon_objects_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(weapon_objects_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Bout 234: why the world rays found nothing (RayWatch.h), and the force pull's aim at the whole
 # loose thing (NativeDrop.h PartAim). Run:
 #   build/bin/ray_watch_selftest.exe
