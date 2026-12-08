@@ -66,15 +66,19 @@ inline bool JinDead(bool lifeRead, int32_t life, float health) {
 // key, at the enemy in reach, outside any parry; no pull, at the world's own speed.
 // TantoImpale: the tanto's perfect parry -> the dive (TantoImpale.h): asked by key as MushinDive,
 // but not Mushin's (no late hit, no Mushin stretch); the tanto stays in the hand through it.
+// Backstab: the tanto's stab at a neck from behind (Backstab.h): the game's assassination asked by
+// key at him (no button), aware or not; its start checked as the dive's, and the mod's killing or
+// heavy hit if it never starts.
 enum class Kind { Finisher, Counter, DodgeDash, Standoff, Execution, EndSuffering, Assassination,
-                  Mushin, KageKubi, MushinDive, IaiCounter, TantoImpale };
+                  Mushin, KageKubi, MushinDive, IaiCounter, TantoImpale, Backstab };
 
 // The kinds that are Mushin's strike (the late hit makes them always land).
 inline bool IsMushin(Kind kind) { return kind == Kind::Mushin || kind == Kind::MushinDive; }
 
 // The kinds the mod asks of Jin's katana by key (RealHit.cpp AskDive), with no X.
 inline bool AskedByKey(Kind kind) {
-    return kind == Kind::MushinDive || kind == Kind::IaiCounter || kind == Kind::TantoImpale;
+    return kind == Kind::MushinDive || kind == Kind::IaiCounter || kind == Kind::TantoImpale ||
+           kind == Kind::Backstab;
 }
 
 // The kinds asked as the dive (RealHit.cpp StartDive): asked again while nothing started.
@@ -161,6 +165,9 @@ inline Profile ProfileOf(Kind kind) {
         case Kind::IaiCounter: return {"Iai counter", 800, 1200, false, 300, 800, 1800};
         // The tanto's impale (TantoImpale.h): the dive's own timing, asked from 1 to 5 m.
         case Kind::TantoImpale: return {"tanto impale", 1200, 1000, false, 300, 600, 1600};
+        // The backstab (Backstab.h): the assassination's own length (not measured yet), its ask
+        // checked as the dive's (the game starts it in the ask, or not at all).
+        case Kind::Backstab: return {"backstab", 1800, 1600, false, 300, 1200, 2400};
     }
     return {"move", 450, 700, true, 0, 0, 0};
 }

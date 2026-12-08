@@ -16,6 +16,7 @@
 #include "debug/DebugTools.h"
 #include "game/AnimalKind.h"
 #include "game/ArrowDeflect.h"
+#include "game/Backstab.h"
 #include "game/BladeReach.h"
 #include "game/BlockHit.h"
 #include "game/Broken.h"
@@ -27,6 +28,7 @@
 #include "game/RagdollGame.h"
 #include "game/DismemberGame.h"
 #include "game/DodgeCounter.h"
+#include "game/EliteBoss.h"
 #include "game/TantoImpale.h"
 #include "game/FakeAttack.h"
 #include "game/GashGame.h"
@@ -2252,6 +2254,230 @@ dismember::Blow BlowOf(const Hit& hit, bool thrust, float speed, bool killed, fl
 void OwnDashEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent, float health,
                     const char* via, const char* who);
 
+// --- The tanto's backstab (tanto.txt `backstab`, Backstab.h) ------------------------------------
+void ChargeClass(uintptr_t target, int32_t* archetype, uint32_t* flags, float* most);
+bool FoughtLately(uintptr_t person);
+// The stealth kills of Jin's hidden tanto (the carried thing of type 5) seen in bouts 213 to 219
+// (Tanto.h): asked in this order, by key, reason 123 (its own conditions only).
+constexpr uint64_t kBackstabKeys[] = {0x0F2E52D49C0F3A98ull, 0x0F2E52D4830016D5ull};
+// The stealth check skips its awareness test for him this long after a no (the ask is over), and
+// through the move after a yes (the game may check again as it plays).
+constexpr uint64_t kBackstabAskMs = 300;
+constexpr uint64_t kBackstabMoveMs = 2500;
+backstab::HeavyQuiet g_backstabQuiet;  // the camera update's own
+
+// The camera update: the game's assassination asked at `target` (the dive's ask, AskDive's, on
+// the type-5 thing), with the stealth check's awareness test skipped for him. True if it could
+// be asked; `yesKey` the key the game said yes to, or 0.
+bool AskBackstab(uintptr_t jin, uintptr_t target, const char** why, uint64_t* yesKey) {
+    *why = nullptr;
+    *yesKey = 0;
+    if (!DiveCode()) {
+        *why = "the game's ability ask is not as expected";
+        return false;
+    }
+    const uintptr_t thing = GadgetOfType(jin, tanto::kAssassinationThing);
+    if (!thing) {
+        *why = "Jin's hidden tanto (the carried thing of type 5) is not found";
+        return false;
+    }
+    if (!PointDiveSpec(target)) {
+        *why = "the target spec could not be made";
+        g_diveCode = 0;
+        return false;
+    }
+    const uint64_t now = GetTickCount64();
+    fakeattack::AllowAssassination(now + kBackstabMoveMs);
+    fakeattack::AllowStealthKill(target, now + kBackstabMoveMs);
+    for (const uint64_t key : kBackstabKeys) {
+        const int answer = CallDiveAsk(thing, key, mushin::kDiveReason);
+        if (answer < 0) {
+            *why = "the ask threw (the game's asks are off until it restarts)";
+            g_diveCode = 0;
+            break;
+        }
+        if (answer > 0) {
+            *yesKey = key;
+            break;
+        }
+    }
+    if (!*yesKey) {
+        fakeattack::AllowStealthKill(target, now + kBackstabAskMs);
+        fakeattack::AllowAssassination(0);
+    }
+    return *why == nullptr;
+}
+
+enum class BackstabResult { None, GameMove, OwnHit };
+
+// The hit path, a real hit of the tanto in the hand: a backstab (Backstab.h Judge)? None: not one,
+// the swing goes on as before. GameMove: the game's paired kill took it (Jin's body is the game's,
+// the move watched as any other, with `hit` made killing or heavy behind it). OwnHit: `hit` was
+// made the mod's killing or heavy hit (`landed` with it); `stagger` set for a heavy one.
+BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Landed* landed,
+                        bool thrust, float before, bool* stagger) {
+    *stagger = false;
+    tanto::Config config;
+    {
+        std::lock_guard guard(g_tantoLock);
+        config = g_tanto.config;
+    }
+    backstab::Config c = config.backstab;
+    c.on = c.on && config.on;
+    backstab::Input in;
+    in.tanto = g_trackTanto && !g_secondTrack;
+    in.thrust = thrust;
+    in.speed = landed->speed;
+    in.swept = g_swing.swept();
+    float forward[3] = {}, him[3] = {}, me[3] = {};
+    const bool placed = Read(target + 0x150, forward, sizeof(forward)) &&
+                        Read(target + 0x180, him, sizeof(him)) && Read(jin + 0x180, me, sizeof(me));
+    if (placed) {
+        in.backAngle = backstab::BackAngle(forward, him, me);
+    }
+    float neck[3] = {NAN, NAN, NAN};
+    int joint = -1;
+    const bool byJoint = dismember::NeckPoint(jin, target, neck, &joint);
+    if (!byJoint && placed) {
+        backstab::NeckByHeight(him, neck);
+    }
+    in.neck = backstab::Distance(landed->at, neck);
+    const backstab::Why why = backstab::Judge(c, in);
+    if (why != backstab::Why::Yes) {
+        // Near misses, for the headset test: a tanto stab that was close to one.
+        static ULONGLONG told = 0;
+        if (c.on && in.tanto && why != backstab::Why::NotStab && GetTickCount64() - told >= 250) {
+            told = GetTickCount64();
+            Log("backstab: swing %u at %llX: no, %s (Jin %.0f deg from the middle of his back, "
+                "within %.0f; the blade %.0f cm from his neck%s, within %.0f; a %s at %.0f cm/s)",
+                g_swing.number(), static_cast<unsigned long long>(target), backstab::WhyText(why),
+                in.backAngle, c.cone, in.neck, byJoint ? " joint" : " by height", c.reach,
+                thrust ? "thrust" : "cut", in.speed);
+        }
+        return BackstabResult::None;
+    }
+    int32_t archetype = -1;
+    uint32_t flags = 0;
+    float most = NAN;
+    ChargeClass(target, &archetype, &flags, &most);
+    const eliteboss::Rank er = eliteboss::RankOf(flags, archetype);
+    const backstab::Rank rank = er == eliteboss::Rank::Boss    ? backstab::Rank::Boss
+                                : er == eliteboss::Rank::Elite ? backstab::Rank::Elite
+                                                               : backstab::Rank::Normal;
+    const uint64_t now = GetTickCount64();
+    const bool quiet = g_backstabQuiet.Allows(target, now);
+    // What the mod's own hit would be if the game's paired kill does not come.
+    Hit own = *hit;
+    own.throughGuard = true;
+    const backstab::Outcome fallback =
+        backstab::Decide(rank, false, quiet);
+    if (fallback == backstab::Outcome::KillingHit) {
+        own.amount = backstab::KillAmount(hit->amount, before);
+    } else if (fallback == backstab::Outcome::Heavy) {
+        own.amount = backstab::HeavyAmount(hit->amount, most, c.heavy);
+    }
+    char where[160];
+    std::snprintf(where, sizeof(where),
+                  "swing %u, a %s at %.0f cm/s; Jin %.0f deg from the middle of his back; the blade "
+                  "%.0f cm from his neck (%s%d)",
+                  g_swing.number(), thrust ? "thrust" : "short cut", in.speed, in.backAngle,
+                  in.neck, byJoint ? "his joint " : "by height", byJoint ? joint : 0);
+    const bool aware = FoughtLately(target) || debugtools::InFight(target);
+    // The game's paired kill, asked first (of everyone, bosses too).
+    bool asked = false;
+    uint64_t yesKey = 0;
+    const char* askWhy = nullptr;
+    if (backstab::AskPairedKill(rank) && !g_moving.load(std::memory_order_relaxed)) {
+        uintptr_t holder = 0;
+        int32_t moveBefore = gamemove::kMoveStateUnknown;
+        if (ReadValue(jin + kHolder, &holder) && holder >= 0x10000) {
+            uintptr_t was = 0;
+            ReadValue(holder + kAttackTarget, &was);
+            if (was != target) {
+                WriteTarget(holder + kAttackTarget, target);  // as X's: the game's target is him
+            }
+            if (!ReadValue(holder + gamemove::kMoveStateOffset, &moveBefore)) {
+                moveBefore = gamemove::kMoveStateUnknown;
+            }
+        }
+        const int64_t action = JinAction(jin);
+        const uint64_t moveTick = g_jinMoves.load(std::memory_order_relaxed);
+        {
+            std::lock_guard guard(g_moveLock);
+            g_dive = DiveAsk{};
+            g_pendingHit = own;
+            g_pendingKnown = fallback != backstab::Outcome::Plain;
+            g_pendingKills = fallback == backstab::Outcome::KillingHit;
+            g_finishTarget.store(target, std::memory_order_relaxed);
+            g_moveXAt.store(now, std::memory_order_relaxed);
+            g_move.Start(gamemove::Kind::Backstab, now, MoveValue(gamemove::Kind::Backstab, target),
+                         action, false, 1.0f, moveBefore);
+            g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
+            g_moveLanded.store(false, std::memory_order_relaxed);
+            g_move.SetEndByAction(g_movesFree.load(std::memory_order_relaxed));
+            g_moveActed.store(false, std::memory_order_relaxed);
+            g_moveIsEndSuffering.store(false, std::memory_order_relaxed);
+            g_moveIsMushin.store(false, std::memory_order_relaxed);
+            g_moveTanto.store(false, std::memory_order_relaxed);
+            g_moving.store(true, std::memory_order_relaxed);
+        }
+        // Outside the lock: the ask runs the game's plan and start, and its hooks.
+        asked = AskBackstab(jin, target, &askWhy, &yesKey);
+        const fakeattack::StealthChecks checks = fakeattack::StealthCheckCounts();
+        if (yesKey) {
+            const bool started = g_jinMoves.load(std::memory_order_relaxed) != moveTick;
+            if (started) {
+                std::lock_guard guard(g_moveLock);
+                g_move.NoteStarted(now);
+            }
+            Log("backstab: %llX (%s %s, %s): %s: the game said YES to its assassination %016llX "
+                "(the stealth check ran %u time(s) for him, %u yes%s); %s; if it never lands, %s",
+                static_cast<unsigned long long>(target), backstab::RankName(rank),
+                animal::Name(archetype), aware ? "AWARE of Jin" : "unaware", where,
+                static_cast<unsigned long long>(yesKey), checks.asked, checks.yes,
+                checks.hooked ? "" : ", its hook NOT in",
+                started ? "Jin's move STARTED in the ask" : "nothing started in the ask yet (300 ms)",
+                backstab::OutcomeText(fallback));
+            *hit = own;
+            return BackstabResult::GameMove;
+        }
+        {
+            std::lock_guard guard(g_moveLock);
+            g_move.Cancel();
+            g_moving.store(false, std::memory_order_relaxed);
+            g_pendingKnown = false;
+            g_pendingKills = false;
+        }
+        Log("backstab: %llX (%s %s, %s): %s: the game REFUSED its assassination (%s; the stealth "
+            "check ran %u time(s) for him, %u yes%s)",
+            static_cast<unsigned long long>(target), backstab::RankName(rank),
+            animal::Name(archetype), aware ? "AWARE of Jin" : "unaware", where,
+            asked ? "no to both keys by reason 123" : (askWhy ? askWhy : "not asked"),
+            checks.asked, checks.yes, checks.hooked ? "" : ", its hook NOT in");
+    }
+    // The mod's own: the killing hit, or the heavy backstab.
+    if (fallback == backstab::Outcome::Plain) {
+        Log("backstab: %llX (%s %s): %s: %s", static_cast<unsigned long long>(target),
+            backstab::RankName(rank), animal::Name(archetype), where,
+            backstab::OutcomeText(fallback));
+        return BackstabResult::None;
+    }
+    if (fallback == backstab::Outcome::Heavy) {
+        g_backstabQuiet.Take(target, now);
+        *stagger = true;
+    }
+    Log("backstab: %llX (%s %s, %s, most health %.0f): %s: %s%s, %.1f into %.2f health (the "
+        "stab alone %.1f)",
+        static_cast<unsigned long long>(target), backstab::RankName(rank), animal::Name(archetype),
+        aware ? "AWARE of Jin" : "unaware", most, where, backstab::OutcomeText(fallback),
+        rank == backstab::Rank::Boss ? " (a boss)" : "", own.amount,
+        before, hit->amount);
+    *hit = own;
+    landed->amount = own.amount;
+    landed->killed = !(before > own.amount);
+    return BackstabResult::OwnHit;
+}
+
 // Something is in the blade's way at `point`. True if it was a hit. `hilt` is where the
 // drawn blade starts: it reaches further than that blade, but not through walls.
 bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int point,
@@ -2764,6 +2990,20 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         MushinStrike(target, &hit, plain, "the blade's own hit");
         return true;
     }
+    // tanto.txt `backstab` (Backstab.h): the tanto at his neck from behind, aware or not. Not in
+    // a counter window (the tanto impale's), Mushin's focus, a challenge's slow beat, or on a
+    // downed enemy.
+    bool backstabStagger = false;
+    if (g_trackTanto && !g_secondTrack && !suffering && !mushin::Active() && !challenge::Slowed() &&
+        !blockhit::CounterWindow()) {
+        const BackstabResult stab =
+            Backstab(jin, target, &hit, &landed, thrust, g_before, &backstabStagger);
+        if (stab == BackstabResult::GameMove) {
+            arbiter::NoteHit();  // handed to the game's assassination
+            xr::HitLanded(1.0f, true);
+            return true;
+        }
+    }
     const bool counter = blockhit::CounterWindow();
     // With damage_by_hit.txt a hard swing kills although the game's own attack would not
     // (bout 64, 2026-12-03: two kills, no finisher). It still counts as a killing swing; his
@@ -2941,6 +3181,26 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     }
     if (defend) {
         enemydefend::NoteRealHit(target);
+    }
+    // The heavy backstab staggers him: a hit with no damage and the blocked tag, as a strong
+    // swing into his guard does (WearGuard).
+    if (backstabStagger && Health(target) > 0.0f) {
+        const char* stagger = nullptr;
+        if (!g_guardReact.load(std::memory_order_relaxed)) {
+            stagger = "no stagger (guard_react.txt 0)";
+        } else if (!g_addTagReady.load(std::memory_order_relaxed)) {
+            stagger = "no stagger (the tag hook is not in)";
+        } else {
+            Hit blocked = hit;
+            blocked.id = Function<NewIdFn>(kNewId)();
+            blocked.amount = 0.0f;
+            blocked.block = 0.0f;
+            blocked.extraTag = kBlockedTag;
+            stagger = MakeHit(blocked) ? "it STAGGERS him (a blocked-tag hit, no damage)"
+                                       : "the stagger hit FAILED";
+        }
+        Log("backstab: %llX: %s (%.2f health left)", static_cast<unsigned long long>(target),
+            stagger, Health(target));
     }
     arbiter::NoteHit();
     Remember(landed);
@@ -7113,7 +7373,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                         static_cast<unsigned long long>(g_dive.katanaMove));
                 } else if (started &&
                            (gamemove::IsMushin(g_move.kind()) ||
-                            g_move.kind() == gamemove::Kind::KageKubi) &&
+                            g_move.kind() == gamemove::Kind::KageKubi ||
+                            g_move.kind() == gamemove::Kind::Backstab) &&
                            g_pendingKnown) {
                     const uint64_t wait = g_move.missedByJinsMove() ? 0 : 400;
                     g_lateHitAt.store(now + wait, std::memory_order_relaxed);
@@ -7145,7 +7406,9 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 // Mushin's strike landed but left him standing when it was meant to kill (his
                 // guard took the game's hit, or it did less than planned): the player's hit now,
                 // so that it always lands (only a fallback: the game's hit normally kills).
-                if (gamemove::IsMushin(g_move.kind()) && g_pendingKnown && g_pendingKills &&
+                if ((gamemove::IsMushin(g_move.kind()) ||
+                     g_move.kind() == gamemove::Kind::Backstab) &&
+                    g_pendingKnown && g_pendingKills &&
                     g_move.landedAfter() > 0 && Health(target) > 0.0f && LifeOf(target) == 0) {
                     g_lateHitAt.store(now, std::memory_order_relaxed);
                     Log("%s: the game's %s landed but left %llX standing (%.2f health): the "

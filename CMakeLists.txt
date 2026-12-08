@@ -818,6 +818,18 @@ set_target_properties(tanto_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the tanto's backstab: tanto.txt's backstab words, the back-cone and
+# neck-reach gates, and what it does (header only). Run:
+#   build/bin/backstab_selftest.exe
+add_executable(backstab_selftest tests/backstab_selftest.cpp)
+target_include_directories(backstab_selftest PRIVATE src)
+target_compile_options(backstab_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(backstab_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Mushin, the focus (header only). Run:
 #   build\bin\mushin_selftest.exe
 add_executable(mushin_selftest tests/mushin_selftest.cpp)

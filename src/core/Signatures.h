@@ -143,6 +143,7 @@ inline constexpr Signature kSignatures[] = {
     {"NewHitId", 0x84DEC0, "8B 05 ?? ?? ?? ?? FF C0 89 05 ?? ?? ?? ?? C3", 0, Resolve::Direct, 0, 0},
     {"HitWindow", 0x87C470, "40 53 48 83 EC 20 44 0F B6 C2 48 8B D9", 0, Resolve::Direct, 0, 0},
     {"AbilityEvaluate", 0xB0EDD0, "40 55 56 57 41 54 41 56 41 57 48 8D AC 24 38 EA FF FF", 0, Resolve::Direct, 0, 0},
+    {"StealthCheck", 0x8E8E90, "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 40 0F 29 74 24 30 41 0F B6 F0 48 8B DA 48 8B F9 48 85 D2 0F 84 ?? ?? ?? ?? 83 BA FC 3D 00 00 03", 0, Resolve::Direct, 0, 0},
     {"AbilityAsk", 0x873320, "48 83 EC 48 4C 8B 91 A8 05 00 00 45 8B D9 4D 85 D2 75 ?? 32 C0 48 83 C4 48 C3 48 8B 44 24 78 4C 8B CA 48 89 44 24 30", 0, Resolve::Direct, 0, 0},
     {"ButtonDispatch", 0xB22530, "41 56 B8 00 1E 00 00 E8 ?? ?? ?? ??", 0, Resolve::Direct, 0, 0},
     {"UpdateLists", 0x1EF27C8, "48 8D 05 ?? ?? ?? ?? 4C 8D 04 D0 7D ??", 0, Resolve::RipRelative, 3, 7},
