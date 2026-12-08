@@ -170,3 +170,102 @@ online play) carry the archetype. Story mode has no peers, so nothing reads them
    63 or 64) and the log has no new `swapped` line. That is the save left alone.
 6. Make the file again, start a second fight, and delete it in the middle: a `restored ...
    (switch off)` line for each living swapped enemy.
+
+# Phase 2: the real Oni looks, and genuine Legends kinds (first version, 2026-12-08)
+
+Research: `captures/LEGENDS-ENEMIES-PHASE2-2026-12-08.md`. Code: `src/game/LegendsLooks.h` (pure,
+in `legends_enemies_selftest`), `LegendsEnemiesGame.cpp` (the flavor hook, probes P5 to P7, the
+spawn tick) and `MoreEnemies.cpp` (`MakeOfKind`, `CheckKindMade`). Same switch file, new words.
+Nothing here is tested in the game yet.
+
+What the research found [static, offline, from the game's own packages]:
+
+- **A look is a flavor.** `ApplyFlavors +0x590A40(object, count, ids, out)` applies flavor ids,
+  once per object (the applied list `[object+0x480]` must be empty), each looked up in the
+  prefab's own table (`[[[object+0x28]+0x30]]`, 16-byte rows `{id, pointer}` sorted, count
+  `+0x38`; `+0x9D4D70`). An id the prefab does not carry is skipped by the game.
+- **The Mongol prefabs carry Oni entries.** The always-loaded `core_common` package lists
+  `oni_mask`, `oni_shieldman_mask` and `oni_archer_mask` in at least twelve prefabs, beside six
+  unnamed siblings; `mongols_melee_oni_mask_01`, `mongols_heavy_oni_mask` and
+  `mongols_heavy_oni_hair` are referenced there too. Whether those entries are flavor rows the
+  game's table search finds is what P5 checks in the game.
+- **Genuine Legends kinds are in the story's spawn table.** `core_common` holds the spawn
+  manager's spawnables (0x70 bytes each, 592 of them, the kind first): `brute_oni`,
+  `shieldman_oni`, `dog_oni`, `oni_archer`, `oni_archer_elite`, `oni_berserker`,
+  `oni_brute_elite`, `oni_lord`, `oni_lord_elite`, `oni_melee_elite`, `crowmaster`, `una`,
+  `uchitsune`, `onibaba`, and Legends variants of the story's Mongols
+  (`archer_tribe1_legends`, `heavy_axe_tribe3_legends`, `shaman_tribe6_legends`, ...). Whether
+  MaySpawn says yes for them in story (their prefab resource loaded) is what P7 checks.
+
+## The words
+
+| Word | What it does |
+|---|---|
+| `looks [<archetype>] <name or hex>` | When a person who will be swapped (an Oni swap for him, his roll under `chance`, `only` kept) is spawned, his flavors get this look after the game's own, if his prefab carries it. Up to 4 lines; the first that is for his archetype (or his swap's) and that his prefab carries is used. A name is hashed as the game does. None carried: the game's own look, and a log line (a few only) |
+| `looks_replace` | the look instead of the game's flavors (the game's tribe costume dropped) |
+| `looks_all` | the look for any person whose prefab carries it, not only those with an Oni swap |
+| `spawn <name or hex>` | in a fight near Jin (enemies within 80 m), one member of this kind every 5 s, added to a tracked hostile roster as the horde adds (a copy of a living enemy's entry with this kind), only if MaySpawn says yes. Up to 4 kinds, used in turn. Refused: one log line a fight, nothing made, phase 1 goes on. A member with no person after 12 s is taken out again |
+| `spawns <n>` | how many `spawn` makes in one fight (2; 0 to 6) |
+
+Looks are given only at spawn (the game applies flavors once): enemies already standing keep
+their look. Load a save, or go to a new camp, after changing the file.
+
+## The probes (with `probe`)
+
+| Probe | Log |
+|---|---|
+| **P5** each prefab's flavor table, once a prefab (at a spawn, and for enemies near Jin) | `legends: flavors: prefab <data> (<class>, at its spawn): N looks, M named` then the ids, named when the dictionary knows them |
+| **P6** each person's flavors at his spawn (400 lines at most) | `legends: flavors: <who> (<class>) spawns with 1: random` |
+| **P7** the spawn manager, once a load | `legends: spawn manager ...: K kinds it may spawn now, 592 spawnables in its data, S stand-ins, the mask M`, then `legends: spawnable <i> brute_oni may spawn|NOT loaded (pack ...)` for each |
+
+## The log lines
+
+```
+legends: phase 2: the flavor hook (looks) ready, the spawn manager's reading ready
+legends: phase 2: looks OniShieldman oni_shieldman_mask, OniArcher oni_archer_mask, oni_mask; spawn brute_oni, oni_berserker, 2 a fight
+legends: looks: 1A2B3C40 (Shieldman) spawned with the look oni_shieldman_mask (3 flavors applied)
+legends: looks: 1A2B3C40 (Brute): his prefab carries none of the `looks` (41 flavors): the game's own look
+legends: spawn: made a member of brute_oni (1 of 2 in this fight)
+legends: spawned 1A2B3C40 appeared: OniBrute, 300 health, prefab 2B3C4D50 (12 looks)
+legends: spawn: oni_lord not made: the spawn manager may not spawn it (its prefab is not loaded) (phase 1 goes on)
+```
+
+## Fail-safe
+
+- Every byte the hook and the readers rely on is checked at start (the flavor apply's prologue,
+  its once-only test, its table lookup, the binary search, MaySpawn's table, the stand-ins, the
+  spawnables). Any difference: `NOT ready`, no hook, phase 1 as before.
+- `looks` changes a call only when the prefab carries the look (the same search the game does,
+  read in place). Otherwise the game's call is left as it is.
+- `spawn` makes nothing unless MaySpawn says yes for the kind. Members that never appear are
+  taken out of their roster again.
+- Spawned members are roster members: as with the horde, the roster may wait for them, and they
+  may be saved with the roster's members. Test on a throwaway slot (the save folder backed up).
+- A genuine Oni (archetype 51 and up already) is not in the swap book: `hits` does not apply to
+  him, so he takes the game's own Oni share of a hit (a third). Phase 3 can add him to `hits`.
+
+## The owner's headset test (phase 2)
+
+1. Back up the save folder; use a throwaway slot. Make `legends_enemies.txt` with:
+   ```
+   chance 1
+   probe
+   looks OniShieldman oni_shieldman_mask
+   looks OniArcher oni_archer_mask
+   looks oni_mask
+   spawn brute_oni
+   spawn oni_berserker
+   spawns 2
+   ```
+   and `enemy_census.txt`. Start the game from the launcher.
+2. The log's start: `legends: phase 2: the flavor hook (looks) ready, the spawn manager's reading
+   ready`, and the `phase 2: looks ...; spawn ...` line.
+3. Load the save and ride to a Mongol camp or patrol you have not met since loading (looks are
+   given at spawn). Start the recording; fight the whole group in VR.
+4. Look at the enemies before the fight: Oni masks on the shieldmen, archers and swords? Two
+   extra enemies once the fight starts (brutes, berserkers)? Do they fight, guard and die?
+5. Quit to the title. Read the log: the P7 lines (which Legends kinds `may spawn`), the P5
+   tables (are `oni_mask` and the others among a Mongol prefab's flavors), the `looks:` and
+   `spawn:` lines, and no crash.
+6. Delete the file at the title, load the slot again and check the camp: the game's own Mongols,
+   no masks, no extras (the save left alone), or note what stayed.

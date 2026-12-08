@@ -167,6 +167,17 @@ bool MaySpawnKind(uint64_t kind, bool* answer);
 // `why` says why fewer. Nothing if the horde's code is not as expected (intro_horde.txt need
 // not be on: only its byte checks and roster hooks are used).
 int ReinforceRoster(uintptr_t roster, int n, int firstEntry, const char** why);
+// legends_enemies.txt `spawn` (LegendsEnemiesGame.cpp), the game's thread. Makes one member
+// of `kind` in a tracked roster with a living hostile fighter within `nearCm` of `jinAt`: a
+// copy of that fighter's roster entry with its kind (first 8 bytes) set to `kind`, made and
+// listed as the roster's start does (MakeMember, AddToList). Nothing is made unless the spawn
+// manager may spawn `kind` (MaySpawn). Returns the member, or 0 with `why` saying why not.
+// Members that have no person after horde::kAppearMs are taken out again (CheckKindMade).
+uintptr_t MakeOfKind(uint64_t kind, const float jinAt[3], float nearCm, const char** why);
+// The members MakeOfKind made: those that appeared (their person is written to `appeared`, at
+// most `most`, each once), those that never did taken out of their roster. Returns how many
+// appeared now; `alive` (optional) how many of them are up.
+int CheckKindMade(uintptr_t* appeared, int most, int* alive);
 // Any thread: whether the last fight the horde counted is a big battle. Unlike the damage
 // rule's flag, it stays through the battle's cutscenes, until the fight is over or
 // intro_horde.txt is off (steady render's distance caps, SteadyRender.h).

@@ -968,6 +968,122 @@ bool ReleaseClone(uintptr_t roster, uintptr_t member) {
     return IsRoster(roster) && CallTakeOut(roster, member);
 }
 
+// legends_enemies.txt `spawn`: the members made of a kind, kept to take back those that never
+// appear (as the horde's own). The game's thread.
+struct KindMade {
+    uintptr_t member = 0;
+    uintptr_t roster = 0;
+    uint64_t madeMs = 0;
+    uintptr_t person = 0;
+};
+constexpr int kMostKindMade = 16;
+KindMade g_kindMade[kMostKindMade];
+// The copied entries the members are made from (0x30 bytes each). The member copies them (its
+// constructor, kMemberMadeCode), but they are kept for the run all the same.
+alignas(16) uint8_t g_kindEntries[kMostKindMade][horde::kEntryStride] = {};
+int g_nextKindEntry = 0;
+
+uintptr_t MakeOfKind(uint64_t kind, const float jinAt[3], float nearCm, const char** why) {
+    const char* dummy = nullptr;
+    const char*& reason = why ? *why : dummy;
+    reason = "";
+    if (!g_hordeReady) {
+        reason = "the horde's code is not as expected";
+        return 0;
+    }
+    const uintptr_t manager = Get<uintptr_t>(g_base + horde::kSpawnManager, 0);
+    if (!manager || !kind) {
+        reason = "no spawn manager";
+        return 0;
+    }
+    if (!CallMaySpawn(manager, kind)) {
+        reason = "the spawn manager may not spawn it (its prefab is not loaded)";
+        return 0;
+    }
+    KindMade* slot = nullptr;
+    for (KindMade& k : g_kindMade) {
+        if (!k.member) {
+            slot = &k;
+            break;
+        }
+    }
+    if (!slot) {
+        reason = "too many made at once";
+        return 0;
+    }
+    const uint8_t heroTeam = Get<uint8_t>(g_base + horde::kHeroTeam, 0xFF);
+    std::lock_guard lock(g_hordeLock);
+    for (int r = 0; r < g_rosterList.count(); ++r) {
+        const uintptr_t roster = g_rosterList.at(r);
+        if (!IsRoster(roster)) continue;
+        const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
+        const int32_t n = Get<int32_t>(roster + horde::kMemberCount, 0);
+        for (int i = 0; list && i < n && i < kMostMembersRead; ++i) {
+            const uintptr_t member = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+            const uintptr_t who = Get<uintptr_t>(member + horde::kMemberPerson, 0);
+            if (!member || !who) continue;
+            const Person p = ReadPerson(who, heroTeam);
+            if (!p.who || !p.fighter || p.ally || !p.alive ||
+                Meters(p.at, jinAt) * 100.0f > nearCm) {
+                continue;
+            }
+            const uintptr_t entry = EntryOf(roster, member);
+            const int at = g_nextKindEntry;
+            uint8_t* copy = g_kindEntries[at];
+            if (!entry || !Read(entry, copy, horde::kEntryStride)) continue;
+            g_nextKindEntry = (g_nextKindEntry + 1) % kMostKindMade;
+            std::memcpy(copy, &kind, sizeof(kind));
+            const int32_t index = Get<int32_t>(roster + horde::kMemberCount, -1);
+            const uintptr_t made =
+                index >= 0 ? CallMake(manager, roster, reinterpret_cast<uintptr_t>(copy), index) : 0;
+            if (!made) {
+                reason = "the roster could not make the member";
+                return 0;
+            }
+            *slot = KindMade{made, roster, GetTickCount64(), 0};
+            return made;
+        }
+    }
+    reason = "no roster with an enemy near Jin";
+    return 0;
+}
+
+int CheckKindMade(uintptr_t* appeared, int most, int* alive) {
+    int shown = 0, up = 0;
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_hordeLock);
+    for (KindMade& k : g_kindMade) {
+        if (!k.member) continue;
+        if (!IsRoster(k.roster)) {
+            k = KindMade{};  // its roster went (and let its members go)
+            continue;
+        }
+        const uintptr_t who = Get<uintptr_t>(k.member + horde::kMemberPerson, 0);
+        if (k.person) {
+            if (!who || Get<int32_t>(who + horde::kLife, 3) == 3) {
+                k = KindMade{};  // dead or gone: the roster keeps the member
+            } else {
+                ++up;
+            }
+            continue;
+        }
+        if (who && IsPerson(who)) {
+            k.person = who;
+            ++up;
+            if (appeared && shown < most) appeared[shown++] = who;
+            continue;
+        }
+        if (now - k.madeMs < horde::kAppearMs) continue;
+        const bool out = CallTakeOut(k.roster, k.member);
+        Log("legends: a member made by `spawn` in roster %p did not appear in %.0f s: %s",
+            reinterpret_cast<void*>(k.roster), static_cast<double>(horde::kAppearMs) / 1000.0,
+            out ? "taken out of the roster again" : "NOT found in its roster");
+        k = KindMade{};
+    }
+    if (alive) *alive = up;
+    return shown;
+}
+
 bool MaySpawnKind(uint64_t kind, bool* answer) {
     const uintptr_t manager = g_hordeReady ? Get<uintptr_t>(g_base + horde::kSpawnManager, 0) : 0;
     if (!manager || !answer) {
