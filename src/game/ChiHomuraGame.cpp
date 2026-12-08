@@ -74,6 +74,43 @@ constexpr uintptr_t kLibRecords = 0xF0;
 constexpr int32_t kLibMost = 1 << 20;
 constexpr uintptr_t kHandleRefs = 0x8, kHandleState = 0x28, kStateLoops = 0x78;
 
+// --- The game's particle systems (psys), EFFECT-CATALOGUE-2026-12-08.md -------------------------
+// The spawn above (+0x5B4600) is the game's AUDIO events (its library is common_sound.sprig's
+// bank). The particle systems are resources of kind 0x3C8 in an object's prefab table, by the
+// hash of their names: the script native TRIGGER_PSYS (+0xCEFC60) does +0x58DA70(entity, hash,
+// table): the table's search, the kind checked, then +0x747E30(psys, entity), which instances
+// the psys as the entity's child (+0x8488A0, +0x846750) and starts it. No joint: the psys's own
+// data places it. Its Stop is +0x74DC30(psys, mode, fade) (mode 0, no fade: most of its 26
+// callers). The object is counted at +8; the native keeps a count unless its slot 5 says no.
+// TriggerPsys(psys, entity): the instance, or 0.
+constexpr Code kPsysTrigger{0x747E30,
+                            {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x4C,
+                             0x8B, 0xC2, 0x45, 0x33, 0xC9, 0x48, 0x8B, 0x52},
+                            19};
+// The kind check in TRIGGER_PSYS's search (+0x58DA70): `mov edx, [rax+0x10]; add edx, -0x3C8`.
+constexpr Code kPsysKindCheck{0x58DA86, {0x8B, 0x50, 0x10, 0x81, 0xC2, 0x38, 0xFC, 0xFF, 0xFF}, 9};
+// StopPsys(psys, int mode, float fade).
+constexpr Code kPsysStop{0x74DC30,
+                         {0x48, 0x89, 0x5C, 0x24, 0x18, 0x55, 0x57, 0x41, 0x56, 0x48, 0x83, 0xEC,
+                          0x40, 0x48, 0x8B, 0x01},
+                         16};
+// Instance(resource, scene, parent, flag): every prefab child the game makes, psys too (the probe
+// watches it for kind 0x3C8 under Jin or his things).
+constexpr Code kInstance{0x8488A0,
+                         {0x48, 0x89, 0x5C, 0x24, 0x18, 0x55, 0x56, 0x57, 0x48, 0x81, 0xEC, 0xC0,
+                          0x00, 0x00, 0x00, 0x48},
+                         16};
+// An object's prefab table: [[[object+0x28]+0x30]]; its rows {hash, resource} (16 bytes, sorted
+// signed) at [table+0x30], count [table+0x38]; a resource's kind at +0x10.
+constexpr uintptr_t kPrefabData = 0x28, kPrefabTables = 0x30, kTableRows = 0x30, kTableCount = 0x38,
+                    kResKind = 0x10;
+constexpr int32_t kTableMost = 1 << 16;
+constexpr uintptr_t kPsysRunning = 0x150;  // the running system; 0 once it is over (+0x74DC50)
+
+using PsysTriggerFn = uintptr_t (*)(uintptr_t psys, uintptr_t entity);
+using PsysStopFn = void (*)(uintptr_t psys, int32_t mode, float fade);
+using WeakFn = bool (*)(uintptr_t object);
+
 using SpawnFn = void** (*)(uintptr_t* out, uintptr_t owner, const void* const* tag, uint64_t effect,
                            uintptr_t entity, int32_t joint, const float* pos);
 using StopFn = void (*)(uintptr_t handle, float fade);
@@ -139,6 +176,7 @@ std::atomic<int> g_drains{0};
 // The drains' effects waiting for the game's tick (OnDamage runs inside the damage function).
 struct DrainAt {
     float at[4];
+    uintptr_t target;  // the drained person (his own psys go on him)
 };
 constexpr int kMostQueued = 8;
 std::mutex g_queueLock;
@@ -208,6 +246,88 @@ bool InLoadedLibrary(uintptr_t base, uint64_t id, int32_t* countOut = nullptr) {
     }
 }
 
+std::atomic<int> g_psysReady{-1};  // the psys code: -1 not checked, 0 other bytes, 1 found
+
+// An object's prefab table, or 0.
+uintptr_t PrefabTable(uintptr_t object) {
+    uintptr_t data = 0, tables = 0, table = 0;
+    return object && ReadValue(object + kPrefabData, &data) &&
+                   ReadValue(data + kPrefabTables, &tables) && ReadValue(tables, &table) &&
+                   table >= 0x10000
+               ? table
+               : 0;
+}
+
+bool TableRows(uintptr_t table, uintptr_t* rows, int32_t* count) {
+    return table && ReadValue(table + kTableRows, rows) && ReadValue(table + kTableCount, count) &&
+           *rows >= 0x10000 && *count > 0 && *count <= kTableMost;
+}
+
+// The psys named `hash` in `table` (its row's resource, of kind 0x3C8), or 0. Read only.
+uintptr_t PsysIn(uintptr_t table, uint64_t hash) {
+    uintptr_t rows = 0;
+    int32_t count = 0;
+    if (!TableRows(table, &rows, &count)) return 0;
+    int lo = 0, hi = count - 1;
+    while (lo <= hi) {
+        const int mid = lo + (hi - lo) / 2;
+        uint64_t got = 0;
+        if (!ReadValue(rows + static_cast<uintptr_t>(mid) * 16, &got)) return 0;
+        if (got == hash) {
+            uintptr_t res = 0;
+            int32_t kind = 0;
+            return ReadValue(rows + static_cast<uintptr_t>(mid) * 16 + 8, &res) &&
+                           ReadValue(res + kResKind, &kind) && fxcat::IsPsys(kind)
+                       ? res
+                       : 0;
+        }
+        if (static_cast<int64_t>(got) < static_cast<int64_t>(hash)) {
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    return 0;
+}
+
+// The game's thread: the psys instanced on `entity` as TRIGGER_PSYS does, a count kept on it
+// (*kept false when its kind keeps none: then it is not ours to stop). 0 on failure.
+uintptr_t CallPsys(uintptr_t base, uintptr_t psys, uintptr_t entity, bool* kept) {
+    *kept = false;
+    __try {
+        const uintptr_t object = reinterpret_cast<PsysTriggerFn>(base + kPsysTrigger.offset)(psys, entity);
+        if (!object) return 0;
+        const uintptr_t vt = *reinterpret_cast<const uintptr_t*>(object);
+        const WeakFn weak = *reinterpret_cast<const WeakFn*>(vt + 0x28);
+        if (!weak(object)) {
+            ++*reinterpret_cast<volatile int32_t*>(object + kHandleRefs);
+            *kept = true;
+        }
+        return object;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+// The game's thread: a kept psys stopped (when `stop`) and its count given back.
+bool LetPsys(uintptr_t base, uintptr_t object, bool stop) {
+    if (!object) return false;
+    __try {
+        if (stop) reinterpret_cast<PsysStopFn>(base + kPsysStop.offset)(object, 0, 0.0f);
+        volatile int32_t* refs = reinterpret_cast<volatile int32_t*>(object + kHandleRefs);
+        if (--*refs == 0) reinterpret_cast<ReleaseFn>(base + kRelease.offset)(object);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Whether a kept psys still runs (its system at +0x150).
+bool PsysRuns(uintptr_t object) {
+    uintptr_t running = 0;
+    return ReadValue(object + kPsysRunning, &running) && running != 0;
+}
+
 // The game's thread. The handle (counted), or 0. No C++ objects (__try).
 uintptr_t CallSpawn(uintptr_t base, uintptr_t owner, uint64_t effect, uintptr_t entity,
                     int32_t joint, const float* pos) {
@@ -244,21 +364,60 @@ bool Let(uintptr_t base, uintptr_t handle, bool stop, float fade) {
 
 // --- The burn's effects (the game's thread only) ----------------------------------------------
 
+// A sound (`sound <hex>`: the game's audio events, at the katana's origin, joint -1).
 struct Slot {
     uint64_t id = 0;
-    bool blade = false;   // on the katana, else on Jin
     float offset[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     int32_t joint = -1;
-    uintptr_t kept = 0;   // a looping effect's handle, kept until the end
+    uintptr_t kept = 0;   // a looping sound's handle, kept until the end
     uint64_t last = 0;    // when a one-shot was last spawned
     bool told = false;
-    bool tell = false;    // the first point of its effect: its spawn is logged
 };
-constexpr int kMostSlots = kMostIds * kBladePointsMost + kMostIds;
+constexpr int kMostSlots = kMostIds;
 Slot g_slots[kMostSlots];
 int g_slotCount = 0;
+
+// A particle system: on the katana (the blade) or on Jin (the aura).
+struct PsysSlot {
+    uint64_t hash = 0;
+    const char* name = nullptr;  // the catalogue's name for it, or nullptr
+    bool blade = false;
+    uintptr_t object = 0;        // the running instance (counted), 0 when none
+    uintptr_t on = 0;            // the entity it runs on
+    uint64_t last = 0;           // when it was last started
+    bool done = false;           // started once and not ours to keep: never started again
+    bool told = false;
+    bool checked = false;        // its running state logged once, a second in
+};
+constexpr int kMostPsys = 2 * kMostIds + 2;
+PsysSlot g_psys[kMostPsys];
+int g_psysCount = 0;
+
 bool g_burning = false;  // the game's thread's own view
 uintptr_t g_bladeOn = 0;  // the katana the blade's effects were put on
+
+// The drain's particle systems on the drained, each stopped this long after it began (a loop
+// such as Spirit Pull's leech would otherwise run on).
+constexpr uint64_t kDrainFxMs = 1500;
+struct DrainFx {
+    uintptr_t object;
+    uint64_t until;
+};
+constexpr int kMostDrainFx = 8;
+DrainFx g_drainKept[kMostDrainFx];
+int g_drainKeptCount = 0;
+
+void StopDrainFx(uintptr_t base, uint64_t now, bool all) {
+    int kept = 0;
+    for (int i = 0; i < g_drainKeptCount; ++i) {
+        if (all || now >= g_drainKept[i].until) {
+            LetPsys(base, g_drainKept[i].object, true);
+        } else {
+            g_drainKept[kept++] = g_drainKept[i];
+        }
+    }
+    g_drainKeptCount = kept;
+}
 
 void StopAll(uintptr_t base, float fade, const char* why) {
     int stopped = 0;
@@ -268,279 +427,248 @@ void StopAll(uintptr_t base, float fade, const char* why) {
             g_slots[i].kept = 0;
         }
     }
+    for (int i = 0; i < g_psysCount; ++i) {
+        if (g_psys[i].object) {
+            stopped += LetPsys(base, g_psys[i].object, true);
+            g_psys[i].object = 0;
+        }
+    }
+    stopped += g_drainKeptCount;
+    StopDrainFx(base, 0, true);
     if (g_burning) {
-        Log("%s: the effects stopped (%s): %d kept effect(s) faded over %.1f s", kName, why,
-            stopped, fade);
+        Log("%s: the effects stopped (%s): %d kept effect(s) and sound(s) ended", kName, why, stopped);
     }
     g_slotCount = 0;
+    g_psysCount = 0;
     g_burning = false;
     g_bladeOn = 0;
 }
 
-// --- The library's list (`list`, `cycle`, the picks by name; the game's thread only) -----------
+// --- The particle systems the katana and Jin carry (`list`, `cycle`) --------------------------
 
-struct Listed {
-    uint64_t id;
-    uint64_t second;   // the entry's other 8 bytes
-    uintptr_t record;  // its runtime record, or 0
-    char name[64];     // a name or a path found in the entry or its record, or ""
+struct PsysRow {
+    uint64_t hash;
+    uintptr_t res;
+    bool katana;  // from the katana's table, else Jin's
 };
-constexpr int kMostListed = 2048;
-Listed g_list[kMostListed];
-int g_listCount = 0;
-int g_listNamed = 0;
-uintptr_t g_listEntries = 0;  // the entries the list was read from (a new library: read again)
-int32_t g_listFrom = 0;       // and their count
-bool g_listLogged = false;
-int g_cycleAt = -1;           // `cycle`: the library's index on the blade now
-int g_cycleFromUsed = -1;     // the `cycle <n>` already applied
+constexpr int kMostPsysRows = 1024;
+PsysRow g_rows[kMostPsysRows];
+int g_rowCount = 0;
+uintptr_t g_rowsFrom[2] = {};  // the tables they were read from (another table: read again)
+bool g_rowsLogged = false;
+int g_cycleAt = -1;            // `cycle`: the row on the blade now
+int g_cycleFromUsed = -1;      // the `cycle <n>` already applied
 std::atomic<int> g_cycleAsk{0};
 std::atomic<bool> g_listAsk{false};
+std::atomic<bool> g_listSoundsAsk{false};
 std::atomic<bool> g_cycleOn{false};
-uint64_t g_drainUse = 0;      // the drain's effect this burn (named, picked, or the blood shot)
+uint64_t g_drainUse = 0;       // the drain's sound this burn
+const fxcat::Entry* g_drainFx = nullptr;  // the drain's psys entry this burn
 
-// A name at `address`, read with a guard. No C++ objects (Read's __try is its own).
-bool NameAt(uintptr_t address, char* out, size_t size) {
-    if (address < 0x10000 || address > 0x7FFFFFFFFFFFull) return false;
-    char bytes[64] = {};
-    size_t got = sizeof(bytes);
-    if (!Read(address, bytes, got)) {
-        got = 24;  // a short name just before the end of its page
-        if (!Read(address, bytes, got)) return false;
-    }
-    return LooksLikeName(bytes, got, out, size);
-}
-
-// A name for an entry: its other 8 bytes as a pointer, then the record's first 0x100 bytes, in
-// place, as pointers to text, or as pointers to the game's counted strings (the text at +4).
-void FindName(uint64_t second, uintptr_t record, char* out, size_t size) {
-    out[0] = 0;
-    if (NameAt(static_cast<uintptr_t>(second), out, size)) return;
-    uint8_t bytes[0x100];
-    if (!record || !Read(record, bytes, sizeof(bytes))) return;
-    for (size_t off = 0; off < sizeof(bytes); off += 8) {
-        if (LooksLikeName(reinterpret_cast<const char*>(bytes + off), sizeof(bytes) - off, out,
-                          size)) {
-            return;
+// The psys rows of both tables, read again when a table changed. Read only.
+void ReadRows(uintptr_t jin, uintptr_t katana) {
+    const uintptr_t tables[2] = {PrefabTable(katana), PrefabTable(jin)};
+    if (tables[0] == g_rowsFrom[0] && tables[1] == g_rowsFrom[1] && g_rowCount > 0) return;
+    g_rowsFrom[0] = tables[0];
+    g_rowsFrom[1] = tables[1];
+    g_rowCount = 0;
+    g_rowsLogged = false;
+    g_cycleAt = -1;
+    for (int t = 0; t < 2; ++t) {
+        uintptr_t rows = 0;
+        int32_t count = 0;
+        if (t == 1 && tables[1] == tables[0]) break;
+        if (!TableRows(tables[t], &rows, &count)) continue;
+        for (int32_t i = 0; i < count && g_rowCount < kMostPsysRows; ++i) {
+            uint64_t row[2] = {};
+            int32_t kind = 0;
+            if (!Read(rows + static_cast<uintptr_t>(i) * 16, row, sizeof(row))) break;
+            if (!ReadValue(static_cast<uintptr_t>(row[1]) + kResKind, &kind) || !fxcat::IsPsys(kind)) {
+                continue;
+            }
+            g_rows[g_rowCount++] = PsysRow{row[0], static_cast<uintptr_t>(row[1]), t == 0};
         }
     }
-    for (size_t off = 0; off + 8 <= sizeof(bytes); off += 8) {
-        uint64_t q = 0;
-        std::memcpy(&q, bytes + off, sizeof(q));
-        if (NameAt(static_cast<uintptr_t>(q), out, size) ||
-            NameAt(static_cast<uintptr_t>(q) + 4, out, size)) {
-            return;
-        }
-    }
-    out[0] = 0;
 }
 
-// The library read into g_list (again only when it changed). False when it cannot be read.
-bool ReadLibrary(uintptr_t base) {
-    uintptr_t lib = 0, table = 0, entries = 0, records = 0;
+const char* RowName(uint64_t hash) {
+    const char* n = fxcat::NameOf(hash);
+    return n ? n : "no name known";
+}
+
+void LogRows(const char* why) {
+    if (g_rowsLogged) return;
+    g_rowsLogged = true;
+    Log("%s: list (%s): %d particle system(s) in the katana's (table %llX) and Jin's (table %llX) "
+        "prefab tables", kName, why, g_rowCount, static_cast<unsigned long long>(g_rowsFrom[0]),
+        static_cast<unsigned long long>(g_rowsFrom[1]));
+    for (int i = 0; i < g_rowCount; ++i) {
+        Log("%s: list %d/%d: psys %016llX (%s) on %s's table, resource %llX", kName, i, g_rowCount,
+            static_cast<unsigned long long>(g_rows[i].hash), RowName(g_rows[i].hash),
+            g_rows[i].katana ? "the katana" : "Jin", static_cast<unsigned long long>(g_rows[i].res));
+    }
+    if (g_rowCount == 0) {
+        Log("%s: list: NO particle system in the katana's or Jin's prefab table: the catalogue's "
+            "names cannot be spawned from them (the probe, with Way of the Flame, shows where the "
+            "game's own come from)", kName);
+    }
+}
+
+// The audio bank (`list sounds`): the 328 events of common_sound.sprig, read only.
+void LogSounds(uintptr_t base) {
+    uintptr_t lib = 0, table = 0, entries = 0;
     int32_t count = 0;
     if (!ReadValue(base + kLibrary, &lib) || !ReadValue(lib + kLibTable, &table) ||
         !ReadValue(table + kLibEntries, &entries) || !ReadValue(table + kLibCount, &count) ||
         count <= 0 || count > kLibMost || entries < 0x10000) {
-        return false;
+        Log("%s: list sounds: the audio bank is not loaded", kName);
+        return;
     }
-    if (entries == g_listEntries && count == g_listFrom && g_listCount > 0) return true;
-    ReadValue(lib + kLibRecords, &records);
-    g_listEntries = entries;
-    g_listFrom = count;
-    g_listCount = 0;
-    g_listNamed = 0;
-    g_listLogged = false;
-    g_cycleAt = -1;
-    const int n = count < kMostListed ? count : kMostListed;
-    for (int i = 0; i < n; ++i) {
+    Log("%s: list sounds: the audio bank holds %d event(s) (`sound <hex>` plays one on the katana)",
+        kName, count);
+    for (int32_t i = 0; i < count && i < 2048; ++i) {
         uint64_t entry[2] = {};
         if (!Read(entries + static_cast<uintptr_t>(i) * 16, entry, sizeof(entry))) break;
-        Listed& l = g_list[g_listCount++];
-        l.id = entry[0];
-        l.second = entry[1];
-        l.record = 0;
-        if (records >= 0x10000) ReadValue(records + static_cast<uintptr_t>(i) * 8, &l.record);
-        FindName(l.second, l.record, l.name, sizeof(l.name));
-        if (l.name[0]) ++g_listNamed;
-    }
-    return g_listCount > 0;
-}
-
-const char* ListedName(uint64_t id) {
-    for (int i = 0; i < g_listCount; ++i) {
-        if (g_list[i].id == id) return g_list[i].name[0] ? g_list[i].name : "no name";
-    }
-    return g_listCount ? "not listed" : "no name";
-}
-
-// Every effect in the library, once a library (`list`, or by itself when none is named).
-void LogLibrary(const char* why) {
-    if (g_listLogged) return;
-    g_listLogged = true;
-    Log("%s: list (%s): the library holds %d effect(s), %d listed, %d with a name found", kName,
-        why, g_listFrom, g_listCount, g_listNamed);
-    for (int i = 0; i < g_listCount; ++i) {
-        const Listed& l = g_list[i];
-        Log("%s: list %d/%d: %016llX (%s) [+8 %016llX, record %llX]", kName, i, g_listCount,
-            static_cast<unsigned long long>(l.id), l.name[0] ? l.name : "no name",
-            static_cast<unsigned long long>(l.second), static_cast<unsigned long long>(l.record));
-    }
-    if (g_listNamed == 0) {
-        Log("%s: list: NO names in the library. To find the fire: `cycle` in chi_homura.txt, "
-            "light it, draw the sword, and each R3 tap puts the next effect on the blade "
-            "(`Chi-Homura: cycle i/n: blade <hex>`); then `effect <hex>` (and `aura <hex>`) for the "
-            "ones that look right",
-            kName);
+        Log("%s: sound %d/%d: %016llX [+8 %llX]", kName, i, count,
+            static_cast<unsigned long long>(entry[0]), static_cast<unsigned long long>(entry[1]));
     }
 }
 
-// The best effect by its name for a place, or 0.
-uint64_t Pick(Place place, int* scoreOut) {
-    uint64_t best = 0;
-    int bestScore = 0;
-    for (int i = 0; i < g_listCount; ++i) {
-        const int score = NameScore(g_list[i].name, place);
-        if (score > bestScore) {
-            bestScore = score;
-            best = g_list[i].id;
-        }
+// A psys by hash in the katana's table, then Jin's: its resource, and which table (in `where`).
+uintptr_t FindPsys(uintptr_t jin, uintptr_t katana, uint64_t hash, const char** where) {
+    *where = "";
+    if (const uintptr_t res = PsysIn(PrefabTable(katana), hash)) {
+        *where = "the katana's table";
+        return res;
     }
-    *scoreOut = bestScore;
-    return best;
+    if (const uintptr_t res = PsysIn(PrefabTable(jin), hash)) {
+        *where = "Jin's table";
+        return res;
+    }
+    return 0;
+}
+
+void AddPsys(uint64_t hash, bool blade) {
+    if (g_psysCount >= kMostPsys) return;
+    PsysSlot& slot = g_psys[g_psysCount++];
+    slot = PsysSlot{};
+    slot.hash = hash;
+    slot.name = fxcat::NameOf(hash);
+    slot.blade = blade;
+}
+
+// A catalogue entry's first name the tables hold, added; false (and logged) when none is.
+bool AddEntry(uintptr_t jin, uintptr_t katana, const fxcat::Entry* e, bool blade) {
+    if (!e) return false;
+    uint64_t hashes[fxcat::kMostNames];
+    const int n = fxcat::Hashes(*e, hashes, fxcat::kMostNames);
+    const char* where = "";
+    const int at = fxcat::FirstThere(hashes, n, [&](uint64_t h) {
+        return FindPsys(jin, katana, h, &where) != 0;
+    });
+    if (at < 0) {
+        Log("%s: effect: %s `%s` (%s): none of its %d name(s) is a particle system in the katana's "
+            "or Jin's prefab table: NOT spawned (FALLBACK: `list` shows what they hold, `cycle` "
+            "tries each on the blade)", kName, blade ? "blade" : "aura", e->word, e->what, n);
+        return false;
+    }
+    Log("%s: effect: %s `%s`: psys %016llX (%s) found in %s", kName, blade ? "blade" : "aura",
+        e->word, static_cast<unsigned long long>(hashes[at]), e->names[at], where);
+    AddPsys(hashes[at], blade);
+    return true;
 }
 
 void Begin(uintptr_t base, const Settings& s) {
     StopAll(base, 0.0f, "a new burn");
-    g_slotCount = 0;
-    int32_t libraryCount = -1;
-    InLoadedLibrary(base, 0, &libraryCount);
-    char used[640];
-    int at = std::snprintf(used, sizeof(used), "the library holds %d effect(s);", libraryCount);
-    auto add = [&](uint64_t id, bool blade, float z, int32_t joint, bool tell) {
-        if (g_slotCount >= kMostSlots) return;
+    const uintptr_t jin = Jin(base);
+    const uintptr_t katana = jin ? FindKatana(base, jin) : 0;
+    const bool psys = g_psysReady.load(std::memory_order_relaxed) == 1;
+    ReadRows(jin, katana);
+    if (s.list) LogRows("`list`");
+    if (psys && s.cycle) {
+        if (g_rowCount <= 0) {
+            LogRows("`cycle` has nothing to cycle");
+        } else {
+            if (s.cycleFrom >= 0 && s.cycleFrom != g_cycleFromUsed) {
+                g_cycleFromUsed = s.cycleFrom;
+                g_cycleAt = s.cycleFrom < g_rowCount ? s.cycleFrom : g_rowCount - 1;
+            } else if (g_cycleAt < 0) {
+                g_cycleAt = CycleNext(-1, g_rowCount);
+            }
+            const PsysRow& r = g_rows[g_cycleAt];
+            Log("%s: cycle %d/%d: blade psys %016llX (%s, %s's table): each R3 tap while it burns "
+                "puts the next one on", kName, g_cycleAt, g_rowCount,
+                static_cast<unsigned long long>(r.hash), RowName(r.hash), r.katana ? "the katana" : "Jin");
+            AddPsys(r.hash, true);
+        }
+    } else if (psys && s.blade.count > 0) {
+        for (int k = 0; k < s.blade.count; ++k) {
+            const char* where = "";
+            const bool found = FindPsys(jin, katana, s.blade.id[k], &where) != 0;
+            Log("%s: effect: blade psys %016llX (%s) %s%s", kName,
+                static_cast<unsigned long long>(s.blade.id[k]), RowName(s.blade.id[k]),
+                found ? "found in " : "NOT in the katana's or Jin's prefab table (not spawned)", where);
+            if (found) AddPsys(s.blade.id[k], true);
+        }
+    } else if (psys) {
+        bool found = AddEntry(jin, katana, fxcat::At(s.bladeFx), true);
+        if (!found && s.bladeFx >= 0) LogRows("the blade's entry is not there");
+    }
+    if (psys && s.aura.count > 0) {
+        for (int k = 0; k < s.aura.count; ++k) {
+            const char* where = "";
+            const bool found = FindPsys(jin, katana, s.aura.id[k], &where) != 0;
+            Log("%s: effect: aura psys %016llX (%s) %s%s", kName,
+                static_cast<unsigned long long>(s.aura.id[k]), RowName(s.aura.id[k]),
+                found ? "found in " : "NOT in the katana's or Jin's prefab table (not spawned)", where);
+            if (found) AddPsys(s.aura.id[k], false);
+        }
+    } else if (psys) {
+        AddEntry(jin, katana, fxcat::At(s.auraFx), false);
+    }
+    if (!psys) {
+        Log("%s: effect: NO particle systems (the game's psys code not found: another build?)", kName);
+    }
+    // The sounds on the katana (`sound <hex>`), each checked against the audio bank first.
+    const bool sounds = g_ready.load(std::memory_order_relaxed) == 1;
+    for (int k = 0; k < s.sounds.count && sounds && g_slotCount < kMostSlots; ++k) {
+        const uint64_t id = s.sounds.id[k];
+        const bool loaded = InLoadedLibrary(base, id);
+        Log("%s: sound %016llX %s", kName, static_cast<unsigned long long>(id),
+            loaded ? "in the audio bank: played on the katana" : "NOT in the audio bank (not played)");
+        if (!loaded) continue;
         Slot& slot = g_slots[g_slotCount++];
         slot = Slot{};
         slot.id = id;
-        slot.blade = blade;
-        slot.offset[2] = z;
-        slot.joint = joint;
-        slot.tell = tell;
-    };
-    auto addBlade = [&](uint64_t id) {
-        for (int p = 0; p < s.bladePoints; ++p) {
-            add(id, true, BladePoint(p, s.bladePoints, s.bladeFrom, s.bladeTo), s.bladeJoint, p == 0);
-        }
-    };
-    auto note = [&](const char* text) {
-        if (at > 0 && at < static_cast<int>(sizeof(used)) - 128) {
-            at += std::snprintf(used + at, sizeof(used) - at, "%s", text);
-        }
-    };
-    // The list: for `list`, `cycle`, and the picks when nothing is named.
-    const bool unnamed = s.blade.count == 0 || s.aura.count == 0;
-    const bool listed = (s.list || s.cycle || unnamed) && ReadLibrary(base);
-    if (listed && (s.list || unnamed)) {
-        LogLibrary(s.list ? "`list`" : "no effect named");
+        slot.offset[2] = BladePoint(0, 1, s.bladeFrom, s.bladeTo);
+        slot.joint = s.bladeJoint;
     }
-    if (s.cycle && listed) {
-        if (s.cycleFrom >= 0 && s.cycleFrom != g_cycleFromUsed) {
-            g_cycleFromUsed = s.cycleFrom;
-            g_cycleAt = s.cycleFrom < g_listCount ? s.cycleFrom : g_listCount - 1;
-        } else if (g_cycleAt < 0) {
-            g_cycleAt = CycleNext(-1, g_listCount);
-        }
-        const Listed& l = g_list[g_cycleAt];
-        Log("%s: cycle %d/%d: blade %016llX (%s): each R3 tap while it burns puts the next one on",
-            kName, g_cycleAt, g_listCount, static_cast<unsigned long long>(l.id),
-            l.name[0] ? l.name : "no name");
-        addBlade(l.id);
-        note(" CYCLE on the blade;");
-    }
-    for (int k = 0; k < s.blade.count && !s.cycle; ++k) {
-        const uint64_t id = s.blade.id[k];
-        const bool loaded = InLoadedLibrary(base, id);
-        char text[96];
-        std::snprintf(text, sizeof(text), " blade %016llX %s;", static_cast<unsigned long long>(id),
-                      loaded ? "loaded" : "NOT in the library (not spawned)");
-        note(text);
-        if (loaded) addBlade(id);
-    }
-    for (int k = 0; k < s.aura.count; ++k) {
-        const uint64_t id = s.aura.id[k];
-        const bool loaded = InLoadedLibrary(base, id);
-        char text[96];
-        std::snprintf(text, sizeof(text), " aura %016llX %s;", static_cast<unsigned long long>(id),
-                      loaded ? "loaded" : "NOT in the library (not spawned)");
-        note(text);
-        if (loaded) add(id, false, s.auraUp, s.auraJoint, true);
-    }
-    // Nothing named: the best by name, when the library has names.
-    int score = 0;
-    if (s.blade.count == 0 && !s.cycle && listed) {
-        const uint64_t id = Pick(Place::Blade, &score);
-        if (id) {
-            Log("%s: effect: blade %016llX (%s) picked by its name (score %d)", kName,
-                static_cast<unsigned long long>(id), ListedName(id), score);
-            addBlade(id);
-        } else {
-            Log("%s: effect: blade none picked (no name fits: `cycle` finds one)", kName);
-        }
-    }
-    if (s.aura.count == 0 && listed) {
-        const uint64_t id = Pick(Place::Aura, &score);
-        if (id) {
-            Log("%s: effect: aura %016llX (%s) picked by its name (score %d)", kName,
-                static_cast<unsigned long long>(id), ListedName(id), score);
-            add(id, false, s.auraUp, s.auraJoint, true);
-        } else {
-            Log("%s: effect: aura none picked (no name fits)", kName);
-        }
-    }
-    g_drainUse = s.drain && InLoadedLibrary(base, s.drain) ? s.drain : 0;
-    if (!g_drainUse && s.drain == kBloodShot && listed) {
-        const uint64_t id = Pick(Place::Drain, &score);
-        if (id) {
-            g_drainUse = id;
-            Log("%s: effect: drain %016llX (%s) picked by its name (score %d)", kName,
-                static_cast<unsigned long long>(id), ListedName(id), score);
-        }
-    }
+    g_drainUse = sounds && s.drain && InLoadedLibrary(base, s.drain) ? s.drain : 0;
+    g_drainFx = psys ? fxcat::At(s.drainFx) : nullptr;
     g_burning = true;
-    Log("%s: the effects: %s%s%s", kName, used,
-        s.blade.count || s.cycle ? "" : " no blade effect named (FALLBACK: `effect <hex>` in chi_homura.txt, or `cycle`);",
-        s.aura.count ? "" : " no aura effect named (FALLBACK: `aura <hex>` in chi_homura.txt);");
-    Log("%s: the drain's effect on each drained enemy: %s %016llX", kName,
-        !s.drain                   ? "none (drain 0)"
-        : g_drainUse == kBloodShot ? "the game's blood shot (the FALLBACK: `drain <hex>` names another)"
-        : g_drainUse == s.drain    ? "the one chi_homura.txt names"
-        : g_drainUse               ? "picked by its name"
-                                   : "NOT in the library: none",
-        static_cast<unsigned long long>(g_drainUse));
+    Log("%s: the effects: %d particle system(s), %d sound(s); the drain: sound %016llX%s, psys %s",
+        kName, g_psysCount, g_slotCount, static_cast<unsigned long long>(g_drainUse),
+        !s.drain ? " (drain 0)" : g_drainUse ? "" : " (NOT in the audio bank: none)",
+        g_drainFx ? g_drainFx->word : "none");
 }
 
-// `cycle`: the blade's effect swapped for the library's next one (an R3 tap while it burns).
-void CycleOn(uintptr_t base, const Settings& s, int steps) {
-    if (g_listCount <= 0) return;
+// `cycle`: the blade's psys swapped for the list's next one (an R3 tap while it burns).
+void CycleOn(uintptr_t base, int steps) {
+    if (g_rowCount <= 0) return;
     int kept = 0;
-    for (int i = 0; i < g_slotCount; ++i) {
-        if (!g_slots[i].blade) g_slots[kept++] = g_slots[i];
-        else if (g_slots[i].kept) Let(base, g_slots[i].kept, true, 0.0f);
+    for (int i = 0; i < g_psysCount; ++i) {
+        if (!g_psys[i].blade) {
+            g_psys[kept++] = g_psys[i];
+        } else if (g_psys[i].object) {
+            LetPsys(base, g_psys[i].object, true);
+        }
     }
-    g_slotCount = kept;
-    for (int k = 0; k < steps; ++k) g_cycleAt = CycleNext(g_cycleAt, g_listCount);
-    const Listed& l = g_list[g_cycleAt];
-    Log("%s: cycle %d/%d: blade %016llX (%s)", kName, g_cycleAt, g_listCount,
-        static_cast<unsigned long long>(l.id), l.name[0] ? l.name : "no name");
-    for (int p = 0; p < s.bladePoints && g_slotCount < kMostSlots; ++p) {
-        Slot& slot = g_slots[g_slotCount++];
-        slot = Slot{};
-        slot.id = l.id;
-        slot.blade = true;
-        slot.offset[2] = BladePoint(p, s.bladePoints, s.bladeFrom, s.bladeTo);
-        slot.joint = s.bladeJoint;
-        slot.tell = p == 0;
-    }
+    g_psysCount = kept;
+    for (int k = 0; k < steps; ++k) g_cycleAt = CycleNext(g_cycleAt, g_rowCount);
+    const PsysRow& r = g_rows[g_cycleAt];
+    Log("%s: cycle %d/%d: blade psys %016llX (%s, %s's table)", kName, g_cycleAt, g_rowCount,
+        static_cast<unsigned long long>(r.hash), RowName(r.hash), r.katana ? "the katana" : "Jin");
+    AddPsys(r.hash, true);
 }
 
 void KeepBurning(uintptr_t base, const Settings& s, uint64_t now) {
@@ -548,11 +676,17 @@ void KeepBurning(uintptr_t base, const Settings& s, uint64_t now) {
     if (!jin) return;
     const uintptr_t katana = FindKatana(base, jin);
     if (katana != g_bladeOn) {
-        // Another katana (or none): the blade's kept effects belong to the old one.
+        // Another katana (or none): the blade's effects belong to the old one.
         for (int i = 0; i < g_slotCount; ++i) {
-            if (g_slots[i].blade && g_slots[i].kept) {
+            if (g_slots[i].kept) {
                 Let(base, g_slots[i].kept, true, s.fade);
                 g_slots[i].kept = 0;
+            }
+        }
+        for (int i = 0; i < g_psysCount; ++i) {
+            if (g_psys[i].blade && g_psys[i].object) {
+                LetPsys(base, g_psys[i].object, true);
+                g_psys[i].object = 0;
             }
         }
         if (g_bladeOn || katana) {
@@ -561,17 +695,54 @@ void KeepBurning(uintptr_t base, const Settings& s, uint64_t now) {
         }
         g_bladeOn = katana;
     }
+    // The particle systems: started on their entity (no joint: the psys's own placement) and
+    // kept to the end of the burn; started again only when its entity changed (another katana).
+    // Whether a one-shot ends by itself is logged a second in (its running system, +0x150).
+    for (int i = 0; i < g_psysCount; ++i) {
+        PsysSlot& slot = g_psys[i];
+        const uintptr_t entity = slot.blade ? katana : jin;
+        if (slot.object && slot.on != entity) {
+            LetPsys(base, slot.object, true);
+            slot.object = 0;
+            slot.done = false;
+        }
+        if (slot.object && !slot.checked && now >= slot.last + 1000) {
+            slot.checked = true;
+            Log("%s: effect: %s psys %016llX a second in: %s", kName, slot.blade ? "blade" : "aura",
+                static_cast<unsigned long long>(slot.hash),
+                PsysRuns(slot.object) ? "still running (a loop, or a long one)" : "over (a one-shot: it is not started again)");
+        }
+        if (slot.object || slot.done || !entity || !Due(now, slot.last, s.everyMs)) continue;
+        const char* where = "";
+        const uintptr_t res = FindPsys(jin, katana, slot.hash, &where);
+        slot.last = now ? now : 1;
+        bool kept = false;
+        const uintptr_t object = res ? CallPsys(base, res, entity, &kept) : 0;
+        if (!slot.told) {
+            slot.told = true;
+            Log("%s: effect: %s psys %016llX (%s) %s on %llX%s", kName, slot.blade ? "blade" : "aura",
+                static_cast<unsigned long long>(slot.hash), slot.name ? slot.name : "no name known",
+                object ? "STARTED" : res ? "NOT started (no instance, or an exception)" : "gone from the tables",
+                static_cast<unsigned long long>(entity),
+                !object ? "" : kept ? " (kept: stopped at the end)" : " (not counted by its kind: left to end by itself)");
+        }
+        if (object && kept) {
+            slot.object = object;
+            slot.on = entity;
+        } else if (object) {
+            slot.done = true;  // not counted by its kind: never started again (no pile of loops)
+        }
+    }
+    // The sounds (`sound <hex>`) on the katana's origin.
     for (int i = 0; i < g_slotCount; ++i) {
         Slot& slot = g_slots[i];
-        if (slot.kept) continue;
-        const uintptr_t entity = slot.blade ? katana : jin;
-        if (!entity || !Due(now, slot.last, s.everyMs)) continue;
+        if (slot.kept || !katana || !Due(now, slot.last, s.everyMs)) continue;
         alignas(16) float offset[4];
         std::memcpy(offset, slot.offset, sizeof(offset));
         // A joint index on the katana object crashed the game (bout 230, 12:16:05: "blade joint
         // 637", Jin's hand joint, read past the katana's own few joints). The katana's effects
         // always go on its origin; joints are only for effects on Jin, whose rig has them.
-        if (slot.blade && slot.joint >= 0) {
+        if (slot.joint >= 0) {
             static bool said = false;
             if (!said) {
                 said = true;
@@ -580,19 +751,15 @@ void KeepBurning(uintptr_t base, const Settings& s, uint64_t now) {
             }
             slot.joint = -1;
         }
-        const uintptr_t handle = CallSpawn(base, jin, slot.id, entity, slot.joint, offset);
+        const uintptr_t handle = CallSpawn(base, jin, slot.id, katana, slot.joint, offset);
         slot.last = now ? now : 1;
         const bool loops = handle && Loops(handle);
         if (!slot.told) {
             slot.told = true;
-            if (slot.tell) {
-                Log("%s: effect: %s %016llX (%s) %s on %llX joint %d, %.0f cm along%s", kName,
-                    slot.blade ? "blade" : "aura", static_cast<unsigned long long>(slot.id),
-                    ListedName(slot.id), handle ? "spawned" : "NOT spawned (no handle or an exception)",
-                    static_cast<unsigned long long>(entity), slot.joint, slot.offset[2],
-                    !handle ? "" : loops ? ": it loops, kept to the end" : ": a one-shot, spawned again "
-                                                                          "while it burns");
-            }
+            Log("%s: sound %016llX %s on the katana %llX%s", kName, static_cast<unsigned long long>(slot.id),
+                handle ? "played" : "NOT played (no handle or an exception)",
+                static_cast<unsigned long long>(katana),
+                !handle ? "" : loops ? ": it loops, kept to the end" : ": a one-shot, again while it burns");
         }
         if (!handle) continue;
         if (loops) {
@@ -603,9 +770,11 @@ void KeepBurning(uintptr_t base, const Settings& s, uint64_t now) {
     }
 }
 
-// The probe (chi_homura.txt `probe`, read only): each new effect spawned on Jin, his things, by
-// him or near him, logged once.
+// The probe (chi_homura.txt `probe`, read only): each new sound the game plays on Jin, his
+// things, by him or near him, and each particle system it instances under Jin or one of his
+// things (the katana: Way of the Flame's fire), logged once.
 safetyhook::MidHook g_probeHook;
+safetyhook::MidHook g_psysProbeHook;
 std::atomic<bool> g_probeOn{false};
 std::atomic<float> g_probeRadius{kProbeRadiusDefault};
 std::atomic<int> g_probeLines{0};
@@ -662,7 +831,7 @@ void OnSpawn(safetyhook::Context& ctx) {
     TagText(tagSlot, tag, sizeof(tag));
     uintptr_t returnTo = 0;
     ReadValue(ctx.rsp, &returnTo);
-    Log("%s: probe: effect %016llX %s: entity %llX (vt +0x%llX), joint %d, %s (%.0f, %.0f, %.0f)%s, "
+    Log("%s: probe: sound %016llX %s: entity %llX (vt +0x%llX), joint %d, %s (%.0f, %.0f, %.0f)%s, "
         "owner %llX%s, tag \"%s\", from +0x%llX",
         kName, static_cast<unsigned long long>(effect), SeenName(seen),
         static_cast<unsigned long long>(entity),
@@ -673,19 +842,71 @@ void OnSpawn(safetyhook::Context& ctx) {
         static_cast<unsigned long long>(returnTo > base ? returnTo - base : 0));
 }
 
+// The name hash of `res` in `table` (a reverse search of its rows), or 0. Read only.
+uint64_t HashOfRes(uintptr_t table, uintptr_t res) {
+    uintptr_t rows = 0;
+    int32_t count = 0;
+    if (!TableRows(table, &rows, &count)) return 0;
+    for (int32_t i = 0; i < count; ++i) {
+        uint64_t row[2] = {};
+        if (!Read(rows + static_cast<uintptr_t>(i) * 16, row, sizeof(row))) return 0;
+        if (static_cast<uintptr_t>(row[1]) == res) return row[0];
+    }
+    return 0;
+}
+
+// Instance(resource, scene, parent, flag) at its start: a psys (kind 0x3C8) under Jin or one of
+// his things, logged once a resource, with its name hash when a table holds it.
+void OnInstance(safetyhook::Context& ctx) {
+    if (!g_probeOn.load(std::memory_order_relaxed)) return;
+    const uintptr_t base = g_base.load(std::memory_order_relaxed);
+    const uintptr_t res = ctx.rcx, parent = ctx.r8;
+    int32_t kind = 0;
+    if (!base || !res || !parent || !ReadValue(res + kResKind, &kind) || !fxcat::IsPsys(kind)) return;
+    const uintptr_t jin = Jin(base);
+    if (!jin) return;
+    uintptr_t up = 0;
+    const bool onJin = parent == jin;
+    const bool jins = !onJin && ((ReadValue(parent + kParent, &up) && up == jin) ||
+                                 OwnerOfWeapon(base, parent) == jin);
+    if (!onJin && !jins) return;
+    {
+        std::lock_guard lock(g_probeLock);
+        if (!g_probeSeen.First(static_cast<uint64_t>(res), onJin ? Seen::OnJin : Seen::OnJinsThing)) return;
+    }
+    if (g_probeLines.fetch_add(1, std::memory_order_relaxed) >= kMostProbeLines) return;
+    uint64_t hash = HashOfRes(PrefabTable(parent), res);
+    const char* table = hash ? "its parent's table" : "";
+    if (!hash && (hash = HashOfRes(PrefabTable(jin), res)) != 0) table = "Jin's table";
+    uintptr_t returnTo = 0;
+    ReadValue(ctx.rsp, &returnTo);
+    Log("%s: probe: PSYS %llX %s: parent %llX (vt +0x%llX), name hash %016llX (%s)%s%s, from +0x%llX",
+        kName, static_cast<unsigned long long>(res), onJin ? "ON JIN" : "on one of Jin's things (the katana?)",
+        static_cast<unsigned long long>(parent), static_cast<unsigned long long>(VtableRva(base, parent)),
+        static_cast<unsigned long long>(hash), hash ? RowName(hash) : "in no table read",
+        hash ? " in " : "", table, static_cast<unsigned long long>(returnTo > base ? returnTo - base : 0));
+}
+
 void SetProbe(bool on, float radius) {
     g_probeRadius.store(radius, std::memory_order_relaxed);
     const uintptr_t base = g_base.load(std::memory_order_relaxed);
     if (on && !g_probeHook && base && g_ready.load() == 1) {
         g_probeHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kSpawn.offset), &OnSpawn);
-        Log("%s: probe: the game's particle spawn (+0x%llX) %s", kName,
+        Log("%s: probe: the game's audio events (+0x%llX) %s", kName,
             static_cast<unsigned long long>(kSpawn.offset),
-            g_probeHook ? "watched: each new effect on Jin, his things or near him is logged once"
-                        : "NOT hooked (no probe)");
+            g_probeHook ? "watched: each new sound on Jin, his things or near him is logged once"
+                        : "NOT hooked (no sound probe)");
+    }
+    if (on && !g_psysProbeHook && base && g_psysReady.load() == 1 && Same(base, kInstance)) {
+        g_psysProbeHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kInstance.offset), &OnInstance);
+        Log("%s: probe: the game's instancing (+0x%llX) %s", kName,
+            static_cast<unsigned long long>(kInstance.offset),
+            g_psysProbeHook ? "watched: each particle system put on Jin or his things is logged once"
+                            : "NOT hooked (no psys probe)");
     }
     if (on != g_probeOn.exchange(on, std::memory_order_relaxed)) {
-        if (on && !g_probeHook) {
-            Log("%s: probe asked, but the particle spawn is not found: nothing to watch", kName);
+        if (on && !g_probeHook && !g_psysProbeHook) {
+            Log("%s: probe asked, but neither the audio events nor the instancing is found: nothing to watch", kName);
         } else if (!on) {
             Log("%s: probe off", kName);
         }
@@ -709,14 +930,25 @@ void Install(uintptr_t base) {
                lookup = Same(base, kLookup);
     const bool ready = spawn && stop && release && lookup;
     g_ready.store(ready ? 1 : 0);
-    Log("%s: the game's particle code %s (spawn +0x%llX %s, stop +0x%llX %s, release +0x%llX %s, "
-        "library lookup +0x%llX %s)",
-        kName, ready ? "found: the blade's, the aura's and the drain's effects can be played"
-                     : "NOT found (another build?): no effects, the drain still heals",
+    Log("%s: the game's audio events %s (play +0x%llX %s, stop +0x%llX %s, release +0x%llX %s, "
+        "bank lookup +0x%llX %s)",
+        kName, ready ? "found: `sound <hex>` and the drain's sound can be played"
+                     : "NOT found (another build?): no sounds",
         static_cast<unsigned long long>(kSpawn.offset), spawn ? "found" : "NOT found",
         static_cast<unsigned long long>(kStop.offset), stop ? "found" : "NOT found",
         static_cast<unsigned long long>(kRelease.offset), release ? "found" : "NOT found",
         static_cast<unsigned long long>(kLookup.offset), lookup ? "found" : "NOT found");
+    const bool trigger = Same(base, kPsysTrigger), kind = Same(base, kPsysKindCheck),
+               pstop = Same(base, kPsysStop);
+    const bool psys = trigger && kind && pstop && release;
+    g_psysReady.store(psys ? 1 : 0);
+    Log("%s: the game's particle systems %s (trigger +0x%llX %s, kind 0x%X check +0x%llX %s, stop "
+        "+0x%llX %s)",
+        kName, psys ? "found: the blade's and the aura's fire can be started"
+                    : "NOT found (another build?): no particle systems, the drain still heals",
+        static_cast<unsigned long long>(kPsysTrigger.offset), trigger ? "found" : "NOT found",
+        fxcat::kPsysKind, static_cast<unsigned long long>(kPsysKindCheck.offset), kind ? "found" : "NOT found",
+        static_cast<unsigned long long>(kPsysStop.offset), pstop ? "found" : "NOT found");
     Settings s = Current();
     SetProbe(s.probe, s.probeRadius);
 }
@@ -724,6 +956,7 @@ void Install(uintptr_t base) {
 void Remove() {
     g_probeOn.store(false);
     g_probeHook = {};
+    g_psysProbeHook = {};
     g_active.store(false);
     g_ask.store(2);
 }
@@ -739,6 +972,7 @@ void SetSettings(bool exists, const std::string& text) {
     g_on.store(s.on, std::memory_order_relaxed);
     g_cycleOn.store(s.cycle, std::memory_order_relaxed);
     if (s.list && !was.list) g_listAsk.store(true, std::memory_order_relaxed);
+    if (s.listSounds && !was.listSounds) g_listSoundsAsk.store(true, std::memory_order_relaxed);
     SetProbe(s.probe, s.probeRadius);
     static bool told = false;
     const bool changed = was.on != s.on || was.timeMs != s.timeMs || was.steal != s.steal ||
@@ -746,19 +980,27 @@ void SetSettings(bool exists, const std::string& text) {
                          was.blade.count != s.blade.count || was.aura.count != s.aura.count ||
                          was.drain != s.drain || was.sheatheEnds != s.sheatheEnds ||
                          was.bladePoints != s.bladePoints || was.everyMs != s.everyMs ||
-                         was.list != s.list || was.cycle != s.cycle || was.cycleFrom != s.cycleFrom;
+                         was.list != s.list || was.cycle != s.cycle || was.cycleFrom != s.cycleFrom ||
+                         was.bladeFx != s.bladeFx || was.auraFx != s.auraFx ||
+                         was.drainFx != s.drainFx || was.sounds.count != s.sounds.count ||
+                         was.listSounds != s.listSounds;
     if (!told || changed) {
         told = true;
         Log("%s: chi_homura.txt %s: %s; the left grip on the scabbard, the right on the hilt, then "
             "a tap of the right stick click: %.1f s (%s), %.0f%% of each hit's damage back to Jin, "
-            "cooldown %.1f s, %.1f Resolve; blade effect(s) %d at %d point(s) %.0f-%.0f cm, aura "
-            "effect(s) %d, drain %016llX, one-shots again every %.2f s%s%s%s",
+            "cooldown %.1f s, %.1f Resolve; blade %s%s, aura %s%s, drain psys %s, %d sound(s) on the "
+            "katana, drain sound %016llX, again every %.2f s%s%s%s%s",
             kName, exists ? "there" : "not there (on by default)", s.on ? "ON" : "off",
             s.timeMs / 1000.0, s.sheatheEnds ? "or until sheathed after a draw" : "sheathing does not end it",
-            s.steal * 100.0f, s.cooldownMs / 1000.0, s.cost, s.blade.count, s.bladePoints,
-            s.bladeFrom, s.bladeTo, s.aura.count, static_cast<unsigned long long>(s.drain),
-            s.everyMs / 1000.0, s.probe ? "; PROBE on" : "", s.list ? "; LIST" : "",
-            s.cycle ? "; CYCLE (each R3 tap while it burns: the next effect on the blade)" : "");
+            s.steal * 100.0f, s.cooldownMs / 1000.0, s.cost,
+            fxcat::At(s.bladeFx) ? fxcat::At(s.bladeFx)->word : "off",
+            s.blade.count ? " (overridden by `effect`)" : "",
+            fxcat::At(s.auraFx) ? fxcat::At(s.auraFx)->word : "off",
+            s.aura.count ? " (overridden by `aura <hex>`)" : "",
+            fxcat::At(s.drainFx) ? fxcat::At(s.drainFx)->word : "none", s.sounds.count,
+            static_cast<unsigned long long>(s.drain), s.everyMs / 1000.0, s.probe ? "; PROBE on" : "",
+            s.list ? "; LIST" : "", s.listSounds ? "; LIST SOUNDS" : "",
+            s.cycle ? "; CYCLE (each R3 tap while it burns: the next particle system on the blade)" : "");
     }
 }
 
@@ -912,7 +1154,9 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
 void GameTick() {
     const uintptr_t base = g_base.load(std::memory_order_relaxed);
     if (!base) return;
-    const bool effects = g_ready.load(std::memory_order_relaxed) == 1;
+    const bool sounds = g_ready.load(std::memory_order_relaxed) == 1;
+    const bool psys = g_psysReady.load(std::memory_order_relaxed) == 1;
+    const bool effects = sounds || psys;
     const uint64_t now = GetTickCount64();
     const int ask = g_ask.exchange(0, std::memory_order_relaxed);
     const Settings s = Current();
@@ -937,13 +1181,16 @@ void GameTick() {
     }
     if (ask == 1 && effects && g_active.load(std::memory_order_relaxed)) Begin(base, s);
     const int cycles = g_cycleAsk.exchange(0, std::memory_order_relaxed);
-    if (cycles > 0 && g_burning && effects && s.cycle) CycleOn(base, s, cycles);
-    // `list`: asked at any time, kept until the library can be read (not loaded in the menus).
-    if (g_listAsk.load(std::memory_order_relaxed) && effects && ReadLibrary(base)) {
+    if (cycles > 0 && g_burning && psys && s.cycle) CycleOn(base, cycles);
+    // `list`: asked at any time, kept until Jin is there (not in the menus).
+    if (g_listAsk.load(std::memory_order_relaxed) && Jin(base)) {
         g_listAsk.store(false, std::memory_order_relaxed);
-        g_listLogged = false;
-        LogLibrary("`list`");
+        const uintptr_t jin = Jin(base);
+        ReadRows(jin, FindKatana(base, jin));
+        g_rowsLogged = false;
+        LogRows("`list`");
     }
+    if (g_listSoundsAsk.exchange(false, std::memory_order_relaxed)) LogSounds(base);
     if (g_burning && effects) KeepBurning(base, s, now);
     // The drains' effects.
     DrainAt waiting[kMostQueued];
@@ -954,13 +1201,46 @@ void GameTick() {
         std::memcpy(waiting, g_queue, sizeof(DrainAt) * static_cast<size_t>(n));
         g_queued = 0;
     }
-    if (n && effects && s.drain && g_drainUse && InLoadedLibrary(base, g_drainUse)) {
+    if (n && sounds && s.drain && g_drainUse && InLoadedLibrary(base, g_drainUse)) {
         const uintptr_t jin = Jin(base);
         for (int i = 0; i < n && jin; ++i) {
             alignas(16) float at[4];
             std::memcpy(at, waiting[i].at, sizeof(at));
             const uintptr_t handle = CallSpawn(base, jin, g_drainUse, 0, -1, at);
             if (handle) Let(base, handle, Loops(handle), 0.0f);  // a looping one ends at once
+        }
+    }
+    // The drain's particle system (`drain <word>`) on each drained person still standing there:
+    // one of his own table's, else Jin's; stopped kDrainFxMs after it began.
+    if (psys && g_drainKeptCount) StopDrainFx(base, now, false);
+    if (n && psys && g_drainFx) {
+        const uintptr_t jin = Jin(base);
+        uint64_t hashes[fxcat::kMostNames];
+        const int count = fxcat::Hashes(*g_drainFx, hashes, fxcat::kMostNames);
+        for (int i = 0; i < n && jin; ++i) {
+            const uintptr_t target = waiting[i].target;
+            if (!target || VtableRva(base, target) != kPersonVtable) continue;
+            uintptr_t res = 0;
+            for (int k = 0; k < count && !res; ++k) {
+                res = PsysIn(PrefabTable(target), hashes[k]);
+                if (!res) res = PsysIn(PrefabTable(jin), hashes[k]);
+            }
+            static bool told = false;
+            bool kept = false;
+            const uintptr_t object = res ? CallPsys(base, res, target, &kept) : 0;
+            if (object && kept) {
+                if (g_drainKeptCount < kMostDrainFx) {
+                    g_drainKept[g_drainKeptCount++] = DrainFx{object, now + kDrainFxMs};
+                } else {
+                    LetPsys(base, object, true);  // no room: stopped at once
+                }
+            }
+            if (!told) {
+                told = true;
+                Log("%s: effect: drain `%s` %s on %llX", kName, g_drainFx->word,
+                    object ? "STARTED" : res ? "NOT started" : "NOT in his or Jin's prefab table",
+                    static_cast<unsigned long long>(target));
+            }
         }
     }
 }
@@ -990,7 +1270,7 @@ void OnDamage(uintptr_t target, uintptr_t hit) {
     {
         std::lock_guard lock(g_lock);
         steal = g_settings.steal;
-        drain = g_settings.drain;
+        drain = g_settings.drain || g_settings.drainFx >= 0 ? 1 : 0;  // a sound or a psys to show
     }
     float jinHealth = 0.0f, most = 0.0f;
     if (!ReadValue(jin + kHealth, &jinHealth) || !ReadValue(jin + kMostHealth, &most)) return;
@@ -1016,6 +1296,7 @@ void OnDamage(uintptr_t target, uintptr_t hit) {
             d.at[1] = feet[1];
             d.at[2] = feet[2] + kDrainUp;
             d.at[3] = 1.0f;
+            d.target = target;
         }
     }
 }

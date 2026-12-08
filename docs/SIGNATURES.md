@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**310 of 331** offsets have a unique pattern.
+**319 of 340** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -251,6 +251,11 @@ globals, tables and vtables).
 | SequenceFinish | `+0xA22CC0` | Direct | `4C 8B DC 55 41 56 41 57 49 8D 6B B8` | 0 | (resource, mask, seq): follows the states from the first segment | `src/game/EnemyReactionGame.cpp` |
 | SegmentAppendTiming | `+0xA23290` | Direct | `4D 8D 6E 04 F3 45 0F 11 86 88 00 00 00` | 4 | the game appending a segment: its fields are checked byte for byte | `src/game/EnemyReactionGame.cpp` |
 | DefaultTiming | `+0x34EF600` | RIP (9 uses) | `48 8D 35 ?? ?? ?? ?? 4C 89 44 24 40` | 0 | a segment's timing entry when the resource has no table | `src/game/EnemyReactionGame.cpp` |
+| ActionSetFlag | `+0x9EE7F0` | Direct | `48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 20 48 8B E9 0F B6 DA` | 0 | (action, flag): before the launch, as the force-animation skill does | `src/game/SeamlessArrivalGame.cpp` |
+| ActionStop | `+0x849E30` | Direct | `48 8B C4 55 56 48 8D A8 28 FE FF FF` | 0 | (action): the game's stop (the arrival's cap) | `src/game/SeamlessArrivalGame.cpp` |
+| ForceAnimationStart | `+0x88AF03` | Direct | `4C 8B CE 4C 8B 47 60 BA E9 03 00 00` | 0 | the force-animation skill's start: StartActionByHash(owner, 0x3E9, key, table), flag, launch | `src/game/SeamlessArrivalGame.cpp` |
+| HeroActionTableRead | `+0x8FAFC1` | Direct | `48 8B 45 28 48 89 9C 24 38 01 00 00` | 0 | the hero controller reading his action table: *[[person+0x28]+0x30] | `src/game/SeamlessArrivalGame.cpp` |
+| ForceAnimationEnter | `+0x8F8FA1` | Direct | `41 8B 5E 20 8B CB E8 ?? ?? ?? ?? 3D 18 02 00 00` | 0 | SetControllerMode, mode 9: params +0 action, +8 key, +0x10 flag, +0x14 float, +0x18 table, +0x20 skill class | `src/game/SeamlessArrivalGame.cpp` |
 | FindComponent | `+0x88BF90` | Direct | `48 89 5C 24 08 57 48 83 EC 20 48 8B 59 50 8B FA` | 0 | a component by its class (list = [person + 0x9C0]; 0x21D the AI movement controller) | `src/game/EnemyDodge.cpp` |
 | MovementOfKind | `+0xB59050` | Direct | `48 89 5C 24 08 57 48 83 EC 20 48 8B F9 8B DA 48 8B 49 38` | 0 | the controller's movement of a kind (7 the dodge), or 0 | `src/game/EnemyDodge.cpp` |
 | MovementRequest | `+0xB5A320` | Direct | `48 89 5C 24 10 57 48 83 EC 20 48 89 91 60 01 00 00` | 0 | asks the controller for a movement (1: build its actions, do not start them); hooked: the hold | `src/game/EnemyDodge.cpp` |
@@ -353,6 +358,10 @@ globals, tables and vtables).
 | ParticleHandleRelease | `+0x7E0560` | Direct | `48 85 C9 74 ?? 48 8B 01 BA 01 00 00 00 48 FF 60 10` | 0 | a particle handle's destructor once its count (+8) is 0 | `src/game/ChiHomuraGame.cpp` |
 | ParticleLookup | `+0x5B54E0` | Direct | `48 89 5C 24 18 55 56 57 48 83 EC 20 4C 8B 1D ?? ?? ?? ??` | 0 | the library's binary search by 64-bit effect ID | `src/game/ChiHomuraGame.cpp` |
 | ParticleLibrary | `+0x20B6818` | RIP (17 uses) | `4C 8B 1D ?? ?? ?? ?? 48 8B E9 4D 85 DB` | 0 | the effect library: [+0x28] +0x50 entries (16 bytes, ID first), +0x58 count | `src/game/ChiHomuraGame.cpp` |
+| PsysTrigger | `+0x747E30` | Direct | `48 89 5C 24 08 57 48 83 EC 20 4C 8B C2` | 0 | TriggerPsys(psys, entity): a particle system instanced on an entity (TRIGGER_PSYS's core) | `src/game/ChiHomuraGame.cpp` |
+| PsysKindCheck | `+0x58DA86` | Direct | `8B 50 10 81 C2 38 FC FF FF 75 ?? 48 8B D3` | 0 | TRIGGER_PSYS's search: a resource of kind 0x3C8 is a particle system | `src/game/ChiHomuraGame.cpp` |
+| PsysStop | `+0x74DC30` | Direct | `48 89 5C 24 18 55 57 41 56 48 83 EC 40 48 8B 01` | 0 | StopPsys(psys, mode, fade): ends a particle system instance | `src/game/ChiHomuraGame.cpp` |
+| Instance | `+0x8488A0` | Direct | `48 89 5C 24 18 55 56 57 48 81 EC C0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 B0 00 00 00 48 8B F9` | 0 | Instance(resource, scene, parent, flag): every prefab child, the psys probe's hook | `src/game/ChiHomuraGame.cpp` |
 | ParticleTriggerAt | `+0x5B5C70` | Direct | `48 89 5C 24 08 57 48 83 EC 50 4C 89 4C 24 30` | 0 | TriggerAt(owner, tag, effect, worldPos): a one-shot at a place (Mushin's breath) | `src/game/MushinWind.h` |
 | DamageFunction | `+0x694180` | Direct | `40 55 53 56 57 41 55 41 56 48 8D 6C 24 A8` | 0 | the damage function of people and Jin (target, hit): Chi-Homura's drain reads it | `src/game/HitLog.cpp` |
 
