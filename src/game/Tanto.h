@@ -77,7 +77,7 @@ inline constexpr float kNeckAbove = 150.0f;  // cm over an enemy's feet (Damage.
 //   pull <x>      how fast it (and its sheath) comes to the hand, of the katana's force pull's
 //                 speed (force_pull_speed.txt): 0.5 to 3; 1.5, a lighter thing comes faster
 //   nopull        no force pull: taken from the ground within 45 cm only (as since bout 163)
-//   aim <deg>     beyond 45 cm the hand's fingers point within this of it (10 to 90; 40)
+//   aim <deg>     beyond 45 cm the hand points within this of it (10 to 90; 45)
 //   sheathdrop <cm> its sheath let go further than this from its place on the belt falls (0 to
 //                 100; 35, the katana's scabbard's). 0: never, held within 45 cm (bout 169)
 enum class Button { Y, X, RightTrigger };
@@ -89,7 +89,7 @@ inline constexpr float kCrouchDefault = 20.0f;
 inline constexpr float kGripDefault = 2.5f;    // cm toward the guard (bout 156)
 inline constexpr float kWeightDefault = 0.35f;  // of the katana's: a short, light blade
 inline constexpr float kPullDefault = 1.5f;     // of the katana's force pull's speed
-inline constexpr float kAimDefault = 40.0f;     // degrees
+inline constexpr float kAimDefault = 45.0f;     // degrees: the katana's (ForcePull.h; bout 232)
 inline constexpr float kSheathDropDefault = 35.0f;  // cm: NativeDraw.h kHip
 
 struct Config {
@@ -441,7 +441,7 @@ inline bool KatanaMayBeTaken(State tanto) {
 enum class Loose { None = -1, Katana = 0, Scabbard = 1, Tanto = 2, Sheath = 3 };
 inline constexpr int kLooseKinds = 4;
 inline constexpr float kPullNear = 45.0f;   // cm: nativedrop::kReach
-inline constexpr float kPullFar = 200.0f;   // cm: nativedrop::kPullReach
+inline constexpr float kPullFar = 250.0f;   // cm: nativedrop::kPullReach
 inline constexpr float kAimTie = 0.02f;     // of the cosine: a tie
 
 inline const char* LooseName(Loose l) {
@@ -546,6 +546,14 @@ inline float PullSeconds(float distance, float katanaSpeed, float pull) {
                         (std::isfinite(pull) && pull > 0.0f ? pull : kPullDefault);
     const float d = std::isfinite(distance) ? std::fmax(68.0f, std::fmin(170.0f, distance)) : 68.0f;
     return d / speed;
+}
+
+// The "shown ... from where the mod put it" line (CameraProbe.cpp PoseTanto): on a change of
+// state, when it is shown `gap` cm or more off (at most once a second), or every 30 s.
+inline constexpr float kShownGapSaid = 1.0f;  // cm
+inline bool ShownLineDue(bool stateChanged, float gap, uint64_t sinceMs) {
+    return stateChanged || (std::isfinite(gap) && gap >= kShownGapSaid && sinceMs >= 1000) ||
+           sinceMs >= 30000;
 }
 
 inline const char* StateName(State s) {

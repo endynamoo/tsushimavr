@@ -2310,6 +2310,19 @@ set_target_properties(force_pull_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Weapon system: the force pull as every weapon class calls it (ForcePull.h PullSpec), either
+# hand, whatever the other holds, lying, stuck or thrown; the aim at any roll; where a dropped
+# tanto is measured from (bout 232). Run:
+#   build/bin/pull_matrix_selftest.exe
+add_executable(pull_matrix_selftest tests/pull_matrix_selftest.cpp)
+target_include_directories(pull_matrix_selftest PRIVATE src)
+target_compile_options(pull_matrix_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(pull_matrix_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Weapon system: no sheathing in a block or a parry (SheatheGuard.h, Tanto.h; docs/WEAPON-SYSTEM.md). Run:
 #   build/bin/sheathe_guard_selftest.exe
 add_executable(sheathe_guard_selftest tests/sheathe_guard_selftest.cpp)

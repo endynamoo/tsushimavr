@@ -44,8 +44,8 @@ namespace tsv::weapon {
 
 inline constexpr float kTouch = 20.0f;       // cm: at the hand
 inline constexpr float kNear = 45.0f;        // cm: the old pick-up reach (nativedrop::kReach)
-inline constexpr float kNearAimDeg = 60.0f;  // the least cone within kNear
-inline constexpr float kReachDefault = 200.0f;  // cm (nativedrop::kPullReach)
+inline constexpr float kNearAimDeg = 70.0f;  // the least cone within kNear (bout 232: 60 was tight)
+inline constexpr float kReachDefault = 250.0f;  // cm (nativedrop::kPullReach; bout 232: 211 cm missed)
 inline constexpr float kAimDefaultDeg = 45.0f;
 inline constexpr float kDegPerCm = 0.05f;
 inline constexpr float kTie = 0.5f;          // of the score
@@ -59,6 +59,16 @@ inline constexpr float kAtBodyAimDeg = 20.0f;  // a clear point beats the handle
 inline constexpr float kSnapLeast = 0.05f;  // s
 inline constexpr float kSnapMost = 0.08f;   // s
 inline constexpr float kCatchAhead = 5.0f;  // cm: a toss this much beyond the catch reach
+// The press (bout 232, 12:56:22-27: "ready ... 40 deg off", then the press itself 42 to 50 deg
+// off): squeezing the grip turns the controller a little. A thing this hand's pull claimed
+// within kPressGraceMs before the press keeps a cone kPressGraceDeg wider for it.
+inline constexpr uint64_t kPressGraceMs = 300;
+inline constexpr float kPressGraceDeg = 10.0f;
+// A holster take (the katana's scabbard or the tanto's sheath at his hip) yields to a pull
+// claim on a loose weapon unless the hand is this near its grip spot (bout 232, 12:58:53-58:
+// pointing the left hand down at the katana took the scabbard instead, and refused the pull as
+// "the hand is busy").
+inline constexpr float kOnGripSpot = 6.0f;  // cm
 
 // Why a thing is not what a grip pulls.
 enum class Why : uint8_t {
@@ -113,7 +123,146 @@ struct PullItem {
     float aim = -2.0f;      // cosine from the fingers' way to it; below -1: not known
     float reach = kReachDefault;
     float aimDeg = kAimDefaultDeg;
+    float nearAimDeg = kNearAimDeg;  // the least cone within kNear
+    bool recent = false;  // this hand claimed it a moment ago (kPressGraceMs): the press's grace
 };
+
+// --- Each weapon class's pull: its data, one rule (Judge) for all --------------------------
+// The owner, bout 232: "There will be other situations like that, so clearly identify the
+// break and add that case to each class of weapon ... decouple it, so each weapon class can
+// call it." A class gives only its numbers; what a hand may hold, whether it is busy, the aim,
+// the cone, the reach, the grace and the order are the same code for all of them.
+struct PullSpec {
+    const char* name = "";
+    float aimDeg = kAimDefaultDeg;
+    float nearAimDeg = kNearAimDeg;
+    float reach = kReachDefault;
+    bool pull = true;  // beyond kNear (tanto.txt nopull: false)
+};
+
+// The classes. One cone for all (bout 232: the tanto's 40 against the katana's 45 refused
+// presses 42 to 50 degrees off); a config may still set the tanto's (tanto.txt `aim`).
+inline PullSpec KatanaPull() { return PullSpec{"the katana"}; }
+inline PullSpec ScabbardPull() { return PullSpec{"the katana's scabbard"}; }
+inline PullSpec TantoPull(float aimDeg = kAimDefaultDeg, bool pull = true) {
+    PullSpec s{"the tanto"};
+    s.aimDeg = aimDeg;
+    s.pull = pull;
+    return s;
+}
+inline PullSpec SheathPull(float aimDeg = kAimDefaultDeg, bool pull = true) {
+    PullSpec s{"the tanto's sheath"};
+    s.aimDeg = aimDeg;
+    s.pull = pull;
+    return s;
+}
+inline PullSpec ForeignWeaponPull() { return PullSpec{"an enemy weapon"}; }
+// A hand weapon worn on the hand (HandWeapon.h: iron claws, a gauntlet): the same pull, when
+// one can lie loose.
+inline PullSpec HandWeaponPull() { return PullSpec{"a hand weapon"}; }
+
+// Where one loose thing is, as one hand sees it.
+struct PullSeen {
+    bool loose = false;
+    bool held = false;
+    bool handMay = true;
+    bool stuck = false;
+    bool recent = false;
+    float cooldown = 0.0f;
+    float distance = 1.0e9f;
+    float aim = -2.0f;
+};
+
+inline PullItem MakeItem(const PullSpec& spec, const PullSeen& seen) {
+    PullItem p;
+    p.name = spec.name;
+    p.loose = seen.loose;
+    p.held = seen.held;
+    p.handMay = seen.handMay;
+    p.pull = spec.pull;
+    p.stuck = seen.stuck;
+    p.cooldown = seen.cooldown;
+    p.distance = seen.distance;
+    p.aim = seen.aim;
+    p.reach = spec.reach;
+    p.aimDeg = spec.aimDeg;
+    p.nearAimDeg = spec.nearAimDeg;
+    p.recent = seen.recent;
+    return p;
+}
+
+// What THIS hand holds (never the other hand's: bout 232, the left pull with the katana in the
+// right hand). Any of them makes the hand busy: it pulls nothing.
+struct HandHolds {
+    bool untracked = false;
+    bool weapon = false;    // a blade: the katana, the tanto, an enemy's
+    bool holster = false;   // the katana's scabbard or the tanto's sheath
+    bool gadget = false;
+    bool bow = false;
+    bool fakeGrip = false;  // the second, posed grip on a weapon in the other hand (TwoHand.h)
+    bool onHilt = false;    // the left hand on the katana's hilt in its scabbard
+    bool riding = false;
+};
+
+inline bool Busy(const HandHolds& h) {
+    return h.untracked || h.weapon || h.holster || h.gadget || h.bow || h.fakeGrip || h.onHilt ||
+           h.riding;
+}
+
+// Each hand's claim a moment ago, for the press's grace.
+struct PullMemory {
+    int target = -1;
+    uint64_t at = 0;
+    void Note(int claim, uint64_t nowMs) {
+        if (claim >= 0) {
+            target = claim;
+            at = nowMs;
+        }
+    }
+    bool Recent(int i, uint64_t nowMs) const {
+        return i >= 0 && i == target && at != 0 && nowMs >= at && nowMs - at <= kPressGraceMs;
+    }
+};
+
+// Whether a holster take at his hip (the katana's scabbard, the tanto's sheath) yields to this
+// hand's pull: its claim is a loose weapon and the hand is not on the holster's grip spot
+// (`toGripSpot` cm; below 0 not known).
+inline bool HolsterYields(bool claimIsLooseWeapon, float toGripSpot) {
+    return claimIsLooseWeapon && !(toGripSpot >= 0.0f && toGripSpot <= kOnGripSpot);
+}
+
+// The hand's pointing axis, for the aim (bout 232: "palm up or palm down, the force pull should
+// work"). The controller's aim pose's -Z (its pointing ray), given in the grip pose's axes
+// (`aimInGrip`, the runtime's fixed offset between the two), turned by the grip's axes now: it
+// does not move as the hand rolls about it. Without the aim pose, the fingers' way (-Y of the
+// grip), which swings round the pointing ray as the hand rolls (palm up against palm down: twice
+// the angle between them).
+inline bool PointingAxis(const float* aimInGrip, const float gx[3], const float gy[3],
+                         const float gz[3], float out[3]) {
+    float a[3] = {0.0f, -1.0f, 0.0f};
+    if (aimInGrip) {
+        const float n = std::sqrt(aimInGrip[0] * aimInGrip[0] + aimInGrip[1] * aimInGrip[1] +
+                                  aimInGrip[2] * aimInGrip[2]);
+        if (std::isfinite(n) && n > 0.5f) {
+            for (int k = 0; k < 3; ++k) {
+                a[k] = aimInGrip[k] / n;
+            }
+        }
+    }
+    float size = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        out[k] = a[0] * gx[k] + a[1] * gy[k] + a[2] * gz[k];
+        size += out[k] * out[k];
+    }
+    size = std::sqrt(size);
+    if (!std::isfinite(size) || size < 1.0e-6f) {
+        return false;
+    }
+    for (int k = 0; k < 3; ++k) {
+        out[k] /= size;
+    }
+    return true;
+}
 
 // What holds for the hand as a whole.
 struct PullGate {
@@ -169,7 +318,8 @@ inline bool CatchTakesPress(bool flying, float distance, float reach, bool handH
 inline float ConeDegrees(const PullItem& t) {
     const float cone = std::isfinite(t.aimDeg) ? std::fmax(1.0f, std::fmin(179.0f, t.aimDeg))
                                                : kAimDefaultDeg;
-    return t.distance <= kNear ? std::fmax(cone, kNearAimDeg) : cone;
+    const float nearCone = std::isfinite(t.nearAimDeg) ? std::fmin(179.0f, t.nearAimDeg) : kNearAimDeg;
+    return t.distance <= kNear ? std::fmax(cone, nearCone) : cone;
 }
 
 // Why this one thing alone could not be pulled (Why::Target when it could), and its score.
@@ -214,7 +364,7 @@ inline Why Judge(const PullItem& t, const PullGate& g, float* score) {
     if (!std::isfinite(off)) {
         return Why::AimUnknown;
     }
-    if (off > ConeDegrees(t)) {
+    if (off > ConeDegrees(t) + (t.recent ? kPressGraceDeg : 0.0f)) {
         return Why::AimWide;
     }
     *score = off + kDegPerCm * t.distance;

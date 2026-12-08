@@ -679,8 +679,8 @@ void TestForcePull() {
     r.pull = false;
     Check("pull: nopull: within 45 cm only", ChoosePull(t, r) == Loose::None);
     r.pull = true;
-    t[static_cast<int>(Loose::Tanto)] = Thing(230.0f, 0.0f, true);
-    Check("pull: further than 2 m: not", ChoosePull(t, r) == Loose::None);
+    t[static_cast<int>(Loose::Tanto)] = Thing(260.0f, 0.0f, true);
+    Check("pull: further than 2.5 m: not", ChoosePull(t, r) == Loose::None);
     // The katana's own pull: no aim needed, as before.
     LooseThing k[kLooseKinds];
     k[static_cast<int>(Loose::Katana)] = Thing(150.0f, 90.0f, false);

@@ -30,7 +30,7 @@ inline constexpr float kGravity = 981.0f;      // cm/s^2
 inline constexpr float kMostSpeed = 1200.0f;   // cm/s, so a bad sample cannot lose it
 inline constexpr float kThickness = 3.0f;      // cm above the floor when it lies there
 inline constexpr float kReach = 45.0f;         // cm from a hand to its line
-inline constexpr float kPullReach = 200.0f;    // the same for a force pull
+inline constexpr float kPullReach = 250.0f;    // the same for a force pull (ForcePull.h kReachDefault)
 inline constexpr float kPullSpeed = 290.0f;    // cm/s (twice 145, as the player asked)
 inline constexpr float kRealisticSpeed = 500.0f;  // nearly in the hand already
 
