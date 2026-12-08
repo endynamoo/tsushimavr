@@ -2463,3 +2463,15 @@ set_target_properties(rein_rope_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+
+# The free reins (ReinFree.h, 2026-12-08): auto_grab, the drape, the rope's length, grab and
+# let-go with no pop, two hands on one rein, one hand on both (header only). Run:
+#   build/bin/rein_free_selftest.exe
+add_executable(rein_free_selftest tests/rein_free_selftest.cpp)
+target_include_directories(rein_free_selftest PRIVATE src)
+target_compile_options(rein_free_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(rein_free_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)

@@ -147,6 +147,7 @@
 #include "game/Recoil.h"
 #include "game/ReinAnchor.h"
 #include "game/ReinAttachProbe.h"
+#include "game/ReinFree.h"
 #include "game/ReinRope.h"
 #include "game/ReinRopeProbe.h"
 #include "game/ReinFollow.h"
@@ -4722,6 +4723,8 @@ void LightMount(const float ends[2][3], float nearest) {
     g_mountGlowTick = now;
 }
 
+void RopeLineForReins(const float world[16], float turn, reins::Pose* pose);
+
 void MeasureReins(const float world[16], const float* joints, const float grips[2][3],
                   const bool valid[2]) {
     reins::Pose pose;
@@ -4770,6 +4773,9 @@ void MeasureReins(const float world[16], const float* joints, const float grips[
             }
             pose.rein = true;
         }
+    }
+    if (ride == 1) {
+        RopeLineForReins(world, turn, &pose);  // the free reins as drawn (ReinFree.h)
     }
     for (int side = 0; side < 2; ++side) {
         pose.other[side] = g_swordReach[side].load(std::memory_order_relaxed);
@@ -5584,9 +5590,24 @@ uintptr_t g_ropeHoldJob = 0;
 uint64_t g_ropeHoldTick = 0, g_ropeHoldLog = 0;
 LARGE_INTEGER g_ropeHoldTime{};
 int g_ropeUnwrittenJoints = 0;
+// The free reins (ReinFree.h, reins.txt's auto_grab off, the default): a rein no hand holds
+// hangs from its bit to the saddle front, and his hands are not on the reins until a grip takes
+// them. Under g_ropeMutex, but the flag.
+std::atomic<bool> g_ropeAutoGrab{false};
+reinfree::FreeRope g_ropeFree;
+float g_ropeLine[2][reinfree::kShape][3] = {};  // the free reins as they are, world cm
+int g_ropeLineCount[2] = {0, 0};
+bool g_ropeLineOk[2] = {false, false};
+uint64_t g_ropeLineTick = 0;
 
 rope::Mode RopeMode() {
     return static_cast<rope::Mode>(g_ropeMode.load(std::memory_order_relaxed));
+}
+
+// The free reins pose the rein (reins.txt with no "rope off" or "rope probe", and auto_grab
+// off): his hands are his own in the saddle, and the reins are taken only by a grip.
+bool RopeFree() {
+    return RopeMode() == rope::Mode::On && !g_ropeAutoGrab.load(std::memory_order_relaxed);
 }
 
 // The rein job, the ridden horse and his palms are watched for the probe or the rope.
@@ -5620,14 +5641,37 @@ void PollReinRope() {
     logged = true;
     g_ropeConfig = next;
     g_ropeHold.Reset();
+    g_ropeFree.Reset();
+    g_ropeLineOk[0] = g_ropeLineOk[1] = false;
+    g_ropeLineCount[0] = g_ropeLineCount[1] = 0;
+    g_ropeAutoGrab.store(next.autoGrab, std::memory_order_relaxed);
     g_ropeMode.store(static_cast<int>(next.mode), std::memory_order_relaxed);
     if (next.mode == rope::Mode::Off) {
         Log("reins rope: off (%s)", exists ? "rope off in reins.txt" : "no reins.txt");
         return;
     }
+    if (!next.autoGrab) {
+        char length[32], neck[32];
+        std::snprintf(length, sizeof(length), next.length > 0.0f ? "%.0f cm" : "auto",
+                      next.length);
+        std::snprintf(neck, sizeof(neck),
+                      next.neck < 0.0f ? "auto" : next.neck == 0.0f ? "none" : "%.0f cm",
+                      next.neck);
+        Log("reins rope: %s, auto_grab off: on the horse his hands are his own; each rein hangs "
+            "from its bit to j%d / j%d (the saddle front) with its own physics (length %s, the "
+            "neck %s) until a grip takes it, at any spot, either hand, either rein (one hand "
+            "between them takes both; within %.0f cm, %.0f from the palm at most); let go, its "
+            "end goes back over %.2f s (left rein %s, right %s)%s",
+            rope::ModeName(next.mode), next.rest[0], next.rest[1], length, neck, next.both,
+            next.reach, next.settle, rope::ChainText(next, 0).c_str(),
+            rope::ChainText(next, 1).c_str(),
+            bad ? " (some lines in reins.txt were not understood: their defaults kept)" : "");
+        return;
+    }
     Log("reins rope: %s: riding, a grip that holds the reins takes the rein at the spot nearest "
         "its palm (left rein %s, right %s, bit first; at most %.0f cm from the palm) and the "
-        "rein's bones follow the hand; let go, they ease back to the game's pose over %.2f s%s",
+        "rein's bones follow the hand; let go, they ease back to the game's pose over %.2f s "
+        "(auto_grab on: a rein no hand holds is the game's, in his palm)%s",
         rope::ModeName(next.mode), rope::ChainText(next, 0).c_str(),
         rope::ChainText(next, 1).c_str(), next.reach, next.blendOut,
         bad ? " (some rope lines in reins.txt were not understood: their defaults kept)" : "");
@@ -6020,11 +6064,188 @@ void ReinRopeJob(uintptr_t job, uintptr_t joints) {
     g_ropeLift = lift;
 }
 
+// The free reins as drawn, in his model space turned to the horse's frame (`world`: his root,
+// `turn` as MeasureReins has it): with them known, only they are the reins (Reins.h).
+void RopeLineForReins(const float world[16], float turn, reins::Pose* pose) {
+    float fromWorld[16];
+    if (!RopeFree() || !rope::Inverse(world, fromWorld)) {
+        return;
+    }
+    std::lock_guard lock(g_ropeMutex);
+    if (g_ropeLineTick == 0 || GetTickCount64() - g_ropeLineTick > 200) {
+        return;
+    }
+    static_assert(reinfree::kShape <= reins::Pose::kRopeMost, "the rope's shape fits the reins' pose");
+    for (int side = 0; side < 2; ++side) {
+        const int points = g_ropeLineCount[side];
+        if (!g_ropeLineOk[side] || points < 2) {
+            continue;
+        }
+        for (int i = 0; i < points; ++i) {
+            float model[3];
+            rope::Transform(fromWorld, g_ropeLine[side][i], model);
+            reins::ToHorse(model, turn, pose->ropeLine[side][i]);
+        }
+        pose->ropePoints[side] = points;
+        pose->rope = true;
+    }
+}
+
+// Under g_ropeMutex, each image of the ridden horse's rein job with auto_grab off (ReinFree.h):
+// the free reins, each a rope from its bit; a rein no hand holds hangs to the saddle front, and a
+// grip takes one at any spot. With "rope probe" worked out and logged, nothing written.
+void RopeFreeImage(uintptr_t job, uintptr_t joints, const float world[16], const float* m,
+                   uint64_t now, float dt) {
+    const rope::Config& c = g_ropeConfig;
+    reinfree::Input in;
+    in.dt = dt;
+    for (int r = 0; r < rope::kReins; ++r) {
+        in.links[r] = c.links[r];
+        for (int i = 0; i < c.links[r]; ++i) {
+            std::memcpy(in.pts[r][i], m + c.chain[r][i] * 16 + 12, 3 * sizeof(float));
+        }
+        const int rest = c.rest[r];
+        if (rest >= 0 && rest < static_cast<int>(reinrope::kJoints)) {
+            std::memcpy(in.rest[r], m + rest * 16 + 12, 3 * sizeof(float));
+            in.restOk[r] = rope::Finite3(in.rest[r]);
+        }
+    }
+    float up[3];
+    reinrope::UpInModel(world, 1.0f, up);
+    for (int k = 0; k < 3; ++k) {
+        in.down[k] = -up[k];
+    }
+    float toModel[16];
+    const bool inverse = rope::Inverse(world, toModel);
+    // The horse's neck and head (its game pose, as the rein's), body to head.
+    if (inverse && g_ropeHorse.tick != 0 && now - g_ropeHorse.tick <= 200 &&
+        g_ropeHorse.count == nativehorse::kJoints) {
+        const uint32_t neck[] = {nativehorse::kNeck[0], nativehorse::kNeck[1],
+                                 nativehorse::kNeck[2], nativehorse::kNeck[3],
+                                 nativehorse::kNeckLast, nativehorse::kHead};
+        const float* seat = g_ropeHorse.joints[reinrope::kSaddleJoint];
+        uint32_t order[6];
+        float dist[6];
+        int n = 0;
+        for (const uint32_t j : neck) {
+            const float d = reinrope::Apart(g_ropeHorse.joints[j], seat);
+            int at = n++;
+            while (at > 0 && dist[at - 1] > d) {
+                dist[at] = dist[at - 1];
+                order[at] = order[at - 1];
+                --at;
+            }
+            dist[at] = d;
+            order[at] = j;
+        }
+        for (int i = 0; i < n && i < reinfree::kNeckMost; ++i) {
+            rope::Transform(toModel, g_ropeHorse.joints[order[i]], in.neck[i]);
+            in.neckCount += rope::Finite3(in.neck[i]) ? 1 : 0;
+        }
+        if (in.neckCount != n) {
+            in.neckCount = 0;
+        }
+    }
+    const bool palms = inverse && g_ropePalmTick != 0 && now - g_ropePalmTick <= 100;
+    for (int h = 0; h < rope::kHands; ++h) {
+        if (palms) {
+            rope::Mul(g_ropePalmWorld[h], toModel, in.palm[h]);
+            in.palmOk[h] = rope::Finite16(in.palm[h]);
+        }
+        in.held[h] = xr::ReinHeld(h);
+    }
+    const reinfree::Output out = g_ropeFree.Update(c, in);
+    static const char* const kRein[2] = {"left", "right"};
+    for (int h = 0; h < rope::kHands; ++h) {
+        if (out.took[h]) {
+            const reinfree::Hand& hand = g_ropeFree.hand(h);
+            for (int r = 0; r < rope::kReins; ++r) {
+                if (hand.rein[r].on) {
+                    Log("reins rope: %s took the %s rein %.0f cm from its bit (of %.0f), its spot "
+                        "%.1f cm from the palm%s",
+                        h == 0 ? "LG" : "RG", kRein[r], hand.rein[r].s, g_ropeFree.length(r),
+                        hand.rein[r].cm,
+                        hand.rein[1 - r].on && r == 1 ? " (both reins in one hand)" : "");
+                }
+            }
+        }
+        if (out.letGo[h]) {
+            Log("reins rope: %s let go: the free rein hangs back to the saddle over %.2f s",
+                h == 0 ? "LG" : "RG", c.settle);
+        }
+    }
+    for (int r = 0; r < rope::kReins; ++r) {
+        if (out.reset[r]) {
+            Log("reins rope: the %s rein went wrong (not finite or far): started again from the "
+                "game's pose", kRein[r]);
+        }
+    }
+    const bool write = c.mode == rope::Mode::On;
+    int written = 0;
+    for (int r = 0; r < rope::kReins; ++r) {
+        if (!write || !out.write[r]) {
+            continue;
+        }
+        const int n = c.links[r];
+        for (int i = 0; i < n; ++i) {
+            const int j = c.chain[r][i];
+            float gameDir[3], newDir[3], matrix[16];
+            rope::ChainDir(in.pts[r], n, i, gameDir);
+            rope::ChainDir(out.pts[r], n, i, newDir);
+            rope::Aim(m + j * 16, gameDir, newDir, out.pts[r][i], matrix);
+            if (rope::Finite16(matrix) && WriteJoint(joints, static_cast<uint32_t>(j), matrix)) {
+                ++written;
+            } else {
+                ++g_ropeUnwrittenJoints;
+            }
+        }
+    }
+    // The reins as drawn, in the world, for a grip to find (MeasureReins, Reins.h).
+    for (int r = 0; r < rope::kReins; ++r) {
+        g_ropeLineOk[r] = write && out.lineOk[r];
+        g_ropeLineCount[r] = g_ropeLineOk[r] ? out.lineCount[r] : 0;
+        for (int i = 0; i < g_ropeLineCount[r]; ++i) {
+            ModelToWorld(world, out.line[r][i], g_ropeLine[r][i]);
+        }
+    }
+    g_ropeLineTick = now;
+    if (now - g_ropeHoldLog >= 2000) {
+        g_ropeHoldLog = now;
+        Log("reins rope: free reins %s; left %.0f cm long, %d grabs, taut %.2f, slid %.1f cm, "
+            "its end %.1f cm from the saddle, neck %.0f cm, blend %.2f; right %.0f, %d, %.2f, "
+            "%.1f, %.1f, %.0f, %.2f; %d steps, %d joints written this image, %d not written so "
+            "far%s",
+            write ? "posed" : "probe, nothing written", out.length[0], out.grabs[0],
+            out.taut[0], out.slid[0], out.hang[0], out.neck[0], out.blend[0], out.length[1],
+            out.grabs[1], out.taut[1], out.slid[1], out.hang[1], out.neck[1], out.blend[1],
+            out.steps, written, g_ropeUnwrittenJoints, palms ? "" : "; his palms not seen");
+    }
+}
+
 // Under g_ropeMutex, each image of the ridden horse's rein job (`m`: its 13 joints as the game
 // posed them, its model space): the holds (ReinRope.h), and with "rope on" the chains written.
 void RopeHoldImage(uintptr_t job, uintptr_t joints, const float world[16], const float* m,
                    uint64_t now) {
     const rope::Config& c = g_ropeConfig;
+    if (!c.autoGrab) {
+        if (job != g_ropeHoldJob || now - g_ropeHoldTick > 500) {
+            g_ropeFree.Reset();  // another ride or another rein: started again, nothing held
+            g_ropeHoldJob = job;
+            g_ropeHoldTime.QuadPart = 0;
+        }
+        g_ropeHoldTick = now;
+        LARGE_INTEGER time{}, frequency{};
+        QueryPerformanceCounter(&time);
+        QueryPerformanceFrequency(&frequency);
+        const float dt =
+            g_ropeHoldTime.QuadPart != 0
+                ? static_cast<float>(static_cast<double>(time.QuadPart - g_ropeHoldTime.QuadPart) /
+                                     static_cast<double>(frequency.QuadPart))
+                : 0.0f;
+        g_ropeHoldTime = time;
+        RopeFreeImage(job, joints, world, m, now, dt);
+        return;
+    }
     if (job != g_ropeHoldJob || now - g_ropeHoldTick > 500) {
         g_ropeHold.Reset();  // another ride or another rein: nothing held
         g_ropeHoldJob = job;
@@ -9213,7 +9434,11 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                   (draw.state == nativedraw::State::Held ||
                    g_leftShare.load(std::memory_order_relaxed) > 0.0f);
     // A grip that holds the reins holds nothing else (Reins.h), so its hand goes to them.
-    const ReinHands rein = HoldReins(world, before, gripsAt, frame.valid);
+    ReinHands rein = HoldReins(world, before, gripsAt, frame.valid);
+    if (RopeFree()) {
+        // The free reins (ReinFree.h): a hand is never put on them; the rein comes to the hand.
+        rein = ReinHands{};
+    }
     late->rein = rein.weight[0];
     // With the reins following his hands (ReinFollow.h): his fists, for the horse's rein ends.
     const bool reinsFollow = g_reinsFollow.load(std::memory_order_relaxed);
