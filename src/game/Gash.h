@@ -45,6 +45,7 @@
 #include <string>
 
 #include "game/Dismember.h"
+#include "game/WeaponBlood.h"
 
 namespace tsv::gash {
 
@@ -135,7 +136,8 @@ inline constexpr uint32_t kRecordSetAt = 0x710;    // SET_BLOOD_LEVEL's, for the
 // (the least DamagePower power for a gash, 0 to 3); "no_wrap" (a straight line, not bent around
 // his body); "face 140" (cm above his feet: a spot this high is his head or face, and gets the
 // game's own amount, not blood.txt's, 0 none); "no_katana" (no blood on the katana from real
-// hits); "katana_amount 0.6" (per spot on the katana, before blood.txt's katana factor: 0 to 5).
+// hits); "katana_amount 0.6" (per spot on the katana, before blood.txt's katana factor: 0 to 5);
+// "no_tanto" and "tanto_amount 0.6" the same for the tanto (WeaponBlood.h, 2026-12-08).
 struct Config {
     bool on = true;
     bool probe = false;
@@ -162,12 +164,16 @@ struct Config {
     // each real hit by the katana puts spots of the game's blood on its model, where it met.
     bool katana = true;
     float katanaAmount = 0.6f;  // 0.4 until bout 234
+    // The tanto's blood (2026-12-08): its own hits, by its profile (WeaponBlood.h TantoBlood).
+    bool tanto = true;
+    float tantoAmount = 0.6f;
     bool operator==(const Config& o) const {
         return on == o.on && probe == o.probe && spots == o.spots && radius == o.radius &&
                amount == o.amount && limit == o.limit && angle == o.angle &&
                angle2 == o.angle2 && shortest == o.shortest && longest == o.longest &&
                kill == o.kill && power == o.power && wrap == o.wrap && face == o.face &&
-               katana == o.katana && katanaAmount == o.katanaAmount;
+               katana == o.katana && katanaAmount == o.katanaAmount && tanto == o.tanto &&
+               tantoAmount == o.tantoAmount;
     }
 };
 
@@ -236,6 +242,10 @@ inline Config Parse(const std::string& text) {
             c.katana = false;
         } else if (w == "katana_amount") {
             number(i + 1, 0.0f, 5.0f, &c.katanaAmount);
+        } else if (w == "no_tanto") {
+            c.tanto = false;
+        } else if (w == "tanto_amount") {
+            number(i + 1, 0.0f, 5.0f, &c.tantoAmount);
         }
     }
     return c;
@@ -253,14 +263,22 @@ inline int Describe(const Config& c, char* out, size_t size) {
     }
     char power[40] = "";
     if (c.power > 0.0f) std::snprintf(power, sizeof(power), ", from power %.2f", c.power);
-    char katana[120];
+    char katana[200];
+    char kat[60], tan[60];
     if (c.katana) {
-        std::snprintf(katana, sizeof(katana),
-                      "the katana bloodied where it met, %.2f a spot (then blood.txt's katana "
-                      "factor)", c.katanaAmount);
+        std::snprintf(kat, sizeof(kat), "the katana %.2f a spot", c.katanaAmount);
     } else {
-        std::snprintf(katana, sizeof(katana), "no blood on the katana (no_katana)");
+        std::snprintf(kat, sizeof(kat), "none on the katana (no_katana)");
     }
+    if (c.tanto) {
+        std::snprintf(tan, sizeof(tan), "the tanto %.2f a spot", c.tantoAmount);
+    } else {
+        std::snprintf(tan, sizeof(tan), "none on the tanto (no_tanto)");
+    }
+    std::snprintf(katana, sizeof(katana),
+                  "the blade that made the hit bloodied where it met (WeaponBlood.h): %s, %s "
+                  "(then blood.txt's katana factor)",
+                  kat, tan);
     return std::snprintf(out, size,
                          "ON: %d spot(s) of %.1f cm along a %.0f to %.0f cm cut (by power; a "
                          "killing cut x%.2f amount, longer), amount %.2f each (then blood.txt's), "
@@ -334,13 +352,18 @@ inline Why Judge(const Config& c, const Victim& v) {
     return Why::Gash;
 }
 
-// The katana's blood (PlanBlade) on a hit: every landed hit by the katana, whoever it met
+// A blade's blood (PlanBlade) on a hit: every landed hit by the blade, whoever it met
 // (bout 231: it waited on the gash's own Judge, so a bear, taken for a horse, or a body whose
-// model takes no blood left the blade clean). Not with gash.txt off or `no_katana`, the code
+// model takes no blood left the blade clean). Not with gash.txt off or that blade's word off
+// (`no_katana`, `no_tanto`; Config's katana: the katana by default), the code
 // missing or faulted, on Jin, or with the game's Blood option off or not known. `Why::Gash`:
 // blood it.
-inline Why JudgeBlade(const Config& c, const Victim& v) {
-    if (!c.on || !c.katana) return Why::Off;
+inline Why JudgeBlade(const Config& c, const Victim& v,
+                      weapon::BladeId blade = weapon::BladeId::Katana) {
+    const bool bladeOn = blade == weapon::BladeId::Katana ? c.katana
+                         : blade == weapon::BladeId::Tanto ? c.tanto
+                                                           : true;  // no profile: said later
+    if (!c.on || !bladeOn) return Why::Off;
     if (v.faulted) return Why::Faulted;
     if (!v.codeFound) return Why::CodeMissing;
     if (v.jin) return Why::Jin;
@@ -585,55 +608,67 @@ inline int CalmFace(Spot spots[], int count, float feetZ, float face, float body
 //   attached things (+0x5874D0), the katana in his hand too, with Jin as its actor: his hand's
 //   and arm's blood reached the hilt (Blood.h `katana_hand` scales and counts those).
 
-// Along the sword's Z (its prop joint's frame, HeldBlade.h Katana / BladeTouch.h kAlong): the
-// blade points the hits are measured on run from kSwordFromZ (realhit's first point, on the
-// handle) to kSwordToZ (its last), the guard is at kGuardZ and the tip at kTipZ.
+// Since 2026-12-08 (the owner: "The tanto blade also needs to get bloody ... build it in the
+// weapon system class"): the blade's shape - its points, guard and tip along its Z, the spread,
+// the focus, spots, radius and limit - is its profile in the weapon system (WeaponBlood.h), and
+// PlanBlade bloodies whichever blade made the hit by its profile: the katana's (as before, the
+// names below are its numbers) or the tanto's.
+using weapon::BladeId;
+using weapon::BladeLocal;
+using weapon::BloodProfile;
+using weapon::FrameKind;
+using weapon::FrameName;
+using weapon::kMeasuredSlack;
+using weapon::ToLocal;
+using weapon::ToWorld;
+
+// The katana's, along the sword's Z (its prop joint's frame, HeldBlade.h Katana / BladeTouch.h
+// kAlong): realhit's first point (on the handle) kSwordFromZ, its last kSwordToZ, the guard at
+// kGuardZ and the tip at kTipZ (weapon::KatanaBlood()).
 inline constexpr float kSwordFromZ = 5.0f;
 inline constexpr float kSwordToZ = 85.0f;
 inline constexpr float kGuardZ = 9.0f;
 inline constexpr float kTipZ = 85.6f;
 
-inline constexpr int kMostBladeSpots = 8;
-inline constexpr int kBladeSpots = 6;       // a hit that does not kill (4 until bout 234)
+inline constexpr int kMostBladeSpots = weapon::kMostBloodSpots;
+inline constexpr int kBladeSpots = 6;       // the katana: a hit that does not kill (4 until bout 234)
 inline constexpr float kBladeFrom = 0.2f;   // of the blade from the guard: the first spots
 inline constexpr float kBladeTo = 1.0f;     // the tip
 inline constexpr float kBladeFocus = 0.68f; // the cutting part (monouchi), of the blade from the guard
 inline constexpr float kBladePull = 0.15f;  // how far each spot is drawn toward the focus
 inline constexpr float kBladeRadius = 4.0f; // cm sent (blood.txt's katana_size then; 3 until bout 234)
 inline constexpr float kBladeLimit = 0.5f;  // how far one spot raises its level (0.3 until bout 234)
+inline constexpr float kSameFrameCm = 12.0f;
 
-// Z along the sword of a share of the blade from the guard (0) to the tip (1).
-inline float BladeZ(float share) { return kGuardZ + (kTipZ - kGuardZ) * share; }
-// The share of realhit's blade points (0 its first point, 1 its last) at Z along the sword.
-inline float PointShare(float z) { return (z - kSwordFromZ) / (kSwordToZ - kSwordFromZ); }
-
-// Where `n` spots go, as shares of the blade from the guard: evenly from kBladeFrom to kBladeTo,
-// then each drawn kBladePull toward the focus (the cutting part, a little toward where it met:
-// `met`, a share of the blade, NAN when not known; a thrust toward the tip). Never at the hilt,
-// never all at the tip.
-inline float BladeFocus(float met, bool thrust) {
-    float focus = kBladeFocus;
-    if (std::isfinite(met)) {
-        focus += 0.25f * (met - kBladeFocus);
-    }
-    if (thrust) {
-        focus += 0.1f;
-    }
-    return focus < 0.5f ? 0.5f : focus > 0.85f ? 0.85f : focus;
+// The katana's profile (the tests hold these names to it).
+inline const BloodProfile& Katana() {
+    static const BloodProfile p = weapon::KatanaBlood();
+    return p;
 }
 
-inline void Spread(int n, float focus, float* out) {
-    for (int i = 0; i < n; ++i) {
-        const float even = kBladeFrom + (kBladeTo - kBladeFrom) *
-                                            (static_cast<float>(i) + 0.5f) / static_cast<float>(n);
-        out[i] = even + kBladePull * (focus - even);
-    }
+inline float BladeZ(float share, const BloodProfile& p = Katana()) { return weapon::BladeZ(p, share); }
+inline float PointShare(float z, const BloodProfile& p = Katana()) { return weapon::PointShare(p, z); }
+inline float BladeFocus(float met, bool thrust, const BloodProfile& p = Katana()) {
+    return weapon::BladeFocus(p, met, thrust);
+}
+inline void Spread(int n, float focus, float* out, const BloodProfile& p = Katana()) {
+    weapon::Spread(p, n, focus, out);
+}
+using weapon::BladeWeight;
+
+// Whether gash.txt bloodies this blade, and its amount a spot (`no_katana`, `katana_amount`;
+// `no_tanto`, `tanto_amount`); and the word that turned it off.
+inline bool BladeOn(const Config& c, BladeId b) {
+    return b == BladeId::Katana ? c.katana : b == BladeId::Tanto ? c.tanto : false;
+}
+inline float BladeAmountOf(const Config& c, BladeId b) {
+    return b == BladeId::Katana ? c.katanaAmount : b == BladeId::Tanto ? c.tantoAmount : 0.0f;
 }
 
 struct BladeCut {
     float at[3] = {};     // where it met him (world, cm)
-    float hilt[3] = {};   // realhit's first blade point (kSwordFromZ)
-    float blade[3] = {};  // from it to its last (kSwordToZ)
+    float hilt[3] = {};   // realhit's first blade point (the profile's fromZ)
+    float blade[3] = {};  // from it to its last (toZ)
     float move[3] = {};   // its motion there
     float power = 1.0f;
     bool killed = false;
@@ -644,55 +679,49 @@ struct BladePlan {
     int count = 0;
     float share = NAN;     // where on the blade it met: 0 the guard, 1 the tip (NAN: not on it)
     float focus = NAN;     // where the spots gather most
-    float z[kMostBladeSpots] = {};  // each spot's Z along the sword (for the katana's own frame)
+    float z[kMostBladeSpots] = {};  // each spot's Z along the blade (for its own frame)
+    BloodProfile blade;    // the profile used, fitted to the measured blade (FitBlade)
     const char* why = "";  // why none
 };
 
-// How much of a hit's amount a spot at `share` of the blade gets: x1.25 at the focus, down to
-// x0.75 at 0.4 of the blade from it, so the cutting part is the bloodiest.
-inline float BladeWeight(float share, float focus) {
-    const float w = 1.0f - std::fmin(1.0f, std::fabs(share - focus) / 0.4f);
-    return 0.75f + 0.5f * w;
-}
-
-// The spots for one hit on the katana's model: up to kMostBladeSpots in `out`, spread along the
-// blade (Spread), each at its world place on realhit's blade (its Z in `z` too), the ones at the
-// cutting part with more (BladeWeight). A killing hit: more spots, x`kill` the amount and the
-// limit.
-inline BladePlan PlanBlade(const Config& c, const BladeCut& cut, Spot out[kMostBladeSpots]) {
+// The spots for one hit on a blade's model (by its profile `prof`, the katana's by default): up
+// to its spots (killSpots for a kill) in `out`, spread along the blade (Spread), each at its world
+// place on realhit's blade (its Z in `z` too), the ones at the cutting part with more
+// (BladeWeight). A killing hit: more spots, x`kill` the amount and the limit.
+inline BladePlan PlanBlade(const Config& c, const BladeCut& cut, Spot out[kMostBladeSpots],
+                           const BloodProfile& prof = Katana()) {
     BladePlan p;
-    if (!c.katana) {
-        p.why = "no_katana";
+    p.blade = prof;
+    if (!BladeOn(c, prof.id)) {
+        p.why = prof.id == BladeId::Katana ? "no_katana"
+              : prof.id == BladeId::Tanto  ? "no_tanto"
+                                           : "gash.txt has no word for it";
         return p;
     }
-    if (!(c.katanaAmount > 0.0f)) {
-        p.why = "katana_amount 0";
+    if (!(BladeAmountOf(c, prof.id) > 0.0f)) {
+        p.why = prof.id == BladeId::Katana ? "katana_amount 0" : "tanto_amount 0";
         return p;
     }
     const float length = Len3(cut.blade);
-    if (!std::isfinite(length) || length < 10.0f ||
+    const float least = std::fmin(10.0f, 0.4f * (prof.toZ - prof.fromZ));
+    if (!std::isfinite(length) || length < least ||
         !std::isfinite(cut.hilt[0] + cut.hilt[1] + cut.hilt[2])) {
         p.why = "the blade not known";
         return p;
     }
-    // Where it met: a share of the blade from the guard, or NAN (the place not known).
-    float met = NAN;
-    if (std::isfinite(cut.at[0] + cut.at[1] + cut.at[2])) {
-        const float rel[3] = {cut.at[0] - cut.hilt[0], cut.at[1] - cut.hilt[1], cut.at[2] - cut.hilt[2]};
-        const float t = Dot3(rel, cut.blade) / (length * length);
-        const float z = kSwordFromZ + (kSwordToZ - kSwordFromZ) * t;
-        met = (z - kGuardZ) / (kTipZ - kGuardZ);
-        met = met < 0.0f ? 0.0f : met > 1.0f ? 1.0f : met;
-    }
+    const BloodProfile b = weapon::FitBlade(prof, length);
+    p.blade = b;
+    const float met = weapon::MetShare(b, cut.hilt, cut.blade, cut.at);
     p.share = met;
-    p.focus = BladeFocus(met, cut.thrust);
+    p.focus = weapon::BladeFocus(b, met, cut.thrust);
     const float k = cut.killed ? c.kill : 1.0f;
     const float reach = Clamp01((cut.power - kPowerShort) / (kPowerLong - kPowerShort));
-    const float amount = c.katanaAmount * (0.75f + 0.5f * reach) * k;
-    const float limit = std::fmin(1.0f, kBladeLimit * k);
-    const int n = cut.killed ? kMostBladeSpots : kBladeSpots;
+    const float amount = BladeAmountOf(c, b.id) * (0.75f + 0.5f * reach) * k;
+    const float limit = std::fmin(1.0f, b.limit * k);
+    int n = cut.killed ? b.killSpots : b.spots;
+    n = n < 1 ? 1 : n > kMostBladeSpots ? kMostBladeSpots : n;
     float shares[kMostBladeSpots];
-    Spread(n, p.focus, shares);
+    weapon::Spread(b, n, p.focus, shares);
     float dir[3] = {cut.move[0], cut.move[1], cut.move[2]};
     float dl = Len3(dir);
     if (!std::isfinite(dl) || dl < 1.0e-3f) {
@@ -700,8 +729,8 @@ inline BladePlan PlanBlade(const Config& c, const BladeCut& cut, Spot out[kMostB
         dl = length;
     }
     for (int i = 0; i < n; ++i) {
-        const float z = BladeZ(shares[i]);
-        const float t = PointShare(z);
+        const float z = weapon::BladeZ(b, shares[i]);
+        const float t = weapon::PointShare(b, z);
         Spot& o = out[i];
         for (int a = 0; a < 3; ++a) {
             o.at[a] = cut.hilt[a] + cut.blade[a] * t;
@@ -709,8 +738,8 @@ inline BladePlan PlanBlade(const Config& c, const BladeCut& cut, Spot out[kMostB
         }
         o.at[3] = 1.0f;
         o.dir[3] = 0.0f;
-        o.radius = kBladeRadius;
-        o.drawn = kBladeRadius;
+        o.radius = b.radius;
+        o.drawn = b.radius;
         o.amount = amount * BladeWeight(shares[i], p.focus);
         o.limit = limit;
         p.z[i] = z;
@@ -719,113 +748,16 @@ inline BladePlan PlanBlade(const Config& c, const BladeCut& cut, Spot out[kMostB
     return p;
 }
 
-// --- The katana's own frame ---------------------------------------------------------------------
-//
-// A matrix as the game keeps it: 16 floats, rows the X, Y and Z axes and the place (a point p is
-// x * row0 + y * row1 + z * row2 + row3), as the renderer applies a joint's (+0x9D96EF).
+// --- The blade's own frame (WeaponBlood.h): the katana's by default -------------------------------
 
-// The point in the matrix's own frame, or false (not invertible, or not a number).
-inline bool ToLocal(const float m[16], const float world[3], float out[3]) {
-    const float a = m[0], b = m[1], cc = m[2];
-    const float d = m[4], e = m[5], f = m[6];
-    const float g = m[8], h = m[9], i = m[10];
-    // world - place = local . M3, M3 rows the axes: local = (world - place) . inverse(M3).
-    const float det = a * (e * i - f * h) - b * (d * i - f * g) + cc * (d * h - e * g);
-    if (!std::isfinite(det) || std::fabs(det) < 1.0e-6f) return false;
-    const float r[3] = {world[0] - m[12], world[1] - m[13], world[2] - m[14]};
-    const float inv[9] = {(e * i - f * h) / det,  -(b * i - cc * h) / det, (b * f - cc * e) / det,
-                          -(d * i - f * g) / det, (a * i - cc * g) / det,  -(a * f - cc * d) / det,
-                          (d * h - e * g) / det,  -(a * h - b * g) / det,  (a * e - b * d) / det};
-    for (int k = 0; k < 3; ++k) {
-        out[k] = r[0] * inv[0 * 3 + k] + r[1] * inv[1 * 3 + k] + r[2] * inv[2 * 3 + k];
-    }
-    return std::isfinite(out[0] + out[1] + out[2]);
+inline BladeLocal LocateBlade(const float root[16], const float from[3], const float to[3],
+                              const BloodProfile& p = Katana()) {
+    return weapon::LocateBlade(p, root, from, to);
 }
-
-inline void ToWorld(const float m[16], const float local[3], float out[3]) {
-    for (int k = 0; k < 3; ++k) {
-        out[k] = local[0] * m[k] + local[1] * m[4 + k] + local[2] * m[8 + k] + m[12 + k];
-    }
+inline bool LocalAt(const BladeLocal& b, float z, float out[3], const BloodProfile& p = Katana()) {
+    return weapon::LocalAt(p, b, z, out);
 }
-
-// How the blade lies in the katana entity's own frame (its root, [[model +0x68] +0x278] [0]).
-enum class FrameKind {
-    None,      // not known: the spots go as world places (as until bout 234)
-    Sword,     // the entity's frame is the sword's prop joint's (Z along the blade): exact Z
-    Measured,  // another frame: the blade's two ends as measured in it at the hit
-};
-
-inline const char* FrameName(FrameKind k) {
-    switch (k) {
-        case FrameKind::Sword: return "the sword's own frame (Z along the blade)";
-        case FrameKind::Measured: return "the katana's frame as measured";
-        default: return "world places (the katana's frame not known)";
-    }
-}
-
-struct BladeLocal {
-    FrameKind kind = FrameKind::None;
-    float from[3] = {};  // realhit's first blade point (kSwordFromZ), in the entity's frame
-    float to[3] = {};    // and its last (kSwordToZ)
-    float off = NAN;     // cm: the measured ends from where the sword's frame puts them (the worse)
-};
-
-inline constexpr float kSameFrameCm = 12.0f;   // within this: the sword's own frame
-inline constexpr float kMeasuredSlack = 0.25f; // the measured blade's length within 25% of 80 cm
-
-// The blade in the entity's frame `root` (16 floats), from realhit's blade points `from` and
-// `to` (world). The sword's frame when both ends lie within kSameFrameCm of (0, 0, Z); else the
-// measured ends when the blade is about its length; else None.
-inline BladeLocal LocateBlade(const float root[16], const float from[3], const float to[3]) {
-    BladeLocal b;
-    float lf[3], lt[3];
-    if (!ToLocal(root, from, lf) || !ToLocal(root, to, lt)) return b;
-    const float df[3] = {lf[0], lf[1], lf[2] - kSwordFromZ};
-    const float dt[3] = {lt[0], lt[1], lt[2] - kSwordToZ};
-    b.off = std::fmax(Len3(df), Len3(dt));
-    std::memcpy(b.from, lf, sizeof(lf));
-    std::memcpy(b.to, lt, sizeof(lt));
-    if (b.off <= kSameFrameCm) {
-        b.kind = FrameKind::Sword;
-        return b;
-    }
-    const float d[3] = {lt[0] - lf[0], lt[1] - lf[1], lt[2] - lf[2]};
-    const float length = Len3(d);
-    const float want = kSwordToZ - kSwordFromZ;
-    if (std::isfinite(length) && std::fabs(length - want) <= kMeasuredSlack * want) {
-        b.kind = FrameKind::Measured;
-    }
-    return b;
-}
-
-// The place at Z along the sword in the entity's frame (false with FrameKind::None).
-inline bool LocalAt(const BladeLocal& b, float z, float out[3]) {
-    if (b.kind == FrameKind::Sword) {
-        out[0] = 0.0f;
-        out[1] = 0.0f;
-        out[2] = z;
-        return true;
-    }
-    if (b.kind == FrameKind::Measured) {
-        const float t = PointShare(z);
-        for (int k = 0; k < 3; ++k) out[k] = b.from[k] + (b.to[k] - b.from[k]) * t;
-        return true;
-    }
-    return false;
-}
-
-// The blade's direction in the entity's frame (from the guard to the tip), for a spot's.
-inline void LocalAxis(const BladeLocal& b, float out[3]) {
-    out[0] = 0.0f;
-    out[1] = 0.0f;
-    out[2] = 1.0f;
-    if (b.kind != FrameKind::Measured) return;
-    const float d[3] = {b.to[0] - b.from[0], b.to[1] - b.from[1], b.to[2] - b.from[2]};
-    const float l = Len3(d);
-    if (std::isfinite(l) && l > 1.0e-3f) {
-        for (int k = 0; k < 3; ++k) out[k] = d[k] / l;
-    }
-}
+using weapon::LocalAxis;
 
 // --- Wiping it (blade_wipe.txt, BladeWipe.h) ------------------------------------------------------
 //

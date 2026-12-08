@@ -4394,7 +4394,8 @@ dismember::Blow BlowOf(const Hit& hit, bool thrust, float speed, bool killed, fl
         b.hilt[k] = h[k];
     }
     b.weapon = hit.weapon;
-    b.otherBlade = g_trackTanto || g_secondTrack || g_trackForeign > 0.0f;
+    b.bladeId = static_cast<uint8_t>(weapon::BladeOfHit(g_trackTanto, g_trackForeign > 0.0f));
+    b.secondHand = g_secondTrack;
     damagepower::Swing swung;
     swung.speed = speed;
     swung.height = b.height;
@@ -5909,6 +5910,25 @@ bool KatanaEnds(float first[3], float last[3]) {
     std::memcpy(first, g_world[0], sizeof(g_world[0]));
     std::memcpy(last, g_world[swing::kPoints - 1], sizeof(g_world[0]));
     return true;
+}
+
+bool HeldBladeEnds(bool tanto, float first[3], float last[3]) {
+    const ULONGLONG now = GetTickCount64();
+    {
+        std::lock_guard guard(g_lock);
+        if (g_tick != 0 && now - g_tick <= 100 && g_mainTanto == tanto && !(g_mainForeign > 0.0f)) {
+            std::memcpy(first, g_world[0], sizeof(g_world[0]));
+            std::memcpy(last, g_world[swing::kPoints - 1], sizeof(g_world[0]));
+            return true;
+        }
+    }
+    std::lock_guard guard(g_secondLock);
+    if (g_tick2 != 0 && now - g_tick2 <= 100 && g_secondTanto == tanto && !(g_secondForeign > 0.0f)) {
+        std::memcpy(first, g_world2[0], sizeof(g_world2[0]));
+        std::memcpy(last, g_world2[swing::kPoints - 1], sizeof(g_world2[0]));
+        return true;
+    }
+    return false;
 }
 
 namespace {

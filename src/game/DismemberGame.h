@@ -25,7 +25,11 @@ struct Blow {
     float blade[3] = {};  // hilt to tip, or all 0 when not known
     float hilt[3] = {};   // the blade's hilt end (with `blade`, the blade in the world)
     uintptr_t weapon = 0;  // Jin's katana (RealHit Hit::weapon): its model takes the blade's blood
-    bool otherBlade = false;  // the tanto's or the second hand's blade made it, not the katana
+    // The blade that made it (weapon::BladeId, WeaponBlood.h: 0 the katana, 1 the tanto, 2 an
+    // enemy's weapon) and whether the second hand's track did (dual_wield.txt): its blood goes on
+    // that blade (gash.txt, GashGame.cpp BloodyBlade).
+    uint8_t bladeId = 0;
+    bool secondHand = false;
     float height = NAN;   // above his feet
     float power = 0.0f;   // DamagePower.h Power
     float health = 0.0f;  // before the hit
