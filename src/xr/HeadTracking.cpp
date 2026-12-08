@@ -60,6 +60,8 @@
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
 #include "game/ChiHomuraGame.h"
+#include "game/HandInteract.h"
+#include "game/HandInteractGame.h"
 #include "game/ReinMount.h"
 #include "game/Reins.h"
 #include "game/Standoff.h"
@@ -1979,6 +1981,205 @@ void PressReinButton(input::GamepadState* pad) {
     }
 }
 
+// The game's interacts by hand (game/HandInteract.h, hand_interact.txt; off without it): a grip
+// at the game's current interact, an open hand pushed at a door's, or the palms together near a
+// shrine presses the game's button (Y). After the sword, the bow, the gadgets and the horse
+// call, so nothing of theirs is taken; the player's own Y still reaches the game as always.
+void PlayInteract(input::GamepadState* pad, const bool grips[2], const SwordState& sword,
+                  bool blocked) {
+    namespace hi = handinteract;
+    static hi::Config config;
+    static hi::Machine machine;
+    static uint64_t read = 0;
+    const uint64_t now = GetTickCount64();
+    if (read == 0 || now - read >= 2000) {
+        read = now;
+        const std::wstring path = g_exeDir + L"hand_interact.txt";
+        const bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+        std::string text;
+        if (exists) {
+            std::ifstream file(path);
+            std::getline(file, text, '\0');
+        }
+        const hi::Config next = hi::Parse(exists, text);
+        static bool logged = false;
+        if (!logged || next != config) {
+            logged = true;
+            char words[320];
+            hi::Describe(next, words, sizeof(words));
+            Log("%s: %s%s%s", hi::kName, words,
+                exists ? " (hand_interact.txt)" : " (no hand_interact.txt)",
+                next.on && !hi::Hooked() ? "; the game's interacts are NOT followed (no hook): "
+                                           "nothing is pressed"
+                                         : "");
+        }
+        config = next;
+        hi::SetConfig(next);
+    }
+    if (!config.on && machine.gesture() == hi::Gesture::None) {
+        return;
+    }
+    hi::Input in;
+    in.now = now;
+    hi::LatestScene(&in.scene, 300);
+    // The hands in the room (metres), for the push's speed and the palms.
+    static LARGE_INTEGER lastTime{};
+    static float lastAt[2][3] = {};
+    static bool lastKnown[2] = {false, false};
+    static float smooth[2] = {0.0f, 0.0f};
+    LARGE_INTEGER qpc{}, qpf{};
+    QueryPerformanceCounter(&qpc);
+    QueryPerformanceFrequency(&qpf);
+    const float dt = lastTime.QuadPart != 0
+                         ? static_cast<float>(static_cast<double>(qpc.QuadPart - lastTime.QuadPart) /
+                                              static_cast<double>(qpf.QuadPart))
+                         : 0.0f;
+    lastTime = qpc;
+    vrmenu::Hands hands;
+    hands.headValid = g_headPoseValid.load(std::memory_order_relaxed);
+    for (int i = 0; i < 3; ++i) hands.head[i] = g_headPosition[i].load(std::memory_order_relaxed);
+    for (int i = 0; i < 4; ++i) hands.headQ[i] = g_headOrientation[i].load(std::memory_order_relaxed);
+    float forward[3], right[3];
+    vrmenu::Level(hands.headQ, forward, right);
+    bool anyPressed = false;
+    for (int side = 0; side < 2; ++side) {
+        const float squeeze = g_actionsReady ? FloatState(g_gripAction, g_handPaths[side])
+                                             : (grips[side] ? 1.0f : 0.0f);
+        const float trigger = g_actionsReady ? FloatState(g_triggerAction, g_handPaths[side]) : 0.0f;
+        hands.grip[side] = squeeze;
+        hands.trigger[side] = trigger;
+        anyPressed = anyPressed || squeeze >= vrmenu::kRelease || trigger >= vrmenu::kRelease;
+        in.open[side] = squeeze < vrmenu::kRelease && trigger < vrmenu::kRelease;
+        in.grip[side] = grips[side];
+        hands.valid[side] = g_handPoseValid[side].load(std::memory_order_relaxed);
+        for (int i = 0; i < 3; ++i) hands.at[side][i] = g_handRaw[side][i].load(std::memory_order_relaxed);
+        if (hands.valid[side] && lastKnown[side] && dt > 0.001f && dt < 0.25f) {
+            const float moved[3] = {hands.at[side][0] - lastAt[side][0], 0.0f,
+                                    hands.at[side][2] - lastAt[side][2]};
+            const float cms = 100.0f * vrmenu::Dot3(moved, forward) / dt;
+            smooth[side] += (cms - smooth[side]) * std::fmin(1.0f, dt / 0.05f);  // 50 ms
+        } else if (!hands.valid[side]) {
+            smooth[side] = 0.0f;
+        }
+        in.forward[side] = smooth[side];
+        lastKnown[side] = hands.valid[side];
+        for (int i = 0; i < 3; ++i) lastAt[side][i] = hands.at[side][i];
+    }
+    in.palms = !anyPressed && handsigns::TogetherAtChest(hands);
+    // What the hands hold, and what of his own each grip would take instead.
+    const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
+    const bool bow = LeftTriggerHeld() || (bowTick != 0 && now - bowTick <= 200);
+    in.busy[0] = sword.scabbard || bow || g_gadgetGrip[0].load(std::memory_order_relaxed) ||
+                 ReinHeld(0);
+    in.busy[1] = sword.handle || sword.tanto || g_gadgetGrip[1].load(std::memory_order_relaxed) ||
+                 ReinHeld(1);
+    float gadget[2];
+    NearestGadgets(gadget);
+    {
+        std::lock_guard lock(g_reinMutex);
+        const bool fresh = g_reinPoseTick != 0 && now - g_reinPoseTick <= 300;
+        for (int side = 0; side < 2; ++side) {
+            const float own = fresh ? g_reinPose.other[side] : -1.0f;
+            in.other[side] = own < 0.0f                                 ? gadget[side]
+                             : gadget[side] < 0.0f || own < gadget[side] ? own
+                                                                         : gadget[side];
+        }
+        in.riding = fresh && g_reinPose.known && g_reinPose.riding;
+    }
+    in.swordOut = sword.known && (!sword.stored || sword.moving || sword.tanto);
+    in.bowUp = bow;
+    {
+        static uint64_t lookedAt = 0;
+        static bool foeNear = false;
+        if (now - lookedAt >= 250) {
+            lookedAt = now;
+            debugtools::NearFoe foes[16];
+            int everyone = 0;
+            const int n = debugtools::NearFoes(foes, 16, &everyone);
+            foeNear = false;
+            for (int i = 0; i < n; ++i) {
+                foeNear = foeNear || std::hypot(foes[i].dx, foes[i].dy) <= 1500.0f;
+            }
+        }
+        in.fight = roommove::GameFight() || foeNear;
+    }
+    in.blocked = blocked;
+    const hi::Output out = machine.Update(config, in);
+    const char* hand = out.side == 0 ? "LG" : out.side == 1 ? "RG" : "both hands";
+    switch (out.event) {
+        case hi::Event::Press:
+            Log("%s: %s (%s) %.0f cm from interact %llX: %s down", hi::kName, hand,
+                hi::GestureName(out.gesture), out.distance,
+                static_cast<unsigned long long>(out.target), hi::ButtonName(out.button));
+            if (out.side >= 0) {
+                PulseHand(out.side, 0.5f, 35000000);
+            } else {
+                PulseHand(0, 0.4f, 35000000);
+                PulseHand(1, 0.4f, 35000000);
+            }
+            break;
+        case hi::Event::Release:
+            Log("%s: %s (%s): %s up after %.2f s", hi::kName, hand, hi::GestureName(out.gesture),
+                hi::ButtonName(out.button), out.held);
+            break;
+        case hi::Event::Refused:
+            Log("%s: %s gripped %.0f cm from interact %llX: not pressed, %s", hi::kName, hand,
+                out.distance, static_cast<unsigned long long>(out.target), hi::WhyText(out.why));
+            break;
+        case hi::Event::Dry:
+            Log("%s: %s (%s) %.0f cm from interact %llX: WOULD press %s (probe without press)",
+                hi::kName, hand, hi::GestureName(out.gesture), out.distance,
+                static_cast<unsigned long long>(out.target), hi::ButtonName(out.button));
+            break;
+        case hi::Event::None: break;
+    }
+    for (int side = 0; side < 2; ++side) {
+        if (out.inReach[side]) PulseHand(side, 0.15f, 10000000);
+        if (out.takeGrip[side]) {
+            (side == 0 ? pad->leftShoulder : pad->rightShoulder) = false;
+        }
+    }
+    if (out.press) {
+        switch (out.button) {
+            case hi::Button::Y: pad->y = true; break;
+            case hi::Button::B: pad->b = true; break;
+            case hi::Button::A: pad->a = true; break;
+            case hi::Button::X: pad->x = true; break;
+            case hi::Button::RT: pad->rightTrigger = 1.0f; break;
+        }
+    }
+    // The probe: once a second while a hand is near one, what a grip would do.
+    static uint64_t lastWould = 0;
+    if (config.on && config.probe && now - lastWould >= 1000) {
+        bool handNear = false;
+        for (int k = 0; k < in.scene.count; ++k) {
+            for (int side = 0; side < 2; ++side) {
+                handNear = handNear || (in.scene.t[k].hand[side] >= 0.0f &&
+                                in.scene.t[k].hand[side] <= 2.0f * config.reach);
+            }
+        }
+        if (handNear) {
+            lastWould = now;
+            char line[2][160];
+            for (int side = 0; side < 2; ++side) {
+                int target = -1;
+                float distance = -1.0f;
+                const hi::Why why = hi::GrabWould(config, in, side, &target, &distance);
+                if (target >= 0) {
+                    std::snprintf(line[side], sizeof(line[side]), "%s at %llX %.0f cm", hi::WhyText(why),
+                                  static_cast<unsigned long long>(in.scene.t[target].id), distance);
+                } else {
+                    std::snprintf(line[side], sizeof(line[side]), "%s", hi::WhyText(why));
+                }
+            }
+            const int current = hi::Current(in.scene);
+            Log("%s: a grip now: LG %s; RG %s (current: %s; palms %s, forward %.0f / %.0f cm/s)",
+                hi::kName, line[0], line[1], current >= 0 ? "yes" : "none",
+                in.palms ? "together" : "apart", in.forward[0], in.forward[1]);
+        }
+    }
+}
+
 // Takes the grips that hold the reins out of `pad`, so that nothing after this sees them.
 void TakeReins(input::GamepadState* pad) {
     ReadReins();
@@ -3689,6 +3890,9 @@ void PollActions(XrTime time) {
     sources.Note("Kage-Kubi's smoke", pad);
     PlayHorseCall(&pad);
     sources.Note("the horse call", pad);
+    // hand_interact.txt (HandInteract.h): a hand at the game's current interact presses Y.
+    PlayInteract(&pad, grips, sword, menu.blockHands || menu.blockPad || !gameplay);
+    sources.Note("the hand interacts", pad);
     PressReinButton(&pad);  // ReinMount.h: getting on or off with the reins
     sources.Note("the reins' button", pad);
     // Last: with a blade in his hand nothing above brings the bow out with LT either.

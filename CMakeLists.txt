@@ -39,6 +39,7 @@ add_library(tsushimavr SHARED
     src/game/DamagePowerGame.cpp
     src/game/DismemberGame.cpp
     src/game/DeathProbeGame.cpp
+    src/game/HandInteractGame.cpp
     src/game/EnemyWeaponProbeGame.cpp
     src/game/ForeignWeaponGame.cpp
     src/game/RagdollGame.cpp
@@ -1940,6 +1941,18 @@ add_executable(rein_mount_selftest tests/rein_mount_selftest.cpp)
 target_include_directories(rein_mount_selftest PRIVATE src)
 target_compile_options(rein_mount_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(rein_mount_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the game's interacts by hand (HandInteract.h): the file's words, the grab at
+# the game's current interact, the gates, the push at a door, the prayer. Run:
+#   build\bin\hand_interact_selftest.exe
+add_executable(hand_interact_selftest tests/hand_interact_selftest.cpp)
+target_include_directories(hand_interact_selftest PRIVATE src)
+target_compile_options(hand_interact_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(hand_interact_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

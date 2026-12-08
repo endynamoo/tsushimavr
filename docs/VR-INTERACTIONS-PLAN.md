@@ -1,5 +1,16 @@
 # VR interactions: plan
 
+**Status 2026-12-08 (`feat/hand-interact`, not tried in the headset):** built behind
+`hand_interact.txt` (off without it): a grip at the game's current interact holds Y, an open
+hand pushed at a door's taps it, palms together at the chest near a shrine hold it; `probe`
+logs every interact near Jin and what a grip would do, and presses nothing without `press`.
+Code: `src/game/HandInteract.h` (rules, `hand_interact_selftest`), `HandInteractGame.cpp` (a
+record-only hook on the game's interact notifier `+0x6AE4A0`), `HeadTracking.cpp`
+`PlayInteract`. The research, the game's interact states and the headset steps:
+`build/housekeeping/captures/HAND-INTERACT-RESEARCH-2026-12-08.md`. Some offsets below are from
+an older build (the dispatcher `+0x7E05F0`, the name array `+0x17A7C78`); the research note has
+the current ones.
+
 2026-12-02. Alpha item, not started (ALPHA-CRITERIA.md). The goal: the hand does what the
 game's prompt asks (pick up, loot, open, pray), instead of a button. Static reading and
 read-only string and xref searches of the exe only. Nothing here was run. Marks:
