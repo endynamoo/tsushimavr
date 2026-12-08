@@ -113,10 +113,10 @@ inline constexpr uint32_t kRecordLevelAt = 0x714;
 
 // --- gash.txt ----------------------------------------------------------------------------------
 // Words on any line: "off"; "on"; "probe" (logs each spot: the record's spots and level after
-// it); "spots 5" (1 to 9 along the cut); "radius 3" (cm, as drawn: 0.5 to 30); "amount 1" (per
-// spot, before blood.txt: 0 to 20); "limit 0.6" (how far one spot may raise his whole body's
-// blood level: 0 to 1); "angle 361" and "angle2 361" (the spot's two angles, -361 to 361; 361 is
-// none: try 45 or 90); "length 6 20" (cm: the gash at a soft cut and at a hard one, 1 to 60);
+// it); "spots 5" (1 to 9 along the cut); "radius 3" (cm, as drawn at power 1: 0.5 to 30; by power x0.8 to x1.3, a kill x1.2 more); "amount 1" (per
+// spot, before blood.txt: 0 to 20); "limit 0.4" (how far one spot may raise his whole body's
+// blood level, his face's too: 0 to 1); "angle 361" and "angle2 361" (the spot's two angles, -361 to 361; 361 is
+// none: try 45 or 90); "length 8 26" (cm: the gash at a soft cut and at a hard one, 1 to 60);
 // "kill 1.5" (a killing cut: amount x this, length x half as much more: 1 to 4); "power 0"
 // (the least DamagePower power for a gash, 0 to 3); "no_wrap" (a straight line, not bent around
 // his body); "face 140" (cm above his feet: a spot this high is his head or face, and gets the
@@ -126,13 +126,16 @@ struct Config {
     bool on = true;
     bool probe = false;
     int spots = 5;
-    float radius = 3.0f;
+    // Bout 231 (2026-12-08, the owner: "I didn't notice any gashes on any enemies"): bigger by
+    // default (3 cm and 6 to 20 cm before), and the radius by power too; the limit lower (0.6
+    // before): it raises his whole body's level, his face's too.
+    float radius = 4.0f;
     float amount = 1.0f;
-    float limit = 0.6f;
+    float limit = 0.4f;
     float angle = kNoAngle;
     float angle2 = kNoAngle;
-    float shortest = 6.0f;
-    float longest = 20.0f;
+    float shortest = 8.0f;
+    float longest = 26.0f;
     float kill = 1.5f;
     float power = 0.0f;
     bool wrap = true;
@@ -317,6 +320,21 @@ inline Why Judge(const Config& c, const Victim& v) {
     return Why::Gash;
 }
 
+// The katana's blood (PlanBlade) on a hit: every landed hit by the katana, whoever it met
+// (bout 231: it waited on the gash's own Judge, so a bear, taken for a horse, or a body whose
+// model takes no blood left the blade clean). Not with gash.txt off or `no_katana`, the code
+// missing or faulted, on Jin, or with the game's Blood option off or not known. `Why::Gash`:
+// blood it.
+inline Why JudgeBlade(const Config& c, const Victim& v) {
+    if (!c.on || !c.katana) return Why::Off;
+    if (v.faulted) return Why::Faulted;
+    if (!v.codeFound) return Why::CodeMissing;
+    if (v.jin) return Why::Jin;
+    if (v.bloodOption == 0) return Why::BloodOff;
+    if (v.bloodOption < 0) return Why::BloodUnknown;
+    return Why::Gash;
+}
+
 // --- Where the spots go ------------------------------------------------------------------------
 
 // The power that makes the shortest gash and the one that makes the longest (DamagePower.h:
@@ -329,6 +347,7 @@ inline constexpr float kWrapLeast = 4.0f;
 inline constexpr float kWrapMost = 35.0f;
 inline constexpr float kThrustRadius = 1.5f;  // a thrust's one spot: x the radius
 inline constexpr float kThrustAmount = 2.0f;  // and x the amount
+inline constexpr float kKillRadius = 1.2f;    // a killing cut's spots: x the radius
 
 struct Cut {
     float at[3] = {};      // where the blade met (world, cm)
@@ -354,6 +373,7 @@ struct alignas(16) Spot {
 
 struct Plan {
     int count = 0;
+    float radius = 0.0f;  // as drawn (cm), by power
     float along[3] = {};  // the cut's direction on his body (unit), or 0
     float length = 0.0f;  // cm, first spot to last
     float reach = 0.0f;   // 0 at kPowerShort, 1 at kPowerLong
@@ -435,6 +455,9 @@ inline Plan PlanSpots(const Config& c, const Cut& cut, Spot out[kMostSpots]) {
                              : 1.0f;
     const float amount = c.amount * (0.75f + 0.5f * p.reach) * k;
     const float limit = std::fmin(1.0f, c.limit * k);
+    // Its width by power too (bout 231): x0.8 at a soft cut to x1.3 at a hard one, a kill x1.2.
+    const float radius = c.radius * (0.8f + 0.5f * p.reach) * (cut.killed ? kKillRadius : 1.0f);
+    p.radius = radius;
     // His outward direction at the point (level), and its distance from his axis.
     float normal[3] = {};
     float radial = 0.0f;
@@ -473,8 +496,8 @@ inline Plan PlanSpots(const Config& c, const Cut& cut, Spot out[kMostSpots]) {
         const float dl = Len3(dir);
         for (int i = 0; i < 3; ++i) dir[i] = std::isfinite(dl) && dl > 1.0e-3f ? dir[i] / dl : 0.0f;
         const bool deep = cut.thrust || c.spots > 1;
-        fill(out[0], cut.at, dir, c.radius * (deep ? kThrustRadius : 1.0f),
-             amount * (deep ? kThrustAmount : 1.0f));
+        p.radius = radius * (deep ? kThrustRadius : 1.0f);
+        fill(out[0], cut.at, dir, p.radius, amount * (deep ? kThrustAmount : 1.0f));
         p.count = 1;
         return p;
     }
@@ -493,7 +516,7 @@ inline Plan PlanSpots(const Config& c, const Cut& cut, Spot out[kMostSpots]) {
                 at[1] = cut.axis[1] + dy * radial / d;
             }
         }
-        fill(out[i], at, along, c.radius, amount);
+        fill(out[i], at, along, radius, amount);
     }
     p.count = n;
     return p;
@@ -501,18 +524,21 @@ inline Plan PlanSpots(const Config& c, const Cut& cut, Spot out[kMostSpots]) {
 
 // The spots on his head or face: those `face` cm or more above his feet (`feetZ`, the world's
 // height of his feet) are sent with the game's own amount: blood.txt multiplies every gash spot
-// by `body` (its amount, and its limits by the game's rule: x(body / 2 + 1 / 2)), so they are
-// divided by that here, and drawn the size the rest are. Returns how many. With no `face` (0),
-// his feet not known or no factor, none. (Bout 229: 5 of 5 left out before, no gash at all.)
-inline int CalmFace(Spot spots[], int count, float feetZ, float face, float body) {
+// by `body` (its amount) and its limits by `limitScale` (BloodGame.h OthersLimitScale: x(limits
+// / 2 + 1 / 2), 1 by default since bout 231), so they are divided by those here, and drawn the
+// size the rest are. Returns how many. With no `face` (0), his feet not known or no factor,
+// none. (Bout 229: 5 of 5 left out before, no gash at all.)
+inline int CalmFace(Spot spots[], int count, float feetZ, float face, float body,
+                    float limitScale) {
     if (!(face > 0.0f) || !std::isfinite(feetZ) || !(body > 0.0f) || !std::isfinite(body)) {
         return 0;
     }
+    if (!(limitScale > 0.0f) || !std::isfinite(limitScale)) limitScale = 1.0f;
     int calmed = 0;
     for (int i = 0; i < count; ++i) {
         if (spots[i].at[2] - feetZ >= face) {
             spots[i].amount /= body;
-            spots[i].limit /= 0.5f * body + 0.5f;
+            spots[i].limit /= limitScale;
             ++calmed;
         }
     }
@@ -533,7 +559,8 @@ inline constexpr int kMostBladeSpots = 5;
 inline constexpr float kBladeFrom = 0.15f;  // of the blade from the hilt: the guard's end
 inline constexpr float kBladeTo = 0.97f;    // the tip's
 inline constexpr float kBladeStep = 6.0f;   // cm between its spots
-inline constexpr float kBladeRadius = 2.5f; // cm sent (blood.txt's katana_size then)
+inline constexpr float kBladeRadius = 3.0f; // cm sent (blood.txt's katana_size then; 2.5 until bout 231)
+inline constexpr int kBladeSpots = 4;       // a hit that does not kill (3 until bout 231)
 inline constexpr float kBladeLimit = 0.3f;  // how far one spot raises its level (then blood.txt's)
 
 struct BladeCut {
@@ -579,7 +606,7 @@ inline BladePlan PlanBlade(const Config& c, const BladeCut& cut, Spot out[kMostB
     const float reach = Clamp01((cut.power - kPowerShort) / (kPowerLong - kPowerShort));
     const float amount = c.katanaAmount * (0.75f + 0.5f * reach) * k;
     const float limit = std::fmin(1.0f, kBladeLimit * k);
-    const int n = cut.killed ? kMostBladeSpots : 3;
+    const int n = cut.killed ? kMostBladeSpots : kBladeSpots;
     const float step = kBladeStep / length;  // in shares of the blade
     float dir[3] = {cut.move[0], cut.move[1], cut.move[2]};
     float dl = Len3(dir);

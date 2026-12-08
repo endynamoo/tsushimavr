@@ -152,6 +152,15 @@ inline bool IsAnimal(const Seen& seen) {
            (IsCharacter(seen.cls) && IsAnimal(seen.archetype));
 }
 
+// A horse to the blood and the gashes (gash.txt, dismember.txt): the archetype Horse, or a
+// CHorse whose archetype is not another animal's. Bears and other big animals are CHorses too
+// (the game's vtable +0x1270860; bout 231's Bear), and they are not horses: until 2026-12-08
+// every hit on a bear was taken for a horse's, so it got no gash and the katana no blood.
+inline bool IsHorse(const Seen& seen) {
+    return seen.archetype == kHorse ||
+           (seen.cls == Class::Horse && !IsAnimal(seen.archetype));
+}
+
 // Who the blade may hit. A person is only a CStep that is not an animal, as before.
 inline Target Judge(const Seen& seen, bool animalsOn) {
     if (!seen.target || !IsCharacter(seen.cls)) {

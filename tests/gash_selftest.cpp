@@ -50,9 +50,10 @@ bool Near(float a, float b, float eps = 1.0e-3f) {
 
 void TestParse() {
     const Config d;
-    Check("defaults: on, 5 spots of 3 cm, 6 to 20 cm, no angles, bent",
-          d.on && !d.probe && d.spots == 5 && d.radius == 3.0f && d.shortest == 6.0f &&
-              d.longest == 20.0f && d.angle == kNoAngle && d.angle2 == kNoAngle && d.wrap);
+    Check("defaults (bout 231): on, 5 spots of 4 cm, 8 to 26 cm, limit 0.4, no angles, bent",
+          d.on && !d.probe && d.spots == 5 && d.radius == 4.0f && d.shortest == 8.0f &&
+              d.longest == 26.0f && Near(d.limit, 0.4f) && d.angle == kNoAngle &&
+              d.angle2 == kNoAngle && d.wrap);
     Check("an empty file is the defaults", Parse("") == Config{});
     Check("off", !Parse("off").on);
     Check("probe keeps it on", Parse("probe").on && Parse("probe").probe);
@@ -68,14 +69,14 @@ void TestParse() {
     Check("power 0.5", c.power == 0.5f);
     Check("no_wrap", !c.wrap);
     Check("spots out of range: the default", Parse("spots 12").spots == 5 && Parse("spots 0").spots == 5);
-    Check("radius out of range: the default", Parse("radius 100").radius == 3.0f);
-    Check("limit above 1: the default", Parse("limit 2").limit == 0.6f);
+    Check("radius out of range: the default", Parse("radius 100").radius == 4.0f);
+    Check("limit above 1: the default", Near(Parse("limit 2").limit, 0.4f));
     Check("a negative angle", Parse("angle -270").angle == -270.0f);
     Check("length with one number: the shortest only", Parse("length 10").shortest == 10.0f &&
-                                                          Parse("length 10").longest == 20.0f);
+                                                          Parse("length 10").longest == 26.0f);
     Check("length 30 10: the longest at least the shortest",
           Parse("length 30 10").shortest == 30.0f && Parse("length 30 10").longest == 30.0f);
-    Check("a word without its number leaves the default", Parse("radius probe").radius == 3.0f &&
+    Check("a word without its number leaves the default", Parse("radius probe").radius == 4.0f &&
                                                              Parse("radius probe").probe);
     char text[1200];
     Check("describes the defaults", Describe(Config{}, text, sizeof(text)) > 0 &&
@@ -121,7 +122,8 @@ void TestFace() {
         spots[i].limit = 0.6f;
         spots[i].radius = 2.0f;
     }
-    const int calmed = CalmFace(spots, 4, 1000.0f, 140.0f, 2.5f);
+    // blood.txt's limits x(2.5 / 2 + 1 / 2) on others (as before bout 231's `limits`).
+    const int calmed = CalmFace(spots, 4, 1000.0f, 140.0f, 2.5f, 1.75f);
     Check("face: the spots on his head kept, at the game's own amount",
           calmed == 2 && Near(spots[1].amount, 1.0f) && Near(spots[3].amount, 1.0f) &&
               Near(spots[1].limit, 0.6f / 1.75f));
@@ -136,10 +138,20 @@ void TestFace() {
     all[0].at[2] = 170.0f;
     all[1].at[2] = 180.0f;
     all[0].amount = all[1].amount = 1.0f;
-    Check("face: 0 changes none", CalmFace(all, 2, 0.0f, 0.0f, 2.5f) == 0 && all[0].amount == 1.0f);
-    Check("face: no feet changes none", CalmFace(all, 2, std::nanf(""), 140.0f, 2.5f) == 0);
-    Check("face: no factor changes none", CalmFace(all, 2, 0.0f, 140.0f, 0.0f) == 0 &&
-                                              CalmFace(all, 2, 0.0f, 140.0f, NAN) == 0);
+    Check("face: 0 changes none", CalmFace(all, 2, 0.0f, 0.0f, 2.5f, 1.0f) == 0 && all[0].amount == 1.0f);
+    Check("face: no feet changes none", CalmFace(all, 2, std::nanf(""), 140.0f, 2.5f, 1.0f) == 0);
+    Check("face: no factor changes none", CalmFace(all, 2, 0.0f, 140.0f, 0.0f, 1.0f) == 0 &&
+                                              CalmFace(all, 2, 0.0f, 140.0f, NAN, 1.0f) == 0);
+    // Bout 231: blood.txt leaves the limits of others at the game's own (`limits` 1): the face's
+    // spots keep their limit, only the amount comes back; a bad scale is taken as 1.
+    all[0].limit = all[1].limit = 0.4f;
+    all[0].amount = all[1].amount = 2.5f;
+    Check("face: the game's own limits (bout 231): the limit kept",
+          CalmFace(all, 2, 0.0f, 140.0f, 2.5f, 1.0f) == 2 && Near(all[0].limit, 0.4f) &&
+              Near(all[0].amount, 1.0f));
+    all[0].limit = 0.4f;
+    Check("face: a bad limit scale is 1", CalmFace(all, 1, 0.0f, 140.0f, 2.5f, NAN) == 1 &&
+                                              Near(all[0].limit, 0.4f));
     char text[1200];
     Check("face: described", Describe(Config{}, text, sizeof(text)) > 0 &&
                                  std::strstr(text, "140 cm") != nullptr &&
@@ -161,10 +173,13 @@ void TestBlade() {
     cut.power = 1.0f;
     Spot s[kMostBladeSpots];
     BladePlan p = PlanBlade(Config{}, cut, s);
-    Check("katana: a cut, 3 spots around where it met", p.count == 3 && Near(p.share, 0.6f) &&
-                                                            Near(s[1].at[2], 60.0f) &&
-                                                            Near(s[0].at[2], 54.0f) &&
-                                                            Near(s[2].at[2], 66.0f));
+    // Bout 231: 4 spots on a hit that does not kill (3 before), 6 cm apart around where it met.
+    Check("katana: a cut, 4 spots around where it met", p.count == kBladeSpots && kBladeSpots == 4 &&
+                                                            Near(p.share, 0.6f) &&
+                                                            Near(s[0].at[2], 51.0f) &&
+                                                            Near(s[1].at[2], 57.0f) &&
+                                                            Near(s[2].at[2], 63.0f) &&
+                                                            Near(s[3].at[2], 69.0f));
     Check("katana: on the blade's line", Near(s[0].at[0], 0.0f) && Near(s[2].at[1], 0.0f) &&
                                              s[0].at[3] == 1.0f && s[0].dir[3] == 0.0f);
     Check("katana: its direction the motion", Near(s[1].dir[0], 1.0f));
@@ -179,19 +194,19 @@ void TestBlade() {
     cut.killed = false;
     cut.thrust = true;
     p = PlanBlade(Config{}, cut, s);
-    Check("katana: a thrust, toward the tip", p.count == 3 && Near(s[0].at[2], 60.0f) &&
-                                                  Near(s[2].at[2], 72.0f));
+    Check("katana: a thrust, toward the tip", p.count == kBladeSpots && Near(s[0].at[2], 60.0f) &&
+                                                  Near(s[3].at[2], 78.0f));
     cut.thrust = false;
     cut.at[2] = 2.0f;
     p = PlanBlade(Config{}, cut, s);
     Check("katana: never on the hilt", Near(p.share, kBladeFrom) && s[0].at[2] >= kBladeFrom * 100.0f - 1e-3f);
     cut.at[2] = 140.0f;
     p = PlanBlade(Config{}, cut, s);
-    Check("katana: never past the tip", Near(p.share, kBladeTo) && s[2].at[2] <= kBladeTo * 100.0f + 1e-3f);
+    Check("katana: never past the tip", Near(p.share, kBladeTo) && s[3].at[2] <= kBladeTo * 100.0f + 1e-3f);
     cut.move[0] = 0.0f;
     cut.at[2] = 50.0f;
     p = PlanBlade(Config{}, cut, s);
-    Check("katana: no motion: along the blade", p.count == 3 && Near(s[0].dir[2], 1.0f));
+    Check("katana: no motion: along the blade", p.count == kBladeSpots && Near(s[0].dir[2], 1.0f));
     Check("katana: none with no_katana", PlanBlade(Parse("no_katana"), cut, s).count == 0);
     Check("katana: none with amount 0", PlanBlade(Parse("katana_amount 0"), cut, s).count == 0);
     BladeCut none;
@@ -214,7 +229,8 @@ void TestSpots() {
                                                            Near(p.along[0], 0.0f) &&
                                                            Near(p.along[2], 0.0f));
     const float reach = (1.0f - kPowerShort) / (kPowerLong - kPowerShort);
-    const float length = 6.0f + 14.0f * reach;
+    const float length = 8.0f + 18.0f * reach;
+    const float width = 4.0f * (0.8f + 0.5f * reach);  // bout 231: the radius by power
     Check("power 1: the length between the shortest and the longest", Near(p.length, length));
     Check("first to last is the length", Near(Distance(s[0].at, s[4].at), length));
     Check("evenly spaced", Near(Distance(s[0].at, s[1].at), length / 4.0f) &&
@@ -222,7 +238,9 @@ void TestSpots() {
     Check("symmetric about the point", Near(Distance(s[0].at, cut.at), Distance(s[4].at, cut.at)));
     Check("each spot's direction is the cut's", Near(s[0].dir[1], p.along[1]) && s[0].dir[3] == 0.0f &&
                                                     s[0].at[3] == 1.0f);
-    Check("the radius as asked (no blood.txt factor)", s[0].radius == 3.0f && s[0].drawn == 3.0f);
+    Check("the radius by power (no blood.txt factor)", Near(s[0].radius, width) &&
+                                                          Near(s[0].drawn, width) &&
+                                                          Near(p.radius, width));
     // The blade's motion has a part into him: the cut stays where the swept plane meets his skin.
     cut.move[0] = -1500.0f;
     p = PlanSpots(c, cut, s);
@@ -248,20 +266,29 @@ void TestSpots() {
     // Power: soft, hard, heavy; a killing cut is longer and bloodier.
     cut.power = 0.4f;
     p = PlanSpots(c, cut, s);
-    Check("a soft cut: the shortest", Near(p.length, 6.0f));
+    Check("a soft cut: the shortest", Near(p.length, 8.0f));
+    Check("a soft cut: the narrowest (x0.8)", Near(s[0].drawn, 3.2f));
     const float softAmount = s[0].amount;
+    const float softWidth = s[0].drawn;
     cut.power = 1.5f;
     p = PlanSpots(c, cut, s);
-    Check("a hard cut: the longest", Near(p.length, 20.0f));
+    Check("a hard cut: the longest", Near(p.length, 26.0f));
     Check("a harder cut is bloodier", s[0].amount > softAmount);
+    Check("a harder cut is wider (x1.3)", s[0].drawn > softWidth && Near(s[0].drawn, 5.2f));
     cut.power = 2.0f;
-    Check("a heavy swing: no longer than the longest", Near(PlanSpots(c, cut, s).length, 20.0f));
+    Check("a heavy swing: no longer than the longest", Near(PlanSpots(c, cut, s).length, 26.0f));
     const float hardAmount = s[0].amount;
     cut.killed = true;
     p = PlanSpots(c, cut, s);
-    Check("a killing cut: x1.25 longer (kill 1.5)", Near(p.length, 25.0f));
+    Check("a killing cut: x1.25 longer (kill 1.5)", Near(p.length, 32.5f));
+    Check("a killing cut: wider (x1.2)", Near(s[0].drawn, 5.2f * kKillRadius));
     Check("a killing cut: x1.5 the amount", Near(s[0].amount, hardAmount * 1.5f));
-    Check("a killing cut: limit x1.5 (0.9)", Near(s[0].limit, 0.9f));
+    Check("a killing cut: limit x1.5 (0.6)", Near(s[0].limit, 0.6f));
+    // Bout 231: not only a killing cut: every cut that lands gets a gash, a soft one too.
+    cut.killed = false;
+    cut.power = 0.4f;
+    Check("a soft cut that does not kill: a gash of 5 spots", PlanSpots(c, cut, s).count == 5);
+    cut.killed = true;
     Check("the limit never above 1", Near(PlanSpots(Parse("limit 0.9"), cut, s).count ? s[0].limit : 0.0f, 1.0f));
     cut = Chest();
     // Bent around him: every spot at the point's distance from his axis.
@@ -300,7 +327,7 @@ void TestSpots() {
     p = PlanSpots(c, cut, s);
     Check("a thrust: one spot", p.count == 1 && p.single);
     Check("a thrust: on the point", Distance(s[0].at, cut.at) < 1.0e-3f);
-    Check("a thrust: deeper (larger, bloodier)", Near(s[0].radius, 3.0f * kThrustRadius));
+    Check("a thrust: deeper (larger, bloodier)", Near(s[0].radius, width * kThrustRadius));
     Check("a thrust: its direction along the blade", s[0].dir[0] < -0.9f);
     // The blade going in along itself: one spot.
     cut = Chest();
@@ -323,11 +350,11 @@ void TestSpots() {
     // blood.txt's radius factor: the radius sent is divided by it, drawn as asked.
     cut.radiusFactor = std::sqrt(2.5f);
     PlanSpots(c, cut, s);
-    Check("blood.txt x1.58: the radius sent / 1.58", Near(s[0].radius * std::sqrt(2.5f), 3.0f) &&
-                                                         s[0].drawn == 3.0f);
+    Check("blood.txt x1.58: the radius sent / 1.58", Near(s[0].radius * std::sqrt(2.5f), width) &&
+                                                         Near(s[0].drawn, width));
     cut.radiusFactor = 0.0f;
     PlanSpots(c, cut, s);
-    Check("a factor of 0 (blood.txt leaves it): as asked", s[0].radius == 3.0f);
+    Check("a factor of 0 (blood.txt leaves it): as asked", Near(s[0].radius, width));
     // Not a number anywhere: no NaN spots.
     cut = Chest();
     cut.move[1] = NAN;
@@ -380,6 +407,56 @@ void TestJudge() {
     Check("power under `power`: none", Judge(Parse("power 0.5"), w) == Why::Weak);
     Check("off: none", Judge(Parse("off"), v) == Why::Off);
     Check("every reason has a text", std::strcmp(WhyText(Why::NoBlood), "?") != 0);
+}
+
+// Bout 231: the katana's blood on every landed hit, whoever it met: not held back by the gash's
+// own reasons (a horse, an ally, a model without blood, a soft cut), only by its own.
+void TestJudgeBlade() {
+    const Config c;
+    Victim v;
+    v.bloodOption = 1;
+    Check("katana blood: an enemy", JudgeBlade(c, v) == Why::Gash);
+    Victim w = v;
+    w.horse = true;  // a bear was taken for one until bout 231
+    Check("katana blood: a horse (or a bear) too", JudgeBlade(c, w) == Why::Gash);
+    w = v;
+    w.bleeds = false;
+    Check("katana blood: a body that takes none, still", JudgeBlade(c, w) == Why::Gash);
+    w = v;
+    w.model = false;
+    Check("katana blood: his model not read, still", JudgeBlade(c, w) == Why::Gash);
+    w = v;
+    w.power = 0.1f;
+    Check("katana blood: a soft hit, still", JudgeBlade(Parse("power 0.5"), w) == Why::Gash);
+    w = v;
+    w.ally = true;
+    Check("katana blood: an ally, still", JudgeBlade(c, w) == Why::Gash);
+    w = v;
+    w.jin = true;
+    Check("katana blood: not Jin", JudgeBlade(c, w) == Why::Jin);
+    w = v;
+    w.bloodOption = 0;
+    Check("katana blood: not with the Blood option off", JudgeBlade(c, w) == Why::BloodOff);
+    w.bloodOption = -1;
+    Check("katana blood: not with the option not known", JudgeBlade(c, w) == Why::BloodUnknown);
+    w = v;
+    w.faulted = true;
+    Check("katana blood: not after a fault", JudgeBlade(c, w) == Why::Faulted);
+    w = v;
+    w.codeFound = false;
+    Check("katana blood: not without the code", JudgeBlade(c, w) == Why::CodeMissing);
+    Check("katana blood: not with no_katana", JudgeBlade(Parse("no_katana"), v) == Why::Off);
+    Check("katana blood: not with gash.txt off", JudgeBlade(Parse("off"), v) == Why::Off);
+    // And the hit that does not kill bloodies it as a kill does, a little less.
+    BladeCut cut;
+    cut.blade[2] = 100.0f;
+    cut.at[2] = 60.0f;
+    cut.move[0] = 500.0f;
+    cut.power = 0.5f;
+    Spot s[kMostBladeSpots];
+    const BladePlan p = PlanBlade(c, cut, s);
+    Check("katana blood: a soft hit that does not kill: spots", p.count == kBladeSpots &&
+                                                                    s[0].amount > 0.0f);
 }
 
 // --- 4. Finding the code in a made-up image ----------------------------------------------------------
@@ -574,6 +651,7 @@ int main(int argc, char** argv) {
     TestParse();
     TestSpots();
     TestJudge();
+    TestJudgeBlade();
     TestLocate();
     std::string exe = argc > 1 ? argv[1] : "";
     if (exe.empty()) {

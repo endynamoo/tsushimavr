@@ -2652,7 +2652,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         arbiter::NoteHit();
         FeelHit(hit.amount, g_before);
         ToDismember(hit, thrust, speed, !(g_before > hit.amount), g_before, hilt, tip,
-                    "a real hit on an animal", true, seen.cls == animal::Class::Horse);
+                    "a real hit on an animal", true, animal::IsHorse(seen));
         return true;
     }
     Log("real hit: swing %u id %u target %llX (%.2f health) point %d at %.0f cm/s, amount %.0f, "
