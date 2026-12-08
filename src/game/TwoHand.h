@@ -129,6 +129,26 @@ inline float FromHandle(const HandleSpan& span, const float palm[3]) {
     return std::hypot(palm[0], palm[1], palm[2] - z);
 }
 
+// The frame the hands are measured on and posed on: the weapon as SHOWN in the hand (`shown`,
+// when `fresh`), never where it would be along its scabbard. Bout 232 (the owner: "I still
+// can't two-hand the katana if I pick it up with my left hand first and then grab it with my
+// right hand second"): the katana's was NativeDraw's sword place along the scabbard's curve, tens
+// of centimetres from the hand that held it, so a second hand on the shown handle was never
+// within kJoinReach of it (the right-main katana never asked: HiltAnchor.h LeftHold has it).
+// False: not known this image (no two hands then).
+inline bool ShownFrame(bool fresh, const float shown[16], float out[16]) {
+    if (!fresh || !shown) {
+        return false;
+    }
+    for (int i = 0; i < 16; ++i) {
+        if (!std::isfinite(shown[i])) {
+            return false;
+        }
+        out[i] = shown[i];
+    }
+    return true;
+}
+
 enum class TwoEvent : uint8_t { None, Joined, Left };
 
 struct TwoHandInput {
