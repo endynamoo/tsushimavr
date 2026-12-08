@@ -52,6 +52,7 @@ add_library(tsushimavr SHARED
     src/game/MushinLayers.cpp
     src/game/MoveSolveGame.cpp
     src/game/MushinStormGame.cpp
+    src/game/SunshineGame.cpp
     src/game/InfiniteResolveGame.cpp
     src/game/KageKubiGame.cpp
     src/game/IaiGame.cpp
@@ -888,6 +889,18 @@ add_executable(mushin_storm_selftest tests/mushin_storm_selftest.cpp)
 target_include_directories(mushin_storm_selftest PRIVATE src)
 target_compile_options(mushin_storm_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(mushin_storm_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for sunshine.txt (the Eternal Sunshine switch): its words, the held clock and
+# its window, the weather request's steps and the sun override's (header only). Run:
+#   build/bin/sunshine_selftest.exe
+add_executable(sunshine_selftest tests/sunshine_selftest.cpp)
+target_include_directories(sunshine_selftest PRIVATE src)
+target_compile_options(sunshine_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(sunshine_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

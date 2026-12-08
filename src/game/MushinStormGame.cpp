@@ -17,6 +17,7 @@
 #include "game/MushinStorm.h"
 #include "game/MushinWind.h"
 #include "game/SteadyRender.h"
+#include "game/SunshineGame.h"
 #include "xr/HeadTracking.h"
 
 // Mushin's storm (MushinStorm.h has the rules and the static notes). The owner, 2026-12-06:
@@ -67,6 +68,7 @@ std::atomic<bool> g_nightOk{false};      // the sun's override and the clock che
 std::atomic<uint32_t> g_darkFound{0};    // which of kDark were found by name (bit i)
 // The game's thread only (ApplyNight).
 bool g_nightHeld = false;                // the sun's override is ours now
+std::atomic<bool> g_nightHeldShared{false};  // the same, for sunshine (SunshineGame.cpp)
 mushinnight::Kept g_nightKept;           // the game's byte and hour before it
 int g_nightWay = 1;
 uint64_t g_nightFor = 0;                 // the night these belong to (its start)
@@ -382,11 +384,20 @@ float ApplyNight(uint8_t* set, uint64_t now) {
     uint8_t byte = 0;
     float hour = 0.0f, clock = 0.0f, clockHour = 0.0f;
     const bool read = ReadNight(state, &byte, &hour, &clock);
-    const bool clockOk = read && mushinnight::ClockHour(clock, &clockHour);
+    bool clockOk = read && mushinnight::ClockHour(clock, &clockHour);
+    // sunshine.txt's "sun <h>" holds the override (SunshineGame.h HoldsSun): the night takes it
+    // from that hour (not the clock's) and gives back sunshine's byte and hour as they were.
+    uint8_t seen = byte;
+    float sunHour = 0.0f;
+    if (read && sunshine::HoldsSun(&sunHour)) {
+        seen = 0;
+        clockHour = sunHour;
+        clockOk = true;
+    }
     const bool usable = g_nightOk.load(std::memory_order_relaxed) && clockOk;
     const float w = g_nightRefused ? 0.0f : weight;
     char at[8], to[8];
-    switch (mushinnight::Next(w, g_nightHeld, byte, usable)) {
+    switch (mushinnight::Next(w, g_nightHeld, seen, usable)) {
         case mushinnight::Step::None:
             break;
         case mushinnight::Step::Refuse:
@@ -400,6 +411,7 @@ float ApplyNight(uint8_t* set, uint64_t now) {
             const float h = mushinnight::NightHour(clockHour, n.hour, weight, g_nightWay);
             if (WriteNight(state, 1, h)) {
                 g_nightHeld = true;
+                g_nightHeldShared.store(true, std::memory_order_relaxed);
                 Clock(clockHour, at);
                 Clock(n.hour, to);
                 Log("%s: night: the game's sun override taken (it was %u, %.2f h): the sun goes "
@@ -424,6 +436,7 @@ float ApplyNight(uint8_t* set, uint64_t now) {
         case mushinnight::Step::Release: {
             const bool ok = WriteNight(state, g_nightKept.byte, g_nightKept.hour);
             g_nightHeld = false;
+            g_nightHeldShared.store(false, std::memory_order_relaxed);
             Clock(clockHour, at);
             Log("%s: night: %s after %.1f s: the game's sun is its own again at the clock's %s",
                 kName, ok ? "the sun's override given back as it was" : "giving the override "
@@ -450,6 +463,8 @@ float ApplyNight(uint8_t* set, uint64_t now) {
 }
 
 }  // namespace
+
+bool NightHoldsSun() { return g_nightHeldShared.load(std::memory_order_relaxed); }
 
 void InstallStorm(uintptr_t base) {
     uint32_t found = 0;

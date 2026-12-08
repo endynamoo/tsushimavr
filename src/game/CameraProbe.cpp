@@ -148,6 +148,7 @@
 #include "game/SaddleLead.h"
 #include "game/MushinLayers.h"
 #include "game/MushinStormGame.h"
+#include "game/SunshineGame.h"
 #include "game/RoomMove.h"
 #include "game/Sneak.h"
 #include "game/SneakNotice.h"
@@ -18222,6 +18223,9 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
     // the grass's far end ("scaled by LODAdjust so that it can match the distance at which
     // grass is drawn"). The blend writes the set afresh each time, so once per blend.
     FoliageBlend(set);
+    // sunshine.txt (Sunshine.h): the world's clock held in daytime and the weather asked Clear,
+    // before Mushin's storm and night (they still win while the focus lasts).
+    sunshine::Tick();
     // Mushin's gust (mushin_wind.txt, MushinWind.h): the world's wind, while one runs.
     mushin::ApplyWind(set);
     // Mushin's storm (mushin.txt's storm and bolts words, MushinStorm.h): the sky, the flashes.
@@ -21086,6 +21090,21 @@ void ControlThread() {
             mushin::SetSettings(exists, text);
             mushin::SetStormSettings(exists, text);  // its "storm" and "bolts" words
         }
+        // sunshine.txt: the Eternal Sunshine switch (Sunshine.h): on while it is there, the world's
+        // clock held at 12:00 and the weather Clear; its words ("hour 12", "weather clear",
+        // "off", "probe") on any line.
+        {
+            std::ifstream file(g_dir + L"sunshine.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            sunshine::SetSettings(exists, text);
+        }
         // mushin_wind.txt: the focus's gust of the game's wind and the breath (MushinWind.h);
         // on without it, "off" or its words on any line.
         {
@@ -22551,6 +22570,8 @@ void Start(const std::wstring& moduleDir) {
     // Optional (MoveSolve.h): Jin's moves on his own clock in the move solve, and its probe.
     movesolve::Install(reinterpret_cast<uintptr_t>(base));
     mushin::InstallStorm(reinterpret_cast<uintptr_t>(base));
+    // Optional (Sunshine.h): sunshine.txt's clock, sun and weather, each checked by its bytes.
+    sunshine::Install(reinterpret_cast<uintptr_t>(base));
     // Optional (SyncStereo.h): native stereo's probe and second render, only with a word in
     // native_stereo.txt at start; every place checked by its bytes first.
     syncstereo::Install(reinterpret_cast<uintptr_t>(base), g_dir);

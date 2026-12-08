@@ -28,5 +28,8 @@ void StormEnd(bool quick);
 // OnSteadyBlend, after ApplyWind): the storm's look and the strikes' flashes written into
 // `set` while a storm runs; nothing written otherwise, so the game's weather is its own.
 void ApplyStorm(uint8_t* set);
+// True while Mushin's night holds the game's sun override (sunshine.txt's "sun <h>" then keeps
+// its hands off until the night gives it back).
+bool NightHoldsSun();
 
 }  // namespace tsv::mushin
