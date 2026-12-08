@@ -15,6 +15,7 @@
 #include "common/Log.h"
 #include "game/GamePiecesGame.h"
 #include "game/MainMenuGame.h"
+#include "game/SeamlessArrivalGame.h"
 #include "game/SeamlessBoot.h"
 
 namespace tsv::seamless {
@@ -159,6 +160,17 @@ void ReadSwitch(const std::wstring& dir) {
         s.early ? "on" : "off", s.delayMs / 1000.0,
         s.start == FadeStart::Image ? "the first player image (start image)" : "the game's fade done (start game)",
         s.fadeMs / 1000.0, s.settleMs / 1000.0, s.limitMs / 1000.0, bad);
+    // The arrival (S2): the game's own get-up as the black lifts, or nothing.
+    const bool arrivalReady = arrival::Setup(s.arrivalProbe, dir);
+    if (s.arrival == Arrival::None) {
+        Log("seamless: arrival none: no move on Jin, the fade as before%s",
+            s.arrivalProbe ? " (the probe is on)" : "");
+    } else {
+        Log("seamless: arrival %s: %016llX is played on Jin in the black, the fade reveals it (%s)%s",
+            ArrivalName(s.arrival), static_cast<unsigned long long>(s.arrivalKey),
+            arrivalReady ? "the game's code found" : "NOT possible: the game's code is not as expected; the fade as before",
+            s.arrivalProbe ? "; the probe is on" : "");
+    }
     pieces::Found found[kPieceCount];
     pieces::FindAll("seamless", kPieces, kPieceCount, found);
     if (found[kPieceFade].ok(kPieces[kPieceFade]) && found[kPieceAlpha].ok(kPieces[kPieceAlpha])) {
@@ -180,6 +192,7 @@ void ReadSwitch(const std::wstring& dir) {
         std::lock_guard lock(g_mutex);
         g_settings = s;
         g_machine.Start(s, save, now);
+        if (arrivalReady) g_machine.ArmArrival();
     }
     g_fade.store(1.0f, std::memory_order_relaxed);
     g_on.store(true, std::memory_order_relaxed);
@@ -344,6 +357,38 @@ Frame XrTick(bool projection, bool bDown, bool canFade) {
     f.hud = g_machine.Hud();
     return f;
 }
+
+void GameTick(uintptr_t jin, bool onFoot) {
+    if (!On()) return;
+    const uint64_t now = GetTickCount64();
+    if (jin) arrival::ProbeTable(jin);
+    arrival::Update(now);
+    uint64_t key = 0;
+    {
+        std::lock_guard lock(g_mutex);
+        if (!g_machine.ArrivalDue()) return;
+        key = g_settings.arrivalKey;
+        if (!jin) return;  // the next image (the settle waits kArrivalWaitMs at most)
+        if (!onFoot) {
+            g_machine.NoteArrival(now, false);
+            Log("seamless: arrival: not played (Jin is not on foot: on his horse or in the air); the fade as before");
+            return;
+        }
+    }
+    const char* why = nullptr;
+    const bool launched = arrival::Start(jin, key, &why);
+    std::lock_guard lock(g_mutex);
+    g_machine.NoteArrival(GetTickCount64(), launched);
+    if (launched) {
+        Log("seamless: arrival: started %.2f s after the first player image; the black holds %.1f s more, then the fade",
+            Seconds(g_machine.playerAt(), now), kArrivalSettleMs / 1000.0);
+    } else {
+        Log("seamless: arrival: %016llX not played (%s): the fade as before", static_cast<unsigned long long>(key),
+            why ? why : "?");
+    }
+}
+
+bool ArrivalPlaying() { return arrival::Playing(); }
 
 float FadeNow() { return On() ? g_fade.load(std::memory_order_relaxed) : 0.0f; }
 

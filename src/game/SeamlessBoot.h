@@ -11,6 +11,14 @@
 // ("start game" waits for the game's fade instead, as before). Without a save the black lifts
 // onto the title once its labels are laid out.
 //
+// The arrival (S2, 2026-12-08, captures/SEAMLESS-ARRIVAL-2026-12-08.md): the owner wanted "that
+// fun Grand Theft Auto character switch animation ... as Jin wakes up we see him lying down, like
+// he's coming back to life". With "arrival wake" (the default) the game's own lying-down get-up
+// is started on Jin during the black (SeamlessArrivalGame.cpp), the black holds kArrivalSettleMs
+// more so he is already down, and the fade reveals him getting up; the view stays in his head
+// (a game move: EyeAnchor's Move, damped to kArrivalViewTime). Refused or not found: the fade
+// comes as before.
+//
 // Pure logic, tested offline by seamless_boot_selftest: the file, the stages and the curve. The
 // game side is SeamlessBootGame.cpp; the black quad and the fade are in xr/HeadTracking.cpp.
 
@@ -27,6 +35,15 @@ namespace tsv::seamless {
 // once the game's own fade is nearly done (game: the first version's gate).
 enum class FadeStart { Image, Game };
 
+// The arrival (S2): what is played on Jin as the black lifts. Wake: the default get-up
+// (kWakeKey); None: nothing, as S1; Key: the file's own move key.
+enum class Arrival { Wake, None, Key };
+
+// The default get-up: the game's beach wake-up (Jin lying on the sand, then getting up), action
+// id 0x0EBDF766EBBDCA76, as another mod's public research observed it (credited in the README:
+// a fact, no code; captures/GOTVR-RESEARCH-2026-12-06.md, "named action ids").
+inline constexpr uint64_t kWakeKey = 0x0EBDF766EBBDCA76ull;
+
 struct Settings {
     bool on = false;
     uint64_t fadeMs = 500;     // "fade 0.5": the fade-in (0.2 to 2.0 s)
@@ -36,6 +53,9 @@ struct Settings {
     uint64_t delayMs = 200;    // "delay 0.2": the load after Continue is laid out (0 to 5 s)
     bool early = true;         // "early on|off": the load at the boot's end, instead of the title
     FadeStart start = FadeStart::Image;  // "start image|game"
+    Arrival arrival = Arrival::Wake;     // "arrival wake|none|<move key>"
+    uint64_t arrivalKey = kWakeKey;      // the move played (Wake: kWakeKey)
+    bool arrivalProbe = false;           // "arrival probe": Jin's moves are logged while playing
 };
 
 // The fixed times (ms).
@@ -51,6 +71,10 @@ inline constexpr uint64_t kNoFadeWaitMs = 3000;   // the fade's pass not ready: 
 inline constexpr uint64_t kTitleSettleMs = 500;   // no save: the title's labels, then its fade
 inline constexpr uint64_t kEarlyWaitMs = 3000;    // the early load: no warp by then, the title after all
 inline constexpr uint64_t kEarlyLiftMs = 12000;   // the early load: no warp and no title by then: lift
+inline constexpr uint64_t kArrivalWaitMs = 1000;  // ready: the arrival's start is waited for this long
+inline constexpr uint64_t kArrivalSettleMs = 300; // the arrival started: the black holds this much more
+inline constexpr uint64_t kArrivalCapMs = 15000;  // the arrival still playing after this: it is stopped
+inline constexpr float kArrivalViewTime = 0.3f;   // s: the view's spring through the arrival (EyeAnchor)
 
 namespace detail {
 
@@ -73,10 +97,28 @@ inline bool Seconds(const std::string& text, double lo, double hi, uint64_t* ms)
     return true;
 }
 
+// A move key: 16 hex digits at most, "0x" optional. False if it is not one (or is 0).
+inline bool Key(const std::string& text, uint64_t* key) {
+    std::string t = text;
+    if (t.size() > 2 && t[0] == '0' && t[1] == 'x') t = t.substr(2);
+    if (t.empty() || t.size() > 16) return false;
+    uint64_t v = 0;
+    for (char c : t) {
+        int d = -1;
+        if (c >= '0' && c <= '9') d = c - '0';
+        if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+        if (d < 0) return false;
+        v = (v << 4) | static_cast<uint64_t>(d);
+    }
+    if (!v) return false;
+    *key = v;
+    return true;
+}
+
 }  // namespace detail
 
 // One line: "on", "off", "fade 0.5", "settle 0", "limit 40", "delay 0.2", "early on|off",
-// "start image|game", empty, or a "#" comment (also after the words). False if it is not
+// "start image|game", "arrival wake|none|probe|<move key>", empty, or a "#" comment (also after the words). False if it is not
 // understood: it then changes nothing.
 inline bool ParseLine(std::string line, Settings* s) {
     const size_t hash = line.find('#');
@@ -115,6 +157,26 @@ inline bool ParseLine(std::string line, Settings* s) {
     if (word == "start") {
         if (value != "image" && value != "game") return false;
         s->start = value == "image" ? FadeStart::Image : FadeStart::Game;
+        return true;
+    }
+    if (word == "arrival") {
+        if (value == "wake") {
+            s->arrival = Arrival::Wake;
+            s->arrivalKey = kWakeKey;
+            return true;
+        }
+        if (value == "none" || value == "off") {
+            s->arrival = Arrival::None;
+            return true;
+        }
+        if (value == "probe") {  // on top of the move chosen: "arrival none" too to play nothing
+            s->arrivalProbe = true;
+            return true;
+        }
+        uint64_t key = 0;
+        if (!detail::Key(value, &key)) return false;
+        s->arrival = Arrival::Key;
+        s->arrivalKey = key;
         return true;
     }
     if (word == "fade") return detail::Seconds(value, 0.2, 2.0, &s->fadeMs);
@@ -208,6 +270,24 @@ public:
         startAt_ = now;
         stage_ = save ? Stage::Hold : Stage::NoSave;
         why_ = save ? "a save: black until Jin" : "no save: black until the title";
+    }
+
+    // The arrival can be started this launch (the switch wants one and the game's code is as
+    // expected): from now on the settle waits for it (ArrivalDue, NoteArrival).
+    void ArmArrival() {
+        if (settings_.on && settings_.arrival != Arrival::None) arrivalArmed_ = true;
+    }
+
+    // The arrival is due now (the game's thread starts it, then says how it went): ready, the
+    // black still on, not tried yet.
+    bool ArrivalDue() const { return arrivalArmed_ && !arrivalTried_ && stage_ == Stage::Settle; }
+
+    // The arrival's start: `launched` (the move is playing on Jin), or refused.
+    void NoteArrival(uint64_t now, bool launched) {
+        if (arrivalTried_) return;
+        arrivalTried_ = true;
+        arrivalLaunched_ = launched;
+        arrivalAt_ = now;
     }
 
     // A title row laid out (the title world loaded); `isContinue`: the Continue row.
@@ -370,6 +450,9 @@ public:
                 break;
             }
             case Stage::Settle:
+                if (!ArrivalSettled(now)) {
+                    break;  // the arrival's start, or its pose, waited for (never past the cap)
+                }
                 if (Since(now, readyAt_) >= settings_.settleMs) {
                     if (canFade) {
                         Lift(now, "Jin in control", true);
@@ -409,6 +492,9 @@ public:
     bool earlyFailed() const { return earlyFailed_; }
     uint64_t earlyAt() const { return earlyAt_; }
     uint64_t earlyWarpAt() const { return earlyWarpAt_; }
+    bool arrivalArmed() const { return arrivalArmed_; }
+    bool arrivalTried() const { return arrivalTried_; }
+    bool arrivalLaunched() const { return arrivalLaunched_; }
 
     // The black is held (the quad instead of the game's image): before the fade.
     bool Holding() const {
@@ -426,6 +512,14 @@ public:
     bool Hud() const { return stage_ == Stage::Off || stage_ == Stage::Done; }
 
 private:
+    // The settle may end as far as the arrival goes: not armed; started kArrivalSettleMs ago (he
+    // is down by then); refused; or not started kArrivalWaitMs after ready (never stuck).
+    bool ArrivalSettled(uint64_t now) const {
+        if (!arrivalArmed_) return true;
+        if (arrivalTried_) return !arrivalLaunched_ || Since(now, arrivalAt_) >= kArrivalSettleMs;
+        return Since(now, readyAt_) >= kArrivalWaitMs;
+    }
+
     // Time since `at` (0 when `at` is later: the game's thread may note a moment after the
     // headset's thread read its clock).
     static uint64_t Since(uint64_t now, uint64_t at) { return now >= at ? now - at : 0; }
@@ -464,6 +558,31 @@ private:
     float readyAlpha_ = -1.0f;
     uint64_t fadeAt_ = 0;
     bool cut_ = false;
+    bool arrivalArmed_ = false;
+    bool arrivalTried_ = false;
+    bool arrivalLaunched_ = false;
+    uint64_t arrivalAt_ = 0;
 };
+
+// The arrival while it plays (the game's thread, SeamlessArrivalGame.cpp): it ends when the game
+// is done with the move (its action gone or being removed), or at kArrivalCapMs, when it is
+// stopped. Not started: Idle.
+enum class ArrivalStep { Idle, Playing, Ended, Stop };
+
+inline ArrivalStep ArrivalNext(bool launched, bool gone, uint64_t now, uint64_t launchedAt) {
+    if (!launched) return ArrivalStep::Idle;
+    if (gone) return ArrivalStep::Ended;
+    if (now >= launchedAt && now - launchedAt >= kArrivalCapMs) return ArrivalStep::Stop;
+    return ArrivalStep::Playing;
+}
+
+inline const char* ArrivalName(Arrival a) {
+    switch (a) {
+        case Arrival::Wake: return "wake";
+        case Arrival::None: return "none";
+        case Arrival::Key: return "key";
+    }
+    return "?";
+}
 
 }  // namespace tsv::seamless

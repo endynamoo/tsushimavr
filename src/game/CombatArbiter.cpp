@@ -10,6 +10,7 @@
 #include "game/MushinGame.h"
 #include "game/RealHit.h"
 #include "game/RoomMove.h"
+#include "game/SeamlessBootGame.h"
 #include "game/Standoff.h"
 #include "game/TorsoGadgets.h"
 #include "xr/HeadTracking.h"
@@ -94,7 +95,8 @@ bool TakeLine(uint64_t now, bool force, char* out, size_t size) {
 bool MayFightWithSword() { return HandsGate(ReadHands()) == Gate::Sword; }
 
 bool GameHasBody() {
-    return realhit::Finishing() ||
+    // The seamless arrival's get-up (SeamlessBoot.h) is one of the game's moves too.
+    return realhit::Finishing() || seamless::ArrivalPlaying() ||
            static_cast<Owner>(g_owner.load(std::memory_order_relaxed)) == Owner::Pair;
 }
 

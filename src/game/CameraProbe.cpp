@@ -58,6 +58,7 @@
 #include "game/CutsceneSkipGame.h"
 #include "game/GameSound.h"
 #include "game/MainMenuGame.h"
+#include "game/SeamlessBoot.h"
 #include "game/SeamlessBootGame.h"
 #include "game/OccupationGame.h"
 #include "game/SystemicDumpGame.h"
@@ -12841,7 +12842,14 @@ void PlaceEyeAnchor(eyeanchor::Resolver& resolver, eyeanchor::CrouchGate& crouch
         list[count++] = held;
     }
     if (inMove && g_moveView.load(std::memory_order_relaxed)) {
-        list[count++] = Proposal::Make(Mode::Move, offset);
+        Proposal move = Proposal::Make(Mode::Move, offset);
+        if (seamless::ArrivalPlaying()) {
+            // The seamless arrival's get-up (SeamlessBoot.h): his head goes from the ground to
+            // standing; the view follows it on a softer spring, so the rise is eased in VR.
+            move.horizontal = seamless::kArrivalViewTime;
+            move.vertical = seamless::kArrivalViewTime;
+        }
+        list[count++] = move;
     }
     eyeanchor::Result result =
         resolver.Update(list, count, liveRoot, dt, eye, g_rideTime.load(std::memory_order_relaxed));
@@ -18646,6 +18654,9 @@ void OnSetPose(SafetyHookContext& ctx) {
         TouchSwordWorld<kTantoSlot>(bodyHero ? view : 0, centre, now);  // the weapon system
         uintptr_t jin = 0, ignore = 0;
         const bool jinKnown = ReadJin(bodyHero ? view : 0, &jin, &ignore);
+        // seamless_boot.txt "arrival" (S2): the game's get-up started on Jin in the black, and
+        // followed while it plays (SeamlessBoot.h).
+        seamless::GameTick(jinKnown ? jin : 0, HeroRiding() == 0 && !HeroAirborne());
         DashGround(jinKnown ? ignore : 0);
         hitlog::Sample(jinKnown ? jin : 0);
         hitlog::WatchTags();
