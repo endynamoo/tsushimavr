@@ -80,6 +80,7 @@ Each step ships on its own.
 | The systemic probe (`systemic_dump.txt`, read only) and Jin's buffs (`jin_buffs.txt`) | Built 2026-12-07 on `feat/title-and-crunch`, not run yet (below) |
 | A third faction | **Planned** (below), not before 0.2d |
 | The mod's own save | Built (`feat/crunch-save`), off by default, waits for a live session |
+| Fortresses: take, hold, spread (2026-12-08, beta gate) | **Built, not run** (`feat/fortress`, [FORTRESS.md](FORTRESS.md)): `fortress.txt` logs every fortress near Jin, its garrison and alarm (`probe`), and counter-attacks a fortress just liberated (`counter`) |
 
 **0.2b's first step:** a read-only dump of every map location's occupation and every roster
 (`occupation_dump.txt`), and the owner's test of liberation, `crunch_occupy.txt`: on each load,
