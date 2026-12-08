@@ -23,6 +23,9 @@ section is right. The design for what comes next is
 - **The game glues the rein ends to Jin's posed palms** (rider-driven tack, LRein 0x10 and
   RRein 0x20), even when his hand is open and posed by the mod (bout 139). So the reins look
   held by both palms, always.
+- **Riding by the reins' motions (2026-12-08, after bout 234, built, not yet in the headset):**
+  push to go, pull to stop, move to a side to turn, whip the reins to go faster, and the hand
+  closes round the rope it holds. Section "Rein gestures and fists" at the end.
 - **Free reins (2026-12-08, built, not yet in the headset):** on the horse his hands are his own
   and the reins hang from the bit to the saddle front until a grip takes one (`auto_grab off`,
   the default; section "Free reins" at the end).
@@ -520,3 +523,103 @@ per approach. The player's own RT and the reins' grab (ReinMount.h) still mount 
 Log lines all start with `auto mount:`: the settings once, `gate shut/hard/easy`, once a
 second near the horse the gate and his feet's place and speeds, `IN RANGE: RT to get on`,
 `still on foot: RT`, and why it did not press (`too fast`, the sword, `a cutscene or a menu`).
+
+## Rein gestures and fists (2026-12-08, after bout 234; built, not yet in the headset)
+
+Branch `feat/rein-gestures` (from `test/rolling-13`). The owner, bout 234: "Getting on the horse
+felt natural. The reins still need work ... The grab anchors need to be improved for the hands,
+and the motion controls need a complete rework. They're too confusing. They should be natural
+and simple."
+
+### The motions (`src/game/ReinGesture.h`, `steer gesture`, the default)
+
+Read from where each hand took the reins (its neutral), in the player's own frame; with two
+hands their middle counts, with one that hand. Either hand, either rein.
+
+| Motion | Rule (default) | What the horse does |
+|---|---|---|
+| Push the reins forward | the middle 8 cm forward (`push`) | a standing horse goes, at a trot; the hands can come back, it goes on |
+| Pull back toward the chest | past 8 cm (`pull`) the stick eases off, at 20 cm (`stop`) it stops | slower (a canter or gallop drops to the trot), then stands; held at the stop 0.5 s or 8 cm (`reverse`) further: backs up |
+| Move to a side | linear past 2 cm (`dead`), full at 13 cm (`turn`); half the hands' forward difference counts too (`twist 0.5`: left back, right forward turns left) | turns that way, in proportion |
+| Whip the reins (shake a hand up and down) | a hand drops 5 cm (`whip`) within 0.25 s right after rising at least 2 cm in the 0.6 s before; its forward and sideways travel at most 1.5 times the drop; one whip per 0.3 s, however many hands | one step faster: trot, canter, gallop; at the gallop nothing more; from standing, it goes at a trot |
+| Nothing | no whip for 8 s (`decay`) | one step slower, never below the trot while going; `decay 0` holds the gait until a pull |
+
+The decay: chosen so a horse does not stay at a gallop while the player looks around, and slow
+enough that a whip every few seconds keeps it up, as a rider's would.
+
+Taking the reins while the horse already moves keeps its gait from its speed (over 650 cm/s a
+gallop, 330 a canter, 100 a trot), so grabbing them never stops the horse. With no rein held,
+the stick works as before. The left stick to a side still steers, and pulled back still backs
+up.
+
+### The gaits to the game
+
+The game has no gait button: its horse goes by the left stick's length, and L3 clicked is its
+gallop, a toggle (bout 134: a second click stopped the sprint). A full stick runs 420 to 490
+cm/s, a gallop over 650 (Reins.h, bouts 65 and 134).
+
+| Gait | Stick | L3 |
+|---|---|---|
+| Stand | none (the game stops the horse) | - |
+| Trot | 0.55 forward (`trot`) | - |
+| Canter | 1.0 (`canter`) | - |
+| Gallop | 1.0 | one click while the horse is under 650 cm/s; again after 1.5 s if it still is (2 tries); none while it gallops |
+| Back from a gallop | the canter's or trot's stick | one click to end it if the horse still gallops 1 s after (2 tries) |
+| Back up | straight back (HorseBack.h) | - |
+
+`GaitPress` in ReinGesture.h decides the clicks. The trot's 0.55 is a guess: the log gives each
+gait's real speed (`was CANTER for 6.2 s at 455 cm/s on average`), so `trot` and `canter` can be
+set from a ride.
+
+### The fists (`src/game/ReinFree.h`, `rope fist on`, the default)
+
+- A held rein eases (0.25 s) into the middle of his closed fist: in the right hand's frame
+  (-7.6, -2.6, -2.1) cm, the left mirrored, from where the game's own hand holds the katana's
+  hilt (HiltAnchor.h). `rope fist x y z` moves it.
+- The rein's middle joint (j4 / j10) is drawn in the fist (it slides there along the rope over
+  0.5 s), so the rein's mesh bends at the hand, and the rope runs through it along the fist's
+  axis (across the curled fingers, as the hilt does); with two hands on one rein the hand nearer
+  the bit has it.
+- The fingers close round it (the fist pose, the thumb over it): `fingers: the left hand CLOSES
+  round the rein (rope fist)`.
+- The rope gives up to 12% (`rope give 1.12`) before a hand pulled too far leaves it (the stop,
+  pulled toward the chest, was where the hand left the rope).
+- Let go: the drawn rein eases from its held shape over 0.2 s (no pop).
+- `rope fist off` brings back the spot kept where it was at the press (within `rope reach`).
+
+### reins.txt words
+
+`steer gesture` (default) or `steer old` (the earlier rules: `go`, the flick, the push to
+gallop); `push`, `pull`, `stop`, `turn`, `dead`, `twist`, `whip`, `decay`, `trot`, `canter`,
+`smooth`, `reverse`, each with one number; `rope fist on|off`, `rope fist x y z`, `rope give
+1.0 to 1.3`. Words out of range keep their default and are counted in the log.
+
+### Log lines
+
+- `reins: reins.txt ON, steer GESTURE ...`: the rules and numbers, once and on each change.
+- `reins: gesture NOW CANTER (was TROT for 4.1 s at 302 cm/s on average): a whip of the reins:
+  one step faster; 1 whips ...`: each change of gait and why (push, pull, stop, whip, decay,
+  taken, let go).
+- `reins: gesture: L3 clicked: the game's gallop (horse 470 cm/s)` and `... the gallop ended`.
+- `reins: gesture GALLOP by both hands; forward .. cm, sideways .. -> steer .., brake ..%, ..
+  whips; stick ... sent as ...; horse .. cm/s` twice a second while held.
+- `reins rope: fists: LG 0.3 cm from its rope (joint j4 in it), RG ...` once a second.
+
+### Headset steps (about 4 minutes; start from the launcher, record the bout)
+
+1. Get on the horse. Take the reins with both hands. The horse stands. Look down: each fist is
+   closed round its rein, and the rein bends at the hand (no hand off the rope).
+2. Push both hands about 10 cm forward and bring them back: the horse trots on and keeps
+   trotting.
+3. Move both hands about 7 cm to the left: a gentle left turn; 13 cm: a full one. Then right.
+4. Shake one hand up and down once, sharply (about a hand's width): a buzz, and the log says
+   `NOW CANTER`. Again: `NOW GALLOP` and L3 is clicked; the horse should sprint. A third whip:
+   still galloping (no stop).
+5. Stop whipping for 10 s: `NOW CANTER` (decay), 8 s later `NOW TROT`.
+6. Pull both hands back toward the chest: slower, then `NOW STAND`. Keep them there: it backs up.
+7. One hand only (let go with the other): push, steer and whip the same way.
+8. Wave the hands around gently and look around for 20 s while trotting: no whip, no turn.
+9. Pull one hand far back toward the chest while holding: the fist stays on the rein.
+
+Say whether the trot is a trot (or a walk), whether the whip needed too much or too little
+shake (`whip 4` or `whip 7`), and whether the decay is too fast (`decay 15`). Send the log.

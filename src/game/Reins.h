@@ -75,9 +75,16 @@
 // Bout 131 (2026-12-04), "looser controls ... as easy as possible": the sideways move alone
 // steers, saturating at 15 cm on a smooth curve after a 4 cm dead zone, smoothed over 0.35 s,
 // and the neutral recentres within the dead zone.
+//
+// Bout 234 (2026-12-08), "the motion controls need a complete rework ... natural and simple":
+// by default the held reins steer by their motions (ReinGesture.h, `steer gesture` in
+// reins.txt): push forward to go at a trot, pull back to slow and stop, move to a side to turn,
+// whip the reins for one step faster (trot, canter, gallop), and with no whip the gait settles
+// back. `steer old` in reins.txt brings back the rules above (push, flick and `go`).
 
 #include <cmath>
 
+#include "game/ReinGesture.h"
 #include "game/ReinSteer.h"
 
 namespace tsv::reins {
@@ -100,6 +107,7 @@ struct Config {
     float push = 18.0f;       // both hands this far forward: a spur (0: never) (bout 131: 12)
     float reverse = 8.0f;     // pulled this far past `brakeFull`: back up at once (0: never)
     float flick = 12.0f;      // both hands flicked this far in 0.15 s: a spur (0: never) (7)
+    reingesture::Config gesture;  // reins.txt's words: steer gesture (the default) or old
 };
 
 inline constexpr float kGalloping = 650.0f;  // cm/s: faster than a full stick (420 to 490)
@@ -111,7 +119,7 @@ inline bool Same(const Config& a, const Config& b) {
            a.side == b.side && a.brakeStart == b.brakeStart && a.brakeFull == b.brakeFull &&
            a.go == b.go && a.dead == b.dead && a.smooth == b.smooth && a.guard == b.guard &&
            a.recentre == b.recentre && a.push == b.push && a.reverse == b.reverse &&
-           a.flick == b.flick;
+           a.flick == b.flick && reingesture::Same(a.gesture, b.gesture);
 }
 
 inline bool In(float v, float low, float high) {
@@ -325,6 +333,10 @@ struct Output {
     bool flicked = false;  // that spur was a flick
     bool click = false;   // and the horse was not galloping: click L3 (the game's gallop)
     bool reverse = false;  // pulled past the stop: the stick back (backing up)
+    // steer gesture (ReinGesture.h): the gait, why it changed, and the L3 click's reason.
+    bool gestureOn = false;
+    reingesture::Output gesture;
+    reingesture::GaitPress::Click press = reingesture::GaitPress::Click::None;
     bool any() const { return held[0] || held[1]; }
 };
 
@@ -428,6 +440,19 @@ public:
         if (std::isfinite(realX) && std::fabs(realX) > kStickWins) {
             return false;
         }
+        if (out.gestureOn) {
+            reingesture::Stick(out.gesture, x, y);
+            // The player's own stick pushed further forward still goes faster.
+            const float forward =
+                std::isfinite(real) && realY > 0.0f && !out.reverse ? std::fmin(1.0f, real) : 0.0f;
+            const float size = std::hypot(*x, *y);
+            if (forward > size) {
+                const float angle = out.steer * kFullTurn;
+                *x = -std::sin(angle) * forward;
+                *y = std::cos(angle) * forward;
+            }
+            return true;
+        }
         if (out.reverse) {  // pulled past the stop: back up, straight (HorseBack.h)
             *x = 0.0f;
             *y = -1.0f;
@@ -466,8 +491,22 @@ private:
             reverse_ = false;
             stopped_ = 0.0f;
             flick_.Reset();
+            if (c.gesture.on) {
+                reingesture::Input none;
+                out->gestureOn = true;
+                out->gesture = gesture_.Update(c.gesture, none);
+            } else {
+                gesture_.Reset();
+            }
+            press_.Reset();
             return;
         }
+        if (c.gesture.on) {
+            GestureSteer(c, dt, speed, out);
+            return;
+        }
+        gesture_.Reset();
+        press_.Reset();
         // Drift: a hand within the dead zone takes its neutral slowly along with it.
         for (int side = 0; side < 2; ++side) {
             if (held_[side]) {
@@ -545,6 +584,56 @@ private:
         mode_ = out->mode;
     }
 
+    // steer gesture: the hands' motions (ReinGesture.h) and the L3 clicks (GaitPress).
+    void GestureSteer(const Config& c, float dt, float speed, Output* out) {
+        const reingesture::Config& g = c.gesture;
+        // Drift: a hand at rest takes its neutral slowly along with it (as above).
+        for (int side = 0; side < 2; ++side) {
+            if (held_[side]) {
+                float* o = offset_[side];
+                float* at = grab_[side];
+                reinsteer::Recentre(&at[1], &o[1], std::fabs(o[1]) < g.dead, dt, c.recentre);
+                const bool calm = o[0] > -g.pull && o[0] < 0.5f * g.push;
+                reinsteer::Recentre(&at[0], &o[0], calm, dt, c.recentre);
+            }
+        }
+        reingesture::Input in;
+        in.dt = dt;
+        in.speed = speed;
+        for (int side = 0; side < 2; ++side) {
+            in.held[side] = held_[side];
+            for (int i = 0; i < 3; ++i) {
+                in.off[side][i] = offset_[side][i];
+                in.at[side][i] = grab_[side][i] + offset_[side][i];
+            }
+            out->back[side] = held_[side] ? -offset_[side][0] : 0.0f;
+        }
+        const reingesture::Output o = gesture_.Update(g, in);
+        out->gestureOn = true;
+        out->gesture = o;
+        out->sideways = o.sideways;
+        out->forward = o.forward;
+        out->steer = o.steer;
+        out->brake = o.brake;
+        out->reverse = o.reverse;
+        out->gallop = o.gait == reingesture::Gait::Gallop;
+        out->spur = o.whip;
+        out->flicked = o.whip;
+        out->press = press_.Update(out->gallop, speed, dt);
+        out->click = out->press != reingesture::GaitPress::Click::None;
+        const float left = mode_ == Mode::Left ? kStraight : kTurned;
+        const float right = mode_ == Mode::Right ? kStraight : kTurned;
+        out->mode = o.reverse                            ? Mode::Back
+                    : o.gait == reingesture::Gait::Stand ? Mode::Stop
+                    : o.brake > 0.0f                     ? Mode::Slow
+                    : out->steer > left                  ? Mode::Left
+                    : out->steer < -right                ? Mode::Right
+                                                         : Mode::Go;
+        mode_ = out->mode;
+    }
+
+    reingesture::Gesture gesture_;
+    reingesture::GaitPress press_;
     bool held_[2] = {};
     bool gripWas_[2] = {};
     bool shield_[2] = {};

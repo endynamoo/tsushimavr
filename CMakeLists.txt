@@ -1962,6 +1962,19 @@ set_target_properties(reins_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for riding by the reins' motions (bout 234): push to go, pull to stop, turn,
+# whips stepping the gait up, the decay, one hand or two, noise, and the L3 clicks (header
+# only). Run:
+#   buildinein_gesture_selftest.exe
+add_executable(rein_gesture_selftest tests/rein_gesture_selftest.cpp)
+target_include_directories(rein_gesture_selftest PRIVATE src)
+target_compile_options(rein_gesture_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(rein_gesture_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for getting on and off the horse with the reins: the mount press on foot,
 # the grip carried into the saddle, and the dismount after letting go (header only). Run:
 #   buildinein_mount_selftest.exe

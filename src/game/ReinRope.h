@@ -52,6 +52,10 @@
 //   rope neck auto     the neck the free reins lie on: auto, off, or its radius in cm (1 to 40)
 //   rope both 2        cm: a hand about as near both reins (or between them) takes both
 //   rope settle 0.5    s: a let-go rein's end goes back to the saddle over about this
+//   rope fist on       the default: a held rein eases into his closed fist and runs through it
+//                      along the fist's axis (off: the spot stays where it was, within `reach`)
+//   rope fist x y z    the fist's middle in the right hand's frame, cm (the left mirrored)
+//   rope give 1.12     the rope gives this much (1 to 1.3) before it leaves a fist pulled too far
 // No reins.txt: off.
 //
 // No game code here: tested in tests/rein_rope_selftest.cpp. CameraProbe.cpp reads the rein
@@ -96,6 +100,14 @@ struct Config {
     int rest[kReins] = {2, 8};     // the joint a free rein's hand end hangs at (the saddle front)
     float neck = -1.0f;            // cm, the neck the free reins lie on; -1 auto, 0 none
     float settle = 0.5f;           // s: a let-go rein's end goes back to the saddle over this
+    // The fist on a held rein (2026-12-08, bout 234: "the grab anchors need to be improved for
+    // the hands"). On: the grab spot eases into the middle of his closed fist (`fistAt`, the
+    // right hand's palm frame in cm; the left is mirrored), the rope runs through it along the
+    // fist's axis, and the rope gives up to `give` times its length before it leaves the fist.
+    // Off: as before (the spot kept where it was at the press, at most `reach` cm off the palm).
+    bool fist = true;
+    float fistAt[3] = {-7.6f, -2.6f, -2.1f};
+    float give = 1.12f;
 };
 
 inline bool Same(const Config& a, const Config& b) {
@@ -103,7 +115,9 @@ inline bool Same(const Config& a, const Config& b) {
            a.links[0] == b.links[0] && a.links[1] == b.links[1] && a.reach == b.reach &&
            a.both == b.both && a.blendIn == b.blendIn && a.blendOut == b.blendOut &&
            a.autoGrab == b.autoGrab && a.length == b.length && a.rest[0] == b.rest[0] &&
-           a.rest[1] == b.rest[1] && a.neck == b.neck && a.settle == b.settle;
+           a.rest[1] == b.rest[1] && a.neck == b.neck && a.settle == b.settle &&
+           a.fist == b.fist && std::memcmp(a.fistAt, b.fistAt, sizeof(a.fistAt)) == 0 &&
+           a.give == b.give;
 }
 
 // A number of a reins.txt word, within [lo, hi]; false when it is not one.
@@ -186,6 +200,32 @@ inline Config Parse(bool exists, const std::string& text, int* bad = nullptr) {
                 c.neck = 0.0f;
             } else if (WordNumber(w[2], 1.0f, 40.0f, &v)) {
                 c.neck = v;
+            } else {
+                ++wrong;
+            }
+            continue;
+        }
+        // "rope fist on|off", "rope fist <x> <y> <z>" (the right hand's palm frame, cm, each
+        // -15 to 15; the left mirrored), "rope give <1 to 1.3>".
+        if (w.size() == 3 && w[1] == "fist" && (w[2] == "on" || w[2] == "off")) {
+            c.fist = w[2] == "on";
+            continue;
+        }
+        if (w.size() == 5 && w[1] == "fist") {
+            float v[3] = {};
+            if (WordNumber(w[2], -15.0f, 15.0f, &v[0]) && WordNumber(w[3], -15.0f, 15.0f, &v[1]) &&
+                WordNumber(w[4], -15.0f, 15.0f, &v[2])) {
+                std::memcpy(c.fistAt, v, sizeof(v));
+                c.fist = true;
+            } else {
+                ++wrong;
+            }
+            continue;
+        }
+        if (w.size() == 3 && w[1] == "give") {
+            float v = 0.0f;
+            if (WordNumber(w[2], 1.0f, 1.3f, &v)) {
+                c.give = v;
             } else {
                 ++wrong;
             }

@@ -5644,6 +5644,7 @@ int g_ropeUnwrittenJoints = 0;
 // hangs from its bit to the saddle front, and his hands are not on the reins until a grip takes
 // them. Under g_ropeMutex, but the flag.
 std::atomic<bool> g_ropeAutoGrab{false};
+std::atomic<bool> g_ropeFist{true};  // rope fist: a hand on the free reins closes round them
 reinfree::FreeRope g_ropeFree;
 float g_ropeLine[2][reinfree::kShape][3] = {};  // the free reins as they are, world cm
 int g_ropeLineCount[2] = {0, 0};
@@ -5659,6 +5660,9 @@ rope::Mode RopeMode() {
 bool RopeFree() {
     return RopeMode() == rope::Mode::On && !g_ropeAutoGrab.load(std::memory_order_relaxed);
 }
+
+// The free reins with the fist on (rope fist, the default): a hand on them is closed round them.
+bool RopeFist() { return RopeFree() && g_ropeFist.load(std::memory_order_relaxed); }
 
 // The rein job, the ridden horse and his palms are watched for the probe or the rope.
 bool RopeWatched() {
@@ -5695,6 +5699,7 @@ void PollReinRope() {
     g_ropeLineOk[0] = g_ropeLineOk[1] = false;
     g_ropeLineCount[0] = g_ropeLineCount[1] = 0;
     g_ropeAutoGrab.store(next.autoGrab, std::memory_order_relaxed);
+    g_ropeFist.store(next.fist, std::memory_order_relaxed);
     g_ropeMode.store(static_cast<int>(next.mode), std::memory_order_relaxed);
     if (next.mode == rope::Mode::Off) {
         Log("reins rope: off (%s)", exists ? "rope off in reins.txt" : "no reins.txt");
@@ -5707,14 +5712,24 @@ void PollReinRope() {
         std::snprintf(neck, sizeof(neck),
                       next.neck < 0.0f ? "auto" : next.neck == 0.0f ? "none" : "%.0f cm",
                       next.neck);
+        char fist[200];
+        if (next.fist) {
+            std::snprintf(fist, sizeof(fist),
+                          "fist ON: a held rein eases into his closed fist (%.1f %.1f %.1f cm in "
+                          "the right palm, the left mirrored), a middle joint drawn in it along "
+                          "the fist's axis; the rope gives up to %.2f before it leaves the fist",
+                          next.fistAt[0], next.fistAt[1], next.fistAt[2], next.give);
+        } else {
+            std::snprintf(fist, sizeof(fist), "fist off (rope give %.2f)", next.give);
+        }
         Log("reins rope: %s, auto_grab off: on the horse his hands are his own; each rein hangs "
             "from its bit to j%d / j%d (the saddle front) with its own physics (length %s, the "
             "neck %s) until a grip takes it, at any spot, either hand, either rein (one hand "
             "between them takes both; within %.0f cm, %.0f from the palm at most); let go, its "
-            "end goes back over %.2f s (left rein %s, right %s)%s",
+            "end goes back over %.2f s (left rein %s, right %s); %s%s",
             rope::ModeName(next.mode), next.rest[0], next.rest[1], length, neck, next.both,
             next.reach, next.settle, rope::ChainText(next, 0).c_str(),
-            rope::ChainText(next, 1).c_str(),
+            rope::ChainText(next, 1).c_str(), fist,
             bad ? " (some lines in reins.txt were not understood: their defaults kept)" : "");
         return;
     }
@@ -6242,6 +6257,14 @@ void RopeFreeImage(uintptr_t job, uintptr_t joints, const float world[16], const
             float gameDir[3], newDir[3], matrix[16];
             rope::ChainDir(in.pts[r], n, i, gameDir);
             rope::ChainDir(out.pts[r], n, i, newDir);
+            // In a fist (rope fist): the rope runs through it along the fist's axis.
+            const float share = out.aimShare[r][i];
+            const float length = rope::Len(newDir);
+            if (share > 0.0f && length > 1.0e-4f) {
+                for (int k = 0; k < 3; ++k) {
+                    newDir[k] = newDir[k] / length * (1.0f - share) + out.aim[r][i][k] * share;
+                }
+            }
             rope::Aim(m + j * 16, gameDir, newDir, out.pts[r][i], matrix);
             if (rope::Finite16(matrix) && WriteJoint(joints, static_cast<uint32_t>(j), matrix)) {
                 ++written;
@@ -6249,6 +6272,24 @@ void RopeFreeImage(uintptr_t job, uintptr_t joints, const float world[16], const
                 ++g_ropeUnwrittenJoints;
             }
         }
+    }
+    // The fists on the drawn reins, once a second while held (bout 234: "the grab anchors need
+    // to be improved for the hands").
+    static uint64_t fistLog = 0;
+    if (c.fist && (out.fistOff[0] >= 0.0f || out.fistOff[1] >= 0.0f) && now - fistLog >= 1000) {
+        fistLog = now;
+        int at[2] = {-1, -1};
+        for (int r = 0; r < rope::kReins; ++r) {
+            for (int i = 0; i < c.links[r]; ++i) {
+                const int h = out.atGrab[r][i];
+                if (h >= 0) {
+                    at[h] = c.chain[r][i];
+                }
+            }
+        }
+        Log("reins rope: fists: LG %.1f cm from its rope (joint j%d in it), RG %.1f (j%d); the "
+            "rope gives up to %.2f, taut L %.2f R %.2f",
+            out.fistOff[0], at[0], out.fistOff[1], at[1], c.give, out.taut[0], out.taut[1]);
     }
     // The reins as drawn, in the world, for a grip to find (MeasureReins, Reins.h).
     for (int r = 0; r < rope::kReins; ++r) {
@@ -11813,11 +11854,14 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         const bool fisting = (handToHand ? emptyHand[side] : noWeapons) && !onReins &&
                              !xr::GadgetHasGrip(side) && (xr::GripHeld(side) || chargeFist);
         const bool pointing = fisting && !xr::TriggerHeld(side);
+        // A hand on the free reins closes round the rope (rope fist, bout 234: "the grab anchors
+        // need to be improved for the hands"): the whole fist, the thumb over it.
+        const bool reinFist = onReins && RopeFist();
         g_fistClosed[side].store(handToHand && fisting && !pointing, std::memory_order_relaxed);
         g_handFree[side].store(emptyHand[side], std::memory_order_relaxed);
         g_handWeapon[side].store(known && (holds[side] || pulled[side]), std::memory_order_relaxed);
         g_fistAt.store(GetTickCount64(), std::memory_order_relaxed);
-        const float fist = fistEase[side].Update(fisting, dt) * control;
+        const float fist = fistEase[side].Update(fisting || reinFist, dt) * control;
         const bool empty = known && !holds[side] && !onReins && !xr::LeftTriggerHeld();
         g_handEmpty[side].store(emptyEase[side].Update(empty, dt), std::memory_order_relaxed);
         // With anchors, the open hand stays under the grip, and they blend.
@@ -11828,6 +11872,7 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
                                      : grips[fingers::kRightHilt]  ? 2
                                      : grips[fingers::kRightSheath] ? 9
                                      : fisting                     ? (pointing ? 8 : 7)
+                                     : reinFist                    ? 10
                                      : open                        ? 1
                                                                    : 0)
                         : grips[fingers::kLeftHilt]     ? 2
@@ -11835,6 +11880,7 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
                         : grips[fingers::kLeftBlade]    ? 4
                         : grips[fingers::kLeftSheath]   ? 9
                         : fisting                       ? (pointing ? 8 : 7)
+                        : reinFist                      ? 10
                                                         : (open ? 1 : 0);
         if (logged[side] != now) {
             static const char* const kPoses[] = {
@@ -11848,7 +11894,8 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
                 "CLOSES into a fist (grip and trigger, no weapon in the hand; hand_to_hand.txt: "
                 "each hand on its own, else neither may hold one)",
                 "POINTS (the grip alone: the index out, the thumb up, the rest closed)",
-                "CLOSES on the tanto's sheath"};
+                "CLOSES on the tanto's sheath",
+                "CLOSES round the rein (rope fist)"};
             logged[side] = now;
             Log("fingers: the %s hand %s (arms %.0f%% the player's)",
                 side == 0 ? "left" : "right", kPoses[now], control * 100.0f);

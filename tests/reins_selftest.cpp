@@ -19,10 +19,18 @@ bool Near(float a, float b, float e = 0.01f) {
 
 using namespace tsv::reins;
 
+// These checks are the old rules (steer old in reins.txt); the gesture's are in
+// rein_gesture_selftest.cpp.
+Config ParseOld(bool exists, const float* n, int count) {
+    Config c = Parse(exists, n, count);
+    c.gesture.on = false;
+    return c;
+}
+
 // The first defaults (bout 65), with no dead zone and no smoothing: the geometry checks.
 Config Old() {
     const float n[11] = {30.0f, 10.0f, 10.0f, 18.0f, 15.0f, 20.0f, 8.0f, 20.0f, 1.0f, 0.0f, 0.0f};
-    return Parse(true, n, 11);
+    return ParseOld(true, n, 11);
 }
 
 // Riding, the hips at the origin, both hands on their rein points.
@@ -43,40 +51,40 @@ Input OnReins(const Config& c) {
 
 void TestParse() {
     Check("no file: off", !Parse(false, nullptr, 0).on);
-    const Config d = Parse(true, nullptr, 0);
+    const Config d = ParseOld(true, nullptr, 0);
     Check("an empty file: on, with the defaults",
           d.on && d.forward == 36.0f && d.up == 24.0f && d.reach == 16.0f && d.pull == 25.0f &&
               d.side == 13.0f && d.dead == 2.0f && d.smooth == 0.1f && d.go == 1.0f &&
               d.recentre == 6.0f && d.push == 18.0f && d.reverse == 8.0f && d.flick == 12.0f);
     const float all[16] = {36, 24, 12, 16, 25, 15, 10, 22, 1, 4, 0.35f, 26, 6, 18, 0, 10};
-    const Config a = Parse(true, all, 16);
+    const Config a = ParseOld(true, all, 16);
     Check("the reverse and the flick read (reverse 0: never)", a.reverse == 0.0f &&
                                                                    a.flick == 10.0f);
     const float tail[14] = {36, 24, 12, 16, 25, 15, 10, 22, 1, 4, 0.35f, 26, 10.0f, 0.0f};
-    const Config t = Parse(true, tail, 14);
+    const Config t = ParseOld(true, tail, 14);
     Check("the recentre and the push read (push 0: no gallop)", t.recentre == 10.0f &&
                                                                     t.push == 0.0f);
     const float narrow[10] = {36, 24, 12, 16, 25, 5, 10, 22, 1, 6};
     Check("a full turn inside the dead zone is moved past it",
-          Parse(true, narrow, 10).side == 8.0f);
+          ParseOld(true, narrow, 10).side == 8.0f);
     const float more[11] = {30.0f, 10.0f, 10.0f, 18.0f, 15.0f, 20.0f, 8.0f, 20.0f, 1.0f, 5.0f, 0.5f};
-    const Config m = Parse(true, more, 11);
+    const Config m = ParseOld(true, more, 11);
     Check("the dead zone and smoothing read", m.dead == 5.0f && m.smooth == 0.5f);
     const float wild[11] = {30.0f, 10.0f, 10.0f, 18.0f, 15.0f, 20.0f, 8.0f, 20.0f, 1.0f, 40.0f, 3.0f};
-    const Config w = Parse(true, wild, 11);
+    const Config w = ParseOld(true, wild, 11);
     Check("out of range: their defaults", w.dead == 2.0f && w.smooth == 0.1f);
     const float n[9] = {40.0f, 5.0f, 12.0f, 20.0f, 10.0f, 25.0f, 6.0f, 16.0f, 0.5f};
-    const Config c = Parse(true, n, 9);
+    const Config c = ParseOld(true, n, 9);
     Check("all nine read", c.forward == 40.0f && c.up == 5.0f && c.halfWidth == 12.0f &&
                                c.reach == 20.0f && c.pull == 10.0f && c.side == 25.0f &&
                                c.brakeStart == 6.0f && c.brakeFull == 16.0f && c.go == 0.5f);
     const float bad[9] = {500.0f, NAN, -1.0f, 1.0f, 0.0f, 100.0f, 50.0f, 1.0f, 3.0f};
-    const Config b = Parse(true, bad, 9);
+    const Config b = ParseOld(true, bad, 9);
     Check("out of range keeps the defaults",
           b.forward == 36.0f && b.up == 24.0f && b.halfWidth == 12.0f && b.reach == 16.0f &&
               b.pull == 25.0f && b.side == 13.0f && b.brakeStart == 10.0f && b.go == 1.0f);
     const float close[8] = {30.0f, 10.0f, 10.0f, 18.0f, 15.0f, 20.0f, 20.0f, 10.0f};
-    const Config k = Parse(true, close, 8);
+    const Config k = ParseOld(true, close, 8);
     Check("a full brake before its start is moved past it", k.brakeFull == 22.0f);
 }
 
@@ -271,7 +279,7 @@ void TestStick() {
 
     // go 0: the stick gives the speed, the reins the way.
     const float n[11] = {30.0f, 10.0f, 10.0f, 18.0f, 15.0f, 20.0f, 8.0f, 20.0f, 0.0f, 0.0f, 0.0f};
-    const Config slow = Parse(true, n, 11);
+    const Config slow = ParseOld(true, n, 11);
     o = Move(slow, none, none);
     Check("go 0, no stick: nothing", Reins::Stick(slow, o, 0.0f, 0.0f, &x, &y) &&
                                          Near(x, 0.0f) && Near(y, 0.0f));
@@ -285,7 +293,7 @@ void TestStick() {
 
 // Bout 65: the hands on the reins, and the hilt in the saddle (cm from the hips).
 void TestPlace() {
-    const Config c = Parse(true, nullptr, 0);
+    const Config c = ParseOld(true, nullptr, 0);
     const float hips[3] = {0.0f, 0.0f, 0.0f};
     const float held[4][3] = {{29, 13, 22}, {30, -6, 24}, {37, 10, 20}, {37, 11, 25}};
     float most = 0.0f;
@@ -299,7 +307,7 @@ void TestPlace() {
 
 // A press nearer to the hilt or the scabbard than to the reins is theirs.
 void TestNearer() {
-    const Config c = Parse(true, nullptr, 0);
+    const Config c = ParseOld(true, nullptr, 0);
     Reins r;
     Input in = OnReins(c);
     in.pose.hand[1][2] += 8.0f;  // 8 cm from the bar
@@ -328,7 +336,7 @@ void TestNearer() {
 
 // The tuning after bout 65: drift steers nothing, the steer is smoothed, and a turn holds.
 void TestTuning() {
-    const Config c = Parse(true, nullptr, 0);
+    const Config c = ParseOld(true, nullptr, 0);
     {
         Reins r;  // one hand, drifting 2.5 cm each way: straight all along
         Input in = OnReins(c);
@@ -407,14 +415,14 @@ void TestTuning() {
 // Bouts 106 to 108: the left grip at the reins takes them, not the scabbard; a gadget near
 // the reins does not take a press there; the grip that got him on holds them.
 void TestPriority() {
-    const Config c = Parse(true, nullptr, 0);
+    const Config c = ParseOld(true, nullptr, 0);
     {
         const float n[12] = {30, 10, 10, 18, 15, 20, 8, 20, 1, 0, 0, 40};
-        Check("the guard read", c.guard == 26.0f && Parse(true, n, 12).guard == 40.0f);
+        Check("the guard read", c.guard == 26.0f && ParseOld(true, n, 12).guard == 40.0f);
     }
     {
         const float n[12] = {36, 24, 12, 20, 25, 30, 10, 22, 1, 3, 0.2f, 10};
-        Check("a guard under the reach is the reach", Parse(true, n, 12).guard == 20.0f);
+        Check("a guard under the reach is the reach", ParseOld(true, n, 12).guard == 20.0f);
     }
     {
         Reins r;  // the left hand 8 cm from the bar and 3 from the scabbard's anchor
@@ -516,7 +524,7 @@ void TestPriority() {
 // Bout 131: loose and forgiving. The neutral recentres in the dead zone, a second hand does
 // not make the steer jump, and both hands pushed forward gallop.
 void TestLoose() {
-    const Config c = Parse(true, nullptr, 0);
+    const Config c = ParseOld(true, nullptr, 0);
     {
         Reins r;  // one hand held 3 cm left (in the dead zone) for 20 s: that is the neutral
         Input in = OnReins(c);
@@ -579,7 +587,7 @@ void TestLoose() {
         o = r.Update(c, in);
         Check("7 cm: no longer", !o.gallop);
         const float n[14] = {36, 24, 12, 16, 25, 15, 10, 22, 1, 4, 0.35f, 26, 6, 0};
-        const Config off = Parse(true, n, 14);
+        const Config off = ParseOld(true, n, 14);
         Reins q;
         Input f = OnReins(off);
         f.grip[0] = f.grip[1] = true;
@@ -592,7 +600,7 @@ void TestLoose() {
 
 // Bout 134: the flick of the reins, the click only when not galloping, and backing up.
 void TestFlickAndBack() {
-    const Config c = Parse(true, nullptr, 0);
+    const Config c = ParseOld(true, nullptr, 0);
     const auto flick = [&](float speed, float perFrame, int frames, bool* clicked) {
         Reins r;
         Input in = OnReins(c);
@@ -675,7 +683,7 @@ void TestFlickAndBack() {
         const Output o = r.Update(c, in);
         Check("pulled 31 cm (8 past the stop): backing up at once", o.reverse && o.mode == Mode::Back);
         const float n[15] = {36, 24, 12, 16, 25, 15, 10, 22, 1, 4, 0.35f, 26, 6, 18, 0};
-        const Config never = Parse(true, n, 15);
+        const Config never = ParseOld(true, n, 15);
         Reins q;
         Input f = OnReins(never);
         f.grip[0] = f.grip[1] = true;
@@ -703,7 +711,7 @@ void TestFlickAndBack() {
 
 // Bout 139: the reins as they are seen count for a press too.
 void TestSeen() {
-    const Config c = Parse(true, nullptr, 0);
+    const Config c = ParseOld(true, nullptr, 0);
     Reins r;
     Input in = OnReins(c);
     in.pose.hand[0][0] += 60.0f;  // 60 cm ahead of the bar: on the neck

@@ -1862,10 +1862,16 @@ void ReadReins() {
     const bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
     float numbers[16] = {};
     int count = 0;
+    std::string text;
+    if (exists) {
+        std::ifstream whole(path, std::ios::binary);
+        text.assign(std::istreambuf_iterator<char>(whole), std::istreambuf_iterator<char>());
+    }
     if (exists) {
         // The numbers, in order; a line that starts with a word ("rope ...", the rein's own
-        // bones, game/ReinRope.h) is not one of them.
-        std::ifstream file(path);
+        // bones, game/ReinRope.h; "steer ...", "whip ...", the gesture's, game/ReinGesture.h)
+        // is not one of them.
+        std::istringstream file(text);
         for (std::string line; count < 16 && std::getline(file, line);) {
             const size_t first = line.find_first_not_of(" \t\r");
             if (first == std::string::npos ||
@@ -1881,11 +1887,31 @@ void ReadReins() {
             }
         }
     }
-    const reins::Config next = reins::Parse(exists, numbers, count);
+    reins::Config next = reins::Parse(exists, numbers, count);
+    int badWords = 0;
+    next.gesture = reingesture::Parse(text, &badWords);
     static bool logged = false;
     if (!logged || !reins::Same(next, g_reinConfig)) {
         logged = true;
-        if (next.on) {
+        if (next.on && next.gesture.on) {
+            const reingesture::Config& g = next.gesture;
+            Log("reins: reins.txt ON, steer GESTURE (the default; `steer old` for the old "
+                "rules): the reins %.0f cm ahead of Jin's hips, %.0f up; a grip within %.0f cm "
+                "takes them. Push them %.0f cm forward: go (a trot, the stick at %.2f). Pull "
+                "them back %.0f cm: slower (and down to the trot), %.0f cm: stop; held there "
+                "%.1f s or %.0f cm further: back up. To a side: a turn, full at %.0f cm (%.0f cm "
+                "steer nothing; the hands' forward difference counts %.2f of it; smoothed over "
+                "%.2f s). Whip the reins (a hand down %.0f cm in %.2f s right after it rose): one "
+                "step faster, trot -> canter (the stick at %.2f) -> gallop (and L3); no whip for "
+                "%.0f s: one step slower%s. The left stick to a side always steers%s",
+                next.forward, next.up, next.reach, g.push, g.trot, g.pull, g.stop,
+                reingesture::kReverseHold, g.reverse, g.turn, g.dead, g.twist, g.smooth, g.whip,
+                reingesture::WhipDetector::kStroke, g.canter, g.decay,
+                g.decay > 0.0f ? "" : " (decay 0: the gait holds until a pull)",
+                badWords ? " (some steer words in reins.txt were not understood: their "
+                           "defaults kept)"
+                         : "");
+        } else if (next.on) {
             Log("reins: reins.txt ON: the reins %.0f cm ahead of Jin's hips, %.0f up, %.0f to "
                 "each side; a grip pressed within %.0f cm takes them. The hands %.0f cm to a "
                 "side for a full turn (%.0f cm of drift steers nothing, and the neutral "
@@ -2672,6 +2698,51 @@ void TakeReins(input::GamepadState* pad) {
         !opening[1];
 }
 
+// steer gesture (game/ReinGesture.h): a buzz for each whip, L3 for the gallop, and a log line
+// for each change of gait with its reason, and how fast the horse went in the gait it left (to
+// tune the stick's trot and canter against the game's own gaits).
+void SteerByGesture(const reins::Output& out, uint64_t now, uint64_t* clickAt) {
+    const reingesture::Output& g = out.gesture;
+    static reingesture::Gait gait = reingesture::Gait::Stand;
+    static uint64_t since = 0;
+    static double speedSum = 0.0;
+    static int speedCount = 0;
+    const float speed = g_rideSpeed.load(std::memory_order_relaxed);
+    if (std::isfinite(speed) && speed >= 0.0f) {
+        speedSum += speed;
+        ++speedCount;
+    }
+    if (g.whip) {
+        for (int side = 0; side < 2; ++side) {
+            if (out.held[side]) {
+                PulseHand(side, g.gait == reingesture::Gait::Gallop ? 0.6f : 0.35f,
+                          g.gait == reingesture::Gait::Gallop ? 40000000 : 25000000);
+            }
+        }
+    }
+    if (out.click) {
+        *clickAt = now == 0 ? 1 : now;
+        Log("reins: gesture: %s (horse %.0f cm/s)", reingesture::ClickText(out.press), speed);
+    }
+    if (g.gait != gait || g.why == reingesture::Why::Took) {
+        Log("reins: gesture NOW %s (was %s for %.1f s at %.0f cm/s on average): %s; %d whips "
+            "since the reins were taken; stick %.2f, brake %.0f%%",
+            reingesture::GaitName(g.gait), reingesture::GaitName(gait),
+            since != 0 ? static_cast<double>(now - since) / 1000.0 : 0.0,
+            speedCount > 0 ? speedSum / speedCount : 0.0,
+            g.why != reingesture::Why::None ? reingesture::WhyText(g.why)
+            : out.any()                      ? "-"
+                                             : "the reins let go",
+            g.whips, g.stick, g.brake * 100.0f);
+        gait = g.gait;
+        since = now;
+        speedSum = 0.0;
+        speedCount = 0;
+    } else if (g.why == reingesture::Why::Top) {
+        Log("reins: gesture: %s", reingesture::WhyText(g.why));
+    }
+}
+
 // While the reins are held, the hands give the left stick and the gallop.
 void SteerByReins(input::GamepadState* pad) {
     const reins::Output& out = g_reins.last();
@@ -2689,7 +2760,9 @@ void SteerByReins(input::GamepadState* pad) {
     // them, and one click of the stick (L3, the game's gallop) when the horse is not
     // galloping yet: a second click would stop it (bout 134).
     static uint64_t clickAt = 0;
-    if (out.spur) {
+    if (out.gestureOn) {
+        SteerByGesture(out, now, &clickAt);
+    } else if (out.spur) {
         for (int side = 0; side < 2; ++side) {
             if (out.held[side]) {
                 PulseHand(side, out.click ? 0.6f : 0.3f, out.click ? 40000000 : 20000000);
@@ -2705,7 +2778,27 @@ void SteerByReins(input::GamepadState* pad) {
         pad->leftThumb = true;
     }
     // A change at once (but not more than about 7 a second), and twice a second while held.
-    if ((out.mode != lastMode && now - lastLog >= 150) || (out.any() && now - lastLog >= 500)) {
+    if (out.gestureOn) {
+        static uint64_t gestureLog = 0;
+        if (out.any() && now - gestureLog >= 500) {
+            gestureLog = now;
+            const reingesture::Output& g = out.gesture;
+            Log("reins: gesture %s by %s; forward %.0f cm, sideways %.0f (twist %.0f) -> steer "
+                "%.2f, brake %.0f%%, %d whips; stick (%.2f,%.2f) sent as (%.2f,%.2f)%s; horse "
+                "%.0f cm/s",
+                reingesture::GaitName(g.gait),
+                out.held[0] && out.held[1] ? "both hands"
+                : out.held[0]              ? "the left hand"
+                                           : "the right hand",
+                g.forward, g.sideways, g.twist, g.steer, g.brake * 100.0f, g.whips, realX, realY,
+                pad->leftStickX, pad->leftStickY,
+                steers ? ""
+                : realY < -0.5f ? " (the stick pulled back: backing up)"
+                                : " (the stick to a side: the stick steers)",
+                g_rideSpeed.load(std::memory_order_relaxed));
+        }
+        lastMode = out.mode;
+    } else if ((out.mode != lastMode && now - lastLog >= 150) || (out.any() && now - lastLog >= 500)) {
         lastLog = now;
         Log("reins: %s%s; held by %s, back L %.0f R %.0f cm, sideways %.0f cm -> steer %.2f "
             "(%.0f deg), brake %.0f%%, forward %.0f cm%s; stick (%.2f,%.2f) sent as "

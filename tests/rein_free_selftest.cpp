@@ -78,7 +78,17 @@ Input Scene() {
     return in;
 }
 
+// The rope as it was first built: the spot kept where it was (no fist), and no give. The fist's
+// own checks (TestFist*) use FistConfig.
 rope::Config Config() {
+    rope::Config c;
+    c.mode = rope::Mode::On;
+    c.fist = false;
+    c.give = 1.0f;
+    return c;
+}
+
+rope::Config FistConfig() {
     rope::Config c;
     c.mode = rope::Mode::On;
     return c;
@@ -671,6 +681,227 @@ void TestReinsDistance() {
 
 }  // namespace
 
+
+// The fist's middle for hand `h` in the world (the palm * its fist point).
+void FistAt(const FreeRope& f, const Input& in, int h, int r, float out[3]) {
+    rope::Transform(in.palm[h], f.hand(h).rein[r].fist, out);
+}
+
+void TestFistParse() {
+    int bad = 0;
+    rope::Config c = rope::Parse(true, "", &bad);
+    Check("fist parse: on by default, give 1.12", c.fist && Near(c.give, 1.12f, 1e-6f) && bad == 0);
+    c = rope::Parse(true, "rope fist off\nrope give 1.0\n", &bad);
+    Check("fist parse: rope fist off, rope give 1.0", !c.fist && Near(c.give, 1.0f, 1e-6f) &&
+                                                          bad == 0);
+    c = rope::Parse(true, "rope fist -6 -2 -1.5\nrope give 2\nrope fist maybe\n", &bad);
+    Check("fist parse: the fist's place; a give out of range and a wrong word counted",
+          c.fist && Near(c.fistAt[0], -6.0f, 1e-6f) && Near(c.fistAt[2], -1.5f, 1e-6f) &&
+              Near(c.give, 1.12f, 1e-6f) && bad == 2);
+    rope::Config d = rope::Parse(true, "", &bad);
+    Check("fist parse: Same sees the fist and the give", !rope::Same(c, d));
+    // The gesture's words are not the rope's (counted by neither as wrong).
+    rope::Parse(true, "steer gesture\nwhip 6\ndecay 8\n", &bad);
+    Check("fist parse: the steer words are not rope lines", bad == 0);
+}
+
+void TestFist() {
+    Held h;
+    h.c = FistConfig();
+    Settle(h);
+    const float L = h.f.length(0);
+    float spot[3];
+    h.f.At(0, 0.6f * L, spot);
+    // The left palm 6 cm above the spot: its fist is not on the rope at the press.
+    float palmAt[3] = {spot[0], spot[1], spot[2] + 6.0f};
+    Palm(0.3f, palmAt, h.in.palm[0]);
+    h.in.palmOk[0] = true;
+    h.before = h.f.Update(h.c, h.in);
+    h.in.held[0] = true;
+    h.took = h.f.Update(h.c, h.in);
+    const reinfree::Grip& g = h.f.hand(0).rein[0];
+    Check("fist: the left hand took the left rein, its fist the right's mirrored",
+          h.took.took[0] && g.on && Near(g.fist[0], -h.c.fistAt[0], 1e-6f) &&
+              Near(g.fist[1], -h.c.fistAt[1], 1e-6f) && Near(g.fist[2], -h.c.fistAt[2], 1e-6f));
+    Check("fist: no pop at the press (under 0.5 cm)", MostMove(h.before, h.took) < 0.5f);
+    // The spot eases into the fist: under 1.5 cm an image; the rest of the rope no faster than
+    // its cap (the end may lift off the saddle and swing: that is the rope, not a pop).
+    float most = 0.0f, spotMost = 0.0f;
+    Output last = h.took;
+    float spotWas[3];
+    rope::Transform(h.in.palm[0], g.local, spotWas);
+    for (int i = 0; i < 90; ++i) {
+        const Output o = h.f.Update(h.c, h.in);
+        most = std::fmax(most, MostMove(last, o));
+        last = o;
+        float spotNow[3];
+        rope::Transform(h.in.palm[0], g.local, spotNow);
+        spotMost = std::fmax(spotMost, rope::Apart(spotNow, spotWas));
+        std::memcpy(spotWas, spotNow, sizeof(spotWas));
+    }
+    float fist[3];
+    FistAt(h.f, h.in, 0, 0, fist);
+    Check("fist: the spot eased into the fist (the local spot is the fist's middle)",
+          Near(g.w, 1.0f, 1e-4f) && rope::Apart(g.local, g.fist) < 1e-3f);
+    Check("fist: the rope runs through the middle of the fist (within 0.5 cm)",
+          OffRope(h.f, 0, fist) < 0.5f && last.fistOff[0] >= 0.0f && last.fistOff[0] < 0.5f);
+    Check("fist: the spot eases into the fist (under 1.5 cm an image), nothing past the cap",
+          spotMost < 1.5f && most <= reinfree::kMostSpeed * kDt);
+    Check("fist: the rein's middle joint is drawn in the fist (within 1 cm)",
+          last.atGrab[0][1] == 0 && rope::Apart(last.pts[0][1], fist) < 1.0f);
+    const float aimLen = rope::Len(last.aim[0][1]);
+    Check("fist: that joint aims along the fist's axis (a unit axis, a share 0 to 1)",
+          Near(aimLen, 1.0f, 1e-3f) && last.aimShare[0][1] >= 0.0f &&
+              last.aimShare[0][1] <= 1.0f);
+    // The axis turned toward the rope's hand end.
+    float o[3], tip[3], toward[3], a[3], b[3];
+    const float zero[3] = {0.0f, 0.0f, 0.0f};
+    rope::Transform(h.in.palm[0], zero, o);
+    rope::Transform(h.in.palm[0], g.axis, tip);
+    h.f.At(0, g.s - 3.0f, a);
+    h.f.At(0, g.s + 3.0f, b);
+    for (int k = 0; k < 3; ++k) {
+        toward[k] = b[k] - a[k];
+        tip[k] -= o[k];
+    }
+    Check("fist: the axis points along the rope toward its hand end", rope::Dot(tip, toward) > 0.0f);
+    Check("fist: the right rein's middle joint is not moved (no hand on it)",
+          last.atGrab[1][1] == -1);
+    // The hand moves: the fist stays on the rope.
+    bool on = true;
+    for (int i = 1; i <= 90; ++i) {
+        const float k = static_cast<float>(i) / 90.0f;
+        const float moved[3] = {palmAt[0] - 8.0f * k, palmAt[1] + 4.0f * k, palmAt[2] + 12.0f * k};
+        Palm(0.3f + 0.4f * k, moved, h.in.palm[0]);
+        const Output out = h.f.Update(h.c, h.in);
+        on = on && out.fistOff[0] < 1.0f;
+    }
+    Check("fist: a moving hand keeps the rope in its fist (within 1 cm each image)", on);
+    // Let go: the joint goes back along the rope, with no jump.
+    const Output held = h.f.Update(h.c, h.in);
+    h.in.held[0] = false;
+    const Output let = h.f.Update(h.c, h.in);
+    Check("fist: let go, no pop (under 1 cm)", MostMove(held, let) < 1.0f);
+    Run(h.f, h.c, h.in, 2.0f, &last, &most);
+    Check("fist: let go, no joint jumps over 3 cm in an image after", most < 3.0f);
+    Check("fist: let go, the middle joint is the rope's again", last.atGrab[0][1] == -1 &&
+                                                                  last.fistOff[0] < 0.0f);
+}
+
+void TestFistGive() {
+    Held h;
+    h.c = FistConfig();
+    Settle(h);
+    const float L = h.f.length(0);
+    float spot[3];
+    h.f.At(0, 0.5f * L, spot);
+    // The palm put so that its fist is on the spot.
+    Palm(0.0f, spot, h.in.palm[0]);
+    const float fistLocal[3] = {-h.c.fistAt[0], -h.c.fistAt[1], -h.c.fistAt[2]};
+    float fistNow[3];
+    rope::Transform(h.in.palm[0], fistLocal, fistNow);
+    float palmAt[3];
+    for (int k = 0; k < 3; ++k) {
+        palmAt[k] = spot[k] - (fistNow[k] - spot[k]);
+    }
+    Palm(0.0f, palmAt, h.in.palm[0]);
+    h.in.palmOk[0] = true;
+    h.f.Update(h.c, h.in);
+    h.in.held[0] = true;
+    h.f.Update(h.c, h.in);
+    Run(h.f, h.c, h.in, 0.5f);
+    // The hand pulled back toward the chest: the fist 1.08 rope lengths from the bit, behind it.
+    const float* bit = h.in.pts[0][0];
+    // The fist from the spot to `share` rope lengths behind the bit, `k` of the way.
+    const auto PlaceFist = [&](float share, float k = 1.0f) {
+        const float far[3] = {bit[0] - share * L, bit[1], bit[2] + 10.0f};
+        float to[3];
+        rope::Lerp3(spot, far, k, to);
+        float at[3];
+        for (int k = 0; k < 3; ++k) {
+            at[k] = to[k] - fistLocal[k];  // the palm is not turned: the fist is at palm + local
+        }
+        Palm(0.0f, at, h.in.palm[0]);
+    };
+    float worstOff = 0.0f;
+    bool kept = true;
+    float worstTotal = 0.0f;
+    for (int i = 1; i <= 90; ++i) {
+        PlaceFist(1.08f, static_cast<float>(i) / 90.0f);
+        const Output o = h.f.Update(h.c, h.in);
+        worstOff = std::fmax(worstOff, o.fistOff[0]);
+        float w = 0.0f, total = 0.0f;
+        Lengths(h.f, 0, &w, &total);
+        kept = kept && total <= 1.12f * 1.02f * L;
+        worstTotal = std::fmax(worstTotal, total);
+    }
+    Output last;
+    Run(h.f, h.c, h.in, 0.5f, &last);
+    Check("fist give: pulled to 108% of the rope, the hand keeps it (within 1.5 cm)",
+          worstOff < 1.5f && last.fistOff[0] < 1.5f);
+    Check("fist give: the rope never longer than its give (112%, 2%)", kept);
+    // Further than the give: the rope leaves the fist, as before.
+    for (int i = 1; i <= 45; ++i) {
+        PlaceFist(1.08f + 0.3f * static_cast<float>(i) / 45.0f);
+        h.f.Update(h.c, h.in);
+    }
+    Run(h.f, h.c, h.in, 0.3f, &last);
+    float w = 0.0f, total = 0.0f;
+    Lengths(h.f, 0, &w, &total);
+    Check("fist give: past 112% the rope stops short of the hand (taut), not longer",
+          last.taut[0] > 1.05f && total <= 1.12f * 1.02f * L && AllFinite(last));
+}
+
+void TestFistOneHandBoth() {
+    Held h;
+    h.c = FistConfig();
+    Settle(h);
+    float l[3], r[3], mid[3];
+    h.f.At(0, 0.85f * h.f.length(0), l);
+    h.f.At(1, 0.85f * h.f.length(1), r);
+    rope::Lerp3(l, r, 0.5f, mid);
+    Palm(0.0f, mid, h.in.palm[1]);
+    h.in.palmOk[1] = true;
+    h.f.Update(h.c, h.in);
+    h.in.held[1] = true;
+    h.f.Update(h.c, h.in);
+    Output last;
+    Run(h.f, h.c, h.in, 1.0f, &last);
+    float fl[3], fr[3];
+    FistAt(h.f, h.in, 1, 0, fl);
+    FistAt(h.f, h.in, 1, 1, fr);
+    Check("fist one hand: the right hand in the middle holds both reins in its fist",
+          h.f.hand(1).rein[0].on && h.f.hand(1).rein[1].on && OffRope(h.f, 0, fl) < 0.5f &&
+              OffRope(h.f, 1, fr) < 0.5f);
+    Check("fist one hand: each rein's middle joint is in that fist",
+          last.atGrab[0][1] == 1 && last.atGrab[1][1] == 1);
+}
+
+void TestFistTwoHandsOneRein() {
+    Held h;
+    h.c = FistConfig();
+    Settle(h);
+    const float L = h.f.length(0);
+    float a[3], b[3];
+    h.f.At(0, 0.4f * L, a);
+    h.f.At(0, 0.9f * L, b);
+    Palm(0.0f, a, h.in.palm[0]);
+    Palm(0.0f, b, h.in.palm[1]);
+    h.in.palmOk[0] = h.in.palmOk[1] = true;
+    h.f.Update(h.c, h.in);
+    h.in.held[0] = h.in.held[1] = true;
+    h.f.Update(h.c, h.in);
+    Output last;
+    Run(h.f, h.c, h.in, 1.0f, &last);
+    float f0[3], f1[3];
+    FistAt(h.f, h.in, 0, 0, f0);
+    FistAt(h.f, h.in, 1, 0, f1);
+    Check("fist two hands: the rope through both fists (0.5 cm)",
+          OffRope(h.f, 0, f0) < 0.5f && OffRope(h.f, 0, f1) < 0.5f);
+    Check("fist two hands: the one middle joint goes to the hand nearer the bit",
+          last.atGrab[0][1] == 0);
+}
+
 int main() {
     TestParse();
     TestStartAndDrape();
@@ -683,6 +914,11 @@ int main() {
     TestResetAndGuards();
     TestMirrorAndDeterminism();
     TestReinsDistance();
+    TestFistParse();
+    TestFist();
+    TestFistGive();
+    TestFistOneHandBoth();
+    TestFistTwoHandsOneRein();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
