@@ -25,6 +25,7 @@
 #include "game/BloodGame.h"
 #include "game/DamagePowerGame.h"
 #include "game/DeathProbeGame.h"
+#include "game/LiveRagdoll.h"
 #include "game/RagdollGame.h"
 #include "game/DismemberGame.h"
 #include "game/DodgeCounter.h"
@@ -6227,6 +6228,7 @@ bool HeadPunch(uintptr_t jin, uintptr_t target, const Hit& hit, float height, fl
     const eliteboss::Rank rank = eliteboss::RankOf(flags, archetype);
     const headknock::Result r = headknock::Decide(config.head, height, speed, rank, beast, killed);
     const char* did = "";
+    const char* live = nullptr;  // ragdoll.txt `live` (LiveRagdoll.h)
     bool took = false;
     if (r == headknock::Result::Knock) {
         const int code = parrykick::EffectFor(rank).reaction;
@@ -6243,6 +6245,16 @@ bool HeadPunch(uintptr_t jin, uintptr_t target, const Hit& hit, float height, fl
                                  : "his reaction did NOT start, no knock-back";
         took = reacted || launched;
         *reaction = took ? "KNOCKED DOWN (a head punch)" : "the head knock-down FAILED";
+        // ragdoll.txt `live`: a moment of the mod's ragdoll over that reaction (LiveRagdoll.h,
+        // docs/LIVE-RAGDOLL.md). The reaction above stays: it is the fallback and the get-up.
+        const ragdoll::Switch rs = ragdoll::Current();
+        const liveragdoll::Start start =
+            liveragdoll::Decide(rs.mode != ragdoll::Mode::Off, rs.live, rs.mode == ragdoll::Mode::On, took);
+        live = liveragdoll::StartName(start);
+        if (start == liveragdoll::Start::Yes || start == liveragdoll::Start::NotWriting) {
+            const char* why = ragdoll::StartLive(target, jin, hit.at, velocity);
+            if (why) live = why;
+        }
     } else if (r == headknock::Result::Stagger) {
         if (g_guardReact.load(std::memory_order_relaxed) &&
             g_addTagReady.load(std::memory_order_relaxed)) {
@@ -6258,10 +6270,10 @@ bool HeadPunch(uintptr_t jin, uintptr_t target, const Hit& hit, float height, fl
         }
         *reaction = took ? "a heavy STAGGER (a head punch on a boss)" : "the head stagger FAILED";
     }
-    Log("head punch: %s fist on %llX (%s) at %.0f cm/s, head_speed %.0f: %s%s%s",
+    Log("head punch: %s fist on %llX (%s) at %.0f cm/s, head_speed %.0f: %s%s%s%s%s",
         unarmed::HandName(side), static_cast<unsigned long long>(target),
         eliteboss::RankName(rank), speed, config.head.speed, headknock::Name(r),
-        *did ? "; " : "", did);
+        *did ? "; " : "", did, live ? "; " : "", live ? live : "");
     return took;
 }
 

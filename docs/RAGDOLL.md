@@ -313,7 +313,9 @@ Jin's column is from `docs/BONE-MAP.md` and `Dismember.h` `kBones`. The other co
 `ragdoll.txt` (off without it). Words: `probe` (the default with the file: simulate and log,
 write nothing), `on` (write), `off`; `max 4` (live ragdolls, 1-6), `range 30` (m), `blend 150`
 (ms from the clip to the ragdoll), `gravity 9.81`, `substeps 8`, `stall 250` (ms without a job
-that counts as a stall), `hit 1` (the blow's impulse, x), `quiet`. Any change of the file gives
+that counts as a stall), `hit 1` (the blow's impulse, x), `quiet`, `live` and `live_hold 0.45` (a hard head punch
+ragdolls a living enemy for a moment: [LIVE-RAGDOLL.md](LIVE-RAGDOLL.md), which also has the
+probe of 2026-12-08 and its two fixes). Any change of the file gives
 every live body back to the game.
 
 ### What it does
