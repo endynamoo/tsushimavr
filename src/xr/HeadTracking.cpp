@@ -2168,9 +2168,8 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
     const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
     const bool bowUp = LeftTriggerHeld() || (bowTick != 0 && now - bowTick <= 200);
     const bool swordOut = sword.known && (!sword.stored || sword.moving || sword.tanto);
-    // The fist stance (fix/fist-gate's FistGateNow) is not on this branch: `fist` stays false
-    // until it is merged; then `FistGateNow().stance` goes here for every kind.
-    const bool fist = false;
+    // The fist stance (FistGate.h): both hands free fists = hand-to-hand, no auto interact.
+    const bool fist = FistGateNow().stance;
     {
         ai::Blockers& b = f.blockers[static_cast<int>(ai::Kind::Horse)];
         b.notPlay = !play;
