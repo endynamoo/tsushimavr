@@ -128,6 +128,16 @@ inline const std::vector<Choice>& WeaponPhysicsChoices() {
     return all;
 }
 
+// Getting on the horse by walking or jumping to it (AutoMount.h, the owner 2026-12-08).
+inline const std::vector<Choice>& AutoMountChoices() {
+    static const std::vector<Choice> all = {
+        {L"On", nullptr},
+        {L"Probe (logs only)", "probe\n"},
+        {L"Off", "off\n"},
+    };
+    return all;
+}
+
 inline const std::vector<Choice>& HapticsChoices() {
     static const std::vector<Choice> all = {
         {L"On", nullptr},
@@ -527,6 +537,9 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Movement, L"reins.txt", Kind::On, L"Hold the reins with your hands on the horse", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet.
         {Tab::Movement, L"no_rein_mount.txt", Kind::Off, L"Grab the reins to get on the horse; Y gets off", 0, {}, {}, {}, Rule::None, false, false},
+        // The owner (2026-12-08): in range of his horse he just gets on, by walking or jumping
+        // to it; hard right after getting off. On by default; not headset-tested yet.
+        {Tab::Movement, L"auto_mount.txt", Kind::Choice, L"Get on the horse by walking or jumping to it (right after getting off it takes a few seconds)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &AutoMountChoices()},
         {Tab::Movement, L"horse_sword.txt", Kind::On, L"Draw the katana by hand in the saddle", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"dismount_draw.txt", Kind::On, L"Draw the katana by hand in the air (jumping off the horse)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"no_climb_release.txt", Kind::Off, L"The game has his arms while climbing", 0, {}, {}, {}, Rule::None, false, false},

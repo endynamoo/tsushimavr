@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "game/AutoMount.h"
 #include "game/BowGrips.h"
 #include "game/CalibrationPrompt.h"
 #include "game/CameraMath.h"
@@ -194,6 +195,10 @@ void SetRideSteer(float horse, float view, bool byStick);
 // Where the hands are on the horse, from the pose, for the reins (reins.txt, Reins.h). It
 // counts for 0.3 s.
 void SetReinPose(const reins::Pose& pose);
+
+// Where Jin's feet are from his horse's saddle and how fast both move, for getting on by
+// walking or jumping to it (auto_mount.txt, AutoMount.h). It counts for 0.3 s.
+void SetAutoMountSeen(const automount::Seen& seen);
 
 // True while that grip (0 left, 1 right) holds the reins, for his hand on them
 // (ReinAnchor.h). False if that is old.

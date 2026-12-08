@@ -494,3 +494,29 @@ Start from the launcher. reins.txt as the launcher writes it (no `auto_grab` lin
 
 Send the log and the recording; say how the drape looks (too long, too short: `rope length`), and
 whether the reins sink into the neck (`rope neck 14`) or float off it (`rope neck 8`).
+
+## Auto mount (2026-12-08, built, not yet in the headset)
+
+The owner: "Once you're in range, you just automatically mount ... if you just got off, it's
+hard to get back on, but if you've been off a while, it's easy." `src/game/AutoMount.h`
+(tests: `auto_mount_selftest`); CameraProbe's `MeasureAutoMount` measures, HeadTracking's
+`PlayAutoMount` presses **RT** (the game's own mount, bout 167) for 250 ms, at most 3 times
+per approach. The player's own RT and the reins' grab (ReinMount.h) still mount as before.
+
+- **His horse** is the one he rode last this session. Before the first ride nothing happens.
+- **The zone** is around the saddle's front (the middle of the rein ends), in the horse's own
+  frame: 90 cm to either side, 135 behind (a jump from behind), 63 ahead; his feet 220 cm under
+  that point to 150 over it (a fall onto the horse).
+- **Moving to it:** his feet at 10 cm/s or more toward the saddle, or a jump or fall (120 cm/s
+  up or down) not away from it. Standing still beside the horse never mounts.
+- **The gate:** after a dismount, nothing for 3 s; then a zone of 55% (50 cm) that needs
+  50 cm/s toward the horse, easing (smoothstep) to the full zone and 10 cm/s over 4 s.
+- **Never** in a cutscene or menu, with the sword drawn, the bow up or a gadget in hand, or
+  while the horse moves over 250 cm/s.
+- The hands stay free on the horse: the free reins (`auto_grab off`) are the default.
+- `auto_mount.txt`: `off`, `probe` (logs only), `range <cm>`, `cooldown <s>`, `ease <s>`.
+  The launcher has it under Movement (On, Probe, Off).
+
+Log lines all start with `auto mount:`: the settings once, `gate shut/hard/easy`, once a
+second near the horse the gate and his feet's place and speeds, `IN RANGE: RT to get on`,
+`still on foot: RT`, and why it did not press (`too fast`, the sword, `a cutscene or a menu`).
