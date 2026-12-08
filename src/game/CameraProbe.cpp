@@ -41,6 +41,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "platform/ExitGuard.h"
 #include "platform/Probe.h"
 #include "render/GadgetMeshData.h"
 #include "render/MainDepth.h"
@@ -20600,6 +20601,10 @@ void RigScanThread() {
         reinterpret_cast<void*>(g_mainImageBase), reinterpret_cast<void*>(g_mainImageEnd));
     uint64_t lastPass = 0;
     while (g_rigScanRunning.load(std::memory_order_relaxed)) {
+        if (exitguard::Exiting()) {  // the game is closing: park (ExitGuard.h)
+            Sleep(50);
+            continue;
+        }
         const uint64_t now = GetTickCount64();
         const bool enabled = GetFileAttributesW((g_dir + L"rig_scan.txt").c_str()) !=
                              INVALID_FILE_ATTRIBUTES;
@@ -21065,6 +21070,10 @@ void ControlThread() {
     const std::wstring firstPersonPath = g_dir + L"first_person.txt";
     const std::wstring eyeHeightPath = g_dir + L"camera_eye.txt";
     while (g_controlRunning.load(std::memory_order_relaxed)) {
+        if (exitguard::Exiting()) {  // the game is closing: park (ExitGuard.h)
+            Sleep(50);
+            continue;
+        }
         if (GetFileAttributesW(resetPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
             g_loggedCount.store(0, std::memory_order_relaxed);
             DeleteFileW(resetPath.c_str());

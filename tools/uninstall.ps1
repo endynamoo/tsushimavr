@@ -84,6 +84,8 @@ $names = @(
     'native_stereo_try.txt',
     # the NVIDIA driver's threads keep their own stacks (platform/DriverStack.h)
     'no_driver_stack_fix.txt',
+    # the process ends at ExitProcess (platform/ExitGuard.h)
+    'no_fast_exit.txt',
     # settings (docs/LAUNCHER-SETTINGS.md), and the launcher's own
     'flat_mode.txt', 'xr_runtime.txt',
     'no_sword_draw.txt', 'realistic_grab.txt', 'force_pull_speed.txt', 'sword_weight.txt',

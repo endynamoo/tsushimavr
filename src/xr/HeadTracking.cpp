@@ -42,6 +42,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "platform/ExitGuard.h"
 #include "core/ModSwitches.h"
 #include "game/BlockHit.h"
 #include "game/BowPhysics.h"
@@ -7006,6 +7007,10 @@ void ThreadMain() {
     bool beginSession = false;
     bool sessionActive = false;
     while (g_running.load(std::memory_order_relaxed) && running) {
+        if (exitguard::Exiting()) {  // the game is closing: park (ExitGuard.h)
+            Sleep(50);
+            continue;
+        }
         PumpEvents(running, beginSession);
         if (beginSession && !sessionActive) {
             beginSession = false;

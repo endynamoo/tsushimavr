@@ -93,6 +93,7 @@ add_library(tsushimavr SHARED
     src/platform/Probe.cpp
     src/debug/DebugTools.cpp
     src/platform/CrashGuard.cpp
+    src/platform/ExitGuard.cpp
     src/platform/DriverStack.cpp
     src/platform/DrawTrace.cpp
     src/render/HudSplit.cpp
@@ -1454,6 +1455,17 @@ target_compile_definitions(controller_overlay_selftest PRIVATE WIN32_LEAN_AND_ME
 target_compile_options(controller_overlay_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(controller_overlay_selftest PRIVATE d3d12 d3dcompiler dxgi)
 set_target_properties(controller_overlay_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the close latch (src/platform/ExitGuard.h). Run:
+#   build\bin\exit_guard_selftest.exe
+add_executable(exit_guard_selftest tests/exit_guard_selftest.cpp)
+target_include_directories(exit_guard_selftest PRIVATE src)
+target_compile_options(exit_guard_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(exit_guard_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
