@@ -17,8 +17,8 @@
 // The katana's is that measurement, unchanged. The tanto's sheath is held the same way, scaled
 // to its size: the middle of the fingers as far down its length as on the katana's (and never
 // so near the mouth that the fist would sit on the tanto's guard), the wrist as much nearer its
-// axis as the sheath is thinner. Weapon.h ScabbardInHand gives either hand the same grip,
-// through that hand's calibration.
+// axis as the sheath is thinner. Weapon.h ScabbardInHand gives the right hand the same grip,
+// mirrored (MirrorHold, below).
 
 #include <cmath>
 #include <cstdint>
@@ -32,6 +32,22 @@ struct ScabbardGrip {
     float deeper = 0.0f;  // cm deeper in the palm: the wrist moved along its X
 };
 
+// Which one a grip near both takes: the weapon in it or the scabbard (Grab.h Handle::prefer). The
+// owner, 2026-12-08: "Tweak it so it's harder to grab the scabbard and easier to grab the tanto"
+// (a grip near the hip often took the tanto's sheath). `weapon` is a standing bonus to the
+// weapon's handle, `holder` a penalty to the scabbard's body, which starts `holderFrom` cm below
+// its mouth: so the scabbard wins only with the fist clearly down on its grip spot, below the
+// weapon's handle (weapon_kit_selftest walks a fist down the tanto and its sheath). The katana's
+// are 0: its hilt and its scabbard's mouth are its verified choice, left as they were.
+struct GrabBias {
+    float weapon = 0.0f;
+    float holder = 0.0f;
+    float holderFrom = 0.0f;  // cm below the mouth
+};
+inline constexpr float kTantoGrabPrefer = 0.2f;
+inline constexpr float kTantoSheathGrabPenalty = 0.1f;
+inline constexpr float kTantoSheathGrabFrom = 1.5f;
+
 struct ScabbardDef {
     const char* name = "";
     float length = 0.0f;   // cm from its mouth to its end
@@ -40,6 +56,7 @@ struct ScabbardDef {
     float gripAt = 0.0f;   // cm from the mouth to the middle of the fingers
     uint32_t holster = 0;  // the joint it hangs on, on the belt
     bool curved = false;
+    GrabBias grab;  // its weapon's handle over it (Grab.h); the katana's 0
 };
 
 // The katana's scabbard (NativeDraw.h, joint 592; Scabbard.h kKatanaTo, kKatanaRadius). Its
@@ -176,7 +193,34 @@ inline ScabbardDef TantoSheathDef(float tantoLength) {
     d.grip.wrist[1] = rel[1] * nearer;
     d.grip.wrist[2] = rel[2] + d.gripAt;
     d.holster = kTantoHolster;
+    d.grab.weapon = kTantoGrabPrefer;
+    d.grab.holder = kTantoSheathGrabPenalty;
+    d.grab.holderFrom = kTantoSheathGrabFrom;
     return d;
+}
+
+// The same hold in the OTHER hand (bout 234, 2026-12-08). The two hands are mirror images, and
+// their joints' axes are set so that the mirror takes every point and way of one joint's space
+// to its negative in the other's: the left's X along the fingers, Z away from the thumb; the
+// right's X back along the fingers, Z the thumb (DualWield.h and HiltAnchor.h HandJoint); both Y
+// their Z cross X. A held thing that is symmetric through its own YZ plane (a scabbard, and a
+// blade in it, whose edge is along its Y: Tanto.h ReverseInGrip) is then held by the other hand
+// at X, -Y, -Z, and the negative of its place: a proper turn again.
+// Checked on the game's own grips (weapon_kit_selftest): the mirror of the left hand's two-hand
+// grip on the hilt is the right hand's own grip on it within 1.3 cm and 10 degrees of its axis
+// (turned about a quarter round it: dualwield.txt's left_roll). Before this, the right hand
+// held the tanto's sheath through the two hands' blade frames, which left_roll turns: in bout
+// 234 (left_roll -90) its sheath lay 43 degrees off the left hand's grip, mirrored ("the hand
+// anchor is wrong", marks 29 to 33), and 94 degrees off at left_roll 0.
+inline void MirrorHold(const float from[16], float out[16]) {
+    for (int k = 0; k < 3; ++k) {
+        out[k] = from[k];
+        out[4 + k] = -from[4 + k];
+        out[8 + k] = -from[8 + k];
+        out[12 + k] = -from[12 + k];
+    }
+    out[3] = out[7] = out[11] = 0.0f;
+    out[15] = 1.0f;
 }
 
 // The hand's joint in the scabbard's space (16 floats, rows X, Y, Z, place), its joint turned

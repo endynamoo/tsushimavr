@@ -157,8 +157,10 @@ inline bool HandOnWeapon(const WeaponDef& d, int side, Grip g, float slide, cons
 // --- Scabbards (ScabbardDef.h) ---------------------------------------------------------------
 // The scabbard in the joint's space of the hand of `side`, held by its def's grip, its joint
 // turned `turn` round its Z (GripHand). The grip is authored as the left hand's (the game's own
-// on the katana's scabbard), so the left gets it exactly; any hand gets the same place in its
-// grip frame, through its calibration: one rule for both hands.
+// on the katana's scabbard), so the left gets it exactly; the right gets the same hold, mirrored
+// (ScabbardDef.h MirrorHold): one rule for both hands. Not through the two hands' blade frames
+// (Calibration): those differ by dualwield.txt's left_roll, a turn for blades, not for hands
+// (bout 234: the tanto's sheath sat 43 degrees off in the right hand).
 inline bool ScabbardInHand(const ScabbardDef& d, int side, float turn, float out[16]) {
     float hand[16], left[16];
     GripHand(d, turn, hand);
@@ -169,9 +171,8 @@ inline bool ScabbardInHand(const ScabbardDef& d, int side, float turn, float out
         std::memcpy(out, left, sizeof(left));
         return true;
     }
-    float leftCalibration[16], calibration[16], offset[16];
-    return Calibration(0, leftCalibration) && attach::OffsetOf(left, leftCalibration, offset) &&
-           Calibration(side, calibration) && attach::Attach(offset, calibration, out);
+    MirrorHold(left, out);
+    return nativesword::Rigid(out);
 }
 
 // The scabbard's frame, held by the hand of `side` at its joint `hand` (the same space).
