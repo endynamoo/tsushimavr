@@ -26,6 +26,11 @@ void NoteHit(const dismember::Blow& blow);
 // The camera update (the game's thread): deaths near Jin, the slots' ground and checks, the log.
 // `ignore`: the game's own ground filter's (GroundRay.h).
 void Step(uintptr_t jin, uintptr_t ignore);
+// RealHit's head punch (HeadKnock.h Knock), on the game's thread: with ragdoll.txt `live`, a
+// moment of ragdoll on the LIVING man over his own reaction (LiveRagdoll.h), then his clip again.
+// `atCm` where the fist met his head, `fistCmS` its velocity. The next camera update takes it
+// (its ground rays); null when it is queued, else why not.
+const char* StartLive(uintptr_t person, uintptr_t jin, const float atCm[3], const float fistCmS[3]);
 // The pose hook, for every job but Jin's and a known horse's (any worker thread): one atomic
 // load unless a ragdoll's corpse.
 void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output);

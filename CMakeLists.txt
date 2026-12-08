@@ -1712,6 +1712,19 @@ set_target_properties(ragdoll_drive_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the live ragdoll (header only: LiveRagdoll.h's envelope, tuning, punch
+# impulse and start; a living man punched in the head; the solver's local frame; the parent
+# table from raw bytes; ragdoll.txt `live`; docs/LIVE-RAGDOLL.md). Run:
+#   build/bin/live_ragdoll_selftest.exe
+add_executable(live_ragdoll_selftest tests/live_ragdoll_selftest.cpp)
+target_include_directories(live_ragdoll_selftest PRIVATE src)
+target_compile_options(live_ragdoll_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(live_ragdoll_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for taking a dead enemy's sword (header only: ForeignWeapon.h, enemy weapons
 # E3: the def from its type and box, the grips, the take's states, the rules while it is held,
 # the writes' maths). Run: build/bin/foreign_weapon_selftest.exe

@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 #include "game/DeathProbe.h"  // NextWord, NumberWord
@@ -45,7 +46,8 @@ inline const char* ModeName(Mode m) {
 // ragdoll.txt: "probe" (the default with the file), "on", "off"; "max 4" (live ragdolls, 1-6),
 // "range 30" (m), "blend 150" (ms from the clip to the ragdoll), "gravity 9.81" (m/s2),
 // "substeps 8", "stall 250" (ms without a job that counts as a stall: no step across it),
-// "hit 1" (the killing blow's impulse, x), "quiet" (no per-ragdoll 1 s lines).
+// "hit 1" (the killing blow's impulse, x), "quiet" (no per-ragdoll 1 s lines), "live" (a hard
+// head punch ragdolls a living enemy for a moment, LiveRagdoll.h), "live_hold 0.45" (s).
 struct Switch {
     Mode mode = Mode::Off;
     int most = 4;
@@ -56,6 +58,10 @@ struct Switch {
     float stall = 0.25f;  // s
     float hit = 1.0f;
     bool quiet = false;
+    // `live`: a hard head punch (HeadKnock.h Knock) ragdolls a LIVING enemy for a moment over the
+    // game's own Stun reaction, then gives him back to it (LiveRagdoll.h, docs/LIVE-RAGDOLL.md).
+    bool live = false;
+    float liveHold = 0.45f;  // s at full weight (`live_hold`)
     bool operator==(const Switch&) const = default;
 };
 
@@ -84,6 +90,8 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
         else if (word == "substeps" && number(1.0f, 16.0f)) s.substeps = static_cast<int>(v);
         else if (word == "stall" && number(50.0f, 2000.0f)) s.stall = v / 1000.0f;
         else if (word == "hit" && number(0.0f, 4.0f)) s.hit = v;
+        else if (word == "live") s.live = true;
+        else if (word == "live_hold" && number(0.0f, 3.0f)) s.liveHold = v;
     }
     return s;
 }
@@ -92,9 +100,10 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
     if (s.mode == Mode::Off) return std::snprintf(out, size, "off");
     return std::snprintf(out, size,
                          "%s: deaths within %.0f m, at most %d at once, blend %.0f ms, gravity %.2f "
-                         "m/s2, %d substeps, a stall after %.0f ms, the blow x%.2f%s",
+                         "m/s2, %d substeps, a stall after %.0f ms, the blow x%.2f%s%s",
                          ModeName(s.mode), s.range / 100.0f, s.most, s.blendMs, s.gravity, s.substeps,
-                         s.stall * 1000.0f, s.hit, s.quiet ? ", quiet" : "");
+                         s.stall * 1000.0f, s.hit, s.quiet ? ", quiet" : "",
+                         s.live ? "; LIVE: a hard head punch ragdolls a living enemy for a moment" : "");
 }
 
 // The solver's tuning from the switch.
@@ -158,6 +167,28 @@ inline bool ParentsValid(const int32_t* parents, uint32_t count) {
         if (p < 0 || static_cast<uint32_t>(p) >= j) return false;
     }
     return true;
+}
+
+// A parent table read from the game as raw bytes: int32 entries when they make a tree in order,
+// else int16 ones (`bytes` may hold only count * 2). The width (32 or 16), or 0 when neither is a
+// tree. The probe of 2026-12-08: the job's [job+0xB0] table had 4 entries on every 653-joint
+// enemy (it is a rope's), so RagdollGame.cpp also looks in the rig's header (RIG_PARENTS).
+inline int ParentsFrom(const void* raw, size_t bytes, uint32_t count, int32_t* out) {
+    if (!raw || !out || count < 2 || count > kMostRigJoints) return 0;
+    if (bytes >= static_cast<size_t>(count) * 4) {
+        std::memcpy(out, raw, static_cast<size_t>(count) * 4);
+        if (ParentsValid(out, count)) return 32;
+    }
+    if (bytes >= static_cast<size_t>(count) * 2) {
+        const auto* narrow = static_cast<const int16_t*>(raw);
+        for (uint32_t j = 0; j < count; ++j) {
+            int16_t v;
+            std::memcpy(&v, narrow + j, sizeof(v));
+            out[j] = v;
+        }
+        if (ParentsValid(out, count)) return 16;
+    }
+    return 0;
 }
 
 // `a` is `b` or above it.
@@ -400,6 +431,38 @@ inline Blow BlowFrom(const float atCm[3], const float moveCmS[3], float power, f
     b.velocity = v;
     b.power = (power > 0.0f ? power : 1.0f) * scale;
     return b;
+}
+
+// --- The local frame ----------------------------------------------------------------------------------
+
+// The probe of 2026-12-08 (four corpses, 817 lines): no simulated body ever slept, each wandered
+// 80 to 270 m in 4 minutes and one rose 7 m. The solver works in float metres, and the bodies were
+// near (-586, -5971, 28) m: a float's step there is 0.49 mm, while gravity moves a body 0.02 mm in
+// one substep (8 substeps at 80 Hz). The velocities, (x - xPrev) / h, came out in steps of
+// 0.35 m/s: noise that never settles. So the ragdoll is simulated around an anchor (the clip's
+// pelvis at the start, in whole metres), and only its input and output are moved.
+inline Vec3 AnchorOf(const Pose& p) {
+    const Vec3 c = p.bone[kPelvis].p;
+    if (!Finite(c)) return Vec3{};
+    return V3(std::round(c.x), std::round(c.y), std::round(c.z));
+}
+inline void ShiftPose(Pose* p, Vec3 by) {
+    for (int r = 0; r < kRoles; ++r) {
+        if ((p->valid >> r) & 1u) p->bone[r].p = p->bone[r].p + by;
+    }
+}
+// False for a callback ground (it cannot be moved): the caller keeps it world-placed.
+inline bool ShiftGround(Ground* g, Vec3 by) {
+    switch (g->kind) {
+        case Ground::Kind::Plane: g->point = g->point + by; return true;
+        case Ground::Kind::Field:
+            g->originX += by.x;
+            g->originY += by.y;
+            for (int i = 0; i < g->nx * g->ny && i < Ground::kMost * Ground::kMost; ++i) g->height[i] += by.z;
+            return true;
+        case Ground::Kind::None: return true;
+        default: return false;
+    }
 }
 
 }  // namespace tsv::ragdoll
