@@ -11,6 +11,7 @@
 #include "common/Log.h"
 #include "core/SigScan.h"
 #include "game/BloodGame.h"
+#include "game/RealHit.h"
 
 // Sword gashes (Gash.h has the rules and the static notes). The owner, 2026-12-06: "research
 // adding gash impacts from the swords".
@@ -142,6 +143,46 @@ bool CallRequest(uintptr_t model, Request* r) {
     }
 }
 
+// SET_BLOOD_LEVEL's model worker (Gash.h kSetLevel) under SEH. False if it faulted.
+using SetLevelFn = void(__fastcall*)(uintptr_t model, int32_t mode, float level);
+
+bool CallSetLevel(uintptr_t model, float level) {
+    __try {
+        reinterpret_cast<SetLevelFn>(g_base + g_found.setLevel)(model, 1, level);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The katana entity's root ([[model +0x68] +0x278] [0], Gash.h kModelEntityAt), where the
+// renderer places a spot on joint -1 of a request with no actor. False: not readable, or the
+// entity leaves joint spots out ([+0xE2] & 8): world places then.
+bool KatanaRoot(uintptr_t model, float root[16], uintptr_t* entityOut) {
+    uintptr_t entity = 0, palette = 0;
+    uint8_t flags = 0;
+    *entityOut = 0;
+    if (!ReadValue(model + kModelEntityAt, &entity) || entity < 0x10000 ||
+        !ReadValue(entity + kEntityFlagsAt, &flags) || (flags & kEntityNoJointSpots) != 0 ||
+        !ReadValue(entity + kEntityPaletteAt, &palette) || palette < 0x10000 ||
+        !Read(palette, root, 16 * sizeof(float))) {
+        return false;
+    }
+    for (int i = 0; i < 16; ++i) {
+        if (!std::isfinite(root[i])) return false;
+    }
+    *entityOut = entity;
+    return true;
+}
+
+// The katana's blade in its entity's frame, from realhit's blade points (Gash.h LocateBlade).
+BladeLocal LocateKatana(uintptr_t model, const float first[3], const float last[3],
+                        uintptr_t* entity) {
+    float root[16];
+    if (!KatanaRoot(model, root, entity)) return BladeLocal{};
+    return LocateBlade(root, first, last);
+}
+
 // His model's blood record: its spots waiting for the renderer and its level (the probe).
 struct Record {
     uintptr_t at = 0;
@@ -205,6 +246,7 @@ void Install(uintptr_t base) {
     said(f.worker, kWorker);
     said(f.hub, kHub);
     said(f.request, kRequest);
+    said(f.setLevel, kSetLevel);
     Log("%s: the blood record's layout (+0x%X, spots +0x%X, level +0x%X) %s; the Blood option "
         "%s (+0x%X)",
         kName, kRecordAt, kRecordSpotsAt, kRecordLevelAt,
@@ -291,6 +333,16 @@ void BloodyBlade(const Config& c, const dismember::Blow& blow) {
     } else {
         g_bladeHits = 0;
     }
+    // Bout 234: in the katana's own frame (a spot on its entity's root, joint -1), so the
+    // renderer puts it on the blade where the blade is when it draws (Gash.h, the katana's
+    // blood); world places only when that frame is not known.
+    const float first[3] = {cut.hilt[0], cut.hilt[1], cut.hilt[2]};
+    const float last[3] = {cut.hilt[0] + cut.blade[0], cut.hilt[1] + cut.blade[1],
+                           cut.hilt[2] + cut.blade[2]};
+    uintptr_t entity = 0;
+    const BladeLocal local = LocateKatana(model, first, last, &entity);
+    float axis[3];
+    LocalAxis(local, axis);
     int placed = 0;
     for (int i = 0; i < plan.count; ++i) {
         Request r;
@@ -298,6 +350,13 @@ void BloodyBlade(const Config& c, const dismember::Blow& blow) {
         std::memcpy(r.at, spots[i].at, sizeof(r.at));
         r.radius = spots[i].radius;
         std::memcpy(r.dir, spots[i].dir, sizeof(r.dir));
+        if (LocalAt(local, plan.z[i], r.at)) {
+            r.at[3] = 1.0f;
+            r.onJoint = 1;
+            r.joint = -1;
+            std::memcpy(r.dir, axis, sizeof(axis));  // along the blade, in its frame
+            r.dir[3] = 0.0f;
+        }
         r.angle1 = c.angle;
         r.angle2 = c.angle2;
         r.limit1 = spots[i].limit;
@@ -326,15 +385,25 @@ void BloodyBlade(const Config& c, const dismember::Blow& blow) {
     } else {
         took = ": UNCHANGED (no level, no spot: the request did not take)";
     }
+    const auto ofBlade = [](float z) { return (z - kGuardZ) / (kTipZ - kGuardZ) * 100.0f; };
+    float most = 0.0f;
+    for (int i = 0; i < plan.count; ++i) most = std::fmax(most, spots[i].amount);
     Log("%s: the katana's blood: %d spot(s) on its model %llX by swing %u (%s%s, power %.2f, on "
-        "%s) at %.0f%% of the blade from the hilt, %.1f cm apart: amount %.2f each, limit %.2f, "
-        "radius %.1f cm (then blood.txt's katana factors); its level %.3f -> %.3f%s, %d spot(s) "
-        "waiting (%d before); hit %u on it since its last clean; its level was %s",
+        "%s), met at %.0f%% of the blade from the guard; spread from %.0f%% to %.0f%% of it "
+        "(Z %.0f to %.0f cm along the sword), gathered at %.0f%%: amount %.2f to %.2f (the most "
+        "there), limit %.2f, "
+        "radius %.1f cm (then blood.txt's katana factors); placed in %s (entity %llX, the ends "
+        "%.1f cm from the sword's frame: Z %.1f %.1f %.1f and %.1f %.1f %.1f); its level %.3f "
+        "-> %.3f%s, %d spot(s) waiting (%d before); hit %u on it since its last clean; its level "
+        "was %s",
         kName, placed, static_cast<unsigned long long>(model), blow.swing,
         blow.thrust ? "a thrust" : "a cut", blow.killed ? ", KILLING" : "", blow.power,
-        blow.animal ? "an animal" : "a person", plan.share * 100.0f, kBladeStep, spots[0].amount,
-        spots[0].limit, spots[0].radius, before.level, after.level, took, after.spots,
-        before.spots, g_bladeHits, since);
+        blow.animal ? "an animal" : "a person", plan.share * 100.0f, ofBlade(plan.z[0]),
+        ofBlade(plan.z[plan.count - 1]), plan.z[0], plan.z[plan.count - 1], plan.focus * 100.0f,
+        spots[0].amount, most, spots[0].limit, spots[0].radius, FrameName(local.kind),
+        static_cast<unsigned long long>(entity), local.off, local.from[0], local.from[1],
+        local.from[2], local.to[0], local.to[1], local.to[2], before.level, after.level, took,
+        after.spots, before.spots, g_bladeHits, since);
     g_bladeModel = model;
     g_bladeLevelAfter = after.level;
     g_bladeTick = GetTickCount64();
@@ -475,6 +544,202 @@ int NoteHit(const dismember::Blow& blow) {
         cut.radiusFactor, spots[0].amount, spots[0].limit, before.spots, after.spots, before.level,
         after.level);
     return placed;
+}
+
+// --- The wipe (blade_wipe.txt, BladeWipe.h): strips and the clean -------------------------------
+
+namespace {
+
+struct WipeOrder {
+    float z = 0.0f;
+    float strength = 0.0f;
+};
+
+constexpr int kMostWipeOrders = 32;
+constexpr int kStripsPerStep = 4;        // at most this many a camera update (16 per model a frame)
+constexpr uint64_t kWipeLineQuietMs = 400;  // a strips line once they stop this long
+
+std::mutex g_wipeLock;
+WipeOrder g_wipeOrders[kMostWipeOrders];  // g_wipeLock
+int g_wipeCount = 0;                      // g_wipeLock
+bool g_cleanWanted = false;               // g_wipeLock
+uint32_t g_wipeDropped = 0;               // g_wipeLock
+
+// The camera update's own: the strips since the last line.
+struct StripRun {
+    int count = 0;
+    float zLow = 0.0f, zHigh = 0.0f;
+    float levelFirst = NAN, levelLast = NAN;
+    int spotsLast = -1;
+    const char* frame = "";
+    uint64_t lastTick = 0;
+} g_run;
+
+void SayStrips(const char* why) {
+    if (g_run.count == 0) return;
+    Log("%s: the wipe took blood off the katana: %d strip(s) from Z %.0f to %.0f cm along the "
+        "sword (%.0f%% to %.0f%% of the blade), each a spot of the game's of a negative amount "
+        "(radius %.0f cm) placed in %s; its level %.3f -> %.3f, %d spot(s) waiting%s",
+        kName, g_run.count, g_run.zLow, g_run.zHigh,
+        (g_run.zLow - kGuardZ) / (kTipZ - kGuardZ) * 100.0f,
+        (g_run.zHigh - kGuardZ) / (kTipZ - kGuardZ) * 100.0f, kStripRadius, g_run.frame,
+        g_run.levelFirst, g_run.levelLast, g_run.spotsLast, why);
+    g_run = StripRun{};
+}
+
+// The katana's model ([weapon +0x2E8]) when it takes blood, or 0.
+uintptr_t KatanaModel(uintptr_t weapon) {
+    uintptr_t model = 0, def = 0, mask = 0;
+    uint8_t flags = 0;
+    if (!weapon || !ReadValue(weapon + kModelAt, &model) || model < 0x10000 ||
+        !ReadValue(model + kModelDefAt, &def) || def < 0x10000 ||
+        !ReadValue(def + kDefFlagsAt, &flags) || !ReadValue(def + kDefMaskAt, &mask) ||
+        !(flags & kDefBlood) || !mask) {
+        return 0;
+    }
+    return model;
+}
+
+}  // namespace
+
+void QueueWipe(float z, float strength) {
+    if (!std::isfinite(z) || !(strength > 0.0f)) return;
+    std::lock_guard guard(g_wipeLock);
+    if (g_wipeCount >= kMostWipeOrders) {
+        ++g_wipeDropped;
+        return;
+    }
+    g_wipeOrders[g_wipeCount++] = WipeOrder{z, strength};
+}
+
+void QueueClean() {
+    std::lock_guard guard(g_wipeLock);
+    g_cleanWanted = true;
+}
+
+void Step() {
+    if (!g_installed.load(std::memory_order_acquire)) return;
+    WipeOrder orders[kStripsPerStep];
+    int count = 0;
+    bool clean = false;
+    uint32_t dropped = 0;
+    {
+        std::lock_guard guard(g_wipeLock);
+        count = g_wipeCount < kStripsPerStep ? g_wipeCount : kStripsPerStep;
+        for (int i = 0; i < count; ++i) orders[i] = g_wipeOrders[i];
+        for (int i = count; i < g_wipeCount; ++i) g_wipeOrders[i - count] = g_wipeOrders[i];
+        g_wipeCount -= count;
+        // The clean waits for the strips before it, so the line says them first.
+        if (g_cleanWanted && g_wipeCount == 0) {
+            clean = true;
+            g_cleanWanted = false;
+        }
+        dropped = g_wipeDropped;
+        g_wipeDropped = 0;
+    }
+    const uint64_t now = GetTickCount64();
+    if (count == 0 && !clean) {
+        if (g_run.count && now - g_run.lastTick >= kWipeLineQuietMs) SayStrips("");
+        return;
+    }
+    if (dropped) {
+        Log("%s: the wipe: %u strip(s) dropped (more than %d waiting)", kName, dropped,
+            kMostWipeOrders);
+    }
+    const auto refuse = [&](const char* why) {
+        static uint64_t said = 0;
+        if (now - said >= 2000) {
+            said = now;
+            Log("%s: the wipe: nothing taken off the katana: %s", kName, why);
+        }
+    };
+    if (g_faulted) return refuse("the game's blood request faulted earlier");
+    if (!g_found.request) return refuse("the game's blood request NOT found");
+    if (count > 0 && !g_found.record) {
+        refuse("the blood record's layout NOT as expected: no strips, the clean only");
+        count = 0;
+    }
+    if (BloodOption() == 0) return refuse("the game's Blood option is off");
+    const uintptr_t model = KatanaModel(realhit::JinWeapon());
+    if (!model) return refuse("the katana's model is not known (or takes no blood)");
+    float first[3], last[3];
+    uintptr_t entity = 0;
+    const BladeLocal local = realhit::KatanaEnds(first, last)
+                                 ? LocateKatana(model, first, last, &entity)
+                                 : BladeLocal{};
+    float axis[3];
+    LocalAxis(local, axis);
+    for (int i = 0; i < count; ++i) {
+        const Record before = ReadRecord(model);
+        if (!before.at) break;  // no blood record: nothing on it to take off
+        const Strip strip = WipeStrip(orders[i].strength, before.level);
+        Request r;
+        r.amount = strip.amount;
+        r.radius = strip.radius;
+        r.floor = strip.floor;
+        r.limit1 = 1.0f;
+        r.limit2 = 1.0f;
+        r.fade = 0;
+        if (LocalAt(local, orders[i].z, r.at)) {
+            r.at[3] = 1.0f;
+            r.onJoint = 1;
+            r.joint = -1;
+            std::memcpy(r.dir, axis, sizeof(axis));
+        } else {
+            // World places: the blade at this Z, as it is now.
+            if (!realhit::KatanaEnds(first, last)) break;
+            const float t = PointShare(orders[i].z);
+            for (int k = 0; k < 3; ++k) {
+                r.at[k] = first[k] + (last[k] - first[k]) * t;
+                r.dir[k] = last[k] - first[k];
+            }
+            r.at[3] = 1.0f;
+        }
+        if (!CallRequest(model, &r)) {
+            g_faulted = true;
+            Log("%s: the game's model blood request FAULTED on the katana's model %llX (the "
+                "wipe): no more gashes or katana blood until the game restarts",
+                kName, static_cast<unsigned long long>(model));
+            return;
+        }
+        const Record after = ReadRecord(model);
+        if (g_run.count == 0) {
+            g_run.zLow = g_run.zHigh = orders[i].z;
+            g_run.levelFirst = before.level;
+        }
+        ++g_run.count;
+        g_run.zLow = std::fmin(g_run.zLow, orders[i].z);
+        g_run.zHigh = std::fmax(g_run.zHigh, orders[i].z);
+        g_run.levelLast = after.level;
+        g_run.spotsLast = after.spots;
+        g_run.frame = FrameName(local.kind);
+        g_run.lastTick = now;
+    }
+    if (!clean) return;
+    SayStrips(", then the clean");
+    const Record before = ReadRecord(model);
+    if (!g_found.setLevel) {
+        Log("%s: the wipe's clean: SET_BLOOD_LEVEL's worker NOT found: the strips only (its "
+            "level %.3f)", kName, before.level);
+        return;
+    }
+    if (!CallSetLevel(model, 0.0f)) {
+        g_faulted = true;
+        Log("%s: the game's SET_BLOOD_LEVEL FAULTED on the katana's model %llX: no more gashes or "
+            "katana blood until the game restarts",
+            kName, static_cast<unsigned long long>(model));
+        return;
+    }
+    const Record after = ReadRecord(model);
+    float setTo = NAN;
+    if (after.at) ReadValue(after.at + kRecordSetAt, &setTo);
+    Log("%s: the wipe's clean: the game's SET_BLOOD_LEVEL 0 on the katana's model %llX "
+        "(+0x%X): %s; its level %.3f -> %.3f, %d -> %d spot(s) waiting, its set level %.3f (the "
+        "renderer sets the whole mask to it)",
+        kName, static_cast<unsigned long long>(model), g_found.setLevel,
+        before.at ? "it had blood" : "it had no blood record (already clean)", before.level,
+        after.level, before.spots, after.spots, setTo);
+    // The next hit's line: its level FELL since (the clean).
 }
 
 }  // namespace tsv::gash

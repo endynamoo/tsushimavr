@@ -144,6 +144,9 @@ void SetSecondBlade(const float model[swing::kPoints][3], const float world[swin
                     bool tanto, float foreign = 0.0f);
 // Any thread: the drawn blade is in Jin's right hand now (SetBlade had it in the last 100 ms).
 bool BladeInHand();
+// The katana's first and last blade points in the world (ShowBlade: Z 5 and 85 along the sword),
+// when it was fed within 100 ms and is the katana (not the tanto or a foreign weapon).
+bool KatanaEnds(float first[3], float last[3]);
 
 // The tanto (Tanto.h, tanto.txt), from the pose, in each image: whether it is in Jin's right
 // hand (then SetBlade has its blade, not the katana's), its handle and tip in the world (cm),

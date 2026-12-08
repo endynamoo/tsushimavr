@@ -5336,6 +5336,16 @@ bool BladeInHand() {
     return g_tick != 0 && GetTickCount64() - g_tick <= 100;
 }
 
+bool KatanaEnds(float first[3], float last[3]) {
+    std::lock_guard guard(g_lock);
+    if (g_tick == 0 || GetTickCount64() - g_tick > 100 || g_mainTanto || g_mainForeign > 0.0f) {
+        return false;
+    }
+    std::memcpy(first, g_world[0], sizeof(g_world[0]));
+    std::memcpy(last, g_world[swing::kPoints - 1], sizeof(g_world[0]));
+    return true;
+}
+
 namespace {
 
 static_assert(swing::kMostRays <= raybatch::kRays, "RayBatch.h holds an image's rays");
