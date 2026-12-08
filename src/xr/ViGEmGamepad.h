@@ -121,7 +121,8 @@ bool Active();
 // The right stick click's tap: the game's crouch, toggled. Through the game's own pad object
 // (its crouch btnk mapped to its bit, B in every pad preset), never the virtual pad; only if
 // that was not found at start, a B press on the virtual pad (logged). Counts as a real B for
-// the crouch keeper (LastCrouchButton, LastStandButton).
-void ToggleCrouch();
+// the crouch keeper (LastCrouchButton, LastStandButton). `asB`: as the keeper's own B instead
+// (PressB, 120 ms): RunCrouch's Retry after a press that did not crouch him (bout 237).
+void ToggleCrouch(bool asB = false);
 
 }  // namespace tsv::input

@@ -681,7 +681,7 @@ void Update(const GamepadState& state) {
 
 bool Active() { return (g_client && g_pad) || padinject::Full(); }
 
-void ToggleCrouch() {
+void ToggleCrouch(bool asB) {
     const uint64_t now = GetTickCount64();
     // As a B press for the crouch keeper (game/Sneak.h): a real press, which it may put back.
     g_crouchButton.store(now, std::memory_order_relaxed);
@@ -690,8 +690,18 @@ void ToggleCrouch() {
     g_guardWasB.store(true, std::memory_order_relaxed);
     const int crouched = sneak::CrouchRead();
     const char* toggles = crouched == 1 ? "off" : crouched == 0 ? "ON" : "ON/off (not known which)";
+    if (asB) {
+        // The keeper's own press (game/Sneak.h RunCrouch Retry): B held 120 ms, either way in.
+        PressB();
+        Log("crouch: R3 tap toggles crouch %s once more, as the keeper's B (held 120 ms, hips "
+            "%.0f cm up)",
+            toggles, sneak::HipsRead());
+        return;
+    }
     if (padinject::PressCrouch()) {
-        Log("crouch: R3 tap toggles crouch %s (the game's own pad object, no virtual pad)", toggles);
+        Log("crouch: R3 tap toggles crouch %s (the game's own pad object, no virtual pad; hips "
+            "%.0f cm up)",
+            toggles, sneak::HipsRead());
         return;
     }
     PressB();

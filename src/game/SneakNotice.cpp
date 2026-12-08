@@ -116,9 +116,22 @@ void SetNotice(float notice) {
                    std::memory_order_relaxed);
 }
 
-void PublishCrouch(bool crouched) {
+namespace {
+std::atomic<bool> g_crouchFirm{false};
+std::atomic<float> g_hips{NAN};
+}  // namespace
+
+void PublishCrouch(bool crouched, bool firm, float hips) {
     g_crouched.store(crouched, std::memory_order_relaxed);
+    g_crouchFirm.store(firm, std::memory_order_relaxed);
+    g_hips.store(hips, std::memory_order_relaxed);
     g_crouchMs.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+float HipsRead() {
+    const uint64_t at = g_crouchMs.load(std::memory_order_relaxed);
+    if (at == 0 || GetTickCount64() - at > kCrouchFreshMs) return NAN;
+    return g_hips.load(std::memory_order_relaxed);
 }
 
 namespace {
@@ -131,6 +144,7 @@ bool RunCrouchOn() { return g_runCrouch.load(std::memory_order_relaxed); }
 int CrouchRead() {
     const uint64_t at = g_crouchMs.load(std::memory_order_relaxed);
     if (at == 0 || GetTickCount64() - at > kCrouchFreshMs) return -1;
+    if (!g_crouchFirm.load(std::memory_order_relaxed)) return -1;
     return g_crouched.load(std::memory_order_relaxed) ? 1 : 0;
 }
 

@@ -10338,12 +10338,12 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     }
     const bool crouched = sense.Update(hipsUp, onFoot, dt);
     // The enemies' noticing (SneakNotice.cpp) is scaled while this reads him crouched.
-    sneak::PublishCrouch(crouched && onFoot && sense.known());
+    sneak::PublishCrouch(crouched && onFoot && sense.known(), onFoot && sense.firm(), hipsUp);
     const int now = !sense.known() || !onFoot ? -1 : crouched ? 1 : 0;
     if (now != said && now >= 0) {
-        Log("sneak: the game's crouch %s (hips %.0f cm up; crouched at or under %.0f, standing "
-            "over %.0f)",
-            now ? "ON" : "off", hipsUp, sneak::kCrouchIn, sneak::kCrouchOut);
+        Log("sneak: the game's crouch %s (hips %.0f cm up; crouched at or under %.0f for %.2f "
+            "s, standing over %.0f)",
+            now ? "ON" : "off", hipsUp, sneak::kCrouchIn, sneak::kSettleIn, sneak::kCrouchOut);
     }
     said = now;
     const uint64_t button = input::LastStandButton();
@@ -10352,6 +10352,7 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     const uint64_t scripted = g_scriptedTick.load(std::memory_order_relaxed);
     in.known = sense.known() && onFoot && (scripted == 0 || GetTickCount64() - scripted > 2000);
     in.crouched = crouched;
+    in.firm = sense.firm();
     in.drop = g_crouchDrop.load(std::memory_order_relaxed);
     in.fight = roommove::GameFight();
     in.sinceButton = button == 0 ? 1e9f : static_cast<float>(GetTickCount64() - button) / 1000.0f;

@@ -25,7 +25,7 @@ root standing or walking, 68 to 71 in the crouch, 24 to 34 in a roll.
   learnt his "standing" head from crouched frames (131 to 137 cm instead of about 160). The view
   followed that: the crouch looked and felt like it came and went. The line is now 82 cm
   (`NativePosture.h kHipsTall`), and the keeper reads the crouch with a gap (crouched at or
-  under 80, standing over 86, for 0.15 s). Confidence: high.
+  under 80, standing over 86, for 0.15 s; since bout 237: 75 for 0.45 s). Confidence: high.
 - **Blind sneaking (the likely main cause).** The eyes had the world without the game's UI
   (docs/FLOATING-UI.md), so the enemies' awareness meters (the white, then yellow, then red mark
   over a head that is noticing Jin) were never shown: the player could not see an enemy
@@ -98,6 +98,26 @@ crouch read 0)`, `crouch: the run ended: the crouch pressed after 180 ms with th
 `crouch: the game stood him up again while he was fast: ...`, `... on the second try too: left as
 it is`, `crouch: no crouch read after the press`, `crouch: the crouch ended at a walk (a button,
 or the game)`.
+
+## "Crouch is still broken" (bout 237, 2026-12-08)
+
+- **The R3 press reached the game.** 16:34:24.5 to 27.6, five taps standing still: each put the
+  crouch bit (B) in the game's pad object, and 10 ms later the game asked Jin's katana abilities
+  with reason 117 (the dodge's reason, `Mushin.h kDiveReasonDodge`), exactly as after the
+  keeper's own B presses at 21.6, 23.5 and 29.6, which did not crouch him either. So the press
+  path is not the fault: the game took B into its dodge branch and nothing came of it. Why it
+  did so out of a fight (fight flag 0) is not known yet. The tap now reads the crouch first and,
+  if a crouch-ON press left his hips standing (over 86) for the whole 1.2 s watch, presses once
+  more as the keeper's longer B (`crouch: no crouch and his hips stayed standing: once more`).
+- **The crouch read was wrong.** The drawn katana's stance holds his hips at 76 to 80 with no B
+  (12:55:06 "crouch ON (hips 79)" as the katana came out), and B's quick dip (75, 68, 83 in 0.25 to
+  0.4 s) read as the crouch too. The line is now 75 cm and a crouch must last 0.45 s
+  (`kCrouchIn`, `kSettleIn`); standing is still read at 86 after 0.15 s.
+- **The pop back up.** The keeper's "the player stands up" B (16:34:12.49) was pressed on a read
+  of hips 85, between the lines, from the dip above: it dipped him again. The keeper now presses
+  only on a plain read (`CrouchSense::firm`: crouched at or under 75, standing over 86), and the
+  stand-up waits 0.6 s of the player's head up (`kBodyUpHold`). The R3 toggle says "ON/off (not
+  known which)" between the lines.
 
 ## The enemies' noticing (on by default: half while crouched)
 
