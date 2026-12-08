@@ -142,7 +142,8 @@ inline const std::vector<Choice>& WeaponPhysicsChoices() {
     return all;
 }
 
-// Getting on the horse by walking or jumping to it (AutoMount.h, the owner 2026-12-08).
+// Getting on the horse by walking or jumping to it (auto_mount.txt: AutoInteract.h's horse kind,
+// the owner 2026-12-08).
 inline const std::vector<Choice>& AutoMountChoices() {
     static const std::vector<Choice> all = {
         {L"On", nullptr},
@@ -286,6 +287,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"grab_system.txt",  // the grab system's selection and weights (Grab.h); its shadow runs without it
         L"hand_interact.txt",  // the game's interacts by hand: grab loot, push doors, pray (HandInteract.h); probe logs them
         L"auto_traverse.txt",  // walking into a squeeze-through (or a crawl) takes it, on without it; off, probe (logs only), setstate, hide (AutoTraverse.h)
+        L"auto_interact.txt",  // the auto interactions' rules per kind: horse, squeeze, crawl, door (AutoInteract.h, docs/AUTO-INTERACT.md)
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
         L"dual_wield.txt",  // either blade in either hand, either way, on without it (DualWield.h)
         L"no_throw_release.txt",  // the old release speed (40 ms filters) and catch glides (ThrowRelease.h)

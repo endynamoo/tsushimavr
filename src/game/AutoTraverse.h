@@ -18,12 +18,9 @@
 //      `icon`: what the probe logs at a squeeze, for one the first two miss).
 // Never a door's (CDoor in the chain) or a container's (CItemContainer: loot).
 //
-// When the CURRENT interact is a traversal, Jin moves the way he faces (his step, the room walk
-// or the stick), and, when its place is known, he faces it within `angle` and is within
-// `reach`, all for `dwell` s: Y is tapped (kTapMs), the game's own path from the press on. Once
-// per approach: that interact is not taken again until it has been off the prompt for `rearm`
-// s, and nothing is taken within `cooldown` s of the last. Never in a fight, a menu, a cutscene,
-// with the sword or the bow out, or riding (Y is the heavy attack in a fight).
+// This file is the prompts' detector: what a CInteract is (Facts, Classify, PromptOf) and the
+// file's detector words. When to take one, and the taking, are the auto interactions'
+// (AutoInteract.h: the squeeze, crawl and door kinds); the numbers below are applied there.
 //
 // auto_traverse.txt (any order, case does not matter):
 //   off               nothing (the game's prompt and button as always)
@@ -245,175 +242,28 @@ inline Kind Classify(const Config& c, const Facts& f, Reason* why) {
                : Kind::Other;
 }
 
-// --- When to take it -------------------------------------------------------------------------
+// Which auto interaction a prompt is (AutoInteract.h's prompt kinds): a crawlspace's is a crawl,
+// another traversal a squeeze (gaps, fences, slide-unders), a door's a door; loot and the rest
+// none.
+enum class Prompt { None, Squeeze, Crawl, Door };
 
-struct Input {
-    uint64_t now = 0;           // ms
-    uintptr_t current = 0;      // the game's CURRENT interact, 0 none
-    bool traversal = false;     // Classify said so
-    bool placed = false;        // its place is known: `distance` and `toward`
-    float distance = -1.0f;     // cm, Jin to it
-    float toward[2] = {0, 0};   // the way from Jin to it (level, unit)
-    bool jinKnown = false;      // `facing` and `velocity`
-    float facing[2] = {1, 0};   // his forward (level, unit)
-    float velocity[2] = {0, 0}; // cm/s, level: his step and the room walk
-    float stick = 0.0f;         // the move stick, 0 to 1
-    bool fight = false;
-    bool blocked = false;       // a menu, a cutscene, out of gameplay
-    bool swordOut = false;
-    bool bowUp = false;
-    bool riding = false;
-};
-
-enum class Why {
-    Take,
-    NoCurrent,
-    NotTraversal,
-    Blocked,
-    Fight,
-    SwordOut,
-    BowUp,
-    Riding,
-    Still,      // he is not moving the way he faces
-    Away,       // facing away from its place, or out of reach
-    Taken,      // already taken on this approach
-    Cooldown,
-    Dwell,      // not yet `dwell` s
-};
-
-inline const char* WhyText(Why w) {
-    switch (w) {
-        case Why::Take: return "takes it";
-        case Why::NoCurrent: return "no prompt";
-        case Why::NotTraversal: return "not a traversal";
-        case Why::Blocked: return "a menu or a cutscene";
-        case Why::Fight: return "a fight is on";
-        case Why::SwordOut: return "the sword is out";
-        case Why::BowUp: return "the bow is up";
-        case Why::Riding: return "riding";
-        case Why::Still: return "he is not walking into it";
-        case Why::Away: return "not facing it, or out of reach";
-        case Why::Taken: return "taken on this approach already";
-        case Why::Cooldown: return "just took one";
-        case Why::Dwell: return "walking into it (waiting the dwell)";
+inline const char* PromptName(Prompt p) {
+    switch (p) {
+        case Prompt::None: return "none";
+        case Prompt::Squeeze: return "squeeze";
+        case Prompt::Crawl: return "crawl";
+        case Prompt::Door: return "door";
     }
-    return "";
+    return "?";
 }
 
-inline float Dot2(const float a[2], const float b[2]) {
-    return a[0] * b[0] + a[1] * b[1];
+inline Prompt PromptOf(const Config& c, const Facts& f, Reason* why = nullptr) {
+    Reason r = Reason::None;
+    const Kind k = Classify(c, f, &r);
+    if (why) *why = r;
+    if (r == Reason::Door) return Prompt::Door;
+    if (k != Kind::Traversal) return Prompt::None;
+    return f.crawlspace ? Prompt::Crawl : Prompt::Squeeze;
 }
-
-// The gates and the approach, without the timing. Why::Take when he is walking into it.
-inline Why Gate(const Config& c, const Input& in) {
-    if (!in.current) return Why::NoCurrent;
-    if (!in.traversal) return Why::NotTraversal;
-    if (in.blocked) return Why::Blocked;
-    if (in.fight) return Why::Fight;
-    if (in.swordOut) return Why::SwordOut;
-    if (in.bowUp) return Why::BowUp;
-    if (in.riding) return Why::Riding;
-    const float along = in.jinKnown ? Dot2(in.velocity, in.facing) : 0.0f;
-    const bool moving = along >= c.speed || in.stick >= kStickMoves;
-    if (!moving) return Why::Still;
-    if (in.placed && in.jinKnown) {
-        const float cosine = std::cos(c.angle * 3.14159265f / 180.0f);
-        if (!(in.distance >= 0.0f && in.distance <= c.reach) ||
-            Dot2(in.facing, in.toward) < cosine) {
-            return Why::Away;
-        }
-    }
-    return Why::Take;
-}
-
-enum class Event {
-    None,
-    Take,     // tap Y now (or SetState): Output::target
-    Would,    // probe: would take it
-    TapEnd,   // Y let go
-};
-
-struct Output {
-    Event event = Event::None;
-    bool press = false;     // Y down this update
-    uintptr_t target = 0;
-    Why why = Why::NoCurrent;
-};
-
-class Machine {
-public:
-    Output Update(const Config& c, const Input& in) {
-        Output out;
-        // The tap in progress runs out whatever happens.
-        if (tapping_) {
-            if (in.now - tapStart_ < kTapMs) {
-                out.press = true;
-                out.target = taken_;
-            } else {
-                tapping_ = false;
-                out.event = Event::TapEnd;
-                out.target = taken_;
-            }
-        }
-        // Re-arm the one taken once it has been off the prompt for `rearm` s.
-        if (taken_ && in.current != taken_) {
-            if (offSince_ == 0) offSince_ = in.now;
-            if (static_cast<float>(in.now - offSince_) >= c.rearm * 1000.0f && !tapping_) {
-                taken_ = 0;
-                offSince_ = 0;
-            }
-        } else {
-            offSince_ = 0;
-        }
-        if (!c.on) {
-            since_ = 0;
-            out.why = Why::NoCurrent;
-            return out;
-        }
-        Why why = Gate(c, in);
-        if (why == Why::Take && in.current == taken_) why = Why::Taken;
-        if (why == Why::Take && lastTake_ != 0 &&
-            static_cast<float>(in.now - lastTake_) < c.cooldown * 1000.0f) {
-            why = Why::Cooldown;
-        }
-        if (why != Why::Take || in.current != sinceFor_) {
-            since_ = 0;
-            sinceFor_ = in.current;
-        }
-        if (why == Why::Take) {
-            if (since_ == 0) since_ = in.now;
-            if (static_cast<float>(in.now - since_) < c.dwell * 1000.0f) why = Why::Dwell;
-        }
-        out.why = why;
-        if (why != Why::Take || out.event != Event::None) return out;
-        taken_ = in.current;
-        offSince_ = 0;
-        lastTake_ = in.now;
-        since_ = 0;
-        out.target = in.current;
-        if (c.probe) {
-            out.event = Event::Would;
-            return out;
-        }
-        out.event = Event::Take;
-        if (!c.setState) {
-            tapping_ = true;
-            tapStart_ = in.now;
-            out.press = true;
-        }
-        return out;
-    }
-
-    uintptr_t taken() const { return taken_; }
-
-private:
-    uintptr_t taken_ = 0;     // taken on this approach
-    uint64_t offSince_ = 0;   // it has been off the prompt since
-    uint64_t lastTake_ = 0;
-    uint64_t since_ = 0;      // walking into the current one since
-    uintptr_t sinceFor_ = 0;
-    bool tapping_ = false;
-    uint64_t tapStart_ = 0;
-};
 
 }  // namespace tsv::autotraverse

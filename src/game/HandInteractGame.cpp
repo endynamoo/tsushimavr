@@ -224,6 +224,7 @@ struct Info {
     uintptr_t parent = 0;
     char label[160] = {};   // the class chain, for the log
     bool said = false;
+    bool farSaid = false;    // its place read far from Jin while CURRENT: said once
     // auto_traverse.txt
     bool wasCurrent = false;
     uint64_t currentLogged = 0;  // ms, its last "a prompt" line
@@ -419,13 +420,15 @@ void Traverse(const tr::Config& traverse, Info& info, uintptr_t object, int stat
         ReadValue(object + tr::game::kPrompt, &prompt);
         ReadValue(object + tr::game::kHidden, &hidden);
         Log("%s: a prompt: interact %llX (%s): navigation %d, icon %d, text %llX, crawlspace %d, "
-            "door %d, container %d, hidden %d, ui prompt %llX; %s; %s: %s", tr::kName,
+            "door %d, container %d, hidden %d, ui prompt %llX; %s; %s: %s; auto interact kind: %s",
+            tr::kName,
             static_cast<unsigned long long>(object), info.label, t.facts.navigation, t.facts.icon,
             static_cast<unsigned long long>(t.facts.text), t.facts.crawlspace ? 1 : 0,
             t.facts.door ? 1 : 0, t.facts.container ? 1 : 0, hidden,
             static_cast<unsigned long long>(prompt),
             places > 0 ? "placed" : "NO place readable",
-            kind == tr::Kind::Traversal ? "A TRAVERSAL" : "not a traversal", tr::ReasonText(why));
+            kind == tr::Kind::Traversal ? "A TRAVERSAL" : "not a traversal", tr::ReasonText(why),
+            tr::PromptName(tr::PromptOf(traverse, t.facts)));
         if (traverse.probe && !info.dumped) {
             info.dumped = true;
             Log("%s: interact %llX's fields (its data +0x2D0, then +0x5C0):", tr::kName,
@@ -637,8 +640,23 @@ void Measure(const float root[16], const float grips[2][3], const bool valid[2])
             }
             if (!(t.jin >= 0.0f)) t.jin = -1.0f;
         }
-        if (t.jin > kNear) continue;
-        if (traverse.on) Traverse(traverse, info, object, state, t, n, now);
+        if (t.jin > kNear) {
+            if (state != 1) continue;
+            // The game's CURRENT one is near Jin by the game's own test (its distance and angle):
+            // a place this far is not where it is. Kept with no place, so the auto interactions
+            // (AutoInteract.h) and the prompt's line still see it (2026-12-08: no interact was
+            // ever within 20 m in any log, so no prompt ever reached the scene).
+            if (!info.farSaid) {
+                info.farSaid = true;
+                Log("%s: interact %llX is the CURRENT one, but its place reads %.0f m from Jin: "
+                    "kept with no place", kName, static_cast<unsigned long long>(object),
+                    t.jin / 100.0f);
+            }
+            t.jin = -1.0f;
+            t.toward[0] = t.toward[1] = 0.0f;
+            t.hand[0] = t.hand[1] = -1.0f;
+        }
+        if (traverse.on) Traverse(traverse, info, object, state, t, t.jin >= 0.0f ? n : 0, now);
         if (!config.on) {
             seen[count++] = Seen{i, t};
             continue;

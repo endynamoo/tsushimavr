@@ -1,7 +1,6 @@
-// Offline checks for the walk-through traversals (AutoTraverse.h): the file's words, which
-// interacts are traversals, the gates, walking into it, the dwell, once per approach, the
-// cooldown, the tap, probe and setstate; with the game's exe (the pinned build), the fields and
-// functions it reads and calls.
+// Offline checks for the prompts' detector (AutoTraverse.h): the file's words, which interacts are
+// traversals and which auto interaction each prompt is (the taking is auto_interact_selftest's);
+// with the game's exe (the pinned build), the fields and functions it reads and calls.
 // Run: build\bin\auto_traverse_selftest.exe [the game exe]
 #include <cmath>
 #include <cstdio>
@@ -114,185 +113,26 @@ void TestClassify() {
                                             std::strlen(ReasonText(Reason::None)) > 0);
 }
 
-// Jin walking at 120 cm/s the way he faces (+X), a squeeze CURRENT 100 cm ahead.
-Input Walking(uint64_t now, uintptr_t current = 0x5000) {
-    Input in;
-    in.now = now;
-    in.current = current;
-    in.traversal = true;
-    in.placed = true;
-    in.distance = 100.0f;
-    in.toward[0] = 1.0f;
-    in.toward[1] = 0.0f;
-    in.jinKnown = true;
-    in.facing[0] = 1.0f;
-    in.facing[1] = 0.0f;
-    in.velocity[0] = 120.0f;
-    in.velocity[1] = 0.0f;
-    return in;
-}
-
-void TestGates() {
+void TestPromptOf() {
     const Config c;
-    Check("walking into it: take", Gate(c, Walking(0)) == Why::Take);
-    Input in = Walking(0);
-    in.current = 0;
-    Check("no prompt", Gate(c, in) == Why::NoCurrent);
-    in = Walking(0);
-    in.traversal = false;
-    Check("not a traversal (loot, a door, a shrine)", Gate(c, in) == Why::NotTraversal);
-    in = Walking(0);
-    in.blocked = true;
-    Check("a menu or a cutscene", Gate(c, in) == Why::Blocked);
-    in = Walking(0);
-    in.fight = true;
-    Check("a fight", Gate(c, in) == Why::Fight);
-    in = Walking(0);
-    in.swordOut = true;
-    Check("the sword out", Gate(c, in) == Why::SwordOut);
-    in = Walking(0);
-    in.bowUp = true;
-    Check("the bow up", Gate(c, in) == Why::BowUp);
-    in = Walking(0);
-    in.riding = true;
-    Check("riding", Gate(c, in) == Why::Riding);
-    in = Walking(0);
-    in.velocity[0] = 0.0f;
-    Check("standing at it: not taken", Gate(c, in) == Why::Still);
-    in.stick = 0.8f;
-    Check("pushing the stick into it (blocked by the gap): taken", Gate(c, in) == Why::Take);
-    in.stick = 0.3f;
-    Check("a light touch of the stick: not", Gate(c, in) == Why::Still);
-    in = Walking(0);
-    in.velocity[0] = -120.0f;
-    Check("backing away: not", Gate(c, in) == Why::Still);
-    in = Walking(0);
-    in.velocity[0] = 0.0f;
-    in.velocity[1] = 120.0f;
-    Check("walking sideways past it: not", Gate(c, in) == Why::Still);
-    in = Walking(0);
-    in.toward[0] = 0.0f;
-    in.toward[1] = 1.0f;
-    Check("its place to his side (90 degrees): not", Gate(c, in) == Why::Away);
-    in.toward[0] = 0.8f;
-    in.toward[1] = 0.6f;  // 37 degrees
-    Check("its place 37 degrees off his facing: taken", Gate(c, in) == Why::Take);
-    in = Walking(0);
-    in.distance = 500.0f;
-    Check("its place out of reach: not", Gate(c, in) == Why::Away);
-    in.placed = false;
-    Check("no place known: the game's own reach and angle (CURRENT) are enough",
-          Gate(c, in) == Why::Take);
-    in = Walking(0);
-    in.jinKnown = false;
-    Check("his move not known and no stick: not", Gate(c, in) == Why::Still);
-    in.stick = 1.0f;
-    Check("his move not known, the stick pushed: taken", Gate(c, in) == Why::Take);
-    Check("every why has its words",
-          std::strlen(WhyText(Why::Take)) > 0 && std::strlen(WhyText(Why::Dwell)) > 0);
-}
-
-void TestTake() {
-    const Config c;  // dwell 0.2 s, cooldown 3 s, rearm 1 s
-    Machine m;
-    Output o = m.Update(c, Walking(1000));
-    Check("the first image walking into it: the dwell", o.event == Event::None &&
-                                                           o.why == Why::Dwell && !o.press);
-    o = m.Update(c, Walking(1100));
-    Check("0.1 s: still the dwell", o.event == Event::None && !o.press);
-    o = m.Update(c, Walking(1200));
-    Check("0.2 s: taken, Y down", o.event == Event::Take && o.press && o.target == 0x5000);
-    o = m.Update(c, Walking(1300));
-    Check("Y held for the tap", o.press && o.event == Event::None);
-    o = m.Update(c, Walking(1360));
-    Check("then Y up after kTapMs", !o.press && o.event == Event::TapEnd);
-    o = m.Update(c, Walking(1500));
-    Check("still its prompt: not again", o.event == Event::None && !o.press && o.why == Why::Taken);
-    // The game's flicker (CURRENT -> off -> CURRENT within 250 ms, bout 232): still this approach.
-    m.Update(c, Walking(1600, 0));
-    o = m.Update(c, Walking(1850));
-    Check("a flicker off the prompt: not taken again", o.event == Event::None && o.why == Why::Taken);
-    // Off the prompt for 1 s (the rearm), then past the cooldown: a new approach.
-    m.Update(c, Walking(2000, 0));
-    m.Update(c, Walking(3100, 0));
-    Check("rearmed after 1 s off the prompt", m.taken() == 0);
-    o = m.Update(c, Walking(3150));
-    Check("within the cooldown (3 s): not", o.event == Event::None && o.why == Why::Cooldown);
-    o = m.Update(c, Walking(4300));
-    o = m.Update(c, Walking(4600));
-    Check("after the cooldown and the dwell: taken again (the way back)", o.event == Event::Take);
-}
-
-void TestDwellBroken() {
-    const Config c;
-    Machine m;
-    m.Update(c, Walking(1000));
-    Input stop = Walking(1100);
-    stop.velocity[0] = 0.0f;
-    m.Update(c, stop);
-    Output o = m.Update(c, Walking(1250));
-    Check("stopping restarts the dwell", o.event == Event::None && o.why == Why::Dwell);
-    o = m.Update(c, Walking(1450));
-    Check("then 0.2 s more: taken", o.event == Event::Take);
-    Machine other;
-    other.Update(c, Walking(1000, 0x5000));
-    o = other.Update(c, Walking(1250, 0x6000));
-    Check("another prompt restarts the dwell", o.event == Event::None && o.why == Why::Dwell);
-    const Config none = Parse(true, "dwell 0");
-    Machine at;
-    Check("dwell 0: the first image", at.Update(none, Walking(1000)).event == Event::Take);
-}
-
-void TestGatesStopIt() {
-    const Config c;
-    Machine m;
-    Input in = Walking(1000);
-    in.fight = true;
-    m.Update(c, in);
-    in.now = 2000;
-    const Output o = m.Update(c, in);
-    Check("a fight: never taken", o.event == Event::None && !o.press && o.why == Why::Fight);
-    Machine loot;
-    Input notOne = Walking(1000);
-    notOne.traversal = false;
-    loot.Update(c, notOne);
-    notOne.now = 3000;
-    Check("loot walked into: never", loot.Update(c, notOne).event == Event::None);
-}
-
-void TestProbeAndSetState() {
-    Machine m;
-    const Config probe = Parse(true, "probe");
-    m.Update(probe, Walking(1000));
-    Output o = m.Update(probe, Walking(1200));
-    Check("probe: WOULD, and no Y", o.event == Event::Would && !o.press && o.target == 0x5000);
-    o = m.Update(probe, Walking(1400));
-    Check("probe: said once per approach", o.event == Event::None && !o.press);
-    Machine s;
-    const Config set = Parse(true, "setstate");
-    s.Update(set, Walking(1000));
-    o = s.Update(set, Walking(1200));
-    Check("setstate: taken without Y", o.event == Event::Take && !o.press);
-    o = s.Update(set, Walking(1300));
-    Check("setstate: no tap after", !o.press && o.event == Event::None);
-    Machine off;
-    const Config no = Parse(true, "off");
-    off.Update(no, Walking(1000));
-    o = off.Update(no, Walking(2000));
-    Check("off: nothing", o.event == Event::None && !o.press);
-}
-
-void TestTapOutlivesTheGate() {
-    const Config c;
-    Machine m;
-    m.Update(c, Walking(1000));
-    m.Update(c, Walking(1200));  // taken
-    Input in = Walking(1250);
-    in.blocked = true;  // a cutscene starts mid-tap
-    const Output o = m.Update(c, in);
-    Check("a tap in progress is finished (no Y stuck down)", o.press);
-    in.now = 1400;
-    Check("and let go", !m.Update(c, in).press);
+    Facts squeeze;
+    squeeze.navigation = 1;
+    Check("prompt: the navigation flag: a squeeze", PromptOf(c, squeeze) == Prompt::Squeeze);
+    Facts crawl;
+    crawl.crawlspace = true;
+    crawl.navigation = 1;
+    Check("prompt: a crawlspace's (even with the flag): a crawl", PromptOf(c, crawl) == Prompt::Crawl);
+    Facts door = squeeze;
+    door.door = true;
+    Reason why = Reason::None;
+    Check("prompt: a door's: a door", PromptOf(c, door, &why) == Prompt::Door && why == Reason::Door);
+    Facts loot = squeeze;
+    loot.container = true;
+    Check("prompt: loot: none", PromptOf(c, loot) == Prompt::None);
+    Facts other;
+    other.navigation = 0;
+    Check("prompt: nothing: none", PromptOf(c, other) == Prompt::None);
+    Check("prompt: names", std::strcmp(PromptName(Prompt::Crawl), "crawl") == 0);
 }
 
 // The scene's ordering: a CURRENT one with no readable place is still the current one.
@@ -427,12 +267,7 @@ void TestGame(const std::string& path) {
 int main(int argc, char** argv) {
     TestParse();
     TestClassify();
-    TestGates();
-    TestTake();
-    TestDwellBroken();
-    TestGatesStopIt();
-    TestProbeAndSetState();
-    TestTapOutlivesTheGate();
+    TestPromptOf();
     TestSceneCurrent();
     std::string exe = argc > 1 ? argv[1] : "";
     if (exe.empty()) {
