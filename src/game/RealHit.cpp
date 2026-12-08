@@ -52,8 +52,7 @@
 #include "game/PropKind.h"
 #include "game/RoomMove.h"
 #include "game/SecondTarget.h"
-#include "game/Standoff.h"
-#include "game/StandoffDash.h"
+#include "game/ChallengeGame.h"
 #include "game/RayBatch.h"
 #include "game/Launch.h"
 #include "game/SwingGate.h"
@@ -1391,9 +1390,8 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
     arbiter::NoteAnnounced(told);
     for (int i = 0; i < count; ++i) {
         const uintptr_t foe = toward[i].foe;
-        // pair_react.txt's captured block is a pair with Jin: none in Mushin (after bout 220),
-        // nor in a standoff under its own rules (`strike own`, 2026-12-06).
-        if (!mushin::Active() && !standoff::OwnRules()) {
+        // pair_react.txt's captured block is a pair with Jin: none in Mushin (after bout 220).
+        if (!mushin::Active()) {
             PlayReaction(foe, jin);
         }
         PlaySolo(foe);
@@ -2716,7 +2714,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             }
         }
         // A story big battle (intro_horde.txt): its Mongols are tougher (MoreEnemies.h).
-        if (enemies::HordeBigBattle() && !mushin::Active() && !standoff::DashChainOn()) {
+        if (enemies::HordeBigBattle() && !mushin::Active()) {
             hit.amount /= enemies::kHordeTough;
         }
         // Mushin: every real hit in the focus does `damage` times (Mushin.h FocusAmount), and
@@ -2727,10 +2725,6 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             hit.amount = mushin::MushinHitAmount(hit.amount, plain, g_before, mushin::Damage());
             Log("damage: %s's focus: %.1f (was %.1f; at least %.1f times the weapon's %.0f)",
                 mushin::kName, hit.amount, was, mushin::Damage(), plain);
-        } else if (standoff::DashChainOn()) {
-            const float was = hit.amount;
-            hit.amount = mushin::FocusAmount(hit.amount, true, mushin::Damage());
-            Log("damage: %s's focus: %.1f (was %.1f)", mushin::kName, hit.amount, was);
         }
         landed.amount = hit.amount;
         landed.killed = !(g_before > hit.amount);
@@ -2792,8 +2786,9 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     gamemove::Kind kind = gamemove::Kind::Finisher;
     // The tanto has no finishers, counters or executions (the owner): its own hit.
     // In Mushin's focus after its strike, the game's moves would time out in the slowed time
-    // (GameMove.h counts real ms): the player's own hit, at the focus's damage, instead.
-    const bool inFocus = (mushin::Active() || standoff::DashChainOn()) && !suffering;
+    // (GameMove.h counts real ms): the player's own hit, at the focus's damage, instead. The same
+    // in a challenge's slow beat after a flash (ChallengeGame.h Slowed).
+    const bool inFocus = (mushin::Active() || challenge::Slowed()) && !suffering;
     // An enemy who is not fighting Jin (unaware): the game turns X on him into its assassination,
     // which is the tanto's alone (the owner, bout 156: a heavy katana hit assassinated). The
     // player's own hit instead.
@@ -2806,10 +2801,6 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // enemy's suffering included (inFocus above leaves it out); `strike dive|x` as before.
     const bool mushinOwn =
         mushin::Active() && mushin::StrikeMoveNow() == mushin::StrikeMove::Own;
-    // The standoff under its own rules (`strike own`, the owner 2026-12-06: "follow the same rules
-    // as Mushin where we don't use animations ... but without Mushin"): the same, while the game's
-    // standoff, the ghost's or the dash chain runs.
-    const bool standoffOwn = standoff::OwnRules();
     if (unaware && g_finishers.load(std::memory_order_relaxed)) {
         Log("finisher: %llX is not in a fight (unaware): no game move, so no assassination "
             "with the katana; the player's own hit", static_cast<unsigned long long>(target));
@@ -2822,7 +2813,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             g_swingNumber, static_cast<unsigned long long>(target));
     }
     // An enemy's weapon in the hand never starts one either: the game's move would show the katana.
-    bool chosen = !inFocus && !mushinOwn && !standoffOwn && !unaware && !g_secondTrack &&
+    bool chosen = !inFocus && !mushinOwn && !unaware && !g_secondTrack &&
                   !(g_trackForeign > 0.0f) && g_finishers.load(std::memory_order_relaxed) &&
                   tanto::AllowsGameMove(g_trackTanto) &&
                   gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
@@ -2885,9 +2876,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     if (suffering && !chosen) {
         Why(mushinOwn ? "a downed enemy in Mushin: ending his suffering is the game's move, and "
                         "in the focus Jin keeps his body"
-            : standoffOwn ? "a downed enemy in a standoff (strike own): ending his suffering is "
-                            "the game's move, and Jin keeps his body"
-                          : "a downed enemy: finishers.txt is off, so nothing ends his suffering",
+                      : "a downed enemy: finishers.txt is off, so nothing ends his suffering",
             target, vtable);
         return false;
     }
@@ -3219,25 +3208,10 @@ void DashStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target) {
     MushinStrike(target, known ? &hit : nullptr, plain, "the draw-cut's dash");
 }
 
-// The standoff's dash chain (StandoffDash.h), the camera update only: the strike the pose job
-// asked for (the draw-cut's own with `strike own`, then the chain's), Jin pulled to him fast
-// (roommove::SetDash), and the mod's own hit made as he arrives (TryOwnDash, Mushin's runner),
-// at the standoff's damage (StandoffHitAmount), through his guard. No X: the game's attack
-// would play slowed (GameMove.h's Mushin waits 2 s for it), and the player's swing is the
-// swing. A hit is never made into a game's move (bout 23): it waits, and misses at the end.
-struct ChainDash {
-    standoff::ChainStrike strike;
-    ULONGLONG at = 0;
-    bool live = false;
-    bool done = false;  // hit, or no longer to be hit
-    const char* why = nullptr;
-};
-ChainDash g_chainDash;  // the camera update's own
-
 void EndMushinDash(ULONGLONG now) {
     if (g_mushinDashAt && now - g_mushinDashAt >= kMushinDashMs) {
         g_mushinDashAt = 0;
-        if (!g_chainDash.live) roommove::SetDash(0);
+        roommove::SetDash(0);
     }
 }
 
@@ -3250,17 +3224,14 @@ float ApartOnGround(uintptr_t jin, uintptr_t target) {
     return std::sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]));
 }
 
-// The mod's own dash (OwnDash.h), one runner for Mushin's draw-cut and the standoff's draw-cut
-// and chain (the owner, 2026-12-06: "The standoff can be fixed if we follow the same rules as
-// Mushin where we don't use animations, we just dash at and slice, but without Mushin"). Jin
+// The mod's own dash (OwnDash.h), Mushin's draw-cut's runner (the standoff's dash chain, its
+// other user, was retired with the scripted standoff on 2026-12-08: docs/CHALLENGE.md). Jin
 // alone is pulled to him (roommove::SetDash, the caller's), and the mod's own hit is made as he
 // arrives (owndash::StepAt: within 1.6 m, or at 0.45 s; missed at 0.65 s), from a ray from Jin's
 // chest to his (RayHitOn), through his guard; no game move, so Jin keeps his body. Never into a
 // game's move (bout 23): the hit waits, and misses at the end.
 enum class DashDamage : uint8_t {
     Mushin,          // MushinHitAmount, and the strike's tag
-    Standoff,        // StandoffHitAmount: `damage` times the weapon's, a kill when it suffices
-    StandoffOneHit,  // the first strike of a perfect standoff: one hit kills
 };
 
 struct DashTry {
@@ -3306,14 +3277,10 @@ DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t s
         return t;  // again on the next update, until the dash's time is over
     }
     t.health = Health(target);
-    if (damage == DashDamage::Mushin) {
-        hit.amount = mushin::MushinHitAmount(t.plain, t.plain, t.health, mushin::Damage());
-        if (mushin::StrikeTag()) {
-            hit.extraTag = mushin::StrikeTag();
-        }
-    } else {
-        hit.amount = standoff::StandoffHitAmount(t.plain, t.health, mushin::Damage(),
-                                                 damage == DashDamage::StandoffOneHit);
+    (void)damage;  // DashDamage::Mushin, the only one
+    hit.amount = mushin::MushinHitAmount(t.plain, t.plain, t.health, mushin::Damage());
+    if (mushin::StrikeTag()) {
+        hit.extraTag = mushin::StrikeTag();
     }
     hit.throughGuard = true;
     t.amount = hit.amount;
@@ -3327,104 +3294,11 @@ DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t s
     return t;
 }
 
-// One image of the standoff's strike `d` (the draw-cut's or the chain's): the hit when it is
-// due (`force`: now, the next strike began).
-void ChainDashTry(uintptr_t jin, uintptr_t ignore, ChainDash& d, ULONGLONG now, bool force) {
-    const uintptr_t target = d.strike.target;
-    const DashTry t = TryOwnDash(jin, ignore, target, now - d.at,
-                                 d.strike.oneHit ? DashDamage::StandoffOneHit : DashDamage::Standoff,
-                                 force);
-    const char* who = d.strike.drawCut ? "standoff" : "standoff chain";
-    if (t.gone) {
-        d.done = true;
-        Log("%s: STRIKE %d of %d on %llX: he is already dead, gone or an ally: no hit (killed)",
-            who, d.strike.number, d.strike.most, static_cast<unsigned long long>(target));
-        return;
-    }
-    if (!t.sent) {
-        if (t.due) {
-            d.why = t.why;
-        }
-        return;
-    }
-    d.done = true;
-    const bool kills = !(t.health > t.amount);
-    // Dismemberment (standoffs.txt "dismember"): the roll was made with the strike.
-    if (kills) {
-        if (d.strike.dismember) {
-            Log("dismember: rolled %.2f under %.2f on %llX (chain strike %d): would dismember, "
-                "but the game's mechanism is unknown: nothing sent (docs/STANDOFF-STATUS.md has "
-                "the probe plan)",
-                d.strike.drawn, d.strike.chance, static_cast<unsigned long long>(target),
-                d.strike.number);
-        } else {
-            Log("dismember: rolled %.2f, not under %.2f on %llX (chain strike %d): a plain kill",
-                d.strike.drawn, d.strike.chance, static_cast<unsigned long long>(target),
-                d.strike.number);
-        }
-    }
-    Log("%s: STRIKE %d of %d on %llX %.1f m: the mod's own hit %s %llu ms after the %s, Jin "
-        "keeps his body: %.1f damage (%.1f times the weapon's %.1f%s) into %.2f health through "
-        "his guard: %s (%.2f left)%s",
-        who, d.strike.number, d.strike.most, static_cast<unsigned long long>(target),
-        t.apart / 100.0f,
-        force ? "as the next strike began"
-        : t.step == owndash::Step::HitArrived ? "on arrival"
-                                              : "at the dash's time",
-        static_cast<unsigned long long>(now - d.at), d.strike.drawCut ? "draw-cut" : "swing",
-        t.amount, mushin::Damage(), t.plain, d.strike.oneHit ? ", one hit kills" : "", t.health,
-        kills ? "killed" : "NOT killed", Health(target), t.made ? "" : ": the hit FAILED");
-    if (t.made) {
-        mushin::NoteDashStrike(target, d.strike.drawCut ? "the standoff's draw-cut"
-                                                        : "a chain strike");  // the effects' hook
-    }
-    OwnDashEffects(jin, target, t.hit, t.made, t.health,
-                   d.strike.drawCut ? "the standoff's draw-cut" : "a standoff chain strike", who);
-}
-
-void ChainDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
-    standoff::ChainStrike next;
-    if (standoff::TakeChainStrike(&next)) {
-        ChainDash& was = g_chainDash;
-        if (was.live && !was.done && jin && ignore && !dead) {
-            ChainDashTry(jin, ignore, was, now, true);
-        }
-        if (was.live && !was.done) {
-            Log("standoff chain: STRIKE %d of %d on %llX: MISSED, the next strike began (%s)",
-                was.strike.number, was.strike.most,
-                static_cast<unsigned long long>(was.strike.target),
-                was.why ? was.why : "not there yet");
-        }
-        g_chainDash = ChainDash{};
-        g_chainDash.strike = next;
-        g_chainDash.at = now;
-        g_chainDash.live = true;
-        roommove::SetDash(next.target);
-        roommove::NoteFoe(next.target);
-    }
-    ChainDash& d = g_chainDash;
-    if (!d.live) {
-        return;
-    }
-    const uint64_t since = now - d.at;
-    if (!d.done && !dead) {
-        ChainDashTry(jin, ignore, d, now, false);
-    }
-    if (since >= standoff::kDashStrikeMs || dead) {
-        if (!d.done) {
-            Log("standoff chain: STRIKE %d of %d on %llX: MISSED after %llu ms (%s)",
-                d.strike.number, d.strike.most, static_cast<unsigned long long>(d.strike.target),
-                static_cast<unsigned long long>(since), dead ? "Jin died" : d.why ? d.why : "?");
-        }
-        roommove::SetDash(0);
-        d.live = false;
-    }
-}
 
 void EndOwnDash() {
     g_ownDash.live = false;
     g_ownDashBusy.store(false, std::memory_order_relaxed);
-    if (!g_chainDash.live) roommove::SetDash(0);
+    roommove::SetDash(0);
 }
 
 void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
@@ -3829,7 +3703,7 @@ void IaiFinish(uintptr_t jin, uintptr_t ignore, IaiRun& r, uint64_t now, uint64_
             : r.scale.slowed()   ? ": the game SLOWED time during it (phase 2 keeps it at 1)"
                                  : ": real time");
     }
-    iai::StrikeOver(k.at, route, landed, killed);
+    iai::StrikeOver(k, route, landed, killed);
     g_iai = IaiRun{};
 }
 
@@ -3913,7 +3787,7 @@ void IaiOwnStrike(uintptr_t jin, uintptr_t ignore, const iai::Strike& k) {
             static_cast<unsigned long long>(k.target), apart / 100.0f,
             why ? why : "the hit was not made");
     }
-    iai::StrikeOver(k.at, made ? iai::Route::Own : iai::Route::Nothing, made, killed);
+    iai::StrikeOver(k, made ? iai::Route::Own : iai::Route::Nothing, made, killed);
 }
 
 void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool ready) {
@@ -3932,7 +3806,7 @@ void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool rea
         if (why) {
             Log("%s: the flash on %llX: nothing (%s)", iai::kName,
                 static_cast<unsigned long long>(next.target), why);
-            iai::StrikeOver(next.at, iai::Route::Nothing, false, false);
+            iai::StrikeOver(next, iai::Route::Nothing, false, false);
             return;
         }
         if (next.settings.strike == iai::StrikeKind::Own) {
@@ -4363,9 +4237,7 @@ void KageStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool re
         if (event == kagekubi::Event::Nothing) {
             return;
         }
-        if (!g_chainDash.live) {
-            roommove::SetDash(0);
-        }
+        roommove::SetDash(0);
         if (event == kagekubi::Event::Arrived) {
             if (!g_kage.gameMove()) {
                 g_kageHealthAtArrival = Health(target);
@@ -4449,11 +4321,11 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
     if (!target) {
         return false;
     }
-    // The standoff under its own rules (`strike own`, 2026-12-06): no game move takes Jin's body
-    // while it or its chain runs, from any caller; the fallback hit, if any, instead.
-    if (standoff::OwnRules()) {
+    // A challenge's slow beat (ChallengeGame.h Slowed): no game move, whose real-ms times would
+    // run short in the slowed time; the fallback hit, if any, instead.
+    if (challenge::Slowed()) {
         const bool made = fallback && MakeHit(*fallback);
-        Log("finisher: no game %s on %llX in the standoff (strike own: Jin keeps his body)%s",
+        Log("finisher: no game %s on %llX in the challenge's slow beat (Jin keeps his body)%s",
             gamemove::ProfileOf(kind).name, static_cast<unsigned long long>(target),
             !fallback ? "" : made ? "; the mod's own hit instead" : "; the mod's own hit FAILED");
         if (made) {
@@ -5259,12 +5131,9 @@ uintptr_t FinishTarget() {
 }
 
 bool Finishing() {
-    // A standoff's strike (Standoff.h) is the game's move too: its animation swings the
-    // blade, which must make no real hit, guard or sheathing, and the body is the game's.
-    return (g_moving.load(std::memory_order_relaxed) &&
-            (!g_moveIsEndSuffering.load(std::memory_order_relaxed) ||
-             g_moveActed.load(std::memory_order_relaxed))) ||
-           standoff::StrikeHasBody();
+    return g_moving.load(std::memory_order_relaxed) &&
+           (!g_moveIsEndSuffering.load(std::memory_order_relaxed) ||
+            g_moveActed.load(std::memory_order_relaxed));
 }
 
 bool MushinStrikeHolds() {
@@ -6067,7 +5936,7 @@ void ParryKickUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
     target.toHim[1] = foeAt[1] - jinAt[1];
     const float forward[2] = {feed.forward[0], feed.forward[1]};
     const bool slowAfterBlade = machine.parry().byMod && blockhit::SlowMotion();
-    const bool busy = !may || mushin::Active() || standoff::OwnRules() ||
+    const bool busy = !may || mushin::Active() || challenge::Slowed() ||
                       g_moving.load(std::memory_order_relaxed) || slowAfterBlade;
     if (fastest.known) {
         bestSwing = std::fmax(bestSwing, fastest.speed);
@@ -7277,10 +7146,6 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         g_ready.load(std::memory_order_relaxed) && !g_failed.load() &&
         !g_moving.load(std::memory_order_relaxed)) {
         DashStrike(jin, ignore, target);
-    }
-    // The standoff's dash chain (StandoffDash.h): its strikes, the pull and the hits.
-    if (g_ready.load(std::memory_order_relaxed) && !g_failed.load()) {
-        ChainDashStep(jin, ignore, dead, now);
     }
     // Mushin's own dash (after bout 220): the pull, and the mod's hit as Jin arrives.
     OwnDashStep(jin, ignore, dead, now);

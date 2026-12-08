@@ -142,7 +142,7 @@
 #include "game/MoveSolveGame.h"
 #include "game/MushinGame.h"
 #include "game/MushinHilt.h"
-#include "game/Standoff.h"
+#include "game/ChallengeGame.h"
 #include "game/StandoffProbe.h"
 #include "game/Recoil.h"
 #include "game/ReinAnchor.h"
@@ -613,12 +613,6 @@ CameraKind KindOf(uintptr_t view, uintptr_t mainView, uint32_t returnRva) {
         if (returnRva != 0 && site.load(std::memory_order_relaxed) == returnRva) {
             return CameraKind::Player;
         }
-    }
-    // standoffs.txt: the standoff's own cameras (its approach, face-off and strike) are kept
-    // in Jin's head too, so it plays in VR, and the floating UI's screen (which opens for a
-    // scripted camera) does not take over (Standoff.h KeepView).
-    if (returnRva != 0 && standoff::KeepView()) {
-        return CameraKind::Player;
     }
     return CameraKind::Scripted;
 }
@@ -2168,19 +2162,13 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             // over its animation either (bout 65: the finisher was turned 41 deg off).
             heldOwn = movesFree ? finisher.control() : 1.0f;
             if (finisher.finishing() != wasFinishing) {
-                // In a standoff under its own rules (`strike own`, 2026-12-06) nothing of the
-                // game's should take his body: tagged, to find where it came from.
-                Log("finisher: %s%s", !finisher.finishing() ? "END"
+                Log("finisher: %s", !finisher.finishing() ? "END"
                                     : pairHolds && arbiter::PairIsOurs()
                                         ? "START, the game has his body (a pair of ours)"
                                     : pairHolds ? "START, the game has his body (the game's own "
                                                   "block or parry of an enemy's attack: its "
                                                   "pair, not ours; its cause in 'combat: body:')"
-                                                : "START, the game has his body",
-                    finisher.finishing() && standoff::OwnRules()
-                        ? " [IN A STANDOFF (strike own), where no game animation should take his "
-                          "body]"
-                        : "");
+                                                : "START, the game has his body");
             }
             heldControl =
                 std::fmin(std::fmin(climb.control(), roll.control()), finisher.control());
@@ -2781,7 +2769,6 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         // taker.
         weapon::L3Claims l3;
         l3.down = xr::LeftStickHeld();
-        l3.standoffKick = standoff::KickTakesL3();
         l3.mushinKick = mushin::KickTakesL3();
         l3.weapon = weapon::kKatanaClass;
         l3.scabbardHeld = last.hold[0];
@@ -2956,20 +2943,16 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                              !in.leftOnHilt && !(in.leftToHilt < leftDistance) &&
                              !g_tantoYield[0].load(std::memory_order_relaxed);
     }
-    // standoffs.txt: in a standoff a pull on the hilt is the draw-cut that lets Y go, and the
-    // game draws for its strike (Standoff.h). From the last image's step. The left thumb
-    // resting on the thumb rest for a beat with the scabbard held, facing enemies who allow it,
-    // starts the game's standoff (ThumbRest); the left stick click (L3) never does, and stays
-    // the draw's thumb push as before. The start does NOT push the hilt up (the owner,
-    // 2026-12-04: "The blade should NOT kick up automatically"): in the standoff's wait the
-    // kick does (L3 or the left stick pushed up, StandoffKick.h), shown as the thumb's push
-    // (NativeDraw's koiguchi) with no draw behind it.
+    // challenge.txt (ChallengeGame.h, which replaced the scripted standoff on 2026-12-08): the
+    // left thumb resting on the thumb rest for a beat with the scabbard held starts a challenge
+    // (ThumbRest); the left stick click (L3) never does, and stays the draw's thumb push as
+    // before. Nothing is frozen and the hilt is not pushed up: the draw stays the player's.
     const bool click = in.thumb && !xr::RightStickHeld();  // both sticks: the jank mark
-    const bool standoffStart = standoff::ThumbRest(
-        last.hold[0], last.state == State::Stored || last.state == State::Sheathed, click);
-    // mushin.txt: Mushin's kick outside standoffs pushes the hilt up the same way (MushinGame.h).
-    in.thumb = in.thumb || standoff::TakeKickPush() || mushin::TakeKickPush();
-    in.standoff = standoff::FreezeDraw() || standoffStart;
+    challenge::ThumbRest(last.hold[0], last.state == State::Stored || last.state == State::Sheathed,
+                         click);
+    // mushin.txt: Mushin's kick pushes the hilt up (MushinGame.h).
+    in.thumb = in.thumb || mushin::TakeKickPush();
+    in.standoff = false;
     // dual_wield.txt (DualWield.h, docs/DUAL-WIELD.md): the katana in the left hand. The hand
     // that holds it plays the hilt's part in NativeDraw (its 1); then the right hand is no
     // scabbard hand (the scabbard stays on the belt). The left hand takes it three ways:
@@ -3201,23 +3184,20 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         stickyWas = out.stickyInsert;
     }
     {
-        standoff::Hands hands;
+        struct {
+            bool known, stored, held, scabbard, click;
+            float stickUp, handSpeed;
+        } hands;
         hands.known = out.state != State::Unknown;
-        hands.tracked = valid[1];
-        std::memcpy(hands.at, hand, sizeof(hands.at));
         hands.stored = out.state == State::Stored || out.state == State::Sheathed;
-        hands.handle = out.hold[1];
         hands.held = out.state == State::Held;
-        hands.pull = out.pull;
         const float* v = speed.velocity();
         // An untracked hand is never still, so it can never be taken as ready.
         hands.handSpeed = valid[1] ? std::hypot(v[0], v[1], v[2]) : 1.0e9f;
         hands.scabbard = out.hold[0];
         hands.click = click;
         hands.stickUp = xr::LeftStickUp();
-        hands.reach = out.reach[1];
-        standoff::Drive(g_mainImageBase, hands);
-        // Mushin (MushinGame.h): the same kick outside a standoff, the focus, the strike.
+        // Mushin (MushinGame.h): the kick, the focus, the strike.
         mushin::Hands mh;
         mh.known = hands.known;
         mh.stored = hands.stored;
@@ -3250,7 +3230,13 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         std::memcpy(f.axis, line + 8, sizeof(f.axis));
         f.dt = in.dt;
         f.riding = HeroRiding() != 0;
+        // The challenge (ChallengeGame.h): every draw from the scabbard is its flash while it runs
+        // (Iai's own gate gives the draw to it then), whatever the hand's speed.
+        if (f.known && f.freed) {
+            challenge::NoteDraw(challenge::Source::Katana, f.side);
+        }
         iai::Drive(g_mainImageBase, f);
+        challenge::Drive(g_mainImageBase);
         // Chi-Homura (ChiHomuraGame.h): the left grip on or near the scabbard, the right on or
         // near the hilt, then a right stick click: the blade's life-stealing fire. This sword
         // is the katana (the katana class); a floating scabbard is measured where it is.
@@ -3414,6 +3400,9 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             out.state == State::Held ? "PICKED UP" : in.giveBack ? "given back" : "by the game",
             distance, realistic ? ", realistic grab" : "");
         if (out.state == State::Held) {
+            // The challenge (ChallengeGame.h): the katana picked up, caught or pulled into the
+            // hand is a flash.
+            challenge::NoteDraw(challenge::Source::Pull, katanaSide);
             float local[3]{};
             // Caught by the left hand: its default place on the hilt (its wrist is not where
             // the right one's would be).
@@ -3659,8 +3648,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     if (out.pushed) {
         Log("draw: L3 pushes the hilt up %.0f cm (%s, %.1f cm out now%s; the game is not asked to "
             "draw)",
-            out.lift, kNames[static_cast<int>(out.state)], out.travel,
-            in.standoff ? ", a standoff: it stays up" : ", while the click is held");
+            out.lift, kNames[static_cast<int>(out.state)], out.travel, ", while the click is held");
     } else if (liftWas && !(out.lift > 0.0f)) {
         Log("draw: the thumb's push ends (%s, %.1f cm out): %s", kNames[static_cast<int>(out.state)],
             out.travel,
@@ -6513,6 +6501,10 @@ bool ForeignPull(int side, bool pressed, const weapon::PullItem* own, int count,
         held == weapon::Grip::Reverse ? "reverse" : "forward", weapon::GripWhyName(why), along);
     if (foreignweapon::AskTake(side, l, distance[won], held, sw)) {
         lastGrip = held;
+        // The challenge (ChallengeGame.h): an enemy's weapon taken (or pulled) is a flash.
+        challenge::NoteDraw(distance[won] <= f.def.meetReach ? challenge::Source::Foreign
+                                                             : challenge::Source::Pull,
+                            side);
     }
     return true;
 }
@@ -7525,6 +7517,9 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             blade = tanto::Draw();  // nothing to show where it fell: back in its sheath
         }
     } else if (out.event == Event::PickedUp) {
+        // The challenge (ChallengeGame.h): a tanto picked up or pulled into the hand is a flash.
+        challenge::NoteDraw(challenge::Source::Pull,
+                            g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed));
         std::memcpy(pickFrom, fallen.place(), sizeof(pickFrom));
         catchGlide = glideCatch;
         catchTime = 0.0f;
@@ -7642,11 +7637,14 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         case Event::Freed:
             Log("tanto: FREE, in the hand (%.0f cm out of %.0f)", out.travel, length);
             xr::TickPulse(0.7f);
+            challenge::NoteDraw(challenge::Source::Tanto,
+                                g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed));
             break;
         case Event::Snatched:
             Log("tanto: SNATCHED from its sheath into the %s hand, beside the katana",
                 dualwield::SideName(side));
             xr::TickPulse(0.6f);
+            challenge::NoteDraw(challenge::Source::Tanto, side);
             break;
         case Event::Inserting: Log("tanto: its tip in the mouth: going into its sheath"); break;
         case Event::Sheathed:
@@ -11153,7 +11151,7 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         wipeIn.pinch = xr::TriggerHeld(0);
         wipeIn.dt = dt;
         wipeIn.allowed = wipeConfig.on && held && bladeRead && !hold.hold() &&
-                         !(late.rein > 0.0f) && !HeroInFinisher() && !standoff::FreezeDraw() &&
+                         !(late.rein > 0.0f) && !HeroInFinisher() &&
                          !realhit::JinIsDead() && HeroRiding() == 0 && !xr::BowGripHeld() &&
                          !xr::GadgetHasGrip(0);
         if (bladeRead) {
@@ -12540,26 +12538,11 @@ void PlaceEyeAnchor(eyeanchor::Resolver& resolver, eyeanchor::CrouchGate& crouch
     if (g_climbing.load(std::memory_order_relaxed) && riding == 0) {
         list[count++] = Proposal::Make(Mode::Climbing, offset);
     }
-    // Settled in a standoff (Standoff.h Settled, bout 227): no more corrections, so the
-    // anchor is held (its spring at kStandoffHold) and the auto-centre stays off below.
-    const bool standoffSettled = standoff::Settled();
-    if (standoff::Running()) {
-        Proposal held = Proposal::Make(Mode::Standoff, offset);
-        if (standoffSettled) {
-            constexpr float kStandoffHold = 30.0f;  // s: as good as still
-            held.horizontal = kStandoffHold;
-            held.vertical = kStandoffHold;
-        }
-        list[count++] = held;
-    }
     if (inMove && g_moveView.load(std::memory_order_relaxed)) {
         list[count++] = Proposal::Make(Mode::Move, offset);
     }
     eyeanchor::Result result =
         resolver.Update(list, count, liveRoot, dt, eye, g_rideTime.load(std::memory_order_relaxed));
-    if (standoffSettled && result.winner == Mode::Standoff) {
-        result.centre = false;  // settled: no auto-centre (the summary's count says so too)
-    }
     g_anchorCentre.store(!result.valid || result.centre, std::memory_order_relaxed);
     if (riding == 1 && result.valid) {
         const float moved = std::fabs(eye[2] - result.target[2]);
@@ -18036,6 +18019,8 @@ void OnSetPose(SafetyHookContext& ctx) {
     // counter-attack (Fortress.h), on the game's thread.
     fortress::NoteImage(kind == CameraKind::Player,
                         kind == CameraKind::Scripted && site == kMenuReturn);
+    // challenge.txt: a challenge's alert (the encounters' alarm), on the game's thread.
+    challenge::GameThreadStep();
     // systemic_dump.txt (dev, Big Crunch 0.2): the read-only dumps, on the game's thread.
     systemicdump::NoteImage(kind == CameraKind::Player,
                             kind == CameraKind::Scripted && site == kMenuReturn);
@@ -18269,10 +18254,6 @@ void OnSetPose(SafetyHookContext& ctx) {
             facing = viewHeading.Update(heading, xr::SmoothTurning(), front);
             if (const float snap = xr::TakeSnapTurn(); snap != 0.0f) {
                 facing = viewHeading.Turn(snap);
-            }
-            // A standoff's walk-up turns the view to its opponent (Standoff.h TakeViewTurn).
-            if (const float turn = standoff::TakeViewTurn(); turn != 0.0f) {
-                facing = viewHeading.Turn(turn);
             }
             // Jin was moved toward the player, and the camera hangs on him. The room's
             // centre moves as far, so the view stays where it is.
@@ -21786,10 +21767,11 @@ void ControlThread() {
                                                               : "off");
             }
         }
-        // standoffs.txt: standoffs in VR (Standoff.h). Its words ("phases 2 3", "screen",
-        // "any") may be on any line, so the whole small file is read.
+        // challenge.txt: the challenge (ChallengeGame.h, docs/CHALLENGE.md), which replaced the
+        // scripted standoff (standoffs.txt, retired 2026-12-08: no longer read). Its words may be
+        // on any line, so the whole small file is read.
         {
-            std::ifstream file(g_dir + L"standoffs.txt");
+            std::ifstream file(g_dir + L"challenge.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -21798,7 +21780,15 @@ void ControlThread() {
                     text.resize(4096);
                 }
             }
-            standoff::SetVr(exists, text);
+            challenge::SetSettings(exists, text);
+            // standoffs.txt is retired: said once if it is there, and never read.
+            static bool retiredSaid = false;
+            if (!retiredSaid && GetFileAttributesW((g_dir + L"standoffs.txt").c_str()) !=
+                                    INVALID_FILE_ATTRIBUTES) {
+                retiredSaid = true;
+                Log("challenge: standoffs.txt is retired and ignored (2026-12-08: no scripted "
+                    "standoff; challenge.txt starts the challenge)");
+            }
         }
         // mushin.txt: Mushin, the focus (MushinGame.h, docs/MUSHIN.md); its words on any line.
         {
@@ -21937,16 +21927,16 @@ void ControlThread() {
         // a continue or a load past it never sees that, so Mushin is open from the start.
         {
             static bool locked = false, unlockedForGood = false;
-            if (!unlockedForGood && standoff::EverStarted()) {
+            if (!unlockedForGood && challenge::EverStarted()) {
                 unlockedForGood = true;
                 if (locked) {
                     locked = false;
-                    Log("Mushin: UNLOCKED by the first standoff");
+                    Log("Mushin: UNLOCKED by the first challenge");
                 }
             }
             if (!unlockedForGood && !locked && enemies::HordeBigBattle()) {
                 locked = true;
-                Log("Mushin: locked (a new game: the intro battle) until Jin's first standoff");
+                Log("Mushin: locked (a new game: the intro battle) until Jin's first challenge");
             }
             // The owner, bout 208: Mushin must be there to rely on; the new-game lock is off.
             mushin::SetUnlocked(true);

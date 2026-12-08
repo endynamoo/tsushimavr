@@ -1,5 +1,8 @@
 # Standoffs in VR: plan
 
+> **Retired 2026-12-08.** The scripted standoff was ripped out after bout 232 and replaced by
+> the challenge: [CHALLENGE.md](CHALLENGE.md). `standoffs.txt` is no longer read. This page is history.
+
 2026-12-02. Alpha item. Step 1 (the probe) is built, not run. Static reading and static disassembly only: nothing
 here was run in the game. Marks: **[static]** read in the exe, **[guess]** inferred, not
 seen live. Offsets are from the image base (the port to build 1110.1020 updated them).

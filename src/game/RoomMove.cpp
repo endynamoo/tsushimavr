@@ -18,7 +18,7 @@
 #include "game/MushinLayers.h"
 #include "game/MoveSolveGame.h"
 #include "game/RoomFollow.h"
-#include "game/StandoffDash.h"
+#include "game/OwnDash.h"
 
 namespace tsv::roommove {
 namespace {
@@ -50,7 +50,7 @@ std::atomic<ULONGLONG> g_stickTick{0};
 std::atomic<bool> g_free{false};
 std::atomic<bool> g_onFoot{false};  // not riding or climbing (Mushin's travel, SetOnFoot)
 std::atomic<uintptr_t> g_foe{0};          // in a finisher, the enemy
-std::atomic<uintptr_t> g_dash{0};         // the standoff's dash chain: Jin to him, fast
+std::atomic<uintptr_t> g_dash{0};         // the mod's own dash (Mushin's, Kage-Kubi's): Jin to him, fast
 std::atomic<ULONGLONG> g_foeSeenTick{0};  // the enemy goes through this hook too
 std::atomic<float> g_foeAdd[2] = {};      // his share of the pull, for his next turn
 std::atomic<uintptr_t> g_fighter{0};      // the last enemy who attacked or was hit
@@ -643,11 +643,11 @@ void OnCopy(SafetyHookContext& ctx) {
         g_foeAdd[0].store(foeMove[0], std::memory_order_relaxed);
         g_foeAdd[1].store(foeMove[1], std::memory_order_relaxed);
     }
-    // The standoff's dash chain (StandoffDash.h DashPull): Jin alone, to him, fast.
+    // The mod's own dash (OwnDash.h DashPull): Jin alone, to him, fast.
     float dashPlace[2];
     if (!foe && dash && ReadPlace(dash, dashPlace)) {
         float jinMove[2];
-        standoff::DashPull(now, dashPlace, dt, jinMove);
+        owndash::DashPull(now, dashPlace, dt, jinMove);
         add[0] += jinMove[0];
         add[1] += jinMove[1];
         pullMoved[0] += jinMove[0];

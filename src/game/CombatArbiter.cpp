@@ -10,7 +10,6 @@
 #include "game/MushinGame.h"
 #include "game/RealHit.h"
 #include "game/RoomMove.h"
-#include "game/Standoff.h"
 #include "game/TorsoGadgets.h"
 #include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
@@ -199,9 +198,7 @@ void Update() {
                           pressed ? static_cast<long long>(now - pressed) : -1LL,
                           mushin::Active() ? "; IN MUSHIN'S FOCUS, where no game animation "
                                              "should take his body"
-                          : standoff::OwnRules() ? "; IN A STANDOFF (strike own), where no game "
-                                                   "animation should take his body"
-                                                 : "");
+                                           : "");
         }
         Log("combat: body: %s (%d %s) holds Jin: %s for at most %llu ms%s",
             g_followedOurs ? "a pair of ours" : "the game's own pair (an enemy's attack at him)",

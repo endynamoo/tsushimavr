@@ -619,4 +619,51 @@ void ReadSwitch(const std::wstring& dir) {
     for (const std::string& l : lines) Log("%s", l.c_str());
 }
 
+AlarmResult RaiseAlarmFor(const uintptr_t* people, int n) {
+    AlarmResult r;
+    CheckCode();
+    if (g_readOk.load(std::memory_order_relaxed) != 1 || g_writeOk.load(std::memory_order_relaxed) != 1) {
+        r.why = "the encounters' code is not as expected (another game build?)";
+        return r;
+    }
+    r.ready = true;
+    std::set<uintptr_t> wanted(people, people + (n > 0 ? n : 0));
+    std::set<uintptr_t> found, raised;
+    for (uint32_t id : {kEncounter, kDefendEncounter}) {
+        for (uintptr_t enc : Objects(id)) {
+            const int32_t alarm = Get<int32_t>(enc + kEncAlarm, -100);
+            const uintptr_t list = Get<uintptr_t>(enc + kEncRosters, 0);
+            const int32_t count = Get<int32_t>(enc + kEncRosterCount, -1);
+            if (alarm < 0 || alarm > 3 || count < 0 || count > kMostRosters || (count > 0 && !HeapLike(list))) {
+                continue;
+            }
+            bool holds = false;
+            for (int i = 0; i < count && !holds; ++i) {
+                const uintptr_t roster = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+                if (!HeapLike(roster) || Get<uintptr_t>(roster, 0) != Base() + kRosterVtable) continue;
+                const uintptr_t members = Get<uintptr_t>(roster + kMembers, 0);
+                const int total = std::min<int>(Get<int32_t>(roster + kMemberCount, 0), kMostMembers);
+                for (int k = 0; HeapLike(members) && k < total; ++k) {
+                    const uintptr_t member = Get<uintptr_t>(members + static_cast<uintptr_t>(k) * 8, 0);
+                    const uintptr_t who = HeapLike(member) ? Get<uintptr_t>(member + kMemberPerson, 0) : 0;
+                    if (who && wanted.count(who)) {
+                        found.insert(who);
+                        holds = true;
+                    }
+                }
+            }
+            if (!holds || raised.count(enc)) continue;
+            if (Alarmed(alarm)) {
+                ++r.already;
+                raised.insert(enc);
+            } else if (CallSetAlarm(enc, 2)) {
+                ++r.raised;
+                raised.insert(enc);
+            }
+        }
+    }
+    r.found = static_cast<int>(found.size());
+    return r;
+}
+
 }  // namespace tsv::fortress

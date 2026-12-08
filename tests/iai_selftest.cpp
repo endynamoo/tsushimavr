@@ -217,7 +217,7 @@ void TestGate() {
     in.mushin = true;
     Check("gate: inside Mushin it is Mushin's draw-cut", c.Check(in, s) == Gate::Mushin);
     in.standoff = true;
-    Check("gate: the standoff comes first", c.Check(in, s) == Gate::Standoff);
+    Check("gate: a challenge comes first (its own flash)", c.Check(in, s) == Gate::Standoff);
     in = GateInput{};
     in.now = 10000;
     in.dead = true;

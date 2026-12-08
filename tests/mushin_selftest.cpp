@@ -10,7 +10,7 @@
 #include <cstring>
 
 #include "game/Mushin.h"
-#include "game/StandoffKick.h"
+#include "game/OwnDash.h"
 
 using namespace tsv::mushin;
 
@@ -87,27 +87,31 @@ void TestKickEdge() {
     Check("kick: both at once: one kick, L3's", k.kicked && !k.byStick);
 }
 
-// The standoff's kick uses the same edge (one code path).
-void TestStandoffShares() {
-    using namespace tsv::standoff;
-    Check("shared: the standoff's thresholds are Mushin's",
-          tsv::standoff::kKickStick == tsv::mushin::kKickStick &&
-              tsv::standoff::kKickRearm == tsv::mushin::kKickRearm);
-    Kick kick;
-    KickInput in;
-    in.running = true;
-    in.waiting = true;
-    in.scabbard = true;
-    in.now = 1000;
-    in.stickUp = 0.9f;
-    Check("shared: a stick already up in a standoff is no kick", !kick.Update(in).kicked);
-    in.now = 1010;
-    in.stickUp = 0.0f;
-    kick.Update(in);
-    in.now = 1020;
-    in.stickUp = 0.8f;
-    const KickOutput out = kick.Update(in);
-    Check("shared: then a push up is the standoff's kick, slowing time (only with kStickKick; the kick is L3)", (out.kicked && out.byStick && out.slowOn && out.scale < 1.0f) == tsv::mushin::kStickKick);
+// The own dash's pull (OwnDash.h DashPull; it was the standoff chain's, tested with it until the
+// chain was retired on 2026-12-08).
+void TestDashPull() {
+    using namespace tsv::owndash;
+    float jin[2] = {0.0f, 0.0f};
+    const float foe[2] = {800.0f, 0.0f};
+    float t = 0.0f;
+    float out[2];
+    int frames = 0;
+    while (frames < 200) {
+        DashPull(jin, foe, 1.0f / 90.0f, out);
+        jin[0] += out[0];
+        jin[1] += out[1];
+        t += 1.0f / 90.0f;
+        ++frames;
+        if (foe[0] - jin[0] <= kArrive) {
+            break;
+        }
+    }
+    Check("dash pull: 8 m to arrival in 0.3 to 0.5 s real", t >= 0.3f && t <= 0.5f && out[1] == 0.0f);
+    float near[2] = {foe[0] - 100.0f, 0.0f};
+    DashPull(near, foe, 0.011f, out);
+    Check("dash pull: no closer than contact", out[0] == 0.0f && out[1] == 0.0f);
+    DashPull(jin, foe, 0.5f, out);
+    Check("dash pull: a long frame (a hitch) moves nothing", out[0] == 0.0f);
 }
 
 FocusInput Ready(uint64_t now) {
@@ -758,7 +762,7 @@ int main() {
     TestName();
     TestSettings();
     TestKickEdge();
-    TestStandoffShares();
+    TestDashPull();
     TestTrigger();
     TestLifetime();
     TestDrawCut();

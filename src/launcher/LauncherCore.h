@@ -349,6 +349,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // "game" in it keeps the katana in the grass (docs/MAIN-MENU.md).
         L"title_background.txt",
         L"boot_menu.txt",  // retired 2026-12-07: ignored (the mod logs it), no pause menu after the load
+        L"standoffs.txt",  // retired 2026-12-08: ignored (the mod logs it); challenge.txt replaced it
         // Legends' real menu scene behind the title (off with no file): probe logs the warps,
         // legends warps the title to the island with Legends' menu mission, mission adds that
         // mission to the title's world (docs/MAIN-MENU.md).
@@ -444,10 +445,10 @@ inline const std::vector<Setting>& Settings() {
         // The owner (2026-12-06): the quiver where the grip takes arrows, its arrows the count.
         // On by default (every gameplay feature ships on); not headset-tested yet.
         {Tab::Combat, L"quiver_mesh.txt", Kind::On, L"Jin's quiver sits where the right grip takes arrows, and shows as many arrows as he has (none left: none taken)", 0, {}, {}, {}, Rule::None, false, true},
-        // On by default (the owner's rule of 2026-12-03: every gameplay feature ships on); not
-        // headset-tested yet (docs/STANDOFF-STATUS.md).
-        {Tab::Combat, L"standoffs.txt", Kind::On, L"Standoffs in VR: hold the scabbard with the thumb on the thumb rest to start one, a real draw-cut strikes, then swing through the chain", 0, {}, {}, {}, Rule::None, false, true,
-         "any"},  // the game decides: the mod's roster misses unaware enemies (bout 149)
+        // The challenge (docs/CHALLENGE.md), which replaced the scripted standoff (standoffs.txt,
+        // retired 2026-12-08, owner bout 232). On by default (the owner's rule of 2026-12-03:
+        // every gameplay feature ships on); not headset-tested yet.
+        {Tab::Combat, L"challenge.txt", Kind::On, L"Challenge: thumb on the thumb rest with the scabbard held sends the enemies in front at Jin; then any draw or pull is an Iai Flash, each cut that lands slows time, and the cuts chain", 0, {}, {}, {}, Rule::None, false, true},
         // Mushin, Jin's first ability (the owner, 2026-12-04; docs/MUSHIN.md). On by default
         // (every gameplay feature ships on); not headset-tested yet.
         {Tab::Combat, L"mushin.txt", Kind::On, L"Mushin: hand on the scabbard, push the hilt up with the left stick: a few seconds of focus, the world slowed", 0, {}, {}, {}, Rule::None, false, true},

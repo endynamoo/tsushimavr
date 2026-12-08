@@ -17,7 +17,7 @@
 #include "game/KageKubiGame.h"
 #include "game/MushinGame.h"
 #include "game/RealHit.h"
-#include "game/Standoff.h"
+#include "game/ChallengeGame.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::iai {
@@ -194,7 +194,7 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
     GateInput g;
     g.now = now;
     g.mushin = mushin::Active();
-    g.standoff = standoff::Running() || standoff::DashChainOn() || standoff::GhostOn();
+    g.standoff = challenge::Active();
     g.dead = realhit::JinIsDead() || realhit::JinIsDowned();
     g.scene = clockslot::CutsceneNow(now) || clockslot::MenuNow(now);
     g.riding = feed.riding;
@@ -305,7 +305,19 @@ bool TakeStrike(Strike* out) {
     return true;
 }
 
-void StrikeOver(uint64_t at, Route route, bool landed, bool killed) {
+void SendChallengeStrike(const Strike& strike) {
+    std::lock_guard lock(g_lock);
+    g_strike = strike;
+    g_strike.challenge = true;
+    g_strikeWaiting = true;
+}
+
+void StrikeOver(const Strike& strike, Route route, bool landed, bool killed) {
+    if (strike.challenge) {
+        challenge::CutOver(strike.target, landed, killed);
+        return;
+    }
+    const uint64_t at = strike.at;
     bool refunded = false;
     if (!KeepsCooldown(route)) {
         std::lock_guard lock(g_lock);

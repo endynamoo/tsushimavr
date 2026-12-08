@@ -44,8 +44,9 @@
 //   The speed is 300 by default (over every casual draw, under every meant one) and the reach
 //   2.5 m; the cooldown stays.
 //
-// Inside Mushin or a standoff it is nothing of its own: the draw is their draw-cut, and the log
-// says so.
+// Inside Mushin it is nothing of its own: the draw is its draw-cut, and the log says so. In a
+// challenge (Challenge.h, which replaced the scripted standoff on 2026-12-08) every draw or pull
+// is the challenge's flash, whatever its speed: the challenge sends this same own cut itself.
 namespace tsv::iai {
 
 inline constexpr const char* kName = "Iai";
@@ -428,7 +429,7 @@ private:
 enum class Gate : uint8_t {
     Strike,    // its own
     Mushin,    // the draw is Mushin's draw-cut
-    Standoff,  // the draw is the standoff's draw-cut
+    Standoff,  // in a challenge: the draw is the challenge's flash (Challenge.h)
     Off,
     Dead,
     Scene,     // a cutscene or a menu
@@ -443,7 +444,7 @@ inline const char* GateName(Gate g) {
     switch (g) {
         case Gate::Strike: return "it strikes";
         case Gate::Mushin: return "inside Mushin: it is Mushin's draw-cut (its dash, its damage)";
-        case Gate::Standoff: return "in a standoff: it is the standoff's draw-cut";
+        case Gate::Standoff: return "in a challenge: the draw is the challenge's own flash";
         case Gate::Off: return "iai.txt says off";
         case Gate::Dead: return "Jin is dead or down";
         case Gate::Scene: return "a cutscene or a menu";
@@ -461,7 +462,7 @@ inline const char* GateName(Gate g) {
 struct GateInput {
     uint64_t now = 0;
     bool mushin = false;
-    bool standoff = false;
+    bool standoff = false;  // a challenge runs (Challenge.h)
     bool dead = false;
     bool scene = false;
     bool riding = false;
