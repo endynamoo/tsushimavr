@@ -675,6 +675,10 @@ throwing or drinking them: [TORSO-GADGETS.md](TORSO-GADGETS.md).
 - **Telegraph contract**: every reactable attack has ≥ 600 ms windup, a distinct guard
   pose, a blade-line the player can see, and an audio cue. Unblockable attacks are
   marked by a red glint + unique sound, never by an unreadable instant hit.
+- **2026-12-08: the glints are refused at the source** (`no_glints.txt`, on without it: the
+  weapons' windup effects never fire, in and out of fights), and an attack aimed at Jin buzzes
+  both hands instead (`attack_tell.txt`: two pulses red, one blue). docs/GAME-SOUND.md, "The
+  glints at the source".
 - **No glints and no warning sounds in VR, by design (the owner's call, 2026-12-04).**
   After a fight: "Good instinct on removing the glints ... It's a good move and I want to
   keep it", and "also remove the sound cues that come with the red hits". In VR the enemy's

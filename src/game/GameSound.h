@@ -36,6 +36,10 @@ void Tick();
 // no sound). Needs the PostEvent hooks (on whenever the block list or its defaults are).
 void QuietFor(unsigned ms);
 uint32_t QuietDropped();
+// An enemy's windup (the glint's moment) fired at Jin (NoGlintsGame.cpp), any thread. With
+// sound_probe.txt, every call within half a second of it is reported, as at a slow-mo drop:
+// the attack warnings' events are among them (unless no_glints.txt already stopped them).
+void MarkGlint();
 
 // The focus starts (the hand on the scabbard, the hilt pushed up, the world slowed). Any
 // thread. A second start while it lasts does nothing.

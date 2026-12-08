@@ -59,6 +59,7 @@ add_library(tsushimavr SHARED
     src/game/MushinStormGame.cpp
     src/game/SunshineGame.cpp
     src/game/InfiniteResolveGame.cpp
+    src/game/NoGlintsGame.cpp
     src/game/KageKubiGame.cpp
     src/game/IaiGame.cpp
     src/game/ChiHomuraGame.cpp
@@ -1467,6 +1468,18 @@ add_executable(infinite_arrows_selftest tests/infinite_arrows_selftest.cpp)
 target_include_directories(infinite_arrows_selftest PRIVATE src)
 target_compile_options(infinite_arrows_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(infinite_arrows_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for no_glints.txt and attack_tell.txt (NoGlints.h): the switches, the
+# refused fire, the red/blue choice and the tell's patterns. Run:
+#   build\bin\no_glints_selftest.exe
+add_executable(no_glints_selftest tests/no_glints_selftest.cpp)
+target_include_directories(no_glints_selftest PRIVATE src)
+target_compile_options(no_glints_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(no_glints_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

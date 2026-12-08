@@ -25,6 +25,10 @@ Every pulse has one. `haptics::Shape` says whether it is felt, and how strongly.
 | Impact | blocks and clashes, arrows swatted, hits landed; damage taken | times `impact`; damage taken times `damage` |
 | Telegraph | anything that warns of an attack (the standoff's attack and step buzzes) | **never** |
 
+The one exception (2026-12-08, attack_tell.txt, on without it): since the glints are gone, an
+enemy's windup aimed at Jin buzzes both hands (two pulses red, one blue), as an Interaction
+cue. docs/GAME-SOUND.md, "The glints at the source".
+
 Over 1, a gain also lengthens the pulse (an amplitude cannot pass 1). The only raw pulse left
 is the "wake" buzz the XR thread sends while a controller is not tracked.
 

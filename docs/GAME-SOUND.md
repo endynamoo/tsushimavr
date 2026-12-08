@@ -283,7 +283,42 @@ If the red warning is not a distinct event (a switch on a shared "glint" event, 
 the attack's own swing), the probe shows a `switch` line at that moment instead, and the block
 list would mute the whole event; the next step would then be a switch filter.
 
-### The glints themselves (the picture)
+### The glints at the source (no_glints.txt, attack_tell.txt; 2026-12-08)
+
+The owner, 2026-12-08: "Remove all blue and red glints from the game and all sound effects to
+let you know an unblockable is coming." [static, build v1053.9.1110.1020; NoGlints.h has the
+details]
+
+- **What makes a glint:** each weapon (gadget) carries a `CGadget::CWindupEffects` at gadget
+  `+0x7A0` (the tag string at `+0x1209810`). The game's script arms it per attack (native
+  `+0xCEA360` -> `+0x87D540(windup, id, effect)`: `+0x38` a scripted thing, `+0x40` a particle
+  effect). Each frame `+0x87D790` compares the attacker's predicted impact (`+0xB20D00`) with
+  the difficulty's lead (floats at `+0x1209830`: 1.0, 0.8, 0.6, 0.5 s) and fires it:
+  `+0x87D2A0(windup, 1, &lead)` plays the particle effect on the weapon (`+0x5B4600` at
+  `+0x87D46A`) and starts the scripted thing (type 0x102; its variable `0xF78B43FC48` = the
+  lead). State -1 stops both. Nothing in combat reads it: blocks, parries and outcomes come
+  from the attack's ability (`+0x87AA70`, `+0x86F0F0`).
+- **The fix:** a mid hook at `+0x87D2A0`'s entry turns state 1 into -1: the windup stops as if
+  the attack had ended, so neither the flash nor its scripted thing starts, on every weapon,
+  in and out of fights. `no_glints.txt` with `off` shows them again (no file: refused).
+- **The warning sound:** most likely played by that scripted thing (the exe posts no glint
+  event by ID; the thing is data). If so, it is gone with the glint. Not confirmed: with
+  `sound_probe.txt`, each glint aimed at Jin now opens a probe window
+  (`soundprobe: ===== A GLINT AT JIN ...`), the calls within 0.5 s of it. With
+  `no_glints.txt` saying `off`, the window names the warning's event (the one there at every
+  glint and not at plain attacks); put it in `kDefaultBlocked` if it still plays with the
+  glints refused.
+- **The tell (attack_tell.txt, on without it):** at the same moment, when the attacker's target
+  (his comp `+0x510`) is Jin, both controllers buzz: two strong pulses for red, one short for
+  blue. Red is the game's own "can Jin block it" (`+0x87AA70(gadget, key, Jin)`) = -1. Not
+  yet confirmed in the headset that blue attacks answer 0 or 1 (if they answer -1, every tell
+  is two pulses: name the blue effect from the log, `blue 0x<effect>` in attack_tell.txt).
+  Each windup logs one line: `glint: someone ... winds up at JIN: effect ..., thing ...,
+  lead ... s; can Jin block it: N -> red|blue; REFUSED|shown; tell: ...`. `off` turns it off.
+  It is the one exception to the haptics' "no telegraphs" rule (docs/HAPTICS.md), by the
+  owner's report of a death to an Oni Brute's swing with no warning.
+
+### The glints themselves (the picture, before 2026-12-08)
 
 - **Not in the eyes in play** [log, high]: with the floating UI, the eyes get the game's image
   from before its UI pass whenever the view is the head's and the frame has a pair. In bout
