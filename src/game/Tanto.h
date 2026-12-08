@@ -369,7 +369,8 @@ inline float TipOf(float boxHigh) {
 // behaviour if it's lost"), and a right grip near its handle takes it again; with `nodrop` it
 // goes back to its sheath by itself instead. Riding, it goes back; on Jin's death it falls.
 enum class State { Stored, Sliding, Held, Inserting, Returning, Dropped };
-enum class Event { None, Took, Freed, Inserting, Sheathed, PutBack, Home, ByGame, Dropped, PickedUp };
+enum class Event { None, Took, Freed, Inserting, Sheathed, PutBack, Home, ByGame, Dropped, PickedUp,
+                   Snatched };
 
 // The joint the tanto hangs on, chosen once: in its sheath it has none, and the image it
 // leaves (TAKEN) it gets `attach`, or `spare` if the katana is on that joint then. It keeps
@@ -585,6 +586,25 @@ inline constexpr float kArmTime = 0.7f;    // s: NativeDraw.h kArmMs
 inline constexpr float kMouthHeld = 12.0f;   // cm from the mouth's line
 inline constexpr float kMouthHeldDepth = 8.0f;  // cm before or inside the mouth
 
+// How far a hand has drawn it out (cm), from its wrist's move `d` since the take (the sheath's
+// frame: out of the mouth is -Z). The right hand's draw counts only what runs along the
+// sheath's line, as always. A LOOSE draw (the left hand, across the body: bout 230, 11:58, it
+// was taken twice and let go 0.4 and 0.7 s later, never out) counts the wrist's whole move,
+// as long as it goes out of the mouth within kLooseCone of the sheath's line: a left hand at
+// the front right pulls out and away to its own side, never straight along the sheath.
+inline constexpr float kLooseCos = 0.34f;  // cos 70 degrees
+inline float DrawTravel(const float d[3], bool loose) {
+    if (!std::isfinite(d[0]) || !std::isfinite(d[1]) || !std::isfinite(d[2])) {
+        return 0.0f;
+    }
+    const float along = -d[2];
+    if (!(along > 0.0f)) {
+        return 0.0f;
+    }
+    const float all = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    return loose && along >= kLooseCos * all ? all : along;
+}
+
 class Draw {
 public:
     // Places are in the sheath's frame (where the tanto rests, its +Z to the tip).
@@ -594,7 +614,11 @@ public:
         bool grip = false;      // the right grip (the tanto's press: see Choose)
         bool take = false;      // that grip went down with the tanto picked
         bool handValid = false;
-        float hand[3] = {};     // the player's right wrist
+        float hand[3] = {};     // the player's wrist (of the hand that takes it)
+        bool loose = false;     // the left hand draws it: DrawTravel's loose draw
+        // Snatched out of its sheath into a hand that holds the katana (DualWield.h, the pinch):
+        // no slide (that hand cannot ride its handle out), it turns into the hand from its line.
+        bool snatch = false;
         bool bladeKnown = false;
         float tip[3] = {};      // the tanto in the hand: its tip
         float along[3] = {};    // and its +Z, a unit vector
@@ -644,9 +668,22 @@ public:
         }
         switch (state_) {
             case State::Stored:
+                if (in.snatch && in.grip) {
+                    state_ = State::Held;
+                    travel_ = length + kOutPast;
+                    turn_ = 0.0f;
+                    turnTime_ = kTurnTime;
+                    armed_ = false;
+                    heldFor_ = 0.0f;
+                    out.event = Event::Snatched;
+                    break;
+                }
                 if (in.take && in.grip && in.handValid) {
                     state_ = State::Sliding;
                     start_ = in.hand[2];
+                    for (int k = 0; k < 3; ++k) {
+                        startAt_[k] = in.hand[k];
+                    }
                     travel_ = 0.0f;
                     out.event = Event::Took;
                 }
@@ -655,7 +692,9 @@ public:
                 if (!in.grip) {
                     Back(&out);
                 } else if (in.handValid) {
-                    travel_ = std::fmax(0.0f, start_ - in.hand[2]);
+                    const float moved[3] = {in.hand[0] - startAt_[0], in.hand[1] - startAt_[1],
+                                            in.hand[2] - startAt_[2]};
+                    travel_ = DrawTravel(moved, in.loose);
                     if (travel_ >= kFree * length) {
                         state_ = State::Held;
                         turn_ = 0.0f;
@@ -807,6 +846,7 @@ private:
 
     State state_ = State::Stored;
     float start_ = 0.0f;
+    float startAt_[3] = {};  // the wrist at the take (DrawTravel)
     float travel_ = 0.0f;
     float turn_ = 0.0f;
     float turnTime_ = kTurnTime;  // s into the hand: longer from the ground (its pull)

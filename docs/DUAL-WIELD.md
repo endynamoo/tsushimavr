@@ -141,6 +141,24 @@ as before. `notoss` turns catching off.
   game move has Jin's body and both blades. Its swings are numbered from 1,000,000 up, so they
   are never taken for the first track's.
 
+### Two blades in one hand: the pinch
+
+The owner, bout 230 (one right press drew the katana and force pulled the tanto into the same
+hand): a feature, made deliberate (DualWield.h, the pinch;
+captures/TWO-BLADES-ONE-HAND-RESEARCH-2026-12-08.md).
+
+- One press takes one blade: a press that took the katana into a hand takes nothing else into
+  that hand ("tanto: NOT taken: the same right press took the katana").
+- With the katana in a hand and its grip down, that hand's TRIGGER takes the tanto into the
+  same fist: from its sheath (its handle within tanto.txt `reach`; snatched straight out), or
+  from the ground or the air (within 45 cm, or pointed at up to 2 m). "tanto: PINCHED".
+- It lies beside the katana's handle, under the fingers, in the OTHER grip from the katana's
+  (one blade up, one down). The katana stays the first blade; the tanto is the second (its own
+  swings, cuts and guard).
+- Let the trigger go: the tanto falls (or is thrown). Let the grip go: both go. The other
+  hand's grip at its handle takes it over. RT is kept from the game while it is pinched.
+- `nopinch` in dual_wield.txt: no pinch.
+
 ### What renders where
 
 - The katana is on joint 637 whenever the game has it drawn (as before); the mod writes 637

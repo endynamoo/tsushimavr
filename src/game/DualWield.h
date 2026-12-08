@@ -69,6 +69,8 @@ namespace tsv::dualwield {
 //                     from the one it left the hand in (0 to 50; 4; 0 never). The owner, bout 230:
 //                     "When people throw it up and they twist their hands and they try to grab
 //                     it, just automatically assume they're just trying to reverse their grip."
+//   nopinch           no second blade pinched in a hand that holds one (Pinch below); one
+//                     press still takes one blade
 //   left_roll <deg>   turns a blade in the LEFT hand about its own handle (-180 to 180; 90).
 //                     The left hand's frame is the game's two-hand left grip, which sits about a
 //                     quarter turn from the right hand's solo grip (owner, bout 230, 2026-12-08:
@@ -89,6 +91,7 @@ struct Config {
     float catchTime = 1.5f;    // s
     float leftRoll = 90.0f;    // degrees, about the handle (GripFrame's +Z)
     float flipSpin = 4.0f;     // rad/s: a toss spun this hard is caught in the other grip
+    bool pinch = true;         // a second blade pinched in the hand that holds the first
 };
 
 
@@ -148,6 +151,8 @@ inline Config Parse(bool exists, const std::string& text) {
             c.left = false;
         } else if (w == "notoss") {
             c.toss = false;
+        } else if (w == "nopinch") {
+            c.pinch = false;
         } else if (w == "grip_axis") {
             number(i + 1, 0.0f, 1.0f, &c.gripAxis);
         } else if (w == "pass") {
@@ -178,9 +183,10 @@ inline void Describe(const Config& c, char* out, size_t size) {
     } else {
         std::snprintf(toss, sizeof(toss), "no toss");
     }
-    std::snprintf(out, size, "ON (%s; %s; %s; the left hand's blade turned %.0f deg; no flip while held)%s",
+    std::snprintf(out, size, "ON (%s; %s; %s; the left hand's blade turned %.0f deg; no flip while held; %s)%s",
                   c.gripChoice ? "the grip by the hand's way at the take" : "each hand's own grip",
                   c.left ? "blades in the left hand too" : "no blade in the left hand", toss, c.leftRoll,
+                  c.pinch ? "the trigger pinches the tanto beside a held katana" : "no pinch",
                   c.exists ? "" : " (no dual_wield.txt: the defaults)");
 }
 
@@ -417,6 +423,39 @@ inline bool IsToss(const float velocity[3], const float handle[3], const float o
                          (speed * apart);
     return toward >= 0.7071f;
 }
+
+// --- Two blades in one hand: the pinch ------------------------------------------------------
+// The owner, bout 230 (12:02:01.923: one right press drew the katana from its scabbard AND force
+// pulled the tanto, both into the right hand): he likes it, as a feature, made deliberate.
+// captures/TWO-BLADES-ONE-HAND-RESEARCH-2026-12-08.md.
+//   - One press takes one blade (OnePressOneTake): a press that took the katana into a hand
+//     takes nothing else into that hand.
+//   - The gesture (PinchTakes): a hand that holds the katana, its grip down, pulls its TRIGGER
+//     with the tanto in its reach (its handle on the belt within tanto.txt `reach`; on the
+//     ground or in the air within the pull's reach, pointed at beyond 45 cm): the tanto comes
+//     into the same fist, pinched beside the katana's handle (HeldBlade.h PinchOffset).
+//   - It is held in the OTHER grip from the katana's (PinchGrip): one blade up, one down, so
+//     they never cross.
+//   - It stays while that hand's grip AND trigger are down (PinchHolds): let the trigger go and
+//     it falls (or is thrown); let the grip go and both go. The other hand's grip at its handle
+//     takes it over (the pass); the katana is the first blade, the pinched tanto the second.
+inline Grip PinchGrip(Grip first) { return Flipped(first); }
+
+inline bool OnePressOneTake(int katanaTakenBy, int tantoTakenBy) {
+    return !(katanaTakenBy >= 0 && katanaTakenBy == tantoTakenBy);
+}
+
+// `holder` the hand that holds the katana (-1 none), `justTaken` it came into that hand this
+// image (the press that took it is not a pinch), `grip` and `triggerPressed` that hand's, `left`
+// dual_wield.txt's (no blade in the left hand without it), `inReach` the tanto is in that hand's
+// reach to take.
+inline bool PinchTakes(bool on, int holder, bool justTaken, bool grip, bool triggerPressed,
+                       bool left, bool inReach) {
+    return on && (holder == 1 || (holder == 0 && left)) && !justTaken && grip && triggerPressed &&
+           inReach;
+}
+
+inline bool PinchHolds(bool grip, bool trigger) { return grip && trigger; }
 
 // Which held blade is the first (RealHit.cpp's first track, with the enemies told of its
 // swings, the heavy swing and the game's finishers; the one that stops at walls and Jin): the

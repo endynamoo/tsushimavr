@@ -259,26 +259,24 @@ void TestScabbards() {
         Check(name, sheath.length == length + scabbard::kTantoMore &&
                         sheath.radius == scabbard::kTantoRadius && sheath.holster == tanto::kJoint &&
                         !sheath.curved);
-        // Near its mouth: as far down it as on the katana's, the fist clear of the guard.
-        const float share = sheath.gripAt / sheath.length, katanaShare = katana.gripAt / katana.length;
-        std::snprintf(name, sizeof(name), "sheath %.0f: gripped near its mouth, below the guard", length);
-        Check(name, sheath.gripAt - w::kFingerHalf >= w::kGuardRoom - 1e-4f &&
-                        sheath.gripAt < 0.35f * sheath.length &&
-                        (std::fabs(share - katanaShare) < 1e-4f || sheath.gripAt == w::kFingerHalf + w::kGuardRoom));
+        // Its own grip (bout 230): the fist right up under the guard, its fingers square round
+        // the sheath, the thumb up it toward the mouth, the wrist nearer the thinner axis.
+        std::snprintf(name, sizeof(name), "sheath %.0f: gripped right under the guard", length);
+        Check(name, std::fabs(sheath.gripAt - (w::kFingerHalf + w::kGuardRoom)) < 1e-4f);
         float k[16], t[16];
         w::GripHand(katana, 0.0f, k);
         w::GripHand(sheath, 0.0f, t);
-        // The same hand's turn; moved down with the fingers, and nearer the thinner axis.
-        float turned = 0.0f;
-        for (int i = 0; i < 11; ++i) {
-            turned = std::fmax(turned, std::fabs(k[i] - t[i]));
-        }
+        std::snprintf(name, sizeof(name), "sheath %.0f: the fingers square round it, the thumb up it", length);
+        Check(name, std::fabs(t[2]) < 1e-4f && t[10] > 0.9f && nativesword::Rigid(t));
         const float outK = std::hypot(k[12], k[13]), outT = std::hypot(t[12], t[13]);
-        std::snprintf(name, sizeof(name), "sheath %.0f: the katana's grip, scaled", length);
-        Check(name, turned < 1e-6f &&
-                        std::fabs((t[14] - k[14]) - (sheath.gripAt - katana.gripAt)) < 1e-3f &&
-                        std::fabs((outK - outT) - (katana.radius - sheath.radius)) < 1e-3f &&
-                        std::fabs(k[12] * t[13] - k[13] * t[12]) < 1e-3f);
+        std::snprintf(name, sizeof(name), "sheath %.0f: the wrist beside the fist, nearer the axis", length);
+        Check(name, outT < outK && outT > 5.0f && std::fabs(t[14] - sheath.gripAt) < 4.0f);
+        // The same hand, turned: as far from the middle of its fingers as on the katana's
+        // (less the thinner sheath).
+        const float fromK = std::hypot(k[12], k[13], k[14] - katana.gripAt);
+        const float fromT = std::hypot(t[12], t[13], t[14] - sheath.gripAt);
+        std::snprintf(name, sizeof(name), "sheath %.0f: the same hand, rigidly turned", length);
+        Check(name, fromT < fromK && fromT > fromK - (katana.radius - sheath.radius) - 0.05f);
         // One rule for both hands: the same place in each hand's grip frame.
         float in[2][16], cal[2][16], off[2][16];
         bool ok = true;

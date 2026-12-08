@@ -105,12 +105,76 @@ inline ScabbardDef ScaledFrom(const ScabbardDef& from, const char* name, float l
     return d;
 }
 
+// The tanto sheath's OWN grip (the owner, bout 230: the scaled katana grip held it 7.2 cm down
+// its length, the hand tilted with its fingers leaning back to the mouth, as on the long
+// scabbard, so the fist never wrapped up under the tanto's grip). From the same measured hand,
+// moved as one rigid thing:
+//   - turned about the middle of its fingers until they wrap square round the sheath (its X,
+//     along the fingers, across the sheath: no part along it), which leaves the hand's Z, away
+//     from the thumb, along the sheath: the thumb points up it to the mouth and the handle;
+//   - the fist right up under the guard (the middle of the fingers kFingerHalf + kGuardRoom
+//     from the mouth: its top finger kGuardRoom below the guard);
+//   - the wrist nearer the axis by how much thinner the sheath is.
+// Its fingers close tighter round it than round the katana's (FingerPose.h kLeftSheath).
+inline void SquareGrip(const ScabbardGrip& from, float middle, ScabbardGrip* to,
+                       float* wristRel) {
+    float x[3] = {from.x[0], from.x[1], from.x[2]};
+    float size = std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+    for (float& v : x) {
+        v /= size;
+    }
+    float flat[3] = {x[0], x[1], 0.0f};
+    size = std::sqrt(flat[0] * flat[0] + flat[1] * flat[1]);
+    for (float& v : flat) {
+        v /= size;
+    }
+    // The turn from x to flat (Rodrigues), about their cross.
+    float axis[3] = {x[1] * flat[2] - x[2] * flat[1], x[2] * flat[0] - x[0] * flat[2],
+                     x[0] * flat[1] - x[1] * flat[0]};
+    const float s = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+    const float c = x[0] * flat[0] + x[1] * flat[1] + x[2] * flat[2];
+    const auto turn = [&](const float v[3], float out[3]) {
+        if (!(s > 1.0e-6f)) {
+            out[0] = v[0], out[1] = v[1], out[2] = v[2];
+            return;
+        }
+        const float a[3] = {axis[0] / s, axis[1] / s, axis[2] / s};
+        const float d = a[0] * v[0] + a[1] * v[1] + a[2] * v[2];
+        const float cr[3] = {a[1] * v[2] - a[2] * v[1], a[2] * v[0] - a[0] * v[2],
+                             a[0] * v[1] - a[1] * v[0]};
+        for (int k = 0; k < 3; ++k) {
+            out[k] = v[k] * c + cr[k] * s + a[k] * d * (1.0f - c);
+        }
+    };
+    // The wrist with `deeper` in, from the middle of the fingers on the axis.
+    const float rel[3] = {from.wrist[0] + from.x[0] * from.deeper,
+                          from.wrist[1] + from.x[1] * from.deeper,
+                          from.wrist[2] + from.x[2] * from.deeper - middle};
+    turn(rel, wristRel);
+    turn(from.x, to->x);
+    turn(from.z, to->z);
+    to->deeper = 0.0f;
+}
+
 inline ScabbardDef TantoSheathDef(float tantoLength) {
     const float l = std::isfinite(tantoLength) && tantoLength > 8.0f && tantoLength < 60.0f
                         ? tantoLength
                         : 26.0f;
-    ScabbardDef d = ScaledFrom(KatanaScabbardDef(), "the tanto's sheath", l + kTantoSheathMore,
-                               kTantoSheathRadius);
+    const ScabbardDef katana = KatanaScabbardDef();
+    ScabbardDef d = katana;
+    d.name = "the tanto's sheath";
+    d.length = l + kTantoSheathMore;
+    d.radius = kTantoSheathRadius;
+    d.curved = false;
+    d.gripAt = kFingerHalf + kGuardRoom;
+    float rel[3];
+    SquareGrip(katana.grip, katana.gripAt, &d.grip, rel);
+    const float out = std::hypot(rel[0], rel[1]);
+    const float nearer =
+        out > 1.0e-3f ? std::fmax(0.0f, out - (katana.radius - d.radius)) / out : 1.0f;
+    d.grip.wrist[0] = rel[0] * nearer;
+    d.grip.wrist[1] = rel[1] * nearer;
+    d.grip.wrist[2] = rel[2] + d.gripAt;
     d.holster = kTantoHolster;
     return d;
 }

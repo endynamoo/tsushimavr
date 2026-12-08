@@ -96,6 +96,33 @@ inline bool HandsFit(const HandleSpan& span, float main) {
     return std::isfinite(SupportSpot(span, main, main));
 }
 
+// --- Two hands on a short handle: interlocked --------------------------------------------------
+// The owner, bout 230: "with both hands on the short tanto handle, use the same grip on both
+// hands and offset the fingers so they interlock." A handle with no room for a second fist on
+// it (only hanging off its pommel end: the tanto's) is held by both hands at ONE place, in the
+// real hand's grip (forward or reverse), each hand's fingers between the other's: along the
+// handle the fingers repeat every kFingerPitch, so one hand's at a sine phase and the other's at
+// a cosine phase (a quarter of the two-finger cycle) is half a finger pitch apart: the second
+// hand sits kInterlockShift toward the pommel (FingerPose.h InterlockBend bends them to match).
+inline constexpr float kFingerPitch = 2.0f;                     // cm from one finger to the next
+inline constexpr float kInterlockShift = 0.5f * kFingerPitch;   // the quarter cycle, in cm
+
+// Whether two fists only fit on this handle with the second hanging off its pommel end: then
+// the hands interlock instead. `main`: the main hand's fist's middle (cm along Z).
+inline bool Interlocks(const HandleSpan& span, float main) {
+    if (!std::isfinite(span.from) || !std::isfinite(span.to) || !(span.to > span.from) ||
+        !std::isfinite(main)) {
+        return false;
+    }
+    const float low = span.from + 0.5f * kFist;  // a whole fist on the handle
+    const float high = span.to - 0.5f * kFist;
+    return low > main - kSpread && main + kSpread > high;
+}
+
+// Where the second hand's fist's middle goes when they interlock: on the main hand's, half a
+// finger pitch toward the pommel.
+inline float InterlockSpot(float main) { return main - kInterlockShift; }
+
 // How far a palm (in the weapon's frame, cm) is from the handle's line within the span.
 inline float FromHandle(const HandleSpan& span, const float palm[3]) {
     const float z = std::fmax(span.from - kOverhang, std::fmin(span.to, palm[2]));
@@ -340,6 +367,49 @@ inline void TurnAbout(const float axis[3], float angle, float v[3]) {
     for (int k = 0; k < 3; ++k) {
         v[k] = v[k] * c + x[k] * s + axis[k] * d * (1.0f - c);
     }
+}
+
+// --- The second hand's turn round the handle ---------------------------------------------------
+// Left-hand mode (bout 230, captures/LEFT-HAND-MODE-RESEARCH-2026-12-08.md): the fake grip is
+// posed in that hand's own two-hand grip on the handle, and turned round the handle (the
+// handle's +Z) to follow the player's own hand, as the verified left second hand on the katana
+// is (HiltAnchor.h LeftTurnFor): otherwise the arm twists to reach one fixed grip whatever the
+// player's hand does. For any hand and any handle.
+
+inline constexpr float kTurnEase = 0.06f;  // s to turn with the player (hilt::LeftHold kTurn)
+
+// How far (rad, about +Z) to turn a hand posed on a handle so that it lies as much like the
+// player's as it can: `ownFingers`, `ownThumb` the posed hand's ways, `realFingers`,
+// `realThumb` the player's, all in the handle's space (only X and Y count). A hand that points
+// along the handle says nothing about it: `last` is kept (0 if it is not a number).
+inline float HandleTurn(const float ownFingers[3], const float ownThumb[3],
+                        const float realFingers[3], const float realThumb[3], float last) {
+    const float keep = std::isfinite(last) ? last : 0.0f;
+    const float* const own[2] = {ownFingers, ownThumb};
+    const float* const real[2] = {realFingers, realThumb};
+    float c = 0.0f, s = 0.0f;
+    for (int i = 0; i < 2; ++i) {
+        c += own[i][0] * real[i][0] + own[i][1] * real[i][1];
+        s += own[i][0] * real[i][1] - own[i][1] * real[i][0];
+    }
+    if (!std::isfinite(c) || !std::isfinite(s)) {
+        return keep;
+    }
+    return std::hypot(c, s) > 0.25f ? std::atan2(s, c) : keep;
+}
+
+// Eases a turn `now` toward `want` the short way round, over kTurnEase. `snap`: at once (the
+// hand just came onto the handle).
+inline float EaseTurn(float now, float want, float dt, bool snap) {
+    if (!std::isfinite(want)) {
+        return std::isfinite(now) ? now : 0.0f;
+    }
+    if (snap || !std::isfinite(now)) {
+        return std::remainder(want, 6.2831853f);
+    }
+    const float by = std::remainder(want - now, 6.2831853f);
+    const float share = dt > 0.0f && std::isfinite(dt) ? 1.0f - std::exp(-dt / kTurnEase) : 0.0f;
+    return std::remainder(now + by * share, 6.2831853f);
 }
 
 // The main hand's turn that points the weapon's Z (`now`, unit) along `want` (unit), by
