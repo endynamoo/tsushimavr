@@ -31,6 +31,19 @@
 //                       P4 the spawn manager's answer for every roster kind seen
 //   kind <hex>          one more kind for P4 to ask about (at most 8)
 //   off                 as if there were no file
+//
+// Phase 2 (LegendsLooks.h, captures/LEGENDS-ENEMIES-PHASE2-2026-12-08.md):
+//   looks [<archetype>] <name|hex>
+//                       a flavor (a look) to add when an enemy who will be swapped is spawned,
+//                       if his prefab carries it (at most 4, the first carried that is for his
+//                       archetype or his swap's is used; no archetype: anyone). A name is
+//                       hashed as the game hashes names. None carried: nothing changes
+//   looks_replace       the look instead of the game's flavors, not after them
+//   looks_all           the look for any person whose prefab carries it (not only those with
+//                       an Oni swap; still `chance`)
+//   spawn <name|hex>    a kind (a prefab) to add to a hostile roster in a fight near Jin, if the
+//                       spawn manager may spawn it (at most 4). Refused: nothing is made
+//   spawns <n>          how many `spawn` makes in one fight, all kinds together (2; 0 to 6)
 
 #include <cctype>
 #include <cmath>
@@ -39,6 +52,7 @@
 #include <cstring>
 
 #include "game/AnimalKind.h"
+#include "game/LegendsLooks.h"
 
 namespace tsv::legends {
 
@@ -194,15 +208,32 @@ struct Settings {
     float hits = kDefaultHits;
     uint64_t kinds[kMostKinds] = {};  // `kind` words, for P4
     int kindCount = 0;
+    // Phase 2 (LegendsLooks.h).
+    uint64_t looks[kMostSpawnKinds] = {};  // `looks` words, in the file's order
+    int32_t lookFor[kMostSpawnKinds] = {-1, -1, -1, -1};  // their archetype, -1 anyone
+    int lookCount = 0;
+    bool lookReplace = false;
+    bool looksAll = false;
+    uint64_t spawn[kMostSpawnKinds] = {};  // `spawn` words
+    int spawnCount = 0;
+    int spawns = kDefaultSpawns;
 };
 
 inline bool SameSettings(const Settings& a, const Settings& b) {
     if (a.on != b.on || a.chance != b.chance || a.only != b.only || a.probe != b.probe ||
-        a.hits != b.hits || a.kindCount != b.kindCount) {
+        a.hits != b.hits || a.kindCount != b.kindCount || a.lookCount != b.lookCount ||
+        a.lookReplace != b.lookReplace || a.looksAll != b.looksAll ||
+        a.spawnCount != b.spawnCount || a.spawns != b.spawns) {
         return false;
     }
     for (int i = 0; i < a.kindCount; ++i) {
         if (a.kinds[i] != b.kinds[i]) return false;
+    }
+    for (int i = 0; i < a.lookCount; ++i) {
+        if (a.looks[i] != b.looks[i] || a.lookFor[i] != b.lookFor[i]) return false;
+    }
+    for (int i = 0; i < a.spawnCount; ++i) {
+        if (a.spawn[i] != b.spawn[i]) return false;
     }
     return true;
 }
@@ -262,6 +293,21 @@ inline Settings Parse(const char* text, bool exists, int* bad = nullptr) {
         uint64_t kind = 0;
         if (!*key) {
             // an empty line or a comment
+        } else if (std::strcmp(key, "looks") == 0 && *extra) {
+            // looks <archetype> <name|hex>: the third word read again whole, and a fourth
+            char look[64], more[8];
+            const char* q = detail::Word(at, hash, look, sizeof(look));  // "looks"
+            q = detail::Word(q, hash, look, sizeof(look));               // the archetype
+            q = detail::Word(q, hash, look, sizeof(look));               // the look
+            detail::Word(q, hash, more, sizeof(more));
+            const int32_t who = ArchetypeOf(value);
+            const uint64_t id = KindOrName(look);
+            if (who >= 0 && id && !*more && s.lookCount < kMostSpawnKinds) {
+                s.lookFor[s.lookCount] = who;
+                s.looks[s.lookCount++] = id;
+            } else {
+                ++wrong;
+            }
         } else if (*extra) {
             ++wrong;
         } else if (std::strcmp(key, "off") == 0 && !*value) {
@@ -278,6 +324,19 @@ inline Settings Parse(const char* text, bool exists, int* bad = nullptr) {
             s.hits = v < 1.0f ? 1.0f : (v > kMostHits ? kMostHits : v);
         } else if (std::strcmp(key, "only") == 0 && InSwaps(ArchetypeOf(value))) {
             s.only = ArchetypeOf(value);
+        } else if (std::strcmp(key, "looks") == 0 && KindOrName(value) &&
+                   s.lookCount < kMostSpawnKinds) {
+            s.looks[s.lookCount++] = KindOrName(value);
+        } else if (std::strcmp(key, "looks_replace") == 0 && !*value) {
+            s.lookReplace = true;
+        } else if (std::strcmp(key, "looks_all") == 0 && !*value) {
+            s.looksAll = true;
+        } else if (std::strcmp(key, "spawn") == 0 && KindOrName(value) &&
+                   s.spawnCount < kMostSpawnKinds) {
+            s.spawn[s.spawnCount++] = KindOrName(value);
+        } else if (std::strcmp(key, "spawns") == 0 && detail::Number(value, &v)) {
+            s.spawns = v < 0.0f ? 0 : (v > static_cast<float>(kMostSpawns) ? kMostSpawns
+                                                                             : static_cast<int>(v));
         } else {
             ++wrong;
         }

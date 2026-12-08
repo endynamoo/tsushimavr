@@ -317,9 +317,103 @@ void TestBook() {
     Check("seen: forgotten", seen.count() == 0 && seen.Note(0x1000, 9000) == 9000);
 }
 
+// Phase 2 (LegendsLooks.h): the game's name hash, the words, the flavor table, the ids.
+void TestPhase2() {
+    // The hashes the exe holds (MaySpawn's "hero", ApplyFlavors' "random" and "default", the
+    // horses' "black", the mode mask's "iki") and the research's mission and task.
+    Check("hash: hero", NameHash("hero") == kHeroKind && NameHash("HERO") == kHeroKind);
+    Check("hash: random, default", NameHash("random") == kRandomFlavor &&
+                                       NameHash("default") == kDefaultFlavor);
+    Check("hash: black, iki", NameHash("black") == 0x266890931ull && NameHash("iki") == 0x1082A1ull);
+    Check("hash: soul link", NameHash("m_lm_soul_link") == 0x6F5D0EB465DCABA8ull &&
+                                 NameHash("t_roadblock_x1_oni_brutes") == 0x52857740718947E9ull);
+    Check("hash: the title", NameHash("ghost_title") == 0x0362F519A3D60AEAull);
+
+    // A word: hex or a name.
+    Check("word: hex", KindOrName("0x672E5CE") == kHeroKind && KindOrName("0X672e5ce") == kHeroKind);
+    Check("word: name", KindOrName("hero") == kHeroKind && KindOrName("mongols_oni") == NameHash("mongols_oni"));
+    Check("word: neither", KindOrName("") == 0 && KindOrName("0x") == 0 && KindOrName("0xZZ") == 0 &&
+                               KindOrName("a b") == 0 && KindOrName(nullptr) == 0);
+
+    // The dictionary names what it holds, and nothing else.
+    Check("dictionary: oni", GuessName(NameHash("oni")) && std::strcmp(GuessName(NameHash("oni")), "oni") == 0);
+    Check("dictionary: a two", GuessName(NameHash("oni_mask")) != nullptr &&
+                                   GuessName(NameHash("mongols_oni_brute")) != nullptr);
+    Check("dictionary: random", GuessName(kRandomFlavor) &&
+                                    std::strcmp(GuessName(kRandomFlavor), "random") == 0);
+    Check("dictionary: not a name", GuessName(0x1234567890ABCDEFull) == nullptr);
+
+    // The prefab's table (sorted as the game compares, signed).
+    const uint64_t rows[] = {0x8000000000000005ull, 0x9000000000000001ull, 3, 7, 100};
+    // signed order: the two high-bit ids are negative, so first
+    Check("table: found", HasFlavor(rows, 5, 7) && HasFlavor(rows, 5, 100) &&
+                              HasFlavor(rows, 5, 0x9000000000000001ull));
+    Check("table: not found", !HasFlavor(rows, 5, 8) && !HasFlavor(rows, 0, 7) &&
+                                  !HasFlavor(nullptr, 5, 7));
+    const uint64_t unsorted[] = {50, 3, 9};
+    Check("table: unsorted still found", HasFlavor(unsorted, 3, 9));
+    const uint64_t wanted[] = {8, 100, 7};
+    Check("first look: the file's order", FirstLook(rows, 5, wanted, 3) == 100);
+    Check("first look: none", FirstLook(rows, 5, wanted, 1) == 0);
+
+    // The ids handed to the game.
+    uint64_t out[kMostIds] = {};
+    const uint64_t given[] = {kDefaultFlavor, 42};
+    Check("ids: added after the game's", LookIds(given, 2, 77, false, out, kMostIds) == 3 &&
+                                              out[0] == kDefaultFlavor && out[1] == 42 && out[2] == 77);
+    Check("ids: instead", LookIds(given, 2, 77, true, out, kMostIds) == 1 && out[0] == 77);
+    Check("ids: already asked", LookIds(given, 2, 42, false, out, kMostIds) == 0);
+    Check("ids: no room", LookIds(given, 2, 77, false, out, 2) == 0);
+    Check("ids: none given", LookIds(nullptr, 0, 77, false, out, kMostIds) == 1 && out[0] == 77);
+    Check("ids: no look", LookIds(given, 2, 0, false, out, kMostIds) == 0);
+    Check("ids: too many given", LookIds(given, kMostIds + 1, 77, false, out, kMostIds) == 0);
+
+    // When `spawn` may make one.
+    Check("spawn: due", SpawnDue(0, 0, 2, kSpawnGapMs));
+    Check("spawn: too soon", !SpawnDue(0, 0, 2, kSpawnGapMs - 1));
+    Check("spawn: enough this fight", !SpawnDue(2, 0, 2, kSpawnGapMs) && !SpawnDue(0, 2, 2, kSpawnGapMs));
+    Check("spawn: none asked", !SpawnDue(0, 0, 0, kSpawnGapMs));
+
+    // The file's new words.
+    int bad = -1;
+    Settings s = Parse("looks oni_mask\nlooks 0x1234\nlooks_replace\nlooks_all\n"
+                       "spawn mongols_oni_brute\nspawn 0xABC\nspawns 3\n", true, &bad);
+    Check("words: looks", s.lookCount == 2 && s.looks[0] == NameHash("oni_mask") &&
+                              s.looks[1] == 0x1234 && s.lookReplace && s.looksAll && bad == 0);
+    Check("words: spawn", s.spawnCount == 2 && s.spawn[0] == NameHash("mongols_oni_brute") &&
+                              s.spawn[1] == 0xABC && s.spawns == 3);
+    s = Parse("spawns 99\nlooks\nspawn a b\n", true, &bad);
+    Check("words: spawns capped, bad lines", s.spawns == kMostSpawns && s.lookCount == 0 &&
+                                                 s.spawnCount == 0 && bad == 2);
+    s = Parse("spawns -1\nlooks a\nlooks b\nlooks c\nlooks d\nlooks e\n", true, &bad);
+    Check("words: at most four looks", s.spawns == 0 && s.lookCount == kMostSpawnKinds && bad == 1);
+    Check("words: defaults", Parse("", true).spawns == kDefaultSpawns &&
+                                 !Parse("", true).lookReplace && !Parse("", true).looksAll);
+    s = Parse("looks OniShieldman oni_shieldman_mask\nlooks Archer oni_archer_mask\nlooks oni_mask\n"
+              "looks Nobody oni_mask\nlooks Brute oni_mask extra\n", true, &bad);
+    Check("words: looks for an archetype", s.lookCount == 3 && s.lookFor[0] == kOniShieldman &&
+                                               s.looks[0] == NameHash("oni_shieldman_mask") &&
+                                               s.lookFor[1] == kArcher && s.lookFor[2] == -1 &&
+                                               bad == 2);
+    Check("look for: anyone", LookFor(-1, kBrute, kOniBrute) && LookFor(-1, kHero, -1));
+    Check("look for: either side", LookFor(kOniShieldman, kShieldman, kOniShieldman) &&
+                                       LookFor(kShieldman, kShieldman, kOniShieldman));
+    Check("look for: another", !LookFor(kOniArcher, kShieldman, kOniShieldman));
+    Check("dictionary: the found names", GuessName(NameHash("brute_oni")) &&
+                                             GuessName(NameHash("archer_tribe1_legends")) &&
+                                             GuessName(NameHash("oni_shieldman_mask")));
+    Settings a = Parse("looks oni\n", true), b = Parse("looks oni\n", true);
+    Check("words: same", SameSettings(a, b));
+    b = Parse("looks oni_mask\n", true);
+    Check("words: a look differs", !SameSettings(a, b));
+    b = Parse("looks oni\nspawn oni\n", true);
+    Check("words: a spawn differs", !SameSettings(a, b));
+}
+
 }  // namespace
 
 int main() {
+    TestPhase2();
     TestFile();
     TestNames();
     TestSwaps();
