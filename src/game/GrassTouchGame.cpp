@@ -10,6 +10,7 @@
 
 #include "common/Log.h"
 #include "game/EffectCatalogue.h"
+#include "game/PsysLookupGame.h"
 
 namespace tsv::grasstouch {
 namespace {
@@ -197,30 +198,9 @@ bool IsPsysResource(uintptr_t res) {
     return res >= 0x10000 && ReadValue(res + kResKind, &kind) && fxcat::IsPsys(kind);
 }
 
-// The psys named `hash` in `table`, or 0 (binary search, as +0x9D4D70). Read only.
-uintptr_t PsysIn(uintptr_t table, uint64_t hash) {
-    uintptr_t rows = 0;
-    int32_t count = 0;
-    if (!TableRows(table, &rows, &count)) return 0;
-    int lo = 0, hi = count - 1;
-    while (lo <= hi) {
-        const int mid = lo + (hi - lo) / 2;
-        uint64_t got = 0;
-        if (!ReadValue(rows + static_cast<uintptr_t>(mid) * 16, &got)) return 0;
-        if (got == hash) {
-            uintptr_t res = 0;
-            return ReadValue(rows + static_cast<uintptr_t>(mid) * 16 + 8, &res) && IsPsysResource(res)
-                       ? res
-                       : 0;
-        }
-        if (static_cast<int64_t>(got) < static_cast<int64_t>(hash)) {
-            lo = mid + 1;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    return 0;
-}
+// The psys named `hash` in `table`, or 0: PsysLookupGame's search (a row's second word is a
+// holder whose first word is the resource: the fix of 2026-12-08). Read only.
+using psyslookup::PsysIn;
 
 // --- State ----------------------------------------------------------------------------------------
 
@@ -356,31 +336,13 @@ int Tables(uintptr_t jin, uintptr_t* out, uintptr_t* owners, int room) {
     return n;
 }
 
-// The psys `hash`: in the tables, else the resource of one of Jin's psys children whose own
-// hash (+0x18) it is. `where` says which.
+// The psys `hash`: PsysLookupGame's search (Jin's table and his parents', his things' tables,
+// then a live psys under him whose own hash (+0x18) it is, ours left out). `where` says which.
 uintptr_t FindPsys(uintptr_t jin, uint64_t hash, char* where, size_t whereSize) {
-    uintptr_t tables[kMostAncestors + 1] = {}, owners[kMostAncestors + 1] = {};
-    const int n = Tables(jin, tables, owners, kMostAncestors + 1);
-    for (int i = 0; i < n; ++i) {
-        if (const uintptr_t res = PsysIn(tables[i], hash)) {
-            std::snprintf(where, whereSize, "%s prefab table", i == 0 ? "Jin's" : "a parent's");
-            return res;
-        }
-    }
-    uintptr_t child = 0;
-    ReadValue(jin + kChildren, &child);
-    for (int k = 0; child >= 0x10000 && k < kMostChildren; ++k) {
-        uintptr_t res = 0;
-        uint64_t own = 0;
-        if (!Ours(child) && ReadValue(child + kObjResource, &res) && IsPsysResource(res) &&
-            ReadValue(res + kResHash, &own) && own == hash) {
-            std::snprintf(where, whereSize, "one of Jin's psys children (%llX)",
-                          static_cast<unsigned long long>(child));
-            return res;
-        }
-        if (!ReadValue(child + kNextChild, &child)) break;
-    }
-    return 0;
+    psyslookup::Found f;
+    const uintptr_t res = psyslookup::Find(jin, 0, false, hash, &f, &Ours);
+    psyslookup::Describe(f, where, whereSize);
+    return res;
 }
 
 const char* DefaultName(uint64_t hash) {
@@ -404,6 +366,9 @@ void ListPsys(uintptr_t jin) {
         for (int32_t i = 0; i < count; ++i) {
             uint64_t row[2] = {};
             if (!Read(rows + static_cast<uintptr_t>(i) * 16, row, sizeof(row))) break;
+            row[1] = fxcat::RowResource(row[1], [](uint64_t a, uint64_t* out) {
+                return ReadValue(static_cast<uintptr_t>(a), out);
+            });  // the holder's first word is the resource
             if (!IsPsysResource(static_cast<uintptr_t>(row[1]))) continue;
             if (psys < kMostListed) {
                 Log("%s: probe: psys %016llX (%s) in %s table (owner %llX), resource %llX", kName,
@@ -525,14 +490,13 @@ void SpawnAll(uintptr_t base, uintptr_t jin, const Settings& s, uint64_t rev, ui
     const int tries = s.effects > 0 ? s.effects : kDefaultNameCount;
     for (int k = 0; k < tries && found < kMostEffects; ++k) {
         const uint64_t hash = s.effects > 0 ? s.effect[k] : fxcat::NameHash(kDefaultNames[k]);
-        char where[96] = {};
+        char where[192] = {};
         const uintptr_t res = FindPsys(jin, hash, where, sizeof(where));
         if (res || tell) {
             Log("%s: displacement psys %016llX (%s): %s%s", kName,
                 static_cast<unsigned long long>(hash),
                 s.effects > 0 ? "named in grass_touch.txt" : kDefaultNames[k],
-                res ? "found in " : "not found in Jin's or his parents' tables, nor under him",
-                res ? where : "");
+                res ? "found in " : "not found: ", where);
         }
         if (!res) continue;
         psys[found] = res;
@@ -667,12 +631,12 @@ void GameTick() {
             const int tries = s.effects > 0 ? s.effects : kDefaultNameCount;
             for (int k = 0; k < tries; ++k) {
                 const uint64_t hash = s.effects > 0 ? s.effect[k] : fxcat::NameHash(kDefaultNames[k]);
-                char where[96] = {};
+                char where[192] = {};
                 const uintptr_t res = FindPsys(jin, hash, where, sizeof(where));
                 Log("%s: probe: displacement psys %016llX (%s): %s%s", kName,
                     static_cast<unsigned long long>(hash),
                     s.effects > 0 ? "named in grass_touch.txt" : kDefaultNames[k],
-                    res ? "found in " : "not found", res ? where : "");
+                    res ? "found in " : "not found: ", where);
             }
         }
         if (now - g_lastProbe >= kProbeMs) {

@@ -66,6 +66,7 @@ add_library(tsushimavr SHARED
     src/game/IaiGame.cpp
     src/game/ChiHomuraGame.cpp
     src/game/GrassTouchGame.cpp
+    src/game/PsysLookupGame.cpp
     src/game/LegendsEnemiesGame.cpp
     src/game/SmokeAtPointGame.cpp
     src/game/SyncStereoGame.cpp

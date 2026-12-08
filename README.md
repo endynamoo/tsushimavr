@@ -118,7 +118,7 @@ anything that does not work for you.
   no dash; if the game will not start it, the mod's own cut when he is within the blade's reach;
   either hand, then 6 s to cool down
 - 🟡 Chi-Homura, the blood blaze (new, untested): grip the scabbard with the left hand and the
-  hilt with the right, then tap the right stick click: for 12 s (or until you sheathe) every hit
+  hilt with the right, then hold the right trigger half a second: for 12 s (or until you sheathe) every hit
   you land heals Jin by a quarter of its damage, for 1 Resolve; the Legends Samurai's vampire
   sword fire on the blade and round Jin once its effects are found (`chi_homura.txt probe`)
 - 🟡 The challenge (new, untested; it replaced the scripted standoff): a thumb on the thumb rest
@@ -365,7 +365,7 @@ Physical combat is unfinished: see the [current status](docs/STATUS.md).
 | Hold right stick click, then push the left stick | D-pad (start the push within 0.8 s) |
 | Left stick click | L3 (run, gallop). With the scabbard held or the sword drawn: Mushin, the focus, on and off |
 | Right stick click with the tanto in your hand | Work in progress, with `kage_kubi.txt` only: Kage-Kubi, a black-out blink to the nearest enemy in front (8 m), the kill, then smoke on him to chain assassinations |
-| Right stick click with the left grip on the scabbard and the right on the hilt | New: Chi-Homura, 12 s of life steal (each hit heals Jin by a quarter of its damage), 1 Resolve, 30 s cooldown |
+| Right trigger held 0.5 s with the left grip on the scabbard and the right on the hilt | New: Chi-Homura, 12 s of life steal (each hit heals Jin by a quarter of its damage), 1 Resolve, 30 s cooldown |
 | Left menu button | START |
 | A / B (right), X / Y (left) | A / B, X / Y |
 | Triggers | LT, RT |

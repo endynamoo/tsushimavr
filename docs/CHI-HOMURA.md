@@ -32,7 +32,8 @@ effects are data in the archives: no effect ID for them is in the code.
    the left hand (dual wield) is not it. Every tap it does not take is logged with its reason
    (`Chi-Homura: the click refused: the right grip is not on or near the hilt (the tap goes on
    to Kage-Kubi or the crouch)`).
-2. **The click**: a tap of the right stick click (R3, read through OpenXR's right stick click
+2. **The gesture** (since 2026-12-08 the right trigger held 0.5 s with the pose; the R3 tap below
+   is `gesture click`): a tap of the right stick click (R3, read through OpenXR's right stick click
    action and StickShift's tap). With the pose held the tap is Chi-Homura's: neither the game's
    crouch nor Kage-Kubi gets it (`input: the right stick click's tap is Chi-Homura's`).
 3. **The gate**, in order: off, no Jin, the pose let go, dead, downed, a cutscene, a menu, on the
@@ -53,6 +54,65 @@ effects are data in the archives: no effect ID for them is in the code.
    death or downed, a cutscene, a menu, `off`, or the pose job stalling for a second. The kept
    effects fade out (`fade`), the cooldown starts.
 
+## Where the fire is, and why nothing was ever found (2026-12-08, evening)
+
+Static research on the pinned exe (v1053.9.1110.1020) and the extracted `core_common.sprig`,
+`hero.xpps` (read only, clean room). Tags as in the catalogue: [static], [data], [log].
+
+1. **The bug: a table row's second word is a holder, not the resource.** [static, data; sure]
+   The game's search `+0x9D4D70` ends `mov rax, [rows + i*16 + 8]; test rax, rax; je;
+   mov rbx, [rax]` (`+0x9D4DED`): the resource is the holder's first word. Chi-Homura and grass
+   touch read the kind at holder+0x10, so **every name failed the kind check whatever the table
+   held**: grass touch's `not found in Jin's or his parents' tables` for all four names (bouts
+   of 2026-12-08) is this. The packages agree: core_common's table holding `fire_blade` has
+   8-byte-apart slots (`0xE78A20..0xE78C58`) as its second words.
+2. **How TRIGGER_PSYS resolves a name** [static; sure]. `+0xCEFC60`: the table is the SCRIPT
+   OWNER's (`[ctx+0x10]`, then `[[[owner+0x28]+0x30]]`), the hash `[ctx+8]`, the entity the
+   native's first argument; `+0x58DA70` searches that one table, checks the kind (0x3C8) and calls
+   `+0x747E30`. Its sibling native `+0xCFD3F0` uses its first argument's table. `+0x747E30` has
+   that one caller: **every psys the scripts start comes from the prefab table of the object
+   that runs the script.**
+3. **No global name-to-psys map.** [static] All 47 callers of `+0x9D4D70` pass one object's
+   table (an object's `+0x28` data, a sound/action table, an animation db); some try a second
+   object's after the first (`+0x876EBA`, `+0x6A13C5`), none a global registry. The resource
+   maker (`+0x59F740`) registers nothing by name. So the "global" lookup is the walk the objects
+   allow (below).
+4. **The fire blade's psys name is `fire_blade`, not `fireblade`.** [data] In core_common
+   `fire_blade` (`0x1C1967A7C7053839`) is **a row of a 72-row prefab table** (file `+0x1CBDA858`)
+   beside `arrow_fire` (`0xD18FED74256417E8`), the fire arrow; core_common is always loaded.
+   `fireblade` is only in the scripts' generic by-name op (`0x1ADC`, the same op as `vox_alert`;
+   20 copies in core_common, one in hero.xpps): most likely the skill's or the buff's name
+   (`FireBlade` is a skill, a buff and a gadget kind in the exe). Which object owns that table
+   (Jin's hero prefab, the katana's, a fire gadget's) is only known in the game: `list` now logs
+   every table of the search with its source.
+5. **Fire arrows as the fallback**: `arrow_fire` sits in the same table as `fire_blade`, so
+   whatever object holds one holds the other; it is now the `firearrow` entry's first name and
+   in the `fireblade` entry's list.
+
+**The lookup now** (`src/game/PsysLookupGame.cpp`, the order in `EffectCatalogue.h`
+`SearchOrder`, tested): the katana's table, its parents' (up to six), Jin's table, his parents'
+(for the aura and the drain Jin's chain comes first), then the tables of Jin's things (his
+children: the scabbard, the bow, his gear, up to 32), then a live psys under the katana or Jin
+whose own name hash (resource `+0x18`) it is. A table met twice is read once. Each find logs its
+source: `Chi-Homura: effect: blade `fireblade`: psys 1C1967A7C7053839 (fire_blade) found in
+Jin's table (owner ..., table ...; 9 table(s) in the search)`, or `NOT in any of the 9 table(s)
+searched ...`. Grass touch uses the same search (`displacement psys ...: found in ...`).
+
+## How it is lit (2026-12-08): the hold, `test`
+
+Bouts 236 and 237: every R3 tap was refused (`the sword is neither sheathed nor in the hand`),
+and R3 is also the crouch. So:
+
+- **The hold (default)**: the same pose (the left grip on or near the scabbard, the right on or
+  near the hilt; or drawn with the left grip on the scabbard), and **the right trigger held
+  0.5 s**: `Chi-Homura: the right trigger held 0.5 s with the scabbard and the hilt gripped: lit`.
+  Letting go of the trigger arms it again. R3 is then left to the crouch and Kage-Kubi.
+- `gesture click`: the old R3 tap back (alone); `gesture both`: either. `hold <s>`: 0.1 to 3.
+- **`test`** (or `always`): no gesture: it lights by itself whenever the katana is drawn in the
+  hand (free, no cooldown), burns while it stays drawn, goes out at the sheathe, and lights again
+  at the next draw: `Chi-Homura: TEST: BEGINS (the katana drawn in the hand)`. A refusal (a
+  cutscene, the horse) is logged once: `TEST: the katana is drawn but it does not light: ...`.
+
 ## The effects (2026-12-08: the game's particle systems)
 
 The research of 2026-12-08 (`build/housekeeping/captures/EFFECT-CATALOGUE-2026-12-08.md`) found
@@ -67,7 +127,7 @@ All on the game's thread (the steady blend hook), every piece byte-checked at st
 stop +0x74DC30)`):
 
 - **The blade** (`blade <word>`, default `fireblade`): the catalogue entry's names
-  (`src/game/EffectCatalogue.h`) are looked up in the katana's prefab table, then Jin's; the first
+  (`src/game/EffectCatalogue.h`) are looked up in the search above (the katana's chain, Jin's, his things'); the first
   particle system found is instanced on the katana, kept, stopped at the end (`+0x74DC30`) and
   given back. It is started once a burn (again only on another katana); whether it is a loop or
   a one-shot is logged a second in (`a second in: still running` / `over`).
@@ -106,6 +166,9 @@ Jin's and the katana's tables hold is only known in the game.
 | Word | Default | Range |
 |---|---|---|
 | `off` / `on` | on | |
+| `test` / `always` (lit whenever the katana is drawn) | off | |
+| `gesture hold` / `click` / `both` | hold | |
+| `hold <s>` (the trigger with the pose) | 0.5 | 0.1 to 3 |
 | `time <s>` | 12 | 1 to 120 |
 | `steal <share>` (of each hit's damage) | 0.25 | 0 to 2 |
 | `cooldown <s>` (from the end) | 30 | 0 to 600 |
@@ -136,6 +199,16 @@ Jin's and the katana's tables hold is only known in the game.
   game gives a hero a buff was not traced.
 - **A heal through the game** (`HEAL_HIT_POINTS`, `SET_HEAL_HIT_POINTS` natives): not traced; the
   plain write of `+0x1974` is used.
+
+## Test plan (2026-12-08 evening: see the fire first)
+
+1. `chi_homura.txt` with the one word `test`. Draw the katana: the log says `TEST: BEGINS`, then
+   `effect: blade `fireblade`: psys ... found in <source>` and `... STARTED on <katana>`. Look
+   at the blade. Sheathe: `ENDS (the sword went back into its scabbard)`; draw again: lit again.
+2. If `NOT in any of the N table(s)`: add `list` (every psys of every table, with its source),
+   then `cycle` with `test` and tap R3 while drawn to step through them.
+3. Without `test`: grip the scabbard and the hilt, hold the right trigger 0.5 s: `lit`. R3 alone
+   still crouches. `gesture click` for the old tap.
 
 ## Test plan (the first bout)
 

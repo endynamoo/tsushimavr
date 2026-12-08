@@ -67,14 +67,18 @@ inline constexpr Entry kCatalogue[] = {
     // (index 2 of the skill names at +0x17C5020), the gadget kind `FireBlade` (21 at +0x17BC980),
     // the ammo `AmmoFireBlade` (18 at +0x17C0540), the stat `FireBladeDuration`. Its hash is in
     // hero.xpps's and core_common's scripts.
-    // The last name is the story's fire-arrow loop, a fire that is surely a psys: a stand-in.
+    // 2026-12-08 (the fix): `fire_blade` comes first: it is a ROW of a prefab table in
+    // core_common.sprig (file +0x1CBDA858, a 72-row table beside `arrow_fire`), where a psys name
+    // belongs. `fireblade` is only in the scripts' generic by-name op (0x1ADC, the op that also
+    // carries `vox_alert`): most likely the skill's or the buff's name, not a psys.
+    // The last names are the story's fire arrow, a fire that is surely a psys: stand-ins.
     {"fireblade", "flame", Place::Blade,
-     {"fireblade", "fire_blade", "flame_sword", "firesword", "firebladelegends",
+     {"fire_blade", "fireblade", "flame_sword", "firesword", "firebladelegends", "arrow_fire",
       "fx_fire_arrow_loop", nullptr},
      "Way of the Flame's burning blade (story)"},
     {"firearrow", nullptr, Place::Blade,
-     {"fx_fire_arrow_loop", nullptr},
-     "the story's fire arrow, its flame loop"},
+     {"arrow_fire", "fx_fire_arrow_loop", nullptr},
+     "the story's fire arrow (the row beside fire_blade), its flame loop"},
     // Legends: the Samurai's vampire sword (Spirit Pull / Explosive Blade), the scripts' own names.
     {"vampsword", "legends", Place::Blade,
      {"fx_legends_vampsword_loop", "vampsword", nullptr},
@@ -188,6 +192,84 @@ template <typename Has>
 int FirstThere(const uint64_t* want, int count, Has has) {
     for (int i = 0; i < count; ++i) {
         if (has(want[i])) return i;
+    }
+    return -1;
+}
+
+// --- A row's resource (2026-12-08, the fix) ---------------------------------------------------
+// A row's second word is NOT the resource: it is a holder whose first word is the resource. The
+// game's search ends `mov rax, [rows + i*16 + 8]; test rax, rax; je; mov rbx, [rax]` (+0x9D4DED),
+// and the packages agree: core_common's table with `fire_blade` holds 8-byte-apart slots
+// (0xE78A20..0xE78C58) as its second words. Before this fix Chi-Homura and grass touch read the
+// kind at holder+0x10, so no psys was ever "found", whatever the table held.
+// `readWord(address, &out)` reads one 64-bit word; returns the resource, or 0.
+template <typename ReadWord>
+uint64_t RowResource(uint64_t holder, ReadWord readWord) {
+    if (holder < 0x10000) return 0;
+    uint64_t res = 0;
+    return readWord(holder, &res) && res >= 0x10000 ? res : 0;
+}
+
+// --- Where a psys is looked for, in order ------------------------------------------------------
+// The game resolves a psys name only in ONE prefab table: TRIGGER_PSYS (+0xCEFC60) takes the
+// script owner's ([ctx+0x10]: [[[owner+0x28]+0x30]]), its sibling native (+0xCFD3F0) its first
+// argument's; there is no global name-to-psys map (the 47 callers of the search +0x9D4D70 all
+// pass an object's table; +0x747E30 has the one caller +0x58DA70). So "global" here is the walk
+// the game's objects allow: the katana and its parents, Jin and his parents, Jin's things (his
+// children: the scabbard, the bow, his gear), then a live psys under Jin or the katana whose own
+// name hash (resource +0x18) it is. The first table that holds the name wins; a table seen once
+// is not read again.
+enum class Source : uint8_t { Katana, KatanaParent, Jin, JinParent, JinThing, Live };
+
+inline const char* SourceName(Source s) {
+    switch (s) {
+        case Source::Katana: return "the katana's table";
+        case Source::KatanaParent: return "a parent of the katana's table";
+        case Source::Jin: return "Jin's table";
+        case Source::JinParent: return "a parent of Jin's table";
+        case Source::JinThing: return "the table of one of Jin's things";
+        case Source::Live: return "a live psys under Jin or the katana";
+    }
+    return "?";
+}
+
+struct Owner {
+    uint64_t object = 0;  // whose table
+    uint64_t table = 0;
+    Source source = Source::Jin;
+};
+
+// `table` added for `object` unless it is 0 or already there. Returns the new count.
+inline int AddOwner(Owner* out, int n, int room, uint64_t object, uint64_t table, Source s) {
+    if (!table || n >= room) return n;
+    for (int i = 0; i < n; ++i) {
+        if (out[i].table == table) return n;
+    }
+    out[n] = Owner{object, table, s};
+    return n + 1;
+}
+
+// The order: with `bladeFirst` (the blade's effects) the katana's chain, then Jin's; else (the
+// aura, the drain) Jin's chain, then the katana's. Jin's things always last. Each chain is its
+// owner's own table first, then its parents' (the sources say which). Returns the count.
+inline int SearchOrder(bool bladeFirst, const Owner* katana, int kn, const Owner* jin, int jn,
+                       const Owner* things, int tn, Owner* out, int room) {
+    int n = 0;
+    const Owner* first = bladeFirst ? katana : jin;
+    const int fn = bladeFirst ? kn : jn;
+    const Owner* second = bladeFirst ? jin : katana;
+    const int sn = bladeFirst ? jn : kn;
+    for (int i = 0; i < fn; ++i) n = AddOwner(out, n, room, first[i].object, first[i].table, first[i].source);
+    for (int i = 0; i < sn; ++i) n = AddOwner(out, n, room, second[i].object, second[i].table, second[i].source);
+    for (int i = 0; i < tn; ++i) n = AddOwner(out, n, room, things[i].object, things[i].table, things[i].source);
+    return n;
+}
+
+// The first owner whose table `has(table, hash)`: its index, or -1.
+template <typename Has>
+int FirstOwner(const Owner* owners, int n, uint64_t hash, Has has) {
+    for (int i = 0; i < n; ++i) {
+        if (has(owners[i].table, hash)) return i;
     }
     return -1;
 }
