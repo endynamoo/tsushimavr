@@ -108,6 +108,46 @@ void TestFaceAndKatana() {
               std::strstr(text, "140 cm"));
 }
 
+// Bout 231: a level is the whole body's (his face's too): raised only on Jin by default.
+void TestLevelsOnlyJin() {
+    const Factors d = Resolve(Parse(""));
+    Check("levels: Jin's x2.5, others' the game's own", d.level == 2.5f && d.levelOthers == 1.0f);
+    Check("levels: others' limits the game's own", d.limits == 1.0f);
+    const Factors k = Resolve(Parse("level_others 2 limits 1.5 level 3"));
+    Check("levels: the words", k.levelOthers == 2.0f && k.limits == 1.5f && k.level == 3.0f);
+    Check("levels: in equality", !(Parse("limits 2") == Parse("")) &&
+                                     !(Parse("level_others 2") == Parse("")));
+    Check("levels: off is 1", Resolve(Parse("off")).levelOthers == 1.0f &&
+                                  Resolve(Parse("off")).limits == 1.0f);
+    Check("levels: a knob at most 10", Resolve(Parse("limits 50")).limits == 10.0f);
+    // SET_BLOOD_LEVEL's factor by model.
+    Check("level: Jin's model x level", LevelFactorFor(0x5000, 0x5000, 2.5f, 1.0f) == 2.5f);
+    Check("level: an enemy's model x level_others", LevelFactorFor(0x6000, 0x5000, 2.5f, 1.0f) == 1.0f);
+    Check("level: Jin not known: as others", LevelFactorFor(0x5000, 0, 2.5f, 1.0f) == 1.0f);
+    Check("level: an enemy's SET_BLOOD_LEVEL kept",
+          ScaleLevel(0.4f, 1, LevelFactorFor(0x6000, 0x5000, 2.5f, 1.0f)) == 0.4f);
+    // A request on an enemy: the amount x2.5, the limits the game's own.
+    float amount = 0.4f, limit = 0.5f, read = 1.0f;
+    Check("a request on others: scaled", ScaleRequest(2.5f, 1.0f, &amount, &limit, &read));
+    Check("a request on others: the amount x2.5", Near(amount, 1.0f));
+    Check("a request on others: the limit kept", Near(limit, 0.5f) && Near(read, 1.0f));
+    amount = 0.4f, limit = 0.5f, read = 1.0f;
+    Check("a request: limits x2 alone", ScaleRequest(1.0f, 2.0f, &amount, &limit, &read) &&
+                                            Near(amount, 0.4f) && Near(limit, 0.75f));
+    amount = 0.4f, limit = 0.5f, read = 1.0f;
+    Check("a request: both 1 left alone", !ScaleRequest(1.0f, 1.0f, &amount, &limit, &read));
+    Check("a request: a bad limits factor left alone",
+          !ScaleRequest(2.5f, NAN, &amount, &limit, &read) && amount == 0.4f);
+    // The limits' scale CalmFace takes back.
+    Check("limit scale: x2.5 is 1.75, x1 is 1", Near(LimitScale(2.5f), 1.75f) &&
+                                                  Near(LimitScale(1.0f), 1.0f) &&
+                                                  Near(LimitScale(NAN), 1.0f));
+    char text[1400];
+    Check("describe: the levels", Describe(Parse(""), text, sizeof(text)) > 0 &&
+                                      std::strstr(text, "on Jin") != nullptr &&
+                                      std::strstr(text, "x1.00 on others") != nullptr);
+}
+
 void TestMath() {
     // The game's scale 1 (the option on): amount 0.4, limit 0.5 * (1/2 + 1/2).
     float amount = 0.4f, limit = 0.5f, read = 1.0f;
@@ -357,6 +397,7 @@ void TestGame(const std::string& path) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    TestLevelsOnlyJin();
     TestFaceAndKatana();
     TestParse();
     TestMath();

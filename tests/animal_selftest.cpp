@@ -190,8 +190,19 @@ void Damage() {
 
 }  // namespace
 
+// Bout 231: a bear is a CHorse, but not a horse to the blood and the gashes.
+void HorseOrNot() {
+    Check("a horse (CHorse, Horse) is a horse", IsHorse(At(Class::Horse, "Horse")));
+    Check("a CHorse of no known archetype is a horse", IsHorse(At(Class::Horse, "nothing")));
+    Check("a bear (CHorse, Bear) is not a horse", !IsHorse(At(Class::Horse, "Bear")));
+    Check("a boar is not a horse", !IsHorse(At(Class::Horse, "Boar")) &&
+                                       !IsHorse(At(Class::Step, "Boar")));
+    Check("a dog (CStep) is not a horse", !IsHorse(At(Class::Step, "Dog")));
+}
+
 int main() {
     Archetypes();
+    HorseOrNot();
     Classes();
     Judging();
     Horses();

@@ -1661,7 +1661,7 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
     }
     if (hilt && tip) {
         // blood.txt: the game's blood on the katana (BloodGame.h), by its model when known.
-        blood::NoteBlade(hilt, tip, realhit::JinWeapon());
+        blood::NoteBlade(hilt, tip, realhit::JinWeapon(), jin);
     }
     // No blade in the hand: a held scabbard is the stand-in (Scabbard.h).
     g_bladeIsSecond = (!hilt || !tip) && g_second;

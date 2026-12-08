@@ -147,12 +147,23 @@ struct Config {
     float katana = -1.0f;
     float katanaSize = -1.0f;
     float katanaNear = 10.0f;
+    // Bout 231 (2026-12-08, the owner: "their face still gets a little too bloody"): the head
+    // and face requests kept the game's amount, but a character's blood LEVEL is one number for
+    // his whole model (the record's +0x710 from SET_BLOOD_LEVEL, +0x714 raised by each request
+    // up to its limits), and it shows on his face too. So the level is raised only on Jin:
+    // `level` is SET_BLOOD_LEVEL's factor on Jin's model, `level_others` on everyone else's (-1:
+    // 1, the game's own); `limits` is how far one request may raise the level of anyone but Jin
+    // (-1: 1, the game's own limits; the amount, and so the spots in his blood mask, still x
+    // `body`). Jin keeps `body` on both, as before.
+    float levelOthers = -1.0f;
+    float limits = -1.0f;
     bool probe = false;       // logs each scaled request
     bool operator==(const Config& o) const {
         return on == o.on && factor == o.factor && body == o.body && level == o.level &&
                size == o.size && particles == o.particles && shader == o.shader &&
                blade == o.blade && face == o.face && katana == o.katana &&
-               katanaSize == o.katanaSize && katanaNear == o.katanaNear && probe == o.probe;
+               katanaSize == o.katanaSize && katanaNear == o.katanaNear &&
+               levelOthers == o.levelOthers && limits == o.limits && probe == o.probe;
     }
 };
 
@@ -160,6 +171,8 @@ struct Factors {
     float body = 1.0f, level = 1.0f, size = 1.0f, particles = 1.0f, shader = 1.0f, blade = 1.0f;
     float face = 0.0f;  // cm above his feet; 0: no face test
     float katana = 1.0f, katanaSize = 1.0f, katanaNear = 0.0f;
+    float levelOthers = 1.0f;  // SET_BLOOD_LEVEL on anyone but Jin
+    float limits = 1.0f;       // a request's limits on anyone but Jin
 };
 
 inline Factors Resolve(const Config& c) {
@@ -178,7 +191,15 @@ inline Factors Resolve(const Config& c) {
     f.katana = pick(c.katana, 2.0f * c.factor);
     f.katanaSize = pick(c.katanaSize, c.factor);
     f.katanaNear = c.katanaNear;
+    f.levelOthers = pick(c.levelOthers, 1.0f);
+    f.limits = pick(c.limits, 1.0f);
     return f;
+}
+
+// What a request's limits are multiplied by at the game's scale 1 when they are scaled by `k`
+// (the game's own rule: x(k / 2 + 1 / 2)). Gash.h CalmFace takes it back on a face.
+inline float LimitScale(float k) {
+    return k >= 0.0f && std::isfinite(k) ? 0.5f * k + 0.5f : 1.0f;
 }
 
 // Whether a place `above` cm over his feet is his head or face (`face` from Resolve; 0 none).
@@ -225,6 +246,8 @@ inline Config Parse(const std::string& text) {
                       : w == "blade"     ? &c.blade
                       : w == "katana"    ? &c.katana
                       : w == "katana_size" ? &c.katanaSize
+                      : w == "level_others" ? &c.levelOthers
+                      : w == "limits"    ? &c.limits
                                          : nullptr;
         if (w == "face" || w == "katana_near") {
             const size_t back = at;
@@ -267,14 +290,17 @@ inline int Describe(const Config& c, char* out, size_t size) {
     const Factors f = Resolve(c);
     return std::snprintf(out, size,
                          "x%.2f: a body's or a blade's blood per hit x%.2f (its limits by the "
-                         "game's own rule), SET_BLOOD_LEVEL x%.2f, a spot's radius x%.2f, the "
+                         "game's own rule on Jin, x%.2f on others: how far one hit raises a "
+                         "whole body's level), SET_BLOOD_LEVEL x%.2f on Jin and x%.2f on others "
+                         "(a level is the whole body's, his face's too), a spot's radius x%.2f, the "
                          "particles x%.2f, the materials' constant x%.2f, the mod's katana blood "
                          "(the wipe's strokes) x%.2f; the game's blood on the katana (within %.0f "
                          "cm of the player's blade) x%.2f, its spots' radius x%.2f; a request at his "
                          "head or face (%.0f cm or more above his feet; 0 none) and its spot at "
                          "the game's own amount%s; only "
                          "while the game's Blood option is on",
-                         c.factor, f.body, f.level, f.size, f.particles, f.shader, f.blade,
+                         c.factor, f.body, f.limits, f.level, f.levelOthers, f.size, f.particles,
+                         f.shader, f.blade,
                          f.katanaNear, f.katana, f.katanaSize,
                          f.face,
                          c.probe ? "; the probe ON" : "");
@@ -287,18 +313,30 @@ inline int Describe(const Config& c, char* out, size_t size) {
 // game is about to turn into the second limit's factor the same way. Afterwards they are as if
 // the scale had been `read * k`. Only for blood being added (a positive amount) with the
 // option on (a positive scale): a request that takes blood off (mud) is left alone.
-inline bool ScaleRequest(float k, float* amount, float* limit, float* read) {
-    if (!(k >= 0.0f) || k == 1.0f || !std::isfinite(k) || !(*amount > 0.0f) ||
-        !std::isfinite(*amount) || !(*read > 0.0f) || !std::isfinite(*read) ||
-        !std::isfinite(*limit)) {
+// `kLimits` (Config::limits, bout 231) the limits' own factor: the limits (and the scale the
+// second one is made from) as if the scale had been `read * kLimits`, the amount x`k`.
+inline bool ScaleRequest(float k, float kLimits, float* amount, float* limit, float* read) {
+    if (!(k >= 0.0f) || !std::isfinite(k) || !(kLimits >= 0.0f) || !std::isfinite(kLimits) ||
+        (k == 1.0f && kLimits == 1.0f) || !(*amount > 0.0f) || !std::isfinite(*amount) ||
+        !(*read > 0.0f) || !std::isfinite(*read) || !std::isfinite(*limit)) {
         return false;
     }
     const float before = 0.5f * *read + 0.5f;
-    const float after = 0.5f * *read * k + 0.5f;
+    const float after = 0.5f * *read * kLimits + 0.5f;
     *amount *= k;
     *limit *= after / before;
-    *read *= k;
+    *read *= kLimits;
     return true;
+}
+
+inline bool ScaleRequest(float k, float* amount, float* limit, float* read) {
+    return ScaleRequest(k, k, amount, limit, read);
+}
+
+// SET_BLOOD_LEVEL's factor for a model: `level` on Jin's (`jinModel`, 0 when not known),
+// `levelOthers` on anyone else's.
+inline float LevelFactorFor(uintptr_t model, uintptr_t jinModel, float level, float levelOthers) {
+    return jinModel && model == jinModel ? level : levelOthers;
 }
 
 // SET_BLOOD_LEVEL's store: mode 1 (blood; 0 is mud) and a level above 0 (not a clean).

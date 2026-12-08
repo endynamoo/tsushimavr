@@ -160,6 +160,13 @@ Record ReadRecord(uintptr_t model) {
     return r;
 }
 
+// The katana's level after its last hit (BloodyBlade): the next hit's line says what became of
+// it since (kept, taken by a wipe, or the spots taken by the renderer).
+uintptr_t g_bladeModel = 0;
+float g_bladeLevelAfter = NAN;
+ULONGLONG g_bladeTick = 0;
+uint32_t g_bladeHits = 0;  // since the level was last seen to fall (a wipe or a clean)
+
 bool Probing() {
     return g_probeLines.fetch_add(1, std::memory_order_relaxed) < kMostProbeLines;
 }
@@ -271,6 +278,19 @@ void BloodyBlade(const Config& c, const dismember::Blow& blow) {
         return;
     }
     const Record before = ReadRecord(model);
+    // What became of the level since the last hit's (bout 231: proves it lasts until a wipe).
+    char since[200] = "the first hit on it";
+    if (model == g_bladeModel && std::isfinite(g_bladeLevelAfter)) {
+        const double ago = static_cast<double>(GetTickCount64() - g_bladeTick) / 1000.0;
+        const bool fell = std::isfinite(before.level) && before.level < g_bladeLevelAfter - 0.01f;
+        if (fell) g_bladeHits = 0;
+        std::snprintf(since, sizeof(since), "%.3f after its last hit %.1f s ago, %s", g_bladeLevelAfter,
+                      ago,
+                      fell ? "FELL since (a wipe or the game's clean)"
+                           : "kept since");
+    } else {
+        g_bladeHits = 0;
+    }
     int placed = 0;
     for (int i = 0; i < plan.count; ++i) {
         Request r;
@@ -293,13 +313,31 @@ void BloodyBlade(const Config& c, const dismember::Blow& blow) {
     }
     if (!placed) return;
     const Record after = ReadRecord(model);
-    Log("%s: the katana's blood: %d spot(s) on its model %llX by swing %u (%s%s) at %.0f%% of the "
-        "blade from the hilt, %.1f cm apart: amount %.2f each, limit %.2f, radius %.1f cm (then "
-        "blood.txt's katana factors); its level %.3f -> %.3f, %d spot(s) waiting",
+    ++g_bladeHits;
+    // Did the request reach its record? The level up, or new spots waiting for the renderer.
+    const char* took = "";
+    if (!std::isfinite(after.level)) {
+        took = ": its record NOT read (the level is not known)";
+    } else if (after.level > before.level + 1.0e-4f) {
+        took = ": RAISED";
+    } else if (after.spots > before.spots) {
+        took = after.level >= 0.999f ? ": at its most (1), the spots still go to its mask"
+                                     : ": the level UNCHANGED, the spots still go to its mask";
+    } else {
+        took = ": UNCHANGED (no level, no spot: the request did not take)";
+    }
+    Log("%s: the katana's blood: %d spot(s) on its model %llX by swing %u (%s%s, power %.2f, on "
+        "%s) at %.0f%% of the blade from the hilt, %.1f cm apart: amount %.2f each, limit %.2f, "
+        "radius %.1f cm (then blood.txt's katana factors); its level %.3f -> %.3f%s, %d spot(s) "
+        "waiting (%d before); hit %u on it since its last clean; its level was %s",
         kName, placed, static_cast<unsigned long long>(model), blow.swing,
-        blow.thrust ? "a thrust" : "a cut", blow.killed ? ", KILLING" : "", plan.share * 100.0f,
-        kBladeStep, spots[0].amount, spots[0].limit, spots[0].radius, before.level, after.level,
-        after.spots);
+        blow.thrust ? "a thrust" : "a cut", blow.killed ? ", KILLING" : "", blow.power,
+        blow.animal ? "an animal" : "a person", plan.share * 100.0f, kBladeStep, spots[0].amount,
+        spots[0].limit, spots[0].radius, before.level, after.level, took, after.spots,
+        before.spots, g_bladeHits, since);
+    g_bladeModel = model;
+    g_bladeLevelAfter = after.level;
+    g_bladeTick = GetTickCount64();
 }
 
 int NoteHit(const dismember::Blow& blow) {
@@ -325,17 +363,26 @@ int NoteHit(const dismember::Blow& blow) {
     v.model = modelRead;
     v.bleeds = (flags & kDefBlood) != 0 && mask != 0;
     v.power = blow.power;
+    // The katana's blood first, on every landed hit, whoever it met (bout 231: it waited on the
+    // gash's Judge below, so the bear's hits, taken for a horse's, left it clean).
+    if (const Why blade = JudgeBlade(c, v); blade == Why::Gash) {
+        BloodyBlade(c, blow);
+    } else if (c.probe || blade == Why::Faulted || blade == Why::CodeMissing ||
+               blade == Why::BloodUnknown) {
+        Log("%s: the katana's blood: none by swing %u (%s): %s", kName, blow.swing, blow.via,
+            WhyText(blade));
+    }
+    v.faulted = g_faulted;
     if (const Why why = Judge(c, v); why != Why::Gash) {
         // The quiet ones (Jin, allies, horses, the option off) only with the probe.
-        if (c.probe || why == Why::NoModel || why == Why::NoBlood || why == Why::Faulted) {
-            Log("%s: none on %llX by swing %u (%s, power %.2f): %s", kName,
+        if (c.probe || why == Why::NoModel || why == Why::NoBlood || why == Why::Faulted ||
+            why == Why::Weak) {
+            Log("%s: no gash on %llX by swing %u (%s, power %.2f%s): %s", kName,
                 static_cast<unsigned long long>(blow.target), blow.swing, blow.via, blow.power,
-                WhyText(why));
+                blow.animal ? ", an animal" : "", WhyText(why));
         }
         return 0;
     }
-    BloodyBlade(c, blow);  // the katana's blood, where it met him
-    if (g_faulted) return 0;
     Cut cut;
     for (int k = 0; k < 3; ++k) {
         cut.at[k] = blow.at[k];
@@ -359,16 +406,18 @@ int NoteHit(const dismember::Blow& blow) {
     }
     // On his head or face (`face`): the game's own amount there, not blood.txt's (a normal gash).
     const float body = blood::BodyAmount();
-    const int calmed = CalmFace(spots, plan.count, cut.axisKnown ? feet[2] : NAN, c.face, body);
+    const int calmed = CalmFace(spots, plan.count, cut.axisKnown ? feet[2] : NAN, c.face, body,
+                                blood::OthersLimitScale());
     if (calmed > 0) {
         Log("%s: %d of %d spot(s) on %llX by swing %u at his head or face (%.0f cm or more above "
             "his feet): the game's own amount (blood.txt's x%.2f taken back), a normal gash",
             kName, calmed, plan.count, static_cast<unsigned long long>(blow.target), blow.swing,
             c.face, body);
     }
-    Record before;
+    // His record before and after, every gash (bout 231): the spots reach his mask, and how far
+    // his whole body's level (his face's too) rose.
+    const Record before = ReadRecord(model);
     if (c.probe) {
-        before = ReadRecord(model);
         uint8_t bloody = 0;
         uintptr_t personDef = 0;
         if (ReadValue(blow.target + dismember::kDefAt, &personDef)) {
@@ -406,6 +455,7 @@ int NoteHit(const dismember::Blow& blow) {
         }
     }
     if (placed == 0) return 0;
+    const Record after = ReadRecord(model);
     char shape[160];
     if (plan.single) {
         std::snprintf(shape, sizeof(shape), "one deep spot (%s)", plan.why);
@@ -414,12 +464,16 @@ int NoteHit(const dismember::Blow& blow) {
                       plan.along[0], plan.along[1], plan.along[2],
                       plan.wrapped ? ", bent around him" : "");
     }
-    Log("%s: %d spot(s) on %llX by swing %u (%s; power %.2f%s%s) at %.0f %.0f %.0f: %s; radius "
-        "%.1f cm (sent %.2f: blood.txt's x%.2f), amount %.2f each, limit %.2f",
+    Log("%s: GASH: %d spot(s) on %llX by swing %u (%s; %s; power %.2f%s%s) at %.0f %.0f %.0f, "
+        "%.0f cm above his feet: %s; radius %.1f cm by power (sent %.2f: blood.txt's x%.2f), "
+        "amount %.2f each, limit %.2f; his record: %d -> %d spot(s) waiting, his body's level "
+        "%.3f -> %.3f",
         kName, placed, static_cast<unsigned long long>(blow.target), blow.swing, blow.via,
-        blow.power, blow.killed ? ", KILLING" : "", blow.thrust ? ", a thrust" : "", blow.at[0],
-        blow.at[1], blow.at[2], shape, spots[0].drawn, spots[0].radius, cut.radiusFactor,
-        spots[0].amount, spots[0].limit);
+        blow.animal ? "an animal" : "a person", blow.power, blow.killed ? ", KILLING" : "",
+        blow.thrust ? ", a thrust" : "", blow.at[0], blow.at[1], blow.at[2],
+        cut.axisKnown ? blow.at[2] - feet[2] : NAN, shape, spots[0].drawn, spots[0].radius,
+        cut.radiusFactor, spots[0].amount, spots[0].limit, before.spots, after.spots, before.level,
+        after.level);
     return placed;
 }
 
