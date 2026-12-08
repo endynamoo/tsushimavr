@@ -8446,7 +8446,7 @@ void FeedFists(const float root[16], const float* body, const nativespine::Torso
         const uint64_t now = GetTickCount64();
         const uint64_t fistAt = g_fistAt.load(std::memory_order_relaxed);
         const bool fingers = fistAt != 0 && now - fistAt <= 200;
-        const weapon::WeaponDef hands = unarmed::HandsDef();
+        const weapon::WeaponDef hands = unarmed::BareHands(feed.config).base;  // HandWeapon.h
         const float* chest = body + nativespine::kChest * 16 + 12;
         const float* hips = body + 3 * 16 + 12;  // joint 3 (docs/BONE-MAP.md)
         for (int side = 0; side < 2; ++side) {

@@ -35,6 +35,7 @@
 #include "game/BladeBlock.h"
 #include "game/Charge.h"
 #include "game/Damage.h"
+#include "game/HandWeapon.h"
 #include "game/Weapon.h"
 
 namespace tsv::unarmed {
@@ -194,27 +195,53 @@ inline bool Guards(const Config& c) { return c.on && c.guard; }
 // The charged punch: the punches on, and not "nocharge".
 inline bool Charges(const Config& c) { return Punches(c) && c.charge.on; }
 
-// --- The bare hands' WeaponDef -----------------------------------------------------------------
-// The knuckles sit about 9 cm from the wrist (ArrowHand.h kRestFromWrist, HandTouch.h); the
-// forearm's capsule is SwordBody.h's (5 cm round), 3 cm past the wrist for the guard on the back
-// of the hand.
-inline constexpr float kKnucklesFrom = 5.0f;
-inline constexpr float kKnucklesTo = 10.0f;
-inline constexpr float kKnucklesRadius = 4.5f;
-inline constexpr float kPastWrist = 3.0f;
-inline constexpr float kForearmRadius = 5.0f;
+// --- The bare hands as a hand weapon (HandWeapon.h) ----------------------------------------
+// The geometry is the weapon system's (HandWeapon.h); hand_to_hand.txt's numbers fill the rest.
+using weapon::kForearmRadius;
+using weapon::kKnucklesFrom;
+using weapon::kKnucklesRadius;
+using weapon::kKnucklesTo;
+using weapon::kPastWrist;
 
 inline weapon::WeaponDef HandsDef() {
-    weapon::WeaponDef d;
-    d.name = "the hands";
-    d.bladed = false;
-    d.strike = weapon::ArmSegment{kKnucklesFrom, kKnucklesTo, kKnucklesRadius};
-    d.guard = weapon::ArmSegment{0.0f, kPastWrist, kForearmRadius};
-    for (weapon::GripPose& g : d.grips) {
-        g.allowed = false;  // nothing is held: no grip
-    }
-    d.meetReach = 0.0f;
-    d.throwScale = 0.0f;
+    return weapon::WornDef("the hands", weapon::ArmSegment{kKnucklesFrom, kKnucklesTo, kKnucklesRadius},
+                           weapon::ArmSegment{0.0f, kPastWrist, kForearmRadius});
+}
+
+// hand_to_hand.txt's speed band, the knuckles' strike and the forearms' guard.
+inline weapon::SpeedBand BandOf(const Config& c) {
+    weapon::SpeedBand b;
+    b.light = c.light;
+    b.firm = c.firm;
+    b.hard = c.hard;
+    b.weakest = kWeakest;
+    b.strongest = kStrongest;
+    return b;
+}
+inline weapon::StrikeSurface KnucklesOf(const Config& c) {
+    return weapon::StrikeSurface{"the knuckles", HandsDef().strike, weapon::Along::Fingers, c.damage,
+                                 c.jab, false, -1};
+}
+inline weapon::BlockSurface ForearmsOf(float reach, float soft, float perfect) {
+    return weapon::BlockSurface{"the forearm", HandsDef().guard, weapon::Along::Forearm, reach, soft,
+                                perfect};
+}
+inline weapon::BlockSurface ForearmsOf(const Config& c) { return ForearmsOf(c.reach, c.soft, c.perfect); }
+
+// The bare hands' HandWeaponDef: one strike (the knuckles), one guard (the forearms), no blade.
+inline weapon::HandWeaponDef BareHands(const Config& c) {
+    weapon::HandWeaponDef d;
+    d.base = HandsDef();
+    d.strikes[0] = KnucklesOf(c);
+    d.strikeCount = 1;
+    d.blocks[0] = ForearmsOf(c);
+    d.blockCount = 1;
+    d.bladeCount = 0;
+    d.speed = BandOf(c);
+    d.stagger = weapon::StaggerRule{c.stagger, c.staggerFrom, kStaggerQuietMs};
+    d.wear = c.wear;
+    d.feel = weapon::StrikeHaptics{0.35f, 0.45f};
+    d.equippable = true;
     return d;
 }
 
@@ -291,18 +318,7 @@ inline bool ArmInFront(const float from[3], const float to[3], const float chest
 
 // --- The punch ----------------------------------------------------------------------------------
 // The fist's own speed scale: 0.6 at `light` (and slower), 1 at `firm`, 1.5 at `hard` and more.
-inline float SpeedScale(float speed, const Config& c) {
-    if (!std::isfinite(speed) || speed <= c.light) {
-        return kWeakest;
-    }
-    if (speed <= c.firm) {
-        return kWeakest + (1.0f - kWeakest) * (speed - c.light) / (c.firm - c.light);
-    }
-    if (speed >= c.hard) {
-        return kStrongest;
-    }
-    return 1.0f + (kStrongest - 1.0f) * (speed - c.firm) / (c.hard - c.firm);
-}
+inline float SpeedScale(float speed, const Config& c) { return weapon::ScaleAt(BandOf(c), speed); }
 
 // A jab: the fist moves along its own way (from the wrist to the knuckles), as a scabbard's poke
 // (Scabbard.h IsPoke: 80% of its speed).
@@ -320,9 +336,7 @@ inline bool IsJab(const float velocity[3], const float from[3], const float to[3
 // What a punch does, from the katana's hit there (`plain`): its share, by the fist's speed, a
 // jab's bonus and the part it lands on (`height` above his feet, cm; NaN: the body).
 inline float PunchAmount(float plain, float speed, bool jab, float height, const Config& c) {
-    const float a = plain * c.damage * SpeedScale(speed, c) * (jab ? c.jab : 1.0f) *
-                    damage::PartScale(damage::PartAt(height));
-    return std::isfinite(a) && a > 0.0f ? a : 0.0f;
+    return weapon::StrikeAmount(KnucklesOf(c), BandOf(c), plain, speed, jab, height);
 }
 
 // --- What a landed punch does besides its health (bout 229, 2026-12-07) ------------------------
@@ -340,54 +354,25 @@ inline float PunchAmount(float plain, float speed, bool jab, float height, const
 
 // Block damage of a landed punch on a guard of `most` block points, or 0.
 inline float PunchWear(float most, float speed, const Config& c) {
-    if (!std::isfinite(most) || !(most > 0.0f) || !(c.wear > 0.0f)) {
-        return 0.0f;
-    }
-    const float w = most * c.wear * SpeedScale(speed, c);
-    return std::isfinite(w) && w > 0.0f ? w : 0.0f;
+    return weapon::StrikeWear(BareHands(c), most, speed);
 }
 
 // Whether a landed punch at `speed` staggers (the quiet time aside).
 inline bool PunchStaggers(float speed, const Config& c) {
-    return c.stagger && std::isfinite(speed) && speed >= c.staggerFrom;
+    return weapon::StrikeStaggers(BareHands(c).stagger, speed);
 }
 
 // How strongly the punching hand buzzes, 0.35 (light) to 0.8 (hard).
-inline float PunchFeel(float speed, const Config& c) {
-    const float t = (SpeedScale(speed, c) - kWeakest) / (kStrongest - kWeakest);
-    return 0.35f + 0.45f * (t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t));
-}
+inline float PunchFeel(float speed, const Config& c) { return weapon::StrikeFeel(BareHands(c), speed); }
 
 // One stagger a person every kStaggerQuietMs: a flurry of jabs is not a stun lock.
 class StaggerQuiet {
 public:
-    static constexpr int kKept = 8;
-    // True (and noted) if `target` may stagger now.
-    bool Take(uint64_t target, uint64_t now) {
-        if (target == 0) {
-            return false;
-        }
-        int slot = 0;
-        for (int i = 0; i < kKept; ++i) {
-            if (who_[i] == target) {
-                if (now - at_[i] < kStaggerQuietMs) {
-                    return false;
-                }
-                slot = i;
-                break;
-            }
-            if (at_[i] < at_[slot]) {
-                slot = i;  // the oldest (or an empty one)
-            }
-        }
-        who_[slot] = target;
-        at_[slot] = now;
-        return true;
-    }
+    static constexpr int kKept = weapon::StaggerQuiet::kKept;
+    bool Take(uint64_t target, uint64_t now) { return quiet_.Take(target, now, kStaggerQuietMs); }
 
 private:
-    uint64_t who_[kKept] = {};
-    uint64_t at_[kKept] = {};
+    weapon::StaggerQuiet quiet_;
 };
 
 // One punch of one fist: fast enough to hit (`light` or more), each person hit once in it, at
@@ -502,20 +487,7 @@ private:
 // not null: the arm's speed there.
 inline blade::Guard ArmGrade(const blade::Crossing& at, const float arm[3], bool mayParry,
                              const Config& c, float reachScale = 1.0f, float* swing = nullptr) {
-    const float speed = Length(arm);
-    if (swing) {
-        *swing = std::isfinite(speed) ? speed : 0.0f;
-    }
-    if (!(at.distance <= c.reach * reachScale)) {
-        return blade::Guard::None;
-    }
-    if (!mayParry || !std::isfinite(speed)) {
-        return blade::Guard::Block;
-    }
-    const blade::Guard guard = speed >= c.perfect ? blade::Guard::Perfect
-                               : speed >= c.soft  ? blade::Guard::Soft
-                                                  : blade::Guard::Block;
-    return blade::Against(guard, arm, at.move);
+    return weapon::GuardGrade(ForearmsOf(c), at, arm, mayParry, reachScale, swing);
 }
 
 // Whether an arm's guard may press LB for the game's own block or parry: only with the katana

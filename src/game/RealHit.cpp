@@ -5338,7 +5338,9 @@ void ChargeClass(uintptr_t target, int32_t* archetype, uint32_t* flags, float* m
 }
 
 // A ray of a fist met something: through the held scabbard's blunt path (BluntTarget), a person
-// takes the katana's hit by the fist's own scale (unarmed::PunchAmount). At the charge's MAX
+// takes the katana's hit by the fist's own scale. The fist is the bare hands' hand weapon
+// (unarmed::BareHands, HandWeapon.h): its knuckles' strike, its speed band, its wear, its
+// stagger and its buzz are the def's data, the same path a claw or a gauntlet takes. At the charge's MAX
 // (`charged`, the right fist only), it is the charged punch instead. True if it was a hit.
 bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float velocity[3], bool jab,
                int side, const unarmed::Config& config, unarmed::PunchSwing* swing,
@@ -5363,7 +5365,9 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
     float feet[3] = {};
     const float height = ReadValue(target + 0x180, &feet) ? ray.at[2] - feet[2] : NAN;
     const float plain = hit.amount;
-    hit.amount = unarmed::PunchAmount(plain, speed, jab, height, config);
+    const weapon::HandWeaponDef hands = unarmed::BareHands(config);
+    const weapon::StrikeSurface& knuckles = hands.strikes[0];
+    hit.amount = weapon::StrikeAmount(knuckles, hands.speed, plain, speed, jab, height);
     if (!(hit.amount > 0.0f)) {
         return false;
     }
@@ -5375,7 +5379,7 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         // A landed punch chips his health, wears his guard toward the game's own guard break
         // (a stun), staggers him, and buzzes the hand that punched (Unarmed.h, bout 229).
         const broken::Guard was = GuardOf(target);
-        const float wear = was.left > broken::kEmpty ? unarmed::PunchWear(was.most, speed, config)
+        const float wear = was.left > broken::kEmpty ? weapon::StrikeWear(hands, was.most, speed)
                                                      : 0.0f;
         const bool breaks = wear > 0.0f && broken::Breaks(was, wear);
         hit.block = breaks ? broken::BreakingBlock(was, wear) : wear;
@@ -5386,20 +5390,20 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         }
         swing->Hit(target);
         NoteFoe(target);
-        xr::PunchPulse(side, unarmed::PunchFeel(speed, config));
+        xr::PunchPulse(side, weapon::StrikeFeel(hands, speed));
         const bool killed = !(before > hit.amount);
-        static unarmed::StaggerQuiet quiet;
+        static weapon::StaggerQuiet quiet;
         const char* stagger = "no stagger (nostagger, or slower than stagger)";
         if (killed) {
             stagger = "no stagger (the punch killed him)";
         } else if (breaks) {
             stagger = "no stagger hit (the game's guard break is his reaction)";
-        } else if (!unarmed::PunchStaggers(speed, config)) {
+        } else if (!weapon::StrikeStaggers(hands.stagger, speed)) {
         } else if (!g_guardReact.load(std::memory_order_relaxed)) {
             stagger = "no stagger (guard_react.txt 0)";
         } else if (!g_addTagReady.load(std::memory_order_relaxed)) {
             stagger = "no stagger (the tag hook is not in)";
-        } else if (!quiet.Take(target, GetTickCount64())) {
+        } else if (!quiet.Take(target, GetTickCount64(), hands.stagger.quietMs)) {
             stagger = "no stagger (he staggered from a punch just now)";
         } else {
             Hit blocked = hit;
@@ -5415,7 +5419,7 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
             "%s%s",
             unarmed::HandName(side), static_cast<unsigned long long>(target), speed, hit.amount,
             jab ? "jab" : "hook", damage::Name(damage::PartAt(height)), height, before, plain,
-            config.damage, unarmed::SpeedScale(speed, config), was.left, was.most, hit.block,
+            knuckles.damage, weapon::ScaleAt(hands.speed, speed), was.left, was.most, hit.block,
             breaks ? ": BREAKS it (the game's guard break, a stun)" : "", stagger,
             killed ? "; KILLED" : "");
         return true;
@@ -5424,7 +5428,7 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         "the katana's %.1f times %.2f, the fist's scale %.2f): the CHARGED punch",
         unarmed::HandName(side), static_cast<unsigned long long>(target), speed, hit.amount,
         jab ? "jab" : "hook", damage::Name(damage::PartAt(height)), height, before, plain,
-        config.damage, unarmed::SpeedScale(speed, config));
+        knuckles.damage, weapon::ScaleAt(hands.speed, speed));
     int32_t archetype = -1;
     uint32_t flags = 0;
     float most = NAN;

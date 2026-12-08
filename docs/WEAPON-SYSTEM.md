@@ -629,3 +629,44 @@ way`; at the end `charge punch: 1A2B3C4D normal Skirmisher killed, travelled 5.8
    hands already at the hip: no charge until a hand leaves and comes back. Wait out `window`:
    `the window ran out`.
 6. A clap (the VR menu) and a gourd taken with the grip still work as before.
+
+## Hand-to-hand as a weapon class (HandWeapon.h)
+
+**Why (the owner, 2026-12-08):** "H2H combat can be added to the weapon system class; we will add
+weapons for it like iron claws and gauntlets with retractable blades."
+
+**Now** a weapon worn on the hands is a `weapon::HandWeaponDef` (`src/game/HandWeapon.h`), data
+only:
+
+- its `WeaponDef` (`WornDef`: no blade to hold, no grip, no throw);
+- its **strike surfaces** (up to 4): a capsule along the fingers from the wrist, its share of the
+  katana's hit, its jab bonus, edged or blunt, and the retractable blade it belongs to (or none);
+- its **block surfaces** (up to 2): a capsule along the forearm, its reach, and the arm speeds of
+  a soft and a perfect parry;
+- its speed band (light, firm, hard: 0.6, 1 and 1.5 of a strike), its stagger (from what speed,
+  one a person how often), its guard wear and its haptics (the buzz's least and span);
+- its **retractable blades** (up to 2): seconds to extend and to retract, in or out at first. A
+  blade's strike surface is live only while the blade is out, and only as long as it is out
+  (`BladeState`: `Extend`, `Retract`, `Toggle`, `Update(dt)`; `SurfaceNow`).
+
+One set of rules serves every hand weapon: `ScaleAt`, `StrikeAmount`, `StrikeWear`,
+`StrikeStaggers`, `StrikeFeel`, `GuardGrade` (the arm guard's block, soft and perfect parry) and
+`StaggerQuiet`.
+
+- **The bare hands** are `unarmed::BareHands(config)`: the knuckles (one strike), the forearms
+  (one guard), no blade, `hand_to_hand.txt`'s numbers as the def's data. The punch
+  (`RealHit.cpp PunchMeet`: amount, wear, stagger, buzz), the arm guard's grade
+  (`BlockHit.cpp MeetArms`) and the knuckles' and forearms' capsules (`CameraProbe.cpp`) go
+  through the def. `unarmed::PunchAmount`, `PunchWear`, `PunchStaggers`, `PunchFeel`,
+  `SpeedScale`, `ArmGrade` and `StaggerQuiet` are now thin calls into it. Nothing a player feels
+  changed: `hand_weapon_selftest` compares the rules bit for bit with frozen copies of them as
+  they were (3da9bf4) over thousands of speeds, heights, guards and crossings.
+- **Stubs, not equippable** (`equippable` false, no mesh, behind no switch): `IronClawsDef` (three
+  edged claws to 22 cm past the wrist, 0.8 of the katana's hit, the knuckles too, the claw's
+  back guarding 35 cm) and `GauntletDef` (armoured knuckles at 0.6, a wrist blade at 1.0 that
+  extends 30 cm in 0.12 s and retracts in 0.18 s, a plate guarding 40 cm that parries at 280 and
+  560 cm/s). The selftest runs both through the same strike, wear, stagger, buzz, guard and
+  capsule paths as the fists.
+
+**Next:** equipping one (a mesh on the hand, a slot in the weapon state), and the blade's
+extend and retract on a gesture.

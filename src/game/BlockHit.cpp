@@ -936,13 +936,12 @@ int MeetArms(Weapon* weapon, double now, const blade::Crossing& bladeAt, bool bl
         }
         float move[3];
         g_armTrack[side].MotionAt(crossed[side].mine, move);
-        unarmed::Config config;
-        config.reach = g_arms.reach;
-        config.soft = g_arms.soft;
-        config.perfect = g_arms.perfect;
-        // Closing in, it is graded before it is in reach (PressArm times LB by `coming`).
-        grade[side] = unarmed::ArmGrade(crossed[side], move, g_arms.mayParry[side], config,
-                                        closing ? 1.0e6f : ReachOf(*weapon), &swings[side]);
+        // The bare hands' block surface (HandWeapon.h), hand_to_hand.txt's numbers. Closing
+        // in, it is graded before it is in reach (PressArm times LB by `coming`).
+        const weapon::BlockSurface forearm =
+            unarmed::ForearmsOf(g_arms.reach, g_arms.soft, g_arms.perfect);
+        grade[side] = weapon::GuardGrade(forearm, crossed[side], move, g_arms.mayParry[side],
+                                         closing ? 1.0e6f : ReachOf(*weapon), &swings[side]);
         hit.met = grade[side] != blade::Guard::None;
         hit.distance = crossed[side].distance;
     }
