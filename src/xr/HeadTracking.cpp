@@ -265,6 +265,10 @@ bool ShowingPair() {
     return g_frames[0].slot >= 0 && g_frames[0].view.vr && g_frames[1].view.vr &&
            g_frames[0].view.pair != 0 && g_frames[0].view.pair == g_frames[1].view.pair;
 }
+// Headset frames that showed a game image from the head, and those that showed a pair
+// (ShownCounts, for native stereo's health).
+std::atomic<uint64_t> g_shownVr{0};
+std::atomic<uint64_t> g_shownPairs{0};
 std::atomic<bool> g_sessionFocused{false};
 std::atomic<uint64_t> g_sessionEpoch{0};
 std::atomic<uint64_t> g_headPoseTick{0};           // GetTickCount64 at the last valid view
@@ -7181,6 +7185,10 @@ void ThreadMain() {
                 view.fov.angleDown = -view.fov.angleUp;
             }
         }
+        if (showVr && !diagnosticView) {
+            g_shownVr.fetch_add(1, std::memory_order_relaxed);
+            if (ShowingPair()) g_shownPairs.fetch_add(1, std::memory_order_relaxed);
+        }
         static bool loggedPair = false;
         if (ShowingPair() != loggedPair) {
             loggedPair = !loggedPair;
@@ -7983,6 +7991,11 @@ float TakeSnapTurn() {
 
 float HalfIpdMetres() {
     return g_halfIpd.load(std::memory_order_relaxed);
+}
+
+void ShownCounts(uint64_t* frames, uint64_t* pairs) {
+    *frames = g_shownVr.load(std::memory_order_relaxed);
+    *pairs = g_shownPairs.load(std::memory_order_relaxed);
 }
 
 bool EyeTangents(int eye, float tan[4]) {

@@ -18395,6 +18395,11 @@ bool PoseCutscene(SafetyHookContext& ctx, uintptr_t view, uint32_t site, uint64_
     return true;
 }
 
+// The last pose the camera hook gave the main view in play (for native stereo's second render).
+// Fresh: the main view's last SetPose (of the first render) took the play path that set it.
+thread_local float t_lastPose[16];
+thread_local bool t_lastPoseFresh = false;
+
 void OnSetPose(SafetyHookContext& ctx) {
     const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
     uintptr_t returnAddress = 0;
@@ -18406,6 +18411,15 @@ void OnSetPose(SafetyHookContext& ctx) {
     const uint32_t site = returnAddress >= g_mainImageBase && returnAddress < g_mainImageEnd
                               ? static_cast<uint32_t>(returnAddress - g_mainImageBase)
                               : 0;
+    if (view == mainView && syncstereo::InSecondRender()) {
+        // Native stereo's second render (game/SyncStereo.h): the main view keeps the pose the
+        // first render had (the right eye is folded in at slot 43), and nothing of the game
+        // thread's once-a-tick work runs again.
+        syncstereo::NoteSecondRenderPose();
+        if (t_lastPoseFresh) ctx.rdx = reinterpret_cast<uintptr_t>(t_lastPose);
+        return;
+    }
+    if (view == mainView) t_lastPoseFresh = false;
     const CameraKind kind = KindOf(view, mainView, site);
     LogCameraSite(view, site, kind);
     if (kind == CameraKind::Scripted && view == mainView) {
@@ -18817,7 +18831,10 @@ void OnSetPose(SafetyHookContext& ctx) {
         if (tickPairs) {
             nextEye = 0;
         }
-        if ((g_pairStereo.load(std::memory_order_relaxed) || tickPairs) && halfIpd > 0.0f &&
+        // native_stereo.txt `on` that cannot run or stopped: alternating eyes (its fail-safe).
+        if ((g_pairStereo.load(std::memory_order_relaxed) || tickPairs ||
+             syncstereo::FallbackPairs()) &&
+            halfIpd > 0.0f &&
             !maindepth::Active() && !syncstereo::OnePerTick()) {
             std::lock_guard lock(recenterMutex);
             if (nextEye == 0 || now - pairTick > 50) {
@@ -18882,6 +18899,8 @@ void OnSetPose(SafetyHookContext& ctx) {
             trace::Camera(count, frame, t_pose);
         }
         ctx.rdx = reinterpret_cast<uintptr_t>(t_pose);
+        std::memcpy(t_lastPose, t_pose, sizeof(t_lastPose));
+        t_lastPoseFresh = true;
         rendered.vr = true;
         rendered.why = floatui::Why::Play;
         rendered.head = head;
@@ -24044,6 +24063,11 @@ void FoliageMark() { g_foliageMarkWanted.store(true, std::memory_order_relaxed);
 
 int RenderedEye() {
     return g_cameraEye.load(std::memory_order_relaxed);
+}
+
+bool SecondEyeWaiting() {
+    std::lock_guard lock(g_secondEyeMutex);
+    return g_secondEyeReady;
 }
 
 bool RecordSecondEye() {

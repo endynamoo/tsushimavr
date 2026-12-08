@@ -12,9 +12,18 @@ a self-test on the software device, **[web]** a public source (listed at the end
 claims, not facts), **[guess]** not checked.
 
 **The switch, `native_stereo.txt`, is OFF by default** (no file, no change at all: no hooks, no
-pipeline, no copy). It is not tested in the headset. It needs a value that only the barrier
-trace can give (section 6, bout A) before it does anything. Without the file at start the mod
-does not even read it again while the game runs.
+pipeline, no copy). It is not tested in the headset. Without the file at start the mod does not
+even read it again while the game runs.
+
+**2026-12-08: no trace is missing.** Part A's one value, `depth_state`, was measured by the
+barrier trace on 2026-12-05 (`draw_trace_2.log`, bout A of section 6): the main depth
+(2560x1440, format 20, last clear flags 3, `aliased=0 discards=0 mismatches=0`) is
+`NON_PIXEL_SHADER_RESOURCE` at all four presents, so **`depth_state=0x40`**. The gadget meshes'
+depth copy (`game_depth.txt`, `gamedepth::kMeasuredState`) has used it since, with no device
+removed (2026-12-08's log: 259,902 copies). Part B (`on`) needs no trace at all; it was blocked
+by the check of its places, which looked at memory, where the mod's own camera hook had already
+changed RebuildProjection's first bytes. It now checks the exe file's bytes, and `on` renders
+both eyes in each tick (B7).
 
 ## 1. The problem
 
@@ -185,7 +194,7 @@ There at game start: hooks and pipeline. Its lines (`key=value` or `key value`, 
 
 | Line | Meaning | Default |
 |---|---|---|
-| `depth_state=0x..` | **Required.** The main depth's `D3D12_RESOURCE_STATES` at present, from the barrier trace. Without it nothing is copied and nothing changes. `DEPTH_WRITE` 0x10, `DEPTH_READ` 0x20, `NON_PIXEL_SHADER_RESOURCE` 0x40, `PIXEL_SHADER_RESOURCE` 0x80, `COPY_SOURCE` 0x800 (combine by adding). | none |
+| `depth_state=0x..` | **Required.** The main depth's `D3D12_RESOURCE_STATES` at present, from the barrier trace: **0x40** (measured 2026-12-05, `draw_trace_2.log`). Without it nothing is copied and nothing changes. `DEPTH_WRITE` 0x10, `DEPTH_READ` 0x20, `NON_PIXEL_SHADER_RESOURCE` 0x40, `PIXEL_SHADER_RESOURCE` 0x80, `COPY_SOURCE` 0x800 (combine by adding). | none |
 | `grid=N` | Texels per cell, 1-8. 1 is the sharpest edges and ~4x the vertices of 2. | 2 |
 | `edge=F` | Relative depth step that makes an edge cell. | 0.10 |
 | `ipd_scale=F` | 0 is flat (both eyes the middle), 1 the headset's eye distance, up to 3. | 1 |
@@ -255,6 +264,9 @@ both, as for every test, with `sync_marks.txt` on. Start the game from the launc
 scale 100 % with no DLSS/FSR upscaling (section 5).
 
 ### Bout A: find `depth_state` (about 3 minutes; GAME-DEPTH-PLAN.md section 3)
+
+**Done 2026-12-05** (`draw_trace_2.log`): `depth_state=0x40`. The game folder's
+`native_stereo.off` already has the two lines of bout B (`depth_state=0x40`, `grid=2`).
 
 1. Deploy with `draw_trace.txt` in the game folder, and no `native_stereo.txt` yet.
 2. On foot, outdoors, in daylight. Stand still and say "ready". The agent saves
@@ -530,9 +542,88 @@ ms on the game's thread), skipped M (jobs still running)`, and on a fault `FAULT
 4. Only then `eyes=1` on a second line (live: the file is read twice a second): depth should
    appear, both eyes from one moment. Expect wrong things listed in B6.
 
+## B7. 2026-12-08: `on` turned on (branch `feat/native-stereo-on`)
+
+The probe ran on every start from 2026-12-06 to 12-08 (`native_stereo.txt` = `probe`) and
+answered B4's questions: slot 43 runs 5-7 times a tick on the main camera (mostly 6), the
+temporal update and store previous once each, `+0x430` is slot 43's product exactly (worst
+`0.00e+00` over hours), the window carries the jitter (rect off identity by 3e-4, P20/P21 changing
+every frame), the fold's error 1.5e-5. But every start logged `RebuildProjection NOT found` and
+`the second render NOT available: the places (not all found)`: the camera's projection hook
+(`CameraProbe.cpp`, `kRebuildProjection`) is made before sync stereo looks, and its jump is over
+the function's first bytes. What changed:
+
+- **The places are checked in the exe file** (`FileText`, `TextOfFile` in SyncStereo.h; the file
+  mapped read-only at start, its `.text` matched to the running image's by RVA and size). The
+  calls still go to the functions in memory, hooks and all. The log says which places the mod
+  hooked first (`in memory, hooked first by the mod: RebuildProjection +0x8083A0`). Without the
+  file (another layout), memory as before.
+- **`on` is both eyes** (`eyes=1` is the default; `eyes=0` is the first gate, the same camera
+  twice). Each tick is a pair: the first render the left eye, the second the right eye folded in
+  at slot 43. A tick whose first render was not a pair's left eye (menus, cutscenes, the panel)
+  renders once, as before.
+- **The previous camera is the other eye's** by default: the eye banks (5 in B5) are only written
+  with `eye_history=1`. The TAA history texture is one for both eyes (B6), so it holds the other
+  eye's image; the previous camera that matches it is the other eye's, which is what store
+  previous leaves (as with alternating eyes). Banked cameras with a shared texture reproject the
+  other eye's image as if it were this eye's last one: 6 cm of doubling.
+- **The jobs are waited for** (`wait_ms=3`, 0-8): the second render starts when the job scheduler
+  has finished what it made, as step 46 waits for; after `wait_ms` the tick is skipped.
+- **The camera hook leaves the main view alone during the second render** (a SetPose there keeps
+  the first render's pose and runs none of the hook's once-a-tick work); counted in the summary.
+- **The fail-safe, back to alternating eyes (AER)** for the rest of the run, logged `FALLING BACK
+  to alternating eyes (AER) for this run: <why>`. Once the second render is off for the run (or
+  cannot run at all), the camera alternates eyes with `on` as `stereo_on.txt` does, so the
+  headset keeps its depth. A single skipped tick only repeats the last pair. It falls back on:
+  - a fault in any call (as before);
+  - the health check, twice in a row over windows of 300 ticks (`Judge`, tested): under half the
+    ticks had their second render (jobs still running), fewer presents than the ticks plus half
+    the second renders (the second render makes no present of its own), more than 1.25 times the
+    renders (the eyes cannot be told apart), or under half the headset's frames showed a pair;
+    a bad window logs `health: ...` first;
+  - **the crash guard**: `native_stereo_try.txt` is written when the second render first runs
+    and removed after a minute (or when it stops on its own, or `on` is turned off). Found at the
+    next start, that start only probes (AER) and removes it; the start after tries `on` again.
+  - the second render's calls not all found (another build): AER.
+- **The frame rate**, every 10 s: `sync stereo: second render 10 s: T ticks/s, R second
+  renders/s = R pairs/s (each eye R fps), P presents/s; ran N (avg X ms, worst Y ms on the game's
+  thread), skipped M (jobs still running after 3 ms), K not a pair's left eye; headset H fps, S%
+  of them pairs; SetPose in the second render Z`. Compare with `xr: loop frame avg` and `game:
+  present fps`.
+
+The new keys of `native_stereo.txt` (after the word `on`): `eyes=0` (the first gate),
+`eye_history=1`, `wait_ms=N`, and as before `particles=1`, `probe_frames=`, `probe_every=`.
+Tests: `sync_stereo_selftest` 111 checks (the words and keys, a hooked first instruction refused
+in memory, `TextOfFile` on a made PE and on the exe, the health verdicts and the twice-in-a-row
+rule, the plan's 67 steps in the exe).
+
+### Headset test (about 2 minutes of play)
+
+1. `native_stereo.txt` with one line: `on`. Keep `stereo_on.txt` (it does not matter while `on`
+   runs, and it is the same AER if it falls back). Start from the launcher, load a save outdoors.
+2. Stand still 10 s, look at a fence or tree 1-3 m away with hills behind; close one eye, then
+   the other. Then walk 20 s, turn quickly, ride 20 s.
+3. The log, in order:
+   - `sync stereo: the places are checked in the exe file's bytes ...`
+   - `sync stereo: in memory, hooked first by the mod: RebuildProjection +0x8083A0`
+   - `sync stereo: the second render's 67 calls and checks found ...`
+   - `sync stereo: native_stereo.txt is there: on (... eyes=1 ...): BOTH EYES rendered in each tick`
+   - `sync stereo: the second render ran for the first time (... the right eye folded in: both
+     eyes in this tick)`
+   - `xr: showing matched stereo pairs`
+   - every 10 s `sync stereo: second render 10 s: ...` (the frame rate), and after a minute
+     `the crash guard (native_stereo_try.txt) removed: the second render held for a minute`.
+   - Bad: `FAULTED`, `health: ...`, `FALLING BACK ...` (the game goes on in AER; send the log).
+4. If the eyes look swapped or doubled (each eye alone looks right, together wrong):
+   `pose_latency.txt` with `1` (live) shifts which present each pose belongs to.
+5. If it hangs or crashes: start again (that start is AER by the crash guard), send the log and
+   `dred.txt`; `native_stereo.txt` with `on` and `eyes=0` is the first gate, `wait_ms=8` waits
+   longer for the jobs.
+
 ## B6. What remains (in order)
 
-- **Not run in the game at all yet.** The first gate decides whether the call list is complete:
+- **Not run in the game at all yet** (2026-12-08: `on` is both eyes now, B7; the first gate is
+  `eyes=0`). The first gate decides whether the call list is complete:
   the spec's order of findings says hangs and crashes came first from repeating the wrong calls.
   The prep block's role is our reading of the tick (the spec names it but does not list it).
 - **Shared CPU-written buffers** [spec, not verified by us]: the AA object's instance streams
