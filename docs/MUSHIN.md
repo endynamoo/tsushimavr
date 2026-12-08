@@ -1020,6 +1020,54 @@ run and swing the stick 90 degrees: he turns at once, no drift; hold a run for 3
 builds and the `move` line's `most` stays at or under 900. With the solve off (`solve off` in
 `mushin_layers.txt`) the grip and the turn say "no walk/run solve", the stop and the top still work.
 
+## Native locomotion (`locomotion native`, 2026-12-08, UNTESTED IN GAME)
+
+The owner, bout 231: "Mushin still needs to be less sticky. Currently it's way too sticky ...
+research the locomotion system, figure out how we can manipulate it for that skill, and then reset
+it back when we're done." The research: `build/housekeeping/captures/MUSHIN-LOCOMOTION-RESEARCH-2026-12-08.md`.
+
+**What was wrong** [static and bout 231's log]: the move solve is only the last step of Jin's
+walk/run. Before it, the walk/run skill reads the stick, steers a velocity toward the wanted one
+(`accel x dt`), turns (`turn rate x dt`), sweeps the path ahead and runs its clip machine, reading
+the game's dt straight from the clock in 17 places that his dilation never reaches. Only the solve
+and four turn places were on his clock, and the four never ran (`turns 0` in all 42 seconds of bout
+231's foci: they are on edge paths; the velocity-steered sub-mode 6 was not hooked at all). With the
+sword drawn the combat pace was off in the focus, so Jin walked at the game's bare strafe (120 to 300
+cm/s at full stick) where outside the focus he made 420. And the layers fought: the momentum flipped
+every 10 to 40 ms on strafes, the top speed held a straight run while the legs ran at x1.8.
+
+**What native does** (`MushinLoco.h`, `MushinLocoGame.cpp`):
+
+- **One clock.** While Jin's own skill manager runs (its think walk `+0x88BB90` and move walk
+  `+0x88C8F0`, inline-hooked: a thread-local scope for his manager only), the walk/run skill's 12
+  other game-dt loads (sub-mode 6's steer, the clip machine, the input, their helpers) are multiplied
+  by his clock, 1/scale, as the solve's already is; the three turn places use the same scope.
+- **Nothing on top.** No grip, no extra turn, no stop brake, no top speed, no momentum: his clock is
+  exactly his real time, and his animation, solve and steering agree as at normal speed.
+- **The combat pace** acts in the focus as outside it (for his walk/run steps).
+- **Nothing of the game's is written** (registers scaled in flight, inside the scope, in the focus).
+  As the focus begins the walk skill's parameters are read and logged; as it ends (sheathed, toggled
+  off, death, a cutscene or menu, mushin.txt removed, a load) they are read again and compared:
+  `restored exactly`, or the game's own changes named. An exception reading a walk's owner trips
+  native off until the game restarts.
+
+**Log:** at start `Mushin: locomotion: the skills' think walk (+0x88BB90) hooked, ...` and `... N of
+12 of the walk/run skill's dt reads hooked ...; native READY`; from mushin.txt `Mushin: mushin.txt:
+locomotion native: ...`; as the focus begins `Mushin: locomotion NATIVE: Jin's walk/run on his own
+clock x10.00 ... Before: accel A cm/s^2, turn rates ..., speeds R/W/S cm/s ...`; each second
+`Mushin: locomotion: native x10.00: his skill manager's think N and move M times; R dt reads on his
+clock (steer s, clip c, input i, helpers h)`; as it ends `Mushin: locomotion: back to the game's own
+clock (the focus ended) after N s: after: ...` and `Mushin: locomotion: restored exactly: ...`.
+
+**In the headset** (with `locomotion native` in mushin.txt): in the focus, sheathed, push and let go
+of the stick, swing it 90 and 180 degrees: Jin starts, stops and turns as at normal speed. Draw near
+enemies and strafe: as quick as outside the focus. The second line's `steer` count says whether the
+run steers by velocity (sub-mode 6) or by clips.
+
+| Word (mushin.txt) | Default | |
+|---|---|---|
+| `locomotion native` / `locomotion layered` | layered | native: the above; layered: the solve on his clock with grip, turn, stop, top and momentum |
+
 ## The hand on the hilt (2026-12-07, UNTESTED IN GAME)
 
 The owner, 2026-12-07: "if I put my hand on the sword while I'm running, because I don't want to
@@ -1106,6 +1154,7 @@ on any line:
 | `stop <s>` (the quick stop once the stick is let go; 0: the game's slide) | 0.08 | 0 to 1 |
 | `top <cm/s>` (his fastest step in the focus) | 900 | 300 to 3000 |
 | `hilt escape` (both hands resting on the hilt a second draw it, as before 2026-12-07) | off | |
+| `locomotion native` (Jin's whole walk/run on his own clock in the focus, no layers; above, "Native locomotion") / `locomotion layered` | layered | |
 
 ## Resolve: found statically (2026-12-06), not seen in the game yet
 

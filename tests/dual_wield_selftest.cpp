@@ -323,6 +323,7 @@ void TestHandJoints() {
 // The left hand alone holds the katana with the game's own two-hand left grip, slid up to where
 // the right hand holds it, and its blade out of the thumb's side.
 void TestLeftGrip() {
+    dw::g_leftRoll.store(0.0f);  // the game's own left grip, unturned (left_roll 0)
     nativearms::HandTarget grip{};
     float joint[16], sword[16];
     const float slide = dw::LeftAloneSlide(0.0f);
@@ -451,16 +452,84 @@ void TestHolds() {
 
 }  // namespace
 
+// left_roll (owner, bout 230): the left hand's blade turned about its handle, and the hand put
+// back on a rolled frame lands where it held it.
+void TestLeftRoll() {
+    Check("left_roll: default -90 (bout 232)", dw::Parse(false, "").leftRoll == -90.0f);
+    Check("left_roll: 90 read", dw::Parse(true, "left_roll 90").leftRoll == 90.0f);
+    Check("left_roll: 0 read", dw::Parse(true, "left_roll 0").leftRoll == 0.0f);
+    Check("left_roll: out of range ignored", dw::Parse(true, "left_roll 400").leftRoll == -90.0f);
+    float m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1};
+    dw::RollAboutZ(m, 90.0f);
+    Check("roll: X turns to Y, Z and the place stay",
+          std::fabs(m[0]) < 1e-5f && std::fabs(m[1] - 1.0f) < 1e-5f && m[10] == 1.0f && m[12] == 5.0f &&
+              m[13] == 6.0f && m[14] == 7.0f);
+    dw::RollAboutZ(m, -90.0f);
+    Check("roll: and back", std::fabs(m[0] - 1.0f) < 1e-5f && std::fabs(m[1]) < 1e-5f);
+    float hand[16];
+    SomeHand(0.9f, hand);
+    for (float roll : {0.0f, 90.0f, -90.0f}) {
+        dw::g_leftRoll.store(roll);
+        float frame[16];
+        const bool ok = dw::GripFrame(0, hand, -6.0f, frame);
+        nativearms::HandTarget back{};
+        const bool ok2 = ok && dw::HandOnFrame(0, frame, -6.0f, &back);
+        Check("left roll: the frame is made", ok && ok2);
+        float frame0[16];
+        dw::g_leftRoll.store(0.0f);
+        dw::GripFrame(0, hand, -6.0f, frame0);
+        const float along = frame[8] * frame0[8] + frame[9] * frame0[9] + frame[10] * frame0[10];
+        const float side = frame[0] * frame0[0] + frame[1] * frame0[1] + frame[2] * frame0[2];
+        Check("left roll: the handle keeps its line", along > 0.9999f);
+        Check("left roll: turned by the roll", std::fabs(side - std::cos(roll * 0.017453292f)) < 1e-3f);
+    }
+    dw::g_leftRoll.store(90.0f);
+    Check("flip_spin: default 4", dw::Parse(false, "").flipSpin == 4.0f);
+    Check("flip_spin: 0 read", dw::Parse(true, "flip_spin 0").flipSpin == 0.0f);
+    using G = dw::Grip;
+    Check("catch: a spun toss flips forward to reverse", dw::CatchGrip(G::Forward, G::Forward, 11.0f, 4.0f) == G::Reverse);
+    Check("catch: a spun toss flips reverse to forward", dw::CatchGrip(G::Reverse, G::Reverse, 5.5f, 4.0f) == G::Forward);
+    Check("catch: a gentle toss keeps the hand's way", dw::CatchGrip(G::Reverse, G::Forward, 2.0f, 4.0f) == G::Reverse);
+    Check("catch: flip_spin 0 never flips", dw::CatchGrip(G::Forward, G::Forward, 30.0f, 0.0f) == G::Forward);
+    Check("catch: no spin known keeps the way", dw::CatchGrip(G::Forward, G::Forward, NAN, 4.0f) == G::Forward);
+}
+
+// Two blades in one hand, the pinch (bout 230).
+void TestPinch() {
+    Check("pinch: on by default", dw::Parse(false, "").pinch);
+    Check("pinch: nopinch", !dw::Parse(true, "nopinch").pinch);
+    Check("pinch: the other grip", dw::PinchGrip(dw::Grip::Reverse) == dw::Grip::Forward &&
+                                       dw::PinchGrip(dw::Grip::Forward) == dw::Grip::Reverse);
+    Check("pinch: one press takes one blade", !dw::OnePressOneTake(1, 1) && dw::OnePressOneTake(1, 0) &&
+                                                  dw::OnePressOneTake(-1, 1) && dw::OnePressOneTake(-1, -1));
+    Check("pinch: the gesture", dw::PinchTakes(true, 1, false, true, true, true, true));
+    Check("pinch: not the press that took the katana", !dw::PinchTakes(true, 1, true, true, true, true, true));
+    Check("pinch: only with the grip down", !dw::PinchTakes(true, 1, false, false, true, true, true));
+    Check("pinch: only on a trigger press", !dw::PinchTakes(true, 1, false, true, false, true, true));
+    Check("pinch: only in reach", !dw::PinchTakes(true, 1, false, true, true, true, false));
+    Check("pinch: no katana held", !dw::PinchTakes(true, -1, false, true, true, true, true));
+    Check("pinch: the left hand only with blades in the left",
+          dw::PinchTakes(true, 0, false, true, true, true, true) &&
+              !dw::PinchTakes(true, 0, false, true, true, false, true));
+    Check("pinch: off", !dw::PinchTakes(false, 1, false, true, true, true, true));
+    Check("pinch: held by grip and trigger", dw::PinchHolds(true, true) && !dw::PinchHolds(true, false) &&
+                                                 !dw::PinchHolds(false, true));
+}
+
 int main() {
+    Check("left_roll: the live default is -90 too (bout 232)", dw::g_leftRoll.load() == -90.0f);
     TestParse();
     TestChooseGrip();
     TestHandJoints();
     TestLeftGrip();
+    dw::g_leftRoll.store(90.0f);
     TestBlades();
     TestLeftFist();
     TestToss();
     TestReverseDefence();
     TestHolds();
+    TestLeftRoll();
+    TestPinch();
     std::printf("dual_wield_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

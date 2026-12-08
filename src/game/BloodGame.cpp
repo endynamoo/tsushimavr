@@ -27,6 +27,9 @@ std::atomic<float> g_body{1.0f}, g_level{1.0f}, g_size{1.0f}, g_particles{1.0f},
     g_blade{1.0f};
 std::atomic<float> g_face{0.0f};  // cm above his feet (Blood.h AtFace); 0 none
 std::atomic<float> g_katana{1.0f}, g_katanaSize{1.0f}, g_katanaNear{0.0f};
+std::atomic<float> g_levelOthers{1.0f}, g_limits{1.0f};  // anyone but Jin (bout 231)
+// Jin and his model ([jin+0x2E8]), from NoteBlade: his level and limits keep blood.txt's.
+std::atomic<uintptr_t> g_jin{0}, g_jinModel{0};
 // The player's blade in the world (NoteBlade), for the katana's requests.
 std::mutex g_bladeLock;
 float g_bladeHilt[3] = {}, g_bladeTip[3] = {};
@@ -34,6 +37,10 @@ uint64_t g_bladeTick = 0;
 constexpr uint64_t kBladeFreshMs = 250;
 // What the face test and the katana did, for a line every 5 s (Summary).
 std::atomic<uint32_t> g_faceKept{0}, g_faceSpots{0}, g_katanaScaled{0}, g_katanaSpots{0};
+// Bout 231: SET_BLOOD_LEVEL on Jin and on others, and the requests on others whose limits kept
+// the game's own (their level is the whole body's, the face's too).
+std::atomic<uint32_t> g_levelJin{0}, g_levelOthersSeen{0}, g_limitsKept{0};
+std::atomic<float> g_levelOthersLast{-1.0f};
 std::atomic<float> g_katanaLast[4] = {};  // amount before, after, radius before, after
 std::atomic<uint64_t> g_summaryTick{0};
 // The katana's model ([weapon+0x2E8]), or 0 when not known: then the place decides.
@@ -115,11 +122,13 @@ enum class Kind { Plain, Face, Katana };
 // over his feet), the katana (no actor, a spot within `katana_near` cm of the player's blade),
 // or anything else. `above` the height over his feet, `nearBlade` the distance from the blade (or
 // -1 each when not known).
-Kind KindOf(uintptr_t request, uintptr_t model, float* above, float* nearBlade) {
+Kind KindOf(uintptr_t request, uintptr_t model, float* above, float* nearBlade,
+            uintptr_t* actorOut = nullptr) {
     *above = -1.0f;
     *nearBlade = -1.0f;
     uint8_t onJoint = 0;
     uintptr_t actor = 0;
+    if (actorOut) *actorOut = 0;
     int32_t joint = -1;
     float place[3] = {}, radius = 0.0f;
     if (!ReadValue(request + kReqOnJoint, &onJoint) || !ReadValue(request + kReqActor, &actor) ||
@@ -127,6 +136,7 @@ Kind KindOf(uintptr_t request, uintptr_t model, float* above, float* nearBlade) 
         !ReadValue(request + kReqRadius, &radius)) {
         return Kind::Plain;
     }
+    if (actorOut) *actorOut = actor;
     const bool spot = radius > 0.0f && radius < kWholeBody && std::isfinite(place[0] + place[1] + place[2]);
     const float face = g_face.load(std::memory_order_relaxed);
     if (actor >= 0x10000 && face > 0.0f) {
@@ -184,7 +194,8 @@ bool Probing() {
 void OnAmount(SafetyHookContext& ctx) {
     if (Option() == 0) return;
     float above = -1.0f, nearBlade = -1.0f;
-    const Kind kind = KindOf(ctx.rbx, ctx.rdi, &above, &nearBlade);
+    uintptr_t actor = 0;
+    const Kind kind = KindOf(ctx.rbx, ctx.rdi, &above, &nearBlade, &actor);
     if (kind == Kind::Face) {
         if (ctx.xmm7.f32[0] > 0.0f) g_faceKept.fetch_add(1, std::memory_order_relaxed);
         if (Probing()) {
@@ -196,9 +207,19 @@ void OnAmount(SafetyHookContext& ctx) {
     }
     const float k = kind == Kind::Katana ? g_katana.load(std::memory_order_relaxed)
                                          : g_body.load(std::memory_order_relaxed);
+    // Anyone but Jin: his level is his whole body's, his face's too (bout 231): the limits
+    // `limits` (the game's own by default); the amount (his mask's spots) still x`body`.
+    const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
+    const uintptr_t jinModel = g_jinModel.load(std::memory_order_relaxed);
+    const bool onJin = (jin && actor == jin) || (jinModel && ctx.rdi == jinModel);
+    const bool others = kind == Kind::Plain && !onJin;
+    const float kLimits = others ? g_limits.load(std::memory_order_relaxed) : k;
     float amount = ctx.xmm7.f32[0], limit = ctx.xmm9.f32[0], read = ctx.xmm0.f32[0];
     const float before = amount;
-    if (!ScaleRequest(k, &amount, &limit, &read)) return;
+    if (others && kLimits == 1.0f && amount > 0.0f) {
+        g_limitsKept.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (!ScaleRequest(k, kLimits, &amount, &limit, &read)) return;
     ctx.xmm7.f32[0] = amount;
     ctx.xmm9.f32[0] = limit;
     ctx.xmm0.f32[0] = read;
@@ -208,9 +229,10 @@ void OnAmount(SafetyHookContext& ctx) {
         g_katanaLast[1].store(amount, std::memory_order_relaxed);
     }
     if (Probing()) {
-        Log("%s: request on model %llX%s: amount %.3f -> %.3f, limit %.3f (x%.2f)", kName,
-            static_cast<unsigned long long>(ctx.rdi),
-            kind == Kind::Katana ? " (the katana)" : "", before, amount, limit, k);
+        Log("%s: request on model %llX%s: amount %.3f -> %.3f, limit %.3f (x%.2f, limits x%.2f)",
+            kName, static_cast<unsigned long long>(ctx.rdi),
+            kind == Kind::Katana ? " (the katana)" : onJin ? " (Jin)" : "", before, amount, limit,
+            k, kLimits);
     }
 }
 
@@ -245,12 +267,26 @@ void OnRadius(SafetyHookContext& ctx) {
 void OnLevel(SafetyHookContext& ctx) {
     if (Option() == 0) return;
     const float level = ctx.xmm6.f32[0];
-    const float scaled = ScaleLevel(level, ctx.rdi, g_level.load(std::memory_order_relaxed));
+    // Bout 231: a level is the whole body's, so only Jin's is raised (`level`); anyone else's
+    // `level_others` (the game's own by default), so that his face is not bloodier.
+    const uintptr_t jinModel = g_jinModel.load(std::memory_order_relaxed);
+    const bool onJin = jinModel && ctx.rbx == jinModel;
+    if (ctx.rdi == 1 && level > 0.0f) {
+        if (onJin) {
+            g_levelJin.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            g_levelOthersSeen.fetch_add(1, std::memory_order_relaxed);
+            g_levelOthersLast.store(level, std::memory_order_relaxed);
+        }
+    }
+    const float k = LevelFactorFor(ctx.rbx, jinModel, g_level.load(std::memory_order_relaxed),
+                                   g_levelOthers.load(std::memory_order_relaxed));
+    const float scaled = ScaleLevel(level, ctx.rdi, k);
     if (scaled == level) return;
     ctx.xmm6.f32[0] = scaled;
     if (Probing()) {
-        Log("%s: SET_BLOOD_LEVEL on model %llX: %.3f -> %.3f (shown at most 1)", kName,
-            static_cast<unsigned long long>(ctx.rbx), level, scaled);
+        Log("%s: SET_BLOOD_LEVEL on model %llX%s: %.3f -> %.3f (shown at most 1)", kName,
+            static_cast<unsigned long long>(ctx.rbx), onJin ? " (Jin)" : "", level, scaled);
     }
 }
 
@@ -274,6 +310,8 @@ void Apply(const Config& c) {
     g_katana.store(f.katana, std::memory_order_relaxed);
     g_katanaSize.store(f.katanaSize, std::memory_order_relaxed);
     g_katanaNear.store(f.katanaNear, std::memory_order_relaxed);
+    g_levelOthers.store(f.levelOthers, std::memory_order_relaxed);
+    g_limits.store(f.limits, std::memory_order_relaxed);
     g_probe.store(c.on && c.probe, std::memory_order_relaxed);
 }
 
@@ -356,7 +394,23 @@ float BodyAmount() {
 OwnRequests::OwnRequests() { ++t_own; }
 OwnRequests::~OwnRequests() { --t_own; }
 
-void NoteBlade(const float hilt[3], const float tip[3], uintptr_t weapon) {
+void NoteBlade(const float hilt[3], const float tip[3], uintptr_t weapon, uintptr_t jin) {
+    // Jin and his model: his blood level keeps blood.txt's (bout 231). Logged when it changes.
+    if (jin) {
+        uintptr_t model = 0;
+        if (!ReadValue(jin + 0x2E8, &model) || model < 0x10000) model = 0;
+        const uintptr_t jinWas = g_jin.exchange(jin, std::memory_order_relaxed);
+        const uintptr_t modelWas = g_jinModel.exchange(model, std::memory_order_relaxed);
+        if (jinWas != jin || modelWas != model) {
+            Log("%s: Jin %llX, his model %llX: his blood level x%.2f (SET_BLOOD_LEVEL) and his "
+                "requests' limits by blood.txt; everyone else's level x%.2f and limits x%.2f (a "
+                "level is the whole body's, his face's too)",
+                kName, static_cast<unsigned long long>(jin), static_cast<unsigned long long>(model),
+                g_level.load(std::memory_order_relaxed),
+                g_levelOthers.load(std::memory_order_relaxed),
+                g_limits.load(std::memory_order_relaxed));
+        }
+    }
     if (!hilt || !tip || !std::isfinite(hilt[0] + hilt[1] + hilt[2] + tip[0] + tip[1] + tip[2])) {
         return;
     }
@@ -392,18 +446,30 @@ void NoteBlade(const float hilt[3], const float tip[3], uintptr_t weapon) {
     if (now - last < 5000 || !g_summaryTick.compare_exchange_strong(last, now)) return;
     const uint32_t kept = g_faceKept.exchange(0), spots = g_faceSpots.exchange(0);
     const uint32_t katana = g_katanaScaled.exchange(0), katanaSpots = g_katanaSpots.exchange(0);
-    if (kept + spots + katana + katanaSpots == 0) return;
+    const uint32_t levelJin = g_levelJin.exchange(0), levelOthers = g_levelOthersSeen.exchange(0);
+    const uint32_t limitsKept = g_limitsKept.exchange(0);
+    if (kept + spots + katana + katanaSpots + levelJin + levelOthers + limitsKept == 0) return;
     Log("%s: in the last 5 s: %u request(s) at a head or face kept the game's own amount (%u "
         "spot(s) their size); %u on the katana scaled x%.2f (the last %.3f -> %.3f), %u katana "
-        "spot(s) x%.2f (the last radius %.2f -> %.2f cm)",
+        "spot(s) x%.2f (the last radius %.2f -> %.2f cm); levels (a whole body's, the face's "
+        "too): %u request(s) on others raised it only by the game's own limits (x%.2f), "
+        "SET_BLOOD_LEVEL %u on Jin x%.2f, %u on others x%.2f (the last %.3f)",
         kName, kept, spots, katana, g_katana.load(std::memory_order_relaxed),
         g_katanaLast[0].load(std::memory_order_relaxed), g_katanaLast[1].load(std::memory_order_relaxed),
         katanaSpots, g_katanaSize.load(std::memory_order_relaxed),
-        g_katanaLast[2].load(std::memory_order_relaxed), g_katanaLast[3].load(std::memory_order_relaxed));
+        g_katanaLast[2].load(std::memory_order_relaxed), g_katanaLast[3].load(std::memory_order_relaxed),
+        limitsKept, g_limits.load(std::memory_order_relaxed), levelJin,
+        g_level.load(std::memory_order_relaxed), levelOthers,
+        g_levelOthers.load(std::memory_order_relaxed),
+        g_levelOthersLast.load(std::memory_order_relaxed));
 }
 
 float BladeAmount() {
     return g_blade.load(std::memory_order_relaxed);
+}
+
+float OthersLimitScale() {
+    return LimitScale(g_limits.load(std::memory_order_relaxed));
 }
 
 float SpotRadiusFactor() {

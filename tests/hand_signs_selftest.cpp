@@ -1,0 +1,669 @@
+// Offline checks for the hand signs (src/game/HandSigns.h): a sign's text, the spell table
+// (hand_signs.txt and the built-in ghost_host = R+90), the angle about each controller's X axis
+// (swing-twist from the stance's baseline), the 45-degree bins and their hysteresis, and the
+// seal stance: entering it (the clap with empty hands, held 0.3 s; the presses kept from the
+// game from the first one), holding a sign, re-arming, a sign passed on the way, chains,
+// auto-cast and the cast on the triggers' release, fizzles and cancels, the fists muted after.
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "game/HandSigns.h"
+
+using namespace tsv;
+namespace hs = tsv::handsigns;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+bool Near(float a, float b, float tolerance = 0.05f) { return std::fabs(a - b) <= tolerance; }
+
+constexpr float kFrame = 1.0f / 90.0f;
+constexpr float kRad = 0.0174532925f;
+
+// A turn of `degrees` about the unit axis (x, y, z).
+void AxisAngle(float x, float y, float z, float degrees, float q[4]) {
+    const float h = 0.5f * degrees * kRad;
+    q[0] = x * std::sin(h);
+    q[1] = y * std::sin(h);
+    q[2] = z * std::sin(h);
+    q[3] = std::cos(h);
+}
+
+// Each controller's baseline in the clap: rotated somewhat, as real controllers are.
+void Base(int side, float q[4]) {
+    float a[4], b[4];
+    AxisAngle(0.0f, 1.0f, 0.0f, side == 0 ? 80.0f : -80.0f, a);
+    AxisAngle(1.0f, 0.0f, 0.0f, 20.0f, b);
+    hs::Multiply(a, b, q);
+}
+
+// The baseline tipped to sign angle `degrees` (about the hand's own X: angle = -twist) and
+// turned `swing` degrees off the axis (about its own Y).
+void Tipped(int side, float degrees, float swing, float q[4]) {
+    float base[4], tip[4], off[4], t[4];
+    Base(side, base);
+    AxisAngle(1.0f, 0.0f, 0.0f, -degrees, tip);
+    AxisAngle(0.0f, 1.0f, 0.0f, swing, off);
+    hs::Multiply(base, tip, t);
+    hs::Multiply(t, off, q);
+}
+
+hs::Input Clap() {
+    hs::Input in;
+    in.inPlay = true;
+    vrmenu::Hands& h = in.hands;
+    h.valid[0] = h.valid[1] = true;
+    h.headValid = true;
+    h.head[1] = 1.6f;
+    const float at[2][3] = {{-0.04f, 1.30f, -0.20f}, {0.04f, 1.30f, -0.20f}};
+    std::memcpy(h.at, at, sizeof(at));
+    h.grip[0] = h.grip[1] = h.trigger[0] = h.trigger[1] = 1.0f;
+    for (int side = 0; side < 2; ++side) {
+        in.turnValid[side] = true;
+        Base(side, in.turn[side]);
+    }
+    return in;
+}
+
+hs::Input Let(hs::Input in) {
+    in.hands.grip[0] = in.hands.grip[1] = in.hands.trigger[0] = in.hands.trigger[1] = 0.0f;
+    return in;
+}
+
+hs::Input Sign(hs::Input in, float left, float right, float swing = 0.0f) {
+    Tipped(0, left, swing, in.turn[0]);
+    Tipped(1, right, swing, in.turn[1]);
+    return in;
+}
+
+struct Seen {
+    bool entered = false;
+    int accepted = 0;  // how many accepts
+    int lastN = 0;
+    bool replaced = false;
+    int hand = -1;
+    int cast = -1;
+    hs::Fizzle fizzled = hs::Fizzle::None;
+    hs::Cancel cancelled = hs::Cancel::None;
+    hs::Output last;
+};
+
+Seen Run(hs::Recognizer* r, const hs::Input& in, float seconds) {
+    Seen seen;
+    hs::Input step = in;
+    step.dt = kFrame;
+    const int frames = static_cast<int>(seconds / kFrame + 0.5f);
+    for (int i = 0; i < frames; ++i) {
+        const hs::Output out = r->Update(step);
+        seen.entered = seen.entered || out.entered;
+        if (out.accepted > 0) {
+            ++seen.accepted;
+            seen.lastN = out.accepted;
+            seen.hand = out.acceptHand;
+        }
+        seen.replaced = seen.replaced || out.replaced;
+        if (out.cast >= 0) seen.cast = out.cast;
+        if (out.fizzled != hs::Fizzle::None) seen.fizzled = out.fizzled;
+        if (out.cancelled != hs::Cancel::None) seen.cancelled = out.cancelled;
+        seen.last = out;
+    }
+    return seen;
+}
+
+hs::Recognizer Make(const std::string& text) {
+    hs::Recognizer r;
+    r.SetConfig(hs::Parse(true, text));
+    return r;
+}
+
+// Into the stance (0.35 s of the clap).
+bool Enter(hs::Recognizer* r) {
+    return Run(r, Clap(), 0.35f).entered && r->state() == hs::State::Stance;
+}
+
+void TestSignText() {
+    hs::Sign s;
+    Check("sign: R+90", hs::ParseSign("R+90", &s) && s.l == 0 && s.r == 2);
+    Check("sign: both hands", hs::ParseSign("L-45R+90", &s) && s.l == -1 && s.r == 2);
+    Check("sign: no plus is plus", hs::ParseSign("L90", &s) && s.l == 2 && s.r == 0);
+    Check("sign: 180 is bin 4", hs::ParseSign("L+180", &s) && s.l == 4);
+    Check("sign: -180 is the same bin", hs::ParseSign("L-180", &s) && s.l == 4);
+    Check("sign: lower case", hs::ParseSign("r-135", &s) && s.r == -3);
+    Check("sign: R0 is upright", hs::ParseSign("L+45R0", &s) && s.l == 1 && s.r == 0);
+    Check("sign: not a step of 45", !hs::ParseSign("R+30", &s));
+    Check("sign: past 180", !hs::ParseSign("R+225", &s));
+    Check("sign: neutral is no sign", !hs::ParseSign("L0", &s) && !hs::ParseSign("L0R0", &s));
+    Check("sign: a hand twice", !hs::ParseSign("L+45L+90", &s));
+    Check("sign: not a hand", !hs::ParseSign("X+90", &s) && !hs::ParseSign("", &s) &&
+                                  !hs::ParseSign("R+", &s) && !hs::ParseSign("R+9x", &s));
+    Check("text: R+90", hs::SignText({0, 2}) == "R+90");
+    Check("text: both", hs::SignText({-1, 2}) == "L-45R+90");
+    Check("text: 180", hs::SignText({4, 0}) == "L+180");
+    Check("text: neutral", hs::SignText({0, 0}) == "0");
+    for (int l = -3; l <= 4; ++l) {
+        for (int r = -3; r <= 4; ++r) {
+            if (l == 0 && r == 0) continue;
+            hs::Sign back;
+            const hs::Sign sign{l, r};
+            Check("text: round trip", hs::ParseSign(hs::SignText(sign), &back) && back == sign);
+        }
+    }
+}
+
+void TestTable() {
+    hs::Config none = hs::Parse(false, "");
+    Check("table: no file, off", !none.on);
+    Check("table: still the built-in table", none.builtIn && none.spells.size() == 1);
+    hs::Config empty = hs::Parse(true, "");
+    Check("table: an empty file is on", empty.on);
+    Check("table: built-in ghost_host = R+90",
+          empty.builtIn && empty.spells.size() == 1 && empty.spells[0].id == "ghost_host" &&
+              empty.spells[0].signs.size() == 1 && empty.spells[0].signs[0] == hs::Sign{0, 2});
+    Check("table: defaults", Near(empty.hold, 0.25f) && Near(empty.tolerance, 15.0f) &&
+                                 Near(empty.timeout, 2.0f) && Near(empty.purity, 35.0f) &&
+                                 empty.autocast && !empty.probe && empty.badLines == 0);
+    const char* doc =
+        "# hand_signs.txt\n"
+        "spell ghost_host   R+90\r\n"
+        "spell guide        L-90R-90        # opens the motion controls guide\n"
+        "# spell example    L+45 R+45 L+90R+90\n"
+        "spell example L+45 R+45 L+90R+90\n"
+        "hold 0.3          # s to accept a sign\n"
+        "tolerance 12\n"
+        "timeout 2.5\n"
+        "purity 30\n"
+        "idle 10\n"
+        "noautocast\n"
+        "probe\n";
+    hs::Config c = hs::Parse(true, doc);
+    Check("table: the doc's example", c.on && !c.builtIn && c.spells.size() == 3 && c.badLines == 0);
+    Check("table: spell order kept", c.spells[1].id == "guide" &&
+                                         c.spells[1].signs[0] == hs::Sign{-2, -2});
+    Check("table: a chain", c.spells[2].signs.size() == 3 && c.spells[2].signs[2] == hs::Sign{2, 2});
+    Check("table: words", Near(c.hold, 0.3f) && Near(c.tolerance, 12.0f) && Near(c.timeout, 2.5f) &&
+                              Near(c.purity, 30.0f) && Near(c.idle, 10.0f) && !c.autocast && c.probe);
+    hs::Config bad = hs::Parse(true,
+                               "spell a R+90\n"
+                               "spell a L+90\n"            // the same id
+                               "spell b R+90\n"            // the same signs
+                               "spell c R+30\n"            // no step
+                               "spell d\n"                 // no sign
+                               "spell e L+45 L+45 L+45 L+45 L+45 L+45 L+45\n"  // 7 signs
+                               "hold 9\n"                  // out of range
+                               "wobble\n");
+    Check("table: bad lines skipped", bad.spells.size() == 1 && bad.badLines == 7 &&
+                                          bad.firstBad == "spell a L+90");
+    Check("table: a good spell keeps the table its own", !bad.builtIn);
+    Check("table: six signs is a spell",
+          hs::Parse(true, "spell six L+45 R+45 L+45 R+45 L+45 R+45\n").spells[0].signs.size() == 6);
+    Check("table: off", !hs::Parse(true, "off\n").on);
+    Check("table: only bad lines: the built-in table",
+          hs::Parse(true, "spell x R+31\n").builtIn);
+    Check("table: spell of", hs::SpellOf(c, {{-2, -2}}) == 1 && hs::SpellOf(c, {{1, 0}}) == -1);
+    Check("table: longer starts",
+          hs::LongerStarts(c, {{1, 0}}) && !hs::LongerStarts(c, {{0, 2}}));
+}
+
+void TestAngle() {
+    float a = 9.0f, s = 9.0f;
+    float base[4];
+    Base(1, base);
+    Check("angle: the baseline is 0", hs::Angle(base, base, &a, &s) && Near(a, 0.0f) && Near(s, 0.0f));
+    for (float deg : {-135.0f, -90.0f, -45.0f, 30.0f, 45.0f, 90.0f, 135.0f, 179.0f}) {
+        float q[4];
+        Tipped(1, deg, 0.0f, q);
+        Check("angle: tipped by the sign's angle", hs::Angle(base, q, &a, &s) && Near(a, deg, 0.1f) &&
+                                                         Near(s, 0.0f, 0.1f));
+    }
+    float q[4];
+    Tipped(1, 0.0f, 40.0f, q);
+    Check("angle: a turn off the axis is swing", hs::Angle(base, q, &a, &s) && Near(a, 0.0f, 0.1f) &&
+                                                     Near(s, 40.0f, 0.1f));
+    Tipped(1, 90.0f, 20.0f, q);
+    Check("angle: both", hs::Angle(base, q, &a, &s) && Near(a, 90.0f, 0.5f) && Near(s, 20.0f, 0.5f));
+    // +90 is fingertips forward: the fingers (-Y) of a hand whose X points right go to -Z?
+    // With the identity baseline, x right, y down... the hand frame: fingers along -Y. A sign
+    // of +90 is a twist of -90 about X: -Y goes to +Z in the hand's frame (research doc 4).
+    float ident[4] = {0, 0, 0, 1}, plus[4];
+    AxisAngle(1.0f, 0.0f, 0.0f, -90.0f, plus);
+    Check("angle: identity baseline, -90 about X is +90", hs::Angle(ident, plus, &a, &s) && Near(a, 90.0f, 0.1f));
+    float minus[4] = {-plus[0], -plus[1], -plus[2], -plus[3]};
+    Check("angle: q and -q are the same turn", hs::Angle(ident, minus, &a, &s) && Near(a, 90.0f, 0.1f));
+    float bad[4] = {0, 0, 0, 0};
+    Check("angle: no turn, no angle", !hs::Angle(ident, bad, &a, &s));
+}
+
+void TestQuantize() {
+    Check("bins: 0", hs::Quantize(0.0f, 0, 15.0f) == 0);
+    Check("bins: 44 is 45", hs::Quantize(44.0f, 0, 15.0f) == 1);
+    Check("bins: 31 is 45 (14 off)", hs::Quantize(31.0f, 0, 15.0f) == 1);
+    Check("bins: 25 keeps the last", hs::Quantize(25.0f, 0, 15.0f) == 0 && hs::Quantize(25.0f, 1, 15.0f) == 1);
+    Check("bins: 14 is 0", hs::Quantize(14.0f, 1, 15.0f) == 0);
+    Check("bins: -90", hs::Quantize(-92.0f, 0, 15.0f) == -2);
+    Check("bins: 180 and -180 the same", hs::Quantize(178.0f, 0, 15.0f) == 4 && hs::Quantize(-176.0f, 0, 15.0f) == 4);
+    Check("bins: -135", hs::Quantize(-130.0f, 0, 15.0f) == -3);
+    Check("bins: not a number keeps the last", hs::Quantize(NAN, 2, 15.0f) == 2);
+}
+
+void TestEntry() {
+    hs::Recognizer r = Make("");
+    // One trigger pressed, hands together at the chest: kept from the game from the first press.
+    hs::Input one = Let(Clap());
+    one.hands.trigger[0] = one.hands.trigger[1] = 1.0f;  // both triggers first (the charge's arm)
+    Seen s = Run(&r, one, 0.5f);
+    Check("entry: triggers first at the chest are kept from the game", s.last.blockHands && s.last.muteFists);
+    Check("entry: but no stance without the grips", !s.entered && !s.last.stance);
+    // Let go: the game has them again; the fists stay muted a moment.
+    s = Run(&r, Let(Clap()), kFrame);
+    Check("entry: let go, nothing kept", !s.last.blockHands && s.last.muteFists);
+    s = Run(&r, Let(Clap()), 0.35f);
+    Check("entry: the fists back after 0.3 s", !s.last.muteFists);
+    // The clap: 0.3 s.
+    s = Run(&r, Clap(), 0.25f);
+    Check("entry: not yet at 0.25 s", !s.entered && s.last.blockHands);
+    s = Run(&r, Clap(), 0.07f);
+    Check("entry: in at 0.3 s", s.entered && s.last.stance && s.last.blockHands);
+    Check("entry: the baseline is neutral", s.last.hand[0].bin == 0 && s.last.hand[1].bin == 0);
+    // The triggers may relax.
+    hs::Input relaxed = Clap();
+    relaxed.hands.trigger[0] = relaxed.hands.trigger[1] = 0.0f;
+    s = Run(&r, relaxed, 0.5f);
+    Check("entry: the triggers may relax", s.last.stance && s.cancelled == hs::Cancel::None);
+
+    // Busy: a sword, a tanto, riding: no stance and nothing kept.
+    const char* names[] = {"sword", "weapon", "riding", "down", "cutscene", "menu", "bow", "gadget"};
+    for (int k = 0; k < 8; ++k) {
+        hs::Recognizer b = Make("");
+        hs::Input in = Clap();
+        switch (k) {
+            case 0: in.busy.hands.sword = true; break;
+            case 1: in.busy.weapon = true; break;
+            case 2: in.busy.riding = true; break;
+            case 3: in.busy.down = true; break;
+            case 4: in.busy.cutscene = true; break;
+            case 5: in.busy.menu = true; break;
+            case 6: in.busy.hands.bow = true; break;
+            default: in.busy.hands.gadget = true; break;
+        }
+        s = Run(&b, in, 1.0f);
+        Check(names[k], !s.entered && !s.last.blockHands && !s.last.muteFists);
+    }
+    // Off (no file) or out of play: nothing.
+    hs::Recognizer off;
+    off.SetConfig(hs::Parse(false, ""));
+    s = Run(&off, Clap(), 1.0f);
+    Check("entry: off, nothing", !s.entered && !s.last.blockHands);
+    hs::Recognizer away = Make("");
+    hs::Input out = Clap();
+    out.inPlay = false;
+    s = Run(&away, out, 1.0f);
+    Check("entry: out of play, nothing", !s.entered && !s.last.blockHands);
+    // Hands apart: no stance, nothing kept.
+    hs::Recognizer apart = Make("");
+    hs::Input far = Clap();
+    far.hands.at[0][0] = -0.15f;
+    far.hands.at[1][0] = 0.15f;
+    s = Run(&apart, far, 1.0f);
+    Check("entry: hands apart, nothing kept", !s.entered && !s.last.blockHands);
+    // Orientations not tracked: no stance (the presses are still kept: the hands are together).
+    hs::Recognizer untracked = Make("");
+    hs::Input lost = Clap();
+    lost.turnValid[1] = false;
+    s = Run(&untracked, lost, 1.0f);
+    Check("entry: no orientation, no stance", !s.entered && s.last.blockHands);
+}
+
+void TestGhostHost() {
+    hs::Recognizer r = Make("");
+    Check("cast: entered", Enter(&r));
+    Seen s = Run(&r, Sign(Clap(), 0.0f, 90.0f), 0.2f);
+    Check("cast: not before the hold", s.accepted == 0 && s.cast < 0);
+    s = Run(&r, Sign(Clap(), 0.0f, 90.0f), 0.1f);
+    Check("cast: R+90 held 0.25 s is accepted", s.accepted == 1 && s.lastN == 1 && s.hand == 1);
+    Check("cast: and casts ghost_host at once", s.cast == 0 && r.config().spells[0].id == "ghost_host");
+    Check("cast: the stance ends", !s.last.stance && r.state() == hs::State::After);
+    Check("cast: the hands stay kept until let go", s.last.blockHands && s.last.muteFists);
+    s = Run(&r, Sign(Clap(), 0.0f, 90.0f), 1.0f);
+    Check("cast: held on, no second cast", s.cast < 0 && !s.entered);
+    s = Run(&r, Let(Clap()), kFrame);
+    Check("cast: let go, the game has them", !s.last.blockHands && s.last.muteFists);
+    s = Run(&r, Let(Clap()), 0.35f);
+    Check("cast: the fists back", !s.last.muteFists);
+
+    // The left hand's +90 is not ghost_host (the built-in table is the right's).
+    hs::Recognizer left = Make("");
+    Enter(&left);
+    s = Run(&left, Sign(Clap(), 90.0f, 0.0f), 0.4f);
+    Check("cast: L+90 is accepted, no cast", s.accepted == 1 && s.cast < 0 && s.hand == 0);
+    s = Run(&left, Sign(Clap(), 90.0f, 0.0f), 2.0f);
+    Check("cast: and fizzles after the timeout", s.fizzled == hs::Fizzle::Timeout);
+    Check("cast: the stance stays after a fizzle", s.last.stance && s.last.chain == 0);
+
+    // A quick pass through 90 is nothing.
+    hs::Recognizer quick = Make("");
+    Enter(&quick);
+    s = Run(&quick, Sign(Clap(), 0.0f, 90.0f), 0.15f);
+    s = Run(&quick, Sign(Clap(), 0.0f, 0.0f), 0.3f);
+    Check("cast: a pass shorter than the hold is nothing", s.accepted == 0 && s.cast < 0);
+
+    // Tipping slowly: 45 held, then 90: the 45 is replaced, ghost_host casts.
+    hs::Recognizer slow = Make("");
+    Enter(&slow);
+    s = Run(&slow, Sign(Clap(), 0.0f, 45.0f), 0.4f);
+    Check("pass: 45 held is accepted", s.accepted == 1 && s.cast < 0);
+    s = Run(&slow, Sign(Clap(), 0.0f, 90.0f), 0.4f);
+    Check("pass: 90 replaces it", s.replaced && s.lastN == 1);
+    Check("pass: and casts", s.cast == 0);
+
+    // Hysteresis: 70 degrees after 90 stays 90; 20 after 0 stays 0.
+    hs::Recognizer hyst = Make("noautocast");
+    Enter(&hyst);
+    s = Run(&hyst, Sign(Clap(), 0.0f, 20.0f), 0.1f);
+    Check("bins: 20 from neutral stays neutral", s.last.hand[1].bin == 0);
+    s = Run(&hyst, Sign(Clap(), 0.0f, 88.0f), 0.1f);
+    s = Run(&hyst, Sign(Clap(), 0.0f, 68.0f), 0.1f);
+    Check("bins: 68 after 90 stays 90", s.last.hand[1].bin == 2);
+    Check("bins: the angle is reported", Near(s.last.hand[1].angle, 68.0f, 0.5f) &&
+                                             Near(s.last.relative, 68.0f, 0.5f));
+
+    // Off the axis: nothing accepted.
+    hs::Recognizer twisted = Make("");
+    Enter(&twisted);
+    s = Run(&twisted, Sign(Clap(), 0.0f, 90.0f, 50.0f), 0.6f);
+    Check("purity: twisted 50 deg off the axis, nothing", s.accepted == 0 && !s.last.hand[1].clear);
+}
+
+void TestChains() {
+    const char* table =
+        "spell ab L+45 R+45\n"
+        "spell a L+45\n"
+        "spell both L-90R-90\n";
+    hs::Recognizer r = Make(table);
+    Enter(&r);
+    Seen s = Run(&r, Sign(Clap(), 45.0f, 0.0f), 0.4f);
+    Check("chain: L+45 accepted, waits (a longer spell starts with it)", s.accepted == 1 && s.cast < 0);
+    s = Run(&r, Sign(Clap(), 45.0f, 0.0f), 1.0f);
+    Check("chain: held on, counted once", s.accepted == 0);
+    s = Run(&r, Sign(Clap(), 0.0f, 0.0f), 0.2f);
+    s = Run(&r, Sign(Clap(), 0.0f, 45.0f), 0.4f);
+    Check("chain: R+45 second, ab cast", s.accepted == 1 && s.lastN == 2 && s.cast == 0);
+
+    // The shorter one on the triggers' release.
+    hs::Recognizer r2 = Make(table);
+    Enter(&r2);
+    Run(&r2, Sign(Clap(), 45.0f, 0.0f), 0.4f);
+    hs::Input release = Sign(Clap(), 45.0f, 0.0f);
+    release.hands.trigger[0] = release.hands.trigger[1] = 0.0f;
+    s = Run(&r2, release, 0.1f);
+    Check("chain: released after L+45, a cast", s.cast == 1);
+    Check("chain: and the stance ends", r2.state() == hs::State::After);
+
+    // Released with no match: a fizzle, the stance stays.
+    hs::Recognizer r3 = Make(table);
+    Enter(&r3);
+    Run(&r3, Sign(Clap(), 0.0f, 90.0f), 0.4f);
+    hs::Input release3 = Sign(Clap(), 0.0f, 90.0f);
+    release3.hands.trigger[0] = release3.hands.trigger[1] = 0.0f;
+    s = Run(&r3, release3, 0.1f);
+    Check("chain: released with no match, a fizzle", s.fizzled == hs::Fizzle::NoMatch && s.cast < 0 &&
+                                                         s.last.stance && s.last.chain == 0);
+    // The triggers relaxed with an empty chain: nothing.
+    hs::Recognizer r4 = Make(table);
+    Enter(&r4);
+    hs::Input relaxed = Clap();
+    relaxed.hands.trigger[0] = relaxed.hands.trigger[1] = 0.0f;
+    s = Run(&r4, relaxed, 0.3f);
+    Check("chain: relaxing with no sign is nothing", s.fizzled == hs::Fizzle::None && s.last.stance);
+    // Both hands at once.
+    s = Run(&r4, Sign(relaxed, -90.0f, -90.0f), 0.4f);
+    Check("chain: both hands, both cast (no trigger needed)", s.cast == 2 && s.hand == 2);
+
+    // The same sign again only after neutral.
+    hs::Recognizer r5 = Make("spell twice R+45 R+45\nspell other L+90\n");
+    Enter(&r5);
+    Run(&r5, Sign(Clap(), 0.0f, 45.0f), 0.4f);
+    s = Run(&r5, Sign(Clap(), 0.0f, 0.0f), 0.2f);
+    s = Run(&r5, Sign(Clap(), 0.0f, 45.0f), 0.4f);
+    Check("chain: the same sign after neutral counts again", s.lastN == 2 && s.cast == 0);
+
+    // Seven signs: too long.
+    hs::Recognizer r6 = Make("spell z R+90\nnoautocast\n");
+    Enter(&r6);
+    bool tooLong = false;
+    int longest = 0;
+    for (int i = 0; i < 7; ++i) {
+        s = Run(&r6, Sign(Clap(), 45.0f, 0.0f), 0.3f);
+        tooLong = tooLong || s.fizzled == hs::Fizzle::TooLong;
+        longest = s.lastN > longest ? s.lastN : longest;
+        Run(&r6, Sign(Clap(), 0.0f, 0.0f), 0.1f);
+    }
+    Check("chain: six at most, the seventh starts again", tooLong && longest == 6 && r6.chain().size() == 1);
+
+    // noautocast: R+90 only casts on the release.
+    hs::Recognizer r7 = Make("noautocast");
+    Enter(&r7);
+    s = Run(&r7, Sign(Clap(), 0.0f, 90.0f), 0.5f);
+    Check("noautocast: accepted, not cast", s.accepted == 1 && s.cast < 0);
+    hs::Input release7 = Sign(Clap(), 0.0f, 90.0f);
+    release7.hands.trigger[0] = release7.hands.trigger[1] = 0.0f;
+    s = Run(&r7, release7, 0.1f);
+    Check("noautocast: cast on the release", s.cast == 0);
+}
+
+void TestCancels() {
+    {
+        hs::Recognizer r = Make("");
+        Enter(&r);
+        hs::Input in = Clap();
+        in.hands.grip[0] = 0.1f;
+        Seen s = Run(&r, in, kFrame);
+        Check("cancel: a grip let go", s.cancelled == hs::Cancel::Grip && !s.last.stance && s.last.blockHands);
+    }
+    {
+        hs::Recognizer r = Make("");
+        Enter(&r);
+        hs::Input in = Clap();
+        in.hands.at[0][0] = -0.12f;
+        in.hands.at[1][0] = 0.12f;
+        Seen s = Run(&r, in, 0.2f);
+        Check("cancel: apart 0.2 s is not yet", s.cancelled == hs::Cancel::None && s.last.stance);
+        s = Run(&r, in, 0.15f);
+        Check("cancel: apart 0.3 s", s.cancelled == hs::Cancel::Apart);
+    }
+    {
+        hs::Recognizer r = Make("");
+        Enter(&r);
+        hs::Input in = Clap();
+        in.busy.weapon = true;
+        Seen s = Run(&r, in, kFrame);
+        Check("cancel: a weapon taken", s.cancelled == hs::Cancel::Busy &&
+                                            std::strcmp(s.last.busyWhy, "a weapon in hand") == 0);
+    }
+    {
+        hs::Recognizer r = Make("");
+        Enter(&r);
+        Seen s = Run(&r, Clap(), 7.9f);
+        Check("cancel: idle 7.9 s is not yet", s.cancelled == hs::Cancel::None);
+        s = Run(&r, Clap(), 0.2f);
+        Check("cancel: 8 s with no sign", s.cancelled == hs::Cancel::Idle);
+    }
+    {
+        hs::Recognizer r = Make("");
+        Enter(&r);
+        hs::Input in = Clap();
+        in.inPlay = false;
+        Seen s = Run(&r, in, kFrame);
+        Check("cancel: out of play", s.cancelled == hs::Cancel::Off);
+    }
+    {
+        // After a cancel the clap must be let go before a new stance.
+        hs::Recognizer r = Make("");
+        Enter(&r);
+        hs::Input in = Clap();
+        in.busy.hands.sword = true;
+        Run(&r, in, kFrame);
+        Seen s = Run(&r, Clap(), 1.0f);
+        Check("cancel: held on, no new stance", !s.entered && s.last.blockHands);
+        Run(&r, Let(Clap()), 0.1f);
+        s = Run(&r, Clap(), 0.35f);
+        Check("cancel: let go and clap again, a new stance", s.entered);
+    }
+}
+
+// --- The second form: axes, diagonals, steps, `as` ------------------------------------------
+
+// The baseline turned by `degrees` about the hand's own unit axis (x, y, z), in the sign's
+// convention (+ is the negative turn, as Tipped's x).
+void Turned(int side, float x, float y, float z, float degrees, float q[4]) {
+    float base[4], turn[4];
+    Base(side, base);
+    AxisAngle(x, y, z, -degrees, turn);
+    hs::Multiply(base, turn, q);
+}
+
+void TestAxesText() {
+    hs::Sign s;
+    Check("axes: Rx+90 is R+90", hs::ParseSign("Rx+90", &s) && s == hs::Sign{0, 2});
+    Check("axes: Ry-45", hs::ParseSign("Ry-45", &s) && s.ry == -1 && s.r == 0 && s.OffAxis());
+    Check("axes: a diagonal", hs::ParseSign("Rx+45y+45", &s) && s.r == 1 && s.ry == 1 && s.rz == 0);
+    Check("axes: both hands, z", hs::ParseSign("Lz+90R+90", &s) && s.lz == 2 && s.r == 2 && s.l == 0);
+    Check("axes: upper case axes", hs::ParseSign("LY+45Z-45", &s) && s.ly == 1 && s.lz == -1);
+    Check("axes: an axis twice", !hs::ParseSign("Ry+45y+90", &s));
+    Check("axes: a second angle names its axis", !hs::ParseSign("R+45+45", &s));
+    Check("axes: a hand with no angle", !hs::ParseSign("LR+90", &s) && !hs::ParseSign("Rx", &s));
+    Check("axes: all upright is no sign", !hs::ParseSign("Rx0y0", &s));
+    Check("axes: text", hs::SignText(hs::Sign{0, 1, 0, 0, 1, 0}) == "Rx+45y+45" &&
+                            hs::SignText(hs::Sign{0, 0, 0, 2, 0, 0}) == "Lz+90" &&
+                            hs::SignText(hs::Sign{2, 0}) == "L+90");
+    const char* texts[] = {"Rx+45y+45", "Ly-90", "Lz+180R-45", "Lx-135z+45Ry+90"};
+    for (const char* t : texts) {
+        hs::Sign a, b;
+        Check("axes: round trip", hs::ParseSign(t, &a) && hs::ParseSign(hs::SignText(a), &b) && a == b);
+    }
+    // Steps.
+    Check("step: 30 takes R+30", hs::ParseSign("R+30", &s, 30.0f) && s.r == 1);
+    Check("step: 30 refuses R+45", !hs::ParseSign("R+45", &s, 30.0f));
+    Check("step: 30's 180 is bin 6", hs::ParseSign("L-180", &s, 30.0f) && s.l == 6);
+    Check("step: 30's text", hs::SignText(hs::Sign{0, -5}, 30.0f) == "R-150");
+    Check("step: 90", hs::ParseSign("R+90", &s, 90.0f) && s.r == 1 && !hs::ParseSign("R+45", &s, 90.0f));
+    Check("step: not 20", !hs::ParseSign("R+40", &s, 20.0f) && !hs::StepOk(20.0f));
+    Check("step: bins of 30", hs::Quantize(62.0f, 0, 7.0f, 30.0f) == 2 && hs::Quantize(45.0f, 1, 7.0f, 30.0f) == 1 &&
+                                  hs::Quantize(-179.0f, 0, 7.0f, 30.0f) == 6);
+    Check("step: NormalBin of 15", hs::NormalBin(13, 15.0f) == -11 && hs::NormalBin(-12, 15.0f) == 12);
+}
+
+void TestAxesTable() {
+    const hs::Config c = hs::Parse(true,
+                                   "spell left_host as ghost_host L+90\n"
+                                   "spell ghost_host R+90\n"
+                                   "spell sweep Ry+45 Ry+90\n");
+    Check("as: three spells, none bad", c.spells.size() == 3 && c.badLines == 0);
+    Check("as: the effect", c.spells[0].id == "left_host" && c.spells[0].effect == "ghost_host" &&
+                                c.spells[1].effect == "ghost_host" && c.spells[2].effect == "sweep");
+    Check("as: a y angle turns the axes on", c.axes);
+    Check("as: x only keeps the first form", !hs::Parse(true, "spell a R+90 L+45\n").axes &&
+                                                 !hs::Parse(true, "").axes);
+    Check("as: `as` with no sign is bad", hs::Parse(true, "spell a as b\n").badLines == 1);
+    const hs::Config st = hs::Parse(true, "spell a R+30\nstep 30\n");
+    Check("step: read first, wherever it is", st.step == 30.0f && st.spells.size() == 1 && st.badLines == 0 &&
+                                                  st.spells[0].signs[0].r == 1);
+    Check("step: the tolerance stays under half a step", st.tolerance < 15.0f &&
+                                                             hs::Parse(true, "step 15\n").tolerance <= 7.0f);
+    Check("step: bad steps", hs::Parse(true, "step 20\n").badLines == 1 && hs::Parse(true, "step 20\n").step == 45.0f);
+    const hs::Config built = hs::Parse(true, "step 30\n");
+    Check("step: the built-in table in another step", built.builtIn && built.spells.size() == 1 &&
+                                                          built.spells[0].signs[0].r == 3);
+}
+
+void TestAxesRecognizer() {
+    float v[3];
+    float q0[4], q[4];
+    Base(1, q0);
+    Turned(1, 0.0f, 1.0f, 0.0f, 45.0f, q);
+    Check("axes: a y turn's vector", hs::AxisAngles(q0, q, v) && Near(v[0], 0.0f, 0.2f) && Near(v[1], 45.0f, 0.2f) &&
+                                         Near(v[2], 0.0f, 0.2f));
+    Turned(1, 1.0f, 0.0f, 0.0f, 90.0f, q);
+    float angle = 0.0f, swing = 0.0f;
+    Check("axes: x agrees with the first form", hs::AxisAngles(q0, q, v) && hs::Angle(q0, q, &angle, &swing) &&
+                                                     Near(v[0], angle, 0.2f) && Near(v[0], 90.0f, 0.2f));
+    // A y sign casts.
+    hs::Recognizer r = Make("spell sweep Ry+45\nspell host R+90\n");
+    Check("axes: enter", Enter(&r));
+    hs::Input in = Clap();
+    Turned(1, 0.0f, 1.0f, 0.0f, 45.0f, in.turn[1]);
+    Seen s = Run(&r, in, 0.4f);
+    Check("axes: Ry+45 casts sweep", s.cast == 0 && s.hand == 1);
+    // A diagonal (x and y at once, as one turn about the diagonal axis): Rx+45y+45 is a turn of
+    // 63.6 degrees about (1, 1, 0) / sqrt 2.
+    hs::Recognizer d = Make("spell diag Rx+45y+45\nspell host R+90\n");
+    Check("diagonal: enter", Enter(&d));
+    in = Clap();
+    Turned(1, 0.70710678f, 0.70710678f, 0.0f, 63.6396f, in.turn[1]);
+    s = Run(&d, in, 0.4f);
+    Check("diagonal: casts", s.cast == 0);
+    // Between steps on an axis: unclear, nothing.
+    hs::Recognizer u = Make("spell sweep Ry+45\nspell host R+90\n");
+    Enter(&u);
+    in = Clap();
+    Turned(1, 0.0f, 1.0f, 0.0f, 25.0f, in.turn[1]);
+    s = Run(&u, in, 0.5f);
+    Check("axes: between steps, nothing", s.accepted == 0 && s.cast < 0 && !s.last.hand[1].clear);
+    // The x-only sign still works in the axes form.
+    hs::Recognizer x = Make("spell sweep Ry+45\nspell host R+90\n");
+    Enter(&x);
+    s = Run(&x, Sign(Clap(), 0.0f, 90.0f), 0.4f);
+    Check("axes: R+90 still casts", s.cast == 1);
+    // Passed on the way about y: Ry+45 on the way to Ry+90 is replaced (no spell is Ry+45 alone).
+    hs::Recognizer w = Make("spell far Ry+90\nspell host R+90\n");
+    Enter(&w);
+    in = Clap();
+    Turned(1, 0.0f, 1.0f, 0.0f, 45.0f, in.turn[1]);
+    s = Run(&w, in, 0.35f);
+    const bool first = s.accepted == 1;
+    Turned(1, 0.0f, 1.0f, 0.0f, 90.0f, in.turn[1]);
+    s = Run(&w, in, 0.35f);
+    Check("axes: passed on the way, replaced, cast", first && s.replaced && s.cast == 0);
+    // A sequence: two signs on different axes.
+    hs::Recognizer q2 = Make("spell two Ry+45 Lz-45\nspell host R+90\n");
+    Enter(&q2);
+    in = Clap();
+    Turned(1, 0.0f, 1.0f, 0.0f, 45.0f, in.turn[1]);
+    s = Run(&q2, in, 0.35f);
+    const bool one = s.accepted == 1 && s.cast < 0;
+    s = Run(&q2, Clap(), 0.35f);  // back to neutral
+    in = Clap();
+    Turned(0, 0.0f, 0.0f, 1.0f, -45.0f, in.turn[0]);
+    s = Run(&q2, in, 0.35f);
+    Check("axes: a sequence of two axes casts", one && s.cast == 0 && s.hand == 0);
+}
+
+}  // namespace
+
+int main() {
+    TestSignText();
+    TestTable();
+    TestAngle();
+    TestQuantize();
+    TestEntry();
+    TestGhostHost();
+    TestChains();
+    TestCancels();
+    TestAxesText();
+    TestAxesTable();
+    TestAxesRecognizer();
+    std::printf("hand_signs_selftest: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

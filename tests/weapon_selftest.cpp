@@ -184,7 +184,8 @@ void TestBlend() {
     const float v[3] = {300.0f, 0.0f, 0.0f};
     const float seconds = attach::GlideSeconds(10.0f, 300.0f);
     Check("glide: 10 cm at 300 cm/s: 0.04 s (the least)", std::fabs(seconds - 0.04f) < 1e-5f);
-    Check("glide: never longer than 0.12 s", attach::GlideSeconds(100.0f, 0.0f) == attach::kGlideMost);
+    Check("glide: never longer than 0.08 s (the snap)",
+          attach::GlideSeconds(100.0f, 0.0f) == attach::kGlideMost && attach::kGlideMost == 0.08f);
     b.Start(still, 0.1f, v);
     b.Update(0.001f, hand, out);
     const float speed = (out[12] - still[12]) / 0.001f;
@@ -258,35 +259,35 @@ void TestScabbards() {
         Check(name, sheath.length == length + scabbard::kTantoMore &&
                         sheath.radius == scabbard::kTantoRadius && sheath.holster == tanto::kJoint &&
                         !sheath.curved);
-        // Near its mouth: as far down it as on the katana's, the fist clear of the guard.
-        const float share = sheath.gripAt / sheath.length, katanaShare = katana.gripAt / katana.length;
-        std::snprintf(name, sizeof(name), "sheath %.0f: gripped near its mouth, below the guard", length);
-        Check(name, sheath.gripAt - w::kFingerHalf >= w::kGuardRoom - 1e-4f &&
-                        sheath.gripAt < 0.35f * sheath.length &&
-                        (std::fabs(share - katanaShare) < 1e-4f || sheath.gripAt == w::kFingerHalf + w::kGuardRoom));
+        // Its own grip (bout 230): the fist right up under the guard, its fingers square round
+        // the sheath, the thumb up it toward the mouth, the wrist nearer the thinner axis.
+        std::snprintf(name, sizeof(name), "sheath %.0f: gripped right under the guard", length);
+        Check(name, std::fabs(sheath.gripAt - (w::kFingerHalf + w::kGuardRoom)) < 1e-4f);
         float k[16], t[16];
         w::GripHand(katana, 0.0f, k);
         w::GripHand(sheath, 0.0f, t);
-        // The same hand's turn; moved down with the fingers, and nearer the thinner axis.
-        float turned = 0.0f;
-        for (int i = 0; i < 11; ++i) {
-            turned = std::fmax(turned, std::fabs(k[i] - t[i]));
-        }
+        std::snprintf(name, sizeof(name), "sheath %.0f: the fingers square round it, the thumb up it", length);
+        Check(name, std::fabs(t[2]) < 1e-4f && t[10] > 0.9f && nativesword::Rigid(t));
         const float outK = std::hypot(k[12], k[13]), outT = std::hypot(t[12], t[13]);
-        std::snprintf(name, sizeof(name), "sheath %.0f: the katana's grip, scaled", length);
-        Check(name, turned < 1e-6f &&
-                        std::fabs((t[14] - k[14]) - (sheath.gripAt - katana.gripAt)) < 1e-3f &&
-                        std::fabs((outK - outT) - (katana.radius - sheath.radius)) < 1e-3f &&
-                        std::fabs(k[12] * t[13] - k[13] * t[12]) < 1e-3f);
-        // One rule for both hands: the same place in each hand's grip frame.
-        float in[2][16], cal[2][16], off[2][16];
+        std::snprintf(name, sizeof(name), "sheath %.0f: the wrist beside the fist, nearer the axis", length);
+        Check(name, outT < outK && outT > 5.0f && std::fabs(t[14] - sheath.gripAt) < 4.0f);
+        // The same hand, turned: as far from the middle of its fingers as on the katana's
+        // (less the thinner sheath).
+        const float fromK = std::hypot(k[12], k[13], k[14] - katana.gripAt);
+        const float fromT = std::hypot(t[12], t[13], t[14] - sheath.gripAt);
+        std::snprintf(name, sizeof(name), "sheath %.0f: the same hand, rigidly turned", length);
+        Check(name, fromT < fromK && fromT > fromK - (katana.radius - sheath.radius) - 0.05f);
+        // One rule for both hands: the right holds it as the left does, mirrored (ScabbardDef.h
+        // MirrorHold; bout 234: not through the blade frames, which dual_wield.txt's left_roll
+        // turns). weapon_kit_selftest checks the mirror against the game's own grips.
+        float in[2][16], mirrored[16];
         bool ok = true;
         for (int side = 0; side < 2; ++side) {
-            ok = ok && w::ScabbardInHand(sheath, side, 0.0f, in[side]) && nativesword::Rigid(in[side]) &&
-                 w::Calibration(side, cal[side]) && attach::OffsetOf(in[side], cal[side], off[side]);
+            ok = ok && w::ScabbardInHand(sheath, side, 0.0f, in[side]) && nativesword::Rigid(in[side]);
         }
-        std::snprintf(name, sizeof(name), "sheath %.0f: one grip for both hands", length);
-        Check(name, ok && Apart(off[0], off[1]) < 1e-4f);
+        w::MirrorHold(in[0], mirrored);
+        std::snprintf(name, sizeof(name), "sheath %.0f: one grip for both hands (mirrored)", length);
+        Check(name, ok && Apart(in[1], mirrored) < 1e-6f);
         // From a hand: where ScabbardFromHand puts it, the hand holds it by the grip.
         float joint[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 20, 100, 1}, frame[16], back[16];
         std::snprintf(name, sizeof(name), "sheath %.0f: the hand on it is the grip", length);

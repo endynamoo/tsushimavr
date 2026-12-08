@@ -21,7 +21,9 @@ void SetFile(bool exists, const std::string& text);
 // katana's scale did, every 5 s.
 // `weapon`: Jin's weapon (realhit::JinWeapon), or 0: its model ([weapon+0x2E8], as a person's)
 // is the katana's, and only requests on that model are the katana's when it is known.
-void NoteBlade(const float hilt[3], const float tip[3], uintptr_t weapon = 0);
+// `jin`: Jin, or 0: his model ([jin+0x2E8]) keeps blood.txt's level and limits; anyone else's
+// level is the game's own by default (Blood.h Config::levelOthers, limits: bout 231).
+void NoteBlade(const float hilt[3], const float tip[3], uintptr_t weapon = 0, uintptr_t jin = 0);
 // The mod's own blood requests (the gash) on this thread: never the katana's, whatever their
 // place (their actor field is 0 too, and at the hit they lie on the blade's path).
 class OwnRequests {
@@ -38,5 +40,8 @@ float BodyAmount();
 // What the game's spots' radius is multiplied by (blood.txt `size`; 1 when its hook is not in or
 // it leaves the radius alone), so that gash.txt can send a radius that is drawn as asked.
 float SpotRadiusFactor();
+// What blood.txt multiplies a request's limits by on anyone but Jin (Blood.h LimitScale of
+// `limits`: 1 by default), so that gash.txt can send a face's spots at the game's own.
+float OthersLimitScale();
 
 }  // namespace tsv::blood

@@ -79,11 +79,11 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 |---|---|---|---|---|---|---|
 | Call horse | Thumb rest, hand at mouth | D-pad left | Either, ThumbRest | - | On | Tested |
 | Mount | Grab the lit reins | Y | Either, Grip | `no_rein_mount.txt` | On | New |
-| Ride on | Hold the reins | Left stick | Either, Grip | `reins.txt` | On | New |
+| Ride on | Push the reins forward | Left stick | Either, Grip | `reins.txt` | On | New |
 | Steer | Rein hand to a side | Left stick | Either, Grip | `reins.txt` | On | New |
 | Slow, stop | Pull the reins back | Left stick | Either, Grip | `reins.txt` | On | New |
 | Back up | Keep pulling back | Left stick | Either, Grip | `reins.txt` | On | New |
-| Gallop | Flick the reins | L3 | Both, Grip | `reins.txt` | On | New |
+| Gallop | Whip the reins, a few times | L3 | Either, Grip | `reins.txt` | On | New |
 | Let go | Reins drop, horse stops | None | Either, Grip | `reins.txt` | On | New |
 | Dismount | Y button | Y | Left, Y | - | On | Tested |
 | Stick steer | Left stick beats the reins | Left stick | Left, Stick | - | On | Tested |

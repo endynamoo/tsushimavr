@@ -23,6 +23,12 @@ section is right. The design for what comes next is
 - **The game glues the rein ends to Jin's posed palms** (rider-driven tack, LRein 0x10 and
   RRein 0x20), even when his hand is open and posed by the mod (bout 139). So the reins look
   held by both palms, always.
+- **Riding by the reins' motions (2026-12-08, after bout 234, built, not yet in the headset):**
+  push to go, pull to stop, move to a side to turn, whip the reins to go faster, and the hand
+  closes round the rope it holds. Section "Rein gestures and fists" at the end.
+- **Free reins (2026-12-08, built, not yet in the headset):** on the horse his hands are his own
+  and the reins hang from the bit to the saddle front until a grip takes one (`auto_grab off`,
+  the default; section "Free reins" at the end).
 - **Next (R1):** pose the 13-joint job ourselves, the way the bow's string is (`WatchBowJob`):
   the grab point at the palm, the span from the bit laid with FABRIK, the free rein draped to
   the saddle front. That needs the joint map from the probe below.
@@ -355,3 +361,265 @@ Tries, 4 s on and 4 s off, each logged `rein attach probe: TRY ...` and `OFF ...
 - `try job <joints>`: lifts the skeleton job with that many joints near the horse.
 - `try <horse|jin|jin.thingN|horse.thingN> <0xA>0xB> <u8|u16|u32|f32> <value>`: writes a field
   and puts back what was there.
+
+## R1: the reins on the rein's own bones (2026-12-08, built, not yet in the headset)
+
+The rein that is seen is its own 13-joint skeleton job at the ridden horse's root (R0,
+`rein_rope_probe.txt`). Bout 229 (2026-12-07 17:22 and 17:29) gave its layout in its model
+space: j1 and j7 are the bit rings (0.0 cm from the horse's joints 35 and 39), j4 and j10 lie
+between the bit and the hand, j3 and j9 are the hand ends (5.8 to 6.9 cm from his posed palms).
+j2 and j8 sit on the horse's 13 and 15 (the saddle front), and j5, j6, j11 and j12 hang lower by
+the neck: those are left alone. There is no parent table, and the game's own spacing changes
+from image to image (j4 to j3: 25 to 108 cm). The rein is posed once per eye, after Jin's
+image of the same eye. The lift bisect only reached j0 to j3, in the dark: not readable.
+
+**What it does** (`src/game/ReinRope.h`, `RopeHoldImage` in CameraProbe.cpp). While riding, a
+grip that holds the reins (Reins.h decides that, unchanged) takes the rein nearest its palm at
+the spot nearest it: any spot along the chain, either hand, either rein, and a hand within 2 cm
+of both reins takes both. The spot and the joints past it (toward the hand end) are kept in the
+palm's frame as they were at the press, the spot at most `reach` cm from the palm. Each image the
+bit stays, the spot goes to the hand, FABRIK lays the bit-to-spot span with the game's spacing
+(straight and stretched when the hand is further than the rein is long), two hands on one rein
+pin both spots, the tail rides with the furthest hand, and each joint turns by the shortest arc.
+A take eases in over 0.15 s; letting go eases back to the game's pose over 0.25 s. The horse's
+joints 10 and 11 are no longer moved (PinReinsToHands) while the rope is on. Steering, the take
+and the stick are unchanged.
+
+**The switch: `reins.txt`** (the reins' numbers stay as they are; a line starting with a word is
+not one of them now):
+- no `rope` line: on (whenever reins.txt is there; no reins.txt, off);
+- `rope probe`: log only (`reins rope: ... took ...`, `let go`, a 2 s summary), nothing written;
+- `rope off`: nothing;
+- `rope left 1 4 3`, `rope right 7 10 9`: the chains, bit first, hand end last (the defaults);
+- `rope reach 10`: the most a grab spot keeps from the palm, cm.
+
+`rein_rope_probe.txt try` does no lifts while the rope poses the rein: set `rope probe` for them.
+
+Selftests: `build\bin\rein_rope_selftest.exe` (87 checks).
+
+**Needs a live check:**
+- That writing j1/j4/j3 and j7/j10/j9 moves the rein that is seen (the bisect never confirmed a
+  write is visible), and that the chain order is right: if a held rein bends wrongly, try
+  `rope left 1 3` or add j5/j6 in reins.txt.
+- That the game does not re-pose the rein after our hook (the write wins in both eyes).
+- The hand end: the game glues j3/j9 to his posed palms; a free rein still does that (the game's
+  pose), so a free hand still carries its rein end. Draping a free rein to the saddle is next.
+- The game's one-hand pose (both ends in the right palm) with the left hand taking a rein.
+- FaceHorse (backing up): the rein does not turn with the drawn horse (R0: 1 deg), so the bit end
+  may sit off the turned head.
+- The stretch when the hand is far (the log's `stretched` number) and whether it looks right.
+
+## Free reins: the hands are not on the reins until you take them (2026-12-08, built, not yet in the headset)
+
+Branch `feat/reins-free` (from test/rolling-10). The owner: "when you mount the horse, your hands
+don't automatically grab the reins ... grab whichever side of the rein you want with either hand,
+or one hand in the middle ... make sure its physics is not broken." Research:
+`build/housekeeping/captures/REINS-FREE-2026-12-08.md`.
+
+**What put his hands on the reins.** Not his arms: in the saddle the mod already poses his arms from
+the controllers (PoseJinArms), and a hand that holds nothing is open (bout 138). Two things did:
+- the game poses the rein (its 13-joint job) with each hand end in his posed palm, every image
+  (the rider-driven tack, LRein 0x10 and RRein 0x20; bouts 139 and 146 to 155). Where the game
+  keeps that switch at run time was never found, so it is not switched off: the rein is posed
+  over the game's, every image, as the bow's string is;
+- the mod's own hold: a held grip glided his hand onto the saddle's rein ends (HoldReins and
+  ReinFollow's reach limit). With the free reins that is off: the rein comes to the hand.
+
+**What it does** (`src/game/ReinFree.h`, `RopeFreeImage` in CameraProbe.cpp). Each rein is a rope
+of 13 points from its bit (the game's j1 and j7), simulated in the rein job's own space (the
+horse's root, so its run and turn carry the rope with no whip), with gravity and a little drag:
+- **Free:** it hangs from the bit to the saddle front (the job's j2 and j8, `rope rest`), and lies
+  on the neck (a chain of capsules on the horse's neck joints 21 to 24, 61 and the head 26; auto
+  radius a little inside the bit and the saddle front, so neither end is in it).
+- **Taken:** a grip that holds the reins (Reins.h, unchanged) takes the rope nearest its palm at the
+  spot nearest it: either hand, either rein, anywhere along it. A hand about as near both (within
+  `both` cm), or between them, takes both in one fist. Two hands on one rein hold two spots. The
+  spot is kept in the palm's frame from where the rope was at the press (no pop) and eased to
+  within `reach` (10 cm) of the palm over 0.15 s. Reins.h now measures a press against the rope as
+  it is drawn (the bar is not used while the rope is known).
+- **Never stretched:** a hand further from the bit than the rope to it lets the rein slide through
+  the fist toward the hand end; past the hand end the rope lies straight toward the hand and stops
+  short of it (the log's `taut`). The rein past the hand lies on the saddle while slack and lifts
+  off when the hand pulls it taut.
+- **Let go:** the end goes back to the saddle front along the rope over about `settle` s.
+- **Getting on, off, a new horse:** the rope starts from the game's pose, hangs for 150 steps
+  before it is shown, and is blended in from the game's pose over 0.4 s. A rope that goes
+  non-finite or far starts again the same way. Off the horse nothing is written (the game's own).
+- **Both eyes:** an image with no time (the other eye's) gives the same rope.
+- Steering, the take rules, the stick and the mount are unchanged. Holding the reins still steers
+  by moving the hands; the stick still steers and wins to a side.
+
+**reins.txt** (new lines; the numbers and the `rope` lines stay as they are):
+- `auto_grab off`: the default (also with an empty reins.txt). `auto_grab on`: as before (R1: a
+  rein no hand holds is the game's, in his palm, and a held grip glides his hand to the saddle).
+- `rope length 110` (cm, one rein, 30 to 300) or `rope length auto` (1.2 times its bit to the
+  saddle front).
+- `rope rest left 2`, `rope rest right 8`: the job's joint a free rein's end hangs at.
+- `rope neck auto`, `rope neck off`, `rope neck 14` (cm).
+- `rope both 2` (cm), `rope settle 0.5` (s).
+- `rope probe` works out and logs everything with nothing written; `rope off` turns the rope off.
+
+Log lines (`reins rope:`): the mode line at start; `LG took the left rein 80 cm from its bit (of
+103), its spot 4.2 cm from the palm`; `RG let go: the free rein hangs back to the saddle`; every
+2 s `free reins posed; left 103 cm long, 1 grabs, taut 1.00, slid 0.0 cm, its end 0.4 cm from the
+saddle, neck 9 cm, blend 1.00; right ...; 2 steps, 6 joints written`; `the left rein went wrong
+... started again` (should never show).
+
+Selftests: `build\bin\rein_free_selftest.exe` (64 checks: parse, start, drape, neck, length,
+grab, ease, let go, two hands, one hand on both, either hand on either rein, the head swinging,
+reset, NaN guards, mirror, determinism, both eyes, Reins.h's distance to the rope).
+
+**Needs a live check:** that the written joints are what is drawn (the R1 unknown), that j2 and j8
+really sit at the saddle front, how the rope looks with only three joints per rein (j1 j4 j3: the
+sag shows at j4), and the neck's auto radius.
+
+### Headset steps (about 4 minutes, record the bout)
+
+Start from the launcher. reins.txt as the launcher writes it (no `auto_grab` line).
+1. **Get on** with RT (or grab the saddle). Look down: his hands follow yours, open, and the reins
+   are not in them. Both reins hang from the bit and lie along the neck to the front of the saddle.
+   Nothing jumps or flies at the mount.
+2. **Free hands:** wave both hands around the reins without gripping: the reins do not follow.
+3. **Take one rein:** grip the left rein about halfway along with the left hand. It comes into the
+   hand with no jump. Lift and move the hand: the rein follows; the part past the hand lies on the
+   saddle while slack and lifts off once pulled taut. Pull the hand far back and up: the rein
+   slides through the fist and then goes straight, never longer. Let go: it falls back and
+   settles at the saddle in about half a second.
+4. **Either hand, either rein:** the right hand on the left rein, then the left hand on the right.
+5. **Two hands on one rein:** both hands on the right rein, apart, then move them.
+6. **One hand in the middle:** one hand between the reins just ahead of the saddle: both reins in
+   one fist.
+7. **Ride:** with the reins held, steer by moving the hands, and with the stick; walk, back up (pull
+   back and hold) and turn: the reins stay on the bit and do not jerk. Let go while moving.
+8. **Get off** with A and back on: no jump either way.
+9. **The old way:** add a line `auto_grab on` to reins.txt (read within 2 s): the reins are in his
+   palms again as before. Remove it after.
+
+Send the log and the recording; say how the drape looks (too long, too short: `rope length`), and
+whether the reins sink into the neck (`rope neck 14`) or float off it (`rope neck 8`).
+
+## Auto mount (2026-12-08, built, not yet in the headset)
+
+The owner: "Once you're in range, you just automatically mount ... if you just got off, it's
+hard to get back on, but if you've been off a while, it's easy." `src/game/AutoMount.h`
+(tests: `auto_mount_selftest`); CameraProbe's `MeasureAutoMount` measures, HeadTracking's
+`PlayAutoMount` presses **RT** (the game's own mount, bout 167) for 250 ms, at most 3 times
+per approach. The player's own RT and the reins' grab (ReinMount.h) still mount as before.
+
+- **His horse** is the one he rode last this session. Before the first ride nothing happens.
+- **The zone** is around the saddle's front (the middle of the rein ends), in the horse's own
+  frame: 90 cm to either side, 135 behind (a jump from behind), 63 ahead; his feet 220 cm under
+  that point to 150 over it (a fall onto the horse).
+- **Moving to it:** his feet at 10 cm/s or more toward the saddle, or a jump or fall (120 cm/s
+  up or down) not away from it. Standing still beside the horse never mounts.
+- **The gate:** after a dismount, nothing for 3 s; then a zone of 55% (50 cm) that needs
+  50 cm/s toward the horse, easing (smoothstep) to the full zone and 10 cm/s over 4 s.
+- **Never** in a cutscene or menu, with the sword drawn, the bow up or a gadget in hand, or
+  while the horse moves over 250 cm/s.
+- The hands stay free on the horse: the free reins (`auto_grab off`) are the default.
+- `auto_mount.txt`: `off`, `probe` (logs only), `range <cm>`, `cooldown <s>`, `ease <s>`.
+  The launcher has it under Movement (On, Probe, Off).
+
+Log lines all start with `auto mount:`: the settings once, `gate shut/hard/easy`, once a
+second near the horse the gate and his feet's place and speeds, `IN RANGE: RT to get on`,
+`still on foot: RT`, and why it did not press (`too fast`, the sword, `a cutscene or a menu`).
+
+## Rein gestures and fists (2026-12-08, after bout 234; built, not yet in the headset)
+
+Branch `feat/rein-gestures` (from `test/rolling-13`). The owner, bout 234: "Getting on the horse
+felt natural. The reins still need work ... The grab anchors need to be improved for the hands,
+and the motion controls need a complete rework. They're too confusing. They should be natural
+and simple."
+
+### The motions (`src/game/ReinGesture.h`, `steer gesture`, the default)
+
+Read from where each hand took the reins (its neutral), in the player's own frame; with two
+hands their middle counts, with one that hand. Either hand, either rein.
+
+| Motion | Rule (default) | What the horse does |
+|---|---|---|
+| Push the reins forward | the middle 8 cm forward (`push`) | a standing horse goes, at a trot; the hands can come back, it goes on |
+| Pull back toward the chest | past 8 cm (`pull`) the stick eases off, at 20 cm (`stop`) it stops | slower (a canter or gallop drops to the trot), then stands; held at the stop 0.5 s or 8 cm (`reverse`) further: backs up |
+| Move to a side | linear past 2 cm (`dead`), full at 13 cm (`turn`); half the hands' forward difference counts too (`twist 0.5`: left back, right forward turns left) | turns that way, in proportion |
+| Whip the reins (shake a hand up and down) | a hand drops 5 cm (`whip`) within 0.25 s right after rising at least 2 cm in the 0.6 s before; its forward and sideways travel at most 1.5 times the drop; one whip per 0.3 s, however many hands | one step faster: trot, canter, gallop; at the gallop nothing more; from standing, it goes at a trot |
+| Nothing | no whip for 8 s (`decay`) | one step slower, never below the trot while going; `decay 0` holds the gait until a pull |
+
+The decay: chosen so a horse does not stay at a gallop while the player looks around, and slow
+enough that a whip every few seconds keeps it up, as a rider's would.
+
+Taking the reins while the horse already moves keeps its gait from its speed (over 650 cm/s a
+gallop, 330 a canter, 100 a trot), so grabbing them never stops the horse. With no rein held,
+the stick works as before. The left stick to a side still steers, and pulled back still backs
+up.
+
+### The gaits to the game
+
+The game has no gait button: its horse goes by the left stick's length, and L3 clicked is its
+gallop, a toggle (bout 134: a second click stopped the sprint). A full stick runs 420 to 490
+cm/s, a gallop over 650 (Reins.h, bouts 65 and 134).
+
+| Gait | Stick | L3 |
+|---|---|---|
+| Stand | none (the game stops the horse) | - |
+| Trot | 0.55 forward (`trot`) | - |
+| Canter | 1.0 (`canter`) | - |
+| Gallop | 1.0 | one click while the horse is under 650 cm/s; again after 1.5 s if it still is (2 tries); none while it gallops |
+| Back from a gallop | the canter's or trot's stick | one click to end it if the horse still gallops 1 s after (2 tries) |
+| Back up | straight back (HorseBack.h) | - |
+
+`GaitPress` in ReinGesture.h decides the clicks. The trot's 0.55 is a guess: the log gives each
+gait's real speed (`was CANTER for 6.2 s at 455 cm/s on average`), so `trot` and `canter` can be
+set from a ride.
+
+### The fists (`src/game/ReinFree.h`, `rope fist on`, the default)
+
+- A held rein eases (0.25 s) into the middle of his closed fist: in the right hand's frame
+  (-7.6, -2.6, -2.1) cm, the left mirrored, from where the game's own hand holds the katana's
+  hilt (HiltAnchor.h). `rope fist x y z` moves it.
+- The rein's middle joint (j4 / j10) is drawn in the fist (it slides there along the rope over
+  0.5 s), so the rein's mesh bends at the hand, and the rope runs through it along the fist's
+  axis (across the curled fingers, as the hilt does); with two hands on one rein the hand nearer
+  the bit has it.
+- The fingers close round it (the fist pose, the thumb over it): `fingers: the left hand CLOSES
+  round the rein (rope fist)`.
+- The rope gives up to 12% (`rope give 1.12`) before a hand pulled too far leaves it (the stop,
+  pulled toward the chest, was where the hand left the rope).
+- Let go: the drawn rein eases from its held shape over 0.2 s (no pop).
+- `rope fist off` brings back the spot kept where it was at the press (within `rope reach`).
+
+### reins.txt words
+
+`steer gesture` (default) or `steer old` (the earlier rules: `go`, the flick, the push to
+gallop); `push`, `pull`, `stop`, `turn`, `dead`, `twist`, `whip`, `decay`, `trot`, `canter`,
+`smooth`, `reverse`, each with one number; `rope fist on|off`, `rope fist x y z`, `rope give
+1.0 to 1.3`. Words out of range keep their default and are counted in the log.
+
+### Log lines
+
+- `reins: reins.txt ON, steer GESTURE ...`: the rules and numbers, once and on each change.
+- `reins: gesture NOW CANTER (was TROT for 4.1 s at 302 cm/s on average): a whip of the reins:
+  one step faster; 1 whips ...`: each change of gait and why (push, pull, stop, whip, decay,
+  taken, let go).
+- `reins: gesture: L3 clicked: the game's gallop (horse 470 cm/s)` and `... the gallop ended`.
+- `reins: gesture GALLOP by both hands; forward .. cm, sideways .. -> steer .., brake ..%, ..
+  whips; stick ... sent as ...; horse .. cm/s` twice a second while held.
+- `reins rope: fists: LG 0.3 cm from its rope (joint j4 in it), RG ...` once a second.
+
+### Headset steps (about 4 minutes; start from the launcher, record the bout)
+
+1. Get on the horse. Take the reins with both hands. The horse stands. Look down: each fist is
+   closed round its rein, and the rein bends at the hand (no hand off the rope).
+2. Push both hands about 10 cm forward and bring them back: the horse trots on and keeps
+   trotting.
+3. Move both hands about 7 cm to the left: a gentle left turn; 13 cm: a full one. Then right.
+4. Shake one hand up and down once, sharply (about a hand's width): a buzz, and the log says
+   `NOW CANTER`. Again: `NOW GALLOP` and L3 is clicked; the horse should sprint. A third whip:
+   still galloping (no stop).
+5. Stop whipping for 10 s: `NOW CANTER` (decay), 8 s later `NOW TROT`.
+6. Pull both hands back toward the chest: slower, then `NOW STAND`. Keep them there: it backs up.
+7. One hand only (let go with the other): push, steer and whip the same way.
+8. Wave the hands around gently and look around for 20 s while trotting: no whip, no turn.
+9. Pull one hand far back toward the chest while holding: the fist stays on the rein.
+
+Say whether the trot is a trot (or a walk), whether the whip needed too much or too little
+shake (`whip 4` or `whip 7`), and whether the decay is too fast (`decay 15`). Send the log.

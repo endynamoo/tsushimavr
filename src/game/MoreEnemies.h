@@ -160,9 +160,57 @@ int RosterKinds(RosterKind* out, int most);
 // The game's thread: the spawn manager's answer for `kind` (MaySpawn +0xB93120, a read-only
 // lookup; no member is made). False if the horde's code is not as expected (nothing asked).
 bool MaySpawnKind(uint64_t kind, bool* answer);
+// fortress.txt's counter-attack (FortressGame.cpp, docs/FORTRESS.md), the game's thread: up to
+// `n` new members of `roster`, made as the roster's own start makes them (MaySpawn, MakeMember,
+// AddToList), from its data's entries in turn starting at `firstEntry`. The caller makes sure
+// the roster is live (found this frame in a live encounter's list). Returns how many were made;
+// `why` says why fewer. Nothing if the horde's code is not as expected (intro_horde.txt need
+// not be on: only its byte checks and roster hooks are used).
+int ReinforceRoster(uintptr_t roster, int n, int firstEntry, const char** why);
+// legends_enemies.txt `spawn` (LegendsEnemiesGame.cpp), the game's thread. Makes one member
+// of `kind` in a tracked roster with a living hostile fighter within `nearCm` of `jinAt`: a
+// copy of that fighter's roster entry with its kind (first 8 bytes) set to `kind`, made and
+// listed as the roster's start does (MakeMember, AddToList). Nothing is made unless the spawn
+// manager may spawn `kind` (MaySpawn). Returns the member, or 0 with `why` saying why not.
+// Members that have no person after horde::kAppearMs are taken out again (CheckKindMade).
+uintptr_t MakeOfKind(uint64_t kind, const float jinAt[3], float nearCm, const char** why);
+// The members MakeOfKind made: those that appeared (their person is written to `appeared`, at
+// most `most`, each once), those that never did taken out of their roster. Returns how many
+// appeared now; `alive` (optional) how many of them are up.
+int CheckKindMade(uintptr_t* appeared, int most, int* alive);
 // Any thread: whether the last fight the horde counted is a big battle. Unlike the damage
 // rule's flag, it stays through the battle's cutscenes, until the fight is over or
 // intro_horde.txt is off (steady render's distance caps, SteadyRender.h).
 bool HordeBigBattle();
+
+// Ghost Host's visible clones (GhostHost.h "visible", GhostClones.cpp), through the rosters the
+// horde's hooks keep (always kept, intro_horde.txt or not). The game thread (the camera update).
+struct CloneDonor {
+    uintptr_t roster = 0;
+    uintptr_t member = 0;    // the member seen
+    uintptr_t person = 0;    // its person now
+    uint64_t kind = 0;       // its entry's first 8 bytes
+    int32_t archetype = -1;
+    int32_t faction = -1;    // +0x3670
+    int32_t relation = -1;   // +0x367C, the hero relationship
+    float at[3] = {};
+    bool alive = false;
+    bool fighter = false;    // not a villager or an animal
+    bool heroTeam = false;   // its team byte is the hero's
+    bool maySpawn = false;   // the spawn manager takes its kind now
+};
+// One donor a roster with a person in the world now (its member nearest `around`), at most
+// `most`; the nearest rosters first. 0 if the horde's code is not as expected.
+int CloneDonors(const float around[3], CloneDonor* out, int most);
+// The roster member `person` is, or 0 (and its roster in `roster`).
+uintptr_t RosterMemberOf(uintptr_t person, uintptr_t* roster);
+// A new member of `roster` made from the entry `member` was made from, as the roster's start
+// makes one (MaySpawn, MakeMember, AddToList). 0 and `why` if not.
+uintptr_t MakeClone(uintptr_t roster, uintptr_t member, const char** why);
+// The person of a member we made (0 until it appears).
+uintptr_t ClonePerson(uintptr_t member);
+// Takes a member we made out of its roster again and lets it go (its person with it, if the
+// game takes it away: the research's live check).
+bool ReleaseClone(uintptr_t roster, uintptr_t member);
 
 }  // namespace tsv::enemies

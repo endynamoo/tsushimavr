@@ -45,6 +45,7 @@
 #include "render/GadgetMeshData.h"
 #include "render/MainDepth.h"
 #include "render/PoseTrace.h"
+#include "game/GhostClones.h"
 #include "game/GrassDetail.h"
 #include "game/FoliageLayers.h"
 #include "debug/DebugTools.h"
@@ -57,9 +58,11 @@
 #include "game/CutsceneSkipGame.h"
 #include "game/GameSound.h"
 #include "game/MainMenuGame.h"
+#include "game/SeamlessBoot.h"
 #include "game/SeamlessBootGame.h"
 #include "game/OccupationGame.h"
 #include "game/SystemicDumpGame.h"
+#include "game/FortressGame.h"
 #include "game/CombatFxProbeGame.h"
 #include "game/JinBuffsGame.h"
 #include "game/SkipProbeGame.h"
@@ -73,6 +76,7 @@
 #include "game/Weapon.h"
 #include "game/WeaponCollide.h"
 #include "game/WeaponFinder.h"
+#include "game/WeaponKit.h"
 #include "game/Unarmed.h"
 #include "game/GroundRay.h"
 #include "game/BladeLayers.h"
@@ -84,6 +88,10 @@
 #include "game/DamagePowerGame.h"
 #include "game/BloodGame.h"
 #include "game/DeathProbeGame.h"
+#include "game/HandInteractGame.h"
+#include "game/EnemyWeaponProbeGame.h"
+#include "game/ForeignWeaponGame.h"
+#include "game/RagdollGame.h"
 #include "game/DismemberGame.h"
 #include "game/GashGame.h"
 #include "game/HeadwearGame.h"
@@ -122,6 +130,7 @@
 #include "game/InfiniteArrows.h"
 #include "game/QuiverMesh.h"
 #include "game/InfiniteResolveGame.h"
+#include "game/NoGlintsGame.h"
 #include "game/MoreAttackers.h"
 #include "game/MoreEnemies.h"
 #include "game/MoveView.h"
@@ -134,20 +143,25 @@
 #include "game/CombatArbiter.h"
 #include "game/FakeAttack.h"
 #include "game/MoveSolveGame.h"
+#include "game/MushinLocoGame.h"
 #include "game/MushinGame.h"
 #include "game/MushinHilt.h"
-#include "game/Standoff.h"
+#include "game/ChallengeGame.h"
 #include "game/StandoffProbe.h"
 #include "game/Recoil.h"
 #include "game/ReinAnchor.h"
 #include "game/ReinAttachProbe.h"
+#include "game/ReinFree.h"
+#include "game/ReinRope.h"
 #include "game/ReinRopeProbe.h"
 #include "game/ReinFollow.h"
 #include "game/ReinMount.h"
+#include "game/AutoMount.h"
 #include "game/RoomFollow.h"
 #include "game/SaddleLead.h"
 #include "game/MushinLayers.h"
 #include "game/MushinStormGame.h"
+#include "game/SunshineGame.h"
 #include "game/RoomMove.h"
 #include "game/Sneak.h"
 #include "game/SneakNotice.h"
@@ -230,6 +244,11 @@ foliage::EyeRecord g_foliageEyes[foliage::kEyeRecords];   // under g_foliageMute
 int g_foliageEyeAt = 0;                                    // under g_foliageMutex
 std::atomic<uint64_t> g_foliageLatchTick{0};
 std::atomic<uint64_t> g_foliageCentred{0}, g_foliageUncentred{0};
+foliage::MaskClock g_foliageClock;                         // under g_foliageMutex
+std::atomic<float> g_foliageBlendSeconds{foliage::kDefaultBlend};  // foliage.txt's blend
+std::atomic<float> g_foliageStill{foliage::kDefaultStill};         // foliage.txt's still
+std::atomic<float> g_foliageEdge{1.0f};                            // foliage.txt's edge
+std::atomic<bool> g_foliageMarkWanted{false};  // an L3 mark while riding (FoliageMark)
 std::atomic<float> g_foliageLodAdjust{NAN};  // LOD_ADJUST before the bushes layer, the last blend
 std::atomic<uint64_t> g_foliageBlendWrites{0};
 
@@ -601,12 +620,6 @@ CameraKind KindOf(uintptr_t view, uintptr_t mainView, uint32_t returnRva) {
             return CameraKind::Player;
         }
     }
-    // standoffs.txt: the standoff's own cameras (its approach, face-off and strike) are kept
-    // in Jin's head too, so it plays in VR, and the floating UI's screen (which opens for a
-    // scripted camera) does not take over (Standoff.h KeepView).
-    if (returnRva != 0 && standoff::KeepView()) {
-        return CameraKind::Player;
-    }
     return CameraKind::Scripted;
 }
 
@@ -717,6 +730,9 @@ constexpr int kKatanaSlot = 0;
 constexpr int kTantoSlot = 1;
 WeaponSlot g_weapons[2] = {{1, 0, 0},   // the katana: forward
                            {1, 1, 1}};  // the tanto: reverse (bout 155)
+// The spin of each weapon's last toss (rad/s; NAN: none since its last take), for
+// dualwield::CatchGrip: a spun toss is caught in the other grip (flip_spin).
+std::atomic<float> g_tossSpin[2] = {NAN, NAN};
 // no_weapon_grip.txt: the old grip at a take (the hand's own grip when across, or from afar).
 std::atomic<bool> g_weaponGrip{true};
 // The player's hands as PoseJinArms last found them (model space): each one's joint frame
@@ -733,6 +749,12 @@ std::atomic<bool> g_tantoOut{false};      // the tanto is out of its sheath (the
 // dual_wield.txt: the same for the left hand (the tanto drawn or taken over by it).
 std::atomic<bool> g_tantoOutLeft{false};   // out of its sheath, in the left hand's care
 std::atomic<bool> g_tantoClaimLeft{false};  // a left grip pressed now is the tanto's
+// A toss in the air within that hand's catch reach (ForcePull.h CatchTakesPress): a press is
+// the catch's, never a hovered handle's or a gadget's (the owner, 2026-12-07: snappier catches).
+std::atomic<bool> g_katanaCatchable[2] = {};
+std::atomic<bool> g_tantoCatchable[2] = {};
+// When each hand's grip last went down (GetTickCount64): a catch logs how long after.
+std::atomic<uint64_t> g_gripDownAt[2] = {};
 // The tanto's sheath in the left hand (Scabbard.h, bout 169): a left grip pressed now is the
 // sheath's (not the katana's scabbard's), and the sheath is held.
 std::atomic<bool> g_sheathClaim{false};
@@ -759,6 +781,26 @@ std::atomic<bool> g_sheatheGuard{true};
 // g_leftShare); every other pair is the weapon system's. no_two_hand.txt: as before.
 std::atomic<float> g_twoHandShare[2] = {};
 std::atomic<bool> g_twoHand{true};
+// Two hands interlocked on the tanto's short handle (TwoHand.h Interlocks, bout 230): how far
+// (0 to 1), and the real hand (its fingers on the sine phase, the second's on the cosine).
+std::atomic<float> g_interlock{0.0f};
+std::atomic<int> g_interlockReal{-1};
+// The tanto pinched beside the katana in the same fist (DualWield.h, the pinch; bout 230).
+std::atomic<bool> g_tantoPinch{false};
+// Grip roles (TwoHand.h GripRoles, bout 229): each weapon's (0 the katana, 1 the tanto) REAL
+// grip, the first hand, which owns it, and its FAKE grip, the second hand only posed on its
+// handle (-1 none), from the last pose. RolesOf reads them; FakeGripHand says whether a hand
+// is some weapon's fake grip (it is busy then: no take, pull or pass of its own).
+std::atomic<int> g_gripReal[2] = {-1, -1};
+std::atomic<int> g_gripFake[2] = {-1, -1};
+weapon::GripRoles RolesOf(int slot) {
+    return weapon::GripRoles::Of(g_gripReal[slot].load(std::memory_order_relaxed),
+                                 g_gripFake[slot].load(std::memory_order_relaxed));
+}
+bool FakeGripHand(int side) {
+    return g_gripFake[0].load(std::memory_order_relaxed) == side ||
+           g_gripFake[1].load(std::memory_order_relaxed) == side;
+}
 // scabbard.txt (Scabbard.h): a held scabbard or sheath blocks and hits (g_scabbardMutex).
 std::mutex g_scabbardMutex;
 scabbard::Config g_scabbardConfig;
@@ -771,6 +813,12 @@ std::atomic<bool> g_handToHandOn{false};
 std::atomic<bool> g_fistClosed[2] = {};
 std::atomic<bool> g_handFree[2] = {};
 std::atomic<uint64_t> g_fistAt{0};
+// A weapon in that hand (the katana, the tanto, a pulled weapon), from the same PoseFingers;
+// the seal stance's "no weapon" (WeaponInHand, game/HandSigns.h).
+std::atomic<bool> g_handWeapon[2] = {};
+// The charged punch (Charge.h, hand-to-hand H4): while it builds or waits at MAX, both empty
+// hands close into fists with their triggers alone (no grip: nothing is rewired).
+std::atomic<bool> g_chargeFists{false};
 std::atomic<uint32_t> g_giveBacks{0};     // the katana given back (a load, fast travel, alive again)
 std::atomic<float> g_crouchDrop{0.0f};    // the legs' drop (cm): the player crouches
 // Grabs by the palm's way (GrabChoice.h, bout 155): each hand's palm (out of it, Jin's model
@@ -779,7 +827,7 @@ std::atomic<float> g_crouchDrop{0.0f};    // the legs' drop (cm): the player cro
 std::mutex g_grabMutex;
 float g_palm[2][3] = {};
 uint64_t g_palmTick[2] = {};
-float g_fingersWay[2][3] = {};  // each hand's fingers' way (Jin's model space): the force pull's aim
+float g_fingersWay[2][3] = {};  // each hand's pointing ray (Jin's model space): the force pull's aim
 grab::Weights g_grabWeights;
 float g_gadgetNear[2] = {-1.0f, -1.0f};
 float g_gadgetReach[2] = {};
@@ -1155,12 +1203,19 @@ double FoliageNow() {
 }
 
 // The ramps' values for the hooks. Once per stereo pair, at its left eye's pose, so both eyes
-// of a pair get the same scales; the control thread does it when no pose came for a while.
-void FoliageLatch() {
-    const double now = FoliageNow();
+// of a pair get the same scales; the control thread does it when no pose came for a while
+// (`view` null). The ramps run on the masked clock (FoliageLayers.h MaskClock): `view` is the
+// pair's centre pose (row 0 forward, row 3 the position in cm).
+void FoliageLatch(const float* view) {
+    const double real = FoliageNow();
     float v[foliage::kLayerCount] = {};
     {
         std::lock_guard lock(g_foliageMutex);
+        const double now =
+            view ? g_foliageClock.Update(real, &view[0], &view[12],
+                                         g_foliageBlendSeconds.load(std::memory_order_relaxed),
+                                         g_foliageStill.load(std::memory_order_relaxed))
+                 : g_foliageClock.Free(real);
         for (int l = 0; l < foliage::kLayerCount; ++l) v[l] = g_foliageRamps[l].Value(now);
     }
     g_grassScale.store(v[foliage::kGrass], std::memory_order_relaxed);
@@ -1189,6 +1244,7 @@ foliage::Latched FoliageLatched() {
     l.flowers = g_foliageFlowers.load(std::memory_order_relaxed);
     l.farScale = g_foliageFar.load(std::memory_order_relaxed);
     l.bushes = g_foliageBushes.load(std::memory_order_relaxed);
+    l.edge = g_foliageEdge.load(std::memory_order_relaxed);
     l.align = g_foliageAlign.load(std::memory_order_relaxed) &&
               g_foliageShaderK.load(std::memory_order_relaxed);
     return l;
@@ -2112,19 +2168,13 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             // over its animation either (bout 65: the finisher was turned 41 deg off).
             heldOwn = movesFree ? finisher.control() : 1.0f;
             if (finisher.finishing() != wasFinishing) {
-                // In a standoff under its own rules (`strike own`, 2026-12-06) nothing of the
-                // game's should take his body: tagged, to find where it came from.
-                Log("finisher: %s%s", !finisher.finishing() ? "END"
+                Log("finisher: %s", !finisher.finishing() ? "END"
                                     : pairHolds && arbiter::PairIsOurs()
                                         ? "START, the game has his body (a pair of ours)"
                                     : pairHolds ? "START, the game has his body (the game's own "
                                                   "block or parry of an enemy's attack: its "
                                                   "pair, not ours; its cause in 'combat: body:')"
-                                                : "START, the game has his body",
-                    finisher.finishing() && standoff::OwnRules()
-                        ? " [IN A STANDOFF (strike own), where no game animation should take his "
-                          "body]"
-                        : "");
+                                                : "START, the game has his body");
             }
             heldControl =
                 std::fmin(std::fmin(climb.control(), roll.control()), finisher.control());
@@ -2405,6 +2455,8 @@ glow::Line g_glowLine;  // the scabbard to light up, in the world (g_bladeMutex)
 uint64_t g_glowTick = 0;
 float g_fallenScabbardPlace[16] = {};
 nativedrop::ForcePull g_scabbardPull;
+// Stuck in the ground or a tree (the pull's log: a stuck thing is pulled out all the same).
+bool g_fallenStuck = false, g_fallenScabbardStuck = false;
 // The tanto (0) and its sheath (1) lying on the ground, in the world, to be lit (LightDropped),
 // and the Z on each along which the glow goes (DriveTanto).
 bool g_tantoLoose[2] = {};
@@ -2567,6 +2619,8 @@ bool ThrowLaunch(const char* name, int side, const float place[16], float balanc
         v[k] = l.origin[k];
         spin[k] = l.spin[k];
     }
+    g_tossSpin[std::strstr(name, "tanto") ? kTantoSlot : kKatanaSlot].store(
+        weaponphysics::math::Length(l.spin), std::memory_order_relaxed);
     Log("throw: %s released from the %s hand at %.0f cm/s at its centre of mass (the hand %.0f, "
         "%d samples over %.0f ms), spin %.1f rad/s, throw scale %.2f",
         name, dualwield::SideName(side), weaponphysics::math::Length(l.com),
@@ -2696,6 +2750,18 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                               xr::GadgetHeld(side) != torsogadgets::Item::None;
             other = !mine || busy;
         }
+        // A toss of the katana coming to this hand: its press is the catch's, whatever the grab
+        // hovers or a gadget's reach (only a hand that holds something else is not free).
+        if (g_katanaCatchable[side].load(std::memory_order_relaxed) &&
+            !g_tantoCatchable[side].load(std::memory_order_relaxed)) {
+            other = xr::GadgetHeld(side) != torsogadgets::Item::None ||
+                    (side == 1 && (g_tantoOut.load(std::memory_order_relaxed) ||
+                                   g_sheathHeldRight.load(std::memory_order_relaxed))) ||
+                    (side == 0 && (g_sheathHeld.load(std::memory_order_relaxed) ||
+                                   g_tantoOutLeft.load(std::memory_order_relaxed)));
+        } else if (g_tantoCatchable[side].load(std::memory_order_relaxed)) {
+            other = true;  // the tanto's catch
+        }
         const bool sword = claims[side].Update(held, other, side == 0 && xr::BowGripHeld());
         in.grip[side] = sword && !(side == 1 && realhit::JinIsDead());
     }
@@ -2709,7 +2775,6 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         // taker.
         weapon::L3Claims l3;
         l3.down = xr::LeftStickHeld();
-        l3.standoffKick = standoff::KickTakesL3();
         l3.mushinKick = mushin::KickTakesL3();
         l3.weapon = weapon::kKatanaClass;
         l3.scabbardHeld = last.hold[0];
@@ -2884,20 +2949,16 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                              !in.leftOnHilt && !(in.leftToHilt < leftDistance) &&
                              !g_tantoYield[0].load(std::memory_order_relaxed);
     }
-    // standoffs.txt: in a standoff a pull on the hilt is the draw-cut that lets Y go, and the
-    // game draws for its strike (Standoff.h). From the last image's step. The left thumb
-    // resting on the thumb rest for a beat with the scabbard held, facing enemies who allow it,
-    // starts the game's standoff (ThumbRest); the left stick click (L3) never does, and stays
-    // the draw's thumb push as before. The start does NOT push the hilt up (the owner,
-    // 2026-12-04: "The blade should NOT kick up automatically"): in the standoff's wait the
-    // kick does (L3 or the left stick pushed up, StandoffKick.h), shown as the thumb's push
-    // (NativeDraw's koiguchi) with no draw behind it.
+    // challenge.txt (ChallengeGame.h, which replaced the scripted standoff on 2026-12-08): the
+    // left thumb resting on the thumb rest for a beat with the scabbard held starts a challenge
+    // (ThumbRest); the left stick click (L3) never does, and stays the draw's thumb push as
+    // before. Nothing is frozen and the hilt is not pushed up: the draw stays the player's.
     const bool click = in.thumb && !xr::RightStickHeld();  // both sticks: the jank mark
-    const bool standoffStart = standoff::ThumbRest(
-        last.hold[0], last.state == State::Stored || last.state == State::Sheathed, click);
-    // mushin.txt: Mushin's kick outside standoffs pushes the hilt up the same way (MushinGame.h).
-    in.thumb = in.thumb || standoff::TakeKickPush() || mushin::TakeKickPush();
-    in.standoff = standoff::FreezeDraw() || standoffStart;
+    challenge::ThumbRest(last.hold[0], last.state == State::Stored || last.state == State::Sheathed,
+                         click);
+    // mushin.txt: Mushin's kick pushes the hilt up (MushinGame.h).
+    in.thumb = in.thumb || mushin::TakeKickPush();
+    in.standoff = false;
     // dual_wield.txt (DualWield.h, docs/DUAL-WIELD.md): the katana in the left hand. The hand
     // that holds it plays the hilt's part in NativeDraw (its 1); then the right hand is no
     // scabbard hand (the scabbard stays on the belt). The left hand takes it three ways:
@@ -2906,7 +2967,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     //     on the scabbard's mouth past the guard (DualWield.h LeftFistOnHilt), and the right
     //     hand is not on it;
     //   - by the PASS: on the hilt with the right (the two-hand grip), the right lets go and it
-    //     stays in the left (and back: the right grip goes down near its hilt);
+    //     stays in the left (and back the same way: the right on the hilt as the second grip,
+    //     then the left lets go; a press alone never takes it, TwoHand.h GripRoles);
     //   - by the TOSS: let go by one hand, caught in the air by the other (DualWield.h Catches;
     //     the owner: "then you can toss it to your other hand").
     // Its grip is decided as it is taken, by how that hand meets its handle (GripAtTake), and
@@ -2924,6 +2986,16 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         const dualwield::Config dual = DualConfig();
         static bool rightWas = false, leftWas = false;
         const bool rightDown = xr::GripHeld(1), leftDown = xr::GripHeld(0);
+        {
+            static bool downWas[2] = {};
+            const bool down[2] = {leftDown, rightDown};
+            for (int s = 0; s < 2; ++s) {
+                if (down[s] && !downWas[s]) {
+                    g_gripDownAt[s].store(in.now, std::memory_order_relaxed);
+                }
+                downWas[s] = down[s];
+            }
+        }
         const bool rightPressed = rightDown && !rightWas;
         rightWas = rightDown;
         // The left grip as the sword's (its claims above: not a gadget's, the tanto's, its
@@ -2994,13 +3066,29 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             rightNearHilt = std::hypot(rightAt[0] - hiltAt[0], rightAt[1] - hiltAt[1],
                                        rightAt[2] - hiltAt[2]);
         }
-        const bool rightEmpty = xr::GadgetHeld(1) == torsogadgets::Item::None &&
-                                !g_tantoOut.load(std::memory_order_relaxed) &&
-                                !g_tantoClaim.load(std::memory_order_relaxed) &&
-                                !g_sheathHeldRight.load(std::memory_order_relaxed);
+        // Grip roles (TwoHand.h GripRoles, bout 229): the hand that holds it is the real grip;
+        // the other hand's press at its hilt never takes it (that pass was the original bug: the
+        // second grip took the katana over). Only when the real hand lets go while the fake one
+        // still grips does the fake one become the real grip, the katana where it is (HandOver).
+        const weapon::GripRoles roles = RolesOf(kKatanaSlot);
+        static int handedTo = -1;  // the hand it was handed over to, while that grip stays down
         if (dual.on && dual.left && heldWas && !realhit::JinIsDead()) {
-            if (katanaSide == 1 && !in.grip[1] && g_leftOnHilt.load(std::memory_order_relaxed) &&
-                leftDown) {
+            const int fake = roles.real() == katanaSide ? roles.fake() : -1;
+            if (katanaSide == 0 && fake == 1 &&
+                roles.HandOver(in.grip[0] || (handedTo == 0 && leftDown), rightDown) == 1) {
+                // The left hand had it first and let go; the right, its fake grip on the hilt,
+                // holds it now, from where its fist already is on the handle.
+                katanaSide = 1;
+                handedTo = 1;
+                g_hiltSlide.store(0.0f, std::memory_order_relaxed);  // the left's; the right's is the draw's
+                Log("dual: the katana HANDED OVER to the right hand (the left, its real grip, let "
+                    "go with the right on its hilt: the right is the real grip now)");
+                g_weapons[kKatanaSlot].grip.store(static_cast<int>(GripAtTake(heldblade::Kind::Katana, 1,
+                                                              bladeKnown ? bladeModel : nullptr,
+                                                              0.0f, "handed over by the left hand")),
+                                  std::memory_order_relaxed);
+            } else if (katanaSide == 1 && !(in.grip[1] || (handedTo == 1 && rightDown)) &&
+                       g_leftOnHilt.load(std::memory_order_relaxed) && leftDown) {
                 // The left hand stays where it was on the hilt: alone, its fingers' middle
                 // where the two-hand grip had it (DualWield.h LeftAloneSlide).
                 const float slide = std::fmax(
@@ -3009,30 +3097,38 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                                                        hilt::Middle(0.0f)));
                 g_hiltSlide.store(slide, std::memory_order_relaxed);
                 katanaSide = 0;
-                Log("dual: the katana PASSED to the left hand (the right let go with the left on its "
-                    "hilt, %.1f cm along it)", slide);
+                handedTo = 0;
+                Log("dual: the katana PASSED to the left hand (the right, its real grip, let go with "
+                    "the left on its hilt, %.1f cm along it: the left is the real grip now)", slide);
                 g_weapons[kKatanaSlot].grip.store(static_cast<int>(GripAtTake(heldblade::Kind::Katana, 0,
                                                               bladeKnown ? bladeModel : nullptr,
                                                               slide, "passed from the right hand")),
                                   std::memory_order_relaxed);
-            } else if (katanaSide == 0 && rightPressed && rightEmpty &&
-                       dualwield::PassTo(rightPressed, rightNearHilt, dual.pass, rightEmpty)) {
-                katanaSide = 1;
-                g_hiltSlide.store(0.0f, std::memory_order_relaxed);
-                Log("dual: the katana PASSED to the right hand (its grip %.0f cm from the hilt; the "
-                    "left lets go)", rightNearHilt);
-                g_weapons[kKatanaSlot].grip.store(static_cast<int>(GripAtTake(heldblade::Kind::Katana, 1,
-                                                              bladeKnown ? bladeModel : nullptr,
-                                                              0.0f, "passed from the left hand")),
-                                  std::memory_order_relaxed);
             }
+            // No pass by a press any more (DualWield.h PassTo): with the katana in the left hand,
+            // the right grip at its hilt is the second, fake grip (TwoHand.h), never a take.
+        }
+        // The grip of the hand it was handed over to counts as the katana's while it stays down,
+        // whatever its press was claimed for as the fake grip (GripClaim: not the sword's then).
+        if (handedTo >= 0 && (handedTo != katanaSide || !(handedTo == 0 ? leftDown : rightDown))) {
+            handedTo = -1;
+        }
+        if (handedTo >= 0 && !realhit::JinIsDead()) {
+            in.grip[handedTo] = true;
         }
         // The toss: in the air, a free hand whose grip (as the sword's) is down catches it when
         // its handle comes within `catch` of that wrist; the other hand is asked first.
         const bool flying = last.state == State::Dropped && fallen.active() && !fallen.resting();
+        bool catchable[2] = {};
         if (dual.on && dual.toss && flying && tossFrom >= 0 && !realhit::JinIsDead() &&
             HeroRiding() == 0) {
             const float age = static_cast<float>(in.now - tossAt) / 1000.0f;
+            for (int s = 0; s < 2; ++s) {
+                const float d = fallen.Distance(s == 0 ? leftAt : hand, nativedrop::kHandle);
+                catchable[s] = (s == 1 || dual.left) && valid[s] && age <= dual.catchTime &&
+                               weapon::CatchTakesPress(true, d, dual.catchReach,
+                                                       s == 0 && last.hold[0]);
+            }
             for (int k = 0; k < 2 && caughtBy < 0; ++k) {
                 const int side = k == 0 ? 1 - tossFrom : tossFrom;
                 if (side == 0 && !dual.left) {
@@ -3052,6 +3148,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                 }
             }
         }
+        g_katanaCatchable[0].store(catchable[0] && caughtBy < 0, std::memory_order_relaxed);
+        g_katanaCatchable[1].store(catchable[1] && caughtBy < 0, std::memory_order_relaxed);
         if (tossFrom >= 0 && caughtBy < 0 &&
             (!fallen.active() || fallen.resting() ||
              static_cast<float>(in.now - tossAt) / 1000.0f > dual.catchTime)) {
@@ -3092,23 +3190,20 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         stickyWas = out.stickyInsert;
     }
     {
-        standoff::Hands hands;
+        struct {
+            bool known, stored, held, scabbard, click;
+            float stickUp, handSpeed;
+        } hands;
         hands.known = out.state != State::Unknown;
-        hands.tracked = valid[1];
-        std::memcpy(hands.at, hand, sizeof(hands.at));
         hands.stored = out.state == State::Stored || out.state == State::Sheathed;
-        hands.handle = out.hold[1];
         hands.held = out.state == State::Held;
-        hands.pull = out.pull;
         const float* v = speed.velocity();
         // An untracked hand is never still, so it can never be taken as ready.
         hands.handSpeed = valid[1] ? std::hypot(v[0], v[1], v[2]) : 1.0e9f;
         hands.scabbard = out.hold[0];
         hands.click = click;
         hands.stickUp = xr::LeftStickUp();
-        hands.reach = out.reach[1];
-        standoff::Drive(g_mainImageBase, hands);
-        // Mushin (MushinGame.h): the same kick outside a standoff, the focus, the strike.
+        // Mushin (MushinGame.h): the kick, the focus, the strike.
         mushin::Hands mh;
         mh.known = hands.known;
         mh.stored = hands.stored;
@@ -3141,7 +3236,13 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         std::memcpy(f.axis, line + 8, sizeof(f.axis));
         f.dt = in.dt;
         f.riding = HeroRiding() != 0;
+        // The challenge (ChallengeGame.h): every draw from the scabbard is its flash while it runs
+        // (Iai's own gate gives the draw to it then), whatever the hand's speed.
+        if (f.known && f.freed) {
+            challenge::NoteDraw(challenge::Source::Katana, f.side);
+        }
         iai::Drive(g_mainImageBase, f);
+        challenge::Drive(g_mainImageBase);
         // Chi-Homura (ChiHomuraGame.h): the left grip on or near the scabbard, the right on or
         // near the hilt, then a right stick click: the blade's life-stealing fire. This sword
         // is the katana (the katana class); a floating scabbard is measured where it is.
@@ -3305,6 +3406,9 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             out.state == State::Held ? "PICKED UP" : in.giveBack ? "given back" : "by the game",
             distance, realistic ? ", realistic grab" : "");
         if (out.state == State::Held) {
+            // The challenge (ChallengeGame.h): the katana picked up, caught or pulled into the
+            // hand is a flash.
+            challenge::NoteDraw(challenge::Source::Pull, katanaSide);
             float local[3]{};
             // Caught by the left hand: its default place on the hilt (its wrist is not where
             // the right one's would be).
@@ -3330,11 +3434,15 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                                                                         : "force pulled from afar")),
                               std::memory_order_relaxed);
             if (caughtBy >= 0) {
+                const uint64_t downAt = g_gripDownAt[caughtBy].load(std::memory_order_relaxed);
                 Log("toss: the katana from the %s to the %s hand: CAUGHT (its handle %.0f cm from "
-                    "the wrist, %.2f s after it was let go)",
+                    "the wrist, %.2f s after it was let go; the grip down %lld ms before the "
+                    "take%s)",
                     dualwield::SideName(tossFrom >= 0 ? tossFrom : 1 - caughtBy),
                     dualwield::SideName(caughtBy), distance,
-                    static_cast<double>(in.now - tossAt) / 1000.0);
+                    static_cast<double>(in.now - tossAt) / 1000.0,
+                    downAt != 0 ? static_cast<long long>(in.now - downAt) : -1LL,
+                    downAt != 0 && downAt < tossAt ? ", held before it was let go" : "");
                 const float pullSpeed = realistic ? nativedrop::kRealisticSpeed
                                                   : g_pullSpeed.load(std::memory_order_relaxed);
                 if (!g_throwRelease.load(std::memory_order_relaxed)) {
@@ -3375,6 +3483,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         g_fallenScabbard = fallenScabbard.active();
         std::memcpy(g_fallenScabbardPlace, fallenScabbard.place(),
                     sizeof(g_fallenScabbardPlace));
+        g_fallenStuck = fallen.active() && fallen.stuck();
+        g_fallenScabbardStuck = fallenScabbard.active() && fallenScabbard.stuck();
     }
     if (out.hold[1] && out.state != State::Held && katanaSide == 0) {
         // The left hand on the hilt (dual_wield.txt): its place was found from its fist as it
@@ -3418,7 +3528,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                          g_tantoOut.load(std::memory_order_relaxed) ||
                          g_sheathHeldRight.load(std::memory_order_relaxed);
     // The katana in the left hand (dual_wield.txt): the left grip is its, and a right grip
-    // near its hilt is the pass (also in the image it passes back), never the game's RB.
+    // near its hilt is its second, fake grip (TwoHand.h GripRoles), never the game's RB.
     if (katanaSide == 0) {
         buttons.inReach[0] = true;
         buttons.inReach[1] = g_tantoClaim.load(std::memory_order_relaxed) ||
@@ -3433,6 +3543,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     buttons.drawWith = plan.button[press];
     buttons.tanto = g_tantoOut.load(std::memory_order_relaxed) ||  // LT kept (SwordButtons.h)
                     g_tantoOutLeft.load(std::memory_order_relaxed);
+    buttons.pinch = g_tantoPinch.load(std::memory_order_relaxed);  // RT kept (the pinch)
     xr::SetSword(buttons);
     // For the reins: how near each hand is to what its grip would take here.
     {
@@ -3543,8 +3654,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     if (out.pushed) {
         Log("draw: L3 pushes the hilt up %.0f cm (%s, %.1f cm out now%s; the game is not asked to "
             "draw)",
-            out.lift, kNames[static_cast<int>(out.state)], out.travel,
-            in.standoff ? ", a standoff: it stays up" : ", while the click is held");
+            out.lift, kNames[static_cast<int>(out.state)], out.travel, ", while the click is held");
     } else if (liftWas && !(out.lift > 0.0f)) {
         Log("draw: the thumb's push ends (%s, %.1f cm out): %s", kNames[static_cast<int>(out.state)],
             out.travel,
@@ -4533,6 +4643,7 @@ struct LateArm {
     float recoil[3] = {};  // how far the right hand was pushed (recoil.txt), in Jin's space
     float rein = 0.0f;     // how far the hand is on the reins (ReinAnchor.h), 0 to 1
     float bladeBuzz = 0.0f;  // the second weapon in this hand stopped (the weapon system), 0 to 1
+    float onTanto = 0.0f;    // how far the hand is on the tanto's handle as it slides (0 to 1)
 };
 
 torsogadgets::Body BodyAnchors(const float* joints, const nativespine::Torso& torso,
@@ -4613,6 +4724,58 @@ void LightMount(const float ends[2][3], float nearest) {
     g_mountGlowTick = now;
 }
 
+// Getting on by walking or jumping to his horse (auto_mount.txt, AutoMount.h): where his feet
+// are from its saddle's front, how fast they move toward it and up, and how fast the horse
+// moves. Before the arms (PoseJinArms), so it runs while the game has them too (a jump).
+void MeasureAutoMount(const float world[16]) {
+    static std::mutex mutex;
+    static automount::Velocity jin, horse;
+    std::lock_guard lock(mutex);
+    LARGE_INTEGER qpc{}, qpf{};
+    QueryPerformanceCounter(&qpc);
+    QueryPerformanceFrequency(&qpf);
+    const double seconds = static_cast<double>(qpc.QuadPart) / static_cast<double>(qpf.QuadPart);
+    automount::Seen seen;
+    seen.riding = HeroRiding();
+    float ends[2][3];
+    if (seen.riding == 0 && LastHorseReins(ends)) {
+        seen.place = automount::Locate(ends, world);
+        seen.horse = seen.place.known;
+    }
+    // His feet's velocity, in his model space.
+    if (jin.Update(seconds, world + 12)) {
+        const float* v = jin.value();
+        float model[3];
+        for (int r = 0; r < 3; ++r) {
+            model[r] = v[0] * world[r * 4] + v[1] * world[r * 4 + 1] + v[2] * world[r * 4 + 2];
+        }
+        seen.moved = true;
+        seen.rise = model[2];
+        if (seen.horse) {
+            float saddle[3];  // his root to the saddle's front, his model space
+            for (int r = 0; r < 3; ++r) {
+                float mid[3];
+                for (int k = 0; k < 3; ++k) {
+                    mid[k] = (ends[0][k] + ends[1][k]) * 0.5f - world[12 + k];
+                }
+                saddle[r] = mid[0] * world[r * 4] + mid[1] * world[r * 4 + 1] +
+                            mid[2] * world[r * 4 + 2];
+            }
+            seen.approach = automount::Approach(model, saddle);
+        }
+    }
+    const uintptr_t mount = seen.riding == 0 ? g_lastHorse.load(std::memory_order_relaxed) : 0;
+    uintptr_t vtable = 0;
+    float at[3];
+    if (mount && ReadPointer(mount, &vtable) && vtable == g_mainImageBase + kHorseVtable &&
+        ReadFloats(mount + kPawnPosition, at, 3) && horse.Update(seconds, at)) {
+        seen.horseSpeed = horse.speed();
+    }
+    xr::SetAutoMountSeen(seen);
+}
+
+void RopeLineForReins(const float world[16], float turn, reins::Pose* pose);
+
 void MeasureReins(const float world[16], const float* joints, const float grips[2][3],
                   const bool valid[2]) {
     reins::Pose pose;
@@ -4661,6 +4824,9 @@ void MeasureReins(const float world[16], const float* joints, const float grips[
             }
             pose.rein = true;
         }
+    }
+    if (ride == 1) {
+        RopeLineForReins(world, turn, &pose);  // the free reins as drawn (ReinFree.h)
     }
     for (int side = 0; side < 2; ++side) {
         pose.other[side] = g_swordReach[side].load(std::memory_order_relaxed);
@@ -5463,6 +5629,120 @@ reinrope::Parents g_ropeParents;
 reinrope::Lift g_ropeLift;  // the last image's
 int g_ropeLifted = 0, g_ropeUnwritten = 0;
 
+// The reins on the rein's own bones (reins.txt's "rope" lines, ReinRope.h; R1): while riding,
+// a grip that holds the reins (Reins.h) takes the rein at the spot nearest its palm, and the
+// rein's joints follow the hand from there. Uses the same rein job, horse and palms as the
+// probe above, under g_ropeMutex.
+std::atomic<int> g_ropeMode{static_cast<int>(rope::Mode::Off)};
+rope::Config g_ropeConfig;  // under g_ropeMutex
+rope::Rope g_ropeHold;      // under g_ropeMutex
+float g_ropePalmWorld[2][16] = {};  // his posed hand joints (513, 561), world
+uintptr_t g_ropeHoldJob = 0;
+uint64_t g_ropeHoldTick = 0, g_ropeHoldLog = 0;
+LARGE_INTEGER g_ropeHoldTime{};
+int g_ropeUnwrittenJoints = 0;
+// The free reins (ReinFree.h, reins.txt's auto_grab off, the default): a rein no hand holds
+// hangs from its bit to the saddle front, and his hands are not on the reins until a grip takes
+// them. Under g_ropeMutex, but the flag.
+std::atomic<bool> g_ropeAutoGrab{false};
+std::atomic<bool> g_ropeFist{true};  // rope fist: a hand on the free reins closes round them
+reinfree::FreeRope g_ropeFree;
+float g_ropeLine[2][reinfree::kShape][3] = {};  // the free reins as they are, world cm
+int g_ropeLineCount[2] = {0, 0};
+bool g_ropeLineOk[2] = {false, false};
+uint64_t g_ropeLineTick = 0;
+
+rope::Mode RopeMode() {
+    return static_cast<rope::Mode>(g_ropeMode.load(std::memory_order_relaxed));
+}
+
+// The free reins pose the rein (reins.txt with no "rope off" or "rope probe", and auto_grab
+// off): his hands are his own in the saddle, and the reins are taken only by a grip.
+bool RopeFree() {
+    return RopeMode() == rope::Mode::On && !g_ropeAutoGrab.load(std::memory_order_relaxed);
+}
+
+// The free reins with the fist on (rope fist, the default): a hand on them is closed round them.
+bool RopeFist() { return RopeFree() && g_ropeFist.load(std::memory_order_relaxed); }
+
+// The rein job, the ridden horse and his palms are watched for the probe or the rope.
+bool RopeWatched() {
+    return g_reinRope.load(std::memory_order_relaxed) || RopeMode() != rope::Mode::Off;
+}
+
+void PollReinRope() {
+    static uint64_t read = 0;
+    const uint64_t now = GetTickCount64();
+    if (read != 0 && now - read < 2000) {
+        return;
+    }
+    read = now;
+    std::string text;
+    bool exists = false;
+    {
+        std::ifstream file(g_dir + L"reins.txt");
+        if (file) {
+            exists = true;
+            text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        }
+    }
+    int bad = 0;
+    const rope::Config next = rope::Parse(exists, text, &bad);
+    std::lock_guard lock(g_ropeMutex);
+    static bool logged = false;
+    if (logged && rope::Same(next, g_ropeConfig)) {
+        return;
+    }
+    logged = true;
+    g_ropeConfig = next;
+    g_ropeHold.Reset();
+    g_ropeFree.Reset();
+    g_ropeLineOk[0] = g_ropeLineOk[1] = false;
+    g_ropeLineCount[0] = g_ropeLineCount[1] = 0;
+    g_ropeAutoGrab.store(next.autoGrab, std::memory_order_relaxed);
+    g_ropeFist.store(next.fist, std::memory_order_relaxed);
+    g_ropeMode.store(static_cast<int>(next.mode), std::memory_order_relaxed);
+    if (next.mode == rope::Mode::Off) {
+        Log("reins rope: off (%s)", exists ? "rope off in reins.txt" : "no reins.txt");
+        return;
+    }
+    if (!next.autoGrab) {
+        char length[32], neck[32];
+        std::snprintf(length, sizeof(length), next.length > 0.0f ? "%.0f cm" : "auto",
+                      next.length);
+        std::snprintf(neck, sizeof(neck),
+                      next.neck < 0.0f ? "auto" : next.neck == 0.0f ? "none" : "%.0f cm",
+                      next.neck);
+        char fist[200];
+        if (next.fist) {
+            std::snprintf(fist, sizeof(fist),
+                          "fist ON: a held rein eases into his closed fist (%.1f %.1f %.1f cm in "
+                          "the right palm, the left mirrored), a middle joint drawn in it along "
+                          "the fist's axis; the rope gives up to %.2f before it leaves the fist",
+                          next.fistAt[0], next.fistAt[1], next.fistAt[2], next.give);
+        } else {
+            std::snprintf(fist, sizeof(fist), "fist off (rope give %.2f)", next.give);
+        }
+        Log("reins rope: %s, auto_grab off: on the horse his hands are his own; each rein hangs "
+            "from its bit to j%d / j%d (the saddle front) with its own physics (length %s, the "
+            "neck %s) until a grip takes it, at any spot, either hand, either rein (one hand "
+            "between them takes both; within %.0f cm, %.0f from the palm at most); let go, its "
+            "end goes back over %.2f s (left rein %s, right %s); %s%s",
+            rope::ModeName(next.mode), next.rest[0], next.rest[1], length, neck, next.both,
+            next.reach, next.settle, rope::ChainText(next, 0).c_str(),
+            rope::ChainText(next, 1).c_str(), fist,
+            bad ? " (some lines in reins.txt were not understood: their defaults kept)" : "");
+        return;
+    }
+    Log("reins rope: %s: riding, a grip that holds the reins takes the rein at the spot nearest "
+        "its palm (left rein %s, right %s, bit first; at most %.0f cm from the palm) and the "
+        "rein's bones follow the hand; let go, they ease back to the game's pose over %.2f s "
+        "(auto_grab on: a rein no hand holds is the game's, in his palm)%s",
+        rope::ModeName(next.mode), rope::ChainText(next, 0).c_str(),
+        rope::ChainText(next, 1).c_str(), next.reach, next.blendOut,
+        bad ? " (some rope lines in reins.txt were not understood: their defaults kept)" : "");
+}
+
 void PollReinRopeProbe() {
     std::string text;
     bool on = false;
@@ -5551,7 +5831,7 @@ void ReinRopeOrder(reinrope::Who who) {
 // The ridden horse's image: `stage` 0 every image (the order), 1 its game pose (before
 // FaceHorse), 2 its drawn head and turn (after).
 void ReinRopeHorse(uintptr_t job, uintptr_t joints, uint32_t count, int stage) {
-    if (!g_reinRope.load(std::memory_order_relaxed) || HeroRiding() != 1) {
+    if (!RopeWatched() || HeroRiding() != 1) {
         return;
     }
     float world[16]{}, mount[3]{};
@@ -5606,7 +5886,7 @@ void ReinRopeHorse(uintptr_t job, uintptr_t joints, uint32_t count, int stage) {
 
 // His posed palms, after his arms are posed (PoseJinArms).
 void ReinRopeJin(uintptr_t job, uintptr_t joints, uint32_t count) {
-    if (!g_reinRope.load(std::memory_order_relaxed) || count != kHeroJoints) {
+    if (!RopeWatched() || count != kHeroJoints) {
         return;
     }
     float world[16]{}, hand[2][16]{};
@@ -5617,6 +5897,7 @@ void ReinRopeJin(uintptr_t job, uintptr_t joints, uint32_t count) {
     std::lock_guard lock(g_ropeMutex);
     for (int side = 0; side < 2; ++side) {
         ModelToWorld(world, hand[side] + 12, g_ropePalms[side]);
+        rope::Mul(hand[side], world, g_ropePalmWorld[side]);
     }
     g_ropePalmTick = GetTickCount64();
 }
@@ -5701,10 +5982,14 @@ void RopeTable(uintptr_t job, const float world[16], const float* m, const float
 
 // Every skeleton job but Jin's and a known horse's (OnModelPoseDone): the rein's, on the
 // ridden horse.
+void RopeHoldImage(uintptr_t job, uintptr_t joints, const float world[16], const float* m,
+                   uint64_t now);
+
 void ReinRopeJob(uintptr_t job, uintptr_t joints) {
-    if (!g_reinRope.load(std::memory_order_relaxed)) {
+    if (!RopeWatched()) {
         return;
     }
+    const bool probe = g_reinRope.load(std::memory_order_relaxed);
     uintptr_t countField = 0;
     if (!ReadPointer(job + kJobCount, &countField) ||
         static_cast<uint32_t>(countField) != reinrope::kJoints || HeroRiding() != 1) {
@@ -5727,7 +6012,7 @@ void ReinRopeJob(uintptr_t job, uintptr_t joints) {
     const float apart = reinrope::Apart(world + 12, g_ropeHorse.world + 12);
     if (!reinrope::IsRopeJob(reinrope::kJoints, apart)) {
         g_ropeNearestMiss = std::fmin(g_ropeNearestMiss, apart);
-        if (!g_ropeJob && g_ropeMisses < 10 && now - g_ropeMissLog >= 2000) {
+        if (probe && !g_ropeJob && g_ropeMisses < 10 && now - g_ropeMissLog >= 2000) {
             g_ropeMissLog = now;
             ++g_ropeMisses;
             Log("rein rope: no 13-joint job on the ridden horse yet (within %.0f cm); the "
@@ -5742,6 +6027,12 @@ void ReinRopeJob(uintptr_t job, uintptr_t joints) {
         g_ropeFirst = 0;
     }
     g_ropeJobTick = now;
+    if (RopeMode() != rope::Mode::Off) {
+        RopeHoldImage(job, joints, world, m, now);  // reins.txt: the rein follows the hands
+    }
+    if (!probe) {
+        return;
+    }
     RopeOrderAdd(reinrope::Who::Rein, right, now);
     ++g_ropeImages[right ? 1 : 0];
     float pos[reinrope::kJoints][3];
@@ -5798,9 +6089,19 @@ void ReinRopeJob(uintptr_t job, uintptr_t joints) {
             reinrope::Wrap(yaw - horseYaw) * 57.2957795f, bit,
             bit >= 0 ? reinrope::Apart(pos[bit], g_ropeHorse.drawnHead) : -1.0f, gameCm);
     }
-    // "try": one joint lifted at a time, 3 s on and 3 s off.
+    // "try": one joint lifted at a time, 3 s on and 3 s off. Not while the rope poses the rein:
+    // set "rope probe" (or "rope off") in reins.txt for the lifts.
     const reinrope::Lift lift = reinrope::LiftAt(g_ropePlan, now - g_ropeFirst);
     if (lift.joint < 0) {
+        return;
+    }
+    if (RopeMode() == rope::Mode::On) {
+        static uint64_t told = 0;
+        if (now - told >= 10000) {
+            told = now;
+            Log("rein rope: no lifts while reins.txt's rope poses the rein (rope probe or rope "
+                "off there for them)");
+        }
         return;
     }
     if (lift.on && (!g_ropeLift.on || lift.cycle != g_ropeLift.cycle)) {
@@ -5827,6 +6128,305 @@ void ReinRopeJob(uintptr_t job, uintptr_t joints) {
         }
     }
     g_ropeLift = lift;
+}
+
+// The free reins as drawn, in his model space turned to the horse's frame (`world`: his root,
+// `turn` as MeasureReins has it): with them known, only they are the reins (Reins.h).
+void RopeLineForReins(const float world[16], float turn, reins::Pose* pose) {
+    float fromWorld[16];
+    if (!RopeFree() || !rope::Inverse(world, fromWorld)) {
+        return;
+    }
+    std::lock_guard lock(g_ropeMutex);
+    if (g_ropeLineTick == 0 || GetTickCount64() - g_ropeLineTick > 200) {
+        return;
+    }
+    static_assert(reinfree::kShape <= reins::Pose::kRopeMost, "the rope's shape fits the reins' pose");
+    for (int side = 0; side < 2; ++side) {
+        const int points = g_ropeLineCount[side];
+        if (!g_ropeLineOk[side] || points < 2) {
+            continue;
+        }
+        for (int i = 0; i < points; ++i) {
+            float model[3];
+            rope::Transform(fromWorld, g_ropeLine[side][i], model);
+            reins::ToHorse(model, turn, pose->ropeLine[side][i]);
+        }
+        pose->ropePoints[side] = points;
+        pose->rope = true;
+    }
+}
+
+// Under g_ropeMutex, each image of the ridden horse's rein job with auto_grab off (ReinFree.h):
+// the free reins, each a rope from its bit; a rein no hand holds hangs to the saddle front, and a
+// grip takes one at any spot. With "rope probe" worked out and logged, nothing written.
+void RopeFreeImage(uintptr_t job, uintptr_t joints, const float world[16], const float* m,
+                   uint64_t now, float dt) {
+    const rope::Config& c = g_ropeConfig;
+    reinfree::Input in;
+    in.dt = dt;
+    for (int r = 0; r < rope::kReins; ++r) {
+        in.links[r] = c.links[r];
+        for (int i = 0; i < c.links[r]; ++i) {
+            std::memcpy(in.pts[r][i], m + c.chain[r][i] * 16 + 12, 3 * sizeof(float));
+        }
+        const int rest = c.rest[r];
+        if (rest >= 0 && rest < static_cast<int>(reinrope::kJoints)) {
+            std::memcpy(in.rest[r], m + rest * 16 + 12, 3 * sizeof(float));
+            in.restOk[r] = rope::Finite3(in.rest[r]);
+        }
+    }
+    float up[3];
+    reinrope::UpInModel(world, 1.0f, up);
+    for (int k = 0; k < 3; ++k) {
+        in.down[k] = -up[k];
+    }
+    float toModel[16];
+    const bool inverse = rope::Inverse(world, toModel);
+    // The horse's neck and head (its game pose, as the rein's), body to head.
+    if (inverse && g_ropeHorse.tick != 0 && now - g_ropeHorse.tick <= 200 &&
+        g_ropeHorse.count == nativehorse::kJoints) {
+        const uint32_t neck[] = {nativehorse::kNeck[0], nativehorse::kNeck[1],
+                                 nativehorse::kNeck[2], nativehorse::kNeck[3],
+                                 nativehorse::kNeckLast, nativehorse::kHead};
+        const float* seat = g_ropeHorse.joints[reinrope::kSaddleJoint];
+        uint32_t order[6];
+        float dist[6];
+        int n = 0;
+        for (const uint32_t j : neck) {
+            const float d = reinrope::Apart(g_ropeHorse.joints[j], seat);
+            int at = n++;
+            while (at > 0 && dist[at - 1] > d) {
+                dist[at] = dist[at - 1];
+                order[at] = order[at - 1];
+                --at;
+            }
+            dist[at] = d;
+            order[at] = j;
+        }
+        for (int i = 0; i < n && i < reinfree::kNeckMost; ++i) {
+            rope::Transform(toModel, g_ropeHorse.joints[order[i]], in.neck[i]);
+            in.neckCount += rope::Finite3(in.neck[i]) ? 1 : 0;
+        }
+        if (in.neckCount != n) {
+            in.neckCount = 0;
+        }
+    }
+    const bool palms = inverse && g_ropePalmTick != 0 && now - g_ropePalmTick <= 100;
+    for (int h = 0; h < rope::kHands; ++h) {
+        if (palms) {
+            rope::Mul(g_ropePalmWorld[h], toModel, in.palm[h]);
+            in.palmOk[h] = rope::Finite16(in.palm[h]);
+        }
+        in.held[h] = xr::ReinHeld(h);
+    }
+    const reinfree::Output out = g_ropeFree.Update(c, in);
+    static const char* const kRein[2] = {"left", "right"};
+    for (int h = 0; h < rope::kHands; ++h) {
+        if (out.took[h]) {
+            const reinfree::Hand& hand = g_ropeFree.hand(h);
+            for (int r = 0; r < rope::kReins; ++r) {
+                if (hand.rein[r].on) {
+                    Log("reins rope: %s took the %s rein %.0f cm from its bit (of %.0f), its spot "
+                        "%.1f cm from the palm%s",
+                        h == 0 ? "LG" : "RG", kRein[r], hand.rein[r].s, g_ropeFree.length(r),
+                        hand.rein[r].cm,
+                        hand.rein[1 - r].on && r == 1 ? " (both reins in one hand)" : "");
+                }
+            }
+        }
+        if (out.letGo[h]) {
+            Log("reins rope: %s let go: the free rein hangs back to the saddle over %.2f s",
+                h == 0 ? "LG" : "RG", c.settle);
+        }
+    }
+    for (int r = 0; r < rope::kReins; ++r) {
+        if (out.reset[r]) {
+            Log("reins rope: the %s rein went wrong (not finite or far): started again from the "
+                "game's pose", kRein[r]);
+        }
+    }
+    const bool write = c.mode == rope::Mode::On;
+    int written = 0;
+    for (int r = 0; r < rope::kReins; ++r) {
+        if (!write || !out.write[r]) {
+            continue;
+        }
+        const int n = c.links[r];
+        for (int i = 0; i < n; ++i) {
+            const int j = c.chain[r][i];
+            float gameDir[3], newDir[3], matrix[16];
+            rope::ChainDir(in.pts[r], n, i, gameDir);
+            rope::ChainDir(out.pts[r], n, i, newDir);
+            // In a fist (rope fist): the rope runs through it along the fist's axis.
+            const float share = out.aimShare[r][i];
+            const float length = rope::Len(newDir);
+            if (share > 0.0f && length > 1.0e-4f) {
+                for (int k = 0; k < 3; ++k) {
+                    newDir[k] = newDir[k] / length * (1.0f - share) + out.aim[r][i][k] * share;
+                }
+            }
+            rope::Aim(m + j * 16, gameDir, newDir, out.pts[r][i], matrix);
+            if (rope::Finite16(matrix) && WriteJoint(joints, static_cast<uint32_t>(j), matrix)) {
+                ++written;
+            } else {
+                ++g_ropeUnwrittenJoints;
+            }
+        }
+    }
+    // The fists on the drawn reins, once a second while held (bout 234: "the grab anchors need
+    // to be improved for the hands").
+    static uint64_t fistLog = 0;
+    if (c.fist && (out.fistOff[0] >= 0.0f || out.fistOff[1] >= 0.0f) && now - fistLog >= 1000) {
+        fistLog = now;
+        int at[2] = {-1, -1};
+        for (int r = 0; r < rope::kReins; ++r) {
+            for (int i = 0; i < c.links[r]; ++i) {
+                const int h = out.atGrab[r][i];
+                if (h >= 0) {
+                    at[h] = c.chain[r][i];
+                }
+            }
+        }
+        Log("reins rope: fists: LG %.1f cm from its rope (joint j%d in it), RG %.1f (j%d); the "
+            "rope gives up to %.2f, taut L %.2f R %.2f",
+            out.fistOff[0], at[0], out.fistOff[1], at[1], c.give, out.taut[0], out.taut[1]);
+    }
+    // The reins as drawn, in the world, for a grip to find (MeasureReins, Reins.h).
+    for (int r = 0; r < rope::kReins; ++r) {
+        g_ropeLineOk[r] = write && out.lineOk[r];
+        g_ropeLineCount[r] = g_ropeLineOk[r] ? out.lineCount[r] : 0;
+        for (int i = 0; i < g_ropeLineCount[r]; ++i) {
+            ModelToWorld(world, out.line[r][i], g_ropeLine[r][i]);
+        }
+    }
+    g_ropeLineTick = now;
+    if (now - g_ropeHoldLog >= 2000) {
+        g_ropeHoldLog = now;
+        Log("reins rope: free reins %s; left %.0f cm long, %d grabs, taut %.2f, slid %.1f cm, "
+            "its end %.1f cm from the saddle, neck %.0f cm, blend %.2f; right %.0f, %d, %.2f, "
+            "%.1f, %.1f, %.0f, %.2f; %d steps, %d joints written this image, %d not written so "
+            "far%s",
+            write ? "posed" : "probe, nothing written", out.length[0], out.grabs[0],
+            out.taut[0], out.slid[0], out.hang[0], out.neck[0], out.blend[0], out.length[1],
+            out.grabs[1], out.taut[1], out.slid[1], out.hang[1], out.neck[1], out.blend[1],
+            out.steps, written, g_ropeUnwrittenJoints, palms ? "" : "; his palms not seen");
+    }
+}
+
+// Under g_ropeMutex, each image of the ridden horse's rein job (`m`: its 13 joints as the game
+// posed them, its model space): the holds (ReinRope.h), and with "rope on" the chains written.
+void RopeHoldImage(uintptr_t job, uintptr_t joints, const float world[16], const float* m,
+                   uint64_t now) {
+    const rope::Config& c = g_ropeConfig;
+    if (!c.autoGrab) {
+        if (job != g_ropeHoldJob || now - g_ropeHoldTick > 500) {
+            g_ropeFree.Reset();  // another ride or another rein: started again, nothing held
+            g_ropeHoldJob = job;
+            g_ropeHoldTime.QuadPart = 0;
+        }
+        g_ropeHoldTick = now;
+        LARGE_INTEGER time{}, frequency{};
+        QueryPerformanceCounter(&time);
+        QueryPerformanceFrequency(&frequency);
+        const float dt =
+            g_ropeHoldTime.QuadPart != 0
+                ? static_cast<float>(static_cast<double>(time.QuadPart - g_ropeHoldTime.QuadPart) /
+                                     static_cast<double>(frequency.QuadPart))
+                : 0.0f;
+        g_ropeHoldTime = time;
+        RopeFreeImage(job, joints, world, m, now, dt);
+        return;
+    }
+    if (job != g_ropeHoldJob || now - g_ropeHoldTick > 500) {
+        g_ropeHold.Reset();  // another ride or another rein: nothing held
+        g_ropeHoldJob = job;
+        g_ropeHoldTime.QuadPart = 0;
+    }
+    g_ropeHoldTick = now;
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    rope::Rope::Input in;
+    in.dt = g_ropeHoldTime.QuadPart != 0
+                ? static_cast<float>(static_cast<double>(time.QuadPart - g_ropeHoldTime.QuadPart) /
+                                     static_cast<double>(frequency.QuadPart))
+                : 0.0f;
+    g_ropeHoldTime = time;
+    for (int r = 0; r < rope::kReins; ++r) {
+        in.links[r] = c.links[r];
+        for (int i = 0; i < c.links[r]; ++i) {
+            std::memcpy(in.pts[r][i], m + c.chain[r][i] * 16 + 12, 3 * sizeof(float));
+        }
+    }
+    float toModel[16];
+    const bool palms = g_ropePalmTick != 0 && now - g_ropePalmTick <= 100 &&
+                       rope::Inverse(world, toModel);
+    for (int h = 0; h < rope::kHands; ++h) {
+        if (palms) {
+            rope::Mul(g_ropePalmWorld[h], toModel, in.palm[h]);
+            in.palmOk[h] = rope::Finite16(in.palm[h]);
+        }
+        in.held[h] = xr::ReinHeld(h);
+    }
+    const rope::Rope::Output out = g_ropeHold.Update(c, in);
+    static const char* const kRein[2] = {"left", "right"};
+    for (int h = 0; h < rope::kHands; ++h) {
+        if (out.took[h]) {
+            const rope::Hold& hold = g_ropeHold.hold(h);
+            for (int r = 0; r < rope::kReins; ++r) {
+                if (!hold.rein[r].on) {
+                    continue;
+                }
+                const int seg = static_cast<int>(hold.rein[r].u);
+                const int a = c.chain[r][seg < c.links[r] - 1 ? seg : c.links[r] - 2];
+                const int b = c.chain[r][seg < c.links[r] - 1 ? seg + 1 : c.links[r] - 1];
+                Log("reins rope: %s took the %s rein at %.2f along it (j%d to j%d, bit 0, hand end "
+                    "%d), its spot %.1f cm from the palm, kept %.1f cm from it%s",
+                    h == 0 ? "LG" : "RG", kRein[r], hold.rein[r].u, a, b, c.links[r] - 1,
+                    hold.rein[r].cm, rope::Len(hold.rein[r].local),
+                    hold.rein[1 - r].on && r == 1 ? " (both reins in one hand)" : "");
+            }
+        }
+        if (out.letGo[h]) {
+            Log("reins rope: %s let go: the rein eases back to the game's pose over %.2f s",
+                h == 0 ? "LG" : "RG", c.blendOut);
+        }
+    }
+    const bool write = c.mode == rope::Mode::On;
+    int written = 0;
+    for (int r = 0; r < rope::kReins; ++r) {
+        if (!write || !out.write[r]) {
+            continue;
+        }
+        const int n = c.links[r];
+        for (int i = 0; i < n; ++i) {
+            const int j = c.chain[r][i];
+            float gameDir[3], newDir[3], matrix[16];
+            rope::ChainDir(in.pts[r], n, i, gameDir);
+            rope::ChainDir(out.pts[r], n, i, newDir);
+            rope::Aim(m + j * 16, gameDir, newDir, out.pts[r][i], matrix);
+            if (rope::Finite16(matrix) && WriteJoint(joints, static_cast<uint32_t>(j), matrix)) {
+                ++written;
+            } else {
+                ++g_ropeUnwrittenJoints;
+            }
+        }
+    }
+    if ((out.weight[0] > 0.0f || out.weight[1] > 0.0f) && now - g_ropeHoldLog >= 2000) {
+        g_ropeHoldLog = now;
+        float endCm[2] = {0.0f, 0.0f};
+        for (int r = 0; r < rope::kReins; ++r) {
+            const int last = c.links[r] - 1;
+            endCm[r] = last > 0 ? rope::Apart(out.pts[r][last], in.pts[r][last]) : 0.0f;
+        }
+        Log("reins rope: %s; left rein %.2f held (%d grabs, stretched %.2f, its hand end %.1f cm "
+            "from the game's), right %.2f (%d, %.2f, %.1f cm); %d joints written this image, %d "
+            "not written so far%s",
+            write ? "posed" : "probe, nothing written", out.weight[0], out.grabs[0],
+            out.stretch[0], endCm[0], out.weight[1], out.grabs[1], out.stretch[1], endCm[1],
+            written, g_ropeUnwrittenJoints, palms ? "" : "; his palms not seen");
+    }
 }
 
 // Returns what the sword does, and joint 592 in `scabbard`. Nothing if it stops early.
@@ -6004,6 +6604,7 @@ struct TantoPose {
     // way (its own reverse grip, or forward).
     int side = 1;
     dualwield::Grip way = dualwield::Grip::Reverse;
+    bool pinch = false;     // pinched beside the katana in the same fist (DualWield.h)
     bool crouched = false;
     bool nearMouth = false;
     uintptr_t item = 0;     // its thing, to see where the game shows it
@@ -6026,7 +6627,10 @@ bool g_tantoHeldKnown = false;
 
 // The tanto as HeldBlade.h has it, from what DriveTanto decided for this image.
 heldblade::Spec TantoSpec(const TantoPose& p) {
-    return heldblade::InHand(heldblade::Tanto(p.handle, p.length, p.grip, p.weight), p.side, p.way);
+    heldblade::Spec s =
+        heldblade::InHand(heldblade::Tanto(p.handle, p.length, p.grip, p.weight), p.side, p.way);
+    s.pinch = p.pinch;
+    return s;
 }
 
 // The player's hand of `side` as a joint (DualWield.h HandJoint), from PoseJinArms this image
@@ -6101,6 +6705,17 @@ dualwield::Grip GripAtTake(heldblade::Kind kind, int side, const float* blade, f
                           way == dualwield::Grip::Forward ? "guard" : "pommel", dot);
         }
     }
+    {
+        const float spun = g_tossSpin[k].exchange(NAN, std::memory_order_relaxed);
+        if (how && std::strstr(how, "caught") && std::isfinite(spun)) {
+            const dualwield::Grip flipped = dualwield::CatchGrip(way, last, spun, c.flipSpin);
+            if (flipped != way || (c.flipSpin > 0.0f && spun >= c.flipSpin)) {
+                std::snprintf(why, sizeof(why), "a spun toss, %.1f rad/s: the other grip from its %s",
+                              spun, dualwield::GripName(last));
+                way = flipped;
+            }
+        }
+    }
     Log("grip: %s TAKEN by the %s hand: %s (%s; %s)", heldblade::KindName(kind),
         dualwield::SideName(side), way == dualwield::Grip::Reverse ? "reverse" : "forward", why,
         how);
@@ -6117,6 +6732,99 @@ dualwield::Grip GripAtTake(heldblade::Kind kind, int side, const float* blade, f
 }
 
 bool BowOnHand();  // the bow is out, on joint 639 (the game's): below
+
+// enemy_weapons.txt `pull` (E0) and `take` (E3, ForeignWeapon.h), for the hand of `side` in
+// DriveTanto's force pull: the loose enemy weapons (EnemyWeaponProbeGame.h AllLoose) are scored
+// with the hand's own `count` items by the weapon system's one rule (weapon::Choose: at the hand
+// within 20 cm whatever the aim, else pointed at within 2 m). True when, with `take`, a sword is
+// the winner: the hand's claim is then the enemy weapon's, and a press (`pressed`) takes it with
+// the one grip rule (Weapon.h DecideGrip: the hand along its blade, or the last grip from afar).
+// `wrist` and `way` are the hand's in the world, `root` Jin's.
+bool ForeignPull(int side, bool pressed, const weapon::PullItem* own, int count, const weapon::PullGate& gate,
+                 const float wrist[3], const float* way, const float root[16]) {
+    static weapon::Grip lastGrip = weapon::Grip::Forward;  // every enemy weapon's last grip
+    const enemyweapons::Switch sw = enemyweapons::Current();
+    if (!sw.on || !sw.pull) {
+        return false;
+    }
+    constexpr int kMostForeign = weapon::kMostItems - tanto::kLooseKinds;
+    enemyweapons::Loose foreign[kMostForeign];
+    const int n = enemyweapons::AllLoose(wrist, foreign, count + kMostForeign <= weapon::kMostItems
+                                                             ? kMostForeign
+                                                             : weapon::kMostItems - count);
+    if (n <= 0) {
+        return false;
+    }
+    weapon::PullItem seen[weapon::kMostItems];
+    for (int i = 0; i < count; ++i) {
+        seen[i] = own[i];
+    }
+    float distance[kMostForeign] = {};
+    for (int i = 0; i < n; ++i) {
+        float aim = -2.0f;
+        weapon::Measure(wrist, way, foreign[i].from, foreign[i].to, &distance[i], &aim);
+        seen[count + i] = enemyweapons::AsPullItem("an enemy weapon", distance[i], aim);
+    }
+    weapon::PullGate g = gate;
+    g.busy = g.busy || foreignweapon::Busy(side);
+    const weapon::PullVerdict v = weapon::Choose(seen, count + n, g);
+    const int won = v.target >= count ? v.target - count : -1;
+    const bool takes = sw.take && won >= 0 && foreignweapon::Takeable(foreign[won].type);
+    if (!pressed) {
+        return takes;
+    }
+    if (!sw.take) {
+        const int at = won >= 0 ? won : 0;
+        Log("pull: the %s grip SEES enemy weapon %llX (type %d, %s, %.0f cm, %.0f deg off): it %s "
+            "(enemy_weapons.txt pull: seen only, not taken)",
+            dualwield::SideName(side), static_cast<unsigned long long>(foreign[at].weapon), foreign[at].type,
+            enemyweapons::ClassName(foreign[at].cls), distance[at],
+            std::isfinite(v.offDeg[count + at]) ? v.offDeg[count + at] : -1.0f,
+            v.target == count + at ? "WOULD be pulled" : weapon::WhyName(v.why[count + at]));
+        return false;
+    }
+    if (won < 0) {
+        Log("pull: the %s grip: no enemy weapon taken (the nearest, %llX type %d at %.0f cm: %s)",
+            dualwield::SideName(side), static_cast<unsigned long long>(foreign[0].weapon), foreign[0].type,
+            distance[0], weapon::WhyName(v.why[count]));
+        return false;
+    }
+    const enemyweapons::Loose& l = foreign[won];
+    if (!takes) {
+        Log("pull: the %s grip -> enemy weapon %llX (type %d, %s): not taken yet (E3 takes swords only)",
+            dualwield::SideName(side), static_cast<unsigned long long>(l.weapon), l.type,
+            enemyweapons::TypeName(l.type));
+        return false;
+    }
+    // The one grip rule: the hand's grip frame along its blade, met within its meetReach; a
+    // pull from afar keeps the last grip.
+    const foreignweapon::Foreign f = foreignweapon::Make(l.type, l.low, l.high, sw.turn, sw.slide, sw.damage);
+    float along = NAN;
+    float hand[16], calibration[16], grip[16], weaponFrame[16];
+    if (f.ok && PlayerHandJoint(side, hand) && weapon::Calibration(side, calibration) &&
+        attach::GripFrame(calibration, hand, grip) && foreignweapon::Unscaled(l.frame, weaponFrame)) {
+        float z[3];
+        for (int k = 0; k < 3; ++k) {  // the grip's Z in the world (a way: no place)
+            z[k] = grip[8] * root[k] + grip[9] * root[4 + k] + grip[10] * root[8 + k];
+        }
+        along = z[0] * weaponFrame[8] + z[1] * weaponFrame[9] + z[2] * weaponFrame[10];
+    }
+    weapon::GripWhy why = weapon::GripWhy::Unknown;
+    const weapon::Grip held =
+        f.ok ? weapon::DecideGrip(f.def, along, distance[won] <= f.def.meetReach, lastGrip, &why) : lastGrip;
+    Log("pull: the %s grip TAKES enemy weapon %llX (type %d, %s, %.0f cm, %.0f deg off): %s (%s, along %.2f)",
+        dualwield::SideName(side), static_cast<unsigned long long>(l.weapon), l.type, enemyweapons::TypeName(l.type),
+        distance[won], std::isfinite(v.offDeg[v.target]) ? v.offDeg[v.target] : -1.0f,
+        held == weapon::Grip::Reverse ? "reverse" : "forward", weapon::GripWhyName(why), along);
+    if (foreignweapon::AskTake(side, l, distance[won], held, sw)) {
+        lastGrip = held;
+        // The challenge (ChallengeGame.h): an enemy's weapon taken (or pulled) is a flash.
+        challenge::NoteDraw(distance[won] <= f.def.meetReach ? challenge::Source::Foreign
+                                                             : challenge::Source::Pull,
+                            side);
+    }
+    return true;
+}
 
 // The katana's and the tanto's reach for the right grip, and the tanto's draw (Tanto.h). After
 // DriveDraw, in the same image: `wrists` the player's (model space), `root` Jin's.
@@ -6159,6 +6867,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     // that image's measures for the log.
     static tanto::Loose pullClaim[2] = {tanto::Loose::None, tanto::Loose::None};
     static tanto::LooseThing pullThings[2][tanto::kLooseKinds];
+    static weapon::PullMemory pullMemory[2];  // each hand's claim a moment ago (the press's grace)
     // Its sheath on the ground (Scabbard.h SheathHold; groundray item 3), the hand that holds
     // it's speed for the throw, and its glide back to a hand (in the world).
     static nativedrop::Fallen sheathFallen;
@@ -6327,8 +7036,12 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         const bool leftNear = GrabSelects() ? GrabHover(0) == grabsys::kTanto
                                             : toHandle >= 0.0f && toHandle <= cfg.reach &&
                                                   toHandle < toMiddle;
-        leftPick = dual.on && dual.left && cfg.on && known && leftFree &&
-                   blade.state() == State::Stored && leftNear;
+        // A weapon and its scabbard in the two hands together (DrawSheathe.h HolderAllows): the
+        // left draws it from its sheath on the belt, on the ground, or in the RIGHT hand.
+        leftPick = dual.on && dual.left && cfg.on && known &&
+                   weapon::MayDrawFromScabbard(sheathHold.held() ? sheathHold.side() : -1, 0,
+                                               blade.state() == State::Stored, leftFree) &&
+                   leftNear;
         if (leftTake) {
             side = 0;
             Log("tanto: TAKEN by the left hand (the wrist %.0f cm from its handle, %.0f from its "
@@ -6339,10 +7052,19 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         // as it is picked up (GripAtTake, below).
         const uint64_t tick = GetTickCount64();
         const bool flying = blade.state() == State::Dropped && fallen.active() && !fallen.resting();
+        bool tantoCatchable[2] = {};
         if (dual.on && dual.toss && flying && tossFrom >= 0 && !realhit::JinIsDead()) {
             const float age = static_cast<float>(tick - tossAt) / 1000.0f;
             const nativedrop::Part part =
                 heldblade::Handle(heldblade::Tanto(handle, length, cfg.grip, cfg.weight));
+            for (int s = 0; s < 2; ++s) {
+                float at[3];
+                nativedraw::ToModel(wrists[s], root, at);
+                tantoCatchable[s] = (s == 1 || dual.left) && age <= dual.catchTime &&
+                                    weapon::CatchTakesPress(true, fallen.Distance(at, part),
+                                                            dual.catchReach,
+                                                            !(s == 0 ? leftFree : rightFree));
+            }
             for (int k = 0; k < 2 && caughtBy < 0; ++k) {
                 const int s = k == 0 ? 1 - tossFrom : tossFrom;
                 if (s == 0 && !dual.left) {
@@ -6358,6 +7080,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 }
             }
         }
+        g_tantoCatchable[0].store(tantoCatchable[0] && caughtBy < 0, std::memory_order_relaxed);
+        g_tantoCatchable[1].store(tantoCatchable[1] && caughtBy < 0, std::memory_order_relaxed);
         if (tossFrom >= 0 && caughtBy < 0 &&
             (!fallen.active() || fallen.resting() ||
              static_cast<float>(tick - tossAt) / 1000.0f > dual.catchTime)) {
@@ -6382,14 +7106,25 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             const int other = 1 - side;
             const bool otherFree = other == 0 ? leftFree : rightFree;
             if (shownKnown && otherFree) {
-                const float on[3] = {0.0f, 0.0f, tanto::HandOn(handle, cfg.grip)};
+                const float on[3] = {0.0f, 0.0f,
+                                     weapon::FingersAt(weapon::TantoDef(handle, length, cfg.grip, cfg.weight),
+                                                       0.0f)};
                 float at[3];
                 nativedraw::ToModel(on, shownTanto, at);
                 const float d = std::hypot(wrists[other][0] - at[0], wrists[other][1] - at[1],
                                            wrists[other][2] - at[2]);
                 nearNow[other] = d <= dual.pass;
                 const bool otherPressed = other == 0 ? leftPressed : pressed;
-                if (dualwield::PassTo(otherPressed && passNear[other], d, dual.pass, otherFree)) {
+                // Grip roles (TwoHand.h GripRoles, bout 229): held, the other hand is never let
+                // take it by a press (it joins as the second, fake grip); the pass is only the
+                // hand-over below, when the real hand lets go with the fake one on its handle.
+                const weapon::GripRoles roles = weapon::GripRoles::Of(
+                    side, g_gripFake[kTantoSlot].load(std::memory_order_relaxed));
+                // Pinched beside the katana (the pinch), the other hand takes it from the fist.
+                const bool pinched = g_tantoPinch.load(std::memory_order_relaxed);
+                if ((roles.Allows(other, weapon::Act::Take) || pinched) &&
+                    dualwield::PassTo(otherPressed && passNear[other], d, dual.pass, otherFree)) {
+                    g_tantoPinch.store(false, std::memory_order_relaxed);
                     Log("dual: the tanto PASSED to the %s hand (its grip %.0f cm from the handle; "
                         "the %s lets go)",
                         dualwield::SideName(other), d, dualwield::SideName(side));
@@ -6404,7 +7139,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         }
         passNear[0] = nearNow[0];
         passNear[1] = nearNow[1];
-        g_tantoClaimLeft.store(leftPick || nearNow[0], std::memory_order_relaxed);
+        g_tantoClaimLeft.store(leftPick || nearNow[0] || tantoCatchable[0], std::memory_order_relaxed);
         rightPassNear = nearNow[1];  // the right press is the pass (g_tantoClaim, below)
         g_weapons[kTantoSlot].hand.store(side, std::memory_order_relaxed);
     }
@@ -6429,6 +7164,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     const bool gaveNow = g_giveBacks.load(std::memory_order_relaxed) != giveBacks;
     const float katanaPullSpeed = g_pullSpeed.load(std::memory_order_relaxed);
     float leftToSheath = -1.0f;
+    float leftBody = -1.0f;  // cm from the left wrist to the nearest handle on his body
     {
         // Its fall, as the tanto's (above): the rays, an answer about one image later.
         {
@@ -6482,6 +7218,12 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             left.gadgetReach = g_gadgetReach[0];
             left.gadgetFree = left.gadget >= 0.0f;
         }
+        for (const float d : {left.scabbardFree ? left.scabbard : -1.0f, leftToSheath,
+                              left.gadgetFree ? left.gadget : -1.0f}) {
+            if (d >= 0.0f && (leftBody < 0.0f || d < leftBody)) {
+                leftBody = d;
+            }
+        }
         scabbard::LeftPick pick = scabbard::ChooseLeft(left);
         if (GrabSelects()) {
             // grab_system.txt (phase 3): what the core hovers for the left hand.
@@ -6504,11 +7246,26 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         int sheathSide = sheathHold.held() ? sheathHold.side() : 0;
         bool take = false, pickUp = false;
         if (!sheathHold.held()) {
+            // A press whose pull claims a loose weapon is the pull's, not the sheath's at his hip
+            // (ForcePull.h HolsterYields; bout 232), unless the hand is on the sheath's grip.
+            const auto weaponClaim = [&](int s) {
+                return pullClaim[s] == tanto::Loose::Katana || pullClaim[s] == tanto::Loose::Tanto;
+            };
+            const bool leftYields = weapon::HolsterYields(weaponClaim(0), left.sheath);
+            const bool rightYields = weapon::HolsterYields(weaponClaim(1), rightToSheathWas);
             const bool leftTakes = leftPressedAny && lastLeft == scabbard::LeftPick::Sheath &&
                                    !xr::GadgetHasGrip(0) && !leftTake &&
-                                   !g_tantoClaimLeft.load(std::memory_order_relaxed) && side != 0;
+                                   !g_tantoClaimLeft.load(std::memory_order_relaxed) && side != 0 &&
+                                   !leftYields;
             const bool rightTakes = rightPressedAny && rightSheathPick && !xr::GadgetHasGrip(1) &&
-                                    !tantoInRight;
+                                    !tantoInRight && !rightYields;
+            if ((leftPressedAny && lastLeft == scabbard::LeftPick::Sheath && leftYields) ||
+                (rightPressedAny && rightSheathPick && rightYields)) {
+                Log("sheath: NOT taken: the %s press pulls %s (a pull at a loose weapon beats the "
+                    "sheath at his hip, the hand off its grip)",
+                    leftPressedAny && leftYields ? "left" : "right",
+                    tanto::LooseName(pullClaim[leftPressedAny && leftYields ? 0 : 1]));
+            }
             if (sheathHold.onGround()) {
                 if (leftPressed && pullClaim[0] == tanto::Loose::Sheath) {
                     sheathSide = 0;
@@ -6555,8 +7312,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         // Back on the belt from the ground: a load, fast travel or Jin alive again (as the
         // katana's), and riding (the tanto may have to go back into it).
         hold.back = gaveNow || HeroRiding() != 0;
-        // The weapon system's grip on it (ScabbardDef.h): as the katana's scabbard is held, up
-        // near its mouth below the tanto's guard, by the same rule in either hand.
+        // The weapon system's grip on it (ScabbardDef.h TantoSheathDef): its own, the fist up
+        // under the tanto's guard, the thumb up toward it (bout 230), the same in either hand.
         // no_weapon_grip.txt: held where it was taken, as before.
         const weapon::ScabbardDef sheathDef = weapon::TantoSheathDef(length);
         hold.gripKnown = g_weaponGrip.load(std::memory_order_relaxed) &&
@@ -6574,11 +7331,11 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 nativedraw::ToModel(fingers, handPose, inWorld);
                 nativedraw::ToLocal(inWorld, held.pose, at);
             }
-            Log("grip: scabbard %s by the %s hand at %.1f cm from the mouth (%s; the hand took it "
+            Log("grip: scabbard %s by the %s hand at %.1f cm from the mouth (%s%s; the hand took it "
                 "at %.1f)", sheathDef.name, hand, hold.gripKnown ? sheathDef.gripAt : at[2],
-                hold.gripKnown ? "the katana scabbard's grip, scaled: it glides there"
+                hold.gripKnown ? "its own grip, the fist up under the guard: it glides there"
                                : "where it was taken: no_weapon_grip.txt",
-                at[2]);
+                hold.gripKnown && held.side == 1 ? ", the left hand's grip mirrored" : "", at[2]);
         }
         if (!held.dropped) {  // its turn in the hand, up to the image it lets go
             float world[16];
@@ -6682,7 +7439,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                                                  g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed) == 1,
                                              draw.hold[1] && g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed) == 1) &&
                       xr::GadgetHeld(1) == torsogadgets::Item::None && !xr::LeftTriggerHeld() &&
-                      !(held.held && held.side == 1);  // the right hand holds its sheath
+                      // Never by the hand that holds its sheath (DrawSheathe.h HolderAllows).
+                      weapon::HolderAllows(held.held ? held.side : -1, 1);
     reach.crouched = tanto::Crouched(g_crouchDrop.load(std::memory_order_relaxed), cfg.crouch,
                                      HeroRiding() != 0);
     {
@@ -6726,6 +7484,35 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         }
     }
 
+    // Grip roles (TwoHand.h GripRoles, bout 229): the real hand (the one that holds it) lets go
+    // while the other is on its handle as the fake grip, its grip still down: the fake one
+    // becomes the real grip and holds it, from where it already sits on the handle (no drop,
+    // no throw).
+    if (blade.state() == State::Held && side >= 0 && side <= 1) {
+        const weapon::GripRoles roles = RolesOf(kTantoSlot);
+        const bool gripOf[2] = {leftGrip, grip};
+        const int to = roles.real() == side ? roles.HandOver(gripOf[side], gripOf[1 - side]) : -1;
+        if (to >= 0) {
+            float shownTanto[16]{};
+            bool shownKnown = false;
+            {
+                std::lock_guard pose(g_tantoPoseMutex);
+                shownKnown = g_tantoHeldKnown;
+                std::memcpy(shownTanto, g_tantoHeld, sizeof(shownTanto));
+            }
+            Log("dual: the tanto HANDED OVER to the %s hand (the %s, its real grip, let go with the "
+                "%s on its handle: the %s is the real grip now)",
+                dualwield::SideName(to), dualwield::SideName(side), dualwield::SideName(to),
+                dualwield::SideName(to));
+            char how[48];
+            std::snprintf(how, sizeof(how), "handed over by the %s hand", dualwield::SideName(side));
+            g_weapons[kTantoSlot].grip.store(static_cast<int>(GripAtTake(heldblade::Kind::Tanto, to,
+                                                         shownKnown ? shownTanto : nullptr, 0.0f, how)),
+                                             std::memory_order_relaxed);
+            side = to;
+            g_weapons[kTantoSlot].hand.store(side, std::memory_order_relaxed);
+        }
+    }
     tanto::Draw::Input in;
     in.dt = dt;
     in.known = known;
@@ -6733,6 +7520,9 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     // DriveDraw took this press's claim from the last image's pick (g_tantoClaim): so does this.
     in.take = (side == 1 && pressed && lastPick == Pick::Tanto && !rightSheathPick) || leftTake;
     in.handValid = known && tracked[side] && nativedraw::ToLocal(wrists[side], sheath, in.hand);
+    // The left hand draws it across his body (bout 230): its whole pull out of the mouth counts
+    // (Tanto.h DrawTravel), not only what runs along the sheath at his front right.
+    in.loose = side == 0;
     in.length = length;
     {
         std::lock_guard pose(g_tantoPoseMutex);
@@ -6790,6 +7580,38 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         in.gameMove = false;
         sayRefused(weapon::Sheathe::GameMove, ": it stays in the hand");
     }
+    // The tanto impale (TantoImpale.h): its move is the tanto's own, however long it runs past
+    // the guard's hold: the tanto stays in the hand (the research's bout-213 smack: the game's
+    // move took it back to its sheath).
+    const bool impale = realhit::TantoImpaleRunning();
+    if (in.gameMove && tantoInHand && impale) {
+        in.gameMove = false;
+        sayRefused(weapon::Sheathe::GameMove, ": the tanto impale's move: it stays in the hand");
+    }
+    // What the impale shows (the research's P2/P3), each 0.1 s of its move: the tanto's state and
+    // joint, the katana's draw state (Sheathed: shown in its scabbard), the grip.
+    {
+        static uint64_t shownAt = 0;
+        static bool wasImpale = false;
+        static const char* const kDrawNames[] = {"Unknown", "Stored",   "Drawing", "Sliding",
+                                                 "Held",    "Sheathed", "Dropped"};
+        const int drawAt = static_cast<int>(draw.state);
+        const char* drawName = drawAt >= 0 && drawAt < 7 ? kDrawNames[drawAt] : "?";
+        const uint64_t nowMs = GetTickCount64();
+        if (impale && (!wasImpale || nowMs - shownAt >= 100)) {
+            shownAt = nowMs;
+            Log("tanto impale: in the move: the tanto %s on joint %u, the katana's draw %s%s, "
+                "grip %d, game move %d",
+                tanto::StateName(blade.state()), latch.joint(), drawName,
+                g_katanaRaised.load(std::memory_order_relaxed) ? " (raised)" : "",
+                g_weapons[kTantoSlot].grip.load(std::memory_order_relaxed),
+                HeroInFinisher() || realhit::Finishing() ? 1 : 0);
+        } else if (!impale && wasImpale) {
+            Log("tanto impale: the move is over: the tanto %s on joint %u, the katana's draw %s",
+                tanto::StateName(blade.state()), latch.joint(), drawName);
+        }
+        wasImpale = impale;
+    }
     if (blade.state() == State::Held && tanto::SharesWithKatana(blade.state(), latch.joint(), katanaOnJoint) &&
         weapon::Refuse(sheatheGuard, guarding, weapon::Sheathe::KatanaOnJoint) && latch.ToSpare(cfg)) {
         char more[64];
@@ -6838,8 +7660,9 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         LogPhysics(fallen, "tanto", rested);
         if (fallen.resting() && !rested) {
             if (fallen.stuck()) {
-                Log("tanto: STUCK %.1f cm in the ground, surface %d (%s)", fallen.depth(),
-                    fallen.surface(), nativedrop::SurfaceName(fallen.surface()));
+                Log("tanto: STUCK %.1f cm in %s, surface %d (%s)", fallen.depth(),
+                    fallen.inWall() ? "a tree or wall" : "the ground", fallen.surface(),
+                    nativedrop::SurfaceName(fallen.surface()));
             } else {
                 Log("tanto: LANDED %s, surface %d (%s)",
                     fallen.answered() ? "on the ground (rays)" : "at foot height (no rays)",
@@ -6875,8 +7698,104 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     in.sheathHeld = held.held;  // wider to go in (Tanto.h kAlignHeld), but armed first
     in.sheathTaken = held.taken;
     giveBacks = gave;
+    // Two blades in one hand (DualWield.h, the pinch; bout 230, 12:02:01.923: one right press
+    // drew the katana from its scabbard AND force pulled the tanto into the same hand).
+    // DriveDraw ran first this image: the hand that holds the katana now, and whether it came
+    // into it this image.
+    const int katanaBy = draw.state == nativedraw::State::Held || draw.hold[1]
+                             ? g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed)
+                             : -1;
+    static int katanaByWas = -1;
+    const bool katanaTakenNow = katanaBy >= 0 && katanaBy != katanaByWas;
+    katanaByWas = katanaBy;
+    static bool triggerWas[2] = {};
+    const bool trigger[2] = {xr::TriggerHeld(0), xr::TriggerHeld(1)};
+    const bool triggerPressed[2] = {trigger[0] && !triggerWas[0], trigger[1] && !triggerWas[1]};
+    triggerWas[0] = trigger[0];
+    triggerWas[1] = trigger[1];
+    // One press takes one blade: a press that took the katana into a hand takes nothing else
+    // into that hand (the katana is the one at his body, closing on its hilt).
+    if ((in.take || in.pickUp) && !dualwield::OnePressOneTake(katanaTakenNow ? katanaBy : -1, side)) {
+        Log("tanto: NOT taken: the same %s press took the katana (one press takes one blade; to "
+            "hold both, keep the grip and pull the trigger)", dualwield::SideName(side));
+        in.take = false;
+        in.pickUp = false;
+        if (blade.state() == State::Stored || blade.state() == State::Dropped) {
+            side = 1;  // as it was: put away or lying, the right hand's
+            g_weapons[kTantoSlot].hand.store(side, std::memory_order_relaxed);
+        }
+    }
+    // The pinch: the hand that holds the katana pulls its trigger, its grip down, with the tanto
+    // in reach: on the belt, its handle within `reach`; on the ground or in the air, within the
+    // pull's reach (pointed at beyond 45 cm, tanto.txt `aim`).
+    bool pinchTake = false;
+    if (dual.on && dual.pinch && katanaBy >= 0 && tracked[katanaBy] && known &&
+        !realhit::JinIsDead() && HeroRiding() == 0 && !in.take && !in.pickUp) {
+        const int h = katanaBy;
+        bool inReach = false;
+        float d = -1.0f;
+        if (blade.state() == State::Stored && !held.held) {
+            float at[3];
+            nativedraw::ToModel(handlePlace, sheath, at);
+            d = std::hypot(wrists[h][0] - at[0], wrists[h][1] - at[1], wrists[h][2] - at[2]);
+            inReach = d <= cfg.reach;
+        } else if (blade.state() == State::Dropped && fallen.active()) {
+            float at[3];
+            nativedraw::ToModel(wrists[h], root, at);
+            d = fallen.Distance(at, heldblade::Handle(spec));
+            const float aim = pullThings[h][static_cast<int>(tanto::Loose::Tanto)].aim;
+            inReach = std::isfinite(d) &&
+                      (d <= tanto::kPullNear ||
+                       (cfg.pull && !realistic && d <= tanto::kPullFar && aim >= tanto::AimCos(cfg.aim)));
+        }
+        const bool gripOfH = h == 0 ? leftGrip : grip;
+        if (dualwield::PinchTakes(true, h, katanaTakenNow, gripOfH, triggerPressed[h], dual.left,
+                                  inReach)) {
+            pinchTake = true;
+            side = h;
+            g_weapons[kTantoSlot].hand.store(side, std::memory_order_relaxed);
+            g_tantoPinch.store(true, std::memory_order_relaxed);
+            if (blade.state() == State::Stored) {
+                in.snatch = true;
+            } else {
+                in.pickUp = true;
+                in.pickTime = realistic ? d / nativedrop::kRealisticSpeed
+                                        : tanto::PullSeconds(d, g_pullSpeed.load(std::memory_order_relaxed),
+                                                             cfg.pullSpeed);
+            }
+            Log("tanto: PINCHED by the %s hand beside the katana (its trigger, the grip down; %s %.0f "
+                "cm away): the katana %s, the tanto %s",
+                dualwield::SideName(h), blade.state() == State::Stored ? "from its sheath" : "loose",
+                d, dualwield::GripName(static_cast<dualwield::Grip>(
+                       g_weapons[kKatanaSlot].grip.load(std::memory_order_relaxed))),
+                dualwield::GripName(dualwield::PinchGrip(static_cast<dualwield::Grip>(
+                    g_weapons[kKatanaSlot].grip.load(std::memory_order_relaxed)))));
+        }
+    }
+    // Pinched, it is held by that hand's grip AND trigger (DualWield.h PinchHolds): the trigger
+    // let go, it falls; the grip let go, both go. In the hand that holds the katana only.
+    const bool pinchNow = g_tantoPinch.load(std::memory_order_relaxed);
+    if (pinchNow && !pinchTake && (katanaBy != side || !(blade.state() == State::Held ||
+                                                          blade.state() == State::Inserting))) {
+        g_tantoPinch.store(false, std::memory_order_relaxed);
+        if (blade.state() == State::Held) {
+            Log("tanto: no longer pinched (the katana left the %s hand): held by the grip",
+                dualwield::SideName(side));
+        }
+    }
+    if (g_tantoPinch.load(std::memory_order_relaxed)) {
+        in.grip = dualwield::PinchHolds(side == 0 ? leftGrip : grip, trigger[side]);
+        in.handValid = known && tracked[side] && nativedraw::ToLocal(wrists[side], sheath, in.hand);
+    }
     const State before = blade.state();
     const tanto::Draw::Output out = blade.Update(in);
+    if (g_tantoPinch.load(std::memory_order_relaxed) && out.state != State::Held &&
+        out.state != State::Inserting) {
+        g_tantoPinch.store(false, std::memory_order_relaxed);
+        if (out.event == Event::Dropped) {
+            Log("tanto: let go from the pinch (the %s)", trigger[side] ? "grip" : "trigger");
+        }
+    }
     if (out.refused != weapon::Sheathe::None) {
         sayRefused(out.refused, ": the gesture works again after the guard");
     }
@@ -6938,6 +7857,9 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             blade = tanto::Draw();  // nothing to show where it fell: back in its sheath
         }
     } else if (out.event == Event::PickedUp) {
+        // The challenge (ChallengeGame.h): a tanto picked up or pulled into the hand is a flash.
+        challenge::NoteDraw(challenge::Source::Pull,
+                            g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed));
         std::memcpy(pickFrom, fallen.place(), sizeof(pickFrom));
         catchGlide = glideCatch;
         catchTime = 0.0f;
@@ -6945,7 +7867,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         if (glideCatch) {
             Log("throw: the tanto's catch glide %.2f s (at least %.2f to turn into the hand), keeping "
                 "its flight's %.0f cm/s",
-                in.pickTime, tanto::kTurnTime, weaponphysics::math::Length(flightNow));
+                in.pickTime, weapon::kSnapLeast, weaponphysics::math::Length(flightNow));
         }
         // The grip is how the hand meets its handle, as it lay (DualWield.h ChooseGrip; the
         // owner, 2026-12-06: "the way you grabbed it is the way it comes out"): caught, or taken
@@ -6964,14 +7886,18 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                                                                    : "force pulled from afar")),
                          std::memory_order_relaxed);
         if (caughtBy >= 0) {
+            const uint64_t nowTake = GetTickCount64();
+            const uint64_t downAt = g_gripDownAt[caughtBy].load(std::memory_order_relaxed);
             Log("toss: the tanto from the %s to the %s hand: CAUGHT (its handle %.0f cm from the "
-                "wrist, %.2f s after it was let go)",
+                "wrist, %.2f s after it was let go; the grip down %lld ms before the take%s)",
                 dualwield::SideName(tossFrom >= 0 ? tossFrom : 1 - caughtBy),
                 dualwield::SideName(caughtBy), lying,
-                static_cast<double>(GetTickCount64() - tossAt) / 1000.0);
+                static_cast<double>(nowTake - tossAt) / 1000.0,
+                downAt != 0 && downAt <= nowTake ? static_cast<long long>(nowTake - downAt) : -1LL,
+                downAt != 0 && downAt < tossAt ? ", held before it was let go" : "");
             if (!glideCatch) {
                 Log("throw: the tanto's catch glide %.2f s from a standstill (its flight %.0f cm/s)",
-                    std::fmax(tanto::kTurnTime, std::fmin(2.0f, in.pickTime)),
+                    std::fmax(weapon::kSnapLeast, std::fmin(2.0f, in.pickTime)),
                     fallen.physics() ? fallen.rigid().speed() : -1.0f);
             }
         } else {
@@ -7051,6 +7977,14 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         case Event::Freed:
             Log("tanto: FREE, in the hand (%.0f cm out of %.0f)", out.travel, length);
             xr::TickPulse(0.7f);
+            challenge::NoteDraw(challenge::Source::Tanto,
+                                g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed));
+            break;
+        case Event::Snatched:
+            Log("tanto: SNATCHED from its sheath into the %s hand, beside the katana",
+                dualwield::SideName(side));
+            xr::TickPulse(0.6f);
+            challenge::NoteDraw(challenge::Source::Tanto, side);
             break;
         case Event::Inserting: Log("tanto: its tip in the mouth: going into its sheath"); break;
         case Event::Sheathed:
@@ -7106,14 +8040,23 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     const bool katanaInLeftNow = g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed) == 0 &&
                                  draw.state == nativedraw::State::Held;
     const bool tantoOutNow = out.state != State::Stored && out.state != State::Dropped;
-    const bool rightBusy = !tracked[1] || katanaInRightNow || (tantoOutNow && side == 1) ||
-                           xr::GadgetHeld(1) != torsogadgets::Item::None ||
-                           (held.held && held.side == 1) || HeroRiding() != 0;
-    const bool leftBusy = !tracked[0] || draw.hold[0] || katanaInLeftNow ||
-                          (tantoOutNow && side == 0) || (held.held && held.side == 0) ||
-                          xr::GadgetHeld(0) != torsogadgets::Item::None || BowOnHand() ||
-                          xr::BowGripHeld() || g_leftOnHilt.load(std::memory_order_relaxed) ||
-                          HeroRiding() != 0;
+    // What each hand holds (ForcePull.h HandHolds): ITS own things only, never the other
+    // hand's (bout 232: the left pull with the katana in the right hand).
+    weapon::HandHolds holds[2];
+    for (int s = 0; s < 2; ++s) {
+        weapon::HandHolds& h = holds[s];
+        h.untracked = !tracked[s];
+        h.weapon = (s == 1 ? katanaInRightNow : katanaInLeftNow) || (tantoOutNow && side == s) ||
+                   foreignweapon::Busy(s);  // an enemy's weapon (enemy_weapons.txt take)
+        h.holster = (held.held && held.side == s) || (s == 0 && draw.hold[0]);
+        h.gadget = xr::GadgetHeld(s) != torsogadgets::Item::None;
+        h.bow = s == 0 && (BowOnHand() || xr::BowGripHeld());
+        h.fakeGrip = FakeGripHand(s);  // the second, fake grip on a weapon (TwoHand.h)
+        h.onHilt = s == 0 && g_leftOnHilt.load(std::memory_order_relaxed);
+        h.riding = HeroRiding() != 0;
+    }
+    const bool rightBusy = weapon::Busy(holds[1]);
+    const bool leftBusy = weapon::Busy(holds[0]);
     const bool nearHilt = reach.katanaFree && reach.katana >= 0.0f &&
                           reach.katana <= reach.katanaLimit + tanto::kStandMargin;
     // grab_system.txt (phase 3): when the core hovers it for the right hand.
@@ -7139,10 +8082,12 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         rules.realistic = realistic;
         rules.pull = cfg.pull;
         rules.aimCos = tanto::AimCos(cfg.aim);
-        bool katanaLoose = false, scabbardLoose = false;
+        bool katanaLoose = false, scabbardLoose = false, katanaStuck = false, scabbardStuck = false;
         float katanaPlace[16]{}, scabbardPlace[16]{};
         {
             std::lock_guard bladeLock(g_bladeMutex);
+            katanaStuck = g_fallenStuck;
+            scabbardStuck = g_fallenScabbardStuck;
             katanaLoose = g_fallen && !g_forcePull.active();
             scabbardLoose = g_fallenScabbard && !g_scabbardPull.active();
             std::memcpy(katanaPlace, g_fallenPlace, sizeof(katanaPlace));
@@ -7164,7 +8109,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         const bool tantoLoose = out.state == State::Dropped && fallen.active();
         const bool weaponPull = g_weaponPull.load(std::memory_order_relaxed);
         bool there[tanto::kLooseKinds] = {};  // loose, whichever hand (ForcePull.h)
-        bool atBodyOf[2] = {};
+        float bodyOf[2] = {-1.0f, -1.0f};
+        float wristWorld[2][3] = {}, wayWorld[2][3] = {};  // enemy_weapons.txt `pull`, below
         for (int s = 0; s < 2; ++s) {
             float at[3], origin[3], tip[3], way[3];
             const float zero[3] = {0.0f, 0.0f, 0.0f};
@@ -7173,11 +8119,16 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             nativedraw::ToModel(fingers[s], root, tip);
             for (int k = 0; k < 3; ++k) {
                 way[k] = tip[k] - origin[k];  // the fingers' way, in the world
+                wristWorld[s][k] = at[k];
+                wayWorld[s][k] = way[k];
             }
             const bool busy = s == 0 ? leftBusy : rightBusy;
             tanto::LooseThing (&things)[tanto::kLooseKinds] = pullThings[s];
+            // `whole`: all of it, for the aim (NativeDrop.h PartAim: the player points at the
+            // thing, not only at its handle; bout 234).
             const auto measure = [&](tanto::Loose kind, bool there, const float place[16],
-                                     const nativedrop::Part& part, bool needsAim) {
+                                     const nativedrop::Part& part, const nativedrop::Part& whole,
+                                     bool needsAim) {
                 tanto::LooseThing& t = things[static_cast<int>(kind)];
                 t = tanto::LooseThing{};
                 t.needsAim = needsAim;
@@ -7187,30 +8138,42 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 }
                 t.available = !busy;
                 t.distance = nativedrop::PartDistance(place, at, part);
-                float to[3];
-                if (fingersKnown[s] && nativedrop::PartWay(place, at, part, to)) {
-                    t.aim = way[0] * to[0] + way[1] * to[1] + way[2] * to[2];
+                if (fingersKnown[s]) {
+                    const float aim = nativedrop::PartAim(place, at, whole, way);
+                    if (aim >= -1.0f) {
+                        t.aim = aim;
+                    }
                 }
             };
             // The katana: the right hand's only in the old pulls; the weapon system's measures it
             // for either hand (whether this hand may hold it is the item's: ForcePull.h).
             measure(tanto::Loose::Katana, (s == 1 || weaponPull) && katanaLoose, katanaPlace,
-                    nativedrop::kHandle, false);
+                    nativedrop::kHandle, nativedrop::kKatana.all, false);
             measure(tanto::Loose::Scabbard, s == 0 && scabbardLoose, scabbardPlace,
-                    nativedrop::kScabbardBody, false);
+                    nativedrop::kScabbardBody, nativedrop::kScabbardBody, false);
             measure(tanto::Loose::Tanto, tantoLoose && (s == 1 || (dual.on && dual.left)),
-                    fallen.place(), tantoPart, true);
-            measure(tanto::Loose::Sheath, sheathLoose, sheathFallen.place(), sheathPart, true);
-            // At his body: within kAtBody of what this hand could take there (bout 163: a
-            // re-grip after sheathing pulled the tanto from 1.3 m).
-            const auto within = [](float d) { return d >= 0.0f && d <= tanto::kAtBody; };
-            rules.atBody =
-                s == 1 ? (reach.katanaFree && within(reach.katana)) || within(rightToSheath) ||
-                             (out.state == State::Stored && !held.onGround && within(reach.tanto)) ||
-                             pick != Pick::None
-                       : (!draw.scabbardDropped && within(draw.reach[0])) || within(leftToSheath) ||
-                             lastLeft != scabbard::LeftPick::None;
-            atBodyOf[s] = rules.atBody;
+                    fallen.place(), tantoPart, nativedrop::Part{tantoPart.from, spec.tip}, true);
+            measure(tanto::Loose::Sheath, sheathLoose, sheathFallen.place(), sheathPart,
+                    sheathPart, true);
+            // At his body: how far this hand is from the nearest handle it could take there
+            // (the katana's hilt, the tanto's handle or sheath, a gadget). Only a hand closing
+            // on one and not pointing at the loose thing is a re-grip (ForcePull.h
+            // AtBodyRegrip; bout 163: a re-grip after sheathing pulled the tanto from 1.3 m;
+            // bout 229: a 30 cm zone, and the grab's pick, refused the tanto stuck at his feet).
+            float body = -1.0f;
+            const float rightBody[4] = {
+                reach.katanaFree ? reach.katana : -1.0f, rightToSheath,
+                out.state == State::Stored && !held.onGround ? reach.tanto : -1.0f, reach.gadget};
+            for (const float d : rightBody) {
+                if (s == 1 && d >= 0.0f && (body < 0.0f || d < body)) {
+                    body = d;
+                }
+            }
+            if (s == 0) {
+                body = leftBody;
+            }
+            rules.bodyDistance = body;
+            bodyOf[s] = body;
             there[static_cast<int>(tanto::Loose::Katana)] = katanaLoose;
             there[static_cast<int>(tanto::Loose::Scabbard)] = scabbardLoose;
             there[static_cast<int>(tanto::Loose::Tanto)] = tantoLoose;
@@ -7262,32 +8225,46 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             const bool gateOpen = !realhit::JinIsDead() && HeroRiding() == 0;
             weapon::PullItem items[2][weapon::kMostItems];
             weapon::PullGate gates[2];
+            // Each class's pull data (ForcePull.h), one rule for all of them.
+            const weapon::PullSpec specs[tanto::kLooseKinds] = {
+                weapon::KatanaPull(), weapon::ScabbardPull(), weapon::TantoPull(cfg.aim, cfg.pull),
+                weapon::SheathPull(cfg.aim, cfg.pull)};
+            static_assert(static_cast<int>(tanto::Loose::Katana) == 0 &&
+                              static_cast<int>(tanto::Loose::Scabbard) == 1 &&
+                              static_cast<int>(tanto::Loose::Tanto) == 2 &&
+                              static_cast<int>(tanto::Loose::Sheath) == 3 && tanto::kLooseKinds == 4,
+                          "the specs follow tanto::Loose");
+            const uint64_t memoryNow = GetTickCount64();
             for (int s = 0; s < 2; ++s) {
                 for (int i = 0; i < tanto::kLooseKinds; ++i) {
                     const tanto::LooseThing& t = pullThings[s][i];
-                    weapon::PullItem& p = items[s][i];
-                    p.name = tanto::LooseName(static_cast<tanto::Loose>(i));
-                    p.loose = there[i];
-                    p.distance = t.distance;
-                    p.aim = t.aim;
-                    p.reach = nativedrop::kPullReach;
+                    weapon::PullSeen seen;
+                    seen.loose = there[i];
+                    seen.distance = t.distance;
+                    seen.aim = t.aim;
+                    seen.recent = pullMemory[s].Recent(i, memoryNow);
+                    weapon::PullSpec spec = specs[i];
+                    spec.name = tanto::LooseName(static_cast<tanto::Loose>(i));
+                    items[s][i] = weapon::MakeItem(spec, seen);
                 }
                 weapon::PullItem* p = items[s];
                 p[static_cast<int>(tanto::Loose::Katana)].held = katanaHeldNow;
                 p[static_cast<int>(tanto::Loose::Katana)].handMay = s == 1 || leftBlades;
                 p[static_cast<int>(tanto::Loose::Scabbard)].held = draw.hold[0];
                 p[static_cast<int>(tanto::Loose::Scabbard)].handMay = s == 0;
-                for (const tanto::Loose kind : {tanto::Loose::Tanto, tanto::Loose::Sheath}) {
-                    p[static_cast<int>(kind)].pull = cfg.pull;
-                    p[static_cast<int>(kind)].aimDeg = cfg.aim;
-                }
+                // Stuck in the ground or a tree: pulled out all the same (the owner, bout 229).
+                p[static_cast<int>(tanto::Loose::Katana)].stuck = katanaStuck;
+                p[static_cast<int>(tanto::Loose::Scabbard)].stuck = scabbardStuck;
+                p[static_cast<int>(tanto::Loose::Tanto)].stuck = fallen.active() && fallen.stuck();
+                p[static_cast<int>(tanto::Loose::Sheath)].stuck =
+                    sheathFallen.active() && sheathFallen.stuck();
                 p[static_cast<int>(tanto::Loose::Tanto)].held = tantoOutNow;
                 p[static_cast<int>(tanto::Loose::Tanto)].handMay = s == 1 || leftBlades;
                 p[static_cast<int>(tanto::Loose::Sheath)].held = held.held;
                 gates[s].open = gateOpen;
                 gates[s].closed = realhit::JinIsDead() ? "Jin is dead" : "riding";
                 gates[s].busy = s == 0 ? leftBusy : rightBusy;
-                gates[s].atBody = atBodyOf[s];
+                gates[s].bodyDistance = bodyOf[s];
                 gates[s].realistic = realistic;
             }
             weapon::PullVerdict verdict[2];
@@ -7304,7 +8281,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 // pull, and each thing's reason.
                 if (pressedBy[s] && anyLoose) {
                     char line[640];
-                    weapon::Describe(items[s], tanto::kLooseKinds, verdict[s], line, sizeof(line));
+                    weapon::Describe(items[s], tanto::kLooseKinds, verdict[s], line, sizeof(line),
+                                     bodyOf[s]);
                     Log("pull: the %s grip %s%s%s", dualwield::SideName(s), line,
                         gateOpen ? "" : ", the gate: ", gateOpen ? "" : gates[s].closed);
                 }
@@ -7317,9 +8295,20 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                         std::isfinite(verdict[s].offDeg[i]) ? verdict[s].offDeg[i] : -1.0f);
                 }
                 pullClaim[s] = claim;
+                pullMemory[s].Note(verdict[s].target, memoryNow);
                 g_tantoYield[s].store(claim == tanto::Loose::Tanto || claim == tanto::Loose::Sheath,
                                       std::memory_order_relaxed);
                 g_pullClaim[s].store(static_cast<int>(claim), std::memory_order_relaxed);
+                // enemy_weapons.txt `pull` (E0) and `take` (E3, ForeignWeapon.h): the loose
+                // enemy weapons scored with this hand's items by the same rule (ForeignPull).
+                // With `take`, one that wins is this hand's claim (the mod's own claim goes) and
+                // the press takes it; with `pull` alone, the press only says what it would do.
+                if (ForeignPull(s, pressedBy[s], items[s], tanto::kLooseKinds, gates[s], wristWorld[s],
+                                fingersKnown[s] ? wayWorld[s] : nullptr, root)) {
+                    pullClaim[s] = tanto::Loose::None;
+                    g_tantoYield[s].store(false, std::memory_order_relaxed);
+                    g_pullClaim[s].store(static_cast<int>(tanto::Loose::None), std::memory_order_relaxed);
+                }
             }
         }
         // Lit on the ground as the katana's (LightDropped): the tanto at its handle, the sheath
@@ -7340,7 +8329,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         g_tantoClaimLeft.store(true, std::memory_order_relaxed);
     }
     lastPick = pick;
-    g_tantoClaim.store(pick == Pick::Tanto || pullRight || rightPassNear || rightSheathNow,
+    g_tantoClaim.store(pick == Pick::Tanto || pullRight || rightPassNear || rightSheathNow ||
+                           g_tantoCatchable[1].load(std::memory_order_relaxed),
                        std::memory_order_relaxed);
     g_tantoGrip.store(out.hold, std::memory_order_relaxed);
     // Lying where it fell, the right hand is free (gadgets, RB) unless a grip there takes it.
@@ -7383,6 +8373,15 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     p.grip = cfg.grip;
     p.weight = cfg.weight;
     p.side = g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed);
+    p.pinch = g_tantoPinch.load(std::memory_order_relaxed) && out.state == State::Held;
+    if (p.pinch) {
+        // Pinched: the other grip from the katana's, one blade up and one down (after every take
+        // above, which decides a grip of its own).
+        g_weapons[kTantoSlot].grip.store(
+            static_cast<int>(dualwield::PinchGrip(static_cast<dualwield::Grip>(
+                g_weapons[kKatanaSlot].grip.load(std::memory_order_relaxed)))),
+            std::memory_order_relaxed);
+    }
     p.way = static_cast<dualwield::Grip>(g_weapons[kTantoSlot].grip.load(std::memory_order_relaxed));
     // Taken crouched, it stays ready to assassinate while it is out: the player may rise a
     // little to reach a standing enemy's neck.
@@ -7591,18 +8590,26 @@ void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count, float heading,
         }
     }
     // Where the game showed it, against where the last image put it (its place is read one
-    // image late): whether moving its joint moves it. Once a second while it is out.
+    // image late): whether moving its joint moves it. Out of its sheath the tanto's thing hangs
+    // on the spare joint (639) in every state, lying on the ground too: the mod writes that
+    // joint where it lies (p.fallen), so "on joint 639" is its carrier, not a stale place in a
+    // hand (bout 232). Said when its state changes, when it is shown 1 cm or more from where
+    // the mod put it (at most once a second), or every 30 s; not every second.
     static float putWas[3] = {};
     static bool putKnown = false;
     static uint64_t shownLog = 0;
+    static State shownState = State::Stored;
     float seen[3]{};
-    if (putKnown && p.item && ReadFloats(p.item + 0x180, seen, 3) && now - shownLog >= 1000) {
-        shownLog = now;
-        uint32_t on = tanto::kNoJoint;
-        ReadBytes(p.item + 0xF0, &on, 4);
-        Log("tanto: %s (%s), shown %.1f cm from where the mod put it (on joint %u)",
-            tanto::StateName(p.state), p.safe ? "moved" : "NOT moved",
-            std::hypot(seen[0] - putWas[0], seen[1] - putWas[1], seen[2] - putWas[2]), on);
+    if (putKnown && p.item && ReadFloats(p.item + 0x180, seen, 3)) {
+        const float gap = std::hypot(seen[0] - putWas[0], seen[1] - putWas[1], seen[2] - putWas[2]);
+        if (tanto::ShownLineDue(p.state != shownState, gap, now - shownLog)) {
+            shownLog = now;
+            shownState = p.state;
+            uint32_t on = tanto::kNoJoint;
+            ReadBytes(p.item + 0xF0, &on, 4);
+            Log("tanto: %s (%s), shown %.1f cm from where the mod put it (on joint %u)",
+                tanto::StateName(p.state), p.safe ? "moved" : "NOT moved", gap, on);
+        }
     }
     bool written = false;
     if (p.safe && p.joint < count) {
@@ -7698,8 +8705,10 @@ bool TantoHandle(nativearms::HandTarget* hand, float* share) {
     nativedraw::AlongCurve(p.travel, 0.0f, along);
     nativedraw::Compose(along, p.sheath, line);
     // In the hand it is the katana's grip turned to its way (the reverse grip, bout 155, or
-    // forward: HeldBlade.h InGrip), in the hand that takes it (dual_wield.txt).
-    return heldblade::HandFor(TantoSpec(p), line, hand);
+    // forward: HeldBlade.h InGrip), in the hand that takes it (dual_wield.txt): the weapon
+    // kit's hand on a handle (WeaponKit.h HandOnHandle), as the katana's.
+    return weapon::HandOnHandle(weapon::TantoDef(p.handle, p.length, p.grip, p.weight), p.side, p.way,
+                                0.0f, line, hand);
 }
 
 // Whether the tanto is all the way in the drawn right hand now (DriveTanto, this image): out
@@ -7725,6 +8734,97 @@ bool TantoHeldNow(heldblade::Spec* spec = nullptr, float* sheath = nullptr,
         *nearMouth = p.nearMouth;
     }
     return held;
+}
+
+// enemy_weapons.txt `take` (ForeignWeapon.h, E3), once an image at the end of the pose, after
+// PoseTanto: a taken enemy weapon glides into the hand (the snap, or the force pull's law) and
+// is then held at the hand by its def's grip (Weapon.h FrameFromHand, as the katana and the
+// tanto); its place goes to the game's object (ForeignWeaponGame.h Place). Held, its blade is
+// the first blade for real hits and blocks, or the second beside the katana or the tanto
+// (dual_wield.txt's tracks). The hand lets it go when its grip goes up (thrown with the hand's
+// real motion, ThrowRelease.h W4), when the katana or the tanto comes into it, on Jin's death
+// and riding (ForeignWeapon.h MustLetGo).
+void PoseForeign(uintptr_t job, bool katanaHeld) {
+    static uint32_t gliding = 0;  // the take whose glide runs
+    static attach::Blend blend;
+    static LARGE_INTEGER lastTime{};
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    float dt = lastTime.QuadPart ? static_cast<float>(static_cast<double>(time.QuadPart - lastTime.QuadPart) /
+                                                      static_cast<double>(frequency.QuadPart))
+                                 : 0.0f;
+    lastTime = time;
+    if (!(dt >= 0.0f) || dt > 0.25f) {
+        dt = 0.0f;
+    }
+    foreignweapon::Now now;
+    if (!foreignweapon::NowTaken(&now) ||
+        (now.phase != foreignweapon::Phase::Coming && now.phase != foreignweapon::Phase::Held)) {
+        gliding = 0;
+        return;
+    }
+    float root[16];
+    if (!ReadFloats(job, root, 16) || !nativesword::Rigid(root)) {
+        return;  // the game's thread keeps its last place
+    }
+    const int side = now.side;
+    const bool tantoHeld = TantoHeldNow();
+    foreignweapon::HandsNow hands;
+    for (int k = 0; k < 2; ++k) {
+        hands.gripHeld[k] = xr::GripHeld(k);
+    }
+    hands.katanaHand = katanaHeld ? g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed) : -1;
+    hands.tantoHand = tantoHeld ? g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed) : -1;
+    hands.dead = realhit::JinIsDead();
+    hands.riding = HeroRiding() != 0;
+    const weapon::WeaponDef& def = now.foreign.def;
+    float hand[16], model[16], world[16];
+    const bool known = PlayerHandJoint(side, hand) &&
+                       weapon::FrameFromHand(def, side, now.grip, 0.0f, hand, model);
+    if (known) {
+        nativedraw::Compose(model, root, world);
+    }
+    if (const char* why = foreignweapon::MustLetGo(hands, side)) {
+        float v[3] = {}, spin[3] = {};
+        const bool launched = known && now.phase == foreignweapon::Phase::Held && !hands.dead &&
+                              ThrowLaunch(def.name, side, world, def.spec.balance, def.throwScale, v, spin);
+        foreignweapon::Let(now.take, launched ? v : nullptr, launched ? spin : nullptr, why);
+        gliding = 0;
+        return;
+    }
+    if (!known) {
+        foreignweapon::Keep(now.take);  // the hand not known this image: where it was written last
+        return;
+    }
+    if (now.phase == foreignweapon::Phase::Coming) {
+        if (gliding != now.take) {
+            gliding = now.take;
+            if (!blend.Start(now.from, foreignweapon::ComeSeconds(now.distance,
+                                                                  g_pullSpeed.load(std::memory_order_relaxed)))) {
+                blend.Stop();
+            }
+        }
+        float shown[16];
+        if (blend.Update(dt, world, shown)) {
+            foreignweapon::Place(now.take, shown);
+            return;
+        }
+        foreignweapon::Arrived(now.take);
+    }
+    foreignweapon::Place(now.take, world);
+    // Its blade: real hits (its share of the katana's) and blocks, along its own length.
+    float points[swing::kPoints][3], pointsWorld[swing::kPoints][3];
+    for (int i = 0; i < swing::kPoints; ++i) {
+        const float at[3] = {0.0f, 0.0f, foreignweapon::SwingZ(now.foreign, i)};
+        nativedraw::ToModel(at, model, points[i]);
+        nativedraw::ToModel(points[i], root, pointsWorld[i]);
+    }
+    if (foreignweapon::RoleOf(katanaHeld, tantoHeld) == foreignweapon::Role::Second) {
+        realhit::SetSecondBlade(points, pointsWorld, false, now.foreign.damage);
+    } else {
+        realhit::SetBlade(points, pointsWorld, false, now.foreign.damage);
+    }
 }
 
 // dual_wield.txt (DualWield.h, docs/DUAL-WIELD.md), once an image in PoseJinArms before the
@@ -8123,6 +9223,134 @@ void FeedScabbard(const float root[16], const float scabbard[16],
     realhit::SetScabbard(feed);
 }
 
+// The charged punch (Charge.h, hand-to-hand H4; hand_to_hand.txt, "nocharge" turns it off): both
+// triggers, then both hands round the gourd on his right hip, builds it, the controllers buzzing
+// harder with it; at MAX the right fist's next punch that lands is the charged one (RealHit.cpp
+// PunchMeet: one hit kills a normal enemy, and the launch). Each image, from FeedFists: `body`
+// his joints 0 to 10 (model space), `torso` his chest's axes. Sets `feed->charged`.
+void DriveCharge(const float* body, const nativespine::Torso& torso, realhit::FistFeed* feed) {
+    namespace tg = torsogadgets;
+    static charge::Charge machine;
+    static LARGE_INTEGER last{};
+    static uint32_t spentSeen = realhit::ChargedPunches();
+    static uint32_t chargeId = 0;
+    static uint64_t saidHands = 0;
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = last.QuadPart ? static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                                        static_cast<double>(frequency.QuadPart))
+                                   : 0.0f;
+    last = time;
+    const uint64_t now = GetTickCount64();
+    const charge::Settings& s = feed->config.charge;
+    // A charged punch landed (RealHit.cpp): all of it is spent.
+    const uint32_t spent = realhit::ChargedPunches();
+    if (spent != spentSeen) {
+        spentSeen = spent;
+        if (machine.state() != charge::State::Idle) {
+            machine.Spend();
+            Log("charge: spent by the right punch: both triggers again for the next");
+        }
+    }
+    charge::Input in;
+    in.on = unarmed::Charges(feed->config);
+    in.dt = dt;
+    const uint64_t fistAt = g_fistAt.load(std::memory_order_relaxed);
+    const bool fingers = fistAt != 0 && now - fistAt <= 200;
+    float at[2][3] = {};  // each palm in the belt's frame (forward, left, up cm from his hips)
+    bool placed[2] = {};
+    if (in.on) {
+        PosedArm arms[2];
+        {
+            std::lock_guard lock(g_leftElbowMutex);
+            arms[0] = g_posedArm[0];
+            arms[1] = g_posedArm[1];
+        }
+        tg::Body b;
+        for (int k = 0; k < 3; ++k) {
+            b.chest[k] = body[nativespine::kChest * 16 + 12 + k];
+            b.hips[k] = body[3 * 16 + 12 + k];  // joint 3 (docs/BONE-MAP.md)
+            b.forward[k] = torso.forward[k];
+            b.left[k] = torso.left[k];
+            b.up[k] = torso.up[k];
+        }
+        tg::Frame belt;
+        const bool frame = tg::AnchorFrame(b, tg::Anchor::Belt, &belt);
+        for (int side = 0; side < 2; ++side) {
+            const PosedArm& a = arms[side];
+            in.trigger[side] = xr::TriggerHeld(side);
+            in.free[side] = fingers && g_handFree[side].load(std::memory_order_relaxed);
+            const float size = unarmed::Length(a.fingers);
+            if (!frame || !a.tick || now - a.tick > 200 || !(size > 0.5f && size < 2.0f)) {
+                continue;
+            }
+            float d[3];
+            for (int k = 0; k < 3; ++k) {
+                d[k] = a.wrist[k] + a.fingers[k] / size * 7.0f - belt.at[k];  // the palm
+            }
+            at[side][0] = d[0] * belt.forward[0] + d[1] * belt.forward[1] + d[2] * belt.forward[2];
+            at[side][1] = d[0] * belt.left[0] + d[1] * belt.left[1] + d[2] * belt.left[2];
+            at[side][2] = d[0] * belt.up[0] + d[1] * belt.up[1] + d[2] * belt.up[2];
+            placed[side] = true;
+            in.inZone[side] = charge::InZone(at[side], s.zone);
+        }
+        in.gate = HeroRiding() == 1                          ? "riding"
+                  : clockslot::MenuNow(now)                   ? "a menu"
+                  : clockslot::CutsceneNow(now)               ? "a cutscene"
+                  : realhit::JinIsDead() || realhit::JinIsDowned() ? "Jin is down"
+                                                              : nullptr;
+    }
+    const charge::Said said = machine.Update(in, s);
+    const auto hands = [&](char* line, size_t size) {
+        std::snprintf(line, size,
+                      "the left palm %s{%.0f, %.0f, %.0f}, the right %s{%.0f, %.0f, %.0f} (forward, "
+                      "left, up cm from his hips; the gourd {%.1f, %.1f, %.1f}, the zone %.0f cm)",
+                      placed[0] ? (in.inZone[0] ? "IN " : "") : "not known ", at[0][0], at[0][1],
+                      at[0][2], placed[1] ? (in.inZone[1] ? "IN " : "") : "not known ", at[1][0],
+                      at[1][1], at[1][2], charge::kGourd[0], charge::kGourd[1], charge::kGourd[2],
+                      s.zone);
+    };
+    char where[320];
+    switch (said.event) {
+        case charge::Event::None: break;
+        case charge::Event::Armed:
+            hands(where, sizeof(where));
+            Log("charge: armed (triggers): both hands to the gourd on his right hip; %s", where);
+            saidHands = now;
+            break;
+        case charge::Event::Charging:
+            Log("charge: charging %d%% (MAX in %.1f s in the zone)", said.percent,
+                (1.0f - machine.power()) * s.time);
+            break;
+        case charge::Event::Max:
+            ++chargeId;
+            Log("charge: MAX: the right fist's next punch that lands is the charged one (for %.1f "
+                "s, then it falls over %.1f s); a normal enemy dies of it, an elite or a boss takes "
+                "a strong hit; both are launched %.1f m",
+                s.window, s.decay, s.launch);
+            mushin::SkillGust(1.0f);  // the wind round him and a long pulse (MushinWind.h)
+            break;
+        case charge::Event::Cancelled:
+            Log("charge: cancelled (%s)", said.why ? said.why : "?");
+            break;
+    }
+    // While armed and not yet in the zone, where the hands are, once a second (to tune `zone`).
+    if (machine.state() == charge::State::Armed && now - saidHands >= 1000) {
+        saidHands = now;
+        hands(where, sizeof(where));
+        Log("charge: armed, not both in the zone: %s", where);
+    }
+    const float buzz = machine.Buzz();
+    if (buzz > 0.0f) {
+        xr::TouchBuzz(0, buzz);
+        xr::TouchBuzz(1, buzz);
+    }
+    g_chargeFists.store(machine.Fists(), std::memory_order_relaxed);
+    feed->charged = machine.Ready();
+    feed->chargeId = chargeId;
+}
+
 // The bare hands as a weapon (Unarmed.h, hand_to_hand.txt): each closed fist's knuckles and each
 // forearm, from his arms as last posed (g_posedArm, model space), in the world for RealHit's
 // punches and BlockHit's arm guards. `root` is Jin's, `body` his joints 0 to 10 (model space),
@@ -8144,7 +9372,7 @@ void FeedFists(const float root[16], const float* body, const nativespine::Torso
         const uint64_t now = GetTickCount64();
         const uint64_t fistAt = g_fistAt.load(std::memory_order_relaxed);
         const bool fingers = fistAt != 0 && now - fistAt <= 200;
-        const weapon::WeaponDef hands = unarmed::HandsDef();
+        const weapon::WeaponDef hands = unarmed::BareHands(feed.config).base;  // HandWeapon.h
         const float* chest = body + nativespine::kChest * 16 + 12;
         const float* hips = body + 3 * 16 + 12;  // joint 3 (docs/BONE-MAP.md)
         for (int side = 0; side < 2; ++side) {
@@ -8161,7 +9389,10 @@ void FeedFists(const float root[16], const float* body, const nativespine::Torso
                 nativedraw::ToModel(from, root, feed.forearm[side][0]);
                 nativedraw::ToModel(to, root, feed.forearm[side][1]);
             }
+            // The seal stance (game/HandSigns.h) mutes the fists while it forms and lasts, and
+            // a moment after: a cast's flourish is no punch.
             if (fingers && g_fistClosed[side].load(std::memory_order_relaxed) &&
+                !xr::HandSignsMuteFists() &&
                 unarmed::Knuckles(hands, a.wrist, a.fingers, from, to)) {
                 feed.fist[side] = true;
                 nativedraw::ToModel(from, root, feed.knuckles[side][0]);
@@ -8170,9 +9401,11 @@ void FeedFists(const float root[16], const float* body, const nativespine::Torso
         }
         for (int k = 0; k < 3; ++k) {
             feed.root[k] = root[12 + k];
+            feed.forward[k] = torso.forward[k];  // the parry kick's "in front" (ParryKick.h)
         }
         feed.katanaDrawn = draw.state == nativedraw::State::Held;
     }
+    DriveCharge(body, torso, &feed);
     realhit::SetFists(feed);
 }
 
@@ -8276,6 +9509,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             return {};  // not the rigid root matrix this conversion needs
         }
     }
+    MeasureAutoMount(world);  // auto_mount.txt (AutoMount.h)
     // Directions from game space to Jin's root frame.
     const auto toModel = [&world](const float v[3], float out[3]) {
         for (int row = 0; row < 3; ++row) {
@@ -8368,7 +9602,14 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         {
             std::lock_guard palm(g_grabMutex);  // for the grabs (GrabChoice.h)
             grab::PalmOf(side, axes[0], g_palm[side]);
-            std::memcpy(g_fingersWay[side], targets[side].fingers, sizeof(g_fingersWay[side]));
+            // The force pull's aim: the controller's pointing ray, the same whatever the hand's
+            // roll (ForcePull.h PointingAxis; bout 232: palm up pulled, palm down did not).
+            float aimInGrip[3];
+            const bool aimKnown = xr::AimInGrip(side, aimInGrip);
+            if (!weapon::PointingAxis(aimKnown ? aimInGrip : nullptr, axes[0], axes[1], axes[2],
+                                      g_fingersWay[side])) {
+                std::memcpy(g_fingersWay[side], targets[side].fingers, sizeof(g_fingersWay[side]));
+            }
             g_palmTick[side] = GetTickCount64();
         }
         std::memcpy(wrists[side], targets[side].wrist, sizeof(wrists[side]));
@@ -8467,6 +9708,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                        world, targets, tracked, elbow,
                        neckRead ? neckJoint + 12 : nullptr);  // torso_gadgets.txt
         MeasureReins(world, chest, gripsAt, frame.valid);  // reins.txt
+        handinteract::Measure(world, gripsAt, frame.valid);  // hand_interact.txt
     }
     GrabShadow(targets, tracked, draw, scabbard);  // grab_system.txt (Grab.h): hover and shadow
     // With the sword in his hand, the left arm waits for it. A held scabbard needs it now.
@@ -8477,7 +9719,11 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                   (draw.state == nativedraw::State::Held ||
                    g_leftShare.load(std::memory_order_relaxed) > 0.0f);
     // A grip that holds the reins holds nothing else (Reins.h), so its hand goes to them.
-    const ReinHands rein = HoldReins(world, before, gripsAt, frame.valid);
+    ReinHands rein = HoldReins(world, before, gripsAt, frame.valid);
+    if (RopeFree()) {
+        // The free reins (ReinFree.h): a hand is never put on them; the rein comes to the hand.
+        rein = ReinHands{};
+    }
     late->rein = rein.weight[0];
     // With the reins following his hands (ReinFollow.h): his fists, for the horse's rein ends.
     const bool reinsFollow = g_reinsFollow.load(std::memory_order_relaxed);
@@ -8518,6 +9764,10 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         float mainAt = 0.0f, spot = 0.0f;
         float frame[16] = {};  // the blade, model space, as shown last
         bool katana = false;
+        // A short handle (the tanto's): both hands at one place in the real hand's grip, the
+        // fingers interlocked (TwoHand.h Interlocks; the owner, bout 230).
+        bool interlock = false;
+        dualwield::Grip way = dualwield::Grip::Forward;
     };
     TwoHandNow two[2];  // 0 the katana, 1 the tanto
     {
@@ -8525,9 +9775,23 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         static bool leftHoldWas = false;
         const bool on = g_twoHand.load(std::memory_order_relaxed);
         float katanaFrame[16]{}, tantoFrame[16]{};
-        const bool katanaFrameKnown = katanaInHand && nativesword::Rigid(scabbard) &&
-                                      (nativedraw::Compose(draw.sword, scabbard, katanaFrame), true) &&
-                                      nativesword::Rigid(katanaFrame);
+        // The katana as shown in the hand (joint 637, PlaceSword's g_blade), as the grab core
+        // has it. Bout 232 (the owner: "I still can't two-hand the katana if I pick it up with
+        // my left hand first"): this was draw.sword, NativeDraw's place for the sword along its
+        // scabbard's curve, which is not where it is once it is in a hand; the right-main
+        // katana never used it (LeftHold), so only the left-main katana's second hand missed
+        // its handle (TwoHand.h ShownFrame).
+        bool katanaFrameKnown = false;
+        if (katanaInHand && nativesword::Rigid(scabbard)) {
+            std::lock_guard blade(g_bladeMutex);
+            float shown[16];
+            const bool fresh = g_blade.tick != 0 && GetTickCount64() - g_blade.tick <= 100;
+            if (fresh) {
+                nativedraw::Compose(g_blade.matrix, scabbard, shown);
+            }
+            katanaFrameKnown = weapon::ShownFrame(fresh, shown, katanaFrame) &&
+                               nativesword::Rigid(katanaFrame);
+        }
         bool tantoFrameKnown = false;
         {
             std::lock_guard pose(g_tantoPoseMutex);
@@ -8554,7 +9818,9 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             // The katana in the right hand with the left as the second: LeftHold's.
             const bool leftHolds = isKatana && mainSide == 1;
             weapon::TwoHandInput in;
-            in.held = on && held && !leftHolds && control >= 1.0f;
+            // Pinched beside the katana (the pinch): no second hand on the tanto.
+            in.held = on && held && !leftHolds && control >= 1.0f &&
+                      !(k == 1 && g_tantoPinch.load(std::memory_order_relaxed));
             in.main = mainSide;
             in.mainAt = isKatana ? hilt::Middle(g_hiltSlide.load(std::memory_order_relaxed))
                                  : tantoBlade.hand;
@@ -8595,15 +9861,53 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                 t.mainAt = in.mainAt;
                 t.spot = dualwield::kLeftMiddle + g_leftSlide.load(std::memory_order_relaxed);
                 g_twoHandShare[k].store(0.0f, std::memory_order_relaxed);
-                continue;
+            } else {
+                t.active = machine[k].weight() > 0.0f && held && machine[k].main() == mainSide;
+                t.main = machine[k].main();
+                t.support = machine[k].support();
+                t.weight = t.active ? machine[k].weight() : 0.0f;
+                t.mainAt = in.mainAt;
+                t.spot = machine[k].spot();
+                g_twoHandShare[k].store(t.weight, std::memory_order_relaxed);
+                if (!isKatana && t.active && weapon::Interlocks(spans[k], in.mainAt)) {
+                    t.interlock = true;
+                    t.spot = weapon::InterlockSpot(in.mainAt);
+                    t.way = tantoBlade.way;
+                }
             }
-            t.active = machine[k].weight() > 0.0f && held && machine[k].main() == mainSide;
-            t.main = machine[k].main();
-            t.support = machine[k].support();
-            t.weight = t.active ? machine[k].weight() : 0.0f;
-            t.mainAt = in.mainAt;
-            t.spot = machine[k].spot();
-            g_twoHandShare[k].store(t.weight, std::memory_order_relaxed);
+            if (!isKatana) {
+                static bool interlockWas = false;
+                if (t.interlock != interlockWas && t.interlock) {
+                    Log("two-hand: the tanto's short handle: both hands at %.1f cm in the %s hand's "
+                        "%s grip, the fingers interlocked (the %s's on the second, cosine phase)",
+                        t.spot, dualwield::SideName(t.main), dualwield::GripName(t.way),
+                        dualwield::SideName(t.support));
+                }
+                interlockWas = t.interlock;
+                g_interlock.store(t.interlock ? t.weight : 0.0f, std::memory_order_relaxed);
+                g_interlockReal.store(t.interlock ? t.main : -1, std::memory_order_relaxed);
+            }
+            // Grip roles (TwoHand.h GripRoles, bout 229): the hand that holds it is the real
+            // grip, the second hand on its handle the fake one, by grip order, either hand.
+            static weapon::GripRoles roles[2];
+            const int holder = held ? mainSide : -1;
+            const int second = leftHolds ? (g_leftOnHilt.load(std::memory_order_relaxed) ? 0 : -1)
+                               : machine[k].hold() && machine[k].main() == mainSide
+                                   ? machine[k].support()
+                                   : -1;
+            const weapon::RoleEvent re = roles[k].Update(holder, second);
+            if (re == weapon::RoleEvent::Equipped || re == weapon::RoleEvent::HandedOver ||
+                re == weapon::RoleEvent::FakeOn) {
+                Log("grip roles: %s: %s: the %s hand the REAL grip%s%s%s", kNamesTwo[k],
+                    weapon::RoleEventName(re), dualwield::SideName(roles[k].real()),
+                    roles[k].fake() >= 0 ? ", the " : "",
+                    roles[k].fake() >= 0 ? dualwield::SideName(roles[k].fake()) : "",
+                    roles[k].fake() >= 0 ? " the FAKE one (posed only: no take, grip, steer, "
+                                           "pull, drop or sheathe)"
+                                         : "");
+            }
+            g_gripReal[k].store(roles[k].real(), std::memory_order_relaxed);
+            g_gripFake[k].store(roles[k].fake(), std::memory_order_relaxed);
         }
     }
     const int bladeSide = first == dualwield::First::Tanto ? tantoSide
@@ -8730,6 +10034,18 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             hilt::Glide(rein.grip[side], rein.weight[side], &target);  // on the saddle
         }
         if (side == 0 && late->waits) {
+            // The left hand drawing the tanto with the katana in the right (bout 230, 11:58: the
+            // late arm skipped the handle's anchor below, so the hand never stayed on the handle
+            // as it slid, and the draw was let go): on its handle, as it slides, here.
+            late->onTanto = 0.0f;
+            if (side == tantoSide && g_anchors.load(std::memory_order_relaxed)) {
+                nativearms::HandTarget onTanto{};
+                float share = 0.0f;
+                if (TantoHandle(&onTanto, &share)) {
+                    hilt::Glide(onTanto, share, &target);
+                    late->onTanto = share;
+                }
+            }
             // The second weapon in this hand (the tanto beside the katana in the right) stops
             // now: the late arm starts from here.
             late->bladeBuzz = side == secondSide ? stopBlade(side, true, tantoBlade, &target) : 0.0f;
@@ -8793,32 +10109,64 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             }
         }
         // Two hands (TwoHand.h): the support hand on the handle at its spot (not the katana's
-        // left as its second: LeftHold has that one, later), and the main hand turning the
-        // blade toward the support hand.
-        for (const TwoHandNow& t : two) {
-            if (!t.active) {
+        // left as its second: LeftHold has that one, later). It is the FAKE grip (GripRoles,
+        // bout 229): posed only, it never turns the blade; the main hand alone steers it (the
+        // support hand's AimMain turn of the main hand was the original bug).
+        // Left-hand mode (bout 230, captures/LEFT-HAND-MODE-RESEARCH-2026-12-08.md): the second
+        // hand is posed in ITS OWN two-hand grip on the blade (the right: the game's hilt::Grip;
+        // the left: the game's two-hand left grip, hilt::LeftGrip, with no left_roll: the blade's
+        // frame is no grip frame), turned round the handle to follow the player's own hand
+        // (TwoHand.h HandleTurn), as LeftHold turns the verified left second hand.
+        for (int slot = 0; slot < 2; ++slot) {
+            const TwoHandNow& t = two[slot];
+            static float turnNow[2] = {};
+            static bool turnOn[2] = {};
+            if (!t.active || side != t.support) {
+                if (!t.active) {
+                    turnOn[slot] = false;
+                }
                 continue;
             }
-            if (side == t.support && !(t.katana && t.main == 1)) {
+            if (!(t.katana && t.main == 1) &&
+                RolesOf(t.katana ? kKatanaSlot : kTantoSlot).Allows(side, weapon::Act::Pose)) {
                 // A frame whose hilt::Middle(0) is at the spot, for the hand of this side.
+                // Interlocked on the tanto (bout 230): the real hand's grip (forward or reverse)
+                // in this hand, its hand's place on the handle at the spot (HeldBlade.h HandFor).
+                const heldblade::Spec same = heldblade::InHand(tantoBlade, side, t.way);
                 float at[16];
                 std::memcpy(at, t.frame, sizeof(at));
-                const float by = t.spot - hilt::Middle(0.0f);
+                const float by = t.spot - (t.interlock ? same.hand : hilt::Middle(0.0f));
                 for (int k = 0; k < 3; ++k) {
                     at[12 + k] += t.frame[8 + k] * by;
                 }
+                const bool interlock = t.interlock;
+                const auto pose = [side, interlock, &same](const float* frame, nativearms::HandTarget* out) {
+                    if (interlock) {
+                        return heldblade::HandFor(same, frame, out);
+                    }
+                    return side == 1 ? hilt::Grip(frame, 0.0f, out)
+                                     : hilt::LeftGrip(frame, dualwield::LeftAloneSlide(0.0f), 0.0f, out);
+                };
                 nativearms::HandTarget onHandle{};
-                if (dualwield::HandOnFrame(side, at, 0.0f, &onHandle)) {
+                if (pose(at, &onHandle)) {
+                    float own[2][3], real[2][3];
+                    for (int row = 0; row < 2; ++row) {
+                        own[0][row] = nativearms::Dot(onHandle.fingers, at + row * 4);
+                        own[1][row] = nativearms::Dot(onHandle.thumb, at + row * 4);
+                        real[0][row] = nativearms::Dot(players[side].fingers, at + row * 4);
+                        real[1][row] = nativearms::Dot(players[side].thumb, at + row * 4);
+                    }
+                    own[0][2] = own[1][2] = real[0][2] = real[1][2] = 0.0f;
+                    const float want = weapon::HandleTurn(own[0], own[1], real[0], real[1], turnNow[slot]);
+                    turnNow[slot] = weapon::EaseTurn(turnNow[slot], want, 1.0f / 90.0f, !turnOn[slot]);
+                    turnOn[slot] = true;
+                    dualwield::RollAboutZ(at, turnNow[slot] * 57.29578f);
+                    nativearms::HandTarget turned{};
+                    if (pose(at, &turned)) {
+                        onHandle = turned;
+                    }
                     hilt::Glide(onHandle, t.weight, &target);
                     anchored = true;
-                }
-            } else if (side == t.main && frame.valid[t.support]) {
-                float want[3], turnAxis[3], angle = 0.0f;
-                const float now[3] = {t.frame[8], t.frame[9], t.frame[10]};
-                if (weapon::BothHandsAxis(gripsAt[t.main], gripsAt[t.support], t.mainAt, t.spot, want) &&
-                    weapon::AimMain(now, want, t.weight, turnAxis, &angle)) {
-                    weapon::TurnAbout(turnAxis, angle, target.fingers);
-                    weapon::TurnAbout(turnAxis, angle, target.thumb);
                 }
             }
         }
@@ -9433,6 +10781,9 @@ void PinReinsToHands(uintptr_t joints, uint32_t count) {
     if (!g_reinsFollow.load(std::memory_order_relaxed) ||
         !g_reinAnchors.load(std::memory_order_relaxed) || HeroRiding() != 1) {
         return;
+    }
+    if (RopeMode() == rope::Mode::On) {
+        return;  // the rein's own bones follow the hands (ReinRope.h); the horse's 10 and 11 are not the rein
     }
     float fists[2][3]{}, weight[2]{};
     {
@@ -10198,7 +11549,7 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         wipeIn.pinch = xr::TriggerHeld(0);
         wipeIn.dt = dt;
         wipeIn.allowed = wipeConfig.on && held && bladeRead && !hold.hold() &&
-                         !(late.rein > 0.0f) && !HeroInFinisher() && !standoff::FreezeDraw() &&
+                         !(late.rein > 0.0f) && !HeroInFinisher() &&
                          !realhit::JinIsDead() && HeroRiding() == 0 && !xr::BowGripHeld() &&
                          !xr::GadgetHasGrip(0);
         if (bladeRead) {
@@ -10249,11 +11600,13 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         // A hand on the reins (late.rein) stays on them, as one on the hilt does.
         const float selfBuzz = StopAtSelf(
             0, joints, late.control,
-            std::fmax(std::fmax(std::fmax(hold.weight(), draw.leftShare), late.rein),
+            std::fmax(std::fmax(std::fmax(std::fmax(hold.weight(), draw.leftShare), late.rein),
+                                late.onTanto),
                       onBlade ? wiper.weight() : 0.0f),
             &target);
         const float buzz = TouchHand(
-            0, late.world, late.control >= 1.0f && !known && !onBlade && !(late.rein > 0.0f),
+            0, late.world, late.control >= 1.0f && !known && !onBlade && !(late.rein > 0.0f) &&
+                               !(late.onTanto > 0.0f),
             &target);
         // blade_wipe.txt: a light buzz while the hand slides on the blade, smoothed with the
         // rest, and a crisp tick when the wipe is done, not smoothed.
@@ -10428,9 +11781,15 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
     const int tantoSide = g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed);
     const bool katanaHolds = (draw.hold[1] || draw.state == State::Held) && !pulled[1];
     const bool tantoHolds = g_tantoGrip.load(std::memory_order_relaxed);
-    const bool leftBlade = (katanaHolds && katanaSide == 0) || (tantoHolds && tantoSide == 0);
+    // A second, fake grip on a weapon (TwoHand.h GripRoles) holds its handle too (left-hand
+    // mode, bout 230: "the right hand doesn't know how to grip when it's not the main hand"; it
+    // POINTED, as an empty hand on the grip button): it closes on the handle, as on the hilt.
+    const bool fake[2] = {FakeGripHand(0), FakeGripHand(1)};
+    const bool leftBlade = (katanaHolds && katanaSide == 0) || (tantoHolds && tantoSide == 0) ||
+                           fake[0];
     const bool holds[2] = {(draw.hold[0] && katanaSide == 1) || onHilt || onBlade || leftBlade,
-                           (katanaHolds && katanaSide == 1) || (tantoHolds && tantoSide == 1)};
+                           (katanaHolds && katanaSide == 1) || (tantoHolds && tantoSide == 1) ||
+                               fake[1]};
     // The right hand with an arrow (ArrowHand.h): free from the quiver to the nock, hooked on
     // the string from the nock to the loose. Its own blend of 0.1 s, a cross-fade between them.
     arrowhand::Pose arrowPose = arrowhand::Pose::None;
@@ -10452,7 +11811,11 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
                                              anchors && draw.hold[0] && !pulled[0],
                                              anchors && onBlade && !onHilt,
                                              arrowPose == arrowhand::Pose::Free,
-                                             arrowPose == arrowhand::Pose::Hooked};
+                                             arrowPose == arrowhand::Pose::Hooked,
+                                             // Round the tanto's sheath (bout 230: it never
+                                             // closed), in either hand.
+                                             anchors && g_sheathHeld.load(std::memory_order_relaxed),
+                                             anchors && g_sheathHeldRight.load(std::memory_order_relaxed)};
     float share[fingers::kGripCount];
     for (int g = 0; g < fingers::kGripCount; ++g) {
         share[g] = gripEase[g].Update(grips[g], dt) * control;
@@ -10502,13 +11865,19 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         const bool onReins = riding && xr::ReinHeld(side);
         // The grip alone closes the three last fingers, the index pointing and the thumb up;
         // the trigger too closes the whole fist.
+        // The charged punch (Charge.h): while it builds or waits, the triggers alone close them.
+        const bool chargeFist = handToHand && g_chargeFists.load(std::memory_order_relaxed);
         const bool fisting = (handToHand ? emptyHand[side] : noWeapons) && !onReins &&
-                             !xr::GadgetHasGrip(side) && xr::GripHeld(side);
+                             !xr::GadgetHasGrip(side) && (xr::GripHeld(side) || chargeFist);
         const bool pointing = fisting && !xr::TriggerHeld(side);
+        // A hand on the free reins closes round the rope (rope fist, bout 234: "the grab anchors
+        // need to be improved for the hands"): the whole fist, the thumb over it.
+        const bool reinFist = onReins && RopeFist();
         g_fistClosed[side].store(handToHand && fisting && !pointing, std::memory_order_relaxed);
         g_handFree[side].store(emptyHand[side], std::memory_order_relaxed);
+        g_handWeapon[side].store(known && (holds[side] || pulled[side]), std::memory_order_relaxed);
         g_fistAt.store(GetTickCount64(), std::memory_order_relaxed);
-        const float fist = fistEase[side].Update(fisting, dt) * control;
+        const float fist = fistEase[side].Update(fisting || reinFist, dt) * control;
         const bool empty = known && !holds[side] && !onReins && !xr::LeftTriggerHeld();
         g_handEmpty[side].store(emptyEase[side].Update(empty, dt), std::memory_order_relaxed);
         // With anchors, the open hand stays under the grip, and they blend.
@@ -10517,13 +11886,17 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         const int now = side == 1 ? (grips[fingers::kRightDraw]    ? 6
                                      : grips[fingers::kRightArrow] ? 5
                                      : grips[fingers::kRightHilt]  ? 2
+                                     : grips[fingers::kRightSheath] ? 9
                                      : fisting                     ? (pointing ? 8 : 7)
+                                     : reinFist                    ? 10
                                      : open                        ? 1
                                                                    : 0)
                         : grips[fingers::kLeftHilt]     ? 2
                         : grips[fingers::kLeftScabbard] ? 3
                         : grips[fingers::kLeftBlade]    ? 4
+                        : grips[fingers::kLeftSheath]   ? 9
                         : fisting                       ? (pointing ? 8 : 7)
+                        : reinFist                      ? 10
                                                         : (open ? 1 : 0);
         if (logged[side] != now) {
             static const char* const kPoses[] = {
@@ -10536,7 +11909,9 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
                 "HOOKS the string (the index and middle fingers round the nock)",
                 "CLOSES into a fist (grip and trigger, no weapon in the hand; hand_to_hand.txt: "
                 "each hand on its own, else neither may hold one)",
-                "POINTS (the grip alone: the index out, the thumb up, the rest closed)"};
+                "POINTS (the grip alone: the index out, the thumb up, the rest closed)",
+                "CLOSES on the tanto's sheath",
+                "CLOSES round the rein (rope fist)"};
             logged[side] = now;
             Log("fingers: the %s hand %s (arms %.0f%% the player's)",
                 side == 0 ? "left" : "right", kPoses[now], control * 100.0f);
@@ -10552,9 +11927,19 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         for (int g = 0; g < fingers::kGripCount; ++g) {
             wanted = wanted || (fingers::kGripPoses[g].side == side && share[g] > 0.0f);
         }
+        // Both hands on the tanto's short handle (TwoHand.h Interlocks, bout 230): the real
+        // hand's fingers on the sine phase, the second's on the cosine (FingerPose.h).
+        const float lock = g_interlock.load(std::memory_order_relaxed);
+        const int lockReal = g_interlockReal.load(std::memory_order_relaxed);
+        float interlock[fingers::kFingers] = {};
+        const bool locks = holds[side] && lock > 0.0f && lockReal >= 0;
+        for (int f = 0; f < fingers::kFingers; ++f) {
+            interlock[f] = locks ? fingers::InterlockBend(side != lockReal, f) * std::fmin(1.0f, lock) : 0.0f;
+        }
         if (!wanted ||
             !ReadFloats(joints + hand * 0x40, m.data() + hand * 16, kEach * 16) ||
-            !fingers::PoseHand(m.data(), side, amount, share, thumb, fist, pointing)) {
+            !fingers::PoseHand(m.data(), side, amount, share, thumb, fist, pointing,
+                               locks ? interlock : nullptr)) {
             continue;
         }
         for (const auto& chain : fingers::kChain) {
@@ -10969,6 +12354,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     }
     if (!IsHeroOutput(output)) {
         deathprobe::OnPoseJob(job, joints, output);  // death_probe.txt: a traced corpse's job
+        ragdoll::OnPoseJob(job, joints, output);     // ragdoll.txt: a ragdoll's corpse (B3)
         ReinAttachJob(job, joints);  // rein_attach_probe.txt
         ReinRopeJob(job, joints);    // rein_rope_probe.txt: the rein's own skeleton
         WatchBowJob(job, joints);  // vr_bow.txt: the bow's own skeleton, while it is out
@@ -11084,6 +12470,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
             buttons.stored = !out;
             buttons.tanto = g_tantoOut.load(std::memory_order_relaxed) ||
                             g_tantoOutLeft.load(std::memory_order_relaxed);
+            buttons.pinch = g_tantoPinch.load(std::memory_order_relaxed);
             xr::SetSword(buttons);
         }
     }
@@ -11159,6 +12546,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     ShowBlade(job, bladeHeld ? unpushed : nullptr);
     PoseTanto(job, joints, count, frame.turn, late.recoil,
               bladeHeld);  // tanto.txt: after ShowBlade, its blade instead (or the second)
+    PoseForeign(job, bladeHeld);  // enemy_weapons.txt take: an enemy's weapon in a hand (E3)
     if (tantoOut && !bladeHeld) {
         // Its push as the katana's: on the joint it hangs on while out (only when it is that
         // joint's own place, tanto.txt `attach`), round the hand on its handle.
@@ -11554,26 +12942,18 @@ void PlaceEyeAnchor(eyeanchor::Resolver& resolver, eyeanchor::CrouchGate& crouch
     if (g_climbing.load(std::memory_order_relaxed) && riding == 0) {
         list[count++] = Proposal::Make(Mode::Climbing, offset);
     }
-    // Settled in a standoff (Standoff.h Settled, bout 227): no more corrections, so the
-    // anchor is held (its spring at kStandoffHold) and the auto-centre stays off below.
-    const bool standoffSettled = standoff::Settled();
-    if (standoff::Running()) {
-        Proposal held = Proposal::Make(Mode::Standoff, offset);
-        if (standoffSettled) {
-            constexpr float kStandoffHold = 30.0f;  // s: as good as still
-            held.horizontal = kStandoffHold;
-            held.vertical = kStandoffHold;
-        }
-        list[count++] = held;
-    }
     if (inMove && g_moveView.load(std::memory_order_relaxed)) {
-        list[count++] = Proposal::Make(Mode::Move, offset);
+        Proposal move = Proposal::Make(Mode::Move, offset);
+        if (seamless::ArrivalPlaying()) {
+            // The seamless arrival's get-up (SeamlessBoot.h): his head goes from the ground to
+            // standing; the view follows it on a softer spring, so the rise is eased in VR.
+            move.horizontal = seamless::kArrivalViewTime;
+            move.vertical = seamless::kArrivalViewTime;
+        }
+        list[count++] = move;
     }
     eyeanchor::Result result =
         resolver.Update(list, count, liveRoot, dt, eye, g_rideTime.load(std::memory_order_relaxed));
-    if (standoffSettled && result.winner == Mode::Standoff) {
-        result.centre = false;  // settled: no auto-centre (the summary's count says so too)
-    }
     g_anchorCentre.store(!result.valid || result.centre, std::memory_order_relaxed);
     if (riding == 1 && result.valid) {
         const float moved = std::fabs(eye[2] - result.target[2]);
@@ -14852,7 +16232,9 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         // dual_wield.txt: the katana's hand plays NativeDraw's 1 (the left one with the katana
         // in it), and a blade in the left hand keeps it busy too.
         const bool katanaLeft = g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed) == 0;
+        // A toss coming to this hand: its press is the catch's (ForcePull.h CatchTakesPress).
         reach.busy[side] = draw.hold[katanaLeft ? 1 - side : side] ||
+                           g_katanaCatchable[side].load(std::memory_order_relaxed) ||
                            (katanaLeft && side == 0 && draw.state == nativedraw::State::Held) ||
                            (side == 1 && (g_tantoOut.load(std::memory_order_relaxed) ||
                                           g_tantoClaim.load(std::memory_order_relaxed) ||
@@ -16984,7 +18366,7 @@ bool PoseCutscene(SafetyHookContext& ctx, uintptr_t view, uint32_t site, uint64_
         std::memcpy(t_povPose, centre, sizeof(t_povPose));
     }
     if (rendered.pair == 0 || rendered.eye == 0) {
-        FoliageLatch();  // FoliageLayers.h, as in play
+        FoliageLatch(centre);  // FoliageLayers.h, as in play
     }
     if (rendered.pair != 0) {
         FoliageEye(rendered.pair, &t_povPose[12], &centre[12]);
@@ -17044,6 +18426,12 @@ void OnSetPose(SafetyHookContext& ctx) {
     // occupation_dump.txt, crunch_occupy.txt (dev): read and request on the game's thread.
     occupation::NoteImage(kind == CameraKind::Player,
                           kind == CameraKind::Scripted && site == kMenuReturn);
+    // fortress.txt (dev, Big Crunch): the fortresses near Jin, their garrisons and the
+    // counter-attack (Fortress.h), on the game's thread.
+    fortress::NoteImage(kind == CameraKind::Player,
+                        kind == CameraKind::Scripted && site == kMenuReturn);
+    // challenge.txt: a challenge's alert (the encounters' alarm), on the game's thread.
+    challenge::GameThreadStep();
     // systemic_dump.txt (dev, Big Crunch 0.2): the read-only dumps, on the game's thread.
     systemicdump::NoteImage(kind == CameraKind::Player,
                             kind == CameraKind::Scripted && site == kMenuReturn);
@@ -17082,6 +18470,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         return;
     }
 
+    groundray::Heartbeat();  // RayWatch.h: why the rays find nothing (bout 234)
     if (groundray::Waiting()) {
         // [[Jin + 0x328] + 0x40] is what the game's own ground check for him ignores.
         uintptr_t pawn = 0;
@@ -17278,10 +18667,6 @@ void OnSetPose(SafetyHookContext& ctx) {
             if (const float snap = xr::TakeSnapTurn(); snap != 0.0f) {
                 facing = viewHeading.Turn(snap);
             }
-            // A standoff's walk-up turns the view to its opponent (Standoff.h TakeViewTurn).
-            if (const float turn = standoff::TakeViewTurn(); turn != 0.0f) {
-                facing = viewHeading.Turn(turn);
-            }
             // Jin was moved toward the player, and the camera hangs on him. The room's
             // centre moves as far, so the view stays where it is.
             const roommove::State moved = roommove::Read();
@@ -17366,6 +18751,9 @@ void OnSetPose(SafetyHookContext& ctx) {
         TouchSwordWorld<kTantoSlot>(bodyHero ? view : 0, centre, now);  // the weapon system
         uintptr_t jin = 0, ignore = 0;
         const bool jinKnown = ReadJin(bodyHero ? view : 0, &jin, &ignore);
+        // seamless_boot.txt "arrival" (S2): the game's get-up started on Jin in the black, and
+        // followed while it plays (SeamlessBoot.h).
+        seamless::GameTick(jinKnown ? jin : 0, HeroRiding() == 0 && !HeroAirborne());
         DashGround(jinKnown ? ignore : 0);
         hitlog::Sample(jinKnown ? jin : 0);
         hitlog::WatchTags();
@@ -17386,6 +18774,12 @@ void OnSetPose(SafetyHookContext& ctx) {
         dismember::Step(GetTickCount64());
         // death_probe.txt: enemies dying near Jin, traced (DeathProbeGame.h).
         deathprobe::Step(jinKnown ? jin : 0);
+        // ragdoll.txt: deaths near Jin get the ragdoll (RagdollGame.h).
+        ragdoll::Step(jinKnown ? jin : 0, ignore);
+        // enemy_weapons.txt: dead enemies' weapons followed (EnemyWeaponProbeGame.h).
+        enemyweapons::Step(jinKnown ? jin : 0);
+        // enemy_weapons.txt `take`: a taken enemy weapon's game calls (ForeignWeaponGame.h).
+        foreignweapon::Step(jinKnown ? jin : 0);
         blockhit::LogSparks();
         FollowSteps(bodyHero, lean, centre, head, facing - origin.yaw, now, roomSeen);
         const float gaze = nativespine::GazeHeading(centre);
@@ -17435,7 +18829,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         }
         // Foliage (FoliageLayers.h): the layers' scales once per pair, and where each eye is.
         if (rendered.pair == 0 || rendered.eye == 0) {
-            FoliageLatch();
+            FoliageLatch(centre);
         }
         if (rendered.pair != 0) {
             FoliageEye(rendered.pair, &t_pose[12], &centre[12]);
@@ -17896,6 +19290,9 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
     // the grass's far end ("scaled by LODAdjust so that it can match the distance at which
     // grass is drawn"). The blend writes the set afresh each time, so once per blend.
     FoliageBlend(set);
+    // sunshine.txt (Sunshine.h): the world's clock held in daytime and the weather asked Clear,
+    // before Mushin's storm and night (they still win while the focus lasts).
+    sunshine::Tick();
     // Mushin's gust (mushin_wind.txt, MushinWind.h): the world's wind, while one runs.
     mushin::ApplyWind(set);
     // Mushin's storm (mushin.txt's storm and bolts words, MushinStorm.h): the sky, the flashes.
@@ -19550,12 +20947,14 @@ void PollSwordButtons(const wchar_t* name, const char* where, const horsesword::
 
 // foliage.txt's probe (FoliageLayers.h, docs/FOLIAGE-LOD.md): what the view's LOD rules are in
 // the headset, and where each grass range ends, with and without the layers. When anything moved
-// by more than 2%, at most every 5 s, and once a minute anyway.
+// by more than 2%, at most every 5 s, and once a minute anyway; and at once at an L3 mark while
+// riding (FoliageMark), with the ramps and the view's pace, so a pop can be matched to them.
 void FoliageProbe() {
     static uint64_t lastLog = 0;
     static float last[6] = {};
     const uint64_t tick = GetTickCount64();
-    if (tick - lastLog < 5000) {
+    const bool mark = g_foliageMarkWanted.exchange(false, std::memory_order_relaxed);
+    if (!mark && tick - lastLog < 5000) {
         return;
     }
     const uintptr_t view = g_lockedView.load(std::memory_order_relaxed);
@@ -19569,7 +20968,7 @@ void FoliageProbe() {
     const foliage::Latched l = FoliageLatched();
     const foliage::Distances d = foliage::Measure(s, tanV, l);
     const float now[6] = {tanV, s, lodAdjust, l.grass, l.flowers, l.farScale * 10.0f + l.bushes};
-    bool moved = tick - lastLog >= 60000;
+    bool moved = mark || tick - lastLog >= 60000;
     for (int i = 0; i < 6; ++i) {
         if (!(std::fabs(now[i] - last[i]) <= 0.02f * std::fabs(last[i]))) moved = true;
     }
@@ -19596,6 +20995,28 @@ void FoliageProbe() {
         calls ? static_cast<double>(tiles) / static_cast<double>(calls) : 0.0,
         static_cast<unsigned long long>(g_foliageCentred.load(std::memory_order_relaxed)),
         static_cast<unsigned long long>(g_foliageUncentred.load(std::memory_order_relaxed)));
+    // The view's pace (FoliageLayers.h MaskClock) and any ramp still moving.
+    float turn = 0.0f, pace = 1.0f;
+    unsigned long long cuts = 0;
+    char moving[160] = "";
+    {
+        std::lock_guard lock(g_foliageMutex);
+        const double clock = g_foliageClock.value();
+        turn = g_foliageClock.turn();
+        pace = g_foliageClock.TakePace();
+        cuts = static_cast<unsigned long long>(g_foliageClock.cuts());
+        int at = 0;
+        for (int i = 0; i < foliage::kLayerCount && at >= 0 && at < 120; ++i) {
+            const foliage::Ramp& r = g_foliageRamps[i];
+            if (r.Moving(clock)) {
+                at += std::snprintf(moving + at, sizeof(moving) - at, " %s %.2f->%.2f",
+                                    foliage::LayerName(i), r.from(), r.to());
+            }
+        }
+    }
+    Log("foliage: pace%s: the view turns %.0f deg/s; the ramps' clock ran at %.2f of real time "
+        "since the last probe; %llu cuts; moving:%s",
+        mark ? " (at an L3 mark while riding)" : "", turn, pace, cuts, moving[0] ? moving : " none");
 }
 
 void ControlThread() {
@@ -19725,8 +21146,15 @@ void ControlThread() {
         // `battle` (else steady_render.txt's grass cap), and the cap is lifted only after
         // foliage::kBattleHold s without one.
         static foliage::BattleHold foliageHold;
-        const double foliageNow = FoliageNow();
-        const bool foliageBig = foliageHold.Update(steadyBig, foliageNow);
+        const bool foliageBig = foliageHold.Update(steadyBig, FoliageNow());
+        // The ramps run on the masked clock (FoliageLayers.h MaskClock): a change goes at its
+        // blend's pace while the head turns, `still` s while the view holds still, at once at a
+        // cut.
+        double foliageNow = 0.0;
+        {
+            std::lock_guard lock(g_foliageMutex);
+            foliageNow = g_foliageClock.value();
+        }
         float foliageBlend = foliage::kDefaultBlend;
         {
             float detail = NAN;
@@ -19750,19 +21178,25 @@ void ControlThread() {
             }
             const foliage::Settings settings = foliage::Parse(text, have);
             foliageBlend = settings.blend;
+            g_foliageBlendSeconds.store(settings.blend, std::memory_order_relaxed);
+            g_foliageStill.store(settings.off ? 0.0f : settings.still, std::memory_order_relaxed);
             const float cap = std::isnan(settings.battle) ? steadyCaps.grass : settings.battle;
             const foliage::Targets targets = foliage::Cap(
                 foliage::Resolve(settings, detail, 1.0f), foliageBig, cap, foliage::kMost[foliage::kShadows]);
+            g_foliageEdge.store(targets.edge, std::memory_order_relaxed);
             static std::string lastText = "?";
             static bool lastHave = false;
             if (text != lastText || have != lastHave) {
                 lastText = text;
                 lastHave = have;
-                Log("foliage: %s; grass %.2f, flowers %.2f, far %.2f, bushes %.2f, blend %.1f s, "
-                    "battle cap %.2f, align %s, centre %s (hooks %d, shader factor %s)",
+                Log("foliage: %s; grass %.2f, flowers %.2f, far %.2f, bushes %.2f, blend %.1f s "
+                    "(%.0f s with the view still), edge %.2f, battle cap %.2f, align %s, centre %s "
+                    "(hooks %d, shader factor %s)",
                     !have ? "no foliage.txt (the defaults)" : settings.off ? "foliage.txt says off" : "foliage.txt",
                     targets.scale[foliage::kGrass], targets.scale[foliage::kFlowers],
-                    targets.scale[foliage::kFar], targets.scale[foliage::kBushes], settings.blend, cap,
+                    targets.scale[foliage::kFar], targets.scale[foliage::kBushes], settings.blend,
+                    settings.off ? settings.blend : std::fmax(settings.blend, settings.still),
+                    targets.edge, cap,
                     targets.align ? "on" : "off", targets.centre ? "on" : "off",
                     g_grassTileHook && g_grassDrawHook ? 1 : 0,
                     g_foliageShaderK.load() ? "as known" : "NOT as known: no align");
@@ -19776,8 +21210,9 @@ void ControlThread() {
                     started = g_foliageRamps[l].Retarget(targets.scale[l], foliageNow, foliageBlend);
                 }
                 if (started) {
-                    Log("foliage: layer %s scale %.2f -> %.2f over %.1f s%s", foliage::LayerName(l), from,
-                        targets.scale[l], foliageBlend, foliageBig ? " (a big battle)" : "");
+                    Log("foliage: layer %s scale %.2f -> %.2f over %.1f s of the view's pace%s",
+                        foliage::LayerName(l), from, targets.scale[l], foliageBlend,
+                        foliageBig ? " (a big battle)" : "");
                 }
                 if (started && l == foliage::kGrass) {
                     Log("grass: scale %.2f -> %.2f (hooks %d), and %llu tile and %llu draw calls "
@@ -19792,7 +21227,7 @@ void ControlThread() {
             g_foliageCentre.store(targets.centre, std::memory_order_relaxed);
             // No pose for a while (menus, the map): the control thread moves the ramps on.
             if (GetTickCount64() - g_foliageLatchTick.load(std::memory_order_relaxed) > 250) {
-                FoliageLatch();
+                FoliageLatch(nullptr);
             }
             FoliageProbe();
         }
@@ -19968,8 +21403,8 @@ void ControlThread() {
                     scale = ramp.Value(foliageNow);
                 }
                 if (started) {
-                    Log("foliage: layer shadows scale %.2f -> %.2f over %.1f s%s", from, target,
-                        foliageBlend, foliageBig ? " (a big battle)" : "");
+                    Log("foliage: layer shadows scale %.2f -> %.2f over %.1f s of the view's pace%s",
+                        from, target, foliageBlend, foliageBig ? " (a big battle)" : "");
                 }
             }
             float now = 0.0f;
@@ -20043,11 +21478,13 @@ void ControlThread() {
                 g_sneakSaid = true;
             }
             sneak::SetNotice(settings.notice);
+            sneak::SetRunCrouch(settings.runCrouch);
             if (changed) {
                 Log("sneak: keep=%d body=%d body_drop=%.0f cm notice=%.2f (the rate the enemies' "
-                    "awareness of Jin fills, times notice while he is crouched)",
+                    "awareness of Jin fills, times notice while he is crouched) run_crouch=%d "
+                    "(a crouch tap at a run ends the run first)",
                     settings.keep ? 1 : 0, settings.body ? 1 : 0, settings.bodyDrop,
-                    settings.notice);
+                    settings.notice, settings.runCrouch ? 1 : 0);
             }
         }
         // lean_body.txt: the spine lean's limit, fade and ease, and the eye's guard
@@ -20218,6 +21655,8 @@ void ControlThread() {
         PollReinAttachProbe();
         // rein_rope_probe.txt: the rein's own 13-joint skeleton (ReinRopeProbe.h).
         PollReinRopeProbe();
+        // reins.txt's rope lines: the rein's own bones follow the hands (ReinRope.h).
+        PollReinRope();
         // open_hand.txt opens his empty hands.
         const bool openHand = GetFileAttributesW((g_dir + L"open_hand.txt").c_str()) !=
                               INVALID_FILE_ATTRIBUTES;
@@ -20306,6 +21745,23 @@ void ControlThread() {
                 deathprobe::SetAnimsFile(exists, text);
             } else {
                 deathprobe::SetFile(exists, text);
+            }
+        }
+        // ragdoll.txt (off without it; probe or on) and enemy_weapons.txt (off without it).
+        for (const bool weapons : {false, true}) {
+            std::ifstream file(g_dir + (weapons ? L"enemy_weapons.txt" : L"ragdoll.txt"));
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            if (weapons) {
+                enemyweapons::SetFile(exists, text);
+            } else {
+                ragdoll::SetFile(exists, text);
             }
         }
         // blood.txt: on without it (x2.5, only with the game's Blood option on), `off` or
@@ -20531,18 +21987,53 @@ void ControlThread() {
             if (!said || was.on != next.on || was.punch != next.punch || was.guard != next.guard ||
                 was.always != next.always || was.damage != next.damage || was.jab != next.jab ||
                 was.light != next.light || was.firm != next.firm || was.hard != next.hard ||
-                was.reach != next.reach || was.soft != next.soft || was.perfect != next.perfect) {
+                was.reach != next.reach || was.soft != next.soft || was.perfect != next.perfect ||
+                was.stagger != next.stagger || was.staggerFrom != next.staggerFrom ||
+                was.wear != next.wear) {
                 Log("hand-to-hand: %s: punches %s (%.2f of the katana's hit, from %.0f cm/s, firm "
-                    "%.0f, hard %.0f, a jab x%.2f), arm guards %s (%.0f cm, a soft parry %.0f "
-                    "cm/s, perfect %.0f, %s)",
+                    "%.0f, hard %.0f, a jab x%.2f; a stagger %s%.0f cm/s, one a person each %llu "
+                    "ms; guard wear %.2f of it a firm punch), arm guards %s (%.0f cm, a soft parry "
+                    "%.0f cm/s, perfect %.0f, %s)",
                     next.on ? "ON (hand_to_hand.txt)" : "off (no hand_to_hand.txt)",
                     unarmed::Punches(next) ? "ON" : "off", next.damage, next.light, next.firm,
-                    next.hard, next.jab, unarmed::Guards(next) ? "ON" : "off", next.reach,
+                    next.hard, next.jab, next.stagger ? "from " : "OFF (nostagger), was from ",
+                    next.staggerFrom, static_cast<unsigned long long>(unarmed::kStaggerQuietMs),
+                    next.wear, unarmed::Guards(next) ? "ON" : "off", next.reach,
                     next.soft, next.perfect, next.always ? "anywhere" : "in front of him");
                 said = true;
             }
             g_handToHand = next;
             g_handToHandOn.store(next.on, std::memory_order_relaxed);
+        }
+        // parry_kick.txt (ParryKick.h): a perfect arm parry, then an arm swing, kicks the
+        // parried attacker. OFF without the file; `probe` logs only. Needs hand_to_hand.txt.
+        {
+            std::ifstream file(g_dir + L"parry_kick.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            const parrykick::Settings next = parrykick::Parse(exists, text);
+            static parrykick::Settings was;
+            static bool said = false;
+            if (!said || next != was) {
+                Log("parry kick: %s (parry_kick.txt)%s: a swing of %.0f cm/s %u to %u ms after a "
+                    "perfect arm parry, within %.0f deg, %.1f m; %.2fx the hardest punch; launch "
+                    "%.1f m in %.2f s (an elite half, a boss none)%s%llX",
+                    parrykick::ModeName(next.mode),
+                    next.mode == parrykick::Mode::Probe && next.ask ? ", and ASKS the game's kick"
+                                                                    : "",
+                    next.swing, next.afterMs, next.windowMs, next.cone, next.reach / 100.0f,
+                    next.damage, next.launch / 100.0f, next.launchTime, "; the key ",
+                    static_cast<unsigned long long>(next.key));
+                said = true;
+                was = next;
+            }
+            realhit::SetParryKick(next);
         }
         // tanto.txt: the tanto by hand and its assassinations (Tanto.h, docs/TANTO.md). Its
         // words ("reach 12", "neck 20", "damage 0.5", ...) may be on any line.
@@ -20575,13 +22066,15 @@ void ControlThread() {
                 if (!dualSaid || was.on != d.on || was.gripChoice != d.gripChoice ||
                     was.left != d.left || was.toss != d.toss || was.gripAxis != d.gripAxis ||
                     was.pass != d.pass || was.catchReach != d.catchReach ||
-                    was.catchTime != d.catchTime) {
+                    was.catchTime != d.catchTime || was.leftRoll != d.leftRoll ||
+                    was.flipSpin != d.flipSpin) {
                     char text[320];
                     dualwield::Describe(d, text, sizeof(text));
                     Log("dual: dual_wield.txt %s", text);
                     dualSaid = true;
                 }
                 g_dualConfig = d;
+                dualwield::g_leftRoll.store(d.on ? d.leftRoll : 0.0f, std::memory_order_relaxed);
             }
             {
                 // grab_prefer.txt: the grabs' weights (GrabChoice.h), a development knob.
@@ -20689,10 +22182,11 @@ void ControlThread() {
                                                               : "off");
             }
         }
-        // standoffs.txt: standoffs in VR (Standoff.h). Its words ("phases 2 3", "screen",
-        // "any") may be on any line, so the whole small file is read.
+        // challenge.txt: the challenge (ChallengeGame.h, docs/CHALLENGE.md), which replaced the
+        // scripted standoff (standoffs.txt, retired 2026-12-08: no longer read). Its words may be
+        // on any line, so the whole small file is read.
         {
-            std::ifstream file(g_dir + L"standoffs.txt");
+            std::ifstream file(g_dir + L"challenge.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -20701,7 +22195,15 @@ void ControlThread() {
                     text.resize(4096);
                 }
             }
-            standoff::SetVr(exists, text);
+            challenge::SetSettings(exists, text);
+            // standoffs.txt is retired: said once if it is there, and never read.
+            static bool retiredSaid = false;
+            if (!retiredSaid && GetFileAttributesW((g_dir + L"standoffs.txt").c_str()) !=
+                                    INVALID_FILE_ATTRIBUTES) {
+                retiredSaid = true;
+                Log("challenge: standoffs.txt is retired and ignored (2026-12-08: no scripted "
+                    "standoff; challenge.txt starts the challenge)");
+            }
         }
         // mushin.txt: Mushin, the focus (MushinGame.h, docs/MUSHIN.md); its words on any line.
         {
@@ -20716,6 +22218,21 @@ void ControlThread() {
             }
             mushin::SetSettings(exists, text);
             mushin::SetStormSettings(exists, text);  // its "storm" and "bolts" words
+        }
+        // sunshine.txt: the Eternal Sunshine switch (Sunshine.h): on while it is there, the world's
+        // clock held at 12:00 and the weather Clear; its words ("hour 12", "weather clear",
+        // "off", "probe") on any line.
+        {
+            std::ifstream file(g_dir + L"sunshine.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            sunshine::SetSettings(exists, text);
         }
         // mushin_wind.txt: the focus's gust of the game's wind and the breath (MushinWind.h);
         // on without it, "off" or its words on any line.
@@ -20762,6 +22279,20 @@ void ControlThread() {
                 }
             }
             kagekubi::SetSettings(exists, text);
+        }
+        // ghost_host.txt: the Ghost Host spell (GhostHost.h, cast by a hand sign,
+        // hand_signs.txt). On with no file; "off", "dry" (P2), "resolve probe" (P3).
+        {
+            std::ifstream file(g_dir + L"ghost_host.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            realhit::SetGhostHost(exists, text);
         }
         // iai.txt: the Iai Flash, a fast draw across the draw line is a cut (IaiGame.h,
         // docs/IAI-FLASH.md). A development switch: on with no file, "off" in it turns it off.
@@ -20811,16 +22342,16 @@ void ControlThread() {
         // a continue or a load past it never sees that, so Mushin is open from the start.
         {
             static bool locked = false, unlockedForGood = false;
-            if (!unlockedForGood && standoff::EverStarted()) {
+            if (!unlockedForGood && challenge::EverStarted()) {
                 unlockedForGood = true;
                 if (locked) {
                     locked = false;
-                    Log("Mushin: UNLOCKED by the first standoff");
+                    Log("Mushin: UNLOCKED by the first challenge");
                 }
             }
             if (!unlockedForGood && !locked && enemies::HordeBigBattle()) {
                 locked = true;
-                Log("Mushin: locked (a new game: the intro battle) until Jin's first standoff");
+                Log("Mushin: locked (a new game: the intro battle) until Jin's first challenge");
             }
             // The owner, bout 208: Mushin must be there to rely on; the new-game lock is off.
             mushin::SetUnlocked(true);
@@ -20933,6 +22464,17 @@ void ControlThread() {
                 text.assign(std::istreambuf_iterator<char>(file), {});
             }
             realhit::SetDodgeCounter(dodgecounter::Parse(text));
+        }
+        // tanto_impale.txt: after a tanto perfect parry, a real swing at an enemy within reach
+        // asks the dive (TantoImpale.h); "probe" logs only; off without it.
+        {
+            std::ifstream file(g_dir + L"tanto_impale.txt");
+            std::string text;
+            const bool exists = static_cast<bool>(file);
+            if (file) {
+                text.assign(std::istreambuf_iterator<char>(file), {});
+            }
+            realhit::SetTantoImpale(tantoimpale::Parse(exists, text));
         }
         // recoil.txt: "<strength> <return seconds>" (1 and 0.3 without them). Blocks and
         // parries push the blade and the hand by the weapon, its speed and the guard.
@@ -21231,6 +22773,19 @@ void ControlThread() {
             }
             infiniteresolve::SetFile(exists, text);
             infiniteresolve::TopUp(g_mainImageBase);
+        }
+        // no_glints.txt and attack_tell.txt, both on without their files (`off` in one turns
+        // it off): the weapons' windups (the red and blue glints) are refused, and an attack
+        // aimed at Jin buzzes both hands instead (NoGlints.h).
+        {
+            std::string glints, tell;
+            std::ifstream glintsFile(g_dir + L"no_glints.txt");
+            const bool glintsExists = static_cast<bool>(glintsFile);
+            if (glintsExists) std::getline(glintsFile, glints, '\0');
+            std::ifstream tellFile(g_dir + L"attack_tell.txt");
+            const bool tellExists = static_cast<bool>(tellFile);
+            if (tellExists) std::getline(tellFile, tell, '\0');
+            noglints::SetFiles(glintsExists, glints, tellExists, tell);
         }
         // arrow_deflect.txt: "<radius cm> <lead s> <perfect lead s> <swat cm/s> <perfect
         // cm/s>", each optional. The blade swatting at an arrow presses LB just before it
@@ -21927,6 +23482,8 @@ void ControlThread() {
         mainmenu::ReadSwitch(g_dir);   // main_menu.txt: the title menu cut down (dev)
         // occupation_dump.txt, crunch_occupy.txt: the Big Crunch's occupation (dev, Occupation.h)
         occupation::ReadSwitch(g_dir);
+        // fortress.txt: the fortress loop's first slice (dev, Fortress.h, docs/FORTRESS.md)
+        fortress::ReadSwitch(g_dir);
         // systemic_dump.txt, jin_buffs.txt: Big Crunch 0.2's probe and Jin's buffs (dev)
         systemicdump::ReadSwitch(g_dir);
         jinbuffs::ReadSwitch(g_dir);
@@ -22140,6 +23697,8 @@ void Start(const std::wstring& moduleDir) {
     }
     // Optional (infinite_resolve.txt): the game's Resolve setter (InfiniteResolveGame.h).
     infiniteresolve::Install(reinterpret_cast<uintptr_t>(base));
+    // The glints (no_glints.txt) and their haptic tell (attack_tell.txt), NoGlintsGame.h.
+    noglints::Install(reinterpret_cast<uintptr_t>(base));
     // Jin's gadget counts (torso_gadgets.txt): found now, so the log says it at the start.
     CountPath();
     // Kage-Kubi's smoke bomb made at a point (SmokeAtPointGame.h): found now, logged.
@@ -22167,7 +23726,12 @@ void Start(const std::wstring& moduleDir) {
     mushin::InstallLayers(reinterpret_cast<uintptr_t>(base));
     // Optional (MoveSolve.h): Jin's moves on his own clock in the move solve, and its probe.
     movesolve::Install(reinterpret_cast<uintptr_t>(base));
+    // Optional (MushinLoco.h): Jin's whole walk/run on his own clock in Mushin's focus
+    // (mushin.txt "locomotion native"); every site checked by its bytes.
+    mushinloco::Install(reinterpret_cast<uintptr_t>(base));
     mushin::InstallStorm(reinterpret_cast<uintptr_t>(base));
+    // Optional (Sunshine.h): sunshine.txt's clock, sun and weather, each checked by its bytes.
+    sunshine::Install(reinterpret_cast<uintptr_t>(base));
     // Optional (SyncStereo.h): native stereo's probe and second render, only with a word in
     // native_stereo.txt at start; every place checked by its bytes first.
     syncstereo::Install(reinterpret_cast<uintptr_t>(base), g_dir);
@@ -22215,6 +23779,12 @@ void Start(const std::wstring& moduleDir) {
     dismember::Install(reinterpret_cast<uintptr_t>(base));
     // death_probe.txt / death_anims.txt: DROP_GADGET's log-only hook (DeathProbeGame.h).
     deathprobe::Install(reinterpret_cast<uintptr_t>(base), g_dir);
+    // hand_interact.txt: the game's interact notifier, followed (HandInteractGame.h).
+    handinteract::Install(reinterpret_cast<uintptr_t>(base));
+    // ragdoll.txt and enemy_weapons.txt (RagdollGame.h, EnemyWeaponProbeGame.h).
+    ragdoll::Install(reinterpret_cast<uintptr_t>(base));
+    enemyweapons::Install(reinterpret_cast<uintptr_t>(base));
+    foreignweapon::Install(reinterpret_cast<uintptr_t>(base));  // its `take` (E3)
     // blood.txt: more blood, through the game's blood scale's readers (BloodGame.h).
     blood::Install(reinterpret_cast<uintptr_t>(base));
     // gash.txt: the game's ADD_BLOOD_AT_FIXED_POS for spots along a cut (GashGame.h).
@@ -22240,6 +23810,7 @@ void Start(const std::wstring& moduleDir) {
                           INVALID_FILE_ATTRIBUTES);
     attackers::Install(reinterpret_cast<uintptr_t>(base));
     enemies::Install(reinterpret_cast<uintptr_t>(base));
+    ghostclones::Install(reinterpret_cast<uintptr_t>(base));
     // The enemies' noticing while Jin is crouched (sneak.txt notice, docs/SNEAK.md).
     sneak::InstallNotice(reinterpret_cast<uintptr_t>(base));
 
@@ -22298,6 +23869,10 @@ void Stop() {
     roommove::Remove();
     realhit::Remove();
     deathprobe::Remove();
+    handinteract::Remove();
+    ragdoll::Remove();
+    foreignweapon::Remove();
+    enemyweapons::Remove();
     enemydodge::Remove();
     enemydefend::Remove();
     enemyreaction::Remove();
@@ -22311,6 +23886,7 @@ void Stop() {
     enemies::Remove();
     sneak::RemoveNotice();
     infiniteresolve::Remove();
+    noglints::Remove();
     jinbuffs::Remove();
     systemicdump::Remove();
     combatfxprobe::Remove();
@@ -22334,6 +23910,13 @@ bool TopUpGadget(int item) {
         torsogadgets::Noun(static_cast<torsogadgets::Item>(item)),
         ok ? "set to 1, so RB can throw it" : "could NOT be set");
     return ok;
+}
+
+bool WeaponInHand() {
+    const uint64_t at = g_fistAt.load(std::memory_order_relaxed);
+    if (at == 0 || GetTickCount64() - at > 300) return false;  // not known: no weapon seen
+    return g_handWeapon[0].load(std::memory_order_relaxed) ||
+           g_handWeapon[1].load(std::memory_order_relaxed);
 }
 
 int SmokeBombCount() {
@@ -22440,6 +24023,8 @@ bool TakeGadgetFallback(GadgetRelease* out) {
     --g_fallbackCount;
     return true;
 }
+
+void FoliageMark() { g_foliageMarkWanted.store(true, std::memory_order_relaxed); }
 
 int RenderedEye() {
     return g_cameraEye.load(std::memory_order_relaxed);

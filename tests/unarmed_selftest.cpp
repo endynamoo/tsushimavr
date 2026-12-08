@@ -34,7 +34,7 @@ void TestConfig() {
     Check("config: off without the file (until the owner's test)", !none.on && !u::Punches(none) && !u::Guards(none));
     const u::Config plain = u::Parse(true, "");
     Check("config: an empty file turns both on", plain.on && u::Punches(plain) && u::Guards(plain) && !plain.always);
-    Check("config: the defaults", Near(plain.damage, 0.15f) && Near(plain.jab, 1.25f) &&
+    Check("config: the defaults", Near(plain.damage, 0.5f) && Near(plain.jab, 1.25f) &&
                                       Near(plain.light, 300.0f) && Near(plain.firm, 700.0f) &&
                                       Near(plain.hard, 1100.0f) && Near(plain.reach, 30.0f) &&
                                       Near(plain.soft, 300.0f) && Near(plain.perfect, 600.0f));
@@ -48,7 +48,7 @@ void TestConfig() {
                                    Near(words.soft, 250.0f) && Near(words.perfect, 800.0f));
     Check("config: noguard", !u::Guards(u::Parse(true, "noguard")) && u::Punches(u::Parse(true, "noguard")));
     const u::Config bad = u::Parse(true, "damage 9 reach 500 light 50 jab 0.5 soft x");
-    Check("config: out of range keeps the default", Near(bad.damage, 0.15f) && Near(bad.reach, 30.0f) &&
+    Check("config: out of range keeps the default", Near(bad.damage, 0.5f) && Near(bad.reach, 30.0f) &&
                                                         Near(bad.light, 300.0f) && Near(bad.jab, 1.25f) &&
                                                         Near(bad.soft, 300.0f));
     const u::Config falling = u::Parse(true, "light 900 firm 600");
@@ -135,12 +135,21 @@ void TestPunch() {
     // A blade's speeds (16 to 53 m/s) are all the hardest punch: fists have their own scale.
     Check("scale: a fist's 718 cm/s is a firm punch", u::SpeedScale(718.0f, c) > 1.0f &&
                                                           u::SpeedScale(718.0f, c) < 1.05f);
-    // The katana's plain 40: a firm punch to the body is 0.15 of it.
-    Check("amount: a firm punch to the body", Near(u::PunchAmount(40.0f, 700.0f, false, 120.0f, c), 6.0f));
-    Check("amount: a jab does more", Near(u::PunchAmount(40.0f, 700.0f, true, 120.0f, c), 7.5f));
-    Check("amount: the head twice", Near(u::PunchAmount(40.0f, 700.0f, false, 165.0f, c), 12.0f));
-    Check("amount: the legs less", Near(u::PunchAmount(40.0f, 700.0f, false, 50.0f, c), 4.5f));
-    Check("amount: a hard hook", Near(u::PunchAmount(40.0f, 1500.0f, false, NAN, c), 9.0f));
+    // The katana's plain 40: a firm punch to the body is 0.5 of it (bout 229: was 0.15).
+    Check("amount: a firm punch to the body", Near(u::PunchAmount(40.0f, 700.0f, false, 120.0f, c), 20.0f));
+    Check("amount: a jab does more", Near(u::PunchAmount(40.0f, 700.0f, true, 120.0f, c), 25.0f));
+    Check("amount: the head twice", Near(u::PunchAmount(40.0f, 700.0f, false, 165.0f, c), 40.0f));
+    Check("amount: the legs less", Near(u::PunchAmount(40.0f, 700.0f, false, 50.0f, c), 15.0f));
+    Check("amount: a hard hook", Near(u::PunchAmount(40.0f, 1500.0f, false, NAN, c), 30.0f));
+    // Bout 229: the katana's plain 25, a 120-health bandit. Solid (firm) punches to the body
+    // fell him in 8 to 12; light ones chip less, hard ones more.
+    {
+        const float firm = u::PunchAmount(25.0f, 700.0f, false, 120.0f, c);
+        const int needed = static_cast<int>(std::ceil(120.0f / firm));
+        Check("amount: 8 to 12 firm punches fell a 120-health enemy", needed >= 8 && needed <= 12);
+        Check("amount: faster chips more", u::PunchAmount(25.0f, 300.0f, false, 120.0f, c) < firm &&
+                                               u::PunchAmount(25.0f, 1100.0f, false, 120.0f, c) > firm);
+    }
     Check("amount: never below 0 or not a number", u::PunchAmount(-5.0f, 700.0f, false, 120.0f, c) == 0.0f &&
                                                        u::PunchAmount(NAN, 700.0f, false, 120.0f, c) == 0.0f);
     // The jab: along the fist's way.
@@ -150,6 +159,42 @@ void TestPunch() {
     Check("jab: a hook is no jab", !u::IsJab(hook, from, to));
     const float back[3] = {-600, 0, 0};
     Check("jab: pulling back is no jab", !u::IsJab(back, from, to));
+}
+
+// What a landed punch does besides health (bout 229): wear, stagger, the hand's buzz.
+void TestPunchEffects() {
+    const u::Config c = u::Parse(true, "");
+    Check("effects: stagger on by default from light", c.stagger && Near(c.staggerFrom, 300.0f) &&
+                                                          Near(c.wear, 0.15f));
+    Check("effects: a light punch staggers", u::PunchStaggers(300.0f, c) && !u::PunchStaggers(250.0f, c) &&
+                                                 !u::PunchStaggers(NAN, c));
+    const u::Config off = u::Parse(true, "nostagger wear 0");
+    Check("effects: nostagger", !off.stagger && !u::PunchStaggers(2000.0f, off));
+    Check("effects: wear 0 wears nothing", u::PunchWear(75.0f, 700.0f, off) == 0.0f);
+    const u::Config set = u::Parse(true, "stagger 700 wear 0.3");
+    Check("effects: stagger and wear set", Near(set.staggerFrom, 700.0f) && Near(set.wear, 0.3f) &&
+                                               !u::PunchStaggers(500.0f, set) && u::PunchStaggers(700.0f, set));
+    const u::Config bad = u::Parse(true, "stagger 5 wear 3");
+    Check("effects: out of range keeps the default", Near(bad.staggerFrom, 300.0f) && Near(bad.wear, 0.15f));
+    Check("effects: a firm punch wears 0.15 of the guard", Near(u::PunchWear(100.0f, 700.0f, c), 15.0f));
+    Check("effects: a hard one more, a light one less", Near(u::PunchWear(100.0f, 1100.0f, c), 22.5f) &&
+                                                            Near(u::PunchWear(100.0f, 300.0f, c), 9.0f));
+    Check("effects: no guard, no wear", u::PunchWear(0.0f, 700.0f, c) == 0.0f &&
+                                            u::PunchWear(NAN, 700.0f, c) == 0.0f);
+    Check("effects: the buzz rises with speed", Near(u::PunchFeel(300.0f, c), 0.35f) &&
+                                                    Near(u::PunchFeel(1100.0f, c), 0.8f) &&
+                                                    u::PunchFeel(700.0f, c) > 0.35f &&
+                                                    u::PunchFeel(700.0f, c) < 0.8f);
+    u::StaggerQuiet q;
+    Check("quiet: the first stagger", q.Take(7, 1000));
+    Check("quiet: not again at once", !q.Take(7, 1000 + u::kStaggerQuietMs - 1));
+    Check("quiet: another person may", q.Take(8, 1100));
+    Check("quiet: again after the quiet time", q.Take(7, 1000 + u::kStaggerQuietMs));
+    Check("quiet: nobody never", !q.Take(0, 5000));
+    for (uint64_t t = 0; t < 20; ++t) {
+        q.Take(100 + t, 10000 + t);
+    }
+    Check("quiet: old people make room", q.Take(7, 20000));
 }
 
 void TestSwing() {
@@ -244,6 +289,7 @@ int main() {
     TestGeometry();
     TestInFront();
     TestPunch();
+    TestPunchEffects();
     TestSwing();
     TestTrack();
     TestArmGrade();

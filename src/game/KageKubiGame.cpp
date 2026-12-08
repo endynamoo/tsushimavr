@@ -21,7 +21,7 @@
 #include "game/RoomMove.h"
 #include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
-#include "game/Standoff.h"
+#include "game/ChallengeGame.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::kagekubi {
@@ -245,8 +245,7 @@ void Drive(uintptr_t base, bool riding) {
     in.cutscene = clockslot::CutsceneNow(now);
     in.menu = clockslot::MenuNow(now);
     in.mounted = riding;
-    in.standoff = standoff::Running() || standoff::DashChainOn() || standoff::GhostOn() ||
-                  mushin::Active();
+    in.standoff = challenge::Slowed() || mushin::Active();  // a challenge's slow beat
     in.busy = realhit::Finishing();
     float resolve = 0.0f;
     // infinite_resolve.txt keeps Resolve full: nothing is spent (bout 213 spent 6 -> 5 with it on).

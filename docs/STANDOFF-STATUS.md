@@ -1,5 +1,8 @@
 # Standoffs in VR: status
 
+> **Retired 2026-12-08.** The scripted standoff was ripped out after bout 232 and replaced by
+> the challenge: [CHALLENGE.md](CHALLENGE.md). `standoffs.txt` is no longer read. This page is history.
+
 2026-12-04, branch `feat/standoffs-3` (from `feat/alpha-next`, after bout 146). The plan is
 [STANDOFF-PLAN.md](STANDOFF-PLAN.md). This page follows the owner's design of 2026-12-04,
 reworked after the bout of 15:44 (bout 146):

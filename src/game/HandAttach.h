@@ -168,7 +168,7 @@ private:
 // needs for the distance, from kGlideLeast to kGlideMost.
 inline constexpr float kGlideSlow = 300.0f;   // cm/s
 inline constexpr float kGlideLeast = 0.04f;   // s
-inline constexpr float kGlideMost = 0.12f;    // s
+inline constexpr float kGlideMost = 0.08f;    // s (ForcePull.h kSnapMost: the snap, 2026-12-07)
 inline float GlideSeconds(float distance, float speed) {
     const float d = std::isfinite(distance) && distance > 0.0f ? distance : 0.0f;
     const float v = std::isfinite(speed) ? std::fmax(speed, kGlideSlow) : kGlideSlow;

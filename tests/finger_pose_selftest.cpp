@@ -633,11 +633,14 @@ void TestGripPoses() {
         {{30, 45, 30}, {35, 50, 30}, {40, 55, 35}, {45, 55, 40}, {10, 25, 30}},
         // Not measured: the arrow pinched, and the string hooked (ArrowHand.h).
         {{35, 65, 30}, {45, 70, 35}, {55, 75, 35}, {65, 75, 35}, {25, 20, 15}},
-        {{15, 85, 55}, {15, 90, 55}, {45, 85, 45}, {60, 85, 45}, {10, 10, 10}}};
+        {{15, 85, 55}, {15, 90, 55}, {45, 85, 45}, {60, 85, 45}, {10, 10, 10}},
+        // Not measured: round the tanto's sheath, either hand (bout 230).
+        {{32, 62, 60}, {40, 78, 40}, {44, 68, 40}, {52, 42, 30}, {12, 30, 40}},
+        {{32, 62, 60}, {40, 78, 40}, {44, 68, 40}, {52, 42, 30}, {12, 30, 40}}};
     // The base of the left thumb, in the hand's space. The scabbard's is wrapped.
     const float along[2][3] = {{0.789f, 0.570f, -0.230f}, {0.731f, 0.564f, -0.385f}};
     const float hinge[2][3] = {{0.614f, -0.721f, 0.322f}, {0.628f, -0.776f, 0.055f}};
-    const int sides[kGripCount] = {1, 0, 0, 0, 1, 1};
+    const int sides[kGripCount] = {1, 0, 0, 0, 1, 1, 0, 1};
     for (int g = 0; g < kGripCount; ++g) {
         const int side = sides[g];
         for (const float start : {0.0f, 0.5f, 1.0f}) {
@@ -881,6 +884,45 @@ void TestBad() {
 
 }  // namespace
 
+// Interlocked fingers on the tanto's short handle (bout 230): sine for the real hand, cosine for
+// the second, a quarter cycle apart.
+void TestInterlock() {
+    Check("interlock: the real hand's sine", InterlockBend(false, 0) == 0.0f &&
+                                                 std::fabs(InterlockBend(false, 1) - kInterlockDeg) < 1e-4f &&
+                                                 InterlockBend(false, 2) == 0.0f &&
+                                                 std::fabs(InterlockBend(false, 3) + kInterlockDeg) < 1e-4f);
+    Check("interlock: the second hand's cosine", std::fabs(InterlockBend(true, 0) - kInterlockDeg) < 1e-4f &&
+                                                     InterlockBend(true, 1) == 0.0f &&
+                                                     std::fabs(InterlockBend(true, 2) + kInterlockDeg) < 1e-4f &&
+                                                     InterlockBend(true, 3) == 0.0f);
+    Check("interlock: never the thumb", InterlockBend(false, kThumb) == 0.0f && InterlockBend(true, kThumb) == 0.0f);
+    bool apart = true;
+    for (int f = 0; f < kThumb; ++f) {
+        apart = apart && (InterlockBend(false, f) == 0.0f) != (InterlockBend(true, f) == 0.0f);
+    }
+    Check("interlock: each finger moved in exactly one hand", apart);
+    // On the hilt grip, the first joints bend by it, the rest as the grip.
+    for (const bool second : {false, true}) {
+        Skeleton plain, locked;
+        float grip[kGripCount] = {};
+        grip[kRightHilt] = 1.0f;
+        float extra[kFingers];
+        for (int f = 0; f < kFingers; ++f) {
+            extra[f] = InterlockBend(second, f);
+        }
+        PoseHand(plain.m.data(), 1, 0.0f, grip);
+        PoseHand(locked.m.data(), 1, 0.0f, grip, 0.0f, 0.0f, false, extra);
+        bool ok = true;
+        for (int f = 0; f < kFingers; ++f) {
+            const Finger a = plain.Get(1, f), b = locked.Get(1, f);
+            ok = ok && std::fabs((b.bend[0] - a.bend[0]) * 57.29578f - extra[f]) < 0.2f &&
+                 std::fabs(b.bend[1] - a.bend[1]) < 1e-3f && std::fabs(b.bend[2] - a.bend[2]) < 1e-3f;
+        }
+        Check(second ? "interlock: the second hand's fingers on the hilt grip"
+                     : "interlock: the real hand's fingers on the hilt grip", ok);
+    }
+}
+
 int main() {
     TestBend();
     TestSurface();
@@ -891,6 +933,7 @@ int main() {
     TestEachOther();
     TestOpen();
     TestGripPoses();
+    TestInterlock();
     TestThumb();
     TestEase();
     TestBad();

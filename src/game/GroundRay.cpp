@@ -12,6 +12,7 @@
 #include "common/Log.h"
 #include "game/ContactSparks.h"
 #include "game/PropKind.h"
+#include "game/RayWatch.h"
 
 namespace tsv::groundray {
 namespace {
@@ -56,6 +57,15 @@ std::atomic<bool> g_ready{false};
 uintptr_t g_base = 0;
 thread_local bool t_ours = false;  // inside one of the mod's own rays
 thread_local bool t_game = false;  // the game has cast a ray on this thread
+thread_local bool t_inStart = false;  // in the start hook (OnRayStart): its answers are counted
+
+// RayWatch.h: the counts that tell why the rays found nothing (bout 234).
+std::atomic<uint64_t> g_gameRays{0};
+std::atomic<unsigned> g_gameThreads{0};
+std::atomic<uint64_t> g_startOnGame{0};
+std::atomic<uint64_t> g_cameraAnswers{0};
+std::atomic<uint64_t> g_hookAnswers{0};
+std::atomic<uint64_t> g_refused{0};
 
 struct Slot {
     bool waiting = false;
@@ -72,7 +82,15 @@ std::atomic<int> g_waiting{0};  // a bit for each item
 
 void OnRay(SafetyHookContext&) {
     if (!t_ours) {
-        t_game = true;
+        if (!t_game) {
+            t_game = true;
+            const unsigned threads = g_gameThreads.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (threads <= 8) {
+                Log("ground: the game casts on thread %lu (%u so far)", GetCurrentThreadId(),
+                    threads);
+            }
+        }
+        g_gameRays.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
@@ -406,6 +424,7 @@ void AnswerAll(uintptr_t ignore) {
         return;
     }
     if (!t_game) {
+        g_refused.fetch_add(1, std::memory_order_relaxed);
         static std::atomic<uint32_t> refused{0};
         const uint32_t count = refused.fetch_add(1) + 1;
         if (count <= 3 || count % 500 == 0) {
@@ -451,6 +470,7 @@ void AnswerAll(uintptr_t ignore) {
         Slot& slot = g_slots[item];
         slot.answered = true;
         slot.answerId = id;
+        (t_inStart ? g_hookAnswers : g_cameraAnswers).fetch_add(1, std::memory_order_relaxed);
         slot.answerAsk = ask;
         slot.answer = answer;
     }
@@ -837,6 +857,7 @@ void OnRayStart(SafetyHookContext&) {
     if (t_ours || !t_game || g_deferFailed.load(std::memory_order_relaxed)) {
         return;
     }
+    g_startOnGame.fetch_add(1, std::memory_order_relaxed);
     if (g_box.Waiting()) {
         static thread_local raybatch::Ask ask;
         static thread_local raybatch::Answer<BladeHit> answer;
@@ -852,7 +873,10 @@ void OnRayStart(SafetyHookContext&) {
         }
     }
     const uintptr_t ignore = g_lastIgnore.load(std::memory_order_relaxed);
-    if (ignore && Waiting() && !AnswerItemsGuarded(ignore)) {
+    t_inStart = true;
+    const bool answered = !(ignore && Waiting()) || AnswerItemsGuarded(ignore);
+    t_inStart = false;
+    if (!answered) {
         g_deferFailed.store(true);
         Log("ground: a dropped item's ray faulted on thread %lu", GetCurrentThreadId());
     }
@@ -870,5 +894,35 @@ bool TakeBlade(uint32_t id, raybatch::Answer<BladeHit>* out) { return g_box.Take
 unsigned DeferredCast() { return g_deferredCast.load(std::memory_order_relaxed); }
 
 unsigned DeferredDropped() { return g_box.dropped(); }
+
+void Heartbeat() {
+    if (!g_ready.load(std::memory_order_relaxed)) {
+        return;
+    }
+    static raywatch::Counts before;
+    static uint64_t last = 0;
+    const uint64_t now = GetTickCount64();
+    if (last == 0) {
+        last = now;
+        return;
+    }
+    raywatch::Counts counts;
+    counts.gameRays = g_gameRays.load(std::memory_order_relaxed);
+    counts.gameThreads = g_gameThreads.load(std::memory_order_relaxed);
+    counts.startOnGame = g_startOnGame.load(std::memory_order_relaxed);
+    counts.cameraAnswers = g_cameraAnswers.load(std::memory_order_relaxed);
+    counts.hookAnswers = g_hookAnswers.load(std::memory_order_relaxed);
+    counts.refused = g_refused.load(std::memory_order_relaxed);
+    counts.cameraCasts = t_game;
+    counts.cameraThread = GetCurrentThreadId();
+    if (now - last < raywatch::Interval(raywatch::Judge(counts, before))) {
+        return;
+    }
+    char text[640];
+    raywatch::Text(counts, before, static_cast<double>(now - last) / 1000.0, text, sizeof(text));
+    Log("ground: %s", text);
+    before = counts;
+    last = now;
+}
 
 }  // namespace tsv::groundray

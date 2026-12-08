@@ -10,7 +10,7 @@
 #include "game/MushinGame.h"
 #include "game/RealHit.h"
 #include "game/RoomMove.h"
-#include "game/Standoff.h"
+#include "game/SeamlessBootGame.h"
 #include "game/TorsoGadgets.h"
 #include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
@@ -94,7 +94,8 @@ bool TakeLine(uint64_t now, bool force, char* out, size_t size) {
 bool MayFightWithSword() { return HandsGate(ReadHands()) == Gate::Sword; }
 
 bool GameHasBody() {
-    return realhit::Finishing() ||
+    // The seamless arrival's get-up (SeamlessBoot.h) is one of the game's moves too.
+    return realhit::Finishing() || seamless::ArrivalPlaying() ||
            static_cast<Owner>(g_owner.load(std::memory_order_relaxed)) == Owner::Pair;
 }
 
@@ -199,9 +200,7 @@ void Update() {
                           pressed ? static_cast<long long>(now - pressed) : -1LL,
                           mushin::Active() ? "; IN MUSHIN'S FOCUS, where no game animation "
                                              "should take his body"
-                          : standoff::OwnRules() ? "; IN A STANDOFF (strike own), where no game "
-                                                   "animation should take his body"
-                                                 : "");
+                                           : "");
         }
         Log("combat: body: %s (%d %s) holds Jin: %s for at most %llu ms%s",
             g_followedOurs ? "a pair of ours" : "the game's own pair (an enemy's attack at him)",

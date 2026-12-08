@@ -20,14 +20,30 @@
 //   chance <0..1>       the share of the game's enemies swapped (0.5); decided once per person
 //   only <archetype>    only this one swapped: a name (Brute, OniBrute) or a number, the game's
 //                       archetype before or after the swap
-//   tough <x>           the mod's Oni flavour: every hit on a swapped enemy does 1/x of its
-//                       damage (1.25; 1 is the game's own, at most 4). A blow that kills him
-//                       still kills: the real hits' and Mushin's kills stay kills.
+//   hits <x>            how many times the hits of a plain enemy a swapped one takes (2.5;
+//                       1 to 8). Each hit on him does 1/x of the mod's own amount for it (a
+//                       real hit's), or for the game's own hits 1/x of what it would do to a
+//                       plain enemy. A blow that kills him still kills: the real hits', the
+//                       killing cut's and Mushin's kills stay kills. `tough <x>` is the old
+//                       name, read as hits.
 //   probe               the research probes' log lines (LegendsEnemiesGame.cpp): P1 every
 //                       archetype's data handle at each load, P2 each swap's before and after,
 //                       P4 the spawn manager's answer for every roster kind seen
 //   kind <hex>          one more kind for P4 to ask about (at most 8)
 //   off                 as if there were no file
+//
+// Phase 2 (LegendsLooks.h, captures/LEGENDS-ENEMIES-PHASE2-2026-12-08.md):
+//   looks [<archetype>] <name|hex>
+//                       a flavor (a look) to add when an enemy who will be swapped is spawned,
+//                       if his prefab carries it (at most 4, the first carried that is for his
+//                       archetype or his swap's is used; no archetype: anyone). A name is
+//                       hashed as the game hashes names. None carried: nothing changes
+//   looks_replace       the look instead of the game's flavors, not after them
+//   looks_all           the look for any person whose prefab carries it (not only those with
+//                       an Oni swap; still `chance`)
+//   spawn <name|hex>    a kind (a prefab) to add to a hostile roster in a fight near Jin, if the
+//                       spawn manager may spawn it (at most 4). Refused: nothing is made
+//   spawns <n>          how many `spawn` makes in one fight, all kinds together (2; 0 to 6)
 
 #include <cctype>
 #include <cmath>
@@ -36,6 +52,7 @@
 #include <cstring>
 
 #include "game/AnimalKind.h"
+#include "game/LegendsLooks.h"
 
 namespace tsv::legends {
 
@@ -163,7 +180,7 @@ inline int32_t ArchetypeOf(const char* word) {
 // --- The chance, once per person --------------------------------------------------------------
 
 inline constexpr float kDefaultChance = 0.5f;
-inline constexpr float kDefaultTough = 1.25f, kMostTough = 4.0f;
+inline constexpr float kDefaultHits = 2.5f, kMostHits = 8.0f;
 inline constexpr int kMostKinds = 8;
 
 // A number in [0, 1) for this person (his address) and this run (`salt`): the same every time
@@ -188,18 +205,35 @@ struct Settings {
     float chance = kDefaultChance;
     int32_t only = -1;
     bool probe = false;
-    float tough = kDefaultTough;
+    float hits = kDefaultHits;
     uint64_t kinds[kMostKinds] = {};  // `kind` words, for P4
     int kindCount = 0;
+    // Phase 2 (LegendsLooks.h).
+    uint64_t looks[kMostSpawnKinds] = {};  // `looks` words, in the file's order
+    int32_t lookFor[kMostSpawnKinds] = {-1, -1, -1, -1};  // their archetype, -1 anyone
+    int lookCount = 0;
+    bool lookReplace = false;
+    bool looksAll = false;
+    uint64_t spawn[kMostSpawnKinds] = {};  // `spawn` words
+    int spawnCount = 0;
+    int spawns = kDefaultSpawns;
 };
 
 inline bool SameSettings(const Settings& a, const Settings& b) {
     if (a.on != b.on || a.chance != b.chance || a.only != b.only || a.probe != b.probe ||
-        a.tough != b.tough || a.kindCount != b.kindCount) {
+        a.hits != b.hits || a.kindCount != b.kindCount || a.lookCount != b.lookCount ||
+        a.lookReplace != b.lookReplace || a.looksAll != b.looksAll ||
+        a.spawnCount != b.spawnCount || a.spawns != b.spawns) {
         return false;
     }
     for (int i = 0; i < a.kindCount; ++i) {
         if (a.kinds[i] != b.kinds[i]) return false;
+    }
+    for (int i = 0; i < a.lookCount; ++i) {
+        if (a.looks[i] != b.looks[i] || a.lookFor[i] != b.lookFor[i]) return false;
+    }
+    for (int i = 0; i < a.spawnCount; ++i) {
+        if (a.spawn[i] != b.spawn[i]) return false;
     }
     return true;
 }
@@ -259,6 +293,21 @@ inline Settings Parse(const char* text, bool exists, int* bad = nullptr) {
         uint64_t kind = 0;
         if (!*key) {
             // an empty line or a comment
+        } else if (std::strcmp(key, "looks") == 0 && *extra) {
+            // looks <archetype> <name|hex>: the third word read again whole, and a fourth
+            char look[64], more[8];
+            const char* q = detail::Word(at, hash, look, sizeof(look));  // "looks"
+            q = detail::Word(q, hash, look, sizeof(look));               // the archetype
+            q = detail::Word(q, hash, look, sizeof(look));               // the look
+            detail::Word(q, hash, more, sizeof(more));
+            const int32_t who = ArchetypeOf(value);
+            const uint64_t id = KindOrName(look);
+            if (who >= 0 && id && !*more && s.lookCount < kMostSpawnKinds) {
+                s.lookFor[s.lookCount] = who;
+                s.looks[s.lookCount++] = id;
+            } else {
+                ++wrong;
+            }
         } else if (*extra) {
             ++wrong;
         } else if (std::strcmp(key, "off") == 0 && !*value) {
@@ -270,10 +319,24 @@ inline Settings Parse(const char* text, bool exists, int* bad = nullptr) {
         } else if (std::strcmp(key, "kind") == 0 && detail::Hex(value, &kind) &&
                    s.kindCount < kMostKinds) {
             s.kinds[s.kindCount++] = kind;
-        } else if (std::strcmp(key, "tough") == 0 && detail::Number(value, &v)) {
-            s.tough = v < 1.0f ? 1.0f : (v > kMostTough ? kMostTough : v);
+        } else if ((std::strcmp(key, "hits") == 0 || std::strcmp(key, "tough") == 0) &&
+                   detail::Number(value, &v)) {
+            s.hits = v < 1.0f ? 1.0f : (v > kMostHits ? kMostHits : v);
         } else if (std::strcmp(key, "only") == 0 && InSwaps(ArchetypeOf(value))) {
             s.only = ArchetypeOf(value);
+        } else if (std::strcmp(key, "looks") == 0 && KindOrName(value) &&
+                   s.lookCount < kMostSpawnKinds) {
+            s.looks[s.lookCount++] = KindOrName(value);
+        } else if (std::strcmp(key, "looks_replace") == 0 && !*value) {
+            s.lookReplace = true;
+        } else if (std::strcmp(key, "looks_all") == 0 && !*value) {
+            s.looksAll = true;
+        } else if (std::strcmp(key, "spawn") == 0 && KindOrName(value) &&
+                   s.spawnCount < kMostSpawnKinds) {
+            s.spawn[s.spawnCount++] = KindOrName(value);
+        } else if (std::strcmp(key, "spawns") == 0 && detail::Number(value, &v)) {
+            s.spawns = v < 0.0f ? 0 : (v > static_cast<float>(kMostSpawns) ? kMostSpawns
+                                                                             : static_cast<int>(v));
         } else {
             ++wrong;
         }
@@ -300,16 +363,108 @@ inline bool KillingBlow(float health, float amount) {
     return std::isfinite(health) && health + amount <= 0.0f;
 }
 
-// The Oni flavour (`tough`): a hit's new amount on a swapped enemy with `health`. Damage (below
-// 0) is divided by `tough`; a blow that kills him, a heal, no damage and nonsense stay as they
-// are, so a kill is never undone and a hit never kills that would not have.
-inline float Tough(float amount, float health, float tough) {
+// --- How hard a swapped enemy is to kill (`hits`) ---------------------------------------------
+//
+// Bout 229 (2026-12-07, 17:22-17:27): no swapped enemy died. The game's damage step lands a
+// third of a hit on an Oni archetype: every real hit on the two Oni (OniBerserker and
+// OniShieldman, 13 hits) arrived at the damage function (+0x694180) as 0.333 of the mod's amount
+// (22.4 -> 7.5; with the tanto's x0.5, 11.8 -> 3.9). A plain enemy mostly takes far more of it
+// (bout 227: 31.5 -> 31.5, 22.8 -> 17.6). The old `tough 1.25` divided that again: 0.27 of a hit, about 26 hits for
+// 138 health, and with the tanto 50. Very likely the Oni rules the swap turns on (the game's
+// DamageVsOniScale); the swap does not change his health (the prefab's), so his hits are set
+// here instead, from the amount the hit should have had on the plain enemy he was.
+
+inline constexpr uint32_t kModHitFlag = 0x10000000;  // the hit's +0x90: the mod's own hit
+inline constexpr float kOniShare = 1.0f / 3.0f;      // what the game lands of a hit on an Oni
+inline constexpr float kLeastShare = 0.05f, kMostShare = 1.05f;  // a share that makes sense
+inline constexpr uint64_t kSentMs = 1000;  // a sent hit is looked for this long
+
+// Whether `landed` (the game's amount at its damage function, below 0) of a hit the mod sent
+// with `sent` (above 0) is a share that makes sense; the share in `share`.
+inline bool ShareOf(float landed, float sent, float* share) {
+    if (!std::isfinite(landed) || !std::isfinite(sent) || !(landed < 0.0f) || !(sent > 0.0f)) {
+        return false;
+    }
+    const float s = -landed / sent;
+    if (s < kLeastShare || s > kMostShare) return false;
+    if (share) *share = s;
+    return true;
+}
+
+// The share learned so far, with one more seen (a slow average, so one odd hit moves it little).
+inline float LearnShare(float was, float seen) {
+    if (!(was >= kLeastShare && was <= kMostShare)) was = kOniShare;
+    if (!(seen >= kLeastShare && seen <= kMostShare)) return was;
+    return was * 0.75f + seen * 0.25f;
+}
+
+// A hit's new amount on a swapped enemy with `health`. `amount`: what the game would take now
+// (below 0 is damage). `sent`: the mod's own amount for this hit (its real hit, above 0), or
+// not a number for the game's own hits; `share`: what the game lands of a hit on him (so the
+// game's own hit on a plain enemy is amount / share). `hits`: how many times the hits of a plain
+// enemy he takes. A blow the game already makes a kill stays as it is; a mod's hit meant to kill
+// him (its amount at least his health: the killing cut, Mushin) still kills; a heal, no damage
+// and nonsense stay as they are.
+inline float ByHits(float amount, float sent, float share, float health, float hits) {
     if (!std::isfinite(amount) || !(amount < 0.0f) || amount <= kKillAmount ||
-        !std::isfinite(tough) || !(tough > 1.0f) || KillingBlow(health, amount)) {
+        !std::isfinite(hits) || !(hits >= 1.0f) || KillingBlow(health, amount)) {
         return amount;
     }
-    return amount / tough;
+    const bool known = std::isfinite(sent) && sent > 0.0f;
+    if (known && std::isfinite(health) && sent >= health) return -sent;  // meant to kill
+    if (!(share >= kLeastShare && share <= kMostShare)) share = kOniShare;
+    const float plain = known ? sent : -amount / share;  // what a plain enemy would take
+    return -plain / hits;
 }
+
+// How many hits of `plain` (the mod's amount, above 0) take `health` with `hits`: each does
+// plain / hits, and the one whose plain amount is at least the health left kills (ByHits).
+inline int HitsToKill(float health, float plain, float hits) {
+    if (!(health > 0.0f) || !(plain > 0.0f) || !std::isfinite(health) || !(hits >= 1.0f)) return 0;
+    if (plain >= health) return 1;
+    return static_cast<int>(std::ceil((health - plain) * hits / plain - 1e-4f)) + 1;
+}
+
+// The mod's own hits lately, to find each again at the game's damage function (the hit goes out
+// on the camera update and the game applies it a frame or two later).
+class Sent {
+public:
+    static constexpr int kSize = 16;
+
+    void Note(uintptr_t who, float amount, uint64_t ms) {
+        if (!who || !(amount > 0.0f) || !std::isfinite(amount)) return;
+        int at = 0;
+        for (int i = 0; i < kSize; ++i) {
+            if (!who_[i]) { at = i; break; }
+            if (ms_[i] < ms_[at]) at = i;  // else the oldest goes
+        }
+        who_[at] = who;
+        amount_[at] = amount;
+        ms_[at] = ms;
+    }
+    // The oldest hit sent to `who` in the last kSentMs, taken out; false if none.
+    bool Take(uintptr_t who, uint64_t ms, float* amount) {
+        int best = -1;
+        for (int i = 0; i < kSize; ++i) {
+            if (!who_[i]) continue;
+            if (ms - ms_[i] > kSentMs) {
+                who_[i] = 0;
+                continue;
+            }
+            if (who_[i] == who && (best < 0 || ms_[i] < ms_[best])) best = i;
+        }
+        if (best < 0) return false;
+        if (amount) *amount = amount_[best];
+        who_[best] = 0;
+        return true;
+    }
+    void Clear() { *this = Sent(); }
+
+private:
+    uintptr_t who_[kSize] = {};
+    float amount_[kSize] = {};
+    uint64_t ms_[kSize] = {};
+};
 
 // --- The log ---------------------------------------------------------------------------------
 
@@ -376,6 +531,7 @@ struct Record {
     int32_t to = -1;
     uint64_t outSince = 0;  // when he was first seen out of the game's world (0: in it)
     bool hit = false;       // his first hit was logged (the Oni tag)
+    int hits = 0;           // hits taken while swapped
 };
 
 inline constexpr uint64_t kOutMs = 60000;  // out of the world this long: forgotten
@@ -405,7 +561,7 @@ public:
         if (!who || Find(who)) return false;
         for (Record& r : at_) {
             if (!r.who) {
-                r = Record{who, from, to, 0, false};
+                r = Record{who, from, to, 0, false, 0};
                 return true;
             }
         }

@@ -274,10 +274,50 @@ vrmenu::Input Idle() {
     return in;
 }
 
+// The menu's own clap (clapOpens): the tests of the clap opening it. The game no longer lets
+// it open the menu (the seal stance has the clap); TestClapOff checks that.
 vrmenu::Input Clapping() {
     vrmenu::Input in = Idle();
     in.hands = Prayer();
+    in.clapOpens = true;
     return in;
+}
+
+// The game's input since the hand signs: the clap does not open the menu, and the menu keeps
+// nothing from the game for it; a sign's ask opens it without the first opening's strip; an
+// open menu still closes on the clap.
+void TestClapOff() {
+    vrmenu::Menu menu;
+    vrmenu::Input clap = Idle();
+    clap.hands = Prayer();
+    Check("clap off: by default the clap does not open it", !clap.clapOpens);
+    bool opened = false, closed = false;
+    vrmenu::Output out = Run(&menu, clap, 1.0f, &opened);
+    Check("clap off: held 1 s, the menu stays closed", !opened && !menu.open());
+    Check("clap off: the hands reach the game (the stance keeps them itself)",
+          !out.blockHands && !out.blockPad);
+    Check("clap off: it still says it is a clap", out.why == vrmenu::Why::Clap);
+    Run(&menu, Idle(), 0.1f);
+    // A sign's ask, the grips still held: open, no strip, the grips kept until let go.
+    vrmenu::Input ask = clap;
+    ask.openAsk = true;
+    out = Run(&menu, ask, kFrame, &opened);
+    Check("ask: opens it", opened && menu.open() && !menu.first());
+    ask.openAsk = false;
+    out = Run(&menu, ask, 0.2f);
+    Check("ask: the clap held on does not close it", menu.open() && out.blockHands);
+    Run(&menu, Idle(), 0.1f);
+    out = Run(&menu, clap, 0.4f, nullptr, &closed);
+    Check("clap off: an open menu still closes on the clap", closed && !menu.open());
+    out = Run(&menu, Idle(), 0.05f);
+    Check("clap off: let go, the hands are the game's", !out.blockHands);
+    // Out of play the ask does nothing.
+    vrmenu::Input away = Idle();
+    away.inPlay = false;
+    away.openAsk = true;
+    opened = false;
+    Run(&menu, away, 0.1f, &opened);
+    Check("ask: out of play it does not open", !opened && !menu.open());
 }
 
 void TestMenu() {
@@ -476,7 +516,7 @@ void TestPages() {
         guide = guide || (std::wstring(c.label) == L"Motion guide" && c.file &&
                           std::wstring(c.file) == L"no_vr_menu.txt" && c.group == Group::Menus);
     }
-    Check("pages: the guide names its own clap", guide);
+    Check("pages: the guide has its own row", guide);
 
     // The tabs' boxes: in a row, in the image, the same height.
     bool ordered = true;
@@ -1155,6 +1195,7 @@ int main() {
     TestBusy();
     TestHold();
     TestMenu();
+    TestClapOff();
     TestPanel();
     TestPages();
     TestRay();

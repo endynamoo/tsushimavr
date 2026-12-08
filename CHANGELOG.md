@@ -6,6 +6,55 @@ has releases.
 
 ## [Unreleased]
 
+### v0.1.436: the testing build (2026-12-08)
+
+A full day of headset testing and building. **The newest features are experimental.** If one messes with your game,
+switch it off in the launcher's settings. **One more update is coming today.**
+
+**A black screen after calibration is normal for now:** the seamless boot loads straight into your save, and that can
+take a few seconds. A fix is on the way.
+
+#### ✅ Done (confirmed in the headset)
+- **Eternal Sunshine:** `sunshine.txt` holds the world at clear noon (a few places keep their own weather after a fast travel).
+- **The seamless boot:** calibration, then straight into Jin, faster (the save loads from the boot, no title).
+- **Auto-mount:** walk or jump into your horse's saddle and you're on; a short gate after getting off.
+- **Two-handing the katana** in a reverse grip; **the perfect dodge counter** with the katana.
+
+#### 🧪 New in this build (experimental, not yet confirmed in the headset)
+- **The challenge replaces the standoffs.** The scripted standoff is gone. The left grip on the scabbard and the left
+  thumb on the thumb rest call the enemies in front. Any draw or pull is an Iai Flash, and a cut that lands slows time
+  for 1.5 s so you can chain the next (up to 5).
+- **Iai Flash, reworked:** your own cut lands for sure on a fast draw (no game counter needed).
+- **Riding:** free reins that hang from the bit and can be grabbed anywhere, either hand, both in one fist; riding by the
+  reins: push to go (trot), pull to slow and stop, move them to turn, whip to speed up a step at a time.
+- **Mushin moves at normal speed** in the slowed world (`locomotion native` in `mushin.txt`).
+- **Weapons:**
+  - One force pull for every weapon, aimed where your controller points (palm up, down or sideways), either hand,
+    reaching 2.5 m and aiming at the whole weapon.
+  - The left hand as the main hand; the second hand closes on the handle and turns with you.
+  - The tanto and its sheath held and pulled apart like the katana; the tanto wins the grab over its sheath; its fingers
+    interlock when both hands hold it.
+  - Two blades in one hand: hold the katana and pull the trigger to pinch the tanto.
+  - A spun toss is caught in the other grip.
+  - Picking up and fighting with an enemy's sword (`enemy_weapons.txt take`).
+- **Combat:**
+  - No red or blue glints; a buzz before an attack instead (two pulses red, one blue).
+  - The tanto's perfect parry, then a thrust: the dash-in impale with the tanto.
+  - Hand-to-hand is a little stronger, and fists hit animals too.
+  - Blood on every katana hit, a gash on every cut, enemy faces at normal blood.
+  - Crouch at a run slows to a crouch-walk and stays down.
+- **The world:** auto squeeze-through gaps; Legends Oni rules for enemies (`legends_enemies.txt`); fortresses that
+  counter-attack (`fortress.txt`, logging first); the wake-up arrival on boot (`arrival` in `seamless_boot.txt`).
+
+#### 🛠️ Known issues (being worked on now)
+- **Hands and dropped weapons can pass through rocks** in this build: the world's collision rays stopped being cast.
+- The seamless boot's black screen can last a few seconds.
+- The dive strike after a perfect dodge is refused by the game (a counter plays instead).
+- Chi-Homura's fire, Legends Oni looks and spawns, the grass parting around your body, and FSR 4 are still in progress.
+- Flower fields can still pop in places.
+
+Total working hours: 112.
+
 ### Announced: pre-beta on Friday 2026-12-11, beta on Friday 2026-12-18
 
 The beta is gated on jutsu spells (hand signs, starting with Ghost Host), fundamental combat (complete), new enemies, new weapons, a more physical world and a more physical Jin, and fortress systems that show the game's new direction. There's no story mode from the beta on: a new story is being made.

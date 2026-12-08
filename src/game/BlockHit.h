@@ -88,6 +88,19 @@ struct Met {
 // `age` is in seconds. False if there was none.
 bool Last(Met* met, float* age);
 
+// The last PERFECT arm parry (hand_to_hand.txt), on either path: the mod met it (the katana
+// stored), or LB went to the game's guard (the katana in a hand). For the parry kick
+// (ParryKick.h, parry_kick.txt). Any thread; false if there was none.
+struct ArmPerfect {
+    uint32_t number = 0;     // from 1, a new one for each
+    uintptr_t owner = 0;     // the attacker
+    int arm = -1;            // 0 the left forearm, 1 the right
+    unsigned long long tick = 0;  // GetTickCount64
+    bool byMod = true;       // false: LB for the game's guard
+    float swing = 0.0f;      // the arm's swing into it, cm/s
+};
+bool LastArmPerfect(ArmPerfect* out);
+
 // Shows something that stopped the blade: sparks (not for the game's own guards, which
 // have theirs), a push (Recoil.h) and a clash in the controllers. `number` is set here.
 void Show(const Met& met);

@@ -16,6 +16,10 @@ bool Ready();
 // The game's own fight flag on Jin (+0x5AC & 0x20, the same the combat pace reads), as of the
 // last time he went through the hook; false when he has not for 0.5 s. Any thread.
 bool GameFight();
+// Jin's own speed on the ground (cm/s, the game's step before the mod's, eased over ~0.1 s), or
+// -1 when he has not been through the hook for 0.25 s. Any thread (the crouch at a run,
+// Sneak.h RunCrouch).
+float JinSpeed();
 // A fight as the combat pace takes it: the game's flag, or the last enemy who attacked or was
 // hit (NoteFoe) within combatpace::kFightHold s and kFightReach cm of Jin. The flag alone
 // missed the fights of bouts 174 and 183. Any thread (NativeDraw.h's put-away escape).
@@ -48,7 +52,7 @@ bool DashAim(float at[3], float* way);
 // The camera update: the ground's height under Jin for the dash (the higher of the rays at him
 // and ahead). Used for kGroundFreshMs.
 void SetDashGround(float z);
-// The standoff's dash chain (StandoffDash.h): Jin alone is pulled to `foe` fast, in real time,
+// The mod's own dash (OwnDash.h DashPull): Jin alone is pulled to `foe` fast, in real time,
 // until they meet; 0 ends it. RealHit's camera update.
 void SetDash(uintptr_t foe);
 // The combat arbiter, each camera update: a pair it follows holds Jin (a pair of ours, or the
@@ -69,6 +73,24 @@ void SetStrict(bool strict);
 // Without a new one, nothing is moved after 0.1 s.
 void AskStrict(const float lead[2], const double seenTotal[2]);
 
+// The charged punch's launch (Launch.h, hand-to-hand H3; the game has no launch call): `person`
+// is pushed `distance` cm along the way from Jin (`jin`) to him over `seconds`, eased out, in his
+// own move commit (as the finisher pull), up to launch::kMost people at once. `fallback` (X, Y):
+// the way if he stands on Jin. `what` names him for the log, `killed`: the punch killed him.
+// Never Jin. The camera update; false if his place could not be read.
+bool Launch(uintptr_t person, uintptr_t jin, const float fallback[2], float distance,
+            float seconds, const char* what, bool killed);
+// The camera update, each image: where to look for a wall ahead of each launched person
+// (launch::WallRay), at most `most`; a wall met goes back through LaunchWall. A flight whose man
+// has not been through the move commit for a second is ended here (its log line).
+struct LaunchRay {
+    uintptr_t person;
+    float from[3];
+    float to[3];
+};
+int LaunchRays(LaunchRay* out, int most);
+void LaunchWall(uintptr_t person, const float at[3]);
+
 struct State {
     double total[2];  // how far he has really been moved, without what the game undid
     float added;      // cm, ever
@@ -80,5 +102,13 @@ struct State {
     unsigned walls;   // walls met, ever (strict)
 };
 State Read();
+
+// Ghost Host's visible clones (GhostHost.h LeadStep, GhostClones.cpp): `person` is led toward
+// `to` (the world's X and Y, cm) in his own move commit, at a walk, or in one step from far
+// away. Each call renews it; without one for half a second, he is left alone. Up to
+// kMostLed people. Never Jin. Any thread.
+inline constexpr int kMostLed = 8;
+void Lead(uintptr_t person, const float to[2]);
+void Unlead(uintptr_t person);
 
 }  // namespace tsv::roommove

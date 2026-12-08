@@ -233,8 +233,13 @@ std::atomic<int> g_lines{0};
 struct Tracked {
     uintptr_t warp = 0;
     uint64_t since = 0;
+    uint64_t stateAt = 0;  // when the last state began (its time is added when it ends)
     std::string states;
 };
+
+// A state that lasted this long gets its time in the chain ("LoadWorld 1.84 s"): where a warp's
+// seconds go (captures/SEAMLESS-FAST-2026-12-08.md).
+constexpr uint64_t kStateTimeMs = 100;
 Tracked g_tracked[kTracked];
 
 bool Budget() { return g_lines.fetch_add(1, std::memory_order_relaxed) < kLineBudget; }
@@ -438,9 +443,17 @@ void OnSetState(safetyhook::Context& ctx) {
             if (!t.warp) slot = &t;
         }
         if (!slot) slot = &g_tracked[0];
-        *slot = Tracked{warp, GetTickCount64(), StateName(was)};
+        const uint64_t at = GetTickCount64();
+        *slot = Tracked{warp, at, at, StateName(was)};
     }
-    if (slot->states.size() < 900) slot->states += std::string(" > ") + StateName(state);
+    const uint64_t at = GetTickCount64();
+    if (at - slot->stateAt >= kStateTimeMs && slot->states.size() < 1400) {
+        char took[32];
+        std::snprintf(took, sizeof(took), " %.2f s", (at - slot->stateAt) / 1000.0);
+        slot->states += took;
+    }
+    slot->stateAt = at;
+    if (slot->states.size() < 1400) slot->states += std::string(" > ") + StateName(state);
     if (state == kStateDone) {
         if (Budget()) {
             Log("title scene: warp %s to \"%s\", flags 0x%X: %s in %.1f s; %s", RvaText(warp).c_str(),

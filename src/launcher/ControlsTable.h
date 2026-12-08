@@ -26,7 +26,7 @@ inline const wchar_t* GroupName(Group g) {
         case Group::Bow: return L"Bow";
         case Group::Gadgets: return L"Gadgets";
         case Group::Horse: return L"Horse";
-        case Group::Standoffs: return L"Standoffs";
+        case Group::Standoffs: return L"Challenge";
         case Group::Comfort: return L"Comfort";
         case Group::Menus: return L"Menus";
         default: return L"";
@@ -198,28 +198,26 @@ inline constexpr Control kControls[] = {
      Hand::Right, Part::Grip, Spot::None, Motion::Swing, L"arrow_deflect.txt", Status::Tested, Default::On, L"deflect-arrows.gif"},
     {Group::Defence, L"Dodge, roll", L"B button", L"B",
      Hand::Right, Part::B, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"dodge-roll.gif"},
-    // --- Standoffs ---------------------------------------------------------------------------
-    {Group::Standoffs, L"Start standoff", L"Grip scabbard, left thumb rest", L"D-pad up",
-     Hand::Left, Part::ThumbRest, Spot::LeftHip, Motion::None, L"standoffs.txt", Status::Changing, Default::On, L"start-standoff.gif"},
-    {Group::Standoffs, L"Wait", L"Right hand still on the hilt", L"Hold Y",
-     Hand::Right, Part::Grip, Spot::Hilt, Motion::Still, L"standoffs.txt", Status::Changing, Default::On, L"wait.gif"},
-    {Group::Standoffs, L"Strike", L"Draw-cut as he attacks", L"Release Y",
-     Hand::Right, Part::Grip, Spot::Hilt, Motion::Pull, L"standoffs.txt", Status::Changing, Default::On, L"strike.gif"},
+    // --- The challenge (it replaced the scripted standoff, 2026-12-08: docs/CHALLENGE.md) ------
+    {Group::Standoffs, L"Start challenge", L"Grip scabbard, left thumb rest", L"None",
+     Hand::Left, Part::ThumbRest, Spot::LeftHip, Motion::None, L"challenge.txt", Status::Changing, Default::On, L"start-standoff.gif"},
+    {Group::Standoffs, L"Flash", L"Any draw or pull, foe ahead", L"None",
+     Hand::Either, Part::Grip, Spot::None, Motion::Pull, L"challenge.txt", Status::Changing, Default::On, nullptr},
     // --- Horse -------------------------------------------------------------------------------
     {Group::Horse, L"Call horse", L"Thumb rest, hand at mouth", L"D-pad left",
      Hand::Either, Part::ThumbRest, Spot::Mouth, Motion::None, nullptr, Status::Tested, Default::On, L"call-horse.gif"},
     {Group::Horse, L"Mount", L"Grab the lit reins", L"Y",
      Hand::Either, Part::Grip, Spot::Reins, Motion::None, L"no_rein_mount.txt", Status::New, Default::On, L"mount.gif"},
-    {Group::Horse, L"Ride on", L"Hold the reins", L"Left stick",
-     Hand::Either, Part::Grip, Spot::Reins, Motion::None, L"reins.txt", Status::New, Default::On, L"ride-on.gif"},
+    {Group::Horse, L"Ride on", L"Push the reins forward", L"Left stick",
+     Hand::Either, Part::Grip, Spot::Reins, Motion::Push, L"reins.txt", Status::New, Default::On, L"ride-on.gif"},
     {Group::Horse, L"Steer", L"Rein hand to a side", L"Left stick",
      Hand::Either, Part::Grip, Spot::None, Motion::Side, L"reins.txt", Status::New, Default::On, L"steer.gif"},
     {Group::Horse, L"Slow, stop", L"Pull the reins back", L"Left stick",
      Hand::Either, Part::Grip, Spot::None, Motion::Back, L"reins.txt", Status::New, Default::On, L"slow-stop.gif"},
     {Group::Horse, L"Back up", L"Keep pulling back", L"Left stick",
      Hand::Either, Part::Grip, Spot::None, Motion::Back, L"reins.txt", Status::New, Default::On, L"back-up.gif"},
-    {Group::Horse, L"Gallop", L"Flick the reins", L"L3",
-     Hand::Both, Part::Grip, Spot::None, Motion::Push, L"reins.txt", Status::New, Default::On, L"gallop.gif"},
+    {Group::Horse, L"Gallop", L"Whip the reins, a few times", L"L3",
+     Hand::Either, Part::Grip, Spot::None, Motion::Swing, L"reins.txt", Status::New, Default::On, L"gallop.gif"},
     {Group::Horse, L"Let go", L"Reins drop, horse stops", L"None",
      Hand::Either, Part::Grip, Spot::None, Motion::Drop, L"reins.txt", Status::New, Default::On, L"let-go.gif"},
     {Group::Horse, L"Dismount", L"Y button", L"Y",
@@ -261,8 +259,11 @@ inline constexpr Control kControls[] = {
     {Group::Gadgets, L"Chosen tool", L"Empty right grip", L"RB",
      Hand::Right, Part::Grip, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"chosen-tool.gif"},
     // --- Menus -------------------------------------------------------------------------------
-    {Group::Menus, L"Motion guide", L"Prayer clap at your chest", L"None",
-     Hand::Both, Part::GripTrigger, Spot::None, Motion::None, L"no_vr_menu.txt", Status::New, Default::On, L"motion-guide.gif"},
+    // Since the hand signs (2026-12-07) the prayer clap is the seal stance's (hand_signs.txt):
+    // the guide opens by itself once, and the launcher's Controls page has it any time; B (or
+    // the clap) closes it.
+    {Group::Menus, L"Motion guide", L"Opens once, B closes", L"None",
+     Hand::Right, Part::B, Spot::None, Motion::None, L"no_vr_menu.txt", Status::Changing, Default::On, nullptr},
     {Group::Menus, L"Skip cutscene", L"Hold A button for 2 s", L"None",
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::New, Default::On, L"skip-cutscene.gif"},
     {Group::Menus, L"Pause, map", L"Left menu button", L"Start",

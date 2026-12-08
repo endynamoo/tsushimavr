@@ -1,0 +1,33 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include "game/DismemberGame.h"  // Blow
+#include "game/RagdollDrive.h"
+
+// ragdoll.txt (RagdollDrive.h, docs/RAGDOLL.md phase B3): the game's side. Off without the file.
+// The camera update watches the enemies near Jin; at a death (life 0 -> 3, or 2 with the mod's
+// killing hit) it maps his rig by Jin's joint hashes, casts a 3x3 ground grid and hands the
+// corpse's pose job to a slot. The pose hook (+0xB2E6AC) then reads his model pose every job,
+// steps the XPBD ragdoll on the world's clock and, with `on`, writes the ragdoll's pose back
+// into the model pose. Any doubt (no map, a bad tree, a NaN, a write that does not stick) gives
+// the body back to the game's death animation, with the reason in the log.
+namespace tsv::ragdoll {
+
+void Install(uintptr_t base);
+void Remove();
+// From the control thread: ragdoll.txt's state and text (a change is logged).
+void SetFile(bool exists, const std::string& text);
+Switch Current();
+
+// RealHit, on the game's thread: a real hit that landed (as given to dismember).
+void NoteHit(const dismember::Blow& blow);
+// The camera update (the game's thread): deaths near Jin, the slots' ground and checks, the log.
+// `ignore`: the game's own ground filter's (GroundRay.h).
+void Step(uintptr_t jin, uintptr_t ignore);
+// The pose hook, for every job but Jin's and a known horse's (any worker thread): one atomic
+// load unless a ragdoll's corpse.
+void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output);
+
+}  // namespace tsv::ragdoll

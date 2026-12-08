@@ -18,12 +18,14 @@
 #include "game/Mushin.h"
 #include "game/MushinHilt.h"
 #include "game/MushinLayers.h"
+#include "game/MushinLoco.h"
+#include "game/MushinLocoGame.h"
 #include "game/MushinStormGame.h"
 #include "game/MushinWind.h"
 #include "game/MoveSolve.h"
 #include "game/MoveSolveGame.h"
 #include "game/RealHit.h"
-#include "game/Standoff.h"
+#include "game/ChallengeGame.h"
 #include "game/SteadyRender.h"
 #include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
@@ -477,6 +479,8 @@ void ProbeResolve(uintptr_t jin, uint64_t now) {
 
 }  // namespace
 
+void SkillGust(float strength) { WindBurst(strength); }
+
 std::atomic<bool> g_unlocked{false};
 
 void SetUnlocked(bool unlocked) { g_unlocked.store(unlocked, std::memory_order_relaxed); }
@@ -504,6 +508,17 @@ void SetSettings(bool exists, const std::string& text) {
     g_moveTurn.store(s.move.turn, std::memory_order_relaxed);
     g_moveStop.store(s.move.stop, std::memory_order_relaxed);
     g_moveTop.store(s.move.top, std::memory_order_relaxed);
+    mushinloco::SetWanted(s.on && s.loco == mushinloco::Mode::Native);
+    if (s.on && (was.on != s.on || was.loco != s.loco)) {
+        Log("%s: mushin.txt: locomotion %s: %s", kName, mushinloco::ModeName(s.loco),
+            s.loco == mushinloco::Mode::Native
+                ? "in the focus Jin's whole walk/run runs on his own clock (the walk/run skill's "
+                  "steer, clip and input dt reads and the move solve), as a normal-speed Jin; the "
+                  "grip, turn, stop, top and momentum are not used; the combat pace as outside "
+                  "the focus (\"locomotion layered\" brings the old path back)"
+                : "the move solve on his clock with the grip, turn, stop, top and momentum on "
+                  "top (\"locomotion native\" puts his whole walk/run on his clock instead)");
+    }
     if (g_hiltEscape.exchange(s.hiltEscape, std::memory_order_relaxed) != s.hiltEscape ||
         was.on != s.on) {
         Log("%s: mushin.txt: the hilt: %s", kName,
@@ -775,9 +790,9 @@ void Drive(uintptr_t base, const Hands& hands) {
         ProbeResolve(jin, now);
     }
 
-    // The standoff's dash chain outlives the game's standoff: its kick is still the focus then.
-    // The ghost standoff (the game refused one) has its own kick and focus too.
-    const bool standoff = standoff::Running() || standoff::DashChainOn() || standoff::GhostOn();
+    // A challenge (ChallengeGame.h, which replaced the scripted standoff) owns the focus slot for
+    // its slow beats: no focus of Mushin's while it runs.
+    const bool standoff = challenge::Active();
 
     // Without the hands (the game has his arms: PoseJinArms), L3 keeps its last state, so the
     // hands' return makes no kick edge of a click held through it.
@@ -1054,6 +1069,15 @@ bool HiltEscapeDraw() { return g_hiltEscape.load(std::memory_order_relaxed); }
 
 mushingrip::Tuning MoveTuningNow() {
     mushingrip::Tuning t;
+    // Native locomotion (MushinLoco.h): none of the layers; the game's own footing on his clock.
+    if (mushinloco::Native()) {
+        const mushinloco::Layers n = mushinloco::Effective(true, mushinloco::Layers{});
+        t.grip = n.grip;
+        t.turn = n.turn;
+        t.stop = n.stop;
+        t.top = n.top;
+        return t;
+    }
     t.grip = g_moveGrip.load(std::memory_order_relaxed);
     t.turn = g_moveTurn.load(std::memory_order_relaxed);
     t.stop = g_moveStop.load(std::memory_order_relaxed);
@@ -1151,13 +1175,20 @@ void JinTime(float focusScale) {
     // The momentum (mushin_layers.txt "momentum"): the longer he advances, the faster, his
     // animation with his steps (RoomMove.cpp); in steps of 0.1, as each change re-adds it.
     const float base1 = JinFactor(focusScale, share);
-    const float momentum = base1 > 1.0f ? mushinlayers::MomentumStep(JinMomentum()) : 1.0f;
+    // Native locomotion (MushinLoco.h): his clock is his real time exactly, no momentum on it.
+    const float momentum = base1 > 1.0f && !mushinloco::Native()
+                               ? mushinlayers::MomentumStep(JinMomentum())
+                               : 1.0f;
     // The move solve (MoveSolveGame.h): his clock, the dilation held on him as this image ends
     // (his real time x the momentum; 1 when none), on every way out of here.
     struct Publish {
         float scale;
         float real;
-        ~Publish() { movesolve::SetClock(scale, real, held ? heldFactor : 1.0f); }
+        ~Publish() {
+            movesolve::SetClock(scale, real, held ? heldFactor : 1.0f);
+            // Native locomotion's state machine, the same image, the same clock (his real time).
+            mushinloco::Frame(scale > 0.0f && scale < 1.0f, real);
+        }
     } publish{focusScale, base1};
     float want = base1 * momentum;
     if (want > kJinMostFactor * mushinlayers::kMomentumCapMost) {

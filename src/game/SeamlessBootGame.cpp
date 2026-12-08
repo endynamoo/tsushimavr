@@ -15,6 +15,7 @@
 #include "common/Log.h"
 #include "game/GamePiecesGame.h"
 #include "game/MainMenuGame.h"
+#include "game/SeamlessArrivalGame.h"
 #include "game/SeamlessBoot.h"
 
 namespace tsv::seamless {
@@ -53,6 +54,7 @@ bool g_continueLogged = false;
 bool g_playerLogged = false;
 bool g_projectionLogged = false;
 bool g_gateLogged = false;  // the game's fade under the gate, after the first player image
+bool g_busyLogged = false;  // the load's running state last logged
 int g_probeLines = 0;
 uint64_t g_probeLast = 0;
 float g_probeAlpha = -2.0f;
@@ -152,9 +154,23 @@ void ReadSwitch(const std::wstring& dir) {
             there ? "\"off\" in seamless_boot.txt" : "no seamless_boot.txt");
         return;
     }
-    Log("seamless: ON (seamless_boot.txt): the load %.1f s after Continue, fade %.1f s, settle %.2f s, limit "
-        "%.0f s after the load; boot_menu.txt and auto_continue.txt are not used; %d lines not understood",
-        s.delayMs / 1000.0, s.fadeMs / 1000.0, s.settleMs / 1000.0, s.limitMs / 1000.0, bad);
+    Log("seamless: ON (seamless_boot.txt): early %s (the load at the boot's end, no title; else %.1f s after "
+        "Continue), the fade from %s, fade %.1f s, settle %.2f s, limit %.0f s after the load (not while it "
+        "runs; cap 120 s); boot_menu.txt and auto_continue.txt are not used; %d lines not understood",
+        s.early ? "on" : "off", s.delayMs / 1000.0,
+        s.start == FadeStart::Image ? "the first player image (start image)" : "the game's fade done (start game)",
+        s.fadeMs / 1000.0, s.settleMs / 1000.0, s.limitMs / 1000.0, bad);
+    // The arrival (S2): the game's own get-up as the black lifts, or nothing.
+    const bool arrivalReady = arrival::Setup(s.arrivalProbe, dir);
+    if (s.arrival == Arrival::None) {
+        Log("seamless: arrival none: no move on Jin, the fade as before%s",
+            s.arrivalProbe ? " (the probe is on)" : "");
+    } else {
+        Log("seamless: arrival %s: %016llX is played on Jin in the black, the fade reveals it (%s)%s",
+            ArrivalName(s.arrival), static_cast<unsigned long long>(s.arrivalKey),
+            arrivalReady ? "the game's code found" : "NOT possible: the game's code is not as expected; the fade as before",
+            s.arrivalProbe ? "; the probe is on" : "");
+    }
     pieces::Found found[kPieceCount];
     pieces::FindAll("seamless", kPieces, kPieceCount, found);
     if (found[kPieceFade].ok(kPieces[kPieceFade]) && found[kPieceAlpha].ok(kPieces[kPieceAlpha])) {
@@ -176,6 +192,7 @@ void ReadSwitch(const std::wstring& dir) {
         std::lock_guard lock(g_mutex);
         g_settings = s;
         g_machine.Start(s, save, now);
+        if (arrivalReady) g_machine.ArmArrival();
     }
     g_fade.store(1.0f, std::memory_order_relaxed);
     g_on.store(true, std::memory_order_relaxed);
@@ -217,10 +234,56 @@ void NoteLoad(bool queued, const char* how) {
     g_machine.NoteLoad(now, queued);
     if (queued) {
         Log("seamless: load queued %.1f s after Continue at %llu ms (%s); keyboard and mouse do not cancel it",
-            Seconds(g_machine.continueAt(), now), SinceLaunchMs(), how);
+            g_machine.continueAt() ? Seconds(g_machine.continueAt(), now) : -1.0, SinceLaunchMs(), how);
     } else {
         Log("seamless: the load could NOT be queued (%s)", how);
     }
+}
+
+bool WantEarly() {
+    if (!On()) return false;
+    std::lock_guard lock(g_mutex);
+    return g_machine.WantEarly();
+}
+
+void NoteEarly(bool queued, const char* how) {
+    if (!On()) return;
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_mutex);
+    if (queued) {
+        g_machine.NoteEarly(now);
+        Log("seamless: early: the load is queued at the boot's end at %llu ms, instead of the title's warp (%s); "
+            "the title's warp runs after all if no warp is up in %.0f s",
+            SinceLaunchMs(), how, kEarlyWaitMs / 1000.0);
+    } else {
+        Log("seamless: early: not used (%s): the title's warp, then its Continue", how);
+    }
+}
+
+void NoteEarlyWarp(int warps) {
+    if (!On()) return;
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_mutex);
+    g_machine.NoteEarlyWarp(now);
+    Log("seamless: early: the load's warp is up at %llu ms, %.2f s after the queue (%d warp%s): the boot ends "
+        "with no title",
+        SinceLaunchMs(), Seconds(g_machine.earlyAt(), now), warps, warps == 1 ? "" : "s");
+}
+
+void NoteEarlyFallback(const char* why) {
+    if (!On()) return;
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_mutex);
+    Log("seamless: early: FALLBACK at %llu ms, %.1f s after the queue (%s): the title's warp after all, then "
+        "its Continue",
+        SinceLaunchMs(), Seconds(g_machine.earlyAt(), now), why);
+    g_machine.NoteEarlyFallback();
+}
+
+bool EarlyFailed() {
+    if (!On()) return false;
+    std::lock_guard lock(g_mutex);
+    return g_machine.earlyFailed();
 }
 
 void NoteImage(bool player, bool cutscene, bool menu) {
@@ -257,6 +320,18 @@ Frame XrTick(bool projection, bool bDown, bool canFade) {
             SinceLaunchMs(), Seconds(g_machine.queuedAt(), now));
     }
     Probe(now, alpha);
+    // The world-mode byte: while the game's warp runs (no world, or loading) the black stays.
+    if (g_machine.Holding()) {
+        g_machine.NoteWorld(WorldMode());
+        const bool busy = g_machine.LoadBusy();
+        if (busy != g_busyLogged) {
+            g_busyLogged = busy;
+            Log("seamless: the game's load %s at %llu ms, %.1f s after it was queued (world mode %d)%s",
+                busy ? "is running" : "is over", SinceLaunchMs(), Seconds(g_machine.queuedAt(), now), g_machine.worldMode(),
+                busy ? ": black until the player image; the cap is 120 s after the queue"
+                     : ": the file's limit counts from here");
+        }
+    }
     const Step step = g_machine.Tick(now, projection, alpha, bSince, escape, canFade);
     if (step.changed) {
         // FadeIn and Done can come in one tick (a cut): both are logged.
@@ -271,9 +346,10 @@ Frame XrTick(bool projection, bool bDown, bool canFade) {
         Log("seamless: stage %s at %llu ms (%s)", StageName(step.stage), SinceLaunchMs(),
             step.stage == Stage::FadeIn || step.stage == Stage::Done ? g_machine.outcome() : step.why);
         if (step.stage == Stage::Done) {
-            Log("seamless: faded in at %llu ms since the launch: %s (black for %.1f s%s)", SinceLaunchMs(),
-                g_machine.outcome(), Seconds(g_machine.startAt(), g_machine.fadeAt()),
-                g_machine.cut() ? ", a cut" : "");
+            Log("seamless: faded in at %llu ms since the launch: %s (black for %.1f s%s; the fade began %.2f s "
+                "after the first player image)",
+                SinceLaunchMs(), g_machine.outcome(), Seconds(g_machine.startAt(), g_machine.fadeAt()),
+                g_machine.cut() ? ", a cut" : "", Seconds(g_machine.playerAt(), g_machine.fadeAt()));
         }
     }
     g_fade.store(g_machine.Black(now), std::memory_order_relaxed);
@@ -281,6 +357,38 @@ Frame XrTick(bool projection, bool bDown, bool canFade) {
     f.hud = g_machine.Hud();
     return f;
 }
+
+void GameTick(uintptr_t jin, bool onFoot) {
+    if (!On()) return;
+    const uint64_t now = GetTickCount64();
+    if (jin) arrival::ProbeTable(jin);
+    arrival::Update(now);
+    uint64_t key = 0;
+    {
+        std::lock_guard lock(g_mutex);
+        if (!g_machine.ArrivalDue()) return;
+        key = g_settings.arrivalKey;
+        if (!jin) return;  // the next image (the settle waits kArrivalWaitMs at most)
+        if (!onFoot) {
+            g_machine.NoteArrival(now, false);
+            Log("seamless: arrival: not played (Jin is not on foot: on his horse or in the air); the fade as before");
+            return;
+        }
+    }
+    const char* why = nullptr;
+    const bool launched = arrival::Start(jin, key, &why);
+    std::lock_guard lock(g_mutex);
+    g_machine.NoteArrival(GetTickCount64(), launched);
+    if (launched) {
+        Log("seamless: arrival: started %.2f s after the first player image; the black holds %.1f s more, then the fade",
+            Seconds(g_machine.playerAt(), now), kArrivalSettleMs / 1000.0);
+    } else {
+        Log("seamless: arrival: %016llX not played (%s): the fade as before", static_cast<unsigned long long>(key),
+            why ? why : "?");
+    }
+}
+
+bool ArrivalPlaying() { return arrival::Playing(); }
 
 float FadeNow() { return On() ? g_fade.load(std::memory_order_relaxed) : 0.0f; }
 

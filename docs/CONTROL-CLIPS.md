@@ -109,11 +109,11 @@ Then look at every new clip before it ships (a log event is not always a good pi
 |---|---|---|---|
 | Call horse | Thumb rest, hand at mouth | `call-horse.gif` | Hand at the mouth, touch the thumb rest: the whistle, the horse runs in. |
 | Mount | Grab the lit reins | `mount.gif` | Walk to the horse, grab the lit reins: Jin gets on. |
-| Ride on | Hold the reins | `ride-on.gif` | Hold the reins: the horse walks on. |
+| Ride on | Push the reins forward | `ride-on.gif` | Push the held reins forward: the horse trots on. |
 | Steer | Rein hand to a side | `steer.gif` | Move the rein hand to a side: the horse turns. |
 | Slow, stop | Pull the reins back | `slow-stop.gif` | Pull the reins back: the horse slows and stops. |
 | Back up | Keep pulling back | `back-up.gif` | Keep pulling back: the horse steps backwards. |
-| Gallop | Flick the reins | `gallop.gif` | Flick the reins with both hands: the horse gallops. |
+| Gallop | Whip the reins, a few times | `gallop.gif` | Whip the reins up and down: each whip is one step faster, trot, canter, gallop. |
 | Let go | Reins drop, horse stops | `let-go.gif` | Let go of the reins while riding: the horse stops. |
 | Dismount | Y button | `dismount.gif` | Press Y on the horse: Jin gets off. |
 | Stick steer | Left stick beats the reins | `stick-steer.gif` | Riding, steer with the left stick. |

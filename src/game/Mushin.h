@@ -6,6 +6,7 @@
 #include <string>
 
 #include "game/MushinGrip.h"
+#include "game/MushinLoco.h"
 #include "game/OwnDash.h"
 
 // Mushin (無心, "no-mind": the samurai's calm, clear focus in combat), Jin's first ability
@@ -169,6 +170,11 @@ struct Settings {
     // "hilt escape": NativeDraw's one-second escape draw with both hands on the hilt comes back
     // (off: a resting hand never draws, the owner 2026-12-07; MushinHilt.h).
     bool hiltEscape = false;
+    // "locomotion native" (MushinLoco.h; the owner 2026-12-08, bout 231: "way too sticky"): Jin's
+    // whole walk/run on his own clock in the focus, no layers on top; "locomotion layered" (the
+    // default) keeps the path of 2026-12-07 (the solve on his clock, grip, turn, stop, top,
+    // momentum).
+    mushinloco::Mode loco = mushinloco::kModeDefault;
 };
 
 inline bool Spacing(char ch) { return ch == ' ' || ch == ',' || ch == '\t' || ch == '\n' || ch == '\r'; }
@@ -210,7 +216,8 @@ inline bool Hex(const std::string& w, uint64_t* out) {
 // Words on any line: "slow 0.3", "time 3", "cooldown 8", "damage 6", "resolve 1",
 // "resolve at 1A2C" (hex), "resolve int", "resolve probe", "reach 8" (m), "nodash",
 // "tag 7024FE720265" (hex), "strike own|dive|x", "dive key C35806AF2D079700" (hex), "grip 3",
-// "turn 2", "stop 0.08", "top 900", "hilt escape". A number out of range leaves the default.
+// "turn 2", "stop 0.08", "top 900", "hilt escape", "locomotion native|layered". A number out of
+// range leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     s.on = exists;
@@ -310,6 +317,10 @@ inline Settings Parse(bool exists, const std::string& text) {
             uint64_t tag = 0;
             if (Hex(words[i + 1], &tag)) s.tag = tag;
             ++i;
+        } else if (w == "locomotion" && next) {
+            mushinloco::Mode m;
+            if (mushinloco::ParseMode(words[i + 1], &m)) s.loco = m;
+            ++i;
         } else if (w == "hilt" && next && words[i + 1] == "escape") {
             s.hiltEscape = true;
             ++i;
@@ -406,7 +417,7 @@ inline const char* EndName(End e) {
         case End::Menu: return "a menu";
         case End::Death: return "Jin died";
         case End::Off: return "mushin.txt was removed";
-        case End::Standoff: return "a standoff (its kick is the focus there)";
+        case End::Standoff: return "a challenge (its slow beats own the focus slot)";
         case End::Cap: return "the cap";
         case End::Kicked: return "kicked off (the toggle)";
     }
@@ -420,7 +431,7 @@ inline const char* RefuseName(Refuse r) {
         case Refuse::None: return "none";
         case Refuse::Cooldown: return "still cooling down";
         case Refuse::Resolve: return "not enough Resolve";
-        case Refuse::Locked: return "locked until Jin's first standoff";
+        case Refuse::Locked: return "locked until Jin's first challenge";
     }
     return "?";
 }
@@ -437,7 +448,7 @@ struct FocusInput {
     bool cutscene = false;     // a scripted camera or a movie
     bool menu = false;         // the pause menu or the title
     bool dead = false;         // Jin has no health
-    bool standoff = false;     // the game's standoff runs (its kick is the focus there)
+    bool standoff = false;     // a challenge runs (ChallengeGame.h: its slow beats own the focus)
     bool resolveKnown = false; // Resolve can be read
     // The owner: on a new game, not before the first mission's flashback teaches the standoff.
     // Locked only after the intro battle is seen and before any standoff (CameraProbe.cpp).
@@ -588,7 +599,7 @@ enum class Owner : uint8_t { None, Standoff, Mushin };
 inline const char* OwnerName(Owner o) {
     switch (o) {
         case Owner::None: return "nobody";
-        case Owner::Standoff: return "the standoff";
+        case Owner::Standoff: return "the challenge";
         case Owner::Mushin: return kName;
     }
     return "?";

@@ -50,6 +50,10 @@ void Stop();
 // game's 3D view; see cameramath::ImageTangents for the whole image.
 capture::RenderedView RenderedViewFor(uint64_t presentFrame);
 
+// An L3 mark while riding (debug/DebugTools.cpp): the foliage probe logs at once, with the
+// ramps and the view's pace (FoliageLayers.h, docs/FOLIAGE-LOD.md).
+void FoliageMark();
+
 // The eye of the last camera update in matched pairs (stereo_on.txt): 0 left, 1 right, -1 one
 // image (the middle view). For native stereo's probe (game/SyncStereo.h).
 int RenderedEye();
@@ -83,6 +87,9 @@ bool TopUpGadget(int item);
 // given when he has none, so that RB throws it (the throw spends that one). Any thread.
 int SmokeBombCount();
 bool GiveSmokeBomb();
+// A weapon in either of Jin's hands now (the katana, the tanto, a pulled weapon), from the
+// fingers' last pose; false when not known. Any thread (the seal stance, game/HandSigns.h).
+bool WeaponInHand();
 // `smoke cost 1` with the smoke bomb made at a point (SmokeAtPoint.h: the game spends none):
 // one of Jin's taken by the mod, when he has one; `left` the count after. Written straight to
 // his count, so the HUD's counter may show the old count until its next change. Any thread.

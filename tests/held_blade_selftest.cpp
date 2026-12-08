@@ -499,6 +499,42 @@ void TestSwingGate() {
 
 }  // namespace
 
+// The pinch (bout 230): the tanto beside the katana in one fist, under the fingers.
+void TestPinch() {
+    for (int side = 0; side < 2; ++side) {
+        float by[3];
+        const bool ok = hb::PinchOffset(side, by);
+        Check("pinch: an offset for either hand", ok && std::fabs(std::hypot(by[0], by[1]) - hb::kPinchApart) < 1e-4f &&
+                                                      by[2] == hb::kPinchUp);
+        // Across the handle from the palm: away from where the wrist lies round it.
+        tsv::nativearms::HandTarget hand{};
+        constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        tsv::dualwield::HandOnFrame(side, kIdentity, 0.0f, &hand);
+        Check("pinch: on the fingers' side", by[0] * hand.wrist[0] + by[1] * hand.wrist[1] < 0.0f);
+        // The tanto's frame from a hand: pinched, it is moved by the offset in the grip frame,
+        // and turned the same.
+        hb::Spec plain = hb::InHand(hb::Tanto(-4.7f, 36.0f, 2.5f, 0.35f), side, tsv::dualwield::Grip::Forward);
+        hb::Spec pinched = plain;
+        pinched.pinch = true;
+        float joint[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, -3, 100, 1}, a[16], b[16], grip[16];
+        const bool both = hb::FromHand(plain, joint, a) && hb::FromHand(pinched, joint, b) &&
+                          tsv::dualwield::GripFrame(side, joint, 0.0f, grip);
+        float moved[3] = {b[12] - a[12], b[13] - a[13], b[14] - a[14]}, inGrip[3];
+        for (int k = 0; k < 3; ++k) {
+            inGrip[k] = moved[0] * grip[k * 4] + moved[1] * grip[k * 4 + 1] + moved[2] * grip[k * 4 + 2];
+        }
+        float turned = 0.0f;
+        for (int i = 0; i < 11; ++i) {
+            turned = std::fmax(turned, std::fabs(a[i] - b[i]));
+        }
+        Check("pinch: the frame moved by the offset, not turned",
+              both && turned < 1e-5f && std::fabs(inGrip[0] - by[0]) < 1e-3f &&
+                  std::fabs(inGrip[1] - by[1]) < 1e-3f && std::fabs(inGrip[2] - by[2]) < 1e-3f);
+        tsv::nativearms::HandTarget back{};
+        Check("pinch: HandFor is its inverse", hb::HandFor(pinched, b, &back));
+    }
+}
+
 int main() {
     TestKatanaUnchanged();
     TestReverseGeometry();
@@ -507,6 +543,7 @@ int main() {
     TestBody();
     TestDrop();
     TestSwingGate();
+    TestPinch();
     std::printf("held_blade_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

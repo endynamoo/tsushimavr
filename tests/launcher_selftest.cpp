@@ -74,7 +74,8 @@ void TestTable() {
     for (const Setting& s : Settings()) tested += s.tested ? 1 : 0;
     // 9, 14 from the fights of 2026-12-02, and 7 of 2026-12-03 (enemies and VR swings, horse);
     // for the alpha the owner's five camera and stereo files, and not infinite_arrows.txt;
-    // and standoffs.txt and blade_wipe.txt (on by default, the owner's rule); prop_hits.txt (2026-12-04).
+    // and standoffs.txt (challenge.txt since 2026-12-08) and blade_wipe.txt (on by default, the
+    // owner's rule); prop_hits.txt (2026-12-04).
     // intro_horde.txt (2026-12-04, on by default: the owner's rule). tanto.txt (2026-12-04).
     // mushin.txt (2026-12-04, Mushin: on by default, the owner's rule). quiver_mesh.txt
     // (2026-12-06, on by default: the owner's rule).
@@ -140,6 +141,9 @@ void TestDebug() {
     // switch (its words tune it, "off" turns it off), not a setting or a diagnostic.
     Check("dev: mushin_wind.txt", InList(DevSwitches(), L"mushin_wind.txt") &&
                                       !FindDebug(L"mushin_wind.txt") && !Find(L"mushin_wind.txt"));
+    // The Eternal Sunshine switch (Sunshine.h): for testing and recording, a development switch.
+    Check("dev: sunshine.txt", InList(DevSwitches(), L"sunshine.txt") &&
+                                   !FindDebug(L"sunshine.txt") && !Find(L"sunshine.txt"));
     // Mushin's layers (MushinLayers.h): the defaults without the file, so a development switch.
     Check("dev: mushin_layers.txt", InList(DevSwitches(), L"mushin_layers.txt") &&
                                         !FindDebug(L"mushin_layers.txt") &&

@@ -437,6 +437,8 @@ enum Grips {
     kLeftBlade,
     kRightArrow,
     kRightDraw,
+    kLeftSheath,
+    kRightSheath,
     kGripCount
 };
 struct GripPose {
@@ -464,6 +466,14 @@ inline constexpr GripPose kGripPoses[kGripCount] = {
     {1, {{35, 65, 30}, {45, 70, 35}, {55, 75, 35}, {65, 75, 35}, {25, 20, 15}},
      false, {0, 0, 0}, {0, 0, 0}},
     {1, {{15, 85, 55}, {15, 90, 55}, {45, 85, 45}, {60, 85, 45}, {10, 10, 10}},
+     false, {0, 0, 0}, {0, 0, 0}},
+    // kLeftSheath and kRightSheath: either hand round the tanto's sheath, up under its guard
+    // (ScabbardDef.h TantoSheathDef, bout 230: the hand on it never closed). Not measured: the
+    // katana scabbard's fingers closed further round a sheath 4 cm thick (that one is 5.2), the
+    // thumb wrapped over them, its tip up toward the mouth.
+    {0, {{32, 62, 60}, {40, 78, 40}, {44, 68, 40}, {52, 42, 30}, {12, 30, 40}},
+     false, {0, 0, 0}, {0, 0, 0}},
+    {1, {{32, 62, 60}, {40, 78, 40}, {44, 68, 40}, {52, 42, 30}, {12, 30, 40}},
      false, {0, 0, 0}, {0, 0, 0}}};
 
 // The thumb on the scabbard: wrapped round it (73 degrees), ready to push, and flat with
@@ -535,8 +545,26 @@ private:
 // thumb stay as they were, open (the grip alone, the owner, 2026-12-06: "the index finger is
 // pointed out and the thumb pointed up ... in their previous state").
 inline constexpr bool kPointing[kFingers] = {true, false, false, false, true};
+
+// Interlocked fingers (TwoHand.h Interlocks: both hands on the tanto's short handle, the owner,
+// bout 230: "One hand's fingers sit on a sine phase and the other's on a cosine phase"): each of
+// the four fingers' first joint bends kInterlockDeg times sin (the real hand) or cos (the second
+// hand) of a quarter turn a finger, so that where one hand's finger tucks in or lifts out the
+// other's lies as it was, and the two slot between each other instead of overlapping.
+inline constexpr float kInterlockDeg = 12.0f;
+inline float InterlockBend(bool second, int finger) {
+    if (finger < 0 || finger >= kThumb) {
+        return 0.0f;
+    }
+    const float a = 1.5707963f * static_cast<float>(finger);
+    const float wave = second ? std::cos(a) : std::sin(a);
+    return kInterlockDeg * (std::fabs(wave) < 1.0e-6f ? 0.0f : wave);
+}
+
+// `interlock` (degrees a finger, its first joint; null: none) is added under the grips.
 inline bool PoseHand(float* joints, int side, float open, const float grip[kGripCount],
-                     float thumb = 0.0f, float fist = 0.0f, bool pointing = false) {
+                     float thumb = 0.0f, float fist = 0.0f, bool pointing = false,
+                     const float* interlock = nullptr) {
     GripPose poses[kGripCount];
     std::memcpy(poses, kGripPoses, sizeof(poses));
     ScabbardThumb(thumb, &poses[kLeftScabbard]);
@@ -572,6 +600,9 @@ inline bool PoseHand(float* joints, int side, float open, const float grip[kGrip
                 if (i != kThumb || k > 0 || !poses[g].base) {
                     turn[k] += (poses[g].bend[i][k] * kDegree - finger.bend[k]) * share[g];
                 }
+            }
+            if (interlock && k == 0 && i != kThumb && std::isfinite(interlock[i])) {
+                turn[k] += interlock[i] * kDegree * all;
             }
         }
         ApplyTurns(joints, side, i, finger, turn);

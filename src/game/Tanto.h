@@ -33,6 +33,8 @@
 #include <cstdlib>
 #include <string>
 
+#include "game/DrawSheathe.h"
+#include "game/ForcePull.h"
 #include "game/GrabChoice.h"
 #include "game/SheatheGuard.h"
 
@@ -76,7 +78,7 @@ inline constexpr float kNeckAbove = 150.0f;  // cm over an enemy's feet (Damage.
 //   pull <x>      how fast it (and its sheath) comes to the hand, of the katana's force pull's
 //                 speed (force_pull_speed.txt): 0.5 to 3; 1.5, a lighter thing comes faster
 //   nopull        no force pull: taken from the ground within 45 cm only (as since bout 163)
-//   aim <deg>     beyond 45 cm the hand's fingers point within this of it (10 to 90; 40)
+//   aim <deg>     beyond 45 cm the hand points within this of it (10 to 90; 45)
 //   sheathdrop <cm> its sheath let go further than this from its place on the belt falls (0 to
 //                 100; 35, the katana's scabbard's). 0: never, held within 45 cm (bout 169)
 enum class Button { Y, X, RightTrigger };
@@ -88,7 +90,7 @@ inline constexpr float kCrouchDefault = 20.0f;
 inline constexpr float kGripDefault = 2.5f;    // cm toward the guard (bout 156)
 inline constexpr float kWeightDefault = 0.35f;  // of the katana's: a short, light blade
 inline constexpr float kPullDefault = 1.5f;     // of the katana's force pull's speed
-inline constexpr float kAimDefault = 40.0f;     // degrees
+inline constexpr float kAimDefault = 45.0f;     // degrees: the katana's (ForcePull.h; bout 232)
 inline constexpr float kSheathDropDefault = 35.0f;  // cm: NativeDraw.h kHip
 
 struct Config {
@@ -368,7 +370,8 @@ inline float TipOf(float boxHigh) {
 // behaviour if it's lost"), and a right grip near its handle takes it again; with `nodrop` it
 // goes back to its sheath by itself instead. Riding, it goes back; on Jin's death it falls.
 enum class State { Stored, Sliding, Held, Inserting, Returning, Dropped };
-enum class Event { None, Took, Freed, Inserting, Sheathed, PutBack, Home, ByGame, Dropped, PickedUp };
+enum class Event { None, Took, Freed, Inserting, Sheathed, PutBack, Home, ByGame, Dropped, PickedUp,
+                   Snatched };
 
 // The joint the tanto hangs on, chosen once: in its sheath it has none, and the image it
 // leaves (TAKEN) it gets `attach`, or `spare` if the katana is on that joint then. It keeps
@@ -425,9 +428,11 @@ inline bool KatanaMayBeTaken(State tanto) {
 // comes to the hand. The tanto had it until bout 163 took it out ("a re-grip after sheathing
 // force-pulled the dropped tanto from 1.3 m", commit 3cc8617). So, for the tanto and its sheath:
 //   - within kPullNear (nativedrop::kReach, 45 cm) a grip takes it, as it always did;
-//   - beyond, only a hand whose fingers POINT at it (within tanto.txt's `aim`), and not while
-//     the hand is at his body (within kAtBody of what it could take there: the katana's hilt,
-//     the tanto's handle, its sheath): a re-grip at the belt is for those, never a pull;
+//   - beyond, only a hand whose fingers POINT at it (within tanto.txt's `aim`), and not as a
+//     re-grip at his body (ForcePull.h AtBodyRegrip: the hand within 12 cm of what it could
+//     take there, the katana's hilt, the tanto's handle, its sheath, a gadget, and not
+//     pointing within 20 degrees of the loose thing; bout 229 had 30 cm, which refused a tanto
+//     stuck at his feet: aiming down at it puts the hand by the hip);
 //   - each hand's press goes to one loose thing: within kPullNear the nearest, beyond it the
 //     one the fingers point at most nearly. The katana's own two (the katana, for the right
 //     hand; its scabbard, for the left) need no aim, as before, so a lone katana pulls exactly
@@ -437,8 +442,7 @@ inline bool KatanaMayBeTaken(State tanto) {
 enum class Loose { None = -1, Katana = 0, Scabbard = 1, Tanto = 2, Sheath = 3 };
 inline constexpr int kLooseKinds = 4;
 inline constexpr float kPullNear = 45.0f;   // cm: nativedrop::kReach
-inline constexpr float kPullFar = 200.0f;   // cm: nativedrop::kPullReach
-inline constexpr float kAtBody = 30.0f;     // cm from what the hand could take on his body
+inline constexpr float kPullFar = 250.0f;   // cm: nativedrop::kPullReach
 inline constexpr float kAimTie = 0.02f;     // of the cosine: a tie
 
 inline const char* LooseName(Loose l) {
@@ -462,7 +466,7 @@ struct PullRules {
     bool realistic = false;   // realistic_grab.txt
     bool pull = true;         // tanto.txt: `nopull` keeps the tanto's things within kPullNear
     float aimCos = 0.766f;    // cos of `aim` (40 degrees)
-    bool atBody = false;      // the hand is at his body (kAtBody)
+    float bodyDistance = -1.0f;  // cm to the nearest handle on his body, below 0 none
 };
 
 inline float AimCos(float degrees) {
@@ -483,7 +487,8 @@ inline bool Pullable(const LooseThing& t, const PullRules& r, const char** why =
         no = "further than 2 m";
     } else if (t.needsAim && !r.pull) {
         no = "nopull";
-    } else if (t.needsAim && r.atBody) {
+    } else if (t.needsAim &&
+               weapon::AtBodyRegrip(r.bodyDistance, weapon::OffDegrees(t.aim))) {
         no = "the hand is at his body";
     } else if (t.needsAim && !(t.aim >= r.aimCos)) {
         no = "the hand does not point at it";
@@ -531,13 +536,25 @@ inline Loose ChoosePull(const LooseThing (&things)[kLooseKinds], const PullRules
     return static_cast<Loose>(best);
 }
 
-// How long it takes to come to the hand: the katana's ForcePull law (NativeDrop.h: as long from
-// 68 cm as from nearer, from 170 as from further), at the katana's speed times `pull`.
+// How long it takes to come to the hand: within kPullNear a snap (ForcePull.h SnapSeconds, 50
+// to 80 ms); beyond, the katana's ForcePull law (NativeDrop.h: as long from 68 cm as from
+// nearer, from 170 as from further), at the katana's speed times `pull`.
 inline float PullSeconds(float distance, float katanaSpeed, float pull) {
+    if (std::isfinite(distance) && distance <= kPullNear) {
+        return weapon::SnapSeconds(distance);
+    }
     const float speed = (std::isfinite(katanaSpeed) && katanaSpeed >= 20.0f ? katanaSpeed : 290.0f) *
                         (std::isfinite(pull) && pull > 0.0f ? pull : kPullDefault);
     const float d = std::isfinite(distance) ? std::fmax(68.0f, std::fmin(170.0f, distance)) : 68.0f;
     return d / speed;
+}
+
+// The "shown ... from where the mod put it" line (CameraProbe.cpp PoseTanto): on a change of
+// state, when it is shown `gap` cm or more off (at most once a second), or every 30 s.
+inline constexpr float kShownGapSaid = 1.0f;  // cm
+inline bool ShownLineDue(bool stateChanged, float gap, uint64_t sinceMs) {
+    return stateChanged || (std::isfinite(gap) && gap >= kShownGapSaid && sinceMs >= 1000) ||
+           sinceMs >= 30000;
 }
 
 inline const char* StateName(State s) {
@@ -552,18 +569,21 @@ inline const char* StateName(State s) {
     return "?";
 }
 
-inline constexpr float kFree = 0.6f;       // of the blade, pulled out: it comes free
-inline constexpr float kDeep = 0.4f;       // at most this much out, let go: it is put away
-inline constexpr float kMouth = 6.0f;      // cm from the mouth's line for the tip to go in
-inline constexpr float kNearMouth = 14.0f; // cm: the sheath lights up
-inline constexpr float kAlign = 0.82f;     // cos 35 degrees: in line enough to go in
-inline constexpr float kTurnTime = 0.16f;  // s from the sheath's line into the hand
-inline constexpr float kBackSpeed = 120.0f;  // cm/s back into the sheath by itself
-inline constexpr float kOutPast = 4.0f;    // cm past the tip: pulled back out of the mouth
+// The numbers are the weapon system's (DrawSheathe.h TantoSheathe: the katana's shares and
+// times, a short blade's mouth); the names stay for the tanto's readers.
+inline constexpr weapon::SheatheDef kSheathe = weapon::TantoSheathe();
+inline constexpr float kFree = kSheathe.freeShare;      // of the blade, pulled out: it comes free
+inline constexpr float kDeep = kSheathe.deepShare;      // at most this much out, let go: it is put away
+inline constexpr float kMouth = kSheathe.mouth;         // cm from the mouth's line for the tip to go in
+inline constexpr float kNearMouth = kSheathe.nearMouth; // cm: the sheath lights up
+inline constexpr float kAlign = kSheathe.align;         // cos 35 degrees: in line enough to go in
+inline constexpr float kTurnTime = kSheathe.turnTime;   // s from the sheath's line into the hand
+inline constexpr float kBackSpeed = kSheathe.backSpeed; // cm/s back into the sheath by itself
+inline constexpr float kOutPast = kSheathe.outPast;     // cm past the tip: pulled back out of the mouth
 // Never stuck (the owner, 2026-12-04; NativeDraw.h kEscapeMs): its tip held within this of
 // the mouth, at any angle, the grip down, for kEscapeTime: it goes back into its sheath.
-inline constexpr float kEscapeReach = 10.0f;  // cm
-inline constexpr float kEscapeTime = 1.0f;    // s
+inline constexpr float kEscapeReach = kSheathe.escapeReach;  // cm
+inline constexpr float kEscapeTime = kSheathe.escapeTime;    // s
 // With its sheath held in the left hand (Scabbard.h SheathHold, bout 169), it goes in as the
 // katana does into a held scabbard with the wider acceptance of bouts 160 to 168 (NativeDraw.h
 // Enters: up to 110 degrees turned; the insertion lines it up), the mouth wider and deeper.
@@ -572,14 +592,38 @@ inline constexpr float kEscapeTime = 1.0f;    // s
 // mouth goes in, turned less than 90 degrees (the katana's kPointsIn), and only once it has been
 // away from the mouth (kArmAway) or kArmTime in the hand since it was drawn or the sheath was
 // taken: holding the sheath never sheathes it by itself. On the belt nothing changes.
-inline constexpr float kAlignHeld = 0.0f;  // cos 90 degrees (bout 169 took 110)
-inline constexpr float kArmAway = 20.0f;   // cm from the mouth
-inline constexpr float kArmTime = 0.7f;    // s: NativeDraw.h kArmMs
-inline constexpr float kMouthHeld = 12.0f;   // cm from the mouth's line
-inline constexpr float kMouthHeldDepth = 8.0f;  // cm before or inside the mouth
+inline constexpr float kAlignHeld = kSheathe.alignHeld;  // cos 90 degrees (bout 169 took 110)
+inline constexpr float kArmAway = kSheathe.armAway;   // cm from the mouth
+inline constexpr float kArmTime = kSheathe.armTime;   // s: NativeDraw.h kArmMs
+inline constexpr float kMouthHeld = kSheathe.mouthHeld;   // cm from the mouth's line
+inline constexpr float kMouthHeldDepth = kSheathe.mouthHeldDepth;  // cm before or inside the mouth
+
+// How far a hand has drawn it out (cm), from its wrist's move `d` since the take (the sheath's
+// frame: out of the mouth is -Z). The right hand's draw counts only what runs along the
+// sheath's line, as always. A LOOSE draw (the left hand, across the body: bout 230, 11:58, it
+// was taken twice and let go 0.4 and 0.7 s later, never out) counts the wrist's whole move,
+// as long as it goes out of the mouth within kLooseCone of the sheath's line: a left hand at
+// the front right pulls out and away to its own side, never straight along the sheath.
+inline constexpr float kLooseCos = 0.34f;  // cos 70 degrees
+inline float DrawTravel(const float d[3], bool loose) {
+    if (!std::isfinite(d[0]) || !std::isfinite(d[1]) || !std::isfinite(d[2])) {
+        return 0.0f;
+    }
+    const float along = -d[2];
+    if (!(along > 0.0f)) {
+        return 0.0f;
+    }
+    const float all = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    return loose && along >= kLooseCos * all ? all : along;
+}
 
 class Draw {
 public:
+    // Its numbers (DrawSheathe.h): the tanto's by default; any weapon with a scabbard runs the
+    // same machine on its own SheatheDef.
+    explicit Draw(const weapon::SheatheDef& def = kSheathe) : def_(def) {}
+    const weapon::SheatheDef& def() const { return def_; }
+
     // Places are in the sheath's frame (where the tanto rests, its +Z to the tip).
     struct Input {
         float dt = 0.0f;
@@ -587,7 +631,11 @@ public:
         bool grip = false;      // the right grip (the tanto's press: see Choose)
         bool take = false;      // that grip went down with the tanto picked
         bool handValid = false;
-        float hand[3] = {};     // the player's right wrist
+        float hand[3] = {};     // the player's wrist (of the hand that takes it)
+        bool loose = false;     // the left hand draws it: DrawTravel's loose draw
+        // Snatched out of its sheath into a hand that holds the katana (DualWield.h, the pinch):
+        // no slide (that hand cannot ride its handle out), it turns into the hand from its line.
+        bool snatch = false;
         bool bladeKnown = false;
         float tip[3] = {};      // the tanto in the hand: its tip
         float along[3] = {};    // and its +Z, a unit vector
@@ -625,7 +673,7 @@ public:
         // A game move leaves a dropped one where it lies.
         if (!in.known || (in.gameMove && state_ != State::Dropped)) {
             const bool was = state_ != State::Stored;
-            *this = Draw{};
+            Reset();
             out.event = was ? (in.gameMove ? Event::ByGame : Event::Home) : Event::None;
             return out;
         }
@@ -637,9 +685,22 @@ public:
         }
         switch (state_) {
             case State::Stored:
+                if (in.snatch && in.grip) {
+                    state_ = State::Held;
+                    travel_ = length + def_.outPast;
+                    turn_ = 0.0f;
+                    turnTime_ = def_.turnTime;
+                    armed_ = false;
+                    heldFor_ = 0.0f;
+                    out.event = Event::Snatched;
+                    break;
+                }
                 if (in.take && in.grip && in.handValid) {
                     state_ = State::Sliding;
                     start_ = in.hand[2];
+                    for (int k = 0; k < 3; ++k) {
+                        startAt_[k] = in.hand[k];
+                    }
                     travel_ = 0.0f;
                     out.event = Event::Took;
                 }
@@ -648,8 +709,10 @@ public:
                 if (!in.grip) {
                     Back(&out);
                 } else if (in.handValid) {
-                    travel_ = std::fmax(0.0f, start_ - in.hand[2]);
-                    if (travel_ >= kFree * length) {
+                    const float moved[3] = {in.hand[0] - startAt_[0], in.hand[1] - startAt_[1],
+                                            in.hand[2] - startAt_[2]};
+                    travel_ = DrawTravel(moved, in.loose);
+                    if (weapon::Freed(def_, travel_, length)) {
                         state_ = State::Held;
                         turn_ = 0.0f;
                         armed_ = false;
@@ -659,38 +722,37 @@ public:
                 }
                 break;
             case State::Held: {
-                turn_ = std::fmin(1.0f, turn_ + dt / turnTime_);
+                turn_ = weapon::TurnIn(turn_, dt, turnTime_);
                 fromGround_ = fromGround_ && turn_ < 1.0f;
-                travel_ = length + kOutPast;
+                travel_ = length + def_.outPast;
                 if (in.sheathTaken) {
                     armed_ = false;
                     heldFor_ = 0.0f;
                 }
                 if (turn_ >= 1.0f) {
                     heldFor_ += dt;
-                    armed_ = armed_ || heldFor_ >= kArmTime ||
-                             (in.bladeKnown &&
-                              std::hypot(in.tip[0], in.tip[1], in.tip[2]) >= kArmAway);
+                    armed_ = weapon::Armed(def_, armed_, heldFor_, in.bladeKnown,
+                                           std::hypot(in.tip[0], in.tip[1], in.tip[2]));
                 }
                 const bool mayEnter = !in.sheathHeld || armed_;
-                const bool pointsIn = in.bladeKnown && in.along[2] > kAlignHeld;
+                const bool pointsIn = in.bladeKnown && in.along[2] > def_.alignHeld;
                 const float radial = in.bladeKnown ? std::hypot(in.tip[0], in.tip[1]) : 1.0e9f;
                 const bool lined =
-                    in.bladeKnown && in.along[2] >= (in.sheathHeld ? kAlignHeld : kAlign);
-                const float mouth = in.sheathHeld ? kMouthHeld : kMouth;
-                const float depth = in.sheathHeld ? kMouthHeldDepth : 3.0f;
+                    in.bladeKnown && in.along[2] >= (in.sheathHeld ? def_.alignHeld : def_.align);
+                const float mouth = in.sheathHeld ? def_.mouthHeld : def_.mouth;
+                const float depth = in.sheathHeld ? def_.mouthHeldDepth : 3.0f;
                 const bool atMouth =
                     radial <= mouth && in.tip[2] >= -depth && in.tip[2] <= depth;
-                out.nearMouth = in.grip && in.bladeKnown && radial <= kNearMouth &&
-                                in.tip[2] >= -kNearMouth && in.tip[2] <= 4.0f;
+                out.nearMouth = in.grip && in.bladeKnown && radial <= def_.nearMouth &&
+                                in.tip[2] >= -def_.nearMouth && in.tip[2] <= 4.0f;
                 // The escape: whatever its angle on the belt; with the sheath held, only a tip
                 // that points in (a tanto held beside the held sheath stays in the hand).
                 const bool tipAtMouth = in.grip && in.bladeKnown && turn_ >= 1.0f &&
                                         std::hypot(in.tip[0], in.tip[1], in.tip[2]) <=
-                                            kEscapeReach &&
+                                            def_.escapeReach &&
                                         (!in.sheathHeld || (pointsIn && armed_));
                 escape_ = tipAtMouth ? escape_ + dt : 0.0f;
-                if (in.guard && escape_ >= kEscapeTime) {
+                if (in.guard && weapon::EscapeDue(def_, escape_)) {
                     out.refused = weapon::Sheathe::Escape;
                     escape_ = 0.0f;  // held there again after the guard: a full second
                 }
@@ -698,7 +760,7 @@ public:
                 if (in.guard && enters && in.grip && out.refused == weapon::Sheathe::None) {
                     out.refused = weapon::Sheathe::Insert;
                 }
-                if (escape_ >= kEscapeTime) {
+                if (weapon::EscapeDue(def_, escape_)) {
                     Back(&out);  // the escape: whatever its angle
                     out.event = Event::Sheathed;
                     out.escaped = true;
@@ -721,18 +783,18 @@ public:
                 if (in.handValid) {
                     travel_ = std::fmax(0.0f, length - (in.hand[2] - start_));
                 }
-                if (travel_ > length + kOutPast) {
+                if (travel_ > length + def_.outPast) {
                     state_ = State::Held;  // pulled back out
                     turn_ = 1.0f;
                     armed_ = false;  // away from the mouth again first (or kArmTime)
                     heldFor_ = 0.0f;
                 } else if (travel_ <= 0.5f) {
-                    *this = Draw{};
+                    Reset();
                     out.event = Event::Sheathed;
                     out.state = State::Stored;
                     return out;
                 } else if (!in.grip) {
-                    const bool deep = travel_ <= kDeep * length;
+                    const bool deep = weapon::PutAwayOnRelease(def_, travel_, length);
                     state_ = State::Returning;
                     turn_ = 0.0f;
                     out.event = deep ? Event::Sheathed : Event::PutBack;
@@ -740,7 +802,7 @@ public:
                 break;
             case State::Dropped:
                 if (in.giveBack || in.away) {
-                    *this = Draw{};
+                    Reset();
                     out.event = Event::Home;
                     return out;
                 }
@@ -749,18 +811,19 @@ public:
                     turn_ = 0.0f;
                     armed_ = false;
                     heldFor_ = 0.0f;
-                    turnTime_ = std::fmax(kTurnTime, std::fmin(2.0f, in.pickTime));
+                    // A snap or a catch's glide as short as it is (ForcePull.h kSnapLeast).
+                    turnTime_ = std::fmax(weapon::kSnapLeast, std::fmin(2.0f, in.pickTime));
                     fromGround_ = true;
                     out.event = Event::PickedUp;
                 }
                 break;
             case State::Returning:
                 if (turn_ > 0.0f) {
-                    turn_ = std::fmax(0.0f, turn_ - dt / kTurnTime);
+                    turn_ = weapon::TurnOut(turn_, dt, def_.turnTime);
                 } else {
-                    travel_ = std::fmax(0.0f, travel_ - kBackSpeed * dt);
+                    travel_ = std::fmax(0.0f, travel_ - def_.backSpeed * dt);
                     if (travel_ <= 0.0f) {
-                        *this = Draw{};
+                        Reset();
                         out.event = out.event == Event::None ? Event::Home : out.event;
                         return out;
                     }
@@ -779,10 +842,13 @@ public:
     State state() const { return state_; }
 
 private:
+    // Back to its sheath's rest, with its numbers kept.
+    void Reset() { *this = Draw{def_}; }
+
     void Drop(Output* out) {
         state_ = State::Dropped;
         turn_ = 0.0f;
-        turnTime_ = kTurnTime;
+        turnTime_ = def_.turnTime;
         fromGround_ = false;
         out->event = Event::Dropped;
     }
@@ -797,11 +863,13 @@ private:
         state_ = State::Returning;
     }
 
+    weapon::SheatheDef def_;
     State state_ = State::Stored;
     float start_ = 0.0f;
+    float startAt_[3] = {};  // the wrist at the take (DrawTravel)
     float travel_ = 0.0f;
     float turn_ = 0.0f;
-    float turnTime_ = kTurnTime;  // s into the hand: longer from the ground (its pull)
+    float turnTime_ = def_.turnTime;  // s into the hand: longer from the ground (its pull)
     bool fromGround_ = false;
     float escape_ = 0.0f;  // s its tip has been held at the mouth
     bool armed_ = false;   // away from the mouth (or kArmTime) since drawn or the sheath taken
@@ -811,18 +879,21 @@ private:
 // How much the drawn right hand is kept on its handle (0 to 1): from the take until it is
 // free and turned into the hand, and on its way in, as the katana's anchor does (the owner,
 // bout 152: "my hand slid right through it"). Eased in over kAnchorIn, out as it turns.
-inline constexpr float kAnchorIn = 0.12f;  // s
-inline float AnchorWeight(State state, float turn, float was, float dt) {
-    const float step = dt > 0.0f && dt <= 0.5f ? dt / kAnchorIn : 0.0f;
-    switch (state) {
-        case State::Sliding:
-        case State::Inserting: return std::fmin(1.0f, was + step);
-        case State::Held: return std::fmin(was, std::fmax(0.0f, 1.0f - turn));
-        case State::Returning:
-        case State::Dropped:
-        case State::Stored: return std::fmax(0.0f, was - step);
+// The weapon system's one rule (DrawSheathe.h KeptOnHandle), on the tanto's numbers.
+inline constexpr float kAnchorIn = kSheathe.anchorIn;  // s
+inline weapon::DrawPhase PhaseOf(State s) {
+    switch (s) {
+        case State::Sliding: return weapon::DrawPhase::Sliding;
+        case State::Held: return weapon::DrawPhase::Held;
+        case State::Inserting: return weapon::DrawPhase::Inserting;
+        case State::Returning: return weapon::DrawPhase::Returning;
+        case State::Dropped: return weapon::DrawPhase::Dropped;
+        case State::Stored: return weapon::DrawPhase::Stored;
     }
-    return 0.0f;
+    return weapon::DrawPhase::Stored;
+}
+inline float AnchorWeight(State state, float turn, float was, float dt) {
+    return weapon::KeptOnHandle(PhaseOf(state), turn, was, dt, kAnchorIn);
 }
 
 // --- Real hits -----------------------------------------------------------------------------
