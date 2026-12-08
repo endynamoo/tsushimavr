@@ -1,5 +1,6 @@
 // Offline checks for the seamless boot (src/game/SeamlessBoot.h): seamless_boot.txt, the stages
-// from the boot to Jin, each way the black lifts early, and the fade-in curve.
+// from the boot to Jin, each way the black lifts early, the fade-in curve, and the fast boot
+// (2026-12-08): the early load at the boot's end and the fade from the first player image.
 //
 //   build/bin/seamless_boot_selftest.exe
 
@@ -25,7 +26,14 @@ void Check(const char* name, bool ok) {
     }
 }
 
+// The first version's gate (the game's fade, settle 0.25 s, a 1 s fade): the older tests.
 Settings On() {
+    int bad = 0;
+    return Parse("start game\nsettle 0.25\nfade 1.0\n", true, &bad);
+}
+
+// The defaults (the fast boot).
+Settings Fast() {
     int bad = 0;
     return Parse("", true, &bad);
 }
@@ -49,7 +57,8 @@ void TestFile() {
     Check("file: no file is off (S1)", !s.on && bad == 0);
     s = Parse("", true, &bad);
     Check("file: an empty file is on", s.on && bad == 0);
-    Check("file: the defaults", s.fadeMs == 1000 && s.settleMs == 250 && s.limitMs == 40000 && s.delayMs == 200);
+    Check("file: the defaults", s.fadeMs == 500 && s.settleMs == 0 && s.limitMs == 40000 && s.delayMs == 200 &&
+                                    s.early && s.start == FadeStart::Image);
     s = Parse("off\n", true, &bad);
     Check("file: off", !s.on && bad == 0);
     s = Parse("off\non # back on\n", true, &bad);
@@ -59,9 +68,16 @@ void TestFile() {
                                s.delayMs == 400);
     s = Parse("FADE 2\nOff\n", true, &bad);
     Check("file: any case", !s.on && s.fadeMs == 2000 && bad == 0);
-    s = Parse("fade 3\nfade x\nlimit 5\nhello\nfade 1 2\nsettle -1\n", true, &bad);
-    Check("file: out of range or not understood changes nothing", s.on && bad == 6 && s.fadeMs == 1000 &&
-                                                                      s.limitMs == 40000 && s.settleMs == 250);
+    s = Parse("fade 3\nfade x\nlimit 5\nhello\nfade 1 2\nsettle -1\nfade 0.1\nearly maybe\nstart now\nearly\n",
+              true, &bad);
+    Check("file: out of range or not understood changes nothing",
+          s.on && bad == 10 && s.fadeMs == 500 && s.limitMs == 40000 && s.settleMs == 0 && s.early &&
+              s.start == FadeStart::Image);
+    s = Parse("early off\nstart game\nfade 0.2\n", true, &bad);
+    Check("file: early off, start game, the shortest fade",
+          s.on && bad == 0 && !s.early && s.start == FadeStart::Game && s.fadeMs == 200);
+    s = Parse("EARLY OFF\nearly on\nStart Image\n", true, &bad);
+    Check("file: early and start, any case, the last wins", bad == 0 && s.early && s.start == FadeStart::Image);
     s = Parse("# only a comment\n\n   \n", true, &bad);
     Check("file: comments and blank lines", s.on && bad == 0);
 }
@@ -453,6 +469,195 @@ void TestQueuedFirst() {
     Check("queued first: loading", m.stage() == Stage::Loading);
 }
 
+// The 2026-12-08 11:53 start (ms since the launch), with the defaults: the fade from the first
+// player image (19850) and the projection (19914), over 0.5 s, with the game's own fade (1.0 then
+// under 0.1 at 20330).
+void TestImageStart() {
+    Machine m;
+    m.Start(Fast(), true, 2386);
+    RunWorld(m, 2386, 13750, 2, false, false, 1.0f);
+    m.NoteTitleRow(13756, true);
+    RunWorld(m, 13757, 13950, 2, false, false, 1.0f);
+    Check("image: the load due", m.TakeLoad(13956));
+    m.NoteLoad(13956, true);
+    RunWorld(m, 13960, 14460, 2, false, false, 1.0f);
+    RunWorld(m, 14469, 19840, 0, false, false, 1.0f);
+    Check("image: black through the load", m.stage() == Stage::Loading && m.Black(19840) == 1.0f);
+    // The first player image; the projection 64 ms later.
+    m.NoteWorld(2);
+    m.NoteImage(19850, true, false);
+    m.Tick(19850, false, 1.0f, 0, false, true);
+    m.Tick(19861, false, 1.0f, 0, false, true);
+    Check("image: waits for the projection", m.stage() == Stage::Loading);
+    Step s = m.Tick(19914, true, 0.95f, 0, false, true);
+    Check("image: ready at the projection, the game's fade still up", s.changed && s.stage == Stage::Settle);
+    s = m.Tick(19925, true, 0.9f, 0, false, true);
+    Check("image: no settle by default: the fade at once", m.stage() == Stage::FadeIn &&
+                                                              std::strcmp(m.outcome(), "Jin in control") == 0);
+    const uint64_t fadeAt = m.fadeAt();
+    Check("image: the fade 75 ms after the first image", fadeAt - m.playerAt() == 75);
+    Check("image: dark at its start", m.Black(fadeAt + 50) > 0.95f);
+    Check("image: part light half-way", m.Black(fadeAt + 250) > 0.5f && m.Black(fadeAt + 250) < 0.9f);
+    RunWorld(m, fadeAt + 11, fadeAt + 490, 2, true, true, 0.0f);
+    Check("image: still fading at 0.49 s", m.stage() == Stage::FadeIn && m.Black(fadeAt + 490) > 0.0f);
+    RunWorld(m, fadeAt + 501, fadeAt + 520, 2, true, true, 0.0f);
+    Check("image: done after 0.5 s", m.stage() == Stage::Done && m.Black(fadeAt + 520) == 0.0f && m.Hud());
+    Check("image: light 0.6 s after the first image (was 1.7 s)", fadeAt + 500 - m.playerAt() <= 600);
+    // A cutscene first still lifts at 1 s of a scripted camera (no player image).
+    Machine c;
+    c.Start(Fast(), true, 0);
+    c.NoteTitleRow(100, true);
+    c.TakeLoad(300);
+    c.NoteLoad(300, true);
+    for (uint64_t t = 5000; t < 6100; t += 11) {
+        c.NoteWorld(2);
+        c.NoteImage(t, false, true);
+        c.Tick(t, true, 0.0f, 0, false, true);
+    }
+    Check("image: a cutscene first", c.stage() == Stage::FadeIn &&
+                                         std::strcmp(c.outcome(), "a cutscene or dialogue first") == 0);
+    // No projection: never ready (flat, the head not tracked).
+    Machine n;
+    n.Start(Fast(), true, 0);
+    n.NoteTitleRow(100, true);
+    n.TakeLoad(300);
+    n.NoteLoad(300, true);
+    RunWorld(n, 310, 9000, 2, true, false, 0.0f);
+    Check("image: no projection, still black", n.stage() == Stage::Loading);
+    // A file's settle still holds.
+    int bad = 0;
+    Machine q;
+    q.Start(Parse("settle 0.25\n", true, &bad), true, 0);
+    q.NoteTitleRow(100, true);
+    q.TakeLoad(300);
+    q.NoteLoad(300, true);
+    q.NoteWorld(2);
+    q.NoteImage(5000, true, false);
+    Run(q, 5000, 5200, true, 1.0f);
+    Check("image: the file's settle", q.stage() == Stage::Settle);
+    Run(q, 5211, 5300, true, 1.0f);
+    Check("image: then the fade", q.stage() == Stage::FadeIn);
+}
+
+// The game's thread notes a moment after the headset's thread read its clock: a tick "before"
+// the note must not count it as long ago (an unsigned wrap would lift at once).
+void TestClockOrder() {
+    Machine m;
+    m.Start(Fast(), true, 0);
+    m.NoteTitleRow(5000, true);
+    m.Tick(4990, false, 1.0f, 0, false, true);
+    m.Tick(4995, false, 1.0f, 0, false, true);
+    Check("clock order: Continue noted late, no lift", m.stage() == Stage::Title);
+    Machine e;
+    e.Start(Fast(), true, 0);
+    e.NoteEarly(10000);
+    e.Tick(9995, false, 1.0f, 0, false, true);
+    e.Tick(9999, false, 1.0f, 0, false, true);
+    Check("clock order: the early load noted late, no lift", e.stage() == Stage::Loading);
+    Machine n;
+    n.Start(Fast(), false, 0);
+    n.NoteTitleRow(3000, false);
+    n.Tick(2995, false, 1.0f, 0, false, true);
+    Check("clock order: the title noted late, no lift", n.stage() == Stage::NoSave);
+    Machine f;
+    f.Start(Fast(), true, 0);
+    f.Tick(100, false, 1.0f, 0, true, true);  // Escape: the fade at 100
+    Check("clock order: a frame before the fade is black", f.Black(99) == 1.0f);
+}
+
+void TestEarlyNext() {
+    Check("early next: the warp up", EarlyNext(1000, 1000, true) == EarlyStep::Taken);
+    Check("early next: wait", EarlyNext(3999, 1000, false) == EarlyStep::Wait);
+    Check("early next: 3 s, the title", EarlyNext(4000, 1000, false) == EarlyStep::Fallback);
+    Check("early next: the warp wins over the time", EarlyNext(9000, 1000, true) == EarlyStep::Taken);
+    Check("early next: a clock behind waits", EarlyNext(900, 1000, false) == EarlyStep::Wait);
+}
+
+// The early load at the boot's end (10.1 s), its warp up 20 ms later; then the load as before.
+void TestEarly() {
+    Machine m;
+    m.Start(Fast(), true, 2386);
+    Check("early: wanted on the hold", m.WantEarly());
+    RunWorld(m, 2386, 10100, 0, false, false, 1.0f);
+    m.NoteEarly(10100);
+    Check("early: once", !m.WantEarly() && m.early() && m.queuedAt() == 10100);
+    Check("early: no load on a later Continue", !m.TakeLoad(20000));
+    Step s = m.Tick(10111, false, 1.0f, 0, false, true);
+    Check("early: loading", s.changed && s.stage == Stage::Loading &&
+                                std::strcmp(s.why, "the load is queued at the boot's end (no title)") == 0);
+    m.NoteEarlyWarp(10120);
+    m.NoteEarlyFallback();  // too late: the warp was seen, nothing changes
+    Check("early: the warp seen, no fallback after it", m.earlyWarpAt() == 10120 && m.early() && m.queuedAt() == 10100);
+    RunWorld(m, 10122, 16500, 0, false, false, 1.0f);
+    Check("early: no world is the load running", m.stage() == Stage::Loading && m.LoadBusy());
+    RunWorld(m, 16511, 16550, 1, false, false, 1.0f);
+    Check("early: black through the load (no lift at 12 s)", m.stage() == Stage::Loading && m.Holding());
+    m.NoteWorld(2);
+    m.NoteImage(16560, true, false);
+    m.Tick(16560, true, 1.0f, 0, false, true);
+    m.Tick(16571, true, 1.0f, 0, false, true);
+    Check("early: the fade from the first image", m.stage() == Stage::FadeIn && m.fadeAt() == 16571);
+    RunWorld(m, 16582, 17100, 2, true, true, 0.0f);
+    Check("early: done", m.stage() == Stage::Done);
+}
+
+// The early load starts no warp: the title after all, and its Continue loads as before.
+void TestEarlyFallback() {
+    Machine m;
+    m.Start(Fast(), true, 2386);
+    m.NoteEarly(10100);
+    RunWorld(m, 10100, 13090, 0, false, false, 1.0f);
+    Check("fallback: loading while it waits", m.stage() == Stage::Loading);
+    m.NoteEarlyFallback();
+    Check("fallback: back to the hold", m.stage() == Stage::Hold && m.earlyFailed() && !m.early() &&
+                                            m.queuedAt() == 0 && m.Holding());
+    Check("fallback: early not again", !m.WantEarly());
+    RunWorld(m, 13111, 18700, 0, false, false, 1.0f);
+    m.NoteTitleRow(18710, true);
+    RunWorld(m, 18711, 18900, 2, false, false, 1.0f);
+    Check("fallback: the title's Continue", m.stage() == Stage::Title);
+    Check("fallback: the load at 0.2 s", m.TakeLoad(18910));
+    m.NoteLoad(18911, true);
+    RunWorld(m, 18920, 19400, 2, false, false, 1.0f);
+    Check("fallback: loading again", m.stage() == Stage::Loading);
+    Check("fallback: no early lift later", (RunWorld(m, 19411, 31000, 0, false, false, 1.0f), m.stage() == Stage::Loading));
+    m.NoteWorld(2);
+    m.NoteImage(31000, true, false);
+    Run(m, 31000, 31100, true, 1.0f);
+    Check("fallback: Jin in control", m.stage() == Stage::FadeIn && std::strcmp(m.outcome(), "Jin in control") == 0);
+    // Neither the warp nor the title (the boot let go, the fallback never called): 12 s.
+    Machine n;
+    n.Start(Fast(), true, 0);
+    n.NoteEarly(10000);
+    RunWorld(n, 10000, 21990, 0, false, false, 1.0f);
+    Check("never: black before 12 s", n.stage() == Stage::Loading);
+    RunWorld(n, 22001, 22100, 0, false, false, 1.0f);
+    Check("never: lifts at 12 s", n.stage() == Stage::FadeIn &&
+                                      std::strcmp(n.outcome(), "the early load started no warp, and no title came") == 0);
+    // B still lifts while the early load waits.
+    Machine b;
+    b.Start(Fast(), true, 0);
+    b.NoteEarly(1000);
+    Run(b, 1000, 3000, false, 1.0f, 1000);
+    Check("early: B lifts", b.stage() == Stage::FadeIn && std::strcmp(b.outcome(), "the player held B") == 0);
+    // Early off, no save, or the switch off: never wanted.
+    int bad = 0;
+    Machine o;
+    o.Start(Parse("early off\n", true, &bad), true, 0);
+    Check("early off: not wanted", !o.WantEarly());
+    Machine ns;
+    ns.Start(Fast(), false, 0);
+    Check("no save: no early", !ns.WantEarly());
+    Machine off;
+    off.Start(Parse("", false, &bad), true, 0);
+    Check("switch off: no early", !off.WantEarly());
+    // The load already queued by Continue: no early.
+    Machine q;
+    q.Start(Fast(), true, 0);
+    q.NoteLoad(500, true);
+    Check("queued: no early", !q.WantEarly());
+}
+
 }  // namespace
 
 int main() {
@@ -471,6 +676,11 @@ int main() {
     TestQueuedFirst();
     TestSlowLoad();
     TestStuckLoad();
+    TestImageStart();
+    TestClockOrder();
+    TestEarlyNext();
+    TestEarly();
+    TestEarlyFallback();
     std::printf("seamless_boot_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -2,6 +2,7 @@
 #include "game/GameSound.h"
 
 #include <windows.h>
+#include <intrin.h>
 #include <shlobj.h>
 
 #include <atomic>
@@ -20,6 +21,7 @@
 
 #include "common/Log.h"
 #include "game/MainMenu.h"
+#include "game/SeamlessBoot.h"
 #include "game/SeamlessBootGame.h"
 #include "xr/ViGEmGamepad.h"
 
@@ -115,6 +117,37 @@ constexpr uint8_t kLoadPendingCode[] = {
 constexpr uintptr_t kFlowRequests = 0x91300;
 constexpr uintptr_t kFlowCount = 0x91308;
 constexpr uintptr_t kRequestKind = 0x28;
+
+// --- The early load (seamless_boot.txt "early"; captures/SEAMLESS-FAST-2026-12-08.md) -------
+// The boot's Finalize (state 7) update, +0x5A26CB: "mov dl, 1; lea rcx, [the game object]; call
+// WarpForTitleWorld (+0x50FB20)", returning to +0x5A26D9; then the state goes to 8 (Done). An
+// inline hook on WarpForTitleWorld's entry, for that caller only, queues the game's own load of
+// the newest save (QueueLoadSlot, as Continue) and skips the title's warp. The flow then asks
+// the save's warp (+0x5107A0, as from the title). The boot's tick (+0x5A1E90) calls its update
+// at +0x5A1F89 and then tests "state != 8" at +0x5A1F8E (it is called again next frame while
+// so): a mid hook there puts the state back to 7 while the early load waits for its warp, so
+// the Finalize update calls the hook again each frame on the game's thread: the warp up ends
+// the boot with no title; none in 3 s calls the title's warp after all.
+// +0x918190 (the game object's warps: [+0x98] an array, [+0xA0] the count) is checked whole.
+constexpr uintptr_t kTitleWarpAt = 0x50FB20;
+constexpr uint8_t kTitleWarpCode[] = {0x4C, 0x8B, 0xDC, 0x55, 0x53, 0x49, 0x8D, 0xAB, 0xA8, 0xFE,
+                                      0xFF, 0xFF, 0x48, 0x81, 0xEC, 0x48, 0x02, 0x00, 0x00};
+constexpr uintptr_t kBootTitleCallAt = 0x5A26CB;      // B2 01 48 8D 0D <game> E8 <+0x50FB20>
+constexpr uintptr_t kBootTitleCallReturn = 0x5A26D9;
+constexpr uintptr_t kBootTickCallAt = 0x5A1F86;       // 48 8B CD E8 <+0x5A24F0>, 83 7D 30 08
+constexpr uintptr_t kBootTickTestAt = 0x5A1F8E;
+constexpr uint8_t kBootTickTestCode[] = {0x83, 0x7D, 0x30, 0x08, 0x48, 0x8B, 0x7C, 0x24, 0x30};
+constexpr uintptr_t kBootUpdate = 0x5A24F0;
+constexpr uintptr_t kBootState = 0x30;
+constexpr int32_t kBootFinalize = 7;
+constexpr int32_t kBootDone = 8;
+constexpr uintptr_t kWarpsAt = 0x918190;
+constexpr uint8_t kWarpsCode[] = {
+    0x48, 0x8B, 0x81, 0x98, 0x00, 0x00, 0x00, 0x48, 0x63, 0x89, 0xA0, 0x00, 0x00, 0x00, 0x48, 0x8D,
+    0x0C, 0xC8, 0x48, 0x3B, 0xC1, 0x74, 0x12, 0x4C, 0x8B, 0x00, 0x41, 0x39, 0x50, 0x08, 0x74, 0x0C,
+    0x48, 0x83, 0xC0, 0x08, 0x48, 0x3B, 0xC1, 0x75, 0xEE, 0x32, 0xC0, 0xC3, 0xB0, 0x01, 0xC3};
+constexpr uintptr_t kGameWarpCount = 0xA0;
+constexpr uint64_t kEarlyHoldMs = seamless::kEarlyWaitMs + 3000;  // the boot is never held longer
 
 // --- The game's options pause (docs/MAIN-MENU.md, "The boot menu") --------------------------
 // CMenu's SetActive (+0x7D7D10) pauses the game for a menu whose IS_OPTIONS_MENU (+0x7FB) is
@@ -241,6 +274,14 @@ QueueLoadFn g_queueLoad = nullptr;
 safetyhook::MidHook g_loadHook;
 std::atomic<bool> g_ourLoad{false};
 bool g_nativeTried = false;  // once a launch (g_mutex)
+
+// The early load (seamless_boot.txt "early"): found by InstallEarly.
+safetyhook::InlineHook g_titleWarpHook;
+safetyhook::MidHook g_bootTickHook;
+std::atomic<bool> g_earlyHold{false};  // the boot held at Finalize while the early load waits
+std::atomic<uint64_t> g_earlyAt{0};    // when it was queued (GetTickCount64)
+int g_earlyWarps = 0;                  // the game's warps when it was queued (game thread)
+bool g_earlyHoldLogged = false;        // the hold's own limit logged (game thread)
 
 // The boot menu (boot_menu.txt): the pause menu opened once after auto-continue's load.
 std::atomic<bool> g_bootOn{false};
@@ -1135,6 +1176,153 @@ void InstallLoad() {
         static_cast<unsigned long long>(flow), g_loadHook ? "on" : "NOT, the hook failed");
 }
 
+// The game object's warps (running or waiting): -1 when they cannot be read.
+int Warps() {
+    const uintptr_t game = g_game.load(std::memory_order_relaxed);
+    int32_t n = -1;
+    if (!game || !g_titleWarpHook || !ReadAt(game + kGameWarpCount, &n) || n < 0 || n > 64) return -1;
+    return n;
+}
+
+bool WriteInt(uintptr_t p, int32_t v) {
+    if (p < 0x10000) return false;
+    __try {
+        *reinterpret_cast<volatile int32_t*>(p) = v;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The first call from the boot: the game's own load of the newest save instead of the title.
+// True when it is queued (the title's warp is then skipped).
+bool EarlyQueue() {
+    if (!seamless::WantEarly()) return false;
+    const char* why = "";
+    std::string name, folder;
+    int slot = -1;
+    bool queueKnown = false;
+    const bool queued = LoadQueued(&queueKnown);
+    const int warps = Warps();
+    std::lock_guard lock(g_mutex);
+    if (!g_queueLoad) {
+        why = "the game's load: its checks failed (above)";
+    } else if (!queueKnown) {
+        why = "the game's queue cannot be read";
+    } else if (queued) {
+        why = "a load is queued already";
+    } else if (warps != 0) {
+        why = warps < 0 ? "the game's warps cannot be read" : "a warp is up already";
+    } else if ((slot = NewestSave(&name, &folder, &why)) >= 0) {
+        g_nativeTried = true;
+        bool known = false;
+        if (CallQueueLoad(slot) && LoadQueued(&known)) {
+            g_autoLoadTaken.store(true, std::memory_order_relaxed);
+            g_earlyWarps = warps;
+            g_earlyHoldLogged = false;
+            g_earlyAt.store(GetTickCount64(), std::memory_order_relaxed);
+            g_earlyHold.store(true, std::memory_order_relaxed);
+            const std::string how = "the game's own load of slot " + std::to_string(slot) + ", " + name +
+                                    ", the newest save of player " + folder;
+            seamless::NoteEarly(true, how.c_str());
+            return true;
+        }
+        why = "the game's load did not show in its queue";
+    }
+    seamless::NoteEarly(false, why);
+    return false;
+}
+
+// WarpForTitleWorld(game, flag) (+0x50FB20). Only the boot's call is changed.
+void __fastcall OnTitleWarp(uintptr_t game, uint8_t flag) {
+    if (reinterpret_cast<uintptr_t>(_ReturnAddress()) != Base() + kBootTitleCallReturn) {
+        g_titleWarpHook.call<void>(game, flag);
+        return;
+    }
+    if (!g_earlyHold.load(std::memory_order_relaxed)) {
+        if (EarlyQueue()) return;  // the title's warp skipped: the boot held at Finalize
+        g_titleWarpHook.call<void>(game, flag);
+        return;
+    }
+    // Each frame while held: the early load's warp, or the title after all.
+    const uint64_t now = GetTickCount64();
+    const int warps = Warps();
+    const bool up = warps > g_earlyWarps;
+    switch (seamless::EarlyNext(now, g_earlyAt.load(std::memory_order_relaxed), up)) {
+        case seamless::EarlyStep::Wait:
+            return;
+        case seamless::EarlyStep::Taken:
+            g_earlyHold.store(false, std::memory_order_relaxed);
+            seamless::NoteEarlyWarp(warps);
+            return;  // the boot goes to Done: no title
+        case seamless::EarlyStep::Fallback:
+            g_earlyHold.store(false, std::memory_order_relaxed);
+            seamless::NoteEarlyFallback(warps < 0 ? "the game's warps cannot be read" : "no warp is up");
+            g_titleWarpHook.call<void>(game, flag);
+            return;
+    }
+}
+
+// The boot's tick, after its update: while the early load waits, Done (8) back to Finalize (7),
+// so the update runs again next frame. Never longer than kEarlyHoldMs.
+void OnBootTick(safetyhook::Context& ctx) {
+    if (!g_earlyHold.load(std::memory_order_relaxed)) return;
+    const uintptr_t boot = ctx.rbp;
+    int32_t state = -1;
+    if (!ReadAt(boot + kBootState, &state) || state != kBootDone) return;
+    const uint64_t at = g_earlyAt.load(std::memory_order_relaxed);
+    if (GetTickCount64() - at >= kEarlyHoldMs) {
+        g_earlyHold.store(false, std::memory_order_relaxed);
+        if (!g_earlyHoldLogged) {
+            g_earlyHoldLogged = true;
+            Log("mainmenu: early: the boot is let go after %.1f s held (its Finalize never asked again)",
+                kEarlyHoldMs / 1000.0);
+        }
+        return;
+    }
+    WriteInt(boot + kBootState, kBootFinalize);
+}
+
+// The early load's hooks (seamless_boot.txt with "early on"); after InstallLoad.
+void InstallEarly() {
+    if (!seamless::WantEarly()) return;
+    const uintptr_t game = g_game.load(std::memory_order_relaxed);
+    uint8_t call[14] = {}, tick[8] = {};
+    uintptr_t lea = 0, target = 0, update = 0;
+    const bool titleOk = Same(kTitleWarpAt, kTitleWarpCode, sizeof(kTitleWarpCode));
+    const bool callOk = Copy(Base() + kBootTitleCallAt, call, sizeof(call)) && call[0] == 0xB2 && call[1] == 0x01 &&
+                        call[2] == 0x48 && call[3] == 0x8D && call[4] == 0x0D && call[9] == 0xE8 &&
+                        Rel32Target(kBootTitleCallAt + 2, 3, 7, &lea) && game && Base() + lea == game &&
+                        Rel32Target(kBootTitleCallAt + 9, 1, 5, &target) && target == kTitleWarpAt;
+    const bool tickOk = Copy(Base() + kBootTickCallAt, tick, sizeof(tick)) && tick[0] == 0x48 && tick[1] == 0x8B &&
+                        tick[2] == 0xCD && tick[3] == 0xE8 && Rel32Target(kBootTickCallAt + 3, 1, 5, &update) &&
+                        update == kBootUpdate && Same(kBootTickTestAt, kBootTickTestCode, sizeof(kBootTickTestCode));
+    const bool warpsOk = Same(kWarpsAt, kWarpsCode, sizeof(kWarpsCode));
+    if (!(g_queueLoad && titleOk && callOk && tickOk && warpsOk)) {
+        Log("mainmenu: early: NOT used (the game's load %s, WarpForTitleWorld +0x%X %s, the boot's call +0x%X %s, "
+            "the boot's tick +0x%X %s, the warps +0x%X %s): the title, then its Continue",
+            g_queueLoad ? "there" : "NOT there", static_cast<unsigned>(kTitleWarpAt), titleOk ? "matches" : "DIFFERS",
+            static_cast<unsigned>(kBootTitleCallAt), callOk ? "matches" : "DIFFERS",
+            static_cast<unsigned>(kBootTickCallAt), tickOk ? "matches" : "DIFFERS", static_cast<unsigned>(kWarpsAt),
+            warpsOk ? "matches" : "DIFFERS");
+        return;
+    }
+    g_titleWarpHook = safetyhook::create_inline(reinterpret_cast<void*>(Base() + kTitleWarpAt),
+                                                reinterpret_cast<void*>(&OnTitleWarp));
+    if (g_titleWarpHook) {
+        g_bootTickHook = safetyhook::create_mid(reinterpret_cast<void*>(Base() + kBootTickTestAt), &OnBootTick);
+    }
+    if (!g_titleWarpHook || !g_bootTickHook) {
+        g_bootTickHook = {};
+        g_titleWarpHook = {};
+        Log("mainmenu: early: NOT used (a hook failed): the title, then its Continue");
+        return;
+    }
+    Log("mainmenu: early: ready: at the boot's end (+0x%X) the newest save's load instead of the title's warp; "
+        "the title after all if no warp is up in %.0f s",
+        static_cast<unsigned>(kBootTitleCallAt), seamless::kEarlyWaitMs / 1000.0);
+}
+
 // Presses the confirm once: the virtual pad's A in VR, else the key (flat), and only into the
 // game's own window.
 bool PressConfirm(ConfirmKey key, const char** how) {
@@ -1251,6 +1439,12 @@ void SeamlessLoad() {
     bool queueKnown = false;
     if (LoadQueued(&queueKnown)) {
         seamless::NoteLoad(true, "a load was queued already");
+        return;
+    }
+    // After the early load fell back: its request may have been taken late, its warp waiting
+    // behind the title's (a second load would run after it).
+    if (seamless::EarlyFailed() && Warps() > 0) {
+        seamless::NoteLoad(true, "a warp is up already (the early load's, taken late)");
         return;
     }
     std::lock_guard lock(g_mutex);
@@ -1937,6 +2131,7 @@ void Install() {
         static_cast<unsigned>(kHookAt),
         g_hook ? "ready" : "NOT (the hook failed); the menu is left as the game has it");
     InstallLoad();
+    InstallEarly();
     InstallPause();
 }
 
