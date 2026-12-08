@@ -1593,7 +1593,8 @@ std::atomic<bool> g_moveLanded{false};  // the pull ends there (MovesFree)
 bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback,
                bool letGoOfLb = false);
 bool StartDive(uintptr_t target, const Hit* fallback, const char** why, uint64_t key = 0,
-               gamemove::Kind kind = gamemove::Kind::MushinDive);
+               gamemove::Kind kind = gamemove::Kind::MushinDive, const char* who = nullptr,
+               bool window = false);
 std::atomic<bool> g_crouched{false};
 void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char* how);
 // Mushin's strike that missed after Jin's move had started: the player's hit is made this
@@ -1616,6 +1617,15 @@ struct DiveAsk {
     int yesReason = 0;        // the reason the game said yes to (Mushin.h kDiveReason), 0 none
     uint64_t katanaMove = 0;  // the katana's current move at the first ask (KatanaMoveKey)
     uint64_t moveTick = 0;    // g_jinMoves before the first ask: any change is a start
+    const char* who = nullptr;  // the asker, for the log (Mushin, the dodge counter, ...)
+    // Asked in the game's counter window (a perfect dodge's or parry's slow motion): asked on
+    // every image until it starts (Mushin.h AskDiveInWindow), X only after (GiveUpStart).
+    bool window = false;
+    uint64_t slowEndedAt = 0;  // when the slow motion was first seen over, 0 while it lasts
+    bool gaveUp = false;       // the window's asks are over
+    int64_t actionFirst = -1;  // Jin's action at the first ask
+    uint64_t yesAt = 0;        // the first yes (GetTickCount64), 0 none
+    float yesScale = NAN;      // the game's time scale then
 };
 DiveAsk g_dive;
 std::atomic<uintptr_t> g_diveFallback{0};  // X on this target now: the dive did not start
@@ -4403,8 +4413,11 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
 // never starts it. False if it could not be asked at all (`why`): X now. `key`: the ability
 // asked, 0 for mushin.txt's `dive key` (the dodge counter's thrust may ask another). `kind`:
 // MushinDive, or TantoImpale (TantoImpale.h: not Mushin's, the tanto kept in the hand).
+// `who`: the asker, for the log (null: Mushin). `window`: asked in the game's counter window
+// (a perfect dodge's or parry's slow motion): asked again on every image until it starts, while
+// the slow motion lasts and a little after (Mushin.h AskDiveInWindow), X only then.
 bool StartDive(uintptr_t target, const Hit* fallback, const char** why, uint64_t key,
-               gamemove::Kind kind) {
+               gamemove::Kind kind, const char* who, bool window) {
     const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
     *why = nullptr;
     if (!jin || !target) {
@@ -4432,6 +4445,9 @@ bool StartDive(uintptr_t target, const Hit* fallback, const char** why, uint64_t
     g_dive.key = key ? key : mushin::DiveKey();
     g_dive.firstAt = now;
     g_dive.moveTick = moveTick;
+    g_dive.who = who ? who : mushin::kName;
+    g_dive.window = window;
+    g_dive.actionFirst = action;
     {
         std::lock_guard guard(g_moveLock);
         g_pendingHit = fallback ? *fallback : Hit{};
@@ -4443,6 +4459,9 @@ bool StartDive(uintptr_t target, const Hit* fallback, const char** why, uint64_t
         g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
         g_moveLanded.store(false, std::memory_order_relaxed);
         g_move.SetEndByAction(g_movesFree.load(std::memory_order_relaxed));
+        if (window) {
+            g_move.WaitForNoteStart();  // the dodge's own end is not the dive's start
+        }
         g_moveActed.store(false, std::memory_order_relaxed);
         g_moveIsEndSuffering.store(false, std::memory_order_relaxed);
         g_moveIsMushin.store(gamemove::IsMushin(kind), std::memory_order_relaxed);
@@ -4460,6 +4479,10 @@ bool StartDive(uintptr_t target, const Hit* fallback, const char** why, uint64_t
     }
     g_dive.askedOk = yes;
     g_dive.asks = 1;
+    if (yes) {
+        g_dive.yesAt = now;
+        g_dive.yesScale = blockhit::GameTimeScale();
+    }
     if (g_jinMoves.load(std::memory_order_relaxed) != moveTick) {
         g_dive.started = true;  // in the same call, as the game's own (bout 108)
         g_dive.startedKey = g_jinMoveKey.load(std::memory_order_relaxed);
@@ -4468,6 +4491,25 @@ bool StartDive(uintptr_t target, const Hit* fallback, const char** why, uint64_t
         g_move.NoteStarted(now);
     }
     return true;
+}
+
+// The first ask's answer of StartDive (g_dive), for the asker's log line: the reason the game
+// said yes to, and how it goes on.
+void DiveAnswer(bool asked, const char* why, char* out, size_t size) {
+    if (!asked) {
+        std::snprintf(out, size, "%s", why ? why : "?");
+    } else if (g_dive.started) {
+        std::snprintf(out, size, "it started at once: the game said yes to reason %d",
+                      g_dive.yesReason);
+    } else if (g_dive.askedOk) {
+        std::snprintf(out, size, "the game said yes to reason %d; asked again until it starts, X "
+                      "if it never does", g_dive.yesReason);
+    } else {
+        std::snprintf(out, size, "the game said no to reasons %d and %d; asked again %s, X if it "
+                      "never starts", mushin::kDiveReason, mushin::kDiveReasonDodge,
+                      g_dive.window ? "on every image through the counter window"
+                                    : "for 200 ms");
+    }
 }
 
 // dodge_counter.txt (DodgeCounter.h): after a perfect dodge, a swing at an enemy out of the
@@ -4530,19 +4572,24 @@ void DodgeCounter(uintptr_t jin) {
     }
     const uint64_t key = thrust ? c.thrustKey : c.slashKey;
     const char* why = nullptr;
-    const bool asked = StartDive(who[pick], nullptr, &why, key);
+    // In the game's slow motion: asked on every image until it starts (the dodge must let go
+    // first: DIVE-RESEARCH-2026-12-08.md), X only after.
+    const bool slow = blockhit::SlowMotion();
+    const float scale = blockhit::GameTimeScale();
+    const bool asked = StartDive(who[pick], nullptr, &why, key, gamemove::Kind::MushinDive,
+                                 dodgecounter::kName, slow);
     if (asked) {
         blockhit::CounterUsed();
     }
+    char answer[160];
+    DiveAnswer(asked, why, answer, sizeof(answer));
     Log("%s: dive %s (%s): swing %u, a %s at %.0f cm/s, at %llX %.1f m and %.0f deg off the "
-        "view; key %016llX",
-        dodgecounter::kName, asked ? "asked" : "not asked",
-        !asked            ? (why ? why : "?")
-        : g_dive.started  ? "it started at once"
-        : g_dive.askedOk  ? "the game said yes; asked again until it starts, X if it never does"
-                          : "the game said no; asked again, X if it never starts",
-        number, thrust ? "thrust" : "cut", speed, static_cast<unsigned long long>(who[pick]),
-        apart / 100.0f, off, static_cast<unsigned long long>(g_dive.key ? g_dive.key : key));
+        "view; key %016llX; the katana's move %016llX, Jin's action %lld, time scale %.2f",
+        dodgecounter::kName, asked ? "asked" : "not asked", answer, number,
+        thrust ? "thrust" : "cut", speed, static_cast<unsigned long long>(who[pick]),
+        apart / 100.0f, off, static_cast<unsigned long long>(g_dive.key ? g_dive.key : key),
+        static_cast<unsigned long long>(g_dive.katanaMove),
+        static_cast<long long>(g_dive.actionFirst), scale);
 }
 
 // tanto_impale.txt (TantoImpale.h): after a TANTO perfect parry, a real swing at an enemy within
@@ -4692,19 +4739,20 @@ void TantoImpale(uintptr_t jin) {
         return;
     }
     const char* why = nullptr;
-    const bool asked = StartDive(who[pick], nullptr, &why, c.key, gamemove::Kind::TantoImpale);
+    // Not asked through the window as the dodge counter's is: the parry's ask started the dive
+    // at once (2026-12-08), and its fallback is X while the slow motion lasts (TantoImpale.h).
+    const bool asked = StartDive(who[pick], nullptr, &why, c.key, gamemove::Kind::TantoImpale,
+                                 tantoimpale::kName, false);
     if (asked) {
         g_tantoWindow.Use();
         blockhit::CounterUsed();
         xr::TickPulse(0.5f);
     }
+    char answer[160];
+    DiveAnswer(asked, why, answer, sizeof(answer));
     Log("%s: dive %s (%s): swing %u, a %s at %.0f cm/s, at %llX %.1f m and %.0f deg off the "
         "view; key %016llX; the katana's move %016llX, time scale %.2f",
-        tantoimpale::kName, asked ? "ASKED" : "not asked",
-        !asked            ? (why ? why : "?")
-        : g_dive.started  ? "it started at once"
-        : g_dive.askedOk  ? "the game said yes; asked again until it starts, X if it never does"
-                          : "the game said no; asked again, X if it never starts",
+        tantoimpale::kName, asked ? "ASKED" : "not asked", answer,
         number, thrust ? "thrust" : "cut", speed, static_cast<unsigned long long>(who[pick]),
         apart / 100.0f, off, static_cast<unsigned long long>(g_dive.key ? g_dive.key : c.key),
         static_cast<unsigned long long>(katanaMove), blockhit::GameTimeScale());
@@ -6902,15 +6950,33 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 g_dive.startedKey = g_jinMoveKey.load(std::memory_order_relaxed);
                 g_dive.startedAt = g_jinMoveTarget.load(std::memory_order_relaxed);
                 g_move.NoteStarted(now);
+                char when[160] = "";
+                if (g_dive.window) {
+                    std::snprintf(when, sizeof(when),
+                                  "; in the counter window, the slow motion %s%llu ms; Jin's "
+                                  "action %lld at the first ask, %lld now",
+                                  g_dive.slowEndedAt ? "over for " : "on, ",
+                                  static_cast<unsigned long long>(
+                                      g_dive.slowEndedAt ? now - g_dive.slowEndedAt : 0),
+                                  static_cast<long long>(g_dive.actionFirst),
+                                  static_cast<long long>(action));
+                }
                 Log("%s: the dive STARTED %llu ms after its first ask (%d ask(s), the game said "
-                    "yes to reason %d): Jin's move %016llX at %llX%s",
-                    g_move.kind() == gamemove::Kind::TantoImpale ? tantoimpale::kName
-                                                                 : mushin::kName, static_cast<unsigned long long>(now - g_dive.firstAt),
-                    g_dive.asks, g_dive.yesReason, static_cast<unsigned long long>(g_dive.startedKey),
+                    "yes to reason %d%s, time scale %.2f at the yes%s): Jin's move %016llX at "
+                    "%llX%s",
+                    g_dive.who ? g_dive.who : mushin::kName,
+                    static_cast<unsigned long long>(now - g_dive.firstAt), g_dive.asks,
+                    g_dive.yesReason,
+                    g_dive.yesReason == mushin::kDiveReason        ? " (by its key)"
+                    : g_dive.yesReason == mushin::kDiveReasonDodge ? " (the counter window's)"
+                                                                   : " (none seen)",
+                    g_dive.yesScale, when, static_cast<unsigned long long>(g_dive.startedKey),
                     static_cast<unsigned long long>(g_dive.startedAt),
                     g_dive.startedKey == mushin::kDiveMove ? " (the dash strike's own)"
-                    : g_dive.startedAt == target            ? " (another move, at him)"
-                                                            : " (another move)");
+                    : mushin::DiveRow(g_dive.startedKey)
+                        ? " (another row of the dive's ability: the game's own dodge counter)"
+                    : g_dive.startedAt == target ? " (another move, at him)"
+                                                 : " (another move)");
             }
             // The game's own hit by Jin since X (or the dive's ask): the move landed, whatever
             // it did to his health (GameMove.h GameOwnHit). On another enemy: said, not counted.
@@ -6975,8 +7041,16 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 g_missedTarget.store(target, std::memory_order_relaxed);
                 g_missedAt.store(now, std::memory_order_relaxed);
                 // Handed back at once: the pull and the game's hold on his body end here.
-                char why[128];
-                if (event == gamemove::Event::NotStarted) {
+                char why[192];
+                if (event == gamemove::Event::NotStarted && g_move.waitsForNote() &&
+                    g_dive.on) {
+                    std::snprintf(why, sizeof(why),
+                                  "its asks through the counter window started nothing in "
+                                  "%llu ms (Jin's action %lld at the first ask, %lld now)",
+                                  static_cast<unsigned long long>(now - g_dive.firstAt),
+                                  static_cast<long long>(g_dive.actionFirst),
+                                  static_cast<long long>(JinAction(jin)));
+                } else if (event == gamemove::Event::NotStarted) {
                     std::snprintf(why, sizeof(why),
                                   "%s started nothing in %u ms (Jin's action is still %lld)",
                                   gamemove::AskedByKey(g_move.kind()) ? "its ask" : "X",
@@ -7022,7 +7096,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                     Log("%s: the dive: %s (%d ask(s), the game said %s; the katana's move was "
                         "%016llX at the first): X instead (on an unaware enemy the press goes to "
                         "the katana: the game's assassinations are the tanto's)",
-                        mushin::kName, why, g_dive.asks,
+                        g_dive.who ? g_dive.who : mushin::kName, why, g_dive.asks,
                         g_dive.yesReason == mushin::kDiveReason        ? "yes to reason 123"
                         : g_dive.yesReason == mushin::kDiveReasonDodge ? "yes to reason 117"
                                                                        : "no to reasons 123 and 117",
@@ -7079,21 +7153,53 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
             }
         }
     }
-    // Mushin's dive: asked again while nothing started (Mushin.h AskDiveAgain), as the game
-    // asks its own each frame until Jin can start it. Outside the lock (the game's code runs).
-    if (g_dive.on && g_moving.load(std::memory_order_relaxed) && jin &&
-        mushin::AskDiveAgain(now - g_dive.firstAt, g_dive.asks, g_dive.started) &&
+    // The dive: asked again while nothing started, as the game asks its own each frame until
+    // Jin can start it. For 200 ms (Mushin.h AskDiveAgain); in a counter window (the dodge
+    // counter's, StartDive's `window`) on every image while the slow motion lasts and a little
+    // after (AskDiveInWindow), then X (GiveUpStart). Outside the lock (the game's code runs).
+    if (g_dive.on && !g_dive.gaveUp && g_moving.load(std::memory_order_relaxed) && jin &&
         g_jinMoves.load(std::memory_order_relaxed) == g_dive.moveTick) {
+        bool again = false;
+        if (g_dive.window) {
+            const bool slow = blockhit::SlowMotion();
+            if (!slow && !g_dive.slowEndedAt) {
+                g_dive.slowEndedAt = now;
+            }
+            again = mushin::AskDiveInWindow(now - g_dive.firstAt, g_dive.asks, g_dive.started,
+                                            slow, slow ? 0 : now - g_dive.slowEndedAt);
+            if (!again && !g_dive.started) {
+                g_dive.gaveUp = true;
+                {
+                    std::lock_guard guard(g_moveLock);
+                    g_move.GiveUpStart();  // its next update says NotStarted: X
+                }
+                Log("%s: the dive's asks are over: %d ask(s) in %llu ms (the game said %s), the "
+                    "slow motion %s; Jin's action %lld at the first ask, %lld now",
+                    g_dive.who, g_dive.asks, static_cast<unsigned long long>(now - g_dive.firstAt),
+                    g_dive.yesReason ? "yes, but nothing started" : "no to every one",
+                    slow ? "still on" : "over", static_cast<long long>(g_dive.actionFirst),
+                    static_cast<long long>(JinAction(jin)));
+            }
+        } else {
+            again = mushin::AskDiveAgain(now - g_dive.firstAt, g_dive.asks, g_dive.started);
+        }
         const char* why = nullptr;
         bool yes = false;
         int yesReason = 0;
-        if (AskDive(jin, g_dive.target, g_dive.key, &why, &yes, &yesReason)) {
+        if (!again) {
+            // nothing more to ask
+        } else if (AskDive(jin, g_dive.target, g_dive.key, &why, &yes, &yesReason)) {
             ++g_dive.asks;
             g_dive.askedOk = g_dive.askedOk || yes;
             g_dive.yesReason = g_dive.yesReason ? g_dive.yesReason : yesReason;
+            if (yes && !g_dive.yesAt) {
+                g_dive.yesAt = now;
+                g_dive.yesScale = blockhit::GameTimeScale();
+            }
         } else {
-            g_dive.asks = mushin::kDiveMostAsks;  // no more: it fails as it is
-            Log("%s: the dive could not be asked again: %s", mushin::kName, why ? why : "?");
+            g_dive.asks = mushin::kDiveWindowMostAsks;  // no more: it fails as it is
+            Log("%s: the dive could not be asked again: %s", g_dive.who ? g_dive.who : mushin::kName,
+                why ? why : "?");
         }
     }
     // Mushin's dive that the game never started: X on him now (the old strike), the same
