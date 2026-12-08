@@ -35,6 +35,7 @@
 #include "game/BladeBlock.h"
 #include "game/Charge.h"
 #include "game/Damage.h"
+#include "game/FistGate.h"
 #include "game/HandWeapon.h"
 #include "game/Weapon.h"
 
@@ -69,6 +70,12 @@ inline const char* HandName(int side) { return side == 0 ? "left" : "right"; }
 //                        to fall to nothing (0.1 to 10; 1.5)
 //   launch <m> [<s>]     how far the launch pushes him (0 to 30; 6) and in how long (0.1 to 3;
 //                        0.6)
+// The fist gate (FistGate.h, the owner 2026-12-08):
+//   fist_gate on|off     both hands empty and squeezed into fists (grip and trigger) are the
+//                        hand-to-hand stance: only then do punches land, and only from a fist;
+//                        in it no grip takes a weapon, the bow, a gadget or the reins (on)
+//   fist_form on|off     an empty hand whose trigger is squeezed takes nothing with its grip
+//                        either, so closing a fist at the hip never draws (on)
 // 0.5 since bout 229 (was 0.15, the scabbard's: 2.5 to 7 of a bandit's 120 read as nothing).
 // With the katana's plain 25: a firm punch to the body 12.5, so about 10 solid punches fell a
 // 120-health enemy (the owner: 8 to 12), a light one 7.5, a hard one 18.75.
@@ -102,6 +109,7 @@ struct Config {
     float staggerFrom = kLightDefault;  // "stagger <cm/s>": the slowest punch that staggers
     float wear = kWearDefault;          // "wear <x>": guard wear of a firm punch
     charge::Settings charge;
+    handtohand::Settings gate;  // fist_gate, fist_form (FistGate.h)
 };
 
 // `exists`: the file is in the game folder; `text`, what is in it.
@@ -173,6 +181,12 @@ inline Config Parse(bool exists, const std::string& text) {
         } else if (w == "window") {
             number(i + 1, 0.3f, 30.0f, &c.charge.window);
             number(i + 2, 0.1f, 10.0f, &c.charge.decay);
+        } else if (w == "fist_gate" || w == "fist_form") {
+            bool* flag = w == "fist_gate" ? &c.gate.on : &c.gate.form;
+            if (i + 1 < count && (words[i + 1] == "on" || words[i + 1] == "off")) {
+                *flag = words[i + 1] == "on";
+                ++i;  // "off" here is the switch's, not the file's
+            }
         } else if (w == "launch") {
             number(i + 1, 0.0f, 30.0f, &c.charge.launch);
             number(i + 2, 0.1f, 3.0f, &c.charge.launchTime);

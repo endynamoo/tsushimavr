@@ -2518,6 +2518,18 @@ set_target_properties(unarmed_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# The fist gate (FistGate.h, hand_to_hand.txt fist_gate): the fist per hand, the hand-to-hand
+# stance, punches only from a fist in it, and no grabs in it. Run:
+#   build/bin/fist_gate_selftest.exe
+add_executable(fist_gate_selftest tests/fist_gate_selftest.cpp)
+target_include_directories(fist_gate_selftest PRIVATE src)
+target_compile_options(fist_gate_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(fist_gate_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Hand-to-hand as a weapon class (HandWeapon.h): the bare hands' def behaves bit for bit as the
 # fists did, and the iron claws and the gauntlet's retractable blade go through the same paths.
 # Run:
