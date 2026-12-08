@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.431** · Total working hours: **109** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.433** · Total working hours: **109** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 A **VR-first total conversion built on Ghost of Tsushima: Director's Cut** (PC). You play in
 first person in a headset. Jin's body follows yours, and you fight with your own hands: draw,
@@ -290,6 +290,10 @@ gadgets, and in menus.
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
 
+![In a grassy field under a grey sky, the katana is tossed from the right hand to the left and back, each hand catching it by the hilt in the air](assets/katana-toss.gif)
+
+*Tossing the katana between hands, caught in the air by the hilt (2026-12-07, bout 229).*
+
 ![In a moonlit field, the katana and the tanto, one in each hand, are struck together again and again with bursts of white sparks](assets/dual-wield-clash.gif)
 
 *Dual-wielding: the katana and the tanto collide, with sparks and a buzz (2026-12-07, bout 229).*
@@ -313,10 +317,6 @@ Newest first, all recorded from the game window. From 2026-12-03 on they show th
 ![Under storm clouds, Jin holds the katana in a reverse grip, the blade hanging below his fist, and cuts at an enemy coming in](assets/reverse-grip.gif)
 
 *The reverse grip (bout 224).*
-
-![In a grassy field under a grey sky, the katana is tossed from the right hand to the left and back, each hand catching it by the hilt in the air](assets/katana-toss.gif)
-
-*Tossing the katana between hands, caught in the air by the hilt (2026-12-07, bout 229).*
 
 ![On a dirt path at dusk, the katana goes back in its scabbard, the open right hand reaches to the hip, draws the tanto in a reverse grip and turns it forward](assets/tanto-reverse.gif)
 
