@@ -2349,6 +2349,18 @@ set_target_properties(force_pull_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Bout 234: why the world rays found nothing (RayWatch.h), and the force pull's aim at the whole
+# loose thing (NativeDrop.h PartAim). Run:
+#   build/bin/ray_watch_selftest.exe
+add_executable(ray_watch_selftest tests/ray_watch_selftest.cpp)
+target_include_directories(ray_watch_selftest PRIVATE src)
+target_compile_options(ray_watch_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(ray_watch_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Weapon system: the force pull as every weapon class calls it (ForcePull.h PullSpec), either
 # hand, whatever the other holds, lying, stuck or thrown; the aim at any roll; where a dropped
 # tanto is measured from (bout 232). Run:

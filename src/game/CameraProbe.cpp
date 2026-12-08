@@ -8116,8 +8116,11 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             }
             const bool busy = s == 0 ? leftBusy : rightBusy;
             tanto::LooseThing (&things)[tanto::kLooseKinds] = pullThings[s];
+            // `whole`: all of it, for the aim (NativeDrop.h PartAim: the player points at the
+            // thing, not only at its handle; bout 234).
             const auto measure = [&](tanto::Loose kind, bool there, const float place[16],
-                                     const nativedrop::Part& part, bool needsAim) {
+                                     const nativedrop::Part& part, const nativedrop::Part& whole,
+                                     bool needsAim) {
                 tanto::LooseThing& t = things[static_cast<int>(kind)];
                 t = tanto::LooseThing{};
                 t.needsAim = needsAim;
@@ -8127,20 +8130,23 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 }
                 t.available = !busy;
                 t.distance = nativedrop::PartDistance(place, at, part);
-                float to[3];
-                if (fingersKnown[s] && nativedrop::PartWay(place, at, part, to)) {
-                    t.aim = way[0] * to[0] + way[1] * to[1] + way[2] * to[2];
+                if (fingersKnown[s]) {
+                    const float aim = nativedrop::PartAim(place, at, whole, way);
+                    if (aim >= -1.0f) {
+                        t.aim = aim;
+                    }
                 }
             };
             // The katana: the right hand's only in the old pulls; the weapon system's measures it
             // for either hand (whether this hand may hold it is the item's: ForcePull.h).
             measure(tanto::Loose::Katana, (s == 1 || weaponPull) && katanaLoose, katanaPlace,
-                    nativedrop::kHandle, false);
+                    nativedrop::kHandle, nativedrop::kKatana.all, false);
             measure(tanto::Loose::Scabbard, s == 0 && scabbardLoose, scabbardPlace,
-                    nativedrop::kScabbardBody, false);
+                    nativedrop::kScabbardBody, nativedrop::kScabbardBody, false);
             measure(tanto::Loose::Tanto, tantoLoose && (s == 1 || (dual.on && dual.left)),
-                    fallen.place(), tantoPart, true);
-            measure(tanto::Loose::Sheath, sheathLoose, sheathFallen.place(), sheathPart, true);
+                    fallen.place(), tantoPart, nativedrop::Part{tantoPart.from, spec.tip}, true);
+            measure(tanto::Loose::Sheath, sheathLoose, sheathFallen.place(), sheathPart,
+                    sheathPart, true);
             // At his body: how far this hand is from the nearest handle it could take there
             // (the katana's hilt, the tanto's handle or sheath, a gadget). Only a hand closing
             // on one and not pointing at the loose thing is a re-grip (ForcePull.h
@@ -18454,6 +18460,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         return;
     }
 
+    groundray::Heartbeat();  // RayWatch.h: why the rays find nothing (bout 234)
     if (groundray::Waiting()) {
         // [[Jin + 0x328] + 0x40] is what the game's own ground check for him ignores.
         uintptr_t pawn = 0;
