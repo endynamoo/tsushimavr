@@ -85,8 +85,33 @@ struct Ids {
 inline constexpr int kBladeFxDefault = 0;
 inline constexpr int kAuraFxDefault = 7;
 
+// How it is lit (2026-12-08). Bouts 236-237: the right stick click (R3) also crouches and is
+// Kage-Kubi's, and every tap there was refused; the owner: move it off R3. The default is now a
+// HOLD: the pose (the left grip on or near the scabbard, the right on or near the hilt, or drawn
+// with the left grip on the scabbard) and the right TRIGGER held together for `hold` (0.5 s).
+// `gesture click` brings back the old R3 tap, `gesture both` takes either.
+enum class Gesture : uint8_t { Hold, Click, Both };
+
+inline const char* GestureName(Gesture g) {
+    switch (g) {
+        case Gesture::Hold: return "hold (the pose and the right trigger held)";
+        case Gesture::Click: return "click (the pose and a right stick click tap)";
+        case Gesture::Both: return "hold or click";
+    }
+    return "?";
+}
+
+inline constexpr uint64_t kHoldDefaultMs = 500;
+inline constexpr uint64_t kHoldLeastMs = 100;
+inline constexpr uint64_t kHoldMostMs = 3000;
+
 struct Settings {
     bool on = true;  // on with no file; "off" in it turns it off
+    // "test" / "always": it lights by itself whenever the katana is drawn in the hand (free, no
+    // cooldown, burning while it stays drawn, out at the sheathe): the fire seen with no gesture.
+    bool test = false;
+    Gesture gesture = Gesture::Hold;  // "gesture hold|click|both"
+    uint64_t holdMs = kHoldDefaultMs;  // "hold <s>": how long the trigger is held with the pose
     uint64_t timeMs = kTimeDefaultMs;
     float steal = kStealDefault;
     uint64_t cooldownMs = kCooldownDefaultMs;
@@ -171,7 +196,9 @@ inline bool Seconds(const std::string& w, uint64_t least, uint64_t most, uint64_
 // audio event on the katana, up to 4), "drain <hex>" (the drain's sound, "drain 0": none),
 // "blade points 3", "blade from 20" / "blade to 80" (cm), "blade joint <n>", "aura up 90" (cm),
 // "aura joint <n>", "every 0.4" (s), "fade 0.4" (s), "probe", "probe radius 5" (m), "list",
-// "list sounds", "cycle", "cycle <n>". A number out of range leaves the default.
+// "list sounds", "cycle", "cycle <n>", "test" / "always" (lit whenever the katana is drawn),
+// "gesture hold|click|both" (hold: the pose and the right trigger; click: the old R3 tap), "hold
+// 0.5" (s). A number out of range leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     if (!exists) {
@@ -201,6 +228,20 @@ inline Settings Parse(bool exists, const std::string& text) {
             s.on = false;
         } else if (w == "on") {
             s.on = true;
+        } else if (w == "test" || w == "always") {
+            s.test = true;
+        } else if (w == "gesture" && next) {
+            if (n1 == "hold" || n1 == "trigger") {
+                s.gesture = Gesture::Hold;
+            } else if (n1 == "click" || n1 == "r3") {
+                s.gesture = Gesture::Click;
+            } else if (n1 == "both") {
+                s.gesture = Gesture::Both;
+            }
+            ++i;
+        } else if (w == "hold" && next) {
+            detail::Seconds(n1, kHoldLeastMs, kHoldMostMs, &s.holdMs);
+            ++i;
         } else if (w == "probe" && next && n1 == "radius" && next2) {
             if (mushin::Number(words[i + 2], &v) && v * 100.0 <= kProbeRadiusMost && v > 0.0) {
                 s.probeRadius = static_cast<float>(v * 100.0);
@@ -384,6 +425,55 @@ inline Pose PoseOf(const Grips& g) {
 // With `cycle`, every tap while it burns is its (the next effect), whatever the hands do.
 inline bool TakesClick(bool on, bool pose, bool cycleBurning = false) {
     return on && (pose || cycleBurning);
+}
+
+// Whether the right stick click's tap is looked at at all (`gesture click` or `both`).
+inline bool ClickGesture(const Settings& s) { return s.gesture != Gesture::Hold; }
+// Whether the trigger hold is looked at (`gesture hold`, the default, or `both`).
+inline bool HoldGesture(const Settings& s) { return s.gesture != Gesture::Click; }
+
+// The hold: the pose and the right trigger together for `holdMs` light it, once; letting go of
+// either (or losing the pose) arms it again. A trigger already held when the pose comes counts
+// from then. The pose job's thread.
+class TriggerHold {
+public:
+    // True on the image the hold completes.
+    bool Update(uint64_t now, bool pose, bool trigger, uint64_t holdMs) {
+        if (!(pose && trigger)) {
+            since_ = 0;
+            fired_ = false;
+            return false;
+        }
+        if (fired_) return false;
+        if (since_ == 0) since_ = now ? now : 1;
+        if (now >= since_ && now - since_ >= holdMs) {
+            fired_ = true;
+            return true;
+        }
+        return false;
+    }
+    bool holding() const { return since_ != 0 && !fired_; }
+
+private:
+    uint64_t since_ = 0;
+    bool fired_ = false;
+};
+
+// `test`: whether it lights by itself now: the switch on, `test`, the katana known to be drawn in
+// the hand, and not burning already. The gate then runs as for a click, but free, with no
+// cooldown and no pose (TestGate).
+inline bool TestLights(const Settings& s, bool known, bool held, bool active) {
+    return s.on && s.test && known && held && !active;
+}
+// `test`: while it burns and the katana stays drawn its clock starts again (no time limit).
+inline bool TestKeeps(const Settings& s, bool known, bool held, bool active) {
+    return s.on && s.test && active && known && held;
+}
+// `test`'s settings for the gate: no cost, no cooldown.
+inline Settings TestGate(Settings s) {
+    s.cost = 0.0f;
+    s.cooldownMs = 0;
+    return s;
 }
 
 // --- Refusals ---------------------------------------------------------------------------------
