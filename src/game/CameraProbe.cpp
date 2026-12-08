@@ -141,6 +141,7 @@
 #include "game/Recoil.h"
 #include "game/ReinAnchor.h"
 #include "game/ReinAttachProbe.h"
+#include "game/ReinRope.h"
 #include "game/ReinRopeProbe.h"
 #include "game/ReinFollow.h"
 #include "game/ReinMount.h"
@@ -5559,6 +5560,67 @@ reinrope::Parents g_ropeParents;
 reinrope::Lift g_ropeLift;  // the last image's
 int g_ropeLifted = 0, g_ropeUnwritten = 0;
 
+// The reins on the rein's own bones (reins.txt's "rope" lines, ReinRope.h; R1): while riding,
+// a grip that holds the reins (Reins.h) takes the rein at the spot nearest its palm, and the
+// rein's joints follow the hand from there. Uses the same rein job, horse and palms as the
+// probe above, under g_ropeMutex.
+std::atomic<int> g_ropeMode{static_cast<int>(rope::Mode::Off)};
+rope::Config g_ropeConfig;  // under g_ropeMutex
+rope::Rope g_ropeHold;      // under g_ropeMutex
+float g_ropePalmWorld[2][16] = {};  // his posed hand joints (513, 561), world
+uintptr_t g_ropeHoldJob = 0;
+uint64_t g_ropeHoldTick = 0, g_ropeHoldLog = 0;
+LARGE_INTEGER g_ropeHoldTime{};
+int g_ropeUnwrittenJoints = 0;
+
+rope::Mode RopeMode() {
+    return static_cast<rope::Mode>(g_ropeMode.load(std::memory_order_relaxed));
+}
+
+// The rein job, the ridden horse and his palms are watched for the probe or the rope.
+bool RopeWatched() {
+    return g_reinRope.load(std::memory_order_relaxed) || RopeMode() != rope::Mode::Off;
+}
+
+void PollReinRope() {
+    static uint64_t read = 0;
+    const uint64_t now = GetTickCount64();
+    if (read != 0 && now - read < 2000) {
+        return;
+    }
+    read = now;
+    std::string text;
+    bool exists = false;
+    {
+        std::ifstream file(g_dir + L"reins.txt");
+        if (file) {
+            exists = true;
+            text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        }
+    }
+    int bad = 0;
+    const rope::Config next = rope::Parse(exists, text, &bad);
+    std::lock_guard lock(g_ropeMutex);
+    static bool logged = false;
+    if (logged && rope::Same(next, g_ropeConfig)) {
+        return;
+    }
+    logged = true;
+    g_ropeConfig = next;
+    g_ropeHold.Reset();
+    g_ropeMode.store(static_cast<int>(next.mode), std::memory_order_relaxed);
+    if (next.mode == rope::Mode::Off) {
+        Log("reins rope: off (%s)", exists ? "rope off in reins.txt" : "no reins.txt");
+        return;
+    }
+    Log("reins rope: %s: riding, a grip that holds the reins takes the rein at the spot nearest "
+        "its palm (left rein %s, right %s, bit first; at most %.0f cm from the palm) and the "
+        "rein's bones follow the hand; let go, they ease back to the game's pose over %.2f s%s",
+        rope::ModeName(next.mode), rope::ChainText(next, 0).c_str(),
+        rope::ChainText(next, 1).c_str(), next.reach, next.blendOut,
+        bad ? " (some rope lines in reins.txt were not understood: their defaults kept)" : "");
+}
+
 void PollReinRopeProbe() {
     std::string text;
     bool on = false;
@@ -5647,7 +5709,7 @@ void ReinRopeOrder(reinrope::Who who) {
 // The ridden horse's image: `stage` 0 every image (the order), 1 its game pose (before
 // FaceHorse), 2 its drawn head and turn (after).
 void ReinRopeHorse(uintptr_t job, uintptr_t joints, uint32_t count, int stage) {
-    if (!g_reinRope.load(std::memory_order_relaxed) || HeroRiding() != 1) {
+    if (!RopeWatched() || HeroRiding() != 1) {
         return;
     }
     float world[16]{}, mount[3]{};
@@ -5702,7 +5764,7 @@ void ReinRopeHorse(uintptr_t job, uintptr_t joints, uint32_t count, int stage) {
 
 // His posed palms, after his arms are posed (PoseJinArms).
 void ReinRopeJin(uintptr_t job, uintptr_t joints, uint32_t count) {
-    if (!g_reinRope.load(std::memory_order_relaxed) || count != kHeroJoints) {
+    if (!RopeWatched() || count != kHeroJoints) {
         return;
     }
     float world[16]{}, hand[2][16]{};
@@ -5713,6 +5775,7 @@ void ReinRopeJin(uintptr_t job, uintptr_t joints, uint32_t count) {
     std::lock_guard lock(g_ropeMutex);
     for (int side = 0; side < 2; ++side) {
         ModelToWorld(world, hand[side] + 12, g_ropePalms[side]);
+        rope::Mul(hand[side], world, g_ropePalmWorld[side]);
     }
     g_ropePalmTick = GetTickCount64();
 }
@@ -5797,10 +5860,14 @@ void RopeTable(uintptr_t job, const float world[16], const float* m, const float
 
 // Every skeleton job but Jin's and a known horse's (OnModelPoseDone): the rein's, on the
 // ridden horse.
+void RopeHoldImage(uintptr_t job, uintptr_t joints, const float world[16], const float* m,
+                   uint64_t now);
+
 void ReinRopeJob(uintptr_t job, uintptr_t joints) {
-    if (!g_reinRope.load(std::memory_order_relaxed)) {
+    if (!RopeWatched()) {
         return;
     }
+    const bool probe = g_reinRope.load(std::memory_order_relaxed);
     uintptr_t countField = 0;
     if (!ReadPointer(job + kJobCount, &countField) ||
         static_cast<uint32_t>(countField) != reinrope::kJoints || HeroRiding() != 1) {
@@ -5823,7 +5890,7 @@ void ReinRopeJob(uintptr_t job, uintptr_t joints) {
     const float apart = reinrope::Apart(world + 12, g_ropeHorse.world + 12);
     if (!reinrope::IsRopeJob(reinrope::kJoints, apart)) {
         g_ropeNearestMiss = std::fmin(g_ropeNearestMiss, apart);
-        if (!g_ropeJob && g_ropeMisses < 10 && now - g_ropeMissLog >= 2000) {
+        if (probe && !g_ropeJob && g_ropeMisses < 10 && now - g_ropeMissLog >= 2000) {
             g_ropeMissLog = now;
             ++g_ropeMisses;
             Log("rein rope: no 13-joint job on the ridden horse yet (within %.0f cm); the "
@@ -5838,6 +5905,12 @@ void ReinRopeJob(uintptr_t job, uintptr_t joints) {
         g_ropeFirst = 0;
     }
     g_ropeJobTick = now;
+    if (RopeMode() != rope::Mode::Off) {
+        RopeHoldImage(job, joints, world, m, now);  // reins.txt: the rein follows the hands
+    }
+    if (!probe) {
+        return;
+    }
     RopeOrderAdd(reinrope::Who::Rein, right, now);
     ++g_ropeImages[right ? 1 : 0];
     float pos[reinrope::kJoints][3];
@@ -5894,9 +5967,19 @@ void ReinRopeJob(uintptr_t job, uintptr_t joints) {
             reinrope::Wrap(yaw - horseYaw) * 57.2957795f, bit,
             bit >= 0 ? reinrope::Apart(pos[bit], g_ropeHorse.drawnHead) : -1.0f, gameCm);
     }
-    // "try": one joint lifted at a time, 3 s on and 3 s off.
+    // "try": one joint lifted at a time, 3 s on and 3 s off. Not while the rope poses the rein:
+    // set "rope probe" (or "rope off") in reins.txt for the lifts.
     const reinrope::Lift lift = reinrope::LiftAt(g_ropePlan, now - g_ropeFirst);
     if (lift.joint < 0) {
+        return;
+    }
+    if (RopeMode() == rope::Mode::On) {
+        static uint64_t told = 0;
+        if (now - told >= 10000) {
+            told = now;
+            Log("rein rope: no lifts while reins.txt's rope poses the rein (rope probe or rope "
+                "off there for them)");
+        }
         return;
     }
     if (lift.on && (!g_ropeLift.on || lift.cycle != g_ropeLift.cycle)) {
@@ -5923,6 +6006,102 @@ void ReinRopeJob(uintptr_t job, uintptr_t joints) {
         }
     }
     g_ropeLift = lift;
+}
+
+// Under g_ropeMutex, each image of the ridden horse's rein job (`m`: its 13 joints as the game
+// posed them, its model space): the holds (ReinRope.h), and with "rope on" the chains written.
+void RopeHoldImage(uintptr_t job, uintptr_t joints, const float world[16], const float* m,
+                   uint64_t now) {
+    const rope::Config& c = g_ropeConfig;
+    if (job != g_ropeHoldJob || now - g_ropeHoldTick > 500) {
+        g_ropeHold.Reset();  // another ride or another rein: nothing held
+        g_ropeHoldJob = job;
+        g_ropeHoldTime.QuadPart = 0;
+    }
+    g_ropeHoldTick = now;
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    rope::Rope::Input in;
+    in.dt = g_ropeHoldTime.QuadPart != 0
+                ? static_cast<float>(static_cast<double>(time.QuadPart - g_ropeHoldTime.QuadPart) /
+                                     static_cast<double>(frequency.QuadPart))
+                : 0.0f;
+    g_ropeHoldTime = time;
+    for (int r = 0; r < rope::kReins; ++r) {
+        in.links[r] = c.links[r];
+        for (int i = 0; i < c.links[r]; ++i) {
+            std::memcpy(in.pts[r][i], m + c.chain[r][i] * 16 + 12, 3 * sizeof(float));
+        }
+    }
+    float toModel[16];
+    const bool palms = g_ropePalmTick != 0 && now - g_ropePalmTick <= 100 &&
+                       rope::Inverse(world, toModel);
+    for (int h = 0; h < rope::kHands; ++h) {
+        if (palms) {
+            rope::Mul(g_ropePalmWorld[h], toModel, in.palm[h]);
+            in.palmOk[h] = rope::Finite16(in.palm[h]);
+        }
+        in.held[h] = xr::ReinHeld(h);
+    }
+    const rope::Rope::Output out = g_ropeHold.Update(c, in);
+    static const char* const kRein[2] = {"left", "right"};
+    for (int h = 0; h < rope::kHands; ++h) {
+        if (out.took[h]) {
+            const rope::Hold& hold = g_ropeHold.hold(h);
+            for (int r = 0; r < rope::kReins; ++r) {
+                if (!hold.rein[r].on) {
+                    continue;
+                }
+                const int seg = static_cast<int>(hold.rein[r].u);
+                const int a = c.chain[r][seg < c.links[r] - 1 ? seg : c.links[r] - 2];
+                const int b = c.chain[r][seg < c.links[r] - 1 ? seg + 1 : c.links[r] - 1];
+                Log("reins rope: %s took the %s rein at %.2f along it (j%d to j%d, bit 0, hand end "
+                    "%d), its spot %.1f cm from the palm, kept %.1f cm from it%s",
+                    h == 0 ? "LG" : "RG", kRein[r], hold.rein[r].u, a, b, c.links[r] - 1,
+                    hold.rein[r].cm, rope::Len(hold.rein[r].local),
+                    hold.rein[1 - r].on && r == 1 ? " (both reins in one hand)" : "");
+            }
+        }
+        if (out.letGo[h]) {
+            Log("reins rope: %s let go: the rein eases back to the game's pose over %.2f s",
+                h == 0 ? "LG" : "RG", c.blendOut);
+        }
+    }
+    const bool write = c.mode == rope::Mode::On;
+    int written = 0;
+    for (int r = 0; r < rope::kReins; ++r) {
+        if (!write || !out.write[r]) {
+            continue;
+        }
+        const int n = c.links[r];
+        for (int i = 0; i < n; ++i) {
+            const int j = c.chain[r][i];
+            float gameDir[3], newDir[3], matrix[16];
+            rope::ChainDir(in.pts[r], n, i, gameDir);
+            rope::ChainDir(out.pts[r], n, i, newDir);
+            rope::Aim(m + j * 16, gameDir, newDir, out.pts[r][i], matrix);
+            if (rope::Finite16(matrix) && WriteJoint(joints, static_cast<uint32_t>(j), matrix)) {
+                ++written;
+            } else {
+                ++g_ropeUnwrittenJoints;
+            }
+        }
+    }
+    if ((out.weight[0] > 0.0f || out.weight[1] > 0.0f) && now - g_ropeHoldLog >= 2000) {
+        g_ropeHoldLog = now;
+        float endCm[2] = {0.0f, 0.0f};
+        for (int r = 0; r < rope::kReins; ++r) {
+            const int last = c.links[r] - 1;
+            endCm[r] = last > 0 ? rope::Apart(out.pts[r][last], in.pts[r][last]) : 0.0f;
+        }
+        Log("reins rope: %s; left rein %.2f held (%d grabs, stretched %.2f, its hand end %.1f cm "
+            "from the game's), right %.2f (%d, %.2f, %.1f cm); %d joints written this image, %d "
+            "not written so far%s",
+            write ? "posed" : "probe, nothing written", out.weight[0], out.grabs[0],
+            out.stretch[0], endCm[0], out.weight[1], out.grabs[1], out.stretch[1], endCm[1],
+            written, g_ropeUnwrittenJoints, palms ? "" : "; his palms not seen");
+    }
 }
 
 // Returns what the sword does, and joint 592 in `scabbard`. Nothing if it stops early.
@@ -9754,6 +9933,9 @@ void PinReinsToHands(uintptr_t joints, uint32_t count) {
     if (!g_reinsFollow.load(std::memory_order_relaxed) ||
         !g_reinAnchors.load(std::memory_order_relaxed) || HeroRiding() != 1) {
         return;
+    }
+    if (RopeMode() == rope::Mode::On) {
+        return;  // the rein's own bones follow the hands (ReinRope.h); the horse's 10 and 11 are not the rein
     }
     float fists[2][3]{}, weight[2]{};
     {
@@ -20582,6 +20764,8 @@ void ControlThread() {
         PollReinAttachProbe();
         // rein_rope_probe.txt: the rein's own 13-joint skeleton (ReinRopeProbe.h).
         PollReinRopeProbe();
+        // reins.txt's rope lines: the rein's own bones follow the hands (ReinRope.h).
+        PollReinRope();
         // open_hand.txt opens his empty hands.
         const bool openHand = GetFileAttributesW((g_dir + L"open_hand.txt").c_str()) !=
                               INVALID_FILE_ATTRIBUTES;

@@ -355,3 +355,50 @@ Tries, 4 s on and 4 s off, each logged `rein attach probe: TRY ...` and `OFF ...
 - `try job <joints>`: lifts the skeleton job with that many joints near the horse.
 - `try <horse|jin|jin.thingN|horse.thingN> <0xA>0xB> <u8|u16|u32|f32> <value>`: writes a field
   and puts back what was there.
+
+## R1: the reins on the rein's own bones (2026-12-08, built, not yet in the headset)
+
+The rein that is seen is its own 13-joint skeleton job at the ridden horse's root (R0,
+`rein_rope_probe.txt`). Bout 229 (2026-12-07 17:22 and 17:29) gave its layout in its model
+space: j1 and j7 are the bit rings (0.0 cm from the horse's joints 35 and 39), j4 and j10 lie
+between the bit and the hand, j3 and j9 are the hand ends (5.8 to 6.9 cm from his posed palms).
+j2 and j8 sit on the horse's 13 and 15 (the saddle front), and j5, j6, j11 and j12 hang lower by
+the neck: those are left alone. There is no parent table, and the game's own spacing changes
+from image to image (j4 to j3: 25 to 108 cm). The rein is posed once per eye, after Jin's
+image of the same eye. The lift bisect only reached j0 to j3, in the dark: not readable.
+
+**What it does** (`src/game/ReinRope.h`, `RopeHoldImage` in CameraProbe.cpp). While riding, a
+grip that holds the reins (Reins.h decides that, unchanged) takes the rein nearest its palm at
+the spot nearest it: any spot along the chain, either hand, either rein, and a hand within 2 cm
+of both reins takes both. The spot and the joints past it (toward the hand end) are kept in the
+palm's frame as they were at the press, the spot at most `reach` cm from the palm. Each image the
+bit stays, the spot goes to the hand, FABRIK lays the bit-to-spot span with the game's spacing
+(straight and stretched when the hand is further than the rein is long), two hands on one rein
+pin both spots, the tail rides with the furthest hand, and each joint turns by the shortest arc.
+A take eases in over 0.15 s; letting go eases back to the game's pose over 0.25 s. The horse's
+joints 10 and 11 are no longer moved (PinReinsToHands) while the rope is on. Steering, the take
+and the stick are unchanged.
+
+**The switch: `reins.txt`** (the reins' numbers stay as they are; a line starting with a word is
+not one of them now):
+- no `rope` line: on (whenever reins.txt is there; no reins.txt, off);
+- `rope probe`: log only (`reins rope: ... took ...`, `let go`, a 2 s summary), nothing written;
+- `rope off`: nothing;
+- `rope left 1 4 3`, `rope right 7 10 9`: the chains, bit first, hand end last (the defaults);
+- `rope reach 10`: the most a grab spot keeps from the palm, cm.
+
+`rein_rope_probe.txt try` does no lifts while the rope poses the rein: set `rope probe` for them.
+
+Selftests: `build\bin\rein_rope_selftest.exe` (87 checks).
+
+**Needs a live check:**
+- That writing j1/j4/j3 and j7/j10/j9 moves the rein that is seen (the bisect never confirmed a
+  write is visible), and that the chain order is right: if a held rein bends wrongly, try
+  `rope left 1 3` or add j5/j6 in reins.txt.
+- That the game does not re-pose the rein after our hook (the write wins in both eyes).
+- The hand end: the game glues j3/j9 to his posed palms; a free rein still does that (the game's
+  pose), so a free hand still carries its rein end. Draping a free rein to the saddle is next.
+- The game's one-hand pose (both ends in the right palm) with the left hand taking a rein.
+- FaceHorse (backing up): the rein does not turn with the drawn horse (R0: 1 deg), so the bit end
+  may sit off the turned head.
+- The stretch when the hand is far (the log's `stretched` number) and whether it looks right.

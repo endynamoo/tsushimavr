@@ -28,14 +28,16 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <iterator>
-#include <string>
 #include <mutex>
+#include <sstream>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -1850,9 +1852,22 @@ void ReadReins() {
     float numbers[16] = {};
     int count = 0;
     if (exists) {
+        // The numbers, in order; a line that starts with a word ("rope ...", the rein's own
+        // bones, game/ReinRope.h) is not one of them.
         std::ifstream file(path);
-        while (file && count < 16 && file >> numbers[count]) {
-            ++count;
+        for (std::string line; count < 16 && std::getline(file, line);) {
+            const size_t first = line.find_first_not_of(" \t\r");
+            if (first == std::string::npos ||
+                std::isalpha(static_cast<unsigned char>(line[first]))) {
+                continue;
+            }
+            std::istringstream in(line);
+            while (count < 16 && in >> numbers[count]) {
+                ++count;
+            }
+            if (!in.eof()) {
+                break;  // a word after the numbers ends them, as before
+            }
         }
     }
     const reins::Config next = reins::Parse(exists, numbers, count);

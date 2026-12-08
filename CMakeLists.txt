@@ -2345,3 +2345,16 @@ set_target_properties(pad_inject_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+
+# Offline checks for the reins on the rein's own bones (ReinRope.h, R1): reins.txt's rope
+# lines, the nearest spot on a rein, FABRIK, the take, the solve and the hold over images
+# (header only). Run:
+#   build\bin\rein_rope_selftest.exe
+add_executable(rein_rope_selftest tests/rein_rope_selftest.cpp)
+target_include_directories(rein_rope_selftest PRIVATE src)
+target_compile_options(rein_rope_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(rein_rope_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
