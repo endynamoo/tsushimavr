@@ -56,6 +56,7 @@ add_library(tsushimavr SHARED
     src/game/Mushin.cpp
     src/game/MushinLayers.cpp
     src/game/MoveSolveGame.cpp
+    src/game/MushinLocoGame.cpp
     src/game/MushinStormGame.cpp
     src/game/SunshineGame.cpp
     src/game/InfiniteResolveGame.cpp
@@ -832,6 +833,19 @@ add_executable(mushin_wind_selftest tests/mushin_wind_selftest.cpp)
 target_include_directories(mushin_wind_selftest PRIVATE src)
 target_compile_options(mushin_wind_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(mushin_wind_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Mushin's native locomotion (mushin.txt "locomotion native"): the dt sites'
+# bytes against their hooks, the scope's dt, the state machine, the snapshot's restore check and
+# the words (header only). Run:
+#   build\bin\mushin_loco_selftest.exe
+add_executable(mushin_loco_selftest tests/mushin_loco_selftest.cpp)
+target_include_directories(mushin_loco_selftest PRIVATE src)
+target_compile_options(mushin_loco_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_loco_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
