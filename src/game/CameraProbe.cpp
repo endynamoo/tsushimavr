@@ -76,6 +76,7 @@
 #include "game/Weapon.h"
 #include "game/WeaponCollide.h"
 #include "game/WeaponFinder.h"
+#include "game/WeaponKit.h"
 #include "game/Unarmed.h"
 #include "game/GroundRay.h"
 #include "game/BladeLayers.h"
@@ -7035,8 +7036,12 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         const bool leftNear = GrabSelects() ? GrabHover(0) == grabsys::kTanto
                                             : toHandle >= 0.0f && toHandle <= cfg.reach &&
                                                   toHandle < toMiddle;
-        leftPick = dual.on && dual.left && cfg.on && known && leftFree &&
-                   blade.state() == State::Stored && leftNear;
+        // A weapon and its scabbard in the two hands together (DrawSheathe.h HolderAllows): the
+        // left draws it from its sheath on the belt, on the ground, or in the RIGHT hand.
+        leftPick = dual.on && dual.left && cfg.on && known &&
+                   weapon::MayDrawFromScabbard(sheathHold.held() ? sheathHold.side() : -1, 0,
+                                               blade.state() == State::Stored, leftFree) &&
+                   leftNear;
         if (leftTake) {
             side = 0;
             Log("tanto: TAKEN by the left hand (the wrist %.0f cm from its handle, %.0f from its "
@@ -7101,7 +7106,9 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             const int other = 1 - side;
             const bool otherFree = other == 0 ? leftFree : rightFree;
             if (shownKnown && otherFree) {
-                const float on[3] = {0.0f, 0.0f, tanto::HandOn(handle, cfg.grip)};
+                const float on[3] = {0.0f, 0.0f,
+                                     weapon::FingersAt(weapon::TantoDef(handle, length, cfg.grip, cfg.weight),
+                                                       0.0f)};
                 float at[3];
                 nativedraw::ToModel(on, shownTanto, at);
                 const float d = std::hypot(wrists[other][0] - at[0], wrists[other][1] - at[1],
@@ -7324,11 +7331,11 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 nativedraw::ToModel(fingers, handPose, inWorld);
                 nativedraw::ToLocal(inWorld, held.pose, at);
             }
-            Log("grip: scabbard %s by the %s hand at %.1f cm from the mouth (%s; the hand took it "
+            Log("grip: scabbard %s by the %s hand at %.1f cm from the mouth (%s%s; the hand took it "
                 "at %.1f)", sheathDef.name, hand, hold.gripKnown ? sheathDef.gripAt : at[2],
                 hold.gripKnown ? "its own grip, the fist up under the guard: it glides there"
                                : "where it was taken: no_weapon_grip.txt",
-                at[2]);
+                hold.gripKnown && held.side == 1 ? ", the left hand's grip mirrored" : "", at[2]);
         }
         if (!held.dropped) {  // its turn in the hand, up to the image it lets go
             float world[16];
@@ -7432,7 +7439,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                                                  g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed) == 1,
                                              draw.hold[1] && g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed) == 1) &&
                       xr::GadgetHeld(1) == torsogadgets::Item::None && !xr::LeftTriggerHeld() &&
-                      !(held.held && held.side == 1);  // the right hand holds its sheath
+                      // Never by the hand that holds its sheath (DrawSheathe.h HolderAllows).
+                      weapon::HolderAllows(held.held ? held.side : -1, 1);
     reach.crouched = tanto::Crouched(g_crouchDrop.load(std::memory_order_relaxed), cfg.crouch,
                                      HeroRiding() != 0);
     {
@@ -8697,8 +8705,10 @@ bool TantoHandle(nativearms::HandTarget* hand, float* share) {
     nativedraw::AlongCurve(p.travel, 0.0f, along);
     nativedraw::Compose(along, p.sheath, line);
     // In the hand it is the katana's grip turned to its way (the reverse grip, bout 155, or
-    // forward: HeldBlade.h InGrip), in the hand that takes it (dual_wield.txt).
-    return heldblade::HandFor(TantoSpec(p), line, hand);
+    // forward: HeldBlade.h InGrip), in the hand that takes it (dual_wield.txt): the weapon
+    // kit's hand on a handle (WeaponKit.h HandOnHandle), as the katana's.
+    return weapon::HandOnHandle(weapon::TantoDef(p.handle, p.length, p.grip, p.weight), p.side, p.way,
+                                0.0f, line, hand);
 }
 
 // Whether the tanto is all the way in the drawn right hand now (DriveTanto, this image): out

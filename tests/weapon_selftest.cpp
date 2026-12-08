@@ -277,15 +277,17 @@ void TestScabbards() {
         const float fromT = std::hypot(t[12], t[13], t[14] - sheath.gripAt);
         std::snprintf(name, sizeof(name), "sheath %.0f: the same hand, rigidly turned", length);
         Check(name, fromT < fromK && fromT > fromK - (katana.radius - sheath.radius) - 0.05f);
-        // One rule for both hands: the same place in each hand's grip frame.
-        float in[2][16], cal[2][16], off[2][16];
+        // One rule for both hands: the right holds it as the left does, mirrored (ScabbardDef.h
+        // MirrorHold; bout 234: not through the blade frames, which dual_wield.txt's left_roll
+        // turns). weapon_kit_selftest checks the mirror against the game's own grips.
+        float in[2][16], mirrored[16];
         bool ok = true;
         for (int side = 0; side < 2; ++side) {
-            ok = ok && w::ScabbardInHand(sheath, side, 0.0f, in[side]) && nativesword::Rigid(in[side]) &&
-                 w::Calibration(side, cal[side]) && attach::OffsetOf(in[side], cal[side], off[side]);
+            ok = ok && w::ScabbardInHand(sheath, side, 0.0f, in[side]) && nativesword::Rigid(in[side]);
         }
-        std::snprintf(name, sizeof(name), "sheath %.0f: one grip for both hands", length);
-        Check(name, ok && Apart(off[0], off[1]) < 1e-4f);
+        w::MirrorHold(in[0], mirrored);
+        std::snprintf(name, sizeof(name), "sheath %.0f: one grip for both hands (mirrored)", length);
+        Check(name, ok && Apart(in[1], mirrored) < 1e-6f);
         // From a hand: where ScabbardFromHand puts it, the hand holds it by the grip.
         float joint[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 20, 100, 1}, frame[16], back[16];
         std::snprintf(name, sizeof(name), "sheath %.0f: the hand on it is the grip", length);

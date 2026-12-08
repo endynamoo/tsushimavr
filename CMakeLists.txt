@@ -2478,6 +2478,20 @@ set_target_properties(hand_weapon_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# The weapon kit (WeaponKit.h): what makes the katana feel good, as shared functions over a
+# WeaponDef (the hand's place on its handle, the draw and sheathe numbers, a weapon held with its
+# scabbard in the other hand), old against new on the katana, and the tanto through the same.
+# Run:
+#   build/bin/weapon_kit_selftest.exe
+add_executable(weapon_kit_selftest tests/weapon_kit_selftest.cpp)
+target_include_directories(weapon_kit_selftest PRIVATE src)
+target_compile_options(weapon_kit_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(weapon_kit_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Hand-to-hand: the parry kick (ParryKick.h, parry_kick.txt): the switch, the machine (a perfect
 # arm parry, the window, the swing, the target, once per parry), the rank table and the hit.
 # Run:
