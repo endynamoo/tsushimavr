@@ -413,6 +413,16 @@ void TestHandleTurn() {
     Check("turn: the short way round", std::fabs(std::remainder(shortWay + 3.0f, 6.2831853f)) < 0.01f);
 }
 
+// Two hands on the tanto's short handle interlock (bout 230); on the katana's they do not.
+void TestInterlock() {
+    Check("interlock: the tanto's handle", w::Interlocks(kTanto, kTantoMain));
+    Check("interlock: never the katana's", !w::Interlocks(kKatana, kKatanaMain) &&
+                                               !w::Interlocks(kKatana, -13.5f) && !w::Interlocks(kKatana, 0.0f));
+    Check("interlock: half a finger pitch toward the pommel",
+          std::fabs(w::InterlockSpot(-2.2f) - (-2.2f - 0.5f * w::kFingerPitch)) < 1e-6f);
+    Check("interlock: not a number", !w::Interlocks(kTanto, NAN));
+}
+
 }  // namespace
 
 int main() {
@@ -427,6 +437,7 @@ int main() {
     TestHandOver("katana", kKatana, kKatanaMain, -12.0f);
     TestHandOver("tanto", kTanto, kTantoMain, -11.0f);
     TestHandleTurn();
+    TestInterlock();
     std::printf("two_hand_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

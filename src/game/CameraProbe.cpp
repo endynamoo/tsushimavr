@@ -777,6 +777,10 @@ std::atomic<bool> g_sheatheGuard{true};
 // g_leftShare); every other pair is the weapon system's. no_two_hand.txt: as before.
 std::atomic<float> g_twoHandShare[2] = {};
 std::atomic<bool> g_twoHand{true};
+// Two hands interlocked on the tanto's short handle (TwoHand.h Interlocks, bout 230): how far
+// (0 to 1), and the real hand (its fingers on the sine phase, the second's on the cosine).
+std::atomic<float> g_interlock{0.0f};
+std::atomic<int> g_interlockReal{-1};
 // Grip roles (TwoHand.h GripRoles, bout 229): each weapon's (0 the katana, 1 the tanto) REAL
 // grip, the first hand, which owns it, and its FAKE grip, the second hand only posed on its
 // handle (-1 none), from the last pose. RolesOf reads them; FakeGripHand says whether a hand
@@ -9084,6 +9088,10 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         float mainAt = 0.0f, spot = 0.0f;
         float frame[16] = {};  // the blade, model space, as shown last
         bool katana = false;
+        // A short handle (the tanto's): both hands at one place in the real hand's grip, the
+        // fingers interlocked (TwoHand.h Interlocks; the owner, bout 230).
+        bool interlock = false;
+        dualwield::Grip way = dualwield::Grip::Forward;
     };
     TwoHandNow two[2];  // 0 the katana, 1 the tanto
     {
@@ -9169,6 +9177,23 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                 t.mainAt = in.mainAt;
                 t.spot = machine[k].spot();
                 g_twoHandShare[k].store(t.weight, std::memory_order_relaxed);
+                if (!isKatana && t.active && weapon::Interlocks(spans[k], in.mainAt)) {
+                    t.interlock = true;
+                    t.spot = weapon::InterlockSpot(in.mainAt);
+                    t.way = tantoBlade.way;
+                }
+            }
+            if (!isKatana) {
+                static bool interlockWas = false;
+                if (t.interlock != interlockWas && t.interlock) {
+                    Log("two-hand: the tanto's short handle: both hands at %.1f cm in the %s hand's "
+                        "%s grip, the fingers interlocked (the %s's on the second, cosine phase)",
+                        t.spot, dualwield::SideName(t.main), dualwield::GripName(t.way),
+                        dualwield::SideName(t.support));
+                }
+                interlockWas = t.interlock;
+                g_interlock.store(t.interlock ? t.weight : 0.0f, std::memory_order_relaxed);
+                g_interlockReal.store(t.interlock ? t.main : -1, std::memory_order_relaxed);
             }
             // Grip roles (TwoHand.h GripRoles, bout 229): the hand that holds it is the real
             // grip, the second hand on its handle the fake one, by grip order, either hand.
@@ -9413,13 +9438,20 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             if (!(t.katana && t.main == 1) &&
                 RolesOf(t.katana ? kKatanaSlot : kTantoSlot).Allows(side, weapon::Act::Pose)) {
                 // A frame whose hilt::Middle(0) is at the spot, for the hand of this side.
+                // Interlocked on the tanto (bout 230): the real hand's grip (forward or reverse)
+                // in this hand, its hand's place on the handle at the spot (HeldBlade.h HandFor).
+                const heldblade::Spec same = heldblade::InHand(tantoBlade, side, t.way);
                 float at[16];
                 std::memcpy(at, t.frame, sizeof(at));
-                const float by = t.spot - hilt::Middle(0.0f);
+                const float by = t.spot - (t.interlock ? same.hand : hilt::Middle(0.0f));
                 for (int k = 0; k < 3; ++k) {
                     at[12 + k] += t.frame[8 + k] * by;
                 }
-                const auto pose = [side](const float* frame, nativearms::HandTarget* out) {
+                const bool interlock = t.interlock;
+                const auto pose = [side, interlock, &same](const float* frame, nativearms::HandTarget* out) {
+                    if (interlock) {
+                        return heldblade::HandFor(same, frame, out);
+                    }
                     return side == 1 ? hilt::Grip(frame, 0.0f, out)
                                      : hilt::LeftGrip(frame, dualwield::LeftAloneSlide(0.0f), 0.0f, out);
                 };
@@ -11197,9 +11229,19 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         for (int g = 0; g < fingers::kGripCount; ++g) {
             wanted = wanted || (fingers::kGripPoses[g].side == side && share[g] > 0.0f);
         }
+        // Both hands on the tanto's short handle (TwoHand.h Interlocks, bout 230): the real
+        // hand's fingers on the sine phase, the second's on the cosine (FingerPose.h).
+        const float lock = g_interlock.load(std::memory_order_relaxed);
+        const int lockReal = g_interlockReal.load(std::memory_order_relaxed);
+        float interlock[fingers::kFingers] = {};
+        const bool locks = holds[side] && lock > 0.0f && lockReal >= 0;
+        for (int f = 0; f < fingers::kFingers; ++f) {
+            interlock[f] = locks ? fingers::InterlockBend(side != lockReal, f) * std::fmin(1.0f, lock) : 0.0f;
+        }
         if (!wanted ||
             !ReadFloats(joints + hand * 0x40, m.data() + hand * 16, kEach * 16) ||
-            !fingers::PoseHand(m.data(), side, amount, share, thumb, fist, pointing)) {
+            !fingers::PoseHand(m.data(), side, amount, share, thumb, fist, pointing,
+                               locks ? interlock : nullptr)) {
             continue;
         }
         for (const auto& chain : fingers::kChain) {

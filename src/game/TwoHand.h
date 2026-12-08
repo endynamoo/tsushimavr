@@ -96,6 +96,33 @@ inline bool HandsFit(const HandleSpan& span, float main) {
     return std::isfinite(SupportSpot(span, main, main));
 }
 
+// --- Two hands on a short handle: interlocked --------------------------------------------------
+// The owner, bout 230: "with both hands on the short tanto handle, use the same grip on both
+// hands and offset the fingers so they interlock." A handle with no room for a second fist on
+// it (only hanging off its pommel end: the tanto's) is held by both hands at ONE place, in the
+// real hand's grip (forward or reverse), each hand's fingers between the other's: along the
+// handle the fingers repeat every kFingerPitch, so one hand's at a sine phase and the other's at
+// a cosine phase (a quarter of the two-finger cycle) is half a finger pitch apart: the second
+// hand sits kInterlockShift toward the pommel (FingerPose.h InterlockBend bends them to match).
+inline constexpr float kFingerPitch = 2.0f;                     // cm from one finger to the next
+inline constexpr float kInterlockShift = 0.5f * kFingerPitch;   // the quarter cycle, in cm
+
+// Whether two fists only fit on this handle with the second hanging off its pommel end: then
+// the hands interlock instead. `main`: the main hand's fist's middle (cm along Z).
+inline bool Interlocks(const HandleSpan& span, float main) {
+    if (!std::isfinite(span.from) || !std::isfinite(span.to) || !(span.to > span.from) ||
+        !std::isfinite(main)) {
+        return false;
+    }
+    const float low = span.from + 0.5f * kFist;  // a whole fist on the handle
+    const float high = span.to - 0.5f * kFist;
+    return low > main - kSpread && main + kSpread > high;
+}
+
+// Where the second hand's fist's middle goes when they interlock: on the main hand's, half a
+// finger pitch toward the pommel.
+inline float InterlockSpot(float main) { return main - kInterlockShift; }
+
 // How far a palm (in the weapon's frame, cm) is from the handle's line within the span.
 inline float FromHandle(const HandleSpan& span, const float palm[3]) {
     const float z = std::fmax(span.from - kOverhang, std::fmin(span.to, palm[2]));
