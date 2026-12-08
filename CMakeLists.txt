@@ -820,6 +820,19 @@ set_target_properties(tanto_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the defense events (DefenseEvents.h, docs/DEFENSE-EVENTS.md): the bus, the
+# per-weapon rules, the fallback decision, the mod's own counter window and the perfect dodge's
+# window shared by the dodge counter and the tanto impale (header only). Run:
+#   build/bin/defense_events_selftest.exe
+add_executable(defense_events_selftest tests/defense_events_selftest.cpp)
+target_include_directories(defense_events_selftest PRIVATE src)
+target_compile_options(defense_events_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(defense_events_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the tanto's backstab: tanto.txt's backstab words, the back-cone and
 # neck-reach gates, and what it does (header only). Run:
 #   build/bin/backstab_selftest.exe

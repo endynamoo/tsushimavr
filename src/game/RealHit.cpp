@@ -1620,6 +1620,7 @@ bool StartDive(uintptr_t target, const Hit* fallback, const char** why, uint64_t
                gamemove::Kind kind = gamemove::Kind::MushinDive, const char* who = nullptr,
                bool window = false);
 std::atomic<bool> g_crouched{false};
+tantoimpale::Config TantoImpaleConfig();  // tanto_impale.txt (below)
 void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char* how);
 // Mushin's strike that missed after Jin's move had started: the player's hit is made this
 // late (once his move is over), so that the strike always lands (Mushin.h).
@@ -1655,6 +1656,13 @@ DiveAsk g_dive;
 std::atomic<uintptr_t> g_diveFallback{0};  // X on this target now: the dive did not start
 // The kind of that X: Mushin's (Kind::Mushin), or the parry's counter for the tanto impale.
 std::atomic<int> g_diveFallbackKind{static_cast<int>(gamemove::Kind::Mushin)};
+// The tanto's fallback (TantoImpale.h AfterRefusal, DefenseEvents.h): that X is the tanto
+// impale's (the tanto kept in the hand), with the mod's own strike behind it when `own`; or the
+// mod's own counter strike at once on this target (no X).
+std::atomic<bool> g_diveFallbackTanto{false};
+std::atomic<bool> g_diveFallbackOwn{false};
+std::atomic<uintptr_t> g_tantoOwnStrike{0};
+bool g_tantoAskDodge = false;  // the camera update's own: the tanto's ask was in a dodge's window
 // Every move Jin starts (the game's thread, HitLog.cpp OnMoveState), and the game's own hits by
 // him (OnDamage): what the dive and the landing of a game's move are judged by.
 std::atomic<uint64_t> g_jinMoves{0};  // how many moves Jin started (a count)
@@ -4867,9 +4875,14 @@ void DodgeCounter(uintptr_t jin) {
     }
     const uint32_t number = g_swing.number();
     const float speed = g_swing.peak();
+    // With the tanto in the hand, a perfect dodge's window is the tanto impale's (bout 237: the
+    // katana's dash took the tanto from the hand), when tanto_impale.txt is on and takes dodges.
+    const tantoimpale::Config tc = TantoImpaleConfig();
+    const bool tantoTakes = g_trackTanto && tc.mode == tantoimpale::Mode::On && tc.dodge;
     const dodgecounter::Why gate =
         dodgecounter::Gate(c, window, blockhit::CounterIsDodge(), g_dodgeAskedSwing == number,
-                           g_moving.load(std::memory_order_relaxed) || JinIsDead(), speed);
+                           g_moving.load(std::memory_order_relaxed) || JinIsDead(), speed,
+                           tantoTakes);
     if (gate == dodgecounter::Why::Slow || gate == dodgecounter::Why::Asked) {
         return;  // not yet, or done
     }
@@ -4933,6 +4946,8 @@ std::mutex g_tantoImpaleLock;
 tantoimpale::Config g_tantoImpale;
 tantoimpale::Window g_tantoWindow;  // the camera update's own
 uint32_t g_tantoAskedSwing = 0;     // the camera update's own
+defense::ModWindow g_tantoMod;      // the camera update's own: the mod's perfect parry's window
+uint32_t g_tantoModSwing = 0;       // the camera update's own: the swing it judged last
 
 tantoimpale::Config TantoImpaleConfig() {
     std::lock_guard lock(g_tantoImpaleLock);
@@ -4952,19 +4967,56 @@ void TantoImpaleWatch(uintptr_t jin, uint64_t now) {
     const bool dodge = blockhit::CounterIsDodge();
     const bool slow = blockhit::SlowMotion();
     const bool tanto = g_trackTanto;
-    switch (g_tantoWindow.Update(now, game, dodge)) {
+    // Only with the tanto in the hand does a dodge's window become the tanto's (DodgeCounter
+    // yields it then); with the katana it stays the dodge counter's.
+    switch (g_tantoWindow.Update(now, game, dodge, c.dodge && tanto)) {
         case tantoimpale::Window::Event::Opened:
-            Log("%s: a perfect parry's counter window opened (window %u), the main blade the %s",
-                tantoimpale::kName, g_tantoWindow.count(), tanto ? "TANTO" : "katana");
+            Log("%s: a perfect %s's counter window opened (window %u), the main blade the %s",
+                tantoimpale::kName, g_tantoWindow.dodge() ? "dodge" : "parry",
+                g_tantoWindow.count(), tanto ? "TANTO" : "katana");
             break;
         case tantoimpale::Window::Event::Closed:
-            Log("%s: the parry's counter window closed after %llu ms (%u swing(s) judged, %s)%s",
+            Log("%s: the counter window closed after %llu ms (%u swing(s) judged, %s)%s",
                 tantoimpale::kName,
                 static_cast<unsigned long long>(now - g_tantoWindow.openedAt()),
                 g_tantoWindow.swings(), g_tantoWindow.used() ? "the impale asked" : "nothing asked",
                 c.grace > 0.0f ? "; a swing may still ask in the grace" : "");
             break;
         default: break;
+    }
+    // The defense bus (DefenseEvents.h): the mod's own perfect parry with the tanto arms the
+    // mod's counter window, in case the game does not honour it (bout 237, 16:39:50 and 16:39:56:
+    // the mod called both perfect, the game slowed nothing, and nothing followed); the game's
+    // own perfect parry or dodge supersedes it.
+    {
+        static defense::Cursor cursor = defense::Global().Subscribe(defense::kPerfects);
+        const defense::Rules rules = tantoimpale::RulesOf(c);
+        defense::Event e;
+        while (defense::Global().Next(cursor, &e)) {
+            if (e.source == defense::Source::Mod &&
+                (e.weapon != defense::Weapon::Tanto || e.hand != 0)) {
+                continue;  // another weapon's own parry: not the tanto's to answer
+            }
+            switch (g_tantoMod.Feed(e, rules, g_swing.number())) {
+                case defense::ModWindow::Change::Armed:
+                    Log("%s: the mod's perfect parry (event #%u, against %llX, %.1f cm apart) "
+                        "armed the tanto's own counter: if the game slows nothing, a swing of "
+                        "%.0f cm/s from %u to %u ms after it strikes within %.1f m",
+                        tantoimpale::kName, e.id, static_cast<unsigned long long>(e.attacker),
+                        e.apart, c.speed, rules.modWaitMs, rules.modWaitMs + rules.modWindowMs,
+                        rules.fallbackReach / 100.0f);
+                    break;
+                case defense::ModWindow::Change::Superseded:
+                    Log("%s: the game's own %s (event #%u): its window, not the mod's",
+                        tantoimpale::kName, defense::KindName(e.kind), e.id);
+                    break;
+                default: break;
+            }
+        }
+        if (g_tantoMod.Expired(now, rules)) {
+            g_tantoMod.Disarm();
+            Log("%s: the mod's own counter window passed with no strike", tantoimpale::kName);
+        }
     }
     // The probe of any counter window (Phase 0): the game's own window, slow or still counted.
     static bool wasOpen = false;
@@ -5009,15 +5061,135 @@ void TantoImpaleWatch(uintptr_t jin, uint64_t now) {
     }
 }
 
+// The nearest living enemy on the flat within `reach` cm and `cone` degrees of the view (as the
+// dodge counter's Pick), or 0. `apart`, `off`: of the one picked; `listed`, `alive`: for the log.
+uintptr_t NearestFoe(float reach, float cone, float* apart, float* off, int* listed, int* alive,
+                     bool* gazeKnown) {
+    static debugtools::NearFoe nearby[16];
+    static dodgecounter::Foe foes[16];
+    static uintptr_t who[16];
+    *listed = debugtools::AllFoesNear(nearby, 16, reach + 100.0f, nullptr);
+    int n = 0;
+    for (int i = 0; i < *listed; ++i) {
+        if (!allfoes::Dashable(nearby[i].dz) || !StrikableNow(nearby[i].who)) continue;
+        foes[n].dx = nearby[i].dx;
+        foes[n].dy = nearby[i].dy;
+        who[n++] = nearby[i].who;
+    }
+    *alive = n;
+    float gaze = 0.0f;
+    *gazeKnown = Gaze(&gaze);
+    const int pick = dodgecounter::Pick(foes, n, *gazeKnown, gaze, reach, cone, apart, off);
+    return pick >= 0 ? who[pick] : 0;
+}
+
+// cm on the flat from Jin to `target`, below 0 if not read.
+float FlatApart(uintptr_t jin, uintptr_t target) {
+    float me[3] = {}, him[3] = {};
+    if (!jin || !target || !Read(jin + 0x180, me, sizeof(me)) ||
+        !Read(target + 0x180, him, sizeof(him))) {
+        return -1.0f;
+    }
+    const float d = std::sqrt((him[0] - me[0]) * (him[0] - me[0]) + (him[1] - me[1]) * (him[1] - me[1]));
+    return std::isfinite(d) ? d : -1.0f;
+}
+
+// The mod's own counter strike (DefenseEvents.h Fallback::Own): the Iai Flash's own cut (IaiCut:
+// rays from Jin to him, his own collision part if none reaches), `damage` times the weapon's hit,
+// through his guard. Always lands when he can be read. The camera update only (it casts rays).
+bool TantoOwnStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target, float damage,
+                    const char* why) {
+    Hit hit;
+    float plain = 0.0f;
+    const char* how = nullptr;
+    if (const char* fail = ignore ? IaiCut(jin, ignore, target, &hit, &plain, &how)
+                                  : "Jin's body is not known") {
+        Log("%s: the own counter strike at %llX (%s) FAILED: %s", tantoimpale::kName,
+            static_cast<unsigned long long>(target), why, fail);
+        return false;
+    }
+    bool killed = false;
+    float before = 0.0f;
+    const float tip = TipSpeed();
+    const bool made = IaiMakeCut(hit, plain, damage, tip > 0.0f ? tip : 800.0f, &killed, &before);
+    if (made) {
+        xr::TickPulse(0.5f);
+    }
+    Log("%s: the own counter strike (%s) at %llX %s: %.1f (%.1fx the weapon's %.1f) into %.1f "
+        "health, through his guard, by %s%s",
+        tantoimpale::kName, why, static_cast<unsigned long long>(target),
+        made ? "MADE" : "FAILED", hit.amount, damage, plain, before, how ? how : "?",
+        killed ? "; he dies" : "");
+    return made;
+}
+
+// Each image of a main-hand swing outside the game's window: the mod's own counter window after
+// the mod's perfect parry that the game did not honour (g_tantoMod, DefenseEvents.h ModWindow).
+void TantoModStrike(uintptr_t jin, uintptr_t ignore, const tantoimpale::Config& c,
+                    uint64_t now) {
+    const defense::Rules rules = tantoimpale::RulesOf(c);
+    const uint32_t number = g_swing.number();
+    const bool gameWindow = blockhit::CounterWindow() || blockhit::SlowMotion();
+    if (!g_tantoMod.Live(now, rules, gameWindow, number) || !g_trackTanto ||
+        g_tantoModSwing == number) {
+        return;  // the common case: quiet
+    }
+    const float speed = g_swing.peak();
+    if (!(speed >= c.speed)) {
+        return;  // not yet
+    }
+    g_tantoModSwing = number;
+    const bool thrust = g_swing.thrust();
+    if (g_moving.load(std::memory_order_relaxed) || JinIsDead() || (c.thrustOnly && !thrust)) {
+        Log("%s: the mod's own counter not struck (%s): swing %u, a %s at %.0f cm/s",
+            tantoimpale::kName,
+            c.thrustOnly && !thrust ? "a cut, and tanto_impale.txt says thrust_only"
+                                    : "a game move has Jin's body, or he is dead",
+            number, thrust ? "thrust" : "cut", speed);
+        return;
+    }
+    float apart = 0.0f, off = 0.0f;
+    int listed = 0, alive = 0;
+    bool gazeKnown = false;
+    const uintptr_t who =
+        NearestFoe(rules.fallbackReach, c.cone, &apart, &off, &listed, &alive, &gazeKnown);
+    if (!who) {
+        Log("%s: the mod's own counter not struck (no enemy within %.1f m and %.0f deg of the "
+            "view; %d near, %d alive on the flat): swing %u, a %s at %.0f cm/s",
+            tantoimpale::kName, rules.fallbackReach / 100.0f, c.cone, listed, alive, number,
+            thrust ? "thrust" : "cut", speed);
+        return;
+    }
+    g_tantoMod.Use();
+    if (c.mode == tantoimpale::Mode::Probe) {
+        Log("%s: PROBE, the mod's own counter not struck (log only): swing %u, a %s at %.0f cm/s "
+            "%llu ms after the mod's perfect parry, at %llX %.1f m and %.0f deg off the view",
+            tantoimpale::kName, number, thrust ? "thrust" : "cut", speed,
+            static_cast<unsigned long long>(now - g_tantoMod.at()),
+            static_cast<unsigned long long>(who), apart / 100.0f, off);
+        return;
+    }
+    char why[128];
+    std::snprintf(why, sizeof(why), "the mod's perfect parry %llu ms ago, the game slowed nothing; "
+                  "swing %u, a %s at %.0f cm/s",
+                  static_cast<unsigned long long>(now - g_tantoMod.at()), number,
+                  thrust ? "thrust" : "cut", speed);
+    TantoOwnStrike(jin, ignore, who, c.damage, why);
+}
+
 // Each image of a main-hand swing (after DodgeCounter): the gate, the target, the ask.
-void TantoImpale(uintptr_t jin) {
+void TantoImpale(uintptr_t jin, uintptr_t ignore) {
     if (!g_swing.active() || !jin) {
         return;
     }
     const tantoimpale::Config c = TantoImpaleConfig();
     const uint64_t now = GetTickCount64();
     const bool live = g_tantoWindow.Live(now, c.grace);
-    if (c.mode == tantoimpale::Mode::Off || !live) {
+    if (c.mode == tantoimpale::Mode::Off) {
+        return;
+    }
+    if (!live) {
+        TantoModStrike(jin, ignore, c, now);  // the mod's own window, if any
         return;  // the common case: quiet
     }
     const uint32_t number = g_swing.number();
@@ -5073,10 +5245,14 @@ void TantoImpale(uintptr_t jin) {
         return;
     }
     const char* why = nullptr;
-    // Not asked through the window as the dodge counter's is: the parry's ask started the dive
-    // at once (2026-12-08), and its fallback is X while the slow motion lasts (TantoImpale.h).
+    // A parry's: not asked through the window as the dodge counter's is: the parry's ask started
+    // the dive at once (2026-12-08), and its fallback is X while the slow motion lasts. A
+    // dodge's (bout 237): asked through the window as the dodge counter's (Jin must leave his
+    // dodge first), the tanto kept in the hand; refused, AfterRefusal (TantoImpale.h).
+    g_tantoAskDodge = g_tantoWindow.dodge();
     const bool asked = StartDive(who[pick], nullptr, &why, c.key, gamemove::Kind::TantoImpale,
-                                 tantoimpale::kName, false);
+                                 tantoimpale::kName,
+                                 g_tantoAskDodge ? blockhit::SlowMotion() : false);
     if (asked) {
         g_tantoWindow.Use();
         blockhit::CounterUsed();
@@ -5635,6 +5811,10 @@ void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPo
         std::memcpy(g_world, world, sizeof(g_world));
         g_mainTanto = tanto;
         g_mainForeign = std::isfinite(foreign) && foreign > 0.0f ? foreign : 0.0f;
+        // Its row of the defense rules grades its parries (DefenseEvents.h).
+        blockhit::SetHandWeapon(false, tanto                 ? defense::Weapon::Tanto
+                                       : g_mainForeign > 0.0f ? defense::Weapon::Foreign
+                                                              : defense::Weapon::Katana);
     }
 }
 
@@ -5654,6 +5834,9 @@ void SetSecondBlade(const float model[swing::kPoints][3], const float world[swin
         }
         g_secondTanto = tanto;
         g_secondForeign = f;
+        blockhit::SetHandWeapon(true, tanto      ? defense::Weapon::Tanto
+                                      : f > 0.0f ? defense::Weapon::Foreign
+                                                 : defense::Weapon::Katana);
     }
 }
 
@@ -6710,7 +6893,7 @@ void FollowTrack(uintptr_t jin, uintptr_t ignore, bool dead, bool known,
         FeedFoes(now);
         Aim(jin, now, twoHands, world[swing::kPoints - 1]);
         DodgeCounter(jin);
-        TantoImpale(jin);
+        TantoImpale(jin, ignore);
     }
     {
         bool jump = false;
@@ -7414,13 +7597,26 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 // it (bout 23: a hit made in a paired move, then a crash).
                 const bool started = g_move.actionAfter() >= 0;
                 if (!started && g_move.kind() == gamemove::Kind::TantoImpale) {
-                    // The tanto impale's dive never started: X while the game's slow motion
-                    // lasts (the parry's own counter, a slash), else nothing (TantoImpale.h).
-                    const bool x = tantoimpale::FallbackX(blockhit::SlowMotion());
+                    // The tanto impale's dive never started (TantoImpale.h AfterRefusal): X while
+                    // the game's slow motion lasts (the parry's counter, or the dodge's dash
+                    // strike), the tanto kept in the hand and, with `fallback own`, the mod's
+                    // own strike behind it; after the slow motion, the mod's own counter strike
+                    // within reach (`own`), else nothing.
+                    const tantoimpale::Config tc = TantoImpaleConfig();
+                    const defense::After after = tantoimpale::AfterRefusal(
+                        tc, blockhit::SlowMotion(), FlatApart(jin, target));
+                    const bool x = after == defense::After::PressX;
                     if (x) {
-                        g_diveFallbackKind.store(static_cast<int>(gamemove::Kind::Counter),
-                                                 std::memory_order_relaxed);
+                        g_diveFallbackKind.store(
+                            static_cast<int>(g_tantoAskDodge ? gamemove::Kind::DodgeDash
+                                                             : gamemove::Kind::Counter),
+                            std::memory_order_relaxed);
+                        g_diveFallbackTanto.store(true, std::memory_order_relaxed);
+                        g_diveFallbackOwn.store(tc.fallback == defense::Fallback::Own,
+                                                std::memory_order_relaxed);
                         g_diveFallback.store(target, std::memory_order_relaxed);
+                    } else if (after == defense::After::OwnStrike) {
+                        g_tantoOwnStrike.store(target, std::memory_order_relaxed);
                     }
                     Log("%s: the dive: %s (%d ask(s), the game said %s; the katana's move was "
                         "%016llX at the first): %s",
@@ -7429,8 +7625,13 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                         : g_dive.yesReason == mushin::kDiveReasonDodge ? "yes to reason 117"
                                                                        : "no to reasons 123 and 117",
                         static_cast<unsigned long long>(g_dive.katanaMove),
-                        x ? "X instead, in the slow motion (the parry's own counter)"
-                          : "nothing more (the slow motion is over)");
+                        x ? (g_tantoAskDodge ? "X instead, in the slow motion (the dodge's dash "
+                                               "strike), the tanto kept in the hand"
+                                             : "X instead, in the slow motion (the parry's own "
+                                               "counter), the tanto kept in the hand")
+                        : after == defense::After::OwnStrike
+                            ? "the mod's own counter strike (the slow motion is over)"
+                            : "nothing more (the slow motion is over, or he is out of reach)");
                 } else if (!started && g_move.kind() == gamemove::Kind::MushinDive) {
                     g_diveFallbackKind.store(static_cast<int>(gamemove::Kind::Mushin),
                                              std::memory_order_relaxed);
@@ -7563,18 +7764,47 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         }
         const auto kind =
             static_cast<gamemove::Kind>(g_diveFallbackKind.load(std::memory_order_relaxed));
-        if (Strikable(target) && kind == gamemove::Kind::Counter) {
-            // The tanto impale's: the parry's counter by X, the tanto kept in the hand.
+        const bool tantoX = g_diveFallbackTanto.exchange(false, std::memory_order_relaxed);
+        const bool own = g_diveFallbackOwn.exchange(false, std::memory_order_relaxed);
+        if (Strikable(target) && (tantoX || kind == gamemove::Kind::Counter)) {
+            // The tanto impale's: the parry's counter (or the dodge's dash strike) by X, the tanto
+            // kept in the hand; with `fallback own` the mod's own strike behind it, made if the X
+            // starts nothing (DefenseEvents.h AfterRefusal).
+            const char* ownWhy = "";
+            if (own && ignore) {
+                Hit cut;
+                float plain = 0.0f;
+                const char* how = nullptr;
+                if (const char* fail = IaiCut(jin, ignore, target, &cut, &plain, &how)) {
+                    ownWhy = fail;
+                } else {
+                    cut.amount = iai::HitAmount(plain, Health(target), TantoImpaleConfig().damage);
+                    cut.throughGuard = true;
+                    fallback = cut;
+                    known = true;
+                    ownWhy = "the mod's own strike behind it";
+                }
+            }
             if (StartMove(kind, target, known ? &fallback : nullptr, false)) {
                 g_moveTanto.store(true, std::memory_order_relaxed);
-                Log("%s: X pressed at %llX (the parry's counter)", tantoimpale::kName,
-                    static_cast<unsigned long long>(target));
+                Log("%s: X pressed at %llX (%s)%s%s", tantoimpale::kName,
+                    static_cast<unsigned long long>(target),
+                    kind == gamemove::Kind::DodgeDash ? "the dodge's dash strike"
+                                                      : "the parry's counter",
+                    *ownWhy ? "; " : "", ownWhy);
             }
         } else if (Strikable(target)) {
             StartMove(gamemove::Kind::Mushin, target, known ? &fallback : nullptr, false);
             std::lock_guard guard(g_moveLock);
             g_pendingKills = kills;
         }
+    }
+    // The tanto's own counter strike, its dive refused after the slow motion (TantoImpale.h
+    // AfterRefusal).
+    if (const uintptr_t target = g_tantoOwnStrike.exchange(0, std::memory_order_relaxed);
+        target && jin && !dead && !g_moving.load(std::memory_order_relaxed) && StrikableNow(target)) {
+        TantoOwnStrike(jin, ignore, target, TantoImpaleConfig().damage,
+                       "its dive refused, the slow motion over");
     }
     // Mushin: a strike that missed after Jin's move began lands now (g_lateHitAt).
     if (const uint64_t at = g_lateHitAt.load(std::memory_order_relaxed); at && now >= at &&

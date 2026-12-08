@@ -7,6 +7,7 @@
 #include <cstdint>
 
 #include "game/BladeBlock.h"
+#include "game/DefenseEvents.h"
 #include "game/PoleParry.h"
 #include "game/Swing.h"
 #include "render/SparkMath.h"
@@ -157,6 +158,12 @@ bool SlowMotion();
 float GameTimeScale();
 // Whether the open counter window came after a dodge (B): the game's dash strike.
 bool CounterIsDodge();
+
+// Any thread (RealHit SetBlade, SetSecondBlade): the weapon in the main hand and in the other
+// (DefenseEvents.h): its row of the defense rules grades its parries (the katana's row is the
+// old grading), and the events it publishes name it.
+void SetHandWeapon(bool second, defense::Weapon weapon);
+defense::Weapon MainWeapon();
 
 // The swing speeds (cm/s) for a soft and a perfect parry. parry_swing.txt.
 void SetParrySwing(float soft, float perfect);
