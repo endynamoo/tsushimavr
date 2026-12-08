@@ -24,6 +24,17 @@
 // "on"; "probe"; "speed <cm/s>" (100 to 5000); "reach <cm>" (100 to 1000); "cone <deg>" (10 to
 // 180); "grace <ms>" (0 to 1500); "thrust_only"; "key <hex>" (0: the dive's own, mushin.txt's
 // `dive key`).
+//
+// 2026-12-08, bout 237 (docs/DEFENSE-EVENTS.md): the defaults are the tanto's row of the defense
+// rules (DefenseEvents.h kTanto), and three more words: "dodge" / "no_dodge" (default dodge: a
+// perfect DODGE's window with the tanto in the hand is the tanto's too, asked as the impale so
+// the tanto stays in the hand; before, the dodge counter asked the katana's dash and the game took
+// the tanto); "fallback own|x|none" (default own: when the game refuses the dive, X while its slow
+// motion lasts with the mod's own strike behind it, then the mod's own counter strike within
+// `fallback_reach` cm; x: X in the slow motion only, the old way); "mod_window <ms>" (0 to 3000,
+// default 1200; 0 off: a perfect parry of the mod's grade that the game did not honour gives the
+// tanto the mod's own counter strike for that long, from 400 ms after it); "damage <x>" (0 to 10,
+// default 2: the own strike, times the weapon's hit); "fallback_reach <cm>" (0 to 600, 250).
 
 #include <cctype>
 #include <cmath>
@@ -31,6 +42,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+
+#include "game/DefenseEvents.h"
 
 namespace tsv::tantoimpale {
 
@@ -49,17 +62,39 @@ inline const char* ModeName(Mode m) {
 
 struct Config {
     Mode mode = Mode::Off;
-    float speed = 500.0f;  // cm/s of the tip, at least (logged tanto stabs 531 to 825)
-    float reach = 500.0f;  // cm to the enemy, at most
-    float cone = 45.0f;    // degrees either side of the view (after a parry he is in front)
-    float grace = 300.0f;  // ms after the slow motion ends that a swing still asks
+    float speed = defense::kTanto.counterSpeed;  // cm/s of the tip, at least (logged stabs 531 to 825)
+    float reach = defense::kTanto.counterReach;  // cm to the enemy, at most
+    float cone = defense::kTanto.counterCone;    // degrees either side of the view
+    float grace = defense::kTanto.graceMs;       // ms after the slow motion ends that a swing still asks
     bool thrustOnly = false;
     uint64_t key = 0;      // 0: the dive's own
+    bool dodge = defense::kTanto.takesDodge;     // a perfect dodge's window is the tanto's too
+    defense::Fallback fallback = defense::kTanto.fallback;
+    float modWindow = static_cast<float>(defense::kTanto.modWindowMs);  // ms, 0 off
+    float damage = defense::kTanto.fallbackDamage;        // the own strike, times the weapon's
+    float fallbackReach = defense::kTanto.fallbackReach;  // cm
     bool operator==(const Config& o) const {
         return mode == o.mode && speed == o.speed && reach == o.reach && cone == o.cone &&
-               grace == o.grace && thrustOnly == o.thrustOnly && key == o.key;
+               grace == o.grace && thrustOnly == o.thrustOnly && key == o.key &&
+               dodge == o.dodge && fallback == o.fallback && modWindow == o.modWindow &&
+               damage == o.damage && fallbackReach == o.fallbackReach;
     }
 };
+
+// The tanto's row of the defense rules (DefenseEvents.h), with tanto_impale.txt's words on it.
+inline defense::Rules RulesOf(const Config& c) {
+    defense::Rules r = defense::kTanto;
+    r.counterSpeed = c.speed;
+    r.counterReach = c.reach;
+    r.counterCone = c.cone;
+    r.graceMs = c.grace;
+    r.takesDodge = c.dodge;
+    r.fallback = c.fallback;
+    r.modWindowMs = static_cast<uint32_t>(c.modWindow);
+    r.fallbackDamage = c.damage;
+    r.fallbackReach = c.fallbackReach;
+    return r;
+}
 
 inline Config Parse(bool exists, const std::string& text) {
     Config c;
@@ -108,22 +143,35 @@ inline Config Parse(bool exists, const std::string& text) {
         else if (w == "grace") number(i + 1, 0.0f, 1500.0f, &c.grace);
         else if (w == "thrust_only") c.thrustOnly = true;
         else if (w == "key") key(i + 1, &c.key);
+        else if (w == "dodge") c.dodge = true;
+        else if (w == "no_dodge") c.dodge = false;
+        else if (w == "mod_window") number(i + 1, 0.0f, 3000.0f, &c.modWindow);
+        else if (w == "damage") number(i + 1, 0.0f, 10.0f, &c.damage);
+        else if (w == "fallback_reach") number(i + 1, 0.0f, 600.0f, &c.fallbackReach);
+        else if (w == "fallback" && i + 1 < count) {
+            const std::string& f = words[i + 1];
+            if (f == "own") c.fallback = defense::Fallback::Own;
+            else if (f == "x") c.fallback = defense::Fallback::X;
+            else if (f == "none") c.fallback = defense::Fallback::None;
+        }
     }
     return c;
 }
 
-// The parry's counter window as the tanto impale sees it: it opens with the game's slow motion
-// after a perfect PARRY (a dodge's is the dodge counter's), stays `grace` ms after it closes, and
-// is spent by one ask. The camera update's own.
+// The counter window as the tanto impale sees it: it opens with the game's slow motion after a
+// perfect PARRY (and after a perfect DODGE when `takeDodge`: Config::dodge; else a dodge's is the
+// dodge counter's), stays `grace` ms after it closes, and is spent by one ask. The camera
+// update's own.
 class Window {
 public:
     enum class Event : uint8_t { None, Opened, Closed };
 
     // `game`: blockhit::CounterWindow(); `dodge`: blockhit::CounterIsDodge().
-    Event Update(uint64_t now, bool game, bool dodge) {
-        const bool parry = game && !dodge;
+    Event Update(uint64_t now, bool game, bool dodge, bool takeDodge = false) {
+        const bool parry = game && (!dodge || takeDodge);
         if (parry && !open_) {
             open_ = true;
+            dodge_ = dodge;
             used_ = false;
             closedAt_ = 0;
             openedAt_ = now;
@@ -148,6 +196,7 @@ public:
     void Use() { used_ = true; }
     void NoteSwing() { ++swings_; }
     bool open() const { return open_; }
+    bool dodge() const { return dodge_; }  // the window open (or last open) is a dodge's
     bool used() const { return used_; }
     uint32_t count() const { return count_; }
     uint32_t swings() const { return swings_; }
@@ -155,6 +204,7 @@ public:
 
 private:
     bool open_ = false;
+    bool dodge_ = false;
     bool used_ = false;
     uint64_t openedAt_ = 0;
     uint64_t closedAt_ = 0;
@@ -168,7 +218,7 @@ inline const char* WhyText(Why w) {
     switch (w) {
         case Why::Ask: return "asked";
         case Why::Off: return "tanto_impale.txt says off";
-        case Why::NoWindow: return "no perfect parry's counter window";
+        case Why::NoWindow: return "no perfect parry's (or dodge's) counter window";
         case Why::NotTanto: return "the tanto is not the main hand's blade";
         case Why::Asked: return "asked already for this swing";
         case Why::Moving: return "a game move has Jin's body";
@@ -201,8 +251,19 @@ inline Why Gate(const Config& c, bool live, bool tanto, bool askedThisSwing, boo
 }
 
 // The move the dive did not start: X while the game's slow motion still lasts (the parry's own
-// counter), or nothing.
+// counter), or nothing. `fallback x`; the default (`own`) is defense::AfterRefusal.
 inline bool FallbackX(bool slowMotion) { return slowMotion; }
+
+// What follows the tanto's dive the game refused (bout 237): `fallback x`, the old way (X in the
+// slow motion, else nothing); `own` (the default) and `none` by the defense rules
+// (DefenseEvents.h AfterRefusal: X in the slow motion with the mod's own strike behind it, then
+// the mod's own counter strike within `fallback_reach`). `apart`: cm to him, below 0 unknown.
+inline defense::After AfterRefusal(const Config& c, bool slowMotion, float apart) {
+    if (c.fallback == defense::Fallback::X) {
+        return FallbackX(slowMotion) ? defense::After::PressX : defense::After::Nothing;
+    }
+    return defense::AfterRefusal(RulesOf(c), slowMotion, apart);
+}
 
 inline int Describe(const Config& c, char* out, size_t size) {
     if (c.mode == Mode::Off) {
@@ -210,14 +271,26 @@ inline int Describe(const Config& c, char* out, size_t size) {
                              "OFF: a tanto perfect parry's counter window asks nothing (no "
                              "tanto_impale.txt, or it says off)");
     }
+    char modWindow[96];
+    if (c.modWindow > 0.0f) {
+        std::snprintf(modWindow, sizeof(modWindow), "for %.0f ms from %u ms after it",
+                      c.modWindow, defense::kTanto.modWaitMs);
+    } else {
+        std::snprintf(modWindow, sizeof(modWindow), "never (mod_window 0)");
+    }
     return std::snprintf(out, size,
-                         "%s: in a tanto perfect parry's counter window (and %.0f ms after), a %s "
-                         "of %.0f cm/s or more asks the dive %016llX (0: the dive's own) at the "
-                         "nearest enemy within %.1f m and %.0f deg of the view, once a window%s",
-                         c.mode == Mode::Probe ? "PROBE (log only)" : "ON", c.grace,
+                         "%s: in a tanto perfect parry's%s counter window (and %.0f ms after), a "
+                         "%s of %.0f cm/s or more asks the dive %016llX (0: the dive's own) at "
+                         "the nearest enemy within %.1f m and %.0f deg of the view, once a "
+                         "window; refused: fallback %s (the own strike %.1fx within %.1f m); a "
+                         "perfect parry of the mod's that the game did not honour gives the own "
+                         "strike %s%s",
+                         c.mode == Mode::Probe ? "PROBE (log only)" : "ON",
+                         c.dodge ? " or perfect dodge's" : "", c.grace,
                          c.thrustOnly ? "thrust" : "thrust or cut", c.speed,
                          static_cast<unsigned long long>(c.key), c.reach / 100.0f, c.cone,
-                         c.mode == Mode::Probe ? "; nothing is asked" : "");
+                         defense::FallbackName(c.fallback), c.damage, c.fallbackReach / 100.0f,
+                         modWindow, c.mode == Mode::Probe ? "; nothing is asked" : "");
 }
 
 }  // namespace tsv::tantoimpale
