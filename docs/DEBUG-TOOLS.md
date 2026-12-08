@@ -86,6 +86,7 @@ that `tools/uninstall.ps1` removes it.
 | | `record_states.txt` | Jin and his last foe 20 times a second to `state_snaps.bin`; block points and moves in the log |
 | | `gadget_probe.txt` | Jin's quick-fire tool, his ammo counts (and once on and at each load a table of every candidate: the three banks, the getter's, the horse's, his most), every ammo launched near him, and each change of his carried things (type, joint, model data, box; GADGET-RENDER-PLAN.md) |
 | | `death_probe.txt` | Enemies dying within 15 m: the killing hit, life states, pose jobs, key joints at 30 Hz (`death_trace.csv`), the dropped weapon's fall; `write 20` raises a still corpse 20 cm for 1 s (docs/RAGDOLL.md) |
+| | `enemy_weapons.txt` | Dead enemies' weapons (E0): at the death his weapon objects and the game's grip; when each is let go, its type, class, box, place, handle, drop group, parts; then how long it lies (`watch 120`, `every 1`); `pull`: each pull press says whether the force pull would take the nearest one (nothing is taken). captures/ENEMY-WEAPONS-RESEARCH-2026-12-07.md |
 | | `standoff_probe.txt` | Standoff states, and Y and D-pad up as they go up (read at start) |
 | Enemy AI and directors | `wave_trace.txt` | The enemy directors' waves twice a second: each member's role and order |
 | | `enemy_census.txt` | Every second: the enemies near Jin (below) |
@@ -219,6 +220,8 @@ Each returns at once while `miss_mark.txt` is off.
   change how the game plays: the `camera_*`, `stereo_ipd`/`stereo_toe`, `proj_*`, `first_person*`
   and `proxy_*` files, `react_*`, `pair_react`, `aim_target`, `guard_break`, `guard_react`,
   `guard_window_block`, `hit_kind`, `hit_tag`, `parry_timing`, `parry_swing`,
+  `ragdoll` (enemies' deaths as a ragdoll, docs/RAGDOLL.md phase B3: `probe` simulates and logs,
+  `on` writes the corpse's pose; off without it),
   `pole_parry` (a pole's thrust: a still blade across its line is a soft parry, a small flick
   into the shaft a perfect one, LB at contact; `src/game/PoleParry.h`), `dodge_counter`
   (after a perfect dodge a swing at an enemy within 5 m asks the dash strike at once; on

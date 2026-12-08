@@ -84,6 +84,8 @@
 #include "game/DamagePowerGame.h"
 #include "game/BloodGame.h"
 #include "game/DeathProbeGame.h"
+#include "game/EnemyWeaponProbeGame.h"
+#include "game/RagdollGame.h"
 #include "game/DismemberGame.h"
 #include "game/GashGame.h"
 #include "game/HeadwearGame.h"
@@ -7322,6 +7324,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         const bool weaponPull = g_weaponPull.load(std::memory_order_relaxed);
         bool there[tanto::kLooseKinds] = {};  // loose, whichever hand (ForcePull.h)
         float bodyOf[2] = {-1.0f, -1.0f};
+        float wristWorld[2][3] = {}, wayWorld[2][3] = {};  // enemy_weapons.txt `pull`, below
         for (int s = 0; s < 2; ++s) {
             float at[3], origin[3], tip[3], way[3];
             const float zero[3] = {0.0f, 0.0f, 0.0f};
@@ -7330,6 +7333,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             nativedraw::ToModel(fingers[s], root, tip);
             for (int k = 0; k < 3; ++k) {
                 way[k] = tip[k] - origin[k];  // the fingers' way, in the world
+                wristWorld[s][k] = at[k];
+                wayWorld[s][k] = way[k];
             }
             const bool busy = s == 0 ? leftBusy : rightBusy;
             tanto::LooseThing (&things)[tanto::kLooseKinds] = pullThings[s];
@@ -7493,6 +7498,28 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 g_tantoYield[s].store(claim == tanto::Loose::Tanto || claim == tanto::Loose::Sheath,
                                       std::memory_order_relaxed);
                 g_pullClaim[s].store(static_cast<int>(claim), std::memory_order_relaxed);
+                // enemy_weapons.txt `pull` (E0): the pull SEES the nearest loose enemy weapon.
+                // A copy of this hand's items with it added says whether it would be taken;
+                // the real choice above is not changed and nothing is taken.
+                enemyweapons::Loose foreign;
+                if (pressedBy[s] && enemyweapons::NearestLoose(wristWorld[s], &foreign)) {
+                    weapon::PullItem seen[weapon::kMostItems];
+                    for (int i = 0; i < tanto::kLooseKinds; ++i) {
+                        seen[i] = items[s][i];
+                    }
+                    float distance = 0.0f, aim = -2.0f;
+                    weapon::Measure(wristWorld[s], fingersKnown[s] ? wayWorld[s] : nullptr,
+                                    foreign.from, foreign.to, &distance, &aim);
+                    const int at = tanto::kLooseKinds;
+                    seen[at] = enemyweapons::AsPullItem("an enemy weapon", distance, aim);
+                    const weapon::PullVerdict v = weapon::Choose(seen, at + 1, gates[s]);
+                    Log("pull: the %s grip SEES enemy weapon %llX (type %d, %s, %.0f cm, %.0f deg "
+                        "off): it %s (enemy_weapons.txt pull: seen only, not taken)",
+                        dualwield::SideName(s), static_cast<unsigned long long>(foreign.weapon),
+                        foreign.type, enemyweapons::ClassName(foreign.cls), distance,
+                        std::isfinite(v.offDeg[at]) ? v.offDeg[at] : -1.0f,
+                        v.target == at ? "WOULD be pulled" : weapon::WhyName(v.why[at]));
+                }
             }
         }
         // Lit on the ground as the katana's (LightDropped): the tanto at its handle, the sheath
@@ -11293,6 +11320,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     }
     if (!IsHeroOutput(output)) {
         deathprobe::OnPoseJob(job, joints, output);  // death_probe.txt: a traced corpse's job
+        ragdoll::OnPoseJob(job, joints, output);     // ragdoll.txt: a ragdoll's corpse (B3)
         ReinAttachJob(job, joints);  // rein_attach_probe.txt
         ReinRopeJob(job, joints);    // rein_rope_probe.txt: the rein's own skeleton
         WatchBowJob(job, joints);  // vr_bow.txt: the bow's own skeleton, while it is out
@@ -17712,6 +17740,10 @@ void OnSetPose(SafetyHookContext& ctx) {
         dismember::Step(GetTickCount64());
         // death_probe.txt: enemies dying near Jin, traced (DeathProbeGame.h).
         deathprobe::Step(jinKnown ? jin : 0);
+        // ragdoll.txt: deaths near Jin get the ragdoll (RagdollGame.h).
+        ragdoll::Step(jinKnown ? jin : 0, ignore);
+        // enemy_weapons.txt: dead enemies' weapons followed (EnemyWeaponProbeGame.h).
+        enemyweapons::Step(jinKnown ? jin : 0);
         blockhit::LogSparks();
         FollowSteps(bodyHero, lean, centre, head, facing - origin.yaw, now, roomSeen);
         const float gaze = nativespine::GazeHeading(centre);
@@ -20672,6 +20704,23 @@ void ControlThread() {
                 deathprobe::SetFile(exists, text);
             }
         }
+        // ragdoll.txt (off without it; probe or on) and enemy_weapons.txt (off without it).
+        for (const bool weapons : {false, true}) {
+            std::ifstream file(g_dir + (weapons ? L"enemy_weapons.txt" : L"ragdoll.txt"));
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            if (weapons) {
+                enemyweapons::SetFile(exists, text);
+            } else {
+                ragdoll::SetFile(exists, text);
+            }
+        }
         // blood.txt: on without it (x2.5, only with the game's Blood option on), `off` or
         // `blood <x>` in it (Blood.h).
         {
@@ -22598,6 +22647,9 @@ void Start(const std::wstring& moduleDir) {
     dismember::Install(reinterpret_cast<uintptr_t>(base));
     // death_probe.txt / death_anims.txt: DROP_GADGET's log-only hook (DeathProbeGame.h).
     deathprobe::Install(reinterpret_cast<uintptr_t>(base), g_dir);
+    // ragdoll.txt and enemy_weapons.txt (RagdollGame.h, EnemyWeaponProbeGame.h).
+    ragdoll::Install(reinterpret_cast<uintptr_t>(base));
+    enemyweapons::Install(reinterpret_cast<uintptr_t>(base));
     // blood.txt: more blood, through the game's blood scale's readers (BloodGame.h).
     blood::Install(reinterpret_cast<uintptr_t>(base));
     // gash.txt: the game's ADD_BLOOD_AT_FIXED_POS for spots along a cut (GashGame.h).
@@ -22681,6 +22733,8 @@ void Stop() {
     roommove::Remove();
     realhit::Remove();
     deathprobe::Remove();
+    ragdoll::Remove();
+    enemyweapons::Remove();
     enemydodge::Remove();
     enemydefend::Remove();
     enemyreaction::Remove();
