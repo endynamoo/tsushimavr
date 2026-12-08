@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "game/AutoMount.h"
 #include "game/BowGrips.h"
 #include "game/CalibrationPrompt.h"
 #include "game/CameraMath.h"
@@ -38,6 +39,9 @@ void NoteBlockDamage(float amount);
 void DamageTaken(float amount, float most);
 // One pulse for the right hand, when its blade hits somebody, 0 to 1. Impact.
 void HitPulse(float strength);
+// A punch landed (Unarmed.h PunchFeel): one pulse in the hand that punched (0 left, 1 right),
+// 0 to 1. Impact.
+void PunchPulse(int hand, float strength);
 // A hit landed: `share` of the target's health it took (below 0: not known), and whether it
 // killed (a longer tail). Impact.
 void HitLanded(float share, bool kill);
@@ -61,9 +65,14 @@ float HeadPitchDegrees();
 bool HandPose(int hand, float position[3], float orientation[4]);
 // True while the player holds the grip (0 left, 1 right). False if that is old.
 bool GripHeld(int hand);
+// The controller's pointing ray (its aim pose's -Z) in its grip pose's axes: the runtime's
+// fixed offset between the two (ForcePull.h PointingAxis). False before the aim pose is seen.
+bool AimInGrip(int hand, float out[3]);
 // True while the player pulls a hand's trigger past half (0 left, 1 right), the VR menu's
 // aside. The blade wipe's pinch (BladeWipe.h). False if that is old.
 bool TriggerHeld(int hand);
+// The seal stance (game/HandSigns.h) forms or lasts, or ended under 0.3 s ago: no punches.
+bool HandSignsMuteFists();
 // True while the left grip holds the bow (BowGrips.h), whatever the trigger does.
 bool BowGripHeld();
 // The grip of that hand took a gadget (TorsoGadgets.h) and is still down: not the sword's.
@@ -75,7 +84,7 @@ bool RightStickHeld();
 // The same for a thumb on the left stick, clicked or not.
 bool LeftStickTouched();
 // The left thumb's capacitive sensors, as the pad last read them (the standoff's start,
-// StandoffInput.h RestBeat): the thumb rest's touch and the stick's touch, each -1 when the
+// ThumbRest.h RestBeat): the thumb rest's touch and the stick's touch, each -1 when the
 // controller has no such sensor (or nothing fresh was read), else 0 or 1; and how far the
 // left stick is pushed, 0 to 1. Returns false when the reading is old (all -1 then).
 bool LeftThumbSensors(int* rest, int* stickTouch, float* stick);
@@ -189,6 +198,10 @@ void SetRideSteer(float horse, float view, bool byStick);
 // Where the hands are on the horse, from the pose, for the reins (reins.txt, Reins.h). It
 // counts for 0.3 s.
 void SetReinPose(const reins::Pose& pose);
+
+// Where Jin's feet are from his horse's saddle and how fast both move, for getting on by
+// walking or jumping to it (auto_mount.txt, AutoMount.h). It counts for 0.3 s.
+void SetAutoMountSeen(const automount::Seen& seen);
 
 // True while that grip (0 left, 1 right) holds the reins, for his hand on them
 // (ReinAnchor.h). False if that is old.

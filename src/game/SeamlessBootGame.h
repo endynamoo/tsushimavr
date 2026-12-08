@@ -26,6 +26,16 @@ void NoteTitleRow(bool isContinue);
 bool TakeLoad();
 void NoteLoad(bool queued, const char* how);
 
+// The early load (the boot's end, mainmenu's hook on the title's warp; game thread). WantEarly:
+// the load may replace the title's warp now (once). NoteEarly: it was queued, or why not.
+// NoteEarlyWarp: its warp is up, the boot ends with no title. NoteEarlyFallback: no warp came,
+// the title's warp runs after all. EarlyFailed: that happened this launch.
+bool WantEarly();
+void NoteEarly(bool queued, const char* how);
+void NoteEarlyWarp(int warps);
+void NoteEarlyFallback(const char* why);
+bool EarlyFailed();
+
 // Every image of the main view (CameraProbe's SetPose): Jin's eyes, a scripted camera that is
 // not the menu's, or the menu's. Game thread.
 void NoteImage(bool player, bool cutscene, bool menu);
@@ -38,6 +48,14 @@ struct Frame {
     bool hud = true;     // the HUD's quads may be sent
 };
 Frame XrTick(bool projection, bool bDown, bool canFade);
+
+// The arrival (S2, SeamlessBoot.h "arrival"): the game's thread, each image from Jin's eyes,
+// with Jin (0 if not known) and whether he is on foot. Starts the arrival's move when it is due
+// (ready, the black still on), follows it while it plays, and writes the probe's table.
+void GameTick(uintptr_t jin, bool onFoot);
+
+// The arrival's move is playing on Jin (any thread): the game has his body.
+bool ArrivalPlaying();
 
 // The vignette pass's whole-view fade (0 clear, 1 black), and whether the pass is needed (made
 // during the black, not at the fade).

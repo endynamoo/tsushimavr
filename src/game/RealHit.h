@@ -2,13 +2,16 @@
 
 #include "game/Damage.h"
 #include "game/DodgeCounter.h"
+#include "game/TantoImpale.h"
 #include "game/GameMove.h"
 #include "game/JinState.h"
+#include "game/ParryKick.h"
 
 // Real swings of the drawn katana hit enemies, through the game's own damage system. It
 // works out the damage, the block and the reaction. See "Real hits" in RE-NOTES.md.
 
 #include <cstdint>
+#include <string>
 
 #include "game/Scabbard.h"
 #include "game/Swing.h"
@@ -31,6 +34,11 @@ void SetFinishers(bool on);
 // dodge_counter.txt (DodgeCounter.h): after a perfect dodge, a swing at an enemy out of reach
 // asks the dash strike. Logs a change.
 void SetDodgeCounter(const dodgecounter::Config& config);
+// tanto_impale.txt (TantoImpale.h): after a tanto perfect parry, a real swing at an enemy within
+// reach asks the dive (the perfect dodge's dash strike); `probe` logs only.
+void SetTantoImpale(const tantoimpale::Config& config);
+// The tanto impale's move runs (its dive, or the X after it): the tanto stays in the hand.
+bool TantoImpaleRunning();
 // The newest weapon Jin attacked with (his katana, as a rule), or 0. Any thread.
 uintptr_t JinWeapon();
 // The game's moves play freely (the default; finisher_old_feel.txt turns it off): the
@@ -100,6 +108,13 @@ bool StrikableNow(uintptr_t target);
 // The game's thread (HitLog.cpp, the damage step): a hit by Jin on `target`, with the request's
 // flags; the game's own (GameMove.h GameOwnHit) is its move landing.
 void NoteGameHit(uintptr_t target, uint32_t flags);
+
+// Ghost Host (GhostHost.h), the hand signs' first spell. ghost_host.txt's words (CameraProbe
+// reads it); the cast (any thread: the camera update starts it); a hit with damage on Jin
+// (HitLog's damage hook: it drains Resolve while the spell is up).
+void SetGhostHost(bool exists, const std::string& text);
+void CastGhostHost();
+void NoteJinStruck(float amount);
 // The game's thread (HitLog.cpp, SetMoveState state 0): Jin starts a move, key `key`, at
 // `target` (0: none): the dive's ask started it.
 void NoteJinMoveStart(uint64_t key, uintptr_t target);
@@ -117,15 +132,16 @@ bool StartGameMove(gamemove::Kind kind, uintptr_t target);
 
 // The pose, any thread: places along the drawn blade, the tip last, in Jin's space and in the
 // world (cm). Null when it is not in his hand. `tanto`: it is the tanto (its damage, no game
-// moves), else the katana.
+// moves), else the katana. `foreign` above 0: an enemy's weapon (enemy_weapons.txt take,
+// ForeignWeapon.h), that share of the katana's hit and no game moves.
 void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3],
-              bool tanto = false);
+              bool tanto = false, float foreign = 0.0f);
 // dual_wield.txt (docs/DUAL-WIELD.md): the blade in the other hand, when both hands hold one
 // (the first, SetBlade, is the right hand's). It has its own track: its own swing and cuts
 // (Meet), and it guards (BlockHit.cpp, with its own swing history); it tells no enemy of its
 // swings and never starts one of the game's moves. Null when there is none.
 void SetSecondBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3],
-                    bool tanto);
+                    bool tanto, float foreign = 0.0f);
 // Any thread: the drawn blade is in Jin's right hand now (SetBlade had it in the last 100 ms).
 bool BladeInHand();
 
@@ -168,9 +184,21 @@ struct FistFeed {
     bool mayParry[2] = {};          // its hand is empty
     float forearm[2][2][3] = {};    // [side][the elbow's end, past the wrist]
     float root[3] = {};             // Jin's root: the fists' and arms' speed is against it
+    float forward[3] = {};          // his torso's forward (1 long), in the world
     bool katanaDrawn = false;       // the katana is in a hand
+    // The charged punch (Charge.h, hand-to-hand H4): the charge is at MAX, so the right fist's
+    // next punch that lands kills a normal enemy (an elite or a boss takes a strong hit) and
+    // launches him (Launch.h). `chargeId`: which charge, new at each MAX.
+    bool charged = false;
+    uint32_t chargeId = 0;
 };
 void SetFists(const FistFeed& feed);
+// parry_kick.txt (ParryKick.h): a perfect arm parry, then an arm swing, kicks the parried
+// attacker. The control thread.
+void SetParryKick(const parrykick::Settings& settings);
+// Any thread: how many charges a punch has spent (one per charge, however many it launched).
+// The pose job's charge (CameraProbe.cpp) is spent when this changes.
+uint32_t ChargedPunches();
 // Any thread: the tanto was in his hand in the last 100 ms.
 bool TantoInHand();
 // Any thread, lock-free (the game's evaluate hook: Tanto.h JudgeGameAssassination): `posed`,

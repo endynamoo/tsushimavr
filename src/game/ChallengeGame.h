@@ -1,0 +1,52 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include "game/Challenge.h"
+
+// The challenge, the game's side (docs/CHALLENGE.md). The rules are in Challenge.h. It replaced
+// the scripted standoff (standoffs.txt, retired 2026-12-08): no D-pad up, no game standoff, no
+// cameras, no kick, no held Y.
+//
+// The threads: the pose job (CameraProbe.cpp DriveDraw) reads the thumb-rest gesture (ThumbRest)
+// and runs the challenge each image (Drive); the draws and pulls are noted where they happen
+// (NoteDraw, the pose job's); a flash's own cut goes to RealHit's camera update as Iai's do
+// (iai::SendChallengeStrike), whose answer comes back by CutOver; the alert of the enemies is made
+// on the game's thread (GameThreadStep, from the main view's camera update).
+namespace tsv::challenge {
+
+// The control thread: whether challenge.txt is there, and its text (Challenge.h Parse).
+void SetSettings(bool exists, const std::string& text);
+Settings Current();
+
+// The pose job, each image before the draw by hand: the left grip on the scabbard (`scabbard`)
+// with the katana in it (`stored`), and the left thumb on the thumb rest for a beat (ThumbRest.h;
+// the left stick touched without a thumb-rest sensor). `click`: L3 is down (never a start).
+// True on the image the challenge is asked for.
+bool ThumbRest(bool scabbard, bool stored, bool click);
+
+// Something came into a hand: a draw, a take or a pull (`side`: 0 left, 1 right). Any thread;
+// taken by the next Drive.
+void NoteDraw(Source source, int side);
+
+// The pose job, each image (after the draw by hand): the challenge's life (Challenge.h Run), the
+// flash's strike, the slow beat (the focus slot, clockslot::WantStandoff) and the log.
+void Drive(uintptr_t base);
+
+// Any thread: a challenge runs.
+bool Active();
+// Any thread: the slow beat after a cut runs (no game move then: its real-ms times would run
+// short in the slowed time).
+bool Slowed();
+// A challenge has started in this session: unlocks Mushin (it was the first standoff before).
+bool EverStarted();
+
+// RealHit's camera update: the challenge's flash's own cut is over (iai::StrikeOver).
+void CutOver(uintptr_t target, bool landed, bool killed);
+
+// The game's thread, each image of the main view: the alert asked by a start (the encounters'
+// alarm, FortressGame.h RaiseAlarmFor).
+void GameThreadStep();
+
+}  // namespace tsv::challenge

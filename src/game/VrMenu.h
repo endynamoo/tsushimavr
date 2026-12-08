@@ -7,15 +7,18 @@
 #include "game/CalibrationPrompt.h"
 #include "game/CameraMath.h"
 
-// The in-headset VR menu, v1 (docs/VR-MENU.md): the owner's "prayer clap" (2026-12-04) opens a
-// panel in front of the player with the motion controls guide (the launcher's Controls page,
-// render/VrMenuImage.h made from launcher/ControlsTable.h) and a "Settings (coming)" page.
+// The in-headset VR menu, v1 (docs/VR-MENU.md): a panel in front of the player with the motion
+// controls guide (the launcher's Controls page, render/VrMenuImage.h made from
+// launcher/ControlsTable.h) and a "Settings (coming)" page.
 //
-// The gesture: both grips and both triggers pressed, the two controllers together (palms
-// facing, side by side) in front of the chest, no sword in the hand, no bow up, no gadget or
-// reins held, not in a standoff or a cutscene skip, in play; held for 0.3 s, so a grab, a block
-// or a two-handed grip never opens it. The same clap closes it, and B. While it is open the
-// game gets a neutral pad (the menu button still pauses the game); see Output.
+// The gesture, the owner's "prayer clap" (2026-12-04): both grips and both triggers pressed, the
+// two controllers together (palms facing, side by side) in front of the chest, no sword in the
+// hand, no bow up, no gadget or reins held, not in a standoff or a cutscene skip, in play; held
+// for 0.3 s, so a grab, a block or a two-handed grip never opens it. Since the hand signs
+// (2026-12-07, game/HandSigns.h) the clap is the seal stance's and no longer opens the menu
+// (Input::clapOpens, false in the game); while the menu is open the same clap still closes it,
+// and B. While it is open the game gets a neutral pad (the menu button still pauses the game);
+// see Output.
 //
 // Pointing: while it is open, either hand's index finger casts a ray (its aim pose); a dot
 // where it meets the panel, the tab or Close button under it lit, and that hand's trigger
@@ -26,10 +29,11 @@
 // The first opening (docs/FIRST-RUN-PLAN.md step 2): on a game start whose
 // tsushimavr_state.txt has no guide_seen=1, the guide opens by itself on the On foot tab once
 // the prologue is behind the player (20 minutes of play in all, kept across starts: FirstOpen)
-// and after 5 s of continuous play in this start, with a strip over the panel: "Prayer clap at your
-// chest ... opens this guide any time." and a "Don't show again" button. Closed without it, it
-// opens again at the next game start; clicked, guide_seen=1 is saved and it never opens by
-// itself again. The clap opens it any time.
+// and after 5 s of continuous play in this start, with a strip over the panel: "This guide opens
+// by itself once. The launcher's Controls page has it any time." and a "Don't show again"
+// button. Closed without it, it opens again at the next game start; clicked, guide_seen=1 is
+// saved and it never opens by itself again. A sign (hand_signs.txt's "guide" spell) can open it
+// on the player's ask (Input::openAsk).
 //
 // Pure: the gesture, the menu's states and tabs, and where the panel goes. xr/HeadTracking.cpp
 // runs it on the XR thread and render/VrMenuPanel.cpp draws it. Tested in
@@ -459,6 +463,10 @@ struct Input {
     float stickX = 0.0f;   // the right stick
     Ray ray[2];            // each hand's pointer (left, right); the triggers are hands.trigger
     bool openGuide = false;  // open it by itself now, the first opening (FirstOpen fired)
+    bool openAsk = false;    // open it now on the player's ask (a hand sign), no strip
+    // The clap opens it (the menu's first gesture). False in the game since the hand signs
+    // (the clap is the seal stance's); while open, the clap still closes it.
+    bool clapOpens = false;
 };
 
 struct Output {
@@ -487,7 +495,10 @@ public:
         // Open, nothing in the hands can be busy: the pad is neutral. Only the shape counts.
         out.why = open_ ? Shape(in.hands) : Check(in.hands, in.busy);
         const bool allowed = in.enabled && in.inPlay;
-        const bool fired = clap_.Update(allowed && out.why == Why::Clap, any, dt);
+        // Closed, the clap counts only if it may open the menu; it is not the menu's then, and
+        // the hands are not kept from the game (the seal stance keeps them itself).
+        const bool counts = open_ || in.clapOpens;
+        const bool fired = clap_.Update(allowed && counts && out.why == Why::Clap, any, dt);
         const bool bPress = in.b && !bWas_;
         bWas_ = in.b;
         if (!open_) {
@@ -499,6 +510,10 @@ public:
                 tab_ = 0;  // On foot
                 first_ = true;
                 out.event = Event::Opened;
+            } else if (in.openAsk && allowed) {
+                Open(in);
+                out.event = Event::Opened;
+                handsHeldAfter_ = any;  // the sign's grips are not the game's until let go
             }
         } else if (!in.enabled || !in.inPlay) {
             Close();

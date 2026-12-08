@@ -29,4 +29,8 @@ void Tick(uintptr_t jin, bool playing);
 // The game's thread, at the start of the game's damage function (+0x694180(target, hit)).
 void OnDamage(uintptr_t target, uintptr_t hit);
 
+// The game's thread: the mod made its own hit of `amount` (above 0) on `target` (RealHit's
+// MakeHit). Kept a moment, so that OnDamage knows what the hit should do (`hits`).
+void NoteSent(uintptr_t target, float amount);
+
 }  // namespace tsv::legends

@@ -19,7 +19,6 @@
 #include "game/OccupationGame.h"
 #include "game/PadInjectGame.h"
 #include "game/SneakNotice.h"
-#include "game/Standoff.h"
 #include "game/StandoffProbe.h"
 #include "game/ThumbPress.h"
 #include "render/HudSplit.h"
@@ -602,12 +601,10 @@ void Update(const GamepadState& state) {
         Log("input: L3 pressed");
         hudsplit::OnTraceButton();  // hud_trace.txt (src/render/HudSplit.h)
         combatfxprobe::OnL3();      // combat_fx_probe.txt (src/game/CombatFxProbe.h)
-        // In a standoff's wait with the scabbard held, L3 is the kick (StandoffKick.h), not
-        // the test marker: no miss mark then.
-        // Through the weapon system's one arbitration point for L3 (game/ThumbPress.h).
+        // Through the weapon system's one arbitration point for L3 (game/ThumbPress.h). The
+        // standoff's kick is retired with the scripted standoff (2026-12-08): never claimed.
         tsv::weapon::L3Claims claims;
         claims.down = true;
-        claims.standoffKick = standoff::KickTakesL3();
         claims.mushinKick = mushin::KickTakesL3();
         const tsv::weapon::L3Route route = tsv::weapon::RouteL3(claims);
         if (route.taker == tsv::weapon::L3User::StandoffKick) {

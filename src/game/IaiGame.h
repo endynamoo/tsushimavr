@@ -11,9 +11,9 @@
 // The threads: the pose job (CameraProbe.cpp DriveDraw, after Mushin) feeds each image of the
 // draw (Drive): the drawing hand's speed against Jin and its angle to the scabbard's line, round
 // the blade coming free; a flash picks the enemy, spends the cooldown and leaves the strike for
-// RealHit's camera update (TakeStrike), which asks the game's perfect-parry counter at him by
-// key, follows it, and makes the fallback hit if the game starts nothing (RealHit.cpp IaiStep).
-// No dash, no pull, no hitch.
+// RealHit's camera update (TakeStrike), which makes the mod's own cut on him at once (`strike
+// own`, the default since rework 2), or asks the game's dive or perfect-parry counter at him by
+// key, follows it, and makes the own cut if the game starts nothing (RealHit.cpp IaiStep).
 namespace tsv::iai {
 
 // The control thread: whether iai.txt is there, and its text (Iai.h Parse).
@@ -50,12 +50,17 @@ struct Strike {
     float aim = 0.0f;        // deg off the gaze
     float apart = 0.0f;      // cm on the ground, at the flash
     Settings settings;       // iai.txt at the flash (the key, kill, fallback, damage, probe)
+    bool challenge = false;  // the challenge's flash (ChallengeGame.h): no cooldown of Iai's
 };
 
 // RealHit's camera update: the flash's strike, once.
 bool TakeStrike(Strike* out);
+// The challenge (ChallengeGame.cpp): its flash, the own cut (`strike own`) on `strike.target`,
+// left for RealHit's camera update as Iai's own are. Replaces one not taken yet.
+void SendChallengeStrike(const Strike& strike);
 // RealHit, as the strike is over: what it came to (Iai.h Route), for the log's tally. Nothing at
-// all (no counter, no fallback hit) gives the cooldown of the flash at `at` back.
-void StrikeOver(uint64_t at, Route route, bool landed, bool killed);
+// all (no counter, no fallback hit) gives the cooldown of the flash back. A challenge's flash
+// tells the challenge whether it landed (challenge::CutOver).
+void StrikeOver(const Strike& strike, Route route, bool landed, bool killed);
 
 }  // namespace tsv::iai

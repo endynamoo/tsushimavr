@@ -1,6 +1,10 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
+#include <vector>
+
+#include "game/Occupation.h"
 
 // The Big Crunch's occupation, the game side (the rules and the switches in Occupation.h, the
 // research and the test steps in docs/CRUNCH-OCCUPATION-RESEARCH.md). Two dev switches, off
@@ -22,5 +26,17 @@ void NotePad(bool leftThumb, bool rightThumb);
 
 // L3 and R3 both held now (as NotePad last had them): systemic_dump.txt's trigger too.
 bool PadHeld();
+
+// For fortress.txt (FortressGame.cpp), the game's thread only. Every map location now, read as
+// the dump reads them (no rosters). False, and nothing read, when the game's code was not
+// found (the byte checks run here too, with or without the occupation switches), in the
+// title world, before the task graph is ready or before the location system is up. `bad`:
+// locations that did not read as this build's (LayoutLooksWrong).
+bool ReadLocations(std::vector<Location>* out, int* bad);
+// The world place (cm) of a scene object through the game's own +0x93C070, guarded. False if
+// the game's code was not found or the place did not read.
+bool PlaceOf(uintptr_t object, float out[3]);
+// Jin now (the local hero, a new one each load), 0 for none.
+uintptr_t JinNow();
 
 }  // namespace tsv::occupation

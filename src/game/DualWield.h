@@ -34,6 +34,7 @@
 //   - Which blade is the one the full real-hit path follows (FirstBlade), and who may take
 //     what (Holds, MayTake): each thing in one hand at most, each hand one thing.
 
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -64,6 +65,18 @@ namespace tsv::dualwield {
 //   catch <cm>        a free hand whose grip is down catches a blade in the air whose handle
 //                     comes this near its wrist (10 to 40; 25)
 //   catch_time <s>    for this long after it was let go (0.3 to 3; 1.5)
+//   flip_spin <rad/s> a blade tossed with at least this much spin is caught in the OTHER grip
+//                     from the one it left the hand in (0 to 50; 4; 0 never). The owner, bout 230:
+//                     "When people throw it up and they twist their hands and they try to grab
+//                     it, just automatically assume they're just trying to reverse their grip."
+//   nopinch           no second blade pinched in a hand that holds one (Pinch below); one
+//                     press still takes one blade
+//   left_roll <deg>   turns a blade in the LEFT hand about its own handle (-180 to 180; -90).
+//                     The left hand's frame is the game's two-hand left grip, which sits about a
+//                     quarter turn from the right hand's solo grip (owner, bout 230, 2026-12-08:
+//                     "the left hand needs to have the same katana angle orientation as the
+//                     right hand ... about 90 degrees apart"). The default is -90: the owner, bout
+//                     232, set -90 live (90 needed another 180 degrees); 0 is the old frame.
 // The words of the wrist-roll flip (noflip, flip_angle, flip_time, flip_still, flip_rest) are
 // read and do nothing: there is no flip any more (the owner, 2026-12-06).
 struct Config {
@@ -76,7 +89,28 @@ struct Config {
     float pass = 12.0f;        // cm
     float catchReach = 25.0f;  // cm
     float catchTime = 1.5f;    // s
+    float leftRoll = -90.0f;   // degrees, about the handle (GripFrame's +Z)
+    float flipSpin = 4.0f;     // rad/s: a toss spun this hard is caught in the other grip
+    bool pinch = true;         // a second blade pinched in the hand that holds the first
 };
+
+
+// left_roll as read last (dual_wield.txt), for GripFrame and HandOnFrame. Set by the reader.
+inline std::atomic<float> g_leftRoll{-90.0f};
+
+// Turns `m`'s X and Y rows about its own Z row (the handle) by `degrees`; Z and the place stay.
+inline void RollAboutZ(float m[16], float degrees) {
+    if (!std::isfinite(degrees) || degrees == 0.0f) {
+        return;
+    }
+    const float r = degrees * 0.017453292f;
+    const float c = std::cos(r), s = std::sin(r);
+    for (int i = 0; i < 3; ++i) {
+        const float x = m[i], y = m[4 + i];
+        m[i] = c * x + s * y;
+        m[4 + i] = -s * x + c * y;
+    }
+}
 
 inline Config Parse(bool exists, const std::string& text) {
     Config c;
@@ -117,6 +151,8 @@ inline Config Parse(bool exists, const std::string& text) {
             c.left = false;
         } else if (w == "notoss") {
             c.toss = false;
+        } else if (w == "nopinch") {
+            c.pinch = false;
         } else if (w == "grip_axis") {
             number(i + 1, 0.0f, 1.0f, &c.gripAxis);
         } else if (w == "pass") {
@@ -125,6 +161,10 @@ inline Config Parse(bool exists, const std::string& text) {
             number(i + 1, 10.0f, 40.0f, &c.catchReach);
         } else if (w == "catch_time") {
             number(i + 1, 0.3f, 3.0f, &c.catchTime);
+        } else if (w == "flip_spin") {
+            number(i + 1, 0.0f, 50.0f, &c.flipSpin);
+        } else if (w == "left_roll") {
+            number(i + 1, -180.0f, 180.0f, &c.leftRoll);
         }
     }
     return c;
@@ -143,14 +183,24 @@ inline void Describe(const Config& c, char* out, size_t size) {
     } else {
         std::snprintf(toss, sizeof(toss), "no toss");
     }
-    std::snprintf(out, size, "ON (%s; %s; %s; no flip while held)%s",
+    std::snprintf(out, size, "ON (%s; %s; %s; the left hand's blade turned %.0f deg; no flip while held; %s)%s",
                   c.gripChoice ? "the grip by the hand's way at the take" : "each hand's own grip",
-                  c.left ? "blades in the left hand too" : "no blade in the left hand", toss,
+                  c.left ? "blades in the left hand too" : "no blade in the left hand", toss, c.leftRoll,
+                  c.pinch ? "the trigger pinches the tanto beside a held katana" : "no pinch",
                   c.exists ? "" : " (no dual_wield.txt: the defaults)");
 }
 
 // --- The grip ------------------------------------------------------------------------------
 enum class Grip : uint8_t { Forward, Reverse };
+
+// The grip a tossed blade is caught in: the other one from its grip at the release when the
+// toss spun at least `flipSpin` rad/s (flipSpin > 0), else what the hand's way chose (`chosen`).
+inline Grip CatchGrip(Grip chosen, Grip atRelease, float spin, float flipSpin) {
+    if (flipSpin > 0.0f && std::isfinite(spin) && spin >= flipSpin) {
+        return atRelease == Grip::Forward ? Grip::Reverse : Grip::Forward;
+    }
+    return chosen;
+}
 
 inline const char* GripName(Grip g) { return g == Grip::Reverse ? "REVERSE" : "FORWARD"; }
 inline Grip Flipped(Grip g) { return g == Grip::Reverse ? Grip::Forward : Grip::Reverse; }
@@ -230,8 +280,12 @@ inline bool GripFrame(int side, const float hand[16], float slide, float out[16]
     const float s = std::fmax(hilt::kLowest, std::fmin(0.0f, slide));
     nativearms::HandTarget grip{};
     float joint[16];
-    return hilt::LeftGrip(kIdentity, LeftAloneSlide(s), 0.0f, &grip) &&
-           HandJoint(0, grip, joint) && nativesword::Carry(kIdentity, joint, hand, out);
+    if (!(hilt::LeftGrip(kIdentity, LeftAloneSlide(s), 0.0f, &grip) &&
+          HandJoint(0, grip, joint) && nativesword::Carry(kIdentity, joint, hand, out))) {
+        return false;
+    }
+    RollAboutZ(out, g_leftRoll.load(std::memory_order_relaxed));
+    return true;
 }
 
 // The hand on a blade's grip frame (the inverse of GripFrame): where the hand of `side` goes
@@ -242,7 +296,12 @@ inline bool HandOnFrame(int side, const float frame[16], float slide,
         return hilt::Grip(frame, slide, out);
     }
     const float s = std::fmax(hilt::kLowest, std::fmin(0.0f, std::isfinite(slide) ? slide : 0.0f));
-    return hilt::LeftGrip(frame, LeftAloneSlide(s), 0.0f, out);
+    float unrolled[16];
+    for (int i = 0; i < 16; ++i) {
+        unrolled[i] = frame[i];
+    }
+    RollAboutZ(unrolled, -g_leftRoll.load(std::memory_order_relaxed));
+    return hilt::LeftGrip(unrolled, LeftAloneSlide(s), 0.0f, out);
 }
 
 // --- What each hand holds -------------------------------------------------------------------
@@ -364,6 +423,39 @@ inline bool IsToss(const float velocity[3], const float handle[3], const float o
                          (speed * apart);
     return toward >= 0.7071f;
 }
+
+// --- Two blades in one hand: the pinch ------------------------------------------------------
+// The owner, bout 230 (12:02:01.923: one right press drew the katana from its scabbard AND force
+// pulled the tanto, both into the right hand): he likes it, as a feature, made deliberate.
+// captures/TWO-BLADES-ONE-HAND-RESEARCH-2026-12-08.md.
+//   - One press takes one blade (OnePressOneTake): a press that took the katana into a hand
+//     takes nothing else into that hand.
+//   - The gesture (PinchTakes): a hand that holds the katana, its grip down, pulls its TRIGGER
+//     with the tanto in its reach (its handle on the belt within tanto.txt `reach`; on the
+//     ground or in the air within the pull's reach, pointed at beyond 45 cm): the tanto comes
+//     into the same fist, pinched beside the katana's handle (HeldBlade.h PinchOffset).
+//   - It is held in the OTHER grip from the katana's (PinchGrip): one blade up, one down, so
+//     they never cross.
+//   - It stays while that hand's grip AND trigger are down (PinchHolds): let the trigger go and
+//     it falls (or is thrown); let the grip go and both go. The other hand's grip at its handle
+//     takes it over (the pass); the katana is the first blade, the pinched tanto the second.
+inline Grip PinchGrip(Grip first) { return Flipped(first); }
+
+inline bool OnePressOneTake(int katanaTakenBy, int tantoTakenBy) {
+    return !(katanaTakenBy >= 0 && katanaTakenBy == tantoTakenBy);
+}
+
+// `holder` the hand that holds the katana (-1 none), `justTaken` it came into that hand this
+// image (the press that took it is not a pinch), `grip` and `triggerPressed` that hand's, `left`
+// dual_wield.txt's (no blade in the left hand without it), `inReach` the tanto is in that hand's
+// reach to take.
+inline bool PinchTakes(bool on, int holder, bool justTaken, bool grip, bool triggerPressed,
+                       bool left, bool inReach) {
+    return on && (holder == 1 || (holder == 0 && left)) && !justTaken && grip && triggerPressed &&
+           inReach;
+}
+
+inline bool PinchHolds(bool grip, bool trigger) { return grip && trigger; }
 
 // Which held blade is the first (RealHit.cpp's first track, with the enemies told of its
 // swings, the heavy swing and the game's finishers; the one that stops at walls and Jin): the

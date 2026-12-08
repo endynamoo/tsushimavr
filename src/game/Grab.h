@@ -44,6 +44,8 @@
 #include <cstring>
 #include <string>
 
+#include "game/ScabbardDef.h"
+
 namespace tsv::grabsys {
 
 // --- Small vector and frame maths -------------------------------------------------------------
@@ -186,6 +188,10 @@ struct Handle {
     float priority = 0.0f;    // 0 to 1: a tie-breaker only
     float bias = 0.0f;        // a context bonus (score), data: while `biasOn`
     bool biasOn = false;
+    // A standing preference (score), data: a weapon's handle over its scabbard (+), a scabbard
+    // under the weapon in it (-) (ScabbardDef.h GrabBias; the owner, 2026-12-08: "harder to grab
+    // the scabbard and easier to grab the tanto"). 0 for the katana and its scabbard.
+    float prefer = 0.0f;
     uint8_t hands = kEitherHand;  // a declared ENGINE limit (the bow), never a preference
 };
 
@@ -199,6 +205,11 @@ struct Item {
     Body body = Body::None;  // the body part its slot rides on (while InSlot)
     int heldBy = -1;         // the hand that holds it as primary, -1 none
     bool twoHanded = false;  // a second hand may hold it too (phase 5)
+    // A scabbard or sheath: the weapon rests in it. Held in one hand, the other hand never
+    // hovers it (there is no pass of a scabbard between hands), so that hand's hover goes to
+    // the weapon in it: a weapon and its scabbard in the two hands together (DrawSheathe.h
+    // HolderAllows; bout 234: the left hand hovered the sheath in the right, and took nothing).
+    bool holder = false;
     Handle handles[kMaxHandles];
     int handleCount = 0;
 };
@@ -429,7 +440,7 @@ inline float Score(const Measure& m, const Handle& hd, const Weights& w) {
     const float alongTerm = m.hasAxis ? 1.0f - std::fabs(m.along) : 0.0f;
     const float faceTerm = 0.5f * (1.0f - std::fmax(-1.0f, std::fmin(1.0f, m.facing)));
     return m.distance / std::fmax(hd.reach, 0.1f) * w.distance + alongTerm * w.along +
-           faceTerm * w.facing - hd.priority * w.priority - (hd.biasOn ? hd.bias : 0.0f);
+           faceTerm * w.facing - hd.priority * w.priority - (hd.biasOn ? hd.bias : 0.0f) - hd.prefer;
 }
 
 // Whether a hand may hover a handle of an item at all (not its reach). `secondary` gets whether
@@ -452,6 +463,9 @@ inline bool MayHover(const Hand& h, const Item& it, const Handle& hd, bool* seco
         case State::Held:
             if (it.heldBy == h.side) {
                 return false;  // in this hand already
+            }
+            if (it.holder && !it.twoHanded) {
+                return false;  // a scabbard in the other hand: its weapon is the one to take
             }
             if (secondary) {
                 *secondary = it.twoHanded;  // else the hand takes it over (one-handed)
@@ -856,6 +870,7 @@ inline Item Tanto(const float frame[16], State state, float handle, bool crouche
     h.priority = 0.0f;
     h.bias = 0.3f;  // grab_prefer.txt's crouch
     h.biasOn = crouched;
+    h.prefer = weapon::kTantoGrabPrefer;  // over its sheath (ScabbardDef.h GrabBias)
     return it;
 }
 
@@ -865,16 +880,20 @@ inline Item Sheath(const float frame[16], State state, float length, const Reach
     it.id = kSheath;
     it.name = "sheath";
     it.state = state;
+    it.holder = true;
     std::memcpy(it.frame, frame, sizeof(it.frame));
     it.body = Body::Belt;
     Handle& h = it.handles[it.handleCount++];
     const float l = std::isfinite(length) && length > 8.0f && length < 60.0f ? length : 26.0f;
     h.name = "body";
     h.from[2] = l;
-    h.to[2] = 0.0f;
+    // Its body only from below the tanto's handle (ScabbardDef.h GrabBias): a fist at the mouth
+    // or round the handle is the tanto's; down on the sheath's grip spot, the sheath's.
+    h.to[2] = weapon::kTantoSheathGrabFrom;
     h.radius = 2.0f;
     h.reach = r.sheath;
     h.priority = 2.0f / 3.0f;
+    h.prefer = -weapon::kTantoSheathGrabPenalty;
     return it;
 }
 

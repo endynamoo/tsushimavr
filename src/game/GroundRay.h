@@ -33,6 +33,10 @@ bool Waiting();
 // ignore: what the game's own ground check for Jin gives its filter, which leaves him out.
 void AnswerAll(uintptr_t ignore);
 
+// The camera update only: once every 10 s while the camera's thread cannot cast (else once a
+// minute), why the rays find nothing (RayWatch.h, bout 234).
+void Heartbeat();
+
 // The camera update only, and only on a thread where the game has cast a ray itself.
 bool CanCast();
 // The first thing between two points that a hand can touch, and the way it faces: walls,

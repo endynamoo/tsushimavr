@@ -19,5 +19,8 @@ void PublishCrouch(bool crouched);
 // The keeper's last read: 1 crouched, 0 standing, -1 not known (none in the last 0.5 s). For
 // the right stick click's crouch toggle, which logs ON or off.
 int CrouchRead();
+// sneak.txt `run_crouch` (Sneak.h RunCrouch): the control thread sets it, the input reads it.
+void SetRunCrouch(bool on);
+bool RunCrouchOn();
 
 }  // namespace tsv::sneak

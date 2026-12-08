@@ -442,6 +442,7 @@ std::mutex g_probeMutex;
 CallLog g_calls;
 DropDetector g_drop;
 PendingDrops g_pending;
+PendingDrops g_marks;  // MarkGlint's (a glint at Jin): reported as the drops are
 FirstSeen g_firstSeen;                        // the "first time" lines
 std::map<uint32_t, uint32_t> g_eventCounts;  // the last 10 s
 uint32_t g_rtpcCount = 0, g_stateCount = 0, g_switchCount = 0, g_actionCount = 0;
@@ -651,11 +652,16 @@ std::string IdList(const std::vector<uint32_t>& ids) {
 }
 
 // Under g_probeMutex: the calls around one drop, then the summary line.
-void ReportDrop(uint64_t dropMs) {
+void ReportDrop(uint64_t dropMs, const char* mark = nullptr) {
     const auto& calls = g_calls.calls();
-    Log("soundprobe: ===== SLOW-MO: the game's time scale dropped below %.1f; the calls within "
-        "%llu ms (*) =====",
-        kDropBelow, static_cast<unsigned long long>(kHalfWindowMs));
+    if (mark) {
+        Log("soundprobe: ===== %s: the calls within %llu ms (*) =====", mark,
+            static_cast<unsigned long long>(kHalfWindowMs));
+    } else {
+        Log("soundprobe: ===== SLOW-MO: the game's time scale dropped below %.1f; the calls "
+            "within %llu ms (*) =====",
+            kDropBelow, static_cast<unsigned long long>(kHalfWindowMs));
+    }
     // Each RTPC only when its value (on its object) changes, so a per-frame RTPC is one line.
     std::map<std::pair<uint32_t, uint64_t>, float> lastRtpc;
     int lines = 0, quiet = 0;
@@ -695,9 +701,9 @@ void ReportDrop(uint64_t dropMs) {
                       st.group, st.state, st.priority);
         pushes += buf;
     }
-    Log("soundprobe: around the slow-mo: events %s; rtpc %s; states %s; game state pushes %s "
+    Log("soundprobe: around the %s: events %s; rtpc %s; states %s; game state pushes %s "
         "(%d calls, %d repeats not shown)",
-        IdList(s.events).c_str(), rtpcs.empty() ? "none" : rtpcs.c_str(),
+        mark ? "mark" : "slow-mo", IdList(s.events).c_str(), rtpcs.empty() ? "none" : rtpcs.c_str(),
         states.empty() ? "none" : states.c_str(), pushes.empty() ? "none" : pushes.c_str(),
         s.calls, quiet);
 }
@@ -714,6 +720,9 @@ void TickProbe(uint64_t now) {
     }
     for (uint64_t drop : g_pending.Ready(now)) {
         ReportDrop(drop);
+    }
+    for (uint64_t mark : g_marks.Ready(now)) {
+        ReportDrop(mark, "A GLINT AT JIN (an enemy's windup, NoGlints.h)");
     }
     g_calls.Trim(now);
     if (!g_periodStart) g_periodStart = now;
@@ -842,6 +851,15 @@ void QuietFor(unsigned ms) {
 }
 
 uint32_t QuietDropped() { return g_quietDropped.load(std::memory_order_relaxed); }
+
+void MarkGlint() {
+    if (!g_probeOn.load(std::memory_order_relaxed)) return;
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_probeMutex);
+    g_marks.Add(now);
+    Log("soundprobe: a glint at Jin: the calls within %llu ms of it are reported then",
+        static_cast<unsigned long long>(kHalfWindowMs));
+}
 
 void Tick() {
     if (!g_started.load(std::memory_order_relaxed)) return;

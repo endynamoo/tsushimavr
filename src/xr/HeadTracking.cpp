@@ -28,14 +28,16 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <iterator>
-#include <string>
 #include <mutex>
+#include <sstream>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -53,19 +55,25 @@
 #include "game/ProxyInput.h"
 #include "game/ProxyRenderer.h"
 #include "game/RoomMove.h"
+#include "game/Sneak.h"
+#include "game/SneakNotice.h"
 #include "game/Clash.h"
 #include "game/HorseCall.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
 #include "game/ChiHomuraGame.h"
+#include "game/AutoTraverse.h"
+#include "game/HandInteract.h"
+#include "game/HandInteractGame.h"
 #include "game/ReinMount.h"
+#include "game/AutoMount.h"
 #include "game/Reins.h"
-#include "game/Standoff.h"
 #include "game/StandoffProbe.h"
 #include "game/TitleBackgroundGame.h"
 #include "game/SeamlessBootGame.h"
 #include "render/ControllerOverlay.h"
 #include "game/VrMenu.h"
+#include "game/HandSigns.h"
 #include "game/PrayerPose.h"
 #include "game/JinState.h"
 #include "render/GadgetMesh.h"
@@ -88,8 +96,18 @@
 #include "render/FrameCapture.h"
 #include "xr/ViGEmGamepad.h"
 
+// From game/RealHit.h (not included here: its headers clash with windows.h's macros).
+namespace tsv::realhit {
+bool JinIsDead();
+bool JinIsDowned();
+void CastGhostHost();
+}  // namespace tsv::realhit
+
 namespace tsv::xr {
 namespace {
+
+// The crouch tap at a run (game/Sneak.h RunCrouch, bout 230): the run ends first.
+sneak::RunCrouch g_runCrouch;
 
 std::atomic<bool> g_running{false};
 std::atomic<bool> g_active{false};
@@ -147,6 +165,9 @@ XrPath g_handPaths[2] = {XR_NULL_PATH, XR_NULL_PATH};
 bool g_actionsReady = false;
 XrSpace g_handSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 XrSpace g_aimSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+// The aim pose's -Z in the grip pose's axes, each hand (AimInGrip), and whether it is known.
+std::atomic<float> g_aimInGrip[2][3] = {};
+std::atomic<bool> g_aimInGripKnown[2] = {};
 std::atomic<float> g_handPosition[2][3] = {};
 // The controllers as tracked, before the reach scale (reach.txt, AutoCalibrate.h).
 std::atomic<float> g_handRaw[2][3] = {};
@@ -168,6 +189,8 @@ uint64_t g_promptTick = 0;
 std::atomic<uint64_t> g_inPlayTick{0};
 bool g_gameImageDrawn = false;  // XR thread: a frame with the game's image was drawn (the launcher's hand-over)
 std::atomic<float> g_handOrientation[2][4] = {};
+// Each controller's own turn (not the prayer pose's blend): the hand signs' (HandSigns.h).
+std::atomic<float> g_handRawQ[2][4] = {};
 std::atomic<bool> g_handPoseValid[2] = {false, false};
 std::atomic<uint64_t> g_handPoseTick[2] = {0, 0};   // GetTickCount64 at the last valid pose
 bool g_handPoseEver[2] = {false, false};
@@ -421,6 +444,7 @@ float ClashAge() {
 
 std::atomic<float> g_hitPulse{0.0f};
 std::atomic<float> g_hitTail{0.0f};      // a kill's tail after the hit (HitLanded)
+std::atomic<float> g_punchPulse[2] = {0.0f, 0.0f};  // PunchPulse, each hand
 std::atomic<float> g_tickPulse{0.0f};    // Interaction
 std::atomic<float> g_contactTick{0.0f};  // Contact
 std::atomic<float> g_cuePulse{0.0f};  // both hands (CuePulse), with its length
@@ -510,6 +534,12 @@ void BuzzHands() {
         const haptics::Pulse t = haptics::Landed(1.0f, true).tail;
         PulseHand(1, std::min(1.0f, tail), t.ns, haptics::Category::Impact);
         tailAt = 0;
+    }
+    for (int hand = 0; hand < 2; ++hand) {
+        const float punch = g_punchPulse[hand].exchange(0.0f, std::memory_order_relaxed);
+        if (punch > 0.0f && !(hand == 1 && hit > 0.0f)) {
+            PulseHand(hand, std::min(1.0f, punch), haptics::kHitNs, haptics::Category::Impact);
+        }
     }
     const float standoffCue = g_cuePulse.exchange(0.0f, std::memory_order_relaxed);
     if (standoffCue > 0.0f) {
@@ -1832,17 +1862,56 @@ void ReadReins() {
     const bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
     float numbers[16] = {};
     int count = 0;
+    std::string text;
     if (exists) {
-        std::ifstream file(path);
-        while (file && count < 16 && file >> numbers[count]) {
-            ++count;
+        std::ifstream whole(path, std::ios::binary);
+        text.assign(std::istreambuf_iterator<char>(whole), std::istreambuf_iterator<char>());
+    }
+    if (exists) {
+        // The numbers, in order; a line that starts with a word ("rope ...", the rein's own
+        // bones, game/ReinRope.h; "steer ...", "whip ...", the gesture's, game/ReinGesture.h)
+        // is not one of them.
+        std::istringstream file(text);
+        for (std::string line; count < 16 && std::getline(file, line);) {
+            const size_t first = line.find_first_not_of(" \t\r");
+            if (first == std::string::npos ||
+                std::isalpha(static_cast<unsigned char>(line[first]))) {
+                continue;
+            }
+            std::istringstream in(line);
+            while (count < 16 && in >> numbers[count]) {
+                ++count;
+            }
+            if (!in.eof()) {
+                break;  // a word after the numbers ends them, as before
+            }
         }
     }
-    const reins::Config next = reins::Parse(exists, numbers, count);
+    reins::Config next = reins::Parse(exists, numbers, count);
+    int badWords = 0;
+    next.gesture = reingesture::Parse(text, &badWords);
     static bool logged = false;
     if (!logged || !reins::Same(next, g_reinConfig)) {
         logged = true;
-        if (next.on) {
+        if (next.on && next.gesture.on) {
+            const reingesture::Config& g = next.gesture;
+            Log("reins: reins.txt ON, steer GESTURE (the default; `steer old` for the old "
+                "rules): the reins %.0f cm ahead of Jin's hips, %.0f up; a grip within %.0f cm "
+                "takes them. Push them %.0f cm forward: go (a trot, the stick at %.2f). Pull "
+                "them back %.0f cm: slower (and down to the trot), %.0f cm: stop; held there "
+                "%.1f s or %.0f cm further: back up. To a side: a turn, full at %.0f cm (%.0f cm "
+                "steer nothing; the hands' forward difference counts %.2f of it; smoothed over "
+                "%.2f s). Whip the reins (a hand down %.0f cm in %.2f s right after it rose): one "
+                "step faster, trot -> canter (the stick at %.2f) -> gallop (and L3); no whip for "
+                "%.0f s: one step slower%s. The left stick to a side always steers%s",
+                next.forward, next.up, next.reach, g.push, g.trot, g.pull, g.stop,
+                reingesture::kReverseHold, g.reverse, g.turn, g.dead, g.twist, g.smooth, g.whip,
+                reingesture::WhipDetector::kStroke, g.canter, g.decay,
+                g.decay > 0.0f ? "" : " (decay 0: the gait holds until a pull)",
+                badWords ? " (some steer words in reins.txt were not understood: their "
+                           "defaults kept)"
+                         : "");
+        } else if (next.on) {
             Log("reins: reins.txt ON: the reins %.0f cm ahead of Jin's hips, %.0f up, %.0f to "
                 "each side; a grip pressed within %.0f cm takes them. The hands %.0f cm to a "
                 "side for a full turn (%.0f cm of drift steers nothing, and the neutral "
@@ -1944,6 +2013,453 @@ void PressReinButton(input::GamepadState* pad) {
         case reinmount::Button::A: pad->a = true; break;
         case reinmount::Button::RT: pad->rightTrigger = 1.0f; break;
         case reinmount::Button::X: pad->x = true; break;
+    }
+}
+
+// Getting on by walking or jumping to his horse (game/AutoMount.h, auto_mount.txt): on without
+// the file. CameraProbe measures (SetAutoMountSeen); this presses RT, the game's own mount,
+// after everything else, and never takes the player's own RT.
+std::mutex g_autoSeenMutex;
+automount::Seen g_autoSeen;  // under g_autoSeenMutex, as the tick
+uint64_t g_autoSeenTick = 0;
+
+void ReadAutoMount(automount::Config* config) {
+    static uint64_t read = 0;
+    const uint64_t now = GetTickCount64();
+    if (read != 0 && now - read < 2000) {
+        return;
+    }
+    read = now;
+    char text[256] = {};
+    bool exists = false;
+    {
+        std::ifstream file(g_exeDir + L"auto_mount.txt");
+        if (file) {
+            exists = true;
+            file.read(text, sizeof(text) - 1);  // what was read stays, ended by a 0
+        }
+    }
+    const automount::Config next = automount::Parse(exists ? text : nullptr);
+    static bool logged = false;
+    if (!logged || !automount::Same(next, *config)) {
+        logged = true;
+        if (next.on) {
+            Log("auto mount: %s: on foot within %.0f cm of his horse's saddle (%.0f behind, %.0f "
+                "ahead), moving to it or jumping, presses RT to get on; after a dismount none for "
+                "%.1f s, then %.0f cm and %.0f cm/s toward it, easing to the full range over "
+                "%.1f s; never while the horse goes over %.0f cm/s",
+                next.probe ? "PROBE (logs only, never presses)" : "ON", next.range,
+                next.range * automount::kBehind, next.range * automount::kAhead, next.cooldown,
+                next.range * automount::kHardScale, automount::kHardApproach, next.ease,
+                automount::kHorseFast);
+        } else {
+            Log("auto mount: off (auto_mount.txt says off): RT and the reins' grab still mount");
+        }
+    }
+    *config = next;
+}
+
+void PlayAutoMount(input::GamepadState* pad, const SwordState& sword, bool blocked) {
+    static automount::Config config;
+    static automount::AutoMount machine;
+    ReadAutoMount(&config);
+    const uint64_t now = GetTickCount64();
+    automount::Input in;
+    in.now = now;
+    {
+        std::lock_guard lock(g_autoSeenMutex);
+        if (g_autoSeenTick != 0 && now - g_autoSeenTick <= 300) {
+            in.seen = g_autoSeen;
+        }
+    }
+    in.play = !blocked && !CutsceneDetected() && !clockslot::CutsceneNow(now);
+    in.busy = (sword.known && !sword.stored) || LeftTriggerHeld() ||
+              g_gadgetGrip[0].load(std::memory_order_relaxed) ||
+              g_gadgetGrip[1].load(std::memory_order_relaxed);
+    const automount::Output out = machine.Update(config, in);
+    const automount::Seen& s = in.seen;
+    const automount::Place& p = s.place;
+    // The gate and the zone, once a second while his horse is near (two full zones).
+    static uint64_t lastNear = 0;
+    const float full = automount::Reach(p, config.range);
+    if (config.on && s.riding == 0 && s.horse && full <= 2.0f && now - lastNear >= 1000) {
+        lastNear = now;
+        Log("auto mount: gate %s (%.1f s off; zone %.0f cm, %.0f%% eased, needs %.0f cm/s); his "
+            "feet %.0f fwd %.0f left %.0f up cm from the saddle, %.2f of the zone (%.2f of the "
+            "full); toward it %.0f cm/s, up %.0f; the horse %.0f cm/s%s%s",
+            automount::GateName(out.gate.state), out.off, out.zone, out.gate.eased * 100.0f,
+            out.gate.approach, p.forward, p.left, p.up, out.reach, full, s.approach, s.rise,
+            s.horseSpeed, out.inZone ? "; IN the zone" : "", out.moving ? ", moving to it" : "");
+    }
+    static uint64_t lastRefusal = 0;
+    const bool refusal = out.event == automount::Event::TooFast ||
+                         out.event == automount::Event::Busy ||
+                         out.event == automount::Event::NotPlay;
+    if (refusal && now - lastRefusal < 1000) {
+        // once a second
+    } else {
+        if (refusal) {
+            lastRefusal = now;
+        }
+        switch (out.event) {
+            case automount::Event::Dismounted:
+                Log("auto mount: he got off: gate SHUT for %.1f s, then hard (%.0f cm, %.0f cm/s "
+                    "toward the horse), easy after %.1f s more",
+                    config.cooldown, config.range * automount::kHardScale,
+                    automount::kHardApproach, config.ease);
+                break;
+            case automount::Event::Gate:
+                Log("auto mount: gate %s (%.1f s off): zone %.0f cm, needs %.0f cm/s toward the "
+                    "horse",
+                    automount::GateName(out.gate.state), out.off, out.zone, out.gate.approach);
+                break;
+            case automount::Event::Mount:
+            case automount::Event::Retry:
+                Log("auto mount: %s RT to get on (press %d of %d): his feet %.0f fwd %.0f left %.0f "
+                    "up cm from the saddle, %.2f of the %.0f cm zone (gate %s), toward it %.0f "
+                    "cm/s, up %.0f, the horse %.0f cm/s",
+                    out.event == automount::Event::Mount ? "IN RANGE:" : "still on foot:",
+                    out.tries, automount::kTries, p.forward, p.left, p.up, out.reach, out.zone,
+                    automount::GateName(out.gate.state), s.approach, s.rise, s.horseSpeed);
+                if (out.event == automount::Event::Mount) {
+                    PulseHand(0, 0.3f, 25000000);
+                    PulseHand(1, 0.3f, 25000000);
+                }
+                break;
+            case automount::Event::Probe:
+                Log("auto mount: PROBE: would press RT now: his feet %.0f fwd %.0f left %.0f up "
+                    "cm, %.2f of the %.0f cm zone (gate %s), toward it %.0f cm/s, up %.0f, the "
+                    "horse %.0f cm/s",
+                    p.forward, p.left, p.up, out.reach, out.zone,
+                    automount::GateName(out.gate.state), s.approach, s.rise, s.horseSpeed);
+                break;
+            case automount::Event::TooFast:
+                Log("auto mount: in range, but the horse moves %.0f cm/s (over %.0f): not pressed",
+                    s.horseSpeed, automount::kHorseFast);
+                break;
+            case automount::Event::Busy:
+                Log("auto mount: in range, but the sword is drawn, the bow up or a gadget in "
+                    "hand: not pressed");
+                break;
+            case automount::Event::NotPlay:
+                Log("auto mount: in range, but a cutscene or a menu: not pressed");
+                break;
+            case automount::Event::Spent:
+                Log("auto mount: %d presses and still on foot: step out of the zone to try again",
+                    automount::kTries);
+                break;
+            case automount::Event::None:
+                break;
+        }
+    }
+    if (out.press) {
+        pad->rightTrigger = 1.0f;
+    }
+}
+
+// A fight for the interacts: the game's own flag, or an enemy within 15 m (looked at 4 times a
+// second). The hand interacts and the traversals (auto_traverse.txt) both ask.
+bool InteractFight(uint64_t now) {
+    static uint64_t lookedAt = 0;
+    static bool foeNear = false;
+    if (now - lookedAt >= 250) {
+        lookedAt = now;
+        debugtools::NearFoe foes[16];
+        int everyone = 0;
+        const int n = debugtools::NearFoes(foes, 16, &everyone);
+        foeNear = false;
+        for (int i = 0; i < n; ++i) {
+            foeNear = foeNear || std::hypot(foes[i].dx, foes[i].dy) <= 1500.0f;
+        }
+    }
+    return roommove::GameFight() || foeNear;
+}
+
+// The game's interacts by hand (game/HandInteract.h, hand_interact.txt; off without it): a grip
+// at the game's current interact, an open hand pushed at a door's, or the palms together near a
+// shrine presses the game's button (Y). After the sword, the bow, the gadgets and the horse
+// call, so nothing of theirs is taken; the player's own Y still reaches the game as always.
+void PlayInteract(input::GamepadState* pad, const bool grips[2], const SwordState& sword,
+                  bool blocked) {
+    namespace hi = handinteract;
+    static hi::Config config;
+    static hi::Machine machine;
+    static uint64_t read = 0;
+    const uint64_t now = GetTickCount64();
+    if (read == 0 || now - read >= 2000) {
+        read = now;
+        const std::wstring path = g_exeDir + L"hand_interact.txt";
+        const bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+        std::string text;
+        if (exists) {
+            std::ifstream file(path);
+            std::getline(file, text, '\0');
+        }
+        const hi::Config next = hi::Parse(exists, text);
+        static bool logged = false;
+        if (!logged || next != config) {
+            logged = true;
+            char words[320];
+            hi::Describe(next, words, sizeof(words));
+            Log("%s: %s%s%s", hi::kName, words,
+                exists ? " (hand_interact.txt)" : " (no hand_interact.txt)",
+                next.on && !hi::Hooked() ? "; the game's interacts are NOT followed (no hook): "
+                                           "nothing is pressed"
+                                         : "");
+        }
+        config = next;
+        hi::SetConfig(next);
+    }
+    if (!config.on && machine.gesture() == hi::Gesture::None) {
+        return;
+    }
+    hi::Input in;
+    in.now = now;
+    hi::LatestScene(&in.scene, 300);
+    // The hands in the room (metres), for the push's speed and the palms.
+    static LARGE_INTEGER lastTime{};
+    static float lastAt[2][3] = {};
+    static bool lastKnown[2] = {false, false};
+    static float smooth[2] = {0.0f, 0.0f};
+    LARGE_INTEGER qpc{}, qpf{};
+    QueryPerformanceCounter(&qpc);
+    QueryPerformanceFrequency(&qpf);
+    const float dt = lastTime.QuadPart != 0
+                         ? static_cast<float>(static_cast<double>(qpc.QuadPart - lastTime.QuadPart) /
+                                              static_cast<double>(qpf.QuadPart))
+                         : 0.0f;
+    lastTime = qpc;
+    vrmenu::Hands hands;
+    hands.headValid = g_headPoseValid.load(std::memory_order_relaxed);
+    for (int i = 0; i < 3; ++i) hands.head[i] = g_headPosition[i].load(std::memory_order_relaxed);
+    for (int i = 0; i < 4; ++i) hands.headQ[i] = g_headOrientation[i].load(std::memory_order_relaxed);
+    float forward[3], right[3];
+    vrmenu::Level(hands.headQ, forward, right);
+    bool anyPressed = false;
+    for (int side = 0; side < 2; ++side) {
+        const float squeeze = g_actionsReady ? FloatState(g_gripAction, g_handPaths[side])
+                                             : (grips[side] ? 1.0f : 0.0f);
+        const float trigger = g_actionsReady ? FloatState(g_triggerAction, g_handPaths[side]) : 0.0f;
+        hands.grip[side] = squeeze;
+        hands.trigger[side] = trigger;
+        anyPressed = anyPressed || squeeze >= vrmenu::kRelease || trigger >= vrmenu::kRelease;
+        in.open[side] = squeeze < vrmenu::kRelease && trigger < vrmenu::kRelease;
+        in.grip[side] = grips[side];
+        hands.valid[side] = g_handPoseValid[side].load(std::memory_order_relaxed);
+        for (int i = 0; i < 3; ++i) hands.at[side][i] = g_handRaw[side][i].load(std::memory_order_relaxed);
+        if (hands.valid[side] && lastKnown[side] && dt > 0.001f && dt < 0.25f) {
+            const float moved[3] = {hands.at[side][0] - lastAt[side][0], 0.0f,
+                                    hands.at[side][2] - lastAt[side][2]};
+            const float cms = 100.0f * vrmenu::Dot3(moved, forward) / dt;
+            smooth[side] += (cms - smooth[side]) * std::fmin(1.0f, dt / 0.05f);  // 50 ms
+        } else if (!hands.valid[side]) {
+            smooth[side] = 0.0f;
+        }
+        in.forward[side] = smooth[side];
+        lastKnown[side] = hands.valid[side];
+        for (int i = 0; i < 3; ++i) lastAt[side][i] = hands.at[side][i];
+    }
+    in.palms = !anyPressed && handsigns::TogetherAtChest(hands);
+    // What the hands hold, and what of his own each grip would take instead.
+    const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
+    const bool bow = LeftTriggerHeld() || (bowTick != 0 && now - bowTick <= 200);
+    in.busy[0] = sword.scabbard || bow || g_gadgetGrip[0].load(std::memory_order_relaxed) ||
+                 ReinHeld(0);
+    in.busy[1] = sword.handle || sword.tanto || g_gadgetGrip[1].load(std::memory_order_relaxed) ||
+                 ReinHeld(1);
+    float gadget[2];
+    NearestGadgets(gadget);
+    {
+        std::lock_guard lock(g_reinMutex);
+        const bool fresh = g_reinPoseTick != 0 && now - g_reinPoseTick <= 300;
+        for (int side = 0; side < 2; ++side) {
+            const float own = fresh ? g_reinPose.other[side] : -1.0f;
+            in.other[side] = own < 0.0f                                 ? gadget[side]
+                             : gadget[side] < 0.0f || own < gadget[side] ? own
+                                                                         : gadget[side];
+        }
+        in.riding = fresh && g_reinPose.known && g_reinPose.riding;
+    }
+    in.swordOut = sword.known && (!sword.stored || sword.moving || sword.tanto);
+    in.bowUp = bow;
+    in.fight = InteractFight(now);
+    in.blocked = blocked;
+    const hi::Output out = machine.Update(config, in);
+    const char* hand = out.side == 0 ? "LG" : out.side == 1 ? "RG" : "both hands";
+    switch (out.event) {
+        case hi::Event::Press:
+            Log("%s: %s (%s) %.0f cm from interact %llX: %s down", hi::kName, hand,
+                hi::GestureName(out.gesture), out.distance,
+                static_cast<unsigned long long>(out.target), hi::ButtonName(out.button));
+            if (out.side >= 0) {
+                PulseHand(out.side, 0.5f, 35000000);
+            } else {
+                PulseHand(0, 0.4f, 35000000);
+                PulseHand(1, 0.4f, 35000000);
+            }
+            break;
+        case hi::Event::Release:
+            Log("%s: %s (%s): %s up after %.2f s", hi::kName, hand, hi::GestureName(out.gesture),
+                hi::ButtonName(out.button), out.held);
+            break;
+        case hi::Event::Refused:
+            Log("%s: %s gripped %.0f cm from interact %llX: not pressed, %s", hi::kName, hand,
+                out.distance, static_cast<unsigned long long>(out.target), hi::WhyText(out.why));
+            break;
+        case hi::Event::Dry:
+            Log("%s: %s (%s) %.0f cm from interact %llX: WOULD press %s (probe without press)",
+                hi::kName, hand, hi::GestureName(out.gesture), out.distance,
+                static_cast<unsigned long long>(out.target), hi::ButtonName(out.button));
+            break;
+        case hi::Event::None: break;
+    }
+    for (int side = 0; side < 2; ++side) {
+        if (out.inReach[side]) PulseHand(side, 0.15f, 10000000);
+        if (out.takeGrip[side]) {
+            (side == 0 ? pad->leftShoulder : pad->rightShoulder) = false;
+        }
+    }
+    if (out.press) {
+        switch (out.button) {
+            case hi::Button::Y: pad->y = true; break;
+            case hi::Button::B: pad->b = true; break;
+            case hi::Button::A: pad->a = true; break;
+            case hi::Button::X: pad->x = true; break;
+            case hi::Button::RT: pad->rightTrigger = 1.0f; break;
+        }
+    }
+    // The probe: once a second while a hand is near one, what a grip would do.
+    static uint64_t lastWould = 0;
+    if (config.on && config.probe && now - lastWould >= 1000) {
+        bool handNear = false;
+        for (int k = 0; k < in.scene.count; ++k) {
+            for (int side = 0; side < 2; ++side) {
+                handNear = handNear || (in.scene.t[k].hand[side] >= 0.0f &&
+                                in.scene.t[k].hand[side] <= 2.0f * config.reach);
+            }
+        }
+        if (handNear) {
+            lastWould = now;
+            char line[2][160];
+            for (int side = 0; side < 2; ++side) {
+                int target = -1;
+                float distance = -1.0f;
+                const hi::Why why = hi::GrabWould(config, in, side, &target, &distance);
+                if (target >= 0) {
+                    std::snprintf(line[side], sizeof(line[side]), "%s at %llX %.0f cm", hi::WhyText(why),
+                                  static_cast<unsigned long long>(in.scene.t[target].id), distance);
+                } else {
+                    std::snprintf(line[side], sizeof(line[side]), "%s", hi::WhyText(why));
+                }
+            }
+            const int current = hi::Current(in.scene);
+            Log("%s: a grip now: LG %s; RG %s (current: %s; palms %s, forward %.0f / %.0f cm/s)",
+                hi::kName, line[0], line[1], current >= 0 ? "yes" : "none",
+                in.palms ? "together" : "apart", in.forward[0], in.forward[1]);
+        }
+    }
+}
+
+// Squeeze-throughs and the other walk-through traversals (game/AutoTraverse.h,
+// auto_traverse.txt; on without it): when the game's CURRENT interact is a traversal and Jin
+// walks into it, Y is tapped for him (or the game's SetState with `setstate`). After the hand
+// interacts, so a grip there comes first; never in a fight, a menu or a cutscene.
+void PlayTraverse(input::GamepadState* pad, const SwordState& sword, bool blocked) {
+    namespace at = autotraverse;
+    namespace hi = handinteract;
+    static at::Config config;
+    static at::Machine machine;
+    static uint64_t read = 0;
+    const uint64_t now = GetTickCount64();
+    if (read == 0 || now - read >= 2000) {
+        read = now;
+        const std::wstring path = g_exeDir + L"auto_traverse.txt";
+        const bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+        std::string text;
+        if (exists) {
+            std::ifstream file(path);
+            std::getline(file, text, '\0');
+        }
+        const at::Config next = at::Parse(exists, text);
+        static bool logged = false;
+        if (!logged || next != config) {
+            logged = true;
+            char words[400];
+            at::Describe(next, words, sizeof(words));
+            Log("%s: %s%s%s", at::kName, words,
+                exists ? " (auto_traverse.txt)" : " (no auto_traverse.txt: on)",
+                next.on && !hi::Hooked() ? "; the game's interacts are NOT followed (no hook): "
+                                           "nothing is taken"
+                                         : "");
+        }
+        config = next;
+        hi::SetTraverse(next);
+    }
+    at::Input in;
+    in.now = now;
+    hi::Scene scene;
+    if (hi::LatestScene(&scene, 300)) {
+        const int current = hi::Current(scene);
+        if (current >= 0) {
+            const hi::Target& t = scene.t[current];
+            in.current = t.id;
+            in.traversal = at::Classify(config, t.facts, nullptr) == at::Kind::Traversal;
+            in.placed = t.jin >= 0.0f && (t.toward[0] != 0.0f || t.toward[1] != 0.0f);
+            in.distance = t.jin;
+            in.toward[0] = t.toward[0];
+            in.toward[1] = t.toward[1];
+        }
+        in.jinKnown = scene.jinKnown;
+        in.facing[0] = scene.facing[0];
+        in.facing[1] = scene.facing[1];
+        in.velocity[0] = scene.velocity[0];
+        in.velocity[1] = scene.velocity[1];
+    }
+    in.stick = std::fmin(1.0f, std::hypot(pad->leftStickX, pad->leftStickY));
+    in.blocked = blocked;
+    in.fight = in.current && in.traversal && InteractFight(now);
+    in.swordOut = sword.known && (!sword.stored || sword.moving || sword.tanto);
+    const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
+    in.bowUp = LeftTriggerHeld() || (bowTick != 0 && now - bowTick <= 200);
+    {
+        std::lock_guard lock(g_reinMutex);
+        const bool fresh = g_reinPoseTick != 0 && now - g_reinPoseTick <= 300;
+        in.riding = fresh && g_reinPose.known && g_reinPose.riding;
+    }
+    const at::Output out = machine.Update(config, in);
+    const float along = in.jinKnown ? at::Dot2(in.velocity, in.facing) : 0.0f;
+    switch (out.event) {
+        case at::Event::Take:
+            hi::NoteTaken(out.target);
+            if (config.setState) {
+                const bool asked = hi::RequestSetState(out.target);
+                Log("%s: interact %llX taken (walking %.0f cm/s, stick %.2f, %.0f cm): %s",
+                    at::kName, static_cast<unsigned long long>(out.target), along, in.stick,
+                    in.distance, asked ? "SetState(2) asked" : "SetState NOT as expected: nothing");
+            } else {
+                Log("%s: interact %llX taken (walking %.0f cm/s, stick %.2f, %.0f cm): Y down",
+                    at::kName, static_cast<unsigned long long>(out.target), along, in.stick,
+                    in.distance);
+            }
+            break;
+        case at::Event::Would:
+            Log("%s: interact %llX WOULD be taken (walking %.0f cm/s, stick %.2f, %.0f cm; probe)",
+                at::kName, static_cast<unsigned long long>(out.target), along, in.stick,
+                in.distance);
+            break;
+        case at::Event::TapEnd:
+            Log("%s: interact %llX: Y up", at::kName, static_cast<unsigned long long>(out.target));
+            break;
+        case at::Event::None: break;
+    }
+    if (out.press) pad->y = true;
+    // The probe: once a second while a traversal is the prompt, why it is (not) taken.
+    static uint64_t lastWhy = 0;
+    if (config.on && config.probe && in.current && in.traversal && now - lastWhy >= 1000) {
+        lastWhy = now;
+        Log("%s: the prompt %llX is a traversal: %s (walking %.0f cm/s, stick %.2f, %s)",
+            at::kName, static_cast<unsigned long long>(in.current), at::WhyText(out.why), along,
+            in.stick, in.placed ? "placed" : "no place");
     }
 }
 
@@ -2182,6 +2698,51 @@ void TakeReins(input::GamepadState* pad) {
         !opening[1];
 }
 
+// steer gesture (game/ReinGesture.h): a buzz for each whip, L3 for the gallop, and a log line
+// for each change of gait with its reason, and how fast the horse went in the gait it left (to
+// tune the stick's trot and canter against the game's own gaits).
+void SteerByGesture(const reins::Output& out, uint64_t now, uint64_t* clickAt) {
+    const reingesture::Output& g = out.gesture;
+    static reingesture::Gait gait = reingesture::Gait::Stand;
+    static uint64_t since = 0;
+    static double speedSum = 0.0;
+    static int speedCount = 0;
+    const float speed = g_rideSpeed.load(std::memory_order_relaxed);
+    if (std::isfinite(speed) && speed >= 0.0f) {
+        speedSum += speed;
+        ++speedCount;
+    }
+    if (g.whip) {
+        for (int side = 0; side < 2; ++side) {
+            if (out.held[side]) {
+                PulseHand(side, g.gait == reingesture::Gait::Gallop ? 0.6f : 0.35f,
+                          g.gait == reingesture::Gait::Gallop ? 40000000 : 25000000);
+            }
+        }
+    }
+    if (out.click) {
+        *clickAt = now == 0 ? 1 : now;
+        Log("reins: gesture: %s (horse %.0f cm/s)", reingesture::ClickText(out.press), speed);
+    }
+    if (g.gait != gait || g.why == reingesture::Why::Took) {
+        Log("reins: gesture NOW %s (was %s for %.1f s at %.0f cm/s on average): %s; %d whips "
+            "since the reins were taken; stick %.2f, brake %.0f%%",
+            reingesture::GaitName(g.gait), reingesture::GaitName(gait),
+            since != 0 ? static_cast<double>(now - since) / 1000.0 : 0.0,
+            speedCount > 0 ? speedSum / speedCount : 0.0,
+            g.why != reingesture::Why::None ? reingesture::WhyText(g.why)
+            : out.any()                      ? "-"
+                                             : "the reins let go",
+            g.whips, g.stick, g.brake * 100.0f);
+        gait = g.gait;
+        since = now;
+        speedSum = 0.0;
+        speedCount = 0;
+    } else if (g.why == reingesture::Why::Top) {
+        Log("reins: gesture: %s", reingesture::WhyText(g.why));
+    }
+}
+
 // While the reins are held, the hands give the left stick and the gallop.
 void SteerByReins(input::GamepadState* pad) {
     const reins::Output& out = g_reins.last();
@@ -2199,7 +2760,9 @@ void SteerByReins(input::GamepadState* pad) {
     // them, and one click of the stick (L3, the game's gallop) when the horse is not
     // galloping yet: a second click would stop it (bout 134).
     static uint64_t clickAt = 0;
-    if (out.spur) {
+    if (out.gestureOn) {
+        SteerByGesture(out, now, &clickAt);
+    } else if (out.spur) {
         for (int side = 0; side < 2; ++side) {
             if (out.held[side]) {
                 PulseHand(side, out.click ? 0.6f : 0.3f, out.click ? 40000000 : 20000000);
@@ -2215,7 +2778,27 @@ void SteerByReins(input::GamepadState* pad) {
         pad->leftThumb = true;
     }
     // A change at once (but not more than about 7 a second), and twice a second while held.
-    if ((out.mode != lastMode && now - lastLog >= 150) || (out.any() && now - lastLog >= 500)) {
+    if (out.gestureOn) {
+        static uint64_t gestureLog = 0;
+        if (out.any() && now - gestureLog >= 500) {
+            gestureLog = now;
+            const reingesture::Output& g = out.gesture;
+            Log("reins: gesture %s by %s; forward %.0f cm, sideways %.0f (twist %.0f) -> steer "
+                "%.2f, brake %.0f%%, %d whips; stick (%.2f,%.2f) sent as (%.2f,%.2f)%s; horse "
+                "%.0f cm/s",
+                reingesture::GaitName(g.gait),
+                out.held[0] && out.held[1] ? "both hands"
+                : out.held[0]              ? "the left hand"
+                                           : "the right hand",
+                g.forward, g.sideways, g.twist, g.steer, g.brake * 100.0f, g.whips, realX, realY,
+                pad->leftStickX, pad->leftStickY,
+                steers ? ""
+                : realY < -0.5f ? " (the stick pulled back: backing up)"
+                                : " (the stick to a side: the stick steers)",
+                g_rideSpeed.load(std::memory_order_relaxed));
+        }
+        lastMode = out.mode;
+    } else if ((out.mode != lastMode && now - lastLog >= 150) || (out.any() && now - lastLog >= 500)) {
         lastLog = now;
         Log("reins: %s%s; held by %s, back L %.0f R %.0f cm, sideways %.0f cm -> steer %.2f "
             "(%.0f deg), brake %.0f%%, forward %.0f cm%s; stick (%.2f,%.2f) sent as "
@@ -2568,9 +3151,10 @@ void ReadControllerOverlay() {
 
 // --- The VR menu (game/VrMenu.h, docs/VR-MENU.md) ------------------------------------------
 //
-// The prayer clap (both grips and both triggers, the controllers together in front of the
-// chest, nothing in the hands, held 0.3 s) opens the motion controls guide in front of the
-// player; the same clap or B closes it. While it is open the game gets a neutral pad (the menu
+// The motion controls guide in front of the player: it opens by itself once (FirstOpen) or on a
+// sign's ask (hand_signs.txt "guide"); the prayer clap (both grips and both triggers, the
+// controllers together in front of the chest, held 0.3 s) no longer opens it, it is the seal
+// stance's (game/HandSigns.h); the clap or B closes it. While it is open the game gets a neutral pad (the menu
 // button still reaches it, so the player can pause the game too): the game is not paused by
 // the mod, Jin just stands. no_vr_menu.txt turns it off (the launcher's "Motion controls guide
 // in game"). XR thread only: PollActions updates it, the eyes' drawing reads it.
@@ -2717,8 +3301,8 @@ bool VrMenuEnabled() {
         const std::wstring path = g_exeDir + L"no_vr_menu.txt";
         const bool next = GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES;
         if (first || next != enabled) {
-            Log("vr menu: %s", next ? "ON (prayer clap: both grips and triggers, hands together "
-                                      "at the chest, held 0.3 s)"
+            Log("vr menu: %s", next ? "ON (opens by itself once; the prayer clap no longer "
+                                      "opens it, it is the seal stance's; the clap or B closes it)"
                                     : "OFF (no_vr_menu.txt)");
         }
         first = false;
@@ -2751,7 +3335,6 @@ vrmenu::Busy VrMenuBusy() {
         const uint64_t rein = g_reinHeldTick[side].load(std::memory_order_relaxed);
         busy.reins = busy.reins || (rein != 0 && now - rein <= 300);
     }
-    busy.standoff = standoff::KeepView() || standoff::FreezeDraw();
     float fill = 0.0f, alpha = 0.0f;
     bool skipping = false;
     busy.skip = cutsceneskip::Ring(&fill, &alpha, &skipping) || cutsceneskip::Skipping();
@@ -2784,6 +3367,8 @@ vrmenu::Ray PointerRay(int hand, XrTime time) {
     return vrmenu::Ray();
 }
 
+bool g_guideAsk = false;  // the hand signs' "guide" spell: open the guide next frame
+
 // Once an input frame, with the player's own grips, triggers, B and right stick. Says what
 // the game may not have (vrmenu::Output); the caller takes it off the pad.
 vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b, float stickX,
@@ -2809,6 +3394,8 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
     in.inPlay = ShowingGameplay();
     in.b = b;
     in.stickX = stickX;
+    in.openAsk = g_guideAsk;  // a sign asked for the guide (hand_signs.txt "guide")
+    g_guideAsk = false;
     if (g_vrMenu.open()) {  // the pointers: only while it is open
         in.ray[0] = PointerRay(0, displayTime);
         in.ray[1] = PointerRay(1, displayTime);
@@ -2881,7 +3468,7 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
             PulseHand(0, 0.5f, 40000000, haptics::Category::Menu);
             PulseHand(1, 0.5f, 40000000, haptics::Category::Menu);
             Log("vr menu: OPEN on tab %d (%s)%s", g_vrMenu.tab(),
-                g_vrMenu.first() ? "by itself, the first opening" : "prayer clap",
+                g_vrMenu.first() ? "by itself, the first opening" : "a sign's ask",
                 vrmenupanel::Ready() ? "" : "; its panel is being made");
             break;
         case vrmenu::Event::Closed:
@@ -2927,6 +3514,262 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
                 g_vrMenu.aim(hand).distance);
         }
         pointed[hand] = on || (pointed[hand] && g_vrMenu.open());
+    }
+    return out;
+}
+
+// --- Hand signs (game/HandSigns.h) --------------------------------------------------------
+//
+// The seal stance: the prayer clap with empty hands, held 0.3 s; then each hand tipped about
+// its own X axis makes signs, and a sign or a chain of them casts a spell. hand_signs.txt
+// (the game folder) turns it on and holds the table; off without it. XR thread only: PollActions
+// runs it after the VR menu and takes the grips and triggers off the pad while it forms, lasts,
+// and until they are all let go after it (so the charged punch, the gadgets and the fists see
+// nothing); the fists stay muted 0.3 s more (HandSignsMuteFists).
+handsigns::Recognizer g_handSigns;
+std::atomic<bool> g_signsMute{false};
+std::atomic<uint64_t> g_signsMuteTick{0};
+
+// Light ticks after an accept or a fizzle: each its own short pulse, 70 ms apart.
+struct SignTick {
+    uint64_t at = 0;
+    int hand = 0;
+    float amplitude = 0.0f;
+    uint64_t ns = 0;
+};
+SignTick g_signTicks[8];
+
+void QueueSignTick(uint64_t at, int hand, float amplitude, uint64_t ns) {
+    for (SignTick& t : g_signTicks) {
+        if (t.at == 0) {
+            t = SignTick{at, hand, amplitude, ns};
+            return;
+        }
+    }
+}
+
+void PlaySignTicks(uint64_t now) {
+    for (SignTick& t : g_signTicks) {
+        if (t.at != 0 && now >= t.at) {
+            PulseHand(t.hand, t.amplitude, t.ns, haptics::Category::Interaction);
+            t.at = 0;
+        }
+    }
+}
+
+// A spell's effect, by its id (a small registry: a new spell is one more line here).
+void CastSpell(const std::string& id) {
+    if (id == "guide") {
+        g_guideAsk = true;  // UpdateVrMenu opens it next frame
+        return;
+    }
+    if (id == "ghost_host") {
+        realhit::CastGhostHost();  // the camera update starts it (GhostHost.h, ghost_host.txt)
+        return;
+    }
+    Log("hand signs: %s is no spell the mod knows: nothing happens", id.c_str());
+}
+
+void ReadHandSigns() {
+    static uint64_t last = 0;
+    static bool first = true;
+    static std::string seen;
+    const uint64_t now = GetTickCount64();
+    if (!first && now - last < 1000) {
+        return;
+    }
+    last = now;
+    bool exists = false;
+    const std::string text = ReadSmallFile(g_exeDir + L"hand_signs.txt", &exists);
+    const std::string key = (exists ? "1" : "0") + text;
+    if (!first && key == seen) {
+        return;
+    }
+    first = false;
+    seen = key;
+    const handsigns::Config config = handsigns::Parse(exists, text);
+    const bool was = g_handSigns.config().on;
+    g_handSigns.SetConfig(config);
+    if (!config.on) {
+        if (was) g_handSigns.Reset();
+        Log("hand signs: OFF (%s)", exists ? "\"off\" in hand_signs.txt" : "no hand_signs.txt");
+        return;
+    }
+    std::string spells;
+    for (const handsigns::Spell& spell : config.spells) {
+        spells += spells.empty() ? "" : ", ";
+        spells += spell.id;
+        if (spell.effect != spell.id) spells += " (as " + spell.effect + ")";
+        spells += " =";
+        for (const handsigns::Sign& sign : spell.signs) {
+            spells += " " + handsigns::SignText(sign, config.step);
+        }
+    }
+    Log("hand signs: ON (seal stance: the prayer clap with empty hands, held 0.3 s; hold %.2f s, "
+        "tolerance %.1f deg, steps of %.0f deg, timeout %.1f s, purity %.0f deg, idle %.0f s, "
+        "%s%s%s); %s table: %s",
+        config.hold, config.tolerance, config.step, config.timeout, config.purity, config.idle,
+        config.autocast ? "auto-cast" : "cast on the triggers' release only",
+        config.probe ? ", PROBE: angles logged in the stance" : "",
+        config.axes ? ", AXES: each hand's x, y and z angles (some spell names y or z)" : "",
+        config.builtIn ? "the built-in" : "the file's", spells.c_str());
+    if (config.badLines > 0) {
+        Log("hand signs: %d line(s) of hand_signs.txt not understood, the first: \"%s\"",
+            config.badLines, config.firstBad.c_str());
+    }
+}
+
+// What the stance's busy checks see now.
+handsigns::Busy HandSignsBusy(bool any) {
+    handsigns::Busy busy;
+    const uint64_t now = GetTickCount64();
+    if (any || g_handSigns.state() != handsigns::State::Idle) {
+        busy.hands = VrMenuBusy();
+    }
+    {
+        std::lock_guard lock(g_swordMutex);
+        if (g_swordTick != 0 && now - g_swordTick <= 200) {
+            busy.weapon = BladeInHand(g_sword);  // the katana out, or the tanto
+        }
+    }
+    busy.weapon = busy.weapon || camera::WeaponInHand();
+    const uint64_t rideTick = g_rideTick.load(std::memory_order_acquire);
+    busy.riding = rideTick != 0 && now - rideTick <= 200;
+    busy.down = realhit::JinIsDead() || realhit::JinIsDowned();
+    busy.cutscene = CutsceneDetected() || clockslot::CutsceneNow(now);
+    busy.menu = g_vrMenu.open() || clockslot::MenuNow(now);
+    return busy;
+}
+
+// Once an input frame, after the VR menu, with the player's own grips and triggers.
+handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
+    ReadHandSigns();
+    static LARGE_INTEGER last{};
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = last.QuadPart == 0
+                         ? 0.0f
+                         : static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                              static_cast<double>(frequency.QuadPart));
+    last = time;
+    const uint64_t now = GetTickCount64();
+    PlaySignTicks(now);
+    const handsigns::Config& config = g_handSigns.config();
+    if (!config.on) {
+        g_signsMute.store(false, std::memory_order_relaxed);
+        return handsigns::Output();
+    }
+
+    handsigns::Input in;
+    in.dt = dt;
+    in.inPlay = ShowingGameplay();
+    vrmenu::Hands& hands = in.hands;
+    for (int side = 0; side < 2; ++side) {
+        hands.grip[side] = grip[side];
+        hands.trigger[side] = trigger[side];
+        const bool valid = g_handPoseValid[side].load(std::memory_order_relaxed);
+        hands.valid[side] = valid;
+        in.turnValid[side] = valid;
+        for (int i = 0; i < 3; ++i) {
+            hands.at[side][i] = g_handRaw[side][i].load(std::memory_order_relaxed);
+        }
+        for (int i = 0; i < 4; ++i) {
+            in.turn[side][i] = g_handRawQ[side][i].load(std::memory_order_relaxed);
+        }
+    }
+    hands.headValid = g_headPoseValid.load(std::memory_order_relaxed);
+    for (int i = 0; i < 3; ++i) {
+        hands.head[i] = g_headPosition[i].load(std::memory_order_relaxed);
+    }
+    for (int i = 0; i < 4; ++i) {
+        hands.headQ[i] = g_headOrientation[i].load(std::memory_order_relaxed);
+    }
+    const bool any = vrmenu::AnyPressed(hands);
+    in.busy = HandSignsBusy(any);
+
+    const handsigns::State before = g_handSigns.state();
+    const handsigns::Output out = g_handSigns.Update(in);
+    g_signsMute.store(out.muteFists, std::memory_order_relaxed);
+    if (out.muteFists) {
+        g_signsMuteTick.store(now, std::memory_order_relaxed);
+    }
+
+    // Forming: said once per squeeze, for the headset test.
+    if (before == handsigns::State::Idle && g_handSigns.state() == handsigns::State::Building) {
+        Log("hand signs: the clap forms at the chest: the grips and triggers kept from the game");
+    }
+    if (out.entered) {
+        PulseHand(0, 0.5f, 40000000, haptics::Category::Interaction);
+        PulseHand(1, 0.5f, 40000000, haptics::Category::Interaction);
+        Log("hand signs: SEAL STANCE (baselines taken; left q=(%.3f,%.3f,%.3f,%.3f), right "
+            "q=(%.3f,%.3f,%.3f,%.3f))",
+            in.turn[0][0], in.turn[0][1], in.turn[0][2], in.turn[0][3], in.turn[1][0],
+            in.turn[1][1], in.turn[1][2], in.turn[1][3]);
+    }
+    if (out.fizzled != handsigns::Fizzle::None) {
+        PulseHand(0, 0.15f, 10000000, haptics::Category::Interaction);
+        PulseHand(1, 0.15f, 10000000, haptics::Category::Interaction);
+        QueueSignTick(now + 70, 0, 0.15f, 10000000);
+        QueueSignTick(now + 70, 1, 0.15f, 10000000);
+        Log("hand signs: fizzle (%s)", handsigns::FizzleName(out.fizzled));
+    }
+    if (out.accepted > 0) {
+        const int hand = out.acceptHand;
+        for (int side = 0; side < 2; ++side) {
+            if (hand != 2 && hand != side) continue;
+            PulseHand(side, 0.35f, 25000000, haptics::Category::Interaction);
+            for (int k = 1; k < out.accepted && k < handsigns::kMaxSigns; ++k) {
+                QueueSignTick(now + 70 * static_cast<uint64_t>(k), side, 0.2f, 10000000);
+            }
+        }
+        Log("hand signs: sign %d %s%s (%s moved; left %.0f deg, right %.0f deg)", out.accepted,
+            handsigns::SignText(out.sign, config.step).c_str(), out.replaced ? ", replacing the one passed" : "",
+            hand == 2 ? "both hands" : hand == 0 ? "the left hand" : "the right hand",
+            out.hand[0].angle, out.hand[1].angle);
+    }
+    if (out.cast >= 0 && out.cast < static_cast<int>(config.spells.size())) {
+        const handsigns::Spell& spell = config.spells[out.cast];
+        PulseHand(0, 0.9f, 120000000, haptics::Category::Interaction);
+        PulseHand(1, 0.9f, 120000000, haptics::Category::Interaction);
+        std::string signs;
+        for (const handsigns::Sign& sign : spell.signs) {
+            signs += (signs.empty() ? "" : " ") + handsigns::SignText(sign, config.step);
+        }
+        Log("hand signs: CAST %s (%s)%s%s", spell.id.c_str(), signs.c_str(),
+            spell.effect != spell.id ? " as " : "",
+            spell.effect != spell.id ? spell.effect.c_str() : "");
+        CastSpell(spell.effect);
+    }
+    if (out.cancelled != handsigns::Cancel::None) {
+        Log("hand signs: the stance ends: %s%s%s", handsigns::CancelName(out.cancelled),
+            out.cancelled == handsigns::Cancel::Busy ? ", " : "", out.busyWhy);
+    }
+
+    // P1: both hands' angles 10 times a second in the stance, the raw turns once a second.
+    if (config.probe && out.stance) {
+        static uint64_t lastAngles = 0, lastTurns = 0;
+        if (now - lastAngles >= 100) {
+            lastAngles = now;
+            Log("hand signs probe: left %+.1f deg (swing %.1f, bin %d%s), right %+.1f deg (swing "
+                "%.1f, bin %d%s), right minus left %+.1f, chain %d, triggers %.2f %.2f",
+                out.hand[0].angle, out.hand[0].swing, out.hand[0].bin,
+                out.hand[0].clear ? "" : ", UNCLEAR", out.hand[1].angle, out.hand[1].swing,
+                out.hand[1].bin, out.hand[1].clear ? "" : ", UNCLEAR", out.relative, out.chain,
+                trigger[0], trigger[1]);
+        }
+        if (config.axes && now - lastAngles < 5) {  // the y and z angles, with the line above
+            Log("hand signs probe: left y %+.1f z %+.1f (bins %d %d), right y %+.1f z %+.1f (bins "
+                "%d %d)",
+                out.hand[0].angleY, out.hand[0].angleZ, out.hand[0].binY, out.hand[0].binZ,
+                out.hand[1].angleY, out.hand[1].angleZ, out.hand[1].binY, out.hand[1].binZ);
+        }
+        if (now - lastTurns >= 1000) {
+            lastTurns = now;
+            Log("hand signs probe: raw left q=(%.3f,%.3f,%.3f,%.3f) right q=(%.3f,%.3f,%.3f,%.3f)",
+                in.turn[0][0], in.turn[0][1], in.turn[0][2], in.turn[0][3], in.turn[1][0],
+                in.turn[1][1], in.turn[1][2], in.turn[1][3]);
+        }
     }
     return out;
 }
@@ -3081,6 +3924,12 @@ void PollActions(XrTime time) {
         const float trigger[2] = {pad.leftTrigger, pad.rightTrigger};
         menu = UpdateVrMenu(grip, trigger, pad.b, VectorState(g_stickAction, g_handPaths[1]).x,
                             time);
+        // The seal stance (HandSigns.h): its clap forming, the stance, and until let go after.
+        const handsigns::Output signs = UpdateHandSigns(grip, trigger);
+        if (signs.blockHands) {
+            pad.leftShoulder = pad.rightShoulder = false;
+            pad.leftTrigger = pad.rightTrigger = 0.0f;
+        }
         if (menu.blockHands || menu.blockPad) {
             pad.leftShoulder = pad.rightShoulder = false;
             pad.leftTrigger = pad.rightTrigger = 0.0f;
@@ -3304,10 +4153,46 @@ void PollActions(XrTime time) {
                 Log("input: the right stick click's tap is %s's (the tanto in the hand): no crouch",
                     kagekubi::kName);
             } else {
-                input::ToggleCrouch();
+                const float speed = roommove::JinSpeed();
+                const int crouched = sneak::CrouchRead();
+                const sneak::RunCrouchEvent e =
+                    g_runCrouch.Tap(sneak::RunCrouchOn(), speed, crouched);
+                if (e == sneak::RunCrouchEvent::PressNow) {
+                    input::ToggleCrouch();
+                } else {
+                    // Bout 230 (Sneak.h RunCrouch): at a run the game makes the crouch press a
+                    // quick dip and runs on; the run ends first, with the stick let go.
+                    Log("crouch: %s (%.0f cm/s, the stick %.2f, the crouch read %d)",
+                        sneak::RunCrouchName(e), speed, std::hypot(left.x, left.y), crouched);
+                }
             }
         }
         r3Was = shift.r3;
+        {
+            static uint64_t runCrouchTick = 0;
+            const uint64_t tick = GetTickCount64();
+            const float dt = runCrouchTick == 0 ? 0.0f
+                                                : static_cast<float>(tick - runCrouchTick) / 1000.0f;
+            runCrouchTick = tick;
+            const float speed = roommove::JinSpeed();
+            bool letGo = false;
+            const sneak::RunCrouchEvent e =
+                g_runCrouch.Update(dt, speed, sneak::CrouchRead(), &letGo);
+            if (e == sneak::RunCrouchEvent::PressStopped) {
+                Log("crouch: %s after %.0f ms with the stick let go (%.0f cm/s now%s)",
+                    sneak::RunCrouchName(e), g_runCrouch.stopped() * 1000.0f, speed,
+                    g_runCrouch.retried() ? ", the second try" : "");
+                input::ToggleCrouch();
+            } else if (e != sneak::RunCrouchEvent::None) {
+                Log("crouch: %s (%.2f s after the press, %.0f cm/s, the stick %.2f)",
+                    sneak::RunCrouchName(e), g_runCrouch.at(), speed,
+                    std::hypot(left.x, left.y));
+            }
+            if (letGo) {
+                pad.leftStickX = 0.0f;
+                pad.leftStickY = 0.0f;
+            }
+        }
         pad.rightThumb = false;  // the game's R3 no longer comes from the tap
     }
     pad.dpadUp = shift.dpad == Dpad::Up;
@@ -3365,6 +4250,7 @@ void PollActions(XrTime time) {
     }
     // A blade in his hand: LT is only the wipe's pinch, never the game's (bout 167).
     const bool ltKept = KeepLeftTrigger(sword, &pad);
+    KeepPinchTrigger(sword, &pad);  // the pinched tanto's trigger (DualWield.h)
     sources.Note("the sword's buttons (its draw press)", pad);
     standoff::NoteY(yAsked, pad.y, sword.stored, sword.moving);  // log only (standoff_probe.txt)
     if (sword.known && lastSword.known) {
@@ -3390,10 +4276,20 @@ void PollActions(XrTime time) {
     sources.Note("Kage-Kubi's smoke", pad);
     PlayHorseCall(&pad);
     sources.Note("the horse call", pad);
+    // hand_interact.txt (HandInteract.h): a hand at the game's current interact presses Y.
+    PlayInteract(&pad, grips, sword, menu.blockHands || menu.blockPad || !gameplay);
+    sources.Note("the hand interacts", pad);
+    // auto_traverse.txt (AutoTraverse.h): walking into a squeeze takes it.
+    PlayTraverse(&pad, sword, menu.blockHands || menu.blockPad || !gameplay);
+    sources.Note("the walk-through traversals", pad);
     PressReinButton(&pad);  // ReinMount.h: getting on or off with the reins
     sources.Note("the reins' button", pad);
+    // auto_mount.txt (AutoMount.h): in range of his horse, walking or jumping to it: RT.
+    PlayAutoMount(&pad, sword, menu.blockHands || menu.blockPad || !gameplay);
+    sources.Note("the auto mount", pad);
     // Last: with a blade in his hand nothing above brings the bow out with LT either.
     const bool ltKeptLate = KeepLeftTrigger(sword, &pad);
+    KeepPinchTrigger(sword, &pad);
     {
         static uint64_t keptLogged = 0;
         const uint64_t keptNow = GetTickCount64();
@@ -3438,6 +4334,33 @@ void PollActions(XrTime time) {
             continue;
         }
         g_handPoseEver[hand] = true;
+        // The pointing ray in the grip's axes (the force pull's aim, roll-invariant: bout 232).
+        if (g_aimSpace[hand] != XR_NULL_HANDLE) {
+            XrSpaceLocation aim{XR_TYPE_SPACE_LOCATION};
+            if (XR_SUCCEEDED(xrLocateSpace(g_aimSpace[hand], g_handSpace[hand], time, &aim)) &&
+                (aim.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
+                const float x = aim.pose.orientation.x, y = aim.pose.orientation.y,
+                            z = aim.pose.orientation.z, w = aim.pose.orientation.w;
+                const float ray[3] = {-2.0f * (x * z + w * y), -2.0f * (y * z - w * x),
+                                      -(1.0f - 2.0f * (x * x + y * y))};
+                const float n = std::sqrt(ray[0] * ray[0] + ray[1] * ray[1] + ray[2] * ray[2]);
+                if (std::isfinite(n) && n > 0.5f) {
+                    for (int k = 0; k < 3; ++k) {
+                        g_aimInGrip[hand][k].store(ray[k] / n, std::memory_order_relaxed);
+                    }
+                    const bool first = !g_aimInGripKnown[hand].exchange(true, std::memory_order_relaxed);
+                    if (first) {
+                        // Its angle from the grip's -Y (the fingers' way the pull used before).
+                        const float off = std::acos(std::fmax(-1.0f, std::fmin(1.0f, -ray[1] / n))) *
+                                          57.2957795f;
+                        Log("aim: the %s controller's pointing ray, in its grip's axes (%.2f %.2f "
+                            "%.2f): %.0f deg from the grip's fingers' way (-Y); the force pull aims "
+                            "along it (roll-invariant)",
+                            hand == 0 ? "left" : "right", ray[0] / n, ray[1] / n, ray[2] / n, off);
+                    }
+                }
+            }
+        }
         const float raw[3] = {location.pose.position.x, location.pose.position.y,
                               location.pose.position.z};
         // reach.txt: each hand is moved toward or away from the head by the player's scale, so
@@ -3453,6 +4376,9 @@ void PollActions(XrTime time) {
         }
         float turn[4] = {location.pose.orientation.x, location.pose.orientation.y,
                          location.pose.orientation.z, location.pose.orientation.w};
+        for (int i = 0; i < 4; ++i) {
+            g_handRawQ[hand][i].store(turn[i], std::memory_order_relaxed);  // before any blend
+        }
         if (g_prayerShare > 0.0f && g_headPoseValid.load(std::memory_order_relaxed)) {
             // The VR menu's prayer pose: Jin's hands, not the controllers (g_handRaw).
             const float head[3] = {g_headPosition[0].load(std::memory_order_relaxed),
@@ -6477,6 +7403,17 @@ void HitPulse(float strength) {
     g_hitPulse.store(strength, std::memory_order_relaxed);
 }
 
+void PunchPulse(int hand, float strength) {
+    if (hand < 0 || hand > 1 || !(strength > 0.0f)) {
+        return;
+    }
+    std::atomic<float>& pulse = g_punchPulse[hand];
+    float was = pulse.load(std::memory_order_relaxed);
+    while (strength > was &&
+           !pulse.compare_exchange_weak(was, strength, std::memory_order_relaxed)) {
+    }
+}
+
 void HitLanded(float share, bool kill) {
     const haptics::HitFeel feel = haptics::Landed(share, kill);
     g_hitTail.store(feel.tail.amplitude, std::memory_order_relaxed);
@@ -6845,12 +7782,28 @@ bool GadgetHasGrip(int hand) {
     return false;
 }
 
+bool AimInGrip(int hand, float out[3]) {
+    if (hand < 0 || hand > 1 || !g_aimInGripKnown[hand].load(std::memory_order_relaxed)) {
+        return false;
+    }
+    for (int k = 0; k < 3; ++k) {
+        out[k] = g_aimInGrip[hand][k].load(std::memory_order_relaxed);
+    }
+    return true;
+}
+
 bool GripHeld(int hand) {
     if (hand < 0 || hand > 1) {
         return false;
     }
     const uint64_t tick = g_gripTick[hand].load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+bool HandSignsMuteFists() {
+    if (g_signsMute.load(std::memory_order_relaxed)) return true;
+    const uint64_t tick = g_signsMuteTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 200;  // the XR thread stopped: not for long
 }
 
 bool TriggerHeld(int hand) {
@@ -6940,6 +7893,12 @@ bool RideHeading(float* aim) {
     const uint64_t tick = g_rideAimTick.load(std::memory_order_acquire);
     *aim = g_rideAim.load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+void SetAutoMountSeen(const automount::Seen& seen) {
+    std::lock_guard lock(g_autoSeenMutex);
+    g_autoSeen = seen;
+    g_autoSeenTick = GetTickCount64();
 }
 
 void SetReinPose(const reins::Pose& pose) {

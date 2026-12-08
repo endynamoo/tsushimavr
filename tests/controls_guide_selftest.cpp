@@ -99,12 +99,12 @@ void TestTable() {
             last = c.group;
         }
     }
-    // The owner's decisions (docs/CONTROLS.md): no grip guards, standoffs marked changing.
+    // The owner's decisions (docs/CONTROLS.md): no grip guards, the challenge marked changing.
     for (const Control& c : kControls) {
         Check("decisions: no guard by grip", std::wcscmp(c.label, L"Guard") != 0);
-        if (c.group == Group::Standoffs) Check("decisions: standoffs are changing", c.status == Status::Changing);
-        if (std::wcscmp(c.label, L"Start standoff") == 0) {
-            Check("decisions: the standoff starts with the thumb rest", c.part == Part::ThumbRest);
+        if (c.group == Group::Standoffs) Check("decisions: the challenge is changing", c.status == Status::Changing);
+        if (std::wcscmp(c.label, L"Start challenge") == 0) {
+            Check("decisions: the challenge starts with the thumb rest", c.part == Part::ThumbRest);
         }
     }
     // The five tabs.
@@ -411,9 +411,9 @@ void TestArt() {
     Check("art: wipe is the left trigger", LitOn(L"Wipe blade", 0) == kTrigger && LitOn(L"Wipe blade", 1) == 0);
     Check("art: heal is the right trigger", LitOn(L"Heal", 1) == kTrigger);
     Check("art: the triggers row lights both", LitOn(L"Triggers", 0) == kTrigger && LitOn(L"Triggers", 1) == kTrigger);
-    Check("art: the clap: grips and triggers, both",
-          LitOn(L"Motion guide", 0) == (kGrip | kTrigger) && LitOn(L"Motion guide", 1) == (kGrip | kTrigger));
-    Check("art: the standoff's thumb rest", LitOn(L"Start standoff", 0) == kRest);
+    Check("art: the guide opens by itself, B closes it (no clap lit)",
+          LitOn(L"Motion guide", 1) == kSecondary && LitOn(L"Motion guide", 0) == 0);
+    Check("art: the challenge's thumb rest", LitOn(L"Start challenge", 0) == kRest);
     Check("art: draw sword is the right grip", LitOn(L"Draw sword", 1) == kGrip && LitOn(L"Draw sword", 0) == 0);
     Check("art: two hands lights both grips", LitOn(L"Two hands", 0) == kGrip && LitOn(L"Two hands", 1) == kGrip);
     Check("art: either hand lights both", LitOn(L"Call horse", 0) == kRest && LitOn(L"Call horse", 1) == kRest);

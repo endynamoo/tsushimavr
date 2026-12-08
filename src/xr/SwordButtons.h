@@ -35,6 +35,8 @@ struct SwordState {
     bool draw = false;  // press LB, or `drawWith`
     DrawButton drawWith = DrawButton::LB;
     bool tanto = false;  // the tanto is out of its sheath (in the right hand)
+    // The tanto pinched beside the katana (DualWield.h, the pinch): the trigger holds it.
+    bool pinch = false;
 };
 
 // A blade in his hand: the katana drawn, held or on its way, or the tanto out.
@@ -53,6 +55,17 @@ inline bool KeepLeftTrigger(const SwordState& sword, input::GamepadState* pad) {
         return false;
     }
     pad->leftTrigger = 0.0f;
+    return true;
+}
+
+// The trigger that holds a pinched tanto beside the katana (DualWield.h, the pinch; bout 230)
+// is the pinch's, never the game's RT (the left one is kept with any blade in his hand
+// already). Returns whether a right trigger was taken off the pad.
+inline bool KeepPinchTrigger(const SwordState& sword, input::GamepadState* pad) {
+    if (!sword.known || !sword.pinch || pad->rightTrigger == 0.0f) {
+        return false;
+    }
+    pad->rightTrigger = 0.0f;
     return true;
 }
 

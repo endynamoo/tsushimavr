@@ -90,7 +90,7 @@ void TestReasons() {
     w::PullItem items[kCount];
     Scene(items);
     w::PullGate gate;
-    items[kKatana] = Loose("the katana", 230.0f, 5.0f);
+    items[kKatana] = Loose("the katana", 260.0f, 5.0f);  // over the 250 cm reach (bout 232)
     w::PullVerdict v = w::Choose(items, kCount, gate);
     Check("reason: out of reach", v.target < 0 && v.why[kKatana] == w::Why::OutOfReach);
     Check("reason: not loose", v.why[kTanto] == w::Why::NotLoose);
@@ -106,8 +106,8 @@ void TestReasons() {
     items[kKatana].distance = 15.0f;
     v = w::Choose(items, kCount, gate);
     Check("touch: aim not known, at the hand: taken", v.target == kKatana);
-    items[kKatana] = Loose("the katana", 150.0f, 10.0f);
-    gate.atBody = true;
+    items[kKatana] = Loose("the katana", 150.0f, 30.0f);
+    gate.bodyDistance = 5.0f;
     v = w::Choose(items, kCount, gate);
     Check("reason: at his body", v.why[kKatana] == w::Why::AtBody);
     gate = w::PullGate{};
@@ -133,10 +133,7 @@ void TestReasons() {
     items[kKatana].cooldown = 0.0f;
     items[kKatana].stuck = true;
     v = w::Choose(items, kCount, gate);
-    Check("stuck: pulled as before without the yank gate", v.target == kKatana);
-    gate.yank = true;
-    v = w::Choose(items, kCount, gate);
-    Check("reason: stuck, needs a yank", v.why[kKatana] == w::Why::Stuck);
+    Check("stuck: pulled as if lying", v.target == kKatana);
     gate = w::PullGate{};
     items[kKatana].stuck = false;
     items[kKatana].pull = false;
@@ -155,7 +152,7 @@ void TestReasons() {
     w::Describe(items, kCount, v, line, sizeof(line));
     const std::string s = line;
     Check("line: names the target", s.find("-> the katana (153 cm, 12 deg off)") == 0);
-    Check("line: the tanto's reason", s.find("the tanto: aim too wide (44 cm, 85 deg, over 60)") !=
+    Check("line: the tanto's reason", s.find("the tanto: aim too wide (44 cm, 85 deg, over 70)") !=
                                           std::string::npos);
     Check("line: the scabbard not loose", s.find("the katana's scabbard: not loose") != std::string::npos);
     w::PullItem none[kCount];
@@ -166,6 +163,110 @@ void TestReasons() {
     char tiny[8];
     w::Describe(items, kCount, v, tiny, sizeof(tiny));
     Check("line: never past its buffer", std::strlen(tiny) < sizeof(tiny));
+}
+
+// Bout 229: the tanto stuck 8.8 cm in the grass at his feet; aiming down at it put the right
+// hand by his hip, near the katana's hilt, and every press 59 to 135 cm away was refused (the
+// 30 cm zone at his body). The owner: a loose weapon can ALWAYS be force pulled, lying, stuck in
+// the ground or in a tree, every weapon. Bout 163 stays: a re-grip at the belt, not pointing at
+// the loose tanto, never pulls it.
+void TestAlwaysPullable() {
+    for (int kind : {kTanto, kKatana, kScabbard, kSheath}) {
+        const std::string name = kind == kTanto ? "the tanto" : kind == kKatana ? "the katana"
+                                 : kind == kScabbard ? "the scabbard" : "the sheath";
+        w::PullItem items[kCount];
+        Scene(items);
+        w::PullGate gate;
+        // Stuck at his feet, the hand by the hip 14 to 28 cm from the hilt, pointed at it.
+        items[kind] = Loose(name.c_str(), 110.0f, 26.0f, 40.0f);
+        items[kind].stuck = true;
+        for (float body : {14.0f, 20.0f, 28.0f}) {
+            gate.bodyDistance = body;
+            const w::PullVerdict v = w::Choose(items, kCount, gate);
+            Check(("bout 229: " + name + " stuck at his feet, the hand by the hip pointing: pulled")
+                      .c_str(),
+                  v.target == kind);
+        }
+        // The hand right on the hilt (6 cm) but pointing clearly at it: pulled.
+        items[kind].aim = Cos(12.0f);
+        gate.bodyDistance = 6.0f;
+        Check(("at the hilt, a clear point at " + name + ": pulled").c_str(),
+              w::Choose(items, kCount, gate).target == kind);
+        // Bout 163: the hand on the belt (6 cm), not pointing at it: a re-grip, no pull.
+        items[kind] = Loose(name.c_str(), 130.0f, 30.0f, 40.0f);
+        w::PullVerdict v = w::Choose(items, kCount, gate);
+        Check(("bout 163: " + name + ", the hand on the belt not pointing: no pull").c_str(),
+              v.target < 0 && v.why[kind] == w::Why::AtBody);
+        items[kind].aim = Cos(80.0f);
+        v = w::Choose(items, kCount, gate);
+        Check(("bout 163: " + name + ", the hand on the belt pointing away: no pull").c_str(),
+              v.target < 0);
+        // Its aim not known at the belt: no pull.
+        items[kind].aim = -2.0f;
+        Check(("at the belt, the aim not known: no pull of " + name).c_str(),
+              w::Choose(items, kCount, gate).target < 0);
+        // Stuck in a tree (beside him, at chest height): pulled as a lying one, the hand free.
+        items[kind] = Loose(name.c_str(), 150.0f, 15.0f, 40.0f);
+        items[kind].stuck = true;
+        gate.bodyDistance = -1.0f;
+        Check(("stuck in a tree: " + name + " pulled").c_str(),
+              w::Choose(items, kCount, gate).target == kind);
+        items[kind].stuck = false;
+        Check(("lying: " + name + " pulled the same").c_str(),
+              w::Choose(items, kCount, gate).target == kind);
+        // Within the near reach the body never refuses.
+        items[kind] = Loose(name.c_str(), 42.0f, 50.0f, 40.0f);
+        items[kind].stuck = true;
+        gate.bodyDistance = 4.0f;
+        Check(("within 45 cm at the belt: " + name + " taken").c_str(),
+              w::Choose(items, kCount, gate).target == kind);
+    }
+    // The line says a stuck target is pulled out, and why a re-grip is refused.
+    w::PullItem items[kCount];
+    Scene(items);
+    items[kTanto] = Loose("the tanto", 110.0f, 26.0f, 40.0f);
+    items[kTanto].stuck = true;
+    w::PullGate gate;
+    gate.bodyDistance = 20.0f;
+    w::PullVerdict v = w::Choose(items, kCount, gate);
+    char line[512];
+    w::Describe(items, kCount, v, line, sizeof(line), gate.bodyDistance);
+    Check("line: stuck, pulled out", std::string(line).find("-> the tanto (110 cm, 26 deg off, stuck: "
+                                                             "pulled out)") == 0);
+    items[kTanto].aim = Cos(30.0f);
+    gate.bodyDistance = 5.0f;
+    v = w::Choose(items, kCount, gate);
+    w::Describe(items, kCount, v, line, sizeof(line), gate.bodyDistance);
+    Check("line: the re-grip's reason and the body distance",
+          std::string(line).find("the tanto: the hand is at his body (110 cm, 30 deg; the hand 5 cm "
+                                 "from a handle on his body)") != std::string::npos);
+    // AtBodyRegrip itself.
+    Check("regrip: none at his body", !w::AtBodyRegrip(-1.0f, 90.0f));
+    Check("regrip: beyond 12 cm never", !w::AtBodyRegrip(12.5f, 90.0f));
+    Check("regrip: within 12 cm not pointing", w::AtBodyRegrip(12.0f, 25.0f));
+    Check("regrip: within 12 cm pointing", !w::AtBodyRegrip(3.0f, 20.0f));
+    Check("regrip: within 12 cm, aim not known", w::AtBodyRegrip(3.0f, NAN));
+}
+
+// The snap and the catch (the owner, 2026-12-07: "a little quicker when you hit the grab
+// button ... it waits a little bit to actually start grabbing it"). Bout 229's tosses: the
+// katana 11 cm from the left wrist 150 ms before the take, which came at 5 cm.
+void TestSnapAndCatch() {
+    Check("snap: at the hand 50 ms", std::fabs(w::SnapSeconds(0.0f) - 0.05f) < 1e-6f);
+    Check("snap: at 45 cm 80 ms", std::fabs(w::SnapSeconds(45.0f) - 0.08f) < 1e-6f);
+    Check("snap: never past 80 ms", w::SnapSeconds(300.0f) == w::kSnapMost &&
+                                        w::SnapSeconds(NAN) == w::kSnapMost);
+    Check("snap: never under 50 ms", w::SnapSeconds(-10.0f) == w::kSnapLeast);
+    Check("snap: nearer is sooner", w::SnapSeconds(10.0f) < w::SnapSeconds(30.0f));
+    // A press with the toss within the catch reach (25 cm) is the catch's.
+    Check("catch: 11 cm from a free hand: the press catches", w::CatchTakesPress(true, 11.0f, 25.0f, false));
+    Check("catch: 24 cm: the press catches", w::CatchTakesPress(true, 24.0f, 25.0f, false));
+    Check("catch: 29 cm, coming: the press catches", w::CatchTakesPress(true, 29.0f, 25.0f, false));
+    Check("catch: 40 cm: not yet", !w::CatchTakesPress(true, 40.0f, 25.0f, false));
+    Check("catch: lying, not in the air: not a catch", !w::CatchTakesPress(false, 10.0f, 25.0f, false));
+    Check("catch: the hand holds something: not", !w::CatchTakesPress(true, 10.0f, 25.0f, true));
+    Check("catch: not measured: not", !w::CatchTakesPress(true, NAN, 25.0f, false) &&
+                                          !w::CatchTakesPress(true, -1.0f, 25.0f, false));
 }
 
 void TestTouch() {
@@ -270,6 +371,8 @@ void TestMeasure() {
 int main() {
     TestAimBeatsOrder();
     TestReasons();
+    TestAlwaysPullable();
+    TestSnapAndCatch();
     TestTouch();
     TestBoth();
     TestMirror();

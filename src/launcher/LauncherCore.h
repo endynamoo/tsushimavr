@@ -128,6 +128,16 @@ inline const std::vector<Choice>& WeaponPhysicsChoices() {
     return all;
 }
 
+// Getting on the horse by walking or jumping to it (AutoMount.h, the owner 2026-12-08).
+inline const std::vector<Choice>& AutoMountChoices() {
+    static const std::vector<Choice> all = {
+        {L"On", nullptr},
+        {L"Probe (logs only)", "probe\n"},
+        {L"Off", "off\n"},
+    };
+    return all;
+}
+
 inline const std::vector<Choice>& HapticsChoices() {
     static const std::vector<Choice> all = {
         {L"On", nullptr},
@@ -179,6 +189,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"record_states.txt", DebugGroup::Combat, L"Jin and his last foe 20 times a second to state_snaps.bin; block points and moves in the log"},
         {L"gadget_probe.txt", DebugGroup::Combat, L"Jin's quick-fire tool, his ammo counts, and every ammo launched near him"},
         {L"death_probe.txt", DebugGroup::Combat, L"Enemies dying near Jin: the killing hit, life states, pose jobs and key joints (death_trace.csv), the dropped weapon's fall"},
+        {L"enemy_weapons.txt", DebugGroup::Combat, L"Dead enemies' weapons: type, box, place, the game's grip, drop group, how long they lie; with pull, what the force pull would take; with take, grip or force pull a dead swordsman's sword to fight with it"},
         {L"standoff_probe.txt", DebugGroup::Combat, L"Standoff states, and Y and D-pad up as they go up (read when the game starts)"},
         // Enemy AI and directors
         {L"wave_trace.txt", DebugGroup::Enemies, L"The enemy directors' waves twice a second: each member's role and order (attack, wait, shoot)"},
@@ -259,6 +270,8 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"bow_nock.txt",  // the nock at the string (BowNock.h); on without it
         L"grab_prefer.txt",  // the grabs' weights: nearness, the palm's way (GrabChoice.h)
         L"grab_system.txt",  // the grab system's selection and weights (Grab.h); its shadow runs without it
+        L"hand_interact.txt",  // the game's interacts by hand: grab loot, push doors, pray (HandInteract.h); probe logs them
+        L"auto_traverse.txt",  // walking into a squeeze-through (or a crawl) takes it, on without it; off, probe (logs only), setstate, hide (AutoTraverse.h)
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
         L"dual_wield.txt",  // either blade in either hand, either way, on without it (DualWield.h)
         L"no_throw_release.txt",  // the old release speed (40 ms filters) and catch glides (ThrowRelease.h)
@@ -269,10 +282,16 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"no_weapon_collide.txt",  // held weapons pass through each other; only the first stops at Jin and the world (WeaponCollide.h)
         L"weapon_finder.txt",  // the dropped-weapon finder: markers and the highlight, on without it; off, size, reach_only, dim (WeaponFinder.h)
         L"hand_to_hand.txt",  // the bare hands: fists punch, forearms block and parry; off without it (Unarmed.h)
+        L"parry_kick.txt",    // a perfect arm parry, then a swing, kicks him; `probe` logs only (ParryKick.h)
+        L"hand_signs.txt",  // the seal stance and its spells (HandSigns.h): spell <id> [as <effect>] <signs>, step; off without it
+        L"ghost_host.txt",  // the Ghost Host spell (GhostHost.h): off, dry (P2), resolve probe (P3), visible, visible probe, attack <key>
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
         L"dismember.txt",  // killing cuts take a head or limb off, on without it (Dismember.h)
         L"death_anims.txt",  // killing hits with the blade's real speed and tag, on without it (DeathProbe.h)
+        L"ragdoll.txt",  // the ragdoll on enemies' deaths: probe (logs) or on (writes); off without it (RagdollGame.h)
         L"blood.txt",  // more blood (x2.5), on without it (Blood.h)
+        L"no_glints.txt",  // the red and blue glints refused at the source, on without it; off shows them (NoGlints.h)
+        L"attack_tell.txt",  // a buzz for an attack at Jin (two: red, one: blue), on without it; off, red/blue <effect> (NoGlints.h)
         L"gash.txt",  // blood spots along a blade's cut, on without it (Gash.h)
         L"headwear.txt",  // parts of his head out of the view only, by hand (Headwear.h)
         L"camera_reset.txt", L"camera_target.txt", L"camera_yaw.txt",
@@ -291,6 +310,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"no_thatch_hide.txt", L"pair_react.txt", L"parry_swing.txt", L"parry_timing.txt",
         L"pole_parry.txt",  // a pole's thrust parried: across its line, a flick (PoleParry.h)
         L"dodge_counter.txt",  // after a perfect dodge, a swing asks the dash strike (DodgeCounter.h)
+        L"tanto_impale.txt",  // after a tanto perfect parry, a swing asks the dive; probe: log only (TantoImpale.h)
         L"pose_latency.txt", L"pose_test.txt", L"proj_slice1.txt", L"proj_test.txt",
         L"proxy_arms_rest.txt", L"proxy_body.txt", L"proxy_render.txt", L"react_browse.txt",
         L"bow_bend.txt", L"calibrate_now.txt", L"calibrated_this_start.txt", L"handover_early.txt", L"handover_late.txt", L"rein_bisect.txt",
@@ -311,7 +331,8 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"main_menu.txt",  // the title menu cut down: Start, Load, Quit, Options small (docs/MAIN-MENU.md)
         L"auto_continue.txt",  // the title's Continue confirmed once a launch: straight to Jin (MAIN-MENU.md)
         // The seamless boot: black from the calibration to Jin, then a fade (off with no file in S1;
-        // "off", fade, settle, limit, delay; captures/SEAMLESS-BOOT-RESEARCH-2026-12-07.md).
+        // "off", fade, settle, limit, delay, early, start; captures/SEAMLESS-BOOT-RESEARCH-2026-12-07.md
+        // and captures/SEAMLESS-FAST-2026-12-08.md).
         L"seamless_boot.txt",
         // Straight to the title menu, the boot movie (Sony, PlayStation Studios, Sucker Punch,
         // Nixxes) never made: on with no file, "off" in it plays it (docs/MAIN-MENU.md).
@@ -333,10 +354,15 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The Big Crunch's occupation (Occupation.h, docs/CRUNCH-OCCUPATION-RESEARCH.md): the
         // read-only dump, and the whole map put under Mongol control on each load.
         L"occupation_dump.txt", L"crunch_occupy.txt",
+        // The fortress loop's first slice (Fortress.h, docs/FORTRESS.md): the fortresses near
+        // Jin and their garrisons logged (probe, or an empty file), and the counter-attack on a
+        // fortress just liberated (counter).
+        L"fortress.txt",
         // The title's background in the Legends red in the headset: legends with no file,
         // "game" in it keeps the katana in the grass (docs/MAIN-MENU.md).
         L"title_background.txt",
         L"boot_menu.txt",  // retired 2026-12-07: ignored (the mod logs it), no pause menu after the load
+        L"standoffs.txt",  // retired 2026-12-08: ignored (the mod logs it); challenge.txt replaced it
         // Legends' real menu scene behind the title (off with no file): probe logs the warps,
         // legends warps the title to the island with Legends' menu mission, mission adds that
         // mission to the title's world (docs/MAIN-MENU.md).
@@ -352,6 +378,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"mushin_sound.txt",  // the focus's game sounds: event, RTPC and state IDs (docs/GAME-SOUND.md)
         L"mushin_wind.txt",  // the focus's gust of the game's wind and the breath; on without it (MushinWind.h)
         L"mushin_layers.txt",  // what keeps real time in the focus: "<layer> slow|real" lines (MushinLayers.h)
+        L"sunshine.txt",  // the Eternal Sunshine switch: the world's clock held in daytime, Clear weather (Sunshine.h)
         L"sound_block.txt",  // the game's events the mod mutes: the attack warnings (docs/GAME-SOUND.md)
         L"skip_candidate.txt",  // hold A opens the pause menu for the game's own skip (CUTSCENE-SKIP.md)
         L"floating_screen.txt",  // the floating UI's screen: its numbers (docs/FLOATING-UI.md)
@@ -431,10 +458,10 @@ inline const std::vector<Setting>& Settings() {
         // The owner (2026-12-06): the quiver where the grip takes arrows, its arrows the count.
         // On by default (every gameplay feature ships on); not headset-tested yet.
         {Tab::Combat, L"quiver_mesh.txt", Kind::On, L"Jin's quiver sits where the right grip takes arrows, and shows as many arrows as he has (none left: none taken)", 0, {}, {}, {}, Rule::None, false, true},
-        // On by default (the owner's rule of 2026-12-03: every gameplay feature ships on); not
-        // headset-tested yet (docs/STANDOFF-STATUS.md).
-        {Tab::Combat, L"standoffs.txt", Kind::On, L"Standoffs in VR: hold the scabbard with the thumb on the thumb rest to start one, a real draw-cut strikes, then swing through the chain", 0, {}, {}, {}, Rule::None, false, true,
-         "any"},  // the game decides: the mod's roster misses unaware enemies (bout 149)
+        // The challenge (docs/CHALLENGE.md), which replaced the scripted standoff (standoffs.txt,
+        // retired 2026-12-08, owner bout 232). On by default (the owner's rule of 2026-12-03:
+        // every gameplay feature ships on); not headset-tested yet.
+        {Tab::Combat, L"challenge.txt", Kind::On, L"Challenge: thumb on the thumb rest with the scabbard held sends the enemies in front at Jin; then any draw or pull is an Iai Flash, each cut that lands slows time, and the cuts chain", 0, {}, {}, {}, Rule::None, false, true},
         // Mushin, Jin's first ability (the owner, 2026-12-04; docs/MUSHIN.md). On by default
         // (every gameplay feature ships on); not headset-tested yet.
         {Tab::Combat, L"mushin.txt", Kind::On, L"Mushin: hand on the scabbard, push the hilt up with the left stick: a few seconds of focus, the world slowed", 0, {}, {}, {}, Rule::None, false, true},
@@ -475,9 +502,11 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Hands, L"haptics.txt", Kind::Choice, L"Combat haptics: feel contact and impacts (the blade turning, blocks by how good the guard was, hits, damage)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &HapticsChoices()},
         // The owner (2026-12-04): the guide in the headset too, the start of the VR menu
         // (docs/VR-MENU.md). On by default; not headset-tested yet.
-        {Tab::Hands, L"no_vr_menu.txt", Kind::Off, L"Motion controls guide in game: a prayer clap (both grips and triggers, hands together at your chest) opens it", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Hands, L"no_vr_menu.txt", Kind::Off, L"Motion controls guide in game: it opens by itself once, after the prologue (the prayer clap is now the seal stance's)", 0, {}, {}, {}, Rule::None, false, false},
         // The owner (2026-12-04, after the menu's test): a prayer animation while it is open
-        // (game/PrayerPose.h). On by default; not headset-tested yet.
+        // (game/PrayerPose.h). On by default; not headset-tested yet. Since the hand signs
+        // (2026-12-07) it only came with a clap's opening, so it no longer shows; kept for a
+        // sign's opening later.
         {Tab::Hands, L"no_prayer_pose.txt", Kind::Off, L"While the motion controls guide is open, Jin's hands are held together in prayer", 0, {}, {}, {}, Rule::None, false, false},
         // Body
         {Tab::Body, L"no_jin_arms.txt", Kind::Off, L"Jin's arms follow yours", 0, {}, {}, {}, Rule::None, false, false},
@@ -512,6 +541,9 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Movement, L"reins.txt", Kind::On, L"Hold the reins with your hands on the horse", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet.
         {Tab::Movement, L"no_rein_mount.txt", Kind::Off, L"Grab the reins to get on the horse; Y gets off", 0, {}, {}, {}, Rule::None, false, false},
+        // The owner (2026-12-08): in range of his horse he just gets on, by walking or jumping
+        // to it; hard right after getting off. On by default; not headset-tested yet.
+        {Tab::Movement, L"auto_mount.txt", Kind::Choice, L"Get on the horse by walking or jumping to it (right after getting off it takes a few seconds)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &AutoMountChoices()},
         {Tab::Movement, L"horse_sword.txt", Kind::On, L"Draw the katana by hand in the saddle", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"dismount_draw.txt", Kind::On, L"Draw the katana by hand in the air (jumping off the horse)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"no_climb_release.txt", Kind::Off, L"The game has his arms while climbing", 0, {}, {}, {}, Rule::None, false, false},
@@ -543,7 +575,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"foliage.txt", Kind::Choice, L"Grass and flower distances in the headset", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FoliageChoices()},
         // On in the tested settings (docs/STEADY-RENDER.md); not headset-tested yet. Its text:
         // the shadow and grass caps in big story battles. no_steady_render.txt turns it off.
-        {Tab::Picture, L"steady_render.txt", Kind::On, L"Steady performance: gameplay graphics in Jin's eyes during cutscenes", 0, {}, {}, {}, Rule::None, false, true, "1 2\n"},
+        {Tab::Picture, L"steady_render.txt", Kind::On, L"Steady performance: gameplay graphics in Jin's eyes during cutscenes", 0, {}, {}, {}, Rule::None, false, true, "1 3\n"},
     };
     for (const DebugSwitch& d : DebugSwitches()) {
         list.push_back({Tab::Debug, d.file, Kind::On, d.what, 0, {}, {}, {}, Rule::None, false, false});

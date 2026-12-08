@@ -2098,7 +2098,7 @@ void BuildControlsPage(HWND page) {
     ShowWindow(g_gotIt, SW_HIDE);
     ShowWindow(g_dontShow, SW_HIDE);
     Text(page, L"L is the left controller, R the right. Grip is the side button.", 32, 60, 580, 20, nullptr, color::kDim);
-    Text(page, L"In game: prayer clap (both grips and triggers, hands together at your chest) opens this guide.", 32,
+    Text(page, L"In game: this guide opens by itself once, after the prologue; it is always here.", 32,
          78, 580, 20, nullptr, color::kDim);
     for (int i = 0; i < kContextCount; ++i) {
         g_contextTabs.push_back(Button(page, controls::ContextName(static_cast<controls::Context>(i)), 32 + i * 128,

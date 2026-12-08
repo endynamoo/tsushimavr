@@ -72,10 +72,11 @@ flip, the left hand's draw, the toss, the reverse defence) has not been seen yet
     fist (`LeftSlideOnHilt`), and the blade comes out in the way the hand took it: reverse
     unless the thumb clearly points to the guard.
   - **By the pass.** Draw it with the right hand, put the left hand on the hilt too (the two-hand
-    grip), and let go with the right: it stays in the left hand. The same with any held blade:
-    the other hand's grip within 12 cm (`pass`) of its handle takes it over at once, the hand
-    that held it lets go (`dualwield::PassTo`). The grip is decided by how the new hand takes
-    it.
+    grip), and let go with the right: it stays in the left hand. The same with any held blade,
+    either hand first: the second hand on its handle is a fake grip (docs/WEAPON-SYSTEM.md, grip
+    roles), and when the first hand lets go it holds the blade. A press alone never takes a
+    held blade over any more (bout 229: `dualwield::PassTo` was the original two-hand bug). The
+    grip is decided by how the new hand lies along it.
   - **By the toss** (below).
   So the katana can be in the left hand and the tanto drawn by the right, or the tanto drawn by
   the left and the katana by the right.
@@ -139,6 +140,24 @@ as before. `notoss` turns catching off.
   assassination: `finisher: swing N of the second hand's blade would kill ...: its own hit`): a
   game move has Jin's body and both blades. Its swings are numbered from 1,000,000 up, so they
   are never taken for the first track's.
+
+### Two blades in one hand: the pinch
+
+The owner, bout 230 (one right press drew the katana and force pulled the tanto into the same
+hand): a feature, made deliberate (DualWield.h, the pinch;
+captures/TWO-BLADES-ONE-HAND-RESEARCH-2026-12-08.md).
+
+- One press takes one blade: a press that took the katana into a hand takes nothing else into
+  that hand ("tanto: NOT taken: the same right press took the katana").
+- With the katana in a hand and its grip down, that hand's TRIGGER takes the tanto into the
+  same fist: from its sheath (its handle within tanto.txt `reach`; snatched straight out), or
+  from the ground or the air (within 45 cm, or pointed at up to 2 m). "tanto: PINCHED".
+- It lies beside the katana's handle, under the fingers, in the OTHER grip from the katana's
+  (one blade up, one down). The katana stays the first blade; the tanto is the second (its own
+  swings, cuts and guard).
+- Let the trigger go: the tanto falls (or is thrown). Let the grip go: both go. The other
+  hand's grip at its handle takes it over. RT is kept from the game while it is pinched.
+- `nopinch` in dual_wield.txt: no pinch.
 
 ### What renders where
 

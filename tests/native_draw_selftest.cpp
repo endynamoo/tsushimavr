@@ -3309,6 +3309,20 @@ void TestLeftTrigger() {
         Check("lt: nothing to keep when it is up", !KeepLeftTrigger(held, &pad));
     }
     {
+        // The pinch (DualWield.h, bout 230): RT holds the tanto beside the katana, never the game's.
+        using tsv::xr::KeepPinchTrigger;
+        SwordState pinched = held;
+        pinched.pinch = true;
+        Pad pad;
+        pad.rightTrigger = 0.8f;
+        Check("rt: kept while the tanto is pinched", KeepPinchTrigger(pinched, &pad) && pad.rightTrigger == 0.0f);
+        pad.rightTrigger = 0.8f;
+        Check("rt: left alone otherwise", !KeepPinchTrigger(held, &pad) && pad.rightTrigger == 0.8f);
+        SwordState lost = pinched;
+        lost.known = false;
+        Check("rt: left alone when not known", !KeepPinchTrigger(lost, &pad) && pad.rightTrigger == 0.8f);
+    }
+    {
         PadSources sources;
         Pad pad;
         pad.leftTrigger = 0.8f;

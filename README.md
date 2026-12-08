@@ -4,7 +4,9 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.433** · Total working hours: **109** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.436** · Total working hours: **112** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+
+*The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
 A **VR-first total conversion built on Ghost of Tsushima: Director's Cut** (PC). You play in
 first person in a headset. Jin's body follows yours, and you fight with your own hands: draw,
@@ -22,6 +24,13 @@ forearms, shoot the bow and throw gadgets.
 > **This project goes in a different direction: it's a total conversion.** We're building a fan-made **"1.5" expansion** on top of Ghost of Tsushima. We take content from the **Legends** mode (its enemies, classes and gear) and use it to build a **new single-player experience**, with new VR gesture attacks made for your hands. GoTVR and Tsushima VR play differently. They're two separate mods for two different experiences.
 >
 > **To avoid confusion, this project will get a new name for its stable release.**
+
+> **⚠️ v0.1.436 is a testing build: the newest features are experimental.** A day of headset testing went into it,
+> and much of it is brand new. If something messes with your game, switch that feature off in the launcher's settings.
+> **One more update is coming today.**
+>
+> **A black screen after calibration is normal for now.** The seamless boot loads straight into your save with no title
+> screen, and that can take a few seconds. Don't worry: it's normal, and a fix is on the way.
 
 ## 📣 Pre-beta this Friday, beta next Friday
 
@@ -68,28 +77,33 @@ version you're on is shown under the launcher's name.
    launcher's report, the mission's name and what happened. Most new features have an off switch in the launcher if
    something feels wrong.
 
-## Where it stands (2026-12-07)
+## Where it stands (2026-12-08)
 
-**Confirmed in the headset this week:**
+**Confirmed in the headset:**
 
 - **Fundamental combat is complete.** Enemies block, sidestep and parry you, and defend after real hits. Damage
   follows how hard and where you swing.
 - **Weapon physics is complete.** Thrown and dropped weapons bounce off stone, thud into dirt, stick in trees and
   roll down slopes. A throw carries your hand's force and spin.
 - **Dual-wielding:** the katana and the tanto collide with each other, with a clash, sparks and a buzz.
-- **The katana** sheathes while held, without squeezing the grip, and the L3 hilt slide-up works.
-- **Parry** with one hand or two, **defence**, **crouch** with no slide, and the **kunai**.
+- **Two-handing the katana** in a reverse grip, the first hand driving and the second holding on.
+- **The seamless boot:** calibration, then straight into Jin, with no title screen.
+- **Getting on your horse:** walk or jump into the saddle, no button.
+- **Eternal Sunshine:** a switch that keeps the world at clear noon.
+- **The perfect dodge** with the katana, then a cut: the counter strike.
+- **Parry**, **defence**, **crouch**, the **kunai**, and the katana's sheathe and L3 hilt slide-up.
 
-**New and waiting for a headset test:** the new weapon system (one set of rules for grips, force pull,
-two-handing, tosses and collision), hand-to-hand combat, dismemberment, the dropped-weapon finder, the seamless
-boot, VR-aligned grass and flowers, Legends Oni in normal fights, and reworked spear parries, standoffs, Iai Flash and
-Chi-Homura. Details in [the changelog](CHANGELOG.md).
-
-**Fixed in the next build** (from today's tests): force pull now always works, even on a weapon stuck in the ground
-or a tree. Two-handing goes by grip order: the first hand drives the weapon and the second only holds on. Tosses are
-caught faster. Legends Oni can be killed. The katana gets bloody, and head cuts gash. Punches do damage and stagger.
-Standoffs no longer start against an enemy 20 m away. Flower fields stop popping in big fights. The seamless boot
-stays black through long loads.
+**New and experimental in this build** (details in [the changelog](CHANGELOG.md)):
+- **The challenge replaces standoffs:** a thumb on the thumb rest with the scabbard held calls the enemies in front;
+  any draw or pull is an Iai Flash, and each cut that lands slows time so you can chain the next.
+- **Free reins** that you grab anywhere, and new riding by the reins: push to go, pull to stop, move to turn, whip to
+  speed up a step at a time.
+- **Mushin moves at normal speed** in the slowed world, and the scripted standoff is gone.
+- **One force pull for every weapon**, aimed where your controller points (palm up or down), with either hand.
+- **The tanto and its sheath** held and pulled apart like the katana; interlocking fingers on the tanto; two blades in
+  one hand with a trigger pinch; the left hand as the main hand.
+- **No red or blue glints**, with a buzz before an attack instead; **hand-to-hand** hits animals too; blood on every
+  katana hit; Legends Oni rules for enemies; auto squeeze-through gaps; the tanto's perfect-parry impale.
 
 ## Features
 
@@ -173,7 +187,9 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   being picked.
 - 🧪 **Kage-Kubi** (`kage_kubi.txt`): with the tanto in hand, click the right stick to blink to the nearest enemy in
   front, kill him and drop smoke for a chain of assassinations
-- ✅ **Standoffs** started by hand: a thumb on the thumb rest with the hilt held. Rest your right hand on the hilt,
+- 🧪 **The challenge** (it replaces the standoffs): the left grip on the scabbard and the left thumb on the thumb rest
+  call the enemies in front. Any draw or pull is an Iai Flash, and a cut that lands slows time to chain the next.
+- ~~Standoffs~~ (retired, replaced by the challenge). Before: a thumb on the thumb rest with the hilt held. Rest your right hand on the hilt,
   and draw fast at the buzz when he moves.
 
 ### Enemies
@@ -222,9 +238,10 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 If you hit something that isn't listed here, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
 
 - **The intro mission** gets stuck in VR: play it flat.
-- **Fixed in the next build, not released yet:** a weapon stuck in dirt can refuse the force pull; the second hand on
-  a two-handed weapon can steer or take it over; Legends Oni barely take damage; the katana shows no extra blood;
-  punches do almost no damage; a standoff can start against a far-away enemy; flower fields can pop in big fights.
+- **Hands and dropped weapons can pass through rocks in this build.** The world's collision rays stopped being cast
+  in the newest builds; the cause is being tracked down for the next update.
+- **The seamless boot** can hold a black screen for a few seconds after calibration (see the note at the top).
+- **The dive strike after a perfect dodge** is refused by the game for now; a counter plays instead.
 - **Animation locks and crashes** can still happen on enemy moves we haven't found yet.
 - **Cutscenes:** the game moves its actors for each shot, so the view can jump between cuts. The skip fast-forwards;
   it isn't the game's own skip.
@@ -268,7 +285,7 @@ If you can see Jin's head or helmet in the headset, something is wrong: please r
 | Right grip | Hold to draw and keep hold of a weapon. Let go to drop, throw or put it away. Pointed at a dropped weapon, pulls it to your hand. Otherwise RB |
 | Left grip | Hold the scabbard, or pull a weapon to your hand. Otherwise LB |
 | Empty hands | The grip alone points the index finger and raises the thumb; grip and trigger make a fist |
-| A thumb on the thumb rest, the hilt held | Start a standoff |
+| The left grip on the scabbard, the left thumb on the thumb rest | Start a challenge: the enemies in front come at you |
 | Both grips and triggers, hands together at your chest | Open the controls guide in VR |
 | Hold A for 2 s in a cutscene | Fast-forward it (B stops) |
 | RT near your horse | Mount |

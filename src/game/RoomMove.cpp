@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 
@@ -11,11 +12,14 @@
 
 #include "common/Log.h"
 #include "game/CombatPace.h"
+#include "game/GhostHost.h"
+#include "game/Launch.h"
 #include "game/MushinGame.h"
 #include "game/MushinLayers.h"
+#include "game/MushinLocoGame.h"
 #include "game/MoveSolveGame.h"
 #include "game/RoomFollow.h"
-#include "game/StandoffDash.h"
+#include "game/OwnDash.h"
 
 namespace tsv::roommove {
 namespace {
@@ -40,11 +44,14 @@ std::atomic<bool> g_paceOn{false};
 std::atomic<bool> g_gameFight{false};
 std::atomic<ULONGLONG> g_gameFightTick{0};
 std::atomic<float> g_stick{0.0f};
+// His own speed (the game's step over dt, cm/s), eased over about 0.1 s (JinSpeed).
+std::atomic<float> g_speed{-1.0f};
+std::atomic<ULONGLONG> g_speedTick{0};
 std::atomic<ULONGLONG> g_stickTick{0};
 std::atomic<bool> g_free{false};
 std::atomic<bool> g_onFoot{false};  // not riding or climbing (Mushin's travel, SetOnFoot)
 std::atomic<uintptr_t> g_foe{0};          // in a finisher, the enemy
-std::atomic<uintptr_t> g_dash{0};         // the standoff's dash chain: Jin to him, fast
+std::atomic<uintptr_t> g_dash{0};         // the mod's own dash (Mushin's, Kage-Kubi's): Jin to him, fast
 std::atomic<ULONGLONG> g_foeSeenTick{0};  // the enemy goes through this hook too
 std::atomic<float> g_foeAdd[2] = {};      // his share of the pull, for his next turn
 std::atomic<uintptr_t> g_fighter{0};      // the last enemy who attacked or was hit
@@ -274,10 +281,176 @@ void DashHeight(uintptr_t object, const float now[2], const float next[2],
     }
 }
 
+// The charged punch's launches (Launch.h, hand-to-hand H3): each person's push, made in his own
+// move commit as the finisher pull's (OnFoe). Under g_launchLock; g_launching is how many, so
+// the hook, which runs for every object, looks at nothing while there are none.
+std::mutex g_launchLock;
+launch::Table g_launches;
+struct LaunchNote {
+    char what[64] = {};
+    bool killed = false;
+    ULONGLONG begun = 0;
+    ULONGLONG seen = 0;     // his last move commit
+    ULONGLONG rayAt = 0;    // the last wall ray asked
+    LONGLONG last = 0;      // QPC of his last move commit
+    float z = 0.0f;         // his height, last
+    float sampled = -1.0f;  // the flight's time of the last "launch:" sample
+    float wallSaid = launch::kNoWall;
+};
+LaunchNote g_launchNotes[launch::kMost];
+std::atomic<int> g_launching{0};
+constexpr float kLaunchSampleS = 0.1f;  // a "launch:" line this often (P3's travel, thinned)
+constexpr ULONGLONG kLaunchLostMs = 1000;
+
+int SlotOf(const launch::Flight* f) { return static_cast<int>(f - &g_launches.At(0)); }
+
+// The end of a flight: its line (charge punch: ...), into `line`.
+void LaunchDone(const launch::Flight& f, const LaunchNote& n, const char* why, char* line,
+                size_t size) {
+    char wall[64] = "";
+    if (f.walled) {
+        std::snprintf(wall, sizeof(wall), ", stopped %.1f m short of a wall",
+                      launch::kStandOff / 100.0f);
+    }
+    std::snprintf(line, size,
+                  "charge punch: %llX %s %s, travelled %.1f m (%.1f m along the way; the push "
+                  "%.1f of %.1f m in %.2f s%s; the game's own %.1f m; the fastest %.0f cm/s; "
+                  "followed %.2f s%s)",
+                  static_cast<unsigned long long>(f.who), n.what, n.killed ? "killed" : "launched",
+                  f.travelled / 100.0f, f.along / 100.0f, f.pushed / 100.0f, f.distance / 100.0f,
+                  f.elapsed, wall, f.game / 100.0f, f.peak, f.time, why);
+}
+
+void FinishLaunch(uint64_t who) {
+    g_launches.Remove(who);
+    g_launching.store(g_launches.Count(), std::memory_order_relaxed);
+}
+
+// A launched person's move commit: the push's step onto his next position. True if he is one.
+bool OnLaunched(SafetyHookContext& ctx) {
+    static LARGE_INTEGER frequency{};
+    if (frequency.QuadPart == 0) {
+        QueryPerformanceFrequency(&frequency);
+    }
+    LARGE_INTEGER time{};
+    QueryPerformanceCounter(&time);
+    char sample[256] = "", done[512] = "";
+    {
+        std::lock_guard guard(g_launchLock);
+        launch::Flight* f = g_launches.Find(ctx.rbx);
+        if (!f) {
+            return false;
+        }
+        LaunchNote& n = g_launchNotes[SlotOf(f)];
+        float now[2], next[2], add[2] = {};
+        std::memcpy(now, reinterpret_cast<const void*>(ctx.rbx + kCurrent), sizeof(now));
+        std::memcpy(next, reinterpret_cast<const void*>(ctx.rbx + kNext), sizeof(next));
+        const float dt = n.last ? static_cast<float>(static_cast<double>(time.QuadPart - n.last) /
+                                                     static_cast<double>(frequency.QuadPart))
+                                : 0.0f;
+        n.last = time.QuadPart;
+        n.seen = GetTickCount64();
+        const bool pushing = f->pushing;
+        launch::Step(*f, now, next, dt, add);
+        if (add[0] != 0.0f || add[1] != 0.0f) {
+            next[0] += add[0];
+            next[1] += add[1];
+            std::memcpy(reinterpret_cast<void*>(ctx.rbx + kNext), next, sizeof(next));
+        }
+        float z = 0.0f;
+        std::memcpy(&z, reinterpret_cast<const void*>(ctx.rbx + kNextZ), sizeof(z));
+        if (std::isfinite(z)) {
+            n.z = z;
+        }
+        if (f->time - n.sampled >= kLaunchSampleS || (pushing && !f->pushing)) {
+            n.sampled = f->time;
+            std::snprintf(sample, sizeof(sample),
+                          "launch: %llX %.2f s: %.0f cm along (the push %.0f, the game's %.0f), "
+                          "%.0f cm from the start, height %.0f%s",
+                          static_cast<unsigned long long>(f->who), f->time, f->along, f->pushed,
+                          f->game, f->travelled, n.z,
+                          pushing && !f->pushing ? (f->walled ? ": the push stops at a wall"
+                                                              : ": the push is done")
+                                                 : "");
+        }
+        if (launch::Over(*f)) {
+            LaunchDone(*f, n, "", done, sizeof(done));
+            FinishLaunch(f->who);
+        }
+    }
+    if (*sample) {
+        Log("%s", sample);
+    }
+    if (*done) {
+        Log("%s", done);
+    }
+    return true;
+}
+
+// Ghost Host's clones (Lead): each one's anchor, renewed by the camera update.
+struct Led {
+    uintptr_t who = 0;
+    float to[2] = {};
+    ULONGLONG asked = 0;  // the last Lead
+    LONGLONG last = 0;    // QPC of his last move commit
+};
+std::mutex g_ledLock;
+Led g_led[kMostLed];
+std::atomic<int> g_leading{0};
+constexpr ULONGLONG kLedStaleMs = 500;
+
+int CountLed() {
+    int n = 0;
+    for (const Led& l : g_led) n += l.who != 0;
+    return n;
+}
+
+// A led person's move commit: his step toward his anchor. True if he is one.
+bool OnLed(SafetyHookContext& ctx) {
+    static LARGE_INTEGER frequency{};
+    if (frequency.QuadPart == 0) {
+        QueryPerformanceFrequency(&frequency);
+    }
+    LARGE_INTEGER time{};
+    QueryPerformanceCounter(&time);
+    std::lock_guard guard(g_ledLock);
+    for (Led& l : g_led) {
+        if (l.who != ctx.rbx) continue;
+        if (GetTickCount64() - l.asked > kLedStaleMs) {
+            l = Led{};
+            g_leading.store(CountLed(), std::memory_order_relaxed);
+            return false;
+        }
+        const float dt = l.last ? static_cast<float>(static_cast<double>(time.QuadPart - l.last) /
+                                                     static_cast<double>(frequency.QuadPart))
+                                : 0.0f;
+        l.last = time.QuadPart;
+        float now[2], next[2], add[2];
+        std::memcpy(now, reinterpret_cast<const void*>(ctx.rbx + kCurrent), sizeof(now));
+        std::memcpy(next, reinterpret_cast<const void*>(ctx.rbx + kNext), sizeof(next));
+        ghosthost::LeadStep(now, l.to, dt, add);
+        if ((add[0] != 0.0f || add[1] != 0.0f) && std::isfinite(add[0] + add[1])) {
+            next[0] += add[0];
+            next[1] += add[1];
+            std::memcpy(reinterpret_cast<void*>(ctx.rbx + kNext), next, sizeof(next));
+        }
+        return true;
+    }
+    return false;
+}
+
 void OnCopy(SafetyHookContext& ctx) {
     const uintptr_t foe = g_foe.load(std::memory_order_relaxed);
     if (ctx.rbx && foe && ctx.rbx == foe) {
         OnFoe(ctx);
+        return;
+    }
+    if (ctx.rbx && g_launching.load(std::memory_order_relaxed) > 0 &&
+        ctx.rbx != g_jin.load(std::memory_order_relaxed) && OnLaunched(ctx)) {
+        return;
+    }
+    if (ctx.rbx && g_leading.load(std::memory_order_relaxed) > 0 &&
+        ctx.rbx != g_jin.load(std::memory_order_relaxed) && OnLed(ctx)) {
         return;
     }
     if (!ctx.rbx || ctx.rbx != g_jin.load(std::memory_order_relaxed)) {
@@ -335,6 +508,15 @@ void OnCopy(SafetyHookContext& ctx) {
     // The game's own step this frame, before the room's: in a fight, at the player's pace.
     float step[2] = {next[0] - now[0], next[1] - now[1]};
     const float game[2] = {step[0], step[1]};
+    if (dt > 0.0f && dt <= 0.25f) {  // JinSpeed: the game's own step, before the mod's
+        const float raw = std::sqrt(game[0] * game[0] + game[1] * game[1]) / dt;
+        if (std::isfinite(raw)) {
+            const float was = g_speed.load(std::memory_order_relaxed);
+            const float k = dt / (dt + 0.05f);
+            g_speed.store(was < 0.0f ? raw : was + (raw - was) * k, std::memory_order_relaxed);
+            g_speedTick.store(tick, std::memory_order_relaxed);
+        }
+    }
     // Mushin's focus (MushinLayers.h Travel, the jin layer): the game's step is made at his
     // real speed times the momentum. On foot, out of the game's pairs, finishers and the
     // mod's pulls (the game's own or in real time already); the pace waits meanwhile, as it
@@ -349,6 +531,9 @@ void OnCopy(SafetyHookContext& ctx) {
     // times the momentum, and the game's own capsule sweep and ground answered it: no stretch
     // after the collision. Any other move (a jump, a vault, ...) keeps the old stretch.
     const bool solved = movesolve::TakeCovered();
+    // Native locomotion (MushinLoco.h): his walk/run step is the game's own at his real speed, so
+    // the combat pace judges it as outside the focus, and no momentum is built.
+    const bool native = mushinloco::Native();
     if (g_paceOn.load(std::memory_order_relaxed)) {
         const bool stickFresh = tick - g_stickTick.load(std::memory_order_relaxed) <= kFreshMs;
         const float stick = stickFresh ? g_stick.load(std::memory_order_relaxed) : 0.0f;
@@ -362,7 +547,8 @@ void OnCopy(SafetyHookContext& ctx) {
             foeNear = combatpace::FoeNear(static_cast<float>(tick - at) / 1000.0f, now,
                                           fighterPlace);
         }
-        const bool free = g_free.load(std::memory_order_relaxed) && !gameMoves && !mushinTravel;
+        const bool free = g_free.load(std::memory_order_relaxed) && !gameMoves &&
+                          (!mushinTravel || (native && solved));
         const float scale = g_pace.Update(step, dt, stick, flag || foeNear, free);
         const float gameLength = std::sqrt(game[0] * game[0] + game[1] * game[1]);
         PaceSeen& s = g_seen;
@@ -444,7 +630,8 @@ void OnCopy(SafetyHookContext& ctx) {
     }
     // The momentum judges all his travel: the game's step as made, and room scale's.
     const float moved[2] = {step[0] + add[0], step[1] + add[1]};
-    mushin::NoteJinMove(moved, game, dt, mushinTravel, used, velocityNow, g_blend.target(),
+    mushin::NoteJinMove(moved, game, dt, mushinTravel && !native, used, velocityNow,
+                        g_blend.target(),
                         g_blend.factor(), budgetHeld);
     add[0] += step[0] - game[0];
     add[1] += step[1] - game[1];
@@ -462,11 +649,11 @@ void OnCopy(SafetyHookContext& ctx) {
         g_foeAdd[0].store(foeMove[0], std::memory_order_relaxed);
         g_foeAdd[1].store(foeMove[1], std::memory_order_relaxed);
     }
-    // The standoff's dash chain (StandoffDash.h DashPull): Jin alone, to him, fast.
+    // The mod's own dash (OwnDash.h DashPull): Jin alone, to him, fast.
     float dashPlace[2];
     if (!foe && dash && ReadPlace(dash, dashPlace)) {
         float jinMove[2];
-        standoff::DashPull(now, dashPlace, dt, jinMove);
+        owndash::DashPull(now, dashPlace, dt, jinMove);
         add[0] += jinMove[0];
         add[1] += jinMove[1];
         pullMoved[0] += jinMove[0];
@@ -499,6 +686,12 @@ void Remove() {
 }
 
 bool Ready() { return g_ready.load(std::memory_order_relaxed); }
+
+float JinSpeed() {
+    const ULONGLONG at = g_speedTick.load(std::memory_order_relaxed);
+    if (at == 0 || GetTickCount64() - at > 250) return -1.0f;
+    return g_speed.load(std::memory_order_relaxed);
+}
 
 bool GameFight() {
     const ULONGLONG tick = g_gameFightTick.load(std::memory_order_relaxed);
@@ -537,6 +730,125 @@ void NoteFoe(uintptr_t person) {
     if (person && person != g_jin.load(std::memory_order_relaxed)) {
         g_fighter.store(person, std::memory_order_relaxed);
         g_fighterTick.store(GetTickCount64(), std::memory_order_relaxed);
+    }
+}
+
+namespace {
+
+bool ReadPlace3(uintptr_t object, float out[3]) {
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(object + kCurrent), 3 * sizeof(float));
+        return std::isfinite(out[0] + out[1] + out[2]);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+}  // namespace
+
+bool Launch(uintptr_t person, uintptr_t jin, const float fallback[2], float distance,
+            float seconds, const char* what, bool killed) {
+    if (!person || person == jin || person == g_jin.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    float start[3], me[2];
+    if (!ReadPlace3(person, start)) {
+        return false;
+    }
+    float way[2] = {fallback[0], fallback[1]};
+    if (jin && ReadPlace(jin, me) && std::hypot(start[0] - me[0], start[1] - me[1]) >= 1.0f) {
+        way[0] = start[0] - me[0];
+        way[1] = start[1] - me[1];
+    }
+    bool begun = false;
+    float unit[2] = {};
+    {
+        std::lock_guard guard(g_launchLock);
+        launch::Flight* f = g_launches.Add(person);
+        begun = launch::Begin(f, person, start, way, distance, seconds);
+        if (begun) {
+            LaunchNote& n = g_launchNotes[SlotOf(f)];
+            n = LaunchNote{};
+            std::snprintf(n.what, sizeof(n.what), "%s", what ? what : "");
+            n.killed = killed;
+            n.begun = n.seen = GetTickCount64();
+            n.z = start[2];
+            unit[0] = f->way[0];
+            unit[1] = f->way[1];
+            g_launching.store(g_launches.Count(), std::memory_order_relaxed);
+        } else {
+            FinishLaunch(person);
+        }
+    }
+    if (begun) {
+        Log("launch: %llX (%s) pushed %.1f m in %.2f s, eased out, toward %.0f deg (from Jin "
+            "to him), from {%.0f, %.0f, %.0f}",
+            static_cast<unsigned long long>(person), what ? what : "", distance / 100.0f, seconds,
+            std::atan2(unit[1], unit[0]) * 57.2957795f, start[0], start[1], start[2]);
+    }
+    return begun;
+}
+
+int LaunchRays(LaunchRay* out, int most) {
+    if (g_launching.load(std::memory_order_relaxed) <= 0) {
+        return 0;
+    }
+    char lost[launch::kMost][512] = {};
+    int count = 0;
+    {
+        std::lock_guard guard(g_launchLock);
+        const ULONGLONG now = GetTickCount64();
+        for (int i = 0; i < launch::kMost; ++i) {
+            if (!g_launches.Used(i)) {
+                continue;
+            }
+            launch::Flight& f = g_launches.At(i);
+            LaunchNote& n = g_launchNotes[i];
+            if (now - n.seen > kLaunchLostMs) {
+                LaunchDone(f, n,
+                           f.begun ? ": he left the move commit (gone, or dead and still)"
+                                   : ": he never came through the move commit, nothing pushed",
+                           lost[i], sizeof(lost[i]));
+                FinishLaunch(f.who);
+                continue;
+            }
+            const float here[3] = {f.last[0], f.last[1], n.z};
+            if (count < most && f.pushing && now - n.rayAt >= 50 &&
+                launch::WallRay(f, here, out[count].from, out[count].to)) {
+                out[count].person = static_cast<uintptr_t>(f.who);
+                n.rayAt = now;
+                ++count;
+            }
+        }
+    }
+    for (int i = 0; i < launch::kMost; ++i) {
+        if (*lost[i]) {
+            Log("%s", lost[i]);
+        }
+    }
+    return count;
+}
+
+void LaunchWall(uintptr_t person, const float at[3]) {
+    float along = 0.0f;
+    bool nearer = false;
+    {
+        std::lock_guard guard(g_launchLock);
+        launch::Flight* f = g_launches.Find(person);
+        if (!f || !f->pushing) {
+            return;
+        }
+        along = launch::AlongOf(*f, at);
+        launch::SetWall(*f, along);
+        LaunchNote& n = g_launchNotes[SlotOf(f)];
+        nearer = f->wall < n.wallSaid - 10.0f;
+        if (nearer) {
+            n.wallSaid = f->wall;
+        }
+    }
+    if (nearer) {
+        Log("launch: %llX: a wall %.1f m along his way: the push stops %.1f m short of it",
+            static_cast<unsigned long long>(person), along / 100.0f, launch::kStandOff / 100.0f);
     }
 }
 
@@ -620,6 +932,37 @@ State Read() {
             g_pause.game(),
             {g_mover.blockedWay()[0], g_mover.blockedWay()[1]},
             g_mover.blocks()};
+}
+
+void Lead(uintptr_t person, const float to[2]) {
+    if (!person || !to || person == g_jin.load(std::memory_order_relaxed) ||
+        !std::isfinite(to[0] + to[1])) {
+        return;
+    }
+    std::lock_guard guard(g_ledLock);
+    Led* slot = nullptr;
+    for (Led& l : g_led) {
+        if (l.who == person) {
+            slot = &l;
+            break;
+        }
+        if (!slot && !l.who) slot = &l;
+    }
+    if (!slot) return;
+    if (slot->who != person) *slot = Led{};
+    slot->who = person;
+    slot->to[0] = to[0];
+    slot->to[1] = to[1];
+    slot->asked = GetTickCount64();
+    g_leading.store(CountLed(), std::memory_order_relaxed);
+}
+
+void Unlead(uintptr_t person) {
+    std::lock_guard guard(g_ledLock);
+    for (Led& l : g_led) {
+        if (person && l.who == person) l = Led{};
+    }
+    g_leading.store(CountLed(), std::memory_order_relaxed);
 }
 
 }  // namespace tsv::roommove

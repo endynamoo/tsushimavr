@@ -235,6 +235,121 @@ int main() {
         Check("centre: empty records match nothing", !CentreFor(zero, empty, kEyeRecords, out));
     }
 
+
+    // --- the view's pace (bout 229: the battle cap's ramp seen in plain sight) ---
+    {
+        const Settings s = Parse("still 40 edge 0.6\n");
+        Check("parse: still", s.still == 40.0f);
+        Check("parse: edge", Near(s.edge, 0.6f));
+        Check("parse: defaults: still 20, edge 1", Parse("").still == kDefaultStill && Parse("").edge == 1.0f);
+        Check("parse: a long still is not taken", Parse("still 500").still == kDefaultStill);
+        Check("parse: an edge under 0.4 is not taken", Parse("edge 0.1").edge == 1.0f);
+        Check("resolve: the edge goes through", Near(Resolve(s, NAN, 1.0f).edge, 0.6f));
+    }
+    Check("pace: still view", Near(PaceFactor(0.0f, 3.0f, 20.0f), 0.15f));
+    Check("pace: NAN turn is still", Near(PaceFactor(NAN, 3.0f, 20.0f), 0.15f));
+    Check("pace: a fast turn is the full pace", PaceFactor(200.0f, 3.0f, 20.0f) == 1.0f);
+    Check("pace: between, linear", Near(PaceFactor(75.0f, 3.0f, 20.0f), 0.575f));
+    Check("pace: still 0 masks nothing", PaceFactor(0.0f, 3.0f, 0.0f) == 1.0f);
+    Check("pace: blend 0 masks nothing", PaceFactor(0.0f, 0.0f, 20.0f) == 1.0f);
+    {
+        // A still view: 3 s of blend take 20 s.
+        MaskClock c;
+        const float fwd[3] = {1.0f, 0.0f, 0.0f};
+        const float pos[3] = {0.0f, 0.0f, 0.0f};
+        double t = 1000.0;
+        c.Update(t, fwd, pos, 3.0f, 20.0f);
+        const double start = c.value();
+        for (int i = 0; i < 20 * 90; ++i) {
+            t += 1.0 / 90.0;
+            c.Update(t, fwd, pos, 3.0f, 20.0f);
+        }
+        Check("clock: still, 20 s are 3 s", Near(static_cast<float>(c.value() - start), 3.0f, 0.02f));
+        Check("clock: the pace is logged", Near(c.TakePace(), 0.15f));
+        // Riding forward at 10 m/s is not a cut and does not speed the clock.
+        float p[3] = {0.0f, 0.0f, 0.0f};
+        const double before = c.value();
+        for (int i = 0; i < 90; ++i) {
+            t += 1.0 / 90.0;
+            p[0] += 1000.0f / 90.0f;
+            c.Update(t, fwd, p, 3.0f, 20.0f);
+        }
+        Check("clock: riding is still", Near(static_cast<float>(c.value() - before), 0.15f, 0.01f) && c.cuts() == 0);
+        // A head turn at 180 deg/s: the full pace (after the low-pass settles).
+        const double turnStart = c.value();
+        float yaw = 0.0f;
+        for (int i = 0; i < 90; ++i) {
+            t += 1.0 / 90.0;
+            yaw += 180.0f / 90.0f * 0.0174533f;
+            const float f[3] = {std::cos(yaw), std::sin(yaw), 0.0f};
+            c.Update(t, f, p, 3.0f, 20.0f);
+        }
+        Check("clock: a fast turn runs near the full pace",
+              static_cast<float>(c.value() - turnStart) > 0.85f && c.cuts() == 0);
+        // A cut (the view jumps 50 m): any change under way finishes.
+        const float far[3] = {p[0] + 5000.0f, p[1], p[2]};
+        const float f[3] = {std::cos(yaw), std::sin(yaw), 0.0f};
+        const double cutStart = c.value();
+        t += 1.0 / 90.0;
+        c.Update(t, f, far, 3.0f, 20.0f);
+        Check("clock: a cut jumps a whole blend", c.value() - cutStart >= 3.0 && c.cuts() == 1);
+        // No view (menus): the full pace, and the next view is not a cut.
+        const double freeStart = c.value();
+        c.Free(t + 1.0);
+        Check("clock: no view, the full pace", Near(static_cast<float>(c.value() - freeStart), 1.0f));
+        const float back[3] = {0.0f, 0.0f, 0.0f};
+        c.Update(t + 1.5, fwd, back, 3.0f, 20.0f);
+        Check("clock: back from no view, no cut", c.cuts() == 1 && Near(static_cast<float>(c.value() - freeStart), 1.5f));
+        Check("clock: never backwards", [&] {
+            const double v = c.value();
+            c.Update(t, fwd, back, 3.0f, 20.0f);
+            return c.value() == v;
+        }());
+    }
+    {
+        // A ramp on the masked clock: the battle cap, with the view still, is gentle.
+        MaskClock c;
+        Ramp r;
+        const float fwd[3] = {1.0f, 0.0f, 0.0f};
+        const float pos[3] = {};
+        double t = 50.0;
+        r.Retarget(4.0f, c.Update(t, fwd, pos, 3.0f, 20.0f), 3.0f);
+        r.Retarget(2.0f, c.value(), 3.0f);
+        float worst = 0.0f;
+        float last = r.Value(c.value());
+        for (int i = 0; i < 25 * 90; ++i) {
+            t += 1.0 / 90.0;
+            const float v = r.Value(c.Update(t, fwd, pos, 3.0f, 20.0f));
+            worst = std::fmax(worst, std::fabs(v - last));
+            last = v;
+        }
+        Check("ramp on the clock: ends at the cap", last == 2.0f);
+        // The ring is 8.8 m times the scale: at most 3 cm a frame (2.6 m/s at 90 fps).
+        Check("ramp on the clock: the ring moves slowly", worst * 8.8f * 100.0f < 3.0f);
+    }
+    {
+        // The edge: the morph ends at that share of the ring; the ring stays.
+        Latched l;
+        l.grass = 4.0f;
+        l.flowers = 4.0f;
+        l.align = true;
+        l.edge = 0.6f;
+        float fs = 1000.0f, fe = 1250.0f, ss = 500.0f, se = 2500.0f;
+        DrawRanges(fs, fe, ss, se, 0.703f, 1.428f, l);
+        Latched full = l;
+        full.edge = 1.0f;
+        float fs1 = 1000.0f, fe1 = 1250.0f, ss1 = 500.0f, se1 = 2500.0f;
+        DrawRanges(fs1, fe1, ss1, se1, 0.703f, 1.428f, full);
+        Check("edge: the morph ends at 0.6 of it", Near(fe / fe1, 0.6f));
+        Check("edge: the second range is left alone", se == se1);
+        const Distances d = Measure(0.703f, 1.428f, l);
+        Check("edge: measured", Near(d.morph / d.ring, 0.6f, 0.01f));
+        l.edge = 0.2f;
+        float a = 1000.0f, b = 1250.0f, c2 = 500.0f, e = 2500.0f;
+        DrawRanges(a, b, c2, e, 0.703f, 1.428f, l);
+        Check("edge: out of range is 1", b == fe1);
+    }
+
     std::printf("foliage_layers_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

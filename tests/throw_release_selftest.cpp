@@ -166,10 +166,10 @@ void TestCatchGlide() {
         last = out[12];
         ++images;
     }
-    Check("glide: in the hand within 0.12 s", images * dt <= attach::kGlideMost + dt);
+    Check("glide: in the hand within 0.08 s (the snap)", images * dt <= attach::kGlideMost + dt);
     Check("glide: never goes backward on its way", slowest > -1.0f);
     nativedrop::ForcePull old;
-    old.Start(caught, 20.0f, nativedrop::kPullSpeed);
+    old.Start(caught, 100.0f, nativedrop::kPullSpeed);  // a pull from beyond reach
     old.Update(dt, hand, out);
     Check("glide: the old pull starts from a standstill", (out[12] - caught[12]) / dt < 0.1f * flight[0]);
     // A normal pull after a glide is a pull again.

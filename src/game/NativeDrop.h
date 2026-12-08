@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "game/ForcePull.h"
 #include "game/HandAttach.h"
 #include "game/NativeDraw.h"
 #include "game/NativeSword.h"
@@ -29,7 +30,7 @@ inline constexpr float kGravity = 981.0f;      // cm/s^2
 inline constexpr float kMostSpeed = 1200.0f;   // cm/s, so a bad sample cannot lose it
 inline constexpr float kThickness = 3.0f;      // cm above the floor when it lies there
 inline constexpr float kReach = 45.0f;         // cm from a hand to its line
-inline constexpr float kPullReach = 200.0f;    // the same for a force pull
+inline constexpr float kPullReach = 250.0f;    // the same for a force pull (ForcePull.h kReachDefault)
 inline constexpr float kPullSpeed = 290.0f;    // cm/s (twice 145, as the player asked)
 inline constexpr float kRealisticSpeed = 500.0f;  // nearly in the hand already
 
@@ -88,6 +89,39 @@ inline bool PartWay(const float place[16], const float point[3], const Part& par
         way[i] = d[i] / size;
     }
     return true;
+}
+
+// How well `way` (a unit vector) points from `point` at any place on that part: the largest
+// cosine between it and the way to a place on the part, or below -1 if anything cannot be
+// read. A force pull aims at the whole thing, not only its handle (bout 234: the player points
+// at a sword lying 1.5 to 2 m off, and its handle alone was 50 to 70 degrees off the pointing
+// ray in eight refused presses; the blade is up to 85 cm from the handle). Sampled at
+// kAimSamples places from end to end, so it is exact at the ends and within a degree or so
+// between them at a metre or more.
+inline constexpr int kAimSamples = 17;
+inline float PartAim(const float place[16], const float point[3], const Part& part,
+                     const float way[3]) {
+    float local[3];
+    if (!std::isfinite(point[0]) || !std::isfinite(point[1]) || !std::isfinite(point[2]) ||
+        !std::isfinite(way[0]) || !std::isfinite(way[1]) || !std::isfinite(way[2]) ||
+        !nativedraw::ToLocal(point, place, local)) {
+        return -2.0f;
+    }
+    float best = -2.0f;
+    for (int i = 0; i < kAimSamples; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kAimSamples - 1);
+        const float z = part.from + (part.to - part.from) * t;
+        const float on[3] = {0.0f, 0.0f, z};
+        float at[3];
+        nativedraw::ToModel(on, place, at);
+        const float d[3] = {at[0] - point[0], at[1] - point[1], at[2] - point[2]};
+        const float size = std::hypot(d[0], d[1], d[2]);
+        if (!(size > 1.0e-3f)) {
+            return 1.0f;  // the hand is on it
+        }
+        best = std::fmax(best, (way[0] * d[0] + way[1] * d[1] + way[2] * d[2]) / size);
+    }
+    return best;
 }
 
 // All of an object along its Z, about where it balances, and whether its far end is a
@@ -210,6 +244,7 @@ public:
     bool answered() const { return answered_; }  // by the rays
     const RestLine& line() const { return line_; }
     bool stuck() const { return stuck_; }
+    bool inWall() const { return stuck_ && physics_ && rigid_.stats().wall; }  // a tree, a wall
     float depth() const { return depth_; }  // cm in the ground, along its point
     // Under its point if that was known, or else under its middle or an end.
     int surface() const {
@@ -809,7 +844,10 @@ public:
             return false;
         }
         std::memcpy(from_, from, sizeof(from_));
-        seconds_ = std::fmax(kPullNear, std::fmin(kPullFar, distance)) / ValidPullSpeed(speed);
+        // Within reach it snaps in (ForcePull.h SnapSeconds); beyond, the pull's law.
+        seconds_ = distance <= kReach
+                       ? weapon::SnapSeconds(distance)
+                       : std::fmax(kPullNear, std::fmin(kPullFar, distance)) / ValidPullSpeed(speed);
         time_ = 0.0f;
         gliding_ = false;
         active_ = true;

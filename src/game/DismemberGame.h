@@ -23,6 +23,9 @@ struct Blow {
     float at[3] = {};
     float move[3] = {};   // the blade's motion where it met
     float blade[3] = {};  // hilt to tip, or all 0 when not known
+    float hilt[3] = {};   // the blade's hilt end (with `blade`, the blade in the world)
+    uintptr_t weapon = 0;  // Jin's katana (RealHit Hit::weapon): its model takes the blade's blood
+    bool otherBlade = false;  // the tanto's or the second hand's blade made it, not the katana
     float height = NAN;   // above his feet
     float power = 0.0f;   // DamagePower.h Power
     float health = 0.0f;  // before the hit

@@ -13,6 +13,31 @@ So a fast draw now gives the game's own perfect-parry counter slash on the enemy
 world's own speed, with no parry first. The mod adds no dash, no pull, no hitch and no slowed
 time.
 
+## Rework 2 (2026-12-08, bout 230)
+
+The one flash of bout 230 (12:06:36, exit 794 cm/s, an enemy 1.7 m away) was refused: the
+parry counter (reasons 123 and 117 both "no") exists only inside a perfect parry's window, and a
+flash comes outside one. The fallback then FAILED at 0.8 m, "no ray reached him" (one ray from
+Jin's chest). Now:
+
+- **`strike own` (the default):** no game move is asked. The mod's own cut lands on him at once
+  (`RealHit.cpp IaiCut`): a fan of five rays (from Jin's chest, his hips, his chest 80 cm behind
+  him, above him at the enemy's waist, and from 1.2 m beyond the enemy back at him), the first
+  that meets his collision part; if none does, his own first collision part with no ray, at his
+  chest. `damage` times the weapon's, through his guard: the game's hit and its hit reaction.
+  Jin keeps his body.
+- **`strike dive`:** the perfect dodge's dash strike (`C35806AF2D079700`, as Mushin's dive, the
+  dodge counter and the tanto impale ask it) at him first, the own cut if it starts nothing.
+- **`strike counter`:** the rework-1 way: the parry counter, the own cut if it starts nothing.
+- **Speed 300** by default: bout 230's casual draws left the scabbard at 30 to 252 cm/s, the
+  meant ones at 411 to 794. **Reach 2.5 m**; the own cut after an ask goes to the reach + 0.5 m.
+  The 6 s cooldown stays.
+- The log: `Iai: FLASH by ...: the mod's own cut at once (no game move); cooldown 6.0 s, ...`,
+  then `Iai: the OWN CUT on X 1.7 m by a ray from his chest (no game move: Jin keeps his body):
+  100.0 damage ... a kill (0.00 left), his reaction the game's own to the hit` (or `... by no ray
+  reached him: his own collision part, at his chest`), or `Iai: the own cut on X: FAILED (why)`;
+  the tally line counts `own cut(s)`.
+
 ## What changed from the first Iai Flash (2026-12-06)
 
 | Gone | Now |
@@ -81,15 +106,16 @@ A development switch: on with no file; `off` in it turns it off. Words on any li
 
 | Word | Default | Range | What |
 |---|---|---|---|
-| `speed` | 800 | 200 to 4000 cm/s | the drawing hand's speed at the exit |
+| `speed` | 300 | 200 to 4000 cm/s | the drawing hand's speed at the exit |
 | `across` | 30 | 0 to 90 deg | off the draw line |
-| `reach` | 2 | 1 to 3 m | how far the enemy may be |
+| `reach` | 2.5 | 1 to 3 m | how far the enemy may be |
+| `strike` | own | own, dive, counter | the own cut at once; or the dash strike, or the parry counter, asked first |
 | `cooldown` | 6 | 0 to 120 s | after a flash that struck |
 | `cost` | 0 | 0 to 10 | Resolve per flash |
-| `key` | C35806AF769BB7FF | hex, not 0 | the ability asked (a bad one keeps the default, logged) |
+| `key` | the strike's | hex, not 0 | the ability asked with `strike dive` or `counter` (a bad one keeps the default, logged) |
 | `kill` | off | | his health lowered just before the ask so the counter kills, only if `damage` times the weapon's would kill him too (a brute keeps his) |
-| `fallback` | own | own, none | the mod's own hit within 1.6 m if the game starts nothing |
-| `damage` | 4 | 1 to 100 | the fallback hit, times the weapon's |
+| `fallback` | own | own, none | the mod's own cut within the reach + 0.5 m if the game starts nothing |
+| `damage` | 4 | 1 to 100 | the own cut, times the weapon's |
 | `probe` | off | | every 100 ms for 1.5 s after the ask: the time scale, the katana's move, his health, how far apart |
 
 ## What to look for in the log

@@ -24,9 +24,24 @@
 //   - it stays while that grip is held, the weapon is in the main hand, and the palm stays
 //     within kLetGo of its spot; it glides on in kTake and off in kLeave, so letting go (either
 //     hand) goes back to one hand smoothly;
-//   - the pose is solved from both hands (AimMain): the main hand keeps the weapon's place, and
-//     the support hand sets its direction (the main hand's turn by the share);
+//   - the main hand alone places and turns the weapon; the support hand is posed on the handle
+//     and never steers it (GripRoles below; the owner, 2026-12-01: "the left hand must NEVER
+//     steer the blade, only make it lighter");
 //   - the weight is NativeWeight.h's both-hands share (WeightFor's `both` = weight()).
+//
+// Grip roles (GripRoles; the owner, bout 229: "Two-handing is back, but it has the original
+// bug"): the FIRST hand to grip a weapon is its REAL grip, and owns it: its place, its turn, the
+// swing, its forward or reverse grip, the sheathe, the drop and the throw. The SECOND is a FAKE
+// grip: that hand is only posed on the handle, and never takes it, re-grips it, snaps its grip,
+// force pulls, drops it, or moves it to its own hand. By grip order, never by left or right,
+// and decided again each time the weapon is equipped. The roles reset when either hand lets go;
+// when the real hand lets go while the fake one still grips, the fake one becomes the real
+// grip, the weapon staying where it is (HandOver).
+//
+// The original bug, both halves: the support hand turned the main hand toward itself
+// (AimMain), so the second grip steered the weapon; and the other hand's grip pressed at a held
+// weapon's handle took it over (DualWield.h PassTo: the weapon jumped to the second hand,
+// its grip decided again), so with the left hand first the right could never be the second.
 
 #include <cmath>
 #include <cstdint>
@@ -81,10 +96,57 @@ inline bool HandsFit(const HandleSpan& span, float main) {
     return std::isfinite(SupportSpot(span, main, main));
 }
 
+// --- Two hands on a short handle: interlocked --------------------------------------------------
+// The owner, bout 230: "with both hands on the short tanto handle, use the same grip on both
+// hands and offset the fingers so they interlock." A handle with no room for a second fist on
+// it (only hanging off its pommel end: the tanto's) is held by both hands at ONE place, in the
+// real hand's grip (forward or reverse), each hand's fingers between the other's: along the
+// handle the fingers repeat every kFingerPitch, so one hand's at a sine phase and the other's at
+// a cosine phase (a quarter of the two-finger cycle) is half a finger pitch apart: the second
+// hand sits kInterlockShift toward the pommel (FingerPose.h InterlockBend bends them to match).
+inline constexpr float kFingerPitch = 2.0f;                     // cm from one finger to the next
+inline constexpr float kInterlockShift = 0.5f * kFingerPitch;   // the quarter cycle, in cm
+
+// Whether two fists only fit on this handle with the second hanging off its pommel end: then
+// the hands interlock instead. `main`: the main hand's fist's middle (cm along Z).
+inline bool Interlocks(const HandleSpan& span, float main) {
+    if (!std::isfinite(span.from) || !std::isfinite(span.to) || !(span.to > span.from) ||
+        !std::isfinite(main)) {
+        return false;
+    }
+    const float low = span.from + 0.5f * kFist;  // a whole fist on the handle
+    const float high = span.to - 0.5f * kFist;
+    return low > main - kSpread && main + kSpread > high;
+}
+
+// Where the second hand's fist's middle goes when they interlock: on the main hand's, half a
+// finger pitch toward the pommel.
+inline float InterlockSpot(float main) { return main - kInterlockShift; }
+
 // How far a palm (in the weapon's frame, cm) is from the handle's line within the span.
 inline float FromHandle(const HandleSpan& span, const float palm[3]) {
     const float z = std::fmax(span.from - kOverhang, std::fmin(span.to, palm[2]));
     return std::hypot(palm[0], palm[1], palm[2] - z);
+}
+
+// The frame the hands are measured on and posed on: the weapon as SHOWN in the hand (`shown`,
+// when `fresh`), never where it would be along its scabbard. Bout 232 (the owner: "I still
+// can't two-hand the katana if I pick it up with my left hand first and then grab it with my
+// right hand second"): the katana's was NativeDraw's sword place along the scabbard's curve, tens
+// of centimetres from the hand that held it, so a second hand on the shown handle was never
+// within kJoinReach of it (the right-main katana never asked: HiltAnchor.h LeftHold has it).
+// False: not known this image (no two hands then).
+inline bool ShownFrame(bool fresh, const float shown[16], float out[16]) {
+    if (!fresh || !shown) {
+        return false;
+    }
+    for (int i = 0; i < 16; ++i) {
+        if (!std::isfinite(shown[i])) {
+            return false;
+        }
+        out[i] = shown[i];
+    }
+    return true;
 }
 
 enum class TwoEvent : uint8_t { None, Joined, Left };
@@ -176,6 +238,122 @@ private:
     float time_ = 0.0f;
 };
 
+// --- Grip roles: the first hand real, the second fake ----------------------------------------
+
+// What a hand may do with a weapon.
+enum class Act : uint8_t {
+    Take,      // take it into this hand (from its sheath, the ground, a toss, the other hand)
+    Grip,      // decide or snap its grip (forward or reverse), re-grip it
+    Steer,     // place or turn it (the swing)
+    Pull,      // force pull (this hand is busy while it holds the weapon either way)
+    Drop,      // let it fall or throw it by letting go
+    Sheathe,   // put it away
+    Reparent,  // move it to this hand's joint
+    Pose,      // be posed on its handle
+};
+
+inline const char* ActName(Act a) {
+    switch (a) {
+        case Act::Take: return "take";
+        case Act::Grip: return "grip";
+        case Act::Steer: return "steer";
+        case Act::Pull: return "pull";
+        case Act::Drop: return "drop";
+        case Act::Sheathe: return "sheathe";
+        case Act::Reparent: return "reparent";
+        case Act::Pose: return "pose";
+    }
+    return "?";
+}
+
+enum class RoleEvent : uint8_t {
+    None,
+    Equipped,    // a hand took it: that hand is the real grip
+    FakeOn,      // the other hand came onto its handle: the fake grip
+    FakeOff,     // the fake hand let go
+    HandedOver,  // the real hand let go while the fake held on: the fake one is the real grip now
+    Unequipped,  // no hand holds it
+};
+
+class GripRoles {
+public:
+    GripRoles() = default;
+    // The roles as they are now: `real` holds the weapon (-1: no hand), `fake` is the second
+    // hand on its handle (-1: none; never the real hand).
+    static GripRoles Of(int real, int fake) {
+        GripRoles r;
+        r.real_ = real == 0 || real == 1 ? real : -1;
+        r.fake_ = r.real_ >= 0 && (fake == 0 || fake == 1) && fake != r.real_ ? fake : -1;
+        return r;
+    }
+
+    // Each image: `holder` the hand the weapon system has it in (-1 none), `second` the hand
+    // posed on its handle as the second grip (-1 none). A second hand that is the holder, or with
+    // no holder, is no fake grip.
+    RoleEvent Update(int holder, int second) {
+        const GripRoles next = Of(holder, second);
+        RoleEvent e = RoleEvent::None;
+        if (next.real_ != real_) {
+            e = next.real_ < 0                           ? RoleEvent::Unequipped
+                : real_ >= 0 && fake_ == next.real_      ? RoleEvent::HandedOver
+                                                         : RoleEvent::Equipped;
+        } else if (next.fake_ != fake_) {
+            e = next.fake_ >= 0 ? RoleEvent::FakeOn : RoleEvent::FakeOff;
+        }
+        from_ = real_;
+        *this = GripRoles{next.real_, next.fake_, from_};
+        return e;
+    }
+
+    int real() const { return real_; }
+    int fake() const { return fake_; }
+    int from() const { return from_; }  // the real hand before the last Update
+    bool held() const { return real_ >= 0; }
+
+    // Whether `hand` may do `act` with this weapon. Loose or put away, any hand may take or
+    // pull it. Held, only the real hand owns it; the other hand may only be posed on its handle
+    // (the fake grip), and nothing else: no take, re-grip, snap, steer, pull, drop or move.
+    bool Allows(int hand, Act act) const {
+        if (hand != 0 && hand != 1) {
+            return false;
+        }
+        if (real_ < 0) {
+            return act == Act::Take || act == Act::Pull;
+        }
+        if (hand == real_) {
+            return act != Act::Take && act != Act::Pull && act != Act::Pose;
+        }
+        return act == Act::Pose && (fake_ < 0 || fake_ == hand);
+    }
+
+    // The real hand's grip went up while the fake one's is still down: the fake hand, which
+    // becomes the real grip (the caller moves the weapon to it where it is, its grip read from
+    // how that hand already sits on the handle). -1: no hand-over (no fake grip, the real grip
+    // still down, or the fake let go too: it falls).
+    int HandOver(bool realGrip, bool fakeGrip) const {
+        return real_ >= 0 && fake_ >= 0 && !realGrip && fakeGrip ? fake_ : -1;
+    }
+
+private:
+    GripRoles(int real, int fake, int from) : real_(real), fake_(fake), from_(from) {}
+
+    int real_ = -1;
+    int fake_ = -1;
+    int from_ = -1;
+};
+
+inline const char* RoleEventName(RoleEvent e) {
+    switch (e) {
+        case RoleEvent::None: return "none";
+        case RoleEvent::Equipped: return "equipped";
+        case RoleEvent::FakeOn: return "a fake grip on";
+        case RoleEvent::FakeOff: return "the fake grip off";
+        case RoleEvent::HandedOver: return "handed over";
+        case RoleEvent::Unequipped: return "unequipped";
+    }
+    return "?";
+}
+
 // The weapon's direction from both hands: its Z runs from the main hand's place to the support
 // hand's, (support - main) / (supportAt - mainAt). `main` and `support` are the two palms (one
 // space), `mainAt` and `supportAt` where they hold along its Z. False when they are on each
@@ -211,9 +389,53 @@ inline void TurnAbout(const float axis[3], float angle, float v[3]) {
     }
 }
 
+// --- The second hand's turn round the handle ---------------------------------------------------
+// Left-hand mode (bout 230, captures/LEFT-HAND-MODE-RESEARCH-2026-12-08.md): the fake grip is
+// posed in that hand's own two-hand grip on the handle, and turned round the handle (the
+// handle's +Z) to follow the player's own hand, as the verified left second hand on the katana
+// is (HiltAnchor.h LeftTurnFor): otherwise the arm twists to reach one fixed grip whatever the
+// player's hand does. For any hand and any handle.
+
+inline constexpr float kTurnEase = 0.06f;  // s to turn with the player (hilt::LeftHold kTurn)
+
+// How far (rad, about +Z) to turn a hand posed on a handle so that it lies as much like the
+// player's as it can: `ownFingers`, `ownThumb` the posed hand's ways, `realFingers`,
+// `realThumb` the player's, all in the handle's space (only X and Y count). A hand that points
+// along the handle says nothing about it: `last` is kept (0 if it is not a number).
+inline float HandleTurn(const float ownFingers[3], const float ownThumb[3],
+                        const float realFingers[3], const float realThumb[3], float last) {
+    const float keep = std::isfinite(last) ? last : 0.0f;
+    const float* const own[2] = {ownFingers, ownThumb};
+    const float* const real[2] = {realFingers, realThumb};
+    float c = 0.0f, s = 0.0f;
+    for (int i = 0; i < 2; ++i) {
+        c += own[i][0] * real[i][0] + own[i][1] * real[i][1];
+        s += own[i][0] * real[i][1] - own[i][1] * real[i][0];
+    }
+    if (!std::isfinite(c) || !std::isfinite(s)) {
+        return keep;
+    }
+    return std::hypot(c, s) > 0.25f ? std::atan2(s, c) : keep;
+}
+
+// Eases a turn `now` toward `want` the short way round, over kTurnEase. `snap`: at once (the
+// hand just came onto the handle).
+inline float EaseTurn(float now, float want, float dt, bool snap) {
+    if (!std::isfinite(want)) {
+        return std::isfinite(now) ? now : 0.0f;
+    }
+    if (snap || !std::isfinite(now)) {
+        return std::remainder(want, 6.2831853f);
+    }
+    const float by = std::remainder(want - now, 6.2831853f);
+    const float share = dt > 0.0f && std::isfinite(dt) ? 1.0f - std::exp(-dt / kTurnEase) : 0.0f;
+    return std::remainder(now + by * share, 6.2831853f);
+}
+
 // The main hand's turn that points the weapon's Z (`now`, unit) along `want` (unit), by
 // `share` (0 to 1) and at most kMostAim: `axis` and `angle` to apply to the main hand (its
-// fingers and thumb). False when no turn is needed or it cannot be found.
+// fingers and thumb). False when no turn is needed or it cannot be found. Not applied to a
+// support hand: a fake grip never steers (GripRoles, bout 229).
 inline bool AimMain(const float now[3], const float want[3], float share, float axis[3],
                     float* angle) {
     const float c = now[0] * want[0] + now[1] * want[1] + now[2] * want[2];

@@ -7,7 +7,9 @@
    the boost is allowed.
 2. In a **big story battle** (the intro horde's "big battle", `MoreEnemies.h`
    `HordeBigBattle()`), the mod's own distance boosts are capped: sun shadows at 1x (the
-   game's own) and detailed grass at 2x. The file's text is the two caps, `1 2`, each 1 to 4.
+   game's own) and detailed grass at 3x (2x before bout 229: the shrink was seen). The file's
+   text is the two caps, `1 3`, each 1 to 4. The change ramps at the view's pace
+   ([FOLIAGE-LOD.md](FOLIAGE-LOD.md)).
 
 Code: `src/game/SteadyRender.h` (the pure decisions, `tests/steady_render_selftest.cpp`),
 the hook and the control-thread part in `src/game/CameraProbe.cpp` (`OnSteadyBlend`, and

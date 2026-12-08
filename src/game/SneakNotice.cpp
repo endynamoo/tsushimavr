@@ -121,6 +121,13 @@ void PublishCrouch(bool crouched) {
     g_crouchMs.store(GetTickCount64(), std::memory_order_relaxed);
 }
 
+namespace {
+std::atomic<bool> g_runCrouch{true};
+}  // namespace
+
+void SetRunCrouch(bool on) { g_runCrouch.store(on, std::memory_order_relaxed); }
+bool RunCrouchOn() { return g_runCrouch.load(std::memory_order_relaxed); }
+
 int CrouchRead() {
     const uint64_t at = g_crouchMs.load(std::memory_order_relaxed);
     if (at == 0 || GetTickCount64() - at > kCrouchFreshMs) return -1;

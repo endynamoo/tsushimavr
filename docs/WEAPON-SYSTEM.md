@@ -27,6 +27,7 @@ cycle; each logs a line a headset test can read.
 | The collision layer: held weapons meet; every held weapon stops at Jin, the world and a lying weapon | `src/game/WeaponCollide.h` (`weapon_collide_selftest`) | `no_weapon_collide.txt` | `collide:`, `swordbody:`, `swordtouch:` |
 | The dropped-weapon finder: a marker over every dropped weapon or scabbard, its highlight lit in the whole loaded scene | `src/game/WeaponFinder.h` (`weapon_finder_selftest`, `highlight_selftest` TestMarker) | `weapon_finder.txt` with `off` | `finder:`, `highlight: the dropped` |
 | Hand-to-hand H1 and H2: the bare hands as a WeaponDef, punches and arm guards | `src/game/Unarmed.h`, `WeaponCollide.h` `PickGuard` (`unarmed_selftest`, `weapon_collide_selftest`) | `hand_to_hand.txt` turns it ON (off without it) | `punch:`, `armguard:`, `hand-to-hand:` |
+| Hand-to-hand H3 and H4: the charged launch punch (both triggers, then the gourd; one hit kills a normal enemy, the launch) | `src/game/Charge.h`, `src/game/Launch.h`, `RoomMove.cpp` `Launch` (`charge_selftest`) | `hand_to_hand.txt` (its `nocharge` turns it off) | `charge:`, `charge punch:`, `launch:` |
 
 ## The force pull (one choice, by the aim, either hand)
 
@@ -66,10 +67,18 @@ up, makes it the hilt's hand, as after a catch (`pull: the LEFT hand pulls the k
 
 The reasons: not loose, in a hand, not for this hand, the hand is busy, out of reach, aim too
 wide, aim not known, the hand is at his body (a re-grip at the belt, bout 163), realistic grab,
-its pull is off (`tanto.txt nopull`), stuck (needs a yank; not built, off), cooldown (none yet),
-the gate is closed (Jin dead, riding), another scores better, the other hand takes it. And when
-a hand's claim changes (once a second at most): `pull: ready: a right grip takes the katana
-(153 cm, 12 deg off)`.
+its pull is off (`tanto.txt nopull`), cooldown (none yet), the gate is closed (Jin dead,
+riding), another scores better, the other hand takes it. And when a hand's claim changes (once
+a second at most): `pull: ready: a right grip takes the katana (153 cm, 12 deg off)`.
+
+**Always pullable** (the owner, bout 229): a loose weapon, of any class, is force pulled whether
+it lies, is stuck in the ground or is stuck in a tree; a stuck one is pulled out (its fall is
+cleared as it comes) and the line says so (`-> the tanto (110 cm, 26 deg off, stuck: pulled
+out)`). "The hand is at his body" refuses only a re-grip: the wrist within 12 cm of a handle it
+could take on his body (the katana's hilt, the tanto's handle or sheath, a gadget) and its
+fingers not within 20 degrees of the loose thing (`ForcePull.h AtBodyRegrip`). Bout 229 had a
+30 cm zone (and any grab pick): aiming down at a tanto stuck at his feet put the hand by the
+hip, and every press 59 to 135 cm away was refused.
 
 **To test in the headset:**
 
@@ -207,25 +216,57 @@ had no second hand at all.
   the tanto too;
 - it stays while that grip is held, the weapon stays in the main hand, and the palm within 40 cm
   of its spot; it glides on in 0.15 s and off in 0.25 s, so either hand letting go goes back to
-  one hand smoothly (the main hand letting go is the pass, as before);
-- the pose is solved from both hands: the main hand keeps the weapon's place and is turned (by
-  the support share, up to 69 degrees) so the blade's line runs from the main hand's grip toward
-  the support hand's; the support hand goes on the handle at its spot;
+  one hand smoothly (the main hand letting go hands it over, grip roles below);
+- the main hand alone places and turns the weapon: the support hand goes on the handle at its
+  spot and never steers it (grip roles, below);
 - the weight uses `NativeWeight.h`'s both-hands share (`kBothHands` 0.6), for the tanto too, and
   real hits count it as two hands.
 
 The katana in the right hand with the left as its second keeps the verified `LeftHold` path for
 the left hand's place on the hilt; its press is now refused only when the core hovers something
-else, and it gets the same aim from both hands.
+else.
 
 **Log:** `two-hand: the tanto right + left at -11.4 cm along the handle (the main hand at -4.7)`;
 `two-hand: the tanto right + left: one hand again (the support hand let go)`; for the katana's
 left second: `two-hand: the katana right + left at -13.3 cm along the handle` and `... lets go:`.
 
-**To test in the headset:** the katana in the right hand, the left grips below it: two hands (as
-before, now reliably). The katana in the left hand, the right grips its hilt: two hands. The
-tanto in either hand, the other grips its pommel end: two hands. Point the blade with the support
-hand; let go of either grip. `no_two_hand.txt`: only the katana's left second, as before (with the
+### Grip roles: the first hand real, the second fake (bout 229)
+
+**Why:** "Two-handing is back, but it has the original bug." The owner's rule: the FIRST hand to
+grip a weapon is its REAL grip; it owns and drives it (place, turn, swing, forward or reverse
+grip, sheathe, drop, throw). The SECOND is a FAKE grip: the hand is only posed on the handle, and
+never takes, re-grips, snaps the grip, force pulls, drops or moves the weapon to itself. By grip
+order, never right = real and left = fake, decided again on every equip. (2026-12-01, the first
+left hand on the hilt: "the left hand must NEVER steer the blade, only make it lighter".)
+
+**The original bug, two halves:** the support hand turned the main hand toward itself (`AimMain`,
+up to 69 degrees), so the second grip steered the blade; and the other hand's press within 12 cm
+of a held weapon's handle took it over (`DualWield.h PassTo`: the weapon jumped to the second
+hand, its grip decided again), so with the left hand first, the right could never be the second
+hand: its press took the katana or the tanto.
+
+**Now** (`TwoHand.h weapon::GripRoles`, `two_hand_selftest`): each weapon's roles each image, the
+holder the real grip and the hand on its handle (TwoHand or LeftHold) the fake one, published as
+`g_gripReal` / `g_gripFake`. `Allows(hand, act)`: loose, any hand may take or pull it; held, the
+real hand may grip, steer, drop, sheathe, reparent; the other hand may only be posed. No
+`AimMain` on a support hand; no pass by a press (katana or tanto); a fake hand is busy for the
+force pull. The roles reset when either hand lets go; when the REAL hand lets go while the fake
+one still grips (`HandOver`), the fake one becomes the real grip and holds the weapon (no fall,
+no throw), its grip read from how that hand lies along the blade (`GripAtTake`, the nearer way:
+no flip). For the katana that grip counts as the sword's while it stays down, whatever its press
+was claimed for as the fake grip.
+
+**Log:** `grip roles: the katana: equipped: the right hand the REAL grip`; `grip roles: the
+katana: a fake grip on: the right hand the REAL grip, the left the FAKE one (...)`;
+`grip roles: the tanto: handed over: ...`; `dual: the katana HANDED OVER to the right hand
+(...)`, `dual: the tanto HANDED OVER to the left hand (...)`, `dual: the katana PASSED to the
+left hand (the right, its real grip, let go ...)`.
+
+**To test in the headset:** the katana in the right hand, the left grips below it: the blade
+follows the right hand only. The katana caught or drawn in the left hand, the right grips its
+hilt: two hands, the katana stays in the left (no jump, no flip). The tanto in either hand, the
+other grips its pommel end: the same. Let go with the first hand while the second grips: the
+second holds it, no drop. `no_two_hand.txt`: only the katana's left second, as before (with the
 core's hover gate).
 
 ## W1: the core (not wired: nothing changes)
@@ -296,13 +337,21 @@ relative to the force of the user's hand."
 - **Per weapon:** `WeaponDef throwScale` (1.0 for both now) times the speed and the spin. Gravity
   stays real (981 cm/s^2).
 - **The catch:** the katana glides into the catching hand along a Hermite curve that leaves at
-  its flight's speed, in `clamp(d / max(speed, 300), 0.04, 0.12)` s (was a standstill and at least
+  its flight's speed, in `clamp(d / max(speed, 300), 0.04, 0.08)` s (was a standstill and at least
   0.23 s); the tanto goes on along its flight, the speed fading as it turns into the hand (its
-  turn takes at least 0.16 s, as before). A pick-up and a force pull keep their own glides.
+  turn at least 0.05 s, was 0.16). A force pull from beyond 45 cm keeps its own glide.
+- **The snap** (2026-12-07, the owner: "a little quicker when you hit the grab button"): a weapon
+  taken within 45 cm (the katana, its scabbard, the tanto, its sheath) comes into the hand in 50
+  ms (at the hand) to 80 ms (at 45 cm), `ForcePull.h SnapSeconds`, not over the pull's law (as
+  long from 68 cm as from nearer: 0.16 to 0.23 s). A toss within the catch reach (25 cm, and 5
+  more: it is coming) of a free hand makes that hand's press the catch's, whatever the grab
+  hovers or a gadget's reach (`CatchTakesPress`). The CAUGHT line says how long the grip had been
+  down: `toss: ... CAUGHT (its handle 18 cm from the wrist, 0.21 s after it was let go; the grip
+  down 9 ms before the take)` (", held before it was let go" when it was).
 
 **Log:** `throw: the katana released from the right hand at 412 cm/s at its centre of mass (the
 hand 365, 5 samples over 89 ms), spin 7.9 rad/s, throw scale 1.00`; `throw: the katana's catch
-glide 0.06 s, keeping its flight's 330 cm/s`; `throw: the tanto's catch glide 0.05 s (at least 0.16
+glide 0.06 s, keeping its flight's 330 cm/s`; `throw: the tanto's catch glide 0.05 s (at least 0.05
 to turn into the hand), keeping its flight's 290 cm/s`. W0's `throw: ... the filter ...` line still
 comes with each release, for the comparison.
 
@@ -458,8 +507,7 @@ second).
 **Why (the owner, 2026-12-07):** "start building in the hand-to-hand combat and whether we should
 couple it to the weapon system, because I want to be able to block and parry with the arm
 guards". The research and plan: `build/housekeeping/captures/HAND-TO-HAND-RESEARCH-2026-12-07.md`
-(H1 to H4). H3 (the knock-back probes and the doubled launch) and H4 (the charged punch) come
-later; H4's rule for elites and bosses is `EliteBoss.h`.
+(H1 to H4). H3 (the launch) and H4 (the charged punch) are in the next section.
 
 **Off by default:** `hand_to_hand.txt` in the game folder turns it on (the research leaves the
 default open, so it stays off until the owner's headset test). Its words: `off`, `nopunch`,
@@ -515,3 +563,184 @@ ON ...` at load; `armguard: the forearms guard (hand_to_hand.txt): ON ...` when 
    `armguard:` line; with `game_parry.txt` it says LB went to the game.
 6. Without `hand_to_hand.txt`: no `punch:` or `armguard:` lines, and the fist only with both
    hands empty, as before.
+
+## Hand-to-hand H3 and H4: the charged launch punch
+
+**Why (the owner, 2026-12-07):** "it's both triggers where the gourd is ... as long as you start
+both triggers and then you move it to where the gourd is, that's when the effect starts to build,
+and you'll feel the controllers vibrate ... once it hits max vibration, that's max power, and then
+you need to punch with your right hand to any enemy ... it should one hit kill them ... but it
+should send them flying while it does it. And this should only one hit kill normal enemies, not
+elites or bosses." (`captures/HAND-TO-HAND-RESEARCH-2026-12-07.md`, "OWNER DECISION".)
+
+**On with `hand_to_hand.txt`** (with its punches); `nocharge` turns it off. Its words:
+`charge_time 1.5` (s from nothing to MAX in the zone), `zone 25` (cm round the gourd), `window 4
+1.5` (s MAX waits for the punch, then s it takes to fall to nothing), `launch 6 0.6` (m the launch
+pushes him, then in how many s).
+
+**The gesture** (`Charge.h`, in this order; triggers only, no grips: nothing is rewired):
+
+1. Both TRIGGERS down, anywhere, both hands empty: armed. Pressed with both hands already at the
+   gourd, it waits until one leaves (triggers first, then the zone).
+2. Both hands into the loose zone round the gourd on his right hip (`zone` cm round it, from 0.6
+   of that below to 1.6 above, so it may sit higher; always right of his middle, never the clap's
+   place): the charge builds over `charge_time`, both controllers buzzing harder with it, and both
+   hands close into fists. Out of the zone before the top, it falls back.
+3. MAX: the strongest buzz, the wind round him and a long pulse (Mushin's gust, `MushinWind.h`).
+   It waits `window` s wherever the hands go, then falls over the second number (back in the zone
+   it builds again).
+4. A RIGHT-hand punch that lands at MAX (the H1 punch, at `light` or faster): a normal enemy dies
+   of it (his health and one); an elite or a boss (`EliteBoss.h IsEliteOrBoss`: the game's elite
+   and duelist flags and the named story and Legends bosses) takes a strong hit (twice the
+   katana's, through his guard, and his guard broken) and no one hit kill. Both are launched. Every
+   person that one punch meets (up to four) is, and no later punch. A sharp pulse marks it (the
+   lightning's placeholder, as Mushin's).
+5. Letting go of either trigger before the punch cancels it, as do a hand that takes something,
+   riding, a menu, a cutscene and Jin downed. After a charged punch, let go of a trigger and press
+   both again for the next.
+
+**The launch** (`Launch.h`, `RoomMove.cpp`; the game has no launch call): his next position in
+his own move commit gets a push along the way from Jin to him (as the finisher pull's), `launch`
+m over its seconds, eased out, up to four people at once. A ray at his hips ahead of him finds a
+wall (`CastSolid`, or a deferred ray on the game's threads), and the push stops 40 cm short of it;
+at a ledge it goes on. The game's own knock-back is not measured yet: 6 m is the guess for about
+double it, and each flight's log tells what really happened so it can be set.
+
+**Log:** `charge: armed (triggers): ... the left palm {..}, the right IN {..} (forward, left, up cm
+from his hips; the gourd {3.7, -23.3, -5.7}, the zone 25 cm)` (and once a second while armed, to
+tune `zone`); `charge: charging 25%`, `50%`, `75%`; `charge: MAX: ...`; `charge: cancelled (a
+trigger let go)` (or the hands left the zone, the window ran out, a hand holds something, riding,
+a menu, a cutscene, Jin is down); `charge punch: right hit 1A2B3C4D (normal Skirmisher, archetype
+0, flags 04000225, most health 80) at 900 cm/s: KILLED, 81.0 into 80.00 health (...)`; `launch:
+1A2B3C4D (normal Skirmisher) pushed 6.0 m in 0.60 s ...`; every 0.1 s `launch: 1A2B3C4D 0.20 s:
+380 cm along (the push 380, the game's 0), ... height N`; `launch: ...: a wall 3.2 m along his
+way`; at the end `charge punch: 1A2B3C4D normal Skirmisher killed, travelled 5.8 m (... the push
+5.6 of 6.0 m in 0.60 s; the game's own 0.2 m; the fastest 1980 cm/s; followed 1.10 s)`.
+
+**To test in the headset** (`hand_to_hand.txt`, `real_hits.txt`; katana sheathed, hands empty):
+
+1. Press both triggers away from the hip, then bring both hands to the gourd: `charge: armed`,
+   then `charging` and the buzz rising, then `MAX` with the wind and the strongest buzz.
+2. Punch an ordinary bandit with the right fist: `charge punch: ... KILLED`, he flies; read
+   `travelled N m` (the owner's calibration of `launch`).
+3. The same on an elite or a boss: `not killed`, `an elite or a boss: a strong hit`, launched.
+4. Punch next to a wall: `a wall ... along his way` and the push stops short of it.
+5. Let go of a trigger at MAX: `charge: cancelled (a trigger let go)`. Press the triggers with the
+   hands already at the hip: no charge until a hand leaves and comes back. Wait out `window`:
+   `the window ran out`.
+6. A clap (the VR menu) and a gourd taken with the grip still work as before.
+
+## Hand-to-hand as a weapon class (HandWeapon.h)
+
+**Why (the owner, 2026-12-08):** "H2H combat can be added to the weapon system class; we will add
+weapons for it like iron claws and gauntlets with retractable blades."
+
+**Now** a weapon worn on the hands is a `weapon::HandWeaponDef` (`src/game/HandWeapon.h`), data
+only:
+
+- its `WeaponDef` (`WornDef`: no blade to hold, no grip, no throw);
+- its **strike surfaces** (up to 4): a capsule along the fingers from the wrist, its share of the
+  katana's hit, its jab bonus, edged or blunt, and the retractable blade it belongs to (or none);
+- its **block surfaces** (up to 2): a capsule along the forearm, its reach, and the arm speeds of
+  a soft and a perfect parry;
+- its speed band (light, firm, hard: 0.6, 1 and 1.5 of a strike), its stagger (from what speed,
+  one a person how often), its guard wear and its haptics (the buzz's least and span);
+- its **retractable blades** (up to 2): seconds to extend and to retract, in or out at first. A
+  blade's strike surface is live only while the blade is out, and only as long as it is out
+  (`BladeState`: `Extend`, `Retract`, `Toggle`, `Update(dt)`; `SurfaceNow`).
+
+One set of rules serves every hand weapon: `ScaleAt`, `StrikeAmount`, `StrikeWear`,
+`StrikeStaggers`, `StrikeFeel`, `GuardGrade` (the arm guard's block, soft and perfect parry) and
+`StaggerQuiet`.
+
+- **The bare hands** are `unarmed::BareHands(config)`: the knuckles (one strike), the forearms
+  (one guard), no blade, `hand_to_hand.txt`'s numbers as the def's data. The punch
+  (`RealHit.cpp PunchMeet`: amount, wear, stagger, buzz), the arm guard's grade
+  (`BlockHit.cpp MeetArms`) and the knuckles' and forearms' capsules (`CameraProbe.cpp`) go
+  through the def. `unarmed::PunchAmount`, `PunchWear`, `PunchStaggers`, `PunchFeel`,
+  `SpeedScale`, `ArmGrade` and `StaggerQuiet` are now thin calls into it. Nothing a player feels
+  changed: `hand_weapon_selftest` compares the rules bit for bit with frozen copies of them as
+  they were (3da9bf4) over thousands of speeds, heights, guards and crossings.
+- **Stubs, not equippable** (`equippable` false, no mesh, behind no switch): `IronClawsDef` (three
+  edged claws to 22 cm past the wrist, 0.8 of the katana's hit, the knuckles too, the claw's
+  back guarding 35 cm) and `GauntletDef` (armoured knuckles at 0.6, a wrist blade at 1.0 that
+  extends 30 cm in 0.12 s and retracts in 0.18 s, a plate guarding 40 cm that parries at 280 and
+  560 cm/s). The selftest runs both through the same strike, wear, stagger, buzz, guard and
+  capsule paths as the fists.
+
+**Next:** equipping one (a mesh on the hand, a slot in the weapon state), and the blade's
+extend and retract on a gesture.
+
+## Hand-to-hand: the perfect arm parry, then Jin's launching kick (parry_kick.txt)
+
+**Why (the owner, 2026-12-07):** "If you get a perfect parry with hand-to-hand, when you swing your
+arms, Jin should do that kick that he does to launch enemies, and the enemies should get launched
+with that kick." Research and plan: `build/housekeeping/captures/H2H-PARRY-KICK-RESEARCH-2026-12-07.md`
+(P0: probes K0 and K1; P1: the mod's kick). Built here: the P0 probe (logs only) and P1.
+
+**Off by default.** `parry_kick.txt` in the game folder turns on the mod's kick; the word `probe`
+makes it log only. It needs `hand_to_hand.txt` (the arm guards), `real_hits.txt` and
+`physical_blocks.txt`. Its words: `off`, `probe`, `ask` (with `probe`: also ask the game's kick by
+key at him, probe K2), `key C558A7367555F00A` (the Typhoon Kick), `window 1200` (ms after the
+parry), `after 120` (ms: the parry's own follow-through is no kick), `swing 700` (cm/s of the
+fastest forearm against Jin's root), `cone 60` (degrees off him: Jin's facing and the swing's
+flat way), `reach 2.5` (m), `damage 2` (of the hardest punch), `launch 4 0.5` (m, s).
+
+**The rule** (`ParryKick.h`, `RealHit.cpp ParryKickUpdate`):
+
+1. A **perfect arm parry** arms it (`blockhit::LastArmPerfect`, on either path: the mod meets it
+   with the katana stored, or LB for the game's guard with it in a hand). A short buzz in the
+   parrying hand says it is ready (not with `probe`). Only the man parried can be kicked.
+2. Within `window` ms (not in the first `after` ms) a forearm swung at `swing` cm/s or faster
+   toward him (a swing mostly up or down counts by Jin's facing alone) kicks, once per parry.
+3. He must be alive, a person, no ally, within `reach` and in front of Jin. Not during Mushin, a
+   standoff, a game move, or the game's slow motion after a blade parry.
+4. **The kick** (no game move, so Jin's body stays the player's and the view does not move): the
+   hand weapon's hardest strike (the bare hands' knuckles at `hard`, `HandWeapon.h`) times
+   `damage`, through his guard. By his rank: a normal enemy plays his own Stun reaction and is
+   launched `launch` m (the charged punch's launch, `roommove::Launch`, which stops short of
+   walls); an elite's guard is broken (his Break reaction) and he flies half as far; a boss or a
+   duelist only staggers (no launch). A hard pulse in the kicking hand and a short one in both.
+   The swing that kicks is no punch on him too, and spends no charge.
+
+**Log:** at load `parry kick: ON (the mod's kick) (parry_kick.txt): a swing of 700 cm/s 120 to
+1200 ms after a perfect arm parry, ...`; `parry kick: ARMED by a perfect left arm parry of 1A2B3C
+(the mod met it, the arm's swing 640 cm/s) ...`; once per reason `parry kick: not yet: he is
+beyond reach (...)`; `parry kick: NO kick: the window ran out (... the fastest yet 520 ...)`;
+`parry kick: KICKED 1A2B3C (normal Skirmisher, ...) with the right arm at 910 cm/s, 1.4 m away, 430
+ms after the parry: 37.5 into 80.00 health (...); his Stun reaction; launched`, then the launch's
+own `launch:` lines and its end line (still named `charge punch: ... travelled N m`). With `probe`: `parry kick (PROBE): WOULD kick ...`; with `probe ask`: `parry
+kick (probe K2): asked the game's kick C558A7367555F00A at ... the game said YES (reason 123)` and,
+0.5 s later, `... the katana's move ... (CHANGED / the same), the katana IN A HAND / stored`.
+
+**To test in the headset.** Do them in this order; each step's log lines are what to read.
+
+- **P0 / K0 (no build, flat game, pad in hand):** with `record_states.txt` and `pair_trace.txt` in
+  the game folder, in the Wind stance hold Y on an enemy for the Typhoon Kick, 3 times; then do
+  any other kick of Jin's you mean by "that kick", 3 times. Read the `ability: JIN asks` and
+  `move: JIN starts move key` lines: is the kick's key `C558A7367555F00A`?
+- **P0 / K1 (no build):** copy `mushin.txt` aside, add `strike dive` and
+  `dive key C558A7367555F00A` to it, and do Mushin's draw-cut toward an enemy, 3 times in the Stone
+  stance and 3 in the Wind stance. Read `Mushin: ... the dive STARTED ... Jin's move K`, or the
+  asks refused. Put `mushin.txt` back afterwards.
+- **P0 / K6 and the probe:** `hand_to_hand.txt` plus `parry_kick.txt` containing `probe`. Katana
+  sheathed, swing a forearm hard into 10 attacks: count `parried ... a perfect` against `a soft
+  parry` in the `armguard:` lines (if perfects are rare, lower `perfect` in
+  `hand_to_hand.txt`). After each perfect (`parry kick: ARMED`), swing either arm at him within
+  about a second: `parry kick (PROBE): WOULD kick ...`, and nothing happens to him. Swing away from
+  him once, wait it out once: `not yet: the swing does not go toward him`, `NO kick: the window
+  ran out`.
+- **P0 / K2:** `parry_kick.txt` with `probe` and `ask` (both words). Katana sheathed, 5 perfect
+  arm parries each followed by a swing: read `parry kick (probe K2): ... the game said YES/no` and
+  the 0.5 s line: did Jin kick, did the katana come into his hand (`IN A HAND`), and did the view
+  move? Then remove `ask`.
+- **P1, the mod's kick:** `parry_kick.txt` empty (no `probe`). Perfect-parry an ordinary bandit,
+  then swing an arm at him: he takes a strong hit, staggers in his own stun, and flies about 4 m
+  (`parry kick: KICKED`, then the launch's end line, which is still named `charge punch: ... travelled N m`). Do it 3 times in the open, once next
+  to a wall (he stops short of it) and once next to a ledge (he goes over). Then once on an elite
+  (`his guard BROKEN`, about 2 m) and once on a boss or in a duel (`a stagger`, no launch).
+  Check that a blade parry with the katana drawn (the game's slow motion) never kicks.
+- Say how it felt: the window (1.2 s), the swing speed (700), the distance (4 m).
+
+**Next (P3, not built):** Jin's real Typhoon Kick as a game move (`kick_move on`), only if K1 and
+K2 show the game starts it without drawing the katana, and K5 shows it is comfortable.

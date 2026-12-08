@@ -1,0 +1,32 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+// The fortress loop's first slice, the game side (fortress.txt; the rules in Fortress.h, the
+// player's page docs/FORTRESS.md, the research and the design in
+// build/housekeeping/captures/FORTRESS-SYSTEMS-2026-12-08.md). A dev switch, off without its
+// file; with `probe` (or an empty file) it only reads and logs.
+namespace tsv::fortress {
+
+// fortress.txt in `dir` (the game folder), live; writes the game thread's lines to the log.
+// Control thread, twice a second.
+void ReadSwitch(const std::wstring& dir);
+
+// Every image of the main view (as occupation::NoteImage has them): the readings, the events
+// and the counter-attack's waves run here, on the game's thread.
+void NoteImage(bool gameplay, bool menu);
+
+// The challenge (ChallengeGame.h): the game's own alarm (its setter, level 2, as ENSURE_ALARMED
+// calls it) raised on every encounter whose rosters hold one of `people`, so they come at Jin
+// and fight as the game has them. Needs no fortress.txt. The game's thread only.
+struct AlarmResult {
+    bool ready = false;   // the game's code is as expected
+    int found = 0;        // of `people`, found in an encounter's roster
+    int raised = 0;       // encounters raised now
+    int already = 0;      // encounters already alarmed
+    const char* why = ""; // not ready: why
+};
+AlarmResult RaiseAlarmFor(const uintptr_t* people, int n);
+
+}  // namespace tsv::fortress

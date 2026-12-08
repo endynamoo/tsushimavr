@@ -8,7 +8,9 @@
 #include <cstdio>
 #include <string>
 
+#include "game/GameMove.h"
 #include "game/Tanto.h"
+#include "game/TantoImpale.h"
 
 using namespace tsv::tanto;
 namespace grab = tsv::grab;
@@ -367,6 +369,24 @@ void TestDrop() {
         out = d.Update(Step(true, false, -30.0f));
     }
     Check("pick up: in the hand", out.turn == 1.0f && !out.fromGround);
+    {
+        // The snap: taken within reach (or caught), in the hand within 80 ms, not the 0.16 s
+        // turn it once had at the least.
+        Draw s = Drawn();
+        Draw::Output o = s.Update(Step(false, false, -30.0f));
+        Check("snap: dropped first", o.state == State::Dropped);
+        Draw::Input snap = Step(true, false, -30.0f);
+        snap.pickUp = true;
+        snap.pickTime = PullSeconds(20.0f, 290.0f, 1.5f);
+        o = s.Update(snap);
+        int images = 0;
+        while (o.turn < 1.0f && images < 100) {
+            o = s.Update(Step(true, false, -30.0f));
+            ++images;
+        }
+        Check("snap: picked up from 20 cm, in the hand within 80 ms",
+              o.turn == 1.0f && images * (1.0f / 72.0f) <= 0.08f + 1.0f / 72.0f);
+    }
     // A grip that is not near it does nothing.
     d.Update(Step(false, false, -30.0f));
     out = d.Update(Step(true, false, -30.0f));
@@ -640,26 +660,34 @@ void TestForcePull() {
     Check("pull: the hand's way not known: not pulled", ChoosePull(t, r) == Loose::None);
     t[static_cast<int>(Loose::Tanto)] = Thing(40.0f, 120.0f, true);
     Check("pull: within 45 cm any grip takes it, as before", ChoosePull(t, r) == Loose::Tanto);
-    t[static_cast<int>(Loose::Tanto)] = Thing(130.0f, 10.0f, true);
-    r.atBody = true;
-    Check("pull: the hand at his body (a re-grip at the belt): never a pull",
+    t[static_cast<int>(Loose::Tanto)] = Thing(130.0f, 30.0f, true);
+    r.bodyDistance = 6.0f;
+    Check("pull: the hand on the belt, not clearly pointing (a re-grip): never a pull (bout 163)",
           ChoosePull(t, r) == Loose::None);
-    r.atBody = false;
+    t[static_cast<int>(Loose::Tanto)] = Thing(130.0f, 10.0f, true);
+    Check("pull: the hand on the belt, pointing clearly at it: pulled", ChoosePull(t, r) == Loose::Tanto);
+    // Bout 229: stuck at his feet, the hand by the hip 20 cm from the hilt, pointed at: pulled.
+    t[static_cast<int>(Loose::Tanto)] = Thing(110.0f, 30.0f, true);
+    r.bodyDistance = 20.0f;
+    Check("pull: bout 229: the hand by the hip, pointing at the tanto at his feet: pulled",
+          ChoosePull(t, r) == Loose::Tanto);
+    r.bodyDistance = -1.0f;
+    t[static_cast<int>(Loose::Tanto)] = Thing(130.0f, 10.0f, true);
     r.realistic = true;
     Check("pull: realistic_grab.txt: within 45 cm only", ChoosePull(t, r) == Loose::None);
     r.realistic = false;
     r.pull = false;
     Check("pull: nopull: within 45 cm only", ChoosePull(t, r) == Loose::None);
     r.pull = true;
-    t[static_cast<int>(Loose::Tanto)] = Thing(230.0f, 0.0f, true);
-    Check("pull: further than 2 m: not", ChoosePull(t, r) == Loose::None);
+    t[static_cast<int>(Loose::Tanto)] = Thing(260.0f, 0.0f, true);
+    Check("pull: further than 2.5 m: not", ChoosePull(t, r) == Loose::None);
     // The katana's own pull: no aim needed, as before.
     LooseThing k[kLooseKinds];
     k[static_cast<int>(Loose::Katana)] = Thing(150.0f, 90.0f, false);
     Check("pull: the katana alone, not pointed at: pulled as before", ChoosePull(k, r) == Loose::Katana);
-    r.atBody = true;
+    r.bodyDistance = 5.0f;
     Check("pull: the katana alone, the hand at his body: as before", ChoosePull(k, r) == Loose::Katana);
-    r.atBody = false;
+    r.bodyDistance = -1.0f;
     // Both loose: the one the hand points at.
     k[static_cast<int>(Loose::Tanto)] = Thing(120.0f, 8.0f, true);
     k[static_cast<int>(Loose::Katana)] = Thing(150.0f, 50.0f, false);
@@ -689,10 +717,155 @@ void TestForcePull() {
     const float katana = 170.0f / 290.0f;
     Check("pull: 1.5 times the katana's speed",
           std::fabs(PullSeconds(170.0f, 290.0f, 1.5f) - katana / 1.5f) < 1e-4f);
-    Check("pull: as long from near as from 68 cm, from far as from 170",
-          PullSeconds(10.0f, 290.0f, 1.5f) == PullSeconds(68.0f, 290.0f, 1.5f) &&
+    Check("pull: as long from 46 cm as from 68 cm, from far as from 170",
+          PullSeconds(46.0f, 290.0f, 1.5f) == PullSeconds(68.0f, 290.0f, 1.5f) &&
               PullSeconds(199.0f, 290.0f, 1.5f) == PullSeconds(170.0f, 290.0f, 1.5f));
+    // The snap (2026-12-07: "a little quicker when you hit the grab button"): within 45 cm it
+    // comes in 50 to 80 ms, whatever the pull's speed.
+    Check("snap: at the hand 50 ms", std::fabs(PullSeconds(0.0f, 290.0f, 1.5f) - 0.05f) < 1e-5f);
+    Check("snap: at 45 cm 80 ms", std::fabs(PullSeconds(45.0f, 290.0f, 1.5f) - 0.08f) < 1e-5f);
+    Check("snap: at 20 cm under 70 ms, faster than the old 0.16 s",
+          PullSeconds(20.0f, 290.0f, 1.5f) < 0.07f && PullSeconds(20.0f, 20.0f, 0.1f) < 0.07f);
     Check("pull: a bad speed is the katana's default", PullSeconds(100.0f, NAN, 1.0f) == 100.0f / 290.0f);
+}
+
+// tanto_impale.txt (TantoImpale.h): a tanto perfect parry -> the dive.
+void TestImpale() {
+    namespace ti = tsv::tantoimpale;
+    namespace gm = tsv::gamemove;
+    ti::Config c = ti::Parse(false, "on");
+    Check("impale: no file is off", c.mode == ti::Mode::Off);
+    c = ti::Parse(true, "");
+    Check("impale: an empty file is on, with the defaults",
+          c.mode == ti::Mode::On && c.speed == 500.0f && c.reach == 500.0f && c.cone == 45.0f &&
+              c.grace == 300.0f && !c.thrustOnly && c.key == 0);
+    Check("impale: probe and off", ti::Parse(true, "probe").mode == ti::Mode::Probe &&
+                                       ti::Parse(true, "off").mode == ti::Mode::Off &&
+                                       ti::Parse(true, "probe\non").mode == ti::Mode::On);
+    c = ti::Parse(true, "speed 650, reach 420 cone 60 grace 500 thrust_only key 0xC35806AF2D079700");
+    Check("impale: every word", c.speed == 650.0f && c.reach == 420.0f && c.cone == 60.0f &&
+                                    c.grace == 500.0f && c.thrustOnly &&
+                                    c.key == 0xC35806AF2D079700ull);
+    c = ti::Parse(true, "speed 1 reach 9000 cone 1 grace 99999 key zz");
+    Check("impale: clamped, a bad key ignored", c.speed == 100.0f && c.reach == 1000.0f &&
+                                                    c.cone == 10.0f && c.grace == 1500.0f &&
+                                                    c.key == 0);
+
+    // The window: a parry's opens it, a dodge's never; grace after; one ask spends it.
+    ti::Window w;
+    Check("window: a dodge's does not open it",
+          w.Update(1000, true, true) == ti::Window::Event::None && !w.Live(1000, 300.0f));
+    Check("window: a parry's opens it", w.Update(2000, true, false) == ti::Window::Event::Opened &&
+                                            w.Live(2000, 300.0f) && w.count() == 1);
+    Check("window: no event while it stays open", w.Update(2100, true, false) ==
+                                                      ti::Window::Event::None);
+    Check("window: closes with the slow motion", w.Update(3400, false, false) ==
+                                                     ti::Window::Event::Closed && !w.open());
+    Check("window: the grace", w.Live(3700, 300.0f) && !w.Live(3701, 300.0f) &&
+                                   !w.Live(3401, 0.0f));
+    w.Update(5000, true, false);
+    w.Use();
+    Check("window: one ask spends it", !w.Live(5001, 300.0f) && w.used() && w.count() == 2);
+    w.Update(6000, false, false);
+    Check("window: spent stays spent in the grace", !w.Live(6100, 300.0f));
+    Check("window: a new parry opens it fresh", w.Update(7000, true, false) ==
+                                                    ti::Window::Event::Opened &&
+                                                    w.Live(7000, 300.0f) && !w.used());
+    Check("window: a counted window turning into a dodge's closes it",
+          w.Update(7100, true, true) == ti::Window::Event::Closed);
+
+    // The gate.
+    const ti::Config on = ti::Parse(true, "");
+    Check("gate: a thrust in the window with the tanto asks",
+          ti::Gate(on, true, true, false, false, false, 825.0f, true) == ti::Why::Ask);
+    Check("gate: a cut asks too", ti::Gate(on, true, true, false, false, false, 3638.0f, false) ==
+                                      ti::Why::Ask);
+    Check("gate: thrust_only refuses a cut",
+          ti::Gate(ti::Parse(true, "thrust_only"), true, true, false, false, false, 900.0f, false) ==
+              ti::Why::NotThrust);
+    Check("gate: off", ti::Gate(ti::Parse(true, "off"), true, true, false, false, false, 900.0f,
+                                true) == ti::Why::Off);
+    Check("gate: probe still judges (the caller logs only)",
+          ti::Gate(ti::Parse(true, "probe"), true, true, false, false, false, 900.0f, true) ==
+              ti::Why::Ask);
+    Check("gate: no window", ti::Gate(on, false, true, false, false, false, 900.0f, true) ==
+                                 ti::Why::NoWindow);
+    Check("gate: the katana is not the tanto's", ti::Gate(on, true, false, false, false, false,
+                                                          900.0f, true) == ti::Why::NotTanto);
+    Check("gate: once a swing", ti::Gate(on, true, true, true, false, false, 900.0f, true) ==
+                                    ti::Why::Asked);
+    Check("gate: a slow swing waits",
+          ti::Gate(on, true, true, false, false, false, 400.0f, true) == ti::Why::Slow &&
+              ti::Gate(on, true, true, false, false, false, NAN, true) == ti::Why::Slow);
+    Check("gate: not in a game move", ti::Gate(on, true, true, false, true, false, 900.0f, true) ==
+                                          ti::Why::Moving);
+    Check("gate: not dead", ti::Gate(on, true, true, false, false, true, 900.0f, true) ==
+                                ti::Why::Dead);
+    Check("gate: the quiet ones", ti::Quiet(ti::Why::NoWindow) && ti::Quiet(ti::Why::Slow) &&
+                                      ti::Quiet(ti::Why::Asked) && ti::Quiet(ti::Why::NotTanto) &&
+                                      !ti::Quiet(ti::Why::Moving) && !ti::Quiet(ti::Why::NotThrust) &&
+                                      !ti::Quiet(ti::Why::Ask));
+    Check("fallback: X only in the slow motion", ti::FallbackX(true) && !ti::FallbackX(false));
+    char text[400];
+    Check("impale: described", ti::Describe(on, text, sizeof(text)) > 0 &&
+                                   ti::Describe(ti::Parse(true, "probe"), text, sizeof(text)) > 0 &&
+                                   ti::Describe(ti::Config{}, text, sizeof(text)) > 0);
+
+    // The move: asked by key as the dive, not Mushin's; the tanto's hit path still makes none.
+    Check("move: the impale is a dive asked by key, not Mushin's",
+          gm::AskedByKey(gm::Kind::TantoImpale) && gm::IsDive(gm::Kind::TantoImpale) &&
+              gm::IsDive(gm::Kind::MushinDive) && !gm::IsDive(gm::Kind::IaiCounter) &&
+              !gm::IsMushin(gm::Kind::TantoImpale) && gm::EndsWithJinsMove(gm::Kind::TantoImpale));
+    const gm::Profile p = gm::ProfileOf(gm::Kind::TantoImpale);
+    const gm::Profile d = gm::ProfileOf(gm::Kind::MushinDive);
+    Check("move: the dive's timing, no pull", !p.pulls && p.startMs == 300 &&
+                                                  p.landMs == d.landMs && p.afterMs == d.afterMs);
+    Check("move: the tanto's own rule stands", !AllowsGameMove(true) && AllowsGameMove(false));
+}
+
+// The left hand's loose draw across the body (bout 230): its whole pull out of the mouth.
+void TestLooseDraw() {
+    const float along[3] = {0.0f, 0.0f, -10.0f}, aside[3] = {9.0f, 0.0f, -4.0f};
+    const float back[3] = {0.0f, 5.0f, 3.0f}, square[3] = {10.0f, 0.0f, -1.0f};
+    Check("loose: along the line counts the same", tsv::tanto::DrawTravel(along, false) == 10.0f &&
+                                                       tsv::tanto::DrawTravel(along, true) == 10.0f);
+    Check("loose: the right hand counts only along the line", tsv::tanto::DrawTravel(aside, false) == 4.0f);
+    Check("loose: the left hand counts its whole pull out",
+          std::fabs(tsv::tanto::DrawTravel(aside, true) - std::hypot(9.0f, 4.0f)) < 1e-4f);
+    Check("loose: never into the sheath", tsv::tanto::DrawTravel(back, true) == 0.0f);
+    Check("loose: nearly square to the line counts only the line", tsv::tanto::DrawTravel(square, true) == 1.0f);
+    // The machine: a left hand pulled out to its side comes free.
+    Draw d;
+    Draw::Input in = Step(true, true, 0.0f);
+    in.loose = true;
+    d.Update(in);
+    in = Step(true, false, 0.0f);
+    in.loose = true;
+    in.hand[0] = 20.0f;
+    in.hand[2] = -12.0f;
+    const Draw::Output out = d.Update(in);
+    Check("loose: a left pull to its side frees it", out.state == State::Held && out.event == Event::Freed);
+    Draw r;
+    r.Update(Step(true, true, 0.0f));
+    in.loose = false;
+    Check("loose: the same pull by the right hand does not", r.Update(in).state == State::Sliding);
+}
+
+// The pinch's snatch (bout 230): out of its sheath straight into a hand that holds the katana.
+void TestSnatch() {
+    Draw d;
+    Draw::Input in = Step(true, false, 0.0f);
+    in.snatch = true;
+    Draw::Output out = d.Update(in);
+    Check("snatch: out into the hand at once", out.state == State::Held && out.event == Event::Snatched &&
+                                                   out.turn < 1.0f && out.hold);
+    for (int i = 0; i < 30; ++i) {
+        out = d.Update(Step(true, false, -30.0f));
+    }
+    Check("snatch: turned into the hand", out.state == State::Held && out.turn == 1.0f);
+    Draw e;
+    in.grip = false;
+    Check("snatch: not without the grip", e.Update(in).state == State::Stored);
 }
 
 int main() {
@@ -703,11 +876,14 @@ int main() {
     TestReverse();
     TestDrop();
     TestDraw();
+    TestLooseDraw();
+    TestSnatch();
     TestAnchor();
     TestHits();
     TestAssassination();
     TestJointChoice();
     TestGameAssassinationGate();
+    TestImpale();
     std::printf("tanto: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

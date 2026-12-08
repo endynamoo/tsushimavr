@@ -18,9 +18,9 @@
 #include "game/BloodGame.h"
 #include "game/ContactSparks.h"
 #include "game/CutsceneSkipGame.h"
+#include "game/GhostClones.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
-#include "game/Standoff.h"
 #include "game/NativeDrop.h"
 #include "game/PoleParry.h"
 #include "game/RealHit.h"
@@ -361,6 +361,20 @@ struct LastGuard {
     float health = 0.0f;
 };
 LastGuard g_lastGuard;
+// The last perfect arm parry (LastArmPerfect, the parry kick).
+std::mutex g_armPerfectLock;
+ArmPerfect g_armPerfect;
+void NoteArmPerfect(uintptr_t owner, int arm, bool byMod, float swing) {
+    std::lock_guard lock(g_armPerfectLock);
+    const uint32_t number = g_armPerfect.number + 1;
+    g_armPerfect = ArmPerfect{};
+    g_armPerfect.number = number == 0 ? 1 : number;
+    g_armPerfect.owner = owner;
+    g_armPerfect.arm = arm;
+    g_armPerfect.tick = GetTickCount64();
+    g_armPerfect.byMod = byMod;
+    g_armPerfect.swing = swing;
+}
 struct LastUnmet {
     double at = -1.0;
     uintptr_t owner = 0;
@@ -736,17 +750,6 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
         }
         return;
     }
-    // Nor in a standoff under its own rules (`strike own`, the owner 2026-12-06: "follow the same
-    // rules as Mushin where we don't use animations ... but without Mushin").
-    if (standoff::OwnRules()) {
-        if (now - g_mushinNoPressLog >= 2.0) {
-            g_mushinNoPressLog = now;
-            Log("parry: in a standoff (strike own) no LB for the game against %llX: the game's "
-                "block is a paired animation that takes Jin's body; the mod's own block meets it",
-                static_cast<unsigned long long>(owner));
-        }
-        return;
-    }
     // An attack the mod already met itself stays the mod's: LB now would hand the rest of its
     // requests to the game's late guard (bout 227: four deaths to poles).
     if (MetHolds(weapon, now)) {
@@ -936,13 +939,12 @@ int MeetArms(Weapon* weapon, double now, const blade::Crossing& bladeAt, bool bl
         }
         float move[3];
         g_armTrack[side].MotionAt(crossed[side].mine, move);
-        unarmed::Config config;
-        config.reach = g_arms.reach;
-        config.soft = g_arms.soft;
-        config.perfect = g_arms.perfect;
-        // Closing in, it is graded before it is in reach (PressArm times LB by `coming`).
-        grade[side] = unarmed::ArmGrade(crossed[side], move, g_arms.mayParry[side], config,
-                                        closing ? 1.0e6f : ReachOf(*weapon), &swings[side]);
+        // The bare hands' block surface (HandWeapon.h), hand_to_hand.txt's numbers. Closing
+        // in, it is graded before it is in reach (PressArm times LB by `coming`).
+        const weapon::BlockSurface forearm =
+            unarmed::ForearmsOf(g_arms.reach, g_arms.soft, g_arms.perfect);
+        grade[side] = weapon::GuardGrade(forearm, crossed[side], move, g_arms.mayParry[side],
+                                         closing ? 1.0e6f : ReachOf(*weapon), &swings[side]);
         hit.met = grade[side] != blade::Guard::None;
         hit.distance = crossed[side].distance;
     }
@@ -980,7 +982,7 @@ void PressArm(Weapon* weapon, uintptr_t owner, double now) {
                                 g_gameParry.load(std::memory_order_relaxed)) ||
         !ArmsOn() || weapon->pressed || SlowMotion() ||
         (mushin::Active() && mushin::StrikeMoveNow() == mushin::StrikeMove::Own) ||
-        standoff::OwnRules() || MetHolds(weapon, now) ||
+        MetHolds(weapon, now) ||
         (input::LastGuardWasDodge() && GetTickCount64() - input::LastGuardPress() < kAfterDodgeMs)) {
         return;
     }
@@ -1022,6 +1024,7 @@ void PressArm(Weapon* weapon, uintptr_t owner, double now) {
     }
     if (guard == blade::Guard::Perfect) {
         g_perfectTick.store(GetTickCount64(), std::memory_order_relaxed);
+        NoteArmPerfect(owner, side, false, swing);
     }
     {
         std::lock_guard lock(g_guardFoesLock);
@@ -1154,6 +1157,7 @@ bool Meets(uintptr_t request) {
         return false;
     }
     realhit::NoteAttackerOfJin(owner);  // his hit is on Jin: an enemy (Sides.h)
+    ghostclones::NoteAttack(owner, address);  // Ghost Host's clones learn his attack's key
     Weapon* weapon = Follow(address);
     const double now = Now();
     // The rest of an attack the mod met itself: dropped too, whatever LB does now (bout 227).
@@ -1252,6 +1256,9 @@ bool Meets(uintptr_t request) {
                           held ? blade::Name(guard) : "none in the hand", held ? at.distance : -1.0f);
             LogArm(side, armGuard, owner, armAt, armSwing, how);
             NoteGuard(weapon, owner, armGuard, true, now);
+            if (armGuard == blade::Guard::Perfect) {
+                NoteArmPerfect(owner, side, true, armSwing);
+            }
             weapon->cover.Set(now);
             weapon->metId = id;  // the rest of it stays the mod's (MetHolds)
             weapon->metAt = now;
@@ -1478,6 +1485,15 @@ void NoteSwordLeft(const char* why) {
     g_swordLeftTick.store(GetTickCount64(), std::memory_order_relaxed);
 }
 
+bool LastArmPerfect(ArmPerfect* out) {
+    std::lock_guard lock(g_armPerfectLock);
+    if (g_armPerfect.number == 0) {
+        return false;
+    }
+    *out = g_armPerfect;
+    return true;
+}
+
 bool Last(Met* met, float* age) {
     std::lock_guard lock(g_metMutex);
     if (g_met.number == 0) {
@@ -1633,7 +1649,7 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
     }
     if (hilt && tip) {
         // blood.txt: the game's blood on the katana (BloodGame.h), by its model when known.
-        blood::NoteBlade(hilt, tip, realhit::JinWeapon());
+        blood::NoteBlade(hilt, tip, realhit::JinWeapon(), jin);
     }
     // No blade in the hand: a held scabbard is the stand-in (Scabbard.h).
     g_bladeIsSecond = (!hilt || !tip) && g_second;

@@ -1,12 +1,15 @@
 // Offline checks for two hands on one weapon (src/game/TwoHand.h): the katana and the tanto,
 // either hand first, the hands fitting even on the tanto's short handle, a hand letting go,
-// and the direction solved from both hands. Bout 227: "If the hands fit and you can grip them,
-// you should be able to two-hand it, even if it's a little tanto."
+// the direction solved from both hands, and the grip roles (bout 229: the first hand to grip is
+// the real grip, the second a fake one only posed on the handle, either hand first). Bout 227:
+// "If the hands fit and you can grip them, you should be able to two-hand it, even if it's a
+// little tanto."
 //
 //   build\bin\two_hand_selftest.exe
 
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 
 #include "game/TwoHand.h"
 
@@ -186,6 +189,391 @@ void TestAim() {
     Check("aim: no share, no turn", !w::AimMain(now, want, 0.0f, turn, &angle));
 }
 
+
+// --- Grip roles (bout 229): the first hand real, the second fake, by grip order ---------------
+
+const w::Act kOwnerActs[] = {w::Act::Grip, w::Act::Steer, w::Act::Drop, w::Act::Sheathe,
+                             w::Act::Reparent};
+const w::Act kAllButPose[] = {w::Act::Take, w::Act::Grip, w::Act::Steer, w::Act::Pull,
+                              w::Act::Drop, w::Act::Sheathe, w::Act::Reparent};
+
+// The fake hand may only be posed; the real one owns the weapon.
+void CheckRoles(const char* what, const w::GripRoles& r, int real, int fake) {
+    char name[200];
+    std::snprintf(name, sizeof(name), "%s: the real grip is hand %d, the fake %d", what, real, fake);
+    Check(name, r.real() == real && r.fake() == fake);
+    for (w::Act a : kOwnerActs) {
+        std::snprintf(name, sizeof(name), "%s: the real hand may %s", what, w::ActName(a));
+        Check(name, r.Allows(real, a));
+    }
+    std::snprintf(name, sizeof(name), "%s: the real hand takes nothing it already holds", what);
+    Check(name, !r.Allows(real, w::Act::Take) && !r.Allows(real, w::Act::Pull));
+    const int other = 1 - real;
+    for (w::Act a : kAllButPose) {
+        std::snprintf(name, sizeof(name), "%s: the second hand may never %s", what, w::ActName(a));
+        Check(name, !r.Allows(other, a));
+    }
+    std::snprintf(name, sizeof(name), "%s: the second hand is posed on the handle", what);
+    Check(name, r.Allows(other, w::Act::Pose));
+}
+
+// The weapon system's loop as CameraProbe runs it, for one weapon: which hand holds it (taken
+// by the first grip), the two-hand machine for the second hand, and the roles from both. The
+// other hand's press never takes a held weapon (no pass); the real hand letting go hands it
+// over when the fake still grips, else it falls.
+struct Sim {
+    w::HandleSpan span;
+    float mainAt = 0.0f;
+    float supportPalm = 0.0f;  // where along the handle a second hand's palm comes
+    w::TwoHand two;
+    w::GripRoles roles;
+    int holder = -1;
+    int falls = 0;
+    int changes = 0;  // the holder changed by anything but a take from nothing or a hand-over
+    w::RoleEvent last = w::RoleEvent::None;
+    bool grip[2] = {};
+
+    void Step(bool left, bool right) {
+        const bool now[2] = {left, right};
+        if (holder >= 0 && !now[holder]) {
+            const int to = roles.HandOver(now[holder], now[1 - holder]);
+            if (to >= 0) {
+                holder = to;
+            } else {
+                holder = -1;
+                ++falls;
+            }
+        }
+        if (holder < 0) {  // a loose weapon: the first press takes it
+            for (int s = 0; s < 2 && holder < 0; ++s) {
+                if (now[s] && !grip[s] && roles.Allows(s, w::Act::Take)) {
+                    holder = s;
+                }
+            }
+        } else {
+            // A press by the other hand: never a take while it is held (the original bug).
+            for (int s = 0; s < 2; ++s) {
+                if (s != holder && now[s] && !grip[s] && roles.real() == holder &&
+                    roles.Allows(s, w::Act::Take)) {
+                    holder = s;
+                    ++changes;
+                }
+            }
+        }
+        w::TwoHandInput in;
+        in.held = holder >= 0;
+        in.main = holder;
+        in.mainAt = mainAt;
+        in.dt = 1.0f / 90.0f;
+        for (int s = 0; s < 2; ++s) {
+            in.grip[s] = now[s];
+            in.free[s] = s != holder;
+            in.known[s] = true;
+            in.palm[s][2] = s == holder ? mainAt : supportPalm;
+        }
+        two.Update(in, span);
+        const int second = two.hold() && two.main() == holder ? two.support() : -1;
+        const w::RoleEvent e = roles.Update(holder, second);
+        if (e != w::RoleEvent::None) {
+            last = e;
+        }
+        grip[0] = left;
+        grip[1] = right;
+    }
+    void Steps(bool left, bool right, int n) {
+        for (int i = 0; i < n; ++i) {
+            Step(left, right);
+        }
+    }
+};
+
+Sim MakeSim(const w::HandleSpan& span, float mainAt, float supportPalm) {
+    Sim s;
+    s.span = span;
+    s.mainAt = mainAt;
+    s.supportPalm = supportPalm;
+    return s;
+}
+
+void TestRolesOrder(const char* what, const w::HandleSpan& span, float mainAt, float palm) {
+    char name[200];
+    for (int first = 0; first < 2; ++first) {
+        const int second = 1 - first;
+        char tag[96];
+        std::snprintf(tag, sizeof(tag), "%s, the %s hand first", what, first == 0 ? "left" : "right");
+        Sim sim = MakeSim(span, mainAt, palm);
+        sim.Steps(false, false, 3);
+        sim.Steps(first == 0, first == 1, 5);
+        std::snprintf(name, sizeof(name), "%s: equipped in the first hand", tag);
+        Check(name, sim.holder == first && sim.roles.real() == first && sim.roles.fake() < 0 &&
+                        sim.last == w::RoleEvent::Equipped);
+        sim.Steps(true, true, 20);  // the second grip goes down at the handle
+        std::snprintf(name, sizeof(name), "%s: the second grip joins, the weapon stays put", tag);
+        Check(name, sim.holder == first && sim.changes == 0 && sim.two.hold() &&
+                        sim.two.support() == second && sim.last == w::RoleEvent::FakeOn);
+        CheckRoles(tag, sim.roles, first, second);
+        // The second hand presses again and again: never a take, a flip or a pass.
+        for (int i = 0; i < 5; ++i) {
+            sim.Step(first == 0, first == 1);  // the second lets go
+            sim.Steps(true, true, 3);          // and grips again
+        }
+        std::snprintf(name, sizeof(name), "%s: re-pressing the second grip never takes it", tag);
+        Check(name, sim.holder == first && sim.changes == 0 && sim.falls == 0 &&
+                        sim.roles.real() == first);
+        // The second lets go: the first keeps it alone.
+        sim.Steps(first == 0, first == 1, 3);
+        std::snprintf(name, sizeof(name), "%s: the fake lets go: one hand, the same real grip", tag);
+        Check(name, sim.holder == first && sim.roles.fake() < 0 && sim.falls == 0);
+        // Both let go: it falls; taken again by the OTHER hand first, the roles swap.
+        sim.Steps(false, false, 3);
+        std::snprintf(name, sizeof(name), "%s: both let go: it falls, the roles reset", tag);
+        Check(name, sim.holder < 0 && sim.falls == 1 && sim.roles.real() < 0 &&
+                        sim.last == w::RoleEvent::Unequipped);
+        sim.Steps(second == 0, second == 1, 3);
+        sim.Steps(true, true, 20);
+        std::snprintf(name, sizeof(name), "%s: equipped again by the other hand: it is the real one", tag);
+        Check(name, sim.holder == second && sim.roles.real() == second && sim.roles.fake() == first);
+    }
+}
+
+// The first hand lets go while the second holds on: the second becomes the real grip, with no
+// fall in between (the weapon never leaves a hand).
+void TestHandOver(const char* what, const w::HandleSpan& span, float mainAt, float palm) {
+    char name[200];
+    for (int first = 0; first < 2; ++first) {
+        const int second = 1 - first;
+        Sim sim = MakeSim(span, mainAt, palm);
+        sim.Steps(false, false, 2);
+        sim.Steps(first == 0, first == 1, 3);
+        sim.Steps(true, true, 20);
+        sim.Step(second == 0, second == 1);  // the first lets go
+        std::snprintf(name, sizeof(name), "%s, %s first: handed over to the second, no fall", what,
+                      first == 0 ? "left" : "right");
+        Check(name, sim.holder == second && sim.falls == 0 && sim.roles.real() == second &&
+                        sim.roles.fake() < 0 && sim.last == w::RoleEvent::HandedOver);
+        std::snprintf(name, sizeof(name), "%s, %s first: the new real grip owns it", what,
+                      first == 0 ? "left" : "right");
+        Check(name, sim.roles.Allows(second, w::Act::Steer) && sim.roles.Allows(second, w::Act::Drop) &&
+                        !sim.roles.Allows(first, w::Act::Take));
+        // The first hand grips again: now IT is the fake grip.
+        sim.Steps(true, true, 20);
+        std::snprintf(name, sizeof(name), "%s, %s first: the old first hand comes back as the fake", what,
+                      first == 0 ? "left" : "right");
+        Check(name, sim.holder == second && sim.roles.fake() == first);
+        // And the new real hand letting go with nobody on: it falls.
+        Sim alone = MakeSim(span, mainAt, palm);
+        alone.Steps(first == 0, first == 1, 3);
+        alone.Steps(false, false, 1);
+        std::snprintf(name, sizeof(name), "%s, %s alone lets go: it falls", what,
+                      first == 0 ? "left" : "right");
+        Check(name, alone.holder < 0 && alone.falls == 1);
+    }
+}
+
+void TestRolesCore() {
+    w::GripRoles r;
+    Check("roles: nothing held: either hand may take or pull",
+          r.Allows(0, w::Act::Take) && r.Allows(1, w::Act::Take) && r.Allows(0, w::Act::Pull));
+    Check("roles: nothing held: no hand steers, drops or sheathes",
+          !r.Allows(0, w::Act::Steer) && !r.Allows(1, w::Act::Drop) && !r.Allows(1, w::Act::Sheathe));
+    Check("roles: a bad hand may nothing", !r.Allows(-1, w::Act::Take) && !r.Allows(2, w::Act::Take));
+    Check("roles: equipped", r.Update(0, -1) == w::RoleEvent::Equipped && r.real() == 0);
+    Check("roles: the holder is never its own fake", r.Update(0, 0) == w::RoleEvent::None && r.fake() < 0);
+    Check("roles: fake on", r.Update(0, 1) == w::RoleEvent::FakeOn && r.fake() == 1);
+    Check("roles: no hand-over while the real grip is down", r.HandOver(true, true) < 0);
+    Check("roles: no hand-over when the fake let go too", r.HandOver(false, false) < 0);
+    Check("roles: hand-over to the fake", r.HandOver(false, true) == 1);
+    Check("roles: handed over", r.Update(1, -1) == w::RoleEvent::HandedOver && r.real() == 1 &&
+                                    r.from() == 0 && r.fake() < 0);
+    Check("roles: fake off", r.Update(1, 0) == w::RoleEvent::FakeOn && r.Update(1, -1) == w::RoleEvent::FakeOff);
+    Check("roles: unequipped", r.Update(-1, 0) == w::RoleEvent::Unequipped && r.real() < 0 && r.fake() < 0);
+    Check("roles: a hand that was not the fake taking it is a new equip",
+          r.Update(0, -1) == w::RoleEvent::Equipped && r.Update(1, -1) == w::RoleEvent::Equipped);
+    const w::GripRoles of = w::GripRoles::Of(1, 0);
+    Check("roles: Of", of.real() == 1 && of.fake() == 0 && !of.Allows(0, w::Act::Grip));
+    Check("roles: Of without a holder has no fake", w::GripRoles::Of(-1, 0).fake() < 0);
+}
+
+// The second hand's turn round the handle (left-hand mode, bout 230).
+void TestHandleTurn() {
+    const float fingers[3] = {1.0f, 0.0f, 0.3f}, thumb[3] = {0.0f, 1.0f, 0.5f};
+    Check("turn: hands that agree turn nothing",
+          std::fabs(w::HandleTurn(fingers, thumb, fingers, thumb, 1.0f)) < 1e-5f);
+    const float qf[3] = {0.0f, 1.0f, 0.3f}, qt[3] = {-1.0f, 0.0f, 0.5f};
+    Check("turn: a quarter turn", std::fabs(w::HandleTurn(fingers, thumb, qf, qt, 0.0f) - 1.5707963f) < 1e-4f);
+    const float hf[3] = {-1.0f, 0.0f, 0.3f}, ht[3] = {0.0f, -1.0f, 0.5f};
+    Check("turn: a half turn",
+          std::fabs(std::fabs(w::HandleTurn(fingers, thumb, hf, ht, 0.0f)) - 3.1415927f) < 1e-4f);
+    const float along[3] = {0.0f, 0.0f, 1.0f};
+    Check("turn: a hand along the handle keeps the last", w::HandleTurn(fingers, thumb, along, along, 0.7f) == 0.7f);
+    Check("turn: not a number keeps 0", w::HandleTurn(fingers, thumb, along, along, NAN) == 0.0f);
+    Check("turn: snap", std::fabs(w::EaseTurn(0.0f, 1.0f, 0.01f, true) - 1.0f) < 1e-6f);
+    const float eased = w::EaseTurn(0.0f, 1.0f, 0.06f, false);
+    Check("turn: eased part way", eased > 0.5f && eased < 0.7f);
+    const float shortWay = w::EaseTurn(3.0f, -3.0f, 1.0f, false);
+    Check("turn: the short way round", std::fabs(std::remainder(shortWay + 3.0f, 6.2831853f)) < 0.01f);
+}
+
+// Two hands on the tanto's short handle interlock (bout 230); on the katana's they do not.
+void TestInterlock() {
+    Check("interlock: the tanto's handle", w::Interlocks(kTanto, kTantoMain));
+    Check("interlock: never the katana's", !w::Interlocks(kKatana, kKatanaMain) &&
+                                               !w::Interlocks(kKatana, -13.5f) && !w::Interlocks(kKatana, 0.0f));
+    Check("interlock: half a finger pitch toward the pommel",
+          std::fabs(w::InterlockSpot(-2.2f) - (-2.2f - 0.5f * w::kFingerPitch)) < 1e-6f);
+    Check("interlock: not a number", !w::Interlocks(kTanto, NAN));
+}
+
+// --- Bout 232: the left hand first, the right second, on the weapon as shown ---------------
+// A frame as the mod's matrices are: rows X, Y, Z (the handle toward the tip), then the place.
+struct Frame {
+    float m[16] = {};
+};
+
+Frame MakeFrame(const float x[3], const float z[3], const float at[3]) {
+    Frame f;
+    const float y[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};
+    for (int k = 0; k < 3; ++k) {
+        f.m[k] = x[k];
+        f.m[4 + k] = y[k];
+        f.m[8 + k] = z[k];
+        f.m[12 + k] = at[k];
+    }
+    f.m[15] = 1.0f;
+    return f;
+}
+
+void ToFrame(const Frame& f, const float p[3], float out[3]) {
+    const float d[3] = {p[0] - f.m[12], p[1] - f.m[13], p[2] - f.m[14]};
+    for (int r = 0; r < 3; ++r) {
+        out[r] = d[0] * f.m[r * 4] + d[1] * f.m[r * 4 + 1] + d[2] * f.m[r * 4 + 2];
+    }
+}
+
+void FromFrame(const Frame& f, const float local[3], float out[3]) {
+    for (int k = 0; k < 3; ++k) {
+        out[k] = f.m[12 + k] + local[0] * f.m[k] + local[1] * f.m[4 + k] + local[2] * f.m[8 + k];
+    }
+}
+
+// The loop of CameraProbe's two hands for one weapon held by the LEFT hand: the right palm
+// measured on `measured` (what the machine is given), the roles by grip order.
+struct LeftFirst {
+    w::HandleSpan span;
+    float mainAt = 0.0f;
+    float rightPalm[3] = {};  // the player's right grip, Jin's model space
+    float leftPalm[3] = {};
+    w::TwoHand two;
+    w::GripRoles roles;
+    int holder = 0;  // the left hand took it (picked up, pulled or caught)
+    int falls = 0;
+    w::TwoEvent joined = w::TwoEvent::None;
+    w::RoleEvent last = w::RoleEvent::None;
+
+    void Step(const Frame& measured, bool left, bool right) {
+        const bool now[2] = {left, right};
+        if (holder >= 0 && !now[holder]) {
+            const int to = roles.HandOver(now[holder], now[1 - holder]);
+            holder = to;
+            falls += to < 0 ? 1 : 0;
+        }
+        w::TwoHandInput in;
+        in.held = holder >= 0;
+        in.main = holder;
+        in.mainAt = mainAt;
+        in.dt = 1.0f / 90.0f;
+        for (int s = 0; s < 2; ++s) {
+            in.grip[s] = now[s];
+            in.free[s] = s != holder;
+            in.known[s] = true;
+            ToFrame(measured, s == 0 ? leftPalm : rightPalm, in.palm[s]);
+        }
+        const w::TwoEvent e = two.Update(in, span);
+        if (e == w::TwoEvent::Joined) {
+            joined = e;
+        }
+        const int second = two.hold() && two.main() == holder ? two.support() : -1;
+        const w::RoleEvent r = roles.Update(holder, second);
+        if (r != w::RoleEvent::None) {
+            last = r;
+        }
+    }
+    void Steps(const Frame& measured, bool left, bool right, int n) {
+        for (int i = 0; i < n; ++i) {
+            Step(measured, left, right);
+        }
+    }
+};
+
+void TestLeftMainRightSecond(const char* what, const w::HandleSpan& span, float mainAt,
+                             float rightAlong, bool reverse) {
+    char tag[128], name[256];
+    std::snprintf(tag, sizeof(tag), "bout 232: %s %s in the left hand, the right second", what,
+                  reverse ? "REVERSE" : "FORWARD");
+    // Shown in the left hand: its handle along +X (forward) or -X (reverse: the blade down
+    // past the little finger), in front of him.
+    const float x[3] = {0.0f, reverse ? -1.0f : 1.0f, 0.0f};
+    const float z[3] = {reverse ? -1.0f : 1.0f, 0.0f, 0.0f};
+    const float at[3] = {35.0f, -8.0f, 115.0f};
+    const Frame shown = MakeFrame(x, z, at);
+    // Where the old code measured the katana: its place along the scabbard at his hip
+    // (NativeDraw's draw.sword), tens of centimetres away and pointing elsewhere.
+    const float hx[3] = {1.0f, 0.0f, 0.0f}, hz[3] = {0.0f, 0.6f, 0.8f}, hat[3] = {-5.0f, 18.0f, 95.0f};
+    const Frame scabbardPlace = MakeFrame(hx, hz, hat);
+    // The player's palms: the left on the handle at mainAt, the right a fist below it, 2 cm
+    // off the handle's line.
+    const float leftLocal[3] = {0.0f, 1.0f, mainAt};
+    const float rightLocal[3] = {2.0f, 0.0f, rightAlong};
+    LeftFirst base;
+    base.span = span;
+    base.mainAt = mainAt;
+    FromFrame(shown, leftLocal, base.leftPalm);
+    FromFrame(shown, rightLocal, base.rightPalm);
+    // The bug: measured on the scabbard's place, the right grip at the shown handle joins nothing.
+    {
+        LeftFirst old = base;
+        old.Steps(scabbardPlace, true, false, 5);
+        old.Steps(scabbardPlace, true, true, 20);
+        std::snprintf(name, sizeof(name), "%s: on the scabbard's place the second hand misses (the bug)", tag);
+        Check(name, old.joined == w::TwoEvent::None && !old.two.hold() && old.roles.fake() < 0);
+    }
+    // ShownFrame gives the hand's frame; a stale one gives none.
+    Frame measured;
+    std::snprintf(name, sizeof(name), "%s: the shown frame is used", tag);
+    Check(name, w::ShownFrame(true, shown.m, measured.m) && measured.m[8] == shown.m[8] &&
+                    measured.m[12] == shown.m[12]);
+    std::snprintf(name, sizeof(name), "%s: no fresh shown frame: no two hands", tag);
+    Check(name, !w::ShownFrame(false, shown.m, measured.m));
+    LeftFirst sim = base;
+    sim.Steps(measured, true, false, 5);
+    std::snprintf(name, sizeof(name), "%s: the left is the real grip", tag);
+    Check(name, sim.roles.real() == 0 && sim.roles.fake() < 0 && sim.last == w::RoleEvent::Equipped);
+    sim.Steps(measured, true, true, 20);
+    std::snprintf(name, sizeof(name), "%s: the right grip joins as the FAKE grip", tag);
+    Check(name, sim.joined == w::TwoEvent::Joined && sim.two.support() == 1 && sim.two.main() == 0 &&
+                    sim.holder == 0 && sim.last == w::RoleEvent::FakeOn);
+    CheckRoles(tag, sim.roles, 0, 1);
+    std::snprintf(name, sizeof(name), "%s: the right hand is posed: its fingers close (a fake grip)", tag);
+    Check(name, sim.roles.fake() == 1 && sim.two.weight() > 0.99f);
+    // The fake hand turns with the controller about the handle, whichever way it is held:
+    // the player's right hand rolled 40 degrees about the handle from the posed one.
+    {
+        const float ownF[3] = {0.0f, -1.0f, 0.0f}, ownT[3] = {1.0f, 0.0f, 0.0f};
+        const float a = 40.0f * 0.017453292f;
+        const float realF[3] = {std::sin(a), -std::cos(a), 0.0f};
+        const float realT[3] = {std::cos(a), std::sin(a), 0.0f};
+        std::snprintf(name, sizeof(name), "%s: the fake hand turns with the controller", tag);
+        Check(name, std::fabs(w::HandleTurn(ownF, ownT, realF, realT, 0.0f) - a) < 1e-3f);
+    }
+    // The left lets go with the right still on: handed over, no fall, the right owns it.
+    sim.Steps(measured, false, true, 3);
+    std::snprintf(name, sizeof(name), "%s: the left lets go: handed over to the right", tag);
+    Check(name, sim.holder == 1 && sim.falls == 0 && sim.roles.real() == 1 && sim.roles.fake() < 0);
+    std::snprintf(name, sizeof(name), "%s: handed over, the right steers and drops it", tag);
+    Check(name, sim.roles.Allows(1, w::Act::Steer) && sim.roles.Allows(1, w::Act::Drop) &&
+                    !sim.roles.Allows(0, w::Act::Take));
+}
+
 }  // namespace
 
 int main() {
@@ -194,6 +582,17 @@ int main() {
     TestJoin("tanto", kTanto, kTantoMain, -11.0f);
     TestRefusals();
     TestAim();
+    TestRolesCore();
+    TestRolesOrder("katana", kKatana, kKatanaMain, -12.0f);
+    TestRolesOrder("tanto", kTanto, kTantoMain, -11.0f);
+    TestHandOver("katana", kKatana, kKatanaMain, -12.0f);
+    TestHandOver("tanto", kTanto, kTantoMain, -11.0f);
+    TestHandleTurn();
+    TestInterlock();
+    for (const bool reverse : {false, true}) {
+        TestLeftMainRightSecond("the katana", kKatana, kKatanaMain, kKatanaMain - 9.0f, reverse);
+        TestLeftMainRightSecond("the tanto", kTanto, kTantoMain, -11.0f, reverse);
+    }
     std::printf("two_hand_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
