@@ -150,9 +150,18 @@ void CheckCode() {
 // --- Shared between the threads -------------------------------------------------------------
 
 std::atomic<bool> g_on{false};
+std::atomic<uint32_t> g_generation{0};  // fortress.txt changed (so a new word applies at once)
 std::mutex g_mutex;
 Settings g_settings;               // under g_mutex
 std::vector<std::string> g_lines;  // from the game thread (under g_mutex)
+std::vector<std::string> g_record;  // lines for fortress_changes.txt (under g_mutex)
+std::string g_changesText;          // fortress_changes.txt as last read, for restore (under g_mutex)
+bool g_changesPresent = false;      // (under g_mutex)
+
+void Record(const std::string& line) {
+    std::lock_guard lock(g_mutex);
+    if (g_record.size() < 4000) g_record.push_back(line);
+}
 
 void Say(const std::string& line) {
     std::lock_guard lock(g_mutex);
@@ -441,7 +450,7 @@ void RunChecks(uint64_t now) {
     }
 }
 
-void List(const Reading& rd, const char* why) {
+void List(const Settings& s, const Reading& rd, const char* why) {
     char b[256];
     std::snprintf(b, sizeof(b),
                   "fortress: %s: Jin at (%.0f, %.0f, %.0f); %zu fortress(es) in range; %d encounters "
@@ -457,6 +466,14 @@ void List(const Reading& rd, const char* why) {
             if (c.active) extra = "; counter-attack under way, " + std::to_string(c.sent) + " wave(s) sent";
             if (c.held) extra = "; HELD this session";
             if (c.lost) extra = "; LOST this session";
+            const Repeat& r = it->second.repeat;
+            if (r.armed) {
+                const uint64_t gone = GetTickCount64() - r.since;
+                const uint64_t left = gone >= s.againMs ? 0 : (s.againMs - gone) / 1000;
+                extra += "; re-occupied again in " + std::to_string(left) + " s or once Jin is " +
+                         std::to_string(static_cast<int>(s.awayM)) + " m away";
+            }
+            if (r.count) extra += "; retaken " + std::to_string(r.count) + " time(s)";
         }
         Say("fortress:   " + Line(v) + extra);
     }
@@ -486,6 +503,326 @@ void Remember(const Reading& rd) {
     }
 }
 
+// --- Re-occupation and restore (Fortress.h, "Re-occupation") ---------------------------------
+
+// One location as re-occupation reads it: the pure part's Candidate and the task nodes behind it.
+struct Place {
+    Candidate c;
+    occupation::Task occ, notOcc;
+};
+
+bool ReadPlaces(const Settings& s, std::vector<Place>* out, std::string* why) {
+    std::vector<occupation::Location> locations;
+    int bad = 0;
+    if (!occupation::ReadLocations(&locations, &bad)) {
+        *why = "the locations could not be read (the game's code, or the world is not ready)";
+        return false;
+    }
+    if (occupation::LayoutLooksWrong(static_cast<int>(locations.size()) - bad, bad)) {
+        *why = std::to_string(bad) + " of " + std::to_string(locations.size()) +
+               " locations do not read as this build's: not trusted";
+        return false;
+    }
+    const std::map<uint64_t, int> shared = occupation::SharedCounts(locations);
+    const bool canRequest = occupation::CanRequest();
+    for (const occupation::Location& l : locations) {
+        const occupation::Task& t = l.task[occupation::kOccupied];
+        if (l.classId != 0x116 || !t.set) continue;
+        Place p;
+        p.occ = t;
+        p.notOcc = l.task[occupation::kNotOccupied];
+        Candidate& c = p.c;
+        c.key = t.read ? t.id : 0;
+        c.kind = l.dataRead ? l.kind : -1;
+        c.occupied = l.occupiedRead ? l.occupied : -9;
+        const auto fill = [canRequest](const occupation::Task& from, TaskSlot* to) {
+            to->set = from.set;
+            to->read = from.set && from.read && from.headRead;
+            to->id = from.id;
+            to->msnk = occupation::NodeMissionKind(from);
+            to->state = from.state;
+            to->graphOk = canRequest && to->read && occupation::GraphTask(from) != 0;
+        };
+        fill(t, &c.occ);
+        fill(p.notOcc, &c.notOcc);
+        const occupation::Task& replay = l.task[occupation::kReplay];
+        c.sameAsOther = t.read && ((p.notOcc.set && p.notOcc.read && p.notOcc.id == t.id) ||
+                                   (replay.set && replay.read && replay.id == t.id));
+        const auto n = shared.find(t.id);
+        c.shared = t.read && n != shared.end() && n->second > 1;
+        std::memcpy(c.pos, l.pos, sizeof(c.pos));
+        if (!s.IsFort(c.kind)) continue;  // only fortresses are ever looked at
+        out->push_back(p);
+    }
+    return true;
+}
+
+std::string PlaceName(const Candidate& c) {
+    char b[160];
+    std::snprintf(b, sizeof(b), "%s 0x%016llX at (%.0f, %.0f, %.0f)", KindName(c.kind),
+                  static_cast<unsigned long long>(c.key), c.pos[0], c.pos[1], c.pos[2]);
+    return b;
+}
+
+std::string MissionText(const TaskSlot& t) {
+    if (!t.set) return "none";
+    char b[96];
+    std::snprintf(b, sizeof(b), "%s %s", MissionKindName(t.msnk), TaskStateName(t.state));
+    return b;
+}
+
+struct Job {
+    Candidate c;
+    int16_t occSlot = -1, notOccSlot = -1;
+    uintptr_t notOccTask = 0;  // the Ambient mission's runtime task (when it is lowered)
+    bool wantNotOcc = false;
+    bool occTook = false;
+};
+
+struct RestoreJob {
+    RestoreItem item;
+    int16_t slot = -1;
+};
+
+enum class Phase { Idle, CheckOcc, CheckNotOcc, Final, CheckRestore };
+Phase g_phase = Phase::Idle;
+uint64_t g_phaseAt = 0;
+const char* g_jobWhy = "";
+std::vector<Job> g_jobs;
+std::vector<RestoreJob> g_restoreJobs;
+std::vector<std::pair<uint64_t, int>> g_retakes;  // retakes waiting while a job runs (key, why)
+bool g_reoccupyDue = false, g_restoreDue = false;
+const char* g_dueWhy = "";
+uint32_t g_seenGeneration = 0;
+
+// Re-occupy the liberated camps (`only`: these keys; empty: every one). `real` false: log only.
+void StartReoccupy(const Settings& s, const std::set<uint64_t>& only, const char* why, bool real, uint64_t now) {
+    std::vector<Place> places;
+    std::string bad;
+    if (!ReadPlaces(s, &places, &bad)) {
+        Say(std::string("fortress: re-occupy (") + why + "): NOT done: " + bad);
+        return;
+    }
+    if (real && !occupation::CanRequest()) {
+        Say(std::string("fortress: re-occupy (") + why +
+            "): NOT done: the state request's code was not found as expected (another game build?)");
+        return;
+    }
+    int count[static_cast<int>(ReWhy::Count)] = {};
+    std::vector<Job> jobs;
+    for (const Place& p : places) {
+        if (!only.empty() && !only.count(p.c.key)) continue;
+        const RePlan plan = PlanReoccupy(p.c, s);
+        ++count[static_cast<int>(plan.why)];
+        const std::string where = PlaceName(p.c) + " (liberation: " + MissionText(p.c.occ) +
+                                  "; NotOccupied: " + MissionText(p.c.notOcc) + "; map: " +
+                                  OccupiedText(p.c.occupied) + ")";
+        if (plan.why != ReWhy::Reoccupy) {
+            // The occupied ones are many and say nothing; everything else is worth a line.
+            if (plan.why != ReWhy::Occupied || !only.empty()) {
+                Say("fortress:   left: " + where + ": " + ReWhyText(plan.why));
+            }
+            continue;
+        }
+        Job j;
+        j.c = p.c;
+        j.occSlot = p.occ.slot;
+        j.notOccSlot = p.notOcc.slot;
+        j.wantNotOcc = plan.notOcc;
+        j.notOccTask = plan.notOcc ? occupation::GraphTask(p.notOcc) : 0;
+        if (!real) {
+            Say("fortress:   would re-occupy: " + where + ": liberation -> Available" +
+                (plan.notOcc ? ", then NotOccupied -> Unavailable" : ""));
+            continue;
+        }
+        const uintptr_t occTask = occupation::GraphTask(p.occ);
+        if (!occTask || (plan.notOcc && !j.notOccTask)) {
+            Say("fortress:   left: " + where + ": " + ReWhyText(ReWhy::NoGraphTask));
+            continue;
+        }
+        const bool queued = occupation::RequestState(occTask, kReqAvailable);
+        Record(ChangeLine(true, p.c.occ.id, p.c.occ.state, kReqAvailable, p.c.key, p.c.kind, p.c.pos));
+        Say("fortress:   re-occupy: " + where + ": liberation mission requested Available" +
+            (queued ? "" : " (NOT queued: the graph is not ready or an exception)"));
+        if (queued) jobs.push_back(j);
+    }
+    std::string line = std::string("fortress: re-occupy (") + why + (real ? "" : ", probe: logged only") + "): " +
+                       std::to_string(places.size()) + " fortress location(s) read;";
+    for (int w = 0; w < static_cast<int>(ReWhy::Count); ++w) {
+        if (count[w]) line += " " + std::to_string(count[w]) + " " + ReWhyText(static_cast<ReWhy>(w)) + ";";
+    }
+    if (!only.empty() && count[static_cast<int>(ReWhy::Reoccupy)] + count[static_cast<int>(ReWhy::Occupied)] == 0 &&
+        places.size() > 0) {
+        bool found = false;
+        for (const Place& p : places) found = found || only.count(p.c.key);
+        if (!found) line += " (its location was not found)";
+    }
+    Say(line);
+    if (!real || jobs.empty()) return;
+    const bool ran = occupation::RunRequests();
+    Say(std::string("fortress: re-occupy: the graph's queue ") + (ran ? "ran" : "FAILED to run") +
+        "; checked in 2 s, then the NotOccupied missions");
+    g_jobs = std::move(jobs);
+    g_jobWhy = why;
+    g_phase = Phase::CheckOcc;
+    g_phaseAt = now + 2000;
+}
+
+void StartRestore(const Settings& s, uint64_t now) {
+    std::string text;
+    bool present = false;
+    {
+        std::lock_guard lock(g_mutex);
+        text = g_changesText;
+        present = g_changesPresent;
+    }
+    if (!present) {
+        Say("fortress: restore: there is no fortress_changes.txt in the game folder: nothing to put back");
+        return;
+    }
+    int bad = 0;
+    const std::vector<RestoreItem> items = PlanRestore(text, &bad);
+    if (items.empty()) {
+        Say("fortress: restore: fortress_changes.txt holds nothing still changed" +
+            (bad ? " (" + std::to_string(bad) + " line(s) not understood)" : std::string()));
+        return;
+    }
+    std::vector<occupation::Location> locations;
+    int unread = 0;
+    if (!occupation::ReadLocations(&locations, &unread) ||
+        occupation::LayoutLooksWrong(static_cast<int>(locations.size()) - unread, unread)) {
+        Say("fortress: restore: NOT done: the locations did not read as this build's");
+        return;
+    }
+    const bool real = s.Restores();
+    if (real && !occupation::CanRequest()) {
+        Say("fortress: restore: NOT done: the state request's code was not found as expected");
+        return;
+    }
+    std::vector<RestoreJob> jobs;
+    for (const RestoreItem& item : items) {
+        const occupation::Task* node = nullptr;
+        for (const occupation::Location& l : locations) {
+            const occupation::Task& t = l.task[item.occupiedRole ? occupation::kOccupied : occupation::kNotOccupied];
+            if (l.classId == 0x116 && t.set && t.read && t.id == item.task) {
+                node = &t;
+                break;
+            }
+        }
+        char head[200];
+        std::snprintf(head, sizeof(head), "fortress:   restore %s mission 0x%016llX of fort 0x%016llX: now %s, back to %s",
+                      item.occupiedRole ? "the liberation" : "the NotOccupied",
+                      static_cast<unsigned long long>(item.task), static_cast<unsigned long long>(item.fort),
+                      node ? TaskStateName(node->state) : "?", TaskStateName(item.fromRaw));
+        if (!node) {
+            Say(std::string(head) + ": NOT found now (kept for the next restore)");
+            continue;
+        }
+        if (!real) {
+            Say(std::string(head) + " (probe: logged only)");
+            continue;
+        }
+        const uintptr_t task = occupation::GraphTask(*node);
+        if (!task || !occupation::RequestState(task, item.request)) {
+            Say(std::string(head) + ": NOT queued (its graph task, or the graph not ready)");
+            continue;
+        }
+        Say(head);
+        RestoreJob j;
+        j.item = item;
+        j.slot = node->slot;
+        jobs.push_back(j);
+    }
+    Say("fortress: restore: " + std::to_string(items.size()) + " change(s) to put back, " +
+        std::to_string(jobs.size()) + " requested" + (real ? "" : " (probe: logged only)"));
+    if (jobs.empty()) return;
+    const bool ran = occupation::RunRequests();
+    Say(std::string("fortress: restore: the graph's queue ") + (ran ? "ran" : "FAILED to run") + "; checked in 2 s");
+    g_restoreJobs = std::move(jobs);
+    g_phase = Phase::CheckRestore;
+    g_phaseAt = now + 2000;
+}
+
+void RunPhase(const Settings& s, uint64_t now) {
+    if (g_phase == Phase::Idle || now < g_phaseAt) return;
+    if (g_phase == Phase::CheckOcc) {
+        int lowered = 0;
+        for (Job& j : g_jobs) {
+            const int32_t st = occupation::StateNow(j.occSlot);
+            j.occTook = StateTook(kReqAvailable, st);
+            std::string line = "fortress:   " + PlaceName(j.c) + ": liberation mission Complete -> " +
+                               TaskStateName(st) + (j.occTook ? "" : " (REFUSED by the game: the camp stays free)");
+            if (j.occTook && j.wantNotOcc) {
+                if (occupation::RequestState(j.notOccTask, kReqUnavailable)) {
+                    Record(ChangeLine(false, j.c.notOcc.id, j.c.notOcc.state, kReqUnavailable, j.c.key, j.c.kind,
+                                      j.c.pos));
+                    line += std::string("; its NotOccupied mission (") + TaskStateName(j.c.notOcc.state) +
+                            ") requested Unavailable";
+                    ++lowered;
+                } else {
+                    line += "; its NotOccupied mission NOT queued";
+                }
+            }
+            Say(line);
+        }
+        if (lowered) {
+            const bool ran = occupation::RunRequests();
+            Say(std::string("fortress: re-occupy: the graph's queue ") + (ran ? "ran" : "FAILED to run") +
+                " for " + std::to_string(lowered) + " NotOccupied mission(s)");
+        }
+        g_phase = Phase::Final;
+        g_phaseAt = now + 2000;
+        return;
+    }
+    if (g_phase == Phase::Final) {
+        std::vector<Place> places;
+        std::string why;
+        std::map<uint64_t, const Place*> byKey;
+        if (ReadPlaces(s, &places, &why)) {
+            for (const Place& p : places) byKey[p.c.key] = &p;
+        }
+        int occupied = 0;
+        for (const Job& j : g_jobs) {
+            const auto it = byKey.find(j.c.key);
+            if (it == byKey.end()) {
+                Say("fortress:   " + PlaceName(j.c) + ": not read again");
+                continue;
+            }
+            const Candidate& c = it->second->c;
+            if (c.occupied == 1) ++occupied;
+            Say("fortress:   " + PlaceName(j.c) + ": the map reads it " + OccupiedText(c.occupied) +
+                " (liberation " + TaskStateName(c.occ.state) + ", NotOccupied " +
+                (c.notOcc.set ? TaskStateName(c.notOcc.state) : "none") + ")");
+        }
+        Say(std::string("fortress: re-occupy (") + g_jobWhy + "): " + std::to_string(occupied) + " of " +
+            std::to_string(g_jobs.size()) + " camp(s) read occupied again; fortress_changes.txt has every change "
+            "(fortress.txt `restore` puts them back). Its garrison: ride near and watch the 'near' lines.");
+        g_jobs.clear();
+        g_phase = Phase::Idle;
+        return;
+    }
+    if (g_phase == Phase::CheckRestore) {
+        int took = 0;
+        for (const RestoreJob& j : g_restoreJobs) {
+            const int32_t st = occupation::StateNow(j.slot);
+            const bool ok = StateTook(j.item.request, st);
+            if (ok) {
+                ++took;
+                Record(RestoredLine(j.item.occupiedRole, j.item.task, j.item.request));
+            }
+            char b[200];
+            std::snprintf(b, sizeof(b), "fortress:   restored 0x%016llX: now %s%s",
+                          static_cast<unsigned long long>(j.item.task), TaskStateName(st),
+                          ok ? "" : " (NOT taken: kept for the next restore)");
+            Say(b);
+        }
+        Say("fortress: restore: " + std::to_string(took) + " of " + std::to_string(g_restoreJobs.size()) +
+            " put back. Take `restore` out of fortress.txt now.");
+        g_restoreJobs.clear();
+        g_phase = Phase::Idle;
+    }
+}
+
 }  // namespace
 
 void NoteImage(bool gameplay, bool menu) {
@@ -504,16 +841,46 @@ void NoteImage(bool gameplay, bool menu) {
         g_tracker.Reset();
         g_garrison.clear();
         g_checks.clear();
+        g_jobs.clear();
+        g_restoreJobs.clear();
+        g_retakes.clear();
+        g_phase = Phase::Idle;
+        g_reoccupyDue = g_restoreDue = false;
     }
-    if (g_watch.Update(now, jin, jin != 0, play, 5000)) {
+    const bool settled = g_watch.Update(now, jin, jin != 0, play, 5000);
+    if (settled) {
         g_listDue = true;
         g_listWhy = "the fortresses near Jin after the load";
         g_nextRead = 0;
+    }
+    // Re-occupation and restore: once per load, and at once when fortress.txt gains the word.
+    const uint32_t generation = g_generation.load(std::memory_order_relaxed);
+    const bool changed = generation != g_seenGeneration;
+    g_seenGeneration = generation;
+    if (settled || (changed && jin && !g_watch.armed)) {
+        g_restoreDue = s.restore;
+        g_reoccupyDue = !s.restore && s.reoccupy;
+        g_dueWhy = settled ? "after the load" : "fortress.txt changed";
     }
     if (KeyPressed()) {
         g_listDue = true;
         g_listWhy = "the fortresses near Jin (Ctrl+F11)";
         g_nextRead = 0;
+    }
+    if (play && jin) RunPhase(s, now);
+    if (play && jin && g_phase == Phase::Idle && (g_restoreDue || g_reoccupyDue)) {
+        if (g_restoreDue) {
+            StartRestore(s, now);
+        } else {
+            StartReoccupy(s, {}, g_dueWhy, s.Reoccupies(), now);
+        }
+        g_restoreDue = g_reoccupyDue = false;
+    }
+    if (play && jin && g_phase == Phase::Idle && !g_retakes.empty()) {
+        const auto [key, why] = g_retakes.front();
+        g_retakes.erase(g_retakes.begin());
+        const bool real = why == static_cast<int>(RetakeWhy::Lost) ? s.LostReoccupies() : s.Repeats();
+        StartReoccupy(s, {key}, RetakeWhyText(why), real, now);
     }
     if (!play || !jin || now < g_nextRead) return;
     g_nextRead = now + 1000;
@@ -536,7 +903,7 @@ void NoteImage(bool gameplay, bool menu) {
     const bool listed = g_listDue;
     if (g_listDue) {
         g_listDue = false;
-        List(rd, g_listWhy);
+        List(s, rd, g_listWhy);
     }
     for (const Event& e : events) {
         const View* v = Find(rd, e.key);
@@ -555,8 +922,15 @@ void NoteImage(bool gameplay, bool menu) {
                     (s.Sends() ? "" : " (probe: logged only)"));
                 break;
             case EventKind::Reoccupied:
-                Say("fortress: RE-OCCUPIED by the game: " + name);
+                Say("fortress: RE-OCCUPIED (the map reads it occupied again): " + name);
                 break;
+            case EventKind::Retake: {
+                const bool real = e.from == static_cast<int>(RetakeWhy::Lost) ? s.LostReoccupies() : s.Repeats();
+                Say("fortress: retake " + name + " (" + RetakeWhyText(e.from) + ")" +
+                    (real ? ": re-occupying it" : ": would re-occupy it (probe)"));
+                if (g_retakes.size() < 64) g_retakes.emplace_back(e.key, e.from);
+                break;
+            }
             case EventKind::Alarm:
                 Say(std::string("fortress: alarm at ") + name + ": " + AlarmName(e.from) + " -> " +
                     AlarmName(e.to));
@@ -573,8 +947,7 @@ void NoteImage(bool gameplay, bool menu) {
                 } else {
                     Say(std::string("fortress: counter-attack on ") + name + ": " + StepName(e.step) +
                         (e.step == Step::Held ? " (every wave beaten; spreading control is the next step)"
-                                              : " (Jin left it under attack; the map is not changed in "
-                                                "this slice)"));
+                                              : " (Jin left it under attack: it goes back to the Mongols)"));
                 }
                 break;
         }
@@ -605,18 +978,49 @@ void ReadSwitch(const std::wstring& dir) {
             Log("fortress: fortress.txt %s; %d word(s) not understood%s", Describe(s).c_str(), bad,
                 s.on ? "; Ctrl+F11 lists the fortresses near Jin" : "");
         }
+        if (s.on && !s.probe && (s.reoccupy || s.restore)) {
+            Log("fortress: %s CHANGES THE GAME'S TASK GRAPH, which the game saves: back up the save "
+                "folder first; every change is written to fortress_changes.txt",
+                s.restore ? "restore" : "reoccupy");
+        }
         g_on.store(s.on, std::memory_order_relaxed);
+        g_generation.fetch_add(1, std::memory_order_relaxed);
         std::lock_guard lock(g_mutex);
         g_settings = std::move(s);
         lastText = text;
         lastPresent = present;
     }
-    std::vector<std::string> lines;
+    // restore reads fortress_changes.txt (the game thread asks for it once per load).
+    bool restoring = false;
+    {
+        std::lock_guard lock(g_mutex);
+        restoring = g_settings.on && g_settings.restore;
+    }
+    if (restoring) {
+        bool changesPresent = false;
+        std::string changes = ReadText(dir + L"fortress_changes.txt", &changesPresent);
+        std::lock_guard lock(g_mutex);
+        g_changesText = std::move(changes);
+        g_changesPresent = changesPresent;
+    }
+    std::vector<std::string> lines, record;
     {
         std::lock_guard lock(g_mutex);
         lines.swap(g_lines);
+        record.swap(g_record);
     }
     for (const std::string& l : lines) Log("%s", l.c_str());
+    if (!record.empty()) {
+        const std::wstring path = dir + L"fortress_changes.txt";
+        const bool fresh = GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES;
+        std::ofstream file(path, std::ios::binary | std::ios::app);
+        if (file && fresh) file << kChangesHeader;
+        for (const std::string& r : record) {
+            if (file) file << r << "\n";
+        }
+        if (!file) Log("fortress: fortress_changes.txt could NOT be written: %zu change(s) only in this log", record.size());
+        for (const std::string& r : record) Log("fortress: recorded: %s", r.c_str());
+    }
 }
 
 AlarmResult RaiseAlarmFor(const uintptr_t* people, int n) {

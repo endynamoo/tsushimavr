@@ -1,5 +1,7 @@
-// Offline checks for the fortress loop's first slice (src/game/Fortress.h): fortress.txt, the
-// location kinds, the tracker's events and the counter-attack's steps.
+// Offline checks for the fortress loop (src/game/Fortress.h): fortress.txt, the location kinds,
+// the tracker's events, the counter-attack's steps, and re-occupation: which fortresses may be
+// put back (the kind and mission-kind filter), the retake state machine and the record that
+// `restore` reads.
 //
 //   build\bin\fortress_selftest.exe
 
@@ -208,6 +210,299 @@ void TestFreed() {
     Check("freed: off by default", !u.forts[7].counter.active);
 }
 
+
+// --- Re-occupation ---------------------------------------------------------------------------
+
+TaskSlot Slot(uint64_t id, int32_t msnk, int32_t state, bool graphOk = true) {
+    TaskSlot t;
+    t.set = true;
+    t.read = true;
+    t.id = id;
+    t.msnk = msnk;
+    t.state = state;
+    t.graphOk = graphOk;
+    return t;
+}
+
+// A liberated warcamp: its liberation (Warcamp 20) Complete, its Ambient mission Active.
+Candidate Camp(int32_t kind = kWarcamp, int32_t msnk = kMsnkWarcamp, int32_t occState = 4, int32_t occupied = 0) {
+    Candidate c;
+    c.key = 0x84D972C24C005495ull;
+    c.kind = kind;
+    c.occupied = occupied;
+    c.occ = Slot(c.key, msnk, occState);
+    c.notOcc = Slot(0x84D11B30B8539DD1ull, kMsnkAmbient, 3);
+    return c;
+}
+
+void TestReoccupyParse() {
+    Settings s = Parse("reoccupy", true);
+    Check("reoccupy: on for real", s.reoccupy && !s.probe && s.Reoccupies() && !s.Repeats() && !s.Sends());
+    s = Parse("reoccupy probe", true);
+    Check("reoccupy: probe logs only", s.reoccupy && s.probe && !s.Reoccupies());
+    s = Parse("", true);
+    Check("reoccupy: not by default", !s.reoccupy && !s.Reoccupies() && !s.restore && !s.always);
+    s = Parse("reoccupy always", true);
+    Check("reoccupy: always repeats", s.Reoccupies() && s.Repeats());
+    s = Parse("always", true);
+    Check("reoccupy: always alone implies reoccupy", s.reoccupy && s.Repeats());
+    Check("reoccupy: the defaults", s.againMs == 120000 && s.awayM == 200.0f);
+    s = Parse("always again 30 away 100", true);
+    Check("reoccupy: again and away", s.againMs == 30000 && s.awayM == 100.0f);
+    s = Parse("always again 1 away 99999", true);
+    Check("reoccupy: clamped", s.againMs == 10000 && s.awayM == 2000.0f);
+    int bad = 0;
+    s = Parse("reoccupy skip 0x84D972C24C005495 12 counter", true, &bad);
+    Check("reoccupy: skip ids", s.skip.count(0x84D972C24C005495ull) && s.skip.count(12) && s.skip.size() == 2);
+    Check("reoccupy: skip ends at a word", s.counter && bad == 0);
+    s = Parse("skip 0xZZ", true, &bad);
+    Check("reoccupy: a bad id", s.skip.empty() && bad == 1);
+    s = Parse("reoccupy restore", true);
+    Check("restore: wins over reoccupy", s.Restores() && !s.Reoccupies() && !s.Repeats());
+    s = Parse("restore probe", true);
+    Check("restore: probe logs only", s.restore && !s.Restores());
+    s = Parse("counter", true);
+    Check("lost: the counter-attack re-occupies a lost fortress", s.LostReoccupies());
+    s = Parse("counter probe", true);
+    Check("lost: not with probe", !s.LostReoccupies());
+    Check("reoccupy: describe", Describe(Parse("reoccupy always", true)).find("RE-OCCUPY") != std::string::npos);
+    Check("reoccupy: describe probe", Describe(Parse("reoccupy probe", true)).find("would re-occupy") != std::string::npos);
+    Check("restore: describe", Describe(Parse("restore", true)).find("RESTORE") != std::string::npos);
+}
+
+void TestKindFilter() {
+    const Settings s = Parse("reoccupy", true);
+    Check("msnk: names", std::string(MissionKindName(0)) == "Gold" && std::string(MissionKindName(20)) == "Warcamp" &&
+                             std::string(MissionKindName(23)) == "Ambient" && std::string(MissionKindName(99)) == "?");
+    Check("msnk: the camps' own", CampMissionKind(kWarcamp) == 20 && CampMissionKind(kFarmstead) == 21 &&
+                                      CampMissionKind(kRoadblock) == 22);
+    Check("msnk: never towns, castles or activities", CampMissionKind(kTown) < 0 && CampMissionKind(kCastle) < 0 &&
+                                                         CampMissionKind(11) < 0 && CampMissionKind(10) < 0);
+
+    RePlan p = PlanReoccupy(Camp(), s);
+    Check("plan: a liberated warcamp", p.why == ReWhy::Reoccupy && p.occ && p.notOcc);
+    Candidate c = Camp(kRoadblock, kMsnkRoadblock);
+    c.notOcc = TaskSlot();
+    p = PlanReoccupy(c, s);
+    Check("plan: a roadblock without an Ambient mission", p.why == ReWhy::Reoccupy && p.occ && !p.notOcc);
+    c = Camp(kRoadblock, kMsnkRoadblock);
+    c.notOcc.state = 0;
+    p = PlanReoccupy(c, s);
+    Check("plan: an Unavailable Ambient mission is left", p.why == ReWhy::Reoccupy && p.occ && !p.notOcc);
+    c = Camp(kFarmstead, kMsnkFarmstead);
+    c.notOcc.state = 2;
+    p = PlanReoccupy(c, s);
+    Check("plan: an Available Ambient mission is lowered", p.why == ReWhy::Reoccupy && p.notOcc);
+
+    // Activities: never, even when `kinds` names them.
+    for (int32_t kind : {7, 10, 11, 12, 14, 30, 32, 42}) {
+        p = PlanReoccupy(Camp(kind, 24), s);
+        Check("plan: an activity is no fort", p.why == ReWhy::NotFort && !p.occ);
+    }
+    p = PlanReoccupy(Camp(11, 24), Parse("reoccupy kinds 11", true));
+    Check("plan: a fox den named in kinds is still not a camp mission", p.why == ReWhy::StoryOrActivity && !p.occ);
+    // Story and side tales: the towns' and castles' occupation missions.
+    p = PlanReoccupy(Camp(kTown, kMsnkGold), s);
+    Check("plan: a town's story mission", p.why == ReWhy::StoryOrActivity && !p.occ);
+    p = PlanReoccupy(Camp(kTown, kMsnkSilver), s);
+    Check("plan: a town's side tale", p.why == ReWhy::StoryOrActivity);
+    p = PlanReoccupy(Camp(kCastle, 13), s);
+    Check("plan: a castle's tale", p.why == ReWhy::StoryOrActivity);
+    p = PlanReoccupy(Camp(kCastle, kMsnkWarcamp), s);
+    Check("plan: a castle even with a camp mission", p.why == ReWhy::StoryOrActivity);
+    p = PlanReoccupy(Camp(kWarcamp, kMsnkFarmstead), s);
+    Check("plan: a mission of another camp kind", p.why == ReWhy::StoryOrActivity);
+    p = PlanReoccupy(Camp(kWarcamp, -1), s);
+    Check("plan: a mission kind not read", p.why == ReWhy::StoryOrActivity);
+
+    // States.
+    p = PlanReoccupy(Camp(kFarmstead, kMsnkFarmstead, 0, 0), s);
+    Check("plan: free without its liberation", p.why == ReWhy::NeverLiberated && !p.occ);
+    p = PlanReoccupy(Camp(kRoadblock, kMsnkRoadblock, 2, 1), s);
+    Check("plan: occupied already", p.why == ReWhy::Occupied);
+    p = PlanReoccupy(Camp(kRoadblock, kMsnkRoadblock, 3, 1), s);
+    Check("plan: in play", p.why == ReWhy::Occupied);
+    p = PlanReoccupy(Camp(kWarcamp, kMsnkWarcamp, 4, -9), s);
+    Check("plan: the map not read", p.why == ReWhy::Unreadable);
+    p = PlanReoccupy(Camp(kWarcamp, kMsnkWarcamp, 4, 1), s);
+    Check("plan: Complete yet occupied on the map", p.why == ReWhy::Unreadable);
+    p = PlanReoccupy(Camp(kWarcamp, kMsnkWarcamp, 7, 0), s);
+    Check("plan: a state not understood", p.why == ReWhy::Unreadable);
+    c = Camp();
+    c.occ.read = false;
+    Check("plan: not read", PlanReoccupy(c, s).why == ReWhy::Unreadable);
+    c = Camp();
+    c.occ = TaskSlot();
+    Check("plan: no task", PlanReoccupy(c, s).why == ReWhy::NoTask);
+    c = Camp();
+    c.notOcc.msnk = kMsnkGold;
+    Check("plan: a NotOccupied story mission", PlanReoccupy(c, s).why == ReWhy::OddAmbient);
+    c = Camp();
+    c.notOcc.read = false;
+    Check("plan: a NotOccupied mission not read", PlanReoccupy(c, s).why == ReWhy::Unreadable);
+    c = Camp();
+    c.occ.graphOk = false;
+    Check("plan: no runtime task", PlanReoccupy(c, s).why == ReWhy::NoGraphTask);
+    c = Camp();
+    c.notOcc.graphOk = false;
+    p = PlanReoccupy(c, s);
+    Check("plan: no runtime task for the Ambient one", p.why == ReWhy::NoGraphTask && !p.occ && !p.notOcc);
+    c = Camp();
+    c.shared = true;
+    Check("plan: shared", PlanReoccupy(c, s).why == ReWhy::Shared);
+    c = Camp();
+    c.sameAsOther = true;
+    Check("plan: the same task in two slots", PlanReoccupy(c, s).why == ReWhy::Shared);
+    p = PlanReoccupy(Camp(), Parse("reoccupy skip 0x84D972C24C005495", true));
+    Check("plan: skipped", p.why == ReWhy::Skipped && !p.occ);
+    p = PlanReoccupy(Camp(), Parse("reoccupy kinds 4", true));
+    Check("plan: kinds leaves warcamps out", p.why == ReWhy::NotFort);
+    Check("plan: every reason has text", std::string(ReWhyText(ReWhy::Skipped)) != "?" &&
+                                            std::string(ReWhyText(ReWhy::NeverLiberated)) != "?");
+}
+
+void TestRequests() {
+    Check("request: back to Complete", RequestFor(4) == kReqComplete);
+    Check("request: back to Available", RequestFor(3) == kReqAvailable && RequestFor(2) == kReqAvailable &&
+                                            RequestFor(1) == kReqAvailable);
+    Check("request: back to Unavailable", RequestFor(0) == kReqUnavailable && RequestFor(-1) == kReqUnavailable);
+    Check("request: took", StateTook(kReqAvailable, 2) && StateTook(kReqAvailable, 1) && StateTook(kReqAvailable, 3) &&
+                               !StateTook(kReqAvailable, 4) && StateTook(kReqComplete, 4) &&
+                               !StateTook(kReqComplete, 2) && StateTook(kReqUnavailable, 0) &&
+                               !StateTook(kReqUnavailable, 3));
+}
+
+void TestRepeat() {
+    const Settings s = Parse("always again 120 away 200", true);
+    Repeat r;
+    RetakeWhy why = RetakeWhy::Lost;
+    Check("repeat: idle", !RepeatDue(r, 1000000, 9999.0f, false, s, &why));
+    r.Arm(0);
+    Check("repeat: not before again", !RepeatDue(r, 119999, 10.0f, false, s, &why) && r.armed);
+    Check("repeat: due after again", RepeatDue(r, 120000, 10.0f, false, s, &why) && why == RetakeWhy::Timer);
+    Check("repeat: once", !r.armed && r.count == 1 && !RepeatDue(r, 999999, 10.0f, false, s, &why));
+    r.Arm(1000);
+    Check("repeat: at once when Jin is away", RepeatDue(r, 1001, 200.0f, false, s, &why) && why == RetakeWhy::Away);
+    r.Arm(0);
+    Check("repeat: never during a counter-attack", !RepeatDue(r, 500000, 9999.0f, true, s, &why) && r.since == 500000);
+    Check("repeat: the wait starts at its end", !RepeatDue(r, 619999, 10.0f, false, s, &why) &&
+                                                   RepeatDue(r, 620000, 10.0f, false, s, &why));
+    Check("repeat: why text", std::string(RetakeWhyText(2)) == "LOST" && std::string(RetakeWhyText(9)) == "?");
+}
+
+void TestTrackerRetake() {
+    // always: liberated, then due after `again`; re-occupied, liberated again, Jin away.
+    Settings s = Parse("always again 60 away 200", true);
+    Tracker t;
+    t.Update(0, {Fort(1, 1, 3, 20.0f, 5)}, s);
+    std::vector<Event> ev = t.Update(1000, {Fort(1, 0, 4, 20.0f)}, s);
+    Check("retake: liberated arms it", Count(ev, EventKind::Liberated) == 1 && t.forts[1].repeat.armed);
+    ev = t.Update(60999, {Fort(1, 0, 4, 20.0f)}, s);
+    Check("retake: not before again", Count(ev, EventKind::Retake) == 0);
+    ev = t.Update(61000, {Fort(1, 0, 4, 20.0f)}, s);
+    const Event* r = First(ev, EventKind::Retake);
+    Check("retake: after again", r && r->key == 1 && r->from == static_cast<int>(RetakeWhy::Timer));
+    ev = t.Update(62000, {Fort(1, 0, 4, 20.0f)}, s);
+    Check("retake: once", Count(ev, EventKind::Retake) == 0);
+    ev = t.Update(63000, {Fort(1, 1, 2, 20.0f, 5)}, s);
+    Check("retake: then re-occupied", Count(ev, EventKind::Reoccupied) == 1 && !t.forts[1].repeat.armed);
+    t.Update(64000, {Fort(1, 0, 4, 20.0f)}, s);
+    ev = t.Update(65000, {}, s);
+    r = First(ev, EventKind::Retake);
+    Check("retake: Jin rode out of range", Count(ev, EventKind::Gone) == 1 && r &&
+                                              r->from == static_cast<int>(RetakeWhy::Away));
+    Check("retake: counted", t.forts[1].repeat.count == 2);
+
+    // No always: no retake.
+    Settings plain = Parse("reoccupy", true);
+    Tracker u;
+    u.Update(0, {Fort(2, 1, 3, 20.0f, 5)}, plain);
+    u.Update(1000, {Fort(2, 0, 4, 20.0f)}, plain);
+    ev = u.Update(999999, {}, plain);
+    Check("retake: not without always", Count(ev, EventKind::Retake) == 0 && !u.forts[2].repeat.armed);
+    // restore: nothing is armed.
+    Settings restore = Parse("always restore", true);
+    Tracker v;
+    v.Update(0, {Fort(3, 1, 3, 20.0f, 5)}, restore);
+    v.Update(1000, {Fort(3, 0, 4, 20.0f)}, restore);
+    ev = v.Update(999999, {}, restore);
+    Check("retake: not while restoring", Count(ev, EventKind::Retake) == 0);
+
+    // The loop: counter + always. The repeat waits for the counter-attack; LOST retakes at once.
+    Settings loop = Parse("counter always delay 10 gap 5 waves 1 hold 100 again 60", true);
+    Tracker w;
+    w.Update(0, {Fort(4, 1, 3, 20.0f, 5)}, loop);
+    w.Update(1000, {Fort(4, 0, 4, 20.0f)}, loop);
+    Check("loop: both start", w.forts[4].counter.active && w.forts[4].repeat.armed);
+    ev = w.Update(11000, {Fort(4, 0, 4, 20.0f)}, loop);
+    Check("loop: the wave", First(ev, EventKind::Step) && First(ev, EventKind::Step)->step == Step::Wave);
+    ev = w.Update(70000, {Fort(4, 0, 4, 20.0f, 4)}, loop);
+    Check("loop: no retake while the counter-attack runs", Count(ev, EventKind::Retake) == 0);
+    w.Update(71000, {}, loop);  // Jin leaves it under attack
+    ev = w.Update(131000, {}, loop);
+    const Event* lost = First(ev, EventKind::Step);
+    r = First(ev, EventKind::Retake);
+    Check("loop: LOST", lost && lost->step == Step::Lost);
+    Check("loop: LOST is retaken", r && r->key == 4 && r->from == static_cast<int>(RetakeWhy::Lost));
+    Check("loop: only once", Count(ev, EventKind::Retake) == 1 && !w.forts[4].repeat.armed);
+    ev = w.Update(999999, {}, loop);
+    Check("loop: nothing after", Count(ev, EventKind::Retake) == 0);
+
+    // HELD: then the repeat's wait starts.
+    Tracker h;
+    h.Update(0, {Fort(5, 1, 3, 20.0f, 5)}, loop);
+    h.Update(1000, {Fort(5, 0, 4, 20.0f)}, loop);
+    h.Update(11000, {Fort(5, 0, 4, 20.0f)}, loop);  // the wave
+    ev = h.Update(21000, {Fort(5, 0, 4, 20.0f, 0)}, loop);
+    Check("loop: HELD", First(ev, EventKind::Step) && First(ev, EventKind::Step)->step == Step::Held);
+    ev = h.Update(80999, {Fort(5, 0, 4, 20.0f)}, loop);
+    Check("loop: held, not retaken before again", Count(ev, EventKind::Retake) == 0);
+    ev = h.Update(81000, {Fort(5, 0, 4, 20.0f)}, loop);
+    Check("loop: held, retaken after again", Count(ev, EventKind::Retake) == 1);
+
+    // Counter without always: LOST still goes back (the loop's end), and only then.
+    Settings counterOnly = Parse("counter delay 10 gap 5 waves 1 hold 100", true);
+    Tracker c;
+    c.Update(0, {Fort(6, 1, 3, 20.0f, 5)}, counterOnly);
+    c.Update(1000, {Fort(6, 0, 4, 20.0f)}, counterOnly);
+    c.Update(11000, {Fort(6, 0, 4, 20.0f)}, counterOnly);
+    c.Update(12000, {}, counterOnly);
+    ev = c.Update(72000, {}, counterOnly);
+    Check("loop: LOST retaken without always", Count(ev, EventKind::Retake) == 1);
+}
+
+void TestRecord() {
+    const float at[3] = {-58670.0f, -644765.0f, 2218.0f};
+    const std::string a = ChangeLine(true, 0x84D972C24C005495ull, 4, kReqAvailable, 0x84D972C24C005495ull, 5, at);
+    Check("record: a change line", a == "change occupied 0x84D972C24C005495 from 4 to 1 fort 0x84D972C24C005495 "
+                                        "kind 5 at -58670 -644765 2218");
+    const std::string b = ChangeLine(false, 0x84D11B30B8539DD1ull, 3, kReqUnavailable, 0x84D972C24C005495ull, 5, at);
+    Check("record: a restored line", RestoredLine(true, 0x10, kReqComplete) == "restored occupied 0x0000000000000010 to 2");
+    int bad = -1;
+    std::vector<RestoreItem> items = PlanRestore(std::string(kChangesHeader) + a + "\n" + b + "\r\n", &bad);
+    Check("restore: two to put back", items.size() == 2 && bad == 0);
+    Check("restore: the liberation first, back to Complete",
+          items.size() == 2 && items[0].occupiedRole && items[0].task == 0x84D972C24C005495ull &&
+              items[0].request == kReqComplete && items[0].fromRaw == 4 && items[0].fort == 0x84D972C24C005495ull);
+    Check("restore: then the Ambient one, back to Available",
+          items.size() == 2 && !items[1].occupiedRole && items[1].request == kReqAvailable && items[1].fromRaw == 3);
+    // Restored, then changed again: the new change's state counts; a second change of the same
+    // task before a restore keeps the first state.
+    const std::string c = ChangeLine(true, 0x84D972C24C005495ull, 2, kReqAvailable, 0x84D972C24C005495ull, 5, at);
+    items = PlanRestore(a + "\n" + b + "\n" + RestoredLine(true, 0x84D972C24C005495ull, 2) + "\n" +
+                            RestoredLine(false, 0x84D11B30B8539DD1ull, 1) + "\n" + c + "\n" + a + "\n",
+                        &bad);
+    Check("restore: after a restore, only the new change", items.size() == 1 && items[0].fromRaw == 2 &&
+                                                              items[0].request == kReqAvailable);
+    items = PlanRestore(a + "\n" + RestoredLine(true, 0x84D972C24C005495ull, 2) + "\n");
+    Check("restore: nothing left", items.empty());
+    items = PlanRestore("banana\nchange occupied 0x12 from 9 to 1 fort 0x1 kind 5\nchange occupied nothex from 4\n"
+                        "restored weird 0x12 to 2\n" + a + "\n",
+                        &bad);
+    Check("restore: odd lines counted and left", items.size() == 1 && bad == 4);
+    Check("restore: empty", PlanRestore("", &bad).empty() && bad == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -217,6 +512,12 @@ int main() {
     TestCounter();
     TestTracker();
     TestFreed();
+    TestReoccupyParse();
+    TestKindFilter();
+    TestRequests();
+    TestRepeat();
+    TestTrackerRetake();
+    TestRecord();
     std::printf("fortress_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -396,6 +396,16 @@ The rules (`PlanOccupation`, all in the selftest):
   `shared` (allow tasks several locations register), `only <id>...`, `skip <id>...`, `kinds <k>...`,
   `delay <seconds>`. Ids in hex (`0x...`, as the dump writes them) or decimal.
 
+**Correction (2026-12-08, `feat/fortress-reoccupy`):** a location's `+0x1C0/+0x1C8` slots hold the
+graph's task **node** (found by id through `+0x6D0870`), not the runtime task the request takes. The
+tester loadout (`+0x971795`) passes `tasks[node+0x32]` (the array at `+0x33C9D18`), and the queue
+(`+0x6D1C73`) and the setter (`+0x6BF947`) index the transaction with the queued task's `+8` word.
+A node's `+8` is its type byte (0), so a request on the node would have changed task 0. A live
+read showed the request's lock check is skipped in this build's mode (`[+0x3496740] == 3`), so
+that would have happened. `crunch_occupy` now requests the runtime task, checked (its `+8` equals
+the index, its `+0xA` slot equals the node's). The node's `+0x40` is its mission kind (MSNK: 20
+Warcamp, 21 Farmstead, 22 Roadblock for every camp; the towns' and castles' are Gold or Silver).
+
 ### What is guarded
 
 - **The build:** 19 byte checks against v1053.9.1110.1020 before anything runs (`kSpots` in

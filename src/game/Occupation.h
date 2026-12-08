@@ -88,6 +88,31 @@ struct Task {
     uint8_t head[kHeadBytes] = {};
 };
 
+// What a location's slot holds is the graph's task NODE (found by id, +0x6D0870), not the
+// runtime task the state request takes. From its first bytes (the dumps' heads and a read-only
+// look at the running game, 2026-12-08): +0x08 its node type (0 for a task), +0x0A the state
+// slot (what +0x6CB490 reads), +0x32 the index of its runtime task in the graph's task array
+// ([+0x33C9D18], as the tester loadout's +0x971795 takes it), +0x40 its mission kind (MSNK:
+// Gold 0 the story, Silver 8, Warcamp 20, Farmstead 21, Roadblock 22, Ambient 23...). The
+// runtime task's own +0x08 word is that index: the request's queue (+0x6D1C73) and the state
+// setter (+0x6BF947) index the transaction with it.
+inline constexpr size_t kNodeType = 0x08, kNodeIndex = 0x32, kNodeMissionKind = 0x40;
+
+inline int32_t NodeMissionKind(const Task& t) {
+    if (!t.set || !t.read || !t.headRead) return -1;
+    int32_t k = -1;
+    std::memcpy(&k, t.head + kNodeMissionKind, sizeof(k));
+    return k;
+}
+
+// The runtime index the node names (-1: not a task node, or not read).
+inline int32_t NodeIndex(const Task& t) {
+    if (!t.set || !t.read || !t.headRead || t.head[kNodeType] != 0) return -1;
+    int16_t i = -1;
+    std::memcpy(&i, t.head + kNodeIndex, sizeof(i));
+    return i;
+}
+
 // The slots of a location: its two occupation missions and its replay mission.
 enum Slot : int { kNotOccupied = 0, kOccupied = 1, kReplay = 2, kSlotCount = 3 };
 
