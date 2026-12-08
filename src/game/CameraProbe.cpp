@@ -140,6 +140,7 @@
 #include "game/CombatArbiter.h"
 #include "game/FakeAttack.h"
 #include "game/MoveSolveGame.h"
+#include "game/MushinLocoGame.h"
 #include "game/MushinGame.h"
 #include "game/MushinHilt.h"
 #include "game/Standoff.h"
@@ -23077,6 +23078,9 @@ void Start(const std::wstring& moduleDir) {
     mushin::InstallLayers(reinterpret_cast<uintptr_t>(base));
     // Optional (MoveSolve.h): Jin's moves on his own clock in the move solve, and its probe.
     movesolve::Install(reinterpret_cast<uintptr_t>(base));
+    // Optional (MushinLoco.h): Jin's whole walk/run on his own clock in Mushin's focus
+    // (mushin.txt "locomotion native"); every site checked by its bytes.
+    mushinloco::Install(reinterpret_cast<uintptr_t>(base));
     mushin::InstallStorm(reinterpret_cast<uintptr_t>(base));
     // Optional (Sunshine.h): sunshine.txt's clock, sun and weather, each checked by its bytes.
     sunshine::Install(reinterpret_cast<uintptr_t>(base));

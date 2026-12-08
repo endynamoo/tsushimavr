@@ -1,0 +1,31 @@
+#pragma once
+
+// Mushin's native locomotion in the game (MushinLoco.h; mushin.txt "locomotion native";
+// docs/MUSHIN.md "Native locomotion").
+
+#include <cstdint>
+
+namespace tsv::mushinloco {
+
+// Once at start (CameraProbe, after movesolve::Install): the two walks of the skill manager and
+// every dt site are checked by their bytes, each logged found or not, and hooked. They do nothing
+// unless native is on in Mushin's focus.
+void Install(uintptr_t base);
+
+// The control thread (mushin.txt read): "locomotion native" asked (and mushin.txt on).
+void SetWanted(bool native);
+
+// The game's thread, each image (mushin::JinTime, after his dilation was set): `focus` Mushin's own
+// focus is on (not the standoff's), `real` his real time's factor (1/scale with his share; the
+// clock the scope gives his dt reads). Runs the state machine: the before snapshot and log as it
+// begins, the per-second log, the after snapshot and the restore's log as it ends.
+void Frame(bool focus, float real);
+
+// Any thread: native is on now (in Mushin's focus, asked, its hooks in, no fault).
+bool Native();
+
+// Any thread: the calling thread is inside Jin's own skill manager (its think or move walk) while
+// native is on. The move solve's turn sites use it (MoveSolveGame.cpp).
+bool InJinsScope();
+
+}  // namespace tsv::mushinloco

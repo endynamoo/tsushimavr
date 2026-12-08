@@ -16,6 +16,7 @@
 #include "game/Launch.h"
 #include "game/MushinGame.h"
 #include "game/MushinLayers.h"
+#include "game/MushinLocoGame.h"
 #include "game/MoveSolveGame.h"
 #include "game/RoomFollow.h"
 #include "game/StandoffDash.h"
@@ -518,6 +519,9 @@ void OnCopy(SafetyHookContext& ctx) {
     // times the momentum, and the game's own capsule sweep and ground answered it: no stretch
     // after the collision. Any other move (a jump, a vault, ...) keeps the old stretch.
     const bool solved = movesolve::TakeCovered();
+    // Native locomotion (MushinLoco.h): his walk/run step is the game's own at his real speed, so
+    // the combat pace judges it as outside the focus, and no momentum is built.
+    const bool native = mushinloco::Native();
     if (g_paceOn.load(std::memory_order_relaxed)) {
         const bool stickFresh = tick - g_stickTick.load(std::memory_order_relaxed) <= kFreshMs;
         const float stick = stickFresh ? g_stick.load(std::memory_order_relaxed) : 0.0f;
@@ -531,7 +535,8 @@ void OnCopy(SafetyHookContext& ctx) {
             foeNear = combatpace::FoeNear(static_cast<float>(tick - at) / 1000.0f, now,
                                           fighterPlace);
         }
-        const bool free = g_free.load(std::memory_order_relaxed) && !gameMoves && !mushinTravel;
+        const bool free = g_free.load(std::memory_order_relaxed) && !gameMoves &&
+                          (!mushinTravel || (native && solved));
         const float scale = g_pace.Update(step, dt, stick, flag || foeNear, free);
         const float gameLength = std::sqrt(game[0] * game[0] + game[1] * game[1]);
         PaceSeen& s = g_seen;
@@ -613,7 +618,8 @@ void OnCopy(SafetyHookContext& ctx) {
     }
     // The momentum judges all his travel: the game's step as made, and room scale's.
     const float moved[2] = {step[0] + add[0], step[1] + add[1]};
-    mushin::NoteJinMove(moved, game, dt, mushinTravel, used, velocityNow, g_blend.target(),
+    mushin::NoteJinMove(moved, game, dt, mushinTravel && !native, used, velocityNow,
+                        g_blend.target(),
                         g_blend.factor(), budgetHeld);
     add[0] += step[0] - game[0];
     add[1] += step[1] - game[1];

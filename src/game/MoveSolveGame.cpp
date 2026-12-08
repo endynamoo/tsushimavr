@@ -24,6 +24,7 @@
 #include "common/Log.h"
 #include "game/MoveSolve.h"
 #include "game/MushinGame.h"
+#include "game/MushinLocoGame.h"
 #include "game/RoomMove.h"
 
 namespace tsv::movesolve {
@@ -396,7 +397,13 @@ void OnTurn(SafetyHookContext& ctx) {
     const float dt = reg.f32[0];
     if (!(dt == ReadFloat(base + kGameDt))) return;  // not the game's dt as loaded: left
     const uintptr_t jin = ReadPtr(base + kLocalHero);
-    if (!jin || !IsJinsWalkSkill(base, skill, jin)) return;
+    // Native locomotion (MushinLoco.h): the thread is inside Jin's own skill manager, whatever
+    // register holds the skill; else the skill is known by its register, as before.
+    if (mushinloco::Native()) {
+        if (!mushinloco::InJinsScope()) return;
+    } else if (!jin || !IsJinsWalkSkill(base, skill, jin)) {
+        return;
+    }
     const bool pair = roommove::PairMoves();
     const float clockDt = TurnDt(c, true, roommove::OnFoot(), pair, dt, ReadFloat(base + kRealDt));
     // Sharper than a normal run (mushin.txt "turn", MushinGrip.h TurnDt): on top of his clock.
