@@ -128,6 +128,7 @@
 #include "game/InfiniteArrows.h"
 #include "game/QuiverMesh.h"
 #include "game/InfiniteResolveGame.h"
+#include "game/NoGlintsGame.h"
 #include "game/MoreAttackers.h"
 #include "game/MoreEnemies.h"
 #include "game/MoveView.h"
@@ -22140,6 +22141,19 @@ void ControlThread() {
             infiniteresolve::SetFile(exists, text);
             infiniteresolve::TopUp(g_mainImageBase);
         }
+        // no_glints.txt and attack_tell.txt, both on without their files (`off` in one turns
+        // it off): the weapons' windups (the red and blue glints) are refused, and an attack
+        // aimed at Jin buzzes both hands instead (NoGlints.h).
+        {
+            std::string glints, tell;
+            std::ifstream glintsFile(g_dir + L"no_glints.txt");
+            const bool glintsExists = static_cast<bool>(glintsFile);
+            if (glintsExists) std::getline(glintsFile, glints, '\0');
+            std::ifstream tellFile(g_dir + L"attack_tell.txt");
+            const bool tellExists = static_cast<bool>(tellFile);
+            if (tellExists) std::getline(tellFile, tell, '\0');
+            noglints::SetFiles(glintsExists, glints, tellExists, tell);
+        }
         // arrow_deflect.txt: "<radius cm> <lead s> <perfect lead s> <swat cm/s> <perfect
         // cm/s>", each optional. The blade swatting at an arrow presses LB just before it
         // lands (ArrowPath.h).
@@ -23050,6 +23064,8 @@ void Start(const std::wstring& moduleDir) {
     }
     // Optional (infinite_resolve.txt): the game's Resolve setter (InfiniteResolveGame.h).
     infiniteresolve::Install(reinterpret_cast<uintptr_t>(base));
+    // The glints (no_glints.txt) and their haptic tell (attack_tell.txt), NoGlintsGame.h.
+    noglints::Install(reinterpret_cast<uintptr_t>(base));
     // Jin's gadget counts (torso_gadgets.txt): found now, so the log says it at the start.
     CountPath();
     // Kage-Kubi's smoke bomb made at a point (SmokeAtPointGame.h): found now, logged.
@@ -23234,6 +23250,7 @@ void Stop() {
     enemies::Remove();
     sneak::RemoveNotice();
     infiniteresolve::Remove();
+    noglints::Remove();
     jinbuffs::Remove();
     systemicdump::Remove();
     combatfxprobe::Remove();
