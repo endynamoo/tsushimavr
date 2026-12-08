@@ -5331,7 +5331,7 @@ void PostDeferred(uintptr_t ignore, bool props, const swing::Ray* rays, int coun
 template <class Blow>
 uintptr_t BluntTarget(uintptr_t jin, const groundray::BladeHit& ray, const float velocity[3],
                       const Blow& swing, const char* what, Hit* out, float* before, float* speed,
-                      const char** refused = nullptr) {
+                      const char** refused = nullptr, bool* animalOut = nullptr) {
     const char* unused = nullptr;
     const char*& no = refused ? *refused : unused;
     no = nullptr;
@@ -5342,11 +5342,18 @@ uintptr_t BluntTarget(uintptr_t jin, const groundray::BladeHit& ray, const float
         return 0;
     }
     animal::Seen seen;
-    if (Judge(target, cls, &seen) != animal::Target::Person) {
+    const animal::Target judged = Judge(target, cls, &seen);
+    // A fist (`animalOut` given) may hit a hostile animal too (animal_hits.txt; never Jin's own
+    // horse): the owner punched a bear in bout 231 (12:26:37-46) and every punch was refused.
+    const bool beast = animalOut && judged == animal::Target::Animal;
+    if (animalOut) {
+        *animalOut = beast;
+    }
+    if (judged != animal::Target::Person && !beast) {
         no = "not a person (an animal, a horse or a prop)";
         return 0;
     }
-    if (IsAlly(target)) {
+    if (!beast && IsAlly(target)) {
         no = "an ally";
         return 0;
     }
@@ -5572,8 +5579,9 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
     Hit hit;
     float before = 0.0f, speed = 0.0f;
     const char* refused = nullptr;
+    bool beast = false;  // a hostile animal (BluntTarget)
     const uintptr_t target =
-        BluntTarget(jin, ray, velocity, *swing, "a fist", &hit, &before, &speed, &refused);
+        BluntTarget(jin, ray, velocity, *swing, "a fist", &hit, &before, &speed, &refused, &beast);
     if (!target) {
         if (refused) {
             static uint64_t said = 0;
@@ -5602,15 +5610,17 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         return false;
     }
     // H3 and H4: the charged right punch, once per charge (each person this one punch meets).
-    const bool chargedHit = side == 1 && charged && unarmed::Charges(config) &&
+    const bool chargedHit = !beast && side == 1 && charged && unarmed::Charges(config) &&
                             (!g_chargeSpentAny || g_chargeSpent != chargeId ||
                              g_chargeSwing == swing->number());
     if (!chargedHit) {
         // A landed punch chips his health, wears his guard toward the game's own guard break
         // (a stun), staggers him, and buzzes the hand that punched (Unarmed.h, bout 229).
-        const broken::Guard was = GuardOf(target);
-        const float wear = was.left > broken::kEmpty ? weapon::StrikeWear(hands, was.most, speed)
-                                                     : 0.0f;
+        // An animal has no guard of a person's: no wear, no break, no stagger (damage only).
+        const broken::Guard was = beast ? broken::Guard{} : GuardOf(target);
+        const float wear = !beast && was.left > broken::kEmpty
+                               ? weapon::StrikeWear(hands, was.most, speed)
+                               : 0.0f;
         const bool breaks = wear > 0.0f && broken::Breaks(was, wear);
         hit.block = breaks ? broken::BreakingBlock(was, wear) : wear;
         if (!MakeHit(hit)) {
@@ -5626,6 +5636,8 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         const char* stagger = "no stagger (nostagger, or slower than stagger)";
         if (killed) {
             stagger = "no stagger (the punch killed him)";
+        } else if (beast) {
+            stagger = "no stagger (an animal: damage only)";
         } else if (breaks) {
             stagger = "no stagger hit (the game's guard break is his reaction)";
         } else if (!weapon::StrikeStaggers(hands.stagger, speed)) {
