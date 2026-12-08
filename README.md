@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.438** · Total working hours: **112** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.439** · Total working hours: **112** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -238,6 +238,10 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 If you hit something that isn't listed here, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
 
 - **The intro mission** gets stuck in VR: play it flat.
+- **Flower-field pop-in on AMD (Radeon RX 9000 series).** From the owner's own testing on an RX 9070 XT, the pop-in
+  in flower fields looks like an AMD issue on the 9000 series. In the footage other YouTubers have posted, the flower
+  fields look fixed. If the pop-in is still really bad for you, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new)
+  with your graphics card while we work on a fix for AMD.
 - **Hands and dropped weapons can pass through rocks in this build.** The world's collision rays stopped being cast
   in the newest builds; the cause is being tracked down for the next update.
 - **The seamless boot** can hold a black screen for a few seconds after calibration (see the note at the top).
