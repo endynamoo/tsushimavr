@@ -453,13 +453,6 @@ is better for every report.
 | notagameaddict ([YouTube](https://www.youtube.com/@NotAGameAddict)) | Tester, QA, Designer, Marketing |
 | phoenx | Tester, QA, Designer, Software Engineer |
 
-### Translations
-
-| Language | By |
-|---|---|
-| Russian | DenailS ([YouTube](https://www.youtube.com/watch?v=80mMZkIUpGo), [Telegram](https://t.me/DenailSGamers)) — the guide and the translation are on his Telegram |
-
-Made a translation? **Feel free to send a PR if you would like**, and we'll add it here.
 
 <!-- CHANGELOG:BEGIN -->
 <!-- CHANGELOG:END -->
