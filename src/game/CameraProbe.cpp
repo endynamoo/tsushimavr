@@ -112,6 +112,7 @@
 #include "game/NativePosture.h"
 #include "game/NativeDraw.h"
 #include "game/NativeDrop.h"
+#include "game/LooseRescue.h"
 #include "game/NativeSword.h"
 #include "game/NativeWeight.h"
 #include "game/NativeTurn.h"
@@ -2531,6 +2532,116 @@ void AskFirst(int item, uint32_t id, const nativedrop::Fallen& fallen) {
     }
 }
 
+// LooseRescue.h (bout 239): each loose thing's rays once it rests (0 the katana, 1 the
+// scabbard, 2 the tanto, 3 its sheath). The pose job only.
+struct RescueState {
+    uint32_t id = 0;            // the drop it is for
+    bool pending = false;       // a ray asked and not answered yet
+    uint64_t asked = 0;         // when the last one was answered (the next waits kAskEvery)
+    uint64_t waitingSince = 0;  // the first ray with no ground since (0: none)
+    bool groundKnown = false;
+    float groundAt[2] = {};
+    float ground = 0.0f;
+};
+RescueState g_rescue[groundray::kItems];
+
+// The fall of one loose thing, each image: its rays (an answer about one image later), its
+// step, and once it rests, the rescue of a thing that lies under the ground (LooseRescue.h).
+// `standing`: Jin is on foot and on the ground. `name` for the log.
+void StepFallen(int item, uint32_t id, nativedrop::Fallen& object, float dt,
+                const float root[16], bool standing, const char* name) {
+    RescueState& r = g_rescue[item];
+    if (r.id != id) {
+        r = RescueState{};
+        r.id = id;
+    }
+    const bool rays = g_groundRays.load(std::memory_order_relaxed);
+    const uint64_t now = GetTickCount64();
+    nativedrop::GroundAsk ask;
+    nativedrop::GroundAnswer answer;
+    if (groundray::Take(item, id, &ask, &answer) && rays) {
+        const bool rescueRay = ask.use[0] && !ask.use[1] && !ask.use[2] && !ask.sweep[0];
+        if (object.resting() && rescueRay && r.pending) {
+            r.pending = false;
+            r.asked = now;
+            if (answer.hit[0] && std::isfinite(answer.height[0])) {
+                r.groundKnown = true;
+                r.groundAt[0] = ask.from[0][0];
+                r.groundAt[1] = ask.from[0][1];
+                r.ground = answer.height[0];
+                r.waitingSince = 0;
+            } else {
+                r.groundKnown = false;
+            }
+        } else if (!object.resting()) {
+            object.Answer(ask, answer);
+        }
+    }
+    bool want = rays && object.Ask(&ask);
+    looserescue::Seen seen;
+    if (!want && object.resting()) {
+        const float* p = object.place();
+        seen.resting = true;
+        seen.at[0] = p[12];
+        seen.at[1] = p[13];
+        seen.at[2] = p[14];
+        seen.feetKnown = root != nullptr;
+        if (root) {
+            seen.feet[0] = root[12];
+            seen.feet[1] = root[13];
+            seen.feet[2] = root[14];
+        }
+        seen.standing = standing;
+        if (rays && looserescue::Finite3(seen.at) &&
+            (r.pending || now - r.asked >= static_cast<uint64_t>(looserescue::kAskEvery * 1000))) {
+            // A ray straight down at it, from above it and his feet (only use[0]).
+            for (int i = 0; i < nativedrop::kRays; ++i) {
+                ask.use[i] = ask.sweep[i] = false;
+                ask.level[i] = seen.at[2];
+                for (int k = 0; k < 3; ++k) {
+                    ask.from[i][k] = ask.to[i][k] = seen.at[k];
+                }
+            }
+            looserescue::RayFrom(seen, ask.from[0]);
+            ask.to[0][0] = ask.from[0][0];
+            ask.to[0][1] = ask.from[0][1];
+            ask.to[0][2] = ask.from[0][2] - looserescue::kRayDown;
+            ask.use[0] = true;
+            ask.z = seen.at[2];
+            want = true;
+            if (!r.pending && r.waitingSince == 0 && !r.groundKnown) {
+                r.waitingSince = now;
+            }
+            r.pending = true;
+        }
+        if (!rays && r.waitingSince == 0) {
+            r.waitingSince = now;  // the rays are off (no_ground_rays.txt): none will answer
+        }
+        seen.groundKnown = r.groundKnown;
+        seen.groundAt[0] = r.groundAt[0];
+        seen.groundAt[1] = r.groundAt[1];
+        seen.ground = r.ground;
+        seen.waited = r.waitingSince ? static_cast<float>(now - r.waitingSince) / 1000.0f : 0.0f;
+    }
+    groundray::Post(item, id, want ? &ask : nullptr);
+    object.Update(dt);
+    if (!seen.resting) {
+        return;
+    }
+    const looserescue::Plan plan = looserescue::Judge(seen);
+    if (plan.act == looserescue::Act::Keep || !object.MoveTo(plan.to)) {
+        return;
+    }
+    Log("rescue: the %s rested %s (at %.0f cm, his feet at %.0f, the ground %s): put %s, %.0f cm "
+        "up; it stays loose for the force pull", name, plan.why, seen.at[2], seen.feet[2],
+        seen.groundKnown ? "found by a ray" : "not known",
+        plan.act == looserescue::Act::ToGround ? "on the ground there" : "at his feet",
+        std::isfinite(seen.at[2]) ? plan.to[2] - seen.at[2] : 0.0f);
+    r.groundKnown = false;  // a new place: asked again
+    r.waitingSince = 0;
+    r.asked = 0;
+}
+
 bool PlayerHandJoint(int side, float out[16]);  // below
 
 // The weapon system's hand history for throws (ThrowRelease.h): each hand's joint in the
@@ -2896,17 +3007,11 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     }
     // The camera update casts the rays, so an answer comes about one image later.
     static uint32_t drops[2] = {};
-    const auto fall = [&in](int item, nativedrop::Fallen& object, const char* name) {
-        nativedrop::GroundAsk ask;
-        nativedrop::GroundAnswer answer;
+    const bool standing = riding == 0 && !HeroAirborne();  // LooseRescue.h: at his feet
+    const auto fall = [&in, root, standing](int item, nativedrop::Fallen& object,
+                                           const char* name) {
         const bool rested = object.resting();  // before Answer: that can plant it
-        if (groundray::Take(item, drops[item], &ask, &answer) &&
-            g_groundRays.load(std::memory_order_relaxed)) {
-            object.Answer(ask, answer);
-        }
-        const bool want = g_groundRays.load(std::memory_order_relaxed) && object.Ask(&ask);
-        groundray::Post(item, drops[item], want ? &ask : nullptr);
-        object.Update(in.dt);
+        StepFallen(item, drops[item], object, in.dt, root, standing, name);
         LogPhysics(object, item == 0 ? "katana" : name, rested);
         if (object.resting() && !rested && object.stuck()) {
             const float* p = object.place();
@@ -7209,16 +7314,9 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     {
         // Its fall, as the tanto's (above): the rays, an answer about one image later.
         {
-            nativedrop::GroundAsk ask;
-            nativedrop::GroundAnswer answer;
             const bool rested = sheathFallen.resting();
-            if (groundray::Take(3, sheathDrops, &ask, &answer) &&
-                g_groundRays.load(std::memory_order_relaxed)) {
-                sheathFallen.Answer(ask, answer);
-            }
-            const bool want = g_groundRays.load(std::memory_order_relaxed) && sheathFallen.Ask(&ask);
-            groundray::Post(3, sheathDrops, want ? &ask : nullptr);
-            sheathFallen.Update(dt > 0.0f && dt <= 0.5f ? dt : 0.0f);
+            StepFallen(3, sheathDrops, sheathFallen, dt > 0.0f && dt <= 0.5f ? dt : 0.0f, root,
+                       HeroRiding() == 0 && !HeroAirborne(), "tanto sheath");
             LogPhysics(sheathFallen, "tanto sheath", rested);
             if (sheathFallen.resting() && !rested) {
                 Log("tanto sheath: LANDED %s, sloping %.1f deg, surface %d (%s)",
@@ -7689,16 +7787,9 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         spin.Add(held ? world : nullptr, dt);
     }
     {
-        nativedrop::GroundAsk ask;
-        nativedrop::GroundAnswer answer;
         const bool rested = fallen.resting();
-        if (groundray::Take(2, drops, &ask, &answer) &&
-            g_groundRays.load(std::memory_order_relaxed)) {
-            fallen.Answer(ask, answer);
-        }
-        const bool want = g_groundRays.load(std::memory_order_relaxed) && fallen.Ask(&ask);
-        groundray::Post(2, drops, want ? &ask : nullptr);
-        fallen.Update(dt > 0.0f && dt <= 0.5f ? dt : 0.0f);
+        StepFallen(2, drops, fallen, dt > 0.0f && dt <= 0.5f ? dt : 0.0f, root,
+                   HeroRiding() == 0 && !HeroAirborne(), "tanto");
         LogPhysics(fallen, "tanto", rested);
         if (fallen.resting() && !rested) {
             if (fallen.stuck()) {

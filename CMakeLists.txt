@@ -2464,6 +2464,18 @@ set_target_properties(ray_watch_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Bout 239: the camera's thread casts without waiting for a game ray (RayWatch.h MayCast), and a
+# loose thing under the ground is put on it or at Jin's feet (LooseRescue.h). Run:
+#   build/bin/loose_rescue_selftest.exe
+add_executable(loose_rescue_selftest tests/loose_rescue_selftest.cpp)
+target_include_directories(loose_rescue_selftest PRIVATE src)
+target_compile_options(loose_rescue_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(loose_rescue_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Weapon system: the force pull as every weapon class calls it (ForcePull.h PullSpec), either
 # hand, whatever the other holds, lying, stuck or thrown; the aim at any roll; where a dropped
 # tanto is measured from (bout 232). Run:
