@@ -121,6 +121,7 @@
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
 #include "game/ChiHomuraGame.h"
+#include "game/GrassTouchGame.h"
 #include "game/LegendsEnemiesGame.h"
 #include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
@@ -19299,6 +19300,8 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
     mushin::ApplyStorm(set);
     // Chi-Homura's effects (ChiHomuraGame.h): spawned, kept and stopped on the game's thread.
     chihomura::GameTick();
+    // Grass touch (GrassTouchGame.h): the displacement effects on Jin's body, forearms and hands.
+    grasstouch::GameTick();
     const bool inEyes = cutscene && CutscenePovActive();
     if (steady::ForceEye(g_cutsceneDof.load(std::memory_order_relaxed), cutscene, inEyes)) {
         const steady::Applied eye = steady::ApplyPins(set, steady::kEyePins, steady::kEyePinCount);
@@ -22322,6 +22325,21 @@ void ControlThread() {
             }
             chihomura::SetSettings(exists, text);
         }
+        // grass_touch.txt: Jin's body, forearms and hands push the grass and the bushes aside
+        // through the game's displacement map (GrassTouchGame.h, docs/GRASS-TOUCH.md). A
+        // development switch: on with no file, "off" in it turns it off.
+        {
+            std::ifstream file(g_dir + L"grass_touch.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            grasstouch::SetSettings(exists, text);
+        }
         // legends_enemies.txt: the game's enemies swapped to their Oni archetypes in normal
         // fights (LegendsEnemiesGame.h, docs/LEGENDS-ENEMIES.md). Off with no file.
         {
@@ -23705,6 +23723,8 @@ void Start(const std::wstring& moduleDir) {
     smokeatpoint::Install(reinterpret_cast<uintptr_t>(base));
     // Chi-Homura's effects (ChiHomuraGame.h): the game's particle code, found now, logged.
     chihomura::Install(reinterpret_cast<uintptr_t>(base));
+    // Grass touch (GrassTouchGame.h): the same particle code, checked and logged.
+    grasstouch::Install(reinterpret_cast<uintptr_t>(base));
     // Legends enemies in normal fights (LegendsEnemiesGame.h): SetArchetype checked, logged.
     legends::Install(reinterpret_cast<uintptr_t>(base));
 
@@ -23879,6 +23899,7 @@ void Stop() {
     blockhit::Remove();
     hitlog::Remove();
     chihomura::Remove();
+    grasstouch::Remove();
     legends::Remove();
     fakeattack::Remove();
     standoff::Remove();

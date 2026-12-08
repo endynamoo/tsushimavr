@@ -65,6 +65,7 @@ add_library(tsushimavr SHARED
     src/game/KageKubiGame.cpp
     src/game/IaiGame.cpp
     src/game/ChiHomuraGame.cpp
+    src/game/GrassTouchGame.cpp
     src/game/LegendsEnemiesGame.cpp
     src/game/SmokeAtPointGame.cpp
     src/game/SyncStereoGame.cpp
@@ -1769,6 +1770,17 @@ add_executable(shadow_distance_selftest tests/shadow_distance_selftest.cpp)
 target_include_directories(shadow_distance_selftest PRIVATE src)
 target_compile_options(shadow_distance_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(shadow_distance_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for grass touch's shapes and their packing (header only). Run:
+#   build\bin\grass_touch_selftest.exe
+add_executable(grass_touch_selftest tests/grass_touch_selftest.cpp)
+target_include_directories(grass_touch_selftest PRIVATE src)
+target_compile_options(grass_touch_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(grass_touch_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
