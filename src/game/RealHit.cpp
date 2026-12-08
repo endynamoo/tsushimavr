@@ -5948,9 +5948,7 @@ bool HeadPunch(uintptr_t jin, uintptr_t target, const Hit& hit, float height, fl
     float most = NAN;
     ChargeClass(target, &archetype, &flags, &most);
     const eliteboss::Rank rank = eliteboss::RankOf(flags, archetype);
-    const weapon::SpeedBand band = unarmed::BandOf(config);
-    const headknock::Result r =
-        headknock::Decide(config.head, height, speed, band, rank, beast, killed);
+    const headknock::Result r = headknock::Decide(config.head, height, speed, rank, beast, killed);
     const char* did = "";
     bool took = false;
     if (r == headknock::Result::Knock) {
@@ -5983,11 +5981,9 @@ bool HeadPunch(uintptr_t jin, uintptr_t target, const Hit& hit, float height, fl
         }
         *reaction = took ? "a heavy STAGGER (a head punch on a boss)" : "the head stagger FAILED";
     }
-    Log("head punch: %s fist on %llX (%s) at %.0f cm/s, a katana heavy attack's force from %.0f "
-        "cm/s (scale %.2f of %.2f): %s%s%s",
+    Log("head punch: %s fist on %llX (%s) at %.0f cm/s, head_speed %.0f: %s%s%s",
         unarmed::HandName(side), static_cast<unsigned long long>(target),
-        eliteboss::RankName(rank), speed, headknock::Threshold(band),
-        weapon::ScaleAt(band, speed), headknock::HeavyScale(), headknock::Name(r),
+        eliteboss::RankName(rank), speed, config.head.speed, headknock::Name(r),
         *did ? "; " : "", did);
     return took;
 }
