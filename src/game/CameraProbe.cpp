@@ -8479,7 +8479,7 @@ void FeedFists(const float root[16], const float* body, const nativespine::Torso
         const uint64_t now = GetTickCount64();
         const uint64_t fistAt = g_fistAt.load(std::memory_order_relaxed);
         const bool fingers = fistAt != 0 && now - fistAt <= 200;
-        const weapon::WeaponDef hands = unarmed::HandsDef();
+        const weapon::WeaponDef hands = unarmed::BareHands(feed.config).base;  // HandWeapon.h
         const float* chest = body + nativespine::kChest * 16 + 12;
         const float* hips = body + 3 * 16 + 12;  // joint 3 (docs/BONE-MAP.md)
         for (int side = 0; side < 2; ++side) {
@@ -8508,6 +8508,7 @@ void FeedFists(const float root[16], const float* body, const nativespine::Torso
         }
         for (int k = 0; k < 3; ++k) {
             feed.root[k] = root[12 + k];
+            feed.forward[k] = torso.forward[k];  // the parry kick's "in front" (ParryKick.h)
         }
         feed.katanaDrawn = draw.state == nativedraw::State::Held;
     }
@@ -20948,6 +20949,36 @@ void ControlThread() {
             }
             g_handToHand = next;
             g_handToHandOn.store(next.on, std::memory_order_relaxed);
+        }
+        // parry_kick.txt (ParryKick.h): a perfect arm parry, then an arm swing, kicks the
+        // parried attacker. OFF without the file; `probe` logs only. Needs hand_to_hand.txt.
+        {
+            std::ifstream file(g_dir + L"parry_kick.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            const parrykick::Settings next = parrykick::Parse(exists, text);
+            static parrykick::Settings was;
+            static bool said = false;
+            if (!said || next != was) {
+                Log("parry kick: %s (parry_kick.txt)%s: a swing of %.0f cm/s %u to %u ms after a "
+                    "perfect arm parry, within %.0f deg, %.1f m; %.2fx the hardest punch; launch "
+                    "%.1f m in %.2f s (an elite half, a boss none)%s%llX",
+                    parrykick::ModeName(next.mode),
+                    next.mode == parrykick::Mode::Probe && next.ask ? ", and ASKS the game's kick"
+                                                                    : "",
+                    next.swing, next.afterMs, next.windowMs, next.cone, next.reach / 100.0f,
+                    next.damage, next.launch / 100.0f, next.launchTime, "; the key ",
+                    static_cast<unsigned long long>(next.key));
+                said = true;
+                was = next;
+            }
+            realhit::SetParryKick(next);
         }
         // tanto.txt: the tanto by hand and its assassinations (Tanto.h, docs/TANTO.md). Its
         // words ("reach 12", "neck 20", "damage 0.5", ...) may be on any line.

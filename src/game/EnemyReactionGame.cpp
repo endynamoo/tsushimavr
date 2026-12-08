@@ -472,4 +472,11 @@ bool OnKageCut(uintptr_t person, uintptr_t jin) {
     return Play(person, jin, s.code, "Kage-Kubi's cut");
 }
 
+bool OnKicked(uintptr_t person, uintptr_t jin, int code) {
+    if (!Ready() || !person || code < 0) {
+        return false;
+    }
+    return Play(person, jin, code, "the parry kick");
+}
+
 }  // namespace tsv::enemyreaction

@@ -28,4 +28,9 @@ bool OnGuarded(uintptr_t person, uintptr_t jin, uint32_t swing, const char* skip
 // reaction. True if it started; the caller's killing hit then waits for the Death step.
 bool OnKageCut(uintptr_t person, uintptr_t jin);
 
+// The game thread, the parry kick (ParryKick.h, parry_kick.txt): he plays his own reaction
+// `code` (3 Stun, 1 Break). Needs no switch of its own: parry_kick.txt is the switch. True if it
+// started.
+bool OnKicked(uintptr_t person, uintptr_t jin, int code);
+
 }  // namespace tsv::enemyreaction

@@ -269,6 +269,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"no_weapon_collide.txt",  // held weapons pass through each other; only the first stops at Jin and the world (WeaponCollide.h)
         L"weapon_finder.txt",  // the dropped-weapon finder: markers and the highlight, on without it; off, size, reach_only, dim (WeaponFinder.h)
         L"hand_to_hand.txt",  // the bare hands: fists punch, forearms block and parry; off without it (Unarmed.h)
+        L"parry_kick.txt",    // a perfect arm parry, then a swing, kicks him; `probe` logs only (ParryKick.h)
         L"hand_signs.txt",  // the seal stance and its spells (HandSigns.h); off without it
         L"ghost_host.txt",  // the Ghost Host spell (GhostHost.h): off, dry (P2), resolve probe (P3)
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
