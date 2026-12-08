@@ -28,6 +28,22 @@
 // game starts nothing, `fallback own`: the mod's own hit, only if he is within the blade's 1.6 m,
 // `damage` times the weapon's. Then `cooldown` (6 s), given back when nothing at all happened.
 //
+// Rework 2 (2026-12-08, bout 230). The one flash of the session (12:06:36, exit 794 cm/s, an
+// enemy 1.7 m away) was refused: the parry counter (reasons 123 and 117 both "no") exists only
+// inside a perfect parry's window, and Iai fires outside one. Its fallback then FAILED, "no ray
+// reached him", at 0.8 m: one ray from Jin's chest to his. And the owner's draws left the
+// scabbard at 30 to 250 cm/s when casual, 411 to 794 when meant (bout 230: 30, 46, 70, 132, 218,
+// 246, 252 against 411, 479, 794). So now:
+//   - `strike own` (the default): no game move asked at all. The mod's own cut, at once, on him
+//     (IaiCut in RealHit.cpp: a fan of rays from Jin's chest, hips and from behind him, and from
+//     beyond the enemy back at him; if none reaches him, his own collision part with no ray),
+//     `damage` times the weapon's, through his guard: the game's hit, and its hit reaction.
+//   - `strike dive`: the perfect dodge's dash strike (C35806AF2D079700, as Mushin's dive, the
+//     dodge counter and the tanto impale ask it) at him first; the own cut if it starts nothing.
+//   - `strike counter`: the rework-1 way (the parry counter, then the own cut).
+//   The speed is 300 by default (over every casual draw, under every meant one) and the reach
+//   2.5 m; the cooldown stays.
+//
 // Inside Mushin or a standoff it is nothing of its own: the draw is their draw-cut, and the log
 // says so.
 namespace tsv::iai {
@@ -51,7 +67,8 @@ inline bool CounterMove(uint64_t key) { return key == kCounterMove || key == kCo
 // from 300 (StandoffInput.h kDrawRate, "a fast draw at 900 cm/s"), Mushin's from 300 (Mushin.h
 // kStrikeHand); 51 logged Mushin draw-cuts were 302 to 1221 at their first image over 300 (median
 // 329, 90th percentile 597, bouts 105 to 225). 800 is a deliberate, snapping draw, not a casual one.
-inline constexpr float kSpeedDefault = 800.0f;
+// Bout 230 (rework 2): casual draws 30 to 252 cm/s, meant ones 411 to 794: 300 between them.
+inline constexpr float kSpeedDefault = 300.0f;
 inline constexpr float kSpeedLeast = 200.0f;
 inline constexpr float kSpeedMost = 4000.0f;
 // Degrees off the draw line (the scabbard's axis) the hand must move: a pull straight along it
@@ -59,7 +76,9 @@ inline constexpr float kSpeedMost = 4000.0f;
 inline constexpr float kAcrossDefault = 30.0f;
 // cm on the ground: how far the enemy may be. The counter covers no distance, and real parries
 // were 0.8 to 1.3 m apart; 1 to 3 m.
-inline constexpr float kReachDefault = 200.0f;
+inline constexpr float kReachDefault = 250.0f;  // rework 2: "within about 2.5 m"
+// The own cut after an ask that started nothing: up to this much past `reach` (he moved).
+inline constexpr float kReachSlack = 50.0f;
 inline constexpr float kReachLeast = 100.0f;
 inline constexpr float kReachMost = 300.0f;
 // The fallback hit: only this near (the blade's reach, OwnDash.h kArrive), never a pull.
@@ -85,6 +104,19 @@ inline constexpr float kRealTime = 0.95f;
 
 enum class Fallback : uint8_t { Own, None };
 
+// What a flash does first (rework 2): the mod's own cut at once, or a game move asked at him
+// (the dive, or the parry counter) with the own cut if the game starts nothing.
+enum class StrikeKind : uint8_t { Own, Dive, Counter };
+
+inline const char* StrikeKindName(StrikeKind k) {
+    switch (k) {
+        case StrikeKind::Own: return "the mod's own cut at once (no game move)";
+        case StrikeKind::Dive: return "the perfect dodge's dash strike (the dive)";
+        case StrikeKind::Counter: return "the game's perfect-parry counter";
+    }
+    return "?";
+}
+
 // The words of the first Iai Flash (12-06), now ignored with one log line.
 enum Removed : uint32_t {
     kRemovedDash = 1u << 0,
@@ -106,7 +138,9 @@ struct Settings {
     float reach = kReachDefault;
     uint64_t cooldownMs = kCooldownDefaultMs;
     float cost = kCostDefault;
-    uint64_t key = kCounterAsk;     // "key <hex>": the ability asked
+    StrikeKind strike = StrikeKind::Own;  // "strike own|dive|counter"
+    uint64_t key = kCounterAsk;     // "key <hex>": the ability asked (with `strike counter`)
+    bool keySet = false;            // "key" given: asked whatever `strike` names
     bool kill = false;              // "kill": his health lowered so that the counter kills
     Fallback fallback = Fallback::Own;
     float damage = kDamageDefault;  // the fallback hit's, times the weapon's
@@ -118,11 +152,13 @@ struct Settings {
 inline bool operator==(const Settings& a, const Settings& b) {
     return a.on == b.on && a.speed == b.speed && a.across == b.across && a.reach == b.reach &&
            a.cooldownMs == b.cooldownMs && a.cost == b.cost && a.key == b.key &&
+           a.strike == b.strike && a.keySet == b.keySet &&
            a.kill == b.kill && a.fallback == b.fallback && a.damage == b.damage &&
            a.probe == b.probe && a.removed == b.removed && a.badKey == b.badKey;
 }
 
-// Words on any line: "off", "speed 800" (cm/s), "across 30" (deg), "reach 2" (m, 1 to 3),
+// Words on any line: "off", "speed 300" (cm/s), "across 30" (deg), "reach 2.5" (m, 1 to 3),
+// "strike own|dive|counter",
 // "cooldown 6" (s), "cost 1" (Resolve), "key C35806AF769BB7FF" (hex, not 0), "kill",
 // "fallback own|none", "damage 4" (the fallback hit, times the weapon's), "probe". A number out of
 // range leaves the default. The old words (dash, hitch, slow, perfect, aim, strong, nodash) are
@@ -184,6 +220,12 @@ inline Settings Parse(bool exists, const std::string& text) {
             s.kill = true;
         } else if (w == "probe") {
             s.probe = true;
+        } else if (w == "strike" && next &&
+                   (words[i + 1] == "own" || words[i + 1] == "dive" || words[i + 1] == "counter")) {
+            s.strike = words[i + 1] == "own"    ? StrikeKind::Own
+                       : words[i + 1] == "dive" ? StrikeKind::Dive
+                                                : StrikeKind::Counter;
+            ++i;
         } else if (w == "fallback" && next && (words[i + 1] == "own" || words[i + 1] == "none")) {
             s.fallback = words[i + 1] == "own" ? Fallback::Own : Fallback::None;
             ++i;
@@ -191,6 +233,7 @@ inline Settings Parse(bool exists, const std::string& text) {
             uint64_t key = 0;
             if (next && mushin::Hex(words[i + 1], &key) && key != 0) {
                 s.key = key;
+                s.keySet = true;
             } else {
                 s.badKey = true;
             }
@@ -198,6 +241,14 @@ inline Settings Parse(bool exists, const std::string& text) {
         }
     }
     return s;
+}
+
+// The ability a flash asks (none with `strike own`): `key` if given, else the dive's or the
+// counter's own.
+inline uint64_t AskKey(const Settings& s) {
+    if (s.strike == StrikeKind::Own) return 0;
+    if (s.keySet) return s.key;
+    return s.strike == StrikeKind::Dive ? mushin::kDiveAsk : kCounterAsk;
 }
 
 // "dash, hitch" for the log: the old words seen.
@@ -503,8 +554,9 @@ inline int PickTarget(const Foe* foes, int n, bool headingKnown, float heading, 
 
 enum class Route : uint8_t {
     Counter,   // the game started a move of Jin's: its counter (or what it gave instead)
-    Fallback,  // it started nothing: the mod's own hit, he is within the blade's reach
+    Fallback,  // it started nothing: the mod's own hit, he is within reach
     Nothing,   // it started nothing, and no hit: the cooldown is given back
+    Own,       // `strike own`: the mod's own cut at once, no game move asked
 };
 
 inline const char* RouteName(Route r) {
@@ -512,15 +564,17 @@ inline const char* RouteName(Route r) {
         case Route::Counter: return "the game's counter";
         case Route::Fallback: return "the fallback hit";
         case Route::Nothing: return "nothing";
+        case Route::Own: return "the own cut";
     }
     return "?";
 }
 
 // `started`: a move of Jin's began after the ask (or his action changed); `apart`: cm on the
-// ground to him now (negative: not known).
-inline Route RouteAfter(bool started, Fallback fallback, float apart) {
+// ground to him now (negative: not known); `reach`: the most for the own cut (rework 2: the
+// flash's reach and kReachSlack; the blade's own reach was too short for a dash's distance).
+inline Route RouteAfter(bool started, Fallback fallback, float apart, float reach = kBladeReach) {
     if (started) return Route::Counter;
-    if (fallback == Fallback::Own && apart >= 0.0f && apart <= kBladeReach) return Route::Fallback;
+    if (fallback == Fallback::Own && apart >= 0.0f && apart <= reach) return Route::Fallback;
     return Route::Nothing;
 }
 

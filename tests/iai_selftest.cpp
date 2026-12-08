@@ -36,8 +36,9 @@ void TestSettings() {
     Settings s = Parse(false, "");
     Check("settings: on with no file", s.on);
     Check("settings: the defaults",
-          Near(s.speed, 800.0f) && Near(s.across, 30.0f) && Near(s.reach, 200.0f) &&
+          Near(s.speed, 300.0f) && Near(s.across, 30.0f) && Near(s.reach, 250.0f) &&
               s.cooldownMs == 6000 && Near(s.cost, 0.0f) && s.key == 0xC35806AF769BB7FFull &&
+              s.strike == StrikeKind::Own && !s.keySet && AskKey(s) == 0 &&
               !s.kill && s.fallback == Fallback::Own && Near(s.damage, 4.0f) && !s.probe &&
               s.removed == 0 && !s.badKey);
     Check("settings: the key is the parry counter's", s.key == kCounterAsk &&
@@ -57,10 +58,10 @@ void TestSettings() {
           s.fallback == Fallback::Own && s.key == kCounterAsk && !s.badKey);
     s = Parse(true, "speed 50 across 120 reach 0.5 damage 0.5 cost 50 cooldown 500");
     Check("settings: out of range keeps the defaults",
-          Near(s.speed, 800.0f) && Near(s.across, 30.0f) && Near(s.reach, 200.0f) &&
+          Near(s.speed, 300.0f) && Near(s.across, 30.0f) && Near(s.reach, 250.0f) &&
               Near(s.damage, 4.0f) && Near(s.cost, 0.0f) && s.cooldownMs == 6000);
     s = Parse(true, "reach 3.5");
-    Check("settings: reach at most 3 m", Near(s.reach, 200.0f));
+    Check("settings: reach at most 3 m", Near(s.reach, 250.0f));
     s = Parse(true, "reach 1");
     Check("settings: reach from 1 m", Near(s.reach, 100.0f));
     s = Parse(true, "reach 3");
@@ -78,7 +79,7 @@ void TestSettings() {
     Check("settings: the old words ignored, all seen",
           s.removed == (kRemovedDash | kRemovedHitch | kRemovedSlow | kRemovedPerfect |
                         kRemovedAim | kRemovedStrong | kRemovedNoDash) &&
-              Near(s.speed, 900.0f) && Near(s.reach, 200.0f));
+              Near(s.speed, 900.0f) && Near(s.reach, 250.0f));
     s = Parse(true, "hitch 0.2 reach 1.5");
     Check("settings: an old word's number is not the next word's", s.removed == kRemovedHitch &&
                                                                        Near(s.reach, 150.0f));
@@ -127,7 +128,7 @@ ExitInput Sample(uint64_t now, float speed, float across, bool held = true, bool
 }
 
 void TestExit() {
-    const Settings s = Parse(false, "");
+    const Settings s = Parse(false, "speed 800");  // the exit tests were made at 800
     {
         ExitWatch w;
         Exit e = w.Update(Sample(1000, 1200.0f, 60.0f, false), s);
@@ -280,7 +281,7 @@ void TestGate() {
 }
 
 void TestTarget() {
-    const Settings s = Parse(false, "");
+    const Settings s = Parse(false, "reach 2");  // the target tests were made at 2 m
     // Aim.
     Check("aim: straight ahead", Near(AimDeg(180.0f, 0.0f, true, 0.0f), 0.0f, 0.1f));
     Check("aim: 45 off", Near(AimDeg(100.0f, 100.0f, true, 0.0f), 45.0f, 0.1f));
@@ -403,6 +404,43 @@ void TestWords() {
 
 }  // namespace
 
+// Rework 2 (bout 230): the own cut by default, the dive or the counter by word; the speed from
+// the owner's draws; the own cut's reach after an ask that started nothing.
+void TestRework2() {
+    Settings s = Parse(false, "");
+    const float casual[] = {30.0f, 46.0f, 70.0f, 132.0f, 218.0f, 246.0f, 252.0f};
+    const float meant[] = {411.0f, 479.0f, 794.0f};
+    bool ok = true;
+    for (float v : casual) ok = ok && !ExitWatch::Qualifies(v, 60.0f, s);
+    Check("rework 2: no casual draw of bout 230 is a flash", ok);
+    ok = true;
+    for (float v : meant) ok = ok && ExitWatch::Qualifies(v, 60.0f, s);
+    Check("rework 2: every meant draw of bout 230 is one", ok);
+    Check("rework 2: an enemy at 1.7 m and 2.4 m in reach", s.reach >= 240.0f && s.reach <= 260.0f);
+    s = Parse(true, "strike dive");
+    Check("rework 2: strike dive asks the dash strike",
+          s.strike == StrikeKind::Dive && AskKey(s) == 0xC35806AF2D079700ull);
+    s = Parse(true, "strike counter");
+    Check("rework 2: strike counter asks the parry counter",
+          s.strike == StrikeKind::Counter && AskKey(s) == kCounterAsk);
+    s = Parse(true, "strike dive key 1234");
+    Check("rework 2: a key given is asked", s.keySet && AskKey(s) == 0x1234ull);
+    s = Parse(true, "strike own key 1234");
+    Check("rework 2: own asks nothing", AskKey(s) == 0);
+    s = Parse(true, "strike sideways speed 900");
+    Check("rework 2: a bad strike word keeps own, the next words read",
+          s.strike == StrikeKind::Own && Near(s.speed, 900.0f));
+    Check("rework 2: Parse == tells strike apart", !(Parse(true, "strike dive") == Parse(true, "")));
+    // Bout 230's fallback was at 0.8 m; the own cut after an ask goes to the reach and the slack.
+    const float reach = Parse(false, "").reach + kReachSlack;
+    Check("rework 2: the own cut after an ask at 0.8 m",
+          RouteAfter(false, Fallback::Own, 80.0f, reach) == Route::Fallback);
+    Check("rework 2: and at 2.9 m", RouteAfter(false, Fallback::Own, 290.0f, reach) == Route::Fallback);
+    Check("rework 2: not at 3.1 m", RouteAfter(false, Fallback::Own, 310.0f, reach) == Route::Nothing);
+    Check("rework 2: the own cut keeps the cooldown", KeepsCooldown(Route::Own) &&
+                                                       std::strcmp(RouteName(Route::Own), "the own cut") == 0);
+}
+
 int main() {
     TestSettings();
     TestAcross();
@@ -413,6 +451,7 @@ int main() {
     TestDamage();
     TestScale();
     TestWords();
+    TestRework2();
     std::printf("iai_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

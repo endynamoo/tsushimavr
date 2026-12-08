@@ -73,6 +73,31 @@ the file, the defaults:
 | `body` | 1 | The player's own crouch crouches Jin (0: off, "looks only" as before) |
 | `body_drop` | 25 | cm the player's head is down for "crouched" (10 to 80) |
 | `notice` | 0.5 | How fast the enemies' awareness of Jin fills while he is crouched (0.1 to 1; 1: the game's own) |
+| `run_crouch` | 1 | A crouch tap at a run ends the run first (0: the tap crouches at once, as before) |
+
+## The crouch at a run (bout 230, 2026-12-08)
+
+The owner tapped the crouch (the right stick click) at full stick, running at 436 to 464 cm/s
+(the game's run, L3). Each time the game took the press, announced a move of Jin's own 5 to 12
+ms later (`incoming: JIN ... announces an attack, kind 0`), dipped his hips to 72 cm for 0.28 s
+and ran on at the same speed. No B from the keeper, no other button. At a walk the same press
+is the crouch and it holds. So at a run the game turns the crouch press into a quick dip of the
+run: the run, kept while the stick stays out, wins.
+
+Now (`Sneak.h RunCrouch`, `HeadTracking.cpp`): a crouch-ON tap while Jin moves at 330 cm/s or
+more (`roommove::JinSpeed`, the game's own step) lets go of the move stick the mod sends to the
+game until he slows to 240 cm/s (at least 0.10 s, at most 0.40 s), then presses the crouch; the
+stick comes back and the game crouch-walks him. For 1.2 s it watches the crouch: it holds, or the
+game stands him up again while he is fast (one more try with a 0.8 s stop), or no crouch is read.
+A second tap while it waits cancels it. Taps at a walk, taps that stand him up, and
+`run_crouch 0` press at once as before.
+
+The log: `crouch: at a run: the stick let go to end the run first (452 cm/s, the stick 1.00, the
+crouch read 0)`, `crouch: the run ended: the crouch pressed after 180 ms with the stick let go
+(230 cm/s now)`, then `crouch: the crouch HELD (1.20 s after the press, 210 cm/s, ...)`, or
+`crouch: the game stood him up again while he was fast: ...`, `... on the second try too: left as
+it is`, `crouch: no crouch read after the press`, `crouch: the crouch ended at a walk (a button,
+or the game)`.
 
 ## The enemies' noticing (on by default: half while crouched)
 
@@ -100,6 +125,9 @@ Code: `src/game/SneakNotice.cpp`, the math `Sneak.h NoticeRate`; the RE is in
   of crouched Jin fills at 0.400/s, not 0.800/s (N scaled so far)`.
 
 ## To check in the headset
+
+- Run at full stick (L3), tap the right stick click: Jin slows to a crouch-walk and stays
+  crouched while the stick stays forward; `crouch: the crouch HELD`.
 
 - Press B out of a fight: Jin crouches and stays crouched while walking; the log has one
   `sneak: the game's crouch ON`, not dozens of anchor lines.

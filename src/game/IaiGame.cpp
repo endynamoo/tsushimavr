@@ -39,6 +39,7 @@ std::atomic<int> g_flashes{0};
 std::atomic<int> g_counters{0};
 std::atomic<int> g_landed{0};
 std::atomic<int> g_fallbacks{0};
+std::atomic<int> g_owns{0};  // `strike own` cuts made (rework 2)
 std::atomic<int> g_kills{0};
 
 // The drawing wrist's speed against Jin (model space), from the pose job's images.
@@ -90,23 +91,32 @@ void LogSettings(const Settings& s, bool exists) {
     } else {
         std::snprintf(cost, sizeof(cost), "no Resolve");
     }
-    char fallback[96];
-    if (s.fallback == Fallback::Own) {
-        std::snprintf(fallback, sizeof(fallback),
-                      "the mod's own hit (%.1fx the weapon's) if he is within %.1f m", s.damage,
-                      kBladeReach / 100.0f);
+    if (s.strike == StrikeKind::Own) {
+        Log("%s: iai.txt%s: Iai Flash ON: a draw whose hand leaves the scabbard at %.0f cm/s or "
+            "more and %.0f deg or more across the draw line makes the mod's own cut (%.1fx the "
+            "weapon's, through his guard, no game move: `strike own`) on the nearest enemy in "
+            "front within %.1f m; cooldown %.1f s (given back if the cut could not be made), %s%s",
+            kName, exists ? "" : " (none: the defaults)", s.speed, s.across, s.damage,
+            s.reach / 100.0f, s.cooldownMs / 1000.0, cost, s.probe ? "; `probe` on" : "");
     } else {
-        std::snprintf(fallback, sizeof(fallback), "nothing (fallback none)");
+        char fallback[96];
+        if (s.fallback == Fallback::Own) {
+            std::snprintf(fallback, sizeof(fallback),
+                          "the mod's own cut (%.1fx the weapon's) if he is within %.1f m",
+                          s.damage, (s.reach + kReachSlack) / 100.0f);
+        } else {
+            std::snprintf(fallback, sizeof(fallback), "nothing (fallback none)");
+        }
+        Log("%s: iai.txt%s: Iai Flash ON: a draw whose hand leaves the scabbard at %.0f cm/s or "
+            "more and %.0f deg or more across the draw line asks %s (%016llX, reasons 123 then "
+            "117) at the nearest enemy in front within %.1f m%s; if the game starts nothing: %s; "
+            "cooldown %.1f s (given back if nothing happened), %s%s",
+            kName, exists ? "" : " (none: the defaults)", s.speed, s.across,
+            StrikeKindName(s.strike), static_cast<unsigned long long>(AskKey(s)),
+            s.reach / 100.0f,
+            s.kill ? "; `kill`: his health lowered so that it kills, unless he is a brute" : "",
+            fallback, s.cooldownMs / 1000.0, cost, s.probe ? "; `probe` on" : "");
     }
-    Log("%s: iai.txt%s: Iai Flash ON: a draw whose hand leaves the scabbard at %.0f cm/s or more "
-        "and %.0f deg or more across the draw line asks the game's perfect-parry counter "
-        "(%016llX, reasons 123 then 117) at the nearest enemy in front within %.1f m, at the "
-        "world's own speed (no dash, no pull, no hitch)%s; if the game starts nothing: %s; "
-        "cooldown %.1f s (given back if nothing happened), %s%s",
-        kName, exists ? "" : " (none: the defaults)", s.speed, s.across,
-        static_cast<unsigned long long>(s.key), s.reach / 100.0f,
-        s.kill ? "; `kill`: his health lowered so that it kills, unless he is a brute" : "",
-        fallback, s.cooldownMs / 1000.0, cost, s.probe ? "; `probe` on" : "");
     if (s.badKey) {
         Log("%s: iai.txt: `key` needs a hex number that is not 0: the default %016llX kept", kName,
             static_cast<unsigned long long>(kCounterAsk));
@@ -279,11 +289,12 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
     }
     xr::CuePulse(1.0f, 70u);  // sharp, both hands: the flash
     g_flashes.fetch_add(1, std::memory_order_relaxed);
-    Log("%s: FLASH by %s: %s, on %llX %.1f m (%.0f deg off the gaze%s%s): the game's "
-        "perfect-parry counter asked at him, at the world's own speed; cooldown %.1f s, %s",
+    Log("%s: FLASH by %s: %s, on %llX %.1f m (%.0f deg off the gaze%s%s): %s; cooldown %.1f s, "
+        "%s",
         kName, hand, words, static_cast<unsigned long long>(strike.target), apart / 100.0f,
         strike.aim, gazeKnown ? "" : ", the gaze not known",
-        strike.attacking ? ", his attack coming" : "", s.cooldownMs / 1000.0, cost);
+        strike.attacking ? ", his attack coming" : "", StrikeKindName(s.strike),
+        s.cooldownMs / 1000.0, cost);
 }
 
 bool TakeStrike(Strike* out) {
@@ -303,11 +314,13 @@ void StrikeOver(uint64_t at, Route route, bool landed, bool killed) {
     if (route == Route::Counter) g_counters.fetch_add(1, std::memory_order_relaxed);
     if (route == Route::Counter && landed) g_landed.fetch_add(1, std::memory_order_relaxed);
     if (route == Route::Fallback) g_fallbacks.fetch_add(1, std::memory_order_relaxed);
+    if (route == Route::Own) g_owns.fetch_add(1, std::memory_order_relaxed);
     if (landed && killed) g_kills.fetch_add(1, std::memory_order_relaxed);
-    Log("%s: %s%s; %d flash(es) this start: %d counter(s) started, %d landed, %d fallback hit(s), "
-        "%d kill(s)",
+    Log("%s: %s%s; %d flash(es) this start: %d own cut(s), %d counter(s) started, %d landed, %d "
+        "fallback hit(s), %d kill(s)",
         kName, RouteName(route), refunded ? " (the cooldown given back)" : "",
-        g_flashes.load(std::memory_order_relaxed), g_counters.load(std::memory_order_relaxed),
+        g_flashes.load(std::memory_order_relaxed), g_owns.load(std::memory_order_relaxed),
+        g_counters.load(std::memory_order_relaxed),
         g_landed.load(std::memory_order_relaxed), g_fallbacks.load(std::memory_order_relaxed),
         g_kills.load(std::memory_order_relaxed));
 }

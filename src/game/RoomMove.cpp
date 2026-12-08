@@ -43,6 +43,9 @@ std::atomic<bool> g_paceOn{false};
 std::atomic<bool> g_gameFight{false};
 std::atomic<ULONGLONG> g_gameFightTick{0};
 std::atomic<float> g_stick{0.0f};
+// His own speed (the game's step over dt, cm/s), eased over about 0.1 s (JinSpeed).
+std::atomic<float> g_speed{-1.0f};
+std::atomic<ULONGLONG> g_speedTick{0};
 std::atomic<ULONGLONG> g_stickTick{0};
 std::atomic<bool> g_free{false};
 std::atomic<bool> g_onFoot{false};  // not riding or climbing (Mushin's travel, SetOnFoot)
@@ -504,6 +507,15 @@ void OnCopy(SafetyHookContext& ctx) {
     // The game's own step this frame, before the room's: in a fight, at the player's pace.
     float step[2] = {next[0] - now[0], next[1] - now[1]};
     const float game[2] = {step[0], step[1]};
+    if (dt > 0.0f && dt <= 0.25f) {  // JinSpeed: the game's own step, before the mod's
+        const float raw = std::sqrt(game[0] * game[0] + game[1] * game[1]) / dt;
+        if (std::isfinite(raw)) {
+            const float was = g_speed.load(std::memory_order_relaxed);
+            const float k = dt / (dt + 0.05f);
+            g_speed.store(was < 0.0f ? raw : was + (raw - was) * k, std::memory_order_relaxed);
+            g_speedTick.store(tick, std::memory_order_relaxed);
+        }
+    }
     // Mushin's focus (MushinLayers.h Travel, the jin layer): the game's step is made at his
     // real speed times the momentum. On foot, out of the game's pairs, finishers and the
     // mod's pulls (the game's own or in real time already); the pace waits meanwhile, as it
@@ -668,6 +680,12 @@ void Remove() {
 }
 
 bool Ready() { return g_ready.load(std::memory_order_relaxed); }
+
+float JinSpeed() {
+    const ULONGLONG at = g_speedTick.load(std::memory_order_relaxed);
+    if (at == 0 || GetTickCount64() - at > 250) return -1.0f;
+    return g_speed.load(std::memory_order_relaxed);
+}
 
 bool GameFight() {
     const ULONGLONG tick = g_gameFightTick.load(std::memory_order_relaxed);

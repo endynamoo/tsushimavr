@@ -93,6 +93,9 @@ struct Settings {
     // The rate the enemies' awareness of Jin fills, times this while he is crouched (0.1 to 1;
     // 1: the game's own). SneakNotice.cpp, docs/SNEAK.md "The enemies' noticing".
     float notice = 0.5f;
+    // A crouch tap at a run first lets go of the move stick to end the game's run, then
+    // crouches (RunCrouch below, bout 230). `run_crouch 0`: the tap crouches at once, as before.
+    bool runCrouch = true;
 };
 
 inline float Clamp(float v, float lo, float hi) { return v >= lo ? (v <= hi ? v : hi) : lo; }
@@ -119,6 +122,7 @@ inline Settings Parse(const std::string& text) {
         else if (!std::strcmp(name, "body")) s.body = value != 0.0f;
         else if (!std::strcmp(name, "body_drop")) s.bodyDrop = value;
         else if (!std::strcmp(name, "notice")) s.notice = value;
+        else if (!std::strcmp(name, "run_crouch")) s.runCrouch = value != 0.0f;
     }
     s.bodyDrop = Clamp(s.bodyDrop, 10.0f, 80.0f);
     s.notice = Clamp(s.notice, 0.1f, 1.0f);
@@ -282,6 +286,150 @@ private:
     float cooldown_ = 0.0f;
     float sincePress_ = 1e9f;
     int tries_ = 0;
+};
+
+// --- The crouch at a run --------------------------------------------------------------------
+
+// Bout 230, 2026-12-08, 12:08:57-12:09:01. The owner tapped the right stick click (the crouch)
+// three times at full stick, running at 436 to 464 cm/s (the game's run, L3). Each time the game
+// took the press (the pad object's crouch bit, 4 frames), and 5 to 12 ms later it announced a
+// move of Jin's own ("incoming: JIN announces an attack, kind 0"): his hips went to 72 cm for
+// 0.28 s and back to 82-91, and he ran on at the same speed ("pace: ... 464 cm/s"). No B from the
+// keeper, no other button. At a walk the same press is the crouch, and it holds (2026-12-06).
+// So at a run the game makes the crouch press a quick dip of its run and runs on: the run, kept
+// while the stick stays out, wins over the crouch. A run ends when the stick is let go.
+//
+// RunCrouch: a crouch-ON tap at a run lets go of the move stick (only the mod's copy sent to the
+// game) until his speed falls to a walk (at least kStopLeast, at most kStopMost), then presses
+// the crouch; the stick comes back and the game crouch-walks him. It then watches the crouch
+// for kWatch s: held, popped (the game stood him up while he was still fast: one more try with a
+// longer stop), or never read. A tap while it waits cancels it (nothing pressed).
+
+inline constexpr float kRunSpeed = 330.0f;   // cm/s: at or over this he runs (walk tops ~280)
+inline constexpr float kWalkSpeed = 240.0f;  // cm/s: the run has ended at or under this
+inline constexpr float kStopLeast = 0.10f;   // s the stick is let go at least
+inline constexpr float kStopMost = 0.40f;    // s at most (the second try: twice)
+inline constexpr float kWatch = 1.2f;        // s the crouch is watched after the press
+
+enum class RunCrouchEvent {
+    None,
+    PressNow,     // press the crouch now (a walk, a toggle off, or off): no stop
+    Stopping,     // at a run: the stick let go, the press waits
+    PressStopped, // the run has ended (or the stop timed out): press the crouch now
+    Held,         // the crouch has held kWatch s
+    Popped,       // the game stood him up again while he was fast: pressed again after a stop
+    PoppedAgain,  // it popped on the second try too: left as it is
+    Ended,        // the crouch ended within kWatch s while he was slow (a button, or the game)
+    NotSeen,      // no crouch read within kWatch s
+    Cancelled,    // a tap while it waited: nothing pressed
+};
+
+inline const char* RunCrouchName(RunCrouchEvent e) {
+    switch (e) {
+        case RunCrouchEvent::PressNow: return "pressed at once";
+        case RunCrouchEvent::Stopping: return "at a run: the stick let go to end the run first";
+        case RunCrouchEvent::PressStopped: return "the run ended: the crouch pressed";
+        case RunCrouchEvent::Held: return "the crouch HELD";
+        case RunCrouchEvent::Popped:
+            return "the game stood him up again while he was fast: once more, with a longer stop";
+        case RunCrouchEvent::PoppedAgain:
+            return "the game stood him up again on the second try too: left as it is";
+        case RunCrouchEvent::Ended: return "the crouch ended at a walk (a button, or the game)";
+        case RunCrouchEvent::NotSeen: return "no crouch read after the press";
+        case RunCrouchEvent::Cancelled: return "a second tap while it waited: nothing pressed";
+        default: return "nothing";
+    }
+}
+
+class RunCrouch {
+public:
+    // A crouch tap. `speed`: his speed (cm/s, < 0 not known); `crouched`: CrouchRead (1, 0, -1).
+    RunCrouchEvent Tap(bool on, float speed, int crouched) {
+        if (step_ == Step::Stopping) {
+            step_ = Step::Idle;
+            return RunCrouchEvent::Cancelled;
+        }
+        step_ = Step::Idle;
+        const bool fast = std::isfinite(speed) && speed >= kRunSpeed;
+        if (on && fast && crouched != 1) {
+            Begin(kStopMost, false);
+            return RunCrouchEvent::Stopping;
+        }
+        if (crouched == 0) Watch(false);  // a crouch asked: watched for the log
+        return RunCrouchEvent::PressNow;
+    }
+
+    // Each input update. `blockMove`: the mod's move stick sent as zero now.
+    RunCrouchEvent Update(float dt, float speed, int crouched, bool* blockMove) {
+        if (blockMove) *blockMove = false;
+        dt = dt > 0.0f && std::isfinite(dt) ? dt : 0.0f;
+        const bool fast = std::isfinite(speed) && speed >= kRunSpeed;
+        if (step_ == Step::Stopping) {
+            time_ += dt;
+            const bool slow = std::isfinite(speed) && speed >= 0.0f && speed <= kWalkSpeed;
+            if ((time_ >= kStopLeast && slow) || time_ >= most_) {
+                stopped_ = time_;
+                Watch(retried_);
+                return RunCrouchEvent::PressStopped;
+            }
+            if (blockMove) *blockMove = true;
+            return RunCrouchEvent::None;
+        }
+        if (step_ != Step::Watching) return RunCrouchEvent::None;
+        time_ += dt;
+        at_ = time_;
+        if (crouched == 1) {
+            seen_ = true;
+            if (time_ >= kWatch) {
+                step_ = Step::Idle;
+                return RunCrouchEvent::Held;
+            }
+            return RunCrouchEvent::None;
+        }
+        if (seen_ && crouched == 0) {
+            if (fast && !retried_) {
+                Begin(kStopMost * 2.0f, true);
+                if (blockMove) *blockMove = true;
+                return RunCrouchEvent::Popped;
+            }
+            step_ = Step::Idle;
+            return fast ? RunCrouchEvent::PoppedAgain : RunCrouchEvent::Ended;
+        }
+        if (time_ >= kWatch) {
+            step_ = Step::Idle;
+            return RunCrouchEvent::NotSeen;
+        }
+        return RunCrouchEvent::None;
+    }
+
+    bool stopping() const { return step_ == Step::Stopping; }
+    bool watching() const { return step_ == Step::Watching; }
+    float stopped() const { return stopped_; }  // s the stick was let go before the last press
+    float at() const { return at_; }  // s from the press to the last watched event
+    bool retried() const { return retried_; }
+
+private:
+    enum class Step { Idle, Stopping, Watching };
+    void Begin(float most, bool retry) {
+        step_ = Step::Stopping;
+        time_ = 0.0f;
+        most_ = most;
+        retried_ = retry;
+        seen_ = false;
+    }
+    void Watch(bool retried) {
+        step_ = Step::Watching;
+        time_ = 0.0f;
+        seen_ = false;
+        retried_ = retried;
+    }
+    Step step_ = Step::Idle;
+    float time_ = 0.0f;
+    float most_ = kStopMost;
+    float stopped_ = 0.0f;
+    float at_ = 0.0f;
+    bool retried_ = false;
+    bool seen_ = false;
 };
 
 }  // namespace tsv::sneak
