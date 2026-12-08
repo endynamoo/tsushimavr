@@ -49,6 +49,14 @@ struct Frame {
 };
 Frame XrTick(bool projection, bool bDown, bool canFade);
 
+// The arrival (S2, SeamlessBoot.h "arrival"): the game's thread, each image from Jin's eyes,
+// with Jin (0 if not known) and whether he is on foot. Starts the arrival's move when it is due
+// (ready, the black still on), follows it while it plays, and writes the probe's table.
+void GameTick(uintptr_t jin, bool onFoot);
+
+// The arrival's move is playing on Jin (any thread): the game has his body.
+bool ArrivalPlaying();
+
 // The vignette pass's whole-view fade (0 clear, 1 black), and whether the pass is needed (made
 // during the black, not at the fade).
 float FadeNow();

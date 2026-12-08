@@ -25,6 +25,7 @@ add_library(tsushimavr SHARED
     src/game/MainMenuGame.cpp
     src/game/SplashSkipGame.cpp
     src/game/SeamlessBootGame.cpp
+    src/game/SeamlessArrivalGame.cpp
     src/game/OccupationGame.cpp
     src/game/FortressGame.cpp
     src/game/TitleBackgroundGame.cpp

@@ -136,7 +136,7 @@ $names = @(
     'combat_trace.txt', 'miss_mark.txt', 'sync_marks.txt', 'enemy_census.txt', 'jin_states.txt', 'combat_fx_probe.txt',
     'hit_snaps.bin', 'state_snaps.bin', 'death_trace.csv', 'recording.txt'
 )
-$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log', 'hud_trace_*.log', 'combat_fx_probe_*.log', 'occupation_dump_*.log', 'occupation_dump_*.csv', 'systemic_dump_*.log', 'systemic_tasks_*.csv', '*.before_calibration')
+$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log', 'hud_trace_*.log', 'combat_fx_probe_*.log', 'occupation_dump_*.log', 'occupation_dump_*.csv', 'systemic_dump_*.log', 'systemic_tasks_*.csv', 'arrival_moves.log', '*.before_calibration')
 $removed = 0
 foreach ($name in $names) {
     $path = Join-Path $GameDir $name

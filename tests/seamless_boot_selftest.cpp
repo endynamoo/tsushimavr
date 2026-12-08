@@ -658,6 +658,119 @@ void TestEarlyFallback() {
     Check("queued: no early", !q.WantEarly());
 }
 
+// The arrival (S2): the file's words.
+void TestArrivalFile() {
+    int bad = -1;
+    Settings s = Parse("", true, &bad);
+    Check("arrival: wake by default", s.arrival == Arrival::Wake && s.arrivalKey == kWakeKey && !s.arrivalProbe);
+    s = Parse("arrival none\n", true, &bad);
+    Check("arrival: none", s.arrival == Arrival::None && bad == 0);
+    s = Parse("arrival off\n", true, &bad);
+    Check("arrival: off is none", s.arrival == Arrival::None && bad == 0);
+    s = Parse("arrival probe\n", true, &bad);
+    Check("arrival: probe keeps the wake", s.arrivalProbe && s.arrival == Arrival::Wake && bad == 0);
+    s = Parse("arrival none\narrival probe\n", true, &bad);
+    Check("arrival: probe with none", s.arrivalProbe && s.arrival == Arrival::None && bad == 0);
+    s = Parse("arrival 36ACF4B00DF4FAFC\n", true, &bad);
+    Check("arrival: a key", s.arrival == Arrival::Key && s.arrivalKey == 0x36ACF4B00DF4FAFCull && bad == 0);
+    s = Parse("arrival 0x1f # a short one\n", true, &bad);
+    Check("arrival: 0x and a comment", s.arrival == Arrival::Key && s.arrivalKey == 0x1F && bad == 0);
+    s = Parse("arrival 0x1f\narrival wake\n", true, &bad);
+    Check("arrival: the last wins", s.arrival == Arrival::Wake && s.arrivalKey == kWakeKey);
+    s = Parse("arrival zz\narrival 0\narrival 11112222333344445\narrival\n", true, &bad);
+    Check("arrival: not keys", s.arrival == Arrival::Wake && bad == 4);
+    Check("arrival: names", std::strcmp(ArrivalName(Arrival::Wake), "wake") == 0 &&
+                                std::strcmp(ArrivalName(Arrival::None), "none") == 0 &&
+                                std::strcmp(ArrivalName(Arrival::Key), "key") == 0);
+}
+
+// To ready (Settle) with the defaults at 5000 ms; `arm`: the arrival can be started.
+Machine Ready(bool arm, const char* file = "") {
+    int bad = 0;
+    Machine m;
+    m.Start(Parse(file, true, &bad), true, 0);
+    if (arm) m.ArmArrival();
+    m.NoteTitleRow(100, true);
+    m.TakeLoad(300);
+    m.NoteLoad(300, true);
+    m.NoteWorld(2);
+    m.NoteImage(5000, true, false);
+    m.Tick(5000, true, 1.0f, 0, false, true);  // the load queued: loading
+    m.Tick(5001, true, 1.0f, 0, false, true);  // ready: settle
+    return m;
+}
+
+void TestArrivalStages() {
+    Machine u = Ready(false);
+    Check("arrival: not armed: not due", u.stage() == Stage::Settle && !u.ArrivalDue());
+    u.Tick(5011, true, 1.0f, 0, false, true);
+    Check("arrival: not armed: the fade at once (S1)", u.stage() == Stage::FadeIn);
+
+    Machine n = Ready(true, "arrival none\n");
+    Check("arrival: none is never armed", !n.arrivalArmed() && !n.ArrivalDue());
+
+    Machine m = Ready(true);
+    Check("arrival: due at ready", m.stage() == Stage::Settle && m.ArrivalDue());
+    Run(m, 5011, 5500, true, 1.0f);
+    Check("arrival: the settle waits for its start", m.stage() == Stage::Settle && m.Black(5500) == 1.0f);
+    m.NoteArrival(5505, true);
+    Check("arrival: started: not due again", !m.ArrivalDue() && m.arrivalTried() && m.arrivalLaunched());
+    m.NoteArrival(5510, false);
+    Check("arrival: noted once", m.arrivalLaunched());
+    Run(m, 5511, 5800, true, 1.0f);
+    Check("arrival: the black holds 0.3 s more", m.stage() == Stage::Settle);
+    Run(m, 5805, 5816, true, 1.0f);
+    Check("arrival: then the fade", m.stage() == Stage::FadeIn && m.fadeAt() >= 5805 &&
+                                        std::strcmp(m.outcome(), "Jin in control") == 0);
+
+    Machine r = Ready(true);
+    r.NoteArrival(5020, false);
+    r.Tick(5022, true, 1.0f, 0, false, true);
+    Check("arrival: refused: the fade at once", r.stage() == Stage::FadeIn);
+
+    Machine w = Ready(true);
+    Run(w, 5011, 5990, true, 1.0f);
+    Check("arrival: never started: waits up to 1 s", w.stage() == Stage::Settle);
+    Run(w, 6001, 6012, true, 1.0f);
+    Check("arrival: never started: then the fade", w.stage() == Stage::FadeIn && !w.arrivalTried());
+    Check("arrival: not due after the fade", !w.ArrivalDue());
+
+    // Not due before ready (the load still running).
+    int bad = 0;
+    Machine e;
+    e.Start(Parse("", true, &bad), true, 0);
+    e.ArmArrival();
+    e.NoteTitleRow(100, true);
+    e.TakeLoad(300);
+    e.NoteLoad(300, true);
+    Run(e, 310, 2000, false, 1.0f);
+    Check("arrival: not due while loading", e.stage() == Stage::Loading && !e.ArrivalDue());
+
+    // B held through the wait still lifts (the player's way out).
+    Machine b = Ready(true);
+    Run(b, 5011, 6700, true, 1.0f, 5011);
+    Check("arrival: B still lifts", b.stage() == Stage::FadeIn || b.stage() == Stage::Done);
+
+    // With a file's settle, the longer of the two.
+    Machine f = Ready(true, "settle 0.5\n");
+    f.NoteArrival(5010, true);
+    Run(f, 5011, 5490, true, 1.0f);
+    Check("arrival: the file's settle is longer", f.stage() == Stage::Settle);
+    Run(f, 5501, 5512, true, 1.0f);
+    Check("arrival: then the fade", f.stage() == Stage::FadeIn);
+}
+
+void TestArrivalNext() {
+    Check("arrival next: not launched", ArrivalNext(false, false, 100, 0) == ArrivalStep::Idle);
+    Check("arrival next: playing", ArrivalNext(true, false, 5000, 1000) == ArrivalStep::Playing);
+    Check("arrival next: ended", ArrivalNext(true, true, 5000, 1000) == ArrivalStep::Ended);
+    Check("arrival next: the cap", ArrivalNext(true, false, 1000 + kArrivalCapMs, 1000) == ArrivalStep::Stop);
+    Check("arrival next: ended at the cap is ended", ArrivalNext(true, true, 1000 + kArrivalCapMs, 1000) ==
+                                                        ArrivalStep::Ended);
+    Check("arrival next: a clock before the launch", ArrivalNext(true, false, 900, 1000) == ArrivalStep::Playing);
+    Check("arrival: the view's spring is soft", kArrivalViewTime >= 0.2f && kArrivalViewTime <= 0.5f);
+}
+
 }  // namespace
 
 int main() {
@@ -681,6 +794,9 @@ int main() {
     TestEarlyNext();
     TestEarly();
     TestEarlyFallback();
+    TestArrivalFile();
+    TestArrivalStages();
+    TestArrivalNext();
     std::printf("seamless_boot_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
