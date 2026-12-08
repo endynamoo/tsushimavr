@@ -390,7 +390,7 @@ void TestFirstFlash() {
     e.freed = true;
     e.held = true;
     e.known = true;
-    e.speed = 230.0f;  // bout 237's casual draws: 148 to 230 cm/s
+    e.speed = 20.0f;  // under the 35 cm/s default (owner 2026-12-08; was bout 237's 230)
     e.across = 33.0f;
     w.Update(e, is);
     e.freed = false;
