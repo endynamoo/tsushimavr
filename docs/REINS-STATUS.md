@@ -29,6 +29,9 @@ section is right. The design for what comes next is
 - **Free reins (2026-12-08, built, not yet in the headset):** on the horse his hands are his own
   and the reins hang from the bit to the saddle front until a grip takes one (`auto_grab off`,
   the default; section "Free reins" at the end).
+- **Grabbing like the katana (2026-12-08, after bout 239, built, not yet in the headset):** the
+  rope runs straight through the fist on its grip axis, the rein's joints at the hand 9 cm
+  apart, and the left hand's missed grabs are fixed and logged. Section "Bout 239" at the end.
 - **Next (R1):** pose the 13-joint job ourselves, the way the bow's string is (`WatchBowJob`):
   the grab point at the palm, the span from the bit laid with FABRIK, the free rein draped to
   the saddle front. That needs the joint map from the probe below.
@@ -623,3 +626,89 @@ gallop); `push`, `pull`, `stop`, `turn`, `dead`, `twist`, `whip`, `decay`, `trot
 
 Say whether the trot is a trot (or a walk), whether the whip needed too much or too little
 shake (`whip 4` or `whip 7`), and whether the decay is too fast (`decay 15`). Send the log.
+
+## Bout 239: grab the reins like the katana, the rope through the fist (built, not yet in the headset)
+
+Branch `feat/rein-grab-2` (from `test/rolling-18`). The owner, bout 239 (17:46, riding): "Grabbing
+the reins needs to be as natural as the katana ... Sometimes the left hand can't even grab the
+reins. And with the right hand, when it grabs, the rope doesn't go through the hands; it's pinched
+in some weird way. You probably need to anchor more bone segments."
+
+### Why the left hand failed (the log, 17:45:30 to 17:46:15)
+
+- Every press that took was **18 to 23 cm** from the rope (`TOOK the reins (22 cm from them)`, the
+  spot 20 to 26 cm from the palm), and the left's refused ones were **26, 31 and 32 cm** (`kept from
+  the sword and scabbard`: past the 26 cm guard). The left hand never took the left rein: twice it
+  took the right one.
+- The grab measured the rope as the physics has it (13 points, sagging toward the neck), while the
+  player reaches for the rein **as drawn**: three joints a rein (j1 j4 j3), straight between them,
+  well above the sag. So a hand on the rein he sees was 20 to 30 cm "from the reins".
+- Two more ways a left grip never reached the reins (none in this bout, both fixed): any left
+  trigger past 0.2 counted as "the bow" (`LeftTriggerHeld`), so a finger resting on LT made **both**
+  hands busy; and the fist gate (rolling-17) kept an empty hand's grip from every grab once its
+  trigger was squeezed, which is how a rider closes his hand round a rein.
+
+### What changed
+
+- **The reins are the rein as drawn too** (`Pose::ropeDrawn`, ReinDistance): a press is measured
+  against the rope and the drawn rein, whichever is nearer; the guard is **30 cm** (was 26; the reach
+  stays 16, the hilt in the saddle being 27 cm from the bar).
+- **The take** (ReinFree.h `Take`): the hand is its fist's middle (what is seen), the spot is the
+  closest point along the rein's curve (rope or drawn), kept as an arc-length place that slides.
+- **The bow** in the saddle is the left grip holding it, or the player's LT reaching the game; a
+  finger on LT kept from the game is no bow.
+- **The fist gate** spares a hand within the reins' guard and shield in the saddle
+  (`SparesFistGate`): grip and trigger together take the rein (`hand-to-hand: the left grip closes
+  with its trigger at the reins ... lets it take them`). The trigger of a hand on the reins (or
+  gripping at them) is kept from the game.
+- **Every refused press is logged with why:** `too far` (new, with the nearest rein), `kept from
+  the sword` (with the nearest rein), `the hilt ... takes it`, `a gadget`, `the hand holds ...`, and
+  `reins rope: LG holds the reins but took no rein yet: his posed palm is not seen`.
+- **The rope through the fist** (`rope through on`, the default with `rope fist on`): a held rein is
+  pinned at two points on the fist's grip axis (the axis the katana's handle runs along, from
+  HiltAnchor.h), an **entry and an exit 9 cm apart**, eased there from where the rope was over
+  0.25 s. The rope runs straight through the hand and slides through it (the grip's arc place moves
+  toward the rein's end when the hand pulls further than the rope; never back).
+- **The drawn joints are redistributed** (`PlaceJoints`): each hand gets two joints, at its entry and
+  exit (9 cm apart, where the joints near the hand were 37 to 64 cm apart), so the mesh runs
+  straight through the fist and never bends at it (the pinch was the middle joint in the fist with
+  the hand end back at the saddle: a V). With the game's three joints a rein, the rein drawn ends
+  just past the fist, as the game's own rein does at the rider's hand. With more joints in the chain
+  (`rope left 1 4 5 6 3`), the spare ones are spread where the rein is longest between joints,
+  the tail out to the rein's end. Two hands on one rein with three joints: one joint in each fist.
+- **Both reins in one fist** lie side by side, 1 cm each way off the fist's middle. Two hands on one
+  rein never grip inside each other's fist.
+- The gestures (push, pull, turn, whip) are unchanged: they read the hands, not the rope.
+
+### reins.txt
+
+`rope through on|off`, `rope through <cm>` (the fist's width, 4 to 20, default 9). `rope through
+off` brings back bout 234's single middle joint in the fist. The 12th number (the guard) still
+overrides the 30.
+
+### Log lines
+
+- `reins rope: LG took the left rein 80 cm from its bit (of 124), its spot 3.2 cm from the fist,
+  found on the rein as drawn; the rope runs through the fist on its grip axis`
+- `reins rope: fists: ... the drawn joints either side of a hand 9.0 cm apart on the left rein`
+- `reins: LG pressed 45 cm from the reins (the left rein nearest; reach 16, guard 30): too far`
+
+Selftests: `rein_grab_selftest` (44, new: the closest point along a curve, the grip sliding, the
+joints redistributed, either hand on either rein, the drawn rein, the fist gate's spare),
+`rein_free_selftest` (89), `reins_selftest` (110).
+
+### Headset steps (about 3 minutes; start from the launcher, record the bout)
+
+1. Get on the horse. Look at the left rein and grab it where you see it with the **left** hand,
+   the whole hand (grip and trigger together). It is taken: `LG took the left rein ... found on the
+   rein as drawn`. Do it five times at different places; no press should say `too far` or `kept
+   from the sword` while the hand is on the rein you see.
+2. Look down at the fist: the rein comes out of both sides of it along the fist (like a katana's
+   handle), not bent at the hand.
+3. Pull the hand back toward the chest slowly: the rein slides through the fist, then goes taut.
+4. The right hand on the left rein, the left on the right; one fist between them (both reins in
+   it); both hands on one rein.
+5. Ride with the gestures (push, turn, whip, pull): unchanged.
+6. Say whether the rein looks pinched anywhere, and whether the end just past the fist looks right
+   (with three joints a rein the drawn rein ends there). Send the log.
+

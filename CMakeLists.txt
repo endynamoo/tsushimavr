@@ -2733,3 +2733,16 @@ set_target_properties(rein_free_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+
+# Grabbing the reins (bout 239): the closest point along a rein's curve, a grip sliding along
+# the rope, the drawn joints redistributed through the fist, and which presses take the reins,
+# left and right (header only). Run:
+#   build/bin/rein_grab_selftest.exe
+add_executable(rein_grab_selftest tests/rein_grab_selftest.cpp)
+target_include_directories(rein_grab_selftest PRIVATE src)
+target_compile_options(rein_grab_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(rein_grab_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)

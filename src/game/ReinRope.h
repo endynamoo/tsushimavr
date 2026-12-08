@@ -56,6 +56,10 @@
 //                      along the fist's axis (off: the spot stays where it was, within `reach`)
 //   rope fist x y z    the fist's middle in the right hand's frame, cm (the left mirrored)
 //   rope give 1.12     the rope gives this much (1 to 1.3) before it leaves a fist pulled too far
+//   rope through on    the default (with the fist): the rope runs straight through the fist on
+//                      its grip axis, pinned at an entry and an exit and drawn there; off: one
+//                      point and one joint in the fist (bout 234)
+//   rope through 9     the same, with the entry and the exit this many cm apart (4 to 20)
 // No reins.txt: off.
 //
 // No game code here: tested in tests/rein_rope_selftest.cpp. CameraProbe.cpp reads the rein
@@ -108,6 +112,14 @@ struct Config {
     bool fist = true;
     float fistAt[3] = {-7.6f, -2.6f, -2.1f};
     float give = 1.12f;
+    // The rope through the fist (bout 239, the owner: "the rope doesn't go through the hands;
+    // it's pinched in some weird way"). On (with the fist): a held rein is pinned at two points,
+    // `throughCm` apart, on the fist's grip axis (the axis the katana's handle runs along), so
+    // the rope runs straight through the hand and slides along it; the drawn joints nearest the
+    // hand go to those two points (entry and exit), the rest are spread along the rope. Off:
+    // one point in the fist's middle and the rein's middle joint there (bout 234's fist).
+    bool through = true;
+    float throughCm = 9.0f;
 };
 
 inline bool Same(const Config& a, const Config& b) {
@@ -117,7 +129,7 @@ inline bool Same(const Config& a, const Config& b) {
            a.autoGrab == b.autoGrab && a.length == b.length && a.rest[0] == b.rest[0] &&
            a.rest[1] == b.rest[1] && a.neck == b.neck && a.settle == b.settle &&
            a.fist == b.fist && std::memcmp(a.fistAt, b.fistAt, sizeof(a.fistAt)) == 0 &&
-           a.give == b.give;
+           a.give == b.give && a.through == b.through && a.throughCm == b.throughCm;
 }
 
 // A number of a reins.txt word, within [lo, hi]; false when it is not one.
@@ -217,6 +229,20 @@ inline Config Parse(bool exists, const std::string& text, int* bad = nullptr) {
                 WordNumber(w[4], -15.0f, 15.0f, &v[2])) {
                 std::memcpy(c.fistAt, v, sizeof(v));
                 c.fist = true;
+            } else {
+                ++wrong;
+            }
+            continue;
+        }
+        // "rope through on|off", "rope through <cm>" (the fist's width the rope runs through,
+        // 4 to 20 cm).
+        if (w.size() == 3 && w[1] == "through") {
+            float v = 0.0f;
+            if (w[2] == "on" || w[2] == "off") {
+                c.through = w[2] == "on";
+            } else if (WordNumber(w[2], 4.0f, 20.0f, &v)) {
+                c.through = true;
+                c.throughCm = v;
             } else {
                 ++wrong;
             }
