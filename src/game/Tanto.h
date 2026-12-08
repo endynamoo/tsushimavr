@@ -369,7 +369,8 @@ inline float TipOf(float boxHigh) {
 // behaviour if it's lost"), and a right grip near its handle takes it again; with `nodrop` it
 // goes back to its sheath by itself instead. Riding, it goes back; on Jin's death it falls.
 enum class State { Stored, Sliding, Held, Inserting, Returning, Dropped };
-enum class Event { None, Took, Freed, Inserting, Sheathed, PutBack, Home, ByGame, Dropped, PickedUp };
+enum class Event { None, Took, Freed, Inserting, Sheathed, PutBack, Home, ByGame, Dropped, PickedUp,
+                   Snatched };
 
 // The joint the tanto hangs on, chosen once: in its sheath it has none, and the image it
 // leaves (TAKEN) it gets `attach`, or `spare` if the katana is on that joint then. It keeps
@@ -615,6 +616,9 @@ public:
         bool handValid = false;
         float hand[3] = {};     // the player's wrist (of the hand that takes it)
         bool loose = false;     // the left hand draws it: DrawTravel's loose draw
+        // Snatched out of its sheath into a hand that holds the katana (DualWield.h, the pinch):
+        // no slide (that hand cannot ride its handle out), it turns into the hand from its line.
+        bool snatch = false;
         bool bladeKnown = false;
         float tip[3] = {};      // the tanto in the hand: its tip
         float along[3] = {};    // and its +Z, a unit vector
@@ -664,6 +668,16 @@ public:
         }
         switch (state_) {
             case State::Stored:
+                if (in.snatch && in.grip) {
+                    state_ = State::Held;
+                    travel_ = length + kOutPast;
+                    turn_ = 0.0f;
+                    turnTime_ = kTurnTime;
+                    armed_ = false;
+                    heldFor_ = 0.0f;
+                    out.event = Event::Snatched;
+                    break;
+                }
                 if (in.take && in.grip && in.handValid) {
                     state_ = State::Sliding;
                     start_ = in.hand[2];

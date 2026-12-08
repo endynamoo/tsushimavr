@@ -68,6 +68,8 @@ struct Spec {
     // own is forward, the tanto's reverse.
     int side = 1;
     dualwield::Grip way = dualwield::Grip::Forward;
+    // Pinched beside the katana in the same fist (DualWield.h, the pinch): PinchOffset.
+    bool pinch = false;
 };
 
 // The grip a hand takes a blade in when its way along the handle says nothing (DualWield.h
@@ -142,6 +144,28 @@ inline Spec Tanto(float handle, float length, float grip, float mass) {
     return s;
 }
 
+// The pinch (DualWield.h): a second blade's handle in the fist beside the katana's, in the grip
+// frame's space (cm): kPinchApart across the katana's handle from the palm (under the fingers)
+// and kPinchUp up it toward the guard (between the index and the middle finger). From the
+// hand's own grip (where its wrist lies round the handle), so either hand.
+inline constexpr float kPinchApart = 3.0f;
+inline constexpr float kPinchUp = 1.8f;
+inline bool PinchOffset(int side, float out[3]) {
+    constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    nativearms::HandTarget hand{};
+    if (!dualwield::HandOnFrame(side == 0 ? 0 : 1, kIdentity, 0.0f, &hand)) {
+        return false;
+    }
+    const float palm = std::hypot(hand.wrist[0], hand.wrist[1]);
+    if (!(palm > 1.0e-3f)) {
+        return false;
+    }
+    out[0] = -hand.wrist[0] / palm * kPinchApart;
+    out[1] = -hand.wrist[1] / palm * kPinchApart;
+    out[2] = kPinchUp;
+    return true;
+}
+
 // The blade in the space of the katana's FORWARD grip frame (dualwield::GripFrame: the
 // katana as the hand holds it, its fingers' middle at hilt::Middle(slide)), held its `way`:
 //   the katana forward: the grip frame itself;
@@ -160,6 +184,12 @@ inline void InGrip(const Spec& s, float out[16]) {
             tanto::ReverseInGrip(s.handle, s.grip, out);
         } else {
             out[14] = tanto::kGripMiddle - tanto::HandOn(s.handle, s.grip);
+        }
+        float by[3];
+        if (s.pinch && PinchOffset(s.side, by)) {
+            for (int k = 0; k < 3; ++k) {
+                out[12 + k] += by[k];
+            }
         }
         return;
     }

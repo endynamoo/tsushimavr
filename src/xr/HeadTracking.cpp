@@ -3650,6 +3650,7 @@ void PollActions(XrTime time) {
     }
     // A blade in his hand: LT is only the wipe's pinch, never the game's (bout 167).
     const bool ltKept = KeepLeftTrigger(sword, &pad);
+    KeepPinchTrigger(sword, &pad);  // the pinched tanto's trigger (DualWield.h)
     sources.Note("the sword's buttons (its draw press)", pad);
     standoff::NoteY(yAsked, pad.y, sword.stored, sword.moving);  // log only (standoff_probe.txt)
     if (sword.known && lastSword.known) {
@@ -3679,6 +3680,7 @@ void PollActions(XrTime time) {
     sources.Note("the reins' button", pad);
     // Last: with a blade in his hand nothing above brings the bow out with LT either.
     const bool ltKeptLate = KeepLeftTrigger(sword, &pad);
+    KeepPinchTrigger(sword, &pad);
     {
         static uint64_t keptLogged = 0;
         const uint64_t keptNow = GetTickCount64();

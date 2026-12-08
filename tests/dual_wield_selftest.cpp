@@ -494,6 +494,28 @@ void TestLeftRoll() {
     Check("catch: no spin known keeps the way", dw::CatchGrip(G::Forward, G::Forward, NAN, 4.0f) == G::Forward);
 }
 
+// Two blades in one hand, the pinch (bout 230).
+void TestPinch() {
+    Check("pinch: on by default", dw::Parse(false, "").pinch);
+    Check("pinch: nopinch", !dw::Parse(true, "nopinch").pinch);
+    Check("pinch: the other grip", dw::PinchGrip(dw::Grip::Reverse) == dw::Grip::Forward &&
+                                       dw::PinchGrip(dw::Grip::Forward) == dw::Grip::Reverse);
+    Check("pinch: one press takes one blade", !dw::OnePressOneTake(1, 1) && dw::OnePressOneTake(1, 0) &&
+                                                  dw::OnePressOneTake(-1, 1) && dw::OnePressOneTake(-1, -1));
+    Check("pinch: the gesture", dw::PinchTakes(true, 1, false, true, true, true, true));
+    Check("pinch: not the press that took the katana", !dw::PinchTakes(true, 1, true, true, true, true, true));
+    Check("pinch: only with the grip down", !dw::PinchTakes(true, 1, false, false, true, true, true));
+    Check("pinch: only on a trigger press", !dw::PinchTakes(true, 1, false, true, false, true, true));
+    Check("pinch: only in reach", !dw::PinchTakes(true, 1, false, true, true, true, false));
+    Check("pinch: no katana held", !dw::PinchTakes(true, -1, false, true, true, true, true));
+    Check("pinch: the left hand only with blades in the left",
+          dw::PinchTakes(true, 0, false, true, true, true, true) &&
+              !dw::PinchTakes(true, 0, false, true, true, false, true));
+    Check("pinch: off", !dw::PinchTakes(false, 1, false, true, true, true, true));
+    Check("pinch: held by grip and trigger", dw::PinchHolds(true, true) && !dw::PinchHolds(true, false) &&
+                                                 !dw::PinchHolds(false, true));
+}
+
 int main() {
     TestParse();
     TestChooseGrip();
@@ -506,6 +528,7 @@ int main() {
     TestReverseDefence();
     TestHolds();
     TestLeftRoll();
+    TestPinch();
     std::printf("dual_wield_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

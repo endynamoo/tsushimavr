@@ -851,6 +851,23 @@ void TestLooseDraw() {
     Check("loose: the same pull by the right hand does not", r.Update(in).state == State::Sliding);
 }
 
+// The pinch's snatch (bout 230): out of its sheath straight into a hand that holds the katana.
+void TestSnatch() {
+    Draw d;
+    Draw::Input in = Step(true, false, 0.0f);
+    in.snatch = true;
+    Draw::Output out = d.Update(in);
+    Check("snatch: out into the hand at once", out.state == State::Held && out.event == Event::Snatched &&
+                                                   out.turn < 1.0f && out.hold);
+    for (int i = 0; i < 30; ++i) {
+        out = d.Update(Step(true, false, -30.0f));
+    }
+    Check("snatch: turned into the hand", out.state == State::Held && out.turn == 1.0f);
+    Draw e;
+    in.grip = false;
+    Check("snatch: not without the grip", e.Update(in).state == State::Stored);
+}
+
 int main() {
     TestConfig();
     TestForcePull();
@@ -860,6 +877,7 @@ int main() {
     TestDrop();
     TestDraw();
     TestLooseDraw();
+    TestSnatch();
     TestAnchor();
     TestHits();
     TestAssassination();
