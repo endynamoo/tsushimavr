@@ -10,6 +10,7 @@
 #include <cstdio>
 
 #include "game/Challenge.h"
+#include "game/Iai.h"
 
 using namespace tsv::challenge;
 
@@ -322,7 +323,90 @@ void TestEnd() {
 
 }  // namespace
 
+// Bout 237, the owner: in a challenge the first draw ALWAYS flashes; regular combat stays hard.
+void TestFirstFlash() {
+    Settings s;
+    Check("first: defaults: kill, any enemy near starts, first range = radius",
+          s.sure && !s.front && Near(Parse(false, "").first, kRadiusDefault));
+    const Settings p = Parse(true, "radius 20 first 7.5 front nokill");
+    Check("first: words", Near(p.first, 750.0f) && p.firstSet && p.front && !p.sure &&
+                              Near(p.radius, 2000.0f));
+    Check("first: follows radius", Near(Parse(true, "radius 20").first, 2000.0f));
+    Check("first: out of range kept", Near(Parse(true, "first 0.5").first, kRadiusDefault));
+
+    Foe foes[2];
+    foes[0] = {kFoeA, -800.0f, 0.0f};   // behind, 8 m
+    foes[1] = {kFoeB, 100.0f, 900.0f};  // 9 m, 84 deg off the gaze
+    float apart = 0.0f;
+    Pick how = Pick::None;
+    Check("first: wide cone, far: the one 84 deg off in front first",
+          PickFlashTarget(true, foes, 2, true, 0.0f, s, nullptr, 0, &apart, &how) == 1 &&
+              how == Pick::FirstFront);
+    Check("first: none in front: the nearest any way",
+          PickFlashTarget(true, foes, 1, true, 0.0f, s, nullptr, 0, &apart, &how) == 0 &&
+              how == Pick::FirstAnyWay && Near(apart, 800.0f));
+    Check("chain: the same enemies are out of the chain's gates",
+          PickFlashTarget(false, foes, 2, true, 0.0f, s, nullptr, 0, &apart, &how) == -1 &&
+              how == Pick::None);
+    Foe close[1] = {{kFoeA, 200.0f, 0.0f}};
+    Check("chain: in reach in front",
+          PickFlashTarget(false, close, 1, true, 0.0f, s, nullptr, 0, &apart, &how) == 0 &&
+              how == Pick::Chain);
+    Check("first: beyond `first`: nobody",
+          PickFlashTarget(true, foes, 2, true, 0.0f, p, nullptr, 0, &apart, &how) == -1);
+
+    Check("kill: raised to kill", Near(CutTimes(true, 25.0f, 138.0f, 4.0f), 139.0f / 25.0f));
+    Check("kill: never under Iai's", Near(CutTimes(true, 25.0f, 10.0f, 4.0f), 4.0f));
+    Check("kill: a boss: capped", Near(CutTimes(true, 25.0f, 5000.0f, 4.0f), kSureMost));
+    Check("kill: nokill: Iai's", Near(CutTimes(false, 25.0f, 138.0f, 4.0f), 4.0f));
+
+    // The start: bout 237's gesture had 1 enemy near and none in front.
+    Run run;
+    Input g = At(100, 1);
+    g.trigger = true;
+    Check("start: one near, none in front: it starts", run.Update(g, s).event == Event::Started);
+    Check("first: armed", run.First());
+    // The first draw: any weapon, no speed asked; the pick gave a target: a flash.
+    Output out = run.Update(Draw(200, Source::Katana, kFoeA, 1), s);
+    Check("first: the first draw flashes", out.event == Event::Flash && out.flash);
+    run.Update(Answer(300, false, 1), s);
+    Check("first: missed: still the first", run.First());
+    out = run.Update(Draw(400, Source::Pull, kFoeA, 1), s);
+    Check("first: again a flash", out.event == Event::Flash);
+    run.Update(Answer(500, true, 1), s);
+    Check("first: landed: the chain's gates now", !run.First() && run.chain() == 1);
+
+    // Regular combat: Iai's gates (speed, across, cooldown); in a challenge the draw is its own.
+    tsv::iai::Settings is;
+    tsv::iai::GateInput gi;
+    gi.now = 1000;
+    tsv::iai::Cooldown cd;
+    Check("regular: Iai's own gates", cd.Check(gi, is) == tsv::iai::Gate::Strike);
+    gi.standoff = true;
+    Check("challenge: the draw is the challenge's", cd.Check(gi, is) == tsv::iai::Gate::Standoff);
+    tsv::iai::ExitWatch w;
+    tsv::iai::ExitInput e;
+    e.now = 2000;
+    e.freed = true;
+    e.held = true;
+    e.known = true;
+    e.speed = 230.0f;  // bout 237's casual draws: 148 to 230 cm/s
+    e.across = 33.0f;
+    w.Update(e, is);
+    e.freed = false;
+    tsv::iai::Exit x{};
+    for (uint64_t t = 2010; t <= 2200 && !x.decided; t += 10) {
+        e.now = t;
+        x = w.Update(e, is);
+    }
+    Check("regular: a slow draw is no flash", x.decided && !x.flash && x.why == tsv::iai::Why::Slow);
+    Check("regular: a fast one across is", tsv::iai::ExitWatch::Qualifies(743.0f, 43.0f, is));
+    Check("regular: a fast one along the line is not",
+          !tsv::iai::ExitWatch::Qualifies(743.0f, 10.0f, is));
+}
+
 int main() {
+    TestFirstFlash();
     TestSettings();
     TestThumbRest();
     TestStart();

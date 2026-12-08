@@ -4042,15 +4042,17 @@ void IaiOwnStrike(uintptr_t jin, uintptr_t ignore, const iai::Strike& k) {
     const char* why = IaiCut(jin, ignore, k.target, &hit, &plain, &how);
     bool killed = false, made = false;
     float health = Health(k.target);
+    // A challenge's cut (challenge.txt, the default): enough to kill him, up to 40x the weapon's.
+    const float times = k.challenge ? challenge::CutTimes(k.sure, plain, health, s.damage) : s.damage;
     if (!why) {
-        made = IaiMakeCut(hit, plain, s.damage, k.speed, &killed, &health);
+        made = IaiMakeCut(hit, plain, times, k.speed, &killed, &health);
     }
     if (made) {
         Log("%s: the OWN CUT on %llX %.1f m by %s (no game move: Jin keeps his body): %.1f "
             "damage (%.1fx the weapon's %.1f) into %.2f health through his guard: %s (%.2f "
             "left), his reaction the game's own to the hit",
             iai::kName, static_cast<unsigned long long>(k.target), apart / 100.0f, how,
-            hit.amount, s.damage, plain, health, killed ? "a kill" : "not a kill",
+            hit.amount, times, plain, health, killed ? "a kill" : "not a kill",
             Health(k.target));
     } else {
         Log("%s: the own cut on %llX %.1f m: FAILED (%s)", iai::kName,
@@ -4070,7 +4072,11 @@ void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool rea
                           : !jin || !ignore      ? "Jin is not known"
                           : dead                 ? "Jin is dead"
                           : !StrikableNow(next.target) ? "he is dead, down, gone or an ally now"
-                          : g_moving.load(std::memory_order_relaxed)
+                          // The own cut takes nothing of Jin's body: a challenge's first flash
+                          // is never refused for a game's move (bout 237: "ALWAYS").
+                          : g_moving.load(std::memory_order_relaxed) &&
+                                    !(next.challenge && next.first &&
+                                      next.settings.strike == iai::StrikeKind::Own)
                               ? "a game's move took Jin's body first"
                               : nullptr;
         if (why) {
