@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 
+#include "game/EffectCatalogue.h"
 #include "game/Mushin.h"
 
 // Chi-Homura (血焔, "blood blaze"), a life-stealing fire on Jin's katana (docs/CHI-HOMURA.md, the
@@ -23,9 +24,12 @@
 // sheathed or drawn), then a tap of the right stick click (R3), which the game then never sees
 // (it comes before the crouch and Kage-Kubi's tanto tap). While it burns (`time`, or until the
 // sword goes back into its scabbard after it was drawn), each hit Jin lands gives him back a
-// share (`steal`) of the health it took. The game's effects: on the blade (`effect <hex>`,
-// attached to the katana at points along it), round Jin (`aura <hex>`, attached to him) and on
-// each drained enemy (`drain <hex>`). An ID the game has not loaded is never spawned.
+// share (`steal`) of the health it took. The game's effects (2026-12-08): its particle systems
+// ("psys", by name: EffectCatalogue.h) on the katana (`blade <word>`, default the fire blade) and
+// on Jin (`aura <word>`, default a body burn), found in the katana's or Jin's prefab table and
+// instanced the way the game's TRIGGER_PSYS does (no joint: the psys carries its own attach).
+// A name no table holds is never spawned. The first spawn (+0x5B4600) turned out to be the
+// game's audio events: it stays for `sound <hex>` and the drain's blood-shot sound.
 namespace tsv::chihomura {
 
 // The skill's one name, for the log, the settings and the docs.
@@ -76,6 +80,11 @@ struct Ids {
     }
 };
 
+// The catalogue's defaults (EffectCatalogue.h, checked by the selftest): the blade's fire
+// ("fireblade", entry 0), the aura's body burn ("burn", entry 7).
+inline constexpr int kBladeFxDefault = 0;
+inline constexpr int kAuraFxDefault = 7;
+
 struct Settings {
     bool on = true;  // on with no file; "off" in it turns it off
     uint64_t timeMs = kTimeDefaultMs;
@@ -83,9 +92,13 @@ struct Settings {
     uint64_t cooldownMs = kCooldownDefaultMs;
     float cost = kCostDefault;
     bool sheatheEnds = true;  // "sheathe 0": it burns its whole time
-    Ids blade;                // "effect <hex>" (up to 4)
-    Ids aura;                 // "aura <hex>" (up to 4)
-    uint64_t drain = kBloodShot;  // "drain <hex>", "drain 0" none
+    Ids blade;                // "effect <hex|name>": psys names (hashes) for the blade (up to 4)
+    Ids aura;                 // "aura <hex|name>": psys names (hashes) round Jin (up to 4)
+    int bladeFx = kBladeFxDefault;  // "blade <word>": a catalogue entry (-1: "blade off")
+    int auraFx = kAuraFxDefault;    // "aura <word>": a catalogue entry (-1: "aura off")
+    int drainFx = -1;         // "drain <word>": a catalogue entry on each drained enemy
+    Ids sounds;               // "sound <hex>": the game's audio events on the katana (up to 4)
+    uint64_t drain = kBloodShot;  // "drain <hex>": the drain's sound, "drain 0" none
     int bladePoints = kBladePointsDefault;
     float bladeFrom = kBladeFromDefault;
     float bladeTo = kBladeToDefault;
@@ -96,11 +109,12 @@ struct Settings {
     float fade = kFadeDefault;
     bool probe = false;   // "probe": log the effects the game spawns near Jin (read only)
     float probeRadius = kProbeRadiusDefault;
-    bool list = false;    // "list": log every effect in the library once (also done by itself
-                          // once when no blade or aura effect is named)
-    bool cycle = false;   // "cycle": each R3 tap while it burns puts the library's next effect
-                          // on the blade, its ID logged (no cooldown, the clock restarts)
-    int cycleFrom = -1;   // "cycle <n>": start at the library's n-th effect (from 0)
+    bool list = false;    // "list": log the particle systems the katana's and Jin's prefab
+                          // tables hold, once (also done by itself when a name is not found)
+    bool listSounds = false;  // "list sounds": the audio bank's 328 events, once
+    bool cycle = false;   // "cycle": each R3 tap while it burns puts the next particle system of
+                          // that list on the blade, its hash logged (no cooldown, the clock restarts)
+    int cycleFrom = -1;   // "cycle <n>": start at the list's n-th (from 0)
 };
 
 namespace detail {
@@ -115,6 +129,31 @@ inline bool Joint(const std::string& w, int* out) {
     *out = static_cast<int>(v);
     return true;
 }
+// A catalogue word, "off"/"none" (-1), or neither (false).
+inline bool FxWord(const std::string& w, int* out) {
+    if (w == "off" || w == "none") {
+        *out = -1;
+        return true;
+    }
+    const fxcat::Entry* e = fxcat::Find(w);
+    if (!e) return false;
+    *out = fxcat::IndexOf(e);
+    return true;
+}
+// A psys by its hash (hex) or its name (hashed as the game does): a name has a letter past
+// 'f' or an '_' (so "fire_blade" is a name, "0xD455F559C25A223A" and "beef" are hex).
+inline bool PsysId(const std::string& w, uint64_t* out) {
+    bool name = false;
+    for (size_t i = 0; i < w.size(); ++i) {
+        const char c = w[i];
+        if (c == '_' || (c >= 'g' && c <= 'z' && !(i == 1 && c == 'x' && w[0] == '0'))) name = true;
+    }
+    if (name) {
+        *out = fxcat::NameHash(w);
+        return *out != 0;
+    }
+    return mushin::Hex(w, out);
+}
 inline bool Seconds(const std::string& w, uint64_t least, uint64_t most, uint64_t* out) {
     double v = 0.0;
     if (!mushin::Number(w, &v)) return false;
@@ -126,11 +165,13 @@ inline bool Seconds(const std::string& w, uint64_t least, uint64_t most, uint64_
 }  // namespace detail
 
 // Words on any line: "off", "on", "time 12" (s), "steal 0.25" (of the damage), "cooldown 30" (s),
-// "cost 1" (Resolve), "sheathe 0|1", "effect <hex>" (the blade's, up to 4), "aura <hex>" (up to
-// 4), "drain <hex>" ("drain 0": none), "blade points 3", "blade from 20" / "blade to 80" (cm),
-// "blade joint <n>", "aura up 90" (cm), "aura joint <n>", "every 0.4" (s), "fade 0.4" (s),
-// "probe", "probe radius 5" (m), "list", "cycle", "cycle <n>". A number out of range leaves the
-// default.
+// "cost 1" (Resolve), "sheathe 0|1", "blade <word>" / "aura <word>" / "drain <word>" (a catalogue
+// entry: "blade fireblade", "blade ashes", "aura glow"; "blade off", "aura off"), "effect
+// <hex|name>" (a psys for the blade, up to 4), "aura <hex|name>" (up to 4), "sound <hex>" (an
+// audio event on the katana, up to 4), "drain <hex>" (the drain's sound, "drain 0": none),
+// "blade points 3", "blade from 20" / "blade to 80" (cm), "blade joint <n>", "aura up 90" (cm),
+// "aura joint <n>", "every 0.4" (s), "fade 0.4" (s), "probe", "probe radius 5" (m), "list",
+// "list sounds", "cycle", "cycle <n>". A number out of range leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     if (!exists) {
@@ -167,6 +208,9 @@ inline Settings Parse(bool exists, const std::string& text) {
             i += 2;
         } else if (w == "probe") {
             s.probe = true;
+        } else if (w == "list" && next && n1 == "sounds") {
+            s.listSounds = true;
+            ++i;
         } else if (w == "list") {
             s.list = true;
         } else if (w == "cycle") {
@@ -197,7 +241,10 @@ inline Settings Parse(bool exists, const std::string& text) {
             s.sheatheEnds = n1 == "1";
             ++i;
         } else if (w == "effect" && next) {
-            if (mushin::Hex(n1, &id)) s.blade.Add(id);
+            if (detail::PsysId(n1, &id)) s.blade.Add(id);
+            ++i;
+        } else if (w == "sound" && next) {
+            if (mushin::Hex(n1, &id)) s.sounds.Add(id);
             ++i;
         } else if (w == "aura" && next && n1 == "up" && next2) {
             if (mushin::Number(words[i + 2], &v) && v <= kAuraUpMost) {
@@ -208,14 +255,28 @@ inline Settings Parse(bool exists, const std::string& text) {
             detail::Joint(words[i + 2], &s.auraJoint);
             i += 2;
         } else if (w == "aura" && next) {
-            if (mushin::Hex(n1, &id)) s.aura.Add(id);
+            int fx = -1;
+            if (detail::FxWord(n1, &fx)) {
+                s.auraFx = fx;
+            } else if (detail::PsysId(n1, &id)) {
+                s.aura.Add(id);
+            }
             ++i;
         } else if (w == "drain" && next) {
+            int fx = -1;
             if (n1 == "0" || n1 == "off") {
                 s.drain = 0;
+                s.drainFx = -1;
+            } else if (n1 != "none" && detail::FxWord(n1, &fx)) {
+                s.drainFx = fx;
             } else if (mushin::Hex(n1, &id) && id != ~0ull) {
                 s.drain = id;
             }
+            ++i;
+        } else if (w == "blade" && next &&
+                   !(n1 == "points" || n1 == "from" || n1 == "to" || n1 == "joint")) {
+            int fx = -1;
+            if (detail::FxWord(n1, &fx)) s.bladeFx = fx;
             ++i;
         } else if (w == "blade" && next && next2) {
             const std::string& n2 = words[i + 2];

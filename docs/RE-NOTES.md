@@ -2341,6 +2341,11 @@ Details and the mod's use: [MUSHIN.md](MUSHIN.md) "The wind".
   TriggerOn(owner, tag, effect, entity), `+0x5B9530` (stop or fade a handle). Effect IDs are
   64-bit, looked up in the library `[+0x20B6818]`. The game's update thread only (unlocked
   pools) [static, high]. No breath, wind-leaves or Ghost-stance ID is known yet.
+- **Correction (2026-12-08): that "particle spawn" is the game's AUDIO events.** Its library is
+  common_sound.sprig's bank; IDs outside it resolve through the sound registry `[+0x20B6810]`
+  (`+0x5BE4D0`). The particle systems are psys resources (kind 0x3C8) found by name hash in an
+  object's prefab table and instanced with `+0x747E30(psys, entity)`; stop `+0x74DC30`. See
+  `build/housekeeping/captures/EFFECT-CATALOGUE-2026-12-08.md` [static, data, high].
 
 ## An enemy plays one of his own reactions (2026-12-06, static, build v1053.9.1110.1020)
 

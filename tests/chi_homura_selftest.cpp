@@ -92,6 +92,57 @@ void TestSettings() {
     Check("settings: cycle with no whole number", s.cycle && s.cycleFrom == -1);
 }
 
+// The catalogue's words (2026-12-08): blade, aura and drain by name, psys by name or hash, sounds.
+void TestFxWords() {
+    using tsv::fxcat::At;
+    using tsv::fxcat::NameHash;
+    Settings s = Parse(false, "");
+    Check("fx: the default blade is the fire blade", At(s.bladeFx) &&
+                                                         std::strcmp(At(s.bladeFx)->word, "fireblade") == 0);
+    Check("fx: the default aura is the body burn", At(s.auraFx) &&
+                                                       std::strcmp(At(s.auraFx)->word, "burn") == 0);
+    Check("fx: no drain psys, no sounds, no list sounds by default",
+          s.drainFx == -1 && s.sounds.count == 0 && !s.listSounds);
+    s = Parse(true, "blade ashes aura glow drain leech");
+    Check("fx: blade ashes", At(s.bladeFx) && std::strcmp(At(s.bladeFx)->word, "ashes") == 0);
+    Check("fx: aura glow", At(s.auraFx) && std::strcmp(At(s.auraFx)->word, "glow") == 0);
+    Check("fx: drain leech, the drain's sound kept",
+          At(s.drainFx) && std::strcmp(At(s.drainFx)->word, "leech") == 0 && s.drain == kBloodShot);
+    s = Parse(true, "Blade FIREBLADE aura Onfire");
+    Check("fx: any case, and the aliases", At(s.bladeFx) &&
+                                               std::strcmp(At(s.bladeFx)->word, "fireblade") == 0 &&
+                                               At(s.auraFx) && std::strcmp(At(s.auraFx)->word, "burn") == 0);
+    s = Parse(true, "blade off aura none");
+    Check("fx: blade off, aura none", s.bladeFx == -1 && s.auraFx == -1);
+    s = Parse(true, "blade nosuchthing blade points 4");
+    Check("fx: an unknown blade word keeps the default and the next words",
+          s.bladeFx == kBladeFxDefault && s.bladePoints == 4);
+    s = Parse(true, "blade vampsword blade from 15 blade joint 3");
+    Check("fx: blade words beside the blade's numbers",
+          At(s.bladeFx) && std::strcmp(At(s.bladeFx)->word, "vampsword") == 0 &&
+              Near(s.bladeFrom, 15.0f) && s.bladeJoint == 3);
+    s = Parse(true, "effect fx_legends_vampsword_loop effect 0xD455F559C25A223A aura fx_cursed_charm_loop");
+    Check("fx: a psys by its name is hashed as the game does",
+          s.blade.count == 2 && s.blade.id[0] == NameHash("fx_legends_vampsword_loop") &&
+              s.blade.id[0] == 0xD455F559C25A223Aull && s.blade.id[1] == 0xD455F559C25A223Aull);
+    Check("fx: an aura psys by its name", s.aura.count == 1 &&
+                                              s.aura.id[0] == NameHash("fx_cursed_charm_loop"));
+    s = Parse(true, "aura beef aura up 50");
+    Check("fx: a word of hex letters only is hex", s.aura.count == 1 && s.aura.id[0] == 0xBEEF &&
+                                                       Near(s.auraUp, 50.0f));
+    s = Parse(true, "sound 0xBEC8C1DA3C341B99 sound 12 sound zz");
+    Check("fx: sounds by hex only", s.sounds.count == 2 && s.sounds.id[0] == kBloodShot &&
+                                        s.sounds.id[1] == 0x12);
+    s = Parse(true, "drain 0");
+    Check("fx: drain 0 turns both off", s.drain == 0 && s.drainFx == -1);
+    s = Parse(true, "drain leech drain none");
+    Check("fx: drain none is not a word for the sound", At(s.drainFx) && s.drain == kBloodShot);
+    s = Parse(true, "list sounds list");
+    Check("fx: list sounds and list", s.listSounds && s.list);
+    s = Parse(true, "list sounds");
+    Check("fx: list sounds alone is not list", s.listSounds && !s.list);
+}
+
 // The owner's gesture: the katana sheathed, both grips pressed on or near it.
 Grips Sheathed() {
     Grips g;
@@ -437,6 +488,7 @@ void TestLibrary() {
 int main() {
     TestName();
     TestSettings();
+    TestFxWords();
     TestPose();
     TestGate();
     TestBurn();

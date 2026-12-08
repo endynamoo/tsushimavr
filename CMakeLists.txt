@@ -1010,6 +1010,18 @@ set_target_properties(chi_homura_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the effect catalogue, the game's particle systems by name (header only;
+# build/housekeeping/captures/EFFECT-CATALOGUE-2026-12-08.md). Run:
+#   build\bin\effect_catalogue_selftest.exe
+add_executable(effect_catalogue_selftest tests/effect_catalogue_selftest.cpp)
+target_include_directories(effect_catalogue_selftest PRIVATE src)
+target_compile_options(effect_catalogue_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(effect_catalogue_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Legends enemies in single player (header only; docs/LEGENDS-ENEMIES.md):
 # legends_enemies.txt, every swap on the real flags, the chance, the killing blow, the book. Run:
 #   build\bin\legends_enemies_selftest.exe
