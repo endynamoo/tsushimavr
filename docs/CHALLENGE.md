@@ -19,15 +19,20 @@ The owner, bout 232 (13:02), after a standoff in the headset:
 
 1. **Start.** Hold the scabbard with the left grip, the katana in it, and rest the left thumb
    on the thumb rest for a moment (the same gesture as the old standoff). With an enemy within
-   `radius` in front of you, the challenge starts: a short buzz, and the enemies in front are
-   alerted the game's own way (their encounter's alarm is raised), so they come at Jin and
+   `radius` (any way since bout 237; in front only with `front`), the challenge starts: a short
+   buzz, and the enemies in front (or, with none in front, everyone near) are alerted the game's
+   own way (their encounter's alarm is raised), so they come at Jin and
    fight as they normally would. No camera, no walk-up, no kick, no held Y, and the game's own
-   standoff is never started. With nobody in front, a long weak buzz: nothing starts.
+   standoff is never started. With nobody near, a long weak buzz: nothing starts.
 2. **Flash.** While the challenge lasts, any weapon coming into your hand is an Iai Flash,
    however fast or slow: the katana drawn from the scabbard, the tanto drawn from its sheath,
    an enemy's weapon picked up, or a weapon force-pulled or caught into the hand. The flash is
    Iai rework 2's own cut (`strike own`) on the enemy in front of you within `reach`, one you
-   have not cut yet in this challenge first. A sharp buzz in both hands.
+   have not cut yet in this challenge first. A sharp buzz in both hands. **The first flash**
+   (until a cut lands) always goes: the nearest enemy within `first` (the whole `radius`), 90
+   degrees either side of your gaze first, else the nearest any way, and it is never refused
+   for a game move. The cuts kill (enough damage for his health, up to 40x the weapon's; a boss
+   is heavily hurt); `nokill` gives Iai's own damage instead.
 3. **Slow beat.** When the cut lands, time slows to x`slow` for `window` seconds (the old
    standoff chain's beat), with the focus sounds.
 4. **Chain.** Draw or pull again (sheathe and draw, draw the tanto, pull a weapon) to flash the
@@ -52,6 +57,9 @@ On with no file. Words on any line:
 | `time 30` | 30 s (5 to 600) | No flash this long ends it |
 | `reach 2.5` | 2.5 m (1 to 4) | How far the flash's cut reaches |
 | `stick` | | The left stick's touch starts it, not the thumb rest |
+| `first 15` | `radius` (1 to 40) | How far the first flash (until a cut lands) reaches, in metres |
+| `front` | | The start needs an enemy in front (before bout 237) |
+| `nokill` | | The cuts do Iai's damage (`iai.txt` `damage`), not a sure kill |
 
 ## standoffs.txt is retired
 

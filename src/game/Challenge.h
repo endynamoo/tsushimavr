@@ -61,6 +61,17 @@ inline constexpr float kReachMost = 400.0f;
 // The front: 45 degrees either side of the gaze (Iai.h PickTarget's cone).
 inline constexpr float kConeCos = 0.70710678f;
 
+// The first flash (bout 237, the owner: "if you do the standoff and you're supposed to do the
+// flash skill, then it should ALWAYS trigger on the first draw ... It should only be harder to do
+// in regular combat"). Until a cut has landed in this challenge, a draw or pull takes the nearest
+// enemy within `first` (default: the challenge's whole `radius`), 90 degrees either side of the
+// gaze first, else the nearest any way at all: never a plain draw while anyone is near.
+inline constexpr float kFirstConeCos = 0.0f;
+inline constexpr float kFirstLeast = 100.0f;
+// The challenge's cuts kill (`sure`, the default): his health and 1 at least, up to this many
+// times the weapon's (a brute or a boss with more is heavily hurt, not killed).
+inline constexpr float kSureMost = 40.0f;
+
 // The fight is over when no living enemy has been within `radius` this long (real ms), counted
 // from kGraceMs after the start (the census may need a moment).
 inline constexpr uint64_t kQuietMs = 4000;
@@ -81,15 +92,23 @@ struct Settings {
     uint64_t timeMs = kTimeDefaultMs;
     float reach = kReachDefault;
     bool stick = false;  // "stick": the left stick's touch starts it, not the thumb rest
+    float first = kRadiusDefault;  // cm: the first flash's range ("first 15", m); see kFirstConeCos
+    bool firstSet = false;         // "first" given (else it follows `radius`)
+    bool front = false;  // "front": the start needs an enemy in front (before bout 237: any near)
+    bool sure = true;    // the cuts kill (kSureMost); "nokill": Iai's own damage (iai.txt)
 };
 
 inline bool operator==(const Settings& a, const Settings& b) {
     return a.on == b.on && a.radius == b.radius && a.windowMs == b.windowMs && a.slow == b.slow &&
-           a.chain == b.chain && a.timeMs == b.timeMs && a.reach == b.reach && a.stick == b.stick;
+           a.chain == b.chain && a.timeMs == b.timeMs && a.reach == b.reach && a.stick == b.stick &&
+           a.first == b.first && a.firstSet == b.firstSet && a.front == b.front &&
+           a.sure == b.sure;
 }
 
 // Words on any line: "off", "radius 15" (m), "window 1.5" (s), "slow 0.2", "chain 5",
-// "time 30" (s), "reach 2.5" (m), "stick". A number out of range leaves the default.
+// "time 30" (s), "reach 2.5" (m), "stick", "first 15" (m: the first flash's range), "front"
+// (the start needs an enemy in front), "nokill" (Iai's damage, not a kill). A number out of range
+// leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     (void)exists;  // on with no file
@@ -120,6 +139,17 @@ inline Settings Parse(bool exists, const std::string& text) {
             s.on = true;
         } else if (w == "stick") {
             s.stick = true;
+        } else if (w == "front") {
+            s.front = true;
+        } else if (w == "nokill") {
+            s.sure = false;
+        } else if (w == "kill") {
+            s.sure = true;
+        } else if (w == "first") {
+            if (number(kFirstLeast / 100.0, kRadiusMost / 100.0)) {
+                s.first = static_cast<float>(v * 100.0);
+                s.firstSet = true;
+            }
         } else if (w == "radius") {
             if (number(kRadiusLeast / 100.0, kRadiusMost / 100.0)) s.radius = static_cast<float>(v * 100.0);
         } else if (w == "window") {
@@ -138,6 +168,7 @@ inline Settings Parse(bool exists, const std::string& text) {
             if (number(kReachLeast / 100.0, kReachMost / 100.0)) s.reach = static_cast<float>(v * 100.0);
         }
     }
+    if (!s.firstSet) s.first = s.radius;
     return s;
 }
 
@@ -174,7 +205,8 @@ inline bool StruckAlready(uintptr_t who, const uintptr_t* struck, int n) {
 // way with no heading); the nearest one not struck yet in this challenge, else the nearest. -1
 // for none.
 inline int PickTarget(const Foe* foes, int n, bool headingKnown, float heading, float reach,
-                      const uintptr_t* struck, int nStruck, float* apart = nullptr) {
+                      const uintptr_t* struck, int nStruck, float* apart = nullptr,
+                      float coneCos = kConeCos) {
     const float fx = std::cos(heading), fy = std::sin(heading);
     int best = -1;
     float bestCm = 0.0f;
@@ -183,7 +215,7 @@ inline int PickTarget(const Foe* foes, int n, bool headingKnown, float heading, 
         if (!foes[i].who) continue;
         const float cm = std::sqrt(foes[i].dx * foes[i].dx + foes[i].dy * foes[i].dy);
         if (!std::isfinite(cm) || cm > reach) continue;
-        if (headingKnown && cm > 1.0f && (foes[i].dx * fx + foes[i].dy * fy) / cm < kConeCos) {
+        if (headingKnown && cm > 1.0f && (foes[i].dx * fx + foes[i].dy * fy) / cm < coneCos) {
             continue;
         }
         const bool fresh = !StruckAlready(foes[i].who, struck, nStruck);
@@ -195,6 +227,51 @@ inline int PickTarget(const Foe* foes, int n, bool headingKnown, float heading, 
     }
     if (apart && best >= 0) *apart = bestCm;
     return best;
+}
+
+// How a flash's enemy was found (the log's).
+enum class Pick : uint8_t { None, Chain, FirstFront, FirstAnyWay };
+
+inline const char* PickName(Pick p) {
+    switch (p) {
+        case Pick::None: return "nobody";
+        case Pick::Chain: return "the chain's gates (in reach, 45 deg either side)";
+        case Pick::FirstFront: return "the first flash: the nearest within 90 deg either side";
+        case Pick::FirstAnyWay: return "the first flash: none in front, the nearest any way";
+    }
+    return "?";
+}
+
+// The flash's enemy, by the challenge's gates: the FIRST flash (no cut landed yet: `first`) takes
+// the nearest within `s.first` cm, 90 degrees either side of the gaze, else the nearest any way;
+// later ones PickTarget's (`s.reach`, 45 degrees). -1 for none.
+inline int PickFlashTarget(bool first, const Foe* foes, int n, bool headingKnown, float heading,
+                           const Settings& s, const uintptr_t* struck, int nStruck, float* apart,
+                           Pick* how) {
+    *how = Pick::None;
+    if (!first) {
+        const int i = PickTarget(foes, n, headingKnown, heading, s.reach, struck, nStruck, apart);
+        if (i >= 0) *how = Pick::Chain;
+        return i;
+    }
+    const float range = s.first > s.reach ? s.first : s.reach;
+    int i = PickTarget(foes, n, headingKnown, heading, range, struck, nStruck, apart, kFirstConeCos);
+    if (i >= 0) {
+        *how = Pick::FirstFront;
+        return i;
+    }
+    i = PickTarget(foes, n, false, heading, range, struck, nStruck, apart);
+    if (i >= 0) *how = Pick::FirstAnyWay;
+    return i;
+}
+
+// The times the weapon's damage of a challenge's cut: `base` (Iai's `damage`), raised so that it
+// kills him (his health and 1) with `sure`, up to kSureMost.
+inline float CutTimes(bool sure, float plain, float health, float base) {
+    if (!sure || !(plain > 0.0f) || !std::isfinite(plain) || !std::isfinite(health)) return base;
+    float need = (health + 1.0f) / plain;
+    if (need > kSureMost) need = kSureMost;
+    return need > base ? need : base;
 }
 
 // --- The challenge's life -----------------------------------------------------------------
@@ -383,6 +460,8 @@ public:
     }
 
     Step step() const { return step_; }
+    // No cut has landed yet in this challenge: a draw is the FIRST flash (PickFlashTarget).
+    bool First() const { return step_ != Step::Off && chain_ == 0; }
     bool active() const { return step_ != Step::Off; }
     bool Slowed(uint64_t now) const { return step_ != Step::Off && slowUntil_ && now < slowUntil_; }
     int chain() const { return chain_; }
