@@ -15,6 +15,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "platform/ExitGuard.h"
 #include "core/Signatures.h"
 
 namespace tsv::padinject {
@@ -504,6 +505,10 @@ void Inject(uintptr_t pad, uintptr_t nx, int player, uint64_t now) {
 }
 
 void OnPadEdges(uintptr_t pad) {
+    if (exitguard::Exiting()) {
+        g_edgesHook.unsafe_call<void>(pad);
+        return;
+    }
     const int which = PadIndex(pad);
     const uint64_t now = GetTickCount64();
     const uintptr_t nx = which >= 0 ? Nx() : 0;
@@ -521,6 +526,10 @@ void OnPadEdges(uintptr_t pad) {
 }
 
 void OnPadStick(uintptr_t stick, uint32_t x, uint32_t y, uintptr_t a, uintptr_t b, uintptr_t c) {
+    if (exitguard::Exiting()) {
+        g_stickHook.unsafe_call<void>(stick, x, y, a, b, c);
+        return;
+    }
     StickBytes game{static_cast<uint8_t>(x), static_cast<uint8_t>(y)};
     StickBytes out = game;
     int which = -1, side = 0;
