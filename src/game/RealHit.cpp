@@ -175,14 +175,17 @@ float g_model[swing::kPoints][3] = {};
 float g_world[swing::kPoints][3] = {};
 ULONGLONG g_tick = 0;
 bool g_mainTanto = false;  // the blade SetBlade has is the tanto
+float g_mainForeign = 0.0f;  // or an enemy's weapon (ForeignWeapon.h): its damage scale, else 0
 // The second hand's blade (SetSecondBlade, dual_wield.txt), under its own lock.
 std::mutex g_secondLock;
 float g_model2[swing::kPoints][3] = {};
 float g_world2[swing::kPoints][3] = {};
 ULONGLONG g_tick2 = 0;
 bool g_secondTanto = false;
+float g_secondForeign = 0.0f;
 // The camera update's own, while a blade is followed (Update): which one it is.
 bool g_trackTanto = false;   // the tanto: its damage, and no game moves
+float g_trackForeign = 0.0f;  // an enemy's weapon (E3): its damage scale, no game moves; else 0
 bool g_secondTrack = false;  // the second hand's: its own cuts only, no game moves, no telling
 
 // What a request refers to keeps the address of the reference. So it is never on the stack,
@@ -2694,7 +2697,14 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         }
         // The tanto (tanto.txt `damage`): less than the katana (the owner, 2026-12-04). The blade
         // followed now (dual_wield.txt: either hand's).
-        if (g_trackTanto) {
+        if (g_trackForeign > 0.0f) {
+            // An enemy's weapon in the hand (enemy_weapons.txt take, ForeignWeapon.h): its own
+            // share of the katana's hit, through the katana's weapon object.
+            const float was = hit.amount;
+            hit.amount *= g_trackForeign;
+            Log("foreign: a real hit does %.1f (the katana's %.1f, times %.2f)", hit.amount, was,
+                g_trackForeign);
+        } else if (g_trackTanto) {
             const float was = hit.amount;
             hit.amount = tanto::HitAmount(hit.amount, TantoDamage());
             Log("tanto: a real hit does %.1f (the katana's %.1f, times %.2f)", hit.amount, was,
@@ -2810,8 +2820,9 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             "move from the second hand)",
             g_swingNumber, static_cast<unsigned long long>(target));
     }
+    // An enemy's weapon in the hand never starts one either: the game's move would show the katana.
     bool chosen = !inFocus && !mushinOwn && !standoffOwn && !unaware && !g_secondTrack &&
-                  g_finishers.load(std::memory_order_relaxed) &&
+                  !(g_trackForeign > 0.0f) && g_finishers.load(std::memory_order_relaxed) &&
                   tanto::AllowsGameMove(g_trackTanto) &&
                   gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
                                    thrust, guardBroken, gameKills, &kind, suffering);
@@ -3978,7 +3989,7 @@ dismember::Blow BlowOf(const Hit& hit, bool thrust, float speed, bool killed, fl
         b.hilt[k] = h[k];
     }
     b.weapon = hit.weapon;
-    b.otherBlade = g_trackTanto || g_secondTrack;
+    b.otherBlade = g_trackTanto || g_secondTrack || g_trackForeign > 0.0f;
     damagepower::Swing swung;
     swung.speed = speed;
     swung.height = b.height;
@@ -5184,7 +5195,7 @@ int HostileSide() {
 }
 
 void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3],
-              bool tanto) {
+              bool tanto, float foreign) {
     std::lock_guard guard(g_lock);
     g_tick = model && world ? GetTickCount64() : 0;
     if (g_tick != 0) {
@@ -5192,11 +5203,12 @@ void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPo
         std::memcpy(g_model, model, sizeof(g_model));
         std::memcpy(g_world, world, sizeof(g_world));
         g_mainTanto = tanto;
+        g_mainForeign = std::isfinite(foreign) && foreign > 0.0f ? foreign : 0.0f;
     }
 }
 
 void SetSecondBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3],
-                    bool tanto) {
+                    bool tanto, float foreign) {
     std::lock_guard guard(g_secondLock);
     const ULONGLONG was = g_tick2;
     g_tick2 = model && world ? GetTickCount64() : 0;
@@ -5204,11 +5216,13 @@ void SetSecondBlade(const float model[swing::kPoints][3], const float world[swin
         g_bladeHeldAt.store(g_tick2, std::memory_order_relaxed);
         std::memcpy(g_model2, model, sizeof(g_model2));
         std::memcpy(g_world2, world, sizeof(g_world2));
-        if (was == 0 || g_tick2 - was > 500 || g_secondTanto != tanto) {
+        const float f = std::isfinite(foreign) && foreign > 0.0f ? foreign : 0.0f;
+        if (was == 0 || g_tick2 - was > 500 || g_secondTanto != tanto || (g_secondForeign > 0.0f) != (f > 0.0f)) {
             Log("real hit: a second blade in the other hand (%s): its own swings and cuts",
-                tanto ? "the tanto" : "the katana");
+                f > 0.0f ? "an enemy's weapon" : tanto ? "the tanto" : "the katana");
         }
         g_secondTanto = tanto;
+        g_secondForeign = f;
     }
 }
 
@@ -7076,18 +7090,21 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         std::memcpy(model, g_model, sizeof(model));
         std::memcpy(world, g_world, sizeof(world));
         g_trackTanto = g_mainTanto;
+        g_trackForeign = g_mainForeign;
     }
     // tanto_impale.txt (TantoImpale.h): the parry window's life, and the probe's lines.
     TantoImpaleWatch(jin, now);
     // The second hand's blade (dual_wield.txt, SetSecondBlade).
     float model2[swing::kPoints][3], world2[swing::kPoints][3];
     bool known2 = false, tanto2 = false;
+    float foreign2 = 0.0f;
     {
         std::lock_guard guard(g_secondLock);
         known2 = swinggate::Fresh(g_tick2, now, 100);
         std::memcpy(model2, g_model2, sizeof(model2));
         std::memcpy(world2, g_world2, sizeof(world2));
         tanto2 = g_secondTanto;
+        foreign2 = g_secondForeign;
     }
     g_twoHands = twoHands;
     // In the game's finisher or counter, no guard of the blade's: an LB press then turned
@@ -7166,6 +7183,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         SwapTrack(g_otherTrack);
         g_secondTrack = true;
         g_trackTanto = tanto2;
+        g_trackForeign = foreign2;
         g_twoHands = false;
         FollowTrack(jin, ignore, dead, known2 && !Finishing(), model2, world2, dt, now, false, false,
                     time, frequency);

@@ -13,9 +13,16 @@
 //   vtable changed or it cannot be read), with the time. A weapon still there when Jin comes back
 //   from afar says so.
 // - `pull`: the force pull SEES the nearest loose enemy weapon: each pull press logs whether it
-//   would win over the mod's own items, and why not. It does not take it (that is E3).
+//   would win over the mod's own items, and why not. It does not take it.
+// - `take` (E3, ForeignWeapon.h): a grip near a dead enemy's sword, or a force pull at it, TAKES
+//   it into the hand as a weapon of the weapon system (real hits, blocks, parries, the throw).
+//   `take` implies `pull`; followed weapons stay pullable until they are gone (not only for
+//   `watch` s, which then only bounds the once-a-second lines). Its numbers: "turn 0" (degrees
+//   round its blade in the hand), "slide 0" (cm: the hand along its handle, + toward the tip),
+//   "damage 0" (of the katana's hit; 0: its class's own, ForeignWeapon.h).
 //
-// Words: "off", "pull", "range 15" (m), "watch 120" (s), "every 1" (s), "max 8" (weapons followed).
+// Words: "off", "pull", "take", "range 15" (m), "watch 120" (s), "every 1" (s), "max 8" (weapons
+// followed), "turn 0", "slide 0", "damage 0".
 
 #include <cmath>
 #include <cstdint>
@@ -58,10 +65,14 @@ inline constexpr int kMostThings = 64;
 struct Switch {
     bool on = false;
     bool pull = false;
+    bool take = false;      // E3: take them (implies pull)
     float range = 1500.0f;  // cm
     float watch = 120.0f;   // s
     float every = 1.0f;     // s
     int most = 8;
+    float turn = 0.0f;      // degrees round its Z in the hand
+    float slide = 0.0f;     // cm along its Z: the hand's place on its handle
+    float damage = 0.0f;    // of the katana's hit; 0: the class's own
     bool operator==(const Switch&) const = default;
 };
 inline constexpr int kMostFollowed = 16;
@@ -82,17 +93,30 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
         if (word == "off") s.on = false;
         else if (word == "on" || word == "probe") s.on = true;
         else if (word == "pull") s.pull = true;
+        else if (word == "take") s.take = s.pull = true;
+        else if (word == "turn" && number(-180.0f, 180.0f)) s.turn = v;
+        else if (word == "slide" && number(-20.0f, 20.0f)) s.slide = v;
+        else if (word == "damage" && number(0.0f, 3.0f)) s.damage = v;
         else if (word == "range" && number(1.0f, 100.0f)) s.range = v * 100.0f;
         else if (word == "watch" && number(1.0f, 1800.0f)) s.watch = v;
         else if (word == "every" && number(0.1f, 60.0f)) s.every = v;
         else if (word == "max" && number(1.0f, static_cast<float>(kMostFollowed))) s.most = static_cast<int>(v);
     }
-    if (!s.on) s.pull = false;
+    if (!s.on) s.pull = s.take = false;
     return s;
 }
 
 inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
     if (!s.on) return std::snprintf(out, size, "off");
+    if (s.take) {
+        return std::snprintf(out, size,
+                             "ON, TAKE: the weapons of enemies dying within %.0f m, followed (lines for "
+                             "%.0f s, every %.1f s), at most %d; a grip at a dead swordsman's sword or a "
+                             "force pull at it TAKES it into the hand (turn %.0f deg, slide %.1f cm, "
+                             "damage %s%.2f)",
+                             s.range / 100.0f, s.watch, s.every, s.most, s.turn, s.slide,
+                             s.damage > 0.0f ? "" : "its class's, not ", s.damage);
+    }
     return std::snprintf(out, size,
                          "ON (read only): the weapons of enemies dying within %.0f m, followed for "
                          "%.0f s (a line every %.1f s), at most %d; the force pull %s",

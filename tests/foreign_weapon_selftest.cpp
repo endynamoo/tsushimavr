@@ -1,0 +1,285 @@
+// Offline checks for taking a dead enemy's sword (src/game/ForeignWeapon.h, enemy weapons E3,
+// captures/ENEMY-WEAPONS-RESEARCH-2026-12-07.md, 2026-12-08):
+// 1. enemy_weapons.txt's `take` words.
+// 2. The def from the game's type and box: swords only, its numbers, ordered points.
+// 3. The grips: the hand at its origin, forward and reverse, turned; FrameFromHand round trips;
+//    the one grip rule (DecideGrip) on it.
+// 4. The take's states: ask, take, glide, hold, let go, refused, gone; one at a time.
+// 5. The rules while it is held: hands exclusive, death, riding, the grip; its blade's role.
+// 6. Writing its place: the game's scale kept, its quaternion's way.
+// 7. The glide's time.
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#include "game/ForeignWeapon.h"
+
+using namespace tsv::foreignweapon;
+using tsv::weapon::Grip;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL: %s\n", name);
+    }
+}
+bool Near(float a, float b, float t) { return std::fabs(a - b) <= t; }
+
+void TestWords() {
+    using tsv::enemyweapons::ParseSwitch;
+    const auto s = ParseSwitch(true, "take turn 90 slide -3 damage 1.2");
+    Check("words: take implies pull", s.on && s.take && s.pull);
+    Check("words: its numbers", s.turn == 90.0f && s.slide == -3.0f && Near(s.damage, 1.2f, 1e-6f));
+    Check("words: off clears take", !ParseSwitch(true, "take off").take);
+    Check("words: no file, no take", !ParseSwitch(false, "take").take);
+    const auto bad = ParseSwitch(true, "take turn 400 slide 50 damage 9");
+    Check("words: out of range ignored", bad.take && bad.turn == 0.0f && bad.slide == 0.0f && bad.damage == 0.0f);
+    Check("words: pull alone does not take", !ParseSwitch(true, "pull").take);
+    char text[400];
+    Check("words: described", tsv::enemyweapons::DescribeSwitch(s, text, sizeof(text)) > 0 &&
+                                  std::strstr(text, "TAKE") != nullptr);
+}
+
+void TestDef() {
+    const Foreign k = Make(7, -20.0f, 86.0f);
+    Check("def: a katana is taken", k.ok && Near(k.damage, 1.0f, 1e-6f) && k.def.spec.mass == 1.0f);
+    const Foreign s = Make(8, -22.0f, 85.0f);
+    Check("def: a saber is taken, 0.9 of the katana", s.ok && Near(s.damage, 0.9f, 1e-6f));
+    Check("def: the elite sword and saber 9", Make(49, -20.0f, 90.0f).ok && Make(9, -18.0f, 80.0f).ok);
+    Check("def: a spear is not yet (E4)", !Make(15, -115.0f, 140.0f).ok);
+    Check("def: a halberd is not yet", !Make(16, -22.0f, 165.0f).ok);
+    Check("def: a shield is not", !Make(17, -30.0f, 30.0f).ok);
+    Check("def: a bow is not", !Make(10, -70.0f, 70.0f).ok);
+    Check("def: a box too short", !Make(8, -5.0f, 10.0f).ok);
+    Check("def: a box too long", !Make(8, -5.0f, 500.0f).ok);
+    Check("def: a NaN box", !Make(8, NAN, 80.0f).ok);
+    Check("def: damage from the file", Near(Make(8, -22.0f, 85.0f, 0.0f, 0.0f, 1.3f).damage, 1.3f, 1e-6f));
+    bool ordered = true;
+    for (int type : {7, 8, 9, 49}) {
+        for (float low : {-40.0f, -22.0f, -8.0f, 2.0f}) {
+            for (float slide : {-5.0f, 0.0f, 4.0f}) {
+                const Foreign f = Make(type, low, 95.0f, 0.0f, slide);
+                const auto& p = f.def.spec;
+                ordered = ordered && f.ok && p.pommel < p.hand && p.hand < p.guard && p.guard < p.tip &&
+                          p.swingFrom > p.hand && p.swingTo == p.tip && p.pommel >= kPommelMost;
+                float last = -1e9f;
+                for (int i = 0; i < tsv::swing::kPoints; ++i) {
+                    const float z = SwingZ(f, i);
+                    ordered = ordered && std::isfinite(z) && z > last;
+                    last = z;
+                }
+                ordered = ordered && Near(last, 95.0f, 1e-4f);
+            }
+        }
+    }
+    Check("def: pommel < hand < guard < tip; the swing points rise to the tip", ordered);
+    Check("def: its handle span", k.def.handle.from == k.def.spec.pommel && k.def.handle.to == k.def.spec.guard);
+    Check("def: both grips, forward by default", k.def.grips[0].allowed && k.def.grips[1].allowed &&
+                                                     k.def.defaultGrip == Grip::Forward);
+    Check("def: no thumb slide-up (no scabbard)", !k.def.cls.thumbSlideUp);
+    Check("def: named", std::strcmp(k.def.name, "an enemy's katana") == 0 &&
+                            std::strcmp(s.def.name, "an enemy's saber") == 0);
+}
+
+// A rigid frame turned `a` round Z then `b` round X, at p.
+void Frame(float a, float b, float x, float y, float z, float m[16]) {
+    const float ca = std::cos(a), sa = std::sin(a), cb = std::cos(b), sb = std::sin(b);
+    const float r[9] = {ca, sa, 0, -sa * cb, ca * cb, sb, sa * sb, -ca * sb, cb};
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) m[i * 4 + j] = r[i * 3 + j];
+        m[i * 4 + 3] = 0.0f;
+    }
+    m[12] = x;
+    m[13] = y;
+    m[14] = z;
+    m[15] = 1.0f;
+}
+
+void TestGrips() {
+    const float mid = tsv::hilt::Middle(0.0f);
+    float pose[16], at[3];
+    GripPoseOf(false, 0.0f, 0.0f, pose);
+    const float origin[3] = {0, 0, 0}, up[3] = {0, 0, 50};
+    tsv::nativedraw::ToModel(origin, pose, at);
+    Check("grips: forward, its origin at the fingers' middle", Near(at[2], mid, 1e-5f) && tsv::nativesword::Rigid(pose));
+    tsv::nativedraw::ToModel(up, pose, at);
+    Check("grips: forward, its blade along the grip", Near(at[2], mid + 50.0f, 1e-4f));
+    GripPoseOf(true, 0.0f, 0.0f, pose);
+    tsv::nativedraw::ToModel(up, pose, at);
+    Check("grips: reverse, its blade the other way", tsv::nativesword::Rigid(pose) && Near(at[2], mid - 50.0f, 1e-4f));
+    const float slid[3] = {0, 0, 4};
+    GripPoseOf(false, 0.0f, 4.0f, pose);
+    tsv::nativedraw::ToModel(slid, pose, at);
+    Check("grips: slide 4, the hand 4 cm up its handle", Near(at[2], mid, 1e-5f));
+    GripPoseOf(true, 0.0f, 4.0f, pose);
+    tsv::nativedraw::ToModel(slid, pose, at);
+    Check("grips: slide in reverse too", Near(at[2], mid, 1e-5f));
+    GripPoseOf(false, 90.0f, 0.0f, pose);
+    Check("grips: turned 90 degrees round its blade",
+          tsv::nativesword::Rigid(pose) && Near(pose[1], 1.0f, 1e-5f) && Near(pose[10], 1.0f, 1e-6f));
+    // Right-handed in every way.
+    bool handed = true;
+    for (int r = 0; r < 2; ++r) {
+        for (float turn : {0.0f, 37.0f, -120.0f}) {
+            GripPoseOf(r == 1, turn, 2.0f, pose);
+            const float cz = pose[0] * pose[5] - pose[1] * pose[4];
+            handed = handed && Near(cz, pose[10], 1e-5f);
+        }
+    }
+    Check("grips: X x Y = Z", handed);
+
+    const Foreign f = Make(8, -22.0f, 85.0f, 15.0f, 1.0f);
+    float worst = 0.0f;
+    for (int side = 0; side < 2; ++side) {
+        for (int g = 0; g < 2; ++g) {
+            float hand[16], frame[16], back[16];
+            Frame(0.3f + side, -0.7f + g, 10.0f, -20.0f, 120.0f, hand);
+            const Grip grip = g ? Grip::Reverse : Grip::Forward;
+            if (!tsv::weapon::FrameFromHand(f.def, side, grip, 0.0f, hand, frame) ||
+                !tsv::weapon::HandOnWeapon(f.def, side, grip, 0.0f, frame, back)) {
+                worst = 1e9f;
+                continue;
+            }
+            for (int i = 0; i < 16; ++i) worst = std::fmax(worst, std::fabs(back[i] - hand[i]));
+        }
+    }
+    Check("grips: FrameFromHand and HandOnWeapon round trip, both hands, both grips", worst < 1e-3f);
+    // The one rule: the grip frame's Z along its blade.
+    Check("grips: along its blade: forward",
+          tsv::weapon::DecideGrip(f.def, 0.9f, true, Grip::Reverse) == Grip::Forward);
+    Check("grips: against it: reverse", tsv::weapon::DecideGrip(f.def, -0.9f, true, Grip::Forward) == Grip::Reverse);
+    Check("grips: a pull from afar keeps the last grip",
+          tsv::weapon::DecideGrip(f.def, 0.9f, false, Grip::Reverse) == Grip::Reverse);
+}
+
+void TestHolder() {
+    Holder h;
+    Check("holder: idle", h.phase() == Phase::Idle && !h.Busy(0) && !h.Busy(1));
+    Check("holder: asked", h.Ask(0x1000, 1, Grip::Forward, 120.0f) && h.phase() == Phase::Asked && h.Busy(1) &&
+                               !h.Busy(0) && !h.touched());
+    Check("holder: one at a time", !h.Ask(0x2000, 0, Grip::Forward, 10.0f) && h.weapon() == 0x1000);
+    Check("holder: taken: coming", h.Taken() && h.phase() == Phase::Coming && h.touched() && h.Holding());
+    Check("holder: arrived: held", h.Arrived() && h.phase() == Phase::Held && h.Busy(1));
+    Check("holder: not arrived twice", !h.Arrived());
+    Check("holder: let go", h.Let() && h.phase() == Phase::Letting && !h.Busy(1) && h.touched());
+    h.Released();
+    Check("holder: released", h.phase() == Phase::Idle && h.weapon() == 0 && !h.touched());
+
+    Holder r;
+    r.Ask(0x1000, 0, Grip::Reverse, 30.0f);
+    r.Refused();
+    Check("holder: refused: nothing touched, idle", r.phase() == Phase::Idle && !r.touched());
+
+    Holder early;
+    early.Ask(0x1000, 0, Grip::Forward, 30.0f);
+    Check("holder: let go before the take", early.Let() && early.phase() == Phase::Letting && !early.touched());
+    Check("holder: the take comes after: undone at once", early.Taken() && early.touched() &&
+                                                            early.phase() == Phase::Letting);
+    early.Released();
+    Check("holder: then released", early.phase() == Phase::Idle);
+
+    Holder never;
+    never.Ask(0x1000, 0, Grip::Forward, 30.0f);
+    never.Let();
+    never.Refused();
+    Check("holder: let go, then the take refused: idle", never.phase() == Phase::Idle);
+
+    Holder gone;
+    gone.Ask(0x1000, 1, Grip::Forward, 30.0f);
+    gone.Taken();
+    gone.Gone();
+    Check("holder: gone mid-glide", gone.phase() == Phase::Idle && !gone.Busy(1));
+    Check("holder: a let-go when idle does nothing", !gone.Let());
+    Check("holder: bad asks", !gone.Ask(0, 1, Grip::Forward, 1.0f) && !gone.Ask(0x1, 2, Grip::Forward, 1.0f));
+}
+
+void TestRules() {
+    HandsNow h;
+    h.gripHeld[0] = h.gripHeld[1] = true;
+    Check("rules: held while the grip is down", MustLetGo(h, 1) == nullptr && MustLetGo(h, 0) == nullptr);
+    h.katanaHand = 1;
+    Check("rules: the katana into its hand drops it", MustLetGo(h, 1) != nullptr && MustLetGo(h, 0) == nullptr);
+    h.katanaHand = -1;
+    h.tantoHand = 0;
+    Check("rules: the tanto into its hand drops it", MustLetGo(h, 0) != nullptr && MustLetGo(h, 1) == nullptr);
+    h.tantoHand = -1;
+    h.gripHeld[1] = false;
+    Check("rules: the grip up lets it go", std::strcmp(MustLetGo(h, 1), "the grip let go") == 0);
+    HandsNow d;
+    d.gripHeld[1] = true;
+    d.dead = true;
+    Check("rules: Jin's death", MustLetGo(d, 1) != nullptr);
+    d.dead = false;
+    d.riding = true;
+    Check("rules: riding", MustLetGo(d, 1) != nullptr);
+    Check("rules: no hand", MustLetGo(HandsNow{}, 3) != nullptr);
+    Check("rules: the first blade alone", RoleOf(false, false) == Role::First);
+    Check("rules: the second beside the katana or the tanto",
+          RoleOf(true, false) == Role::Second && RoleOf(false, true) == Role::Second);
+}
+
+void TestWrites() {
+    float m[16];
+    Frame(0.4f, 1.1f, 300.0f, -50.0f, 20.0f, m);
+    float scaled[16];
+    std::memcpy(scaled, m, sizeof(m));
+    const float s[3] = {1.0f, 1.0f, 1.25f};
+    for (int r = 0; r < 3; ++r) {
+        for (int k = 0; k < 3; ++k) scaled[r * 4 + k] *= s[r];
+    }
+    scaled[3] = 0.5f;  // the game's last column is kept
+    float lengths[3], unit[16], back[16];
+    Check("writes: row lengths", RowLengths(scaled, lengths) && Near(lengths[2], 1.25f, 1e-5f) &&
+                                     Near(lengths[0], 1.0f, 1e-5f));
+    Check("writes: made unit", Unscaled(scaled, unit) && tsv::nativesword::Rigid(unit));
+    float worst = 0.0f;
+    for (int i = 0; i < 16; ++i) worst = std::fmax(worst, std::fabs(unit[i] - m[i]));
+    Check("writes: the unit frame is the frame", worst < 1e-5f);
+    Scaled(unit, lengths, scaled, back);
+    worst = 0.0f;
+    for (int i = 0; i < 16; ++i) worst = std::fmax(worst, std::fabs(back[i] - scaled[i]));
+    Check("writes: scaled back as the game had it", worst < 1e-4f);
+    float flat[16] = {};
+    Check("writes: a flat matrix refused", !RowLengths(flat, lengths) && !Unscaled(flat, unit));
+    float q[4];
+    tsv::nativedraw::ToQuaternion(m, q);
+    Check("writes: its quaternion as read", QuaternionWay(q, m) == 1);
+    const float conj[4] = {-q[0], -q[1], -q[2], q[3]};
+    Check("writes: its conjugate", QuaternionWay(conj, m) == -1);
+    const float neg[4] = {-q[0], -q[1], -q[2], -q[3]};
+    Check("writes: the same turn negated", QuaternionWay(neg, m) == 1);
+    const float other[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    Check("writes: another turn: not written", QuaternionWay(other, m) == 0);
+    float out[4];
+    QuaternionFor(-1, m, out);
+    Check("writes: written in its way", Near(out[0], -q[0], 1e-5f) && Near(out[3], q[3], 1e-5f));
+}
+
+void TestCome() {
+    Check("come: a snap at the hand", Near(ComeSeconds(0.0f, 290.0f), tsv::weapon::kSnapLeast, 1e-6f));
+    Check("come: a snap at 45 cm", Near(ComeSeconds(45.0f, 290.0f), tsv::weapon::kSnapMost, 1e-6f));
+    Check("come: the pull from 120 cm", Near(ComeSeconds(120.0f, 300.0f), 0.4f, 1e-5f));
+    Check("come: as long from 200 as from 170", Near(ComeSeconds(200.0f, 340.0f), 0.5f, 1e-5f));
+    Check("come: a bad speed is the katana's", Near(ComeSeconds(100.0f, NAN), 100.0f / 290.0f, 1e-5f));
+}
+
+}  // namespace
+
+int main() {
+    TestWords();
+    TestDef();
+    TestGrips();
+    TestHolder();
+    TestRules();
+    TestWrites();
+    TestCome();
+    std::printf("foreign_weapon_selftest: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

@@ -1,0 +1,425 @@
+#pragma once
+
+// Enemy weapons, phase E3 (captures/ENEMY-WEAPONS-RESEARCH-2026-12-07.md section 7): a dead
+// enemy's dropped sword taken into Jin's hand as a weapon of the weapon system. Pure: the
+// def, the grips, the take's state and the rules; ForeignWeaponGame.cpp drives the game's
+// object and CameraProbe.cpp (PoseForeign) the hand. Tested on its own (foreign_weapon_selftest).
+//
+// The owner, 2026-12-07: "begin the research for making enemy weapons equipable and grabbable
+// and usable". The beta gate (2026-12-08): "a dead enemy's dropped weapon becomes a real
+// weapon in the mod's weapon system".
+//
+// How the world object is driven (research H1, chosen over H3): the game's OWN weapon object
+// is moved, not hidden behind a copy. It keeps the game's mesh, its light and its shadow, and
+// needs no game-derived file (no unshippable dependencies). At the take it is made Keyframed
+// (+0x9E4770, motion kind 1; the game's solver stops moving it) with no velocity or spin; each
+// image its world place is written from the hand (FrameFromHand, the same grip maths as the
+// katana and the tanto). At the release it is made Dynamic again with the hand's velocity and
+// spin (ThrowRelease.h, the weapon system's W4): the game's own drop (DROP_GADGET does exactly
+// this), so it falls, bounces and lies under the game's physics, and can be taken again.
+//
+// Fail safe: anything not as expected (its vtable, its parent, the setter's bytes, the motion
+// kind not taking) is logged and the item is left alone.
+//
+// E3 takes the sword class only (katana 7, sabers 8 and 9, the elite sword 49). Spears and
+// halberds (E4), axes, maces and shields (E5) are seen by the pull but not taken yet.
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+#include "game/EnemyWeaponProbe.h"
+#include "game/HeldBlade.h"
+#include "game/HiltAnchor.h"
+#include "game/Swing.h"
+#include "game/Weapon.h"
+
+namespace tsv::foreignweapon {
+
+inline constexpr char kName[] = "foreign";
+
+// --- The game's code (static, build v1053.9.1110.1020) ---------------------------------------
+// SetMotionKind(body = weapon + 0x300, kind): `cmp edx, 3; ja; ... mov [rcx+0x3C], edx; ...`;
+// it stores the kind and, when the body is in a world, updates the body there. Kinds: 0 Fixed,
+// 1 Keyframed, 2 Dynamic.
+inline constexpr uint32_t kSetMotionKind = 0x9E4770;
+inline constexpr char kSetMotionKindPattern[] =
+    "83 FA 03 77 ?? 48 63 41 58 44 8B 44 C1 34 89 51 3C 48 63 41 58 44 39 44 C1 34";
+inline constexpr uintptr_t kBody = 0x300;
+// The weapon's vtable +0x178 / +0x180: its velocity and spin setters (float4*), the ones the
+// ammo's throw uses (CameraProbe.cpp SetAmmoVelocity); checked at each use.
+inline constexpr uint32_t kSetVelocity = 0x591F50;
+inline constexpr uint32_t kSetSpin = 0x591F80;
+inline constexpr uintptr_t kSetVelocitySlot = 0x178;
+inline constexpr uintptr_t kSetSpinSlot = 0x180;
+inline constexpr int kKeyframed = 1;
+inline constexpr int kDynamic = 2;
+
+// --- What E3 takes ---------------------------------------------------------------------------
+inline bool Takeable(int32_t type) { return type == 7 || type == 8 || type == 9 || type == 49; }
+
+// Its class's numbers (research section 4): its share of the katana's hit and its weight.
+struct Numbers {
+    float damage = 0.9f;
+    float mass = 0.9f;
+};
+inline Numbers NumbersOf(int32_t type) {
+    if (type == 7 || type == 49) {
+        return {1.0f, 1.0f};  // a katana, the elite sword
+    }
+    return {0.9f, 0.9f};      // the sabers
+}
+
+inline const char* NameOf(int32_t type) {
+    switch (type) {
+        case 7: return "an enemy's katana";
+        case 8: case 9: return "an enemy's saber";
+        case 49: return "an enemy's elite sword";
+        default: return "an enemy's weapon";
+    }
+}
+
+inline constexpr weapon::WeaponClass kForeignClass{"an enemy's sword", false};
+
+// Its geometry along its Z (the blade's way; its origin, the game's handle, is where an
+// enemy's fist holds it: research 1.2).
+inline constexpr float kGuardAbove = 8.0f;    // cm above the origin (research 4: "about +8")
+inline constexpr float kPommelLeast = -6.0f;  // the handle reaches at least this far down
+inline constexpr float kPommelMost = -35.0f;
+inline constexpr float kPommelDefault = -14.0f;
+
+// A taken weapon as the weapon system has it.
+struct Foreign {
+    bool ok = false;
+    int32_t type = -1;
+    float low = 0.0f, high = 0.0f;  // its box along its Z
+    float damage = 1.0f;            // of the katana's hit
+    weapon::WeaponDef def;
+    const char* why = "";           // when not ok
+};
+
+// The weapon in the katana's FORWARD grip frame (Weapon.h: the fingers' middle at
+// hilt::Middle(0)), held `reverse` or not, turned `turnDeg` round its blade, the hand `slide` cm
+// up its Z from its origin. Forward: its Z along the grip's; reverse: half way round the grip's
+// Y through the fingers' middle (as the katana's reverse grip, HeldBlade.h InGrip).
+inline void GripPoseOf(bool reverse, float turnDeg, float slide, float out[16]) {
+    const float a = std::isfinite(turnDeg) ? turnDeg * 0.0174532925f : 0.0f;
+    const float c = std::cos(a), s = std::sin(a);
+    const float m = hilt::Middle(0.0f);
+    const float h = std::isfinite(slide) ? slide : 0.0f;
+    for (int i = 0; i < 16; ++i) {
+        out[i] = 0.0f;
+    }
+    const float flip = reverse ? -1.0f : 1.0f;
+    out[0] = c * flip;
+    out[1] = s * flip;
+    out[4] = -s;
+    out[5] = c;
+    out[10] = flip;
+    out[14] = reverse ? m + h : m - h;
+    out[15] = 1.0f;
+}
+
+// The def from the game's type and box (`low`, `high` along its Z), and enemy_weapons.txt's
+// `turn`, `slide` and `damage` (0: its class's).
+inline Foreign Make(int32_t type, float low, float high, float turnDeg = 0.0f, float slide = 0.0f,
+                    float damage = 0.0f) {
+    Foreign f;
+    f.type = type;
+    f.low = low;
+    f.high = high;
+    if (!Takeable(type)) {
+        f.why = "not a sword (E3 takes swords only)";
+        return f;
+    }
+    const float lowBox[4] = {0.0f, 0.0f, low, 1.0f}, highBox[4] = {0.0f, 0.0f, high, 1.0f};
+    const float length = enemyweapons::BoxLength(lowBox, highBox);
+    if (!std::isfinite(length) || !(high > kGuardAbove + 10.0f)) {
+        f.why = "its box is not a sword's";
+        return f;
+    }
+    const Numbers n = NumbersOf(type);
+    f.damage = std::isfinite(damage) && damage > 0.0f ? damage : n.damage;
+    const float h = std::isfinite(slide) ? std::fmax(-20.0f, std::fmin(20.0f, slide)) : 0.0f;
+
+    heldblade::Spec s = heldblade::Katana(0.0f);  // its radii; the rest below
+    s.pommel = low < kPommelLeast ? std::fmax(kPommelMost, low) : kPommelDefault;
+    s.hand = h;
+    s.guard = kGuardAbove;
+    s.tip = high;
+    s.mass = n.mass;
+    s.balance = s.guard + 0.1f * (s.tip - s.guard);
+    s.curved = false;
+    s.swingFrom = std::fmax(s.hand + 3.0f, s.guard - 4.0f);
+    s.swingTo = s.tip;
+    s.slide = 0.0f;
+
+    weapon::WeaponDef& d = f.def;
+    d.name = NameOf(type);
+    d.spec = s;
+    d.cls = kForeignClass;
+    GripPoseOf(false, turnDeg, h, d.grips[0].pose);
+    GripPoseOf(true, turnDeg, h, d.grips[1].pose);
+    d.defaultGrip = weapon::Grip::Forward;
+    d.handle = weapon::HandleSpan{s.pommel, s.guard};
+    d.slides = false;
+    d.meetReach = 15.0f;
+    d.throwScale = 1.0f;
+    f.ok = true;
+    return f;
+}
+
+// The places along it that real hits and blocks follow (swing::kPoints, the tip last), on its Z.
+inline float SwingZ(const Foreign& f, int i) { return heldblade::SwingZ(f.def.spec, i); }
+
+// --- The take ---------------------------------------------------------------------------------
+enum class Phase : uint8_t {
+    Idle,     // nothing taken
+    Asked,    // a hand took it: the game's thread makes it Keyframed
+    Coming,   // Keyframed: it glides (a snap or the pull) into the hand
+    Held,     // in the hand: its place is written every image
+    Letting,  // let go: the game's thread makes it Dynamic with the hand's motion
+};
+
+inline const char* PhaseName(Phase p) {
+    switch (p) {
+        case Phase::Idle: return "none";
+        case Phase::Asked: return "asked";
+        case Phase::Coming: return "coming";
+        case Phase::Held: return "held";
+        case Phase::Letting: return "let go";
+    }
+    return "?";
+}
+
+// One weapon at a time (E3), in one hand. The pose's thread asks, arrives and lets go; the
+// game's thread takes, releases, refuses and sees it gone. The caller locks.
+class Holder {
+public:
+    Phase phase() const { return phase_; }
+    int side() const { return side_; }
+    uintptr_t weapon() const { return weapon_; }
+    weapon::Grip grip() const { return grip_; }
+    float distance() const { return distance_; }
+    // The game's object was made Keyframed (and must be made Dynamic again at the end).
+    bool touched() const { return touched_; }
+
+    // The hand of `side` holds it or it is coming to it: the hand is busy.
+    bool Busy(int side) const {
+        return side == side_ && (phase_ == Phase::Asked || phase_ == Phase::Coming || phase_ == Phase::Held);
+    }
+    bool Holding() const { return phase_ == Phase::Coming || phase_ == Phase::Held; }
+
+    // A take by the hand of `side` from `distance` cm, held `grip`. Only with nothing taken.
+    bool Ask(uintptr_t weapon, int side, weapon::Grip grip, float distance) {
+        if (phase_ != Phase::Idle || weapon == 0 || side < 0 || side > 1) {
+            return false;
+        }
+        weapon_ = weapon;
+        side_ = side;
+        grip_ = grip;
+        distance_ = distance;
+        touched_ = false;
+        phase_ = Phase::Asked;
+        return true;
+    }
+    // The game's thread made it Keyframed.
+    bool Taken() {
+        if (phase_ == Phase::Letting && !touched_) {
+            touched_ = true;  // let go before the take was done: undo it at once
+            return true;
+        }
+        if (phase_ != Phase::Asked) {
+            return false;
+        }
+        touched_ = true;
+        phase_ = Phase::Coming;
+        return true;
+    }
+    // The game's thread could not take it: nothing of it was changed.
+    void Refused() {
+        if (phase_ == Phase::Asked || (phase_ == Phase::Letting && !touched_)) {
+            Clear();
+        }
+    }
+    // The glide is over.
+    bool Arrived() {
+        if (phase_ != Phase::Coming) {
+            return false;
+        }
+        phase_ = Phase::Held;
+        return true;
+    }
+    // Let go (the grip, the katana into its hand, Jin's death...). From Asked too: the take is
+    // then undone as soon as the game's thread has done it, or never done.
+    bool Let() {
+        if (phase_ != Phase::Asked && phase_ != Phase::Coming && phase_ != Phase::Held) {
+            return false;
+        }
+        phase_ = Phase::Letting;
+        return true;
+    }
+    // The game's thread made it Dynamic again (or never took it).
+    void Released() {
+        if (phase_ == Phase::Letting) {
+            Clear();
+        }
+    }
+    // Gone (despawned, unreadable): whatever it was doing.
+    void Gone() { Clear(); }
+
+private:
+    void Clear() {
+        phase_ = Phase::Idle;
+        weapon_ = 0;
+        side_ = -1;
+        touched_ = false;
+    }
+    Phase phase_ = Phase::Idle;
+    uintptr_t weapon_ = 0;
+    int side_ = -1;
+    weapon::Grip grip_ = weapon::Grip::Forward;
+    float distance_ = 0.0f;
+    bool touched_ = false;
+};
+
+// --- The rules while it is held ----------------------------------------------------------------
+// Why the hand of `side` must let it go now, or null. Hands are exclusive (the katana's and the
+// tanto's TantoMayBeTaken / KatanaMayBeTaken pattern): the katana or the tanto coming into its
+// hand drops it, as does Jin's death, riding, or the hand's grip going up.
+struct HandsNow {
+    bool gripHeld[2] = {};
+    int katanaHand = -1;  // the katana's hand while it is in a hand, else -1
+    int tantoHand = -1;   // the tanto's
+    bool dead = false;
+    bool riding = false;
+};
+inline const char* MustLetGo(const HandsNow& h, int side) {
+    if (side < 0 || side > 1) {
+        return "no hand";
+    }
+    if (h.dead) {
+        return "Jin is dead";
+    }
+    if (h.riding) {
+        return "riding";
+    }
+    if (h.katanaHand == side) {
+        return "the katana came into its hand";
+    }
+    if (h.tantoHand == side) {
+        return "the tanto came into its hand";
+    }
+    if (!h.gripHeld[side]) {
+        return "the grip let go";
+    }
+    return nullptr;
+}
+
+// Its blade for real hits and blocks (RealHit.h): the FIRST blade with no other blade in a
+// hand, the SECOND with the katana or the tanto in the other one (dual_wield.txt's tracks).
+enum class Role : uint8_t { First, Second };
+inline Role RoleOf(bool katanaHeld, bool tantoHeld) {
+    return katanaHeld || tantoHeld ? Role::Second : Role::First;
+}
+
+// --- Writing its place -------------------------------------------------------------------------
+// The game's +0x150 rows may carry a scale: its rows' lengths, kept at the take, so that what is
+// written is the hand's frame at its own scale.
+inline bool RowLengths(const float m[16], float out[3]) {
+    for (int r = 0; r < 3; ++r) {
+        const float l = std::sqrt(m[r * 4] * m[r * 4] + m[r * 4 + 1] * m[r * 4 + 1] + m[r * 4 + 2] * m[r * 4 + 2]);
+        if (!std::isfinite(l) || l < 0.5f || l > 2.0f) {
+            return false;
+        }
+        out[r] = l;
+    }
+    return true;
+}
+// Its rows made unit (Z kept, X and Y made square to it): a frame the weapon system's maths take.
+inline bool Unscaled(const float m[16], float out[16]) {
+    float z[3] = {m[8], m[9], m[10]}, x[3] = {m[0], m[1], m[2]};
+    const float zl = std::sqrt(z[0] * z[0] + z[1] * z[1] + z[2] * z[2]);
+    if (!std::isfinite(zl) || zl < 1e-4f) {
+        return false;
+    }
+    for (float& v : z) v /= zl;
+    const float along = x[0] * z[0] + x[1] * z[1] + x[2] * z[2];
+    for (int k = 0; k < 3; ++k) x[k] -= z[k] * along;
+    const float xl = std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+    if (!std::isfinite(xl) || xl < 1e-4f) {
+        return false;
+    }
+    for (float& v : x) v /= xl;
+    const float y[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};
+    for (int k = 0; k < 3; ++k) {
+        out[k] = x[k];
+        out[4 + k] = y[k];
+        out[8 + k] = z[k];
+        out[12 + k] = m[12 + k];
+    }
+    out[3] = out[7] = out[11] = 0.0f;
+    out[15] = 1.0f;
+    return std::isfinite(out[12]) && std::isfinite(out[13]) && std::isfinite(out[14]);
+}
+// The matrix to write at +0x150: the frame's rows at the kept lengths, its last column as the
+// game's (`was`).
+inline void Scaled(const float frame[16], const float lengths[3], const float was[16], float out[16]) {
+    for (int r = 0; r < 3; ++r) {
+        for (int k = 0; k < 3; ++k) {
+            out[r * 4 + k] = frame[r * 4 + k] * lengths[r];
+        }
+        out[r * 4 + 3] = was[r * 4 + 3];
+    }
+    for (int k = 0; k < 3; ++k) {
+        out[12 + k] = frame[12 + k];
+    }
+    out[15] = was[15];
+}
+
+// How the game's local quaternion (+0x110, x y z w) is read against its rows: +1 as
+// nativedraw::ToQuaternion has it, -1 its conjugate, 0 neither (then +0x110 is not written).
+inline int QuaternionWay(const float game[4], const float rows[16]) {
+    float q[4];
+    nativedraw::ToQuaternion(rows, q);
+    const float gl = std::sqrt(game[0] * game[0] + game[1] * game[1] + game[2] * game[2] + game[3] * game[3]);
+    const float ql = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if (!std::isfinite(gl) || !std::isfinite(ql) || gl < 0.5f || ql < 0.5f) {
+        return 0;
+    }
+    const float same = std::fabs((game[0] * q[0] + game[1] * q[1] + game[2] * q[2] + game[3] * q[3]) / (gl * ql));
+    const float conj = std::fabs((-game[0] * q[0] - game[1] * q[1] - game[2] * q[2] + game[3] * q[3]) / (gl * ql));
+    if (same > 0.999f && same >= conj) {
+        return 1;
+    }
+    if (conj > 0.999f) {
+        return -1;
+    }
+    return 0;
+}
+inline void QuaternionFor(int way, const float rows[16], float out[4]) {
+    nativedraw::ToQuaternion(rows, out);
+    const float l = std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3]);
+    for (int k = 0; k < 4; ++k) {
+        out[k] = l > 0.0f ? out[k] / l : (k == 3 ? 1.0f : 0.0f);
+    }
+    if (way < 0) {
+        out[0] = -out[0];
+        out[1] = -out[1];
+        out[2] = -out[2];
+    }
+}
+
+// The hand's pull: how long it takes from `distance` cm (the snap within ForcePull.h kNear,
+// else the katana's pull law at `speed` cm/s, as Tanto.h PullSeconds).
+inline float ComeSeconds(float distance, float speed) {
+    if (std::isfinite(distance) && distance <= weapon::kNear) {
+        return weapon::SnapSeconds(distance);
+    }
+    const float v = std::isfinite(speed) && speed >= 20.0f ? speed : 290.0f;
+    const float d = std::isfinite(distance) ? std::fmax(68.0f, std::fmin(170.0f, distance)) : 68.0f;
+    return d / v;
+}
+
+}  // namespace tsv::foreignweapon
