@@ -90,7 +90,7 @@ struct Config {
     float catchReach = 25.0f;  // cm
     float catchTime = 1.5f;    // s
     float leftRoll = -90.0f;   // degrees, about the handle (GripFrame's +Z)
-    float flipSpin = 4.0f;     // rad/s: a toss spun this hard is caught in the other grip
+    float flipSpin = 3.3f;     // rad/s: a toss spun this hard is caught in the other grip (owner bout 237: easier; plain tosses 0.5-3.0)
     bool pinch = true;         // a second blade pinched in the hand that holds the first
 };
 
