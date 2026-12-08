@@ -646,6 +646,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
     said("the pad manager", f.padManager, 0x1DDDB30);
     said("the input settings", f.settings, 0x1CF52B0);
     said("NxInput's holder", f.holder, 0x19AD000);
+    if (f.holder) exitguard::WatchHolder(base + f.holder);  // its teardown: the close
     said("SetInputMode", f.setMode, kSetMode.rva);
     said("the keyboard-active flag", f.keyboardActive, 0x149D218);
     said("ClearBtnkPressed (the probe)", f.clearPressed, kClearPressed.rva);

@@ -1693,6 +1693,7 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
         return;
     }
     drawtrace::OnPresent();
+    exitguard::NoteGameRan();
     ++g_presents;
     ++g_frame;
     if (g_cfg.statsEveryPresents > 0 &&
