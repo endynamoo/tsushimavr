@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "game/AutoTraverse.h"
 #include "game/HandInteract.h"
 
 // hand_interact.txt (HandInteract.h): the game's side. A log-only hook on the start of the
@@ -27,5 +28,16 @@ void Measure(const float root[16], const float grips[2][3], const bool valid[2])
 
 // The last scene, if Measure made one within maxAgeMs.
 bool LatestScene(Scene* out, uint64_t maxAgeMs);
+
+// auto_traverse.txt (AutoTraverse.h), from the input thread after reading it: the scene is built
+// for it too (with no hand_interact.txt), and each new prompt's facts are logged.
+void SetTraverse(const autotraverse::Config& c);
+// From the input thread: take `interact` by the game's SetState(interact, 2) at the next camera
+// update, if it is still the CURRENT one (auto_traverse.txt `setstate`). False when SetState's
+// bytes were not as expected at Install (then nothing is ever called).
+bool RequestSetState(uintptr_t interact);
+// From the input thread: `interact` is being taken (a prompt hidden by `hide` is shown again
+// first, so the game's own checks see it as it was).
+void NoteTaken(uintptr_t interact);
 
 }  // namespace tsv::handinteract

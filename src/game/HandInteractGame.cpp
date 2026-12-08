@@ -52,6 +52,19 @@ std::mutex g_sceneLock;
 Scene g_scene;          // g_sceneLock
 uint64_t g_sceneTick = 0;
 
+// auto_traverse.txt (AutoTraverse.h).
+namespace tr = autotraverse;
+std::mutex g_traverseLock;
+tr::Config g_traverse;  // g_traverseLock; on without the file
+bool g_dataOk = false;  // the SInteractData accessor's bytes as expected: the facts can be read
+using SetStateFn = void(__fastcall*)(uintptr_t interact, int state);
+using SetHiddenFn = void(__fastcall*)(uintptr_t interact, bool hidden);
+SetStateFn g_setState = nullptr;
+SetHiddenFn g_setHidden = nullptr;
+std::atomic<uintptr_t> g_setStateWant{0};
+std::atomic<uintptr_t> g_takenNote{0};
+bool g_hideBreaks = false;  // hiding took a prompt away once: not tried again
+
 // No C++ objects here: it must not need unwinding.
 bool Read(uintptr_t address, void* out, size_t size) {
     if (address < 0x10000) return false;
@@ -130,6 +143,25 @@ bool Matches(uintptr_t at, const sigs::Pattern& p) {
     return true;
 }
 
+// The game's own functions, on the game's thread. No C++ objects here: it must not need unwinding.
+bool CallSetState(uintptr_t object, int state) {
+    __try {
+        g_setState(object, state);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallSetHidden(uintptr_t object, bool hidden) {
+    __try {
+        g_setHidden(object, hidden);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 // --- Classes ------------------------------------------------------------------------------------
 
 // The object's class id from its vtable's slot 8 (`mov eax, id; ret`), -1 if not one.
@@ -186,10 +218,18 @@ struct Info {
     uintptr_t vtable = 0;
     int classId = -1;
     bool door = false;
+    bool crawlspace = false;  // a CCrawlspaceExit in its chain
+    bool container = false;   // a CItemContainer in its chain
     uintptr_t site = 0;     // a CPromptSite it points to
     uintptr_t parent = 0;
     char label[160] = {};   // the class chain, for the log
     bool said = false;
+    // auto_traverse.txt
+    bool wasCurrent = false;
+    uint64_t currentLogged = 0;  // ms, its last "a prompt" line
+    bool dumped = false;         // probe: its fields written once
+    bool hidden = false;         // `hide` hid its prompt
+    uint64_t hiddenAt = 0;
 };
 Info g_info[kSlots];  // by slot; only the camera update
 
@@ -203,10 +243,12 @@ void Learn(Info& info, uintptr_t object) {
     ClassName(info.classId, name, sizeof(name));
     size_t used = static_cast<size_t>(std::snprintf(info.label, sizeof(info.label), "%s", name));
     info.door = info.classId == kDoorClass || DoorName(name);
-    uintptr_t at = object;
+    info.crawlspace = info.classId == tr::game::kCrawlspaceExitClass;
+    info.container = info.classId == tr::game::kItemContainerClass;
+    uintptr_t walk = object;
     for (int depth = 0; depth < 3; ++depth) {
         uintptr_t parent = 0;
-        if (!ReadValue(at + kParent, &parent) || parent < 0x10000 || parent == at) break;
+        if (!ReadValue(walk + kParent, &parent) || parent < 0x10000 || parent == walk) break;
         if (depth == 0) info.parent = parent;
         const int id = ClassOf(parent);
         ClassName(id, name, sizeof(name));
@@ -215,7 +257,10 @@ void Learn(Info& info, uintptr_t object) {
                 std::snprintf(info.label + used, sizeof(info.label) - used, " < %s", name));
         }
         info.door = info.door || id == kDoorClass || DoorName(name);
-        at = parent;
+        info.crawlspace = info.crawlspace || id == tr::game::kCrawlspaceExitClass ||
+                          std::strstr(name, "Crawlspace") != nullptr;
+        info.container = info.container || id == tr::game::kItemContainerClass;
+        walk = parent;
     }
     // Pointers in the interact to a prompt site or a door.
     for (uintptr_t off = 0x40; off + 8 <= kSize; off += 8) {
@@ -225,6 +270,42 @@ void Learn(Info& info, uintptr_t object) {
         if (id == kPromptSiteClass && !info.site) info.site = p;
         if (id == kDoorClass) info.door = true;
     }
+}
+
+// What auto_traverse.txt needs of it, read each update (the script may set them after it turns on).
+tr::Facts ReadFacts(const Info& info) {
+    tr::Facts f;
+    f.crawlspace = info.crawlspace;
+    f.door = info.door;
+    f.container = info.container;
+    if (!g_dataOk) return f;
+    uint8_t navigation = 0;
+    int32_t icon = 0;
+    uint64_t text = 0;
+    if (ReadValue(info.object + tr::game::kNavigation, &navigation) && navigation <= 1) {
+        f.navigation = navigation;
+    }
+    if (ReadValue(info.object + tr::game::kActionIcon, &icon)) f.icon = icon;
+    if (ReadValue(info.object + tr::game::kDefaultText, &text)) f.text = text;
+    return f;
+}
+
+void LogDump(uintptr_t object, uintptr_t from, uintptr_t to) {
+    for (uintptr_t off = from; off < to; off += 0x20) {
+        uint8_t b[0x20] = {};
+        if (!Read(object + off, b, sizeof(b))) {
+            Log("%s:   +0x%03llX not readable", tr::kName, static_cast<unsigned long long>(off));
+            return;
+        }
+        char hex[0x20 * 3 + 1] = {};
+        for (int i = 0; i < 0x20; ++i) std::snprintf(hex + i * 3, 4, "%02X ", b[i]);
+        Log("%s:   +0x%03llX %s", tr::kName, static_cast<unsigned long long>(off), hex);
+    }
+}
+
+tr::Config CurrentTraverse() {
+    std::lock_guard guard(g_traverseLock);
+    return g_traverse;
 }
 
 // The places the hand may reach it at: its own, its prompt site's, its parent's (or, with none
@@ -281,6 +362,122 @@ void LogChanges(bool probe) {
     }
 }
 
+// Jin's level facing and velocity from his root between camera updates (auto_traverse.txt).
+void MoveOf(const float root[16], Scene* scene) {
+    static LARGE_INTEGER last{};
+    static float lastAt[2] = {};
+    static float velocity[2] = {};
+    static bool known = false;
+    LARGE_INTEGER qpc{}, qpf{};
+    QueryPerformanceCounter(&qpc);
+    QueryPerformanceFrequency(&qpf);
+    const double dt = last.QuadPart != 0 ? static_cast<double>(qpc.QuadPart - last.QuadPart) /
+                                               static_cast<double>(qpf.QuadPart)
+                                         : 0.0;
+    last = qpc;
+    const float at[2] = {root[12], root[13]};
+    const float forward = std::hypot(root[0], root[1]);
+    const bool finite = std::isfinite(at[0]) && std::isfinite(at[1]) && std::isfinite(forward);
+    if (!finite || forward < 0.1f) {
+        known = false;
+        return;
+    }
+    if (known && dt > 0.001 && dt < 0.25) {
+        const float step[2] = {static_cast<float>((at[0] - lastAt[0]) / dt),
+                               static_cast<float>((at[1] - lastAt[1]) / dt)};
+        if (std::hypot(step[0], step[1]) > 3000.0f) {  // a warp, not a walk
+            velocity[0] = velocity[1] = 0.0f;
+        } else {
+            const float k = static_cast<float>(std::fmin(1.0, dt / 0.1));  // ~0.1 s
+            velocity[0] += (step[0] - velocity[0]) * k;
+            velocity[1] += (step[1] - velocity[1]) * k;
+        }
+        scene->jinKnown = true;
+    } else {
+        velocity[0] = velocity[1] = 0.0f;
+    }
+    known = true;
+    lastAt[0] = at[0];
+    lastAt[1] = at[1];
+    scene->facing[0] = root[0] / forward;
+    scene->facing[1] = root[1] / forward;
+    scene->velocity[0] = velocity[0];
+    scene->velocity[1] = velocity[1];
+}
+
+// auto_traverse.txt, on the game's thread: a prompt's line when it turns CURRENT, the probe's
+// dump, `hide`, and a `setstate` asked for.
+void Traverse(const tr::Config& traverse, Info& info, uintptr_t object, int state,
+              const Target& t, int places, uint64_t now) {
+    const bool current = state == 1;
+    if (current && !info.wasCurrent && (info.currentLogged == 0 || now - info.currentLogged >= 5000)) {
+        info.currentLogged = now;
+        tr::Reason why = tr::Reason::None;
+        const tr::Kind kind = tr::Classify(traverse, t.facts, &why);
+        uintptr_t prompt = 0;
+        uint8_t hidden = 0;
+        ReadValue(object + tr::game::kPrompt, &prompt);
+        ReadValue(object + tr::game::kHidden, &hidden);
+        Log("%s: a prompt: interact %llX (%s): navigation %d, icon %d, text %llX, crawlspace %d, "
+            "door %d, container %d, hidden %d, ui prompt %llX; %s; %s: %s", tr::kName,
+            static_cast<unsigned long long>(object), info.label, t.facts.navigation, t.facts.icon,
+            static_cast<unsigned long long>(t.facts.text), t.facts.crawlspace ? 1 : 0,
+            t.facts.door ? 1 : 0, t.facts.container ? 1 : 0, hidden,
+            static_cast<unsigned long long>(prompt),
+            places > 0 ? "placed" : "NO place readable",
+            kind == tr::Kind::Traversal ? "A TRAVERSAL" : "not a traversal", tr::ReasonText(why));
+        if (traverse.probe && !info.dumped) {
+            info.dumped = true;
+            Log("%s: interact %llX's fields (its data +0x2D0, then +0x5C0):", tr::kName,
+                static_cast<unsigned long long>(object));
+            LogDump(object, tr::game::kData, tr::game::kData + 0xC0);
+            LogDump(object, tr::game::kPrompt, kSize);
+        }
+    }
+    info.wasCurrent = current;
+    // A take asked by SetState: only while it is still the CURRENT one.
+    if (g_setStateWant.load(std::memory_order_acquire) == object) {
+        g_setStateWant.store(0, std::memory_order_release);
+        if (current && g_setState) {
+            const bool ok = CallSetState(object, 2);
+            Log("%s: interact %llX taken by SetState(2)%s", tr::kName,
+                static_cast<unsigned long long>(object), ok ? "" : ": it FAILED (an exception)");
+        } else {
+            Log("%s: interact %llX not taken by SetState: %s", tr::kName,
+                static_cast<unsigned long long>(object),
+                g_setState ? "no longer the CURRENT one" : "SetState not as expected");
+        }
+    }
+    // `hide`: the prompt of a traversal hidden while it is CURRENT; shown again when it is taken,
+    // and for good if hiding took it off the prompt.
+    if (g_takenNote.load(std::memory_order_acquire) == object && info.hidden) {
+        g_takenNote.store(0, std::memory_order_release);
+        CallSetHidden(object, false);
+        info.hidden = false;
+    }
+    if (info.hidden && state != 1 && state < 2) {
+        if (now - info.hiddenAt <= 500) {
+            g_hideBreaks = true;
+            Log("%s: hiding interact %llX's prompt took it off the prompt (%s): shown again, and "
+                "no prompt is hidden again", tr::kName, static_cast<unsigned long long>(object),
+                StateName(state));
+        }
+        CallSetHidden(object, false);
+        info.hidden = false;
+    }
+    if (traverse.on && traverse.hide && !traverse.probe && !g_hideBreaks && g_setHidden &&
+        current && !info.hidden && tr::Classify(traverse, t.facts, nullptr) == tr::Kind::Traversal) {
+        uint8_t already = 0;
+        if (ReadValue(object + tr::game::kHidden, &already) && already == 0 &&
+            CallSetHidden(object, true)) {
+            info.hidden = true;
+            info.hiddenAt = now;
+            Log("%s: interact %llX's prompt hidden (a traversal)", tr::kName,
+                static_cast<unsigned long long>(object));
+        }
+    }
+}
+
 }  // namespace
 
 void Install(uintptr_t base) {
@@ -321,6 +518,22 @@ void Install(uintptr_t base) {
     if (at && field) {
         g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + at), &OnNotify);
     }
+    // auto_traverse.txt: the SInteractData's place, SetState and the prompt's IS_HIDDEN setter,
+    // each by its bytes at its place (nothing is read or called that is not as expected).
+    sigs::Pattern q;
+    g_dataOk = sigs::Parse(tr::game::kDataAccessorPattern, q) &&
+               Matches(base + tr::game::kDataAccessorRva, q);
+    if (sigs::Parse(tr::game::kSetStatePattern, q) && Matches(base + kSetStateRva, q)) {
+        g_setState = reinterpret_cast<SetStateFn>(base + kSetStateRva);
+    }
+    if (sigs::Parse(tr::game::kSetHiddenPattern, q) && Matches(base + tr::game::kSetHiddenRva, q)) {
+        g_setHidden = reinterpret_cast<SetHiddenFn>(base + tr::game::kSetHiddenRva);
+    }
+    Log("%s: the interact's data %s (+0x%X), SetState %s (+0x%X), the prompt's hide %s (+0x%X)",
+        tr::kName, g_dataOk ? "as expected" : "NOT as expected: no navigation flag read",
+        tr::game::kDataAccessorRva, g_setState ? "as expected" : "NOT as expected: no setstate",
+        kSetStateRva, g_setHidden ? "as expected" : "NOT as expected: no hide",
+        tr::game::kSetHiddenRva);
     g_hooked.store(static_cast<bool>(g_hook), std::memory_order_release);
     Log("%s: the interact notifier %s (+0x%X%s), its state read %s; the hook %s; class names %s",
         kName, at ? "found" : "NOT found", at ? at : kNotifierRva, byPattern ? ", by its pattern" : "",
@@ -346,10 +559,13 @@ void SetConfig(const Config& c) {
 void Measure(const float root[16], const float grips[2][3], const bool valid[2]) {
     if (!Hooked()) return;
     const Config config = CurrentConfig();
-    LogChanges(config.on && config.probe);
+    const tr::Config traverse = CurrentTraverse();
+    LogChanges((config.on && config.probe) || (traverse.on && traverse.probe));
+    const bool wanted = config.on || traverse.on;
     const uint64_t now = GetTickCount64();
     Scene scene;
     scene.known = true;
+    MoveOf(root, &scene);
     float hands[2][3] = {};
     bool handKnown[2] = {false, false};
     for (int side = 0; side < 2; ++side) {
@@ -394,20 +610,39 @@ void Measure(const float root[16], const float grips[2][3], const bool valid[2])
             s.object.compare_exchange_strong(expected, 0, std::memory_order_acq_rel);
             continue;
         }
-        if (!config.on) continue;
+        if (!wanted) continue;
         float points[kMostPoints][3];
         const char* what[kMostPoints] = {};
         const int n = Points(info, points, what);
-        if (n == 0) continue;
         Target t;
         t.id = object;
         t.state = state;
         t.door = info.door;
-        t.jin = Nearest(jin, points, n);
-        for (int side = 0; side < 2; ++side) {
-            t.hand[side] = handKnown[side] ? Nearest(hands[side], points, n) : -1.0f;
+        t.facts = ReadFacts(info);
+        if (n > 0) {
+            t.jin = Nearest(jin, points, n);
+            for (int side = 0; side < 2; ++side) {
+                t.hand[side] = handKnown[side] ? Nearest(hands[side], points, n) : -1.0f;
+            }
+            // The way to it: to its nearest point.
+            int best = 0;
+            for (int k = 1; k < n; ++k) {
+                if (Apart(jin, points[k]) < Apart(jin, points[best])) best = k;
+            }
+            const float d[2] = {points[best][0] - jin[0], points[best][1] - jin[1]};
+            const float level = std::hypot(d[0], d[1]);
+            if (level > 1.0f) {
+                t.toward[0] = d[0] / level;
+                t.toward[1] = d[1] / level;
+            }
+            if (!(t.jin >= 0.0f)) t.jin = -1.0f;
         }
-        if (!(t.jin >= 0.0f) || t.jin > kNear) continue;
+        if (t.jin > kNear) continue;
+        if (traverse.on) Traverse(traverse, info, object, state, t, n, now);
+        if (!config.on) {
+            seen[count++] = Seen{i, t};
+            continue;
+        }
         if (config.probe && !info.said) {
             info.said = true;
             char where[200] = {};
@@ -422,14 +657,19 @@ void Measure(const float root[16], const float grips[2][3], const bool valid[2])
             ReadValue(object + kUser, &user);
             Log("%s: interact %llX (%s) %s, %.0f cm from Jin%s; places: %s; user %llX", kName,
                 static_cast<unsigned long long>(object), info.label, StateName(state), t.jin,
-                info.door ? ", A DOOR" : "", where, static_cast<unsigned long long>(user));
+                info.door ? ", A DOOR" : "", n > 0 ? where : "NONE readable",
+                static_cast<unsigned long long>(user));
         }
         seen[count++] = Seen{i, t};
     }
-    // The nearest kMostTargets to Jin.
+    // The nearest kMostTargets to Jin, the ones with no place last.
+    const auto before = [](const Target& a, const Target& b) {
+        if ((a.jin >= 0.0f) != (b.jin >= 0.0f)) return a.jin >= 0.0f;
+        return a.jin < b.jin;
+    };
     for (int a = 0; a < count; ++a) {
         for (int b = a + 1; b < count; ++b) {
-            if (seen[b].target.jin < seen[a].target.jin) {
+            if (before(seen[b].target, seen[a].target)) {
                 const Seen keep = seen[a];
                 seen[a] = seen[b];
                 seen[b] = keep;
@@ -445,8 +685,8 @@ void Measure(const float root[16], const float grips[2][3], const bool valid[2])
     }
     // Once a second while one is within 3 m: the list.
     static uint64_t lastList = 0;
-    if (config.on && config.probe && scene.count > 0 && scene.t[0].jin <= 300.0f &&
-        now - lastList >= 1000) {
+    if (config.on && config.probe && scene.count > 0 && scene.t[0].jin >= 0.0f &&
+        scene.t[0].jin <= 300.0f && now - lastList >= 1000) {
         lastList = now;
         char list[600] = {};
         size_t used = 0;
@@ -467,6 +707,21 @@ bool LatestScene(Scene* out, uint64_t maxAgeMs) {
     if (g_sceneTick == 0 || GetTickCount64() - g_sceneTick > maxAgeMs) return false;
     *out = g_scene;
     return true;
+}
+
+void SetTraverse(const tr::Config& c) {
+    std::lock_guard guard(g_traverseLock);
+    g_traverse = c;
+}
+
+bool RequestSetState(uintptr_t interact) {
+    if (!g_setState) return false;
+    g_setStateWant.store(interact, std::memory_order_release);
+    return true;
+}
+
+void NoteTaken(uintptr_t interact) {
+    g_takenNote.store(interact, std::memory_order_release);
 }
 
 }  // namespace tsv::handinteract

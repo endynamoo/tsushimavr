@@ -11,6 +11,16 @@ record-only hook on the game's interact notifier `+0x6AE4A0`), `HeadTracking.cpp
 an older build (the dispatcher `+0x7E05F0`, the name array `+0x17A7C78`); the research note has
 the current ones.
 
+**Walk-through traversals (`feat/auto-traverse`, not tried in the headset):** the owner, bout
+232: squeeze-throughs should go by walking into them, with no prompt. `auto_traverse.txt` (on
+without it; `off`, `probe` logs only, `setstate`, `hide`): when the game's CURRENT interact is
+a traversal (its SInteractData's IS_NAVIGATION, CInteract `+0x2E4`; or a CCrawlspaceExit in
+its chain; never a door's or a container's) and Jin walks into it for 0.2 s, Y is tapped once
+per approach. Every prompt's facts are logged (`auto traverse: a prompt:`). Code:
+`src/game/AutoTraverse.h` (`auto_traverse_selftest`), `HandInteractGame.cpp`,
+`HeadTracking.cpp` `PlayTraverse`. Research:
+`build/housekeeping/captures/AUTO-TRAVERSE-RESEARCH-2026-12-08.md`.
+
 2026-12-02. Alpha item, not started (ALPHA-CRITERIA.md). The goal: the hand does what the
 game's prompt asks (pick up, loot, open, pray), instead of a button. Static reading and
 read-only string and xref searches of the exe only. Nothing here was run. Marks:
