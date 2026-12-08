@@ -33,4 +33,7 @@ void OnDamage(uintptr_t target, uintptr_t hit);
 // MakeHit). Kept a moment, so that OnDamage knows what the hit should do (`hits`).
 void NoteSent(uintptr_t target, float amount);
 
+// Any thread: whether `target` is a swapped enemy now (his own `hits` make him tougher).
+bool Swapped(uintptr_t target);
+
 }  // namespace tsv::legends

@@ -905,6 +905,12 @@ void OnDamage(uintptr_t target, uintptr_t hit) {
     g_swapped.store(g_book.count(), std::memory_order_relaxed);
 }
 
+bool Swapped(uintptr_t target) {
+    if (g_swapped.load(std::memory_order_relaxed) == 0 || !target) return false;
+    std::lock_guard lock(g_lock);
+    return g_book.Find(target) != nullptr;
+}
+
 void NoteSent(uintptr_t target, float amount) {
     if (g_swapped.load(std::memory_order_relaxed) == 0 || !target) return;
     std::lock_guard lock(g_lock);

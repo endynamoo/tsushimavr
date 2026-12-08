@@ -30,6 +30,24 @@ inline constexpr unsigned long long kAfterGuardMs = 700;
 // always hits".
 inline constexpr unsigned long long kNoHitAfterGuardMs = 250;
 
+// A shorter blade's thresholds (bout 237, the tanto): a tip 26 cm from the guard sweeps and
+// moves about a third of a katana's for the same arm, so katana-sized gates refused its cuts as
+// flicks (44 cm swept with 29 by the hand, 71 needed) and every counter after a guard
+// (kGuardedTouch 1,000 cm/s; its stabs met at 528 to 846). The sweep a cut needs and the speed
+// of a clearly meant one after a guard are scaled by the blade's length from kFullBlade down,
+// never below kLeastBladeScale. A katana (about 75 cm) and anything longer than kFullBlade
+// keep the full gates.
+inline constexpr float kFullBlade = 60.0f;  // cm, hilt to tip
+inline constexpr float kLeastBladeScale = 0.5f;
+inline float BladeScale(float length) {
+    if (!std::isfinite(length) || !(length > 0.0f)) return 1.0f;
+    const float s = length / kFullBlade;
+    return s >= 1.0f ? 1.0f : (s < kLeastBladeScale ? kLeastBladeScale : s);
+}
+inline float GuardedTouch(float scale) {
+    return kGuardedTouch * (std::isfinite(scale) && scale > 0.0f && scale < 1.0f ? scale : 1.0f);
+}
+
 // Whom that guard was for, as far as the mod knows (GuardFoes below).
 enum class GuardFor : uint8_t {
     Unknown,  // the player's own LB or B, or LB for an arrow: it could be anyone
@@ -41,7 +59,7 @@ enum class GuardFor : uint8_t {
 // since LB or B went down, or a big number. `counter`: in the game's own slow motion.
 // `guardFor`: whom that guard was for.
 inline bool Meant(float speed, bool thrust, unsigned long long sinceGuard, bool counter,
-                  GuardFor guardFor = GuardFor::Unknown) {
+                  GuardFor guardFor = GuardFor::Unknown, float scale = 1.0f) {
     if (!std::isfinite(speed)) {
         return false;
     }
@@ -54,7 +72,7 @@ inline bool Meant(float speed, bool thrust, unsigned long long sinceGuard, bool 
         return false;
     }
     if (!counter && sinceGuard < kAfterGuardMs) {
-        return speed >= kGuardedTouch;
+        return speed >= GuardedTouch(scale);
     }
     if (thrust) {
         return speed >= kTouch;
@@ -237,29 +255,34 @@ private:
 // kPhysicalNoHitMs, a clearly meant cut (kGuardedTouch) at the one it was against is a hit.
 // Bout 160, 19:55:02: a block by the blade at .089, then the counter-cut met him at .29 to .44
 // (1,029 and 1,066 cm/s) and all 7 images were refused "Jin guarded just now, against him".
-// A parry (the mod's LB for a soft or perfect parry) keeps the whole kGuardingMs.
+// A parry (the mod's LB for a soft or perfect parry) kept the whole kGuardingMs until bout 237,
+// where 28 lines "Jin guarded just now, against him" refused the player's ripostes; now no hit
+// in its first kParryNoHitMs (the parry's own motion, as kNoHitAfterGuardMs after LB), then a
+// clearly meant one lands as after a guard with the blade.
 inline constexpr unsigned long long kPhysicalNoHitMs = 150;
+inline constexpr unsigned long long kParryNoHitMs = 300;
 
 // Whether Jin's guard keeps this blade off him now (This or Unknown; Another is judged by
 // MayHitWhileGuarding's Meant). `speed`: where the blade meets him, cm/s.
-inline bool GuardKeepsOff(const Guarding& guarding, float speed) {
+// `scale`: BladeScale of the blade that meets him.
+inline bool GuardKeepsOff(const Guarding& guarding, float speed, float scale = 1.0f) {
     if (!guarding.on() || guarding.guardFor == GuardFor::Another) {
         return false;
     }
-    if (guarding.why == GuardingWhy::Parry) {
-        return true;
-    }
-    return guarding.since < kPhysicalNoHitMs || !(speed >= kGuardedTouch);
+    const unsigned long long none =
+        guarding.why == GuardingWhy::Parry ? kParryNoHitMs : kPhysicalNoHitMs;
+    return guarding.since < none || !(speed >= GuardedTouch(scale));
 }
 
-inline bool MayHitWhileGuarding(float speed, bool thrust, const Guarding& guarding) {
+inline bool MayHitWhileGuarding(float speed, bool thrust, const Guarding& guarding,
+                                float scale = 1.0f) {
     if (!guarding.on()) {
         return true;
     }
     if (guarding.guardFor != GuardFor::Another) {
-        return !GuardKeepsOff(guarding, speed);
+        return !GuardKeepsOff(guarding, speed, scale);
     }
-    return Meant(speed, thrust, guarding.since, false, GuardFor::Another);
+    return Meant(speed, thrust, guarding.since, false, GuardFor::Another, scale);
 }
 
 // The tip moves at most 45 degrees from where the blade points, or from the way back: a
@@ -355,8 +378,10 @@ public:
     // In an image along the blade only a thrust may land, as before: pulling it back out, or
     // the end of a cut that runs along the blade, is not one. In an image to the side a cut
     // may, and so may a thrust whose tip is in him: once it is in, the hand wobbles.
-    Judged Judge(float deep, float run = 0.0f) const {
+    // `scale`: BladeScale of this blade (a shorter one needs a shorter sweep for a cut).
+    Judged Judge(float deep, float run = 0.0f, float scale = 1.0f) const {
         Judged judged;
+        const float sc = std::isfinite(scale) && scale > 0.0f && scale < 1.0f ? scale : 1.0f;
         const bool thrusts =
             travel_ >= kThrust && std::fmax(hand_, thrustHand_) >= kThrustHand;
         if (thrust_) {
@@ -364,7 +389,7 @@ public:
                 judged.stroke = Stroke::Thrust;
                 judged.reach = !(deep >= kDeep);
             }
-        } else if (swept_ >= CutNeeded(run) && hand_ >= kHand) {
+        } else if (swept_ >= CutNeeded(run) * sc && hand_ >= kHand) {
             judged.stroke = Stroke::Cut;
         } else if (thrusts && deep >= kDeep) {
             judged.stroke = Stroke::Thrust;
@@ -373,8 +398,8 @@ public:
         judged.lateStroke = judged.stroke == Stroke::Thrust && !(hand_ >= kThrustHand);
         return judged;
     }
-    bool MayHit(float deep, float run = 0.0f) const {
-        return Judge(deep, run).stroke != Stroke::None;
+    bool MayHit(float deep, float run = 0.0f, float scale = 1.0f) const {
+        return Judge(deep, run, scale).stroke != Stroke::None;
     }
 
     // The blade's points in Jin's space (cm). The two images of a stereo pair can have the

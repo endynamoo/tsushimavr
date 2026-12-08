@@ -417,6 +417,15 @@ inline float ByHits(float amount, float sent, float share, float health, float h
     return -plain / hits;
 }
 
+// The story battle's own toughness (MoreEnemies.h kHordeTough, x1/3 of Jin's hits) is not for a
+// swapped Oni: his `hits` already make him tougher. Bout 237 (2026-12-08, the intro's big
+// battle): both were applied, so a firm katana cut of 33 was sent as 11 and landed 4.4 on an
+// OniBrute's 200 health (about 45 cuts), and a tanto stab 1 to 3. What Jin's hit is divided by:
+// `horde` on a story battle's plain enemy, else 1.
+inline float StoryBattleDivisor(bool bigBattle, bool swapped, float horde) {
+    return bigBattle && !swapped && std::isfinite(horde) && horde > 1.0f ? horde : 1.0f;
+}
+
 // How many hits of `plain` (the mod's amount, above 0) take `health` with `hits`: each does
 // plain / hits, and the one whose plain amount is at least the health left kills (ByHits).
 inline int HitsToKill(float health, float plain, float hits) {

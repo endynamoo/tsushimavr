@@ -412,7 +412,23 @@ void TestPhase2() {
 
 }  // namespace
 
+void TestStoryBattle() {
+    // Bout 237: a swapped Oni in the intro's big battle took the battle's 1/3 and his hits'
+    // 1/2.5 both. Only one of them now: his own.
+    Check("story battle: a plain Mongol takes 1/3", StoryBattleDivisor(true, false, 3.0f) == 3.0f);
+    Check("story battle: a swapped Oni does not", StoryBattleDivisor(true, true, 3.0f) == 1.0f);
+    Check("story battle: not a big battle", StoryBattleDivisor(false, false, 3.0f) == 1.0f);
+    Check("story battle: nonsense is 1", StoryBattleDivisor(true, false, NAN) == 1.0f &&
+                                             StoryBattleDivisor(true, false, 0.5f) == 1.0f);
+    // A firm katana cut of 33 on the 200-health OniBrute with hits 2.5: 13.2 a hit, not 4.4.
+    const float landed = -ByHits(-11.0f, 33.0f / StoryBattleDivisor(true, true, 3.0f), kOniShare,
+                                 115.6f, 2.5f);
+    Check("story battle: the brute takes 13.2 of a 33 cut", std::fabs(landed - 13.2f) < 0.01f);
+    Check("story battle: about 15 such cuts for 200", HitsToKill(200.0f, 33.0f, 2.5f) <= 16);
+}
+
 int main() {
+    TestStoryBattle();
     TestPhase2();
     TestFile();
     TestNames();

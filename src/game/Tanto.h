@@ -61,6 +61,8 @@ inline constexpr float kNeckAbove = 150.0f;  // cm over an enemy's feet (Damage.
 //   reach <cm>    how far from its handle the right hand takes it (4 to 40; 12)
 //   neck <cm>     how near its tip must be to an unaware enemy's neck (5 to 60; 20)
 //   damage <x>    its real hits' damage, of the katana's (0 to 2; 0.5). 0: no hits at all
+//   stab <x>      a thrust's damage instead, of the katana's (0 to 2; 1.0): a stab is what a
+//                 tanto is for (bout 237: stabs did 1 to 3 of an Oni brute's 200 health)
 //   crouch <cm>   how far the player's head is down for "crouched" (5 to 80; 20)
 //   grip <cm>     moves the hand along its handle, toward the guard (-20 to 20; 2.5; below 0
 //                 toward the pommel). Bout 156 (the owner): "a little closer up against the
@@ -89,6 +91,7 @@ enum class Button { Y, X, RightTrigger };
 inline constexpr float kReachDefault = 12.0f;
 inline constexpr float kNeckDefault = 20.0f;
 inline constexpr float kDamageDefault = 0.5f;
+inline constexpr float kStabDefault = 1.0f;  // a thrust: a katana cut's share (bout 237)
 inline constexpr float kCrouchDefault = 20.0f;
 inline constexpr float kGripDefault = 2.5f;    // cm toward the guard (bout 156)
 inline constexpr float kWeightDefault = 0.35f;  // of the katana's: a short, light blade
@@ -101,6 +104,7 @@ struct Config {
     float reach = kReachDefault;
     float neck = kNeckDefault;
     float damage = kDamageDefault;
+    float stab = kStabDefault;
     float crouch = kCrouchDefault;
     float grip = kGripDefault;
     float weight = kWeightDefault;
@@ -155,6 +159,8 @@ inline Config Parse(bool exists, const std::string& text) {
             number(i + 1, 5.0f, 60.0f, &c.neck);
         } else if (w == "damage") {
             number(i + 1, 0.0f, 2.0f, &c.damage);
+        } else if (w == "stab") {
+            number(i + 1, 0.0f, 2.0f, &c.stab);
         } else if (w == "crouch") {
             number(i + 1, 5.0f, 80.0f, &c.crouch);
         } else if (w == "grip") {
@@ -923,6 +929,12 @@ inline float HitAmount(float amount, float scale) {
         return 0.0f;
     }
     return amount * std::fmin(scale, 2.0f);
+}
+// A thrust does `stab` of the katana's hit, a cut `damage` (tanto.txt). Bout 237: every stab
+// was halved like a cut, then a third for the story battle and 1/2.5 for an Oni, so a solid
+// stab took 1 to 3 of a brute's 200 health.
+inline float HitAmount(float amount, float damage, float stab, bool thrust) {
+    return HitAmount(amount, thrust ? stab : damage);
 }
 inline bool AllowsGameMove(bool tantoInHand) { return !tantoInHand; }
 
