@@ -50,8 +50,14 @@ void TestParse() {
     Check("parse: no file is off", !off.on);
     const Config d = Parse(true, "");
     Check("parse: an empty file is on", d.on);
-    Check("parse: the sheathe gesture by default", d.trigger == Trigger::Gesture);
-    Check("parse: default drift 10 cm", Near(d.drift, 10.0f, 1e-6f));
+    // Bout 234: the game's clean (SET_BLOOD_LEVEL 0) by default, no game move; drift 14 cm.
+    Check("parse: the game's clean by default", d.trigger == Trigger::Clean &&
+                                                     Cleans(d.trigger) && !Moves(d.trigger));
+    Check("parse: clean", Parse(true, "gesture clean").trigger == Trigger::Clean);
+    Check("parse: every trigger but none cleans, only gesture and stow move",
+          Cleans(Trigger::Gesture) && Cleans(Trigger::Stow) && !Cleans(Trigger::None) &&
+              Moves(Trigger::Gesture) && Moves(Trigger::Stow) && !Moves(Trigger::None));
+    Check("parse: default drift 14 cm", Near(d.drift, 14.0f, 1e-6f));
     Check("parse: default done at 70%", Near(d.done, 0.7f, 1e-6f));
     Check("parse: default rate", Near(d.rate, 0.6f, 1e-6f));
     Check("parse: rate", Near(Parse(true, "rate 0.3").rate, 0.3f, 1e-6f));
@@ -83,7 +89,7 @@ void TestParse() {
     Check("parse: gesture", Parse(true, "stow gesture").trigger == Trigger::Gesture);
     const Config junk = Parse(true, "right abc left nan follow 50 drift x done");
     Check("parse: junk keeps the defaults", Near(junk.right, 0.85f, 1e-6f) && junk.left == 0.0f &&
-                                                Near(junk.drift, 10.0f, 1e-6f) &&
+                                                Near(junk.drift, 14.0f, 1e-6f) &&
                                                 Near(junk.done, 0.7f, 1e-6f));
     Check("parse: follow has a floor", junk.followMs == 200);
     Check("parse: low drift has a floor", Near(Parse(true, "drift 1").drift, 4.0f, 1e-6f));
@@ -189,7 +195,8 @@ void TestProject() {
 void TestTake() {
     const Config c = On();
     Check("names", std::string(StateName(State::Latched)) == "latched" &&
-                       std::string(TriggerName(Trigger::None)) == "none");
+                       std::string(TriggerName(Trigger::None)).rfind("none", 0) == 0 &&
+                       std::strstr(TriggerName(Trigger::Clean), "SET_BLOOD_LEVEL") != nullptr);
     {
         Wiper w;
         Open(w, c);
@@ -494,6 +501,7 @@ void TestComplete() {
 
 void TestShares() {
     Config c = On();
+    c.trigger = Trigger::Gesture;  // a game move follows (the default clean has none)
     c.right = 0.5f;
     c.left = 0.2f;
     Wiper w;
@@ -507,6 +515,10 @@ void TestShares() {
     Config none = c;
     none.trigger = Trigger::None;
     Check("shares: none keeps the arms", w.rightShare(none) == 0.0f && w.leftShare(none) == 0.0f);
+    Config clean = c;
+    clean.trigger = Trigger::Clean;
+    Check("shares: the clean keeps the arms", w.rightShare(clean) == 0.0f &&
+                                                  w.leftShare(clean) == 0.0f);
     Check("shares: arm control", Near(ArmControl(1.0f, 0.25f), 0.75f, 1e-6f) &&
                                      ArmControl(0.5f, 2.0f) == 0.0f &&
                                      Near(ArmControl(2.0f, NAN), 1.0f, 1e-6f));
@@ -518,6 +530,69 @@ void TestShares() {
     gap.dt = 2.0f;
     g.Update(gap, c);
     Check("shares: a gap snaps the hand on", g.weight() == 1.0f);
+}
+
+// Bout 234: a strip of the katana's real blood every kStripStep cm the hand slides.
+void TestStrips() {
+    const Config c = On();
+    Check("strips: strength by speed", Near(StripStrength(kFastSpeed * 2.0f), 1.0f, 1e-6f) &&
+                                           Near(StripStrength(kFastSpeed * 0.5f), 0.5f, 1e-6f) &&
+                                           Near(StripStrength(1.0f), kSlowShare, 1e-6f) &&
+                                           Near(StripStrength(NAN), kSlowShare, 1e-6f));
+    Wiper w;
+    Open(w, c);
+    Check("strips: none at the take", w.Update(At(0.0f, 3.0f, 20.0f), c) == Event::Took &&
+                                          std::isnan(w.stripZ()) && w.strips() == 0);
+    // Slide 20 -> 50 cm in 0.5 s (60 cm/s): a strip every 3 cm, each where the hand is.
+    int count = 0;
+    float first = NAN, lastZ = NAN, strength = 0.0f;
+    bool apart = true;
+    const int steps = static_cast<int>(0.5f / kDt);
+    for (int i = 1; i <= steps; ++i) {
+        const float z = 20.0f + 30.0f * static_cast<float>(i) / static_cast<float>(steps);
+        w.Update(At(0.0f, 3.0f, z), c);
+        if (std::isfinite(w.stripZ())) {
+            if (std::isfinite(lastZ)) apart = apart && w.stripZ() - lastZ >= kStripStep - 1e-4f;
+            if (!std::isfinite(first)) first = w.stripZ();
+            lastZ = w.stripZ();
+            strength = w.stripStrength();
+            apart = apart && Near(w.stripZ(), z, 1e-4f);
+            ++count;
+        }
+    }
+    Check("strips: about one every 3 cm along the slide", count >= 8 && count <= 10 &&
+                                                              w.strips() == count);
+    Check("strips: at the hand, 3 cm or more apart", apart && first >= 20.0f + kStripStep - 1e-3f &&
+                                                         lastZ <= 50.0f + 1e-3f);
+    Check("strips: a 60 cm/s slide, about half strength", strength > 0.3f && strength < 0.6f);
+    // Back toward the guard: strips too (the hand wipes both ways).
+    const int before = w.strips();
+    Slide(w, c, 50.0f, 35.0f, 0.2f);
+    Check("strips: back down the blade too", w.strips() >= before + 4);
+    // Holding still: none.
+    const int still = w.strips();
+    Slide(w, c, 35.0f, 35.0f, 0.5f);
+    Check("strips: none while still", w.strips() == still && std::isnan(w.stripZ()));
+    // Let go: none, and the count starts again at the next take.
+    w.Update(At(0.0f, 3.0f, 35.0f, false), c);
+    Check("strips: none once let go", w.strips() == 0 && std::isnan(w.stripZ()) && !w.holds());
+    // Not allowed (a game move): none.
+    Wiper n;
+    Open(n, c);
+    n.Update(At(0.0f, 3.0f, 20.0f), c);
+    n.Update(At(0.0f, 3.0f, 40.0f, true, false), c);
+    Check("strips: none when not allowed", std::isnan(n.stripZ()) && n.strips() == 0);
+    // A finished wipe: DONE asks for the clean, the strips stop.
+    Wiper d;
+    Open(d, c);
+    d.Update(At(0.0f, 3.0f, 20.0f), c);
+    Event e = Event::None;
+    for (int k = 0; k < 20 && e != Event::Finished; ++k) e = Stroke(d, c, 0.2f);
+    Check("strips: the wipe finishes (then the clean)", e == Event::Finished &&
+                                                           d.state() == State::Done);
+    const int done = d.strips();
+    Slide(d, c, 60.0f, 30.0f, 0.3f);
+    Check("strips: none once done", d.strips() == done);
 }
 
 }  // namespace
@@ -532,6 +607,7 @@ int main() {
     TestRemoved();
     TestComplete();
     TestShares();
+    TestStrips();
     std::printf("blade_wipe_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

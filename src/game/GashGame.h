@@ -20,5 +20,13 @@ void Install(uintptr_t base);
 void SetFile(bool exists, const std::string& text);
 // The camera update only (the game's thread, where every hit is made). The spots placed (0: none).
 int NoteHit(const dismember::Blow& blow);
+// blade_wipe.txt (BladeWipe.h): from the pose (any thread). A strip of the wipe at `z` cm along
+// the sword at `strength` (0 to 1): a spot of the game's of a negative amount there (Gash.h
+// WipeStrip). And the clean, after the strips before it: the game's SET_BLOOD_LEVEL 0.
+void QueueWipe(float z, float strength);
+void QueueClean();
+// The camera update only: sends what the wipe queued (a few strips at a time), with a line for
+// each run of strips and one for the clean (the katana's level before and after).
+void Step();
 
 }  // namespace tsv::gash

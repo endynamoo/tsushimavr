@@ -14,12 +14,17 @@
 //
 // The blood goes GRADUALLY (the owner): each stroke, from back near the guard to
 // Config::done of the blade's length, takes some of it, more the faster it is (Removed:
-// Config::rate for a fast one). No blood level of the katana is known in the game, so the
-// blood left is the mod's own (blood()), and when it reaches 0 the wipe is DONE and the
-// game's all-or-nothing clean is asked for (Config::trigger: the sheathe gesture, whose
-// put-away starts with the blood flick after a fight; the mod draws the sword again). Jin's
-// arms (the sword arm by Config::right, the left by left; never his legs) then follow the
-// game's move for Config::followMs, and glide back in kHandBack.
+// Config::rate for a fast one), and when the mod's count of it (blood()) reaches 0 the wipe is
+// DONE. Bout 234 (2026-12-08, the owner: "the gesture works, but it doesn't clean the blade"):
+// the katana's real blood is now taken where the hand passes. Every kStripStep cm the hand
+// slides, a strip (stripZ(), stripStrength(): faster takes more) goes to the game as a spot of
+// a negative amount there (Gash.h WipeStrip, the way the game's own drying and mud take blood
+// off), and DONE asks for the game's own clean, SET_BLOOD_LEVEL 0 on the katana's model
+// (Trigger::Clean, the default; GashGame.h QueueClean). The older triggers (the sheathe gesture,
+// whose put-away starts with the blood flick: the mod draws the sword again; a tap of D-pad
+// right) ask for the clean too, and Jin's arms (the sword arm by Config::right, the left by
+// left; never his legs) then follow the game's move for Config::followMs, and glide back in
+// kHandBack.
 //
 // The sword's own space (joint 637): +Z goes from the hilt to the tip, its 0 is not the guard
 // (HiltAnchor.h). The blade runs from Z 9 (the guard) to 85.6 (the tip: SwordBody.h).
@@ -61,20 +66,29 @@ inline constexpr float kStrokeTickHigh = 0.45f;  // and for a whole stroke's wor
 inline constexpr float kStrokeTickTime = 0.04f;  // s
 inline constexpr float kFastSpeed = 120.0f;      // cm/s along the blade: a stroke takes `rate`
 inline constexpr float kSlowShare = 0.2f;        // and a slow one at least this share of it
+inline constexpr float kStripStep = 3.0f;        // cm the hand slides between the wipe's strips
 
 // How the game's clean is asked for, when the wipe is done.
 enum class Trigger {
-    None,     // nothing: the latch and the slide only (for testing the hand)
+    None,     // no clean at the end: the latch, the slide and its strips only
+    Clean,    // the game's SET_BLOOD_LEVEL 0 on the katana (bout 234), no game move: the default
     Stow,     // a tap of D-pad right (the first build: on the Xbox pad that only opens the
               // gesture menu, so the game never put the sword away in bout 162)
     Gesture,  // the sheathe gesture: D-pad right held, the right stick pushed right (the
               // game's sheathe on the Xbox pad; after a fight its put-away starts with the flick)
+              // and the clean
 };
+
+// Whether DONE asks for the game's clean (all but None), and whether a game move follows.
+inline bool Cleans(Trigger t) { return t != Trigger::None; }
+inline bool Moves(Trigger t) { return t == Trigger::Gesture || t == Trigger::Stow; }
 
 struct Config {
     bool on = false;
-    Trigger trigger = Trigger::Gesture;
-    float drift = 10.0f;       // cm the palm may drift off the blade before it lets go
+    Trigger trigger = Trigger::Clean;  // the sheathe gesture until bout 234
+    // Bout 234: every take let go at 10.3 to 10.9 cm off ("the hand drifted off the blade")
+    // before a stroke ended, so the wipe never finished: 14 (10 before).
+    float drift = 14.0f;       // cm the palm may drift off the blade before it lets go
     float done = 0.7f;         // of the blade's length from the guard: a stroke ends there
     float rate = 0.6f;         // of the blood a fast stroke takes (a slow one kSlowShare of it)
     uint32_t holdMs = 450;     // Gesture: D-pad right held this long
@@ -95,8 +109,8 @@ inline float DoneAt(const Config& c) {
     return std::fmin(kLast, kGuard + (kTip - kGuard) * c.done);
 }
 
-// blade_wipe.txt: words on any line, each optional: "none", "stow" or "gesture" (the
-// trigger), "drift <cm>" (4 to 25), "done <0-1>" (0.4 to 0.9), "rate <x>" (0.05 to 1),
+// blade_wipe.txt: words on any line, each optional: "clean" (the default), "none", "stow" or
+// "gesture" (the trigger), "drift <cm>" (4 to 25, default 14), "done <0-1>" (0.4 to 0.9), "rate <x>" (0.05 to 1),
 // "hold <ms>" (150 to 2000),
 // "stick <ms>" (0 to hold - 50), "follow <ms>" (200 to 5000), "right <0-1>", "left <0-1>",
 // "probe". An empty file is the defaults.
@@ -134,6 +148,8 @@ inline Config Parse(bool exists, const std::string& text) {
         float v = 0.0f;
         if (w == "none") {
             c.trigger = Trigger::None;
+        } else if (w == "clean") {
+            c.trigger = Trigger::Clean;
         } else if (w == "stow") {
             c.trigger = Trigger::Stow;
         } else if (w == "gesture") {
@@ -165,9 +181,18 @@ inline Config Parse(bool exists, const std::string& text) {
 }
 
 inline const char* TriggerName(Trigger t) {
-    return t == Trigger::Gesture ? "the sheathe gesture (D-pad right held, right stick right)"
-           : t == Trigger::Stow  ? "a tap of D-pad right"
-                                 : "none";
+    return t == Trigger::Gesture ? "the sheathe gesture (D-pad right held, right stick right) and "
+                                   "SET_BLOOD_LEVEL 0 on the katana"
+           : t == Trigger::Stow  ? "a tap of D-pad right and SET_BLOOD_LEVEL 0 on the katana"
+           : t == Trigger::Clean ? "SET_BLOOD_LEVEL 0 on the katana (no game move)"
+                                 : "none (the strips only)";
+}
+
+// A strip's strength (0 to 1) by the hand's speed along the blade (cm/s): 1 at kFastSpeed or
+// faster, down to kSlowShare for a slow slide (as a stroke's Removed).
+inline float StripStrength(float speed) {
+    if (!std::isfinite(speed) || speed <= 0.0f) return kSlowShare;
+    return std::fmax(kSlowShare, std::fmin(1.0f, speed / kFastSpeed));
 }
 
 // The middle of a palm, from its hand (model space): kPalmAlong along the fingers.
@@ -288,6 +313,7 @@ public:
         const float doneAt = DoneAt(config);
         Event event = Event::None;
         why_ = nullptr;
+        stripZ_ = NAN;
         tick_ = std::fmax(0.0f, tick_ - dt);
         if (!in.allowed || !config.on) {
             if (state_ == State::Latched) {
@@ -301,6 +327,7 @@ public:
                 state_ = State::Latched;
                 side_ = in.palm[1] < 0.0f ? -1.0f : 1.0f;
                 slide_ = low_ = in.palm[2];
+                stripFrom_ = slide_;
                 armed_ = true;
                 strokeTime_ = 0.0f;
                 speed_ = 0.0f;
@@ -328,6 +355,14 @@ public:
                 }
                 slide_ = to;
                 elapsed_ += dt;
+                // Bout 234: a strip of the real blood every kStripStep cm the hand slides,
+                // either way along the blade.
+                if (std::fabs(to - stripFrom_) >= kStripStep) {
+                    stripZ_ = to;
+                    stripStrength_ = StripStrength(speed_);
+                    stripFrom_ = to;
+                    ++strips_;
+                }
                 // A stroke: from its lowest point, back near the guard, to doneAt.
                 if (!armed_ && to <= doneAt - kMinTravel) {
                     armed_ = true;
@@ -405,6 +440,11 @@ public:
     float stroke() const { return stroke_; }
     float strokeSpeed() const { return strokeSpeed_; }
     int strokes() const { return strokes_; }
+    // This update's strip (bout 234): where along the sword (NAN: none) and how strong (0 to 1),
+    // and how many since the take.
+    float stripZ() const { return stripZ_; }
+    float stripStrength() const { return stripStrength_; }
+    int strips() const { return strips_; }
     // How far this stroke is from its start toward doneAt (0 to 1; 1 once done).
     float progress(const Config& c) const {
         if (state_ == State::Done) {
@@ -434,10 +474,10 @@ public:
     float share() const { return nativedraw::SmoothStep(0.0f, 1.0f, share_); }
     // With no game move (Trigger::None) the arms stay the player's.
     float rightShare(const Config& c) const {
-        return c.trigger == Trigger::None ? 0.0f : share() * Clamp01(c.right);
+        return Moves(c.trigger) ? share() * Clamp01(c.right) : 0.0f;
     }
     float leftShare(const Config& c) const {
-        return c.trigger == Trigger::None ? 0.0f : share() * Clamp01(c.left);
+        return Moves(c.trigger) ? share() * Clamp01(c.left) : 0.0f;
     }
     const char* why() const { return why_ ? why_ : ""; }
 
@@ -448,6 +488,7 @@ private:
             strokes_ = 0;
         }
         state_ = State::Idle;
+        strips_ = 0;
     }
 
     State state_ = State::Idle;
@@ -460,6 +501,10 @@ private:
     float strokeTime_ = 0.0f;
     float strokeSpeed_ = 0.0f;
     float stroke_ = 0.0f;
+    float stripFrom_ = 0.0f;
+    float stripZ_ = NAN;
+    float stripStrength_ = 0.0f;
+    int strips_ = 0;
     float blood_ = 1.0f;
     int strokes_ = 0;
     float speed_ = 0.0f;

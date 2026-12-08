@@ -27,6 +27,11 @@ std::atomic<float> g_body{1.0f}, g_level{1.0f}, g_size{1.0f}, g_particles{1.0f},
     g_blade{1.0f};
 std::atomic<float> g_face{0.0f};  // cm above his feet (Blood.h AtFace); 0 none
 std::atomic<float> g_katana{1.0f}, g_katanaSize{1.0f}, g_katanaNear{0.0f};
+std::atomic<float> g_katanaHand{1.0f};  // a body's request passed on to the katana (bout 234)
+// Those passed on to the katana since the last summary: how many, how many whole-body, and where
+// the last spot lay on the blade (0 its first point, 1 its last; NAN on a joint or whole).
+std::atomic<uint32_t> g_handOnKatana{0}, g_handWhole{0};
+std::atomic<float> g_handShare{NAN};
 std::atomic<float> g_levelOthers{1.0f}, g_limits{1.0f};  // anyone but Jin (bout 231)
 // Jin and his model ([jin+0x2E8]), from NoteBlade: his level and limits keep blood.txt's.
 std::atomic<uintptr_t> g_jin{0}, g_jinModel{0};
@@ -116,7 +121,7 @@ constexpr uintptr_t kReqPlace = 0x10, kReqRadius = 0x20, kReqOnJoint = 0x48, kRe
 // root; the place at +0x30), his feet at +0x180.
 constexpr int32_t kPersonJoints = 100;  // fewer: a weapon or a prop, not a person
 
-enum class Kind { Plain, Face, Katana };
+enum class Kind { Plain, Face, Katana, KatanaHand };
 
 // What a blood request is for: his head or face (the place, or its joint, at least `face` cm
 // over his feet), the katana (no actor, a spot within `katana_near` cm of the player's blade),
@@ -162,6 +167,30 @@ Kind KindOf(uintptr_t request, uintptr_t model, float* above, float* nearBlade,
             }
         }
     }
+    // With the katana's model known: a request on it with no actor is the katana's own (the
+    // gash's in its own frame too, on a joint: bout 234); one with an actor is a body's passed
+    // on to it (+0x5874D0: Jin's hand's and arm's blood on the hilt).
+    if (const uintptr_t known = g_katanaModel.load(std::memory_order_relaxed);
+        known && model == known && t_own == 0) {
+        if (actor >= 0x10000) {
+            float hilt[3], tip[3];
+            {
+                std::lock_guard guard(g_bladeLock);
+                std::memcpy(hilt, g_bladeHilt, sizeof(hilt));
+                std::memcpy(tip, g_bladeTip, sizeof(tip));
+            }
+            float t = NAN;
+            if (!onJoint && spot) {
+                dismember::SegmentDistance(place, hilt, tip, &t);
+            }
+            *nearBlade = std::isfinite(t) ? t : -1.0f;  // here: the share along the blade
+            return Kind::KatanaHand;
+        }
+        if (actor == 0 && (onJoint || spot)) {
+            *nearBlade = 0.0f;
+            return Kind::Katana;
+        }
+    }
     const float reach = g_katanaNear.load(std::memory_order_relaxed);
     // The game's blood on a blade (+0x781B70) and ADD_BLOOD_AT_FIXED_POS (+0x586B80, the gash's
     // too) both leave the actor field 0: with the katana's model known, only its own requests.
@@ -204,6 +233,25 @@ void OnAmount(SafetyHookContext& ctx) {
                 kName, static_cast<unsigned long long>(ctx.rdi), above, ctx.xmm7.f32[0]);
         }
         return;  // the game's own amount and limits
+    }
+    if (kind == Kind::KatanaHand) {
+        // Bout 234: a body's blood passed on to the katana (the hilt): x`katana_hand`.
+        if (ctx.xmm7.f32[0] > 0.0f) {
+            g_handOnKatana.fetch_add(1, std::memory_order_relaxed);
+            float radius = 0.0f;
+            if (ReadValue(ctx.rbx + kReqRadius, &radius) && radius >= kWholeBody) {
+                g_handWhole.fetch_add(1, std::memory_order_relaxed);
+            }
+            g_handShare.store(nearBlade, std::memory_order_relaxed);
+        }
+        const float kh = g_katanaHand.load(std::memory_order_relaxed);
+        float amount = ctx.xmm7.f32[0], limit = ctx.xmm9.f32[0], read = ctx.xmm0.f32[0];
+        if (ScaleRequest(kh, kh, &amount, &limit, &read)) {
+            ctx.xmm7.f32[0] = amount;
+            ctx.xmm9.f32[0] = limit;
+            ctx.xmm0.f32[0] = read;
+        }
+        return;
     }
     const float k = kind == Kind::Katana ? g_katana.load(std::memory_order_relaxed)
                                          : g_body.load(std::memory_order_relaxed);
@@ -310,6 +358,7 @@ void Apply(const Config& c) {
     g_katana.store(f.katana, std::memory_order_relaxed);
     g_katanaSize.store(f.katanaSize, std::memory_order_relaxed);
     g_katanaNear.store(f.katanaNear, std::memory_order_relaxed);
+    g_katanaHand.store(f.katanaHand, std::memory_order_relaxed);
     g_levelOthers.store(f.levelOthers, std::memory_order_relaxed);
     g_limits.store(f.limits, std::memory_order_relaxed);
     g_probe.store(c.on && c.probe, std::memory_order_relaxed);
@@ -448,6 +497,16 @@ void NoteBlade(const float hilt[3], const float tip[3], uintptr_t weapon, uintpt
     const uint32_t katana = g_katanaScaled.exchange(0), katanaSpots = g_katanaSpots.exchange(0);
     const uint32_t levelJin = g_levelJin.exchange(0), levelOthers = g_levelOthersSeen.exchange(0);
     const uint32_t limitsKept = g_limitsKept.exchange(0);
+    const uint32_t hand = g_handOnKatana.exchange(0), handWhole = g_handWhole.exchange(0);
+    if (hand) {
+        const float share = g_handShare.load(std::memory_order_relaxed);
+        Log("%s: in the last 5 s: %u request(s) on a body passed on to the katana (its hilt: "
+            "+0x5874D0), %u of them its whole model, x%.2f (katana_hand); the last at %s%.0f%% "
+            "of its blade points from the hilt",
+            kName, hand, handWhole, g_katanaHand.load(std::memory_order_relaxed),
+            share >= 0.0f ? "" : "(on a joint or whole: not known) ",
+            share >= 0.0f ? share * 100.0f : 0.0f);
+    }
     if (kept + spots + katana + katanaSpots + levelJin + levelOthers + limitsKept == 0) return;
     Log("%s: in the last 5 s: %u request(s) at a head or face kept the game's own amount (%u "
         "spot(s) their size); %u on the katana scaled x%.2f (the last %.3f -> %.3f), %u katana "

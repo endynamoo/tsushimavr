@@ -11559,8 +11559,16 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         }
         const bladewipe::Event wipeEvent = wiper.Update(wipeIn, wipeConfig);
         LogWipe(wiper, wipeEvent, wipeConfig, wipeIn);
+        // Bout 234: the katana's real blood, taken where the hand passes (a strip every few cm),
+        // and the game's clean at the end (GashGame.h, on the camera update).
+        if (std::isfinite(wiper.stripZ())) {
+            gash::QueueWipe(wiper.stripZ(), wiper.stripStrength());
+        }
         if (wipeEvent == bladewipe::Event::Finished) {
             g_wipeDoneTick.store(GetTickCount64(), std::memory_order_relaxed);
+            if (bladewipe::Cleans(wipeConfig.trigger)) {
+                gash::QueueClean();
+            }
             if (wipeConfig.trigger == bladewipe::Trigger::Gesture) {
                 input::SheatheGesture(wipeConfig.holdMs, wipeConfig.stickMs);
             } else if (wipeConfig.trigger == bladewipe::Trigger::Stow) {
@@ -18772,6 +18780,8 @@ void OnSetPose(SafetyHookContext& ctx) {
         ThrowReleasedGadgets(jinKnown ? jin : 0);
         // dismember.txt: a killing cut waits for his death, then the part comes off.
         dismember::Step(GetTickCount64());
+        // blade_wipe.txt: the wipe's strips and its clean, on the katana's blood (GashGame.h).
+        gash::Step();
         // death_probe.txt: enemies dying near Jin, traced (DeathProbeGame.h).
         deathprobe::Step(jinKnown ? jin : 0);
         // ragdoll.txt: deaths near Jin get the ragdoll (RagdollGame.h).
@@ -21905,8 +21915,8 @@ void ControlThread() {
                           INVALID_FILE_ATTRIBUTES);
         standoff::SetOn(GetFileAttributesW((g_dir + L"standoff_probe.txt").c_str()) !=
                         INVALID_FILE_ATTRIBUTES);
-        // blade_wipe.txt: wiping the blade with the left hand (BladeWipe.h). Its words ("none",
-        // "stow" or "gesture", "drift <cm>", "done <0-1>", "rate <x>", "hold <ms>", "stick <ms>",
+        // blade_wipe.txt: wiping the blade with the left hand (BladeWipe.h). Its words ("clean",
+        // "none", "stow" or "gesture", "drift <cm>", "done <0-1>", "rate <x>", "hold <ms>", "stick <ms>",
         // "follow <ms>", "right <0-1>", "left <0-1>", "probe") may be on any line.
         {
             std::ifstream file(g_dir + L"blade_wipe.txt");
@@ -21928,11 +21938,13 @@ void ControlThread() {
                 wipe.stickMs != was.stickMs) {
                 if (wipe.on) {
                     Log("wipe: blade_wipe.txt ON: the free hand's trigger pinches; lets go %.0f "
-                        "cm off the blade, a stroke ends at %.0f%% of the blade (%.1f cm along) "
-                        "and takes up to %.0f%% of the blood; the game's clean %s (held %u ms, the stick "
+                        "cm off the blade; a strip of the katana's blood taken every %.0f cm the "
+                        "hand slides; a stroke ends at %.0f%% of the blade (%.1f cm along) "
+                        "and takes up to %.0f%% of the blood; at the end %s (held %u ms, the stick "
                         "from %u ms), followed for at most %u ms, the sword arm up to %.0f%% and "
                         "the left arm up to %.0f%% the game's%s",
-                        wipe.drift, wipe.done * 100.0f, bladewipe::DoneAt(wipe), wipe.rate * 100.0f,
+                        wipe.drift, bladewipe::kStripStep, wipe.done * 100.0f,
+                        bladewipe::DoneAt(wipe), wipe.rate * 100.0f,
                         bladewipe::TriggerName(wipe.trigger), wipe.holdMs, wipe.stickMs,
                         wipe.followMs, wipe.right * 100.0f, wipe.left * 100.0f,
                         wipe.probe ? "; probe lines 10 a second" : "");
