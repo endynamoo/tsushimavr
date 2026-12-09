@@ -82,7 +82,18 @@ inline const char* DismountMarker(const std::vector<Row>& rows) {
     return nullptr;
 }
 
-enum class Trigger { None, Dismount, Grant, PastBeach };
+// The owner's skip run (2026-12-09 17:45, tsushimavr.log): held A through the ride's lead-in
+// cutscene took m_gp_invasion from 14 to 29 rows complete in one skip (17:46:21 .. 17:46:24), the
+// ride began (row 30), Jin rode a few seconds the wrong way, stopped, and 15 s later the game's
+// MissionFail: no dismount, so no spirit start. The game's checkpoint put the rows back to 16 and
+// the replayed ride reached the dismount (17:47:38, done 12 s later). So a held-A skip that ends at
+// the ride (kRideRows or more complete, within kSkipLatchMs of the skip's last image) is the
+// trigger too: the player who skips the ride's cutscene gets the spirit start there.
+// The skips before it end at 5 .. 13 rows (that run's skips 1 to 4); the ride is row 30.
+inline constexpr int kRideRows = 29;
+inline constexpr uint64_t kSkipLatchMs = 5000;
+
+enum class Trigger { None, Dismount, Grant, PastBeach, Skip };
 
 struct Found {
     Trigger trigger = Trigger::None;
@@ -92,11 +103,13 @@ struct Found {
 // What starts the black, once armed: the dismount (m_gp_invasion Active); the grant's markers
 // as a fallback (m_gp_invasion Active too, so a whole-graph change does not count); or
 // m_gp_invasion no longer Active (the beach is over without either: stamp anyway, loudly).
-inline Found FindTrigger(const std::vector<Row>& rows) {
+// `skippedLately`: a held-A skip ran within kSkipLatchMs; with kRideRows or more of m_gp_invasion's
+// rows complete (Active) it is the trigger too (the skip past the ride's cutscene, above).
+inline Found FindTrigger(const std::vector<Row>& rows, bool skippedLately = false) {
     Found f;
-    int n = 0;
+    int n = 0, done = 0;
     const int32_t state = storystamp::detail::MissionState(
-        rows, storystamp::kMissions[storystamp::kInvasion].id, &n);
+        rows, storystamp::kMissions[storystamp::kInvasion].id, &n, &done);
     if (n == 0 || state == storystamp::kUnread) return f;
     if (state == storystamp::kActive) {
         if (const char* m = DismountMarker(rows)) {
@@ -105,6 +118,14 @@ inline Found FindTrigger(const std::vector<Row>& rows) {
         } else if (const char* g = GrantMarker(rows)) {
             f.trigger = Trigger::Grant;
             f.why = std::string("the grant (no dismount seen): ") + g + " complete";
+        } else if (skippedLately && done >= kRideRows) {
+            char b[160];
+            std::snprintf(b, sizeof(b),
+                          "a cutscene skipped (held A) to the ride: m_gp_invasion has %d rows complete "
+                          "(%d or more): starting here, not at the dismount",
+                          done, kRideRows);
+            f.trigger = Trigger::Skip;
+            f.why = b;
         }
         return f;
     }

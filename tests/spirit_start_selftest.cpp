@@ -165,6 +165,36 @@ void TestTrigger() {
     Check("trigger: no graph: none", FindTrigger({}).trigger == Trigger::None);
 }
 
+// The owner's skip run (2026-12-09 17:45): held-A skips 1 to 4 ended at 5 .. 13 rows complete,
+// skip 5 took the rows from 14 to 22 mid-skip and 29 at its end (the ride's start), then the ride
+// (30) failed with no dismount.
+void TestSkipTrigger() {
+    Check("skip: an early cutscene skipped (5 rows): none", FindTrigger(Graph(5), true).trigger == Trigger::None);
+    Check("skip: skip 4's end (13 rows): none", FindTrigger(Graph(13), true).trigger == Trigger::None);
+    Check("skip: mid skip 5 (22 rows): none", FindTrigger(Graph(22), true).trigger == Trigger::None);
+    Found f = FindTrigger(Graph(kRideRows), true);
+    Check("skip: skip 5 ends at the ride (29 rows): the trigger",
+          f.trigger == Trigger::Skip && Has(f.why, "skipped") && Has(f.why, "29 rows"));
+    Check("skip: the ride (30) right after the skip: the trigger", FindTrigger(Graph(30), true).trigger == Trigger::Skip);
+    Check("skip: the ride played, no skip: none (the dismount waited for)",
+          FindTrigger(Graph(30), false).trigger == Trigger::None);
+    // The dismount still names itself when both are there.
+    std::vector<Row> rows = Graph(36);
+    SetInvasionRow(&rows, 36, kDismountMarkers[0].id, kRowActive);
+    f = FindTrigger(rows, true);
+    Check("skip: the dismount first", f.trigger == Trigger::Dismount);
+    // The checkpoint after MissionFail (16 rows): a skip there is not the ride.
+    Check("skip: after the checkpoint (16 rows): none", FindTrigger(Graph(16), true).trigger == Trigger::None);
+    // m_gp_invasion done: the beach's end, as before.
+    std::vector<Row> past = Graph(30);
+    for (Row& r : past) {
+        if (r.mission == kMissions[kInvasion].id) r.graph = kComplete;
+    }
+    Check("skip: m_gp_invasion complete: past the beach", FindTrigger(past, true).trigger == Trigger::PastBeach);
+    // The at-grant guard still holds at the ride (the stamp's guard after a skip).
+    Check("skip: the at-grant guard holds at 29 rows", Guard(Graph(kRideRows), true).newGame);
+}
+
 // The game side, as a test drives it.
 struct Run {
     Sequence q;
@@ -727,6 +757,7 @@ int main() {
     TestGuard();
     TestMarkers();
     TestTrigger();
+    TestSkipTrigger();
     TestHappy();
     TestTimeouts();
     TestFailures();

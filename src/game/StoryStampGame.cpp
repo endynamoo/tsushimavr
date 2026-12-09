@@ -57,6 +57,9 @@ std::atomic<int> g_backupResult{0};  // 0 waiting, 1 done, -1 failed
 std::atomic<bool> g_hold{false};
 // The spirit start's summary logged in this world (SpiritStartDone); cleared at the title.
 std::atomic<bool> g_spiritDone{false};
+// The last image a held-A skip ran on (NoteImage; 0: none since the title): the spirit start's
+// skip trigger (SpiritStart.h kRideRows). The stamp's own fast-forward is not counted.
+std::atomic<uint64_t> g_lastSkipAt{0};
 
 std::mutex g_mutex;
 std::vector<std::string> g_lines;  // for the log (g_mutex), written by the control thread
@@ -317,6 +320,7 @@ void Reset() {
     g_restampEnded = false;
     g_spiritDone.store(false, std::memory_order_relaxed);
     g_lastStep = spiritstart::Step::Watch;
+    g_lastSkipAt.store(0, std::memory_order_relaxed);
     g_ikiWatchUntil = g_ikiNext = 0;
     g_ikiLast.clear();
 }
@@ -453,6 +457,10 @@ void SpiritStep(uint64_t now, bool armed, bool trigger) {
 
 void NoteImage() {
     const uint64_t now = GetTickCount64();
+    // A held-A skip runs (the stamp's own fast-forward only after a trigger, when this is not read).
+    if (cutsceneskip::Skipping()) {
+        g_lastSkipAt.store(now, std::memory_order_relaxed);
+    }
     if (g_skipUntil && now > g_skipUntil) {
         g_skipUntil = 0;
         cutsceneskip::ForceSkip(false);
@@ -535,7 +543,10 @@ void NoteImage() {
                          kSpiritTag);
                 }
                 if (!g_armed) return;
-                const spiritstart::Found t = spiritstart::FindTrigger(rows);
+                const uint64_t skipAt = g_lastSkipAt.load(std::memory_order_relaxed);
+                const bool skippedLately =
+                    skipAt != 0 && now >= skipAt && now - skipAt <= spiritstart::kSkipLatchMs;
+                const spiritstart::Found t = spiritstart::FindTrigger(rows, skippedLately);
                 if (t.trigger == spiritstart::Trigger::None) return;
                 Sayf("%s: the trigger: %s", kSpiritTag, t.why.c_str());
                 if (g_dry.load(std::memory_order_relaxed)) {
