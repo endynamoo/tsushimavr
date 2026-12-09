@@ -50,6 +50,7 @@
 #include "render/PoseTrace.h"
 #include "render/UpscaleGame.h"
 #include "game/GhostClones.h"
+#include "game/JutsuGame.h"
 #include "game/GrassDetail.h"
 #include "game/FoliageLayers.h"
 #include "debug/DebugTools.h"
@@ -24928,6 +24929,7 @@ void Start(const std::wstring& moduleDir) {
     attackers::Install(reinterpret_cast<uintptr_t>(base));
     enemies::Install(reinterpret_cast<uintptr_t>(base));
     ghostclones::Install(reinterpret_cast<uintptr_t>(base));
+    jutsu::Install(reinterpret_cast<uintptr_t>(base));  // the hand-sign spells (JutsuGame.h)
     // The enemies' noticing while Jin is crouched (sneak.txt notice, docs/SNEAK.md).
     sneak::InstallNotice(reinterpret_cast<uintptr_t>(base));
 

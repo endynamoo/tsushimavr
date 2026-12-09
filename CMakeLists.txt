@@ -81,6 +81,7 @@ add_library(tsushimavr SHARED
     src/game/SpawnSystem.cpp
     src/game/OniGroupsGame.cpp
     src/game/GhostClones.cpp
+    src/game/JutsuGame.cpp
     src/game/SneakNotice.cpp
     src/game/RoomMove.cpp
     src/game/BlockHit.cpp
@@ -2505,6 +2506,18 @@ add_executable(hand_signs_selftest tests/hand_signs_selftest.cpp)
 target_include_directories(hand_signs_selftest PRIVATE src)
 target_compile_options(hand_signs_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(hand_signs_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the jutsu rules (src/game/Jutsu.h): jutsu.txt, the spells' costs, cooldowns
+# and refusals, Kemuri's smoke bomb or Resolve, and the seal stance's hum and half-way tick. Run:
+#   build/bin/jutsu_selftest.exe
+add_executable(jutsu_selftest tests/jutsu_selftest.cpp)
+target_include_directories(jutsu_selftest PRIVATE src)
+target_compile_options(jutsu_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(jutsu_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
