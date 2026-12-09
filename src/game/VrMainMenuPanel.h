@@ -186,7 +186,7 @@ inline std::string Label(const Button& b, const Machine& m) {
         case Item::Load: return "Load";
         case Item::NewGame: return "New game";
         case Item::StartFresh: return "Start fresh";
-        case Item::PracticeYard: return "Practice yard (coming)";
+        case Item::PracticeYard: return b.enabled ? "Practice yard" : "Practice yard (coming)";
         case Item::Settings: return "Settings";
         case Item::Quit: return "Quit";
         case Item::AutoLoad: return "Auto load";

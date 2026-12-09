@@ -85,6 +85,7 @@ add_library(tsushimavr SHARED
     src/game/MoreEnemies.cpp
     src/game/SpawnSystem.cpp
     src/game/OniGroupsGame.cpp
+    src/game/PracticeYardGame.cpp
     src/game/GhostClones.cpp
     src/game/JutsuGame.cpp
     src/game/SneakNotice.cpp
@@ -1092,6 +1093,18 @@ add_executable(sunshine_selftest tests/sunshine_selftest.cpp)
 target_include_directories(sunshine_selftest PRIVATE src)
 target_compile_options(sunshine_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(sunshine_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the practice yard (PracticeYard.h: the posts, the hold, who may be a dummy,
+# the yard's state machine) (header only). Run:
+#   build/bin/practice_yard_selftest.exe
+add_executable(practice_yard_selftest tests/practice_yard_selftest.cpp)
+target_include_directories(practice_yard_selftest PRIVATE src)
+target_compile_options(practice_yard_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(practice_yard_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
