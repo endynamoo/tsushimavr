@@ -69,6 +69,16 @@ inline constexpr float kPressGraceDeg = 10.0f;
 // pointing the left hand down at the katana took the scabbard instead, and refused the pull as
 // "the hand is busy").
 inline constexpr float kOnGripSpot = 6.0f;  // cm
+// The reach (bout 243, 09:36:33-58: "I have to force my hands into specific orientations to pull
+// the weapon in: up, down, left, right. It should work at ANY orientation - the complete unit
+// circle, 0 to 2 pi"). The pointing ray (PointingAxis) turns only about itself; a wrist rolls
+// about the forearm, which on these controllers lies some 30 to 60 degrees off that ray, and a
+// force pull is made with the palm open at the thing, the wrist bent, so the ray swept a cone
+// round the forearm: 52 to 77 degrees off at 138 to 246 cm, "aim too wide" every press. So a
+// second way is measured that no turn of the hand changes at all: from the shoulder through the
+// wrist (ReachWay). A thing is aimed at by the better of the two (BestOff); both are logged.
+// The arm must be out at least kReachArmLeast (a hand hanging at his side does not reach).
+inline constexpr float kReachArmLeast = 30.0f;  // cm from the shoulder to the wrist
 
 // Why a thing is not what a grip pulls.
 enum class Why : uint8_t {
@@ -121,6 +131,7 @@ struct PullItem {
     float cooldown = 0.0f;  // s before it may be pulled again
     float distance = 1.0e9f;  // cm from the wrist to its handle
     float aim = -2.0f;      // cosine from the fingers' way to it; below -1: not known
+    float reachAim = -2.0f; // cosine from the reach (shoulder through wrist) to it; ditto
     float reach = kReachDefault;
     float aimDeg = kAimDefaultDeg;
     float nearAimDeg = kNearAimDeg;  // the least cone within kNear
@@ -171,6 +182,7 @@ struct PullSeen {
     float cooldown = 0.0f;
     float distance = 1.0e9f;
     float aim = -2.0f;
+    float reachAim = -2.0f;
 };
 
 inline PullItem MakeItem(const PullSpec& spec, const PullSeen& seen) {
@@ -184,6 +196,7 @@ inline PullItem MakeItem(const PullSpec& spec, const PullSeen& seen) {
     p.cooldown = seen.cooldown;
     p.distance = seen.distance;
     p.aim = seen.aim;
+    p.reachAim = seen.reachAim;
     p.reach = spec.reach;
     p.aimDeg = spec.aimDeg;
     p.nearAimDeg = spec.nearAimDeg;
@@ -264,6 +277,23 @@ inline bool PointingAxis(const float* aimInGrip, const float gx[3], const float 
     return true;
 }
 
+// The reach's way (ForcePull.h kReachArmLeast): from the shoulder through the wrist, unit.
+// False when either is not known or the arm is not out kReachArmLeast.
+inline bool ReachWay(const float shoulder[3], const float wrist[3], float out[3]) {
+    float d[3];
+    for (int k = 0; k < 3; ++k) {
+        d[k] = wrist[k] - shoulder[k];
+    }
+    const float size = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (!std::isfinite(size) || size < kReachArmLeast) {
+        return false;
+    }
+    for (int k = 0; k < 3; ++k) {
+        out[k] = d[k] / size;
+    }
+    return true;
+}
+
 // What holds for the hand as a whole.
 struct PullGate {
     bool open = true;          // false: no pull at all (`closed` says why)
@@ -279,7 +309,9 @@ struct PullVerdict {
     int target = -1;
     Why why[kMostItems] = {};
     float score[kMostItems] = {};
-    float offDeg[kMostItems] = {};  // NAN when not known
+    float offDeg[kMostItems] = {};    // the better of the two below; NAN when not known
+    float pointDeg[kMostItems] = {};  // off the pointing ray; NAN when not known
+    float reachDeg[kMostItems] = {};  // off the reach (shoulder through wrist); NAN ditto
 };
 
 inline float OffDegrees(float aim) {
@@ -287,6 +319,16 @@ inline float OffDegrees(float aim) {
         return NAN;
     }
     return std::acos(std::fmin(1.0f, aim)) * 57.2957795f;
+}
+
+// The degrees off a thing by the better of the pointing ray and the reach (NAN: neither known).
+// Neither changes as the hand rolls about any axis through the wrist.
+inline float BestOff(const PullItem& t) {
+    const float point = OffDegrees(t.aim), reach = OffDegrees(t.reachAim);
+    if (!std::isfinite(point)) {
+        return reach;
+    }
+    return std::isfinite(reach) ? std::fmin(point, reach) : point;
 }
 
 // Whether a press of a hand `bodyDistance` cm from a handle on his body (below 0: none) is a
@@ -357,7 +399,7 @@ inline Why Judge(const PullItem& t, const PullGate& g, float* score) {
     if (!t.pull && t.distance > kNear) {
         return Why::NoPull;
     }
-    const float off = OffDegrees(t.aim);
+    const float off = BestOff(t);
     if (t.distance > kNear && AtBodyRegrip(g.bodyDistance, off)) {
         return Why::AtBody;
     }
@@ -377,7 +419,9 @@ inline PullVerdict Choose(const PullItem* items, int count, const PullGate& gate
     count = count < 0 ? 0 : count > kMostItems ? kMostItems : count;
     for (int i = 0; i < count; ++i) {
         v.why[i] = Judge(items[i], gate, &v.score[i]);
-        v.offDeg[i] = OffDegrees(items[i].aim);
+        v.offDeg[i] = BestOff(items[i]);
+        v.pointDeg[i] = OffDegrees(items[i].aim);
+        v.reachDeg[i] = OffDegrees(items[i].reachAim);
         if (v.why[i] != Why::Target) {
             continue;
         }
@@ -421,6 +465,8 @@ inline void ChooseBoth(const PullItem (&items)[2][kMostItems], int count, const 
     v.why[t] = Why::OtherHand;
     v.score[t] = out[loser].score[t];
     v.offDeg[t] = out[loser].offDeg[t];
+    v.pointDeg[t] = out[loser].pointDeg[t];
+    v.reachDeg[t] = out[loser].reachDeg[t];
     out[loser] = v;
 }
 
@@ -469,12 +515,20 @@ inline void Describe(const PullItem* items, int count, const PullVerdict& v, cha
         std::memcpy(out + at, text, n + 1);
         at += n;
     };
-    char part[160];
+    char part[200];
+    // Both ways each thing was measured by: "pointing 61, reach 12" (-1: not known).
+    const auto ways = [&](int i, char* text, size_t n) {
+        std::snprintf(text, n, "pointing %.0f, reach %.0f",
+                      std::isfinite(v.pointDeg[i]) ? v.pointDeg[i] : -1.0f,
+                      std::isfinite(v.reachDeg[i]) ? v.reachDeg[i] : -1.0f);
+    };
+    char both[48];
     if (v.target >= 0) {
         const PullItem& t = items[v.target];
         if (std::isfinite(v.offDeg[v.target])) {
-            std::snprintf(part, sizeof(part), "-> %s (%.0f cm, %.0f deg off%s)", t.name, t.distance,
-                          v.offDeg[v.target], t.stuck ? ", stuck: pulled out" : "");
+            ways(v.target, both, sizeof(both));
+            std::snprintf(part, sizeof(part), "-> %s (%.0f cm, %.0f deg off%s; %s)", t.name,
+                          t.distance, v.offDeg[v.target], t.stuck ? ", stuck: pulled out" : "", both);
         } else {
             std::snprintf(part, sizeof(part), "-> %s (%.0f cm, aim not known%s)", t.name,
                           t.distance, t.stuck ? ", stuck: pulled out" : "");
@@ -492,8 +546,9 @@ inline void Describe(const PullItem* items, int count, const PullVerdict& v, cha
         if (w == Why::NotLoose || w == Why::Held) {
             std::snprintf(part, sizeof(part), " | %s: %s", t.name, WhyName(w));
         } else if (w == Why::AimWide) {
-            std::snprintf(part, sizeof(part), " | %s: %s (%.0f cm, %.0f deg, over %.0f)", t.name,
-                          WhyName(w), t.distance, v.offDeg[i], ConeDegrees(t));
+            ways(i, both, sizeof(both));
+            std::snprintf(part, sizeof(part), " | %s: %s (%.0f cm, %.0f deg, over %.0f; %s)", t.name,
+                          WhyName(w), t.distance, v.offDeg[i], ConeDegrees(t), both);
         } else if (w == Why::AtBody) {
             std::snprintf(part, sizeof(part), " | %s: %s (%.0f cm, %.0f deg; the hand %.0f cm from "
                           "a handle on his body)", t.name, WhyName(w), t.distance, v.offDeg[i],

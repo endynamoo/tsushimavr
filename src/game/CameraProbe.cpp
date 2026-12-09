@@ -8331,6 +8331,25 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 std::memcpy(fingers[s], g_fingersWay[s], sizeof(fingers[s]));
             }
         }
+        // The reach (ForcePull.h ReachWay, bout 243): from his shoulder as last posed through the
+        // wrist, the same however the hand is turned.
+        float reachWay[2][3]{};
+        bool reachKnown[2] = {};
+        {
+            std::lock_guard lock(g_leftElbowMutex);
+            const uint64_t tick = GetTickCount64();
+            for (int s = 0; s < 2; ++s) {
+                const PosedArm& a = g_posedArm[s];
+                reachKnown[s] = tracked[s] && a.tick != 0 && tick - a.tick <= 200 &&
+                                weapon::ReachWay(a.shoulder, wrists[s], reachWay[s]);
+            }
+        }
+        float reachAimOf[2][tanto::kLooseKinds];
+        for (auto& side : reachAimOf) {
+            for (float& r : side) {
+                r = -2.0f;
+            }
+        }
         const nativedrop::Part tantoPart = heldblade::Handle(spec);
         const nativedrop::Part sheathPart{0.0f, length + scabbard::kTantoMore};
         const bool sheathLoose = held.onGround && sheathFallen.active() && !sheathPull.active();
@@ -8339,16 +8358,20 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         bool there[tanto::kLooseKinds] = {};  // loose, whichever hand (ForcePull.h)
         float bodyOf[2] = {-1.0f, -1.0f};
         float wristWorld[2][3] = {}, wayWorld[2][3] = {};  // enemy_weapons.txt `pull`, below
+        float reachWorld[2][3] = {};
         for (int s = 0; s < 2; ++s) {
-            float at[3], origin[3], tip[3], way[3];
+            float at[3], origin[3], tip[3], way[3], reachTip[3], reachWayNow[3];
             const float zero[3] = {0.0f, 0.0f, 0.0f};
             nativedraw::ToModel(wrists[s], root, at);
             nativedraw::ToModel(zero, root, origin);
             nativedraw::ToModel(fingers[s], root, tip);
+            nativedraw::ToModel(reachWay[s], root, reachTip);
             for (int k = 0; k < 3; ++k) {
                 way[k] = tip[k] - origin[k];  // the fingers' way, in the world
+                reachWayNow[k] = reachTip[k] - origin[k];  // the reach, in the world
                 wristWorld[s][k] = at[k];
                 wayWorld[s][k] = way[k];
+                reachWorld[s][k] = reachWayNow[k];
             }
             const bool busy = s == 0 ? leftBusy : rightBusy;
             tanto::LooseThing (&things)[tanto::kLooseKinds] = pullThings[s];
@@ -8370,6 +8393,12 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                     const float aim = nativedrop::PartAim(place, at, whole, way);
                     if (aim >= -1.0f) {
                         t.aim = aim;
+                    }
+                }
+                if (reachKnown[s]) {
+                    const float aim = nativedrop::PartAim(place, at, whole, reachWayNow);
+                    if (aim >= -1.0f) {
+                        reachAimOf[s][static_cast<int>(kind)] = aim;
                     }
                 }
             };
@@ -8494,12 +8523,19 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 for (int i = 0; i < tanto::kLooseKinds; ++i) {
                     measured[i].distance = pullThings[s][i].distance;
                     measured[i].aim = pullThings[s][i].aim;
+                    measured[i].reachAim = reachAimOf[s][i];
                 }
                 for (int i = 0; i < lent.count && tanto::kLooseKinds + i < count; ++i) {
                     const enemyweapons::Loose& l = lent.loose[i];
                     weapon::PullSeen& m = measured[tanto::kLooseKinds + i];
                     weapon::MeasureLoose(wristWorld[s], fingersKnown[s] ? wayWorld[s] : nullptr, l.from,
                                          l.to, lent.whole[i][0], lent.whole[i][1], &m.distance, &m.aim);
+                    if (reachKnown[s]) {
+                        float unused = 0.0f;
+                        weapon::MeasureLoose(wristWorld[s], reachWorld[s], l.from, l.to,
+                                             lent.whole[i][0], lent.whole[i][1], &unused,
+                                             &m.reachAim);
+                    }
                 }
                 for (int i = 0; i < count; ++i) {
                     measured[i].recent = pullMemory[s].Recent(i, memoryNow);
@@ -8545,9 +8581,11 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                     nowMs - readySaid[s] >= 1000) {
                     readySaid[s] = nowMs;
                     const int i = verdict[s].target;
-                    Log("pull: ready: a %s grip takes %s (%.0f cm, %.0f deg off)",
-                        dualwield::SideName(s), items[s][i].name, items[s][i].distance,
-                        std::isfinite(verdict[s].offDeg[i]) ? verdict[s].offDeg[i] : -1.0f);
+                    Log("pull: ready: a %s grip takes %s (%.0f cm, %.0f deg off; pointing %.0f, "
+                        "reach %.0f)", dualwield::SideName(s), items[s][i].name, items[s][i].distance,
+                        std::isfinite(verdict[s].offDeg[i]) ? verdict[s].offDeg[i] : -1.0f,
+                        std::isfinite(verdict[s].pointDeg[i]) ? verdict[s].pointDeg[i] : -1.0f,
+                        std::isfinite(verdict[s].reachDeg[i]) ? verdict[s].reachDeg[i] : -1.0f);
                 }
                 lastTarget[s] = verdict[s].target;
                 pullClaim[s] = claim;
