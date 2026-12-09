@@ -22,6 +22,7 @@ is `docs/FSR4.md` on the unmerged branch `feat/fsr4` (2026-12-03).
 |---|---|
 | no file, `off` | nothing |
 | `sharpen <0..1>` (`sharpen` alone is 0.5) | each eye's image through RCAS (AMD's contrast-adaptive sharpening from FSR 1, MIT) as it is drawn into the headset (`shaders/xr_blit_sharp.hlsl`). Spatial only: no history, so it is right with alternating eyes and in mono. Not under native stereo's warp (it draws the eyes itself) or with the debug lines. |
+| `fsr per_eye [sharpen <0..1>]` | as `fsr`, and under native stereo the right eye gets its own FSR context (below, "FSR 4 per eye"). Read at start. |
 | `fsr` / `fsr sharpen <0..1>` | read at the game's start: the mod watches the game's FidelityFX calls through its import table (`render/UpscaleGame.cpp`) and logs which upscaler really runs (`upscale: fsr: the game's upscaler is 4.x ...: FSR 4 from the driver`, or not), its sizes and the jitter every 5 s. **Nothing in the calls is changed**, and AMD's signed DLL is not touched, so the driver's upgrade still applies. Optional sharpening as above. |
 
 The launcher: Picture page, "Sharpness" (Off, light 0.3, medium 0.6, strong 1, the game's FSR
@@ -71,13 +72,100 @@ docs/HEADSET-RESOLUTION.md.
 5. **Best with mono** (untick "Stereo in matched pairs"), where FSR's one history is right. With
    matched pairs it shares one history between the eyes (above); compare it with A.
 
+## FSR 4 per eye (`fsr per_eye`, 2026-12-09, built, not headset-tested)
+
+Native stereo (`native_stereo.txt` `on`) renders the left eye and then the right in each tick,
+but the game makes **one** FSR context, and an FSR context owns its history: so far FSR blended
+each eye with the other's last image (bout 244's doubling), and the launcher writes SMAA. With
+`upscale.txt` **`fsr per_eye`** (`fsr per_eye sharpen 0.3`; the launcher's Picture page,
+Sharpness, "Testing: the game's FSR per eye ...") the right eye gets its own context.
+
+**The API path** (static, read-only: `GhostOfTsushima.exe`'s import table). The game imports
+from `amd_fidelityfx_dx12.dll` (1.0.1.41314, the FidelityFX API of SDK 1.1.x, FSR 3.1) exactly
+`ffxCreateContext`, `ffxConfigure`, `ffxQuery`, `ffxDispatch` and `ffxDestroyContext`. AMD's driver
+(`amdxcffx64.dll`, `amdxc64.dll`, loaded in the owner's process on 2026-12-09) upgrades contexts
+made through that DLL to FSR 4. The mod changes only the **game's own import-table slots**
+(as the `fsr` watch already did); AMD's signed DLLs are neither changed nor shipped.
+
+**What it does** (`render/UpscaleGame.cpp`; the routing in `render/Upscale.h` `EyeRouter`):
+
+1. When the game makes its upscale context (`ffxCreateContext`, type `0x00010000`), the mod
+   makes a second one (the twin) through the same DLL with **the game's own create description**
+   (its chain too: the DX12 backend and device), right after. Both are the driver's FSR 4 when
+   the game's is; the log names each one's provider.
+2. The game's settings of its context (`ffxConfigure`) go to the twin too.
+3. Each of the game's upscale dispatches on its context goes to one of the two: **left eye: the
+   game's context, right eye: the twin.** The dispatch may run on a job thread after the render
+   that made it, so the eye is not read from "the second render runs now". The second render
+   starts only once all of the first render's jobs are done (docs/NATIVE-STEREO.md B5 step 1),
+   so a tick's left dispatch always comes before its right render starts. Native stereo counts
+   the right-eye renders it starts (`syncstereo::Marks`); the first dispatch after that count
+   moved is the right eye's, every other is the left's. A skipped second render is two lefts in
+   a row (normal); two rights in a row would be out of step (counted in the log).
+4. **Motion vectors and the previous camera**: each context's history is now one eye's last
+   image, so each eye's motion vectors must point at that eye's last camera. While the twin
+   exists, native stereo banks each eye's previous camera (what `eye_history=1` does) even with
+   the game's temporal AA (`sync stereo: FSR per eye on: each eye's previous camera is banked`).
+5. **Reset** (a fresh history for that eye) when the game asks (a camera cut), at each eye's first
+   dispatch after routing starts or comes back, after more than 250 ms without a dispatch for that
+   eye, or when the eye's temporal update had no own previous camera (its motion vectors pointed
+   at the other eye's image). When routing stops (native stereo paused or back to alternating
+   eyes) the game's context gets one reset, as it held only the left eye.
+6. **Frame time**: the second render runs with the clock frozen (1e-4 s), so the right eye's
+   dispatch says ~0.1 ms. Under 1 ms (or not a number) the mod gives that eye's time since its
+   last dispatch (1..100 ms). Only a copy of the dispatch description is changed, never the game's.
+7. **Jitter**: each dispatch keeps the jitter the game used for that render, so each context gets
+   the right offsets; if the game's sequence steps per render, each eye sees every other phase
+   (fine for FSR). The 5 s line shows each eye's last jitter.
+8. When the game ends its context, the twin ends too.
+
+Only with `native_stereo.txt` `on` at start (else `fsr per eye: asked, but native stereo is not
+on`). `per_eye` is read at start (the twin is made with the game's context). Without native pairs
+(menus, paused, AER fallback) every dispatch goes to the game's context as before.
+
+**The launcher** (`LauncherCore.h` `ChooseVrAa`, `UpscalePerEye`): with native stereo on and
+`upscale.txt` `fsr per_eye`, VR gets **the game's FSR at Quality on any GPU** (FSR 4 from the
+driver on an RX 9000; only FSR has a context per eye: DLSS and XeSS stay one history), and the
+Graphics page says why. Without `per_eye` it is SMAA as before. `vr_aa.txt` is still over all.
+`kPerEyeHistory` (every upscaler) stays false.
+
+**Log** (`upscale: fsr per eye: ...`): `on: the game's FSR context gets a twin`, `the right eye's
+context made`, `the right eye's context is 4.x ... FSR 4 from the driver` (next to `the game's
+upscaler is 4.x`), `the first left-eye / right-eye dispatch went to ...`, then every 5 s: left and
+right dispatches, resets (by the mod; no own previous camera), the mod's frame times, each eye's
+jitter, out of step (left twice, right twice), not routed, failed, one thread or more. A failed
+twin: `the right eye's context was NOT made (code)` and one context as before.
+
+**Risks**
+
+- **VRAM x2 for FSR**: the twin has its own history, lock and internal buffers at the game's
+  output size (FSR 4 at 2560 x 1440 output: some hundreds of MB more; native stereo's two renders
+  already cost twice the GPU time).
+- **The driver**: FSR 4's override is AMD's; two contexts on one device in one process is
+  allowed by the API but untested here. If the driver refuses the second or makes it FSR 3.1,
+  the log says so (each context's provider).
+- **The eye count**: relies on one upscale dispatch per render and native stereo's job wait. The
+  5 s line's "right twice" and "failed" must be 0; "left twice" only with skipped second renders.
+- **Other histories** stay shared: the game's shadow mask, volumetric fog and screen-effect
+  histories (NATIVE-STEREO.md B6) see banked cameras now; expect some softness there, not in FSR.
+
+**How to test (owner, headset, RX 9070 XT)**
+
+1. AMD Software: the FSR 4 switch on for the game (B below). `native_stereo.txt` with `on`.
+2. Launcher, Picture page, Sharpness: **Testing: the game's FSR per eye ...** (writes `fsr
+   per_eye sharpen 0.3`). The Graphics page should say "VR anti-aliasing: the game's FSR at
+   Quality, because native stereo is on and Sharpness asks for FSR per eye". Start.
+3. Look at a fence 1-3 m away, close one eye then the other; walk, turn, ride. Compare with
+   Sharpness "Sharpen, medium" (SMAA).
+4. In the log: both providers FSR 4, the first left and right dispatches, then the 5 s lines:
+   left and right counts about equal, right twice 0, failed 0, few resets.
+5. Bad: doubling again (the eyes swapped between contexts: send the log), a crash at load (the
+   twin), or `NOT made`. Back to SMAA: any other Sharpness choice.
+6. When it is right in the headset: make `fsr per_eye` the launcher's default under native stereo
+   (`ChooseVrAa`, and the Sharpness default).
+
 ## Not built, and why
 
-- **FSR per eye in matched pairs** (two FFX contexts, one per eye, through the same import
-  hooks): each context would see every other frame, but the game's motion vectors point one
-  frame back, to the other eye. The game's "previous camera" would have to be the same eye's
-  (the native-stereo work has that hook: `CameraStorePrev +0x808A40`), and the jitter split per
-  eye. Possible, but only with headset tests; the plan is in the research file.
 - **The mod's own FSR on each eye's image**: needs the game's motion vectors and depth per eye
   (only depth is copied today, `render/MainDepth.cpp`) and a jitter, and FSR 4 is only in
   AMD's signed DLLs. Not worth it while the game's own FSR can be had.
@@ -88,6 +176,7 @@ docs/HEADSET-RESOLUTION.md.
 
 ## Tests
 
-`build\bin\upscale_selftest.exe`: the words, RCAS on the CPU (flat stays flat, black and white,
+`build\bin\upscale_selftest.exe`: the words (`per_eye` too), the per-eye routing (`EyeRouter`:
+left then right, skipped and lost dispatches, resets, frame times, routing off and back), RCAS on the CPU (flat stays flat, black and white,
 the range), the advice, the FidelityFX layouts, and the sharpened blit on the software device
 as DXIL and DXBC against the CPU (at most 1 of 255 apart).

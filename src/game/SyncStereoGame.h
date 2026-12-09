@@ -55,4 +55,19 @@ void SetGameAa(bool temporal, const char* name);
 bool InSecondRender();
 void NoteSecondRenderPose();
 
+// FSR per eye (upscale.txt `fsr per_eye`, render/UpscaleGame.cpp, docs/UPSCALE.md). `on` while
+// the right eye's own FSR context (the twin) exists: each eye's previous camera is then banked
+// (as eye_history=1) even with the game's temporal AA, since each eye's FSR history is that
+// eye's own last image and its motion vectors must point there.
+void SetPerEyeUpscale(bool on);
+
+// For the per-eye routing (upscale::EyeRouter), any thread: the right-eye second renders
+// started so far (counted just before each starts), and whether each eye's last temporal update
+// had its own previous camera (its bank).
+struct UpscaleMarks {
+    uint64_t rightRenders = 0;
+    bool ownPrev[2] = {false, false};
+};
+UpscaleMarks Marks();
+
 }  // namespace tsv::syncstereo

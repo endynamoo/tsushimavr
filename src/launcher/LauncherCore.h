@@ -23,6 +23,7 @@
 #include "core/ShippedDefaults.h"
 #include "game/ModSave.h"
 #include "render/HeadsetResolution.h"
+#include "render/Upscale.h"
 
 namespace tsv::launcher {
 
@@ -156,6 +157,8 @@ inline const std::vector<Choice>& UpscaleChoices() {
         {L"Sharpen, medium", "sharpen 0.6\n"},
         {L"Sharpen, strong", "sharpen 1\n"},
         {L"The game's FSR (FSR 4 on a Radeon RX 9000), checked in the log, sharpened lightly", "fsr sharpen 0.3\n"},
+        {L"Testing: the game's FSR per eye under native stereo (FSR 4 on a Radeon RX 9000), sharpened lightly",
+         "fsr per_eye sharpen 0.3\n"},
     };
     return all;
 }
@@ -1218,11 +1221,24 @@ struct VrAaPick {
 // The choice. `native`: native_stereo.txt `on`; `pairs`: stereo_on.txt; `high`: the game
 // already draws many pixels (resolution.txt `eye`, or a 4K profile), where DLSS's own
 // resolution is enough and DLAA is the better use of the card.
-// Each eye with its own temporal history under native stereo: not yet (see above).
+// Each eye with its own temporal history under native stereo, for every upscaler: not yet (see
+// above). FSR alone can have it: upscale.txt `fsr per_eye` (`perEyeFsr`, UpscalePerEye below)
+// gives the right eye its own FSR context (docs/UPSCALE.md "FSR 4 per eye"); not headset-tested,
+// so it is the player's choice on the Picture page, not the default.
 inline constexpr bool kPerEyeHistory = false;
 
-inline VrAaPick ChooseVrAa(bool native, bool pairs, GpuKind gpu, bool high, VrAa forced = VrAa::Keep) {
+// upscale.txt asks for FSR per eye (`fsr per_eye ...`; render/Upscale.h Parse).
+inline bool UpscalePerEye(const std::string& text) {
+    const tsv::upscale::Settings s = tsv::upscale::Parse(text);
+    return s.mode == tsv::upscale::Mode::Fsr && s.perEye;
+}
+
+inline VrAaPick ChooseVrAa(bool native, bool pairs, GpuKind gpu, bool high, VrAa forced = VrAa::Keep,
+                           bool perEyeFsr = false) {
     if (forced != VrAa::Keep) return {forced, true};
+    // FSR per eye: the game's FSR on any GPU (FSR 4 from the driver on an RX 9000), since only
+    // FSR has a context per eye.
+    if (native && perEyeFsr && !kPerEyeHistory) return {VrAa::Fsr, false};
     if (native && kPerEyeHistory) {
         switch (gpu) {
             case GpuKind::NvidiaRtx: return {high ? VrAa::Dlaa : VrAa::Dlss, false};
@@ -1292,10 +1308,17 @@ inline void ApplyVrAa(VrAa aa, std::vector<std::pair<const wchar_t*, uint32_t>>*
 }
 
 // The Graphics page's line: what VR uses and why.
-inline std::wstring VrAaNote(const VrAaPick& pick, bool native, bool pairs, GpuKind gpu) {
+inline std::wstring VrAaNote(const VrAaPick& pick, bool native, bool pairs, GpuKind gpu,
+                             bool perEyeFsr = false) {
     std::wstring line = L"VR anti-aliasing: ";
     line += VrAaName(pick.aa);
     if (pick.forced) return line + L" (vr_aa.txt, Mod, Picture).";
+    if (native && perEyeFsr && !kPerEyeHistory && pick.aa == VrAa::Fsr) {
+        line += L", because native stereo is on and Sharpness asks for FSR per eye (each eye its own "
+                L"FSR history; testing)";
+        if (gpu == GpuKind::Amd) line += L"; AMD's driver makes it FSR 4 on an RX 9000";
+        return line + L".";
+    }
     if (native && !kPerEyeHistory) {
         return line + L", because native stereo is on (the game keeps one history for both eyes; a "
                       L"temporal one would double the picture).";
