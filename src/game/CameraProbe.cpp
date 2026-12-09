@@ -1167,6 +1167,9 @@ std::mutex g_headOffsetMutex;
 HeadOffset g_headOffset;
 // When the head above came last from another rig than the grown Jin's (HeroRig.h), or 0.
 std::atomic<uint64_t> g_foreignHeadTick{0};
+// Jin's skeleton as last posed (HeroJoints): its joint count and when.
+std::atomic<uint32_t> g_heroJoints{0};
+std::atomic<uint64_t> g_heroJointsTick{0};
 
 // The eye anchor (EyeAnchor.h, docs/EYE-ANCHOR.md). camera_legacy.txt gives back the old
 // camera, untouched; eye_anchor.txt tunes it; eye_sphere_hide.txt hides only what of the head
@@ -13375,6 +13378,8 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     }
     // Jin's job writes palette + 0x40 and has 655 joints, so joint i is matrix i.
     const uint32_t count = static_cast<uint32_t>(countField);
+    g_heroJoints.store(count, std::memory_order_relaxed);
+    g_heroJointsTick.store(GetTickCount64(), std::memory_order_relaxed);
     if (count != kHeroJoints) {
         PublishForeignHead(job, joints, count);  // young Jin in the flashback (HeroRig.h)
         return;
@@ -25497,6 +25502,12 @@ bool TakeGadgetFallback(GadgetRelease* out) {
 }
 
 void FoliageMark() { g_foliageMarkWanted.store(true, std::memory_order_relaxed); }
+
+uint32_t HeroJoints(uint64_t* tick) {
+    const uint32_t joints = g_heroJoints.load(std::memory_order_relaxed);
+    if (tick) *tick = g_heroJointsTick.load(std::memory_order_relaxed);
+    return joints;
+}
 
 int RenderedEye() {
     return g_cameraEye.load(std::memory_order_relaxed);

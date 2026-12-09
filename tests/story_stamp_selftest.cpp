@@ -259,13 +259,15 @@ void TestPlan() {
     const Plan mp = MakePlan(m.rows, true);
     Check("plan: a missing task is named", mp.missing.size() == 1 && mp.missing[0] == kLoose[0].name);
 
-    // The temple back only when a rule opened it.
-    Request back;
-    Check("temple: not when Unavailable", !TempleBack(f.rows, &back));
+    // The temple is never asked back (bout 253: that rolled the story back to the training
+    // flashback), not even when a rule opened it.
     Fake t = NewGame();
     SetMission(&t, kTemple.id, kAvailable, kUnread);
-    Check("temple: back when Available", TempleBack(t.rows, &back) && back.kind == Kind::Back &&
-                                             back.code == kAskUnavailable && back.slot == 299);
+    bool temple = false;
+    for (const Request& q : MakePlan(t.rows, true).requests) {
+        temple = temple || q.id == kTemple.id || q.mission == kTemple.id || q.kind == Kind::Back;
+    }
+    Check("temple: an open temple is left as it is", !temple);
 }
 
 void TestVerify() {
@@ -302,16 +304,29 @@ void TestVerify() {
     Check("verify: the temple opened by a rule",
             c.unaskedMissions.size() == 1 && c.unaskedMissions[0].mission == kTemple.id &&
                 c.unaskedMissions[0].after == kAvailable);
-    Request back;
-    Check("verify: then the temple goes back", TempleBack(part.rows, &back));
-    Fake closed = part;
-    SetMission(&closed, kTemple.id, kUnavailable, kUnread);
-    std::vector<Request> asked = p.requests;
-    asked.push_back(back);
-    const Readback cb = Verify(before.rows, closed.rows, asked);
-    bool backOk = true;
-    for (const Miss& m : cb.missed) backOk = backOk && m.request.kind != Kind::Back;
-    Check("verify: the temple's back took", backOk && cb.unaskedMissions.empty());
+
+    // The second look (StoryStampGame.cpp Settle): the plan made again on what the graph reads
+    // after the stamp asks exactly what did not stick, and nothing of the temple.
+    const Plan again = MakePlan(part.rows, true);
+    bool row = false, mission = false, temple = false;
+    for (const Request& q : again.requests) {
+        row = row || (q.kind == Kind::Row && q.word == firstRow.word);
+        mission = mission || (q.kind == Kind::Mission && q.id == kMissions[7].id);
+        temple = temple || q.id == kTemple.id || q.mission == kTemple.id;
+    }
+    Check("second look: the refused row again", row);
+    Check("second look: the mission left Active again", mission);
+    Check("second look: not the temple", !temple);
+    // The rolled-back story of bout 253: the missions after m_gp_occupation back to Unavailable
+    // with their rows none: the second look asks them all again.
+    Fake rolled = after;
+    for (size_t m = 3; m < kMissionCount; ++m) {
+        SetMission(&rolled, kMissions[m].id, kUnavailable, kRowNone);
+    }
+    const Plan back = MakePlan(rolled.rows, true);
+    int missions = 0;
+    for (const Request& q : back.requests) missions += q.kind == Kind::Mission;
+    Check("second look: a rolled-back story is asked again", missions == static_cast<int>(kMissionCount) - 3);
 }
 
 void TestBackup() {

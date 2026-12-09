@@ -14,12 +14,12 @@
 
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
+#include "game/CameraProbe.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/ModSaveGame.h"
 #include "game/Occupation.h"
 #include "game/OccupationGame.h"
 #include "game/PlaceJinGame.h"
-#include "game/PromptStopGame.h"
 #include "game/SpiritStart.h"
 #include "game/StoryProbe.h"
 #include "game/StoryProbeGame.h"
@@ -32,9 +32,11 @@ namespace {
 
 constexpr const char* kTag = "story stamp";
 constexpr uint64_t kPassMs = 500;           // the watch's pace
+constexpr uint64_t kBusyPassMs = 150;       // the pace under the black (the backup to the check)
 constexpr uint64_t kBackupWaitMs = 15000;   // the control thread's copy, at most
-constexpr uint64_t kSettleAfterMs = 2000;   // after the last queue run, before the temple
-constexpr uint64_t kCheckAfterMs = 3000;    // after the temple, before the read-back
+constexpr uint64_t kSettleAfterMs = 1000;   // after the last queue run, before the second look
+constexpr uint64_t kCheckAfterMs = 1000;    // after the second look, before the read-back
+constexpr uint64_t kHeroFreshMs = 1000;     // Jin's skeleton posed this recently counts
 constexpr uint64_t kSkipAfterMs = 45000;    // cutscenes still fast-forwarded after the check
 constexpr size_t kMostMissLines = 400;
 constexpr size_t kMostUnaskedLines = 80;
@@ -49,6 +51,9 @@ std::atomic<bool> g_atGrant{true}; // story.txt `at_grant` (the default) or `at_
 std::atomic<bool> g_gate{false};   // the save, the folder, safe mode: all as needed
 std::atomic<bool> g_backupAsked{false};
 std::atomic<int> g_backupResult{0};  // 0 waiting, 1 done, -1 failed
+// The spirit start armed and not over, or a stamp under way: other parts' graph requests wait
+// (HoldsWorldRequests).
+std::atomic<bool> g_hold{false};
 
 std::mutex g_mutex;
 std::vector<std::string> g_lines;  // for the log (g_mutex), written by the control thread
@@ -69,8 +74,8 @@ void Sayf(const char* format, ...) {
 
 // --- The game's thread ----------------------------------------------------------------------------
 
-// Black: the spirit start (at_grant) saw the grant and fades to black; its sequence starts the
-// backup (BeginBackup) once the view is black.
+// Black: the spirit start (at_grant) saw the dismount and fades to black; the backup starts with
+// the fade (BeginBackup), the requests once the view is black.
 enum class Phase { Watch, Black, Backup, Stamp, Settle, Check, Done };
 
 Phase g_phase = Phase::Watch;
@@ -79,19 +84,21 @@ uint64_t g_lastPass = 0, g_waitUntil = 0, g_skipUntil = 0;
 std::string g_lastWhy;
 Plan g_plan;
 std::vector<Request> g_asked;
+std::vector<Request> g_againAsked;  // the second look's requests (not in the read-back's count)
+bool g_again = false;               // the second look asked again (once a stamp)
 std::vector<Row> g_before;
 int g_group = 0;
 int g_unresolved = 0, g_refused = 0;
 
 // The spirit start (SpiritStart.h): its sequence, the latch that a new game's prologue was seen
-// (since the title), the prompt stops over when it was, and how the stamp ended.
+// (since the title), and how the stamp (and the second one) ended.
 constexpr const char* kSpiritTag = "spirit start";
 constexpr const char* kFadeReason = "spirit start";
 spiritstart::Sequence g_seq;
 bool g_armed = false;
-int g_promptBase = 0;
 bool g_stampEnded = false;
 int g_stampTook = 0;
+bool g_restampEnded = false;
 uint32_t g_placeSerial = 0;  // placejin::LastOutcome's serial before the shore request
 
 // The stamp ended (read back, or gave up before asking anything): for the spirit start.
@@ -145,7 +152,7 @@ uintptr_t Resolve(const Request& q) {
     return storyprobe::RuntimeTask(q.word, q.id);
 }
 
-void Ask(const Request& q) {
+void Ask(const Request& q, std::vector<Request>* asked = &g_asked) {
     const uintptr_t task = Resolve(q);
     if (!task) {
         ++g_unresolved;
@@ -159,7 +166,38 @@ void Ask(const Request& q) {
              Hex(q.id).c_str(), q.name);
         return;
     }
-    g_asked.push_back(q);
+    asked->push_back(q);
+}
+
+// Every group of `p` at once, a queue run after each (the second look and the second stamp).
+// The count asked.
+size_t AskAll(const Plan& p, std::vector<Request>* asked) {
+    const size_t before = asked->size();
+    for (int group = 0; group < p.groups; ++group) {
+        int n = 0;
+        for (const Request& q : p.requests) {
+            if (q.group != group) continue;
+            Ask(q, asked);
+            ++n;
+        }
+        if (n > 0) occupation::RunRequests();
+    }
+    return asked->size() - before;
+}
+
+// The training flashback (m_gp_omi_training) not Complete after the stamp: young Jin comes
+// (bout 253). Logged loudly; the spirit start's check then waits for the grown Jin.
+void SayFlashback(const std::vector<Row>& rows, const char* when) {
+    for (const MissionPlan& m : kMissions) {
+        if (std::string(m.name) != "m_gp_omi_training") continue;
+        int n = 0;
+        const int32_t state = detail::MissionState(rows, m.id, &n);
+        if (n > 0 && state != kComplete) {
+            Sayf("%s: %s: m_gp_omi_training (young Jin's training flashback) is %d, NOT Complete: "
+                 "the story was rolled back?",
+                 kTag, when, static_cast<int>(state));
+        }
+    }
 }
 
 void LogPlan(const Plan& p, bool dry) {
@@ -215,6 +253,7 @@ void Finish(uint64_t now) {
         Sayf("%s: unasked: mission %s %s -> %s", kTag, Hex(m.mission).c_str(),
              systemicdump::TaskStateName(m.before), systemicdump::TaskStateName(m.after));
     }
+    SayFlashback(after, "at the read-back");
     g_phase = Phase::Done;
     g_skipUntil = now + kSkipAfterMs;
     if (g_seq.step() == spiritstart::Step::Stamp) return;  // the spirit start moves him
@@ -238,20 +277,24 @@ void Reset() {
     g_settle = Settle{};
     g_plan = Plan{};
     g_asked.clear();
+    g_againAsked.clear();
+    g_again = false;
     g_before.clear();
     g_group = 0;
     g_unresolved = g_refused = 0;
     g_lastWhy.clear();
     g_seq.Reset();
     g_armed = false;
-    g_promptBase = 0;
     g_stampEnded = false;
     g_stampTook = 0;
+    g_restampEnded = false;
 }
 
-// The backup asked for and the stamp under way (both triggers).
+// The backup asked for and the stamp under way (both triggers; the spirit start's with its fade,
+// the requests waiting for the black in Phase::Backup).
 void BeginBackup(uint64_t now) {
-    cutsceneskip::ForceSkip(true);
+    // The fast-forward once black (Phase::Backup), not under the fade: the dismount shows.
+    if (g_seq.step() != spiritstart::Step::FadeOut) cutsceneskip::ForceSkip(true);
     g_backupResult.store(0, std::memory_order_relaxed);
     g_backupAsked.store(true, std::memory_order_relaxed);
     g_waitUntil = now + kBackupWaitMs;
@@ -267,32 +310,64 @@ void GiveUp(const char* why) {
 }
 
 // One step of the spirit start's sequence with what it sees now, and what it asks for done.
-void SpiritStep(uint64_t now, bool armed, bool grant) {
+// The second stamp (the spirit start's check found young Jin): what is not done now, asked at
+// once, no backup (the first stamp's is the one to roll back to).
+void Restamp() {
+    std::vector<Row> rows;
+    if (!ReadRows(&rows)) {
+        Sayf("%s: the graph did not read: nothing stamped again", kSpiritTag);
+    } else {
+        SayFlashback(rows, "before the second stamp");
+        const Plan p = MakePlan(rows, g_gifts.load(std::memory_order_relaxed));
+        std::vector<Request> asked;
+        const size_t n = occupation::CanRequest() ? AskAll(p, &asked) : 0;
+        Sayf("%s: stamped again: %zu of %zu requests asked (%d rows, %d missions, %d loose, %d gifts)",
+             kSpiritTag, n, p.requests.size(), p.rows, p.missions, p.loose, p.gifts);
+    }
+    g_restampEnded = true;
+}
+
+void SpiritStep(uint64_t now, bool armed, bool trigger) {
     spiritstart::Seen seen;
     seen.now = now;
     seen.armed = armed;
-    seen.grant = grant;
+    seen.trigger = trigger;
     seen.title = storyprobe::InTitleWorld();
     seen.stampEnded = g_stampEnded;
     seen.stampTook = g_stampTook;
     seen.stampAsked = static_cast<int>(g_asked.size());
+    seen.restampEnded = g_restampEnded;
     seen.shore = g_shore.load(std::memory_order_relaxed);
     const placejin::Outcome o = placejin::LastOutcome();
     seen.placeEnded = o.serial != g_placeSerial && !placejin::Busy();
     seen.placeDone = o.done;
     seen.placeGround = o.ground;
+    // Jin's skeleton (CameraProbe.cpp, HeroRig.h): the grown Jin's 655 joints, or another rig's
+    // (young Jin's 634 in the training flashback).
+    uint64_t heroTick = 0;
+    const uint32_t joints = camera::HeroJoints(&heroTick);
+    seen.heroSeen = joints != 0 && heroTick != 0 && now >= heroTick && now - heroTick <= kHeroFreshMs;
+    seen.heroJoints = joints;
     const spiritstart::Act a = g_seq.Update(seen);
     if (a.why) {
         Sayf("%s: %s%s (%.1f s in)", kSpiritTag, a.loud ? "FAILED: " : "", a.why,
              g_seq.startedAt() && now >= g_seq.startedAt() ? (now - g_seq.startedAt()) / 1000.0 : 0.0);
     }
-    if (a.fadeOut) fade::ToBlack(spiritstart::kFadeOutSeconds, kFadeReason);
+    if (a.fadeOut) {
+        fade::ToBlack(spiritstart::kFadeOutSeconds, kFadeReason);
+        // The backup copies files only: it starts with the fade (the requests wait for the black).
+        if (occupation::CanRequest()) BeginBackup(now);
+    }
     if (a.stamp) {
         if (!occupation::CanRequest()) {
             GiveUp("the graph's request code was NOT found (another game build?): no stamp");
-        } else {
+        } else if (g_phase == Phase::Black) {
             BeginBackup(now);
         }
+    }
+    if (a.restamp) {
+        g_restampEnded = false;
+        Restamp();
     }
     if (a.place) {
         g_placeSerial = placejin::LastOutcome().serial;
@@ -323,9 +398,18 @@ void NoteImage() {
         g_skipUntil = 0;
         cutsceneskip::ForceSkip(false);
     }
-    if (now - g_lastPass < kPassMs) return;
-    g_lastPass = now;
     const bool on = g_on.load(std::memory_order_relaxed);
+    // Other parts' graph requests wait while a stamp may come or runs (overrun's camps let the
+    // missions' rules complete the whole prologue at once: bout 253's early trigger).
+    const bool seqRuns =
+        g_seq.step() != spiritstart::Step::Watch && g_seq.step() != spiritstart::Step::Done;
+    const bool stamping = g_phase != Phase::Watch && g_phase != Phase::Done;
+    g_hold.store(on && !g_dry.load(std::memory_order_relaxed) &&
+                     (seqRuns || stamping || (g_armed && g_phase == Phase::Watch)),
+                 std::memory_order_relaxed);
+    const bool busy = seqRuns || stamping;
+    if (now - g_lastPass < (busy ? kBusyPassMs : kPassMs)) return;
+    g_lastPass = now;
     // The spirit start under way: its next step first (it fades back in on any failure, story.txt
     // turned off or the title included).
     const bool spirit =
@@ -372,26 +456,19 @@ void NoteImage() {
             const bool settled = g_settle.Update(g.newGame, now);
             if (atGrant) {
                 // The spirit start: armed once the new game just started (the strict guard held,
-                // since the title); then the grant at the ride, even if the graph changes with it
-                // (bout 249: 5557 tasks at once).
+                // since the title); then the dismount at the ride (SpiritStart.h FindTrigger).
                 if (settled && !g_armed) {
                     g_armed = true;
-                    g_promptBase = promptstop::ClosedSoFar().count;
                     fade::Prepare();
-                    Sayf("%s: armed: a new game just started in the mod's save folder; waiting for the gear "
-                         "grant at the ride (a grant task complete, or a prompt stop over: %d so far)",
-                         kSpiritTag, g_promptBase);
+                    Sayf("%s: armed: a new game just started in the mod's save folder; waiting for the "
+                         "dismount at the ride (the archer's shot: t_player_dismounted_animation_event); "
+                         "other parts' graph requests (overrun's camps) wait until it is over",
+                         kSpiritTag);
                 }
                 if (!g_armed) return;
-                const char* marker = spiritstart::GrantMarker(rows);
-                const int closed = promptstop::ClosedSoFar().count;
-                if (!marker && closed <= g_promptBase) return;
-                if (marker) {
-                    Sayf("%s: the grant: %s complete", kSpiritTag, marker);
-                } else {
-                    Sayf("%s: the grant: a prompt stop over (%d, was %d at the arming)", kSpiritTag,
-                         closed, g_promptBase);
-                }
+                const spiritstart::Found t = spiritstart::FindTrigger(rows);
+                if (t.trigger == spiritstart::Trigger::None) return;
+                Sayf("%s: the trigger: %s", kSpiritTag, t.why.c_str());
                 if (g_dry.load(std::memory_order_relaxed)) {
                     LogPlan(MakePlan(rows, g_gifts.load(std::memory_order_relaxed)), true);
                     Sayf("%s: dry: no fade, nothing stamped, Jin not moved", kSpiritTag);
@@ -423,6 +500,9 @@ void NoteImage() {
         case Phase::Black:
             return;  // the sequence starts the backup once the view is black (SpiritStep)
         case Phase::Backup: {
+            // The spirit start's backup began with the fade: the requests wait for the black.
+            if (g_seq.step() == spiritstart::Step::FadeOut) return;
+            cutsceneskip::ForceSkip(true);
             const int b = g_backupResult.load(std::memory_order_relaxed);
             if (b == 0 && now < g_waitUntil) return;
             if (b != 1) {
@@ -460,13 +540,16 @@ void NoteImage() {
         }
         case Phase::Stamp: {
             // One queue run a pass: a mission's rows and then the mission, the loose tasks, the
-            // gifts.
+            // gifts. Groups with nothing to ask are passed over in the same pass.
             const size_t before = g_asked.size();
             int n = 0;
-            for (const Request& q : g_plan.requests) {
-                if (q.group != g_group) continue;
-                Ask(q);
-                ++n;
+            for (; g_group < g_plan.groups; ++g_group) {
+                for (const Request& q : g_plan.requests) {
+                    if (q.group != g_group) continue;
+                    Ask(q);
+                    ++n;
+                }
+                if (n > 0) break;
             }
             const bool ran = n > 0 && occupation::RunRequests();
             if (n > 0) {
@@ -480,13 +563,23 @@ void NoteImage() {
             return;
         }
         case Phase::Settle: {
+            // The second look: what the plan would still ask now (a rule may have undone some),
+            // asked again once. m_am_ariake_temple is left as the rules make it: asking it back to
+            // Unavailable (until bout 253) rolled the story back to the end of m_gp_occupation,
+            // and the game then started young Jin's training flashback (docs/STORY-STAMP.md).
             if (now < g_waitUntil) return;
             std::vector<Row> rows;
-            Request back;
-            if (ReadRows(&rows) && TempleBack(rows, &back)) {
-                Sayf("%s: %s is open (a rule ran): asking it back to Unavailable", kTag, back.name);
-                Ask(back);
-                occupation::RunRequests();
+            if (!g_again && ReadRows(&rows)) {
+                const Plan p = MakePlan(rows, g_gifts.load(std::memory_order_relaxed));
+                if (!p.requests.empty()) {
+                    g_again = true;
+                    const size_t n = AskAll(p, &g_againAsked);
+                    Sayf("%s: the second look: %zu requests not done yet (%d rows, %d missions, %d "
+                         "loose, %d gifts): %zu asked again",
+                         kTag, p.requests.size(), p.rows, p.missions, p.loose, p.gifts, n);
+                } else {
+                    Sayf("%s: the second look: everything asked is done", kTag);
+                }
             }
             g_waitUntil = now + kCheckAfterMs;
             g_phase = Phase::Check;
@@ -593,5 +686,7 @@ void ReadSwitch(const std::wstring& dir) {
     }
     for (const std::string& l : lines) Log("%s", l.c_str());
 }
+
+bool HoldsWorldRequests() { return g_hold.load(std::memory_order_relaxed); }
 
 }  // namespace tsv::storystamp

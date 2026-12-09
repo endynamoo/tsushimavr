@@ -25,6 +25,7 @@
 #include "game/OniGroups.h"
 #include "game/Overrun.h"
 #include "game/SpawnSystem.h"
+#include "game/StoryStampGame.h"
 #include "game/SystemicDump.h"
 #include "game/SystemicDumpGame.h"
 
@@ -881,6 +882,7 @@ void LookAtTowns(uint64_t now) {
 // --- The load ----------------------------------------------------------------------------------------
 
 bool g_loadDue = false;
+bool g_saidHeld = false;
 uint64_t g_loadSince = 0;
 
 void OnLoad(uint64_t now) {
@@ -970,7 +972,16 @@ void NoteImage(bool gameplay, bool menu) {
         g_campJobs.clear();
         g_campPhase = CampPhase::Idle;
     }
-    if (g_loadDue) OnLoad(now);
+    // The spirit start armed or a story stamp running (StoryStampGame.h): the camps' requests
+    // wait (their queue run let the missions' rules complete the whole prologue mid-ride, bout
+    // 253). The load stays due: the camps run once it is over.
+    const bool held = storystamp::HoldsWorldRequests();
+    if (g_loadDue && held && !g_saidHeld) {
+        g_saidHeld = true;
+        Say("overrun: the camps wait: the spirit start (story.txt stamp) is armed or running");
+    }
+    if (!held) g_saidHeld = false;
+    if (g_loadDue && !held) OnLoad(now);
     CampPhaseStep(now);
     const bool play = gameplay && !menu && jin;
     if (g_now.Pools() && play && now - g_lastPools >= kPoolsMs) {
