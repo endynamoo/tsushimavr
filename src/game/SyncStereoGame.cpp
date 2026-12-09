@@ -81,6 +81,12 @@ std::atomic<bool> g_grassDeferred{false};
 std::atomic<bool> g_cutNext{false};      // a camera cut for the next tick (a change of mode)
 safetyhook::MidHook g_foldHook;   // SetViewProjFrustum's first instruction
 safetyhook::MidHook g_grassHook;  // frame end's grass release
+safetyhook::MidHook g_flipHook;   // the scheduler's flip reading jobs made (+0x4D89E2)
+std::atomic<uint32_t> g_flipSeq{0};     // flips seen
+std::atomic<uint32_t> g_madeAtFlip{0};  // jobs made as the last flip read it
+uint32_t g_lastFlipSeq = 0;             // game thread: g_flipSeq at the last frame end
+std::atomic<bool> g_paused{false};      // the second render paused (Backoff): the eyes alternate
+Backoff g_backoff;                      // game thread
 
 // Each eye's camera as its last render left it: put back as the previous camera before that
 // eye's temporal update, so each eye's motion is measured against its own last image.
@@ -97,7 +103,10 @@ EyeBank g_bank[2];  // game thread
 
 struct SecondStats {
     uint64_t ran = 0, busy = 0, faults = 0;
+    uint64_t running = 0, open = 0, noFlip = 0, noClock = 0;  // busy's reasons, and no clock
+    uint64_t waited = 0;  // ticks whose jobs were still running at first and finished in wait_ms
     double ms = 0.0, worstMs = 0.0;
+    double waitMs = 0.0, worstWaitMs = 0.0;  // the time spent waiting for the jobs
     uint64_t lastLog = 0;
     bool first = true;
 };
@@ -233,6 +242,8 @@ void Apply(const Settings& s) {
     g_waitMs.store(s.waitMs, std::memory_order_relaxed);
     g_health = HealthWindow{};
     g_judge = HealthJudge{};
+    g_backoff = Backoff{};
+    g_paused.store(false, std::memory_order_relaxed);
     if (before.mode == Mode::On && s.mode != Mode::On) ClearGuard("`on` was turned off");
     // A change of mode or eyes: no history crosses it (the banks, and a camera cut, as the
     // game's set cut +0x806D80 makes one: the word at least 1, the byte 1).
@@ -277,7 +288,8 @@ void OnFrustum(SafetyHookContext& ctx) {
 
 bool SecondWanted() {
     return g_mode.load(std::memory_order_acquire) == Mode::On &&
-           g_planOk.load(std::memory_order_acquire) && !g_broken.load(std::memory_order_relaxed);
+           g_planOk.load(std::memory_order_acquire) && !g_broken.load(std::memory_order_relaxed) &&
+           !g_paused.load(std::memory_order_relaxed);
 }
 
 std::wstring GuardPath() {
@@ -319,6 +331,25 @@ void FallBack(const char* why) {
         "once a tick again and the probe's summaries go on; restart the game to try `on` again",
         why);
     ClearGuard("the second render stopped on its own");
+}
+
+// Two bad windows in a row (Health): pause the second render and try again later (Backoff,
+// SyncStereo.h), or, when the retries are used up, fall back for the run.
+void Pause(Verdict v, uint64_t now) {
+    if (g_broken.load()) return;
+    const uint64_t ms = g_backoff.Fall(v, now);
+    if (ms == 0) {
+        char why[160];
+        snprintf(why, sizeof(why), "%s (after %d pauses)", VerdictName(v), kMostPauses);
+        FallBack(why);
+        return;
+    }
+    g_paused.store(true, std::memory_order_relaxed);
+    g_bank[0].valid = g_bank[1].valid = false;
+    g_cutNext.store(true, std::memory_order_relaxed);
+    Log("sync stereo: PAUSED for %llu s (pause %d): %s. The eyes alternate (AER) meanwhile; "
+        "then the second render tries again",
+        static_cast<unsigned long long>(ms / 1000), g_backoff.pauses, VerdictName(v));
 }
 
 bool WriteBytes(uintptr_t address, const void* in, size_t size) {
@@ -609,20 +640,34 @@ void SecondSummary(uint64_t now) {
     if (span < 10000) return;
     const uint64_t hf = frames - r.headsetFrames0, hp = pairs - r.headsetPairs0;
     const bool eyes = g_eyes.load(std::memory_order_relaxed);
-    Log("sync stereo: second render 10 s: %.1f ticks/s, %.1f second renders/s = %.1f %s/s "
-        "(each eye %.1f fps), %.1f presents/s; ran %llu (avg %.2f ms, worst %.2f ms on the game's "
-        "thread), skipped %llu (jobs still running after %d ms), %llu not a pair's left eye; "
-        "headset %.1f fps, %.0f%% of them pairs; SetPose in the second render %u%s%s",
+    const auto u = [](uint64_t v) { return static_cast<unsigned long long>(v); };
+    const uint64_t asked = st.ran + st.busy + st.noClock;
+    char state[200] = "";
+    if (g_broken.load()) {
+        snprintf(state, sizeof(state), "; OFF for this run: %s", g_brokenWhy);
+    } else if (g_paused.load()) {
+        snprintf(state, sizeof(state), "; PAUSED for %llu s more (pause %d), the eyes alternate",
+                 u(g_backoff.until > now ? (g_backoff.until - now + 999) / 1000 : 0),
+                 g_backoff.pauses);
+    }
+    // Ticks are the game's 3D-world ticks with the camera found (menus and loading are not
+    // counted; their presents are).
+    Log("sync stereo: second render 10 s: %.1f 3D ticks/s, %.1f second renders/s = %.1f %s/s "
+        "(each eye %.1f fps), %.1f presents/s; of %llu asked: ran %llu (avg %.2f ms, worst %.2f "
+        "ms on the game's thread), skipped %llu (%llu jobs still running after %d ms, %llu a job "
+        "opened after frame end, %llu no scheduler flip seen), %llu no clock; jobs waited for in "
+        "%llu (avg %.2f ms, worst %.2f ms); %llu not a pair's left eye; headset %.1f fps, %.0f%% "
+        "of them pairs; SetPose in the second render %u%s",
         PerSecond(r.frameEnds, span), PerSecond(st.ran, span), PerSecond(st.ran, span),
         eyes ? "pairs" : "repeats", eyes ? PerSecond(st.ran, span) : PerSecond(r.frameEnds, span),
-        PerSecond(presents - r.presents0, span), static_cast<unsigned long long>(st.ran),
-        st.ran ? st.ms / st.ran : 0.0, st.worstMs, static_cast<unsigned long long>(st.busy),
-        g_waitMs.load(), static_cast<unsigned long long>(r.notVr), PerSecond(hf, span),
+        PerSecond(presents - r.presents0, span), u(asked), u(st.ran),
+        st.ran ? st.ms / st.ran : 0.0, st.worstMs, u(st.busy), u(st.running), g_waitMs.load(),
+        u(st.open), u(st.noFlip), u(st.noClock), u(st.waited),
+        st.waited ? st.waitMs / st.waited : 0.0, st.worstWaitMs, u(r.notVr), PerSecond(hf, span),
         hf ? 100.0 * static_cast<double>(hp) / static_cast<double>(hf) : 0.0,
-        g_posesInSecond.exchange(0, std::memory_order_relaxed),
-        g_broken.load() ? "; OFF for this run: " : "", g_broken.load() ? g_brokenWhy : "");
-    st.ran = st.busy = 0;
-    st.ms = st.worstMs = 0.0;
+        g_posesInSecond.exchange(0, std::memory_order_relaxed), state);
+    st.ran = st.busy = st.running = st.open = st.noFlip = st.noClock = st.waited = 0;
+    st.ms = st.worstMs = st.waitMs = st.worstWaitMs = 0.0;
     r = RateStats{};
     r.since = now;
     r.presents0 = presents;
@@ -652,6 +697,7 @@ void Health(uint64_t now, bool wanted, Second result) {
     const bool eyes = g_eyes.load(std::memory_order_relaxed);
     const Verdict v = Judge(g_health, eyes);
     const bool fall = g_judge.Add(v);
+    if (v == Verdict::Good) g_backoff.Good();
     if (v != Verdict::Good && v != Verdict::Wait) {
         Log("sync stereo: health: %s (ticks %llu, ran %llu, skipped %llu, presents %llu, headset "
             "%llu frames, %llu pairs)%s",
@@ -661,16 +707,21 @@ void Health(uint64_t now, bool wanted, Second result) {
             static_cast<unsigned long long>(g_health.presents),
             static_cast<unsigned long long>(g_health.headsetFrames),
             static_cast<unsigned long long>(g_health.headsetPairs),
-            fall ? "; the second time in a row" : "; once more and it falls back");
+            fall ? "; the second time in a row" : "; once more and it pauses");
     }
-    if (fall) FallBack(VerdictName(v));
+    if (fall) Pause(v, now);
     g_health = HealthWindow{};
-    (void)now;
 }
 
-// The job scheduler's jobs all finished (step 46 waits on exactly this), waiting up to
-// wait_ms for it; the second render starts only then.
-bool JobsDone() {
+// The first render's jobs, after its frame end (JobsAfterFlip, SyncStereo.h): every command
+// context the scheduler's flip submitted is closed. Only `Running` is waited for (up to wait_ms);
+// the time waited goes to *waited (ms, 0 when it was done at once).
+Jobs JobsAfterFrameEnd(double* waited) {
+    *waited = 0.0;
+    const uint32_t seq = g_flipSeq.load(std::memory_order_acquire);
+    const bool flipped = seq != g_lastFlipSeq;
+    g_lastFlipSeq = seq;
+    const uint32_t madeAtFlip = g_madeAtFlip.load(std::memory_order_relaxed);
     const uintptr_t scheduler = g_base + kScheduler;
     const int waitMs = g_waitMs.load(std::memory_order_relaxed);
     LARGE_INTEGER f{}, t0{}, t{};
@@ -679,15 +730,29 @@ bool JobsDone() {
     for (;;) {
         uint32_t made = 0, done = 0;
         if (!ReadValue(scheduler + kJobsMade, &made) || !ReadValue(scheduler + kJobsDone, &done)) {
-            return false;
+            return Jobs::NoFlip;
         }
-        if (made == done) return true;
+        const Jobs j = JobsAfterFlip(flipped, madeAtFlip, made, done);
         QueryPerformanceCounter(&t);
+        if (j != Jobs::Running) {
+            if (t.QuadPart != t0.QuadPart) *waited = Ms(t0, t);
+            return j;
+        }
         if (waitMs <= 0 || !f.QuadPart || (t.QuadPart - t0.QuadPart) * 1000 >= f.QuadPart * waitMs) {
-            return false;
+            return j;
         }
         SwitchToThread();
     }
+}
+
+// The scheduler's flip in frame end (+0x4D89E2, rdi = the scheduler): what it is about to submit.
+void OnFlip(SafetyHookContext& ctx) {
+    const uintptr_t scheduler = static_cast<uintptr_t>(ctx.rdi);
+    if (scheduler != g_base + kScheduler) return;
+    uint32_t made = 0;
+    if (!ReadValue(scheduler + kJobsMade, &made)) return;
+    g_madeAtFlip.store(made, std::memory_order_relaxed);
+    g_flipSeq.fetch_add(1, std::memory_order_release);
 }
 
 // Right after the first render's frame end: the second render, with the clock frozen. Game
@@ -705,14 +770,25 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
         ReleaseDeferredGrass();
         return Second::NotVr;
     }
-    if (!JobsDone()) {
+    double waited = 0.0;
+    const Jobs jobs = JobsAfterFrameEnd(&waited);
+    if (jobs != Jobs::Done) {
         ++st.busy;
+        if (jobs == Jobs::Running) ++st.running;
+        if (jobs == Jobs::Open) ++st.open;
+        if (jobs == Jobs::NoFlip) ++st.noFlip;
         g_bank[1].valid = false;
         ReleaseDeferredGrass();
         return Second::Busy;
     }
+    if (waited > 0.0) {
+        ++st.waited;
+        st.waitMs += waited;
+        st.worstWaitMs = std::fmax(st.worstWaitMs, waited);
+    }
     float clock[kClockFloats];
     if (!ReadBytes(g_base + kGameClock, clock, sizeof(clock))) {
+        ++st.noClock;
         ReleaseDeferredGrass();
         return Second::NoClock;
     }
@@ -725,6 +801,7 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     if (eyes) {
         float world[16];
         if (!ReadBytes(camera + kWorld, world, sizeof(world))) {
+            ++st.noClock;
             ReleaseDeferredGrass();
             return Second::NoClock;
         }
@@ -830,6 +907,16 @@ void OnFrameEnd(SafetyHookContext&) {
     const uintptr_t camera = MainCamera();
     g_mainCamera.store(camera, std::memory_order_relaxed);
     const Mode mode = g_mode.load(std::memory_order_acquire);
+    if (g_backoff.Resume(now) && !g_broken.load()) {
+        g_paused.store(false, std::memory_order_relaxed);
+        g_health = HealthWindow{};
+        g_judge = HealthJudge{};
+        g_bank[0].valid = g_bank[1].valid = false;
+        g_cutNext.store(true, std::memory_order_relaxed);
+        g_lastFlipSeq = g_flipSeq.load(std::memory_order_acquire);
+        Log("sync stereo: the pause is over: the second render tries again (pause %d so far)",
+            g_backoff.pauses);
+    }
     if (mode == Mode::Off) {
         ReleaseDeferredGrass();
         CutIfAsked(camera);
@@ -872,6 +959,9 @@ void OnFrameEnd(SafetyHookContext&) {
             ++g_rate.frameEnds;
             Health(now, result != Second::NotVr && result != Second::NoClock, result);
             healthDone = true;
+            SecondSummary(now);
+        } else if (mode == Mode::On && g_paused.load(std::memory_order_relaxed)) {
+            ++g_rate.frameEnds;
             SecondSummary(now);
         }
     }
@@ -1070,9 +1160,10 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_foldHook = safetyhook::create_mid(reinterpret_cast<void*>(base + f.at[kTSetViewProj]),
                                             &OnSetViewProj);
         g_grassHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kGrassSite), &OnGrass);
-        g_planOk.store(g_foldHook && g_grassHook, std::memory_order_release);
+        g_flipHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kFlipRead), &OnFlip);
+        g_planOk.store(g_foldHook && g_grassHook && g_flipHook, std::memory_order_release);
         Log("sync stereo: the second render's %d calls and checks found (%d steps, %d stamps, the "
-            "scheduler, the grass release)%s",
+            "scheduler and its flip, the grass release)%s",
             g_callCount + g_tailCount, g_plan.steps, static_cast<int>(std::size(kStamps)),
             g_planOk.load() ? "" : ", but a hook FAILED: `on` only probes");
     } else {
@@ -1110,6 +1201,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_prevHook = {};
         g_foldHook = {};
         g_grassHook = {};
+        g_flipHook = {};
         g_mode.store(Mode::Off, std::memory_order_release);
         Log("sync stereo: NOT installed: the frame end's hook failed");
         return;
@@ -1134,7 +1226,8 @@ bool PairsPerTick() {
 bool FallbackPairs() {
     return g_mode.load(std::memory_order_acquire) == Mode::On &&
            g_eyes.load(std::memory_order_relaxed) &&
-           (g_broken.load(std::memory_order_relaxed) || !g_planOk.load(std::memory_order_acquire));
+           (g_broken.load(std::memory_order_relaxed) || g_paused.load(std::memory_order_relaxed) ||
+            !g_planOk.load(std::memory_order_acquire));
 }
 
 bool InSecondRender() {

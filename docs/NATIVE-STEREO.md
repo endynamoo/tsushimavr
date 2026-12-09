@@ -486,9 +486,17 @@ by its name).
 What runs, after the tick's frame end returns (`+0x4C5081`), on the game's thread, only in a 3D
 world, with the main camera found:
 
-1. **Not now**: if the job scheduler (`+0x1A1F850`) has made more jobs (`+0x2B5C60`) than it
-   finished (`+0x2B5C64`) [static: step 46 `+0x4DBAA0` waits on exactly these], the second
-   render is skipped this tick (counted as `skipped ... (jobs still running)`).
+1. **Not now**: the first render's command contexts are not all closed yet. The job scheduler
+   (`+0x1A1F850`) counts jobs made (`+0x2B5C60`) and jobs done (`+0x2B5C64`); step 46
+   `+0x4DBAA0` waits inside the tick until they are equal. But frame end's scheduler flip
+   (`+0x5779E8` calls `+0x4D8850`) reads jobs made (`+0x4D89E2`), submits that many and sets jobs
+   made to 0 (`+0x4D9AA3`), while jobs done is set to 0 only by frame begin (`+0x4D7EB0`, at
+   `+0x4D832A`) [static]. So after frame end `made == done` is never true (made 0, done the
+   frame's count): until 2026-12-09 that test skipped every tick (`ran 0`) and the health check
+   fell back after ~10 s, in every run. Now a hook at `+0x4D89E2` keeps what the flip read, and
+   the second render starts when jobs done has reached it and jobs made is still 0
+   (`JobsAfterFlip`, tested); its own frame begin starts a fresh count. Skips are counted by
+   reason: jobs still running after `wait_ms`, a job opened after frame end, no flip seen.
 2. **The clock frozen** (`+0x149EDF0`, read in Clock_Update `+0x56EE80` [static]): real dt
    [0] = 1e-4, game dts [2] [6] [14] = 0, [10] = [12] x 1e-4 (not 0: the tick's "time moves"
    test, `ucomiss [+0x149EE18], 0`, gates store previous and four `+0x59E160` calls), the
@@ -568,15 +576,21 @@ the function's first bytes. What changed:
   previous leaves (as with alternating eyes). Banked cameras with a shared texture reproject the
   other eye's image as if it were this eye's last one: 6 cm of doubling.
 - **The jobs are waited for** (`wait_ms=3`, 0-8): the second render starts when the job scheduler
-  has finished what it made, as step 46 waits for; after `wait_ms` the tick is skipped.
+  has closed every context frame end's flip submitted; after `wait_ms` the tick is skipped. The
+  10 s summary says how many ticks waited and how long (avg, worst).
 - **The camera hook leaves the main view alone during the second render** (a SetPose there keeps
   the first render's pose and runs none of the hook's once-a-tick work); counted in the summary.
-- **The fail-safe, back to alternating eyes (AER)** for the rest of the run, logged `FALLING BACK
-  to alternating eyes (AER) for this run: <why>`. Once the second render is off for the run (or
-  cannot run at all), the camera alternates eyes with `on` as `stereo_on.txt` does, so the
-  headset keeps its depth. A single skipped tick only repeats the last pair. It falls back on:
+- **The fail-safe, back to alternating eyes (AER)**, logged `PAUSED for N s (pause K): <why>`
+  or, for the rest of the run, `FALLING BACK to alternating eyes (AER) for this run: <why>`.
+  While paused or off (or when it cannot run at all), the camera alternates eyes with `on` as
+  `stereo_on.txt` does, so the headset keeps its depth. A single skipped tick only repeats the
+  last pair. A pause ends with `the pause is over: the second render tries again`; each pause is
+  twice the last (10, 20, 40, 80, then 160 s; a good health window starts over at 10 s)
+  (`Backoff`, tested). Skipped ticks retry for the whole run; the other health verdicts give up
+  after 3 pauses. It falls back for the run on:
   - a fault in any call (as before);
-  - the health check, twice in a row over windows of 300 ticks (`Judge`, tested): under half the
+  - the health check, twice in a row over windows of 300 ticks (`Judge`, tested), pausing first
+    as above: under half the
     ticks had their second render (jobs still running), fewer presents than the ticks plus half
     the second renders (the second render makes no present of its own), more than 1.25 times the
     renders (the eyes cannot be told apart), or under half the headset's frames showed a pair;
@@ -585,15 +599,18 @@ the function's first bytes. What changed:
     and removed after a minute (or when it stops on its own, or `on` is turned off). Found at the
     next start, that start only probes (AER) and removes it; the start after tries `on` again.
   - the second render's calls not all found (another build): AER.
-- **The frame rate**, every 10 s: `sync stereo: second render 10 s: T ticks/s, R second
-  renders/s = R pairs/s (each eye R fps), P presents/s; ran N (avg X ms, worst Y ms on the game's
-  thread), skipped M (jobs still running after 3 ms), K not a pair's left eye; headset H fps, S%
-  of them pairs; SetPose in the second render Z`. Compare with `xr: loop frame avg` and `game:
-  present fps`.
+- **The frame rate**, every 10 s: `sync stereo: second render 10 s: T 3D ticks/s, R second
+  renders/s = R pairs/s (each eye R fps), P presents/s; of A asked: ran N (avg X ms, worst Y ms
+  on the game's thread), skipped M (a jobs still running after 3 ms, b a job opened after frame
+  end, c no scheduler flip seen), d no clock; jobs waited for in W (avg, worst ms); K not a
+  pair's left eye; headset H fps, S% of them pairs; SetPose in the second render Z[; PAUSED for
+  N s more | ; OFF for this run: why]`. T counts only ticks in a 3D world with the camera found;
+  P counts every present (menus and loading too), so P can be far above T after a load. Compare
+  with `xr: loop frame avg` and `game: present fps`.
 
 The new keys of `native_stereo.txt` (after the word `on`): `eyes=0` (the first gate),
 `eye_history=1`, `wait_ms=N`, and as before `particles=1`, `probe_frames=`, `probe_every=`.
-Tests: `sync_stereo_selftest` 111 checks (the words and keys, a hooked first instruction refused
+Tests: `sync_stereo_selftest` 131 checks (the jobs after the flip and the backoff added) (the words and keys, a hooked first instruction refused
 in memory, `TextOfFile` on a made PE and on the exe, the health verdicts and the twice-in-a-row
 rule, the plan's 67 steps in the exe).
 

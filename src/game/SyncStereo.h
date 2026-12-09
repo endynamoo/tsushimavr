@@ -655,6 +655,50 @@ inline constexpr uint32_t kJobsDone = 0x2B5C64;
 inline constexpr Piece kSchedulerPiece = {0x4DBAAA,
                                           "8B 91 60 5C 2B 00 48 8B F9 8B 81 64 5C 2B 00 3B C2"};
 
+// The scheduler's frame [static]. Jobs made counts the frame's command contexts (each opened by a
+// `lock xadd` on +0x2B5C60, +0x4DA4AB), jobs done counts the ones closed (`lock inc` +0x4DA314).
+// Frame end calls the scheduler's flip (+0x5779E8: +0x4D8850(scheduler)), which reads jobs made
+// (+0x4D89E2), submits that many contexts and sets jobs made to 0 (+0x4D9AA3); jobs done is set
+// to 0 only by frame begin's scheduler call (+0x4D7EB0, at +0x4D832A). So after frame end jobs
+// made is 0 and jobs done is the frame's count: `made == done` (what step 46 waits for inside
+// the frame) is never true there. The second render waits instead until jobs done reaches what
+// the flip read (OnFlip hooks +0x4D89E2), and its own frame begin then starts a fresh count.
+inline constexpr uint32_t kFlipCall = 0x5779E8;      // frame end: call flip(scheduler)
+inline constexpr uint32_t kFlipArg = 0x5779E1;       // lea rcx, scheduler
+inline constexpr uint32_t kFlip = 0x4D8850;
+inline constexpr uint32_t kFlipRead = 0x4D89E2;      // mov r15d, [rdi + jobs made] (the hook)
+inline constexpr Piece kFlipPieces[] = {
+    {kFlipRead, "44 8B BF 60 5C 2B 00 44 89 7D 88"},
+    {0x4D9A9D, "33 C0 49 89 4D 48 41 89 85 60 5C 2B 00"},  // jobs made = 0
+    {0x4D832A, "C7 87 64 5C 2B 00 00 00 00 00"},            // frame begin: jobs done = 0
+    {0x4DA314, "F0 FF 81 64 5C 2B 00"},                     // a context closed: jobs done + 1
+};
+
+// Where the first render's jobs are, read right after its frame end.
+enum class Jobs : uint8_t {
+    Done,     // every context the flip submitted is closed (and none opened since)
+    Running,  // jobs done is still under what the flip read: wait (up to wait_ms)
+    Open,     // jobs made is not 0: a context was opened after the flip
+    NoFlip,   // no flip seen since the last frame end: the counters are not this frame's
+};
+
+inline Jobs JobsAfterFlip(bool flipped, uint32_t madeAtFlip, uint32_t made, uint32_t done) {
+    if (!flipped) return Jobs::NoFlip;
+    if (made != 0) return Jobs::Open;
+    if (done < madeAtFlip) return Jobs::Running;
+    return Jobs::Done;
+}
+
+inline const char* JobsName(Jobs j) {
+    switch (j) {
+        case Jobs::Done: return "done";
+        case Jobs::Running: return "jobs still running";
+        case Jobs::Open: return "a job opened after frame end";
+        case Jobs::NoFlip: return "no scheduler flip seen";
+    }
+    return "?";
+}
+
 // Frame end's last call releases the grass's two per-frame buffers (+0x98, +0xB8 through the
 // engine's retire +0x7E23A0). Between the eyes it would leave the second render without them,
 // so the first render's frame end skips it (the hook sets rip past the call) and the second
@@ -727,6 +771,15 @@ Plan CheckPlan(const Found& found, Fetch&& fetch) {
     if (!Matches(fetch(kSchedulerPiece.delta, PatternSize(kSchedulerPiece.pattern)),
                  kSchedulerPiece.pattern)) {
         return fail("the scheduler", "its counters");
+    }
+    for (const Piece& g : kFlipPieces) {
+        if (!Matches(fetch(g.delta, PatternSize(g.pattern)), g.pattern)) {
+            return fail("the scheduler's flip", "its bytes");
+        }
+    }
+    if (RelTarget(kFlipArg, 3, 7, fetch) != kScheduler ||
+        RelTarget(kFlipCall, 1, 5, fetch) != kFlip) {
+        return fail("the scheduler's flip", "frame end's call");
     }
     for (const Piece& g : kGrassPieces) {
         if (!Matches(fetch(g.delta, PatternSize(g.pattern)), g.pattern)) {
@@ -945,6 +998,40 @@ struct HealthJudge {
         bad = v == Verdict::Good ? 0 : bad + 1;
         return bad >= 2;
     }
+};
+
+// After two bad windows in a row the second render pauses (the eyes alternate, AER) and then
+// tries again, each pause twice as long as the last (10 s, 20 s, 40 s, 80 s, then 160 s). Skipped
+// ticks (busy) may pass, so they retry for the whole run; the other verdicts say the renders are
+// wrong, not late, and give up for the run after kMostPauses pauses. A good window starts the
+// pauses over. A fault never retries (FallBack).
+inline constexpr uint64_t kFirstPauseMs = 10000;
+inline constexpr int kLongestPauseStep = 4;  // 10 s << 4 = 160 s
+inline constexpr int kMostPauses = 3;
+
+struct Backoff {
+    int pauses = 0;          // pauses since the last good window
+    uint64_t until = 0;      // paused until this time (ms), 0 = running
+    // A fall (two bad windows in a row) at `now`: the pause in ms, or 0 = off for the run.
+    uint64_t Fall(Verdict v, uint64_t now) {
+        if (v != Verdict::Busy && pauses >= kMostPauses) {
+            until = 0;
+            return 0;
+        }
+        const int step = pauses < kLongestPauseStep ? pauses : kLongestPauseStep;
+        const uint64_t ms = kFirstPauseMs << step;
+        ++pauses;
+        until = now + ms;
+        return ms;
+    }
+    bool Paused(uint64_t now) const { return until != 0 && now < until; }
+    // True once, when a pause has run out at `now`.
+    bool Resume(uint64_t now) {
+        if (until == 0 || now < until) return false;
+        until = 0;
+        return true;
+    }
+    void Good() { pauses = 0; }
 };
 
 // Events per second over a span in milliseconds (0 for an empty span).
