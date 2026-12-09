@@ -44,6 +44,9 @@
 //   spawn <name|hex>    a kind (a prefab) to add to a hostile roster in a fight near Jin, if the
 //                       spawn manager may spawn it (at most 4). Refused: nothing is made
 //   spawns <n>          how many `spawn` makes in one fight, all kinds together (2; 0 to 6)
+//   looks_probe         read only (docs/LEGENDS-LOOKS.md): once a prefab, which of the Oni
+//                       looks (LegendsLooks.h kOniLookNames) its table carries as flavors and
+//                       its model as groups; once a person near Jin, his applied flavors
 
 #include <cctype>
 #include <cmath>
@@ -214,6 +217,7 @@ struct Settings {
     int lookCount = 0;
     bool lookReplace = false;
     bool looksAll = false;
+    bool looksProbe = false;  // `looks_probe` (docs/LEGENDS-LOOKS.md)
     uint64_t spawn[kMostSpawnKinds] = {};  // `spawn` words
     int spawnCount = 0;
     int spawns = kDefaultSpawns;
@@ -223,6 +227,7 @@ inline bool SameSettings(const Settings& a, const Settings& b) {
     if (a.on != b.on || a.chance != b.chance || a.only != b.only || a.probe != b.probe ||
         a.hits != b.hits || a.kindCount != b.kindCount || a.lookCount != b.lookCount ||
         a.lookReplace != b.lookReplace || a.looksAll != b.looksAll ||
+        a.looksProbe != b.looksProbe ||
         a.spawnCount != b.spawnCount || a.spawns != b.spawns) {
         return false;
     }
@@ -331,6 +336,8 @@ inline Settings Parse(const char* text, bool exists, int* bad = nullptr) {
             s.lookReplace = true;
         } else if (std::strcmp(key, "looks_all") == 0 && !*value) {
             s.looksAll = true;
+        } else if (std::strcmp(key, "looks_probe") == 0 && !*value) {
+            s.looksProbe = true;
         } else if (std::strcmp(key, "spawn") == 0 && KindOrName(value) &&
                    s.spawnCount < kMostSpawnKinds) {
             s.spawn[s.spawnCount++] = KindOrName(value);

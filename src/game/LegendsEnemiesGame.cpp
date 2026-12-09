@@ -2,6 +2,8 @@
 
 #include <windows.h>
 
+#include <intrin.h>
+
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -18,6 +20,7 @@
 #include "game/LegendsEnemies.h"
 #include "game/LegendsLooks.h"
 #include "game/MoreEnemies.h"
+#include "game/PsysLookupGame.h"
 
 namespace tsv::legends {
 namespace {
@@ -127,6 +130,7 @@ std::atomic<bool> g_managerReady{false};  // the spawn manager's bytes as expect
 // What the hook needs, set by SetSettings (read on any thread the game spawns on).
 std::atomic<bool> g_looksOn{false};
 std::atomic<bool> g_probeOn{false};
+std::atomic<bool> g_looksProbeOn{false};  // `looks_probe` (docs/LEGENDS-LOOKS.md)
 std::atomic<uint64_t> g_lookIds[kMostSpawnKinds] = {};
 std::atomic<int32_t> g_lookFor[kMostSpawnKinds] = {};
 std::atomic<int> g_lookCount{0};
@@ -475,6 +479,175 @@ void ShowPrefab(uintptr_t object, int32_t archetype, const char* where) {
     }
 }
 
+// --- `looks_probe` (docs/LEGENDS-LOOKS.md, read only) ----------------------------------------------
+//
+// A model's groups [static, +0x58D4E0 FindGroup(object, hash)]: model = [object+0x28] (unless
+// [object+0x580] holds another, then +0xA11670 finds it: not followed here, logged), the groups
+// at [model+0x90] (0x40 bytes each, count int [model+0x98]), then a sorted index of
+// {hash, group} 16-byte rows right after them (signed). A group's bit (u16 group+0xC) in the
+// removed bitset [object+0x4F0] (+0x589190 IsGroupRemoved).
+constexpr uintptr_t kGroups = 0x90, kGroupCount = 0x98, kGroupSize = 0x40, kOtherModel = 0x580,
+                    kRemovedBits = 0x4F0, kGroupBit = 0xC;
+constexpr int kMostGroups = 8192;
+
+// The group named `hash` in `object`'s model, or 0; -1 when the model is another (+0x580).
+intptr_t GroupOf(uintptr_t object, uint64_t hash) {
+    if (Get<uintptr_t>(object + kOtherModel, 0)) return -1;
+    const uintptr_t model = Get<uintptr_t>(object + kFlavorData, 0);
+    const uintptr_t groups = Get<uintptr_t>(model + kGroups, 0);
+    const int32_t n = Get<int32_t>(model + kGroupCount, -1);
+    if (!model || !groups || n <= 0 || n > kMostGroups) return 0;
+    const uintptr_t index = groups + static_cast<uintptr_t>(n) * kGroupSize;
+    int lo = 0, hi = n;
+    while (lo < hi) {
+        const int mid = lo + (hi - lo) / 2;
+        uint64_t at = 0;
+        if (!Read(index + static_cast<uintptr_t>(mid) * 16, &at, sizeof(at))) return 0;
+        if (at == hash) return static_cast<intptr_t>(
+            Get<uintptr_t>(index + static_cast<uintptr_t>(mid) * 16 + 8, 0));
+        if (static_cast<int64_t>(at) < static_cast<int64_t>(hash)) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return 0;
+}
+
+bool GroupRemoved(uintptr_t object, uintptr_t group) {
+    const uint16_t bit = Get<uint16_t>(group + kGroupBit, 0xFFFF);
+    const uintptr_t bits = Get<uintptr_t>(object + kRemovedBits, 0);
+    if (bit == 0xFFFF || !bits) return false;
+    return (Get<uint64_t>(bits + (bit >> 6) * 8, 0) >> (bit & 63)) & 1;
+}
+
+uintptr_t g_looksShown[kMostPrefabs] = {};  // prefab data shown by looks_probe (g_lookLock)
+int g_looksShownCount = 0;
+std::atomic<uint32_t> g_looksPersons{0};    // person lines, a few hundred only
+
+// Once a prefab: which Oni looks its table carries (and the row's object and its kind word
+// +0x10), and which its model has as groups (shown or removed in this person).
+bool LooksPrefab(uintptr_t object, int32_t archetype, const char* where) {
+    static uint64_t ids[kMostFlavorRows];  // under g_lookLock
+    uintptr_t data = Get<uintptr_t>(object + kFlavorData, 0);
+    std::lock_guard lock(g_lookLock);
+    if (!data || g_looksShownCount >= kMostPrefabs) return false;
+    for (int i = 0; i < g_looksShownCount; ++i) {
+        if (g_looksShown[i] == data) return false;
+    }
+    const int n = FlavorIds(object, ids, kMostFlavorRows, &data);
+    g_looksShown[g_looksShownCount++] = data;
+    const uint32_t carried = n > 0 ? OniLooksCarried(ids, n) : 0;
+    const int32_t groupCount = Get<int32_t>(data + kGroupCount, -1);
+    Log("%s: looks_probe: prefab %llX (%s, %s): %d rows in its table, %d groups in its model%s; "
+        "Oni looks carried: %d", kName, static_cast<unsigned long long>(data),
+        animal::Name(archetype), where, n, groupCount,
+        Get<uintptr_t>(object + kOtherModel, 0) ? " (another model at +0x580: groups not read)" : "",
+        static_cast<int>(__popcnt(carried)));
+    for (int i = 0; i < kOniLookCount; ++i) {
+        const uint64_t h = NameHash(kOniLookNames[i]);
+        const intptr_t group = GroupOf(object, h);
+        const bool row = (carried >> i) & 1;
+        if (!row && group <= 0) continue;
+        uintptr_t what = 0;
+        if (row) {
+            // The row's object, as +0x9D4D70 hands it to ApplyFlavors.
+            uintptr_t holder = Get<uintptr_t>(data + kFlavorHolder, 0);
+            uintptr_t table = Get<uintptr_t>(holder, 0);
+            uintptr_t rows = Get<uintptr_t>(table + kFlavorRows, 0);
+            for (int k = 0; k < n; ++k) {
+                if (ids[k] == h) {
+                    what = Get<uintptr_t>(rows + static_cast<uintptr_t>(k) * 16 + 8, 0);
+                    break;
+                }
+            }
+        }
+        Log("%s: looks_probe:   %s: %s%s%s", kName, kOniLookNames[i],
+            row ? "a flavor row" : "", row && group > 0 ? ", " : "",
+            group > 0 ? (GroupRemoved(object, static_cast<uintptr_t>(group)) ? "a group (removed)"
+                                                                               : "a group (shown)")
+                      : "");
+        if (row) {
+            Log("%s: looks_probe:     its object %llX, kind word %08X, slots %d, options at %llX",
+                kName, static_cast<unsigned long long>(what), Get<uint32_t>(what + 0x10, 0),
+                Get<int32_t>(what + 0x58, -1),
+                static_cast<unsigned long long>(Get<uintptr_t>(what + 0x60, 0)));
+        }
+    }
+    return true;
+}
+
+// Once a prefab: the particle systems its table holds (kind 0x3C8, PsysLookupGame: a row's
+// second word is a holder, the resource its first word), named when known. Where an Oni glow
+// or smoke would be if the story's prefab carried one.
+void LooksPsys(uintptr_t object) {
+    const uintptr_t table = psyslookup::PrefabTable(object);
+    uintptr_t rows = 0;
+    int32_t n = 0;
+    if (!table || !psyslookup::TableRows(table, &rows, &n)) return;
+    char line[600];
+    size_t at = 0;
+    int found = 0;
+    line[0] = 0;
+    for (int32_t i = 0; i < n && i < kMostFlavorRows; ++i) {
+        uint64_t hash = 0;
+        uintptr_t res = 0;
+        if (!psyslookup::Row(rows, i, &hash, &res) || !psyslookup::IsPsys(res)) continue;
+        ++found;
+        char hex[24];
+        const int w = std::snprintf(line + at, sizeof(line) - at, "%s%s", at ? " " : "",
+                                    HashText(hash, hex, sizeof(hex)));
+        if (w > 0 && static_cast<size_t>(w) < sizeof(line) - at) at += static_cast<size_t>(w);
+        if (at > sizeof(line) - 40) {
+            Log("%s: looks_probe:   psys %s", kName, line);
+            at = 0;
+            line[0] = 0;
+        }
+    }
+    if (at) Log("%s: looks_probe:   psys %s", kName, line);
+    Log("%s: looks_probe:   %d particle systems in its table", kName, found);
+}
+
+// Once a person (near Jin): the flavors the game applied to him ([object+0x480], the flavors'
+// objects), named through his prefab's rows.
+void LooksPerson(uintptr_t object, int32_t archetype) {
+    static uintptr_t seen[512] = {};
+    static int seenCount = 0;
+    for (int i = 0; i < seenCount; ++i) {
+        if (seen[i] == object) return;
+    }
+    if (seenCount >= 512 || g_looksPersons.load() >= 300) return;
+    seen[seenCount++] = object;
+    g_looksPersons.fetch_add(1);
+    const uintptr_t applied = Get<uintptr_t>(object + kApplied, 0);
+    const uintptr_t list = Get<uintptr_t>(applied, 0);
+    const int32_t count = Get<int32_t>(applied + 8, -1);
+    const uintptr_t data = Get<uintptr_t>(object + kFlavorData, 0);
+    const uintptr_t table = Get<uintptr_t>(Get<uintptr_t>(data + kFlavorHolder, 0), 0);
+    const uintptr_t rows = Get<uintptr_t>(table + kFlavorRows, 0);
+    const int32_t n = Get<int32_t>(table + kFlavorCount, 0);
+    char line[600];
+    size_t at = 0;
+    line[0] = 0;
+    for (int i = 0; list && i < count && i < 24; ++i) {
+        const uintptr_t flavor = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+        uint64_t id = 0;
+        for (int k = 0; rows && k < n && k < kMostFlavorRows && !id; ++k) {
+            if (Get<uintptr_t>(rows + static_cast<uintptr_t>(k) * 16 + 8, 0) == flavor) {
+                id = Get<uint64_t>(rows + static_cast<uintptr_t>(k) * 16, 0);
+            }
+        }
+        char hex[24];
+        const int w = std::snprintf(line + at, sizeof(line) - at, "%s%s", at ? " " : "",
+                                    id ? HashText(id, hex, sizeof(hex)) : "?");
+        if (w < 0 || static_cast<size_t>(w) >= sizeof(line) - at) break;
+        at += static_cast<size_t>(w);
+    }
+    Log("%s: looks_probe: %llX (%s, prefab %llX) wears %d flavors: %s", kName,
+        static_cast<unsigned long long>(object), animal::Name(archetype),
+        static_cast<unsigned long long>(data), count, at ? line : "-");
+}
+
 // ApplyFlavors' start (any thread the game spawns on). `looks`: for a person who will be
 // swapped (an Oni swap for his archetype and his roll under `chance`; any person with
 // `looks_all`), the first `looks` id his prefab carries is added to the ids (or replaces them),
@@ -483,7 +656,8 @@ void ShowPrefab(uintptr_t object, int32_t archetype, const char* where) {
 void OnApplyFlavors(SafetyHookContext& ctx) {
     const bool looks = g_looksOn.load(std::memory_order_relaxed);
     const bool probe = g_probeOn.load(std::memory_order_relaxed);
-    if (!looks && !probe) return;
+    const bool looksProbe = g_looksProbeOn.load(std::memory_order_relaxed);
+    if (!looks && !probe && !looksProbe) return;
     const uintptr_t object = static_cast<uintptr_t>(ctx.rcx);
     if (!IsPerson(object)) return;
     // Already flavored: the game's call does nothing.
@@ -497,6 +671,7 @@ void OnApplyFlavors(SafetyHookContext& ctx) {
         return;
     }
     const int32_t archetype = ArchetypeNow(object);
+    if (looksProbe && LooksPrefab(object, archetype, "at its spawn")) LooksPsys(object);
     if (probe) {
         ShowPrefab(object, archetype, "at its spawn");
         if (g_applySeen.fetch_add(1, std::memory_order_relaxed) < 400) {
@@ -717,6 +892,7 @@ void Remove() {
     g_ready.store(false);
     g_looksOn.store(false);
     g_probeOn.store(false);
+    g_looksProbeOn.store(false);
     g_flavorHook = {};
     g_looksReady.store(false);
     std::lock_guard lock(g_lock);
@@ -746,7 +922,8 @@ void SetSettings(bool exists, const std::string& text) {
     g_lookOnly.store(s.only);
     g_looksOn.store(s.on && s.lookCount > 0 && g_ready.load() && g_looksReady.load());
     g_probeOn.store(s.on && s.probe && g_looksReady.load());
-    if (s.on && (s.probe || s.lookCount > 0 || s.spawnCount > 0)) {
+    g_looksProbeOn.store(s.on && s.looksProbe && g_looksReady.load());
+    if (s.on && (s.probe || s.looksProbe || s.lookCount > 0 || s.spawnCount > 0)) {
         GuessName(0);  // the dictionary made here, on the control thread, not in a spawn
     }
     if (!s.on) {
@@ -755,9 +932,10 @@ void SetSettings(bool exists, const std::string& text) {
         return;
     }
     Log("%s: legends_enemies.txt there: ON, chance %.2f, only %s, hits %.2f (a swapped enemy "
-        "takes %.2f times the hits of the plain one), probe %s%s%s",
+        "takes %.2f times the hits of the plain one), probe %s, looks_probe %s%s%s",
         kName, static_cast<double>(s.chance), s.only >= 0 ? animal::Name(s.only) : "any",
         static_cast<double>(s.hits), static_cast<double>(s.hits), s.probe ? "on" : "off",
+        s.looksProbe ? (g_looksReady.load() ? "on" : "NOT ready") : "off",
         bad ? ", lines not understood: " : "",
         bad ? std::to_string(bad).c_str() : "");
     if (s.lookCount > 0 || s.spawnCount > 0) {
@@ -811,6 +989,12 @@ void Tick(uintptr_t jin, bool playing) {
             ShowSpawnManager();
         }
         for (int i = 0; i < n; ++i) ShowPrefab(foes[i].who, foes[i].archetype, "near Jin");  // P5
+    }
+    if (s.on && s.looksProbe && playing && jin && g_looksReady.load()) {
+        for (int i = 0; i < n; ++i) {
+            if (LooksPrefab(foes[i].who, foes[i].archetype, "near Jin")) LooksPsys(foes[i].who);
+            LooksPerson(foes[i].who, foes[i].archetype);
+        }
     }
     // Phase 2: who got a look, and `spawn` (outside the book's lock: it takes the horde's).
     if (s.on && playing && jin) {
