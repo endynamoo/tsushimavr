@@ -64,6 +64,10 @@ package and is not committed (see "Method").
    - the stamp's exact list of task changes;
    - the washed-ashore coordinates;
    - what unlocks when.
+5. **The probe run is done** (2026-12-09, bout 247). The spawn is `(60334, -266742, -453)`, the
+   armour is `t_fade_out_and_equip_armor` and the katana is `t_inside_armory_collect_katana`.
+   Stamp A is about 270 requests. The 8 prologue missions take 72.5 min flat, 33 of them in
+   cutscenes. See "From the 2026-12-09 flat run".
 
 ## 1. How the story is built at runtime
 
@@ -121,7 +125,7 @@ package and is not committed (see "Method").
 | Gadgets | `t_unlock_ninja_tools` complete. `huptask_throwing_dagger_unlock`, `fire_bomb_unlock`, `smoke_bomb_unlock`, `sticky_bomb_unlock`, `windchime_unlock` complete. Upgrades active |
 | Stances | `huptask_stone_stance`, `water_stance`, `wind_stance`, `moon_stance` complete |
 | Techniques | `huptask_*` (melee_reversal, roll, assassination_unlock, focus_unlock, heal_unlock, standoff, dash_attack, ...), each row complete, active or none |
-| Horse | `t_heroscript_horse`, `cosmetic_*_horse_default` complete. The horse pick is in `m_gp_escape` (`t_pick_horse`, `t_picked_*_horse`) |
+| Horse | `cosmetic_*_horse_default` complete (`t_heroscript_horse`'s complete row is `m_am_dogar`'s, not the prologue's). The horse pick is in `m_gp_escape` (`t_pick_horse`, `t_picked_*_horse`) |
 | Health / resolve | `t_hero_maximum_health_NN_alt`, `t_hero_maximum_meter_NN` (rows complete up to 03) |
 | Between dumps | Only 1 to 3 tasks changed from dump to dump (a collectible's tasks; a gift shrine). The graph is stable across loads of one save |
 
@@ -239,7 +243,7 @@ Request complete (2), or the item and gear pass where that is a better fit:
 | Want | How | Note |
 |---|---|---|
 | Open world entered | Prologue set complete, through `m_gp_storm` | `t_hero_script_ride_into_field` is the story's last step into the world |
-| The horse | `m_gp_escape`'s pick (`t_pick_horse` with one `t_picked_*_horse`), `t_heroscript_horse`, `cosmetic_saddle_horse_default`, `cosmetic_armor_horse_default`; whistle `t_train_player_whistle` | The pick sets which horse; choose one, complete only it |
+| The horse | `m_gp_escape`'s pick (`t_pick_horse` with one `t_picked_*_horse`), `cosmetic_saddle_horse_default`, `cosmetic_armor_horse_default` (complete from the new game); whistle `t_train_player_whistle` (`m_gp_storm`). Not `t_heroscript_horse`: that one is `m_am_dogar`'s (2026-12-09 run) | The pick sets which horse; choose one, complete only it |
 | Map, fog | `m_gp_escape` ends with `t_polycut_map`; fog through the natives (`ERASE_FOG_OF_WAR_WITHIN_REGION` for Izuhara at first) | `herodest_discovery_*` (328) stay undiscovered: discovery is part of play |
 | Stances | `huptask_stone_stance` first; water, wind and moon as rewards for taking regions | The beta can give all four |
 | Techniques | `huptask_melee_reversal`, `roll`, `melee_dodge`, `dash_attack`, `sprint_attack`, `parry_arrow`, `heal_unlock`, `wounded_heal_unlock`, `standoff` | The base kit, as Act 1's start has it |
@@ -430,12 +434,193 @@ This settles "unknown 2" before the full stamp.
 - `crunch_occupy` and the fortress loop still run on it. Friendly NPCs stay.
 - Nothing in the graph is written by the mod.
 
+## From the 2026-12-09 flat run
+
+**[live]**: the owner's flat probe run, bout 247, 2026-12-09 12:39 to 13:55 (`flat_mode.txt`, so
+the mod was off and every cutscene played at full length). `story_probe_1.log` (1156 task
+changes, each with the time and Jin's place), `story_tasks_1..22.csv` (22 whole graphs) and
+`tsushimavr.log`. Names from the package table ("Method"); every id resolved. The run's second
+0 is 12:39:45 (snapshot 1 at 37.6 s was written at 12:40:22). Places are world cm (x, y, z), z up.
+Jin's place reads `(-75048, -688287, -163)` during every load: that is a holding spot, not a
+place in the world.
+
+### The spawn: the shore after the bridge
+
+| When | Jin at | State |
+|---|---|---|
+| 3819.9 s (13:43:25) | `(57135, -255027, 4542)` | `t_fight_khan` complete, `t_polycut_broken` (the throw) starts |
+| 3866.0 s | holding spot (load) | `m_gp_assault` Complete; `m_gp_funeral` (the flashback) Available |
+| 4081.6 s (13:47:47) | holding spot (load) | `m_gp_funeral` Complete; **`m_gp_storm` Unavailable -> Active**: `t_start` complete, `t_hero_gear` and `t_polycut_5_washed_ashore` active. `m_am_suppress_systemics` Available (`t_intro` active) |
+| 4089.6 s (snapshot 19) | **`(60431, -266588, -426)`** | the washed-ashore cutscene has put Jin on the shore |
+| **4140.8 s (13:48:46)** | **`(60334, -266742, -453)`** | **Control returns.** `t_polycut_5_washed_ashore` complete; `t_cam_only_polycut_windicator` (4 s camera), `t_goto_near_deer` and `t_follow_wind_to_pos` active |
+| 4146.8 s (snapshot 20) | `(60217, -266900, -451)` | Jin walking off; the wind leads up the slope to Yuna at `(48280, -279118, 1853)` |
+
+- **The spawn point: `(60334, -266742, -453)`**, about 4.5 m below sea-level zero on the beach
+  under Castle Kaneda: 120 m along the ground and 50 m below the spot where the Khan fight ended.
+  The cutscene's own placement, `(60431, -266588, -426)`, is 1.8 m away. Either works. The ground
+  ray settles Jin.
+- **The facing is not logged.** The probe records only the place. Face him inland, toward the
+  wind's first goal (`t_goto_near_deer`, reached at `(54338, -272755, 1119)`): that is roughly
+  toward -x, -y [guess].
+- **The task state at control:** `m_gp_storm` Active (graph state 3). Its rows are:
+  - complete: `t_start`, `t_polycut_5_washed_ashore`;
+  - active: `t_hero_gear` (it stays active until the mission completes), and the three wind
+    tasks;
+  - none: everything else.
+
+  Every mission before it is Complete.
+
+### The gear tasks (armour, katana, training)
+
+| Gear | Task (mission, word) | Before | After | Time |
+|---|---|---|---|---|
+| Beach gear (temporary) | `t_give_temp_gear_nosave` (`m_gp_invasion` word 2554, `m_gp_invasion_2` word 6614) | none | active 417.5 s (after the knock-out), then none when each mission completes (838.1 s; 1135.4 s at the wake-up) | - |
+| Start-of-game chest gear | `t_grant_chestintro_gear` (loose) | active from the new game | **none at the wake-up**, 1135.4 s | - |
+| **Armour** | `t_lookat_armor` (6638) -> **`t_collect_armor` (6640)** -> **`t_fade_out_and_equip_armor` (6641)** | `t_collect_armor` none -> active 1424.4 s | `t_collect_armor` complete 1436.4 s; `t_fade_out_and_equip_armor` active 1436.4 s -> **complete 1501.5 s** (a 65 s fade). The owner's snapshot 4, "armour on", is 3 s later | 13:03:46 -> 13:04:46 |
+| **Katana** | `t_inside_armory_check` (6707) -> **`t_inside_armory_collect_katana` (6708)** + **`t_polycut_sword_recovery` (6709)** | `t_inside_armory_collect_katana` none -> active at 2160.4 s, inside the armoury at `(-125750, -326144, 4123)`. Snapshot 5, "before the katana", 2170.4 s, has it active | **complete at 2247.5 s**, together with `t_polycut_sword_recovery` (none -> complete) and the whole of `m_gp_occupation`, during the load into the flashback. Nothing changed between 2162 s and 2247 s: the pickup and the 85 s sword-recovery cutscene are one step in the data | 13:15:45 -> 13:17:12 |
+| Training (flashback) | `m_gp_omi_training` (6711..6728) | Available at 2247.5 s, Active at 2483.0 s | Complete at 2842.0 s. **No unlock task changed during it.** The loose `t_spear_train_complete` went active at 2842.0 s and complete at 2980.4 s | 13:21:08 -> 13:27:07 |
+| Heal and standoff | `t_trainer_standoff` (6782, `m_gp_assault`) | none | complete 3474.9 s; at the same second **`huptask_heal_unlock`, `huptask_standoff`, `t_retrain_standoff` complete**, and `huptask_wounded_heal_unlock`, `huptask_standoff_streak_1` go active | 13:37:40 |
+| Storm gear | `t_hero_gear` (6836, `m_gp_storm`) | none | active from 4081.6 s until the mission completes | - |
+| Funeral clothes | `t_give_funeral_gear` (6821, `m_gp_funeral`) | none | active 3866.0 s -> none 4081.6 s | - |
+
+So the armour is `t_fade_out_and_equip_armor` completing, and the katana is
+`t_inside_armory_collect_katana` completing. Which game call moves the items is still unread:
+the probe logs tasks only. For the unarmed start, the choice stands as in section 3 (leave these
+two tasks out, or complete them and hide the katana).
+
+### The prologue, in order (new game to the pampas field)
+
+| # | Mission (slot, words) | Became Active | Completed | Wall time | Unlocks and notes |
+|---|---|---|---|---|---|
+| 0 | New game | - | graph at 69.7 s | - | At 70.7 s the new game sets its starting rows: **`huptask_stone_stance` complete**, the base upgrade rows (`guptask_*_upgrade_base` / `_1`, charms) complete or active, `huptask_stone_stab_combo_2` active. Already complete in a new game: `cosmetic_saddle_horse_default`, `cosmetic_armor_horse_default`, `t_game_story_izuhara_guidance` |
+| 1 | `m_gp_invasion` (313, 2515..2577, 63 tasks) | from the new game | 838.1 s | 12.8 min | The Komoda beach battle. Loose `t_train_geo_political_conflict` complete at the end |
+| 2 | `m_gp_invasion_2` (434, 6614..6624, 11) | 855.2 s | 1111.3 s | 5.0 min | All cutscenes, then a load |
+| 3 | `m_gp_occupation` (435, 6625..6709, 85) | 1135.4 s, at the wake-up `(-103614, -340897, 5690)` | 2247.5 s | 18.5 min | Armour and katana (above). Loose `t_game_story_yuna` complete. **Also makes `m_am_ariake_temple` Available** (an ambient mission: temple life, criers, a storyteller; it stays Available in the owner's save) |
+| 4 | `m_gp_omi_training` (436, 6711..6728, 18) | 2483.0 s | 2842.0 s | 9.9 min | Flashback at Omi `(-75000, 183000, 3734)`. No unlock |
+| 5 | `m_gp_escape` (438, 6740..6774, 35) | 2842.0 s | 3335.4 s | 8.2 min | The armoury fight, the farmhouse, the stables, **the horse pick** (`t_pick_horse` -> one `t_picked_*_horse`, here black; the other four end Complete/none). `t_polycut_map` and `t_complete` were never seen active: they completed with the mission at the load |
+| 6 | `m_gp_assault` (439, 6776..6813, 38) | 3335.4 s (straight to Active, no Available step) | 3866.0 s | 8.8 min | Castle Kaneda. **Heal, standoff** (above). Ends with `t_polycut_broken` |
+| 7 | `m_gp_funeral` (440, 6820..6834, 15) | Available 3866.0 s, Active 3912.2 s | 3984.4 s (the cutscene and load run to 4081.6 s) | 3.6 min | The father's funeral, a flashback between the throw and the shore |
+| 8 | `m_gp_storm` (441, 6835..6855, 21) | 4081.6 s | not in the run (it completes after the pampas ride) | 5.6 min to the pampas field | The shore, the wind, Yuna, the whistle (`t_train_player_whistle` complete 4308.2 s), `t_polycut_yuna_forming_plan`, then **`t_horse_common_mods`, `t_polycut_storm_release`, `t_warp_to_pampas_field` complete together at 4370.4 s** (Jin at `(-59441, -389203, 9438)`), `t_hero_script_ride_into_field` active. Snapshot 21 at `(-48145, -404623, 6671)` |
+| 8b | `m_am_suppress_systemics` (442, 6856..6861, 6) | Available 4081.6 s, Active 4403.5 s (on the ride) | in the save: Complete | - | The game's own switch that holds the open world's systemic encounters back during the storm [guess, from its tasks: `t_intro`, `t_storm_is_done`, `t_player_has_died`, `t_timeout`, `t_player_leaves_area`, `t_systemics_are_go`] |
+
+- **The probe saw one failure and retry:** at 3074.7 s in `m_gp_escape`, the farmhouse fight
+  (`t_defeat_2nd_enc_help_baby`) went back to `t_synch_pre_first_encounter`. Jin was back at that
+  checkpoint, `(-124559, -319992, 3140)`. The `t_synch_*` tasks are the mission's restart points.
+- **The `t_heroscript_horse` in section 1's table is not the prologue's:** its complete row in
+  the owner's save belongs to `m_am_dogar` (a Mongol commander's ambient mission). In this run it
+  never changed. The horse comes from `m_gp_escape`'s pick and from `m_gp_storm`'s whistle.
+
+### The stamp lists
+
+**A. "Start fresh" -> spawn on the shore after the bridge** (the recommended start). Order: as
+in the table above, each mission's tasks in word order. Request complete (2), then run the queue
+once per mission.
+
+| Do | What | Count |
+|---|---|---|
+| Complete | The 8 prologue missions, `m_gp_invasion` .. `m_gp_storm` (286 tasks). **Each mission goes to Complete. Its rows follow the save's pattern:** 254 rows complete and 32 left none. The 32 are unused branches and spawners, the four horses not picked, and the gear rows that end none: `t_give_temp_gear_nosave` (both), `t_give_funeral_gear`, `t_hero_gear`. Also `t_deer_run`, `t_main_street_spawns`, `t_investigate_ridge`, ... | 254 row completes + 8 missions |
+| One horse | `t_picked_black_horse` (or any one of the five) complete; the other four none | in the 254 |
+| Complete | `m_am_suppress_systemics`: the mission Complete, with `t_intro`, `t_storm_is_done`, `t_timeout` and `t_systemics_are_go` complete, as the save has it. `t_player_has_died` and `t_player_leaves_area` stay none. If it is left Available, the open world's systemics may stay held back [guess] | 4 + 1 |
+| Complete (loose) | `t_open_world_start` (the loose one, word 6865: none at the pampas, complete in the save), `t_game_story_yuna`, `t_train_geo_political_conflict`, `t_retrain_standoff`, `huptask_heal_unlock`, `huptask_standoff` | 6 |
+| Leave out (unarmed start) | `t_collect_armor`, `t_fade_out_and_equip_armor`, `t_inside_armory_collect_katana`. Or complete them and hide the katana (section 3, the safer variant) | -3 |
+| Back to Unavailable (0), or leave | `m_am_ariake_temple` (made Available by the occupation's end; friendly temple people) | 1 mission |
+| Never available | every later `m_gp_*` (the next one is `m_gp_yuna_backstab`, slot 454, words 7066..7104), the act tasks, every other `m_am_*` (see "21 vs 22"), `m_sp_*`, `m_bp_*`, `t_gossip_*`, `t_crier_*` | - |
+| Then | Jin's transform to **`(60334, -266742, -453)`** under the black quad; Sunshine's hour | - |
+
+**Size: about 270 requests.** That is 251 to 254 row completes, 9 mission states, 6 loose
+tasks and 1 mission sent back. Then the give list (section 3) on top. The played prologue itself
+gives only these: stone stance (at the new game), heal and standoff (at Kaneda), the horse and
+the whistle.
+
+**B. "The first village with Yuna"** (the owner's campaign: start in the occupied village, which
+the owner calls Komoda town, and fight up to Castle Kaneda). Its details are in
+[OWN-STORY.md](OWN-STORY.md), "From the 2026-12-09 flat run". In short:
+
+- complete `m_gp_invasion` and `m_gp_invasion_2` (74 tasks);
+- in the game, `m_gp_occupation` then goes Active **with a load** that puts Jin on the ridge,
+  `(-103614, -340897, 5690)`. Whether a stamped completion runs that load is unknown 1. If it
+  doesn't, write Jin there.
+
+### The unlocks: what the prologue gives and what the save has
+
+| Item | New game | Pampas (21) | Owner's save (22) |
+|---|---|---|---|
+| Stone stance | complete | complete | complete |
+| Water, wind stance | active (not yet earned) | active | complete |
+| Moon stance | active | active | active |
+| `huptask_heal_unlock`, `standoff` | none | **complete** | complete |
+| `huptask_wounded_heal_unlock` | none | active | complete |
+| `melee_reversal`, `roll`, `archery`, `assassination_unlock`, `focus_unlock` | active | active | complete |
+| `dash_attack`, `sprint_attack`, `parry_arrow`, `melee_dodge`, `safe_fall`, `horse_dive`, `run_bash`, `branch_attack`, `concentration`, `perfect_parry_heal`, `parry_resolve` | none | none | complete |
+| Gadgets: `t_unlock_ninja_tools`, `throwing_dagger`, `fire_bomb`, `smoke_bomb`, `sticky_bomb`, `windchime` unlocks | none | none | complete |
+| Bow: `t_train_bow_acquired` | none | none | complete |
+| Whistle: `t_train_player_whistle` | none | complete | complete |
+| `t_open_world_start` | none | none | complete |
+| Horse cosmetics (default saddle and armour) | complete | complete | complete |
+
+An "active" row on a `huptask_*` means "not yet earned". The new game turns stone stance from
+active to complete in its first second.
+
+### The pampas snapshot (21) against the owner's save (22)
+
+2217 of 14,207 rows differ. What matters for the stamp:
+
+- **The prologue's rows are the same** in both, task for task (`m_gp_invasion` .. `m_gp_funeral`,
+  including the black horse). Only `m_gp_storm` differs: Active in 21, Complete in 22 (with
+  `t_complete`). So **the played prologue is a good template for the stamp**.
+- **`m_am_*` (ambient: towns, refugee camps, shops):**
+  - In 21, only `m_am_ariake_temple` is Available, plus the suppress switch.
+  - In 22, 43 rows are Active and 87 Available: the refugee camps and their `_shops`, `m_am_komoda`,
+    `m_am_komoda_camp_refugee_a_shops`, `m_am_tsutsu_*`, `m_am_hiyoshi_shops`,
+    `m_am_kaneda_castle`, `m_am_izu_komoda_hamlet` and others.
+  - **These are the friendly towns' people and shops, opened by Act 1's story.** The stamp never
+    opens Act 1, so they stay Unavailable. That is the "friendly NPCs out" table's first row, and
+    it costs nothing.
+- **Camps:** in 21, every `m_rb_*`, `m_wc_*` and `m_li_*` row is Unavailable: the camps are
+  fresh. In 22, `m_li_*` is 40 Active / 31 Available, `m_rb_*` is mostly Complete, and `m_wc_*`
+  is Complete. So on a stamped save, `crunch_occupy`'s "request available" is what opens the
+  camps; nothing else does.
+- **Systemics (`m_sm_*`):** 159 Available and 5 Active in the new game, the pampas and the save
+  alike. The roads' encounters do not depend on the story.
+- **Act 1 in 22 and not in 21:** the act tasks (`t_act_2_start` .. `t_act_2_storm_kaneda`
+  complete); 108 `t_train_*` rows (tutorial pop-ups); 41 `t_gossip_*` and 18 `t_crier_*` rows;
+  `t_game_story_*` codex entries; `t_hero_maximum_health_01..03_alt`; the gear upgrade rows; and
+  trophies (`t_trophy_bp_*`). **Do not copy the save's** trophies, `t_game_story_*`, gossip or
+  criers. Copy the `t_train_*` completes: they silence the tutorials.
+- **The title's graph (1) is the last save's graph**, not an empty one: 2662 rows change when the
+  new game starts.
+
+### Long scripted events (the stamp-out list)
+
+Times are wall time in this flat run, with no skip. A cutscene's time is its `t_polycut_*` task
+from active to complete. **The 8 missions took 72.5 minutes** (69.7 s to 4418.5 s), and **33
+minutes of that were cutscenes** (1997 s over 41 `t_polycut_*`), not counting the scripted walks
+and loads.
+
+| Mission | Wall time | In cutscenes | The longest pieces |
+|---|---|---|---|
+| `m_gp_occupation` | 18.5 min | 6.0 min (+ the 85 s sword recovery) | `t_polycut_catching_up` **247 s** (it may hold a pause of the owner's); the ridge, `t_ridge_scene_village_below` 189 s (the player stands there); `t_polycut_meet_yuna` 84 s; `t_fade_out_and_equip_armor` 65 s; `t_polycut_wakeup` 31 s |
+| `m_gp_invasion` | 12.8 min | 6.6 min | the Komoda ridge intro, 11 cutscenes back to back (`t_polycut_komoda_ridge_intro_a10` .. `invasion_komoda_ridge_d10`), **281 s**; the knock-out and `t_polycut_saved` 101 s; the injured walk (`t_canyon_injured_walk_part_one`) 81 s; the scripted charge 35 s |
+| `m_gp_omi_training` | 9.9 min | 5.6 min | `t_polycut_omi_training_young_warrior_a10` **190 s**, `_b10` 45 s, `t_polycut_lessons` 85 s |
+| `m_gp_assault` | 8.8 min | 2.5 min | `t_walk_talk_yuna_to_front_bridge` 95 s (a scripted walk); `t_polycut_3_confronting_khotun` 86 s; `t_polycut_broken` 46 s |
+| `m_gp_escape` | 8.2 min | 2.1 min | `t_polycut_for_family` 99 s; the armoury fight `t_armory_defeat_mongols` 141 s (gameplay) |
+| `m_gp_storm` (to the pampas) | 5.6 min | 3.2 min | `t_polycut_reunited` 71 s; `t_polycut_5_washed_ashore` 59 s; `t_polycut_yuna_forming_plan` 55 s; the pampas ride 45 s+ |
+| `m_gp_invasion_2` | 5.0 min | 4.8 min | `t_polycut_invasion_death_of_a_samurai_a12` **126 s**; `t_polycut_invasion_komoda_beach_a16` 75 s |
+| `m_gp_funeral` | 3.6 min | 2.4 min | `t_polycut_ward_to_shimura` + its load 97 s; `t_polycut_back_in_omi_estate` + load 46 s |
+
+**Stamp A removes all of it:** the player is on the shore one load after "Start fresh". For
+stamp B, the cutscene skip (fast-forward) covers the occupation's cutscenes that stay. The stamp
+can complete the long scripted pieces that are not cutscenes: the ridge, the crawlspaces and
+rooftops, and the walk to the bridge.
+
 ## Unknowns
 
 1. Whether a queued state change runs the mission's rules (rewards, objects, locks). The write
    test settles it.
-2. The shore's coordinates and the checkpoint (the probe).
-3. Which task gives the katana and the first armour (the probe, step 4).
+2. ~~The shore's coordinates~~: **answered**, `(60334, -266742, -453)` at control ("From the
+   2026-12-09 flat run"). The facing and the game's checkpoint for it are still unread.
+3. ~~Which task gives the katana and the first armour~~: **answered**, `t_inside_armory_collect_katana`
+   and `t_fade_out_and_equip_armor`. Which game call moves the items is still unread.
 4. Whether Jin with no katana has the weapon object the punch's damage uses.
 5. Whether a camp's garrison returns when its task goes back to available.
 6. Whether hub shops' people are rosters a mission counts on.
