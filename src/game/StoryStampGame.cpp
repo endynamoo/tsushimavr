@@ -1,4 +1,5 @@
 #include "game/StoryStampGame.h"
+#include "game/TutorialsGame.h"
 
 #include <windows.h>
 
@@ -253,6 +254,8 @@ void Finish(uint64_t now) {
     }
     const Readback c = Verify(g_before, after, g_asked);
     StampEnded(c.took);
+    // HOTFIX 2026-12-09 (bout 262): the tutorials now, under the black (TutorialsGame.cpp PassNow).
+    tutorials::PassNow();
     Sayf("%s: read back: %d of %zu requests took, %zu did NOT; %d not asked (task did not check "
          "out), %d not queued",
          kTag, c.took, g_asked.size(), c.missed.size(), g_unresolved, g_refused);

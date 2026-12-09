@@ -31,14 +31,29 @@ bool g_saidHeld = false;
 
 }  // namespace
 
-void NoteImage() {
+namespace {
+void Pass(bool fromStamp);
+}  // namespace
+
+void NoteImage() { Pass(false); }
+
+// HOTFIX 2026-12-09 (bout 262, orchestrator): the spirit start's fade lifted, the game put up a
+// tutorial card that stops its time, prompt_stop pressed A and lifted the pause, and this pass
+// ran 0.7 s later: the card's lock on Jin's moves stayed (no sword, no game movement, only room
+// scale). So the stamp calls this right after its read-back, still under the black, so the
+// trainers are complete before any card can show. TODO after 0.2: one shared gate for every
+// system that writes to the task graph, with the stamp running its follow-ups in order.
+void PassNow() { Pass(true); }
+
+namespace {
+void Pass(bool fromStamp) {
     const Mode mode = static_cast<Mode>(g_mode.load(std::memory_order_relaxed));
     if (mode == Mode::On || !g_gate.load(std::memory_order_relaxed)) return;
     const uint64_t now = GetTickCount64();
-    if (now < g_next) return;
+    if (!fromStamp && now < g_next) return;
     g_next = now + kPassEveryMs;
     if (!storyprobe::ReadsAllowed() || !storyprobe::GraphFound() || storyprobe::InTitleWorld()) return;
-    if (storystamp::HoldsWorldRequests()) {
+    if (!fromStamp && storystamp::HoldsWorldRequests()) {
         if (!g_saidHeld) {
             g_saidHeld = true;
             Log("tutorials: waiting (the story stamp holds the world's requests: the spirit start)");
@@ -116,7 +131,9 @@ void NoteImage() {
         "(%d not queued; %d so far; first %s%s; tutorials.txt on keeps them)",
         asked, refused, g_askedTotal, TrainerName(tasks[first].id),
         picks.size() > 1 ? ", ..." : "");
+    if (fromStamp) Log("tutorials: that pass was the spirit start's, under the black (before any card can show)");
 }
+}  // namespace
 
 void ReadSwitch(const std::wstring& dir) {
     bool present = false;

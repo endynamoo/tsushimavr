@@ -14,4 +14,8 @@ void ReadSwitch(const std::wstring& dir);
 // game's thread.
 void NoteImage();
 
+// One pass now, past the timer and the stamp's hold: the spirit start calls it after its
+// read-back, under the black, so no tutorial card shows when the view comes back. Game thread.
+void PassNow();
+
 }  // namespace tsv::tutorials
