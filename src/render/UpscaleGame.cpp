@@ -9,6 +9,7 @@
 #include <sstream>
 
 #include "common/Log.h"
+#include "game/SyncStereoGame.h"
 #include "render/FfxApi.h"
 
 namespace tsv::upscale {
@@ -21,6 +22,9 @@ bool g_read = false;
 FILETIME g_stamp{};
 bool g_there = false;
 std::atomic<uint64_t> g_lastPoll{0};
+DWORD g_gameAa = 0, g_gameMethod = 0;  // the game's graphics at start (LogGame)
+bool g_nativeAtStart = false;          // native stereo `on` ran at start
+std::atomic<bool> g_fallbackWarned{false};
 
 std::string ReadFile(const std::wstring& path) {
     std::ifstream file(path, std::ios::binary);
@@ -74,12 +78,17 @@ void LogGame(Mode mode) {
     GameValue(L"FullscreenWidth", &width);
     GameValue(L"FullscreenHeight", &height);
     const bool pairs = Exists(L"stereo_on.txt");
-    const bool native = Exists(L"native_stereo.txt");
+    // Native stereo's own state: syncstereo::Install ran first (CameraProbe.cpp).
+    const bool native = syncstereo::CurrentMode() == syncstereo::Mode::On && !syncstereo::FallbackPairs();
+    g_gameAa = aa;
+    g_gameMethod = method;
+    g_nativeAtStart = native;
     Log("upscale: the game's graphics at start: %lux%lu, AA %s, upscaler %s (quality %lu); "
-        "stereo_on.txt %s, native_stereo.txt %s",
+        "stereo_on.txt %s, native stereo %s%s",
         width, height, GameAaName(aa), GameUpscalerName(method), quality, pairs ? "there" : "not there",
-        native ? "there" : "not there");
-    const char* advice = Advice(aa, method, pairs, false, mode);
+        native ? "on" : "not on", Exists(L"vr_aa.txt") ? "; vr_aa.txt chose it" : "");
+    Log("upscale: %s", ModeLine(aa, method, native, pairs).c_str());
+    const char* advice = Advice(aa, method, pairs, native, mode);
     if (advice[0]) Log("upscale: %s", advice);
 }
 
@@ -277,6 +286,12 @@ void Poll() {
     uint64_t last = g_lastPoll.load(std::memory_order_relaxed);
     if (now - last < 1000 || !g_lastPoll.compare_exchange_strong(last, now)) return;
     Read(false);
+    // Native stereo fell back to alternating eyes with the game's temporal AA on: warn once.
+    if (g_nativeAtStart && !g_fallbackWarned.load(std::memory_order_relaxed) && syncstereo::FallbackPairs()) {
+        g_fallbackWarned.store(true, std::memory_order_relaxed);
+        const char* warning = FallbackWarning(g_gameAa, g_gameMethod);
+        if (warning[0]) Log("upscale: %s", warning);
+    }
 }
 
 Settings Current() {

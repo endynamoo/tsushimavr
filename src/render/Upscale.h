@@ -167,4 +167,52 @@ inline const char* Advice(unsigned aa, unsigned method, bool pairs, bool native,
     return "";
 }
 
+// The game's temporal upscaler or AA by name, or nullptr for SMAA / off.
+inline const char* GameTemporalName(unsigned aa, unsigned method) {
+    switch (method) {
+        case 1: return "DLSS";
+        case 2: return "FSR (the driver makes it FSR 4 on a Radeon RX 9000)";
+        case 3: return "XeSS";
+        default: break;
+    }
+    switch (aa) {
+        case 2: return "SMAA T2x";
+        case 3: return "TAA";
+        case 4: return "DLAA";
+        case 5: return "FSR native AA (the driver makes it FSR 4 on a Radeon RX 9000)";
+        case 6: return "XeAA";
+        default: return nullptr;
+    }
+}
+
+// The start's line: which anti-aliasing is in effect and why (the launcher's rule,
+// LauncherCore.h ChooseVrAa: the game's temporal upscaler with native stereo, where each eye
+// keeps its own history; SMAA while the eyes alternate). `native`: native stereo `on` runs;
+// `pairs`: stereo_on.txt.
+inline std::string ModeLine(unsigned aa, unsigned method, bool native, bool pairs) {
+    const char* temporal = GameTemporalName(aa, method);
+    if (native) {
+        if (temporal) return std::string(temporal) + " because native stereo is on";
+        return std::string(GameAaName(aa)) +
+               " with native stereo on: the game's FSR, DLSS or XeSS would be right here (the "
+               "launcher writes it)";
+    }
+    if (pairs) {
+        if (!temporal) return std::string(GameAaName(aa)) + " because the eyes alternate";
+        return std::string(temporal) + " while the eyes alternate (see the warning below)";
+    }
+    return std::string(temporal ? temporal : GameAaName(aa)) + " in mono";
+}
+
+// The warning when native stereo falls back to alternating eyes while the game's picture is
+// temporal. The game's AA cannot be changed while it runs: only a warning.
+inline const char* FallbackWarning(unsigned aa, unsigned method) {
+    return GameTemporal(aa, method)
+               ? "WARNING: native stereo fell back to alternating eyes (AER) while the game's AA "
+                 "or upscaler is temporal: its one history now mixes the two eyes (soft, ghosts "
+                 "near edges). It cannot be changed while the game runs; if it falls back again, "
+                 "take native stereo off and the launcher writes SMAA"
+               : "";
+}
+
 }  // namespace tsv::upscale

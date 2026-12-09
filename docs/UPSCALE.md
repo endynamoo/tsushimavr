@@ -29,7 +29,22 @@ with 0.3). `no_sharpen_pipeline.txt` keeps the sharpened blit from being made (c
 `sharpen` is in `kOverlayPipelines`). The uninstall script removes both files.
 
 Log at start: `upscale: <mode>, sharpening <n>`, `upscale: the game's graphics at start: ...`,
-and a warning when the game's AA or upscaler is temporal while `stereo_on.txt` is there.
+the anti-aliasing in effect and why (`upscale: FSR (the driver makes it FSR 4 on a Radeon RX
+9000) because native stereo is on`, `upscale: SMAA because the eyes alternate`), and a
+warning when the game's AA or upscaler is temporal while the eyes alternate. If native stereo
+falls back to alternating eyes while the game's picture is temporal, `upscale: WARNING: native
+stereo fell back ...` once (the game's AA cannot be changed while it runs).
+
+## The launcher's automatic choice (2026-12-09)
+
+The owner: "Cut FSR 1, we'll use FSR 4", and "add DLSS and XeSS". In VR the launcher writes
+the game's own temporal upscaler for the GPU **when native stereo is on** (`native_stereo.txt`
+`on`, each eye with its own render): FSR at Quality on AMD (FSR 4 from the driver on an RX
+9000) and on any other card, DLSS at Quality on NVIDIA RTX (DLAA when `resolution.txt` is
+`eye` or the profile is 2160 lines), XeSS at Quality on Intel Arc. **While the eyes alternate**
+(`stereo_on.txt`) it writes SMAA and no upscaler. In mono the profile's own is kept. The
+developers' override is `vr_aa.txt` (Mod, Picture). Table, game values and checks:
+docs/HEADSET-RESOLUTION.md.
 
 ## What to set
 
@@ -64,8 +79,10 @@ and a warning when the game's AA or upscaler is temporal while `stereo_on.txt` i
 - **The mod's own FSR on each eye's image**: needs the game's motion vectors and depth per eye
   (only depth is copied today, `render/MainDepth.cpp`) and a jitter, and FSR 4 is only in
   AMD's signed DLLs. Not worth it while the game's own FSR can be had.
-- **Native stereo** (`native_stereo.txt`, off by default, not tested): one middle image per
-  frame, so the game's FSR (and FSR 4) keeps a right history. When it works, B is the setting.
+- **FSR 1's EASU per eye** (`upscale.txt` `fsr1`): built and cut on 2026-12-09 for the game's
+  own FSR 4 / DLSS / XeSS under native stereo (above).
+- **Native stereo** (`native_stereo.txt`, off by default, not tested): with `on`, both eyes are
+  rendered each tick, and the launcher then writes the game's own upscaler (above).
 
 ## Tests
 

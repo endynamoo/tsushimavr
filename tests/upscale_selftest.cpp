@@ -100,6 +100,28 @@ void TestAdvice() {
                                   GameTemporal(3, 0) && GameTemporal(1, 2));
 }
 
+// The start's line and the fall-back warning (the launcher's VR anti-aliasing rule).
+void TestModeLine() {
+    const auto has = [](const std::string& line, const char* word) { return line.find(word) != std::string::npos; };
+    Check("mode: FSR with native stereo", has(ModeLine(5, 2, true, false), "FSR") &&
+                                              has(ModeLine(5, 2, true, false), "FSR 4") &&
+                                              has(ModeLine(5, 2, true, true), "because native stereo is on"));
+    Check("mode: DLSS, DLAA, XeSS with native stereo", has(ModeLine(4, 1, true, false), "DLSS because") &&
+                                                           has(ModeLine(4, 0, true, false), "DLAA because") &&
+                                                           has(ModeLine(6, 3, true, false), "XeSS because"));
+    Check("mode: SMAA because the eyes alternate", ModeLine(1, 0, false, true) == "SMAA because the eyes alternate");
+    Check("mode: SMAA under native stereo says what would be right",
+          has(ModeLine(1, 0, true, false), "would be right"));
+    Check("mode: temporal with alternating eyes points at the warning",
+          has(ModeLine(5, 0, false, true), "while the eyes alternate"));
+    Check("mode: mono", has(ModeLine(5, 2, false, false), "in mono"));
+    Check("mode: the fall-back warns only when temporal", FallbackWarning(5, 2)[0] != 0 &&
+                                                              FallbackWarning(4, 1)[0] != 0 &&
+                                                              FallbackWarning(1, 0)[0] == 0 &&
+                                                              FallbackWarning(0, 0)[0] == 0);
+    Check("mode: fsr1 is not a word any more (2026-12-09)", !Parse("fsr1").understood);
+}
+
 void TestFfx() {
     namespace ffx = tsv::ffx;
     ffx::DispatchDescUpscale d{};
@@ -386,6 +408,7 @@ int main() {
     TestParse();
     TestRcas();
     TestAdvice();
+    TestModeLine();
     TestFfx();
     TestDraw();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

@@ -114,6 +114,7 @@ enum : int {
     kIdVsync,
     kIdFrameGen,
     kIdLens,
+    kIdHeadsetTable,  // Graphics: the headset's preview (resolution.txt, docs/HEADSET-RESOLUTION.md)
     kIdRestore,
     kIdCalibrate,
     kIdGetViGEmBus,
@@ -389,6 +390,13 @@ struct System {
         return main >= 0 &&
                sysinfo::VendorFromId(gpus[static_cast<size_t>(main)].vendorId) == sysinfo::Vendor::Nvidia;
     }
+
+    // The main GPU for the VR anti-aliasing's choice (LauncherCore.h ChooseVrAa).
+    GpuKind Kind() const {
+        if (main < 0) return GpuKind::Other;
+        const sysinfo::Gpu& gpu = gpus[static_cast<size_t>(main)];
+        return GpuKindOf(gpu.vendorId, gpu.name);
+    }
 };
 
 std::vector<sysinfo::Gpu> FindGpus() {
@@ -649,6 +657,15 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
         }
     }
     const Profile& profile = flat ? s->flatProfile : s->vr;
+    // The VR anti-aliasing (LauncherCore.h ChooseVrAa): the game's own temporal upscaler for
+    // the GPU with native stereo, SMAA while the eyes alternate, vr_aa.txt over both.
+    const VrAa vrAa =
+        flat ? VrAa::Keep
+             : ChooseVrAa(NativeStereoOn(ReadText(s->game + L"native_stereo.txt")),
+                          Exists(s->game + L"stereo_on.txt"), g_system.Kind(),
+                          HighPixels(ReadText(s->game + L"resolution.txt"), profile.height),
+                          ParseVrAa(ReadText(s->game + L"vr_aa.txt")))
+                   .aa;
     Values values;
     if (profile.own) {
         for (const auto& [name, value] : s->originals) {
@@ -657,8 +674,9 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
                                             [&](const wchar_t* k) { return name == k; });
             if (known != keys.end()) values.push_back({*known, value});
         }
+        ApplyVrAa(vrAa, &values);
     } else {
-        values = GraphicsValues(profile, !flat, nvidia);
+        values = GraphicsValues(profile, !flat, nvidia, vrAa);
     }
     for (const auto& [name, value] : values) {
         uint32_t old = 0;
@@ -764,6 +782,8 @@ std::vector<std::pair<uint32_t, uint32_t>> g_resolutions;
 std::map<HWND, COLORREF> g_textColors;  // statics that are not in the paper color
 bool g_editingFlat = false;  // which profile the Graphics page shows
 HWND g_gamePath, g_headset, g_advanced, g_report;
+HWND g_headsetTable = nullptr, g_headsetInfo = nullptr, g_guardNote = nullptr;
+tsv::headsetres::Known g_knownHeadset;  // tsushimavr_headset.txt, written by the mod
 HWND g_profileVr, g_profileFlat, g_own, g_display, g_resolution, g_upscaler, g_upscale, g_aa,
     g_quality, g_vsync, g_frameGen, g_lens;
 
@@ -2231,6 +2251,8 @@ void BuildHomePage(HWND page) {
     Tip(g_cancelSkip, L"Stop the countdown and stay in the launcher.");
 }
 
+void ShowHeadset();  // below
+
 void ShowProfile() {
     const Profile& p = g_editingFlat ? g_state.flatProfile : g_state.vr;
     Check(g_profileVr, !g_editingFlat);
@@ -2266,6 +2288,53 @@ void ShowProfile() {
     for (HWND box : {g_profileVr, g_profileFlat, g_own, g_vsync, g_frameGen, g_lens}) {
         InvalidateRect(box, nullptr, TRUE);
     }
+    ShowHeadset();
+}
+
+// A setting file's text as the Mod page has it now (not saved yet), else as it is on disk.
+std::string SettingText(const wchar_t* file) {
+    for (const Row& row : g_rows) {
+        const Setting& setting = Settings()[row.setting];
+        if (std::wcscmp(setting.file, file) == 0) {
+            const Value v = ReadRow(row);
+            if (setting.kind == Kind::On) return v.on ? std::string("on") : std::string();
+            return FileText(setting, v);
+        }
+    }
+    return g_state.game.empty() || !Exists(g_state.game + file) ? std::string()
+                                                                : ReadText(g_state.game + file) + " ";
+}
+
+// The headset's preview and the anti-aliasing note (Graphics page).
+void ShowHeadset() {
+    if (!g_headsetTable) return;
+    const tsv::headsetres::Known known =
+        g_state.game.empty() ? tsv::headsetres::Known{}
+                             : tsv::headsetres::ParseKnown(ReadText(g_state.game + L"tsushimavr_headset.txt"));
+    const std::vector<std::wstring> names = HeadsetNames(known);
+    int pick = Picked(g_headsetTable);
+    if (SendMessageW(g_headsetTable, CB_GETCOUNT, 0, 0) != static_cast<LRESULT>(names.size()) ||
+        known.Valid() != g_knownHeadset.Valid()) {
+        SendMessageW(g_headsetTable, CB_RESETCONTENT, 0, 0);
+        for (const std::wstring& name : names) {
+            SendMessageW(g_headsetTable, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
+        }
+        // The found one, or the table's headset of the same name.
+        pick = 0;
+        if (!known.Valid()) pick = std::max(0, tsv::headsetres::FindHeadset(known.system));
+        Pick(g_headsetTable, pick);
+    }
+    g_knownHeadset = known;
+    const Profile& vr = g_state.vr;
+    SetText(g_headsetInfo,
+            HeadsetPreview(known, std::max(0, pick), SettingText(L"resolution.txt"), vr.width, vr.height),
+            color::kDim);
+    const bool native = NativeStereoOn(SettingText(L"native_stereo.txt"));
+    const bool pairs = !SettingText(L"stereo_on.txt").empty();
+    const VrAaPick vrAa = ChooseVrAa(native, pairs, g_system.Kind(),
+                                     HighPixels(SettingText(L"resolution.txt"), vr.height),
+                                     ParseVrAa(SettingText(L"vr_aa.txt")));
+    SetText(g_guardNote, VrAaNote(vrAa, native, pairs, g_system.Kind()), color::kNote);
 }
 
 void ReadProfile() {
@@ -2341,9 +2410,18 @@ void BuildGraphicsPage(HWND page) {
                       300, 24, kIdFrameGen);
     y += 30;
     g_lens = Make(page, L"BUTTON", L"No lens effects",
-                  BS_AUTOCHECKBOX | WS_TABSTOP, 32, y, 720, 24, kIdLens);
-    y += 40;
-    Tip(Button(page, L"Default", 32, y, 160, 36, kIdRestore), L"Put back the graphics you had before TsushimaVR.");
+                  BS_AUTOCHECKBOX | WS_TABSTOP, 32, y, 300, 24, kIdLens);
+    Tip(Button(page, L"Default", 592, y - 6, 160, 34, kIdRestore), L"Put back the graphics you had before TsushimaVR.");
+    y += 36;
+    // EXPERIMENTAL (docs/HEADSET-RESOLUTION.md): the headset's eye, and what resolution.txt
+    // (Mod, Picture) draws for it.
+    label(32, L"Headset");
+    g_headsetTable = Combo(page, kIdHeadsetTable, 160, y, 220, {});
+    g_headsetInfo = Text(page, L"", 404, y - 2, 348, 40, nullptr, color::kDim);
+    y += 44;
+    g_guardNote = Text(page, L"", 32, y, 720, 20, nullptr, color::kNote);
+    Tip(g_headsetTable, L"Experimental: your headset's eye, as the mod found it at the last start, or a common "
+                        L"headset's. The Mod page's Picture tab can draw the game in the eye's shape instead of 16:9.");
     Tip(g_own, L"Leave the game's graphics as you had them before TsushimaVR.");
     Tip(g_vsync, L"Flat only: always off in VR.");
     Tip(g_frameGen, L"Flat only: always off in VR.");
@@ -3537,6 +3615,7 @@ void ShowPage(int index) {
     InvalidateRect(g_window, nullptr, TRUE);
     if (home || index == kGraphicsPage) ShowCards();
     if (index == kSystemPage) ShowSystem();
+    if (index == kGraphicsPage) ShowHeadset();
     if (index == kHelpPage) SetWindowTextW(g_report, MakeReport().c_str());
     ShowControlsClips(index == kControlsPage);  // the clips play only while it is shown
     // The first view's start line, Got it and Don't show again; gone once the page is left.
@@ -3807,7 +3886,12 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                         ShowProfile();
                     }
                     break;
+                case kIdHeadsetTable:
+                    if (code == CBN_SELCHANGE) ShowHeadset();
+                    break;
                 case kIdOwn:
+                case kIdResolution:
+                case kIdAa:
                 case kIdUpscaler:
                     if (code == BN_CLICKED || code == CBN_SELCHANGE) {
                         ReadProfile();

@@ -44,7 +44,8 @@ under incompatible licenses.
 | Project | What we use | License | Copyright |
 |---|---|---|---|
 | [Lyall/GoTFix](https://github.com/Lyall/GoTFix) | Ghost of Tsushima pattern signatures, camera-FOV and cutscene/letterbox approach | MIT | Copyright (c) Lyall |
-| [dariulone/cyberpunk-vr-port](https://github.com/dariulone/cyberpunk-vr-port) | Architectural reference and planned adaptation of OpenXR pacing, image-pose ledger, depth, OSR, foveation, VRIK and combat-episode patterns | MIT | Copyright (c) 2026 dariulone |
+| [dariulone/cyberpunk-vr-port](https://github.com/dariulone/cyberpunk-vr-port) | Architectural reference and planned adaptation of OpenXR pacing, image-pose ledger, depth, OSR, foveation, VRIK and combat-episode patterns; the launcher's headset table and eye-shaped render sizes (`rust/crates/cvr-settings/src/launcher_presets.rs`: the idea, written again in `src/render/HeadsetResolution.h`) | MIT | Copyright (c) 2026 dariulone |
+| [Lyall/GoTFix](https://github.com/Lyall/GoTFix) `resolution` place | the game's own resolution read (rdi, r9) for `resolution.txt`'s log (`src/platform/PatternScan.cpp`) | MIT | Copyright (c) 2024 Lyall |
 | [Syncher-source/wrpuppets-fbt-ik](https://github.com/Syncher-source/wrpuppets-fbt-ik) | Planned full-body IK reference (not yet vendored) | MIT | upstream authors |
 
 When a file is copied or substantially adapted from one of these projects, add
@@ -57,6 +58,8 @@ GPL-licensed projects are read for technique only and are never linked, copied
 or required at runtime:
 
 - OFXR-Bridge (GPL-3.0)
+- apex-compute/ANR (Apex Neural Rendering, the frame generation the Cyberpunk VR port ships
+  unchanged): no licence file, so not used or redistributed
 - 3Dmigoto (GPL-3.0)
 - VRto3D (GPL-3.0)
 

@@ -94,6 +94,7 @@
 #include "render/Sparks.h"
 #include "render/TitleGrade.h"
 #include "render/UpscaleGame.h"
+#include "render/HeadsetResolutionGame.h"
 #include "render/Vignette.h"
 #include "platform/CrashFormat.h"
 #include "platform/CrashGuard.h"
@@ -170,6 +171,8 @@ struct StageClock {
 // the headset showed layer 0 as black, although its contents were correct.
 XrSwapchain g_eyeSwapchain[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 uint32_t g_swapchainWidth = 0;
+char g_xrSystemName[XR_MAX_SYSTEM_NAME_SIZE] = {};       // for resolution.txt's record
+char g_xrRuntimeName[XR_MAX_RUNTIME_NAME_SIZE] = {};
 uint32_t g_swapchainHeight = 0;
 DXGI_FORMAT g_swapchainFormat = DXGI_FORMAT_UNKNOWN;
 std::vector<XrSwapchainImageD3D12KHR> g_eyeImages[2];
@@ -6540,6 +6543,8 @@ bool CreateSwapchain() {
     }
     g_swapchainWidth = configs[0].recommendedImageRectWidth;
     g_swapchainHeight = configs[0].recommendedImageRectHeight;
+    // resolution.txt's record of the headset (docs/HEADSET-RESOLUTION.md).
+    headsetres::SetEyeSize(g_swapchainWidth, g_swapchainHeight, g_xrSystemName, g_xrRuntimeName);
 
     uint32_t formatCount = 0;
     if (!Check(xrEnumerateSwapchainFormats(g_session, 0, &formatCount, nullptr),
@@ -7343,6 +7348,11 @@ bool TryCreateSession() {
             properties.graphicsProperties.maxLayerCount > 0) {
             g_maxLayers = properties.graphicsProperties.maxLayerCount;
         }
+        strncpy_s(g_xrSystemName, properties.systemName, _TRUNCATE);
+        XrInstanceProperties instance{XR_TYPE_INSTANCE_PROPERTIES};
+        if (XR_SUCCEEDED(xrGetInstanceProperties(g_instance, &instance))) {
+            strncpy_s(g_xrRuntimeName, instance.runtimeName, _TRUNCATE);
+        }
         Log("xr: the runtime takes up to %u layers a frame", g_maxLayers);
     }
     crash::Mark(progress::Stage::Headset);
@@ -7583,6 +7593,17 @@ void ThreadMain() {
                         view.pose.orientation.z, view.pose.orientation.w,
                         view.fov.angleLeft, view.fov.angleRight, view.fov.angleDown,
                         view.fov.angleUp);
+                }
+                if (viewCount >= 2) {
+                    float tans[2][4];
+                    for (int e = 0; e < 2; ++e) {
+                        const XrFovf& f = views[e].fov;
+                        tans[e][0] = std::tan(f.angleLeft);
+                        tans[e][1] = std::tan(f.angleRight);
+                        tans[e][2] = std::tan(f.angleUp);
+                        tans[e][3] = std::tan(f.angleDown);
+                    }
+                    headsetres::SetEyeFov(tans[0], tans[1]);
                 }
             }
             XrQuaternionf q = views[0].pose.orientation;
