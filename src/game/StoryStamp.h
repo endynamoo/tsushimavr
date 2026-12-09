@@ -30,6 +30,9 @@
 // Jin's training flashback. Then every request is read back (Verify): each one that did not take is logged, and so is
 // each task that changed without being asked (the missions' rules ran on it).
 //
+// Never available (bout 256): Iki's gate and camps (IkiGate.h) are never asked, whatever list
+// names them; the read-back and a watch after it log loudly if the expansion's start moved.
+//
 // Names and ids: the task ids are the game's identifiers (cited as facts, as the notes cite
 // task names), read from the owner's flat run (bout 247) and named through the package table
 // (docs/STORY-STAMP.md "Method"). No game file is read for them at runtime.
@@ -40,6 +43,8 @@
 #include <cstdio>
 #include <string>
 #include <vector>
+
+#include "game/IkiGate.h"
 
 namespace tsv::storystamp {
 
@@ -390,6 +395,7 @@ inline Plan MakePlan(const std::vector<Row>& rows, bool gifts) {
         }
         for (const Row& r : rows) {
             if (r.mission != m.id || !r.id || detail::InList(m.leave, m.leaveCount, r.id)) continue;
+            if (ikigate::Never(r.id)) continue;  // never available (IkiGate.h)
             if (r.row == kRowComplete) {
                 ++p.already;
                 continue;
@@ -419,6 +425,7 @@ inline Plan MakePlan(const std::vector<Row>& rows, bool gifts) {
     }
     const auto loose = [&](const Named* list, size_t n, Kind kind, int group, int* count) {
         for (size_t i = 0; i < n; ++i) {
+            if (ikigate::Never(list[i].id)) continue;  // never available (IkiGate.h)
             const Row* r = detail::Loose(rows, list[i].id);
             if (!r) {
                 p.missing.push_back(list[i].name);
@@ -443,6 +450,37 @@ inline Plan MakePlan(const std::vector<Row>& rows, bool gifts) {
     if (gifts) loose(kGifts, Count(kGifts), Kind::Gift, kGiftGroup, &p.gifts);
     p.groups = gifts ? kGiftGroup + 1 : kLooseGroup + 1;
     return p;
+}
+
+// --- Iki stays out (IkiGate.h) -------------------------------------------------------------------
+
+// Iki's gate as the graph has it now: "m_gp_iki_onboard Complete, t_iki_unlock complete" for
+// each that moved from a new game's (a mission not Unavailable, a loose task not none); empty
+// when Iki is still shut. Missions by their state, loose tasks by their row.
+inline std::string IkiMoved(const std::vector<Row>& rows) {
+    std::string out;
+    for (const ikigate::Named& g : ikigate::kGate) {
+        char b[96];
+        b[0] = '\0';
+        if (g.name[0] == 'm') {
+            int n = 0;
+            const int32_t state = detail::MissionState(rows, g.id, &n);
+            static constexpr const char* kStates[] = {"Unavailable", "Locked", "Available", "Active",
+                                                      "Complete"};
+            if (n > 0 && state != kUnavailable) {
+                std::snprintf(b, sizeof(b), "%s %s", g.name,
+                              state >= 0 && state <= 4 ? kStates[state] : "?");
+            }
+        } else if (const Row* r = detail::Loose(rows, g.id)) {
+            if (r->row != kRowNone) {
+                std::snprintf(b, sizeof(b), "%s %s", g.name, r->row == kRowComplete ? "complete" : "active");
+            }
+        }
+        if (!b[0]) continue;
+        if (!out.empty()) out += ", ";
+        out += b;
+    }
+    return out;
 }
 
 // --- The check afterwards --------------------------------------------------------------------------

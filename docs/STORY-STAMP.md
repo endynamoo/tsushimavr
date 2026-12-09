@@ -687,7 +687,7 @@ same byte-checked `+0x6C2520` / `+0x6C5B80` as `crunch_occupy`).
    `+0x93F2E0`, no velocity, `CHero`'s reset after a warp), once he is in play, held there until
    the game's ground ray finds the ground. He keeps the way he faces.
 
-### Spirit start (`at_grant`, the default with `stamp`; 2026-12-09, `feat/spirit-start`, `fix/spirit-start-adult`)
+### Spirit start (`at_grant`, the default with `stamp`; 2026-12-09, `feat/spirit-start`, `fix/spirit-start-adult`, `fix/spirit-start-finish`)
 
 The owner's design: a New game plays the intro's beach ride in VR; when the archer shoots the
 horse and Jin is thrown off it, right there the view fades to black (the black hides the
@@ -716,8 +716,15 @@ boot's black quad, held while a reason is (let go after 120 s whatever holds it)
    black + 0.3 s the cutscenes are fast-forwarded and the requests start: one queue run every
    0.15 s (groups with nothing to ask are passed over), the second look 1 s after, the read-back
    1 s after that (45 s at most).
+   At the stamp's end the **game's own held black is let go** (bout 256, below): `spirit start:
+   the game's own fade held the view black (...): its covering layers let go, as a warp's start
+   does (...)`.
 4. **Jin to the shore** (`placejin::Request`, the ground found; 60 s at most). Not if the stamp
-   took nothing or with `noshore`.
+   took nothing or with `noshore`. If he rides, his horse is put there with him (PLACE-JIN.md).
+   **Then he must stay there** (`Stay`, bout 256): within 15 m of the shore for 2.5 s
+   (`Jin stayed on the shore (N m from it) for 2.5 s`); moved away, he is **placed again**
+   (`the game moved Jin N m away from the shore: placing him again (1 of 3)`), 3 times at most,
+   then on with `Jin is still NOT on the shore ...`; 10 s at most a watch.
 5. **The grown Jin** (`Adult`): Jin's skeleton as last posed (`camera::HeroJoints`, from the pose
    hook; HeroRig.h) must be the grown Jin's **655 joints**, posed in the last second (young Jin
    in the training flashback has 634). Line: `... the grown Jin (655 joints): fading back in`.
@@ -725,12 +732,22 @@ boot's black quad, held while a reason is (let go after 120 s whatever holds it)
    5 s **the stamp runs again** (what the plan would still ask, at once, no new backup) and Jin is
    **moved again**; still not him 20 s into the check: fade in anyway with
    `FAILED: Jin is still NOT the grown Jin ...`.
-6. **Fade back in** (1.5 s). The whole black is cut at 110 s. Any failure fades in at once with
-   `spirit start: FAILED: ...`.
-7. The end: `spirit start: done in N s (fade out 1.3 s, stamp 4.1 s, place 2.0 s, check 0.0 s,
-   fade in 1.5 s): stamp X of Y took, Jin at (x, y, z), M m from the shore, the grown Jin (655
-   joints)` (`, stamped twice` after a second stamp; `ENDED EARLY ... FAILED: <why>` when a step
-   failed). Each step's time is there to keep the black short.
+6. **The game's own view** (`GameView`): if the game's fade still holds the view black, it is
+   let go again every 0.5 s (6 times at most); 4 s at most, then the view comes back anyway with
+   `FAILED: the game's own fade still holds the view black ...`.
+7. **Fade back in** (**3 s**, the owner after bout 256). The whole black is cut at 110 s. Any
+   failure fades in at once with `spirit start: FAILED: ...`; after a stamp that took, the game's
+   held black is let go during the fade-in too.
+8. Each step's time as it ends: `spirit start: step "stamping" took 4.1 s (in all so far); now
+   "moving Jin to the shore" (5.5 s in)`. The end: `spirit start: done in N s (fade out 1.3 s,
+   stamp 4.1 s, place 1.1 s, stay 2.5 s, check 0.0 s, game black 0.5 s, fade in 3.0 s): stamp X
+   of Y took, Jin at (x, y, z), M m from the shore, the grown Jin (655 joints)` (`, stamped
+   twice`; `, placed again N times` / `(the game kept moving him: NOT on the shore)`; `, the
+   game's own black let go N times` / `(STILL holding)`; `ENDED EARLY ... FAILED: <why>`).
+9. **Iki stays shut** (bout 256): the stamp never asks Iki's gate (`IkiGate.h`), overrun and
+   fortress never ask Iki's camps, and the gate is watched for 2 minutes after the read-back:
+   `story stamp: after the stamp: Iki is shut (...)` or, loudly, `IKI MOVED (...): m_gp_iki_onboard
+   Complete, t_iki_unlock complete, ...`.
 
 ### Bout 253: young Jin on the shore (2026-12-09, the first headset run)
 
@@ -771,6 +788,52 @@ asked back; the trigger is the dismount, with overrun's camps held until the spi
 over; a second look re-asks what a rule undid; and the grown Jin's 655 joints are checked
 before the view comes back (a second stamp and move if not).
 
+### Bout 256: the black that stayed, Jin moved back, Iki (2026-12-09, the second headset run)
+
+`tsushimavr.log` and `story_probe_10.log` (saved under `tsushimavr-recordings\logs-bout256`),
+the probe's `story_tasks_40..42.csv`. The mod's part worked (`read back: 254 of 254 requests
+took`, the grown Jin, `done in 8 s`), but the player saw black to the end, Jin was 257 m from the
+shore, and Jin's voice about Iki played.
+
+| Time | What |
+|---|---|
+| 16:43:46.8 | The trigger: `t_player_dismounted_animation_event`; the mod's fade to black |
+| 16:43:47.99 | **The game's full-screen fade alpha 1.000, world mode 0** (seamless P1's line): the dismount's own black fill holds a layer of the game's fade. It stays so to the end of the log (16:46:37): no further P1 line; `sync stereo: probe 10 s: N frame ends (N not in a 3D world)` every 10 s; the headset's `game: present ... shown=0` (no new VR image: the game drew only its UI, at 230 fps) |
+| 16:43:47.8 .. 51.9 | The stamp; the cutscenes fast-forwarded; from 16:43:49.1 **Jin rides his horse** again (`animal hit: Jin rides ..., his own horse`, the saddle's camera) at the dismount (36727, -276644) |
+| 16:43:52.95 | `place jin: placed at (60334, -266742, -451)`; he reads there |
+| 16:43:54.48 | The summary: **Jin at (36729, -276641, 1969)**, back in the saddle where the horse stood (`reins: riding ... 0.0 cm from the horse's seat` at 53.09) |
+| 16:43:54.48 | Overrun's camps (held until then): 40 asked Available, **4 of them Iki's roadblocks** (`m_rb_iki_monkey_rock_overlook`, `_NW_settlement`, `_island_center`, `_hunting_blockade`). `story_tasks_42`: 4337 tasks changed: the rules completed Acts 1 and 2 (`t_act_2_end`, `m_gp_exile`, `t_act_3_start`), and **Iki's start**: `t_iki_unlock`, `m_gp_iki_onboard` and `m_gp_iki_shipwrecked` Complete, `t_act_iki_start`, `m_gp_iki_eagle` Available with its open-world lines active, `t_iki_onboard_rumor`, the crier mission, `t_iki_intro_lock_fast_travel` and `t_iki_intro_disable_summon_hero_horse` active |
+| 16:43:54.9 .. 16:44:07.3 | The game's `BlackScreen` menu screen shown (12 s), Jin's Iki voice line |
+
+**What held the black** [static, the player's own exe]: the game's full-screen fade
+(`+0x14AFF80`) has three layers (+0x20, 0x30 each: state, rate, step, delay, from-colour,
+to-colour). The game's tick (`+0x4C4DF7` -> `+0x5A0DB0`) steps them (`+0x7286A0`), sets the
+fade's byte +0x10 while a layer **holds** (state 2) an opaque colour, and **the world-mode byte
+is 0, "no world", while that byte is set** (`+0x5A0E26`). A held layer lets go when its script
+fades back, or when a warp starts (`+0x91BC97` calls `+0x7285E0`: layers 1 and 2 back to idle).
+The dismount's black fill held one; its fade-back (the rescue scene, the warp to the beach) was
+stamped complete and never ran. **The fix** (`src/game/GameFade.h`, `GameFadeGame.cpp`): at the
+stamp's end, under the mod's black, the covering layers are let go the warp's way (the game's
+own `+0x7285E0`; layer 0, which it skips, written the same way); checked again before the fade
+in (`GameView`) and during it.
+
+**Jin moved back:** he rode. Riding is not "attached" (PLACE-JIN.md's refusal did not fire), so
+he was placed, and the saddle put him back on his horse. **The fix:** the horse he rides
+(`[Jin + 0xAE8]`) is placed at the spot with him at the last place; the sequence then watches
+him stay on the shore 2.5 s, placing him again (3 times at most) if the game moves him away.
+
+**Iki** (`src/game/IkiGate.h`): asking Iki's roadblocks Available made the rules complete what
+they stand on, the Iki story's start. **The fix:** overrun (`CampWhy::Iki`) and fortress
+(`ReWhy::Iki`) never ask Iki's camps (`camp left: Roadblock ...: an Iki camp: never`); the
+stamp's plan never asks Iki's gate (missions `m_gp_iki_onboard`, `m_gp_iki_shipwrecked`,
+`m_gp_iki_eagle`, `m_sm_road_iki_onboard_crier`; tasks `t_iki_unlock`, `t_act_iki_start`,
+`t_iki_start`, `t_iki_onboard_rumor`, `t_crier_m_gp_iki_onboard`, the two `t_iki_intro_*`); and
+the gate is watched after the stamp (`IKI MOVED` names what moved). Nothing is asked back to
+Unavailable: a request back runs the rules backward too (bout 253's temple). A voice line
+already queued is not stopped (no hook on the game's dialogue); keeping Iki shut keeps it from
+being queued. **Still open:** the other camps' rules complete Acts 1 and 2 (Toyotama's and
+Kamiagata's camps stand on them): the Act 2 story is marked done in a spirit-start game.
+
 ### Test it in one run (VR, the mod's save folder, the original saves untouched)
 
 1. `save.txt`: any choice that uses the mod's folder (`fresh` or `carry`; not `original`).
@@ -783,9 +846,13 @@ before the view comes back (a second stamp and move if not).
    shoots the horse and Jin falls: `spirit start: the trigger: the dismount at the ride: ...`, the
    view fades to black, then the backup path, `the plan: ...` (about 290 requests), the queue
    runs, `the second look: ...`, `read back: ...` (no `m_gp_omi_training ... NOT Complete`), the
-   `place jin:` lines, `... the grown Jin (655 joints): fading back in`, and the summary
-   `spirit start: done in N s (...)`. Note where Jin stands, that he is the grown Jin, and how
-   long the black felt. (With `at_start` the stamp runs at step 3 with no fade, as before.)
+   `place jin:` lines (`he rides: his horse moved to the spot with him` if he rode), `Jin stayed
+   on the shore ...`, `the game's own fade held the view black (...): its covering layers let
+   go`, `... the grown Jin (655 joints): fading back in`, the `step "..." took N s` lines and
+   the summary `spirit start: done in N s (...)`. **The view must come back** (3 s fade) on the
+   shore; overrun's `camp left: Roadblock ...: an Iki camp: never` (4 lines); no Iki voice;
+   `story stamp: after the stamp: Iki is shut`. Note where Jin stands, that he is the grown Jin,
+   and how long the black felt. (With `at_start` the stamp runs at step 3 with no fade, as before.)
 5. Open the menu: the map, the gear (katana, tanto, armour), the techniques. Save, quit, load the
    save, and check the probe's new `story_tasks_N.csv` keeps the prologue Complete.
 6. Send `tsushimavr.log`, `story_probe_*.log`, `story_tasks_*.csv`.

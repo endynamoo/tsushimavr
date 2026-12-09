@@ -23,6 +23,12 @@
 // at once. The dismount rows below come after the ride's gameplay, so neither that nor the
 // held-A skip of the ridge's cutscenes reaches them early; overrun now waits for the spirit
 // start (StoryStampGame.h HoldsWorldRequests).
+//
+// Bout 256 (the second headset run): the view stayed black after the mod's fade-in (the game's
+// own fade held a layer from the dismount's black fill: GameFade.h), and Jin, placed on the
+// shore in the saddle, was back on his horse 257 m away 1.5 s later. Now the game's held black
+// is let go after the stamp and checked before the view comes back (Step::GameView), Jin must
+// stay on the shore (Step::Stay, placed again if moved away), and the fade in takes 3 s.
 namespace tsv::spiritstart {
 
 using storystamp::Named;
@@ -115,7 +121,7 @@ inline Found FindTrigger(const std::vector<Row>& rows) {
 // --- The steps -------------------------------------------------------------------------------------
 
 inline constexpr float kFadeOutSeconds = 1.0f;
-inline constexpr float kFadeInSeconds = 1.5f;
+inline constexpr float kFadeInSeconds = 3.0f;   // the owner, bout 256: "make it 3 seconds"
 inline constexpr uint64_t kBlackSettleMs = 300;    // fully black this long before the stamp
 inline constexpr uint64_t kStampMostMs = 45000;    // the backup (15 s at most), the runs, the check
 inline constexpr uint64_t kPlaceMostMs = 60000;    // Jin ready in play, then the ground found
@@ -125,9 +131,22 @@ inline constexpr uint64_t kMostBlackMs = 110000;   // the whole black, whatever 
                                                    // (under fade::kMostHoldMs, the fade's own cap)
 // The grown Jin's skeleton (HeroRig.h kGrownJoints; young Jin's in the training flashback has 634).
 inline constexpr uint32_t kGrownJoints = 655;
+// Jin stays on the shore (bout 256: placed, then 1.5 s later back where the dismount was, 257 m
+// away, under the black): he must stay within kStrayCm of it for kStayMs before the view comes
+// back; moved away, he is placed again (kMostReplaces times); kStayMostMs at most a watch.
+inline constexpr float kStrayCm = 1500.0f;
+inline constexpr uint64_t kStayMs = 2500;
+inline constexpr uint64_t kStayMostMs = 10000;
+inline constexpr int kMostReplaces = 3;
+// The game's own fade (GameFade.h): held black after the stamp (bout 256: the dismount's black
+// fill, its letting-go stamped away), it is let go under the mod's black, again every
+// kGameClearEveryMs while it holds (kMostGameClears at most); kGameViewMostMs at most.
+inline constexpr uint64_t kGameClearEveryMs = 500;
+inline constexpr int kMostGameClears = 6;
+inline constexpr uint64_t kGameViewMostMs = 4000;
 
-enum class Step { Watch, FadeOut, Stamp, Place, Adult, Restamp, FadeIn, Done };
-inline constexpr int kStepCount = 8;
+enum class Step { Watch, FadeOut, Stamp, Place, Stay, Adult, Restamp, GameView, FadeIn, Done };
+inline constexpr int kStepCount = 10;
 
 inline const char* StepName(Step s) {
     switch (s) {
@@ -135,8 +154,10 @@ inline const char* StepName(Step s) {
         case Step::FadeOut: return "fading to black";
         case Step::Stamp: return "stamping";
         case Step::Place: return "moving Jin to the shore";
+        case Step::Stay: return "watching Jin stay on the shore";
         case Step::Adult: return "checking he is the grown Jin";
         case Step::Restamp: return "stamping again";
+        case Step::GameView: return "letting go of the game's own black";
         case Step::FadeIn: return "fading back in";
         default: return "done";
     }
@@ -158,6 +179,9 @@ struct Seen {
     bool placeGround = false;// on the ground the ray found
     bool heroSeen = true;    // Jin's skeleton was posed in the last second
     uint32_t heroJoints = kGrownJoints;  // its joint count
+    bool jinRead = true;     // Jin's place read (storyprobe::JinPlace)
+    float jinFromShore = 0.0f;  // and how far it is from the shore (cm)
+    bool gameBlack = false;  // the game's own fade holds the view black (GameFade.h HoldsBlack)
 };
 
 // What to do at this pass.
@@ -167,6 +191,7 @@ struct Act {
     bool restamp = false;    // stamp again what is not done now (no backup)
     bool place = false;      // placejin::Request to the shore
     bool fadeIn = false;     // fade::FromBlack(kFadeInSeconds)
+    bool letGoGameBlack = false;  // gamefade::LetGo: the game's own held black let go
     bool summary = false;    // the end: the summary line (Sequence::Summary)
     bool loud = false;       // `why` is a failure
     const char* why = nullptr;  // a line for the log (nullptr: nothing)
@@ -180,7 +205,8 @@ public:
     Step step() const { return step_; }
     bool black() const {
         return step_ == Step::FadeOut || step_ == Step::Stamp || step_ == Step::Place ||
-               step_ == Step::Adult || step_ == Step::Restamp;
+               step_ == Step::Stay || step_ == Step::Adult || step_ == Step::Restamp ||
+               step_ == Step::GameView;
     }
     uint64_t startedAt() const { return started_; }
     bool failed() const { return failed_; }
@@ -192,6 +218,10 @@ public:
     bool grown() const { return grown_; }
     uint32_t joints() const { return joints_; }
     bool restamped() const { return restamped_; }
+    int replaces() const { return replaces_; }      // Jin placed again after he was moved away
+    bool strayed() const { return strayed_; }       // and still not on the shore after them
+    int gameClears() const { return gameClears_; }  // the game's own black let go this often
+    bool gameBlackLeft() const { return gameBlackLeft_; }  // faded in with it still holding
     // How long each step took so far (ms).
     uint64_t StepMs(Step s) const { return ms_[static_cast<int>(s)]; }
 
@@ -235,6 +265,8 @@ public:
                 if (asked_ <= 0 || took_ <= 0) {
                     return FadeIn(a, s.now, "the stamp took nothing: Jin NOT moved");
                 }
+                // The dismount's own black (bout 256): nothing in the stamped story lets it go.
+                LetGoGameBlack(&a, s);
                 if (!s.shore) {
                     Go(Step::Adult, s.now);
                     return Adult(a, s, "stamped; noshore: Jin stays where he is");
@@ -253,9 +285,14 @@ public:
                 placed_ = s.placeDone;
                 ground_ = s.placeGround;
                 if (!placed_) return FadeIn(a, s.now, "placing Jin FAILED");
-                Go(Step::Adult, s.now);
-                return Adult(a, s, ground_ ? "Jin is on the shore's ground"
-                                           : "Jin let go at the shore's height (no ground found)");
+                Go(Step::Stay, s.now);
+                stableSince_ = 0;
+                a.why = ground_ ? "Jin is on the shore's ground: watching that he stays there"
+                                : "Jin let go at the shore's height (no ground found): watching that he "
+                                  "stays there";
+                return a;
+            case Step::Stay:
+                return Stay(a, s);
             case Step::Adult:
                 return Adult(a, s, nullptr);
             case Step::Restamp:
@@ -273,7 +310,28 @@ public:
                 a.place = true;
                 a.why = "stamped again: moving Jin to the shore again";
                 return a;
+            case Step::GameView:
+                if (!s.gameBlack) {
+                    a = FadeIn(a, s.now, nullptr);
+                    std::snprintf(line_, sizeof(line_),
+                                  "the game's own black let go (%d time%s): fading back in", gameClears_,
+                                  gameClears_ == 1 ? "" : "s");
+                    a.why = line_;
+                    return a;
+                }
+                if (s.now - at_ >= kGameViewMostMs) {
+                    gameBlackLeft_ = true;
+                    std::snprintf(fail_, sizeof(fail_),
+                                  "the game's own fade still holds the view black after letting it go %d "
+                                  "times: fading in anyway",
+                                  gameClears_);
+                    return FadeIn(a, s.now, fail_);
+                }
+                if (s.now - lastClear_ >= kGameClearEveryMs) LetGoGameBlack(&a, s);
+                return a;
             case Step::FadeIn:
+                // Held again while the view comes back (a failure's fade-in after the stamp too).
+                if (took_ > 0 && s.now - lastClear_ >= kGameClearEveryMs) LetGoGameBlack(&a, s);
                 if (s.now - at_ < static_cast<uint64_t>(kFadeInSeconds * 1000.0f)) return a;
                 Go(Step::Done, s.now);
                 a.summary = true;
@@ -304,19 +362,34 @@ public:
             who[0] = '\0';
         }
         const double seconds = started_ && now >= started_ ? (now - started_) / 1000.0 : 0.0;
-        std::snprintf(b, sizeof(b), "spirit start: %s in %.0f s (%s): stamp %d of %d took, %s%s%s%s%s",
+        char more[192];
+        int n = 0;
+        more[0] = '\0';
+        if (replaces_ > 0) {
+            n += std::snprintf(more + n, sizeof(more) - n, ", placed again %d time%s%s", replaces_,
+                               replaces_ == 1 ? "" : "s",
+                               strayed_ ? " (the game kept moving him: NOT on the shore)" : "");
+        }
+        if (gameClears_ > 0 && n < static_cast<int>(sizeof(more))) {
+            n += std::snprintf(more + n, sizeof(more) - n, ", the game's own black let go %d time%s%s",
+                               gameClears_, gameClears_ == 1 ? "" : "s",
+                               gameBlackLeft_ ? " (STILL holding)" : "");
+        }
+        std::snprintf(b, sizeof(b), "spirit start: %s in %.0f s (%s): stamp %d of %d took, %s%s%s%s%s%s",
                       failed_ ? "ENDED EARLY" : "done", seconds, Steps().c_str(), took_, asked_,
-                      where, who, restamped_ ? ", stamped twice" : "", failed_ ? "; FAILED: " : "",
+                      where, who, restamped_ ? ", stamped twice" : "", more, failed_ ? "; FAILED: " : "",
                       failed_ ? failure_.c_str() : "");
         return b;
     }
 
-    // "fade out 1.3 s, stamp 4.0 s, place 2.1 s, check 0.0 s, fade in 1.5 s": the steps that ran.
+    // "fade out 1.3 s, stamp 4.0 s, place 2.1 s, stay 2.5 s, check 0.0 s, fade in 3.0 s": the steps
+    // that ran.
     std::string Steps() const {
-        static constexpr Step kShown[] = {Step::FadeOut, Step::Stamp, Step::Place, Step::Adult,
-                                          Step::Restamp, Step::FadeIn};
-        static constexpr const char* kNames[] = {"fade out", "stamp", "place", "check",
-                                                 "stamp again", "fade in"};
+        static constexpr Step kShown[] = {Step::FadeOut, Step::Stamp,   Step::Place,
+                                          Step::Stay,    Step::Adult,   Step::Restamp,
+                                          Step::GameView, Step::FadeIn};
+        static constexpr const char* kNames[] = {"fade out", "stamp",       "place",      "stay",
+                                                 "check",    "stamp again", "game black", "fade in"};
         std::string out;
         for (size_t i = 0; i < sizeof(kShown) / sizeof(kShown[0]); ++i) {
             const int k = static_cast<int>(kShown[i]);
@@ -345,6 +418,17 @@ private:
         joints_ = s.heroSeen ? s.heroJoints : 0;
         if (Grown(s)) {
             grown_ = true;
+            if (s.gameBlack && took_ > 0) {
+                // The view would come back black (bout 256): the game's own fade first.
+                Go(Step::GameView, s.now);
+                LetGoGameBlack(&a, s);
+                std::snprintf(line_, sizeof(line_),
+                              "%s%sthe grown Jin (%u joints); the game's own fade holds the view black: "
+                              "letting it go, as a warp's start does",
+                              before ? before : "", before ? "; " : "", s.heroJoints);
+                a.why = line_;
+                return a;
+            }
             a = FadeIn(a, s.now, nullptr);
             std::snprintf(line_, sizeof(line_), "%s%sthe grown Jin (%u joints): fading back in",
                           before ? before : "", before ? "; " : "", s.heroJoints);
@@ -376,6 +460,49 @@ private:
         return a;
     }
 
+    // Jin stays on the shore (bout 256: the game moved him back). Away: placed again, at most
+    // kMostReplaces times; there for kStayMs: on to the grown-Jin check.
+    Act Stay(Act a, const Seen& s) {
+        if (!s.jinRead) {
+            if (s.now - at_ < kStayMostMs) return a;
+            Go(Step::Adult, s.now);
+            return Adult(a, s, "Jin's place did not read while watching him: going on");
+        }
+        if (s.jinFromShore > kStrayCm) {
+            stableSince_ = 0;
+            if (replaces_ < kMostReplaces) {
+                ++replaces_;
+                Go(Step::Place, s.now);
+                a.place = true;
+                std::snprintf(line_, sizeof(line_),
+                              "the game moved Jin %.0f m away from the shore: placing him again (%d of %d)",
+                              s.jinFromShore / 100.0f, replaces_, kMostReplaces);
+                a.why = line_;
+                return a;
+            }
+            strayed_ = true;
+            Go(Step::Adult, s.now);
+            std::snprintf(stay_, sizeof(stay_),
+                          "Jin is still NOT on the shore (%.0f m away) after placing him again %d times",
+                          s.jinFromShore / 100.0f, replaces_);
+            return Adult(a, s, stay_);
+        }
+        if (!stableSince_) stableSince_ = s.now ? s.now : 1;
+        if (s.now - stableSince_ < kStayMs && s.now - at_ < kStayMostMs) return a;
+        Go(Step::Adult, s.now);
+        std::snprintf(stay_, sizeof(stay_), "Jin stayed on the shore (%.0f m from it) for %.1f s",
+                      s.jinFromShore / 100.0f, (s.now - stableSince_) / 1000.0);
+        return Adult(a, s, stay_);
+    }
+
+    // The game's own held black let go now (counted, at most kMostGameClears), when it holds.
+    void LetGoGameBlack(Act* a, const Seen& s) {
+        if (!s.gameBlack || gameClears_ >= kMostGameClears) return;
+        a->letGoGameBlack = true;
+        ++gameClears_;
+        lastClear_ = s.now;
+    }
+
     static std::string JointsText(const Seen& s) {
         char b[64];
         if (!s.heroSeen) return "his skeleton not seen";
@@ -402,9 +529,13 @@ private:
     int took_ = 0, asked_ = 0;
     uint32_t joints_ = 0;
     bool placed_ = false, ground_ = false, failed_ = false, grown_ = false, restamped_ = false;
+    int replaces_ = 0, gameClears_ = 0;
+    bool strayed_ = false, gameBlackLeft_ = false;
+    uint64_t stableSince_ = 0, lastClear_ = 0;
     std::string failure_;
-    char line_[256] = {};
+    char line_[320] = {};
     char fail_[160] = {};
+    char stay_[160] = {};
 };
 
 }  // namespace tsv::spiritstart

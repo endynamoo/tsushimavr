@@ -11,7 +11,9 @@
 //      entity's vtable +0x160 (TransformChanged +0x5930B0: +0x150, the joints, the physics body,
 //      the render proxy);
 //   2. vtable +0x178 and +0x180 with a zero vector: his velocity (+0x1E0) and spin (+0x1F0);
-//   3. the horse, if he rides (not done here: the mod refuses while he is attached);
+//   3. the horse, if he rides: the mod puts the horse he rides ([Jin + 0xAE8]) at his spot with
+//      the same SetWorldMatrix at the last place (bout 256: in the saddle, he was back where his
+//      horse stood 1.5 s later); under a parent (attached) it still refuses;
 //   4. if he is in the world (+0xE2 bit 4): vtable +0x168, CHero's reset after a warp
 //      (+0x8F05E0: his locomotion and its timers).
 // The mod makes the same calls, in the same order, on the game's thread. What the warp's other

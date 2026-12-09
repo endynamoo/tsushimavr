@@ -123,6 +123,22 @@ void TestCamps() {
     fo::Candidate c = Camp(kWarcamp, fo::kMsnkWarcamp, 0);
     c.shared = true;
     Check("camps: shared left", PlanCamp(c, true).why == CampWhy::Shared);
+    // Bout 256: Iki's roadblocks asked Available started the Iki expansion through their rules.
+    for (const tsv::ikigate::Named& n : tsv::ikigate::kCamps) {
+        fo::Candidate iki = Camp(kRoadblock, fo::kMsnkRoadblock, 0);
+        iki.key = iki.occ.id = n.id;
+        Check("camps: an Iki camp never (fresh)", PlanCamp(iki, true).why == CampWhy::Iki && !PlanCamp(iki, true).occ);
+        iki.occ.state = 4;
+        iki.occupied = 0;
+        Check("camps: an Iki camp never (freed)", PlanCamp(iki, true).why == CampWhy::Iki);
+    }
+    fo::Candidate monkey = Camp(kRoadblock, fo::kMsnkRoadblock, 0);
+    monkey.key = monkey.occ.id = 0x2730C68A28A99CF0ull;  // m_rb_iki_monkey_rock_overlook (bout 256)
+    Check("camps: bout 256's Iki roadblock never", PlanCamp(monkey, false).why == CampWhy::Iki);
+    Check("camps: the Iki reason's text", std::string(CampWhyText(CampWhy::Iki)).find("Iki") != std::string::npos);
+    fo::Candidate tsu = Camp(kRoadblock, fo::kMsnkRoadblock, 0);
+    tsu.key = tsu.occ.id = 0x31649C0B2B8D3F1Bull;  // m_rb_toy_moss_light: a Tsushima roadblock
+    Check("camps: a Tsushima roadblock still fresh", PlanCamp(tsu, false).why == CampWhy::Fresh);
     c = Camp(kWarcamp, fo::kMsnkWarcamp, 0);
     c.occ.graphOk = false;
     Check("camps: no graph task", PlanCamp(c, true).why == CampWhy::NoGraphTask);

@@ -139,8 +139,13 @@ moves Jin at the next load. To go to the same spot again, change anything (add a
 - **Falling through.** If the collision streams in later than the ray sees it (or the ray finds
   something else first, such as a rock edge or a roof within 2 m above), he may land oddly. The
   ray starts only 2 m above the spot, so it does not land him on a tree's crown.
-- **Riding** is refused: the warp's horse step is not done. The horse stays where it was (the
-  whistle calls it).
+- **Riding** (bout 256, `fix/spirit-start-finish`): Jin in the saddle is not "attached", so he
+  was placed, and the next frames put him back on his horse where it stood (257 m away). Now at
+  the last place (he is let go on the ground) the horse he rides (`[Jin + 0xAE8]`) is put at the
+  same spot, facing as it does, with the same `SetWorldMatrix` (and no velocity or spin when its
+  vtable's slots are the entity's own setters): `place jin: he rides: his horse moved to the spot
+  with him (...)`. The warp's own horse step (`+0x9CA320`, `+0x8465D0`, beside him) is still not
+  done. Jin under a parent (attached) is still refused.
 - **The game's own scripts** may move him back (a mission's warp, a cutscene). The stamp asks
   only after the read-back. The fast-forward then still runs, and the request waits for the
   gameplay camera.
