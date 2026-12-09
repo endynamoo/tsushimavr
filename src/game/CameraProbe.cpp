@@ -71,6 +71,7 @@
 #include "game/OccupationGame.h"
 #include "game/StoryProbeGame.h"
 #include "game/StoryStampGame.h"
+#include "game/TutorialsGame.h"
 #include "game/PlaceJinGame.h"
 #include "game/SystemicDumpGame.h"
 #include "game/FortressGame.h"
@@ -19860,6 +19861,8 @@ void OnSetPose(SafetyHookContext& ctx) {
     storyprobe::NoteImage();
     // story.txt stamp (docs/STORY-STAMP.md "Built"): a fresh new game stamped to the shore.
     storystamp::NoteImage();
+    // tutorials.txt (Tutorials.h): the game's tutorial pop-ups asked complete before they show.
+    tutorials::NoteImage();
     // place.txt and the stamp's shore (docs/PLACE-JIN.md): Jin moved as the game's warp places
     // him, held until the ground there is found, on the game's thread.
     placejin::NoteImage(kind == CameraKind::Player);
@@ -25016,6 +25019,8 @@ void ControlThread() {
         storyprobe::ReadSwitch(g_dir);
         // story.txt stamp: the gate, the save folder's backup, the stamp's log lines
         storystamp::ReadSwitch(g_dir);
+        // tutorials.txt: the game's tutorial pop-ups off by default (Tutorials.h)
+        tutorials::ReadSwitch(g_dir);
         // place.txt: "x y z [yaw]" moves Jin once each time it changes (dev, docs/PLACE-JIN.md)
         placejin::ReadSwitch(g_dir);
         // combat_fx_probe.txt: the picture around a fight's start (dev, read only, CombatFxProbe.h)
