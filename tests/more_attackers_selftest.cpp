@@ -372,7 +372,7 @@ int main() {
                                           two.groups == en::kDefaultGroups);
         const en::Settings three = en::Parse("8 4 3\n");
         Check("enemies: three numbers", three.groups == 3.0f, three.groups);
-        Check("enemies: groups are held to 1..4",
+        Check("enemies: groups are held to 1..12",
               en::Parse("8 4 0").groups == 1.0f && en::Parse("8 4 99").groups == en::kMostGroups);
         const en::Settings low = en::Parse("0.5 -2");
         Check("enemies: less than 1 is the game's own", low.often == 1.0f && low.many == 1.0f);
@@ -411,10 +411,90 @@ int main() {
         Check("live: 1 changes nothing", en::Live(6, 1.0f) == 6);
         Check("live: 0 and less stay", en::Live(0, 2.0f) == 0 && en::Live(-1, 2.0f) == -1);
         Check("live: no limit stays (no slots)", en::Live(INT32_MAX, 2.0f) == INT32_MAX);
-        Check("live: held to the most", en::Live(20, 4.0f) == en::kMostLive);
-        Check("live: a game's own above the most stays", en::Live(40, 2.0f) == 40);
+        Check("live: held to the most", en::Live(20, 12.0f) == en::kMostLive);
+        Check("live: a game's own above the most stays", en::Live(100, 2.0f) == 100);
+        Check("live: 8 at x12 is 96, the most", en::Live(8, 12.0f) == 96 && en::kMostLive == 96);
         Check("live: not a number changes nothing", en::Live(3, NAN) == 3);
         Check("enemies: pool hook", en::kPoolMadeAt == 0x9F2086);
+
+        // "Triple everything" (2026-12-08): the tested 16 8 4, tripled, with bigger groups.
+        const en::Settings triple = en::Parse("48 24 12 size 3 garrison 3\n");
+        Check("triple: 48 24 12 are allowed", triple.often == 48.0f && triple.many == 24.0f &&
+                                                  triple.groups == 12.0f, triple.groups);
+        Check("triple: size and garrison 3", triple.size == 3.0f && triple.garrison == 3.0f);
+        Check("triple: cap and fps their defaults",
+              triple.cap == en::kDefaultGroupCap && triple.fps == en::kDefaultGroupFps);
+        Check("groups: off by default (the game's own)", none.size == 1.0f && none.garrison == 1.0f);
+        Check("groups: the old file stays as it was",
+              en::Parse("16 8 4").size == 1.0f && en::Parse("16 8 4").groups == 4.0f);
+        const en::Settings words = en::Parse("size 2.5\r\ngarrison=2\ncap 30\nfps: 72\n");
+        Check("groups: words alone leave the numbers alone",
+              words.often == en::kDefaultOften && words.many == en::kDefaultMany &&
+                  words.groups == en::kDefaultGroups, words.often);
+        Check("groups: words, with = and :", words.size == 2.5f && words.garrison == 2.0f &&
+                                               words.cap == 30 && words.fps == 72.0f, words.fps);
+        Check("groups: words in any case and order, numbers after them",
+              en::Parse("SIZE 3 16 8").size == 3.0f && en::Parse("SIZE 3 16 8").often == 16.0f &&
+                  en::Parse("SIZE 3 16 8").many == 8.0f);
+        Check("groups: size held to 1..4",
+              en::Parse("size 0.2").size == 1.0f && en::Parse("size 99").size == en::kMostSize);
+        Check("groups: cap held to 1..120",
+              en::Parse("cap 0").cap == 1 && en::Parse("cap 1000").cap == en::kMostGroupCap);
+        Check("groups: fps held to 0..144, 0 is no guard",
+              en::Parse("fps -5").fps == 0.0f && en::Parse("fps 500").fps == en::kMostGroupFps);
+        Check("groups: not a number is the default", en::Parse("size nan").size == 1.0f &&
+                                                         en::Parse("cap inf").cap == en::kDefaultGroupCap);
+        Check("groups: a word with no number is nothing",
+              en::Parse("size garrison 3").size == 1.0f && en::Parse("size garrison 3").garrison == 3.0f);
+        Check("groups: unknown words are passed over", en::Parse("hello 16 world 8").many == 8.0f);
+        Check("groups: a note to the line's end", en::Parse("# size 3\n16").size == 1.0f &&
+                                                      en::Parse("# size 3\n16").often == 16.0f);
+        Check("groups: inf is still a number (the default)", en::Parse("8 inf").many == en::kDefaultMany);
+
+        namespace gr = en::groups;
+        Check("wanted: a group of 4, tripled, gets 8", gr::Wanted(4, 3.0f) == 8, gr::Wanted(4, 3.0f));
+        Check("wanted: of 1, tripled, 2", gr::Wanted(1, 3.0f) == 2);
+        Check("wanted: x1 is none", gr::Wanted(6, 1.0f) == 0);
+        Check("wanted: no members, none", gr::Wanted(0, 3.0f) == 0 && gr::Wanted(-2, 3.0f) == 0);
+        Check("wanted: x1.5 rounds", gr::Wanted(3, 1.5f) == 2 && gr::Wanted(2, 1.5f) == 1);
+        Check("wanted: never over the most a group",
+              gr::Wanted(40, 3.0f) == gr::kMostAddedPerGroup && gr::Wanted(40, 4.0f) == gr::kMostAddedPerGroup);
+        Check("wanted: over x4 is x4", gr::Wanted(2, 50.0f) == 6);
+        Check("wanted: not a number is none", gr::Wanted(4, NAN) == 0);
+        Check("batch: what is missing, at most a batch", gr::Batch(8, 0, 0, 48, gr::kBatch) == 2);
+        Check("batch: the last one", gr::Batch(8, 7, 0, 48, 2) == 1);
+        Check("batch: done", gr::Batch(8, 8, 0, 48, 2) == 0 && gr::Batch(8, 9, 0, 48, 2) == 0);
+        Check("batch: the cap", gr::Batch(8, 0, 47, 48, 2) == 1 && gr::Batch(8, 0, 48, 48, 2) == 0);
+        Check("batch: over the cap, none", gr::Batch(8, 0, 60, 48, 2) == 0);
+        Check("batch: none left in this look", gr::Batch(8, 0, 0, 48, 0) == 0);
+        Check("due: the first", gr::Due(true, 1000, 0));
+        Check("due: the gap", !gr::Due(true, 1000 + gr::kGapMs - 1, 1000) &&
+                                  gr::Due(true, 1000 + gr::kGapMs, 1000));
+        Check("due: never without frame room", !gr::Due(false, 100000, 0));
+
+        // The frame-rate guard (IntroHorde.h FrameRate, the same the horde uses).
+        tsv::horde::FrameRate rate;
+        Check("fps: not known yet, no room", !rate.Room(en::kDefaultGroupFps));
+        Check("fps: 0 is no guard", rate.Room(0.0f));
+        for (int i = 0; i < 40; ++i) rate.Add(1000.0 / 90.0);
+        Check("fps: 90 fps has room over 60", rate.Room(en::kDefaultGroupFps), rate.Fps());
+        for (int i = 0; i < 200; ++i) rate.Add(1000.0 / 40.0);
+        Check("fps: 40 fps has none", !rate.Room(en::kDefaultGroupFps), rate.Fps());
+        Check("fps: so no batch is due", !gr::Due(rate.Room(en::kDefaultGroupFps), 100000, 0));
+        for (int i = 0; i < 20; ++i) rate.Add(5000.0);
+        Check("fps: a load's long frames are left out", !rate.Room(en::kDefaultGroupFps));
+
+        const uint64_t rises[4] = {0, 50000, 0, 0};
+        Check("systemic: started as a pool's live count rose", gr::NearRise(52000, rises, 4) &&
+                                                                    gr::NearRise(45000, rises, 4));
+        Check("systemic: not long before or after", !gr::NearRise(50000 + gr::kSystemicWindowMs + 1, rises, 4) &&
+                                                         !gr::NearRise(30000, rises, 4));
+        const uint64_t none4[4] = {};
+        Check("systemic: no rise, a garrison", !gr::NearRise(5000, none4, 4));
+        Check("mult: by kind", gr::Mult(gr::Kind::Systemic, 3.0f, 2.0f) == 3.0f &&
+                                   gr::Mult(gr::Kind::Garrison, 3.0f, 2.0f) == 2.0f);
+        Check("kind names", std::strcmp(gr::KindName(gr::Kind::Systemic), "systemic") == 0 &&
+                                std::strcmp(gr::KindName(gr::Kind::Garrison), "garrison") == 0);
         Check("enemies: hook sites", en::kCooldownAt == 0x9FD511 && en::kSuppressAt == 0x9FA63F &&
                                          en::kUnspawnAt == 0x9FF3D1);
     }

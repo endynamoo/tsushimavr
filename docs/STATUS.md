@@ -294,7 +294,7 @@ second, with no restart. Delete a file to return to the default.
 | `animal_hits.txt` | Real swings hit animals |
 | `arrow_deflect.txt` | Swat arrows away with the blade |
 | `more_attackers.txt` | `<melee> <archers> <together> <free archers> <crowd> <attacks> <at once> <often> <archer gap>` (tested: `8 8 1 1 8 3`; to test: `8 8 0 1 8 3 3 1`, `together` 1 holds the melee back; `<archer gap>` seconds between archers, default 0.75, 0 the game's volleys, untested) |
-| `more_enemies.txt` | `<how often> <how many> <groups>` (tested: `16 8 4`) |
+| `more_enemies.txt` | `<how often> <how many> <groups>` (tested: `16 8 4`), then words `size <x>` `garrison <x>` `cap <n>` `fps <n>` (members of each group multiplied; untested; triple everything: `48 24 12 size 3 garrison 3`) |
 | `vr_bow.txt` | Unfinished: the bow with the hands |
 | `infinite_arrows.txt` | Arrows are not used up; `all`: no ammunition is |
 | `infinite_resolve.txt` | Development: Jin's Resolve stays full (heal, revive, Ghost weapons, Mushin, Kage-Kubi); on in bout 213, not confirmed yet |
