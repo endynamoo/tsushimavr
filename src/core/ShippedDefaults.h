@@ -97,6 +97,9 @@ inline const std::vector<Default>& All() {
         {L"oni.txt", "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\n"},
         // A fortress's garrison logged, and the liberated fortress retaken (on: being built).
         {L"fortress.txt", "probe reoccupy\n"},
+        // Everything overrun (Overrun.h, 2026-12-09, the owner: "make every single location enemy
+        // territory; take all the friendly NPCs out"): each part a word; camps write only the mod's save.
+        {L"overrun.txt", "camps towns no_friendlies\n"},
         // Legends gear's drops, body slots and satchel (on: "ship everything on", 2026-12-09).
         {L"gear.txt", "on\n"},
         // The game's saves in <game>\TsushimaVR Save\, the original ones carried over the first

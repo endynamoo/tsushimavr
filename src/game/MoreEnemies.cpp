@@ -17,6 +17,7 @@
 #include "game/AnimalKind.h"
 #include "game/LegendsWorldGame.h"
 #include "game/OniGroupsGame.h"
+#include "game/OverrunGame.h"
 #include "game/RealHit.h"
 #include "game/SpawnSystem.h"
 
@@ -285,6 +286,11 @@ struct Spot {
 };
 
 SafetyHookMid g_rosterStartHook;
+// overrun.txt peds (OverrunGame.h): at the roster start's `test al,al` after its MaySpawn call
+// (kStartLoop + 15, checked with kStartLoopCode): a villager's kind is answered "no", the game's
+// own path for a kind the spawn manager refuses (no member made, none freed).
+SafetyHookMid g_mayStartHook;
+constexpr uintptr_t kMayAnswerAt = 15;  // into kStartLoopCode: 84 C0 0F 84 (test al,al; je)
 SafetyHookMid g_rosterEndHook;
 bool g_hordeReady = false;  // both hooks, and every byte above, as expected
 std::atomic<bool> g_hordeOn{false};
@@ -419,6 +425,13 @@ void OnRosterStart(SafetyHookContext& ctx) {
 void Forget(uintptr_t roster) {
     g_rosterList.Remove(roster);
     ForgetMembers(roster);
+}
+
+// The roster's start asked MaySpawn for an entry's kind ([r14]) and has the answer in al.
+void OnMayStart(SafetyHookContext& ctx) {
+    if (!(ctx.rax & 0xFF)) return;
+    const uint64_t kind = *reinterpret_cast<const uint64_t*>(ctx.r14);  // the game just read it
+    if (overrun::RefuseStart(kind)) ctx.rax &= ~static_cast<uintptr_t>(0xFF);
 }
 
 void OnRosterEnd(SafetyHookContext& ctx) {
@@ -1655,6 +1668,11 @@ void Install(uintptr_t base) {
         if (!g_hordeReady) {
             g_rosterStartHook = {};
             g_rosterEndHook = {};
+        } else {
+            g_mayStartHook = safetyhook::create_mid(
+                reinterpret_cast<void*>(base + horde::kStartLoop + kMayAnswerAt), &OnMayStart);
+            Log("horde: the roster start's spawn answer hook %s (overrun.txt peds)",
+                g_mayStartHook ? "ready" : "NOT ready (hook failed)");
         }
     }
     Log("horde: story roster hooks %s (intro_horde.txt turns it on)",
@@ -1673,6 +1691,7 @@ void Remove() {
     g_suppressHook = {};
     g_unspawnHook = {};
     g_poolHook = {};
+    g_mayStartHook = {};
     g_rosterStartHook = {};
     g_rosterEndHook = {};
 }

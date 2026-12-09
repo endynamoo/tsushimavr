@@ -29,6 +29,7 @@ add_library(tsushimavr SHARED
     src/game/SeamlessArrivalGame.cpp
     src/game/OccupationGame.cpp
     src/game/FortressGame.cpp
+    src/game/OverrunGame.cpp
     src/game/GearGame.cpp
     src/game/TitleBackgroundGame.cpp
     src/game/TitleSceneGame.cpp
@@ -582,6 +583,18 @@ add_executable(fortress_selftest tests/fortress_selftest.cpp)
 target_include_directories(fortress_selftest PRIVATE src)
 target_compile_options(fortress_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(fortress_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for overrun.txt (src/game/Overrun.h, header only): its words and parts, the
+# save-safety gate, which camps flip, which pools and archetypes are friendly, the garrisons. Run:
+#   build\bin\overrun_selftest.exe
+add_executable(overrun_selftest tests/overrun_selftest.cpp)
+target_include_directories(overrun_selftest PRIVATE src)
+target_compile_options(overrun_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(overrun_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
