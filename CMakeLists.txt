@@ -28,6 +28,7 @@ add_library(tsushimavr SHARED
     src/game/SeamlessArrivalGame.cpp
     src/game/OccupationGame.cpp
     src/game/FortressGame.cpp
+    src/game/GearGame.cpp
     src/game/TitleBackgroundGame.cpp
     src/game/TitleSceneGame.cpp
     src/game/GamePiecesGame.cpp
@@ -537,6 +538,19 @@ add_executable(occupation_selftest tests/occupation_selftest.cpp)
 target_include_directories(occupation_selftest PRIVATE src)
 target_compile_options(occupation_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(occupation_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Legends gear in single player (src/game/Gear.h, header only): gear.txt,
+# the drop rolls, the perk ranges, the save's round trip and recovery, the slots, the satchel,
+# the unlock refusal, the pouch's count clamp and the katana's floor multiplier. Run:
+#   build\bin\gear_selftest.exe
+add_executable(gear_selftest tests/gear_selftest.cpp)
+target_include_directories(gear_selftest PRIVATE src)
+target_compile_options(gear_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(gear_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

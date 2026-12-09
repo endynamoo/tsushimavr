@@ -67,6 +67,7 @@
 #include "game/OccupationGame.h"
 #include "game/SystemicDumpGame.h"
 #include "game/FortressGame.h"
+#include "game/GearGame.h"
 #include "game/CombatFxProbeGame.h"
 #include "game/JinBuffsGame.h"
 #include "game/SkipProbeGame.h"
@@ -4859,6 +4860,10 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     const nativedraw::SwordDraw::Output& draw, const float world[16],
                     const nativearms::HandTarget hands[2], const bool handsTracked[2],
                     const float* elbow, const float* neck);
+// gear.txt (GearGame.h): Legends gear's drops, pickups, body slots and satchel, each image.
+void DriveGear(const torsogadgets::Body& body, const float grips[2][3], const bool valid[2],
+               const float world[16], const nativedraw::SwordDraw::Output& draw,
+               const float scabbard[16]);
 
 // Where the controllers' grips are on the horse, for the reins (reins.txt, Reins.h): in the
 // horse's frame (Jin's model space turned by his heading minus the horse's), from his root,
@@ -7108,6 +7113,7 @@ struct LentLit {
     const char* lit = "";
     float place[16] = {};
     float low = 0.0f, high = 0.0f;
+    bool gear = false;  // a gear pickup (gear.txt): lit along all of it, low to high
 };
 LentLit g_lentLit[weapon::kMostDynamic];  // under g_bladeMutex
 int g_lentLitCount = 0;
@@ -8597,7 +8603,20 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             // The loose enemy weapons: dynamic entries after the four (WeaponObjects.h, bout
             // 239), measured as the four are (the wrist to the handle, the aim at the whole).
             const LentThings lent = GatherLent(root + 12);
-            const weapon::ObjectTable table = weapon::WithDynamic(objects, lent.defs, lent.count);
+            // And gear.txt's pickups (GearGame.h): after the enemy weapons, two places kept for
+            // them when both are about.
+            gear::Loose gearLoose[weapon::kMostDynamic];
+            const int gearFound = gear::LooseNear(root + 12, gearLoose, weapon::kMostDynamic);
+            const int lentKept = std::min(lent.count, weapon::kMostDynamic - std::min(gearFound, 2));
+            const int gearKept = std::min(gearFound, weapon::kMostDynamic - lentKept);
+            weapon::ObjectDef dynamicDefs[weapon::kMostDynamic];
+            for (int i = 0; i < lentKept; ++i) {
+                dynamicDefs[i] = lent.defs[i];
+            }
+            for (int i = 0; i < gearKept; ++i) {
+                dynamicDefs[lentKept + i] = weapon::LentBladeObject(gearLoose[i].name, gearLoose[i].lit);
+            }
+            const weapon::ObjectTable table = weapon::WithDynamic(objects, dynamicDefs, lentKept + gearKept);
             const int count = table.count;
             weapon::ObjectSeen seenNow[weapon::kMostItems];
             for (int i = 0; i < tanto::kLooseKinds; ++i) {
@@ -8622,7 +8641,18 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                     measured[i].aim = pullThings[s][i].aim;
                     measured[i].reachAim = reachAimOf[s][i];
                 }
-                for (int i = 0; i < lent.count && tanto::kLooseKinds + i < count; ++i) {
+                for (int i = 0; i < gearKept && tanto::kLooseKinds + lentKept + i < count; ++i) {
+                    const gear::Loose& g = gearLoose[i];
+                    weapon::PullSeen& m = measured[tanto::kLooseKinds + lentKept + i];
+                    weapon::MeasureLoose(wristWorld[s], fingersKnown[s] ? wayWorld[s] : nullptr, g.from,
+                                         g.to, g.from, g.to, &m.distance, &m.aim);
+                    if (reachKnown[s]) {
+                        float unused = 0.0f;
+                        weapon::MeasureLoose(wristWorld[s], reachWorld[s], g.from, g.to, g.from, g.to,
+                                             &unused, &m.reachAim);
+                    }
+                }
+                for (int i = 0; i < lentKept && tanto::kLooseKinds + i < count; ++i) {
                     const enemyweapons::Loose& l = lent.loose[i];
                     weapon::PullSeen& m = measured[tanto::kLooseKinds + i];
                     weapon::MeasureLoose(wristWorld[s], fingersKnown[s] ? wayWorld[s] : nullptr, l.from,
@@ -8649,19 +8679,22 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             // With `pull` alone an enemy weapon is seen, never taken: the claim stays the mod's
             // own things' (chosen again without the lent ones).
             weapon::PullVerdict ownVerdict[2] = {verdict[0], verdict[1]};
-            if (!lent.take && lent.count > 0) {
+            if (!lent.take && lentKept + gearKept > 0) {
                 weapon::ChooseBoth(items, tanto::kLooseKinds, gates, ownVerdict);
             }
             static uint64_t readySaid[2] = {};
             static int lastTarget[2] = {-1, -1};
             const uint64_t nowMs = GetTickCount64();
-            bool anyLoose = lent.count > 0;
+            bool anyLoose = lentKept + gearKept > 0;
             for (const bool b : there) {
                 anyLoose = anyLoose || b;
             }
             for (int s = 0; s < 2; ++s) {
-                const int lentWon = weapon::DynamicIndex(table, verdict[s].target);
-                const int own = lent.take ? verdict[s].target : ownVerdict[s].target;
+                const int dynamicWon = weapon::DynamicIndex(table, verdict[s].target);
+                const int lentWon = dynamicWon < lentKept ? dynamicWon : -1;
+                const int gearWon = dynamicWon >= lentKept ? dynamicWon - lentKept : -1;
+                // A gear pickup is never one of the mod's own things' claims.
+                const int own = lent.take && gearWon < 0 ? verdict[s].target : ownVerdict[s].target;
                 const tanto::Loose claim = own >= 0 && own < tanto::kLooseKinds
                                                ? static_cast<tanto::Loose>(own)
                                                : tanto::Loose::None;
@@ -8695,11 +8728,15 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 if (lent.take && lentWon >= 0 && pressedBy[s]) {
                     TakeLent(s, lent.loose[lentWon], items[s][verdict[s].target].distance, root);
                 }
+                // A gear pickup's claim is gear.txt's: the press pulls it to that hand.
+                if (gearWon >= 0 && gearWon < gearKept && pressedBy[s]) {
+                    gear::TakeByPull(s, gearLoose[gearWon].id);
+                }
             }
             {
                 std::lock_guard bladeLock(g_bladeMutex);
                 g_lentLitCount = 0;
-                for (int i = 0; i < lent.count; ++i) {
+                for (int i = 0; i < lentKept; ++i) {
                     LentLit& lit = g_lentLit[g_lentLitCount];
                     if (!foreignweapon::Unscaled(lent.loose[i].frame, lit.place)) {
                         continue;
@@ -8708,7 +8745,17 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                     lit.lit = lent.defs[i].lit;
                     lit.low = lent.loose[i].low;
                     lit.high = lent.loose[i].high;
+                    lit.gear = false;
                     ++g_lentLitCount;
+                }
+                for (int i = 0; i < gearKept && g_lentLitCount < weapon::kMostDynamic; ++i) {
+                    LentLit& lit = g_lentLit[g_lentLitCount++];
+                    lit.weapon = 0x6EA0000000000000ull | gearLoose[i].id;  // its identity only
+                    lit.lit = gearLoose[i].lit;
+                    std::memcpy(lit.place, gearLoose[i].place, sizeof(lit.place));
+                    lit.low = gearLoose[i].low;
+                    lit.high = gearLoose[i].high;
+                    lit.gear = true;
                 }
             }
         } else {
@@ -10336,6 +10383,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         MeasureGadgets(chest, torso, gripsAt, frame.valid, leftHand, tracked[0], eye, draw,
                        world, targets, tracked, elbow,
                        neckRead ? neckJoint + 12 : nullptr);  // torso_gadgets.txt
+        DriveGear(body, gripsAt, frame.valid, world, draw, scabbard);  // gear.txt
         MeasureReins(world, chest, gripsAt, frame.valid);  // reins.txt
         handinteract::Measure(world, gripsAt, frame.valid);  // hand_interact.txt
     }
@@ -16527,6 +16575,11 @@ uint64_t g_gadgetGlowTick = 0;
 // The torso gadgets' meshes in the world (render/GadgetMeshData.h), under g_gadgetGlowMutex.
 gadgetmesh::Placed g_gadgetPlaced[gadgetmesh::kMostShown];
 int g_gadgetPlacedCount = 0;
+// gear.txt's pickups and the gear in the hands (GearGame.h), in the world; under
+// g_gadgetGlowMutex, drawn after the gadgets.
+gadgetmesh::Placed g_gearPlaced[gear::kMostMeshes];
+int g_gearPlacedCount = 0;
+uint64_t g_gearPlacedTick = 0;
 uint64_t g_gadgetPlacedTick = 0;
 
 // The mesh for a torso gadget, or -1 (the ones without a place on him have none).
@@ -16727,9 +16780,11 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
             }
             fallen[item] = true;
             std::memcpy(place[item], g_lentLit[i].place, sizeof(place[item]));
-            // Lit round its handle and guard, as the katana's (its origin is the enemy's fist).
-            zRange[item][0] = std::fmax(g_lentLit[i].low, foreignweapon::kPommelMost);
-            zRange[item][1] = foreignweapon::kGuardAbove + 4.0f;
+            // Lit round its handle and guard, as the katana's (its origin is the enemy's fist); a
+            // gear pickup along all of it.
+            zRange[item][0] = g_lentLit[i].gear ? g_lentLit[i].low
+                                                : std::fmax(g_lentLit[i].low, foreignweapon::kPommelMost);
+            zRange[item][1] = g_lentLit[i].gear ? g_lentLit[i].high : foreignweapon::kGuardAbove + 4.0f;
             lits[item] = g_lentLit[i].lit;
         }
     }
@@ -16840,6 +16895,82 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
     }
     g_finderSize = config.size;
     g_droppedGlowTick = now;
+}
+
+// gear.txt (GearGame.h): Jin's count of a pouch's gadget set to `value` through the game's own
+// adjust (the HUD's counter follows), else written straight. The game's thread.
+bool GearSetCount(uintptr_t jin, int kind, int value) {
+    const int before = JinCraftCount(kind);
+    if (before < 0 || value < 0) {
+        return false;
+    }
+    if (before != value) {
+        smokeatpoint::Adjust(jin, kind, value - before);
+    }
+    if (JinCraftCount(kind) == value) {
+        return true;
+    }
+    const uintptr_t at = JinCraftCountAt(kind);
+    return at && WriteInt32(at, value) && JinCraftCount(kind) == value;
+}
+
+// The satchel on the right hip, behind the quiver's arrow spot and the gourd (the left hip is the
+// katana's), and the katana's place at the left hip: on the belt (forward, left, up cm).
+constexpr float kGearSatchel[3] = {-20.0f, -17.0f, -4.0f};
+constexpr float kGearHip[3] = {0.0f, 18.0f, 2.0f};
+
+void DriveGear(const torsogadgets::Body& body, const float grips[2][3], const bool valid[2],
+               const float world[16], const nativedraw::SwordDraw::Output& draw,
+               const float scabbard[16]) {
+    namespace tg = torsogadgets;
+    static bool accessSet = false;
+    if (!accessSet) {
+        accessSet = true;
+        gear::SetCountAccess({&JinCraftCount, &GearSetCount});
+    }
+    gear::Frame f;
+    f.jin = g_heroPawn.load(std::memory_order_acquire);
+    f.dead = realhit::JinIsDead();
+    std::memcpy(f.world, world, sizeof(f.world));
+    const int katanaSide = g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed);
+    const int tantoSide = g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed);
+    const bool tantoOut = realhit::TantoInHand();
+    for (int side = 0; side < 2; ++side) {
+        std::memcpy(f.grips[side], grips[side], sizeof(f.grips[side]));
+        f.valid[side] = valid[side];
+        f.gripHeld[side] = xr::GripHeld(side);
+        f.busy[side] = draw.hold[side] ||
+                       (draw.state == nativedraw::State::Held && katanaSide == side) ||
+                       (tantoOut && tantoSide == side) || xr::GadgetHasGrip(side) ||
+                       (side == 0 && xr::BowGripHeld());
+    }
+    gear::Places& p = f.places;
+    const auto set = [&](gear::Spot spot, bool known, const float* at) {
+        const int i = static_cast<int>(spot);
+        p.known[i] = known && at && std::isfinite(at[0]) && std::isfinite(at[1]) && std::isfinite(at[2]);
+        if (p.known[i]) {
+            std::memcpy(p.at[i], at, sizeof(p.at[i]));
+        }
+    };
+    float at[3];
+    set(gear::Spot::Kunai, tg::PlacePoint(body, tg::kPlaces[static_cast<int>(tg::Item::Kunai)], at), at);
+    set(gear::Spot::Smoke, tg::PlacePoint(body, tg::kPlaces[static_cast<int>(tg::Item::Smoke)], at), at);
+    set(gear::Spot::Chest, tg::PlacePoint(body, tg::kPlaces[static_cast<int>(tg::Item::Sticky)], at), at);
+    set(gear::Spot::Satchel, tg::AnchorPoint(body, tg::Anchor::Belt, kGearSatchel, at), at);
+    set(gear::Spot::Hip, tg::AnchorPoint(body, tg::Anchor::Belt, kGearHip, at), at);
+    if (draw.state != nativedraw::State::Unknown && nativesword::Rigid(scabbard)) {
+        float sword[16];
+        nativedraw::Compose(draw.sword, scabbard, sword);
+        set(gear::Spot::Hilt, true, sword + 12);
+    }
+    gadgetmesh::Placed meshes[gear::kMostMeshes];
+    const int count = gear::Update(f, meshes, gear::kMostMeshes);
+    std::lock_guard glow(g_gadgetGlowMutex);
+    for (int i = 0; i < count; ++i) {
+        g_gearPlaced[i] = meshes[i];
+    }
+    g_gearPlacedCount = count;
+    g_gearPlacedTick = GetTickCount64();
 }
 
 void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
@@ -18853,9 +18984,28 @@ bool KeepKageSmoke(SafetyHookContext& ctx) {
     return true;
 }
 
+// gear.txt (GearGame.h ClampCount): a worn pouch's capacity over the kunai and smoke-bomb counts.
+bool KeepGearCount(SafetyHookContext& ctx) {
+    const int kind = static_cast<int>(ctx.rbp);
+    if (kind != gear::kCraftKunai && kind != gear::kCraftSmoke) {
+        return false;
+    }
+    const int was = static_cast<int>(static_cast<uint32_t>(ctx.rcx));
+    const int wanted = static_cast<int>(static_cast<uint32_t>(ctx.rsi));
+    const int keep = gear::ClampCount(kind, was, wanted);
+    if (keep == wanted || keep < 0) {
+        return false;
+    }
+    ctx.rsi = (ctx.rsi & ~0xFFFFFFFFull) | static_cast<uint32_t>(keep);
+    return true;
+}
+
 void OnArrowCount(SafetyHookContext& ctx) {
     CheckGadgetCount(ctx);
     if (KeepKageSmoke(ctx)) {
+        return;
+    }
+    if (KeepGearCount(ctx)) {
         return;
     }
     KeepArrows(ctx, false);
@@ -19721,6 +19871,24 @@ void OnSetPose(SafetyHookContext& ctx) {
                 rendered.meshes.count = 0;
                 for (int i = 0; i < count; ++i) {
                     if (gadgetmesh::Project(placed[i], t_pose, tangents[0], tangents[1], 0.9f,
+                                            &rendered.meshes.item[rendered.meshes.count])) {
+                        ++rendered.meshes.count;
+                    }
+                }
+                // gear.txt's pickups and the gear in the hands (GearGame.h), after them.
+                gadgetmesh::Placed gearPlaced[gear::kMostMeshes];
+                int gearCount = 0;
+                {
+                    std::lock_guard lock(g_gadgetGlowMutex);
+                    if (g_gearPlacedTick != 0 && now - g_gearPlacedTick <= 100) {
+                        gearCount = g_gearPlacedCount;
+                        for (int i = 0; i < gearCount; ++i) {
+                            gearPlaced[i] = g_gearPlaced[i];
+                        }
+                    }
+                }
+                for (int i = 0; i < gearCount && rendered.meshes.count < gadgetmesh::kMostShown; ++i) {
+                    if (gadgetmesh::Project(gearPlaced[i], t_pose, tangents[0], tangents[1], 0.9f,
                                             &rendered.meshes.item[rendered.meshes.count])) {
                         ++rendered.meshes.count;
                     }
@@ -24389,6 +24557,8 @@ void ControlThread() {
         occupation::ReadSwitch(g_dir);
         // fortress.txt: the fortress loop's first slice (dev, Fortress.h, docs/FORTRESS.md)
         fortress::ReadSwitch(g_dir);
+        // gear.txt: Legends gear in single player (GearGame.h, docs/LEGENDS-GEAR.md), its save
+        gear::ReadSwitch(g_dir);
         // systemic_dump.txt, jin_buffs.txt: Big Crunch 0.2's probe and Jin's buffs (dev)
         systemicdump::ReadSwitch(g_dir);
         jinbuffs::ReadSwitch(g_dir);
@@ -24706,6 +24876,7 @@ void Start(const std::wstring& moduleDir) {
     damagepower::Install(reinterpret_cast<uintptr_t>(base));
     // damage.txt: the game's difficulty for hits to kill (HitsToKillGame.h).
     hitskill::Install(reinterpret_cast<uintptr_t>(base));
+    gear::Install(reinterpret_cast<uintptr_t>(base));
     // dismember.txt: the game's dismemberment and the piece's hook (DismemberGame.h).
     dismember::Install(reinterpret_cast<uintptr_t>(base));
     // death_probe.txt / death_anims.txt: DROP_GADGET's log-only hook (DeathProbeGame.h).

@@ -576,6 +576,8 @@ struct Placed {
     float x[3] = {1.0f, 0.0f, 0.0f};
     float y[3] = {0.0f, 1.0f, 0.0f};
     float z[3] = {0.0f, 0.0f, 1.0f};
+    // Its colour over the shading, 1 none: a gear pickup's rarity (game/Gear.h RarityTint).
+    float tint[3] = {1.0f, 1.0f, 1.0f};
 };
 
 // What the shader gets for one shape in one image.
@@ -588,8 +590,9 @@ struct Instance {
 };
 
 // Up to 6 gadgets, 14 of his body's occluders, the collar's cap and the quiver's arrows
-// (quiver_mesh.txt: at most 12, game/QuiverMesh.h kMostArrows; 6 by default).
-inline constexpr int kMostShown = 34;
+// (quiver_mesh.txt: at most 12, game/QuiverMesh.h kMostArrows; 6 by default), then the gear
+// pickups on the ground and in the hands (gear.txt, game/GearGame.h kMostMeshes: 8).
+inline constexpr int kMostShown = 42;
 struct Shown {
     int count = 0;
     Instance item[kMostShown];
@@ -650,7 +653,10 @@ inline bool Project(const Placed& placed, const float camera[16], float tanH, fl
     out->light[2] = Dot(light, placed.z);
     out->light[3] = 0.45f;
     const float bright = std::fmax(0.2f, std::fmin(1.2f, brightness));
-    out->tint[0] = out->tint[1] = out->tint[2] = bright;
+    for (int k = 0; k < 3; ++k) {
+        const float t = placed.tint[k];
+        out->tint[k] = bright * (std::isfinite(t) && t >= 0.0f && t <= 4.0f ? t : 1.0f);
+    }
     out->tint[3] = IsOccluder(placed.shape) ? 0.0f : 1.0f;  // depth only: the image stays
     out->shape = placed.shape;
     return true;

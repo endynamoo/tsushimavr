@@ -49,6 +49,7 @@
 #include "game/KageKubiGame.h"
 #include "game/HitRefusals.h"
 #include "game/HitsToKillGame.h"
+#include "game/GearGame.h"
 #include "game/LegendsEnemies.h"
 #include "game/LegendsEnemiesGame.h"
 #include "game/MoreEnemies.h"
@@ -663,7 +664,8 @@ void StrikeFloor(uintptr_t target, uint32_t id, float* amount) {
     const int difficulty = hitskill::GameDifficulty();
     hitskill::Kind kind = hitskill::Kind::Normal;
     const int n = hitskill::HitsFor(c, flags, archetype, difficulty, &kind);
-    const float floor = hitskill::Floor(most, n);
+    // gear.txt: the worn katana's perk (GearGame.h, Gear.h FloorScale) times the floor.
+    const float floor = hitskill::Floor(most, n) * gear::FloorScale(kind);
     if (!(floor > 0.0f)) {
         Log("hits to kill: %llX (%s): his most health is not known: the chain's %.1f",
             static_cast<unsigned long long>(target), animal::Name(archetype), *amount);

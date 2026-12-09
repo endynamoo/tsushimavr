@@ -65,5 +65,7 @@ uintptr_t Launching();
 // Jin's count of craft kind `kind` (15 to 17) lowered by one through the game's own adjust, so
 // the HUD's counter follows (false: the adjust not found, or it faulted). The game's thread.
 bool Spend(uintptr_t jin, int kind);
+// The same adjust by any `delta` (gear.txt: a pouch equipped fills Jin's count, GearGame.h).
+bool Adjust(uintptr_t jin, int kind, int delta);
 
 }  // namespace tsv::smokeatpoint

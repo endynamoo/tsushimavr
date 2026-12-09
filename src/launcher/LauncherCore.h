@@ -435,6 +435,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Jin and their garrisons logged (probe, or an empty file), and the counter-attack on a
         // fortress just liberated (counter).
         L"fortress.txt",
+        // Legends gear in single player (GearGame.h, docs/LEGENDS-GEAR.md): enemies drop kunai and
+        // smoke-bomb pouches and katana perks, worn by body slot or kept in the hip satchel, saved
+        // to tsushimavr_gear.json: on with no file, "off", "probe" (the game's augments, read only).
+        L"gear.txt",
         // The title's background in the Legends red in the headset: legends with no file,
         // "game" in it keeps the katana in the grass (docs/MAIN-MENU.md).
         L"title_background.txt",
