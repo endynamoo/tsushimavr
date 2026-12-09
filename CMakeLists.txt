@@ -60,6 +60,7 @@ add_library(tsushimavr SHARED
     src/game/MushinLocoGame.cpp
     src/game/MushinStormGame.cpp
     src/game/SunshineGame.cpp
+    src/game/LegendsWorldGame.cpp
     src/game/InfiniteResolveGame.cpp
     src/game/NoGlintsGame.cpp
     src/game/KageKubiGame.cpp
@@ -964,6 +965,18 @@ add_executable(sunshine_selftest tests/sunshine_selftest.cpp)
 target_include_directories(sunshine_selftest PRIVATE src)
 target_compile_options(sunshine_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(sunshine_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for legends_world.txt (Legends' world look, docs/LEGENDS-WORLD.md): its words,
+# the look's parameter list and how an entry is written to the log (header only). Run:
+#   build/bin/legends_world_selftest.exe
+add_executable(legends_world_selftest tests/legends_world_selftest.cpp)
+target_include_directories(legends_world_selftest PRIVATE src)
+target_compile_options(legends_world_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(legends_world_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
