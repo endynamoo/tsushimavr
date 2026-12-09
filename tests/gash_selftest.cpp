@@ -50,8 +50,8 @@ bool Near(float a, float b, float eps = 1.0e-3f) {
 
 void TestParse() {
     const Config d;
-    Check("defaults (bout 231): on, 5 spots of 4 cm, 8 to 26 cm, limit 0.4, no angles, bent",
-          d.on && !d.probe && d.spots == 5 && d.radius == 4.0f && d.shortest == 8.0f &&
+    Check("defaults (bout 240): on, 5 spots of 6 cm, 8 to 26 cm, limit 0.4, mark 1, no angles, bent",
+          d.on && !d.probe && d.spots == 5 && d.radius == 6.0f && Near(d.mark, 1.0f) && d.shortest == 8.0f &&
               d.longest == 26.0f && Near(d.limit, 0.4f) && d.angle == kNoAngle &&
               d.angle2 == kNoAngle && d.wrap);
     Check("an empty file is the defaults", Parse("") == Config{});
@@ -63,26 +63,61 @@ void TestParse() {
     Check("radius 4.5", c.radius == 4.5f);
     Check("amount 2", c.amount == 2.0f);
     Check("limit 0.9", c.limit == 0.9f);
+    Check("mark 0.7", Near(Parse("mark 0.7").mark, 0.7f));
+    Check("mark out of range: the default", Near(Parse("mark 0").mark, 1.0f) &&
+                                                Near(Parse("mark 2").mark, 1.0f));
     Check("angle 45, angle2 90", c.angle == 45.0f && c.angle2 == 90.0f);
     Check("length 8 24", c.shortest == 8.0f && c.longest == 24.0f);
     Check("kill 2", c.kill == 2.0f);
     Check("power 0.5", c.power == 0.5f);
     Check("no_wrap", !c.wrap);
     Check("spots out of range: the default", Parse("spots 12").spots == 5 && Parse("spots 0").spots == 5);
-    Check("radius out of range: the default", Parse("radius 100").radius == 4.0f);
+    Check("radius out of range: the default", Parse("radius 100").radius == 6.0f);
     Check("limit above 1: the default", Near(Parse("limit 2").limit, 0.4f));
     Check("a negative angle", Parse("angle -270").angle == -270.0f);
     Check("length with one number: the shortest only", Parse("length 10").shortest == 10.0f &&
                                                           Parse("length 10").longest == 26.0f);
     Check("length 30 10: the longest at least the shortest",
           Parse("length 30 10").shortest == 30.0f && Parse("length 30 10").longest == 30.0f);
-    Check("a word without its number leaves the default", Parse("radius probe").radius == 4.0f &&
+    Check("a word without its number leaves the default", Parse("radius probe").radius == 6.0f &&
                                                              Parse("radius probe").probe);
     char text[1200];
     Check("describes the defaults", Describe(Config{}, text, sizeof(text)) > 0 &&
                                         std::strstr(text, "5 spot(s)") != nullptr);
     Check("describes off", Describe(Parse("off"), text, sizeof(text)) > 0 &&
                                std::strstr(text, "OFF") != nullptr);
+}
+
+// --- Bout 240: the wound's own limit, his level held (GashMark) -----------------------------------
+
+Cut Chest();
+
+void TestMark() {
+    // The log: "limit 0.40; ... his body's level 0.480 -> 0.480" on all 13 gashes: a spot capped
+    // at 0.4 adds nothing where the game's own blood already is at 0.48.
+    Check("bout 240: a 0.4 spot on a body at 0.48 draws nothing", !MarkShows(0.4f, 0.48f));
+    Check("bout 240: a 0.4 spot on a body at 0.5 draws nothing", !MarkShows(0.4f, 0.5f));
+    Check("a 0.4 spot on a clean body shows", MarkShows(0.4f, NAN) && MarkShows(0.4f, 0.0f));
+    Check("the default mark (1) shows on a bloodied body", MarkShows(Config{}.mark, 0.5f));
+    Check("the default mark shows even at 0.9", MarkShows(Config{}.mark, 0.9f));
+    // A gash's spots now go at the wound's limit (mark 1): its level, raised by the request, is
+    // held to where `limit` would have let it go.
+    Cut cut = Chest();
+    Spot s[kMostSpots];
+    const Plan p = PlanSpots(Config{}, cut, s);
+    Check("the defaults: every spot at mark 1", p.count == 5 && Near(s[0].limit, 1.0f) &&
+                                                    Near(s[4].limit, 1.0f));
+    Check("the defaults: the level cap is limit (0.4)", Near(p.levelCap, 0.4f));
+    Check("held: 0.48 raised to 0.9 goes back to 0.48", Near(HeldLevel(0.48f, 0.9f, 0.4f), 0.48f));
+    Check("held: no record before, raised to 0.9: to the cap 0.4", Near(HeldLevel(NAN, 0.9f, 0.4f), 0.4f));
+    Check("held: 0.2 raised to 0.35, under the cap: left", std::isnan(HeldLevel(0.2f, 0.35f, 0.4f)));
+    Check("held: 0.2 raised to 0.7: to the cap", Near(HeldLevel(0.2f, 0.7f, 0.4f), 0.4f));
+    Check("held: not raised: left", std::isnan(HeldLevel(0.5f, 0.5f, 0.4f)));
+    Check("held: the level not read: left", std::isnan(HeldLevel(0.5f, NAN, 0.4f)));
+    Check("held: never below what it was", HeldLevel(0.6f, 0.9f, 0.4f) >= 0.6f);
+    char text[1200];
+    Check("described: the wound's limit", Describe(Config{}, text, sizeof(text)) > 0 &&
+                                              std::strstr(text, "the wound's own limit 1.00") != nullptr);
 }
 
 // --- 2. The spots ---------------------------------------------------------------------------------
@@ -336,7 +371,7 @@ void TestSpots() {
                                                            Near(p.along[2], 0.0f));
     const float reach = (1.0f - kPowerShort) / (kPowerLong - kPowerShort);
     const float length = 8.0f + 18.0f * reach;
-    const float width = 4.0f * (0.8f + 0.5f * reach);  // bout 231: the radius by power
+    const float width = c.radius * (0.8f + 0.5f * reach);  // bout 231: the radius by power
     Check("power 1: the length between the shortest and the longest", Near(p.length, length));
     Check("first to last is the length", Near(Distance(s[0].at, s[4].at), length));
     Check("evenly spaced", Near(Distance(s[0].at, s[1].at), length / 4.0f) &&
@@ -373,29 +408,33 @@ void TestSpots() {
     cut.power = 0.4f;
     p = PlanSpots(c, cut, s);
     Check("a soft cut: the shortest", Near(p.length, 8.0f));
-    Check("a soft cut: the narrowest (x0.8)", Near(s[0].drawn, 3.2f));
+    Check("a soft cut: the narrowest (x0.8)", Near(s[0].drawn, c.radius * 0.8f));
     const float softAmount = s[0].amount;
     const float softWidth = s[0].drawn;
     cut.power = 1.5f;
     p = PlanSpots(c, cut, s);
     Check("a hard cut: the longest", Near(p.length, 26.0f));
     Check("a harder cut is bloodier", s[0].amount > softAmount);
-    Check("a harder cut is wider (x1.3)", s[0].drawn > softWidth && Near(s[0].drawn, 5.2f));
+    Check("a harder cut is wider (x1.3)", s[0].drawn > softWidth && Near(s[0].drawn, c.radius * 1.3f));
     cut.power = 2.0f;
     Check("a heavy swing: no longer than the longest", Near(PlanSpots(c, cut, s).length, 26.0f));
     const float hardAmount = s[0].amount;
     cut.killed = true;
     p = PlanSpots(c, cut, s);
     Check("a killing cut: x1.25 longer (kill 1.5)", Near(p.length, 32.5f));
-    Check("a killing cut: wider (x1.2)", Near(s[0].drawn, 5.2f * kKillRadius));
+    Check("a killing cut: wider (x1.2)", Near(s[0].drawn, c.radius * 1.3f * kKillRadius));
     Check("a killing cut: x1.5 the amount", Near(s[0].amount, hardAmount * 1.5f));
-    Check("a killing cut: limit x1.5 (0.6)", Near(s[0].limit, 0.6f));
+    // Bout 240: the spot's limit is `mark` (1), the body's level cap `limit` x kill (0.6).
+    Check("a killing cut: the wound's limit is mark (1)", Near(s[0].limit, 1.0f));
+    Check("a killing cut: his level held at limit x1.5 (0.6)", Near(p.levelCap, 0.6f));
     // Bout 231: not only a killing cut: every cut that lands gets a gash, a soft one too.
     cut.killed = false;
     cut.power = 0.4f;
     Check("a soft cut that does not kill: a gash of 5 spots", PlanSpots(c, cut, s).count == 5);
     cut.killed = true;
-    Check("the limit never above 1", Near(PlanSpots(Parse("limit 0.9"), cut, s).count ? s[0].limit : 0.0f, 1.0f));
+    Check("the level cap never above 1", Near(PlanSpots(Parse("limit 0.9"), cut, s).levelCap, 1.0f));
+    Check("mark 0.6: the wound's limit 0.6", PlanSpots(Parse("mark 0.6"), cut, s).count == 5 &&
+                                                 Near(s[0].limit, 0.6f));
     cut = Chest();
     // Bent around him: every spot at the point's distance from his axis.
     c.wrap = true;
@@ -750,6 +789,13 @@ void TestGame(const std::string& path) {
     Check("pinned: the clean stores the set level, drops the waiting spots, then the level",
           at(0x9DAC86, "F3 0F 11 B0 10 07 00 00 C7 80 00 07 00 00 00 00 00 00 F3 0F 5D 35 ?? ?? ?? "
                        "?? F3 0F 11 B0 14 07 00 00"));
+    // Bout 240: the level is clamped to max(limits), never lowered; the spot keeps them
+    // (limit1 - limit2 at +0x60, limit2 at +0x64) for the renderer: a spot's limit caps it.
+    Check("pinned: the level at most max(limits)", at(0x9D6DC2, "41 0F 28 D0 F3 41 0F 5F D1"));
+    Check("pinned: then max(level + floor), min(limits), max(the old level)",
+          at(0x9D6E0C, "F3 0F 5F C3 F3 0F 5D C2 F3 0F 5F C1"));
+    Check("pinned: the spot keeps its limits at +0x60 and +0x64",
+          at(0x9D6EB5, "F3 47 0F 11 4C 11 60 F3 47 0F 11 44 11 64"));
     Check("pinned: a negative amount lowers the level by its floor",
           at(0x9D6E22, "F3 0F 10 43 68 F3 41 0F 5D C2 F3 0F 58 80 14 07 00 00"));
     Check("pinned: a spot on a joint: the entity [model +0x68] with no actor, [+0xE2] & 8 leaves it out",
@@ -778,6 +824,7 @@ void TestGame(const std::string& path) {
 
 int main(int argc, char** argv) {
     TestFace();
+    TestMark();
     TestBlade();
     TestFrame();
     TestWipeStrip();

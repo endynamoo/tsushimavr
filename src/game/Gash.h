@@ -128,9 +128,10 @@ inline constexpr uint32_t kRecordSetAt = 0x710;    // SET_BLOOD_LEVEL's, for the
 
 // --- gash.txt ----------------------------------------------------------------------------------
 // Words on any line: "off"; "on"; "probe" (logs each spot: the record's spots and level after
-// it); "spots 5" (1 to 9 along the cut); "radius 3" (cm, as drawn at power 1: 0.5 to 30; by power x0.8 to x1.3, a kill x1.2 more); "amount 1" (per
-// spot, before blood.txt: 0 to 20); "limit 0.4" (how far one spot may raise his whole body's
-// blood level, his face's too: 0 to 1); "angle 361" and "angle2 361" (the spot's two angles, -361 to 361; 361 is
+// it); "spots 5" (1 to 9 along the cut); "radius 6" (cm, as drawn at power 1: 0.5 to 30; by power x0.8 to x1.3, a kill x1.2 more); "amount 1" (per
+// spot, before blood.txt: 0 to 20); "limit 0.4" (how far one gash may raise his whole body's
+// blood level, his face's too: 0 to 1; the mod holds the level there after it); "mark 1" (the
+// spot's own limit in his blood mask: how bloody the wound itself may get, 0.05 to 1); "angle 361" and "angle2 361" (the spot's two angles, -361 to 361; 361 is
 // none: try 45 or 90); "length 8 26" (cm: the gash at a soft cut and at a hard one, 1 to 60);
 // "kill 1.5" (a killing cut: amount x this, length x half as much more: 1 to 4); "power 0"
 // (the least DamagePower power for a gash, 0 to 3); "no_wrap" (a straight line, not bent around
@@ -145,9 +146,12 @@ struct Config {
     // Bout 231 (2026-12-08, the owner: "I didn't notice any gashes on any enemies"): bigger by
     // default (3 cm and 6 to 20 cm before), and the radius by power too; the limit lower (0.6
     // before): it raises his whole body's level, his face's too.
-    float radius = 4.0f;
+    // Bout 240 (2026-12-08, the owner: "I don't see a head cut or any gashing anywhere"): 6 cm
+    // (4 before), and the spot's own limit in his mask (`mark`) apart from `limit` (GashMark).
+    float radius = 6.0f;
     float amount = 1.0f;
     float limit = 0.4f;
+    float mark = 1.0f;
     float angle = kNoAngle;
     float angle2 = kNoAngle;
     float shortest = 8.0f;
@@ -169,7 +173,7 @@ struct Config {
     float tantoAmount = 0.6f;
     bool operator==(const Config& o) const {
         return on == o.on && probe == o.probe && spots == o.spots && radius == o.radius &&
-               amount == o.amount && limit == o.limit && angle == o.angle &&
+               amount == o.amount && limit == o.limit && mark == o.mark && angle == o.angle &&
                angle2 == o.angle2 && shortest == o.shortest && longest == o.longest &&
                kill == o.kill && power == o.power && wrap == o.wrap && face == o.face &&
                katana == o.katana && katanaAmount == o.katanaAmount && tanto == o.tanto &&
@@ -219,6 +223,8 @@ inline Config Parse(const std::string& text) {
             number(i + 1, 0.0f, 20.0f, &c.amount);
         } else if (w == "limit") {
             number(i + 1, 0.0f, 1.0f, &c.limit);
+        } else if (w == "mark") {
+            number(i + 1, 0.05f, 1.0f, &c.mark);
         } else if (w == "angle") {
             number(i + 1, -kNoAngle, kNoAngle, &c.angle);
         } else if (w == "angle2") {
@@ -282,11 +288,12 @@ inline int Describe(const Config& c, char* out, size_t size) {
     return std::snprintf(out, size,
                          "ON: %d spot(s) of %.1f cm along a %.0f to %.0f cm cut (by power; a "
                          "killing cut x%.2f amount, longer), amount %.2f each (then blood.txt's), "
-                         "limit %.2f, %s, %s%s; at the game's own amount %.0f cm or more above his "
+                         "his body's level held at %.2f a gash, the wound's own limit %.2f in his "
+                         "mask, %s, %s%s; at the game's own amount %.0f cm or more above his "
                          "feet (his head and face; 0 none); %s%s; only with the game's Blood "
                          "option on",
                          c.spots, c.radius, c.shortest, c.longest, c.kill, c.amount, c.limit,
-                         angle, c.wrap ? "bent around his body" : "a straight line", power,
+                         c.mark, angle, c.wrap ? "bent around his body" : "a straight line", power,
                          c.face, katana, c.probe ? "; the probe ON" : "");
 }
 
@@ -416,6 +423,7 @@ struct Plan {
     float reach = 0.0f;   // 0 at kPowerShort, 1 at kPowerLong
     bool single = false;  // one spot: a thrust, or no direction across him
     bool wrapped = false;
+    float levelCap = 0.0f;  // the most his body's level may reach by this gash (HeldLevel)
     const char* why = "";  // why single
 };
 
@@ -491,7 +499,9 @@ inline Plan PlanSpots(const Config& c, const Cut& cut, Spot out[kMostSpots]) {
                              ? cut.radiusFactor
                              : 1.0f;
     const float amount = c.amount * (0.75f + 0.5f * p.reach) * k;
-    const float limit = std::fmin(1.0f, c.limit * k);
+    // The spot's own limit in his mask (GashMark): `mark`, not `limit` (bout 240).
+    const float limit = std::fmin(1.0f, c.mark);
+    p.levelCap = std::fmin(1.0f, c.limit * k);
     // Its width by power too (bout 231): x0.8 at a soft cut to x1.3 at a hard one, a kill x1.2.
     const float radius = c.radius * (0.8f + 0.5f * p.reach) * (cut.killed ? kKillRadius : 1.0f);
     p.radius = radius;
@@ -580,6 +590,43 @@ inline int CalmFace(Spot spots[], int count, float feetZ, float face, float body
         }
     }
     return calmed;
+}
+
+// --- Why bout 240 showed no gash (GashMark) --------------------------------------------------------
+//
+// The owner, bout 240: "I don't see a head cut or any gashing anywhere". The log sent 13 gashes,
+// each "0 -> 5 spot(s) waiting" (so the renderer had taken the last one's: they were applied),
+// and his level never moved: "0.480 -> 0.480", "0.492 -> 0.492" on every one of them; it moved
+// only when it was under the gash's limit ("nan -> 0.400"; before bout 231, limit 0.6:
+// "0.367 -> 0.600"). [static, build v1053.9.1110.1020] The request +0x9D6B30 clamps what a spot
+// may raise to its limits: the level +0x714 to max(limits) (+0x9D6E10: minss with them, then
+// maxss with the old level, so never lower), and the spot it stores carries them to the
+// renderer (+0x9D6EB5: limit1 - limit2 and limit2 at the spot's +0x60/+0x64; +0x9D9875 copies
+// them into the GPU's 0x34-byte spot) as the cap of what it adds to his mask. The game's own hit
+// blood (its blood manager's spots of 80 to 120 cm, "N request(s) on others" in blood.txt's
+// lines) had already raised his whole mask to about 0.5, so a gash capped at 0.4 drew nothing
+// new: the spots were applied, but under what was there.
+//
+// So the spot's own limit is `mark` (1 by default: the wound may get as bloody as blood gets),
+// and his body's level, which the request raises by the same limit, is held after the gash at
+// most where `limit` (0.4) would have let it go (HeldLevel): the level stays as before bout 240,
+// only the wound shows. The level is not read by the renderer (only SET_BLOOD_LEVEL's +0x710 is,
+// +0x9D99D9), so holding it changes no other blood on him.
+
+// The level to write back after a gash: NAN when it may stay as it is. `before` (NAN: no record
+// before), `after` what the request left, `cap` the most this gash may raise it to (Plan
+// levelCap): never above max(before, cap), never below `before`.
+inline float HeldLevel(float before, float after, float cap) {
+    if (!std::isfinite(after)) return NAN;
+    const float was = std::isfinite(before) ? before : 0.0f;
+    const float most = std::fmax(was, std::isfinite(cap) ? cap : 0.0f);
+    return after > most + 1.0e-4f ? most : NAN;
+}
+
+// Whether a spot of this limit adds anything where his blood already is at `level` (his body's
+// level, the least of his mask where the game's own whole-body blood went): the bout 240 test.
+inline bool MarkShows(float limit, float level) {
+    return !std::isfinite(level) || limit > level + 0.02f;
 }
 
 // --- The katana's blood ----------------------------------------------------------------------------
@@ -770,7 +817,7 @@ using weapon::LocalAxis;
 // spots dropped, the model queued; the renderer +0x9D99D9 then sets the whole mask to it).
 
 inline constexpr float kStripRadius = 7.0f;   // cm: about the palm's width, and the blade's
-inline constexpr float kStripAmount = 1.0f;   // taken by a fast strip (a slow one less)
+inline constexpr float kStripAmount = 2.0f;   // taken by a fast strip (a slow one less; 1 until bout 240)
 inline constexpr float kStripLevel = 0.12f;   // the level a fast strip takes (never below 0)
 
 struct Strip {

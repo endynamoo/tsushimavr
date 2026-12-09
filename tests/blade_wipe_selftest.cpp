@@ -30,6 +30,8 @@ bool Near(float a, float b, float tolerance) { return std::fabs(a - b) <= tolera
 constexpr float kDt = 1.0f / 72.0f;
 
 Config On() { return Parse(true, ""); }
+// Bout 234's strokes by `rate` (bout 240 made one full stroke the whole wipe by default).
+Config Gradual() { return Parse(true, "gradual"); }
 
 Input At(float x, float y, float z, bool pinch = true, bool allowed = true) {
     Input in;
@@ -396,7 +398,7 @@ void TestRemoved() {
 }
 
 void TestComplete() {
-    const Config c = On();
+    const Config c = Gradual();
     {
         // Two fast strokes (46 cm in 0.25 s: 184 cm/s).
         Wiper w;
@@ -537,8 +539,8 @@ void TestStrips() {
     const Config c = On();
     Check("strips: strength by speed", Near(StripStrength(kFastSpeed * 2.0f), 1.0f, 1e-6f) &&
                                            Near(StripStrength(kFastSpeed * 0.5f), 0.5f, 1e-6f) &&
-                                           Near(StripStrength(1.0f), kSlowShare, 1e-6f) &&
-                                           Near(StripStrength(NAN), kSlowShare, 1e-6f));
+                                           Near(StripStrength(1.0f), kStripSlow, 1e-6f) &&
+                                           Near(StripStrength(NAN), kStripSlow, 1e-6f));
     Wiper w;
     Open(w, c);
     Check("strips: none at the take", w.Update(At(0.0f, 3.0f, 20.0f), c) == Event::Took &&
@@ -595,6 +597,145 @@ void TestStrips() {
     Check("strips: none once done", d.strips() == done);
 }
 
+// Bout 240 (the owner: "cleans the hilt, but it doesn't clean the actual blade"): the log's
+// strokes all left the blade by drift at 46% to 71% (41 to 57 cm), the strips ran Z 18 to 47 at
+// the palm only, and the blood sits at Z 34 to 80.
+void TestBout240() {
+    const Config c = On();
+    Check("bout 240: full by default, `gradual` turns it off, `full` back on",
+          c.full && !Gradual().full && Parse(true, "gradual full").full);
+    // The bout's take: pinched at 16 cm, slid to 43.5 cm, the palm drifting off to 14.6 cm.
+    {
+        Wiper w;
+        Open(w, c);
+        Check("bout 240: the take at 16 cm", w.Update(At(0.0f, 3.0f, 16.1f), c) == Event::Took);
+        Slide(w, c, 16.1f, 43.5f, 0.5f, 8.0f);
+        Check("bout 240: half way and more", w.progress(c) >= kSweepShare);
+        const Event e = w.Update(At(0.0f, 14.6f, 44.0f), c);
+        Check("bout 240: swept off toward the tip: a full stroke, DONE (the clean)",
+              e == Event::Finished && w.fullStroke() && !w.holds());
+        Check("bout 240: says it was swept off",
+              std::string(w.why()) == "swept off the blade toward the tip");
+        Check("bout 240: wipes on from the hand to the tip", Near(w.sweepFrom(), 43.5f, 1e-3f));
+        float z[16];
+        const int n = SweepStrips(w.sweepFrom(), z, 16);
+        Check("bout 240: the sweep reaches the tip, a strip every 6 cm",
+              n >= 7 && Near(z[0], 43.5f, 1e-3f) && Near(z[n - 1], kTip, 1e-3f) &&
+                  z[1] - z[0] <= kSweepStep + 1e-3f);
+        Check("bout 240: the next take has the whole blood again", w.blood() == 1.0f);
+    }
+    // Leaving early (under kSweepShare) or going back toward the guard: a cancel, no sweep.
+    {
+        Wiper w;
+        Open(w, c);
+        w.Update(At(0.0f, 3.0f, 22.1f), c);
+        Slide(w, c, 22.1f, 35.0f, 0.3f);
+        const Event e = w.Update(At(0.0f, 15.0f, 36.0f), c);
+        Check("bout 240: off at 32% of the stroke: a cancel", e == Event::Cancelled &&
+                                                                  std::isnan(w.sweepFrom()));
+    }
+    {
+        Wiper w;
+        Open(w, c);
+        w.Update(At(0.0f, 3.0f, 20.0f), c);
+        Slide(w, c, 20.0f, 50.0f, 0.3f);
+        Slide(w, c, 50.0f, 45.0f, 0.1f);  // back toward the guard
+        const Event e = w.Update(At(0.0f, 15.0f, 45.0f), c);
+        Check("bout 240: off while going back: a cancel", e == Event::Cancelled);
+    }
+    {
+        // Tracking lost is not a sweep.
+        Wiper w;
+        Open(w, c);
+        w.Update(At(0.0f, 3.0f, 20.0f), c);
+        Slide(w, c, 20.0f, 50.0f, 0.3f);
+        Check("bout 240: tracking lost: a cancel", w.Update(At(NAN, NAN, NAN), c) == Event::Cancelled);
+    }
+    {
+        // Let go while sliding tipward past half the stroke: swept off too.
+        Wiper w;
+        Open(w, c);
+        w.Update(At(0.0f, 3.0f, 20.0f), c);
+        Slide(w, c, 20.0f, 50.0f, 0.3f);
+        const Event e = w.Update(At(0.0f, 3.0f, 51.0f, false), c);
+        Check("bout 240: let go sweeping off the tip: DONE", e == Event::Finished &&
+                                                                 std::isfinite(w.sweepFrom()));
+    }
+    // One full stroke to DoneAt, at any speed: DONE, the whole blade cleaned.
+    {
+        Wiper w;
+        Open(w, c);
+        w.Update(At(0.0f, 3.0f, 20.0f), c);
+        Slide(w, c, 20.0f, DoneAt(c) - 0.3f, 2.0f);  // slow: 21 cm/s
+        const Event e = w.Update(At(0.0f, 3.0f, DoneAt(c) + 0.1f), c);
+        Check("bout 240: one slow full stroke is DONE", e == Event::Finished &&
+                                                            w.state() == State::Done &&
+                                                            w.blood() == 0.0f &&
+                                                            std::string(w.why()) == "a full stroke");
+    }
+    {
+        // Even with blood.txt's blade amount (2.5), which made it five strokes or more.
+        Config heavy = c;
+        heavy.amount = 2.5f;
+        Wiper w;
+        Open(w, heavy);
+        w.Update(At(0.0f, 3.0f, 20.0f), heavy);
+        Check("bout 240: blood.txt's 2.5: still one full stroke",
+              Slide(w, heavy, 20.0f, DoneAt(heavy) + 0.5f, 0.3f) == Event::Finished);
+    }
+    {
+        // A stroke from high up (the top half) is not a full one: it takes by `rate`.
+        Wiper w;
+        Open(w, c);
+        w.Update(At(0.0f, 3.0f, kFullFrom + 4.0f), c);
+        const Event e = Slide(w, c, kFullFrom + 4.0f, DoneAt(c) + 0.5f, 0.1f);
+        Check("bout 240: a short stroke from the top half takes some", e == Event::Stroke &&
+                                                                           !w.fullStroke() &&
+                                                                           w.blood() < 1.0f &&
+                                                                           w.blood() > 0.0f);
+        Check("bout 240: and wipes on to the tip", Near(w.sweepFrom(), DoneAt(c) + 0.5f, 0.6f));
+    }
+    {
+        // Gradual: a stroke to DoneAt takes by `rate` and still wipes on to the tip.
+        const Config g = Gradual();
+        Wiper w;
+        Open(w, g);
+        w.Update(At(0.0f, 3.0f, 20.0f), g);
+        const Event e = Slide(w, g, 20.0f, DoneAt(g) + 0.5f, 0.2f);
+        Check("bout 240: gradual: a stroke, not DONE", e == Event::Stroke && w.blood() > 0.0f);
+        Check("bout 240: gradual: it wipes on to the tip too", std::isfinite(w.sweepFrom()));
+    }
+    // The strips cover the hand: the palm and the fingers (tipward), every kStripStep.
+    {
+        Wiper w;
+        Open(w, c);
+        w.Update(At(0.0f, 3.0f, 20.0f), c);
+        bool both = false, ahead = true;
+        float most = 0.0f;
+        const int steps = static_cast<int>(0.5f / kDt);
+        for (int i = 1; i <= steps; ++i) {
+            const float z = 20.0f + 27.0f * static_cast<float>(i) / static_cast<float>(steps);
+            w.Update(At(0.0f, 3.0f, z), c);
+            if (w.stripCount() == 2) {
+                both = true;
+                ahead = ahead && Near(w.stripAt(1) - w.stripAt(0), kFingerReach, 1e-3f) &&
+                        Near(w.stripAt(0), w.stripZ(), 1e-6f);
+                most = std::fmax(most, w.stripAt(1));
+            }
+        }
+        Check("bout 240: a strip at the palm and one at the fingers", both && ahead);
+        // The bout's slide (to 47 cm) now reaches 55 cm, where the blood gathers from 34.
+        Check("bout 240: the fingers reach past the palm", most >= 47.0f + kFingerReach - kStripStep);
+        Check("bout 240: a strip at the tip clamps", SweepStrips(kTip, nullptr, 0) == 0);
+        float z[4];
+        Check("bout 240: a sweep from the tip is one strip at it",
+              SweepStrips(kTip, z, 4) == 1 && Near(z[0], kTip, 1e-6f));
+        Check("bout 240: no sweep from NAN", SweepStrips(NAN, z, 4) == 0);
+        Check("bout 240: a slow strip takes half", Near(StripStrength(10.0f), kStripSlow, 1e-6f) &&
+                                                       kStripSlow >= 0.5f);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -608,6 +749,7 @@ int main() {
     TestComplete();
     TestShares();
     TestStrips();
+    TestBout240();
     std::printf("blade_wipe_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

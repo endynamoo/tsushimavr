@@ -143,6 +143,13 @@ stroke ended, so no wipe ever finished, and even a finished one only sent the sh
    - `drift <cm>` (4 to 25, default 10): how far off the blade before it lets go
    - `done <0-1>` (0.4 to 0.9, default 0.7): where a stroke ends, of the blade's length
    - `rate <x>` (0.05 to 1, default 0.6): the blood a fast stroke takes (1: one fast stroke)
+     (only with `gradual`, below)
+   - `full` (the default since bout 240) or `gradual`: with `full`, one stroke that starts in
+     the guard's half of the blade and reaches `done`, or leaves the blade toward the tip past
+     half of the stroke (a sweep off the end), is DONE and the game's clean of the whole blade.
+     `gradual` keeps the strokes by `rate` (bout 234). Either way every strip covers the palm
+     and the fingers (8 cm tipward), and a stroke that reaches `done` or sweeps off the end
+     wipes on to the tip (`wipe: the stroke went on to the tip ...`).
    - `hold <ms>` (150 to 2000, 450), `stick <ms>` (150; at most hold - 50): the gesture
    - `follow <ms>` (200 to 5000, 1200), `right <0-1>` (0.85), `left <0-1>` (0)
    - `probe`: the state lines 10 times a second instead of twice
