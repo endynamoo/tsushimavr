@@ -23,6 +23,7 @@ is `docs/FSR4.md` on the unmerged branch `feat/fsr4` (2026-12-03).
 | no file, `off` | nothing |
 | `sharpen <0..1>` (`sharpen` alone is 0.5) | each eye's image through RCAS (AMD's contrast-adaptive sharpening from FSR 1, MIT) as it is drawn into the headset (`shaders/xr_blit_sharp.hlsl`). Spatial only: no history, so it is right with alternating eyes and in mono. Not under native stereo's warp (it draws the eyes itself) or with the debug lines. |
 | `fsr` / `fsr sharpen <0..1>` | read at the game's start: the mod watches the game's FidelityFX calls through its import table (`render/UpscaleGame.cpp`) and logs which upscaler really runs (`upscale: fsr: the game's upscaler is 4.x ...: FSR 4 from the driver`, or not), its sizes and the jitter every 5 s. **Nothing in the calls is changed**, and AMD's signed DLL is not touched, so the driver's upgrade still applies. Optional sharpening as above. |
+| `fsr1` | each eye's image upscaled by AMD FSR 1's EASU (MIT) in place of the bilinear stretch (`shaders/xr_blit_easu.hlsl`). Spatial, no history. See docs/HEADSET-RESOLUTION.md, with `resolution.txt` (the game drawn in the eye's shape). |
 
 The launcher: Picture page, "Sharpness" (Off, light 0.3, medium 0.6, strong 1, the game's FSR
 with 0.3). `no_sharpen_pipeline.txt` keeps the sharpened blit from being made (crash guard:

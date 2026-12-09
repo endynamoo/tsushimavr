@@ -12,6 +12,14 @@
 //                        upscaler really runs ("fsr: the game's upscaler is ..."), how big,
 //                        and how often; it changes nothing in them. The sharpening is the
 //                        same as above, after the game's FSR.
+//   fsr1                 each eye's image upscaled into the headset by AMD FSR 1's EASU
+//                        (edge-adaptive spatial upsampling, MIT: shaders/xr_blit_easu.hlsl)
+//                        in place of the bilinear stretch. Spatial only, no history: right
+//                        with alternating eyes. One pass, no RCAS after it (docs/HEADSET-RESOLUTION.md).
+//
+// `nis` (NVIDIA Image Scaling, MIT) and `osr` are known words that are not built: the log
+// says so and the picture is the plain blit. "ANR" (the owner's name for what the Cyberpunk
+// VR port ships) is Apex Neural Rendering, frame generation with no licence: not usable.
 //
 // The sharpening is AMD's RCAS (robust contrast-adaptive sharpening, FidelityFX FSR 1,
 // MIT licence: see the notice in shaders/xr_blit_sharp.hlsl), written again from its
@@ -27,12 +35,13 @@
 
 namespace tsv::upscale {
 
-enum class Mode { Off, Sharpen, Fsr };
+enum class Mode { Off, Sharpen, Fsr, Fsr1 };
 
 inline const char* ModeName(Mode mode) {
     switch (mode) {
         case Mode::Sharpen: return "sharpen";
         case Mode::Fsr: return "fsr";
+        case Mode::Fsr1: return "fsr1";
         default: return "off";
     }
 }
@@ -84,7 +93,57 @@ inline Settings Parse(const std::string& text) {
         if (next != "sharpen" || !readSharpen(&s)) return Settings{Mode::Off, 0.0f, false};
         return s;
     }
+    if (word == "fsr1") {
+        s.mode = Mode::Fsr1;
+        std::string extra;
+        if (in >> extra) return Settings{Mode::Off, 0.0f, false};
+        return s;
+    }
     return Settings{Mode::Off, 0.0f, false};
+}
+
+// Known words for upscalers that are not built (NotBuilt names them in the log).
+inline const char* NotBuilt(const std::string& text) {
+    std::string word;
+    std::istringstream in(text);
+    in >> word;
+    for (char& c : word) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (word == "nis") return "nis (NVIDIA Image Scaling) is not built yet: MIT and usable, see docs/HEADSET-RESOLUTION.md";
+    if (word == "osr") return "osr is the Cyberpunk VR port's other-eye reconstruction, not an upscaler: not built";
+    if (word == "anr") return "anr (Apex Neural Rendering) is frame generation with no licence: it cannot be shipped";
+    return nullptr;
+}
+
+// --- EASU (FSR 1's upscaler) ------------------------------------------------------------------
+
+// The four constant vectors of FSR 1's FsrEasuCon (ffx_fsr1.h, MIT), for the blit's b2: the
+// game's image (inW x inH, all of it) drawn into an eye's image of outW x outH. Floats, sent
+// as floats (AMD's code sends their bits; the same values).
+struct EasuConstants {
+    float values[16] = {};
+};
+
+inline EasuConstants Easu(unsigned inW, unsigned inH, unsigned outW, unsigned outH) {
+    EasuConstants c;
+    if (!inW || !inH || !outW || !outH) return c;
+    const float iw = static_cast<float>(inW), ih = static_cast<float>(inH);
+    const float ow = static_cast<float>(outW), oh = static_cast<float>(outH);
+    float* v = c.values;
+    v[0] = iw / ow;                // con0: output pixel to input pixel
+    v[1] = ih / oh;
+    v[2] = 0.5f * iw / ow - 0.5f;
+    v[3] = 0.5f * ih / oh - 0.5f;
+    v[4] = 1.0f / iw;              // con1: input pixel to uv, and the first gather's offset
+    v[5] = 1.0f / ih;
+    v[6] = 1.0f / iw;
+    v[7] = -1.0f / ih;
+    v[8] = -1.0f / iw;             // con2: the second and third gathers, from the first
+    v[9] = 2.0f / ih;
+    v[10] = 1.0f / iw;
+    v[11] = 2.0f / ih;
+    v[12] = 0.0f;                  // con3: the fourth
+    v[13] = 4.0f / ih;
+    return c;
 }
 
 // --- RCAS -----------------------------------------------------------------------------------

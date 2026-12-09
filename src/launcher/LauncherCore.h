@@ -13,11 +13,14 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "render/HeadsetResolution.h"
 
 namespace tsv::launcher {
 
@@ -113,6 +116,27 @@ inline const std::vector<Choice>& UpscaleChoices() {
         {L"Sharpen, medium", "sharpen 0.6\n"},
         {L"Sharpen, strong", "sharpen 1\n"},
         {L"The game's FSR (FSR 4 on a Radeon RX 9000), checked in the log, sharpened lightly", "fsr sharpen 0.3\n"},
+        // AMD FSR 1's EASU per eye (MIT; docs/HEADSET-RESOLUTION.md): an upscaler with no history.
+        {L"AMD FSR 1 upscaling (EASU) into each eye, no history", "fsr1\n"},
+    };
+    return all;
+}
+
+// resolution.txt (render/HeadsetResolution.h, docs/HEADSET-RESOLUTION.md): EXPERIMENTAL. The
+// game drawn in the shape of the headset's eye instead of the desktop's 16:9. Off by default;
+// not headset-tested yet.
+inline const std::vector<Choice>& ResolutionChoices() {
+    static const std::vector<Choice> all = {
+        {L"Off: the Resolution on the Graphics page", nullptr},
+        {L"The headset's shape at the same cost (match)", "match\n"},
+        // The owner (2026-12-09): "put me at 2880p": the runtime's own eye size, 2688 x 2880 on
+        // his Quest; about 2.1x the pixels of 2560 x 1440.
+        {L"The eye's own size (2880p on a Quest 3: 2688 x 2880, about 2.1x the cost)", "eye\n"},
+        {L"The headset's shape, 50% of its pixels per side", "scale 50\n"},
+        {L"The headset's shape, 60% per side", "scale 60\n"},
+        {L"The headset's shape, 70% per side", "scale 70\n"},
+        {L"The headset's shape, 85% per side", "scale 85\n"},
+        {L"The headset's shape, 100% (very heavy)", "scale 100\n"},
     };
     return all;
 }
@@ -596,7 +620,9 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"cutscene_arms.txt", Kind::Numbers, L"Your arms in cutscenes from Jin's eyes (share of his calm arms, 0 is off)", 1, {0.5f}, {0.0f}, {1.0f}, Rule::None, false, false},
         {Tab::Picture, L"shadow_distance.txt", Kind::Numbers, L"Sun shadow distance (times the game's own)", 1, {2.0f}, {0.5f}, {4.0f}, Rule::None, false, false},
         {Tab::Picture, L"grass_detail.txt", Kind::Numbers, L"Detailed grass distance (times the game's own)", 1, {4.0f}, {1.0f}, {4.0f}, Rule::None, false, false},
-        {Tab::Picture, L"upscale.txt", Kind::Choice, L"Sharpness: each eye's image sharpened (RCAS), or the game's FSR / FSR 4", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &UpscaleChoices()},
+        {Tab::Picture, L"upscale.txt", Kind::Choice, L"Sharpness: each eye's image sharpened (RCAS), or the game's FSR / FSR 4, or FSR 1 per eye", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &UpscaleChoices()},
+        // EXPERIMENTAL (the owner, 2026-12-09): the game's size in the headset's shape.
+        {Tab::Picture, L"resolution.txt", Kind::Choice, L"EXPERIMENTAL: the game drawn in the headset eye's shape, not 16:9 (Borderless or Window)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ResolutionChoices()},
         {Tab::Picture, L"foliage.txt", Kind::Choice, L"Grass and flower distances in the headset", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FoliageChoices()},
         // On in the tested settings (docs/STEADY-RENDER.md); not headset-tested yet. Its text:
         // the shadow and grass caps in big story battles. no_steady_render.txt turns it off.
@@ -980,6 +1006,117 @@ inline Profile FlatProfile() {
     return p;
 }
 
+// Whether a profile's picture blends frames: an upscaler, or a temporal AA (SMAA T2x and up).
+inline bool TemporalProfile(const Profile& p) { return p.upscaler != 0 || p.aa >= 2; }
+
+// The anti-aliasing guard (the owner, 2026-12-09: "do the anti-aliasing fix"): in VR with
+// stereo in matched pairs (stereo_on.txt, the eyes alternate frames), a temporal AA or
+// upscaler keeps one history for both eyes and blends them (docs/UPSCALE.md). So the launcher
+// writes SMAA and no upscaler then. native_stereo.txt does not lift it (the mod's own advice
+// at start does not either: it is off by default and untested). The override: upscale.txt
+// `fsr` (the Picture tab's "The game's FSR"), which asks for the game's own FSR on purpose.
+inline bool PairsGuard(bool vr, bool pairs, bool gameFsrChosen) {
+    return vr && pairs && !gameFsrChosen;
+}
+
+// upscale.txt's text asks for the game's FSR (`fsr`, not `fsr1`).
+inline bool GameFsrChosen(const std::string& upscaleText) {
+    std::istringstream in(upscaleText);
+    std::string word;
+    in >> word;
+    for (char& c : word) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return word == "fsr";
+}
+
+// The values with the guard: AA SMAA where it was temporal, the upscaler off.
+inline void GuardValues(std::vector<std::pair<const wchar_t*, uint32_t>>* values) {
+    bool aa = false, upscaler = false;
+    for (auto& [name, value] : *values) {
+        if (std::wcscmp(name, L"AA") == 0) {
+            aa = true;
+            if (value >= 2) value = 1;
+        } else if (std::wcscmp(name, L"UpscaleMethod") == 0) {
+            upscaler = true;
+            value = 0;
+        }
+    }
+    if (!aa) values->push_back({L"AA", 1});
+    if (!upscaler) values->push_back({L"UpscaleMethod", 0});
+}
+
+// The Graphics page's line under the anti-aliasing when the guard changes the profile.
+inline std::wstring GuardNote(const Profile& vr, bool pairs, bool gameFsrChosen) {
+    if (!pairs) return L"";
+    if (gameFsrChosen) {
+        return TemporalProfile(vr) ? L"Matched pairs with the game's FSR (Picture, Sharpness): kept as chosen; it may blur near edges."
+                                   : L"";
+    }
+    return TemporalProfile(vr) || vr.own
+               ? L"Matched pairs: VR uses SMAA and no upscaler (temporal ones mix the eyes). Override: Picture, Sharpness, the game's FSR."
+               : L"";
+}
+
+// --- The headset's preview (Graphics page; render/HeadsetResolution.h) -----------------------
+
+// The headset list's names: the one found at the last start first (when there is one), then the
+// table. `found`: the launcher read tsushimavr_headset.txt.
+inline std::vector<std::wstring> HeadsetNames(const headsetres::Known& known) {
+    std::vector<std::wstring> names;
+    if (known.Valid()) {
+        std::wstring system(known.system.begin(), known.system.end());
+        wchar_t text[160];
+        std::swprintf(text, 160, L"Found: %ls (%u x %u an eye)", system.empty() ? L"headset" : system.c_str(),
+                      known.eyes[0].width, known.eyes[0].height);
+        names.push_back(text);
+    }
+    for (const headsetres::Headset& h : headsetres::kHeadsets) {
+        names.push_back(std::wstring(h.name, h.name + std::strlen(h.name)));
+    }
+    return names;
+}
+
+// What resolution.txt's text draws at for the picked entry (`pick` in HeadsetNames' order),
+// with the game's own size gameW x gameH, in one or two short lines.
+inline std::wstring HeadsetPreview(const headsetres::Known& known, int pick, const std::string& resolutionText,
+                                   uint32_t gameW, uint32_t gameH) {
+    using namespace headsetres;
+    const bool found = known.Valid();
+    Eye eye;
+    Cover need;
+    std::wstring what;
+    wchar_t text[400];
+    if (found && pick == 0) {
+        eye = known.eyes[0];
+        need = CoverOf(known.eyes[0], known.eyes[1]);
+    } else {
+        const int index = found ? pick - 1 : pick;
+        if (index < 0 || index >= kHeadsetCount) return L"Start once with the headset to see its eye.";
+        const Headset& h = kHeadsets[index];
+        eye = TableEye(h);
+        std::swprintf(text, 400, L"Panel %u x %u an eye; its runtime asks about %u x %u. ", h.panelW, h.panelH,
+                      eye.width, eye.height);
+        what = text;
+    }
+    const headsetres::Settings s = headsetres::Parse(resolutionText);
+    const Coverage now = CoverageOf(gameW, gameH, eye, need);
+    if (now.x > 0.0f) {
+        std::swprintf(text, 400, L"%u x %u fills %.0f%% x %.0f%% of each eye's pixels. ", gameW, gameH,
+                      now.x * 100.0f, now.y * 100.0f);
+        what += text;
+    }
+    const Target t = TargetSize(s.mode == Mode::Off ? headsetres::Parse("match") : s, eye, need, gameW, gameH);
+    if (!t.size.Valid()) return what;
+    const Coverage then = CoverageOf(t.size.width, t.size.height, eye, need);
+    const wchar_t* label = s.mode == Mode::Off ? L"Headset's shape (Picture tab) would draw" : L"Picture tab: draws";
+    if (then.x > 0.0f) {
+        std::swprintf(text, 400, L"%ls %u x %u: %.0f%% x %.0f%%.", label, t.size.width, t.size.height,
+                      then.x * 100.0f, then.y * 100.0f);
+    } else {
+        std::swprintf(text, 400, L"%ls about %u x %u.", label, t.size.width, t.size.height);
+    }
+    return what + text;
+}
+
 // Every value that a profile can write, so that the player's own can be kept first.
 inline const std::vector<const wchar_t*>& GraphicsKeys() {
     static const std::vector<const wchar_t*> keys = {
@@ -1002,7 +1139,7 @@ using Values = std::vector<std::pair<const wchar_t*, uint32_t>>;
 // headset, and the other makes frames that the mod cannot pair. On an NVIDIA card, VR also
 // turns Reflex off: it is NVIDIA Streamline's, which wraps the game's swapchain and queues
 // that the mod hooks, and the mod had never been run with it.
-inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false) {
+inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, bool pairsGuard = false) {
     Values v;
     switch (p.display) {
         case Display::Borderless:
@@ -1031,6 +1168,9 @@ inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false) {
     }
     if (vr && nvidia) {
         v.push_back({L"ReflexMode", 0});
+    }
+    if (vr && pairsGuard) {
+        GuardValues(&v);
     }
     if (p.quality != Quality::Keep) {
         // The game's own Very High preset (tools/vr_graphics.ps1).

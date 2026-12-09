@@ -14,6 +14,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "render/HeadsetResolutionGame.h"
 
 namespace tsv::patterns {
 namespace {
@@ -186,6 +187,20 @@ void OnFov(SafetyHookContext& ctx) {
     LogMemorySample("r9", ctx.r9, 96);
 }
 
+// The game's own resolution, where GoTFix reads it (CurrentResolutionMidHook: rdi the width,
+// r9 the height, GoTFix 0.9.3, MIT). Read only, and only with resolution.txt
+// (render/HeadsetResolutionGame.h): it says whether the game draws at the size the mod gave
+// its swapchain.
+SafetyHookMid g_resolutionHook;
+
+void OnResolution(SafetyHookContext& ctx) {
+    const uint32_t width = static_cast<uint32_t>(ctx.rdi);
+    const uint32_t height = static_cast<uint32_t>(ctx.r9);
+    if (width >= 64 && height >= 64 && width <= 16384 && height <= 16384) {
+        headsetres::GameResolution(width, height);
+    }
+}
+
 // The movie player: only notes when it runs (POV cutscenes, docs/CUTSCENE-POV.md). GoTFix
 // hooks the same place to crop movies; nothing here changes a register.
 SafetyHookMid g_movieHook;
@@ -235,6 +250,11 @@ void ScanAndHook() {
             } else {
                 Log("patterns: cutscene_fov mid hook FAILED");
             }
+        }
+        if (std::strcmp(pattern.name, "resolution") == 0 && headsetres::Active()) {
+            g_resolutionHook = safetyhook::create_mid(target, &OnResolution);
+            Log("patterns: resolution mid hook (read only, resolution.txt) %s at %p",
+                g_resolutionHook ? "installed" : "FAILED", target);
         }
         if (std::strcmp(pattern.name, "movie_player") == 0) {
             g_movieHook = safetyhook::create_mid(target, &OnMovie);

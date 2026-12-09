@@ -413,6 +413,14 @@ Our code is MIT (see [LICENSE](LICENSE)). We adapt MIT-licensed work from:
 - [AMD FidelityFX](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) — RCAS
   sharpening (from FSR 1) and the FidelityFX API's structure layouts (MIT). No AMD DLLs
   are shipped; the game's own FSR (and the driver's FSR 4) does the upscaling.
+- [AMD FidelityFX FSR 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) — EASU, the
+  edge-adaptive spatial upscaler, adapted into the per-eye blit for `upscale.txt` `fsr1`
+  (MIT, Copyright (c) 2021 Advanced Micro Devices, Inc.).
+- The headset table and the "draw in the eye's shape" idea of the experimental
+  `resolution.txt` follow the launcher of
+  [dariulone/cyberpunk-vr-port](https://github.com/dariulone/cyberpunk-vr-port) (MIT, written
+  again; see [docs/HEADSET-RESOLUTION.md](docs/HEADSET-RESOLUTION.md)); the game's resolution
+  is read at GoTFix's `resolution` place (MIT).
 - [Khronos OpenXR-SDK-Source](https://github.com/KhronosGroup/OpenXR-SDK-Source) (Apache-2.0).
 
 **Clean-room research reference:** [YouBungy/GhostofTsushimaVR](https://github.com/YouBungy/GhostofTsushimaVR)

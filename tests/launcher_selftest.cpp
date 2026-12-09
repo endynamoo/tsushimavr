@@ -930,7 +930,8 @@ void TestSource(const char* root) {
     std::set<std::string> known = {Narrow(tsv::modswitch::kFlatFile), Narrow(tsv::modswitch::kRuntimeFile),
                                    "safe_mode.txt", "tsushimavr_progress.txt",
                                    "tsushimavr_state.txt",   // the mod's own state (game/VrMenu.h guide_seen)
-                                   "fortress_changes.txt"};  // fortress.txt reoccupy's record (Fortress.h)
+                                   "fortress_changes.txt",   // fortress.txt reoccupy's record (Fortress.h)
+                                   "tsushimavr_headset.txt"};  // the headset's eyes (HeadsetResolutionGame.cpp)
     for (const Setting& s : Settings()) known.insert(Narrow(s.file));
     for (const wchar_t* f : DevSwitches()) known.insert(Narrow(f));
     // As safe_mode.txt: the mod writes these itself after a crash in the driver's shader
@@ -1112,7 +1113,75 @@ void TestTitleScene() {
     }
 }
 
+// The anti-aliasing guard and the headset's preview (docs/HEADSET-RESOLUTION.md).
+void TestGuardAndHeadset() {
+    Check("guard: VR with pairs", PairsGuard(true, true, false));
+    Check("guard: not flat, not without pairs, not with the game's FSR asked",
+          !PairsGuard(false, true, false) && !PairsGuard(true, false, false) && !PairsGuard(true, true, true));
+    Check("guard: upscale.txt fsr is the override", GameFsrChosen("fsr sharpen 0.3\n") && GameFsrChosen("FSR"));
+    Check("guard: fsr1 and sharpen are not", !GameFsrChosen("fsr1\n") && !GameFsrChosen("sharpen 0.6") &&
+                                                 !GameFsrChosen(""));
+    Profile p = VrProfile();
+    p.aa = 5;  // FSR native AA
+    p.upscaler = 2;
+    const Values guarded = GraphicsValues(p, true, false, true);
+    Check("guard: SMAA and no upscaler", ValueOf(guarded, L"AA") == 1 && ValueOf(guarded, L"UpscaleMethod") == 0);
+    const Values free = GraphicsValues(p, true, false, false);
+    Check("guard: without it, the profile's", ValueOf(free, L"AA") == 5 && ValueOf(free, L"UpscaleMethod") == 2);
+    Check("guard: flat is never guarded", ValueOf(GraphicsValues(p, false, false, true), L"AA") == 5);
+    p.aa = 0;
+    p.upscaler = 0;
+    Check("guard: AA off stays off", ValueOf(GraphicsValues(p, true, false, true), L"AA") == 0);
+    Values own = {{L"AA", 3}, {L"VSync", 1}};
+    GuardValues(&own);
+    Check("guard: the player's own values too", ValueOf(own, L"AA") == 1 && ValueOf(own, L"UpscaleMethod") == 0 &&
+                                                    ValueOf(own, L"VSync") == 1);
+    p.aa = 3;
+    Check("guard: a note when it changes the profile", !GuardNote(p, true, false).empty() &&
+                                                         GuardNote(p, false, false).empty());
+    Check("guard: a note when the override keeps a temporal one", !GuardNote(p, true, true).empty());
+    p.aa = 1;
+    Check("guard: no note for SMAA", GuardNote(p, true, false).empty() && GuardNote(p, true, true).empty());
+
+    const Setting* res = Find(L"resolution.txt");
+    Check("resolution: a Picture choice, off by default", res && res->tab == Tab::Picture && res->kind == Kind::Choice &&
+                                                              res->choices && (*res->choices)[0].text == nullptr);
+    if (res && res->choices) {
+        for (size_t i = 1; i < res->choices->size(); ++i) {
+            const tsv::headsetres::Settings parsed = tsv::headsetres::Parse((*res->choices)[i].text);
+            Check("resolution: each choice is understood and on",
+                  parsed.understood && parsed.mode != tsv::headsetres::Mode::Off);
+        }
+    }
+    const Setting* up = Find(L"upscale.txt");
+    bool fsr1 = false;
+    for (const Choice& c : *up->choices) fsr1 = fsr1 || (c.text && std::string(c.text) == "fsr1\n");
+    Check("upscale: FSR 1 is a choice", fsr1);
+
+    tsv::headsetres::Known none;
+    const auto names = HeadsetNames(none);
+    Check("headset: the table without a found one", names.size() == tsv::headsetres::kHeadsetCount);
+    tsv::headsetres::Known quest = tsv::headsetres::ParseKnown(
+        "eye 2688 2880\nfov -1.375 0.840 0.966 -1.428\nfov -0.840 1.375 0.966 -1.428\nsystem Meta Quest 3\n");
+    const auto found = HeadsetNames(quest);
+    Check("headset: the found one first", found.size() == tsv::headsetres::kHeadsetCount + 1 &&
+                                              found[0].find(L"Meta Quest 3") != std::wstring::npos &&
+                                              found[0].find(L"2688 x 2880") != std::wstring::npos);
+    const std::wstring off = HeadsetPreview(quest, 0, "", 2560, 1440);
+    std::printf("  preview: %s\n", std::string(off.begin(), off.end()).c_str());
+    Check("headset: the preview says the share now and with match",
+          off.find(L"fills 4") != std::wstring::npos && off.find(L" x 1960: 5") != std::wstring::npos);
+    const std::wstring scaled = HeadsetPreview(quest, 0, "scale 50\n", 2560, 1440);
+    Check("headset: and with the Picture tab's choice", scaled.find(L"Picture tab: draws") != std::wstring::npos &&
+                                                           scaled.find(L"50%") != std::wstring::npos);
+    const std::wstring table = HeadsetPreview(none, 1, "match", 2560, 1440);  // Meta Quest 3
+    Check("headset: a table headset's panel", table.find(L"2064 x 2208") != std::wstring::npos &&
+                                                 table.find(L"draws") != std::wstring::npos);
+    Check("headset: nothing past the table", HeadsetPreview(none, 99, "", 2560, 1440).find(L"Start once") == 0);
+}
+
 int main(int argc, char** argv) {
+    TestGuardAndHeadset();
     TestTable();
     TestDebug();
     TestFiles();

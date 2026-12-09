@@ -45,10 +45,13 @@ void Read(bool force) {
     g_read = true;
     g_there = there;
     g_stamp = stamp;
-    const Settings s = there ? Parse(ReadFile(path)) : Settings{};
+    const std::string text = there ? ReadFile(path) : std::string{};
+    const Settings s = there ? Parse(text) : Settings{};
     g_settings = s;
-    if (!s.understood) {
-        Log("upscale: upscale.txt was not understood (off | sharpen <0..1> | fsr [sharpen <0..1>]): off");
+    if (const char* why = NotBuilt(text)) {
+        Log("upscale: %s; the plain blit", why);
+    } else if (!s.understood) {
+        Log("upscale: upscale.txt was not understood (off | sharpen <0..1> | fsr [sharpen <0..1>] | fsr1): off");
     } else {
         Log("upscale: %s%s, sharpening %.2f", ModeName(s.mode), there ? "" : " (no upscale.txt)",
             s.sharpen);
