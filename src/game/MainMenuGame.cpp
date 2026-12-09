@@ -2181,6 +2181,15 @@ void NoteImage(bool gameplay, bool menu) {
 
 // --- The VR main menu's picks (game/VrMainMenuGame.cpp), on the game's thread ----------------
 
+bool MenuPickReady() {
+    if (g_gameplaySeen.load(std::memory_order_relaxed)) return true;  // a world is up (B held over the load)
+    bool known = false;
+    const bool title = TitleWorld(&known);
+    if (known) return title;
+    const uint64_t last = g_lastMenu.load(std::memory_order_relaxed);
+    return last && GetTickCount64() - last < kMenuGapMs;  // the title's menu camera
+}
+
 bool MenuQueueLoad(int slot, std::string* how, bool* lasting) {
     *lasting = false;
     bool known = false;

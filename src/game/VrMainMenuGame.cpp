@@ -65,8 +65,8 @@ struct Pending {
     uint64_t at = 0;
 };
 Pending g_pending;
-// Not taken by the game's thread in this long (no image of the main view): the realm lifts.
-constexpr uint64_t kPickWaitMs = 20000;
+// Not taken by the game's thread in this long (the title never up): the realm lifts.
+constexpr uint64_t kPickWaitMs = 60000;
 
 std::atomic<StartFreshFn> g_startFresh{nullptr};
 std::atomic<SavesRootFn> g_savesRoot{nullptr};
@@ -256,15 +256,14 @@ namespace {
 XrOut UpdateLocked(const XrIn& in, Output* picked) {
     XrOut out;
     const bool up = g_menuUp.load(std::memory_order_relaxed);
-    if (!in.realm || g_panelFailed || !up) {
+    if (g_panelFailed || !up) {
         if (g_open) {
             g_open = false;
-            Log("vr main menu: hidden (%s)", g_panelFailed ? "its panel could not be made"
-                                             : !up       ? "the menu is done"
-                                                         : "the realm lifted");
+            Log("vr main menu: hidden (%s)", g_panelFailed ? "its panel could not be made" : "the menu is done");
         }
         return out;
     }
+    if (!in.realm) return out;  // no boot cover this frame (tracking lost a moment): kept as it was
     if (!g_open) Open("the realm is up");
     if (!g_pendingStatus.empty()) {
         if (g_pendingRefuse) {
@@ -410,7 +409,7 @@ XrOut XrUpdate(const XrIn& in) {
         }
     }
     if (stale) {
-        Log("vr main menu: the pick was not taken by the game in %.0f s (no image of its main view): the realm lifts",
+        Log("vr main menu: the pick was not taken by the game in %.0f s (the title never came up): the realm lifts",
             kPickWaitMs / 1000.0);
         seamless::MenuLift("the menu's pick was not taken by the game");
         CloseMenu("the pick was not taken");
@@ -423,8 +422,24 @@ void GameTick() {
     Pending p;
     {
         std::lock_guard lock(g_mutex);
-        if (g_pending.action == Action::None) return;
         p = g_pending;
+    }
+    if (p.action == Action::None) return;
+    // Continue over the boot's own load needs no request; the others wait for the title world
+    // (or the loaded world) to take requests. Asked outside g_mutex (seamless's lock is taken
+    // before this one on the XR thread).
+    const bool resume = p.action == Action::Continue && seamless::BootLoadQueued();
+    if (!resume && !mainmenu::MenuPickReady()) {
+        static uint64_t logged = 0;
+        if (logged != p.at) {
+            logged = p.at;
+            Log("vr main menu: %s waits for the title world to take it", ActionName(p.action));
+        }
+        return;
+    }
+    {
+        std::lock_guard lock(g_mutex);
+        if (g_pending.at != p.at || g_pending.action != p.action) return;  // gone (the wait's cap)
         g_pending = Pending{};
     }
     if (p.action == Action::Continue && seamless::BootLoadQueued()) {
@@ -495,9 +510,16 @@ int Lasers(float position[2][3], float orientation[2][4], float size[2][2]) {
 }
 
 void PanelFailed() {
-    std::lock_guard lock(g_mutex);
-    if (!g_panelFailed) Log("vr main menu: its panel could not be made: no menu this launch");
-    g_panelFailed = true;
+    {
+        std::lock_guard lock(g_mutex);
+        if (g_panelFailed) return;
+        g_panelFailed = true;
+    }
+    Log("vr main menu: its panel could not be made: no menu this launch; the realm lifts onto the title");
+    if (MenuUp()) {
+        CloseMenu("the panel could not be made");
+        seamless::MenuLift("the menu's panel could not be made: the title instead");
+    }
 }
 
 }  // namespace tsv::vrmainmenu
