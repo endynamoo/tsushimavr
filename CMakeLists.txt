@@ -23,6 +23,7 @@ add_library(tsushimavr SHARED
     src/game/SkipSeekProbe.cpp
     src/game/SkipProbeGame.cpp
     src/game/MainMenuGame.cpp
+    src/game/ModSaveGame.cpp
     src/game/SplashSkipGame.cpp
     src/game/SeamlessBootGame.cpp
     src/game/SeamlessArrivalGame.cpp
@@ -554,6 +555,18 @@ add_executable(gear_selftest tests/gear_selftest.cpp)
 target_include_directories(gear_selftest PRIVATE src)
 target_compile_options(gear_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(gear_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the mod's own save folder (src/game/ModSave.h, header only): save.txt,
+# the save root's move, the first run's choice and the copy (never over a file). Run:
+#   build\bin\mod_save_selftest.exe
+add_executable(mod_save_selftest tests/mod_save_selftest.cpp)
+target_include_directories(mod_save_selftest PRIVATE src)
+target_compile_options(mod_save_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mod_save_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

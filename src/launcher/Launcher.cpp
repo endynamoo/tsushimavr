@@ -65,6 +65,7 @@ namespace controlleroverlay = tsv::controlleroverlay;
 namespace clips = tsv::clips;
 namespace controls = tsv::controls;
 namespace modswitch = tsv::modswitch;
+namespace modsave = tsv::modsave;
 namespace progress = tsv::progress;
 namespace sysinfo = tsv::sysinfo;
 namespace runoverride = tsv::runoverride;
@@ -136,6 +137,8 @@ enum : int {
     kIdGotIt,         // Controls, the first view only: home
     kIdDontShow,      // Controls, the first view only: Don't show again (controls_seen)
     kIdSystemDetails, // System: show or hide the three cards (the summary by default)
+    kIdSaveChoice,    // home: Your save (save.txt, docs/MOD-SAVE.md)
+    kIdOpenSaves,     // home: open the save folder in use
     kIdNavBase = 300,     // the side bar's pages
     kIdCardBase = 320,    // the preset cards
     kIdPresetBase = 360,  // the Debug page's presets
@@ -760,6 +763,7 @@ Fix g_homeAction = Fix::None;
 HWND g_playButton = nullptr;
 int g_homeShift = 0;  // Play and what is under it move up when there is no banner
 HWND g_autoUpdate = nullptr;  // home: Auto update (Installer.h DecideAuto)
+HWND g_saveChoice = nullptr;  // home: Your save (save.txt)
 HWND g_skipHome = nullptr, g_skipSettings = nullptr, g_cancelSkip = nullptr, g_safeStart = nullptr, g_playFlat = nullptr;
 int g_countdown = -1;     // Skip launcher: seconds left, or -1 when not counting down
 int g_countdownWaits = 0; // seconds waited for the checks after the countdown
@@ -1106,7 +1110,75 @@ COLORREF LevelColor(Level level) {
     }
 }
 
+// --- Your save (save.txt, docs/MOD-SAVE.md) --------------------------------------------------
+
+void Message(const std::wstring& text, UINT icon);  // below
+
+// The game's own save folder: Documents (OneDrive's when it moves Documents) \ the game's
+// folder, ending in '\'.
+std::wstring DocumentsSaveFolder() {
+    PWSTR docs = nullptr;
+    std::wstring folder;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs)) && docs) {
+        folder = std::wstring(docs) + L"\\" + modsave::kGameFolderName + L"\\";
+    }
+    if (docs) CoTaskMemFree(docs);
+    return folder;
+}
+
+// save.txt's choice in the game folder (SaveChoices()); carry with no file or no folder.
+int SaveChoiceNow() {
+    if (g_state.game.empty()) return 0;
+    const std::wstring path = g_state.game + kSaveFile;
+    return SaveChoiceIndex(Exists(path), ReadText(path));
+}
+
+// The folder the game's saves are in with save.txt as it is now.
+std::wstring SaveFolder() {
+    return SaveFolderFor(SaveChoiceNow(), g_state.game, DocumentsSaveFolder());
+}
+
+void ShowSaveChoice() {
+    if (!g_saveChoice) return;
+    Pick(g_saveChoice, SaveChoiceNow());
+    EnableWindow(g_saveChoice, !g_state.game.empty());
+}
+
+// The player changed Your save: written at once (the player's own setting, read by the mod
+// at the game's next start).
+void ChooseSave() {
+    const int index = Picked(g_saveChoice);
+    const auto& choices = SaveChoices();
+    if (g_state.game.empty() || index < 0 || index >= static_cast<int>(choices.size())) return;
+    const bool ok = WriteText(g_state.game + kSaveFile, choices[static_cast<size_t>(index)].text);
+    if (g_log) {
+        g_log->Line(std::string("save: save.txt set to ") + modsave::ChoiceName(static_cast<modsave::Choice>(index)) +
+                    (ok ? " (the game's next start)" : " (could not be written)"));
+    }
+    if (!ok) {
+        Message(L"save.txt could not be written in the game folder.", MB_ICONWARNING);
+        ShowSaveChoice();
+        return;
+    }
+    if (GameRunning()) {
+        Message(L"The game is running: the save choice takes effect at its next start.", MB_ICONINFORMATION);
+    }
+}
+
+void OpenSaveFolder() {
+    const std::wstring folder = SaveFolder();
+    if (folder.empty()) return;
+    if (!Exists(folder)) {
+        Message(L"The save folder is not there yet:\n" + folder +
+                    L"\n\nTsushimaVR makes it the first time the game starts with the mod.",
+                MB_ICONINFORMATION);
+        return;
+    }
+    ShellExecuteW(g_window, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 void ShowStatus() {
+    ShowSaveChoice();
     const std::wstring& game = g_state.game;
     Facts f;
     f.gameFound = !game.empty();
@@ -2252,6 +2324,27 @@ void BuildHomePage(HWND page) {
     Tip(g_autoUpdate, L"Join the rolling alpha: get the newest bug fixes and features as they ship. A newer release is "
                       L"downloaded, checked and installed by itself, and the launcher starts again.");
     Tip(g_safeStart, L"Play once with the mod's extras off.");
+
+    // Your save (save.txt, docs/MOD-SAVE.md): a quiet card left of the footer, as wide.
+    HWND saves = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvCard", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+                                 S(48), S(kHeight - 160), S(footerWidth + 24), S(150), page, nullptr, g_instance,
+                                 nullptr);
+    Tip(Text(saves, L"Your save", 16, 12, footerWidth - 8, 22, nullptr, color::kDim),
+        L"Where the game saves while you play TsushimaVR. The mod's saves are kept in the game folder, in "
+        L"TsushimaVR Save, so your original saves in Documents are never written.");
+    std::vector<const wchar_t*> labels;
+    for (const Choice& c : SaveChoices()) labels.push_back(c.label);
+    g_saveChoice = Make(saves, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 16, 38, footerWidth - 8,
+                        300, kIdSaveChoice);
+    SetWindowTheme(g_saveChoice, L"DarkMode_CFD", nullptr);
+    for (const wchar_t* label : labels) SendMessageW(g_saveChoice, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+    Tip(g_saveChoice,
+        L"Carry my save over: play from TsushimaVR Save in the game folder; the first time, your saves are copied "
+        L"into it (the originals are only read).\nStart fresh: the same folder, empty the first time: a new game.\n"
+        L"Use my original save: the game's own save folder in Documents (the mod can change it).\n"
+        L"Takes effect at the game's next start.");
+    Tip(Button(saves, L"Open save folder", 16, 84, footerWidth - 8, 34, kIdOpenSaves),
+        L"Open the folder your saves are in with this choice.");
     Tip(g_cancelSkip, L"Stop the countdown and stay in the launcher.");
 }
 
@@ -2914,28 +3007,20 @@ bool Save(bool quiet) {
 }
 
 // forceSafe: the safe mode launcher's Safe mode start (the extras off for this one start).
-// The game's save folder: Documents (OneDrive's when it moves Documents) \ the game's folder.
-std::wstring SaveFolder() {
-    PWSTR docs = nullptr;
-    std::wstring folder;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs)) && docs) {
-        folder = std::wstring(docs) + L"\\Ghost of Tsushima DIRECTOR'S CUT";
-    }
-    if (docs) CoTaskMemFree(docs);
-    return folder;
-}
-
 // Once (per kSavesWarning), before a VR start: the mod can break saves from here on. True: play.
 bool AcceptSavesWarning() {
     if (g_state.savesWarned >= kSavesWarning) return true;
     const std::wstring folder = SaveFolder();
+    const bool own = SaveChoiceNow() != static_cast<int>(modsave::Choice::Original);
     for (;;) {
         const std::wstring text =
             std::wstring(L"From here on, TsushimaVR can break your saves.\n\n"
                          L"The coming updates change the game's own progress (they complete story tasks, "
-                         L"free and retake villages) and keep their own save beside the game's.\n\n"
-                         L"Back up your save folder first, and play the mod on a fresh save slot, not "
-                         L"your main playthrough.\n\n") +
+                         L"free and retake villages).\n\n") +
+            (own ? std::wstring(L"TsushimaVR plays from its own save folder (Your save, on the home screen): your "
+                                L"original saves in Documents are only read, never written.\n\n")
+                 : std::wstring(L"Your save is set to your original save: back up your save folder first, and "
+                                L"play the mod on a fresh save slot, not your main playthrough.\n\n")) +
             (folder.empty() ? std::wstring() : L"Your saves: " + folder + L"\n\n") +
             L"Yes: I've backed up, play.\nNo: open the save folder.\nCancel: not now.";
         const int answer = MessageBoxW(g_window, text.c_str(), L"TsushimaVR: your saves",
@@ -3897,6 +3982,10 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 case kIdDefault: ResetSettings(); break;
                 case kIdUninstall: Uninstall(); break;
                 case kIdBrowse: Browse(); break;
+                case kIdSaveChoice:
+                    if (code == CBN_SELCHANGE) ChooseSave();
+                    break;
+                case kIdOpenSaves: OpenSaveFolder(); break;
                 case kIdSystemDetails:
                     g_systemDetails = !g_systemDetails;
                     ShowSystemCards();

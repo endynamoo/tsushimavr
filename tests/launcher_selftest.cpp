@@ -949,6 +949,7 @@ void TestSource(const char* root) {
                                    "fortress_changes.txt",  // fortress.txt reoccupy's record (Fortress.h)
                                    "tsushimavr_shipped.txt",  // the mod's shipped switches offered (ShippedDefaults.h)
                                    "launcher_run.txt",        // the launcher's choices for one run (RunOverride.h)
+                                   "save.txt",  // Your save, on Home (LauncherCore.h kSaveFile, game/ModSave.h)
                                    "tsushimavr_headset.txt"};  // the headset's eyes (HeadsetResolutionGame.cpp)
     for (const Setting& s : Settings()) known.insert(Narrow(s.file));
     for (const wchar_t* f : DevSwitches()) known.insert(Narrow(f));
@@ -1141,7 +1142,9 @@ void TestShipped() {
         const std::string name = sh::Narrow(d.file);
         Check("shipped: each once", names.insert(name).second);
         Check("shipped: never an off switch", name.rfind("no_", 0) != 0);
-        bool listed = InList(DevSwitches(), d.file) || FindDebug(d.file) != nullptr;
+        // save.txt: Home's Your save, not a Mod settings row (LauncherCore.h kSaveFile).
+        bool listed = InList(DevSwitches(), d.file) || FindDebug(d.file) != nullptr ||
+                      std::wcscmp(d.file, kSaveFile) == 0;
         for (const Setting& s : Settings()) {
             if (std::wcscmp(s.file, d.file) == 0) {
                 listed = true;
@@ -1505,11 +1508,30 @@ void TestResolutionPicker() {
     Check("picker: text not understood", FindResolutionEntry(quest3, "huge") == -1);
     Check("picker: no file is Desktop 16:9", FindResolutionEntry(quest3, "") == 0);
     Check("picker: words of a size", ResolutionWords(Parse("SIZE 1032 1104")) == "size 1032 1104");
+// Your save on Home (save.txt, game/ModSave.h): each choice's text reads back as itself, no
+// file is carry, and the folder is the mod's but for the original save.
+void TestSaveChoice() {
+    const auto& choices = SaveChoices();
+    Check("save: three choices", choices.size() == 3);
+    for (size_t i = 0; i < choices.size(); ++i) {
+        Check("save: each choice reads back", SaveChoiceIndex(true, choices[i].text) == static_cast<int>(i));
+        Check("save: each choice has a file text", choices[i].text && *choices[i].text);
+    }
+    Check("save: no file is carry", SaveChoiceIndex(false, "") == 0);
+    Check("save: an empty file is carry", SaveChoiceIndex(true, "") == 0);
+    Check("save: original", SaveChoiceIndex(true, "Original\r\n") == 2);
+    Check("save: fresh", SaveChoiceIndex(true, "mod fresh\n") == 1);
+    const std::wstring game = L"C:\\Games\\GoT\\", docs = L"D:\\Docs\\Ghost of Tsushima DIRECTOR'S CUT\\";
+    Check("save: carry's folder", SaveFolderFor(0, game, docs) == L"C:\\Games\\GoT\\TsushimaVR Save\\");
+    Check("save: fresh's folder", SaveFolderFor(1, game, docs) == L"C:\\Games\\GoT\\TsushimaVR Save\\");
+    Check("save: the original's folder", SaveFolderFor(2, game, docs) == docs);
+    Check("save: not a Mod settings row", Find(kSaveFile) == nullptr);
 }
 
 int main(int argc, char** argv) {
     TestShipped();
     TestSwitchFiles();
+    TestSaveChoice();
     TestGuardAndHeadset();
     TestTable();
     TestDebug();

@@ -48,6 +48,7 @@
 #include "game/JinBuffsGame.h"
 #include "game/MeleePhysics.h"
 #include "game/BowPhysics.h"
+#include "game/ModSaveGame.h"
 #include "platform/CrashFormat.h"
 #include "platform/CrashGuard.h"
 #include "platform/ExitGuard.h"
@@ -2096,6 +2097,10 @@ bool Start() {
     extern HMODULE g_selfModule;
     g_dir = ModuleDir(g_selfModule);
     g_iniPath = g_dir + L"tsushimavr.ini";
+    // save.txt (docs/MOD-SAVE.md): the game's saves in <game>\TsushimaVR Save\, first thing,
+    // before the game's save system starts; in flat and safe mode too, so that the player's
+    // save is the same one however the game is played. Its own byte checks stand for the build.
+    modsave::Install(g_dir);
     if (switches::SwitchOn(g_dir, modswitch::kFlatFile)) {
         g_flat = true;
         Log("probe: %ls is there: the mod stays off, and the game is played flat",

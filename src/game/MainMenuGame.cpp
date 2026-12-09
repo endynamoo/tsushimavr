@@ -22,6 +22,7 @@
 
 #include "common/Log.h"
 #include "game/MainMenu.h"
+#include "game/ModSaveGame.h"
 #include "game/SeamlessBoot.h"
 #include "game/SeamlessBootGame.h"
 #include "xr/ViGEmGamepad.h"
@@ -1044,18 +1045,14 @@ bool LoadQueued(bool* known) {
     return false;
 }
 
-// The newest save of the one player who has saves: Documents\Ghost of Tsushima DIRECTOR'S
-// CUT\<steam id>\ (auto.sav, manual_NNNN.sav). -1 with `why` when it is not clear. `players`
-// (if given): how many player folders hold saves.
+// The newest save of the one player who has saves: <saves>\<steam id>\ (auto.sav,
+// manual_NNNN.sav), where <saves> is the folder in use this launch: the mod's TsushimaVR Save
+// or Documents\Ghost of Tsushima DIRECTOR'S CUT (save.txt, game/ModSaveGame.h). -1 with `why`
+// when it is not clear. `players` (if given): how many player folders hold saves.
 int NewestSave(std::string* name, std::string* folderText, const char** why, int* players = nullptr) {
-    PWSTR docs = nullptr;
-    std::wstring root;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs)) && docs) {
-        root = std::wstring(docs) + L"\\Ghost of Tsushima DIRECTOR'S CUT\\";
-    }
-    if (docs) CoTaskMemFree(docs);
+    const std::wstring root = modsave::SavesBase();
     if (root.empty()) {
-        *why = "the Documents folder is not known";
+        *why = "the save folder is not known";
         return -1;
     }
     int found = 0, slot = -1;
