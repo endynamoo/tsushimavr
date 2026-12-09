@@ -70,6 +70,10 @@ void TestSettings() {
                                         Near(d.slow, 0.2f) && d.chain == 5 &&
                                         d.timeMs == kTimeDefaultMs && Near(d.reach, 250.0f) && !d.stick);
     Check("settings: off", !Parse(true, "off").on);
+    // Bout 240: the gesture at the fight's start, the Mongols 26 to 38 m away: within reach now.
+    Check("settings: the default radius takes a fight's start (30 m)", d.radius >= 3000.0f);
+    Check("settings: radius 50 m allowed", Near(Parse(true, "radius 50").radius, 5000.0f));
+    Check("settings: the survey reaches the radius's most", kSurveyCm >= kRadiusMost);
     const Settings s = Parse(true, "radius 20\nwindow 2.5, slow 0.1 chain 8 time 45 reach 3 stick");
     Check("settings: radius in m", Near(s.radius, 2000.0f));
     Check("settings: window in s", s.windowMs == 2500);

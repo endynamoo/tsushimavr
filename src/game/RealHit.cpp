@@ -4125,12 +4125,15 @@ void IaiOwnStrike(uintptr_t jin, uintptr_t ignore, const iai::Strike& k) {
         made = IaiMakeCut(hit, plain, times, k.speed, &killed, &health);
     }
     if (made) {
-        Log("%s: the OWN CUT on %llX %.1f m by %s (no game move: Jin keeps his body): %.1f "
+        // The game takes the hit's damage on its own step after MakeHit (bout 240: "184.00 left"
+        // read at once, the census 84/184 0.25 s later): what is left is by the numbers.
+        const float left = health > hit.amount ? health - hit.amount : 0.0f;
+        Log("%s: the OWN CUT on %llX %.1f m by %s (no game move: Jin keeps his body)%s: %.1f "
             "damage (%.1fx the weapon's %.1f) into %.2f health through his guard: %s (%.2f "
-            "left), his reaction the game's own to the hit",
+            "left once the game takes it), his reaction the game's own to the hit",
             iai::kName, static_cast<unsigned long long>(k.target), apart / 100.0f, how,
-            hit.amount, times, plain, health, killed ? "a kill" : "not a kill",
-            Health(k.target));
+            k.challenge ? (k.sure ? ", a challenge's, to kill" : ", a challenge's") : "",
+            hit.amount, times, plain, health, killed ? "a kill" : "not a kill", left);
     } else {
         Log("%s: the own cut on %llX %.1f m: FAILED (%s)", iai::kName,
             static_cast<unsigned long long>(k.target), apart / 100.0f,

@@ -41,9 +41,14 @@ inline constexpr const char* kName = "challenge";
 
 // --- Settings (challenge.txt: on with no file, "off" in it turns it off) ----------------------
 
-inline constexpr float kRadiusDefault = 1500.0f;  // cm: who is alerted (the old start's 15 m)
+// Bout 240: the owner did the gesture as the fight began, the Mongols coming from 26 to 38 m
+// (the census, 18:52:20-23), and 15 m (the old start's) had nobody: "no challenge" twice. A
+// standoff begins at that distance, so 40 m.
+inline constexpr float kRadiusDefault = 4000.0f;  // cm: who is alerted
 inline constexpr float kRadiusLeast = 300.0f;
-inline constexpr float kRadiusMost = 4000.0f;
+inline constexpr float kRadiusMost = 6000.0f;
+// The start's look around, for the log when nobody is within `radius`: how near the nearest is.
+inline constexpr float kSurveyCm = 6000.0f;
 inline constexpr uint64_t kWindowDefaultMs = 1500;  // the old chain's slow beat after a cut
 inline constexpr uint64_t kWindowLeastMs = 200;
 inline constexpr uint64_t kWindowMostMs = 6000;

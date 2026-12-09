@@ -50,14 +50,14 @@ On with no file. Words on any line:
 | Word | Default | What |
 | --- | --- | --- |
 | `off` | | Turns it off |
-| `radius 15` | 15 m (3 to 40) | Who is alerted at the start, and who keeps the fight going |
+| `radius 40` | 40 m (3 to 60) | Who is alerted at the start, and who keeps the fight going |
 | `window 1.5` | 1.5 s (0.2 to 6) | The slow beat after a cut lands, real seconds |
 | `slow 0.2` | 0.2 (0.05 to 1) | The time scale in the beat |
 | `chain 5` | 5 (1 to 20) | The most cuts in one challenge |
 | `time 30` | 30 s (5 to 600) | No flash this long ends it |
 | `reach 2.5` | 2.5 m (1 to 4) | How far the flash's cut reaches |
 | `stick` | | The left stick's touch starts it, not the thumb rest |
-| `first 15` | `radius` (1 to 40) | How far the first flash (until a cut lands) reaches, in metres |
+| `first 15` | `radius` (1 to 60) | How far the first flash (until a cut lands) reaches, in metres |
 | `front` | | The start needs an enemy in front (before bout 237) |
 | `nokill` | | The cuts do Iai's damage (`iai.txt` `damage`), not a sure kill |
 
