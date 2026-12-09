@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.1.457** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.458** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -27,9 +27,14 @@ forearms, shoot the bow and throw gadgets.
 >
 > **To avoid confusion, this project will get a new name for its stable release.**
 
-> **⚠️ v0.1.445 is an experimental end-of-day build.** It closes a long day of headset testing, and **much of what's
-> new in it hasn't been tested yet.** If something messes with your game, switch that feature off in the launcher's
-> settings. Testing picks back up tomorrow (2026-12-09), and the fixes ship as rolling updates.
+> ### 📣 Big Crunch update (2026-12-09): about halfway there, 0.2 is next
+> The Big Crunch is roughly **halfway done**. The new opening is almost playable: a New game plays the intro ride in
+> VR, then fades to black and wakes you on the shore as the spirit of Jin, with your gear. As soon as that's in,
+> **0.2 ships.**
+>
+> **Testers, this is the time to jump in.** Play 0.2 and tell me what's broken, as soon as you find it: [open an
+> issue](https://github.com/endynamoo/tsushimavr/issues/new). I have time right now to fix things fast, and I
+> won't have this much time later, so reports sent now get fixed now.
 >
 > **A black screen after calibration is normal for now.** The seamless boot loads straight into your save with no title
 > screen, and that can take a few seconds. Don't worry: it's normal, and a fix is on the way.
