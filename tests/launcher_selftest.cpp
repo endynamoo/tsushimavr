@@ -1508,6 +1508,8 @@ void TestResolutionPicker() {
     Check("picker: text not understood", FindResolutionEntry(quest3, "huge") == -1);
     Check("picker: no file is Desktop 16:9", FindResolutionEntry(quest3, "") == 0);
     Check("picker: words of a size", ResolutionWords(Parse("SIZE 1032 1104")) == "size 1032 1104");
+}
+
 // Your save on Home (save.txt, game/ModSave.h): each choice's text reads back as itself, no
 // file is carry, and the folder is the mod's but for the original save.
 void TestSaveChoice() {
