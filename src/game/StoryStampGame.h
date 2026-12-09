@@ -4,7 +4,7 @@
 
 // The story stamp, step A, the game side (the lists, the guard and the check are StoryStamp.h;
 // docs/STORY-STAMP.md "Built"). story.txt's word `stamp` (off by default): a new game just
-// started in the mod's fresh save (save.txt `fresh`) is stamped to the shore after the bridge:
+// started in the mod's save folder (any save.txt choice) is stamped to the shore after the bridge:
 // the save folder backed up first, the prologue completed through the graph's own request, the
 // cutscenes fast-forwarded meanwhile, and every request read back. VR only (the camera hook is
 // the game's thread); never in safe mode, flat, the original or a carried save.

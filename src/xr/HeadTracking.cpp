@@ -82,6 +82,7 @@
 #include "game/StandoffProbe.h"
 #include "game/TitleBackgroundGame.h"
 #include "game/SeamlessBootGame.h"
+#include "xr/Fade.h"
 #include "render/ControllerOverlay.h"
 #include "game/VrMenu.h"
 #include "game/VrMainMenuGame.h"
@@ -3329,7 +3330,8 @@ bool VignetteWanted() {
     return g_vignetteStrength != comfort::Strength::Off || (g_turnMode.snap && g_turnMode.fade) ||
            g_cutsceneFadeWanted.load(std::memory_order_relaxed) || kagekubi::FadeWanted() ||
            g_combatFx.on ||  // the combat sting, made at the start: not at the first fight
-           seamless::FadeWanted();  // the seamless boot's fade-in (made during its black)
+           seamless::FadeWanted() ||  // the seamless boot's fade-in (made during its black)
+           tsv::fade::Wanted();      // the mod's fade to black as a call (xr/Fade.h)
 }
 
 // Snap turn: a flick of the right stick turns the view by the step at once (the camera hook
@@ -3471,6 +3473,7 @@ comfort::Shape VignetteShape() {
     }
     fade = std::fmax(fade, kagekubi::FadeNow());  // Kage-Kubi's black-out (KageKubi.h Fade)
     fade = std::fmax(fade, seamless::FadeNow());  // the seamless boot's black and fade-in
+    fade = std::fmax(fade, tsv::fade::Now());       // fade::ToBlack (xr/Fade.h): the spirit start
     const comfort::Shape shape =
         comfort::ShapeFor(g_vignetteStrength, g_vignetteAmount.amount(), fade);
     // The combat sting (xr/CombatFx.h) over it, the same in both eyes.
@@ -7967,7 +7970,10 @@ void ThreadMain() {
         const seamless::Frame boot = seamless::XrTick(
             showVr && !diagnosticView, g_actionsReady && BoolState(g_bAction, g_handPaths[1]),
             vignette::Ready());
-        const bool cover = boot.cover && MakeBlackCover();
+        // fade::ToBlack (xr/Fade.h) once fully black: the same quad, so the view is black even
+        // without the vignette's pipeline.
+        const bool fadeCover = !boot.cover && tsv::fade::FullBlack();
+        const bool cover = (boot.cover || fadeCover) && MakeBlackCover();
 
         clock.Lap(looptiming::Stage::Acquire);  // with the native stereo bind and the boot
         bool rendered = false;
@@ -8134,7 +8140,7 @@ void ThreadMain() {
             lastEndProjection = firstPerson;
             lastEndCover = cover;
             Log("xr: layer %s", menuCount     ? "the menu realm or black, with the menu (the seamless boot)"
-                                : cover       ? "black quad (the seamless boot)"
+                                : cover       ? (fadeCover ? "black quad (fade::ToBlack)" : "black quad (the seamless boot)")
                                 : firstPerson ? "projection (gameplay)"
                                               : "screen");
             Log("xr: endFrame result=%d layers=%u projection=%d", static_cast<int>(endResult),

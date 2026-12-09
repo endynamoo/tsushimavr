@@ -45,6 +45,18 @@ Pending g_pending;               // g_mutex
 std::vector<std::string> g_lines;  // g_mutex: for the log, written by the control thread
 std::atomic<bool> g_busy{false};
 std::atomic<bool> g_safe{false};
+Outcome g_outcome;               // g_mutex: the last finished request (LastOutcome)
+
+// A request ended (any thread): for LastOutcome.
+void Finished(bool done, bool ground, float x, float y, float z) {
+    std::lock_guard lock(g_mutex);
+    ++g_outcome.serial;
+    g_outcome.done = done;
+    g_outcome.ground = ground;
+    g_outcome.at[0] = x;
+    g_outcome.at[1] = y;
+    g_outcome.at[2] = z;
+}
 
 void Say(std::string line) {
     std::lock_guard lock(g_mutex);
@@ -210,6 +222,7 @@ void Request(float x, float y, float z, float yaw, bool hasYaw, const char* who)
     if (!Sane(s, &why)) {
         Sayf("%s: %s asked for (%.0f, %.0f, %.0f): NOT moved: %s", kTag, who ? who : "?", x, y, z,
              why.c_str());
+        Finished(false, false, x, y, z);
         return;
     }
     std::lock_guard lock(g_mutex);
@@ -220,6 +233,11 @@ void Request(float x, float y, float z, float yaw, bool hasYaw, const char* who)
 }
 
 bool Busy() { return g_busy.load(std::memory_order_relaxed); }
+
+Outcome LastOutcome() {
+    std::lock_guard lock(g_mutex);
+    return g_outcome;
+}
 
 void NoteImage(bool inPlay) {
     const uint64_t now = GetTickCount64();
@@ -242,10 +260,12 @@ void NoteImage(bool inPlay) {
         if (g_safe.load(std::memory_order_relaxed)) {
             Sayf("%s: safe mode: NOT moved", kTag);
             g_busy.store(false, std::memory_order_relaxed);
+            Finished(false, false, p.spot.x, p.spot.y, p.spot.z);
             return;
         }
         if (!FindCode()) {
             g_busy.store(false, std::memory_order_relaxed);
+            Finished(false, false, p.spot.x, p.spot.y, p.spot.z);
             return;
         }
         g_placer.Request(p.spot, now);
@@ -304,7 +324,10 @@ void NoteImage(bool inPlay) {
     }
     if (!g_placer.busy()) {
         g_busy.store(false, std::memory_order_relaxed);
-        if (g_placer.phase() == Phase::Done) {
+        const bool done = g_placer.phase() == Phase::Done;
+        Finished(done, done && g_placer.groundFound(), g_placer.spot().x, g_placer.spot().y,
+                 done ? g_placer.finalZ() : g_placer.spot().z);
+        if (done) {
             Sayf("%s: done: Jin stands at (%.0f, %.0f, %.0f)", kTag, g_placer.spot().x,
                  g_placer.spot().y, g_placer.finalZ());
         }

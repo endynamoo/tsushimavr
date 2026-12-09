@@ -258,12 +258,15 @@ public:
         anyRay_ = false;
         lastGround_ = 0.0f;
         finalZ_ = s.z;
+        groundFound_ = false;
     }
     void Cancel() { phase_ = Phase::Idle; }
 
     Phase phase() const { return phase_; }
     const Spot& spot() const { return spot_; }
     float finalZ() const { return finalZ_; }
+    // Done on the ground the ray found (not let go at the spot's height).
+    bool groundFound() const { return groundFound_; }
     bool busy() const { return phase_ == Phase::Waiting || phase_ == Phase::Holding; }
 
     Act Step(const Seen& s) {
@@ -313,6 +316,7 @@ public:
                 }
                 if (groundTimes_ >= kGroundTimes) {
                     phase_ = Phase::Done;
+                    groundFound_ = true;
                     finalZ_ = lastGround_ + kStandAbove;
                     a.place = true;
                     a.z = finalZ_;
@@ -351,6 +355,7 @@ private:
     uint64_t asked_ = 0, steadySince_ = 0, holdSince_ = 0;
     int groundTimes_ = 0;
     bool anyRay_ = false;
+    bool groundFound_ = false;
     float lastGround_ = 0.0f;
     float finalZ_ = 0.0f;
 };
