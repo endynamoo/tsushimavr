@@ -18,6 +18,7 @@
 #include "core/RunOverride.h"
 #include "core/ShippedDefaults.h"
 #include "launcher/LauncherCore.h"
+#include "launcher/ResolutionPicker.h"
 
 using namespace tsv::launcher;
 
@@ -1337,6 +1338,105 @@ void TestGuardAndHeadset() {
     Check("headset: nothing past the table", HeadsetPreview(none, 99, "", 2560, 1440).find(L"Start once") == 0);
 }
 
+// The Graphics page's Resolution list (ResolutionPicker.h): each headset's sizes from the table,
+// in its eye's shape, rounded to 8, and resolution.txt's words back to the same entry.
+void TestResolutionPicker() {
+    using namespace tsv::headsetres;
+    const Known none;
+    // No headset found: the table, then "Other headset".
+    for (int i = 0; i < kHeadsetCount; ++i) {
+        const Headset& h = kHeadsets[i];
+        int steps = 0;
+        while (steps < kMaxSteps && h.steps[steps]) ++steps;
+        Check("picker: each headset has 5 or more steps, 100% among them", steps >= 5 && [&] {
+            for (int k = 0; k < steps; ++k) if (h.steps[k] == 100) return true;
+            return false;
+        }());
+        const auto list = ResolutionEntries(none, i, 2560, 1440);
+        Check("picker: Desktop, Match and each step", static_cast<int>(list.size()) == 2 + steps);
+        Check("picker: Desktop 16:9 is off at the game's size",
+              list[0].words == "off" && list[0].width == 2560 && list[0].height == 1440);
+        Check("picker: Match keeps the cost (within 2%)",
+              list[1].words == "match" &&
+                  std::fabs(static_cast<double>(list[1].width) * list[1].height / (2560.0 * 1440.0) - 1.0) < 0.02);
+        for (size_t k = 1; k < list.size(); ++k) {
+            const ResolutionEntry& e = list[k];
+            Check("picker: sizes even, multiples of 8 (as the mod draws)",
+                  e.width % 8 == 0 && e.height % 8 == 0 && e.width % 2 == 0 && e.height % 2 == 0);
+            const double aspect = static_cast<double>(e.width) / e.height;
+            Check("picker: the panel's shape kept (within 1%)", std::fabs(aspect / h.Aspect() - 1.0) < 0.01);
+            Check("picker: sizes in the mod's range", e.width >= kMinSide && e.height >= kMinSide &&
+                                                          e.width <= kMaxSide && e.height <= kMaxSide);
+            if (k >= 2) {
+                char words[48];
+                std::snprintf(words, sizeof(words), "size %u %u", e.width, e.height);
+                Check("picker: a step writes size <w> <h>", e.words == words);
+                Check("picker: steps grow", e.width > list[k - 1].width || k == 2);
+            }
+        }
+        // Round trip: each entry's words, written to the file, select it again.
+        for (size_t k = 0; k < list.size(); ++k) {
+            Check("picker: round trip", FindResolutionEntry(list, ResolutionFileText("", list[k].words)) ==
+                                            static_cast<int>(k));
+        }
+    }
+    const auto quest3 = ResolutionEntries(none, 1, 2560, 1440);
+    Check("picker: Quest 3 100% is its panel", quest3.back().words == "size 2064 2208" &&
+                                                   quest3.back().label.find(L"2064 x 2208") != std::wstring::npos);
+    Check("picker: Quest 3 50%", quest3[2].words == "size 1032 1104");
+    Check("picker: the cost and fps in the label", quest3[0].label.find(L"1.00x the pixels, ~100% fps") != std::wstring::npos);
+
+    // The headset found at the last start (the owner's Quest 3 on 2026-12-09): its live eye and
+    // fields, as `scale` would draw, written exactly; plus the runtime's eye size.
+    Known found = ParseKnown("eye 2688 2880\nfov -1.3713 0.8379 0.9654 -1.4284\nfov -0.8379 1.3713 0.9654 -1.4284\n"
+                             "system Meta Quest 3\n");
+    Check("picker: found headset read", found.Valid());
+    const auto live = ResolutionEntries(found, 0, 2560, 1440);
+    Check("picker: found: Desktop, Match, 5 steps, eye", live.size() == 8 && live.back().words == "eye" &&
+                                                            live.back().width == 2688 && live.back().height == 2880);
+    Check("picker: found: Match 1880 x 1960", live[1].width == 1880 && live[1].height == 1960);
+    {
+        tsv::headsetres::Settings full;
+        full.mode = Mode::Scale;
+        full.percent = 100.0f;
+        const Target t = TargetSize(full, found.eyes[0], CoverOf(found.eyes[0], found.eyes[1]), 2560, 1440);
+        Check("picker: found: 100% is what scale 100 draws", live[6].width == t.size.width &&
+                                                                 live[6].height == t.size.height);
+    }
+    // The table's picks come after the found one; "Other headset" last.
+    Check("picker: found: table picks shift by one", ResolutionEntries(found, 2, 2560, 1440)[6].words == "size 2064 2208");
+
+    // Unknown headsets: one the table does not know (its live eye, the default steps), and
+    // "Other headset" (never started: `scale` words, sized at the start).
+    Known alvr = ParseKnown("eye 2000 2100\nsystem ALVR\n");
+    const auto unknown = ResolutionEntries(alvr, 0, 2560, 1440);
+    Check("picker: unknown found: default steps and eye", unknown.size() == 8 && unknown[6].words == "size 2000 2104");
+    const auto other = ResolutionEntries(none, kHeadsetCount, 2560, 1440);
+    Check("picker: Other headset: scale words", other.size() == 8 && other[4].words == "scale 75" &&
+                                                    other[4].width == 0 && other.back().words == "eye");
+    Check("picker: Other headset: no cost until the start", other[4].label.find(L"at the start") != std::wstring::npos);
+    Check("picker: Other headset: scale 75 selects it", FindResolutionEntry(other, "scale 75\n") == 4);
+    Check("picker: names: Other headset", OtherHeadsetName()[0] == L'O');
+    // Bout 246: the game drew 16:9 into the corner of an eye-shaped swapchain; until the mod's
+    // fix lands, every eye-shaped entry says EXPERIMENTAL and Desktop 16:9 does not.
+    Check("picker: Desktop 16:9 not experimental", quest3[0].label.find(L"EXPERIMENTAL") == std::wstring::npos);
+    bool tagged = true;
+    for (const auto* list : {&quest3, &live, &other}) {
+        for (size_t k = 1; k < list->size(); ++k) tagged = tagged && (*list)[k].label.rfind(L"EXPERIMENTAL ", 0) == 0;
+    }
+    Check("picker: eye-shaped entries say EXPERIMENTAL", tagged);
+
+    // The file: other words kept, one setting line, and text not in the list shows as the file's own.
+    const std::string kept = ResolutionFileText("# my note\nmatch  # was match\n\nscale 50\n", "size 1032 1104");
+    Check("picker: file keeps the player's comments", kept == "# my note\nsize 1032 1104  # was match\n\n");
+    Check("picker: file read back", FindResolutionEntry(quest3, kept) == 2);
+    Check("picker: file with only comments gets the line", ResolutionFileText("# note\r\n", "eye") == "# note\neye\n");
+    Check("picker: a size not in the list", FindResolutionEntry(quest3, "size 1234 1000") == -1);
+    Check("picker: text not understood", FindResolutionEntry(quest3, "huge") == -1);
+    Check("picker: no file is Desktop 16:9", FindResolutionEntry(quest3, "") == 0);
+    Check("picker: words of a size", ResolutionWords(Parse("SIZE 1032 1104")) == "size 1032 1104");
+}
+
 int main(int argc, char** argv) {
     TestShipped();
     TestGuardAndHeadset();
@@ -1354,6 +1454,7 @@ int main(int argc, char** argv) {
     TestPages();
     TestSkip();
     TestHeadsets();
+    TestResolutionPicker();
     TestVersionLine();
     TestNewDefaults();
     TestNoProbesShipped();

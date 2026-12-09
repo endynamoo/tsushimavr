@@ -354,26 +354,35 @@ inline Known ParseKnown(const std::string& text) {
 // at 100%) per side for the lens distortion, and the player's own render scale changes it, so
 // the mod always uses the runtime's live numbers; this table is for the launcher's preview
 // before the first start, and to name what was found.
+//
+// `steps`: the launcher's Resolution list for that headset (src/launcher/ResolutionPicker.h):
+// each a percent of the eye's pixels per side, in the eye's shape (0 ends the list). Low panels
+// (Index) go past 100%, since their runtimes ask for 1.4x the panel; big panels start lower.
+inline constexpr int kMaxSteps = 7;
+
 struct Headset {
     const char* name;
     uint32_t panelW, panelH;      // one eye's panel
     uint32_t defaultW, defaultH;  // the runtime's usual eye image, 0 when not published
     const char* source;
+    uint8_t steps[kMaxSteps];     // the launcher's Resolution list, percent per side
+    // The panel's shape (width / height).
+    float Aspect() const { return panelH ? static_cast<float>(panelW) / static_cast<float>(panelH) : 0.0f; }
 };
 
 inline constexpr Headset kHeadsets[] = {
-    {"Meta Quest 2", 1832, 1920, 1440, 1540, "developers.meta.com/horizon/essentials/render-scale"},
-    {"Meta Quest 3", 2064, 2208, 1680, 1760, "developers.meta.com/horizon/essentials/render-scale"},
-    {"Meta Quest 3S", 1832, 1920, 1680, 1760, "developers.meta.com/horizon/essentials/render-scale"},
-    {"Meta Quest Pro", 1800, 1920, 1440, 1540, "developers.meta.com/horizon/essentials/render-scale"},
-    {"Pico 4", 2160, 2160, 0, 0, "picoxr.com/products/pico4/specs"},
-    {"Pico 4 Ultra", 2160, 2160, 1920, 1920, "picoxr.com/products/pico4-ultra"},
-    {"Valve Index", 1440, 1600, 2016, 2240, "valvesoftware.com/index/headset (SteamVR 100%)"},
-    {"HTC Vive Pro 2", 2448, 2448, 0, 0, "roadtovr.com/htc-vive-pro-2-review"},
-    {"HP Reverb G2", 2160, 2160, 0, 0, "roadtovr.com/hp-reverb-g2-review"},
-    {"Bigscreen Beyond / Beyond 2", 2560, 2560, 0, 0, "uploadvr.com/bigscreen-beyond-2-and-beyond-2e-announced"},
-    {"PlayStation VR2 (PC adapter)", 2000, 2040, 3400, 3468, "playstation.com/ps-vr2/ps-vr2-tech-specs"},
-    {"Varjo Aero", 2880, 2720, 0, 0, "roadtovr.com/varjo-aero-review"},
+    {"Meta Quest 2", 1832, 1920, 1440, 1540, "developers.meta.com/horizon/essentials/render-scale", {50, 67, 75, 85, 100}},
+    {"Meta Quest 3", 2064, 2208, 1680, 1760, "developers.meta.com/horizon/essentials/render-scale", {50, 67, 75, 85, 100}},
+    {"Meta Quest 3S", 1832, 1920, 1680, 1760, "developers.meta.com/horizon/essentials/render-scale", {50, 67, 75, 85, 100}},
+    {"Meta Quest Pro", 1800, 1920, 1440, 1540, "developers.meta.com/horizon/essentials/render-scale", {50, 67, 75, 85, 100}},
+    {"Pico 4", 2160, 2160, 0, 0, "picoxr.com/products/pico4/specs", {50, 67, 75, 85, 100}},
+    {"Pico 4 Ultra", 2160, 2160, 1920, 1920, "picoxr.com/products/pico4-ultra", {50, 67, 75, 85, 100}},
+    {"Valve Index", 1440, 1600, 2016, 2240, "valvesoftware.com/index/headset (SteamVR 100%)", {67, 85, 100, 125, 140}},
+    {"HTC Vive Pro 2", 2448, 2448, 0, 0, "roadtovr.com/htc-vive-pro-2-review", {50, 67, 75, 85, 100}},
+    {"HP Reverb G2", 2160, 2160, 0, 0, "roadtovr.com/hp-reverb-g2-review", {50, 67, 75, 85, 100}},
+    {"Bigscreen Beyond / Beyond 2", 2560, 2560, 0, 0, "uploadvr.com/bigscreen-beyond-2-and-beyond-2e-announced", {50, 60, 67, 75, 85, 100}},
+    {"PlayStation VR2 (PC adapter)", 2000, 2040, 3400, 3468, "playstation.com/ps-vr2/ps-vr2-tech-specs", {50, 67, 75, 85, 100}},
+    {"Varjo Aero", 2880, 2720, 0, 0, "roadtovr.com/varjo-aero-review", {40, 50, 67, 75, 85, 100}},
 };
 inline constexpr int kHeadsetCount = static_cast<int>(sizeof(kHeadsets) / sizeof(kHeadsets[0]));
 
