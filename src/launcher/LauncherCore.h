@@ -74,6 +74,11 @@ struct Setting {
     bool calibrated = false;
     // A Choice setting's choices, the first one with no file.
     const std::vector<Choice>* choices = nullptr;
+    // The mod's own switch, set by the launcher for one run only (core/RunOverride.h): the
+    // launcher never writes or removes its file; in developer mode its box goes into
+    // launcher_run.txt when the game starts, and without developer mode nothing is sent
+    // (2026-12-09, the owner: "the launcher should just change the mod settings for that run").
+    bool runOnly = false;
 };
 
 // --- Comfort (docs/COMFORT.md, src/xr/Comfort.h) ------------------------------------------
@@ -473,7 +478,7 @@ inline const std::vector<Setting>& Settings() {
         // Owner, 2026-12-03: six melee enemies may swing at once (the game's cap is 1), and the
         // third number (archers with melee) stays off: an arrow wave holds every melee enemy back.
         {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (up to 6 swinging together, melee budget 8, up to 6 archers)", 0, {}, {}, {}, Rule::None, false, true, "8 8 0 1 8 3 6 4\n"},
-        {Tab::Combat, L"more_enemies.txt", Kind::On, L"More enemies in the open world", 0, {}, {}, {}, Rule::None, false, true, "16 8 4\n"},
+        {Tab::Combat, L"more_enemies.txt", Kind::On, L"More enemies in the open world, groups tripled (this run only; the mod's file keeps its own)", 0, {}, {}, {}, Rule::None, false, true, nullptr, false, nullptr, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet
         // (docs/INTRO-HORDE.md). The owner's call for the intro's beach (2026-12-04): more
         // enemies, no extra allies, the allies there dying, the player outnumbered.
@@ -757,19 +762,23 @@ inline std::vector<size_t> NewDefaults(const std::vector<Setting>& all, const st
     std::vector<size_t> out;
     for (size_t i = 0; i < all.size(); ++i) {
         const Setting& s = all[i];
-        if (s.tab == Tab::Debug || IsKnown(value, s.file)) continue;
+        if (s.tab == Tab::Debug || s.runOnly || IsKnown(value, s.file)) continue;
         if (FileWanted(s, Default(s))) out.push_back(i);
     }
     return out;
 }
 
 
-// What saving writes when the file is wanted: FileText, except that a switch whose numbers
-// auto calibration writes keeps the numbers already in its file.
+// What saving writes when the file is wanted: FileText, except that an On switch already there
+// keeps what is in it. The file is the mod's: the launcher only makes it (with its tested
+// text) when it is missing, and takes it away when the box is cleared. Before 2026-12-09 every
+// launch wrote the tested text over the file's own: more_enemies.txt's "48 24 12 size 3
+// garrison 3" became "16 8 4" at each start (bout 243: no extra enemies). A switch whose numbers
+// auto calibration writes gets its tested number when its file is empty.
 inline std::string SaveText(const Setting& s, const Value& v, bool exists, const std::string& current) {
-    if (s.calibrated && s.kind == Kind::On && exists &&
-        current.find_first_not_of(" \t\r\n") != std::string::npos) {
-        return current;
+    if (s.kind == Kind::On && exists) {
+        const bool blank = current.find_first_not_of(" \t\r\n") == std::string::npos;
+        if (!(s.calibrated && blank)) return current;
     }
     return FileText(s, v);
 }

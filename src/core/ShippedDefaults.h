@@ -1,0 +1,211 @@
+#pragma once
+
+// The mod's own defaults (2026-12-09, the owner: "the launcher doesn't overwrite the mod";
+// "that's how it should ship, with everything toggled on"). Each switch below is written into
+// the game folder by the mod itself, once, when the mod first meets the folder or the switch:
+// a file that is already there is never touched, and a file the player removes stays removed
+// (the names already offered are kept in kKnownFile). The texts are the owner's own folder of
+// 2026-12-09 (bout 243), with more_enemies.txt at his "triple everything".
+//
+// Not shipped, and why:
+// - logging only (probes and diagnostics, as the owner keeps them in his folder): block_records,
+//   combat_records, death_probe, enemy_census, eye_tag, gadget_probe, headwear_probe, hud_trace,
+//   melee_tags, miss_mark, occupation_dump, recording, sound_probe, sync_marks, systemic_dump,
+//   rein_rope_probe, pose_latency, controller_overlay and window_sparks (recordings), and the
+//   switches whose text is a probe and nothing else: hand_interact (probe), parry_kick (probe),
+//   title_scene (probe), legends_world (probe), chi_homura (test);
+// - the player's own: reach (the body's calibration), turn_mode (comfort), launcher_dev;
+// - commands and records: pad_cmd, enemy_scan_*, scan_*, tsushimavr_progress, tsushimavr_state;
+// - jin_buffs (empty: no buff asked) and training_mode (not read by the mod).
+// No game or Windows code here, so it can be tested on its own (launcher_selftest).
+
+#include <cstddef>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+namespace tsv::shipped {
+
+struct Default {
+    const wchar_t* file;
+    const char* text;
+};
+
+// In the game folder: the switches already offered, one name a line.
+inline constexpr const wchar_t* kKnownFile = L"tsushimavr_shipped.txt";
+// The launcher's own file: its `known=` line lists the settings it has offered (LauncherCore.h).
+inline constexpr const wchar_t* kLauncherFile = L"tsushimavr_launcher.ini";
+
+inline const std::vector<Default>& All() {
+    static const std::vector<Default> all = {
+        // Sword, hands and body
+        {L"anchors.txt", ""},
+        {L"blade_wipe.txt", ""},
+        {L"physical_sword.txt", ""},
+        {L"tanto.txt", ""},
+        {L"tanto_impale.txt", ""},
+        {L"dual_wield.txt", "left_roll -90\nflip_spin 3.3\n"},
+        {L"grab_system.txt", ""},
+        {L"hand_touch.txt", ""},
+        {L"self_touch.txt", ""},
+        {L"open_hand.txt", ""},
+        {L"fingers.txt", ""},
+        {L"torso_gadgets.txt", ""},
+        {L"quiver_mesh.txt", ""},
+        {L"prayer_pose.txt", "apart 0 tilt 0\n"},
+        {L"hand_to_hand.txt", "damage 0.65\nwear 0.2\n"},
+        {L"hand_signs.txt",
+         "probe\nstep 90\ntolerance 22\nspell gh_x as ghost_host R+90\nspell gh_xn as ghost_host R-90\n"
+         "spell gh_y as ghost_host Ry+90\nspell gh_yn as ghost_host Ry-90\nspell gh_z as ghost_host Rz+90\n"
+         "spell gh_zn as ghost_host Rz-90\n"},
+        {L"ghost_host.txt", "visible\n"},
+        // Combat
+        {L"real_hits.txt", ""},
+        {L"physical_blocks.txt", ""},
+        {L"game_parry.txt", ""},
+        {L"damage_by_hit.txt", ""},
+        {L"finishers.txt", ""},
+        {L"combat_pace.txt", ""},
+        {L"animal_hits.txt", ""},
+        {L"prop_hits.txt", ""},
+        {L"arrow_deflect.txt", ""},
+        {L"sparks.txt", ""},
+        {L"recoil.txt", ""},
+        {L"fake_attack.txt", ""},
+        {L"fake_guard.txt", ""},
+        {L"fake_events.txt", ""},
+        {L"enemy_dodge.txt", "1 1200 0\n"},
+        {L"enemy_weapons.txt", "take\n"},
+        {L"dismember.txt", "row 218BEF2E38174589 head\npower 0.8\n"},
+        {L"ragdoll.txt", "probe live\n"},
+        {L"mushin.txt", ""},
+        {L"vr_bow.txt", ""},
+        {L"more_attackers.txt", "8 8 0 1 8 3 6 4\n"},
+        // Spawns: the mod's own numbers (MoreEnemies.h, the same with an empty file).
+        {L"more_enemies.txt", "48 24 12 size 3 garrison 3\n"},
+        {L"intro_horde.txt", "10 14 1 72 3 2 8 20 100 1\n"},
+        {L"legends_enemies.txt",
+         "chance 1\nlooks_all\nlooks_probe\nlooks mongols_heavy_oni_mask\nlooks mongols_melee_oni_mask_01\n"
+         "looks mongols_ranged_oni_mask_01\nlooks mongols_melee_oni_mask_02\nspawn brute_oni\nspawn oni_berserker\n"},
+        // A fortress's garrison logged, and the liberated fortress retaken (on: being built).
+        {L"fortress.txt", "probe reoccupy\n"},
+        // Movement and riding
+        {L"room_scale.txt", ""},
+        {L"reins.txt", ""},
+        {L"horse_sword.txt", ""},
+        {L"dismount_draw.txt", ""},
+        // Picture, world and menus
+        {L"camera_boom.txt", "300\n"},
+        {L"camera_eye.txt", "70\n"},
+        {L"camera_up.txt", "60\n"},
+        {L"stereo_ipd.txt", "0.01\n"},
+        {L"stereo_toe.txt", "0.05\n"},
+        {L"stereo_on.txt", ""},
+        {L"game_depth.txt", ""},
+        {L"steady_render.txt", "1 2\n"},
+        {L"upscale.txt", "sharpen 0.6\n"},
+        {L"foliage.txt", "flowers 6\nfar 1.5\nbattle 4\nstill 20\n"},
+        {L"sunshine.txt", "hour 12\nweather clear\nprobe\n"},
+        {L"sound_block.txt", ""},
+        {L"main_menu.txt", "\n"},
+        {L"auto_continue.txt", ""},
+        {L"seamless_boot.txt", "arrival probe\n"},
+    };
+    return all;
+}
+
+inline std::string Narrow(const wchar_t* text) {
+    std::string out;
+    for (const wchar_t* c = text; c && *c; ++c) out += static_cast<char>(*c < 128 ? *c : '?');
+    return out;
+}
+
+// Whether `name` is a line of `known` (kKnownFile's text) or in a `known=` line's list
+// (the launcher's file).
+inline bool Listed(const std::string& known, const std::string& name) {
+    size_t start = 0;
+    while (start < known.size()) {
+        size_t end = known.find_first_of(",\r\n", start);
+        if (end == std::string::npos) end = known.size();
+        std::string item = known.substr(start, end - start);
+        if (item.rfind("known=", 0) == 0) item.erase(0, 6);
+        while (!item.empty() && (item.back() == ' ' || item.back() == '\t')) item.pop_back();
+        if (item == name) return true;
+        start = end + 1;
+    }
+    return false;
+}
+
+// The launcher's `known=` line alone (the rest of its file is not names).
+inline std::string LauncherKnown(const std::string& ini) {
+    size_t start = 0;
+    while (start < ini.size()) {
+        size_t end = ini.find('\n', start);
+        if (end == std::string::npos) end = ini.size();
+        const std::string line = ini.substr(start, end - start);
+        if (line.rfind("known=", 0) == 0) return line;
+        start = end + 1;
+    }
+    return {};
+}
+
+// The shipped switches to write now: not offered before (by the mod, or by the launcher in a
+// folder the mod has not met yet: what a player turned off there stays off) and missing.
+// `exists(i)` says whether All()[i]'s file is there.
+template <typename Exists>
+std::vector<size_t> ToWrite(const std::string& known, const std::string& launcherKnown, Exists exists) {
+    std::vector<size_t> out;
+    const auto& all = All();
+    for (size_t i = 0; i < all.size(); ++i) {
+        const std::string name = Narrow(all[i].file);
+        if (Listed(known, name) || Listed(launcherKnown, name) || exists(i)) continue;
+        out.push_back(i);
+    }
+    return out;
+}
+
+// kKnownFile's text: every shipped name, and those it listed before.
+inline std::string KnownText(const std::string& before) {
+    std::string text = before;
+    if (!text.empty() && text.back() != '\n') text += '\n';
+    for (const Default& d : All()) {
+        const std::string name = Narrow(d.file);
+        if (!Listed(before, name)) text += name + "\n";
+    }
+    return text;
+}
+
+inline std::string ReadAll(const std::wstring& path, bool* exists = nullptr) {
+    std::ifstream file(path, std::ios::binary);
+    if (exists) *exists = static_cast<bool>(file);
+    return file ? std::string(std::istreambuf_iterator<char>(file), {}) : std::string();
+}
+
+// The mod's start: writes what ToWrite says into `dir` (ending in a slash) and records the
+// names. Returns the names written (for the log); `failed` the ones that could not be.
+inline std::vector<std::string> Apply(const std::wstring& dir, std::vector<std::string>* failed) {
+    const std::string known = ReadAll(dir + kKnownFile);
+    const std::string launcher = LauncherKnown(ReadAll(dir + kLauncherFile));
+    const auto& all = All();
+    const std::vector<size_t> fresh = ToWrite(known, launcher, [&](size_t i) {
+        bool there = false;
+        ReadAll(dir + all[i].file, &there);
+        return there;
+    });
+    std::vector<std::string> written;
+    for (size_t i : fresh) {
+        std::ofstream out(dir + all[i].file, std::ios::binary);
+        out << all[i].text;
+        if (out) written.push_back(Narrow(all[i].file));
+        else if (failed) failed->push_back(Narrow(all[i].file));
+    }
+    const std::string next = KnownText(known);
+    if (next != known) {
+        std::ofstream out(dir + kKnownFile, std::ios::binary);
+        out << next;
+    }
+    return written;
+}
+
+}  // namespace tsv::shipped

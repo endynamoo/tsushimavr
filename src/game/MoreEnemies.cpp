@@ -320,6 +320,7 @@ struct Group {
     int failures = 0;       // ours that never appeared
     int nextDonor = 0;
     float slotCm = -1.0f;   // to the nearest live systemic slot when first seen (-1 none)
+    uint64_t lastWhyMs = 0; // the last time a refusal for this group was logged
 };
 struct Ours {
     uintptr_t member = 0;
@@ -936,6 +937,10 @@ float g_slotAt[kMostSlotsRead][3] = {};
 int g_slotCount = 0;
 uint64_t g_groupsAdded = 0, g_groupsFailed = 0, g_groupsRefused = 0;
 uint64_t g_fpsWaits = 0, g_viewWaits = 0, g_capWaits = 0;
+// Why a member was not made (2026-12-09, bout 243: the extras' every decision is logged).
+uint64_t g_noEntry = 0, g_noSlot = 0, g_mayNo = 0, g_makeNo = 0, g_failStops = 0, g_noManager = 0;
+uint64_t g_nearWaits = 0;
+constexpr uint64_t kWhyLogMs = 10000;  // one refusal line a group at most this often
 
 // The live slots' places, and whether the pools' live counts rose (a group was spawned).
 void ReadSystemic(uint64_t now) {
@@ -1099,6 +1104,7 @@ void GroupTick(const float eye[3], float yaw, bool playing) {
         if (hostile == 0) {
             continue;  // none of the game's own hostile members near now (a known group stays)
         }
+        g_rosterList.Touch(r, now);
         if (!g) {
             for (Group& spare : g_bigGroups) {
                 if (!spare.roster) {
@@ -1137,39 +1143,90 @@ void GroupTick(const float eye[3], float yaw, bool playing) {
         if (g->kind == groups::Kind::Systemic) ++systemic;
         const float mult = groups::Mult(g->kind, size, garrison);
         const int wanted = groups::Wanted(g->base, mult);
-        if (wanted <= g->added || g->failures >= groups::kMostFailures || !manager) continue;
+        // Each refusal is logged, at most once in kWhyLogMs a group.
+        const auto why = [&](const char* reason) {
+            if (now - g->lastWhyMs < kWhyLogMs) return;
+            g->lastWhyMs = now;
+            Log("groups: %s group, roster %p: %d of %d added to the game's %d (x%.2f), none now: %s",
+                groups::KindName(g->kind), reinterpret_cast<void*>(roster), g->added, wanted,
+                g->base, static_cast<double>(mult), reason);
+        };
+        if (wanted <= g->added) continue;
+        if (g->failures >= groups::kMostFailures) {
+            ++g_failStops;
+            why("stopped: its members did not appear twice");
+            continue;
+        }
+        if (!manager) {
+            ++g_noManager;
+            why("no spawn manager");
+            continue;
+        }
         ++wanting;
-        if (!due || batchLeft <= 0) continue;
+        if (!due) {
+            if (!room) why("the frame rate is under the guard (more_enemies.txt fps)");
+            continue;
+        }
+        if (batchLeft <= 0) continue;
+        // In view, or nearer than horde::kNearestCm (the place first seen; the game spawns the
+        // copies at the entry's own spawn): waits kWaitInViewMs, too near twice that. Before
+        // 2026-12-09 a group first seen within 12 m of the eye never got any.
         const float score = horde::SpotScore(g->at, eye, yaw);
-        if (!horde::SpotOk(score, now - g->firstMs)) {
-            ++g_viewWaits;
+        const uint64_t waited = now - g->firstMs;
+        if (!horde::SpotOk(score, waited) && !(score <= -1000.0f && waited >= 2 * horde::kWaitInViewMs)) {
+            if (score <= -1000.0f) {
+                ++g_nearWaits;
+                why("its place is too near Jin's eyes; waiting");
+            } else {
+                ++g_viewWaits;
+                why("its place is in view; waiting");
+            }
             continue;
         }
         const int k = groups::Batch(wanted, g->added, ours, cap, batchLeft);
         if (k <= 0) {
             ++g_capWaits;
+            why("ours are at the cap (more_enemies.txt cap)");
             continue;
         }
         int made = 0;
+        const char* refused = nullptr;
         for (int j = 0; j < k && donors > 0; ++j) {
             const uintptr_t from = donor[g->nextDonor++ % donors];
             const uintptr_t entry = EntryOf(roster, from);
             const uint64_t kind = Get<uint64_t>(entry, 0);
             Ours* slot = FreeOurs();
-            if (!entry || !kind || !slot || !CallMaySpawn(manager, kind)) {
+            if (!entry || !kind) {
+                ++g_noEntry;
                 ++g_groupsRefused;
+                refused = "the member's roster entry was not found";
+                continue;
+            }
+            if (!slot) {
+                ++g_noSlot;
+                ++g_groupsRefused;
+                refused = "no room in the mod's list of its members";
+                continue;
+            }
+            if (!CallMaySpawn(manager, kind)) {
+                ++g_mayNo;
+                ++g_groupsRefused;
+                refused = "the game's spawn manager refused the kind (MaySpawn)";
                 continue;
             }
             const int32_t index = Get<int32_t>(roster + horde::kMemberCount, -1);
             const uintptr_t member =
                 index >= 0 && index < 4096 ? CallMake(manager, roster, entry, index) : 0;
             if (!member) {
+                ++g_makeNo;
                 ++g_groupsRefused;
+                refused = "the game made no member (MakeMember)";
                 continue;
             }
             *slot = Ours{member, roster, now, false};
             ++made;
         }
+        if (made < k && refused) why(refused);
         if (made > 0) {
             g->added += made;
             ours += made;
@@ -1188,19 +1245,24 @@ void GroupTick(const float eye[3], float yaw, bool playing) {
     } else if (wanting > 0 && !room) {
         ++g_fpsWaits;
     }
-    if ((wanting > 0 || madeNow > 0) && now - g_groupLastSummary >= kGroupSummaryMs) {
+    // Every 10 s while on, even with no group (bout 243 had no "groups:" line at all, so
+    // nothing said whether a group was seen).
+    if (now - g_groupLastSummary >= kGroupSummaryMs) {
         g_groupLastSummary = now;
-        Log("groups: %d groups near Jin (%d systemic), %d wanting more; %llu added in all, %llu "
-            "never appeared, %llu refused (MaySpawn or MakeMember); ours %d alive, %d waiting "
-            "(cap %d); waits: %llu frame rate (under %.0f fps), %llu in view, %llu at the cap; "
-            "%.0f fps; %d foes within %.0f m; %d live systemic slots",
-            nearCount, systemic, wanting, static_cast<unsigned long long>(g_groupsAdded),
-            static_cast<unsigned long long>(g_groupsFailed),
-            static_cast<unsigned long long>(g_groupsRefused), alive, ours - alive, cap,
-            static_cast<unsigned long long>(g_fpsWaits), static_cast<double>(fps),
-            static_cast<unsigned long long>(g_viewWaits),
-            static_cast<unsigned long long>(g_capWaits), g_rate.Fps(), nf,
-            static_cast<double>(groups::kNearCm) / 100.0, g_slotCount);
+        unsigned long long u[] = {g_groupsAdded, g_groupsFailed, g_groupsRefused, g_noEntry, g_noSlot,
+                                  g_mayNo,       g_makeNo,       g_failStops,     g_noManager,
+                                  g_fpsWaits,    g_viewWaits,    g_nearWaits,     g_capWaits};
+        Log("groups: x%.2f systemic, x%.2f garrison; %d groups near Jin (%d systemic), %d wanting "
+            "more; %llu added in all, %llu never appeared, %llu refused (%llu no entry, %llu no "
+            "room, %llu MaySpawn, %llu MakeMember), %llu stops after failures, %llu with no "
+            "manager; ours %d alive, %d waiting (cap %d); waits: %llu frame rate (under %.0f "
+            "fps), %llu in view, %llu too near, %llu at the cap; %.0f fps; %d foes within %.0f "
+            "m; %d rosters tracked (%llu evicted); %d live systemic slots",
+            static_cast<double>(size), static_cast<double>(garrison), nearCount, systemic, wanting,
+            u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], alive, ours - alive, cap, u[9],
+            static_cast<double>(fps), u[10], u[11], u[12], g_rate.Fps(), nf,
+            static_cast<double>(groups::kNearCm) / 100.0, g_rosterList.count(),
+            static_cast<unsigned long long>(g_rostersEvicted), g_slotCount);
     }
 }
 
@@ -1919,7 +1981,9 @@ void Set(bool on, const Settings& settings) {
         often, static_cast<double>(kLeastWait) / kTicksPerSecond,
         g_cooldownHook ? "" : " (NOT ready)", many, g_suppressHook ? "" : " (NOT ready)",
         groups, kMostLive, g_poolHook ? "" : " (NOT ready)");
-    if (size > 1.0f || garrison > 1.0f) {
+    if (!(size > 1.0f || garrison > 1.0f)) {
+        Log("enemies: bigger groups off (size and garrison 1: the game's own members)");
+    } else {
         Log("enemies: bigger groups: systemic groups and ambushes x%.2f, camps, garrisons and "
             "story rosters x%.2f (members copied from each group's own, at most %d a group); at "
             "most %d added alive at once, none while under %.0f fps%s",

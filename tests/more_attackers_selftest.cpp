@@ -364,9 +364,17 @@ int main() {
         namespace en = tsv::enemies;
         const en::Settings none = en::Parse("");
         Check("enemies: defaults", none.often == en::kDefaultOften && none.many == en::kDefaultMany);
-        Check("enemies: defaults are twice the first build's (4 2)",
-              en::kDefaultOften == 8.0f && en::kDefaultMany == 4.0f &&
-                  en::kDefaultGroups == 2.0f && none.groups == en::kDefaultGroups);
+        Check("enemies: the mod's defaults are the owner's triple (48 24 12 size 3 garrison 3)",
+              en::kDefaultOften == 48.0f && en::kDefaultMany == 24.0f &&
+                  en::kDefaultGroups == 12.0f && none.groups == en::kDefaultGroups &&
+                  none.size == 3.0f && none.garrison == 3.0f);
+        Check("enemies: an empty file is the same as the owner's own",
+              [&] {
+                  const en::Settings own = en::Parse("48 24 12 size 3 garrison 3\n");
+                  return own.often == none.often && own.many == none.many &&
+                         own.groups == none.groups && own.size == none.size &&
+                         own.garrison == none.garrison;
+              }());
         const en::Settings two = en::Parse("8 3");
         Check("enemies: two numbers", two.often == 8.0f && two.many == 3.0f &&
                                           two.groups == en::kDefaultGroups);
@@ -424,9 +432,12 @@ int main() {
         Check("triple: size and garrison 3", triple.size == 3.0f && triple.garrison == 3.0f);
         Check("triple: cap and fps their defaults",
               triple.cap == en::kDefaultGroupCap && triple.fps == en::kDefaultGroupFps);
-        Check("groups: off by default (the game's own)", none.size == 1.0f && none.garrison == 1.0f);
-        Check("groups: the old file stays as it was",
-              en::Parse("16 8 4").size == 1.0f && en::Parse("16 8 4").groups == 4.0f);
+        Check("groups: tripled by default", none.size == 3.0f && none.garrison == 3.0f);
+        Check("groups: the old 16 8 4 keeps its numbers, groups tripled",
+              en::Parse("16 8 4").size == 3.0f && en::Parse("16 8 4").groups == 4.0f);
+        Check("groups: size 1 is the game's own", en::Parse("size 1 garrison 1").size == 1.0f &&
+                                                     en::Parse("size 1 garrison 1").garrison == 1.0f);
+        Check("groups: the frame rate guard is 50", en::kDefaultGroupFps == 50.0f);
         const en::Settings words = en::Parse("size 2.5\r\ngarrison=2\ncap 30\nfps: 72\n");
         Check("groups: words alone leave the numbers alone",
               words.often == en::kDefaultOften && words.many == en::kDefaultMany &&
@@ -442,13 +453,13 @@ int main() {
               en::Parse("cap 0").cap == 1 && en::Parse("cap 1000").cap == en::kMostGroupCap);
         Check("groups: fps held to 0..144, 0 is no guard",
               en::Parse("fps -5").fps == 0.0f && en::Parse("fps 500").fps == en::kMostGroupFps);
-        Check("groups: not a number is the default", en::Parse("size nan").size == 1.0f &&
+        Check("groups: not a number is the default", en::Parse("size nan").size == en::kDefaultSize &&
                                                          en::Parse("cap inf").cap == en::kDefaultGroupCap);
         Check("groups: a word with no number is nothing",
-              en::Parse("size garrison 3").size == 1.0f && en::Parse("size garrison 3").garrison == 3.0f);
+              en::Parse("size garrison 3").size == en::kDefaultSize && en::Parse("size garrison 3").garrison == 3.0f);
         Check("groups: unknown words are passed over", en::Parse("hello 16 world 8").many == 8.0f);
-        Check("groups: a note to the line's end", en::Parse("# size 3\n16").size == 1.0f &&
-                                                      en::Parse("# size 3\n16").often == 16.0f);
+        Check("groups: a note to the line's end", en::Parse("# size 1.5\n16").size == en::kDefaultSize &&
+                                                      en::Parse("# size 1.5\n16").often == 16.0f);
         Check("groups: inf is still a number (the default)", en::Parse("8 inf").many == en::kDefaultMany);
 
         namespace gr = en::groups;
@@ -477,7 +488,7 @@ int main() {
         Check("fps: not known yet, no room", !rate.Room(en::kDefaultGroupFps));
         Check("fps: 0 is no guard", rate.Room(0.0f));
         for (int i = 0; i < 40; ++i) rate.Add(1000.0 / 90.0);
-        Check("fps: 90 fps has room over 60", rate.Room(en::kDefaultGroupFps), rate.Fps());
+        Check("fps: 90 fps has room over 50", rate.Room(en::kDefaultGroupFps), rate.Fps());
         for (int i = 0; i < 200; ++i) rate.Add(1000.0 / 40.0);
         Check("fps: 40 fps has none", !rate.Room(en::kDefaultGroupFps), rate.Fps());
         Check("fps: so no batch is due", !gr::Due(rate.Room(en::kDefaultGroupFps), 100000, 0));

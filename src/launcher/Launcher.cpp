@@ -39,6 +39,8 @@ using std::min;
 
 #include "core/ModSwitches.h"
 #include "core/LaunchProgress.h"
+#include "core/RunOverride.h"
+#include "core/ShippedDefaults.h"
 #include "launcher/Installer.h"
 #include "launcher/ControlArt.h"
 #include "launcher/ControlClips.h"
@@ -64,6 +66,8 @@ namespace controls = tsv::controls;
 namespace modswitch = tsv::modswitch;
 namespace progress = tsv::progress;
 namespace sysinfo = tsv::sysinfo;
+namespace runoverride = tsv::runoverride;
+namespace shipped = tsv::shipped;
 namespace preflight = tsv::preflight;
 namespace installer = tsv::installer;
 
@@ -2717,6 +2721,10 @@ void Open(const std::wstring& what) {
     ShellExecuteW(g_window, L"open", what.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+// The run-only switches' boxes (Setting::runOnly), from the last Save: what Play sends in
+// launcher_run.txt in developer mode.
+std::vector<runoverride::Line> g_runLines;
+
 // Writes everything. False if something could not be.
 bool Save(bool quiet) {
     if (g_state.game.empty()) {
@@ -2736,7 +2744,14 @@ bool Save(bool quiet) {
 
     std::wstring failed;
     const auto& all = Settings();
+    g_runLines.clear();
     for (size_t i = 0; i < all.size(); ++i) {
+        if (all[i].runOnly) {  // the mod's file: never written here (core/RunOverride.h)
+            std::string name;
+            for (const wchar_t* c = all[i].file; *c; ++c) name += static_cast<char>(*c);
+            g_runLines.push_back({name, values[i].on ? runoverride::Say::On : runoverride::Say::Off});
+            continue;
+        }
         const std::wstring path = g_state.game + all[i].file;
         const bool ok = FileWanted(all[i], values[i])
                             ? WriteText(path, SaveText(all[i], values[i], Exists(path), ReadText(path)))
@@ -2849,6 +2864,13 @@ void Play(bool forceSafe = false) {
         safe = answer == IDYES;
     }
     if (!Save(true)) return;
+    // Developer mode: the run-only switches for this run (the mod reads and removes the file).
+    // Otherwise nothing is sent: the mod's own files.
+    {
+        const std::wstring run = g_state.game + runoverride::kRunFile;
+        if (g_dev) WriteText(run, runoverride::Text(g_runLines));
+        else Remove(run);
+    }
     if (safe && !BeginSafeMode(g_state.game)) {
         Message(L"Safe mode could not be written in the game folder; the game starts as set.", MB_ICONWARNING);
     }
@@ -2969,10 +2991,14 @@ installer::Request MakeRequest(const std::wstring& game, const installer::Releas
     req.asset = release.zip.name;
     req.stamp = Stamp();
     for (const wchar_t* dev : DevSwitches()) {
-        if (std::wcscmp(dev, L"launcher_dev.txt") != 0) req.oldFiles.push_back(dev);
+        // The mod's shipped switches stay (core/ShippedDefaults.h: on by default, 2026-12-09).
+        bool kept = false;
+        for (const shipped::Default& d : shipped::All()) kept = kept || std::wcscmp(d.file, dev) == 0;
+        if (std::wcscmp(dev, L"launcher_dev.txt") != 0 && !kept) req.oldFiles.push_back(dev);
     }
     for (const Setting& s : Settings()) req.keep.push_back(s.file);
-    for (const wchar_t* own : {modswitch::kFlatFile, modswitch::kRuntimeFile, kStateFile, L"launcher_dev.txt"}) {
+    for (const wchar_t* own : {modswitch::kFlatFile, modswitch::kRuntimeFile, kStateFile, L"launcher_dev.txt",
+                               shipped::kKnownFile}) {
         req.keep.push_back(own);
     }
     req.keep.push_back(progress::kSafeModeFile);

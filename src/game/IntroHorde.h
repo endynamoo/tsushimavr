@@ -373,15 +373,17 @@ public:
         if (count_ == kSize) {
             int oldest = 0;
             for (int i = 1; i < count_; ++i) {
-                if (seen_[i] < seen_[oldest]) oldest = i;
+                if (Last(i) < Last(oldest)) oldest = i;
             }
             evicted = at_[oldest];
             at_[oldest] = roster;
             seen_[oldest] = tick;
+            used_[oldest] = tick;
             return evicted;
         }
         at_[count_] = roster;
         seen_[count_] = tick;
+        used_[count_] = tick;
         ++count_;
         return evicted;
     }
@@ -393,8 +395,10 @@ public:
                 --count_;
                 at_[i] = at_[count_];
                 seen_[i] = seen_[count_];
+                used_[i] = used_[count_];
                 at_[count_] = 0;
                 seen_[count_] = 0;
+                used_[count_] = 0;
                 return true;
             }
         }
@@ -405,10 +409,18 @@ public:
     uintptr_t at(int i) const { return i >= 0 && i < count_ ? at_[i] : 0; }
     // When it was added (its start), as given to Add.
     uint64_t seen(int i) const { return i >= 0 && i < count_ ? seen_[i] : 0; }
+    // A roster with people near Jin now (more_enemies.txt's bigger groups, 2026-12-09): it is
+    // kept over those not used since. The pools' spawns started a roster every few frames, and
+    // a camp's roster, started long ago, was the first to go.
+    void Touch(int i, uint64_t tick) {
+        if (i >= 0 && i < count_ && tick > used_[i]) used_[i] = tick;
+    }
 
 private:
+    uint64_t Last(int i) const { return used_[i] > seen_[i] ? used_[i] : seen_[i]; }
     uintptr_t at_[kSize] = {};
     uint64_t seen_[kSize] = {};
+    uint64_t used_[kSize] = {};
     int count_ = 0;
 };
 

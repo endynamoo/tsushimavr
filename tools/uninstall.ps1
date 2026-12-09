@@ -76,6 +76,9 @@ $names = @(
     'tsushimavr_progress.txt', 'tsushimavr_crash.dmp', 'safe_mode.txt', 'dred.txt', 'tsushimavr_write_test.tmp',
     # the mod's own state: the guide's first opening was turned off (guide_seen=1)
     'tsushimavr_state.txt',
+    # the mod's shipped switches already offered (core/ShippedDefaults.h), and the launcher's
+    # developer mode's choices for one run (core/RunOverride.h)
+    'tsushimavr_shipped.txt', 'launcher_run.txt',
     # the mod's pipelines it leaves out (after a crash in the driver's shader compiler, or by hand)
     'no_highlight_pipeline.txt', 'no_sparks_pipeline.txt', 'no_panel_pipeline.txt',
     'no_gadget_meshes_pipeline.txt', 'no_hud_pipeline.txt', 'no_calibration_panel_pipeline.txt', 'no_vignette_pipeline.txt', 'no_skip_ring_pipeline.txt', 'no_title_grade_pipeline.txt',

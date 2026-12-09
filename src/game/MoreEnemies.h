@@ -38,9 +38,15 @@ inline constexpr uintptr_t kPoolMadeAt = 0x9F2086;
 // (camps, occupied places, roadblocks, story rosters), `cap <n>` (the most members the mod
 // added that live at once), `fps <n>` (no new member while the game makes fewer frames a
 // second). The owner's "triple everything" (2026-12-08): "48 24 12 size 3 garrison 3".
-inline constexpr float kDefaultOften = 8.0f;   // cooldowns are an eighth as long
-inline constexpr float kDefaultMany = 4.0f;    // four times the pawns before spawning stops
-inline constexpr float kDefaultGroups = 2.0f;  // each pool keeps twice the groups alive
+// The mod owns these (2026-12-09, the owner: the spawn system is the mod's, not the
+// launcher's): an empty more_enemies.txt, or one with no numbers, is the owner's "triple
+// everything". Before, the launcher wrote "16 8 4" into the file at every launch, over the
+// owner's own "48 24 12 size 3 garrison 3" (bout 243: no extra enemies, size was 1).
+inline constexpr float kDefaultOften = 48.0f;  // cooldowns are a 48th as long (half a second at least)
+inline constexpr float kDefaultMany = 24.0f;   // 24 times the pawns before spawning stops
+inline constexpr float kDefaultGroups = 12.0f; // each pool keeps 12 times the groups alive
+inline constexpr float kDefaultSize = 3.0f;      // systemic groups and ambushes tripled
+inline constexpr float kDefaultGarrison = 3.0f;  // camps, garrisons, story rosters tripled
 // Raised 2026-12-08 ("triple the zones"): the tested 16 8 4 may go to 48 24 12. Cooldowns
 // stop at half a second anyway (kLeastWait: 4..5 s pools are there from 8 on); the pool's
 // count only sizes the slots its constructor makes (0x50 bytes each), so 96 is 7.5 KB a pool.
@@ -54,15 +60,18 @@ inline constexpr int64_t kLeastWait = 720;    // half a second: no cooldown is m
 inline constexpr float kMostSize = 4.0f;
 inline constexpr int kDefaultGroupCap = 48;   // ours alive (and waiting to appear) at once
 inline constexpr int kMostGroupCap = 120;
-inline constexpr float kDefaultGroupFps = 60.0f;
+// No new member while the game makes fewer frames a second (its own clock's frames, not the
+// headset's). 50, not 60 (2026-12-09): the owner's game runs 77-160, but a 72 Hz headset with
+// the game held near it dips under 60 in fights, and every batch then waited.
+inline constexpr float kDefaultGroupFps = 50.0f;
 inline constexpr float kMostGroupFps = 144.0f;
 
 struct Settings {
     float often = kDefaultOften;
     float many = kDefaultMany;
     float groups = kDefaultGroups;
-    float size = 1.0f;       // systemic groups and ambushes
-    float garrison = 1.0f;   // camps, occupied places, roadblocks, story rosters
+    float size = kDefaultSize;          // systemic groups and ambushes
+    float garrison = kDefaultGarrison;  // camps, occupied places, roadblocks, story rosters
     int cap = kDefaultGroupCap;
     float fps = kDefaultGroupFps;
 };
@@ -126,8 +135,8 @@ inline Settings Parse(const char* text) {
                 continue;  // a word with no number: nothing
             }
             at = end;
-            if (size) s.size = Valid(value, 1.0f, kMostSize);
-            if (garrison) s.garrison = Valid(value, 1.0f, kMostSize);
+            if (size) s.size = Valid(value, kDefaultSize, kMostSize);
+            if (garrison) s.garrison = Valid(value, kDefaultGarrison, kMostSize);
             if (cap) {
                 s.cap = !std::isfinite(value) ? kDefaultGroupCap
                         : value < 1.0f       ? 1
