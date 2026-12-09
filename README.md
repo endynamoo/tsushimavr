@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.447** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.448** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -363,6 +363,10 @@ gadgets, and in menus.
 ## Clips
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
+
+![Under a blood-red sky, Jin raises his hands toward a burning sun over a red field and forest](assets/legends-never-die.gif)
+
+***Legends never die.*** *The sky turns red: a first look at the Legends tone coming to the open world, drawn through the game's own lighting and fog (2026-12-09, bout 245, native stereo).*
 
 ![In a sunny meadow, an Oni archer rolls and sidesteps away from the katana again and again, keeping his distance](assets/oni-archer-rolls.gif)
 
