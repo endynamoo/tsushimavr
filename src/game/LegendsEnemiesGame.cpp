@@ -22,6 +22,7 @@
 #include "game/LegendsLooks.h"
 #include "game/MoreEnemies.h"
 #include "game/PsysLookupGame.h"
+#include "game/SpawnSystem.h"
 
 namespace tsv::legends {
 namespace {
@@ -649,11 +650,24 @@ void LooksPerson(uintptr_t object, int32_t archetype) {
         static_cast<unsigned long long>(data), count, at ? line : "-");
 }
 
-// ApplyFlavors' start (any thread the game spawns on). `looks`: for a person who will be
-// swapped (an Oni swap for his archetype and his roll under `chance`; any person with
-// `looks_all`), the first `looks` id his prefab carries is added to the ids (or replaces them),
-// by pointing the call at the mod's own list. Nothing else is written; a prefab without the
-// look keeps the game's call as it is.
+// Whether `object` is the person of one of the mod's Oni members waiting to appear (the spawn
+// system publishes them for any thread; a member's person +0x70 is read in place).
+std::atomic<uint32_t> g_oniMadeSeen{0};
+bool OniMade(uintptr_t object) {
+    uintptr_t members[spawnsys::kMostOniWaiting];
+    const int n = spawnsys::OniWaitingMembers(members, spawnsys::kMostOniWaiting);
+    for (int i = 0; i < n; ++i) {
+        if (Get<uintptr_t>(members[i] + 0x70, 0) == object) return true;
+    }
+    return false;
+}
+
+// ApplyFlavors' start (any thread the game spawns on). `looks`: for one of the mod's Oni members
+// (oni.txt's groups, `spawn`: told by the spawn system's list, or by an Oni archetype), or a
+// person who will be swapped (an Oni swap for his archetype and his roll under `chance`; any
+// person with `looks_all` and his roll), the first `looks` id his prefab carries is added to the
+// ids (or replaces them), by pointing the call at the mod's own list. Nothing else is written; a
+// prefab without the look keeps the game's call as it is.
 void OnApplyFlavors(SafetyHookContext& ctx) {
     const bool looks = g_looksOn.load(std::memory_order_relaxed);
     const bool probe = g_probeOn.load(std::memory_order_relaxed);
@@ -685,8 +699,15 @@ void OnApplyFlavors(SafetyHookContext& ctx) {
     }
     if (!looks) return;
     const bool all = g_looksAll.load(std::memory_order_relaxed);
-    if (!all && TargetFor(archetype, g_lookOnly.load(std::memory_order_relaxed)) < 0) return;
-    if (!Chosen(object, g_salt, g_lookChance.load(std::memory_order_relaxed))) return;
+    const bool oni = spawnsys::OniArchetype(archetype) || OniMade(object);
+    if (oni && g_oniMadeSeen.fetch_add(1, std::memory_order_relaxed) < 8) {
+        Log("%s: looks: %llX (%s) is one of the mod's Oni at its spawn", kName,
+            static_cast<unsigned long long>(object), animal::Name(archetype));
+    }
+    if (!oni) {
+        if (!all && TargetFor(archetype, g_lookOnly.load(std::memory_order_relaxed)) < 0) return;
+        if (!Chosen(object, g_salt, g_lookChance.load(std::memory_order_relaxed))) return;
+    }
     // The `looks` lines for him (his archetype, or the Oni one he becomes), in the file's order.
     const int32_t target = TargetFor(archetype, -1);
     uint64_t wanted[kMostSpawnKinds] = {};
@@ -905,7 +926,8 @@ void Remove() {
 
 void SetSettings(bool exists, const std::string& text) {
     int bad = 0;
-    const Settings s = Parse(text.c_str(), exists, &bad);
+    bool old = false;
+    const Settings s = ParseShipped(text.c_str(), exists, &bad, &old);
     {
         std::lock_guard lock(g_settingsLock);
         if (g_settingsKnown && SameSettings(s, g_settings)) return;
@@ -931,6 +953,11 @@ void SetSettings(bool exists, const std::string& text) {
         Log("%s: legends_enemies.txt %s: off%s", kName, exists ? "says off" : "not there",
             g_swapped.load() ? " (the swapped enemies get their own archetype back)" : "");
         return;
+    }
+    if (old) {
+        Log("%s: legends_enemies.txt is the 2026-12-09 shipped text (every Mongol swapped): read as "
+            "today's (no swaps; the Oni looks for the mod's Oni members; oni.txt spawns the Oni)",
+            kName);
     }
     Log("%s: legends_enemies.txt there: ON, chance %.2f, only %s, hits %.2f (a swapped enemy "
         "takes %.2f times the hits of the plain one), probe %s, looks_probe %s%s%s",

@@ -456,6 +456,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Legends enemies in normal fights: the game's enemies swapped to their Oni archetypes
         // (off with no file; chance, only, probe; docs/LEGENDS-ENEMIES.md).
         L"legends_enemies.txt",
+        // Oni groups beside the game's Mongols, through the spawn system (off with no file; the
+        // mod ships it on: groups, size, every, near, far, kind; OniGroups.h).
+        L"oni.txt",
         L"mushin_sound.txt",  // the focus's game sounds: event, RTPC and state IDs (docs/GAME-SOUND.md)
         L"mushin_wind.txt",  // the focus's gust of the game's wind and the breath; on without it (MushinWind.h)
         L"mushin_layers.txt",  // what keeps real time in the focus: "<layer> slow|real" lines (MushinLayers.h)

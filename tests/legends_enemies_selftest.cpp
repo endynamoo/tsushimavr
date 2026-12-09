@@ -35,7 +35,7 @@ void TestFile() {
     Settings s = Parse("", false, &bad);
     Check("file: no file is off", !s.on && bad == 0);
     s = Parse("", true, &bad);
-    Check("file: an empty file is on, half swapped", s.on && Near(s.chance, 0.5f) &&
+    Check("file: an empty file is on, none swapped (2026-12-09)", s.on && Near(s.chance, 0.0f) &&
                                                          s.only == -1 && !s.probe && bad == 0);
     s = Parse("chance 1\nonly Brute\r\nprobe # the probes\n", true, &bad);
     Check("file: the words", s.on && Near(s.chance, 1.0f) && s.only == kBrute && s.probe &&
@@ -49,7 +49,7 @@ void TestFile() {
     s = Parse("chance -2\n", true, &bad);
     Check("file: chance at least 0", Near(s.chance, 0.0f) && bad == 0);
     s = Parse("chance x\nonly Samurai\nonly Nobody\nswap Brute\nchance 0.2 0.3\n", true, &bad);
-    Check("file: not understood", s.on && Near(s.chance, 0.5f) && s.only == -1 && bad == 5);
+    Check("file: not understood", s.on && Near(s.chance, 0.0f) && s.only == -1 && bad == 5);
     s = Parse("probe\noff\n", true, &bad);
     Check("file: off", !s.on && s.probe && bad == 0);
     s = Parse("hits 3\n", true, &bad);

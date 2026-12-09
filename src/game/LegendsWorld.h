@@ -4,7 +4,16 @@
 // owner, 2026-12-08: "can we make places red, with the same tone Legends has?"
 //
 // `red` (the prototype, docs/LEGENDS-WORLD.md section 4): a Legends-like red tone written into
-// the game's blended environment, eased in near Oni-held (occupied) camps. `probe` (read only):
+// the game's blended environment, eased in where the Oni are. 2026-12-09, the owner: "I like the
+// red effect. Instead of everywhere, place it when we run into Oni enemies, and at Mongol camps
+// that have Oni." So its weight comes from the nearest live Oni (the spawn system's Oni members
+// and any person of an Oni archetype near Jin) or the nearest occupied camp with an Oni in it
+// (RedFor below); `everywhere` and `camps` (any occupied camp, the first prototype's) stay as
+// test words. And (the owner, the same day): "When Oni are defeated, the red should shoot down to
+// 0, and when you face Oni it goes back up to 0.7": the red follows the LIVE Oni only; full when
+// one is within `near` or ahead of Jin's head (in its cone, up to `far`); the moment none is left
+// it falls in `fall` seconds (0.5), and comes back up over `ease` (2); its strength is 0.7 (the
+// owner: "lighten the red by 30%"). `probe` (read only):
 // with `probe` in legends_world.txt, the game's blended
 // environment parameters that make the look (exposure, the volumetric fog, bloom, desaturation,
 // the vignette, contrast, the colour overlay, white balance, the sun's colours, the
@@ -22,6 +31,7 @@
 //
 // No game or Windows code here (legends_world_selftest).
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -246,14 +256,118 @@ inline bool ApplyOne(uint8_t* set, const Red& r, float w) {
 
 // --- The weight -------------------------------------------------------------------------------
 
-// Full within `nearM` of the nearest occupied camp, none beyond `farM`, smooth between.
-// distM < 0: no occupied camp known.
+// Full within `nearM` of the nearest Oni or Oni-held camp (or occupied camp, with `camps`), none
+// beyond `farM`, smooth between. distM < 0: none known.
 inline float CampWeight(float distM, float nearM, float farM) {
     if (!(distM >= 0.0f)) return 0.0f;
     if (distM <= nearM) return 1.0f;
     if (farM <= nearM || distM >= farM) return 0.0f;
     const float t = (farM - distM) / (farM - nearM);  // 1 at near, 0 at far
     return t * t * (3.0f - 2.0f * t);
+}
+
+// Why the red is on (or not), for the log.
+enum class RedWhy : uint8_t { None, Everywhere, Oni, OniCamp, Camp };
+
+inline const char* RedWhyName(RedWhy w) {
+    switch (w) {
+        case RedWhy::None: return "no Oni near";
+        case RedWhy::Everywhere: return "everywhere";
+        case RedWhy::Oni: return "a live Oni";
+        case RedWhy::OniCamp: return "an Oni-held camp";
+        case RedWhy::Camp: return "an occupied camp";
+    }
+    return "?";
+}
+
+// The nearest of `n` flat places (metres) to `at`, -1 if none; its index in `which`.
+inline float NearestM(const float (*places)[2], int n, const float at[2], int* which = nullptr) {
+    float best = -1.0f;
+    for (int i = 0; i < n; ++i) {
+        const float dx = places[i][0] - at[0], dy = places[i][1] - at[1];
+        const float m = std::sqrt(dx * dx + dy * dy);
+        if (best < 0.0f || m < best) {
+            best = m;
+            if (which) *which = i;
+        }
+    }
+    return best;
+}
+
+// The nearest camp (flat metres) that has a live Oni within `radiusM` of it, its distance from
+// `jin`, -1 if none; its index in `which`, how many Oni are in it in `oniIn`.
+inline float NearestOniCampM(const float (*camps)[2], int campCount, const float (*oni)[2],
+                             int oniCount, const float jin[2], float radiusM, int* which = nullptr,
+                             int* oniIn = nullptr) {
+    float best = -1.0f;
+    for (int c = 0; c < campCount; ++c) {
+        int in = 0;
+        for (int o = 0; o < oniCount; ++o) {
+            const float dx = oni[o][0] - camps[c][0], dy = oni[o][1] - camps[c][1];
+            in += std::sqrt(dx * dx + dy * dy) <= radiusM ? 1 : 0;
+        }
+        if (!in) continue;
+        const float dx = camps[c][0] - jin[0], dy = camps[c][1] - jin[1];
+        const float m = std::sqrt(dx * dx + dy * dy);
+        if (best < 0.0f || m < best) {
+            best = m;
+            if (which) *which = c;
+            if (oniIn) *oniIn = in;
+        }
+    }
+    return best;
+}
+
+struct RedPick {
+    float target = 0.0f;  // 0..1, before the strength
+    RedWhy why = RedWhy::None;
+    float distM = -1.0f;  // to what made it
+};
+
+// The half-angle of the head's cone in which an Oni counts as faced (45 degrees each side).
+inline constexpr float kAheadHalfCone = 0.7853982f;
+
+// Whether `at` is ahead of the head at `from` looking along `yaw` (radians, 0 is +X), within the
+// cone and `farM` (flat metres).
+inline bool Ahead(const float from[2], float yaw, const float at[2], float farM,
+                  float halfCone = kAheadHalfCone) {
+    const float dx = at[0] - from[0], dy = at[1] - from[1];
+    const float m = std::sqrt(dx * dx + dy * dy);
+    if (!(m <= farM) || !std::isfinite(yaw)) return false;
+    if (m < 1e-3f) return true;
+    const float c = (dx * std::cos(yaw) + dy * std::sin(yaw)) / m;
+    return c >= std::cos(halfCone);
+}
+
+// The red's target: everywhere (the test word); else the strongest of the nearest live Oni
+// (`oniM`; full when one is ahead, `oniAhead`), the nearest Oni-held camp (`oniCampM`, a camp
+// with a live Oni in it), and with `camps` the nearest occupied camp (`campM`), each by
+// CampWeight (-1: none). A tie goes to the Oni.
+inline RedPick RedFor(bool everywhere, bool camps, float oniM, float oniCampM, float campM,
+                      float nearM, float farM, bool oniAhead = false) {
+    RedPick p;
+    if (everywhere) {
+        p.target = 1.0f;
+        p.why = RedWhy::Everywhere;
+        return p;
+    }
+    const float o = oniAhead && oniM >= 0.0f && oniM <= farM ? 1.0f : CampWeight(oniM, nearM, farM);
+    const float oc = CampWeight(oniCampM, nearM, farM);
+    const float c = camps ? CampWeight(campM, nearM, farM) : 0.0f;
+    if (o > 0.0f && o >= oc && o >= c) {
+        p = RedPick{o, RedWhy::Oni, oniM};
+    } else if (oc > 0.0f && oc >= c) {
+        p = RedPick{oc, RedWhy::OniCamp, oniCampM};
+    } else if (c > 0.0f) {
+        p = RedPick{c, RedWhy::Camp, campM};
+    }
+    return p;
+}
+
+// How fast the weight moves now: `fallMs` when it falls because no live Oni is near (the
+// owner: "shoot down to 0"), else `easeMs`.
+inline uint32_t EaseMsFor(float target, float w, RedWhy why, uint32_t easeMs, uint32_t fallMs) {
+    return why == RedWhy::None && target < w ? fallMs : easeMs;
 }
 
 // The weight eased toward its target at 1 per `easeMs` (both ways); `cut` drops it to 0 at once
@@ -288,12 +402,15 @@ struct Ease {
 // Words in any order, one or more a line, # starts a comment, case-blind:
 //   off             as if there were no file
 //   probe [s]       log the look's parameters every s seconds (3; 1..60). Read only.
-//   red [on|off|x]  the Legends red near Oni-held camps (on when the word is there; x 0..1 is
-//                   also its strength)
-//   near <m>        full red within this of an occupied camp (80; 5..2000)
+//   red [on|off|x]  the Legends red near the Oni (on when the word is there; x 0..1 is also its
+//                   strength)
+//   near <m>        full red within this of a live Oni or an Oni-held camp (80; 5..2000)
 //   far <m>         none beyond this (250; near+1..5000)
-//   strength <x>    the whole look's weight at most (1; 0..1)
+//   camp <m>        an occupied camp with a live Oni within this of it is Oni-held (120; 10..1000)
+//   camps           any occupied camp, Oni in it or not (the first prototype's; a test word)
+//   strength <x>    the whole look's weight at most (0.7 since 2026-12-09, was 1; 0..1)
 //   ease <s>        seconds to fade in or out (2; 0..30)
+//   fall <s>        seconds to fade out when the last live Oni near is down (0.5; 0..30)
 //   everywhere      ignore the camps: the red is everywhere (for a first look)
 //   set <PARAM> <v> [g b]   the look's PARAM (one of the probe's names) set to v (a colour: three
 //                   values, or one for all three); replaces the preset's entry for it
@@ -317,16 +434,20 @@ struct Settings {
     bool red = false;
     float nearM = 80.0f;
     float farM = 250.0f;
-    float strength = 1.0f;
+    float strength = 0.7f;   // the owner, 2026-12-09: "lighten the red by 30%"
     uint32_t easeMs = 2000;
+    uint32_t fallMs = 500;
     bool everywhere = false;
+    bool camps = false;          // any occupied camp (a test word)
+    float campRadiusM = 120.0f;  // Oni within this of a camp make it Oni-held
     std::vector<Override> overrides;
 };
 
 inline bool Same(const Settings& a, const Settings& b) {
     if (!(a.on == b.on && a.probe == b.probe && a.probeMs == b.probeMs && a.red == b.red &&
           a.nearM == b.nearM && a.farM == b.farM && a.strength == b.strength &&
-          a.easeMs == b.easeMs && a.everywhere == b.everywhere &&
+          a.easeMs == b.easeMs && a.fallMs == b.fallMs && a.everywhere == b.everywhere && a.camps == b.camps &&
+          a.campRadiusM == b.campRadiusM &&
           a.overrides.size() == b.overrides.size()))
         return false;
     for (size_t i = 0; i < a.overrides.size(); ++i) {
@@ -439,7 +560,9 @@ inline Settings Parse(bool exists, const std::string& text, int* bad = nullptr) 
                 ++i;
                 s.strength = static_cast<float>(detail::Clamp(x, 0.0, 1.0));
             }
-        } else if ((w == "near" || w == "far" || w == "strength" || w == "ease") && i + 1 < n &&
+        } else if ((w == "near" || w == "far" || w == "strength" || w == "ease" || w == "camp" ||
+                    w == "fall") &&
+                   i + 1 < n &&
                    detail::Seconds(list[i + 1], &x)) {
             ++i;
             if (w == "near") s.nearM = static_cast<float>(detail::Clamp(x, 5.0, 2000.0));
@@ -449,8 +572,12 @@ inline Settings Parse(bool exists, const std::string& text, int* bad = nullptr) 
             }
             if (w == "strength") s.strength = static_cast<float>(detail::Clamp(x, 0.0, 1.0));
             if (w == "ease") s.easeMs = static_cast<uint32_t>(detail::Clamp(x * 1000.0, 0.0, 30000.0));
+            if (w == "fall") s.fallMs = static_cast<uint32_t>(detail::Clamp(x * 1000.0, 0.0, 30000.0));
+            if (w == "camp") s.campRadiusM = static_cast<float>(detail::Clamp(x, 10.0, 1000.0));
         } else if (w == "everywhere") {
             s.everywhere = true;
+        } else if (w == "camps") {
+            s.camps = true;
         } else if (w == "set" && i + 1 < n && detail::ParamId(list[i + 1]) >= 0) {
             Override o;
             o.id = detail::ParamId(list[i + 1]);

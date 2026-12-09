@@ -15,7 +15,10 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"
 #include "game/AnimalKind.h"
+#include "game/LegendsWorldGame.h"
+#include "game/OniGroupsGame.h"
 #include "game/RealHit.h"
+#include "game/SpawnSystem.h"
 
 namespace tsv::enemies {
 namespace {
@@ -265,18 +268,12 @@ constexpr uint8_t kDefeatMemberCode[] = {
     0xC4, 0x20, 0x5B, 0xE9, 0x12, 0x55, 0x20, 0x00, 0xC7, 0x83, 0xA4, 0x00, 0x00, 0x00,
     0x03, 0x00, 0x00, 0x00, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3};
 constexpr uintptr_t kDefeatMemberAt = 0x9455A0;
-using DefeatMemberFn = void (*)(uintptr_t member);
-
-using MaySpawnFn = bool (*)(uintptr_t manager, uint64_t kind);
-using MakeMemberFn = uintptr_t* (*)(uintptr_t manager, uintptr_t* member, uintptr_t roster,
-                                    uintptr_t entry, int32_t index);
-using AddToListFn = void (*)(uintptr_t list, const uintptr_t* item);
-using ReleaseFn = void (*)(uintptr_t object);
+// The calls themselves (MaySpawn, MakeMember, AddToList, the defeat) are the spawn system's
+// (SpawnSystem.cpp): every member the mod makes goes through spawnsys::Spawn.
 
 constexpr int kMostMembersRead = 64;
 constexpr int kMostEntriesRead = 256;
 constexpr int kMostSpots = 512;
-constexpr int kMostExtras = 64;
 constexpr uint64_t kScanMs = 250;
 constexpr uint64_t kCensusLogMs = 5000;
 constexpr int kPedMale = 14, kPedFemale = 15;
@@ -287,18 +284,13 @@ struct Spot {
     float at[3] = {};
 };
 
-struct Extra {
-    uintptr_t member = 0;
-    uintptr_t roster = 0;
-    uint64_t madeMs = 0;
-    bool appeared = false;
-};
-
 SafetyHookMid g_rosterStartHook;
 SafetyHookMid g_rosterEndHook;
 bool g_hordeReady = false;  // both hooks, and every byte above, as expected
 std::atomic<bool> g_hordeOn{false};
-std::recursive_mutex g_hordeLock;  // a call into the game may start or end a roster
+// The spawn system's one lock (a call into the game may start or end a roster): the rosters'
+// list, the groups and the registry of the mod's members under the same lock.
+std::recursive_mutex& g_hordeLock = spawnsys::Lock();
 horde::Settings g_horde;  // under g_hordeLock
 // When full, the one seen longest ago goes (IntroHorde.h RosterList; bout 160 was full).
 horde::RosterList g_rosterList;
@@ -306,9 +298,8 @@ uint64_t g_rostersEvicted = 0;
 uint64_t g_rostersSeen = 0;
 Spot g_spots[kMostSpots];
 int g_nextSpot = 0;
-Extra g_extras[kMostExtras];
-// Bigger groups (more_enemies.txt `size` / `garrison`, GroupTick): the rosters multiplied, and
-// the members the mod made for them. Under g_hordeLock.
+// Bigger groups (more_enemies.txt `size` / `garrison`, GroupTick): the rosters multiplied (their
+// members are the spawn system's, caller groups). Under g_hordeLock.
 struct Group {
     uintptr_t roster = 0;
     groups::Kind kind = groups::Kind::Garrison;
@@ -322,20 +313,9 @@ struct Group {
     float slotCm = -1.0f;   // to the nearest live systemic slot when first seen (-1 none)
     uint64_t lastWhyMs = 0; // the last time a refusal for this group was logged
 };
-struct Ours {
-    uintptr_t member = 0;
-    uintptr_t roster = 0;
-    uint64_t madeMs = 0;
-    bool appeared = false;
-};
 constexpr int kMostBigGroups = 128;
-constexpr int kMostOurs = 256;
 Group g_bigGroups[kMostBigGroups];
-Ours g_groupOurs[kMostOurs];
-// The game thread's own.
-horde::FrameRate g_rate;
-int32_t g_lastClock = 0;
-LARGE_INTEGER g_lastFrame{};
+// The game thread's own (the frame rate is the spawn system's: spawnsys::Rate()).
 uint64_t g_lastScan = 0;
 uint64_t g_lastCensusLog = 0;
 uint64_t g_lastWave = 0;
@@ -415,15 +395,10 @@ void ForgetMembers(uintptr_t roster) {
     for (Spot& s : g_spots) {
         if (s.roster == roster) s = Spot{};
     }
-    for (Extra& e : g_extras) {
-        if (e.roster == roster) e = Extra{};
-    }
     for (Group& g : g_bigGroups) {
         if (g.roster == roster) g = Group{};
     }
-    for (Ours& o : g_groupOurs) {
-        if (o.roster == roster) o = Ours{};
-    }
+    spawnsys::ForgetRoster(roster);  // the mod's members of it, every caller's
 }
 
 // A roster starts or ends (any thread the game runs them on).
@@ -451,184 +426,14 @@ void OnRosterEnd(SafetyHookContext& ctx) {
     Forget(static_cast<uintptr_t>(ctx.rcx));
 }
 
-// Calls into the game, each guarded. No C++ objects here: they must not need unwinding.
+bool IsOursAny(uintptr_t member) { return spawnsys::IsOurs(member); }
+
 bool CallMaySpawn(uintptr_t manager, uint64_t kind) {
-    __try {
-        return reinterpret_cast<MaySpawnFn>(g_base + horde::kMaySpawn)(manager, kind);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    bool yes = false;
+    return manager && spawnsys::MaySpawn(kind, &yes) && yes;
 }
 
-// Makes a member of `roster` for `entry`, as the roster's start does, and puts it in the
-// roster's list. 0 if it could not.
-uintptr_t CallMake(uintptr_t manager, uintptr_t roster, uintptr_t entry, int32_t index) {
-    __try {
-        uintptr_t member = 0;
-        reinterpret_cast<MakeMemberFn>(g_base + horde::kMakeMember)(manager, &member, roster,
-                                                                    entry, index);
-        if (!member) {
-            return 0;
-        }
-        reinterpret_cast<AddToListFn>(g_base + horde::kAddToList)(roster + horde::kMembers,
-                                                                  &member);
-        // The maker's own reference goes, as in the start; the roster's list keeps one.
-        int32_t* refs = reinterpret_cast<int32_t*>(member + horde::kRefs);
-        if (--*refs == 0) {
-            reinterpret_cast<ReleaseFn>(g_base + horde::kRelease)(member);
-            return 0;
-        }
-        return member;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
-}
-
-// Takes a member of ours out of its roster's list again, and lets it go. NOT for members the
-// game's AI may hold (+0xA47070 keeps weak pointers to a fight's members, which the free sets
-// to 0, and reads them unchecked: bout 241's crash); RetireUnspawned is for those.
-bool CallTakeOut(uintptr_t roster, uintptr_t member) {
-    __try {
-        uintptr_t* list = *reinterpret_cast<uintptr_t**>(roster + horde::kMembers);
-        int32_t* count = reinterpret_cast<int32_t*>(roster + horde::kMemberCount);
-        const int32_t n = *count;
-        int at = -1;
-        for (int i = 0; list && i < n && i < 4096; ++i) {
-            if (list[i] == member) {
-                at = i;
-                break;
-            }
-        }
-        if (at < 0) {
-            return false;
-        }
-        for (int i = at; i + 1 < n; ++i) {
-            list[i] = list[i + 1];
-        }
-        list[n - 1] = 0;
-        *count = n - 1;
-        int32_t* refs = reinterpret_cast<int32_t*>(member + horde::kRefs);
-        if (--*refs == 0) {
-            reinterpret_cast<ReleaseFn>(g_base + horde::kRelease)(member);
-        }
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
-// The entry of `roster`'s data that `member` was made from: the same 0x28 bytes (its +0x28 is
-// the member's own after it is made), or else the first of the same kind.
-uintptr_t EntryOf(uintptr_t roster, uintptr_t member) {
-    const uintptr_t data = Get<uintptr_t>(roster + horde::kRosterData, 0);
-    const uintptr_t entries = Get<uintptr_t>(data + horde::kEntries, 0);
-    const int32_t n = Get<int32_t>(data + horde::kEntryCount, 0);
-    uint8_t mine[0x28];
-    if (!data || !entries || n <= 0 || !Read(member + horde::kMemberKind, mine, sizeof(mine))) {
-        return 0;
-    }
-    uintptr_t sameKind = 0;
-    for (int i = 0; i < n && i < kMostEntriesRead; ++i) {
-        const uintptr_t e = entries + static_cast<uintptr_t>(i) * horde::kEntryStride;
-        uint8_t theirs[0x28];
-        if (!Read(e, theirs, sizeof(theirs))) {
-            return 0;
-        }
-        if (std::memcmp(mine, theirs, sizeof(mine)) == 0) {
-            return e;
-        }
-        if (!sameKind && std::memcmp(mine, theirs, 8) == 0) {
-            sameKind = e;
-        }
-    }
-    return sameKind;
-}
-
-bool CallDefeat(uintptr_t member) {
-    __try {
-        reinterpret_cast<DefeatMemberFn>(g_base + kDefeatMemberAt)(member);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
-bool InRosterList(uintptr_t roster, uintptr_t member) {
-    const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
-    const int32_t n = Get<int32_t>(roster + horde::kMemberCount, 0);
-    for (int i = 0; list && member && i < n && i < 4096; ++i) {
-        if (Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0) == member) return true;
-    }
-    return false;
-}
-
-// A member's fields that say how far its spawning came (the constructor +0x945020 sets them;
-// +0x946490 sets the person and drops +0x98), for the log.
-void MemberFields(uintptr_t member, char* out, size_t size) {
-    std::snprintf(out, size,
-                  "state %d, +0x78 %d, +0x88 %d, +0x90 %llX, +0x98 %llX, +0xA0 %u, +0xA1 %u, "
-                  "+0xC4 %u, +0xC7 %u, +0xC8 %d",
-                  Get<int32_t>(member + horde::kMemberState, -99), Get<int32_t>(member + 0x78, -99),
-                  Get<int32_t>(member + 0x88, -99),
-                  static_cast<unsigned long long>(Get<uint64_t>(member + 0x90, 0)),
-                  static_cast<unsigned long long>(Get<uintptr_t>(member + 0x98, 0)),
-                  Get<uint8_t>(member + 0xA0, 0xFF), Get<uint8_t>(member + 0xA1, 0xFF),
-                  Get<uint8_t>(member + 0xC4, 0xFF), Get<uint8_t>(member + 0xC7, 0xFF),
-                  Get<int32_t>(member + 0xC8, -99));
-}
-
-// Why a member of ours had no person after kAppearMs, as far as the game's fields tell: its
-// own fields beside those of a member of the same roster that did appear, the roster's
-// encounter (+0x250) and its mode (+0x708: 2 lets the AI take members with no person), and
-// whether the spawn manager may spawn its kind now.
-void LogWhyUnspawned(const char* who, uintptr_t roster, uintptr_t member) {
-    char mine[200] = {}, theirs[200] = "none of its members has a person";
-    MemberFields(member, mine, sizeof(mine));
-    const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
-    const int32_t n = Get<int32_t>(roster + horde::kMemberCount, 0);
-    for (int i = 0; list && i < n && i < kMostMembersRead; ++i) {
-        const uintptr_t other = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
-        if (other && other != member && Get<uintptr_t>(other + horde::kMemberPerson, 0)) {
-            MemberFields(other, theirs, sizeof(theirs));
-            break;
-        }
-    }
-    const uintptr_t encounter = Get<uintptr_t>(roster + 0x250, 0);
-    const uintptr_t manager = Get<uintptr_t>(g_base + horde::kSpawnManager, 0);
-    const uint64_t kind = Get<uint64_t>(member + horde::kMemberKind, 0);
-    Log("%s: why member %p never appeared: its fields: %s; a member that appeared: %s; roster "
-        "task word %u, %d members, encounter %p (mode %d); the spawn manager may spawn its kind "
-        "%llX now: %s",
-        who, reinterpret_cast<void*>(member), mine, theirs,
-        static_cast<unsigned>(Get<uint16_t>(roster + 0xD8, 0xFFFF)), n,
-        reinterpret_cast<void*>(encounter), encounter ? Get<int32_t>(encounter + 0x708, -99) : -99,
-        static_cast<unsigned long long>(kind),
-        manager && kind ? (CallMaySpawn(manager, kind) ? "yes" : "NO") : "unknown");
-}
-
-// A member of ours that never appeared: defeated by the game's own code (kDefeatMemberAt) and
-// left in its roster's list, never taken out (IntroHorde.h kAppearMs: bout 241's crash). Its
-// slot is the caller's to free; our counts skip it (it has no person). Returns what was done.
-const char* RetireUnspawned(const char* who, uintptr_t roster, uintptr_t member) {
-    if (!IsRoster(roster)) {
-        return "its roster went";
-    }
-    const bool listed = InRosterList(roster, member);
-    if (listed) LogWhyUnspawned(who, roster, member);
-    const uintptr_t person = listed ? Get<uintptr_t>(member + horde::kMemberPerson, 0) : 0;
-    const int32_t state = Get<int32_t>(member + horde::kMemberState, -99);
-    if (horde::WhatOfUnspawned(listed, person != 0, state) == horde::Unspawned::Leave) {
-        return !listed  ? "NOT found in its roster (left to the game)"
-               : person ? "its person came after all (left to the game)"
-                        : "already defeated (left in its roster)";
-    }
-    if (!CallDefeat(member)) {
-        return "the game's defeat FAILED (left in its roster as it was)";
-    }
-    return Get<int32_t>(member + horde::kMemberState, -99) == horde::kMemberDefeated
-               ? "defeated in its roster by the game's code (left in its list)"
-               : "the game's defeat left its state as it was (left in its roster)";
-}
+uintptr_t EntryOf(uintptr_t roster, uintptr_t member) { return spawnsys::EntryOf(roster, member); }
 
 struct Person {
     uintptr_t who = 0;
@@ -683,11 +488,10 @@ const Spot* SpotOf(uintptr_t member) {
     return nullptr;
 }
 
-Extra* ExtraOf(uintptr_t member) {
-    for (Extra& e : g_extras) {
-        if (e.member && e.member == member) return &e;
-    }
-    return nullptr;
+// One of the horde's own members (the spawn system's caller horde).
+bool HordeMember(uintptr_t member) {
+    spawnsys::Caller c = spawnsys::Caller::Groups;
+    return spawnsys::IsOurs(member, &c) && c == spawnsys::Caller::Horde;
 }
 
 // One look at the fight (under g_hordeLock, the game thread).
@@ -733,11 +537,13 @@ void Look(const float jinAt[3], uint8_t heroTeam, Census* c) {
             if (!member || !who) continue;
             const Person p = ReadPerson(who, heroTeam);
             if (!p.who || !p.fighter) continue;
-            Extra* ours = ExtraOf(member);
-            if (!ours) {
+            // Any of the mod's members (every caller's): never a donor, no spot of the game's.
+            const bool mine = IsOursAny(member);
+            const bool ours = mine && HordeMember(member);
+            if (!mine) {
                 RememberSpot(member, roster, p.at);  // where the game's own appeared
             }
-            if (!ours && p.enemy && c->candidates < kMostSpots) {
+            if (!mine && p.enemy && c->candidates < kMostSpots) {
                 c->candidate[c->candidates] = member;
                 c->candidateRoster[c->candidates] = roster;
                 ++c->candidates;
@@ -824,35 +630,27 @@ void CountRecentAllies(const float jinAt[3], uint8_t heroTeam, uint64_t now, Cen
     }
 }
 
-// Ours that appeared, and ours that never did (defeated in their roster: RetireUnspawned).
+// Ours that appeared, and ours that never did (the spawn system retired those in their roster).
 void CheckExtras(uint64_t now, const float jinAt[3], const float eye[3], float yaw) {
-    for (Extra& e : g_extras) {
-        if (!e.member) continue;
-        if (e.appeared) {
-            // Ours, dead or gone: its slot is free again (the roster keeps the member).
-            const uintptr_t who = Get<uintptr_t>(e.member + horde::kMemberPerson, 0);
-            if (!who || Get<int32_t>(who + horde::kLife, 3) == 3) e = Extra{};
-            continue;
-        }
-        const uintptr_t who = Get<uintptr_t>(e.member + horde::kMemberPerson, 0);
-        if (who && IsPerson(who)) {
-            e.appeared = true;
+    spawnsys::Note notes[spawnsys::Inbox::kSize];
+    const int n = spawnsys::TakeNotes(spawnsys::Caller::Horde, notes, spawnsys::Inbox::kSize);
+    for (int i = 0; i < n; ++i) {
+        const spawnsys::Note& e = notes[i];
+        if (e.event == spawnsys::Event::Appeared) {
             float at[3] = {};
-            Read(who + horde::kPlace, at, sizeof(at));
+            Read(e.person + horde::kPlace, at, sizeof(at));
             const float score = horde::SpotScore(at, eye, yaw);
             Log("horde: enemy %p appeared %.1f s after it was made, %.1f m from Jin, %s",
-                reinterpret_cast<void*>(who), static_cast<double>(now - e.madeMs) / 1000.0,
+                reinterpret_cast<void*>(e.person), static_cast<double>(now - e.madeMs) / 1000.0,
                 Meters(at, jinAt),
                 score >= 2.0f ? "out of view" : (score >= 1.0f ? "far, in view" : "near, in view"));
-            continue;
+        } else if (e.event == spawnsys::Event::NeverAppeared) {
+            ++g_failures;
+            Log("horde: a member of roster %p did not appear in %.0f s (retired by the spawn "
+                "system; %d of %d in this fight)",
+                reinterpret_cast<void*>(e.roster), static_cast<double>(horde::kAppearMs) / 1000.0,
+                g_failures, horde::kMostFailures);
         }
-        if (now - e.madeMs < horde::kAppearMs) continue;
-        const char* done = RetireUnspawned("horde", e.roster, e.member);
-        ++g_failures;
-        Log("horde: a member of roster %p did not appear in %.0f s: %s (%d of %d in this fight)",
-            reinterpret_cast<void*>(e.roster), static_cast<double>(horde::kAppearMs) / 1000.0,
-            done, g_failures, horde::kMostFailures);
-        e = Extra{};
     }
 }
 
@@ -890,24 +688,23 @@ int MakeWave(const Census& c, int n, uint64_t now, const float eye[3], float yaw
         const uintptr_t roster = c.candidateRoster[best];
         const uintptr_t entry = EntryOf(roster, c.candidate[best]);
         const uint64_t kind = Get<uint64_t>(entry, 0);
-        Extra* slot = nullptr;
-        for (Extra& e : g_extras) {
-            if (!e.member) {
-                slot = &e;
-                break;
-            }
-        }
-        if (!entry || !slot || !CallMaySpawn(manager, kind)) {
+        if (!entry || !CallMaySpawn(manager, kind)) {
             continue;
         }
-        const int32_t index = Get<int32_t>(roster + horde::kMemberCount, -1);
-        const uintptr_t member = index >= 0 ? CallMake(manager, roster, entry, index) : 0;
+        spawnsys::Request r;
+        r.caller = spawnsys::Caller::Horde;
+        r.faction = spawnsys::Faction::Mongol;
+        r.roster = roster;
+        r.entry = entry;
+        const char* why = "";
+        spawnsys::Refusal refusal = spawnsys::Refusal::None;
+        const uintptr_t member = spawnsys::Spawn(r, &why, &refusal);
         if (!member) {
-            Log("horde: roster %p could not make a member (kind %016llX)",
-                reinterpret_cast<void*>(roster), static_cast<unsigned long long>(kind));
+            if (spawnsys::Limit(refusal)) break;  // the system's limits: the rest wait too
+            Log("horde: roster %p could not make a member (kind %016llX): %s",
+                reinterpret_cast<void*>(roster), static_cast<unsigned long long>(kind), why);
             continue;
         }
-        *slot = Extra{member, roster, now, false};
         ++made;
     }
     if (made > 0) {
@@ -939,7 +736,7 @@ uint64_t g_groupsAdded = 0, g_groupsFailed = 0, g_groupsRefused = 0;
 uint64_t g_fpsWaits = 0, g_viewWaits = 0, g_capWaits = 0;
 // Why a member was not made (2026-12-09, bout 243: the extras' every decision is logged).
 uint64_t g_noEntry = 0, g_noSlot = 0, g_mayNo = 0, g_makeNo = 0, g_failStops = 0, g_noManager = 0;
-uint64_t g_nearWaits = 0;
+uint64_t g_nearWaits = 0, g_budgetWaits = 0;
 constexpr uint64_t kWhyLogMs = 10000;  // one refusal line a group at most this often
 
 // The live slots' places, and whether the pools' live counts rose (a group was spawned).
@@ -986,62 +783,24 @@ Group* FindGroup(uintptr_t roster) {
     return nullptr;
 }
 
-bool IsOurs(uintptr_t member) {
-    for (const Ours& o : g_groupOurs) {
-        if (o.member && o.member == member) return true;
-    }
-    return false;
-}
-
-Ours* FreeOurs() {
-    for (Ours& o : g_groupOurs) {
-        if (!o.member) return &o;
-    }
-    return nullptr;
-}
-
-// Ours that appeared, died or never appeared (defeated in their roster). Returns how
-// many count against the cap (alive, or waiting to appear); `alive` those alive.
-int CheckOurs(uint64_t now, int* alive) {
-    int ours = 0, up = 0;
-    for (Ours& o : g_groupOurs) {
-        if (!o.member) continue;
-        if (!IsRoster(o.roster)) {
-            o = Ours{};  // its roster went (and let its members go)
-            continue;
-        }
-        const uintptr_t who = Get<uintptr_t>(o.member + horde::kMemberPerson, 0);
-        if (o.appeared) {
-            if (!who || Get<int32_t>(who + horde::kLife, 3) == 3) {
-                o = Ours{};  // dead or gone: the roster keeps the member, the group its count
-                continue;
-            }
-            ++ours;
-            ++up;
-            continue;
-        }
-        if (who && IsPerson(who)) {
-            o.appeared = true;
-            ++ours;
-            ++up;
-            continue;
-        }
-        if (now - o.madeMs < horde::kAppearMs) {
-            ++ours;
-            continue;
-        }
-        const char* done = RetireUnspawned("groups", o.roster, o.member);
-        Group* g = FindGroup(o.roster);
+// The groups' members that never appeared (the spawn system retired them in their roster):
+// their group's failures. Returns the cap's count (the mod's members of every caller alive or
+// waiting); `alive` the groups' own alive.
+int CheckOurs(int* alive) {
+    spawnsys::Note notes[spawnsys::Inbox::kSize];
+    const int n = spawnsys::TakeNotes(spawnsys::Caller::Groups, notes, spawnsys::Inbox::kSize);
+    for (int i = 0; i < n; ++i) {
+        if (notes[i].event != spawnsys::Event::NeverAppeared) continue;
+        Group* g = FindGroup(notes[i].roster);
         if (g) ++g->failures;
         ++g_groupsFailed;
-        Log("groups: a member added to roster %p did not appear in %.0f s: %s (%d of %d for "
-            "this group)",
-            reinterpret_cast<void*>(o.roster), static_cast<double>(horde::kAppearMs) / 1000.0,
-            done, g ? g->failures : 0, groups::kMostFailures);
-        o = Ours{};
+        Log("groups: a member added to roster %p did not appear in %.0f s (retired by the spawn "
+            "system; %d of %d for this group)",
+            reinterpret_cast<void*>(notes[i].roster), static_cast<double>(horde::kAppearMs) / 1000.0,
+            g ? g->failures : 0, groups::kMostFailures);
     }
-    if (alive) *alive = up;
-    return ours;
+    if (alive) *alive = spawnsys::AliveCount(spawnsys::ByCaller(spawnsys::Caller::Groups));
+    return spawnsys::CapCount();
 }
 
 // Four times a second on the game's thread (HordeTick): every tracked roster with hostile
@@ -1076,11 +835,11 @@ void GroupTick(const float eye[3], float yaw, bool playing) {
     const uintptr_t manager = Get<uintptr_t>(g_base + horde::kSpawnManager, 0);
     const int cap = g_groupCap.load(std::memory_order_relaxed);
     const float fps = g_groupFps.load(std::memory_order_relaxed);
-    const bool room = g_rate.Room(fps);
+    const bool room = spawnsys::Rate().Room(fps);
 
     std::lock_guard lock(g_hordeLock);
     int alive = 0;
-    int ours = CheckOurs(now, &alive);
+    int ours = CheckOurs(&alive);
     const bool due = groups::Due(room, now, g_groupLastBatch);
     int batchLeft = groups::kBatch;
     int madeNow = 0, wanting = 0, nearCount = 0, systemic = 0;
@@ -1095,7 +854,7 @@ void GroupTick(const float eye[3], float yaw, bool playing) {
         for (int i = 0; list && i < n && i < kMostMembersRead; ++i) {
             const uintptr_t member = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
             const uintptr_t who = member ? Get<uintptr_t>(member + horde::kMemberPerson, 0) : 0;
-            if (!who || !std::binary_search(foes, foes + nf, who) || IsOurs(member)) continue;
+            if (!who || !std::binary_search(foes, foes + nf, who) || IsOursAny(member)) continue;
             if (hostile == 0) Read(who + horde::kPlace, firstAt, sizeof(firstAt));
             ++hostile;
             if (donors < kMostDonors) donor[donors++] = member;
@@ -1193,37 +952,30 @@ void GroupTick(const float eye[3], float yaw, bool playing) {
         const char* refused = nullptr;
         for (int j = 0; j < k && donors > 0; ++j) {
             const uintptr_t from = donor[g->nextDonor++ % donors];
-            const uintptr_t entry = EntryOf(roster, from);
-            const uint64_t kind = Get<uint64_t>(entry, 0);
-            Ours* slot = FreeOurs();
-            if (!entry || !kind) {
-                ++g_noEntry;
-                ++g_groupsRefused;
-                refused = "the member's roster entry was not found";
-                continue;
-            }
-            if (!slot) {
-                ++g_noSlot;
-                ++g_groupsRefused;
-                refused = "no room in the mod's list of its members";
-                continue;
-            }
-            if (!CallMaySpawn(manager, kind)) {
-                ++g_mayNo;
-                ++g_groupsRefused;
-                refused = "the game's spawn manager refused the kind (MaySpawn)";
-                continue;
-            }
-            const int32_t index = Get<int32_t>(roster + horde::kMemberCount, -1);
-            const uintptr_t member =
-                index >= 0 && index < 4096 ? CallMake(manager, roster, entry, index) : 0;
+            spawnsys::Request req;
+            req.caller = spawnsys::Caller::Groups;
+            req.faction = spawnsys::Faction::Mongol;
+            req.roster = roster;
+            req.entry = EntryOf(roster, from);
+            spawnsys::Refusal no = spawnsys::Refusal::None;
+            const char* reason = "";
+            const uintptr_t member = spawnsys::Spawn(req, &reason, &no);
             if (!member) {
-                ++g_makeNo;
-                ++g_groupsRefused;
-                refused = "the game made no member (MakeMember)";
+                switch (no) {
+                    case spawnsys::Refusal::NoEntry: ++g_noEntry; break;
+                    case spawnsys::Refusal::Full: ++g_noSlot; break;
+                    case spawnsys::Refusal::MayNot: ++g_mayNo; break;
+                    case spawnsys::Refusal::MakeFailed: ++g_makeNo; break;
+                    case spawnsys::Refusal::Cap: ++g_capWaits; break;
+                    case spawnsys::Refusal::Fps: ++g_fpsWaits; break;
+                    case spawnsys::Refusal::Budget: ++g_budgetWaits; break;
+                    default: break;
+                }
+                if (!spawnsys::Limit(no)) ++g_groupsRefused;
+                refused = reason;
+                if (spawnsys::Limit(no)) break;  // a wait, not a refusal: the next look tries
                 continue;
             }
-            *slot = Ours{member, roster, now, false};
             ++made;
         }
         if (made < k && refused) why(refused);
@@ -1237,7 +989,7 @@ void GroupTick(const float eye[3], float yaw, bool playing) {
                 "%d alive and %d waiting to appear (cap %d); %d foes within %.0f m; %.0f fps",
                 groups::KindName(g->kind), reinterpret_cast<void*>(roster), made, g->added,
                 wanted, g->base, static_cast<double>(mult), alive, ours - alive, cap, nf,
-                static_cast<double>(groups::kNearCm) / 100.0, g_rate.Fps());
+                static_cast<double>(groups::kNearCm) / 100.0, spawnsys::Rate().Fps());
         }
     }
     if (madeNow > 0) {
@@ -1256,11 +1008,12 @@ void GroupTick(const float eye[3], float yaw, bool playing) {
             "more; %llu added in all, %llu never appeared, %llu refused (%llu no entry, %llu no "
             "room, %llu MaySpawn, %llu MakeMember), %llu stops after failures, %llu with no "
             "manager; ours %d alive, %d waiting (cap %d); waits: %llu frame rate (under %.0f "
-            "fps), %llu in view, %llu too near, %llu at the cap; %.0f fps; %d foes within %.0f "
+            "fps), %llu in view, %llu too near, %llu at the cap, %llu for the spawn budget; %.0f fps; %d foes within %.0f "
             "m; %d rosters tracked (%llu evicted); %d live systemic slots",
             static_cast<double>(size), static_cast<double>(garrison), nearCount, systemic, wanting,
             u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], alive, ours - alive, cap, u[9],
-            static_cast<double>(fps), u[10], u[11], u[12], g_rate.Fps(), nf,
+            static_cast<double>(fps), u[10], u[11], u[12],
+            static_cast<unsigned long long>(g_budgetWaits), spawnsys::Rate().Fps(), nf,
             static_cast<double>(groups::kNearCm) / 100.0, g_rosterList.count(),
             static_cast<unsigned long long>(g_rostersEvicted), g_slotCount);
     }
@@ -1366,7 +1119,7 @@ int CloneDonors(const float around[3], CloneDonor* out, int most) {
         for (int i = 0; list && i < members && i < kMostMembersRead; ++i) {
             const uintptr_t member = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
             const uintptr_t who = Get<uintptr_t>(member + horde::kMemberPerson, 0);
-            if (!member || !who || ExtraOf(member)) continue;
+            if (!member || !who || IsOursAny(member)) continue;
             const Person p = ReadPerson(who, heroTeam);
             if (!p.who) continue;
             const float cm = Meters(p.at, around) * 100.0f;
@@ -1421,6 +1174,39 @@ uintptr_t RosterMemberOf(uintptr_t person, uintptr_t* roster) {
     return 0;
 }
 
+int HostileRostersNear(const float jinAt[3], float farCm, HostileRoster* out, int most) {
+    if (!g_hordeReady || !out || most <= 0 || !jinAt) return 0;
+    const uint8_t heroTeam = Get<uint8_t>(g_base + horde::kHeroTeam, 0xFF);
+    std::lock_guard lock(g_hordeLock);
+    int n = 0;
+    for (int r = 0; r < g_rosterList.count() && n < most; ++r) {
+        const uintptr_t roster = g_rosterList.at(r);
+        if (!IsRoster(roster)) continue;
+        const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
+        const int32_t members = Get<int32_t>(roster + horde::kMemberCount, 0);
+        HostileRoster h;
+        for (int i = 0; list && i < members && i < kMostMembersRead; ++i) {
+            const uintptr_t member = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+            const uintptr_t who = member ? Get<uintptr_t>(member + horde::kMemberPerson, 0) : 0;
+            if (!who || IsOursAny(member)) continue;
+            const Person p = ReadPerson(who, heroTeam);
+            if (!p.who || !p.fighter || !p.enemy || !p.alive) continue;
+            const float cm = Meters(p.at, jinAt) * 100.0f;
+            if (cm > farCm) continue;
+            ++h.hostile;
+            if (!h.member || cm < h.cm) {
+                h.member = member;
+                h.cm = cm;
+                std::memcpy(h.at, p.at, sizeof(h.at));
+            }
+        }
+        if (!h.member) continue;
+        h.roster = roster;
+        out[n++] = h;
+    }
+    return n;
+}
+
 uintptr_t MakeClone(uintptr_t roster, uintptr_t member, const char** why) {
     const char* unused = nullptr;
     const char** reason = why ? why : &unused;
@@ -1428,34 +1214,17 @@ uintptr_t MakeClone(uintptr_t roster, uintptr_t member, const char** why) {
         *reason = "the roster code is not as expected";
         return 0;
     }
-    const uintptr_t manager = Get<uintptr_t>(g_base + horde::kSpawnManager, 0);
-    if (!manager) {
-        *reason = "no spawn manager";
-        return 0;
-    }
     std::lock_guard lock(g_hordeLock);
     if (!IsRoster(roster)) {
         *reason = "the roster is gone";
         return 0;
     }
-    const uintptr_t entry = EntryOf(roster, member);
-    const uint64_t kind = Get<uint64_t>(entry, 0);
-    if (!entry || !kind) {
-        *reason = "its entry was not found";
-        return 0;
-    }
-    if (!CallMaySpawn(manager, kind)) {
-        *reason = "the spawn manager does not take its kind now";
-        return 0;
-    }
-    const int32_t index = Get<int32_t>(roster + horde::kMemberCount, -1);
-    const uintptr_t made = index >= 0 ? CallMake(manager, roster, entry, index) : 0;
-    if (!made) {
-        *reason = "the roster made no member";
-        return 0;
-    }
-    *reason = "";
-    return made;
+    spawnsys::Request r;
+    r.caller = spawnsys::Caller::Clones;
+    r.faction = spawnsys::Faction::Mongol;  // a copy of a Mongol, turned to Jin's side later
+    r.roster = roster;
+    r.entry = EntryOf(roster, member);
+    return spawnsys::Spawn(r, reason);
 }
 
 uintptr_t ClonePerson(uintptr_t member) {
@@ -1463,28 +1232,12 @@ uintptr_t ClonePerson(uintptr_t member) {
     return who && IsPerson(who) ? who : 0;
 }
 
-bool ReleaseClone(uintptr_t roster, uintptr_t member) {
-    if (!g_hordeReady || !member) {
-        return false;
-    }
-    std::lock_guard lock(g_hordeLock);
-    return IsRoster(roster) && CallTakeOut(roster, member);
+const char* ReleaseClone(uintptr_t roster, uintptr_t member) {
+    if (!g_hordeReady || !member) return "no member";
+    (void)roster;  // the registry knows it
+    // Never taken out of its roster and freed (bout 241's crash): defeated by the game's code.
+    return spawnsys::Release(member, "clones");
 }
-
-// legends_enemies.txt `spawn`: the members made of a kind, kept to take back those that never
-// appear (as the horde's own). The game's thread.
-struct KindMade {
-    uintptr_t member = 0;
-    uintptr_t roster = 0;
-    uint64_t madeMs = 0;
-    uintptr_t person = 0;
-};
-constexpr int kMostKindMade = 16;
-KindMade g_kindMade[kMostKindMade];
-// The copied entries the members are made from (0x30 bytes each). The member copies them (its
-// constructor, kMemberMadeCode), but they are kept for the run all the same.
-alignas(16) uint8_t g_kindEntries[kMostKindMade][horde::kEntryStride] = {};
-int g_nextKindEntry = 0;
 
 uintptr_t MakeOfKind(uint64_t kind, const float jinAt[3], float nearCm, const char** why) {
     const char* dummy = nullptr;
@@ -1503,17 +1256,6 @@ uintptr_t MakeOfKind(uint64_t kind, const float jinAt[3], float nearCm, const ch
         reason = "the spawn manager may not spawn it (its prefab is not loaded)";
         return 0;
     }
-    KindMade* slot = nullptr;
-    for (KindMade& k : g_kindMade) {
-        if (!k.member) {
-            slot = &k;
-            break;
-        }
-    }
-    if (!slot) {
-        reason = "too many made at once";
-        return 0;
-    }
     const uint8_t heroTeam = Get<uint8_t>(g_base + horde::kHeroTeam, 0xFF);
     std::lock_guard lock(g_hordeLock);
     for (int r = 0; r < g_rosterList.count(); ++r) {
@@ -1524,27 +1266,20 @@ uintptr_t MakeOfKind(uint64_t kind, const float jinAt[3], float nearCm, const ch
         for (int i = 0; list && i < n && i < kMostMembersRead; ++i) {
             const uintptr_t member = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
             const uintptr_t who = Get<uintptr_t>(member + horde::kMemberPerson, 0);
-            if (!member || !who) continue;
+            if (!member || !who || IsOursAny(member)) continue;
             const Person p = ReadPerson(who, heroTeam);
             if (!p.who || !p.fighter || !p.enemy || !p.alive ||
                 Meters(p.at, jinAt) * 100.0f > nearCm) {
                 continue;
             }
-            const uintptr_t entry = EntryOf(roster, member);
-            const int at = g_nextKindEntry;
-            uint8_t* copy = g_kindEntries[at];
-            if (!entry || !Read(entry, copy, horde::kEntryStride)) continue;
-            g_nextKindEntry = (g_nextKindEntry + 1) % kMostKindMade;
-            std::memcpy(copy, &kind, sizeof(kind));
-            const int32_t index = Get<int32_t>(roster + horde::kMemberCount, -1);
-            const uintptr_t made =
-                index >= 0 ? CallMake(manager, roster, reinterpret_cast<uintptr_t>(copy), index) : 0;
-            if (!made) {
-                reason = "the roster could not make the member";
-                return 0;
-            }
-            *slot = KindMade{made, roster, GetTickCount64(), 0};
-            return made;
+            spawnsys::Request q;
+            q.caller = spawnsys::Caller::Legends;
+            q.faction = spawnsys::Faction::Oni;
+            q.roster = roster;
+            q.entry = EntryOf(roster, member);
+            q.kind = kind;  // a copy of the fighter's entry with the Oni kind
+            if (!q.entry) continue;
+            return spawnsys::Spawn(q, &reason);
         }
     }
     reason = "no roster with an enemy near Jin";
@@ -1552,48 +1287,25 @@ uintptr_t MakeOfKind(uint64_t kind, const float jinAt[3], float nearCm, const ch
 }
 
 int CheckKindMade(uintptr_t* appeared, int most, int* alive) {
-    int shown = 0, up = 0;
-    const uint64_t now = GetTickCount64();
-    std::lock_guard lock(g_hordeLock);
-    for (KindMade& k : g_kindMade) {
-        if (!k.member) continue;
-        if (!IsRoster(k.roster)) {
-            k = KindMade{};  // its roster went (and let its members go)
-            continue;
+    spawnsys::Note notes[spawnsys::Inbox::kSize];
+    const int n = spawnsys::TakeNotes(spawnsys::Caller::Legends, notes, spawnsys::Inbox::kSize);
+    int shown = 0;
+    for (int i = 0; i < n; ++i) {
+        if (notes[i].event == spawnsys::Event::Appeared && appeared && shown < most) {
+            appeared[shown++] = notes[i].person;
+        } else if (notes[i].event == spawnsys::Event::NeverAppeared) {
+            Log("legends: a member made by `spawn` in roster %p did not appear in %.0f s (retired "
+                "by the spawn system)",
+                reinterpret_cast<void*>(notes[i].roster),
+                static_cast<double>(horde::kAppearMs) / 1000.0);
         }
-        const uintptr_t who = Get<uintptr_t>(k.member + horde::kMemberPerson, 0);
-        if (k.person) {
-            if (!who || Get<int32_t>(who + horde::kLife, 3) == 3) {
-                k = KindMade{};  // dead or gone: the roster keeps the member
-            } else {
-                ++up;
-            }
-            continue;
-        }
-        if (who && IsPerson(who)) {
-            k.person = who;
-            ++up;
-            if (appeared && shown < most) appeared[shown++] = who;
-            continue;
-        }
-        if (now - k.madeMs < horde::kAppearMs) continue;
-        const char* done = RetireUnspawned("legends", k.roster, k.member);
-        Log("legends: a member made by `spawn` in roster %p did not appear in %.0f s: %s",
-            reinterpret_cast<void*>(k.roster), static_cast<double>(horde::kAppearMs) / 1000.0,
-            done);
-        k = KindMade{};
     }
-    if (alive) *alive = up;
+    if (alive) *alive = spawnsys::AliveCount(spawnsys::ByCaller(spawnsys::Caller::Legends));
     return shown;
 }
 
 bool MaySpawnKind(uint64_t kind, bool* answer) {
-    const uintptr_t manager = g_hordeReady ? Get<uintptr_t>(g_base + horde::kSpawnManager, 0) : 0;
-    if (!manager || !answer) {
-        return false;
-    }
-    *answer = CallMaySpawn(manager, kind);
-    return true;
+    return g_hordeReady && spawnsys::MaySpawn(kind, answer);
 }
 
 int ReinforceRoster(uintptr_t roster, int n, int firstEntry, const char** why) {
@@ -1631,15 +1343,18 @@ int ReinforceRoster(uintptr_t roster, int n, int firstEntry, const char** why) {
             ++refused;
             continue;
         }
-        const int32_t index = Get<int32_t>(roster + horde::kMemberCount, -1);
-        if (index < 0 || index >= 4096) {
-            reason = "the roster's member count did not read";
-            break;
-        }
-        if (CallMake(manager, roster, entry, index)) {
+        // Through the spawn system (caller fortress: counted, never refused by its limits), so
+        // a member that never appears is retired as every other.
+        spawnsys::Request r;
+        r.caller = spawnsys::Caller::Fortress;
+        r.faction = spawnsys::Faction::Mongol;
+        r.roster = roster;
+        r.entry = entry;
+        const char* said = "";
+        if (spawnsys::Spawn(r, &said)) {
             ++made;
         } else {
-            reason = "MakeMember made nothing";
+            reason = said;
         }
     }
     if (made == 0 && !*reason) reason = refused ? "the spawn manager refused every entry" : "none";
@@ -1734,21 +1449,15 @@ void HordeTick(const float eye[3], float yaw, bool playing) {
     if (!g_hordeReady) {
         return;
     }
-    // The frame rate: one sample for each game frame (the clock moved).
-    const int32_t clock = Get<int32_t>(g_base + horde::kClock, 0);
-    if (clock != g_lastClock) {
-        LARGE_INTEGER now{}, frequency{};
-        QueryPerformanceCounter(&now);
-        QueryPerformanceFrequency(&frequency);
-        if (g_lastFrame.QuadPart && frequency.QuadPart) {
-            g_rate.Add(static_cast<double>(now.QuadPart - g_lastFrame.QuadPart) * 1000.0 /
-                       static_cast<double>(frequency.QuadPart));
-        }
-        g_lastFrame = now;
-        g_lastClock = clock;
-    }
+    // The spawn system first: the frame rate (each game frame), and every member of the mod's
+    // (appeared, died, retired) four times a second, before its callers look.
+    spawnsys::Tick(playing);
     // more_enemies.txt `size` / `garrison`: bigger groups (needs only the roster hooks).
     GroupTick(eye, yaw, playing);
+    // oni.txt: the Oni groups, beside the game's Mongols (OniGroups.h).
+    onigroups::Tick(eye, yaw, playing);
+    // legends_world.txt's red: where the head looks, for "an Oni ahead" (LegendsWorld.h).
+    legendsworld::NoteView(eye, yaw);
     if (!g_hordeOn.load(std::memory_order_relaxed) || !playing) {
         g_harmBig.store(false, std::memory_order_relaxed);  // no harder hits in a cutscene
         return;
@@ -1829,7 +1538,7 @@ void HordeTick(const float eye[3], float yaw, bool playing) {
     const int target = horde::Target(s, g_big, c.count.allies);
     const int want = g_failures < horde::kMostFailures ? horde::Wave(s, g_big, c.count) : 0;
     int made = 0;
-    if (want > 0 && c.enemyRosters > 0 && horde::WaveDue(s, g_rate, now, g_lastWave)) {
+    if (want > 0 && c.enemyRosters > 0 && horde::WaveDue(s, spawnsys::Rate(), now, g_lastWave)) {
         made = MakeWave(c, want, now, eye, yaw);
         if (made > 0) {
             g_made += made;
@@ -1850,8 +1559,8 @@ void HordeTick(const float eye[3], float yaw, bool playing) {
             static_cast<unsigned long long>(g_fights), c.count.allies, c.count.enemies,
             c.extrasAlive, target, g_big ? "" : " (not a big battle)", g_made,
             g_failures > 0 ? " (some never appeared)" : "",
-            g_harmed.load(std::memory_order_relaxed), g_rate.Fps(),
-            g_rate.Room(s.minFps) ? "" : " (no room: no new enemies)", c.rosters,
+            g_harmed.load(std::memory_order_relaxed), spawnsys::Rate().Fps(),
+            spawnsys::Rate().Room(s.minFps) ? "" : " (no room: no new enemies)", c.rosters,
             c.enemyRosters, static_cast<unsigned long long>(g_rostersEvicted), c.worldEnemies,
             c.worldAllies, c.addedEnemies, c.addedAllies, AllyWhyText().c_str(),
             g_bled.load(std::memory_order_relaxed), realhit::HostileSide(), c.sideAllies,
@@ -1932,6 +1641,8 @@ void Install(uintptr_t base) {
     }
     Log("horde: story roster hooks %s (intro_horde.txt turns it on)",
         g_hordeReady ? "ready" : (code ? "NOT ready (hook failed)" : "NOT ready (code differs)"));
+    // The spawn system makes every member through the calls checked above.
+    spawnsys::SetGame(base, g_hordeReady);
 }
 
 void Remove() {
@@ -1939,6 +1650,7 @@ void Remove() {
     g_hordeOn.store(false);
     g_harmBig.store(false);
     g_hordeReady = false;
+    spawnsys::SetGame(g_base, false);
     g_cooldownHook = {};
     g_suppressHook = {};
     g_unspawnHook = {};
@@ -1961,6 +1673,8 @@ void Set(bool on, const Settings& settings) {
     const float oldGarrison = g_garrison.exchange(garrison);
     const int oldCap = g_groupCap.exchange(settings.cap);
     const float oldFps = g_groupFps.exchange(settings.fps);
+    // The one cap and frame-rate guard of every caller's members (SpawnSystem.h).
+    spawnsys::SetLimits(settings.cap, settings.fps);
     if (was == on && oldOften == often && oldMany == many && oldGroups == groups &&
         oldSize == size && oldGarrison == garrison && oldCap == settings.cap &&
         oldFps == settings.fps) {

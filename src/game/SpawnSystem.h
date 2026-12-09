@@ -1,0 +1,612 @@
+#pragma once
+
+// The mod's one spawn system (2026-12-09). The owner: "I still want Mongols, and I want an
+// ADDITIONAL enemy spawn that spawns Oni ... two different enemy groups spawned concurrently.
+// This may require decoupling the spawn system and creating an entirely new class."
+//
+// Before, five callers each made roster members their own way and kept their own lists:
+// bigger groups (more_enemies.txt size/garrison, g_groupOurs), the story horde
+// (intro_horde.txt, g_extras), legends_enemies.txt `spawn` (g_kindMade), the fortress's
+// counter-attack (fortress.txt, nothing kept) and Ghost Host's clones (ghost_host.txt
+// visible, freed again by ReleaseClone: the take-out that crashed bout 241). Now every member
+// the mod makes goes through one path, Spawn (SpawnSystem.cpp): the game's MaySpawn, MakeMember
+// and AddToList, as the roster's own start makes one (docs/RE-NOTES.md "Group members"); and
+// into one registry: who asked (the caller), its faction, its roster, when it was made, whether
+// its person appeared and is alive. Members that never appear are retired for everyone the same
+// way (defeated in their roster by the game's own code, never taken out: RetireUnspawned); a
+// member that must go while its person lives (a clone sent away) is defeated by the game's own
+// "defeat this member" (+0x9455A0), never freed. One cap on the mod's members alive or waiting,
+// one frame-rate guard and one budget (a token bucket) for all background callers; event-driven
+// callers (the fortress's wave, a cast's clones) are counted but not refused by them.
+//
+// Factions (Faction): Mongol is the game's own (its systemic pools and camps spawn them as
+// ever, the groups multiplier copies them); Oni is the mod's (OniGroups.h spawns Oni groups of
+// their own, legends `spawn` adds Oni to a fight). More can be added: the registry, the log and
+// the counts are per faction. Both factions are hostile to Jin. They do not fight each other: an
+// Oni group's members are made in a host roster of the game's (the only safe way the mod knows to
+// start members: no roster or encounter of its own is started, OniGroups.h), so to the game they
+// are of that roster's side, the hostile one.
+//
+// The death feed (Deaths, Watch): every hostile person near Jin the system saw alive and then
+// dead, with its faction and place, and every mod member's death; for the loot drops
+// (feat/gear-slice) and anything else that wants "an enemy died, of which faction".
+//
+// The pure part is here (spawn_system_selftest); the game side is SpawnSystem.cpp.
+
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+
+#include "game/AnimalKind.h"
+
+namespace tsv::spawnsys {
+
+// --- Factions ---------------------------------------------------------------------------------
+
+enum class Faction : uint8_t { Mongol, Oni, Count };
+inline constexpr int kFactions = static_cast<int>(Faction::Count);
+
+inline const char* FactionName(Faction f) {
+    switch (f) {
+        case Faction::Mongol: return "Mongol";
+        case Faction::Oni: return "Oni";
+        default: return "?";
+    }
+}
+
+// The game's Oni tribe bit of an archetype's flags (LegendsEnemies.h kTribeOni).
+inline constexpr uint32_t kTribeOniFlag = 0x8000;
+
+inline bool OniArchetype(int32_t archetype) {
+    return animal::Known(archetype) && (animal::Flags(archetype) & kTribeOniFlag) != 0;
+}
+
+// A person's faction by his archetype alone (not one of the mod's: the registry knows those).
+inline Faction FactionOfArchetype(int32_t archetype) {
+    return OniArchetype(archetype) ? Faction::Oni : Faction::Mongol;
+}
+
+// --- Callers ----------------------------------------------------------------------------------
+
+enum class Caller : uint8_t { Groups, Horde, Legends, Oni, Fortress, Clones, Count };
+inline constexpr int kCallers = static_cast<int>(Caller::Count);
+
+inline const char* CallerName(Caller c) {
+    switch (c) {
+        case Caller::Groups: return "groups";
+        case Caller::Horde: return "horde";
+        case Caller::Legends: return "legends";
+        case Caller::Oni: return "oni";
+        case Caller::Fortress: return "fortress";
+        case Caller::Clones: return "clones";
+        default: return "?";
+    }
+}
+
+// Which of the system's limits a caller's requests answer to. Background callers (they make
+// members on their own, four times a second) answer to all three; event-driven ones (a wave the
+// fortress sends once, the clones of one cast) are counted against the cap, so the background
+// yields to them, but are never refused by it: a refused wave or cast is not asked again.
+struct Policy {
+    bool cap = true;     // the one cap on the mod's members alive or waiting
+    bool fps = true;     // the frame-rate guard
+    bool budget = true;  // the token bucket
+};
+
+inline Policy PolicyOf(Caller c) {
+    if (c == Caller::Fortress || c == Caller::Clones) return Policy{false, false, false};
+    return Policy{};
+}
+
+// --- The budget -------------------------------------------------------------------------------
+//
+// One bucket for all background callers: kBurst at once at most, refilled at kPerSecond. The
+// bigger groups alone made at most 2 a batch every 0.75 s (2.7 a second); the Oni groups and the
+// horde now share it.
+
+inline constexpr float kBudgetBurst = 6.0f;
+inline constexpr float kBudgetPerSecond = 4.0f;
+
+class Budget {
+public:
+    void Refill(uint64_t nowMs) {
+        if (at_ && nowMs > at_) {
+            tokens_ += static_cast<float>(nowMs - at_) / 1000.0f * kBudgetPerSecond;
+            if (tokens_ > kBudgetBurst) tokens_ = kBudgetBurst;
+        }
+        at_ = nowMs;
+    }
+    bool Has() const { return tokens_ >= 1.0f; }
+    bool Take() {
+        if (!Has()) return false;
+        tokens_ -= 1.0f;
+        return true;
+    }
+    float tokens() const { return tokens_; }
+
+private:
+    float tokens_ = kBudgetBurst;
+    uint64_t at_ = 0;
+};
+
+// --- Admission --------------------------------------------------------------------------------
+
+// Why a request made nothing: the system's limits (Admit), then the game's answers (Spawn).
+enum class Refusal : uint8_t {
+    None, NotReady, Cap, Fps, Budget, Full,          // the system's
+    RosterGone, NoEntry, MayNot, MakeFailed, Count,  // the game's
+};
+
+inline const char* RefusalName(Refusal r) {
+    switch (r) {
+        case Refusal::None: return "made";
+        case Refusal::NotReady: return "the game's roster code is not as expected";
+        case Refusal::Cap: return "the mod's members are at the cap (more_enemies.txt cap)";
+        case Refusal::Fps: return "the frame rate is under the guard (more_enemies.txt fps)";
+        case Refusal::Budget: return "the spawn budget is spent for now";
+        case Refusal::Full: return "the spawn registry is full";
+        case Refusal::RosterGone: return "the roster is gone";
+        case Refusal::NoEntry: return "the member's roster entry was not found";
+        case Refusal::MayNot: return "the game's spawn manager refused the kind (MaySpawn)";
+        case Refusal::MakeFailed: return "the game made no member (MakeMember)";
+        default: return "?";
+    }
+}
+
+// Whether the refusal is one of the system's limits (a wait), not the game's answer.
+inline bool Limit(Refusal r) {
+    return r == Refusal::Cap || r == Refusal::Fps || r == Refusal::Budget || r == Refusal::Full;
+}
+
+// Whether a request of `caller` may be made now. `ours`: the mod's members alive or waiting
+// to appear (all callers); `cap` the one cap; `fpsRoom` the frame rate is over the guard;
+// `registryFull` no slot left to keep it in (no member is made that is not kept).
+inline Refusal Admit(Caller caller, int ours, int cap, bool fpsRoom, const Budget& budget,
+                     bool registryFull) {
+    if (registryFull) return Refusal::Full;
+    const Policy p = PolicyOf(caller);
+    if (p.cap && ours >= cap) return Refusal::Cap;
+    if (p.fps && !fpsRoom) return Refusal::Fps;
+    if (p.budget && !budget.Has()) return Refusal::Budget;
+    return Refusal::None;
+}
+
+// --- The registry -----------------------------------------------------------------------------
+
+// A member of ours that never had a person in this long is retired (IntroHorde.h kAppearMs).
+inline constexpr uint64_t kAppearMs = 12000;
+
+enum class Life : uint8_t { Waiting, Alive };
+
+struct Member {
+    uintptr_t member = 0;   // the game's roster member (0: a free slot)
+    uintptr_t roster = 0;
+    uintptr_t person = 0;   // once it appeared
+    Caller caller = Caller::Groups;
+    Faction faction = Faction::Mongol;
+    uint32_t group = 0;     // the caller's own tag (an Oni group's number; 0 none)
+    uint64_t madeMs = 0;
+    uint64_t appearedMs = 0;
+    Life life = Life::Waiting;
+    float at[3] = {};       // where its person was last seen
+    bool atKnown = false;
+};
+
+// What is read of a member now.
+struct Look {
+    bool rosterLive = true;  // its roster is still a roster
+    uintptr_t person = 0;    // the member's person, if it is one
+    bool alive = false;      // that person lives (life 0, health above 0)
+    float at[3] = {};
+    bool atKnown = false;
+};
+
+enum class Event : uint8_t { None, Appeared, Died, RosterGone, NeverAppeared, Count };
+
+inline const char* EventName(Event e) {
+    switch (e) {
+        case Event::None: return "none";
+        case Event::Appeared: return "appeared";
+        case Event::Died: return "died";
+        case Event::RosterGone: return "its roster went";
+        case Event::NeverAppeared: return "never appeared";
+        default: return "?";
+    }
+}
+
+// The member's next step. Appeared keeps it (now alive); Died, RosterGone and NeverAppeared end
+// it (the slot is freed; NeverAppeared is retired in its roster first, by the game side).
+inline Event Step(Member& m, const Look& l, uint64_t nowMs) {
+    if (!m.member) return Event::None;
+    if (!l.rosterLive) return Event::RosterGone;
+    if (l.atKnown) {
+        std::memcpy(m.at, l.at, sizeof(m.at));
+        m.atKnown = true;
+    }
+    if (m.life == Life::Waiting) {
+        if (l.person) {
+            m.person = l.person;
+            m.appearedMs = nowMs ? nowMs : 1;
+            m.life = Life::Alive;
+            return l.alive ? Event::Appeared : Event::Died;
+        }
+        return nowMs >= m.madeMs && nowMs - m.madeMs >= kAppearMs ? Event::NeverAppeared
+                                                                   : Event::None;
+    }
+    if (!l.person || !l.alive) return Event::Died;
+    if (l.person != m.person) m.person = l.person;
+    return Event::None;
+}
+
+// The filter of a count: a caller, a faction, a group, or any.
+struct Filter {
+    int caller = -1;   // static_cast<int>(Caller), -1 any
+    int faction = -1;  // static_cast<int>(Faction), -1 any
+    uint32_t group = 0;  // 0 any
+    bool Takes(const Member& m) const {
+        return m.member && (caller < 0 || caller == static_cast<int>(m.caller)) &&
+               (faction < 0 || faction == static_cast<int>(m.faction)) &&
+               (!group || group == m.group);
+    }
+};
+inline Filter ByCaller(Caller c) { return Filter{static_cast<int>(c), -1, 0}; }
+inline Filter ByFaction(Faction f) { return Filter{-1, static_cast<int>(f), 0}; }
+inline Filter ByGroup(Caller c, uint32_t g) { return Filter{static_cast<int>(c), -1, g}; }
+
+class Registry {
+public:
+    static constexpr int kSize = 384;
+
+    // Kept, or nullptr if there is no room (or it is kept already, or no member).
+    Member* Add(const Member& m) {
+        if (!m.member || Find(m.member)) return nullptr;
+        for (Member& s : at_) {
+            if (!s.member) {
+                s = m;
+                return &s;
+            }
+        }
+        return nullptr;
+    }
+    const Member* Find(uintptr_t member) const {
+        if (!member) return nullptr;
+        for (const Member& s : at_) {
+            if (s.member == member) return &s;
+        }
+        return nullptr;
+    }
+    Member* Find(uintptr_t member) {
+        return const_cast<Member*>(static_cast<const Registry*>(this)->Find(member));
+    }
+    const Member* FindPerson(uintptr_t person) const {
+        if (!person) return nullptr;
+        for (const Member& s : at_) {
+            if (s.member && s.person == person) return &s;
+        }
+        return nullptr;
+    }
+    bool Remove(uintptr_t member) {
+        Member* m = Find(member);
+        if (!m) return false;
+        *m = Member{};
+        return true;
+    }
+    // A roster ended (or the tracker let it go): its members are the game's to free; forgotten.
+    int ForgetRoster(uintptr_t roster) {
+        int n = 0;
+        for (Member& s : at_) {
+            if (s.member && s.roster == roster) {
+                s = Member{};
+                ++n;
+            }
+        }
+        return n;
+    }
+    bool Full() const { return Count(Filter{}) >= kSize; }
+    // Alive or waiting to appear.
+    int Count(const Filter& f) const {
+        int n = 0;
+        for (const Member& s : at_) n += f.Takes(s) ? 1 : 0;
+        return n;
+    }
+    int Alive(const Filter& f) const {
+        int n = 0;
+        for (const Member& s : at_) n += f.Takes(s) && s.life == Life::Alive ? 1 : 0;
+        return n;
+    }
+    int Waiting(const Filter& f) const { return Count(f) - Alive(f); }
+    // The cap's count: every member of the callers whose policy has the cap, and the others too
+    // (event-driven ones are counted, never refused).
+    int ForCap() const { return Count(Filter{}); }
+    template <typename F>
+    void ForEach(F f) {
+        for (Member& s : at_) {
+            if (s.member) f(s);
+        }
+    }
+    template <typename F>
+    void ForEach(F f) const {
+        for (const Member& s : at_) {
+            if (s.member) f(s);
+        }
+    }
+    void Clear() {
+        for (Member& s : at_) s = Member{};
+    }
+
+private:
+    Member at_[kSize] = {};
+};
+
+// --- Events, per caller -----------------------------------------------------------------------
+//
+// What happened to a caller's members since it last asked (the caller drains its own: the
+// groups count failures per roster, the horde logs appearances, the Oni groups fill and end).
+
+struct Note {
+    Event event = Event::None;
+    uintptr_t member = 0;
+    uintptr_t roster = 0;
+    uintptr_t person = 0;
+    uint32_t group = 0;
+    Faction faction = Faction::Mongol;
+    uint64_t madeMs = 0;
+    uint64_t ms = 0;
+    float at[3] = {};
+};
+
+class Inbox {
+public:
+    static constexpr int kSize = 64;
+    void Push(const Note& n) {
+        at_[(first_ + count_) % kSize] = n;
+        if (count_ < kSize) {
+            ++count_;
+        } else {
+            first_ = (first_ + 1) % kSize;  // full: the oldest goes
+            ++dropped_;
+        }
+    }
+    int Take(Note* out, int most) {
+        int n = 0;
+        while (count_ > 0 && n < most) {
+            out[n++] = at_[first_];
+            first_ = (first_ + 1) % kSize;
+            --count_;
+        }
+        return n;
+    }
+    int count() const { return count_; }
+    uint64_t dropped() const { return dropped_; }
+    void Clear() { *this = Inbox(); }
+
+private:
+    Note at_[kSize] = {};
+    int first_ = 0;
+    int count_ = 0;
+    uint64_t dropped_ = 0;
+};
+
+// --- The death feed ---------------------------------------------------------------------------
+
+struct Death {
+    uint64_t seq = 0;       // 1, 2, 3 ... in the order seen
+    uintptr_t person = 0;
+    Faction faction = Faction::Mongol;
+    int32_t archetype = -1;
+    bool ours = false;      // one of the mod's members
+    Caller caller = Caller::Groups;  // when ours
+    uint64_t ms = 0;
+    float at[3] = {};
+};
+
+class Deaths {
+public:
+    static constexpr int kSize = 64;
+    void Push(Death d) {
+        d.seq = ++seq_;
+        at_[next_] = d;
+        next_ = (next_ + 1) % kSize;
+    }
+    // The deaths after `*cursor` (oldest first), at most `most`; `*cursor` moves past them. A
+    // cursor of 0 starts at the oldest kept. Deaths pushed out of the ring before they were read
+    // are lost (the reader asks at least once a second; 64 deaths in a second do not happen).
+    int Since(uint64_t* cursor, Death* out, int most) const {
+        if (!cursor || !out || most <= 0) return 0;
+        int n = 0;
+        const uint64_t oldest = seq_ > kSize ? seq_ - kSize + 1 : 1;
+        uint64_t s = *cursor + 1 < oldest ? oldest : *cursor + 1;
+        for (; s <= seq_ && n < most; ++s) {
+            const Death& d = at_[(next_ + kSize - static_cast<int>(seq_ - s) - 1) % kSize];
+            if (d.seq == s) out[n++] = d;
+        }
+        *cursor = s - 1;
+        return n;
+    }
+    uint64_t last() const { return seq_; }
+    void Clear() { *this = Deaths(); }
+
+private:
+    Death at_[kSize] = {};
+    int next_ = 0;
+    uint64_t seq_ = 0;
+};
+
+// The hostile people near Jin seen alive, to tell their deaths (the census lists only the
+// living: one who was listed and is not now is looked at again by the game side, and is a death
+// if his person is still a person and not alive).
+struct Watched {
+    uintptr_t person = 0;
+    int32_t archetype = -1;
+    float at[3] = {};
+    uint64_t lastMs = 0;
+};
+
+class Watch {
+public:
+    static constexpr int kSize = 192;
+    static constexpr uint64_t kForgetMs = 4000;  // not seen this long (out of range): forgotten
+
+    // `who` seen alive now.
+    void Seen(uintptr_t who, int32_t archetype, const float at[3], uint64_t nowMs) {
+        if (!who) return;
+        int empty = -1, oldest = 0;
+        for (int i = 0; i < kSize; ++i) {
+            if (at_[i].person == who) {
+                Set(at_[i], who, archetype, at, nowMs);
+                return;
+            }
+            if (!at_[i].person && empty < 0) empty = i;
+            if (at_[i].lastMs < at_[oldest].lastMs) oldest = i;
+        }
+        Set(at_[empty >= 0 ? empty : oldest], who, archetype, at, nowMs);
+    }
+    // The watched not seen at `nowMs` (the scan that just ran), at most `most`: the game side
+    // asks of each whether he died (then Drop) or only went out of range (kept till kForgetMs).
+    int Missing(uint64_t nowMs, Watched* out, int most) {
+        int n = 0;
+        for (Watched& w : at_) {
+            if (!w.person || w.lastMs == nowMs) continue;
+            if (nowMs - w.lastMs > kForgetMs) {
+                w = Watched{};
+                continue;
+            }
+            if (n < most) out[n++] = w;
+        }
+        return n;
+    }
+    void Drop(uintptr_t who) {
+        for (Watched& w : at_) {
+            if (w.person == who) w = Watched{};
+        }
+    }
+    int count() const {
+        int n = 0;
+        for (const Watched& w : at_) n += w.person ? 1 : 0;
+        return n;
+    }
+    void Clear() { *this = Watch(); }
+
+private:
+    static void Set(Watched& w, uintptr_t who, int32_t archetype, const float at[3], uint64_t nowMs) {
+        w.person = who;
+        w.archetype = archetype;
+        if (at) std::memcpy(w.at, at, sizeof(w.at));
+        w.lastMs = nowMs;
+    }
+    Watched at_[kSize] = {};
+};
+
+// --- The log's summary ------------------------------------------------------------------------
+
+// Per caller and per faction: made, appeared, died, never appeared, refused (by reason).
+struct Tally {
+    uint64_t made[kCallers] = {};
+    uint64_t appeared[kCallers] = {};
+    uint64_t died[kCallers] = {};
+    uint64_t never[kCallers] = {};
+    uint64_t refused[kCallers][static_cast<int>(Refusal::Count)] = {};
+    uint64_t madeBy[kFactions] = {};
+    uint64_t diedBy[kFactions] = {};
+};
+
+}  // namespace tsv::spawnsys
+
+// --- The game side (SpawnSystem.cpp) ----------------------------------------------------------
+
+#include <mutex>
+
+#include "game/IntroHorde.h"
+
+namespace tsv::spawnsys {
+
+// The one lock of the rosters' list (MoreEnemies.cpp) and the registry: recursive, because a
+// call into the game (MakeMember) may start or end a roster, whose hook takes it again.
+std::recursive_mutex& Lock();
+
+// From enemies::Install: the game's image and whether every byte the roster calls rely on is as
+// expected (the horde's checks). Nothing is made when not.
+void SetGame(uintptr_t base, bool ready);
+bool Ready();
+
+// The one cap and the frame-rate guard (more_enemies.txt `cap`, `fps`), from enemies::Set.
+void SetLimits(int cap, float fps);
+
+// A request to make one member of `roster` from `entry` (an entry of its data, or of the mod's
+// own copy). `kind`, if not 0, replaces the entry's kind (its first 8 bytes) in a copy the
+// system keeps: legends `spawn` and the Oni groups make Oni from a Mongol's entry so.
+struct Request {
+    Caller caller = Caller::Groups;
+    Faction faction = Faction::Mongol;
+    uintptr_t roster = 0;
+    uintptr_t entry = 0;
+    uint64_t kind = 0;
+    uint32_t group = 0;
+};
+
+// The one path: admission (the cap, the frame rate, the budget), the spawn manager's MaySpawn
+// for the kind, MakeMember and AddToList as the roster's start does; then kept in the registry.
+// Returns the member, or 0 and `why`. `refusal` (optional): which limit refused it (None when the
+// game refused). Under Lock() (taken here; callers may hold it).
+uintptr_t Spawn(const Request& r, const char** why, Refusal* refusal = nullptr);
+
+// The game thread, four times a second (enemies::HordeTick, before its callers): the frame rate,
+// the budget, every member's step (appeared, died, retired), the census's deaths, and a summary
+// in the log every 10 s while anything was made.
+void Tick(bool playing);
+
+// The frame rate the system samples (each HordeTick, one sample a game frame), for the callers'
+// own guards. The game thread.
+const horde::FrameRate& Rate();
+
+// A caller's events since it last asked (oldest first), at most `most`.
+int TakeNotes(Caller c, Note* out, int most);
+
+// Counts (alive or waiting, alive) for a filter; the cap's count.
+int Count(const Filter& f);
+int AliveCount(const Filter& f);
+int CapCount();
+int Cap();
+
+// Whether `member` is one of the mod's (any caller), and which caller; its registry record.
+bool IsOurs(uintptr_t member, Caller* caller = nullptr);
+bool Record(uintptr_t member, Member* out);
+
+// A member of ours must go now (a clone sent away): if its person never appeared it is
+// retired as any unspawned member (defeated in its roster, left in its list); if its person
+// lives, the game's own "defeat this member" defeats it (the person dies; nothing is freed).
+// Returns what was done, for the log.
+const char* Release(uintptr_t member, const char* who);
+
+// A roster went (MoreEnemies.cpp's roster end hook, or its tracker let it go): its members are
+// forgotten. Under Lock().
+void ForgetRoster(uintptr_t roster);
+
+// The game's MaySpawn for a kind (read only). False when not ready.
+bool MaySpawn(uint64_t kind, bool* answer);
+// The entry of `roster`'s data that `member` was made from (the same 0x28 bytes, or the first
+// of the same kind); 0 if none.
+uintptr_t EntryOf(uintptr_t roster, uintptr_t member);
+// Whether `roster` is still a roster (its vtable).
+bool IsRoster(uintptr_t roster);
+
+// --- For anyone (any thread) ---------------------------------------------------------------
+
+// A person's faction: the registry's for one of the mod's members, else by his archetype.
+Faction FactionOfPerson(uintptr_t person);
+// Whether `person` is the person of one of the mod's members.
+bool IsModMade(uintptr_t person);
+// The deaths seen since `*cursor` (start with 0), oldest first, at most `most`; `*cursor` moves.
+// Every hostile person near Jin (within 200 m) seen alive and then dead, and every mod member's.
+int DeathsSince(uint64_t* cursor, Death* out, int most);
+// The live Oni people the system knows (the mod's Oni members that appeared and live), with their
+// places (world cm), at most `most`. For the red (LegendsWorldGame.cpp).
+int OniPeople(uintptr_t* who, float (*at)[3], int most);
+
+// The people of the mod's Oni members waiting to appear, published for any thread (the flavor
+// hook asks whether the object it is given is one: LegendsEnemiesGame.cpp looks), at most
+// kMostOniWaiting; 0 slots are free.
+inline constexpr int kMostOniWaiting = 32;
+int OniWaitingMembers(uintptr_t* out, int most);
+
+}  // namespace tsv::spawnsys

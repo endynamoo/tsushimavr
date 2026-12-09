@@ -13,7 +13,7 @@
 //   melee_tags, miss_mark, occupation_dump, recording, sound_probe, sync_marks, systemic_dump,
 //   rein_rope_probe, pose_latency, controller_overlay and window_sparks (recordings), and the
 //   switches whose text is a probe and nothing else: hand_interact (probe), parry_kick (probe),
-//   title_scene (probe), legends_world (probe), chi_homura (test);
+//   title_scene (probe), chi_homura (test);
 // - the player's own: reach (the body's calibration), turn_mode (comfort), launcher_dev;
 // - commands and records: pad_cmd, enemy_scan_*, scan_*, tsushimavr_progress, tsushimavr_state;
 // - jin_buffs (empty: no buff asked) and training_mode (not read by the mod).
@@ -85,9 +85,14 @@ inline const std::vector<Default>& All() {
         // Spawns: the mod's own numbers (MoreEnemies.h, the same with an empty file).
         {L"more_enemies.txt", "48 24 12 size 3 garrison 3\n"},
         {L"intro_horde.txt", "10 14 1 72 3 2 8 20 100 1\n"},
+        // The Mongols stay the game's (2026-12-09, the owner: "I still want Mongols"): no swaps
+        // (no `chance`), the Oni looks for the mod's Oni members only (LegendsEnemies.h
+        // kShippedText; the 2026-12-09 text is read as this one).
         {L"legends_enemies.txt",
-         "chance 1\nlooks_all\nlooks_probe\nlooks mongols_heavy_oni_mask\nlooks mongols_melee_oni_mask_01\n"
-         "looks mongols_ranged_oni_mask_01\nlooks mongols_melee_oni_mask_02\nspawn brute_oni\nspawn oni_berserker\n"},
+         "looks_probe\nlooks mongols_heavy_oni_mask\nlooks mongols_melee_oni_mask_01\n"
+         "looks mongols_ranged_oni_mask_01\nlooks mongols_melee_oni_mask_02\n"},
+        // An additional spawn of Oni groups beside the Mongols (OniGroups.h).
+        {L"oni.txt", "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\n"},
         // A fortress's garrison logged, and the liberated fortress retaken (on: being built).
         {L"fortress.txt", "probe reoccupy\n"},
         // Legends gear's drops, body slots and satchel (on: "ship everything on", 2026-12-09).
@@ -109,6 +114,9 @@ inline const std::vector<Default>& All() {
         {L"upscale.txt", "sharpen 0.6\n"},
         {L"foliage.txt", "flowers 6\nfar 1.5\nbattle 4\nstill 20\n"},
         {L"sunshine.txt", "hour 12\nweather clear\nprobe\n"},
+        // The Legends red where live Oni are (LegendsWorld.h; 2026-12-09, the owner: "I like the
+        // red effect ... place it when we run into Oni enemies", "lighten the red by 30%").
+        {L"legends_world.txt", "red\nstrength 0.7\n"},
         {L"sound_block.txt", ""},
         {L"main_menu.txt", "\n"},
         {L"auto_continue.txt", ""},

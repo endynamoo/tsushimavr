@@ -258,12 +258,12 @@ int ReinforceRoster(uintptr_t roster, int n, int firstEntry, const char** why);
 // copy of that fighter's roster entry with its kind (first 8 bytes) set to `kind`, made and
 // listed as the roster's start does (MakeMember, AddToList). Nothing is made unless the spawn
 // manager may spawn `kind` (MaySpawn). Returns the member, or 0 with `why` saying why not.
-// Members that have no person after horde::kAppearMs are defeated in their roster by the
-// game's code and left in its list (CheckKindMade; never taken out: bout 241's crash).
+// Made through the spawn system (caller legends, faction Oni): members that have no person after
+// its kAppearMs are defeated in their roster by the game's code and left in its list.
 uintptr_t MakeOfKind(uint64_t kind, const float jinAt[3], float nearCm, const char** why);
-// The members MakeOfKind made: those that appeared (their person is written to `appeared`, at
-// most `most`, each once), those that never did defeated in their roster. Returns how many
-// appeared now; `alive` (optional) how many of them are up.
+// The members MakeOfKind made that appeared since the last call (their person is written to
+// `appeared`, at most `most`, each once; the spawn system's notes). Returns how many; `alive`
+// (optional) how many of them are up.
 int CheckKindMade(uintptr_t* appeared, int most, int* alive);
 // Any thread: whether the last fight the horde counted is a big battle. Unlike the damage
 // rule's flag, it stays through the battle's cutscenes, until the fight is over or
@@ -295,11 +295,25 @@ uintptr_t RosterMemberOf(uintptr_t person, uintptr_t* roster);
 // A new member of `roster` made from the entry `member` was made from, as the roster's start
 // makes one (MaySpawn, MakeMember, AddToList). 0 and `why` if not.
 uintptr_t MakeClone(uintptr_t roster, uintptr_t member, const char** why);
+// The Oni groups' hosts (OniGroupsGame.cpp), the game's thread: each tracked roster with a living
+// hostile fighter of the game's own (not one of the mod's members) within `farCm` of `jinAt`
+// (flat): its nearest such member (`member`, his person's place `at`, `cm` from Jin) and how many
+// it has living there. At most `most`. 0 if the roster code is not as expected.
+struct HostileRoster {
+    uintptr_t roster = 0;
+    uintptr_t member = 0;
+    float at[3] = {};
+    float cm = 0.0f;
+    int hostile = 0;
+};
+int HostileRostersNear(const float jinAt[3], float farCm, HostileRoster* out, int most);
 // The person of a member we made (0 until it appears).
 uintptr_t ClonePerson(uintptr_t member);
-// Takes a member we made out of its roster again and lets it go (its person with it, if the
-// game takes it away: the research's live check).
-bool ReleaseClone(uintptr_t roster, uintptr_t member);
+// A member we made must go (the spawn system's Release): never taken out of its roster and freed
+// (bout 241's crash, the game's AI keeps weak pointers to a fight's members): one that never
+// appeared is retired in its roster, one whose person lives is defeated by the game's own code.
+// Returns what was done, for the log.
+const char* ReleaseClone(uintptr_t roster, uintptr_t member);
 
 // --- Bigger groups (more_enemies.txt `size` and `garrison`, 2026-12-08) -----------------------
 //
