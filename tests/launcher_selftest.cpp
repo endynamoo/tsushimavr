@@ -770,6 +770,24 @@ void TestSkip() {
     x.gameRunning = true;
     Check("skip: already running", DecideSkip(x) == SkipWhy::Running);
     x = in;
+    x.stereoFailed = true;
+    Check("skip: native stereo failed at the last start", DecideSkip(x) == SkipWhy::StereoFailed &&
+                                                            !SkipText(SkipWhy::StereoFailed).empty());
+    {
+        tsv::syncstereo::Failure f;
+        Check("stereo failure: none: no box", !ShowStereoFailure(f) && StereoFailureLine(f) == L"No failure on record");
+        f.there = true;
+        f.when = "2026-12-09 14:31:35";
+        f.reason = "the pairs stopped for 30 s in play";
+        Check("stereo failure: shown once", ShowStereoFailure(f));
+        Check("stereo failure: the box says why and asks", StereoFailureBox(f).find(L"the pairs stopped") != std::wstring::npos &&
+                                                             StereoFailureBox(f).find(L"Turn Native stereo off") != std::wstring::npos &&
+                                                             StereoFailureBox(f).find(L"was closed") != std::wstring::npos);
+        f.seen = true;
+        Check("stereo failure: seen: no box, still on the System page",
+              !ShowStereoFailure(f) && StereoFailureLine(f).find(L"(the game closed)") != std::wstring::npos);
+    }
+    x = in;
     x.lastFound = false;
     Check("skip: no start yet", DecideSkip(x) == SkipWhy::NoGoodStart);
     x = in;
@@ -1287,7 +1305,24 @@ void TestGuardAndHeadset() {
 
     // native_stereo.txt's words, as the mod reads them.
     Check("vr aa: native stereo on", NativeStereoOn("on\n") && NativeStereoOn("# both eyes\nON\neyes=1\n") &&
-                                         NativeStereoOn("sync=on") && NativeStereoOn("sync on\r\n"));
+                                         NativeStereoOn("sync=on") && NativeStereoOn("sync on\r\n") &&
+                                         NativeStereoOn("on fallback\n") && NativeStereoOn("sync on fallback") &&
+                                         NativeStereoOn("on quit\n"));
+    Check("vr aa: native stereo not on with other second words",
+          !NativeStereoOn("on fallbacks\n") && !NativeStereoOn("on fallback extra\n") && !NativeStereoOn("probe fallback\n"));
+    {
+        // The Picture tab's choice writes what the mod reads.
+        const Setting* native = nullptr;
+        for (const Setting& setting : Settings()) {
+            if (std::wstring(setting.file) == L"native_stereo.txt") native = &setting;
+        }
+        Check("native stereo: a choice on the Picture tab", native && native->kind == Kind::Choice &&
+                                                               native->tab == Tab::Picture && native->choices &&
+                                                               native->choices->size() == 3 &&
+                                                               !(*native->choices)[0].text &&
+                                                               NativeStereoOn((*native->choices)[1].text) &&
+                                                               NativeStereoOn((*native->choices)[2].text));
+    }
     Check("vr aa: native stereo not on", !NativeStereoOn("") && !NativeStereoOn("probe\n") &&
                                              !NativeStereoOn("on\noff\n") && !NativeStereoOn("# on\n") &&
                                              !NativeStereoOn("depth_state=1\n") && !NativeStereoOn("eyes=on\n"));

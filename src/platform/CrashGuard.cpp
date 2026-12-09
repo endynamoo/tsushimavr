@@ -415,6 +415,11 @@ const progress::Progress& Previous() {
     return g_previous;
 }
 
+std::string Started() {
+    std::lock_guard lock(g_progressMutex);
+    return g_progress.started;
+}
+
 void Mark(progress::Stage stage) {
     std::lock_guard lock(g_progressMutex);
     if (stage == g_progress.stage ||

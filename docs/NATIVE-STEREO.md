@@ -587,7 +587,9 @@ the function's first bytes. What changed:
   last pair. A pause ends with `the pause is over: the second render tries again`; each pause is
   twice the last (10, 20, 40, 80, then 160 s; a good health window starts over at 10 s)
   (`Backoff`, tested). Skipped ticks retry for the whole run; the other health verdicts give up
-  after 3 pauses. It falls back for the run on:
+  after 3 pauses. It stops for the run on the failures below; since 2026-12-09 a failure is
+  never silent (B8): the player is told and the game closes, or with `on fallback` the run goes
+  on in AER with a message in the headset:
   - a fault in any call (as before);
   - the health check, twice in a row over windows of 300 ticks (`Judge`, tested), pausing first
     as above: under half the
@@ -596,9 +598,11 @@ the function's first bytes. What changed:
     renders (the eyes cannot be told apart), or under half the headset's frames showed a pair;
     a bad window logs `health: ...` first;
   - **the crash guard**: `native_stereo_try.txt` is written when the second render first runs
-    and removed after a minute (or when it stops on its own, or `on` is turned off). Found at the
-    next start, that start only probes (AER) and removes it; the start after tries `on` again.
-  - the second render's calls not all found (another build): AER.
+    and removed once it has run 1200 times (about 20 s of pairs; or when it stops on its own, or
+    `on` is turned off). Found at the next start, see B8: counted only when it is the last
+    start's and that start did not close normally; one retry, then a failure.
+  - the second render's calls not all found (another build), or its hooks not made;
+  - the pairs stopped: 30 s of 3D ticks in play without a pair (B8).
 - **The frame rate**, every 10 s: `sync stereo: second render 10 s: T 3D ticks/s, R second
   renders/s = R pairs/s (each eye R fps), P presents/s; of A asked: ran N (avg X ms, worst Y ms
   on the game's thread), skipped M (a jobs still running after 3 ms, b a job opened after frame
@@ -644,13 +648,63 @@ rule, the plan's 67 steps in the exe).
      eyes in this tick)`
    - `xr: showing matched stereo pairs`
    - every 10 s `sync stereo: second render 10 s: ...` (the frame rate), and after a minute
-     `the crash guard (native_stereo_try.txt) removed: the second render held for a minute`.
-   - Bad: `FAULTED`, `health: ...`, `FALLING BACK ...` (the game goes on in AER; send the log).
+     `the crash guard (native_stereo_try.txt) removed: the second render held ...`.
+   - Bad: `FAULTED`, `health: ...`, `NATIVE STEREO FAILED: <why>` (the headset says why and the
+     game closes, B8; send the log).
 4. If the eyes look swapped or doubled (each eye alone looks right, together wrong):
    `pose_latency.txt` with `1` (live) shifts which present each pose belongs to.
-5. If it hangs or crashes: start again (that start is AER by the crash guard), send the log and
+5. If it hangs or crashes: start again (that start tries once more, with a message; a second
+   stop in a row is a failure, B8), send the log and
    `dred.txt`; `native_stereo.txt` with `on` and `eyes=0` is the first gate, `wait_ms=8` waits
    longer for the jobs.
+
+## B8. No silent fall-back (2026-12-09)
+
+The owner: "Native stereo is falling back to AER. When native stereo is on and it doesn't work,
+we should kick out - quit the game and show an error message - because people would think they
+have it on and they don't."
+
+**What happened (bout 249, 14:31:35).** The start found `native_stereo_try.txt` and ran the whole
+session in AER, with only a warning in the log every 10 s. The guard was left by the start of
+11:08:13: its second render ran once, then only menus and cutscenes followed (no pair at all for
+the rest of that run), so the old rule (removed a minute after it was written, at a second render)
+never removed it. Two starts came between (one of them flat, where native stereo is not
+installed), and the start before 14:31 was force-closed while switching from flat mode. The
+guard was then taken for a crash of the second render.
+
+**Now** (`SyncStereo.h`, tested in `sync_stereo_selftest`; `SyncStereoGame.cpp`):
+- **A failure is told.** With `on`: the second render stops for the run (the eyes alternate
+  while the message is up), the reason goes to `native_stereo_failed.txt`, the headset shows
+  `NATIVE STEREO FAILED` and "Native stereo failed: <reason>. The game will close. Start again to
+  retry, or set Native stereo off in the launcher." straight ahead (the debug panel's layer,
+  larger, whether `debug_panel.txt` is on or not: `debugpanellayer::ShowAlert`), a Windows
+  message box says the same, and after it was in the headset 8 s (or 20 s when the headset never
+  showed it) the game gets WM_CLOSE (its own close: saves, `ExitGuard`); 20 s later the process
+  ends anyway (`QuitDue`, `kCloseWaitMs`). Log: `sync stereo: NATIVE STEREO FAILED: <why>; ...`,
+  then `sync stereo: closing the game (native stereo failed): WM_CLOSE sent ...`.
+- **`on fallback`** (or `fallback` on a line of its own; `quit` turns it off again): the old way,
+  the eyes alternate (AER) for the rest of the run, with the headset's message for 8 s and the
+  launcher's note; no message box, no close.
+- **The failures**: the places or calls not found (another build) or a hook not made, at start or
+  when `on` comes in the run; a fault in the second render; the health after its 3 pauses; the
+  crash guard twice in a row; the pairs stopped (`PairStall`: 30 s of 3D ticks in play that
+  should have had a pair and had none, skipped or off; ticks the camera hook did not pose
+  (menus, the pause screen, cutscenes, loading) and the health's own pauses neither count nor
+  start it over; one tick adds at most 250 ms; a pair starts it over).
+- **The crash guard** now names its start (`started=`, as `tsushimavr_progress.txt`) and how many
+  starts in a row it stopped (`tries=`). At the next start (`DecideGuard`): no guard, or one not
+  from the last start (an older start's, an old build's without `started=`: flat starts came
+  between), or the last start closed normally (`exited=1` without a crash: the player, the
+  launcher, a plain `taskkill`): `on` as asked. Else (a crash, a hang, a forced close): one more
+  try, with `NATIVE STEREO: TRYING AGAIN` in the headset for 8 s; the start after that one stops
+  too: a failure. It is removed once the second render ran 1200 times since it was written
+  (about 20 s of pairs), and then `native_stereo_failed.txt` goes too (`on` held).
+- **The launcher** shows `native_stereo_failed.txt` once when it next opens ("Native stereo failed
+  at the last start (time): reason ... Turn Native stereo off now?"; Yes sets `native_stereo.txt`
+  aside as `native_stereo.txt.off`), marks it `seen=1`, and keeps it on the System page (Native
+  stereo). Skip launcher does not count down while it is unseen. Mod settings, Picture: **Native
+  stereo** is a choice: Off (no file), On (`on`: the game says why and closes), On, alternating
+  eyes if it fails (`on fallback`).
 
 ## B6. What remains (in order)
 

@@ -23,7 +23,10 @@
 #include "core/SigScan.h"
 #include "core/Signatures.h"
 #include "game/CameraProbe.h"
+#include "platform/CrashGuard.h"
+#include "platform/ExitGuard.h"
 #include "platform/Probe.h"
+#include "xr/DebugPanelLayer.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::syncstereo {
@@ -143,11 +146,21 @@ uint64_t g_healthFrames0 = 0, g_healthPairs0 = 0;
 bool g_lastWanted = false;       // the last tick wanted a second render (its presents count)
 
 // The crash guard: native_stereo_try.txt is there while the second render is in its first
-// minute of a start. Found at the next start, `on` only probes for that start (the camera
-// alternates eyes) and the file is removed, so the start after tries again.
+// stretch of a start (kGuardClearRuns second renders). Found at the next start, DecideGuard
+// (SyncStereo.h) says whether it counts: a retry once, then a failure that is told (Fail).
 uint64_t g_guardSince = 0;  // game thread: when the file was written, 0 = not written
 bool g_guardCleared = false;
+int g_guardTries = 1;               // what this start's guard writes as tries=
+uint64_t g_guardRuns0 = 0;          // g_secondRendersRun when it was written
 void ClearGuard(const char* why);
+
+// No silent fall-back (SyncStereo.h): `on` that cannot run is told, then the game closes,
+// or with `on fallback` the eyes alternate for the run.
+std::atomic<bool> g_fallbackWord{false};  // native_stereo.txt says `on fallback`
+std::atomic<bool> g_failed{false};        // Fail ran (once a run)
+bool g_hooksMade = false;                 // Install made the frame end's hook
+PairStall g_stall;                        // game thread
+void Fail(const char* why);
 
 // The probe's window and its summary (game thread only).
 struct ProbeState {
@@ -227,7 +240,8 @@ std::string ReadSwitch(bool* there) {
 
 bool Same(const Settings& a, const Settings& b) {
     return a.there == b.there && a.mode == b.mode && a.probeFrames == b.probeFrames &&
-           a.probeEvery == b.probeEvery && a.eyes == b.eyes && a.particles == b.particles;
+           a.probeEvery == b.probeEvery && a.eyes == b.eyes && a.particles == b.particles &&
+           a.fallback == b.fallback;
 }
 
 void Apply(const Settings& s) {
@@ -238,6 +252,7 @@ void Apply(const Settings& s) {
         g_settings = s;
     }
     g_mode.store(s.mode, std::memory_order_release);
+    g_fallbackWord.store(s.fallback, std::memory_order_relaxed);
     g_probe.left = s.mode == Mode::Probe ? s.probeFrames : 0;
     Log("sync stereo: native_stereo.txt %s: %s (probe_frames=%d probe_every=%d eyes=%d "
         "particles=%d eye_history=%d wait_ms=%d)%s%s",
@@ -263,6 +278,11 @@ void Apply(const Settings& s) {
     g_backoff = Backoff{};
     g_paused.store(false, std::memory_order_relaxed);
     if (before.mode == Mode::On && s.mode != Mode::On) ClearGuard("`on` was turned off");
+    g_stall.Reset();
+    // `on` asked in the run (the hooks were made for `probe`) when its calls were not found.
+    if (g_hooksMade && s.mode == Mode::On && before.mode != Mode::On && !g_planOk.load()) {
+        Fail("its calls were not all found in this build of the game");
+    }
     // A change of mode or eyes: no history crosses it (the banks, and a camera cut, as the
     // game's set cut +0x806D80 makes one: the word at least 1, the byte 1).
     g_bank[0].valid = false;
@@ -330,11 +350,10 @@ void WriteGuard() {
         Log("sync stereo: the crash guard (native_stereo_try.txt) could NOT be written");
         return;
     }
-    const char text[] =
-        "native_stereo.txt `on`: the second render is in its first minute. If the game stops "
-        "now, the next start only probes (the eyes alternate) and removes this file.\r\n";
+    g_guardRuns0 = g_secondRendersRun.load(std::memory_order_relaxed);
+    const std::string text = GuardText(g_guardTries, crash::Started());
     DWORD written = 0;
-    WriteFile(file, text, static_cast<DWORD>(sizeof(text) - 1), &written, nullptr);
+    WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
     CloseHandle(file);
 }
 
@@ -351,6 +370,122 @@ void FallBack(const char* why) {
     ClearGuard("the second render stopped on its own");
 }
 
+// The game's own window (top level, visible, this process's).
+HWND GameWindow() {
+    struct Find {
+        HWND found = nullptr;
+    } find;
+    EnumWindows(
+        [](HWND window, LPARAM param) -> BOOL {
+            DWORD process = 0;
+            GetWindowThreadProcessId(window, &process);
+            if (process != GetCurrentProcessId() || !IsWindowVisible(window) ||
+                GetWindow(window, GW_OWNER)) {
+                return TRUE;
+            }
+            reinterpret_cast<Find*>(param)->found = window;
+            return FALSE;
+        },
+        reinterpret_cast<LPARAM>(&find));
+    return find.found;
+}
+
+std::wstring Wide(const std::string& text) {
+    if (text.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    std::wstring out(static_cast<size_t>(n > 0 ? n : 0), L'\0');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n);
+    return out;
+}
+
+std::wstring g_boxText;  // written once by Fail, before the box's thread starts
+
+DWORD WINAPI BoxThread(void*) {
+    MessageBoxW(nullptr, g_boxText.c_str(), L"Genk\u014D: Fallen Tsushima - native stereo",
+                MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND | MB_SYSTEMMODAL);
+    return 0;
+}
+
+// Fail's close: the headset's message for kAlertMs (QuitDue), then WM_CLOSE to the game's
+// window (its own close: its saves, ExitGuard); if the process still runs kCloseWaitMs later,
+// it ends here (marked closed: the failure is told, not a crash).
+DWORD WINAPI CloseThread(void*) {
+    const uint64_t start = GetTickCount64();
+    while (!QuitDue(xr::debugpanellayer::AlertShownMs(), GetTickCount64() - start)) {
+        if (exitguard::Exiting()) return 0;
+        Sleep(100);
+    }
+    if (exitguard::Exiting()) return 0;
+    HWND window = GameWindow();
+    const bool sent = window && PostMessageW(window, WM_CLOSE, 0, 0);
+    Log("sync stereo: closing the game (native stereo failed): %s",
+        sent ? "WM_CLOSE sent to the game's window" : "the game's window was NOT found");
+    LogFlush();
+    const uint64_t closeAt = GetTickCount64();
+    while (GetTickCount64() - closeAt < (sent ? kCloseWaitMs : 0)) {
+        if (exitguard::Exiting()) return 0;
+        Sleep(100);
+    }
+    if (exitguard::Exiting()) return 0;
+    Log("sync stereo: the game did not close in %llu s: the process ends here",
+        static_cast<unsigned long long>((GetTickCount64() - closeAt) / 1000));
+    LogFlush();
+    crash::MarkExited();
+    TerminateProcess(GetCurrentProcess(), 1);
+    return 0;
+}
+
+void WriteFailure(const std::string& why, bool fallback) {
+    Failure f;
+    f.there = true;
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    char when[32];
+    snprintf(when, sizeof(when), "%04u-%02u-%02u %02u:%02u:%02u", t.wYear, t.wMonth, t.wDay,
+             t.wHour, t.wMinute, t.wSecond);
+    f.when = when;
+    f.reason = why;
+    f.fallback = fallback;
+    const std::string text = FailureText(f);
+    const HANDLE file = CreateFileW((g_dir + kFailedFile).c_str(), GENERIC_WRITE, 0, nullptr,
+                                    CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        Log("sync stereo: native_stereo_failed.txt could NOT be written");
+        return;
+    }
+    DWORD written = 0;
+    WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+    CloseHandle(file);
+}
+
+// `on` cannot run (SyncStereo.h, no silent fall-back): the second render stops for the run (the
+// eyes alternate meanwhile), the reason goes to native_stereo_failed.txt for the launcher, and
+// the player is told in the headset; then the game closes (with a message box too), or with
+// `on fallback` the run goes on in AER. Once a run; any thread.
+void Fail(const char* why) {
+    if (g_failed.exchange(true)) return;
+    const bool fallback = StepOnFail(g_fallbackWord.load(std::memory_order_relaxed)) == FailStep::FallBack;
+    FallBack(why);
+    // The next start tries again (the guard told its story here).
+    DeleteFileW(GuardPath().c_str());
+    WriteFailure(why, fallback);
+    const std::string message = FailMessage(why, fallback);
+    Log("sync stereo: NATIVE STEREO FAILED: %s; %s", why,
+        fallback ? "`on fallback`: the eyes alternate (AER) for the rest of this run"
+                 : "the player is told (the headset, a message box) and the game closes");
+    LogFlush();
+    xr::debugpanellayer::ShowAlert("NATIVE STEREO FAILED", message, fallback ? kAlertMs : 0);
+    if (fallback) return;
+    g_boxText = Wide(message);
+    if (HANDLE box = CreateThread(nullptr, 0, &BoxThread, nullptr, 0, nullptr)) CloseHandle(box);
+    if (HANDLE closer = CreateThread(nullptr, 0, &CloseThread, nullptr, 0, nullptr)) {
+        CloseHandle(closer);
+    } else {
+        Log("sync stereo: the close's thread could NOT start: the eyes alternate until the game "
+            "is closed");
+    }
+}
+
 // Two bad windows in a row (Health): pause the second render and try again later (Backoff,
 // SyncStereo.h), or, when the retries are used up, fall back for the run.
 void Pause(Verdict v, uint64_t now) {
@@ -359,7 +494,7 @@ void Pause(Verdict v, uint64_t now) {
     if (ms == 0) {
         char why[160];
         snprintf(why, sizeof(why), "%s (after %d pauses)", VerdictName(v), kMostPauses);
-        FallBack(why);
+        Fail(why);
         return;
     }
     g_pauseUntil.store(now + ms, std::memory_order_relaxed);
@@ -893,7 +1028,7 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
         char why[160];
         snprintf(why, sizeof(why), "the second render FAULTED in call %s", where ? where : "?");
         ++st.faults;
-        FallBack(why);
+        Fail(why);
         return Second::Fault;
     }
     ReadBank(camera, &g_bank[1]);
@@ -909,8 +1044,13 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
             counter, g_callCount + g_tailCount, ms,
             fold ? "the right eye folded in: both eyes in this tick" : "the same camera as the first");
     }
-    if (g_guardSince != 0 && !g_guardCleared && now - g_guardSince >= 60000) {
-        ClearGuard("the second render held for a minute");
+    if (g_guardSince != 0 && !g_guardCleared &&
+        g_secondRendersRun.load(std::memory_order_relaxed) - g_guardRuns0 >= kGuardClearRuns) {
+        ClearGuard("the second render held (its first stretch of second renders ran)");
+        // `on` works: an earlier failure's note is no longer news.
+        if (DeleteFileW((g_dir + kFailedFile).c_str())) {
+            Log("sync stereo: native_stereo_failed.txt removed: `on` held this time");
+        }
     }
     return Second::Ran;
 }
@@ -1048,6 +1188,12 @@ void OnFrameEnd(SafetyHookContext&) {
             why = NoPair::Off;
         }
         if (mode == Mode::On && g_eyes.load(std::memory_order_relaxed)) WatchNoPair(why, now);
+        if (mode == Mode::On && !g_failed.load(std::memory_order_relaxed) && g_stall.Add(why, now)) {
+            char text[200];
+            snprintf(text, sizeof(text), "the pairs stopped for %llu s in play (%s)",
+                     static_cast<unsigned long long>(kStallMs / 1000), NoPairName(why));
+            Fail(text);
+        }
     }
     if (!healthDone) Health(now, false, Second::NotVr);
     ReleaseDeferredGrass();
@@ -1147,9 +1293,11 @@ void Install(uintptr_t base, const std::wstring& dir) {
         }
         return;
     }
+    g_fallbackWord.store(s.fallback, std::memory_order_relaxed);
     uint32_t textBegin = 0, textSize = 0;
     if (!base || !ImageText(base, &textBegin, &textSize)) {
         Log("sync stereo: NOT installed (the game's .text not read)");
+        if (s.mode == Mode::On) Fail("the game's code could not be read");
         return;
     }
     const auto fetchMemory = [&](uint32_t rva, size_t size) -> const uint8_t* {
@@ -1218,6 +1366,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
     if (!f.ProbeOk() || !slots) {
         UnmapExe(&exe);
         Log("sync stereo: NOT installed: a place above was not found; the game renders as before");
+        if (s.mode == Mode::On) Fail("its places were not found in this build of the game");
         return;
     }
     // Phase 2: every call of the second render, checked in the tick's bytes.
@@ -1254,16 +1403,30 @@ void Install(uintptr_t base, const std::wstring& dir) {
         Log("sync stereo: the second render NOT available: %s (%s); `on` only probes",
             g_plan.failed, g_plan.why);
     }
-    // The crash guard: the last start's second render did not reach its first minute.
-    if (GetFileAttributesW(GuardPath().c_str()) != INVALID_FILE_ATTRIBUTES) {
-        DeleteFileW(GuardPath().c_str());
-        if (s.mode == Mode::On && g_planOk.load()) {
-            snprintf(g_brokenWhy, sizeof(g_brokenWhy),
-                     "the last start's second render stopped within its first minute (a crash, a "
-                     "hang, or the game closed): this start only probes, the next tries again");
-            g_broken.store(true);
-            Log("sync stereo: native_stereo_try.txt was there: %s; the eyes alternate (AER)",
-                g_brokenWhy);
+    // The crash guard (SyncStereo.h DecideGuard): the last start's second render did not get
+    // through its first stretch. It counts only when it was the last start's, and that start
+    // did not close normally; then this start tries once more, and the one after fails.
+    GuardCall guardCall = GuardCall::Run;
+    {
+        bool guardThere = false;
+        const std::string guardText = switches::ReadFile(GuardPath(), &guardThere);
+        if (guardThere) {
+            GuardInput in;
+            in.guard = ParseGuard(true, guardText);
+            const progress::Progress& last = crash::Previous();
+            in.lastStarted = last.started;
+            in.lastFound = !last.started.empty();
+            in.lastExited = last.exited;
+            in.lastCrashed = last.crashed;
+            guardCall = DecideGuard(in);
+            DeleteFileW(GuardPath().c_str());
+            g_guardTries = NextTries(guardCall, in.guard.tries);
+            Log("sync stereo: native_stereo_try.txt was there (tries=%d, from the start of %s; the "
+                "last start: %s, %s%s): %s",
+                in.guard.tries, in.guard.started.empty() ? "?" : in.guard.started.c_str(),
+                in.lastFound ? in.lastStarted.c_str() : "no record",
+                in.lastExited ? "closed normally" : "did NOT close normally",
+                in.lastCrashed ? ", crashed" : "", GuardCallName(guardCall));
         }
     }
     // The settings first: the frame end's hook may run as soon as it is made.
@@ -1288,7 +1451,28 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_flipHook = {};
         g_mode.store(Mode::Off, std::memory_order_release);
         Log("sync stereo: NOT installed: the frame end's hook failed");
+        if (s.mode == Mode::On) Fail("its hook on the game's frame could not be made");
         return;
+    }
+    g_hooksMade = true;
+    if (s.mode == Mode::On && !g_planOk.load()) {
+        char why[200];
+        snprintf(why, sizeof(why), "its calls were not all found in this build of the game (%s)",
+                 g_plan.ok ? "a hook could not be made" : g_plan.failed);
+        Fail(why);
+    } else if (s.mode == Mode::On && guardCall == GuardCall::Fail) {
+        char why[200];
+        snprintf(why, sizeof(why),
+                 "it stopped while starting at the last %d starts (a crash, a hang or a forced "
+                 "close)",
+                 kGuardMostTries);
+        Fail(why);
+    } else if (s.mode == Mode::On && guardCall == GuardCall::Retry) {
+        xr::debugpanellayer::ShowAlert(
+            "NATIVE STEREO: TRYING AGAIN",
+            "The last start stopped while native stereo was starting (a crash, a hang or a forced "
+            "close). Trying again now. If it stops again, the game will tell you and close.",
+            kAlertMs);
     }
     Log("sync stereo: hooked (frame end +0x%X, slot 43 %s, temporal %s, store-prev %s)",
         f.frameEndReturn, g_frustumHook ? "yes" : "NO", g_temporalHook ? "yes" : "NO",

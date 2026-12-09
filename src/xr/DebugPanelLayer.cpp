@@ -4,6 +4,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <vector>
 
 #include "common/Log.h"
@@ -71,6 +72,30 @@ uint64_t g_lastTextUs = 0;
 uint64_t g_lastXrUs = 0;
 float g_panelUs = 0.0f;  // smoothed
 std::vector<dp::TimeRing::Sample> g_gameSamples, g_xrSamples;
+
+// The alert (ShowAlert): asked on any thread, drawn and shown on the XR thread.
+std::mutex g_alertLock;
+struct Alert {
+    std::string title, body;
+    uint64_t ms = 0;    // in the headset this long (0: until the game closes)
+    uint32_t seq = 0;   // 0: none asked
+};
+Alert g_alert;                          // under g_alertLock
+std::atomic<uint32_t> g_alertSeq{0};    // g_alert.seq, read without the lock
+std::atomic<uint64_t> g_alertShownMs{0};
+std::atomic<uint32_t> g_alertDrawnSeen{0};  // g_alertDrawn, for AlertShownMs on any thread
+uint32_t g_alertDrawn = 0;    // XR thread: the alert the swapchain's image holds (0: the panel)
+uint64_t g_alertFirstUs = 0;  // XR thread: when it was first in the headset
+uint64_t g_alertMs = 0;       // XR thread: its time (g_alert.ms when drawn)
+dp::Follow g_alertFollow;
+
+// XR thread: an alert to show now (asked, and not yet shown for its time).
+bool AlertWanted() {
+    const uint32_t seq = g_alertSeq.load(std::memory_order_acquire);
+    if (seq == 0) return false;
+    if (seq != g_alertDrawn) return true;
+    return g_alertMs == 0 || g_alertShownMs.load(std::memory_order_relaxed) < g_alertMs;
+}
 
 bool FourBytes(DXGI_FORMAT f) {
     return f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || f == DXGI_FORMAT_R8G8B8A8_UNORM ||
@@ -305,65 +330,15 @@ dp::Status Gather(const Frame& frame, uint64_t nowUs) {
     return s;
 }
 
-}  // namespace
-
-void Init(ID3D12Device* device, ID3D12CommandQueue* queue, XrSession session, DXGI_FORMAT format,
-          const std::wstring& dir) {
-    g_device = device;
-    g_queue = queue;
-    g_session = session;
-    g_format = format;
-    g_dir = dir;
-}
-
-void NoteGamePresent(uint32_t width, uint32_t height) {
-    const uint64_t now = NowUs();
-    const uint64_t last = g_lastPresentUs.exchange(now, std::memory_order_relaxed);
-    if (last && now > last) g_gameTimes.Push(now, now - last);
-    g_presents.fetch_add(1, std::memory_order_relaxed);
-    g_gameWidth.store(width, std::memory_order_relaxed);
-    g_gameHeight.store(height, std::memory_order_relaxed);
-}
-
-void Update(const Frame& frame) {
-    const uint64_t start = NowUs();
-    if (g_lastXrUs && start > g_lastXrUs) g_xrTimes.Push(start, start - g_lastXrUs);
-    g_lastXrUs = start;
-    if (frame.rendered) ++g_rates.headsetFrames;
-    TickRates(start);
-    ReadSettings();
-    if (!dp::Shown(g_settings)) {
-        if (g_made) {
-            Release();
-            Log("debug panel: off: its layer let go");
-        }
-        return;
-    }
-    if (!Make()) return;
-    // The last copy has to be done before the upload buffer is written again (it was given to
-    // the GPU a frame ago: done long since; if not, this frame's update is skipped).
-    if (g_fence->GetCompletedValue() < g_fenceValue) return;
-
-    const float alpha = g_settings.alpha;
-    bool textChanged = false;
-    if (start - g_lastTextUs >= 200000) {  // 5 times a second
-        g_lastTextUs = start;
-        dp::DrawText(&g_canvas, Gather(frame, start), alpha);
-        textChanged = true;
-    }
-    g_gameTimes.Recent(start, dp::kGraphSeconds, &g_gameSamples);
-    g_xrTimes.Recent(start, dp::kGraphSeconds, &g_xrSamples);
-    const float refreshMs = frame.displayPeriodNs ? static_cast<float>(frame.displayPeriodNs) * 1.0e-6f : 0.0f;
-    dp::DrawGraph(&g_canvas, g_gameSamples, g_xrSamples, refreshMs, g_panelUs, alpha);
-    Upload(textChanged ? 0 : dp::kGraphY, dp::kHeight);
-
+// The upload buffer into the swapchain's next image, on the session's queue.
+bool Send(uint64_t start) {
     uint32_t index = 0;
     XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
     XrResult result = xrAcquireSwapchainImage(g_swapchain, &acquire, &index);
     if (XR_FAILED(result)) {
         static uint32_t failures = 0;
         if (++failures <= 3) Log("debug panel: acquire failed (%d)", static_cast<int>(result));
-        return;
+        return false;
     }
     XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
     wait.timeout = XR_INFINITE_DURATION;
@@ -371,7 +346,7 @@ void Update(const Frame& frame) {
     if (XR_FAILED(result)) {
         static uint32_t failures = 0;
         if (++failures <= 3) Log("debug panel: wait failed (%d)", static_cast<int>(result));
-        return;
+        return false;
     }
     ID3D12Resource* image = g_images[index].texture;
     g_allocator->Reset();
@@ -405,20 +380,111 @@ void Update(const Frame& frame) {
         g_hasImage = true;
         Log("debug panel: first image (%.0f us)", static_cast<double>(NowUs() - start));
     }
+    return true;
+}
+
+}  // namespace
+
+void Init(ID3D12Device* device, ID3D12CommandQueue* queue, XrSession session, DXGI_FORMAT format,
+          const std::wstring& dir) {
+    g_device = device;
+    g_queue = queue;
+    g_session = session;
+    g_format = format;
+    g_dir = dir;
+}
+
+void NoteGamePresent(uint32_t width, uint32_t height) {
+    const uint64_t now = NowUs();
+    const uint64_t last = g_lastPresentUs.exchange(now, std::memory_order_relaxed);
+    if (last && now > last) g_gameTimes.Push(now, now - last);
+    g_presents.fetch_add(1, std::memory_order_relaxed);
+    g_gameWidth.store(width, std::memory_order_relaxed);
+    g_gameHeight.store(height, std::memory_order_relaxed);
+}
+
+void Update(const Frame& frame) {
+    const uint64_t start = NowUs();
+    if (g_lastXrUs && start > g_lastXrUs) g_xrTimes.Push(start, start - g_lastXrUs);
+    g_lastXrUs = start;
+    if (frame.rendered) ++g_rates.headsetFrames;
+    TickRates(start);
+    ReadSettings();
+    const bool alert = AlertWanted();
+    if (!dp::Shown(g_settings) && !alert) {
+        if (g_made) {
+            Release();
+            g_alertDrawn = 0;
+            Log("debug panel: off: its layer let go");
+        }
+        return;
+    }
+    if (!Make()) return;
+    // The last copy has to be done before the upload buffer is written again (it was given to
+    // the GPU a frame ago: done long since; if not, this frame's update is skipped).
+    if (g_fence->GetCompletedValue() < g_fenceValue) return;
+    if (alert) {
+        const uint32_t seq = g_alertSeq.load(std::memory_order_acquire);
+        if (seq == g_alertDrawn) return;  // drawn: the image stays
+        Alert a;
+        {
+            std::lock_guard lock(g_alertLock);
+            a = g_alert;
+        }
+        dp::DrawAlert(&g_canvas, a.title, a.body);
+        Upload(0, dp::kHeight);
+        if (!Send(start)) return;
+        g_alertDrawn = a.seq;
+        g_alertDrawnSeen.store(a.seq, std::memory_order_release);
+        g_alertMs = a.ms;
+        g_alertFirstUs = 0;
+        g_alertShownMs.store(0, std::memory_order_relaxed);
+        g_alertFollow = dp::Follow{};
+        Log("debug panel: the alert is in the layer: %s", a.title.c_str());
+        return;
+    }
+    if (g_alertDrawn != 0) {  // the alert's time is over: the panel's own text again
+        g_alertDrawn = 0;
+        g_lastTextUs = 0;
+    }
+
+    const float alpha = g_settings.alpha;
+    bool textChanged = false;
+    if (start - g_lastTextUs >= 200000) {  // 5 times a second
+        g_lastTextUs = start;
+        dp::DrawText(&g_canvas, Gather(frame, start), alpha);
+        textChanged = true;
+    }
+    g_gameTimes.Recent(start, dp::kGraphSeconds, &g_gameSamples);
+    g_xrTimes.Recent(start, dp::kGraphSeconds, &g_xrSamples);
+    const float refreshMs = frame.displayPeriodNs ? static_cast<float>(frame.displayPeriodNs) * 1.0e-6f : 0.0f;
+    dp::DrawGraph(&g_canvas, g_gameSamples, g_xrSamples, refreshMs, g_panelUs, alpha);
+    Upload(textChanged ? 0 : dp::kGraphY, dp::kHeight);
+
+    if (!Send(start)) return;
     const float us = static_cast<float>(NowUs() - start);
     g_panelUs = g_panelUs > 0.0f ? g_panelUs + (us - g_panelUs) * 0.05f : us;
 }
 
 bool Layer(XrSpace space, const float head[3], const float headOrientation[4],
            XrCompositionLayerQuad* quad) {
-    if (!dp::Shown(g_settings) || !g_made || !g_hasImage || !quad) return false;
+    // The image holds the alert (g_alertDrawn) or the panel: each shown only as itself.
+    const bool alert = g_alertDrawn != 0;
+    if (alert ? !AlertWanted() : !dp::Shown(g_settings)) return false;
+    if (!g_made || !g_hasImage || !quad) return false;
     const uint64_t now = NowUs();
     const float dt = g_lastLayerUs ? static_cast<float>(now - g_lastLayerUs) * 1.0e-6f : 0.0f;
     g_lastLayerUs = now;
     float yaw = 0.0f, pitch = 0.0f;
     dp::HeadYawPitch(headOrientation, &yaw, &pitch);
-    g_follow.Update(yaw, pitch, g_settings, dt);
-    const dp::Pose pose = dp::Place(head, g_follow.yaw, g_follow.pitch, g_settings);
+    const dp::Settings settings = alert ? dp::AlertSettings() : g_settings;
+    dp::Follow& follow = alert ? g_alertFollow : g_follow;
+    follow.Update(yaw, pitch, settings, dt);
+    const dp::Pose pose = dp::Place(head, follow.yaw, follow.pitch, settings);
+    if (alert) {
+        if (g_alertFirstUs == 0) g_alertFirstUs = now;
+        g_alertShownMs.store((now - g_alertFirstUs) / 1000, std::memory_order_relaxed);
+    }
     *quad = {XR_TYPE_COMPOSITION_LAYER_QUAD};
     quad->layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
     quad->space = space;
@@ -458,8 +524,25 @@ void ToggleShown() {
     Log("debug panel: %s (L3+R3)", hide ? "hidden" : "shown");
 }
 
+void ShowAlert(const std::string& title, const std::string& body, uint64_t ms) {
+    std::lock_guard lock(g_alertLock);
+    g_alert.title = title;
+    g_alert.body = body;
+    g_alert.ms = ms;
+    g_alert.seq = g_alert.seq + 1 == 0 ? 1 : g_alert.seq + 1;
+    g_alertSeq.store(g_alert.seq, std::memory_order_release);
+}
+
+uint64_t AlertShownMs() {
+    const uint32_t seq = g_alertSeq.load(std::memory_order_acquire);
+    return seq != 0 && seq == g_alertDrawnSeen.load(std::memory_order_acquire)
+               ? g_alertShownMs.load(std::memory_order_relaxed)
+               : 0;
+}
+
 void Destroy() {
     Release();
+    g_alertDrawn = 0;
     g_failed = false;
     g_session = XR_NULL_HANDLE;  // Init again with the next session
 }

@@ -471,6 +471,31 @@ void Chord() {
 
 }  // namespace
 
+// The alert (native stereo failed): its words wrapped onto the panel, larger, straight ahead.
+void Alert() {
+    const std::vector<std::string> w = dp::Wrap("one two three four", 10);
+    Check("alert: wrapped at spaces", w.size() == 2 && w[0] == "one two" && w[1] == "three four");
+    const std::vector<std::string> narrow = dp::Wrap("one two three four", 9);
+    Check("alert: a word that does not fit goes down", narrow.size() == 3 && narrow[1] == "three");
+    const std::vector<std::string> cut = dp::Wrap("abcdefghijkl x", 5);
+    Check("alert: a long word is cut", cut.size() == 3 && cut[0] == "abcde" && cut[1] == "fghij" && cut[2] == "kl x");
+    Check("alert: spaces in a row", dp::Wrap("a  b", 10).size() == 1 && dp::Wrap("a  b", 10)[0] == "a b");
+    Check("alert: empty", dp::Wrap("", 10).empty() && dp::Wrap("x", 0).empty());
+    const std::string message =
+        "Native stereo failed: the pairs stopped for 30 s in play (the second render skipped). The "
+        "game will close. Start again to retry, or set Native stereo off in the launcher.";
+    const std::vector<std::string> lines = dp::Wrap(message, dp::kAlertColumns - 1);
+    bool fits = static_cast<int>(lines.size()) <= dp::kAlertLines;
+    for (const std::string& l : lines) fits = fits && static_cast<int>(l.size()) < dp::kAlertColumns;
+    Check("alert: the failure's message fits the panel", fits && dp::kAlertColumns >= 40);
+    dp::Canvas c(dp::kWidth, dp::kHeight, false);
+    dp::DrawAlert(&c, "NATIVE STEREO FAILED", message);
+    Check("alert: drawn solid", (c.At(dp::kWidth / 2, dp::kHeight - 10) >> 24) > 200 &&
+                                    c.At(1, 1) == c.Pack(dp::kRed));
+    const dp::Settings a = dp::AlertSettings();
+    Check("alert: ahead and larger", a.yawDeg == 0.0f && a.scale > 1.5f && a.on && !a.hidden);
+}
+
 int main() {
     Hidden();
     Chord();
@@ -480,6 +505,7 @@ int main() {
     Ring();
     Graph();
     Placement();
+    Alert();
     std::printf("debug_panel_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

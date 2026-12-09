@@ -52,4 +52,12 @@ void ToggleShown();
 
 void Destroy();
 
+// Any thread: a message the player must read, on this layer straight ahead and larger
+// (debugpanel::DrawAlert), whether debug_panel.txt is on or not; for `ms` of it in the headset
+// (0: until the game closes). A later call replaces it. Not in safe mode (no layer).
+void ShowAlert(const std::string& title, const std::string& body, uint64_t ms);
+
+// Any thread: how long the current alert has been in the headset (ms), 0 before it showed.
+uint64_t AlertShownMs();
+
 }  // namespace tsv::xr::debugpanellayer
