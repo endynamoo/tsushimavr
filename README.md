@@ -388,6 +388,7 @@ The settings files, and what each one does, are in the
 - [Installing](docs/INSTALL.md) and [dev releases](docs/RELEASE.md)
 - [Contributing](CONTRIBUTING.md): building, self-tests, scripts and the repository's
   layout
+- [Architecture in UML](docs/ARCHITECTURE-UML.md): components, key types and sequences, updated with each release
 - [Signatures](docs/SIGNATURES.md) and [pointer chains](docs/POINTER-CHAINS.md): finding the
   game's code and data again after an update
 - [The invasion](docs/INVASION.md): the lore, bigger fights, planned events, and the road to a stable VR release and a total conversion
