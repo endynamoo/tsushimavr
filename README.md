@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.446** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.447** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -47,6 +47,15 @@ The beta is where Tsushima VR turns into its own game. It's gated on these featu
 - 🧍 **A more physical Jin.**
 - 🏯 **Fortress systems** that start to show where the game is going, and how its systems will be redone.
 - 📜 **No story mode.** The game's own story is out from the beta on. We're making a new one.
+
+## 🎬 The official Ghost of Tsushima: Legends anime
+
+Crunchyroll and Aniplex released the **first-look trailer** for the *Ghost of Tsushima: Legends* anime on
+2026-12-08 ([watch it on YouTube](https://www.youtube.com/watch?v=B0616nDdsTE),
+[Crunchyroll's announcement](https://www.crunchyroll.com/news/latest/2026/12/8/ghost-of-tsushima-legends-anime-first-look-trailer-kappei-yamaguchi)).
+It's directed by Takanobu Mizuno at Kamikaze Douga, with story composition by Gen Urobuchi, and premieres on
+Crunchyroll in 2028. **Please support the official creators** by watching it on their channels. This mod
+isn't affiliated with the anime or its makers.
 
 ## Download and play
 
