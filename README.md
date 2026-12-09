@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.1.453** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.454** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -345,6 +345,7 @@ If you can see Jin's head or helmet in the headset, something is wrong: please r
 - **Ragdoll deaths**, doors, loot and prayers by hand, and **fortresses** to take and hold.
 - **Controls straight from OpenXR**, with no emulated gamepad underneath (this fixes the crouch for good).
 - **0.2, the Big Crunch:** the story out, an overrun Tsushima to clear and free, and villages to defend.
+- **Goal: 4-player co-op for the new story mode:** fight the invasion together as four legendary samurai (a long-term goal, after the single-player story).
 
 ## Controls
 
@@ -506,7 +507,7 @@ riding: [draw in the saddle](assets/horse-sword-draw.gif), [leap attack](assets/
 ## Non-goals
 
 - No game assets are shipped. You must own Ghost of Tsushima: Director's Cut.
-- No multiplayer, no anti-cheat circumvention (the game has none), no piracy support.
+- No use of the game's online Legends servers, no anti-cheat circumvention (the game has none), no piracy support.
 - No paid distribution. Free mod, MIT source.
 
 ## Crediting and licenses
