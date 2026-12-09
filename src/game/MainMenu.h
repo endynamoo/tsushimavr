@@ -604,6 +604,32 @@ inline std::vector<float> CompactYs(const std::vector<float>& ys, const std::vec
     return out;
 }
 
+// A title row as the rows' plan knows it: the row object, its text id (0: Options found between
+// its neighbours, its box not seen) and whether its label is blanked.
+struct RowKey {
+    uint64_t row = 0;
+    uint64_t tbid = 0;
+    bool blanked = false;
+};
+
+// The title's rows laid out again just as the last plan had them (bout 251: backing out of the
+// game's Options re-lays the title's rows): every row the plan saw is seen again, the same row
+// object, text id and blanked, and no other row. Then the last plan is kept at once, with no
+// settle in which the game's own places would show for a moment before the collapse.
+inline bool RelaidAsBefore(const std::vector<RowKey>& plan, const std::vector<RowKey>& seen) {
+    size_t planned = 0;
+    for (const RowKey& p : plan) {
+        if (!p.tbid) continue;
+        ++planned;
+        bool found = false;
+        for (const RowKey& s : seen) {
+            found = found || (s.row == p.row && s.tbid == p.tbid && s.blanked == p.blanked);
+        }
+        if (!found) return false;
+    }
+    return planned >= 3 && seen.size() == planned;
+}
+
 // The slots are the layout's: evenly spaced, top to bottom (a step of 20 to 400, within 0.5).
 inline bool EvenSlots(const std::vector<float>& ys) {
     if (ys.size() < 2) return false;
