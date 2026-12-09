@@ -30,6 +30,20 @@ bool PairsPerTick();
 // stereo_on.txt does, so the headset keeps its depth.
 bool FallbackPairs();
 
+// For the debug panel (xr/DebugPanelLayer.cpp), any thread: the mode, whether the second render
+// runs, and why not when it stopped (broken: off for the run) or paused (and for how long).
+struct Status {
+    Mode mode = Mode::Off;
+    bool eyes = false;      // eyes=1: each tick a whole pair
+    bool planOk = false;    // every call of the second render was found
+    bool broken = false;
+    bool paused = false;
+    uint32_t pauseLeftS = 0;
+    char why[160] = "";
+    uint64_t secondRenders = 0;  // run since start (a pair each with eyes=1)
+};
+Status CurrentStatus();
+
 // True while the second render's calls run (game thread). The camera hook leaves the main
 // view's pose as the first render had it then, and counts the call (NoteSecondRenderPose).
 // The game's anti-aliasing at start (render/UpscaleGame.cpp, once): `temporal` when it or the

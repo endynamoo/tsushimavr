@@ -27,4 +27,16 @@ void Poll();
 // The settings now.
 Settings Current();
 
+// The game's own picture, for the debug panel (xr/DebugPanelLayer.cpp), any thread: its
+// graphics settings as read at start (registry: AA, UpscaleMethod, UpscaleQuality, FrameGen,
+// DLSSG), and with the FidelityFX watch (`fsr`), the upscaler's name and its last sizes.
+struct GameView {
+    bool read = false;
+    uint32_t aa = 0, method = 0, quality = 0;
+    bool frameGen = false, dlssg = false;
+    char provider[64] = "";  // e.g. "4.0.0" from the driver, "" without the watch
+    uint32_t renderWidth = 0, renderHeight = 0, upscaleWidth = 0, upscaleHeight = 0;
+};
+GameView Game();
+
 }  // namespace tsv::upscale

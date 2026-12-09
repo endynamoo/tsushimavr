@@ -10,6 +10,7 @@
 #include "xr/CombatFx.h"
 #include "xr/FloatingUi.h"
 #include "xr/HorseBack.h"
+#include "xr/DebugPanelLayer.h"
 #include "xr/HudLayer.h"
 #include "xr/HudLayout.h"
 #include "xr/RideSteer.h"
@@ -6090,6 +6091,7 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
         last = now;
     }
     ++frames;
+    debugpanellayer::NoteGamePresent(width, height);  // the debug panel's graph and rate
     const double elapsedMs = static_cast<double>(now.QuadPart - last.QuadPart) * 1000.0 /
                              static_cast<double>(frequency.QuadPart);
     if (elapsedMs >= 1000.0) {
@@ -6140,6 +6142,8 @@ bool CreateHudLayer() {
     if (crash::SafeMode()) {
         return false;
     }
+    // The debug panel (debug_panel.txt, xr/DebugPanelLayer.h): made when it is first on.
+    debugpanellayer::Init(g_device, g_queue, g_session, g_swapchainFormat, g_exeDir);
     return hudlayer::Create(g_device, g_session, g_swapchainFormat, g_swapchainWidth,
                             g_swapchainHeight, g_exeDir);
 }
@@ -7813,26 +7817,46 @@ void ThreadMain() {
         // The HUD in VR: its quads over the projection, in gameplay only. The parts need a
         // layer each, besides the projection.
         XrCompositionLayerQuad hudQuads[hud::kMostQuads];
+        // The debug panel (debug_panel.txt): one quad over everything, its place kept from the
+        // HUD's room. Not over the seamless boot's black.
+        XrCompositionLayerQuad panelQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        bool panel = false;
+        if (rendered && !cover && g_maxLayers > 2 && viewCount >= 2) {
+            const float head[3] = {(views[0].pose.position.x + views[1].pose.position.x) * 0.5f,
+                                   (views[0].pose.position.y + views[1].pose.position.y) * 0.5f,
+                                   (views[0].pose.position.z + views[1].pose.position.z) * 0.5f};
+            const float orientation[4] = {views[0].pose.orientation.x, views[0].pose.orientation.y,
+                                          views[0].pose.orientation.z, views[0].pose.orientation.w};
+            panel = debugpanellayer::Layer(g_space, head, orientation, &panelQuad);
+        }
+        const uint32_t panelRoom = panel ? 1u : 0u;
         const int hudRoom =
-            static_cast<int>(g_maxLayers > 1 ? std::min<uint32_t>(g_maxLayers - 1, hud::kMostQuads)
-                                             : 0);
+            static_cast<int>(g_maxLayers > 1 + panelRoom
+                                 ? std::min<uint32_t>(g_maxLayers - 1 - panelRoom, hud::kMostQuads)
+                                 : 0);
         // None while the seamless boot's black or fade is on (the fade does not dim them).
         const int hudCount = rendered && showVr && !diagnosticView && boot.hud
                                  ? HudQuads(views, viewCount, hudQuads, hudRoom)
                                  : 0;
-        const XrCompositionLayerBaseHeader* firstPersonLayers[1 + hud::kMostQuads] = {
+        const XrCompositionLayerBaseHeader* firstPersonLayers[2 + hud::kMostQuads] = {
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection)};
         for (int i = 0; i < hudCount; ++i) {
             firstPersonLayers[1 + i] =
                 reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hudQuads[i]);
+        }
+        const XrCompositionLayerBaseHeader* screenLayers[2] = {screenLayer, nullptr};
+        if (panel) {
+            firstPersonLayers[1 + hudCount] =
+                reinterpret_cast<const XrCompositionLayerBaseHeader*>(&panelQuad);
+            screenLayers[1] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&panelQuad);
         }
         clock.Lap(looptiming::Stage::Layers);
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
         endInfo.displayTime = frameState.predictedDisplayTime;
         endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
         endInfo.layerCount =
-            rendered ? (firstPerson ? 1u + static_cast<uint32_t>(hudCount) : 1u) : 0u;
-        endInfo.layers = rendered ? (firstPerson ? firstPersonLayers : &screenLayer) : nullptr;
+            rendered ? (firstPerson ? 1u + static_cast<uint32_t>(hudCount) : 1u) + panelRoom : 0u;
+        endInfo.layers = rendered ? (firstPerson ? firstPersonLayers : screenLayers) : nullptr;
         XrCompositionLayerQuad coverQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
         const XrCompositionLayerBaseHeader* coverLayer = nullptr;
         if (cover) {
@@ -7844,6 +7868,18 @@ void ThreadMain() {
         const XrResult endResult = xrEndFrame(g_session, &endInfo);
         clock.Lap(looptiming::Stage::End);
         StarveTick(loopStart, acquired.why, showVr && !diagnosticView);
+        {
+            // The debug panel's drawing and copy (debug_panel.txt), after the loop's timing:
+            // the next xrWaitFrame absorbs it.
+            debugpanellayer::Frame panelFrame;
+            panelFrame.rendered = rendered && XR_SUCCEEDED(endResult);
+            panelFrame.pair = showVr && !diagnosticView && ShowingPair();
+            panelFrame.reprojected = g_reproject;
+            panelFrame.displayPeriodNs = static_cast<uint64_t>(frameState.predictedDisplayPeriod);
+            panelFrame.eyeWidth = g_swapchainWidth;
+            panelFrame.eyeHeight = g_swapchainHeight;
+            debugpanellayer::Update(panelFrame);
+        }
         static bool firstFrame = false;
         // The launcher lets go of the headset at the first image with the game in it (not the
         // mod's own clear before the game's first image).
@@ -7897,6 +7933,7 @@ void ThreadMain() {
     g_active.store(false, std::memory_order_relaxed);
     DestroyFloor();
     DestroyBlackCover();
+    debugpanellayer::Destroy();
     if (g_space != XR_NULL_HANDLE) {
         xrDestroySpace(g_space);
         g_space = XR_NULL_HANDLE;

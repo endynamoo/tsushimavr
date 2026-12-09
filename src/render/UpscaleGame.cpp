@@ -25,6 +25,9 @@ std::atomic<uint64_t> g_lastPoll{0};
 DWORD g_gameAa = 0, g_gameMethod = 0;  // the game's graphics at start (LogGame)
 bool g_nativeAtStart = false;          // native stereo `on` ran at start
 std::atomic<bool> g_fallbackWarned{false};
+// For the debug panel (GameView): the game's graphics as read at start, and the watch's last.
+std::mutex g_viewLock;
+GameView g_view;
 
 std::string ReadFile(const std::wstring& path) {
     std::ifstream file(path, std::ios::binary);
@@ -77,6 +80,18 @@ void LogGame(Mode mode) {
     GameValue(L"UpscaleQuality", &quality);
     GameValue(L"FullscreenWidth", &width);
     GameValue(L"FullscreenHeight", &height);
+    {
+        DWORD frameGen = 0, dlssg = 0;
+        GameValue(L"FrameGen", &frameGen);
+        GameValue(L"DLSSG", &dlssg);
+        std::lock_guard lock(g_viewLock);
+        g_view.read = true;
+        g_view.aa = aa;
+        g_view.method = method;
+        g_view.quality = quality;
+        g_view.frameGen = frameGen != 0;
+        g_view.dlssg = dlssg != 0;
+    }
     const bool pairs = Exists(L"stereo_on.txt");
     // Native stereo's own state: syncstereo::Install ran first (CameraProbe.cpp).
     const bool native = syncstereo::CurrentMode() == syncstereo::Mode::On && !syncstereo::FallbackPairs();
@@ -128,6 +143,10 @@ void LogProvider(ffx::Context* context, const char* when) {
     }
     char name[64]{};
     strncpy_s(name, query.versionName, _TRUNCATE);
+    {
+        std::lock_guard lock(g_viewLock);
+        strncpy_s(g_view.provider, name, _TRUNCATE);
+    }
     Log("upscale: fsr: the game's upscaler is %s (provider 0x%llX, %s)%s", name,
         static_cast<unsigned long long>(query.versionId), when,
         name[0] == '4' ? ": FSR 4 from the driver" : ": not FSR 4 (the driver's switch is off, or "
@@ -181,6 +200,11 @@ ffx::ReturnCode HookDispatch(ffx::Context* context, const ffx::Header* desc) {
             if (ffx::Plausible(*up)) {
                 g_watch.last = *up;
                 g_watch.haveLast = true;
+                std::lock_guard viewLock(g_viewLock);
+                g_view.renderWidth = up->renderSize.width;
+                g_view.renderHeight = up->renderSize.height;
+                g_view.upscaleWidth = up->upscaleSize.width;
+                g_view.upscaleHeight = up->upscaleSize.height;
                 if (up->reset) ++g_watch.resets;
             } else {
                 ++g_watch.implausible;
@@ -302,6 +326,11 @@ void Poll() {
 Settings Current() {
     std::lock_guard lock(g_lock);
     return g_settings;
+}
+
+GameView Game() {
+    std::lock_guard lock(g_viewLock);
+    return g_view;
 }
 
 }  // namespace tsv::upscale

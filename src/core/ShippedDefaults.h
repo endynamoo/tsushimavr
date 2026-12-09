@@ -111,6 +111,8 @@ inline const std::vector<Default>& All() {
         {L"main_menu.txt", "\n"},
         {L"auto_continue.txt", ""},
         {L"seamless_boot.txt", "arrival probe\n"},
+        // The debug panel in the headset, lower left (the owner, bout 245; on "for now").
+        {L"debug_panel.txt", "on\n"},
     };
     return all;
 }

@@ -92,6 +92,11 @@ std::atomic<uint32_t> g_madeAtFlip{0};  // jobs made as the last flip read it
 uint32_t g_lastFlipSeq = 0;             // game thread: g_flipSeq at the last frame end
 std::atomic<bool> g_paused{false};      // the second render paused (Backoff): the eyes alternate
 Backoff g_backoff;                      // game thread
+// For the debug panel (CurrentStatus): the second renders run since start, the pause's end (ms,
+// GetTickCount64) and why (a VerdictName literal).
+std::atomic<uint64_t> g_secondRendersRun{0};
+std::atomic<uint64_t> g_pauseUntil{0};
+std::atomic<const char*> g_pauseWhy{nullptr};
 
 // Each eye's camera as its last render left it: put back as the previous camera before that
 // eye's temporal update, so each eye's motion is measured against its own last image.
@@ -353,6 +358,8 @@ void Pause(Verdict v, uint64_t now) {
         FallBack(why);
         return;
     }
+    g_pauseUntil.store(now + ms, std::memory_order_relaxed);
+    g_pauseWhy.store(VerdictName(v), std::memory_order_relaxed);
     g_paused.store(true, std::memory_order_relaxed);
     g_bank[0].valid = g_bank[1].valid = false;
     g_cutNext.store(true, std::memory_order_relaxed);
@@ -883,6 +890,7 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     ReadBank(camera, &g_bank[1]);
     const double ms = Ms(t0, t1);
     ++st.ran;
+    g_secondRendersRun.fetch_add(1, std::memory_order_relaxed);
     st.ms += ms;
     st.worstMs = std::fmax(st.worstMs, ms);
     if (st.first) {
@@ -1294,6 +1302,26 @@ bool FallbackPairs() {
            g_eyes.load(std::memory_order_relaxed) &&
            (g_broken.load(std::memory_order_relaxed) || g_paused.load(std::memory_order_relaxed) ||
             !g_planOk.load(std::memory_order_acquire));
+}
+
+Status CurrentStatus() {
+    Status s;
+    s.mode = g_mode.load(std::memory_order_acquire);
+    s.eyes = g_eyes.load(std::memory_order_relaxed);
+    s.planOk = g_planOk.load(std::memory_order_acquire);
+    s.broken = g_broken.load(std::memory_order_acquire);
+    // g_brokenWhy is written once, before g_broken.
+    if (s.broken) snprintf(s.why, sizeof(s.why), "%s", g_brokenWhy);
+    s.paused = !s.broken && g_paused.load(std::memory_order_relaxed);
+    if (s.paused) {
+        const uint64_t until = g_pauseUntil.load(std::memory_order_relaxed);
+        const uint64_t now = GetTickCount64();
+        s.pauseLeftS = until > now ? static_cast<uint32_t>((until - now + 999) / 1000) : 0;
+        const char* why = g_pauseWhy.load(std::memory_order_relaxed);
+        snprintf(s.why, sizeof(s.why), "%s", why ? why : "");
+    }
+    s.secondRenders = g_secondRendersRun.load(std::memory_order_relaxed);
+    return s;
 }
 
 void SetGameAa(bool temporal, const char* name) {

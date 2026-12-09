@@ -1,0 +1,51 @@
+#pragma once
+
+#ifndef XR_USE_PLATFORM_D3D12
+#define XR_USE_PLATFORM_D3D12
+#endif
+#ifndef XR_USE_GRAPHICS_API_D3D12
+#define XR_USE_GRAPHICS_API_D3D12
+#endif
+#include <windows.h>
+#include <d3d12.h>
+#include <openxr/openxr.h>
+#include <openxr/openxr_platform.h>
+
+#include <cstdint>
+#include <string>
+
+// The debug panel in the headset (debug/DebugPanel.h says what it shows; debug_panel.txt turns
+// it on, read again once a second). A quad layer of its own, its pixels drawn on the CPU and
+// copied into its swapchain after xrEndFrame: the text 5 times a second, the graph every frame.
+// The XR thread only, besides NoteGamePresent.
+namespace tsv::xr::debugpanellayer {
+
+// After the session: keeps what it needs; the swapchain and the rest are made when the panel is
+// first on. `queue` is the session's queue.
+void Init(ID3D12Device* device, ID3D12CommandQueue* queue, XrSession session, DXGI_FORMAT format,
+          const std::wstring& dir);
+
+// The game's present thread, once a present: its frame time for the graph and its rate.
+void NoteGamePresent(uint32_t width, uint32_t height);
+
+// What the XR thread knows this frame.
+struct Frame {
+    bool rendered = false;      // a frame was given to the headset
+    bool pair = false;          // a matched pair was shown (native or alternating)
+    bool reprojected = false;   // both eyes made from one image and its depth
+    uint64_t displayPeriodNs = 0;  // XrFrameState::predictedDisplayPeriod
+    uint32_t eyeWidth = 0, eyeHeight = 0;
+};
+
+// After xrEndFrame (off the frame's critical path: the next xrWaitFrame absorbs it): reads the
+// switch, draws, and copies into the panel's swapchain.
+void Update(const Frame& frame);
+
+// The quad for this frame, if the panel is on and has an image: head is the point between the
+// eyes, headOrientation the head's (x, y, z, w), both in `space`.
+bool Layer(XrSpace space, const float head[3], const float headOrientation[4],
+           XrCompositionLayerQuad* quad);
+
+void Destroy();
+
+}  // namespace tsv::xr::debugpanellayer

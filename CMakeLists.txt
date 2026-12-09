@@ -93,6 +93,7 @@ add_library(tsushimavr SHARED
     src/game/BowPhysics.cpp
     src/xr/HeadTracking.cpp
     src/xr/HudLayer.cpp
+    src/xr/DebugPanelLayer.cpp
     src/xr/ViGEmGamepad.cpp
     src/platform/Probe.cpp
     src/debug/DebugTools.cpp
@@ -440,6 +441,18 @@ add_executable(xr_timing_selftest tests/xr_timing_selftest.cpp)
 target_include_directories(xr_timing_selftest PRIVATE src)
 target_compile_options(xr_timing_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(xr_timing_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the debug panel in the headset (src/debug/DebugPanel.h, header only): the
+# switch, the lines it shows, the font, the frame-time ring and the graph's scale. Run:
+#   build\bin\debug_panel_selftest.exe
+add_executable(debug_panel_selftest tests/debug_panel_selftest.cpp)
+target_include_directories(debug_panel_selftest PRIVATE src)
+target_compile_options(debug_panel_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(debug_panel_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

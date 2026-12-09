@@ -1,0 +1,442 @@
+#include "xr/DebugPanelLayer.h"
+
+#include <atomic>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <vector>
+
+#include "common/Log.h"
+#include "debug/DebugPanel.h"
+#include "game/SyncStereoGame.h"
+#include "render/FrameCapture.h"
+#include "render/UpscaleGame.h"
+
+namespace tsv::xr::debugpanellayer {
+namespace dp = tsv::debugpanel;
+namespace {
+
+uint64_t NowUs() {
+    static LARGE_INTEGER frequency{};
+    if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    return static_cast<uint64_t>(static_cast<double>(now.QuadPart) * 1.0e6 /
+                                 static_cast<double>(frequency.QuadPart));
+}
+
+// Set by Init (XR thread), read on the XR thread.
+ID3D12Device* g_device = nullptr;
+ID3D12CommandQueue* g_queue = nullptr;
+XrSession g_session = XR_NULL_HANDLE;
+DXGI_FORMAT g_format = DXGI_FORMAT_UNKNOWN;
+std::wstring g_dir;
+
+// The game's presents (its own thread).
+dp::TimeRing g_gameTimes;
+std::atomic<uint64_t> g_presents{0};
+std::atomic<uint64_t> g_lastPresentUs{0};
+std::atomic<uint32_t> g_gameWidth{0}, g_gameHeight{0};
+
+// The XR thread's.
+dp::TimeRing g_xrTimes;
+dp::Settings g_settings;
+bool g_failed = false;  // making it failed: not tried again this run
+bool g_made = false;
+XrSwapchain g_swapchain = XR_NULL_HANDLE;
+std::vector<XrSwapchainImageD3D12KHR> g_images;
+ID3D12Resource* g_upload = nullptr;
+uint8_t* g_mapped = nullptr;
+D3D12_PLACED_SUBRESOURCE_FOOTPRINT g_footprint{};
+ID3D12CommandAllocator* g_allocator = nullptr;
+ID3D12GraphicsCommandList* g_list = nullptr;
+ID3D12Fence* g_fence = nullptr;
+uint64_t g_fenceValue = 0;
+bool g_hasImage = false;  // an image was released: the quad may be shown
+dp::Canvas g_canvas;
+dp::Follow g_follow;
+uint64_t g_lastLayerUs = 0;
+
+// The rates, over a second.
+struct Rates {
+    uint64_t since = 0;
+    uint64_t presents0 = 0;
+    uint32_t headsetFrames = 0;
+    capture::Stats stats0{};
+    uint64_t secondRenders0 = 0;
+    float gameFps = 0, headsetFps = 0, newPerSecond = 0, repeatedPerSecond = 0, pairsPerSecond = 0;
+};
+Rates g_rates;
+uint64_t g_lastTextUs = 0;
+uint64_t g_lastXrUs = 0;
+float g_panelUs = 0.0f;  // smoothed
+std::vector<dp::TimeRing::Sample> g_gameSamples, g_xrSamples;
+
+bool FourBytes(DXGI_FORMAT f) {
+    return f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || f == DXGI_FORMAT_R8G8B8A8_UNORM ||
+           f == DXGI_FORMAT_B8G8R8A8_UNORM || f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+}
+
+void ReadSettings() {
+    static uint64_t lastCheck = 0;
+    static FILETIME lastWrite{};
+    static bool lastThere = false;
+    static bool read = false;
+    const uint64_t now = GetTickCount64();
+    if (read && now - lastCheck < 1000) return;
+    lastCheck = now;
+    const std::wstring path = g_dir + L"debug_panel.txt";
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    const bool there = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data) != 0;
+    const FILETIME stamp = there ? data.ftLastWriteTime : FILETIME{};
+    if (read && there == lastThere && CompareFileTime(&stamp, &lastWrite) == 0) return;
+    read = true;
+    lastThere = there;
+    lastWrite = stamp;
+    std::string text;
+    if (there) {
+        std::ifstream file(path, std::ios::binary);
+        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    }
+    g_settings = dp::Parse(there, text);
+    g_follow = dp::Follow{};
+    g_lastTextUs = 0;  // redraw the text at once (the alpha may have changed)
+    Log("debug panel: %s (yaw %.0f deg, pitch %.0f deg, %.2f m, alpha %.2f, scale %.2f, follow "
+        "%.2f s)%s",
+        g_settings.on ? "ON" : (there ? "off (debug_panel.txt says off)" : "off (no debug_panel.txt)"),
+        g_settings.yawDeg, g_settings.pitchDeg, g_settings.distance, g_settings.alpha,
+        g_settings.scale, g_settings.follow,
+        g_settings.understood ? ""
+                              : "; some of debug_panel.txt was not understood (on|off left|right "
+                                "low|high centre alpha <0..1> scale <x> distance <m> yaw <deg> "
+                                "pitch <deg> follow <s>)");
+}
+
+void Release() {
+    if (g_fence && g_fenceValue && g_fence->GetCompletedValue() < g_fenceValue) {
+        HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (event && SUCCEEDED(g_fence->SetEventOnCompletion(g_fenceValue, event))) {
+            WaitForSingleObject(event, 1000);
+        }
+        if (event) CloseHandle(event);
+    }
+    if (g_swapchain != XR_NULL_HANDLE) {
+        xrDestroySwapchain(g_swapchain);
+        g_swapchain = XR_NULL_HANDLE;
+    }
+    g_images.clear();
+    if (g_upload) {
+        g_upload->Unmap(0, nullptr);
+        g_upload->Release();
+        g_upload = nullptr;
+        g_mapped = nullptr;
+    }
+    if (g_list) g_list->Release(), g_list = nullptr;
+    if (g_allocator) g_allocator->Release(), g_allocator = nullptr;
+    if (g_fence) g_fence->Release(), g_fence = nullptr;
+    g_fenceValue = 0;
+    g_hasImage = false;
+    g_made = false;
+}
+
+bool Make() {
+    if (g_made) return true;
+    if (g_failed) return false;
+    // Init comes with the HUD's layer, after the headset's first frames (not in safe mode).
+    if (!g_device || !g_queue || g_session == XR_NULL_HANDLE) return false;
+    g_failed = true;  // until it is all made
+    if (!FourBytes(g_format)) {
+        Log("debug panel: not made (the eyes' format %d is not 4 bytes a pixel)", static_cast<int>(g_format));
+        return false;
+    }
+    XrSwapchainCreateInfo info{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+    info.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+    info.format = static_cast<int64_t>(g_format);
+    info.sampleCount = 1;
+    info.width = dp::kWidth;
+    info.height = dp::kHeight;
+    info.faceCount = 1;
+    info.arraySize = 1;
+    info.mipCount = 1;
+    XrResult result = xrCreateSwapchain(g_session, &info, &g_swapchain);
+    if (XR_FAILED(result)) {
+        Log("debug panel: swapchain failed (%d)", static_cast<int>(result));
+        g_swapchain = XR_NULL_HANDLE;
+        return false;
+    }
+    uint32_t count = 0;
+    result = xrEnumerateSwapchainImages(g_swapchain, 0, &count, nullptr);
+    if (XR_SUCCEEDED(result) && count) {
+        g_images.assign(count, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
+        result = xrEnumerateSwapchainImages(
+            g_swapchain, count, &count, reinterpret_cast<XrSwapchainImageBaseHeader*>(g_images.data()));
+    }
+    if (XR_FAILED(result) || !count) {
+        Log("debug panel: swapchain images failed (%d)", static_cast<int>(result));
+        Release();
+        return false;
+    }
+    D3D12_RESOURCE_DESC texture = g_images[0].texture->GetDesc();
+    UINT64 total = 0;
+    g_device->GetCopyableFootprints(&texture, 0, 1, 0, &g_footprint, nullptr, nullptr, &total);
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+    D3D12_RESOURCE_DESC buffer{};
+    buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    buffer.Width = total;
+    buffer.Height = 1;
+    buffer.DepthOrArraySize = 1;
+    buffer.MipLevels = 1;
+    buffer.SampleDesc = {1, 0};
+    buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    HRESULT hr = g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
+                                                   D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                                   IID_PPV_ARGS(&g_upload));
+    if (SUCCEEDED(hr)) hr = g_upload->Map(0, nullptr, reinterpret_cast<void**>(&g_mapped));
+    if (SUCCEEDED(hr)) {
+        hr = g_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&g_allocator));
+    }
+    if (SUCCEEDED(hr)) {
+        hr = g_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, g_allocator, nullptr,
+                                         IID_PPV_ARGS(&g_list));
+    }
+    if (SUCCEEDED(hr)) hr = g_list->Close();
+    if (SUCCEEDED(hr)) hr = g_device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&g_fence));
+    if (FAILED(hr)) {
+        Log("debug panel: resources failed (0x%08X)", static_cast<unsigned>(hr));
+        Release();
+        return false;
+    }
+    const bool bgra = g_format == DXGI_FORMAT_B8G8R8A8_UNORM || g_format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+    g_canvas = dp::Canvas(dp::kWidth, dp::kHeight, bgra);
+    g_made = true;
+    g_failed = false;
+    g_lastTextUs = 0;  // the text at the first update
+    Log("debug panel: layer ready %dx%d format=%d images=%u (debug_panel.txt)", dp::kWidth,
+        dp::kHeight, static_cast<int>(g_format), count);
+    return true;
+}
+
+// The rows [y0, y1) of the canvas into the upload buffer.
+void Upload(int y0, int y1) {
+    const size_t rowBytes = static_cast<size_t>(dp::kWidth) * 4;
+    for (int y = y0; y < y1; ++y) {
+        std::memcpy(g_mapped + g_footprint.Offset + static_cast<size_t>(y) * g_footprint.Footprint.RowPitch,
+                    &g_canvas.pixels[static_cast<size_t>(y) * dp::kWidth], rowBytes);
+    }
+}
+
+// The rates over the last second, every frame.
+void TickRates(uint64_t nowUs) {
+    Rates& r = g_rates;
+    if (r.since != 0 && nowUs - r.since < 1000000) return;
+    const capture::Stats stats = capture::GetStats();
+    const uint64_t secondRenders = syncstereo::CurrentStatus().secondRenders;
+    const uint64_t presents = g_presents.load(std::memory_order_relaxed);
+    if (r.since == 0) {
+        r.since = nowUs;
+        r.presents0 = presents;
+        r.stats0 = stats;
+        r.secondRenders0 = secondRenders;
+        r.headsetFrames = 0;
+    } else if (nowUs - r.since >= 1000000) {
+        const float s = static_cast<float>(nowUs - r.since) * 1.0e-6f;
+        r.gameFps = static_cast<float>(presents - r.presents0) / s;
+        r.headsetFps = static_cast<float>(r.headsetFrames) / s;
+        r.newPerSecond = static_cast<float>(stats.shown - r.stats0.shown) / s;
+        r.repeatedPerSecond = static_cast<float>(stats.repeated - r.stats0.repeated) / s;
+        r.pairsPerSecond = static_cast<float>(secondRenders - r.secondRenders0) / s;
+        r.since = nowUs;
+        r.presents0 = presents;
+        r.stats0 = stats;
+        r.secondRenders0 = secondRenders;
+        r.headsetFrames = 0;
+    }
+}
+
+// What the text shows, a few times a second.
+dp::Status Gather(const Frame& frame, uint64_t nowUs) {
+    Rates& r = g_rates;
+    const syncstereo::Status native = syncstereo::CurrentStatus();
+    // No present for a second: the game is not drawing (a loading screen that stalls).
+    if (nowUs - g_lastPresentUs.load(std::memory_order_relaxed) > 1000000) r.gameFps = 0.0f;
+
+    dp::Status s;
+    const bool nativeWanted = native.mode == syncstereo::Mode::On && native.eyes;
+    if (nativeWanted && native.broken) {
+        s.stereo = dp::Stereo::NativeOff;
+        s.why = native.why;
+    } else if (nativeWanted && native.paused) {
+        s.stereo = dp::Stereo::NativePaused;
+        s.pauseLeftS = native.pauseLeftS;
+        s.why = native.why;
+    } else if (nativeWanted && !native.planOk) {
+        s.stereo = dp::Stereo::NativeOff;
+        s.why = "its calls were not all found";
+    } else if (frame.pair) {
+        s.stereo = nativeWanted ? dp::Stereo::Native : dp::Stereo::Alternating;
+    } else if (frame.reprojected) {
+        s.stereo = dp::Stereo::Reprojected;
+    } else {
+        s.stereo = dp::Stereo::Mono;
+    }
+    s.pairsPerSecond = r.pairsPerSecond;
+    const upscale::GameView game = upscale::Game();
+    s.gameRead = game.read;
+    s.aa = game.aa;
+    s.method = game.method;
+    s.quality = game.quality;
+    s.frameGen = game.frameGen;
+    s.dlssg = game.dlssg;
+    s.provider = game.provider;
+    s.renderWidth = game.renderWidth;
+    s.renderHeight = game.renderHeight;
+    s.gameWidth = g_gameWidth.load(std::memory_order_relaxed);
+    s.gameHeight = g_gameHeight.load(std::memory_order_relaxed);
+    s.eyeWidth = frame.eyeWidth;
+    s.eyeHeight = frame.eyeHeight;
+    s.gameFps = r.gameFps;
+    s.headsetFps = r.headsetFps;
+    s.refreshHz = frame.displayPeriodNs ? 1.0e9f / static_cast<float>(frame.displayPeriodNs) : 0.0f;
+    s.newPerSecond = r.newPerSecond;
+    s.repeatedPerSecond = r.repeatedPerSecond;
+    s.panelUs = g_panelUs;
+    return s;
+}
+
+}  // namespace
+
+void Init(ID3D12Device* device, ID3D12CommandQueue* queue, XrSession session, DXGI_FORMAT format,
+          const std::wstring& dir) {
+    g_device = device;
+    g_queue = queue;
+    g_session = session;
+    g_format = format;
+    g_dir = dir;
+}
+
+void NoteGamePresent(uint32_t width, uint32_t height) {
+    const uint64_t now = NowUs();
+    const uint64_t last = g_lastPresentUs.exchange(now, std::memory_order_relaxed);
+    if (last && now > last) g_gameTimes.Push(now, now - last);
+    g_presents.fetch_add(1, std::memory_order_relaxed);
+    g_gameWidth.store(width, std::memory_order_relaxed);
+    g_gameHeight.store(height, std::memory_order_relaxed);
+}
+
+void Update(const Frame& frame) {
+    const uint64_t start = NowUs();
+    if (g_lastXrUs && start > g_lastXrUs) g_xrTimes.Push(start, start - g_lastXrUs);
+    g_lastXrUs = start;
+    if (frame.rendered) ++g_rates.headsetFrames;
+    TickRates(start);
+    ReadSettings();
+    if (!g_settings.on) {
+        if (g_made) {
+            Release();
+            Log("debug panel: off: its layer let go");
+        }
+        return;
+    }
+    if (!Make()) return;
+    // The last copy has to be done before the upload buffer is written again (it was given to
+    // the GPU a frame ago: done long since; if not, this frame's update is skipped).
+    if (g_fence->GetCompletedValue() < g_fenceValue) return;
+
+    const float alpha = g_settings.alpha;
+    bool textChanged = false;
+    if (start - g_lastTextUs >= 200000) {  // 5 times a second
+        g_lastTextUs = start;
+        dp::DrawText(&g_canvas, Gather(frame, start), alpha);
+        textChanged = true;
+    }
+    g_gameTimes.Recent(start, dp::kGraphSeconds, &g_gameSamples);
+    g_xrTimes.Recent(start, dp::kGraphSeconds, &g_xrSamples);
+    const float refreshMs = frame.displayPeriodNs ? static_cast<float>(frame.displayPeriodNs) * 1.0e-6f : 0.0f;
+    dp::DrawGraph(&g_canvas, g_gameSamples, g_xrSamples, refreshMs, g_panelUs, alpha);
+    Upload(textChanged ? 0 : dp::kGraphY, dp::kHeight);
+
+    uint32_t index = 0;
+    XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+    XrResult result = xrAcquireSwapchainImage(g_swapchain, &acquire, &index);
+    if (XR_FAILED(result)) {
+        static uint32_t failures = 0;
+        if (++failures <= 3) Log("debug panel: acquire failed (%d)", static_cast<int>(result));
+        return;
+    }
+    XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+    wait.timeout = XR_INFINITE_DURATION;
+    result = xrWaitSwapchainImage(g_swapchain, &wait);
+    if (XR_FAILED(result)) {
+        static uint32_t failures = 0;
+        if (++failures <= 3) Log("debug panel: wait failed (%d)", static_cast<int>(result));
+        return;
+    }
+    ID3D12Resource* image = g_images[index].texture;
+    g_allocator->Reset();
+    g_list->Reset(g_allocator, nullptr);
+    // Acquired in RENDER_TARGET (XR_KHR_D3D12_enable, colour attachment), released in it.
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = image;
+    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+    g_list->ResourceBarrier(1, &barrier);
+    D3D12_TEXTURE_COPY_LOCATION dst{};
+    dst.pResource = image;
+    dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    dst.SubresourceIndex = 0;
+    D3D12_TEXTURE_COPY_LOCATION src{};
+    src.pResource = g_upload;
+    src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    src.PlacedFootprint = g_footprint;
+    g_list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+    g_list->ResourceBarrier(1, &barrier);
+    g_list->Close();
+    ID3D12CommandList* lists[] = {g_list};
+    g_queue->ExecuteCommandLists(1, lists);
+    g_queue->Signal(g_fence, ++g_fenceValue);
+    XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+    xrReleaseSwapchainImage(g_swapchain, &release);
+    if (!g_hasImage) {
+        g_hasImage = true;
+        Log("debug panel: first image (%.0f us)", static_cast<double>(NowUs() - start));
+    }
+    const float us = static_cast<float>(NowUs() - start);
+    g_panelUs = g_panelUs > 0.0f ? g_panelUs + (us - g_panelUs) * 0.05f : us;
+}
+
+bool Layer(XrSpace space, const float head[3], const float headOrientation[4],
+           XrCompositionLayerQuad* quad) {
+    if (!g_settings.on || !g_made || !g_hasImage || !quad) return false;
+    const uint64_t now = NowUs();
+    const float dt = g_lastLayerUs ? static_cast<float>(now - g_lastLayerUs) * 1.0e-6f : 0.0f;
+    g_lastLayerUs = now;
+    float yaw = 0.0f, pitch = 0.0f;
+    dp::HeadYawPitch(headOrientation, &yaw, &pitch);
+    g_follow.Update(yaw, pitch, g_settings, dt);
+    const dp::Pose pose = dp::Place(head, g_follow.yaw, g_follow.pitch, g_settings);
+    *quad = {XR_TYPE_COMPOSITION_LAYER_QUAD};
+    quad->layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    quad->space = space;
+    quad->eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+    quad->subImage.swapchain = g_swapchain;
+    quad->subImage.imageRect.offset = {0, 0};
+    quad->subImage.imageRect.extent = {dp::kWidth, dp::kHeight};
+    quad->subImage.imageArrayIndex = 0;
+    quad->pose.position = {pose.position[0], pose.position[1], pose.position[2]};
+    quad->pose.orientation = {pose.orientation[0], pose.orientation[1], pose.orientation[2],
+                              pose.orientation[3]};
+    quad->size = {pose.width, pose.height};
+    return true;
+}
+
+void Destroy() {
+    Release();
+    g_failed = false;
+    g_session = XR_NULL_HANDLE;  // Init again with the next session
+}
+
+}  // namespace tsv::xr::debugpanellayer
