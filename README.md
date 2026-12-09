@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.450** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.451** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -40,7 +40,7 @@ forearms, shoot the bow and throw gadgets.
 The beta is where Tsushima VR turns into its own game. It's gated on these features:
 
 - ✅ **Fundamental combat, complete.** Enemies block, sidestep and parry you, and damage follows how hard and where you swing. This is done and confirmed in the headset.
-- 🥷 **Jutsu spells:** hand signs made with your controllers, starting with **Ghost Host**, echoes of Jin that copy your swings on every enemy.
+- 🥷 **Jutsu spells:** hand signs made with your controllers: six spells built, from **Ghost Host** allies to **Hachiman's Fury** (untested).
 - 👹 **New enemies**, from the Legends mode.
 - ⚔️ **New weapons:** enemies' dropped weapons, and hand-to-hand weapons such as iron claws and gauntlets with retractable blades.
 - 🌍 **A more physical world:** ragdoll deaths, reins in your hands, and weapons that stick, bounce and roll.
