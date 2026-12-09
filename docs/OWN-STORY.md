@@ -362,11 +362,102 @@ It gives: the village's centre and layout (the `t_goto_*` positions), the stages
 task gives the katana and armour, every line Yuna says with its kind and its caller, and whether
 being seen fails the mission.
 
+## From the 2026-12-09 flat run
+
+**[live]**: the owner's full flat run, bout 247, 12:39 to 13:55. It used `story.txt` = `probe`
+(no `voices`, so no voice data) with the mod off, so every cutscene ran at full length.
+STORY-STAMP has the whole prologue, its gear tasks and stamp list A (the shore). This section is
+stamp list B: **the first village with Yuna, then the fight up to Castle Kaneda** (the owner's
+campaign: start in the occupied village, which the owner calls Komoda town, and fight up to
+Kaneda castle). The village's own name is not in the data. Its nearest named places are
+Komoda's (`m_bb_komoda`, `m_rb_izu_komoda_hamlet`), and the beach before it is Komoda beach.
+
+### The village's layout [live: Jin's place as each task changed]
+
+| Place | Jin at (world cm) | Task |
+|---|---|---|
+| Wake-up on the ridge | `(-103614, -340897, 5690)` | `m_gp_occupation` Active, `t_polycut_wakeup` |
+| Yuna's house: the armour | `(-108816, -337817, 5004)` | `t_collect_armor` -> `t_fade_out_and_equip_armor` |
+| Yuna met outside | `(-108882, -337359, 5008)` | `t_polycut_meet_yuna` |
+| The first kill (scripted) | `(-110593, -337343, 4912)` | `t_kill_scene` |
+| The crawlspace shed | `(-114839, -337612, 4768)` | `t_player_shedinteract` |
+| The pigpen | `(-119436, -336443, 4243)` | `t_pigpen_event` |
+| Main street (Mongols placed) | `(-120817, -333020, 4193)` | `t_main_street_spawns` |
+| **Main square** | `(-118940, -329176, 4203)` | `t_sneak_across_square`, then `t_event_surrounded` at `(-118886, -328831, 4222)` |
+| Rooftops, house 3 | `(-119740, -327930, 4824)` .. `(-123751, -325366, 4203)` | `t_cross_rooftop_house1` .. `t_house3_exterior` |
+| **The armoury** (window, inside) | `(-125397, -326044, 4077)`, `(-125750, -326144, 4123)` | `t_arrived_at_armory_window`, `t_inside_armory_collect_katana` |
+| The armoury fight with Yuna | `(-126880, -326247, 4101)` .. `(-126306, -326562, 4101)` | `m_gp_escape`'s `t_armory_defeat_mongols` (141 s) |
+| Ridge above the road | `(-126861, -322706, 3711)` | `t_goto_ridge_with_Yuna` |
+| First fight on the road | `(-124298, -319568, 3109)` | `t_defeat_first_encounter` |
+| The burning farmhouse | `(-124504, -314753, 3330)` | `t_defeat_2nd_enc_help_baby` |
+| The stables fight | `(-125709, -313038, 3313)` .. `(-125304, -311998, 3101)` | `t_defeat_mongols_at_stables` (32 s) |
+| The horse pick | `(-125987, -309297, 3115)` | `t_pick_horse`, `t_picked_black_horse` |
+
+- **The village spans** about 180 m (x -108800 .. -126900) by 120 m (y -337800 .. -325600).
+  It runs from Yuna's house in the east to the armoury in the west.
+- **Its centre for "village taken"** is the main square, **`(-119000, -329500, 4200)`**. A
+  radius of 100 m covers the street, the square, the rooftops and the armoury.
+- **Fail states:** the owner was not seen in the occupation, so being seen is still untested
+  (unknown 2). The run did show one failure in `m_gp_escape`. At 3074.7 s, during the farmhouse
+  fight, the mission went back to its checkpoint `t_synch_pre_first_encounter`. Jin was put back
+  at `(-124559, -319992, 3140)`, and the two fights ran again. So a death restarts at the last
+  `t_synch_*` task, and the escape's tasks roll back with it.
+
+### Gear: which task, and when [live]
+
+- **Armour:** `t_fade_out_and_equip_armor` (word 6641) completes at 1501.5 s, 65 s after
+  `t_collect_armor` (6640).
+- **Katana:** `t_inside_armory_collect_katana` (6708) is active from 2160.4 s. It completes with
+  `t_polycut_sword_recovery` (6709) and the whole mission at 2247.5 s, in the load to the Omi
+  flashback.
+- **At the wake-up** `t_grant_chestintro_gear` and `t_give_temp_gear_nosave` go to none: Jin owns
+  nothing then (confirmed).
+- **The training gives nothing.** No unlock task changes in `m_gp_omi_training`. Heal and the
+  standoff come at Kaneda's `t_trainer_standoff`.
+
+### Stamp list B: the first village, then the fight up to Kaneda
+
+Requests as STORY-STAMP section 1 describes; words from the run's graphs (the same in the new game
+and the owner's save). **K** keeps the game's own gameplay. **S** stamps a task complete. **F**
+lets the cutscene skip fast-forward it (the task still completes the game's way).
+
+| # | Piece | Words | Do | Time saved in this run |
+|---|---|---|---|---|
+| 1 | `m_gp_invasion`, `m_gp_invasion_2` (the beach) | 2515..2577, 6614..6624 | S, all | 17.8 min |
+| 2 | Wake-up, ridge, down to the stream | 6625..6634 | S (`t_polycut_wakeup` F) | 4.0 min |
+| 3 | Yuna's house | 6636..6648 | S. The armour pair 6640/6641 is **stolen**: complete it and hide the look, or leave it out (section 5) | 4.6 min |
+| 4 | The stealth chain, the crawlspaces, the square, the rooftops | 6635, 6649..6704 | S, except the stages that place Mongols if we want them: `t_main_street_spawns` (6682), `t_event_surrounded` (6689). `t_polycut_catching_up` (6663, 247 s) F or S | 8.4 min |
+| 5 | The armoury, the katana | 6705..6709 | `t_inside_armory_collect_katana` S early and hidden (`no_katana`); `t_polycut_sword_recovery` F | 1.5 min |
+| 6 | `m_gp_omi_training` | 6711..6728 | S, all | 9.9 min |
+| 7 | **The armoury fight with Yuna** | 6740..6748 | **K**: our "take back the village" | - |
+| 8 | Out of the village: the road fight, the farmhouse, the stables | 6749..6763 | **K** for the three fights (6756, 6758, 6762); S for `t_follow_yuna_across_road` (6752) and the war party (6749, 6750); `t_polycut_escapewithouthonor` (6753) and `t_polycut_for_family` (6759, 99 s) F | 2 min |
+| 9 | The horse and the map | 6764..6774 | S, with one `t_picked_*_horse` | 1 min |
+| 10 | `m_gp_assault`: the ride in, the walk with Yuna | 6776..6781 | S (`t_walk_talk_yuna_to_front_bridge` is 95 s) | 2 min |
+| 11 | **The castle fights** | 6782..6809 | **K**: the standoff (6782, 6783; it unlocks heal and standoff), the main gate (6784), tier 1 and the hwacha (6789..6797), the shieldman (6799), the courtyard (6801..6803), the bridge gate (6806) and **the fight across the bridge** (6808). S for `t_polycut_separate_ways` (6798) | - |
+| 12 | The Khan | 6810..6813 | `t_polycut_3_confronting_khotun` (86 s) F; **`t_fight_khan` K** (26 s); `t_polycut_broken` F | 2 min |
+| 13 | Then | - | STORY-STAMP's list A from `m_gp_funeral` on: the funeral S, `m_gp_storm` S, Jin at the shore `(60334, -266742, -453)`. **Campaign B ends where list A starts** | 9 min |
+
+- **Played this way,** from the village to the shore is about 11 minutes of play: the escape and
+  the assault took 17 minutes in the run, 6 of them cutscenes and scripted walks. The flat run took
+  50 minutes from the wake-up to the shore (1135 s to 4141 s), with the occupation's stealth, the
+  training and every cutscene.
+- **Mongols in the village:** the occupation's guards come with its stages (`t_main_street_spawns`
+  was active 245 s; `t_wait_MongolEvents`, `t_kill_scene`). Stamping rows 2 to 4 removes them
+  [guess, strong]. The village fight is then `m_gp_escape`'s armoury wave plus our own garrison
+  (section 1, "Two ways").
+- **The entry point:** stamping step 1 alone may not start `m_gp_occupation`. In the game it went
+  Unavailable -> Active straight after a load, with Jin on the ridge (1111.3 s complete, 1135.4 s
+  active). If the stamp doesn't run that load (unknown 1), request it Active and write Jin to
+  the ridge or to Yuna's house.
+- **Friendly people:** the occupation's end makes `m_am_ariake_temple` Available (temple life,
+  criers). For an enemy-held world, request it back to 0.
+
 ## Unknowns
 
 1. Whether a queued task change runs its rules (STORY-STAMP unknown 1).
 2. Whether being seen fails `m_gp_occupation`.
-3. Which task gives the katana and the armour (the run's gear lines).
+3. ~~Which task gives the katana and the armour~~: answered, `t_inside_armory_collect_katana`
+   and `t_fade_out_and_equip_armor` ("From the 2026-12-09 flat run").
 4. Whether a refused voice load stalls a conversation.
 5. The line player's call (`+0xB63450`'s arguments) and the meaning of each line (a listen).
 6. Yuna's prefab, skeleton and gear record.
