@@ -879,6 +879,18 @@ set_target_properties(defense_events_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Jin's arms (src/game/JinArms.h, docs/NO-KATANA.md): what each hand holds,
+# what he owns, their events, the no_katana mode and each decoupled decision (header only). Run:
+#   build/bin/jin_arms_selftest.exe
+add_executable(jin_arms_selftest tests/jin_arms_selftest.cpp)
+target_include_directories(jin_arms_selftest PRIVATE src)
+target_compile_options(jin_arms_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(jin_arms_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the tanto's backstab: tanto.txt's backstab words, the back-cone and
 # neck-reach gates, and what it does (header only). Run:
 #   build/bin/backstab_selftest.exe
