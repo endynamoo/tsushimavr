@@ -58,7 +58,8 @@ void GameTick(uintptr_t jin, bool onFoot);
 bool ArrivalPlaying();
 
 // The VR main menu's picks (game/VrMainMenuGame.cpp, the game's thread). MenuLoad: the game's
-// load was queued (Continue, Load, New game); the realm holds until Jin. MenuResume: the boot's
+// load was queued (Continue, Load, New game); the realm holds through the load, until Jin, the
+// game's own camera after it (a cutscene: SeamlessBoot.h kMenuWorldMs), or 60 s. MenuResume: the boot's
 // own load goes on (Continue over the auto load). MenuLift: the realm lifts onto what the game
 // shows (Settings; a static `why`). BootLoadQueued: the boot (or a pick) queued a load already.
 void MenuLoad(const char* how);

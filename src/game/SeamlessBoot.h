@@ -76,6 +76,15 @@ inline constexpr uint64_t kArrivalSettleMs = 300; // the arrival started: the bl
 inline constexpr uint64_t kArrivalCapMs = 15000;  // the arrival still playing after this: it is stopped
 inline constexpr float kArrivalViewTime = 0.3f;   // s: the view's spring through the arrival (EyeAnchor)
 inline constexpr uint64_t kMenuLoadBlindMs = 5000; // a menu's load: old player images not counted this long
+// The VR main menu's hand-over (bout 249: New game opens on a cutscene whose camera is the title's
+// SetPose site, so neither Jin nor a cutscene was seen and the realm held 40 s on a running game).
+// After a menu's load, once its warp has run and the world is up again with no Jin: the realm
+// lifts onto the game's own camera kMenuWorldMs after that (the game's fade done), or
+// kMenuWorldCapMs after it (the fade not done or not known). Whatever happens, it lifts
+// kMenuLoadCapMs after the pick queued the load.
+inline constexpr uint64_t kMenuWorldMs = 1500;
+inline constexpr uint64_t kMenuWorldCapMs = 3000;
+inline constexpr uint64_t kMenuLoadCapMs = 60000;
 
 namespace detail {
 
@@ -335,6 +344,7 @@ public:
         readyAt_ = 0;
         menuLoad_ = true;
         menuLoadBusy_ = false;
+        loadOverAt_ = 0;
         To(Stage::Loading, "the menu's pick queued the game's load");
     }
 
@@ -436,6 +446,10 @@ public:
                 Lift(now, "the player pressed Escape", canFade);
             } else if (!queuedAt_ && Since(now, startAt_) >= kHoldLimitMs) {
                 Lift(now, "the hold's limit (60 s, no load queued)", canFade);
+            } else if (menuLoad_ && queuedAt_ && Since(now, queuedAt_) >= kMenuLoadCapMs) {
+                Lift(now, LoadBusy() ? "the menu's timeout (60 s after its load was queued; the load still running)"
+                                     : "the menu's timeout (60 s after its load was queued)",
+                     canFade);
             } else if (queuedAt_ && Since(now, queuedAt_) >= kLoadCapMs) {
                 Lift(now, LoadBusy() ? "the cap (120 s after the load was queued; the load still running)"
                                      : "the cap (120 s after the load was queued)",
@@ -443,6 +457,12 @@ public:
             }
         }
         if (LoadBusy()) busyAt_ = now;
+        // A menu's load: the first tick its warp is over (seen running, the world up again).
+        if (menuLoad_ && menuLoadBusy_ && worldMode_ == 2) {
+            if (!loadOverAt_) loadOverAt_ = now;
+        } else {
+            loadOverAt_ = 0;
+        }
         switch (stage_) {
             case Stage::NoSave:
                 if (titleAt_ && Since(now, titleAt_) >= kTitleSettleMs) Lift(now, "no save: the title", canFade);
@@ -477,6 +497,12 @@ public:
                     Lift(now, "the early load started no warp, and no title came", canFade);
                 } else if (scriptedSince_ && !warping && Since(now, scriptedSince_) >= kCutsceneMs) {
                     Lift(now, "a cutscene or dialogue first", canFade);
+                } else if (MenuWorldUp(now, gameFadeDone)) {
+                    Lift(now, gameFadeDone ? "the menu's load is over: the game shows its own camera (no Jin: a cutscene "
+                                             "or its menu), its fade done"
+                                           : "the menu's load is over: the game shows its own camera (no Jin: a cutscene "
+                                             "or its menu), 3 s after the load",
+                         canFade);
                 } else if (!LoadBusy() && Since(now, limitFrom) >= settings_.limitMs) {
                     Lift(now, busyAt_ ? "the limit after the load (no ready signal since the load ran)"
                                       : "the limit after the load (the load never started)",
@@ -538,6 +564,8 @@ public:
     bool earlyFailed() const { return earlyFailed_; }
     uint64_t earlyAt() const { return earlyAt_; }
     uint64_t earlyWarpAt() const { return earlyWarpAt_; }
+    bool menuLoad() const { return menuLoad_; }
+    uint64_t loadOverAt() const { return loadOverAt_; }
     bool arrivalArmed() const { return arrivalArmed_; }
     bool arrivalTried() const { return arrivalTried_; }
     bool arrivalLaunched() const { return arrivalLaunched_; }
@@ -556,6 +584,12 @@ public:
     }
     // The HUD's quads (they are not dimmed by the fade): only once it is over.
     bool Hud() const { return stage_ == Stage::Off || stage_ == Stage::Done; }
+
+    // The menu's hand-over (kMenuWorldMs): a menu's load is over, the world up, no Jin yet.
+    bool MenuWorldUp(uint64_t now, bool gameFadeDone) const {
+        if (!menuLoad_ || !loadOverAt_ || playerAt_) return false;
+        return Since(now, loadOverAt_) >= (gameFadeDone ? kMenuWorldMs : kMenuWorldCapMs);
+    }
 
 private:
     // The settle may end as far as the arrival goes: not armed; started kArrivalSettleMs ago (he
@@ -611,6 +645,7 @@ private:
     bool menu_ = false;          // the VR main menu is up
     bool menuLoad_ = false;      // the load was queued by the menu's pick
     bool menuLoadBusy_ = false;  // its warp has shown (the world-mode byte not 2)
+    uint64_t loadOverAt_ = 0;    // its warp over, the world up again (0: not yet)
 };
 
 // The arrival while it plays (the game's thread, SeamlessArrivalGame.cpp): it ends when the game
