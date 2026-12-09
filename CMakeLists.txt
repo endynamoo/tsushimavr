@@ -2243,6 +2243,17 @@ set_target_properties(direct_ask_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the game's guard asked by key (DirectBlock.h, migration step 5): LB's
+# reasons, the learning, the route and the mod's hold. Run: build\bin\direct_block_selftest.exe
+add_executable(direct_block_selftest tests/direct_block_selftest.cpp)
+target_include_directories(direct_block_selftest PRIVATE src)
+target_compile_options(direct_block_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(direct_block_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the horse call (a thumb on the rest at the mouth). Run:
 #   build\bin\horse_call_selftest.exe
 add_executable(horse_call_selftest tests/horse_call_selftest.cpp)

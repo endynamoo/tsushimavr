@@ -96,6 +96,17 @@ int LastHits(damage::Landed* out, int most);
 // Whether such a finisher runs now (from the press until just after the enemy is dead), or
 // a standoff's strike (Standoff.h).
 bool Finishing();
+// The camera update only (DirectBlock.h, migration step 5): the game's guard asked of Jin's
+// katana by its learned key (reason 123, then 117), in place of LB. True if the game took it.
+struct GuardAsk {
+    uint64_t key = 0;          // the key the game took, 0 none
+    int reason = 0;            // with this reason
+    uintptr_t thing = 0;       // Jin's katana, 0 not found
+    uint64_t current = 0;      // its move as it was asked
+    bool asked = false;        // an ask was made
+    const char* why = nullptr;  // why it could not be asked, or null
+};
+bool AskGuard(GuardAsk* out);
 // Any thread: Mushin's strike is not over: its game move (the dive or X) still has Jin's body,
 // or its late hit is still to come. The chain re-arms only after (Mushin.h FocusInput).
 bool MushinStrikeBusy();

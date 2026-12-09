@@ -64,7 +64,8 @@ bool NoGameBlock();
 // Whether that press was B (a dodge), not LB.
 bool LastGuardWasDodge();
 // Whether LB is down for the game now: the player's, or a hold of the mod's (also one asked
-// for and not sent yet). The game's X does nothing then (GameMove.h GuardStopsX).
+// for and not sent yet, and the mod's hold of a guard it asked by key, game/DirectBlock.h).
+// The game's X does nothing then (GameMove.h GuardStopsX).
 bool LeftShoulderDown();
 // When LB last went up on the pad (GetTickCount64), or 0.
 unsigned long long LastLeftShoulderUp();
@@ -76,8 +77,12 @@ void HoldLeftShoulder(unsigned ms);
 // `keepLonger`, for as long as it was already to be held if that is longer (a block that
 // becomes a soft parry goes on being a block after the new press).
 void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms, bool keepLonger = false);
-// How much longer the mod itself holds LB (ms), 0 if it does not.
+// How much longer the mod itself holds LB (ms), or a guard it asked by key (DirectBlock.h), 0 if
+// it does not.
 unsigned long long LeftShoulderHoldLeft();
+// A guard asked of the game by key in place of an LB press (DirectBlock.h): noted as the LB
+// press would have been (LastGuardPress, LastGuardWasDodge).
+void NoteDirectGuard();
 // A standoff's Y (StandoffInput.h): held for `ms` from now, renewed each image while the
 // player is ready, so that Y never stays down if the standoff code stops calling.
 void HoldY(unsigned ms);

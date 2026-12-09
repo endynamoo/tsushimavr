@@ -13,6 +13,7 @@
 
 #include "common/Log.h"
 #include "game/BlockHit.h"
+#include "game/DirectBlock.h"
 #include "game/ChiHomuraGame.h"
 #include "game/HitsToKillGame.h"
 #include "game/KnockDownGame.h"
@@ -869,7 +870,24 @@ void TraceRows(uintptr_t plan, uintptr_t defenderComp, std::atomic<int>& counter
     }
 }
 
+// DirectBlock.h's probe: the plan of Jin's last LB yes, committed by the button dispatcher
+// (+0xB228EF): the guard (or whatever LB made) starts now. The first 40, then one a second.
+void NoteLbCommit(uintptr_t plan) {
+    namespace db = directblock;
+    if (!plan || db::g_lbPlan.load(std::memory_order_relaxed) != plan) {
+        return;
+    }
+    db::g_lbPlan.store(0, std::memory_order_relaxed);
+    static db::Pace pace;
+    if (pace.Take(GetTickCount64())) {
+        Log("block probe: the game COMMITTED Jin's %s plan (ability %016llX): it starts now",
+            db::ReasonName(db::g_lbReason.load(std::memory_order_relaxed)),
+            static_cast<unsigned long long>(db::g_lbAbility.load(std::memory_order_relaxed)));
+    }
+}
+
 void OnCommit(safetyhook::Context& ctx) {
+    NoteLbCommit(ctx.rdx);
     uintptr_t owner = 0;
     if (!g_traceOn.load(std::memory_order_relaxed) || !Read(ctx.rcx + 0x28, &owner, 8)) {
         return;

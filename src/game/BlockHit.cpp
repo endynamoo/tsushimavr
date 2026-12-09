@@ -19,6 +19,8 @@
 #include "game/BloodGame.h"
 #include "game/ContactSparks.h"
 #include "game/CutsceneSkipGame.h"
+#include "game/DirectAsk.h"
+#include "game/DirectBlock.h"
 #include "game/GhostClones.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
@@ -32,6 +34,54 @@
 #include "xr/ViGEmGamepad.h"
 
 namespace tsv::blockhit {
+
+// DirectBlock.h (migration step 5): the game's guard asked by key, held by the mod; LB as
+// before when it is not asked (block_direct off, no key learned yet, the pad holding LB already,
+// no_katana.txt) or the game says no. Every LB for the game opens the learning window.
+bool GuardForGame(unsigned ms, bool again, unsigned gapMs, bool keepLonger, const char* what) {
+    namespace db = directblock;
+    const uint64_t now = GetTickCount64();
+    uint64_t keys[2] = {};
+    const int n = db::KeysToAsk(db::LearnedKey(db::Slot::Press), db::LearnedKey(db::Slot::Down), keys);
+    const bool padHolding = input::LeftShoulderHoldLeft() > 0 && !db::Held().Holding(now);
+    const db::Route route = db::Choose(directask::OnBlock(), input::NoGameBlock(), n, padHolding);
+    static int notAskedLogged = 0;
+    if (route == db::Route::Ask) {
+        realhit::GuardAsk ask;
+        if (realhit::AskGuard(&ask)) {
+            const uint64_t was = db::Held().Left(now);
+            db::Held().Begin(now, ms, ask.thing, again && keepLonger);
+            input::NoteDirectGuard();
+            Log("direct: the guard for %s%s asked by key %016llX (reason %d) on Jin's katana %llX "
+                "(its move was %016llX): the game TOOK it, held by the mod %llu ms (no LB)%s",
+                what, again ? " AGAIN (a new start)" : "", static_cast<unsigned long long>(ask.key),
+                ask.reason, static_cast<unsigned long long>(ask.thing),
+                static_cast<unsigned long long>(ask.current),
+                static_cast<unsigned long long>(db::Held().Left(now)),
+                was ? " (an asked guard was still held)" : "");
+            return true;
+        }
+        Log("direct: the guard for %s NOT taken (%s%s%s; its move was %016llX): LB instead", what,
+            ask.why ? directask::AnswerName(directask::Answer::Unavailable)
+                    : directask::AnswerName(directask::Answer::No),
+            ask.why ? ": " : "", ask.why ? ask.why : "", static_cast<unsigned long long>(ask.current));
+        // The pad's LB takes over: an asked guard still held is let go into it.
+        const uint64_t left = db::Held().Left(now);
+        db::Held().End();
+        if (keepLonger && left > ms) ms = static_cast<unsigned>(left);
+    } else if (route != db::Route::PadHolding && notAskedLogged < 20) {
+        ++notAskedLogged;
+        Log("direct: the guard for %s: %s", what, db::RouteName(route));
+    }
+    db::ExpectGuard(now);
+    if (again) {
+        input::ReleaseThenHoldLeftShoulder(gapMs, ms, keepLonger);
+    } else {
+        input::HoldLeftShoulder(ms);
+    }
+    return false;
+}
+
 namespace {
 
 // (request, mode): where every hit is asked for. Who asks also cleans up, and nobody uses
@@ -910,15 +960,15 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
         std::lock_guard lock(g_guardFoesLock);
         g_guardFoes.Note(owner, GetTickCount64(), guard == blade::Guard::Block);
     }
-    if (upgrade) {
-        // Let go of the block for a moment, so the game sees a new press: its parry. A soft
-        // parry goes on as the block after it, if the swing came early (3 of 3 such parries
-        // lost health when the block was let go 190 ms after the new press). Not a perfect
-        // one: LB is let go for the game's slow-motion counter, as before.
-        input::ReleaseThenHoldLeftShoulder(kGapMs, kTapMs, guard == blade::Guard::Soft);
-    } else {
-        input::HoldLeftShoulder(guard == blade::Guard::Block ? kHoldMs : kTapMs);
-    }
+    // Let go of the block for a moment, so the game sees a new press: its parry. A soft
+    // parry goes on as the block after it, if the swing came early (3 of 3 such parries
+    // lost health when the block was let go 190 ms after the new press). Not a perfect
+    // one: LB is let go for the game's slow-motion counter, as before. By key (DirectBlock.h):
+    // the guard asked again, a new start, the same hold.
+    const bool byKey =
+        upgrade ? GuardForGame(kTapMs, true, kGapMs, guard == blade::Guard::Soft, blade::Name(guard))
+                : GuardForGame(guard == blade::Guard::Block ? kHoldMs : kTapMs, false, 0, false,
+                               blade::Name(guard));
     NoteGuard(weapon, owner, guard, false, now);
     if (!g_recoil.load(std::memory_order_relaxed)) {
         // With recoil.txt, when it lands (Land).
@@ -929,9 +979,9 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
                              theirs >= blade::kMoving ? std::fmax(0.0f, into / theirs) : swing),
                       AttackOf(weapon->type, weapon->length, at.move));
     }
-    Log("parry: LB%s for %s by %llX, %s %.0f ms into its window, %.0f ms before they meet: %s "
+    Log("parry: %s%s for %s by %llX, %s %.0f ms into its window, %.0f ms before they meet: %s "
         "(%.1f cm apart, %.1f deg from a right angle, swing %.0f cm/s, turned %.0f deg, %s)%s%s",
-        upgrade ? " AGAIN (the block becomes a parry)" : "",
+        byKey ? "the guard by key" : "LB", upgrade ? " AGAIN (the block becomes a parry)" : "",
         byPoint ? "a pole's thrust, timed by its point," : pole ? "a pole's attack" : "an attack",
         static_cast<unsigned long long>(owner), weapon->open ? "in" : "BEFORE",
         weapon->open ? (now - weapon->openedAt) * 1000.0 : 0.0, eta * 1000.0f,
@@ -1079,11 +1129,12 @@ void PressArm(Weapon* weapon, uintptr_t owner, double now) {
         std::lock_guard lock(g_guardFoesLock);
         g_guardFoes.Note(owner, GetTickCount64(), guard == blade::Guard::Block);
     }
-    input::HoldLeftShoulder(guard == blade::Guard::Block ? kHoldMs : kTapMs);
+    const bool byKey = GuardForGame(guard == blade::Guard::Block ? kHoldMs : kTapMs, false, 0, false,
+                                    "a forearm's guard");
     NoteGuard(weapon, owner, guard, false, now);
-    char how[96];
-    std::snprintf(how, sizeof(how), "LB for the game's guard (the katana is in a hand), %.0f ms before they meet",
-                  eta * 1000.0f);
+    char how[112];
+    std::snprintf(how, sizeof(how), "%s for the game's guard (the katana is in a hand), %.0f ms before they meet",
+                  byKey ? "the guard by key" : "LB", eta * 1000.0f);
     LogArm(side, guard, owner, at, swing, how);
 }
 

@@ -94,7 +94,8 @@ inline const Spec& SpecOf(Action a) { return kSpecs[static_cast<int>(a)]; }
 // above; Mushin's dive's is Mushin's X.
 //
 // NOT moved: Mushin's LB release (Mushin.cpp, the focus's start) lets go of the mod's own block
-// hold; it starts no move and has no key. It belongs with the block and parry (step 5).
+// hold; it starts no move and has no key. It belongs with the block and parry (step 5,
+// DirectBlock.h: it ends the mod's hold of an asked guard too).
 
 enum class XMove : uint8_t { Finisher, Counter, DodgeDash, Execution, EndSuffering, MushinX, Heavy };
 inline constexpr int kXMoves = 7;
@@ -206,13 +207,19 @@ inline std::atomic<bool> g_ownAsk{false};
 
 // --- vr_input.txt --------------------------------------------------------------------------
 
-// The switches: step 3's actions, then step 4's moves (each its own word).
-inline constexpr int kSwitches = kActions + kXMoves;
+// The switches: step 3's actions, then step 4's moves (each its own word), then step 5's guard
+// (DirectBlock.h: the block and parry asked by key, LB only if the game says no).
+inline constexpr int kBlockSwitch = kActions + kXMoves;
+inline constexpr int kSwitches = kBlockSwitch + 1;
 inline const char* SwitchWord(int i) {
-    return i < kActions ? kSpecs[i].word : kXSpecs[i - kActions].word;
+    return i < kActions ? kSpecs[i].word
+           : i < kBlockSwitch ? kXSpecs[i - kActions].word
+                              : "block_direct";
 }
 inline const char* SwitchName(int i) {
-    return i < kActions ? kSpecs[i].name : kXSpecs[i - kActions].name;
+    return i < kActions ? kSpecs[i].name
+           : i < kBlockSwitch ? kXSpecs[i - kActions].name
+                              : "the block and parry (the game's guard)";
 }
 inline int SwitchOf(Action a) { return static_cast<int>(a); }
 inline int SwitchOf(XMove m) { return kActions + static_cast<int>(m); }
@@ -279,6 +286,9 @@ inline bool On(Action a) {
 }
 inline bool On(XMove m) {
     return (g_onBits.load(std::memory_order_relaxed) >> SwitchOf(m)) & 1u;
+}
+inline bool OnBlock() {
+    return (g_onBits.load(std::memory_order_relaxed) >> kBlockSwitch) & 1u;
 }
 
 // What StartMove does with the mod's press: ask first (true), or the old press at once. `keys`:

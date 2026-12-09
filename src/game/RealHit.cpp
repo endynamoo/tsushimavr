@@ -26,6 +26,7 @@
 #include "game/DamagePowerGame.h"
 #include "game/DeathProbeGame.h"
 #include "game/DirectAsk.h"
+#include "game/DirectBlock.h"
 #include "game/LiveRagdoll.h"
 #include "game/RagdollGame.h"
 #include "game/DismemberGame.h"
@@ -2582,6 +2583,49 @@ bool AskXMove(uintptr_t target, directask::XMove move, bool* started) {
         why ? da::AnswerName(da::Answer::Unavailable) : da::AnswerName(da::Answer::No),
         why ? ": " : "", why ? why : "", spec.button);
     return false;
+}
+
+// --- Direct asks, step 5 (DirectBlock.h): the game's guard asked by key ----------------------
+// The camera update (BlockHit.cpp, ArrowDeflect.cpp, through realhit::AskGuard): the learned
+// guard keys asked of Jin's katana (FindKatana: his own, none without one), reason 123 then 117,
+// no spec (the dispatcher's LB plan has none). True if the game took one: `out` says which.
+bool AskGuardByKey(GuardAsk* out) {
+    namespace db = directblock;
+    *out = GuardAsk{};
+    uint64_t keys[2] = {};
+    const int n = db::KeysToAsk(db::LearnedKey(db::Slot::Press), db::LearnedKey(db::Slot::Down), keys);
+    const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
+    uintptr_t katana = 0;
+    if (n == 0) {
+        out->why = "no key learned yet";
+    } else if (!jin) {
+        out->why = "Jin is not known";
+    } else if (!DiveCode()) {
+        out->why = "the game's ability ask is not as expected";
+    } else if (!(katana = FindKatana(jin))) {
+        out->why = "Jin's katana is not found";
+    }
+    out->thing = katana;
+    out->current = KatanaMoveKey(katana);
+    for (int i = 0; i < n && !out->why && !out->key; ++i) {
+        for (const int reason : db::kReasons) {
+            directask::g_ownAsk.store(true, std::memory_order_relaxed);
+            const int got = CallPlainAsk(katana, keys[i], reason);
+            directask::g_ownAsk.store(false, std::memory_order_relaxed);
+            out->asked = true;
+            if (got < 0) {
+                out->why = "the ask threw (the game's asks are off until it restarts)";
+                g_diveCode = 0;
+                break;
+            }
+            if (got > 0) {
+                out->key = keys[i];
+                out->reason = reason;
+                break;
+            }
+        }
+    }
+    return out->key != 0;
 }
 
 enum class BackstabResult { None, GameMove, OwnHit };
@@ -5921,6 +5965,8 @@ void TantoLook(uintptr_t jin, uintptr_t ignore, ULONGLONG now) {
 }
 
 }  // namespace
+
+bool AskGuard(GuardAsk* out) { return AskGuardByKey(out); }
 
 void Install(uintptr_t base) {
     g_base = base;

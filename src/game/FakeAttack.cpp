@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <iterator>
 
@@ -11,6 +12,7 @@
 #include "common/Log.h"
 #include "game/CombatArbiter.h"
 #include "game/DirectAsk.h"
+#include "game/DirectBlock.h"
 #include "game/HeavySwing.h"
 #include "game/RealHit.h"
 #include "game/Tanto.h"
@@ -1351,12 +1353,75 @@ void InstallStealthHook(uintptr_t base) {
 bool EvaluateLogged(uintptr_t comp, uintptr_t gadget, int reason, const void* keys,
                     uint8_t flag, uint8_t* spec, int64_t extra, uint8_t* plan);
 
+// DirectBlock.h (migration step 5): Jin's plans for an LB reason, which the button dispatcher
+// (+0xB22530) makes and commits without the ability ask. Logged (the find-only probe: the
+// reason, the thing, the plan's ability, the thing's current move and the reasons it leads on
+// by), learned when the mod's own LB for the game is down, and, while the mod holds a guard it
+// asked by key, a yes for LB up on its thing is refused (LB is "still down"). True: refuse.
+bool OnLbPlan(uintptr_t comp, uintptr_t gadget, int reason, bool ok, const uint8_t* plan) {
+    namespace db = tsv::directblock;
+    if (t_ours || !db::IsLbReason(reason) || !IsJinsComp(comp)) {
+        return false;
+    }
+    const uint64_t now = GetTickCount64();
+    const bool ours = directask::g_ownAsk.load(std::memory_order_relaxed);
+    const bool refuse = ok && db::Held().RefuseUp(now, reason, gadget, ours);
+    const uint64_t ability = ok ? OwnAbility(plan, gadget) : 0;
+    const int type = ThingType(gadget);
+    const bool expecting = db::Expecting(now);
+    if (ok && !refuse && reason != db::kUp) {
+        db::g_lbAbility.store(ability, std::memory_order_relaxed);
+        db::g_lbReason.store(reason, std::memory_order_relaxed);
+        db::g_lbPlan.store(reinterpret_cast<uintptr_t>(plan), std::memory_order_relaxed);
+    }
+    static db::Pace pace;
+    static db::Pace refusals;
+    // Refused plans repeat every frame (LB up on a thing whose move does not lead on by it):
+    // only yes plans and those in the mod's own window are logged.
+    if ((ok || expecting) && (refuse ? refusals.Take(now) : pace.Take(now))) {
+        uintptr_t node = 0, list = 0;
+        uint64_t current = 0;
+        int32_t count = 0;
+        char reasons[96] = "?";
+        if (ReadValue(gadget + 0x5E8, &node) && node && ReadValue(node, &current) &&
+            ReadValue(node + 0x40, &list) && ReadValue(node + 0x48, &count)) {
+            int at = 0;
+            reasons[0] = 0;
+            for (int32_t i = 0; i < count && i < 16 && at < 88; ++i) {
+                int32_t r = 0;
+                ReadValue(list + static_cast<uintptr_t>(i) * 4, &r);
+                at += std::snprintf(reasons + at, sizeof(reasons) - at, "%s%d", i ? "," : "", r);
+            }
+            if (count > 16 && at < 90) std::snprintf(reasons + at, sizeof(reasons) - at, ",...");
+        }
+        Log("block probe: Jin's %s (reason %d) on his type-%d thing %llX: %s%s%016llX; its move "
+            "was %016llX, which leads on by [%s] (%d)%s%s",
+            db::ReasonName(reason), reason, type, static_cast<unsigned long long>(gadget),
+            refuse ? "REFUSED (the mod holds the guard it asked: LB is still down for the game) "
+                   : ok ? "the game said yes, plan " : "the game said no",
+            ok ? "starts " : " ", static_cast<unsigned long long>(ability),
+            static_cast<unsigned long long>(current), reasons, count,
+            expecting ? "; the mod's LB for the game is down" : "",
+            db::Held().Holding(now) ? "; the mod holds an asked guard" : "");
+    }
+    if (ok && !refuse && db::NoteGuardPlan(now, reason, type, ability, ours)) {
+        Log("direct: the guard LEARNED: the game took the mod's %s (reason %d) as ability %016llX "
+            "on Jin's type-%d thing %llX; asked by key from now on (vr_input.txt block_direct)",
+            db::ReasonName(reason), reason, static_cast<unsigned long long>(ability), type,
+            static_cast<unsigned long long>(gadget));
+    }
+    return refuse;
+}
+
 // The evaluate hook: the end-suffering gate and plan_probe.txt's lines (EvaluateLogged), then
 // the assassination gate on what the game planned. A refused plan is freed by the caller, as
 // for any no (the dispatcher +0xB22530 at +0xB228B1, the ask +0xB12630 at +0xB1271E).
 bool OnEvaluate(uintptr_t comp, uintptr_t gadget, int reason, const void* keys, uint8_t flag,
                 uint8_t* spec, int64_t extra, uint8_t* plan) {
     const bool ok = EvaluateLogged(comp, gadget, reason, keys, flag, spec, extra, plan);
+    if (OnLbPlan(comp, gadget, reason, ok, plan)) {
+        return false;  // the dispatcher frees the plan, as for any no
+    }
     const bool yes = ok && !RefuseAssassination(comp, gadget, reason, plan);
     // DirectAsk.h step 4: the plan the game took for the mod's X of a finisher or an execution
     // (its key is not in the logs: the X goes through here, never through the ability ask). Its

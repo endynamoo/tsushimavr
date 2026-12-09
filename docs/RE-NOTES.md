@@ -2152,6 +2152,21 @@ of bouts 13 to 19 name no animal. Used by `animal_hits.txt` (`src/game/AnimalKin
   goes on with the press unused (`+0x5356B0` uses it only on a yes). The game's stealth kills
   (`0F2E52D4...`) are on the thing of type 5 (no joint), which also has the end-suffering:
   `docs/TANTO.md` "The game's assassinations".
+- **How LB becomes the guard, and what makes a parry** [static, 2026-12-09; `src/game/DirectBlock.h`]:
+  the dispatcher `+0xB22530` takes each reason of the thing's current move (`[thing+0x5E8]+0x40`,
+  count `+0x48`); below 116 a reason is a button state: `+0x870320` (table `+0x1208F40`) gives the
+  btnk in four bands of 29: 0-28 pressed (an unused press at most 0.25 s old: `+0x536970`, float
+  `+0x110A540`; press bits `+0x79E0`, press time `+0x7A18` in 1/1440 s), 29-57 up, 58-86 pressed
+  and still down (`+0x5367B0`), 87-115 down (`+0x536580`, down bits `+0x79C0`). LB (btnk 0x12):
+  2, 31, 60, 89. A passing reason is evaluated with no keys (`+0xB2287E`), and a yes is committed
+  at once (`+0xB228EF`, the press used first by `+0x5356B0`): never the ability ask `+0xB12630`,
+  so no `ability:` line follows LB. The grade is the attacker's (`+0x86F0F0`): Jin's animation
+  with the guard tag `0x25BD552CE3D14B` and the attack blockable gives Blocked (9); if Jin may
+  parry (`+0x8E87A0(person, 0x29)`), the time under `0x1B556B413945E72F` in his animation state
+  (`+0x8626E0` on person `+0x1670`, the guard's start) inside the attack's window (`+0xB119E0`:
+  from, to, middle) gives Reversed (10), and at or past the middle (or before it with the tag
+  `0xCE3075532C30CC0D`) PerfectReversed (11) first. The guard's key is learned live
+  (`block probe:` and `direct: the guard LEARNED` lines).
 - **Solo reactions** [rec bout 52-53]: `+0x873320(gadget, {keys, n}*, 1, 0x75, 0, -1)` makes
   an enemy play an ability of his own weapon (rows `[gadget+0x28]+0x350`, 0xE0 each, count
   `+0x358`); only class 25 fired solo reactions (`+0xA7B0D0`) against X.

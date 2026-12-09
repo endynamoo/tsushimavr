@@ -16,6 +16,7 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"
 #include "game/CombatFxProbeGame.h"
+#include "game/DirectBlock.h"
 #include "game/MushinGame.h"
 #include "game/OccupationGame.h"
 #include "game/PadInjectGame.h"
@@ -384,8 +385,16 @@ void HoldLeftShoulder(unsigned ms) {
 }
 
 unsigned long long LeftShoulderHoldLeft() {
-    return hold::Left(g_holdLbUntil.load(std::memory_order_relaxed),
-                      g_releaseLbUntil.load(std::memory_order_relaxed), GetTickCount64());
+    const uint64_t now = GetTickCount64();
+    const unsigned long long pad = hold::Left(g_holdLbUntil.load(std::memory_order_relaxed),
+                                              g_releaseLbUntil.load(std::memory_order_relaxed), now);
+    const unsigned long long asked = directblock::Held().Left(now);
+    return pad > asked ? pad : asked;
+}
+
+void NoteDirectGuard() {
+    g_guardPress.store(GetTickCount64(), std::memory_order_relaxed);
+    g_guardWasB.store(false, std::memory_order_relaxed);
 }
 
 void PressA() {
@@ -739,7 +748,7 @@ bool LeftShoulderDown() {
     const uint64_t now = GetTickCount64();
     const bool held = now >= g_releaseLbUntil.load(std::memory_order_relaxed) &&
                       now < g_holdLbUntil.load(std::memory_order_relaxed);
-    return held || g_lbDown.load(std::memory_order_relaxed);
+    return held || g_lbDown.load(std::memory_order_relaxed) || directblock::Held().Holding(now);
 }
 
 unsigned long long LastLeftShoulderUp() { return g_lbUp.load(std::memory_order_relaxed); }
