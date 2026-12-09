@@ -632,7 +632,6 @@ ID3D12RootSignature* g_rootSignature = nullptr;
 ID3D12PipelineState* g_blitPso = nullptr;       // shaders/xr_blit.hlsl
 ID3D12PipelineState* g_blitDebugPso = nullptr;  // xr_blit_debug.hlsl, with debug_overlay.txt
 ID3D12PipelineState* g_blitSharpPso = nullptr;  // xr_blit_sharp.hlsl, with upscale.txt's sharpening
-ID3D12PipelineState* g_blitEasuPso = nullptr;   // xr_blit_easu.hlsl, upscale.txt fsr1 (FSR 1's EASU)
 ID3D12DescriptorHeap* g_srvHeap = nullptr;
 UINT g_srvSize = 0;
 
@@ -5041,7 +5040,6 @@ struct PipelineMaker {
     int nextOverlay = 0;  // into kOverlays; its size when all were tried
     bool vignetteTried = false;  // made after them, and only once a comfort file asks for it
     bool sharpenTried = false;   // the same, once upscale.txt asks for sharpening
-    bool easuTried = false;      // the same, once upscale.txt asks for fsr1
     bool titleGradeTried = false;  // right after the blit, when the Legends red is wanted
     uint64_t gameShownAt = 0;
     uint64_t lastMadeAt = 0;
@@ -5344,16 +5342,6 @@ void MakePipelines() {
             g_maker.sharpenTried = true;
             if (crash::PipelineAllowed("sharpen")) {
                 MakeNamed("sharpen", [] { return CreateBlitPso("xr_blit_sharp", &g_blitSharpPso); });
-            }
-            return;
-        }
-        // FSR 1's EASU on the blit (upscale.txt fsr1, docs/HEADSET-RESOLUTION.md), the same way;
-        // no_easu_pipeline.txt leaves it out.
-        if (!g_maker.easuTried && upscale::Current().mode == upscale::Mode::Fsr1 && !g_maker.named &&
-            now - g_maker.lastMadeAt >= kOverlaysApartMs) {
-            g_maker.easuTried = true;
-            if (crash::PipelineAllowed("easu")) {
-                MakeNamed("easu", [] { return CreateBlitPso("xr_blit_easu", &g_blitEasuPso); });
             }
             return;
         }
@@ -6738,12 +6726,8 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     // its own (no history), in place of the plain blit. Not with the debug lines (their b2).
     upscale::Poll();
     const float sharpen = upscale::Current().sharpen;
-    ID3D12PipelineState* sharpBlit =
+    ID3D12PipelineState* const sharpBlit =
         sharpen > 0.0f && blit == g_blitPso && g_blitSharpPso ? g_blitSharpPso : nullptr;
-    // upscale.txt fsr1: FSR 1's EASU in place of the bilinear stretch (one pass, its own b2).
-    const bool easu = upscale::Current().mode == upscale::Mode::Fsr1 && blit == g_blitPso &&
-                      g_blitEasuPso != nullptr;
-    if (easu) sharpBlit = g_blitEasuPso;
     const bool stereo = ShowingPair();
     const bool panel = PanelMode() && haveGame;
     const float uiShare = WorldUiShare();  // the game's UI in the eyes, out of a fight
@@ -6825,15 +6809,9 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             SetOverlayConstants(overlayView, false);
             if (sharpBlit && !reproject) {
                 const capture::Frame& shownFrame = g_frames[stereo ? eye : 1];
-                if (easu) {
-                    const upscale::EasuConstants con = upscale::Easu(
-                        shownFrame.width, shownFrame.height, g_swapchainWidth, g_swapchainHeight);
-                    g_list->SetGraphicsRoot32BitConstants(2, 16, con.values, 0);
-                } else {
-                    const upscale::SharpConstants sharp =
-                        upscale::Constants(sharpen, shownFrame.width, shownFrame.height);
-                    g_list->SetGraphicsRoot32BitConstants(2, 16, sharp.values, 0);
-                }
+                const upscale::SharpConstants sharp =
+                    upscale::Constants(sharpen, shownFrame.width, shownFrame.height);
+                g_list->SetGraphicsRoot32BitConstants(2, 16, sharp.values, 0);
             }
             if (!reproject) {
                 g_list->DrawInstanced(3, 1, 0, 0);

@@ -247,6 +247,7 @@ built: taking the mask off by hand (HEADWEAR.md part 3).
 | Detailed grass distance (times the game's own) | `grass_detail.txt` | 4 | 1 to 4 |
 | Grass and flower distances in the headset ([FOLIAGE-LOD.md](FOLIAGE-LOD.md)) | `foliage.txt` | layered and aligned (no file) | layered and aligned; detailed grass only, as before 2026-12-07; the game's own (`off`); other words are kept |
 | Sharpness: each eye's image sharpened (RCAS), or the game's FSR / FSR 4 ([UPSCALE.md](UPSCALE.md)) | `upscale.txt` | off (no file) | off; sharpen light (`sharpen 0.3`), medium (`sharpen 0.6`), strong (`sharpen 1`); the game's FSR checked in the log, sharpened lightly (`fsr sharpen 0.3`); other words are kept |
+| VR anti-aliasing and upscaler over the automatic choice (developers; [UPSCALE.md](UPSCALE.md)) | `vr_aa.txt` | automatic (no file): the game's FSR / DLSS / XeSS by GPU with native stereo `on`, SMAA while the eyes alternate | `smaa`, `fsr`, `dlss`, `dlaa`, `xess` |
 | Steady performance: gameplay graphics in Jin's eyes during cutscenes ([STEADY-RENDER.md](STEADY-RENDER.md)) | `steady_render.txt` turns it on (on in the tested settings); `no_steady_render.txt` turns it off | on (tested settings) | its text: the shadow and grass caps in big story battles, `1 3` (each 1 to 4) |
 | Menus, map and cutscenes on a big floating screen; the HUD floats in front of you (`docs/FLOATING-UI.md`) | `no_floating_ui.txt` turns it off | on | on or off; the screen's numbers in `floating_screen.txt` |
 | The HUD shows only its own pixels, copied before the game's UI pass (advanced; read at start) | `no_hud_split.txt` turns it off | on | on or off |
@@ -259,8 +260,9 @@ built: taking the mask off by hand (HEADWEAR.md part 3).
 
 The launcher's Graphics page changes the game's own graphics settings, as
 `tools/vr_graphics.ps1` does, and can put the player's own back. **The values of the
-game's upscaling quality (`UpscaleQuality`) are taken from the order of its menu, and
-were not checked in the game.**
+game's upscaling quality (`UpscaleQuality`) are the order of its name table in
+`GhostOfTsushima.exe` (Quality is 3; checked 2026-12-09, docs/HEADSET-RESOLUTION.md), not
+yet seen in the game's menu.**
 
 ## Debug
 

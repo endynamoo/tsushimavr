@@ -3,8 +3,8 @@
 Written 2026-12-09, from a tester's request ("desktop resolutions should match headset
 resolutions") and the owner's four asks. **Not tried in the headset.** Code:
 `src/render/HeadsetResolution.h` (the rules, tested), `src/render/HeadsetResolutionGame.cpp`
-(the mod), `shaders/xr_blit_easu.hlsl` (FSR 1), `src/launcher/LauncherCore.h` (the guard,
-the preview). Tests: `headset_resolution_selftest`, `upscale_selftest`, `launcher_selftest`.
+(the mod), `src/launcher/LauncherCore.h` (the VR anti-aliasing's automatic choice, the
+preview), `src/render/Upscale.h` (the start's log line). Tests: `headset_resolution_selftest`, `upscale_selftest`, `launcher_selftest`.
 
 ## 1. What is wrong today (measured from the 2026-12-09 log)
 
@@ -51,13 +51,11 @@ Read 2026-12-09 from the public repository (LICENSE: "Copyright (c) 2026 dariulo
 - What the port ships for the picture: the game's own temporal upscalers with **one history
   per eye** (`upscaler_views.rs`), foveated FSR/DLSS, and CAS sharpening. Its "OSR" (which our
   README credits) is its reconstruction of the other eye from depth, not an upscaler.
-- **AMD FidelityFX FSR 1** (EASU + RCAS): MIT, "Copyright (c) 2021 Advanced Micro Devices,
-  Inc." (github.com/GPUOpen-Effects/FidelityFX-FSR, license.txt). Spatial, no history: right
-  with alternating eyes. **Built** as `upscale.txt` `fsr1`.
-- **NVIDIA Image Scaling**: MIT, "Copyright(c) 2022 NVIDIA CORPORATION & AFFILIATES"
-  (github.com/NVIDIAGameWorks/NVIDIAImageScaling, licence.txt). Also spatial and usable; not
-  built yet (a compute pass with coefficient tables, more work than EASU for a similar
-  result). `nis` is a known word: the log says it is not built.
+- **AMD FidelityFX FSR 1's EASU** (spatial, no history) was built per eye on 2026-12-09 and
+  **cut the same day** (the owner: "Cut FSR 1, we'll use FSR 4"): the game's own temporal
+  upscalers are used instead, with native stereo (below). RCAS, the sharpening from FSR 1 that
+  `upscale.txt` `sharpen` had before, stays.
+- **NVIDIA Image Scaling** (MIT, spatial): not built, for the same reason.
 
 ## 4. What was built
 
@@ -103,29 +101,51 @@ Read 2026-12-09 from the public repository (LICENSE: "Copyright (c) 2026 dariulo
   Where no default eye size is published the preview uses the panel x 1.2 (Meta's rule).
   The mod itself always uses the runtime's live numbers, never the table.
 
-### The anti-aliasing fix (owner's ask 3)
+### The VR anti-aliasing and upscaler, chosen automatically (the owner, 2026-12-09)
 
-- In VR with **Stereo in matched pairs** on, the launcher writes **SMAA** and **no upscaler**
-  to the game (also over "Keep my graphics"), and the Graphics page says so in amber.
-- **Override:** Picture tab, Sharpness, "The game's FSR" (`upscale.txt` `fsr ...`): the game's
-  FSR is kept as chosen, with a note that it may blur near edges.
-- The mod's start still warns in the log when the game's picture is temporal with pairs.
+The game has its own temporal upscalers: **FSR** (AMD's driver upgrades it to **FSR 4** on a
+Radeon RX 9000, the owner's RX 9070 XT), **DLSS** (NVIDIA RTX) and **XeSS** (Intel, any GPU).
+No third-party code is needed. All are temporal, with **one history**: right only when each
+eye keeps its own, with **native stereo** (`native_stereo.txt` `on`: both eyes rendered each
+tick). With alternating eyes (`stereo_on.txt`, AER) one history mixes the eyes. So the
+launcher writes, in VR (also over "Keep my graphics"):
 
-### FSR 1 per eye (owner's ask 4)
+| Native stereo `on` | Alternating eyes | GPU (DXGI vendor id, name) | The game's VR graphics |
+|---|---|---|---|
+| yes | any | AMD (0x1002) | FSR at Quality, AA FSR (`UpscaleMethod 2`, `UpscaleQuality 3`, `AA 5`) |
+| yes | any | NVIDIA (0x10DE) with "RTX" | DLSS at Quality, AA DLAA (`1`, `3`, `4`); **DLAA alone** (`0`, `AA 4`) when the game already draws many pixels (`resolution.txt` `eye`, or a 2160-line profile) |
+| yes | any | Intel (0x8086) with "Arc" | XeSS at Quality, AA XeAA (`3`, `3`, `6`) |
+| yes | any | any other | FSR, as AMD |
+| no | yes | any | SMAA, no upscaler (`AA 1` unless it was off, `UpscaleMethod 0`) |
+| no | no (mono) | any | the profile's own |
 
-- `upscale.txt` `fsr1` (Picture tab, Sharpness, "AMD FSR 1 upscaling (EASU) into each eye"):
-  the blit becomes FSR 1's EASU (`shaders/xr_blit_easu.hlsl`), from the game's image to each
-  eye's 2688 x 2880. One pass; RCAS is not chained after it (it would need a second target).
-  Made like the other pipelines, after the game is shown; `no_easu_pipeline.txt` leaves it out
-  (crash guard). Not with native stereo's warp or the debug lines (they draw the eyes
-  themselves).
-- Best with `match` or `scale 50..70`: EASU is made for 1.3x to 2x upscales.
+- The values were checked in `GhostOfTsushima.exe` (v1053.9.1110, read only): the name tables
+  after "XeAA" (file offset 0x14993B8) are AA Off, SMAA, SMAAT2x, TAA, DLAA, FSR, XeAA;
+  upscalers None, DLSS, FSR, XeSS; qualities Ultra Performance, Performance, Balanced,
+  **Quality (3)**, Ultra Quality, Ultra Quality Plus.
+- The Graphics page says what VR uses and why, in amber (for example "VR anti-aliasing: the
+  game's FSR at Quality, because native stereo is on (each eye keeps its own history) on an
+  AMD GPU; AMD's driver makes it FSR 4 on an RX 9000.").
+- **Developers' override:** Mod page, Picture tab, "VR anti-aliasing and upscaler over the
+  automatic choice" (`vr_aa.txt`: `smaa`, `fsr`, `dlss`, `dlaa`, `xess`; no file is
+  automatic).
+- The mod logs at start which one is in effect and why: `upscale: FSR (the driver makes it
+  FSR 4 on a Radeon RX 9000) because native stereo is on`, or `upscale: SMAA because the eyes
+  alternate`. If native stereo falls back to alternating eyes while the game's picture is
+  temporal, it logs once `upscale: WARNING: native stereo fell back to alternating eyes ...`:
+  the game's AA cannot be changed while it runs.
+- `upscale.txt` `fsr` (Picture, Sharpness, "The game's FSR") still watches the game's
+  FidelityFX calls and logs whether the driver really runs FSR 4.
+- Native stereo has no launcher switch yet (a developer file); its default `eye_history` is off,
+  so how the game's history is kept per eye under it is to be checked in the headset
+  (docs/NATIVE-STEREO.md B5). DLSS loads NVIDIA Streamline, which the mod has not been run
+  with (the launcher turns Reflex off in VR for that reason): untested.
 
 ## 5. Test steps for the owner
 
-1. Close the game. Launcher, Mod, Picture: Sharpness "AMD FSR 1 upscaling"; and **the eye's
-   own size (2880p ...)** for the headset's shape. Save, Play from TsushimaVR.exe.
-   (Or by hand: `resolution.txt` with the line `eye`, `upscale.txt` with `fsr1`.)
+1. Close the game. Launcher, Mod, Picture: **the eye's own size (2880p ...)** for the
+   headset's shape. Save, Play from TsushimaVR.exe. (Or by hand: `resolution.txt` with the
+   line `eye`.) The Graphics page's amber line says which anti-aliasing VR gets.
 2. In the log, look for `resolution: CreateSwapChainForHwnd: the game asked for 2560x1440,
    given 2688x2880`, then `resolution: the game's own resolution is now 2688x2880` (if it says
    NOT, the game draws a part: report it), and `game: present fps=... 2688x2880`.
@@ -147,5 +167,4 @@ Read 2026-12-09 from the public repository (LICENSE: "Copyright (c) 2026 dariulo
 - Nixxes' HUD at a narrow (0.96) shape may be placed or scaled differently; cutscene letterbox
   bars may appear (GoTFix's `letterbox` place, not used).
 - A resize loop with some runtimes or overlays: guarded (6 in 2 s), logged.
-- EASU has not been seen on a real GPU (only the software device in the test: in range, flat
-  stays flat, alpha kept, DXIL and DXBC).
+- The game's FSR, DLSS and XeSS under native stereo are untested in the headset.

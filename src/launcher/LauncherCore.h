@@ -116,8 +116,20 @@ inline const std::vector<Choice>& UpscaleChoices() {
         {L"Sharpen, medium", "sharpen 0.6\n"},
         {L"Sharpen, strong", "sharpen 1\n"},
         {L"The game's FSR (FSR 4 on a Radeon RX 9000), checked in the log, sharpened lightly", "fsr sharpen 0.3\n"},
-        // AMD FSR 1's EASU per eye (MIT; docs/HEADSET-RESOLUTION.md): an upscaler with no history.
-        {L"AMD FSR 1 upscaling (EASU) into each eye, no history", "fsr1\n"},
+    };
+    return all;
+}
+
+// vr_aa.txt (developers: Mod, Picture): the game's anti-aliasing and upscaler in VR, over the
+// launcher's automatic choice (ChooseVrAa below, docs/UPSCALE.md).
+inline const std::vector<Choice>& VrAaChoices() {
+    static const std::vector<Choice> all = {
+        {L"Automatic: by the stereo and the GPU", nullptr},
+        {L"SMAA, no upscaler", "smaa\n"},
+        {L"The game's FSR at Quality (FSR 4 on a Radeon RX 9000)", "fsr\n"},
+        {L"The game's DLSS at Quality (NVIDIA RTX)", "dlss\n"},
+        {L"The game's DLAA, no upscaler (NVIDIA RTX)", "dlaa\n"},
+        {L"The game's XeSS at Quality", "xess\n"},
     };
     return all;
 }
@@ -620,8 +632,10 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"cutscene_arms.txt", Kind::Numbers, L"Your arms in cutscenes from Jin's eyes (share of his calm arms, 0 is off)", 1, {0.5f}, {0.0f}, {1.0f}, Rule::None, false, false},
         {Tab::Picture, L"shadow_distance.txt", Kind::Numbers, L"Sun shadow distance (times the game's own)", 1, {2.0f}, {0.5f}, {4.0f}, Rule::None, false, false},
         {Tab::Picture, L"grass_detail.txt", Kind::Numbers, L"Detailed grass distance (times the game's own)", 1, {4.0f}, {1.0f}, {4.0f}, Rule::None, false, false},
-        {Tab::Picture, L"upscale.txt", Kind::Choice, L"Sharpness: each eye's image sharpened (RCAS), or the game's FSR / FSR 4, or FSR 1 per eye", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &UpscaleChoices()},
+        {Tab::Picture, L"upscale.txt", Kind::Choice, L"Sharpness: each eye's image sharpened (RCAS), or the game's FSR / FSR 4 checked in the log", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &UpscaleChoices()},
         // EXPERIMENTAL (the owner, 2026-12-09): the game's size in the headset's shape.
+        // Developers (the Mod page): the VR anti-aliasing over the automatic choice (VrAaChoices).
+        {Tab::Picture, L"vr_aa.txt", Kind::Choice, L"VR anti-aliasing and upscaler over the automatic choice (FSR, DLSS, XeSS or SMAA)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &VrAaChoices()},
         {Tab::Picture, L"resolution.txt", Kind::Choice, L"EXPERIMENTAL: the game drawn in the headset eye's shape, not 16:9 (Borderless or Window)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ResolutionChoices()},
         {Tab::Picture, L"foliage.txt", Kind::Choice, L"Grass and flower distances in the headset", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FoliageChoices()},
         // On in the tested settings (docs/STEADY-RENDER.md); not headset-tested yet. Its text:
@@ -992,7 +1006,8 @@ struct Profile {
 };
 
 inline const wchar_t* const kUpscalers[] = {L"Off", L"DLSS", L"FSR", L"XeSS"};
-// The game's own list for each upscaler. The values were not checked in the game.
+// The game's own lists (the name tables in GhostOfTsushima.exe, ChooseVrAa's note; the last
+// quality, Ultra Quality Plus, is not offered).
 inline const wchar_t* const kUpscaleQualities[] = {L"Ultra Performance", L"Performance",
                                                    L"Balanced", L"Quality", L"Ultra Quality"};
 inline const wchar_t* const kAntiAliasing[] = {L"Off", L"SMAA", L"SMAA T2x", L"TAA",
@@ -1009,51 +1024,177 @@ inline Profile FlatProfile() {
 // Whether a profile's picture blends frames: an upscaler, or a temporal AA (SMAA T2x and up).
 inline bool TemporalProfile(const Profile& p) { return p.upscaler != 0 || p.aa >= 2; }
 
-// The anti-aliasing guard (the owner, 2026-12-09: "do the anti-aliasing fix"): in VR with
-// stereo in matched pairs (stereo_on.txt, the eyes alternate frames), a temporal AA or
-// upscaler keeps one history for both eyes and blends them (docs/UPSCALE.md). So the launcher
-// writes SMAA and no upscaler then. native_stereo.txt does not lift it (the mod's own advice
-// at start does not either: it is off by default and untested). The override: upscale.txt
-// `fsr` (the Picture tab's "The game's FSR"), which asks for the game's own FSR on purpose.
-inline bool PairsGuard(bool vr, bool pairs, bool gameFsrChosen) {
-    return vr && pairs && !gameFsrChosen;
+// --- The game's anti-aliasing and upscaler in VR, chosen by the stereo and the GPU -------------
+//
+// The owner, 2026-12-09: "Cut FSR 1, we'll use FSR 4", and "add DLSS and XeSS". The game has
+// its own FSR (which AMD's driver upgrades to FSR 4 on a Radeon RX 9000), DLSS (NVIDIA RTX) and
+// XeSS (Intel, any GPU). All three are temporal: one history, so they are right only when each
+// eye keeps its own, with native stereo (native_stereo.txt `on`: both eyes rendered each
+// tick). With alternating eyes (stereo_on.txt, AER) one history mixes the two eyes: SMAA and no
+// upscaler then. In mono (neither), the profile's own choice is kept. vr_aa.txt (Mod, Picture:
+// developers only) overrides the choice. The game's values (GhostOfTsushima.exe v1053.9.1110,
+// the name tables after "XeAA" at file offset 0x14993B8): AA 0 Off, 1 SMAA, 2 SMAAT2x, 3 TAA,
+// 4 DLAA, 5 FSR, 6 XeAA; UpscaleMethod 0 None, 1 DLSS, 2 FSR, 3 XeSS; UpscaleQuality 0 Ultra
+// Performance, 1 Performance, 2 Balanced, 3 Quality, 4 Ultra Quality, 5 Ultra Quality Plus.
+// Docs: docs/UPSCALE.md, docs/HEADSET-RESOLUTION.md.
+
+enum class VrAa { Keep, Smaa, Fsr, Dlss, Dlaa, Xess };
+
+// The main GPU, for the choice: the DXGI adapter's vendor id and its name.
+enum class GpuKind { Other, Amd, NvidiaRtx, NvidiaOther, IntelArc, IntelOther };
+
+inline GpuKind GpuKindOf(uint32_t vendorId, const std::wstring& name) {
+    const auto has = [&](const wchar_t* word) { return name.find(word) != std::wstring::npos; };
+    switch (vendorId) {
+        case 0x1002:
+        case 0x1022: return GpuKind::Amd;
+        case 0x10DE: return has(L"RTX") ? GpuKind::NvidiaRtx : GpuKind::NvidiaOther;
+        case 0x8086: return has(L"Arc") ? GpuKind::IntelArc : GpuKind::IntelOther;
+        default: return GpuKind::Other;
+    }
 }
 
-// upscale.txt's text asks for the game's FSR (`fsr`, not `fsr1`).
-inline bool GameFsrChosen(const std::string& upscaleText) {
-    std::istringstream in(upscaleText);
+inline const wchar_t* GpuKindName(GpuKind gpu) {
+    switch (gpu) {
+        case GpuKind::Amd: return L"an AMD GPU";
+        case GpuKind::NvidiaRtx: return L"an NVIDIA RTX GPU";
+        case GpuKind::NvidiaOther: return L"an NVIDIA GPU without DLSS";
+        case GpuKind::IntelArc: return L"an Intel Arc GPU";
+        case GpuKind::IntelOther: return L"an Intel GPU";
+        default: return L"this GPU";
+    }
+}
+
+// native_stereo.txt's text asks for `on` (both eyes rendered each tick): a mode word alone on a
+// line, or `sync on` / `sync=on`; the last mode word wins, '#' starts a comment. The same
+// words as the mod's own reading (game/SyncStereo.h ParseSwitch).
+inline bool NativeStereoOn(const std::string& text) {
+    bool on = false;
+    std::istringstream lines(text);
+    std::string line;
+    while (std::getline(lines, line)) {
+        const size_t hash = line.find('#');
+        if (hash != std::string::npos) line.resize(hash);
+        for (char& c : line) {
+            c = c == '=' ? ' ' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        std::istringstream words(line);
+        std::string first, second, extra;
+        words >> first >> second >> extra;
+        std::string mode;
+        if (second.empty()) mode = first;
+        else if (first == "sync" && extra.empty()) mode = second;
+        if (mode == "on") on = true;
+        else if (mode == "off" || mode == "probe") on = false;
+    }
+    return on;
+}
+
+// vr_aa.txt's word: auto (or no file), smaa, fsr, dlss, dlaa, xess. Keep stands for auto.
+inline VrAa ParseVrAa(const std::string& text) {
+    std::istringstream in(text);
     std::string word;
     in >> word;
     for (char& c : word) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return word == "fsr";
+    if (word == "smaa") return VrAa::Smaa;
+    if (word == "fsr") return VrAa::Fsr;
+    if (word == "dlss") return VrAa::Dlss;
+    if (word == "dlaa") return VrAa::Dlaa;
+    if (word == "xess") return VrAa::Xess;
+    return VrAa::Keep;
 }
 
-// The values with the guard: AA SMAA where it was temporal, the upscaler off.
-inline void GuardValues(std::vector<std::pair<const wchar_t*, uint32_t>>* values) {
-    bool aa = false, upscaler = false;
-    for (auto& [name, value] : *values) {
-        if (std::wcscmp(name, L"AA") == 0) {
-            aa = true;
-            if (value >= 2) value = 1;
-        } else if (std::wcscmp(name, L"UpscaleMethod") == 0) {
-            upscaler = true;
-            value = 0;
+struct VrAaPick {
+    VrAa aa = VrAa::Keep;
+    bool forced = false;  // vr_aa.txt chose it
+};
+
+// The choice. `native`: native_stereo.txt `on`; `pairs`: stereo_on.txt; `high`: the game
+// already draws many pixels (resolution.txt `eye`, or a 4K profile), where DLSS's own
+// resolution is enough and DLAA is the better use of the card.
+inline VrAaPick ChooseVrAa(bool native, bool pairs, GpuKind gpu, bool high, VrAa forced = VrAa::Keep) {
+    if (forced != VrAa::Keep) return {forced, true};
+    if (native) {
+        switch (gpu) {
+            case GpuKind::NvidiaRtx: return {high ? VrAa::Dlaa : VrAa::Dlss, false};
+            case GpuKind::IntelArc: return {VrAa::Xess, false};
+            default: return {VrAa::Fsr, false};  // AMD, and any other card: FSR runs anywhere
         }
     }
-    if (!aa) values->push_back({L"AA", 1});
-    if (!upscaler) values->push_back({L"UpscaleMethod", 0});
+    return {pairs ? VrAa::Smaa : VrAa::Keep, false};
 }
 
-// The Graphics page's line under the anti-aliasing when the guard changes the profile.
-inline std::wstring GuardNote(const Profile& vr, bool pairs, bool gameFsrChosen) {
-    if (!pairs) return L"";
-    if (gameFsrChosen) {
-        return TemporalProfile(vr) ? L"Matched pairs with the game's FSR (Picture, Sharpness): kept as chosen; it may blur near edges."
-                                   : L"";
+// Whether the game already draws many pixels: resolution.txt `eye`, or a profile of 2160 lines.
+inline bool HighPixels(const std::string& resolutionText, uint32_t height) {
+    return headsetres::Parse(resolutionText).mode == headsetres::Mode::Eye || height >= 2160;
+}
+
+inline const wchar_t* VrAaName(VrAa aa) {
+    switch (aa) {
+        case VrAa::Smaa: return L"SMAA, no upscaler";
+        case VrAa::Fsr: return L"the game's FSR at Quality";
+        case VrAa::Dlss: return L"the game's DLSS at Quality";
+        case VrAa::Dlaa: return L"the game's DLAA";
+        case VrAa::Xess: return L"the game's XeSS at Quality";
+        default: return L"the profile's own";
     }
-    return TemporalProfile(vr) || vr.own
-               ? L"Matched pairs: VR uses SMAA and no upscaler (temporal ones mix the eyes). Override: Picture, Sharpness, the game's FSR."
-               : L"";
+}
+
+// The game's values for a choice, put over `values` (Keep changes nothing). SMAA keeps AA off
+// when it was off.
+inline void ApplyVrAa(VrAa aa, std::vector<std::pair<const wchar_t*, uint32_t>>* values) {
+    if (aa == VrAa::Keep) return;
+    const auto set = [&](const wchar_t* key, uint32_t value, bool keepOff) {
+        for (auto& [name, v] : *values) {
+            if (std::wcscmp(name, key) == 0) {
+                if (!(keepOff && v == 0)) v = value;
+                return;
+            }
+        }
+        values->push_back({key, value});
+    };
+    switch (aa) {
+        case VrAa::Smaa:
+            set(L"UpscaleMethod", 0, false);
+            set(L"AA", 1, true);
+            break;
+        case VrAa::Fsr:
+            set(L"UpscaleMethod", 2, false);
+            set(L"UpscaleQuality", 3, false);
+            set(L"AA", 5, false);
+            break;
+        case VrAa::Dlss:
+            set(L"UpscaleMethod", 1, false);
+            set(L"UpscaleQuality", 3, false);
+            set(L"AA", 4, false);
+            break;
+        case VrAa::Dlaa:
+            set(L"UpscaleMethod", 0, false);
+            set(L"AA", 4, false);
+            break;
+        case VrAa::Xess:
+            set(L"UpscaleMethod", 3, false);
+            set(L"UpscaleQuality", 3, false);
+            set(L"AA", 6, false);
+            break;
+        default:
+            break;
+    }
+}
+
+// The Graphics page's line: what VR uses and why.
+inline std::wstring VrAaNote(const VrAaPick& pick, bool native, bool pairs, GpuKind gpu) {
+    std::wstring line = L"VR anti-aliasing: ";
+    line += VrAaName(pick.aa);
+    if (pick.forced) return line + L" (vr_aa.txt, Mod, Picture).";
+    if (native) {
+        line += L", because native stereo is on (each eye keeps its own history) on ";
+        line += GpuKindName(gpu);
+        if (pick.aa == VrAa::Fsr && gpu == GpuKind::Amd) line += L"; AMD's driver makes it FSR 4 on an RX 9000";
+        return line + L".";
+    }
+    if (pairs) return line + L", because the eyes alternate (a temporal one would mix them).";
+    return line + L" (mono).";
 }
 
 // --- The headset's preview (Graphics page; render/HeadsetResolution.h) -----------------------
@@ -1139,7 +1280,7 @@ using Values = std::vector<std::pair<const wchar_t*, uint32_t>>;
 // headset, and the other makes frames that the mod cannot pair. On an NVIDIA card, VR also
 // turns Reflex off: it is NVIDIA Streamline's, which wraps the game's swapchain and queues
 // that the mod hooks, and the mod had never been run with it.
-inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, bool pairsGuard = false) {
+inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, VrAa vrAa = VrAa::Keep) {
     Values v;
     switch (p.display) {
         case Display::Borderless:
@@ -1169,8 +1310,8 @@ inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, boo
     if (vr && nvidia) {
         v.push_back({L"ReflexMode", 0});
     }
-    if (vr && pairsGuard) {
-        GuardValues(&v);
+    if (vr) {
+        ApplyVrAa(vrAa, &v);  // the automatic choice (ChooseVrAa)
     }
     if (p.quality != Quality::Keep) {
         // The game's own Very High preset (tools/vr_graphics.ps1).

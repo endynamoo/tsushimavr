@@ -100,6 +100,28 @@ void TestAdvice() {
                                   GameTemporal(3, 0) && GameTemporal(1, 2));
 }
 
+// The start's line and the fall-back warning (the launcher's VR anti-aliasing rule).
+void TestModeLine() {
+    const auto has = [](const std::string& line, const char* word) { return line.find(word) != std::string::npos; };
+    Check("mode: FSR with native stereo", has(ModeLine(5, 2, true, false), "FSR") &&
+                                              has(ModeLine(5, 2, true, false), "FSR 4") &&
+                                              has(ModeLine(5, 2, true, true), "because native stereo is on"));
+    Check("mode: DLSS, DLAA, XeSS with native stereo", has(ModeLine(4, 1, true, false), "DLSS because") &&
+                                                           has(ModeLine(4, 0, true, false), "DLAA because") &&
+                                                           has(ModeLine(6, 3, true, false), "XeSS because"));
+    Check("mode: SMAA because the eyes alternate", ModeLine(1, 0, false, true) == "SMAA because the eyes alternate");
+    Check("mode: SMAA under native stereo says what would be right",
+          has(ModeLine(1, 0, true, false), "would be right"));
+    Check("mode: temporal with alternating eyes points at the warning",
+          has(ModeLine(5, 0, false, true), "while the eyes alternate"));
+    Check("mode: mono", has(ModeLine(5, 2, false, false), "in mono"));
+    Check("mode: the fall-back warns only when temporal", FallbackWarning(5, 2)[0] != 0 &&
+                                                              FallbackWarning(4, 1)[0] != 0 &&
+                                                              FallbackWarning(1, 0)[0] == 0 &&
+                                                              FallbackWarning(0, 0)[0] == 0);
+    Check("mode: fsr1 is not a word any more (2026-12-09)", !Parse("fsr1").understood);
+}
+
 void TestFfx() {
     namespace ffx = tsv::ffx;
     ffx::DispatchDescUpscale d{};
@@ -198,8 +220,7 @@ ID3D12RootSignature* BlitRoot(ID3D12Device* device) {
 }
 
 // Draws Input() through `shader` at its own size and reads it back.
-bool Render(const char* shader, tsv::shaders::Kind kind, float strength, std::vector<uint8_t>* out,
-            const float* constants = nullptr) {
+bool Render(const char* shader, tsv::shaders::Kind kind, float strength, std::vector<uint8_t>* out) {
     IDXGIFactory4* factory = nullptr;
     IDXGIAdapter* adapter = nullptr;
     ID3D12Device* device = nullptr;
@@ -317,7 +338,7 @@ bool Render(const char* shader, tsv::shaders::Kind kind, float strength, std::ve
     float b1[45]{};
     list->SetGraphicsRoot32BitConstants(1, 45, b1, 0);
     const SharpConstants c = Constants(strength, kWidth, kHeight);
-    list->SetGraphicsRoot32BitConstants(2, 16, constants ? constants : c.values, 0);
+    list->SetGraphicsRoot32BitConstants(2, 16, c.values, 0);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     list->DrawInstanced(3, 1, 0, 0);
     barrier.Transition.pResource = target;
@@ -381,71 +402,15 @@ void TestDraw() {
     }
 }
 
-// upscale.txt fsr1 (shaders/xr_blit_easu.hlsl): FSR 1's EASU, drawn at the image's own size on
-// the software device. EASU's promise: each pixel within the range of the 2x2 texels around its
-// position (no ringing), flat stays flat, and the alpha is the image's.
-void TestEasu() {
-    Check("easu: the words", Parse("fsr1\n").mode == Mode::Fsr1 && Parse("FSR1").understood &&
-                                 !Parse("fsr1 2").understood && Parse("fsr1").sharpen == 0.0f);
-    Check("easu: fsr is still the game's FSR", Parse("fsr").mode == Mode::Fsr);
-    Check("easu: the known words not built", NotBuilt("nis") && NotBuilt("OSR\n") && NotBuilt("anr") &&
-                                                  !NotBuilt("fsr1") && !NotBuilt(""));
-    const EasuConstants con = Easu(1280, 720, 2560, 1440);
-    Check("easu: FsrEasuCon's numbers", Near(con.values[0], 0.5f) && Near(con.values[2], -0.25f) &&
-                                            Near(con.values[4], 1.0f / 1280.0f) && Near(con.values[7], -1.0f / 720.0f) &&
-                                            Near(con.values[13], 4.0f / 720.0f) && con.values[14] == 0.0f);
-    Check("easu: nothing from nothing", Easu(0, 720, 10, 10).values[0] == 0.0f);
-    Check("easu: the build has its DXIL, signed",
-          tsv::shaders::HasDxil("xr_blit_easu") && tsv::shaders::DxilSigned("xr_blit_easu"));
-    const std::vector<uint8_t> input = Input();
-    const EasuConstants same = Easu(kWidth, kHeight, kWidth, kHeight);
-    for (const tsv::shaders::Kind kind : {tsv::shaders::Kind::Dxil, tsv::shaders::Kind::Dxbc}) {
-        char label[128];
-        const char* kindName = tsv::shaders::KindName(kind);
-        std::vector<uint8_t> drawn;
-        std::snprintf(label, sizeof(label), "easu: %s makes a pipeline and draws", kindName);
-        const bool ok = Render("xr_blit_easu", kind, 0.0f, &drawn, same.values);
-        Check(label, ok);
-        if (!ok) continue;
-        int outside = 0, flatOff = 0, alphaOff = 0;
-        for (UINT y = 0; y < kHeight; ++y) {
-            for (UINT x = 0; x < kWidth; ++x) {
-                for (int c = 0; c < 3; ++c) {
-                    int lo = 255, hi = 0;
-                    for (UINT dy = 0; dy < 2; ++dy) {
-                        for (UINT dx = 0; dx < 2; ++dx) {
-                            const UINT sx = x + dx < kWidth ? x + dx : kWidth - 1;
-                            const UINT sy = y + dy < kHeight ? y + dy : kHeight - 1;
-                            const int v = input[(sy * kWidth + sx) * 4 + c];
-                            lo = v < lo ? v : lo;
-                            hi = v > hi ? v : hi;
-                        }
-                    }
-                    const int got = drawn[(y * kWidth + x) * 4 + c];
-                    if (got < lo - 1 || got > hi + 1) ++outside;
-                    if (lo == hi && std::abs(got - lo) > 1) ++flatOff;
-                }
-                if (std::abs(drawn[(y * kWidth + x) * 4 + 3] - input[(y * kWidth + x) * 4 + 3]) > 1) ++alphaOff;
-            }
-        }
-        std::snprintf(label, sizeof(label), "easu: %s keeps each pixel in its 2x2 range (%d outside)", kindName, outside);
-        Check(label, outside == 0);
-        std::snprintf(label, sizeof(label), "easu: %s keeps flat flat (%d off)", kindName, flatOff);
-        Check(label, flatOff == 0);
-        std::snprintf(label, sizeof(label), "easu: %s keeps the alpha (%d off)", kindName, alphaOff);
-        Check(label, alphaOff == 0);
-    }
-}
-
 }  // namespace
 
 int main() {
     TestParse();
     TestRcas();
     TestAdvice();
+    TestModeLine();
     TestFfx();
     TestDraw();
-    TestEasu();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

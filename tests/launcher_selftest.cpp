@@ -1113,35 +1113,106 @@ void TestTitleScene() {
     }
 }
 
-// The anti-aliasing guard and the headset's preview (docs/HEADSET-RESOLUTION.md).
+// The VR anti-aliasing's automatic choice and the headset's preview (docs/UPSCALE.md,
+// docs/HEADSET-RESOLUTION.md).
 void TestGuardAndHeadset() {
-    Check("guard: VR with pairs", PairsGuard(true, true, false));
-    Check("guard: not flat, not without pairs, not with the game's FSR asked",
-          !PairsGuard(false, true, false) && !PairsGuard(true, false, false) && !PairsGuard(true, true, true));
-    Check("guard: upscale.txt fsr is the override", GameFsrChosen("fsr sharpen 0.3\n") && GameFsrChosen("FSR"));
-    Check("guard: fsr1 and sharpen are not", !GameFsrChosen("fsr1\n") && !GameFsrChosen("sharpen 0.6") &&
-                                                 !GameFsrChosen(""));
+    // The GPU from DXGI's vendor id and name.
+    Check("vr aa: AMD", GpuKindOf(0x1002, L"AMD Radeon RX 9070 XT") == GpuKind::Amd);
+    Check("vr aa: NVIDIA RTX and not", GpuKindOf(0x10DE, L"NVIDIA GeForce RTX 4080") == GpuKind::NvidiaRtx &&
+                                         GpuKindOf(0x10DE, L"NVIDIA GeForce GTX 1080 Ti") == GpuKind::NvidiaOther);
+    Check("vr aa: Intel Arc and not", GpuKindOf(0x8086, L"Intel(R) Arc(TM) B580 Graphics") == GpuKind::IntelArc &&
+                                        GpuKindOf(0x8086, L"Intel(R) UHD Graphics 770") == GpuKind::IntelOther);
+    Check("vr aa: others", GpuKindOf(0x1414, L"Microsoft Basic Render Driver") == GpuKind::Other);
+
+    // native_stereo.txt's words, as the mod reads them.
+    Check("vr aa: native stereo on", NativeStereoOn("on\n") && NativeStereoOn("# both eyes\nON\neyes=1\n") &&
+                                         NativeStereoOn("sync=on") && NativeStereoOn("sync on\r\n"));
+    Check("vr aa: native stereo not on", !NativeStereoOn("") && !NativeStereoOn("probe\n") &&
+                                             !NativeStereoOn("on\noff\n") && !NativeStereoOn("# on\n") &&
+                                             !NativeStereoOn("depth_state=1\n") && !NativeStereoOn("eyes=on\n"));
+
+    // The rule: native stereo -> the GPU's own temporal upscaler; alternating eyes -> SMAA.
+    const auto pick = [](bool native, bool pairs, GpuKind gpu, bool high = false) {
+        return ChooseVrAa(native, pairs, gpu, high).aa;
+    };
+    Check("vr aa: native on AMD is FSR", pick(true, false, GpuKind::Amd) == VrAa::Fsr &&
+                                             pick(true, true, GpuKind::Amd) == VrAa::Fsr);
+    Check("vr aa: native on RTX is DLSS, DLAA when already high",
+          pick(true, false, GpuKind::NvidiaRtx) == VrAa::Dlss && pick(true, false, GpuKind::NvidiaRtx, true) == VrAa::Dlaa);
+    Check("vr aa: native on Arc is XeSS", pick(true, false, GpuKind::IntelArc) == VrAa::Xess);
+    Check("vr aa: native elsewhere is FSR", pick(true, false, GpuKind::NvidiaOther) == VrAa::Fsr &&
+                                                pick(true, false, GpuKind::IntelOther) == VrAa::Fsr &&
+                                                pick(true, false, GpuKind::Other) == VrAa::Fsr);
+    for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaRtx, GpuKind::IntelArc, GpuKind::Other}) {
+        Check("vr aa: alternating eyes are SMAA on any GPU", pick(false, true, gpu) == VrAa::Smaa &&
+                                                                 pick(false, true, gpu, true) == VrAa::Smaa);
+        Check("vr aa: mono keeps the profile's", pick(false, false, gpu) == VrAa::Keep);
+    }
+    const VrAaPick forced = ChooseVrAa(false, true, GpuKind::Amd, false, VrAa::Dlss);
+    Check("vr aa: vr_aa.txt is over the rule", forced.aa == VrAa::Dlss && forced.forced &&
+                                                   ChooseVrAa(true, false, GpuKind::NvidiaRtx, false, VrAa::Smaa).aa == VrAa::Smaa);
+    Check("vr aa: vr_aa.txt's words", ParseVrAa("fsr\n") == VrAa::Fsr && ParseVrAa("DLSS") == VrAa::Dlss &&
+                                          ParseVrAa("dlaa") == VrAa::Dlaa && ParseVrAa("xess") == VrAa::Xess &&
+                                          ParseVrAa("smaa") == VrAa::Smaa && ParseVrAa("auto") == VrAa::Keep &&
+                                          ParseVrAa("") == VrAa::Keep && ParseVrAa("fsr1") == VrAa::Keep);
+    Check("vr aa: high pixels", HighPixels("eye\n", 1440) && HighPixels("", 2160) && !HighPixels("match\n", 1440) &&
+                                    !HighPixels("", 1440));
+
+    // The game's values (GhostOfTsushima.exe's name tables: AA Off, SMAA, SMAAT2x, TAA, DLAA, FSR,
+    // XeAA; upscalers None, DLSS, FSR, XeSS; qualities ... Balanced, Quality = 3 ...).
     Profile p = VrProfile();
     p.aa = 5;  // FSR native AA
     p.upscaler = 2;
-    const Values guarded = GraphicsValues(p, true, false, true);
-    Check("guard: SMAA and no upscaler", ValueOf(guarded, L"AA") == 1 && ValueOf(guarded, L"UpscaleMethod") == 0);
-    const Values free = GraphicsValues(p, true, false, false);
-    Check("guard: without it, the profile's", ValueOf(free, L"AA") == 5 && ValueOf(free, L"UpscaleMethod") == 2);
-    Check("guard: flat is never guarded", ValueOf(GraphicsValues(p, false, false, true), L"AA") == 5);
-    p.aa = 0;
-    p.upscaler = 0;
-    Check("guard: AA off stays off", ValueOf(GraphicsValues(p, true, false, true), L"AA") == 0);
-    Values own = {{L"AA", 3}, {L"VSync", 1}};
-    GuardValues(&own);
-    Check("guard: the player's own values too", ValueOf(own, L"AA") == 1 && ValueOf(own, L"UpscaleMethod") == 0 &&
-                                                    ValueOf(own, L"VSync") == 1);
-    p.aa = 3;
-    Check("guard: a note when it changes the profile", !GuardNote(p, true, false).empty() &&
-                                                         GuardNote(p, false, false).empty());
-    Check("guard: a note when the override keeps a temporal one", !GuardNote(p, true, true).empty());
+    const Values smaa = GraphicsValues(p, true, false, VrAa::Smaa);
+    Check("vr aa: SMAA and no upscaler", ValueOf(smaa, L"AA") == 1 && ValueOf(smaa, L"UpscaleMethod") == 0);
+    const Values keep = GraphicsValues(p, true, false, VrAa::Keep);
+    Check("vr aa: Keep is the profile's", ValueOf(keep, L"AA") == 5 && ValueOf(keep, L"UpscaleMethod") == 2);
+    Check("vr aa: flat is never changed", ValueOf(GraphicsValues(p, false, false, VrAa::Smaa), L"AA") == 5);
     p.aa = 1;
-    Check("guard: no note for SMAA", GuardNote(p, true, false).empty() && GuardNote(p, true, true).empty());
+    p.upscaler = 0;
+    p.upscale = 0;
+    const Values fsr = GraphicsValues(p, true, false, VrAa::Fsr);
+    Check("vr aa: FSR at Quality with FSR's AA", ValueOf(fsr, L"UpscaleMethod") == 2 &&
+                                                     ValueOf(fsr, L"UpscaleQuality") == 3 && ValueOf(fsr, L"AA") == 5);
+    const Values dlss = GraphicsValues(p, true, true, VrAa::Dlss);
+    Check("vr aa: DLSS at Quality", ValueOf(dlss, L"UpscaleMethod") == 1 && ValueOf(dlss, L"UpscaleQuality") == 3 &&
+                                        ValueOf(dlss, L"AA") == 4 && ValueOf(dlss, L"DLSSG") == 0);
+    const Values dlaa = GraphicsValues(p, true, true, VrAa::Dlaa);
+    Check("vr aa: DLAA alone", ValueOf(dlaa, L"UpscaleMethod") == 0 && ValueOf(dlaa, L"AA") == 4);
+    const Values xess = GraphicsValues(p, true, false, VrAa::Xess);
+    Check("vr aa: XeSS at Quality with XeAA", ValueOf(xess, L"UpscaleMethod") == 3 &&
+                                                  ValueOf(xess, L"UpscaleQuality") == 3 && ValueOf(xess, L"AA") == 6);
+    p.aa = 0;
+    Check("vr aa: SMAA keeps AA off off", ValueOf(GraphicsValues(p, true, false, VrAa::Smaa), L"AA") == 0);
+    Values own = {{L"AA", 3}, {L"VSync", 1}};
+    ApplyVrAa(VrAa::Smaa, &own);
+    Check("vr aa: the player's own values too", ValueOf(own, L"AA") == 1 && ValueOf(own, L"UpscaleMethod") == 0 &&
+                                                    ValueOf(own, L"VSync") == 1);
+    Check("vr aa: the names' order is the game's", std::wcscmp(kAntiAliasing[4], L"DLAA") == 0 &&
+                                                       std::wcscmp(kAntiAliasing[6], L"XeAA") == 0 &&
+                                                       std::wcscmp(kUpscalers[1], L"DLSS") == 0 &&
+                                                       std::wcscmp(kUpscalers[3], L"XeSS") == 0 &&
+                                                       std::wcscmp(kUpscaleQualities[3], L"Quality") == 0);
+
+    // The Graphics page's line says what and why.
+    const std::wstring amd = VrAaNote(ChooseVrAa(true, false, GpuKind::Amd, false), true, false, GpuKind::Amd);
+    Check("vr aa: the note for FSR", amd.find(L"FSR") != std::wstring::npos &&
+                                         amd.find(L"native stereo is on") != std::wstring::npos &&
+                                         amd.find(L"FSR 4") != std::wstring::npos);
+    const std::wstring aer = VrAaNote(ChooseVrAa(false, true, GpuKind::Amd, false), false, true, GpuKind::Amd);
+    Check("vr aa: the note for SMAA", aer.find(L"SMAA") != std::wstring::npos &&
+                                          aer.find(L"alternate") != std::wstring::npos);
+    Check("vr aa: the note for the override", VrAaNote(forced, false, true, GpuKind::Amd).find(L"vr_aa.txt") !=
+                                                  std::wstring::npos);
+    const Setting* vrAa = Find(L"vr_aa.txt");
+    Check("vr aa: a Picture choice, automatic by default",
+          vrAa && vrAa->tab == Tab::Picture && vrAa->kind == Kind::Choice && vrAa->choices &&
+              (*vrAa->choices)[0].text == nullptr);
+    if (vrAa && vrAa->choices) {
+        for (size_t i = 1; i < vrAa->choices->size(); ++i) {
+            Check("vr aa: each choice is understood", ParseVrAa((*vrAa->choices)[i].text) != VrAa::Keep);
+        }
+    }
 
     const Setting* res = Find(L"resolution.txt");
     Check("resolution: a Picture choice, off by default", res && res->tab == Tab::Picture && res->kind == Kind::Choice &&
@@ -1155,8 +1226,8 @@ void TestGuardAndHeadset() {
     }
     const Setting* up = Find(L"upscale.txt");
     bool fsr1 = false;
-    for (const Choice& c : *up->choices) fsr1 = fsr1 || (c.text && std::string(c.text) == "fsr1\n");
-    Check("upscale: FSR 1 is a choice", fsr1);
+    for (const Choice& c : *up->choices) fsr1 = fsr1 || (c.text && std::string(c.text).find("fsr1") != std::string::npos);
+    Check("upscale: FSR 1 is cut (2026-12-09)", !fsr1);
 
     tsv::headsetres::Known none;
     const auto names = HeadsetNames(none);

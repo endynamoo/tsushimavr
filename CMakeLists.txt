@@ -137,7 +137,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp xr_blit_easu)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -518,7 +518,7 @@ set_target_properties(occupation_selftest PROPERTIES
 
 # Offline checks for the fortress loop's first slice (src/game/Fortress.h, header only):
 # fortress.txt, the location kinds, the tracker's events and the counter-attack's steps. Run:
-#   buildinortress_selftest.exe
+#   build\bin\fortress_selftest.exe
 add_executable(fortress_selftest tests/fortress_selftest.cpp)
 target_include_directories(fortress_selftest PRIVATE src)
 target_compile_options(fortress_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -1184,7 +1184,7 @@ set_target_properties(view_near_selftest PROPERTIES
 )
 
 # Offline checks for the eye anchor: the camera's one resolver (header only). Run:
-#   buildin\eye_anchor_selftest.exe
+#   build\bin\eye_anchor_selftest.exe
 add_executable(eye_anchor_selftest tests/eye_anchor_selftest.cpp)
 target_include_directories(eye_anchor_selftest PRIVATE src)
 target_compile_options(eye_anchor_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -1534,7 +1534,7 @@ set_target_properties(arrow_selftest PROPERTIES
 )
 
 # Offline checks for the recoil of the blade and the hand on a block or a parry. Run:
-#   buildinecoil_selftest.exe
+#   build\bin\recoil_selftest.exe
 add_executable(recoil_selftest tests/recoil_selftest.cpp)
 target_include_directories(recoil_selftest PRIVATE src)
 target_compile_options(recoil_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -2020,7 +2020,7 @@ set_target_properties(quiver_mesh_selftest PROPERTIES
 )
 
 # Offline checks for the arrow's aim help (header only). Run:
-#   buildinrrow_assist_selftest.exe
+#   build\bin\arrow_assist_selftest.exe
 add_executable(arrow_assist_selftest tests/arrow_assist_selftest.cpp)
 target_include_directories(arrow_assist_selftest PRIVATE src)
 target_compile_options(arrow_assist_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -2082,7 +2082,7 @@ set_target_properties(bow_anim_selftest PROPERTIES
 )
 
 # Offline checks for the horse call (a thumb on the rest at the mouth). Run:
-#   buildin\horse_call_selftest.exe
+#   build\bin\horse_call_selftest.exe
 add_executable(horse_call_selftest tests/horse_call_selftest.cpp)
 target_include_directories(horse_call_selftest PRIVATE src)
 target_compile_options(horse_call_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -2107,7 +2107,7 @@ set_target_properties(reins_selftest PROPERTIES
 # Offline checks for riding by the reins' motions (bout 234): push to go, pull to stop, turn,
 # whips stepping the gait up, the decay, one hand or two, noise, and the L3 clicks (header
 # only). Run:
-#   buildinein_gesture_selftest.exe
+#   build\bin\rein_gesture_selftest.exe
 add_executable(rein_gesture_selftest tests/rein_gesture_selftest.cpp)
 target_include_directories(rein_gesture_selftest PRIVATE src)
 target_compile_options(rein_gesture_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -2119,7 +2119,7 @@ set_target_properties(rein_gesture_selftest PROPERTIES
 
 # Offline checks for getting on and off the horse with the reins: the mount press on foot,
 # the grip carried into the saddle, and the dismount after letting go (header only). Run:
-#   buildinein_mount_selftest.exe
+#   build\bin\rein_mount_selftest.exe
 add_executable(rein_mount_selftest tests/rein_mount_selftest.cpp)
 target_include_directories(rein_mount_selftest PRIVATE src)
 target_compile_options(rein_mount_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -2131,7 +2131,7 @@ set_target_properties(rein_mount_selftest PROPERTIES
 
 # Offline checks for getting on the horse by walking or jumping to it (AutoMount.h): the file's
 # words, the gate after a dismount, the zone around the saddle, and when RT is pressed. Run:
-#   buildinuto_mount_selftest.exe
+#   build\bin\auto_mount_selftest.exe
 add_executable(auto_mount_selftest tests/auto_mount_selftest.cpp)
 target_include_directories(auto_mount_selftest PRIVATE src)
 target_compile_options(auto_mount_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -2155,7 +2155,7 @@ set_target_properties(hand_interact_selftest PROPERTIES
 
 # Offline checks for the auto interactions (AutoInteract.h): the registry, auto_interact.txt and
 # the older files' words, the gate after a dismount, the shared machine, each kind's defaults. Run:
-#   buildinuto_interact_selftest.exe
+#   build\bin\auto_interact_selftest.exe
 add_executable(auto_interact_selftest tests/auto_interact_selftest.cpp)
 target_include_directories(auto_interact_selftest PRIVATE src)
 target_compile_options(auto_interact_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -2168,7 +2168,7 @@ set_target_properties(auto_interact_selftest PROPERTIES
 # Offline checks for the walk-through traversals (AutoTraverse.h): the file's words, which
 # interacts are traversals, the gates, walking into it, once per approach; with the game's exe,
 # the fields and functions it reads and calls. Run:
-#   buildinuto_traverse_selftest.exe
+#   build\bin\auto_traverse_selftest.exe
 add_executable(auto_traverse_selftest tests/auto_traverse_selftest.cpp)
 target_include_directories(auto_traverse_selftest PRIVATE src)
 target_compile_options(auto_traverse_selftest PRIVATE /permissive- /utf-8 /W3)

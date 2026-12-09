@@ -12,7 +12,6 @@ upstream repositories and, where vendored, beside the source.
 | Zydis (amalgamated in safetyhook) | `externals/safetyhook/Zydis.*` | MIT | Copyright (c) 2014-2023 Florian Bernd, Joel Höner |
 | ViGEmClient | `externals/ViGEmClient` | MIT | Copyright (c) 2018 Benjamin Höglinger-Stelzer |
 | AMD FidelityFX FSR 1 RCAS (the formula, written again) | `shaders/xr_blit_sharp.hlsl`, `src/render/Upscale.h` | MIT | Copyright (c) 2021 Advanced Micro Devices, Inc. |
-| AMD FidelityFX FSR 1 EASU (`ffx_fsr1.h` FsrEasuF/SetF/TapF/Con and `ffx_a.h` APrxLoRcpF1/APrxLoRsqF1, adapted to straight HLSL; github.com/GPUOpen-Effects/FidelityFX-FSR, license.txt) | `shaders/xr_blit_easu.hlsl`, `src/render/Upscale.h` (Easu) | MIT | Copyright (c) 2021 Advanced Micro Devices, Inc. |
 | AMD FidelityFX API layouts (`ffx_api.h`, `ffx_upscale.h`, SDK 1.1.x; structures only, no AMD code or DLLs) | `src/render/FfxApi.h` | MIT | Copyright (C) 2024 Advanced Micro Devices, Inc. |
 
 ## Bundled binary (in release zips, not in this repository)

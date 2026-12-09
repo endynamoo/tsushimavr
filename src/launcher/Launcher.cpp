@@ -386,6 +386,13 @@ struct System {
         return main >= 0 &&
                sysinfo::VendorFromId(gpus[static_cast<size_t>(main)].vendorId) == sysinfo::Vendor::Nvidia;
     }
+
+    // The main GPU for the VR anti-aliasing's choice (LauncherCore.h ChooseVrAa).
+    GpuKind Kind() const {
+        if (main < 0) return GpuKind::Other;
+        const sysinfo::Gpu& gpu = gpus[static_cast<size_t>(main)];
+        return GpuKindOf(gpu.vendorId, gpu.name);
+    }
 };
 
 std::vector<sysinfo::Gpu> FindGpus() {
@@ -646,10 +653,15 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
         }
     }
     const Profile& profile = flat ? s->flatProfile : s->vr;
-    // The anti-aliasing guard (LauncherCore.h PairsGuard): SMAA and no upscaler in VR while the
-    // eyes alternate, unless upscale.txt asks for the game's FSR.
-    const bool guard = PairsGuard(!flat, Exists(s->game + L"stereo_on.txt"),
-                                  GameFsrChosen(ReadText(s->game + L"upscale.txt")));
+    // The VR anti-aliasing (LauncherCore.h ChooseVrAa): the game's own temporal upscaler for
+    // the GPU with native stereo, SMAA while the eyes alternate, vr_aa.txt over both.
+    const VrAa vrAa =
+        flat ? VrAa::Keep
+             : ChooseVrAa(NativeStereoOn(ReadText(s->game + L"native_stereo.txt")),
+                          Exists(s->game + L"stereo_on.txt"), g_system.Kind(),
+                          HighPixels(ReadText(s->game + L"resolution.txt"), profile.height),
+                          ParseVrAa(ReadText(s->game + L"vr_aa.txt")))
+                   .aa;
     Values values;
     if (profile.own) {
         for (const auto& [name, value] : s->originals) {
@@ -658,9 +670,9 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
                                             [&](const wchar_t* k) { return name == k; });
             if (known != keys.end()) values.push_back({*known, value});
         }
-        if (guard) GuardValues(&values);
+        ApplyVrAa(vrAa, &values);
     } else {
-        values = GraphicsValues(profile, !flat, nvidia, guard);
+        values = GraphicsValues(profile, !flat, nvidia, vrAa);
     }
     for (const auto& [name, value] : values) {
         uint32_t old = 0;
@@ -2313,8 +2325,12 @@ void ShowHeadset() {
     SetText(g_headsetInfo,
             HeadsetPreview(known, std::max(0, pick), SettingText(L"resolution.txt"), vr.width, vr.height),
             color::kDim);
+    const bool native = NativeStereoOn(SettingText(L"native_stereo.txt"));
     const bool pairs = !SettingText(L"stereo_on.txt").empty();
-    SetText(g_guardNote, GuardNote(vr, pairs, GameFsrChosen(SettingText(L"upscale.txt"))), color::kNote);
+    const VrAaPick vrAa = ChooseVrAa(native, pairs, g_system.Kind(),
+                                     HighPixels(SettingText(L"resolution.txt"), vr.height),
+                                     ParseVrAa(SettingText(L"vr_aa.txt")));
+    SetText(g_guardNote, VrAaNote(vrAa, native, pairs, g_system.Kind()), color::kNote);
 }
 
 void ReadProfile() {
