@@ -19,17 +19,24 @@
 //   kemuri      The game's smoke bomb set off at Jin's feet (SmokeAtPoint.h, the Kage-Kubi way).
 //               One of Jin's smoke bombs, or 1 Resolve when he has none. Cooldown 15 s.
 //   guide       The VR menu. Free, no cooldown.
+//   hachiman    Hachiman's Fury (Hachiman.h): a chain of Mushin's dash-cuts through up to 3
+//               enemies, or the game's own flurry by its key. 3 Resolve, spent when the chain
+//               begins (refunded with no enemy in reach). Cooldown 60 s.
+//   spirit_dog  The Spirit Dog (SpiritDog.h): one dog made on Jin's side for 20 s. 2 Resolve,
+//               spent when it is made. Cooldown 45 s.
 //
 // jutsu.txt (the game folder; the defaults above without it):
 //   cost <spell> <Resolve>       0 to 10
 //   cooldown <spell> <s>         0 to 600
+//   key hachiman <hex>           the game's flurry's ability key, asked first when Jin's katana
+//                                has it (Hachiman.h; not known yet: 0, the dash-cut chain)
 //   off                          no costs and no cooldowns here (each effect's own still apply)
 // infinite_resolve.txt makes every Resolve cost free.
 //
 // Pure: tests/jutsu_selftest.cpp; JutsuGame.cpp asks it.
 namespace tsv::jutsu {
 
-enum class Spell : uint8_t { GhostHost, ChiHomura, Kemuri, Guide, Count };
+enum class Spell : uint8_t { GhostHost, ChiHomura, Kemuri, Guide, Hachiman, SpiritDog, Count };
 inline constexpr int kSpells = static_cast<int>(Spell::Count);
 
 inline const char* SpellId(Spell s) {
@@ -38,6 +45,8 @@ inline const char* SpellId(Spell s) {
         case Spell::ChiHomura: return "chi_homura";
         case Spell::Kemuri: return "kemuri";
         case Spell::Guide: return "guide";
+        case Spell::Hachiman: return "hachiman";
+        case Spell::SpiritDog: return "spirit_dog";
         default: return "?";
     }
 }
@@ -48,6 +57,8 @@ inline const char* SpellName(Spell s) {
         case Spell::ChiHomura: return "Chi-Homura";
         case Spell::Kemuri: return "Kemuri";
         case Spell::Guide: return "Guide";
+        case Spell::Hachiman: return "Hachiman's Fury";
+        case Spell::SpiritDog: return "Spirit Dog";
         default: return "?";
     }
 }
@@ -77,6 +88,8 @@ inline Rule DefaultRule(Spell s) {
         case Spell::GhostHost: return Rule{1.0f, 30.0f, false, true};
         case Spell::ChiHomura: return Rule{0.0f, 30.0f, false, true};
         case Spell::Kemuri: return Rule{1.0f, 15.0f, true, false};
+        case Spell::Hachiman: return Rule{3.0f, 60.0f, false, false};
+        case Spell::SpiritDog: return Rule{2.0f, 45.0f, false, false};
         default: return Rule{};
     }
 }
@@ -87,6 +100,7 @@ inline constexpr float kMostCooldownS = 600.0f;
 struct Config {
     bool on = true;  // "off": no costs, no cooldowns
     Rule rules[kSpells];
+    uint64_t flurryKey = 0;  // "key hachiman <hex>": the game's flurry's ability key (0: none)
     int badLines = 0;
     std::string firstBad;
     Config() {
@@ -115,6 +129,25 @@ inline bool Number(const std::string& word, float lo, float hi, float* out) {
     return true;
 }
 
+// A 64-bit ability key in hex (with or without 0x), not 0.
+inline bool Hex(const std::string& word, uint64_t* out) {
+    size_t i = word.size() > 2 && word[0] == '0' && (word[1] == 'x' || word[1] == 'X') ? 2 : 0;
+    if (word.size() - i == 0 || word.size() - i > 16) return false;
+    uint64_t v = 0;
+    for (; i < word.size(); ++i) {
+        const char ch = word[i];
+        int d = -1;
+        if (ch >= '0' && ch <= '9') d = ch - '0';
+        if (ch >= 'a' && ch <= 'f') d = ch - 'a' + 10;
+        if (ch >= 'A' && ch <= 'F') d = ch - 'A' + 10;
+        if (d < 0) return false;
+        v = (v << 4) | static_cast<uint64_t>(d);
+    }
+    if (v == 0) return false;
+    *out = v;
+    return true;
+}
+
 // jutsu.txt's text (an empty text: the defaults).
 inline Config Parse(const std::string& text) {
     Config c;
@@ -137,6 +170,7 @@ inline Config Parse(const std::string& text) {
             Rule& r = c.rules[static_cast<int>(s)];
             if (w[0] == "cost") ok = Number(w[2], 0.0f, kMostCost, &r.cost);
             if (w[0] == "cooldown") ok = Number(w[2], 0.0f, kMostCooldownS, &r.cooldownS);
+            if (w[0] == "key" && s == Spell::Hachiman) ok = Hex(w[2], &c.flurryKey);
         }
         if (!ok && c.badLines++ == 0) c.firstBad = line;
     }

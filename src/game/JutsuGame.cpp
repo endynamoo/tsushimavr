@@ -73,6 +73,10 @@ bool Start(Spell spell, const Decision& d) {
             return true;
         case Spell::Guide:
             return true;  // the caller opens the VR menu
+        case Spell::Hachiman:
+            // The camera update plans the chain and pays (RealHit.cpp HachimanStep).
+            realhit::CastHachiman(d.pay == Pay::Resolve, d.resolve);
+            return true;
         default:
             return false;
     }
@@ -100,6 +104,10 @@ void SetSettings(bool exists, const std::string& text) {
     }
     Log("%s: %s%s: %s", kName, exists ? "jutsu.txt" : "no jutsu.txt (the defaults)",
         c.on ? "" : ", OFF (no costs, no cooldowns here)", rules.c_str());
+    if (c.flurryKey) {
+        Log("%s: Hachiman's Fury asks the game's flurry %016llX first when Jin's katana has it",
+            kName, static_cast<unsigned long long>(c.flurryKey));
+    }
     if (c.badLines > 0) {
         Log("%s: %d line(s) of jutsu.txt not understood, the first: \"%s\"", kName, c.badLines,
             c.firstBad.c_str());
@@ -147,6 +155,13 @@ bool Ask(const std::string& effect) {
         d.pay == Pay::Resolve ? " (spent when it goes)" : "", have, cooldown);
     return true;
 }
+
+uint64_t FlurryKey() {
+    std::lock_guard lock(g_lock);
+    return g_config.flurryKey;
+}
+
+uintptr_t Base() { return g_base.load(std::memory_order_relaxed); }
 
 void Refund(Spell spell, const char* why) {
     {

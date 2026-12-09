@@ -45,6 +45,7 @@
 #include "game/CutsceneSkipGame.h"
 #include "game/GroundRay.h"
 #include "game/HeavySwing.h"
+#include "game/Hachiman.h"
 #include "game/IaiGame.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
@@ -3541,6 +3542,7 @@ struct OwnDash {
     // SlackMs), and, beyond reach in a group, where it stops short with no hit (cm; 0: a strike).
     uint64_t slackMs = 0;
     float stopAt = 0.0f;
+    const char* by = nullptr;  // whose dash, for the log (null: Mushin's; Hachiman's Fury)
 };
 OwnDash g_ownDash;
 std::atomic<bool> g_ownDashBusy{false};  // MushinStrikeBusy, for the pose job
@@ -3711,6 +3713,7 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
         return;
     }
     const uintptr_t target = d.target;
+    const char* by = d.by ? d.by : mushin::kName;
     const uint64_t since = owndash::SinceLessSlack(now - d.at, d.slackMs);
     if (dead) {
         Log("%s: STRIKE on %llX: MISSED, Jin died", mushin::kName,
@@ -3724,7 +3727,7 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
         if (apart < 0.0f || apart <= d.stopAt || since >= owndash::kMissMs) {
             Log("%s: DASH toward %llX: stopped %.1f m from him after %llu ms (%s): the next "
                 "draw-cut strikes",
-                mushin::kName, static_cast<unsigned long long>(target), apart / 100.0f,
+                by, static_cast<unsigned long long>(target), apart / 100.0f,
                 static_cast<unsigned long long>(now - d.at),
                 apart < 0.0f ? "he is gone" : apart <= d.stopAt ? "outside his group" : "its time");
             EndOwnDash();
@@ -3735,14 +3738,14 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
     if (t.gone) {
         Log("%s: STRIKE on %llX: he is already dead, gone or an ally %llu ms after the draw-cut "
             "(the blade got there first): no hit, the pull lets go",
-            mushin::kName, static_cast<unsigned long long>(target),
+            by, static_cast<unsigned long long>(target),
             static_cast<unsigned long long>(since));
         EndOwnDash();
         return;
     }
     if (t.step == owndash::Step::Missed) {
         Log("%s: STRIKE on %llX: MISSED after %llu ms (%s), %.1f m apart: the pull lets go",
-            mushin::kName, static_cast<unsigned long long>(target),
+            by, static_cast<unsigned long long>(target),
             static_cast<unsigned long long>(since), d.why ? d.why : "?", t.apart / 100.0f);
         EndOwnDash();
         return;
@@ -3757,16 +3760,217 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
     Log("%s: STRIKE on %llX %s %llu ms after the draw-cut (%.1f m apart): the mod's own hit, Jin "
         "keeps his body: %.1f damage (%.1f times the weapon's %.1f) into %.2f health through his "
         "guard: %s (%.2f left)%s",
-        mushin::kName, static_cast<unsigned long long>(target),
+        by, static_cast<unsigned long long>(target),
         t.step == owndash::Step::HitArrived ? "as he arrived" : "at the dash's time",
         static_cast<unsigned long long>(since), t.apart / 100.0f, t.amount, mushin::Damage(),
         t.plain, t.health, kills ? "a kill" : "not a kill", Health(target),
         t.made ? "" : ": the hit FAILED");
     if (t.made) {
-        mushin::NoteDashStrike(target, "Mushin's strike");  // the effects' hook
+        mushin::NoteDashStrike(target, d.by ? "Hachiman's Fury" : "Mushin's strike");  // effects
     }
-    OwnDashEffects(jin, target, t.hit, t.made, t.health, "Mushin's strike", mushin::kName);
+    OwnDashEffects(jin, target, t.hit, t.made, t.health,
+                   d.by ? "Hachiman's Fury" : "Mushin's strike", by);
     EndOwnDash();
+}
+
+
+// Hachiman's Fury (Hachiman.h, docs/JUTSU.md 2.2 spell 5), the camera update only: a hand sign
+// asks (CastHachiman, any thread); here the chain is planned (the living enemies in reach on the
+// flat, nearest first, then each next nearest to the last), paid (3 Resolve, once), and run:
+// the game's flurry by its key if jutsu.txt names one Jin's katana has and the game takes it,
+// else Mushin's own dash-cut (OwnDash: the pull and the mod's hit, through his guard) on each in
+// turn. The cuts are never handed to Mushin (no mushin::NoteStrike), so a running focus charges
+// no draw-cut Resolve for them.
+std::atomic<uint64_t> g_furyAsk{0};    // when (ms), 0 none
+std::atomic<bool> g_furySpend{false};
+std::atomic<float> g_furyResolve{0.0f};
+struct Fury {
+    jutsu::hachiman::Chain chain;
+    uintptr_t targets[jutsu::hachiman::kMostCuts] = {};
+    uintptr_t cutTarget = 0;
+    uint64_t at = 0;
+};
+Fury g_fury;
+bool g_furyProbed = false;  // the katana's rows logged once a session
+
+// Read only: whether `key` is one of the ability rows of Jin's katana; once a session (and while
+// no key is given) every row key is logged, so the flurry's key can be found.
+bool KatanaHasKey(uintptr_t jin, uint64_t key, int* rowsOut) {
+    *rowsOut = -1;
+    const uintptr_t katana = FindKatana(jin);
+    uintptr_t data = 0, table = 0;
+    int32_t rows = 0;
+    if (!katana || !ReadValue(katana + 0x28, &data) || !ReadValue(data + 0x350, &table) ||
+        !ReadValue(data + 0x358, &rows) || !table || rows <= 0 || rows > 4096) {
+        if (!g_furyProbed) {
+            g_furyProbed = true;
+            Log("%s: probe: Jin's katana (%llX) has no ability rows to read", jutsu::hachiman::kName,
+                static_cast<unsigned long long>(katana));
+        }
+        return false;
+    }
+    *rowsOut = rows;
+    bool has = false;
+    const bool log = !g_furyProbed;
+    g_furyProbed = true;
+    char line[8 * 18 + 8] = "";
+    int inLine = 0;
+    for (int32_t i = 0; i < rows; ++i) {
+        uint64_t k = 0;
+        if (!ReadValue(table + static_cast<uintptr_t>(i) * 0xE0, &k)) break;
+        if (key && k == key) has = true;
+        if (!log) continue;
+        char one[20];
+        std::snprintf(one, sizeof(one), "%s%016llX", inLine ? " " : "",
+                      static_cast<unsigned long long>(k));
+        std::strncat(line, one, sizeof(line) - std::strlen(line) - 1);
+        if (++inLine == 8 || i + 1 == rows) {
+            Log("%s: probe: Jin's katana %llX rows %d-%d of %d: %s", jutsu::hachiman::kName,
+                static_cast<unsigned long long>(katana), i + 1 - inLine, i, rows, line);
+            line[0] = '\0';
+            inLine = 0;
+        }
+    }
+    return has;
+}
+
+void StartFuryCut(uintptr_t jin, uintptr_t target, int cut) {
+    roommove::NoteFoe(target);
+    roommove::SetDash(target);  // to his centre, fast; let go as the hit is made
+    g_ownDash = OwnDash{};
+    g_ownDash.target = target;
+    g_ownDash.at = GetTickCount64();
+    g_ownDash.live = true;
+    g_ownDash.slackMs = owndash::SlackMs(ApartOnGround(jin, target));
+    g_ownDash.by = jutsu::hachiman::kName;
+    g_ownDashBusy.store(true, std::memory_order_relaxed);
+    g_fury.cutTarget = target;
+    xr::CuePulse(jutsu::hachiman::CutPulse(cut), 90);  // a hard pulse per cut, rising
+    Log("%s: cut %d of %d: the dash to %llX, %.1f m away (the mod's own dash and hit)",
+        jutsu::hachiman::kName, cut + 1, g_fury.chain.cuts(), static_cast<unsigned long long>(target),
+        ApartOnGround(jin, target) / 100.0f);
+}
+
+void BeginFury(uintptr_t jin, uintptr_t ignore, uint64_t now, uint64_t askedAt) {
+    namespace hm = jutsu::hachiman;
+    const bool spend = g_furySpend.load(std::memory_order_relaxed);
+    const float resolve = g_furyResolve.load(std::memory_order_relaxed);
+    auto refuse = [&](const char* why) {
+        jutsu::Refund(jutsu::Spell::Hachiman, why);
+        xr::CuePulse(0.2f, 40);
+    };
+    if (now > askedAt && now - askedAt > hm::kAskFreshMs) {
+        refuse("its ask went stale (the camera update did not run)");
+        return;
+    }
+    if (!jin || !ignore || JinIsDead() || JinIsDowned()) {
+        refuse(!jin ? "Jin is not found" : "Jin is down");
+        return;
+    }
+    if (g_ownDash.live || g_moving.load(std::memory_order_relaxed) || Finishing() ||
+        g_fury.chain.live()) {
+        refuse("Jin is busy (a dash, a game's move or a finisher)");
+        return;
+    }
+    // The plan: the living enemies in reach.
+    static debugtools::NearFoe listed[32];
+    static hm::Foe foes[32];
+    const int n = debugtools::AllFoesNear(listed, 32, hm::kReachCm * hm::kMostCuts, nullptr);
+    for (int i = 0; i < n; ++i) {
+        foes[i].dx = listed[i].dx;
+        foes[i].dy = listed[i].dy;
+        foes[i].ok = allfoes::Dashable(listed[i].dz) && StrikableNow(listed[i].who);
+    }
+    int order[hm::kMostCuts] = {};
+    const int cuts = hm::Plan(foes, n, order);
+    if (cuts == 0) {
+        char why[96];
+        std::snprintf(why, sizeof(why), "no enemy within %.0f m (%d near)", hm::kReachCm / 100.0f, n);
+        refuse(why);
+        return;
+    }
+    // The cost, once (the cuts are not Mushin's: no draw-cut Resolve on top).
+    char paid[96] = "free";
+    if (spend) {
+        float before = 0.0f;
+        const bool known = mushin::ReadJinResolve(g_base, &before);
+        const bool spent = mushin::SpendJinResolve(g_base, resolve);
+        std::snprintf(paid, sizeof(paid), "%.1f Resolve%s (%.2f before)", resolve,
+                      spent ? " spent" : " NOT spent (the spend failed)", known ? before : -1.0f);
+    }
+    xr::CuePulse(1.0f, 250);  // strong, both hands
+    // The game's flurry first, if its key is given, on the katana, and taken.
+    const uint64_t key = jutsu::FlurryKey();
+    int rows = -1;
+    const bool inRows = KatanaHasKey(jin, key, &rows);
+    const char* askWhy = nullptr;
+    bool yes = false;
+    int yesReason = 0;
+    if (hm::TryFlurry(key, inRows, DiveCode())) {
+        if (AskDive(jin, listed[order[0]].who, key, &askWhy, &yes, &yesReason) && yes) {
+            Log("%s: CAST by %s: key %016llX at %llX, the game said yes to reason %d; the cost: %s",
+                hm::kName, hm::PathName(hm::Path::Flurry), static_cast<unsigned long long>(key),
+                static_cast<unsigned long long>(listed[order[0]].who), yesReason, paid);
+            return;
+        }
+    }
+    for (int i = 0; i < cuts; ++i) g_fury.targets[i] = listed[order[i]].who;
+    g_fury.chain.Start(cuts, now);
+    g_fury.at = now;
+    char flurry[128];
+    if (!key) {
+        std::snprintf(flurry, sizeof(flurry), "no flurry key in jutsu.txt (the katana has %d rows)", rows);
+    } else if (!inRows) {
+        std::snprintf(flurry, sizeof(flurry), "the flurry key %016llX is not among the katana's %d rows",
+                      static_cast<unsigned long long>(key), rows);
+    } else {
+        std::snprintf(flurry, sizeof(flurry), "the flurry's ask: %s",
+                      askWhy ? askWhy : yes ? "?" : "the game said no to reasons 123 and 117");
+    }
+    Log("%s: CAST by %s (%s): %d cut(s) planned, %d enemies near; the cost: %s", hm::kName,
+        hm::PathName(hm::Path::Dashes), flurry, cuts, n, paid);
+}
+
+void HachimanStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
+    namespace hm = jutsu::hachiman;
+    if (const uint64_t ask = g_furyAsk.exchange(0, std::memory_order_relaxed)) {
+        BeginFury(jin, ignore, now, ask);
+    }
+    if (!g_fury.chain.live()) return;
+    if (dead) {
+        g_fury.chain.Stop();
+        Log("%s: the chain ends: Jin is down (%d cut(s) made)", hm::kName, g_fury.chain.made());
+        return;
+    }
+    hm::StepIn in;
+    in.now = now;
+    in.dashLive = g_ownDash.live;
+    in.dashOurs = g_ownDash.target == g_fury.cutTarget && g_ownDash.by == hm::kName;
+    for (int i = 0; i < g_fury.chain.cuts(); ++i) in.strikable[i] = StrikableNow(g_fury.targets[i]);
+    const hm::StepOut out = g_fury.chain.Step(in);
+    if (out.letGo && g_ownDash.live && g_ownDash.by == hm::kName) {
+        EndOwnDash();
+    }
+    switch (out.act) {
+        case hm::Act::Cut:
+            StartFuryCut(jin, g_fury.targets[out.cut], out.cut);
+            break;
+        case hm::Act::Skip:
+            Log("%s: cut %d of %d skipped: %llX is down or gone", hm::kName, out.cut + 1,
+                g_fury.chain.cuts(), static_cast<unsigned long long>(g_fury.targets[out.cut]));
+            break;
+        case hm::Act::Done:
+        case hm::Act::TimedOut:
+        case hm::Act::Taken:
+            Log("%s: the chain ends (%s): %d cut(s) made, %d skipped, %.1f s", hm::kName,
+                out.act == hm::Act::Done       ? "every cut went"
+                : out.act == hm::Act::TimedOut ? "its time is over"
+                                               : "Mushin's own dash took over",
+                g_fury.chain.made(), g_fury.chain.skipped(), (now - g_fury.at) / 1000.0);
+            break;
+        default:
+            break;
+    }
 }
 
 // The Iai Flash (Iai.h, docs/IAI-FLASH.md; reworked 2026-12-07), the camera update only: the
@@ -7521,6 +7725,12 @@ void SetGhostHost(bool exists, const std::string& text) {
 
 void CastGhostHost() { g_ghostAsk.store(true, std::memory_order_relaxed); }
 
+void CastHachiman(bool spend, float resolve) {
+    g_furySpend.store(spend, std::memory_order_relaxed);
+    g_furyResolve.store(resolve, std::memory_order_relaxed);
+    g_furyAsk.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
 void NoteJinStruck(float amount) {
     if (amount > 0.0f) g_jinStruck.fetch_add(1, std::memory_order_relaxed);
 }
@@ -7986,6 +8196,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     }
     // Mushin's own dash (after bout 220): the pull, and the mod's hit as Jin arrives.
     OwnDashStep(jin, ignore, dead, now);
+    // Hachiman's Fury (Hachiman.h): a hand sign's chain of dash-cuts (or the game's flurry).
+    HachimanStep(jin, ignore, dead, now);
     // The Iai Flash (IaiGame.h): the game's counter asked at him, followed; the fallback hit.
     IaiStep(jin, ignore, dead, now,
             g_on.load(std::memory_order_relaxed) && g_ready.load(std::memory_order_relaxed) &&

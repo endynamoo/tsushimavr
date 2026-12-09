@@ -27,6 +27,10 @@ bool Ask(const std::string& effect);
 // its cooldown is cleared.
 void Refund(Spell spell, const char* why);
 
+// Any thread: jutsu.txt's `key hachiman` (0 none), and the game's image.
+uint64_t FlurryKey();
+uintptr_t Base();
+
 // The game's thread (RealHit's camera update): Kemuri's smoke asked by a cast.
 void GameStep(uintptr_t jin, bool dead, uint64_t now);
 

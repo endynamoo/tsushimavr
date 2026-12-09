@@ -87,9 +87,16 @@ inline constexpr const char* kDefaultTable = "spell ghost_host R+90\n";
 // The beta's table (2026-12-09, docs/JUTSU.md 2.3), shipped as hand_signs.txt
 // (core/ShippedDefaults.h has the same text): x-axis signs only (the simple recognizer, so a
 // sloppy tip still counts), steps of 90 with the widest tolerance, a 0.2 s hold, the quick clap
-// opens the VR menu, and the four spells: Ghost Host the right hand tipped forward, Chi-Homura
-// the left forward, Kemuri the right back, the guide the left back.
+// opens the VR menu, and the spells: Ghost Host the right hand tipped forward, Chi-Homura
+// the left forward, Kemuri the right back, the guide the left back, and Hachiman's Fury both
+// hands back, then both forward (two signs).
 inline constexpr const char* kBetaTable =
+    "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
+    "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
+    "spell hachiman L-90R-90 L+90R+90\n";
+// The beta's first table (2026-12-09, four spells), shipped by this branch before the
+// ultimate: read as kBetaTable too.
+inline constexpr const char* kBetaFour =
     "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
     "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n";
 // The table shipped before it (2026-12-09 morning: any 90-degree turn of the right hand about any
@@ -118,9 +125,10 @@ inline std::string Lines(const std::string& text) {
     return out;
 }
 
-// hand_signs.txt's text as it is read: the table shipped before is read as the beta's.
+// hand_signs.txt's text as it is read: a table the mod shipped before is read as the beta's.
 inline std::string Migrated(const std::string& text, bool* migrated = nullptr) {
-    const bool old = Lines(text) == Lines(kShippedBefore);
+    const std::string lines = Lines(text);
+    const bool old = lines == Lines(kShippedBefore) || lines == Lines(kBetaFour);
     if (migrated) *migrated = old;
     return old ? std::string(kBetaTable) : text;
 }

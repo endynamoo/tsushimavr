@@ -114,6 +114,10 @@ void NoteGameHit(uintptr_t target, uint32_t flags);
 // (HitLog's damage hook: it drains Resolve while the spell is up).
 void SetGhostHost(bool exists, const std::string& text);
 void CastGhostHost();
+// Hachiman's Fury (Hachiman.h) from a hand sign (any thread): the camera update plans the chain;
+// `spend`: `resolve` Resolve is taken when it begins (nothing, and the cooldown refunded, if no
+// enemy is in reach or Jin is busy).
+void CastHachiman(bool spend, float resolve);
 void NoteJinStruck(float amount);
 // The game's thread (HitLog.cpp, SetMoveState state 0): Jin starts a move, key `key`, at
 // `target` (0: none): the dive's ask started it.

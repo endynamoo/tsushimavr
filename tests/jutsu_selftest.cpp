@@ -7,9 +7,11 @@
 #include <cstdio>
 #include <string>
 
+#include "game/Hachiman.h"
 #include "game/Jutsu.h"
 
 namespace js = tsv::jutsu;
+namespace hm = tsv::jutsu::hachiman;
 
 namespace {
 
@@ -42,7 +44,8 @@ void TestIds() {
     Check("ids: chi_homura", js::SpellOfId("chi_homura", &s) && s == js::Spell::ChiHomura);
     Check("ids: kemuri", js::SpellOfId("kemuri", &s) && s == js::Spell::Kemuri);
     Check("ids: guide", js::SpellOfId("guide", &s) && s == js::Spell::Guide);
-    Check("ids: unknown", !js::SpellOfId("hachiman", &s) && !js::SpellOfId("", &s));
+    Check("ids: hachiman", js::SpellOfId("hachiman", &s) && s == js::Spell::Hachiman);
+    Check("ids: unknown", !js::SpellOfId("fury", &s) && !js::SpellOfId("", &s));
     for (int i = 0; i < js::kSpells; ++i) {
         const js::Spell spell = static_cast<js::Spell>(i);
         js::Spell back = js::Spell::Count;
@@ -69,7 +72,7 @@ void TestConfig() {
         "cost kemuri 2   # more\n"
         "cooldown ghost_host 5\n"
         "cooldown guide 1\n"
-        "cost hachiman 3\n"   // unknown spell
+        "cost fury 3\n"       // unknown spell
         "cost kemuri 11\n"    // out of range
         "cooldown kemuri\n"   // no number
         "wobble\n"
@@ -78,7 +81,7 @@ void TestConfig() {
                                Near(c.rule(js::Spell::GhostHost).cooldownS, 5.0f) &&
                                Near(c.rule(js::Spell::Guide).cooldownS, 1.0f) &&
                                Near(c.rule(js::Spell::ChiHomura).cooldownS, 0.0f));
-    Check("config: bad lines", c.badLines == 4 && c.firstBad == "cost hachiman 3");
+    Check("config: bad lines", c.badLines == 4 && c.firstBad == "cost fury 3");
     Check("config: a bad value keeps the last good", Near(c.rule(js::Spell::Kemuri).cost, 2.0f));
     Check("config: off", !js::Parse("off\n").on);
 }
@@ -160,6 +163,137 @@ void TestGuideAndOff() {
     Check("count: nothing", never.Decide(js::Spell::Count, c, Have(0, 0.0f)).refusal == js::Refusal::None);
 }
 
+void TestHachimanRules() {
+    const js::Config d = js::Parse("");
+    Check("fury: 3 Resolve, 60 s, paid here", Near(d.rule(js::Spell::Hachiman).cost, 3.0f) &&
+                                                  Near(d.rule(js::Spell::Hachiman).cooldownS, 60.0f) &&
+                                                  !d.rule(js::Spell::Hachiman).selfPays &&
+                                                  !d.rule(js::Spell::Hachiman).smokeFirst);
+    Check("fury: no flurry key by default", d.flurryKey == 0);
+    js::Book b;
+    js::Decision x = b.Decide(js::Spell::Hachiman, d, Have(0, 2.9f));
+    Check("fury: 2.9 Resolve refused, needs 3", x.refusal == js::Refusal::Resolve && Near(x.need, 3.0f));
+    x = b.Decide(js::Spell::Hachiman, d, Have(0, 3.0f, 5));
+    Check("fury: 3 Resolve, 3 spent (smoke bombs never pay)",
+          x.refusal == js::Refusal::None && x.pay == js::Pay::Resolve && Near(x.resolve, 3.0f));
+    b.Commit(js::Spell::Hachiman, d, 1000);
+    x = b.Decide(js::Spell::Hachiman, d, Have(60000, 9.0f));
+    Check("fury: cooling 59 s later", x.refusal == js::Refusal::Cooldown && Near(x.leftS, 1.0f));
+    x = b.Decide(js::Spell::Hachiman, d, Have(61000, 9.0f));
+    Check("fury: again after 60 s", x.refusal == js::Refusal::None);
+    b.Commit(js::Spell::Hachiman, d, 61000);
+    b.Refund(js::Spell::Hachiman);  // no enemy in reach
+    Check("fury: refunded with nothing to strike", b.Decide(js::Spell::Hachiman, d, Have(61001, 3.0f)).refusal ==
+                                                        js::Refusal::None);
+    x = b.Decide(js::Spell::Hachiman, d, Have(61001, 0.0f, 0, true, true));
+    Check("fury: infinite Resolve, free", x.refusal == js::Refusal::None && x.pay == js::Pay::Free);
+    const js::Config k = js::Parse("key hachiman C35806AF2D079700\nkey kemuri 12\nkey hachiman 0\nkey hachiman zz\n"
+                                   "key hachiman 0x1234567890ABCDEF0\n");
+    Check("fury: key in hex, only for hachiman, not 0, at most 16 digits",
+          k.flurryKey == 0xC35806AF2D079700ull && k.badLines == 4);
+    Check("fury: 0x prefix", js::Parse("key hachiman 0x00ff\n").flurryKey == 0xFFull);
+    Check("fury: name", std::string(js::SpellName(js::Spell::Hachiman)) == "Hachiman's Fury");
+}
+
+hm::Foe F(float dx, float dy, bool ok = true) {
+    hm::Foe f;
+    f.dx = dx;
+    f.dy = dy;
+    f.ok = ok;
+    return f;
+}
+
+void TestHachimanPlan() {
+    int order[hm::kMostCuts] = {-1, -1, -1};
+    Check("plan: nobody, nothing", hm::Plan(nullptr, 0, order) == 0);
+    const hm::Foe far[] = {F(900.0f, 0.0f), F(0.0f, -850.0f)};
+    Check("plan: all beyond 8 m, nothing", hm::Plan(far, 2, order) == 0);
+    // Jin at 0; A 300 ahead, B 600 ahead, C 200 behind, D down, E far off.
+    const hm::Foe foes[] = {F(300.0f, 0.0f), F(600.0f, 0.0f), F(-200.0f, 0.0f), F(100.0f, 0.0f, false),
+                            F(5000.0f, 0.0f)};
+    const int n = hm::Plan(foes, 5, order);
+    Check("plan: three cuts", n == 3);
+    Check("plan: nearest first, then nearest to the last", order[0] == 2 && order[1] == 0 && order[2] == 1);
+    const hm::Foe two[] = {F(100.0f, 100.0f), F(0.0f, 700.0f)};
+    Check("plan: two only", hm::Plan(two, 2, order) == 2 && order[0] == 0 && order[1] == 1);
+    // A hop over 8 m from the last ends the chain, though in reach of Jin.
+    const hm::Foe hop[] = {F(-700.0f, 0.0f), F(700.0f, 0.0f)};
+    Check("plan: a hop over 8 m is not taken", hm::Plan(hop, 2, order) == 1 && order[0] == 0);
+    const hm::Foe nan[] = {F(std::nanf(""), 0.0f), F(50.0f, 0.0f)};
+    Check("plan: a foe not read is skipped", hm::Plan(nan, 2, order) == 1 && order[0] == 1);
+    hm::Foe many[10];
+    for (int i = 0; i < 10; ++i) many[i] = F(50.0f * static_cast<float>(i + 1), 0.0f);
+    Check("plan: at most three", hm::Plan(many, 10, order) == 3 && order[2] == 2);
+}
+
+void TestHachimanChain() {
+    hm::StepIn in;
+    for (bool& s : in.strikable) s = true;
+    hm::Chain c;
+    c.Start(3, 1000);
+    in.now = 1000;
+    hm::StepOut o = c.Step(in);
+    Check("chain: the first cut at once", o.act == hm::Act::Cut && o.cut == 0);
+    in.dashLive = true;
+    in.now = 1400;
+    Check("chain: waits while the dash runs", c.Step(in).act == hm::Act::Wait);
+    in.dashLive = false;
+    in.now = 1500;
+    o = c.Step(in);
+    Check("chain: the gap after a cut", o.act == hm::Act::Wait);
+    in.now = 1650;
+    o = c.Step(in);
+    Check("chain: then the second", o.act == hm::Act::Cut && o.cut == 1);
+    in.strikable[2] = false;  // the third fell meanwhile
+    in.now = 1700;
+    c.Step(in);  // its dash ended
+    in.now = 1900;
+    o = c.Step(in);
+    Check("chain: a fallen target is skipped", o.act == hm::Act::Skip && o.cut == 2);
+    in.now = 1950;
+    o = c.Step(in);
+    Check("chain: then done", o.act == hm::Act::Done && !c.live() && c.made() == 2 && c.skipped() == 1);
+    Check("chain: nothing after", c.Step(in).act == hm::Act::Wait);
+    // A dash that hangs is let go at its time.
+    c.Start(2, 0);
+    in = hm::StepIn{};
+    for (bool& s : in.strikable) s = true;
+    c.Step(in);
+    in.dashLive = true;
+    in.now = hm::kCutMostMs + 1;
+    o = c.Step(in);
+    Check("chain: a hung dash is let go", o.letGo && c.live());
+    in.dashLive = false;
+    in.now += hm::kGapMs;
+    Check("chain: and the next goes", c.Step(in).act == hm::Act::Cut);
+    // Mushin's own dash took over: the chain ends, the dash is not let go.
+    in.dashLive = true;
+    in.dashOurs = false;
+    in.now += 10;
+    o = c.Step(in);
+    Check("chain: taken by Mushin's own dash", o.act == hm::Act::Taken && !o.letGo && !c.live());
+    // Its whole time.
+    c.Start(3, 0);
+    in = hm::StepIn{};
+    for (bool& s : in.strikable) s = true;
+    c.Step(in);
+    in.dashLive = true;
+    in.now = hm::kChainMostMs + 1;
+    o = c.Step(in);
+    Check("chain: its time over", o.act == hm::Act::TimedOut && o.letGo && !c.live());
+    c.Start(0, 0);
+    Check("chain: no cuts, not live", !c.live() && c.Step(in).act == hm::Act::Wait);
+    c.Start(9, 0);
+    Check("chain: at most three", c.cuts() == hm::kMostCuts);
+    // The path: the game's flurry only with a key the katana has and the ask ready.
+    Check("path: no key, dashes", !hm::TryFlurry(0, true, true));
+    Check("path: key not on the katana, dashes", !hm::TryFlurry(0x1234, false, true));
+    Check("path: the ask's code not as expected, dashes", !hm::TryFlurry(0x1234, true, false));
+    Check("path: all three, the flurry", hm::TryFlurry(0x1234, true, true));
+    Check("pulse: rising, at most 1", hm::CutPulse(0) < hm::CutPulse(1) && hm::CutPulse(1) < hm::CutPulse(2) &&
+                                          hm::CutPulse(5) <= 1.0f);
+}
+
 void TestFeel() {
     js::Feel f;
     js::FeelIn in;
@@ -219,6 +353,9 @@ int main() {
     TestGhostHost();
     TestKemuri();
     TestGuideAndOff();
+    TestHachimanRules();
+    TestHachimanPlan();
+    TestHachimanChain();
     TestFeel();
     std::printf("jutsu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

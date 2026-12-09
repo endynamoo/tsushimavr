@@ -59,7 +59,8 @@ inline const std::vector<Default>& All() {
         // hold 0.2 s, the quick clap opens the menu.
         {L"hand_signs.txt",
          "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
-         "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"},
+         "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
+         "spell hachiman L-90R-90 L+90R+90\n"},
         {L"ghost_host.txt", "visible\n"},
         // Combat
         {L"real_hits.txt", ""},
