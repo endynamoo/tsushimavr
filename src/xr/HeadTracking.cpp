@@ -30,6 +30,7 @@
 #include <atomic>
 #include <cctype>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -97,6 +98,7 @@
 #include "platform/FocusGuard.h"
 #include "platform/Probe.h"
 #include "render/FrameCapture.h"
+#include "xr/LoopTiming.h"
 #include "xr/ViGEmGamepad.h"
 
 // From game/RealHit.h (not included here: its headers clash with windows.h's macros).
@@ -134,6 +136,32 @@ ID3D12GraphicsCommandList* g_list = nullptr;
 ID3D12Fence* g_fence = nullptr;
 HANDLE g_fenceEvent = nullptr;
 UINT64 g_fenceValue = 0;
+
+// Where the XR thread's time goes (xr/LoopTiming.h): XR thread only.
+looptiming::Meter g_meter;
+
+// Microseconds on a steady clock.
+uint64_t NowUs() {
+    static const int64_t frequency = [] {
+        LARGE_INTEGER f{};
+        QueryPerformanceFrequency(&f);
+        return f.QuadPart ? f.QuadPart : 1;
+    }();
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    return static_cast<uint64_t>(now.QuadPart / frequency * 1000000 +
+                                 now.QuadPart % frequency * 1000000 / frequency);
+}
+
+// Times one stage of the XR loop from its construction (or the last Lap) to Lap.
+struct StageClock {
+    uint64_t at = NowUs();
+    void Lap(looptiming::Stage stage) {
+        const uint64_t now = NowUs();
+        g_meter.Add(stage, static_cast<uint32_t>(now - at));
+        at = now;
+    }
+};
 
 // One single-layer swapchain per eye. With the previous shared two-layer texture
 // the headset showed layer 0 as black, although its contents were correct.
@@ -727,6 +755,45 @@ bool WaitForDevice(ID3D12Device** device, ID3D12CommandQueue** queue) {
         Sleep(100);
     }
     return false;
+}
+
+// A DIRECT queue of the headset's own, at high priority, on the game's device; the game's queue
+// if xr_game_queue.txt is in the game folder or the queue cannot be made. Made once (kept for
+// the session's retries). The images the headset reads are copies whose copy finished on the
+// game's queue before Acquire hands them out (its fence), and a slot is not written again until
+// the headset's GPU work on it was waited for, so no wait between the queues is needed.
+ID3D12CommandQueue* HeadsetQueue(ID3D12Device* device, ID3D12CommandQueue* gameQueue) {
+    static ID3D12CommandQueue* own = nullptr;
+    static bool tried = false;
+    if (own) {
+        return own;
+    }
+    if (tried) {
+        return gameQueue;
+    }
+    tried = true;
+    if (GetFileAttributesW((g_exeDir + L"xr_game_queue.txt").c_str()) !=
+        INVALID_FILE_ATTRIBUTES) {
+        Log("xr: the headset draws on the game's queue (xr_game_queue.txt)");
+        return gameQueue;
+    }
+    D3D12_COMMAND_QUEUE_DESC desc{};
+    desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    desc.Priority = D3D12_COMMAND_QUEUE_PRIORITY_HIGH;
+    HRESULT hr = device->CreateCommandQueue(&desc, IID_PPV_ARGS(&own));
+    if (FAILED(hr)) {
+        desc.Priority = D3D12_COMMAND_QUEUE_PRIORITY_NORMAL;
+        hr = device->CreateCommandQueue(&desc, IID_PPV_ARGS(&own));
+    }
+    if (FAILED(hr) || !own) {
+        own = nullptr;
+        Log("xr: the headset's own queue could not be made (0x%08X): the game's queue it is",
+            static_cast<unsigned>(hr));
+        return gameQueue;
+    }
+    Log("xr: the headset draws on its own queue %p (priority %d), not behind the game's frames",
+        static_cast<void*>(own), static_cast<int>(desc.Priority));
+    return own;
 }
 
 XrPath Path(const char* text) {
@@ -6443,6 +6510,54 @@ bool CreateSwapchain() {
     return true;
 }
 
+// The browser preview's BMP goes to the disk on a thread of its own (it was written, and
+// flushed through, on the XR thread every 45 frames). Only the newest one waits; an older one
+// not yet written is dropped.
+void SavePreviewLater(std::vector<uint8_t> bytes) {
+    static std::mutex mutex;
+    static std::condition_variable wake;
+    static std::vector<uint8_t> pending;
+    static bool waiting = false;
+    static bool started = false;
+    {
+        std::lock_guard lock(mutex);
+        pending.swap(bytes);
+        waiting = true;
+        if (!started) {
+            started = true;
+            std::thread([] {
+                std::vector<uint8_t> mine;
+                for (;;) {
+                    {
+                        std::unique_lock lock(mutex);
+                        wake.wait(lock, [] { return waiting; });
+                        mine.swap(pending);
+                        waiting = false;
+                    }
+                    wchar_t temp[MAX_PATH]{};
+                    if (mine.empty() || !GetTempPathW(MAX_PATH, temp)) {
+                        continue;
+                    }
+                    const std::wstring dir = std::wstring(temp) + L"tsushimavr";
+                    CreateDirectoryW(dir.c_str(), nullptr);
+                    const std::wstring path = dir + L"\\xr_preview.bmp";
+                    const std::wstring tempPath = dir + L"\\xr_preview.tmp";
+                    {
+                        std::ofstream file(tempPath, std::ios::binary);
+                        if (!file) {
+                            continue;
+                        }
+                        file.write(reinterpret_cast<const char*>(mine.data()),
+                                   static_cast<std::streamsize>(mine.size()));
+                    }
+                    MoveFileExW(tempPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+                }
+            }).detach();
+        }
+    }
+    wake.notify_one();
+}
+
 void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
                      uint32_t height, uint32_t pitch) {
     // Letterbox detection: a cinematic has near-black bands across the top and
@@ -6497,15 +6612,6 @@ void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
         }
     }
 
-    wchar_t temp[MAX_PATH]{};
-    if (!GetTempPathW(MAX_PATH, temp)) {
-        return;
-    }
-    const std::wstring dir = std::wstring(temp) + L"tsushimavr";
-    CreateDirectoryW(dir.c_str(), nullptr);
-    const std::wstring path = dir + L"\\xr_preview.bmp";
-    const std::wstring tempPath = dir + L"\\xr_preview.tmp";
-
     constexpr uint32_t kScale = 8;
     const uint32_t outWidth = width / kScale;
     const uint32_t outHeight = height / kScale;
@@ -6534,11 +6640,10 @@ void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
     std::memcpy(header + 28, &bpp, 2);
     std::memcpy(header + 34, &imageSize, 4);
 
-    std::ofstream file(tempPath, std::ios::binary);
-    if (!file) {
-        return;
-    }
-    file.write(reinterpret_cast<const char*>(header), sizeof(header));
+    // Built here, written to the disk on a thread of its own (SavePreviewLater).
+    std::vector<uint8_t> bytes;
+    bytes.reserve(sizeof(header) + imageSize);
+    bytes.insert(bytes.end(), header, header + sizeof(header));
     std::vector<uint8_t> row(stride, 0);
     for (int y = static_cast<int>(outHeight) - 1; y >= 0; --y) {
         const size_t sourceRow = static_cast<size_t>(y * kScale);
@@ -6555,11 +6660,9 @@ void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
                 row[(outWidth + x) * 3 + 2] = r[0];
             }
         }
-        file.write(reinterpret_cast<const char*>(row.data()), stride);
+        bytes.insert(bytes.end(), row.begin(), row.end());
     }
-    file.close();
-    MoveFileExW(tempPath.c_str(), path.c_str(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    SavePreviewLater(std::move(bytes));
 }
 
 void CapturePreview(ID3D12Resource* const textures[2]) {
@@ -6658,6 +6761,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         return false;
     }
     MakePipelines();  // before the images are taken: it may take a while
+    StageClock clock;
     uint32_t imageIndex[2] = {0, 0};
     for (int eye = 0; eye < 2; ++eye) {
         XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -6686,6 +6790,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     }
     ID3D12Resource* const targets[2] = {g_eyeImages[0][imageIndex[0]].texture,
                                         g_eyeImages[1][imageIndex[1]].texture};
+    clock.Lap(looptiming::Stage::Images);
 
     g_allocator->Reset();
     g_list->Reset(g_allocator, nullptr);
@@ -6930,12 +7035,14 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         CapturePreview(targets);
     }
     g_list->Close();
+    clock.Lap(looptiming::Stage::Record);
 
     ID3D12CommandList* lists[] = {g_list};
     g_queue->ExecuteCommandLists(1, lists);
     ++g_fenceValue;
     g_queue->Signal(g_fence, g_fenceValue);
     g_fence->SetEventOnCompletion(g_fenceValue, g_fenceEvent);
+    clock.Lap(looptiming::Stage::Submit);
     if (WaitForSingleObject(g_fenceEvent, 1000) != WAIT_OBJECT_0) {
         static uint32_t slow = 0;
         if (++slow <= 3) {
@@ -6943,6 +7050,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         }
         crash::CheckDevice(g_device, S_OK, "the headset's frame");
     }
+    clock.Lap(looptiming::Stage::Gpu);
 
     if (capture) {
         void* left = nullptr;
@@ -6959,6 +7067,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             }
             g_readback[0]->Unmap(0, nullptr);
         }
+        clock.Lap(looptiming::Stage::Preview);
     }
 
     for (int eye = 0; eye < 2; ++eye) {
@@ -6966,6 +7075,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         xrReleaseSwapchainImage(g_eyeSwapchain[eye], &release);
     }
     hudlayer::Release();  // the HUD in VR
+    clock.Lap(looptiming::Stage::Images);
     return true;
 }
 
@@ -7098,6 +7208,12 @@ bool TryCreateSession() {
         static_cast<unsigned>(requirements.adapterLuid.HighPart),
         requirements.adapterLuid.LowPart, static_cast<unsigned>(requirements.minFeatureLevel));
 
+    // The headset's own queue (2026-12-09): on the game's present queue the headset's few draws
+    // waited behind every game frame already queued, and the XR thread waits for them on the
+    // CPU: in a GPU-bound fight its loop ran at 25 fps (38-41 ms a loop) while the game made 75.
+    // xr_game_queue.txt goes back to it.
+    queue = HeadsetQueue(device, queue);
+
     XrGraphicsBindingD3D12KHR binding{XR_TYPE_GRAPHICS_BINDING_D3D12_KHR};
     binding.device = device;
     binding.queue = queue;
@@ -7180,6 +7296,40 @@ void PumpEvents(bool& running, bool& beginSession) {
     }
 }
 
+// The end of one XR loop: its time and what the frame source said, and once a second, while
+// in play with fewer than 60 new images shown, where the time went (xr/LoopTiming.h).
+void StarveTick(uint64_t loopStart, pairpick::Why why, bool inPlay) {
+    looptiming::Got got = looptiming::Got::Nothing;
+    switch (why) {
+        case pairpick::Why::New: got = looptiming::Got::New; break;
+        case pairpick::Why::NoNewImage: got = looptiming::Got::NoNewImage; break;
+        case pairpick::Why::WaitPartner: got = looptiming::Got::WaitPartner; break;
+        case pairpick::Why::CopyLate: got = looptiming::Got::CopyLate; break;
+        case pairpick::Why::Nothing: got = looptiming::Got::Nothing; break;
+    }
+    g_meter.EndLoop(static_cast<uint32_t>(NowUs() - loopStart), got, inPlay);
+    looptiming::Second second;
+    if (!g_meter.Roll(GetTickCount64(), &second)) {
+        return;
+    }
+    static capture::Stats previous{};
+    static bool havePrevious = false;
+    const capture::Stats stats = capture::GetStats();
+    second.captured = stats.submitted - previous.submitted;
+    second.imagesShown = stats.shownImages - previous.shownImages;
+    const bool first = !havePrevious;
+    previous = stats;
+    havePrevious = true;
+    if (first || !looptiming::WorthLogging(second)) {
+        return;
+    }
+    char times[1024];
+    char counts[512];
+    looptiming::Format(second, times, sizeof(times), counts, sizeof(counts));
+    Log("%s", times);
+    Log("%s", counts);
+}
+
 void ThreadMain() {
     // The headset may connect after the game starts (Virtual Desktop). Retry
     // instead of giving up, so plugging in mid-session brings VR up without a
@@ -7209,7 +7359,10 @@ void ThreadMain() {
             Sleep(50);
             continue;
         }
+        const uint64_t loopStart = NowUs();
+        StageClock clock;
         PumpEvents(running, beginSession);
+        clock.Lap(looptiming::Stage::Events);
         if (beginSession && !sessionActive) {
             beginSession = false;
             XrSessionBeginInfo beginInfo{XR_TYPE_SESSION_BEGIN_INFO};
@@ -7234,12 +7387,15 @@ void ThreadMain() {
             Sleep(10);
             continue;
         }
+        clock.Lap(looptiming::Stage::Wait);
         XrFrameBeginInfo beginInfo{XR_TYPE_FRAME_BEGIN_INFO};
         if (XR_FAILED(xrBeginFrame(g_session, &beginInfo))) {
             Sleep(10);
             continue;
         }
+        clock.Lap(looptiming::Stage::Begin);
         PollActions(frameState.predictedDisplayTime);
+        clock.Lap(looptiming::Stage::Actions);
 
         XrViewLocateInfo locateInfo{XR_TYPE_VIEW_LOCATE_INFO};
         locateInfo.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -7340,8 +7496,12 @@ void ThreadMain() {
             Log("xr: immersive rendering %s", wantImmersive ? "ON" : "OFF");
         }
 
+        clock.Lap(looptiming::Stage::Locate);
         // The previous frame's GPU work was waited for at the end of its render.
-        capture::Acquire(g_device, g_srvHeap, g_srvSize, g_frames);
+        capture::AcquireInfo acquired;
+        capture::Acquire(g_device, g_srvHeap, g_srvSize, g_frames, &acquired);
+        g_meter.AddLockWait(acquired.lockWaitUs);
+        clock.Lap(looptiming::Stage::Acquire);
         XrView drawViews[2] = {views[0], views[1]};
         const bool diagnosticView = ProjectionTest() || ProjectionSliceOne();
         const bool showVr = g_frames[1].slot >= 0 && g_frames[1].view.vr &&
@@ -7405,10 +7565,12 @@ void ThreadMain() {
             vignette::Ready());
         const bool cover = boot.cover && MakeBlackCover();
 
+        clock.Lap(looptiming::Stage::Acquire);  // with the native stereo bind and the boot
         bool rendered = false;
         if (XR_SUCCEEDED(locate) && viewCount == 2) {
-            rendered = RenderTestPattern(drawViews, viewCount);
+            rendered = RenderTestPattern(drawViews, viewCount);  // times its own stages
         }
+        clock.at = NowUs();
 
         XrCompositionLayerProjectionView projectionViews[2] = {
             {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
@@ -7482,6 +7644,7 @@ void ThreadMain() {
             firstPersonLayers[1 + i] =
                 reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hudQuads[i]);
         }
+        clock.Lap(looptiming::Stage::Layers);
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
         endInfo.displayTime = frameState.predictedDisplayTime;
         endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
@@ -7497,6 +7660,8 @@ void ThreadMain() {
             endInfo.layers = &coverLayer;
         }
         const XrResult endResult = xrEndFrame(g_session, &endInfo);
+        clock.Lap(looptiming::Stage::End);
+        StarveTick(loopStart, acquired.why, showVr && !diagnosticView);
         static bool firstFrame = false;
         // The launcher lets go of the headset at the first image with the game in it (not the
         // mod's own clear before the game's first image).
