@@ -267,6 +267,42 @@ void TestWrites() {
     Check("writes: written in its way", Near(out[0], -q[0], 1e-5f) && Near(out[3], q[3], 1e-5f));
 }
 
+// Bout 240: the follow test. A write the game took (its transform number moved, +0x150 there
+// after) and nothing moving it between: it follows. The first build's raw +0x150 write moved
+// no number: that is "not taken", whatever +0x150 read.
+void TestFollow() {
+    Follow f;
+    Check("follow: nothing yet", !f.Follows() && std::strcmp(f.Verdict(), "nothing written yet") == 0);
+    for (int i = 0; i < 120; ++i) {
+        f.Wrote(0.01f, true);
+        f.Kept(0.0f);
+    }
+    Check("follow: every write taken, it follows", f.Follows() && f.writes == 120 && f.stamped == 120 &&
+                                                     f.landed == 120);
+    Follow raw;
+    for (int i = 0; i < 10; ++i) raw.Wrote(0.0f, false);
+    Check("follow: +0x150 written but the number never moved: not taken", !raw.Follows() &&
+              std::strstr(raw.Verdict(), "transform number") != nullptr);
+    Follow off = f;
+    off.Wrote(12.0f, true);
+    Check("follow: +0x150 elsewhere after the write", !off.Follows() &&
+              std::strstr(off.Verdict(), "did NOT come") != nullptr && Near(off.worstAfter, 12.0f, 1e-6f));
+    Follow moved = f;
+    moved.Kept(30.0f);
+    Check("follow: moved between the writes (the physics)", !moved.Follows() &&
+              std::strstr(moved.Verdict(), "between") != nullptr);
+    Follow nan;
+    nan.Wrote(NAN, true);
+    Check("follow: an unreadable place is not a landing", !nan.Follows() && nan.landed == 0);
+    Follow cleared = moved;
+    cleared.Clear();
+    Check("follow: cleared at a new take", cleared.writes == 0 && cleared.worstBetween == 0.0f);
+    const float a[3] = {1.0f, 2.0f, 3.0f}, b[3] = {4.0f, 6.0f, 3.0f};
+    Check("follow: distance", Near(Distance3(a, b), 5.0f, 1e-6f));
+    Check("follow: the game's TransformChanged slot and stamp", kTransformChangedSlot == 0x160 &&
+              kTransformChanged == 0x5930B0 && kTransformStamp == 0x1D4 && kWorldFlags == 0xE2 && kInWorld == 4);
+}
+
 void TestCome() {
     Check("come: a snap at the hand", Near(ComeSeconds(0.0f, 290.0f), tsv::weapon::kSnapLeast, 1e-6f));
     Check("come: a snap at 45 cm", Near(ComeSeconds(45.0f, 290.0f), tsv::weapon::kSnapMost, 1e-6f));
@@ -344,6 +380,7 @@ int main() {
     TestHolder();
     TestRules();
     TestWrites();
+    TestFollow();
     TestCome();
     TestHeldForEveryGate();
     TestGripHold();
