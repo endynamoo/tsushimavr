@@ -13,6 +13,7 @@
 #include "common/Log.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/GameSound.h"
+#include "game/IntroHorde.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/KageKubiGame.h"
 #include "game/MushinGame.h"
@@ -28,7 +29,10 @@ namespace {
 constexpr uintptr_t kLocalHero = 0x34DBC30;  // Jin (StandoffWatch.h)
 constexpr uintptr_t kMostHealth = 0x1970, kHealth = 0x1974;  // floats (EnemyScan.cpp)
 constexpr uintptr_t kPlace = 0x180;           // feet, cm (RealHit.cpp)
-constexpr uintptr_t kTeam = 0xB8, kTeamId = 0x4;  // [person+0xB8]+4: the team byte (IntroHorde.h)
+// Whose life is drained: an enemy by the game's side test (horde::IsEnemy). Until
+// fix/sides-everywhere it compared Jin's team byte ([person+0xB8]+4) with the target's and
+// drained when they DIFFERED; Jin's byte is the enemies' (IntroHorde.h), so no enemy was ever
+// drained (0 drains in all 11 casts of the logs at hand, 2026-12-08) and allies would have been.
 constexpr uintptr_t kPersonVtable = 0x113FB70;    // enemies and other people on foot (RealHit.cpp)
 constexpr uintptr_t kWeaponVtable = 0x1208CB0;    // a gadget (RealHit.cpp)
 constexpr uintptr_t kWeaponHolder = 0x5A8, kHolderOwner = 0x28;  // [[w+0x5A8]+0x28]: its owner
@@ -1284,12 +1288,17 @@ void OnDamage(uintptr_t target, uintptr_t hit) {
     if (!ReadValue(hit + kHitAttacker, &by) || !by) return;
     if (by != jin && OwnerOfWeapon(base, by) != jin) return;  // Jin's, or his weapon's
     if (VtableRva(base, target) != kPersonVtable) return;      // people only
-    uintptr_t jinTeam = 0, targetTeam = 0;
-    uint8_t jinId = 0, targetId = 0;
-    if (!ReadValue(jin + kTeam, &jinTeam) || !ReadValue(target + kTeam, &targetTeam) ||
-        !ReadValue(jinTeam + kTeamId, &jinId) || !ReadValue(targetTeam + kTeamId, &targetId) ||
-        jinId == targetId) {
-        return;  // an ally, or a team not read: never drained
+    const int side = realhit::SideOfPerson(target);
+    const int hostile = realhit::HostileSide();
+    if (!horde::IsEnemy(side, hostile)) {
+        static std::atomic<int> said{0};
+        if (said.fetch_add(1, std::memory_order_relaxed) < 8) {
+            Log("%s: no drain from %llX: not an enemy by the game's side test (side %d, the "
+                "enemies' %d%s)",
+                kName, static_cast<unsigned long long>(target), side, hostile,
+                hostile == 0 ? ": not learned yet, 2 taken" : "");
+        }
+        return;  // an ally, no team, or not read: never drained
     }
     float amount = 0.0f, health = 0.0f;
     if (!ReadValue(hit + kHitAmount, &amount) || !ReadValue(target + kHealth, &health)) return;

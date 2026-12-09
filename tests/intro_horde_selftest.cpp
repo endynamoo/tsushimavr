@@ -87,6 +87,35 @@ int main() {
                   h::SideOf(4, 2) == h::Side::Unknown && h::SideOf(-1, 2) == h::Side::Unknown);
         Check("side: nonsense learned is the default", h::SideOf(2, 7) == h::Side::Enemy);
 
+        // fix/sides-everywhere: the shared users. A camp's garrison of Mongols (side 2, their
+        // team byte equal to +0x3496774, which the old fortress test called NOT hostile).
+        const uint8_t heroByte = 5;
+        h::SideCount camp;
+        for (int i = 0; i < 6; ++i) camp.Add(h::SideOf(2, 2), h::ByteSaidAlly(5, heroByte));
+        Check("sides: a Mongol camp is hostile", camp.Hostile() && camp.enemies == 6 &&
+                                                     camp.allies == 0 && camp.byteAllies == 6);
+        h::SideCount samurai;
+        for (int i = 0; i < 3; ++i) samurai.Add(h::SideOf(1, 2), h::ByteSaidAlly(4, heroByte));
+        samurai.Add(h::SideOf(0, 2), false);
+        Check("sides: a samurai group is no garrison", !samurai.Hostile() && samurai.allies == 3 &&
+                                                         samurai.unknown == 1 &&
+                                                         samurai.byteAllies == 0);
+        Check("sides: an unread byte said nothing",
+              !h::ByteSaidAlly(0xFF, heroByte) && !h::ByteSaidAlly(5, 0xFF));
+        Check("sides: a mixed group with one enemy is hostile", [] {
+            h::SideCount m;
+            m.Add(h::Side::Ally, false);
+            m.Add(h::Side::Enemy, true);
+            return m.Hostile();
+        }());
+        // Chi-Homura drains an enemy only: Jin's own hits on side 2 (the enemies), not on an
+        // ally, no team, a hero (Jin) or a side not read.
+        Check("sides: Chi-Homura drains an enemy", h::IsEnemy(2, 0) && h::IsEnemy(2, 2) &&
+                                                       h::IsEnemy(1, 1));
+        Check("sides: Chi-Homura spares the rest", !h::IsEnemy(1, 0) && !h::IsEnemy(1, 2) &&
+                                                       !h::IsEnemy(0, 2) && !h::IsEnemy(3, 2) &&
+                                                       !h::IsEnemy(4, 2) && !h::IsEnemy(-1, 2));
+
         // The open world's logs (2026-12-04..08): every roster person near Jin is side 2, the
         // hostile side; the world's list has no allies. Counted by sides, no ally, no big battle.
         const h::Settings s;

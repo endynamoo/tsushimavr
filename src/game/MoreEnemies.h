@@ -273,7 +273,8 @@ struct CloneDonor {
     float at[3] = {};
     bool alive = false;
     bool fighter = false;    // not a villager or an animal
-    bool heroTeam = false;   // its team byte is the hero's
+    bool heroTeam = false;   // of Jin's side by the game's side test (horde::SideOf), not the
+                             // team byte (fix/horde-sides: that byte is the enemies')
     bool maySpawn = false;   // the spawn manager takes its kind now
 };
 // One donor a roster with a person in the world now (its member nearest `around`), at most

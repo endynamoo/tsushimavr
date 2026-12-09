@@ -9,7 +9,9 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "game/IntroHorde.h"
 #include "game/MoreEnemies.h"
+#include "game/RealHit.h"
 #include "game/RoomMove.h"
 
 namespace tsv::ghostclones {
@@ -56,8 +58,6 @@ constexpr uintptr_t kFactionField = 0x3670;
 constexpr uintptr_t kRelationBase = 0x3674;
 constexpr uintptr_t kRelationNow = 0x367C;
 constexpr uintptr_t kSpawnInfo = 0x3E90;   // [+0x28]: the member's data (+0xF0 overrides, +0x24C team)
-constexpr uintptr_t kTeam = 0xB8;          // its byte +4 against the hero's (+0x3496774)
-constexpr uintptr_t kHeroTeam = 0x3496774;
 constexpr uintptr_t kArchetype = 0x3E84;
 constexpr uintptr_t kLife = 0x3DFC;        // 0 alive, 2 downed, 3 dead
 constexpr uintptr_t kHealth = 0x1974;
@@ -125,10 +125,14 @@ int32_t TeamId(uintptr_t who) {
     return data ? Get<int32_t>(data + 0x24C, -1) : -1;
 }
 
-bool HeroTeam(uintptr_t who) {
-    const uintptr_t team = Get<uintptr_t>(who + kTeam, 0);
-    const uint8_t hero = Get<uint8_t>(g_base + kHeroTeam, 0xFF);
-    return team && hero != 0xFF && Get<uint8_t>(team + 4, 0xFE) == hero;
+// His side by the game's side test (horde::SideOf), for the log. Until fix/sides-everywhere this
+// read "the hero's team byte" (his team byte equal to +0x3496774), which is the ENEMIES' side.
+const char* SideName(uintptr_t who) {
+    switch (horde::SideOf(realhit::SideOfPerson(who), realhit::HostileSide())) {
+        case horde::Side::Ally: return "Jin's side";
+        case horde::Side::Enemy: return "the enemies' side";
+        default: return "no side";
+    }
 }
 
 // The game's RELATIONSHIP_TOWARDS (1 allied, 2 hostile, 0 none), or -1.
@@ -167,12 +171,12 @@ void Sides(uintptr_t who, uintptr_t jin, uintptr_t foe, char* out, size_t size) 
     const int32_t rel = Get<int32_t>(who + kRelationNow, -1);
     const int32_t ro = Override(who, 0x68);
     std::snprintf(out, size,
-                  "faction %d %s%s, hero relationship %d %s (base %d%s), team %d%s, archetype %d; "
+                  "faction %d %s%s, hero relationship %d %s (base %d%s), team %d (%s), archetype %d; "
                   "the game says %s to Jin%s%s",
                   faction, FactionName(faction), fo >= 0 ? " (the roster overrides it)" : "", rel,
                   RelationName(rel), Get<int32_t>(who + kRelationBase, -1),
                   ro >= 0 ? ", the roster overrides it" : "", TeamId(who),
-                  HeroTeam(who) ? " (the hero's team byte)" : "", Get<int32_t>(who + kArchetype, -1),
+                  SideName(who), Get<int32_t>(who + kArchetype, -1),
                   TowardsName(Towards(who, jin)), foe ? ", " : "",
                   foe ? (Towards(who, foe) == 2 ? "hostile to its enemy"
                          : Towards(who, foe) == 1 ? "ALLIED to its enemy"
@@ -390,9 +394,11 @@ void AskClone(const ghosthost::Config& c, uintptr_t jin, Slot& s, uint64_t now) 
     if (best < 0) {
         s.state = ghosthost::Clone::Failed;
         ++g_failed;
-        Log("%s: no clone for %llX: none of %d roster(s) near has a fighter the game may spawn "
-            "(the echo stands in)",
-            ghosthost::kName, static_cast<unsigned long long>(s.foe), n);
+        int ours = 0;
+        for (int i = 0; i < n; ++i) ours += donors[i].heroTeam ? 1 : 0;
+        Log("%s: no clone for %llX: none of %d roster(s) near (%d of Jin's side) has a fighter "
+            "the game may spawn (the echo stands in)",
+            ghosthost::kName, static_cast<unsigned long long>(s.foe), n, ours);
         return;
     }
     const enemies::CloneDonor& d = donors[best];
@@ -419,7 +425,7 @@ void AskClone(const ghosthost::Config& c, uintptr_t jin, Slot& s, uint64_t now) 
         "kind %016llX, %.0f m from Jin): member %llX",
         ghosthost::kName, static_cast<unsigned long long>(s.foe),
         static_cast<unsigned long long>(d.roster), d.archetype, d.faction, FactionName(d.faction),
-        d.heroTeam ? "the hero's team" : "not the hero's team",
+        d.heroTeam ? "of Jin's side" : "not of Jin's side",
         static_cast<unsigned long long>(d.kind), meters, static_cast<unsigned long long>(member));
 }
 
@@ -486,7 +492,7 @@ void Probe(uintptr_t jin, const uintptr_t* foes, int n) {
             static_cast<unsigned long long>(x.kind), x.archetype, x.faction,
             FactionName(x.faction), x.relation, RelationName(x.relation),
             x.alive ? "alive" : "not alive", x.fighter ? "a fighter" : "no fighter",
-            x.heroTeam ? "the hero's team" : "not the hero's team", x.maySpawn ? "yes" : "no",
+            x.heroTeam ? "of Jin's side" : "not of Jin's side", x.maySpawn ? "yes" : "no",
             std::sqrt(dx * dx + dy * dy) / 100.0f);
     }
     int keys = 0;

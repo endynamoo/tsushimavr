@@ -144,6 +144,23 @@ allies, 0 enemies). Three causes, and their fixes:
   side 1 and its Mongols side 2 (bout 133: RealHit's learned sides kept Jin's blade off the
   samurai). Bout 161's "16 to 22 allies, 0 enemies" were very likely Mongols counted as allies.
   UNVERIFIED until the next beach run: check the `sides near` counts there.
+- **The other users (fix/sides-everywhere).** The same byte test was in three more places;
+  all now use the game's side test (`horde::SideOf`, `horde::SideCount`, `horde::IsEnemy`):
+  - *Fortress* (`FortressGame.cpp`): a roster was a hostile garrison when a member's byte
+    DIFFERED from `+0x3496774`, i.e. when it held Jin's side. INVERTED: the Mongols' camps had
+    no garrison, so the counter-attack fed allied rosters or was "NOT sent". Now a roster with
+    an enemy is hostile; the Ctrl+F11 list logs the members' sides (and the old byte's count).
+  - *Chi-Homura* (`ChiHomuraGame.cpp`): drained when Jin's byte differed from the target's.
+    INVERTED (Jin's byte is the enemies'): 0 drains in all 11 casts of the logs at hand; allies
+    would have been drained. Now only an enemy is drained; the first 8 refusals are logged with
+    the side.
+  - *Ghost Host clones* (`GhostClones.cpp`): the clones' targets come from `AllFoesNear` (the
+    side test already) and their donors from `enemies::CloneDonors` (fixed in fix/horde-sides:
+    before it, "the hero's team" donors were Mongols, so a clone could share the enemies'
+    team). Only its log label still read the byte; it now names the side. The "no clone" line
+    counts the donors of Jin's side.
+  UNVERIFIED in game: a fortress counter-attack, a Chi-Homura drain on an enemy, a clone
+  turning on its enemy.
 
 ## UNTESTED IN GAME (everything; the headset decides)
 

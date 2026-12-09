@@ -184,6 +184,31 @@ inline Side SideOf(int gameSide, int learnedHostile) {
     return gameSide == hostile ? Side::Enemy : Side::Ally;
 }
 
+// What the old team-byte test said (equal to +0x3496774 read as "an ally"): for the logs only,
+// to show what the side test changed. That "ally" is the enemies' side.
+inline bool ByteSaidAlly(uint8_t teamByte, uint8_t heroByte) {
+    return teamByte != 0xFF && heroByte != 0xFF && teamByte == heroByte;
+}
+
+// A group's people by side (SideOf), and by the old byte, for the users of the sides
+// (fix/sides-everywhere: the fortress's garrisons, Ghost Host's donors, Chi-Homura's drain).
+struct SideCount {
+    int allies = 0, enemies = 0, unknown = 0;
+    int byteAllies = 0;  // what the old byte test called allies
+    void Add(Side s, bool byteAlly) {
+        (s == Side::Ally ? allies : s == Side::Enemy ? enemies : unknown) += 1;
+        byteAllies += byteAlly ? 1 : 0;
+    }
+    // A group with an enemy in it is a hostile one (a camp's garrison).
+    bool Hostile() const { return enemies > 0; }
+};
+
+// Whether Jin's own hits on this person are on an enemy (Chi-Homura drains only those): by the
+// game's side test, never the team byte (Jin's and the enemies' bytes are the same).
+inline bool IsEnemy(int gameSide, int learnedHostile) {
+    return SideOf(gameSide, learnedHostile) == Side::Enemy;
+}
+
 // A fight is a big battle once at least <min allies> allies fought near Jin in it with an
 // enemy near too (a town's samurai with no enemy are no battle), and it stays one while the
 // allies fall (the count starts again after kFightGapMs with no enemy near). The open world's

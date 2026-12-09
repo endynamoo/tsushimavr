@@ -17,9 +17,11 @@
 
 #include "common/Log.h"
 #include "game/Fortress.h"
+#include "game/IntroHorde.h"
 #include "game/MoreEnemies.h"
 #include "game/Occupation.h"
 #include "game/OccupationGame.h"
+#include "game/RealHit.h"
 
 namespace tsv::fortress {
 namespace {
@@ -44,8 +46,10 @@ constexpr int kMostRosters = 64;
 constexpr uintptr_t kRosterVtable = 0x126E580;
 constexpr uintptr_t kMembers = 0x220, kMemberCount = 0x228, kUndefeated = 0x238;
 constexpr int kMostMembers = 64;
-// A member's person (+0x70 once spawned); a person's team (+0xB8, its byte +4) against the
-// hero's team byte, its place (+0x180, cm) and life state (+0x3DFC: 0 alive).
+// A member's person (+0x70 once spawned); its side by the game's side test (horde::SideOf; the
+// team byte +0xB8 byte +4 against +0x3496774 is logged only: before fix/sides-everywhere a roster
+// was hostile when a member's byte DIFFERED from it, which is Jin's side, so the Mongols'
+// garrisons were never hostile), its place (+0x180, cm) and life state (+0x3DFC: 0 alive).
 constexpr uintptr_t kMemberPerson = 0x70;
 constexpr uintptr_t kHeroTeam = 0x3496774;
 constexpr uintptr_t kTeam = 0xB8, kTeamId = 0x4, kPersonPlace = 0x180, kLife = 0x3DFC;
@@ -174,7 +178,8 @@ struct RosterSeen {
     uintptr_t roster = 0;
     uintptr_t encounter = 0;
     int alarm = -1;
-    bool hostile = false;  // a member's person is not on the hero's team
+    bool hostile = false;  // a member's person is an enemy (horde::SideOf)
+    horde::SideCount sides;
     bool placed = false;
     float at[3] = {};
     int total = 0, undefeated = 0;
@@ -185,6 +190,7 @@ struct Reading {
     std::vector<RosterSeen> rosters;  // every live roster of every encounter, this reading
     std::map<uint64_t, std::vector<size_t>> garrison;  // fort key -> its hostile rosters
     int encounters = 0, encountersOdd = 0;
+    horde::SideCount sides;  // of every member read, this reading
     bool encountersRead = false;
     float jin[3] = {};
 };
@@ -229,7 +235,8 @@ void ReadRoster(uintptr_t roster, uint8_t heroTeam, RosterSeen* r) {
         if (!HeapLike(who)) continue;
         const uintptr_t team = Get<uintptr_t>(who + kTeam, 0);
         const uint8_t id = HeapLike(team) ? Get<uint8_t>(team + kTeamId, 0xFF) : 0xFF;
-        if (id != 0xFF && id != heroTeam) r->hostile = true;
+        r->sides.Add(horde::SideOf(realhit::SideOfPerson(who), realhit::HostileSide()),
+                     horde::ByteSaidAlly(id, heroTeam));
         float at[3] = {};
         if (Copy(who + kPersonPlace, at, sizeof(at)) && at[0] > -1.0e8f && at[0] < 1.0e8f &&
             at[1] > -1.0e8f && at[1] < 1.0e8f && (!r->placed || Get<int32_t>(who + kLife, -1) == 0)) {
@@ -237,6 +244,7 @@ void ReadRoster(uintptr_t roster, uint8_t heroTeam, RosterSeen* r) {
             r->placed = true;
         }
     }
+    r->hostile = r->sides.Hostile();
 }
 
 void ReadEncounters(Reading* rd) {
@@ -259,6 +267,10 @@ void ReadEncounters(Reading* rd) {
                 r.encounter = enc;
                 r.alarm = alarm;
                 ReadRoster(roster, heroTeam, &r);
+                rd->sides.allies += r.sides.allies;
+                rd->sides.enemies += r.sides.enemies;
+                rd->sides.unknown += r.sides.unknown;
+                rd->sides.byteAllies += r.sides.byteAllies;
                 rd->rosters.push_back(r);
             }
         }
@@ -451,12 +463,14 @@ void RunChecks(uint64_t now) {
 }
 
 void List(const Settings& s, const Reading& rd, const char* why) {
-    char b[256];
+    char b[400];
     std::snprintf(b, sizeof(b),
                   "fortress: %s: Jin at (%.0f, %.0f, %.0f); %zu fortress(es) in range; %d encounters "
-                  "read (%d odd), %zu live rosters",
+                  "read (%d odd), %zu live rosters; their people by the game's side test: %d "
+                  "enemies, %d allies, %d neither (the old team byte called %d allies)",
                   why, rd.jin[0], rd.jin[1], rd.jin[2], rd.forts.size(), rd.encounters,
-                  rd.encountersOdd, rd.rosters.size());
+                  rd.encountersOdd, rd.rosters.size(), rd.sides.enemies, rd.sides.allies,
+                  rd.sides.unknown, rd.sides.byteAllies);
     Say(b);
     for (const View& v : rd.forts) {
         const auto it = g_tracker.forts.find(v.key);
