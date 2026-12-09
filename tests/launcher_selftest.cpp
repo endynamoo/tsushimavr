@@ -259,8 +259,19 @@ void TestFiles() {
     Check("calibrated: a new file gets the tested number", SaveText(boom, boomOn, false, "") == "300\n");
     Check("calibrated: an empty one too", SaveText(boom, boomOn, true, " \r\n") == "300\n");
     Check("calibrated: measured numbers are kept", SaveText(boom, boomOn, true, "287\n") == "287\n");
-    Check("calibrated: others are written as before",
-          SaveText(attackers, Default(attackers), true, "1 1\n") == attackers.content);
+    Check("an On file already there keeps the player's own text",
+          SaveText(attackers, Default(attackers), true, "1 1\n") == "1 1\n");
+    Check("an empty On file stays empty", SaveText(attackers, Default(attackers), true, "") == "");
+    Check("a missing On file gets the tested text",
+          SaveText(attackers, Default(attackers), false, "") == attackers.content);
+    {
+        const Setting* more = Find(L"more_enemies.txt");
+        Check("more_enemies.txt: the launcher writes no numbers (the mod owns them)",
+              more && more->kind == Kind::On && !more->content);
+        Check("more_enemies.txt: the owner's triple survives a save",
+              more && SaveText(*more, Default(*more), true, "48 24 12 size 3 garrison 3\n") ==
+                          "48 24 12 size 3 garrison 3\n");
+    }
     Check("calibrated: numbers as before", SaveText(pull, Default(pull), true, "500\n") == FileText(pull, Default(pull)));
     const Setting& reach = *Find(L"reach.txt");
     Check("calibrated: no reach file by default", !FileWanted(reach, Default(reach)));

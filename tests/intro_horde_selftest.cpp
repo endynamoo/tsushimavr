@@ -461,6 +461,14 @@ int main() {
         Check("rosters: room again after a remove", list.Add(0x9002, 6000) == 0);
         Check("rosters: zero is never added", list.Add(0, 7000) == 0 &&
                                                   list.count() == h::RosterList::kSize);
+        // A roster with people near Jin (Touch) stays over newer ones not used since.
+        int at1002 = -1;
+        for (int i = 0; i < list.count(); ++i) {
+            if (list.at(i) == 0x1002) at1002 = i;
+        }
+        list.Touch(at1002, 8000);
+        Check("rosters: a touched roster is kept", list.Add(0x9003, 8001) == 0x1003);
+        Check("rosters: its start time is kept", list.seen(at1002) == 102);
     }
 
     // The game's numbers the mod relies on (RE-NOTES "Story rosters").
