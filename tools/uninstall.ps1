@@ -134,7 +134,7 @@ $names = @(
     'hit_log.txt', 'hit_tag.txt', 'horse_call.txt', 'horse_gaze_steer.txt', 'melee_tags.txt',
     'pair_react.txt', 'parry_swing.txt', 'parry_timing.txt', 'pole_parry.txt', 'dodge_counter.txt', 'tanto_impale.txt', 'plan_probe.txt',
     'react_browse.txt', 'react_solo.txt', 'record_states.txt', 'ride_camera.txt', 'camera_legacy.txt', 'eye_anchor.txt', 'eye_sphere_hide.txt', 'sneak.txt', 'lean_body.txt', 'collar.txt', 'body_cull.txt',
-    'ride_steer.txt', 'draw_trace.txt', 'native_stereo.txt', 'game_depth.txt', 'standoff_probe.txt', 'reins.txt', 'no_rein_mount.txt', 'rein_mount.txt', 'auto_mount.txt', 'gadget_probe.txt', 'fake_guard.txt', 'fake_events.txt', 'pair_trace.txt', 'enemy_dodge.txt', 'guard_window_block.txt', 'wave_trace.txt', 'dxbc_shaders.txt', 'anchor_bubble.txt', 'enemy_defend.txt', 'enemy_block_anim.txt', 'kage_kill_anim.txt',
+    'ride_steer.txt', 'draw_trace.txt', 'native_stereo.txt', 'game_depth.txt', 'standoff_probe.txt', 'reins.txt', 'no_rein_mount.txt', 'rein_mount.txt', 'auto_mount.txt', 'arm_sprint.txt', 'gadget_probe.txt', 'fake_guard.txt', 'fake_events.txt', 'pair_trace.txt', 'enemy_dodge.txt', 'guard_window_block.txt', 'wave_trace.txt', 'dxbc_shaders.txt', 'anchor_bubble.txt', 'enemy_defend.txt', 'enemy_block_anim.txt', 'kage_kill_anim.txt',
     'blade_layers.txt',
     # diagnostics of the launcher's Debug tab (docs/DEBUG-TOOLS.md), and what they record
     'combat_trace.txt', 'miss_mark.txt', 'sync_marks.txt', 'enemy_census.txt', 'jin_states.txt', 'combat_fx_probe.txt',

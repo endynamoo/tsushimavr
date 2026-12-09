@@ -36,6 +36,7 @@ std::atomic<bool> g_installed{false};
 // His walk/run skill's run and sprint speeds (cm/s; 0: not read), for Mushin's speed
 // (MushinSpeed.h), read twice a second in the focus.
 std::atomic<float> g_runSpeed{0.0f};
+std::atomic<bool> g_gaitWanted{false};  // the arm-swing sprint reads the speeds outside the focus
 std::atomic<float> g_sprintSpeed{0.0f};
 
 SafetyHookInline g_thinkHook;
@@ -242,6 +243,8 @@ void SetWanted(bool native) { g_wanted.store(native, std::memory_order_relaxed);
 
 bool Native() { return g_on.load(std::memory_order_relaxed); }
 
+void WantGait(bool want) { g_gaitWanted.store(want, std::memory_order_relaxed); }
+
 bool GaitSpeeds(float* run, float* sprint) {
     *run = g_runSpeed.load(std::memory_order_relaxed);
     *sprint = g_sprintSpeed.load(std::memory_order_relaxed);
@@ -263,7 +266,7 @@ void Frame(bool focus, float real) {
     {
         static uint64_t gaitAt = 0;
         const uint64_t at = GetTickCount64();
-        if (!focus || !jin) {
+        if (!(focus || g_gaitWanted.load(std::memory_order_relaxed)) || !jin) {
             gaitAt = 0;
         } else if (gaitAt == 0 || at - gaitAt >= 500) {
             gaitAt = at;

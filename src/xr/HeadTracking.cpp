@@ -55,6 +55,8 @@
 #include "game/MeleePhysics.h"
 #include "game/ProxyInput.h"
 #include "game/ProxyRenderer.h"
+#include "game/MushinGame.h"
+#include "game/MushinLocoGame.h"
 #include "game/RoomMove.h"
 #include "game/Sneak.h"
 #include "game/SneakNotice.h"
@@ -69,6 +71,7 @@
 #include "game/ReinMount.h"
 #include "game/AutoInteract.h"
 #include "game/AutoMount.h"
+#include "game/ArmSprint.h"
 #include "game/Reins.h"
 #include "game/StandoffProbe.h"
 #include "game/TitleBackgroundGame.h"
@@ -2134,6 +2137,159 @@ void ReadAutoInteract(ai::Config* config, autotraverse::Config* words) {
     }
     *config = next;
     *words = traverse;
+}
+
+// The arm-swing sprint (arm_sprint.txt, game/ArmSprint.h, docs/ARM-SWING-SPRINT.md): running arms
+// (both hands pumping in opposite phase) move Jin, faster the harder they pump: the stick's walk
+// and run, the game's sprint (its L3 click, through the same pad as the player's: ViGEm or the
+// direct pad), and past it up to `max` x the sprint (RoomMove.cpp's move hook makes the step
+// longer). The player's own stick keeps its way and is only ever raised. `probe`: the detector
+// runs and logs, nothing reaches the pad or Jin. Read every 2 s; after the auto interactions.
+void ReadArmSprint(armsprint::Config* config) {
+    static uint64_t read = 0;
+    static bool logged = false;
+    const uint64_t now = GetTickCount64();
+    if (read != 0 && now - read < 2000) return;
+    read = now;
+    bool exists = false;
+    const std::string text = ReadSwitchText(L"arm_sprint.txt", &exists);
+    const armsprint::Config next = armsprint::Parse(exists, text);
+    if (!logged || next != *config) {
+        char words[200];
+        armsprint::Describe(next, words, sizeof(words));
+        Log("armsprint: %s (arm_sprint.txt %s)", words, exists ? "read" : "none: the default");
+        logged = true;
+    }
+    *config = next;
+}
+
+void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool blocked) {
+    static armsprint::Config config;
+    static armsprint::Detector detector;
+    static armsprint::Clicker clicker;
+    static bool wasSprint = false;
+    static bool wasActive = false;
+    static LARGE_INTEGER last{};
+    static uint64_t lastLog = 0;
+    static uint32_t gates[armsprint::kGateCount] = {};
+    static uint32_t frames = 0, pushed = 0, clicked = 0;
+    static float mostEffort = 0.0f, mostStretch = 1.0f;
+    ReadArmSprint(&config);
+    mushinloco::WantGait(config.Runs());  // the game's run and sprint speeds, read twice a second
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = last.QuadPart == 0
+                         ? 0.0f
+                         : static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                              static_cast<double>(frequency.QuadPart));
+    last = time;
+    const uint64_t now = GetTickCount64();
+    armsprint::Frame f;
+    f.dt = dt;
+    for (int side = 0; side < 2; ++side) {
+        f.tracked[side] = g_handPoseValid[side].load(std::memory_order_relaxed) &&
+                          now - g_handPoseTick[side].load(std::memory_order_relaxed) <= 100;
+        for (int i = 0; i < 3; ++i) {
+            f.hand[side][i] = g_handRaw[side][i].load(std::memory_order_relaxed);
+        }
+    }
+    f.headTracked = g_headPoseValid.load(std::memory_order_relaxed);
+    for (int i = 0; i < 3; ++i) f.head[i] = g_headPosition[i].load(std::memory_order_relaxed);
+    {
+        const float x = g_headOrientation[0].load(std::memory_order_relaxed);
+        const float y = g_headOrientation[1].load(std::memory_order_relaxed);
+        const float z = g_headOrientation[2].load(std::memory_order_relaxed);
+        const float w = g_headOrientation[3].load(std::memory_order_relaxed);
+        // The view's -Z on the floor (X, Z).
+        f.forward[0] = -2.0f * (x * z + w * y);
+        f.forward[1] = -(1.0f - 2.0f * (x * x + y * y));
+    }
+    const uint64_t rideTick = g_rideTick.load(std::memory_order_acquire);
+    f.riding = rideTick != 0 && now - rideTick <= 200;
+    f.onFoot = roommove::OnFoot();
+    f.mushin = mushin::Active();
+    f.blocked = blocked;
+    f.fists = g_fistStance.load(std::memory_order_relaxed);
+    f.bow = BowGripHeld();
+    f.bladeInHand = BladeInHand(sword);
+    f.fight = roommove::InFight();
+    const armsprint::Reading r = detector.Update(f, config);
+    const float effort = r.active ? r.effort : detector.tail();
+    const armsprint::Speed speed = armsprint::Map(effort, r.active, wasSprint, config.max);
+    wasSprint = speed.sprint;
+    float run = 0.0f, sprint = 0.0f;
+    mushinloco::GaitSpeeds(&run, &sprint);
+    const float jinSpeed = roommove::JinSpeed();
+    const bool acts = config.Acts();
+    bool moved = false, click = false;
+    if (acts) {
+        float x = pad->leftStickX, y = pad->leftStickY;
+        moved = armsprint::Merge(&x, &y, speed.stick, config.direction, r.swingWay);
+        if (moved) {
+            pad->leftStickX = x;
+            pad->leftStickY = y;
+            roommove::SetStick(std::sqrt(x * x + y * y));  // the combat pace sees the arms' push
+        }
+        click = clicker.Update(speed.sprint && moved, dt, jinSpeed, run, sprint);
+        if (click) pad->leftThumb = true;  // the game's sprint (after the player's L3 was read)
+        roommove::SetArmSprint(speed.sprint && moved ? speed.stretch : 1.0f);
+    } else {
+        clicker.Update(false, dt, jinSpeed, run, sprint);
+        roommove::SetArmSprint(1.0f);
+    }
+    // A light buzz in both hands as the sprint starts.
+    static bool buzzed = false;
+    const bool sprinting = acts && speed.sprint && moved;
+    if (sprinting && !buzzed) {
+        PulseHand(0, 0.25f, 30000000);
+        PulseHand(1, 0.25f, 30000000);
+    }
+    buzzed = sprinting;
+    // The log: each start and end, and once a second while the arms move or the probe runs.
+    if (config.Runs()) {
+        ++frames;
+        ++gates[static_cast<int>(r.gate)];
+        pushed += moved ? 1 : 0;
+        clicked += click ? 1 : 0;
+        mostEffort = std::fmax(mostEffort, r.effort);
+        mostStretch = std::fmax(mostStretch, speed.sprint ? speed.stretch : 1.0f);
+    }
+    if (config.Runs() && r.active != wasActive) {
+        Log("armsprint: %s%s (energy %.2f m/s, opposite phase %.2f, balance %.2f, cadence %.2f "
+            "Hz, effort %.2f; stick (%.2f,%.2f), run %.0f / sprint %.0f cm/s, Jin %.0f cm/s)",
+            r.active ? "the arms run: START" : "END: ", r.active ? "" : armsprint::GateName(r.gate),
+            r.energy, r.anti, r.balance, r.cadence, r.effort, pad->leftStickX, pad->leftStickY,
+            run, sprint, jinSpeed);
+    }
+    wasActive = r.active;
+    const bool busy = r.active || r.energy > armsprint::kStopEnergy || effort > 0.0f;
+    if (config.Runs() && (busy || config.probe) && now - lastLog >= 1000) {
+        lastLog = now;
+        char spread[400];
+        int at = 0;
+        for (int i = 0; i < armsprint::kGateCount && at < static_cast<int>(sizeof(spread)) - 40;
+             ++i) {
+            if (gates[i] == 0) continue;
+            at += std::snprintf(spread + at, sizeof(spread) - static_cast<size_t>(at), "%s%s %u",
+                                at ? ", " : "", armsprint::GateName(static_cast<armsprint::Gate>(i)),
+                                gates[i]);
+        }
+        if (at == 0) spread[0] = '\0';
+        Log("armsprint%s: %s; energy %.2f m/s (x%.2f), opposite phase %.2f, balance %.2f, cadence "
+            "%.2f Hz, way %.0f deg; effort %.2f (most %.2f) -> stick %.2f%s, sprint %s, x%.2f "
+            "(most x%.2f); %u of %u frames pushed the stick, %u with L3 (clicks %d); run %.0f / "
+            "sprint %.0f cm/s%s, Jin %.0f cm/s; frames: %s",
+            config.probe ? " PROBE (nothing sent)" : "", armsprint::GateName(r.gate), r.energy,
+            config.sensitivity, r.anti, r.balance, r.cadence, r.swingWay * 57.2957795f, r.effort,
+            mostEffort, speed.stick, moved ? " (sent)" : "", speed.sprint ? "asked" : "no",
+            speed.stretch, mostStretch, pushed, frames, clicked, clicker.clicks(), run, sprint,
+            run > 0.0f ? "" : " (not read: no step past the sprint)", jinSpeed, spread);
+        for (uint32_t& g : gates) g = 0;
+        frames = pushed = clicked = 0;
+        mostEffort = 0.0f;
+        mostStretch = 1.0f;
+    }
 }
 
 void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool blocked) {
@@ -4492,6 +4648,11 @@ void PollActions(XrTime time) {
     // walking or jumping into them.
     PlayAutoInteract(&pad, sword, menu.blockHands || menu.blockPad || !gameplay);
     sources.Note("the auto interactions", pad);
+    // arm_sprint.txt (ArmSprint.h): running arms walk, run and sprint Jin; never in a menu, a
+    // tutorial's freeze or with the left stick as the D-pad.
+    PlayArmSprint(&pad, sword,
+                  menu.blockHands || menu.blockPad || !gameplay || frozen.frozen ||
+                      shift.blockMove);
     // Last: with a blade in his hand nothing above brings the bow out with LT either.
     const bool ltKeptLate = KeepLeftTrigger(sword, &pad);
     KeepPinchTrigger(sword, &pad);
