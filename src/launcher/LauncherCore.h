@@ -318,6 +318,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"kage_kill_anim.txt",  // Kage-Kubi's cut plays his own Kill reaction, off without it
         L"no_driver_stack_fix.txt",
         L"no_fast_exit.txt",  // the process ends at ExitProcess, on without it (ExitGuard.h)
+        L"xr_game_queue.txt",  // the headset draws on the game's queue, its own without it
         L"no_steady_render.txt",  // steady render off, over steady_render.txt (SteadyRender.h)
         L"keep_tutorial_freeze.txt",  // the tutorials' time stops kept (CutsceneSkipGame.cpp)
         L"first_person.txt", L"first_person_cameras.txt", L"focus_game.txt", L"guard_break.txt",

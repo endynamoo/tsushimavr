@@ -431,6 +431,18 @@ set_target_properties(hud_tint_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the headset's frame pick and the XR thread's timing (src/render/PairPick.h,
+# src/xr/LoopTiming.h, header only). Run:
+#   build\bin\xr_timing_selftest.exe
+add_executable(xr_timing_selftest tests/xr_timing_selftest.cpp)
+target_include_directories(xr_timing_selftest PRIVATE src)
+target_compile_options(xr_timing_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(xr_timing_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for POV cutscenes (src/game/CutscenePov.h, header only). Run:
 #   build\bin\cutscene_pov_selftest.exe
 add_executable(cutscene_pov_selftest tests/cutscene_pov_selftest.cpp)

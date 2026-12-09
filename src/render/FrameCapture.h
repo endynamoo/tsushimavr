@@ -6,6 +6,7 @@
 #include "game/WeaponFinder.h"
 #include "render/GadgetMeshData.h"
 #include "render/GlowMath.h"
+#include "render/PairPick.h"
 #include "render/SparkMath.h"
 #include "xr/FloatingUi.h"
 
@@ -99,8 +100,13 @@ void AllowWindowPainters();
 // slots must be complete. Repeats the held images when nothing newer is ready. The heap
 // has 3 * kSlots descriptors: the images, then the UI target from before the UI pass, then
 // the UI target from after it.
+// What one Acquire found (for the XR thread's starve log, xr/LoopTiming.h).
+struct AcquireInfo {
+    pairpick::Why why = pairpick::Why::Nothing;
+    uint32_t lockWaitUs = 0;  // waiting for the game thread's hold on the slots
+};
 bool Acquire(ID3D12Device* device, ID3D12DescriptorHeap* heap, uint32_t descriptorSize,
-             Frame out[2]);
+             Frame out[2], AcquireInfo* info = nullptr);
 
 // The image in a slot Acquire returned (held until its next call), or null: shader-readable,
 // for the gadget meshes' light (gadgetmesh::Draw).
@@ -115,6 +121,12 @@ struct Stats {
     uint64_t skipped = 0;
     uint64_t shown = 0;     // Acquire calls that returned a new image
     uint64_t repeated = 0;  // Acquire calls that returned the held image again
+    uint64_t shownImages = 0;  // distinct images shown (a new pair is 2, a mono image 1)
+    // Why a call returned no new image (pairpick::Why), and calls that found none at all.
+    uint64_t noNewImage = 0;
+    uint64_t waitPartner = 0;
+    uint64_t copyLate = 0;
+    uint64_t nothing = 0;
 };
 Stats GetStats();
 
