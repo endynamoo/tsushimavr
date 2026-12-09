@@ -179,6 +179,7 @@
 #include "game/MushinStormGame.h"
 #include "game/SunshineGame.h"
 #include "game/LegendsWorldGame.h"
+#include "game/FightBlurGame.h"
 #include "game/RoomMove.h"
 #include "game/Sneak.h"
 #include "game/SneakNotice.h"
@@ -19522,6 +19523,9 @@ void OnSetPose(SafetyHookContext& ctx) {
     // legends_world.txt's red (dev): in play or not, and the nearest occupied camp, once a second.
     legendsworld::NoteImage(kind == CameraKind::Player,
                             kind == CameraKind::Scripted && site == kMenuReturn);
+    // The game's fight-start blur (FightBlur.h): in play or not.
+    fightblur::NoteImage(kind == CameraKind::Player,
+                         kind == CameraKind::Scripted && site == kMenuReturn);
     // challenge.txt: a challenge's alert (the encounters' alarm), on the game's thread.
     challenge::GameThreadStep();
     // systemic_dump.txt (dev, Big Crunch 0.2): the read-only dumps, on the game's thread.
@@ -20412,6 +20416,9 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
         return;
     }
     const bool cutscene = g_povRunActive.load(std::memory_order_relaxed);
+    // The game's fight-start blur (FightBlur.h): first, while the set is the game's own; the watch
+    // reads it, then RADIAL_BLUR_STRENGTH and _MAX are held at 0 in VR play.
+    fightblur::OnBlend(owner, set, cutscene, xr::Active());
     SteadyDiagnose(owner, set, cutscene);
     // Foliage (FoliageLayers.h): the bushes layer multiplies LOD_ADJUST (every mesh's LOD; the
     // grass hooks take it back out), and the far layer moves the terrain's grass sheen fade with
@@ -23382,6 +23389,22 @@ void ControlThread() {
                 }
             }
             legendsworld::SetSettings(exists, text);
+        }
+        // combat_fx.txt, no_combat_fx.txt: the game's fight-start blur held at 0 in VR play
+        // unless "keep_blur" (FightBlur.h); the pulse itself is the XR thread's (CombatFx.h).
+        {
+            std::ifstream file(g_dir + L"combat_fx.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            const bool noFx = GetFileAttributesW((g_dir + L"no_combat_fx.txt").c_str()) !=
+                              INVALID_FILE_ATTRIBUTES;
+            fightblur::SetSettings(combatfx::Parse(exists, text, noFx));
         }
         // mushin_wind.txt: the focus's gust of the game's wind and the breath (MushinWind.h);
         // on without it, "off" or its words on any line.

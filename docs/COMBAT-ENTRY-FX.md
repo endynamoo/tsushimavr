@@ -6,7 +6,7 @@ out the smeariness and we just made it really fast, like maybe 200 milliseconds,
 milliseconds."
 
 The plan (the research, `captures/COMBAT-ENTRY-FX-RESEARCH-2026-12-07.md`): turn off only the
-game's radial blur in play, and give the "oh no" back with the mod's own short edge pulse,
+game's radial blur in play (built: below), and give the "oh no" back with the mod's own short edge pulse,
 through the comfort vignette's pass. The game's lens switches (`ScreenEffects`,
 `MotionBlurScale`, `Vignette`, `DOFQuality`) are all 0 for VR already and the smear still
 plays, so none of them is it.
@@ -29,7 +29,7 @@ degrees). This one gives about 0.8 of it at 50 degrees.
 |---|---|
 | no file | on: 300 ms, strength 0.55, tint 0.35 0.02 0.02, rearm 10 s, ring 30 to 55 degrees |
 | `no_combat_fx.txt` | no pulse, and the game's own effect as it is (the setting, Movement tab) |
-| `combat_fx.txt` | development; one word a line or on one line: `ms 300` (150 to 1000), `strength 0.55` (0 to 1), `tint 0.35 0.02 0.02` (0 to 1 each), `rearm 10` (2 to 120 s), `inner 30` and `outer 55` (degrees, 10 to 85), `off` |
+| `combat_fx.txt` | development; one word a line or on one line: `ms 300` (150 to 1000), `strength 0.55` (0 to 1), `tint 0.35 0.02 0.02` (0 to 1 each), `rearm 10` (2 to 120 s), `inner 30` and `outer 55` (degrees, 10 to 85), `off`, `keep_blur` (the game's blur back), `blur_watch 3` (below) |
 
 **The trigger** is the game's fight flag on Jin (`roommove::GameFight`, Jin `+0x5AC & 0x20`).
 
@@ -50,19 +50,67 @@ The log: `combat fx: a fight's start gives a 300 ms pulse ...` (at the start and
 the edge pulse, 300 ms`, and `combat fx: the fight flag rose, no pulse: <why>` (at most every
 5 s).
 
-## The game's radial blur: still on
+## The game's radial blur: held at 0 in VR play
 
-Turning off only the game's radial blur in play (the research's phase 2) waits for the probe
-bout: the exe gives no place to write (above), and writing a float found live without the
-owner's bout to confirm it is not safe. Until then the game's own smear still plays, with the
-pulse over it; `no_combat_fx.txt` takes the pulse away.
+`src/game/FightBlur.h` (pure, `tests/fight_blur_selftest.cpp`), `src/game/FightBlurGame.cpp`,
+called first in `CameraProbe.cpp OnSteadyBlend`.
+
+**Where it lives [static, 2026-12-09].** The exe has one screen radial blur: the environment
+parameters 160 to 164 (`RADIAL_BLUR_CENTER`, `_MIN_RADIUS`, `_ELLIPSE_XY_RATIO`, **163
+`RADIAL_BLUR_STRENGTH`** "Strength of the radial blur effect.", **164 `RADIAL_BLUR_MAX`**). No other
+radial, zoom or combat blur is among the exe's strings, and the lens switches are 0 for VR already.
+The 353 parameters are not read by name from a static table: `+0x61B5A0` blends them every frame
+from a sorted list of weighted layers (each 353 entries of 0x20 bytes, the weight at layer
+`+0x2C34`) and copies the result to the owner's `+0x110`; that copy is the hook steady render, the
+foliage, Mushin's storm and the Legends red already write after (docs/LEGENDS-WORLD.md). A timed
+"fight start" look is then a layer blended in and out, and whatever pushes it, holding 163 and 164
+at 0 after the blend removes it from what the post pass reads. Who pushes the layer was not found
+(nothing in the exe passes 163 to a getter of the set; the fight barks such as `CombatStart` are
+AI speech).
+
+**The hold.** Each blend, every set (owner) seen: RADIAL_BLUR_STRENGTH and RADIAL_BLUR_MAX are
+written 0 when the pulse is on (no `no_combat_fx.txt`, no `off`, strength above 0), there is no
+`keep_blur` in `combat_fx.txt`, the headset is on, no cutscene (the game's own camera keeps its
+look) and Jin's view is in play (an image of play within 0.5 s: not a menu or a load). Only an
+entry of its own number and type Float is written; the names 163 and 164 are checked against the
+exe's table first (another exe: nothing written). The next blend writes the game's values afresh,
+so there is nothing to restore. The mod's edge pulse stays as it is.
+
+| `combat_fx.txt` word | What |
+|---|---|
+| `keep_blur` | the game's radial blur as it is (the pulse stays) |
+| `blur_watch <n>` | fight starts watched, 0 to 10 (3) |
+
+**The watch: automatic, read only.** The game's own set (before any write of the mod) is noted
+every 250 ms in play. When the fight flag rises in play, the note from about 1.5 s before is the
+base, and the notes after it and every blend to 3 s after the rise are compared with it. It logs
+every parameter that moved: base, peak and when, first and last move, and "back: rose and fell",
+the rise-and-fall ones first, then RADIAL_BLUR_STRENGTH's course at 100 ms steps. Up to 3 fight
+starts a session (a bow's flag counts as one: a control); it stops after the first where the radial
+blur moved. Two sets at most are watched (the first two owners).
+
+    fight blur: watch 1 (set 0x...): a fight's start, the game's own values from 1500 ms before to
+    3000 ms after (190 samples): 4 parameters moved; RADIAL_BLUR MOVED (held at 0 in the headset)
+    fight blur: watch 1: RADIAL_BLUR_STRENGTH 0 -> 0.42 (at +120 ms; moved -80 to +640 ms; end 0,
+    back: rose and fell)
+    fight blur: watch 1: RADIAL_BLUR_STRENGTH by ms from the rise: -1500:0 ... +100:0.31 ...
+
+And, on the first set, each run of the game's blur (strength above 0):
+`fight blur: the game's radial blur starts (strength .., max ..): held at 0`, then
+`... ends after N ms (peak strength .., max ..; held at 0 all along)`.
+
+**What is left to confirm (the first fight in VR).** The log shows whether RADIAL_BLUR moved with
+the fight. If it did and the owner sees no smear: done. If it did not move, the smear is a pass of
+its own, and the watch's other moved parameters (or the probe below) point at it; `keep_blur` is
+then moot. If it moved and the smear is still seen, the post pass reads another set (the watch
+names the set's owner) or a copy made before the hook.
 
 ## The probe: `combat_fx_probe.txt`
 
 Development, read only, off with no file and in safe mode (`src/game/CombatFxProbe.h`,
 `CombatFxProbeGame.cpp`; on the launcher's Debug tab).
 
-**Where the radial blur lives is not known from the exe.** The visual settings' field names are
+**The fallback, if the watch above shows RADIAL_BLUR not moving** (written before the blended set was known as a place to write). The visual settings' field names are
 at `+0x181E2D0` (353 of them; 160 to 178 are the "Radial" group, 163 `RADIAL_BLUR_STRENGTH`),
 their descriptions at `+0x181EE00`, and their CamelCase names in the engine's name table
 (`+0x17BCBC0`, 6418 to 6436). Nothing in the exe maps a field to a place in memory: no code reads

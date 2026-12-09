@@ -3256,13 +3256,15 @@ void ReadComfort() {
         fx.strength != g_combatFx.strength || fx.rearm != g_combatFx.rearm ||
         fx.tint[0] != g_combatFx.tint[0] || fx.tint[1] != g_combatFx.tint[1] ||
         fx.tint[2] != g_combatFx.tint[2] || fx.inner != g_combatFx.inner ||
-        fx.outer != g_combatFx.outer || fx.unknown != g_combatFx.unknown) {
+        fx.outer != g_combatFx.outer || fx.keepBlur != g_combatFx.keepBlur ||
+        fx.unknown != g_combatFx.unknown) {
         if (fx.on) {
             Log("combat fx: a fight's start gives a %.0f ms pulse at the view's edges (strength "
                 "%.2f, tint %.2f %.2f %.2f, clear inside %.0f degrees, full from %.0f), once a "
                 "fight: again after %.0f s without the fight flag; no haptics. The game's own "
-                "effect is left as it is (its place is not found yet: combat_fx_probe.txt)%s",
+                "radial blur %s%s",
                 fx.ms, fx.strength, fx.tint[0], fx.tint[1], fx.tint[2], fx.inner, fx.outer, fx.rearm,
+                fx.keepBlur ? "as it is (keep_blur)" : "held at 0 in play (\"fight blur\" lines)",
                 fx.unknown ? "; combat_fx.txt has words not understood" : "");
         } else {
             Log("combat fx: off (%s): no pulse, the game's own effect as it is",
