@@ -168,6 +168,7 @@
 #include "game/MushinLayers.h"
 #include "game/MushinStormGame.h"
 #include "game/SunshineGame.h"
+#include "game/LegendsWorldGame.h"
 #include "game/RoomMove.h"
 #include "game/Sneak.h"
 #include "game/SneakNotice.h"
@@ -19675,6 +19676,9 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
     mushin::ApplyWind(set);
     // Mushin's storm (mushin.txt's storm and bolts words, MushinStorm.h): the sky, the flashes.
     mushin::ApplyStorm(set);
+    // legends_world.txt's probe (LegendsWorldGame.h): the look's parameters logged, read only,
+    // after the storm's writes (steady render's pins come later).
+    legendsworld::OnBlend(set);
     // Chi-Homura's effects (ChiHomuraGame.h): spawned, kept and stopped on the game's thread.
     chihomura::GameTick();
     // Grass touch (GrassTouchGame.h): the displacement effects on Jin's body, forearms and hands.
@@ -22655,6 +22659,20 @@ void ControlThread() {
                 }
             }
             sunshine::SetSettings(exists, text);
+        }
+        // legends_world.txt: Legends' world look (LegendsWorld.h); at present its read-only
+        // "probe" of the environment's look parameters.
+        {
+            std::ifstream file(g_dir + L"legends_world.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            legendsworld::SetSettings(exists, text);
         }
         // mushin_wind.txt: the focus's gust of the game's wind and the breath (MushinWind.h);
         // on without it, "off" or its words on any line.
