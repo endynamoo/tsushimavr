@@ -472,7 +472,7 @@ inline bool Skip(const Config& c, const Draw& d) {
 //                 with the headset, so his shadow's head nods and turns with the player's
 //                 (HeadFollow.h, CameraProbe FollowHead); only while `on`
 //   neck_limit <deg>  how far the head may turn from the game's own head (5 to 90; default 60)
-inline constexpr float kDefaultRadiusCm = 45.0f;
+inline constexpr float kDefaultRadiusCm = 52.0f;  // was 45; owner 2026-12-09: the crest showed at some angles, +15%
 inline constexpr float kDefaultNeckLimitDeg = 60.0f;
 inline constexpr float kMinNeckLimitDeg = 5.0f;
 inline constexpr float kMaxNeckLimitDeg = 90.0f;

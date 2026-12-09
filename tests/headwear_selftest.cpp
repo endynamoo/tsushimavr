@@ -481,7 +481,7 @@ void TestGame(const std::string& path) {
 
 void TestHeadView() {
     const HeadView d;
-    Check("head view: on by default, 45 cm, no probe", d.on && !d.probe && d.radiusCm == 45.0f &&
+    Check("head view: on by default, 52 cm, no probe", d.on && !d.probe && d.radiusCm == 52.0f &&
                                                          d.unknown == 0);
     Check("head view: an empty file is the default", ParseHeadView("") == HeadView{});
     Check("head view: on", ParseHeadView("on\n").on);
@@ -490,9 +490,9 @@ void TestHeadView() {
     Check("head view: probe and radius", h.on && h.probe && h.radiusCm == 60.0f && h.unknown == 0);
     Check("head view: radius 0 is any distance", ParseHeadView("radius 0").radiusCm == 0.0f);
     h = ParseHeadView("radius 5");
-    Check("head view: a radius under 10 cm is refused", h.radiusCm == 45.0f && h.unknown == 1);
+    Check("head view: a radius under 10 cm is refused", h.radiusCm == 52.0f && h.unknown == 1);
     h = ParseHeadView("radius 400 radius x");
-    Check("head view: over 300 cm, or no number, refused", h.radiusCm == 45.0f && h.unknown == 2);
+    Check("head view: over 300 cm, or no number, refused", h.radiusCm == 52.0f && h.unknown == 2);
     h = ParseHeadView("radius");
     Check("head view: radius without its number", h.unknown == 1);
     h = ParseHeadView("# off\non beard");
@@ -500,8 +500,8 @@ void TestHeadView() {
     Check("head view: a change is a change", ParseHeadView("off") != ParseHeadView("on") &&
                                                  ParseHeadView("radius 30") != HeadView{});
 
-    Check("near: within the radius", NearHead(d, 20.0f) && NearHead(d, 45.0f));
-    Check("near: past it, not", !NearHead(d, 46.0f));
+    Check("near: within the radius", NearHead(d, 20.0f) && NearHead(d, 52.0f));
+    Check("near: past it, not", !NearHead(d, 53.0f));
     Check("near: unknown distance counts as near", NearHead(d, -1.0f));
     HeadView any;
     any.radiusCm = 0.0f;
