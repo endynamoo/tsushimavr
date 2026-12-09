@@ -1,0 +1,29 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+// Overrun, the game side (overrun.txt; the rules and the words in Overrun.h). Off with no file;
+// the mod ships it on (core/ShippedDefaults.h): camps (only into the mod's own save), towns'
+// garrisons, the friendly pools capped and villagers refused at their roster's start.
+namespace tsv::overrun {
+
+// overrun.txt and overrun_state.txt in `dir` (the game folder), live; writes the game thread's
+// lines, the 10 s summary, the camps' changes (to fortress_changes.txt, which fortress.txt
+// `restore` reads) and the state. Control thread, twice a second.
+void ReadSwitch(const std::wstring& dir);
+
+// Every image of the main view (as occupation::NoteImage has them): the load watch, the camps,
+// the pools, the villager kinds learned and the garrisons, on the game's thread.
+void NoteImage(bool gameplay, bool menu);
+
+// The roster start's spawn answer hook (MoreEnemies.cpp, any thread the game starts rosters on):
+// true when a member of `kind` is to be refused (peds on, the kind learned as a villager's).
+bool RefuseStart(uint64_t kind);
+
+// The story stamp's hook (docs/STORY-STAMP.md "Friendly NPCs out"): true while overrun.txt takes
+// the friendly NPCs out (pools or peds). The stamp keeps the story's and the side tales' missions
+// unavailable then; that is not done here.
+bool FriendliesOut();
+
+}  // namespace tsv::overrun

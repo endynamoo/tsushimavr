@@ -944,6 +944,7 @@ void TestSource(const char* root) {
                                    "safe_mode.txt", "tsushimavr_progress.txt",
                                    "tsushimavr_state.txt",   // the mod's own state (game/VrMenu.h guide_seen)
                                    "fortress_changes.txt",  // fortress.txt reoccupy's record (Fortress.h)
+                                   "overrun_state.txt",     // overrun.txt's saves overrun and villager kinds (Overrun.h)
                                    "tsushimavr_shipped.txt",  // the mod's shipped switches offered (ShippedDefaults.h)
                                    "launcher_run.txt",        // the launcher's choices for one run (RunOverride.h)
                                    "tsushimavr_headset.txt"};  // the headset's eyes (HeadsetResolutionGame.cpp)

@@ -68,6 +68,7 @@
 #include "game/StoryProbeGame.h"
 #include "game/SystemicDumpGame.h"
 #include "game/FortressGame.h"
+#include "game/OverrunGame.h"
 #include "game/GearGame.h"
 #include "game/CombatFxProbeGame.h"
 #include "game/JinBuffsGame.h"
@@ -19388,6 +19389,9 @@ void OnSetPose(SafetyHookContext& ctx) {
     // counter-attack (Fortress.h), on the game's thread.
     fortress::NoteImage(kind == CameraKind::Player,
                         kind == CameraKind::Scripted && site == kMenuReturn);
+    // overrun.txt (Overrun.h): camps occupied, towns garrisoned, friendlies out, on the game's thread.
+    overrun::NoteImage(kind == CameraKind::Player,
+                       kind == CameraKind::Scripted && site == kMenuReturn);
     // legends_world.txt's red (dev): in play or not, and the nearest occupied camp, once a second.
     legendsworld::NoteImage(kind == CameraKind::Player,
                             kind == CameraKind::Scripted && site == kMenuReturn);
@@ -24575,6 +24579,8 @@ void ControlThread() {
         occupation::ReadSwitch(g_dir);
         // fortress.txt: the fortress loop's first slice (dev, Fortress.h, docs/FORTRESS.md)
         fortress::ReadSwitch(g_dir);
+        // overrun.txt: everything enemy-held, the friendlies out (Overrun.h, docs/STORY-STAMP.md)
+        overrun::ReadSwitch(g_dir);
         // gear.txt: Legends gear in single player (GearGame.h, docs/LEGENDS-GEAR.md), its save
         gear::ReadSwitch(g_dir);
         // systemic_dump.txt, jin_buffs.txt: Big Crunch 0.2's probe and Jin's buffs (dev)
