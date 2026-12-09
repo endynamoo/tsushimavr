@@ -19,6 +19,7 @@
 #include "game/CutsceneSkip.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
+#include "game/PromptStopGame.h"
 #include "game/SkipProbeGame.h"
 #include "game/SkipSeekProbe.h"
 #include "platform/PatternScan.h"
@@ -44,6 +45,8 @@ constexpr uintptr_t kClockScale = 0x10;   // the game's scale (+0x149EE00)
 constexpr uintptr_t kSlotScales = 0x84;   // float[28]
 constexpr uintptr_t kSlotCalls = 0xF8;    // a callback per slot (null for an unused slot)
 constexpr int kSlotCount = 28;
+// Slot 22: the game's list of time dilations, rebuilt every frame (PromptStop.h).
+constexpr int kListSlot = 0x16;
 // SetTimeScaleSlot's first instructions on build v1053.9.1110.1020: movsxd r10, edx; mov r8,
 // rcx; movss xmm5, [rcx + r10*4 + 0x84]. Another build that moved it is not called.
 constexpr uint8_t kSetSlotBytes[] = {0x4C, 0x63, 0xD2, 0x4C, 0x8B, 0xC1, 0xF3, 0x42,
@@ -351,13 +354,20 @@ void NoteImage(bool scripted, bool gameplay, bool menu) {
     // button ("Target the pulsing enemy and attack") are ripped out: the fight just goes on.
     // A slot other than the pause's (9) and the mod's own that holds 0 for 0.3 s while the
     // gameplay camera runs is put back to 1. keep_tutorial_freeze.txt turns it off.
-    if (gameplay && !scripted && !menu && !g_keepTutorialFreeze.load(std::memory_order_relaxed) &&
-        CheckCode()) {
+    // Bout 249: slot 22 is rebuilt by the game's clock every frame from its list of time
+    // dilations, so a write there lasts one frame (the time only flickered and the prompt hung).
+    // prompt_stop.txt (PromptStop.h) takes the script's stop off that list instead; while it
+    // answers for slot 22, the loop below leaves that slot alone.
+    const bool keepFreeze = g_keepTutorialFreeze.load(std::memory_order_relaxed);
+    const bool listSlot =
+        !keepFreeze && promptstop::OnGameThread(gameplay && !scripted && !menu, now);
+    if (gameplay && !scripted && !menu && !keepFreeze && CheckCode()) {
         static uint64_t zeroSince[kSlotCount] = {};
         static uint64_t lastLog = 0;
         float* scales = SlotScales();
         for (int s = 0; s < kSlotCount; ++s) {
-            if (s == 9 || s == g_slot || s == g_standoffSlot || !(scales[s] < 0.01f)) {
+            if (s == 9 || s == g_slot || s == g_standoffSlot || (listSlot && s == kListSlot) ||
+                !(scales[s] < 0.01f)) {
                 zeroSince[s] = 0;
                 continue;
             }
@@ -507,6 +517,7 @@ bool Ring(float* fill, float* alpha, bool* skipping) {
 void ReadSettings(const std::wstring& dir) {
     g_keepTutorialFreeze.store(switches::SwitchOn(dir, L"keep_tutorial_freeze.txt"),
                                std::memory_order_relaxed);
+    promptstop::ReadSettings(dir);
     static std::string lastText = "?";
     const bool candidate =
         switches::SwitchOn(dir, L"skip_candidate.txt");
