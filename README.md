@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.1.465** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.0, the Samurai update** · Total working hours: **125** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -27,19 +27,22 @@ forearms, shoot the bow and throw gadgets.
 >
 > **To avoid confusion, this project will get a new name for its stable release.**
 
-> ### 📣 Big Crunch update (2026-12-09): about halfway there, 0.2 is next
-> **0.2 ETA: tonight, around 9 PM EST (2026-12-09).**
+> ### ⚔️ 0.2: the Samurai update (2026-12-09)
+> **Test the combat, and break it.** Things are broken, and I want you to find more. If you see an issue that isn't
+> already listed under Known issues, [open a ticket](https://github.com/endynamoo/tsushimavr/issues/new). Lots still
+> to come: the pre-beta is this Friday.
 >
-> The Big Crunch is roughly **halfway done**. The new opening is almost playable: a New game plays the intro ride in
-> VR, then fades to black and wakes you on the shore as the spirit of Jin, with your gear. As soon as that's in,
-> **0.2 ships.**
+> **This build is for experiencing the intro and VR my way.** Start a **New game** in VR: the intro ride plays in the
+> headset, and when the horse goes down the screen fades and you wake on the shore as the spirit of Jin, with your
+> gear. You'll notice a lot more enemies on the beach, and they look very different. They're waiting for you, but you
+> won't fight them just yet.
 >
-> **Testers, this is the time to jump in.** Play 0.2 and tell me what's broken, as soon as you find it: [open an
-> issue](https://github.com/endynamoo/tsushimavr/issues/new). I have time right now to fix things fast, and I
-> won't have this much time later, so reports sent now get fixed now.
+> - **The cutscene skip is off** in this build: it was causing issues with the new start. You can turn it back on
+>   (`cutscene_skip.txt`, or the launcher), and please tell me where else it breaks.
+> - **If you can't move when you reach the shore,** restart the game. You should be able to move the first time.
 >
-> **A black screen after calibration is normal for now.** The seamless boot loads straight into your save with no title
-> screen, and that can take a few seconds. Don't worry: it's normal, and a fix is on the way.
+> **Testers, now is the time.** I have time right now to fix things fast, and I won't have this much time later, so
+> reports sent now get fixed now.
 
 ## 📣 Pre-beta this Friday, beta next Friday
 
@@ -137,7 +140,8 @@ off by default (turn it on in the launcher or with its settings file).
 - ✅ Room scale: walk in your room, and Jin steps his feet to follow
 - ✅ A fixed camera anchor on Jin's upper body, so you never see inside his body
 - ✅ Jin's head and helmet hidden from your view
-- 🟡 New: his head is hidden only in your view, so his shadow keeps its head and helmet
+- ✅ New: his head is hidden only in your view, so his shadow keeps its head and helmet
+- 🟡 New: his head follows your headset, so his shadow nods and turns with you
 - ✅ The HUD on floating panels, and menus, maps and loading on a floating screen
 - ✅ Steadier rendering: anti-aliasing (SMAA), longer sun shadows, and detailed grass further away
 - ✅ Grass that bends away from Jin's body and hands as you walk through it
@@ -152,10 +156,10 @@ off by default (turn it on in the launcher or with its settings file).
   owner's Quest), and the launcher has a picker per headset
 - 🟡 Smoother fights in the headset: the headset gets its own GPU queue, so its frame rate no longer drops behind a
   busy game in big fights
-- 🟡 A debug panel in the headset, low on the left, showing the frame rate; both stick clicks (L3+R3) hide and show it
+- ✅ A debug panel in the headset, low on the left, showing the frame rate; both stick clicks (L3+R3) hide and show it
 - 🟡 The HUD stays clean when Jin is hit: the red flash stays in the world
-- 🟡 New: the game's pop-ups and its notification banner are smaller and closer to the centre, each on its own panel
-- 🟡 New: no tutorial pop-ups (they can be turned back on)
+- ✅ New: the game's pop-ups and its notification banner are smaller and closer to the centre, each on its own panel
+- ✅ New: no tutorial pop-ups (they can be turned back on)
 - 🟡 A quick dark-red edge pulse when a fight starts, and the game's fight-start blur is now held off entirely
 - ✅ Seamless boot (`seamless_boot.txt`): with a save, from calibration to black, then a fade straight into Jin, with
   no title, menu or loading screen
@@ -275,7 +279,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 - ✅ The VR bow: an arrow from the quiver in an archer's pinch, nocked near the string, drawn with two fingers and
   loosed when you let go, with a little aim help
-- ✅ Gadgets on Jin's body, using the game's own models: a kunai on the left forearm, the healing gourd on the right
+- ✅ Gadgets on Jin's body, using the game's own models (new: the kunai throws the moment you let go): a kunai on the left forearm, the healing gourd on the right
   hip, a sticky bomb on the chest and a smoke bomb over the shoulder; one you have none of is hidden
 - 🟡 Jin's quiver shows as many arrows as you have
 - 🟡 Gadgets leave your hand the moment you let go, along your hand's line
@@ -306,7 +310,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ New in 0.2, **the spirit start:** a New game plays the intro ride in VR. When the horse goes down, the screen
   fades to black, the prologue is completed for you, and you wake on the shore after the bridge as the spirit of
   Jin, with your gear. Iki Island's opening stays closed.
-- 🟡 Skipping the cutscene before the ride starts it at once
+- 🟡 Skipping the cutscene before the ride starts it at once (the skip ships off in 0.2)
 - 🟡 The red sky and the sun override stay off during the intro and every cutscene, which have their own lighting
 
 ### The launcher, menus and safety
@@ -330,6 +334,11 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 If you hit something that isn't listed here, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
 
+- **Known bugs I'm still investigating:** soft shadows, pop-in, and a black screen at boot that can last a while
+  (possibly the game compiling its shaders).
+- **Finishers** can cause a slight stutter.
+- **The cutscene skip** is off for 0.2 (it broke the new start). Turn it back on if you like, and report where it breaks.
+- **Stuck on the shore** (no walking, no sword): restart the game. It should work the first time.
 - **The intro** now plays in VR with a New game (from 0.2). If you skip the cutscene just before the ride, the spirit
   start begins right there and you skip the ride.
 - **Much of 0.2 is new.** Many of its features were built and tested in one long day; if one misbehaves, switch it

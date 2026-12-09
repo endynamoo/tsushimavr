@@ -549,6 +549,46 @@ sequenceDiagram
     Mod->>Mod: xr Start: OpenXR session, progress stages
 ```
 
+## 4. Added in 0.2, the Samurai update (2026-12-09)
+
+```mermaid
+flowchart LR
+    subgraph Story["The spirit start"]
+        SP[StoryProbe: the task graph] --> SS[StoryStamp: prologue requests]
+        SS --> SPS[SpiritStart: trigger, fade, stamp, dismount, place, stay, fade in]
+        SPS --> PJ[PlaceJin: the game's hero placement]
+        SPS --> FD[Fade: black and back]
+        SPS --> GF[GameFade: the game's own black let go]
+        SS --> TU[Tutorials: trainers complete under the black]
+        SS --> IK[IkiGate: Iki's start kept shut]
+    end
+    subgraph Look["World look"]
+        WL[WorldLook gate] --> SUN[Sunshine]
+        WL --> LW[LegendsWorld red sky]
+    end
+    subgraph View["The view"]
+        HV[Headwear head_view: per-pass draw skip] --> HF[HeadFollow: the head turns with the headset]
+        HUD[HudLayout: banner and pop-up quads] --> HL[HudLayer]
+        NS[SyncStereo: no silent fallback] --> DP[DebugPanel alert]
+        UP[Upscale: FSR per eye]
+    end
+    subgraph Menus["Menus and items"]
+        VMM[VrMainMenu: hand-off to the game] --> SB[SeamlessBoot]
+        IGM[InGameMenu: the menu button] --> GM[GameMenu: the game's 88 screens]
+        PS[PromptStop: grants never pause]
+        EQ[Equipment: per-save record]
+        MS[MapScroll]
+    end
+    subgraph Combat
+        CH[Challenge: chain-slash] --> RH[RealHit dash]
+        AS[ArmSprint: speed by the arms]
+        BD[BattlefieldDead: the dead pools]
+    end
+```
+
+TODO after 0.2: one shared gate for every system that writes to the task graph (StoryStamp, Overrun,
+Fortress, Tutorials), so none of them writes while another's sequence is running.
+
 ## How to update this diagram with each release
 
 Every release PR (the one that bumps README's "Rolling alpha" line) checks this file:
