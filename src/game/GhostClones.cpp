@@ -449,13 +449,13 @@ void Turn(uintptr_t jin, Slot& s, uint64_t now) {
 void Release(Slot& s, const char* why) {
     if (s.person) roommove::Unlead(s.person);
     DropSpec(s);
-    bool out = false;
-    if (s.member) out = enemies::ReleaseClone(s.roster, s.member);
     if (s.member) {
+        // The spawn system's Release: never freed (bout 241's crash); defeated by the game's
+        // code if it lives, retired in its roster if it never appeared.
+        const char* done = enemies::ReleaseClone(s.roster, s.member);
         Log("%s: clone %llX (member %llX) for %llX %s: %s", ghosthost::kName,
             static_cast<unsigned long long>(s.person), static_cast<unsigned long long>(s.member),
-            static_cast<unsigned long long>(s.foe), why,
-            out ? "taken out of its roster" : "NOT found in its roster (left to the game)");
+            static_cast<unsigned long long>(s.foe), why, done);
     }
     const bool built = s.specBuilt;
     uint8_t spec[kSpecSize];

@@ -77,6 +77,7 @@ add_library(tsushimavr SHARED
     src/game/MoreAttackers.cpp
     src/game/WaveTrace.cpp
     src/game/MoreEnemies.cpp
+    src/game/SpawnSystem.cpp
     src/game/GhostClones.cpp
     src/game/SneakNotice.cpp
     src/game/RoomMove.cpp
@@ -1003,6 +1004,19 @@ add_executable(sunshine_selftest tests/sunshine_selftest.cpp)
 target_include_directories(sunshine_selftest PRIVATE src)
 target_compile_options(sunshine_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(sunshine_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the spawn system (SpawnSystem.h: factions, admission, the budget, the
+# registry's steps, the notes, the death feed) and the Oni groups (OniGroups.h: oni.txt, the
+# cadence, the host, the fill) (header only). Run:
+#   build/bin/spawn_system_selftest.exe
+add_executable(spawn_system_selftest tests/spawn_system_selftest.cpp)
+target_include_directories(spawn_system_selftest PRIVATE src)
+target_compile_options(spawn_system_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(spawn_system_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
