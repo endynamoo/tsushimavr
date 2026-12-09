@@ -269,6 +269,9 @@ struct Plan {
     int skipLines = 0;
 };
 Plan g_plan;
+// The last plan's rows that were written, kept while the title is up: the title's rows laid out
+// again as they were (Back from the game's Options, bout 251) take them at once (RowsTick).
+std::vector<RowPlan> g_lastRows;
 
 // The game's load (auto_continue.txt): found by Install (InstallLoad).
 std::atomic<uintptr_t> g_flow{0};
@@ -995,6 +998,37 @@ void SkipTick(uint64_t now) {
     }
 }
 
+// The title's rows laid out again as the last plan had them (bout 251: Back from the game's
+// Options): the last plan is kept at once, so the game's own places never show for the settle
+// (everything shown for a moment, then collapsed). Only while every row is still where the game
+// or the mod put it (g_mutex held).
+bool KeepLastPlan() {
+    if (g_lastRows.empty()) return false;
+    std::vector<RowKey> plan, seen;
+    for (const RowPlan& r : g_lastRows) plan.push_back(RowKey{r.row, r.tbid, r.blanked});
+    for (const RowSeen& r : g_rowsSeen) seen.push_back(RowKey{r.row, r.tbid, r.blanked});
+    if (!RelaidAsBefore(plan, seen)) return false;
+    std::vector<RowPlan> rows = g_lastRows;
+    for (RowPlan& r : rows) {
+        float x = 0, y = 0;
+        if (!VtableIs(r.row, kRowVtable) || !ReadAt(r.row + kLocalX, &x) || !ReadAt(r.row + kLocalY, &y) ||
+            !((x == r.x0 && y == r.y0) || (x == r.x && y == r.y))) {
+            return false;
+        }
+        for (const RowSeen& s : g_rowsSeen) {
+            if (s.row == r.row) r.box = s.box;
+        }
+        r.rewrites = 0;
+        r.leftAlone = false;
+    }
+    g_plan = Plan{};
+    g_plan.built = true;
+    g_plan.rows = rows;
+    Log("mainmenu: rows: the title's rows laid out again as before (%zu rows): their places kept at once",
+        rows.size());
+    return true;
+}
+
 // Every image (game thread): the rows' places and the cursor while the title is up.
 void RowsTick(uint64_t now, bool title) {
     std::lock_guard lock(g_mutex);
@@ -1003,6 +1037,7 @@ void RowsTick(uint64_t now, bool title) {
             g_rowsSeen.clear();
             g_plan = Plan{};
         }
+        g_lastRows.clear();
         return;
     }
     const bool on = g_on.load(std::memory_order_relaxed);
@@ -1015,10 +1050,18 @@ void RowsTick(uint64_t now, bool title) {
         return;
     }
     if (!g_plan.built) {
-        if (g_rowsSeen.empty() || now - g_lastRowSeen < kRowsSettleMs) return;
-        BuildPlan();
+        if (g_rowsSeen.empty()) return;
+        if (!KeepLastPlan()) {
+            if (now - g_lastRowSeen < kRowsSettleMs) return;
+            BuildPlan();
+        }
     }
     if (g_settings.collapse || g_settings.corner) ApplyPlan(false);
+    if (g_plan.off) {
+        g_lastRows.clear();
+    } else if (g_plan.moved) {
+        g_lastRows = g_plan.rows;
+    }
     SkipTick(now);
 }
 

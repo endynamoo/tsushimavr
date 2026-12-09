@@ -291,6 +291,24 @@ void TestSaves() {
                                   IsLoadKind(6) && !IsLoadKind(7) && !IsLoadKind(0));
 }
 
+void TestRelaid() {
+    // Bout 251: Back from the game's Options lays the title's rows out again as before.
+    const std::vector<RowKey> plan = {{1, 10, false}, {2, 11, true}, {3, 0, false}, {4, 12, false}, {5, 13, true}};
+    std::vector<RowKey> seen = {{1, 10, false}, {2, 11, true}, {4, 12, false}, {5, 13, true}};
+    Check("relaid: the same rows keep the plan at once", RelaidAsBefore(plan, seen));
+    Check("relaid: in another order too",
+          RelaidAsBefore(plan, {{5, 13, true}, {4, 12, false}, {2, 11, true}, {1, 10, false}}));
+    Check("relaid: not all seen yet waits", !RelaidAsBefore(plan, {{1, 10, false}, {2, 11, true}}));
+    seen[1].blanked = false;
+    Check("relaid: a row no longer blanked builds again", !RelaidAsBefore(plan, seen));
+    seen[1] = {9, 11, true};
+    Check("relaid: another row object builds again", !RelaidAsBefore(plan, seen));
+    seen[1] = {2, 11, true};
+    seen.push_back({6, 14, false});
+    Check("relaid: an extra row builds again", !RelaidAsBefore(plan, seen));
+    Check("relaid: no plan builds", !RelaidAsBefore({}, {}));
+}
+
 void TestRows() {
     Check("rank: the order", RowRank(kTbidContinue) == 0 && RowRank(kTbidOptions) == 5 &&
                                  RowRank(kTbidQuitGame) == 7 && RowRank(0x1234) == -1);
@@ -1045,6 +1063,7 @@ int main() {
     TestAutoQueued();
     TestSaves();
     TestRows();
+    TestRelaid();
     TestNextShown();
     TestSkipMachine();
     TestBout195Replay();
