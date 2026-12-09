@@ -26,9 +26,14 @@
 //
 // The speed (Map): effort 0..1 from the energy between kStartEnergy and kFullEnergy. Below
 // kSprintEffort the arms push the stick from kWalkStick (a walk) to 1 (the game's run); at it
-// they ask for the game's sprint (its L3 click), and from there up the step is made longer, to
-// `max` x the sprint at full effort (the owner's "a little faster than the default sprint").
-// Eased in over kEaseIn, out over kEaseOut.
+// they ask for the game's sprint (its L3 click), and from there up Jin's ground speed is set by
+// the arms (SprintMultiple): the game's sprint at the threshold, rising with the arms' speed to
+// `max` x the sprint at full effort, shaped by `curve`. The owner, 2026-12-09: "When you use your
+// arms you should sprint even faster than Jin's sprint. Arms really fast = much faster. It's in
+// line with how fast your arms are moving - not additive, a threshold thing." So it is a mapping
+// (arm speed -> ground speed), not a bonus on top of whatever the game gives: Stretch scales his
+// step to reach that speed from the speed the game moves him at. Eased in over kEaseIn, out over
+// kEaseOut (and the step's own kStepEaseIn), so it does not jitter.
 //
 // The stick (Merge): pushed past kStickDead, the player's way is kept and its push is only ever
 // raised by the arms (a light push plus arms is a sprint that way). Not pushed: `direction head`
@@ -58,9 +63,12 @@ inline const char* DirectionName(Direction d) {
     return "?";
 }
 
-inline constexpr float kMaxDefault = 1.25f;  // x the game's sprint at full effort
+inline constexpr float kMaxDefault = 2.0f;  // x the game's sprint at full effort (the owner)
 inline constexpr float kMaxLeast = 1.0f;
-inline constexpr float kMaxMost = 1.6f;
+inline constexpr float kMaxMost = 3.0f;
+inline constexpr float kCurveDefault = 1.0f;  // 1: in line with the arms; > 1 the top end later
+inline constexpr float kCurveLeast = 0.5f;
+inline constexpr float kCurveMost = 3.0f;
 inline constexpr float kMinCadenceDefault = 0.8f;  // arm cycles a second (one forward + back)
 inline constexpr float kMinCadenceLeast = 0.4f;
 inline constexpr float kMinCadenceMost = 2.5f;
@@ -72,19 +80,21 @@ struct Config {
     bool on = true;      // no file: on (the owner's rule: every gameplay feature ships on)
     bool probe = false;  // the detector runs and logs; nothing reaches the pad or Jin
     float max = kMaxDefault;
+    float curve = kCurveDefault;
     float minCadence = kMinCadenceDefault;
     float sensitivity = kSensitivityDefault;
     Direction direction = Direction::Head;
     bool Acts() const { return on && !probe; }
     bool Runs() const { return on || probe; }
     bool operator==(const Config& o) const {
-        return on == o.on && probe == o.probe && max == o.max && minCadence == o.minCadence &&
+        return on == o.on && probe == o.probe && max == o.max && curve == o.curve &&
+               minCadence == o.minCadence &&
                sensitivity == o.sensitivity && direction == o.direction;
     }
     bool operator!=(const Config& o) const { return !(*this == o); }
 };
 
-// The file's words, one or more a line (or on one line): on, off, probe, "max <x>",
+// The file's words, one or more a line (or on one line): on, off, probe, "max <x>", "curve <x>",
 // "min_cadence <hz>", "sensitivity <x>", "direction head|stick|hands". No file (`exists` false)
 // or an empty one: on with the defaults. Numbers out of range are clamped; unknown words ignored.
 inline Config Parse(bool exists, const std::string& text) {
@@ -127,6 +137,8 @@ inline Config Parse(bool exists, const std::string& text) {
             c.probe = true;
         } else if (w == "max") {
             number(&c.max, kMaxLeast, kMaxMost);
+        } else if (w == "curve") {
+            number(&c.curve, kCurveLeast, kCurveMost);
         } else if (w == "min_cadence" || w == "cadence") {
             number(&c.minCadence, kMinCadenceLeast, kMinCadenceMost);
         } else if (w == "sensitivity") {
@@ -147,10 +159,10 @@ inline Config Parse(bool exists, const std::string& text) {
 
 inline void Describe(const Config& c, char* out, size_t size) {
     std::snprintf(out, size,
-                  "%s: max x%.2f the game's sprint, min cadence %.2f Hz, sensitivity x%.2f, "
-                  "direction %s",
+                  "%s: max x%.2f the game's sprint (curve %.2f), min cadence %.2f Hz, "
+                  "sensitivity x%.2f, direction %s",
                   !c.on && !c.probe ? "OFF" : c.probe ? "PROBE (logs only)" : "ON", c.max,
-                  c.minCadence, c.sensitivity, DirectionName(c.direction));
+                  c.curve, c.minCadence, c.sensitivity, DirectionName(c.direction));
 }
 
 // --- The detector -----------------------------------------------------------------------------
@@ -442,21 +454,38 @@ inline constexpr float kSprintEffortOff = 0.2f;  // ... and it is let go below t
 struct Speed {
     float stick = 0.0f;    // how far the arms push the stick (0: not at all)
     bool sprint = false;   // the game's sprint asked
-    float stretch = 1.0f;  // x the step, over the game's sprint (1: none)
+    float stretch = 1.0f;  // Jin's ground speed wanted, x the game's sprint (1: the game's own)
 };
 
+// The arms' speed past the sprint threshold -> Jin's ground speed, x the game's sprint: 1 at
+// kSprintEffort, `max` at full effort, 1 + (max - 1) x u^curve between (u 0..1 from the threshold
+// to full effort; effort is linear in the arms' speed, so curve 1 is "in line with" them). 1
+// below the threshold.
+inline float SprintMultiple(float effort, float max, float curve) {
+    if (!std::isfinite(effort) || effort <= kSprintEffort) return 1.0f;
+    max = std::clamp(std::isfinite(max) ? max : kMaxDefault, kMaxLeast, kMaxMost);
+    curve = std::clamp(std::isfinite(curve) ? curve : kCurveDefault, kCurveLeast, kCurveMost);
+    const float u = std::min((effort - kSprintEffort) / (1.0f - kSprintEffort), 1.0f);
+    return 1.0f + (max - 1.0f) * std::pow(u, curve);
+}
+
+// The arms' speed (energy, m/s x sensitivity) an effort comes from (Detector::EffortOf's
+// inverse), for the log.
+inline float EnergyOf(float effort) {
+    return kStartEnergy + std::clamp(effort, 0.0f, 1.0f) * (kFullEnergy - kStartEnergy);
+}
+
 // `effort` (eased, 0 off) and whether the arms drive now; `wasSprint` the last answer's sprint
-// (its hysteresis). `max` arm_sprint.txt's.
-inline Speed Map(float effort, bool active, bool wasSprint, float max) {
+// (its hysteresis). `max` and `curve` arm_sprint.txt's.
+inline Speed Map(float effort, bool active, bool wasSprint, float max,
+                 float curve = kCurveDefault) {
     Speed s;
     if (!std::isfinite(effort) || effort <= 0.0f) return s;
     effort = std::min(effort, 1.0f);
     max = std::clamp(std::isfinite(max) ? max : kMaxDefault, kMaxLeast, kMaxMost);
     s.stick = std::min(1.0f, kWalkStick + (1.0f - kWalkStick) * effort / kSprintEffort);
     s.sprint = active && effort >= (wasSprint ? kSprintEffortOff : kSprintEffort);
-    if (s.sprint && effort > kSprintEffort) {
-        s.stretch = 1.0f + (max - 1.0f) * (effort - kSprintEffort) / (1.0f - kSprintEffort);
-    }
+    if (s.sprint) s.stretch = SprintMultiple(effort, max, curve);
     return s;
 }
 
@@ -539,7 +568,10 @@ private:
 inline constexpr float kStepWindow = 0.1f;   // s over which his speed is judged
 inline constexpr float kStepEaseIn = 0.3f;   // s
 inline constexpr float kStepWarp = 100.0f;   // cm in one update: the game placed him
-inline constexpr float kStepGameMove = 1.3f; // x max x sprint: a game move's step, not his run
+inline constexpr float kStepGameMove = 2.08f; // x sprint (the game's own step): a game move's
+// step, not his run (1.3 x the old 1.6 cap; his own steps are never this fast before the stretch)
+inline constexpr float kStepMostScale = 3.5f; // the step's most stretch (kMaxMost / kSprintShare
+// would be 3.75: a sprint still speeding up is not chased that hard)
 
 enum class StepGate : uint8_t {
     Off,       // no stretch asked
@@ -574,7 +606,7 @@ inline const char* StepGateName(StepGate g) {
 }
 
 struct StepIn {
-    float want = 1.0f;        // the arms' stretch (1: none; stale: 1)
+    float want = 1.0f;        // the arms' ground speed, x the game's sprint (1: none; stale: 1)
     bool onFoot = false;
     bool pair = false;
     bool dash = false;
@@ -584,6 +616,10 @@ struct StepIn {
     float dt = 0.0f;
 };
 
+// Sets Jin's ground speed to want x the game's sprint: his step scaled by that speed over the
+// speed the game moves him at (judged over kStepWindow), eased over kStepEaseIn. Not a bonus on
+// the game's step: if the game's sprint is still speeding up or a slope slows it, the scale makes
+// up the difference, so the ground speed follows the arms alone.
 class Stretch {
 public:
     float Update(float step[2], const StepIn& in) {
@@ -612,14 +648,19 @@ public:
         else if (!in.walkGround) g = StepGate::NotWalk;
         else if (!(in.sprint > 50.0f) || in.sprint > 5000.0f || !std::isfinite(in.sprint))
             g = StepGate::NoGait;
-        else if (length / in.dt > kStepGameMove * kMaxMost * in.sprint) g = StepGate::GameMove;
+        else if (length / in.dt > kStepGameMove * in.sprint) g = StepGate::GameMove;
         else if (speed_ < kSprintShare * in.sprint) g = StepGate::NotSprint;
         if (g != StepGate::Scaled) {
             scale_ = 1.0f;  // out at once
+            target_ = 0.0f;
             gate_ = g;
             return 1.0f;
         }
-        scale_ += (want - scale_) * (1.0f - std::exp(-in.dt / kStepEaseIn));
+        // The speed wanted over the game's own (at least kSprintShare of the sprint here).
+        const float target = std::clamp(want * in.sprint / std::max(speed_, 1.0f), 1.0f,
+                                        kStepMostScale);
+        target_ = want * in.sprint;
+        scale_ += (target - scale_) * (1.0f - std::exp(-in.dt / kStepEaseIn));
         step[0] *= scale_;
         step[1] *= scale_;
         gate_ = g;
@@ -627,10 +668,11 @@ public:
     }
     void Reset() {
         scale_ = 1.0f;
-        moved_ = time_ = speed_ = 0.0f;
+        moved_ = time_ = speed_ = target_ = 0.0f;
     }
     float scale() const { return scale_; }
-    float speed() const { return speed_; }
+    float speed() const { return speed_; }    // the game's own, cm/s
+    float target() const { return target_; }  // the ground speed wanted, cm/s (0: none)
     StepGate gate() const { return gate_; }
 
 private:
@@ -638,6 +680,7 @@ private:
     float moved_ = 0.0f;
     float time_ = 0.0f;
     float speed_ = 0.0f;
+    float target_ = 0.0f;
     StepGate gate_ = StepGate::Off;
 };
 
