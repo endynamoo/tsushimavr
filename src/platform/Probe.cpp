@@ -39,6 +39,7 @@
 #include "game/AudioProbe.h"
 #include "game/CameraProbe.h"
 #include "game/EnemyScan.h"
+#include "game/FlatFastForwardGame.h"
 #include "game/GameSound.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
@@ -2127,6 +2128,9 @@ bool Start() {
         // battlefield.txt probe (docs/BATTLEFIELD-DEAD.md): read only, on a thread of its own;
         // the dead and the objects near Jin, so the flat run can capture the prologue's beach.
         battlefield::StartThread(g_dir, crash::SafeMode(), false);  // flat: never writes
+        // flat_ff.txt (game/FlatFastForward.h): the cutscene fast-forward, alone: View::SetPose
+        // hooked and the game's clock slot, driven from the pad and the keyboard. Off without it.
+        flatff::Start(g_dir, crash::SafeMode());
         return true;
     }
 

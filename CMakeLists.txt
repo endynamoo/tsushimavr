@@ -20,6 +20,7 @@ add_library(tsushimavr SHARED
     src/game/GameSound.cpp
     src/game/CameraProbe.cpp
     src/game/CutsceneSkipGame.cpp
+    src/game/FlatFastForwardGame.cpp
     src/game/SkipSeekProbe.cpp
     src/game/SkipProbeGame.cpp
     src/game/MainMenuGame.cpp
@@ -491,6 +492,18 @@ add_executable(cutscene_skip_selftest tests/cutscene_skip_selftest.cpp)
 target_include_directories(cutscene_skip_selftest PRIVATE src)
 target_compile_options(cutscene_skip_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(cutscene_skip_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the flat cutscene fast-forward (src/game/FlatFastForward.h, header only):
+# flat_ff.txt, the camera's kinds and the auto start. Run:
+#   build\bin\flat_ff_selftest.exe
+add_executable(flat_ff_selftest tests/flat_ff_selftest.cpp)
+target_include_directories(flat_ff_selftest PRIVATE src)
+target_compile_options(flat_ff_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(flat_ff_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

@@ -439,6 +439,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The held-A cutscene skip: on with no file, "off" or its numbers (docs/CUTSCENE-SKIP.md);
         // and the mark the mod leaves while a skip has the game's sound off.
         L"cutscene_skip.txt", L"cutscene_skip_muted.txt",
+        L"flat_ff.txt",  // flat mode: the cutscene fast-forward alone, auto|hold|off (FlatFastForward.h)
         L"skip_seek.txt",  // the cutscene timeline probe (SkipSeekProbe.h)
         L"skip_probe.txt",  // the game's own skip, caught in the log (SkipProbe.h)
         // the title menu cut down: Start, Load, Quit, Options small (docs/MAIN-MENU.md); and `vr on|off`,

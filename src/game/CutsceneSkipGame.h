@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <string>
 
+#include "game/CutsceneSkip.h"
+
 // The game side of skipping a cutscene by holding A (game/CutsceneSkip.h has the logic,
 // docs/CUTSCENE-SKIP.md the design). Three threads use it:
 //
@@ -29,6 +31,26 @@ bool Ring(float* fill, float* alpha, bool* skipping);
 
 // cutscene_skip.txt in `dir` (the game folder), live. Control thread.
 void ReadSettings(const std::wstring& dir);
+
+// --- Flat mode (flat_ff.txt, game/FlatFastForwardGame.cpp) ---------------------------------
+// The fast-forward without the rest of the mod: the flat thread drives the run, these do the
+// slot and the sound as in VR.
+
+// From now on NoteImage sets the skip's slot only: no tutorial unfreeze, no focus slot, no
+// Jin's time, no skip probe. `dir`: the game folder (the mute mark). Before the first image.
+void SetFlat(const std::wstring& dir);
+// What NoteImage saw (no movie: the movie player is not hooked in flat).
+Seen SeenNow();
+// The slot wanted now (1: none); put back from the calling thread if the game's thread has been
+// quiet for a second. Whether the game's SetTimeScaleSlot is this build's.
+void WantScale(float scale);
+bool Available();
+// The game's time scale now (-1 if not available).
+float GameScale();
+// The game's sound off while skipping (the mark as in VR); and once, 20 s after `start`, the
+// unmute of a start that ended in a skip.
+void MuteForSkip(bool mute);
+void RecoverMuteOnce(uint64_t now, uint64_t start, bool skipping);
 
 }  // namespace tsv::cutsceneskip
 
