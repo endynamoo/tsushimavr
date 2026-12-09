@@ -111,9 +111,13 @@ inline const std::vector<Default>& All() {
         {L"reins.txt", ""},
         {L"horse_sword.txt", ""},
         {L"dismount_draw.txt", ""},
-        // Input: the horse call, the heal and the assassination asked of the game by key, the
-        // old button only if it says no (game/DirectAsk.h; the same with no file or no word).
-        {L"vr_input.txt", "horse_call_direct on\nheal_direct on\nassassinate_direct on\n"},
+        // Input: the horse call, the heal, the assassination and the mod's own X and Y moves
+        // asked of the game by key, the old button only if it says no (game/DirectAsk.h; the
+        // same with no file or no word).
+        {L"vr_input.txt",
+         "horse_call_direct on\nheal_direct on\nassassinate_direct on\nfinisher_direct on\n"
+         "counter_direct on\ndodge_counter_direct on\nexecution_direct on\n"
+         "end_suffering_direct on\nmushin_x_direct on\nheavy_direct on\n"},
         // Picture, world and menus
         {L"camera_boom.txt", "300\n"},
         {L"camera_eye.txt", "70\n"},
