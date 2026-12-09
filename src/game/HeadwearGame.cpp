@@ -49,6 +49,8 @@ std::atomic<uint64_t> g_firstPersonSince{0};  // when the player last started se
 // head_view.txt (Headwear.h HeadView): his whole head out of the view only.
 std::atomic<bool> g_headViewOn{true};
 std::atomic<float> g_radiusCm{kDefaultRadiusCm};
+std::atomic<bool> g_follow{true};  // `follow` (HeadFollow.h): his head on the camera
+std::atomic<float> g_neckLimitDeg{kDefaultNeckLimitDeg};
 std::atomic<uint64_t> g_lastHeadMain{0};  // a main-view draw of his head seen in first person
 std::atomic<float> g_eyeToHeadCm{-1.0f};  // CameraProbe's, each pose through his eyes
 std::atomic<uint64_t> g_eyeToHeadTick{0};
@@ -488,6 +490,12 @@ bool HeadViewWorking() {
     return StateNow() == HeadViewState::Working;
 }
 
+bool HeadFollow(float* neckLimitDeg) {
+    if (neckLimitDeg) *neckLimitDeg = g_neckLimitDeg.load(std::memory_order_relaxed);
+    return g_headViewOn.load(std::memory_order_relaxed) &&
+           g_follow.load(std::memory_order_relaxed);
+}
+
 void NoteEyeToHead(float cm) {
     g_eyeToHeadCm.store(cm, std::memory_order_relaxed);
     g_eyeToHeadTick.store(GetTickCount64(), std::memory_order_relaxed);
@@ -578,16 +586,26 @@ void Poll(const std::wstring& dir) {
         } else {
             std::snprintf(radius, sizeof(radius), "at any distance");
         }
-        Log("%s: head view %s%s%s%s%s", kName,
+        char follow[96];
+        if (hv.on && hv.follow) {
+            std::snprintf(follow, sizeof(follow),
+                          "; his head follows the headset (neck limit %.0f deg)", hv.neckLimitDeg);
+        } else {
+            std::snprintf(follow, sizeof(follow), "%s",
+                          hv.on ? "; his head does NOT follow the headset (follow off)" : "");
+        }
+        Log("%s: head view %s%s%s%s%s%s", kName,
             hv.on ? "ON: his face, eyes, hair, mask and helmet left out of the main view only "
                     "(his shadow keeps them), "
                   : "OFF (show_head.txt decides, as before)",
-            hv.on ? radius : "", hv.probe ? "; the probe on" : "",
+            hv.on ? radius : "", follow, hv.probe ? "; the probe on" : "",
             hvExists ? " (head_view.txt)" : " (the default)",
             hv.unknown ? "; a word of head_view.txt NOT understood" : "");
     }
     g_headViewOn.store(hv.on, std::memory_order_relaxed);
     g_radiusCm.store(hv.radiusCm, std::memory_order_relaxed);
+    g_follow.store(hv.follow, std::memory_order_relaxed);
+    g_neckLimitDeg.store(hv.neckLimitDeg, std::memory_order_relaxed);
     next.head = next.head || hv.on;
     next.probe = next.probe || hv.probe;
     bool changed = false;

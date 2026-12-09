@@ -2068,6 +2068,17 @@ set_target_properties(headwear_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Jin's head on the camera (head_view.txt follow; header only). Run:
+#   build\bin\head_follow_selftest.exe
+add_executable(head_follow_selftest tests/head_follow_selftest.cpp)
+target_include_directories(head_follow_selftest PRIVATE src)
+target_compile_options(head_follow_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(head_follow_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for sword gashes (header only; with the game's exe, its code). Run:
 #   build\bin\gash_selftest.exe
 add_executable(gash_selftest tests/gash_selftest.cpp)

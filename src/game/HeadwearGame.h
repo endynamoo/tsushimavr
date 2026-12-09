@@ -35,6 +35,9 @@ void NoteFirstPerson();
 bool CollapseHead(bool showHead);
 // The view hide is working now (his head's main-view draws found in the last second).
 bool HeadViewWorking();
+// head_view.txt `follow` (HeadFollow.h): his head turns with the headset (on with head view on,
+// unless `follow off`); `neckLimitDeg` gets `neck_limit` (default 60).
+bool HeadFollow(float* neckLimitDeg);
 // From Jin's pose hook through his eyes: the distance from the main camera to his skull, cm
 // (head_view.txt's radius).
 void NoteEyeToHead(float cm);
