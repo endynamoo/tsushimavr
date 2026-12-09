@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.1.460** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.461** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -28,6 +28,8 @@ forearms, shoot the bow and throw gadgets.
 > **To avoid confusion, this project will get a new name for its stable release.**
 
 > ### 📣 Big Crunch update (2026-12-09): about halfway there, 0.2 is next
+> **0.2 ETA: tonight, around 9 PM EST (2026-12-09).**
+>
 > The Big Crunch is roughly **halfway done**. The new opening is almost playable: a New game plays the intro ride in
 > VR, then fades to black and wakes you on the shore as the spirit of Jin, with your gear. As soon as that's in,
 > **0.2 ships.**
@@ -85,10 +87,10 @@ version you're on is shown under the launcher's name.
 
 **How to play:**
 
-1. **Play the intro mission flat.** It doesn't play cleanly in VR yet (its tutorials and first standoff get stuck).
-   Pick the **Flat** preset in the launcher (screen only, mod off) until you reach the open world.
-2. **Switch to VR** in the launcher and play the open world: fight, explore, ride, and try the story and side
-   missions.
+1. **From 0.2: start a New game in VR.** The intro ride plays in the headset, then the screen fades and you wake on
+   the shore as the spirit of Jin, with your katana, tanto and armour. (Before 0.2, play the intro flat with the
+   launcher's **Flat** preset.)
+2. **Play the open world:** fight, explore and ride.
 3. **Tell us what breaks.** Please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new) with the
    launcher's report, the mission's name and what happened. Most new features have an off switch in the launcher if
    something feels wrong.
@@ -135,21 +137,25 @@ off by default (turn it on in the launcher or with its settings file).
 - ✅ Room scale: walk in your room, and Jin steps his feet to follow
 - ✅ A fixed camera anchor on Jin's upper body, so you never see inside his body
 - ✅ Jin's head and helmet hidden from your view
+- 🟡 New: his head is hidden only in your view, so his shadow keeps its head and helmet
 - ✅ The HUD on floating panels, and menus, maps and loading on a floating screen
 - ✅ Steadier rendering: anti-aliasing (SMAA), longer sun shadows, and detailed grass further away
 - ✅ Grass that bends away from Jin's body and hands as you walk through it
 - 🟡 Grass and flowers aligned for VR: no bands or popping, every detail change blends over 3 s, and both eyes match
   (tune it on the launcher's Picture page)
 - 🧪 Sharpness: each eye sharpened on its own (the launcher's Picture page: Sharpness)
-- 🧪 Native stereo (`native_stereo.txt`): both eyes rendered in the same game frame, falling back to the old way by
-  itself if it can't. New: it now draws both eyes for real, with SMAA (FSR 4 and other upscalers keep one history,
-  which can't be shared between two eyes)
+- 🧪 Native stereo (the launcher's Picture page): both eyes rendered in the same game frame, with SMAA. New: if it
+  can't run, it tells you in the headset and closes the game instead of quietly falling back (or picks alternating
+  eyes, if you chose that)
+- 🧪 FSR per eye (Picture → Sharpness, testing): the game's FSR with its own history for each eye, under native stereo
 - 🧪 Headset-shaped resolution, **experimental**: the game renders at your eye's own size and shape (2880p on the
   owner's Quest), and the launcher has a picker per headset
 - 🟡 Smoother fights in the headset: the headset gets its own GPU queue, so its frame rate no longer drops behind a
   busy game in big fights
 - 🟡 A debug panel in the headset, low on the left, showing the frame rate; both stick clicks (L3+R3) hide and show it
 - 🟡 The HUD stays clean when Jin is hit: the red flash stays in the world
+- 🟡 New: the game's pop-ups and its notification banner are smaller and closer to the centre, each on its own panel
+- 🟡 New: no tutorial pop-ups (they can be turned back on)
 - 🟡 A quick dark-red edge pulse when a fight starts, and the game's fight-start blur is now held off entirely
 - ✅ Seamless boot (`seamless_boot.txt`): with a save, from calibration to black, then a fade straight into Jin, with
   no title, menu or loading screen
@@ -160,7 +166,8 @@ off by default (turn it on in the launcher or with its settings file).
 - ✅ Fingers that bend round what you hold, and hands that stop at solid things and buzz when they touch
 - ✅ Sneaking: crouching for real crouches Jin, and enemies notice a crouched Jin at half speed
 - 🟡 Squeeze gaps and crawlspaces taken by walking into them, with no button (loot, doors and shrines are left alone)
-- 🟡 Run by swinging your arms: walk, run and sprint by how fast you swing
+- 🟡 Run by swinging your arms: walk, run and sprint by how fast you swing; new: past a sprint, faster arms take Jin
+  up to twice his sprint speed
 - 🟡 Downed is not dead: the game has his body until he gets up, and the sword flies from his hand when he dies
 
 ### The weapon system
@@ -186,6 +193,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - 🟡 Dropped-weapon finder: a small orange marker over every dropped weapon or scabbard, even in tall grass, that
   pulses within force-pull reach
 - 🟡 Wipe the blood off with a pinch of the left trigger: one full stroke from the guard to the tip cleans the blade
+- 🟡 New: your equipment is remembered with each save: what you carry, and a tanto left in the world stays where it lay
 
 ### Combat
 
@@ -235,7 +243,8 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   front, kill him and drop smoke for a chain of assassinations
 - 🧪 **The challenge** ([how it works](docs/CHALLENGE.md)), which replaces the standoffs: the left grip on the scabbard
   and the left thumb on the thumb rest call the enemies within 40 m. Your first draw kills the nearest; after that,
-  any draw or pull is an Iai Flash, and a cut that lands slows time so you can chain the next.
+  any draw or pull is an Iai Flash. New: the chain-slash, with no slow motion: slash again within about 1.2 s and Jin
+  dashes to the next enemy and cuts him down, up to five in a row
 
 ### Jutsu (hand-sign spells)
 
@@ -259,6 +268,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   that are still alive, and fades when they're dead
 - 🟡 Mongols and Oni as two separate sides: Oni groups appear beside the game's Mongol groups
 - 🟡 One spawn system behind every enemy and ally the mod adds
+- 🟡 New: more of the dead along the roads: up to 16 bodies, 30 m apart, instead of the game's two
 - 🔜 In progress: Mongols dressed in their tribes' costumes, picked per spawn
 
 ### Weapons and gadgets
@@ -269,6 +279,8 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   hip, a sticky bomb on the chest and a smoke bomb over the shoulder; one you have none of is hidden
 - 🟡 Jin's quiver shows as many arrows as you have
 - 🟡 Gadgets leave your hand the moment you let go, along your hand's line
+- 🟡 New: getting new items no longer pauses the game
+- 🧪 The map scroll (`map_scroll.txt`): a scroll on the right forearm; grab it and the map opens
 
 **Loot** (new, untested):
 
@@ -291,6 +303,11 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 ### Cutscenes and the story
 
 - 🟡 Being stamped out
+- ✅ New in 0.2, **the spirit start:** a New game plays the intro ride in VR. When the horse goes down, the screen
+  fades to black, the prologue is completed for you, and you wake on the shore after the bridge as the spirit of
+  Jin, with your gear. Iki Island's opening stays closed.
+- 🟡 Skipping the cutscene before the ride starts it at once
+- 🟡 The red sky and the sun override stay off during the intro and every cutscene, which have their own lighting
 
 ### The launcher, menus and safety
 
@@ -298,6 +315,9 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ A VR menu with a pointer from your index finger, and a first-open guide to the controls
 - 🧪 A VR main menu: a red, Legends-style realm on start instead of black, and a panel with a laser from either hand
   (Continue, Load, New game, Settings, Quit), with an Auto load box in the launcher
+- ✅ New: picking New game, Continue or Load hands the headset to the game as soon as it has a picture
+- 🟡 New: the controller's menu button opens the mod's VR menu (Resume, Game menu, Map, Equipment, Settings, Quit)
+  instead of the game's; the game's menus show on the floating screen
 - 🟡 A separate mod save, "TsushimaVR Save", in the game's folder: carry your save over, start fresh, or use the
   original. It is kept on your PC only (no cloud sync), so back up your saves first
 - ✅ The launcher: tested presets, a Flat preset, the settings, auto-updates, a controls page with clips, reports for
