@@ -1,4 +1,4 @@
-# TsushimaVR: AI Research Notes
+# Genkō: Fallen Tsushima: AI Research Notes
 
 2026-12-06 · [The live doc](https://claude.ai/artifact/TUtHJvPZJizQQjh532w9Vf)
 

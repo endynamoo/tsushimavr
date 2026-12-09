@@ -2,7 +2,9 @@
 
 *Click for the full trailer with sound (47 s).*
 
-# Tsushima VR
+# Genkō: Fallen Tsushima
+
+*Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
 **Rolling alpha: v0.1.430** · Total working hours: **107** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
@@ -16,7 +18,7 @@
 >
 > **[GoTVR by YouBungy](https://github.com/YouBungy/GhostofTsushimaVR)** is a 6DoF, motion-controlled VR mod for Ghost of Tsushima: Director's Cut. It covers the game you know: the story, the open world and the combat, in VR. **If you want to play vanilla Ghost of Tsushima in VR, that's the mod for you.** Go give it a star and support it. Their README credits our collision code, and we're glad to share it.
 >
-> **This project goes in a different direction: it's a total conversion.** We're building a fan-made **"1.5" expansion** on top of Ghost of Tsushima. We take content from the **Legends** mode (its enemies, classes and gear) and use it to build a **new single-player experience**, with new VR gesture attacks made for your hands. GoTVR and Tsushima VR play differently. They're two separate mods for two different experiences.
+> **This project goes in a different direction: it's a total conversion.** We're building a fan-made **"1.5" expansion** on top of Ghost of Tsushima. We take content from the **Legends** mode (its enemies, classes and gear) and use it to build a **new single-player experience**, with new VR gesture attacks made for your hands. GoTVR and Genkō: Fallen Tsushima play differently. They're two separate mods for two different experiences.
 >
 > **To avoid confusion, this project will get a new name for its stable release.**
 

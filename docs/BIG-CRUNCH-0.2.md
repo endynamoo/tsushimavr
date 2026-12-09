@@ -1,4 +1,4 @@
-# The Big Crunch: TsushimaVR 0.2
+# The Big Crunch: Genkō: Fallen Tsushima 0.2
 
 **Goal (the owner, 2026-12-05):** rebuild the game around the combat. The story mode is ripped out:
 its NPCs, quests, cutscenes and scripted tutorials. You start at a coastal village, and the rest of

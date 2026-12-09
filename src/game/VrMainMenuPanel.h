@@ -160,6 +160,9 @@ inline constexpr dp::Rgba kRowLit{190, 42, 30, 250};
 inline constexpr dp::Rgba kRowGrey{38, 26, 26, 200};
 inline constexpr dp::Rgba kEdge{150, 60, 45, 255};
 inline constexpr dp::Rgba kPaper{240, 226, 210, 255};
+// The home page's title: the project's name (2026-12-09; formerly Tsushima VR), drawn with
+// a macron over its o (Draw).
+inline constexpr const char* kTitle = "Genko: Fallen Tsushima";
 inline constexpr dp::Rgba kDim{130, 110, 105, 255};
 inline constexpr dp::Rgba kNote{240, 200, 120, 255};
 inline constexpr dp::Rgba kDot{255, 245, 235, 255};
@@ -209,8 +212,15 @@ inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2]) {
     c->Fill(0, 0, c->width, c->height, back);
     Frame(c, 0, 0, c->width, c->height, c->Pack(kEdge), 3);
     const Page page = m.page();
-    const char* title = page == Page::Load ? "Load" : page == Page::ConfirmNew ? "New game" : "Tsushima VR";
+    // The home page shows the project's name, Genko: Fallen Tsushima, with the macron over the o
+    // (the 5x8 font is ASCII only): a bar over the 'o' (the 5th letter), on the glyph's top row,
+    // which the lower-case o leaves empty.
+    const char* title = page == Page::Load ? "Load" : page == Page::ConfirmNew ? "New game" : kTitle;
     c->Text(40, 28, title, c->Pack(kPaper), 5, c->width - 40);
+    if (title == kTitle) {
+        const int scale = 5, ox = 40 + 4 * dp::kCellW * scale;
+        c->Fill(ox + 1 * scale, 28, ox + 4 * scale, 28 + scale, c->Pack(kPaper));
+    }
     const std::vector<Button> buttons = Buttons(m.view());
     for (size_t i = 0; i < buttons.size(); ++i) {
         const Button& b = buttons[i];
