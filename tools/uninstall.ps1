@@ -122,7 +122,7 @@ $names = @(
     'hide_hair.txt', 'hide_mask.txt', 'hide_helmet.txt', 'headwear.txt', 'headwear_probe.txt',
     # the VR menu (docs/VR-MENU.md)
     'no_vr_menu.txt', 'no_prayer_pose.txt', 'prayer_pose.txt',
-    # the VR controllers' way into the game (xr/PadInject.h) and its probe
+    # the VR controllers' way into the game (xr/PadInject.h; the direct asks, game/DirectAsk.h) and its probe
     'vr_input.txt', 'input_probe.txt',
     # for tests and development
     'audio_probe.txt', 'body_test.txt', 'body_yaw.txt', 'bone_parent_probe.txt',

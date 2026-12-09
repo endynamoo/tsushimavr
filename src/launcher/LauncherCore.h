@@ -426,7 +426,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"grass_touch.txt",
         // The VR controllers into the game's own pad object, no virtual gamepad: `direct`
         // (off without it: ViGEm; used anyway when ViGEmBus is missing), `vigem`,
-        // `ignore_blocked` (xr/PadInject.h, OPENXR-INPUT-RESEARCH-2026-12-06.md).
+        // `ignore_blocked` (xr/PadInject.h, OPENXR-INPUT-RESEARCH-2026-12-06.md); and the moves
+        // asked of the game by key, on with no word: `horse_call_direct`, `heal_direct`,
+        // `assassinate_direct` on|off (game/DirectAsk.h, docs/OPENXR-ONLY.md step 3).
         L"vr_input.txt",
         // The Big Crunch's occupation (Occupation.h, docs/CRUNCH-OCCUPATION-RESEARCH.md): the
         // read-only dump, and the whole map put under Mongol control on each load.
