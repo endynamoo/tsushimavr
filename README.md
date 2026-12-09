@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.448** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.449** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -251,10 +251,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 ### Cutscenes and the story
 
-- ✅ Cutscenes through Jin's eyes where the shot allows, otherwise on a floating screen
-- ✅ Hold A for 2 s to fast-forward a cutscene (B stops it)
-- ✅ Young Jin's flashback in his eyes
-- 🟡 Tutorials that stop time pass on their own
+- 🟡 Being stamped out
 
 ### The launcher, menus and safety
 
