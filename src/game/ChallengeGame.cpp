@@ -20,7 +20,7 @@
 namespace tsv::challenge {
 namespace {
 
-constexpr int kMostFoes = 48;
+constexpr int kMostFoes = 96;  // the survey reaches 60 m (the horde lists 96 as well)
 // The foes near are counted this often (the roster is not free).
 constexpr uint64_t kCountEveryMs = 100;
 // Flags older than this are not believed: the pose job stopped calling Drive (a load, a menu).
@@ -85,35 +85,62 @@ void LogSettings(const Settings& s, bool exists) {
         s.front ? "an enemy in front (`front`)" : "any enemy near");
 }
 
-// Every living hostile person within `radius` (AllFoes.h): the count, the count in front of the
-// gaze, and those in front (for the alert).
+// Every living hostile person within `radius` (AllFoes.h: the census's, aware of Jin, and the
+// world's list's, unaware too): the count, the count in front of the gaze, and those in front
+// (for the alert). For the log: the counts by source, and the nearest within kSurveyCm.
 struct Near {
     int all = 0;
     int front = 0;
     uintptr_t fronts[kMostFoes] = {};
     uintptr_t alls[kMostFoes] = {};
     int listed = 0;
+    int aware = 0;      // of `all`: in the census
+    int unaware = 0;    // of `all`: the world's list only
+    int surveyed = 0;   // living foes within kSurveyCm
+    float nearest = -1.0f;  // cm, the nearest of them (-1: none)
+    debugtools::FoeCount counted;  // the sources, over kSurveyCm
 };
 
 void CountNear(float radius, Near* out) {
     static debugtools::NearFoe listed[kMostFoes];
+    const float survey = radius > kSurveyCm ? radius : kSurveyCm;
     debugtools::FoeCount counted;
-    const int n = debugtools::AllFoesNear(listed, kMostFoes, radius, &counted);
+    const int n = debugtools::AllFoesNear(listed, kMostFoes, survey, &counted);
     float gaze = 0.0f;
     const bool gazeKnown = realhit::Gaze(&gaze);
     const float fx = std::cos(gaze), fy = std::sin(gaze);
     *out = Near();
-    out->listed = n;
+    out->counted = counted;
+    out->surveyed = n;
     for (int i = 0; i < n; ++i) {
         if (!listed[i].who) continue;
-        out->alls[out->all++] = listed[i].who;
         const float cm = std::sqrt(listed[i].dx * listed[i].dx + listed[i].dy * listed[i].dy);
+        if (out->nearest < 0.0f || cm < out->nearest) out->nearest = cm;
+        if (!(cm <= radius)) continue;
+        ++out->listed;
+        ++(listed[i].aware ? out->aware : out->unaware);
+        out->alls[out->all++] = listed[i].who;
         const bool front = !gazeKnown || cm < 1.0f ||
                            (listed[i].dx * fx + listed[i].dy * fy) / cm >= kFrontCos;
         if (front) {
             out->fronts[out->front++] = listed[i].who;
         }
     }
+}
+
+// The sources of a count, for the start's and the no-challenge's lines.
+void SourcesText(const Near& n, char* out, size_t size) {
+    char nearest[48] = "nobody";
+    if (n.nearest >= 0.0f) {
+        std::snprintf(nearest, sizeof(nearest), "%.1f m", n.nearest / 100.0f);
+    }
+    std::snprintf(out, size,
+                  "%d in the census, %d unaware from the world's list; the census had %d, the "
+                  "world's list %d characters (%s); within %.0f m: %d living foe(s), the nearest "
+                  "%s",
+                  n.aware, n.unaware, n.counted.roster, n.counted.world,
+                  n.counted.hooked ? "its hooks ready" : "its hooks NOT ready: the census only",
+                  kSurveyCm / 100.0f, n.surveyed, nearest);
 }
 
 // The flash's target, alive and up, on the flat (Challenge.h PickFlashTarget): the FIRST flash
@@ -263,6 +290,9 @@ void Drive(uintptr_t base) {
                     g_alertWaiting = true;
                 }
                 xr::CuePulse(0.6f, 120);
+                char sources[256];
+                SourcesText(nearby, sources, sizeof(sources));
+                Log("%s: START (%s)", kName, sources);
                 Log("%s: START: %d enemies within %.0f m %s (%d in front, %d near in all) are "
                     "alerted and come at Jin; the FIRST draw or pull is a sure flash on the "
                     "nearest within %.0f m (any speed, any way, any weapon%s), later ones within "
@@ -272,13 +302,16 @@ void Drive(uintptr_t base) {
                     s.reach / 100.0f, s.chain, s.timeMs / 1000.0);
                 break;
             }
-            case Event::NoFoes:
+            case Event::NoFoes: {
                 xr::CuePulse(0.25f, 400);  // a long, weak buzz: no challenge
+                char sources[256];
+                SourcesText(nearby, sources, sizeof(sources));
                 Log("%s: the gesture, but no enemy within %.0f m%s (%d near in all, %d in "
-                    "front): no challenge",
+                    "front: %s): no challenge",
                     kName, s.radius / 100.0f, s.front ? " in front (`front`)" : "", nearby.all,
-                    nearby.front);
+                    nearby.front, sources);
                 break;
+            }
             case Event::Again:
                 Log("%s: the gesture while a challenge runs (%d cut(s) so far): nothing", kName,
                     run.chain());
