@@ -372,6 +372,32 @@ The flow: the menu's **Practice yard** loads it, the realm fades into the red-li
 Samurai look and the dummies come in. From the yard, B or the hand-sign menu brings the panel
 back, and Continue or Load queues the real save. The realm covers that load.
 
+### 4.5 Built: the smallest yard (2026-12-09, `feat/practice-yard`, untested in the headset)
+
+Behind `main_menu.txt` `yard on` (**off** by default: the hold is untested, so the ship-on rule
+waits for a headset test; off, the menu is as before). Code: `src/game/PracticeYard.h` (pure,
+`practice_yard_selftest`), `src/game/PracticeYardGame.cpp`.
+
+- **Practice yard** loads the newest save as Continue does (no mod save yet) and arms the yard.
+- Once Jin has been in the world for 4 s: three posts 5 m ahead (35 degrees apart). Each dummy
+  is one member through the spawn system (caller `yard`, faction Mongol): a copy of the roster
+  entry of the nearest living melee enemy of the game's within 300 m (no archers, villagers or
+  named ones), in his roster; it appears where the game spawns it and is led to its post
+  (`roommove::Lead`, as Ghost Host's clones).
+- **Held passive** [static]: the waves tell each member what to do through `SetInstruction`
+  (`+0xA84280`): 3 attack now, 2 close in, 1 hold back, 0 not an attacker; the brain starts an
+  attack (4) only after a 3. A mid hook at its start (made the first time a yard starts) gives a
+  dummy 1 instead of 3 or 2. A dummy is known by its brain: `[holder+0x28]` is the brain that
+  `+0x699BD0` returns, `[person+0xA58]`.
+- A fallen dummy comes back after 4 s. The yard ends when Jin is 100 m away (a load, a fast
+  travel), when `yard` is off, or when the armed load never comes (5 min). Nothing is saved by
+  the yard (the dummies are in memory only; the game's own autosave runs as after any Continue).
+- Not done: the yard's own spot (it is wherever the save stands); the realm's menu in the world
+  (leave by the game's pause menu: Load, or Quit to the title); the red light; the Samurai look.
+- **Risks:** with no melee enemy of the game's within 300 m (a quiet save spot) no dummy can be
+  made (the log says so every 10 s); an enemy's own reactions (a counter, a kick) may attack
+  without a 3 (logged as "ATTACKED anyway"); the dummies still circle and guard while held back.
+
 ## 5. The beta plan (Fri 2026-12-18)
 
 Rough estimates, one agent each, in order. **Bold** items are the beta core. The rest is

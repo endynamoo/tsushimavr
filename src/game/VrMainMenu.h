@@ -60,6 +60,28 @@ inline bool VrFromText(const std::string& text) {
     return on;
 }
 
+// main_menu.txt's `yard on|off` (the practice yard, PracticeYard.h): OFF unless a `yard on` line
+// (the last `yard` line wins). Not shipped on: the dummies' hold is untested in the headset (the
+// ship-on rule's exception until a test passes: with it off the menu is as before).
+inline bool YardFromText(const std::string& text) {
+    bool on = false;
+    size_t from = 0;
+    while (from <= text.size()) {
+        size_t to = text.find('\n', from);
+        if (to == std::string::npos) to = text.size();
+        std::string line = text.substr(from, to - from);
+        from = to + 1;
+        const size_t hash = line.find('#');
+        if (hash != std::string::npos) line.resize(hash);
+        line = detail::Lower(detail::Trim(line));
+        if (line.rfind("yard", 0) != 0 || (line.size() > 4 && line[4] != ' ' && line[4] != '\t')) continue;
+        const std::string value = detail::Trim(line.substr(4));
+        if (value == "on") on = true;
+        if (value == "off") on = false;
+    }
+    return on;
+}
+
 // --- Auto load: menu_auto_load= in tsushimavr_state.txt -----------------------------------
 
 inline constexpr const wchar_t* kStateFile = L"tsushimavr_state.txt";  // as vrmenu::kStateFile
@@ -287,6 +309,7 @@ struct View {
     bool hasSave = false;     // Continue and Load lit
     size_t saves = 0;         // the Load page's rows (kMaxSaveRows at most are shown)
     bool startFresh = true;   // Start fresh lit (only with the mod's own save in use)
+    bool yard = false;        // Practice yard lit (main_menu.txt `yard on`, and a save to load)
 };
 
 inline std::vector<Button> Buttons(const View& v) {
@@ -297,7 +320,7 @@ inline std::vector<Button> Buttons(const View& v) {
             out.push_back({Item::Load, -1, 40, 212, 600, 272, v.hasSave});
             out.push_back({Item::NewGame, -1, 40, 288, 600, 348, true});
             out.push_back({Item::StartFresh, -1, 40, 364, 600, 424, v.startFresh});
-            out.push_back({Item::PracticeYard, -1, 40, 440, 600, 500, false});  // coming (phase 2)
+            out.push_back({Item::PracticeYard, -1, 40, 440, 600, 500, v.yard && v.hasSave});
             out.push_back({Item::Settings, -1, 640, 96, 920, 156, true});
             out.push_back({Item::Quit, -1, 640, 172, 920, 232, true});
             out.push_back({Item::AutoLoad, -1, 40, 548, 920, 616, true});
@@ -335,7 +358,7 @@ inline int HitButton(const std::vector<Button>& buttons, float u, float v) {
 
 // --- The state machine --------------------------------------------------------------------
 
-enum class Action { None, Continue, LoadSlot, NewGame, StartFresh, Settings, Quit, AutoLoadOn, AutoLoadOff };
+enum class Action { None, Continue, LoadSlot, NewGame, StartFresh, Settings, Quit, AutoLoadOn, AutoLoadOff, PracticeYard };
 
 inline const char* ActionName(Action a) {
     switch (a) {
@@ -348,6 +371,7 @@ inline const char* ActionName(Action a) {
         case Action::Quit: return "Quit";
         case Action::AutoLoadOn: return "Auto load on";
         case Action::AutoLoadOff: return "Auto load off";
+        case Action::PracticeYard: return "Practice yard";
     }
     return "?";
 }
@@ -385,8 +409,11 @@ class Machine {
 public:
     // Opened (at the boot, or by holding B): the main page; the triggers must be let go first.
     // `startFresh`: Start fresh is offered (the mod's own save is in use this launch).
-    void Open(bool hasSave, bool autoLoad, const std::vector<SaveEntry>& saves, bool startFresh = true) {
+    // `yard`: Practice yard is offered (main_menu.txt `yard on`; lit only with a save).
+    void Open(bool hasSave, bool autoLoad, const std::vector<SaveEntry>& saves, bool startFresh = true,
+              bool yard = false) {
         page_ = Page::Main;
+        yard_ = yard;
         hasSave_ = hasSave;
         startFresh_ = startFresh;
         autoLoad_ = autoLoad;
@@ -459,7 +486,7 @@ public:
     void SetStatus(const std::string& s) { status_ = s; }
 
     Page page() const { return page_; }
-    View view() const { return View{page_, hasSave_, saves_.size(), startFresh_}; }
+    View view() const { return View{page_, hasSave_, saves_.size(), startFresh_, yard_}; }
     int hover(int hand) const { return hand == 0 || hand == 1 ? hover_[hand] : -1; }
     int focus() const { return focus_; }
     bool autoLoad() const { return autoLoad_; }
@@ -527,6 +554,19 @@ private:
                 status_ = "Loading " + SlotTitle(out->slot) + "...";
                 break;
             }
+            case Item::PracticeYard: {
+                // The newest save, as Continue; the yard starts once Jin is in the world.
+                const int i = NewestContinue(saves_);
+                if (i < 0) {
+                    out->refused = true;
+                    return;
+                }
+                out->action = Action::PracticeYard;
+                out->slot = saves_[static_cast<size_t>(i)].slot;
+                page_ = Page::Busy;
+                status_ = "Loading " + SlotTitle(out->slot) + " for the practice yard...";
+                break;
+            }
             case Item::Load:
                 Go(Page::Load);
                 status_.clear();
@@ -579,6 +619,7 @@ private:
     Page page_ = Page::Main;
     bool hasSave_ = false;
     bool startFresh_ = true;
+    bool yard_ = false;
     bool autoLoad_ = false;
     std::vector<SaveEntry> saves_;
     bool armed_[2] = {false, false};

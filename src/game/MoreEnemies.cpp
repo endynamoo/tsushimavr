@@ -18,6 +18,7 @@
 #include "game/LegendsWorldGame.h"
 #include "game/OniGroupsGame.h"
 #include "game/OverrunGame.h"
+#include "game/PracticeYardGame.h"
 #include "game/RealHit.h"
 #include "game/SpawnSystem.h"
 
@@ -1317,6 +1318,61 @@ uintptr_t MakeOfKindAs(uint64_t kind, const float jinAt[3], float nearCm, const 
 }
 }  // namespace
 
+uintptr_t MakeCopyNear(const float jinAt[3], float nearCm, spawnsys::Caller caller,
+                       spawnsys::Faction faction, bool (*takes)(int32_t archetype),
+                       const char** why, int32_t* donor) {
+    const char* dummy = nullptr;
+    const char*& reason = why ? *why : dummy;
+    reason = "";
+    if (!g_hordeReady) {
+        reason = "the horde's code is not as expected";
+        return 0;
+    }
+    const uint8_t heroTeam = Get<uint8_t>(g_base + horde::kHeroTeam, 0xFF);
+    std::lock_guard lock(g_hordeLock);
+    uintptr_t bestRoster = 0, bestMember = 0;
+    int32_t bestArchetype = -1;
+    float bestCm = nearCm;
+    int fighters = 0;
+    for (int r = 0; r < g_rosterList.count(); ++r) {
+        const uintptr_t roster = g_rosterList.at(r);
+        if (!IsRoster(roster)) continue;
+        const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
+        const int32_t n = Get<int32_t>(roster + horde::kMemberCount, 0);
+        for (int i = 0; list && i < n && i < kMostMembersRead; ++i) {
+            const uintptr_t member = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+            const uintptr_t who = Get<uintptr_t>(member + horde::kMemberPerson, 0);
+            if (!member || !who || IsOursAny(member)) continue;
+            const Person p = ReadPerson(who, heroTeam);
+            if (!p.who || !p.fighter || !p.enemy || !p.alive) continue;
+            const float cm = Meters(p.at, jinAt) * 100.0f;
+            if (!(cm <= nearCm)) continue;
+            ++fighters;
+            const int32_t archetype = Get<int32_t>(who + horde::kArchetype, -1);
+            if (takes && !takes(archetype)) continue;
+            if (cm <= bestCm && EntryOf(roster, member)) {
+                bestCm = cm;
+                bestRoster = roster;
+                bestMember = member;
+                bestArchetype = archetype;
+            }
+        }
+    }
+    if (!bestRoster) {
+        reason = fighters ? "no enemy of a kind it takes near Jin (only archers, villagers or named ones)"
+                          : "no roster with an enemy of the game's near Jin";
+        return 0;
+    }
+    if (donor) *donor = bestArchetype;
+    spawnsys::Request q;
+    q.caller = caller;
+    q.faction = faction;
+    q.roster = bestRoster;
+    q.entry = EntryOf(bestRoster, bestMember);
+    q.kind = 0;  // the entry's own kind
+    return spawnsys::Spawn(q, &reason);
+}
+
 int CheckKindMade(uintptr_t* appeared, int most, int* alive) {
     spawnsys::Note notes[spawnsys::Inbox::kSize];
     const int n = spawnsys::TakeNotes(spawnsys::Caller::Legends, notes, spawnsys::Inbox::kSize);
@@ -1487,6 +1543,8 @@ void HordeTick(const float eye[3], float yaw, bool playing) {
     GroupTick(eye, yaw, playing);
     // oni.txt: the Oni groups, beside the game's Mongols (OniGroups.h).
     onigroups::Tick(eye, yaw, playing);
+    // The menu's practice yard: its dummies (PracticeYard.h).
+    practiceyard::Tick(eye, yaw, playing);
     // legends_world.txt's red: where the head looks, for "an Oni ahead" (LegendsWorld.h).
     legendsworld::NoteView(eye, yaw);
     if (!g_hordeOn.load(std::memory_order_relaxed) || !playing) {

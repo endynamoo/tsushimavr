@@ -18,6 +18,8 @@ void Setup(const std::wstring& dir);
 
 // main_menu.txt's `vr` this launch (on: the seamless boot is forced on, B is the menu's).
 bool Wanted();
+// main_menu.txt's `yard on` this launch (the practice yard offered; off by default). Any thread.
+bool YardWanted();
 // The menu is up: the seamless boot holds for a pick (any thread).
 bool MenuUp();
 // Holding B during the auto load (seamless::XrTick): the menu comes up.

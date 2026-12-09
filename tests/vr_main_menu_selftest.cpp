@@ -153,6 +153,17 @@ void TestButtons() {
     Check("buttons: a save: Continue lit", b[static_cast<size_t>(Find(b, vm::Item::Continue))].enabled);
     Check("buttons: a save: Practice yard still greyed",
           !b[static_cast<size_t>(Find(b, vm::Item::PracticeYard))].enabled);
+    view.yard = true;
+    b = vm::Buttons(view);
+    Check("buttons: yard on and a save: Practice yard lit",
+          b[static_cast<size_t>(Find(b, vm::Item::PracticeYard))].enabled);
+    view.hasSave = false;
+    b = vm::Buttons(view);
+    Check("buttons: yard on, no save: Practice yard greyed",
+          !b[static_cast<size_t>(Find(b, vm::Item::PracticeYard))].enabled);
+    view.hasSave = true;
+    view.yard = false;
+    b = vm::Buttons(view);
     // Every button inside the panel, none overlapping, rows at least 16 px (mm) apart vertically
     // or side by side.
     bool inside = true, apart = true;
@@ -375,6 +386,33 @@ void TestMachineHover() {
     Check("machine: and the page stays", m.page() == vm::Page::Main);
     o = Click(m, vm::Item::PracticeYard);
     Check("machine: Practice yard is coming: refused", o.refused && o.action == vm::Action::None);
+}
+
+void TestMachineYard() {
+    vm::Machine m;
+    const std::vector<vm::SaveEntry> saves = Saves();
+    m.Open(true, false, saves, true, true);
+    vm::Output o = Click(m, vm::Item::PracticeYard);
+    Check("yard: Practice yard loads the newest save", o.action == vm::Action::PracticeYard && !o.refused &&
+                                                           o.slot == saves[static_cast<size_t>(vm::NewestContinue(saves))].slot);
+    Check("yard: busy while it loads", m.page() == vm::Page::Busy);
+    Check("yard: the status says so", m.status().find("practice yard") != std::string::npos);
+    Check("yard: the action is named", std::string(vm::ActionName(vm::Action::PracticeYard)) == "Practice yard");
+    vm::Machine none;
+    none.Open(false, false, {}, true, true);
+    o = Click(none, vm::Item::PracticeYard);
+    Check("yard: no save: refused", o.refused && o.action == vm::Action::None);
+    vm::Machine off;
+    off.Open(true, false, saves, true, false);
+    o = Click(off, vm::Item::PracticeYard);
+    Check("yard: yard off: refused", o.refused && o.action == vm::Action::None);
+    Check("yard: switch off by default", !vm::YardFromText("") && !vm::YardFromText("vr on\n"));
+    Check("yard: yard on", vm::YardFromText("vr on\nyard on\n"));
+    Check("yard: the last line wins", !vm::YardFromText("yard on\nyard off\n") &&
+                                          vm::YardFromText("yard off\nYARD ON  # try it\n"));
+    Check("yard: a comment is no switch", !vm::YardFromText("# yard on\n"));
+    Check("yard: another word is no switch", !vm::YardFromText("yardstick on\n"));
+    Check("yard: vr is not read as yard", vm::VrFromText("yard off\n"));
 }
 
 void TestMachineContinueLoad() {
@@ -697,6 +735,7 @@ int main() {
     TestMachineTrigger();
     TestMachineHover();
     TestMachineContinueLoad();
+    TestMachineYard();
     TestMachineNewGame();
     TestMachineAutoLoadAndFresh();
     TestMachineSticks();

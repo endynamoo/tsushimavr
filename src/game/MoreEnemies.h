@@ -216,6 +216,7 @@ void Set(bool on, const Settings& settings);
 }  // namespace tsv::enemies
 
 #include "game/IntroHorde.h"
+#include "game/SpawnSystem.h"
 
 namespace tsv::enemies {
 
@@ -264,6 +265,14 @@ uintptr_t MakeOfKind(uint64_t kind, const float jinAt[3], float nearCm, const ch
 // The same, for the Spirit Dog (SpiritDog.h): caller Spirit, Faction::Ally (turned when it
 // appears; its notes are the Spirit caller's).
 uintptr_t MakeAllyOfKind(uint64_t kind, const float jinAt[3], float nearCm, const char** why);
+// The practice yard's dummies (PracticeYard.h), the game's thread: one member made through the
+// spawn system (`caller`, `faction`) from the roster entry of the living hostile fighter of the
+// game's nearest Jin (within `nearCm`) whose archetype `takes` allows, in that fighter's roster,
+// with the entry's own kind. Returns the member, or 0 with `why`; `donor` (optional) the
+// fighter's archetype.
+uintptr_t MakeCopyNear(const float jinAt[3], float nearCm, spawnsys::Caller caller,
+                       spawnsys::Faction faction, bool (*takes)(int32_t archetype),
+                       const char** why, int32_t* donor);
 // The members MakeOfKind made that appeared since the last call (their person is written to
 // `appeared`, at most `most`, each once; the spawn system's notes). Returns how many; `alive`
 // (optional) how many of them are up.

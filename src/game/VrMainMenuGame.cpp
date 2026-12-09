@@ -15,6 +15,7 @@
 
 #include "common/Log.h"
 #include "game/MainMenuGame.h"
+#include "game/PracticeYardGame.h"
 #include "game/SeamlessBootGame.h"
 #include "game/VrMainMenu.h"
 #include "game/VrMainMenuPanel.h"
@@ -29,6 +30,7 @@ std::mutex g_mutex;  // the machine and what the game's thread tells the panel
 // The launch's (Setup, the control thread; read after it).
 std::atomic<bool> g_wanted{false};
 std::atomic<bool> g_menuUp{false};
+std::atomic<bool> g_yard{false};  // main_menu.txt `yard on`
 std::wstring g_dir;
 std::vector<SaveEntry> g_saves;  // under g_mutex
 bool g_hasSave = false;          // under g_mutex: Continue can load something
@@ -195,7 +197,8 @@ void SaveAutoLoad(bool on) {
 
 void Open(const char* why) {
     const bool fresh = StartFreshOffered();
-    g_machine.Open(g_hasSave, g_autoLoadTicked, g_saves, fresh);
+    const bool yard = g_yard.load(std::memory_order_relaxed);
+    g_machine.Open(g_hasSave, g_autoLoadTicked, g_saves, fresh, yard);
     if (!fresh) Log("vr main menu: Start fresh greyed (the mod's own save is not in use this launch)");
     g_open = true;
     g_placed = false;
@@ -214,7 +217,10 @@ void Setup(const std::wstring& dir) {
     done = true;
     g_dir = dir;
     bool menuThere = false;
-    const bool vr = VrFromText(ReadAll(dir + L"main_menu.txt", &menuThere));
+    const std::string menuText = ReadAll(dir + L"main_menu.txt", &menuThere);
+    const bool vr = VrFromText(menuText);
+    const bool yard = YardFromText(menuText);
+    g_yard.store(vr && yard, std::memory_order_relaxed);
     bool stateThere = false;
     const AutoLoad autoLoad = AutoLoadFromText(ReadAll(dir + kStateFile, &stateThere));
     std::string where;
@@ -242,9 +248,14 @@ void Setup(const std::wstring& dir) {
             newest >= 0 ? saves[static_cast<size_t>(newest)].label.c_str() : "nothing (only backups)");
     }
     Log("vr main menu: the boot: %s", boot.why);
+    Log("vr main menu: Practice yard %s", yard ? (hasSave ? "offered (main_menu.txt: yard on)"
+                                                          : "offered but greyed (no save to load)")
+                                               : "greyed (main_menu.txt has no `yard on`)");
 }
 
 bool Wanted() { return g_wanted.load(std::memory_order_relaxed); }
+
+bool YardWanted() { return g_yard.load(std::memory_order_relaxed); }
 
 bool MenuUp() { return g_wanted.load(std::memory_order_relaxed) && g_menuUp.load(std::memory_order_relaxed); }
 
@@ -348,7 +359,8 @@ XrOut UpdateLocked(const XrIn& in, Output* picked) {
         g_autoLoadTicked = o.action == Action::AutoLoadOn;
         SaveAutoLoad(g_autoLoadTicked);
     }
-    if (o.action == Action::Continue || o.action == Action::LoadSlot || o.action == Action::NewGame) {
+    if (o.action == Action::Continue || o.action == Action::LoadSlot || o.action == Action::NewGame ||
+        o.action == Action::PracticeYard) {
         g_pending = Pending{o.action, o.slot, GetTickCount64()};
     }
     *picked = o;
@@ -438,7 +450,9 @@ void GameTick() {
     // Continue over the boot's own load needs no request; the others wait for the title world
     // (or the loaded world) to take requests. Asked outside g_mutex (seamless's lock is taken
     // before this one on the XR thread).
-    const bool resume = p.action == Action::Continue && seamless::BootLoadQueued();
+    // The practice yard loads as Continue does, and arms the yard (PracticeYard.h).
+    const bool yard = p.action == Action::PracticeYard;
+    const bool resume = (p.action == Action::Continue || yard) && seamless::BootLoadQueued();
     if (!resume && !mainmenu::MenuPickReady()) {
         static uint64_t logged = 0;
         if (logged != p.at) {
@@ -452,8 +466,9 @@ void GameTick() {
         if (g_pending.at != p.at || g_pending.action != p.action) return;  // gone (the wait's cap)
         g_pending = Pending{};
     }
-    if (p.action == Action::Continue && seamless::BootLoadQueued()) {
-        Log("vr main menu: Continue: the newest save's load the boot queued goes on");
+    if ((p.action == Action::Continue || yard) && seamless::BootLoadQueued()) {
+        Log("vr main menu: %s: the newest save's load the boot queued goes on", ActionName(p.action));
+        if (yard) practiceyard::Arm();
         CloseMenu("Continue: the boot's load goes on");
         seamless::MenuResume("Continue over the boot's own load");
         return;
@@ -464,6 +479,7 @@ void GameTick() {
                                                 : mainmenu::MenuQueueLoad(p.slot, &how, &lasting);
     if (ok) {
         Log("vr main menu: %s: queued: %s; the realm holds until Jin", ActionName(p.action), how.c_str());
+        if (yard) practiceyard::Arm();
         CloseMenu("the game's load is queued");
         seamless::MenuLoad(how.c_str());
         return;

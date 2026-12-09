@@ -70,6 +70,11 @@ void TestParse() {
     s = Parse("# nothing\n\n   \n", &bad);
     Check("parse: comments and blanks", bad == 0 && s.rules.size() == Defaults().rules.size());
 
+    s = Parse("vr on\nyard on\nyard off\n", &bad);
+    Check("parse: the VR menu's `vr` and `yard` words are understood", bad == 0);
+    s = Parse("yard maybe\n", &bad);
+    Check("parse: `yard` takes only on or off", bad == 1);
+
     s = Parse("rename Continue = Begin\n", &bad);
     Decision d = Decide(s, "continue", None());
     Check("parse: rename replaces the default", bad == 0 && d.action == Action::Rename && d.to == "Begin");

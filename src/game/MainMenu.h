@@ -132,6 +132,8 @@ inline void DropRule(Settings* s, std::string_view label) {
 //                                    1920 x 1080 screen from the top left (0..1920, 0..1080)
 //   vr on|off                        the VR main menu in the boot's realm (game/VrMainMenu.h;
 //                                    on with no such line): read there, not here
+//   yard on|off                      the VR main menu's Practice yard (game/PracticeYard.h;
+//                                    off with no such line): read there, not here
 // `bad` counts the lines not understood.
 inline Settings Parse(std::string_view text, int* bad) {
     Settings s = Defaults();
@@ -199,8 +201,9 @@ inline Settings Parse(std::string_view text, int* bad) {
         } else if (word == "KEEP") {
             ok = !rest.empty();
             if (ok) DropRule(&s, rest);
-        } else if (word == "VR") {
-            // The VR main menu's switch (game/VrMainMenu.h VrFromText reads it): on or off.
+        } else if (word == "VR" || word == "YARD") {
+            // The VR main menu's switch and its practice yard's (game/VrMainMenu.h VrFromText,
+            // YardFromText read them): on or off.
             ok = Key(rest) == "ON" || Key(rest) == "OFF";
         } else if (word == "DEFAULTS") {
             ok = Key(rest) == "OFF" || Key(rest) == "ON";

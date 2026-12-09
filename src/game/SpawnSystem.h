@@ -99,7 +99,7 @@ inline Faction FactionOfArchetype(int32_t archetype) {
 
 // --- Callers ----------------------------------------------------------------------------------
 
-enum class Caller : uint8_t { Groups, Horde, Legends, Oni, Fortress, Clones, Spirit, Overrun, Count };
+enum class Caller : uint8_t { Groups, Horde, Legends, Oni, Fortress, Clones, Spirit, Overrun, Yard, Count };
 inline constexpr int kCallers = static_cast<int>(Caller::Count);
 
 inline const char* CallerName(Caller c) {
@@ -112,6 +112,7 @@ inline const char* CallerName(Caller c) {
         case Caller::Clones: return "clones";
         case Caller::Spirit: return "spirit";  // the Spirit Dog (SpiritDog.h), an ally
         case Caller::Overrun: return "overrun";  // overrun.txt towns: the garrisons (Overrun.h)
+        case Caller::Yard: return "yard";  // the practice yard's dummies (PracticeYard.h)
         default: return "?";
     }
 }
@@ -127,7 +128,8 @@ struct Policy {
 };
 
 inline Policy PolicyOf(Caller c) {
-    if (c == Caller::Fortress || c == Caller::Clones || c == Caller::Spirit) {
+    // The practice yard's three dummies are asked one at a time, by the player's pick.
+    if (c == Caller::Fortress || c == Caller::Clones || c == Caller::Spirit || c == Caller::Yard) {
         return Policy{false, false, false};
     }
     return Policy{};
