@@ -15,6 +15,7 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"
 #include "game/AnimalKind.h"
+#include "game/RealHit.h"
 
 namespace tsv::enemies {
 namespace {
@@ -334,7 +335,7 @@ bool g_big = false;         // this fight is a big battle (horde::Big)
 std::atomic<bool> g_harmBig{false};
 std::atomic<bool> g_bigShared{false};  // g_big for HordeBigBattle(), any thread
 std::atomic<int> g_harmAllies{0};
-std::atomic<int> g_harmTeam{-1};        // the hero's team byte
+std::atomic<int> g_harmTeam{-1};        // the +0x3496774 byte; -1 until the horde ticks (a gate)
 std::atomic<float> g_harmJinX{0.0f}, g_harmJinY{0.0f};
 std::atomic<float> g_harmScale{1.0f};   // <ally harm>
 std::atomic<int> g_harmKeep{1};         // <keep>
@@ -530,7 +531,9 @@ struct Person {
     uintptr_t who = 0;
     float at[3] = {};
     bool alive = false;
-    bool ally = false;
+    bool ally = false;     // of Jin's side, by the game's side test (horde::SideOf)
+    bool enemy = false;    // of the hostile side; neither when the side is not known
+    bool byteAlly = false; // what the old team-byte test said (logged, for the comparison)
     bool fighter = false;  // a person who fights: not a villager, not an animal
 };
 
@@ -547,7 +550,10 @@ Person ReadPerson(uintptr_t who, uint8_t heroTeam) {
                 (animal::Flags(archetype) & animal::kPersonFlag) != 0 && archetype != kPedMale &&
                 archetype != kPedFemale;
     const uintptr_t team = Get<uintptr_t>(who + horde::kTeam, 0);
-    p.ally = team && Get<uint8_t>(team + horde::kTeamId, 0xFF) == heroTeam;
+    p.byteAlly = team && Get<uint8_t>(team + horde::kTeamId, 0xFF) == heroTeam;
+    const horde::Side side = horde::SideOf(realhit::SideOfPerson(who), realhit::HostileSide());
+    p.ally = side == horde::Side::Ally;
+    p.enemy = side == horde::Side::Enemy;
     return p;
 }
 
@@ -601,6 +607,9 @@ struct Census {
     // how many of them the rosters had not.
     int worldEnemies = 0, worldAllies = 0;
     int addedEnemies = 0, addedAllies = 0;
+    // The rosters' living fighters near Jin by the game's side test, and how many of them the
+    // old team-byte test would have called allies (fix/horde-sides: it called the enemies so).
+    int sideAllies = 0, sideEnemies = 0, sideUnknown = 0, byteAllies = 0;
 };
 
 void Look(const float jinAt[3], uint8_t heroTeam, Census* c) {
@@ -625,16 +634,21 @@ void Look(const float jinAt[3], uint8_t heroTeam, Census* c) {
             if (!ours) {
                 RememberSpot(member, roster, p.at);  // where the game's own appeared
             }
-            if (!ours && !p.ally && c->candidates < kMostSpots) {
+            if (!ours && p.enemy && c->candidates < kMostSpots) {
                 c->candidate[c->candidates] = member;
                 c->candidateRoster[c->candidates] = roster;
                 ++c->candidates;
             }
             if (!p.alive || Meters(p.at, jinAt) * 100.0f > horde::kNearCm) continue;
+            if (p.byteAlly) ++c->byteAllies;
             if (p.ally) {
+                ++c->sideAllies;
                 ++allies;
                 if (c->allyCount < kMostSpots) c->ally[c->allyCount++] = who;
+            } else if (!p.enemy) {
+                ++c->sideUnknown;  // the side not known (yet): neither ally nor enemy
             } else {
+                ++c->sideEnemies;
                 ++enemies;
                 if (c->enemyCount < kMostSpots) c->enemy[c->enemyCount++] = who;
                 if (ours) ++c->extrasAlive;
@@ -1350,7 +1364,7 @@ uintptr_t MakeOfKind(uint64_t kind, const float jinAt[3], float nearCm, const ch
             const uintptr_t who = Get<uintptr_t>(member + horde::kMemberPerson, 0);
             if (!member || !who) continue;
             const Person p = ReadPerson(who, heroTeam);
-            if (!p.who || !p.fighter || p.ally || !p.alive ||
+            if (!p.who || !p.fighter || !p.enemy || !p.alive ||
                 Meters(p.at, jinAt) * 100.0f > nearCm) {
                 continue;
             }
@@ -1484,25 +1498,21 @@ void HordeHit(uintptr_t target, uintptr_t hit) {
         // A weapon: its owner (RE-NOTES "Real hits").
         by = Get<uintptr_t>(Get<uintptr_t>(by + horde::kWeaponHolder, 0) + horde::kHolderOwner, 0);
     }
+    const int hostile = realhit::HostileSide();
+    const horde::Side targetSide = horde::SideOf(realhit::SideOfPerson(target), hostile);
     if (!by || by == target || !IsPerson(by)) {
-        // Bouts 160 and 161 never harmed an ally: say what hit the hero's team instead.
-        const uintptr_t tt = Get<uintptr_t>(target + horde::kTeam, 0);
-        if (tt && Get<uint8_t>(tt + horde::kTeamId, 0xFF) == static_cast<uint8_t>(team) &&
-            by != target) {
+        // Bouts 160 and 161 never harmed an ally: say what hit Jin's side instead.
+        if (targetSide == horde::Side::Ally && by != target) {
             g_allyHitNoAttacker.fetch_add(1, std::memory_order_relaxed);
             g_allyHitAttackerVt.store(raw ? VtableRva(raw) : 0, std::memory_order_relaxed);
         }
         return;  // Jin (CHero) is never "by": his hits are left alone
     }
-    const uintptr_t targetTeam = Get<uintptr_t>(target + horde::kTeam, 0);
-    const uintptr_t byTeam = Get<uintptr_t>(by + horde::kTeam, 0);
-    if (!targetTeam || !byTeam) {
-        return;
-    }
+    // By the game's side test (horde::SideOf), not the team byte, which reads the enemies as
+    // allies (fix/horde-sides).
     horde::AllyHit h;
-    h.targetAlly = Get<uint8_t>(targetTeam + horde::kTeamId, 0xFF) == static_cast<uint8_t>(team);
-    h.byEnemy = Get<uint8_t>(byTeam + horde::kTeamId, static_cast<uint8_t>(team)) !=
-                static_cast<uint8_t>(team);
+    h.targetAlly = targetSide == horde::Side::Ally;
+    h.byEnemy = horde::SideOf(realhit::SideOfPerson(by), hostile) == horde::Side::Enemy;
     if (!h.targetAlly || !h.byEnemy) {
         return;
     }
@@ -1602,7 +1612,7 @@ void HordeTick(const float eye[3], float yaw, bool playing) {
     CountRecentAllies(jinAt, heroTeam, now, &c);
     c.count.ours = c.extrasAlive;
     CheckExtras(now, jinAt, eye, yaw);
-    if (c.count.allies > 0 || c.count.enemies > 0) {
+    if (horde::Fighting(c.count)) {
         if (!g_fightSeen || now - g_fightSeen > horde::kFightGapMs) {
             ++g_fights;
             g_made = 0;
@@ -1621,7 +1631,7 @@ void HordeTick(const float eye[3], float yaw, bool playing) {
         g_big = false;  // quiet for long: the battle is over
     }
     const bool wasBig = g_big;
-    g_big = horde::Big(s, g_big, c.count.allies);
+    g_big = horde::Big(s, g_big, c.count.allies, c.count.enemies);
     if (g_big && !wasBig) {
         Log("horde: fight %llu is a big battle (%d allies near Jin): at least %d Mongols from "
             "now on, however many allies fall",
@@ -1638,7 +1648,7 @@ void HordeTick(const float eye[3], float yaw, bool playing) {
     static uint64_t lastBleed = 0;
     const float bleedSeconds = lastBleed ? static_cast<float>(now - lastBleed) / 1000.0f : 0.0f;
     lastBleed = now;
-    if (g_big && c.count.allies > s.keep) {
+    if (g_big && c.count.allies > s.keep && c.count.enemies > 0) {
         for (int i = 0; i < c.allyCount; ++i) {
             const uintptr_t who = c.ally[i];
             if (!IsPerson(who) || Get<int32_t>(who + horde::kArchetype, -1) != horde::kSamurai ||
@@ -1672,7 +1682,9 @@ void HordeTick(const float eye[3], float yaw, bool playing) {
         Log("horde: fight %llu: %d allies, %d enemies (%d of them added, alive), target %d%s; "
             "%d added in this fight%s; %u ally hits made harder; %.0f fps%s; %d rosters (%d of "
             "the enemy near, %llu evicted); the world's list %d enemies and %d allies near (%d "
-            "and %d not in a roster); ally hits: %s; %u ally bleeds",
+            "and %d not in a roster); ally hits: %s; %u ally bleeds; sides near (game's test, "
+            "hostile side %d, 0 not learned: 2): %d allies, %d enemies, %d unknown (the old "
+            "team byte: %d allies)",
             static_cast<unsigned long long>(g_fights), c.count.allies, c.count.enemies,
             c.extrasAlive, target, g_big ? "" : " (not a big battle)", g_made,
             g_failures > 0 ? " (some never appeared)" : "",
@@ -1680,7 +1692,8 @@ void HordeTick(const float eye[3], float yaw, bool playing) {
             g_rate.Room(s.minFps) ? "" : " (no room: no new enemies)", c.rosters,
             c.enemyRosters, static_cast<unsigned long long>(g_rostersEvicted), c.worldEnemies,
             c.worldAllies, c.addedEnemies, c.addedAllies, AllyWhyText().c_str(),
-            g_bled.load(std::memory_order_relaxed));
+            g_bled.load(std::memory_order_relaxed), realhit::HostileSide(), c.sideAllies,
+            c.sideEnemies, c.sideUnknown, c.byteAllies);
         if (made > 0) {
             Log("horde: a wave of %d (wanted %d)", made, want);
         }
