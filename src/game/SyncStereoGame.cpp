@@ -3,6 +3,7 @@
 // the second render, right after the tick's frame end, with the clock frozen.
 
 #include "game/SyncStereoGame.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -208,9 +209,9 @@ void WarnEyeHistory();
 
 std::string ReadSwitch(bool* there) {
     const std::wstring path = g_dir + L"native_stereo.txt";
-    *there = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    *there = switches::SwitchOnAt(path);
     if (!*there) return {};
-    std::ifstream file(path, std::ios::binary);
+    switches::Stream file(path, std::ios::binary);
     std::ostringstream text;
     text << file.rdbuf();
     return text.str();

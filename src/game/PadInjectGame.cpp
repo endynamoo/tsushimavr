@@ -1,4 +1,5 @@
 #include "game/PadInjectGame.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -118,7 +119,7 @@ bool ImageText(uintptr_t base, uint32_t* begin, uint32_t* size, uint32_t* image)
 }
 
 std::string ReadText(const std::wstring& path, bool* exists) {
-    std::ifstream in(path, std::ios::binary);
+    switches::Stream in(path, std::ios::binary);
     *exists = static_cast<bool>(in);
     return *exists ? std::string(std::istreambuf_iterator<char>(in), {}) : std::string();
 }

@@ -1,4 +1,5 @@
 #include "game/FortressGame.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -982,7 +983,7 @@ std::string ReadText(const std::wstring& path, bool* present) {
 
 void ReadSwitch(const std::wstring& dir) {
     bool present = false;
-    const std::string text = ReadText(dir + L"fortress.txt", &present);
+    const std::string text = switches::SwitchText(dir, L"fortress.txt", &present);
     static std::string lastText = "?";
     static bool lastPresent = false;
     if (text != lastText || present != lastPresent) {

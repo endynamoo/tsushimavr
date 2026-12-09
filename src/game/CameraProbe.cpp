@@ -16,6 +16,7 @@
 // right one can be chosen without guessing.
 
 #include "game/CameraProbe.h"
+#include "core/SwitchFiles.h"
 #include "game/AnchorBubble.h"
 #include "game/ArrowDeflect.h"
 #include "game/BlockHit.h"
@@ -280,9 +281,6 @@ std::atomic<float> g_upHeight{0.0f};
 std::atomic<bool> g_controlRunning{false};
 std::thread g_controlThread;
 std::wstring g_dir;
-// launcher_run.txt (core/RunOverride.h): the launcher's developer mode's choices for this run,
-// read once at Start and taken away. Read only after Start.
-std::vector<runoverride::Line> g_runLines;
 // sneak.txt (game/Sneak.h): read with the other settings, used in PublishHeadOffset.
 std::mutex g_sneakMutex;
 sneak::Settings g_sneak;
@@ -5461,7 +5459,7 @@ void PollReinAttachProbe() {
     std::string text;
     bool on = false;
     {
-        std::ifstream file(g_dir + L"rein_attach_probe.txt");
+        switches::Stream file(g_dir, L"rein_attach_probe.txt");
         if (file) {
             on = true;
             text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
@@ -5919,7 +5917,7 @@ void PollReinRope() {
     std::string text;
     bool exists = false;
     {
-        std::ifstream file(g_dir + L"reins.txt");
+        switches::Stream file(g_dir, L"reins.txt");
         if (file) {
             exists = true;
             text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
@@ -5997,7 +5995,7 @@ void PollReinRopeProbe() {
     std::string text;
     bool on = false;
     {
-        std::ifstream file(g_dir + L"rein_rope_probe.txt");
+        switches::Stream file(g_dir, L"rein_rope_probe.txt");
         if (file) {
             on = true;
             text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
@@ -20634,8 +20632,7 @@ void ProbeBoneHierarchy(uintptr_t job, uint64_t now) {
             return;
         }
     }
-    if (GetFileAttributesW((g_dir + L"bone_parent_probe.txt").c_str()) ==
-        INVALID_FILE_ATTRIBUTES) {
+    if (!switches::SwitchOn(g_dir, L"bone_parent_probe.txt")) {
         return;
     }
     lastProbe = now;
@@ -21389,8 +21386,7 @@ void RigScanThread() {
             continue;
         }
         const uint64_t now = GetTickCount64();
-        const bool enabled = GetFileAttributesW((g_dir + L"rig_scan.txt").c_str()) !=
-                             INVALID_FILE_ATTRIBUTES;
+        const bool enabled = switches::SwitchOn(g_dir, L"rig_scan.txt");
         if (g_rigDiagnostics.exchange(enabled, std::memory_order_relaxed) != enabled) {
             Log("rigscan: diagnostics %s", enabled ? "ON" : "OFF");
         }
@@ -21684,7 +21680,7 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
 }
 
 uintptr_t ReadHexFile(const std::wstring& path) {
-    std::ifstream file(path);
+    switches::Stream file(path);
     if (!file) {
         return 0;
     }
@@ -21697,7 +21693,7 @@ uintptr_t ReadHexFile(const std::wstring& path) {
 }
 
 int ReadHexList(const std::wstring& path, uintptr_t out[8]) {
-    std::ifstream file(path);
+    switches::Stream file(path);
     if (!file) {
         return 0;
     }
@@ -21719,7 +21715,7 @@ int ReadHexList(const std::wstring& path, uintptr_t out[8]) {
 }
 
 float ReadFloatFile(const std::wstring& path) {
-    std::ifstream file(path);
+    switches::Stream file(path);
     if (!file) {
         return 0.0f;
     }
@@ -21731,11 +21727,11 @@ float ReadFloatFile(const std::wstring& path) {
 void PollSwordButtons(const wchar_t* name, const char* where, const horsesword::Plan& fallback,
                       std::atomic<bool>* on, horsesword::Plan* plan) {
     const bool exists =
-        GetFileAttributesW((g_dir + name).c_str()) != INVALID_FILE_ATTRIBUTES;
+        switches::SwitchOn(g_dir, name);
     horsesword::Plan next = fallback;
     bool named = false;
     if (exists) {
-        std::ifstream file(g_dir + name);
+        switches::Stream file(g_dir, name);
         std::string text((std::istreambuf_iterator<char>(file)),
                          std::istreambuf_iterator<char>());
         named = text.find_first_not_of(" ,\t\r\n") != std::string::npos;
@@ -21863,7 +21859,7 @@ void ControlThread() {
             Log("camera: reset candidate list");
         }
         const bool hold =
-            GetFileAttributesW(cutscenePath.c_str()) != INVALID_FILE_ATTRIBUTES;
+            switches::SwitchOnAt(cutscenePath);
         if (hold != g_cutsceneHold.load(std::memory_order_relaxed)) {
             g_cutsceneHold.store(hold, std::memory_order_relaxed);
             Log("camera: cutscene hold %s", hold ? "ON" : "OFF");
@@ -21876,7 +21872,7 @@ void ControlThread() {
             Log("camera: head anchor boom=%.2f cm", boom);
         }
         const bool firstPerson =
-            GetFileAttributesW(firstPersonPath.c_str()) != INVALID_FILE_ATTRIBUTES;
+            switches::SwitchOnAt(firstPersonPath);
         if (firstPerson != g_firstPerson.load(std::memory_order_relaxed)) {
             g_firstPerson.store(firstPerson, std::memory_order_relaxed);
             Log("camera: first-person %s", firstPerson ? "ON" : "OFF");
@@ -21910,13 +21906,11 @@ void ControlThread() {
         steady::Caps steadyCaps;
         bool steadyBig = false;
         {
-            const bool on = GetFileAttributesW((g_dir + L"steady_render.txt").c_str()) !=
-                                INVALID_FILE_ATTRIBUTES &&
-                            GetFileAttributesW((g_dir + L"no_steady_render.txt").c_str()) ==
-                                INVALID_FILE_ATTRIBUTES;
+            const bool on = switches::SwitchOn(g_dir, L"steady_render.txt") &&
+                            !switches::SwitchOn(g_dir, L"no_steady_render.txt");
             if (on) {
                 float caps[2] = {0.0f, 0.0f};
-                std::ifstream file(g_dir + L"steady_render.txt");
+                switches::Stream file(g_dir, L"steady_render.txt");
                 file >> caps[0] >> caps[1];
                 steadyCaps.shadow = steady::ValidCap(caps[0], steady::kBigShadowCap);
                 steadyCaps.grass = steady::ValidCap(caps[1], steady::kBigGrassCap);
@@ -21984,7 +21978,7 @@ void ControlThread() {
         {
             float detail = NAN;
             {
-                std::ifstream file(g_dir + L"grass_detail.txt");
+                switches::Stream file(g_dir, L"grass_detail.txt");
                 float v = 0.0f;
                 if (file >> v) {
                     detail = v;
@@ -21993,7 +21987,7 @@ void ControlThread() {
             std::string text;
             bool have = false;
             {
-                std::ifstream file(g_dir + L"foliage.txt");
+                switches::Stream file(g_dir, L"foliage.txt");
                 if (file) {
                     have = true;
                     std::ostringstream all;
@@ -22059,7 +22053,7 @@ void ControlThread() {
         // weapon_finder.txt: the dropped-weapon finder (WeaponFinder.h), on without it. Words:
         // off, size <0.5..3>, reach_only, dim <0..1>.
         {
-            std::ifstream file(g_dir + L"weapon_finder.txt");
+            switches::Stream file(g_dir, L"weapon_finder.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22086,7 +22080,7 @@ void ControlThread() {
         // way. Without them, the defaults are used.
         {
             float radius = nativedraw::kCurve, level = nativedraw::kLevel;
-            std::ifstream file(g_dir + L"sword_curve.txt");
+            switches::Stream file(g_dir, L"sword_curve.txt");
             if (!(file >> radius)) {
                 radius = nativedraw::kCurve;
             }
@@ -22103,7 +22097,7 @@ void ControlThread() {
         // sword_weight.txt: 0 (off) to 2. Without a number, it is 1.
         {
             float weight = 1.0f;
-            std::ifstream file(g_dir + L"sword_weight.txt");
+            switches::Stream file(g_dir, L"sword_weight.txt");
             if (!(file >> weight)) {
                 weight = 1.0f;
             }
@@ -22113,44 +22107,35 @@ void ControlThread() {
             }
         }
         // no_block_effects.txt: no sparks, and no push, when the blade meets an attack.
-        g_blockEffects.store(GetFileAttributesW((g_dir + L"no_block_effects.txt").c_str()) ==
-                                 INVALID_FILE_ATTRIBUTES,
+        g_blockEffects.store(!switches::SwitchOn(g_dir, L"no_block_effects.txt"),
                              std::memory_order_relaxed);
         // sparks.txt: sparks wherever the blade meets something solid (ContactSparks.h).
-        blockhit::SetContactSparks(GetFileAttributesW((g_dir + L"sparks.txt").c_str()) !=
-                                   INVALID_FILE_ATTRIBUTES);
+        blockhit::SetContactSparks(switches::SwitchOn(g_dir, L"sparks.txt"));
         // eye_tag.txt: which eye each window image is, in its corner (recordings, AER).
-        capture::SetEyeTag(GetFileAttributesW((g_dir + L"eye_tag.txt").c_str()) !=
-                           INVALID_FILE_ATTRIBUTES);
+        capture::SetEyeTag(switches::SwitchOn(g_dir, L"eye_tag.txt"));
         // controller_overlay.txt: the Touch controllers in the window's lower corners, with
         // what is pressed (recordings; render/ControllerOverlay.h).
-        capture::SetControllerOverlay(GetFileAttributesW((g_dir + L"controller_overlay.txt").c_str()) !=
-                                      INVALID_FILE_ATTRIBUTES);
+        capture::SetControllerOverlay(switches::SwitchOn(g_dir, L"controller_overlay.txt"));
         // window_sparks.txt: the sparks are in the window too, for recordings.
-        capture::SetWindowSparks(GetFileAttributesW((g_dir + L"window_sparks.txt").c_str()) !=
-                                 INVALID_FILE_ATTRIBUTES);
+        capture::SetWindowSparks(switches::SwitchOn(g_dir, L"window_sparks.txt"));
         // bow_bend.txt: the hand's pull poses the bow's skeleton (the game's draw otherwise).
-        const bool bowBend = GetFileAttributesW((g_dir + L"bow_bend.txt").c_str()) !=
-                             INVALID_FILE_ATTRIBUTES;
+        const bool bowBend = switches::SwitchOn(g_dir, L"bow_bend.txt");
         if (g_bowBend.exchange(bowBend) != bowBend) {
             Log("bow: %s", bowBend ? "the hand's pull poses the bow (bow_bend.txt)"
                                    : "the game's own draw plays the bow");
         }
         // no_gadget_meshes.txt hides the torso gadgets' meshes.
-        const bool meshesOn = GetFileAttributesW((g_dir + L"no_gadget_meshes.txt").c_str()) ==
-                              INVALID_FILE_ATTRIBUTES;
+        const bool meshesOn = !switches::SwitchOn(g_dir, L"no_gadget_meshes.txt");
         if (g_gadgetMeshes.exchange(meshesOn) != meshesOn) {
             Log("gadget meshes: turned %s by the player", meshesOn ? "on" : "off");
         }
         // no_highlight.txt never lights up the scabbard.
-        const bool highlightOn = GetFileAttributesW((g_dir + L"no_highlight.txt").c_str()) ==
-                                 INVALID_FILE_ATTRIBUTES;
+        const bool highlightOn = !switches::SwitchOn(g_dir, L"no_highlight.txt");
         if (g_highlight.exchange(highlightOn) != highlightOn) {
             Log("highlight: turned %s by the player", highlightOn ? "on" : "off");
         }
         // no_sword_turn.txt keeps the sword and scabbard the way the game has them.
-        const bool halfTurn = GetFileAttributesW((g_dir + L"no_sword_turn.txt").c_str()) ==
-                            INVALID_FILE_ATTRIBUTES;
+        const bool halfTurn = !switches::SwitchOn(g_dir, L"no_sword_turn.txt");
         if (g_swordTurn.exchange(halfTurn) != halfTurn) {
             Log("draw: the sword and scabbard are %s", halfTurn ? "turned half way" : "the game's way");
         }
@@ -22167,7 +22152,7 @@ void ControlThread() {
         // or out of range, keeps its default.
         {
             float value[2] = {nativeturn::kStandStart * 57.2957795f, nativeturn::kStandWait};
-            std::ifstream file(g_dir + L"auto_center.txt");
+            switches::Stream file(g_dir, L"auto_center.txt");
             float read = 0.0f;
             for (int i = 0; i < 2 && file >> read; ++i) {
                 if (i == 0 ? nativeturn::ValidStandStart(read) : nativeturn::ValidStandWait(read)) {
@@ -22185,7 +22170,7 @@ void ControlThread() {
         // range, keeps its default; 0 turns either off.
         {
             float value[2] = {cameramath::RideHeight::kTime, nearcull::kRadius};
-            std::ifstream file(g_dir + L"ride_camera.txt");
+            switches::Stream file(g_dir, L"ride_camera.txt");
             float read = 0.0f;
             for (int i = 0; i < 2 && file >> read; ++i) {
                 if (i == 0 ? cameramath::ValidRideTime(read) : nearcull::ValidRadius(read)) {
@@ -22210,7 +22195,7 @@ void ControlThread() {
             const uintptr_t address =
                 reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + shadows::kDistanceOffset;
             float scale = 0.0f;
-            std::ifstream file(g_dir + L"shadow_distance.txt");
+            switches::Stream file(g_dir, L"shadow_distance.txt");
             if (!(file >> scale)) {
                 scale = shadows::kDefaultScale;
             }
@@ -22252,8 +22237,7 @@ void ControlThread() {
         // the eye anchor places the view (docs/EYE-ANCHOR.md).
         {
             const bool legacy =
-                eyeanchor::Route(GetFileAttributesW((g_dir + L"camera_legacy.txt").c_str()) !=
-                                 INVALID_FILE_ATTRIBUTES) == eyeanchor::Path::Legacy;
+                eyeanchor::Route(switches::SwitchOn(g_dir, L"camera_legacy.txt")) == eyeanchor::Path::Legacy;
             static bool said = false;
             if (g_cameraLegacy.exchange(legacy) != legacy || !said) {
                 said = true;
@@ -22262,8 +22246,7 @@ void ControlThread() {
             }
             // eye_sphere_hide.txt: only what of his head reaches into the anchor's sphere is
             // hidden, not the whole head. Not with camera_legacy.txt.
-            const bool sphere = GetFileAttributesW((g_dir + L"eye_sphere_hide.txt").c_str()) !=
-                                INVALID_FILE_ATTRIBUTES;
+            const bool sphere = switches::SwitchOn(g_dir, L"eye_sphere_hide.txt");
             if (g_sphereHide.exchange(sphere) != sphere) {
                 Log("anchor: %s", sphere ? "only the head joints in the sphere are hidden"
                                          : "the whole head is hidden");
@@ -22271,7 +22254,7 @@ void ControlThread() {
             // eye_anchor.txt: "<crouch time s> <crouch drop cm> <sphere radius cm> <margin cm>".
             std::string text;
             {
-                std::ifstream file(g_dir + L"eye_anchor.txt");
+                switches::Stream file(g_dir, L"eye_anchor.txt");
                 std::getline(file, text);
             }
             const eyeanchor::Settings settings = eyeanchor::ParseSettings(text.c_str());
@@ -22291,7 +22274,7 @@ void ControlThread() {
         {
             std::string text;
             {
-                std::ifstream file(g_dir + L"sneak.txt");
+                switches::Stream file(g_dir, L"sneak.txt");
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             }
             const sneak::Settings settings = sneak::Parse(text);
@@ -22317,7 +22300,7 @@ void ControlThread() {
         {
             std::string text;
             {
-                std::ifstream file(g_dir + L"lean_body.txt");
+                switches::Stream file(g_dir, L"lean_body.txt");
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             }
             const leanbody::Settings settings = leanbody::Parse(text);
@@ -22346,7 +22329,7 @@ void ControlThread() {
         {
             std::string text;
             {
-                std::ifstream file(g_dir + L"anchor_bubble.txt");
+                switches::Stream file(g_dir, L"anchor_bubble.txt");
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             }
             const anchorbubble::Settings settings = anchorbubble::Parse(text);
@@ -22381,7 +22364,7 @@ void ControlThread() {
         {
             std::string text;
             {
-                std::ifstream file(g_dir + L"collar.txt");
+                switches::Stream file(g_dir, L"collar.txt");
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             }
             const collarcap::Settings settings = collarcap::Parse(text);
@@ -22405,7 +22388,7 @@ void ControlThread() {
         {
             bodycull::Settings settings;  // off
             {
-                std::ifstream file(g_dir + L"body_cull.txt");
+                switches::Stream file(g_dir, L"body_cull.txt");
                 if (file) {
                     std::string text;
                     text.assign(std::istreambuf_iterator<char>(file),
@@ -22434,7 +22417,7 @@ void ControlThread() {
         {
             float eyeForward = 0.0f;
             float eyeUp = 8.0f;
-            std::ifstream file(g_dir + L"eye_offset.txt");
+            switches::Stream file(g_dir, L"eye_offset.txt");
             float a = 0.0f, b = 0.0f;
             if (file >> a >> b && std::fabs(a) <= 50.0f && std::fabs(b) <= 50.0f) {
                 eyeForward = a;
@@ -22447,14 +22430,12 @@ void ControlThread() {
             }
         }
         // anchors.txt holds the hilt with the game's own grip.
-        const bool anchors = GetFileAttributesW((g_dir + L"anchors.txt").c_str()) !=
-                             INVALID_FILE_ATTRIBUTES;
+        const bool anchors = switches::SwitchOn(g_dir, L"anchors.txt");
         if (g_anchors.exchange(anchors) != anchors) {
             Log("anchor: the hilt %s", anchors ? "ON" : "off");
         }
         // no_rein_anchors.txt leaves his hands with the controllers on the reins.
-        const bool reinAnchors = GetFileAttributesW((g_dir + L"no_rein_anchors.txt").c_str()) ==
-                                 INVALID_FILE_ATTRIBUTES;
+        const bool reinAnchors = !switches::SwitchOn(g_dir, L"no_rein_anchors.txt");
         if (g_reinAnchors.exchange(reinAnchors) != reinAnchors) {
             Log("reins: his hands on the reins %s", reinAnchors ? "ON (when reins.txt holds them)"
                                                                : "off (no_rein_anchors.txt)");
@@ -22462,8 +22443,7 @@ void ControlThread() {
         // no_reins_follow_hands.txt puts his hands back on the saddle's rein ends; without it
         // his hands stay with the player's and the reins follow them (ReinFollow.h).
         const bool reinsFollow =
-            GetFileAttributesW((g_dir + L"no_reins_follow_hands.txt").c_str()) ==
-            INVALID_FILE_ATTRIBUTES;
+            !switches::SwitchOn(g_dir, L"no_reins_follow_hands.txt");
         if (g_reinsFollow.exchange(reinsFollow) != reinsFollow) {
             Log("reins: %s", reinsFollow
                                  ? "the reins follow his hands (ON)"
@@ -22471,8 +22451,7 @@ void ControlThread() {
                                    "(no_reins_follow_hands.txt)");
         }
         // rein_bisect.txt lifts candidate joints in turn, to see which carry the rein.
-        const bool bisect = GetFileAttributesW((g_dir + L"rein_bisect.txt").c_str()) !=
-                            INVALID_FILE_ATTRIBUTES;
+        const bool bisect = switches::SwitchOn(g_dir, L"rein_bisect.txt");
         if (g_reinBisect.exchange(bisect) != bisect) {
             Log("rein bisect: %s", bisect ? "ON (one group lifted 25 cm at a time, 4 s each)" : "off");
         }
@@ -22483,53 +22462,43 @@ void ControlThread() {
         // reins.txt's rope lines: the rein's own bones follow the hands (ReinRope.h).
         PollReinRope();
         // open_hand.txt opens his empty hands.
-        const bool openHand = GetFileAttributesW((g_dir + L"open_hand.txt").c_str()) !=
-                              INVALID_FILE_ATTRIBUTES;
+        const bool openHand = switches::SwitchOn(g_dir, L"open_hand.txt");
         if (g_openHand.exchange(openHand) != openHand) {
             Log("fingers: open hands %s", openHand ? "ON" : "off");
         }
         // fingers.txt bends his fingers round the hilt, surfaces and each other.
-        const bool fingersOn = GetFileAttributesW((g_dir + L"fingers.txt").c_str()) !=
-                               INVALID_FILE_ATTRIBUTES;
+        const bool fingersOn = switches::SwitchOn(g_dir, L"fingers.txt");
         if (g_fingers.exchange(fingersOn) != fingersOn) {
             Log("fingers: %s", fingersOn ? "ON" : "off");
         }
-        g_touchHaptics.store(GetFileAttributesW((g_dir + L"no_touch_haptics.txt").c_str()) ==
-                                 INVALID_FILE_ATTRIBUTES,
+        g_touchHaptics.store(!switches::SwitchOn(g_dir, L"no_touch_haptics.txt"),
                              std::memory_order_relaxed);
         // haptics.txt: the combat haptics' words (xr/Haptics.h, docs/HAPTICS.md). No file:
         // all on at 1.
         {
             std::string text;
-            std::ifstream file(g_dir + L"haptics.txt");
+            switches::Stream file(g_dir, L"haptics.txt");
             if (file) {
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             }
             xr::SetHaptics(haptics::Parse(text));
         }
         // physical_blocks.txt makes the real blade block.
-        blockhit::SetOn(GetFileAttributesW((g_dir + L"physical_blocks.txt").c_str()) !=
-                        INVALID_FILE_ATTRIBUTES);
+        blockhit::SetOn(switches::SwitchOn(g_dir, L"physical_blocks.txt"));
         // real_hits.txt makes real swings hit enemies.
-        realhit::SetGuards(GetFileAttributesW((g_dir + L"enemy_guards.txt").c_str()) !=
-                           INVALID_FILE_ATTRIBUTES);
-        realhit::SetFinishers(GetFileAttributesW((g_dir + L"finishers.txt").c_str()) !=
-                              INVALID_FILE_ATTRIBUTES);
+        realhit::SetGuards(switches::SwitchOn(g_dir, L"enemy_guards.txt"));
+        realhit::SetFinishers(switches::SwitchOn(g_dir, L"finishers.txt"));
         // finisher_old_feel.txt: the mod keeps turning and centring his body in the game's
         // moves, with the old blend and timing (RealHit.h SetMoveFeel).
-        realhit::SetMoveFeel(GetFileAttributesW((g_dir + L"finisher_old_feel.txt").c_str()) ==
-                             INVALID_FILE_ATTRIBUTES);
+        realhit::SetMoveFeel(!switches::SwitchOn(g_dir, L"finisher_old_feel.txt"));
         // guard_break.txt: swings that an enemy's guard stops wear it down, and break it.
-        realhit::SetGuardBreak(GetFileAttributesW((g_dir + L"guard_break.txt").c_str()) !=
-                               INVALID_FILE_ATTRIBUTES);
-        roommove::SetPace(GetFileAttributesW((g_dir + L"combat_pace.txt").c_str()) !=
-                          INVALID_FILE_ATTRIBUTES);
-        realhit::SetDamageByHit(GetFileAttributesW((g_dir + L"damage_by_hit.txt").c_str()) !=
-                                INVALID_FILE_ATTRIBUTES);
+        realhit::SetGuardBreak(switches::SwitchOn(g_dir, L"guard_break.txt"));
+        roommove::SetPace(switches::SwitchOn(g_dir, L"combat_pace.txt"));
+        realhit::SetDamageByHit(switches::SwitchOn(g_dir, L"damage_by_hit.txt"));
         // damage_power.txt: on without it, `off` in it turns it off, and its words tune it
         // (DamagePower.h): real hits do the game's MeleeDamage by power and body part.
         {
-            std::ifstream file(g_dir + L"damage_power.txt");
+            switches::Stream file(g_dir, L"damage_power.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22543,7 +22512,7 @@ void ControlThread() {
         // damage.txt: on without it, `hits off` in it turns it off, and its words set how many
         // strikes kill each class (HitsToKill.h).
         {
-            std::ifstream file(g_dir + L"damage.txt");
+            switches::Stream file(g_dir, L"damage.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22557,7 +22526,7 @@ void ControlThread() {
         // dismember.txt: on without it (the probe and the cut, following the game's Blood
         // option), `off` or `probe` in it, and its words tune it (Dismember.h).
         {
-            std::ifstream file(g_dir + L"dismember.txt");
+            switches::Stream file(g_dir, L"dismember.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22571,7 +22540,7 @@ void ControlThread() {
         // death_probe.txt (off without it) and death_anims.txt (on without it): deaths traced,
         // and the mod's killing hits with the blade's real speed (DeathProbe.h).
         for (const bool anims : {false, true}) {
-            std::ifstream file(g_dir + (anims ? L"death_anims.txt" : L"death_probe.txt"));
+            switches::Stream file(g_dir, (anims ? L"death_anims.txt" : L"death_probe.txt"));
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22588,7 +22557,7 @@ void ControlThread() {
         }
         // ragdoll.txt (off without it; probe or on) and enemy_weapons.txt (off without it).
         for (const bool weapons : {false, true}) {
-            std::ifstream file(g_dir + (weapons ? L"enemy_weapons.txt" : L"ragdoll.txt"));
+            switches::Stream file(g_dir, (weapons ? L"enemy_weapons.txt" : L"ragdoll.txt"));
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22606,7 +22575,7 @@ void ControlThread() {
         // blood.txt: on without it (x2.5, only with the game's Blood option on), `off` or
         // `blood <x>` in it (Blood.h).
         {
-            std::ifstream file(g_dir + L"blood.txt");
+            switches::Stream file(g_dir, L"blood.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22620,7 +22589,7 @@ void ControlThread() {
         // gash.txt: on without it (blood spots along a blade's cut, only with the game's Blood
         // option on), `off` or `probe` in it (Gash.h).
         {
-            std::ifstream file(g_dir + L"gash.txt");
+            switches::Stream file(g_dir, L"gash.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22638,27 +22607,23 @@ void ControlThread() {
         // no_arrow_assist.txt: no help toward an enemy near the arrow's line (ArrowAssist.h).
         {
             const bool assist =
-                GetFileAttributesW((g_dir + L"no_arrow_assist.txt").c_str()) ==
-                INVALID_FILE_ATTRIBUTES;
+                !switches::SwitchOn(g_dir, L"no_arrow_assist.txt");
             if (assist != g_arrowAssist.exchange(assist, std::memory_order_relaxed)) {
                 Log("bow: arrow aim help %s", assist ? "ON (ArrowAssist.h)"
                                                      : "off (no_arrow_assist.txt)");
             }
         }
         // no_heavy_swing.txt: every swing is the light attack (HeavySwing.h).
-        realhit::SetHeavySwings(GetFileAttributesW((g_dir + L"no_heavy_swing.txt").c_str()) ==
-                                INVALID_FILE_ATTRIBUTES);
+        realhit::SetHeavySwings(!switches::SwitchOn(g_dir, L"no_heavy_swing.txt"));
         // prop_hits.txt: real swings break breakable props (PropKind.h, RealHit.h).
-        realhit::SetProps(GetFileAttributesW((g_dir + L"prop_hits.txt").c_str()) !=
-                          INVALID_FILE_ATTRIBUTES);
+        realhit::SetProps(switches::SwitchOn(g_dir, L"prop_hits.txt"));
         // animal_hits.txt: real swings hit animals too (AnimalKind.h).
-        realhit::SetAnimals(GetFileAttributesW((g_dir + L"animal_hits.txt").c_str()) !=
-                            INVALID_FILE_ATTRIBUTES);
+        realhit::SetAnimals(switches::SwitchOn(g_dir, L"animal_hits.txt"));
         // hit_tag.txt: a tag hash in hex for every hit (empty: the one asked before the
         // guard-break branch, 0027FF8070A4ED1C). An experiment toward enemies who guard.
         {
             uint64_t tag = 0;
-            std::ifstream file(g_dir + L"hit_tag.txt");
+            switches::Stream file(g_dir, L"hit_tag.txt");
             if (file) {
                 std::string text;
                 file >> text;
@@ -22668,7 +22633,7 @@ void ControlThread() {
         }
         {
             int react = 1;
-            std::ifstream file(g_dir + L"guard_react.txt");
+            switches::Stream file(g_dir, L"guard_react.txt");
             if (file) {
                 file >> react;
             }
@@ -22676,7 +22641,7 @@ void ControlThread() {
         }
         {
             int kind = -1;
-            std::ifstream file(g_dir + L"hit_kind.txt");
+            switches::Stream file(g_dir, L"hit_kind.txt");
             if (file && !(file >> kind)) {
                 kind = 9;  // an empty file: the game's own attacks' kind
             }
@@ -22688,7 +22653,7 @@ void ControlThread() {
             // unless a fourth number 0 turns it off.
             float chance = 0.6f;
             int cooldown = 1500, ruleType = 1, sidestep = 1;
-            std::ifstream file(g_dir + L"enemy_dodge.txt");
+            switches::Stream file(g_dir, L"enemy_dodge.txt");
             const bool on = static_cast<bool>(file);
             if (on && file >> chance >> cooldown >> ruleType) {
                 int value = 1;
@@ -22701,7 +22666,7 @@ void ControlThread() {
         {
             // enemy_defend.txt: real hits count toward the enemies' decision to defend (on with
             // no file; "off", "game" or the most real hits; EnemyDefend.h).
-            std::ifstream file(g_dir + L"enemy_defend.txt");
+            switches::Stream file(g_dir, L"enemy_defend.txt");
             std::string text;
             if (file) {
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
@@ -22711,8 +22676,8 @@ void ControlThread() {
         {
             // enemy_block_anim.txt (on with no file) and kage_kill_anim.txt (off with no file):
             // an enemy plays his own Blocked or Kill reaction (EnemyReaction.h).
-            std::ifstream block(g_dir + L"enemy_block_anim.txt");
-            std::ifstream kill(g_dir + L"kage_kill_anim.txt");
+            switches::Stream block(g_dir, L"enemy_block_anim.txt");
+            switches::Stream kill(g_dir, L"kage_kill_anim.txt");
             std::string blockText, killText;
             if (block) {
                 blockText.assign(std::istreambuf_iterator<char>(block), std::istreambuf_iterator<char>());
@@ -22723,32 +22688,22 @@ void ControlThread() {
             enemyreaction::SetSwitches(enemyreaction::ParseBlock(blockText, static_cast<bool>(block)),
                                        enemyreaction::ParseKill(killText, static_cast<bool>(kill)));
         }
-        realhit::SetAimTarget(GetFileAttributesW((g_dir + L"aim_target.txt").c_str()) !=
-                              INVALID_FILE_ATTRIBUTES);
-        realhit::SetPairReact(GetFileAttributesW((g_dir + L"pair_react.txt").c_str()) !=
-                              INVALID_FILE_ATTRIBUTES);
-        realhit::SetSoloReact(GetFileAttributesW((g_dir + L"react_solo.txt").c_str()) !=
-                              INVALID_FILE_ATTRIBUTES);
-        realhit::SetBrowse(GetFileAttributesW((g_dir + L"react_browse.txt").c_str()) !=
-                           INVALID_FILE_ATTRIBUTES);
-        fakeattack::SetOn(GetFileAttributesW((g_dir + L"fake_attack.txt").c_str()) !=
-                          INVALID_FILE_ATTRIBUTES);
-        fakeattack::SetProbe(GetFileAttributesW((g_dir + L"plan_probe.txt").c_str()) !=
-                             INVALID_FILE_ATTRIBUTES);
-        fakeattack::SetGuard(GetFileAttributesW((g_dir + L"fake_guard.txt").c_str()) !=
-                             INVALID_FILE_ATTRIBUTES);
-        fakeattack::SetEvents(GetFileAttributesW((g_dir + L"fake_events.txt").c_str()) !=
-                              INVALID_FILE_ATTRIBUTES);
+        realhit::SetAimTarget(switches::SwitchOn(g_dir, L"aim_target.txt"));
+        realhit::SetPairReact(switches::SwitchOn(g_dir, L"pair_react.txt"));
+        realhit::SetSoloReact(switches::SwitchOn(g_dir, L"react_solo.txt"));
+        realhit::SetBrowse(switches::SwitchOn(g_dir, L"react_browse.txt"));
+        fakeattack::SetOn(switches::SwitchOn(g_dir, L"fake_attack.txt"));
+        fakeattack::SetProbe(switches::SwitchOn(g_dir, L"plan_probe.txt"));
+        fakeattack::SetGuard(switches::SwitchOn(g_dir, L"fake_guard.txt"));
+        fakeattack::SetEvents(switches::SwitchOn(g_dir, L"fake_events.txt"));
         // combat_trace.txt: the combat arbiter's 'body:' trace with no limit (CombatArbiter.h).
-        arbiter::SetTrace(GetFileAttributesW((g_dir + L"combat_trace.txt").c_str()) !=
-                          INVALID_FILE_ATTRIBUTES);
-        standoff::SetOn(GetFileAttributesW((g_dir + L"standoff_probe.txt").c_str()) !=
-                        INVALID_FILE_ATTRIBUTES);
+        arbiter::SetTrace(switches::SwitchOn(g_dir, L"combat_trace.txt"));
+        standoff::SetOn(switches::SwitchOn(g_dir, L"standoff_probe.txt"));
         // blade_wipe.txt: wiping the blade with the left hand (BladeWipe.h). Its words ("clean",
         // "none", "stow" or "gesture", "drift <cm>", "done <0-1>", "rate <x>", "hold <ms>", "stick <ms>",
         // "follow <ms>", "right <0-1>", "left <0-1>", "probe") may be on any line.
         {
-            std::ifstream file(g_dir + L"blade_wipe.txt");
+            switches::Stream file(g_dir, L"blade_wipe.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22789,7 +22744,7 @@ void ControlThread() {
         }
         // scabbard.txt: a held scabbard or sheath blocks and hits (Scabbard.h); on by default.
         {
-            std::ifstream file(g_dir + L"scabbard.txt");
+            switches::Stream file(g_dir, L"scabbard.txt");
             std::string text;
             if (file) {
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
@@ -22816,7 +22771,7 @@ void ControlThread() {
         // hand_to_hand.txt: the bare hands as a weapon (Unarmed.h, hand-to-hand H1 and H2): the
         // fists punch, the forearms guard. OFF without the file, until the owner's headset test.
         {
-            std::ifstream file(g_dir + L"hand_to_hand.txt");
+            switches::Stream file(g_dir, L"hand_to_hand.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22853,7 +22808,7 @@ void ControlThread() {
         // parry_kick.txt (ParryKick.h): a perfect arm parry, then an arm swing, kicks the
         // parried attacker. OFF without the file; `probe` logs only. Needs hand_to_hand.txt.
         {
-            std::ifstream file(g_dir + L"parry_kick.txt");
+            switches::Stream file(g_dir, L"parry_kick.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22883,7 +22838,7 @@ void ControlThread() {
         // tanto.txt: the tanto by hand and its assassinations (Tanto.h, docs/TANTO.md). Its
         // words ("reach 12", "neck 20", "damage 0.5", ...) may be on any line.
         {
-            std::ifstream file(g_dir + L"tanto.txt");
+            switches::Stream file(g_dir, L"tanto.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22896,7 +22851,7 @@ void ControlThread() {
             {
                 // dual_wield.txt (DualWield.h, docs/DUAL-WIELD.md): no file is ON with the
                 // defaults; `off` turns it all off.
-                std::ifstream dual(g_dir + L"dual_wield.txt");
+                switches::Stream dual(g_dir, L"dual_wield.txt");
                 std::string words;
                 if (dual) {
                     words.assign(std::istreambuf_iterator<char>(dual), std::istreambuf_iterator<char>());
@@ -22923,7 +22878,7 @@ void ControlThread() {
             }
             {
                 // grab_prefer.txt: the grabs' weights (GrabChoice.h), a development knob.
-                std::ifstream prefer(g_dir + L"grab_prefer.txt");
+                switches::Stream prefer(g_dir, L"grab_prefer.txt");
                 std::string words;
                 if (prefer) {
                     words.assign(std::istreambuf_iterator<char>(prefer), std::istreambuf_iterator<char>());
@@ -22944,7 +22899,7 @@ void ControlThread() {
             }
             {
                 // grab_system.txt (Grab.h, docs/GRAB-SYSTEM.md): the shadow and the selection.
-                std::ifstream file(g_dir + L"grab_system.txt");
+                switches::Stream file(g_dir, L"grab_system.txt");
                 std::string words;
                 if (file) {
                     words.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
@@ -23038,8 +22993,7 @@ void ControlThread() {
             } else if (changed) {
                 Log("tanto: tanto.txt off");
             }
-            const bool probe = GetFileAttributesW((g_dir + L"tanto_probe.txt").c_str()) !=
-                               INVALID_FILE_ATTRIBUTES;
+            const bool probe = switches::SwitchOn(g_dir, L"tanto_probe.txt");
             if (g_tantoProbe.exchange(probe) != probe) {
                 Log("tanto probe: tanto_probe.txt %s", probe ? "ON: Jin's carried things every 2 s"
                                                               : "off");
@@ -23049,7 +23003,7 @@ void ControlThread() {
         // scripted standoff (standoffs.txt, retired 2026-12-08: no longer read). Its words may be
         // on any line, so the whole small file is read.
         {
-            std::ifstream file(g_dir + L"challenge.txt");
+            switches::Stream file(g_dir, L"challenge.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23061,8 +23015,7 @@ void ControlThread() {
             challenge::SetSettings(exists, text);
             // standoffs.txt is retired: said once if it is there, and never read.
             static bool retiredSaid = false;
-            if (!retiredSaid && GetFileAttributesW((g_dir + L"standoffs.txt").c_str()) !=
-                                    INVALID_FILE_ATTRIBUTES) {
+            if (!retiredSaid && switches::SwitchOn(g_dir, L"standoffs.txt")) {
                 retiredSaid = true;
                 Log("challenge: standoffs.txt is retired and ignored (2026-12-08: no scripted "
                     "standoff; challenge.txt starts the challenge)");
@@ -23070,7 +23023,7 @@ void ControlThread() {
         }
         // mushin.txt: Mushin, the focus (MushinGame.h, docs/MUSHIN.md); its words on any line.
         {
-            std::ifstream file(g_dir + L"mushin.txt");
+            switches::Stream file(g_dir, L"mushin.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23086,7 +23039,7 @@ void ControlThread() {
         // clock held at 12:00 and the weather Clear; its words ("hour 12", "weather clear",
         // "off", "probe") on any line.
         {
-            std::ifstream file(g_dir + L"sunshine.txt");
+            switches::Stream file(g_dir, L"sunshine.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23100,7 +23053,7 @@ void ControlThread() {
         // legends_world.txt: Legends' world look (LegendsWorld.h): "probe" (read only) and "red"
         // (the Legends red near Oni-held camps).
         {
-            std::ifstream file(g_dir + L"legends_world.txt");
+            switches::Stream file(g_dir, L"legends_world.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23114,7 +23067,7 @@ void ControlThread() {
         // mushin_wind.txt: the focus's gust of the game's wind and the breath (MushinWind.h);
         // on without it, "off" or its words on any line.
         {
-            std::ifstream file(g_dir + L"mushin_wind.txt");
+            switches::Stream file(g_dir, L"mushin_wind.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23128,7 +23081,7 @@ void ControlThread() {
         // mushin_layers.txt: which systems keep real time in Mushin's focus (MushinLayers.h);
         // the defaults without it (Jin, the wind and the leaves real, the rest slowed).
         {
-            std::ifstream file(g_dir + L"mushin_layers.txt");
+            switches::Stream file(g_dir, L"mushin_layers.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23140,13 +23093,12 @@ void ControlThread() {
             mushin::SetLayers(exists, text);
         }
         // movement_probe.txt: one CSV line per move solve of Jin's (MoveSolveGame.h), read only.
-        movesolve::SetProbe(GetFileAttributesW((g_dir + L"movement_probe.txt").c_str()) !=
-                                INVALID_FILE_ATTRIBUTES,
+        movesolve::SetProbe(switches::SwitchOn(g_dir, L"movement_probe.txt"),
                             g_dir);
         // kage_kubi.txt: Kage-Kubi, the tanto's blink and cut (KageKubiGame.h,
         // docs/KAGE-KUBI.md). A development switch: on with no file, "off" in it turns it off.
         {
-            std::ifstream file(g_dir + L"kage_kubi.txt");
+            switches::Stream file(g_dir, L"kage_kubi.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23160,7 +23112,7 @@ void ControlThread() {
         // ghost_host.txt: the Ghost Host spell (GhostHost.h, cast by a hand sign,
         // hand_signs.txt). On with no file; "off", "dry" (P2), "resolve probe" (P3).
         {
-            std::ifstream file(g_dir + L"ghost_host.txt");
+            switches::Stream file(g_dir, L"ghost_host.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23174,7 +23126,7 @@ void ControlThread() {
         // iai.txt: the Iai Flash, a fast draw across the draw line is a cut (IaiGame.h,
         // docs/IAI-FLASH.md). A development switch: on with no file, "off" in it turns it off.
         {
-            std::ifstream file(g_dir + L"iai.txt");
+            switches::Stream file(g_dir, L"iai.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23188,7 +23140,7 @@ void ControlThread() {
         // chi_homura.txt: Chi-Homura, the blade's life-stealing fire (ChiHomuraGame.h,
         // docs/CHI-HOMURA.md). A development switch: on with no file, "off" in it turns it off.
         {
-            std::ifstream file(g_dir + L"chi_homura.txt");
+            switches::Stream file(g_dir, L"chi_homura.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23203,7 +23155,7 @@ void ControlThread() {
         // through the game's displacement map (GrassTouchGame.h, docs/GRASS-TOUCH.md). A
         // development switch: on with no file, "off" in it turns it off.
         {
-            std::ifstream file(g_dir + L"grass_touch.txt");
+            switches::Stream file(g_dir, L"grass_touch.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23217,7 +23169,7 @@ void ControlThread() {
         // legends_enemies.txt: the game's enemies swapped to their Oni archetypes in normal
         // fights (LegendsEnemiesGame.h, docs/LEGENDS-ENEMIES.md). Off with no file.
         {
-            std::ifstream file(g_dir + L"legends_enemies.txt");
+            switches::Stream file(g_dir, L"legends_enemies.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23249,10 +23201,8 @@ void ControlThread() {
             mushin::SetUnlocked(true);
         }
         // no_guard_cut.txt: real hits no longer cut through enemies' guards (still in Mushin).
-        mushin::SetGuardCut(GetFileAttributesW((g_dir + L"no_guard_cut.txt").c_str()) ==
-                            INVALID_FILE_ATTRIBUTES);
-        realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
-                       INVALID_FILE_ATTRIBUTES);
+        mushin::SetGuardCut(!switches::SwitchOn(g_dir, L"no_guard_cut.txt"));
+        realhit::SetOn(switches::SwitchOn(g_dir, L"real_hits.txt"));
         // more_attackers.txt: "<melee> <archers> <together> <free archers> <crowd>
         // <attacks> <at once> <often> <archer gap> <melee in ranged waves>", each optional. More melee enemies and
         // archers attack at once, archers shoot while the melee enemies attack (off by
@@ -23263,7 +23213,7 @@ void ControlThread() {
         // <archer gap> seconds apart, and the melee attackers keep attacking while a ranged wave
         // runs (<melee in ranged waves>, on unless 0) (MoreAttackers.h).
         {
-            std::ifstream file(g_dir + L"more_attackers.txt");
+            switches::Stream file(g_dir, L"more_attackers.txt");
             const bool on = static_cast<bool>(file);
             std::string text;
             if (on) {
@@ -23283,7 +23233,7 @@ void ControlThread() {
             if (own) {
                 text.assign(std::istreambuf_iterator<char>(file), {});
             }
-            const runoverride::Say say = runoverride::Find(g_runLines, "more_enemies.txt");
+            const runoverride::Say say = runoverride::Find(switches::Load(g_dir), "more_enemies.txt");
             const bool on = say == runoverride::Say::None ? own : say == runoverride::Say::On;
             static std::string logged;
             std::string mine = own ? "on \"" + text + "\"" : std::string("off (no file)");
@@ -23301,7 +23251,7 @@ void ControlThread() {
         // the intro's beach, the Mongol rosters get more members, in waves, out of view, and
         // the Mongols' hits on the allies do more damage: no ally is added (IntroHorde.h).
         {
-            std::ifstream file(g_dir + L"intro_horde.txt");
+            switches::Stream file(g_dir, L"intro_horde.txt");
             const bool on = static_cast<bool>(file);
             std::string text;
             if (on) {
@@ -23312,7 +23262,7 @@ void ControlThread() {
         // parry_timing.txt: <perfect> <soft> <block> seconds before the blades meet.
         {
             float lead[3] = {0.10f, 0.25f, 1.20f};
-            std::ifstream file(g_dir + L"parry_timing.txt");
+            switches::Stream file(g_dir, L"parry_timing.txt");
             float in[3];
             if (file >> in[0] >> in[1] >> in[2]) {
                 std::memcpy(lead, in, sizeof(lead));
@@ -23322,7 +23272,7 @@ void ControlThread() {
         // first_person_cameras.txt: camera owners kept in Jin's head (hex offsets).
         {
             uint32_t sites[8] = {};
-            std::ifstream file(g_dir + L"first_person_cameras.txt");
+            switches::Stream file(g_dir, L"first_person_cameras.txt");
             int n = 0;
             std::string word;
             while (n < 8 && file >> word) {
@@ -23342,7 +23292,7 @@ void ControlThread() {
         // parry_swing.txt: <soft> <perfect> swing speeds, cm/s.
         {
             float in[2] = {blade::kSoftSwing, blade::kPerfectSwing};
-            std::ifstream file(g_dir + L"parry_swing.txt");
+            switches::Stream file(g_dir, L"parry_swing.txt");
             float read[2];
             if (file >> read[0] >> read[1]) {
                 in[0] = read[0];
@@ -23353,7 +23303,7 @@ void ControlThread() {
         // pole_parry.txt: how a pole's thrust is parried, "name value" lines (PoleParry.h);
         // the defaults without it.
         {
-            std::ifstream file(g_dir + L"pole_parry.txt");
+            switches::Stream file(g_dir, L"pole_parry.txt");
             std::string text;
             if (file) {
                 text.assign(std::istreambuf_iterator<char>(file), {});
@@ -23363,7 +23313,7 @@ void ControlThread() {
         // dodge_counter.txt: after a perfect dodge, a swing at an enemy out of reach asks the
         // dash strike (DodgeCounter.h); on without it.
         {
-            std::ifstream file(g_dir + L"dodge_counter.txt");
+            switches::Stream file(g_dir, L"dodge_counter.txt");
             std::string text;
             if (file) {
                 text.assign(std::istreambuf_iterator<char>(file), {});
@@ -23373,7 +23323,7 @@ void ControlThread() {
         // tanto_impale.txt: after a tanto perfect parry, a real swing at an enemy within reach
         // asks the dive (TantoImpale.h); "probe" logs only; off without it.
         {
-            std::ifstream file(g_dir + L"tanto_impale.txt");
+            switches::Stream file(g_dir, L"tanto_impale.txt");
             std::string text;
             const bool exists = static_cast<bool>(file);
             if (file) {
@@ -23384,11 +23334,10 @@ void ControlThread() {
         // recoil.txt: "<strength> <return seconds>" (1 and 0.3 without them). Blocks and
         // parries push the blade and the hand by the weapon, its speed and the guard.
         {
-            const bool on = GetFileAttributesW((g_dir + L"recoil.txt").c_str()) !=
-                            INVALID_FILE_ATTRIBUTES;
+            const bool on = switches::SwitchOn(g_dir, L"recoil.txt");
             float strength = 1.0f, settle = recoil::kSettle;
             if (on) {
-                std::ifstream file(g_dir + L"recoil.txt");
+                switches::Stream file(g_dir, L"recoil.txt");
                 float read = 0.0f;
                 if (file >> read) {
                     strength = read;
@@ -23407,7 +23356,7 @@ void ControlThread() {
         bownock::Config nockFile;
         {
             std::string text;
-            std::ifstream file(g_dir + L"bow_nock.txt");
+            switches::Stream file(g_dir, L"bow_nock.txt");
             if (file) {
                 text.assign(std::istreambuf_iterator<char>(file),
                             std::istreambuf_iterator<char>());
@@ -23418,12 +23367,11 @@ void ControlThread() {
         // degrees> <invert pitch 0/1> <bow in hand 0/1> <grips 1 / triggers 0> <line 0-3>
         // <reticle 0-2>", all optional.
         {
-            const bool exists = GetFileAttributesW((g_dir + L"vr_bow.txt").c_str()) !=
-                                INVALID_FILE_ATTRIBUTES;
+            const bool exists = switches::SwitchOn(g_dir, L"vr_bow.txt");
             float numbers[8] = {};
             int count = 0;
             if (exists) {
-                std::ifstream file(g_dir + L"vr_bow.txt");
+                switches::Stream file(g_dir, L"vr_bow.txt");
                 while (count < 8 && file >> numbers[count]) {
                     ++count;
                 }
@@ -23470,9 +23418,8 @@ void ControlThread() {
         {
             float numbers[9] = {};
             int count = 0;
-            if (GetFileAttributesW((g_dir + L"bow_grips.txt").c_str()) !=
-                INVALID_FILE_ATTRIBUTES) {
-                std::ifstream file(g_dir + L"bow_grips.txt");
+            if (switches::SwitchOn(g_dir, L"bow_grips.txt")) {
+                switches::Stream file(g_dir, L"bow_grips.txt");
                 while (count < 9 && file >> numbers[count]) {
                     ++count;
                 }
@@ -23542,11 +23489,10 @@ void ControlThread() {
         // quiver_mesh.txt (QuiverMesh.h): the game's quiver where the right grip takes arrows,
         // its arrows as many as Jin has, and none left gives nothing. On with the file.
         {
-            const bool exists = GetFileAttributesW((g_dir + L"quiver_mesh.txt").c_str()) !=
-                                INVALID_FILE_ATTRIBUTES;
+            const bool exists = switches::SwitchOn(g_dir, L"quiver_mesh.txt");
             std::string text;
             if (exists) {
-                std::ifstream file(g_dir + L"quiver_mesh.txt");
+                switches::Stream file(g_dir, L"quiver_mesh.txt");
                 std::ostringstream all;
                 all << file.rdbuf();
                 text = all.str();
@@ -23583,12 +23529,11 @@ void ControlThread() {
         // up / 1 down / 2 left / 3 right> <mouth cm> <aim 0 the game's / 1 along the hand>
         // <keep degrees>", all optional; off without the file.
         {
-            const bool exists = GetFileAttributesW((g_dir + L"torso_gadgets.txt").c_str()) !=
-                                INVALID_FILE_ATTRIBUTES;
+            const bool exists = switches::SwitchOn(g_dir, L"torso_gadgets.txt");
             float numbers[10] = {};
             int count = 0;
             if (exists) {
-                std::ifstream file(g_dir + L"torso_gadgets.txt");
+                switches::Stream file(g_dir, L"torso_gadgets.txt");
                 while (count < 10 && file >> numbers[count]) {
                     ++count;
                 }
@@ -23633,8 +23578,7 @@ void ControlThread() {
         // change, his ammo counts (craft items 6 to 18, all three banks) when they change, and
         // every ammo launched within 4 m of him: to find the black powder bomb's throw.
         {
-            const bool probe = GetFileAttributesW((g_dir + L"gadget_probe.txt").c_str()) !=
-                               INVALID_FILE_ATTRIBUTES;
+            const bool probe = switches::SwitchOn(g_dir, L"gadget_probe.txt");
             if (g_gadgetProbe.exchange(probe, std::memory_order_relaxed) != probe) {
                 Log("gadget probe: gadget_probe.txt %s",
                     probe ? "ON: logs Jin's quick-fire tool, his ammo counts and every ammo "
@@ -23645,7 +23589,7 @@ void ControlThread() {
         // infinite_arrows.txt: Jin's arrows are not used up ("all": no ammo is), for bow
         // tests (InfiniteArrows.h). Removed, they are spent again.
         {
-            std::ifstream file(g_dir + L"infinite_arrows.txt");
+            switches::Stream file(g_dir, L"infinite_arrows.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23670,7 +23614,7 @@ void ControlThread() {
         // setter's hook refuses every spend, and the top-up fills it after a load. Removed, it
         // is spent again.
         {
-            std::ifstream file(g_dir + L"infinite_resolve.txt");
+            switches::Stream file(g_dir, L"infinite_resolve.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23684,10 +23628,10 @@ void ControlThread() {
         // aimed at Jin buzzes both hands instead (NoGlints.h).
         {
             std::string glints, tell;
-            std::ifstream glintsFile(g_dir + L"no_glints.txt");
+            switches::Stream glintsFile(g_dir, L"no_glints.txt");
             const bool glintsExists = static_cast<bool>(glintsFile);
             if (glintsExists) std::getline(glintsFile, glints, '\0');
-            std::ifstream tellFile(g_dir + L"attack_tell.txt");
+            switches::Stream tellFile(g_dir, L"attack_tell.txt");
             const bool tellExists = static_cast<bool>(tellFile);
             if (tellExists) std::getline(tellFile, tell, '\0');
             noglints::SetFiles(glintsExists, glints, tellExists, tell);
@@ -23696,12 +23640,11 @@ void ControlThread() {
         // cm/s>", each optional. The blade swatting at an arrow presses LB just before it
         // lands (ArrowPath.h).
         {
-            const bool exists = GetFileAttributesW((g_dir + L"arrow_deflect.txt").c_str()) !=
-                                INVALID_FILE_ATTRIBUTES;
+            const bool exists = switches::SwitchOn(g_dir, L"arrow_deflect.txt");
             float numbers[5] = {};
             int count = 0;
             if (exists) {
-                std::ifstream file(g_dir + L"arrow_deflect.txt");
+                switches::Stream file(g_dir, L"arrow_deflect.txt");
                 while (count < 5 && file >> numbers[count]) {
                     ++count;
                 }
@@ -23709,61 +23652,49 @@ void ControlThread() {
             arrows::Set(arrows::Parse(exists, numbers, count));
         }
         // game_parry.txt: the blade presses LB, and the game makes its own parry.
-        blockhit::SetGameParry(GetFileAttributesW((g_dir + L"game_parry.txt").c_str()) !=
-                               INVALID_FILE_ATTRIBUTES);
+        blockhit::SetGameParry(switches::SwitchOn(g_dir, L"game_parry.txt"));
         // hit_log.txt: a diagnostic that logs every hit (HitLog.h).
-        hitlog::SetOn(GetFileAttributesW((g_dir + L"hit_log.txt").c_str()) !=
-                      INVALID_FILE_ATTRIBUTES);
-        hitlog::SetPairTrace(GetFileAttributesW((g_dir + L"pair_trace.txt").c_str()) !=
-                             INVALID_FILE_ATTRIBUTES);
-        hitlog::SetStateLog(GetFileAttributesW((g_dir + L"melee_tags.txt").c_str()) !=
-                            INVALID_FILE_ATTRIBUTES);
+        hitlog::SetOn(switches::SwitchOn(g_dir, L"hit_log.txt"));
+        hitlog::SetPairTrace(switches::SwitchOn(g_dir, L"pair_trace.txt"));
+        hitlog::SetStateLog(switches::SwitchOn(g_dir, L"melee_tags.txt"));
         // record_states.txt: Jin and the last enemy, 20 times a second (HitLog.h).
-        hitlog::SetRecording(GetFileAttributesW((g_dir + L"record_states.txt").c_str()) !=
-                             INVALID_FILE_ATTRIBUTES);
+        hitlog::SetRecording(switches::SwitchOn(g_dir, L"record_states.txt"));
         // self_touch.txt makes them stop at Jin himself, the hilt and the scabbard.
-        const bool selfTouch = GetFileAttributesW((g_dir + L"self_touch.txt").c_str()) !=
-                               INVALID_FILE_ATTRIBUTES;
+        const bool selfTouch = switches::SwitchOn(g_dir, L"self_touch.txt");
         if (g_selfTouch.exchange(selfTouch) != selfTouch) {
             Log("self: hands stop at Jin himself: %s", selfTouch ? "ON" : "off");
         }
         // hand_touch.txt makes his drawn hands stop at solid things.
-        const bool handTouch = GetFileAttributesW((g_dir + L"hand_touch.txt").c_str()) !=
-                               INVALID_FILE_ATTRIBUTES;
+        const bool handTouch = switches::SwitchOn(g_dir, L"hand_touch.txt");
         if (g_handTouch.exchange(handTouch) != handTouch) {
             Log("touch: hands stop at solid things: %s", handTouch ? "ON" : "off");
         }
         // no_sword_body.txt lets the drawn katana go through Jin himself (SwordBody.h).
-        const bool swordBody = GetFileAttributesW((g_dir + L"no_sword_body.txt").c_str()) ==
-                               INVALID_FILE_ATTRIBUTES;
+        const bool swordBody = !switches::SwitchOn(g_dir, L"no_sword_body.txt");
         if (g_swordBody.exchange(swordBody) != swordBody) {
             Log("swordbody: the drawn katana stops at Jin himself: %s",
                 swordBody ? "ON" : "off");
         }
         // no_weapon_pull.txt: the old per-weapon force pulls (ForcePull.h, docs/WEAPON-SYSTEM.md).
-        const bool weaponPull = GetFileAttributesW((g_dir + L"no_weapon_pull.txt").c_str()) ==
-                                INVALID_FILE_ATTRIBUTES;
+        const bool weaponPull = !switches::SwitchOn(g_dir, L"no_weapon_pull.txt");
         if (g_weaponPull.exchange(weaponPull) != weaponPull) {
             Log("pull: the weapon system's force pull (one choice by the aim, either hand): %s",
                 weaponPull ? "ON" : "off (no_weapon_pull.txt: the old pulls)");
         }
         // no_throw_release.txt: the old release (the 40 ms filters) and catch glides (W4).
-        const bool throwRelease = GetFileAttributesW((g_dir + L"no_throw_release.txt").c_str()) ==
-                                  INVALID_FILE_ATTRIBUTES;
+        const bool throwRelease = !switches::SwitchOn(g_dir, L"no_throw_release.txt");
         if (g_throwRelease.exchange(throwRelease) != throwRelease) {
             Log("throw: a release from the hand's real motion, a catch at its flight's speed: %s",
                 throwRelease ? "ON" : "off (no_throw_release.txt: the old filters and glides)");
         }
         // no_weapon_grip.txt: the old grip at a take (W2, Weapon.h DecideGrip).
-        const bool weaponGrip = GetFileAttributesW((g_dir + L"no_weapon_grip.txt").c_str()) ==
-                                INVALID_FILE_ATTRIBUTES;
+        const bool weaponGrip = !switches::SwitchOn(g_dir, L"no_weapon_grip.txt");
         if (g_weaponGrip.exchange(weaponGrip) != weaponGrip) {
             Log("weapon: one grip rule for both hands, the last grip when across or pulled: %s",
                 weaponGrip ? "ON" : "off (no_weapon_grip.txt: each hand's own grip)");
         }
         // no_two_hand.txt: only the katana's left hand as its second, as before (TwoHand.h).
-        const bool twoHand = GetFileAttributesW((g_dir + L"no_two_hand.txt").c_str()) ==
-                             INVALID_FILE_ATTRIBUTES;
+        const bool twoHand = !switches::SwitchOn(g_dir, L"no_two_hand.txt");
         if (g_twoHand.exchange(twoHand) != twoHand) {
             Log("two-hand: either weapon, either hand first: %s",
                 twoHand ? "ON" : "off (no_two_hand.txt: the katana's left hand only)");
@@ -23771,16 +23702,14 @@ void ControlThread() {
         // no_weapon_collide.txt: the weapon system's collision layer off (WeaponCollide.h): the
         // held weapons pass through each other, and only the first held blade stops at Jin and
         // the world, as before.
-        const bool weaponCollide = GetFileAttributesW((g_dir + L"no_weapon_collide.txt").c_str()) ==
-                                   INVALID_FILE_ATTRIBUTES;
+        const bool weaponCollide = !switches::SwitchOn(g_dir, L"no_weapon_collide.txt");
         if (g_weaponCollide.exchange(weaponCollide) != weaponCollide) {
             Log("collide: the weapons meet each other, and every held weapon stops at Jin and the "
                 "world: %s",
                 weaponCollide ? "ON" : "off (no_weapon_collide.txt: the first blade only, as before)");
         }
         // no_sheathe_guard.txt: a block or a parry may sheathe the tanto again (SheatheGuard.h).
-        const bool sheatheGuard = GetFileAttributesW((g_dir + L"no_sheathe_guard.txt").c_str()) ==
-                                  INVALID_FILE_ATTRIBUTES;
+        const bool sheatheGuard = !switches::SwitchOn(g_dir, L"no_sheathe_guard.txt");
         if (g_sheatheGuard.exchange(sheatheGuard) != sheatheGuard) {
             Log("tanto: no sheathing in a block or a parry: %s",
                 sheatheGuard ? "ON" : "off (no_sheathe_guard.txt)");
@@ -23788,7 +23717,7 @@ void ControlThread() {
         // physical_sword.txt makes the drawn katana stop at solid things, with the hand.
         // Optional: `<turn length> <flags>`, default `30 0x2` (BladeTouch.h, CastSolid).
         {
-            std::ifstream file(g_dir + L"physical_sword.txt");
+            switches::Stream file(g_dir, L"physical_sword.txt");
             const bool on = static_cast<bool>(file);
             float length = bladetouch::kTurnLength;
             std::string flags;
@@ -23813,7 +23742,7 @@ void ControlThread() {
             // blade_layers.txt (BladeLayers.h): what the second ray stops at, and its probe.
             // Its `solid` wins over the flags above.
             {
-                std::ifstream layersFile(g_dir + L"blade_layers.txt");
+                switches::Stream layersFile(g_dir, L"blade_layers.txt");
                 bladelayers::Layers layers;
                 int bad = 0;
                 if (layersFile) {
@@ -23850,20 +23779,18 @@ void ControlThread() {
             }
         }
         // no_room_steps.txt lets his feet slide when he follows the player's steps.
-        const bool roomSteps = GetFileAttributesW((g_dir + L"no_room_steps.txt").c_str()) ==
-                               INVALID_FILE_ATTRIBUTES;
+        const bool roomSteps = !switches::SwitchOn(g_dir, L"no_room_steps.txt");
         if (g_roomSteps.exchange(roomSteps) != roomSteps) {
             Log("step: steps %s", roomSteps ? "ON" : "off");
         }
         // room_scale.txt makes Jin follow the player's steps. What it holds picks the mode:
         // strict (the default, his neck under the player's every update) or `legacy`
         // (RoomFollow.h, docs/CAMERA-ANCHOR.md section 8).
-        const bool roomScale = GetFileAttributesW((g_dir + L"room_scale.txt").c_str()) !=
-                               INVALID_FILE_ATTRIBUTES;
+        const bool roomScale = switches::SwitchOn(g_dir, L"room_scale.txt");
         roomfollow::Settings roomMode;
         saddlelead::Axes saddleBox;
         if (roomScale) {
-            std::ifstream file(g_dir + L"room_scale.txt");
+            switches::Stream file(g_dir, L"room_scale.txt");
             const std::string text(std::istreambuf_iterator<char>(file),
                                    std::istreambuf_iterator<char>{});
             roomMode = roomfollow::Parse(text);
@@ -23893,10 +23820,8 @@ void ControlThread() {
         // Room scale in the saddle (SaddleLead.h): no_saddle_lead.txt turns the box off and
         // no_mount_lead_zero.txt the zero at the mount and dismount; both on by default.
         {
-            const bool saddleLead = GetFileAttributesW((g_dir + L"no_saddle_lead.txt").c_str()) ==
-                                    INVALID_FILE_ATTRIBUTES;
-            const bool mountZero = GetFileAttributesW((g_dir + L"no_mount_lead_zero.txt").c_str()) ==
-                                   INVALID_FILE_ATTRIBUTES;
+            const bool saddleLead = !switches::SwitchOn(g_dir, L"no_saddle_lead.txt");
+            const bool mountZero = !switches::SwitchOn(g_dir, L"no_mount_lead_zero.txt");
             const bool leadChanged = g_saddleLead.exchange(saddleLead) != saddleLead;
             const bool zeroChanged = g_mountLeadZero.exchange(mountZero) != mountZero;
             const bool forwardChanged = g_saddleForward.exchange(saddleBox.forward) != saddleBox.forward;
@@ -23923,7 +23848,7 @@ void ControlThread() {
             int mode = 0;
             uint32_t first = 0;
             uint32_t last = 0;
-            std::ifstream file(g_dir + L"pose_test.txt");
+            switches::Stream file(g_dir, L"pose_test.txt");
             if (!(file >> mode) || mode < 1 || mode > 3 ||
                 (mode == 3 && (!(file >> first >> last) || last < first || last >= 655))) {
                 mode = 0;
@@ -23941,8 +23866,7 @@ void ControlThread() {
             }
         }
         // no_body_follow.txt gives the chest and spine back to the game's animation.
-        const bool follow = GetFileAttributesW((g_dir + L"no_body_follow.txt").c_str()) ==
-                            INVALID_FILE_ATTRIBUTES;
+        const bool follow = !switches::SwitchOn(g_dir, L"no_body_follow.txt");
         if (g_bodyFollow.exchange(follow) != follow) {
             Log("spine: body follow %s", follow ? "on" : "off");
         }
@@ -23950,7 +23874,7 @@ void ControlThread() {
         {
             float back = nativespine::kNeckBack;
             float down = nativespine::kNeckDown;
-            std::ifstream file(g_dir + L"neck_offset.txt");
+            switches::Stream file(g_dir, L"neck_offset.txt");
             float a = 0.0f, b = 0.0f;
             if (file >> a >> b && std::fabs(a) <= 60.0f && std::fabs(b) <= 60.0f) {
                 back = a;
@@ -23963,58 +23887,49 @@ void ControlThread() {
             }
         }
         // no_leg_follow.txt gives the hips and legs back to the game's animation.
-        const bool legs = GetFileAttributesW((g_dir + L"no_leg_follow.txt").c_str()) ==
-                          INVALID_FILE_ATTRIBUTES;
+        const bool legs = !switches::SwitchOn(g_dir, L"no_leg_follow.txt");
         if (g_legFollow.exchange(legs) != legs) {
             Log("legs: follow %s", legs ? "on" : "off");
         }
         // no_horse_hold.txt lets the horse move between the two eyes' images.
-        const bool horseOn = GetFileAttributesW((g_dir + L"no_horse_hold.txt").c_str()) ==
-                             INVALID_FILE_ATTRIBUTES;
+        const bool horseOn = !switches::SwitchOn(g_dir, L"no_horse_hold.txt");
         if (g_horseHold.exchange(horseOn) != horseOn) {
             Log("hold: horse %s", horseOn ? "on" : "off");
         }
         // no_pair_hold.txt lets Jin move between the two eyes' images.
-        const bool holdOn = GetFileAttributesW((g_dir + L"no_pair_hold.txt").c_str()) ==
-                            INVALID_FILE_ATTRIBUTES;
+        const bool holdOn = !switches::SwitchOn(g_dir, L"no_pair_hold.txt");
         if (g_pairHold.exchange(holdOn) != holdOn) {
             Log("hold: %s", holdOn ? "on" : "off");
         }
         // no_walk_turn.txt turns Jin the way he walks, as the game does.
-        const bool walkOn = GetFileAttributesW((g_dir + L"no_walk_turn.txt").c_str()) ==
-                            INVALID_FILE_ATTRIBUTES;
+        const bool walkOn = !switches::SwitchOn(g_dir, L"no_walk_turn.txt");
         if (g_walkTurn.exchange(walkOn) != walkOn) {
             Log("turn: facing the view while walking %s", walkOn ? "on" : "off");
         }
         // no_horse_back.txt sends the stick to the game as it is on the horse.
-        const bool horseBackOn = GetFileAttributesW((g_dir + L"no_horse_back.txt").c_str()) ==
-                                 INVALID_FILE_ATTRIBUTES;
+        const bool horseBackOn = !switches::SwitchOn(g_dir, L"no_horse_back.txt");
         if (g_horseBack.exchange(horseBackOn) != horseBackOn) {
             Log("horse: pulling back %s", horseBackOn ? "on" : "off");
         }
         // no_sword_hold.txt leaves what he holds where the game puts it.
-        const bool swordOn = GetFileAttributesW((g_dir + L"no_sword_hold.txt").c_str()) ==
-                             INVALID_FILE_ATTRIBUTES;
+        const bool swordOn = !switches::SwitchOn(g_dir, L"no_sword_hold.txt");
         if (g_swordHold.exchange(swordOn) != swordOn) {
             Log("sword: holding %s", swordOn ? "on" : "off");
         }
         // no_sword_draw.txt gives the sword's buttons back to the game.
-        const bool drawOn = GetFileAttributesW((g_dir + L"no_sword_draw.txt").c_str()) ==
-                            INVALID_FILE_ATTRIBUTES;
+        const bool drawOn = !switches::SwitchOn(g_dir, L"no_sword_draw.txt");
         if (g_swordDraw.exchange(drawOn) != drawOn) {
             Log("draw: by hand %s", drawOn ? "on" : "off");
         }
         // no_ground_rays.txt lands dropped items at the height of his feet.
         const bool groundRays =
-            GetFileAttributesW((g_dir + L"no_ground_rays.txt").c_str()) ==
-            INVALID_FILE_ATTRIBUTES;
+            !switches::SwitchOn(g_dir, L"no_ground_rays.txt");
         if (g_groundRays.exchange(groundRays) != groundRays) {
             Log("ground: rays for dropped items %s", groundRays ? "ON" : "off");
         }
         // no_blade_stick.txt never sticks the katana in the ground.
         const bool bladeStick =
-            GetFileAttributesW((g_dir + L"no_blade_stick.txt").c_str()) ==
-            INVALID_FILE_ATTRIBUTES;
+            !switches::SwitchOn(g_dir, L"no_blade_stick.txt");
         if (g_bladeStick.exchange(bladeStick) != bladeStick) {
             Log("drop: the katana can stick in the ground: %s", bladeStick ? "ON" : "off");
         }
@@ -24022,7 +23937,7 @@ void ControlThread() {
         // file is on; its words tune it, `off` is the old drop.
         {
             std::string text;
-            std::ifstream file(g_dir + L"weapon_physics.txt");
+            switches::Stream file(g_dir, L"weapon_physics.txt");
             if (file) {
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             }
@@ -24043,8 +23958,7 @@ void ControlThread() {
         }
         // realistic_grab.txt picks things up only within reach, with no force pull.
         const bool realistic =
-            GetFileAttributesW((g_dir + L"realistic_grab.txt").c_str()) !=
-            INVALID_FILE_ATTRIBUTES;
+            switches::SwitchOn(g_dir, L"realistic_grab.txt");
         if (g_realisticGrab.exchange(realistic) != realistic) {
             Log("drop: %s", realistic ? "realistic grab" : "force pull");
         }
@@ -24060,7 +23974,7 @@ void ControlThread() {
             const xr::SteerTuning defaults;
             float value[3] = {defaults.band / xr::kSteerDegree, defaults.rate / xr::kSteerDegree,
                               defaults.lead / xr::kSteerDegree};
-            std::ifstream file(g_dir + L"ride_steer.txt");
+            switches::Stream file(g_dir, L"ride_steer.txt");
             float read = 0.0f;
             for (int i = 0; i < 3 && file >> read; ++i) {
                 const bool valid = i == 0   ? xr::ValidBand(read)
@@ -24089,8 +24003,7 @@ void ControlThread() {
             }
         }
         // horse_gaze_steer.txt steers the horse by the view again, as the game does.
-        const bool byStick = GetFileAttributesW((g_dir + L"horse_gaze_steer.txt").c_str()) ==
-                                 INVALID_FILE_ATTRIBUTES
+        const bool byStick = !switches::SwitchOn(g_dir, L"horse_gaze_steer.txt")
                                  ? xr::kHorseByStickOnly
                                  : false;
         if (g_horseByStick.exchange(byStick) != byStick) {
@@ -24098,83 +24011,70 @@ void ControlThread() {
         }
         // no_horse_straight.txt lets the drawn horse curve with the game's.
         const bool straightOn =
-            GetFileAttributesW((g_dir + L"no_horse_straight.txt").c_str()) ==
-            INVALID_FILE_ATTRIBUTES;
+            !switches::SwitchOn(g_dir, L"no_horse_straight.txt");
         if (g_horseStraight.exchange(straightOn) != straightOn) {
             Log("horse: straight path %s", straightOn ? "on" : "off");
         }
         // no_horse_turn.txt lets the drawn horse turn around when it backs up.
-        const bool horseTurnOn = GetFileAttributesW((g_dir + L"no_horse_turn.txt").c_str()) ==
-                                 INVALID_FILE_ATTRIBUTES;
+        const bool horseTurnOn = !switches::SwitchOn(g_dir, L"no_horse_turn.txt");
         if (g_horseTurn.exchange(horseTurnOn) != horseTurnOn) {
             Log("horse: facing forward %s", horseTurnOn ? "on" : "off");
         }
         // riding_hide.txt hides his body in loops on the horse (a test, see g_saddleHide).
         const bool saddleHideOn =
-            GetFileAttributesW((g_dir + L"riding_hide.txt").c_str()) !=
-            INVALID_FILE_ATTRIBUTES;
+            switches::SwitchOn(g_dir, L"riding_hide.txt");
         if (g_saddleHide.exchange(saddleHideOn) != saddleHideOn) {
             Log("saddle: hiding %s", saddleHideOn ? "on" : "off");
         }
         // no_thatch_hide.txt always shows his body on thatch.
-        const bool hideOn = GetFileAttributesW((g_dir + L"no_thatch_hide.txt").c_str()) ==
-                            INVALID_FILE_ATTRIBUTES;
+        const bool hideOn = !switches::SwitchOn(g_dir, L"no_thatch_hide.txt");
         if (g_thatchHide.exchange(hideOn) != hideOn) {
             Log("thatch: hiding %s", hideOn ? "on" : "off");
         }
         // no_thatch_hop.txt leaves climbing down thatch to the game.
-        const bool hopOn = GetFileAttributesW((g_dir + L"no_thatch_hop.txt").c_str()) ==
-                           INVALID_FILE_ATTRIBUTES;
+        const bool hopOn = !switches::SwitchOn(g_dir, L"no_thatch_hop.txt");
         if (g_thatchHop.exchange(hopOn) != hopOn) {
             Log("thatch: hop %s", hopOn ? "on" : "off");
         }
         // no_roll_release.txt keeps the player's arms in a roll.
-        const bool rollOn = GetFileAttributesW((g_dir + L"no_roll_release.txt").c_str()) ==
-                            INVALID_FILE_ATTRIBUTES;
+        const bool rollOn = !switches::SwitchOn(g_dir, L"no_roll_release.txt");
         if (g_rollRelease.exchange(rollOn) != rollOn) {
             Log("roll: release %s", rollOn ? "on" : "off");
         }
         // no_move_view.txt smooths the view in the game's moves too, as before.
-        const bool moveViewOn = GetFileAttributesW((g_dir + L"no_move_view.txt").c_str()) ==
-                                INVALID_FILE_ATTRIBUTES;
+        const bool moveViewOn = !switches::SwitchOn(g_dir, L"no_move_view.txt");
         if (g_moveView.exchange(moveViewOn) != moveViewOn) {
             Log("view: on Jin's head in the game's moves %s", moveViewOn ? "on" : "off");
         }
         // no_climb_release.txt keeps the player's pose while he climbs.
-        const bool climbOn = GetFileAttributesW((g_dir + L"no_climb_release.txt").c_str()) ==
-                             INVALID_FILE_ATTRIBUTES;
+        const bool climbOn = !switches::SwitchOn(g_dir, L"no_climb_release.txt");
         if (g_climbRelease.exchange(climbOn) != climbOn) {
             Log("climb: release %s", climbOn ? "on" : "off");
         }
         // no_riding_upright.txt keeps the game's lean on the horse, without auto-centre.
         const bool seatOn =
-            GetFileAttributesW((g_dir + L"no_riding_upright.txt").c_str()) ==
-            INVALID_FILE_ATTRIBUTES;
+            !switches::SwitchOn(g_dir, L"no_riding_upright.txt");
         if (g_seatOn.exchange(seatOn) != seatOn) {
             Log("centre: upright on the horse %s", seatOn ? "on" : "off");
         }
         // no_square.txt keeps the turn the game gives his chest.
-        const bool squareOn = GetFileAttributesW((g_dir + L"no_square.txt").c_str()) ==
-                              INVALID_FILE_ATTRIBUTES;
+        const bool squareOn = !switches::SwitchOn(g_dir, L"no_square.txt");
         if (g_squareOn.exchange(squareOn) != squareOn) {
             Log("turn: square chest %s", squareOn ? "on" : "off");
         }
         // no_reach_buffer.txt keeps his arms at their own length.
         const bool bufferOn =
-            GetFileAttributesW((g_dir + L"no_reach_buffer.txt").c_str()) ==
-            INVALID_FILE_ATTRIBUTES;
+            !switches::SwitchOn(g_dir, L"no_reach_buffer.txt");
         if (g_reachBuffer.exchange(bufferOn) != bufferOn) {
             Log("arms: reach buffer %s", bufferOn ? "on" : "off");
         }
         // no_upright.txt keeps the game's lean, and turns auto-centre off.
-        const bool uprightOn = GetFileAttributesW((g_dir + L"no_upright.txt").c_str()) ==
-                               INVALID_FILE_ATTRIBUTES;
+        const bool uprightOn = !switches::SwitchOn(g_dir, L"no_upright.txt");
         if (g_uprightOn.exchange(uprightOn) != uprightOn) {
             Log("centre: upright %s", uprightOn ? "on" : "off");
         }
         // no_body_turn.txt leaves Jin's body facing the way the game faces him.
-        const bool turnOn = GetFileAttributesW((g_dir + L"no_body_turn.txt").c_str()) ==
-                            INVALID_FILE_ATTRIBUTES;
+        const bool turnOn = !switches::SwitchOn(g_dir, L"no_body_turn.txt");
         if (g_bodyTurnOn.exchange(turnOn) != turnOn) {
             Log("turn: body turn %s", turnOn ? "on" : "off");
         }
@@ -24182,7 +24082,7 @@ void ControlThread() {
         // fixed pose in
         // Jin's root frame for checking the spine on screen.
         {
-            std::ifstream file(g_dir + L"body_test.txt");
+            switches::Stream file(g_dir, L"body_test.txt");
             float a = 0.0f, b = 0.0f, t = 0.0f, crouch = 0.0f;
             const bool test = (file >> a >> b >> t) && std::fabs(a) <= 100.0f &&
                               std::fabs(b) <= 100.0f && std::fabs(t) <= 60.0f;
@@ -24200,8 +24100,7 @@ void ControlThread() {
             }
         }
         // no_jin_arms.txt gives the arms back to the game's animation.
-        const bool arms = GetFileAttributesW((g_dir + L"no_jin_arms.txt").c_str()) ==
-                          INVALID_FILE_ATTRIBUTES;
+        const bool arms = !switches::SwitchOn(g_dir, L"no_jin_arms.txt");
         if (g_jinArms.exchange(arms) != arms) {
             Log("arms: %s", arms ? "follow the controllers" : "follow the game");
         }
@@ -24209,7 +24108,7 @@ void ControlThread() {
         {
             float start = 25.0f;
             float full = 80.0f;
-            std::ifstream file(g_dir + L"elbow_lift.txt");
+            switches::Stream file(g_dir, L"elbow_lift.txt");
             float a = 0.0f, b = 0.0f;
             if (file >> a >> b && a >= 0.0f && b >= a + 5.0f && b <= 180.0f) {
                 start = a;
@@ -24225,7 +24124,7 @@ void ControlThread() {
         {
             float length = 2.0f;
             float depth = 3.0f;
-            std::ifstream file(g_dir + L"hand_offset.txt");
+            switches::Stream file(g_dir, L"hand_offset.txt");
             float a = 0.0f, b = 0.0f;
             if (file >> a >> b && std::fabs(a) <= 30.0f && std::fabs(b) <= 30.0f) {
                 length = a;
@@ -24239,7 +24138,7 @@ void ControlThread() {
         }
         // reach.txt: the reach scale from auto calibration (AutoCalibrate.h), live.
         {
-            std::ifstream file(g_dir + L"reach.txt");
+            switches::Stream file(g_dir, L"reach.txt");
             const std::string text((std::istreambuf_iterator<char>(file)),
                                    std::istreambuf_iterator<char>());
             const float reach = autocal::ParseReach(text);
@@ -24250,23 +24149,21 @@ void ControlThread() {
             }
         }
         // stereo_on.txt turns on matched-pair stereo, live.
-        const bool pairs = GetFileAttributesW((g_dir + L"stereo_on.txt").c_str()) !=
-                           INVALID_FILE_ATTRIBUTES;
+        const bool pairs = switches::SwitchOn(g_dir, L"stereo_on.txt");
         if (g_pairStereo.exchange(pairs) != pairs) {
             Log("camlock: stereo %s (half eye distance %.1f mm)", pairs ? "ON" : "OFF",
                 xr::HalfIpdMetres() * 1000.0f);
         }
         // POV cutscenes (docs/CUTSCENE-POV.md): no_cutscene_pov.txt turns them off;
         // cutscene_pov.txt may hold its limits and camera lists, one "<name> <value>" a line.
-        const bool povOn = GetFileAttributesW((g_dir + L"no_cutscene_pov.txt").c_str()) ==
-                           INVALID_FILE_ATTRIBUTES;
+        const bool povOn = !switches::SwitchOn(g_dir, L"no_cutscene_pov.txt");
         if (g_cutscenePov.exchange(povOn) != povOn) {
             Log("cutscene: POV cutscenes %s", povOn ? "ON (no_cutscene_pov.txt turns them off)"
                                                     : "off (no_cutscene_pov.txt)");
         }
         {
             static std::string lastText = "?";
-            std::ifstream file(g_dir + L"cutscene_pov.txt");
+            switches::Stream file(g_dir, L"cutscene_pov.txt");
             const std::string text = file ? std::string(std::istreambuf_iterator<char>(file),
                                                         std::istreambuf_iterator<char>())
                                           : std::string();
@@ -24313,8 +24210,7 @@ void ControlThread() {
         }
         // cutscene_dof.txt: the game's depth of field in Jin's eyes (off without it).
         {
-            const bool keep = GetFileAttributesW((g_dir + L"cutscene_dof.txt").c_str()) !=
-                              INVALID_FILE_ATTRIBUTES;
+            const bool keep = switches::SwitchOn(g_dir, L"cutscene_dof.txt");
             if (g_cutsceneDof.exchange(keep) != keep || !g_cutsceneDofLogged) {
                 g_cutsceneDofLogged = true;
                 Log("dof: in a cutscene in Jin's eyes, %s",
@@ -24339,7 +24235,7 @@ void ControlThread() {
         // view_near.txt (ViewNear.h): the near plane of the mod's views. No file: on, 15 cm.
         {
             static std::string lastText = "?";
-            std::ifstream file(g_dir + L"view_near.txt");
+            switches::Stream file(g_dir, L"view_near.txt");
             const std::string text = file ? std::string(std::istreambuf_iterator<char>(file),
                                                         std::istreambuf_iterator<char>())
                                           : std::string();
@@ -24398,7 +24294,7 @@ void ControlThread() {
         // calm arms in a cutscene from his eyes (0 is off). No file: the defaults (0.5).
         {
             static std::string lastText = "?";
-            std::ifstream file(g_dir + L"cutscene_arms.txt");
+            switches::Stream file(g_dir, L"cutscene_arms.txt");
             const std::string text = file ? std::string(std::istreambuf_iterator<char>(file),
                                                         std::istreambuf_iterator<char>())
                                           : std::string();
@@ -24418,14 +24314,12 @@ void ControlThread() {
             }
         }
         // show_head.txt turns off the head-joint edit.
-        const bool hide = GetFileAttributesW((g_dir + L"show_head.txt").c_str()) ==
-                          INVALID_FILE_ATTRIBUTES;
+        const bool hide = !switches::SwitchOn(g_dir, L"show_head.txt");
         if (g_hideHead.exchange(hide) != hide) {
             Log("camlock: head-joint edit %s", hide ? "ON" : "OFF");
         }
         // no_view_fill.txt returns to square pixels.
-        const bool fill = GetFileAttributesW((g_dir + L"no_view_fill.txt").c_str()) ==
-                          INVALID_FILE_ATTRIBUTES;
+        const bool fill = !switches::SwitchOn(g_dir, L"no_view_fill.txt");
         if (g_fillView.exchange(fill) != fill) {
             Log("camlock: view fill %s", fill ? "ON" : "OFF");
         }
@@ -24433,7 +24327,7 @@ void ControlThread() {
         // beyond the normal one-update-per-Present pairing.
         const std::wstring latencyPath = g_dir + L"pose_latency.txt";
         int latency = 0;
-        if (GetFileAttributesW(latencyPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (switches::SwitchOnAt(latencyPath)) {
             const float value = ReadFloatFile(latencyPath);
             latency = value >= 0.0f && value <= 8.0f ? static_cast<int>(value) : 0;
         }
@@ -24509,14 +24403,17 @@ void Start(const std::wstring& moduleDir) {
         for (const std::string& n : written) names += (names.empty() ? "" : ", ") + n;
         if (!written.empty()) Log("settings: the mod's defaults written (new to this folder): %s", names.c_str());
         for (const std::string& n : failed) Log("settings: the mod's default %s could not be written", n.c_str());
-        const std::wstring run = g_dir + runoverride::kRunFile;
-        bool there = false;
-        const std::string text = shipped::ReadAll(run, &there);
-        if (there) {
-            g_runLines = runoverride::Parse(text);
-            DeleteFileW(run.c_str());
-            Log("settings: launcher_run.txt: %zu overrides from the launcher for this run (taken away)",
-                g_runLines.size());
+        // Read and taken away by the first switch read (core/SwitchFiles.h), here or earlier.
+        const std::vector<runoverride::Line>& run = switches::Load(g_dir);
+        if (switches::Run().fromFile) {
+            std::string said;
+            for (const runoverride::Line& l : run) {
+                said += (said.empty() ? "" : ", ") + l.file + " " + runoverride::Name(l.say);
+            }
+            Log("settings: launcher_run.txt: %zu overrides from the launcher for this run (taken away)%s%s",
+                run.size(), said.empty() ? "" : ": ", said.c_str());
+        } else {
+            Log("settings: no launcher_run.txt: the mod's own switch files, no overrides for this run");
         }
     }
     HMODULE module = GetModuleHandleW(nullptr);
@@ -24555,8 +24452,7 @@ void Start(const std::wstring& moduleDir) {
 
     // Optional: the camera does not depend on it.
     // Same instruction as the legacy builder-return hook, so never install both.
-    if (GetFileAttributesW((g_dir + L"legacy_camera_hooks.txt").c_str()) ==
-        INVALID_FILE_ATTRIBUTES) {
+    if (!switches::SwitchOn(g_dir, L"legacy_camera_hooks.txt")) {
         g_modelPoseHook = safetyhook::create_mid(base + kModelPoseDone, &OnModelPoseDone);
         if (!g_modelPoseHook) {
             Log("camera: model-space pose hook FAILED; jin's arms and head are unedited");
@@ -24731,14 +24627,13 @@ void Start(const std::wstring& moduleDir) {
     arrows::Install(reinterpret_cast<uintptr_t>(base));
     // Before the hit log: its probes patch the start of +0xB164A0, which this checks.
     fakeattack::Install(reinterpret_cast<uintptr_t>(base),
-                        GetFileAttributesW((g_dir + L"fake_attack.txt").c_str()) != INVALID_FILE_ATTRIBUTES ||
-                            GetFileAttributesW((g_dir + L"plan_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES ||
-                            GetFileAttributesW((g_dir + L"fake_guard.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
+                        switches::SwitchOn(g_dir, L"fake_attack.txt") ||
+                            switches::SwitchOn(g_dir, L"plan_probe.txt") ||
+                            switches::SwitchOn(g_dir, L"fake_guard.txt"));
     hitlog::Install(reinterpret_cast<uintptr_t>(base));
     // Logging only: the standoff probe (docs/STANDOFF-PLAN.md step 1).
     standoff::Install(reinterpret_cast<uintptr_t>(base),
-                      GetFileAttributesW((g_dir + L"standoff_probe.txt").c_str()) !=
-                          INVALID_FILE_ATTRIBUTES);
+                      switches::SwitchOn(g_dir, L"standoff_probe.txt"));
     attackers::Install(reinterpret_cast<uintptr_t>(base));
     enemies::Install(reinterpret_cast<uintptr_t>(base));
     ghostclones::Install(reinterpret_cast<uintptr_t>(base));
@@ -24748,8 +24643,7 @@ void Start(const std::wstring& moduleDir) {
     // The palette hooks predate the camera lock. Their entries are per-object
     // instance data (commit b949fee), so two of them moved objects, not the
     // camera. They are research tools now, installed only on request.
-    if (GetFileAttributesW((g_dir + L"legacy_camera_hooks.txt").c_str()) !=
-        INVALID_FILE_ATTRIBUTES) {
+    if (switches::SwitchOn(g_dir, L"legacy_camera_hooks.txt")) {
         g_entryHook = safetyhook::create_mid(base + kBuilderEntry, &OnBuilderEntry);
         g_returnHook = safetyhook::create_mid(base + kBuilderReturn, &OnBuilderReturn);
         g_renderHook = safetyhook::create_mid(base + 0xAB412E, &OnRenderCamera);

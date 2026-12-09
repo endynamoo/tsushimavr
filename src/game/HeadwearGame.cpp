@@ -1,4 +1,5 @@
 #include "game/HeadwearGame.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -258,7 +259,7 @@ void MakeHooks(const Config& c) {
 }
 
 std::string ReadText(const std::wstring& path, bool* exists) {
-    std::ifstream file(path);
+    switches::Stream file(path);
     *exists = static_cast<bool>(file);
     std::string text;
     if (*exists) {
@@ -269,7 +270,7 @@ std::string ReadText(const std::wstring& path, bool* exists) {
 }
 
 bool Exists(const std::wstring& path) {
-    return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    return switches::SwitchOnAt(path);
 }
 
 bool ProbeLine() {

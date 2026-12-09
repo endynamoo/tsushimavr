@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/ShippedDefaults.h"
 #include "render/HeadsetResolution.h"
 
 namespace tsv::launcher {
@@ -484,6 +485,24 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
 }
 
 // The order is the order on the screen. The Debug tab's rows come last, from DebugSwitches().
+// The mod reads every on/off switch through its one reader (core/SwitchFiles.h, 2026-12-09),
+// so the launcher's developer mode sets them for one run (launcher_run.txt) and never writes
+// their files. Not: a file with the launcher's own text or calibrated numbers (on/off cannot
+// carry them), a default-on switch the mod does not ship itself (the launcher's tested files
+// would lose it), and the triggers the mod takes away when it has acted (enemy_scan.txt,
+// pose_trace.txt: "on" for a run would act again and again).
+inline bool ReadPerRun(const Setting& s) {
+    if (s.kind != Kind::On && s.kind != Kind::Off) return false;
+    if (s.content != nullptr || s.calibrated || s.choices != nullptr) return false;
+    if (std::wcscmp(s.file, L"enemy_scan.txt") == 0 || std::wcscmp(s.file, L"pose_trace.txt") == 0) return false;
+    const bool defaultFile = s.kind == Kind::On && s.tested;  // FileWanted(s, Default(s))
+    if (!defaultFile) return true;
+    for (const shipped::Default& d : shipped::All()) {
+        if (std::wcscmp(d.file, s.file) == 0) return true;
+    }
+    return false;
+}
+
 inline const std::vector<Setting>& Settings() {
     static const std::vector<Setting> all = [] {
     std::vector<Setting> list = {
@@ -666,6 +685,7 @@ inline const std::vector<Setting>& Settings() {
     for (const DebugSwitch& d : DebugSwitches()) {
         list.push_back({Tab::Debug, d.file, Kind::On, d.what, 0, {}, {}, {}, Rule::None, false, false});
     }
+    for (Setting& s : list) s.runOnly = s.runOnly || ReadPerRun(s);  // core/SwitchFiles.h
     return list;
     }();
     return all;

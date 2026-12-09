@@ -1,6 +1,7 @@
 // The game is closing: see ExitGuard.h.
 
 #include "platform/ExitGuard.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -110,7 +111,7 @@ void NoteGameRan() {
 }
 
 void Install(const std::wstring& dir) {
-    g_fastExit = GetFileAttributesW((dir + kNoFastExitFile).c_str()) == INVALID_FILE_ATTRIBUTES;
+    g_fastExit = !switches::SwitchOn(dir, kNoFastExitFile);
     if (HMODULE exe = GetModuleHandleW(nullptr)) {
         const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(exe);
         const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(

@@ -1,4 +1,5 @@
 #include "game/SkipProbeGame.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -362,7 +363,7 @@ void Install() {
 }  // namespace
 
 void ReadSwitch(const std::wstring& dir) {
-    std::ifstream file(dir + L"skip_probe.txt");
+    switches::Stream file(dir, L"skip_probe.txt");
     const bool on = static_cast<bool>(file);
     const std::string text = on ? std::string(std::istreambuf_iterator<char>(file),
                                               std::istreambuf_iterator<char>())

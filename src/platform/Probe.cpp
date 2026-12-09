@@ -5,6 +5,7 @@
 // touches game memory. Everything it learns is written next to the DLL.
 
 #include "platform/Probe.h"
+#include "core/SwitchFiles.h"
 
 #include <d3d12.h>
 #include <dxgi1_6.h>
@@ -282,7 +283,7 @@ void RefreshViewPatch() {
         return;
     }
     lastCheck = now;
-    std::ifstream file(g_dir + L"view_patch.txt");
+    switches::Stream file(g_dir, L"view_patch.txt");
     ViewPatch next{};
     if (file) {
         std::string text;
@@ -2095,7 +2096,7 @@ bool Start() {
     extern HMODULE g_selfModule;
     g_dir = ModuleDir(g_selfModule);
     g_iniPath = g_dir + L"tsushimavr.ini";
-    if (GetFileAttributesW((g_dir + modswitch::kFlatFile).c_str()) != INVALID_FILE_ATTRIBUTES) {
+    if (switches::SwitchOn(g_dir, modswitch::kFlatFile)) {
         g_flat = true;
         Log("probe: %ls is there: the mod stays off, and the game is played flat",
             modswitch::kFlatFile);
@@ -2114,7 +2115,7 @@ bool Start() {
     // check a new build: then only the game-memory hooks are left out, as before.
     const bool buildSupported = build::Check();
     if (!buildSupported &&
-        GetFileAttributesW((g_dir + L"unsupported_build.txt").c_str()) == INVALID_FILE_ATTRIBUTES) {
+        !switches::SwitchOn(g_dir, L"unsupported_build.txt")) {
         g_flat = true;
         Log("probe: not the supported build (%s): the mod stays off, and the game is played flat",
             build::PinnedLabel());

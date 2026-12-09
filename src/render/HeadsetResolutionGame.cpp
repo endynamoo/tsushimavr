@@ -1,4 +1,5 @@
 #include "render/HeadsetResolutionGame.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -57,8 +58,8 @@ void Init(const std::wstring& dir, bool safeMode) {
     std::lock_guard lock(g_lock);
     g_dir = dir;
     g_known = ParseKnown(ReadFile(dir + kKnownFile));
-    const bool there = GetFileAttributesW((dir + kFile).c_str()) != INVALID_FILE_ATTRIBUTES;
-    g_settings = there ? Parse(ReadFile(dir + kFile)) : Settings{};
+    const bool there = switches::SwitchOn(dir, kFile);
+    g_settings = there ? Parse(switches::SwitchText(dir, kFile)) : Settings{};
     if (there && safeMode) {
         g_settings = Settings{};
         Log("resolution: safe mode: resolution.txt is left out, the game's own size");

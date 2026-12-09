@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -17,6 +18,7 @@
 #include "core/ModSwitches.h"
 #include "core/RunOverride.h"
 #include "core/ShippedDefaults.h"
+#include "core/SwitchFiles.h"
 #include "launcher/LauncherCore.h"
 
 using namespace tsv::launcher;
@@ -1060,7 +1062,7 @@ void TestNewDefaults() {
     Check("known: every tested switch offered to an old folder", offeredTested == tested);
     // A list missing one tested switch offers exactly that one.
     for (size_t i = 0; i < all.size(); ++i) {
-        if (!all[i].tested || all[i].tab == Tab::Debug) continue;
+        if (!all[i].tested || all[i].tab == Tab::Debug || all[i].runOnly) continue;  // run-only: never offered
         std::string without;
         for (size_t k = 0; k < all.size(); ++k) {
             if (k == i) continue;
@@ -1191,12 +1193,80 @@ void TestShipped() {
                                             ro::Parse(ro::Text(lines)).size() == 2);
     const Setting* more = Find(L"more_enemies.txt");
     Check("run: more_enemies.txt is set for one run only", more && more->runOnly);
+    // Every on/off switch the mod reads through core/SwitchFiles.h (LauncherCore.h ReadPerRun).
     int runOnly = 0;
-    for (const Setting& s : Settings()) runOnly += s.runOnly ? 1 : 0;
-    Check("run: only more_enemies.txt so far", runOnly == 1);
+    for (const Setting& s : Settings()) {
+        runOnly += s.runOnly ? 1 : 0;
+        if (!s.runOnly) continue;
+        Check("run: a run-only switch is on/off", s.kind == Kind::On || s.kind == Kind::Off);
+        Check("run: a run-only switch carries no launcher text or numbers",
+              s.content == nullptr && !s.calibrated && s.choices == nullptr);
+        bool shipped = false;
+        for (const sh::Default& d : sh::All()) shipped = shipped || std::wcscmp(d.file, s.file) == 0;
+        Check("run: a default-on run-only switch is shipped by the mod",
+              !FileWanted(s, Default(s)) || shipped);
+    }
+    std::printf("  run-only (developer mode sets them for one run): %d settings\n", runOnly);
+    Check("run: the on/off switches are run-only, not only more_enemies.txt", runOnly > 50);
+    const Setting* scan = Find(L"enemy_scan.txt");
+    Check("run: a trigger the mod takes away is not run-only", scan && !scan->runOnly);
+    const Setting* attackers = Find(L"more_attackers.txt");
+    Check("run: a switch with the launcher's text is not run-only", attackers && !attackers->runOnly);
     bool offered = false;
     for (size_t i : NewDefaults(Settings(), "")) offered = offered || Settings()[i].runOnly;
     Check("run: the launcher never writes a run-only switch's file", !offered);
+}
+
+// The mod's one switch reader (core/SwitchFiles.h), 2026-12-09: the run's override first,
+// then the mod's own file.
+void TestSwitchFiles() {
+    namespace fs = std::filesystem;
+    namespace sw = tsv::switches;
+    namespace ro = tsv::runoverride;
+    const fs::path folder = fs::temp_directory_path() / ("tsv_switch_selftest_" + std::to_string(std::rand()));
+    fs::create_directories(folder);
+    const std::wstring dir = folder.wstring() + L"\\";
+    const auto write = [&](const wchar_t* name, const std::string& text) {
+        std::ofstream(dir + name, std::ios::binary) << text;
+    };
+    write(L"launcher_run.txt", "# test\nhas_off.txt off\nnone_on.txt on\n");
+    write(L"has_off.txt", "1 2\r\n");
+    write(L"has.txt", "3 4\r\n");
+    const std::vector<ro::Line>& run = sw::Load(dir);
+    Check("switch: launcher_run.txt read", run.size() == 2 && sw::Run().fromFile);
+    Check("switch: launcher_run.txt taken away", !fs::exists(folder / "launcher_run.txt"));
+    Check("switch: read once", sw::Load(dir).size() == 2);
+    Check("switch: run off beats the file", !sw::SwitchOn(dir, L"has_off.txt"));
+    Check("switch: run off: no text", sw::SwitchText(dir, L"has_off.txt").empty());
+    Check("switch: run on with no file", sw::SwitchOn(dir, L"none_on.txt"));
+    bool on = false;
+    Check("switch: run on with no file: empty text, on",
+          sw::SwitchText(dir, L"none_on.txt", &on).empty() && on);
+    Check("switch: no override: the file", sw::SwitchOn(dir, L"has.txt") && sw::SwitchText(dir, L"has.txt") == "3 4\r\n");
+    Check("switch: no override, no file", !sw::SwitchOn(dir, L"missing.txt"));
+    Check("switch: a whole path", !sw::SwitchOnAt(dir + L"has_off.txt") && sw::SwitchOnAt(dir + L"none_on.txt") &&
+                                      sw::SwitchTextAt(dir + L"has.txt") == "3 4\r\n");
+    {
+        sw::Stream off(dir, L"has_off.txt");
+        Check("switch: stream off is false", !off);
+        sw::Stream empty(dir, L"none_on.txt");
+        Check("switch: stream on with no file is true and empty", static_cast<bool>(empty) && empty.str().empty());
+        sw::Stream textMode(dir, L"has.txt");
+        Check("switch: stream text mode drops \\r", std::string(std::istreambuf_iterator<char>(textMode), {}) == "3 4\n");
+        sw::Stream binary(dir + L"has.txt", std::ios::binary);
+        Check("switch: stream binary keeps \\r", std::string(std::istreambuf_iterator<char>(binary), {}) == "3 4\r\n");
+        float a = 0.0f, b = 0.0f;
+        sw::Stream numbers(dir, L"has.txt");
+        Check("switch: stream numbers", (numbers >> a >> b) && a == 3.0f && b == 4.0f);
+        Check("switch: stream of no file is false", !sw::Stream(dir, L"missing.txt"));
+    }
+    sw::SetRunForTest({{"has.txt", ro::Say::Off}, {"missing.txt", ro::Say::On}});
+    Check("switch: the seam", !sw::SwitchOn(dir, L"has.txt") && sw::SwitchOn(dir, L"missing.txt") &&
+                                  sw::SwitchOn(dir, L"has_off.txt"));
+    sw::SetRunForTest({});
+    Check("switch: no run: the files", sw::SwitchOn(dir, L"has.txt") && !sw::SwitchOn(dir, L"none_on.txt"));
+    std::error_code ec;
+    fs::remove_all(folder, ec);
 }
 
 // The VR anti-aliasing's automatic choice and the headset's preview (docs/UPSCALE.md,
@@ -1339,6 +1409,7 @@ void TestGuardAndHeadset() {
 
 int main(int argc, char** argv) {
     TestShipped();
+    TestSwitchFiles();
     TestGuardAndHeadset();
     TestTable();
     TestDebug();

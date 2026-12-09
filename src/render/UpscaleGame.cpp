@@ -1,4 +1,5 @@
 #include "render/UpscaleGame.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -34,7 +35,7 @@ std::string ReadFile(const std::wstring& path) {
 }
 
 bool Exists(const wchar_t* name) {
-    return GetFileAttributesW((g_dir + name).c_str()) != INVALID_FILE_ATTRIBUTES;
+    return switches::SwitchOn(g_dir, name);
 }
 
 void Read(bool force) {

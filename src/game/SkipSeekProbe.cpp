@@ -1,4 +1,5 @@
 #include "game/SkipSeekProbe.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -174,7 +175,7 @@ void LogSubtitles() {
 }  // namespace
 
 void ReadSwitch(const std::wstring& dir) {
-    const bool on = GetFileAttributesW((dir + L"skip_seek.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
+    const bool on = switches::SwitchOn(dir, L"skip_seek.txt");
     if (on != g_on.exchange(on, std::memory_order_relaxed)) {
         Log("skipseek: probe %s (skip_seek.txt)", on ? "ON" : "off");
     }

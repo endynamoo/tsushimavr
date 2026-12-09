@@ -6,6 +6,7 @@
 #define XR_USE_GRAPHICS_API_D3D12
 
 #include "xr/HeadTracking.h"
+#include "core/SwitchFiles.h"
 #include "xr/Comfort.h"
 #include "xr/CombatFx.h"
 #include "xr/FloatingUi.h"
@@ -778,8 +779,7 @@ ID3D12CommandQueue* HeadsetQueue(ID3D12Device* device, ID3D12CommandQueue* gameQ
         return gameQueue;
     }
     tried = true;
-    if (GetFileAttributesW((g_exeDir + L"xr_game_queue.txt").c_str()) !=
-        INVALID_FILE_ATTRIBUTES) {
+    if (switches::SwitchOn(g_exeDir, L"xr_game_queue.txt")) {
         Log("xr: the headset draws on the game's queue (xr_game_queue.txt)");
         return gameQueue;
     }
@@ -1538,7 +1538,7 @@ void PlayHorseCall(input::GamepadState* pad) {
         read = now;
         float numbers[2] = {};
         int count = 0;
-        std::ifstream file(g_exeDir + L"horse_call.txt");
+        switches::Stream file(g_exeDir, L"horse_call.txt");
         while (file && count < 2 && file >> numbers[count]) {
             ++count;
         }
@@ -1956,12 +1956,12 @@ void ReadReins() {
     }
     read = now;
     const std::wstring path = g_exeDir + L"reins.txt";
-    const bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    const bool exists = switches::SwitchOnAt(path);
     float numbers[16] = {};
     int count = 0;
     std::string text;
     if (exists) {
-        std::ifstream whole(path, std::ios::binary);
+        switches::Stream whole(path, std::ios::binary);
         text.assign(std::istreambuf_iterator<char>(whole), std::istreambuf_iterator<char>());
     }
     if (exists) {
@@ -2044,11 +2044,10 @@ void ReadReinMount() {
         return;
     }
     read = now;
-    const bool off = GetFileAttributesW((g_exeDir + L"no_rein_mount.txt").c_str()) !=
-                     INVALID_FILE_ATTRIBUTES;
+    const bool off = switches::SwitchOn(g_exeDir, L"no_rein_mount.txt");
     char text[256] = {};
     {
-        std::ifstream file(g_exeDir + L"rein_mount.txt");
+        switches::Stream file(g_exeDir, L"rein_mount.txt");
         if (file) {
             file.read(text, sizeof(text) - 1);  // what was read stays, ended by a 0
         }
@@ -2151,10 +2150,10 @@ void PressAutoButton(input::GamepadState* pad, ai::Button b) {
 // The file text, or empty with `*exists` false.
 std::string ReadSwitchText(const wchar_t* name, bool* exists) {
     const std::wstring path = g_exeDir + name;
-    *exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    *exists = switches::SwitchOnAt(path);
     std::string text;
     if (*exists) {
-        std::ifstream file(path);
+        switches::Stream file(path);
         std::getline(file, text, '\0');
     }
     return text;
@@ -2569,10 +2568,10 @@ void PlayInteract(input::GamepadState* pad, const bool grips[2], const SwordStat
     if (read == 0 || now - read >= 2000) {
         read = now;
         const std::wstring path = g_exeDir + L"hand_interact.txt";
-        const bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+        const bool exists = switches::SwitchOnAt(path);
         std::string text;
         if (exists) {
-            std::ifstream file(path);
+            switches::Stream file(path);
             std::getline(file, text, '\0');
         }
         const hi::Config next = hi::Parse(exists, text);
@@ -3126,10 +3125,10 @@ combatfx::Sting g_sting;
 float g_stingAmount = 0.0f;  // this frame's, the same for both eyes
 
 std::string ReadSmallFile(const std::wstring& path, bool* exists) {
-    *exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    *exists = switches::SwitchOnAt(path);
     char text[256] = {};
     if (*exists) {
-        std::ifstream file(path, std::ios::binary);
+        switches::Stream file(path, std::ios::binary);
         file.read(text, sizeof(text) - 1);  // what was read stays, ended by a 0
     }
     return text;
@@ -3592,7 +3591,7 @@ bool VrMenuEnabled() {
     if (first || now - last >= 1000) {
         last = now;
         const std::wstring path = g_exeDir + L"no_vr_menu.txt";
-        const bool next = GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES;
+        const bool next = !switches::SwitchOnAt(path);
         if (first || next != enabled) {
             Log("vr menu: %s", next ? "ON (opens by itself once; the prayer clap no longer "
                                       "opens it, it is the seal stance's; the clap or B closes it)"
@@ -5180,8 +5179,7 @@ bool ProjectionTest() {
     const uint64_t now = GetTickCount64();
     if (now - lastCheck >= 1000) {
         lastCheck = now;
-        mode = GetFileAttributesW((g_exeDir + L"proj_test.txt").c_str()) !=
-               INVALID_FILE_ATTRIBUTES;
+        mode = switches::SwitchOn(g_exeDir, L"proj_test.txt");
     }
     return mode;
 }
@@ -5195,8 +5193,7 @@ bool ProjectionSliceOne() {
     const uint64_t now = GetTickCount64();
     if (now - lastCheck >= 1000) {
         lastCheck = now;
-        mode = GetFileAttributesW((g_exeDir + L"proj_slice1.txt").c_str()) !=
-               INVALID_FILE_ATTRIBUTES;
+        mode = switches::SwitchOn(g_exeDir, L"proj_slice1.txt");
     }
     return mode;
 }
@@ -5206,8 +5203,7 @@ bool DebugOverlay() {    static uint64_t lastCheck = 0;
     const uint64_t now = GetTickCount64();
     if (now - lastCheck >= 1000) {
         lastCheck = now;
-        mode = GetFileAttributesW((g_exeDir + L"debug_overlay.txt").c_str()) !=
-               INVALID_FILE_ATTRIBUTES;
+        mode = switches::SwitchOn(g_exeDir, L"debug_overlay.txt");
     }
     return mode;
 }
@@ -5219,7 +5215,7 @@ bool TrainingMode() {
     if (now - lastCheck >= 1000) {
         lastCheck = now;
         const std::wstring path = g_exeDir + L"training_mode.txt";
-        const bool next = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+        const bool next = switches::SwitchOnAt(path);
         if (next != mode) {
             mode = next;
             if (mode) {
@@ -6251,8 +6247,7 @@ void UpdateFloatingUi() {
         return;
     }
     lastCheck = now;
-    const bool on = GetFileAttributesW((g_exeDir + L"no_floating_ui.txt").c_str()) ==
-                    INVALID_FILE_ATTRIBUTES;
+    const bool on = !switches::SwitchOn(g_exeDir, L"no_floating_ui.txt");
     if (g_floatingUi.exchange(on, std::memory_order_relaxed) != on || !read) {
         Log("floating ui: %s", on ? "ON (no_floating_ui.txt turns it off)"
                                   : "OFF (no_floating_ui.txt): the old screen, the HUD only "

@@ -1,4 +1,5 @@
 #include "game/SeamlessBootGame.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -143,7 +144,7 @@ void ReadSwitch(const std::wstring& dir) {
     static bool read = false;  // once a launch: the hold is decided at the start
     if (read) return;
     read = true;
-    std::ifstream file(dir + L"seamless_boot.txt");
+    switches::Stream file(dir, L"seamless_boot.txt");
     const bool there = static_cast<bool>(file);
     const std::string text =
         there ? std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()) : std::string();

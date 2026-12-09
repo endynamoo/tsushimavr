@@ -1,4 +1,5 @@
 #include "game/AutoCalibration.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -92,7 +93,7 @@ void Run() {
     // launcher already did it in the headset before the game started (its marker, fresh).
     {
         const std::wstring markerPath = g_dir + prompt::kMarkerFile;
-        const bool promptOff = Exists(g_dir + L"no_calibration_prompt.txt");
+        const bool promptOff = switches::SwitchOn(g_dir, L"no_calibration_prompt.txt");
         const bool marker = Exists(markerPath);
         const float age = marker ? FileAgeSeconds(markerPath) : -1.0f;
         if (marker) {
@@ -116,7 +117,7 @@ void Run() {
     while (g_running.load(std::memory_order_relaxed)) {
         const std::wstring askedPath = g_dir + L"calibrate_now.txt";
         const bool fileAsked = Exists(askedPath);
-        const bool gesture = Exists(g_dir + L"auto_calibrate.txt");
+        const bool gesture = switches::SwitchOn(g_dir, L"auto_calibrate.txt");
         if (fileAsked != wasAsked) {
             Log("calibrate: %s", fileAsked ? "asked (calibrate_now.txt): the prompt shows in play"
                                            : "no longer asked");

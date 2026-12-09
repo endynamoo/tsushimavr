@@ -1,4 +1,5 @@
 #include "platform/DriverStack.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 #include <intrin.h>
@@ -63,7 +64,7 @@ HANDLE WINAPI OnCreateThread(LPSECURITY_ATTRIBUTES attributes, SIZE_T size,
 }  // namespace
 
 void Install(const std::wstring& dir) {
-    if (GetFileAttributesW((dir + kOffFile).c_str()) != INVALID_FILE_ATTRIBUTES) {
+    if (switches::SwitchOn(dir, kOffFile)) {
         Log("driverstack: off (no_driver_stack_fix.txt): the NVIDIA driver's threads keep "
             "the stacks it asks for");
         return;
