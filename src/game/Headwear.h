@@ -468,7 +468,14 @@ inline bool Skip(const Config& c, const Draw& d) {
 //                 camera and site, and what was skipped
 //   radius <cm>   only while the eye is within this of his skull (10 to 300; 0: always;
 //                 default 45): a view that has left his body (room scale) sees his head again
+//   follow on|off (2026-12-09, on by default) his head (skull, face, hair, mask, helmet) turns
+//                 with the headset, so his shadow's head nods and turns with the player's
+//                 (HeadFollow.h, CameraProbe FollowHead); only while `on`
+//   neck_limit <deg>  how far the head may turn from the game's own head (5 to 90; default 60)
 inline constexpr float kDefaultRadiusCm = 45.0f;
+inline constexpr float kDefaultNeckLimitDeg = 60.0f;
+inline constexpr float kMinNeckLimitDeg = 5.0f;
+inline constexpr float kMaxNeckLimitDeg = 90.0f;
 inline constexpr float kMinRadiusCm = 10.0f;
 inline constexpr float kMaxRadiusCm = 300.0f;
 // The view hide counts as working while a main-view draw of his head was seen this recently.
@@ -478,9 +485,12 @@ struct HeadView {
     bool on = true;
     bool probe = false;
     float radiusCm = kDefaultRadiusCm;  // 0: no distance limit
+    bool follow = true;                 // the head turns with the headset
+    float neckLimitDeg = kDefaultNeckLimitDeg;
     int unknown = 0;                    // words not understood, for the log
     bool operator==(const HeadView& o) const {
-        return on == o.on && probe == o.probe && radiusCm == o.radiusCm && unknown == o.unknown;
+        return on == o.on && probe == o.probe && radiusCm == o.radiusCm && follow == o.follow &&
+               neckLimitDeg == o.neckLimitDeg && unknown == o.unknown;
     }
     bool operator!=(const HeadView& o) const { return !(*this == o); }
 };
@@ -523,6 +533,21 @@ inline HeadView ParseHeadView(const std::string& text) {
             const float cm = std::strtof(words[i + 1].c_str(), &end);
             if (end && *end == '\0' && (cm == 0.0f || (cm >= kMinRadiusCm && cm <= kMaxRadiusCm))) {
                 h.radiusCm = cm;
+            } else {
+                ++h.unknown;
+            }
+            ++i;
+        } else if (w == "follow" && i + 1 < words.size() &&
+                   (words[i + 1] == "on" || words[i + 1] == "off")) {
+            h.follow = words[i + 1] == "on";
+            ++i;
+        } else if (w == "follow") {
+            ++h.unknown;  // without on or off: the default kept
+        } else if (w == "neck_limit" && i + 1 < words.size()) {
+            char* end = nullptr;
+            const float deg = std::strtof(words[i + 1].c_str(), &end);
+            if (end && *end == '\0' && deg >= kMinNeckLimitDeg && deg <= kMaxNeckLimitDeg) {
+                h.neckLimitDeg = deg;
             } else {
                 ++h.unknown;
             }

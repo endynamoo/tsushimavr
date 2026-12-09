@@ -272,3 +272,31 @@ In the headset:
 5. Native stereo and alternating eyes: both eyes the same.
 6. `head_view.txt` with `off` (live): his face comes back in the view (as with `show_head.txt`),
    delete it: gone again. With `radius 10` and a step away from him (room scale): his head shows.
+
+## 7. His head on the camera (2026-12-09): `head_view.txt` `follow`
+
+The owner (2026-12-09): "Make the camera Jin's head, basically ... the helmet and hair move with
+it. Then cull his head completely." Built on `feat/head-on-camera`; **not run in the game yet**.
+Code: `src/game/HeadFollow.h` (pure maths, `tests/head_follow_selftest.cpp`),
+`src/game/CameraProbe.cpp` (`FollowHead`, in the pose hook after every edit but the hides).
+
+- **How**: in the model-space pose (+0xB2E6AC), the skull joint 17 and its whole subtree (17 to
+  493: face, hair, mask, helmet, hat) are turned rigidly about joint 17 so that his head joint
+  (18: local z forward, local x up, from the cutscene logs) faces the way the headset's view
+  faces. The hair and helmet are skinned to that subtree, so they go with it: they are, in
+  effect, attached to the camera. Rotation only: his neck's place comes from the body (the lean
+  and the anchor bubble already put it under the view).
+- **Limits**: at most `neck_limit` (default 60 deg) from the game's own head, along the same
+  turn; past 170 deg the game's head is kept; it fades on over 250 ms (no snap).
+- **The cull**: unchanged, `head_view.txt`'s draw skip leaves every head part out of the main
+  view, so only his shadow (and a view out of the radius, room scale) shows the turned head. The
+  camera's head offset is read before any edit, so the turn cannot move the view.
+- **Switch**: `follow on|off` (on by default, only while the head view is on) and
+  `neck_limit <deg>` (5 to 90) in `head_view.txt`, read live.
+- **Log**: `headwear: head view ON: ... his head follows the headset (neck limit 60 deg)`, then
+  every 5 s `headfollow: the headset vs his skull: A deg on average (most B) from the game's
+  head, C deg (most D) after the turn; N poses, M at the neck limit ...`. C should be ~0 unless
+  the player looks past the limit.
+- **Test** (sun behind him, look at his shadow): nod, shake, tilt: the shadow's head, hair and
+  helmet do the same; look far down: the head stops at the limit and nothing tears at the neck.
+  `follow off` (live): the shadow's head goes back to the game's.

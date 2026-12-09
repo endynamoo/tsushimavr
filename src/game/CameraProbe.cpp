@@ -113,6 +113,7 @@
 #include "game/DismemberGame.h"
 #include "game/GashGame.h"
 #include "game/HeadwearGame.h"
+#include "game/HeadFollow.h"
 #include "game/TorsoGadgets.h"
 #include "game/HandTouch.h"
 #include "game/HeroRig.h"
@@ -1128,6 +1129,7 @@ struct HandFrame {
     float eyeFromRoot[3] = {};
     float viewFromRoot[3] = {};  // the view itself, with the player's head, from his root
     float viewForward[3] = {1.0f, 0.0f, 0.0f};  // the view's forward, game space (unit)
+    float viewUp[3] = {0.0f, 0.0f, 1.0f};       // the view's up, game space (head_view follow)
     float turn = 0.0f;     // XR space to game space, radians about +Z
     float lean[3] = {};    // movement of the player's neck, game space, cm
     float gaze = 0.0f;     // heading of the player's head
@@ -13330,6 +13332,93 @@ void PoseCutsceneArms(uintptr_t job, uintptr_t joints, uint32_t count) {
     }
 }
 
+// head_view.txt `follow` (HeadFollow.h, docs/HEAD-SHADOW-PLAN.md 7): his head on the camera. The
+// skull joint and its subtree (17 to 493: face, hair, mask, helmet, hat) are turned rigidly about
+// the skull joint so that his head joint (18) faces the way the headset faces, at most
+// `neck_limit` from the game's own head; the hair and helmet are skinned to the subtree, so they
+// go with it. The main view leaves them all out (head_view.txt's draw skip): it is his shadow's
+// head that nods and turns with the player's. Done after every other edit but the hides, so the
+// arms, the sword and the camera's head offset (read before any edit) are not touched.
+bool TurnHeadSafely(uintptr_t joints, uint32_t count, const float pivot[3], const float delta[9]) {
+    __try {
+        headfollow::TurnJoints(reinterpret_cast<float*>(joints), count, kSkullJoint,
+                               kLastHeadJoint, pivot, delta);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void FollowHead(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame) {
+    static std::mutex mutex;
+    static uint64_t since = 0;    // the head on the camera since (0: not now)
+    static uint64_t lastLog = 0;
+    static uint32_t poses = 0, clamped = 0, kept = 0, failed = 0;
+    static float wantedSum = 0.0f, wantedMost = 0.0f, leftSum = 0.0f, leftMost = 0.0f;
+    static bool wasOn = false;
+    std::lock_guard lock(mutex);
+    const uint64_t now = GetTickCount64();
+    float limitDeg = headwear::kDefaultNeckLimitDeg;
+    const bool on = headwear::HeadFollow(&limitDeg);
+    if (on != wasOn) {
+        wasOn = on;
+        Log("headfollow: his head %s the headset (head_view.txt follow; neck limit %.0f deg)",
+            on ? "FOLLOWS" : "no longer follows", limitDeg);
+    }
+    float root[16]{}, head[16]{}, pivot[3]{};
+    float view[9], skull[9];
+    const bool ready = on && count > kLastHeadJoint && frame.tick && now - frame.tick <= 100 &&
+                       ReadFloats(job, root, 16) &&
+                       ReadFloats(joints + kHeadJoint * 0x40, head, 16) &&
+                       ReadFloats(joints + kSkullJoint * 0x40 + 0x30, pivot, 3);
+    bool unitRoot = ready;
+    for (int row = 0; row < 3 && unitRoot; ++row) {
+        unitRoot = std::fabs(headfollow::Dot(root + row * 4, root + row * 4) - 1.0f) < 0.02f;
+    }
+    if (!unitRoot || !headfollow::ViewFrameInModel(root, frame.viewForward, frame.viewUp, view) ||
+        !headfollow::HeadFrameFromJoint(head, skull)) {
+        since = 0;  // fades in again when it comes back
+        if (ready) ++failed;  // read, but no frame to turn to
+        return;
+    }
+    if (!since) since = now;
+    const headfollow::Turn turn =
+        headfollow::TurnHead(skull, view, limitDeg * headfollow::kDegree,
+                             headfollow::FadeIn(since, now));
+    ++poses;
+    if (turn.kept) {
+        ++kept;
+    } else if (!TurnHeadSafely(joints, count, pivot, turn.delta)) {
+        ++failed;
+    }
+    clamped += turn.clamped ? 1 : 0;
+    // What is left between his drawn head and the headset (read back from the pose).
+    float after = -1.0f;
+    float rest[9];
+    if (ReadFloats(joints + kHeadJoint * 0x40, head, 16) &&
+        headfollow::HeadFrameFromJoint(head, skull)) {
+        headfollow::TransposeMultiply(skull, view, rest);
+        after = headfollow::Angle(rest) / headfollow::kDegree;
+    }
+    const float wanted = turn.wanted / headfollow::kDegree;
+    wantedSum += wanted;
+    wantedMost = std::fmax(wantedMost, wanted);
+    if (after >= 0.0f) {
+        leftSum += after;
+        leftMost = std::fmax(leftMost, after);
+    }
+    if (now - lastLog >= 5000) {
+        lastLog = now;
+        Log("headfollow: the headset vs his skull: %.1f deg on average (most %.0f) from the game's "
+            "head, %.1f deg (most %.0f) after the turn; %u poses, %u at the neck limit (%.0f "
+            "deg), %u too far (kept the game's), %u not done",
+            poses ? wantedSum / poses : 0.0f, wantedMost, poses ? leftSum / poses : 0.0f, leftMost,
+            poses, clamped, limitDeg, kept, failed);
+        poses = clamped = kept = failed = 0;
+        wantedSum = wantedMost = leftSum = leftMost = 0.0f;
+    }
+}
+
 // head_view.txt's radius (HeadwearGame.h NoteEyeToHead): the main camera to his skull joint, in
 // the world, from this pose (his model-space skull through the job's world matrix).
 void NoteEyeToSkull(uintptr_t job, uintptr_t joints) {
@@ -13576,6 +13665,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         const bool tantoHeld = TantoHeldNow() && tantoPose.attach && tantoPose.safe;
         KickBlade(job, joints, tantoHeld, tantoPose.joint, TantoSpec(tantoPose).hand);
     }
+    FollowHead(job, joints, count, frame);  // head_view.txt follow: his head on the camera
     // eye_sphere_hide.txt (the eye anchor's): only what of the head reaches into its sphere.
     const bool sphereHide = !g_cameraLegacy.load(std::memory_order_relaxed) &&
                             g_sphereHide.load(std::memory_order_relaxed);
@@ -20275,6 +20365,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                 frame.eyeFromRoot[i] = eye[12 + i] - heroRoot[i];
                 frame.viewFromRoot[i] = centre[12 + i] - heroRoot[i];
                 frame.viewForward[i] = centre[i];
+                frame.viewUp[i] = centre[8 + i];
                 frame.root[i] = heroRoot[i];
                 frame.recenter[i] = origin.position[i];
                 frame.lean[i] = lean[i];
