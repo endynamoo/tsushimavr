@@ -34,6 +34,7 @@ add_library(tsushimavr SHARED
     src/game/FortressGame.cpp
     src/game/OverrunGame.cpp
     src/game/GearGame.cpp
+    src/game/EquipmentGame.cpp
     src/game/TitleBackgroundGame.cpp
     src/game/TitleSceneGame.cpp
     src/game/GamePiecesGame.cpp
@@ -635,6 +636,19 @@ add_executable(gear_selftest tests/gear_selftest.cpp)
 target_include_directories(gear_selftest PRIVATE src)
 target_compile_options(gear_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(gear_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for equipment persistence (src/game/Equipment.h, header only; equipment.txt,
+# docs/EQUIPMENT-PERSISTENCE.md): the record's round trip and refusals, the atomic write, the
+# slot mapping by the save's bytes, the decisions on a load. Run:
+#   build\bin\equipment_selftest.exe
+add_executable(equipment_selftest tests/equipment_selftest.cpp)
+target_include_directories(equipment_selftest PRIVATE src)
+target_compile_options(equipment_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(equipment_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

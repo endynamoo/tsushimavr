@@ -108,6 +108,9 @@ inline const std::vector<Default>& All() {
         {L"battlefield.txt", "dead_spacing 30\ndead_cap 16\n"},
         // Legends gear's drops, body slots and satchel (on: "ship everything on", 2026-12-09).
         {L"gear.txt", "on\n"},
+        // What Jin had and where, recorded beside each game save and applied when it loads
+        // (EquipmentGame.h, docs/EQUIPMENT-PERSISTENCE.md; the owner, 2026-12-09).
+        {L"equipment.txt", "on\n"},
         // The game's saves in <game>\TsushimaVR Save\, the original ones carried over the first
         // time (game/ModSave.h, docs/MOD-SAVE.md; the owner, 2026-12-09). The same with no file;
         // the player's own choice afterwards (the launcher's Home writes it).
