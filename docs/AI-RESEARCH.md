@@ -1,6 +1,6 @@
 # TsushimaVR: AI Research Notes
 
-2026-12-06 · [The live doc](https://claude.ai/artifact/TUtHJvPZJizQQjh532w9Vf)
+2026-12-06, updated 2026-12-09 · [The live doc](https://claude.ai/artifact/TUtHJvPZJizQQjh532w9Vf)
 
 ## Purpose
 
@@ -106,6 +106,70 @@ In about two hours from an 8 pm clock-in, the owner gave requests from the heads
 | Dismemberment research | The game's own unused dismember commands found |
 | Running at writing | Gadget release, dual wield, native stereo build, jank audit, dismemberment build |
 
+## Lessons from 2026-12-09: learn the game's rules before writing to them
+
+On 2026-12-09 (about 09:45 to 17:15) 145 commits and 53 branches went into one test branch, most of them for the beta's new start: a fresh game that skips the prologue and puts the player on the shore as Jin's spirit. The owner played ten bouts (247 to 256), two of them long flat runs for data. The day's lessons are less about writing code than about learning a closed game's rules before trusting a build to them.
+
+### Probe, then data, then build
+
+Every big unknown got a read-only probe before anything was written into the game. A probe is a word in a text file that turns on logging only; it changes nothing in the game.
+
+| Probe | What the owner did | What it gave |
+| --- | --- | --- |
+| Story probe (`story.txt probe`) | Played the whole prologue in flat mode with the mod off, 72.5 minutes, pressing Ctrl+F8 at named moments to write a snapshot of the game's task list | Every story task change with its time and Jin's place; the shore's spawn point; which tasks give the katana and the armour; that 33 of the 72.5 minutes are cutscenes; the list for a stamp of about 270 requests |
+| Voice probe (`story.txt probe voices`) | A second flat run, from Yuna's bed | Each voice line the game loads, named and timed, so a later filter can keep Yuna's everyday barks and drop her scripted story lines |
+| Battlefield probe (`battlefield.txt probe`) | Built to log the dead near Jin | Ready for the next run; the game's own logs had already shown its roadside-dead pool holds only 0 to 2 bodies, always 123 to 145 m away |
+| Menu probe (`game_menu.txt probe`) and the owner's walk | The owner walked every page of the title's Options | How each menu screen opens and closes and with which button, before the mod's VR menu took over the menu button |
+
+The order mattered. The story stamp was written against the probe's lists, not against guesses from task names. Each research doc numbers its unknowns and strikes them out as a run answers them, and every fact carries a tag: [live] seen in the game, [static] read in the player's own exe, [data] names read from the player's own game files, [guess] inferred.
+
+### The game's rules run on our requests, both ways
+
+The story stamp asks the game's task graph (its list of story missions and their steps) to mark missions done. The main unknown was whether such a queued change only sets a state or also runs the missions' own rules. The first headset run of the stamp (bout 253) answered it: it runs them, forward and backward.
+
+- **Forward.** When the overrun feature asked 55 camps to open, the rules completed everything those camps stand on: the whole prologue, 5557 tasks at once.
+- **Backward.** The stamp asked one temple mission back to unavailable. The rules un-completed the mission before it and every mission after it, and the game started the teen-Jin training flashback with its own warp. The player arrived on the shore as young Jin.
+
+The fix: never ask anything back; ask only completions; read back what took; ask again what a rule undid; and check that the grown Jin's skeleton is the one on screen before the view returns. In a game run by a rules graph, one small "undo" can be the biggest write of the session.
+
+### Systems meet in ways no single test shows
+
+Three of the day's bugs came from two features that each worked alone:
+
+- **Overrun opened Iki.** Overrun's camp requests included four of Iki's roadblocks. The rules completed what they stand on, the start of the Iki story, and Jin's line about Iki played (bout 256). Fix: one Iki gate that overrun, the fortress feature and the stamp all obey, watched after the stamp.
+- **Sunshine whitened a cutscene.** An intro cutscene went white (bouts 254 to 256). The logs showed the sunshine feature moving the cutscene's own dusk clock to noon and asking for clear weather over the game's thunder; turning it off live did not help, because off left the clock at noon. Fix: one world-look gate that closes in the prologue, in cutscenes and in loads, and gives the game its clock back.
+- **The intro looked like a menu.** The New game's opening cutscene poses its camera from the title menu's camera site, so the mod thought a menu was up for the whole intro and showed it flat on the floating screen (bout 254). Fix: decide "a menu is up" from the game's menu screens themselves, never from the camera or the time scale.
+
+The pattern: a sign that is right in one place (a camera's position, a clock) is wrong in another. Read the game's own direct state rather than a side effect, and when a feature lets go, give back what the game owned (its clock, its weather, its fade).
+
+### The headset is the ground truth; the log is the explanation
+
+Every headset run found something the build and the selftests had not: young Jin (253), a black screen that stayed and Jin back in the saddle (256), a white cutscene (254 to 256), a whole session in the wrong render mode (249). Each cause was found by lining up the owner's one-line report with the mod's log and the probe's snapshots, down to the millisecond: in bout 253 the temple request, the game's fade 39 ms later, the story rolled back a second after that, then the game's warp. The docs keep each run as a timed table, so the next agent starts from the evidence, not from a summary.
+
+### No silent fallbacks the player would be fooled by
+
+The guardrails say a failed address check falls back to the old behaviour instead of crashing. Bout 249 showed the limit: a stale crash-guard file from three starts earlier made native stereo (both eyes rendered each frame) quietly fall back to the older alternating-eye mode, and a whole session ran in the wrong mode with only a warning in the log. The owner's rule: if the player turned a feature on and it does not work, say so and close the game, "because people would think they have it on and they don't". Native stereo now shows the reason in the headset and in a message box, then closes the game; it falls back only if the player picked "On, alternating eyes if it fails".
+
+A fallback is fine for an internal detail. For something the player chose and will judge the mod by, it has to be loud. The day's other fallback, the head view's (below), logs itself in capitals.
+
+### Work at the engine's level, not the graphics API's
+
+The goal: hide Jin's head from the player's own view but keep it in his shadow. The first plan skipped the head's draws in the D3D12 command lists. Two draw traces found almost none of the character's draws at that level, so the plan's keys were dead. The build that worked skips the head one level up, where the engine walks its own draw lists: each list carries its camera, so the skip lets the main camera's list drop the head while the shadow passes, which draw through their own cameras, keep it. An earlier version had never hidden anything because it compared the wrong value; a probe showed it. If the mod cannot find its places in the game, the old way (collapsing the head) comes back and the log says so.
+
+The same "the engine assumed one view" lesson showed in the upscaler: the game makes one FSR context, whose history blended each eye with the other's last image under native stereo. The right eye now gets its own context (built, not yet tested in the headset).
+
+### Clean-room limits on new kinds of research
+
+The day's research reached past the exe: the game's archives, public web pages, other projects. The same limits held.
+
+- Static reads are of a copy of the player's own exe. From the player's own game files only ids and names are read, and nothing of the game's goes into the repo.
+- Public research (the Quest 3 port study, the look of the Legends lobby) cites every page inline and keeps facts and ideas only; no other project's code is read. Pages that refuse automated reading are left out, not worked around.
+- The Quest 3 study ended in a verdict, not code: a native port is not realistic for the stable release; playing on a Quest 3 streamed from the player's own PC is, and a "does it even boot" test is worth a day at most.
+
+### The snowball build
+
+The day ran as one snowball: no restart per feature. Up to 5 agents at a time built or researched on their own branches; the main session merged each into the day's test branch, rebuilt and ran every selftest; the owner tested the pile together in a few runs, and the running test sheet listed only what to try in the next build. Research branches merged too: their probes ride along, read only, so a headset run for one feature also gathers data for the next. Features that write to the game's story ship off by default until a headset run has seen them.
+
 ## Limits found and open questions
 
 The edge so far is not writing code; it is knowing whether the code is right inside a closed game. Agents cannot wear the headset.
@@ -113,5 +177,6 @@ The edge so far is not writing code; it is knowing whether the code is right ins
 - **Feel needs a human.** "Janky", "too easy" or "locked in an animation" only shows in the headset; logs explain it after the fact. Each fix still waits on a test run.
 - **Unverified game calls.** A call can pass every static check and still show nothing (a reaction that starts but plays no animation), so new paths ship behind switches with logs that say what happened.
 - **Parallel merges collide.** Generated files (the signature table, the changelog) conflicted on most merges; regenerating them once after each merge fixed it.
+- **Systems meet.** Features that each pass their own test can break each other through the game's shared state (its story rules, its clock, its camera); 2026-12-09 had three such bugs in one day.
 - **Quick patches cost restarts.** Deep problems patched quickly came back; research first, then one fix, costs less headset time.
 - **Open:** how far native stereo (rendering each frame twice) can go at full frame rate; how many agents a night can feed before merging and testing become the bottleneck; how to measure "jank" from logs alone.
