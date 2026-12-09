@@ -17,6 +17,8 @@
 #include "game/MainMenuGame.h"
 #include "game/SeamlessArrivalGame.h"
 #include "game/SeamlessBoot.h"
+#include "game/VrMainMenu.h"
+#include "game/VrMainMenuGame.h"
 
 namespace tsv::seamless {
 namespace {
@@ -59,6 +61,8 @@ int g_probeLines = 0;
 uint64_t g_probeLast = 0;
 float g_probeAlpha = -2.0f;
 int g_probeMode = -2;
+const char* g_menuLiftWhy = nullptr;  // the VR main menu's pick lifts the realm (XrTick does it)
+bool g_menuResume = false;            // the VR main menu's pick goes on with the boot's own load
 
 bool Copy(uintptr_t from, void* to, size_t bytes) {
     if (from < 0x10000) return false;
@@ -143,12 +147,26 @@ void ReadSwitch(const std::wstring& dir) {
     static bool read = false;  // once a launch: the hold is decided at the start
     if (read) return;
     read = true;
+    // The VR main menu first (main_menu.txt `vr`, menu_auto_load=, the saves): with it the
+    // seamless boot is always on (the owner, 2026-12-09), and the early load only with Auto load.
+    vrmainmenu::Setup(dir);
     std::ifstream file(dir + L"seamless_boot.txt");
     const bool there = static_cast<bool>(file);
     const std::string text =
         there ? std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()) : std::string();
     int bad = 0;
-    const Settings s = Parse(text, there, &bad);
+    Settings s = Parse(text, there, &bad);
+    if (vrmainmenu::Wanted()) {
+        if (!s.on) {
+            Log("seamless: ON for the VR main menu (always on with it; %s is not used)",
+                there ? "\"off\" in seamless_boot.txt" : "no seamless_boot.txt");
+        }
+        s.on = true;
+        if (vrmainmenu::MenuUp() && s.early) {
+            s.early = false;
+            Log("seamless: early off this launch: the VR main menu first (the title loads behind the realm)");
+        }
+    }
     if (!s.on) {
         Log("seamless: off (%s): the boot shows the title and the loading screen as before",
             there ? "\"off\" in seamless_boot.txt" : "no seamless_boot.txt");
@@ -193,6 +211,7 @@ void ReadSwitch(const std::wstring& dir) {
         g_settings = s;
         g_machine.Start(s, save, now);
         if (arrivalReady) g_machine.ArmArrival();
+        g_machine.SetMenu(vrmainmenu::MenuUp());
     }
     g_fade.store(1.0f, std::memory_order_relaxed);
     g_on.store(true, std::memory_order_relaxed);
@@ -320,6 +339,26 @@ Frame XrTick(bool projection, bool bDown, bool canFade) {
             SinceLaunchMs(), Seconds(g_machine.queuedAt(), now));
     }
     Probe(now, alpha);
+    // The VR main menu: holding B (0.5 s) while the boot holds shows it (Auto load on); while
+    // it is up the stages wait for a pick, and B is the menu's (it no longer lifts the black).
+    const bool menuOn = vrmainmenu::Wanted();
+    if (menuOn) {
+        static vrmainmenu::HoldB holdB;
+        const bool fired = holdB.Update(bDown, now);
+        if (fired && g_machine.Holding() && g_machine.stage() != Stage::Settle && !vrmainmenu::MenuUp()) {
+            vrmainmenu::OpenMenu(g_machine.queuedAt() ? "B held 0.5 s while the newest save loads"
+                                                      : "B held 0.5 s before the load");
+        }
+        if (g_menuResume) {
+            g_menuResume = false;
+            vrmainmenu::CloseMenu("Continue: the boot's own load goes on");
+        }
+        g_machine.SetMenu(vrmainmenu::MenuUp());
+        if (g_menuLiftWhy) {
+            g_machine.MenuLift(now, g_menuLiftWhy, canFade);
+            g_menuLiftWhy = nullptr;
+        }
+    }
     // The world-mode byte: while the game's warp runs (no world, or loading) the black stays.
     if (g_machine.Holding()) {
         g_machine.NoteWorld(WorldMode());
@@ -332,7 +371,10 @@ Frame XrTick(bool projection, bool bDown, bool canFade) {
                      : ": the file's limit counts from here");
         }
     }
-    const Step step = g_machine.Tick(now, projection, alpha, bSince, escape, canFade);
+    const Step step = g_machine.Tick(now, projection, alpha, menuOn ? 0 : bSince, escape, canFade);
+    if (menuOn && !g_machine.Holding() && vrmainmenu::MenuUp()) {
+        vrmainmenu::CloseMenu(g_machine.outcome());
+    }
     if (step.changed) {
         // FadeIn and Done can come in one tick (a cut): both are logged.
         if (step.stage == Stage::Done && was != Stage::FadeIn) {
@@ -389,6 +431,34 @@ void GameTick(uintptr_t jin, bool onFoot) {
 }
 
 bool ArrivalPlaying() { return arrival::Playing(); }
+
+void MenuLoad(const char* how) {
+    if (!On()) return;
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_mutex);
+    g_machine.NoteMenuLoad(now);
+    Log("seamless: the VR main menu's pick queued the game's load at %llu ms (%s): the realm holds until Jin",
+        SinceLaunchMs(), how);
+}
+
+void MenuResume(const char* why) {
+    if (!On()) return;
+    std::lock_guard lock(g_mutex);
+    g_menuResume = true;
+    Log("seamless: the VR main menu goes (%s)", why);
+}
+
+void MenuLift(const char* why) {
+    if (!On()) return;
+    std::lock_guard lock(g_mutex);
+    g_menuLiftWhy = why;
+}
+
+bool BootLoadQueued() {
+    if (!On()) return false;
+    std::lock_guard lock(g_mutex);
+    return g_machine.queuedAt() != 0;
+}
 
 float FadeNow() { return On() ? g_fade.load(std::memory_order_relaxed) : 0.0f; }
 

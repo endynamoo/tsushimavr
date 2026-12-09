@@ -1,6 +1,8 @@
 // Offline checks for the VR main menu (docs/VR-MAIN-MENU.md): the realm's constants and its CPU
 // colour (render/MenuRealm.h); the panel's buttons, its place and the lasers' hits, and the
-// menu's state machine (game/VrMainMenu.h, VrMainMenuPanel.h).
+// menu's state machine (game/VrMainMenu.h, VrMainMenuPanel.h); main_menu.txt's `vr`, Auto
+// load in tsushimavr_state.txt, the boot's decision, holding B, and the seamless boot's stages
+// with the menu up (game/SeamlessBoot.h).
 //
 //   build/bin/vr_main_menu_selftest.exe
 
@@ -10,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "game/MainMenu.h"
+#include "game/SeamlessBoot.h"
 #include "game/VrMainMenu.h"
 #include "game/VrMainMenuPanel.h"
 #include "render/MenuRealm.h"
@@ -495,6 +499,181 @@ void TestDraw() {
     Check("draw: every page draws", true);
 }
 
+// --- The flow: the switch, Auto load, the decision, holding B ---------------------------------
+
+void TestSwitch() {
+    Check("switch: no file: on", vm::VrFromText(""));
+    Check("switch: the shipped text: on", vm::VrFromText("vr on\n"));
+    Check("switch: vr off", !vm::VrFromText("vr off\n"));
+    Check("switch: any case, spaces, CRLF", !vm::VrFromText("  VR   Off \r\n"));
+    Check("switch: the last vr line wins", vm::VrFromText("vr off\nvr on\n"));
+    Check("switch: a comment is not a line", vm::VrFromText("# vr off\n"));
+    Check("switch: after a rule", !vm::VrFromText("hide Legends\nvr off # for a test\n"));
+    Check("switch: another word starting vr is not it", vm::VrFromText("vrx off\n"));
+    // main_menu.txt's own parser understands the line (not counted as bad).
+    int bad = -1;
+    tsv::mainmenu::Parse("vr off\nvr on\n", &bad);
+    Check("switch: main_menu.txt's rules understand vr on|off", bad == 0);
+    tsv::mainmenu::Parse("vr maybe\n", &bad);
+    Check("switch: vr with anything else is not understood", bad == 1);
+}
+
+void TestAutoLoadState() {
+    Check("auto load: no key: not set", vm::AutoLoadFromText("guide_seen=1\nplayed_s=30\n") == vm::AutoLoad::Unset);
+    Check("auto load: 1: on", vm::AutoLoadFromText("menu_auto_load=1\n") == vm::AutoLoad::On);
+    Check("auto load: 0: off", vm::AutoLoadFromText("guide_seen=1\r\nmenu_auto_load=0\r\n") == vm::AutoLoad::Off);
+    Check("auto load: anything else: not set", vm::AutoLoadFromText("menu_auto_load=yes\n") == vm::AutoLoad::Unset);
+    Check("auto load: the last one wins", vm::AutoLoadFromText("menu_auto_load=1\nmenu_auto_load=0\n") == vm::AutoLoad::Off);
+    const std::string before = "guide_seen=1\nmenu_auto_load=0\nplayed_s=120\n";
+    const std::string after = vm::WithAutoLoad(before, true);
+    Check("auto load: written: on", vm::AutoLoadFromText(after) == vm::AutoLoad::On);
+    Check("auto load: written: the other keys kept",
+          after.find("guide_seen=1\n") != std::string::npos && after.find("played_s=120\n") != std::string::npos);
+    Check("auto load: written: one line of it", after.find("menu_auto_load=0") == std::string::npos &&
+                                                    after.find("menu_auto_load=1") == after.rfind("menu_auto_load="));
+    Check("auto load: written into an empty file", vm::WithAutoLoad("", false) == "menu_auto_load=0\n");
+    Check("auto load: round trip off", vm::AutoLoadFromText(vm::WithAutoLoad(after, false)) == vm::AutoLoad::Off);
+}
+
+void TestDecide() {
+    using vm::AutoLoad;
+    vm::Boot b = vm::Decide(false, AutoLoad::On, true);
+    Check("decide: vr off: no menu, no auto load of its own", !b.menu && !b.autoLoad);
+    b = vm::Decide(true, AutoLoad::Unset, true);
+    Check("decide: the first launch: the menu", b.menu && !b.autoLoad);
+    b = vm::Decide(true, AutoLoad::Off, true);
+    Check("decide: Auto load off: the menu", b.menu && !b.autoLoad);
+    b = vm::Decide(true, AutoLoad::On, true);
+    Check("decide: Auto load on, a save: the auto load", !b.menu && b.autoLoad);
+    b = vm::Decide(true, AutoLoad::On, false);
+    Check("decide: Auto load on, no save: the menu (New game)", b.menu && !b.autoLoad);
+    b = vm::Decide(true, AutoLoad::Unset, false);
+    Check("decide: no save at all: the menu", b.menu);
+    Check("decide: each says why", std::strlen(vm::Decide(true, AutoLoad::On, true).why) > 0 &&
+                                        std::strlen(vm::Decide(true, AutoLoad::Off, true).why) > 0);
+}
+
+void TestHoldB() {
+    vm::HoldB h;
+    Check("hold B: up: nothing", !h.Update(false, 1000));
+    Check("hold B: down: not yet", !h.Update(true, 1000));
+    Check("hold B: 0.4 s: not yet", !h.Update(true, 1400));
+    Check("hold B: 0.5 s: fires", h.Update(true, 1500));
+    Check("hold B: held on: once", !h.Update(true, 3000));
+    Check("hold B: let go", !h.Update(false, 3100));
+    Check("hold B: a tap does nothing", !h.Update(true, 3200) && !h.Update(false, 3300));
+    Check("hold B: again: fires again", !h.Update(true, 4000) && h.Update(true, 4600));
+}
+
+void TestSaveSlots() {
+    Check("slots: auto", vm::SlotOfAnySave("auto.sav") == 0);
+    Check("slots: AUTO.SAV", vm::SlotOfAnySave("AUTO.SAV") == 0);
+    Check("slots: backup_00", vm::SlotOfAnySave("backup_00.sav") == 1);
+    Check("slots: backup_09", vm::SlotOfAnySave("backup_09.sav") == 10);
+    Check("slots: backup_10 is not one", vm::SlotOfAnySave("backup_10.sav") == -1);
+    Check("slots: manual_0000", vm::SlotOfAnySave("manual_0000.sav") == 11);
+    Check("slots: manual_0123", vm::SlotOfAnySave("manual_0123.sav") == 134);
+    Check("slots: user.sav is not one", vm::SlotOfAnySave("user.sav") == -1);
+    Check("slots: a copy is not one", vm::SlotOfAnySave("auto_old.sav") == -1 && vm::SlotOfAnySave("manual_12.sav") == -1);
+    Check("slots: titles", vm::SlotTitle(0) == "Autosave" && vm::SlotTitle(4) == "Backup 3" &&
+                               vm::SlotTitle(13) == "Manual save 2");
+    std::vector<vm::SaveEntry> only = vm::SaveList({{"backup_01.sav", 5}});
+    Check("slots: only backups: no Continue", vm::NewestContinue(only) == -1);
+}
+
+// --- The seamless boot's stages with the menu up -------------------------------------------
+
+namespace sb = tsv::seamless;
+
+sb::Settings Boot() {
+    int bad = 0;
+    return sb::Parse("", true, &bad);  // the defaults (early on)
+}
+
+void TestSeamlessMenuHolds() {
+    sb::Machine m;
+    m.Start(Boot(), true, 1000);
+    m.SetMenu(true);
+    Check("seamless+menu: no early load while the menu is up", !m.WantEarly());
+    m.NoteTitleRow(2000, true);
+    Check("seamless+menu: the title's Continue is not taken", !m.TakeLoad(5000));
+    sb::Step st = m.Tick(70000, false, -1.0f, 0, false, true);
+    Check("seamless+menu: no limit lifts it (70 s, no load)", m.Holding() && !st.changed);
+    st = m.Tick(80000, false, -1.0f, 1000, false, true);
+    Check("seamless+menu: B held does not lift it (B is the menu's)", m.Holding());
+    // No save: the title's labels do not lift it either.
+    sb::Machine n;
+    n.Start(Boot(), false, 1000);
+    n.SetMenu(true);
+    n.NoteTitleRow(2000, false);
+    n.Tick(9000, false, -1.0f, 0, false, true);
+    Check("seamless+menu: no save: the title does not lift it", n.Holding() && n.stage() == sb::Stage::NoSave);
+    // Escape still does (the flat way out).
+    st = n.Tick(9100, false, -1.0f, 0, true, true);
+    Check("seamless+menu: Escape lifts it", !n.Holding() && st.changed);
+}
+
+void TestSeamlessMenuLoad() {
+    sb::Machine m;
+    m.Start(Boot(), true, 1000);
+    m.SetMenu(true);
+    m.NoteTitleRow(3000, true);
+    m.Tick(5000, false, -1.0f, 0, false, true);
+    m.NoteMenuLoad(20000);
+    Check("seamless+menu: a pick's load: Loading", m.stage() == sb::Stage::Loading && !m.menu());
+    Check("seamless+menu: no second load from the title", !m.TakeLoad(21000));
+    // The title world is still up (mode 2): its images are not the player's.
+    m.NoteWorld(2);
+    m.NoteImage(20100, true, false);
+    Check("seamless+menu: an image right after the pick is not counted", m.playerAt() == 0);
+    m.NoteWorld(1);  // the warp
+    m.NoteImage(23000, false, false);
+    m.NoteWorld(2);
+    m.NoteImage(26000, true, false);
+    Check("seamless+menu: the player's image after the warp counts", m.playerAt() == 26000);
+    sb::Step st = m.Tick(26010, true, -1.0f, 0, false, true);
+    Check("seamless+menu: then ready, as the boot's own load", st.stage == sb::Stage::Settle);
+    // After the blind time, an image counts even when the byte was never seen to change.
+    sb::Machine q;
+    q.Start(Boot(), true, 1000);
+    q.SetMenu(true);
+    q.NoteMenuLoad(2000);
+    q.NoteImage(2000 + sb::kMenuLoadBlindMs + 10, true, false);
+    Check("seamless+menu: past the blind time it counts", q.playerAt() != 0);
+}
+
+void TestSeamlessMenuOverAutoLoad() {
+    // Auto load: the early load is queued; B held brings the menu over it; Continue goes on.
+    sb::Machine m;
+    m.Start(Boot(), true, 1000);
+    Check("seamless+auto: the early load is wanted", m.WantEarly());
+    m.NoteEarly(1500);
+    m.Tick(1600, false, -1.0f, 0, false, true);
+    Check("seamless+auto: loading", m.stage() == sb::Stage::Loading);
+    m.SetMenu(true);
+    m.NoteImage(9000, true, false);
+    sb::Step st = m.Tick(9010, true, -1.0f, 0, false, true);
+    Check("seamless+auto: with the menu up Jin's image does not lift it", m.stage() == sb::Stage::Loading && !st.changed);
+    m.SetMenu(false);  // Continue: the boot's own load goes on
+    st = m.Tick(9020, true, -1.0f, 0, false, true);
+    Check("seamless+auto: menu gone: ready at once", st.stage == sb::Stage::Settle);
+}
+
+void TestSeamlessMenuLift() {
+    sb::Machine m;
+    m.Start(Boot(), true, 1000);
+    m.SetMenu(true);
+    m.MenuLift(5000, "Settings: the game's options", true);
+    Check("seamless+menu: Settings lifts the realm", m.stage() == sb::Stage::FadeIn && !m.menu());
+    sb::Machine d;
+    d.Start(Boot(), true, 1000);
+    d.MenuLift(1000, "x", true);
+    d.Tick(3000, false, -1.0f, 0, false, true);
+    d.MenuLift(4000, "again", true);
+    d.NoteMenuLoad(5000);
+    Check("seamless+menu: after the lift a pick changes nothing", d.stage() == sb::Stage::Done);
+}
+
 }  // namespace
 
 int main() {
@@ -514,6 +693,15 @@ int main() {
     TestMachineAutoLoadAndFresh();
     TestMachineSticks();
     TestDraw();
+    TestSwitch();
+    TestAutoLoadState();
+    TestDecide();
+    TestHoldB();
+    TestSaveSlots();
+    TestSeamlessMenuHolds();
+    TestSeamlessMenuLoad();
+    TestSeamlessMenuOverAutoLoad();
+    TestSeamlessMenuLift();
     std::printf("vr_main_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

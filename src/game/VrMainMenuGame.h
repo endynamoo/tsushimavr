@@ -10,6 +10,21 @@
 // picks go to the game's thread (GameTick), which calls the game.
 namespace tsv::vrmainmenu {
 
+// --- The launch (the control thread, from seamless::ReadSwitch, before the boot holds) -------
+
+// Reads main_menu.txt's `vr`, menu_auto_load= in tsushimavr_state.txt and the saves, and
+// decides (VrMainMenu.h Decide): the menu, or the auto load. Logged. Once a launch.
+void Setup(const std::wstring& dir);
+
+// main_menu.txt's `vr` this launch (on: the seamless boot is forced on, B is the menu's).
+bool Wanted();
+// The menu is up: the seamless boot holds for a pick (any thread).
+bool MenuUp();
+// Holding B during the auto load (seamless::XrTick): the menu comes up.
+void OpenMenu(const char* why);
+// The realm lifted (Escape, a cap): the menu goes with it.
+void CloseMenu(const char* why);
+
 // --- The XR thread ---------------------------------------------------------------------------
 
 struct XrIn {

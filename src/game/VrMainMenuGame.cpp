@@ -1,8 +1,14 @@
 #include "game/VrMainMenuGame.h"
 
 #include <windows.h>
+#include <shlobj.h>
 
+#include <atomic>
 #include <cmath>
+#include <cstdio>
+#include <ctime>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -17,6 +23,14 @@ namespace {
 namespace dp = tsv::debugpanel;
 
 std::mutex g_mutex;  // the machine and what the game's thread tells the panel
+
+// The launch's (Setup, the control thread; read after it).
+std::atomic<bool> g_wanted{false};
+std::atomic<bool> g_menuUp{false};
+std::wstring g_dir;
+std::vector<SaveEntry> g_saves;  // under g_mutex
+bool g_hasSave = false;          // under g_mutex: Continue can load something
+bool g_autoLoadTicked = false;   // under g_mutex: the box (menu_auto_load=1)
 
 // The XR thread's.
 Machine g_machine;
@@ -42,8 +56,101 @@ const char* HandName(int hand) {
 std::string g_pendingStatus;
 bool g_pendingRefuse = false;
 
+std::string ReadAll(const std::wstring& path, bool* there) {
+    std::ifstream file(path, std::ios::binary);
+    if (there) *there = static_cast<bool>(file);
+    return file ? std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()) : std::string();
+}
+
+std::string Narrow(const std::wstring& w) {
+    char out[MAX_PATH * 2] = {};
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, out, sizeof(out), nullptr, nullptr);
+    return out;
+}
+
+// "2026-12-09 21:14" (local time) of a FILETIME's ticks.
+std::string When(uint64_t ticks) {
+    FILETIME utc{static_cast<DWORD>(ticks & 0xFFFFFFFFu), static_cast<DWORD>(ticks >> 32)}, local{};
+    SYSTEMTIME t{};
+    if (!FileTimeToLocalFileTime(&utc, &local) || !FileTimeToSystemTime(&local, &t)) return "";
+    char text[32];
+    std::snprintf(text, sizeof(text), "%04u-%02u-%02u %02u:%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute);
+    return text;
+}
+
+// The game's saves' folder of all players (ending in '\'): Documents\Ghost of Tsushima
+// DIRECTOR'S CUT\, as the game builds it.
+std::wstring SavesRoot() {
+    PWSTR docs = nullptr;
+    std::wstring root;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs)) && docs) {
+        root = std::wstring(docs) + L"\\Ghost of Tsushima DIRECTOR'S CUT\\";
+    }
+    if (docs) CoTaskMemFree(docs);
+    return root;
+}
+
+// The saves of the player with the newest one (several players: that one, logged), newest first.
+std::vector<SaveEntry> ScanSaves(std::string* where) {
+    const std::wstring root = SavesRoot();
+    std::vector<SaveEntry> best;
+    uint64_t bestTime = 0;
+    int players = 0;
+    if (root.empty()) {
+        *where = "the Documents folder is not known";
+        return best;
+    }
+    WIN32_FIND_DATAW user{};
+    HANDLE users = FindFirstFileW((root + L"*").c_str(), &user);
+    if (users == INVALID_HANDLE_VALUE) {
+        *where = "no save folder (" + Narrow(root) + ")";
+        return best;
+    }
+    do {
+        if (!(user.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || user.cFileName[0] == L'.') continue;
+        const std::wstring dir = root + user.cFileName + L"\\";
+        std::vector<SaveFile> files;
+        WIN32_FIND_DATAW f{};
+        HANDLE h = FindFirstFileW((dir + L"*.sav").c_str(), &f);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        do {
+            if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            SaveFile s;
+            s.name = Narrow(f.cFileName);
+            s.writeTime = (static_cast<uint64_t>(f.ftLastWriteTime.dwHighDateTime) << 32) | f.ftLastWriteTime.dwLowDateTime;
+            files.push_back(s);
+        } while (FindNextFileW(h, &f));
+        FindClose(h);
+        std::vector<SaveEntry> list = SaveList(files);
+        if (list.empty()) continue;
+        ++players;
+        if (list[0].writeTime >= bestTime) {
+            bestTime = list[0].writeTime;
+            best = std::move(list);
+            *where = "player " + Narrow(user.cFileName);
+        }
+    } while (FindNextFileW(users, &user));
+    FindClose(users);
+    if (players > 1) *where += " (the newest of " + std::to_string(players) + " players with saves)";
+    if (best.empty()) *where = "no saves in " + Narrow(root);
+    for (SaveEntry& e : best) e.label = SlotTitle(e.slot) + "   " + When(e.writeTime);
+    return best;
+}
+
+// menu_auto_load= into tsushimavr_state.txt (the other keys kept). XR thread.
+void SaveAutoLoad(bool on) {
+    const std::wstring path = g_dir + kStateFile;
+    const std::string text = WithAutoLoad(ReadAll(path, nullptr), on);
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << text;
+    Log("vr main menu: Auto load %s (menu_auto_load=%d in tsushimavr_state.txt%s)",
+        on ? "ticked: the next launch loads the newest save in the realm (hold B for the menu)"
+           : "unticked: the menu at each launch",
+        on ? 1 : 0, file ? "" : "; it could NOT be written");
+}
+
 void Open(const char* why) {
-    g_machine.Open(false, false, {});
+    g_machine.Open(g_hasSave, g_autoLoadTicked, g_saves);
     g_open = true;
     g_placed = false;
     g_dirty = true;
@@ -55,13 +162,68 @@ void Open(const char* why) {
 
 }  // namespace
 
+void Setup(const std::wstring& dir) {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    g_dir = dir;
+    bool menuThere = false;
+    const bool vr = VrFromText(ReadAll(dir + L"main_menu.txt", &menuThere));
+    bool stateThere = false;
+    const AutoLoad autoLoad = AutoLoadFromText(ReadAll(dir + kStateFile, &stateThere));
+    std::string where;
+    std::vector<SaveEntry> saves = ScanSaves(&where);
+    const bool hasSave = NewestContinue(saves) >= 0;
+    const Boot boot = Decide(vr, autoLoad, hasSave);
+    {
+        std::lock_guard lock(g_mutex);
+        g_saves = saves;
+        g_hasSave = hasSave;
+        g_autoLoadTicked = autoLoad == AutoLoad::On;
+    }
+    g_wanted.store(vr, std::memory_order_relaxed);
+    g_menuUp.store(boot.menu, std::memory_order_relaxed);
+    if (!vr) {
+        Log("vr main menu: OFF (main_menu.txt: vr off): the seamless boot as its own file says");
+        return;
+    }
+    Log("vr main menu: ON (main_menu.txt %s): Auto load %s, %zu save%s (%s)%s", menuThere ? "with no `vr off`" : "not there",
+        AutoLoadName(autoLoad), saves.size(), saves.size() == 1 ? "" : "s", where.c_str(),
+        hasSave ? "" : ": Continue and Load greyed");
+    if (!saves.empty()) {
+        const int newest = NewestContinue(saves);
+        Log("vr main menu: Continue would load %s",
+            newest >= 0 ? saves[static_cast<size_t>(newest)].label.c_str() : "nothing (only backups)");
+    }
+    Log("vr main menu: the boot: %s", boot.why);
+}
+
+bool Wanted() { return g_wanted.load(std::memory_order_relaxed); }
+
+bool MenuUp() { return g_wanted.load(std::memory_order_relaxed) && g_menuUp.load(std::memory_order_relaxed); }
+
+void OpenMenu(const char* why) {
+    if (!Wanted() || g_menuUp.exchange(true, std::memory_order_relaxed)) return;
+    std::lock_guard lock(g_mutex);
+    g_open = false;  // opened afresh at the next XR frame
+    Log("vr main menu: asked for (%s)", why);
+}
+
+void CloseMenu(const char* why) {
+    if (!g_menuUp.exchange(false, std::memory_order_relaxed)) return;
+    Log("vr main menu: done (%s)", why && *why ? why : "?");
+}
+
 XrOut XrUpdate(const XrIn& in) {
     XrOut out;
     std::lock_guard lock(g_mutex);
-    if (!in.realm || g_panelFailed) {
+    const bool up = g_menuUp.load(std::memory_order_relaxed);
+    if (!in.realm || g_panelFailed || !up) {
         if (g_open) {
             g_open = false;
-            Log("vr main menu: hidden (%s)", g_panelFailed ? "its panel could not be made" : "the realm lifted");
+            Log("vr main menu: hidden (%s)", g_panelFailed ? "its panel could not be made"
+                                             : !up       ? "the menu is done"
+                                                         : "the realm lifted");
         }
         return out;
     }
@@ -134,6 +296,10 @@ XrOut XrUpdate(const XrIn& in) {
     if (o.action != Action::None) {
         Log("vr main menu: pick: %s%s", ActionName(o.action),
             o.slot >= 0 ? (" (slot " + std::to_string(o.slot) + ")").c_str() : "");
+    }
+    if (o.action == Action::AutoLoadOn || o.action == Action::AutoLoadOff) {
+        g_autoLoadTicked = o.action == Action::AutoLoadOn;
+        SaveAutoLoad(g_autoLoadTicked);
     }
     // The picture.
     if (g_bgra != in.bgra || g_canvas.width != kWidth) {
