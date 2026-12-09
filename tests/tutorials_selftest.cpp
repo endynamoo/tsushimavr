@@ -106,6 +106,18 @@ void Shipped() {
     Check("shipped", found);
 }
 
+void Prologue() {
+    // Bout 259: a New game, m_gp_invasion Active: no tutorials yet.
+    std::vector<MissionState> fresh = {{0x72FE562F15BBF931ull, 3}, {0x921B30CEA1E78B3Full, 1}, {0, 1}};
+    Check("prologue running holds", !PrologueDone(fresh));
+    std::vector<MissionState> done = {{0x72FE562F15BBF931ull, 4}, {0x84D36725E9255C7Bull, 4}, {0, 1}};
+    Check("prologue complete allows", PrologueDone(done));
+    std::vector<MissionState> none = {{0, 1}, {kNotTrainer + 1, 3}};
+    Check("no prologue read holds", !PrologueDone(none));
+    std::vector<MissionState> partial = {{0x72FE562F15BBF931ull, 4}, {0x84D36725E9255C7Bull, 3}};
+    Check("one prologue mission still active holds", !PrologueDone(partial));
+}
+
 }  // namespace
 
 int main() {
@@ -113,6 +125,7 @@ int main() {
     List();
     Picking();
     Shipped();
+    Prologue();
     std::printf("tutorials_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

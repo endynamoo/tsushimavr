@@ -53,6 +53,23 @@ void NoteImage() {
         g_graphFirst = tasks[0].id;
         g_asked.assign(tasks.size(), 0);
     }
+    // HOTFIX 2026-12-09 (see Tutorials.h PrologueDone): never touch the graph while the prologue
+    // is still running, or the game's rules jump the New game's intro forward.
+    {
+        std::vector<MissionState> ms;
+        for (const storyprobe::TaskState& t : tasks) {
+            if (!t.id || t.slot < 0) continue;
+            ms.push_back({storyprobe::MissionOfSlot(t.slot), t.graph});
+        }
+        if (!PrologueDone(ms)) {
+            static bool saidPrologue = false;
+            if (!saidPrologue) {
+                saidPrologue = true;
+                Log("tutorials: waiting (the prologue is not complete yet: asking now would push the intro forward)");
+            }
+            return;
+        }
+    }
     std::vector<Row> rows;
     for (size_t w = 0; w < tasks.size(); ++w) {
         const storyprobe::TaskState& t = tasks[w];

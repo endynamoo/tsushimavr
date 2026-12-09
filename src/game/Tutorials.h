@@ -288,4 +288,41 @@ inline std::vector<uint32_t> Pick(const std::vector<Row>& rows, const std::vecto
     return out;
 }
 
+// HOTFIX 2026-12-09 (bout 259): asking trainers complete while the prologue runs makes the game's
+// rules push the intro forward (m_gp_invasion went to Complete 0.8 s after 117 trainers were asked,
+// before the spirit start could arm): the New game opened on a frozen sky shot on the floating
+// screen. So tutorials act only once EVERY prologue mission the graph holds is Complete (after the
+// spirit start, or on a save past the prologue). TODO after 0.2: decouple: one "world requests"
+// gate shared by every system that writes to the task graph (stamp, overrun, fortress, tutorials).
+struct MissionState {
+    uint64_t mission = 0;   // the task's mission id (0: loose)
+    int32_t graph = -9;     // the graph's state for that task
+};
+inline constexpr uint64_t kPrologueMissions[] = {
+    0x72FE562F15BBF931ull,  // m_gp_invasion
+    0x38B83A390F4CD736ull,  // m_gp_invasion_2
+    0x921B30CEA1E78B3Full,  // m_gp_occupation
+    0x36F684D790106E5Aull,  // m_gp_omi_training
+    0x6767B1D2B27AAA3Full,  // m_gp_escape
+    0xCBE924442F83133Bull,  // m_gp_assault
+    0xCBE9291CBB4D6DA7ull,  // m_gp_funeral
+    0x84D36725E9255C7Bull,  // m_gp_storm
+};
+inline bool IsPrologueMission(uint64_t mission) {
+    for (uint64_t m : kPrologueMissions) {
+        if (m == mission) return true;
+    }
+    return false;
+}
+// True only when at least one prologue task was read and every one read is Complete.
+inline bool PrologueDone(const std::vector<MissionState>& tasks) {
+    int seen = 0;
+    for (const MissionState& t : tasks) {
+        if (!IsPrologueMission(t.mission)) continue;
+        ++seen;
+        if (t.graph != kGraphComplete) return false;
+    }
+    return seen > 0;
+}
+
 }  // namespace tsv::tutorials
