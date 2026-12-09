@@ -6,6 +6,10 @@ has releases.
 
 ## [Unreleased]
 
+### The new name: Genkō: Fallen Tsushima (2026-12-09)
+
+The project is now called **Genkō: Fallen Tsushima** (formerly TsushimaVR). The launcher, its dialogs, the VR main menu and the docs show the new name. The repository, `TsushimaVR.exe`, the mod's files, the `TsushimaVR Save` folder and the update check stay as they were: nothing to reinstall, and saves carry on.
+
 ### v0.1.430: Bloody Bug Fixing, part 2 (2026-12-07)
 
 The second release today. It fixes most of the known issues from this morning's update. **One or two more releases are coming today.**
