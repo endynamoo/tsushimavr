@@ -2118,6 +2118,17 @@ set_target_properties(bow_anim_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the moves asked of the game by key (DirectAsk.h): the switches, the direct
+# ask first and the old button on a refusal. Run: build\bin\direct_ask_selftest.exe
+add_executable(direct_ask_selftest tests/direct_ask_selftest.cpp)
+target_include_directories(direct_ask_selftest PRIVATE src)
+target_compile_options(direct_ask_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(direct_ask_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the horse call (a thumb on the rest at the mouth). Run:
 #   build\bin\horse_call_selftest.exe
 add_executable(horse_call_selftest tests/horse_call_selftest.cpp)

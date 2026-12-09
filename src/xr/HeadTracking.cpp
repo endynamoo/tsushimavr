@@ -63,6 +63,7 @@
 #include "game/SneakNotice.h"
 #include "game/Clash.h"
 #include "game/HorseCall.h"
+#include "game/DirectAsk.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
 #include "game/ChiHomuraGame.h"
@@ -1528,12 +1529,59 @@ void DropKageSmoke(input::GamepadState* pad) {
     kagekubi::SmokeDropEvent(out.event, now, tool);
 }
 
+// vr_input.txt's direct-ask words (DirectAsk.h), read every 2 s; a change is logged.
+void ReadDirectAsks(uint64_t now) {
+    namespace da = directask;
+    static uint64_t read = 0;
+    static bool logged = false;
+    static da::Config was;
+    if (read != 0 && now - read < 2000) {
+        return;
+    }
+    read = now;
+    std::string text;
+    {
+        std::ifstream file(g_exeDir + L"vr_input.txt");
+        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    }
+    const da::Config next = da::Parse(text);
+    da::SetConfig(next);
+    if (!logged || next != was) {
+        logged = true;
+        was = next;
+        for (int i = 0; i < da::kActions; ++i) {
+            Log("direct: %s %s (vr_input.txt %s %s)", da::kSpecs[i].name,
+                next.on[i] ? "is ASKED of the game by key, its button only if it says no"
+                           : "is its button only",
+                da::kSpecs[i].word, next.on[i] ? "on" : "off");
+        }
+    }
+}
+
+// One action's press through the direct ask first (DirectAsk.h Flow), logged; the old button
+// is down while this returns true.
+bool DirectPress(directask::Action action, directask::Flow* flow, uint32_t* number, uint64_t now) {
+    namespace da = directask;
+    const da::Answer answer = flow->asking() ? da::Box().Take(action, *number) : da::Answer::None;
+    const bool down = flow->Update(now, answer);
+    const da::Spec& spec = da::SpecOf(action);
+    if (flow->event() == da::Event::TimedOut) {
+        Log("direct: %s: no answer from the game in %llu ms: %s instead", spec.name,
+            static_cast<unsigned long long>(da::kAnswerMs), spec.button);
+    }
+    return down;
+}
+
 void PlayHorseCall(input::GamepadState* pad) {
     namespace hc = horsecall;
+    namespace da = directask;
+    static da::Flow flow;
+    static uint32_t number = 0;
     static hc::Caller caller;
     static hc::Config config;
     static uint64_t read = 0;
     const uint64_t now = GetTickCount64();
+    ReadDirectAsks(now);
     if (read == 0 || now - read >= 2000) {
         read = now;
         float numbers[2] = {};
@@ -1570,13 +1618,20 @@ void PlayHorseCall(input::GamepadState* pad) {
             hands[side].mouth = 100.0f * std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
         }
     }
+    const bool direct = da::On(da::Action::HorseCall);
     if (caller.Update(config, hands, now)) {
         Log("horse: %s thumb on the rest at the mouth (%.0f cm): the call, %s",
             caller.side() == 0 ? "left" : "right", hands[caller.side()].mouth,
-            hc::ButtonName(config.button));
+            direct ? "asked of the game by key (vr_input.txt horse_call_direct)"
+                   : hc::ButtonName(config.button));
         PulseHand(caller.side(), 0.4f, 60000000);
+        if (direct && flow.Start(true, now, hc::kPressMs)) {
+            number = da::Box().Post(da::Action::HorseCall);
+        }
     }
-    if (caller.Pressed(now)) {
+    // The direct way: the button only once the game said no (DirectAsk.h).
+    if (direct || flow.busy() ? DirectPress(da::Action::HorseCall, &flow, &number, now)
+                              : caller.Pressed(now)) {
         switch (config.button) {
             case hc::Button::Up: pad->dpadUp = true; break;
             case hc::Button::Down: pad->dpadDown = true; break;
@@ -1801,7 +1856,27 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
     if (out.rb) {
         pad->rightShoulder = true;
     }
-    if (out.heal) {
+    // vr_input.txt `heal_direct` (on by default, DirectAsk.h): the heal asked of the game by key
+    // as the gourd is pressed at the mouth; its D-pad button only if the game says no.
+    bool heal = out.heal;
+    {
+        namespace da = directask;
+        static da::Flow flow;
+        static uint32_t number = 0;
+        const bool direct = da::On(da::Action::Heal);
+        if (direct) {
+            for (int side = 0; side < 2; ++side) {
+                if (out.hand[side].event == tg::Event::Drank && out.hand[side].pressed &&
+                    !flow.asking() && flow.Start(true, now, config.healMs)) {
+                    number = da::Box().Post(da::Action::Heal);
+                }
+            }
+        }
+        if (direct || flow.busy()) {
+            heal = DirectPress(da::Action::Heal, &flow, &number, now);
+        }
+    }
+    if (heal) {
         switch (config.heal) {
             case tg::HealButton::Up: pad->dpadUp = true; break;
             case tg::HealButton::Down: pad->dpadDown = true; break;

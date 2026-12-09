@@ -95,6 +95,9 @@ inline const std::vector<Default>& All() {
         {L"reins.txt", ""},
         {L"horse_sword.txt", ""},
         {L"dismount_draw.txt", ""},
+        // Input: the horse call, the heal and the assassination asked of the game by key, the
+        // old button only if it says no (game/DirectAsk.h; the same with no file or no word).
+        {L"vr_input.txt", "horse_call_direct on\nheal_direct on\nassassinate_direct on\n"},
         // Picture, world and menus
         {L"camera_boom.txt", "300\n"},
         {L"camera_eye.txt", "70\n"},

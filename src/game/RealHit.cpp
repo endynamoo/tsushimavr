@@ -25,6 +25,7 @@
 #include "game/BloodGame.h"
 #include "game/DamagePowerGame.h"
 #include "game/DeathProbeGame.h"
+#include "game/DirectAsk.h"
 #include "game/LiveRagdoll.h"
 #include "game/RagdollGame.h"
 #include "game/DismemberGame.h"
@@ -1051,6 +1052,24 @@ int CallDiveAsk(uintptr_t katana, uint64_t key, int reason) {
                                             reinterpret_cast<uintptr_t>(g_diveSpec),
                                             int64_t{-1}) != 0;
         *due = -14400;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        answer = -1;
+    }
+    return answer;
+}
+
+// No C++ objects here (__try). The ask with no target spec, as the game's own D-pad presses
+// make it (the horse call: spec 0, DirectAsk.h); -1 if it threw, else its answer (0, 1).
+int CallPlainAsk(uintptr_t thing, uint64_t key, int reason) {
+    const uint64_t keys[1] = {key};
+    struct {
+        const uint64_t* keys;
+        int32_t count;
+        int32_t pad;
+    } list{keys, 1, 0};
+    int answer = -1;
+    __try {
+        answer = Function<DiveAskFn>(kSolo)(thing, &list, 1, reason, 0, int64_t{-1}) != 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         answer = -1;
     }
@@ -2393,6 +2412,64 @@ bool AskBackstab(uintptr_t jin, uintptr_t target, const char** why, uint64_t* ye
         fakeattack::AllowAssassination(0);
     }
     return *why == nullptr;
+}
+
+// --- Direct asks (DirectAsk.h): the horse call and the heal, asked by key ---------------------
+// The camera update: answers the XR thread's waiting asks (HeadTracking.cpp PlayHorseCall,
+// PlayGadgets). Each key of the action on its thing, reason 123 then 117, until a yes.
+void ServeDirectAsks(uintptr_t jin) {
+    namespace da = directask;
+    for (const da::Action action : {da::Action::HorseCall, da::Action::Heal}) {
+        if (!da::Box().Waiting(action)) {
+            continue;
+        }
+        const da::Spec& spec = da::SpecOf(action);
+        const char* why = nullptr;
+        uintptr_t thing = 0;
+        da::Answer answer = da::Answer::No;
+        uint64_t yesKey = 0;
+        int yesReason = 0;
+        if (!jin) {
+            why = "Jin is not known";
+        } else if (!DiveCode()) {
+            why = "the game's ability ask is not as expected";
+        } else if (!(thing = GadgetOfType(jin, spec.thing))) {
+            why = "Jin's thing for it is not found";
+        }
+        if (why) {
+            answer = da::Answer::Unavailable;
+        }
+        for (const uint64_t key : spec.keys) {
+            if (why || !key || answer == da::Answer::Yes) {
+                break;
+            }
+            for (const int reason : da::kReasons) {
+                const int got = CallPlainAsk(thing, key, reason);
+                if (got < 0) {
+                    answer = da::Answer::Threw;
+                    why = "the ask threw (the game's asks are off until it restarts)";
+                    g_diveCode = 0;
+                    break;
+                }
+                if (got > 0) {
+                    answer = da::Answer::Yes;
+                    yesKey = key;
+                    yesReason = reason;
+                    break;
+                }
+            }
+        }
+        da::Box().Reply(action, answer);
+        if (answer == da::Answer::Yes) {
+            Log("direct: %s asked by key %016llX on Jin's type-%d thing %llX, reason %d: the game "
+                "TOOK it (no %s)",
+                spec.name, static_cast<unsigned long long>(yesKey), spec.thing,
+                static_cast<unsigned long long>(thing), yesReason, spec.button);
+        } else {
+            Log("direct: %s NOT taken (%s%s%s): %s instead", spec.name, da::AnswerName(answer),
+                why ? ": " : "", why ? why : "", spec.button);
+        }
+    }
 }
 
 enum class BackstabResult { None, GameMove, OwnHit };
@@ -4766,15 +4843,39 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
     const unsigned pressMs =
         kind == gamemove::Kind::EndSuffering ? gamemove::kEndSufferingPressMs : kFinisherPressMs;
     if (kind == gamemove::Kind::Assassination) {
-        // The mod's own assassination (the tanto's neck touch, Kage-Kubi's `pair assassinate`):
-        // the evaluate hook lets the game's assassination through for this press (Tanto.h
-        // JudgeGameAssassination; every other one needs the tanto in the hand).
-        fakeattack::AllowAssassination(GetTickCount64() + kFinisherPressMs + 600);
-        // The game's own assassination button (tanto.txt `button`; Y, a GUESS: Tanto.h).
-        switch (TantoButton()) {
-            case tanto::Button::X: input::PressAttack(kFinisherPressMs); break;
-            case tanto::Button::RightTrigger: input::PressRightTrigger(kFinisherPressMs); break;
-            case tanto::Button::Y: input::HoldY(kFinisherPressMs); break;
+        // vr_input.txt `assassinate_direct` (on by default, DirectAsk.h): the game's stealth
+        // kill asked straight at him by key (the backstab's ask, AskBackstab); its button only
+        // if the game says no or it cannot be asked.
+        bool asked = false;
+        if (directask::On(directask::Action::Assassinate)) {
+            const char* why = nullptr;
+            uint64_t yesKey = 0;
+            const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
+            const bool could = jin && AskBackstab(jin, target, &why, &yesKey);
+            asked = could && yesKey != 0;
+            if (asked) {
+                Log("direct: the assassination asked by key %016llX on Jin's hidden tanto at "
+                    "%llX, reason %d: the game TOOK it (no %s)",
+                    static_cast<unsigned long long>(yesKey), static_cast<unsigned long long>(target),
+                    mushin::kDiveReason, tanto::ButtonName(TantoButton()));
+            } else {
+                Log("direct: the assassination at %llX NOT taken (%s): %s instead",
+                    static_cast<unsigned long long>(target),
+                    !jin ? "Jin is not known" : why ? why : "the game said no",
+                    tanto::ButtonName(TantoButton()));
+            }
+        }
+        if (!asked) {
+            // The mod's own assassination (the tanto's neck touch, Kage-Kubi's `pair
+            // assassinate`): the evaluate hook lets the game's assassination through for this
+            // press (Tanto.h JudgeGameAssassination; every other one needs the tanto in the hand).
+            fakeattack::AllowAssassination(GetTickCount64() + kFinisherPressMs + 600);
+            // The game's own assassination button (tanto.txt `button`; Y, a GUESS: Tanto.h).
+            switch (TantoButton()) {
+                case tanto::Button::X: input::PressAttack(kFinisherPressMs); break;
+                case tanto::Button::RightTrigger: input::PressRightTrigger(kFinisherPressMs); break;
+                case tanto::Button::Y: input::HoldY(kFinisherPressMs); break;
+            }
         }
     } else if (kind == gamemove::Kind::KageKubi && g_kageY.load(std::memory_order_relaxed)) {
         input::HoldY(kFinisherPressMs);  // kage_kubi.txt `pair heavy`: the heavy attack
@@ -7532,6 +7633,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         std::lock_guard sides(g_sidesLock);
         g_hostile.Reset();
     }
+    // vr_input.txt `horse_call_direct` / `heal_direct` (DirectAsk.h): the asks waiting.
+    ServeDirectAsks(jin);
     if (jin) {
         uintptr_t mount = 0;
         const uintptr_t was = g_mounts.mount();
