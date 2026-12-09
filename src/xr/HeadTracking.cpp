@@ -89,6 +89,8 @@
 #include "game/InGameMenuGame.h"
 #include "game/MainMenuGame.h"
 #include "game/HandSigns.h"
+#include "game/MapScroll.h"
+#include "game/GameMenuGame.h"
 #include "game/JutsuGame.h"
 #include "game/PrayerPose.h"
 #include "game/JinState.h"
@@ -359,6 +361,13 @@ std::atomic<bool> g_bowLaunchWatched{false};  // the launch hook is in
 std::atomic<uint64_t> g_bowGripTick{0};  // while the left grip holds the bow
 std::atomic<float> g_bowSteer[2] = {0.0f, 0.0f};
 std::atomic<uint64_t> g_bowSteerTick{0};
+// The map scroll (map_scroll.txt, MapScroll.h): its mode, the left grip's distances from the
+// pose, and whether the left hand holds it.
+std::atomic<int> g_mapScrollMode{static_cast<int>(mapscroll::Mode::Off)};
+std::atomic<float> g_mapScrollCm{-1.0f};
+std::atomic<float> g_mapScrollGadgetCm{-1.0f};
+std::atomic<uint64_t> g_mapScrollTick{0};
+std::atomic<bool> g_mapScrollHeld{false};
 // Gadgets on Jin's body (torso_gadgets.txt, TorsoGadgets.h).
 std::mutex g_gadgetMutex;
 torsogadgets::Config g_gadgetConfig;  // under g_gadgetMutex, as the two below
@@ -1647,6 +1656,118 @@ void PlayHorseCall(input::GamepadState* pad) {
             case hc::Button::Right: pad->dpadRight = true; break;
         }
     }
+}
+
+// map_scroll.txt (MapScroll.h): the scroll on the right forearm, taken with the left grip, opens
+// the game's map and closes it when let go; or (`quiver`) the right thumb alone on its rest at
+// the quiver opens it. Before the gadgets: true while the left grip is the scroll's, so it is
+// neither LB nor a gadget's take.
+bool PlayMapScroll(input::GamepadState* pad, const bool grips[2], const SwordState& sword) {
+    namespace ms = mapscroll;
+    static ms::Grab grab;
+    static ms::RestBeat beat;
+    static bool opened = false;
+    static int lastMode = -1;
+    const uint64_t now = GetTickCount64();
+    const auto mode = static_cast<ms::Mode>(g_mapScrollMode.load(std::memory_order_relaxed));
+    if (static_cast<int>(mode) != lastMode) {
+        Log("map scroll: map_scroll.txt %s%s", ms::ModeName(mode),
+            mode == ms::Mode::Forearm ? ": the scroll on the right forearm; the left grip on it "
+                                        "opens the map, letting go closes it"
+            : mode == ms::Mode::Quiver ? ": the right thumb alone on its rest at the quiver, "
+                                         "0.3 s, opens the map (again: closes it); any trigger, "
+                                         "grip or button cancels"
+                                       : "");
+        lastMode = static_cast<int>(mode);
+        grab.Reset();
+        beat.Reset();
+        opened = false;
+        g_mapScrollHeld.store(false, std::memory_order_relaxed);
+    }
+    int up = -1;
+    const auto screens = [&] {
+        int count = 0;
+        return gamemenu::MenuScreens(&count) ? count : -1;
+    };
+    const auto press = [&](ms::MapPress p, const char* why) {
+        if (p == ms::MapPress::Back) {
+            input::PressBack();
+        } else if (p == ms::MapPress::B) {
+            input::PressB();
+        }
+        Log("map scroll: %s: %s (the game's screens up: %d, -1 not read)", why,
+            ms::MapPressName(p), up);
+    };
+    if (mode == ms::Mode::Forearm) {
+        ms::GrabInput in;
+        in.grip = grips[0];
+        const uint64_t tick = g_mapScrollTick.load(std::memory_order_relaxed);
+        if (tick != 0 && now - tick <= 200) {
+            in.distance = g_mapScrollCm.load(std::memory_order_relaxed);
+            in.gadgetCm = g_mapScrollGadgetCm.load(std::memory_order_relaxed);
+        }
+        const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
+        in.busy = (sword.known && sword.scabbard) || (bowTick != 0 && now - bowTick <= 200) ||
+                  g_gadgetHeld[0].load(std::memory_order_relaxed) !=
+                      static_cast<int>(torsogadgets::Item::None);
+        static bool wasNear = false;
+        const ms::GrabOutput out = grab.Update(in);
+        if (out.nearby && !wasNear) {
+            PulseHand(0, 0.15f, 12000000);
+        }
+        wasNear = out.nearby;
+        if (out.took) {
+            PulseHand(0, 0.55f, 35000000);
+            up = screens();
+            const ms::MapPress p = ms::OnTake(up);
+            opened = p == ms::MapPress::Back;
+            press(p, "the left grip took the scroll");
+        }
+        if (out.letGo) {
+            PulseHand(0, 0.3f, 20000000);
+            up = screens();
+            press(ms::OnLetGo(up, opened), "the scroll put back");
+            opened = false;
+        }
+        g_mapScrollHeld.store(out.held, std::memory_order_relaxed);
+        if (out.held || out.letGo) {
+            pad->leftShoulder = false;  // the scroll's grip, not LB
+        }
+        return out.held || out.letGo;
+    }
+    g_mapScrollHeld.store(false, std::memory_order_relaxed);
+    if (mode == ms::Mode::Quiver) {
+        ms::RestInput in;
+        in.now = now;
+        {
+            std::lock_guard lock(g_vrBowMutex);
+            in.inZone = g_bowReachTick != 0 && now - g_bowReachTick <= 200 &&
+                        g_bowReach.quiver.in && !g_bowReach.quiverInFront;
+        }
+        XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+        info.action = g_leftRestTouchAction;  // bound on both hands
+        info.subactionPath = g_handPaths[1];
+        XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
+        if (XR_SUCCEEDED(xrGetActionStateBoolean(g_session, &info, &state)) && state.isActive) {
+            in.rest = state.currentState ? 1 : 0;
+        }
+        const XrPath hand = g_handPaths[1];
+        in.trigger = FloatState(g_triggerAction, hand) > 0.1f;
+        in.grip = grips[1] || FloatState(g_gripAction, hand) > 0.15f;
+        in.buttons = BoolState(g_aAction, hand) || BoolState(g_bAction, hand) ||
+                     BoolState(g_rightStickClickAction, hand);
+        const ms::RestOutput out = beat.Update(in);
+        if (out.cancelled) {
+            Log("map scroll: the thumb rest's count at the quiver cancelled (a trigger, grip or "
+                "button)");
+        }
+        if (out.fire) {
+            PulseHand(1, 0.4f, 40000000);
+            up = screens();
+            press(ms::OnRest(up), "the right thumb rested at the quiver");
+        }
+    }
+    return false;
 }
 
 void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState& sword) {
@@ -5004,7 +5125,11 @@ void PollActions(XrTime time) {
     PlayBow(&pad, right.x, right.y, grips);
     g_ltToGameTick.store(pad.leftTrigger > 0.3f ? GetTickCount64() : 0, std::memory_order_relaxed);
     sources.Note("the bow (bow_grips.txt)", pad);
-    PlayGadgets(&pad, grips, sword);  // after the sword and the bow, which come first
+    // The map scroll (map_scroll.txt) before the gadgets: its left grip is no one else's.
+    const bool scrollGrip = PlayMapScroll(&pad, grips, sword);
+    sources.Note("the map scroll", pad);
+    const bool gadgetGrips[2] = {grips[0] && !scrollGrip, grips[1]};
+    PlayGadgets(&pad, gadgetGrips, sword);  // after the sword and the bow, which come first
     sources.Note("the gadgets", pad);
     DropKageSmoke(&pad);  // Kage-Kubi's smoke bomb, after the gadgets' own throws
     sources.Note("Kage-Kubi's smoke", pad);
@@ -8500,6 +8625,24 @@ uint64_t GadgetPress(torsogadgets::Item* item) {
     const uint64_t tick = g_gadgetPressTick.load(std::memory_order_acquire);
     *item = static_cast<torsogadgets::Item>(g_gadgetPressItem.load(std::memory_order_relaxed));
     return tick;
+}
+
+void SetMapScrollMode(int mode) {
+    g_mapScrollMode.store(mode, std::memory_order_relaxed);
+}
+
+int MapScrollMode() {
+    return g_mapScrollMode.load(std::memory_order_relaxed);
+}
+
+void SetMapScrollReach(float scrollCm, float gadgetCm) {
+    g_mapScrollCm.store(scrollCm, std::memory_order_relaxed);
+    g_mapScrollGadgetCm.store(gadgetCm, std::memory_order_relaxed);
+    g_mapScrollTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+bool MapScrollHeld() {
+    return g_mapScrollHeld.load(std::memory_order_relaxed);
 }
 
 torsogadgets::Item GadgetHeld(int hand) {

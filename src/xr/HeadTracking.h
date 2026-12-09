@@ -150,6 +150,13 @@ struct GadgetThrow {
 GadgetThrow LastGadgetThrow();
 // What that hand holds (TorsoGadgets.h), for the marker drawn on it.
 torsogadgets::Item GadgetHeld(int hand);
+// The map scroll (map_scroll.txt, game/MapScroll.h): its mode, from the settings loop; how far
+// the left grip is from the scroll on the right forearm and from the nearest gadget (cm, -1
+// not known), from the pose (they count for 0.2 s); and whether the left hand holds it now.
+void SetMapScrollMode(int mode);
+int MapScrollMode();
+void SetMapScrollReach(float scrollCm, float gadgetCm);
+bool MapScrollHeld();
 // The right stick that turns the game camera to the bow's line, while it is drawn. It counts
 // for 0.15 s, and never while the player pushes the right stick.
 void SetBowSteer(float x, float y);

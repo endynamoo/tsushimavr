@@ -109,6 +109,7 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 | Control | How | Replaces | Hand, part | Setting | Default | Status |
 |---|---|---|---|---|---|---|
 | Kunai | Grip left forearm, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
+| Map scroll | Grip the scroll on the right forearm with the left hand: the game's map opens; let go to close it (`map_scroll.txt` `quiver` instead: right hand at the quiver, ONLY the right thumb on its thumb rest for 0.3 s; any trigger, grip or button cancels) | View | Left, Grip | `map_scroll.txt` | Option | New |
 | Sticky bomb | Grip right chest, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
 | Smoke bomb | Grip right shoulder, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
 | Take gourd | Grip low on right hip | None | Right, Grip | `torso_gadgets.txt` | On | Changing |

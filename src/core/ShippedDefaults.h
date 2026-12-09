@@ -16,7 +16,9 @@
 //   title_scene (probe), chi_homura (test);
 // - the player's own: reach (the body's calibration), turn_mode (comfort), launcher_dev;
 // - commands and records: pad_cmd, enemy_scan_*, scan_*, tsushimavr_progress, tsushimavr_state;
-// - jin_buffs (empty: no buff asked) and training_mode (not read by the mod).
+// - jin_buffs (empty: no buff asked) and training_mode (not read by the mod);
+// - map_scroll (2026-12-09, off until seen in the headset: its scroll is the mod's own shape,
+//   the game's own scroll model not found yet; MapScroll.h).
 // No game or Windows code here, so it can be tested on its own (launcher_selftest).
 
 #include <cstddef>

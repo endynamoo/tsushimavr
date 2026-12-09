@@ -77,6 +77,7 @@ from pathlib import Path
 import numpy as np
 
 GOURD, KUNAI, STICKY, SMOKE, KUNAI_WORN = 0, 1, 2, 3, 4
+SCROLL = 5  # the map scroll (map_scroll.txt): none of the game's found yet, the mod's own shape
 # A piece of cord or wood more than this past the gourd's widest is not on it (cm).
 LOOSE_CM = 1.0
 # And past its ends along it (the stopper stands above the neck).

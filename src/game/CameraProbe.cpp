@@ -149,6 +149,7 @@
 #include "game/GadgetCounts.h"
 #include "game/InfiniteArrows.h"
 #include "game/QuiverMesh.h"
+#include "game/MapScroll.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/NoGlintsGame.h"
 #include "game/MoreAttackers.h"
@@ -17669,6 +17670,41 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         }
     }
     xr::SetGadgetReach(reach);
+    // map_scroll.txt `forearm` (MapScroll.h): the scroll on the right forearm, mirrored from the
+    // kunai on the left; the left grip's distance to it for the input thread.
+    tg::Pose scrollPose;
+    bool scrollPlaced = false;
+    if (xr::MapScrollMode() == static_cast<int>(mapscroll::Mode::Forearm)) {
+        PosedArm arm;
+        {
+            std::lock_guard lock(g_leftElbowMutex);
+            arm = g_posedArm[1];
+        }
+        const uint64_t tick = GetTickCount64();
+        if (handsTracked[1] && arm.tick != 0 && tick - arm.tick <= 200) {
+            const tg::Body right = mapscroll::RightForearm(arm.wrist, arm.elbow, true,
+                                                           hands[1].fingers, hands[1].thumb);
+            scrollPlaced = mapscroll::WornPose(right, &scrollPose);
+        }
+        float gadgetCm = -1.0f;
+        for (int i = 0; i < tg::kItems; ++i) {
+            const float d = reach.distance[0][i];
+            if (tg::kPlaces[i].built && d >= 0.0f && (gadgetCm < 0.0f || d < gadgetCm)) {
+                gadgetCm = d;
+            }
+        }
+        const float cm = scrollPlaced && valid[0] ? mapscroll::GripDistance(scrollPose, grips[0])
+                                                  : -1.0f;
+        xr::SetMapScrollReach(cm, gadgetCm);
+        static bool loggedPlace = false;
+        if (scrollPlaced && !loggedPlace) {
+            loggedPlace = true;
+            Log("map scroll: on the right forearm at (%.0f, %.0f, %.0f) in his model space, "
+                "along (%.2f, %.2f, %.2f); the left grip %.0f cm from it",
+                scrollPose.at[0], scrollPose.at[1], scrollPose.at[2], scrollPose.z[0],
+                scrollPose.z[1], scrollPose.z[2], cm);
+        }
+    }
     {
         // Where they are: the place a free hand comes near (30 cm), or what a hand holds.
         const tg::Item held[2] = {xr::GadgetHeld(0), xr::GadgetHeld(1)};
@@ -17832,7 +17868,8 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 tube(a.shoulder, a.elbow, 6.0f);
                 tube(a.elbow, a.wrist, 5.0f);
                 ball(a.elbow, 5.5f);
-                if (held[side] == tg::Item::None) {  // a held gadget is in that fist
+                if (held[side] == tg::Item::None &&
+                    !(side == 0 && xr::MapScrollHeld())) {  // a held gadget is in that fist
                     float palm[3];
                     for (int k = 0; k < 3; ++k) {
                         palm[k] = a.wrist[k] + 7.0f * a.fingers[k];
@@ -17923,6 +17960,29 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     }
                     ok = true;
                 }
+            }
+            if (ok) {
+                PlacedToWorld(world, &mesh);
+                shown[count++] = mesh;
+            }
+        }
+        // The map scroll (map_scroll.txt `forearm`): in the left hand while it holds it, else on
+        // the right forearm (no pivot, as the kunai on the left one).
+        if (meshes && count < gadgetmesh::kMostShown &&
+            xr::MapScrollMode() == static_cast<int>(mapscroll::Mode::Forearm)) {
+            gadgetmesh::Placed mesh;
+            mesh.shape = gadgetmesh::kScroll;
+            bool ok = false;
+            if (xr::MapScrollHeld()) {
+                ok = handsTracked[0] && HeldPlace(hands[0], 0, &mesh);
+            } else if (scrollPlaced) {
+                for (int k = 0; k < 3; ++k) {
+                    mesh.origin[k] = scrollPose.at[k];
+                    mesh.x[k] = scrollPose.x[k];
+                    mesh.y[k] = scrollPose.y[k];
+                    mesh.z[k] = scrollPose.z[k];
+                }
+                ok = true;
             }
             if (ok) {
                 PlacedToWorld(world, &mesh);
@@ -24114,6 +24174,19 @@ void ControlThread() {
                 }
             }
             xr::SetBowGrips(grips);
+        }
+        // map_scroll.txt (MapScroll.h): the scroll on the right forearm that opens the map, or
+        // the thumb rest at the quiver. Off with no file.
+        {
+            const bool exists = switches::SwitchOn(g_dir, L"map_scroll.txt");
+            std::string text;
+            if (exists) {
+                switches::Stream file(g_dir, L"map_scroll.txt");
+                std::ostringstream all;
+                all << file.rdbuf();
+                text = all.str();
+            }
+            xr::SetMapScrollMode(static_cast<int>(mapscroll::Parse(exists, text).mode));
         }
         // quiver_mesh.txt (QuiverMesh.h): the game's quiver where the right grip takes arrows,
         // its arrows as many as Jin has, and none left gives nothing. On with the file.
