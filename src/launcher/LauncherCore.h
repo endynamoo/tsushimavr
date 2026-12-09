@@ -26,6 +26,11 @@
 
 namespace tsv::launcher {
 
+// The project's name as players see it (2026-12-09; formerly TsushimaVR). Only the shown
+// name: the files, folders, the exe and the release assets keep the TsushimaVR names, so
+// that updates, installs and saves carry on.
+inline constexpr const wchar_t* kProductName = L"Genkō: Fallen Tsushima";
+
 enum class Tab { Sword, Combat, Hands, Body, Movement, Picture, Debug, Count };
 
 inline const wchar_t* TabName(Tab tab) {
@@ -1996,7 +2001,7 @@ struct ReportInput {
 
 // A plain text for a bug report: what a tester pastes.
 inline std::wstring Report(const ReportInput& in) {
-    std::wstring r = L"TsushimaVR report\r\n";
+    std::wstring r = std::wstring(kProductName) + L" report\r\n";
     r += L"release: " + (in.release.empty() ? std::wstring(L"development build") : in.release) + L"\r\n";
     r += std::wstring(L"mode: ") + (in.flat ? L"flat" : L"VR") + L"\r\n";
     r += L"headset runtime: " + (in.runtime.empty() ? std::wstring(L"Windows' active") : in.runtime) + L"\r\n";

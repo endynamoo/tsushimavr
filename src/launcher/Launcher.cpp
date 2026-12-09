@@ -1173,7 +1173,7 @@ void OpenSaveFolder() {
     if (folder.empty()) return;
     if (!Exists(folder)) {
         Message(L"The save folder is not there yet:\n" + folder +
-                    L"\n\nTsushimaVR makes it the first time the game starts with the mod.",
+                    L"\n\nThe mod makes it the first time the game starts with the mod.",
                 MB_ICONINFORMATION);
         return;
     }
@@ -2287,7 +2287,7 @@ std::wstring HomeVersion() {
 // the headset's software, small. Everything else is in Settings.
 void BuildHomePage(HWND page) {
     // The name and version, centred and narrow enough to clear Controls and Settings.
-    Make(page, L"STATIC", L"TsushimaVR", SS_CENTER | SS_NOPREFIX, 324, 30, kWidth - 648, 40, 0, g_title);
+    Make(page, L"STATIC", kProductName, SS_CENTER | SS_NOPREFIX, 324, 30, kWidth - 648, 40, 0, g_title);
     g_homeRelease = Make(page, L"STATIC", L"", SS_CENTER | SS_NOPREFIX, 324, 74, kWidth - 648, 22, 0, g_small);
     g_textColors[g_homeRelease] = color::kDim;
     Button(page, L"Controls", kWidth - 48 - 132 - 12 - 132, 40, 132, 40, kIdControls);
@@ -2342,7 +2342,7 @@ void BuildHomePage(HWND page) {
                                  S(48), S(kHeight - 160), S(footerWidth + 24), S(150), page, nullptr, g_instance,
                                  nullptr);
     Tip(Text(saves, L"Your save", 16, 12, footerWidth - 8, 22, nullptr, color::kDim),
-        L"Where the game saves while you play TsushimaVR. The mod's saves are kept in the game folder, in "
+        L"Where the game saves while you play Genkō: Fallen Tsushima. The mod's saves are kept in the game folder, in "
         L"TsushimaVR Save, so your original saves in Documents are never written.");
     std::vector<const wchar_t*> labels;
     for (const Choice& c : SaveChoices()) labels.push_back(c.label);
@@ -2446,7 +2446,7 @@ void PickResolution() {
     const std::string text =
         ResolutionFileText(Exists(path) ? ReadText(path) : std::string(), g_resolutionEntries[index].words);
     if (!WriteText(path, text)) {
-        MessageBoxW(g_window, L"Could not write resolution.txt in the game's folder.", L"TsushimaVR",
+        MessageBoxW(g_window, L"Could not write resolution.txt in the game's folder.", kProductName,
                     MB_OK | MB_ICONWARNING);
     }
     for (Row& row : g_rows) {
@@ -2562,7 +2562,7 @@ void BuildGraphicsPage(HWND page) {
     y += 30;
     g_lens = Make(page, L"BUTTON", L"No lens effects",
                   BS_AUTOCHECKBOX | WS_TABSTOP, 32, y, 300, 24, kIdLens);
-    Tip(Button(page, L"Default", 592, y - 6, 160, 34, kIdRestore), L"Put back the graphics you had before TsushimaVR.");
+    Tip(Button(page, L"Default", 592, y - 6, 160, 34, kIdRestore), L"Put back the graphics you had before the mod.");
     y += 34;
     // EXPERIMENTAL (docs/HEADSET-RESOLUTION.md): the headset, its Resolution list (writes
     // resolution.txt, also on Mod, Picture), and what that draws for its eye.
@@ -2580,7 +2580,7 @@ void BuildGraphicsPage(HWND page) {
     Tip(g_resolutionPick, L"Experimental: the size the game draws at, in your headset eye's shape instead of 16:9 "
                           L"(Borderless or Window). Picking one saves it now. 100% is one game pixel for each of "
                           L"the eye's; the fps is a rough guide against 2560 x 1440.");
-    Tip(g_own, L"Leave the game's graphics as you had them before TsushimaVR.");
+    Tip(g_own, L"Leave the game's graphics as you had them before the mod.");
     Tip(g_vsync, L"Flat only: always off in VR.");
     Tip(g_frameGen, L"Flat only: always off in VR.");
     Tip(g_lens, L"No depth of field, motion blur, film grain, vignette or lens flares.");
@@ -2950,7 +2950,7 @@ void BuildHelpPage(HWND page) {
 // --- Actions ---------------------------------------------------------------------------
 
 void Message(const std::wstring& text, UINT icon = MB_ICONINFORMATION) {
-    MessageBoxW(g_window, text.c_str(), L"TsushimaVR", MB_OK | icon);
+    MessageBoxW(g_window, text.c_str(), kProductName, MB_OK | icon);
 }
 
 void Open(const std::wstring& what) {
@@ -3026,16 +3026,16 @@ bool AcceptSavesWarning() {
     const bool own = SaveChoiceNow() != static_cast<int>(modsave::Choice::Original);
     for (;;) {
         const std::wstring text =
-            std::wstring(L"From here on, TsushimaVR can break your saves.\n\n"
+            std::wstring(L"From here on, the mod can break your saves.\n\n"
                          L"The coming updates change the game's own progress (they complete story tasks, "
                          L"free and retake villages).\n\n") +
-            (own ? std::wstring(L"TsushimaVR plays from its own save folder (Your save, on the home screen): your "
+            (own ? std::wstring(L"The mod plays from its own save folder (Your save, on the home screen): your "
                                 L"original saves in Documents are only read, never written.\n\n")
                  : std::wstring(L"Your save is set to your original save: back up your save folder first, and "
                                 L"play the mod on a fresh save slot, not your main playthrough.\n\n")) +
             (folder.empty() ? std::wstring() : L"Your saves: " + folder + L"\n\n") +
             L"Yes: I've backed up, play.\nNo: open the save folder.\nCancel: not now.";
-        const int answer = MessageBoxW(g_window, text.c_str(), L"TsushimaVR: your saves",
+        const int answer = MessageBoxW(g_window, text.c_str(), (std::wstring(kProductName) + L": your saves").c_str(),
                                        MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON2);
         if (answer == IDYES) {
             g_state.savesWarned = kSavesWarning;
@@ -3061,7 +3061,7 @@ void Play(bool forceSafe = false) {
     g_system.clashes = sysinfo::FindClashes(RunningPrograms());
     if (sysinfo::MustClose(g_system.clashes) &&
         MessageBoxW(g_window, (sysinfo::CloseWarning(g_system.clashes) + L"\n\nPlay anyway?").c_str(),
-                    L"TsushimaVR", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+                    kProductName, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
         return;
     }
     const bool flat = g_preset == Preset::Flat;
@@ -3071,7 +3071,7 @@ void Play(bool forceSafe = false) {
             if (c.level == Level::Problem && c.needed) list += std::wstring(L"• ") + c.what + L": " + c.detail + L"\n";
         }
         if (MessageBoxW(g_window, (L"VR will not work yet:\n\n" + list + L"\nStart the game anyway?").c_str(),
-                        L"TsushimaVR", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+                        kProductName, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
             return;
         }
     }
@@ -3087,7 +3087,7 @@ void Play(bool forceSafe = false) {
         text += L"\n\nStart in safe mode? The mod's extras (combat, hands, bow, gadgets, room scale, "
                 L"stereo, sparks) are off for this start; the view in the headset stays. Your settings "
                 L"come back when you open the launcher again.\n\nYes: safe mode.   No: as set.";
-        const int answer = MessageBoxW(g_window, text.c_str(), L"TsushimaVR", MB_YESNOCANCEL | MB_ICONQUESTION);
+        const int answer = MessageBoxW(g_window, text.c_str(), kProductName, MB_YESNOCANCEL | MB_ICONQUESTION);
         if (answer == IDCANCEL) return;
         safe = answer == IDYES;
     }
@@ -3152,9 +3152,9 @@ void Uninstall() {
         return;
     }
     if (MessageBoxW(g_window,
-                    L"Remove TsushimaVR from the game folder, and put back your own graphics settings?\n\n"
+                    L"Remove the mod from the game folder, and put back your own graphics settings?\n\n"
                     L"The launcher closes, and a window shows what was removed.",
-                    L"TsushimaVR", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) {
+                    kProductName, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) {
         return;
     }
     std::wstring game = g_state.game;
@@ -3415,13 +3415,13 @@ void StartInstall() {
     const std::vector<installer::DepItem> deps = InstallDeps(release, &writable);
     const std::wstring tag = Wide(release.tag);
     if (installer::DepsBlock(deps)) {
-        Message(L"TsushimaVR " + tag + L" cannot be installed yet:\n\n" + DepText(deps), MB_ICONWARNING);
+        Message(std::wstring(kProductName) + L" " + tag + L" cannot be installed yet:\n\n" + DepText(deps), MB_ICONWARNING);
         return;
     }
     const bool update = g_update.state == UpdateState::Available;
     wchar_t size[32];
     std::swprintf(size, 32, L"%.1f MB", static_cast<double>(release.zip.size) / (1024.0 * 1024.0));
-    std::wstring text = std::wstring(update ? L"Update TsushimaVR to " : L"Install TsushimaVR ") + tag + L" in\n" +
+    std::wstring text = (update ? L"Update " + std::wstring(kProductName) + L" to " : L"Install " + std::wstring(kProductName) + L" ") + tag + L" in\n" +
                         g_state.game + L"?\n\n" + L"It downloads " + Wide(release.zip.name) + L" (" + size +
                         L") from github.com/endynamoo/tsushimavr, checks it, and puts it in the game folder. "
                         L"Your settings are kept; the files it replaces go to TsushimaVR\\backup-<date>.\n\n" +
@@ -3429,7 +3429,7 @@ void StartInstall() {
     if (g_update.state == UpdateState::DevBuild || g_update.state == UpdateState::Unknown) {
         text += L"\nThe build in the folder now is not a release: it is replaced (and kept in the backup).\n";
     }
-    if (MessageBoxW(g_window, text.c_str(), L"TsushimaVR", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    if (MessageBoxW(g_window, text.c_str(), kProductName, MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     g_log->Line("install: the player chose " + release.tag + " for " + installer::Utf8Of(g_state.game));
     BeginInstall(release, writable, update, false);
 }
@@ -3525,7 +3525,7 @@ void InstallDone(std::unique_ptr<InstallOutcome> out) {
             g_autoNote = L"Auto update " + tag + L" failed: " + Wide(out->error);
             g_log->Line("auto update: failed: " + out->error);
         } else {
-            Message(L"TsushimaVR " + tag + L" was not installed: " + Wide(out->error) +
+            Message(std::wstring(kProductName) + L" " + tag + L" was not installed: " + Wide(out->error) +
                         L".\n\nNothing in the game folder was changed (or it was put back). The launcher log has each "
                         L"step:\n" + g_log->Path(),
                     MB_ICONERROR);
@@ -3540,7 +3540,7 @@ void InstallDone(std::unique_ptr<InstallOutcome> out) {
     g_update.state = installer::Decide(g_update.local, &g_update.result.latest, g_update.result.latestCommit);
     const std::wstring release = ReleaseText();
     SetWindowTextW(g_homeRelease, HomeVersion().c_str());
-    std::wstring text = L"TsushimaVR " + tag + L" is installed.";
+    std::wstring text = std::wstring(kProductName) + L" " + tag + L" is installed.";
     for (const std::string& w : out->warnings) text += L"\n\n! " + Wide(w);
     if (!out->backup.empty()) text += L"\n\nThe files it replaced are in " + out->backup;
     const bool here = _wcsicmp(ExeDir().c_str(), WithSlash(g_state.game).c_str()) == 0;
@@ -3674,7 +3674,7 @@ void GetViGEmBus() {
                     L"ViGEmBus lets the VR controllers press the game's buttons, as a game controller.\n\n"
                     L"Its official release page opens in your browser. Download the .exe of the latest "
                     L"release, run it, and accept its driver. Then press Check again.",
-                    L"TsushimaVR", MB_OKCANCEL | MB_ICONINFORMATION) == IDOK) {
+                    kProductName, MB_OKCANCEL | MB_ICONINFORMATION) == IDOK) {
         Open(preflight::kViGEmBusUrl);
     }
 }
@@ -4327,7 +4327,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     RECT rect{0, 0, S(kWidth), S(kHeight)};
     AdjustWindowRectExForDpi(&rect, style, FALSE, 0, static_cast<UINT>(g_dpi));
-    HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, main.lpszClassName, L"TsushimaVR Launcher", style,
+    HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, main.lpszClassName, kProductName, style,
                                   CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top,
                                   nullptr, nullptr, instance, nullptr);
     ShowWindow(window, show);

@@ -1,7 +1,8 @@
-# Installing TsushimaVR
+# Installing Genkō: Fallen Tsushima
 
-TsushimaVR is an unfinished VR mod for Ghost of Tsushima DIRECTOR'S CUT on PC. This is a
-development release: expect problems, and keep your saves backed up.
+Genkō: Fallen Tsushima (formerly TsushimaVR: its files keep that name) is an
+unfinished VR mod for Ghost of Tsushima DIRECTOR'S CUT on PC. This is a development release:
+expect problems, and keep your saves backed up.
 
 ## What you need
 
@@ -58,7 +59,7 @@ Why not a `git clone`: the repository is the source code, and building it needs 
 Studio. A release is the built mod, tested, with every file's SHA-256 in its manifest: that
 is what the launcher installs.
 
-The first time the launcher opens in a game folder with no TsushimaVR settings, it puts in
+The first time the launcher opens in a game folder with no settings of the mod, it puts in
 the tested ones: the setup the mod is developed and tested with. A folder that already has
 any of them keeps them all as they are, through installs and updates too.
 
@@ -85,7 +86,7 @@ a folder that needs administrator rights (press Update for that), and never in a
 folder (`launcher_dev.txt`). If anything fails, the line under the banner says why and the
 old install stays as it was.
 
-A `d3d12.dll` or `dinput8.dll` in the game folder that is not the ASI loader TsushimaVR uses
+A `d3d12.dll` or `dinput8.dll` in the game folder that is not the ASI loader the mod uses
 (another mod's) is left as it is; the launcher says so.
 
 ## The launcher

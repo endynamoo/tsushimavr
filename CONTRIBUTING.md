@@ -1,4 +1,7 @@
-# Contributing to Tsushima VR
+# Contributing to Genkō: Fallen Tsushima
+
+The project was called Tsushima VR (TsushimaVR) until 2026-12-09; the repository, the
+binaries and the files keep that name.
 
 Thanks for looking. This is a pre-alpha project: the pipeline runs, but most of
 the interesting work is still ahead. Contributions are welcome from reverse

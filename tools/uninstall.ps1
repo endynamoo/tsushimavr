@@ -42,7 +42,7 @@ if ($running) {
     Stop-WithMessage 'Close the game first: it writes its settings when it closes.'
 }
 
-Write-Host "This removes TsushimaVR from $GameDir"
+Write-Host "This removes Genko: Fallen Tsushima (TsushimaVR) from $GameDir"
 Write-Host 'and puts back the graphics settings you had before the launcher changed them.'
 if (-not $Yes) {
     $answer = Read-Host 'Remove it? (y/n)'
@@ -250,7 +250,7 @@ if (Test-Path -LiteralPath $modSaves) {
     Write-Host 'Delete that folder yourself if you no longer want them. Your original saves in Documents were never changed.'
 }
 
-Write-Host 'TsushimaVR is removed. ViGEmBus and the Visual C++ runtime are still installed;'
+Write-Host 'Genko: Fallen Tsushima (TsushimaVR) is removed. ViGEmBus and the Visual C++ runtime are still installed;'
 Write-Host "remove them in Windows' Installed apps if nothing else needs them."
 
 # 4. This script and the .bat that starts it, once they have finished. Only installed
