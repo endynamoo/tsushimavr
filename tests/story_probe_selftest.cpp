@@ -1,5 +1,6 @@
 // Offline checks for the story stamp's read-only probe (src/game/StoryProbe.h): story.txt's
-// words, the same-graph test, the change list and its cap, and the lines and snapshot rows.
+// words, the same-graph test, the change list and its cap, the lines and snapshot rows, and the
+// voice lines (`voices`: the file names, their kinds, the tally and the log line).
 //
 //   build\bin\story_probe_selftest.exe
 
@@ -37,6 +38,56 @@ void TestFile() {
     Check("file: probe# comment", Parse("probe# the task log", true, &bad).probe && bad == 0);
     Parse("probe stamp 12", true, &bad);
     Check("file: other words are not understood", bad == 2);
+    Check("file: voices alone", Parse("voices", true, &bad).voices && !Parse("voices", true, &bad).probe &&
+                                    bad == 0);
+    Check("file: probe alone has no voices", !Parse("probe", true, &bad).voices);
+    const Settings both = Parse("probe voices", true, &bad);
+    Check("file: probe and voices", both.probe && both.voices && bad == 0);
+    const Settings none = Parse("probe voices off", true, &bad);
+    Check("file: off turns both off", !none.probe && !none.voices);
+    Check("file: no file, no voices", !Parse("voices", false, &bad).voices);
+}
+
+void TestVoices() {
+    VoiceLine v;
+    Check("voice: a bark", ParseVoiceLine("b_combat_taunt~yuna+03", &v) &&
+                               v.line == "b_combat_taunt" && v.speaker == "yuna" && v.take == 3);
+    Check("voice: a folder and .wem", ParseVoiceLine("/b_buddy_help~yuna+07.wem", &v) &&
+                                          v.line == "b_buddy_help" && v.speaker == "yuna" &&
+                                          v.take == 7);
+    Check("voice: a mission line, no take",
+          ParseVoiceLine("m_gp_escape_mongolskilled-01~yuna", &v) &&
+              v.line == "m_gp_escape_mongolskilled-01" && v.speaker == "yuna" && v.take == -1);
+    Check("voice: a backslash folder", ParseVoiceLine("vo\\c_nag_call_hero~yuna+10.WEM", &v) &&
+                                           v.line == "c_nag_call_hero" && v.take == 10);
+    Check("voice: no tilde", !ParseVoiceLine("b_combat_taunt", &v));
+    Check("voice: no speaker", !ParseVoiceLine("b_combat_taunt~", &v));
+    Check("voice: no line", !ParseVoiceLine("~yuna", &v));
+    Check("voice: not printable", !ParseVoiceLine(std::string("b_x~y\x01"), &v));
+    Check("voice: a bad take is no take", ParseVoiceLine("b_x~yuna+ab", &v) && v.take == -1 &&
+                                              v.speaker == "yuna");
+    Check("kind: bark", KindOfLine("b_buddy_help") == LineKind::Bark);
+    Check("kind: call", KindOfLine("c_nag_call_hero") == LineKind::Call);
+    Check("kind: story", KindOfLine("m_gp_occupation_yuna_house-02") == LineKind::Story &&
+                             KindOfLine("m_dp_backstab_new_start-07") == LineKind::Story);
+    Check("kind: training", KindOfLine("m_tr_kunai_01") == LineKind::Training);
+    Check("kind: other mission", KindOfLine("m_sp_otsuna_01") == LineKind::Mission);
+    Check("kind: other", KindOfLine("x_line") == LineKind::Other);
+
+    VoiceTally t;
+    Check("tally: first", t.Note("a~b") == 1);
+    Check("tally: again", t.Note("a~b") == 2 && t.Distinct() == 1);
+    for (size_t i = 0; i < kMostVoiceNames + 3; ++i) t.Note("n" + std::to_string(i));
+    Check("tally: capped", t.Distinct() == kMostVoiceNames && t.Dropped() == 4);
+    Check("tally: a kept name still counts", t.Note("a~b") == 3);
+
+    const std::string l = VoiceLogLine(3.25, "b_combat_taunt~yuna+03", 0xB636CB);
+    Check("voice line: the name", Has(l, "3.2 s voice b_combat_taunt~yuna+03") ||
+                                      Has(l, "3.3 s voice b_combat_taunt~yuna+03"));
+    Check("voice line: the kind and speaker", Has(l, "bark, speaker yuna, take 3"));
+    Check("voice line: the caller", Has(l, "from +0xB636CB"));
+    Check("voice line: one line", l.back() == '\n' && l.find('\n') == l.size() - 1);
+    Check("voice line: not line~speaker", Has(VoiceLogLine(1, "music_x", 0), "(not line~speaker)"));
 }
 
 std::vector<TaskState> Graph(int n) {
@@ -111,6 +162,7 @@ int main() {
     TestFile();
     TestDiff();
     TestLines();
+    TestVoices();
     std::printf("story_probe_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
