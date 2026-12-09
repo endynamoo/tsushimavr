@@ -1005,6 +1005,23 @@ std::atomic<bool> g_wipeHolds{false};
 // GetTickCount64 of the last wipe DONE: the left trigger that pinched the blade is the
 // wipe's, not the bow's, while the game puts the sword away for its clean (NativeDraw redraws).
 std::atomic<uint64_t> g_wipeDoneTick{0};
+// Any blade, either hand (BladeWipe.h Choose, RunWipe below): the hand that pinches (0 left,
+// 1 right; -1 none), the blade it wipes (weapon::BladeId's number; -1 none), and when the wipe
+// last ran (GetTickCount64; a wipe not run for kWipeStaleMs holds nothing). RT is the wipe's
+// pinch, never the game's, while the right hand is the wipe's at the blade (SwordButtons.h).
+std::atomic<int> g_wipeSide{-1};
+std::atomic<int> g_wipeBlade{-1};
+std::atomic<uint64_t> g_wipeTick{0};
+std::atomic<bool> g_wipeKeepRight{false};
+constexpr uint64_t kWipeStaleMs = 250;
+// Whether the other hand pinches `blade` (weapon::BladeId's number) to wipe it now: it stays in
+// the hand (NativeDraw.h / Tanto.h Input::wiping; bout 240's sheathe in the wipe).
+bool WipeHoldsBlade(int blade) {
+    const uint64_t at = g_wipeTick.load(std::memory_order_relaxed);
+    return g_wipeHolds.load(std::memory_order_relaxed) &&
+           g_wipeBlade.load(std::memory_order_relaxed) == blade && at != 0 &&
+           GetTickCount64() - at <= kWipeStaleMs;
+}
 std::atomic<bool> g_fingers{false};        // fingers.txt turns it on
 std::atomic<bool> g_openHand{false};       // open_hand.txt turns it on
 std::atomic<bool> g_handTouch{false};      // hand_touch.txt turns it on
@@ -2916,6 +2933,17 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     // No sheathing in a block or a parry (SheatheGuard.h), as for the tanto.
     const float sinceGuard = SinceGuardNow();
     in.guard = g_sheatheGuard.load(std::memory_order_relaxed) && weapon::InGuard(sinceGuard);
+    // Pinched by the other hand to wipe it (blade_wipe.txt): it stays in the hand (bout 240).
+    in.wiping = WipeHoldsBlade(static_cast<int>(weapon::BladeId::Katana));
+    {
+        static bool wipingWas = false;
+        if (in.wiping != wipingWas) {
+            wipingWas = in.wiping;
+            Log("wipe: the katana %s", in.wiping ? "is pinched: no sheathing by the mouth or the "
+                                                   "escape until the pinch lets go"
+                                                 : "may be sheathed again (the pinch let go)");
+        }
+    }
     in.curve = g_swordCurve.load(std::memory_order_relaxed);
     in.aim = g_anchors.load(std::memory_order_relaxed);
     in.anchors = g_anchors.load(std::memory_order_relaxed);
@@ -3657,7 +3685,11 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     buttons.drawWith = plan.button[press];
     buttons.tanto = g_tantoOut.load(std::memory_order_relaxed) ||  // LT kept (SwordButtons.h)
                     g_tantoOutLeft.load(std::memory_order_relaxed);
-    buttons.pinch = g_tantoPinch.load(std::memory_order_relaxed);  // RT kept (the pinch)
+    // RT kept: the tanto's pinch beside the katana, or the right hand's wipe pinch on a blade in
+    // the left (blade_wipe.txt; the left's LT is kept with any blade in a hand already).
+    buttons.pinch = g_tantoPinch.load(std::memory_order_relaxed) ||
+                    (g_wipeKeepRight.load(std::memory_order_relaxed) &&
+                     GetTickCount64() - g_wipeTick.load(std::memory_order_relaxed) <= kWipeStaleMs);
     xr::SetSword(buttons);
     // For the reins: how near each hand is to what its grip would take here.
     {
@@ -4378,9 +4410,13 @@ float StopSwordAtBody(uintptr_t joints, const float* chest, const nativespine::T
         // The left forearm and palm, unless that hand is on the hilt too, or pinches the blade
         // to wipe it (blade_wipe.txt). Not the right's, which holds it. With the blade in the
         // left hand (dual_wield.txt), the other way round: the right forearm and palm.
+        // The wipe's pinch (blade_wipe.txt) by the other hand than the blade's is its support.
+        const int wipeHand = g_wipePinch.load(std::memory_order_relaxed) > 0.0f
+                                 ? g_wipeSide.load(std::memory_order_relaxed)
+                                 : -1;
         const bool leftOnHilt = g_leftOnHilt.load(std::memory_order_relaxed) ||
                                 g_leftShare.load(std::memory_order_relaxed) > 0.0f ||
-                                g_wipePinch.load(std::memory_order_relaxed) > 0.0f;
+                                (wipeHand == 0 && blade.side == 1);
         // A blade held in REVERSE lies along the forearm of the hand that holds it, out of the
         // little finger's side, and the katana's runs on past that elbow: that arm's upper arm
         // (from its elbow) is no stop for it, or every reverse guard is pushed off the player's
@@ -4393,7 +4429,11 @@ float StopSwordAtBody(uintptr_t joints, const float* chest, const nativespine::T
             fresh[side] = arms[side].tick != 0 && now - arms[side].tick <= 200;
         }
         const weaponcollide::ArmStops stops = weaponcollide::ArmStopsFor(
-            blade.side, reverse, leftOnHilt && blade.side == 1 ? 0 : support, fresh);
+            blade.side, reverse,
+            leftOnHilt && blade.side == 1                                ? 0
+            : wipeHand >= 0 && blade.side >= 0 && wipeHand != blade.side ? wipeHand
+                                                                         : support,
+            fresh);
         for (int side = 0; side < 2; ++side) {
             const PosedArm& a = arms[side];
             body.upperArm[side] = stops.upperArm[side];
@@ -7768,6 +7808,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         }
     };
     in.guard = sheatheGuard && guarding && tantoInHand;
+    // Pinched by the other hand to wipe it (blade_wipe.txt): never in by the mouth or the escape.
+    in.wiping = WipeHoldsBlade(static_cast<int>(weapon::BladeId::Tanto));
     if (in.gameMove && tantoInHand &&
         weapon::Refuse(sheatheGuard, guarding, weapon::Sheathe::GameMove)) {
         in.gameMove = false;
@@ -9778,6 +9820,175 @@ float BowAnimArms(uintptr_t joints, uint32_t count, const nativearms::HandTarget
     return share;
 }
 
+// blade_wipe.txt (BladeWipe.h): the one wipe, for any blade with a blood profile (WeaponBlood.h:
+// the katana, the tanto) in either hand, pinched by the OTHER hand's trigger (the owner,
+// 2026-12-08: the systems decoupled per weapon). `frame` is the blade in Jin's model space, Z
+// along it as its profile's guardZ/tipZ (the katana's joint 637, the tanto's held frame);
+// `real` the pinching hand's player pose there. The hand pose goes into `target`. Called for
+// the katana in the right hand by the late left arm (PoseLateArm) and for every other pair by
+// PoseJinArms; one wipe at a time: another hand or blade starts it again.
+void LogWipe(const bladewipe::Wiper& wiper, bladewipe::Event event,
+             const bladewipe::Config& config, const bladewipe::Input& in, int side,
+             const char* blade);
+constexpr unsigned kWipePressMs = 120;  // blade_wipe.txt `stow`: how long the mod taps D-pad right
+
+struct WipeRunning {
+    std::mutex mutex;
+    bladewipe::Wiper wiper;
+    int key = -1;  // side * 2 + blade
+    uint64_t tick = 0;
+    LARGE_INTEGER time{};
+};
+WipeRunning g_wipeRun;
+
+void ClearWipeLocked(const char* why) {
+    WipeRunning& r = g_wipeRun;
+    if (r.wiper.holds() && why) {
+        const int blade = r.key >= 0 ? r.key % 2 : 0;
+        Log("wipe: ENDED, %s (%s, %s, the %s hand's pinch)", why,
+            bladewipe::StateName(r.wiper.state()),
+            weapon::BladeName(static_cast<weapon::BladeId>(blade)),
+            r.key >= 2 ? "right" : "left");
+    }
+    r.wiper = bladewipe::Wiper();
+    r.key = -1;
+    g_wipeShare[0].store(0.0f, std::memory_order_relaxed);
+    g_wipeShare[1].store(0.0f, std::memory_order_relaxed);
+    g_wipePinch.store(0.0f, std::memory_order_relaxed);
+    g_wipeHolds.store(false, std::memory_order_relaxed);
+    g_wipeSide.store(-1, std::memory_order_relaxed);
+    g_wipeBlade.store(-1, std::memory_order_relaxed);
+    g_wipeKeepRight.store(false, std::memory_order_relaxed);
+}
+
+// Ends the wipe of `blade` by the hand `side` (-1: any), saying why in the log when it held.
+void EndWipe(int side, int blade, const char* why) {
+    std::lock_guard lock(g_wipeRun.mutex);
+    const int key = g_wipeRun.key;
+    if (key < 0 || (side >= 0 && key / 2 != side) || (blade >= 0 && key % 2 != blade)) {
+        return;
+    }
+    ClearWipeLocked(why);
+}
+
+struct WipeHand {
+    bool onBlade = false;  // the hand is posed on the blade (weight > 0)
+    float weight = 0.0f;
+    float buzz = 0.0f;     // the light buzz while it slides
+    float tick = 0.0f;     // and a stroke's or DONE's tick
+};
+
+WipeHand RunWipe(int side, weapon::BladeId id, const float* frame, bool allowed,
+                 const nativearms::HandTarget& real, nativearms::HandTarget* target) {
+    WipeHand out;
+    WipeRunning& r = g_wipeRun;
+    std::lock_guard lock(r.mutex);
+    const int bladeNo = static_cast<int>(id);
+    const weapon::BloodProfile* profile = weapon::Blood().Of(id);
+    if (side < 0 || side > 1 || bladeNo < 0 || bladeNo > 1 || !profile) {
+        ClearWipeLocked("no blood profile for that blade");
+        return out;
+    }
+    const uint64_t now = GetTickCount64();
+    const int key = side * 2 + bladeNo;
+    if (key != r.key || (r.tick != 0 && now - r.tick > kWipeStaleMs)) {
+        ClearWipeLocked(key != r.key ? "the wipe went to another hand or blade"
+                                     : "the wipe was not run for a while");
+        r.key = key;
+        r.time = LARGE_INTEGER{};
+    }
+    r.tick = now;
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = r.time.QuadPart != 0
+                         ? static_cast<float>(static_cast<double>(time.QuadPart - r.time.QuadPart) /
+                                              static_cast<double>(frequency.QuadPart))
+                         : 0.0f;
+    r.time = time;
+    bladewipe::Config config;
+    {
+        std::lock_guard settings(g_wipeMutex);
+        config = g_wipeConfig;
+    }
+    config.amount = blood::BladeAmount();  // blood.txt: more blood takes more strokes
+    // The game's own moves (the sheathe gesture, D-pad right) put the KATANA away: any other
+    // blade asks only for the game's clean.
+    if (id != weapon::BladeId::Katana && bladewipe::Moves(config.trigger)) {
+        config.trigger = bladewipe::Trigger::Clean;
+    }
+    const bool frameOk = frame != nullptr && nativesword::Rigid(frame);
+    bladewipe::Input in;
+    in.blade.guard = profile->guardZ;
+    in.blade.tip = profile->tipZ;
+    in.pinch = xr::TriggerHeld(side);
+    in.dt = dt;
+    in.allowed = config.on && allowed && frameOk;
+    if (frameOk) {
+        float palm[3];
+        bladewipe::PalmOf(real, palm);
+        nativedraw::ToLocal(palm, frame, in.palm);
+    }
+    bladewipe::Wiper& wiper = r.wiper;
+    const bladewipe::Event event = wiper.Update(in, config);
+    LogWipe(wiper, event, config, in, side, profile->name);
+    // Bout 234: the blade's real blood, taken where the hand passes (a strip every few cm),
+    // and the game's clean at the end (GashGame.h, on the camera update).
+    // Bout 240: the palm's and the fingers' strips, and a stroke that reached DoneAt or swept
+    // off the end wipes on to the tip (BladeWipe.h SweepStrips).
+    for (int i = 0; i < wiper.stripCount(); ++i) {
+        gash::QueueWipe(id, wiper.stripAt(i), wiper.stripStrength());
+    }
+    if (std::isfinite(wiper.sweepFrom())) {
+        float sweep[16];
+        const int n = bladewipe::SweepStrips(wiper.sweepFrom(), sweep, 16, wiper.blade());
+        for (int i = 0; i < n; ++i) {
+            gash::QueueWipe(id, sweep[i], 1.0f);
+        }
+        Log("wipe: the stroke went on to the tip of %s (%s): %d strip(s) from %.1f cm to the "
+            "tip (%.1f cm)%s",
+            profile->name, event == bladewipe::Event::Finished ? "DONE" : "a stroke", n,
+            wiper.sweepFrom(), wiper.blade().tip,
+            event == bladewipe::Event::Finished && bladewipe::Cleans(config.trigger)
+                ? ", then the game's clean of the whole blade"
+                : "");
+    }
+    if (event == bladewipe::Event::Finished) {
+        g_wipeDoneTick.store(now, std::memory_order_relaxed);
+        if (bladewipe::Cleans(config.trigger)) {
+            gash::QueueClean(id);
+        }
+        if (config.trigger == bladewipe::Trigger::Gesture) {
+            input::SheatheGesture(config.holdMs, config.stickMs);
+        } else if (config.trigger == bladewipe::Trigger::Stow) {
+            input::PressDpadRight(kWipePressMs);
+        }
+    }
+    nativearms::HandTarget grip{};
+    out.onBlade = wiper.weight() > 0.0f && frameOk &&
+                  bladewipe::Grip(frame, wiper.slide(), wiper.side(), &grip, side == 1);
+    if (out.onBlade) {
+        out.weight = wiper.weight();
+        hilt::Glide(grip, out.weight, target);
+    }
+    out.buzz = wiper.buzz();
+    out.tick = wiper.tick();
+    // The wiping arm's share of the game's move (`left`), and the blade's arm's (`right`).
+    g_wipeShare[side].store(wiper.leftShare(config), std::memory_order_relaxed);
+    g_wipeShare[1 - side].store(wiper.rightShare(config), std::memory_order_relaxed);
+    g_wipePinch.store(out.weight, std::memory_order_relaxed);
+    g_wipeHolds.store(wiper.holds(), std::memory_order_relaxed);
+    g_wipeSide.store(side, std::memory_order_relaxed);
+    g_wipeBlade.store(bladeNo, std::memory_order_relaxed);
+    g_wipeTick.store(now, std::memory_order_relaxed);
+    // RT is the pinch while the right hand holds the blade, or is at it to take it.
+    g_wipeKeepRight.store(side == 1 && (wiper.holds() ||
+                                        (in.allowed && bladewipe::OffBlade(in.palm, in.blade) <=
+                                                           1.5f * bladewipe::kReach)),
+                          std::memory_order_relaxed);
+    return out;
+}
+
 nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count,
                                           const HandFrame& frame,
                                           const nativesword::Before& before, float scabbard[16],
@@ -10286,6 +10497,59 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         }
         return std::fmax(std::fmax(touchBuzz, bodyBuzz), pairBuzz);
     };
+    // blade_wipe.txt (BladeWipe.h Choose, RunWipe): the free hand pinches a blade held in the
+    // other one with its trigger to wipe it, any blade with a blood profile (the katana, the
+    // tanto), either hand. The katana in the right with the left wiping is the late left arm's
+    // (PoseLateArm); every other pair is posed here, on the blade's last shown frame (its own
+    // Z along it, as its profile's guard and tip).
+    bladewipe::Choice wipeChoice;
+    float wipeFrame[16]{};
+    bool wipeFrameKnown = false;
+    bool wipeAllowed = false;
+    {
+        bool handFree[2] = {};
+        for (int s = 0; s < 2; ++s) {
+            const bool support = (two[0].active && two[0].support == s) ||
+                                 (two[1].active && two[1].support == s);
+            handFree[s] =
+                frame.valid[s] && !(katanaInHand && katanaSide == s) &&
+                !(tantoInHand && tantoSide == s) &&
+                !(s == 0 && (draw.hold[0] || BowOnHand() || xr::BowGripHeld())) &&
+                !(s == katanaSide && draw.hold[1]) &&
+                xr::GadgetHeld(s) == torsogadgets::Item::None && !xr::GadgetHasGrip(s) &&
+                !(s == 0 ? g_sheathHeld : g_sheathHeldRight).load(std::memory_order_relaxed) &&
+                !support && !FakeGripHand(s) && !(rein.weight[s] > 0.0f);
+        }
+        wipeChoice = bladewipe::Choose(katanaInHand ? katanaSide : -1,
+                                       tantoInHand ? tantoSide : -1, handFree);
+        const bool katana = wipeChoice.blade == static_cast<int>(weapon::BladeId::Katana);
+        if (wipeChoice.blade < 0) {
+            if (!late->waits) {
+                EndWipe(-1, -1, "no blade in one hand with the other hand free");
+            }
+        } else if (katana && wipeChoice.holder == 1) {
+            wipeChoice = bladewipe::Choice{};  // PoseLateArm's, which ends it itself
+        } else {
+            bool pulled = false;
+            if (katana) {
+                std::lock_guard blade(g_bladeMutex);
+                pulled = g_forcePull.active();
+                const bool fresh = g_blade.tick != 0 && GetTickCount64() - g_blade.tick <= 100;
+                if (fresh && nativesword::Rigid(scabbard)) {
+                    nativedraw::Compose(g_blade.matrix, scabbard, wipeFrame);
+                    wipeFrameKnown = nativesword::Rigid(wipeFrame);
+                }
+            } else {
+                std::lock_guard pose(g_tantoPoseMutex);
+                wipeFrameKnown = g_tantoHeldKnown && nativesword::Rigid(g_tantoHeld);
+                std::memcpy(wipeFrame, g_tantoHeld, sizeof(wipeFrame));
+            }
+            const float wiperControl = wipeChoice.wiper == 0 ? leftControl : control;
+            wipeAllowed = wiperControl >= 1.0f && control >= 1.0f && !pulled &&
+                          !HeroInFinisher() && !realhit::Finishing() && !realhit::JinIsDead() &&
+                          HeroRiding() == 0;
+        }
+    }
     for (int side = 0; side < 2; ++side) {
         if (!frame.valid[side]) {
             continue;
@@ -10453,6 +10717,15 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                 }
             }
         }
+        // blade_wipe.txt: this hand pinches the blade in the other one (any pair but the
+        // katana's in the right, PoseLateArm's), the last word on where it goes.
+        WipeHand wipeHere;
+        if (side == wipeChoice.wiper) {
+            wipeHere = RunWipe(side, static_cast<weapon::BladeId>(wipeChoice.blade),
+                               wipeFrameKnown ? wipeFrame : nullptr, wipeAllowed, players[side],
+                               &target);
+            anchored = anchored || wipeHere.onBlade;
+        }
         float swordBuzz = 0.0f;
         // The blade in the right hand (HeldBlade.h): the katana, or the tanto all the way in
         // the hand in its reverse grip (tanto.txt). The same stops, push and weight for both.
@@ -10488,13 +10761,17 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                                : side == 0        ? draw.leftShare
                                : anchored         ? 1.0f
                                                   : 0.0f;
-        const float selfBuzz = StopAtSelf(side, joints, armControl,
-                                          std::fmax(onHandle, rein.weight[side]), &target);
+        const float selfBuzz = StopAtSelf(
+            side, joints, armControl,
+            std::fmax(std::fmax(onHandle, rein.weight[side]), wipeHere.weight), &target);
         const float buzz = TouchHand(side, world, armControl >= 1.0f &&
                                    !(side == 0 && katanaSide == 1 && draw.hold[0]) &&
                                    !(anchored || (side == katanaSide && draw.weight > 0.0f)) &&
                                    !(rein.weight[side] > 0.0f), &target);
-        FeelTouch(side, selfBuzz, std::fmax(buzz, swordBuzz));
+        FeelTouch(side, selfBuzz, std::fmax(std::fmax(buzz, swordBuzz), wipeHere.buzz));
+        if (wipeHere.tick > 0.0f && g_touchHaptics.load(std::memory_order_relaxed)) {
+            xr::TouchBuzz(side, wipeHere.tick);  // a stroke's tick, crisp when DONE
+        }
         posed[side] = PoseOneArm(joints, count, side, armControl, torso, target, &error[side],
                                  &lift[side])
                           ? 1
@@ -11712,15 +11989,14 @@ void WeighScabbard(uintptr_t job, uintptr_t joints, const HandFrame& frame,
 // Poses the left arm after the sword's last change, so that a left hand on the hilt goes
 // with the sword that is shown, its weight included. Only once, as a second time could
 // stretch the arm again.
-// blade_wipe.txt `stow`: how long the mod taps D-pad right.
-constexpr unsigned kWipePressMs = 120;
 
 // The wipe's log lines: each take, DONE and cancel, and while it holds (and 4 s after DONE)
 // twice a second, or 10 times with "probe": Jin's action (gamemove::kJinAction) and whether
 // the game has the sword drawn, to find where the game's move flicks the blade and where it
 // puts it away (docs/BLADE-WIPE.md).
 void LogWipe(const bladewipe::Wiper& wiper, bladewipe::Event event,
-             const bladewipe::Config& config, const bladewipe::Input& in) {
+             const bladewipe::Config& config, const bladewipe::Input& in, int side,
+             const char* blade) {
     static uint64_t startedAt = 0, lastLine = 0, lastTake = 0;
     if (event == bladewipe::Event::Took) {
         lastTake = GetTickCount64();
@@ -11729,11 +12005,12 @@ void LogWipe(const bladewipe::Wiper& wiper, bladewipe::Event event,
     const float line = std::hypot(in.palm[0], in.palm[1]);
     switch (event) {
         case bladewipe::Event::Took:
-            Log("wipe: the left trigger PINCHES the blade %.1f cm along the sword, on its %s side "
-                "(the palm %.1f cm off the blade's line); a stroke ends at %.1f cm, lets go %.0f "
-                "cm off; blood left %.0f%%",
-                wiper.slide(), wiper.side() > 0.0f ? "+Y" : "-Y", line,
-                bladewipe::DoneAt(config), config.drift, wiper.blood() * 100.0f);
+            Log("wipe: the %s trigger PINCHES the blade of %s %.1f cm along it (guard %.1f, tip "
+                "%.1f), on its %s side (the palm %.1f cm off the blade's line); a stroke ends at "
+                "%.1f cm, lets go %.0f cm off; blood left %.0f%%",
+                side == 1 ? "right" : "left", blade, wiper.slide(), wiper.blade().guard,
+                wiper.blade().tip, wiper.side() > 0.0f ? "+Y" : "-Y", line,
+                bladewipe::DoneAt(config, wiper.blade()), config.drift, wiper.blood() * 100.0f);
             break;
         case bladewipe::Event::Stroke:
             Log("wipe: STROKE %d at %.0f cm/s took %.0f%% of the blood (rate %.2f): %.0f%% left",
@@ -11769,12 +12046,13 @@ void LogWipe(const bladewipe::Wiper& wiper, bladewipe::Event event,
         pawn && ReadBytes(pawn + gamemove::kJinAction, &action, sizeof(action));
     Log("wipe: %s, blood %.0f%%, %.0f%% of the stroke, %.1f cm along (%.0f cm/s), the game's share %.2f "
         "(sword arm %.2f), the palm %.1f cm off the blade; Jin's action %lld, the game has the "
-        "sword %s, %.2f s since DONE",
+        "sword %s, %.2f s since DONE (%s, the %s hand)",
         bladewipe::StateName(wiper.state()), wiper.blood() * 100.0f, wiper.progress(config) * 100.0f,
         wiper.slide(), wiper.speed(), wiper.share(), wiper.rightShare(config), wiper.away(),
         actionRead ? static_cast<long long>(action) : -1LL,
         SwordDrawn() == 1 ? "DRAWN" : SwordDrawn() == 0 ? "PUT AWAY" : "unknown",
-        startedAt ? static_cast<double>(now - startedAt) / 1000.0 : 0.0);
+        startedAt ? static_cast<double>(now - startedAt) / 1000.0 : 0.0, blade,
+        side == 1 ? "right" : "left");
 }
 
 void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
@@ -11784,7 +12062,6 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
     static nativearms::HandTarget grip;  // the last one, for when the sword is let go
     static bool known = false;
     static LARGE_INTEGER lastTime{};
-    static bladewipe::Wiper wiper;   // blade_wipe.txt
     std::lock_guard lock(mutex);
     LARGE_INTEGER time{}, frequency{};
     QueryPerformanceCounter(&time);
@@ -11796,15 +12073,8 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
     if (!late.waits) {
         hold = hilt::LeftHold();
         known = false;
-        if (wiper.holds()) {
-            Log("wipe: ENDED, the sword left the right hand (%s)",
-                bladewipe::StateName(wiper.state()));
-        }
-        wiper = bladewipe::Wiper();
-        g_wipeShare[0].store(0.0f, std::memory_order_relaxed);
-        g_wipeShare[1].store(0.0f, std::memory_order_relaxed);
-        g_wipePinch.store(0.0f, std::memory_order_relaxed);
-        g_wipeHolds.store(false, std::memory_order_relaxed);
+        // The left hand's wipe of the katana in the right (any other is PoseJinArms').
+        EndWipe(0, static_cast<int>(weapon::BladeId::Katana), "the sword left the right hand");
     } else if (!late.seen) {
         return;  // the hand was lost for a moment: nothing changes
     } else {
@@ -11818,70 +12088,16 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
                           !pulled && late.control >= 1.0f &&
                           ReadFloats(joints + nativesword::kProps[0] * 0x40, sword, 16) &&
                           nativedraw::ToLocal(late.real.wrist, sword, wrist);
-        // blade_wipe.txt (BladeWipe.h): the free hand's trigger (the left: the sword is always
-        // in Jin's right hand) with its palm on the blade, past the guard, pinches it to wipe.
-        bladewipe::Config wipeConfig;
-        {
-            std::lock_guard settings(g_wipeMutex);
-            wipeConfig = g_wipeConfig;
-        }
-        wipeConfig.amount = blood::BladeAmount();  // blood.txt: more blood takes more strokes
-        float blade[16]{};
-        const bool bladeRead = ReadFloats(joints + nativesword::kProps[0] * 0x40, blade, 16) &&
-                               nativesword::Rigid(blade);
-        bladewipe::Input wipeIn;
-        wipeIn.pinch = xr::TriggerHeld(0);
-        wipeIn.dt = dt;
-        wipeIn.allowed = wipeConfig.on && held && bladeRead && !hold.hold() &&
-                         !(late.rein > 0.0f) && !HeroInFinisher() &&
-                         !realhit::JinIsDead() && HeroRiding() == 0 && !xr::BowGripHeld() &&
-                         !xr::GadgetHasGrip(0);
-        if (bladeRead) {
-            float palm[3];
-            bladewipe::PalmOf(late.real, palm);
-            nativedraw::ToLocal(palm, blade, wipeIn.palm);
-        }
-        const bladewipe::Event wipeEvent = wiper.Update(wipeIn, wipeConfig);
-        LogWipe(wiper, wipeEvent, wipeConfig, wipeIn);
-        // Bout 234: the katana's real blood, taken where the hand passes (a strip every few cm),
-        // and the game's clean at the end (GashGame.h, on the camera update).
-        // Bout 240: the palm's and the fingers' strips, and a stroke that reached DoneAt or swept
-        // off the end wipes on to the tip (BladeWipe.h SweepStrips).
-        for (int i = 0; i < wiper.stripCount(); ++i) {
-            gash::QueueWipe(weapon::BladeId::Katana, wiper.stripAt(i), wiper.stripStrength());
-        }
-        if (std::isfinite(wiper.sweepFrom())) {
-            float sweep[16];
-            const int n = bladewipe::SweepStrips(wiper.sweepFrom(), sweep, 16);
-            for (int i = 0; i < n; ++i) {
-                gash::QueueWipe(weapon::BladeId::Katana, sweep[i], 1.0f);
-            }
-            Log("wipe: the stroke went on to the tip (%s): %d strip(s) from %.1f cm to the tip "
-                "(%.0f cm)%s",
-                wipeEvent == bladewipe::Event::Finished ? "DONE" : "a stroke", n,
-                wiper.sweepFrom(), bladewipe::kTip,
-                wipeEvent == bladewipe::Event::Finished && bladewipe::Cleans(wipeConfig.trigger)
-                    ? ", then the game's clean of the whole blade"
-                    : "");
-        }
-        if (wipeEvent == bladewipe::Event::Finished) {
-            g_wipeDoneTick.store(GetTickCount64(), std::memory_order_relaxed);
-            if (bladewipe::Cleans(wipeConfig.trigger)) {
-                gash::QueueClean(weapon::BladeId::Katana);
-            }
-            if (wipeConfig.trigger == bladewipe::Trigger::Gesture) {
-                input::SheatheGesture(wipeConfig.holdMs, wipeConfig.stickMs);
-            } else if (wipeConfig.trigger == bladewipe::Trigger::Stow) {
-                input::PressDpadRight(kWipePressMs);
-            }
-        }
         // grab_system.txt (phase 3): a new press takes the hilt as the second hand only when
         // the core hovers the katana for the left hand; a hold goes on as before.
         // Bout 227 ("all the two-handing is broken"): the core seldom hovers a blade the other
         // hand holds, so a press is refused only when it hovers something else (TwoHand.h).
         const bool second = held && (hold.hold() || GrabAllows(0, grabsys::kKatana) ||
                                      (g_twoHand.load(std::memory_order_relaxed) && GrabHover(0) < 0));
-        hold.Update(second, xr::GripHeld(0) && !wiper.holds(), wrist,
+        // Not while the left hand pinches the blade to wipe it (the last image's wipe).
+        const bool wiping = g_wipeHolds.load(std::memory_order_relaxed) &&
+                            g_wipeSide.load(std::memory_order_relaxed) == 0;
+        hold.Update(second, xr::GripHeld(0) && !wiping, wrist,
                     g_hiltSlide.load(std::memory_order_relaxed),
                     held ? hilt::LeftTurnFor(sword, late.real, hold.turn()) : NAN, dt);
         nativearms::HandTarget target = late.target;
@@ -11895,22 +12111,26 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         } else {
             known = false;
         }
-        nativearms::HandTarget wipeGrip{};
-        const bool onBlade = wiper.weight() > 0.0f && bladeRead &&
-                             bladewipe::Grip(blade, wiper.slide(), wiper.side(), &wipeGrip);
-        if (onBlade) {
-            hilt::Glide(wipeGrip, wiper.weight(), &target);
-        }
-        g_wipeShare[0].store(wiper.leftShare(wipeConfig), std::memory_order_relaxed);
-        g_wipeShare[1].store(wiper.rightShare(wipeConfig), std::memory_order_relaxed);
-        g_wipePinch.store(onBlade ? wiper.weight() : 0.0f, std::memory_order_relaxed);
-        g_wipeHolds.store(wiper.holds(), std::memory_order_relaxed);
+        // blade_wipe.txt (BladeWipe.h, RunWipe): the left trigger, its palm on the blade past
+        // the guard, pinches the katana in the right hand to wipe it (any other blade and hand:
+        // PoseJinArms). After the hilt's hold, so the hand on the blade is the last word.
+        float blade[16]{};
+        const bool bladeRead = ReadFloats(joints + nativesword::kProps[0] * 0x40, blade, 16) &&
+                               nativesword::Rigid(blade);
+        const bool wipeAllowed = held && bladeRead && !hold.hold() && !(late.rein > 0.0f) &&
+                                 g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed) != 0 &&
+                                 !HeroInFinisher() && !realhit::JinIsDead() &&
+                                 HeroRiding() == 0 && !xr::BowGripHeld() &&
+                                 !xr::GadgetHasGrip(0);
+        const WipeHand wipe = RunWipe(0, weapon::BladeId::Katana, bladeRead ? blade : nullptr,
+                                      wipeAllowed, late.real, &target);
+        const bool onBlade = wipe.onBlade;
         // A hand on the reins (late.rein) stays on them, as one on the hilt does.
         const float selfBuzz = StopAtSelf(
             0, joints, late.control,
             std::fmax(std::fmax(std::fmax(std::fmax(hold.weight(), draw.leftShare), late.rein),
                                 late.onTanto),
-                      onBlade ? wiper.weight() : 0.0f),
+                      onBlade ? wipe.weight : 0.0f),
             &target);
         const float buzz = TouchHand(
             0, late.world, late.control >= 1.0f && !known && !onBlade && !(late.rein > 0.0f) &&
@@ -11918,9 +12138,9 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
             &target);
         // blade_wipe.txt: a light buzz while the hand slides on the blade, smoothed with the
         // rest, and a crisp tick when the wipe is done, not smoothed.
-        FeelTouch(0, selfBuzz, std::fmax(std::fmax(buzz, wiper.buzz()), late.bladeBuzz));
-        if (wiper.tick() > 0.0f && g_touchHaptics.load(std::memory_order_relaxed)) {
-            xr::TouchBuzz(0, wiper.tick());
+        FeelTouch(0, selfBuzz, std::fmax(std::fmax(buzz, wipe.buzz), late.bladeBuzz));
+        if (wipe.tick > 0.0f && g_touchHaptics.load(std::memory_order_relaxed)) {
+            xr::TouchBuzz(0, wipe.tick);
         }
         float error = 0.0f, lift = 0.0f;
         PoseOneArm(joints, count, 0, late.control, late.torso, target, &error, &lift);
@@ -12094,7 +12314,11 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
     const bool known = draw.state != State::Unknown;
     const bool anchors = g_anchors.load(std::memory_order_relaxed) && known;
     const bool onHilt = g_leftOnHilt.load(std::memory_order_relaxed);
-    const bool onBlade = g_wipePinch.load(std::memory_order_relaxed) > 0.0f;  // blade_wipe.txt
+    // blade_wipe.txt: the hand that pinches a blade to wipe it (the left: its own pinch pose;
+    // the right: it closes as on a handle).
+    const bool pinching = g_wipePinch.load(std::memory_order_relaxed) > 0.0f;
+    const bool onBlade = pinching && g_wipeSide.load(std::memory_order_relaxed) == 0;
+    const bool rightOnBlade = pinching && g_wipeSide.load(std::memory_order_relaxed) == 1;
     // The tanto in the right hand closes it as the katana's hilt does (tanto.txt). Either blade
     // in the left hand (dual_wield.txt) closes it as on the hilt with two hands (kLeftHilt).
     const int katanaSide = g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed);
@@ -12109,7 +12333,7 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
                            fake[0] || lent[0].held;
     const bool holds[2] = {(draw.hold[0] && katanaSide == 1) || onHilt || onBlade || leftBlade,
                            (katanaHolds && katanaSide == 1) || (tantoHolds && tantoSide == 1) ||
-                               fake[1] || lent[1].held};
+                               fake[1] || lent[1].held || rightOnBlade};
     // The right hand with an arrow (ArrowHand.h): free from the quiver to the nock, hooked on
     // the string from the nock to the loose. Its own blend of 0.1 s, a cross-fade between them.
     arrowhand::Pose arrowPose = arrowhand::Pose::None;

@@ -130,6 +130,22 @@ void TestDrawMachine() {
     Draw::Input go = Step(false, false, -30.0f);
     go.guard = true;
     Check("guard: let go, it falls", f.Update(go).event == Event::Dropped);
+    // Pinched by the other hand to wipe it (blade_wipe.txt): never in by the mouth or the
+    // escape while pinched; in again once the pinch lets go.
+    Draw g = Drawn();
+    Draw::Input pinched = AtMouth(false);
+    pinched.wiping = true;
+    bool in = false;
+    for (int i = 0; i < 200; ++i) {
+        const Draw::Output o = g.Update(pinched);
+        in = in || o.state != State::Held || o.event == Event::Sheathed;
+    }
+    Check("wipe: pinched at the mouth, it stays in the hand (no insert, no escape)", !in);
+    Check("wipe: let go of the pinch, it goes in", g.Update(AtMouth(false)).state == State::Inserting);
+    Draw h = Drawn();
+    Draw::Input drop = Step(false, false, -30.0f);
+    drop.wiping = true;
+    Check("wipe: the holding hand's let-go still drops it", h.Update(drop).event == Event::Dropped);
 }
 
 void TestSpare() {

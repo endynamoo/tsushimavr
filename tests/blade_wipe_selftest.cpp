@@ -8,6 +8,7 @@
 #include <string>
 
 #include "game/BladeWipe.h"
+#include "game/WeaponBlood.h"
 
 using namespace tsv;
 using namespace tsv::bladewipe;
@@ -736,6 +737,115 @@ void TestBout240() {
     }
 }
 
+
+// Any blade, either hand (the owner, 2026-12-08): the blood profiles' blades (WeaponBlood.h),
+// the wiping hand the other one.
+Input AtBlade(const Blade& b, float y, float z, bool pinch = true) {
+    Input in = At(0.0f, y, z, pinch);
+    in.blade = b;
+    return in;
+}
+
+Blade FromProfile(const weapon::BloodProfile& p) {
+    Blade b;
+    b.guard = p.guardZ;
+    b.tip = p.tipZ;
+    return b;
+}
+
+void TestAnyBlade() {
+    const Blade katana = FromProfile(weapon::KatanaBlood());
+    const Blade tanto = FromProfile(weapon::TantoBlood());
+    const Config c = On();
+    {
+        // Which blade, which hand.
+        const bool both[2] = {true, true};
+        Choice k = Choose(1, -1, both);
+        Check("choose: the katana in the right, the left wipes", k.blade == 0 && k.holder == 1 && k.wiper == 0);
+        k = Choose(0, -1, both);
+        Check("choose: the katana in the left, the right wipes", k.blade == 0 && k.holder == 0 && k.wiper == 1);
+        k = Choose(-1, 1, both);
+        Check("choose: the tanto in the right, the left wipes", k.blade == 1 && k.holder == 1 && k.wiper == 0);
+        k = Choose(-1, 0, both);
+        Check("choose: the tanto in the left, the right wipes", k.blade == 1 && k.holder == 0 && k.wiper == 1);
+        Check("choose: a blade in each hand, no hand free", Choose(1, 0, both).blade < 0);
+        const bool leftBusy[2] = {false, true};
+        Check("choose: the other hand not free", Choose(1, -1, leftBusy).blade < 0);
+        Check("choose: no blade", Choose(-1, -1, both).blade < 0 && Choose(-1, -1, both).wiper < 0);
+        Check("choose: a bad side", Choose(2, -1, both).blade < 0);
+    }
+    {
+        // The lengths go by the blade.
+        Check("blade: the katana's default is the katana", Near(Scale(Blade()), 1.0f, 1e-6f) &&
+                                                               Near(FirstOf(Blade()), kFirst, 1e-5f) &&
+                                                               Near(LastOf(Blade()), kLast, 1e-5f));
+        Check("blade: the katana's profile is nearly it", Near(Scale(katana), 1.0f, 0.01f));
+        Check("blade: the tanto a third", Near(Scale(tanto), 26.0f / 76.0f, 1e-4f));
+        Check("blade: the tanto's ends", FirstOf(tanto) > tanto.guard && FirstOf(tanto) < 2.0f &&
+                                             LastOf(tanto) < tanto.tip && LastOf(tanto) > 23.0f);
+        Check("blade: the tanto's DoneAt on it", Near(DoneAt(c, tanto), 0.7f * 26.0f, 1e-3f));
+        Check("blade: the default DoneAt is the katana's", Near(DoneAt(c), DoneAt(c, Blade()), 1e-6f));
+        Check("blade: a short blade is not one", !Valid(Blade{0.0f, 5.0f}) &&
+                                                     Near(Scale(Blade{0.0f, NAN}), 1.0f, 1e-6f));
+        const float past[3] = {0.0f, 0.0f, 30.0f};
+        Check("blade: past the tanto's tip is off it", Near(OffBlade(past, tanto), 4.0f, 1e-4f));
+        const float on[3] = {0.0f, 2.0f, 12.0f};
+        Check("blade: on the tanto", Near(OffBlade(on, tanto), 2.0f, 1e-4f) &&
+                                         Near(Project(on, tanto), 12.0f, 1e-4f));
+    }
+    {
+        // A whole wipe of the tanto: one stroke from near its guard to its DoneAt.
+        Wiper w;
+        w.Update(AtBlade(tanto, 2.0f, 3.0f, false), c);
+        Check("tanto: the pinch takes it near its guard",
+              w.Update(AtBlade(tanto, 2.0f, 3.0f), c) == Event::Took && w.holds());
+        Check("tanto: the wiper keeps the blade", Near(w.blade().tip, 26.0f, 1e-6f));
+        Event last = Event::None;
+        float stripMost = 0.0f;
+        const float to = DoneAt(c, tanto) + 0.5f;
+        for (int i = 1; i <= 20 && last != Event::Finished; ++i) {
+            const Event e = w.Update(AtBlade(tanto, 2.0f, 3.0f + (to - 3.0f) * i / 20.0f), c);
+            for (int s = 0; s < w.stripCount(); ++s) stripMost = std::fmax(stripMost, w.stripAt(s));
+            if (e != Event::None) last = e;
+        }
+        Check("tanto: a full stroke is DONE", last == Event::Finished && w.blood() == 0.0f);
+        Check("tanto: the fingers' strips stay on it", stripMost > 0.0f && stripMost <= 26.0f);
+        float z[16];
+        const int n = SweepStrips(w.sweepFrom(), z, 16, w.blade());
+        Check("tanto: the sweep goes to its tip", n >= 1 && Near(z[n - 1], 26.0f, 1e-4f) &&
+                                                       z[0] >= DoneAt(c, tanto));
+    }
+    {
+        // Not taken past its stroke's start, nor off the end where the katana would be.
+        Wiper w;
+        w.Update(AtBlade(tanto, 2.0f, 20.0f, false), c);
+        Check("tanto: no take too near its tip", w.Update(AtBlade(tanto, 2.0f, 20.0f), c) == Event::None);
+        Wiper v;
+        v.Update(AtBlade(tanto, 2.0f, 40.0f, false), c);
+        Check("tanto: no take where only a katana would be",
+              v.Update(AtBlade(tanto, 2.0f, 40.0f), c) == Event::None);
+        Wiper k;
+        k.Update(AtBlade(katana, 2.0f, 40.0f, false), c);
+        Check("katana profile: taken there", k.Update(AtBlade(katana, 2.0f, 40.0f), c) == Event::Took);
+    }
+    {
+        // The right hand: the same place, its thumb the mirror of the left's.
+        float sword[16];
+        Pose(0.7f, 0.4f, 10.0f, -20.0f, 130.0f, sword);
+        nativearms::HandTarget left{}, right{};
+        Check("right hand: made", Grip(sword, 12.0f, 1.0f, &left) &&
+                                      Grip(sword, 12.0f, 1.0f, &right, true));
+        bool same = true;
+        for (int k = 0; k < 3; ++k) {
+            same = same && Near(left.wrist[k], right.wrist[k], 1e-4f) &&
+                   Near(left.fingers[k], right.fingers[k], 1e-5f);
+        }
+        Check("right hand: the same wrist and fingers", same);
+        Check("right hand: the thumb the other way",
+              Near(nativearms::Dot(left.thumb, right.thumb), -1.0f, 1e-4f));
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -750,6 +860,7 @@ int main() {
     TestShares();
     TestStrips();
     TestBout240();
+    TestAnyBlade();
     std::printf("blade_wipe_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

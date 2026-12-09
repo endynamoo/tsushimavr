@@ -674,6 +674,9 @@ public:
         // In a block or a parry, or just after (SheatheGuard.h): its tip at the mouth neither
         // starts it in nor escapes it in. The gesture works again once that time is over.
         bool guard = false;
+        // The other hand pinches it to wipe it (BladeWipe.h): never in by the mouth or the
+        // escape, as the katana (NativeDraw.h SwordDraw::Input::wiping).
+        bool wiping = false;
     };
     struct Output {
         State state = State::Stored;
@@ -773,7 +776,7 @@ public:
                                         std::hypot(in.tip[0], in.tip[1], in.tip[2]) <=
                                             def_.escapeReach &&
                                         (!in.sheathHeld || (pointsIn && armed_));
-                escape_ = tipAtMouth ? escape_ + dt : 0.0f;
+                escape_ = tipAtMouth && !in.wiping ? escape_ + dt : 0.0f;
                 if (in.guard && weapon::EscapeDue(def_, escape_)) {
                     out.refused = weapon::Sheathe::Escape;
                     escape_ = 0.0f;  // held there again after the guard: a full second
@@ -791,7 +794,7 @@ public:
                     Drop(&out);  // let go away from its sheath: it falls where it is
                 } else if (!in.grip) {
                     Back(&out);
-                } else if (enters && !in.guard) {
+                } else if (enters && !in.guard && !in.wiping) {
                     state_ = State::Inserting;
                     escape_ = 0.0f;
                     start_ = in.hand[2];
