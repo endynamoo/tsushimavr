@@ -31,8 +31,17 @@ constexpr uintptr_t kInfoAt = 0x28;
 constexpr uintptr_t kModeByte = 0x1D865F8;      // the inventory's bank: 0, 1 (Legends?), 2
 constexpr uintptr_t kHeroStats = 0x43A8;        // the hero's stat floats
 constexpr uintptr_t kHeroMost = 0x40D8;         // Jin's most of each craft kind (0: not his yet)
+// A character's health and life state (DismemberGame.cpp, RealHit.cpp).
+constexpr uintptr_t kHealth = 0x1974;
+constexpr uintptr_t kLifeState = 0x3DFC;
+constexpr int32_t kDead = 3;
 
 constexpr uint64_t kProbeMs = 10000;
+constexpr uint64_t kPollMs = 250;
+constexpr float kFoeRadius = 3000.0f;      // cm: the foes followed for their deaths
+constexpr float kTakeReach = 20.0f;        // cm from a hand to a pickup, for a press
+constexpr float kFlyMs = 250.0f;           // a pulled pickup's flight to the hand
+constexpr uint64_t kGroundMs = 15 * 60 * 1000;  // a pickup lies this long
 
 uintptr_t g_base = 0;
 std::atomic<bool> g_on{false};
@@ -47,6 +56,34 @@ bool g_loaded = false;
 bool g_dirty = false;
 Inventory g_inv;
 Rng g_rng(0);
+
+struct Ground {
+    Item item;
+    float at[3] = {};
+    float yaw = 0.0f;
+    uint64_t born = 0;
+};
+std::vector<Ground> g_ground;
+
+struct Held {
+    bool on = false;
+    Item item;
+    bool flying = false;
+    float from[3] = {};
+    uint64_t start = 0;
+    float at[3] = {};  // where it is now (world)
+};
+Held g_held[2];
+
+struct Foe {
+    uintptr_t who = 0;
+    int32_t archetype = -1;
+    float at[3] = {};
+    uint64_t seen = 0;
+};
+std::vector<Foe> g_foes;
+uintptr_t g_done[64] = {};
+int g_doneNext = 0;
 
 // --- Guarded reads -----------------------------------------------------------------------
 template <typename T>
@@ -67,11 +104,159 @@ std::string ReadText(const std::wstring& path, bool* present) {
     return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
 }
 
+// --- Space -------------------------------------------------------------------------------
+void ToWorld(const float world[16], const float m[3], float out[3]) {
+    for (int k = 0; k < 3; ++k) {
+        out[k] = world[12 + k] + m[0] * world[k] + m[1] * world[4 + k] + m[2] * world[8 + k];
+    }
+}
+void ToModel(const float world[16], const float w[3], float out[3]) {
+    const float d[3] = {w[0] - world[12], w[1] - world[13], w[2] - world[14]};
+    for (int r = 0; r < 3; ++r) {
+        out[r] = d[0] * world[r * 4] + d[1] * world[r * 4 + 1] + d[2] * world[r * 4 + 2];
+    }
+}
+bool Finite3(const float v[3]) { return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]); }
+
+// A pickup's look: the mod's gadget meshes (render/GadgetMeshData.h): a kunai pouch the kunai
+// pair in its strap, a smoke-bomb pouch the smoke bomb, a katana a kunai blade at twice its size
+// (no katana mesh of the mod's own: a marker, the perk is what is picked up).
+int ShapeOf(Kind k) {
+    return k == Kind::KunaiPouch ? gadgetmesh::kKunaiWorn : k == Kind::SmokePouch ? gadgetmesh::kSmoke : gadgetmesh::kKunai;
+}
+float SizeOf(Kind k) { return k == Kind::KunaiPouch ? 0.8f : k == Kind::SmokePouch ? 1.2f : 2.2f; }
+float LengthOf(Kind k) { return k == Kind::KunaiPouch ? 18.0f : k == Kind::SmokePouch ? 10.0f : 40.0f; }
+const char* PullName(Kind k) {
+    return k == Kind::KunaiPouch ? "a kunai pouch" : k == Kind::SmokePouch ? "a smoke-bomb pouch" : "a katana (gear)";
+}
+const char* LitName(Kind k) {
+    return k == Kind::KunaiPouch ? "kunai pouch" : k == Kind::SmokePouch ? "smoke-bomb pouch" : "katana (gear)";
+}
+
+// A pickup lying on the ground: its +Z along the ground at `yaw`, its +Y up, 3 cm above it.
+void GroundFrame(const Ground& g, float x[3], float y[3], float z[3], float o[3]) {
+    z[0] = std::cos(g.yaw);
+    z[1] = std::sin(g.yaw);
+    z[2] = 0.0f;
+    y[0] = 0.0f;
+    y[1] = 0.0f;
+    y[2] = 1.0f;
+    x[0] = y[1] * z[2] - y[2] * z[1];  // y cross z
+    x[1] = y[2] * z[0] - y[0] * z[2];
+    x[2] = y[0] * z[1] - y[1] * z[0];
+    o[0] = g.at[0];
+    o[1] = g.at[1];
+    o[2] = g.at[2] + 3.0f;
+}
+
+void Pulse(int side, float strength) { xr::PunchPulse(side, strength); }
+
 void UpdateCapacities() {  // g_mutex held
     const int crafts[2] = {kCraftKunai, kCraftSmoke};
     for (int i = 0; i < 2; ++i) {
         g_capacity[i].store(Capacity(g_inv, crafts[i], g_gameMost[i].load(std::memory_order_relaxed)),
                             std::memory_order_relaxed);
+    }
+}
+
+void AddGround(const Item& item, const float at[3], const char* why) {  // g_mutex held
+    if (g_ground.size() >= static_cast<size_t>(kMostGround)) {
+        Log("gear: the oldest pickup (%s) is gone: %d kept in the world", Describe(g_ground.front().item).c_str(),
+            kMostGround);
+        g_ground.erase(g_ground.begin());
+    }
+    Ground g;
+    g.item = item;
+    std::memcpy(g.at, at, sizeof(g.at));
+    g.yaw = g_rng.Unit() * 6.2831853f;
+    g.born = GetTickCount64();
+    g_ground.push_back(g);
+    Log("gear: %s lies at (%.0f, %.0f, %.0f): %s", Describe(item).c_str(), at[0], at[1], at[2], why);
+}
+
+// Jin's feet, a little in front of him: where an item he gives back lies.
+void AtFeet(const float world[16], float out[3]) {
+    const float m[3] = {30.0f, -10.0f, 0.0f};
+    ToWorld(world, m, out);
+}
+
+// --- Deaths and drops --------------------------------------------------------------------
+hitskill::Kind ClassOf(int32_t archetype) {
+    uint32_t flags = 0;
+    if (animal::Known(archetype)) {
+        if (!g_base || !ReadValue(g_base + animal::kFlagsTable + static_cast<uintptr_t>(archetype) * 4, &flags)) {
+            flags = animal::kTable[archetype].flags;
+        }
+    }
+    return hitskill::KindOf(flags, archetype);
+}
+
+bool Done(uintptr_t who) {
+    for (const uintptr_t d : g_done) {
+        if (d == who) return true;
+    }
+    return false;
+}
+
+void OnDeath(const Foe& foe) {  // g_mutex held
+    g_done[g_doneNext] = foe.who;
+    g_doneNext = (g_doneNext + 1) % 64;
+    const hitskill::Kind kind = ClassOf(foe.archetype);
+    Item item = RollDrop(g_rng, kind, g_inv.nextId ? g_inv.nextId : 1);
+    if (!item.Valid()) {
+        Log("gear: %llX died (%s, %s): no drop (a %.0f%% chance)", static_cast<unsigned long long>(foe.who),
+            hitskill::Name(kind), animal::Name(foe.archetype), DropChance(kind) * 100.0f);
+        return;
+    }
+    item.id = g_inv.NewId();
+    char why[128];
+    std::snprintf(why, sizeof(why), "dropped by %llX (%s, %s; a %.0f%% chance)",
+                  static_cast<unsigned long long>(foe.who), hitskill::Name(kind), animal::Name(foe.archetype),
+                  DropChance(kind) * 100.0f);
+    AddGround(item, foe.at, why);
+}
+
+void PollDeaths(const float jin[3], uint64_t now) {  // g_mutex NOT held (the world's reads)
+    static uint64_t last = 0;
+    if (now - last < kPollMs) return;
+    last = now;
+    debugtools::NearFoe list[64];
+    debugtools::FoeCount count;
+    const int n = debugtools::AllFoesNear(list, 64, kFoeRadius, &count);
+    std::vector<Foe> living;
+    living.reserve(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        Foe f;
+        f.who = list[i].who;
+        f.archetype = list[i].archetype;
+        f.at[0] = jin[0] + list[i].dx;
+        f.at[1] = jin[1] + list[i].dy;
+        f.at[2] = jin[2] + list[i].dz;
+        f.seen = now;
+        if (f.who) living.push_back(f);
+    }
+    std::vector<Foe> died;
+    {
+        std::lock_guard lock(g_mutex);
+        for (const Foe& old : g_foes) {
+            bool still = false;
+            for (const Foe& f : living) still = still || f.who == old.who;
+            if (still || Done(old.who) || now - old.seen > 1500) continue;
+            died.push_back(old);
+        }
+        g_foes = std::move(living);
+    }
+    for (const Foe& f : died) {
+        float health = 1.0f;
+        int32_t life = -1;
+        const bool healthRead = ReadValue(f.who + kHealth, &health);
+        ReadValue(f.who + kLifeState, &life);
+        const bool dead = life == kDead || (healthRead && !(health > 0.0f));
+        const bool inWorld = !count.hooked || debugtools::InWorld(f.who);
+        if (dead && inWorld) {
+            std::lock_guard lock(g_mutex);
+            if (!Done(f.who)) OnDeath(f);
+        }
     }
 }
 
@@ -137,6 +322,59 @@ void Probe(uintptr_t jin, uint64_t now) {
         ReadValue(jin + kHeroMost + 4 * kCraftSmoke, &smokeMost);
         Log("gear probe: Jin's stats: %s; his most: kunai %d, smoke bombs %d", line, kunaiMost, smokeMost);
     }
+}
+
+// --- The hands ---------------------------------------------------------------------------
+struct CountSet {
+    int kind = -1;
+    int value = 0;
+    std::string what;
+};
+
+// The hand of `side` let go of what it held at `hand` (model) / `handWorld`.
+void LetGo(int side, const Frame& f, const float hand[3], const float handWorld[3], std::vector<CountSet>* sets) {
+    Held& h = g_held[side];
+    const Item item = h.item;
+    h = Held{};
+    float ground[3] = {handWorld[0], handWorld[1], f.world[14]};  // on the ground below the hand
+    Spot spot = Spot::Count;
+    const Release r = Decide(item.kind, hand, f.places, &spot);
+    if (r == Release::Equip) {
+        const int craft = CraftOf(item.kind);
+        const int most = craft == kCraftKunai ? g_gameMost[0].load() : craft == kCraftSmoke ? g_gameMost[1].load() : -1;
+        if (const char* why = Refusal(item, most)) {
+            Pulse(side, 1.0f);
+            Log("gear: equip REFUSED at %s: %s: %s (it drops)", SpotName(spot), Describe(item).c_str(), why);
+            AddGround(item, ground, "refused, let go");
+            return;
+        }
+        Item old;
+        Equip(g_inv, item, &old);
+        g_dirty = true;
+        UpdateCapacities();
+        Pulse(side, 0.5f);
+        Log("gear: EQUIPPED %s at %s (slot %s)%s%s", Describe(item).c_str(), SpotName(spot),
+            SlotName(SlotOf(item.kind)), old.Valid() ? "; the old one drops: " : "",
+            old.Valid() ? Describe(old).c_str() : "");
+        if (old.Valid()) {
+            float feet[3];
+            AtFeet(f.world, feet);
+            AddGround(old, feet, "given back by the swap");
+        }
+        if (craft >= 0) {
+            const int cap = Capacity(g_inv, craft, most);
+            if (cap >= 0) {
+                sets->push_back({craft, cap, Describe(item)});
+            } else {
+                Log("gear: Jin's most of %s is not known: the count is the game's", item.augment.c_str());
+            }
+        } else if (item.kind == Kind::Katana) {
+            Log("gear: the katana's perk is on: %s on the hits-to-kill floor (the blade stays Jin's)",
+                StatName(item.stat));
+        }
+        return;
+    }
+    AddGround(item, ground, "let go");
 }
 
 }  // namespace
@@ -219,38 +457,235 @@ void ReadSwitch(const std::wstring& dir) {
 }
 
 int Update(const Frame& f, gadgetmesh::Placed* out, int most) {
-    (void)out;
-    (void)most;
-    if (!g_on.load(std::memory_order_relaxed)) return 0;
+    const uint64_t now = GetTickCount64();
+    static bool was[2] = {};
+    if (!g_on.load(std::memory_order_relaxed)) {
+        was[0] = was[1] = false;
+        return 0;
+    }
     {
         std::lock_guard lock(g_mutex);
         if (!g_loaded) return 0;
     }
-    if (g_probe.load(std::memory_order_relaxed)) Probe(f.jin, GetTickCount64());
-    return 0;  // the drops, the pickups and the body slots come next
+    if (g_probe.load(std::memory_order_relaxed)) Probe(f.jin, now);
+    // Jin's most of each pouch's gadget (0: not his yet).
+    if (f.jin) {
+        int32_t kunai = -1, smoke = -1;
+        g_gameMost[0].store(ReadValue(f.jin + kHeroMost + 4 * kCraftKunai, &kunai) && kunai >= 0 && kunai < 1000 ? kunai : -1);
+        g_gameMost[1].store(ReadValue(f.jin + kHeroMost + 4 * kCraftSmoke, &smoke) && smoke >= 0 && smoke < 1000 ? smoke : -1);
+    }
+    const float* jin = f.world + 12;
+    if (!f.dead && Finite3(jin)) PollDeaths(jin, now);
+    std::vector<CountSet> sets;
+    int count = 0;
+    {
+        std::lock_guard lock(g_mutex);
+        UpdateCapacities();
+        // Old pickups go.
+        for (size_t i = 0; i < g_ground.size();) {
+            if (now - g_ground[i].born > kGroundMs) {
+                Log("gear: %s lay %llu min: gone", Describe(g_ground[i].item).c_str(),
+                    static_cast<unsigned long long>(kGroundMs / 60000));
+                g_ground.erase(g_ground.begin() + static_cast<std::ptrdiff_t>(i));
+            } else {
+                ++i;
+            }
+        }
+        for (int side = 0; side < 2; ++side) {
+            const bool grip = f.gripHeld[side] && f.valid[side] && !f.dead;
+            const bool pressed = grip && !was[side];
+            const bool released = !grip && was[side];
+            was[side] = grip;
+            float handWorld[3] = {};
+            if (f.valid[side]) ToWorld(f.world, f.grips[side], handWorld);
+            Held& h = g_held[side];
+            if (h.on && !f.valid[side]) std::memcpy(handWorld, h.at, sizeof(handWorld));
+            if (h.on && released) {
+                float hand[3];
+                ToModel(f.world, handWorld, hand);
+                LetGo(side, f, hand, handWorld, &sets);
+                continue;
+            }
+            if (h.on) {
+                if (h.flying) {
+                    const float t = std::min(1.0f, static_cast<float>(now - h.start) / kFlyMs);
+                    for (int k = 0; k < 3; ++k) h.at[k] = h.from[k] + (handWorld[k] - h.from[k]) * t;
+                    if (t >= 1.0f) {
+                        h.flying = false;
+                        Log("gear: %s in the %s hand (pulled)", Describe(h.item).c_str(), side ? "right" : "left");
+                    }
+                } else {
+                    std::memcpy(h.at, handWorld, sizeof(h.at));
+                }
+                Spot spot = Spot::Count;
+                if (Decide(h.item.kind, f.grips[side], f.places, &spot) != Release::Drop) {
+                    xr::TouchBuzz(side, 0.2f);  // at a place that takes it
+                }
+                continue;
+            }
+            if (!pressed || f.busy[side]) continue;
+            // A press: the nearest pickup within reach.
+            int best = -1;
+            float bestCm = kTakeReach;
+            for (size_t i = 0; i < g_ground.size(); ++i) {
+                float x[3], y[3], z[3], o[3];
+                GroundFrame(g_ground[i], x, y, z, o);
+                const float d = Distance(handWorld, o);
+                if (d <= bestCm) {
+                    bestCm = d;
+                    best = static_cast<int>(i);
+                }
+            }
+            if (best >= 0) {
+                h.on = true;
+                h.item = g_ground[static_cast<size_t>(best)].item;
+                std::memcpy(h.at, handWorld, sizeof(h.at));
+                g_ground.erase(g_ground.begin() + best);
+                Pulse(side, 0.4f);
+                Log("gear: PICKED UP %s with the %s hand (%.0f cm)", Describe(h.item).c_str(), side ? "right" : "left",
+                    bestCm);
+            }
+        }
+        // The meshes: the hands' first, then the nearest pickups.
+        for (int side = 0; side < 2 && count < most; ++side) {
+            const Held& h = g_held[side];
+            if (!h.on) continue;
+            gadgetmesh::Placed& p = out[count++];
+            p.shape = ShapeOf(h.item.kind);
+            const float s = SizeOf(h.item.kind);
+            for (int k = 0; k < 3; ++k) {
+                p.origin[k] = h.at[k];
+                p.x[k] = f.world[k] * s;      // his forward
+                p.y[k] = f.world[4 + k] * s;  // his left
+                p.z[k] = f.world[8 + k] * s;  // up
+            }
+            RarityTint(h.item.rarity, p.tint);
+        }
+        std::vector<std::pair<float, size_t>> order;
+        for (size_t i = 0; i < g_ground.size(); ++i) {
+            order.push_back({Distance(jin, g_ground[i].at), i});
+        }
+        std::sort(order.begin(), order.end());
+        for (const auto& [d, i] : order) {
+            if (count >= most) break;
+            float x[3], y[3], z[3], o[3];
+            GroundFrame(g_ground[i], x, y, z, o);
+            gadgetmesh::Placed& p = out[count++];
+            p.shape = ShapeOf(g_ground[i].item.kind);
+            const float s = SizeOf(g_ground[i].item.kind);
+            for (int k = 0; k < 3; ++k) {
+                p.origin[k] = o[k];
+                p.x[k] = x[k] * s;
+                p.y[k] = y[k] * s;
+                p.z[k] = z[k] * s;
+            }
+            RarityTint(g_ground[i].item.rarity, p.tint);
+        }
+    }
+    // A pouch equipped: Jin's count to its capacity, through the game's own adjust (outside the
+    // lock: the count setter's hook asks ClampCount).
+    for (const CountSet& s : sets) {
+        const int before = g_counts.get ? g_counts.get(s.kind) : -1;
+        const bool ok = g_counts.set && f.jin && g_counts.set(f.jin, s.kind, s.value);
+        const int after = g_counts.get ? g_counts.get(s.kind) : -1;
+        Log("gear: %s: Jin's %s %d -> %d (the pouch holds %d)%s", s.what.c_str(),
+            s.kind == kCraftKunai ? "kunai" : "smoke bombs", before, after, s.value, ok ? "" : ": NOT set");
+    }
+    return count;
 }
 
 int LooseNear(const float jin[3], Loose* out, int most) {
-    (void)jin;
-    (void)out;
-    (void)most;
-    return 0;
+    if (!g_on.load(std::memory_order_relaxed) || most <= 0) return 0;
+    std::lock_guard lock(g_mutex);
+    std::vector<std::pair<float, size_t>> order;
+    for (size_t i = 0; i < g_ground.size(); ++i) {
+        order.push_back({Distance(jin, g_ground[i].at), i});
+    }
+    std::sort(order.begin(), order.end());
+    int n = 0;
+    for (const auto& [d, i] : order) {
+        if (n >= most || d > 3000.0f) break;
+        const Ground& g = g_ground[i];
+        Loose& l = out[n++];
+        l = Loose{};
+        l.id = g.item.id;
+        float x[3], y[3], z[3], o[3];
+        GroundFrame(g, x, y, z, o);
+        const float half = 0.5f * LengthOf(g.item.kind);
+        for (int k = 0; k < 3; ++k) {
+            l.from[k] = o[k] - z[k] * half;
+            l.to[k] = o[k] + z[k] * half;
+            l.place[k] = x[k];
+            l.place[4 + k] = y[k];
+            l.place[8 + k] = z[k];
+            l.place[12 + k] = o[k];
+        }
+        l.place[15] = 1.0f;
+        l.low = -half;
+        l.high = half;
+        l.name = PullName(g.item.kind);
+        l.lit = LitName(g.item.kind);
+    }
+    return n;
 }
 
 void TakeByPull(int side, uint32_t id) {
-    (void)side;
-    (void)id;
+    if (side < 0 || side > 1) return;
+    std::lock_guard lock(g_mutex);
+    Held& h = g_held[side];
+    if (h.on) return;
+    for (size_t i = 0; i < g_ground.size(); ++i) {
+        if (g_ground[i].item.id != id) continue;
+        float x[3], y[3], z[3], o[3];
+        GroundFrame(g_ground[i], x, y, z, o);
+        h.on = true;
+        h.item = g_ground[i].item;
+        h.flying = true;
+        h.start = GetTickCount64();
+        std::memcpy(h.from, o, sizeof(h.from));
+        std::memcpy(h.at, o, sizeof(h.at));
+        g_ground.erase(g_ground.begin() + static_cast<std::ptrdiff_t>(i));
+        Pulse(side, 0.4f);
+        Log("gear: FORCE PULL: %s flies to the %s hand", Describe(h.item).c_str(), side ? "right" : "left");
+        return;
+    }
 }
 
 float FloorScale(hitskill::Kind kind) {
-    (void)kind;
-    return 1.0f;
+    if (!g_on.load(std::memory_order_relaxed)) return 1.0f;
+    Item katana;
+    float unit = 0.0f;
+    {
+        std::lock_guard lock(g_mutex);
+        katana = g_inv.In(Slot::Katana);
+        if (!katana.Valid()) return 1.0f;
+        unit = g_rng.Unit();
+    }
+    bool doubled = false;
+    const float scale = FloorScale(katana, kind, unit, &doubled);
+    if (scale != 1.0f) {
+        Log("gear: the katana's %s: the hits-to-kill floor x%.2f on a %s%s", StatName(katana.stat), scale,
+            hitskill::Name(kind), doubled ? " (double damage)" : "");
+    }
+    return scale;
 }
 
 int ClampCount(int kind, int was, int wanted) {
-    (void)kind;
-    (void)was;
-    return wanted;
+    if (!g_on.load(std::memory_order_relaxed)) return wanted;
+    const int i = kind == kCraftKunai ? 0 : kind == kCraftSmoke ? 1 : -1;
+    if (i < 0) return wanted;
+    const int kept = ClampCount(was, wanted, g_gameMost[i].load(std::memory_order_relaxed),
+                                g_capacity[i].load(std::memory_order_relaxed));
+    if (kept != wanted) {
+        static std::atomic<uint64_t> said{0};
+        const uint64_t now = GetTickCount64();
+        uint64_t last = said.load(std::memory_order_relaxed);
+        if (now - last >= 1000 && said.compare_exchange_strong(last, now)) {
+            Log("gear: the game sets Jin's %s %d -> %d: the pouch makes it %d (it holds %d)",
+                i == 0 ? "kunai" : "smoke bombs", was, wanted, kept, g_capacity[i].load(std::memory_order_relaxed));
+        }
+    }
+    return kept;
 }
 
 }  // namespace tsv::gear

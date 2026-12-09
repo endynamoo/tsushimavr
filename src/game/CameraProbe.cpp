@@ -8602,7 +8602,20 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             // The loose enemy weapons: dynamic entries after the four (WeaponObjects.h, bout
             // 239), measured as the four are (the wrist to the handle, the aim at the whole).
             const LentThings lent = GatherLent(root + 12);
-            const weapon::ObjectTable table = weapon::WithDynamic(objects, lent.defs, lent.count);
+            // And gear.txt's pickups (GearGame.h): after the enemy weapons, two places kept for
+            // them when both are about.
+            gear::Loose gearLoose[weapon::kMostDynamic];
+            const int gearFound = gear::LooseNear(root + 12, gearLoose, weapon::kMostDynamic);
+            const int lentKept = std::min(lent.count, weapon::kMostDynamic - std::min(gearFound, 2));
+            const int gearKept = std::min(gearFound, weapon::kMostDynamic - lentKept);
+            weapon::ObjectDef dynamicDefs[weapon::kMostDynamic];
+            for (int i = 0; i < lentKept; ++i) {
+                dynamicDefs[i] = lent.defs[i];
+            }
+            for (int i = 0; i < gearKept; ++i) {
+                dynamicDefs[lentKept + i] = weapon::LentBladeObject(gearLoose[i].name, gearLoose[i].lit);
+            }
+            const weapon::ObjectTable table = weapon::WithDynamic(objects, dynamicDefs, lentKept + gearKept);
             const int count = table.count;
             weapon::ObjectSeen seenNow[weapon::kMostItems];
             for (int i = 0; i < tanto::kLooseKinds; ++i) {
@@ -8627,7 +8640,18 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                     measured[i].aim = pullThings[s][i].aim;
                     measured[i].reachAim = reachAimOf[s][i];
                 }
-                for (int i = 0; i < lent.count && tanto::kLooseKinds + i < count; ++i) {
+                for (int i = 0; i < gearKept && tanto::kLooseKinds + lentKept + i < count; ++i) {
+                    const gear::Loose& g = gearLoose[i];
+                    weapon::PullSeen& m = measured[tanto::kLooseKinds + lentKept + i];
+                    weapon::MeasureLoose(wristWorld[s], fingersKnown[s] ? wayWorld[s] : nullptr, g.from,
+                                         g.to, g.from, g.to, &m.distance, &m.aim);
+                    if (reachKnown[s]) {
+                        float unused = 0.0f;
+                        weapon::MeasureLoose(wristWorld[s], reachWorld[s], g.from, g.to, g.from, g.to,
+                                             &unused, &m.reachAim);
+                    }
+                }
+                for (int i = 0; i < lentKept && tanto::kLooseKinds + i < count; ++i) {
                     const enemyweapons::Loose& l = lent.loose[i];
                     weapon::PullSeen& m = measured[tanto::kLooseKinds + i];
                     weapon::MeasureLoose(wristWorld[s], fingersKnown[s] ? wayWorld[s] : nullptr, l.from,
@@ -8654,19 +8678,22 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             // With `pull` alone an enemy weapon is seen, never taken: the claim stays the mod's
             // own things' (chosen again without the lent ones).
             weapon::PullVerdict ownVerdict[2] = {verdict[0], verdict[1]};
-            if (!lent.take && lent.count > 0) {
+            if (!lent.take && lentKept + gearKept > 0) {
                 weapon::ChooseBoth(items, tanto::kLooseKinds, gates, ownVerdict);
             }
             static uint64_t readySaid[2] = {};
             static int lastTarget[2] = {-1, -1};
             const uint64_t nowMs = GetTickCount64();
-            bool anyLoose = lent.count > 0;
+            bool anyLoose = lentKept + gearKept > 0;
             for (const bool b : there) {
                 anyLoose = anyLoose || b;
             }
             for (int s = 0; s < 2; ++s) {
-                const int lentWon = weapon::DynamicIndex(table, verdict[s].target);
-                const int own = lent.take ? verdict[s].target : ownVerdict[s].target;
+                const int dynamicWon = weapon::DynamicIndex(table, verdict[s].target);
+                const int lentWon = dynamicWon < lentKept ? dynamicWon : -1;
+                const int gearWon = dynamicWon >= lentKept ? dynamicWon - lentKept : -1;
+                // A gear pickup is never one of the mod's own things' claims.
+                const int own = lent.take && gearWon < 0 ? verdict[s].target : ownVerdict[s].target;
                 const tanto::Loose claim = own >= 0 && own < tanto::kLooseKinds
                                                ? static_cast<tanto::Loose>(own)
                                                : tanto::Loose::None;
@@ -8700,11 +8727,15 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 if (lent.take && lentWon >= 0 && pressedBy[s]) {
                     TakeLent(s, lent.loose[lentWon], items[s][verdict[s].target].distance, root);
                 }
+                // A gear pickup's claim is gear.txt's: the press pulls it to that hand.
+                if (gearWon >= 0 && gearWon < gearKept && pressedBy[s]) {
+                    gear::TakeByPull(s, gearLoose[gearWon].id);
+                }
             }
             {
                 std::lock_guard bladeLock(g_bladeMutex);
                 g_lentLitCount = 0;
-                for (int i = 0; i < lent.count; ++i) {
+                for (int i = 0; i < lentKept; ++i) {
                     LentLit& lit = g_lentLit[g_lentLitCount];
                     if (!foreignweapon::Unscaled(lent.loose[i].frame, lit.place)) {
                         continue;
@@ -8713,7 +8744,17 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                     lit.lit = lent.defs[i].lit;
                     lit.low = lent.loose[i].low;
                     lit.high = lent.loose[i].high;
+                    lit.gear = false;
                     ++g_lentLitCount;
+                }
+                for (int i = 0; i < gearKept && g_lentLitCount < weapon::kMostDynamic; ++i) {
+                    LentLit& lit = g_lentLit[g_lentLitCount++];
+                    lit.weapon = 0x6EA0000000000000ull | gearLoose[i].id;  // its identity only
+                    lit.lit = gearLoose[i].lit;
+                    std::memcpy(lit.place, gearLoose[i].place, sizeof(lit.place));
+                    lit.low = gearLoose[i].low;
+                    lit.high = gearLoose[i].high;
+                    lit.gear = true;
                 }
             }
         } else {
@@ -16738,9 +16779,11 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
             }
             fallen[item] = true;
             std::memcpy(place[item], g_lentLit[i].place, sizeof(place[item]));
-            // Lit round its handle and guard, as the katana's (its origin is the enemy's fist).
-            zRange[item][0] = std::fmax(g_lentLit[i].low, foreignweapon::kPommelMost);
-            zRange[item][1] = foreignweapon::kGuardAbove + 4.0f;
+            // Lit round its handle and guard, as the katana's (its origin is the enemy's fist); a
+            // gear pickup along all of it.
+            zRange[item][0] = g_lentLit[i].gear ? g_lentLit[i].low
+                                                : std::fmax(g_lentLit[i].low, foreignweapon::kPommelMost);
+            zRange[item][1] = g_lentLit[i].gear ? g_lentLit[i].high : foreignweapon::kGuardAbove + 4.0f;
             lits[item] = g_lentLit[i].lit;
         }
     }
