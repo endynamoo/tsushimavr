@@ -697,4 +697,73 @@ inline void DrawGraph(Canvas* c, const std::vector<TimeRing::Sample>& game,
             kGraphX + kGraphW);
 }
 
+
+// --- An alert ---------------------------------------------------------------------------------
+//
+// A message the player must read (native stereo failed, game/SyncStereo.h): the same layer,
+// straight ahead and larger, solid, a red title and the text wrapped under it. Shown whether
+// debug_panel.txt is on or not (xr/DebugPanelLayer.h ShowAlert).
+
+inline Settings AlertSettings() {
+    Settings s;
+    s.there = s.on = true;
+    s.yawDeg = 0.0f;
+    s.pitchDeg = -5.0f;
+    s.alpha = 0.92f;
+    s.scale = 2.0f;      // 50 x 36 cm
+    s.distance = 1.1f;
+    s.follow = 0.5f;
+    return s;
+}
+
+// `text` in lines of at most `columns` characters, broken at spaces (a longer word is cut).
+inline std::vector<std::string> Wrap(const std::string& text, int columns) {
+    std::vector<std::string> lines;
+    if (columns < 1) return lines;
+    const size_t most = static_cast<size_t>(columns);
+    std::string line;
+    size_t at = 0;
+    while (at < text.size()) {
+        const size_t end = text.find(' ', at);
+        std::string word = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        at = end == std::string::npos ? text.size() : end + 1;
+        if (word.empty()) continue;
+        while (word.size() > most) {  // a word longer than a line
+            if (!line.empty()) lines.push_back(line), line.clear();
+            lines.push_back(word.substr(0, most));
+            word.erase(0, most);
+        }
+        if (line.empty()) {
+            line = word;
+        } else if (line.size() + 1 + word.size() <= most) {
+            line += ' ' + word;
+        } else {
+            lines.push_back(line);
+            line = word;
+        }
+    }
+    if (!line.empty()) lines.push_back(line);
+    return lines;
+}
+
+inline constexpr int kAlertColumns = (kWidth - 2 * kMargin) / (kCellW * kTextScale);  // 41
+inline constexpr int kAlertLines = (kHeight - 2 * kMargin) / kLineH - 2;              // under the title
+
+inline void DrawAlert(Canvas* c, const std::string& title, const std::string& body) {
+    const uint32_t bg = c->Pack({30, 8, 8, 255}, AlertSettings().alpha);
+    c->Fill(0, 0, c->width, c->height, bg);
+    const uint32_t edge = c->Pack(kRed);
+    c->Fill(0, 0, c->width, 3, edge);
+    c->Fill(0, c->height - 3, c->width, c->height, edge);
+    c->Fill(0, 0, 3, c->height, edge);
+    c->Fill(c->width - 3, 0, c->width, c->height, edge);
+    c->Text(kMargin + 4, kMargin + 4, title, c->Pack(kRed), kTextScale, c->width - kMargin);
+    const std::vector<std::string> lines = Wrap(body, kAlertColumns - 1);
+    const int count = std::min(static_cast<int>(lines.size()), kAlertLines);
+    for (int i = 0; i < count; ++i) {
+        c->Text(kMargin + 4, kMargin + 4 + (i + 2) * kLineH, lines[static_cast<size_t>(i)], c->Pack(kWhite),
+                kTextScale, c->width - kMargin);
+    }
+}
+
 }  // namespace tsv::debugpanel

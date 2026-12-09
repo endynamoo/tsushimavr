@@ -21,6 +21,10 @@
 //           gate, the same camera twice; see docs/NATIVE-STEREO.md)
 //   off     nothing (the same as no word)
 // Its hooks are only installed when the word is there at game start.
+// `on fallback` (or `fallback` on a line of its own): when `on` cannot run, the eyes alternate
+// (AER) for the rest of the run, with a message in the headset. Without it (the owner's
+// default, 2026-12-09) the game says why and closes (FailStep, below): "people would think
+// they have it on and they don't".
 
 #include <cmath>
 #include <cstddef>
@@ -31,6 +35,7 @@
 #include <string>
 
 #include "core/SigScan.h"
+#include "game/NativeStereoFailure.h"
 
 namespace tsv::syncstereo {
 
@@ -52,6 +57,7 @@ struct Settings {
                               // texture is (see docs/NATIVE-STEREO.md B5)
     int waitMs = 3;           // on: how long the second render waits for the job scheduler to
                               // finish before it skips a tick (wait_ms=0..8)
+    bool fallback = false;    // `on fallback`: a failure falls back to AER instead of closing
 };
 
 inline const char* ModeName(Mode m) {
@@ -102,9 +108,29 @@ inline Settings ParseSwitch(bool there, const std::string& text) {
             const char* v = value.c_str();
             char* stop = nullptr;
             Mode m{};
+            // `fallback` after the mode word (`on fallback`, `sync on fallback`) or alone; `quit`
+            // the same way turns it off again (the default).
+            const auto tail = [&s](const std::string& w) {
+                if (w == "fallback") s.fallback = true;
+                else if (w == "quit") s.fallback = false;
+                else return false;
+                return true;
+            };
+            std::string head = value, rest;
+            const size_t gap = value.find_first_of(" \t");
+            if (gap != std::string::npos) {
+                head = value.substr(0, gap);
+                const size_t from = value.find_first_not_of(" \t", gap);
+                rest = from == std::string::npos ? std::string() : value.substr(from);
+            }
             if (value.empty() && modeOf(key, &m)) {
                 s.mode = m;
+            } else if (value.empty() && tail(key)) {
+            } else if (modeOf(key, &m) && tail(value)) {
+                s.mode = m;
             } else if (key == "sync" && modeOf(value, &m)) {
+                s.mode = m;
+            } else if (key == "sync" && modeOf(head, &m) && tail(rest)) {
                 s.mode = m;
             } else if (key == "probe_frames") {
                 const long n = std::strtol(v, &stop, 10);
@@ -126,6 +152,128 @@ inline Settings ParseSwitch(bool there, const std::string& text) {
         if (end == text.size()) break;
     }
     return s;
+}
+
+// --- No silent fall-back (the owner, 2026-12-09) -----------------------------------------------
+// "Native stereo is falling back to AER. When native stereo is on and it doesn't work, we
+// should kick out - quit the game and show an error message - because people would think they
+// have it on and they don't." Bout 249: a start found native_stereo_try.txt left by a start
+// three starts back (its second render ran once, then only menus, and nothing ever cleared it;
+// two flat starts came between), took it for a crash, and ran the whole session in AER with
+// only a warning in the log every 10 s.
+//
+// So, with native_stereo.txt `on`:
+// - a failure (the calls not found, a fault, the health after its pauses, the crash guard
+//   twice, the pairs stopped) is told: a message in the headset and a Windows message box,
+//   the reason in native_stereo_failed.txt for the launcher, then the game closes (WM_CLOSE).
+//   `on fallback` keeps the old way (AER for the run), with the headset's message.
+// - the crash guard (native_stereo_try.txt) names its start (tsushimavr_progress.txt's
+//   started=) and how many starts in a row it stopped (tries=). Found at the next start it
+//   counts only when that start was the last one and did not close normally; then it tries
+//   again once, with a message, and fails at the second (DecideGuard).
+// - the guard goes once the second render ran kGuardClearRuns times (about 20 s of pairs),
+//   not after a minute that had to end with a pair in it.
+
+enum class FailStep : uint8_t { Quit, FallBack };
+
+inline FailStep StepOnFail(bool fallbackWord) {
+    return fallbackWord ? FailStep::FallBack : FailStep::Quit;
+}
+
+inline constexpr int kGuardMostTries = 2;          // starts in a row that stopped: fail
+inline constexpr uint64_t kGuardClearRuns = 1200;  // second renders that clear the guard
+
+struct Guard {
+    bool there = false;
+    int tries = 0;         // starts in a row whose second render stopped in the guard (1 the first)
+    std::string started;   // the start that wrote it (tsushimavr_progress.txt started=)
+};
+
+inline std::string GuardText(int tries, const std::string& started) {
+    return "# native_stereo.txt `on`: the second render is in its first stretch; the next start reads\n"
+           "# this (game/SyncStereo.h DecideGuard)\n"
+           "tries=" + std::to_string(tries) + "\nstarted=" + started + "\n";
+}
+
+inline Guard ParseGuard(bool there, const std::string& text) {
+    Guard g;
+    g.there = there;
+    if (!there) return g;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t end = text.find_first_of("\r\n", at);
+        if (end == std::string::npos) end = text.size();
+        const std::string line = text.substr(at, end - at);
+        at = end + 1;
+        if (line.rfind("tries=", 0) == 0) {
+            g.tries = std::atoi(line.c_str() + 6);
+        } else if (line.rfind("started=", 0) == 0) {
+            g.started = line.substr(8);
+        }
+    }
+    return g;
+}
+
+enum class GuardCall : uint8_t {
+    Run,     // no guard: `on` as asked
+    Stale,   // a guard from an older start than the last (flat starts came between, or an old
+             // build's guard without its start): not counted, `on` as asked
+    Closed,  // the last start closed normally (the player, the launcher, a WM_CLOSE): not counted
+    Retry,   // the last start stopped in the guard (a crash, a hang, a forced close): once more
+    Fail,    // kGuardMostTries starts in a row stopped in it: tell the player
+};
+
+inline const char* GuardCallName(GuardCall c) {
+    switch (c) {
+        case GuardCall::Run: return "no guard";
+        case GuardCall::Stale: return "an older start's guard (not the last start's): not counted";
+        case GuardCall::Closed: return "the last start closed normally: not counted";
+        case GuardCall::Retry: return "the last start stopped in it: trying once more";
+        case GuardCall::Fail: return "the second render stopped in its first stretch at the last starts";
+    }
+    return "?";
+}
+
+struct GuardInput {
+    Guard guard;
+    bool lastFound = false;      // tsushimavr_progress.txt had the last start
+    std::string lastStarted;     // its started=
+    bool lastExited = false;     // it closed normally
+    bool lastCrashed = false;    // the crash handler ran in it
+};
+
+inline GuardCall DecideGuard(const GuardInput& in) {
+    if (!in.guard.there) return GuardCall::Run;
+    if (in.guard.started.empty() || !in.lastFound || in.guard.started != in.lastStarted) {
+        return GuardCall::Stale;
+    }
+    if (in.lastExited && !in.lastCrashed) return GuardCall::Closed;
+    return in.guard.tries >= kGuardMostTries ? GuardCall::Fail : GuardCall::Retry;
+}
+
+// The tries this start's guard writes: one more after a retry, else 1.
+inline int NextTries(GuardCall c, int tries) {
+    return c == GuardCall::Retry ? tries + 1 : 1;
+}
+
+// The headset's message, then the close: once it was in the headset kAlertMs, or after
+// kAlertMs + kAlertGraceMs when the headset never shows it (no session yet, a menu's cover).
+inline constexpr uint64_t kAlertMs = 8000;
+inline constexpr uint64_t kAlertGraceMs = 12000;
+inline constexpr uint64_t kCloseWaitMs = 20000;  // after WM_CLOSE, the process ends anyway
+
+inline bool QuitDue(uint64_t shownMs, uint64_t waitedMs) {
+    return shownMs >= kAlertMs || waitedMs >= kAlertMs + kAlertGraceMs;
+}
+
+// The words the player reads (the headset, the message box, the launcher).
+inline std::string FailMessage(const std::string& why, bool fallback) {
+    return fallback ? "Native stereo failed: " + why +
+                          ". The eyes alternate (AER) for the rest of this run (native_stereo.txt "
+                          "says `on fallback`). Start again to retry."
+                    : "Native stereo failed: " + why +
+                          ". The game will close. Start again to retry, or set Native stereo off "
+                          "in the launcher.";
 }
 
 // True when the file only asks for this (a mode word and no depth_state= line): the depth
@@ -1125,6 +1273,38 @@ struct NoPairWatch {
         ticks = 0;
         for (uint64_t& c : counts) c = 0;
     }
+};
+
+// Mid-run: 3D ticks under `on` that should have had a pair and had none (skipped, off), for
+// kStallMs of them in a row: the pairs stopped. Ticks the camera hook did not pose (menus, the
+// pause screen, cutscenes, loading) and the health's own pauses (Backoff, which ends in a
+// failure of its own) neither count nor break the run; a pair starts it over. One tick adds at
+// most kStallStepMs (a hitch or a load between ticks is not a stall).
+inline constexpr uint64_t kStallMs = 30000;
+inline constexpr uint64_t kStallStepMs = 250;
+
+struct PairStall {
+    uint64_t last = 0;  // the last tick's time (ms), 0 before the first
+    uint64_t ms = 0;    // time without a pair, counted
+    // One 3D tick under `on` at `now`, and why it had no pair. True when the pairs have
+    // stopped for kStallMs.
+    bool Add(NoPair why, uint64_t now) {
+        const uint64_t step = last != 0 && now > last ? now - last : 0;
+        last = now;
+        switch (why) {
+            case NoPair::None:
+                ms = 0;
+                return false;
+            case NoPair::NotPosed:
+            case NoPair::NotLeft:
+            case NoPair::Paused:
+                return false;
+            default:
+                ms += step < kStallStepMs ? step : kStallStepMs;
+                return ms >= kStallMs;
+        }
+    }
+    void Reset() { last = 0, ms = 0; }
 };
 
 // Events per second over a span in milliseconds (0 for an empty span).

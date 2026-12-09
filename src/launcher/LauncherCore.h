@@ -22,6 +22,7 @@
 
 #include "core/ShippedDefaults.h"
 #include "game/ModSave.h"
+#include "game/NativeStereoFailure.h"
 #include "render/HeadsetResolution.h"
 #include "render/Upscale.h"
 
@@ -230,6 +231,44 @@ inline const std::vector<Choice>& AutoMountChoices() {
         {L"Off", "off\n"},
     };
     return all;
+}
+
+// native_stereo.txt (game/SyncStereo.h, docs/NATIVE-STEREO.md): both eyes rendered in each
+// tick. Off with no file. When it cannot run, the game says why and closes (the owner,
+// 2026-12-09: no silent fall-back), or with `on fallback` the eyes alternate for that run.
+inline const std::vector<Choice>& NativeStereoChoices() {
+    static const std::vector<Choice> all = {
+        {L"Off", nullptr},
+        {L"On (if it fails, the game says why and closes)", "on\n"},
+        {L"On, alternating eyes if it fails", "on fallback\n"},
+    };
+    return all;
+}
+
+// What the launcher says about native_stereo_failed.txt (game/NativeStereoFailure.h): the box
+// it shows once (`show`: there and not seen yet), and its line on the System page.
+inline std::wstring WideAscii(const std::string& text) {
+    std::wstring out;
+    for (const char c : text) out += static_cast<wchar_t>(static_cast<unsigned char>(c));
+    return out;
+}
+
+inline bool ShowStereoFailure(const syncstereo::Failure& f) {
+    return f.there && !f.seen && !f.reason.empty();
+}
+
+inline std::wstring StereoFailureBox(const syncstereo::Failure& f) {
+    return L"Native stereo failed at the last start" + (f.when.empty() ? L"" : L" (" + WideAscii(f.when) + L")") +
+           L":\n\n" + WideAscii(f.reason) + L"\n\n" +
+           (f.fallback ? L"The game went on with the eyes alternating (Native stereo: On, alternating eyes if it fails)."
+                       : L"The game was closed, so that you would not play without it.") +
+           L"\n\nTurn Native stereo off now?\n(Yes: off. No: keep it on; the next start tries again.)";
+}
+
+inline std::wstring StereoFailureLine(const syncstereo::Failure& f) {
+    if (!f.there || f.reason.empty()) return L"No failure on record";
+    return (f.when.empty() ? std::wstring() : WideAscii(f.when) + L": ") + WideAscii(f.reason) +
+           (f.fallback ? L" (went on in alternating eyes)" : L" (the game closed)");
 }
 
 // arm_sprint.txt (game/ArmSprint.h, docs/ARM-SWING-SPRINT.md): running arms move Jin, up to
@@ -542,8 +581,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"riding_hide.txt", L"training_mode.txt",
         L"eye_anchor.txt", L"eye_sphere_hide.txt",  // the eye anchor: its numbers, and the head hidden by its sphere (docs/EYE-ANCHOR.md)
         L"unsupported_build.txt", L"view_patch.txt",
-        L"native_stereo.txt",  // both eyes from the middle view and its depth, or (probe, on) both rendered in one tick (docs/NATIVE-STEREO.md)
-        L"native_stereo_try.txt",  // written by the mod: native_stereo.txt `on`'s crash guard in its first minute (docs/NATIVE-STEREO.md B5)
+        // native_stereo.txt is a setting (Picture, NativeStereoChoices) since 2026-12-09.
+        L"native_stereo_try.txt",  // written by the mod: native_stereo.txt `on`'s crash guard in its first stretch (docs/NATIVE-STEREO.md B5)
+        L"native_stereo_failed.txt",  // written by the mod: why native stereo failed (it closed the game); the launcher shows it once
         L"game_depth.txt",     // the gadget meshes behind the game's surfaces (docs/GADGET-RENDER-PLAN.md)
         L"cutscene_dof.txt",  // the game's depth of field in Jin's eyes in cutscenes (SteadyRender.h)
         L"view_near.txt",  // the near plane of the mod's views, on at 15 cm without it (ViewNear.h)
@@ -737,6 +777,8 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Movement, L"no_combat_fx.txt", Kind::Off, L"A fight's start: a quick dark-red pulse at the view's edges (0.3 s, the middle clear)", 0, {}, {}, {}, Rule::None, false, false},
         // Picture
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},
+        // Native stereo (docs/NATIVE-STEREO.md): no silent fall-back (the owner, 2026-12-09).
+        {Tab::Picture, L"native_stereo.txt", Kind::Choice, L"Native stereo: both eyes rendered in each frame (testing)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &NativeStereoChoices()},
         // The floating UI (docs/FLOATING-UI.md) is on by default, as every gameplay feature; it
         // shows the HUD in play too, so hud.txt now only matters with it off (and holds numbers).
         {Tab::Picture, L"no_floating_ui.txt", Kind::Off, L"Menus, map and cutscenes on a big floating screen; the HUD floats in front of you", 0, {}, {}, {}, Rule::None, false, false},
@@ -1205,11 +1247,13 @@ inline bool NativeStereoOn(const std::string& text) {
             c = c == '=' ? ' ' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         }
         std::istringstream words(line);
-        std::string first, second, extra;
-        words >> first >> second >> extra;
+        std::string first, second, extra, fourth;
+        words >> first >> second >> extra >> fourth;
+        // `fallback` or `quit` may follow the mode word (`on fallback`, `sync on fallback`).
+        const auto tail = [](const std::string& w) { return w == "fallback" || w == "quit"; };
         std::string mode;
-        if (second.empty()) mode = first;
-        else if (first == "sync" && extra.empty()) mode = second;
+        if (second.empty() || (tail(second) && extra.empty())) mode = first;
+        else if (first == "sync" && (extra.empty() || (tail(extra) && fourth.empty()))) mode = second;
         if (mode == "on") on = true;
         else if (mode == "off" || mode == "probe") on = false;
     }
@@ -1898,6 +1942,7 @@ enum class SkipWhy {
     Shift,         // Shift held while the launcher opened
     NoGame,
     Running,       // the game runs already
+    StereoFailed,  // native stereo failed at the last start (native_stereo_failed.txt, not seen)
     NoGoodStart,   // no start on record yet that reached the headset (or the screen, flat)
     LastFailed,    // the last start failed (the launcher offers safe mode)
     SafeMode,      // the last start was in safe mode: not the player's settings
@@ -1915,6 +1960,7 @@ struct SkipInput {
     int lastStage = 0;           // progress::Stage of that start
     bool lastFailed = false;     // progress::OfferSafeMode for it
     bool lastSafeMode = false;
+    bool stereoFailed = false;   // ShowStereoFailure(native_stereo_failed.txt)
     bool checking = false;       // the game's version or the update check not done yet
     std::wstring offeredTag;     // a release offered (Install / Update), or empty
     std::wstring seenTag;        // the last one the launcher showed (update_seen=)
@@ -1930,6 +1976,7 @@ inline SkipWhy DecideSkip(const SkipInput& in) {
     if (in.shift) return SkipWhy::Shift;
     if (!in.gameFound) return SkipWhy::NoGame;
     if (in.gameRunning) return SkipWhy::Running;
+    if (in.stereoFailed) return SkipWhy::StereoFailed;
     if (in.lastFound && in.lastFailed) return SkipWhy::LastFailed;
     if (in.lastFound && in.lastSafeMode) return SkipWhy::SafeMode;
     // A good start: it reached the headset (VR), or the game ran flat.
@@ -1948,6 +1995,7 @@ inline std::wstring SkipText(SkipWhy why) {
         case SkipWhy::Shift: return L"Not skipped: Shift held";
         case SkipWhy::NoGame: return L"Not skipped: no game";
         case SkipWhy::Running: return L"Not skipped: game running";
+        case SkipWhy::StereoFailed: return L"Not skipped: native stereo failed";
         case SkipWhy::NoGoodStart: return L"Not skipped: no good start yet";
         case SkipWhy::LastFailed: return L"Not skipped: last start failed";
         case SkipWhy::SafeMode: return L"Not skipped: last start safe";

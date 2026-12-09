@@ -35,6 +35,9 @@ void Reassert();
 // The last start's progress, as it was when this one began.
 const progress::Progress& Previous();
 
+// This start's started= (local time, as text), as the progress file has it.
+std::string Started();
+
 // Moves this start's progress on (never back).
 void Mark(progress::Stage stage);
 // The game closed normally (DLL_PROCESS_DETACH without a crash).

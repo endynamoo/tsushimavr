@@ -87,8 +87,9 @@ $names = @(
     'no_highlight_pipeline.txt', 'no_sparks_pipeline.txt', 'no_panel_pipeline.txt',
     'no_gadget_meshes_pipeline.txt', 'no_hud_pipeline.txt', 'no_calibration_panel_pipeline.txt', 'no_vignette_pipeline.txt', 'no_skip_ring_pipeline.txt', 'no_title_grade_pipeline.txt',
     'no_controller_overlay_pipeline.txt', 'no_vr_menu_pipeline.txt', 'no_stereo_reproject_pipeline.txt', 'no_sharpen_pipeline.txt', 'no_menu_realm_pipeline.txt',
-    # native_stereo.txt `on`'s crash guard (its first minute; game/SyncStereoGame.cpp)
-    'native_stereo_try.txt',
+    # native_stereo.txt `on`'s crash guard (its first stretch; game/SyncStereoGame.cpp), and why
+    # it failed when it did (game/NativeStereoFailure.h, the launcher shows it once)
+    'native_stereo_try.txt', 'native_stereo_failed.txt',
     # the NVIDIA driver's threads keep their own stacks (platform/DriverStack.h)
     'no_driver_stack_fix.txt',
     # the process ends at ExitProcess (platform/ExitGuard.h)

@@ -65,6 +65,7 @@ namespace controlart = tsv::controlart;
 namespace controlleroverlay = tsv::controlleroverlay;
 namespace clips = tsv::clips;
 namespace controls = tsv::controls;
+namespace syncstereo = tsv::syncstereo;
 namespace modswitch = tsv::modswitch;
 namespace modsave = tsv::modsave;
 namespace progress = tsv::progress;
@@ -91,6 +92,7 @@ constexpr UINT kUpdateChecked = WM_APP + 2;   // lParam: a new installer::CheckR
 constexpr UINT kInstallProgress = WM_APP + 3; // wParam: bytes so far, lParam: the total (0 unknown)
 constexpr UINT kInstallDone = WM_APP + 4;     // lParam: a new InstallOutcome
 constexpr UINT_PTR kSkipTimer = 1;            // Skip launcher's countdown, once a second
+constexpr UINT_PTR kStereoTimer = 3;          // once, after the window shows: OfferStereoOff
 
 enum : int {
     kIdPlay = 100,
@@ -2689,6 +2691,8 @@ std::vector<InfoLine> PcLines() {
 }
 
 // The "Other programs and the last start" card.
+syncstereo::Failure StereoFailure();  // below
+
 std::vector<InfoLine> HistoryLines() {
     std::vector<InfoLine> lines;
     std::wstring clashes;
@@ -2715,6 +2719,10 @@ std::vector<InfoLine> HistoryLines() {
         lines.push_back({last.exited && last.crash.empty() ? Level::Ok : Level::Note, L"Last start", text});
     } else {
         lines.push_back({Level::Ok, L"Last start", L"no record"});
+    }
+    {
+        const syncstereo::Failure failure = StereoFailure();
+        lines.push_back({failure.there ? Level::Note : Level::Ok, L"Native stereo", StereoFailureLine(failure)});
     }
     if (!g_state.game.empty()) {
         const std::wstring dump = g_state.game + progress::kCrashDumpFile;
@@ -3681,6 +3689,38 @@ void GetViGEmBus() {
     }
 }
 
+// native_stereo_failed.txt (game/NativeStereoFailure.h), as it is now.
+syncstereo::Failure StereoFailure() {
+    if (g_state.game.empty()) return {};
+    const std::wstring path = g_state.game + syncstereo::kFailedFile;
+    return syncstereo::ParseFailure(Exists(path), ReadText(path));
+}
+
+// Native stereo failed at the last start and the player was not told here yet: the reason
+// once, and Native stereo off on Yes (native_stereo.txt set aside as native_stereo.txt.off).
+void OfferStereoOff() {
+    syncstereo::Failure f = StereoFailure();
+    if (!ShowStereoFailure(f)) return;
+    g_log->Line("native stereo failed at the last start (" + f.when + "): " + f.reason);
+    f.seen = true;
+    WriteText(g_state.game + syncstereo::kFailedFile, syncstereo::FailureText(f));
+    const int answer = MessageBoxW(g_window, StereoFailureBox(f).c_str(), kProductName, MB_YESNO | MB_ICONWARNING);
+    if (answer != IDYES) {
+        g_log->Line("native stereo: kept on (the next start tries again)");
+        return;
+    }
+    const std::wstring path = g_state.game + L"native_stereo.txt";
+    if (MoveFileExW(path.c_str(), (path + L".off").c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        g_log->Line("native stereo: off (native_stereo.txt set aside as native_stereo.txt.off)");
+    } else {
+        g_log->Line("native stereo: native_stereo.txt could NOT be set aside");
+        MessageBoxW(g_window, L"Could not turn Native stereo off (native_stereo.txt in the game's folder).",
+                    kProductName, MB_OK | MB_ICONERROR);
+    }
+    LoadSettings();
+    ShowHeadset();
+}
+
 // What Skip launcher decides from (LauncherCore.h DecideSkip).
 SkipInput SkipNow() {
     SkipInput in;
@@ -3693,6 +3733,7 @@ SkipInput SkipNow() {
     in.lastStage = static_cast<int>(last.stage);
     in.lastFailed = progress::OfferSafeMode(last, false);
     in.lastSafeMode = last.safeMode;
+    in.stereoFailed = ShowStereoFailure(StereoFailure());
     in.checking = g_build == Build::Checking || g_update.state == installer::UpdateState::Checking;
     if (installer::OfferLabel(g_update.state, g_dev)[0] != 0 && g_update.result.hasLatest) {
         in.offeredTag = Wide(g_update.result.latest.tag);
@@ -3894,6 +3935,9 @@ void BuildWindow(HWND window) {
         g_controlsByItself = true;
     }
     ShowPage(open);
+    // Native stereo's failure, once the window is up (Skip launcher does not count down while
+    // it is unseen: DecideSkip).
+    if (ShowStereoFailure(StereoFailure())) SetTimer(window, kStereoTimer, 400, nullptr);
 }
 LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     switch (message) {
@@ -4119,6 +4163,10 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             return 0;
         case WM_TIMER:
             if (w == kSkipTimer) SkipTick();
+            if (w == kStereoTimer) {
+                KillTimer(window, kStereoTimer);
+                OfferStereoOff();
+            }
             return 0;
         case kHashed:
             g_build = static_cast<Build>(w);

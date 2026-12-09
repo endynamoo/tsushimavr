@@ -769,6 +769,116 @@ void TestGame(const std::string& path) {
 
 }  // namespace
 
+// --- No silent fall-back (the owner, 2026-12-09) ------------------------------------------------
+
+void TestNoSilentFallback() {
+    // The word.
+    Check("fallback: off by default", !ParseSwitch(true, "on\n").fallback);
+    Check("fallback: `on fallback`", ParseSwitch(true, "on fallback\n").mode == Mode::On &&
+                                         ParseSwitch(true, "on fallback\n").fallback);
+    Check("fallback: `sync on fallback`", ParseSwitch(true, "sync on fallback\n").mode == Mode::On &&
+                                              ParseSwitch(true, "sync on fallback\n").fallback);
+    Check("fallback: alone on its line", ParseSwitch(true, "on\nFALLBACK\n").fallback &&
+                                             ParseSwitch(true, "on\nfallback\n").mode == Mode::On);
+    Check("fallback: `quit` after it turns it off", !ParseSwitch(true, "on fallback\nquit\n").fallback);
+    Check("fallback: not a mode word", ParseSwitch(true, "fallback\n").mode == Mode::Off);
+    Check("fallback: `on fallbacks` is no word", ParseSwitch(true, "on fallbacks\n").mode == Mode::Off);
+    Check("fallback: still sync only", SyncOnly("on fallback\n"));
+    Check("fail: quit by default", StepOnFail(false) == FailStep::Quit);
+    Check("fail: fall back with the word", StepOnFail(true) == FailStep::FallBack);
+
+    // The guard's file.
+    const Guard g = ParseGuard(true, GuardText(2, "2026-12-09 14:31:35"));
+    Check("guard: its text read back", g.there && g.tries == 2 && g.started == "2026-12-09 14:31:35");
+    const Guard old = ParseGuard(true, "native_stereo.txt `on`: the second render is in its first "
+                                       "minute. If the game stops now, ...\r\n");
+    Check("guard: an old build's text has no start", old.there && old.tries == 0 && old.started.empty());
+
+    // The guard's decision.
+    GuardInput in;
+    Check("guard: none: run", DecideGuard(in) == GuardCall::Run);
+    in.guard = ParseGuard(true, GuardText(1, "2026-12-09 11:08:13"));
+    in.lastFound = true;
+    in.lastStarted = "2026-12-09 14:11:33";  // bout 249: two flat starts came between
+    Check("guard: an older start's (flat starts between): stale", DecideGuard(in) == GuardCall::Stale);
+    in.guard = old;
+    in.lastStarted = "";
+    Check("guard: an old build's guard: stale", DecideGuard(in) == GuardCall::Stale);
+    in.guard = ParseGuard(true, GuardText(1, "2026-12-09 11:08:13"));
+    in.lastFound = false;
+    Check("guard: no record of the last start: stale", DecideGuard(in) == GuardCall::Stale);
+    in.lastFound = true;
+    in.lastStarted = "2026-12-09 11:08:13";
+    in.lastExited = true;
+    Check("guard: the last start closed normally: not counted", DecideGuard(in) == GuardCall::Closed);
+    in.lastExited = false;
+    Check("guard: a forced close or a hang: retry once", DecideGuard(in) == GuardCall::Retry);
+    Check("guard: the retry writes tries=2", NextTries(GuardCall::Retry, 1) == 2);
+    in.lastCrashed = true;
+    Check("guard: a crash: retry once", DecideGuard(in) == GuardCall::Retry);
+    in.lastExited = true;
+    Check("guard: closed after a crash: still counted", DecideGuard(in) == GuardCall::Retry);
+    in.guard.tries = 2;
+    Check("guard: the second start in a row: fail", DecideGuard(in) == GuardCall::Fail);
+    Check("guard: a fresh start writes tries=1", NextTries(GuardCall::Run, 5) == 1 &&
+                                                     NextTries(GuardCall::Stale, 2) == 1 &&
+                                                     NextTries(GuardCall::Closed, 2) == 1);
+
+    // The pairs stopping in play.
+    PairStall st;
+    uint64_t t = 1000;
+    bool stopped = false;
+    for (int i = 0; i < 100; ++i, t += 16) stopped = stopped || st.Add(NoPair::None, t);
+    Check("stall: pairs: none", !stopped && st.ms == 0);
+    for (int i = 0; i < 1000; ++i, t += 16) stopped = stopped || st.Add(NoPair::NotPosed, t);
+    Check("stall: menus and cutscenes do not count", !stopped && st.ms == 0);
+    for (int i = 0; i < 1000; ++i, t += 16) stopped = stopped || st.Add(NoPair::Paused, t);
+    Check("stall: the health's pauses do not count", !stopped && st.ms == 0);
+    int ticks = 0;
+    while (!st.Add(NoPair::Skipped, t) && ticks < 100000) {
+        t += 16;
+        ++ticks;
+    }
+    Check("stall: 30 s of skipped ticks: stopped", ticks >= 1870 && ticks <= 1880);
+    st.Reset();
+    st.Add(NoPair::Off, t);
+    Check("stall: a 10 s gap (a load) adds at most a step", !st.Add(NoPair::Off, t + 10000) &&
+                                                                st.ms == kStallStepMs);
+    for (int i = 0; i < 1000; ++i, t += 16) st.Add(NoPair::Skipped, t);
+    st.Add(NoPair::None, t);
+    Check("stall: a pair starts it over", st.ms == 0);
+    for (int i = 0; i < 1000; ++i, t += 16) st.Add(NoPair::Skipped, t);
+    for (int i = 0; i < 500; ++i, t += 16) st.Add(NoPair::NotPosed, t);
+    const uint64_t before = st.ms;
+    st.Add(NoPair::Skipped, t);
+    Check("stall: a menu between keeps the count", before > 15000 && st.ms > before);
+
+    // The close.
+    Check("close: not before the message was seen", !QuitDue(0, 1000) && !QuitDue(7999, 7999));
+    Check("close: after 8 s in the headset", QuitDue(8000, 8100));
+    Check("close: without a headset, after the grace", !QuitDue(0, 19999) && QuitDue(0, 20000));
+    const std::string quit = FailMessage("its calls were not all found", false);
+    Check("message: quit", quit == "Native stereo failed: its calls were not all found. The game will "
+                                   "close. Start again to retry, or set Native stereo off in the launcher.");
+    Check("message: fall back", FailMessage("x", true).find("alternate") != std::string::npos);
+
+    // The launcher's file.
+    Failure f;
+    f.there = true;
+    f.when = "2026-12-09 14:31:35";
+    f.reason = "the pairs stopped\r\nfor 30 s";
+    f.fallback = false;
+    Failure back = ParseFailure(true, FailureText(f));
+    Check("failure file: read back", back.there && back.when == f.when &&
+                                         back.reason == "the pairs stopped  for 30 s" && !back.fallback &&
+                                         !back.seen);
+    f.fallback = true;
+    f.seen = true;
+    back = ParseFailure(true, FailureText(f));
+    Check("failure file: fallback and seen", back.fallback && back.seen);
+    Check("failure file: none", !ParseFailure(false, "reason=x\n").there);
+}
+
 int main(int argc, char** argv) {
     TestSwitch();
     TestPlaces();
@@ -777,6 +887,7 @@ int main(int argc, char** argv) {
     TestHealth();
     TestPairs();
     TestFileText();
+    TestNoSilentFallback();
     std::string exe = argc > 1 ? argv[1] : "";
     if (exe.empty()) {
         const char* env = std::getenv("TSUSHIMAVR_GAME_EXE");

@@ -242,7 +242,8 @@ Each returns at once while `miss_mark.txt` is off.
   `steady_render.txt`; [STEADY-RENDER.md](STEADY-RENDER.md)), `native_stereo` (both eyes made
   from one middle view and its depth, or with `on` both eyes rendered in one tick; read at
   start; [NATIVE-STEREO.md](NATIVE-STEREO.md); `native_stereo_try` is written by the mod, its
-  crash guard for `on`'s first minute),
+  crash guard for `on`'s first stretch, and `native_stereo_failed` says why `on` failed (the game
+  closed; `on fallback` keeps playing in AER), shown once by the launcher),
   `mushin_wind` (Mushin's gust of the game's wind and the breath; on without it, `off` or its
   words; [MUSHIN.md](MUSHIN.md) "The wind"), `mushin_layers` (what keeps real time in Mushin's
   focus, `<layer> slow|real` lines; the defaults without it; [MUSHIN.md](MUSHIN.md) "Layers").
