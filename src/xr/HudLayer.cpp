@@ -500,10 +500,10 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
             hud::PopupAngles(p, popupDeg, aspect, -1.0f, &py, &pp);
             const float image = hud::ImageDegrees(imageTanH);
             Log("hud: banner u %.2f-%.2f v %.2f-%.2f -> %.1f deg wide (%.0f%% of the eyes' %.0f), "
-                "yaw %.1f pitch %.1f; pop-ups u %.2f-%.2f v %.2f-%.2f -> %.1f deg wide (%.0f%%), "
-                "yaw %.1f pitch %.1f",
+                "%.1f deg right of the anchor, pitch %.1f; pop-ups u %.2f-%.2f v %.2f-%.2f -> "
+                "%.1f deg wide (%.0f%%), yaw %.1f pitch %.1f (regions the UI crosses stay in the eyes)",
                 b.u0, b.u1, b.v0, b.v1, (b.u1 - b.u0) * bannerDeg, 100.0f * bannerDeg / image,
-                image, by, bp, p.u0, p.u1, p.v0, p.v1, (p.u1 - p.u0) * popupDeg,
+                image, -by, bp, p.u0, p.u1, p.v0, p.v1, (p.u1 - p.u0) * popupDeg,
                 100.0f * popupDeg / image, py, pp);
         }
         if (g_bannerOn && count < maxQuads) {

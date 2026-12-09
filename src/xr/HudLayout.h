@@ -438,6 +438,76 @@ inline Quad PlacePopup(const Settings& s, const Anchor& a, const float head[3], 
     return quad;
 }
 
+// --- Whole or not at all (bout 258) ----------------------------------------------------------
+//
+// The owner (bout 258, 2026-12-09): "If you look at the UI through the XR view, the glitch is
+// still there. A little better, but now it's cut two ways." The new-item card ("ARCHERY MASTER'S
+// ATTIRE", 2560 x 1440 at 17:47:47: its diamond u 0.42-0.58 v 0.24-0.53, the arrows' lines
+// u 0.16-0.84 at v 0.385, its rules u 0.295-0.705 at v 0.62 and 0.81, "Press (>) to view" at
+// v 0.91) fills the middle of the image. The pop-ups' region took the diamond's top (cut along
+// v 0.32, shrunk), the banner's the right-hand arrow (cut along u 0.65, 18 degrees to the right),
+// the subtitles' and the bottom corners' its lower rule and "Press (>) to view"; the rest stayed
+// in the eyes. No rectangle holds both the card and the banner or the area's name, so the
+// regions now look at their edges each frame (the shader's vertex shader, shaders/hud.hlsl):
+// where the UI crosses an edge (brighter just inside and just outside it, at the same place),
+// that region is not a quad this frame: its quad shows nothing and the eyes keep it, so each
+// element is whole, in one place. A card (kCardCrossings or more of the pop-ups' edge samples
+// crossed: the diamond is a tenth of the image wide where it crosses, 13 samples; a prompt in
+// the world a few; or both the pop-ups' and the banner's edges crossed, as the card's diamond
+// and arrow do) keeps the banner, the subtitles and the bottom corners in the eyes too, so the
+// card's arrows, rules and "Press (>) to view" stay with it.
+enum WholeBit { kWholeBanner = 1, kWholePopup = 2, kWholeLower = 4 };
+inline constexpr int kWholeAll = 7;
+
+struct Seam {
+    const char* name;
+    bool vertical;  // an edge at u = at (v from..to), or at v = at (u from..to)
+    float at, from, to;
+    int samples;    // 16, 32 or 48 (the shader's Edge16 calls)
+    bool banner;    // the banner's (shader seam.x), else the pop-ups' (seam.y)
+};
+
+inline constexpr int kSeams = 4;
+inline constexpr float kSeamGap = 0.004f;  // just inside and just outside the edge
+inline constexpr float kCardCrossings = 8.0f;
+
+inline const Seam* Seams() {
+    static const Seam seams[kSeams] = {
+        {"BANNER_L", true, 0.65f, 0.36f, 0.72f, 32, true},
+        {"POPUP_B", false, 0.32f, 0.32f, 0.68f, 48, false},
+        {"POPUP_L", true, 0.32f, 0.14f, 0.32f, 16, false},
+        {"POPUP_R", true, 0.68f, 0.14f, 0.32f, 16, false},
+    };
+    return seams;
+}
+
+// Which regions stay on their quads (WholeBit) for an image whose UI brightened it by
+// changed(u, v) (0 to 1, the shader's Changed). A seam's crossings: the sum over its samples
+// of min(inside, outside).
+template <class Changed>
+inline int Whole(const Changed& changed) {
+    float banner = 0.0f, popup = 0.0f;
+    const Seam* seams = Seams();
+    for (int s = 0; s < kSeams; ++s) {
+        const Seam& seam = seams[s];
+        const float step = (seam.to - seam.from) / static_cast<float>(seam.samples);
+        for (int i = 0; i < seam.samples; ++i) {
+            const float along = seam.from + (static_cast<float>(i) + 0.5f) * step;
+            const float in = seam.vertical ? changed(seam.at - kSeamGap, along)
+                                           : changed(along, seam.at - kSeamGap);
+            const float out = seam.vertical ? changed(seam.at + kSeamGap, along)
+                                            : changed(along, seam.at + kSeamGap);
+            (seam.banner ? banner : popup) += std::fmin(in, out);
+        }
+    }
+    const bool card = popup >= kCardCrossings || (popup >= 0.5f && banner >= 0.5f);
+    int whole = 0;
+    if (banner < 0.5f && !card) whole |= kWholeBanner;
+    if (popup < 0.5f) whole |= kWholePopup;
+    if (!card) whole |= kWholeLower;
+    return whole;
+}
+
 // How much of a pixel of the image (u, v from 0 to 1) the quad keeps, before the key: 1 in
 // the band along each side, fading to 0 towards the middle. The shader does the same.
 inline float BandAlpha(float u, float v, float band) {
