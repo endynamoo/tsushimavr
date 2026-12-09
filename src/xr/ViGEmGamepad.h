@@ -57,6 +57,10 @@ unsigned long long LastStandButton();
 // the mod's (GetTickCount64), or 0. The crouch keeper puts back only a crouch a B began (bout
 // 218: a sprint's dip of his hips is no crouch; game/Sneak.h).
 unsigned long long LastCrouchButton();
+// no_katana.txt (game/JinArms.h MayPassBlockToGame): LB never reaches the game, the player's or
+// the mod's: the game's block draws its katana, which Jin does not own.
+void SetNoGameBlock(bool on);
+bool NoGameBlock();
 // Whether that press was B (a dodge), not LB.
 bool LastGuardWasDodge();
 // Whether LB is down for the game now: the player's, or a hold of the mod's (also one asked

@@ -177,9 +177,20 @@ object: every lookup returns 0 and logs. What happens instead:
   owned (finishers, Mushin's dive or X: its own hit instead).
 - BlockHit: the defense events' weapon is the hands when the state says no blade is in a hand.
 - Mushin: the draw-cut takes any blade in a hand (`FocusInput::bladeInHand`).
-- `no_katana.txt` (read with the other switches): the kit; the draw machine's grips, thumb, draw
-  press and reach off; the buttons stored; joint 592 collapsed; the game's draws put away; LB never
-  to the game.
+- `no_katana.txt` (read with the other switches, listed in the launcher's development switches
+  and the uninstaller): the kit (Lost events); the draw machine's grips, thumb, stow, draw press
+  and reach off (`DriveDraw`); no double press of X or Y draws (`SwordButtons.h noKatana`,
+  `native_draw_selftest`); the grab core's katana and scabbard (and tanto and sheath, unless
+  `tanto`) absent; the tanto's take refused unless `tanto`; joint 592 (and 594) collapsed at the
+  pose's end (`HideUnownedOnBelt`); the game's put-away timer 0 (`OnSwordTimer`); LB never to the
+  game, the player's or the mod's (`input::SetNoGameBlock`).
+
+Not done (stable): Iai, the challenge and Chi-Homura still start only from the katana's scabbard;
+the dodge counter, the tanto impale and the parry kick still ask the katana's dash (the hidden
+object lends it: the dash may show the katana in no_katana mode, untested); blood on an enemy's
+sword (no profile); `CombatArbiter`, `xr::BladeInHand`, `VrMenu Busy.sword` read the old katana
+or tanto state; the left hand's dual-wield draw of the tanto from the sheath is gated, the left
+hand's own pass and catch paths are not.
 
 ## To test in the headset (no_katana.txt in the game folder)
 
