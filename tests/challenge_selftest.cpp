@@ -66,25 +66,29 @@ Output Start(Run& run, const Settings& s, uint64_t now) {
 void TestSettings() {
     const Settings d = Parse(false, "");
     Check("settings: on with no file", d.on);
-    Check("settings: the defaults", Near(d.radius, kRadiusDefault) && d.windowMs == kWindowDefaultMs &&
-                                        Near(d.slow, 0.2f) && d.chain == 5 &&
+    Check("settings: the defaults", Near(d.radius, kRadiusDefault) && d.beatMs == kBeatDefaultMs &&
+                                        Near(d.slow, 1.0f) && d.chain == 5 && d.chainOn &&
+                                        d.followMs == 1200 && Near(d.dash, 800.0f) &&
+                                        Near(d.slash, kSlashDefault) &&
                                         d.timeMs == kTimeDefaultMs && Near(d.reach, 250.0f) && !d.stick);
     Check("settings: off", !Parse(true, "off").on);
     // Bout 240: the gesture at the fight's start, the Mongols 26 to 38 m away: within reach now.
     Check("settings: the default radius takes a fight's start (30 m)", d.radius >= 3000.0f);
     Check("settings: radius 50 m allowed", Near(Parse(true, "radius 50").radius, 5000.0f));
     Check("settings: the survey reaches the radius's most", kSurveyCm >= kRadiusMost);
-    const Settings s = Parse(true, "radius 20\nwindow 2.5, slow 0.1 chain 8 time 45 reach 3 stick");
+    const Settings s = Parse(true, "radius 20\nbeat 2.5, slow 0.1 chain 8 time 45 reach 3 stick");
     Check("settings: radius in m", Near(s.radius, 2000.0f));
-    Check("settings: window in s", s.windowMs == 2500);
+    Check("settings: beat in s", s.beatMs == 2500);
     Check("settings: slow", Near(s.slow, 0.1f));
     Check("settings: chain", s.chain == 8);
     Check("settings: time in s", s.timeMs == 45000);
     Check("settings: reach in m", Near(s.reach, 300.0f));
     Check("settings: stick", s.stick);
-    const Settings bad = Parse(true, "radius 999 window 0 slow 3 chain 0 time 1 reach 50");
+    const Settings bad = Parse(true, "radius 999 beat 0 window 0 slow 3 chain 0 time 1 reach 50 dash 99 slash 5");
     Check("settings: out of range leaves the defaults",
-          Near(bad.radius, kRadiusDefault) && bad.windowMs == kWindowDefaultMs && Near(bad.slow, 0.2f) &&
+          Near(bad.radius, kRadiusDefault) && bad.beatMs == kBeatDefaultMs && Near(bad.slow, 1.0f) &&
+              bad.followMs == kFollowDefaultMs && Near(bad.dash, kDashDefault) &&
+              Near(bad.slash, kSlashDefault) &&
               bad.chain == kChainDefault && bad.timeMs == kTimeDefaultMs && Near(bad.reach, kReachDefault));
 }
 
@@ -192,7 +196,7 @@ void TestTarget() {
 
 void TestSlowdown() {
     Settings s;
-    s.windowMs = 1500;
+    s.beatMs = 1500;
     s.slow = 0.2f;
     Run run;
     Start(run, s, 1000);
@@ -223,7 +227,9 @@ void TestSlowdown() {
 void TestChain() {
     Settings s;
     s.chain = 3;
-    s.windowMs = 1500;
+    s.beatMs = 1500;
+    s.slow = 0.2f;
+    s.chainOn = false;  // the draws' chain alone (the chain-slash: TestChainSlash)
     Run run;
     Start(run, s, 1000);
     run.Update(Draw(1100, Source::Katana, kFoeA), s);
@@ -409,6 +415,175 @@ void TestFirstFlash() {
           !tsv::iai::ExitWatch::Qualifies(743.0f, 10.0f, is));
 }
 
+void TestChainWords() {
+    Check("chain words: chain off", !Parse(true, "chain off").chainOn);
+    const Settings on = Parse(true, "chain off chain on");
+    Check("chain words: chain on", on.chainOn && on.chain == kChainDefault);
+    const Settings s = Parse(true, "chain 7 window 0.8 dash 12 slash 400");
+    Check("chain words: chain <n> is still the most", s.chain == 7 && s.chainOn);
+    Check("chain words: window is the chain's (s)", s.followMs == 800 && s.beatMs == kBeatDefaultMs);
+    Check("chain words: dash in m", Near(s.dash, 1200.0f));
+    Check("chain words: slash in cm/s", Near(s.slash, 400.0f));
+    Check("chain words: max <n>", Parse(true, "max 3").chain == 3);
+    Check("chain words: max 0 is out of range", Parse(true, "max 0").chain == kChainDefault);
+}
+
+void TestSlashWatch() {
+    SlashWatch w;
+    w.Rearm(1000);  // a cut landed: its swing is spent
+    Check("slash: the follow-through is no slash", !w.Update(1010, 900.0f, true, 250.0f));
+    Check("slash: still fast, not armed", !w.Update(1050, 700.0f, true, 250.0f) && !w.armed());
+    Check("slash: not armed before the settle", !w.Update(1100, 100.0f, true, 250.0f) && !w.armed());
+    Check("slash: slowing to half arms it", !w.Update(1130, 400.0f, true, 250.0f) && w.armed());
+    Check("slash: a moderate new swing counts", w.Update(1160, 560.0f, true, 250.0f));
+    Check("slash: once a swing", !w.Update(1170, 700.0f, true, 250.0f));
+    SlashWatch slow;
+    slow.Rearm(0);
+    slow.Update(200, 50.0f, true, 250.0f);
+    Check("slash: armed at rest", slow.armed());
+    Check("slash: too slow is none", !slow.Update(210, 240.0f, true, 250.0f));
+    Check("slash: 250 cm/s from rest counts", slow.Update(220, 260.0f, true, 250.0f));
+    SlashWatch none;
+    none.Rearm(0);
+    none.Update(200, 50.0f, true, 250.0f);
+    Check("slash: no blade in hand: none", !none.Update(210, 900.0f, false, 250.0f));
+    none.Update(400, 50.0f, true, 250.0f);
+    Check("slash: an untracked hand is none", !none.Update(410, 1.0e9f, true, 250.0f));
+}
+
+void TestChainTarget() {
+    Foe foes[4];
+    foes[0] = {kFoeA, 150.0f, 0.0f};    // in front, 1.5 m (cut already)
+    foes[1] = {kFoeB, 500.0f, 200.0f};  // in front, 5.4 m
+    foes[2] = {0x3000, -300.0f, 0.0f};  // behind, 3 m
+    foes[3] = {0x4000, 700.0f, -100.0f};// in front, 7.1 m
+    const uintptr_t struck[] = {kFoeA};
+    float apart = 0.0f;
+    Check("chain target: the nearest in front not cut yet",
+          PickChainTarget(foes, 4, true, 0.0f, 800.0f, struck, 1, &apart) == 1 &&
+              Near(apart, std::sqrt(500.0f * 500.0f + 200.0f * 200.0f)));
+    Check("chain target: never one cut already", PickChainTarget(foes, 1, true, 0.0f, 800.0f, struck, 1) == -1);
+    Check("chain target: never behind", PickChainTarget(foes + 2, 1, true, 0.0f, 800.0f, nullptr, 0) == -1);
+    Check("chain target: within `dash` only", PickChainTarget(foes + 1, 1, true, 0.0f, 400.0f, nullptr, 0) == -1);
+    Check("chain target: no gaze: any way", PickChainTarget(foes + 2, 1, false, 0.0f, 800.0f, nullptr, 0) == 0);
+}
+
+// A slash (Run::WatchSlash's yes) with `who` to go to.
+Input Slash(uint64_t now, uintptr_t who, int foes = 3) {
+    Input in = At(now, foes);
+    in.slash = true;
+    in.linkWho = who;
+    return in;
+}
+
+void TestChainSlash() {
+    const Settings s = Parse(false, "");  // the defaults: chain on, 1.2 s, no slow motion
+    constexpr uintptr_t kFoeC = 0x3000;
+    Run run;
+    Start(run, s, 1000);
+    run.Update(Draw(1100, Source::Katana, kFoeA), s);
+    Output out = run.Update(Answer(1150, true), s);
+    Check("chain-slash: the flash lands: the window opens, no slow motion",
+          out.event == Event::Landed && !out.link && Near(out.scale, 1.0f) && !run.Slowed(1150) &&
+              run.ChainOpen(1150) && run.ChainOpen(1150 + 1199) && !run.ChainOpen(1150 + 1200));
+    // WatchSlash: the draw's follow-through is not a slash; a new swing after it slowed is.
+    Check("chain-slash: the follow-through asks nothing", !run.WatchSlash(1160, 800.0f, true, s));
+    run.WatchSlash(1300, 120.0f, true, s);
+    Check("chain-slash: a moderate slash in the window is a link", run.WatchSlash(1400, 300.0f, true, s));
+    out = run.Update(Slash(1400, kFoeB), s);
+    Check("chain-slash: the link dashes to the next", out.event == Event::Link && out.dash &&
+                                                          !out.flash && out.target == kFoeB &&
+                                                          out.sinceLand == 250 && out.sinceSlash == 0 &&
+                                                          run.Linking() && Near(out.scale, 1.0f));
+    Check("chain-slash: no slash while the dash is out", !run.WatchSlash(1450, 900.0f, true, s));
+    // The dash may take longer than a flash's answer.
+    out = run.Update(At(1400 + kCutWaitMs), s);
+    Check("chain-slash: the dash's answer is waited for", out.event == Event::None && run.Linking());
+    out = run.Update(Answer(1800, true), s);
+    Check("chain-slash: the link lands, the window opens again", out.event == Event::Landed && out.link &&
+                                                                     out.chain == 2 && run.ChainOpen(1800));
+    out = run.Update(Slash(2700, kFoeC), s);
+    Check("chain-slash: the next link; times since the last", out.event == Event::Link &&
+                                                                 out.target == kFoeC &&
+                                                                 out.sinceLand == 900 &&
+                                                                 out.sinceSlash == 1300);
+    Check("chain-slash: every one remembered as cut", run.struckCount() == 3);
+    out = run.Update(Answer(2900, true), s);
+    // Miss the window: the chain ends, the challenge (the fight) goes on.
+    out = run.Update(At(2900 + 1200), s);
+    Check("chain-slash: no slash in the window: it lapses", out.event == Event::Lapsed &&
+                                                               run.active() && !run.ChainOpen(4100));
+    out = run.Update(Slash(4200, 0x5000), s);
+    Check("chain-slash: a slash after it lapsed is nothing", out.event == Event::None && !out.dash);
+    // A draw still flashes, and a landed flash opens a new chain.
+    run.Update(Draw(5000, Source::Katana, 0x5000), s);
+    run.Update(Answer(5050, true), s);
+    Check("chain-slash: a new flash opens a new chain", run.ChainOpen(5100));
+}
+
+void TestChainSlashEnds() {
+    const Settings s = Parse(false, "");
+    {
+        Run run;
+        Start(run, s, 1000);
+        run.Update(Draw(1100, Source::Katana, kFoeA), s);
+        run.Update(Answer(1150, true), s);
+        Output out = run.Update(Slash(1300, 0), s);
+        Check("chain-slash: nobody to go to: it ends", out.event == Event::NoLink && !out.dash &&
+                                                          !run.ChainOpen(1310) && run.active());
+    }
+    {
+        Run run;
+        Start(run, s, 1000);
+        run.Update(Draw(1100, Source::Katana, kFoeA), s);
+        run.Update(Answer(1150, true), s);
+        run.Update(Slash(1300, kFoeB), s);
+        Output out = run.Update(Answer(1600, false), s);
+        Check("chain-slash: a link that misses ends it", out.event == Event::Missed && out.link &&
+                                                            !run.ChainOpen(1610) && run.active());
+    }
+    {
+        Run run;
+        Start(run, s, 1000);
+        run.Update(Draw(1100, Source::Katana, kFoeA), s);
+        run.Update(Answer(1150, true), s);
+        run.Update(Slash(1300, kFoeB), s);
+        Output out = run.Update(At(1300 + kLinkWaitMs), s);
+        Check("chain-slash: a link with no answer is missed", out.event == Event::Missed && out.link &&
+                                                                 run.step() == Step::Live);
+    }
+    {
+        const Settings off = Parse(true, "chain off");
+        Run run;
+        Start(run, off, 1000);
+        run.Update(Draw(1100, Source::Katana, kFoeA), off);
+        run.Update(Answer(1150, true), off);
+        Check("chain-slash: chain off: no window", !run.ChainOpen(1200));
+        Output out = run.Update(Slash(1300, kFoeB), off);
+        Check("chain-slash: chain off: a slash is nothing", out.event == Event::None);
+    }
+    {
+        const Settings two = Parse(true, "max 2");
+        Run run;
+        Start(run, two, 1000);
+        run.Update(Draw(1100, Source::Katana, kFoeA), two);
+        run.Update(Answer(1150, true), two);
+        run.Update(Slash(1300, kFoeB), two);
+        Output out = run.Update(Answer(1500, true), two);
+        Check("chain-slash: max reached: no window", out.chain == 2 && !run.ChainOpen(1500));
+        Check("chain-slash: max reached: the challenge is over (no beat to wait for)",
+              out.event == Event::Landed && out.second == Event::Ended && out.end == End::AllCut);
+    }
+    {
+        const Settings slow = Parse(true, "slow 0.2 beat 1");
+        Run run;
+        Start(run, slow, 1000);
+        run.Update(Draw(1100, Source::Katana, kFoeA), slow);
+        Output out = run.Update(Answer(1150, true), slow);
+        Check("chain-slash: `slow` brings the beat back", Near(out.scale, 0.2f) && run.ChainOpen(1150));
+    }
+}
+
 int main() {
     TestFirstFlash();
     TestSettings();
@@ -419,6 +594,11 @@ int main() {
     TestSlowdown();
     TestChain();
     TestEnd();
+    TestChainWords();
+    TestSlashWatch();
+    TestChainTarget();
+    TestChainSlash();
+    TestChainSlashEnds();
     std::printf("challenge_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

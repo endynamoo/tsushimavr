@@ -3772,6 +3772,8 @@ struct OwnDash {
     uint64_t slackMs = 0;
     float stopAt = 0.0f;
     const char* by = nullptr;  // whose dash, for the log (null: Mushin's; Hachiman's Fury)
+    bool chain = false;        // the challenge's chain-slash link (answered by challenge::CutOver)
+    bool sure = true;          // ... its cut kills (challenge.txt, not `nokill`)
 };
 OwnDash g_ownDash;
 std::atomic<bool> g_ownDashBusy{false};  // MushinStrikeBusy, for the pose job
@@ -3867,6 +3869,8 @@ float ApartOnGround(uintptr_t jin, uintptr_t target) {
 // game's move (bout 23): the hit waits, and misses at the end.
 enum class DashDamage : uint8_t {
     Mushin,          // MushinHitAmount, and the strike's tag
+    Challenge,       // the challenge's chain-slash: its cut's (challenge::CutTimes, a kill)
+    ChallengeNoKill, // ... with `nokill`: Iai's damage
 };
 
 struct DashTry {
@@ -3912,10 +3916,14 @@ DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t s
         return t;  // again on the next update, until the dash's time is over
     }
     t.health = Health(target);
-    (void)damage;  // DashDamage::Mushin, the only one
-    hit.amount = mushin::MushinHitAmount(t.plain, t.plain, t.health, mushin::Damage());
-    if (mushin::StrikeTag()) {
-        hit.extraTag = mushin::StrikeTag();
+    if (damage == DashDamage::Mushin) {
+        hit.amount = mushin::MushinHitAmount(t.plain, t.plain, t.health, mushin::Damage());
+        if (mushin::StrikeTag()) {
+            hit.extraTag = mushin::StrikeTag();
+        }
+    } else {
+        hit.amount = t.plain * challenge::CutTimes(damage == DashDamage::Challenge, t.plain,
+                                                   t.health, iai::Current().damage);
     }
     hit.throughGuard = true;
     t.amount = hit.amount;
@@ -3944,10 +3952,16 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
     const uintptr_t target = d.target;
     const char* by = d.by ? d.by : mushin::kName;
     const uint64_t since = owndash::SinceLessSlack(now - d.at, d.slackMs);
+    // The challenge's chain-slash link is told how its dash ended (challenge::CutOver).
+    const bool chain = d.chain;
+    const auto answer = [&](bool landed, bool killed) {
+        if (chain) challenge::CutOver(target, landed, killed);
+    };
     if (dead) {
         Log("%s: STRIKE on %llX: MISSED, Jin died", mushin::kName,
             static_cast<unsigned long long>(target));
         EndOwnDash();
+        answer(false, false);
         return;
     }
     if (d.stopAt > 0.0f) {
@@ -3963,13 +3977,17 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
         }
         return;
     }
-    const DashTry t = TryOwnDash(jin, ignore, target, since, DashDamage::Mushin, false);
+    const DashDamage damage = !chain   ? DashDamage::Mushin
+                              : d.sure ? DashDamage::Challenge
+                                       : DashDamage::ChallengeNoKill;
+    const DashTry t = TryOwnDash(jin, ignore, target, since, damage, false);
     if (t.gone) {
         Log("%s: STRIKE on %llX: he is already dead, gone or an ally %llu ms after the draw-cut "
             "(the blade got there first): no hit, the pull lets go",
             by, static_cast<unsigned long long>(target),
             static_cast<unsigned long long>(since));
         EndOwnDash();
+        answer(true, true);  // the chain-slash: he is down all the same, the chain goes on
         return;
     }
     if (t.step == owndash::Step::Missed) {
@@ -3977,6 +3995,7 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
             by, static_cast<unsigned long long>(target),
             static_cast<unsigned long long>(since), d.why ? d.why : "?", t.apart / 100.0f);
         EndOwnDash();
+        answer(false, false);
         return;
     }
     if (!t.sent) {
@@ -3994,12 +4013,54 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
         static_cast<unsigned long long>(since), t.apart / 100.0f, t.amount, mushin::Damage(),
         t.plain, t.health, kills ? "a kill" : "not a kill", Health(target),
         t.made ? "" : ": the hit FAILED");
+    const char* what = chain ? "the challenge's chain-slash"
+                       : d.by ? "Hachiman's Fury"
+                              : "Mushin's strike";
     if (t.made) {
-        mushin::NoteDashStrike(target, d.by ? "Hachiman's Fury" : "Mushin's strike");  // effects
+        mushin::NoteDashStrike(target, what);  // effects
     }
-    OwnDashEffects(jin, target, t.hit, t.made, t.health,
-                   d.by ? "Hachiman's Fury" : "Mushin's strike", by);
+    OwnDashEffects(jin, target, t.hit, t.made, t.health, what, by);
     EndOwnDash();
+    answer(t.made, kills);
+}
+
+// The challenge's chain-slash (Challenge.h, docs/CHALLENGE.md): a slash in the window after a cut
+// asks a link on the next enemy (AskChainDash, the pose job); here, on the camera update, Mushin's
+// own dash runs it (OwnDash: Jin pulled to him in real time, the mod's hit as he arrives, through
+// his guard), and its end answers the challenge (OwnDashStep). Busy (a dash, a game's move): no
+// link, answered at once as missed.
+std::atomic<uintptr_t> g_chainAsk{0};
+std::atomic<bool> g_chainSure{true};
+
+void ChainDashStep(uintptr_t jin, uintptr_t ignore, bool dead, bool ready) {
+    const uintptr_t target = g_chainAsk.exchange(0, std::memory_order_relaxed);
+    if (!target) return;
+    const char* why = !ready                                         ? "the hits are not ready"
+                      : dead || !jin || !ignore                      ? "Jin is down or not known"
+                      : g_ownDash.live                               ? "a dash is already out"
+                      : g_moving.load(std::memory_order_relaxed)     ? "a game's move is playing"
+                      : !Strikable(target) || LifeOf(target) != 0    ? "he is gone, dead or dying"
+                                                                     : nullptr;
+    if (why) {
+        Log("%s: chain-slash: the link's dash on %llX NOT made (%s): the chain ends",
+            challenge::kName, static_cast<unsigned long long>(target), why);
+        challenge::CutOver(target, false, false);
+        return;
+    }
+    const float apart = ApartOnGround(jin, target);
+    roommove::NoteFoe(target);
+    roommove::SetDash(target);  // to his centre, fast; let go as the hit is made
+    g_ownDash = OwnDash{};
+    g_ownDash.target = target;
+    g_ownDash.at = GetTickCount64();
+    g_ownDash.live = true;
+    g_ownDash.slackMs = owndash::SlackMs(apart);
+    g_ownDash.by = challenge::kName;
+    g_ownDash.chain = true;
+    g_ownDash.sure = g_chainSure.load(std::memory_order_relaxed);
+    g_ownDashBusy.store(true, std::memory_order_relaxed);
+    Log("%s: chain-slash: the dash to %llX, %.1f m away (Mushin's own dash and hit, real time)",
+        challenge::kName, static_cast<unsigned long long>(target), apart / 100.0f);
 }
 
 
@@ -8068,6 +8129,11 @@ void SetGhostHost(bool exists, const std::string& text) {
 
 void CastGhostHost() { g_ghostAsk.store(true, std::memory_order_relaxed); }
 
+void AskChainDash(uintptr_t target, bool sure) {
+    g_chainSure.store(sure, std::memory_order_relaxed);
+    g_chainAsk.store(target, std::memory_order_relaxed);
+}
+
 void CastHachiman(bool spend, float resolve) {
     g_furySpend.store(spend, std::memory_order_relaxed);
     g_furyResolve.store(resolve, std::memory_order_relaxed);
@@ -8539,6 +8605,10 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         !g_moving.load(std::memory_order_relaxed)) {
         DashStrike(jin, ignore, target);
     }
+    // The challenge's chain-slash: a link asked starts Mushin's own dash (below).
+    ChainDashStep(jin, ignore, dead,
+                  g_on.load(std::memory_order_relaxed) && g_ready.load(std::memory_order_relaxed) &&
+                      !g_failed.load());
     // Mushin's own dash (after bout 220): the pull, and the mod's hit as Jin arrives.
     OwnDashStep(jin, ignore, dead, now);
     // Hachiman's Fury (Hachiman.h): a hand sign's chain of dash-cuts (or the game's flurry).

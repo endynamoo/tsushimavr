@@ -694,7 +694,7 @@ inline const std::vector<Setting>& Settings() {
         // The challenge (docs/CHALLENGE.md), which replaced the scripted standoff (standoffs.txt,
         // retired 2026-12-08, owner bout 232). On by default (the owner's rule of 2026-12-03:
         // every gameplay feature ships on); not headset-tested yet.
-        {Tab::Combat, L"challenge.txt", Kind::On, L"Challenge: thumb on the thumb rest with the scabbard held sends the enemies in front at Jin; then any draw or pull is an Iai Flash, each cut that lands slows time, and the cuts chain", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"challenge.txt", Kind::On, L"Challenge: thumb on the thumb rest with the scabbard held sends the enemies in front at Jin; then any draw or pull is an Iai Flash, and a slash within 1.2 s of each kill dashes to the next enemy (the chain-slash, real time)", 0, {}, {}, {}, Rule::None, false, true},
         // Mushin, Jin's first ability (the owner, 2026-12-04; docs/MUSHIN.md). On by default
         // (every gameplay feature ships on); not headset-tested yet.
         {Tab::Combat, L"mushin.txt", Kind::On, L"Mushin: hand on the scabbard, push the hilt up with the left stick: a few seconds of focus, the world slowed", 0, {}, {}, {}, Rule::None, false, true},
