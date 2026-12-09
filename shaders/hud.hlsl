@@ -90,7 +90,14 @@ struct VSOut {
     nointerpolation float4 a6 : TEXCOORD9;
     nointerpolation float4 a7 : TEXCOORD10;
     nointerpolation float4 a8 : TEXCOORD11;
+    // HudLayout.h Whole(): x the banner, y the pop-ups, z and w the subtitles and the bottom
+    // corners: 1 keeps the region on its quad, 0 leaves it in the eyes this frame.
+    nointerpolation float4 whole : TEXCOORD12;
 };
+
+// HudLayout.h Seams(): each edge sampled just inside and just outside (kSeamGap).
+#define GAP 0.004
+
 
 // FitWash's sums: where the probes' lines meet, and each group's cover.
 struct Sums {
@@ -135,6 +142,47 @@ float Strength(float2 at, float3 colour, float threshold, inout float2 error) {
     error += float2(c * max(e.r, max(e.g, e.b)), c);
     return a;
 }
+
+// The UI's own change at a point (HudLayout.h Whole's changed): how much it got brighter than the
+// scene with the wash taken out (the point's own strength along it). Dark UI (letterbox bars,
+// subtitle boxes) only darkens: it never counts.
+float Changed(float2 at, float t, float3 colour, float full) {
+    float3 x = beforeUi.SampleLevel(linearSampler, at, 0.0).rgb;
+    float3 y = source.SampleLevel(linearSampler, at, 0.0).rgb;
+    float3 to = colour - x;
+    float a = saturate(dot(y - x, to) / max(dot(to, to), 0.0001));
+    float3 up = y - (x + full * a * to);
+    return smoothstep(t, 4.0 * t, max(up.r, max(up.g, up.b)));
+}
+
+// Changed on both sides of an edge, at the same place: something crosses it.
+float Across(float2 inside, float2 outside, float t, float3 colour, float full) {
+    return min(Changed(inside, t, colour, full), Changed(outside, t, colour, full));
+}
+
+// Edge8: 8 samples along an edge e (x: 1 at u = e.y, 0 at v = e.y; z: where it starts along it;
+// w: the step), from sample i; Edge16: 16 of them. Straight code, no loops (render/ShaderSet.h).
+float Edge8(float4 e, float i, float t, float3 colour, float full) {
+    float2 along = lerp(float2(1.0, 0.0), float2(0.0, 1.0), e.x);
+    float2 at = lerp(float2(e.z, e.y), float2(e.y, e.z), e.x);
+    float stride = e.w;
+    float2 off = (1.0 - along) * GAP;
+    float sum = 0.0;
+    sum += Across(at + (0.5 + i) * stride * along - off, at + (0.5 + i) * stride * along + off, t, colour, full);
+    sum += Across(at + (1.5 + i) * stride * along - off, at + (1.5 + i) * stride * along + off, t, colour, full);
+    sum += Across(at + (2.5 + i) * stride * along - off, at + (2.5 + i) * stride * along + off, t, colour, full);
+    sum += Across(at + (3.5 + i) * stride * along - off, at + (3.5 + i) * stride * along + off, t, colour, full);
+    sum += Across(at + (4.5 + i) * stride * along - off, at + (4.5 + i) * stride * along + off, t, colour, full);
+    sum += Across(at + (5.5 + i) * stride * along - off, at + (5.5 + i) * stride * along + off, t, colour, full);
+    sum += Across(at + (6.5 + i) * stride * along - off, at + (6.5 + i) * stride * along + off, t, colour, full);
+    sum += Across(at + (7.5 + i) * stride * along - off, at + (7.5 + i) * stride * along + off, t, colour, full);
+    return sum;
+}
+
+float Edge16(float4 e, float i, float t, float3 colour, float full) {
+    return Edge8(e, i, t, colour, full) + Edge8(e, i + 8.0, t, colour, full);
+}
+
 
 VSOut VSMain(uint id : SV_VertexID) {
     float2 uv = float2((id << 1) & 2, id & 2);
@@ -232,6 +280,24 @@ VSOut VSMain(uint id : SV_VertexID) {
     full = full * saturate(mask.z);
     o.wash = float4(colour, max(full, guard));
     o.keep = 1.0 - full * (1.0 - fit) * (1.0 - guard);  // WashKeep: never empty under the guard
+    // HudLayout.h Whole(): only with the split's pair (mask.x), else every region is whole.
+    float4 seam = float4(0.0, 0.0, 0.0, 0.0);
+    // BANNER_L: 32 samples
+    seam.x += Edge16(float4(1.0, 0.650, 0.360, 0.01125), 0.0, t, colour, full);
+    seam.x += Edge16(float4(1.0, 0.650, 0.360, 0.01125), 16.0, t, colour, full);
+    // POPUP_B: 48 samples
+    seam.y += Edge16(float4(0.0, 0.320, 0.320, 0.00750), 0.0, t, colour, full);
+    seam.y += Edge16(float4(0.0, 0.320, 0.320, 0.00750), 16.0, t, colour, full);
+    seam.y += Edge16(float4(0.0, 0.320, 0.320, 0.00750), 32.0, t, colour, full);
+    // POPUP_L: 16 samples
+    seam.y += Edge16(float4(1.0, 0.320, 0.140, 0.01125), 0.0, t, colour, full);
+    // POPUP_R: 16 samples
+    seam.y += Edge16(float4(1.0, 0.680, 0.140, 0.01125), 0.0, t, colour, full);
+    // A card (kCardCrossings of the pop-ups' edges, or both regions crossed) keeps the banner,
+    // the subtitles and the bottom corners in the eyes too.
+    float2 crossed = step(0.5, seam.xy) * saturate(mask.x);
+    float card = max(step(8.0, seam.y) * saturate(mask.x), crossed.x * crossed.y);
+    o.whole = float4((1.0 - crossed.x) * (1.0 - card), 1.0 - crossed.y, 1.0 - card, 1.0 - card);
     return o;
 }
 
@@ -258,14 +324,16 @@ float4 PSMain(VSOut input) : SV_Target {
     // HudLayout.h Parts(): bottom left, bottom right, top left, top right, the subtitles; then
     // PromptPart() by its share, BannerPart() and PopupPart() when on.
     float prompt = saturate(extra.x);
-    float parts = PartAlpha(uv, float4(0.00, 0.66, 0.32, 1.00));
-    parts = max(parts, PartAlpha(uv, float4(0.68, 0.72, 1.00, 1.00)));
+    // Each by input.whole (HudLayout.h Whole): a region something crosses stays in the eyes.
+    float4 whole = input.whole;
+    float parts = PartAlpha(uv, float4(0.00, 0.66, 0.32, 1.00)) * whole.z;
+    parts = max(parts, PartAlpha(uv, float4(0.68, 0.72, 1.00, 1.00)) * whole.w);
     parts = max(parts, PartAlpha(uv, float4(0.00, 0.00, 0.32, 0.25)));
     parts = max(parts, PartAlpha(uv, float4(0.68, 0.00, 1.00, 0.25)));
-    parts = max(parts, PartAlpha(uv, float4(0.32, 0.80, 0.68, 1.00)));
+    parts = max(parts, PartAlpha(uv, float4(0.32, 0.80, 0.68, 1.00)) * whole.z * whole.w);
     parts = max(parts, PartAlpha(uv, float4(0.35, 0.55, 0.65, 0.66)) * prompt);
-    parts = max(parts, PartAlpha(uv, float4(0.65, 0.36, 1.00, 0.72)) * saturate(extra.y));
-    parts = max(parts, PartAlpha(uv, float4(0.32, 0.14, 0.68, 0.32)) * saturate(extra.z));
+    parts = max(parts, PartAlpha(uv, float4(0.65, 0.36, 1.00, 0.72)) * saturate(extra.y) * whole.x);
+    parts = max(parts, PartAlpha(uv, float4(0.32, 0.14, 0.68, 0.32)) * saturate(extra.z) * whole.y);
     float where = lerp(bandAlpha, parts, saturate(info.w));
     // The eyes (xr/WorldUi.h Where): what the quads do not show, or everything without them.
     where = lerp(where, 1.0 - where, saturate(mask.w));

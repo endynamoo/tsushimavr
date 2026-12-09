@@ -6,7 +6,9 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <initializer_list>
 #include <string>
+#include <vector>
 
 #include "xr/HudLayout.h"
 
@@ -713,6 +715,94 @@ void TestPopups() {
     Check("quads: room for all", kMostQuads == kParts + 3);
 }
 
+// Whole or not at all (the owner, bout 258: "now it's cut two ways").
+void TestWhole() {
+    // Boxes of UI (u0, v0 to u1, v1) in the image.
+    struct Box {
+        float u0, v0, u1, v1;
+    };
+    const auto image = [](std::initializer_list<Box> boxes) {
+        return [boxes = std::vector<Box>(boxes)](float u, float v) {
+            for (const Box& b : boxes)
+                if (u >= b.u0 && u <= b.u1 && v >= b.v0 && v <= b.v1) return 1.0f;
+            return 0.0f;
+        };
+    };
+    Check("whole: nothing on screen, all on their quads", Whole(image({})) == kWholeAll);
+    // Bout 258's new-item card (2560 x 1440, 17:47:47): the diamond, the arrows' lines (2 px),
+    // the rules, the name, "Press (>) to view": all of it in the eyes, nothing on the quads.
+    const float line = 2.0f / 1440.0f;
+    const auto card = image({{0.42f, 0.24f, 0.58f, 0.53f},
+                             {0.16f, 0.385f, 0.37f, 0.385f + line},
+                             {0.62f, 0.385f, 0.84f, 0.385f + line},
+                             {0.295f, 0.62f, 0.705f, 0.62f + line},
+                             {0.37f, 0.64f, 0.63f, 0.67f},
+                             {0.295f, 0.81f, 0.705f, 0.81f + line},
+                             {0.45f, 0.90f, 0.55f, 0.92f}});
+    Check("whole: the card stays whole in the eyes (no banner, pop-ups, subtitles or corners)",
+          Whole(card) == 0);
+    // Bout 257's banner, the bow's names and the area's name: whole on their quads.
+    Check("whole: EXPLORING TSUSHIMA stays on its quad",
+          Whole(image({{0.664f, 0.52f, 1.0f, 0.70f}, {0.70f, 0.672f, 0.95f, 0.715f}})) ==
+              kWholeAll);
+    Check("whole: the area's name stays on its quad",
+          Whole(image({{0.39f, 0.22f, 0.61f, 0.27f}})) == kWholeAll);
+    // The HUD itself, a long subtitle line, a prompt in the world: nothing crosses.
+    Check("whole: the HUD, a subtitle line and a prompt stay as they were",
+          Whole(image({{0.02f, 0.80f, 0.30f, 0.97f}, {0.70f, 0.75f, 0.98f, 0.97f},
+                       {0.20f, 0.87f, 0.80f, 0.90f}, {0.40f, 0.55f, 0.60f, 0.60f}})) ==
+              kWholeAll);
+    // The card's diamond alone (a bright scene hides its arrows), or a dim diamond's tip with
+    // its arrow: still a card.
+    Check("whole: the diamond alone is a card", Whole(image({{0.45f, 0.24f, 0.55f, 0.53f}})) == 0);
+    Check("whole: a thin crossing of both regions is a card",
+          Whole(image({{0.49f, 0.30f, 0.51f, 0.34f}, {0.62f, 0.385f, 0.84f, 0.395f}})) == 0);
+    // Text across the banner's edge: the banner in the eyes, the rest as it was.
+    Check("whole: text across the banner's edge keeps the banner whole in the eyes",
+          Whole(image({{0.55f, 0.50f, 0.80f, 0.53f}})) == (kWholeAll & ~kWholeBanner));
+    // A small prompt across the pop-ups' bottom: the pop-ups in the eyes, not a card.
+    Check("whole: a small prompt across the pop-ups' edge is not a card",
+          Whole(image({{0.48f, 0.30f, 0.52f, 0.34f}})) == (kWholeAll & ~kWholePopup));
+    // Beside an edge, not across it: nothing changes.
+    Check("whole: UI beside the banner's edge only",
+          Whole(image({{0.55f, 0.40f, 0.645f, 0.45f}, {0.656f, 0.50f, 0.70f, 0.55f}})) ==
+              kWholeAll);
+
+    // shaders/hud.hlsl: the same seams and gap, the same card, each region switched by them.
+    std::ifstream file(std::string(TSUSHIMAVR_SOURCE_DIR) + "/shaders/hud.hlsl", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    char buf[200];
+    std::snprintf(buf, sizeof(buf), "#define GAP %.3f", kSeamGap);
+    Check("shader: the same gap", text.find(buf) != std::string::npos);
+    const Seam* seams = Seams();
+    for (int i = 0; i < kSeams; ++i) {
+        const Seam& s = seams[i];
+        bool all = true;
+        for (int k = 0; k < s.samples; k += 16) {
+            std::snprintf(buf, sizeof(buf),
+                          "seam.%c += Edge16(float4(%.1f, %.3f, %.3f, %.5f), %d.0,",
+                          s.banner ? 'x' : 'y', s.vertical ? 1.0f : 0.0f, s.at, s.from,
+                          (s.to - s.from) / static_cast<float>(s.samples), k);
+            all = all && text.find(buf) != std::string::npos;
+        }
+        std::snprintf(buf, sizeof(buf), "shader: the seam %s", s.name);
+        Check(buf, all);
+    }
+    std::snprintf(buf, sizeof(buf),
+                  "float card = max(step(%.1f, seam.y) * saturate(mask.x), crossed.x * crossed.y);",
+                  kCardCrossings);
+    Check("shader: the same card", text.find(buf) != std::string::npos);
+    Check("shader: the banner by whole.x",
+          text.find("saturate(extra.y) * whole.x") != std::string::npos);
+    Check("shader: the pop-ups by whole.y",
+          text.find("saturate(extra.z) * whole.y") != std::string::npos);
+    Check("shader: the subtitles and the bottom corners by whole.z, .w",
+          text.find("float4(0.32, 0.80, 0.68, 1.00)) * whole.z * whole.w") != std::string::npos &&
+              text.find("float4(0.00, 0.66, 0.32, 1.00)) * whole.z") != std::string::npos &&
+              text.find("float4(0.68, 0.72, 1.00, 1.00)) * whole.w") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -727,6 +817,7 @@ int main() {
     TestMask();
     TestWash();
     TestPopups();
+    TestWhole();
     std::printf("hud_layout_selftest: %d/%d passed\n", g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;
 }

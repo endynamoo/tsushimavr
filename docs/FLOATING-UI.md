@@ -469,6 +469,17 @@ never under `popup_min` degrees: `popup_scale` (0.25; 0 leaves them in the eyes)
 (18 degrees right of the anchor, at the eyes' level). The pop-ups stay where they are in the
 image, shrunk towards the anchor. Logged once: `hud: banner u ... -> ... deg wide ...`.
 
+Bout 258 (the owner: "the glitch is still there ... now it's cut two ways"): the new-item card
+("ARCHERY MASTER'S ATTIRE") fills the middle of the image, so the pop-ups' region took its
+diamond's top, the banner's its right-hand arrow (18 degrees off to the right) and the
+subtitles' its lower rule. Now each region looks at its edges every frame (HudLayout.h `Seams`,
+`Whole`; the vertex shader samples them): UI that crosses an edge (brighter just inside and just
+outside it, at the same place) leaves that region in the eyes for that frame, its quad empty. A
+card (8 or more crossings of the pop-ups' edges, or both the pop-ups' and the banner's edges
+crossed) leaves the banner, the subtitles and the bottom corners in the eyes too, so the card is
+whole, once. The area's name and "EXPLORING TSUSHIMA" cross nothing and stay on their quads. The
+banner's yaw is logged as degrees right of the anchor.
+
 *Checked offline:* `world_ui_selftest` (the fight's signs and hold, the ease, the shader's
 `where` for each mode, the settings, the shader's lines). *To check in the headset:* an interact
 prompt (a door, an item) and the objective's marker sit on the thing in both eyes (one eye
