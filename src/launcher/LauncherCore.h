@@ -492,6 +492,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // the title menu cut down: Start, Load, Quit, Options small (docs/MAIN-MENU.md); and `vr on|off`,
         // the VR main menu in the boot's realm (on with no line; docs/VR-MAIN-MENU.md)
         L"main_menu.txt",
+        // The menu button in play: `vr` (the mod's VR menu, never START) or `game` (the game's
+        // START); `pause on|off`, `screen on|off` (docs/VR-MAIN-MENU.md 4.6, InGameMenu.h).
+        L"menu_button.txt",
         L"auto_continue.txt",  // the title's Continue confirmed once a launch: straight to Jin (MAIN-MENU.md)
         // The seamless boot: black from the calibration to Jin, then a fade (off with no file in S1;
         // "off", fade, settle, limit, delay, early, start; captures/SEAMLESS-BOOT-RESEARCH-2026-12-07.md

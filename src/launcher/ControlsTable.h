@@ -266,8 +266,11 @@ inline constexpr Control kControls[] = {
      Hand::Right, Part::B, Spot::None, Motion::None, L"no_vr_menu.txt", Status::Changing, Default::On, nullptr},
     {Group::Menus, L"Skip cutscene", L"Hold A button for 2 s", L"None",
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::New, Default::On, L"skip-cutscene.gif"},
-    {Group::Menus, L"Pause, map", L"Left menu button", L"Start",
-     Hand::Left, Part::Menu, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
+    // The menu button opens the mod's VR menu in play, never the game's START (2026-12-09,
+    // menu_button.txt, a file the launcher has no control for yet; its Game menu row opens the
+    // game's own pause menu, Map its map).
+    {Group::Menus, L"VR menu, pause", L"Left menu button", L"Start",
+     Hand::Left, Part::Menu, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
     {Group::Menus, L"Choose", L"A button", L"A",
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
     {Group::Menus, L"Back", L"B button", L"B",

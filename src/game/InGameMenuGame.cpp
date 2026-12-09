@@ -1,0 +1,415 @@
+#include "game/InGameMenuGame.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <fstream>
+#include <iterator>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "common/Log.h"
+#include "game/CutsceneSkipGame.h"
+#include "game/Gear.h"
+#include "game/InGameMenuEquipment.h"
+#include "game/InGameMenuPanel.h"
+#include "game/VrMainMenuPanel.h"
+#include "xr/ViGEmGamepad.h"
+
+namespace tsv::ingamemenu {
+namespace {
+
+namespace dp = tsv::debugpanel;
+namespace vm = tsv::vrmainmenu;
+
+std::mutex g_mutex;  // everything below but the atomics
+
+std::wstring g_dir;
+Settings g_settings;
+bool g_setUp = false;
+
+struct Added {
+    std::string name;
+    PageFn content = nullptr;
+    RowFn row = nullptr;
+};
+std::vector<Added> g_pages;  // in the order added
+std::vector<Added> g_openPages;  // the pages as they were when the panel opened
+
+Router g_router;
+LetGo g_letGo;
+GameMenuWatch g_gameMenu;
+Machine g_machine;
+bool g_open = false;
+bool g_placed = false;
+bool g_failed = false;
+bool g_paused = false;  // the pause asked this opening
+prompt::Panel g_panel;
+vm::Follow g_follow;
+dp::Canvas g_canvas;
+bool g_dirty = true;
+bool g_bgra = false;
+Hand g_hands[2];
+int g_dotKey[2] = {-1, -1};
+vrmenu::Ray g_rays[2];
+float g_rayLength[2] = {0.0f, 0.0f};
+float g_eye[3] = {};
+
+std::atomic<bool> g_shown{false};
+std::atomic<bool> g_menuScreen{false};
+
+const char* HandName(int hand) {
+    switch (hand) {
+        case 0: return "the left hand's laser";
+        case 1: return "the right hand's laser";
+        case 2: return "A";
+        case 3: return "B";
+    }
+    return "?";
+}
+
+std::string ReadAll(const std::wstring& path, bool* there) {
+    std::ifstream file(path, std::ios::binary);
+    if (there) *there = static_cast<bool>(file);
+    return file ? std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()) : std::string();
+}
+
+// The game's own window (top level, visible, this process's), as the main menu's Quit finds it.
+HWND GameWindow() {
+    struct Find {
+        HWND found = nullptr;
+    } find;
+    EnumWindows(
+        [](HWND window, LPARAM param) -> BOOL {
+            DWORD process = 0;
+            GetWindowThreadProcessId(window, &process);
+            if (process != GetCurrentProcessId() || !IsWindowVisible(window) || GetWindow(window, GW_OWNER)) return TRUE;
+            reinterpret_cast<Find*>(param)->found = window;
+            return FALSE;
+        },
+        reinterpret_cast<LPARAM>(&find));
+    return find.found;
+}
+
+// The Equipment placeholder: the mod's gear save, read when the page opens (read only).
+PageContent EquipmentContent() {
+    std::wstring dir;
+    {
+        std::lock_guard lock(g_mutex);
+        dir = g_dir;
+    }
+    bool there = false;
+    const std::string text = ReadAll(dir + L"tsushimavr_gear.json", &there);
+    gear::Inventory inv;
+    std::string error;
+    if (there && !gear::FromJson(text, &inv, &error)) {
+        inv = gear::Inventory{};
+        if (error.empty()) error = "unreadable";
+    }
+    return EquipmentPage(inv, there, error);
+}
+
+// Under g_mutex.
+void AddLocked(const std::string& name, PageFn content, RowFn row) {
+    for (Added& a : g_pages) {
+        if (a.name == name) {
+            a.content = content;
+            a.row = row;
+            return;
+        }
+    }
+    g_pages.push_back(Added{name, content, row});
+}
+
+void SetPause(bool on) {
+    if (g_paused == on) return;
+    g_paused = on;
+    clockslot::WantMenuPause(on);
+}
+
+// Under g_mutex.
+void OpenLocked(const XrIn& in) {
+    g_openPages = g_pages;
+    if (g_openPages.size() > static_cast<size_t>(kMaxPages)) g_openPages.resize(kMaxPages);
+    std::vector<std::string> names;
+    for (const Added& a : g_openPages) names.push_back(a.name);
+    g_machine.Open(names);
+    g_open = true;
+    g_placed = false;
+    g_dirty = true;
+    g_dotKey[0] = g_dotKey[1] = -1;
+    const bool pause = g_settings.pause && !in.cutscene;
+    SetPause(pause);
+    Log("vr menu (in game): SHOWN by the menu button: the panel 1.2 m ahead; %s; the lasers click with "
+        "the triggers, the sticks move the highlight, A clicks, B goes back, the menu button closes it",
+        pause                 ? "the game's time stopped (menu_button.txt pause)"
+        : in.cutscene         ? "the game's time runs (a cutscene: only its controls are held)"
+                              : "the game's time runs (menu_button.txt pause off: only its controls are held)");
+}
+
+// Under g_mutex.
+void CloseLocked(const char* why) {
+    if (!g_open) return;
+    g_open = false;
+    g_letGo.Arm();
+    SetPause(false);
+    Log("vr menu (in game): closed (%s); the game's controls come back once everything is let go", why);
+}
+
+}  // namespace
+
+void Setup(const std::wstring& dir) {
+    std::lock_guard lock(g_mutex);
+    if (g_setUp) return;
+    g_setUp = true;
+    g_dir = dir;
+    bool there = false;
+    g_settings = SettingsFromText(ReadAll(dir + kSwitchFile, &there));
+    AddLocked("Equipment", EquipmentContent, nullptr);
+    Log("vr menu (in game): menu_button.txt %s: the menu button %s; pause %s; game menu screen %s",
+        there ? "read" : "not there", g_settings.mode == ButtonMode::Game ? "is the game's START (game)"
+                                                                          : "opens the mod's VR menu, never START (vr)",
+        g_settings.pause ? "on" : "off", g_settings.screen ? "on (its menus on the floating screen)" : "off");
+}
+
+Settings Current() {
+    std::lock_guard lock(g_mutex);
+    return g_settings;
+}
+
+void AddPage(const std::string& name, PageFn content, RowFn row) {
+    if (name.empty() || !content) return;
+    std::lock_guard lock(g_mutex);
+    AddLocked(name, content, row);
+    Log("vr menu (in game): page \"%s\" added", name.c_str());
+}
+
+void Close(const char* why) {
+    std::lock_guard lock(g_mutex);
+    CloseLocked(why && *why ? why : "?");
+    g_shown.store(g_open, std::memory_order_relaxed);
+}
+
+bool Shown() { return g_shown.load(std::memory_order_relaxed); }
+
+bool GameMenuScreen() { return g_menuScreen.load(std::memory_order_relaxed); }
+
+XrOut XrUpdate(const XrIn& in) {
+    XrOut out;
+    // What is done outside the lock (the pages' handlers may take their own).
+    Action action = Action::None;
+    int page = -1;
+    std::string rowId;
+    PageFn content = nullptr;
+    RowFn row = nullptr;
+    {
+        std::lock_guard lock(g_mutex);
+        // A game menu screen (bout 251): logged, and (screen on) its image on the floating
+        // screen and the player's buttons straight to the game.
+        const uint64_t now = GetTickCount64();
+        const MenuEvent event = g_gameMenu.Update(in.gameMenu, now);
+        if (event == MenuEvent::Opened) {
+            Log("game menu: OPEN (the game's options pause count %d, its time scale %.2f)%s", in.gameMenuCount,
+                in.timeScale,
+                g_settings.screen ? ": on the floating screen; the player's buttons and sticks straight to the game"
+                                  : " (menu_button.txt screen off: the view as it was)");
+        } else if (event == MenuEvent::Closed) {
+            Log("game menu: CLOSED after %.1f s (pause count %d, time scale %.2f)",
+                static_cast<double>(now - g_gameMenu.since()) / 1000.0, in.gameMenuCount, in.timeScale);
+        }
+        const bool screen = g_settings.screen && g_gameMenu.up();
+        g_menuScreen.store(screen, std::memory_order_relaxed);
+        out.gameMenuScreen = screen;
+
+        RouteIn route;
+        route.button = in.button;
+        route.mode = g_failed ? ButtonMode::Game : g_settings.mode;
+        route.open = g_open;
+        route.bootMenu = in.bootMenu;
+        route.guideOpen = in.guideOpen;
+        route.gameMenu = g_gameMenu.up() || in.gameMenu;
+        const RouteOut r = g_router.Update(route);
+        out.startToGame = r.startToGame;
+        if (r.press) Log("vr menu (in game): the menu button: %s", r.why);
+        if (r.open) OpenLocked(in);
+        if (r.close) CloseLocked("the menu button");
+        // The boot's menu took the hands, or the game's menu came up some other way: ours goes.
+        if (g_open && (in.bootMenu || g_gameMenu.up())) {
+            CloseLocked(in.bootMenu ? "the VR main menu is up" : "a game menu screen came up");
+        }
+
+        if (g_open) {
+            if (in.headValid) {
+                float fx = 0.0f, fz = -1.0f;
+                vm::LevelForward(in.headQ, &fx, &fz);
+                float px = 0.0f, pz = -1.0f;
+                vm::PanelForward(g_panel, &px, &pz);
+                if (!g_placed || g_follow.Update(fx, fz, px, pz, in.dt)) {
+                    g_panel = vm::Place(in.head, fx, fz);
+                    g_placed = true;
+                }
+                for (int i = 0; i < 3; ++i) g_eye[i] = in.head[i];
+            }
+            if (g_placed) {
+                Input input;
+                for (int h = 0; h < 2; ++h) {
+                    float distance = 0.0f;
+                    input.hand[h] = vm::Aim(g_panel, in.ray[h], in.trigger[h], &distance);
+                    g_rays[h] = in.ray[h];
+                    g_rayLength[h] = input.hand[h].onPanel ? distance : vm::kLaserFree;
+                    g_hands[h] = input.hand[h];
+                    const int key = input.hand[h].onPanel ? static_cast<int>(input.hand[h].u * 480.0f) * 1000 +
+                                                                 static_cast<int>(input.hand[h].v * 320.0f)
+                                                           : -1;
+                    if (key != g_dotKey[h]) {
+                        g_dotKey[h] = key;
+                        g_dirty = true;
+                    }
+                }
+                input.stickY = in.stickY;
+                input.a = in.a;
+                input.b = in.b;
+                const Page before = g_machine.page();
+                const Output o = g_machine.Update(input);
+                if (o.changed) g_dirty = true;
+                for (int h = 0; h < 2; ++h) {
+                    if (o.hoverTick[h]) {
+                        out.pulse[h] = 0.15f;
+                        out.pulseNs[h] = 10000000;
+                    }
+                }
+                if (o.clicked != Item::None) {
+                    const int hand = o.clickHand == 0 || o.clickHand == 1 ? o.clickHand : 1;
+                    out.pulse[hand] = o.refused ? 0.3f : 0.6f;
+                    out.pulseNs[hand] = o.refused ? 15000000 : 30000000;
+                    Log("vr menu (in game): %s clicked with %s%s", ItemName(o.clicked), HandName(o.clickHand),
+                        o.refused ? " (greyed: nothing)" : "");
+                }
+                if (g_machine.page() != before) {
+                    Log("vr menu (in game): page %s -> %s", PageName(before), PageName(g_machine.page()));
+                }
+                action = o.action;
+                page = o.page;
+                rowId = o.rowId;
+                if (page >= 0 && page < static_cast<int>(g_openPages.size())) {
+                    content = g_openPages[static_cast<size_t>(page)].content;
+                    row = g_openPages[static_cast<size_t>(page)].row;
+                }
+                switch (action) {
+                    case Action::Close: CloseLocked("B"); break;
+                    case Action::Resume: CloseLocked("Resume"); break;
+                    case Action::GameMenu:
+                        CloseLocked("Game menu: the game's own pause menu");
+                        break;
+                    case Action::Map: CloseLocked("Map: the game's map"); break;
+                    default: break;
+                }
+            }
+        }
+    }
+    // The picks done outside the lock.
+    switch (action) {
+        case Action::GameMenu:
+            input::PressStart();
+            out.pressedStart = true;
+            Log("vr menu (in game): Game menu: START sent once (the game's pause menu; the menu button or B closes "
+                "it, its screen on the floating screen)");
+            break;
+        case Action::Map:
+            input::PressBack();
+            Log("vr menu (in game): Map: BACK sent once (the pad's touch pad: the game's map)");
+            break;
+        case Action::Quit: {
+            HWND window = GameWindow();
+            const bool sent = window && PostMessageW(window, WM_CLOSE, 0, 0);
+            Log("vr menu (in game): Quit game: %s", sent ? "WM_CLOSE sent to the game's window"
+                                                        : "the game's window was NOT found");
+            std::lock_guard lock(g_mutex);
+            if (!sent) g_machine.SetStatus("The game's window was not found: quit from the Game menu.");
+            g_dirty = true;
+            break;
+        }
+        case Action::OpenPage:
+        case Action::Row: {
+            std::string status;
+            bool ok = true;
+            if (action == Action::Row) {
+                ok = row && row(rowId, &status);
+                Log("vr menu (in game): row \"%s\" of page %d: %s%s%s", rowId.c_str(), page, ok ? "done" : "nothing",
+                    status.empty() ? "" : ": ", status.c_str());
+                if (!ok) {
+                    out.pulse[1] = 0.3f;
+                    out.pulseNs[1] = 15000000;
+                }
+            }
+            const PageContent c = content ? content() : PageContent{};
+            std::lock_guard lock(g_mutex);
+            if (g_open && g_machine.page() == Page::Added && g_machine.added() == page) {
+                g_machine.SetContent(c);
+                if (!status.empty()) g_machine.SetStatus(status);
+                g_dirty = true;
+            }
+            break;
+        }
+        default:
+            break;
+    }
+    {
+        std::lock_guard lock(g_mutex);
+        // The picture.
+        if (g_open) {
+            if (g_bgra != in.bgra || g_canvas.width != kWidth) {
+                g_bgra = in.bgra;
+                g_canvas = dp::Canvas(kWidth, kHeight, g_bgra);
+                g_dirty = true;
+            }
+            if (g_dirty && g_placed) Draw(&g_canvas, g_machine, g_hands, g_paused);
+        }
+        out.shown = g_open;
+        out.holdPad = !g_open && g_letGo.Update(in.anyDown);
+        g_shown.store(g_open, std::memory_order_relaxed);
+    }
+    return out;
+}
+
+const uint32_t* Pixels(bool* changed) {
+    std::lock_guard lock(g_mutex);
+    if (changed) *changed = g_dirty;
+    return g_open && g_placed && g_canvas.width == kWidth ? g_canvas.pixels.data() : nullptr;
+}
+
+void PixelsSent() {
+    std::lock_guard lock(g_mutex);
+    g_dirty = false;
+}
+
+bool PanelPose(float position[3], float orientation[4], float size[2]) {
+    std::lock_guard lock(g_mutex);
+    if (!g_open || !g_placed) return false;
+    vm::QuadPose(g_panel, position, orientation, size);
+    return true;
+}
+
+int Lasers(float position[2][3], float orientation[2][4], float size[2][2]) {
+    std::lock_guard lock(g_mutex);
+    if (!g_open || !g_placed) return 0;
+    int n = 0;
+    for (int h = 0; h < 2; ++h) {
+        prompt::Panel strip;
+        if (!vrmenu::RayStrip(g_rays[h], g_rayLength[h], g_eye, &strip)) continue;
+        vm::QuadPose(strip, position[n], orientation[n], size[n]);
+        ++n;
+    }
+    return n;
+}
+
+void PanelFailed() {
+    std::lock_guard lock(g_mutex);
+    if (g_failed) return;
+    g_failed = true;
+    CloseLocked("its panel could not be made");
+    Log("vr menu (in game): its panel could not be made: the menu button is the game's START this start");
+}
+
+}  // namespace tsv::ingamemenu

@@ -142,6 +142,9 @@ inline const std::vector<Default>& All() {
         {L"sound_block.txt", ""},
         // `vr on`: the VR main menu in the boot's realm (VrMainMenu.h; on with no line too).
         {L"main_menu.txt", "vr on\n"},
+        // The menu button opens the mod's VR menu in play, never the game's START (InGameMenu.h;
+        // the owner, 2026-12-09); `game` gives the old way.
+        {L"menu_button.txt", "vr\npause on\nscreen on\n"},
         {L"auto_continue.txt", ""},
         {L"seamless_boot.txt", "arrival probe\n"},
         // The debug panel in the headset, lower left (the owner, bout 245; on "for now").

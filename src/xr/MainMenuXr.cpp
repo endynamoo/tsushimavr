@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "common/Log.h"
+#include "game/InGameMenuGame.h"
 #include "game/SeamlessBootGame.h"
 #include "game/VrMainMenu.h"
 #include "game/VrMainMenuGame.h"
@@ -110,6 +111,34 @@ uint32_t Layers(const XrView views[2], XrSpace space, float floorHeight, const X
             if (menupanellayer::LaserQuad(space, lp[i], lq[i], ls[i], &g_laserQuads[i])) {
                 out[count++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&g_laserQuads[i]);
             }
+        }
+    }
+    return count;
+}
+
+uint32_t InGameLayers(XrSpace space, const XrCompositionLayerBaseHeader** out, uint32_t room) {
+    if (!out || room < 1) return 0;
+    bool changed = false;
+    const uint32_t* pixels = ingamemenu::Pixels(&changed);
+    if (!pixels) return 0;
+    if (!menupanellayer::Make()) {
+        ingamemenu::PanelFailed();
+        return 0;
+    }
+    if (changed && menupanellayer::Upload(pixels, ingamemenu::kWidth, ingamemenu::kHeight)) {
+        ingamemenu::PixelsSent();
+    }
+    uint32_t count = 0;
+    float position[3], orientation[4], size[2];
+    if (ingamemenu::PanelPose(position, orientation, size) &&
+        menupanellayer::PanelQuad(space, position, orientation, size, &g_panelQuad)) {
+        out[count++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&g_panelQuad);
+    }
+    float lp[2][3], lq[2][4], ls[2][2];
+    const int lasers = ingamemenu::Lasers(lp, lq, ls);
+    for (int i = 0; i < lasers && room > count; ++i) {
+        if (menupanellayer::LaserQuad(space, lp[i], lq[i], ls[i], &g_laserQuads[i])) {
+            out[count++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&g_laserQuads[i]);
         }
     }
     return count;

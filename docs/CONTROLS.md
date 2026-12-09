@@ -122,7 +122,7 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 |---|---|---|---|---|---|---|
 | Motion guide | Prayer clap at your chest: both grips and both triggers, hands together, no sword in hand, held 0.3 s (`docs/VR-MENU.md`) | None | Both, GripTrigger | `no_vr_menu.txt` | On | New |
 | Skip cutscene | Hold A button for 2 s ([CUTSCENE-SKIP.md](CUTSCENE-SKIP.md)) | None | Right, A | - | On | New |
-| Pause, map | Left menu button | Start | Left, Menu | - | On | Tested |
+| VR menu, pause | Left menu button: the mod's VR menu (Resume, Game menu, Map, Equipment, Settings, Quit game; [VR-MAIN-MENU.md](VR-MAIN-MENU.md) 4.6) | Start | Left, Menu | `menu_button.txt` (`game`: the game's START as before) | On | New |
 | Choose | A button | A | Right, A | - | On | Tested |
 | Back | B button | B | Right, B | - | On | Tested |
 | X, Y | X and Y buttons | X, Y | Left, XY | - | On | Tested |
@@ -146,7 +146,7 @@ Not done: the clips themselves (none recorded yet; CONTROL-CLIPS.md lists them),
 
 ## Unclear, for the owner
 
-1. **View/Back is never sent** (`pad.back` is never set in HeadTracking.cpp). The game's map/touchpad button has no control; START opens the menus. Decided: the map gesture below (not built).
+1. **View/Back** (the game's map, the pad's touch pad) is sent only by the VR menu's Map row (2026-12-09, `input::PressBack`). The map gesture below is still not built.
 2. **Left trigger is kept from the game in play** (bow_grips.txt 7th number 0): LT only reaches the game in menus. Bow only from the back.
 3. **Right trigger passes through**: what it does in the game is not in the code; the guide just says RT. R3 no longer reaches the game (2026-12-06): the right stick click's tap is the crouch. In the pad presets R3 was the bow's concentration (btnk 0x0D), a second stealth binding (btnks 7 and 8) and the menus' R3; the mod logs the live list once at start ("crouch: ... is:").
 4. **An empty right grip is still RB** (throws the game's chosen tool, "Chosen tool" on the page). The guard decision removed the left grip's LB only. Should the right grip's RB go too ("empty grips must not press LB/RB")?

@@ -85,6 +85,8 @@
 #include "render/ControllerOverlay.h"
 #include "game/VrMenu.h"
 #include "game/VrMainMenuGame.h"
+#include "game/InGameMenuGame.h"
+#include "game/MainMenuGame.h"
 #include "game/HandSigns.h"
 #include "game/JutsuGame.h"
 #include "game/PrayerPose.h"
@@ -3746,6 +3748,33 @@ vrmenu::Ray PointerRay(int hand, XrTime time) {
 
 bool g_guideAsk = false;  // the hand signs' "guide" spell: open the guide next frame
 
+// The in-game VR menu's Settings page (ingamemenu::AddPage): the switches that work in VR now.
+ingamemenu::PageContent InGameSettingsPage() {
+    ingamemenu::PageContent page;
+    page.title = "Settings";
+    page.lines.push_back("More settings: the launcher's Settings, and the Game menu's Options.");
+    page.lines.push_back(ingamemenu::Current().mode == ingamemenu::ButtonMode::Vr
+                             ? "Menu button: this menu (menu_button.txt vr; game for the game's START)."
+                             : "Menu button: the game's START (menu_button.txt game).");
+    page.rows.push_back({"guide", "Controls guide", true, false, false});
+    page.rows.push_back({"debug", "Debug panel: show or hide", true, false, false});
+    return page;
+}
+
+bool InGameSettingsRow(const std::string& id, std::string* status) {
+    if (id == "guide") {
+        g_guideAsk = true;  // UpdateVrMenu opens it next frame (the XR thread: PollActions)
+        ingamemenu::Close("Settings: the controls guide");
+        return true;
+    }
+    if (id == "debug") {
+        debugpanellayer::ToggleShown();
+        *status = "The debug panel is shown or hidden (both stick clicks do it too).";
+        return true;
+    }
+    return false;
+}
+
 // Once an input frame, with the player's own grips, triggers, B and right stick. Says what
 // the game may not have (vrmenu::Output); the caller takes it off the pad.
 vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b, float stickX,
@@ -4499,6 +4528,13 @@ void PollActions(XrTime time) {
     sources.Note("the player's own trigger or grip", pad);
     // The VR menu first (docs/VR-MENU.md): a clap being made, or the menu open, keeps the
     // grips and triggers (and the B that closed it) from everything below and from the game.
+    // The player's own buttons as read (the in-game VR menu, and the game's own menus: past
+    // everything of the mod's that keeps them from the game).
+    const bool menuButton = pad.start;
+    const bool rawA = pad.a, rawB = pad.b, rawX = pad.x, rawY = pad.y;
+    const float rawTrigger[2] = {pad.leftTrigger, pad.rightTrigger};
+    const bool rawShoulder[2] = {pad.leftShoulder, pad.rightShoulder};
+    ingamemenu::XrOut inGame;
     vrmenu::Output menu;
     {
         const float grip[2] = {FloatState(g_gripAction, g_handPaths[0]),
@@ -4507,7 +4543,10 @@ void PollActions(XrTime time) {
         menu = UpdateVrMenu(grip, trigger, pad.b, VectorState(g_stickAction, g_handPaths[1]).x,
                             time);
         // The seal stance (HandSigns.h): its clap forming, the stance, and until let go after.
-        const handsigns::Output signs = UpdateHandSigns(grip, trigger);
+        // Not while the in-game VR menu is up (its lasers click with the triggers).
+        static constexpr float kNoHands[2] = {0.0f, 0.0f};
+        const bool inGameUp = ingamemenu::Shown();
+        const handsigns::Output signs = UpdateHandSigns(inGameUp ? kNoHands : grip, inGameUp ? kNoHands : trigger);
         if (signs.blockHands) {
             pad.leftShoulder = pad.rightShoulder = false;
             pad.leftTrigger = pad.rightTrigger = 0.0f;
@@ -4554,6 +4593,50 @@ void PollActions(XrTime time) {
         if (bootMenu.shown) {
             pad = input::GamepadState{};
             menu.blockPad = true;  // the sticks too, below
+        }
+        // The in-game VR menu on the menu button (game/InGameMenuGame.h, menu_button.txt): the
+        // button opens and closes it and reaches the game only as menu_button.txt says; while it
+        // is up (and until everything is let go after) the game gets a neutral pad.
+        ingamemenu::XrIn ig;
+        ig.button = menuButton;
+        ig.bootMenu = bootMenu.shown || boot.realm;
+        ig.guideOpen = g_vrMenu.open();
+        ig.gameMenu = mainmenu::GameMenuUp(&ig.gameMenuCount);
+        ig.timeScale = blockhit::GameTimeScale();
+        ig.cutscene = CutsceneDetected() || clockslot::CutsceneNow(GetTickCount64());
+        ig.ray[0] = PointerRay(0, time);
+        ig.ray[1] = PointerRay(1, time);
+        ig.trigger[0] = rawTrigger[0];
+        ig.trigger[1] = rawTrigger[1];
+        {
+            const XrVector2f leftStick = VectorState(g_stickAction, g_handPaths[0]);
+            const XrVector2f rightStick = VectorState(g_stickAction, g_handPaths[1]);
+            ig.stickY = std::fabs(leftStick.y) > std::fabs(rightStick.y) ? leftStick.y : rightStick.y;
+        }
+        ig.a = rawA || rawX;
+        ig.b = rawB || rawY;
+        ig.anyDown = ig.a || ig.b || rawTrigger[0] > 0.3f || rawTrigger[1] > 0.3f || grip[0] > 0.5f || grip[1] > 0.5f;
+        ig.headValid = g_headPoseValid.load(std::memory_order_relaxed);
+        for (int i = 0; i < 3; ++i) ig.head[i] = g_headPosition[i].load(std::memory_order_relaxed);
+        for (int i = 0; i < 4; ++i) ig.headQ[i] = g_headOrientation[i].load(std::memory_order_relaxed);
+        {
+            static uint64_t lastUs = 0;
+            const uint64_t nowUs = GetTickCount64() * 1000;
+            ig.dt = lastUs && nowUs > lastUs ? static_cast<float>(nowUs - lastUs) * 1.0e-6f : 0.0f;
+            lastUs = nowUs;
+        }
+        ig.bgra = mainmenuxr::Bgra();
+        inGame = ingamemenu::XrUpdate(ig);
+        for (int side = 0; side < 2; ++side) {
+            if (inGame.pulse[side] > 0.0f) {
+                PulseHand(side, inGame.pulse[side], inGame.pulseNs[side], haptics::Category::Menu);
+            }
+        }
+        if (!bootMenu.shown) pad.start = inGame.startToGame;
+        if (inGame.pressedStart) g_startPress.store(GetTickCount64(), std::memory_order_relaxed);
+        if (inGame.shown || inGame.holdPad) {
+            pad = input::GamepadState{};
+            menu.blockPad = true;
         }
     }
     // The fist gate (game/FistGate.h, hand_to_hand.txt fist_gate): a free fist's grip takes
@@ -4859,7 +4942,8 @@ void PollActions(XrTime time) {
     // The game's time stopped in play: a tutorial's prompt waits for a button (FreezePrompt.h,
     // docs/FLASHBACK.md). Its buttons are its own then, and a swing is its attack.
     static freeze::Prompt freezePrompt;
-    const freeze::Output frozen = FreezeUpdate(freezePrompt, gameplay);
+    // Not the VR menu's own pause (InGameMenuGame.cpp): its time stop is no tutorial's.
+    const freeze::Output frozen = FreezeUpdate(freezePrompt, gameplay && !inGame.shown && !inGame.holdPad);
     if (frozen.frozen) {
         sword = SwordState{};  // not known: SwordButtons and KeepLeftTrigger leave the pad be
         pad.x = pad.x || frozen.pressX;
@@ -4957,6 +5041,31 @@ void PollActions(XrTime time) {
         const bool start = pad.start;
         pad = input::GamepadState{};
         pad.start = start;
+    }
+    if (inGame.gameMenuScreen && !inGame.shown) {
+        // A game menu screen is up (bout 251: the Skills tab could not be left): the player's own
+        // buttons and sticks reach it, past the mod's blocks (the sword's, the fists', the reins').
+        const XrVector2f menuLeft = VectorState(g_stickAction, g_handPaths[0]);
+        const XrVector2f menuRight = VectorState(g_stickAction, g_handPaths[1]);
+        pad.a = rawA;
+        pad.b = rawB;
+        pad.x = rawX;
+        pad.y = rawY;
+        pad.leftShoulder = rawShoulder[0];
+        pad.rightShoulder = rawShoulder[1];
+        pad.leftTrigger = rawTrigger[0];
+        pad.rightTrigger = rawTrigger[1];
+        pad.leftThumb = rawL3;
+        pad.leftStickX = menuLeft.x;
+        pad.leftStickY = menuLeft.y;
+        pad.rightStickX = menuRight.x;
+        pad.rightStickY = menuRight.y;
+        static uint64_t menuLogged = 0;
+        const uint64_t menuNow = GetTickCount64();
+        if ((rawA || rawB) && menuNow - menuLogged >= 1000) {
+            menuLogged = menuNow;
+            Log("game menu: the player's %s straight to the game", rawB ? "B" : "A");
+        }
     }
     input::NoteSources(sources.lt(), sources.lb());
     input::Update(pad);
@@ -6898,6 +7007,10 @@ bool CreateSwapchain() {
     // The HUD in VR has a pipeline too: it is made with the overlays (MakePipelines).
     // The VR main menu's realm and panel (xr/MainMenuXr.h): made when first needed.
     mainmenuxr::Init(g_device, g_queue, g_session, g_swapchainFormat, g_swapchainWidth, g_swapchainHeight, g_exeDir);
+    // The in-game VR menu on the menu button (game/InGameMenu.h, menu_button.txt), and its
+    // Settings page: the mod's in-VR switches.
+    ingamemenu::Setup(g_exeDir);
+    ingamemenu::AddPage("Settings", InGameSettingsPage, InGameSettingsRow);
     return true;
 }
 
@@ -7911,8 +8024,11 @@ void ThreadMain() {
         clock.Lap(looptiming::Stage::Acquire);
         XrView drawViews[2] = {views[0], views[1]};
         const bool diagnosticView = ProjectionTest() || ProjectionSliceOne();
+        // A game menu screen up (menu_button.txt screen, bout 251): its image on the floating
+        // screen, never Jin's eyes with the menu unseen.
         const bool showVr = g_frames[1].slot >= 0 && g_frames[1].view.vr &&
-                            g_frames[1].view.tanH > 0.0f && g_frames[1].view.tanV > 0.0f;
+                            g_frames[1].view.tanH > 0.0f && g_frames[1].view.tanV > 0.0f &&
+                            !ingamemenu::GameMenuScreen();
         if (showVr && !diagnosticView && g_maker.nextOverlay > 0) {
             // In play, and the prompt's panel was tried (made, or left out): the calibration
             // prompt may show (AutoCalibration.cpp).
@@ -8051,32 +8167,43 @@ void ThreadMain() {
             panel = debugpanellayer::Layer(g_space, head, orientation, &panelQuad);
         }
         const uint32_t panelRoom = panel ? 1u : 0u;
+        // The in-game VR menu's panel and lasers (menu button, xr/MainMenuXr.h InGameLayers), over
+        // everything; the HUD gives way to them.
+        const XrCompositionLayerBaseHeader* inGameLayers[3] = {};
+        const uint32_t inGameCount =
+            rendered && !cover && g_maxLayers > 1 + panelRoom
+                ? mainmenuxr::InGameLayers(g_space, inGameLayers, std::min<uint32_t>(g_maxLayers - 1 - panelRoom, 3u))
+                : 0u;
         const int hudRoom =
-            static_cast<int>(g_maxLayers > 1 + panelRoom
-                                 ? std::min<uint32_t>(g_maxLayers - 1 - panelRoom, hud::kMostQuads)
+            static_cast<int>(g_maxLayers > 1 + panelRoom + inGameCount
+                                 ? std::min<uint32_t>(g_maxLayers - 1 - panelRoom - inGameCount, hud::kMostQuads)
                                  : 0);
         // None while the seamless boot's black or fade is on (the fade does not dim them).
-        const int hudCount = rendered && showVr && !diagnosticView && boot.hud
+        const int hudCount = rendered && showVr && !diagnosticView && boot.hud && !inGameCount
                                  ? HudQuads(views, viewCount, hudQuads, hudRoom)
                                  : 0;
-        const XrCompositionLayerBaseHeader* firstPersonLayers[2 + hud::kMostQuads] = {
+        const XrCompositionLayerBaseHeader* firstPersonLayers[2 + hud::kMostQuads + 3] = {
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection)};
         for (int i = 0; i < hudCount; ++i) {
             firstPersonLayers[1 + i] =
                 reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hudQuads[i]);
         }
-        const XrCompositionLayerBaseHeader* screenLayers[2] = {screenLayer, nullptr};
+        const XrCompositionLayerBaseHeader* screenLayers[2 + 3] = {screenLayer, nullptr};
         if (panel) {
             firstPersonLayers[1 + hudCount] =
                 reinterpret_cast<const XrCompositionLayerBaseHeader*>(&panelQuad);
             screenLayers[1] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&panelQuad);
+        }
+        for (uint32_t i = 0; i < inGameCount; ++i) {
+            firstPersonLayers[1 + hudCount + panelRoom + i] = inGameLayers[i];
+            screenLayers[1 + panelRoom + i] = inGameLayers[i];
         }
         clock.Lap(looptiming::Stage::Layers);
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
         endInfo.displayTime = frameState.predictedDisplayTime;
         endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
         endInfo.layerCount =
-            rendered ? (firstPerson ? 1u + static_cast<uint32_t>(hudCount) : 1u) + panelRoom : 0u;
+            rendered ? (firstPerson ? 1u + static_cast<uint32_t>(hudCount) : 1u) + panelRoom + inGameCount : 0u;
         endInfo.layers = rendered ? (firstPerson ? firstPersonLayers : screenLayers) : nullptr;
         XrCompositionLayerQuad coverQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
         const XrCompositionLayerBaseHeader* coverLayer = nullptr;

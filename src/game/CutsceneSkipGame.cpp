@@ -140,6 +140,7 @@ Settings CurrentSettings() {
 // of its own, never the skip's (Mushin.h SlotOwner). In a standoff the standoff owns it.
 std::atomic<float> g_standoffWant{1.0f};
 std::atomic<float> g_mushinWant{1.0f};
+std::atomic<bool> g_menuPause{false};  // clockslot::WantMenuPause: the focus slot at 0
 std::atomic<float> g_focusApplied{1.0f};  // FocusScale, for any thread
 int g_standoffSlot = -1;  // the focus slot
 float g_standoffApplied = 1.0f;
@@ -389,14 +390,15 @@ void NoteImage(bool scripted, bool gameplay, bool menu) {
     const mushin::SlotWant focus = mushin::Arbitrate(g_standoffWant.load(std::memory_order_relaxed),
                                                      g_mushinWant.load(std::memory_order_relaxed));
     if (focus.owner != mushin::Owner::None) g_focusOwner = focus.owner;
-    const float standoff = focus.scale;
+    const bool menuPause = g_menuPause.load(std::memory_order_relaxed);
+    const float standoff = menuPause ? 0.0f : focus.scale;
     if (standoff != g_standoffApplied ||
         (g_standoffSlot >= 0 && standoff != 1.0f && SlotScales()[g_standoffSlot] != standoff)) {
-        PutStandoff(standoff, "the game's thread");
+        PutStandoff(standoff, menuPause ? "the game's thread, the VR menu's pause" : "the game's thread");
     }
     // Jin keeps his real speed in Mushin's focus (the game's time dilation on him, the inverse
     // of what the slot holds now), on this thread with the slot; not in the standoff's.
-    mushin::JinTime(focus.owner == mushin::Owner::Mushin && g_focusOwner == mushin::Owner::Mushin
+    mushin::JinTime(!menuPause && focus.owner == mushin::Owner::Mushin && g_focusOwner == mushin::Owner::Mushin
                         ? g_standoffApplied
                         : 1.0f);
 }
@@ -618,6 +620,21 @@ void WantFocus(mushin::Owner who, float scale) {
 }
 
 void WantStandoff(float scale) { WantFocus(mushin::Owner::Standoff, scale); }
+
+void WantMenuPause(bool on) {
+    using namespace cutsceneskip;
+    if (g_menuPause.exchange(on, std::memory_order_relaxed) == on) return;
+    Log("focus: the VR menu's pause %s", on ? "wanted (the game's time to 0 at its next image)"
+                                            : "let go (the game's time as before)");
+    if (on) return;
+    // Let go while the game's thread is quiet (a load): the slot back to what the others want.
+    if (GetTickCount64() - g_lastGameApply.load(std::memory_order_relaxed) > 1000) {
+        const mushin::SlotWant want = mushin::Arbitrate(g_standoffWant.load(std::memory_order_relaxed),
+                                                        g_mushinWant.load(std::memory_order_relaxed));
+        std::lock_guard lock(g_slotMutex);
+        if (g_standoffApplied != want.scale) PutStandoff(want.scale, "the VR menu, the game's thread was quiet");
+    }
+}
 
 float FocusScale() { return cutsceneskip::g_focusApplied.load(std::memory_order_relaxed); }
 

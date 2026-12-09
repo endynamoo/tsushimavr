@@ -75,6 +75,11 @@ namespace tsv::clockslot {
 void WantFocus(mushin::Owner who, float scale);
 // WantFocus(Owner::Standoff, scale).
 void WantStandoff(float scale);
+// The in-game VR menu's pause (InGameMenuGame.cpp, menu_button.txt `pause`): while on, the focus
+// slot holds 0 (the game's time stopped, as its own pause does with slot 9), over the standoff's
+// and Mushin's wants; off, theirs again. If the game's thread is quiet for a second, the 1 is
+// put back from here. Any thread.
+void WantMenuPause(bool on);
 // What the focus slot holds now (1: no focus). The game's time scale (+0x149EE00) is the least
 // of its slots under 1, so the game's own slow motion is a scale under this (Mushin.h
 // GameOwnScale, BlockHit).
