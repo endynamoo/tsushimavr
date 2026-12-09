@@ -2275,6 +2275,19 @@ set_target_properties(quiver_mesh_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for map_scroll.txt: the scroll's place on the right forearm (the kunai's
+# mirrored), the left grip's take and let-go and the map's presses, the thumb rest at the quiver,
+# and its mesh (header only). Run:
+#   build\bin\map_scroll_selftest.exe
+add_executable(map_scroll_selftest tests/map_scroll_selftest.cpp)
+target_include_directories(map_scroll_selftest PRIVATE src)
+target_compile_options(map_scroll_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(map_scroll_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the arrow's aim help (header only). Run:
 #   build\bin\arrow_assist_selftest.exe
 add_executable(arrow_assist_selftest tests/arrow_assist_selftest.cpp)

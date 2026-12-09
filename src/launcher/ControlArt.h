@@ -68,6 +68,7 @@ inline const wchar_t* SpotTag(controls::Spot s) {
         case Spot::LeftShoulder: return L"back";
         case Spot::RightShoulder: return L"shoulder";
         case Spot::LeftForearm: return L"forearm";
+        case Spot::RightForearm: return L"arm";
         case Spot::RightChest: return L"chest";
         case Spot::Blade: return L"blade";
         case Spot::Reins: return L"reins";

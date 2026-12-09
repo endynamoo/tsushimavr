@@ -224,6 +224,17 @@ inline const std::vector<Choice>& WeaponPhysicsChoices() {
 
 // Getting on the horse by walking or jumping to it (auto_mount.txt: AutoInteract.h's horse kind,
 // the owner 2026-12-08).
+// map_scroll.txt (game/MapScroll.h): the scroll on the right forearm that opens the game's map
+// while the left grip holds it, or the right thumb rest at the quiver. Off with no file.
+inline const std::vector<Choice>& MapScrollChoices() {
+    static const std::vector<Choice> all = {
+        {L"Off", nullptr},
+        {L"Scroll on the right forearm", "forearm\n"},
+        {L"Thumb rest at the quiver", "quiver\n"},
+    };
+    return all;
+}
+
 inline const std::vector<Choice>& AutoMountChoices() {
     static const std::vector<Choice> all = {
         {L"On", nullptr},
@@ -727,6 +738,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Hands, L"self_touch.txt", Kind::On, L"Empty hands stop at Jin's body, each other and the sword", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"open_hand.txt", Kind::On, L"Empty hands are open", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"fingers.txt", Kind::On, L"Fingers get ready for surfaces", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Hands, L"map_scroll.txt", Kind::Choice, L"Map scroll: grip the scroll on Jin's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &MapScrollChoices()},
         {Tab::Hands, L"torso_gadgets.txt", Kind::On, L"Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"no_gadget_meshes.txt", Kind::Off, L"Show the gourd, kunai and bombs on Jin and in his hand", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"no_touch_haptics.txt", Kind::Off, L"Controllers buzz when a hand touches something", 0, {}, {}, {}, Rule::None, false, false},

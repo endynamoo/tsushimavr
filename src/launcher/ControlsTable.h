@@ -75,7 +75,7 @@ enum class Part : uint8_t { None, Grip, Trigger, Stick, StickClick, ThumbRest, A
 // behind, so the player's left is on the left.
 enum class Spot : uint8_t {
     None, Mouth, Hilt, LeftHip, RightHip, LeftShoulder, RightShoulder, LeftForearm, RightChest,
-    Blade, Reins, Waist
+    Blade, Reins, Waist, RightForearm
 };
 
 // The motion, when there is no body spot to show.
@@ -248,6 +248,10 @@ inline constexpr Control kControls[] = {
     // --- Gadgets -----------------------------------------------------------------------------
     {Group::Gadgets, L"Kunai", L"Grip left forearm, throw", L"RB",
      Hand::Right, Part::Grip, Spot::LeftForearm, Motion::Throw, L"torso_gadgets.txt", Status::Tested, Default::On, L"kunai.gif"},
+    // map_scroll.txt (game/MapScroll.h, 2026-12-09): the scroll on the right forearm opens the
+    // game's map while the left grip holds it (`quiver`: the right thumb rest at the quiver).
+    {Group::Gadgets, L"Map scroll", L"Grip right forearm, hold", L"View",
+     Hand::Left, Part::Grip, Spot::RightForearm, Motion::None, L"map_scroll.txt", Status::New, Default::Option, nullptr},
     {Group::Gadgets, L"Sticky bomb", L"Grip right chest, throw", L"RB",
      Hand::Right, Part::Grip, Spot::RightChest, Motion::Throw, L"torso_gadgets.txt", Status::Tested, Default::On, L"sticky-bomb.gif"},
     {Group::Gadgets, L"Smoke bomb", L"Grip right shoulder, throw", L"RB",
