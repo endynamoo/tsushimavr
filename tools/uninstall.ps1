@@ -122,7 +122,7 @@ $names = @(
     'no_calibration_prompt.txt', 'calibrated_this_start.txt', 'handover_early.txt', 'handover_late.txt', 'rein_bisect.txt', 'rein_attach_probe.txt', 'rein_rope_probe.txt',
     'turn_mode.txt', 'snap_fade.txt', 'comfort_vignette.txt', 'no_combat_fx.txt', 'combat_fx.txt',
     # Jin's head parts in the view only (docs/HEADWEAR.md)
-    'hide_hair.txt', 'hide_mask.txt', 'hide_helmet.txt', 'headwear.txt', 'headwear_probe.txt',
+    'hide_hair.txt', 'hide_mask.txt', 'hide_helmet.txt', 'headwear.txt', 'headwear_probe.txt', 'head_view.txt',
     # the VR menu (docs/VR-MENU.md)
     'no_vr_menu.txt', 'no_prayer_pose.txt', 'prayer_pose.txt',
     # the VR controllers' way into the game (xr/PadInject.h; the direct asks, game/DirectAsk.h) and its probe

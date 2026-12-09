@@ -1,5 +1,8 @@
 # Jin's head in his shadow, but not in the view: plan
 
+**Built 2026-12-09: section 6** (`head_view.txt`, on by default). Sections 1-5 are the plan of
+2026-12-02, kept for its reasoning; where they disagree, section 6 is right.
+
 Written 2026-12-02 from static reading only (source, docs, and the exe with capstone).
 Nothing was run. Tags follow RE-NOTES: **[static]** read in code or the exe,
 **[screen]/[live]** already measured in earlier sessions (cited), **[guess]** not checked.
@@ -165,3 +168,107 @@ It answers the two go/no-go questions: are Jin's head draws plain `DrawIndexedIn
 calls (A is possible), and which DSVs are the main view versus shadows. The second step
 is a `skip_draws.txt` list applied only in main-view passes, checked on the flat screen
 first, then in the headset with the list in section 4.
+
+## 6. What was built (2026-12-09): `head_view.txt`
+
+The owner (2026-12-09, headset): with `show_head.txt` his face, eyes and hair were in his own
+view again; the view-only hide is the system now, the joint collapse only a fail-safe. Built on
+`feat/head-view-only`; **not run in the game yet**. Code: `src/game/Headwear.h` (pure: the
+sites, `HeadView`, the state and the collapse decision; `tests/headwear_selftest.cpp`),
+`src/game/HeadwearGame.cpp` (the hooks and the log), `src/game/CameraProbe.cpp`
+(`CollapseHeadNow`, `NoteEyeToSkull`).
+
+### 6.1 Which approach: A, a per-pass draw skip, on the CPU side of the engine
+
+Not at the D3D12 level: both draw traces (2026-12-03 and 12-05) found none of the head's index
+counts and almost no character draws at all, so the plan's (IB, count) keys were dead. Instead
+the skip is where the engine walks a draw list, before anything reaches D3D12: the headwear
+feature's empty-mesh skips (docs/HEADWEAR.md, built 2026-12-06). There the game itself jumps
+over a record whose mesh has no indices; a mid hook sets ZF on that `je` for a draw of his head
+in the main view, so the game takes its own path to the next record. Nothing is posed
+differently, so every shadow pass (sun cascades, the close-up character shadow) keeps the
+whole head, and his pose keeps it for everything else.
+
+- **His head's draws** [live, the headwear probe of 2026-12-08, `tsushimavr.9.log`/`.10.log`]:
+  the record's binding `+0x68` is Jin (also `+0x20` = his `+0x500`/`+0x518`), and the mesh's key
+  at `+0x50` is the `hero_*.xmesh` submesh key. The probe saw his face key
+  `0xB08ACD5E2807DA27` and hair and helmet keys as built-in parts. `head_view.txt` hides every
+  part of the table: face (the head file: face, scalp, eyes, teeth, brows), hair, masks, helmets
+  and hats. Not his body (the keys "not in the table").
+- **The pass** [static, this exe]: each draw-list function is called with a job `{context, list,
+  first, end}`, and the list's first word is its camera (a View: the code reads its `+0x550`
+  origin and `+0x430`/`+0x240` view-projection right after). The skip compares that camera with
+  the main camera `[+0x1EF09D0]` (`MainView`, the one the mod poses). Each site's list is read
+  from the stack slot its own next-record path reloads (A `[rsp+0x78]`, B `[rbp-0x80]`, D
+  `[rsp+0x60]`, E `[rsp+0x70]`); those path bytes are checked at start. Shadow passes draw
+  through their own cameras, so they are never touched.
+- **Why the 2026-12-06 version never hid anything**: it took the view from the render context's
+  `+0x2A60` and compared it with `[+0x1EF0D40]`. The probe shows `+0x2A60` holds the *address*
+  `+0x1EF0D40` itself (image base + 0x1EF0D40 in both runs) for ~99% of his draws, so no draw was
+  ever "main".
+- **Sites**: A `+0x647341` and B `+0xAAFC74` (the two skinned draw lists that call the palette
+  binder; the probe saw ~20,000 of his draws per 2 s there) are the skips. Two more draw lists
+  with the same empty-mesh test, D `+0xAFC2F2` and E `+0xAFCDE3` (signatures
+  `SkinnedDrawEmptyD/E`), are **only watched by the probe**: they take their matrices from the
+  list itself (`+0x600`, `+0x580`), not from its camera, so they may be shadow lists (the
+  close-up shadow?) whose camera word is the main camera, and skipping there could take the head
+  out of the shadow. If the headset still shows part of his head, the probe's `D his N main N`
+  / `E ...` counts say whether it is drawn there.
+- **Both eyes**: native stereo renders the second eye with the same main camera object (B3), and
+  alternate-eye rendering poses the same camera each frame, so both eyes are covered by one test.
+- **Reflections**: the game has only SSR and baked probes (HEAD-MASK-HELMET-RESEARCH.md 2.5); SSR
+  reflects only what the main view drew, so nothing of the head can be reflected anyway.
+- Only through his eyes (play, and cutscenes from his eyes), as before: the 150 ms first-person
+  stamp. Flat views, photo mode and the game's cutscene cameras show everything.
+
+### 6.2 The switch: `head_view.txt` (on without the file; shipped as `on`)
+
+| Word | What |
+|---|---|
+| `on` | (the default) his head, hair, mask and helmet out of the main view only |
+| `off` | not hidden by the view; `show_head.txt` then decides, as before |
+| `probe` | the headwear probe's lines (as `headwear_probe.txt`), now with the cameras and the sites |
+| `radius <cm>` | only while the main camera is within this of his skull joint (10 to 300, 0 = any distance; default 45): a view that has left his body (room scale) sees his head again |
+
+`show_head.txt` stays the opt-out of the old collapse. The collapse (`CollapseHead`, and the
+`body_cull.txt`/`eye_sphere_hide.txt` ways in its place) now runs only when
+`headwear::CollapseHead(showHead)` says so:
+
+| State | When | The old collapse |
+|---|---|---|
+| working | a main-view draw of his head was found in the last second | off: his shadow keeps the head |
+| waiting | hooked, none seen yet (the first frames through his eyes, or not through his eyes) | on until it has worked once this run, then off |
+| LOST | through his eyes for over a second and no main-view draw of his head found | **on** (fail-safe) |
+| NOT hooked | the sites, their lists, the main camera or Jin not found (another build) | **on** (fail-safe) |
+| off | `head_view.txt` `off` | on unless `show_head.txt` |
+
+The collapsed head's draws are still drawn (scaled, not emptied), so they are found and skipped
+too: the first frame through his eyes turns the collapse off by itself. The collar cap
+(`collar.txt`) stays on, since the neck opening is still out of the view.
+
+### 6.3 Test (headset, start from the launcher, recording on)
+
+The log at start:
+
+    headwear: ... (D) found (+0xAFC2F2) / (E) found (+0xAFCDE3)
+    headwear: the draw list's camera at each site (its next-record path): A found, B found, D found, E found
+    headwear: the main camera found (+0x1EF09D0); Jin found (+0x34DBC30)
+    headwear: head view ON: his face, eyes, hair, mask and helmet left out of the main view only ...
+    headwear: the empty-mesh skips A +0x647341, B +0xAAFC74 hooked: his parts can be left out of the view
+
+Then, the first time through his eyes: `headwear: head view WORKING: ... the old head collapse is
+OFF, his shadow keeps his head`. Anything starting `HEAD VIEW FALLBACK` means the old collapse
+is back; then add the word `probe` to `head_view.txt` (read twice a second) and play 30 s: the
+`headwear probe: by site: A his N main N skipped N, ...` and `his cameras: ... (the main camera)`
+lines say which part is missing (with `probe`, D and E are watched too, read only).
+
+In the headset:
+
+1. Look down, up, left, right, turn fast: no face, eyes, hair, mask or helmet (also with a hat).
+2. Sun behind him: his shadow has a head, with the hat or helmet; close, and at 10-30 m.
+3. Ride, fight, a finisher, the bow: hands, sword and bow string still there.
+4. A cutscene from his eyes: the head stays out of the view; the game's own cutscene cameras
+   and photo mode: his head is back.
+5. Native stereo and alternating eyes: both eyes the same.
+6. `head_view.txt` with `off` (live): his face comes back in the view (as with `show_head.txt`),
+   delete it: gone again. With `radius 10` and a step away from him (room scale): his head shows.

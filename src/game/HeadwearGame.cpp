@@ -33,13 +33,31 @@ bool g_binderTried = false;  // the control thread's
 
 safetyhook::MidHook g_siteA;
 safetyhook::MidHook g_siteB;
+safetyhook::MidHook g_siteD;
+safetyhook::MidHook g_siteE;
 safetyhook::InlineHook g_binder;
 std::atomic<bool> g_skipsReady{false};
+bool g_skipsFailed = false;  // the control thread's: the hooks were tried and not made
+bool g_observeTried = false;  // the control thread's: D and E (the probe's)
 
 // Read by the hooks (any render thread).
 std::atomic<bool> g_active{false};  // a part hidden, or the probe
 std::atomic<bool> g_probe{false};
 std::atomic<uint64_t> g_firstPersonTick{0};
+std::atomic<uint64_t> g_firstPersonSince{0};  // when the player last started seeing through his eyes
+
+// head_view.txt (Headwear.h HeadView): his whole head out of the view only.
+std::atomic<bool> g_headViewOn{true};
+std::atomic<float> g_radiusCm{kDefaultRadiusCm};
+std::atomic<uint64_t> g_lastHeadMain{0};  // a main-view draw of his head seen in first person
+std::atomic<float> g_eyeToHeadCm{-1.0f};  // CameraProbe's, each pose through his eyes
+std::atomic<uint64_t> g_eyeToHeadTick{0};
+constexpr uint64_t kEyeToHeadMs = 500;
+HeadView g_headView;  // the control thread's
+bool g_headViewSaid = false;
+HeadViewState g_headViewState = HeadViewState::Waiting;  // the control thread's, for the log
+bool g_headViewStateSaid = false;
+uint64_t g_headViewWorkingSince = 0;
 
 // The control thread's (Poll).
 std::mutex g_configLock;
@@ -52,11 +70,16 @@ uint64_t g_lastTable = 0;
 
 // The probe's counts (any render thread).
 std::atomic<uint32_t> g_drawsA{0}, g_drawsB{0}, g_jinDraws[3] = {}, g_skipped{0};
+// By site (A, B, D, E): his draws, of them in the main view, skipped.
+constexpr int kSites = 4;
+const char kSiteNames[kSites] = {'A', 'B', 'D', 'E'};
+std::atomic<uint32_t> g_siteJin[kSites] = {}, g_siteMain[kSites] = {}, g_siteSkipped[kSites] = {};
+std::atomic<uint32_t> g_headSkipped{0};  // his head's main-view draws skipped (the state's log)
 std::atomic<uint32_t> g_faults{0};
 std::mutex g_tableLock;
 ProbeTable g_table;  // g_tableLock
 struct ViewSeen {
-    uint64_t view = 0;
+    uint64_t view = 0;  // the draw list's camera
     int32_t kind = 0;
     uint32_t draws = 0;
 };
@@ -125,7 +148,7 @@ const Config& HookConfig() {
 }
 
 struct Facts {
-    uint64_t owner = 0, link = 0, hero = 0, model = 0, view = 0, key = 0;
+    uint64_t owner = 0, link = 0, hero = 0, model = 0, view = 0, key = 0;  // view: the camera
     int32_t kind = 0;
     uint32_t indices = 0;
     int16_t skin = 0;
@@ -142,8 +165,9 @@ bool ReadJin(uintptr_t binding, Facts* f) {
     return MatchJin(f->owner, f->link, f->hero, f->model) != 0;
 }
 
-void ReadDraw(uintptr_t context, uintptr_t part, uintptr_t mesh, Facts* f) {
-    if (ReadValue(context + kContextView, &f->view) && f->view) {
+// `list`: the site's draw list (from its stack slot); its first word is the camera.
+void ReadDraw(uintptr_t list, uintptr_t part, uintptr_t mesh, Facts* f) {
+    if (list && ReadValue(list, &f->view) && f->view) {
         ReadValue(f->view + kCameraKind, &f->kind);
     }
     ReadValue(mesh + kMeshKey, &f->key);
@@ -172,42 +196,84 @@ void NoteProbe(const Facts& f, uint8_t jin, Pass pass, Part part, bool skipped) 
     if (g_viewCount < kMostViews) g_views[g_viewCount++] = {f.view, f.kind, 1};
 }
 
-// One draw at a site: true to skip it (set ZF on the game's je for an empty mesh).
-bool Decide(uintptr_t context, uintptr_t binding, uintptr_t part, uintptr_t mesh) {
+// One draw at a site (0 A, 1 B, 2 D, 3 E): true to skip it (set ZF on the game's je for an
+// empty mesh). `record`: the 0x80-byte draw record; `listSlot`: where the site keeps its draw
+// list (Headwear.h ListSlot).
+// D and E are read only (`observe`): their lists carry their own matrices (+0x600, +0x580), so
+// they may be shadow lists whose camera word is the main camera; never skipped there.
+bool Decide(int site, uintptr_t record, uintptr_t listSlot, bool observe = false) {
+    uintptr_t binding = 0, part = 0, mesh = 0;
+    if (!ReadValue(record + kRecordBinding, &binding)) return false;
     Facts f;
     if (!ReadJin(binding, &f)) return false;
+    if (!ReadValue(record + kRecordPart, &part) || !ReadValue(part, &mesh)) return false;
     const Config& c = HookConfig();
     const uint8_t jin = MatchJin(f.owner, f.link, f.hero, f.model);
-    ReadDraw(context, part, mesh, &f);
-    uint64_t mainView = 0;
-    if (g_found.mainView) ReadValue(g_base + g_found.mainView, &mainView);
+    uintptr_t list = 0;
+    ReadValue(listSlot, &list);
+    ReadDraw(list, part, mesh, &f);
+    uint64_t mainCamera = 0;
+    if (g_found.mainView) ReadValue(g_base + g_found.mainView, &mainCamera);
+    const uint64_t now = GetTickCount64();
     Draw d;
     d.jin = jin;
-    d.pass = PassOf(f.view, mainView, f.kind, c.kind);
+    d.pass = PassOf(f.view, mainCamera, f.kind, c.kind);
     d.part = PartOf(c, f.key);
-    d.firstPerson =
-        GetTickCount64() - g_firstPersonTick.load(std::memory_order_relaxed) <= kFirstPersonMs;
-    const bool skip = g_skipsReady.load(std::memory_order_relaxed) && Skip(c, d);
+    d.firstPerson = now - g_firstPersonTick.load(std::memory_order_relaxed) <= kFirstPersonMs;
+    HeadView radius;
+    radius.radiusCm = g_radiusCm.load(std::memory_order_relaxed);
+    const float eyeToHead = now - g_eyeToHeadTick.load(std::memory_order_relaxed) <= kEyeToHeadMs
+                                ? g_eyeToHeadCm.load(std::memory_order_relaxed)
+                                : -1.0f;
+    d.nearHead = NearHead(radius, eyeToHead);
+    const bool skip = !observe && g_skipsReady.load(std::memory_order_relaxed) && Skip(c, d);
+    // head_view.txt's health: his head's draw in the main view through his eyes was found (and
+    // skipped, or left for the radius). Without it the old collapse comes back (Headwear.h).
+    const bool head = c.head && !c.off && d.pass == Pass::Main && d.firstPerson &&
+                      d.part != Part::None && Hides(c, d.part);
+    if (head && !observe && g_skipsReady.load(std::memory_order_relaxed)) {
+        g_lastHeadMain.store(now, std::memory_order_relaxed);
+        if (skip) g_headSkipped.fetch_add(1, std::memory_order_relaxed);
+    }
     if (g_probe.load(std::memory_order_relaxed)) {
         g_jinDraws[static_cast<int>(d.pass)].fetch_add(1, std::memory_order_relaxed);
+        g_siteJin[site].fetch_add(1, std::memory_order_relaxed);
+        if (d.pass == Pass::Main) g_siteMain[site].fetch_add(1, std::memory_order_relaxed);
+        if (skip) g_siteSkipped[site].fetch_add(1, std::memory_order_relaxed);
         NoteProbe(f, jin, d.pass, d.part, skip);
     }
     if (skip) g_skipped.fetch_add(1, std::memory_order_relaxed);
     return skip;
 }
 
-// A: context rbx, binding rcx, part r15, mesh r13.
+uintptr_t Slot(const SafetyHookContext& ctx, const ListSlot& slot) {
+    return static_cast<uintptr_t>((slot.fromRbp ? ctx.rbp : ctx.rsp) + slot.offset);
+}
+
+// A: the record rdi (binding rcx, part r15, mesh r13 loaded from it), the list at [rsp+0x78].
 void OnSiteA(SafetyHookContext& ctx) {
     if (!g_active.load(std::memory_order_relaxed)) return;
     if (g_probe.load(std::memory_order_relaxed)) g_drawsA.fetch_add(1, std::memory_order_relaxed);
-    if (Decide(ctx.rbx, ctx.rcx, ctx.r15, ctx.r13)) ctx.rflags |= kZeroFlag;
+    if (Decide(0, ctx.rdi, Slot(ctx, kListA))) ctx.rflags |= kZeroFlag;
 }
 
-// B: context rsi, binding r13, part rdi, mesh rax.
+// B: the record r15 (binding r13, part rdi, mesh rax), the list at [rbp-0x80].
 void OnSiteB(SafetyHookContext& ctx) {
     if (!g_active.load(std::memory_order_relaxed)) return;
     if (g_probe.load(std::memory_order_relaxed)) g_drawsB.fetch_add(1, std::memory_order_relaxed);
-    if (Decide(ctx.rsi, ctx.r13, ctx.rdi, ctx.rax)) ctx.rflags |= kZeroFlag;
+    if (Decide(1, ctx.r15, Slot(ctx, kListB))) ctx.rflags |= kZeroFlag;
+}
+
+// D: the record rdi (part r12, mesh rax), the list at [rsp+0x60]. The probe's only.
+void OnSiteD(SafetyHookContext& ctx) {
+    if (!g_probe.load(std::memory_order_relaxed)) return;
+    Decide(2, ctx.rdi, Slot(ctx, kListD), true);
+}
+
+// E: the record r13 (mesh rdi), the list at [rsp+0x70]. The probe's only.
+void OnSiteE(SafetyHookContext& ctx) {
+    if (!g_probe.load(std::memory_order_relaxed)) return;
+    Decide(3, ctx.r13, Slot(ctx, kListE), true);
 }
 
 // The probe's hook on the binder: his skinned draws, moving or pre-skinned (read only).
@@ -244,10 +310,23 @@ void MakeHooks(const Config& c) {
             g_siteB = {};
         }
         g_skipsReady.store(both, std::memory_order_release);
-        Log("%s: the two empty-mesh skips (+0x%X, +0x%X) %s", kName, g_found.siteA,
-            g_found.siteB,
+        g_skipsFailed = !both;
+        Log("%s: the empty-mesh skips A +0x%X, B +0x%X %s", kName, g_found.siteA, g_found.siteB,
             both ? "hooked: his parts can be left out of the view"
                  : "NOT hooked: nothing is hidden");
+    }
+    // D and E, read only, for the probe: whether his head is drawn through other draw lists.
+    if (c.probe && !g_observeTried && g_skipsReady.load(std::memory_order_acquire)) {
+        g_observeTried = true;
+        if (g_found.observeD()) {
+            g_siteD = safetyhook::create_mid(reinterpret_cast<void*>(g_base + g_found.siteD), &OnSiteD);
+        }
+        if (g_found.observeE()) {
+            g_siteE = safetyhook::create_mid(reinterpret_cast<void*>(g_base + g_found.siteE), &OnSiteE);
+        }
+        Log("%s: the probe's read-only hooks on the draw lists D +0x%X %s, E +0x%X %s", kName,
+            g_found.siteD, g_siteD ? "made" : "NOT made", g_found.siteE,
+            g_siteE ? "made" : "NOT made");
     }
     if (c.probe && !g_binderTried && g_found.probe()) {
         g_binderTried = true;
@@ -295,7 +374,7 @@ void LogProbe(bool table) {
             used += static_cast<size_t>(std::snprintf(
                 views + used, sizeof(views) - used, "%s0x%llX kind %d%s: %u", i ? ", " : "",
                 static_cast<unsigned long long>(v.view), v.kind,
-                v.view == mainView ? " (the main view)" : "", v.draws));
+                v.view == mainView ? " (the main camera)" : "", v.draws));
             g_views[i].draws = 0;
         }
         keyCount = g_table.count;
@@ -309,8 +388,20 @@ void LogProbe(bool table) {
         }
     }
     if (ProbeLine()) {
+        char sites[200] = {};
+        size_t used = 0;
+        for (int i = 0; i < kSites && used + 48 < sizeof(sites); ++i) {
+            used += static_cast<size_t>(std::snprintf(
+                sites + used, sizeof(sites) - used, "%s%c his %u main %u skipped %u",
+                i ? ", " : "", kSiteNames[i], g_siteJin[i].exchange(0), g_siteMain[i].exchange(0),
+                g_siteSkipped[i].exchange(0)));
+        }
+        Log("%s probe: by site: %s; head view %s, eye to his skull %.0f cm", kName, sites,
+            HeadViewStateName(g_headViewState), g_eyeToHeadCm.load(std::memory_order_relaxed));
+    }
+    if (ProbeLine()) {
         Log("%s probe: draws at A %u, B %u; his: main %u, shadow %u, other %u; skipped %u; "
-            "first person %s; Jin 0x%llX, the main view 0x%llX; %d keys%s; his views: %s",
+            "first person %s; Jin 0x%llX, the main camera 0x%llX; %d keys%s; his cameras: %s",
             kName, g_drawsA.exchange(0), g_drawsB.exchange(0), g_jinDraws[0].exchange(0),
             g_jinDraws[1].exchange(0), g_jinDraws[2].exchange(0), g_skipped.exchange(0),
             fp ? "yes" : "no", static_cast<unsigned long long>(hero),
@@ -330,7 +421,77 @@ void LogProbe(bool table) {
     }
 }
 
+// head_view.txt's state now (any thread): Headwear.h HeadViewStateOf.
+HeadViewState StateNow() {
+    HeadView hv;
+    hv.on = g_headViewOn.load(std::memory_order_relaxed);
+    const uint64_t now = GetTickCount64();
+    const bool firstPerson =
+        now - g_firstPersonTick.load(std::memory_order_relaxed) <= kFirstPersonMs;
+    return HeadViewStateOf(hv, g_skipsReady.load(std::memory_order_relaxed), now,
+                           g_lastHeadMain.load(std::memory_order_relaxed),
+                           firstPerson ? g_firstPersonSince.load(std::memory_order_relaxed) : 0);
+}
+
+// The state's log (the control thread): each change, loud when the old collapse comes back.
+// Before the hooks are tried "not hooked" is only waiting; outside his eyes waiting is not news.
+void NoteHeadViewState() {
+    HeadViewState state = StateNow();
+    if (state == HeadViewState::NotHooked && !g_skipsFailed && g_found.skips()) {
+        state = HeadViewState::Waiting;
+    }
+    if (g_headViewStateSaid && state == g_headViewState) return;
+    const uint64_t now = GetTickCount64();
+    const HeadViewState was = g_headViewState;
+    const bool first = !g_headViewStateSaid;
+    g_headViewState = state;
+    g_headViewStateSaid = true;
+    switch (state) {
+        case HeadViewState::Working:
+            g_headViewWorkingSince = now;
+            Log("%s: head view WORKING: his head's draws in the main view are found and left out "
+                "(%u so far); the old head collapse is OFF, his shadow keeps his head",
+                kName, g_headSkipped.load(std::memory_order_relaxed));
+            break;
+        case HeadViewState::Lost:
+            Log("HEAD VIEW FALLBACK: %s: through his eyes for over %llu ms and no main-view draw "
+                "of his head found%s: the old joint collapse is ON (his shadow has no head). To "
+                "see why: head_view.txt with the word probe",
+                kName, static_cast<unsigned long long>(kHeadSeenMs),
+                was == HeadViewState::Working ? " (it was working)" : "");
+            break;
+        case HeadViewState::NotHooked:
+            Log("HEAD VIEW FALLBACK: %s: the draw skips are not hooked: the old joint collapse is "
+                "ON (his shadow has no head)",
+                kName);
+            break;
+        case HeadViewState::Off:
+            Log("%s: head view off: show_head.txt decides (the old collapse without it)", kName);
+            break;
+        case HeadViewState::Waiting:
+            if (!first && was == HeadViewState::Working) {
+                Log("%s: head view waiting: not through his eyes now (it worked %llu ms)", kName,
+                    static_cast<unsigned long long>(now - g_headViewWorkingSince));
+            }
+            break;
+    }
+}
+
 }  // namespace
+
+bool CollapseHead(bool showHead) {
+    return tsv::headwear::CollapseHead(showHead, StateNow(),
+                                       g_lastHeadMain.load(std::memory_order_relaxed) != 0);
+}
+
+bool HeadViewWorking() {
+    return StateNow() == HeadViewState::Working;
+}
+
+void NoteEyeToHead(float cm) {
+    g_eyeToHeadCm.store(cm, std::memory_order_relaxed);
+    g_eyeToHeadTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
 
 void Install(uintptr_t base) {
     g_base = base;
@@ -373,13 +534,23 @@ void Install(uintptr_t base) {
     said(kSiteB, f.siteB, f.byBSig);
     Log("%s: A %s the binder with the context in rbx; B %s it with the context in rsi", kName,
         f.aCallsBinder ? "calls" : "NOT seen calling", f.bCallsBinder ? "calls" : "NOT seen calling");
-    Log("%s: the main view's camera %s (+0x%X); Jin %s (+0x%X)", kName,
+    said(kSiteD, f.siteD, f.byDSig);
+    said(kSiteE, f.siteE, f.byESig);
+    Log("%s: the draw list's camera at each site (its next-record path): A %s, B %s, D %s, E %s",
+        kName, f.aList ? "found" : "NOT found", f.bList ? "found" : "NOT found",
+        f.dList ? "found" : "NOT found", f.eList ? "found" : "NOT found");
+    Log("%s: the main camera %s (+0x%X); Jin %s (+0x%X)", kName,
         f.mainView ? "found" : "NOT found", f.mainView ? f.mainView : kMainViewRva,
         f.hero ? "found" : "NOT found", f.hero ? f.hero : kHeroRva);
     Log("%s: %d part keys built in (face, hair, masks, helmets and hats); %s", kName,
         static_cast<int>(sizeof(kKeys) / sizeof(kKeys[0])),
         f.skips() ? "his parts can be hidden from the view (hooked when one is)"
                   : "NOT everything found: nothing can be hidden");
+    if (!f.skips()) {
+        Log("HEAD VIEW FALLBACK: %s: the game's draw sites were NOT all found (another game "
+            "build?): his head is hidden by the old joint collapse, and his shadow has no head",
+            kName);
+    }
     g_installed.store(true, std::memory_order_release);
 }
 
@@ -393,6 +564,32 @@ void Poll(const std::wstring& dir) {
     next.helmet = next.helmet || Exists(dir + L"hide_helmet.txt");
     const bool probe = Exists(dir + L"headwear_probe.txt");
     next.probe = next.probe || probe;
+    // head_view.txt: on without the file (Headwear.h HeadView).
+    bool hvExists = false;
+    const std::string hvText = ReadText(dir + L"head_view.txt", &hvExists);
+    const HeadView hv = hvExists ? ParseHeadView(hvText) : HeadView{};
+    if (!g_headViewSaid || hv != g_headView) {
+        g_headViewSaid = true;
+        g_headView = hv;
+        char radius[64];
+        if (hv.radiusCm > 0.0f) {
+            std::snprintf(radius, sizeof(radius), "while the eye is within %.0f cm of his skull",
+                          hv.radiusCm);
+        } else {
+            std::snprintf(radius, sizeof(radius), "at any distance");
+        }
+        Log("%s: head view %s%s%s%s%s", kName,
+            hv.on ? "ON: his face, eyes, hair, mask and helmet left out of the main view only "
+                    "(his shadow keeps them), "
+                  : "OFF (show_head.txt decides, as before)",
+            hv.on ? radius : "", hv.probe ? "; the probe on" : "",
+            hvExists ? " (head_view.txt)" : " (the default)",
+            hv.unknown ? "; a word of head_view.txt NOT understood" : "");
+    }
+    g_headViewOn.store(hv.on, std::memory_order_relaxed);
+    g_radiusCm.store(hv.radiusCm, std::memory_order_relaxed);
+    next.head = next.head || hv.on;
+    next.probe = next.probe || hv.probe;
     bool changed = false;
     {
         std::lock_guard guard(g_configLock);
@@ -415,6 +612,7 @@ void Poll(const std::wstring& dir) {
     if (next.active()) MakeHooks(next);
     g_probe.store(next.probe && installed, std::memory_order_relaxed);
     g_active.store(next.active() && installed, std::memory_order_relaxed);
+    NoteHeadViewState();
     if (!next.probe) return;
     const uint64_t now = GetTickCount64();
     if (now - g_lastSummary >= kSummaryMs) {
@@ -426,7 +624,9 @@ void Poll(const std::wstring& dir) {
 }
 
 void NoteFirstPerson() {
-    g_firstPersonTick.store(GetTickCount64(), std::memory_order_relaxed);
+    const uint64_t now = GetTickCount64();
+    const uint64_t last = g_firstPersonTick.exchange(now, std::memory_order_relaxed);
+    if (now - last > kFirstPersonMs) g_firstPersonSince.store(now, std::memory_order_relaxed);
 }
 
 }  // namespace tsv::headwear

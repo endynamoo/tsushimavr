@@ -308,6 +308,8 @@ inline constexpr Signature kSignatures[] = {
     {"SkinnedDrawEmptyA", 0x647341, "0F 84 ?? ?? ?? ?? 4C 3B E2 74 ?? 4D 8B C4", 0, Resolve::Direct, 0, 0},
     {"SkinnedDrawEmptyB", 0xAAFC74, "0F 84 ?? ?? ?? ?? 48 3B D9 74 ?? 4C 8B C3", 0, Resolve::Direct, 0, 0},
     {"NonInstancedDraw", 0xAAE0C0, "48 89 5C 24 20 55 56 57 41 54 41 55 41 56 41 57 48 81 EC 60 04 00 00", 0, Resolve::Direct, 0, 0},
+    {"SkinnedDrawEmptyD", 0xAFC2F2, "0F 84 ?? ?? ?? ?? 49 8B 5C 24 08 48 3B D9", 0, Resolve::Direct, 0, 0},
+    {"SkinnedDrawEmptyE", 0xAFCDE3, "0F 84 ?? ?? ?? ?? 48 8B 5D A8 48 3B 5D 90", 0, Resolve::Direct, 0, 0},
     {"RenderMainView", 0x1EF0D40, "72 ?? 48 8B 05 ?? ?? ?? ?? 0F 57 D2", 2, Resolve::RipRelative, 3, 7},
     {"RequestWarp", 0x918350, "48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 20 83 B9 A0 00 00 00 00", 0, Resolve::Direct, 0, 0},
     {"WarpForTitleWorld", 0x50FB20, "4C 8B DC 55 53 49 8D AB A8 FE FF FF", 0, Resolve::Direct, 0, 0},

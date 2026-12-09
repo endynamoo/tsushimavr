@@ -1036,7 +1036,7 @@ void TestNoProbesShipped() {
     // The switch files of 2026-12-04 are development knobs: the mod is on without them
     // (ViewNear.h, SteadyRender.h, Sneak.h), so a player's install never has one. Each is a
     // development switch, never a setting or a diagnostic, so the launcher never writes it.
-    for (const wchar_t* knob : {L"view_near.txt", L"cutscene_dof.txt", L"sneak.txt"}) {
+    for (const wchar_t* knob : {L"view_near.txt", L"cutscene_dof.txt", L"sneak.txt", L"head_view.txt"}) {
         bool dev = false;
         for (const wchar_t* d : DevSwitches()) dev = dev || std::wcscmp(d, knob) == 0;
         Check("ship: today's knobs are development switches", dev);
