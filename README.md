@@ -135,9 +135,15 @@ off by default (turn it on in the launcher or with its settings file).
   (tune it on the launcher's Picture page)
 - 🧪 Sharpness: each eye sharpened on its own (the launcher's Picture page: Sharpness)
 - 🧪 Native stereo (`native_stereo.txt`): both eyes rendered in the same game frame, falling back to the old way by
-  itself if it can't
+  itself if it can't. New: it now draws both eyes for real, with SMAA (FSR 4 and other upscalers keep one history,
+  which can't be shared between two eyes)
+- 🧪 Headset-shaped resolution, **experimental**: the game renders at your eye's own size and shape (2880p on the
+  owner's Quest), and the launcher has a picker per headset
+- 🟡 Smoother fights in the headset: the headset gets its own GPU queue, so its frame rate no longer drops behind a
+  busy game in big fights
+- 🟡 A debug panel in the headset, low on the left, showing the frame rate; both stick clicks (L3+R3) hide and show it
 - 🟡 The HUD stays clean when Jin is hit: the red flash stays in the world
-- 🟡 A quick dark-red edge pulse when a fight starts, instead of the game's blur
+- 🟡 A quick dark-red edge pulse when a fight starts, and the game's fight-start blur is now held off entirely
 - ✅ Seamless boot (`seamless_boot.txt`): with a save, from calibration to black, then a fade straight into Jin, with
   no title, menu or loading screen
 
@@ -147,6 +153,7 @@ off by default (turn it on in the launcher or with its settings file).
 - ✅ Fingers that bend round what you hold, and hands that stop at solid things and buzz when they touch
 - ✅ Sneaking: crouching for real crouches Jin, and enemies notice a crouched Jin at half speed
 - 🟡 Squeeze gaps and crawlspaces taken by walking into them, with no button (loot, doors and shrines are left alone)
+- 🟡 Run by swinging your arms: walk, run and sprint by how fast you swing
 - 🟡 Downed is not dead: the game has his body until he gets up, and the sword flies from his hand when he dies
 
 ### The weapon system
@@ -162,6 +169,8 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - 🟡 Force pull for every weapon, enemies' swords included, with either hand, aimed where your controller points
   (palm up, down or sideways); a weapon stuck in the ground always comes out
 - 🟡 Enemies' swords: pull one in, and it follows your hand until you let go
+- 🟡 Force pull at any angle of the wrist, aimed by your reach as well as where you point
+- 🟡 Two-handing without snaps: the blade stays where it is when the leading hand changes
 - 🟡 Clean forward and reverse grips for either hand, and the left hand as the main hand
 - 🟡 Two blades in one fist: hold the katana and pinch the tanto with the trigger
 - 🟡 Every weapon stops at Jin's body, walls, rocks and trees; a weapon that sinks into the ground is lifted back out
@@ -200,6 +209,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   never hit, and a fist grabs nothing
 - 🟡 Punches do light damage, wear down a guard and stagger; a hard punch to the head stuns and knocks him back
   (elites lose their guard, bosses stagger)
+- 🟡 New: a hard head punch knocks a normal enemy down, with the game's own fall and get-up (elites stumble)
 - 🔜 Coming: the charged punch, Jin's launching kick after a perfect forearm parry, and hand-to-hand weapons such as
   iron claws and gauntlets with retractable blades
 
@@ -220,6 +230,16 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   and the left thumb on the thumb rest call the enemies within 40 m. Your first draw kills the nearest; after that,
   any draw or pull is an Iai Flash, and a cut that lands slows time so you can chain the next.
 
+### Jutsu (hand-sign spells)
+
+- 🟡 The seal stance: both grips together at the chest, then tip one hand about 90° and hold it a moment to cast;
+  you feel a hum in the controllers. Each spell costs Resolve and has a cooldown
+- 🟡 **Ghost Host:** echoes of Jin that fight on your side
+- 🟡 **Chi-Homura** from a sign, and **Kemuri**, a smoke vanish
+- 🟡 **Guide:** a sign that opens the VR menu
+- 🟡 **Hachiman's Fury:** a chain of dash-cuts from two signs
+- 🟡 **Spirit Dog:** a dog on Jin's side for 20 s
+
 ### Enemies
 
 - ✅ Bigger fights and more groups in the open world, and invasions overrun
@@ -228,7 +248,11 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   rules and, new in this build, their Oni masks
 - 🧪 Bigger groups (`more_enemies.txt`, `size` and `garrison`): every hostile group nearby gets extra members, up to
   three times as many. Use a spare save slot: a camp may keep its extras in your save
-- 🧪 A red tone in the world near Oni-held camps (`legends_world.txt`), a first prototype
+- 🟡 A red tone in the world near Oni-held camps (`legends_world.txt`), a first prototype; new: it follows the Oni
+  that are still alive, and fades when they're dead
+- 🟡 Mongols and Oni as two separate sides: Oni groups appear beside the game's Mongol groups
+- 🟡 One spawn system behind every enemy and ally the mod adds
+- 🔜 In progress: Mongols dressed in their tribes' costumes, picked per spawn
 
 ### Weapons and gadgets
 
@@ -239,6 +263,13 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - 🟡 Jin's quiver shows as many arrows as you have
 - 🟡 Gadgets leave your hand the moment you let go, along your hand's line
 
+**Loot** (new, untested):
+
+- 🟡 Enemies drop loot when they die, more often from tougher enemies, with rarities shown by colour
+- 🟡 Real enemy swords as katana loot, and gadget pouches
+- 🟡 Pick it up and let go at its place on Jin's body to equip it; a hip satchel holds more
+- 🔜 In progress: armour as loot
+
 ### Riding
 
 - ✅ The left stick steers, and the view turns with your head
@@ -246,6 +277,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ The sword drawn from the saddle, and leaping from it onto an enemy
 - 🟡 Room scale in the saddle, with no sliding after you get off
 - 🟡 Free reins: grab either rein anywhere, with either hand; the rope runs through your fist and slides
+- 🟡 The horse call, healing and assassinations now ask the game directly, with no pretend button press
 - 🟡 Riding by the reins: push to go, pull to slow and stop, move them to turn, and whip them to speed up a step at a
   time
 
@@ -257,6 +289,10 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 - ✅ Straight to the title menu (the boot movie is skipped), cut down to Start, Load Game and Quit Game
 - ✅ A VR menu with a pointer from your index finger, and a first-open guide to the controls
+- 🧪 A VR main menu: a red, Legends-style realm on start instead of black, and a panel with a laser from either hand
+  (Continue, Load, New game, Settings, Quit), with an Auto load box in the launcher
+- 🟡 A separate mod save, "TsushimaVR Save", in the game's folder: carry your save over, start fresh, or use the
+  original. It is kept on your PC only (no cloud sync), so back up your saves first
 - ✅ The launcher: tested presets, a Flat preset, the settings, auto-updates, a controls page with clips, reports for
   bug reports, and an uninstaller
 - ✅ No Visual C++ runtime needed; a crash handler, launch progress and safe mode, so a bad start never leaves you stuck
@@ -283,7 +319,8 @@ If you hit something that isn't listed here, please [open an issue](https://gith
 - **Cutscenes:** the game moves its actors for each shot, so the view can jump between cuts. The skip fast-forwards;
   it isn't the game's own skip.
 - **The two eyes are one game frame apart**, so fast things can look slightly different in each eye. A smooth 72
-  pairs a second needs about 144 fps. Native stereo, the fix, is in this build to try, off by default.
+  pairs a second needs about 144 fps. Native stereo, the fix, now draws both eyes with SMAA; it's still off by
+  default while it's tested.
 - **Hands and surfaces:** big rocks can stop your hands in empty air, metal ornaments don't, and hands sink a little
   into flat things.
 - **Jin's head is missing from his shadow**, because it's hidden from your view.
@@ -296,9 +333,11 @@ If you can see Jin's head or helmet in the headset, something is wrong: please r
 ## Coming next
 
 - **Testing this build** from 2026-12-09, and fixing what it finds.
-- **Hand-sign spells:** a seal stance with both hands together and no weapon, read as signs by your controllers'
-  angles. The first spell is **Ghost Host**: echoes of Jin in front of every enemy copy your swings, paid for in
-  Resolve.
+- **Testing today's build all together:** jutsu, loot, the separate save, the VR main menu, native stereo and the
+  headset resolution were all built on 2026-12-09 and wait for one test run at the end.
+- **Armour and costumes:** armour as loot, and enemies in their tribes' costumes.
+- **A new opening for the beta:** Jin died on the bridge, and the beta starts with the katana, the tanto and armour.
+- **An overrun world:** a plan for camps and villages to clear and hold, now being built.
 - **Hand-to-hand:** the launching kick after a perfect forearm parry, the charged punch, and claws and gauntlets in
   the weapon system.
 - **Ragdoll deaths**, doors, loot and prayers by hand, and **fortresses** to take and hold.
