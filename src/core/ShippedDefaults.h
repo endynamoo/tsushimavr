@@ -97,6 +97,10 @@ inline const std::vector<Default>& All() {
         {L"fortress.txt", "probe reoccupy\n"},
         // Legends gear's drops, body slots and satchel (on: "ship everything on", 2026-12-09).
         {L"gear.txt", "on\n"},
+        // The game's saves in <game>\TsushimaVR Save\, the original ones carried over the first
+        // time (game/ModSave.h, docs/MOD-SAVE.md; the owner, 2026-12-09). The same with no file;
+        // the player's own choice afterwards (the launcher's Home writes it).
+        {L"save.txt", "carry\n"},
         // Movement and riding
         {L"room_scale.txt", ""},
         {L"reins.txt", ""},

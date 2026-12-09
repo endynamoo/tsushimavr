@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "game/ModSave.h"
 #include "render/HeadsetResolution.h"
 
 namespace tsv::launcher {
@@ -83,6 +84,34 @@ struct Setting {
     // (2026-12-09, the owner: "the launcher should just change the mod settings for that run").
     bool runOnly = false;
 };
+
+// --- The save (docs/MOD-SAVE.md, game/ModSave.h) -------------------------------------------
+//
+// save.txt, on Home: the player's own setting, written as soon as it is changed (not by Save,
+// Default or the presets). Carry (the default, also with no file): the game's saves in
+// <game>\TsushimaVR Save\, the original ones copied in the first time; fresh: the same folder,
+// empty the first time (a new game); original: the game's own folder in Documents.
+inline constexpr const wchar_t* kSaveFile = modsave::kSaveFile;
+
+inline const std::vector<Choice>& SaveChoices() {
+    static const std::vector<Choice> all = {
+        {modsave::ChoiceLabel(modsave::Choice::Carry), modsave::ChoiceText(modsave::Choice::Carry)},
+        {modsave::ChoiceLabel(modsave::Choice::Fresh), modsave::ChoiceText(modsave::Choice::Fresh)},
+        {modsave::ChoiceLabel(modsave::Choice::Original), modsave::ChoiceText(modsave::Choice::Original)},
+    };
+    return all;
+}
+
+// The choice save.txt holds (its index in SaveChoices()); no file is carry, as the mod reads it.
+inline int SaveChoiceIndex(bool exists, const std::string& text) {
+    return static_cast<int>(modsave::ChoiceOf(modsave::Parse(exists ? text : std::string())));
+}
+
+// The folder the game's saves are in for a choice (`game` and `documents` end in '\').
+inline std::wstring SaveFolderFor(int choice, const std::wstring& game, const std::wstring& documentsGame) {
+    return choice == static_cast<int>(modsave::Choice::Original) ? documentsGame
+                                                                  : game + modsave::kFolderName + L"\\";
+}
 
 // --- Comfort (docs/COMFORT.md, src/xr/Comfort.h) ------------------------------------------
 //

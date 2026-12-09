@@ -81,6 +81,8 @@ $names = @(
     'tsushimavr_shipped.txt', 'launcher_run.txt',
     # gear.txt's inventory (game/Gear.h): its save, a write in progress, a broken one set aside
     'tsushimavr_gear.json', 'tsushimavr_gear.json.tmp', 'tsushimavr_gear.json.bad',
+    # where the game's saves are (game/ModSave.h): the switch only; the saves in 'TsushimaVR Save' stay (below)
+    'save.txt',
     # the mod's pipelines it leaves out (after a crash in the driver's shader compiler, or by hand)
     'no_highlight_pipeline.txt', 'no_sparks_pipeline.txt', 'no_panel_pipeline.txt',
     'no_gadget_meshes_pipeline.txt', 'no_hud_pipeline.txt', 'no_calibration_panel_pipeline.txt', 'no_vignette_pipeline.txt', 'no_skip_ring_pipeline.txt', 'no_title_grade_pipeline.txt',
@@ -239,6 +241,13 @@ foreach ($name in 'd3d12.dll', 'dinput8.dll', 'winmm.dll', 'version.dll', 'dsoun
         Remove-Item -LiteralPath $path -Force
         Write-Host "ASI loader removed ($name)"
     }
+}
+
+# The mod's saves (docs/MOD-SAVE.md) are the player's: never removed here.
+$modSaves = Join-Path $GameDir 'TsushimaVR Save'
+if (Test-Path -LiteralPath $modSaves) {
+    Write-Host "Your TsushimaVR saves were kept: $modSaves"
+    Write-Host 'Delete that folder yourself if you no longer want them. Your original saves in Documents were never changed.'
 }
 
 Write-Host 'TsushimaVR is removed. ViGEmBus and the Visual C++ runtime are still installed;'
