@@ -85,9 +85,14 @@ inline const std::vector<Default>& All() {
         // Spawns: the mod's own numbers (MoreEnemies.h, the same with an empty file).
         {L"more_enemies.txt", "48 24 12 size 3 garrison 3\n"},
         {L"intro_horde.txt", "10 14 1 72 3 2 8 20 100 1\n"},
+        // The Mongols stay the game's (2026-12-09, the owner: "I still want Mongols"): no swaps
+        // (no `chance`), the Oni looks for the mod's Oni members only (LegendsEnemies.h
+        // kShippedText; the 2026-12-09 text is read as this one).
         {L"legends_enemies.txt",
-         "chance 1\nlooks_all\nlooks_probe\nlooks mongols_heavy_oni_mask\nlooks mongols_melee_oni_mask_01\n"
-         "looks mongols_ranged_oni_mask_01\nlooks mongols_melee_oni_mask_02\nspawn brute_oni\nspawn oni_berserker\n"},
+         "looks_probe\nlooks mongols_heavy_oni_mask\nlooks mongols_melee_oni_mask_01\n"
+         "looks mongols_ranged_oni_mask_01\nlooks mongols_melee_oni_mask_02\n"},
+        // An additional spawn of Oni groups beside the Mongols (OniGroups.h).
+        {L"oni.txt", "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\n"},
         // A fortress's garrison logged, and the liberated fortress retaken (on: being built).
         {L"fortress.txt", "probe reoccupy\n"},
         // Movement and riding

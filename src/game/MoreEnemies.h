@@ -295,6 +295,18 @@ uintptr_t RosterMemberOf(uintptr_t person, uintptr_t* roster);
 // A new member of `roster` made from the entry `member` was made from, as the roster's start
 // makes one (MaySpawn, MakeMember, AddToList). 0 and `why` if not.
 uintptr_t MakeClone(uintptr_t roster, uintptr_t member, const char** why);
+// The Oni groups' hosts (OniGroupsGame.cpp), the game's thread: each tracked roster with a living
+// hostile fighter of the game's own (not one of the mod's members) within `farCm` of `jinAt`
+// (flat): its nearest such member (`member`, his person's place `at`, `cm` from Jin) and how many
+// it has living there. At most `most`. 0 if the roster code is not as expected.
+struct HostileRoster {
+    uintptr_t roster = 0;
+    uintptr_t member = 0;
+    float at[3] = {};
+    float cm = 0.0f;
+    int hostile = 0;
+};
+int HostileRostersNear(const float jinAt[3], float farCm, HostileRoster* out, int most);
 // The person of a member we made (0 until it appears).
 uintptr_t ClonePerson(uintptr_t member);
 // A member we made must go (the spawn system's Release): never taken out of its roster and freed

@@ -130,6 +130,7 @@
 #include "game/ChiHomuraGame.h"
 #include "game/GrassTouchGame.h"
 #include "game/LegendsEnemiesGame.h"
+#include "game/OniGroupsGame.h"
 #include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
 #include "game/HorseSword.h"
@@ -23227,6 +23228,20 @@ void ControlThread() {
                 }
             }
             legends::SetSettings(exists, text);
+        }
+        // oni.txt: Oni groups beside the game's Mongols, through the spawn system (OniGroups.h).
+        // Off with no file; the mod ships it on (core/ShippedDefaults.h).
+        {
+            std::ifstream file(g_dir + L"oni.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            onigroups::SetSettings(exists, text);
         }
         // Mushin is locked only on a new game: the owner wants it to come after the first
         // mission's flashback teaches the standoff. A new game is told by the intro's big

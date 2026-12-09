@@ -15,6 +15,7 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"
 #include "game/AnimalKind.h"
+#include "game/OniGroupsGame.h"
 #include "game/RealHit.h"
 #include "game/SpawnSystem.h"
 
@@ -1172,6 +1173,39 @@ uintptr_t RosterMemberOf(uintptr_t person, uintptr_t* roster) {
     return 0;
 }
 
+int HostileRostersNear(const float jinAt[3], float farCm, HostileRoster* out, int most) {
+    if (!g_hordeReady || !out || most <= 0 || !jinAt) return 0;
+    const uint8_t heroTeam = Get<uint8_t>(g_base + horde::kHeroTeam, 0xFF);
+    std::lock_guard lock(g_hordeLock);
+    int n = 0;
+    for (int r = 0; r < g_rosterList.count() && n < most; ++r) {
+        const uintptr_t roster = g_rosterList.at(r);
+        if (!IsRoster(roster)) continue;
+        const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
+        const int32_t members = Get<int32_t>(roster + horde::kMemberCount, 0);
+        HostileRoster h;
+        for (int i = 0; list && i < members && i < kMostMembersRead; ++i) {
+            const uintptr_t member = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+            const uintptr_t who = member ? Get<uintptr_t>(member + horde::kMemberPerson, 0) : 0;
+            if (!who || IsOursAny(member)) continue;
+            const Person p = ReadPerson(who, heroTeam);
+            if (!p.who || !p.fighter || !p.enemy || !p.alive) continue;
+            const float cm = Meters(p.at, jinAt) * 100.0f;
+            if (cm > farCm) continue;
+            ++h.hostile;
+            if (!h.member || cm < h.cm) {
+                h.member = member;
+                h.cm = cm;
+                std::memcpy(h.at, p.at, sizeof(h.at));
+            }
+        }
+        if (!h.member) continue;
+        h.roster = roster;
+        out[n++] = h;
+    }
+    return n;
+}
+
 uintptr_t MakeClone(uintptr_t roster, uintptr_t member, const char** why) {
     const char* unused = nullptr;
     const char** reason = why ? why : &unused;
@@ -1419,6 +1453,8 @@ void HordeTick(const float eye[3], float yaw, bool playing) {
     spawnsys::Tick(playing);
     // more_enemies.txt `size` / `garrison`: bigger groups (needs only the roster hooks).
     GroupTick(eye, yaw, playing);
+    // oni.txt: the Oni groups, beside the game's Mongols (OniGroups.h).
+    onigroups::Tick(eye, yaw, playing);
     if (!g_hordeOn.load(std::memory_order_relaxed) || !playing) {
         g_harmBig.store(false, std::memory_order_relaxed);  // no harder hits in a cutscene
         return;

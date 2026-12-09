@@ -3,15 +3,24 @@
 // (appeared, died, never appeared, roster gone), the counts by caller, faction and group, the
 // notes, the death feed and the watch.
 //
+// The Oni groups (src/game/OniGroups.h): oni.txt's words, the host chosen, the cadence, the
+// fill and the end; the shipped texts (legends_enemies.txt no longer swaps, its 2026-12-09 text
+// read as today's; oni.txt on).
+//
 //   build\bin\spawn_system_selftest.exe
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
 
+#include "core/ShippedDefaults.h"
+#include "game/LegendsEnemies.h"
+#include "game/OniGroups.h"
 #include "game/SpawnSystem.h"
 
 using namespace tsv::spawnsys;
+namespace oni = tsv::onigroups;
 
 namespace {
 
@@ -277,6 +286,161 @@ void TestWatch() {
     Check("watch: full, the oldest goes", w.count() == Watch::kSize);
 }
 
+
+void TestOniSettings() {
+    int bad = -1;
+    oni::Settings s = oni::Parse(false, "", &bad);
+    Check("oni: no file is off", !s.on && bad == 0);
+    s = oni::Parse(true, "", &bad);
+    Check("oni: an empty file is on with the defaults", s.on && s.groups == 2 && s.size == 3 &&
+                                                            s.everyMs == 45000 && s.nearM == 40.0f &&
+                                                            s.farM == 150.0f && bad == 0);
+    Check("oni: the default kinds", s.kindCount == 4 &&
+                                        s.kinds[0] == tsv::legends::NameHash("brute_oni") &&
+                                        s.kinds[1] == tsv::legends::NameHash("oni_berserker") &&
+                                        s.kinds[2] == tsv::legends::NameHash("shieldman_oni") &&
+                                        s.kinds[3] == tsv::legends::NameHash("oni_archer"));
+    s = oni::Parse(true, "GROUPS 3 size 5\nevery 20 # a note\nnear 25 far 90\nkind oni_archer\nkind 0x1234\n", &bad);
+    Check("oni: the words", s.on && s.groups == 3 && s.size == 5 && s.everyMs == 20000 &&
+                                s.nearM == 25.0f && s.farM == 90.0f && bad == 0);
+    Check("oni: kind replaces the defaults", s.kindCount == 2 &&
+                                                 s.kinds[0] == tsv::legends::NameHash("oni_archer") &&
+                                                 s.kinds[1] == 0x1234);
+    s = oni::Parse(true, "groups 99 size 0 every 1 near -5 far 99999", &bad);
+    Check("oni: clamped", s.groups == oni::kMostGroups && s.size == 1 && s.everyMs == 5000 &&
+                              s.nearM == 0.0f && s.farM == 1000.0f && bad == 0);
+    s = oni::Parse(true, "near 100 far 50", &bad);
+    Check("oni: far stays beyond near", s.farM == 110.0f);
+    s = oni::Parse(true, "near 100", &bad);
+    Check("oni: far kept when beyond near", s.farM == 150.0f);
+    s = oni::Parse(true, "near 200", &bad);
+    Check("oni: far follows near", s.farM == 310.0f);
+    s = oni::Parse(true, "off groups 2", &bad);
+    Check("oni: off", !s.on);
+    s = oni::Parse(true, "bananas groups x", &bad);
+    Check("oni: not understood", bad == 3 && s.groups == 2);
+    s = oni::Parse(true, "kind a kind b kind c kind d kind e kind f kind g", &bad);
+    Check("oni: at most 6 kinds", s.kindCount == oni::kMostKinds);
+    Check("oni: same", oni::Same(oni::Parse(true, "groups 2"), oni::Parse(true, "")) &&
+                           !oni::Same(oni::Parse(true, "groups 1"), oni::Parse(true, "")));
+}
+
+void TestOniHosts() {
+    oni::Host h[5];
+    // 0: too near; 1: in the band, in view; 2: in the band, out of view, far; 3: hosting;
+    // 4: beyond far.
+    h[0] = oni::Host{0xA0, 0x10, 20.0f, 3, false, 2.0f};
+    h[1] = oni::Host{0xA1, 0x11, 60.0f, 3, false, 0.5f};
+    h[2] = oni::Host{0xA2, 0x12, 120.0f, 2, false, 2.0f};
+    h[3] = oni::Host{0xA3, 0x13, 50.0f, 4, true, 2.0f};
+    h[4] = oni::Host{0xA4, 0x14, 300.0f, 4, false, 2.0f};
+    Check("host: out of view first", oni::ChooseHost(h, 5, 40.0f, 150.0f) == 2);
+    h[2].view = 0.5f;
+    Check("host: then the nearest", oni::ChooseHost(h, 5, 40.0f, 150.0f) == 1);
+    h[1].donor = 0;
+    Check("host: needs a donor", oni::ChooseHost(h, 5, 40.0f, 150.0f) == 2);
+    h[2].hostile = 0;
+    Check("host: needs a living Mongol", oni::ChooseHost(h, 5, 40.0f, 150.0f) == -1);
+    h[0].distM = 45.0f;
+    h[0].view = -1000.0f;
+    Check("host: never too near the eyes", oni::ChooseHost(h, 5, 40.0f, 150.0f) == -1);
+    Check("host: none", oni::ChooseHost(h, 0, 40.0f, 150.0f) == -1);
+}
+
+void TestOniCadence() {
+    oni::Settings s = oni::Parse(true, "groups 2 size 3 every 45");
+    oni::Groups g;
+    Check("cadence: the first at once", g.StartDue(s, 1000));
+    oni::Host h{0xB0, 0x20, 80.0f, 3, false, 2.0f};
+    oni::Group* a = g.Start(h, s.size, 1000);
+    Check("cadence: started", a && a->id == 1 && a->wanted == 3 && g.Live() == 1 && g.Hosting(0xB0));
+    Check("cadence: not before every", !g.StartDue(s, 1000 + 44999));
+    Check("cadence: after every", g.StartDue(s, 1000 + 45000));
+    h.roster = 0xB1;
+    oni::Group* b = g.Start(h, s.size, 46000);
+    Check("cadence: a second", b && b->id == 2 && g.Live() == 2);
+    Check("cadence: no more than groups", !g.StartDue(s, 46000 + 100000));
+    g.End(1);
+    Check("cadence: one ended, room again", g.Live() == 1 && g.StartDue(s, 46000 + 45000) &&
+                                                !g.Hosting(0xB0) && !g.Find(1) && g.Find(2));
+    oni::Settings off = s;
+    off.on = false;
+    Check("cadence: off starts none", !g.StartDue(off, 999999));
+    oni::Settings none = s;
+    none.groups = 0;
+    Check("cadence: groups 0 starts none", !g.StartDue(none, 999999));
+    g.Clear();
+    Check("cadence: a load clears, the next at once", g.Live() == 0 && g.StartDue(s, 5));
+}
+
+void TestOniFill() {
+    oni::Group g;
+    g.id = 1;
+    g.wanted = 3;
+    g.startMs = 1000;
+    Check("fill: due at once", oni::FillDue(g, 1000));
+    g.lastMakeMs = 1000;
+    g.made = 2;
+    Check("fill: not before the gap", !oni::FillDue(g, 1000 + oni::kFillGapMs - 1));
+    Check("fill: after the gap", oni::FillDue(g, 1000 + oni::kFillGapMs));
+    g.made = 3;
+    Check("fill: full", !oni::Filling(g, 3000));
+    g.made = 1;
+    g.failures = oni::kMostFailures;
+    Check("fill: failures stop it", !oni::Filling(g, 3000));
+    g.failures = 0;
+    Check("fill: gives up in time", !oni::Filling(g, 1000 + oni::kFillGiveUpMs));
+    g.stopped = true;
+    Check("fill: stopped", !oni::Filling(g, 3000));
+    g.stopped = false;
+    // The end.
+    Check("end: filling is not the end", !oni::Ended(g, true, 0, 3000));
+    g.made = 3;
+    Check("end: full with Oni alive", !oni::Ended(g, true, 2, 3000));
+    Check("end: full, none left", oni::Ended(g, true, 0, 3000));
+    Check("end: its roster went", oni::Ended(g, false, 2, 3000));
+    oni::Group free;
+    Check("end: a free slot", !oni::Ended(free, false, 0, 3000));
+    // The kinds, in turn, refused skipped.
+    int next = 0;
+    Check("kind: first", oni::NextKind(&next, 3, 0) == 0 && next == 1);
+    Check("kind: second", oni::NextKind(&next, 3, 0) == 1);
+    Check("kind: refused skipped", oni::NextKind(&next, 3, 1u << 2) == 0);
+    Check("kind: all refused", oni::NextKind(&next, 3, 7u) == -1);
+    Check("kind: none", oni::NextKind(&next, 0, 0) == -1);
+}
+
+void TestShipped() {
+    using tsv::legends::Parse;
+    using tsv::legends::ParseShipped;
+    std::string legendsText, oniText;
+    for (const auto& d : tsv::shipped::All()) {
+        if (std::wstring(d.file) == L"legends_enemies.txt") legendsText = d.text;
+        if (std::wstring(d.file) == L"oni.txt") oniText = d.text;
+    }
+    Check("shipped: legends_enemies.txt is LegendsEnemies.h's", legendsText == tsv::legends::kShippedText);
+    const tsv::legends::Settings now = Parse(legendsText.c_str(), true);
+    Check("shipped: no swaps", now.on && now.chance == 0.0f && !now.looksAll && now.spawnCount == 0 &&
+                                   now.lookCount == 4);
+    bool old = false;
+    const tsv::legends::Settings was = ParseShipped(tsv::legends::kShippedText20261209, true, nullptr, &old);
+    Check("shipped: the 2026-12-09 text is read as today's", old && tsv::legends::SameSettings(was, now));
+    old = true;
+    const tsv::legends::Settings spaced =
+        ParseShipped("chance 1\r\n looks_all\nlooks_probe\nlooks mongols_heavy_oni_mask\nlooks mongols_melee_oni_mask_01\n"
+                     "looks mongols_ranged_oni_mask_01\nlooks mongols_melee_oni_mask_02\nspawn brute_oni\nspawn oni_berserker",
+                     true, nullptr, &old);
+    Check("shipped: however it is spaced", old && tsv::legends::SameSettings(spaced, now));
+    const tsv::legends::Settings own = ParseShipped("chance 1\nlooks_all\n", true, nullptr, &old);
+    Check("shipped: a text of the player's own stays his", !old && own.chance == 1.0f && own.looksAll);
+    ParseShipped(tsv::legends::kShippedText20261209, false, nullptr, &old);
+    Check("shipped: no file is not the old text", !old);
+    int bad = -1;
+    const oni::Settings o = oni::Parse(true, oniText.c_str(), &bad);
+    Check("shipped: oni.txt on, understood", !oniText.empty() && o.on && bad == 0 && o.groups > 0 &&
+                                                 o.size > 0);
+}
+
 }  // namespace
 
 int main() {
@@ -289,6 +453,11 @@ int main() {
     TestInbox();
     TestDeaths();
     TestWatch();
+    TestOniSettings();
+    TestOniHosts();
+    TestOniCadence();
+    TestOniFill();
+    TestShipped();
     std::printf("spawn_system_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
