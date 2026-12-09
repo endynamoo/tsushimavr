@@ -17053,6 +17053,10 @@ bool GearSetCount(uintptr_t jin, int kind, int value) {
 // katana's), and the katana's place at the left hip: on the belt (forward, left, up cm).
 constexpr float kGearSatchel[3] = {-20.0f, -17.0f, -4.0f};
 constexpr float kGearHip[3] = {0.0f, 18.0f, 2.0f};
+// Armour (docs/ARMOUR.md 4): pressed to the middle of the chest, off the armour; a helmet or a
+// mask to the head (the eye is about 40 cm over the chest joint and 9 forward of it).
+constexpr float kGearTorso[3] = {16.0f, 0.0f, 0.0f};
+constexpr float kGearHead[3] = {6.0f, 0.0f, 36.0f};
 
 void DriveGear(const torsogadgets::Body& body, const float grips[2][3], const bool valid[2],
                const float world[16], const nativedraw::SwordDraw::Output& draw,
@@ -17093,6 +17097,8 @@ void DriveGear(const torsogadgets::Body& body, const float grips[2][3], const bo
     set(gear::Spot::Chest, tg::PlacePoint(body, tg::kPlaces[static_cast<int>(tg::Item::Sticky)], at), at);
     set(gear::Spot::Satchel, tg::AnchorPoint(body, tg::Anchor::Belt, kGearSatchel, at), at);
     set(gear::Spot::Hip, tg::AnchorPoint(body, tg::Anchor::Belt, kGearHip, at), at);
+    set(gear::Spot::Torso, tg::AnchorPoint(body, tg::Anchor::Chest, kGearTorso, at), at);
+    set(gear::Spot::Head, tg::AnchorPoint(body, tg::Anchor::Chest, kGearHead, at), at);
     if (draw.state != nativedraw::State::Unknown && nativesword::Rigid(scabbard)) {
         float sword[16];
         nativedraw::Compose(draw.sword, scabbard, sword);

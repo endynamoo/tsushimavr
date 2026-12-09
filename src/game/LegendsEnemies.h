@@ -55,6 +55,11 @@
 //   looks_probe         read only (docs/LEGENDS-LOOKS.md): once a prefab, which of the Oni
 //                       looks (LegendsLooks.h kOniLookNames) its table carries as flavors and
 //                       its model as groups; once a person near Jin, his applied flavors
+//   costumes on|off     enemies in different armour (EnemyCostumes.h, docs/ARMOUR.md 3): each
+//                       plain Mongol spawned near Jin wears one of the story's tribe costumes
+//                       of his body type (melee, ranged, heavy; tribes 01..05), picked at random
+//                       among the ones his own prefab carries, and a third of them a helmet.
+//                       On by default (with the file there); every spawn's pick is logged
 
 #include <cctype>
 #include <cmath>
@@ -63,6 +68,7 @@
 #include <cstring>
 
 #include "game/AnimalKind.h"
+#include "game/EnemyCostumes.h"
 #include "game/LegendsLooks.h"
 
 namespace tsv::legends {
@@ -229,13 +235,14 @@ struct Settings {
     uint64_t spawn[kMostSpawnKinds] = {};  // `spawn` words
     int spawnCount = 0;
     int spawns = kDefaultSpawns;
+    bool costumes = true;  // `costumes on|off` (EnemyCostumes.h)
 };
 
 inline bool SameSettings(const Settings& a, const Settings& b) {
     if (a.on != b.on || a.chance != b.chance || a.only != b.only || a.probe != b.probe ||
         a.hits != b.hits || a.kindCount != b.kindCount || a.lookCount != b.lookCount ||
         a.lookReplace != b.lookReplace || a.looksAll != b.looksAll ||
-        a.looksProbe != b.looksProbe ||
+        a.looksProbe != b.looksProbe || a.costumes != b.costumes ||
         a.spawnCount != b.spawnCount || a.spawns != b.spawns) {
         return false;
     }
@@ -362,6 +369,9 @@ inline Settings Parse(const char* text, bool exists, int* bad) {
         } else if (std::strcmp(key, "looks") == 0 && KindOrName(value) &&
                    s.lookCount < kMostSpawnKinds) {
             s.looks[s.lookCount++] = KindOrName(value);
+        } else if (std::strcmp(key, "costumes") == 0 &&
+                   (std::strcmp(value, "on") == 0 || std::strcmp(value, "off") == 0)) {
+            s.costumes = std::strcmp(value, "on") == 0;
         } else if (std::strcmp(key, "looks_replace") == 0 && !*value) {
             s.lookReplace = true;
         } else if (std::strcmp(key, "looks_all") == 0 && !*value) {

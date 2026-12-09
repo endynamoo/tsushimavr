@@ -27,10 +27,21 @@
 //     and a rename, read strictly (a broken file is set aside, never half-used). Nothing of
 //     the game's save is touched, so a broken file costs the gear, never the story.
 //
+// Armour (docs/ARMOUR.md section 4, the beta): a fourth kind, a piece of Jin's own gear system
+// ({the gear kind (GEARK), the dye, the tier} and a rarity from the look), dropped by enemies
+// by their tribe, worn by pressing it to the chest (a helmet or a mask to the head). It is
+// DISPLAY ONLY: the game's SetDisplayedGearInSlot, never the cosmetic or tier setters, so the
+// game's inventory and save are never written; the mod re-applies the look after the game's
+// own refreshes, and its save keeps the choice. The old outfit drops at Jin's feet (his own,
+// read from the game's worn gear, the first time a slot is taken).
+//
 // gear.txt: on with no file (the owner, 2026-12-09: "ship everything on"); "off" turns it
 // off; "probe" adds the read-only probe of the game's own augment system (GearGame.cpp);
 // "armour_probe" (or "armor_probe") the read-only probe of Jin's worn gear and the game's
-// armour catalogue (docs/ARMOUR.md), which runs even with the gear off.
+// armour catalogue (docs/ARMOUR.md), which runs even with the gear off;
+// "cosmetic:<LegendsSkin>=<hex>" the cosmetic id that shows a Legends skin (the Ash Samurai is
+// WarriorDamage01) once armour_probe has found it: until then such a piece is kept, and its
+// look is "pending probe".
 
 #include <cctype>
 #include <cmath>
@@ -51,11 +62,46 @@ namespace tsv::gear {
 // ---------------------------------------------------------------------------------------
 // gear.txt
 
+inline constexpr uint64_t kDefaultCosmetic = ~0ull;  // the game's "-1": the look's default dye
+inline constexpr int kMostSkinCosmetics = 8;
+
+struct SkinCosmetic {
+    std::string skin;  // lower case (LEGSKINK name, e.g. "warriordamage01")
+    uint64_t cosmetic = kDefaultCosmetic;
+};
+
 struct Config {
     bool on = true;
     bool probe = false;
     bool armourProbe = false;  // docs/ARMOUR.md: read only, on or off
+    std::vector<SkinCosmetic> skins;  // `cosmetic:<skin>=<hex>`
 };
+
+namespace detail {
+// "0x1A2B" or "1A2B": false for anything else (or none).
+inline bool HexWord(const std::string& w, uint64_t* out) {
+    size_t i = w.size() > 2 && w[0] == '0' && (w[1] == 'x' || w[1] == 'X') ? 2 : 0;
+    if (i >= w.size() || w.size() - i > 16) return false;
+    uint64_t v = 0;
+    for (; i < w.size(); ++i) {
+        const char c = static_cast<char>(std::tolower(static_cast<unsigned char>(w[i])));
+        if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
+        v = v * 16 + static_cast<uint64_t>(c <= '9' ? c - '0' : c - 'a' + 10);
+    }
+    *out = v;
+    return true;
+}
+}  // namespace detail
+
+// The cosmetic set for a Legends skin by gear.txt, or kDefaultCosmetic (not known).
+inline uint64_t SkinCosmeticOf(const Config& c, const std::string& skin) {
+    std::string low;
+    for (const char ch : skin) low += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    for (const SkinCosmetic& s : c.skins) {
+        if (s.skin == low) return s.cosmetic;
+    }
+    return kDefaultCosmetic;
+}
 
 inline Config Parse(const std::string& text, bool present) {
     Config c;
@@ -68,6 +114,22 @@ inline Config Parse(const std::string& text, bool present) {
             else if (word == "on") c.on = true;
             else if (word == "probe") c.probe = true;
             else if (word == "armour_probe" || word == "armor_probe") c.armourProbe = true;
+            else if (word.rfind("cosmetic:", 0) == 0) {
+                const size_t eq = word.find('=');
+                uint64_t id = 0;
+                if (eq != std::string::npos && eq > 9 && detail::HexWord(word.substr(eq + 1), &id) &&
+                    static_cast<int>(c.skins.size()) < kMostSkinCosmetics) {
+                    const std::string skin = word.substr(9, eq - 9);
+                    bool there = false;
+                    for (SkinCosmetic& s : c.skins) {
+                        if (s.skin == skin) {
+                            s.cosmetic = id;
+                            there = true;
+                        }
+                    }
+                    if (!there) c.skins.push_back({skin, id});
+                }
+            }
             word.clear();
         } else {
             word += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
@@ -79,7 +141,7 @@ inline Config Parse(const std::string& text, bool present) {
 // ---------------------------------------------------------------------------------------
 // The item.
 
-enum class Kind : uint8_t { KunaiPouch, SmokePouch, Katana, Count };
+enum class Kind : uint8_t { KunaiPouch, SmokePouch, Katana, Armour, Count };
 inline constexpr int kKinds = static_cast<int>(Kind::Count);
 
 enum class Rarity : uint8_t { Common, Uncommon, Rare, Epic, Legendary, Count };
@@ -98,8 +160,9 @@ enum class Stat : uint8_t {
 };
 inline constexpr int kStats = static_cast<int>(Stat::Count);
 
-// The equipped slots (Legends' katana, Ghost Weapon 1 and 2).
-enum class Slot : uint8_t { Katana, Gadget1, Gadget2, Count };
+// The equipped slots (Legends' katana, Ghost Weapon 1 and 2), and the armour's: the game's own
+// GEARSLOTK ArmorHead (helmets, hats, headbands), ArmorMaskHalf, ArmorMaskFull, ArmorChest.
+enum class Slot : uint8_t { Katana, Gadget1, Gadget2, Head, MaskHalf, MaskFull, Chest, Count };
 inline constexpr int kSlots = static_cast<int>(Slot::Count);
 
 inline constexpr int kSatchelSize = 6;
@@ -117,6 +180,7 @@ inline const char* KindName(Kind k) {
         case Kind::KunaiPouch: return "kunai pouch";
         case Kind::SmokePouch: return "smoke-bomb pouch";
         case Kind::Katana: return "katana";
+        case Kind::Armour: return "armour";
         default: return "?";
     }
 }
@@ -125,6 +189,7 @@ inline const char* KindKey(Kind k) {  // the save's
         case Kind::KunaiPouch: return "kunai_pouch";
         case Kind::SmokePouch: return "smoke_pouch";
         case Kind::Katana: return "katana";
+        case Kind::Armour: return "armour";
         default: return "?";
     }
 }
@@ -163,15 +228,60 @@ inline const char* SlotName(Slot s) {
         case Slot::Katana: return "katana";
         case Slot::Gadget1: return "ghost1";
         case Slot::Gadget2: return "ghost2";
+        case Slot::Head: return "head";
+        case Slot::MaskHalf: return "mask_half";
+        case Slot::MaskFull: return "mask_full";
+        case Slot::Chest: return "chest";
         default: return "?";
     }
 }
+// A kind's slot (armour: Chest; a piece's own is SlotOfItem's).
 inline Slot SlotOf(Kind k) {
-    return k == Kind::Katana ? Slot::Katana : k == Kind::KunaiPouch ? Slot::Gadget1 : Slot::Gadget2;
+    return k == Kind::Katana ? Slot::Katana : k == Kind::KunaiPouch ? Slot::Gadget1
+           : k == Kind::SmokePouch                                  ? Slot::Gadget2
+                                                                    : Slot::Chest;
 }
+
+// --- Armour: the game's gear kinds (GEARK, the exe's enum at +0x17C07F0; docs/ARMOUR.md 1) --
+inline constexpr int kGearKinds = 336;
+inline constexpr int kChestSamurai = 270;
+// The game's display slot (GEARSLOTK) of a gear kind: 0 helmets/hats/headbands (HeadHelmet01..
+// HeadHelmetIntro, 0..105), 1 half masks (106..145), 2 full masks (the Oni masks .. Hashihime,
+// 146..160), 3 chest armour (ChestSamurai .. ChestSakaiYoung, 270..291); -1 not a worn piece.
+inline int GameSlotOf(int gearKind) {
+    if (gearKind >= 0 && gearKind <= 105) return 0;
+    if (gearKind >= 106 && gearKind <= 145) return 1;
+    if (gearKind >= 146 && gearKind <= 160) return 2;
+    if (gearKind >= 270 && gearKind <= 291) return 3;
+    return -1;
+}
+inline Slot SlotOfGameSlot(int gameSlot) {
+    switch (gameSlot) {
+        case 0: return Slot::Head;
+        case 1: return Slot::MaskHalf;
+        case 2: return Slot::MaskFull;
+        case 3: return Slot::Chest;
+        default: return Slot::Count;
+    }
+}
+inline bool HeadPiece(int gearKind) { return GameSlotOf(gearKind) >= 0 && GameSlotOf(gearKind) <= 2; }
 // The craft item a pouch fills, -1 for a katana.
 inline int CraftOf(Kind k) {
     return k == Kind::KunaiPouch ? kCraftKunai : k == Kind::SmokePouch ? kCraftSmoke : -1;
+}
+
+// What the armour's look is drawn from, for its rarity (docs/ARMOUR.md 4: a story base dye is
+// Common or Uncommon, a merchant or shrine dye Rare, a Legends theme Epic, a crossover or the
+// Legends Samurai Ash Legendary).
+enum class Theme : uint8_t { Base, Merchant, Legends, Crossover, Count };
+inline const char* ThemeName(Theme t) {
+    switch (t) {
+        case Theme::Base: return "story";
+        case Theme::Merchant: return "merchant";
+        case Theme::Legends: return "Legends";
+        case Theme::Crossover: return "crossover";
+        default: return "?";
+    }
 }
 
 // The Legends augment kinds (the game's AUGMENTK names, +0x17C4D80) the slice uses.
@@ -191,6 +301,9 @@ inline void RarityTint(Rarity r, float out[3]) {
     out[2] = kTints[i][2];
 }
 
+inline constexpr int kLeastTier = 1, kMostTier = 3;
+inline constexpr int kMostDye = 63;
+
 struct Item {
     uint32_t id = 0;  // 0: none (the slot keeps the game's own)
     Kind kind = Kind::KunaiPouch;
@@ -198,10 +311,39 @@ struct Item {
     int level = kLeastLevel;
     Stat stat = Stat::None;
     float value = 0.0f;
-    std::string augment;  // the Legends augment kind
-    std::string name;     // a legendary's name, else empty
+    std::string augment;  // the Legends augment kind; for armour the gear kind's name (ChestSakai)
+    std::string name;     // a legendary's name, else empty; for armour its public name
+    // Armour only:
+    int gearKind = -1;                     // GEARK
+    uint64_t cosmetic = kDefaultCosmetic;  // the dye's id when known (Jin's own: read)
+    int dye = -1;       // else the dye's place in the look's list, found live; -1: `cosmetic`
+    int tier = kLeastTier;
+    Theme theme = Theme::Base;
+    std::string skin;   // a Legends skin (LEGSKINK, e.g. WarriorDamage01): its cosmetic by gear.txt
+    bool own = false;   // Jin's own outfit, given back by a swap
     bool Valid() const { return id != 0; }
 };
+
+// The slot an item goes in (armour by its gear kind); Slot::Count when none.
+inline Slot SlotOfItem(const Item& item) {
+    return item.kind == Kind::Armour ? SlotOfGameSlot(GameSlotOf(item.gearKind)) : SlotOf(item.kind);
+}
+
+// The rarity of an armour piece by its look (the doc's rule): a story outfit in its default dye
+// and first tier Common; a better tier or one of its first four dyes Uncommon; its later dyes
+// (the merchants' and shrines' sets come later in a look's list [guess, the probe's lists pair
+// them]) and the merchant pieces Rare; a Legends theme Epic; a crossover or the Ash Legendary.
+inline Rarity ArmourRarity(Theme theme, int dye, int tier) {
+    switch (theme) {
+        case Theme::Merchant: return Rarity::Rare;
+        case Theme::Legends: return Rarity::Epic;
+        case Theme::Crossover: return Rarity::Legendary;
+        default:
+            if (dye >= 4) return Rarity::Rare;
+            if (dye >= 0 || tier >= 2) return Rarity::Uncommon;
+            return Rarity::Common;
+    }
+}
 
 // One perk's range: [low, high]; a clip size is a whole number.
 struct Range {
@@ -244,7 +386,7 @@ inline int PerksOf(Kind k, Stat out[3]) {
             return 3;
         case Kind::KunaiPouch: out[0] = Stat::KunaiClipSize; return 1;
         case Kind::SmokePouch: out[0] = Stat::SmokeBombClipSize; return 1;
-        default: return 0;
+        default: return 0;  // armour: the look (its perks are for later)
     }
 }
 
@@ -330,9 +472,129 @@ inline int BaseLevel(hitskill::Kind k) {
     }
 }
 
+// --- The armour drop table (docs/ARMOUR.md 4; the catalogue's rows resident in a story session)
+// Who drops a piece: a bit each. Mongols drop the Mongol Commander's armour (rarely) and the
+// plain outfits; samurai, ronin, bandits and pirates the clan armours; the Oni the Legends looks.
+inline constexpr uint8_t kFromMongol = 1, kFromRonin = 2, kFromOni = 4, kFromAll = 7;
+
+// The source of an enemy by the game's archetype flags (AnimalKind.h): the Oni tribe bit, the
+// Japanese, samurai, ronin, bandit and pirate bits; else a Mongol. A boss: everyone's table.
+inline uint8_t SourceOf(uint32_t flags, hitskill::Kind k) {
+    if (k == hitskill::Kind::Boss) return kFromAll;
+    if (flags & 0x408000u) return kFromOni;
+    if (flags & (0x20000u | 0x40000u | 0x80000u | 0x100000u | 0x200000u)) return kFromRonin;
+    return kFromMongol;
+}
+
+struct ArmourEntry {
+    int gearKind;          // GEARK
+    const char* gearName;  // the exe's
+    const char* name;      // the public name (fextralife, powerpyx; ARMOUR.md 1), or ours
+    Theme theme;
+    uint8_t from;          // kFrom* bits
+    const char* skin;      // a Legends skin (its cosmetic by gear.txt), else ""
+};
+
+inline constexpr ArmourEntry kArmourTable[] = {
+    // The story's outfits (each: its default dye, its tiers, its dyes by place in its look).
+    {271, "ChestBrokenSamurai", "Broken Armor", Theme::Base, kFromMongol | kFromRonin, ""},
+    {274, "ChestRonin", "Ronin Attire", Theme::Base, kFromMongol | kFromRonin, ""},
+    {281, "ChestTraveler", "Traveler's Attire", Theme::Base, kFromAll, ""},
+    {270, "ChestSamurai", "Samurai Clan Armor", Theme::Base, kFromRonin | kFromOni, ""},
+    {276, "ChestSakai", "Sakai Clan Armor", Theme::Base, kFromRonin, ""},
+    {273, "ChestArcher", "Tadayori's Armor", Theme::Base, kFromMongol | kFromRonin, ""},
+    {275, "ChestGosaku", "Gosaku's Armor", Theme::Base, kFromMongol | kFromRonin, ""},
+    {278, "ChestKensei", "Kensei Armor", Theme::Base, kFromRonin, ""},
+    {279, "ChestNinja", "Ghost Armor", Theme::Base, kFromRonin | kFromOni, ""},
+    {0, "HeadHelmet01", "helmet 01", Theme::Base, kFromAll, ""},
+    {1, "HeadHelmet02", "helmet 02", Theme::Base, kFromAll, ""},
+    {2, "HeadHelmet03", "helmet 03", Theme::Base, kFromAll, ""},
+    {3, "HeadHelmet04", "helmet 04", Theme::Base, kFromAll, ""},
+    {106, "HeadMaskHalf01", "half mask 01", Theme::Base, kFromMongol | kFromRonin, ""},
+    {107, "HeadMaskHalf02", "half mask 02", Theme::Base, kFromMongol | kFromRonin, ""},
+    {108, "HeadMaskHalf03", "half mask 03", Theme::Base, kFromMongol | kFromRonin, ""},
+    {109, "HeadMaskHalf04", "half mask 04", Theme::Base, kFromMongol | kFromRonin, ""},
+    // Merchants' and the story's rare pieces.
+    {280, "ChestMongol", "Mongol Commander's Armor", Theme::Merchant, kFromMongol, ""},
+    {287, "ChestRyuzo", "Deadly Rival's Attire", Theme::Merchant, kFromRonin, ""},
+    {288, "ChestIshikawa", "Archery Master's Attire", Theme::Merchant, kFromMongol | kFromRonin, ""},
+    {157, "HeadTenguMask", "Tengu mask", Theme::Merchant, kFromAll, ""},
+    {158, "HeadKibaFudoMask", "Kiba Fudo mask", Theme::Merchant, kFromAll, ""},
+    // Legends: the Oni masks and the Samurai's Damaged skins (Blood, Ink: ARMOUR.md 1, a guess).
+    {146, "HeadOniMask01", "Oni mask 01", Theme::Legends, kFromOni, ""},
+    {147, "HeadOniMask02", "Oni mask 02", Theme::Legends, kFromOni, ""},
+    {148, "HeadOniMask03", "Oni mask 03", Theme::Legends, kFromOni, ""},
+    {149, "HeadOniMask04", "Oni mask 04", Theme::Legends, kFromOni, ""},
+    {150, "HeadOniMask05", "Oni mask 05", Theme::Legends, kFromOni, ""},
+    {151, "HeadOniMask06", "Oni mask 06", Theme::Legends, kFromOni, ""},
+    {270, "ChestSamurai", "Legends Samurai, Blood", Theme::Legends, kFromOni, "WarriorDamage02"},
+    {270, "ChestSamurai", "Legends Samurai, Ink", Theme::Legends, kFromOni, "WarriorDamage03"},
+    // The Ash Samurai, the menu's (WarriorDamage01, hero_samurai_armor_legends_ash).
+    {270, "ChestSamurai", "Legends Samurai, Ash", Theme::Crossover, kFromOni, "WarriorDamage01"},
+};
+inline constexpr int kArmourEntries = static_cast<int>(sizeof(kArmourTable) / sizeof(kArmourTable[0]));
+inline constexpr const char* kAshSkin = "WarriorDamage01";
+
+// Whether an entry can be drawn at rarity `r`: a story outfit Common to Rare (by dye and tier),
+// the others at their theme's one.
+inline bool EntryAt(const ArmourEntry& e, Rarity r) {
+    if (e.theme == Theme::Base) return r <= Rarity::Rare;
+    return ArmourRarity(e.theme, -1, kLeastTier) == r;
+}
+
+// Fills `item` (kind, gear kind, names, dye, tier, theme, skin, rarity) as an armour piece from
+// the table for enemies of `from` at rarity `wanted` or, when that table has none at it, the
+// nearest lower (then any). Its rarity is always ArmourRarity of what it got.
+inline void RollArmour(Rng& rng, uint8_t from, Rarity wanted, Item* item) {
+    int picks[kArmourEntries];
+    int n = 0;
+    Rarity r = wanted;
+    for (int step = static_cast<int>(wanted); step >= 0 && n == 0; --step) {
+        r = static_cast<Rarity>(step);
+        for (int i = 0; i < kArmourEntries; ++i) {
+            if ((kArmourTable[i].from & from) && EntryAt(kArmourTable[i], r)) picks[n++] = i;
+        }
+    }
+    if (n == 0) {  // a source with nothing at all: the plain outfits
+        for (int i = 0; i < kArmourEntries; ++i) {
+            if (kArmourTable[i].theme == Theme::Base) picks[n++] = i;
+        }
+        r = Rarity::Common;
+    }
+    const ArmourEntry& e = kArmourTable[picks[rng.Below(n)]];
+    item->kind = Kind::Armour;
+    item->gearKind = e.gearKind;
+    item->augment = e.gearName;
+    item->name = e.name;
+    item->theme = e.theme;
+    item->skin = e.skin;
+    item->cosmetic = kDefaultCosmetic;
+    item->stat = Stat::None;
+    item->value = 0.0f;
+    item->dye = -1;
+    item->tier = kLeastTier;
+    if (e.theme == Theme::Base) {
+        if (r == Rarity::Uncommon) {
+            if (rng.Below(2) == 0) {
+                item->tier = 2 + rng.Below(2);  // a better tier, the default dye
+            } else {
+                item->dye = rng.Below(4);  // one of its first dyes
+                item->tier = kLeastTier + rng.Below(2);
+            }
+        } else if (r == Rarity::Rare) {
+            item->dye = 4 + rng.Below(4);
+            item->tier = kLeastTier + rng.Below(kMostTier);
+        }
+    } else if (!*e.skin) {
+        item->tier = kLeastTier + rng.Below(kMostTier);
+    }
+    item->rarity = ArmourRarity(item->theme, item->dye, item->tier);
+}
+
 // The item an enemy of class `k` drops, or an invalid one (no drop). `id` is the new item's.
-// `kinds` limits what may drop (a bit per Kind; 0: every kind).
-inline Item RollDrop(Rng& rng, hitskill::Kind k, uint32_t id, uint32_t kinds = 0) {
+// `kinds` limits what may drop (a bit per Kind; 0: every kind). `from` is the enemy's source
+// for armour (SourceOf).
+inline Item RollDrop(Rng& rng, hitskill::Kind k, uint32_t id, uint32_t kinds = 0, uint8_t from = kFromMongol) {
     Item item;
     if (!(rng.Unit() < DropChance(k))) return item;
     int allowed[kKinds];
@@ -344,8 +606,12 @@ inline Item RollDrop(Rng& rng, hitskill::Kind k, uint32_t id, uint32_t kinds = 0
     item.id = id;
     item.kind = static_cast<Kind>(allowed[rng.Below(n)]);
     item.rarity = RollRarity(rng.Unit(), RarityBonus(k));
+    if (item.kind == Kind::Armour) {
+        RollArmour(rng, from, item.rarity, &item);
+    }
     item.level = BaseLevel(k) + 10 * static_cast<int>(item.rarity) + rng.Below(10);
     if (item.level > kMostLevel) item.level = kMostLevel;
+    if (item.kind == Kind::Armour) return item;
     Stat perks[3];
     const int count = PerksOf(item.kind, perks);
     item.stat = perks[rng.Below(count)];
@@ -367,8 +633,29 @@ inline Item RollDrop(Rng& rng, hitskill::Kind k, uint32_t id, uint32_t kinds = 0
     return item;
 }
 
+// "#12 Rare armour \"Sakai Clan Armor\" (ChestSakai, dye 5, tier 2), Ki 52"
+inline std::string DescribeArmour(const Item& item) {
+    char look[96];
+    if (!item.skin.empty()) {
+        std::snprintf(look, sizeof(look), "Legends skin %s", item.skin.c_str());
+    } else if (item.dye >= 0) {
+        std::snprintf(look, sizeof(look), "dye %d, tier %d", item.dye, item.tier);
+    } else if (item.cosmetic != kDefaultCosmetic) {
+        std::snprintf(look, sizeof(look), "cosmetic %016llX, tier %d", static_cast<unsigned long long>(item.cosmetic),
+                      item.tier);
+    } else {
+        std::snprintf(look, sizeof(look), "default dye, tier %d", item.tier);
+    }
+    char text[256];
+    std::snprintf(text, sizeof(text), "#%u %s armour \"%s\"%s (%s %d, %s; %s), Ki %d", item.id, RarityName(item.rarity),
+                  item.name.c_str(), item.own ? " (Jin's own)" : "", item.augment.c_str(), item.gearKind, look,
+                  ThemeName(item.theme), item.level);
+    return text;
+}
+
 // "Rare katana (MeleeStone), Ki 52: MeleeDamageScale +9.6%"
 inline std::string Describe(const Item& item) {
+    if (item.kind == Kind::Armour) return DescribeArmour(item);
     char perk[64];
     if (WholePerk(item.stat)) {
         std::snprintf(perk, sizeof(perk), "%s +%d", StatName(item.stat), static_cast<int>(item.value));
@@ -402,7 +689,12 @@ struct Inventory {
 // Equips `item` into its slot; the item that was there comes back in `old` (invalid if none),
 // to be dropped at Jin's feet.
 inline void Equip(Inventory& inv, const Item& item, Item* old) {
-    Item& slot = inv.equipped[static_cast<int>(SlotOf(item.kind))];
+    const Slot s = SlotOfItem(item);
+    if (s == Slot::Count) {  // not a piece that is worn: given back as it came
+        *old = item;
+        return;
+    }
+    Item& slot = inv.equipped[static_cast<int>(s)];
     *old = slot;
     slot = item;
 }
@@ -426,6 +718,7 @@ inline bool TakeOut(Inventory& inv, Item* out) {
 // +0x40D8 + kind*4, is 0: the game will not let him select it). `gameMost` -1: not known (let
 // it through: the game's count is the judge). Nullptr: it may.
 inline const char* Refusal(const Item& item, int gameMost) {
+    if (item.kind == Kind::Armour && SlotOfItem(item) == Slot::Count) return "not a piece Jin can wear";
     if (CraftOf(item.kind) < 0) return nullptr;
     if (gameMost == 0) {
         return item.kind == Kind::KunaiPouch ? "Jin has not unlocked the kunai yet"
@@ -483,11 +776,13 @@ inline float FloorScale(const Item& katana, hitskill::Kind kind, float unit, boo
 // Where a held item goes when the hand lets it go (or, for the satchel, takes out of it).
 // The places are in Jin's model space (cm), as torso_gadgets measures them.
 
-enum class Spot : uint8_t { Kunai, Smoke, Chest, Hilt, Hip, Satchel, Count };
+enum class Spot : uint8_t { Kunai, Smoke, Chest, Hilt, Hip, Satchel, Torso, Head, Count };
 inline constexpr int kSpots = static_cast<int>(Spot::Count);
 
 inline constexpr float kEquipReach = 15.0f;    // cm from a body slot's place
 inline constexpr float kSatchelReach = 14.0f;  // cm from the satchel's
+inline constexpr float kHeadReach = 20.0f;     // cm from the head's place (a helmet held to it)
+inline constexpr float kTorsoReach = 20.0f;    // cm from the chest's middle (armour pressed to it)
 
 inline const char* SpotName(Spot s) {
     switch (s) {
@@ -497,8 +792,14 @@ inline const char* SpotName(Spot s) {
         case Spot::Hilt: return "the katana's hilt";
         case Spot::Hip: return "the katana's place at the left hip";
         case Spot::Satchel: return "the satchel on the right hip";
+        case Spot::Torso: return "the middle of the chest";
+        case Spot::Head: return "the head";
         default: return "?";
     }
+}
+
+inline float SpotReach(Spot s) {
+    return s == Spot::Head ? kHeadReach : s == Spot::Torso ? kTorsoReach : kEquipReach;
 }
 
 // Whether a spot is a body slot for `kind`.
@@ -507,8 +808,17 @@ inline bool SlotSpot(Kind kind, Spot s) {
         case Kind::KunaiPouch: return s == Spot::Kunai || s == Spot::Chest;
         case Kind::SmokePouch: return s == Spot::Smoke || s == Spot::Chest;
         case Kind::Katana: return s == Spot::Hilt || s == Spot::Hip;
+        case Kind::Armour: return s == Spot::Torso || s == Spot::Chest;  // a piece's own: ItemSpot
         default: return false;
     }
+}
+
+// Whether a spot is a body slot for this item: armour to the chest (its middle, or the gadget
+// place on the right chest), a helmet or a mask to the head; the rest by kind.
+inline bool ItemSpot(const Item& item, Spot s) {
+    if (item.kind != Kind::Armour) return SlotSpot(item.kind, s);
+    if (SlotOfItem(item) == Slot::Count) return false;
+    return HeadPiece(item.gearKind) ? s == Spot::Head : (s == Spot::Torso || s == Spot::Chest);
 }
 
 struct Places {
@@ -523,16 +833,16 @@ inline float Distance(const float a[3], const float b[3]) {
 
 enum class Release : uint8_t { Drop, Equip, Stash };
 
-// A hand at `hand` lets go of a `kind`: its own body slot first (the nearest within
-// kEquipReach), then the satchel (within kSatchelReach), else it drops. `*spot` says which.
-inline Release Decide(Kind kind, const float hand[3], const Places& places, Spot* spot) {
-    float best = kEquipReach;
+// A hand at `hand` lets go of an item: its own body slot first (the nearest within its reach,
+// SpotReach), then the satchel (within kSatchelReach), else it drops. `*spot` says which.
+inline Release Decide(const Item& item, const float hand[3], const Places& places, Spot* spot) {
+    float best = 1e9f;
     Spot found = Spot::Count;
     for (int i = 0; i < kSpots; ++i) {
         const Spot s = static_cast<Spot>(i);
-        if (!places.known[i] || !SlotSpot(kind, s)) continue;
+        if (!places.known[i] || !ItemSpot(item, s)) continue;
         const float d = Distance(hand, places.at[i]);
-        if (std::isfinite(d) && d <= best) {
+        if (std::isfinite(d) && d <= SpotReach(s) && d < best) {
             best = d;
             found = s;
         }
@@ -548,6 +858,12 @@ inline Release Decide(Kind kind, const float hand[3], const Places& places, Spot
     }
     *spot = Spot::Count;
     return Release::Drop;
+}
+inline Release Decide(Kind kind, const float hand[3], const Places& places, Spot* spot) {
+    Item item;
+    item.kind = kind;
+    if (kind == Kind::Armour) item.gearKind = kChestSamurai;
+    return Decide(item, hand, places, spot);
 }
 
 // Whether an empty hand's press at `hand` reaches into the satchel.
@@ -581,7 +897,29 @@ inline std::string Escape(const std::string& s) {
     return out;
 }
 
+inline void WriteArmour(std::string& out, const Item& item) {
+    char head[200];
+    std::snprintf(head, sizeof(head), "    { \"id\": %u, \"kind\": \"armour\", \"augment\": \"", item.id);
+    out += head;
+    out += Escape(item.augment);
+    out += "\", \"name\": \"";
+    out += Escape(item.name);
+    char mid[320];
+    std::snprintf(mid, sizeof(mid),
+                  "\", \"rarity\": \"%s\", \"level\": %d,\n      \"gear_kind\": %d, \"cosmetic\": \"%016llX\", "
+                  "\"dye\": %d, \"tier\": %d, \"theme\": \"%s\", \"own\": %s, \"skin\": \"",
+                  RarityName(item.rarity), item.level, item.gearKind, static_cast<unsigned long long>(item.cosmetic),
+                  item.dye, item.tier, ThemeName(item.theme), item.own ? "true" : "false");
+    out += mid;
+    out += Escape(item.skin);
+    out += "\", \"perks\": [] }";
+}
+
 inline void WriteItem(std::string& out, const Item& item) {
+    if (item.kind == Kind::Armour) {
+        WriteArmour(out, item);
+        return;
+    }
     char head[160];
     std::snprintf(head, sizeof(head), "    { \"id\": %u, \"kind\": \"%s\", \"augment\": \"", item.id,
                   KindKey(item.kind));
@@ -685,7 +1023,37 @@ inline bool FromJson(const std::string& text, Inventory* inv, std::string* error
         ok = ok && detail::Named<Kind, kKinds>(v["kind"], KindKey, &item.kind);
         ok = ok && detail::Named<Rarity, kRarities>(v["rarity"], RarityName, &item.rarity);
         const json::Value& perks = v["perks"];
-        if (ok && perks.IsArray() && !perks.items.empty()) {
+        if (ok && item.kind == Kind::Armour) {
+            // A piece: a gear kind Jin wears, its look's fields in their ranges.
+            double gk = -1.0, dye = -1.0, tier = 1.0;
+            ok = detail::Number(v["gear_kind"], &gk) && gk == std::floor(gk) &&
+                 GameSlotOf(static_cast<int>(gk)) >= 0;
+            if (ok) {
+                item.gearKind = static_cast<int>(gk);
+                if (detail::Number(v["dye"], &dye)) {
+                    const int d = static_cast<int>(dye);
+                    item.dye = d < 0 ? -1 : d > kMostDye ? kMostDye : d;
+                }
+                if (detail::Number(v["tier"], &tier)) {
+                    const int t = static_cast<int>(tier);
+                    item.tier = t < kLeastTier ? kLeastTier : t > kMostTier ? kMostTier : t;
+                }
+                uint64_t cosmetic = kDefaultCosmetic;
+                if (v["cosmetic"].IsString() && detail::HexWord(v["cosmetic"].text, &cosmetic)) item.cosmetic = cosmetic;
+                Theme theme = Theme::Base;
+                if (detail::Named<Theme, static_cast<int>(Theme::Count)>(v["theme"], ThemeName, &theme)) {
+                    item.theme = theme;
+                }
+                item.own = v["own"].IsTrue();
+                if (v["skin"].IsString()) {
+                    for (const char c : v["skin"].text.substr(0, 32)) {
+                        if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') item.skin += c;
+                    }
+                }
+                item.stat = Stat::None;
+                item.value = 0.0f;
+            }
+        } else if (ok && perks.IsArray() && !perks.items.empty()) {
             const json::Value& p = perks.items[0];
             double value = 0.0;
             ok = detail::Named<Stat, kStats>(p["stat"], StatName, &item.stat) &&
@@ -725,7 +1093,7 @@ inline bool FromJson(const std::string& text, Inventory* inv, std::string* error
         uint32_t id = 0;
         Item item;
         if (detail::Id(equipped[SlotName(static_cast<Slot>(s))], &id) && id != 0) {
-            if (find(id, &item) && static_cast<int>(SlotOf(item.kind)) == s) {
+            if (find(id, &item) && static_cast<int>(SlotOfItem(item)) == s) {
                 inv->equipped[s] = item;
             } else {
                 ++bad;
@@ -749,6 +1117,59 @@ inline bool FromJson(const std::string& text, Inventory* inv, std::string* error
     inv->nextId = next > most ? next : most + 1;
     if (skipped) *skipped = bad;
     return true;
+}
+
+// ---------------------------------------------------------------------------------------
+// The look of a worn piece (display only; GearGame.cpp calls the game's SetDisplayedGearInSlot
+// with it). What the game's look asset of the piece's gear kind offers is read live: its tier
+// count and its cosmetics (ids) in order.
+
+struct WornLook {
+    int slot = -1;    // GEARSLOTK 0..3
+    int kind = -1;    // GEARK
+    uint64_t cosmetic = kDefaultCosmetic;
+    int tier = kLeastTier;
+};
+
+enum class LookState : uint8_t { Ready, NotWorn, PendingSkin, PendingLook };
+
+inline const char* LookStateName(LookState s) {
+    switch (s) {
+        case LookState::Ready: return "ready";
+        case LookState::NotWorn: return "not a worn piece";
+        case LookState::PendingSkin: return "look pending probe (the Legends skin's cosmetic id is not known)";
+        case LookState::PendingLook: return "look pending probe (the gear kind's look is not loaded)";
+        default: return "?";
+    }
+}
+
+// `lookFound`: the gear kind has a def and its look asset was found; `tiers` its tier count;
+// `cosmetics` its `count` ids in order; `skinCosmetic` the gear.txt id for the piece's Legends
+// skin (kDefaultCosmetic: not known). A dye past the list wraps round it.
+inline LookState ResolveLook(const Item& item, bool lookFound, int tiers, const uint64_t* cosmetics, int count,
+                             uint64_t skinCosmetic, WornLook* out) {
+    *out = WornLook{};
+    if (item.kind != Kind::Armour || GameSlotOf(item.gearKind) < 0) return LookState::NotWorn;
+    out->slot = GameSlotOf(item.gearKind);
+    out->kind = item.gearKind;
+    if (!item.skin.empty() && skinCosmetic == kDefaultCosmetic) return LookState::PendingSkin;
+    if (!lookFound) return LookState::PendingLook;
+    if (!item.skin.empty()) {
+        out->cosmetic = skinCosmetic;
+    } else if (item.dye >= 0 && cosmetics && count > 0) {
+        out->cosmetic = cosmetics[item.dye % count];
+    } else {
+        out->cosmetic = item.cosmetic;
+    }
+    int t = item.tier < kLeastTier ? kLeastTier : item.tier;
+    if (tiers > 0 && t > tiers) t = tiers;
+    out->tier = t;
+    return LookState::Ready;
+}
+
+// Whether the game's displayed record {kind, cosmetic, tier} is the look (else re-applied).
+inline bool SameLook(const WornLook& want, int kind, uint64_t cosmetic, int tier) {
+    return want.kind == kind && want.cosmetic == cosmetic && want.tier == tier;
 }
 
 // Writes `text` to `path` through `path`.tmp and a rename over the old file, so a crash leaves
