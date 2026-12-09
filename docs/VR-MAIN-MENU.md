@@ -398,6 +398,60 @@ waits for a headset test; off, the menu is as before). Code: `src/game/PracticeY
   made (the log says so every 10 s); an enemy's own reactions (a counter, a kick) may attack
   without a 3 (logged as "ATTACKED anyway"); the dummies still circle and guard while held back.
 
+### 4.6 Built: the menu button opens our VR menu in play (2026-12-09, `feat/menu-button-vr`, untested in the headset)
+
+The owner (2026-12-09): "Right now the Oculus Touch menu button opens the game's menu. Switch it
+to open our VR menu, and keep it from opening the game menu ... we rework the equipment system and
+wire it into our VR menu so it opens how we want."
+
+- **The button's routing** (`src/game/InGameMenu.h` `Router`, run in HeadTracking.cpp
+  `PollActions`): the left menu button (`/user/hand/left/input/menu/click`, which was the pad's
+  START) now opens the mod's panel and **never sends START**. A second press, or B on the first
+  page, closes it. When a game menu screen is up (one the Game menu row opened, the map, the
+  title) the press is the game's START, held as long as the button is, so START still closes the
+  game's own menus. With the VR main menu in the boot's realm, or the controls guide open, the
+  button does nothing.
+- **The panel:** the main menu's panel, lasers, sticks and haptics (`VrMainMenuPanel.h`, the
+  same quad swapchain, `xr/MainMenuXr.cpp` `InGameLayers`), 1.2 m ahead, coming round after a
+  second looked away. The HUD gives way to it.
+- **The pages** (`InGameMenu.h` `Machine`, `InGameMenuPanel.h`):
+  - **Resume**;
+  - **Game menu:** closes ours and sends START once (`input::PressStart`): the game's own pause
+    menu, the way to skills, gear, the map's options and the game's settings until ours replace
+    them;
+  - **Map:** sends the pad's BACK (the touch pad) once (`input::PressBack`, new);
+  - **the pages the mod's parts add**, the right column (`ingamemenu::AddPage(name, content,
+    row)`, `InGameMenuGame.h`: a page of text lines and clickable rows; the same name replaces a
+    page):
+    - **Equipment**, a placeholder (`InGameMenuEquipment.h`): the mod's gear from
+      `tsushimavr_gear.json` (Gear.h), Jin's own katana and tanto, the satchel's count. Read
+      only. The equipment work replaces it with `AddPage("Equipment", ...)`.
+    - **Settings** (HeadTracking.cpp): the controls guide, and show or hide the debug panel. The
+      rest is in the launcher and the game's Options.
+  - **Quit game** with a confirm (`WM_CLOSE` to the game's window, as the main menu's Quit).
+    **Quit to title is left out:** no native path is known (MAIN-MENU.md: Exit to Title Screen
+    is only the scripts' pause-menu row).
+- **The pause:** while the panel is up the game's time stops the way its own pause does: a clock
+  slot at 0 (`clockslot::WantMenuPause`, the focus slot of CutsceneSkipGame.cpp, which the game's
+  own pause does with slot 9). Not in a cutscene (a movie would run on): then only the controls
+  are held. Either way the game gets a neutral pad while the panel is up, and after it closes
+  until every button, trigger and grip is let go (`LetGo`: Resume never swings the sword). The
+  hand signs get nothing while it is up.
+- **A game menu screen (bout 251):** the owner's Skills tab was up while the headset still showed
+  Jin's eyes, and could not be left. Now a game menu screen is known by the game's own signs
+  (`mainmenu::GameMenuUp`: its options pause count at game +0x80F40 above 0, or its menu camera),
+  logged as `game menu: OPEN` / `CLOSED` (with the count and the time scale); while it is up the
+  headset shows the floating screen, never Jin's eyes, and the player's own A, B, X, Y, grips,
+  triggers and sticks go straight to the game past the mod's blocks (logged once a second as
+  "game menu: the player's B straight to the game"). If bout 251's menu never moved the count
+  (the log has no `game menu: OPEN` then), the next sign to try is the game's time scale at 0.
+- **Switch:** `menu_button.txt`: `vr` (the default and shipped) or `game` (the old way: the button
+  is START); `pause on|off`; `screen on|off` (the game menu screen's floating screen and buttons).
+  If the panel's swapchain cannot be made, the button goes back to START for that start.
+- **Tests:** `in_game_menu_selftest` (the switch, the routing, the let-go, the game menu watch,
+  the pages, the Equipment page, the picture).
+- **Log:** `vr menu (in game): ...` for every press, opening, page, click and close.
+
 ## 5. The beta plan (Fri 2026-12-18)
 
 Rough estimates, one agent each, in order. **Bold** items are the beta core. The rest is

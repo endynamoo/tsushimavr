@@ -114,6 +114,7 @@ add_library(tsushimavr SHARED
     src/xr/MenuRealmLayer.cpp
     src/xr/MenuPanelLayer.cpp
     src/game/VrMainMenuGame.cpp
+    src/game/InGameMenuGame.cpp
     src/xr/MainMenuXr.cpp
     src/xr/ViGEmGamepad.cpp
     src/platform/Probe.cpp
@@ -596,6 +597,19 @@ add_executable(vr_main_menu_selftest tests/vr_main_menu_selftest.cpp)
 target_include_directories(vr_main_menu_selftest PRIVATE src)
 target_compile_options(vr_main_menu_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(vr_main_menu_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the in-game VR menu on the menu button (src/game/InGameMenu.h,
+# InGameMenuPanel.h, InGameMenuEquipment.h, header only): menu_button.txt, the button's routing,
+# the let-go, the game menu watch, the pages and the state machine. Run:
+#   build\bin\in_game_menu_selftest.exe
+add_executable(in_game_menu_selftest tests/in_game_menu_selftest.cpp)
+target_include_directories(in_game_menu_selftest PRIVATE src)
+target_compile_options(in_game_menu_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(in_game_menu_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

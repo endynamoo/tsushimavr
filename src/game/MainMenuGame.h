@@ -35,4 +35,9 @@ bool MenuPickReady();
 bool MenuQueueLoad(int slot, std::string* how, bool* lasting);
 bool MenuQueueNewGame(std::string* how, bool* lasting);
 
+// A game menu screen is up (its pause menu and its tabs: Map, Gear, Techniques, Options...): the
+// game's options pause count (game +0x80F40) above 0, or the menu camera's image in the last
+// 250 ms. `count` (may be null): the pause count (-1 when it cannot be read). Any thread.
+bool GameMenuUp(int* count = nullptr);
+
 }  // namespace tsv::mainmenu

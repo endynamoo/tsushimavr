@@ -2400,4 +2400,11 @@ void ReadSwitch(const std::wstring& dir) {
     }
 }
 
+bool GameMenuUp(int* count) {
+    const int n = OptionsPauses();
+    if (count) *count = n;
+    const uint64_t last = g_lastMenu.load(std::memory_order_relaxed);
+    return n > 0 || (last && GetTickCount64() - last < kMenuCameraMs);
+}
+
 }  // namespace tsv::mainmenu

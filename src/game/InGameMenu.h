@@ -1,0 +1,548 @@
+#pragma once
+
+// The in-game VR menu on the menu button (docs/VR-MAIN-MENU.md section 4.6; the owner,
+// 2026-12-09: "Right now the Oculus Touch menu button opens the game's menu. Switch it to open
+// our VR menu, and keep it from opening the game menu ... we rework the equipment system and
+// wire it into our VR menu so it opens how we want").
+//
+// In play, the left controller's menu button opens the mod's own panel (the VR main menu's
+// panel and lasers, with an in-game page set) and never sends START to the game. Pressing it
+// again, or B on the first page, closes it. Its pages: Resume; Game menu (the game's own pause
+// menu, by one START: the way to skills, the map's options and the game's settings until ours
+// replace them); Map (the game's map button, the pad's touch pad); the pages the mod's parts
+// add (AddPage: Equipment, Settings); Quit game (with a confirm).
+//
+// menu_button.txt: `vr` (the default, also with no file) or `game` (the old way: the button is
+// the game's START); `pause on|off` (on with no line): the game's time stopped while the panel
+// is up, as the game's own pause does (its clock at 0); `screen on|off` (on with no line): while
+// a game menu screen is up, the floating screen shows it and the player's buttons go straight to
+// the game (GameMenuWatch below).
+//
+// The pure part, tested offline by in_game_menu_selftest: the switch, the button's routing,
+// the let-go after closing, and the menu's pages and state machine. No game, Windows or OpenXR
+// code: the game side is InGameMenuGame.cpp, the picture InGameMenuPanel.h.
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "game/VrMainMenu.h"
+
+namespace tsv::ingamemenu {
+
+// --- The switch: menu_button.txt ------------------------------------------------------------
+
+inline constexpr const wchar_t* kSwitchFile = L"menu_button.txt";
+
+enum class ButtonMode { Vr, Game };
+
+inline const char* ModeName(ButtonMode m) { return m == ButtonMode::Game ? "game" : "vr"; }
+
+struct Settings {
+    ButtonMode mode = ButtonMode::Vr;
+    bool pause = true;  // the game's time stopped while the panel is up
+    // A game menu screen up (its pause count, or its menu camera): the headset shows the game's
+    // image on the floating screen, and the player's buttons go straight to the game (bout 251:
+    // the Skills tab was up while the headset still showed Jin's eyes, and could not be left).
+    bool screen = true;
+};
+
+// menu_button.txt's text: a `vr` or `game` line (the last wins), `pause on|off`; '#' starts a
+// comment. No file, or nothing known: vr, pause on.
+inline Settings SettingsFromText(const std::string& text) {
+    Settings s;
+    size_t from = 0;
+    while (from <= text.size()) {
+        size_t to = text.find('\n', from);
+        if (to == std::string::npos) to = text.size();
+        std::string line = text.substr(from, to - from);
+        from = to + 1;
+        const size_t hash = line.find('#');
+        if (hash != std::string::npos) line.resize(hash);
+        line = vrmainmenu::detail::Lower(vrmainmenu::detail::Trim(line));
+        if (line == "vr") s.mode = ButtonMode::Vr;
+        if (line == "game") s.mode = ButtonMode::Game;
+        bool* flag = nullptr;
+        size_t n = 0;
+        if (line.rfind("pause", 0) == 0) flag = &s.pause, n = 5;
+        if (line.rfind("screen", 0) == 0) flag = &s.screen, n = 6;
+        if (flag && (line.size() == n || line[n] == ' ' || line[n] == '\t')) {
+            const std::string value = vrmainmenu::detail::Trim(line.substr(n));
+            if (value == "on" || value.empty()) *flag = true;
+            if (value == "off") *flag = false;
+        }
+    }
+    return s;
+}
+
+// --- The button's routing -------------------------------------------------------------------
+
+struct RouteIn {
+    bool button = false;       // the menu button down now
+    ButtonMode mode = ButtonMode::Vr;
+    bool open = false;         // our panel is up
+    bool bootMenu = false;     // the VR main menu (the boot's realm) has the hands
+    bool guideOpen = false;    // the controls guide (VrMenu.h) is open
+    bool gameMenu = false;     // the game's own menu camera is up (its pause menu, the map, the title)
+};
+
+struct RouteOut {
+    bool startToGame = false;  // the game's START is down this frame
+    bool open = false;         // open our panel now
+    bool close = false;        // close it now
+    bool press = false;        // a new press this frame (the log says what it did: `why`)
+    const char* why = "";
+};
+
+// Where each press of the menu button goes. `game`: always the game's START. `vr`: a press
+// opens or closes our panel and never reaches the game, but when the game's own menu is up (one
+// the Game menu row opened, the map, the title) the press is the game's, held as long as the
+// button is: START closes the game's menus.
+class Router {
+public:
+    RouteOut Update(const RouteIn& in) {
+        RouteOut out;
+        const bool edge = in.button && !was_;
+        was_ = in.button;
+        if (in.mode == ButtonMode::Game) {
+            passing_ = false;
+            out.startToGame = in.button;
+            out.press = edge;
+            out.why = "menu_button.txt game: START to the game";
+            return out;
+        }
+        if (passing_) {
+            if (in.button) {
+                out.startToGame = true;
+                return out;
+            }
+            passing_ = false;
+        }
+        if (!edge) return out;
+        out.press = true;
+        if (in.open) {
+            out.close = true;
+            out.why = "closes the VR menu";
+        } else if (in.bootMenu) {
+            out.why = "nothing (the VR main menu has the hands)";
+        } else if (in.gameMenu) {
+            passing_ = true;
+            out.startToGame = true;
+            out.why = "START to the game (the game's own menu is up: it closes it)";
+        } else if (in.guideOpen) {
+            out.why = "nothing (the controls guide is open: B closes it)";
+        } else {
+            out.open = true;
+            out.why = "opens the VR menu (no START to the game)";
+        }
+        return out;
+    }
+
+private:
+    bool was_ = false;
+    bool passing_ = false;  // this press is the game's until it is let go
+};
+
+// After the panel closes, the buttons that closed it (a trigger's click, A, B) are kept from the
+// game until everything is let go, so Resume never swings the sword.
+class LetGo {
+public:
+    void Arm() { holding_ = true; }
+    // `anyDown`: a trigger past half, A, B, X, Y or a grip. True: keep the game's pad neutral.
+    bool Update(bool anyDown) {
+        if (holding_ && !anyDown) holding_ = false;
+        return holding_;
+    }
+    bool holding() const { return holding_; }
+
+private:
+    bool holding_ = false;
+};
+
+// --- The pages the mod's parts add (AddPage) --------------------------------------------------
+
+struct PageRow {
+    std::string id;     // what the page's handler is told
+    std::string label;
+    bool enabled = true;
+    bool toggle = false;  // drawn with a box
+    bool ticked = false;
+};
+
+struct PageContent {
+    std::string title;
+    std::vector<std::string> lines;  // text above the rows (kMaxLines at most are shown)
+    std::vector<PageRow> rows;       // kMaxRows at most (fewer when there are lines)
+};
+
+// --- The panel's buttons ----------------------------------------------------------------------
+// The same picture size as the main menu's (the same swapchain): kWidth x kHeight pixels.
+
+using vrmainmenu::kHeight;
+using vrmainmenu::kWidth;
+
+inline constexpr int kMaxPages = 5;   // the first page's right column
+inline constexpr int kMaxLines = 10;  // a page's text lines
+inline constexpr int kMaxRows = 6;
+inline constexpr int kLineH = 28;     // a text line (scale 2)
+inline constexpr int kRowsBottom = 500;  // the status line under them (506)
+
+enum class Page { Main, Added, ConfirmQuit };
+
+inline const char* PageName(Page p) {
+    switch (p) {
+        case Page::Main: return "main";
+        case Page::Added: return "added";
+        case Page::ConfirmQuit: return "quit?";
+    }
+    return "?";
+}
+
+enum class Item { None, Resume, GameMenu, Map, OpenPage, Quit, Row, Back, Yes, No };
+
+inline const char* ItemName(Item i) {
+    switch (i) {
+        case Item::None: return "none";
+        case Item::Resume: return "Resume";
+        case Item::GameMenu: return "Game menu";
+        case Item::Map: return "Map";
+        case Item::OpenPage: return "a page";
+        case Item::Quit: return "Quit game";
+        case Item::Row: return "a row";
+        case Item::Back: return "Back";
+        case Item::Yes: return "Yes";
+        case Item::No: return "No";
+    }
+    return "?";
+}
+
+struct Button {
+    Item item = Item::None;
+    int index = -1;  // OpenPage: the page; Row: the row
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    bool enabled = true;
+};
+
+// Where an added page's rows start, below its lines.
+inline int RowsTop(size_t lines) {
+    const size_t shown = lines < static_cast<size_t>(kMaxLines) ? lines : kMaxLines;
+    return 96 + static_cast<int>(shown) * kLineH + (shown ? 16 : 0);
+}
+
+// How many of `rows` fit under `lines`.
+inline size_t RowsShown(size_t lines, size_t rows) {
+    const int top = RowsTop(lines);
+    size_t fit = 0;
+    while (fit < rows && fit < static_cast<size_t>(kMaxRows) && top + static_cast<int>(fit) * 70 + 60 <= kRowsBottom) {
+        ++fit;
+    }
+    return fit;
+}
+
+// --- The state machine ------------------------------------------------------------------------
+
+enum class Action { None, Close, Resume, GameMenu, Map, OpenPage, Row, Quit };
+
+inline const char* ActionName(Action a) {
+    switch (a) {
+        case Action::None: return "none";
+        case Action::Close: return "Close";
+        case Action::Resume: return "Resume";
+        case Action::GameMenu: return "Game menu";
+        case Action::Map: return "Map";
+        case Action::OpenPage: return "Open a page";
+        case Action::Row: return "A page's row";
+        case Action::Quit: return "Quit game";
+    }
+    return "?";
+}
+
+using vrmainmenu::Hand;
+using vrmainmenu::kPress;
+using vrmainmenu::kRelease;
+using vrmainmenu::kStickFlick;
+using vrmainmenu::kStickRest;
+
+struct Input {
+    Hand hand[2];
+    float stickY = 0.0f;
+    bool a = false;  // A or X: click the highlighted row
+    bool b = false;  // B or Y: back (on the first page: close)
+};
+
+struct Output {
+    Action action = Action::None;
+    int page = -1;        // OpenPage, Row: the added page
+    std::string rowId;    // Row: the row's id
+    int clickHand = -1;   // -1 none, 0/1 a laser, 2 the stick's A, 3 B
+    bool hoverTick[2] = {false, false};
+    bool refused = false;
+    Item clicked = Item::None;
+    bool changed = false;
+};
+
+class Machine {
+public:
+    // Opened: the first page; the triggers and buttons must be let go first (the press that
+    // opened it, a trigger already held). `pages`: the added pages' names (the right column).
+    void Open(const std::vector<std::string>& pages) {
+        pages_ = pages;
+        if (pages_.size() > static_cast<size_t>(kMaxPages)) pages_.resize(kMaxPages);
+        page_ = Page::Main;
+        added_ = -1;
+        content_ = PageContent{};
+        armed_[0] = armed_[1] = false;
+        aArmed_ = bArmed_ = false;
+        stickArmed_ = false;
+        hover_[0] = hover_[1] = -1;
+        focus_ = FirstLit();
+        status_.clear();
+    }
+
+    // An added page's content (the game side asks its handler on OpenPage, and after a Row).
+    void SetContent(const PageContent& content) {
+        content_ = content;
+        if (focus_ >= static_cast<int>(Buttons().size())) focus_ = FirstLit();
+    }
+    void SetStatus(const std::string& s) { status_ = s; }
+
+    std::vector<Button> Buttons() const {
+        std::vector<Button> out;
+        switch (page_) {
+            case Page::Main:
+                out.push_back({Item::Resume, -1, 40, 96, 600, 196, true});
+                out.push_back({Item::GameMenu, -1, 40, 212, 600, 272, true});
+                out.push_back({Item::Map, -1, 40, 288, 600, 348, true});
+                for (size_t i = 0; i < pages_.size(); ++i) {
+                    const int y = 96 + static_cast<int>(i) * 76;
+                    out.push_back({Item::OpenPage, static_cast<int>(i), 640, y, 920, y + 60, true});
+                }
+                out.push_back({Item::Quit, -1, 640, 540, 920, 600, true});
+                break;
+            case Page::Added: {
+                const int top = RowsTop(content_.lines.size());
+                const size_t rows = RowsShown(content_.lines.size(), content_.rows.size());
+                for (size_t i = 0; i < rows; ++i) {
+                    const int y = top + static_cast<int>(i) * 70;
+                    out.push_back({Item::Row, static_cast<int>(i), 40, y, 920, y + 60, content_.rows[i].enabled});
+                }
+                out.push_back({Item::Back, -1, 40, 540, 320, 600, true});
+                break;
+            }
+            case Page::ConfirmQuit:
+                out.push_back({Item::Yes, -1, 40, 420, 440, 490, true});
+                out.push_back({Item::No, -1, 520, 420, 920, 490, true});
+                break;
+        }
+        return out;
+    }
+
+    Output Update(const Input& in) {
+        Output out;
+        const std::vector<Button> buttons = Buttons();
+        for (int h = 0; h < 2; ++h) {
+            const Hand& hand = in.hand[h];
+            const int hit = hand.onPanel ? vrmainmenu::HitButton(ToMain(buttons), hand.u, hand.v) : -1;
+            if (hit != hover_[h]) {
+                if (hit >= 0 && buttons[static_cast<size_t>(hit)].enabled) out.hoverTick[h] = true;
+                hover_[h] = hit;
+                out.changed = true;
+            }
+            if (hit >= 0 && buttons[static_cast<size_t>(hit)].enabled && hit != focus_) {
+                focus_ = hit;
+                out.changed = true;
+            }
+            const bool click = Trigger(h, hand.trigger);
+            if (click && out.clicked == Item::None && hit >= 0) {
+                out.clickHand = h;
+                Press(buttons[static_cast<size_t>(hit)], &out);
+            }
+        }
+        const float y = in.stickY;
+        if (stickArmed_ && (y >= kStickFlick || y <= -kStickFlick)) {
+            stickArmed_ = false;
+            const int next = Step(buttons, y > 0.0f ? -1 : 1);
+            if (next != focus_) {
+                focus_ = next;
+                out.changed = true;
+            }
+        }
+        if (y < kStickRest && y > -kStickRest) stickArmed_ = true;
+        const bool aClick = in.a && aArmed_;
+        aArmed_ = !in.a;
+        if (aClick && out.clicked == Item::None && focus_ >= 0 && focus_ < static_cast<int>(buttons.size())) {
+            out.clickHand = 2;
+            Press(buttons[static_cast<size_t>(focus_)], &out);
+        }
+        const bool bClick = in.b && bArmed_;
+        bArmed_ = !in.b;
+        if (bClick && out.clicked == Item::None) {
+            out.clickHand = 3;
+            out.clicked = Item::Back;
+            out.changed = true;
+            if (page_ == Page::Main) {
+                out.action = Action::Close;
+            } else {
+                Go(Page::Main);
+            }
+        }
+        if (focus_ >= static_cast<int>(Buttons().size())) focus_ = FirstLit();
+        return out;
+    }
+
+    Page page() const { return page_; }
+    int added() const { return added_; }  // the added page shown (Page::Added)
+    const std::vector<std::string>& pages() const { return pages_; }
+    const PageContent& content() const { return content_; }
+    int hover(int hand) const { return hand == 0 || hand == 1 ? hover_[hand] : -1; }
+    int focus() const { return focus_; }
+    const std::string& status() const { return status_; }
+
+private:
+    static std::vector<vrmainmenu::Button> ToMain(const std::vector<Button>& b) {
+        std::vector<vrmainmenu::Button> out;
+        out.reserve(b.size());
+        for (const Button& x : b) {
+            vrmainmenu::Button m;
+            m.x0 = x.x0;
+            m.y0 = x.y0;
+            m.x1 = x.x1;
+            m.y1 = x.y1;
+            m.enabled = x.enabled;
+            out.push_back(m);
+        }
+        return out;
+    }
+
+    bool Trigger(int h, float t) {
+        if (t < kRelease) {
+            armed_[h] = true;
+            return false;
+        }
+        if (armed_[h] && t >= kPress) {
+            armed_[h] = false;
+            return true;
+        }
+        return false;
+    }
+
+    int FirstLit() const {
+        const std::vector<Button> b = Buttons();
+        for (size_t i = 0; i < b.size(); ++i) {
+            if (b[i].enabled) return static_cast<int>(i);
+        }
+        return -1;
+    }
+
+    int Step(const std::vector<Button>& b, int way) const {
+        const int n = static_cast<int>(b.size());
+        if (n == 0) return -1;
+        int at = focus_ < 0 ? (way > 0 ? -1 : 0) : focus_;
+        for (int k = 0; k < n; ++k) {
+            at = (at + way + n) % n;
+            if (b[static_cast<size_t>(at)].enabled) return at;
+        }
+        return focus_;
+    }
+
+    void Go(Page p) {
+        page_ = p;
+        if (p != Page::Added) {
+            added_ = -1;
+            content_ = PageContent{};
+        }
+        hover_[0] = hover_[1] = -1;
+        focus_ = FirstLit();
+        status_.clear();
+    }
+
+    void Press(const Button& b, Output* out) {
+        out->clicked = b.item;
+        out->changed = true;
+        if (!b.enabled) {
+            out->refused = true;
+            return;
+        }
+        switch (b.item) {
+            case Item::Resume: out->action = Action::Resume; break;
+            case Item::GameMenu: out->action = Action::GameMenu; break;
+            case Item::Map: out->action = Action::Map; break;
+            case Item::OpenPage:
+                if (b.index < 0 || b.index >= static_cast<int>(pages_.size())) {
+                    out->refused = true;
+                    return;
+                }
+                added_ = b.index;
+                Go(Page::Added);
+                out->action = Action::OpenPage;
+                out->page = b.index;
+                break;
+            case Item::Row:
+                if (b.index < 0 || b.index >= static_cast<int>(content_.rows.size())) {
+                    out->refused = true;
+                    return;
+                }
+                out->action = Action::Row;
+                out->page = added_;
+                out->rowId = content_.rows[static_cast<size_t>(b.index)].id;
+                break;
+            case Item::Quit: Go(Page::ConfirmQuit); break;
+            case Item::Yes: out->action = Action::Quit; break;
+            case Item::No:
+            case Item::Back: Go(Page::Main); break;
+            default: break;
+        }
+    }
+
+    std::vector<std::string> pages_;
+    Page page_ = Page::Main;
+    int added_ = -1;
+    PageContent content_;
+    bool armed_[2] = {false, false};
+    bool aArmed_ = false, bArmed_ = false;
+    bool stickArmed_ = false;
+    int hover_[2] = {-1, -1};
+    int focus_ = -1;
+    std::string status_;
+};
+
+// --- A game menu screen up (bout 251) ---------------------------------------------------------
+// The game's pause menu and its tabs (Skills, Gear, Map, Options...) as one state, from the game's
+// own signs (its options pause count, its menu camera). Up at once; down once the signs have been
+// gone kCloseMs (they flicker between tabs). Each change is an event for the log.
+
+inline constexpr uint64_t kGameMenuCloseMs = 300;
+
+enum class MenuEvent { None, Opened, Closed };
+
+class GameMenuWatch {
+public:
+    MenuEvent Update(bool signs, uint64_t now) {
+        if (signs) {
+            goneSince_ = 0;
+            if (!up_) {
+                up_ = true;
+                since_ = now;
+                return MenuEvent::Opened;
+            }
+            return MenuEvent::None;
+        }
+        if (!up_) return MenuEvent::None;
+        if (!goneSince_) goneSince_ = now ? now : 1;
+        if (now >= goneSince_ && now - goneSince_ >= kGameMenuCloseMs) {
+            up_ = false;
+            goneSince_ = 0;
+            return MenuEvent::Closed;
+        }
+        return MenuEvent::None;
+    }
+    bool up() const { return up_; }
+    uint64_t since() const { return since_; }
+
+private:
+    bool up_ = false;
+    uint64_t since_ = 0;
+    uint64_t goneSince_ = 0;
+};
+
+}  // namespace tsv::ingamemenu

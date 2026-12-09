@@ -38,6 +38,9 @@ void PressB();
 // Presses START (the menu button) for the player, 120 ms: the pause menu, where the game
 // offers its own cutscene skip (skip_candidate.txt, docs/CUTSCENE-SKIP.md).
 void PressStart();
+// Presses BACK (the pad's touch pad: the game's map) for the player, 120 ms (the in-game VR
+// menu's Map, InGameMenuGame.cpp).
+void PressBack();
 // Holds X (the game's attack) for `ms`: a finisher (RealHit.h).
 void PressAttack(unsigned ms);
 // Lets go of X now (a held X whose move the mod refused).

@@ -39,6 +39,10 @@ bool MakeRealm();
 uint32_t Layers(const XrView views[2], XrSpace space, float floorHeight, const XrCompositionLayerBaseHeader* black,
                 const XrCompositionLayerBaseHeader** out, uint32_t room);
 
+// In play, the in-game VR menu's panel and lasers (game/InGameMenuGame.h), over the projection or
+// the floating screen: their quads in `out` (`room` at most, 3 used). 0 while it is not up.
+uint32_t InGameLayers(XrSpace space, const XrCompositionLayerBaseHeader** out, uint32_t room);
+
 // The boot's cover (the realm or the black) was in the headset at the last frame: the menu may
 // show and take the hands.
 bool BootShown();
