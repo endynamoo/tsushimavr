@@ -21,6 +21,8 @@
 #include "game/BlockHit.h"
 #include "game/BladeWipe.h"
 #include "game/GameMove.h"
+#include "core/RunOverride.h"
+#include "core/ShippedDefaults.h"
 
 #include <windows.h>
 
@@ -277,6 +279,9 @@ std::atomic<float> g_upHeight{0.0f};
 std::atomic<bool> g_controlRunning{false};
 std::thread g_controlThread;
 std::wstring g_dir;
+// launcher_run.txt (core/RunOverride.h): the launcher's developer mode's choices for this run,
+// read once at Start and taken away. Read only after Start.
+std::vector<runoverride::Line> g_runLines;
 // sneak.txt (game/Sneak.h): read with the other settings, used in PublishHeadOffset.
 std::mutex g_sneakMutex;
 sneak::Settings g_sneak;
@@ -23085,14 +23090,27 @@ void ControlThread() {
         // more_enemies.txt: "<how often> <how many> <groups>", each optional. The open
         // world's wandering groups and ambushes spawn more often, more of them, and more
         // of each pool at once (MoreEnemies.h).
+        // The launcher's developer mode may turn it on or off for this run (launcher_run.txt):
+        // on with no file is the mod's own numbers (MoreEnemies.h).
         {
             std::ifstream file(g_dir + L"more_enemies.txt");
-            const bool on = static_cast<bool>(file);
+            const bool own = static_cast<bool>(file);
             std::string text;
-            if (on) {
+            if (own) {
                 text.assign(std::istreambuf_iterator<char>(file), {});
             }
-            enemies::Set(on, enemies::Parse(text.c_str()));
+            const runoverride::Say say = runoverride::Find(g_runLines, "more_enemies.txt");
+            const bool on = say == runoverride::Say::None ? own : say == runoverride::Say::On;
+            static std::string logged;
+            std::string mine = own ? "on \"" + text + "\"" : std::string("off (no file)");
+            for (char& c : mine) if (c == '\r' || c == '\n') c = ' ';
+            const std::string line = mine + "|" + runoverride::Name(say);
+            if (line != logged) {
+                logged = line;
+                Log("settings: more_enemies.txt: the mod's own %s, the launcher's override for this run %s",
+                    mine.c_str(), say == runoverride::Say::None ? "none" : runoverride::Name(say));
+            }
+            enemies::Set(on, enemies::Parse(on ? text.c_str() : ""));
         }
         // intro_horde.txt: "<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most>
         // <ally harm> <keep>", each optional. In a story battle with samurai allies, such as
@@ -24298,6 +24316,25 @@ void Start(const std::wstring& moduleDir) {
         return;
     }
     g_dir = moduleDir;
+    // The mod's own defaults (core/ShippedDefaults.h): the switches it ships on, written once
+    // a folder; and the launcher's developer mode's choices for this run (core/RunOverride.h).
+    {
+        std::vector<std::string> failed;
+        const std::vector<std::string> written = shipped::Apply(g_dir, &failed);
+        std::string names;
+        for (const std::string& n : written) names += (names.empty() ? "" : ", ") + n;
+        if (!written.empty()) Log("settings: the mod's defaults written (new to this folder): %s", names.c_str());
+        for (const std::string& n : failed) Log("settings: the mod's default %s could not be written", n.c_str());
+        const std::wstring run = g_dir + runoverride::kRunFile;
+        bool there = false;
+        const std::string text = shipped::ReadAll(run, &there);
+        if (there) {
+            g_runLines = runoverride::Parse(text);
+            DeleteFileW(run.c_str());
+            Log("settings: launcher_run.txt: %zu overrides from the launcher for this run (taken away)",
+                g_runLines.size());
+        }
+    }
     HMODULE module = GetModuleHandleW(nullptr);
     if (!module) {
         return;

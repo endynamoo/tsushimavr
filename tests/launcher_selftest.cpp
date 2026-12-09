@@ -15,6 +15,8 @@
 
 #include "core/LaunchProgress.h"
 #include "core/ModSwitches.h"
+#include "core/RunOverride.h"
+#include "core/ShippedDefaults.h"
 #include "launcher/LauncherCore.h"
 
 using namespace tsv::launcher;
@@ -941,7 +943,9 @@ void TestSource(const char* root) {
     std::set<std::string> known = {Narrow(tsv::modswitch::kFlatFile), Narrow(tsv::modswitch::kRuntimeFile),
                                    "safe_mode.txt", "tsushimavr_progress.txt",
                                    "tsushimavr_state.txt",   // the mod's own state (game/VrMenu.h guide_seen)
-                                   "fortress_changes.txt"};  // fortress.txt reoccupy's record (Fortress.h)
+                                   "fortress_changes.txt",  // fortress.txt reoccupy's record (Fortress.h)
+                                   "tsushimavr_shipped.txt",  // the mod's shipped switches offered (ShippedDefaults.h)
+                                   "launcher_run.txt"};       // the launcher's choices for one run (RunOverride.h)
     for (const Setting& s : Settings()) known.insert(Narrow(s.file));
     for (const wchar_t* f : DevSwitches()) known.insert(Narrow(f));
     // As safe_mode.txt: the mod writes these itself after a crash in the driver's shader
@@ -1045,7 +1049,7 @@ void TestNewDefaults() {
     // An older launcher (no list): every tested switch is offered, never a Debug one.
     const std::vector<size_t> old = NewDefaults(all, "");
     size_t tested = 0;
-    for (const Setting& s : all) tested += s.tested && s.tab != Tab::Debug ? 1 : 0;
+    for (const Setting& s : all) tested += s.tested && s.tab != Tab::Debug && !s.runOnly ? 1 : 0;  // run-only: the mod ships its file
     size_t offeredTested = 0;
     for (size_t i : old) {
         Check("known: offered ones want a file", FileWanted(all[i], Default(all[i])));
@@ -1123,7 +1127,79 @@ void TestTitleScene() {
     }
 }
 
+// The mod's own defaults (core/ShippedDefaults.h) and the launcher's one-run choices
+// (core/RunOverride.h), 2026-12-09: the launcher never overwrites the mod.
+void TestShipped() {
+    namespace sh = tsv::shipped;
+    namespace ro = tsv::runoverride;
+    std::set<std::string> names;
+    for (const sh::Default& d : sh::All()) {
+        const std::string name = sh::Narrow(d.file);
+        Check("shipped: each once", names.insert(name).second);
+        Check("shipped: never an off switch", name.rfind("no_", 0) != 0);
+        bool listed = InList(DevSwitches(), d.file) || FindDebug(d.file) != nullptr;
+        for (const Setting& s : Settings()) {
+            if (std::wcscmp(s.file, d.file) == 0) {
+                listed = true;
+                Check("shipped: a setting shipped is an On or Choice switch",
+                      s.kind == Kind::On || s.kind == Kind::Choice);
+            }
+        }
+        if (!listed) std::printf("  shipped but in no list: %s\n", name.c_str());
+        Check("shipped: a setting, a diagnostic or a development switch", listed);
+        for (const char* probe : {"sound_probe", "death_probe", "hud_trace", "eye_tag", "systemic_dump",
+                                  "recording", "pad_cmd", "reach.txt", "turn_mode", "launcher_dev"}) {
+            Check("shipped: no diagnostic, command or player's own", name.find(probe) == std::string::npos);
+        }
+    }
+    Check("shipped: the owner's switches", names.size() > 50 && names.count("fortress.txt") &&
+                                                names.count("more_enemies.txt") && names.count("ghost_host.txt"));
+    for (const sh::Default& d : sh::All()) {
+        if (sh::Narrow(d.file) == "more_enemies.txt") {
+            Check("shipped: more_enemies.txt is the owner's triple",
+                  std::string(d.text) == "48 24 12 size 3 garrison 3\n");
+        }
+        if (sh::Narrow(d.file) == "fortress.txt") {
+            Check("shipped: the fortress is retaken (being built: on)",
+                  std::string(d.text).find("reoccupy") != std::string::npos);
+        }
+    }
+    const auto none = [](size_t) { return false; };
+    Check("shipped: a new folder gets them all", sh::ToWrite("", "", none).size() == sh::All().size());
+    Check("shipped: a file there is the player's",
+          sh::ToWrite("", "", [](size_t i) { return i == 0; }).size() == sh::All().size() - 1);
+    Check("shipped: once offered, a removed file stays removed",
+          sh::ToWrite("anchors.txt\nfortress.txt\n", "", none).size() == sh::All().size() - 2);
+    Check("shipped: what the launcher offered stays as the player left it",
+          sh::ToWrite("", "known=anchors.txt,real_hits.txt", none).size() == sh::All().size() - 2);
+    Check("shipped: the launcher's known= line",
+          sh::LauncherKnown("game=C:\\x\nknown=a.txt,b.txt\nflat=0\n") == "known=a.txt,b.txt");
+    const std::string known = sh::KnownText("");
+    Check("shipped: the record lists them all", sh::ToWrite(known, "", none).empty());
+    Check("shipped: the record keeps what it had", sh::KnownText("old.txt").rfind("old.txt\n", 0) == 0 &&
+                                                      sh::KnownText(known) == known);
+
+    const std::vector<ro::Line> lines = ro::Parse("# note\nmore_enemies.txt off\r\nfoo.txt maybe\nbar.txt on # x\n");
+    Check("run: two lines", lines.size() == 2);
+    Check("run: off", ro::Find(lines, "more_enemies.txt") == ro::Say::Off);
+    Check("run: on", ro::Find(lines, "bar.txt") == ro::Say::On);
+    Check("run: other words are nothing", ro::Find(lines, "foo.txt") == ro::Say::None);
+    Check("run: the last line wins",
+          ro::Find(ro::Parse("a.txt on\na.txt off\n"), "a.txt") == ro::Say::Off);
+    Check("run: written and read back", ro::Find(ro::Parse(ro::Text(lines)), "bar.txt") == ro::Say::On &&
+                                            ro::Parse(ro::Text(lines)).size() == 2);
+    const Setting* more = Find(L"more_enemies.txt");
+    Check("run: more_enemies.txt is set for one run only", more && more->runOnly);
+    int runOnly = 0;
+    for (const Setting& s : Settings()) runOnly += s.runOnly ? 1 : 0;
+    Check("run: only more_enemies.txt so far", runOnly == 1);
+    bool offered = false;
+    for (size_t i : NewDefaults(Settings(), "")) offered = offered || Settings()[i].runOnly;
+    Check("run: the launcher never writes a run-only switch's file", !offered);
+}
+
 int main(int argc, char** argv) {
+    TestShipped();
     TestTable();
     TestDebug();
     TestFiles();
