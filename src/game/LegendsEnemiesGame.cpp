@@ -15,6 +15,7 @@
 #include "game/AnimalKind.h"
 #include "game/EliteBoss.h"
 #include "game/GameMove.h"
+#include "game/HitsToKillGame.h"
 #include "game/LegendsEnemies.h"
 #include "game/LegendsLooks.h"
 #include "game/MoreEnemies.h"
@@ -866,7 +867,8 @@ void OnDamage(uintptr_t target, uintptr_t hit) {
         sent = NAN;
     }
     // The Oni's hits (`hits`): he takes that many times the hits of the plain enemy he was.
-    const float now = ByHits(amount, sent, g_share, health, hits);
+    // damage.txt (HitsToKill.h): never under the strike's least, whatever `hits` makes of it.
+    const float now = hitskill::Floored(target, mod, ByHits(amount, sent, g_share, health, hits));
     const bool wrote = now != amount && WriteFloat(hit + kHitAmount, now);
     const float landed = wrote ? now : amount;
     if (amount < 0.0f && amount > kKillAmount) {

@@ -302,6 +302,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"hand_signs.txt",  // the seal stance and its spells (HandSigns.h): spell <id> [as <effect>] <signs>, step; off without it
         L"ghost_host.txt",  // the Ghost Host spell (GhostHost.h): off, dry (P2), resolve probe (P3), visible, visible probe, attack <key>
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
+        L"damage.txt",  // hits to kill: a strike does at least most health / N by class, on without it; hits off, hits <class> <n>, bonus, difficulty (HitsToKill.h)
         L"dismember.txt",  // killing cuts take a head or limb off, on without it (Dismember.h)
         L"death_anims.txt",  // killing hits with the blade's real speed and tag, on without it (DeathProbe.h)
         L"ragdoll.txt",  // the ragdoll on enemies' deaths: probe (logs) or on (writes); off without it (RagdollGame.h)

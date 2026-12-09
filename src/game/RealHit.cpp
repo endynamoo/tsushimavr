@@ -48,6 +48,7 @@
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
 #include "game/HitRefusals.h"
+#include "game/HitsToKillGame.h"
 #include "game/LegendsEnemies.h"
 #include "game/LegendsEnemiesGame.h"
 #include "game/MoreEnemies.h"
@@ -446,10 +447,20 @@ bool SetBlock(uintptr_t person, float left) {
     }
 }
 
+// damage.txt (HitsToKill.h): the strike Meet raised to its least (StrikeFloor), for MakeHit to
+// note for the game's damage step. The game's thread.
+uintptr_t g_leastTarget = 0;
+uint32_t g_leastId = 0;
+float g_least = 0.0f;
+
 bool MakeHit(const Hit& hit) {
     std::memset(g_request, 0, sizeof(g_request));  // so that CleanUp is safe after any step
     // legends_enemies.txt: what this hit should do, for a swapped enemy's `hits`.
     legends::NoteSent(hit.target, hit.amount);
+    if (g_leastTarget && g_leastTarget == hit.target && g_leastId == hit.id && hit.amount > 0.0f) {
+        hitskill::NoteLeast(hit.target, g_least);
+        g_leastTarget = 0;
+    }
     const bool asked = Ask(hit);
     const bool cleaned = CleanUp();
     if (!asked || !cleaned) {
@@ -606,6 +617,8 @@ void HeavyWords(char* out, size_t size) {
 
 // damage_power.txt (DamagePower.h): the amount of a real hit from the game's MeleeDamage, by
 // the swing's power and the body part, logged. False when it is off: the old way then.
+float g_powerFactor = 1.0f;  // the last DamageByPower's power times part, for StrikeFloor
+
 bool DamageByPower(float weapon, const damage::Landed& landed, bool thrust, float* amount) {
     const damagepower::Config config = damagepower::Current();
     float melee = NAN, scale = NAN;
@@ -626,7 +639,46 @@ bool DamageByPower(float weapon, const damage::Landed& landed, bool thrust, floa
     damagepower::Describe(config, swing, result, melee, words, sizeof(words));
     Log("damage: %s (MeleeDamageScale %.2f)", words, scale);
     *amount = result.amount;
+    g_powerFactor = result.factor;
     return true;
+}
+
+void ChargeClass(uintptr_t target, int32_t* archetype, uint32_t* flags, float* most);
+
+// damage.txt (HitsToKill.h): a landed strike does at least his most health / N by his class (and
+// more for a stronger one), whatever the divisors before made of it; its least is kept for
+// MakeHit, which notes it for the game's damage step. Logged.
+void StrikeFloor(uintptr_t target, uint32_t id, float* amount) {
+    g_leastTarget = 0;
+    const float factor = g_powerFactor;
+    g_powerFactor = 1.0f;
+    const hitskill::Config c = hitskill::Current();
+    if (!c.on || !(*amount > 0.0f)) {
+        return;
+    }
+    int32_t archetype = -1;
+    uint32_t flags = 0;
+    float most = NAN;
+    ChargeClass(target, &archetype, &flags, &most);
+    const int difficulty = hitskill::GameDifficulty();
+    hitskill::Kind kind = hitskill::Kind::Normal;
+    const int n = hitskill::HitsFor(c, flags, archetype, difficulty, &kind);
+    const float floor = hitskill::Floor(most, n);
+    if (!(floor > 0.0f)) {
+        Log("hits to kill: %llX (%s): his most health is not known: the chain's %.1f",
+            static_cast<unsigned long long>(target), animal::Name(archetype), *amount);
+        return;
+    }
+    const float was = *amount;
+    const float least = hitskill::Least(floor, factor, c.bonus);
+    *amount = hitskill::Strike(was, floor, factor, c.bonus);
+    g_leastTarget = target;
+    g_leastId = id;
+    g_least = least;
+    Log("hits to kill: %llX %s (%s), N %d (difficulty %d): floor %.1f of %.0f most health, "
+        "power x%.2f: at least %.1f; the chain's %.1f, the strike %.1f",
+        static_cast<unsigned long long>(target), hitskill::Name(kind), animal::Name(archetype), n,
+        difficulty, floor, most, factor, least, was, *amount);
 }
 
 bool WriteTarget(uintptr_t slot, uintptr_t value) {
@@ -3039,6 +3091,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             Log("damage: %s's focus: %.1f (was %.1f; at least %.1f times the weapon's %.0f)",
                 mushin::kName, hit.amount, was, mushin::Damage(), plain);
         }
+        // damage.txt (HitsToKill.h): every divisor above, never under his floor.
+        StrikeFloor(target, hit.id, &hit.amount);
         landed.amount = hit.amount;
         landed.killed = !(g_before > hit.amount);
     }

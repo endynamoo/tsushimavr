@@ -38,6 +38,7 @@ add_library(tsushimavr SHARED
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
     src/game/DamagePowerGame.cpp
+    src/game/HitsToKillGame.cpp
     src/game/DismemberGame.cpp
     src/game/DeathProbeGame.cpp
     src/game/HandInteractGame.cpp
@@ -1779,6 +1780,17 @@ add_executable(gash_selftest tests/gash_selftest.cpp)
 target_include_directories(gash_selftest PRIVATE src)
 target_compile_options(gash_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(gash_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for hits to kill (header only). Run:
+#   build\bin\hits_to_kill_selftest.exe
+add_executable(hits_to_kill_selftest tests/hits_to_kill_selftest.cpp)
+target_include_directories(hits_to_kill_selftest PRIVATE src)
+target_compile_options(hits_to_kill_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(hits_to_kill_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

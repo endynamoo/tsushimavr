@@ -1,0 +1,230 @@
+// Offline checks for hits to kill (src/game/HitsToKill.h): every class dies in exactly N average
+// strikes from full health, the stacked divisors (the big battle's 1/3, a swapped Oni's `hits`
+// 2.5 and the game's 1/3 on him, the tanto's 0.5) never take a strike under the floor, stronger
+// strikes do more up to the bonus, the difficulty and the file's words.
+//   build\bin\hits_to_kill_selftest.exe
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <limits>
+
+#include "game/AnimalKind.h"
+#include "game/HitsToKill.h"
+
+using namespace tsv;
+using hitskill::Kind;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+const float kNan = std::numeric_limits<float>::quiet_NaN();
+
+uint32_t FlagsOf(int32_t archetype) { return animal::kTable[archetype].flags; }
+
+int Find(const char* name) {
+    for (int i = 0; i < animal::kArchetypes; ++i) {
+        if (std::strcmp(animal::kTable[i].name, name) == 0) return i;
+    }
+    return -1;
+}
+
+Kind KindOfName(const char* name) {
+    const int a = Find(name);
+    return hitskill::KindOf(FlagsOf(a), a);
+}
+
+// Strikes from `most` health, each `amount` after the chain (the divisors), raised by the rule,
+// then at the damage step the game's `share` of it raised to the least again.
+int StrikesToKill(const hitskill::Config& c, const char* name, float most, float amount,
+                  float share, int difficulty = 1, float factor = 1.0f) {
+    const int a = Find(name);
+    const int n = hitskill::HitsFor(c, FlagsOf(a), a, difficulty);
+    const float floor = hitskill::Floor(most, n);
+    float health = most;
+    for (int i = 1; i <= 100; ++i) {
+        const float sent = hitskill::Strike(amount, floor, factor, c.bonus);
+        const float least = hitskill::Least(floor, factor, c.bonus);
+        const float landed = hitskill::AtLeast(-sent * share, least);
+        health += landed;
+        if (health <= 0.0f) return i;
+    }
+    return 999;
+}
+
+void TestClasses() {
+    Check("Skirmisher normal", KindOfName("Skirmisher") == Kind::Normal);
+    Check("Shieldman normal", KindOfName("Shieldman") == Kind::Normal);
+    Check("Archer normal", KindOfName("Archer") == Kind::Normal);
+    Check("Brute brute", KindOfName("Brute") == Kind::Brute);
+    Check("HeavyShieldman brute", KindOfName("HeavyShieldman") == Kind::Brute);
+    Check("HeavyShieldman2 brute", KindOfName("HeavyShieldman2") == Kind::Brute);
+    Check("HeavyAxeman brute", KindOfName("HeavyAxeman") == Kind::Brute);
+    Check("FireLancer brute", KindOfName("FireLancer") == Kind::Brute);
+    Check("OniBerserker oni", KindOfName("OniBerserker") == Kind::Oni);
+    Check("OniShieldman oni", KindOfName("OniShieldman") == Kind::Oni);
+    Check("OniArcher oni", KindOfName("OniArcher") == Kind::Oni);
+    Check("OniBrute oni_brute", KindOfName("OniBrute") == Kind::OniBrute);
+    Check("EliteSwordman elite", KindOfName("EliteSwordman") == Kind::Elite);
+    Check("OniBruteElite elite", KindOfName("OniBruteElite") == Kind::Elite);
+    Check("Khan boss", KindOfName("Khan") == Kind::Boss);
+    Check("Ronin boss", KindOfName("Ronin") == Kind::Boss);
+    Check("OniLord boss", KindOfName("OniLord") == Kind::Boss);
+    Check("WarlordShieldman boss", KindOfName("WarlordShieldman") == Kind::Boss);
+    Check("BloodBrute boss", KindOfName("BloodBrute") == Kind::Boss);
+
+    const hitskill::Config c;
+    const auto n = [&](const char* name) {
+        const int a = Find(name);
+        return hitskill::HitsFor(c, FlagsOf(a), a, 1);
+    };
+    Check("N normal 4", n("Skirmisher") == 4);
+    Check("N brute 5", n("Brute") == 5);
+    Check("N oni 6", n("OniBerserker") == 6);
+    Check("N oni brute 7", n("OniBrute") == 7);
+    Check("N elite 6", n("EliteSwordman") == 6);
+    Check("N oni brute elite 7 (its body's, more)", n("OniBruteElite") == 7);
+    Check("N boss 5", n("Khan") == 5);
+    Check("N boss OniLord 5", n("OniLord") == 5);
+}
+
+void TestExactlyN() {
+    const hitskill::Config c;
+    struct Case {
+        const char* name;
+        float most;
+        int n;
+    };
+    const Case cases[] = {{"Skirmisher", 138.0f, 4}, {"Skirmisher", 84.0f, 4},
+                          {"Brute", 300.0f, 5},      {"HeavyShieldman", 200.0f, 5},
+                          {"OniBerserker", 138.0f, 6}, {"OniShieldman", 138.0f, 6},
+                          {"OniBrute", 200.0f, 7},   {"EliteSwordman", 400.0f, 6},
+                          {"Khan", 1000.0f, 5},      {"Ronin", 777.7f, 5}};
+    char name[128];
+    for (const Case& k : cases) {
+        // A weak strike after every divisor: a firm 26 cut, /3 big battle, x0.5 tanto, the
+        // game's 1/3 on an Oni: never under the floor, so exactly N.
+        for (const float amount : {0.5f, 4.3f, 8.7f, 13.0f}) {
+            for (const float share : {1.0f, 0.77f, 1.0f / 3.0f, 0.4f / 2.5f}) {
+                std::snprintf(name, sizeof(name), "%s %.0f: %d strikes of %.1f at share %.2f",
+                              k.name, k.most, k.n, amount, share);
+                Check(name, StrikesToKill(c, k.name, k.most, amount, share) == k.n);
+            }
+        }
+        // N - 1 floors leave him alive (a crumb is not a kill), N kill.
+        const float floor = hitskill::Floor(k.most, k.n);
+        std::snprintf(name, sizeof(name), "%s: %d floors leave him alive", k.name, k.n - 1);
+        Check(name, k.most - floor * static_cast<float>(k.n - 1) > 0.0f);
+    }
+}
+
+void TestDivisorsNeverUnderFloor() {
+    const float floor = hitskill::Floor(200.0f, 7);
+    // The OniBrute of bout 237: a 33 cut, /3 big battle = 11, the game's 1/3 = 3.7, and the old
+    // `hits` 2.5 on top: 1.5.
+    const float chain = 33.0f / 3.0f / 2.5f * 0.5f;
+    Check("stacked divisors raised to the floor", hitskill::Strike(chain, floor, 1.0f, 2.0f) == floor);
+    Check("game's share raised at the damage step",
+          hitskill::AtLeast(-chain / 3.0f, floor) == -floor);
+    Check("a bigger landed amount is kept", hitskill::AtLeast(-floor * 1.5f, floor) == -floor * 1.5f);
+    Check("a heal is kept", hitskill::AtLeast(5.0f, floor) == 5.0f);
+    Check("no damage is kept (a block hit)", hitskill::AtLeast(0.0f, floor) == 0.0f);
+    Check("the killing blow is kept", hitskill::AtLeast(-3.4e38f, floor) == -3.4e38f);
+    Check("no floor: as it was", hitskill::AtLeast(-2.0f, 0.0f) == -2.0f);
+    Check("most not known: no floor", hitskill::Floor(kNan, 4) == 0.0f);
+    Check("most 0: no floor", hitskill::Floor(0.0f, 4) == 0.0f);
+    Check("no floor: Strike as it was", hitskill::Strike(3.0f, 0.0f, 1.0f, 2.0f) == 3.0f);
+    Check("a bigger chain amount is kept", hitskill::Strike(80.0f, floor, 1.0f, 2.0f) == 80.0f);
+    Check("NaN chain: the floor", hitskill::Strike(kNan, floor, 1.0f, 2.0f) == floor);
+}
+
+void TestStronger() {
+    const hitskill::Config c;
+    const float floor = hitskill::Floor(138.0f, 4);
+    Check("soft strike is still one strike", hitskill::Least(floor, 0.4f, c.bonus) == floor);
+    Check("neck x1.6", std::fabs(hitskill::Least(floor, 1.6f, c.bonus) - floor * 1.6f) < 1e-3f);
+    Check("heavy neck x3 capped at bonus 2", hitskill::Least(floor, 3.0f, c.bonus) == floor * 2.0f);
+    Check("NaN factor: the floor", hitskill::Least(floor, kNan, c.bonus) == floor);
+    Check("head strikes kill a normal in 2",
+          StrikesToKill(c, "Skirmisher", 138.0f, 5.0f, 1.0f, 1, 2.0f) == 2);
+    Check("neck strikes kill a normal in 3",
+          StrikesToKill(c, "Skirmisher", 138.0f, 5.0f, 1.0f, 1, 1.6f) == 3);
+    hitskill::Config flat;
+    flat.bonus = 1.0f;
+    Check("bonus 1: a head strike is the floor", hitskill::Least(floor, 2.0f, flat.bonus) == floor);
+}
+
+void TestDifficulty() {
+    using hitskill::Difficulty;
+    using hitskill::DifficultyStep;
+    Check("easier: easy -1", DifficultyStep(Difficulty::Easier, 0) == -1);
+    Check("easier: normal 0", DifficultyStep(Difficulty::Easier, 1) == 0);
+    Check("easier: hard 0 (4 max for now)", DifficultyStep(Difficulty::Easier, 2) == 0);
+    Check("easier: lethal 0", DifficultyStep(Difficulty::Easier, 3) == 0);
+    Check("on: hard +1", DifficultyStep(Difficulty::On, 2) == 1);
+    Check("on: lethal +1", DifficultyStep(Difficulty::On, 3) == 1);
+    Check("on: easy -1", DifficultyStep(Difficulty::On, 0) == -1);
+    Check("off: easy 0", DifficultyStep(Difficulty::Off, 0) == 0);
+    Check("not known: 0", DifficultyStep(Difficulty::On, -1) == 0);
+    const hitskill::Config c;
+    const int a = Find("Skirmisher");
+    Check("easy normal 3", hitskill::HitsFor(c, FlagsOf(a), a, 0) == 3);
+    Check("lethal normal 4 by default", hitskill::HitsFor(c, FlagsOf(a), a, 3) == 4);
+    hitskill::Config on;
+    on.difficulty = Difficulty::On;
+    Check("lethal normal 5 with difficulty on", hitskill::HitsFor(on, FlagsOf(a), a, 3) == 5);
+    hitskill::Config one;
+    one.hits[0] = 1;
+    Check("never under 1", hitskill::HitsFor(one, FlagsOf(a), a, 0) == 1);
+    Check("easy: 3 strikes kill a normal", StrikesToKill(c, "Skirmisher", 138.0f, 2.0f, 1.0f, 0) == 3);
+}
+
+void TestParse() {
+    using hitskill::Parse;
+    Check("empty: defaults", Parse("") == hitskill::Config{});
+    Check("hits off", !Parse("hits off").on);
+    Check("off", !Parse("off\n").on);
+    const hitskill::Config c =
+        Parse("hits normal 3\nhits brute 6\nhits oni 5\nhits oni_brute 8\nhits elite 9\n"
+              "hits boss 4\nbonus 1.5\ndifficulty on\n");
+    Check("normal 3", c.hits[static_cast<int>(Kind::Normal)] == 3);
+    Check("brute 6", c.hits[static_cast<int>(Kind::Brute)] == 6);
+    Check("oni 5", c.hits[static_cast<int>(Kind::Oni)] == 5);
+    Check("oni_brute 8", c.hits[static_cast<int>(Kind::OniBrute)] == 8);
+    Check("elite 9", c.hits[static_cast<int>(Kind::Elite)] == 9);
+    Check("boss 4", c.hits[static_cast<int>(Kind::Boss)] == 4);
+    Check("bonus 1.5", c.bonus == 1.5f);
+    Check("difficulty on", c.difficulty == hitskill::Difficulty::On);
+    Check("on still", c.on);
+    Check("difficulty off", Parse("difficulty off").difficulty == hitskill::Difficulty::Off);
+    Check("out of range kept", Parse("hits normal 0 hits brute 99").hits[0] == 4 &&
+                                   Parse("hits brute 99").hits[1] == 5);
+    Check("not a number kept", Parse("hits oni six").hits[2] == 6);
+    Check("unknown class ignored", Parse("hits dragon 2") == hitskill::Config{});
+    Check("bonus out of range kept", Parse("bonus 9").bonus == hitskill::kDefaultBonus);
+    Check("defaults", hitskill::Config{}.hits[5] == 5 && hitskill::Config{}.hits[0] == 4 &&
+                          hitskill::Config{}.hits[3] == 7);
+}
+
+}  // namespace
+
+int main() {
+    TestClasses();
+    TestExactlyN();
+    TestDivisorsNeverUnderFloor();
+    TestStronger();
+    TestDifficulty();
+    TestParse();
+    std::printf("hits_to_kill_selftest: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

@@ -89,6 +89,7 @@
 #include "game/BowGrips.h"
 #include "game/ContactSparks.h"
 #include "game/DamagePowerGame.h"
+#include "game/HitsToKillGame.h"
 #include "game/BloodGame.h"
 #include "game/DeathProbeGame.h"
 #include "game/HandInteractGame.h"
@@ -22096,6 +22097,20 @@ void ControlThread() {
             }
             damagepower::SetFile(exists, text);
         }
+        // damage.txt: on without it, `hits off` in it turns it off, and its words set how many
+        // strikes kill each class (HitsToKill.h).
+        {
+            std::ifstream file(g_dir + L"damage.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            hitskill::SetFile(exists, text);
+        }
         // dismember.txt: on without it (the probe and the cut, following the game's Blood
         // option), `off` or `probe` in it, and its words tune it (Dismember.h).
         {
@@ -24196,6 +24211,8 @@ void Start(const std::wstring& moduleDir) {
     realhit::Install(reinterpret_cast<uintptr_t>(base));
     // damage_power.txt: Jin's MeleeDamage, if the stat getter is as expected (DamagePowerGame.h).
     damagepower::Install(reinterpret_cast<uintptr_t>(base));
+    // damage.txt: the game's difficulty for hits to kill (HitsToKillGame.h).
+    hitskill::Install(reinterpret_cast<uintptr_t>(base));
     // dismember.txt: the game's dismemberment and the piece's hook (DismemberGame.h).
     dismember::Install(reinterpret_cast<uintptr_t>(base));
     // death_probe.txt / death_anims.txt: DROP_GADGET's log-only hook (DeathProbeGame.h).
