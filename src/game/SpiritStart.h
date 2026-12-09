@@ -99,8 +99,13 @@ inline const char* DismountMarker(const std::vector<Row>& rows) {
 // the ride (kRideRows or more complete, within kSkipLatchMs of the skip's last image) is the
 // trigger too: the player who skips the ride's cutscene gets the spirit start there.
 // The skips before it end at 5 .. 13 rows (that run's skips 1 to 4); the ride is row 30.
-inline constexpr int kRideRows = 29;
-inline constexpr uint64_t kSkipLatchMs = 5000;
+// HOTFIX 2026-12-09 (bout 261, orchestrator): the same skip ended at 14 rows, then 27 and 28 in
+// the next 0.6 s, and stayed at 28: 29 was one run's count, not the ride's start, so the skip
+// path never fired. The skips before the ride end at 13 to 16 rows (16 = the checkpoint), so 25
+// is clear of them; the latch is 10 s so a slow row count after the skip still counts.
+// TODO after 0.2: read the ride's own row (its task id) instead of a row count.
+inline constexpr int kRideRows = 25;
+inline constexpr uint64_t kSkipLatchMs = 10000;
 
 enum class Trigger { None, Dismount, Grant, PastBeach, Skip };
 
