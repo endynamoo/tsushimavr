@@ -18,4 +18,9 @@ void ReadSwitch(const std::wstring& dir);
 // Every image of the main view: the watch, the stamp and the check, on the game's thread.
 void NoteImage();
 
+// While the spirit start is armed and not over, or a stamp runs: other parts' graph requests
+// (overrun's camps, fortress re-occupation) wait. Their queue runs let the missions' rules
+// complete the whole prologue at once mid-ride (bout 253: the early trigger). Any thread.
+bool HoldsWorldRequests();
+
 }  // namespace tsv::storystamp

@@ -525,7 +525,7 @@ once per mission.
 | Complete | `m_am_suppress_systemics`: the mission Complete, with `t_intro`, `t_storm_is_done`, `t_timeout` and `t_systemics_are_go` complete, as the save has it. `t_player_has_died` and `t_player_leaves_area` stay none. If it is left Available, the open world's systemics may stay held back [guess] | 4 + 1 |
 | Complete (loose) | `t_open_world_start` (the loose one, word 6865: none at the pampas, complete in the save), `t_game_story_yuna`, `t_train_geo_political_conflict`, `t_retrain_standoff`, `huptask_heal_unlock`, `huptask_standoff` | 6 |
 | Leave out (unarmed start) | `t_collect_armor`, `t_fade_out_and_equip_armor`, `t_inside_armory_collect_katana`. Or complete them and hide the katana (section 3, the safer variant) | -3 |
-| Back to Unavailable (0), or leave | `m_am_ariake_temple` (made Available by the occupation's end; friendly temple people) | 1 mission |
+| Leave (never ask it back) | `m_am_ariake_temple` (made Available by the occupation's end; friendly temple people). Asking it back to Unavailable rolled the story back to the training flashback (bout 253, below) | - |
 | Never available | every later `m_gp_*` (the next one is `m_gp_yuna_backstab`, slot 454, words 7066..7104), the act tasks, every other `m_am_*` (see "21 vs 22"), `m_sp_*`, `m_bp_*`, `t_gossip_*`, `t_crier_*` | - |
 | Then | Jin's transform to **`(60334, -266742, -453)`** under the black quad; Sunshine's hour | - |
 
@@ -671,9 +671,12 @@ same byte-checked `+0x6C2520` / `+0x6C5B80` as `crunch_occupy`).
    `t_collect_armor`, `t_fade_out_and_equip_armor`, `t_inside_armory_collect_katana`; the tanto
    is the new game's own (`guptask_tanto_upgrade_base` complete at the start). The horse is the
    save's black one. Later story missions, the act tasks and the tales are never asked.
-4. **2 s later:** if a rule made `m_am_ariake_temple` Available or Active, it is asked back to
-   Unavailable.
-5. **3 s later, the read-back** (`Verify`): `read back: N of M requests took`, then one line per
+4. **1 s later, the second look:** the plan is made again on what the graph reads now; whatever
+   it would still ask (a rule undid it) is asked once more (`the second look: ...`).
+   `m_am_ariake_temple` is **left as the rules make it** (Available): until bout 253 it was asked
+   back to Unavailable, and that rolled the story back to young Jin's training flashback
+   ("Bout 253" below).
+5. **1 s later, the read-back** (`Verify`): `read back: N of M requests took`, then one line per
    request that did not (`did NOT take: ...` with the state read), then **the rules line**: the
    rows and missions that changed with no request naming them (`unasked: ...`). Many unasked
    changes mean a queued change runs the missions' rules (unknown 1); none means it only sets
@@ -684,30 +687,89 @@ same byte-checked `+0x6C2520` / `+0x6C5B80` as `crunch_occupy`).
    `+0x93F2E0`, no velocity, `CHero`'s reset after a warp), once he is in play, held there until
    the game's ground ray finds the ground. He keeps the way he faces.
 
-### Spirit start (`at_grant`, the default with `stamp`; 2026-12-09, `feat/spirit-start`)
+### Spirit start (`at_grant`, the default with `stamp`; 2026-12-09, `feat/spirit-start`, `fix/spirit-start-adult`)
 
 The owner's design: a New game plays the intro's beach ride in VR; when the archer shoots the
-horse the game grants Jin two batches of gear (ITEMS-AND-INVENTORY.md). Right there the view
-fades to black, the prologue is stamped (stamp A above), Jin is moved to the shore after the
-bridge (PLACE-JIN.md), and the view fades back in. Code: `src/game/SpiritStart.h` (the grant's
-markers and the sequence; `spirit_start_selftest`), driven from `StoryStampGame.cpp`; the fade is
-`fade::ToBlack` / `fade::FromBlack` (`src/xr/Fade.h`, `fade_selftest`): the vignette pass's fade
-and, once fully black, the seamless boot's black quad, held while a reason is (let go after
-120 s whatever holds it).
+horse and Jin is thrown off it, right there the view fades to black (the black hides the
+loading), the prologue is stamped (stamp A above), Jin is moved to the shore after the bridge
+(PLACE-JIN.md), the mod checks he is the grown Jin, and the view fades back in. Code:
+`src/game/SpiritStart.h` (the trigger's markers and the sequence; `spirit_start_selftest`),
+driven from `StoryStampGame.cpp`; the fade is `fade::ToBlack` / `fade::FromBlack`
+(`src/xr/Fade.h`, `fade_selftest`): the vignette pass's fade and, once fully black, the seamless
+boot's black quad, held while a reason is (let go after 120 s whatever holds it).
 
-1. **Armed** when the guard above held 3 s in this new game (`spirit start: armed`), with the
-   count of prompt stops over so far (`promptstop::ClosedSoFar`).
-2. **The grant:** any of `guptask_traveler_upgrade_00`, `t_adachi_armor`, `t_hachiman_charm`,
-   `cosmetic_sword_kit_dd`, `cosmetic_mask_06`, `cosmetic_saddle_horse_07` complete, or one more
-   prompt stop over than at the arming (the new-item card). Line: `spirit start: the grant: ...`.
+1. **Armed** when the guard above held 3 s in this new game (`spirit start: armed`). From then
+   until the spirit start is over, **other parts' graph requests wait**
+   (`storystamp::HoldsWorldRequests`): overrun's camps (`overrun: the camps wait: ...`; they run
+   at the next pass after it) and fortress re-occupation. Their queue run is what completed the
+   prologue mid-ride in bout 253.
+2. **The trigger** (`spirit start: the trigger: ...`, `FindTrigger`), m_gp_invasion still Active:
+   **the dismount**: `t_player_dismounted_animation_event` (the archer's shot throws Jin off,
+   2 s), or a later row of it (`t_player_knocked_out_black_fill`, the game's own 5 s black;
+   `t_polycut_saved`; `t_cam_only_post_saved`) active or complete. These come after the ride's
+   gameplay: the held-A skip of the ridge's cutscenes (bout 253: rows 2530..2544 complete at
+   once) stops at the ride (2545) and cannot reach them. Fallbacks: a grant marker
+   (`guptask_traveler_upgrade_00`, the bonus set) complete; or m_gp_invasion no longer Active
+   (stamp now, said loudly). The prompt-stop fallback is gone (a tutorial card could fire it).
    With `dry`: the plan is logged, nothing fades or moves.
-3. **Fade to black** (1 s), 0.3 s held, then the stamp: backup, requests, read-back (45 s at most).
+3. **Fade to black** (1 s); the save folder's backup starts with the fade (files only); once
+   black + 0.3 s the cutscenes are fast-forwarded and the requests start: one queue run every
+   0.15 s (groups with nothing to ask are passed over), the second look 1 s after, the read-back
+   1 s after that (45 s at most).
 4. **Jin to the shore** (`placejin::Request`, the ground found; 60 s at most). Not if the stamp
    took nothing or with `noshore`.
-5. **Fade back in** (1.5 s). The whole black is cut at 110 s. Any failure fades in at once with
+5. **The grown Jin** (`Adult`): Jin's skeleton as last posed (`camera::HeroJoints`, from the pose
+   hook; HeroRig.h) must be the grown Jin's **655 joints**, posed in the last second (young Jin
+   in the training flashback has 634). Line: `... the grown Jin (655 joints): fading back in`.
+   Not him: the black stays (`NOT the grown Jin (634 joints, not 655): black until he is`); after
+   5 s **the stamp runs again** (what the plan would still ask, at once, no new backup) and Jin is
+   **moved again**; still not him 20 s into the check: fade in anyway with
+   `FAILED: Jin is still NOT the grown Jin ...`.
+6. **Fade back in** (1.5 s). The whole black is cut at 110 s. Any failure fades in at once with
    `spirit start: FAILED: ...`.
-6. The end: `spirit start: done in N s: stamp X of Y took, Jin at (x, y, z), M m from the shore`
-   (`ENDED EARLY ... FAILED: <why>` when a step failed).
+7. The end: `spirit start: done in N s (fade out 1.3 s, stamp 4.1 s, place 2.0 s, check 0.0 s,
+   fade in 1.5 s): stamp X of Y took, Jin at (x, y, z), M m from the shore, the grown Jin (655
+   joints)` (`, stamped twice` after a second stamp; `ENDED EARLY ... FAILED: <why>` when a step
+   failed). Each step's time is there to keep the black short.
+
+### Bout 253: young Jin on the shore (2026-12-09, the first headset run)
+
+`tsushimavr.bout253-spirit.log`, `story_probe.bout253.log` and the probe's `story_tasks_32..36.csv`
+(saved under `tsushimavr-recordings\logs-bout252`). The run worked end to end (black, backup,
+stamp, Jin on the shore, fade in, 33 s), but the player arrived as **young Jin**. What happened:
+
+| Time | What |
+|---|---|
+| 15:37:41.4 | The ridge's cutscenes skipped (held A); the ride starts (gameplay) |
+| 15:37:46.6 / 49.7 | Overrun's "load 1" (the first settled gameplay since the new game): 55 camps' liberation missions **requested Available, the queue run** |
+| 15:37:50.2 | The probe: **5557 tasks changed at once** (`story_tasks_34`): the missions' rules completed the camps' prerequisites: the whole prologue Complete (the same graph in bouts 249 and 250: deterministic), with the gear grant's rows. **The old trigger (a grant marker complete) fired here, Jin still riding** (before the dismount). The stamp then read this graph: `253 already done`, a 38-request plan |
+| 15:37:51.8 .. 57.4 | The stamp's 11 queue runs (Jin still riding under the black) |
+| 15:37:59.437 | The stamp's step 4: `m_am_ariake_temple` **asked back to Unavailable** |
+| 15:37:59.476 | The game's own fade starts (39 ms later) |
+| 15:38:00.455 | The probe: 5318 tasks changed (`story_tasks_35`): **the story rolled back to m_gp_occupation's end** (its last 3 rows active again; m_gp_omi_training and every mission after it, m_am_suppress_systemics and the temple Unavailable) |
+| 15:38:00.509 | **The game's own mission warp** (asked by `+0x8A20B8`): mission path `{m_gp_omi_training > t_polycut_omi_training_young_warrior_a10}`: the occupation's end starts the training flashback, as in the flat run |
+| 15:38:09.1 | The warp done: `hero: Jin's skeleton has 634 joints` (young Jin) at Omi `(-74991, 183163, 3734)`; m_gp_omi_training Available, then Active |
+| 15:38:09.1 | The read-back: **20 of 39 took, 19 did NOT**: all 19 were rolled back by step 15:38:00 |
+| 15:38:21.3 | Young Jin placed on the shore; fade in |
+| 15:38:28.5 | Overrun's "load 2": the camps again: the prologue Complete again by the rules (`story_tasks_36`) |
+
+**The 19 that did not take** (all after m_gp_occupation, so all undone by the rollback):
+`m_gp_escape` `t_pause_attacks`, `t_defeat_started_run_horses_off`, `t_picked_black_horse`;
+`m_gp_assault` `t_hwacha_first_fire`, `t_hwacha_second_trigger`, `t_hwacha_second_fire`,
+`t_trainer_enemyblocking`; `m_gp_funeral` `t_talkto_masako_adachi`, `t_talkto_ishikawa`,
+`t_masako_adachi_idle`, `t_ishikawa_idle`; `m_gp_storm` `t_goto_near_deer`;
+`m_am_suppress_systemics` `t_intro`, `t_storm_is_done`, `t_timeout`, `t_systemics_are_go` and the
+mission; the gift `huptask_wounded_heal_unlock`; and the temple's "back" itself (the warp's start
+of the flashback made it Available again).
+
+**So:** (1) unknown 1 is answered: a queued change **does run the missions' rules**, forward
+(completing prerequisites) and backward (the temple sent back un-completed the occupation's end,
+and the missions after it); (2) the training flashback came from the stamp's own temple request,
+not from the stamp's completions or the game advancing by itself (bout 249 had the same
+rule-completed graph and no warp). **The fix** (`fix/spirit-start-adult`): the temple is never
+asked back; the trigger is the dismount, with overrun's camps held until the spirit start is
+over; a second look re-asks what a rule undid; and the grown Jin's 655 joints are checked
+before the view comes back (a second stamp and move if not).
 
 ### Test it in one run (VR, the mod's save folder, the original saves untouched)
 
@@ -717,23 +779,25 @@ and, once fully black, the seamless boot's black quad, held while a reason is (l
 3. Start from TsushimaVR.exe, **New Game** (the VR menu's or the game's). Within ~5 s of the
    beach's first frame `tsushimavr.log` shows `story stamp: the graph: a new game, just started`
    and `spirit start: armed`.
-4. **Ride the beach to the archer.** When he shoots the horse: `spirit start: the grant: ...`,
-   the view fades to black, then the backup path, `the plan: ...`, 11 queue runs, `read back:
-   ...`, the `place jin:` lines (moved, held, the ground found, `done`), the fade back in, and
-   the summary `spirit start: done in N s: ...`. Note where Jin stands and what plays. (With
-   `at_start` the stamp runs at step 3 with no fade, as before.)
+4. **Ride the beach to the archer.** `overrun: the camps wait: ...` once the ride settles. When he
+   shoots the horse and Jin falls: `spirit start: the trigger: the dismount at the ride: ...`, the
+   view fades to black, then the backup path, `the plan: ...` (about 290 requests), the queue
+   runs, `the second look: ...`, `read back: ...` (no `m_gp_omi_training ... NOT Complete`), the
+   `place jin:` lines, `... the grown Jin (655 joints): fading back in`, and the summary
+   `spirit start: done in N s (...)`. Note where Jin stands, that he is the grown Jin, and how
+   long the black felt. (With `at_start` the stamp runs at step 3 with no fade, as before.)
 5. Open the menu: the map, the gear (katana, tanto, armour), the techniques. Save, quit, load the
    save, and check the probe's new `story_tasks_N.csv` keeps the prologue Complete.
 6. Send `tsushimavr.log`, `story_probe_*.log`, `story_tasks_*.csv`.
 
 ### Risks
 
-- **The rules may not run** on a queued change (unknown 1): then no katana or armour item, no
-  horse, no map, and pushed locks stay. The read-back shows it.
+- **The rules run** on a queued change (bout 253), backward too: a request that un-completes
+  anything the story built on can roll the story back and make the game start a mission (with a
+  warp). The stamp asks only completions now; the grown-Jin check catches a flashback.
 - **The running intro** is under a mission that becomes Complete: what the game does with its
   script and its cutscene is unknown. The fast-forward hides it; the probe log shows the tasks.
-- **The move to the shore is not run yet** (PLACE-JIN.md "Risks": outside a warp, no black
-  screen, the world streams in around him).
+- **The move to the shore** ran in bout 253 (4697 m, the ground found at once) under the black.
 - **A partial stamp leaves the new game half-stamped.** If the beach mission took, the guard
   fails on later loads (nothing is asked twice); if nothing took, the next load of it from the
   title is stamped again (with a new backup). Either way, roll back from the backup to start
@@ -741,8 +805,8 @@ and, once fully black, the seamless boot's black quad, held while a reason is (l
 
 ## Unknowns
 
-1. Whether a queued state change runs the mission's rules (rewards, objects, locks). The write
-   test settles it.
+1. ~~Whether a queued state change runs the mission's rules~~: **answered in bout 253: it does**,
+   both ways (above, "Bout 253"). Which rewards and objects follow is still to read in the run.
 2. ~~The shore's coordinates~~: **answered**, `(60334, -266742, -453)` at control ("From the
    2026-12-09 flat run"). The facing and the game's checkpoint for it are still unread.
 3. ~~Which task gives the katana and the first armour~~: **answered**, `t_inside_armory_collect_katana`

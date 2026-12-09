@@ -24,8 +24,10 @@
 // 2. m_am_suppress_systemics complete as the save has it (the open world's encounters released);
 // 3. the loose tasks the played prologue completed (t_open_world_start, ...);
 // 4. `gifts` (on with the stamp unless `nogifts`): stances, techniques, gadgets, ghost tools;
-// 5. afterwards, m_am_ariake_temple back to Unavailable if a rule made it Available.
-// Then every request is read back (Verify): each one that did not take is logged, and so is
+// 5. a second look: what the plan would still ask then (a rule undid it), asked once more.
+// m_am_ariake_temple is left as the rules make it (Available): asking it back to Unavailable
+// (until bout 253) rolled the story back to m_gp_occupation's end, and the game then started young
+// Jin's training flashback. Then every request is read back (Verify): each one that did not take is logged, and so is
 // each task that changed without being asked (the missions' rules ran on it).
 //
 // Names and ids: the task ids are the game's identifiers (cited as facts, as the notes cite
@@ -139,8 +141,9 @@ inline constexpr MissionPlan kMissions[] = {
 inline constexpr size_t kMissionCount = sizeof(kMissions) / sizeof(kMissions[0]);
 inline constexpr size_t kInvasion = 0;  // kMissions' index of the first mission
 
-// m_am_ariake_temple: the occupation's end makes it Available (friendly temple people); the
-// stamp sends it back to Unavailable.
+// m_am_ariake_temple: the occupation's end makes it Available (friendly temple people). The
+// guard wants it Unavailable (a new game); the stamp leaves it as the rules make it (bout 253:
+// asking it back rolled the story back to the training flashback).
 inline constexpr Named kTemple = {0x9845090629313514ull, "m_am_ariake_temple"};
 
 // --- Loose tasks (no mission) ----------------------------------------------------------------------
@@ -440,24 +443,6 @@ inline Plan MakePlan(const std::vector<Row>& rows, bool gifts) {
     if (gifts) loose(kGifts, Count(kGifts), Kind::Gift, kGiftGroup, &p.gifts);
     p.groups = gifts ? kGiftGroup + 1 : kLooseGroup + 1;
     return p;
-}
-
-// After the stamp settled: the temple back to Unavailable when a rule made it Available or
-// Active. False (and `out` untouched) when it is not.
-inline bool TempleBack(const std::vector<Row>& rows, Request* out) {
-    int n = 0;
-    int16_t slot = -1;
-    const int32_t state = detail::MissionState(rows, kTemple.id, &n, nullptr, &slot);
-    if (n == 0 || (state != kAvailable && state != kActive)) return false;
-    Request q;
-    q.kind = Kind::Back;
-    q.group = kGiftGroup + 1;
-    q.slot = slot;
-    q.id = kTemple.id;
-    q.code = kAskUnavailable;
-    q.name = kTemple.name;
-    *out = q;
-    return true;
 }
 
 // --- The check afterwards --------------------------------------------------------------------------

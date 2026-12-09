@@ -54,6 +54,10 @@ capture::RenderedView RenderedViewFor(uint64_t presentFrame);
 // ramps and the view's pace (FoliageLayers.h, docs/FOLIAGE-LOD.md).
 void FoliageMark();
 
+// Jin's skeleton as last posed: its joint count (655: the grown Jin; young Jin's in the training
+// flashback has 634, HeroRig.h) and when (GetTickCount64), or 0 when never seen. Any thread.
+uint32_t HeroJoints(uint64_t* tick);
+
 // The eye of the last camera update in matched pairs (stereo_on.txt): 0 left, 1 right, -1 one
 // image (the middle view). For native stereo's probe (game/SyncStereo.h).
 int RenderedEye();
