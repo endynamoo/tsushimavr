@@ -43,6 +43,7 @@
 #include "game/SplashSkipGame.h"
 #include "game/TitleBackgroundGame.h"
 #include "game/TitleSceneGame.h"
+#include "game/StoryProbeGame.h"
 #include "game/SystemicDumpGame.h"
 #include "game/JinBuffsGame.h"
 #include "game/MeleePhysics.h"
@@ -2164,6 +2165,7 @@ bool Start() {
         // found and the spawn's log-only hook. jin_buffs.txt (off with no file): Jin's hooks.
         systemicdump::Start(g_dir, crash::SafeMode());
         jinbuffs::Start(g_dir, crash::SafeMode());
+        storyprobe::Start(crash::SafeMode());  // story.txt probe: off in safe mode
         // title_background.txt: the title's background in the Legends red in the headset
         // (legends with no file; docs/MAIN-MENU.md "The Legends background").
         titlebg::Start(g_dir, crash::SafeMode());
