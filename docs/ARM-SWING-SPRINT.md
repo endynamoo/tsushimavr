@@ -8,7 +8,13 @@ people to move their arms."
 
 Switch: `arm_sprint.txt` (on with no file). Code: `src/game/ArmSprint.h` (pure logic, tested by
 `arm_sprint_selftest`), `src/xr/HeadTracking.cpp` `PlayArmSprint` (the pad), `src/game/RoomMove.cpp`
-`ArmSprintStep` (the step past the sprint). Status: built and selftested, **not headset-tested**.
+`ArmSprintStep` (the step past the sprint). Status: headset-tested by the owner at the old 1.25x
+cap (2026-12-09, "works"); the 2x arm-speed mapping (3.3) is built and selftested, **not
+headset-tested**.
+
+The owner, 2026-12-09, after that test: "When you use your arms you should sprint even faster
+than Jin's sprint. Arms really fast = much faster. It's in line with how fast your arms are
+moving - not additive, a threshold thing."
 
 ## 1. Clean room
 
@@ -83,7 +89,7 @@ or binary was opened, decompiled or copied. Facts and ideas only; the code here 
 |---|---|---|
 | Arms add speed, no button | B&S | yes: no button; the game's sprint click is pressed for the player |
 | Stick still steers | B&S, TwinStick | yes when pushed; also arms alone (the owner: free the stick) |
-| Speed by arm speed, curve to a cap | ArmSwinger, VR Swing Sprint | effort 0..1 -> walk, run, sprint, up to 1.25x sprint |
+| Speed by arm speed, curve to a cap | ArmSwinger, VR Swing Sprint | effort 0..1 -> walk, run, sprint, then the arms set the speed up to 2x sprint |
 | Smoothing vs lag | ArmSwinger | eased energy (0.3 s) and phase (0.45 s); ease in 0.35 s, out 0.25 s |
 | Head free to look around | ArmSwinger | the head's yaw sets "ahead" only when the stick is idle; `direction hands` for ArmSwinger's way |
 | Opposite-phase arms | B&S mods | required: our arms also swing swords (section 3.4) |
@@ -132,10 +138,26 @@ Effort = (energy - 0.45) / (2.2 - 0.45), clamped 0..1, eased in over 0.35 s and 
 | 0 (just on) | 0.45 | walk | x1 |
 | 0 .. 0.3 | 0.45 -> 1.0 | walk -> run | x1 |
 | >= 0.3 (off under 0.2) | 1.0 | sprint (one L3 click) | x1 |
-| 0.3 .. 1.0 | 1.0 | sprint | x1 -> x`max` (1.25) |
+| 0.3 .. 1.0 | 1.0 | sprint | ground speed x1 -> x`max` (2) the game's sprint |
+
+Past the sprint's threshold (effort 0.3, arms ~0.98 m/s) the arms **set** Jin's ground speed
+(`SprintMultiple`, the owner's "in line with how fast your arms are moving - not additive, a
+threshold thing"): x the game's sprint = 1 + (`max` - 1) x u^`curve`, u = (effort - 0.3) / 0.7.
+Effort is linear in the arms' speed, so the default `curve 1` is linear in it too:
+
+| Arms (m/s, x sensitivity) | 0.98 | 1.28 | 1.59 | 1.89 | 2.2+ |
+|---|---|---|---|---|---|
+| Ground speed, x the game's sprint (max 2, curve 1) | 1.0 | 1.25 | 1.5 | 1.75 | 2.0 |
+
+Below the threshold nothing changes (the stick's walk and run, then the game's own sprint). Not
+additive: the move hook scales his step by the speed wanted (x the sprint speed read from his
+walk/run skill) over the speed the game moves him at (judged over 0.1 s), so a sprint still
+speeding up or slowed by a slope is made up to the arms' speed, not given a bonus on top. The
+step's scale is at most 3.5. Smoothing: the arms' energy over 0.3 s, the effort in 0.35 s / out
+0.25 s, the step's scale over 0.3 s; it drops back as the arms slow.
 
 The step past the sprint is made in Jin's move hook (`RoomMove.cpp`, as Mushin's speed is): his
-X/Y step made longer, eased in over 0.3 s, **only** when every move solve since the last update
+X/Y step scaled, eased in over 0.3 s, **only** when every move solve since the last update
 was his walk/run's and none fell (`movesolve::TakeWalkGround`), on foot, no pair, no finisher, no
 dash, not in Mushin's focus (Mushin has its own x2 speed: never both), and only once he really
 moves at >= 80% of the game's sprint speed (so a run is never stretched into a fake sprint, and
@@ -178,7 +200,7 @@ Comfort: the speed eases in and out (no step changes); a light buzz in both hand
 starts tells the player the arms took over. The comfort vignette (`comfort_vignette.txt`) still
 follows only the player's own stick, read before the arms add theirs: a follow-up if players who
 use the vignette want it on arm sprints too. Fast running is the strongest vection cue;
-the cap is 1.25x (at most 1.6 in the file).
+the cap is 2x by default (1 to 3 in the file); `max 1.25` is the first headset-tested feel.
 
 ## 4. The switch: `arm_sprint.txt`
 
@@ -187,7 +209,8 @@ No file or an empty file: **on** with the defaults. Words (lines or one line, an
 | Word | Default | Range | |
 |---|---|---|---|
 | `on` / `off` / `probe` | on | | `probe` runs the detector and logs; nothing reaches the pad or Jin |
-| `max <x>` | 1.25 | 1 - 1.6 | x the game's sprint at full effort |
+| `max <x>` | 2 | 1 - 3 | Jin's ground speed at full effort, x the game's sprint |
+| `curve <x>` | 1 | 0.5 - 3 | the arms' speed -> ground speed shape past the sprint: 1 in line, 2 the top end later, 0.5 sooner |
 | `min_cadence <hz>` | 0.8 | 0.4 - 2.5 | the slowest arm cycle (forward + back) that counts |
 | `sensitivity <x>` | 1 | 0.25 - 4 | scales the arms' measured speed (and the cadence band) |
 | `direction head\|stick\|hands` | head | | the way when the stick is idle (3.4) |
@@ -203,6 +226,9 @@ removes the file.
 - Once a second while the arms move (always in `probe`): the gate, energy, phase, balance,
   cadence, way, effort -> stick, sprint asked, stretch, frames that pushed the stick or held
   L3, clicks, speeds, and a count of each gate's frames.
+- From the move hook, once a second while the arms sprint (from the threshold up), the mapping:
+  `arms <m/s> -> x<multiple> the sprint = <cm/s> wanted (sprint <cm/s>); ground <cm/s> (the
+  game's <cm/s>)`, the second's means.
 - From the move hook, once a second while a stretch is asked: updates scaled, why the rest were
   left (not sprinting yet, not his walk/run, a game move, pair, dash, Mushin, not on foot, no gait
   speeds), and his speed before -> after.
@@ -211,8 +237,8 @@ removes the file.
 
 1. Launch from TsushimaVR.exe (Movement tab: Arm-swing sprint = On, the default). On foot, out of
    a fight, sword sheathed: stand still, stick untouched, pump both arms like running, gently.
-   Jin should walk, then run as the arms speed up, then sprint (a light buzz), then go a little
-   faster than his sprint at full effort. Stop the arms: he slows and stops within ~1 s.
+   Jin should walk, then run as the arms speed up, then sprint (a light buzz), then go faster
+   still the faster the arms pump, up to twice his sprint at all-out arms. Stop the arms: he slows and stops within ~1 s.
 2. Push the stick lightly to the side and pump: he sprints that way.
 3. False positives, each should **not** move him: one-hand sword swings (out of a fight, katana
    drawn), two-hand cuts, the fist stance's punches, drawing the bow, in a fight with the katana

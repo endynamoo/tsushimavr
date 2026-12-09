@@ -2291,8 +2291,8 @@ void ReadAutoInteract(ai::Config* config, autotraverse::Config* words) {
 // The arm-swing sprint (arm_sprint.txt, game/ArmSprint.h, docs/ARM-SWING-SPRINT.md): running arms
 // (both hands pumping in opposite phase) move Jin, faster the harder they pump: the stick's walk
 // and run, the game's sprint (its L3 click, through the same pad as the player's: ViGEm or the
-// direct pad), and past it up to `max` x the sprint (RoomMove.cpp's move hook makes the step
-// longer). The player's own stick keeps its way and is only ever raised. `probe`: the detector
+// direct pad), and past it his ground speed set by the arms' speed, up to `max` x the sprint
+// (RoomMove.cpp's move hook scales the step to it). The player's own stick keeps its way and is only ever raised. `probe`: the detector
 // runs and logs, nothing reaches the pad or Jin. Read every 2 s; after the auto interactions.
 void ReadArmSprint(armsprint::Config* config) {
     static uint64_t read = 0;
@@ -2365,7 +2365,8 @@ void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool block
     f.fight = roommove::InFight();
     const armsprint::Reading r = detector.Update(f, config);
     const float effort = r.active ? r.effort : detector.tail();
-    const armsprint::Speed speed = armsprint::Map(effort, r.active, wasSprint, config.max);
+    const armsprint::Speed speed = armsprint::Map(effort, r.active, wasSprint, config.max,
+                                                    config.curve);
     wasSprint = speed.sprint;
     float run = 0.0f, sprint = 0.0f;
     mushinloco::GaitSpeeds(&run, &sprint);
@@ -2382,7 +2383,9 @@ void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool block
         }
         click = clicker.Update(speed.sprint && moved, dt, jinSpeed, run, sprint);
         if (click) pad->leftThumb = true;  // the game's sprint (after the player's L3 was read)
-        roommove::SetArmSprint(speed.sprint && moved ? speed.stretch : 1.0f);
+        // From the sprint's threshold up, his ground speed is the arms' (x the game's sprint).
+        roommove::SetArmSprint(speed.sprint && moved ? speed.stretch : 1.0f,
+                               speed.sprint && moved ? std::fmax(r.energy, 0.01f) : 0.0f);
     } else {
         clicker.Update(false, dt, jinSpeed, run, sprint);
         roommove::SetArmSprint(1.0f);

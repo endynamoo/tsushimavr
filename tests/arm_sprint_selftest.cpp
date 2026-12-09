@@ -97,7 +97,7 @@ Run RunArms(Detector& d, const Config& c, float hz, float amp, float seconds, Ga
         }
         r.mostEffort = std::fmax(r.mostEffort, r.last.effort);
         const Speed s = Map(r.last.active ? r.last.effort : d.tail(), r.last.active, wasSprint,
-                            c.max);
+                            c.max, c.curve);
         wasSprint = s.sprint;
         r.sprint = r.sprint || s.sprint;
         r.mostStick = std::fmax(r.mostStick, s.stick);
@@ -116,22 +116,29 @@ auto NoGates = [](Frame&) {};
 
 void TestParse() {
     Config c = Parse(false, "");
-    Check("no file: on, max 1.25, head", c.on && !c.probe && c.max == 1.25f &&
-                                             c.direction == Direction::Head && c.Acts());
+    Check("no file: on, max 2, curve 1, head", c.on && !c.probe && c.max == 2.0f &&
+                                                    c.curve == 1.0f &&
+                                                    c.direction == Direction::Head && c.Acts());
     c = Parse(true, "");
     Check("an empty file: on", c.on && c.Acts());
     c = Parse(true, "off\n");
     Check("off", !c.on && !c.Runs());
     c = Parse(true, "probe\n");
     Check("probe: runs, does not act", c.Runs() && !c.Acts());
-    c = Parse(true, "on\nmax 1.4\nmin_cadence 1.1\nsensitivity 1.5\ndirection hands\n");
+    c = Parse(true, "on\nmax 1.4\ncurve 1.5\nmin_cadence 1.1\nsensitivity 1.5\ndirection hands\n");
     Check("the words", c.Acts() && std::fabs(c.max - 1.4f) < 1e-4f &&
+                           std::fabs(c.curve - 1.5f) < 1e-4f &&
                            std::fabs(c.minCadence - 1.1f) < 1e-4f &&
                            std::fabs(c.sensitivity - 1.5f) < 1e-4f &&
                            c.direction == Direction::Hands);
     c = Parse(true, "MAX 9 direction stick sensitivity 0");
     Check("clamped, upper case, one line", c.max == kMaxMost && c.direction == Direction::Stick &&
                                                c.sensitivity == kSensitivityLeast);
+    c = Parse(true, "curve 9");
+    Check("curve clamped high", c.curve == kCurveMost);
+    c = Parse(true, "curve 0.1 max 0.5");
+    Check("curve and max clamped low", c.curve == kCurveLeast && c.max == kMaxLeast);
+    Check("a curve changes the config", Parse(true, "curve 2") != Parse(false, ""));
     c = Parse(true, "max probe");
     Check("a word where a number should be is read as a word", c.probe && c.max == kMaxDefault);
     char text[256];
@@ -173,8 +180,8 @@ void TestCadences() {
     {
         Detector d;
         const Run r = RunArms(d, c, 2.6f, 0.3f, 4.0f, NoGates);
-        Check("all-out arms: the sprint, up to max x1.25",
-              r.sprint && r.mostStretch > 1.22f && r.mostStretch <= 1.25f + 1e-4f);
+        Check("all-out arms: the sprint, up to max x2 (the default)",
+              r.sprint && r.mostStretch > 1.85f && r.mostStretch <= 2.0f + 1e-4f);
     }
     {
         Detector d;
@@ -398,6 +405,50 @@ void TestMap() {
     Check("map: never less with more effort", mono);
 }
 
+// The owner's rule (2026-12-09): past the sprint's threshold, his ground speed follows the arms'
+// speed (a mapping, not a bonus); below it nothing changes.
+void TestSprintMapping() {
+    Check("mapping: below the threshold, x1", SprintMultiple(0.0f, 2.0f, 1.0f) == 1.0f &&
+                                                  SprintMultiple(0.2f, 2.0f, 1.0f) == 1.0f);
+    Check("mapping: at the threshold, the game's sprint (x1)",
+          SprintMultiple(kSprintEffort, 2.0f, 1.0f) == 1.0f);
+    Check("mapping: full effort, the cap (x2)",
+          std::fabs(SprintMultiple(1.0f, 2.0f, 1.0f) - 2.0f) < 1e-5f);
+    Check("mapping: past full effort, still the cap",
+          std::fabs(SprintMultiple(5.0f, 2.0f, 1.0f) - 2.0f) < 1e-5f);
+    Check("mapping: half way, x1.5 (in line with the arms)",
+          std::fabs(SprintMultiple(0.65f, 2.0f, 1.0f) - 1.5f) < 1e-4f);
+    Check("mapping: curve 2, half way x1.25 (the top end later)",
+          std::fabs(SprintMultiple(0.65f, 2.0f, 2.0f) - 1.25f) < 1e-4f);
+    Check("mapping: curve 0.5, half way above x1.5 (sooner)",
+          SprintMultiple(0.65f, 2.0f, 0.5f) > 1.65f);
+    Check("mapping: max 3 at full effort", std::fabs(SprintMultiple(1.0f, 3.0f, 1.0f) - 3.0f) < 1e-5f);
+    Check("mapping: max clamped to kMaxMost", SprintMultiple(1.0f, 50.0f, 1.0f) == kMaxMost);
+    Check("mapping: not a number", SprintMultiple(NAN, 2.0f, 1.0f) == 1.0f &&
+                                       std::isfinite(SprintMultiple(1.0f, NAN, NAN)));
+    // The arms' speed (m/s) -> effort -> ground speed: linear between the threshold's arm speed
+    // and full effort's, and never less with faster arms.
+    const float at = EnergyOf(kSprintEffort), full = kFullEnergy;
+    char name[160];
+    std::snprintf(name, sizeof(name), "mapping: the sprint's arm speed %.2f m/s, full %.2f m/s",
+                  at, full);
+    Check(name, std::fabs(Detector::EffortOf(at) - kSprintEffort) < 1e-5f && at < full);
+    bool mono = true, linear = true;
+    float last = 0.0f;
+    for (int i = 0; i <= 40; ++i) {
+        const float e = at + (full - at) * static_cast<float>(i) / 40.0f;
+        const float m = SprintMultiple(Detector::EffortOf(e), 2.0f, 1.0f);
+        mono = mono && m >= last;
+        linear = linear && std::fabs(m - (1.0f + static_cast<float>(i) / 40.0f)) < 1e-3f;
+        last = m;
+    }
+    Check("mapping: arm speed -> ground speed rises with the arms", mono);
+    Check("mapping: curve 1 is linear in the arms' speed", linear);
+    Check("mapping: Map uses it past the sprint",
+          std::fabs(Map(0.65f, true, false, 2.0f, 2.0f).stretch - 1.25f) < 1e-4f &&
+              Map(0.65f, false, true, 2.0f).stretch == 1.0f);
+}
+
 void TestMerge() {
     float x = 0.0f, y = 0.0f;
     Check("merge: no push, head: straight ahead",
@@ -469,6 +520,36 @@ void TestStretch() {
     }
     Check("stretch: his sprint made x1.25 (eased in)", std::fabs(scale - 1.25f) < 0.01f &&
                                                            st.gate() == StepGate::Scaled);
+    Check("stretch: the ground speed wanted", std::fabs(st.target() - 1.25f * 650.0f) < 0.5f);
+    {
+        // Not additive: the game moves him at 560 (its sprint not quite reached); x1.25 of the
+        // sprint still means 812 cm/s on the ground.
+        Stretch s;
+        float got = 1.0f;
+        for (int i = 0; i < 180; ++i) {
+            float step[2] = {560.0f * kDt, 0.0f};
+            got = s.Update(step, in);
+        }
+        Check("stretch: the arms set the ground speed, not a bonus on the game's",
+              std::fabs(560.0f * got - 1.25f * 650.0f) < 5.0f);
+    }
+    {
+        Stretch s;
+        StepIn two = in;
+        two.want = 2.0f;
+        float got = 1.0f;
+        for (int i = 0; i < 180; ++i) {
+            float step[2] = {650.0f * kDt, 0.0f};
+            got = s.Update(step, two);
+        }
+        Check("stretch: x2 the sprint (the default cap)", std::fabs(got - 2.0f) < 0.02f);
+        // The arms slow: back down, eased (no jump).
+        StepIn slow = in;
+        slow.want = 1.2f;
+        float step[2] = {650.0f * kDt, 0.0f};
+        const float next = s.Update(step, slow);
+        Check("stretch: the arms slow, eased back down", next < got && next > 1.9f);
+    }
     {
         float step[2] = {650.0f * kDt, 0.0f};
         StepIn jump = in;
@@ -530,6 +611,7 @@ int main() {
     TestFalsePositives();
     TestSwingWay();
     TestMap();
+    TestSprintMapping();
     TestMerge();
     TestClicker();
     TestStretch();

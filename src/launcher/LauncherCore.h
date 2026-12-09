@@ -272,7 +272,8 @@ inline std::wstring StereoFailureLine(const syncstereo::Failure& f) {
 }
 
 // arm_sprint.txt (game/ArmSprint.h, docs/ARM-SWING-SPRINT.md): running arms move Jin, up to
-// 1.25x the game's sprint. On by default (the owner's rule); not headset-tested yet.
+// 2x the game's sprint (past the sprint, the arms' speed sets his). On by default (the owner's
+// rule); headset-tested at 1.25x (2026-12-09), the 2x mapping not yet.
 inline const std::vector<Choice>& ArmSprintChoices() {
     static const std::vector<Choice> all = {
         {L"On: swing your arms to run, harder to sprint (the stick's way if pushed, else ahead)", nullptr},
@@ -764,7 +765,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Movement, L"auto_mount.txt", Kind::Choice, L"Get on the horse by walking or jumping to it (right after getting off it takes a few seconds)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &AutoMountChoices()},
         // The owner (2026-12-09): run by swinging the arms, faster than the sprint at full
         // effort. On by default; not headset-tested yet (docs/ARM-SWING-SPRINT.md).
-        {Tab::Movement, L"arm_sprint.txt", Kind::Choice, L"Arm-swing sprint: swing both arms like running to move Jin; the harder you swing, the faster (up to 1.25x his sprint)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ArmSprintChoices()},
+        {Tab::Movement, L"arm_sprint.txt", Kind::Choice, L"Arm-swing sprint: swing both arms like running to move Jin; past his sprint, the faster your arms the faster he runs (up to 2x his sprint)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ArmSprintChoices()},
         {Tab::Movement, L"horse_sword.txt", Kind::On, L"Draw the katana by hand in the saddle", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"dismount_draw.txt", Kind::On, L"Draw the katana by hand in the air (jumping off the horse)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"no_climb_release.txt", Kind::Off, L"The game has his arms while climbing", 0, {}, {}, {}, Rule::None, false, false},

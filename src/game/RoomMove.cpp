@@ -195,6 +195,7 @@ void MushinSpeedStep(float step[2], float dt, bool walkGround, bool pair, bool d
 // The arm-swing sprint (ArmSprint.h Stretch): the arms' stretch from the pad's thread, and its
 // step past the game's sprint here. Logs once a second while asked, and once as it ends.
 std::atomic<float> g_armStretch{1.0f};
+std::atomic<float> g_armEnergy{0.0f};  // the arms' speed (m/s), > 0 while the arms sprint
 std::atomic<ULONGLONG> g_armTick{0};
 constexpr ULONGLONG kArmFreshMs = 150;
 armsprint::Stretch g_armSpeed;  // under g_lock
@@ -204,11 +205,13 @@ void ArmSprintStep(float step[2], float dt, bool walkGround, bool pair, bool das
     static ULONGLONG lastLog = 0;
     static uint32_t gates[armsprint::kStepGateCount] = {};
     static float most = 1.0f, before = 0.0f, after = 0.0f, time = 0.0f;
+    static float arms = 0.0f, armsTime = 0.0f, target = 0.0f, targetTime = 0.0f;
     static bool was = false;
     armsprint::StepIn in;
     const ULONGLONG at = g_armTick.load(std::memory_order_relaxed);
-    in.want = at != 0 && tick - at <= kArmFreshMs ? g_armStretch.load(std::memory_order_relaxed)
-                                                  : 1.0f;
+    const bool fresh = at != 0 && tick - at <= kArmFreshMs;
+    in.want = fresh ? g_armStretch.load(std::memory_order_relaxed) : 1.0f;
+    const float energy = fresh ? g_armEnergy.load(std::memory_order_relaxed) : 0.0f;
     in.onFoot = g_onFoot.load(std::memory_order_relaxed);
     in.pair = pair;
     in.dash = dash;
@@ -219,7 +222,9 @@ void ArmSprintStep(float step[2], float dt, bool walkGround, bool pair, bool das
     in.dt = dt;
     const float length = std::sqrt(step[0] * step[0] + step[1] * step[1]);
     const float scale = g_armSpeed.Update(step, in);
-    const bool on = in.want > 1.0f;
+    // On while the arms sprint (from the game's sprint threshold up), so the log shows the
+    // mapping at x1 too.
+    const bool on = in.want > 1.0f || energy > 0.0f;
     if (on) {
         ++gates[static_cast<int>(g_armSpeed.gate())];
         most = std::fmax(most, scale);
@@ -227,10 +232,22 @@ void ArmSprintStep(float step[2], float dt, bool walkGround, bool pair, bool das
             before += length;
             after += length * scale;
             time += dt;
+            arms += energy * dt;
+            armsTime += dt;
+            if (g_armSpeed.target() > 0.0f) {
+                target += g_armSpeed.target() * dt;
+                targetTime += dt;
+            }
         }
         if (!was) lastLog = tick;
     }
     const auto log = [&](const char* when) {
+        // The mapping, the second's means: the arms' speed -> the ground speed wanted -> got.
+        Log("armsprint: arms %.2f m/s -> x%.2f the sprint = %.0f cm/s wanted (sprint %.0f); "
+            "ground %.0f cm/s (the game's %.0f)%s",
+            armsTime > 0.0f ? arms / armsTime : 0.0f, in.want,
+            targetTime > 0.0f ? target / targetTime : in.want * in.sprint, in.sprint,
+            time > 0.0f ? after / time : 0.0f, time > 0.0f ? before / time : 0.0f, when);
         Log("armsprint: step x%.2f asked%s: %u updates scaled (up to x%.2f), left as the game's: "
             "%u not sprinting yet, %u not his walk/run (jump, fall, dodge, roll, ...), %u a game "
             "move's step, %u a pair, %u the dash, %u Mushin, %u not on foot, %u no gait speeds; "
@@ -248,6 +265,7 @@ void ArmSprintStep(float step[2], float dt, bool walkGround, bool pair, bool das
         for (uint32_t& g : gates) g = 0;
         most = 1.0f;
         before = after = time = 0.0f;
+        arms = armsTime = target = targetTime = 0.0f;
         lastLog = tick;
     };
     if (on && tick - lastLog >= 1000) {
@@ -820,8 +838,10 @@ void Remove() {
 
 bool Ready() { return g_ready.load(std::memory_order_relaxed); }
 
-void SetArmSprint(float stretch) {
+void SetArmSprint(float stretch, float armSpeed) {
     g_armStretch.store(std::isfinite(stretch) ? stretch : 1.0f, std::memory_order_relaxed);
+    g_armEnergy.store(std::isfinite(armSpeed) && armSpeed > 0.0f ? armSpeed : 0.0f,
+                      std::memory_order_relaxed);
     g_armTick.store(GetTickCount64(), std::memory_order_relaxed);
 }
 
