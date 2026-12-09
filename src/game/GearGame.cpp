@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "game/ArmourKeys.h"
 #include "debug/DebugTools.h"
 #include "game/AnimalKind.h"
 #include "game/EnemyWeaponProbeGame.h"
@@ -50,6 +51,7 @@ constexpr uint64_t kGroundMs = 15 * 60 * 1000;  // a pickup lies this long
 uintptr_t g_base = 0;
 std::atomic<bool> g_on{false};
 std::atomic<bool> g_probe{false};
+std::atomic<bool> g_armourProbe{false};  // gear.txt armour_probe (docs/ARMOUR.md)
 std::atomic<int> g_gameMost[2] = {-1, -1};  // kunai, smoke
 std::atomic<int> g_capacity[2] = {-1, -1};
 CountAccess g_counts;
@@ -424,6 +426,218 @@ void Probe(uintptr_t jin, uint64_t now) {
     }
 }
 
+// --- The armour probe (gear.txt armour_probe; docs/ARMOUR.md): read only ------------------
+// [static, build v1053.9.1110.1020; HEAD-MASK-HELMET-RESEARCH.md 2.2, ARMOUR.md 2]
+// The gear manager is the object at +0x34D9050: 336 entries (one per gear kind, GEARK) of
+// 0x20 bytes {def*, GearInstance** list, int count}. An instance: +0x28 its def (def+0x30 the
+// resources holder, def+0x60 the kind, def+0x78 the look asset's hash), +0x108 the actor,
+// +0x110 the slot (-1 not shown), +0x130 the tier, +0x138 the cosmetic (dye) id (-1 the
+// default; +0x8DE560 sets it), +0x146 the hidden byte. The look asset, found by the hash in
+// the def's resource table (16-byte rows {hash, object} sorted signed; +0x9D4D70), has its
+// tiers at +0x50 (count +0x58) and its cosmetics at +0x60 (0x50 bytes each, the id first;
+// count +0x68): +0x8D9210 checks a cosmetic against that list. The inventory keeps the
+// equipped cosmetic per kind at inventory +0xE70 + 0x710 + 8 * kind (the other bank: +0x3160;
+// +0x52CD90). The kinds' names are the exe's own (+0x17C07F0).
+constexpr uintptr_t kGearMgr = 0x34D9050;
+constexpr int kGearKinds = 336;
+constexpr uintptr_t kGearKindNames = 0x17C07F0;
+constexpr uintptr_t kCosmeticBank0 = 0xE70 + 0x710;
+constexpr uintptr_t kCosmeticBank1 = 0x3160 + 0x710;
+constexpr uint64_t kArmourProbeMs = 10000;
+
+struct NameBuf {
+    char text[40];
+};
+
+std::string KindName(int kind) {
+    uintptr_t p = 0;
+    NameBuf b{};
+    if (!ReadValue(g_base + kGearKindNames + 8 * static_cast<uintptr_t>(kind), &p) || !ReadValue(p, &b)) return "?";
+    b.text[sizeof(b.text) - 1] = 0;
+    for (char& c : b.text) {
+        if (c && (c < 32 || c > 126)) return "?";
+    }
+    return b.text;
+}
+
+// A sorted {hash, object} table (+0x9D4D70): the object, or 0.
+uintptr_t TableFind(uintptr_t table, uint64_t hash) {
+    uintptr_t rows = 0;
+    int32_t count = 0;
+    if (!table || !ReadValue(table + 0x30, &rows) || !ReadValue(table + 0x38, &count) || !rows || count <= 0 ||
+        count > 1000000) {
+        return 0;
+    }
+    int lo = 0, hi = count;
+    const int64_t key = static_cast<int64_t>(hash);
+    while (lo < hi) {
+        const int mid = lo + (hi - lo) / 2;
+        int64_t at = 0;
+        if (!ReadValue(rows + 16 * static_cast<uintptr_t>(mid), &at)) return 0;
+        if (key < at) {
+            hi = mid;
+        } else if (key > at) {
+            lo = mid + 1;
+        } else {
+            uintptr_t object = 0;
+            ReadValue(rows + 16 * static_cast<uintptr_t>(mid) + 8, &object);
+            return object;
+        }
+    }
+    return 0;
+}
+
+int CatalogueLine(uint64_t hash) {
+    const auto* end = std::end(armour::kKeys);
+    const auto* it = std::lower_bound(std::begin(armour::kKeys), end, hash,
+                                      [](const armour::KeyRow& r, uint64_t h) { return r.hash < h; });
+    return it != end && it->hash == hash ? it->line : 0;
+}
+
+struct LookInfo {
+    uint64_t lookHash = 0;
+    uintptr_t asset = 0;
+    int tiers = -1;
+    int cosmetics = -1;
+    uintptr_t list = 0;
+};
+
+LookInfo Look(uintptr_t def) {
+    LookInfo l;
+    uintptr_t holder = 0, table = 0;
+    if (!def || !ReadValue(def + 0x78, &l.lookHash) || l.lookHash == ~0ull) return l;
+    if (ReadValue(def + 0x30, &holder) && holder) ReadValue(holder, &table);
+    l.asset = TableFind(table, l.lookHash);
+    if (l.asset) {
+        int32_t t = -1, c = -1;
+        ReadValue(l.asset + 0x58, &t);
+        ReadValue(l.asset + 0x60, &l.list);
+        ReadValue(l.asset + 0x68, &c);
+        l.tiers = t;
+        l.cosmetics = c;
+    }
+    return l;
+}
+
+std::string CosmeticIds(const LookInfo& l, int most) {
+    std::string out;
+    const int n = std::min(l.cosmetics, most);
+    for (int i = 0; l.list && i < n; ++i) {
+        uint64_t id = 0;
+        if (!ReadValue(l.list + 0x50 * static_cast<uintptr_t>(i), &id)) break;
+        char one[40];
+        const int line = CatalogueLine(id);
+        if (line) {
+            std::snprintf(one, sizeof(one), "%s%016llX (csv %d)", i ? " " : "", static_cast<unsigned long long>(id), line);
+        } else {
+            std::snprintf(one, sizeof(one), "%s%016llX", i ? " " : "", static_cast<unsigned long long>(id));
+        }
+        out += one;
+    }
+    if (l.cosmetics > most) out += " ...";
+    return out;
+}
+
+void ArmourProbe(uintptr_t jin, uint64_t now) {
+    static uint64_t last = 0;
+    static uintptr_t lastJin = 0;
+    static std::string lastWorn;
+    if (!g_base || !jin || now - last < kArmourProbeMs) return;
+    last = now;
+    const uintptr_t mgr = g_base + kGearMgr;
+    const uintptr_t inv = g_base + kInventory;
+
+    // Once a hero: the whole catalogue as the game has it now (which kinds have a def, a look
+    // asset found, its tiers and cosmetics), and which of our hashed rows his prefab carries.
+    if (jin != lastJin) {
+        lastJin = jin;
+        lastWorn.clear();
+        int defs = 0, looks = 0;
+        for (int k = 0; k < kGearKinds; ++k) {
+            const uintptr_t e = mgr + 0x20 * static_cast<uintptr_t>(k);
+            uintptr_t def = 0, list = 0;
+            int32_t count = 0;
+            ReadValue(e, &def);
+            ReadValue(e + 8, &list);
+            ReadValue(e + 0x10, &count);
+            if (!def) continue;
+            ++defs;
+            const LookInfo l = Look(def);
+            if (l.asset) ++looks;
+            uint64_t saved0 = 0, saved1 = 0;
+            ReadValue(inv + kCosmeticBank0 + 8 * static_cast<uintptr_t>(k), &saved0);
+            ReadValue(inv + kCosmeticBank1 + 8 * static_cast<uintptr_t>(k), &saved1);
+            Log("armour probe: kind %d %s: def %llX, %d instances, look %016llX -> %s; tiers %d, cosmetics %d: %s; "
+                "saved cosmetic %016llX (bank 2: %016llX)",
+                k, KindName(k).c_str(), static_cast<unsigned long long>(def), count,
+                static_cast<unsigned long long>(l.lookHash), l.asset ? "found" : "NOT found", l.tiers, l.cosmetics,
+                CosmeticIds(l, 32).c_str(), static_cast<unsigned long long>(saved0),
+                static_cast<unsigned long long>(saved1));
+        }
+        uintptr_t data = 0, holder = 0, table = 0;
+        int32_t rows = 0;
+        ReadValue(jin + 0x28, &data);
+        if (data && ReadValue(data + 0x30, &holder) && holder) ReadValue(holder, &table);
+        if (table) ReadValue(table + 0x38, &rows);
+        int found = 0;
+        std::string lines;
+        for (const auto& r : armour::kKeys) {
+            if (!TableFind(table, r.hash)) continue;
+            ++found;
+            if (lines.size() < 1800) lines += (lines.empty() ? "" : " ") + std::to_string(r.line);
+        }
+        Log("armour probe: %d of %d gear kinds have a def, %d a look asset; Jin's prefab %llX: %d rows in its "
+            "table, %d of our %zu hashed catalogue rows in it (csv lines: %s)",
+            defs, kGearKinds, looks, static_cast<unsigned long long>(data), rows, found, std::size(armour::kKeys),
+            lines.empty() ? "none" : lines.c_str());
+    }
+
+    // Every 10 s, logged when it changes: what Jin wears.
+    std::string worn;
+    for (int k = 0; k < kGearKinds; ++k) {
+        const uintptr_t e = mgr + 0x20 * static_cast<uintptr_t>(k);
+        uintptr_t list = 0;
+        int32_t count = 0;
+        if (!ReadValue(e + 8, &list) || !ReadValue(e + 0x10, &count) || !list || count <= 0) continue;
+        for (int i = 0; i < std::min(count, 64); ++i) {
+            uintptr_t g = 0, actor = 0, def = 0;
+            if (!ReadValue(list + 8 * static_cast<uintptr_t>(i), &g) || !g) continue;
+            if (!ReadValue(g + 0x108, &actor) || actor != jin) continue;
+            int32_t slot = -2, tier = -1;
+            uint64_t cosmetic = 0;
+            uint8_t hidden = 0;
+            ReadValue(g + 0x28, &def);
+            ReadValue(g + 0x110, &slot);
+            ReadValue(g + 0x130, &tier);
+            ReadValue(g + 0x138, &cosmetic);
+            ReadValue(g + 0x146, &hidden);
+            const LookInfo l = Look(def);
+            int index = -1;
+            for (int c = 0; l.list && c < std::min(l.cosmetics, 256); ++c) {
+                uint64_t id = 0;
+                if (ReadValue(l.list + 0x50 * static_cast<uintptr_t>(c), &id) && id == cosmetic) {
+                    index = c;
+                    break;
+                }
+            }
+            char one[260];
+            std::snprintf(one, sizeof(one),
+                          "\n  kind %d %s: slot %d, tier %d of %d, cosmetic %016llX (%s%d of %d), hidden %u, look %016llX",
+                          k, KindName(k).c_str(), slot, tier, l.tiers, static_cast<unsigned long long>(cosmetic),
+                          cosmetic == ~0ull ? "the default; " : "", index, l.cosmetics, hidden,
+                          static_cast<unsigned long long>(l.lookHash));
+            worn += one;
+        }
+    }
+    if (worn != lastWorn) {
+        lastWorn = worn;
+        uint8_t mode = 0xFF;
+        ReadValue(g_base + kModeByte, &mode);
+        Log("armour probe: Jin %llX wears (the mode byte %u):%s", static_cast<unsigned long long>(jin), mode,
+            worn.empty() ? " nothing found" : worn.c_str());
+    }
+}
+
 // --- The hands ---------------------------------------------------------------------------
 struct CountSet {
     int kind = -1;
@@ -604,6 +818,8 @@ void ReadSwitch(const std::wstring& dir) {
             c.on ? (c.probe ? " with the probe (the game's augments, read only, every 10 s)" : "") : "");
         g_on.store(c.on, std::memory_order_relaxed);
         g_probe.store(c.on && c.probe, std::memory_order_relaxed);
+        g_armourProbe.store(c.armourProbe, std::memory_order_relaxed);
+        if (c.armourProbe) Log("gear: armour_probe on: Jin's worn gear and the game's armour catalogue, read only");
         lastText = text;
         lastPresent = present;
     }
@@ -664,6 +880,7 @@ void ReadSwitch(const std::wstring& dir) {
 int Update(const Frame& f, gadgetmesh::Placed* out, int most) {
     const uint64_t now = GetTickCount64();
     static bool was[2] = {};
+    if (g_armourProbe.load(std::memory_order_relaxed)) ArmourProbe(f.jin, now);
     if (!g_on.load(std::memory_order_relaxed)) {
         was[0] = was[1] = false;
         return 0;

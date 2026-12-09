@@ -50,6 +50,8 @@ void TestSwitch() {
     Check("switch: off", !Parse("off\n", true).on);
     Check("switch: probe keeps it on", Parse("probe\n", true).on && Parse("probe\n", true).probe);
     Check("switch: words in any case", Parse("On Probe", true).probe && Parse("OFF", true).on == false);
+    Check("switch: armour_probe", Parse("armour_probe\n", true).armourProbe && !Parse("probe", true).armourProbe);
+    Check("switch: armor_probe, with off", Parse("off armor_probe", true).armourProbe && !Parse("off armor_probe", true).on);
 }
 
 void TestRolls() {
