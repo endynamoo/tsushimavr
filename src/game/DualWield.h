@@ -269,7 +269,10 @@ inline float LeftAloneSlide(float slide) { return hilt::Middle(slide) - kLeftMid
 // The katana held FORWARD `slide` along its hilt by a hand whose joint is `hand` (side 1 the
 // right, 0 the left), in the same space as `hand`. The right is the game's own grip; the left
 // is the game's two-hand grip of the left hand, alone where the right would hold.
-inline bool GripFrame(int side, const float hand[16], float slide, float out[16]) {
+// HandGripFrame is that grip as the hand closes it, before dual_wield.txt's left_roll (a turn of
+// a BLADE round its own axis, for its edge): what a round thing held like the hilt uses (the
+// tanto's sheath, Weapon.h ScabbardInHand).
+inline bool HandGripFrame(int side, const float hand[16], float slide, float out[16]) {
     if (side != 0) {
         return hilt::SwordFromHand(hand, slide, out);
     }
@@ -280,11 +283,17 @@ inline bool GripFrame(int side, const float hand[16], float slide, float out[16]
     const float s = std::fmax(hilt::kLowest, std::fmin(0.0f, slide));
     nativearms::HandTarget grip{};
     float joint[16];
-    if (!(hilt::LeftGrip(kIdentity, LeftAloneSlide(s), 0.0f, &grip) &&
-          HandJoint(0, grip, joint) && nativesword::Carry(kIdentity, joint, hand, out))) {
+    return hilt::LeftGrip(kIdentity, LeftAloneSlide(s), 0.0f, &grip) &&
+           HandJoint(0, grip, joint) && nativesword::Carry(kIdentity, joint, hand, out);
+}
+
+inline bool GripFrame(int side, const float hand[16], float slide, float out[16]) {
+    if (!HandGripFrame(side, hand, slide, out)) {
         return false;
     }
-    RollAboutZ(out, g_leftRoll.load(std::memory_order_relaxed));
+    if (side == 0) {
+        RollAboutZ(out, g_leftRoll.load(std::memory_order_relaxed));
+    }
     return true;
 }
 

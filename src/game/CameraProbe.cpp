@@ -7499,9 +7499,10 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         // Back on the belt from the ground: a load, fast travel or Jin alive again (as the
         // katana's), and riding (the tanto may have to go back into it).
         hold.back = gaveNow || HeroRiding() != 0;
-        // The weapon system's grip on it (ScabbardDef.h TantoSheathDef): its own, the fist up
-        // under the tanto's guard, the thumb up toward it (bout 230), the same in either hand.
-        // no_weapon_grip.txt: held where it was taken, as before.
+        // The weapon system's grip on it (ScabbardDef.h TantoSheathDef, Weapon.h ScabbardInHand):
+        // where that hand holds the katana's hilt, end for end, the fist up under the tanto's
+        // guard, the thumb toward it (bout 240: the squared, mirrored grip lay 48 and 52 degrees
+        // off the line each fist closes on). no_weapon_grip.txt: held where it was taken.
         const weapon::ScabbardDef sheathDef = weapon::TantoSheathDef(length);
         hold.gripKnown = g_weaponGrip.load(std::memory_order_relaxed) &&
                          weapon::ScabbardInHand(sheathDef, sheathSide, 0.0f, hold.gripPose);
@@ -7512,17 +7513,21 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             // Where the hand's fingers are on it now (the grip's middle of the fingers, carried
             // by the hand), and where the grip has them.
             float grip[16], fingers[3], inWorld[3], at[3] = {NAN, NAN, NAN};
-            weapon::GripHand(sheathDef, 0.0f, grip);
             const float middle[3] = {0.0f, 0.0f, sheathDef.gripAt};
-            if (nativedraw::ToLocal(middle, grip, fingers)) {
+            if (weapon::HandInScabbard(sheathDef, held.side, 0.0f, grip) &&
+                nativedraw::ToLocal(middle, grip, fingers)) {
                 nativedraw::ToModel(fingers, handPose, inWorld);
                 nativedraw::ToLocal(inWorld, held.pose, at);
             }
             Log("grip: scabbard %s by the %s hand at %.1f cm from the mouth (%s%s; the hand took it "
                 "at %.1f)", sheathDef.name, hand, hold.gripKnown ? sheathDef.gripAt : at[2],
-                hold.gripKnown ? "its own grip, the fist up under the guard: it glides there"
+                hold.gripKnown ? "as that hand holds the katana's hilt, end for end, the fist up "
+                                 "under the guard: it glides there"
                                : "where it was taken: no_weapon_grip.txt",
-                hold.gripKnown && held.side == 1 ? ", the left hand's grip mirrored" : "", at[2]);
+                hold.gripKnown && sheathDef.gripKind == weapon::GripKind::LikeHilt
+                    ? ", its own grip in each hand, not mirrored"
+                    : "",
+                at[2]);
         }
         if (!held.dropped) {  // its turn in the hand, up to the image it lets go
             float world[16];
@@ -9277,7 +9282,8 @@ void GrabShadow(const nativearms::HandTarget targets[2], const bool tracked[2],
             }
         }
         items[grabsys::kTanto] =
-            grabsys::Tanto(tantoFrame, state, tanto.handle, tanto.crouched, reaches);
+            grabsys::Tanto(tantoFrame, state, tanto.handle, tanto.crouched, reaches,
+                           state == grabsys::State::InSlot && tanto.sheathSide >= 0);
         items[grabsys::kTanto].heldBy = state == grabsys::State::Held ? tanto.tantoSide : -1;
         const grabsys::State sheath = tanto.sheathSide >= 0 ? grabsys::State::Held
                                       : tanto.sheathOnBody ? grabsys::State::InSlot
