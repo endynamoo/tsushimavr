@@ -13,7 +13,7 @@
 //   melee_tags, miss_mark, occupation_dump, recording, sound_probe, sync_marks, systemic_dump,
 //   rein_rope_probe, pose_latency, controller_overlay and window_sparks (recordings), and the
 //   switches whose text is a probe and nothing else: hand_interact (probe), parry_kick (probe),
-//   title_scene (probe), legends_world (probe), chi_homura (test);
+//   title_scene (probe), chi_homura (test);
 // - the player's own: reach (the body's calibration), turn_mode (comfort), launcher_dev;
 // - commands and records: pad_cmd, enemy_scan_*, scan_*, tsushimavr_progress, tsushimavr_state;
 // - jin_buffs (empty: no buff asked) and training_mode (not read by the mod).
@@ -112,6 +112,9 @@ inline const std::vector<Default>& All() {
         {L"upscale.txt", "sharpen 0.6\n"},
         {L"foliage.txt", "flowers 6\nfar 1.5\nbattle 4\nstill 20\n"},
         {L"sunshine.txt", "hour 12\nweather clear\nprobe\n"},
+        // The Legends red where live Oni are (LegendsWorld.h; 2026-12-09, the owner: "I like the
+        // red effect ... place it when we run into Oni enemies", "lighten the red by 30%").
+        {L"legends_world.txt", "red\nstrength 0.7\n"},
         {L"sound_block.txt", ""},
         {L"main_menu.txt", "\n"},
         {L"auto_continue.txt", ""},

@@ -16,6 +16,10 @@ void SetSettings(bool exists, const std::string& text);
 // Jin is in play (not a menu), and, with `red`, the nearest occupied camp read once a second.
 void NoteImage(bool gameplay, bool menu);
 
+// The game's thread, each camera update (enemies::HordeTick): the player's eye (world, cm) and
+// where the head looks (radians, 0 is +X), for the red's "an Oni ahead".
+void NoteView(const float eye[3], float yaw);
+
 // The game's thread, each blend of the environment (CameraProbe.cpp OnSteadyBlend), with the
 // blended set (owner+0x110) after Mushin's storm's writes. The probe reads first (the game's own
 // values); then the red is written at its weight (none in a cutscene, a menu, or while Mushin's

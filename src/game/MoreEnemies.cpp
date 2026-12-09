@@ -15,6 +15,7 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"
 #include "game/AnimalKind.h"
+#include "game/LegendsWorldGame.h"
 #include "game/OniGroupsGame.h"
 #include "game/RealHit.h"
 #include "game/SpawnSystem.h"
@@ -1455,6 +1456,8 @@ void HordeTick(const float eye[3], float yaw, bool playing) {
     GroupTick(eye, yaw, playing);
     // oni.txt: the Oni groups, beside the game's Mongols (OniGroups.h).
     onigroups::Tick(eye, yaw, playing);
+    // legends_world.txt's red: where the head looks, for "an Oni ahead" (LegendsWorld.h).
+    legendsworld::NoteView(eye, yaw);
     if (!g_hordeOn.load(std::memory_order_relaxed) || !playing) {
         g_harmBig.store(false, std::memory_order_relaxed);  // no harder hits in a cutscene
         return;
