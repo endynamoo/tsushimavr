@@ -505,7 +505,8 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"systemic_dump.txt",
         L"jin_buffs.txt",
         // The story stamp (docs/STORY-STAMP.md): `probe` logs every task's state change once a
-        // second, read only (story_probe_N.log, story_tasks_N.csv). Off with no file.
+        // second, read only (story_probe_N.log, story_tasks_N.csv); `voices` logs each voice line
+        // the game loads, once (docs/OWN-STORY.md). Off with no file.
         L"story.txt",
         // Battlefield dead (docs/BATTLEFIELD-DEAD.md): the game's pool of roadside dead opened up
         // (dead_spacing, dead_cap; nodead keeps the game's; VR only; the mod ships it on), and

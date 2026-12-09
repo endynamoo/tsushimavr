@@ -18,6 +18,7 @@
 #include "game/IntroHorde.h"  // kLocalHero
 #include "game/StoryProbe.h"
 #include "game/SystemicDump.h"
+#include "safetyhook.hpp"
 
 namespace tsv::storyprobe {
 namespace {
@@ -118,6 +119,118 @@ struct Snapshot {
 
 std::mutex g_mutex;
 std::vector<std::string> g_lines;      // change lines and notes (g_mutex)
+
+// --- Voice lines (`voices`, docs/OWN-STORY.md 3) -----------------------------------------------
+//
+// The game's voice-file loader +0x5B60D0(out, name, request): it appends ".wem" to `name` (a
+// plain C string: the line's file name, "<line>~<speaker>+<take>") and asks the streamer for it.
+// Its callers are the line players (+0xB63450 resolves the line through +0xAC8290 first, whose
+// failure logs "line %s~%s not found"; +0x724C40; +0xABD72A). A mid hook at its first
+// instruction reads rdx (the name) and [rsp] (who called) and hands them to the control thread;
+// nothing is changed. Its first 13 bytes are checked before the hook goes in.
+constexpr uintptr_t kVoiceLoad = 0x5B60D0;
+constexpr uint8_t kVoiceLoadBytes[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48,
+                                       0x83, 0xEC, 0x30, 0x49, 0x8B, 0xD8};
+constexpr size_t kMostVoiceName = 120;
+constexpr size_t kMostVoicesWaiting = 512;
+
+struct VoiceSeen {
+    std::string name;
+    uint32_t caller = 0;  // the return address, module-relative
+    uint64_t tick = 0;
+};
+
+std::atomic<bool> g_voicesOn{false};
+SafetyHookMid g_voiceHook;
+std::atomic<int> g_voiceHookState{-1};  // -1 not tried, 0 refused (bytes), 1 in
+std::mutex g_voiceMutex;
+std::vector<VoiceSeen> g_voicesWaiting;  // g_voiceMutex
+std::atomic<uint32_t> g_voicesLost{0};
+VoiceTally g_voiceTally;                 // the control thread's
+
+// The name, read under SEH: printable characters up to the 0, at most kMostVoiceName.
+bool ReadVoiceName(uintptr_t at, char* out) {
+    if (at < 0x10000) return false;
+    __try {
+        const char* p = reinterpret_cast<const char*>(at);
+        size_t n = 0;
+        for (; n < kMostVoiceName && p[n]; ++n) {
+            if (p[n] < 0x20 || p[n] > 0x7E) return false;
+            out[n] = p[n];
+        }
+        out[n] = 0;
+        return n > 0 && n < kMostVoiceName;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void OnVoiceLoad(SafetyHookContext& ctx) {
+    if (!g_voicesOn.load(std::memory_order_relaxed)) return;
+    char name[kMostVoiceName + 1];
+    if (!ReadVoiceName(ctx.rdx, name)) return;
+    const uintptr_t ret = Get<uintptr_t>(ctx.rsp);
+    VoiceSeen v;
+    v.name = name;
+    v.caller = (ret >= g_base && ret < g_imageEnd) ? static_cast<uint32_t>(ret - g_base) : 0;
+    v.tick = GetTickCount64();
+    std::lock_guard lock(g_voiceMutex);
+    if (g_voicesWaiting.size() >= kMostVoicesWaiting) {
+        g_voicesLost.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    g_voicesWaiting.push_back(std::move(v));
+}
+
+// Puts the hook in once (control thread). False when the bytes are not the expected ones.
+bool InstallVoiceHook() {
+    const int state = g_voiceHookState.load(std::memory_order_relaxed);
+    if (state >= 0) return state == 1;
+    if (!g_base) {
+        g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(g_base);
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(g_base + dos->e_lfanew);
+        g_imageEnd = g_base + nt->OptionalHeader.SizeOfImage;
+    }
+    uint8_t have[sizeof(kVoiceLoadBytes)] = {};
+    if (!Copy(g_base + kVoiceLoad, have, sizeof(have)) ||
+        std::memcmp(have, kVoiceLoadBytes, sizeof(have)) != 0) {
+        Log("%s: voices: the game's voice-file loader +0x%zX is not the expected code (another "
+            "game build?): no voice lines are read", kTag, static_cast<size_t>(kVoiceLoad));
+        g_voiceHookState.store(0, std::memory_order_relaxed);
+        return false;
+    }
+    g_voiceHook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + kVoiceLoad), &OnVoiceLoad);
+    const bool ok = static_cast<bool>(g_voiceHook);
+    Log("%s: voices: %s at the game's voice-file loader +0x%zX", kTag,
+        ok ? "watching every voice line loaded" : "the hook could NOT be put in",
+        static_cast<size_t>(kVoiceLoad));
+    g_voiceHookState.store(ok ? 1 : 0, std::memory_order_relaxed);
+    return ok;
+}
+
+// The control thread: the lines waiting, each name's first time as a log line.
+void TakeVoices(uint64_t startTick, std::vector<std::string>* lines) {
+    std::vector<VoiceSeen> seen;
+    {
+        std::lock_guard lock(g_voiceMutex);
+        seen.swap(g_voicesWaiting);
+    }
+    for (const VoiceSeen& v : seen) {
+        if (g_voiceTally.Note(v.name) != 1) continue;
+        const double s = startTick && v.tick >= startTick
+                             ? static_cast<double>(v.tick - startTick) / 1000.0
+                             : 0.0;
+        lines->push_back(VoiceLogLine(s, v.name, v.caller));
+    }
+    const uint32_t lost = g_voicesLost.exchange(0, std::memory_order_relaxed);
+    if (lost) {
+        char b[128];
+        std::snprintf(b, sizeof(b), "voices: %u lines came faster than they were read (not logged)\n",
+                      lost);
+        lines->push_back(b);
+    }
+}
 std::vector<Snapshot> g_snapshots;     // g_mutex
 std::atomic<bool> g_snapAsked{false};  // Ctrl+F8
 
@@ -290,8 +403,15 @@ void ReadSwitch(const std::wstring& dir) {
     if (text != lastText || present != lastPresent) {
         int bad = 0;
         Settings s = Parse(text, present, &bad);
-        if (safeMode) s.probe = false;
+        if (safeMode) s.probe = s.voices = false;
         if (s.probe) FindCode();
+        const bool voices = s.voices && InstallVoiceHook();
+        g_voicesOn.store(voices, std::memory_order_relaxed);
+        if (present || lastPresent) {
+            Log("%s: story.txt voices %s", kTag,
+                voices ? "on: each voice line the game loads, once, in story_probe_N.log"
+                       : (s.voices ? "asked, but its code was NOT found" : "off"));
+        }
         const bool ok = g_ready.load(std::memory_order_relaxed) == 1;
         if (present || lastPresent) {
             Log("%s: story.txt %s, %d words not understood%s%s", kTag,
@@ -312,6 +432,12 @@ void ReadSwitch(const std::wstring& dir) {
         std::lock_guard lock(g_mutex);
         lines.swap(g_lines);
         snaps.swap(g_snapshots);
+    }
+    static uint64_t voiceStart = 0;
+    if (g_voiceHookState.load(std::memory_order_relaxed) == 1) {
+        // The task lines' clock when the probe runs too (so both read alike), else our own.
+        if (!voiceStart) voiceStart = GetTickCount64();
+        TakeVoices(g_startTick ? g_startTick : voiceStart, &lines);
     }
     if (lines.empty() && snaps.empty()) return;
     if (!g_session) {

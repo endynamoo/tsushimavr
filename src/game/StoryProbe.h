@@ -13,11 +13,18 @@
 // story put him somewhere (the wake-up on the shore). Ctrl+F8 writes a whole snapshot. Nothing is
 // ever written to the game.
 //
-// The words (one or more a line, # starts a comment): probe, off. Other words are counted as not
-// understood (the stamp's own words come later).
+// The words (one or more a line, # starts a comment): probe, voices, off. Other words are counted
+// as not understood (the stamp's own words come later).
+//
+// `voices` (docs/OWN-STORY.md 3, read only): every spoken line the game loads (its voice file's
+// name, "<line>~<speaker>+<take>", as lang_<language>_audio names the files) is written once to
+// story_probe_N.log with how often it came and who asked for it, so a play with Yuna near shows
+// which of her lines the game itself plays, when, and through which of its callers: the first
+// step of a story director that plays chosen lines of hers at the mod's own beats.
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -27,6 +34,7 @@ namespace tsv::storyprobe {
 
 struct Settings {
     bool probe = false;
+    bool voices = false;
 };
 
 namespace detail {
@@ -39,8 +47,8 @@ inline std::string Lower(std::string s) {
 }
 }  // namespace detail
 
-// No file: off. `probe` turns the probe on; `off` turns it off again (the last word wins).
-// `bad` counts the words not understood.
+// No file: off. `probe` turns the task probe on, `voices` the voice-line log; `off` turns both
+// off again (the last word wins). `bad` counts the words not understood.
 inline Settings Parse(const std::string& text, bool present, int* bad) {
     Settings s;
     int notUnderstood = 0;
@@ -59,7 +67,8 @@ inline Settings Parse(const std::string& text, bool present, int* bad) {
         while (end < text.size() && !detail::Space(text[end]) && text[end] != '#') ++end;
         const std::string w = detail::Lower(text.substr(at, end - at));
         if (w == "probe") s.probe = true;
-        else if (w == "off") s.probe = false;
+        else if (w == "voices") s.voices = true;
+        else if (w == "off") s.probe = s.voices = false;
         else ++notUnderstood;
         at = end;
     }
@@ -156,6 +165,126 @@ inline std::string SnapshotRow(uint32_t word, const TaskState& t, uint64_t missi
                   mission ? systemicdump::Hex64(mission).c_str() : "-", t.graph,
                   t.graph == -9 ? "-" : systemicdump::TaskStateName(t.graph), t.row,
                   t.row == -9 ? "-" : systemicdump::RowStateName(t.row));
+    return b;
+}
+
+// --- Voice lines (`voices`) -------------------------------------------------------------------
+//
+// A voice file's name, as the game asks for it (its +0x5B60D0 builds "<name>.wem" from it) and as
+// the language archives list them: "b_combat_taunt~yuna+03", "m_gp_escape_mongolskilled-01~yuna",
+// maybe with a folder in front or ".wem" behind. The line is the part before '~', the speaker the
+// part after it up to '+', the take the number after '+' (-1 when there is none).
+struct VoiceLine {
+    std::string line;
+    std::string speaker;
+    int take = -1;
+};
+
+// What kind of line it is, by the line's prefix: the game's systemic barks (b_: combat, buddy,
+// exertion), its calls and interruptions (c_), the main story (m_gp_, m_dp_), the trainings
+// (m_tr_), any other mission (m_), else unknown.
+enum class LineKind : uint8_t { Bark, Call, Story, Training, Mission, Other };
+
+inline const char* LineKindName(LineKind k) {
+    switch (k) {
+        case LineKind::Bark: return "bark";
+        case LineKind::Call: return "call";
+        case LineKind::Story: return "story";
+        case LineKind::Training: return "training";
+        case LineKind::Mission: return "mission";
+        default: return "other";
+    }
+}
+
+inline bool Printable(const std::string& s) {
+    if (s.empty()) return false;
+    for (char c : s) {
+        if (c < 0x20 || c > 0x7E) return false;
+    }
+    return true;
+}
+
+inline bool ParseVoiceLine(std::string name, VoiceLine* out) {
+    if (!Printable(name)) return false;
+    const size_t slash = name.find_last_of("/\\");
+    if (slash != std::string::npos) name = name.substr(slash + 1);
+    if (name.size() > 4 && detail::Lower(name.substr(name.size() - 4)) == ".wem") {
+        name.resize(name.size() - 4);
+    }
+    const size_t tilde = name.find('~');
+    if (tilde == std::string::npos || tilde == 0 || tilde + 1 >= name.size()) return false;
+    VoiceLine v;
+    v.line = name.substr(0, tilde);
+    std::string rest = name.substr(tilde + 1);
+    const size_t plus = rest.find('+');
+    if (plus != std::string::npos) {
+        const std::string take = rest.substr(plus + 1);
+        rest.resize(plus);
+        if (!take.empty() && take.size() <= 4 &&
+            take.find_first_not_of("0123456789") == std::string::npos) {
+            v.take = std::atoi(take.c_str());
+        }
+    }
+    if (rest.empty()) return false;
+    v.speaker = rest;
+    *out = v;
+    return true;
+}
+
+inline LineKind KindOfLine(const std::string& line) {
+    auto starts = [&](const char* p) { return line.rfind(p, 0) == 0; };
+    if (starts("b_")) return LineKind::Bark;
+    if (starts("c_")) return LineKind::Call;
+    if (starts("m_gp_") || starts("m_dp_")) return LineKind::Story;
+    if (starts("m_tr_") || starts("m_train_")) return LineKind::Training;
+    if (starts("m_")) return LineKind::Mission;
+    return LineKind::Other;
+}
+
+// The names seen this session and how often: the first time a name comes, Note says so (the
+// log writes it then); later times only count. At most kMostVoiceNames distinct names are kept
+// (a long session's rest only counts in `dropped`).
+inline constexpr size_t kMostVoiceNames = 4096;
+
+class VoiceTally {
+public:
+    // Returns the count after this one (1: the first time); 0 when the table is full.
+    int Note(const std::string& name) {
+        for (Entry& e : entries_) {
+            if (e.name == name) return ++e.count;
+        }
+        if (entries_.size() >= kMostVoiceNames) {
+            ++dropped_;
+            return 0;
+        }
+        entries_.push_back({name, 1});
+        return 1;
+    }
+    size_t Distinct() const { return entries_.size(); }
+    size_t Dropped() const { return dropped_; }
+
+private:
+    struct Entry {
+        std::string name;
+        int count = 0;
+    };
+    std::vector<Entry> entries_;
+    size_t dropped_ = 0;
+};
+
+// One voice line's log line: "<seconds> s voice b_combat_taunt~yuna+03 | bark, speaker yuna,
+// take 3 | from +0xB636CB". A name that is not "<line>~<speaker>" is written as it came.
+inline std::string VoiceLogLine(double seconds, const std::string& name, uint32_t callerRva) {
+    char b[400];
+    VoiceLine v;
+    if (ParseVoiceLine(name, &v)) {
+        std::snprintf(b, sizeof(b), "%9.1f s voice %s | %s, speaker %s, take %d | from +0x%X\n",
+                      seconds, name.c_str(), LineKindName(KindOfLine(v.line)), v.speaker.c_str(),
+                      v.take, callerRva);
+    } else {
+        std::snprintf(b, sizeof(b), "%9.1f s voice %s | (not line~speaker) | from +0x%X\n",
+                      seconds, name.c_str(), callerRva);
+    }
     return b;
 }
 
