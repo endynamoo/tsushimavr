@@ -161,7 +161,45 @@ inline bool HandOnWeapon(const WeaponDef& d, int side, Grip g, float slide, cons
 // (ScabbardDef.h MirrorHold): one rule for both hands. Not through the two hands' blade frames
 // (Calibration): those differ by dualwield.txt's left_roll, a turn for blades, not for hands
 // (bout 234: the tanto's sheath sat 43 degrees off in the right hand).
+// A LikeHilt scabbard (the tanto's sheath, bout 240) is instead where that hand holds the
+// katana's hilt (HandGripFrame: no left_roll, a turn for a blade's edge), end for end: its X
+// kept, its Y and Z turned over, so its mouth is toward the hilt's tip, on the thumb's side; the
+// hilt's fingers' middle (hilt::Middle) is `gripAt` below its mouth; its axis moved out from the
+// palm by how much thicker it is than the hilt. Each hand by its own grip: no mirror, no `turn`
+// (it is round).
+inline bool LikeHiltInHand(const ScabbardDef& d, int side, float out[16]) {
+    float g[16];
+    if (!dualwield::HandGripFrame(side == 0 ? 0 : 1, attach::kIdentity, 0.0f, g)) {
+        return false;
+    }
+    const float mid = hilt::Middle(0.0f);
+    float fingers[3], normal[3];
+    for (int k = 0; k < 3; ++k) {
+        fingers[k] = g[12 + k] + g[8 + k] * mid;  // on the hilt's axis, in the hand's space
+    }
+    // Out of the palm: from the wrist (the joint's place, 0) across the axis to it.
+    const float along = fingers[0] * g[8] + fingers[1] * g[9] + fingers[2] * g[10];
+    for (int k = 0; k < 3; ++k) {
+        normal[k] = fingers[k] - g[8 + k] * along;
+    }
+    const float size = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+    const float thicker = std::fmax(0.0f, d.radius - kHiltRadius);
+    for (int k = 0; k < 3; ++k) {
+        out[k] = g[k];
+        out[4 + k] = -g[4 + k];
+        out[8 + k] = -g[8 + k];
+        out[12 + k] = fingers[k] + (size > 1.0e-3f ? normal[k] / size * thicker : 0.0f) +
+                      g[8 + k] * d.gripAt;
+    }
+    out[3] = out[7] = out[11] = 0.0f;
+    out[15] = 1.0f;
+    return nativesword::Rigid(out);
+}
+
 inline bool ScabbardInHand(const ScabbardDef& d, int side, float turn, float out[16]) {
+    if (d.gripKind == GripKind::LikeHilt) {
+        return LikeHiltInHand(d, side, out);
+    }
     float hand[16], left[16];
     GripHand(d, turn, hand);
     if (!nativesword::Carry(attach::kIdentity, hand, attach::kIdentity, left)) {  // its inverse
@@ -184,6 +222,13 @@ inline bool ScabbardFromHand(const ScabbardDef& d, int side, float turn, const f
     }
     nativedraw::Compose(in, hand, out);
     return nativesword::Rigid(out);
+}
+
+// The hand's joint of `side` in the scabbard's space, by its grip (ScabbardInHand's inverse).
+inline bool HandInScabbard(const ScabbardDef& d, int side, float turn, float out[16]) {
+    float in[16];
+    return ScabbardInHand(d, side, turn, in) &&
+           nativesword::Carry(attach::kIdentity, in, attach::kIdentity, out);
 }
 
 // --- The grip at a take ---------------------------------------------------------------------
