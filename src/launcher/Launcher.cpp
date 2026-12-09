@@ -48,6 +48,7 @@ using std::min;
 #include "launcher/InstallerWin.h"
 #include "launcher/LauncherCore.h"
 #include "launcher/PreGameCalibration.h"
+#include "launcher/ResolutionPicker.h"
 #include "launcher/Preflight.h"
 #include "launcher/SystemInfo.h"
 
@@ -115,6 +116,7 @@ enum : int {
     kIdFrameGen,
     kIdLens,
     kIdHeadsetTable,  // Graphics: the headset's preview (resolution.txt, docs/HEADSET-RESOLUTION.md)
+    kIdResolutionPick,  // Graphics: the headset's Resolution list (ResolutionPicker.h), writes resolution.txt
     kIdRestore,
     kIdCalibrate,
     kIdGetViGEmBus,
@@ -783,6 +785,8 @@ std::map<HWND, COLORREF> g_textColors;  // statics that are not in the paper col
 bool g_editingFlat = false;  // which profile the Graphics page shows
 HWND g_gamePath, g_headset, g_advanced, g_report;
 HWND g_headsetTable = nullptr, g_headsetInfo = nullptr, g_guardNote = nullptr;
+HWND g_resolutionPick = nullptr;  // the headset's Resolution list (ResolutionPicker.h)
+std::vector<tsv::launcher::ResolutionEntry> g_resolutionEntries;  // what g_resolutionPick lists
 tsv::headsetres::Known g_knownHeadset;  // tsushimavr_headset.txt, written by the mod
 HWND g_profileVr, g_profileFlat, g_own, g_display, g_resolution, g_upscaler, g_upscale, g_aa,
     g_quality, g_vsync, g_frameGen, g_lens;
@@ -2305,13 +2309,55 @@ std::string SettingText(const wchar_t* file) {
                                                                 : ReadText(g_state.game + file) + " ";
 }
 
+// The headset's Resolution list (Graphics page): its sizes, with the one resolution.txt holds
+// picked, or the file's own line after them.
+void ShowResolutionList(const tsv::headsetres::Known& known, int pick) {
+    if (!g_resolutionPick) return;
+    const Profile& vr = g_state.vr;
+    g_resolutionEntries = ResolutionEntries(known, pick, vr.width, vr.height);
+    const std::string text = SettingText(L"resolution.txt");
+    SendMessageW(g_resolutionPick, CB_RESETCONTENT, 0, 0);
+    for (const ResolutionEntry& e : g_resolutionEntries) {
+        SendMessageW(g_resolutionPick, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(e.label.c_str()));
+    }
+    int index = FindResolutionEntry(g_resolutionEntries, text);
+    if (index < 0) {
+        const std::string words = ResolutionWords(tsv::headsetres::Parse(text));
+        const std::wstring line = words.empty() ? std::wstring(L"As in the file (not understood: off)")
+                                                : L"As in the file: " + std::wstring(words.begin(), words.end());
+        SendMessageW(g_resolutionPick, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(line.c_str()));
+        index = static_cast<int>(g_resolutionEntries.size());
+    }
+    Pick(g_resolutionPick, index);
+    EnableWindow(g_resolutionPick, !g_state.game.empty());
+}
+
+// The player picked a size: resolution.txt now (the player's own setting, kept on Play), with
+// the file's other words, and the Mod page's Picture row shows the same.
+void PickResolution() {
+    const int index = Picked(g_resolutionPick);
+    if (g_state.game.empty() || index < 0 || index >= static_cast<int>(g_resolutionEntries.size())) return;
+    const std::wstring path = g_state.game + L"resolution.txt";
+    const std::string text =
+        ResolutionFileText(Exists(path) ? ReadText(path) : std::string(), g_resolutionEntries[index].words);
+    if (!WriteText(path, text)) {
+        MessageBoxW(g_window, L"Could not write resolution.txt in the game's folder.", L"TsushimaVR",
+                    MB_OK | MB_ICONWARNING);
+    }
+    for (Row& row : g_rows) {
+        const Setting& setting = Settings()[row.setting];
+        if (std::wcscmp(setting.file, L"resolution.txt") == 0) ShowValue(row, FromFile(setting, true, text));
+    }
+}
+
 // The headset's preview and the anti-aliasing note (Graphics page).
 void ShowHeadset() {
     if (!g_headsetTable) return;
     const tsv::headsetres::Known known =
         g_state.game.empty() ? tsv::headsetres::Known{}
                              : tsv::headsetres::ParseKnown(ReadText(g_state.game + L"tsushimavr_headset.txt"));
-    const std::vector<std::wstring> names = HeadsetNames(known);
+    std::vector<std::wstring> names = HeadsetNames(known);
+    names.push_back(OtherHeadsetName());
     int pick = Picked(g_headsetTable);
     if (SendMessageW(g_headsetTable, CB_GETCOUNT, 0, 0) != static_cast<LRESULT>(names.size()) ||
         known.Valid() != g_knownHeadset.Valid()) {
@@ -2319,9 +2365,8 @@ void ShowHeadset() {
         for (const std::wstring& name : names) {
             SendMessageW(g_headsetTable, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
         }
-        // The found one, or the table's headset of the same name.
-        pick = 0;
-        if (!known.Valid()) pick = std::max(0, tsv::headsetres::FindHeadset(known.system));
+        // The one found at the last start, else "Other headset" (its sizes come from its eye).
+        pick = known.Valid() ? 0 : static_cast<int>(names.size()) - 1;
         Pick(g_headsetTable, pick);
     }
     g_knownHeadset = known;
@@ -2329,6 +2374,7 @@ void ShowHeadset() {
     SetText(g_headsetInfo,
             HeadsetPreview(known, std::max(0, pick), SettingText(L"resolution.txt"), vr.width, vr.height),
             color::kDim);
+    ShowResolutionList(known, std::max(0, pick));
     const bool native = NativeStereoOn(SettingText(L"native_stereo.txt"));
     const bool pairs = !SettingText(L"stereo_on.txt").empty();
     const VrAaPick vrAa = ChooseVrAa(native, pairs, g_system.Kind(),
@@ -2412,16 +2458,23 @@ void BuildGraphicsPage(HWND page) {
     g_lens = Make(page, L"BUTTON", L"No lens effects",
                   BS_AUTOCHECKBOX | WS_TABSTOP, 32, y, 300, 24, kIdLens);
     Tip(Button(page, L"Default", 592, y - 6, 160, 34, kIdRestore), L"Put back the graphics you had before TsushimaVR.");
-    y += 36;
-    // EXPERIMENTAL (docs/HEADSET-RESOLUTION.md): the headset's eye, and what resolution.txt
-    // (Mod, Picture) draws for it.
+    y += 34;
+    // EXPERIMENTAL (docs/HEADSET-RESOLUTION.md): the headset, its Resolution list (writes
+    // resolution.txt, also on Mod, Picture), and what that draws for its eye.
     label(32, L"Headset");
     g_headsetTable = Combo(page, kIdHeadsetTable, 160, y, 220, {});
-    g_headsetInfo = Text(page, L"", 404, y - 2, 348, 40, nullptr, color::kDim);
-    y += 44;
+    label(404, L"In the headset");
+    g_resolutionPick = Combo(page, kIdResolutionPick, 532, y, 220, {});
+    SendMessageW(g_resolutionPick, CB_SETDROPPEDWIDTH, S(470), 0);
+    y += 32;
+    g_headsetInfo = Text(page, L"", 32, y, 720, 36, nullptr, color::kDim);
+    y += 38;
     g_guardNote = Text(page, L"", 32, y, 720, 20, nullptr, color::kNote);
     Tip(g_headsetTable, L"Experimental: your headset's eye, as the mod found it at the last start, or a common "
-                        L"headset's. The Mod page's Picture tab can draw the game in the eye's shape instead of 16:9.");
+                        L"headset's. Its sizes are in the list beside it.");
+    Tip(g_resolutionPick, L"Experimental: the size the game draws at, in your headset eye's shape instead of 16:9 "
+                          L"(Borderless or Window). Picking one saves it now. 100% is one game pixel for each of "
+                          L"the eye's; the fps is a rough guide against 2560 x 1440.");
     Tip(g_own, L"Leave the game's graphics as you had them before TsushimaVR.");
     Tip(g_vsync, L"Flat only: always off in VR.");
     Tip(g_frameGen, L"Flat only: always off in VR.");
@@ -3888,6 +3941,12 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                     break;
                 case kIdHeadsetTable:
                     if (code == CBN_SELCHANGE) ShowHeadset();
+                    break;
+                case kIdResolutionPick:
+                    if (code == CBN_SELCHANGE) {
+                        PickResolution();
+                        ShowHeadset();
+                    }
                     break;
                 case kIdOwn:
                 case kIdResolution:

@@ -100,6 +100,23 @@ Read 2026-12-09 from the public repository (LICENSE: "Copyright (c) 2026 dariulo
   2448 x 2448, Reverb G2 2160 x 2160, Varjo Aero 2880 x 2720); UploadVR (Beyond 2560 x 2560).
   Where no default eye size is published the preview uses the panel x 1.2 (Meta's rule).
   The mod itself always uses the runtime's live numbers, never the table.
+- **The launcher's Resolution list** ("In the headset", beside Headset;
+  `src/launcher/ResolutionPicker.h`, the owner 2026-12-09): the sizes for the picked headset,
+  each with W x H, its pixels against 2560 x 1440 and a rough fps (1 / pixels, for a game
+  limited by its graphics card): **Desktop 16:9 (default)** (`off`), **Match** (`match`), the
+  headset's steps (`steps` in `kHeadsets`: 50/67/75/85/100% per side for most; Index 67..140%,
+  Beyond from 50/60%, Aero from 40%) written exactly as `size <w> <h>`, and for a found or
+  unknown headset the runtime's eye size (`eye`). A table headset's steps are its panel times
+  the percent (its shape); the found headset's are what `scale <pct>` draws from its live eye and
+  fields. **Other headset** (the last entry, the default when none was found) writes
+  `scale <pct>`: the mod sizes it at the start. Sizes are multiples of 8, as the mod draws them.
+  Picking an entry writes `resolution.txt` at once (the player's own setting; comment lines and a
+  `# note` after the setting are kept) and the Mod page's Picture row follows; the file's text
+  selects its entry when the page opens, or shows "As in the file: ...".
+- **Every eye-shaped entry says EXPERIMENTAL** and Desktop 16:9 stays the default: in bout 246
+  (2026-12-09) `eye` made the swapchain 2688 x 2880 but the game kept drawing 2560 x 1440 into
+  its top-left corner, so the view was off centre. The mod's fix (the game's own render size
+  following the swapchain) is separate work.
 
 ### The VR anti-aliasing and upscaler, chosen automatically (the owner, 2026-12-09)
 
