@@ -40,6 +40,10 @@ forearms, shoot the bow and throw gadgets.
 > - **The cutscene skip is off** in this build: it was causing issues with the new start. You can turn it back on
 >   (`cutscene_skip.txt`, or the launcher), and please tell me where else it breaks.
 > - **If you can't move when you reach the shore,** restart the game. You should be able to move the first time.
+> - **The game's menus (Skills and the rest):** press the controller's menu button for the VR menu, pick **Game menu**,
+>   and the game's screen shows on the floating screen behind it, with the button to leave it. Sometimes you have to
+>   hold A or press B to get out. Smoothing this out is tomorrow's priority; 0.2 ships today so you can start
+>   testing the combat and sending feedback.
 >
 > **Testers, now is the time.** I have time right now to fix things fast, and I won't have this much time later, so
 > reports sent now get fixed now.
@@ -339,6 +343,8 @@ If you hit something that isn't listed here, please [open an issue](https://gith
 - **Finishers** can cause a slight stutter.
 - **The cutscene skip** is off for 0.2 (it broke the new start). Turn it back on if you like, and report where it breaks.
 - **Stuck on the shore** (no walking, no sword): restart the game. It should work the first time.
+- **A rare crash in the first seconds after starting the game:** start it again. Seen once today in about 20 starts;
+  I'm looking into it.
 - **The intro** now plays in VR with a New game (from 0.2). If you skip the cutscene just before the ride, the spirit
   start begins right there and you skip the ride.
 - **Much of 0.2 is new.** Many of its features were built and tested in one long day; if one misbehaves, switch it
