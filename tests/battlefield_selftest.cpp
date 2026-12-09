@@ -4,12 +4,16 @@
 //
 //   build\bin\battlefield_selftest.exe
 
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cwchar>
 #include <cstring>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "core/ShippedDefaults.h"
 #include "game/BattlefieldDead.h"
 
 using namespace tsv::battlefield;
@@ -121,6 +125,62 @@ void TestLines() {
     Check("class name: not text", ClassName(odd, sizeof(odd)).empty());
 }
 
+void TestStepA() {
+    int bad = -1;
+    Settings s = Parse("", true, &bad);
+    Check("dead: on with the file, at its defaults", s.Dead() && s.deadSpacingM == 30.0f && s.deadCap == 16 && bad == 0);
+    Check("dead: no file, no dead", !Parse("", false, &bad).Dead());
+    Check("dead: off", !Parse("off", true, &bad).Dead());
+    s = Parse("nodead probe", true, &bad);
+    Check("dead: nodead keeps the game's, the probe runs", !s.Dead() && s.Probe() && bad == 0);
+    s = Parse("dead_spacing 50 DEAD_CAP 24", true, &bad);
+    Check("dead: the words", s.Dead() && s.deadSpacingM == 50.0f && s.deadCap == 24 && bad == 0);
+    s = Parse("dead_spacing 5 dead_cap 64 dead_cap 2.5", true, &bad);
+    Check("dead: out of range keeps the defaults", s.deadSpacingM == 30.0f && s.deadCap == 16 && bad == 3);
+    s = Parse(kShippedText, true, &bad);
+    Check("dead: the shipped text", s.Dead() && !s.Probe() && s.deadSpacingM == 30.0f && s.deadCap == 16 && bad == 0);
+    bool shipped = false;
+    for (const tsv::shipped::Default& d : tsv::shipped::All()) {
+        if (std::wcscmp(d.file, L"battlefield.txt") == 0) shipped = std::strcmp(d.text, kShippedText) == 0;
+    }
+    Check("dead: shipped on (ShippedDefaults.h), the same text", shipped);
+
+    const uint32_t jdead = 1u << 2, mdead = 1u << 6, japanese = 1u << 0;
+    Check("dead: all dead", AllDead(jdead) && AllDead(jdead | mdead) && !AllDead(0) && !AllDead(jdead | japanese));
+
+    // The constructor: only the JapaneseDead pool, by its name; never fewer than the game's.
+    Check("ctor: the dead pool gets dead_cap", ConstructorCount(kJapaneseDeadPoolName, 2, 16) == 16);
+    Check("ctor: never fewer than the game's", ConstructorCount(kJapaneseDeadPoolName, 20, 16) == 20);
+    Check("ctor: another pool is not ours", ConstructorCount(0x1234, 2, 16) == -1);
+    Check("ctor: step A off", ConstructorCount(kJapaneseDeadPoolName, 2, 0) == -1);
+    Check("ctor: no limit and nonsense", ConstructorCount(kJapaneseDeadPoolName, INT32_MAX, 16) == -1 &&
+                                             ConstructorCount(kJapaneseDeadPoolName, 0, 16) == -1);
+    Check("ctor: at most 32", ConstructorCount(kJapaneseDeadPoolName, 2, 500) == 32);
+
+    // The pool, every 2 s: the game's pool 0 (spacing 15000 cm, cap 2, 16 slots made).
+    DeadPlan p = PlanDeadPool(jdead, 15000.0f, 2, 16, 30.0f, 16);
+    Check("plan: spacing 30 m, cap 16", p.spacing && p.spacingCm == 3000.0f && p.cap && p.capValue == 16);
+    p = PlanDeadPool(jdead, 3000.0f, 16, 16, 30.0f, 16);
+    Check("plan: done already, nothing written", !p.spacing && !p.cap);
+    p = PlanDeadPool(jdead, 15000.0f, 8, 8, 30.0f, 16);
+    Check("plan: the cap never past the slots (8 made)", !p.cap && p.spacing);
+    p = PlanDeadPool(jdead, 15000.0f, 96, 96, 30.0f, 16);
+    Check("plan: more_enemies' x12 brought to dead_cap", p.cap && p.capValue == 16);
+    p = PlanDeadPool(japanese, 15000.0f, 2, 16, 30.0f, 16);
+    Check("plan: a pool of the living is never touched", !p.spacing && !p.cap);
+    p = PlanDeadPool(jdead | japanese, 15000.0f, 2, 16, 30.0f, 16);
+    Check("plan: a mixed pool is never touched", !p.spacing && !p.cap);
+    p = PlanDeadPool(jdead, NAN, -1, 0, 30.0f, 16);
+    Check("plan: nonsense reads change nothing", !p.spacing && !p.cap);
+    p = PlanDeadPool(jdead, 3000.0f, 16, 16, 150.0f, 16);
+    Check("plan: the word raised back to the game's 150 m", p.spacing && p.spacingCm == 15000.0f);
+
+    const std::string line = DeadStatusLine(0, 3, 16, 3000.0f, {141.0f, 128.2f, 135.0f});
+    Check("status: live, cap, spacing, distances sorted",
+          Has(line, "dead pool 0: live 3 of 16, spacing 30 m: 128 m, 135 m, 141 m"));
+    Check("status: none live", DeadStatusLine(0, 0, 16, 3000.0f, {}) == "dead pool 0: live 0 of 16, spacing 30 m");
+}
+
 }  // namespace
 
 int main() {
@@ -128,6 +188,7 @@ int main() {
     TestCatalogue();
     TestDead();
     TestLines();
+    TestStepA();
     std::printf("battlefield_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

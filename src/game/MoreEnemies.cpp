@@ -17,6 +17,7 @@
 #include "game/AnimalKind.h"
 #include "game/LegendsWorldGame.h"
 #include "game/OniGroupsGame.h"
+#include "game/BattlefieldDead.h"  // ConstructorCount (battlefield.txt dead_cap)
 #include "game/OverrunGame.h"
 #include "game/PracticeYardGame.h"
 #include "game/RealHit.h"
@@ -76,6 +77,7 @@ SafetyHookMid g_suppressHook;
 SafetyHookMid g_unspawnHook;
 SafetyHookMid g_poolHook;
 std::atomic<bool> g_on{false};
+std::atomic<int> g_deadCap{0};  // battlefield.txt dead_cap (0: step A off), SetDeadCap
 std::atomic<float> g_often{1.0f};
 std::atomic<float> g_many{1.0f};
 std::atomic<float> g_groups{1.0f};
@@ -182,15 +184,24 @@ void OnUnspawn(SafetyHookContext& ctx) { Raise(ctx, g_lastUnspawn, "unspawn"); }
 // A pool is being made: more of its groups may live at once. The first 64 are logged,
 // then every 50th.
 void OnPoolMade(SafetyHookContext& ctx) {
-    if (!g_on.load(std::memory_order_relaxed)) {
+    const int32_t game = static_cast<int32_t>(ctx.r9);
+    // battlefield.txt (BattlefieldDead.h step A): the JapaneseDead pool (rdx, its name) gets
+    // dead_cap slots, whatever more_enemies.txt says (its x12 is for the fighting pools).
+    const int32_t dead = battlefield::ConstructorCount(static_cast<uint64_t>(ctx.rdx), game,
+                                                       g_deadCap.load(std::memory_order_relaxed));
+    if (dead < 0 && !g_on.load(std::memory_order_relaxed)) {
         return;
     }
-    const int32_t game = static_cast<int32_t>(ctx.r9);
-    const int32_t raised = Live(game, g_groups.load(std::memory_order_relaxed));
+    const int32_t raised = dead >= 0 ? dead : Live(game, g_groups.load(std::memory_order_relaxed));
     if (raised == game) {
         return;
     }
     ctx.r9 = (ctx.r9 & ~uintptr_t{0xFFFFFFFF}) | static_cast<uint32_t>(raised);
+    if (dead >= 0) {
+        Log("battlefield: the dead pool %p made: %d may live at once, not %d (dead_cap)",
+            reinterpret_cast<void*>(ctx.rdi), raised, game);
+        return;
+    }
     const uint64_t n = g_pools.fetch_add(1, std::memory_order_relaxed) + 1;
     if (n <= 64 || n % 50 == 0) {
         Log("enemies: pool %p made (%llu): %d groups may live at once, not %d (kind %d)",
@@ -1754,6 +1765,10 @@ void Remove() {
     g_rosterStartHook = {};
     g_rosterEndHook = {};
 }
+
+void SetDeadCap(int cap) { g_deadCap.store(cap > 0 ? cap : 0, std::memory_order_relaxed); }
+
+bool DeadCapHookReady() { return static_cast<bool>(g_poolHook); }
 
 void Set(bool on, const Settings& settings) {
     const float often = on ? settings.often : 1.0f;

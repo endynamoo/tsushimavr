@@ -17,7 +17,9 @@
 #include "game/BattlefieldDead.h"
 #include "game/GamePiecesGame.h"
 #include "game/IntroHorde.h"  // kLocalHero, kLife
+#include "game/MoreEnemies.h"  // SetDeadCap: the dead pool's slots at its constructor
 #include "game/SystemicDump.h"
+#include "game/SystemicDumpGame.h"  // FindPieces, ManagerNow
 
 namespace tsv::battlefield {
 namespace {
@@ -46,6 +48,7 @@ constexpr sd::PieceId kFrom[kNeedCount] = {sd::kGameObject, sd::kPosition, sd::k
 pieces::Piece g_pieces[kNeedCount];
 pieces::Found g_found[kNeedCount];
 int g_ready = -1;  // -1 not looked for, 0 missing, 1 every piece found (the probe's thread only)
+std::atomic<bool> g_codeReady{false};  // g_ready == 1, for the game's thread (Jin's place)
 uintptr_t g_base = 0, g_imageEnd = 0;
 
 // --- Guarded reads (no C++ objects in these: SEH) ----------------------------------------------
@@ -100,6 +103,7 @@ bool FindCode() {
     const bool all = pieces::FindAll(kTag, g_pieces, kNeedCount, g_found);
     if (!all) Log("%s: OFF: a piece of the game's code is missing (another game build?)", kTag);
     g_ready = all ? 1 : 0;
+    g_codeReady.store(all, std::memory_order_release);
     return all;
 }
 
@@ -264,6 +268,123 @@ std::string Objects(const float jin[3], const std::vector<Slot>& slots, const Se
     return out;
 }
 
+// --- Step A: the dead pools opened up (the game's thread) --------------------------------------
+
+constexpr uint64_t kApplyMs = 2000, kStatusMs = 10000;
+constexpr uint32_t kPoolSlotRoom = 0x105C;  // the slots the constructor made (MoreEnemies.cpp kPoolCapacity)
+std::atomic<bool> g_vr{false};
+std::atomic<bool> g_deadOn{false};
+std::atomic<float> g_spacingM{kDefaultDeadSpacingM};
+std::atomic<int> g_cap{kDefaultDeadCap};
+
+bool Put32(uintptr_t to, const void* from) {
+    if (to < 0x10000) return false;
+    __try {
+        std::memcpy(reinterpret_cast<void*>(to), from, 4);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+struct Opened {
+    uintptr_t manager = 0;
+    int index = -1;
+    uint64_t name = 0;
+    float spacingCm = 0.0f;   // the game's
+    int32_t cap = 0;          // the game's (or more_enemies.txt's) before ours
+    float ourSpacingCm = 0.0f;
+    int32_t ourCap = -1;      // -1: not written
+};
+std::vector<Opened> g_opened;  // the game's thread only
+uint64_t g_lastApply = 0, g_lastStatus = 0;
+
+uintptr_t PoolAt(uintptr_t mgr, int i) {
+    return Get<uintptr_t>(mgr + sd::kMgrPools) + static_cast<uintptr_t>(i) * sd::kPoolStride;
+}
+
+// Put the game's values back: only into a pool of the same manager, with the same name, that
+// still holds what we wrote.
+void PutBack(const char* why) {
+    if (g_opened.empty()) return;
+    const uintptr_t mgr = sd::ManagerNow();
+    int back = 0, gone = 0;
+    for (const Opened& o : g_opened) {
+        const uintptr_t pool = mgr && mgr == o.manager ? PoolAt(mgr, o.index) : 0;
+        if (!pool || Get<uint64_t>(pool + sd::kPoolName) != o.name) {
+            ++gone;
+            continue;
+        }
+        if (Get<float>(pool + sd::kPoolSpacing) == o.ourSpacingCm) Put32(pool + sd::kPoolSpacing, &o.spacingCm);
+        if (o.ourCap >= 0 && Get<int32_t>(pool + sd::kPoolCap, -1) == o.ourCap) Put32(pool + sd::kPoolCap, &o.cap);
+        ++back;
+    }
+    Log("%s: dead pools: %d put back to the game's spacing and cap (%s)%s", kTag, back, why,
+        gone ? ", the rest are another world's" : "");
+    g_opened.clear();
+}
+
+void OpenPools(uintptr_t mgr) {
+    if (!g_opened.empty() && g_opened.front().manager != mgr) g_opened.clear();  // a new world
+    const int32_t n = Get<int32_t>(mgr + sd::kMgrPoolCount, -1);
+    if (n < 0 || n > 512) return;
+    const float wantM = g_spacingM.load(std::memory_order_relaxed);
+    const int wantCap = g_cap.load(std::memory_order_relaxed);
+    for (int i = 0; i < n; ++i) {
+        const uintptr_t pool = PoolAt(mgr, i);
+        const uint32_t mask = Get<uint32_t>(pool + sd::kPoolEncounterMask);
+        if (!AllDead(mask)) continue;
+        const float spacing = Get<float>(pool + sd::kPoolSpacing, -1.0f);
+        const int32_t cap = Get<int32_t>(pool + sd::kPoolCap, -1);
+        const int32_t slots = Get<int32_t>(pool + kPoolSlotRoom, -1);
+        const DeadPlan plan = PlanDeadPool(mask, spacing, cap, slots, wantM, wantCap);
+        Opened* known = nullptr;
+        for (Opened& o : g_opened) known = o.index == i ? &o : known;
+        if (!plan.spacing && !plan.cap) continue;
+        if (!known) {
+            g_opened.push_back({mgr, i, Get<uint64_t>(pool + sd::kPoolName), spacing, cap, spacing, -1});
+            known = &g_opened.back();
+        }
+        if (plan.spacing && Put32(pool + sd::kPoolSpacing, &plan.spacingCm)) known->ourSpacingCm = plan.spacingCm;
+        if (plan.cap && Put32(pool + sd::kPoolCap, &plan.capValue)) known->ourCap = plan.capValue;
+        Log("%s: dead pool %d (%s): spacing %.0f m (the game's %.0f), cap %d (it was %d, %d slots)", kTag, i,
+            sd::MaskNames(mask, sd::kEncounterKinds, sd::EncounterKindName).c_str(),
+            Get<float>(pool + sd::kPoolSpacing) / 100.0f, known->spacingCm / 100.0f,
+            Get<int32_t>(pool + sd::kPoolCap), cap, slots);
+    }
+}
+
+void Status(uintptr_t mgr) {
+    float jin[3] = {};
+    const uintptr_t jinObj = Get<uintptr_t>(g_base + horde::kLocalHero);
+    const bool placed = g_codeReady.load(std::memory_order_acquire) && HeapLike(jinObj) && Place(jinObj, jin);
+    const int32_t n = Get<int32_t>(mgr + sd::kMgrPoolCount, -1);
+    if (n < 0 || n > 512) return;
+    for (int i = 0; i < n; ++i) {
+        const uintptr_t pool = PoolAt(mgr, i);
+        if (!DeadPool(Get<uint32_t>(pool + sd::kPoolEncounterMask))) continue;
+        const int32_t live = Get<int32_t>(pool + sd::kPoolLiveCount);
+        const int32_t slotCount = Get<int32_t>(pool + sd::kPoolSlotCount);
+        const uintptr_t slotBase = Get<uintptr_t>(pool + sd::kPoolSlots);
+        const uintptr_t index = Get<uintptr_t>(pool + sd::kPoolLive);
+        std::vector<float> dist;
+        if (placed && live > 0 && live <= slotCount && slotCount <= 4096 && HeapLike(slotBase) && HeapLike(index)) {
+            for (int l = 0; l < live; ++l) {
+                const int32_t s = Get<int32_t>(index + l * 4ull, -1);
+                float at[3] = {};
+                if (s < 0 || s >= slotCount ||
+                    !Copy(slotBase + static_cast<uintptr_t>(s) * sd::kSlotStride + sd::kSlotPlace, at, sizeof(at))) {
+                    continue;
+                }
+                dist.push_back(From(jin, at).distM);
+            }
+        }
+        Log("%s: %s%s", kTag,
+            DeadStatusLine(i, live, Get<int32_t>(pool + sd::kPoolCap), Get<float>(pool + sd::kPoolSpacing), dist).c_str(),
+            placed ? "" : " (Jin's place not read: no distances)");
+    }
+}
+
 // --- The thread ---------------------------------------------------------------------------------
 
 std::string ReadText(const std::wstring& path, bool* present) {
@@ -286,7 +407,7 @@ bool KeyPressed() {
     return edge;
 }
 
-void Run(std::wstring dir) {
+void Run(std::wstring dir, bool vr) {
     std::string lastText = "?";
     bool lastPresent = false;
     Settings s;
@@ -299,11 +420,29 @@ void Run(std::wstring dir) {
         if (text != lastText || present != lastPresent) {
             int bad = 0;
             s = Parse(text, present, &bad);
-            if (s.Probe()) FindCode();
+            if (s.Probe() || (s.Dead() && vr)) FindCode();
+            if (vr) {
+                // Step A: the game's thread writes the pools (NoteImage); the constructor hook
+                // sizes the JapaneseDead pool at the next world's load.
+                if (s.Dead()) sd::FindPieces();
+                g_spacingM.store(s.deadSpacingM, std::memory_order_relaxed);
+                g_cap.store(s.deadCap, std::memory_order_relaxed);
+                g_deadOn.store(s.Dead(), std::memory_order_relaxed);
+                enemies::SetDeadCap(s.Dead() ? s.deadCap : 0);
+                if (present || lastPresent) {
+                    Log("%s: dead pools %s", kTag,
+                        s.Dead() ? ("opened up: spacing " + std::to_string(static_cast<int>(s.deadSpacingM)) +
+                                    " m, cap " + std::to_string(s.deadCap) +
+                                    (enemies::DeadCapHookReady() ? "" : " (the pool constructor's hook is NOT in: "
+                                                                        "the cap stays within the game's slots)"))
+                                       .c_str()
+                                 : "the game's (nodead, off or no file)");
+                }
+            }
             if (present || lastPresent) {
                 Log("%s: battlefield.txt %s, %d words not understood%s", kTag,
                     s.Probe() ? "probe: the dead pools and the objects near Jin in battlefield_probe_N.log (Ctrl+F9: a pass now)"
-                              : "on, no probe: nothing runs yet",
+                              : s.on ? "on, no probe" : "off",
                     bad, s.Probe() && g_ready != 1 ? " (its code was NOT found: nothing is read)" : "");
             }
             lastText = text;
@@ -352,9 +491,29 @@ void Run(std::wstring dir) {
 
 }  // namespace
 
-void StartThread(const std::wstring& dir, bool safeMode) {
+void StartThread(const std::wstring& dir, bool safeMode, bool vr) {
     if (safeMode) return;
-    std::thread([dir] { Run(dir); }).detach();
+    g_vr.store(vr, std::memory_order_relaxed);
+    std::thread([dir, vr] { Run(dir, vr); }).detach();
+}
+
+void NoteImage(bool gameplay, bool menu) {
+    if (!g_vr.load(std::memory_order_relaxed)) return;
+    const bool on = g_deadOn.load(std::memory_order_relaxed);
+    if (!on) {
+        if (!g_opened.empty()) PutBack("battlefield.txt off, nodead or no file");
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    if (now - g_lastApply < kApplyMs) return;
+    g_lastApply = now;
+    const uintptr_t mgr = sd::ManagerNow();
+    if (!mgr) return;
+    OpenPools(mgr);
+    if (gameplay && !menu && now - g_lastStatus >= kStatusMs) {
+        g_lastStatus = now;
+        Status(mgr);
+    }
 }
 
 }  // namespace tsv::battlefield

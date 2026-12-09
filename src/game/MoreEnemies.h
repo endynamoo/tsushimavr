@@ -212,6 +212,11 @@ void Install(uintptr_t base);
 void Remove();
 // From the control thread: whether more_enemies.txt is there, and what it asks for.
 void Set(bool on, const Settings& settings);
+// battlefield.txt's dead_cap (BattlefieldDead.h step A; 0 off), any thread: the pool constructor's
+// hook gives the JapaneseDead pool that many slots, with more_enemies.txt on or off. Whether that
+// hook is in (the game's code as expected).
+void SetDeadCap(int cap);
+bool DeadCapHookReady();
 
 }  // namespace tsv::enemies
 

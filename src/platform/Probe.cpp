@@ -2126,7 +2126,7 @@ bool Start() {
         }
         // battlefield.txt probe (docs/BATTLEFIELD-DEAD.md): read only, on a thread of its own;
         // the dead and the objects near Jin, so the flat run can capture the prologue's beach.
-        battlefield::StartThread(g_dir, crash::SafeMode());
+        battlefield::StartThread(g_dir, crash::SafeMode(), false);  // flat: never writes
         return true;
     }
 
@@ -2192,7 +2192,8 @@ bool Start() {
         systemicdump::Start(g_dir, crash::SafeMode());
         jinbuffs::Start(g_dir, crash::SafeMode());
         storyprobe::Start(crash::SafeMode());  // story.txt probe: off in safe mode
-        battlefield::StartThread(g_dir, crash::SafeMode());  // battlefield.txt probe (read only)
+        // battlefield.txt: the probe (read only) and step A, the dead pools opened up (BattlefieldDead.h).
+        battlefield::StartThread(g_dir, crash::SafeMode(), true);
         // title_background.txt: the title's background in the Legends red in the headset
         // (legends with no file; docs/MAIN-MENU.md "The Legends background").
         titlebg::Start(g_dir, crash::SafeMode());

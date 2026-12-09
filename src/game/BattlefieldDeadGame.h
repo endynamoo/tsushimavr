@@ -10,7 +10,13 @@
 namespace tsv::battlefield {
 
 // Once, at the mod's start (flat or VR): unless safe mode, starts the probe's thread, which reads
-// battlefield.txt twice a second and does nothing while the file is absent or says no `probe`.
-void StartThread(const std::wstring& dir, bool safeMode);
+// battlefield.txt four times a second and does nothing while the file is absent or says no `probe`.
+// `vr`: the mod is on (not the flat run), so step A may write the dead pools (NoteImage).
+void StartThread(const std::wstring& dir, bool safeMode, bool vr);
+
+// Step A (BattlefieldDead.h), every image of the main view, the game's thread (VR only): every
+// 2 s the dead pools' spacing and cap written (or put back when the file or the word goes), and
+// every 10 s in play a log line per dead pool: its live count and their distances from Jin.
+void NoteImage(bool gameplay, bool menu);
 
 }  // namespace tsv::battlefield
