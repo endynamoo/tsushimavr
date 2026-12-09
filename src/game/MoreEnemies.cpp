@@ -1221,7 +1221,7 @@ uintptr_t MakeClone(uintptr_t roster, uintptr_t member, const char** why) {
     }
     spawnsys::Request r;
     r.caller = spawnsys::Caller::Clones;
-    r.faction = spawnsys::Faction::Mongol;  // a copy of a Mongol, turned to Jin's side later
+    r.faction = spawnsys::Faction::Ally;  // Jin's side (turned when it appears): no census, no feed
     r.roster = roster;
     r.entry = EntryOf(roster, member);
     return spawnsys::Spawn(r, reason);

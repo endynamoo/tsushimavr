@@ -48,6 +48,7 @@ Registry g_registry;          // under g_lock
 Inbox g_inbox[kCallers];      // under g_lock
 Deaths g_deaths;              // under g_lock
 Watch g_watch;                // under g_lock (the game thread)
+Released g_releasedAllies;    // under g_lock
 Tally g_tally;                // under g_lock
 Budget g_budget;              // under g_lock
 alignas(16) uint8_t g_copies[kMostCopies][horde::kEntryStride] = {};  // under g_lock
@@ -247,7 +248,14 @@ void StepMembers(uint64_t now) {
             ++g_tally.appeared[c];
             return;
         }
-        if (e == Event::Died) {
+        if (e == Event::Died && !Hostile(m.faction)) {
+            ++g_tally.died[c];
+            ++g_tally.diedBy[static_cast<int>(m.faction)];
+            g_releasedAllies.Add(m.person);
+            g_watch.Drop(m.person);
+            Log("spawn: a %s member (%s) is down: not in the death feed (Jin's side)",
+                CallerName(m.caller), FactionName(m.faction));
+        } else if (e == Event::Died) {
             ++g_tally.died[c];
             ++g_tally.diedBy[static_cast<int>(m.faction)];
             Death d;
@@ -271,6 +279,14 @@ void StepMembers(uint64_t now) {
     });
 }
 
+// One of the mod's allies, now or released. Under g_lock.
+bool AllyLocked(uintptr_t person) {
+    if (!person) return false;
+    if (g_releasedAllies.Has(person)) return true;
+    const Member* m = g_registry.FindPerson(person);
+    return m && !Hostile(m->faction);
+}
+
 // The hostile people near Jin: those seen alive are watched; one watched and not seen now is a
 // death if his person is still a person and not alive. Under g_lock.
 void Census(uint64_t now) {
@@ -279,6 +295,7 @@ void Census(uint64_t now) {
     const int n = debugtools::AllFoesNear(foes, kMostCensus, kCensusCm, nullptr);
     for (int i = 0; i < n; ++i) {
         float at[3] = {};
+        if (AllyLocked(foes[i].who)) continue;  // Jin's side (Ghost Host's clones): not watched
         if (!Read(foes[i].who + horde::kPlace, at, sizeof(at))) continue;
         g_watch.Seen(foes[i].who, foes[i].archetype, at, now);
     }
@@ -340,16 +357,19 @@ void Summary(uint64_t now) {
         if (w < 0 || static_cast<size_t>(w) >= sizeof(line) - at) break;
         at += static_cast<size_t>(w);
     }
-    const Filter mongol = ByFaction(Faction::Mongol), oni = ByFaction(Faction::Oni);
+    const Filter mongol = ByFaction(Faction::Mongol), oni = ByFaction(Faction::Oni),
+                 ally = ByFaction(Faction::Ally);
     Log("spawn: %d of the mod's members (cap %d), budget %.1f, %.0f fps (guard %.0f); Mongol %d "
         "alive %d waiting, made %llu, deaths seen %llu; Oni %d alive %d waiting, made %llu, deaths "
-        "seen %llu; by caller: %s",
+        "seen %llu; Ally %d alive %d waiting, made %llu, down %llu; by caller: %s",
         g_registry.ForCap(), g_cap.load(), static_cast<double>(g_budget.tokens()), g_rate.Fps(),
         static_cast<double>(g_fps.load()), g_registry.Alive(mongol), g_registry.Waiting(mongol),
         static_cast<unsigned long long>(g_tally.madeBy[0]),
         static_cast<unsigned long long>(g_tally.diedBy[0]), g_registry.Alive(oni),
         g_registry.Waiting(oni), static_cast<unsigned long long>(g_tally.madeBy[1]),
-        static_cast<unsigned long long>(g_tally.diedBy[1]), at ? line : "none");
+        static_cast<unsigned long long>(g_tally.diedBy[1]), g_registry.Alive(ally),
+        g_registry.Waiting(ally), static_cast<unsigned long long>(g_tally.madeBy[2]),
+        static_cast<unsigned long long>(g_tally.diedBy[2]), at ? line : "none");
     g_lastMadeSum = made;
     (void)now;
 }
@@ -510,6 +530,10 @@ const char* Release(uintptr_t member, const char* who) {
     const Member* m = g_registry.Find(member);
     if (!m) return "not one of the mod's members now (left to the game)";
     const uintptr_t roster = m->roster;
+    if (!Hostile(m->faction)) {
+        // Still Jin's side when it falls (the defeat below), and after the registry forgets it.
+        g_releasedAllies.Add(m->person ? m->person : Get<uintptr_t>(member + horde::kMemberPerson, 0));
+    }
     const char* done = "";
     if (!IsRoster(roster)) {
         done = "its roster went (left to the game)";
@@ -567,8 +591,15 @@ Faction FactionOfPerson(uintptr_t person) {
     {
         std::lock_guard lock(g_lock);
         if (const Member* m = g_registry.FindPerson(person)) return m->faction;
+        if (g_releasedAllies.Has(person)) return Faction::Ally;
     }
     return FactionOfArchetype(Get<int32_t>(person + horde::kArchetype, -1));
+}
+
+bool IsAllyPerson(uintptr_t person) {
+    if (!person) return false;
+    std::lock_guard lock(g_lock);
+    return AllyLocked(person);
 }
 
 bool IsModMade(uintptr_t person) {

@@ -327,6 +327,27 @@ inline float DonorScore(const Donor& d) {
     return score;
 }
 
+// The team probe (docs/JUTSU.md 3.3): whether a clone and its enemy are of one team by the
+// game's side test (+0x847D80: 0 no team, 1 or 2 by the team, 3 or 4 a hero). Same-team pairs
+// are decided by the game's own table (+0x9553A0), which may keep their hits off each other.
+enum class Teams : uint8_t { Unknown, Same, Apart, Hero };
+
+inline Teams TeamsOf(int cloneSide, int foeSide) {
+    if (cloneSide == 3 || cloneSide == 4) return Teams::Hero;
+    if ((cloneSide != 1 && cloneSide != 2) || (foeSide != 1 && foeSide != 2)) return Teams::Unknown;
+    return cloneSide == foeSide ? Teams::Same : Teams::Apart;
+}
+
+inline const char* TeamsName(Teams t) {
+    switch (t) {
+        case Teams::Same: return "the SAME team as its enemy (the game's same-team table decides: "
+                                 "their hits may not land on each other)";
+        case Teams::Apart: return "a different team from its enemy (hits should land both ways)";
+        case Teams::Hero: return "a hero's side";
+        default: return "a team not known (no team component, or its enemy's not known)";
+    }
+}
+
 // The best of `n` donors, or -1.
 inline int BestDonor(const Donor* donors, int n) {
     int best = -1;

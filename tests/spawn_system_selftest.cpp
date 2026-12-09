@@ -443,8 +443,48 @@ void TestShipped() {
 
 }  // namespace
 
+// 2026-12-09 (docs/JUTSU.md 3): Ghost Host's clones are Faction::Ally: not hostile, counted on
+// their own, and remembered as allies after their release.
+void TestAlly() {
+    Check("ally: named", std::strcmp(FactionName(Faction::Ally), "Ally") == 0);
+    Check("ally: not hostile", !Hostile(Faction::Ally) && Hostile(Faction::Mongol) && Hostile(Faction::Oni));
+    Check("ally: a faction of its own", kFactions == 3 && static_cast<int>(Faction::Ally) == 2);
+    Registry r;
+    r.Add(Made(0x10, 0xA0, Caller::Clones, Faction::Ally, 1));
+    r.Add(Made(0x20, 0xA0, Caller::Clones, Faction::Ally, 1));
+    r.Add(Made(0x30, 0xA0, Caller::Oni, Faction::Oni, 1));
+    r.Add(Made(0x40, 0xA0, Caller::Groups, Faction::Mongol, 1));
+    Check("ally: counted by faction", r.Count(ByFaction(Faction::Ally)) == 2 &&
+                                          r.Count(ByFaction(Faction::Oni)) == 1 &&
+                                          r.Count(ByFaction(Faction::Mongol)) == 1);
+    Check("ally: and by caller", r.Count(ByCaller(Caller::Clones)) == 2);
+    Check("ally: counted for the cap (event-driven, never refused)",
+          r.ForCap() == 4 && Admit(Caller::Clones, 99, 4, false, Budget(), false) == Refusal::None);
+    // A clone appears and falls: the step says died (the game side keeps it out of the feed).
+    Member m = Made(0x50, 0xA0, Caller::Clones, Faction::Ally, 1000);
+    Look l;
+    l.person = 0x9000;
+    l.alive = true;
+    Check("ally: appears", Step(m, l, 2000) == Event::Appeared && m.person == 0x9000);
+    l.alive = false;
+    Check("ally: falls", Step(m, l, 3000) == Event::Died);
+    // Released: remembered.
+    Released rel;
+    Check("released: nobody yet", !rel.Has(0x9000) && !rel.Has(0));
+    rel.Add(0x9000);
+    rel.Add(0x9000);
+    rel.Add(0);
+    Check("released: kept", rel.Has(0x9000) && !rel.Has(0));
+    for (uintptr_t p = 1; p <= Released::kSize; ++p) rel.Add(0x10000 + p);
+    Check("released: the oldest goes when full", !rel.Has(0x9000) && rel.Has(0x10000 + Released::kSize) &&
+                                                     rel.Has(0x10001));
+    rel.Clear();
+    Check("released: cleared", !rel.Has(0x10001));
+}
+
 int main() {
     TestFactions();
+    TestAlly();
     TestPolicy();
     TestBudget();
     TestAdmit();

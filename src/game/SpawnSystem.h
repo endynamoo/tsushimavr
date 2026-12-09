@@ -43,16 +43,47 @@ namespace tsv::spawnsys {
 
 // --- Factions ---------------------------------------------------------------------------------
 
-enum class Faction : uint8_t { Mongol, Oni, Count };
+// Ally (2026-12-09, docs/JUTSU.md 3): the mod's members on Jin's side, Ghost Host's clones. Not
+// hostile: the census does not watch them, their deaths are not in the death feed (so no gear
+// drops, no Oni counts), and they stay allies after their Release (Released, IsAllyPerson).
+enum class Faction : uint8_t { Mongol, Oni, Ally, Count };
 inline constexpr int kFactions = static_cast<int>(Faction::Count);
 
 inline const char* FactionName(Faction f) {
     switch (f) {
         case Faction::Mongol: return "Mongol";
         case Faction::Oni: return "Oni";
+        case Faction::Ally: return "Ally";
         default: return "?";
     }
 }
+
+// Hostile to Jin: in the census and the death feed.
+inline bool Hostile(Faction f) { return f == Faction::Mongol || f == Faction::Oni; }
+
+// The people of the mod's allies that were released (their members forgotten), so a released
+// clone that falls is still known as an ally: no death in the feed, no gear drop. The oldest go.
+class Released {
+public:
+    static constexpr int kSize = 32;
+    void Add(uintptr_t person) {
+        if (!person || Has(person)) return;
+        at_[next_] = person;
+        next_ = (next_ + 1) % kSize;
+    }
+    bool Has(uintptr_t person) const {
+        if (!person) return false;
+        for (uintptr_t p : at_) {
+            if (p == person) return true;
+        }
+        return false;
+    }
+    void Clear() { *this = Released(); }
+
+private:
+    uintptr_t at_[kSize] = {};
+    int next_ = 0;
+};
 
 // The game's Oni tribe bit of an archetype's flags (LegendsEnemies.h kTribeOni).
 inline constexpr uint32_t kTribeOniFlag = 0x8000;
@@ -596,6 +627,9 @@ bool IsRoster(uintptr_t roster);
 Faction FactionOfPerson(uintptr_t person);
 // Whether `person` is the person of one of the mod's members.
 bool IsModMade(uintptr_t person);
+// Whether `person` is one of the mod's allies (Faction::Ally: Ghost Host's clones), now or
+// released: the gear drops, the Oni red and anything counting enemies skip him.
+bool IsAllyPerson(uintptr_t person);
 // The deaths seen since `*cursor` (start with 0), oldest first, at most `most`; `*cursor` moves.
 // Every hostile person near Jin (within 200 m) seen alive and then dead, and every mod member's.
 int DeathsSince(uint64_t* cursor, Death* out, int most);
