@@ -47,8 +47,11 @@ inline constexpr uintptr_t kMembers = 0x220, kMemberCount = 0x228;
 // state +0x3DFC the roster counts, +0x945730).
 inline constexpr uintptr_t kRefs = 0x8, kMemberRoster = 0x28, kMemberKind = 0x40,
                            kMemberPerson = 0x70;
-// A person's team (+0xB8, its byte +4), against the hero's team byte (+0x847D80 compares
-// them); its place (+0x180, cm), health (+0x1974), life state (+0x3DFC: 0 alive, 2 downed,
+// A person's team (+0xB8, its byte +4), against the byte at +0x3496774 (+0x847D80 compares
+// them). That byte is NOT Jin's side: +0x847D80 returns 2 when they are equal and 1 when not,
+// and the enemies are side 2 (RealHit learns it, every log of 2026-12-04..08). Until
+// fix/horde-sides the horde took "equal" for an ally, so every open-world enemy was an ally
+// (Side below decides now). Its place (+0x180, cm), health (+0x1974), life state (+0x3DFC: 0 alive, 2 downed,
 // 3 dead) and archetype (+0x3E84).
 inline constexpr uintptr_t kHeroTeam = 0x3496774;
 inline constexpr uintptr_t kTeam = 0xB8, kTeamId = 0x4;
@@ -158,11 +161,39 @@ struct Count {
 
 inline constexpr float kNearCm = 6000.0f;  // 60 m: the fight around Jin
 
-// A fight is a big battle once at least <min allies> allies fought near Jin in it, and it
-// stays one while the allies fall (the count starts again after kFightGapMs of quiet).
-inline bool Big(const Settings& s, bool wasBig, int allies) {
-    return wasBig || (allies > 0 && allies >= s.minAllies);
+// --- Whose side ----------------------------------------------------------------------------
+
+// Which side a person is on, from the game's own side test (+0x847D80, RealHit's SideOf, as
+// AllFoes.h and its JudgeAlly use it): 0 no team, 1 or 2 by his team byte, 3 or 4 a hero, -1
+// not read. The hostile side is RealHit's learned one (1 or 2), else 2: the enemies were side 2
+// in every bout that learned it (RE-NOTES "May Jin hit it"; the logs of 2026-12-04..08).
+// Before fix/horde-sides the horde compared the team byte with +0x3496774 itself and took
+// "equal" for an ally: that is side 2, the enemies' side, so every open-world fight read
+// "N allies, N enemies ... the world's list N enemies and 0 allies (N and 0 not in a roster)",
+// the same N people counted twice, and was judged a big battle.
+enum class Side : uint8_t { Unknown, Ally, Enemy };
+
+inline constexpr int kDefaultHostileSide = 2;
+
+inline Side SideOf(int gameSide, int learnedHostile) {
+    if (gameSide != 1 && gameSide != 2) {
+        return Side::Unknown;  // no team, a hero (Jin), or not read: neither
+    }
+    const int hostile = learnedHostile == 1 || learnedHostile == 2 ? learnedHostile
+                                                                    : kDefaultHostileSide;
+    return gameSide == hostile ? Side::Enemy : Side::Ally;
 }
+
+// A fight is a big battle once at least <min allies> allies fought near Jin in it with an
+// enemy near too (a town's samurai with no enemy are no battle), and it stays one while the
+// allies fall (the count starts again after kFightGapMs with no enemy near). The open world's
+// fights have no allies, so they are never big battles (and get the game's own damage).
+inline bool Big(const Settings& s, bool wasBig, int allies, int enemies) {
+    return wasBig || (allies > 0 && allies >= s.minAllies && enemies > 0);
+}
+
+// A fight goes on while an enemy is near Jin; allies alone (a town's guards) are no fight.
+inline bool Fighting(const Count& c) { return c.enemies > 0; }
 
 // How many enemies a big battle should have near Jin: <enemies>, or <ratio> for each of Jin
 // and his allies if that is more, at most <cap>. 0 when it is not a big battle. Fewer allies
@@ -498,8 +529,8 @@ inline bool SpotOk(float score, uint64_t waitedMs) {
 // the fight gets no more.
 inline constexpr uint64_t kAppearMs = 12000;
 inline constexpr int kMostFailures = 3;
-// A fight ends when no tracked roster has allies or enemies near Jin for kFightGapMs; the
-// next one starts its count again.
+// A fight ends when no enemy is near Jin for kFightGapMs (Fighting); the next one starts its
+// count again.
 inline constexpr uint64_t kFightGapMs = 30000;
 
 }  // namespace tsv::horde

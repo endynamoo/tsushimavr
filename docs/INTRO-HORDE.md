@@ -119,6 +119,32 @@ allies, 0 enemies). Three causes, and their fixes:
 - **Numbers:** `<enemies>` 20 (was 16), `<ally harm>` 5 (was 3): the owner's "too many allies
   on the beach; bring their numbers down and the enemies up".
 
+## Whose side (2026-12-08, fix/horde-sides)
+
+- **The bug.** The horde took a person whose team byte (`person+0xB8`, byte `+4`) equals the
+  byte at `+0x3496774` for an ally. That byte is not Jin's side: the game's side test
+  `+0x847D80` compares the same two bytes and returns 2 when they are equal, 1 when not
+  [static, disassembled], and the enemies are side 2 (RealHit's "the enemies are side 2"
+  in every log of 2026-12-04..08) [live]. So every open-world enemy was an "ally": every
+  open-world `horde: fight` line read "N allies, N enemies ... the world's list N enemies and
+  0 allies near (N and 0 not in a roster)" (the same N people, allies by the byte, enemies by
+  the world's list); with 3 or more near, the fight became "a big battle", which cuts Jin's
+  damage by the story battle's divisor (`legends::StoryBattleDivisor`, RealHit) and caps the
+  shadow and grass distances (32 such lines in the logs of 2026-12-07..08). With no roster
+  holding an "enemy", no wave was ever added, and `legends: spawn` found "no roster with an enemy near Jin"
+  for the same reason.
+- **The fix.** Sides come from the game's test, as `AllFoes.h` has them (`horde::SideOf`):
+  side 1 or 2, the hostile one RealHit's learned side, else 2; 0, 3, 4 or not read is neither.
+  A big battle also needs an enemy near when it starts (`horde::Big`), and a fight goes on only
+  while an enemy is near (`horde::Fighting`): a town's samurai are no battle. The allies' bleed
+  and harder hits use the same sides. The fight line ends with `sides near (game's test,
+  hostile side H, 0 not learned: 2): A allies, E enemies, U unknown (the old team byte: B
+  allies)`.
+- **The beach.** Its logs (bouts 160, 161) were rotated out; by the same test its samurai are
+  side 1 and its Mongols side 2 (bout 133: RealHit's learned sides kept Jin's blade off the
+  samurai). Bout 161's "16 to 22 allies, 0 enemies" were very likely Mongols counted as allies.
+  UNVERIFIED until the next beach run: check the `sides near` counts there.
+
 ## UNTESTED IN GAME (everything; the headset decides)
 
 1. Whether late roster members spawn their person at all, where they appear, whether they

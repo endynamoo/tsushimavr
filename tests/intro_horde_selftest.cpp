@@ -65,10 +65,52 @@ int main() {
     // Big battles
     {
         const h::Settings s;  // at least 3 allies
-        Check("big: no allies, not big", !h::Big(s, false, 0));
-        Check("big: two allies, not big", !h::Big(s, false, 2));
-        Check("big: three allies, big", h::Big(s, false, 3));
-        Check("big: stays big as the allies fall", h::Big(s, true, 0) && h::Big(s, true, 1));
+        Check("big: no allies, not big", !h::Big(s, false, 0, 5));
+        Check("big: two allies, not big", !h::Big(s, false, 2, 5));
+        Check("big: three allies, big", h::Big(s, false, 3, 5));
+        Check("big: stays big as the allies fall", h::Big(s, true, 0, 5) && h::Big(s, true, 1, 0));
+        Check("big: a town's samurai with no enemy are no battle", !h::Big(s, false, 6, 0));
+        Check("fighting: enemies near", h::Fighting(h::Count{0, 2, 0, 0}));
+        Check("fighting: allies alone are no fight", !h::Fighting(h::Count{5, 0, 0, 0}));
+    }
+
+    // Sides (fix/horde-sides): the game's side test (+0x847D80), the hostile side learned or 2
+    {
+        Check("side: 2 is the enemy by default", h::SideOf(2, 0) == h::Side::Enemy);
+        Check("side: 1 is an ally by default (the beach's samurai)", h::SideOf(1, 0) == h::Side::Ally);
+        Check("side: the learned hostile side 2", h::SideOf(2, 2) == h::Side::Enemy &&
+                                                      h::SideOf(1, 2) == h::Side::Ally);
+        Check("side: a learned hostile side 1 turns it round", h::SideOf(1, 1) == h::Side::Enemy &&
+                                                                  h::SideOf(2, 1) == h::Side::Ally);
+        Check("side: no team, a hero or not read is neither",
+              h::SideOf(0, 2) == h::Side::Unknown && h::SideOf(3, 2) == h::Side::Unknown &&
+                  h::SideOf(4, 2) == h::Side::Unknown && h::SideOf(-1, 2) == h::Side::Unknown);
+        Check("side: nonsense learned is the default", h::SideOf(2, 7) == h::Side::Enemy);
+
+        // The open world's logs (2026-12-04..08): every roster person near Jin is side 2, the
+        // hostile side; the world's list has no allies. Counted by sides, no ally, no big battle.
+        const h::Settings s;
+        const int open[4] = {2, 2, 2, 2};
+        h::Count c;
+        for (int side : open) {
+            const h::Side who = h::SideOf(side, 2);
+            if (who == h::Side::Ally) ++c.allies;
+            if (who == h::Side::Enemy) ++c.enemies;
+        }
+        Check("open world: 4 enemies, 0 allies", c.enemies == 4 && c.allies == 0);
+        Check("open world: not a big battle", !h::Big(s, false, c.allies, c.enemies));
+        Check("open world: no target, no wave", h::Target(s, false, c.allies) == 0);
+
+        // The intro's beach: samurai (side 1) beside Jin against the Mongols (side 2).
+        const int beach[8] = {1, 1, 1, 1, 2, 2, 2, 2};
+        h::Count b;
+        for (int side : beach) {
+            const h::Side who = h::SideOf(side, 0);
+            if (who == h::Side::Ally) ++b.allies;
+            if (who == h::Side::Enemy) ++b.enemies;
+        }
+        Check("beach: 4 allies, 4 enemies", b.allies == 4 && b.enemies == 4);
+        Check("beach: a big battle", h::Big(s, false, b.allies, b.enemies));
     }
 
     // How many: the player is outnumbered, the allies do not set the number
