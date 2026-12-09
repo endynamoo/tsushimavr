@@ -401,7 +401,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"mushin_wind.txt",  // the focus's gust of the game's wind and the breath; on without it (MushinWind.h)
         L"mushin_layers.txt",  // what keeps real time in the focus: "<layer> slow|real" lines (MushinLayers.h)
         L"sunshine.txt",  // the Eternal Sunshine switch: the world's clock held in daytime, Clear weather (Sunshine.h)
-        L"legends_world.txt",  // Legends' world look: at present a read-only probe of the look's parameters (LegendsWorld.h)
+        L"legends_world.txt",  // Legends' world look: `red` near Oni-held camps, `probe` (LegendsWorld.h)
         L"sound_block.txt",  // the game's events the mod mutes: the attack warnings (docs/GAME-SOUND.md)
         L"skip_candidate.txt",  // hold A opens the pause menu for the game's own skip (CUTSCENE-SKIP.md)
         L"floating_screen.txt",  // the floating UI's screen: its numbers (docs/FLOATING-UI.md)

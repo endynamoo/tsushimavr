@@ -18818,6 +18818,9 @@ void OnSetPose(SafetyHookContext& ctx) {
     // counter-attack (Fortress.h), on the game's thread.
     fortress::NoteImage(kind == CameraKind::Player,
                         kind == CameraKind::Scripted && site == kMenuReturn);
+    // legends_world.txt's red (dev): in play or not, and the nearest occupied camp, once a second.
+    legendsworld::NoteImage(kind == CameraKind::Player,
+                            kind == CameraKind::Scripted && site == kMenuReturn);
     // challenge.txt: a challenge's alert (the encounters' alarm), on the game's thread.
     challenge::GameThreadStep();
     // systemic_dump.txt (dev, Big Crunch 0.2): the read-only dumps, on the game's thread.
@@ -19692,9 +19695,10 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
     mushin::ApplyWind(set);
     // Mushin's storm (mushin.txt's storm and bolts words, MushinStorm.h): the sky, the flashes.
     mushin::ApplyStorm(set);
-    // legends_world.txt's probe (LegendsWorldGame.h): the look's parameters logged, read only,
-    // after the storm's writes (steady render's pins come later).
-    legendsworld::OnBlend(set);
+    // legends_world.txt (LegendsWorldGame.h): the probe logs the look's parameters, then the
+    // Legends red is written near Oni-held camps (none in a cutscene, a menu, or while the storm
+    // writes); after the storm's writes, before steady render's pins.
+    legendsworld::OnBlend(set, cutscene);
     // Chi-Homura's effects (ChiHomuraGame.h): spawned, kept and stopped on the game's thread.
     chihomura::GameTick();
     // Grass touch (GrassTouchGame.h): the displacement effects on Jin's body, forearms and hands.
@@ -22680,8 +22684,8 @@ void ControlThread() {
             }
             sunshine::SetSettings(exists, text);
         }
-        // legends_world.txt: Legends' world look (LegendsWorld.h); at present its read-only
-        // "probe" of the environment's look parameters.
+        // legends_world.txt: Legends' world look (LegendsWorld.h): "probe" (read only) and "red"
+        // (the Legends red near Oni-held camps).
         {
             std::ifstream file(g_dir + L"legends_world.txt");
             const bool exists = static_cast<bool>(file);
