@@ -1,0 +1,595 @@
+#include "game/GameMenuGame.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "common/Log.h"
+#include "core/SwitchFiles.h"
+#include "game/GameMenu.h"
+
+namespace tsv::gamemenu {
+namespace {
+
+// [static, build v1053.9.1110.1020; docs/GAME-MENU.md 1]
+constexpr uintptr_t kUiMaps = 0x348F7F8;       // 88 pointers, one per screen (REGISTER_UI)
+constexpr uintptr_t kUiMapGetter = 0x99A600;   // cmp edx, 57h; ja; movsxd rax, edx; lea rcx, [maps]
+constexpr uint8_t kUiMapGetterBytes[] = {0x83, 0xFA, 0x57, 0x77, 0x0F, 0x48,
+                                         0x63, 0xC2, 0x48, 0x8D, 0x0D};
+constexpr uintptr_t kShow = 0x6F7D80;          // CUi Show: cmp byte [rcx+75Eh], 0 ...
+constexpr uint8_t kShowBytes[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x80,
+                                  0xB9, 0x5E, 0x07, 0x00, 0x00, 0x00};
+// CMenu SetActive +0x7D7D10 from +0x7D7D31: mov rdi, rcx; cmp [rcx+810h], dl; je; ...;
+// mov [rcx+810h], dl; test dl, dl; je; cmp byte [rcx+7FBh], 0.
+constexpr uintptr_t kSetActiveAt = 0x7D7D31;
+constexpr uint8_t kSetActiveBytes[] = {
+    0x48, 0x8B, 0xF9, 0x38, 0x91, 0x10, 0x08, 0x00, 0x00, 0x0F, 0x84, 0xA8, 0x02, 0x00, 0x00,
+    0x49, 0x89, 0x5B, 0x10, 0x49, 0x89, 0x73, 0x18, 0x88, 0x91, 0x10, 0x08, 0x00, 0x00, 0x84,
+    0xD2, 0x0F, 0x84, 0x87, 0x01, 0x00, 0x00, 0x80, 0xB9, 0xFB, 0x07, 0x00, 0x00};
+// Pause(game, reasons) +0x59B390: inc dword [rbx+80F24h] at +0x59B46B; reason 4 at +0x59B4CF.
+constexpr uintptr_t kPauseAllAt = 0x59B46B;
+constexpr uint8_t kPauseAllBytes[] = {0xFF, 0x83, 0x24, 0x0F, 0x08, 0x00};
+constexpr uintptr_t kPause4At = 0x59B4CF;
+constexpr uint8_t kPause4Bytes[] = {0x40, 0xF6, 0xC6, 0x04, 0x48, 0x8B, 0xB4, 0x24, 0x80, 0x00,
+                                    0x00, 0x00, 0x74, 0x06, 0xFF, 0x83, 0x40, 0x0F, 0x08, 0x00};
+// GetText +0x4F1EF0 at +0x4F1F7A: mov rdx, rdi; lea rcx, [+0x149BE08]; call +0x4F1C50 (the
+// lookup: each package's sorted {id, text} rows, a signed compare, +0x4F1AC0).
+constexpr uintptr_t kGetTextAt = 0x4F1F7A;
+constexpr uint8_t kGetTextBytes[] = {0x48, 0x8B, 0xD7, 0x48, 0x8D, 0x0D, 0x84, 0x9E,
+                                     0xFA, 0x00, 0xE8, 0xC7, 0xFC, 0xFF, 0xFF};
+constexpr uintptr_t kLookupAt = 0x4F1C64;
+constexpr uint8_t kLookupBytes[] = {0x48, 0x8B, 0xF2, 0x48, 0x83, 0xFA, 0xFF, 0x74, 0x5C, 0x48,
+                                    0x8B, 0x19, 0x48, 0x63, 0x41, 0x08, 0x48, 0x8D, 0x3C, 0xC3};
+constexpr uintptr_t kTextDict = 0x149BE08;     // {packages, count}; a package +0x18 rows, +0x20 count
+constexpr uintptr_t kScreenNameTable = 0x17BB800;  // 88 pointers to the names
+
+constexpr uintptr_t kGame = 0x1ED1FD0;  // the game object (SetActive's lea, MainMenuGame.cpp)
+constexpr uintptr_t kPausesAll = 0x80F24, kPauses1 = 0x80F38, kPauses2 = 0x80F3C,
+                    kPauses4 = 0x80F40;
+
+constexpr uintptr_t kMenuVtable = 0x11502A8;     // CMenu (its constructor +0x7D6750)
+constexpr uintptr_t kUiVtable = 0x1142260;       // CUi (+0x6DF580)
+constexpr uintptr_t kTextBoxVtable = 0x121E728;  // CTextBox (+0x97A5D0)
+
+// A CUi's fields.
+constexpr uintptr_t kShown = 0x75E, kActive = 0x75F;
+// A CMenu's.
+constexpr uintptr_t kJoystick = 0x7F8, kRemoveActions = 0x7FA, kOptionsMenu = 0x7FB,
+                    kPauseKind = 0x7FC, kInput = 0x800, kMenuActive = 0x810;
+// Any node: parent, next and previous sibling [live, bout 190]. The first child's offset is
+// found at run time (FindChildOffset): a pointer whose +0x38 is the node itself.
+constexpr uintptr_t kParent = 0x38, kNext = 0x40, kPrev = 0x48;
+// A text box's: text id (-1: its own string), own string, colour; its local place.
+constexpr uintptr_t kTextId = 0x1B8, kOwnText = 0x1C0, kColour = 0x1FC, kLocalX = 0x120,
+                    kLocalY = 0x124;
+
+uintptr_t Base() { return reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)); }
+
+// The only place memory is touched; no C++ objects here (__try).
+bool Rd(uintptr_t address, void* out, size_t size) {
+    if (address < 0x10000) return false;
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(address), size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+template <typename T>
+bool R(uintptr_t address, T* out) {
+    return Rd(address, out, sizeof(T));
+}
+
+uintptr_t P(uintptr_t address) {
+    uintptr_t v = 0;
+    return R(address, &v) && v >= 0x10000 && (v & 7) == 0 ? v : 0;
+}
+
+// A pointer to a string (any alignment).
+uintptr_t PS(uintptr_t address) {
+    uintptr_t v = 0;
+    return R(address, &v) && v >= 0x10000 ? v : 0;
+}
+
+bool Same(uintptr_t address, const uint8_t* bytes, size_t size) {
+    uint8_t buffer[64] = {};
+    return size <= sizeof(buffer) && Rd(address, buffer, size) &&
+           std::memcmp(buffer, bytes, size) == 0;
+}
+
+// A NUL-terminated string at `address`, up to `most` bytes.
+std::string Str(uintptr_t address, size_t most = 160) {
+    std::string out;
+    char chunk[16];
+    while (address && out.size() < most) {
+        if (!Rd(address, chunk, sizeof(chunk))) {
+            // Near the end of a page: byte by byte.
+            char c = 0;
+            while (out.size() < most && Rd(address, &c, 1) && c) {
+                out += c;
+                ++address;
+            }
+            return out;
+        }
+        for (char c : chunk) {
+            if (!c) return out;
+            out += c;
+        }
+        address += sizeof(chunk);
+    }
+    return out;
+}
+
+std::mutex g_settingsMutex;
+Settings g_settings;
+std::wstring g_dir;
+std::atomic<bool> g_on{false};
+
+int g_code = -1;      // -1 not checked, 0 not this build's, 1 ready (the game's thread)
+bool g_textOk = false;
+uintptr_t g_childOffset = 0;  // 0: not found yet
+int g_childTries = 0;
+
+bool CodeReady() {
+    if (g_code >= 0) return g_code == 1;
+    const uintptr_t b = Base();
+    bool names = true;
+    for (int i = 0; i < kScreenCount && names; ++i) {
+        names = Str(PS(b + kScreenNameTable + i * 8), 64) == kScreenNames[i];
+    }
+    const bool same = names && Same(b + kUiMapGetter, kUiMapGetterBytes, sizeof(kUiMapGetterBytes)) &&
+                      Same(b + kShow, kShowBytes, sizeof(kShowBytes)) &&
+                      Same(b + kSetActiveAt, kSetActiveBytes, sizeof(kSetActiveBytes)) &&
+                      Same(b + kPauseAllAt, kPauseAllBytes, sizeof(kPauseAllBytes)) &&
+                      Same(b + kPause4At, kPause4Bytes, sizeof(kPause4Bytes));
+    g_textOk = Same(b + kGetTextAt, kGetTextBytes, sizeof(kGetTextBytes)) &&
+               Same(b + kLookupAt, kLookupBytes, sizeof(kLookupBytes));
+    g_code = same ? 1 : 0;
+    Log(same ? "game menu: probe: the game's 88 screens (+0x%X), their menus and the pause counts "
+               "found; the language lookup %s"
+             : "game menu: probe: NOT this build's screen table or menu code (+0x%X; %s): the probe "
+               "does nothing",
+        static_cast<unsigned>(kUiMaps), g_textOk ? "found" : "NOT found (ids only)");
+    return same;
+}
+
+// The text of a text id from the loaded language packages (as +0x4F1C50 finds it; the PC
+// remap of +0x4F1EF0 is not applied). Empty when not found.
+std::string LookupText(uint64_t id) {
+    if (!g_textOk || id == ~0ull) return {};
+    const uintptr_t dict = Base() + kTextDict;
+    const uintptr_t packages = P(dict);
+    int32_t count = 0;
+    if (!packages || !R(dict + 8, &count) || count <= 0 || count > 64) return {};
+    const int64_t key = static_cast<int64_t>(id);
+    for (int i = 0; i < count; ++i) {
+        const uintptr_t package = P(packages + i * 8);
+        if (!package) continue;
+        const uintptr_t rows = P(package + 0x18);
+        int32_t n = 0;
+        if (!rows || !R(package + 0x20, &n) || n <= 0 || n > 4000000) continue;
+        int lo = 0, hi = n - 1;
+        while (lo <= hi) {
+            const int mid = lo + (hi - lo) / 2;
+            int64_t at = 0;
+            if (!R(rows + static_cast<uintptr_t>(mid) * 16, &at)) break;
+            if (at == key) return Str(PS(rows + static_cast<uintptr_t>(mid) * 16 + 8));
+            if (at < key) {
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+    }
+    return {};
+}
+
+std::string BoxText(uintptr_t box, uint64_t id, bool lookup) {
+    if (id != ~0ull) {
+        std::string t = lookup ? LookupText(id) : std::string();
+        return t.empty() ? std::string() : Clean(t);
+    }
+    const uintptr_t own = PS(box + kOwnText);  // refcounted: count at +0, UTF-8 from +4
+    return own ? Clean(Str(own + 4)) : std::string();
+}
+
+std::string Rva(uintptr_t v) {
+    char buffer[40];
+    const uintptr_t b = Base();
+    if (v >= b && v < b + 0x4000000) {
+        std::snprintf(buffer, sizeof(buffer), "+0x%llX", static_cast<unsigned long long>(v - b));
+    } else {
+        std::snprintf(buffer, sizeof(buffer), "%016llX", static_cast<unsigned long long>(v));
+    }
+    return buffer;
+}
+
+uintptr_t VtableOf(uintptr_t node) {
+    uintptr_t v = 0;
+    return R(node, &v) ? v : 0;
+}
+
+// The first child's offset: a pointer in the node whose own +0x38 (parent) is the node. Tried
+// on each shown screen until found; the result is logged once.
+void FindChildOffset(uintptr_t root) {
+    if (g_childOffset || g_childTries > 200) return;
+    ++g_childTries;
+    for (uintptr_t off = 0x08; off <= 0x130; off += 8) {
+        if (off == kParent || off == kNext || off == kPrev) continue;
+        const uintptr_t c = P(root + off);
+        if (c && c != root && P(c + kParent) == root) {
+            g_childOffset = off;
+            Log("game menu: probe: a node's first child is at +0x%llX (found on %s, vtable %s)",
+                static_cast<unsigned long long>(off), Rva(root).c_str(), Rva(VtableOf(root)).c_str());
+            return;
+        }
+    }
+    if (g_childTries == 200) {
+        Log("game menu: probe: no child pointer found in a screen's first 0x130 bytes: the lit "
+            "rows cannot be read (the screens and pauses still are)");
+    }
+}
+
+struct Node {
+    uintptr_t node;
+    int depth;
+};
+
+// Every node under `root` (itself first), depth first, at most `most`. A child list is walked
+// from its head: back along +0x48 from the first child pointer, then on along +0x40.
+void Walk(uintptr_t root, int most, std::vector<Node>* out) {
+    out->clear();
+    if (!g_childOffset || !root) return;
+    std::vector<Node> stack{{root, 0}};
+    while (!stack.empty() && static_cast<int>(out->size()) < most) {
+        const Node n = stack.back();
+        stack.pop_back();
+        out->push_back(n);
+        if (n.depth >= 40) continue;
+        uintptr_t c = P(n.node + g_childOffset);
+        if (!c || P(c + kParent) != n.node) continue;
+        for (int k = 0; k < most; ++k) {  // to the head
+            const uintptr_t prev = P(c + kPrev);
+            if (!prev || prev == c || P(prev + kParent) != n.node) break;
+            c = prev;
+        }
+        std::vector<uintptr_t> kids;
+        for (int k = 0; c && k < most; ++k) {
+            kids.push_back(c);
+            const uintptr_t next = P(c + kNext);
+            if (!next || next == c || P(next + kParent) != n.node) break;
+            c = next;
+        }
+        for (auto it = kids.rbegin(); it != kids.rend(); ++it) stack.push_back({*it, n.depth + 1});
+    }
+}
+
+bool IsTextBox(uintptr_t node) { return VtableOf(node) == Base() + kTextBoxVtable; }
+
+Box ReadBox(uintptr_t node) {
+    Box b;
+    b.box = node;
+    b.parent = P(node + kParent);
+    b.list = b.parent ? P(b.parent + kParent) : 0;
+    R(node + kTextId, &b.textId);
+    R(node + kColour, &b.colour);
+    return b;
+}
+
+// A row's place in its list (0 the head) and the list's length, by its siblings.
+void PlaceInList(uintptr_t row, int* index, int* count) {
+    *index = 0;
+    *count = 1;
+    const uintptr_t list = P(row + kParent);
+    uintptr_t c = row;
+    for (int k = 0; k < 500; ++k) {
+        const uintptr_t prev = P(c + kPrev);
+        if (!prev || prev == c || P(prev + kParent) != list) break;
+        ++*index;
+        c = prev;
+    }
+    c = row;
+    *count = *index + 1;
+    for (int k = 0; k < 500; ++k) {
+        const uintptr_t next = P(c + kNext);
+        if (!next || next == c || P(next + kParent) != list) break;
+        ++*count;
+        c = next;
+    }
+}
+
+Screen ReadScreen(int id) {
+    Screen s;
+    const uintptr_t object = P(Base() + kUiMaps + id * 8);
+    if (!object) return s;
+    s.present = true;
+    s.object = object;
+    uint8_t flags[2] = {};
+    if (Rd(object + kShown, flags, 2)) {
+        s.shown = flags[0] != 0;
+        s.active = flags[1] != 0;
+    }
+    if (VtableOf(object) == Base() + kMenuVtable) {
+        s.menu = true;
+        uint8_t m[5] = {};
+        if (Rd(object + kJoystick, m, sizeof(m))) {
+            s.options = m[kOptionsMenu - kJoystick] != 0;
+        }
+        int32_t kind = -1;
+        if (R(object + kPauseKind, &kind)) s.pauseKind = kind;
+        s.input = P(object + kInput) != 0;
+        uint8_t on = 0;
+        if (R(object + kMenuActive, &on)) s.menuActive = on != 0;
+    }
+    return s;
+}
+
+Pauses ReadPauses() {
+    Pauses p;
+    const uintptr_t game = Base() + kGame;
+    R(game + kPausesAll, &p.all);
+    R(game + kPauses1, &p.reason1);
+    R(game + kPauses2, &p.reason2);
+    R(game + kPauses4, &p.reason4);
+    return p;
+}
+
+// --- The game's thread -----------------------------------------------------------------
+
+Screen g_screens[kScreenCount];
+bool g_seen = false;
+Pauses g_pauses;
+FocusOrder g_focus;
+std::string g_litKey[kScreenCount];
+std::string g_tab[kScreenCount];
+uint64_t g_lastRead = 0;
+bool g_keyWas = false;
+int g_dumps = 0;
+int g_session = 0;
+std::vector<Node> g_nodes;
+
+bool KeyPressed() {
+    const bool down = (GetAsyncKeyState(VK_F10) & 0x8000) != 0 &&
+                      (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+    const bool edge = down && !g_keyWas;
+    g_keyWas = down;
+    if (!edge) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    return pid == GetCurrentProcessId();
+}
+
+const char* Kind(uintptr_t vtable) {
+    const uintptr_t b = Base();
+    if (vtable == b + kMenuVtable) return "CMenu";
+    if (vtable == b + kUiVtable) return "CUi";
+    if (vtable == b + kTextBoxVtable) return "CTextBox";
+    return "node";
+}
+
+std::string Hex(uint64_t v) {
+    char buffer[24];
+    std::snprintf(buffer, sizeof(buffer), "0x%llX", static_cast<unsigned long long>(v));
+    return buffer;
+}
+
+std::string Ptr(uintptr_t v) {
+    char buffer[24];
+    std::snprintf(buffer, sizeof(buffer), "%016llX", static_cast<unsigned long long>(v));
+    return buffer;
+}
+
+// The lit rows of one shown screen, logged when they change.
+void ReadLit(int id, const Screen& s, const Settings& settings) {
+    FindChildOffset(s.object);
+    Walk(s.object, settings.nodes, &g_nodes);
+    std::vector<Box> boxes;
+    for (const Node& n : g_nodes) {
+        if (IsTextBox(n.node)) boxes.push_back(ReadBox(n.node));
+    }
+    const std::vector<size_t> lit = Lit(boxes);
+    std::string key;
+    for (size_t i : lit) key += Ptr(boxes[i].box) + Hex(boxes[i].colour) + ";";
+    const KnownLabel* tab = LitLabel(boxes, lit, "tabs");
+    const KnownLabel* page = LitLabel(boxes, lit, "options");
+    const KnownLabel* legends = LitLabel(boxes, lit, "legends");
+    std::string tabText = std::string(tab ? tab->name : "-") + "/" + (page ? page->name : "-") +
+                          "/" + (legends ? legends->name : "-");
+    if (tabText != g_tab[id] && !(g_tab[id].empty() && tabText == "-/-/-")) {
+        g_tab[id] = tabText;
+        Log("game menu: %s (%d): tab %s, options page %s, legends tab %s (%zu text boxes, %zu "
+            "nodes)",
+            ScreenName(id), id, tab ? tab->name : "none lit", page ? page->name : "none lit",
+            legends ? legends->name : "none lit", boxes.size(), g_nodes.size());
+    }
+    if (key == g_litKey[id]) return;
+    g_litKey[id] = key;
+    if (lit.empty()) {
+        Log("game menu: %s (%d): no lit row (%zu text boxes)", ScreenName(id), id, boxes.size());
+        return;
+    }
+    for (size_t i : lit) {
+        const Box& b = boxes[i];
+        int index = 0, count = 0;
+        PlaceInList(b.parent, &index, &count);
+        const std::string text = BoxText(b.box, b.textId, settings.text);
+        // The row's other text boxes (its data: a count, a value, a description).
+        std::string data;
+        int shown = 0;
+        for (const Box& o : boxes) {
+            if (o.parent != b.parent || o.box == b.box || shown >= 6) continue;
+            const std::string t = BoxText(o.box, o.textId, settings.text);
+            if (t.empty()) continue;
+            data += (shown++ ? " | " : "") + t;
+        }
+        Log("game menu: %s (%d): lit \"%s\" (text id %s, colour %08X, box %s, row %s %d of %d in "
+            "list %s)%s%s",
+            ScreenName(id), id, text.c_str(), b.textId == ~0ull ? "none" : Hex(b.textId).c_str(),
+            b.colour, Ptr(b.box).c_str(), Ptr(b.parent).c_str(), index + 1, count,
+            Ptr(b.list).c_str(), data.empty() ? "" : "; its row: ", data.c_str());
+    }
+}
+
+void Dump(const Settings& settings, uint64_t now, const std::wstring& dir) {
+    std::string out;
+    char line[512];
+    std::snprintf(line, sizeof(line), "# game_menu dump %d at %.1f s (Ctrl+F10; docs/GAME-MENU.md)\n",
+                  g_dumps, now / 1000.0);
+    out += line;
+    out += "# " + Describe(ReadPauses()) + "\n# focus (newest active menu first):";
+    for (int f : g_focus.Order()) out += std::string(" ") + ScreenName(f);
+    out += "\n# child pointer at " + Hex(g_childOffset) + "\n\n## screens\n";
+    for (int id = 0; id < kScreenCount; ++id) {
+        const Screen s = ReadScreen(id);
+        std::snprintf(line, sizeof(line), "%2d %-28s %s %s\n", id, ScreenName(id), Ptr(s.object).c_str(),
+                      Describe(s).c_str());
+        out += line;
+    }
+    for (int id = 0; id < kScreenCount; ++id) {
+        const Screen s = ReadScreen(id);
+        if (!s.present || !s.shown) continue;
+        FindChildOffset(s.object);
+        Walk(s.object, settings.nodes, &g_nodes);
+        std::snprintf(line, sizeof(line), "\n## %d %s (%zu nodes)\n", id, ScreenName(id), g_nodes.size());
+        out += line;
+        for (const Node& n : g_nodes) {
+            const uintptr_t vt = VtableOf(n.node);
+            std::string row = std::string(static_cast<size_t>(n.depth) * 2, ' ') + Ptr(n.node) + " " +
+                              Kind(vt) + " " + Rva(vt);
+            if (vt == Base() + kUiVtable || vt == Base() + kMenuVtable) {
+                uint8_t f[2] = {};
+                Rd(n.node + kShown, f, 2);
+                row += f[0] ? " shown" : " hidden";
+                if (f[1]) row += " active";
+            }
+            float xy[2] = {};
+            if (Rd(n.node + kLocalX, xy, sizeof(xy))) {
+                std::snprintf(line, sizeof(line), " at (%.0f, %.0f)", xy[0], xy[1]);
+                row += line;
+            }
+            if (vt == Base() + kTextBoxVtable) {
+                const Box b = ReadBox(n.node);
+                row += " text id " + (b.textId == ~0ull ? std::string("none") : Hex(b.textId));
+                std::snprintf(line, sizeof(line), " colour %08X", b.colour);
+                row += line;
+                row += " \"" + BoxText(n.node, b.textId, settings.text) + "\"";
+            }
+            out += row + "\n";
+        }
+    }
+    if (!g_session) {
+        g_session = 1;
+        while (g_session < 100000 &&
+               GetFileAttributesW((dir + L"game_menu_dump_" + std::to_wstring(g_session) + L".log").c_str()) !=
+                   INVALID_FILE_ATTRIBUTES) {
+            ++g_session;
+        }
+    }
+    std::ofstream file(dir + L"game_menu_dump_" + std::to_wstring(g_session) + L".log",
+                       std::ios::binary | std::ios::app);
+    file << out << "\n";
+    Log("game menu: dump %d written to game_menu_dump_%d.log (%zu bytes)", g_dumps, g_session, out.size());
+}
+
+}  // namespace
+
+void OnGameThread(uint64_t now) {
+    if (!g_on.load(std::memory_order_relaxed)) return;
+    Settings settings;
+    std::wstring dir;
+    {
+        std::lock_guard lock(g_settingsMutex);
+        settings = g_settings;
+        dir = g_dir;
+    }
+    if (!CodeReady()) return;
+    const bool dump = KeyPressed();
+    if (!dump && now - g_lastRead < static_cast<uint64_t>(settings.everyMs)) return;
+    g_lastRead = now;
+
+    bool active[kScreenCount] = {};
+    for (int id = 0; id < kScreenCount; ++id) {
+        const Screen s = ReadScreen(id);
+        active[id] = s.menu && s.menuActive;
+        if (!g_seen || s != g_screens[id]) {
+            const bool quiet = IsHudScreen(id) && !settings.hud;
+            if (g_seen && !quiet) {
+                Log("game menu: screen %d %s: %s (was %s; object %s)", id, ScreenName(id),
+                    Describe(s).c_str(), Describe(g_screens[id]).c_str(), Ptr(s.object).c_str());
+            }
+            if (!s.shown) {
+                g_litKey[id].clear();
+                g_tab[id].clear();
+            }
+            g_screens[id] = s;
+        }
+    }
+    if (!g_seen) {
+        std::string shown;
+        for (int id = 0; id < kScreenCount; ++id) {
+            if (g_screens[id].shown) shown += std::string(shown.empty() ? "" : ", ") + ScreenName(id);
+        }
+        int registered = 0;
+        for (const Screen& s : g_screens) registered += s.present ? 1 : 0;
+        Log("game menu: probe: %d of 88 screens registered; shown now: %s", registered,
+            shown.empty() ? "none" : shown.c_str());
+        g_seen = true;
+    }
+    const Pauses p = ReadPauses();
+    if (p != g_pauses) {
+        Log("game menu: %s (was %s)", Describe(p).c_str(), Describe(g_pauses).c_str());
+        g_pauses = p;
+    }
+    if (g_focus.Update(active, kScreenCount)) {
+        std::string order;
+        for (int f : g_focus.Order()) order += std::string(order.empty() ? "" : ", ") + ScreenName(f);
+        Log("game menu: focus %s (active menus, newest first: %s)",
+            g_focus.Focus() < 0 ? "none" : ScreenName(g_focus.Focus()), order.empty() ? "none" : order.c_str());
+    }
+    for (int id = 0; id < kScreenCount; ++id) {
+        const Screen& s = g_screens[id];
+        if (s.present && s.shown && !IsHudScreen(id)) ReadLit(id, s, settings);
+    }
+    if (dump) {
+        ++g_dumps;
+        Dump(settings, now, dir);
+    }
+}
+
+void ReadSettings(const std::wstring& dir) {
+    static const wchar_t* kFile = L"game_menu.txt";
+    bool there = false;
+    const std::string text = switches::SwitchText(dir, kFile, &there);
+    const Settings s = there ? Parse(text) : Settings{};
+    bool changed = false;
+    {
+        std::lock_guard lock(g_settingsMutex);
+        changed = s.probe != g_settings.probe || s.everyMs != g_settings.everyMs ||
+                  s.nodes != g_settings.nodes || s.text != g_settings.text || s.hud != g_settings.hud;
+        g_settings = s;
+        g_dir = dir;
+    }
+    g_on.store(s.probe, std::memory_order_relaxed);
+    static bool logged = false;
+    if (!logged || changed) {
+        logged = true;
+        if (s.probe) {
+            Log("game menu: probe ON (game_menu.txt): the game's screens, menus, pause counts, focus "
+                "and lit rows logged as they change, every %d ms; Ctrl+F10 writes "
+                "game_menu_dump_N.log%s",
+                s.everyMs, s.unknown ? "; words not understood in it" : "");
+        } else if (there) {
+            Log("game menu: probe off (game_menu.txt without `probe`)%s",
+                s.unknown ? "; words not understood in it" : "");
+        }
+    }
+}
+
+}  // namespace tsv::gamemenu

@@ -1,0 +1,167 @@
+// Offline checks for the game menu probe (src/game/GameMenu.h, game_menu.txt; docs/GAME-MENU.md):
+// its settings, the screens' names, the lit-row rule and the focus order.
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "game/GameMenu.h"
+
+using namespace tsv::gamemenu;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+void Parsing() {
+    Check("no text: off", !Parse("").probe);
+    Check("probe", Parse("probe").probe);
+    Check("on", Parse("on").probe);
+    Check("probe then off", !Parse("probe off").probe);
+    const Settings s = Parse("probe every 250 nodes 9000 text 0 hud");
+    Check("every", s.everyMs == 250);
+    Check("nodes", s.nodes == 9000);
+    Check("text 0", !s.text);
+    Check("hud", s.hud);
+    Check("all known", !s.unknown);
+    Check("defaults", Parse("probe").everyMs == 100 && Parse("probe").nodes == 4000 &&
+                          Parse("probe").text && !Parse("probe").hud);
+    Check("every out of range", Parse("probe every 5").unknown && Parse("probe every 5").everyMs == 100);
+    Check("every not a number", Parse("probe every x").unknown);
+    Check("every without a value", Parse("probe every").unknown);
+    Check("unknown word", Parse("probe sideways").unknown && Parse("probe sideways").probe);
+    Check("comment", !Parse("# probe\n").probe && !Parse("# probe\n").unknown);
+    Check("comment after", Parse("probe # every 9").probe && Parse("probe # every 9").everyMs == 100);
+}
+
+void Screens() {
+    Check("88 names", sizeof(kScreenNames) / sizeof(kScreenNames[0]) == 88);
+    Check("0", std::string(ScreenName(0)) == "OverlayTitleE3");
+    Check("16 Reticle", std::string(ScreenName(16)) == "Reticle");
+    Check("31 GameMenu", std::string(ScreenName(31)) == "GameMenu");
+    Check("35 Settings", std::string(ScreenName(35)) == "Settings");
+    Check("57 PauseMenu", std::string(ScreenName(57)) == "PauseMenu");
+    Check("63 StartupMenu", std::string(ScreenName(63)) == "StartupMenu");
+    Check("79 PhotoMode", std::string(ScreenName(79)) == "PhotoMode");
+    Check("82 ConfirmationPopup", std::string(ScreenName(82)) == "ConfirmationPopup");
+    Check("83 RewardCelebration", std::string(ScreenName(83)) == "RewardCelebration");
+    Check("85 ToolUnlockFullscreen", std::string(ScreenName(85)) == "ToolUnlockFullscreen");
+    Check("87 last", std::string(ScreenName(87)) == "LegendsInvite");
+    Check("out of range", std::string(ScreenName(88)) == "?" && std::string(ScreenName(-1)) == "?");
+    Check("by name", ScreenId("WorldMap") == 36 && ScreenId("nope") == -1);
+    for (int i = 0; i < kScreenCount; ++i) {
+        if (ScreenId(kScreenNames[i]) != i) Check("names unique", false);
+    }
+    Check("HUD: reticle", IsHudScreen(16));
+    Check("HUD: tool wheel", IsHudScreen(25));
+    Check("not HUD: save notice", !IsHudScreen(29));
+    Check("not HUD: game menu", !IsHudScreen(31));
+    Check("not HUD: pause", !IsHudScreen(57));
+    Check("labels", FindLabel(0xFD3923112661BFF4ull) &&
+                        std::string(FindLabel(0xFD3923112661BFF4ull)->name) == "Gear");
+    Check("label bar", std::string(FindLabel(0x1F9A2D81FC0749E6ull)->bar) == "options");
+    Check("no label", FindLabel(1) == nullptr);
+}
+
+Box B(uintptr_t box, uintptr_t parent, uintptr_t list, uint32_t colour, uint64_t id = ~0ull) {
+    Box b;
+    b.box = box;
+    b.parent = parent;
+    b.list = list;
+    b.colour = colour;
+    b.textId = id;
+    return b;
+}
+
+void Lighting() {
+    // The title (bout 190): eight rows of one list, the highlighted one black.
+    std::vector<Box> title;
+    for (int i = 0; i < 8; ++i) {
+        title.push_back(B(0x1000 + i * 0x100, 0x2000 + i * 0x100, 0x9000, i == 3 ? 0xFF000000u : 0xFFD4D9D2u));
+    }
+    std::vector<size_t> lit = Lit(title);
+    Check("title: one lit", lit.size() == 1 && lit[0] == 3);
+    // Nothing differs: none lit.
+    title[3].colour = 0xFFD4D9D2u;
+    Check("title: none lit", Lit(title).empty());
+    // Two lists: the tab bar and a list of rows, each with its own lit box.
+    std::vector<Box> two;
+    const uint64_t tabs[] = {0x493A7ABD1845E903ull, 0xC83EE0348AC55DD8ull, 0xFD3923112661BFF4ull,
+                             0x113439B29E483399ull};
+    for (int i = 0; i < 4; ++i) two.push_back(B(0x100 + i, 0x200 + i, 0xA000, i == 2 ? 0xFFFFFFFFu : 0xFF808080u, tabs[i]));
+    for (int i = 0; i < 5; ++i) two.push_back(B(0x300 + i, 0x400 + i, 0xB000, i == 0 ? 0xFF000000u : 0xFFD4D9D2u));
+    lit = Lit(two);
+    Check("two lists: two lit", lit.size() == 2);
+    const KnownLabel* tab = LitLabel(two, lit, "tabs");
+    Check("the lit tab is Gear", tab && std::string(tab->name) == "Gear");
+    Check("no options page lit", LitLabel(two, lit, "options") == nullptr);
+    // Too small a list, or all different: nothing.
+    std::vector<Box> small = {B(1, 2, 3, 1), B(4, 5, 3, 2)};
+    Check("two boxes: none", Lit(small).empty());
+    std::vector<Box> mixed = {B(1, 2, 3, 1), B(4, 5, 3, 2), B(6, 7, 3, 3)};
+    Check("all different: none", Lit(mixed).empty());
+    // A box with no list falls back to its parent.
+    std::vector<Box> flat = {B(1, 9, 0, 5), B(2, 9, 0, 5), B(3, 9, 0, 6)};
+    lit = Lit(flat);
+    Check("parent as the list", lit.size() == 1 && lit[0] == 2);
+}
+
+void Focusing() {
+    FocusOrder f;
+    bool active[kScreenCount] = {};
+    Check("none at first", f.Focus() == -1 && !f.Update(active, kScreenCount));
+    active[31] = true;
+    Check("game menu: focus", f.Update(active, kScreenCount) && f.Focus() == 31);
+    Check("no change", !f.Update(active, kScreenCount));
+    active[82] = true;
+    Check("popup on top", f.Update(active, kScreenCount) && f.Focus() == 82);
+    Check("order", f.Order().size() == 2 && f.Order()[0] == 82 && f.Order()[1] == 31);
+    active[82] = false;
+    Check("popup gone: back", f.Update(active, kScreenCount) && f.Focus() == 31);
+    active[31] = false;
+    Check("all gone", f.Update(active, kScreenCount) && f.Focus() == -1);
+}
+
+void Describing() {
+    Screen s;
+    Check("not registered", Describe(s) == "not registered");
+    s.present = true;
+    s.shown = true;
+    s.menu = true;
+    s.menuActive = true;
+    s.options = true;
+    s.pauseKind = 9;
+    Check("a menu", Describe(s) == "SHOWN, menu ACTIVE, options pause, pause kind 9");
+    Screen t = s;
+    Check("equal", t == s);
+    t.menuActive = false;
+    Check("differs", t != s);
+    Pauses p{2, 0, 1, 1};
+    Check("pauses", Describe(p) == "pauses 2 (reason 1: 0, reason 2: 1, options menus: 1)");
+    Check("clean", Clean("a\nb") == "a b");
+    Check("clean cut", Clean(std::string(100, 'x'), 10) == std::string(10, 'x') + "...");
+    // A cut never splits a UTF-8 character ("é" is two bytes).
+    const std::string accents = "\xC3\xA9\xC3\xA9\xC3\xA9";
+    Check("clean utf-8", Clean(accents, 3) == "\xC3\xA9...");
+}
+
+}  // namespace
+
+int main() {
+    Parsing();
+    Screens();
+    Lighting();
+    Focusing();
+    Describing();
+    std::printf("game_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}
