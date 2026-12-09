@@ -41,6 +41,7 @@ add_library(tsushimavr SHARED
     src/game/SystemicDumpGame.cpp
     src/game/StoryProbeGame.cpp
     src/game/StoryStampGame.cpp
+    src/game/GameFadeGame.cpp
     src/game/PlaceJinGame.cpp
     src/game/BattlefieldDeadGame.cpp
     src/game/CombatFxProbeGame.cpp

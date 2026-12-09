@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "game/GameFade.h"
+#include "game/IkiGate.h"
 #include "game/SpiritStart.h"
 #include "game/StoryProbe.h"
 #include "game/StoryStamp.h"
@@ -167,7 +169,7 @@ void TestTrigger() {
 struct Run {
     Sequence q;
     Seen s;
-    int fadeOuts = 0, stamps = 0, places = 0, fadeIns = 0, summaries = 0, loud = 0;
+    int fadeOuts = 0, stamps = 0, places = 0, fadeIns = 0, summaries = 0, loud = 0, letGos = 0;
     Act last;
 
     Run() {
@@ -183,6 +185,7 @@ struct Run {
         fadeIns += last.fadeIn;
         summaries += last.summary;
         loud += last.loud;
+        letGos += last.letGoGameBlack;
         return last;
     }
     // Passes until the step changes (at most `most`).
@@ -220,7 +223,14 @@ void TestHappy() {
     r.s.placeDone = true;
     r.s.placeGround = true;
     r.Pass();
-    Check("happy: placed: fades in", r.fadeIns == 1 && r.q.step() == Step::FadeIn && !r.q.failed());
+    Check("happy: placed: watching he stays, still black",
+          r.q.step() == Step::Stay && r.fadeIns == 0 && r.q.black() && r.last.why && Has(r.last.why, "stays there"));
+    const uint64_t stayAt = r.s.now;
+    r.Until(Step::FadeIn);
+    Check("happy: stayed: fades in", r.fadeIns == 1 && r.q.step() == Step::FadeIn && !r.q.failed());
+    Check("happy: stayed his time first", r.s.now - stayAt >= kStayMs);
+    Check("happy: the stay is said", r.last.why && Has(r.last.why, "stayed on the shore"));
+    Check("happy: nothing placed again, no game black", r.places == 1 && r.letGos == 0 && r.q.replaces() == 0);
     Check("happy: no longer black", !r.q.black());
     r.Until(Step::Done);
     Check("happy: done, one summary", r.summaries == 1 && r.q.step() == Step::Done);
@@ -235,6 +245,7 @@ void TestHappy() {
     Check("happy: summary stamp", Has(line, "stamp 120 of 124 took"));
     Check("happy: summary Jin", Has(line, "Jin at (60334, -266242, -453), 5 m from the shore"));
     Check("happy: summary no failure", !Has(line, "FAILED"));
+    Check("happy: summary steps", Has(line, ", stay ") && Has(line, "fade in 3.0 s") && !Has(line, "placed again"));
     Check("happy: summary unread place", Has(r.q.Summary(r.s.now, nullptr), "Jin's place did not read"));
     r.q.Reset();
     Check("happy: reset watches again", r.q.step() == Step::Watch && r.q.took() == 0);
@@ -257,6 +268,7 @@ void TestAdult() {
         r.s.placeDone = true;
         r.s.placeGround = true;
         r.Pass();
+        r.Until(Step::Adult);
         Check("adult: young Jin: still black", r.q.step() == Step::Adult && r.fadeIns == 0 && r.q.black());
         Check("adult: young Jin: said", r.last.why && Has(r.last.why, "NOT the grown Jin (634 joints"));
         const uint64_t at = r.s.now;
@@ -275,12 +287,14 @@ void TestAdult() {
         r.s.placeEnded = true;
         r.s.heroJoints = kGrownJoints;
         r.Pass();
+        Check("adult: moved again: watched again", r.q.step() == Step::Stay);
+        r.Until(Step::FadeIn);
         Check("adult: the grown Jin: fades in", r.q.step() == Step::FadeIn && r.fadeIns == 1 && !r.q.failed());
         r.Until(Step::Done);
         const std::string line = r.q.Summary(r.s.now, nullptr);
         Check("adult: summary: the grown Jin", Has(line, "the grown Jin (655 joints)") && Has(line, "stamped twice"));
         Check("adult: summary: the steps' times", Has(line, "fade out 1.") && Has(line, "stamp again") &&
-                                                      Has(line, ", check ") && Has(line, "fade in 1.5 s"));
+                                                      Has(line, ", check ") && Has(line, "fade in 3.0 s"));
     }
     {
         // Never the grown Jin: one second stamp, then fade in anyway, loudly.
@@ -408,7 +422,7 @@ void TestFailures() {
         r.Pass();
         r.s.placeEnded = true;
         r.s.placeDone = true;  // no ground
-        r.Pass();
+        r.Until(Step::FadeIn);
         Check("no ground: fades in, not a failure", r.fadeIns == 1 && r.loud == 0 && !r.q.failed() && !r.q.ground());
     }
     {
@@ -459,6 +473,253 @@ void TestFailures() {
     }
 }
 
+// Bout 256: placed, then moved back 257 m by the game under the black.
+void TestStay() {
+    const auto placed = [](Run& r) {
+        r.s.trigger = true;
+        r.Pass();
+        r.Until(Step::Stamp);
+        r.s.stampEnded = true;
+        r.s.stampTook = 254;
+        r.s.stampAsked = 254;
+        r.Pass();
+        r.s.placeEnded = true;
+        r.s.placeDone = true;
+        r.s.placeGround = true;
+        r.Pass();
+    };
+    {
+        Run r;
+        placed(r);
+        Check("stay: watching", r.q.step() == Step::Stay && r.places == 1);
+        r.s.jinFromShore = 25700.0f;  // back where the dismount was
+        r.Pass();
+        Check("stay: moved away: placed again", r.q.step() == Step::Place && r.places == 2 && r.q.replaces() == 1);
+        Check("stay: moved away: said", r.last.why && Has(r.last.why, "257 m away") && Has(r.last.why, "(1 of 3)"));
+        Check("stay: still black, not loud", r.q.black() && r.fadeIns == 0 && r.loud == 0);
+        r.s.jinFromShore = 300.0f;  // the second place held
+        r.Pass();
+        Check("stay: placed again: watched again", r.q.step() == Step::Stay);
+        r.Until(Step::FadeIn);
+        Check("stay: stayed: fades in", r.fadeIns == 1 && !r.q.failed() && !r.q.strayed());
+        r.Until(Step::Done);
+        const std::string line = r.q.Summary(r.s.now, nullptr);
+        Check("stay: summary: placed again once", Has(line, "placed again 1 time") && !Has(line, "NOT on the shore"));
+    }
+    {
+        Run r;
+        placed(r);
+        r.s.jinFromShore = 25700.0f;  // the game keeps moving him back
+        r.Until(Step::FadeIn, 200);
+        Check("stray: placed again at most 3 times", r.q.replaces() == kMostReplaces && r.places == 1 + kMostReplaces);
+        Check("stray: still faded in (the grown Jin)", r.fadeIns == 1 && r.q.strayed());
+        r.Until(Step::Done);
+        Check("stray: summary says so", Has(r.q.Summary(r.s.now, nullptr), "(the game kept moving him: NOT on the shore)"));
+        Check("stray: within the whole cap", r.s.now - r.q.startedAt() <= kMostBlackMs);
+    }
+    {
+        Run r;
+        placed(r);
+        r.s.jinRead = false;
+        const uint64_t at = r.s.now;
+        r.Until(Step::FadeIn);
+        Check("stay: his place unread: goes on after its time", r.fadeIns == 1 && r.s.now - at >= kStayMostMs - 1000);
+    }
+    {
+        // Within the stray distance: not placed again.
+        Run r;
+        placed(r);
+        r.s.jinFromShore = kStrayCm - 100.0f;
+        r.Until(Step::FadeIn);
+        Check("stay: a few metres off is on the shore", r.places == 1 && r.fadeIns == 1);
+    }
+}
+
+// Bout 256: the game's own fade held black after the stamp; the mod's fade-in showed black.
+void TestGameBlack() {
+    Check("game black: the fade in is 3 s", kFadeInSeconds == 3.0f);
+    {
+        Run r;
+        r.s.trigger = true;
+        r.s.gameBlack = true;  // the dismount's black fill
+        r.Pass();
+        r.Until(Step::Stamp);
+        Check("game black: not touched before the stamp", r.letGos == 0);
+        r.s.stampEnded = true;
+        r.s.stampTook = 254;
+        r.s.stampAsked = 254;
+        r.Pass();
+        Check("game black: let go at the stamp's end", r.letGos == 1 && r.last.letGoGameBlack && r.places == 1);
+        r.s.gameBlack = false;  // it let go
+        r.s.placeEnded = true;
+        r.s.placeDone = true;
+        r.Until(Step::FadeIn);
+        Check("game black: then the view comes back", r.fadeIns == 1 && r.letGos == 1 && !r.q.failed());
+        r.Until(Step::Done);
+        Check("game black: in the summary", Has(r.q.Summary(r.s.now, nullptr), "the game's own black let go 1 time") &&
+                                                !Has(r.q.Summary(r.s.now, nullptr), "STILL"));
+    }
+    {
+        // Held again (or not let go at once): the black stays until it lets go.
+        Run r;
+        r.s.trigger = true;
+        r.s.gameBlack = true;
+        r.Pass();
+        r.Until(Step::Stamp);
+        r.s.stampEnded = true;
+        r.s.stampTook = 254;
+        r.s.stampAsked = 254;
+        r.s.placeEnded = true;
+        r.s.placeDone = true;
+        r.Until(Step::GameView);
+        Check("game black: held at the check: the game's view step", r.q.step() == Step::GameView && r.fadeIns == 0 &&
+                                                                    r.q.black() && r.last.letGoGameBlack);
+        Check("game black: said", r.last.why && Has(r.last.why, "letting it go"));
+        r.Pass(kGameClearEveryMs);
+        Check("game black: let go again after its time", r.last.letGoGameBlack);
+        r.s.gameBlack = false;
+        r.Pass();
+        Check("game black: let go: fades in", r.q.step() == Step::FadeIn && r.fadeIns == 1 && !r.q.failed() &&
+                                                 Has(r.last.why, "let go"));
+    }
+    {
+        // Never lets go: fade in anyway after kGameViewMostMs, loudly.
+        Run r;
+        r.s.trigger = true;
+        r.s.gameBlack = true;
+        r.Pass();
+        r.Until(Step::Stamp);
+        r.s.stampEnded = true;
+        r.s.stampTook = 254;
+        r.s.stampAsked = 254;
+        r.s.placeEnded = true;
+        r.s.placeDone = true;
+        r.Until(Step::GameView);
+        const uint64_t at = r.s.now;
+        r.Until(Step::FadeIn);
+        Check("game black: never: fades in loud", r.fadeIns == 1 && r.q.failed() && r.q.gameBlackLeft() &&
+                                                     Has(r.q.failure(), "still holds the view black"));
+        Check("game black: never: after its time", r.s.now - at >= kGameViewMostMs);
+        Check("game black: never: let go at most its count", r.letGos <= kMostGameClears && r.q.gameClears() == r.letGos);
+        r.Until(Step::Done);
+        Check("game black: never: summary", Has(r.q.Summary(r.s.now, nullptr), "(STILL holding)"));
+    }
+    {
+        // The stamp took nothing: the game's own black is its own (its scenes go on): left alone.
+        Run r;
+        r.s.trigger = true;
+        r.s.gameBlack = true;
+        r.Pass();
+        r.Until(Step::Stamp);
+        r.s.stampEnded = true;
+        r.Until(Step::Done);
+        Check("game black: nothing stamped: never let go", r.letGos == 0 && r.fadeIns == 1);
+    }
+}
+
+// The game's full-screen fade, as GameFade.h reads it (bytes as the game lays them out).
+void TestGameFade() {
+    using namespace tsv::gamefade;
+    uint8_t b[kFadeBytes] = {};
+    const auto layer = [&](int i, int32_t state, float alpha) {
+        uint8_t* l = b + kLayersAt + i * kLayerSize;
+        std::memcpy(l, &state, 4);
+        const float one = 1.0f;
+        std::memcpy(l + 0x8, &one, 4);
+        std::memcpy(l + 0x2C, &alpha, 4);  // the colour it fades to, alpha
+    };
+    Fade f = Parse(b);
+    Check("fade: all clear: not black", !HoldsBlack(f) && ClearMask(f) == 0);
+    // Bout 256: a layer holds opaque black, the colour shown opaque, the black byte set.
+    layer(1, kHolding, 1.0f);
+    const float shown = 1.0f;
+    std::memcpy(b + kAlphaAt, &shown, 4);
+    b[kBlackAt] = 1;
+    f = Parse(b);
+    Check("fade: holding: black", HoldsBlack(f) && f.black && f.layers[1].state == kHolding);
+    Check("fade: holding: layer 1 to let go", ClearMask(f) == 0x2u);
+    Check("fade: the warp's reset covers layers 1 and 2", (ClearMask(f) & kResetMask) == ClearMask(f));
+    Check("fade: describe", Has(Describe(f), "layer 1 holding") && Has(Describe(f), "the world not drawn"));
+    // Fading to opaque on layer 0 (the warp's reset skips it: written the same way).
+    layer(0, kFading, 1.0f);
+    f = Parse(b);
+    Check("fade: layer 0 covering too", ClearMask(f) == 0x3u && (ClearMask(f) & ~kResetMask) == 0x1u);
+    // A clear layer holding (a tint, not black), the black byte unset: not the black.
+    std::memset(b, 0, sizeof(b));
+    layer(2, kHolding, 0.3f);
+    f = Parse(b);
+    Check("fade: a light tint is not the black", !HoldsBlack(f) && ClearMask(f) == 0);
+    // Fading back is letting go already.
+    layer(2, kFadingBack, 0.0f);
+    f = Parse(b);
+    Check("fade: fading back is not covering", ClearMask(f) == 0);
+    // The idle layer as the game's reset leaves it.
+    uint8_t idle[kLayerSize];
+    std::memset(idle, 0xCD, sizeof(idle));
+    IdleLayerBytes(idle);
+    int32_t st = -1;
+    float step = 0.0f, a = -1.0f;
+    std::memcpy(&st, idle, 4);
+    std::memcpy(&step, idle + 0x8, 4);
+    std::memcpy(&a, idle + 0x2C, 4);
+    Check("fade: idle layer: state 0, step 1, clear", st == kIdle && step == 1.0f && a == 0.0f);
+    // The pieces: the world mode reads this fade's +0x10, the layers' size and place.
+    Check("fade: the world mode's black is the fade's +0x10",
+          kPieces[kPieceWorldMode].dataRva == kPieces[kPieceFade].dataRva + kBlackAt);
+    Check("fade: 3 layers of 0x30 from +0x20", kFadeBytes == 0xB0);
+    for (const auto& p : kPieces) {
+        Check("fade: each pattern parses", tsv::pieces::PatternSize(p.pattern) > 0);
+    }
+}
+
+// Iki stays out (IkiGate.h): never asked by the stamp, the watch names what moved.
+void TestIki() {
+    using namespace tsv::ikigate;
+    for (size_t i = 0; i < sizeof(kCamps) / sizeof(kCamps[0]); ++i) {
+        for (size_t j = i + 1; j < sizeof(kCamps) / sizeof(kCamps[0]); ++j) {
+            Check("iki: camps distinct", kCamps[i].id != kCamps[j].id);
+        }
+    }
+    for (size_t i = 0; i < sizeof(kGate) / sizeof(kGate[0]); ++i) {
+        Check("iki: gate names are missions or tasks", kGate[i].name[0] == 'm' || kGate[i].name[0] == 't');
+        Check("iki: a gate is not a camp", !Camp(kGate[i].id));
+    }
+    Check("iki: bout 256's roadblocks", Camp(0x2730C68A28A99CF0ull) && Camp(0xEFF2A071D554E8D8ull) &&
+                                            Camp(0xF708152D180C2C7Eull) && Camp(0xFA4AB4B6C8C0D548ull));
+    Check("iki: the unlock is the gate", Gate(0x8C216CB4CF970C43ull) && Never(0x8C216CB4CF970C43ull));
+    Check("iki: 0 is nothing", !Never(0));
+    // The prologue's own lists never name Iki (the stamp never asks it).
+    for (const MissionPlan& m : kMissions) Check("iki: not a prologue mission", !Never(m.id));
+    for (const tsv::storystamp::Named& n : kLoose) Check("iki: not a loose task", !Never(n.id));
+    for (const tsv::storystamp::Named& n : kGifts) Check("iki: not a gift", !Never(n.id));
+    // The watch: a graph with Iki's start shut, then bout 256's.
+    std::vector<Row> rows = Graph(20);
+    uint64_t next = 0x900000;
+    const auto add = [&](uint64_t id, uint64_t mission, int32_t graph, int32_t row) {
+        Row r;
+        r.word = static_cast<uint32_t>(rows.size());
+        r.id = id;
+        r.mission = mission;
+        r.slot = mission ? 400 : -1;
+        r.graph = graph;
+        r.row = row;
+        rows.push_back(r);
+    };
+    for (int i = 0; i < 4; ++i) add(next++, 0x31316BFA139EB4F3ull, kUnavailable, kRowNone);  // m_gp_iki_onboard
+    add(0x8C216CB4CF970C43ull, 0, kUnread, kRowNone);  // t_iki_unlock
+    Check("iki: shut", IkiMoved(rows).empty());
+    // A plan on this graph asks nothing of Iki's.
+    for (const Request& q : MakePlan(rows, true).requests) {
+        Check("iki: the plan never asks Iki", !Never(q.id) && q.mission != 0x31316BFA139EB4F3ull);
+    }
+    for (Row& r : rows) {
+        if (r.mission == 0x31316BFA139EB4F3ull) r.graph = kComplete, r.row = kRowComplete;
+        if (r.id == 0x8C216CB4CF970C43ull) r.row = kRowComplete;
+    }
+    const std::string moved = IkiMoved(rows);
+    Check("iki: bout 256's start named", Has(moved, "m_gp_iki_onboard Complete") && Has(moved, "t_iki_unlock complete"));
+}
+
 }  // namespace
 
 int main() {
@@ -470,6 +731,10 @@ int main() {
     TestTimeouts();
     TestFailures();
     TestAdult();
+    TestStay();
+    TestGameBlack();
+    TestGameFade();
+    TestIki();
     std::printf("spirit_start_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

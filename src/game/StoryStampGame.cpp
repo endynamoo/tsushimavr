@@ -16,6 +16,7 @@
 #include "core/SwitchFiles.h"
 #include "game/CameraProbe.h"
 #include "game/CutsceneSkipGame.h"
+#include "game/GameFadeGame.h"
 #include "game/ModSaveGame.h"
 #include "game/Occupation.h"
 #include "game/OccupationGame.h"
@@ -102,6 +103,12 @@ bool g_stampEnded = false;
 int g_stampTook = 0;
 bool g_restampEnded = false;
 uint32_t g_placeSerial = 0;  // placejin::LastOutcome's serial before the shore request
+spiritstart::Step g_lastStep = spiritstart::Step::Watch;  // for each step's time in the log
+// Iki stays out (IkiGate.h): watched for a while after a stamp (overrun's camps run after it).
+constexpr uint64_t kIkiWatchMs = 120000;
+constexpr uint64_t kIkiWatchEveryMs = 5000;
+uint64_t g_ikiWatchUntil = 0, g_ikiNext = 0;
+std::string g_ikiLast;
 
 // The stamp ended (read back, or gave up before asking anything): for the spirit start.
 void StampEnded(int took) {
@@ -202,6 +209,21 @@ void SayFlashback(const std::vector<Row>& rows, const char* when) {
     }
 }
 
+// Iki's gate (IkiGate.h) as the graph has it, logged when it changes: loud once anything of the
+// expansion's start moved (bout 256: overrun's Iki roadblocks started it through their rules).
+void SayIki(const std::vector<Row>& rows, const char* when) {
+    const std::string moved = IkiMoved(rows);
+    if (moved == g_ikiLast) return;
+    g_ikiLast = moved;
+    if (moved.empty()) {
+        Sayf("%s: %s: Iki is shut (its start's missions Unavailable, its gate tasks none)", kTag, when);
+    } else {
+        Sayf("%s: %s: IKI MOVED (the Director's Cut expansion's start; never asked by the stamp, "
+             "Iki's camps never asked by overrun): %s",
+             kTag, when, moved.c_str());
+    }
+}
+
 void LogPlan(const Plan& p, bool dry) {
     Sayf("%s: %s: %d rows, %d missions, %d loose, %d gifts (%zu requests in %d queue runs); %d "
          "already done; %zu listed tasks not in the graph",
@@ -256,6 +278,9 @@ void Finish(uint64_t now) {
              systemicdump::TaskStateName(m.before), systemicdump::TaskStateName(m.after));
     }
     SayFlashback(after, "at the read-back");
+    SayIki(after, "at the read-back");
+    g_ikiWatchUntil = now + kIkiWatchMs;
+    g_ikiNext = now + kIkiWatchEveryMs;
     g_phase = Phase::Done;
     g_skipUntil = now + kSkipAfterMs;
     if (g_seq.step() == spiritstart::Step::Stamp) return;  // the spirit start moves him
@@ -291,6 +316,9 @@ void Reset() {
     g_stampTook = 0;
     g_restampEnded = false;
     g_spiritDone.store(false, std::memory_order_relaxed);
+    g_lastStep = spiritstart::Step::Watch;
+    g_ikiWatchUntil = g_ikiNext = 0;
+    g_ikiLast.clear();
 }
 
 // The backup asked for and the stamp under way (both triggers; the spirit start's with its fade,
@@ -351,10 +379,31 @@ void SpiritStep(uint64_t now, bool armed, bool trigger) {
     const uint32_t joints = camera::HeroJoints(&heroTick);
     seen.heroSeen = joints != 0 && heroTick != 0 && now >= heroTick && now - heroTick <= kHeroFreshMs;
     seen.heroJoints = joints;
+    // Where Jin is (bout 256: the game moved him back after the place), only once he was placed.
+    float jin[3] = {};
+    seen.jinRead = storyprobe::JinPlace(jin);
+    seen.jinFromShore = seen.jinRead ? ShoreDistance(jin) : 0.0f;
+    // The game's own fade (GameFade.h; bout 256: the dismount's black fill held to the end).
+    std::string fadeNow;
+    seen.gameBlack = gamefade::HeldBlack(&fadeNow) == 1;
     const spiritstart::Act a = g_seq.Update(seen);
-    if (a.why) {
-        Sayf("%s: %s%s (%.1f s in)", kSpiritTag, a.loud ? "FAILED: " : "", a.why,
-             g_seq.startedAt() && now >= g_seq.startedAt() ? (now - g_seq.startedAt()) / 1000.0 : 0.0);
+    const double in =
+        g_seq.startedAt() && now >= g_seq.startedAt() ? (now - g_seq.startedAt()) / 1000.0 : 0.0;
+    if (g_seq.step() != g_lastStep) {
+        // Each step's time (the owner: keep the black short).
+        if (g_lastStep != spiritstart::Step::Watch) {
+            Sayf("%s: step \"%s\" took %.1f s (in all so far); now \"%s\" (%.1f s in)", kSpiritTag,
+                 spiritstart::StepName(g_lastStep), g_seq.StepMs(g_lastStep) / 1000.0,
+                 spiritstart::StepName(g_seq.step()), in);
+        }
+        g_lastStep = g_seq.step();
+    }
+    if (a.why) Sayf("%s: %s%s (%.1f s in)", kSpiritTag, a.loud ? "FAILED: " : "", a.why, in);
+    if (a.letGoGameBlack) {
+        std::string before, after;
+        const bool done = gamefade::LetGo(&before, &after);
+        Sayf("%s: the game's own fade held the view black (%s): %s (%s)", kSpiritTag, before.c_str(),
+             done ? "its covering layers let go, as a warp's start does" : "NOT let go", after.c_str());
     }
     if (a.fadeOut) {
         fade::ToBlack(spiritstart::kFadeOutSeconds, kFadeReason);
@@ -377,6 +426,10 @@ void SpiritStep(uint64_t now, bool armed, bool trigger) {
         placejin::Request(kShore[0], kShore[1], kShore[2], 0.0f, false, "the spirit start");
     }
     if (a.fadeIn) {
+        if (seen.gameBlack) {
+            Sayf("%s: fading back in with the game's own fade still holding black: %s", kSpiritTag,
+                 fadeNow.c_str());
+        }
         fade::FromBlack(spiritstart::kFadeInSeconds, kFadeReason);
         // A stamp still under way when the black ended (a timeout): it stops here.
         if (g_phase != Phase::Done && g_phase != Phase::Watch) {
@@ -387,9 +440,11 @@ void SpiritStep(uint64_t now, bool armed, bool trigger) {
         }
     }
     if (a.summary) {
-        float jin[3] = {};
-        const bool read = storyprobe::JinPlace(jin);
-        Say(g_seq.Summary(now, read ? jin : nullptr));
+        Say(g_seq.Summary(now, seen.jinRead ? jin : nullptr));
+        if (g_seq.took() > 0) {
+            std::vector<Row> rows;
+            if (ReadRows(&rows)) SayIki(rows, "the spirit start's end");
+        }
         g_spiritDone.store(true, std::memory_order_relaxed);
     }
 }
@@ -401,6 +456,16 @@ void NoteImage() {
     if (g_skipUntil && now > g_skipUntil) {
         g_skipUntil = 0;
         cutsceneskip::ForceSkip(false);
+    }
+    if (g_ikiWatchUntil && now >= g_ikiNext) {
+        // Iki's gate a while after the stamp (overrun's camps and fortress ask after it).
+        g_ikiNext = now + kIkiWatchEveryMs;
+        if (now > g_ikiWatchUntil) {
+            g_ikiWatchUntil = 0;
+        } else if (!storyprobe::InTitleWorld()) {
+            std::vector<Row> rows;
+            if (ReadRows(&rows)) SayIki(rows, "after the stamp");
+        }
     }
     const bool on = g_on.load(std::memory_order_relaxed);
     // Other parts' graph requests wait while a stamp may come or runs (overrun's camps let the
@@ -614,7 +679,7 @@ void ReadSwitch(const std::wstring& dir) {
                 on ? (s.dry ? "DRY (the plan is logged, nothing is written)"
                       : s.atGrant
                           ? "ON at_grant (the spirit start): a New game in the mod save folder plays "
-                            "the beach ride; at the gear grant (the archer shoots the horse) the "
+                            "the beach ride; at the dismount (the archer shoots the horse) the "
                             "view fades to black, the prologue is stamped to the shore after the "
                             "bridge, Jin is moved there and the view fades back in"
                           : "ON at_start: a New game just started in the mod save folder is stamped "

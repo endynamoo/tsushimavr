@@ -63,6 +63,8 @@
 #include <string>
 #include <vector>
 
+#include "game/IkiGate.h"
+
 namespace tsv::fortress {
 
 // --- The game's names --------------------------------------------------------------------
@@ -521,6 +523,7 @@ enum class ReWhy {
     NoGraphTask,     // a runtime task not found or not as expected
     Shared,          // shared with another location, or with its own other slots
     Skipped,         // in `skip`
+    Iki,             // an Iki camp: never (its rules start the Iki expansion; IkiGate.h)
     Count,
 };
 
@@ -537,6 +540,7 @@ inline const char* ReWhyText(ReWhy w) {
         case ReWhy::NoGraphTask: return "its graph task not found as expected: left";
         case ReWhy::Shared: return "shared with another location or slot: left";
         case ReWhy::Skipped: return "in 'skip'";
+        case ReWhy::Iki: return "an Iki camp: never (its rules start the Iki expansion)";
         default: return "?";
     }
 }
@@ -564,6 +568,7 @@ inline RePlan PlanReoccupy(const Candidate& c, const Settings& s) {
         return leave(ReWhy::StoryOrActivity);
     }
     if (s.skip.count(c.key)) return leave(ReWhy::Skipped);
+    if (ikigate::Camp(c.key) || ikigate::Camp(c.occ.id)) return leave(ReWhy::Iki);
     if (c.shared || c.sameAsOther) return leave(ReWhy::Shared);
     if (c.occ.state != 4) return leave(c.occupied == 0 ? ReWhy::NeverLiberated : ReWhy::Occupied);
     if (c.occupied != 0) return leave(ReWhy::Unreadable);  // Complete, yet not free on the map

@@ -299,6 +299,7 @@ enum class CampWhy {
     NeverLiberated,  // free without its liberation (the story's): left
     OddAmbient,
     NoGraphTask,
+    Iki,             // an Iki camp: never (its rules start the Iki expansion; IkiGate.h)
     Count,
 };
 
@@ -316,6 +317,7 @@ inline const char* CampWhyText(CampWhy w) {
         case CampWhy::NeverLiberated: return "free without its liberation (the story's): left";
         case CampWhy::OddAmbient: return "its NotOccupied mission is not an Ambient one: left";
         case CampWhy::NoGraphTask: return "its graph task not found as expected: left";
+        case CampWhy::Iki: return "an Iki camp: never (its rules start the Iki expansion)";
         default: return "?";
     }
 }
@@ -339,6 +341,8 @@ inline CampPlan PlanCamp(const fortress::Candidate& c, bool retake) {
     };
     if (!IsCampKind(c.kind)) return leave(CampWhy::NotCamp);
     if (!c.occ.set) return leave(CampWhy::NoTask);
+    // Bout 256: Iki's roadblocks asked Available started the Iki story through its rules.
+    if (ikigate::Camp(c.key) || ikigate::Camp(c.occ.id)) return leave(CampWhy::Iki);
     if (!c.occ.read || c.occ.state < 0 || c.occ.state > 4) return leave(CampWhy::Unreadable);
     if (c.occ.msnk != fortress::CampMissionKind(c.kind)) return leave(CampWhy::StoryOrActivity);
     if (c.shared || c.sameAsOther) return leave(CampWhy::Shared);
@@ -364,6 +368,7 @@ inline CampPlan PlanCamp(const fortress::Candidate& c, bool retake) {
         case fortress::ReWhy::NoGraphTask: return leave(CampWhy::NoGraphTask);
         case fortress::ReWhy::Shared: return leave(CampWhy::Shared);
         case fortress::ReWhy::StoryOrActivity: return leave(CampWhy::StoryOrActivity);
+        case fortress::ReWhy::Iki: return leave(CampWhy::Iki);
         default: return leave(CampWhy::Unreadable);
     }
 }

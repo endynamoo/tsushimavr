@@ -170,6 +170,29 @@ bool CallPlace(uintptr_t jin, const float* matrix, bool reset, uintptr_t setMatr
     }
 }
 
+// The horse he rides, moved to the spot with him (bout 256: placed while in the saddle, Jin was
+// back on his horse, 257 m away, 1.5 s later). The warp's own SetTransforms places the horse
+// beside him (PLACE-JIN.md step 5); the mod puts it at his spot, facing as it does: the same
+// SetWorldMatrix, and no velocity or spin when its vtable's slots are the entity's own setters.
+// SEH only. 0: no horse; 1: moved; -1: a call faulted.
+int CallPlaceMount(uintptr_t horse, const float* matrix, uintptr_t setMatrix, uintptr_t setVelocity,
+                   uintptr_t setSpin) {
+    alignas(16) const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    __try {
+        const uintptr_t vtable = *reinterpret_cast<const uintptr_t*>(horse);
+        reinterpret_cast<SetMatrixFn>(setMatrix)(horse, matrix);
+        if (*reinterpret_cast<const uintptr_t*>(vtable + kSlotVelocity) == setVelocity) {
+            reinterpret_cast<SetVectorFn>(setVelocity)(horse, zero);
+        }
+        if (*reinterpret_cast<const uintptr_t*>(vtable + kSlotSpin) == setSpin) {
+            reinterpret_cast<SetVectorFn>(setSpin)(horse, zero);
+        }
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
 // --- The game's thread ----------------------------------------------------------------------------
 
 Placer g_placer;
@@ -194,6 +217,22 @@ void Place(uintptr_t jin, const Act& a) {
         g_placer.Cancel();
         g_busy.store(false, std::memory_order_relaxed);
         return;
+    }
+    // His horse, when he rides it: with him at the last place (he is let go there).
+    const uintptr_t horse = Get<uintptr_t>(jin + animal::kMount);
+    if (a.reset && g_placer.phase() == Phase::Done && horse >= 0x10000 && !(horse & 7)) {
+        alignas(16) float horseNow[16] = {};
+        const bool haveHorse = Copy(horse + kWorldMatrix, horseNow, sizeof(horseNow));
+        alignas(16) float hm[16];
+        Spot hs = s;
+        hs.hasYaw = false;
+        PlaceMatrix(hs, haveHorse ? horseNow : nullptr, p, hm);
+        const int moved = CallPlaceMount(horse, hm, At(kSetWorldMatrix), At(kSetVelocity), At(kSetSpin));
+        alignas(16) float horseAfter[16] = {};
+        Copy(horse + kWorldMatrix, horseAfter, sizeof(horseAfter));
+        Sayf("%s: he rides: his horse %s (it was at (%.0f, %.0f, %.0f); it reads (%.0f, %.0f, %.0f) now)",
+             kTag, moved > 0 ? "moved to the spot with him" : "could NOT be moved (a call faulted)",
+             horseNow[12], horseNow[13], horseNow[14], horseAfter[12], horseAfter[13], horseAfter[14]);
     }
     if (a.reset) {
         alignas(16) float after[16] = {};
