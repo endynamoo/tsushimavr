@@ -89,7 +89,10 @@ void TestAdvice() {
     Check("advice: SMAA with pairs is fine", Advice(1, 0, true, false, Mode::Sharpen)[0] == 0);
     Check("advice: FSR native AA with pairs warns", Advice(5, 0, true, false, Mode::Off)[0] != 0);
     Check("advice: FSR native AA in mono is fine", Advice(5, 0, false, false, Mode::Fsr)[0] == 0);
-    Check("advice: FSR under native stereo is fine", Advice(5, 0, true, true, Mode::Fsr)[0] == 0);
+    Check("advice: FSR under native stereo warns (one history for both eyes, bout 244)",
+          std::strstr(Advice(5, 0, true, true, Mode::Fsr), "WARNING") != nullptr &&
+              std::strstr(Advice(5, 0, false, true, Mode::Off), "both eyes") != nullptr);
+    Check("advice: SMAA under native stereo is fine", Advice(1, 0, false, true, Mode::Off)[0] == 0);
     Check("advice: fsr asked with SMAA says so",
           std::strstr(Advice(1, 0, false, false, Mode::Fsr), "does not use FSR") != nullptr);
     Check("advice: the upscaler FSR is FSR", Advice(1, 2, false, false, Mode::Fsr)[0] == 0);
@@ -103,15 +106,14 @@ void TestAdvice() {
 // The start's line and the fall-back warning (the launcher's VR anti-aliasing rule).
 void TestModeLine() {
     const auto has = [](const std::string& line, const char* word) { return line.find(word) != std::string::npos; };
-    Check("mode: FSR with native stereo", has(ModeLine(5, 2, true, false), "FSR") &&
-                                              has(ModeLine(5, 2, true, false), "FSR 4") &&
-                                              has(ModeLine(5, 2, true, true), "because native stereo is on"));
-    Check("mode: DLSS, DLAA, XeSS with native stereo", has(ModeLine(4, 1, true, false), "DLSS because") &&
-                                                           has(ModeLine(4, 0, true, false), "DLAA because") &&
-                                                           has(ModeLine(6, 3, true, false), "XeSS because"));
+    Check("mode: FSR with native stereo points at the warning", has(ModeLine(5, 2, true, false), "FSR 4") &&
+                                                                    has(ModeLine(5, 2, true, true), "see the warning"));
+    Check("mode: DLSS, DLAA, XeSS with native stereo point at the warning",
+          has(ModeLine(4, 1, true, false), "DLSS with native stereo") &&
+              has(ModeLine(4, 0, true, false), "DLAA with native stereo") &&
+              has(ModeLine(6, 3, true, false), "XeSS with native stereo"));
     Check("mode: SMAA because the eyes alternate", ModeLine(1, 0, false, true) == "SMAA because the eyes alternate");
-    Check("mode: SMAA under native stereo says what would be right",
-          has(ModeLine(1, 0, true, false), "would be right"));
+    Check("mode: SMAA because native stereo is on", has(ModeLine(1, 0, true, false), "SMAA because native stereo is on"));
     Check("mode: temporal with alternating eyes points at the warning",
           has(ModeLine(5, 0, false, true), "while the eyes alternate"));
     Check("mode: mono", has(ModeLine(5, 2, false, false), "in mono"));

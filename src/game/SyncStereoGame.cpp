@@ -72,6 +72,11 @@ std::atomic<int> g_phase{0};             // 1 while the second render runs
 std::atomic<bool> g_eyes{false};         // eyes=1
 std::atomic<bool> g_particles{false};    // particles=1
 std::atomic<bool> g_eyeHistory{false};   // eye_history=1
+std::atomic<bool> g_aaTemporal{false};   // the game's AA or upscaler is temporal (SetGameAa)
+std::atomic<bool> g_aaKnown{false};
+char g_aaName[96] = "?";                 // its name (written once, before g_aaKnown)
+NoPairWatch g_noPair;                    // game thread
+uint64_t g_lastPoses = 0;                // camera::MainPoses() at the last frame end
 std::atomic<int> g_waitMs{3};            // wait_ms=
 std::atomic<uint32_t> g_posesInSecond{0};  // the camera hook's SetPose calls in second renders
 std::atomic<bool> g_foldOn{false};       // the second render folds the eye offset in
@@ -117,6 +122,7 @@ struct RateStats {
     uint64_t since = 0;            // GetTickCount64 at the window's start
     uint64_t frameEnds = 0;        // all ticks
     uint64_t notVr = 0;            // with the eyes: 3D ticks whose first render was no left eye
+    uint64_t notPosed = 0;         // of those, ticks the camera hook did not pose (a menu, pause)
     uint64_t presents0 = 0;        // probe::FrameIndex() at the start
     uint64_t headsetFrames0 = 0, headsetPairs0 = 0;
 };
@@ -198,6 +204,8 @@ uintptr_t MainCamera() {
 
 // --- The switch -------------------------------------------------------------------------------
 
+void WarnEyeHistory();
+
 std::string ReadSwitch(bool* there) {
     const std::wstring path = g_dir + L"native_stereo.txt";
     *there = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
@@ -239,6 +247,7 @@ void Apply(const Settings& s) {
     g_eyes.store(s.eyes, std::memory_order_relaxed);
     g_particles.store(s.particles, std::memory_order_relaxed);
     g_eyeHistory.store(s.eyeHistory, std::memory_order_relaxed);
+    if (s.eyeHistory != before.eyeHistory) WarnEyeHistory();
     g_waitMs.store(s.waitMs, std::memory_order_relaxed);
     g_health = HealthWindow{};
     g_judge = HealthJudge{};
@@ -397,7 +406,11 @@ void OnTemporal(SafetyHookContext& ctx) {
     // eye_history=1: each eye measured against its own last camera. Off (the default), the
     // previous camera is the last render's, the other eye's, which is what the game's one TAA
     // history texture holds: its reprojection stays consistent (as with alternating eyes).
-    if (g_eyeHistory.load(std::memory_order_relaxed) && g_bank[phase].valid) {
+    // With a temporal AA the game's one history texture holds the other eye's image: banked
+    // cameras would reproject it as this eye's last one (6 cm of doubling), so it is not used
+    // then (SetGameAa warns).
+    if (g_eyeHistory.load(std::memory_order_relaxed) &&
+        !g_aaTemporal.load(std::memory_order_relaxed) && g_bank[phase].valid) {
         WriteBankAsPrevious(camera, g_bank[phase]);
     }
 }
@@ -656,14 +669,16 @@ void SecondSummary(uint64_t now) {
         "(each eye %.1f fps), %.1f presents/s; of %llu asked: ran %llu (avg %.2f ms, worst %.2f "
         "ms on the game's thread), skipped %llu (%llu jobs still running after %d ms, %llu a job "
         "opened after frame end, %llu no scheduler flip seen), %llu no clock; jobs waited for in "
-        "%llu (avg %.2f ms, worst %.2f ms); %llu not a pair's left eye; headset %.1f fps, %.0f%% "
-        "of them pairs; SetPose in the second render %u%s",
+        "%llu (avg %.2f ms, worst %.2f ms); %llu not a pair's left eye (%llu of them the camera not "
+        "posed: a menu, the pause screen or a cutscene); headset %.1f fps, %.0f%% of them pairs; "
+        "SetPose in the second render %u%s",
         PerSecond(r.frameEnds, span), PerSecond(st.ran, span), PerSecond(st.ran, span),
         eyes ? "pairs" : "repeats", eyes ? PerSecond(st.ran, span) : PerSecond(r.frameEnds, span),
         PerSecond(presents - r.presents0, span), u(asked), u(st.ran),
         st.ran ? st.ms / st.ran : 0.0, st.worstMs, u(st.busy), u(st.running), g_waitMs.load(),
         u(st.open), u(st.noFlip), u(st.noClock), u(st.waited),
-        st.waited ? st.waitMs / st.waited : 0.0, st.worstWaitMs, u(r.notVr), PerSecond(hf, span),
+        st.waited ? st.waitMs / st.waited : 0.0, st.worstWaitMs, u(r.notVr), u(r.notPosed),
+        PerSecond(hf, span),
         hf ? 100.0 * static_cast<double>(hp) / static_cast<double>(hf) : 0.0,
         g_posesInSecond.exchange(0, std::memory_order_relaxed), state);
     st.ran = st.busy = st.running = st.open = st.noFlip = st.noClock = st.waited = 0;
@@ -895,6 +910,41 @@ void CutIfAsked(uintptr_t camera) {
     }
 }
 
+// Ticks without a pair while the game's AA is temporal: a WARNING once per 10 s
+// (NoPairWatch, SyncStereo.h). Game thread.
+void WatchNoPair(NoPair why, uint64_t now) {
+    g_noPair.Add(why, now);
+    if (!g_noPair.Due(now, g_aaTemporal.load(std::memory_order_relaxed))) return;
+    char reasons[400] = "";
+    size_t at = 0;
+    for (int i = 1; i < static_cast<int>(std::size(g_noPair.counts)); ++i) {
+        if (g_noPair.counts[i] == 0 || at >= sizeof(reasons)) continue;
+        const int n = snprintf(reasons + at, sizeof(reasons) - at, "%s%llu %s", at ? ", " : "",
+                               static_cast<unsigned long long>(g_noPair.counts[i]),
+                               NoPairName(static_cast<NoPair>(i)));
+        if (n > 0) at += static_cast<size_t>(n);
+    }
+    Log("sync stereo: WARNING: %llu of %llu 3D ticks in the last %llu s had no pair (%s) while the "
+        "game's AA is temporal (%s): its one history then takes the eyes one after the other and "
+        "blends them (a doubled, soft picture); SMAA has no history",
+        static_cast<unsigned long long>(g_noPair.Missing()),
+        static_cast<unsigned long long>(g_noPair.ticks),
+        static_cast<unsigned long long>((now - g_noPair.since) / 1000), reasons, g_aaName);
+    g_noPair.Clear(now);
+}
+
+void WarnEyeHistory() {
+    if (!g_aaKnown.load(std::memory_order_acquire) || !g_aaTemporal.load(std::memory_order_relaxed) ||
+        !g_eyeHistory.load(std::memory_order_relaxed) || g_mode.load() != Mode::On) {
+        return;
+    }
+    Log("sync stereo: WARNING: eye_history=1 is NOT used: the game's AA (%s) is temporal, and its "
+        "one history texture holds the other eye's image; each eye's own last camera would "
+        "reproject it as this eye's (6 cm of doubling). Take eye_history out of "
+        "native_stereo.txt, or set SMAA",
+        g_aaName);
+}
+
 // Where the tick's frame end returns: the first render is complete (its CPU half), the camera
 // holds what it drew with. Game thread.
 void OnFrameEnd(SafetyHookContext&) {
@@ -907,6 +957,10 @@ void OnFrameEnd(SafetyHookContext&) {
     const uintptr_t camera = MainCamera();
     g_mainCamera.store(camera, std::memory_order_relaxed);
     const Mode mode = g_mode.load(std::memory_order_acquire);
+    // Whether the camera hook posed the main view in this tick's first render.
+    const uint64_t poses = camera::MainPoses();
+    const bool posed = poses != g_lastPoses;
+    g_lastPoses = poses;
     if (g_backoff.Resume(now) && !g_broken.load()) {
         g_paused.store(false, std::memory_order_relaxed);
         g_health = HealthWindow{};
@@ -953,17 +1007,29 @@ void OnFrameEnd(SafetyHookContext&) {
                     settings.probeFrames);
             }
         }
+        NoPair why = NoPair::None;
         if (mode == Mode::On && SecondWanted()) {
             const Second result = RunSecond(camera, now);
-            if (result == Second::NotVr) ++g_rate.notVr;
+            if (result == Second::NotVr) {
+                ++g_rate.notVr;
+                if (!posed) ++g_rate.notPosed;
+            }
+            why = result == Second::Ran     ? NoPair::None
+                  : result == Second::NotVr ? (posed ? NoPair::NotLeft : NoPair::NotPosed)
+                  : result == Second::Fault ? NoPair::Off
+                                            : NoPair::Skipped;
             ++g_rate.frameEnds;
             Health(now, result != Second::NotVr && result != Second::NoClock, result);
             healthDone = true;
             SecondSummary(now);
         } else if (mode == Mode::On && g_paused.load(std::memory_order_relaxed)) {
+            why = NoPair::Paused;
             ++g_rate.frameEnds;
             SecondSummary(now);
+        } else if (mode == Mode::On) {
+            why = NoPair::Off;
         }
+        if (mode == Mode::On && g_eyes.load(std::memory_order_relaxed)) WatchNoPair(why, now);
     }
     if (!healthDone) Health(now, false, Second::NotVr);
     ReleaseDeferredGrass();
@@ -1228,6 +1294,14 @@ bool FallbackPairs() {
            g_eyes.load(std::memory_order_relaxed) &&
            (g_broken.load(std::memory_order_relaxed) || g_paused.load(std::memory_order_relaxed) ||
             !g_planOk.load(std::memory_order_acquire));
+}
+
+void SetGameAa(bool temporal, const char* name) {
+    if (g_aaKnown.load(std::memory_order_acquire)) return;
+    snprintf(g_aaName, sizeof(g_aaName), "%s", name ? name : "?");
+    g_aaTemporal.store(temporal, std::memory_order_relaxed);
+    g_aaKnown.store(true, std::memory_order_release);
+    WarnEyeHistory();
 }
 
 bool InSecondRender() {

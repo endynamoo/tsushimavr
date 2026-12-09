@@ -162,7 +162,16 @@ inline const char* Advice(unsigned aa, unsigned method, bool pairs, bool native,
     if (temporal && pairs && !native) {
         return "the game's picture is temporal while the eyes alternate (stereo_on.txt): its one "
                "history mixes the two eyes, which softens and ghosts near edges. SMAA has no "
-               "history; FSR is right in mono or native stereo (docs/UPSCALE.md)";
+               "history; FSR is right in mono (docs/UPSCALE.md)";
+    }
+    if (temporal && native) {
+        // Bout 244 (2026-12-09): FSR native AA under native stereo doubled the picture. The
+        // game keeps one history for both eyes (docs/NATIVE-STEREO.md B6), and each render
+        // blends in the last one, the other eye's.
+        return "WARNING: the game's picture is temporal under native stereo: the game keeps one "
+               "history for both eyes, so each eye blends in the other eye's last image (soft, "
+               "doubled near edges). SMAA has no history: the launcher writes it with native "
+               "stereo (docs/UPSCALE.md)";
     }
     return "";
 }
@@ -186,16 +195,14 @@ inline const char* GameTemporalName(unsigned aa, unsigned method) {
 }
 
 // The start's line: which anti-aliasing is in effect and why (the launcher's rule,
-// LauncherCore.h ChooseVrAa: the game's temporal upscaler with native stereo, where each eye
-// keeps its own history; SMAA while the eyes alternate). `native`: native stereo `on` runs;
-// `pairs`: stereo_on.txt.
+// LauncherCore.h ChooseVrAa: SMAA in stereo, native or alternating, as the game keeps one
+// history for both eyes). `native`: native stereo `on` runs; `pairs`: stereo_on.txt.
 inline std::string ModeLine(unsigned aa, unsigned method, bool native, bool pairs) {
     const char* temporal = GameTemporalName(aa, method);
     if (native) {
-        if (temporal) return std::string(temporal) + " because native stereo is on";
+        if (temporal) return std::string(temporal) + " with native stereo on (see the warning below)";
         return std::string(GameAaName(aa)) +
-               " with native stereo on: the game's FSR, DLSS or XeSS would be right here (the "
-               "launcher writes it)";
+               " because native stereo is on (the game keeps one history for both eyes)";
     }
     if (pairs) {
         if (!temporal) return std::string(GameAaName(aa)) + " because the eyes alternate";

@@ -32,6 +32,12 @@ bool FallbackPairs();
 
 // True while the second render's calls run (game thread). The camera hook leaves the main
 // view's pose as the first render had it then, and counts the call (NoteSecondRenderPose).
+// The game's anti-aliasing at start (render/UpscaleGame.cpp, once): `temporal` when it or the
+// upscaler keeps a history (SMAA T2x, TAA, DLAA, FSR, XeAA, an upscaler). The game has one
+// history for both eyes, so eye_history=1 is not used then, and ticks without a pair are warned
+// about every 10 s (the eyes then go through that history one after the other).
+void SetGameAa(bool temporal, const char* name);
+
 bool InSecondRender();
 void NoteSecondRenderPose();
 

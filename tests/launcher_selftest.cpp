@@ -1217,18 +1217,18 @@ void TestGuardAndHeadset() {
                                              !NativeStereoOn("on\noff\n") && !NativeStereoOn("# on\n") &&
                                              !NativeStereoOn("depth_state=1\n") && !NativeStereoOn("eyes=on\n"));
 
-    // The rule: native stereo -> the GPU's own temporal upscaler; alternating eyes -> SMAA.
+    // The rule: stereo, native or alternating, -> SMAA (the game keeps one history for both eyes;
+    // bout 244, 2026-12-09: FSR native AA under native stereo doubled the picture).
     const auto pick = [](bool native, bool pairs, GpuKind gpu, bool high = false) {
         return ChooseVrAa(native, pairs, gpu, high).aa;
     };
-    Check("vr aa: native on AMD is FSR", pick(true, false, GpuKind::Amd) == VrAa::Fsr &&
-                                             pick(true, true, GpuKind::Amd) == VrAa::Fsr);
-    Check("vr aa: native on RTX is DLSS, DLAA when already high",
-          pick(true, false, GpuKind::NvidiaRtx) == VrAa::Dlss && pick(true, false, GpuKind::NvidiaRtx, true) == VrAa::Dlaa);
-    Check("vr aa: native on Arc is XeSS", pick(true, false, GpuKind::IntelArc) == VrAa::Xess);
-    Check("vr aa: native elsewhere is FSR", pick(true, false, GpuKind::NvidiaOther) == VrAa::Fsr &&
-                                                pick(true, false, GpuKind::IntelOther) == VrAa::Fsr &&
-                                                pick(true, false, GpuKind::Other) == VrAa::Fsr);
+    Check("vr aa: no per-eye history yet", !kPerEyeHistory);
+    for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaRtx, GpuKind::NvidiaOther, GpuKind::IntelArc,
+                        GpuKind::IntelOther, GpuKind::Other}) {
+        Check("vr aa: native stereo is SMAA on any GPU", pick(true, false, gpu) == VrAa::Smaa &&
+                                                            pick(true, true, gpu) == VrAa::Smaa &&
+                                                            pick(true, false, gpu, true) == VrAa::Smaa);
+    }
     for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaRtx, GpuKind::IntelArc, GpuKind::Other}) {
         Check("vr aa: alternating eyes are SMAA on any GPU", pick(false, true, gpu) == VrAa::Smaa &&
                                                                  pick(false, true, gpu, true) == VrAa::Smaa);
@@ -1282,9 +1282,9 @@ void TestGuardAndHeadset() {
 
     // The Graphics page's line says what and why.
     const std::wstring amd = VrAaNote(ChooseVrAa(true, false, GpuKind::Amd, false), true, false, GpuKind::Amd);
-    Check("vr aa: the note for FSR", amd.find(L"FSR") != std::wstring::npos &&
-                                         amd.find(L"native stereo is on") != std::wstring::npos &&
-                                         amd.find(L"FSR 4") != std::wstring::npos);
+    Check("vr aa: the note for native stereo", amd.find(L"SMAA") != std::wstring::npos &&
+                                                   amd.find(L"native stereo is on") != std::wstring::npos &&
+                                                   amd.find(L"one history for both eyes") != std::wstring::npos);
     const std::wstring aer = VrAaNote(ChooseVrAa(false, true, GpuKind::Amd, false), false, true, GpuKind::Amd);
     Check("vr aa: the note for SMAA", aer.find(L"SMAA") != std::wstring::npos &&
                                           aer.find(L"alternate") != std::wstring::npos);

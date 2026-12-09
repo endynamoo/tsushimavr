@@ -82,6 +82,11 @@ void LogGame(Mode mode) {
     const bool native = syncstereo::CurrentMode() == syncstereo::Mode::On && !syncstereo::FallbackPairs();
     g_gameAa = aa;
     g_gameMethod = method;
+    // Native stereo's warnings (SyncStereoGame.h): the game's one history and the eyes.
+    {
+        const char* temporalName = GameTemporalName(aa, method);
+        syncstereo::SetGameAa(GameTemporal(aa, method), temporalName ? temporalName : GameAaName(aa));
+    }
     g_nativeAtStart = native;
     Log("upscale: the game's graphics at start: %lux%lu, AA %s, upscaler %s (quality %lu); "
         "stereo_on.txt %s, native stereo %s%s",

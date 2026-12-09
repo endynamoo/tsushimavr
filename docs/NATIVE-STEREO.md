@@ -608,9 +608,24 @@ the function's first bytes. What changed:
   P counts every present (menus and loading too), so P can be far above T after a load. Compare
   with `xr: loop frame avg` and `game: present fps`.
 
+**Bout 244 (2026-12-09), the first run with the second render: "a sort of doubling".**
+`native_stereo.txt` had `eye_history 1` and the launcher had written FSR native AA (temporal).
+Banked cameras against the game's one history texture are the 6 cm doubling above, and even
+without them a temporal AA blends each eye with the other's last image. Now: `eye_history=1` is
+not used while the game's AA is temporal (`sync stereo: WARNING: eye_history=1 is NOT used ...`),
+the launcher writes SMAA under native stereo too (docs/UPSCALE.md), and the log warns every 10 s
+while 3D ticks pass without a pair under a temporal AA (`sync stereo: WARNING: N of M 3D ticks in
+the last 10 s had no pair (reasons) ...`). In that run the pairs stopped at 10:18:25.5 because the
+owner pressed START (the pause screen): the camera hook was not called (no `camlock` lines, the
+floating screen on), so those ticks had no left eye to pair; the 10 s summary now says how many of
+its "not a pair's left eye" ticks were the camera not posed. The camera hook's eyes are
+`PairEyes` (SyncStereo.h, tested): with native pairs every pose is a left eye and the next pose
+after a native tick starts a pair even when the eyes go back to alternating (before, a pause
+right after a native tick made its first alternating pose a right eye).
+
 The new keys of `native_stereo.txt` (after the word `on`): `eyes=0` (the first gate),
 `eye_history=1`, `wait_ms=N`, and as before `particles=1`, `probe_frames=`, `probe_every=`.
-Tests: `sync_stereo_selftest` 131 checks (the jobs after the flip and the backoff added) (the words and keys, a hooked first instruction refused
+Tests: `sync_stereo_selftest` 149 checks (the eyes and the no-pair warning added) (the jobs after the flip and the backoff added) (the words and keys, a hooked first instruction refused
 in memory, `TextOfFile` on a made PE and on the exe, the health verdicts and the twice-in-a-row
 rule, the plan's 67 steps in the exe).
 

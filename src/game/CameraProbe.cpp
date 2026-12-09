@@ -1200,6 +1200,7 @@ std::mutex g_secondEyeMutex;
 capture::RenderedView g_secondEye;  // under g_secondEyeMutex
 uint64_t g_secondEyeFrame = 0;
 bool g_secondEyeReady = false;
+std::atomic<uint64_t> g_mainPoses{0};  // the main view's poses by the camera hook (MainPoses)
 
 void RecordView(uint64_t frame, const capture::RenderedView& view) {
     std::lock_guard lock(g_viewMutex);
@@ -19328,12 +19329,11 @@ void OnSetPose(SafetyHookContext& ctx) {
     // Matched-pair stereo: consecutive game frames render the left and right eye
     // from one frozen centre view. Only the world's own motion differs between them;
     // walking (3 cm per frame at a run) would otherwise read as false depth.
-    static uint64_t pairNumber = 0;
-    static int nextEye = 0;
+    // The eyes (syncstereo::PairEyes, tested in sync_stereo_selftest).
+    static syncstereo::PairEyes pairEyes;
     static float pairCentre[16]{};
     static cameramath::HeadSample pairHead;
     static float pairHalfIpd = 0.0f;
-    static uint64_t pairTick = 0;
 
     capture::RenderedView rendered;
     float tangents[2]{};
@@ -19452,7 +19452,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                 recenterHead = head;
                 recenterEpoch = epoch;
                 haveRecenter = true;
-                nextEye = 0;
+                pairEyes.Reset();
                 viewHeading.Reset();
                 Log("camlock: recentered at (%.2f,%.2f,%.2f) m yaw=%.1f deg, facing=%.1f "
                     "game camera=%.1f",
@@ -19464,7 +19464,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                 // turned to it since recentering. Straight ahead is now where they
                 // look. The position stays, so leaning and crouching do too.
                 recenter.yaw = cameramath::MakeRecenter(head).yaw;
-                nextEye = 0;
+                pairEyes.Reset();
                 Log("camlock: returned, yaw=%.1f deg, facing=%.1f game camera=%.1f",
                     recenter.yaw * 57.2957795f, front * 57.2957795f,
                     heading * 57.2957795f);
@@ -19613,31 +19613,26 @@ void OnSetPose(SafetyHookContext& ctx) {
         // Its part B (game/SyncStereo.h) renders twice a tick: with the same camera, no pairs;
         // with eyes=1 every tick is a whole pair, this the left eye.
         const bool tickPairs = syncstereo::PairsPerTick();
-        if (tickPairs) {
-            nextEye = 0;
-        }
         // native_stereo.txt `on` that cannot run or stopped: alternating eyes (its fail-safe).
         if ((g_pairStereo.load(std::memory_order_relaxed) || tickPairs ||
              syncstereo::FallbackPairs()) &&
             halfIpd > 0.0f &&
             !maindepth::Active() && !syncstereo::OnePerTick()) {
             std::lock_guard lock(recenterMutex);
-            if (nextEye == 0 || now - pairTick > 50) {
-                nextEye = 0;
-                ++pairNumber;
+            bool fresh = false;
+            const int eyeNow = pairEyes.Step(tickPairs, now, &fresh);
+            if (fresh) {
                 std::memcpy(pairCentre, centre, sizeof(pairCentre));
                 pairHead = head;
                 pairHalfIpd = halfIpd;
             }
-            pairTick = now;
             std::memcpy(centre, pairCentre, sizeof(centre));
-            head = cameramath::EyeSample(pairHead, nextEye, pairHalfIpd);
-            cameramath::EyeView(centre, nextEye, pairHalfIpd, t_pose);
-            rendered.pair = pairNumber;
-            rendered.eye = nextEye;
-            nextEye ^= 1;
+            head = cameramath::EyeSample(pairHead, eyeNow, pairHalfIpd);
+            cameramath::EyeView(centre, eyeNow, pairHalfIpd, t_pose);
+            rendered.pair = pairEyes.pair;
+            rendered.eye = eyeNow;
         } else {
-            nextEye = 0;
+            pairEyes.Reset();
             std::memcpy(t_pose, centre, sizeof(t_pose));
         }
         // Foliage (FoliageLayers.h): the layers' scales once per pair, and where each eye is.
@@ -19816,10 +19811,11 @@ void OnSetPose(SafetyHookContext& ctx) {
         PublishEyePose(heading, eye + 12, now);
     }
     RecordView(frame, rendered);
+    g_mainPoses.fetch_add(1, std::memory_order_relaxed);
     {
         std::lock_guard lock(g_secondEyeMutex);
-        g_secondEyeReady = rendered.vr && rendered.pair != 0 && rendered.eye == 0 &&
-                           syncstereo::PairsPerTick();
+        g_secondEyeReady = syncstereo::SecondEyeFor(rendered.vr, rendered.pair, rendered.eye,
+                                                    syncstereo::PairsPerTick());
         if (g_secondEyeReady) {
             g_secondEye = rendered;
             g_secondEye.eye = 1;
@@ -24965,6 +24961,8 @@ void FoliageMark() { g_foliageMarkWanted.store(true, std::memory_order_relaxed);
 int RenderedEye() {
     return g_cameraEye.load(std::memory_order_relaxed);
 }
+
+uint64_t MainPoses() { return g_mainPoses.load(std::memory_order_relaxed); }
 
 bool SecondEyeWaiting() {
     std::lock_guard lock(g_secondEyeMutex);

@@ -519,6 +519,101 @@ void TestHealth() {
 
 // --- The exe file's .text (FileText) -----------------------------------------------------------
 
+// The camera hook's eyes (PairEyes) and the ticks without a pair (bout 244, 2026-12-09: the
+// pairs stopped when the game was paused, and the log called those ticks "not a pair's left eye").
+void TestPairs() {
+    bool fresh = false;
+    {
+        PairEyes e;
+        bool allLeft = true, allFresh = true, allSecond = true;
+        for (uint64_t t = 0; t < 1000; ++t) {
+            const int eye = e.Step(true, 1000 + t * 7, &fresh);
+            allLeft = allLeft && eye == 0;
+            allFresh = allFresh && fresh;
+            allSecond = allSecond && SecondEyeFor(true, e.pair, eye, true);
+        }
+        Check("pairs: native, every tick a pair's left eye", allLeft && allFresh && e.pair == 1000);
+        Check("pairs: native, every tick leaves a right eye", allSecond);
+    }
+    {
+        // A tick whose second render was skipped, and two poses in one tick: still left eyes.
+        PairEyes e;
+        e.Step(true, 100, &fresh);
+        const int skipped = e.Step(true, 107, &fresh);
+        const int twice = e.Step(true, 107, &fresh);
+        Check("pairs: native, no parity carried across ticks", skipped == 0 && twice == 0 && fresh);
+    }
+    {
+        PairEyes e;
+        int eyes[6];
+        bool freshes[6];
+        for (int i = 0; i < 6; ++i) eyes[i] = e.Step(false, 100 + i * 14, &freshes[i]);
+        Check("pairs: alternating, left right left right",
+              eyes[0] == 0 && eyes[1] == 1 && eyes[2] == 0 && eyes[3] == 1 && eyes[4] == 0 &&
+                  eyes[5] == 1 && freshes[0] && !freshes[1] && freshes[2] && e.pair == 3);
+        Check("pairs: alternating leaves no right eye to a second render",
+              !SecondEyeFor(true, e.pair, 0, false));
+    }
+    {
+        PairEyes e;
+        e.Step(false, 100, &fresh);
+        const int late = e.Step(false, 100 + kPairGapMs + 1, &fresh);
+        Check("pairs: a late right eye starts a pair", late == 0 && fresh && e.pair == 2);
+    }
+    {
+        // Native, then paused (the eyes alternate), then native again mid-pair.
+        PairEyes e;
+        e.Step(true, 100, &fresh);
+        e.Step(true, 107, &fresh);
+        const int a = e.Step(false, 114, &fresh);
+        const bool aFresh = fresh;
+        const int b = e.Step(false, 121, &fresh);
+        const int c = e.Step(false, 128, &fresh);
+        const int back = e.Step(true, 135, &fresh);
+        Check("pairs: native to alternating starts with the left eye", a == 0 && aFresh && b == 1 && c == 0);
+        Check("pairs: alternating mid-pair back to native is a left eye", back == 0 && fresh);
+    }
+    {
+        PairEyes e;
+        e.Step(false, 100, &fresh);
+        e.Reset();
+        Check("pairs: a reset starts a pair", e.Step(false, 110, &fresh) == 0 && fresh);
+    }
+    Check("pairs: no right eye without VR, a pair, the left eye or native pairs",
+          !SecondEyeFor(false, 5, 0, true) && !SecondEyeFor(true, 0, 0, true) &&
+              !SecondEyeFor(true, 5, 1, true) && !SecondEyeFor(true, 5, 0, false) &&
+              SecondEyeFor(true, 5, 0, true));
+
+    // The warning's window.
+    {
+        NoPairWatch w;
+        Check("no pair: nothing before the first tick", !w.Due(50000, true));
+        w.Add(NoPair::None, 1000);
+        w.Add(NoPair::NotPosed, 1010);
+        w.Add(NoPair::NotPosed, 1020);
+        w.Add(NoPair::Paused, 1030);
+        Check("no pair: not before 10 s", !w.Due(1000 + kNoPairWarnMs - 1, true));
+        Check("no pair: the counts", w.ticks == 4 && w.Missing() == 3 &&
+                                         w.counts[static_cast<int>(NoPair::NotPosed)] == 2 &&
+                                         w.counts[static_cast<int>(NoPair::Paused)] == 1);
+        Check("no pair: due after 10 s with a temporal AA", w.Due(1000 + kNoPairWarnMs, true));
+        w.Clear(11000);
+        Check("no pair: cleared", w.ticks == 0 && w.Missing() == 0 && w.since == 11000);
+    }
+    {
+        NoPairWatch w;
+        w.Add(NoPair::Off, 1000);
+        Check("no pair: never with SMAA (the window starts over)",
+              !w.Due(1000 + kNoPairWarnMs, false) && w.ticks == 0 && w.since == 1000 + kNoPairWarnMs);
+        for (int i = 0; i < 100; ++i) w.Add(NoPair::None, 12000 + i);
+        Check("no pair: never when every tick was a pair", !w.Due(30000, true) && w.ticks == 0);
+    }
+    Check("no pair: every reason has a name",
+          std::strcmp(NoPairName(NoPair::NotPosed), "?") != 0 &&
+              std::strstr(NoPairName(NoPair::NotPosed), "pause") != nullptr &&
+              std::strcmp(NoPairName(NoPair::Off), "?") != 0);
+}
+
 void TestFileText() {
     // A made PE: one section before .text, .text's raw size smaller than its virtual size.
     std::vector<uint8_t> pe(0x2000, 0);
@@ -680,6 +775,7 @@ int main(int argc, char** argv) {
     TestMath();
     TestSecondRender();
     TestHealth();
+    TestPairs();
     TestFileText();
     std::string exe = argc > 1 ? argv[1] : "";
     if (exe.empty()) {

@@ -124,8 +124,8 @@ launcher writes, in VR (also over "Keep my graphics"):
   upscalers None, DLSS, FSR, XeSS; qualities Ultra Performance, Performance, Balanced,
   **Quality (3)**, Ultra Quality, Ultra Quality Plus.
 - The Graphics page says what VR uses and why, in amber (for example "VR anti-aliasing: the
-  game's FSR at Quality, because native stereo is on (each eye keeps its own history) on an
-  AMD GPU; AMD's driver makes it FSR 4 on an RX 9000.").
+  SMAA, because native stereo is on (the game keeps one history for both eyes; a temporal one
+  would double the picture)." since bout 244, 2026-12-09; docs/UPSCALE.md).
 - **Developers' override:** Mod page, Picture tab, "VR anti-aliasing and upscaler over the
   automatic choice" (`vr_aa.txt`: `smaa`, `fsr`, `dlss`, `dlaa`, `xess`; no file is
   automatic).

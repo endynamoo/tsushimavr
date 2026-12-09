@@ -657,8 +657,8 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
         }
     }
     const Profile& profile = flat ? s->flatProfile : s->vr;
-    // The VR anti-aliasing (LauncherCore.h ChooseVrAa): the game's own temporal upscaler for
-    // the GPU with native stereo, SMAA while the eyes alternate, vr_aa.txt over both.
+    // The VR anti-aliasing (LauncherCore.h ChooseVrAa): SMAA in stereo (native or alternating
+    // eyes: the game keeps one history for both), the profile's own in mono, vr_aa.txt over all.
     const VrAa vrAa =
         flat ? VrAa::Keep
              : ChooseVrAa(NativeStereoOn(ReadText(s->game + L"native_stereo.txt")),

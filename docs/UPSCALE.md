@@ -29,20 +29,22 @@ with 0.3). `no_sharpen_pipeline.txt` keeps the sharpened blit from being made (c
 `sharpen` is in `kOverlayPipelines`). The uninstall script removes both files.
 
 Log at start: `upscale: <mode>, sharpening <n>`, `upscale: the game's graphics at start: ...`,
-the anti-aliasing in effect and why (`upscale: FSR (the driver makes it FSR 4 on a Radeon RX
-9000) because native stereo is on`, `upscale: SMAA because the eyes alternate`), and a
-warning when the game's AA or upscaler is temporal while the eyes alternate. If native stereo
+the anti-aliasing in effect and why (`upscale: SMAA because native stereo is on (the game keeps
+one history for both eyes)`, `upscale: SMAA because the eyes alternate`), and a warning when the
+game's AA or upscaler is temporal in stereo, alternating or native. If native stereo
 falls back to alternating eyes while the game's picture is temporal, `upscale: WARNING: native
 stereo fell back ...` once (the game's AA cannot be changed while it runs).
 
 ## The launcher's automatic choice (2026-12-09)
 
-The owner: "Cut FSR 1, we'll use FSR 4", and "add DLSS and XeSS". In VR the launcher writes
-the game's own temporal upscaler for the GPU **when native stereo is on** (`native_stereo.txt`
-`on`, each eye with its own render): FSR at Quality on AMD (FSR 4 from the driver on an RX
-9000) and on any other card, DLSS at Quality on NVIDIA RTX (DLAA when `resolution.txt` is
-`eye` or the profile is 2160 lines), XeSS at Quality on Intel Arc. **While the eyes alternate**
-(`stereo_on.txt`) it writes SMAA and no upscaler. In mono the profile's own is kept. The
+The owner: "Cut FSR 1, we'll use FSR 4", and "add DLSS and XeSS". **In stereo** (native stereo,
+`native_stereo.txt` `on`, or alternating eyes, `stereo_on.txt`) the launcher writes SMAA and no
+upscaler: the game keeps one temporal history for both eyes, so a temporal AA blends each eye
+with the other's last image (bout 244, 2026-12-09: FSR native AA under native stereo doubled the
+picture; docs/NATIVE-STEREO.md B6). When each eye has its own history (`kPerEyeHistory` in
+LauncherCore.h), native stereo gets the GPU's own upscaler again: FSR at Quality on AMD (FSR 4
+from the driver on an RX 9000) and any other card, DLSS at Quality on NVIDIA RTX (DLAA when
+`resolution.txt` is `eye` or the profile is 2160 lines), XeSS at Quality on Intel Arc. In mono the profile's own is kept. The
 developers' override is `vr_aa.txt` (Mod, Picture). Table, game values and checks:
 docs/HEADSET-RESOLUTION.md.
 

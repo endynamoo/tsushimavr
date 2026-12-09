@@ -1034,6 +1034,99 @@ struct Backoff {
     void Good() { pauses = 0; }
 };
 
+// --- The eyes of the camera's poses ----------------------------------------------------------
+// The camera hook (CameraProbe.cpp) gives each pose of the main view an eye. Alternating eyes
+// (stereo_on.txt, and `on`'s fail-safe): the left eye starts a pair and the next pose is its
+// right eye, unless more than kPairGapMs passed (a new pair then). Native stereo with the eyes
+// (`on`, eyes=1, PairsPerTick): every pose is a pair's left eye, its right eye drawn by the same
+// tick's second render; nothing carries over from one tick to the next, so a pose that is not
+// followed by a second render (a skipped tick) cannot make the next one a right eye.
+
+inline constexpr uint64_t kPairGapMs = 50;
+
+struct PairEyes {
+    uint64_t pair = 0;   // the pair number of the last pose (1 the first)
+    int next = 0;        // the eye of the next pose (alternating eyes)
+    uint64_t tick = 0;   // the last pose's time (ms)
+    // One pose at `now`: its eye (0 left, 1 right); *fresh when it starts a pair.
+    int Step(bool tickPairs, uint64_t now, bool* fresh) {
+        if (tickPairs) next = 0;
+        *fresh = next == 0 || now - tick > kPairGapMs;
+        if (*fresh) {
+            next = 0;
+            ++pair;
+        }
+        tick = now;
+        const int eye = next;
+        // Native pairs: the right eye is the second render's, so the next pose starts a pair
+        // even when the eyes go back to alternating (a pause, the fall-back).
+        next = tickPairs ? 0 : eye ^ 1;
+        return eye;
+    }
+    // The next pose starts a pair (a recentre, a pose that makes no pair).
+    void Reset() { next = 0; }
+};
+
+// Whether a first render left a right eye for its tick's second render to draw.
+inline bool SecondEyeFor(bool vr, uint64_t pair, int eye, bool pairsPerTick) {
+    return vr && pair != 0 && eye == 0 && pairsPerTick;
+}
+
+// --- Ticks without a pair, with the game's temporal AA -------------------------------------------
+// Why a 3D tick under `on` with the eyes had no pair (the frame end's hook). The game's temporal
+// AA or upscaler keeps one history for both eyes: with eyes that alternate through it, it blends
+// them (a doubled picture); so whenever ticks pass without pairs while it is temporal, the log
+// warns once per kNoPairWarnMs.
+enum class NoPair : uint8_t {
+    None,       // the pair ran
+    NotPosed,   // the camera hook did not pose the main view this tick (a menu, the pause
+                // screen, a cutscene): the game's own camera, one image
+    NotLeft,    // posed, but not as a pair's left eye (no head, no IPD yet)
+    Skipped,    // the second render was skipped (jobs still running, no clock): the last pair
+                // is repeated
+    Paused,     // the second render paused (Backoff): the eyes alternate (AER)
+    Off,        // fell back for the run (a fault, the health, the crash guard): AER
+};
+
+inline const char* NoPairName(NoPair why) {
+    switch (why) {
+        case NoPair::None: return "a pair";
+        case NoPair::NotPosed: return "the camera not posed (a menu, the pause screen or a cutscene)";
+        case NoPair::NotLeft: return "posed, but not a pair's left eye";
+        case NoPair::Skipped: return "the second render skipped";
+        case NoPair::Paused: return "the second render paused (the eyes alternate)";
+        case NoPair::Off: return "the second render off for the run (the eyes alternate)";
+    }
+    return "?";
+}
+
+inline constexpr uint64_t kNoPairWarnMs = 10000;
+
+struct NoPairWatch {
+    uint64_t since = 0;    // the window's start (ms), 0 before the first tick
+    uint64_t ticks = 0;    // 3D ticks under `on` with the eyes
+    uint64_t counts[6] = {};  // by NoPair
+    void Add(NoPair why, uint64_t now) {
+        if (since == 0) since = now;
+        ++ticks;
+        ++counts[static_cast<int>(why)];
+    }
+    uint64_t Missing() const { return ticks - counts[static_cast<int>(NoPair::None)]; }
+    // True when the window is over (kNoPairWarnMs) and the warning is due: ticks without a pair
+    // while the game's AA is temporal. The window starts over either way.
+    bool Due(uint64_t now, bool temporal) {
+        if (since == 0 || now - since < kNoPairWarnMs) return false;
+        const bool due = temporal && Missing() > 0;
+        if (!due) Clear(now);
+        return due;
+    }
+    void Clear(uint64_t now) {
+        since = now;
+        ticks = 0;
+        for (uint64_t& c : counts) c = 0;
+    }
+};
+
 // Events per second over a span in milliseconds (0 for an empty span).
 inline double PerSecond(uint64_t count, uint64_t ms) {
     return ms ? 1000.0 * static_cast<double>(count) / static_cast<double>(ms) : 0.0;

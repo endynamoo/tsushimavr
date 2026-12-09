@@ -1054,9 +1054,12 @@ inline bool TemporalProfile(const Profile& p) { return p.upscaler != 0 || p.aa >
 // The owner, 2026-12-09: "Cut FSR 1, we'll use FSR 4", and "add DLSS and XeSS". The game has
 // its own FSR (which AMD's driver upgrades to FSR 4 on a Radeon RX 9000), DLSS (NVIDIA RTX) and
 // XeSS (Intel, any GPU). All three are temporal: one history, so they are right only when each
-// eye keeps its own, with native stereo (native_stereo.txt `on`: both eyes rendered each
-// tick). With alternating eyes (stereo_on.txt, AER) one history mixes the two eyes: SMAA and no
-// upscaler then. In mono (neither), the profile's own choice is kept. vr_aa.txt (Mod, Picture:
+// eye keeps its own. The game keeps one history for both eyes, with alternating eyes
+// (stereo_on.txt, AER) and with native stereo too (native_stereo.txt `on`: both eyes rendered
+// each tick, one after the other through the same history; docs/NATIVE-STEREO.md B6): bout 244
+// (2026-12-09), FSR native AA under native stereo doubled the picture. So stereo is SMAA and no
+// upscaler until each eye has its own history (kPerEyeHistory). In mono (neither), the
+// profile's own choice is kept. vr_aa.txt (Mod, Picture:
 // developers only) overrides the choice. The game's values (GhostOfTsushima.exe v1053.9.1110,
 // the name tables after "XeAA" at file offset 0x14993B8): AA 0 Off, 1 SMAA, 2 SMAAT2x, 3 TAA,
 // 4 DLAA, 5 FSR, 6 XeAA; UpscaleMethod 0 None, 1 DLSS, 2 FSR, 3 XeSS; UpscaleQuality 0 Ultra
@@ -1137,16 +1140,19 @@ struct VrAaPick {
 // The choice. `native`: native_stereo.txt `on`; `pairs`: stereo_on.txt; `high`: the game
 // already draws many pixels (resolution.txt `eye`, or a 4K profile), where DLSS's own
 // resolution is enough and DLAA is the better use of the card.
+// Each eye with its own temporal history under native stereo: not yet (see above).
+inline constexpr bool kPerEyeHistory = false;
+
 inline VrAaPick ChooseVrAa(bool native, bool pairs, GpuKind gpu, bool high, VrAa forced = VrAa::Keep) {
     if (forced != VrAa::Keep) return {forced, true};
-    if (native) {
+    if (native && kPerEyeHistory) {
         switch (gpu) {
             case GpuKind::NvidiaRtx: return {high ? VrAa::Dlaa : VrAa::Dlss, false};
             case GpuKind::IntelArc: return {VrAa::Xess, false};
             default: return {VrAa::Fsr, false};  // AMD, and any other card: FSR runs anywhere
         }
     }
-    return {pairs ? VrAa::Smaa : VrAa::Keep, false};
+    return {native || pairs ? VrAa::Smaa : VrAa::Keep, false};
 }
 
 // Whether the game already draws many pixels: resolution.txt `eye`, or a profile of 2160 lines.
@@ -1212,6 +1218,10 @@ inline std::wstring VrAaNote(const VrAaPick& pick, bool native, bool pairs, GpuK
     std::wstring line = L"VR anti-aliasing: ";
     line += VrAaName(pick.aa);
     if (pick.forced) return line + L" (vr_aa.txt, Mod, Picture).";
+    if (native && !kPerEyeHistory) {
+        return line + L", because native stereo is on (the game keeps one history for both eyes; a "
+                      L"temporal one would double the picture).";
+    }
     if (native) {
         line += L", because native stereo is on (each eye keeps its own history) on ";
         line += GpuKindName(gpu);

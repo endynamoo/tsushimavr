@@ -65,6 +65,10 @@ bool RecordSecondEye();
 // True when this tick's view was a pair's left eye and its right eye is not recorded yet
 // (RecordSecondEye would record it). Changes nothing.
 bool SecondEyeWaiting();
+// How many times the camera hook has posed the main view (it counts every pose it finished,
+// in VR or not). Unchanged over a tick: the game did not pose its camera through the hook (a
+// menu, the pause screen), so that tick has no pair. Any thread.
+uint64_t MainPoses();
 
 
 // Latest camera palette basis/position written by the game. Safe to call from
