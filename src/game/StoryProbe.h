@@ -14,7 +14,8 @@
 // ever written to the game.
 //
 // The words (one or more a line, # starts a comment): probe, voices, off, and the stamp's own
-// (StoryStamp.h): stamp, gifts, nogifts, dry. Other words are counted as not understood.
+// (StoryStamp.h): stamp, gifts, nogifts, dry, shore, noshore, at_grant, at_start. Other words are
+// counted as not understood.
 //
 // `voices` (docs/OWN-STORY.md 3, read only): every spoken line the game loads (its voice file's
 // name, "<line>~<speaker>+<take>", as lang_<language>_audio names the files) is written once to
@@ -44,6 +45,11 @@ struct Settings {
     // With the stamp: Jin moved to the shore spawn after the read-back (PlaceJinGame.h). On
     // unless `noshore`.
     bool shore = true;
+    // When the stamp runs (docs/STORY-STAMP.md "Spirit start"): `at_grant` (the default) waits for
+    // the beach ride's gear grant (the archer shoots the horse), fades to black, stamps, moves Jin
+    // to the shore and fades back in; `at_start` stamps as soon as the new game has settled (the
+    // first version: no ride, no fade).
+    bool atGrant = true;
 };
 
 namespace detail {
@@ -84,6 +90,8 @@ inline Settings Parse(const std::string& text, bool present, int* bad) {
         else if (w == "dry") s.dry = true;
         else if (w == "shore") s.shore = true;
         else if (w == "noshore") s.shore = false;
+        else if (w == "at_grant") s.atGrant = true;
+        else if (w == "at_start") s.atGrant = false;
         else if (w == "off") s.probe = s.voices = s.stamp = s.dry = false;
         else ++notUnderstood;
         at = end;

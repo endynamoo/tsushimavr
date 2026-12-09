@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 // Placing Jin, the game side (docs/PLACE-JIN.md; the pure part is PlaceJin.h). The game's own
@@ -19,6 +20,17 @@ void Request(float x, float y, float z, float yaw, bool hasYaw, const char* who)
 
 // Any thread: a request is waiting or holding him.
 bool Busy();
+
+// Any thread: how the last finished request ended (the spirit start waits for it). `serial`
+// counts the finished ones (0: none yet); `done`: he was placed (else it failed or was refused);
+// `ground`: on the ground the ray found; `at`: where he was put (cm).
+struct Outcome {
+    uint32_t serial = 0;
+    bool done = false;
+    bool ground = false;
+    float at[3] = {};
+};
+Outcome LastOutcome();
 
 // Every image of the main view (the camera hook, the game's thread). `inPlay`: the gameplay
 // camera (not a cutscene or a menu).

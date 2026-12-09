@@ -632,20 +632,24 @@ same byte-checked `+0x6C2520` / `+0x6C5B80` as `crunch_occupy`).
 | `dry` | Log the guard and the plan, write nothing (no backup, no request) |
 | `nogifts` / `gifts` | Leave out / keep the give list (on with `stamp`) |
 | `noshore` / `shore` | Leave Jin where he is / move him to the shore spawn after the read-back (on with `stamp`; [PLACE-JIN.md](PLACE-JIN.md)) |
+| `at_grant` / `at_start` | When it stamps: at the beach ride's gear grant, inside a fade to black (the spirit start, below; **the default**) / as soon as the new game settled (the first version, no fade) |
 | `off` | Everything in the file off |
 
 ### The guard (all must hold; each refusal is one log line)
 
-1. **The save:** the mod's folder is in use and `save.txt` said **`fresh` at this launch**
-   (`modsave::LaunchChoice`). Never `carry` (the owner's carried save) or `original`. Not in safe
-   mode, not flat (the stamp runs only from the VR camera hook).
+1. **The save:** the mod's folder is in use (never the game's own folder). Since 2026-12-09 (the
+   owner) any `save.txt` choice: a New game there is stamped whatever saves the folder holds. Not
+   in safe mode, not flat (the stamp runs only from the VR camera hook).
 2. **A new game, just started** (`Guard`): not the title world (its graph is the last save's);
    `m_gp_invasion` **Active** with at most 4 of its rows complete; the other 7 prologue missions,
    `m_am_suppress_systemics` and `m_am_ariake_temple` **Unavailable**; the loose
    `t_open_world_start` not done; `huptask_stone_stance` complete (the new game's starting rows,
    set 1 s after the graph). Every listed mission must have this build's row count (63, 11, 85,
    18, 35, 38, 15, 21, 6), else "another game build?" and no stamp.
-3. Held for **3 s**, then read again after the backup.
+3. Held for **3 s**, then read again after the backup (with `at_grant` the read-back after the
+   backup only logs the guard: the grant itself may change the graph, bout 249's 5557 tasks; it
+   still refuses the title's world). With `at_grant` the guard arms the spirit start; the grant
+   may come later, while the beach is under way.
 
 ### What it does, in order
 
@@ -680,18 +684,44 @@ same byte-checked `+0x6C2520` / `+0x6C5B80` as `crunch_occupy`).
    `+0x93F2E0`, no velocity, `CHero`'s reset after a warp), once he is in play, held there until
    the game's ground ray finds the ground. He keeps the way he faces.
 
-### Test it in one run (VR, a fresh save, the original saves untouched)
+### Spirit start (`at_grant`, the default with `stamp`; 2026-12-09, `feat/spirit-start`)
 
-1. `save.txt` = `fresh` (the launcher's "Start fresh"). If `TsushimaVR Save\<id>\` already has
-   saves, the folder is used as it is; a New Game there is still a fresh-folder new game.
-2. `story.txt` = `probe stamp` (the probe logs every change too). For a first look without
-   writing: `probe stamp dry`.
-3. Start from TsushimaVR.exe, **New Game**. Within ~5 s of the beach's first frame
-   `tsushimavr.log` shows `story stamp: the graph: a new game, just started`, the backup path,
-   `the plan: ...`, 11 queue runs, and the cutscene fast-forwarding.
-4. ~6 s later: `read back: ...`, the misses, the rules line and Jin's place. Then, once the
-   gameplay camera is up, the `place jin:` lines: moved, held, the ground found, `done`. Note
-   where Jin stands and what plays.
+The owner's design: a New game plays the intro's beach ride in VR; when the archer shoots the
+horse the game grants Jin two batches of gear (ITEMS-AND-INVENTORY.md). Right there the view
+fades to black, the prologue is stamped (stamp A above), Jin is moved to the shore after the
+bridge (PLACE-JIN.md), and the view fades back in. Code: `src/game/SpiritStart.h` (the grant's
+markers and the sequence; `spirit_start_selftest`), driven from `StoryStampGame.cpp`; the fade is
+`fade::ToBlack` / `fade::FromBlack` (`src/xr/Fade.h`, `fade_selftest`): the vignette pass's fade
+and, once fully black, the seamless boot's black quad, held while a reason is (let go after
+120 s whatever holds it).
+
+1. **Armed** when the guard above held 3 s in this new game (`spirit start: armed`), with the
+   count of prompt stops over so far (`promptstop::ClosedSoFar`).
+2. **The grant:** any of `guptask_traveler_upgrade_00`, `t_adachi_armor`, `t_hachiman_charm`,
+   `cosmetic_sword_kit_dd`, `cosmetic_mask_06`, `cosmetic_saddle_horse_07` complete, or one more
+   prompt stop over than at the arming (the new-item card). Line: `spirit start: the grant: ...`.
+   With `dry`: the plan is logged, nothing fades or moves.
+3. **Fade to black** (1 s), 0.3 s held, then the stamp: backup, requests, read-back (45 s at most).
+4. **Jin to the shore** (`placejin::Request`, the ground found; 60 s at most). Not if the stamp
+   took nothing or with `noshore`.
+5. **Fade back in** (1.5 s). The whole black is cut at 110 s. Any failure fades in at once with
+   `spirit start: FAILED: ...`.
+6. The end: `spirit start: done in N s: stamp X of Y took, Jin at (x, y, z), M m from the shore`
+   (`ENDED EARLY ... FAILED: <why>` when a step failed).
+
+### Test it in one run (VR, the mod's save folder, the original saves untouched)
+
+1. `save.txt`: any choice that uses the mod's folder (`fresh` or `carry`; not `original`).
+2. `story.txt` = `probe stamp` (the probe logs every change too; `at_grant` is the default). For a
+   first look without writing: `probe stamp dry`. The old trigger: `probe stamp at_start`.
+3. Start from TsushimaVR.exe, **New Game** (the VR menu's or the game's). Within ~5 s of the
+   beach's first frame `tsushimavr.log` shows `story stamp: the graph: a new game, just started`
+   and `spirit start: armed`.
+4. **Ride the beach to the archer.** When he shoots the horse: `spirit start: the grant: ...`,
+   the view fades to black, then the backup path, `the plan: ...`, 11 queue runs, `read back:
+   ...`, the `place jin:` lines (moved, held, the ground found, `done`), the fade back in, and
+   the summary `spirit start: done in N s: ...`. Note where Jin stands and what plays. (With
+   `at_start` the stamp runs at step 3 with no fade, as before.)
 5. Open the menu: the map, the gear (katana, tanto, armour), the techniques. Save, quit, load the
    save, and check the probe's new `story_tasks_N.csv` keeps the prologue Complete.
 6. Send `tsushimavr.log`, `story_probe_*.log`, `story_tasks_*.csv`.

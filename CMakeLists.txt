@@ -107,6 +107,7 @@ add_library(tsushimavr SHARED
     src/game/MeleePhysics.cpp
     src/game/BowPhysics.cpp
     src/xr/HeadTracking.cpp
+    src/xr/Fade.cpp
     src/xr/HudLayer.cpp
     src/xr/DebugPanelLayer.cpp
     src/xr/MenuRealmLayer.cpp
@@ -688,8 +689,10 @@ set_target_properties(title_scene_selftest PROPERTIES
 #   build\bin\story_stamp_selftest.exe (story.txt's stamp, src/game/StoryStamp.h)
 #   build\bin\place_jin_selftest.exe (place.txt and the stamp's shore, src/game/PlaceJin.h)
 #   build\bin\battlefield_selftest.exe (battlefield.txt's probe, src/game/BattlefieldDead.h)
+#   build\bin\spirit_start_selftest.exe (story.txt's at_grant, src/game/SpiritStart.h)
+#   build\bin\fade_selftest.exe (the fade to black as a call, src/xr/Fade.h)
 foreach(crunch_test systemic_dump_selftest jin_buffs_selftest story_probe_selftest story_stamp_selftest
-                    battlefield_selftest place_jin_selftest)
+                    battlefield_selftest place_jin_selftest spirit_start_selftest fade_selftest)
     add_executable(${crunch_test} tests/${crunch_test}.cpp)
     target_include_directories(${crunch_test} PRIVATE src)
     target_compile_options(${crunch_test} PRIVATE /permissive- /utf-8 /W3)

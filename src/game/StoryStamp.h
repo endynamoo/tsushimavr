@@ -1,13 +1,13 @@
 #pragma once
 
-// The story stamp, step A (docs/STORY-STAMP.md, "Built"): a new game in the mod's fresh save is
+// The story stamp, step A (docs/STORY-STAMP.md, "Built"): a new game in the mod's save folder is
 // stamped to the shore after the bridge. The pure part: the lists, the new-game guard, the
 // request plan, the check afterwards and the backup's name; tested on its own
 // (story_stamp_selftest). The game side is StoryStampGame.cpp.
 //
 // story.txt's word `stamp` (off by default; StoryProbe.h Parse). It acts only when:
-// - the mod's save folder is in use and save.txt said `fresh` at this launch (never the
-//   owner's original or carried save), and
+// - the mod's save folder is in use (any save.txt choice since 2026-12-09; never the
+//   game's own save folder), and
 // - the task graph is a new game's, just started (Guard below): m_gp_invasion Active with at most
 //   kMostEarlyRows of its rows complete, the other seven prologue missions, the systemics switch
 //   and the temple Unavailable, the loose t_open_world_start not done, and the new game's
@@ -257,7 +257,10 @@ struct GuardResult {
     std::string why;       // what it read, or why not
 };
 
-inline GuardResult Guard(const std::vector<Row>& rows) {
+// `anyRows`: the spirit start's guard (story.txt `at_grant`): m_gp_invasion Active with any
+// number of its rows complete (the beach ride is under way when the gear is granted); the rest
+// as above.
+inline GuardResult Guard(const std::vector<Row>& rows, bool anyRows = false) {
     GuardResult g;
     char b[256];
     if (rows.empty()) {
@@ -280,7 +283,7 @@ inline GuardResult Guard(const std::vector<Row>& rows) {
                 g.why = b;
                 return g;
             }
-            if (done > kMostEarlyRows) {
+            if (!anyRows && done > kMostEarlyRows) {
                 std::snprintf(b, sizeof(b),
                               "%s has %d rows complete (more than %d: the beach is under way, not "
                               "just started)",
@@ -315,7 +318,8 @@ inline GuardResult Guard(const std::vector<Row>& rows) {
         return g;
     }
     g.newGame = true;
-    g.why = "a new game, just started: m_gp_invasion Active, the rest of the prologue Unavailable";
+    g.why = anyRows ? "a new game's prologue: m_gp_invasion Active, the rest of the prologue Unavailable"
+                    : "a new game, just started: m_gp_invasion Active, the rest of the prologue Unavailable";
     return g;
 }
 

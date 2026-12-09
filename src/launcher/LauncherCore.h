@@ -554,9 +554,12 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"jin_buffs.txt",
         // The story stamp (docs/STORY-STAMP.md): `probe` logs every task's state change once a
         // second, read only (story_probe_N.log, story_tasks_N.csv); `voices` logs each voice line
-        // the game loads, once (docs/OWN-STORY.md); `stamp` (with `dry`, `nogifts`) stamps a new
-        // game in the fresh mod save to the shore after the bridge, backing the save folder up
-        // first (TsushimaVR Save\backup-<time>, kept by the uninstaller). Off with no file.
+        // the game loads, once (docs/OWN-STORY.md); `stamp` (with `dry`, `nogifts`, `noshore`)
+        // stamps a New game in the mod save folder to the shore after the bridge, backing the save
+        // folder up first (TsushimaVR Save\backup-<time>, kept by the uninstaller); `at_grant`
+        // (the default with `stamp`: the spirit start) waits for the beach ride's gear grant, fades
+        // to black, stamps, moves Jin to the shore and fades back in; `at_start` stamps at once.
+        // Off with no file.
         L"story.txt",
         // Placing Jin (docs/PLACE-JIN.md): "x y z" or "x y z yaw" (cm, degrees) moves him there
         // once each time the file's text changes in the game, as the game's own warp places him,

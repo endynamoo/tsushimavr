@@ -19,10 +19,13 @@
 #include "game/Occupation.h"
 #include "game/OccupationGame.h"
 #include "game/PlaceJinGame.h"
+#include "game/PromptStopGame.h"
+#include "game/SpiritStart.h"
 #include "game/StoryProbe.h"
 #include "game/StoryProbeGame.h"
 #include "game/StoryStamp.h"
 #include "platform/CrashGuard.h"
+#include "xr/Fade.h"
 
 namespace tsv::storystamp {
 namespace {
@@ -42,6 +45,7 @@ std::atomic<bool> g_on{false};     // story.txt `stamp`
 std::atomic<bool> g_gifts{true};
 std::atomic<bool> g_dry{false};
 std::atomic<bool> g_shore{true};   // story.txt `shore` (on unless `noshore`)
+std::atomic<bool> g_atGrant{true}; // story.txt `at_grant` (the default) or `at_start`
 std::atomic<bool> g_gate{false};   // the save, the folder, safe mode: all as needed
 std::atomic<bool> g_backupAsked{false};
 std::atomic<int> g_backupResult{0};  // 0 waiting, 1 done, -1 failed
@@ -65,7 +69,9 @@ void Sayf(const char* format, ...) {
 
 // --- The game's thread ----------------------------------------------------------------------------
 
-enum class Phase { Watch, Backup, Stamp, Settle, Check, Done };
+// Black: the spirit start (at_grant) saw the grant and fades to black; its sequence starts the
+// backup (BeginBackup) once the view is black.
+enum class Phase { Watch, Black, Backup, Stamp, Settle, Check, Done };
 
 Phase g_phase = Phase::Watch;
 Settle g_settle;
@@ -76,6 +82,23 @@ std::vector<Request> g_asked;
 std::vector<Row> g_before;
 int g_group = 0;
 int g_unresolved = 0, g_refused = 0;
+
+// The spirit start (SpiritStart.h): its sequence, the latch that a new game's prologue was seen
+// (since the title), the prompt stops over when it was, and how the stamp ended.
+constexpr const char* kSpiritTag = "spirit start";
+constexpr const char* kFadeReason = "spirit start";
+spiritstart::Sequence g_seq;
+bool g_armed = false;
+int g_promptBase = 0;
+bool g_stampEnded = false;
+int g_stampTook = 0;
+uint32_t g_placeSerial = 0;  // placejin::LastOutcome's serial before the shore request
+
+// The stamp ended (read back, or gave up before asking anything): for the spirit start.
+void StampEnded(int took) {
+    g_stampEnded = true;
+    g_stampTook = took;
+}
 
 // Every word, with its mission (by slot, cached for this read).
 bool ReadRows(std::vector<Row>* out) {
@@ -157,10 +180,13 @@ void Finish(uint64_t now) {
     std::vector<Row> after;
     if (!ReadRows(&after)) {
         Sayf("%s: the graph did NOT read back: the check is skipped", kTag);
+        // Asked but not read back: the spirit start counts them as taken (it moves Jin).
+        StampEnded(static_cast<int>(g_asked.size()));
         g_phase = Phase::Done;
         return;
     }
     const Readback c = Verify(g_before, after, g_asked);
+    StampEnded(c.took);
     Sayf("%s: read back: %d of %zu requests took, %zu did NOT; %d not asked (task did not check "
          "out), %d not queued",
          kTag, c.took, g_asked.size(), c.missed.size(), g_unresolved, g_refused);
@@ -189,6 +215,9 @@ void Finish(uint64_t now) {
         Sayf("%s: unasked: mission %s %s -> %s", kTag, Hex(m.mission).c_str(),
              systemicdump::TaskStateName(m.before), systemicdump::TaskStateName(m.after));
     }
+    g_phase = Phase::Done;
+    g_skipUntil = now + kSkipAfterMs;
+    if (g_seq.step() == spiritstart::Step::Stamp) return;  // the spirit start moves him
     float jin[3] = {};
     const bool shore = g_shore.load(std::memory_order_relaxed);
     if (storyprobe::JinPlace(jin)) {
@@ -202,8 +231,6 @@ void Finish(uint64_t now) {
     // play, held until the ground there is found. He keeps the way he faces (the facing is still
     // unread: docs/STORY-STAMP.md unknown 2).
     if (shore) placejin::Request(kShore[0], kShore[1], kShore[2], 0.0f, false, "the story stamp");
-    g_phase = Phase::Done;
-    g_skipUntil = now + kSkipAfterMs;
 }
 
 void Reset() {
@@ -215,6 +242,77 @@ void Reset() {
     g_group = 0;
     g_unresolved = g_refused = 0;
     g_lastWhy.clear();
+    g_seq.Reset();
+    g_armed = false;
+    g_promptBase = 0;
+    g_stampEnded = false;
+    g_stampTook = 0;
+}
+
+// The backup asked for and the stamp under way (both triggers).
+void BeginBackup(uint64_t now) {
+    cutsceneskip::ForceSkip(true);
+    g_backupResult.store(0, std::memory_order_relaxed);
+    g_backupAsked.store(true, std::memory_order_relaxed);
+    g_waitUntil = now + kBackupWaitMs;
+    g_phase = Phase::Backup;
+}
+
+// The stamp gave up before asking anything.
+void GiveUp(const char* why) {
+    Sayf("%s: %s", kTag, why);
+    cutsceneskip::ForceSkip(false);
+    g_phase = Phase::Done;
+    StampEnded(0);
+}
+
+// One step of the spirit start's sequence with what it sees now, and what it asks for done.
+void SpiritStep(uint64_t now, bool armed, bool grant) {
+    spiritstart::Seen seen;
+    seen.now = now;
+    seen.armed = armed;
+    seen.grant = grant;
+    seen.title = storyprobe::InTitleWorld();
+    seen.stampEnded = g_stampEnded;
+    seen.stampTook = g_stampTook;
+    seen.stampAsked = static_cast<int>(g_asked.size());
+    seen.shore = g_shore.load(std::memory_order_relaxed);
+    const placejin::Outcome o = placejin::LastOutcome();
+    seen.placeEnded = o.serial != g_placeSerial && !placejin::Busy();
+    seen.placeDone = o.done;
+    seen.placeGround = o.ground;
+    const spiritstart::Act a = g_seq.Update(seen);
+    if (a.why) {
+        Sayf("%s: %s%s (%.1f s in)", kSpiritTag, a.loud ? "FAILED: " : "", a.why,
+             g_seq.startedAt() && now >= g_seq.startedAt() ? (now - g_seq.startedAt()) / 1000.0 : 0.0);
+    }
+    if (a.fadeOut) fade::ToBlack(spiritstart::kFadeOutSeconds, kFadeReason);
+    if (a.stamp) {
+        if (!occupation::CanRequest()) {
+            GiveUp("the graph's request code was NOT found (another game build?): no stamp");
+        } else {
+            BeginBackup(now);
+        }
+    }
+    if (a.place) {
+        g_placeSerial = placejin::LastOutcome().serial;
+        placejin::Request(kShore[0], kShore[1], kShore[2], 0.0f, false, "the spirit start");
+    }
+    if (a.fadeIn) {
+        fade::FromBlack(spiritstart::kFadeInSeconds, kFadeReason);
+        // A stamp still under way when the black ended (a timeout): it stops here.
+        if (g_phase != Phase::Done && g_phase != Phase::Watch) {
+            Sayf("%s: the stamp was still %s: stopped after %zu requests", kSpiritTag,
+                 g_phase == Phase::Backup ? "backing up" : "under way", g_asked.size());
+            cutsceneskip::ForceSkip(false);
+            g_phase = Phase::Done;
+        }
+    }
+    if (a.summary) {
+        float jin[3] = {};
+        const bool read = storyprobe::JinPlace(jin);
+        Say(g_seq.Summary(now, read ? jin : nullptr));
+    }
 }
 
 }  // namespace
@@ -228,11 +326,22 @@ void NoteImage() {
     if (now - g_lastPass < kPassMs) return;
     g_lastPass = now;
     const bool on = g_on.load(std::memory_order_relaxed);
+    // The spirit start under way: its next step first (it fades back in on any failure, story.txt
+    // turned off or the title included).
+    const bool spirit =
+        g_seq.step() != spiritstart::Step::Watch && g_seq.step() != spiritstart::Step::Done;
+    if (spirit) {
+        if (!on && !g_stampEnded) {
+            Sayf("%s: story.txt no longer says stamp", kSpiritTag);
+            StampEnded(0);
+        }
+        SpiritStep(now, true, true);
+    }
     if (g_phase == Phase::Watch || g_phase == Phase::Done) {
         if (!on || !storyprobe::GraphFound()) return;
         // The title's graph is the last save's: never stamped. A new game after it may be.
         if (storyprobe::InTitleWorld()) {
-            if (g_phase == Phase::Done) Reset();
+            Reset();  // also the spirit start's latch: armed again only in the next new game
             g_settle.Update(false, now);
             return;
         }
@@ -241,6 +350,7 @@ void NoteImage() {
         Sayf("%s: story.txt no longer says stamp: stopped after %zu requests", kTag, g_asked.size());
         cutsceneskip::ForceSkip(false);
         g_phase = Phase::Done;
+        StampEnded(0);
         return;
     }
 
@@ -251,12 +361,48 @@ void NoteImage() {
                 g_settle.Update(false, now);
                 return;
             }
+            const bool atGrant = g_atGrant.load(std::memory_order_relaxed);
+            // The strict guard (just started, held kSettleMs) arms both triggers: a save loaded
+            // mid-prologue never does.
             const GuardResult g = Guard(rows);
             if (g.why != g_lastWhy) {
                 g_lastWhy = g.why;
                 Sayf("%s: the graph: %s", kTag, g.why.c_str());
             }
-            if (!g_settle.Update(g.newGame, now)) return;
+            const bool settled = g_settle.Update(g.newGame, now);
+            if (atGrant) {
+                // The spirit start: armed once the new game just started (the strict guard held,
+                // since the title); then the grant at the ride, even if the graph changes with it
+                // (bout 249: 5557 tasks at once).
+                if (settled && !g_armed) {
+                    g_armed = true;
+                    g_promptBase = promptstop::ClosedSoFar().count;
+                    fade::Prepare();
+                    Sayf("%s: armed: a new game just started in the mod's save folder; waiting for the gear "
+                         "grant at the ride (a grant task complete, or a prompt stop over: %d so far)",
+                         kSpiritTag, g_promptBase);
+                }
+                if (!g_armed) return;
+                const char* marker = spiritstart::GrantMarker(rows);
+                const int closed = promptstop::ClosedSoFar().count;
+                if (!marker && closed <= g_promptBase) return;
+                if (marker) {
+                    Sayf("%s: the grant: %s complete", kSpiritTag, marker);
+                } else {
+                    Sayf("%s: the grant: a prompt stop over (%d, was %d at the arming)", kSpiritTag,
+                         closed, g_promptBase);
+                }
+                if (g_dry.load(std::memory_order_relaxed)) {
+                    LogPlan(MakePlan(rows, g_gifts.load(std::memory_order_relaxed)), true);
+                    Sayf("%s: dry: no fade, nothing stamped, Jin not moved", kSpiritTag);
+                    g_phase = Phase::Done;
+                    return;
+                }
+                g_phase = Phase::Black;
+                SpiritStep(now, true, true);
+                return;
+            }
+            if (!settled) return;
             const Plan p = MakePlan(rows, g_gifts.load(std::memory_order_relaxed));
             if (g_dry.load(std::memory_order_relaxed)) {
                 LogPlan(p, true);
@@ -268,32 +414,40 @@ void NoteImage() {
                 g_phase = Phase::Done;
                 return;
             }
-            Sayf("%s: a new game in the fresh save, settled for %.0f s: backing up the save folder, "
+            Sayf("%s: a new game in the mod save, settled for %.0f s: backing up the save folder, "
                  "then stamping",
                  kTag, kSettleMs / 1000.0);
-            cutsceneskip::ForceSkip(true);
-            g_backupResult.store(0, std::memory_order_relaxed);
-            g_backupAsked.store(true, std::memory_order_relaxed);
-            g_waitUntil = now + kBackupWaitMs;
-            g_phase = Phase::Backup;
+            BeginBackup(now);
             return;
         }
+        case Phase::Black:
+            return;  // the sequence starts the backup once the view is black (SpiritStep)
         case Phase::Backup: {
             const int b = g_backupResult.load(std::memory_order_relaxed);
             if (b == 0 && now < g_waitUntil) return;
             if (b != 1) {
-                Sayf("%s: the backup %s: NO stamp", kTag, b < 0 ? "FAILED" : "did not finish in time");
-                cutsceneskip::ForceSkip(false);
-                g_phase = Phase::Done;
+                GiveUp(b < 0 ? "the backup FAILED: NO stamp" : "the backup did not finish in time: NO stamp");
                 return;
             }
-            // Read again: still the new game?
+            // Read again: still the new game? At the grant (the spirit start) the graph may have
+            // changed with the grant itself (bout 249), so only the world is checked: no title,
+            // the graph read; the guard's reading is logged.
             std::vector<Row> rows;
-            if (!ReadRows(&rows) || !Guard(rows).newGame) {
+            const bool spiritRun = g_seq.step() == spiritstart::Step::Stamp;
+            const bool read = ReadRows(&rows);
+            if (spiritRun && read && !storyprobe::InTitleWorld()) {
+                const GuardResult g = Guard(rows, true);
+                if (!g.newGame) {
+                    Sayf("%s: after the backup the guard reads: %s (stamping anyway: armed on this "
+                         "new game before the grant)",
+                         kTag, g.why.c_str());
+                }
+            } else if (!read || spiritRun || !Guard(rows).newGame) {
                 Sayf("%s: the graph changed while backing up (%s): NO stamp", kTag,
-                     rows.empty() ? "not read" : Guard(rows).why.c_str());
+                     !read ? "not read" : spiritRun ? "the title's world" : Guard(rows).why.c_str());
                 cutsceneskip::ForceSkip(false);
                 g_phase = Phase::Done;
+                StampEnded(0);
                 return;
             }
             g_before = rows;
@@ -355,14 +509,19 @@ void ReadSwitch(const std::wstring& dir) {
     const storyprobe::Settings s = storyprobe::Parse(text, present, &bad);
     const bool safe = crash::SafeMode();
     const bool on = s.stamp && !safe;
-    static int lastOn = -1, lastGifts = -1, lastDry = -1, lastShore = -1;
+    static int lastOn = -1, lastGifts = -1, lastDry = -1, lastShore = -1, lastAtGrant = -1;
     if (on != (lastOn == 1) || s.gifts != (lastGifts == 1) || s.dry != (lastDry == 1) ||
-        s.shore != (lastShore == 1)) {
+        s.shore != (lastShore == 1) || s.atGrant != (lastAtGrant == 1)) {
         if (lastOn >= 0 || on) {
             Log("%s: story.txt stamp %s%s%s", kTag,
                 on ? (s.dry ? "DRY (the plan is logged, nothing is written)"
-                            : "ON: a new game just started in the fresh mod save is stamped to "
-                              "the shore after the bridge")
+                      : s.atGrant
+                          ? "ON at_grant (the spirit start): a New game in the mod save folder plays "
+                            "the beach ride; at the gear grant (the archer shoots the horse) the "
+                            "view fades to black, the prologue is stamped to the shore after the "
+                            "bridge, Jin is moved there and the view fades back in"
+                          : "ON at_start: a New game just started in the mod save folder is stamped "
+                            "to the shore after the bridge")
                    : "off",
                 on ? (s.gifts ? ", with the gifts" : ", no gifts (nogifts)")
                    : (s.stamp && safe ? " (safe mode)" : ""),
@@ -373,25 +532,27 @@ void ReadSwitch(const std::wstring& dir) {
         lastShore = s.shore ? 1 : 0;
         lastGifts = s.gifts ? 1 : 0;
         lastDry = s.dry ? 1 : 0;
+        lastAtGrant = s.atGrant ? 1 : 0;
     }
     g_gifts.store(s.gifts, std::memory_order_relaxed);
     g_dry.store(s.dry, std::memory_order_relaxed);
     g_shore.store(s.shore, std::memory_order_relaxed);
+    g_atGrant.store(s.atGrant, std::memory_order_relaxed);
     g_on.store(on, std::memory_order_relaxed);
 
-    // The gate: the mod's folder in use, save.txt `fresh` at this launch, the player's folder
-    // known (the game built its root). Never the original or a carried save.
+    // The gate: the mod's folder in use (any save.txt choice), the player's folder
+    // known (the game built its root). Never the game's own folder.
     const char* why = nullptr;
     if (!on) why = "";
     else if (modsave::ActiveWhere() != modsave::Where::Mod) why = "the game's own save folder is in use";
-    else if (modsave::LaunchChoice() != modsave::Choice::Fresh)
-        why = "save.txt did not say fresh at this launch (a carried save is never stamped)";
+    // save.txt's launch choice is not asked (the owner, 2026-12-09): any New game in the mod's
+    // folder is stamped; the strict new-game guard and the backup stay.
     else if (modsave::PlayerFolder().empty()) why = "the game has not built its save folder yet";
     static std::string lastWhy = "?";
     const std::string whyText = why ? why : "open";
     if (on && whyText != lastWhy) {
         Log("%s: the gate: %s", kTag,
-            why ? why : "open (the fresh mod save is in use): waiting for a new game");
+            why ? why : "open (the mod's save folder is in use): waiting for a New game");
     }
     lastWhy = on ? whyText : "?";
     g_gate.store(on && !why, std::memory_order_relaxed);
