@@ -374,6 +374,19 @@ void LetGo(int side, const Frame& f, const float hand[3], const float handWorld[
         }
         return;
     }
+    if (r == Release::Stash) {
+        if (Stash(g_inv, item)) {
+            g_dirty = true;
+            Pulse(side, 0.35f);
+            Log("gear: STASHED %s in the satchel (%d of %d)", Describe(item).c_str(),
+                static_cast<int>(g_inv.satchel.size()), kSatchelSize);
+        } else {
+            Pulse(side, 1.0f);
+            Log("gear: the satchel is FULL (%d): %s refused (it drops)", kSatchelSize, Describe(item).c_str());
+            AddGround(item, ground, "the satchel was full");
+        }
+        return;
+    }
     AddGround(item, ground, "let go");
 }
 
@@ -524,7 +537,7 @@ int Update(const Frame& f, gadgetmesh::Placed* out, int most) {
                 continue;
             }
             if (!pressed || f.busy[side]) continue;
-            // A press: the nearest pickup within reach.
+            // A press: the nearest pickup within reach, else the satchel.
             int best = -1;
             float bestCm = kTakeReach;
             for (size_t i = 0; i < g_ground.size(); ++i) {
@@ -544,6 +557,20 @@ int Update(const Frame& f, gadgetmesh::Placed* out, int most) {
                 Pulse(side, 0.4f);
                 Log("gear: PICKED UP %s with the %s hand (%.0f cm)", Describe(h.item).c_str(), side ? "right" : "left",
                     bestCm);
+            } else if (InSatchel(f.grips[side], f.places)) {
+                Item item;
+                if (TakeOut(g_inv, &item)) {
+                    g_dirty = true;
+                    h.on = true;
+                    h.item = item;
+                    std::memcpy(h.at, handWorld, sizeof(h.at));
+                    Pulse(side, 0.4f);
+                    Log("gear: TAKEN out of the satchel: %s (%d left)", Describe(item).c_str(),
+                        static_cast<int>(g_inv.satchel.size()));
+                } else {
+                    Pulse(side, 0.8f);
+                    Log("gear: the satchel is empty");
+                }
             }
         }
         // The meshes: the hands' first, then the nearest pickups.

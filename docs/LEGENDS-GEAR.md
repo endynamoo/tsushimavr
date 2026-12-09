@@ -452,6 +452,33 @@ the satchel's fan (take out the last put in), then katana drops (gadgets only).
   charms (writing it is the cheap path to the game's own effects). The probe answers the first
   three in one session.
 
+## 8. Built: the beta slice (feat/gear-slice, 2026-12-09)
+
+Architecture (a), not yet tried in the headset. `gear.txt`: on with no file (shipped `on`),
+`off`, `probe`. Code: `src/game/Gear.h` (pure, `gear_selftest`), `src/game/GearGame.cpp`,
+glue in `CameraProbe.cpp` (`DriveGear`, the force pull's dynamic entries, the count setter's
+hook) and `RealHit.cpp` (`StrikeFloor`).
+
+- **Drops**: an enemy within 30 m who leaves the world's living-foe list with no health rolls
+  by his hits-to-kill class (normal 15 %, brute / elite 35 %, Oni 60 %, boss 100 %; Oni and
+  bosses one rarity better). Kunai pouch, smoke-bomb pouch or katana, one perk (section 5).
+- **Looks**: the mod's own gadget meshes tinted by rarity (grey, green, blue, purple, gold):
+  the kunai pair, the smoke bomb, and for a katana a kunai blade at 2.2x (a marker; no katana
+  mesh of our own). The weapon finder lights and marks them; the force pull takes them.
+- **Equip**: let go at the body slot (kunai: the left forearm's kunai place; smoke: over the
+  right shoulder; either pouch: the sticky bomb's place on the right chest; katana: its hilt
+  or the left hip). The old item drops at Jin's feet. A pouch fills his count to the game's
+  most plus its clip perk; the count setter keeps that over the game's refills. A pouch for a
+  gadget he has not unlocked (his most 0) is refused with a bump and drops.
+- **Satchel**: let go at the right hip behind the quiver (belt -20, -17, -4 cm) to stash; 6
+  max (full: a bump, it drops). Grip there with an empty hand: the last one comes out. The fan
+  was cut; no item card yet.
+- **Save**: `tsushimavr_gear.json` in the game folder, written by the control thread after a
+  change (temp + rename); a broken file is set aside as `.json.bad`. Ground pickups are not
+  saved (they last 15 min, 12 at most).
+- **The probe** logs `gear probe:` lines every 10 s: the augment list, the info tables, the
+  mode byte, Jin's stats and his gadget most.
+
 ## Sources
 
 - gamepressure.com/ghost-of-tsushima/rewards/zf11454
