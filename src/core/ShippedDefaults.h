@@ -90,6 +90,8 @@ inline const std::vector<Default>& All() {
          "looks mongols_ranged_oni_mask_01\nlooks mongols_melee_oni_mask_02\nspawn brute_oni\nspawn oni_berserker\n"},
         // A fortress's garrison logged, and the liberated fortress retaken (on: being built).
         {L"fortress.txt", "probe reoccupy\n"},
+        // Legends gear's drops, body slots and satchel (on: "ship everything on", 2026-12-09).
+        {L"gear.txt", "on\n"},
         // Movement and riding
         {L"room_scale.txt", ""},
         {L"reins.txt", ""},
