@@ -184,6 +184,16 @@ Why it works better:
 - **A sub-agent briefed with a symptom fixes the symptom.** The orchestrator, reading the root cause, can change the design and the next briefs.
 - **Fix, then decouple.** For a release, the orchestrator ships a small, commented fix; the structural change goes on the plan for after the release, as its own task.
 
+### Long-term memory still fades, and story systems multiply testing
+
+Two problems from 2026-12-09, in the owner's words and with what we'll try next.
+
+**AI memory over long runs still regresses.** Over a long day the AI's grip on earlier decisions fades: a rule set in the morning has to be restated in the evening, and a fact from one run is lost by the next. Today's tools help only partly: the session has a scratch pad for temporary files and a set of saved memory notes, and long conversations are summarised, which loses detail. The experiment: a framework the AI keeps up to date as it works, something like a **whiteboard**: one short, always-current page of the goals, the decisions made, what is built and tested, and what is open, read at the start of every step and rewritten when anything changes. The aim is to see whether a single, structured, living page keeps a long project on track better than scattered notes.
+
+**Quest systems inflate testing time.** Missions, cutscenes and scripted events each need their own runs, in order, with long waits (the prologue alone took 72 minutes flat, 33 of them cutscenes). Every fix to one part of the story means replaying up to it. Testing time has to come down; today's partial answers were the cutscene fast-forward, the read-only probes that record a whole run at once, and skipping to the state under test.
+
+**For every game going forward:** if a game's story or event system means work at every single step, **stamp it out first**. Record the whole of it once with probes, analyse the data, and build from that, instead of fixing it piece by piece as each step is reached. In this project that is what the spirit start did: one flat run of the prologue, analysed offline, became a stamp that skips it in 12 seconds.
+
 ## Limits found and open questions
 
 The edge so far is not writing code; it is knowing whether the code is right inside a closed game. Agents cannot wear the headset.
