@@ -99,7 +99,7 @@ inline Faction FactionOfArchetype(int32_t archetype) {
 
 // --- Callers ----------------------------------------------------------------------------------
 
-enum class Caller : uint8_t { Groups, Horde, Legends, Oni, Fortress, Clones, Count };
+enum class Caller : uint8_t { Groups, Horde, Legends, Oni, Fortress, Clones, Spirit, Count };
 inline constexpr int kCallers = static_cast<int>(Caller::Count);
 
 inline const char* CallerName(Caller c) {
@@ -110,6 +110,7 @@ inline const char* CallerName(Caller c) {
         case Caller::Oni: return "oni";
         case Caller::Fortress: return "fortress";
         case Caller::Clones: return "clones";
+        case Caller::Spirit: return "spirit";  // the Spirit Dog (SpiritDog.h), an ally
         default: return "?";
     }
 }
@@ -125,7 +126,9 @@ struct Policy {
 };
 
 inline Policy PolicyOf(Caller c) {
-    if (c == Caller::Fortress || c == Caller::Clones) return Policy{false, false, false};
+    if (c == Caller::Fortress || c == Caller::Clones || c == Caller::Spirit) {
+        return Policy{false, false, false};
+    }
     return Policy{};
 }
 

@@ -88,9 +88,15 @@ inline constexpr const char* kDefaultTable = "spell ghost_host R+90\n";
 // (core/ShippedDefaults.h has the same text): x-axis signs only (the simple recognizer, so a
 // sloppy tip still counts), steps of 90 with the widest tolerance, a 0.2 s hold, the quick clap
 // opens the VR menu, and the spells: Ghost Host the right hand tipped forward, Chi-Homura
-// the left forward, Kemuri the right back, the guide the left back, and Hachiman's Fury both
-// hands back, then both forward (two signs).
+// the left forward, Kemuri the right back, the guide the left back, Hachiman's Fury both
+// hands back, then both forward (two signs), and the Spirit Dog the left back with the right
+// forward.
 inline constexpr const char* kBetaTable =
+    "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
+    "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
+    "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\n";
+// The five-spell table shipped by this branch before the Spirit Dog: read as kBetaTable too.
+inline constexpr const char* kBetaFive =
     "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
     "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
     "spell hachiman L-90R-90 L+90R+90\n";
@@ -128,7 +134,8 @@ inline std::string Lines(const std::string& text) {
 // hand_signs.txt's text as it is read: a table the mod shipped before is read as the beta's.
 inline std::string Migrated(const std::string& text, bool* migrated = nullptr) {
     const std::string lines = Lines(text);
-    const bool old = lines == Lines(kShippedBefore) || lines == Lines(kBetaFour);
+    const bool old = lines == Lines(kShippedBefore) || lines == Lines(kBetaFour) ||
+                     lines == Lines(kBetaFive);
     if (migrated) *migrated = old;
     return old ? std::string(kBetaTable) : text;
 }

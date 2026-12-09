@@ -214,6 +214,11 @@ lightning-fast strikes against a group of enemies", 3 Resolve [public: Fextralif
     nearest enemy. A `hachiman probe` word logs every row key of Jin's katana while Legends'
     `UltimateFlurry*` kind is looked up; if a key matches, B replaces A's cuts.
 - Cost 3 Resolve (refused below), cooldown 60 s.
+- **Built (step 5, src/game/Hachiman.h, untested live):** path A as above (8 m from Jin, then
+  8 m from each last target; the cuts never handed to Mushin, so no draw-cut Resolve on top).
+  Path B: the first cast of a session logs every row key of Jin's katana (read only);
+  `key hachiman <hex>` in jutsu.txt makes the flurry asked first when the katana has that key.
+  The log names the path that ran.
 - Feedback: a rising pulse train while the chain runs, a hard pulse per cut.
 
 **6. Spirit Dog (stretch; the Ronin's class ability)** — `L-90R+90` (the hands opposed). Legends:
@@ -222,6 +227,11 @@ lightning-fast strikes against a group of enemies", 3 Resolve [public: Fextralif
   wild dog archetype, AnimalKind.h), turned to Jin's side like a clone, 25 s, then Release. Same
   risks as the clones plus "is any dog roster near".
 - Cost 2 Resolve, cooldown 45 s. Post-beta if the clones are not solid by Tuesday.
+- **Built (step 6, src/game/SpiritDog.h, untested live):** the kind is the first resident dog,
+  wolf or Oni dog kind (enemies::RosterKinds, read only) the spawn manager may spawn; made by
+  spawnsys::Spawn (caller `spirit`, Faction::Ally) in a hostile roster within 40 m, turned like a
+  clone when it appears (paid then), let go after 20 s by spawnsys::Release. No resident dog kind:
+  logged, refused, cooldown given back. The Ronin's own spirit-dog look is not used (no kind known).
 
 **Considered and left out of the beta:** the Hunter's Eye of Uchitsune ("targets three enemies and
 guarantees a headshot on each", 3 Resolve [public: Fextralife Hunter]) needs the bow in hand, which

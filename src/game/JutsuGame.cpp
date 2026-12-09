@@ -10,11 +10,15 @@
 #include "common/Log.h"
 #include "game/CameraProbe.h"
 #include "game/ChiHomuraGame.h"
+#include "game/GhostClones.h"
 #include "game/InfiniteResolveGame.h"
+#include "game/MoreEnemies.h"
 #include "game/MushinGame.h"
 #include "game/RealHit.h"
 #include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
+#include "game/SpawnSystem.h"
+#include "game/SpiritDog.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::jutsu {
@@ -33,6 +37,16 @@ std::atomic<uint8_t> g_kemuriPay{0};    // Pay
 std::atomic<float> g_kemuriResolve{0.0f};
 constexpr uint64_t kKemuriFreshMs = 1000;
 constexpr uintptr_t kPlace = 0x180;  // a person's feet, the world (cm)
+
+// The Spirit Dog (SpiritDog.h), asked by a cast (the XR thread), made and kept on the game's
+// thread (DogStep).
+std::atomic<uint64_t> g_dogAsk{0};
+std::atomic<bool> g_dogSpend{false};
+std::atomic<float> g_dogResolve{0.0f};
+std::atomic<uintptr_t> g_dogPerson{0};  // IsSpiritDog
+spiritdog::Life g_dogLife;               // the game's thread
+uintptr_t g_dogMember = 0;
+int32_t g_dogArchetype = -1;
 
 template <typename T>
 bool ReadValue(uintptr_t address, T* out) {
@@ -73,6 +87,11 @@ bool Start(Spell spell, const Decision& d) {
             return true;
         case Spell::Guide:
             return true;  // the caller opens the VR menu
+        case Spell::SpiritDog:
+            g_dogSpend.store(d.pay == Pay::Resolve, std::memory_order_relaxed);
+            g_dogResolve.store(d.resolve, std::memory_order_relaxed);
+            g_dogAsk.store(GetTickCount64(), std::memory_order_relaxed);
+            return true;
         case Spell::Hachiman:
             // The camera update plans the chain and pays (RealHit.cpp HachimanStep).
             realhit::CastHachiman(d.pay == Pay::Resolve, d.resolve);
@@ -82,7 +101,135 @@ bool Start(Spell spell, const Decision& d) {
     }
 }
 
+// A cast: the kind, then one member made through the spawn system on Jin's side.
+void MakeDog(uintptr_t jin, bool dead, uint64_t now, uint64_t ask) {
+    namespace sd = spiritdog;
+    if (now > ask && now - ask > sd::kAskFreshMs) {
+        Refund(Spell::SpiritDog, "its ask went stale (the camera update did not run)");
+        return;
+    }
+    if (g_dogLife.state() != sd::State::Idle) {
+        Refund(Spell::SpiritDog, "a spirit dog is already out");
+        xr::CuePulse(0.2f, 40);
+        return;
+    }
+    float at[3] = {};
+    if (!jin || dead || !ReadValue(jin + kPlace, &at)) {
+        Refund(Spell::SpiritDog, !jin ? "Jin is not found" : dead ? "Jin is dead" : "Jin's place not read");
+        xr::CuePulse(0.2f, 40);
+        return;
+    }
+    // The kinds the rosters have shown, read only; a dog's the spawn manager may spawn now.
+    static enemies::RosterKind kinds[128];
+    static sd::Candidate candidates[128];
+    const int n = enemies::RosterKinds(kinds, 128);
+    int seen = 0;
+    for (int i = 0; i < n; ++i) {
+        candidates[i].kind = kinds[i].kind;
+        candidates[i].archetype = kinds[i].archetype;
+        bool may = false;
+        candidates[i].maySpawn = sd::Rank(kinds[i].archetype) >= 0 &&
+                                 enemies::MaySpawnKind(kinds[i].kind, &may) && may;
+        if (sd::Rank(kinds[i].archetype) >= 0) ++seen;
+    }
+    const int pick = sd::Pick(candidates, n);
+    if (pick < 0) {
+        Log("%s: no dog, wolf or Oni dog kind the spawn manager may spawn (%d roster kinds seen, "
+            "%d of them dogs or wolves): the Spirit Dog is refused", sd::kName, n, seen);
+        Refund(Spell::SpiritDog, "no dog kind is resident");
+        xr::CuePulse(0.2f, 40);
+        return;
+    }
+    const char* why = "";
+    const uintptr_t member =
+        enemies::MakeAllyOfKind(candidates[pick].kind, at, sd::kHostNearCm, &why);
+    if (!member) {
+        Log("%s: the %s kind %016llX was not made: %s", sd::kName,
+            sd::ArchetypeName(candidates[pick].archetype),
+            static_cast<unsigned long long>(candidates[pick].kind), why ? why : "?");
+        Refund(Spell::SpiritDog, "the spawn system made no dog");
+        xr::CuePulse(0.2f, 40);
+        return;
+    }
+    g_dogMember = member;
+    g_dogArchetype = candidates[pick].archetype;
+    g_dogLife.Made(now);
+    Log("%s: a %s (kind %016llX) asked through the spawn system as an ally: member %llX; it is "
+        "turned to Jin's side when it appears",
+        sd::kName, sd::ArchetypeName(g_dogArchetype),
+        static_cast<unsigned long long>(candidates[pick].kind), static_cast<unsigned long long>(member));
+}
+
+void DogStep(uintptr_t jin, bool dead, uint64_t now) {
+    namespace sd = spiritdog;
+    if (const uint64_t ask = g_dogAsk.exchange(0, std::memory_order_relaxed)) {
+        MakeDog(jin, dead, now, ask);
+    }
+    if (g_dogLife.state() == sd::State::Idle) return;
+    sd::In in;
+    in.now = now;
+    in.jinDown = dead;
+    spawnsys::Note notes[16];
+    const int n = spawnsys::TakeNotes(spawnsys::Caller::Spirit, notes, 16);
+    uintptr_t person = 0;
+    for (int i = 0; i < n; ++i) {
+        if (notes[i].member != g_dogMember) continue;
+        if (notes[i].event == spawnsys::Event::Appeared) {
+            in.appeared = true;
+            person = notes[i].person;
+        }
+        if (notes[i].event == spawnsys::Event::Died || notes[i].event == spawnsys::Event::RosterGone) {
+            in.died = true;
+        }
+        if (notes[i].event == spawnsys::Event::NeverAppeared) in.never = true;
+    }
+    switch (g_dogLife.Step(in)) {
+        case sd::Do::Turn: {
+            char said[192] = "";
+            const bool turned = ghostclones::TurnToJin(person, said, sizeof(said));
+            g_dogPerson.store(person, std::memory_order_relaxed);
+            char paid[96] = "free";
+            if (g_dogSpend.load(std::memory_order_relaxed)) {
+                const float resolve = g_dogResolve.load(std::memory_order_relaxed);
+                const uintptr_t base = g_base.load(std::memory_order_relaxed);
+                const bool spent = base && mushin::SpendJinResolve(base, resolve);
+                std::snprintf(paid, sizeof(paid), "%.1f Resolve%s", resolve,
+                              spent ? " spent" : " NOT spent (the spend failed)");
+            }
+            xr::CuePulse(0.8f, 200);
+            Log("%s: CAST: the %s %llX appeared and is turned%s: %s; out for %.0f s; the cost: %s",
+                sd::kName, sd::ArchetypeName(g_dogArchetype), static_cast<unsigned long long>(person),
+                turned ? "" : " (the turn FAILED: it may fight Jin)", said, sd::kOutMs / 1000.0, paid);
+            break;
+        }
+        case sd::Do::Release: {
+            const char* done = spawnsys::Release(g_dogMember, "spirit dog");
+            Log("%s: let go (%s) after %.1f s: %s", sd::kName, dead ? "Jin is down" : "its time",
+                g_dogLife.outAt() ? (now - g_dogLife.outAt()) / 1000.0 : 0.0, done ? done : "?");
+            g_dogPerson.store(0, std::memory_order_relaxed);
+            g_dogMember = 0;
+            break;
+        }
+        case sd::Do::Gone:
+            Log("%s: it fell after %.1f s", sd::kName, (now - g_dogLife.outAt()) / 1000.0);
+            g_dogPerson.store(0, std::memory_order_relaxed);
+            g_dogMember = 0;
+            break;
+        case sd::Do::Refund:
+            Log("%s: it never appeared (or fell first): nothing paid", sd::kName);
+            Refund(Spell::SpiritDog, "the dog never appeared");
+            g_dogMember = 0;
+            break;
+        default:
+            break;
+    }
+}
+
 }  // namespace
+
+bool IsSpiritDog(uintptr_t person) {
+    return person && person == g_dogPerson.load(std::memory_order_relaxed);
+}
 
 void Install(uintptr_t base) { g_base.store(base, std::memory_order_relaxed); }
 
@@ -172,6 +319,7 @@ void Refund(Spell spell, const char* why) {
 }
 
 void GameStep(uintptr_t jin, bool dead, uint64_t now) {
+    DogStep(jin, dead, now);
     const uint64_t ask = g_kemuriAsk.exchange(0, std::memory_order_relaxed);
     if (!ask) return;
     const Pay pay = static_cast<Pay>(g_kemuriPay.load(std::memory_order_relaxed));

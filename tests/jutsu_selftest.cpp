@@ -9,9 +9,11 @@
 
 #include "game/Hachiman.h"
 #include "game/Jutsu.h"
+#include "game/SpiritDog.h"
 
 namespace js = tsv::jutsu;
 namespace hm = tsv::jutsu::hachiman;
+namespace sd = tsv::jutsu::spiritdog;
 
 namespace {
 
@@ -294,6 +296,81 @@ void TestHachimanChain() {
                                           hm::CutPulse(5) <= 1.0f);
 }
 
+void TestSpiritDog() {
+    js::Spell s = js::Spell::Count;
+    Check("dog: its id", js::SpellOfId("spirit_dog", &s) && s == js::Spell::SpiritDog);
+    const js::Config d = js::Parse("");
+    Check("dog: 2 Resolve, 45 s, paid here", Near(d.rule(js::Spell::SpiritDog).cost, 2.0f) &&
+                                                 Near(d.rule(js::Spell::SpiritDog).cooldownS, 45.0f) &&
+                                                 !d.rule(js::Spell::SpiritDog).selfPays);
+    js::Book b;
+    js::Decision x = b.Decide(js::Spell::SpiritDog, d, Have(0, 1.5f));
+    Check("dog: 1.5 Resolve refused", x.refusal == js::Refusal::Resolve && Near(x.need, 2.0f));
+    x = b.Decide(js::Spell::SpiritDog, d, Have(0, 2.0f));
+    Check("dog: 2 Resolve, 2 to pay", x.refusal == js::Refusal::None && x.pay == js::Pay::Resolve &&
+                                          Near(x.resolve, 2.0f));
+    b.Commit(js::Spell::SpiritDog, d, 0);
+    Check("dog: cooling 44 s later", b.Decide(js::Spell::SpiritDog, d, Have(44000, 5.0f)).refusal ==
+                                         js::Refusal::Cooldown);
+    Check("dog: again at 45 s", b.Decide(js::Spell::SpiritDog, d, Have(45000, 5.0f)).refusal == js::Refusal::None);
+    Check("dog: its cooldown is its own", b.Decide(js::Spell::Hachiman, d, Have(1000, 5.0f)).refusal ==
+                                              js::Refusal::None);
+    const js::Config c = js::Parse("cost spirit_dog 1\ncooldown spirit_dog 10\n");
+    Check("dog: jutsu.txt", Near(c.rule(js::Spell::SpiritDog).cost, 1.0f) &&
+                                Near(c.rule(js::Spell::SpiritDog).cooldownS, 10.0f) && c.badLines == 0);
+    // The kind.
+    sd::Candidate none[2];
+    Check("pick: nothing seen, nothing", sd::Pick(none, 0) < 0 && sd::Pick(none, 2) < 0);
+    sd::Candidate k[5];
+    k[0] = sd::Candidate{0x10, 10, true};          // a brute
+    k[1] = sd::Candidate{0x20, sd::kOniDog, true};
+    k[2] = sd::Candidate{0x30, sd::kWolf, true};
+    k[3] = sd::Candidate{0x40, sd::kDog, false};   // not loaded
+    k[4] = sd::Candidate{0, sd::kDog, true};       // no kind
+    Check("pick: a wolf before an Oni dog, a dog only if it may spawn", sd::Pick(k, 5) == 2);
+    k[3].maySpawn = true;
+    Check("pick: a dog first", sd::Pick(k, 5) == 3);
+    sd::Candidate only[1] = {sd::Candidate{0x50, sd::kOniDog, true}};
+    Check("pick: an Oni dog if that is all", sd::Pick(only, 1) == 0);
+    sd::Candidate unseen[1] = {sd::Candidate{0x60, -1, true}};
+    Check("pick: a kind never seen spawned is not a dog", sd::Pick(unseen, 1) < 0);
+    // Its life.
+    sd::Life life;
+    sd::In in;
+    Check("life: idle does nothing", life.Step(in) == sd::Do::Nothing);
+    life.Made(1000);
+    in.now = 2000;
+    Check("life: waits to appear", life.Step(in) == sd::Do::Nothing && life.state() == sd::State::Waiting);
+    in.appeared = true;
+    in.now = 3000;
+    Check("life: appeared: turned", life.Step(in) == sd::Do::Turn && life.state() == sd::State::Out);
+    in.appeared = false;
+    in.now = 3000 + sd::kOutMs - 1;
+    Check("life: out for 20 s", life.Step(in) == sd::Do::Nothing);
+    in.now = 3000 + sd::kOutMs;
+    Check("life: let go at 20 s", life.Step(in) == sd::Do::Release && life.state() == sd::State::Idle);
+    life.Made(0);
+    in = sd::In{};
+    in.never = true;
+    Check("life: never appeared: refunded", life.Step(in) == sd::Do::Refund && life.state() == sd::State::Idle);
+    life.Made(0);
+    in = sd::In{};
+    in.appeared = true;
+    life.Step(in);
+    in.appeared = false;
+    in.died = true;
+    in.now = 5000;
+    Check("life: it fell: forgotten", life.Step(in) == sd::Do::Gone);
+    life.Made(0);
+    in = sd::In{};
+    in.appeared = true;
+    life.Step(in);
+    in.appeared = false;
+    in.jinDown = true;
+    in.now = 100;
+    Check("life: Jin down: let go", life.Step(in) == sd::Do::Release);
+}
+
 void TestFeel() {
     js::Feel f;
     js::FeelIn in;
@@ -356,6 +433,7 @@ int main() {
     TestHachimanRules();
     TestHachimanPlan();
     TestHachimanChain();
+    TestSpiritDog();
     TestFeel();
     std::printf("jutsu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

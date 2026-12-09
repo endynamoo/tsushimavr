@@ -31,7 +31,11 @@ void Refund(Spell spell, const char* why);
 uint64_t FlurryKey();
 uintptr_t Base();
 
-// The game's thread (RealHit's camera update): Kemuri's smoke asked by a cast.
+// Any thread: `person` is the Spirit Dog now (RealHit's ally check: Jin's blade passes it).
+bool IsSpiritDog(uintptr_t person);
+
+// The game's thread (RealHit's camera update): Kemuri's smoke asked by a cast, and the Spirit
+// Dog's life (made, turned, let go).
 void GameStep(uintptr_t jin, bool dead, uint64_t now);
 
 }  // namespace tsv::jutsu

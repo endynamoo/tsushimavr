@@ -75,6 +75,10 @@ void TestPolicy() {
     Check("policy: clones are never refused", !PolicyOf(Caller::Clones).cap &&
                                                   !PolicyOf(Caller::Clones).fps &&
                                                   !PolicyOf(Caller::Clones).budget);
+    Check("policy: the spirit dog is never refused", !PolicyOf(Caller::Spirit).cap &&
+                                                         !PolicyOf(Caller::Spirit).fps &&
+                                                         !PolicyOf(Caller::Spirit).budget &&
+                                                         std::strcmp(CallerName(Caller::Spirit), "spirit") == 0);
 }
 
 void TestBudget() {

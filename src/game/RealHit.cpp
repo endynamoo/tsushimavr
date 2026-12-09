@@ -6049,6 +6049,7 @@ void NoteAttackerOfJin(uintptr_t attacker) {
 
 bool IsAlly(uintptr_t person) {
     if (ghostclones::IsClone(person)) return true;  // Ghost Host's visible clones
+    if (jutsu::IsSpiritDog(person)) return true;    // the Spirit Dog (SpiritDog.h)
     const int side = SideOf(person);
     std::lock_guard lock(g_sidesLock);
     return g_hostile.Ally(side);

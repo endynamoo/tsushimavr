@@ -535,6 +535,22 @@ void Install(uintptr_t base) {
         ask ? "found" : "NOT found", g_towardsOk ? "found" : "NOT found");
 }
 
+bool TurnToJin(uintptr_t person, char* said, size_t size) {
+    if (!g_ready || !IsPerson(person)) {
+        std::snprintf(said, size, "%s", !g_ready ? "the turn's code is not as expected"
+                                                 : "not a person");
+        return false;
+    }
+    const int32_t pinned = Override(person, 0x70);
+    const bool wrote = pinned < 0 && WriteFaction(person, ghosthost::kJapanese);
+    const bool set = CallSetRelation(person, ghosthost::kBuddy);
+    std::snprintf(said, size, "faction %s, hero relationship Buddy %s",
+                  wrote ? "Japanese written"
+                        : (pinned >= 0 ? "NOT written (the roster overrides it)" : "NOT written (it threw)"),
+                  set ? "set (the game's setter)" : "NOT set (it threw)");
+    return wrote || set;
+}
+
 bool IsClone(uintptr_t person) {
     if (!person) return false;
     for (const auto& p : g_clonePeople) {
