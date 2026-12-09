@@ -858,6 +858,17 @@ set_target_properties(mushin_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Mushin's Resolve drain and its speed (header only). Run:
+#   build\bin\mushin_drain_selftest.exe
+add_executable(mushin_drain_selftest tests/mushin_drain_selftest.cpp)
+target_include_directories(mushin_drain_selftest PRIVATE src)
+target_compile_options(mushin_drain_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_drain_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Mushin's gust of the game's wind and the breath (header only). Run:
 #   build\bin\mushin_wind_selftest.exe
 add_executable(mushin_wind_selftest tests/mushin_wind_selftest.cpp)

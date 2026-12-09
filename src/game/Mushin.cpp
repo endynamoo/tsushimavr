@@ -67,6 +67,9 @@ std::atomic<float> g_moveTurn{mushingrip::kTurnDefault};
 std::atomic<float> g_moveStop{mushingrip::kStopDefault};
 std::atomic<float> g_moveTop{mushingrip::kTopDefault};
 std::atomic<bool> g_hiltEscape{false};  // mushin.txt "hilt escape" (MushinHilt.h)
+std::atomic<float> g_speed{mushinspeed::kSpeedDefault};  // mushin.txt "speed" (MushinSpeed.h)
+float g_spent = 0.0f;            // Resolve spent in this focus (Drive's thread only)
+float g_resolveAtStart = 0.0f;   // Resolve as it began (Drive's thread only)
 std::mutex g_struckLock;
 StruckList g_struckList;                 // this focus's killed (or meant to be) targets
 
@@ -508,6 +511,33 @@ void SetSettings(bool exists, const std::string& text) {
     g_moveTurn.store(s.move.turn, std::memory_order_relaxed);
     g_moveStop.store(s.move.stop, std::memory_order_relaxed);
     g_moveTop.store(s.move.top, std::memory_order_relaxed);
+    g_speed.store(s.speed, std::memory_order_relaxed);
+    if (s.on && (was.on != s.on || was.drain != s.drain || was.swing != s.swing ||
+                 was.swingRate != s.swingRate || was.resolve != s.resolve)) {
+        if (s.drain > 0.0f) {
+            char rate[80] = "";
+            if (s.swingRate > 0.0f) {
+                std::snprintf(rate, sizeof(rate),
+                              ", and each draw-cut drains %.1f%% faster (swing_rate)", s.swingRate);
+            }
+            Log("%s: mushin.txt: Resolve: %.1f needed to begin, then 1 drained per %.1f real s "
+                "(drain) and %.2f more per draw-cut (swing)%s; it ends when Resolve runs out "
+                "(nothing is spent with infinite_resolve.txt)",
+                kName, s.resolve, s.drain, s.swing, rate);
+        } else {
+            Log("%s: mushin.txt: Resolve: %.1f at the start (drain 0: no drain), %.2f more per "
+                "draw-cut (swing)",
+                kName, s.resolve, s.swing);
+        }
+    }
+    if (s.on && (was.on != s.on || was.speed != s.speed)) {
+        Log("%s: mushin.txt: speed x%.2f: %s", kName, s.speed,
+            s.speed > mushinspeed::kSpeedLeast
+                ? "in the focus his ground run is this times the game's sprint (a run lifted to "
+                  "the sprint first); jumps, dodges, rolls, falls, climbs, pairs, the game's moves "
+                  "and the strike dash left as they are; back at once as it ends"
+                : "off (his run as the game makes it)");
+    }
     mushinloco::SetWanted(s.on && s.loco == mushinloco::Mode::Native);
     if (s.on && (was.on != s.on || was.loco != s.loco)) {
         Log("%s: mushin.txt: locomotion %s: %s", kName, mushinloco::ModeName(s.loco),
@@ -849,6 +879,8 @@ void Drive(uintptr_t base, const Hands& hands) {
         g_firstDashDone = false;  // its first dash closes the distance (reach first)
         g_push.store(true, std::memory_order_relaxed);  // the hilt comes up
         const bool spent = out.spend > 0.0f && SpendResolve(jin, s, out.spend);
+        g_spent = spent ? out.spend : 0.0f;
+        g_resolveAtStart = resolve;
         xr::CuePulse(1.0f, 220);  // deep, both hands
         char cost[80] = "free (Resolve not known)";
         if (standoff) {
@@ -858,6 +890,10 @@ void Drive(uintptr_t base, const Hands& hands) {
         } else if (spent) {
             std::snprintf(cost, sizeof(cost), "%.1f Resolve spent (%.1f -> %.1f)", out.spend,
                           resolve, resolve - out.spend < 0.0f ? 0.0f : resolve - out.spend);
+        } else if (in.resolveKnown && s.drain > 0.0f) {
+            std::snprintf(cost, sizeof(cost),
+                          "Resolve %.1f draining (1 per %.1f s, %.2f per draw-cut)", resolve,
+                          s.drain, s.swing);
         } else if (out.spend > 0.0f) {
             std::snprintf(cost, sizeof(cost), "spending %.1f Resolve FAILED", out.spend);
         } else if (!(s.resolve > 0.0f)) {
@@ -884,6 +920,19 @@ void Drive(uintptr_t base, const Hands& hands) {
         }
         WindBurst(g_wind.load(std::memory_order_relaxed));  // the effects' start
         StormBegin();  // the sky closes (MushinStorm.h, the owner 2026-12-06)
+    }
+    // The drain (Mushin.h ResolveDrain): taken as the focus runs, in kSpendStep steps.
+    if (!out.started && out.spend > 0.0f) {
+        if (SpendResolve(jin, s, out.spend)) {
+            g_spent += out.spend;
+        } else {
+            static uint64_t loggedFail = 0;
+            if (now - loggedFail >= 1000) {
+                loggedFail = now;
+                Log("%s: the drain: spending %.1f Resolve FAILED (Resolve %.1f)", kName,
+                    out.spend, resolve);
+            }
+        }
     }
     if (out.refused != Refuse::None) {
         xr::CuePulse(0.25f, 60);  // a light buzz: not now
@@ -1009,6 +1058,27 @@ void Drive(uintptr_t base, const Hands& hands) {
                  out.ended == End::Death || out.ended == End::Off || out.ended == End::Standoff);
         Log("%s: ENDS (%s) after %.1f s: time restored; next in %.1f s", kName,
             EndName(out.ended), (now - focus.startedAt()) / 1000.0, s.cooldownMs / 1000.0);
+        const ResolveDrain& d = focus.drain();
+        const double total = d.byTime() + d.bySwings();
+        char paid[96];
+        if (g_spent > 0.0f && in.resolveKnown) {
+            std::snprintf(paid, sizeof(paid), "%.1f spent (Resolve %.1f -> %.1f)", g_spent,
+                          g_resolveAtStart, resolve - out.spend < 0.0f ? 0.0f : resolve - out.spend);
+        } else if (g_spent > 0.0f) {
+            std::snprintf(paid, sizeof(paid), "%.1f spent (Resolve %.1f at the start)", g_spent,
+                          g_resolveAtStart);
+        } else if (infinite) {
+            std::snprintf(paid, sizeof(paid), "nothing spent (infinite_resolve.txt)");
+        } else if (standoff) {
+            std::snprintf(paid, sizeof(paid), "nothing spent (a standoff)");
+        } else {
+            std::snprintf(paid, sizeof(paid), "nothing spent (Resolve not known)");
+        }
+        Log("%s: Resolve: %.1f s and %d draw-cut(s): %.2f by time (1 per %.1f s%s) + %.2f by "
+            "draw-cuts (%.2f each) = %.2f; %s",
+            kName, d.timeMs() / 1000.0, d.swings(), d.byTime(), s.drain,
+            s.swingRate > 0.0f ? ", faster per draw-cut" : "", d.bySwings(), s.swing, total,
+            paid);
     }
     g_active.store(focus.active(), std::memory_order_relaxed);
     g_armed.store(focus.strikeArmed(), std::memory_order_relaxed);
@@ -1066,6 +1136,8 @@ uint64_t DiveKey() { return g_diveKey.load(std::memory_order_relaxed); }
 float MoveStretchNow() { return Active() ? g_stretch.load(std::memory_order_relaxed) : 1.0f; }
 
 bool HiltEscapeDraw() { return g_hiltEscape.load(std::memory_order_relaxed); }
+
+float SpeedNow() { return Active() ? g_speed.load(std::memory_order_relaxed) : 1.0f; }
 
 mushingrip::Tuning MoveTuningNow() {
     mushingrip::Tuning t;
