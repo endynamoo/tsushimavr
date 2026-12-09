@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.1.461** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.462** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -330,9 +330,14 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 If you hit something that isn't listed here, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
 
-- **The intro mission** gets stuck in VR: play it flat.
-- **Much of this build is untested.** Today's new features were built at the end of a day of testing; if one
-  misbehaves, switch it off in the launcher's settings and tell us.
+- **The intro** now plays in VR with a New game (from 0.2). If you skip the cutscene just before the ride, the spirit
+  start begins right there and you skip the ride.
+- **Much of 0.2 is new.** Many of its features were built and tested in one long day; if one misbehaves, switch it
+  off in the launcher's settings and tell us.
+- **Story missions are being stamped out.** After the spirit start, the game's own story and its NPCs may still show
+  up in places while we replace them with our own events.
+- **The game's menus** (map, gear, skills, options) show on a floating screen and are driven with the controller's
+  buttons for now; a VR version of each is coming.
 - **Flower-field pop-in on AMD (Radeon RX 9000 series).** From the owner's own testing on an RX 9070 XT, the pop-in
   in flower fields looks like an AMD issue on the 9000 series. In the footage other YouTubers have posted, the flower
   fields look fixed. If the pop-in is still really bad for you, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new)
@@ -350,7 +355,8 @@ If you hit something that isn't listed here, please [open an issue](https://gith
   default while it's tested.
 - **Hands and surfaces:** big rocks can stop your hands in empty air, metal ornaments don't, and hands sink a little
   into flat things.
-- **Jin's head is missing from his shadow**, because it's hidden from your view.
+- **Jin's head in his shadow** is back (it's hidden only from your view now), but it doesn't follow your own head
+  yet; that's being built for 0.2.
 - **Few hand interactions yet:** squeeze gaps and the horse work by walking in, but doors, loot and prayers still use
   the game's buttons.
 - **Young Jin in the flashback has no body.**
@@ -359,12 +365,19 @@ If you can see Jin's head or helmet in the headset, something is wrong: please r
 
 ## Coming next
 
-- **Testing this build** from 2026-12-09, and fixing what it finds.
-- **Testing today's build all together:** jutsu, loot, the separate save, the VR main menu, native stereo and the
-  headset resolution were all built on 2026-12-09 and wait for one test run at the end.
+- **0.2 tonight (around 9 PM EST, 2026-12-09):** the spirit start, the chain-slash, and the fixes from today's tests.
+- **Jin's head following yours:** his head, hair and helmet move with your headset, so his shadow nods and turns
+  with you.
+- **Our own story:** the first village after the beach is the first camp to free, with Yuna as the first samurai to
+  join you, your gear stolen and won back by hand.
+- **A 3D lobby in the game:** the main menu inside the game's own world, with a samurai standing in it, instead of the
+  red realm drawn over the title screen.
+- **The game's menus in VR:** every tab (map, gear, skills, options) read and driven from our own VR panels.
+- **Items in VR:** a notice in the HUD for each new item, then a VR inventory, and weapons that stay where you left
+  them, the katana included.
 - **Armour and costumes:** armour as loot, and enemies in their tribes' costumes.
-- **A new opening for the beta:** Jin died on the bridge, and the beta starts with the katana, the tanto and armour.
-- **An overrun world:** a plan for camps and villages to clear and hold, now being built.
+- **An overrun world:** camps and villages to clear and hold, garrisons that refill, freed towns that get their people
+  back, and battlefields with the dead.
 - **Hand-to-hand:** the launching kick after a perfect forearm parry, the charged punch, and claws and gauntlets in
   the weapon system.
 - **Ragdoll deaths**, doors, loot and prayers by hand, and **fortresses** to take and hold.
@@ -384,19 +397,22 @@ If you can see Jin's head or helmet in the headset, something is wrong: please r
 | Left stick click | L3 (run, gallop). With the left grip on the scabbard: Mushin on and off |
 | Right trigger held 0.5 s, left grip on the scabbard and right on the hilt | Chi-Homura |
 | Right stick click with the tanto in hand | Kage-Kubi (with `kage_kubi.txt`) |
-| Left menu button | START |
+| Left menu button | The mod's VR menu (Resume, Game menu, Map, Equipment, Settings, Quit); press again or B to close |
 | A / B (right), X / Y (left) | A / B, X / Y |
 | Triggers | LT, RT |
 | Right grip | Hold to draw and keep hold of a weapon. Let go to drop, throw or put it away. Pointed at a dropped weapon, pulls it to your hand. Otherwise RB |
 | Left grip | Hold the scabbard, or pull a weapon to your hand. Otherwise LB |
 | Empty hands | The grip alone points the index finger and raises the thumb; grip and trigger make a fist, and a fist punches |
 | The left grip on the scabbard, the left thumb on the thumb rest | Start a challenge: the enemies within 40 m come at you |
+| Slash again within about 1.2 s after a challenge cut | Chain-slash: dash to the next enemy and cut him down (up to five) |
 | Both grips and triggers, hands together at your chest | Open the controls guide in VR |
 | Hold A for 2 s in a cutscene | Fast-forward it (B stops) |
 | Walk or jump into the saddle, or RT near your horse | Mount |
 | Grip a rein (either hand, anywhere) | Take the reins: push to go, pull to stop, move to turn, whip to speed up |
 | D-pad left, or a thumb on a thumb rest with the hand at your mouth | Call the horse |
 | Left grip behind the left shoulder, right grip behind the right hip | Take the bow, and an arrow from the quiver; draw past the bow and let go to shoot |
+| Swing your arms past a sprint | Run faster, up to twice Jin's sprint, the faster your arms move |
+| Left grip on the scroll on the right forearm (with `map_scroll.txt`) | Open the map; let go to close it |
 | Right grip at the left forearm / right hip / chest / over the right shoulder | Take a kunai / the healing gourd / a sticky bomb / a smoke bomb. Throw by letting go; drink from the gourd with its hand's trigger at your mouth |
 
 The settings files, and what each one does, are in the [current status](docs/STATUS.md#live-settings). The launcher
