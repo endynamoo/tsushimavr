@@ -215,6 +215,59 @@ void TestHash() {
     Check("give back: not past Done", !GiveBack(true, true, kStateDone + 1, kTitleWorldHash));
 }
 
+void TestLobby() {
+    // When a line is due.
+    Check("lobby: nothing before a world loads", !LobbyDue(5000, 0, 0, 0, 0));
+    Check("lobby: the first line at once", LobbyDue(5000, 5000, 0, 0, 0));
+    Check("lobby: not again within 2 s", !LobbyDue(6999, 5000, 5000, 1, 1));
+    Check("lobby: again after 2 s", LobbyDue(7000, 5000, 5000, 1, 1));
+    Check("lobby: not past the 40 s window", !LobbyDue(5000 + kLobbyWindowMs + 1, 5000, 44000, 3, 3));
+    Check("lobby: at most 20 lines a world", !LobbyDue(9000, 5000, 6000, kLobbyLinesPerWorld, 20));
+    Check("lobby: at most 100 lines a launch", !LobbyDue(9000, 5000, 6000, 1, kLobbyLineBudget));
+    Check("lobby: a clock before the load is not due", !LobbyDue(4000, 5000, 0, 0, 0));
+
+    // The line.
+    LobbyReading r;
+    r.sinceWorldS = 4.0;
+    r.world = "ghost_title";
+    r.title = true;
+    std::string line = LobbyLine(r);
+    Check("lobby line: the head", line.rfind("title scene: lobby 4.0 s after \"ghost_title\" loaded (title): ", 0) == 0);
+    Check("lobby line: nothing read", line.find("camera not read") != std::string::npos &&
+                                          line.find("main view poses not read") != std::string::npos &&
+                                          line.find("Jin not read") != std::string::npos &&
+                                          line.find("bank ?, session ?, Legends gate ?") != std::string::npos);
+    r.camOk = true;
+    r.camPos[0] = 100.0f;
+    r.camFwd[1] = 1.0f;
+    r.camAgeMs = 12;
+    r.poses = 0;
+    r.jinRead = true;
+    r.jin = 0x1234;
+    r.jinPosOk = true;
+    r.jinPos[0] = 103.0f;
+    r.jinPos[2] = 4.0f;
+    r.bank = 0;
+    r.session = 2;
+    r.gate = 3;
+    line = LobbyLine(r);
+    Check("lobby line: the camera", line.find("camera (100.0 0.0 0.0) looking (0.0 1.0 0.0), 12 ms old") !=
+                                        std::string::npos);
+    Check("lobby line: no poses is the floating screen",
+          line.find("posed 0 times since the last line (the game's own camera") != std::string::npos);
+    Check("lobby line: Jin and his distance", line.find("Jin 0x1234 at (103.0 0.0 4.0), 5.0 units from the camera") !=
+                                                  std::string::npos);
+    Check("lobby line: the globals", line.find("bank 0, session 2, Legends gate 3") != std::string::npos);
+    r.poses = 30;
+    r.islandAsTitle = true;
+    r.jin = 0;
+    line = LobbyLine(r);
+    Check("lobby line: poses are the VR view", line.find("posed 30 times since the last line (the mod's camera hook") !=
+                                                   std::string::npos);
+    Check("lobby line: the island as the title", line.find("loaded (the island as the title): ") != std::string::npos);
+    Check("lobby line: no Jin", line.find("; no Jin;") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -225,6 +278,7 @@ int main() {
     TestDecide();
     TestBounce();
     TestHash();
+    TestLobby();
     std::printf("title_scene_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
