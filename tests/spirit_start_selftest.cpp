@@ -200,6 +200,7 @@ struct Run {
     Sequence q;
     Seen s;
     int fadeOuts = 0, stamps = 0, places = 0, fadeIns = 0, summaries = 0, loud = 0, letGos = 0;
+    int dismounts = 0, withMount = 0;
     Act last;
 
     Run() {
@@ -216,6 +217,8 @@ struct Run {
         summaries += last.summary;
         loud += last.loud;
         letGos += last.letGoGameBlack;
+        dismounts += last.dismount;
+        withMount += last.place && last.placeWithMount;
         return last;
     }
     // Passes until the step changes (at most `most`).
@@ -752,6 +755,111 @@ void TestIki() {
 
 }  // namespace
 
+// Bout 260: the ride's cutscene skipped, Jin still in the saddle at the stamp's end. The game's
+// dismount pressed under the black until he is on foot; then placed alone (the horse stays).
+void Stamped(Run* r) {
+    r->s.trigger = true;
+    r->Pass();
+    r->Until(Step::Stamp);
+    r->s.stampEnded = true;
+    r->s.stampTook = 120;
+    r->s.stampAsked = 124;
+}
+
+void TestDismount() {
+    {
+        Run r;
+        r.s.riding = 1;
+        Stamped(&r);
+        r.Pass();
+        Check("dismount: riding at the stamp's end: dismount, not place",
+              r.q.step() == Step::Dismount && r.dismounts == 1 && r.places == 0 && r.q.black());
+        Check("dismount: said", r.last.why && Has(r.last.why, "pressing the game's dismount") &&
+                                    Has(r.last.why, "horse stays"));
+        r.Pass(500);
+        Check("dismount: not pressed again at once", r.dismounts == 1);
+        r.Pass(1000);
+        Check("dismount: still riding: pressed again", r.dismounts == 2 && r.q.step() == Step::Dismount);
+        r.s.riding = 0;
+        r.Pass(100);
+        Check("dismount: off: the dismount let finish first", r.q.step() == Step::Dismount && r.places == 0 &&
+                                                                  r.last.why && Has(r.last.why, "off the horse"));
+        r.Pass(500);
+        Check("dismount: settling", r.q.step() == Step::Dismount && r.places == 0);
+        r.Until(Step::Place);
+        Check("dismount: on foot: placed alone", r.places == 1 && r.withMount == 0 && r.q.dismounted() &&
+                                                     !r.q.dismountFailed());
+        Check("dismount: settled its time", r.last.why && Has(r.last.why, "alone"));
+        Check("dismount: no more presses", r.dismounts == 2 && r.loud == 0);
+        r.s.placeEnded = r.s.placeDone = r.s.placeGround = true;
+        r.Until(Step::Done);
+        Check("dismount: done, not failed", r.q.step() == Step::Done && !r.q.failed() && r.summaries == 1);
+        const std::string line = r.q.Summary(r.s.now, nullptr);
+        Check("dismount: summary", Has(line, "taken off the horse (2 dismount presses)") &&
+                                       Has(line, "dismount "));
+    }
+    {
+        Run r;  // the non-skip path: thrown off by the archer, on foot at the stamp's end
+        r.s.riding = 0;
+        Stamped(&r);
+        r.Pass();
+        Check("dismount: on foot: placed at once", r.q.step() == Step::Place && r.places == 1 &&
+                                                       r.dismounts == 0 && r.withMount == 0);
+        Check("dismount: on foot said", r.last.why && Has(r.last.why, "on foot"));
+    }
+    {
+        Run r;  // his ride unread: placed (no horse moved)
+        r.s.riding = -1;
+        Stamped(&r);
+        r.Pass();
+        Check("dismount: unread: placed", r.q.step() == Step::Place && r.dismounts == 0 && r.withMount == 0);
+    }
+    {
+        Run r;  // the dismount never takes: placed with the horse, loudly, after its time
+        r.s.riding = 1;
+        Stamped(&r);
+        r.Pass();
+        const uint64_t from = r.s.now;
+        r.Until(Step::Place, 100);
+        Check("dismount: never off: placed after its time", r.q.step() == Step::Place &&
+                                                                r.s.now - from >= kDismountMostMs);
+        Check("dismount: never off: presses capped", r.dismounts == kMostDismountPresses);
+        Check("dismount: never off: the horse goes with him", r.withMount == 1 && r.q.dismountFailed() &&
+                                                                  r.loud == 1);
+        r.s.placeEnded = r.s.placeDone = true;
+        r.Pass();
+        Check("dismount: never off: not a failure of the sequence", r.q.step() == Step::Stay && !r.q.failed());
+        r.s.jinFromShore = kStrayCm + 100.0f;
+        r.Pass();
+        Check("dismount: never off: placed again with the horse, no new presses",
+              r.q.step() == Step::Place && r.withMount == 2 && r.dismounts == kMostDismountPresses);
+        Check("dismount: summary says not off",
+              Has(r.q.Summary(r.s.now, nullptr), "NOT taken off the horse (placed with it)"));
+    }
+    {
+        Run r;  // back in the saddle after the place: off again before the place again
+        r.s.riding = 0;
+        Stamped(&r);
+        r.Pass();
+        r.s.placeEnded = r.s.placeDone = true;
+        r.Pass();
+        r.s.riding = 1;
+        r.s.jinFromShore = kStrayCm + 100.0f;
+        r.Pass();
+        Check("dismount: moved away riding: the dismount first", r.q.step() == Step::Dismount &&
+                                                                     r.dismounts == 1 && r.places == 1);
+    }
+    {
+        Run r;  // the title mid-dismount
+        r.s.riding = 1;
+        Stamped(&r);
+        r.Pass();
+        r.s.title = true;
+        r.Pass();
+        Check("dismount: the title: fades in", r.q.step() == Step::FadeIn && r.q.failed());
+    }
+}
+
 int main() {
     TestWords();
     TestGuard();
@@ -766,6 +874,7 @@ int main() {
     TestGameBlack();
     TestGameFade();
     TestIki();
+    TestDismount();
     std::printf("spirit_start_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

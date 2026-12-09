@@ -45,6 +45,7 @@ Pending g_pending;               // g_mutex
 std::vector<std::string> g_lines;  // g_mutex: for the log, written by the control thread
 std::atomic<bool> g_busy{false};
 std::atomic<bool> g_safe{false};
+std::atomic<bool> g_withMount{true};  // the request's: the horse he rides moved with him
 Outcome g_outcome;               // g_mutex: the last finished request (LastOutcome)
 
 // A request ended (any thread): for LastOutcome.
@@ -218,9 +219,16 @@ void Place(uintptr_t jin, const Act& a) {
         g_busy.store(false, std::memory_order_relaxed);
         return;
     }
-    // His horse, when he rides it: with him at the last place (he is let go there).
+    // His horse, when he rides it: with him at the last place (he is let go there); not when the
+    // request says so (the spirit start: he was taken off it first).
     const uintptr_t horse = Get<uintptr_t>(jin + animal::kMount);
-    if (a.reset && g_placer.phase() == Phase::Done && horse >= 0x10000 && !(horse & 7)) {
+    if (a.reset && g_placer.phase() == Phase::Done && horse >= 0x10000 && !(horse & 7) &&
+        !g_withMount.load(std::memory_order_relaxed)) {
+        Sayf("%s: he still rides horse %llX: the horse NOT moved (the request leaves it)", kTag,
+             static_cast<unsigned long long>(horse));
+    }
+    if (a.reset && g_placer.phase() == Phase::Done && horse >= 0x10000 && !(horse & 7) &&
+        g_withMount.load(std::memory_order_relaxed)) {
         alignas(16) float horseNow[16] = {};
         const bool haveHorse = Copy(horse + kWorldMatrix, horseNow, sizeof(horseNow));
         alignas(16) float hm[16];
@@ -250,7 +258,8 @@ void Place(uintptr_t jin, const Act& a) {
 
 }  // namespace
 
-void Request(float x, float y, float z, float yaw, bool hasYaw, const char* who) {
+void Request(float x, float y, float z, float yaw, bool hasYaw, const char* who, bool withMount) {
+    g_withMount.store(withMount, std::memory_order_relaxed);
     Spot s;
     s.x = x;
     s.y = y;

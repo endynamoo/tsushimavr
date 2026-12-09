@@ -16,7 +16,10 @@ namespace tsv::placejin {
 
 // Any thread: move Jin to (x, y, z), facing `yaw` degrees if `hasYaw` (else as he faces). A new
 // request replaces one under way. `who` names the asker in the log ("place.txt", "story stamp").
-void Request(float x, float y, float z, float yaw, bool hasYaw, const char* who);
+// `withMount`: the horse he rides ([Jin + 0xAE8]) is moved to the spot with him (the spirit start
+// sets it false: Jin taken off the horse first, the horse stays where it is; bout 260).
+void Request(float x, float y, float z, float yaw, bool hasYaw, const char* who,
+             bool withMount = true);
 
 // Any thread: a request is waiting or holding him.
 bool Busy();

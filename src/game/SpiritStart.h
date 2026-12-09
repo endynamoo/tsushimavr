@@ -29,6 +29,15 @@
 // shore in the saddle, was back on his horse 257 m away 1.5 s later. Now the game's held black
 // is let go after the stamp and checked before the view comes back (Step::GameView), Jin must
 // stay on the shore (Step::Stay, placed again if moved away), and the fade in takes 3 s.
+//
+// Bout 260 (the owner skipped the ride's cutscene): the spirit start ran at once (Trigger::Skip)
+// with Jin still riding, and he arrived on the shore on the horse (the red harness), which was
+// moved there with him. "When we do the cinematic skip, we must take Jin off the horse." Now,
+// after the stamp and before the place: riding ([Jin + 0xAE8] set), the game's own dismount is
+// pressed (Y, ReinMount.h's dismount button) under the black, again every kDismountPressEveryMs,
+// until he reads on foot for kOffSettleMs (Step::Dismount); then he is placed alone and the horse
+// stays where it is. Only if he is still riding after kDismountMostMs is the horse moved with him
+// (the old way: on the shore with the horse beats left on the beach 257 m away).
 namespace tsv::spiritstart {
 
 using storystamp::Named;
@@ -165,15 +174,24 @@ inline constexpr int kMostReplaces = 3;
 inline constexpr uint64_t kGameClearEveryMs = 500;
 inline constexpr int kMostGameClears = 6;
 inline constexpr uint64_t kGameViewMostMs = 4000;
+// The dismount after a skip (bout 260): the game's dismount button held kDismountPressMs, again
+// every kDismountPressEveryMs while he still rides (kMostDismountPresses at most); on foot for
+// kOffSettleMs (the dismount's animation) before he is placed; kDismountMostMs at most.
+inline constexpr unsigned kDismountPressMs = 250;
+inline constexpr uint64_t kDismountPressEveryMs = 1500;
+inline constexpr int kMostDismountPresses = 4;
+inline constexpr uint64_t kOffSettleMs = 1200;
+inline constexpr uint64_t kDismountMostMs = 8000;
 
-enum class Step { Watch, FadeOut, Stamp, Place, Stay, Adult, Restamp, GameView, FadeIn, Done };
-inline constexpr int kStepCount = 10;
+enum class Step { Watch, FadeOut, Stamp, Place, Stay, Adult, Restamp, GameView, FadeIn, Done, Dismount };
+inline constexpr int kStepCount = 11;
 
 inline const char* StepName(Step s) {
     switch (s) {
         case Step::Watch: return "watching for the dismount";
         case Step::FadeOut: return "fading to black";
         case Step::Stamp: return "stamping";
+        case Step::Dismount: return "taking Jin off the horse";
         case Step::Place: return "moving Jin to the shore";
         case Step::Stay: return "watching Jin stay on the shore";
         case Step::Adult: return "checking he is the grown Jin";
@@ -203,6 +221,7 @@ struct Seen {
     bool jinRead = true;     // Jin's place read (storyprobe::JinPlace)
     float jinFromShore = 0.0f;  // and how far it is from the shore (cm)
     bool gameBlack = false;  // the game's own fade holds the view black (GameFade.h HoldsBlack)
+    int riding = 0;          // [Jin + 0xAE8]: 1 he rides, 0 on foot, -1 unread (StoryProbeGame JinRiding)
 };
 
 // What to do at this pass.
@@ -211,6 +230,9 @@ struct Act {
     bool stamp = false;      // start the stamp (backup, requests, read-back)
     bool restamp = false;    // stamp again what is not done now (no backup)
     bool place = false;      // placejin::Request to the shore
+    bool placeWithMount = false;  // and the horse he rides moved with him (only when the
+                                  // dismount failed: Step::Dismount)
+    bool dismount = false;   // press the game's dismount button (input::HoldY(kDismountPressMs))
     bool fadeIn = false;     // fade::FromBlack(kFadeInSeconds)
     bool letGoGameBlack = false;  // gamefade::LetGo: the game's own held black let go
     bool summary = false;    // the end: the summary line (Sequence::Summary)
@@ -225,7 +247,8 @@ class Sequence {
 public:
     Step step() const { return step_; }
     bool black() const {
-        return step_ == Step::FadeOut || step_ == Step::Stamp || step_ == Step::Place ||
+        return step_ == Step::FadeOut || step_ == Step::Stamp || step_ == Step::Dismount ||
+               step_ == Step::Place ||
                step_ == Step::Stay || step_ == Step::Adult || step_ == Step::Restamp ||
                step_ == Step::GameView;
     }
@@ -241,7 +264,10 @@ public:
     bool restamped() const { return restamped_; }
     int replaces() const { return replaces_; }      // Jin placed again after he was moved away
     bool strayed() const { return strayed_; }       // and still not on the shore after them
-    int gameClears() const { return gameClears_; }  // the game's own black let go this often
+    int gameClears() const { return gameClears_; }
+    int dismountPresses() const { return presses_; }  // the dismount button pressed this often
+    bool dismounted() const { return dismounted_; }   // he rode and was taken off the horse
+    bool dismountFailed() const { return dismountFailed_; }  // still riding: placed with the horse  // the game's own black let go this often
     bool gameBlackLeft() const { return gameBlackLeft_; }  // faded in with it still holding
     // How long each step took so far (ms).
     uint64_t StepMs(Step s) const { return ms_[static_cast<int>(s)]; }
@@ -250,6 +276,12 @@ public:
     void Reset() { *this = Sequence{}; }
 
     Act Update(const Seen& s) {
+        Act a = Advance(s);
+        if (a.place) a.placeWithMount = dismountFailed_;
+        return a;
+    }
+
+    Act Advance(const Seen& s) {
         Act a;
         if (step_ != Step::Watch && step_ != Step::Done && step_ != Step::FadeIn) {
             if (s.title) return FadeIn(a, s.now, "the title's world came back mid-sequence");
@@ -292,10 +324,7 @@ public:
                     Go(Step::Adult, s.now);
                     return Adult(a, s, "stamped; noshore: Jin stays where he is");
                 }
-                Go(Step::Place, s.now);
-                a.place = true;
-                a.why = "stamped: moving Jin to the shore";
-                return a;
+                return ToPlace(a, s, "stamped", false);
             case Step::Place:
                 if (!s.placeEnded) {
                     if (s.now - at_ > kPlaceMostMs) {
@@ -312,6 +341,8 @@ public:
                                 : "Jin let go at the shore's height (no ground found): watching that he "
                                   "stays there";
                 return a;
+            case Step::Dismount:
+                return Dismount(a, s);
             case Step::Stay:
                 return Stay(a, s);
             case Step::Adult:
@@ -327,10 +358,7 @@ public:
                     Go(Step::Adult, s.now);
                     return Adult(a, s, "stamped again");
                 }
-                Go(Step::Place, s.now);
-                a.place = true;
-                a.why = "stamped again: moving Jin to the shore again";
-                return a;
+                return ToPlace(a, s, "stamped again", false);
             case Step::GameView:
                 if (!s.gameBlack) {
                     a = FadeIn(a, s.now, nullptr);
@@ -366,7 +394,7 @@ public:
     // (x, y, z), M m from the shore, the grown Jin (655 joints)". `jin` nullptr: his place did not
     // read.
     std::string Summary(uint64_t now, const float* jin) const {
-        char b[640];
+        char b[704];
         char where[160];
         if (jin) {
             std::snprintf(where, sizeof(where), "Jin at (%.0f, %.0f, %.0f), %.0f m from the shore",
@@ -383,13 +411,20 @@ public:
             who[0] = '\0';
         }
         const double seconds = started_ && now >= started_ ? (now - started_) / 1000.0 : 0.0;
-        char more[192];
+        char more[256];
         int n = 0;
         more[0] = '\0';
         if (replaces_ > 0) {
             n += std::snprintf(more + n, sizeof(more) - n, ", placed again %d time%s%s", replaces_,
                                replaces_ == 1 ? "" : "s",
                                strayed_ ? " (the game kept moving him: NOT on the shore)" : "");
+        }
+        if (presses_ > 0 && n < static_cast<int>(sizeof(more))) {
+            n += std::snprintf(more + n, sizeof(more) - n, ", %s (%d dismount press%s)",
+                               dismounted_       ? "taken off the horse"
+                               : dismountFailed_ ? "NOT taken off the horse (placed with it)"
+                                                 : "the dismount under way",
+                               presses_, presses_ == 1 ? "" : "es");
         }
         if (gameClears_ > 0 && n < static_cast<int>(sizeof(more))) {
             n += std::snprintf(more + n, sizeof(more) - n, ", the game's own black let go %d time%s%s",
@@ -406,11 +441,12 @@ public:
     // "fade out 1.3 s, stamp 4.0 s, place 2.1 s, stay 2.5 s, check 0.0 s, fade in 3.0 s": the steps
     // that ran.
     std::string Steps() const {
-        static constexpr Step kShown[] = {Step::FadeOut, Step::Stamp,   Step::Place,
+        static constexpr Step kShown[] = {Step::FadeOut, Step::Stamp,   Step::Dismount, Step::Place,
                                           Step::Stay,    Step::Adult,   Step::Restamp,
                                           Step::GameView, Step::FadeIn};
-        static constexpr const char* kNames[] = {"fade out", "stamp",       "place",      "stay",
-                                                 "check",    "stamp again", "game black", "fade in"};
+        static constexpr const char* kNames[] = {"fade out", "stamp", "dismount",    "place",
+                                                 "stay",     "check", "stamp again", "game black",
+                                                 "fade in"};
         std::string out;
         for (size_t i = 0; i < sizeof(kShown) / sizeof(kShown[0]); ++i) {
             const int k = static_cast<int>(kShown[i]);
@@ -481,6 +517,85 @@ private:
         return a;
     }
 
+    // To the place, through the dismount when he rides (bout 260: the skip left him in the saddle).
+    // `before` says what came first; `again`: a place again from Stay.
+    Act ToPlace(Act a, const Seen& s, const char* before, bool again) {
+        if (s.riding == 1 && !dismountFailed_) {
+            Go(Step::Dismount, s.now);
+            offSince_ = 0;
+            Press(&a, s);
+            std::snprintf(line_, sizeof(line_),
+                          "%s; Jin rides (the ride's cutscene skipped?): pressing the game's dismount "
+                          "(press %d of %d) to take him off the horse, the horse stays where it is",
+                          before, presses_, kMostDismountPresses);
+            a.why = line_;
+            return a;
+        }
+        Go(Step::Place, s.now);
+        a.place = true;
+        std::snprintf(line_, sizeof(line_), "%s; %s: %s Jin to the shore", before,
+                      s.riding == 1  ? "he STILL rides (the dismount failed): the horse goes with him"
+                      : s.riding == 0 ? "Jin is on foot"
+                                      : "his ride did not read",
+                      again ? "placing" : "moving");
+        a.why = line_;
+        return a;
+    }
+
+    // Jin taken off the horse (bout 260): the game's dismount pressed until he reads on foot for
+    // kOffSettleMs, then the place without the horse. Still riding after kDismountMostMs: placed
+    // with the horse (loudly), the old way.
+    Act Dismount(Act a, const Seen& s) {
+        if (s.riding == 0) {
+            if (!offSince_) {
+                offSince_ = s.now ? s.now : 1;
+                std::snprintf(line_, sizeof(line_),
+                              "Jin is off the horse ([Jin + 0xAE8] is 0) after %d press%s, %.1f s: "
+                              "letting the dismount finish",
+                              presses_, presses_ == 1 ? "" : "es", (s.now - at_) / 1000.0);
+                a.why = line_;
+                return a;
+            }
+            if (s.now - offSince_ < kOffSettleMs) return a;
+            dismounted_ = true;
+            Go(Step::Place, s.now);
+            a.place = true;
+            std::snprintf(line_, sizeof(line_),
+                          "Jin on foot for %.1f s: moving him to the shore alone (the horse stays)",
+                          (s.now - offSince_) / 1000.0);
+            a.why = line_;
+            return a;
+        }
+        offSince_ = 0;  // riding again, or unread
+        if (s.now - at_ >= kDismountMostMs) {
+            dismountFailed_ = true;
+            Go(Step::Place, s.now);
+            a.place = true;
+            a.loud = true;
+            std::snprintf(fail_, sizeof(fail_),
+                          "Jin is %s after %d dismount presses in %.1f s: moving him to the shore WITH "
+                          "the horse",
+                          s.riding == 1 ? "STILL riding" : "unread (his ride)", presses_,
+                          (s.now - at_) / 1000.0);
+            a.why = fail_;
+            return a;
+        }
+        if (s.riding == 1 && presses_ < kMostDismountPresses &&
+            s.now - lastPress_ >= kDismountPressEveryMs) {
+            Press(&a, s);
+            std::snprintf(line_, sizeof(line_), "Jin still rides: pressing the game's dismount again "
+                          "(press %d of %d)", presses_, kMostDismountPresses);
+            a.why = line_;
+        }
+        return a;
+    }
+
+    void Press(Act* a, const Seen& s) {
+        a->dismount = true;
+        ++presses_;
+        lastPress_ = s.now;
+    }
+
     // Jin stays on the shore (bout 256: the game moved him back). Away: placed again, at most
     // kMostReplaces times; there for kStayMs: on to the grown-Jin check.
     Act Stay(Act a, const Seen& s) {
@@ -493,13 +608,10 @@ private:
             stableSince_ = 0;
             if (replaces_ < kMostReplaces) {
                 ++replaces_;
-                Go(Step::Place, s.now);
-                a.place = true;
-                std::snprintf(line_, sizeof(line_),
-                              "the game moved Jin %.0f m away from the shore: placing him again (%d of %d)",
+                std::snprintf(stay_, sizeof(stay_),
+                              "the game moved Jin %.0f m away from the shore (%d of %d)",
                               s.jinFromShore / 100.0f, replaces_, kMostReplaces);
-                a.why = line_;
-                return a;
+                return ToPlace(a, s, stay_, true);
             }
             strayed_ = true;
             Go(Step::Adult, s.now);
@@ -553,6 +665,9 @@ private:
     int replaces_ = 0, gameClears_ = 0;
     bool strayed_ = false, gameBlackLeft_ = false;
     uint64_t stableSince_ = 0, lastClear_ = 0;
+    int presses_ = 0;
+    bool dismounted_ = false, dismountFailed_ = false;
+    uint64_t offSince_ = 0, lastPress_ = 0;
     std::string failure_;
     char line_[320] = {};
     char fail_[160] = {};

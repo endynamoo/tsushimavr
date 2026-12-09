@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "game/AnimalKind.h"  // kMount
 #include "game/GamePiecesGame.h"
 #include "game/IntroHorde.h"  // kLocalHero
 #include "game/StoryProbe.h"
@@ -413,6 +414,18 @@ bool JinPlace(float out[3]) {
     if (!w.haveJin) return false;
     std::memcpy(out, w.jin, sizeof(w.jin));
     return true;
+}
+
+int JinRiding(uintptr_t* horse) {
+    if (horse) *horse = 0;
+    if (!FindCode()) return -1;
+    const uintptr_t jin = Get<uintptr_t>(g_base + horde::kLocalHero);
+    if (!HeapLike(jin)) return -1;
+    const uintptr_t mount = Get<uintptr_t>(jin + animal::kMount);
+    if (mount == 0) return 0;
+    if (!HeapLike(mount)) return -1;
+    if (horse) *horse = mount;
+    return 1;
 }
 
 uintptr_t RuntimeTask(uint32_t word, uint64_t id) {

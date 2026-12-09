@@ -36,6 +36,9 @@ uint64_t MissionOfSlot(int16_t slot);
 bool InTitleWorld();
 // Jin's place now (world cm); false with no Jin.
 bool JinPlace(float out[3]);
+// Whether Jin rides ([Jin + 0xAE8], AnimalKind.h kMount: the horse he rides, or 0): 1 riding
+// (`*horse` the horse), 0 on foot, -1 unread (no Jin, or the field not a heap pointer).
+int JinRiding(uintptr_t* horse);
 // The runtime task at `word`, checked: its id is `id` and its own word (+8) is `word`.
 uintptr_t RuntimeTask(uint32_t word, uint64_t id);
 // The node at `slot`, checked: a mission node (type 0) with id `id`.

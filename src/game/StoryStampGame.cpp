@@ -27,6 +27,7 @@
 #include "game/StoryStamp.h"
 #include "platform/CrashGuard.h"
 #include "xr/Fade.h"
+#include "xr/ViGEmGamepad.h"  // HoldY: the game's dismount button
 
 namespace tsv::storystamp {
 namespace {
@@ -390,6 +391,9 @@ void SpiritStep(uint64_t now, bool armed, bool trigger) {
     // The game's own fade (GameFade.h; bout 256: the dismount's black fill held to the end).
     std::string fadeNow;
     seen.gameBlack = gamefade::HeldBlack(&fadeNow) == 1;
+    // Whether he rides (bout 260: a skipped ride's cutscene left him in the saddle).
+    uintptr_t horse = 0;
+    seen.riding = storyprobe::JinRiding(&horse);
     const spiritstart::Act a = g_seq.Update(seen);
     const double in =
         g_seq.startedAt() && now >= g_seq.startedAt() ? (now - g_seq.startedAt()) / 1000.0 : 0.0;
@@ -425,9 +429,20 @@ void SpiritStep(uint64_t now, bool armed, bool trigger) {
         g_restampEnded = false;
         Restamp();
     }
+    if (a.dismount) {
+        // The game's own dismount: its button (ReinMount.h's dismount, Y), held as a press.
+        input::HoldY(spiritstart::kDismountPressMs);
+        Sayf("%s: dismount: Y held %u ms (Jin rides horse %llX; press %d)", kSpiritTag,
+             spiritstart::kDismountPressMs, static_cast<unsigned long long>(horse),
+             g_seq.dismountPresses());
+    }
     if (a.place) {
         g_placeSerial = placejin::LastOutcome().serial;
-        placejin::Request(kShore[0], kShore[1], kShore[2], 0.0f, false, "the spirit start");
+        Sayf("%s: placing Jin (%s; the horse %s)", kSpiritTag,
+             seen.riding == 1 ? "he rides" : seen.riding == 0 ? "on foot" : "his ride unread",
+             a.placeWithMount ? "goes with him" : "stays where it is");
+        placejin::Request(kShore[0], kShore[1], kShore[2], 0.0f, false, "the spirit start",
+                          a.placeWithMount);
     }
     if (a.fadeIn) {
         if (seen.gameBlack) {
