@@ -378,13 +378,13 @@ void Chord() {
         int toggles = 0;
         bool l3Seen = false, r3Seen = false;
         uint64_t t = 1000;
-        for (int i = 0; i < 100; ++i, t += 11) {  // L3 down, R3 down 100 ms later, held 1 s
-            const sc::Output o = c.Update(true, t >= 1100, t);
+        for (int i = 0; i < 100; ++i, t += 11) {  // L3 down, R3 down 33 ms later, held 1 s
+            const sc::Output o = c.Update(true, t >= 1033, t);
             toggles += o.toggle ? 1 : 0;
             l3Seen |= o.l3;
             r3Seen |= o.r3;
         }
-        Check("chord: within 150 ms toggles", toggles == 1);
+        Check("chord: within 50 ms toggles", toggles == 1);
         Check("chord: held, it toggles once", toggles == 1);
         Check("chord: neither click goes through", !l3Seen && !r3Seen);
         // Let go of both, then L3 alone: it goes through again.
@@ -399,7 +399,7 @@ void Chord() {
         Check("chord: and only once", !c.Update(true, true, 5011).toggle);
     }
     {
-        sc::Chord c;  // L3 alone, held: held back up to 150 ms, then through while held
+        sc::Chord c;  // L3 alone, held: held back up to 50 ms, then through while held
         uint64_t t = 1000;
         bool early = false, late = false, toggled = false;
         for (int i = 0; i < 40; ++i, t += 11) {
@@ -424,6 +424,30 @@ void Chord() {
             l3 |= o.l3;
         }
         Check("late: 200 ms apart is no chord", !toggled && r3 && l3);
+    }
+    {
+        sc::Chord c;  // the window's edges: 50 ms apart is a chord, 60 ms is not
+        c.Update(false, true, 1000);
+        Check("edge: 50 ms apart toggles", c.Update(true, true, 1050).toggle);
+        sc::Chord d;
+        d.Update(false, true, 1000);
+        bool toggled = d.Update(true, true, 1060).toggle;
+        bool l3 = false, r3 = false;
+        for (uint64_t t = 1071; t < 1300; t += 11) {
+            const sc::Output o = d.Update(true, true, t);
+            toggled |= o.toggle;
+            l3 |= o.l3;
+            r3 |= o.r3;
+        }
+        Check("edge: 60 ms apart is no chord, both go through", !toggled && l3 && r3);
+        sc::Chord e;  // R3 alone: through after 50 ms
+        e.Update(false, true, 1000);
+        Check("edge: held back at 40 ms", !e.Update(false, true, 1040).r3);
+        Check("edge: through at 50 ms", e.Update(false, true, 1050).r3);
+        sc::Chord f;  // a 30 ms click, let go inside the window: a tap
+        f.Update(true, false, 1000);
+        f.Update(true, false, 1030);
+        Check("edge: a 30 ms click goes through as a tap", f.Update(false, false, 1040).l3);
     }
     {
         sc::Chord c;  // a quick tap of R3 (50 ms): not lost

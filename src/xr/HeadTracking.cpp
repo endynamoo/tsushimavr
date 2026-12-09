@@ -4289,7 +4289,7 @@ void PollActions(XrTime time) {
     pad.start = BoolState(g_menuAction, g_handPaths[0]);
     // The stick clicks as read, then through the L3 + R3 chord (xr/StickChord.h): both
     // together show or hide the debug panel and reach nothing else; one alone goes on as before
-    // (held back up to 150 ms while the other may come). Everything below reads the chord's.
+    // (held back up to 50 ms while the other may come). Everything below reads the chord's.
     const bool rawL3 = BoolState(g_leftStickClickAction, g_handPaths[0]);
     const bool rawR3 = BoolState(g_rightStickClickAction, g_handPaths[1]);
     static stickchord::Chord stickChord;

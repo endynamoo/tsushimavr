@@ -14,7 +14,7 @@
 
 namespace tsv::xr::stickchord {
 
-inline constexpr uint64_t kWindowMs = 150;
+inline constexpr uint64_t kWindowMs = 50;  // the owner: 0.05 s
 inline constexpr uint64_t kTapMs = 60;
 
 struct Output {
@@ -31,7 +31,10 @@ public:
         const bool startL = Step(&s_[0], l3, nowMs);
         const bool startR = Step(&s_[1], r3, nowMs);
         // A new press with the other still waiting (or both new): a chord.
-        if ((startL || startR) && s_[0].state == State::Pending && s_[1].state == State::Pending) {
+        // (By the presses' own times, however far apart the polls are.)
+        const uint64_t apart = s_[0].since > s_[1].since ? s_[0].since - s_[1].since : s_[1].since - s_[0].since;
+        if ((startL || startR) && s_[0].state == State::Pending && s_[1].state == State::Pending &&
+            apart <= kWindowMs) {
             s_[0].state = s_[1].state = State::Chord;
             out.toggle = true;
         }
