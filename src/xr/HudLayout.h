@@ -68,6 +68,17 @@ struct Settings {
     bool fightClean = true;
     float fightRadius = 15.0f;
     float promptsEase = 0.3f;
+    // The game's pop-ups and the banner at the right (the owner, bout 257, 2026-12-09: "The pop-up
+    // UI elements need to be shrunken by like 75%. And the horizontal banner that pops up on the
+    // right side needs to be brought in and shrunk down"). Each on a quad of its own
+    // (PopupPart, BannerPart): `popup_scale` and `banner_scale` are their size as a share of how
+    // big they were in the eyes (0 leaves them in the eyes, as before), never under `popup_min`
+    // degrees for the whole image (so their text stays readable); `banner_yaw` is degrees right
+    // of the anchor to the banner's middle (it was at the very edge of the view).
+    float popupScale = 0.25f;
+    float bannerScale = 0.25f;
+    float bannerYaw = 18.0f;
+    float popupMin = 40.0f;
 };
 
 inline float Clamp(float v, float lo, float hi) {
@@ -95,6 +106,10 @@ inline Settings Valid(Settings s) {
     s.mask = Clamp(s.mask, 0.005f, 0.5f);
     s.fightRadius = Clamp(s.fightRadius, 0.0f, 100.0f);
     s.promptsEase = Clamp(s.promptsEase, 0.0f, 3.0f);
+    s.popupScale = Clamp(s.popupScale, 0.0f, 1.0f);
+    s.bannerScale = Clamp(s.bannerScale, 0.0f, 1.0f);
+    s.bannerYaw = Clamp(s.bannerYaw, 0.0f, 60.0f);
+    s.popupMin = Clamp(s.popupMin, 0.0f, 90.0f);
     return s;
 }
 
@@ -138,6 +153,10 @@ inline Settings Parse(const std::string& text) {
         else if (!std::strcmp(name, "fight_clean")) s.fightClean = value != 0.0f;
         else if (!std::strcmp(name, "fight_radius")) s.fightRadius = value;
         else if (!std::strcmp(name, "prompts_ease")) s.promptsEase = value;
+        else if (!std::strcmp(name, "popup_scale")) s.popupScale = value;
+        else if (!std::strcmp(name, "banner_scale")) s.bannerScale = value;
+        else if (!std::strcmp(name, "banner_yaw")) s.bannerYaw = value;
+        else if (!std::strcmp(name, "popup_min")) s.popupMin = value;
     }
     return Valid(s);
 }
@@ -281,10 +300,12 @@ inline constexpr int kParts = 5;
 // 0.715 (bout 202, 2560 x 1440, 22 to 60 s), so the quads cut them at their top edge and half
 // of each banner was in the eyes, half on the quad. What was already in the corners stays where
 // it was: a part is placed by where it is in the image (PartPitch), not by its own middle.
+// Since bout 257 the bottom right starts at 0.72: above it is the banner at the right
+// (BannerPart, which now holds the bow's and the arrow's names too).
 inline const Part* Parts() {
     static const Part parts[kParts] = {
         {"bottom left", 0.00f, 0.66f, 0.32f, 1.00f, true},
-        {"bottom right", 0.68f, 0.66f, 1.00f, 1.00f, true},
+        {"bottom right", 0.68f, 0.72f, 1.00f, 1.00f, true},
         {"top left", 0.00f, 0.00f, 0.32f, 0.25f, false},
         {"top right", 0.68f, 0.00f, 1.00f, 0.25f, false},
         {"subtitles", 0.32f, 0.80f, 0.68f, 1.00f, true},
@@ -302,12 +323,31 @@ inline const Part* Parts() {
 // that cross the middle of the view in a fight stay out of it otherwise. Not one of Parts():
 // the eyes never leave it out, and it is not a quad when it is not wanted.
 inline const Part& PromptPart() {
-    static const Part part = {"prompt line", 0.32f, 0.55f, 0.68f, 0.66f, true};
+    static const Part part = {"prompt line", 0.35f, 0.55f, 0.65f, 0.66f, true};
     return part;
 }
 
-// The most quads the HUD gives: the parts and the prompt line.
-inline constexpr int kMostQuads = kParts + 1;
+// The banner at the right (bout 257, 2560 x 1440 at 290 s: "EXPLORING TSUSHIMA / MAP AND
+// JOURNAL NOW AVAILABLE / PRESS (>) TO VIEW" from u 0.664 to 1.00, v 0.52 to 0.70): the game's
+// notices and new-item cards slide in there, and the bow's names (v 0.672 to 0.715). It was half
+// in the eyes, at the rim of the lens, and half on the bottom right's quad. Not one of Parts():
+// it is placed by PlacePopup, at `banner_yaw` right of the anchor.
+inline const Part& BannerPart() {
+    static const Part part = {"banner", 0.65f, 0.36f, 1.00f, 0.72f, true};
+    return part;
+}
+
+// The pop-ups at the top in the middle (bout 257 at 290 s: the area's name "KOMODA PREFECTURE",
+// u 0.39 to 0.61, v 0.22 to 0.27, and its rule): drawn in the eyes as big as the game's image,
+// across a third of the view. Between the top corners, above the wash's probes. Placed by
+// PlacePopup, where it is in the image, shrunk towards the anchor.
+inline const Part& PopupPart() {
+    static const Part part = {"popups", 0.32f, 0.14f, 0.68f, 0.32f, false};
+    return part;
+}
+
+// The most quads the HUD gives: the parts, the prompt line, the banner and the pop-ups.
+inline constexpr int kMostQuads = kParts + 3;
 
 // The owner, 2026-12-04 (bout 153): "The HUD looks like three quads wrapped into each other.
 // That's fine, but ... cross a zone and the area name isn't aligned perfectly, so it looks
@@ -360,6 +400,43 @@ inline float PartAlpha(float u, float v, const Part& p, float feather) {
 }
 
 inline constexpr float kPartFeather = 0.012f;
+
+// --- The pop-ups and the banner (bout 257) ---------------------------------------------------
+//
+// The game's image in the eyes is as wide as the eye's view (ImageDegrees). A pop-up at `scale`
+// is shown as if the whole image were scale times that wide (PopupDegrees), never under `least`
+// degrees (the text stays readable) nor over the image itself.
+inline float ImageDegrees(float imageTanH) {
+    return imageTanH > 0.0f ? 2.0f * std::atan(imageTanH) / kDeg : 100.0f;
+}
+
+inline float PopupDegrees(float scale, float imageTanH, float least) {
+    const float image = ImageDegrees(imageTanH);
+    const float shown = std::fmax(scale * image, least);
+    return shown < image ? shown : image;
+}
+
+// Where a pop-up's middle is, in degrees from the anchor (yaw left positive, pitch up): where it
+// is in the image, the image `degrees` wide, so it is nearer the middle as it shrinks; the yaw
+// is `yawRight` degrees to the right instead when that is 0 or more.
+inline void PopupAngles(const Part& p, float degrees, float aspect, float yawRight, float* yaw,
+                        float* pitch) {
+    *yaw = yawRight >= 0.0f ? -yawRight : (0.5f - 0.5f * (p.u0 + p.u1)) * degrees;
+    *pitch = (0.5f - 0.5f * (p.v0 + p.v1)) * degrees * aspect;
+}
+
+// A pop-up's quad: at the HUD's distance, facing the eyes, the image `degrees` wide.
+inline Quad PlacePopup(const Settings& s, const Anchor& a, const float head[3], float imageTanH,
+                       float imageTanV, const Part& p, float degrees, float yawRight) {
+    const float aspect = ImageAspect(imageTanH, imageTanV);
+    float yaw = 0.0f, pitch = 0.0f;
+    PopupAngles(p, degrees, aspect, yawRight, &yaw, &pitch);
+    Quad quad = PlaceAt(s.distance, a.yaw + yaw * kDeg, a.pitch + pitch * kDeg, head);
+    const float du = p.u1 - p.u0, dv = p.v1 - p.v0;
+    quad.width = 2.0f * s.distance * std::tan(0.5f * du * degrees * kDeg);
+    quad.height = du > 0.0f ? quad.width * dv / du * aspect : 0.0f;
+    return quad;
+}
 
 // How much of a pixel of the image (u, v from 0 to 1) the quad keeps, before the key: 1 in
 // the band along each side, fading to 0 towards the middle. The shader does the same.

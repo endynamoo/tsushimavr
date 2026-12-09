@@ -37,6 +37,17 @@ hud::Settings g_settings;
 hud::Anchor g_anchor;
 LARGE_INTEGER g_lastLayer{};
 float g_promptShare = 0.0f;  // the prompt line's share in the image Record drew
+bool g_bannerOn = false;     // the banner's own quad (hud::BannerPart) in the image Record drew
+bool g_popupOn = false;      // the pop-ups' own quad (hud::PopupPart)
+
+// The banner and the pop-ups get quads of their own with the parts and the split's pair (with
+// the key alone the sky would show on them), and a scale above 0.
+bool BannerWanted(bool haveBeforeUi) {
+    return g_settings.layout == 1 && haveBeforeUi && g_settings.bannerScale > 0.0f;
+}
+bool PopupWanted(bool haveBeforeUi) {
+    return g_settings.layout == 1 && haveBeforeUi && g_settings.popupScale > 0.0f;
+}
 
 bool g_floating = true;  // the floating UI is on: the HUD is shown without hud.txt
 bool g_fileThere = false;  // hud.txt
@@ -284,6 +295,8 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
             bool haveBeforeUi, float promptShare, const float* tint) {
     g_drawn = false;
     g_promptShare = 0.0f;
+    g_bannerOn = false;
+    g_popupOn = false;
     if (!g_ready || !list || !heap || g_acquired) {
         return false;
     }
@@ -328,11 +341,13 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
                              ? (promptShare < 1.0f ? promptShare : 1.0f)
                              : 0.0f;
     const bool guard = haveBeforeUi && tint && tint[3] > 0.0f;
+    const bool banner = BannerWanted(haveBeforeUi);
+    const bool popup = PopupWanted(haveBeforeUi);
     const float constants[16] = {g_settings.band,   g_settings.opacity,
                                  g_settings.key,    static_cast<float>(g_settings.layout),
                                  haveBeforeUi ? 1.0f : 0.0f, g_settings.mask,
                                  g_settings.fullLayer ? 1.0f : 0.0f, 0.0f,
-                                 prompt, 0.0f, 0.0f, 0.0f,
+                                 prompt, banner ? 1.0f : 0.0f, popup ? 1.0f : 0.0f, 0.0f,
                                  guard ? tint[0] : 0.0f, guard ? tint[1] : 0.0f,
                                  guard ? tint[2] : 0.0f, guard ? (tint[3] < 1.0f ? tint[3] : 1.0f) : 0.0f};
     list->SetGraphicsRoot32BitConstants(1, 16, constants, 0);
@@ -348,6 +363,8 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     list->DrawInstanced(3, 1, 0, 0);
     g_drawn = true;
     g_promptShare = prompt;
+    g_bannerOn = banner;
+    g_popupOn = popup;
     // The prompt line's quad comes and goes (worldui::PromptLine), for the log.
     static bool promptShown = false;
     if (promptShown != (prompt > 0.0f)) {
@@ -381,11 +398,13 @@ bool RecordEyes(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     list->SetGraphicsRootDescriptorTable(2, before);
     // shaders/hud.hlsl: info (band, the UI's share, no key, layout), mask (the split's pair,
     // threshold, full layer, where: xr/WorldUi.h EyesMode), extra (no prompt line: the eyes
-    // never leave it out), tint (no guard: the eyes keep what the game shows).
+    // never leave it out; the banner and the pop-ups, which are on their own quads, are left
+    // out), tint (no guard: the eyes keep what the game shows).
     const float share = weight > 1.0f ? 1.0f : weight;
     const float constants[16] = {g_settings.band, share, 0.0f, static_cast<float>(g_settings.layout),
                                  1.0f, g_settings.mask, g_settings.fullLayer ? 1.0f : 0.0f, mode,
-                                 0.0f, 0.0f, 0.0f, 0.0f,
+                                 0.0f, BannerWanted(true) ? 1.0f : 0.0f,
+                                 PopupWanted(true) ? 1.0f : 0.0f, 0.0f,
                                  0.0f, 0.0f, 0.0f, 0.0f};
     list->SetGraphicsRoot32BitConstants(1, 16, constants, 0);
     list->SetPipelineState(g_eyePso);
@@ -447,7 +466,7 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
         quad->size = {placed.width, placed.height};
     };
     // The parts need a quad each; a runtime that takes fewer layers gets the band. The prompt
-    // line is one more, while it is drawn and there is room.
+    // line, the banner and the pop-ups are one more each, while drawn and there is room.
     if (g_settings.layout == 1 && maxQuads >= hud::kParts) {
         const hud::Part* parts = hud::Parts();
         for (int i = 0; i < hud::kParts; ++i) {
@@ -455,14 +474,53 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
                  hud::PlacePart(g_settings, g_anchor, head, imageTanH, imageTanV, parts[i]),
                  parts[i].u0, parts[i].v0, parts[i].u1, parts[i].v1);
         }
-        if (g_promptShare > 0.0f && maxQuads > hud::kParts) {
+        int count = hud::kParts;
+        if (g_promptShare > 0.0f && count < maxQuads) {
             const hud::Part& line = hud::PromptPart();
-            fill(&quads[hud::kParts],
+            fill(&quads[count++],
                  hud::PlacePart(g_settings, g_anchor, head, imageTanH, imageTanV, line), line.u0,
                  line.v0, line.u1, line.v1);
-            return hud::kParts + 1;
         }
-        return hud::kParts;
+        const float aspect = hud::ImageAspect(imageTanH, imageTanV);
+        const float bannerDeg =
+            hud::PopupDegrees(g_settings.bannerScale, imageTanH, g_settings.popupMin);
+        const float popupDeg =
+            hud::PopupDegrees(g_settings.popupScale, imageTanH, g_settings.popupMin);
+        // Where they are, once (and again when hud.txt changes them).
+        static float loggedBanner = -1.0f, loggedPopup = -1.0f, loggedYaw = -1.0f;
+        if ((g_bannerOn || g_popupOn) && (loggedBanner != bannerDeg || loggedPopup != popupDeg ||
+                                          loggedYaw != g_settings.bannerYaw)) {
+            loggedBanner = bannerDeg;
+            loggedPopup = popupDeg;
+            loggedYaw = g_settings.bannerYaw;
+            const hud::Part& b = hud::BannerPart();
+            const hud::Part& p = hud::PopupPart();
+            float by = 0, bp = 0, py = 0, pp = 0;
+            hud::PopupAngles(b, bannerDeg, aspect, g_settings.bannerYaw, &by, &bp);
+            hud::PopupAngles(p, popupDeg, aspect, -1.0f, &py, &pp);
+            const float image = hud::ImageDegrees(imageTanH);
+            Log("hud: banner u %.2f-%.2f v %.2f-%.2f -> %.1f deg wide (%.0f%% of the eyes' %.0f), "
+                "yaw %.1f pitch %.1f; pop-ups u %.2f-%.2f v %.2f-%.2f -> %.1f deg wide (%.0f%%), "
+                "yaw %.1f pitch %.1f",
+                b.u0, b.u1, b.v0, b.v1, (b.u1 - b.u0) * bannerDeg, 100.0f * bannerDeg / image,
+                image, by, bp, p.u0, p.u1, p.v0, p.v1, (p.u1 - p.u0) * popupDeg,
+                100.0f * popupDeg / image, py, pp);
+        }
+        if (g_bannerOn && count < maxQuads) {
+            const hud::Part& b = hud::BannerPart();
+            fill(&quads[count++],
+                 hud::PlacePopup(g_settings, g_anchor, head, imageTanH, imageTanV, b, bannerDeg,
+                                 g_settings.bannerYaw),
+                 b.u0, b.v0, b.u1, b.v1);
+        }
+        if (g_popupOn && count < maxQuads) {
+            const hud::Part& p = hud::PopupPart();
+            fill(&quads[count++],
+                 hud::PlacePopup(g_settings, g_anchor, head, imageTanH, imageTanV, p, popupDeg,
+                                 -1.0f),
+                 p.u0, p.v0, p.u1, p.v1);
+        }
+        return count;
     }
     fill(&quads[0], hud::Place(g_settings, g_anchor, head, imageTanH, imageTanV), 0.0f, 0.0f,
          1.0f, 1.0f);

@@ -615,6 +615,104 @@ void TestShaderRects() {
     Check("shader: no discard", text.find("discard;") == std::string::npos);
 }
 
+// The pop-ups and the banner at the right (the owner, bout 257).
+void TestPopups() {
+    const Settings d = Valid(Settings{});
+    Near("popups: popup_scale 0.25 by default", d.popupScale, 0.25f);
+    Near("popups: banner_scale 0.25 by default", d.bannerScale, 0.25f);
+    Near("popups: banner_yaw 18 by default", d.bannerYaw, 18.0f);
+    Near("popups: popup_min 40 by default", d.popupMin, 40.0f);
+    const Settings w = Parse("popup_scale = 0.5\nbanner_scale 0.3\nbanner_yaw 25\npopup_min 10");
+    Near("popups: popup_scale read", w.popupScale, 0.5f);
+    Near("popups: banner_scale read", w.bannerScale, 0.3f);
+    Near("popups: banner_yaw read", w.bannerYaw, 25.0f);
+    Near("popups: popup_min read", w.popupMin, 10.0f);
+    const Settings c = Parse("popup_scale 7\nbanner_scale -1\nbanner_yaw 400\npopup_min -5");
+    Check("popups: clamped", c.popupScale == 1.0f && c.bannerScale == 0.0f &&
+                                 c.bannerYaw == 60.0f && c.popupMin == 0.0f);
+
+    // The sizes: 2 atan(tanH); scale times it, at least popup_min, at most the image.
+    Near("popups: the eyes' image 90 degrees at tanH 1", ImageDegrees(1.0f), 90.0f, 1.0e-2f);
+    Near("popups: a quarter of the eyes", PopupDegrees(0.25f, 1.0f, 0.0f), 22.5f, 1.0e-2f);
+    Near("popups: never under popup_min", PopupDegrees(0.25f, 1.0f, 40.0f), 40.0f);
+    Near("popups: never over the eyes", PopupDegrees(1.0f, 1.0f, 120.0f), 90.0f, 1.0e-2f);
+    Check("popups: smaller than in the eyes by default",
+          PopupDegrees(d.popupScale, 1.3f, d.popupMin) < 0.5f * ImageDegrees(1.3f));
+
+    // The regions: in the image, clear of each other, the parts and the prompt line; holding
+    // what bout 257 showed.
+    const Part& b = BannerPart();
+    const Part& p = PopupPart();
+    Check("banner: holds EXPLORING TSUSHIMA (u 0.664-1.00, v 0.52-0.70)",
+          b.u0 <= 0.664f && b.u1 >= 1.0f && b.v0 <= 0.52f && b.v1 >= 0.70f);
+    Check("banner: holds the bow's names (v 0.672-0.715)", b.v0 <= 0.672f && b.v1 >= 0.715f);
+    Check("popups: hold the area's name (u 0.39-0.61, v 0.22-0.27)",
+          p.u0 <= 0.39f && p.u1 >= 0.61f && p.v0 <= 0.22f && p.v1 >= 0.27f);
+    const auto overlap = [](const Part& a, const Part& q) {
+        return a.u0 < q.u1 && q.u0 < a.u1 && a.v0 < q.v1 && q.v0 < a.v1;
+    };
+    bool clear = !overlap(b, p) && !overlap(b, PromptPart()) && !overlap(p, PromptPart());
+    for (int i = 0; i < kParts; ++i)
+        clear = clear && !overlap(b, Parts()[i]) && !overlap(p, Parts()[i]);
+    Check("popups: no overlap with any other quad", clear);
+    const WashProbe* probes = WashProbes();
+    bool probesClear = true;
+    for (int k = 0; k < 16; ++k)
+        probesClear = probesClear && PartAlpha(probes[k].u, probes[k].v, b, 0.0f) <= 0.0f &&
+                      PartAlpha(probes[k].u, probes[k].v, p, 0.0f) <= 0.0f;
+    Check("popups: the middle's wash probes are in neither", probesClear);
+
+    // Placement: the banner banner_yaw right of the anchor, the pop-ups where they are in the
+    // image, shrunk towards the anchor; both at the HUD's distance, facing the eyes.
+    Settings s = d;
+    Anchor a;
+    a.placed = true;
+    a.yaw = 0.3f;
+    a.pitch = -0.1f;
+    const float head[3] = {0.0f, 1.6f, 0.0f};
+    const float tanH = 1.3f, tanV = 1.3f * 0.5625f;
+    const float deg = PopupDegrees(s.bannerScale, tanH, s.popupMin);
+    const Quad qb = PlacePopup(s, a, head, tanH, tanV, b, deg, s.bannerYaw);
+    float yaw = 0, pitch = 0;
+    YawPitch(qb.orientation, &yaw, &pitch);
+    Near("banner: banner_yaw to the right", yaw, a.yaw - s.bannerYaw * kDeg);
+    Check("banner: near the eyes' level", std::fabs(pitch - a.pitch) < 3.0f * kDeg);
+    const float dist = std::sqrt((qb.position[0] - head[0]) * (qb.position[0] - head[0]) +
+                                 (qb.position[1] - head[1]) * (qb.position[1] - head[1]) +
+                                 (qb.position[2] - head[2]) * (qb.position[2] - head[2]));
+    Near("banner: at the HUD's distance", dist, s.distance);
+    Near("banner: its width", qb.width, 2.0f * s.distance * std::tan(0.5f * (b.u1 - b.u0) * deg * kDeg));
+    Near("banner: the image's shape kept", qb.height / qb.width,
+         (b.v1 - b.v0) / (b.u1 - b.u0) * ImageAspect(tanH, tanV));
+    // Its text (EXPLORING TSUSHIMA, 0.13 of the image) at least 4 degrees wide: readable.
+    Check("banner: its title readable", 0.13f * deg >= 4.0f);
+    // Well inside the view: its right edge within 30 degrees of the middle.
+    Check("banner: brought in from the edge", s.bannerYaw + 0.5f * (b.u1 - b.u0) * deg <= 30.0f);
+    const Quad qp = PlacePopup(s, a, head, tanH, tanV, p, deg, -1.0f);
+    YawPitch(qp.orientation, &yaw, &pitch);
+    Near("popups: straight ahead", yaw, a.yaw);
+    Near("popups: above, as in the image, shrunk",
+         pitch, a.pitch + (0.5f - 0.5f * (p.v0 + p.v1)) * deg * ImageAspect(tanH, tanV) * kDeg);
+    Check("popups: above the eyes", pitch > a.pitch);
+    Near("popups: half as wide at twice smaller",
+         PlacePopup(s, a, head, tanH, tanV, p, 20.0f, -1.0f).width /
+             PlacePopup(s, a, head, tanH, tanV, p, 40.0f, -1.0f).width,
+         0.5f, 0.01f);
+
+    // shaders/hud.hlsl: the same rectangles, switched by extra.y and extra.z.
+    std::ifstream file(std::string(TSUSHIMAVR_SOURCE_DIR) + "/shaders/hud.hlsl", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    char rect[128];
+    std::snprintf(rect, sizeof(rect), "float4(%.2f, %.2f, %.2f, %.2f)) * saturate(extra.y)", b.u0,
+                  b.v0, b.u1, b.v1);
+    Check("shader: has the banner", text.find(rect) != std::string::npos);
+    std::snprintf(rect, sizeof(rect), "float4(%.2f, %.2f, %.2f, %.2f)) * saturate(extra.z)", p.u0,
+                  p.v0, p.u1, p.v1);
+    Check("shader: has the pop-ups", text.find(rect) != std::string::npos);
+    Check("quads: room for all", kMostQuads == kParts + 3);
+}
+
 }  // namespace
 
 int main() {
@@ -628,6 +726,7 @@ int main() {
     TestShaderRects();
     TestMask();
     TestWash();
+    TestPopups();
     std::printf("hud_layout_selftest: %d/%d passed\n", g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;
 }

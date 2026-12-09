@@ -455,6 +455,20 @@ the UI in fights too, glints and all), `fight_radius` (m, 15), `prompts_ease` (s
 (the game's flag 1, nearest census enemy 6.2 m, 1 attacking): the eyes go back to the world
 without the UI (no glints)`, and `hud: the eyes' UI pipeline ready` the first time it draws.
 
+### The pop-ups and the banner at the right (bout 257, 2026-12-09)
+
+The owner: "The pop-up UI elements need to be shrunken by like 75%. And the horizontal banner
+that pops up on the right side needs to be brought in and shrunk down." Two regions of the
+image now have quads of their own (HudLayout.h `PopupPart`, `BannerPart`; the shader leaves
+them out of the eyes): the pop-ups at the top in the middle (u 0.32-0.68, v 0.14-0.32: the
+area's name) and the banner at the right (u 0.65-1.00, v 0.36-0.72: "EXPLORING TSUSHIMA",
+notices, new-item cards, the bow's names; the bottom right now starts at v 0.72 and the prompt
+line is u 0.35-0.65). Each is shown as if the whole image were `scale` times the eyes' width,
+never under `popup_min` degrees: `popup_scale` (0.25; 0 leaves them in the eyes),
+`banner_scale` (0.25), `popup_min` (40 degrees, so the text stays readable), `banner_yaw`
+(18 degrees right of the anchor, at the eyes' level). The pop-ups stay where they are in the
+image, shrunk towards the anchor. Logged once: `hud: banner u ... -> ... deg wide ...`.
+
 *Checked offline:* `world_ui_selftest` (the fight's signs and hold, the ease, the shader's
 `where` for each mode, the settings, the shader's lines). *To check in the headset:* an interact
 prompt (a door, an item) and the objective's marker sit on the thing in both eyes (one eye

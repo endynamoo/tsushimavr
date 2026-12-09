@@ -20,7 +20,9 @@ cbuffer Hud : register(b0) {
                    // wash over the image (HudLayout.h FitWash), where it draws: 0 the HUD's
                    // quads, 1 the eyes without the quads' parts, 2 the eyes, all of the image
                    // (xr/WorldUi.h EyesMode: the game's prompts in the world)
-    float4 extra;  // x: the prompt line's share (xr/WorldUi.h PromptShare; 0 for the eyes)
+    float4 extra;  // x: the prompt line's share (xr/WorldUi.h PromptShare; 0 for the eyes),
+                   // y: 1 with the banner's quad (HudLayout.h BannerPart), z: 1 with the
+                   // pop-ups' quad (PopupPart); the eyes get them too, to leave them out
     float4 tint;   // the hit tint guard (render/HudTint.h): its colour, and 1 as long as it
                    // holds a tint up (0 for the eyes, and with no_hud_tint_guard.txt)
 };
@@ -254,14 +256,16 @@ float4 PSMain(VSOut input) : SV_Target {
     float bandAlpha = 1.0 - smoothstep(band - feather, band, edge);
 
     // HudLayout.h Parts(): bottom left, bottom right, top left, top right, the subtitles; then
-    // PromptPart() by its share.
+    // PromptPart() by its share, BannerPart() and PopupPart() when on.
     float prompt = saturate(extra.x);
     float parts = PartAlpha(uv, float4(0.00, 0.66, 0.32, 1.00));
-    parts = max(parts, PartAlpha(uv, float4(0.68, 0.66, 1.00, 1.00)));
+    parts = max(parts, PartAlpha(uv, float4(0.68, 0.72, 1.00, 1.00)));
     parts = max(parts, PartAlpha(uv, float4(0.00, 0.00, 0.32, 0.25)));
     parts = max(parts, PartAlpha(uv, float4(0.68, 0.00, 1.00, 0.25)));
     parts = max(parts, PartAlpha(uv, float4(0.32, 0.80, 0.68, 1.00)));
-    parts = max(parts, PartAlpha(uv, float4(0.32, 0.55, 0.68, 0.66)) * prompt);
+    parts = max(parts, PartAlpha(uv, float4(0.35, 0.55, 0.65, 0.66)) * prompt);
+    parts = max(parts, PartAlpha(uv, float4(0.65, 0.36, 1.00, 0.72)) * saturate(extra.y));
+    parts = max(parts, PartAlpha(uv, float4(0.32, 0.14, 0.68, 0.32)) * saturate(extra.z));
     float where = lerp(bandAlpha, parts, saturate(info.w));
     // The eyes (xr/WorldUi.h Where): what the quads do not show, or everything without them.
     where = lerp(where, 1.0 - where, saturate(mask.w));
