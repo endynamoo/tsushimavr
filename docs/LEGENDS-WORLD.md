@@ -208,6 +208,41 @@ them itself through the same code).
    give each entry's type (Float, Vector or Rgb) and its normal values, which the prototype's
    preset is written against.
 
+### The prototype, built (feat/legends-red)
+
+`legends_world.txt` words: `red` (or `red on`; `red off`; `red 0.6` = on at strength 0.6),
+`near <m>` (80), `far <m>` (250), `strength <0..1>` (1), `ease <s>` (2), `everywhere` (ignore the
+camps), `set <PARAM> <v> [g b]` (any of the probe's 43 names; a colour takes three values or one
+for all three; replaces the preset's entry), `set <PARAM> off` (drop it from the preset), `probe`
+as before (it now logs the game's values **before** the red is written).
+
+The preset (LegendsWorld.h `kRedPreset`), set against the probe's neutral values from the owner's
+session (2026-12-08 19:34; in the open world WHITE_BALANCE (0.787 0.903 1.0), VOLFOG_SCATTERING
+6, CONTRAST_LOW 1.12, CLOUD_DENSITY 0, SUN_COLOR (1 0.949 0.934), RAYLEIGH (0.403 0.633 1.0),
+overlay and desaturation 0):
+
+| Parameter | Op | Value |
+|---|---|---|
+| WHITE_BALANCE | to | (1.0 0.55 0.45) (the game's own is cool, so set, not scaled) |
+| OVERLAY_COLOR / OVERLAY_OPACITY | to / at least | (0.55 0.04 0.03) / 0.15 |
+| DESATURATION | at least | 0.35 |
+| CONTRAST_LOW | times | 1.10 (1.12 -> 1.23) |
+| VOLFOG_SCATTERING | plus | 2 (6 -> 8; the game's is already hazy) |
+| VOLFOG_ALBEDO | times | (1.0 0.60 0.50) |
+| VOLFOG_RAYLEIGH_COLOR | to | (1.0 0.40 0.30) |
+| SUN_COLOR | times | (1.0 0.47 0.32) (= (1 0.45 0.30) at noon) |
+| CLOUD_DENSITY | at least | 0.35 |
+
+The weight: the nearest map location of the fortress kinds (Town, Farmstead, Roadblock, Warcamp,
+Castle) with OCCUPIED_STATE 1, read once a second through the same location reader as fortress.txt
+(no fortress.txt needed); full within `near`, smoothstep to none at `far`, eased at 1 per `ease`.
+None in a menu or a load (eased), none in a cutscene (at once), none while Mushin's storm writes
+(eased; the storm wins). Log: `legends_world: red <w> (target ..; camp; nearest occupied camp
+<kind> <m> m; n of 10 written)` once a second while above 0, and `red: 0 (<why>)` when it ends.
+
+Owner test: `legends_world.txt` with `red` and `everywhere` for a first look anywhere; then only
+`red` and ride to and from a Mongol-held camp.
+
 ### What to check in the prototype's first test (later)
 
 - Is the red visible and even in both eyes; is the HUD free of it; does the fog read as red in

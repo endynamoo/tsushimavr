@@ -4,15 +4,22 @@
 #include <string>
 
 // Legends' world look, the game's side (legends_world.txt; the rules in LegendsWorld.h, the
-// research in docs/LEGENDS-WORLD.md). A dev switch, off without its file. At present only
-// `probe`: the look's environment parameters logged, read only.
+// research in docs/LEGENDS-WORLD.md). A dev switch, off without its file. `probe` logs the look's
+// environment parameters (read only); `red` writes the Legends red into the blended environment,
+// eased in near Oni-held (occupied) camps.
 namespace tsv::legendsworld {
 
 // The control thread: legends_world.txt's text; logs what changed.
 void SetSettings(bool exists, const std::string& text);
 
+// Every image of the main view (as fortress::NoteImage has them), the game's thread: whether
+// Jin is in play (not a menu), and, with `red`, the nearest occupied camp read once a second.
+void NoteImage(bool gameplay, bool menu);
+
 // The game's thread, each blend of the environment (CameraProbe.cpp OnSteadyBlend), with the
-// blended set (owner+0x110) after the mod's own writes. Reads only.
-void OnBlend(const uint8_t* set);
+// blended set (owner+0x110) after Mushin's storm's writes. The probe reads first (the game's own
+// values); then the red is written at its weight (none in a cutscene, a menu, or while Mushin's
+// storm writes).
+void OnBlend(uint8_t* set, bool cutscene);
 
 }  // namespace tsv::legendsworld

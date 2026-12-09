@@ -1,10 +1,12 @@
 // Offline checks for legends_world.txt (src/game/LegendsWorld.h): its words, the look's
-// parameter list and how an entry of the blended set is written to the log.
+// parameter list, how an entry of the blended set is written to the log, and the red: its
+// preset, overrides, the camp weight and the easing.
 //
 //   build\bin\legends_world_selftest.exe
 
 #include <cstdint>
 #include <cstdio>
+#include <cmath>
 #include <cstring>
 #include <string>
 
@@ -83,7 +85,7 @@ int main() {
         s = Parse(true, "# probe");
         Check("comment", s.on && !s.probe);
         int bad = 0;
-        s = Parse(true, "probe red 2", &bad);
+        s = Parse(true, "probe blue 2", &bad);
         Check("unknown words counted", s.probe && s.probeMs == kProbeDefaultMs && bad == 2);
         Check("same", Same(Parse(true, "probe 3"), Parse(true, "probe")));
         Check("not same", !Same(Parse(true, "probe 4"), Parse(true, "probe")));
@@ -118,6 +120,189 @@ int main() {
         Check("entry out of range", !EntryAt(set, -1) && !EntryAt(set, kSetCount));
         Entry(set + 44 * kEntry, 45, 0, &f, 4);
         Check("entry moved", !EntryAt(set, 44));
+    }
+
+    // --- The red ---------------------------------------------------------------------------
+    auto near = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+    // The preset: every parameter one of the look's, no repeats, the start values asked for.
+    {
+        bool known = true, unique = true;
+        for (int i = 0; i < kRedPresetCount; ++i) {
+            if (!*NameOf(kRedPreset[i].id)) known = false;
+            for (int k = 0; k < i; ++k)
+                if (kRedPreset[k].id == kRedPreset[i].id) unique = false;
+        }
+        Check("preset params in the look", known);
+        Check("preset params unique", unique);
+        auto find = [](int id) -> const Red* {
+            for (int i = 0; i < kRedPresetCount; ++i)
+                if (kRedPreset[i].id == id) return &kRedPreset[i];
+            return nullptr;
+        };
+        const Red* d = find(37);
+        Check("preset desaturation >= 0.35", d && d->op == Op::AtLeast && d->v[0] >= 0.35f);
+        const Red* o = find(45);
+        Check("preset overlay ~0.15", o && near(o->v[0], 0.15f));
+        const Red* wb = find(283);
+        Check("preset white balance red", wb && wb->type == kRgb && wb->v[0] > wb->v[1] && wb->v[1] > 0.0f);
+        Check("preset fog, sun, clouds", find(9) && find(21) && find(200) && find(244));
+    }
+    // The words.
+    {
+        Settings s = Parse(true, "probe");
+        Check("red off by default", s.on && !s.red);
+        s = Parse(true, "red");
+        Check("red", s.red && s.strength == 1.0f && s.nearM == 80.0f && s.farM == 250.0f &&
+                         s.easeMs == 2000 && !s.everywhere);
+        s = Parse(true, "red on");
+        Check("red on", s.red);
+        s = Parse(true, "red off probe");
+        Check("red off", !s.red && s.probe);
+        s = Parse(true, "red 0.5");
+        Check("red 0.5", s.red && near(s.strength, 0.5f));
+        s = Parse(true, "RED\nnear 40 far 120 strength 0.7 ease 3 everywhere");
+        Check("near far strength ease everywhere", s.red && s.nearM == 40.0f && s.farM == 120.0f &&
+                                                       near(s.strength, 0.7f) && s.easeMs == 3000 &&
+                                                       s.everywhere);
+        s = Parse(true, "red strength 4 near 1 ease 99");
+        Check("clamped", s.strength == 1.0f && s.nearM == 5.0f && s.easeMs == 30000);
+        s = Parse(true, "red near 300");
+        Check("far follows a near past it", s.farM > s.nearM);
+        s = Parse(true, "red near 100 far 50");
+        Check("far given under near", s.nearM == 100.0f && s.farM == 101.0f);
+        s = Parse(true, "off\nred");
+        Check("off: no red", !s.on && !s.red);
+        Check("red not same", !Same(Parse(true, "red"), Parse(true, "red near 81")));
+    }
+    // Overrides.
+    {
+        int bad = 0;
+        Settings s = Parse(true, "red set desaturation 0.6 set WHITE_BALANCE 1 0.3 0.2 set "
+                                 "vignette_width 0.8 set cloud_density off set nothing 1",
+                           &bad);
+        Check("overrides parsed", s.overrides.size() == 4);
+        Check("unknown param counted", bad == 3);  // "set", "nothing" and "1"
+        Check("override float", s.overrides[0].id == 37 && s.overrides[0].n == 1 &&
+                                    near(s.overrides[0].v[0], 0.6f));
+        Check("override rgb", s.overrides[1].id == 283 && s.overrides[1].n == 3 &&
+                                  near(s.overrides[1].v[2], 0.2f));
+        Check("override off", s.overrides[3].id == 244 && s.overrides[3].off);
+        s = Parse(true, "red set volfog_scattering -2");
+        Check("negative value", s.overrides.size() == 1 && near(s.overrides[0].v[0], -2.0f));
+        s = Parse(true, "red set desaturation 0.5 set desaturation 0.7");
+        Check("later set replaces", s.overrides.size() == 1 && near(s.overrides[0].v[0], 0.7f));
+        Check("overrides not same", !Same(Parse(true, "red set desaturation 0.5"),
+                                          Parse(true, "red set desaturation 0.6")));
+        s = Parse(true, "red set desaturation");
+        Check("set without a value ignored", s.overrides.empty());
+
+        s = Parse(true, "red set desaturation 0.6 set WHITE_BALANCE 0.9 set vignette_width 0.8 set "
+                        "cloud_density off set sun_color 1 0.2 0.1");
+        const std::vector<Red> r = Recipe(s);
+        auto in = [&](int id) -> const Red* {
+            for (const Red& x : r)
+                if (x.id == id) return &x;
+            return nullptr;
+        };
+        Check("recipe size", r.size() == static_cast<size_t>(kRedPresetCount) - 1 + 1);
+        Check("recipe float override To", in(37) && in(37)->op == Op::To && near(in(37)->v[0], 0.6f));
+        Check("recipe rgb one value to all three", in(283) && in(283)->type == kRgb &&
+                                                       near(in(283)->v[1], 0.9f) && near(in(283)->v[2], 0.9f));
+        Check("recipe new param either type", in(40) && in(40)->type == -1);
+        Check("recipe off removes", !in(244));
+        Check("recipe rgb override", in(200) && in(200)->op == Op::To && near(in(200)->v[1], 0.2f));
+        Check("recipe plain is the preset", Recipe(Parse(true, "red")).size() ==
+                                                static_cast<size_t>(kRedPresetCount));
+    }
+    // Writing into a set.
+    {
+        static uint8_t set[kEntry * kSetCount];
+        auto fill = [&]() {
+            const float zero = 0.0f;
+            for (int id = 0; id < kSetCount; ++id) Entry(set + id * kEntry, id, 0, &zero, 4);
+            const float wb[4] = {0.787f, 0.903f, 1.0f, 1.0f};
+            Entry(set + 283 * kEntry, 283, 4, wb, 16);
+            const float sun[4] = {1.0f, 0.949f, 0.934f, 0.934f};
+            Entry(set + 200 * kEntry, 200, 4, sun, 16);
+            const float fog = 6.0f;
+            Entry(set + 9 * kEntry, 9, 0, &fog, 4);
+            const float desat = 0.5f;
+            Entry(set + 37 * kEntry, 37, 0, &desat, 4);
+        };
+        auto f = [&](int id, int c) {
+            float v[4];
+            std::memcpy(v, set + id * kEntry, 16);
+            return v[c];
+        };
+        fill();
+        static uint8_t before[sizeof(set)];
+        std::memcpy(before, set, sizeof(set));
+        const std::vector<Red> r = Recipe(Parse(true, "red"));
+        Check("weight 0 writes nothing", ApplyRed(set, r, 0.0f) == 0 &&
+                                             std::memcmp(before, set, sizeof(set)) == 0);
+        const int wrote = ApplyRed(set, r, 1.0f);
+        // OVERLAY_COLOR, VOLFOG_ALBEDO, VOLFOG_RAYLEIGH_COLOR are floats in this fake set: left alone.
+        Check("type mismatch left alone", wrote == kRedPresetCount - 3 && f(44, 0) == 0.0f);
+        Check("white balance to", near(f(283, 0), 1.0f) && near(f(283, 1), 0.55f) && near(f(283, 2), 0.45f));
+        Check("4th follows blue", near(f(283, 3), 0.45f));
+        Check("sun times", near(f(200, 1), 0.949f * 0.47f) && near(f(200, 2), 0.934f * 0.32f) &&
+                               near(f(200, 3), f(200, 2)));
+        Check("fog add", near(f(9, 0), 8.0f));
+        Check("desaturation at least keeps a higher game's", near(f(37, 0), 0.5f));
+        Check("overlay opacity at least", near(f(45, 0), 0.15f));
+        Check("cloud density at least", near(f(244, 0), 0.35f));
+        fill();
+        ApplyRed(set, r, 0.5f);
+        Check("half weight", near(f(9, 0), 7.0f) && near(f(283, 1), 0.903f + (0.55f - 0.903f) * 0.5f));
+        fill();
+        const float nan = std::nanf("");
+        Entry(set + 9 * kEntry, 9, 0, &nan, 4);
+        const Red fogAdd{9, Op::Add, kFloat, {2.0f}};
+        Check("insane value left alone", !ApplyOne(set, fogAdd, 1.0f));
+        fill();
+        Entry(set + 9 * kEntry, 10, 0, &nan, 4);
+        Check("moved entry left alone", !ApplyOne(set, fogAdd, 1.0f));
+        fill();
+        const Red either{37, Op::To, -1, {0.9f, 0.9f, 0.9f}};
+        Check("either type: float", ApplyOne(set, either, 1.0f) && near(f(37, 0), 0.9f));
+        const Red eitherRgb{283, Op::To, -1, {0.2f, 0.2f, 0.2f}};
+        Check("either type: rgb", ApplyOne(set, eitherRgb, 1.0f) && near(f(283, 1), 0.2f));
+    }
+    // The camp weight.
+    {
+        Check("no camp: 0", CampWeight(-1.0f, 80.0f, 250.0f) == 0.0f);
+        Check("at the camp: 1", CampWeight(0.0f, 80.0f, 250.0f) == 1.0f);
+        Check("within near: 1", CampWeight(80.0f, 80.0f, 250.0f) == 1.0f);
+        Check("at far: 0", CampWeight(250.0f, 80.0f, 250.0f) == 0.0f);
+        Check("beyond far: 0", CampWeight(900.0f, 80.0f, 250.0f) == 0.0f);
+        Check("halfway: 0.5", near(CampWeight(165.0f, 80.0f, 250.0f), 0.5f));
+        const float a = CampWeight(100.0f, 80.0f, 250.0f), b = CampWeight(200.0f, 80.0f, 250.0f);
+        Check("falls with distance", a > b && a < 1.0f && b > 0.0f);
+        Check("far under near: a step", CampWeight(90.0f, 80.0f, 50.0f) == 0.0f &&
+                                            CampWeight(70.0f, 80.0f, 50.0f) == 1.0f);
+    }
+    // The easing.
+    {
+        Ease e;
+        uint64_t t = 1000;
+        e.Step(1.0f, t, 2000, false);
+        Check("first step: nothing", e.w == 0.0f);
+        for (int i = 0; i < 62; ++i) e.Step(1.0f, t += 16, 2000, false);  // ~1 s
+        Check("1 s in: about half", e.w > 0.45f && e.w < 0.55f);
+        for (int i = 0; i < 70; ++i) e.Step(1.0f, t += 16, 2000, false);
+        Check("2 s in: full", e.w == 1.0f);
+        e.Step(1.0f, t += 5000, 2000, false);
+        Check("a long gap is one frame", e.w == 1.0f);
+        e.Step(0.0f, t += 5000, 2000, false);
+        Check("a long gap down is one frame", e.w > 0.98f);
+        for (int i = 0; i < 200; ++i) e.Step(0.0f, t += 16, 2000, false);
+        Check("eases out to 0", e.w == 0.0f);
+        for (int i = 0; i < 200; ++i) e.Step(0.4f, t += 16, 2000, false);
+        Check("holds a partial target", near(e.w, 0.4f));
+        e.Step(1.0f, t += 16, 2000, true);
+        Check("a cut drops at once", e.w == 0.0f);
+        e.Step(1.0f, t += 16, 0, false);
+        Check("ease 0: at once", e.w == 1.0f);
     }
 
     std::printf("legends_world_selftest: %d checks, %d failed\n", g_checks, g_failures);

@@ -31,5 +31,8 @@ void ApplyStorm(uint8_t* set);
 // True while Mushin's night holds the game's sun override (sunshine.txt's "sun <h>" then keeps
 // its hands off until the night gives it back).
 bool NightHoldsSun();
+// The game's thread (as ApplyStorm): the storm wrote the last blend (legends_world.txt's red
+// gives way to it, LegendsWorldGame.cpp).
+bool StormWrites();
 
 }  // namespace tsv::mushin
