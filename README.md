@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.444** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.445** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -25,7 +25,7 @@ forearms, shoot the bow and throw gadgets.
 >
 > **To avoid confusion, this project will get a new name for its stable release.**
 
-> **⚠️ v0.1.444 is an experimental end-of-day build.** It closes a long day of headset testing, and **much of what's
+> **⚠️ v0.1.445 is an experimental end-of-day build.** It closes a long day of headset testing, and **much of what's
 > new in it hasn't been tested yet.** If something messes with your game, switch that feature off in the launcher's
 > settings. Testing picks back up tomorrow (2026-12-09), and the fixes ship as rolling updates.
 >

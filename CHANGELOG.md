@@ -6,7 +6,7 @@ has releases.
 
 ## [Unreleased]
 
-### v0.1.444: experimental end-of-day build (2026-12-08)
+### v0.1.445: experimental end-of-day build (2026-12-08)
 
 The last build of a long day of testing. **It's experimental: much of what's new here hasn't been tested in the
 headset yet.** If a feature messes with your game, switch it off in the launcher's settings. Testing picks back up
