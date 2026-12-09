@@ -14,6 +14,8 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "game/MainMenuGame.h"
+#include "game/SeamlessBootGame.h"
 #include "game/VrMainMenu.h"
 #include "game/VrMainMenuPanel.h"
 
@@ -56,6 +58,36 @@ const char* HandName(int hand) {
 std::string g_pendingStatus;
 bool g_pendingRefuse = false;
 
+// A pick for the game's thread (under g_mutex): Continue, Load or New game.
+struct Pending {
+    Action action = Action::None;
+    int slot = -1;
+    uint64_t at = 0;
+};
+Pending g_pending;
+// Not taken by the game's thread in this long (no image of the main view): the realm lifts.
+constexpr uint64_t kPickWaitMs = 20000;
+
+std::atomic<StartFreshFn> g_startFresh{nullptr};
+std::atomic<SavesRootFn> g_savesRoot{nullptr};
+
+// The game's own window (top level, visible, this process's).
+HWND GameWindow() {
+    struct Find {
+        HWND found = nullptr;
+    } find;
+    EnumWindows(
+        [](HWND window, LPARAM param) -> BOOL {
+            DWORD process = 0;
+            GetWindowThreadProcessId(window, &process);
+            if (process != GetCurrentProcessId() || !IsWindowVisible(window) || GetWindow(window, GW_OWNER)) return TRUE;
+            reinterpret_cast<Find*>(param)->found = window;
+            return FALSE;
+        },
+        reinterpret_cast<LPARAM>(&find));
+    return find.found;
+}
+
 std::string ReadAll(const std::wstring& path, bool* there) {
     std::ifstream file(path, std::ios::binary);
     if (there) *there = static_cast<bool>(file);
@@ -78,9 +110,13 @@ std::string When(uint64_t ticks) {
     return text;
 }
 
-// The game's saves' folder of all players (ending in '\'): Documents\Ghost of Tsushima
-// DIRECTOR'S CUT\, as the game builds it.
+// The game's saves' folder of all players, ending in a backslash: the mod-save redirect's
+// (SetSavesRoot), else Documents\Ghost of Tsushima DIRECTOR'S CUT, as the game builds it.
 std::wstring SavesRoot() {
+    if (const SavesRootFn own = g_savesRoot.load(std::memory_order_relaxed)) {
+        std::wstring root = own();
+        if (!root.empty()) return root;
+    }
     PWSTR docs = nullptr;
     std::wstring root;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs)) && docs) {
@@ -214,9 +250,11 @@ void CloseMenu(const char* why) {
     Log("vr main menu: done (%s)", why && *why ? why : "?");
 }
 
-XrOut XrUpdate(const XrIn& in) {
+namespace {
+
+// The XR thread's frame, under g_mutex: the picks it made in `picked`.
+XrOut UpdateLocked(const XrIn& in, Output* picked) {
     XrOut out;
-    std::lock_guard lock(g_mutex);
     const bool up = g_menuUp.load(std::memory_order_relaxed);
     if (!in.realm || g_panelFailed || !up) {
         if (g_open) {
@@ -301,6 +339,10 @@ XrOut XrUpdate(const XrIn& in) {
         g_autoLoadTicked = o.action == Action::AutoLoadOn;
         SaveAutoLoad(g_autoLoadTicked);
     }
+    if (o.action == Action::Continue || o.action == Action::LoadSlot || o.action == Action::NewGame) {
+        g_pending = Pending{o.action, o.slot, GetTickCount64()};
+    }
+    *picked = o;
     // The picture.
     if (g_bgra != in.bgra || g_canvas.width != kWidth) {
         g_bgra = in.bgra;
@@ -310,6 +352,116 @@ XrOut XrUpdate(const XrIn& in) {
     if (g_dirty) Draw(&g_canvas, g_machine, g_hands);
     return out;
 }
+
+// The picks done here (any thread will do), outside g_mutex: Quit, Settings, Start fresh.
+void PickNow(const Output& o) {
+    switch (o.action) {
+        case Action::Quit: {
+            HWND window = GameWindow();
+            if (window && PostMessageW(window, WM_CLOSE, 0, 0)) {
+                Log("vr main menu: Quit: WM_CLOSE sent to the game's window");
+            } else {
+                Log("vr main menu: Quit: the game's window was NOT found: the realm lifts instead");
+                seamless::MenuLift("Quit: the game's window was not found");
+                CloseMenu("Quit could not close the game");
+            }
+            break;
+        }
+        case Action::Settings:
+            // The game's own options: its title (the Options row) or its pause menu, on the
+            // floating screen once the realm lifts.
+            Log("vr main menu: Settings: the realm lifts onto the game (its Options are on the title)");
+            seamless::MenuLift("Settings: the game's options (the realm lifted onto the title)");
+            CloseMenu("Settings");
+            break;
+        case Action::StartFresh: {
+            std::string message;
+            const StartFreshFn fresh = g_startFresh.load(std::memory_order_relaxed);
+            if (fresh) {
+                const bool ok = fresh(&message);
+                Log("vr main menu: Start fresh: %s (%s)", ok ? "done" : "NOT done", message.c_str());
+                if (message.empty()) message = ok ? "Start fresh: done." : "Start fresh could not be done.";
+            } else {
+                message = "Start fresh is coming: a new save of the mod's own.";
+                Log("vr main menu: Start fresh: coming (the mod's save is not in this build)");
+            }
+            std::lock_guard lock(g_mutex);
+            g_pendingStatus = message;
+            g_pendingRefuse = false;
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+}  // namespace
+
+XrOut XrUpdate(const XrIn& in) {
+    Output picked;
+    XrOut out;
+    bool stale = false;
+    {
+        std::lock_guard lock(g_mutex);
+        out = UpdateLocked(in, &picked);
+        if (g_pending.action != Action::None && GetTickCount64() - g_pending.at >= kPickWaitMs) {
+            stale = true;
+            g_pending = Pending{};
+        }
+    }
+    if (stale) {
+        Log("vr main menu: the pick was not taken by the game in %.0f s (no image of its main view): the realm lifts",
+            kPickWaitMs / 1000.0);
+        seamless::MenuLift("the menu's pick was not taken by the game");
+        CloseMenu("the pick was not taken");
+    }
+    PickNow(picked);
+    return out;
+}
+
+void GameTick() {
+    Pending p;
+    {
+        std::lock_guard lock(g_mutex);
+        if (g_pending.action == Action::None) return;
+        p = g_pending;
+        g_pending = Pending{};
+    }
+    if (p.action == Action::Continue && seamless::BootLoadQueued()) {
+        Log("vr main menu: Continue: the newest save's load the boot queued goes on");
+        CloseMenu("Continue: the boot's load goes on");
+        seamless::MenuResume("Continue over the boot's own load");
+        return;
+    }
+    std::string how;
+    bool lasting = false;
+    const bool ok = p.action == Action::NewGame ? mainmenu::MenuQueueNewGame(&how, &lasting)
+                                                : mainmenu::MenuQueueLoad(p.slot, &how, &lasting);
+    if (ok) {
+        Log("vr main menu: %s: queued: %s; the realm holds until Jin", ActionName(p.action), how.c_str());
+        CloseMenu("the game's load is queued");
+        seamless::MenuLoad(how.c_str());
+        return;
+    }
+    Log("vr main menu: %s: NOT queued (%s)%s", ActionName(p.action), how.c_str(),
+        lasting ? ": the realm lifts onto the title instead" : ": back to the menu");
+    if (lasting) {
+        seamless::MenuLift(p.action == Action::NewGame ? "New game could not be called: the title's New Game instead"
+                                                       : "the game's load could not be called: the title instead");
+        CloseMenu("the pick could not be done");
+        return;
+    }
+    std::lock_guard lock(g_mutex);
+    g_pendingStatus = "Not now: " + how + ".";
+    g_pendingRefuse = true;
+}
+
+void SetStartFresh(StartFreshFn fn) {
+    g_startFresh.store(fn, std::memory_order_relaxed);
+    Log("vr main menu: Start fresh is %s", fn ? "there (the mod's save)" : "not there");
+}
+
+void SetSavesRoot(SavesRootFn fn) { g_savesRoot.store(fn, std::memory_order_relaxed); }
 
 const uint32_t* Pixels(bool* changed) {
     std::lock_guard lock(g_mutex);

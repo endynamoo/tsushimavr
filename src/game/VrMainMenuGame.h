@@ -60,4 +60,23 @@ int Lasers(float position[2][3], float orientation[2][4], float size[2][2]);
 // The panel's layer could not be made: the menu cannot be used (the caller lifts it).
 void PanelFailed();
 
+// --- The game's thread (mainmenu::NoteImage, each image of the main view) ---------------------
+
+// The pick waiting for the game's thread: Continue and Load queue the game's own load of the
+// slot (as the seamless boot does), New game the game's NewGame; refused, the menu says why;
+// not callable at all, the realm lifts onto the title (its own rows). Continue over the boot's
+// own load (Auto load, then B held) lets that load go on.
+void GameTick();
+
+// --- For the mod's other parts --------------------------------------------------------------
+
+// Start fresh (feat/mod-save: a new blank save of the mod's own): the handler does it and says
+// what happens (shown on the panel). None registered: "coming". Any thread, before or after.
+using StartFreshFn = bool (*)(std::string* message);
+void SetStartFresh(StartFreshFn fn);
+// Where the game's saves are (the mod-save redirect): the folder of all players, ending in a
+// backslash. None, or empty: Documents\Ghost of Tsushima DIRECTOR'S CUT. Before the boot.
+using SavesRootFn = std::wstring (*)();
+void SetSavesRoot(SavesRootFn fn);
+
 }  // namespace tsv::vrmainmenu

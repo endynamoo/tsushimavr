@@ -26,4 +26,10 @@ int FindNewestSave(std::string* name, std::string* folder, const char** why, int
 // The game object the title world check found (0: not found, or not looked for yet).
 uintptr_t GameObject();
 
+// The VR main menu's picks (game/VrMainMenuGame.cpp), on the game's thread: the game's own load
+// of `slot` (as the seamless boot queues it), or its NewGame. True when the request is in the
+// game's queue; else `how` says why, and `lasting` whether trying again cannot help.
+bool MenuQueueLoad(int slot, std::string* how, bool* lasting);
+bool MenuQueueNewGame(std::string* how, bool* lasting);
+
 }  // namespace tsv::mainmenu
