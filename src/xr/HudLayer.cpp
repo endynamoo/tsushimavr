@@ -1,4 +1,5 @@
 #include "xr/HudLayer.h"
+#include "core/SwitchFiles.h"
 
 #include <cstring>
 #include <fstream>
@@ -154,7 +155,7 @@ bool CreateEyePipeline() {
 }
 
 void ReadSettings() {
-    std::ifstream file(g_dir + L"hud.txt", std::ios::binary);
+    switches::Stream file(g_dir, L"hud.txt", std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(file)),
                            std::istreambuf_iterator<char>());
     g_settings = hud::Parse(text);

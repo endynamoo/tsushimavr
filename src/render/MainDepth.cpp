@@ -1,4 +1,5 @@
 #include "render/MainDepth.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 #include <d3d12.h>
@@ -197,9 +198,9 @@ void STDMETHODCALLTYPE HookClearDepth(ID3D12GraphicsCommandList* self,
 
 std::string ReadSwitch(bool* there, const wchar_t* name = nativestereo::kSwitchFile) {
     const std::wstring path = g_dir + name;
-    *there = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    *there = switches::SwitchOnAt(path);
     if (!*there) return {};
-    std::ifstream file(path, std::ios::binary);
+    switches::Stream file(path, std::ios::binary);
     std::ostringstream text;
     text << file.rdbuf();
     return text.str();

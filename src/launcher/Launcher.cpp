@@ -2827,7 +2827,7 @@ bool Save(bool quiet) {
         if (all[i].runOnly) {  // the mod's file: never written here (core/RunOverride.h)
             std::string name;
             for (const wchar_t* c = all[i].file; *c; ++c) name += static_cast<char>(*c);
-            g_runLines.push_back({name, values[i].on ? runoverride::Say::On : runoverride::Say::Off});
+            g_runLines.push_back({name, FileWanted(all[i], values[i]) ? runoverride::Say::On : runoverride::Say::Off});
             continue;
         }
         const std::wstring path = g_state.game + all[i].file;
@@ -4053,6 +4053,7 @@ int CommandLineInstall(int count, wchar_t** args, bool* handled) {
 int WriteTested(const std::wstring& folder) {
     const std::wstring dir = WithSlash(folder);
     for (const Setting& s : Settings()) {
+        if (s.runOnly) continue;  // the mod ships its own (LauncherCore.h ReadPerRun)
         const Value v = Default(s);
         if (FileWanted(s, v) && !WriteText(dir + s.file, FileText(s, v))) return 1;
     }

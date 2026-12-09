@@ -1,4 +1,5 @@
 #include "game/TitleSceneGame.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -466,7 +467,7 @@ void OnSetState(safetyhook::Context& ctx) {
 }
 
 std::string ReadFile(const std::wstring& path, bool* there) {
-    std::ifstream file(path);
+    switches::Stream file(path);
     *there = static_cast<bool>(file);
     return *there ? std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>())
                   : std::string();

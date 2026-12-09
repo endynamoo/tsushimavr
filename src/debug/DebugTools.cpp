@@ -1,4 +1,5 @@
 #include "debug/DebugTools.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -100,7 +101,7 @@ bool IsPerson(uintptr_t object) {
 }
 
 bool On(const wchar_t* file) {
-    return GetFileAttributesW((g_dir + file).c_str()) != INVALID_FILE_ATTRIBUTES;
+    return switches::SwitchOn(g_dir, file);
 }
 
 std::string Clock(uint64_t tickMs) {

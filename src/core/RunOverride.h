@@ -6,8 +6,8 @@
 // start, takes it away, and applies it over its own switch files for that run only. A start
 // without the launcher (or with developer mode off) has no such file: the mod's own files.
 //
-// One line a switch: "<file> on" or "<file> off" ('#' starts a note). Only the switches the
-// mod reads through Find() take it; more_enemies.txt is the first (CameraProbe.cpp).
+// One line a switch: "<file> on" or "<file> off" ('#' starts a note). The mod reads every
+// switch file through core/SwitchFiles.h, which applies it (2026-12-09).
 // No game or Windows code here, so it can be tested on its own (launcher_selftest).
 
 #include <string>

@@ -4,6 +4,7 @@
 // vertex buffer so it cannot be broken by the OBJ MeshRenderer.
 
 #include "game/ProxyRenderer.h"
+#include "core/SwitchFiles.h"
 
 #include <d3dcompiler.h>
 #include <DirectXMath.h>
@@ -523,8 +524,7 @@ void UpdateSkinnedPose() {
         const uint64_t now = GetTickCount64();
         if (now - lastArmsRestCheck >= 1000) {
             lastArmsRestCheck = now;
-            armsRest = GetFileAttributesW((g_exeDir + L"proxy_arms_rest.txt").c_str()) !=
-                       INVALID_FILE_ATTRIBUTES;
+            armsRest = switches::SwitchOn(g_exeDir, L"proxy_arms_rest.txt");
         }
     }
     tsv::proxymount::Update();

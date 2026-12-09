@@ -1,4 +1,5 @@
 #include "game/MainMenuGame.h"
+#include "core/SwitchFiles.h"
 #include "game/GameSound.h"
 
 #include <windows.h>
@@ -2136,7 +2137,7 @@ void Install() {
 }
 
 std::string ReadFile(const std::wstring& path, bool* there) {
-    std::ifstream file(path);
+    switches::Stream file(path);
     *there = static_cast<bool>(file);
     return *there ? std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>())
                   : std::string();

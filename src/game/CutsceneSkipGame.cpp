@@ -1,4 +1,5 @@
 #include "game/CutsceneSkipGame.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -497,18 +498,17 @@ bool Ring(float* fill, float* alpha, bool* skipping) {
 }
 
 void ReadSettings(const std::wstring& dir) {
-    g_keepTutorialFreeze.store(GetFileAttributesW((dir + L"keep_tutorial_freeze.txt").c_str()) !=
-                                   INVALID_FILE_ATTRIBUTES,
+    g_keepTutorialFreeze.store(switches::SwitchOn(dir, L"keep_tutorial_freeze.txt"),
                                std::memory_order_relaxed);
     static std::string lastText = "?";
     const bool candidate =
-        GetFileAttributesW((dir + L"skip_candidate.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
+        switches::SwitchOn(dir, L"skip_candidate.txt");
     if (candidate != g_candidateMenu.exchange(candidate, std::memory_order_relaxed)) {
         Log("skip_candidate: %s", candidate ? "ON (skip_candidate.txt): a completed hold of A "
                                               "opens the pause menu for the game's own skip"
                                             : "off: a completed hold of A fast-forwards");
     }
-    std::ifstream file(dir + L"cutscene_skip.txt");
+    switches::Stream file(dir, L"cutscene_skip.txt");
     const std::string text = file ? std::string(std::istreambuf_iterator<char>(file),
                                                 std::istreambuf_iterator<char>())
                                   : std::string();

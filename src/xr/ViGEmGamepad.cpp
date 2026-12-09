@@ -2,6 +2,7 @@
 // game's own pad object (vr_input.txt `direct`, or no ViGEmBus; xr/PadInject.h).
 
 #include "xr/ViGEmGamepad.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -77,7 +78,7 @@ void EnsureGameFocus() {
             path.resize(slash + 1);
         }
         path += L"focus_game.txt";
-        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (!switches::SwitchOnAt(path)) {
             return;
         }
     }

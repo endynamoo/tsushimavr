@@ -1,4 +1,5 @@
 #include "game/WaveTrace.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -171,7 +172,7 @@ void Loop() {
     }
     std::strncat(path, "wave_trace.txt", MAX_PATH - std::strlen(path) - 1);
     while (g_run.load()) {
-        const bool on = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+        const bool on = switches::SwitchOnAt(std::filesystem::path(path).wstring());
         if (g_on.exchange(on) != on) {
             g_lines.store(0);
             Log("wavetrace: wave_trace.txt: trace the enemy directors' waves and roles: %s",
