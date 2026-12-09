@@ -13,6 +13,7 @@
 #include "xr/DebugPanelLayer.h"
 #include "xr/HudLayer.h"
 #include "xr/HudLayout.h"
+#include "xr/MainMenuXr.h"
 #include "xr/RideSteer.h"
 #include "xr/StickChord.h"
 #include "xr/StickShift.h"
@@ -5551,6 +5552,16 @@ void MakePipelines() {
         }
         return;
     }
+    // The VR main menu's realm (xr/MainMenuXr.h), right after the blit: the boot's black until
+    // it is made; no_menu_realm_pipeline.txt and safe mode keep the black.
+    static bool realmTried = false;
+    if (!realmTried && mainmenuxr::RealmWanted() && !g_maker.named) {
+        realmTried = true;
+        if (crash::PipelineAllowed("menu_realm")) {
+            MakeNamed("menu_realm", mainmenuxr::MakeRealm);
+        }
+        return;
+    }
     // The seamless boot (seamless_boot.txt): the vignette's pass right after the blit, while the
     // headset is still black, so that it is there for the fade-in and its compile never shows.
     if (!g_maker.vignetteTried && seamless::FadeWanted() && !g_maker.named) {
@@ -6691,6 +6702,8 @@ bool CreateSwapchain() {
         }
     }
     // The HUD in VR has a pipeline too: it is made with the overlays (MakePipelines).
+    // The VR main menu's realm and panel (xr/MainMenuXr.h): made when first needed.
+    mainmenuxr::Init(g_device, g_queue, g_session, g_swapchainFormat, g_swapchainWidth, g_swapchainHeight, g_exeDir);
     return true;
 }
 
@@ -7873,7 +7886,17 @@ void ThreadMain() {
         endInfo.layers = rendered ? (firstPerson ? firstPersonLayers : screenLayers) : nullptr;
         XrCompositionLayerQuad coverQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
         const XrCompositionLayerBaseHeader* coverLayer = nullptr;
-        if (cover) {
+        // The VR main menu's realm (and its panel) where the black went (xr/MainMenuXr.h).
+        const XrCompositionLayerBaseHeader* menuLayers[mainmenuxr::kMostLayers] = {};
+        const uint32_t menuCount =
+            boot.cover && XR_SUCCEEDED(locate) && viewCount >= 2
+                ? mainmenuxr::Layers(views, g_space, FloorHeightMetres(), menuLayers,
+                                     std::min<uint32_t>(g_maxLayers, mainmenuxr::kMostLayers))
+                : 0u;
+        if (menuCount) {
+            endInfo.layerCount = menuCount;
+            endInfo.layers = menuLayers;
+        } else if (cover) {
             // Only the black: no title, no menu, no loading screen, no HUD.
             coverLayer = BlackCoverLayer(&coverQuad);
             endInfo.layerCount = 1u;
@@ -7917,7 +7940,8 @@ void ThreadMain() {
             lastEndLayerCount = endInfo.layerCount;
             lastEndProjection = firstPerson;
             lastEndCover = cover;
-            Log("xr: layer %s", cover         ? "black quad (the seamless boot)"
+            Log("xr: layer %s", menuCount     ? "the menu realm (the seamless boot)"
+                                : cover       ? "black quad (the seamless boot)"
                                 : firstPerson ? "projection (gameplay)"
                                               : "screen");
             Log("xr: endFrame result=%d layers=%u projection=%d", static_cast<int>(endResult),
@@ -7947,6 +7971,7 @@ void ThreadMain() {
     g_active.store(false, std::memory_order_relaxed);
     DestroyFloor();
     DestroyBlackCover();
+    mainmenuxr::Destroy();
     debugpanellayer::Destroy();
     if (g_space != XR_NULL_HANDLE) {
         xrDestroySpace(g_space);
