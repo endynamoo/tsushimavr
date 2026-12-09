@@ -79,7 +79,9 @@ Logic in `src/game/IntroHorde.h` (no game code; `tests/intro_horde_selftest.cpp`
   fight going; the script's next beat starts when it wants to.
 - **Extras are roster members,** so ON_ROSTERS_DEFEATED / enemies-remaining triggers wait for
   them too: at most `<cap>` alive and `<most>` per fight. A member whose person does not appear
-  in 12 s is taken out of its roster again; after 3 such failures the fight gets no more.
+  in 12 s is defeated in its roster by the game's own code (+0x9455A0) and left in its list,
+  never taken out: freeing it crashed the game's AI, which still held it (bout 241,
+  +0x945830 reading 0x28); after 3 such failures the fight gets no more.
 - **Story characters:** only archetype Samurai with at most 150 most health is harmed. Lord
   Shimura, if he is a Samurai with 150 or less, would also take harder hits; whether a scripted
   ally can die at all is still the game's (it may keep him alive by itself). UNVERIFIED.

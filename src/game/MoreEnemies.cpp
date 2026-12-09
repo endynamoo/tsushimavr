@@ -252,6 +252,20 @@ constexpr uintptr_t kMemberMadeAt = 0x945053;
 constexpr uint8_t kSideCode[] = {0x0F, 0xB6, 0x15, 0xD4, 0xE9, 0xC4, 0x02, 0x8D, 0x48, 0xF1,
                                  0x48, 0x8B, 0x83, 0xB8, 0x00, 0x00, 0x00, 0x38, 0x50, 0x04};
 constexpr uintptr_t kSideCodeAt = 0x847D99;
+// The game's "defeat this member" (+0x9455A0, also the script's, thunk +0xCFB4D0): nothing if
+// its state (+0xA4) is 3; with a person, the person's own defeat (+0x6959C0); with none, the
+// roster's member state setter (+0xB4AB00, state 3, which tells the roster) or, for a roster
+// +0x846CE0 refuses, state 3 written. The member stays in the roster's list.
+constexpr uint8_t kDefeatMemberCode[] = {
+    0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x83, 0xB9, 0xA4, 0x00, 0x00, 0x00, 0x03, 0x48,
+    0x8B, 0xD9, 0x74, 0x46, 0x48, 0x8B, 0x49, 0x70, 0x48, 0x85, 0xC9, 0x74, 0x0A, 0x48,
+    0x83, 0xC4, 0x20, 0x5B, 0xE9, 0xFB, 0x03, 0xD5, 0xFF, 0x48, 0x8B, 0x4B, 0x28, 0x48,
+    0x85, 0xC9, 0x74, 0x20, 0xE8, 0x0D, 0x17, 0xF0, 0xFF, 0x84, 0xC0, 0x74, 0x17, 0x48,
+    0x8B, 0x4B, 0x28, 0x41, 0xB8, 0x03, 0x00, 0x00, 0x00, 0x48, 0x8B, 0xD3, 0x48, 0x83,
+    0xC4, 0x20, 0x5B, 0xE9, 0x12, 0x55, 0x20, 0x00, 0xC7, 0x83, 0xA4, 0x00, 0x00, 0x00,
+    0x03, 0x00, 0x00, 0x00, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3};
+constexpr uintptr_t kDefeatMemberAt = 0x9455A0;
+using DefeatMemberFn = void (*)(uintptr_t member);
 
 using MaySpawnFn = bool (*)(uintptr_t manager, uint64_t kind);
 using MakeMemberFn = uintptr_t* (*)(uintptr_t manager, uintptr_t* member, uintptr_t roster,
@@ -469,7 +483,9 @@ uintptr_t CallMake(uintptr_t manager, uintptr_t roster, uintptr_t entry, int32_t
     }
 }
 
-// Takes a member of ours out of its roster's list again, and lets it go.
+// Takes a member of ours out of its roster's list again, and lets it go. NOT for members the
+// game's AI may hold (+0xA47070 keeps weak pointers to a fight's members, which the free sets
+// to 0, and reads them unchecked: bout 241's crash); RetireUnspawned is for those.
 bool CallTakeOut(uintptr_t roster, uintptr_t member) {
     __try {
         uintptr_t* list = *reinterpret_cast<uintptr_t**>(roster + horde::kMembers);
@@ -525,6 +541,92 @@ uintptr_t EntryOf(uintptr_t roster, uintptr_t member) {
         }
     }
     return sameKind;
+}
+
+bool CallDefeat(uintptr_t member) {
+    __try {
+        reinterpret_cast<DefeatMemberFn>(g_base + kDefeatMemberAt)(member);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool InRosterList(uintptr_t roster, uintptr_t member) {
+    const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
+    const int32_t n = Get<int32_t>(roster + horde::kMemberCount, 0);
+    for (int i = 0; list && member && i < n && i < 4096; ++i) {
+        if (Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0) == member) return true;
+    }
+    return false;
+}
+
+// A member's fields that say how far its spawning came (the constructor +0x945020 sets them;
+// +0x946490 sets the person and drops +0x98), for the log.
+void MemberFields(uintptr_t member, char* out, size_t size) {
+    std::snprintf(out, size,
+                  "state %d, +0x78 %d, +0x88 %d, +0x90 %llX, +0x98 %llX, +0xA0 %u, +0xA1 %u, "
+                  "+0xC4 %u, +0xC7 %u, +0xC8 %d",
+                  Get<int32_t>(member + horde::kMemberState, -99), Get<int32_t>(member + 0x78, -99),
+                  Get<int32_t>(member + 0x88, -99),
+                  static_cast<unsigned long long>(Get<uint64_t>(member + 0x90, 0)),
+                  static_cast<unsigned long long>(Get<uintptr_t>(member + 0x98, 0)),
+                  Get<uint8_t>(member + 0xA0, 0xFF), Get<uint8_t>(member + 0xA1, 0xFF),
+                  Get<uint8_t>(member + 0xC4, 0xFF), Get<uint8_t>(member + 0xC7, 0xFF),
+                  Get<int32_t>(member + 0xC8, -99));
+}
+
+// Why a member of ours had no person after kAppearMs, as far as the game's fields tell: its
+// own fields beside those of a member of the same roster that did appear, the roster's
+// encounter (+0x250) and its mode (+0x708: 2 lets the AI take members with no person), and
+// whether the spawn manager may spawn its kind now.
+void LogWhyUnspawned(const char* who, uintptr_t roster, uintptr_t member) {
+    char mine[200] = {}, theirs[200] = "none of its members has a person";
+    MemberFields(member, mine, sizeof(mine));
+    const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
+    const int32_t n = Get<int32_t>(roster + horde::kMemberCount, 0);
+    for (int i = 0; list && i < n && i < kMostMembersRead; ++i) {
+        const uintptr_t other = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+        if (other && other != member && Get<uintptr_t>(other + horde::kMemberPerson, 0)) {
+            MemberFields(other, theirs, sizeof(theirs));
+            break;
+        }
+    }
+    const uintptr_t encounter = Get<uintptr_t>(roster + 0x250, 0);
+    const uintptr_t manager = Get<uintptr_t>(g_base + horde::kSpawnManager, 0);
+    const uint64_t kind = Get<uint64_t>(member + horde::kMemberKind, 0);
+    Log("%s: why member %p never appeared: its fields: %s; a member that appeared: %s; roster "
+        "task word %u, %d members, encounter %p (mode %d); the spawn manager may spawn its kind "
+        "%llX now: %s",
+        who, reinterpret_cast<void*>(member), mine, theirs,
+        static_cast<unsigned>(Get<uint16_t>(roster + 0xD8, 0xFFFF)), n,
+        reinterpret_cast<void*>(encounter), encounter ? Get<int32_t>(encounter + 0x708, -99) : -99,
+        static_cast<unsigned long long>(kind),
+        manager && kind ? (CallMaySpawn(manager, kind) ? "yes" : "NO") : "unknown");
+}
+
+// A member of ours that never appeared: defeated by the game's own code (kDefeatMemberAt) and
+// left in its roster's list, never taken out (IntroHorde.h kAppearMs: bout 241's crash). Its
+// slot is the caller's to free; our counts skip it (it has no person). Returns what was done.
+const char* RetireUnspawned(const char* who, uintptr_t roster, uintptr_t member) {
+    if (!IsRoster(roster)) {
+        return "its roster went";
+    }
+    const bool listed = InRosterList(roster, member);
+    if (listed) LogWhyUnspawned(who, roster, member);
+    const uintptr_t person = listed ? Get<uintptr_t>(member + horde::kMemberPerson, 0) : 0;
+    const int32_t state = Get<int32_t>(member + horde::kMemberState, -99);
+    if (horde::WhatOfUnspawned(listed, person != 0, state) == horde::Unspawned::Leave) {
+        return !listed  ? "NOT found in its roster (left to the game)"
+               : person ? "its person came after all (left to the game)"
+                        : "already defeated (left in its roster)";
+    }
+    if (!CallDefeat(member)) {
+        return "the game's defeat FAILED (left in its roster as it was)";
+    }
+    return Get<int32_t>(member + horde::kMemberState, -99) == horde::kMemberDefeated
+               ? "defeated in its roster by the game's code (left in its list)"
+               : "the game's defeat left its state as it was (left in its roster)";
 }
 
 struct Person {
@@ -721,7 +823,7 @@ void CountRecentAllies(const float jinAt[3], uint8_t heroTeam, uint64_t now, Cen
     }
 }
 
-// Ours that appeared, and ours that never did (taken out again).
+// Ours that appeared, and ours that never did (defeated in their roster: RetireUnspawned).
 void CheckExtras(uint64_t now, const float jinAt[3], const float eye[3], float yaw) {
     for (Extra& e : g_extras) {
         if (!e.member) continue;
@@ -744,12 +846,11 @@ void CheckExtras(uint64_t now, const float jinAt[3], const float eye[3], float y
             continue;
         }
         if (now - e.madeMs < horde::kAppearMs) continue;
-        const bool out = IsRoster(e.roster) && CallTakeOut(e.roster, e.member);
+        const char* done = RetireUnspawned("horde", e.roster, e.member);
         ++g_failures;
         Log("horde: a member of roster %p did not appear in %.0f s: %s (%d of %d in this fight)",
             reinterpret_cast<void*>(e.roster), static_cast<double>(horde::kAppearMs) / 1000.0,
-            out ? "taken out of the roster again" : "NOT found in its roster",
-            g_failures, horde::kMostFailures);
+            done, g_failures, horde::kMostFailures);
         e = Extra{};
     }
 }
@@ -894,7 +995,7 @@ Ours* FreeOurs() {
     return nullptr;
 }
 
-// Ours that appeared, died or never appeared (taken out of their roster again). Returns how
+// Ours that appeared, died or never appeared (defeated in their roster). Returns how
 // many count against the cap (alive, or waiting to appear); `alive` those alive.
 int CheckOurs(uint64_t now, int* alive) {
     int ours = 0, up = 0;
@@ -924,15 +1025,14 @@ int CheckOurs(uint64_t now, int* alive) {
             ++ours;
             continue;
         }
-        const bool out = CallTakeOut(o.roster, o.member);
+        const char* done = RetireUnspawned("groups", o.roster, o.member);
         Group* g = FindGroup(o.roster);
         if (g) ++g->failures;
         ++g_groupsFailed;
         Log("groups: a member added to roster %p did not appear in %.0f s: %s (%d of %d for "
             "this group)",
             reinterpret_cast<void*>(o.roster), static_cast<double>(horde::kAppearMs) / 1000.0,
-            out ? "taken out of the roster again" : "NOT found in its roster",
-            g ? g->failures : 0, groups::kMostFailures);
+            done, g ? g->failures : 0, groups::kMostFailures);
         o = Ours{};
     }
     if (alive) *alive = up;
@@ -1415,10 +1515,10 @@ int CheckKindMade(uintptr_t* appeared, int most, int* alive) {
             continue;
         }
         if (now - k.madeMs < horde::kAppearMs) continue;
-        const bool out = CallTakeOut(k.roster, k.member);
+        const char* done = RetireUnspawned("legends", k.roster, k.member);
         Log("legends: a member made by `spawn` in roster %p did not appear in %.0f s: %s",
             reinterpret_cast<void*>(k.roster), static_cast<double>(horde::kAppearMs) / 1000.0,
-            out ? "taken out of the roster again" : "NOT found in its roster");
+            done);
         k = KindMade{};
     }
     if (alive) *alive = up;
@@ -1753,6 +1853,7 @@ void Install(uintptr_t base) {
         Matches(horde::kRelease, kReleaseCode, sizeof(kReleaseCode)) &&
         Matches(kMemberStateAt, kMemberStateCode, sizeof(kMemberStateCode)) &&
         Matches(kMemberMadeAt, kMemberMadeCode, sizeof(kMemberMadeCode)) &&
+        Matches(kDefeatMemberAt, kDefeatMemberCode, sizeof(kDefeatMemberCode)) &&
         Matches(kSideCodeAt, kSideCode, sizeof(kSideCode)) &&
         Get<uintptr_t>(vtable + 0x60, 0) == base + horde::kRosterStart &&
         Get<uintptr_t>(vtable + 0x130, 0) == base + horde::kRosterEnd;

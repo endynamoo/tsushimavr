@@ -249,10 +249,11 @@ int ReinforceRoster(uintptr_t roster, int n, int firstEntry, const char** why);
 // copy of that fighter's roster entry with its kind (first 8 bytes) set to `kind`, made and
 // listed as the roster's start does (MakeMember, AddToList). Nothing is made unless the spawn
 // manager may spawn `kind` (MaySpawn). Returns the member, or 0 with `why` saying why not.
-// Members that have no person after horde::kAppearMs are taken out again (CheckKindMade).
+// Members that have no person after horde::kAppearMs are defeated in their roster by the
+// game's code and left in its list (CheckKindMade; never taken out: bout 241's crash).
 uintptr_t MakeOfKind(uint64_t kind, const float jinAt[3], float nearCm, const char** why);
 // The members MakeOfKind made: those that appeared (their person is written to `appeared`, at
-// most `most`, each once), those that never did taken out of their roster. Returns how many
+// most `most`, each once), those that never did defeated in their roster. Returns how many
 // appeared now; `alive` (optional) how many of them are up.
 int CheckKindMade(uintptr_t* appeared, int most, int* alive);
 // Any thread: whether the last fight the horde counted is a big battle. Unlike the damage

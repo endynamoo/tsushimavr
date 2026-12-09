@@ -468,6 +468,22 @@ int main() {
           h::kMembers == 0x220 && h::kMemberCount == 0x228 && h::kMemberPerson == 0x70 &&
               h::kMemberKind == 0x40 && h::kEntryStride == 0x30);
 
+    // A member that never appeared is defeated in place, never taken out (bout 241's crash).
+    Check("unspawned: in its roster, no person, not defeated: defeated",
+          h::WhatOfUnspawned(true, false, 0) == h::Unspawned::Defeat);
+    Check("unspawned: any other state but defeated: defeated",
+          h::WhatOfUnspawned(true, false, 1) == h::Unspawned::Defeat &&
+              h::WhatOfUnspawned(true, false, 2) == h::Unspawned::Defeat &&
+              h::WhatOfUnspawned(true, false, -1) == h::Unspawned::Defeat);
+    Check("unspawned: not in its roster's list: left alone",
+          h::WhatOfUnspawned(false, false, 0) == h::Unspawned::Leave);
+    Check("unspawned: its person came after all: left alone",
+          h::WhatOfUnspawned(true, true, 0) == h::Unspawned::Leave);
+    Check("unspawned: already defeated: left alone",
+          h::WhatOfUnspawned(true, false, h::kMemberDefeated) == h::Unspawned::Leave);
+    Check("game: a member's state and defeated",
+          h::kMemberState == 0xA4 && h::kMemberDefeated == 3);
+
     std::printf("intro_horde_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
