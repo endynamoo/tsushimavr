@@ -526,11 +526,27 @@ inline bool SpotOk(float score, uint64_t waitedMs) {
 
 // --- Safety ---------------------------------------------------------------------------------
 
-// A member of ours whose person did not appear in kAppearMs is taken out of the roster again
-// (the roster would wait for it to be defeated). After kMostFailures of those in one fight,
-// the fight gets no more.
+// A member of ours whose person did not appear in kAppearMs is defeated in its roster by the
+// game's own code (the roster would wait for it to be defeated), and left in the roster's
+// list: never taken out. Taking it out freed it while the game's AI still held it (a weak
+// pointer, +0xA47070's list, that the free set to 0): bout 241 crashed at +0x945830 reading
+// 0x28. After kMostFailures of those in one fight, the fight gets no more.
 inline constexpr uint64_t kAppearMs = 12000;
 inline constexpr int kMostFailures = 3;
+// A member's state (+0xA4; +0x945730 reads it while the member has a roster): 3 defeated.
+inline constexpr uintptr_t kMemberState = 0xA4;
+inline constexpr int32_t kMemberDefeated = 3;
+
+// What becomes of a member of ours that did not appear in kAppearMs: left alone when it is no
+// longer in its roster's list, when its person came after all, or when it is already defeated;
+// defeated otherwise.
+enum class Unspawned { Leave, Defeat };
+inline Unspawned WhatOfUnspawned(bool inRoster, bool hasPerson, int32_t state) {
+    if (!inRoster || hasPerson || state == kMemberDefeated) {
+        return Unspawned::Leave;
+    }
+    return Unspawned::Defeat;
+}
 // A fight ends when no enemy is near Jin for kFightGapMs (Fighting); the next one starts its
 // count again.
 inline constexpr uint64_t kFightGapMs = 30000;
