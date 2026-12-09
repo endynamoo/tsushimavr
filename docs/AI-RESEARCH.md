@@ -194,6 +194,10 @@ Two problems from 2026-12-09, in the owner's words and with what we'll try next.
 
 **For every game going forward:** if a game's story or event system means work at every single step, **stamp it out first**. Record the whole of it once with probes, analyse the data, and build from that, instead of fixing it piece by piece as each step is reached. In this project that is what the spirit start did: one flat run of the prologue, analysed offline, became a stamp that skips it in 12 seconds.
 
+### Batch the work, then test once, thoroughly, before shipping
+
+Another lesson from 2026-12-09, in the owner's words. When you want to develop fast and have the energy, you can test and develop in parallel: build, restart, test, fix, all day. It works, but it is exhausting for the person in the headset. The better rhythm is to **batch the work** during the day and run **one exhaustive test at the end of it**, so what ships has been tested as a whole. A rolling alpha ships often, but that doesn't mean it ships untested: test before every release.
+
 ## Limits found and open questions
 
 The edge so far is not writing code; it is knowing whether the code is right inside a closed game. Agents cannot wear the headset.
