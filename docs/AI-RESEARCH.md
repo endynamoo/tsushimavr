@@ -170,6 +170,20 @@ The day's research reached past the exe: the game's archives, public web pages, 
 
 The day ran as one snowball: no restart per feature. Up to 5 agents at a time built or researched on their own branches; the main session merged each into the day's test branch, rebuilt and ran every selftest; the owner tested the pile together in a few runs, and the running test sheet listed only what to try in the next build. Research branches merged too: their probes ride along, read only, so a headset run for one feature also gathers data for the next. Features that write to the game's story ship off by default until a headset run has seen them.
 
+### The main agent is the orchestrator, and it fixes what goes wrong itself
+
+The session the owner talks to is the orchestrator. It briefs the sub-agents, merges their work, builds, deploys and reads the logs. When something breaks, the orchestrator does not just send the symptom back to another sub-agent: it reads the code and the logs itself, finds the deep cause, fixes it, and changes the plan so the same class of failure can't come back.
+
+The owner's rule, set on 2026-12-09 after bout 259: "the main agent you interact with is the orchestrator; when things go wrong, the orchestrator has to fix it, see what the deep root issues were, and adjust the plan as needed. This leads to more success."
+
+The day's example. A sub-agent built the tutorials switch: it asks the game's tutorial tasks complete before they show. Its own tests passed, and its brief said to wait for the spirit start. In the headset, the New game opened on a frozen shot of the sky on the floating screen. The orchestrator traced it in the log: 3 s into the New game, before the spirit start had armed, the switch asked 117 tutorials complete; 0.8 s later the game's rules had pushed the intro mission to Complete. Each piece was right on its own. The fault was between them: two systems writing to the same task graph with no shared rule about when that is safe. The orchestrator fixed it in the code (tutorials now wait until every prologue mission is Complete), left a comment at the fix, and put the real repair on the plan: after 0.2, one shared gate for every system that writes to the task graph (the story stamp, overrun, fortress, tutorials).
+
+Why it works better:
+
+- **The orchestrator holds the whole picture.** It knows what every branch changed and what the owner saw, so it can see the seam between two systems that no single sub-agent was looking at.
+- **A sub-agent briefed with a symptom fixes the symptom.** The orchestrator, reading the root cause, can change the design and the next briefs.
+- **Fix, then decouple.** For a release, the orchestrator ships a small, commented fix; the structural change goes on the plan for after the release, as its own task.
+
 ## Limits found and open questions
 
 The edge so far is not writing code; it is knowing whether the code is right inside a closed game. Agents cannot wear the headset.
