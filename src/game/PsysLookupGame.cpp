@@ -1,5 +1,7 @@
 #include "game/PsysLookupGame.h"
 
+#include "game/PsysIndexGame.h"
+
 #include <windows.h>
 
 #include <cstdio>
@@ -165,6 +167,20 @@ uintptr_t Find(uintptr_t jin, uintptr_t katana, bool bladeFirst, uint64_t hash, 
             f.owner = instance;
         }
     }
+    if (!f.res) {
+        // No table near Jin holds it (bout 243: they held no psys at all): the global scan.
+        psysindex::Want(hash);
+        psysindex::Entry how;
+        if (const uintptr_t res = psysindex::Lookup(hash, &how)) {
+            f.res = res;
+            f.source = fxcat::Source::Global;
+            f.owner = how.holder;
+            f.global = how;
+        } else {
+            psysindex::Request("a psys not in the tables near Jin");
+            f.scanning = psysindex::Now() == psysindex::State::Scanning;
+        }
+    }
     if (found) *found = f;
     return f.res;
 }
@@ -172,7 +188,11 @@ uintptr_t Find(uintptr_t jin, uintptr_t katana, bool bladeFirst, uint64_t hash, 
 void Describe(const Found& f, char* out, size_t size) {
     if (!f.res) {
         std::snprintf(out, size, "NOT in any of the %d table(s) searched (the katana's and Jin's, "
-                      "their parents', Jin's things') nor live under them", f.searched);
+                      "their parents', Jin's things') nor live under them%s", f.searched,
+                      f.scanning ? "; the global scan still runs (tried again)"
+                                 : "; nor in the global scan of the game's memory");
+    } else if (f.source == fxcat::Source::Global) {
+        psysindex::Describe(f.global, out, size);
     } else if (f.source == fxcat::Source::Live) {
         std::snprintf(out, size, "%s (instance %llX)", fxcat::SourceName(f.source),
                       static_cast<unsigned long long>(f.owner));

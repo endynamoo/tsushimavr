@@ -219,7 +219,9 @@ uint64_t RowResource(uint64_t holder, ReadWord readWord) {
 // children: the scabbard, the bow, his gear), then a live psys under Jin or the katana whose own
 // name hash (resource +0x18) it is. The first table that holds the name wins; a table seen once
 // is not read again.
-enum class Source : uint8_t { Katana, KatanaParent, Jin, JinParent, JinThing, Live };
+// Last (2026-12-09, bout 243: the 27 tables held no psys at all): the global scan of the game's
+// memory (PsysIndex.h), a table row anywhere or a psys by its own name.
+enum class Source : uint8_t { Katana, KatanaParent, Jin, JinParent, JinThing, Live, Global };
 
 inline const char* SourceName(Source s) {
     switch (s) {
@@ -229,6 +231,7 @@ inline const char* SourceName(Source s) {
         case Source::JinParent: return "a parent of Jin's table";
         case Source::JinThing: return "the table of one of Jin's things";
         case Source::Live: return "a live psys under Jin or the katana";
+        case Source::Global: return "the global scan";
     }
     return "?";
 }

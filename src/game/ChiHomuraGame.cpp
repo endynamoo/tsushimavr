@@ -17,6 +17,7 @@
 #include "game/InfiniteResolveGame.h"
 #include "game/KageKubiGame.h"
 #include "game/MushinGame.h"
+#include "game/PsysIndexGame.h"
 #include "game/PsysLookupGame.h"
 #include "game/RealHit.h"
 #include "xr/HeadTracking.h"
@@ -354,6 +355,9 @@ struct PsysSlot {
     bool done = false;           // started once and not ours to keep: never started again
     bool told = false;
     bool checked = false;        // its running state logged once, a second in
+    // A catalogue entry none of whose names was found while the global scan ran (2026-12-09):
+    // its names are tried again each `every` until the scan ends (`hash` 0 until one is found).
+    const fxcat::Entry* waiting = nullptr;
 };
 constexpr int kMostPsys = 2 * kMostIds + 2;
 PsysSlot g_psys[kMostPsys];
@@ -533,6 +537,15 @@ bool AddEntry(uintptr_t jin, uintptr_t katana, const fxcat::Entry* e, bool blade
     const int at = fxcat::FirstThere(hashes, n, [&](uint64_t h) {
         return FindPsys(jin, katana, h, blade, &where) != 0;
     });
+    if (at < 0 && psysindex::Now() != psysindex::State::Done && g_psysCount < kMostPsys) {
+        // The global scan runs (or was just asked): the names tried again until it ends.
+        Log("%s: effect: %s `%s` (%s): none of its %d name(s) is in the tables near Jin: %s: "
+            "WAITING for the global scan (tried again each %s)", kName, blade ? "blade" : "aura",
+            e->word, e->what, n, where.text, "`every`");
+        AddPsys(0, blade);
+        g_psys[g_psysCount - 1].waiting = e;
+        return true;
+    }
     if (at < 0) {
         Log("%s: effect: %s `%s` (%s): none of its %d name(s) is a particle system: %s: NOT spawned "
             "(FALLBACK: `list` shows what the tables hold, `cycle` tries each on the blade)", kName,
@@ -680,6 +693,32 @@ void KeepBurning(uintptr_t base, const Settings& s, uint64_t now) {
                 PsysRuns(slot.object) ? "still running (a loop, or a long one)" : "over (a one-shot: it is not started again)");
         }
         if (slot.object || slot.done || !entity || !Due(now, slot.last, s.everyMs)) continue;
+        if (slot.waiting && !slot.hash) {
+            // Waiting for the global scan: its names tried again; over when the scan is.
+            uint64_t hashes[fxcat::kMostNames];
+            const int n = fxcat::Hashes(*slot.waiting, hashes, fxcat::kMostNames);
+            const bool scanDone = psysindex::Now() == psysindex::State::Done;
+            Where found;
+            const int at = fxcat::FirstThere(hashes, n, [&](uint64_t h) {
+                return FindPsys(jin, katana, h, slot.blade, &found) != 0;
+            });
+            slot.last = now ? now : 1;
+            if (at >= 0) {
+                slot.hash = hashes[at];
+                slot.name = slot.waiting->names[at];
+                Log("%s: effect: %s `%s`: psys %016llX (%s) found after the wait in %s", kName,
+                    slot.blade ? "blade" : "aura", slot.waiting->word,
+                    static_cast<unsigned long long>(slot.hash), slot.name, found.text);
+            } else {
+                if (scanDone) {
+                    slot.done = true;
+                    Log("%s: effect: %s `%s`: none of its %d name(s) is a particle system, the global "
+                        "scan done: %s: NOT spawned (`list`, the psys index lines above)", kName,
+                        slot.blade ? "blade" : "aura", slot.waiting->word, n, found.text);
+                }
+                continue;
+            }
+        }
         Where where;
         const uintptr_t res = FindPsys(jin, katana, slot.hash, slot.blade, &where);
         slot.last = now ? now : 1;
@@ -1212,6 +1251,18 @@ void GameTick() {
         if (effects) StopAll(base, 0.0f, "the pose job stalled");
         Log("%s: ENDS (the pose job stalled)", kName);
         return;
+    }
+    // The global psys scan (PsysIndexGame.h), started once 10 s after Jin is first there, so the
+    // fire is known by the first burn (the tables near Jin hold no psys: bout 243).
+    static uint64_t jinSince = 0;
+    if (psys && s.on && psysindex::Now() == psysindex::State::Idle) {
+        if (!Jin(base)) {
+            jinSince = 0;
+        } else if (!jinSince) {
+            jinSince = now;
+        } else if (now - jinSince > 10000) {
+            psysindex::Request("Chi-Homura (Jin there 10 s)");
+        }
     }
     if (ask == 1 && effects && g_active.load(std::memory_order_relaxed)) Begin(base, s);
     const int cycles = g_cycleAsk.exchange(0, std::memory_order_relaxed);
