@@ -1232,6 +1232,62 @@ float FloorScale(hitskill::Kind kind) {
     return scale;
 }
 
+bool ShowMenuSamurai(uintptr_t actor) {
+    static uintptr_t saidFor = 0;
+    static int saidWhy = -1;
+    Item ash;
+    ash.id = 1;
+    ash.kind = Kind::Armour;
+    ash.gearKind = kChestSamurai;
+    ash.augment = "ChestSamurai";
+    ash.name = "Legends Samurai, Ash";
+    ash.theme = Theme::Crossover;
+    ash.skin = kAshSkin;
+    Config config;
+    {
+        std::lock_guard lock(g_mutex);
+        config = g_config;
+    }
+    WornLook look;
+    const LookState state = ResolveItem(ash, config, &look);
+    const bool ready = g_displayReady.load(std::memory_order_relaxed);
+    const int why = !actor ? 0 : !ready ? 1 : state != LookState::Ready ? 2 : 3;
+    if (why != 3) {
+        if (actor != saidFor || why != saidWhy) {
+            saidFor = actor;
+            saidWhy = why;
+            Log("gear: menu Samurai look (the Ash, WarriorDamage01 / hero_samurai_armor_legends_ash) on %llX: STUB, "
+                "not shown: %s",
+                static_cast<unsigned long long>(actor),
+                why == 0   ? "no body given"
+                : why == 1 ? "the display setter +0x590520 is not ready (its code differs)"
+                           : LookStateName(state));
+        }
+        return false;
+    }
+    int32_t kind = -2, tier = -1;
+    uint64_t cosmetic = 0;
+    if (DisplayRecord(actor, look.slot, &kind, &cosmetic, &tier) && SameLook(look, kind, cosmetic, tier)) {
+        return true;  // already shown
+    }
+    const bool ok = CallDisplay(actor, look.slot, look.kind, look.cosmetic, look.tier);
+    if (actor != saidFor || saidWhy != 3 || !ok) {
+        saidFor = actor;
+        saidWhy = ok ? 3 : -1;
+        Log("gear: menu Samurai look on %llX: %s (display only: ChestSamurai, cosmetic %016llX, tier %d)",
+            static_cast<unsigned long long>(actor), ok ? "SHOWN" : "the call FAILED",
+            static_cast<unsigned long long>(look.cosmetic), look.tier);
+    }
+    return ok;
+}
+
+void HideMenuSamurai(uintptr_t actor) {
+    // Nothing to undo in the save (display only): the game's next refresh of that body (its
+    // equip, a load, a model swap) draws its own look again; the menu simply stops asking.
+    Log("gear: menu Samurai look on %llX: no longer shown (the game's next refresh puts its own back)",
+        static_cast<unsigned long long>(actor));
+}
+
 int ClampCount(int kind, int was, int wanted) {
     if (!g_on.load(std::memory_order_relaxed)) return wanted;
     const int i = kind == kCraftKunai ? 0 : kind == kCraftSmoke ? 1 : -1;

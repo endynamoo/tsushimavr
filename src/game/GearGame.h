@@ -94,6 +94,16 @@ void TakeByPull(int side, uint32_t id);
 // `kind` (1: none, or gear off). Logs when it is not 1.
 float FloorScale(hitskill::Kind kind);
 
+// The VR menu's body in the Legends Samurai's Ash armour (docs/ARMOUR.md 2; the menu character
+// is a Legends Samurai, the owner 2026-12-09), display only on `actor` (the menu's own body):
+// ChestSamurai with the Ash's cosmetic (gear.txt cosmetic:WarriorDamage01=<id>, found by
+// armour_probe). The game's thread; cheap to call every frame (nothing is called when the look
+// is already there, and a refresh is put back). False, logged once ("STUB, not shown: ..."), while
+// the setter or the Ash's id is not known. Hide: the menu stops asking; the game's next refresh
+// draws its own look.
+bool ShowMenuSamurai(uintptr_t actor);
+void HideMenuSamurai(uintptr_t actor);
+
 // The inventory's count setter (the game's thread, inside the setter): what Jin's count of craft
 // item `kind` becomes when the game wants `wanted` over `was`. Lock-free.
 int ClampCount(int kind, int was, int wanted);
