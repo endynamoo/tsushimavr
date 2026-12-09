@@ -318,6 +318,28 @@ void TestDrawCut() {
     off.held = true;
     off.handSpeed = 900.0f;
     Check("draw-cut: none without the focus", !idle.Update(off, s).drawCut);
+    // docs/NO-KATANA.md: any blade in a hand is the draw-cut's (an enemy's sword, the tanto), the
+    // katana stored; the katana's sheathe still ends the focus only after it was drawn.
+    {
+        Focus g;
+        Start(g, s, 2000);
+        FocusInput b = Ready(2100);
+        b.stored = true;
+        b.held = false;
+        b.bladeInHand = true;
+        b.handSpeed = 450.0f;
+        const FocusOutput o = g.Update(b, s);
+        Check("draw-cut: an enemy's sword with the katana stored is the strike", o.drawCut);
+        Check("draw-cut: the stored katana does not end it (never drawn)", o.ended == End::None);
+        Focus h;
+        Start(h, s, 3000);
+        FocusInput e = Ready(3100);
+        e.stored = true;
+        e.held = false;
+        e.bladeInHand = false;
+        e.handSpeed = 900.0f;
+        Check("draw-cut: empty hands, no strike", !h.Update(e, s).drawCut);
+    }
 }
 
 void TestCooldown() {

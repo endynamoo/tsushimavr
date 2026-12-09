@@ -46,6 +46,9 @@ struct Hands {
     float bodySpeed = 1.0e9f;
     bool handle = false;     // the right hand holds the hilt
     bool drawing = false;    // drawing, sliding out or drawn (not resting on the hilt)
+    // Any blade in a hand (JinArms.h BladeInHand: the katana, the tanto, an enemy's weapon): the
+    // draw-cut's blade (docs/NO-KATANA.md), not only the katana.
+    bool bladeInHand = false;
 };
 
 // The pose job, each image (CameraProbe.cpp DriveDraw, after standoff::Drive): the kick, the

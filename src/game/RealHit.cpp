@@ -58,6 +58,7 @@
 #include "game/LegendsEnemies.h"
 #include "game/LegendsEnemiesGame.h"
 #include "game/MoreEnemies.h"
+#include "game/JinArms.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
 #include "game/Sides.h"
@@ -960,6 +961,27 @@ uintptr_t GadgetOfType(uintptr_t person, int wanted) {
     }
     return 0;
 }
+
+// The weapon object of Jin's that lends the game's hit (docs/NO-KATANA.md, JinArms.h
+// ChooseLender): the katana's (in his things even when he owns no katana: the build-around),
+// else the tanto's (type 6), else the last weapon of his that attacked. 0 if none. Logs a change.
+uintptr_t FindLender(uintptr_t jin) {
+    const uintptr_t katana = FindKatana(jin);
+    const uintptr_t tanto = katana ? 0 : GadgetOfType(jin, 6);
+    uintptr_t seen = katana || tanto ? 0 : g_seen.load(std::memory_order_relaxed);
+    if (seen && OwnerOfWeapon(seen) != jin) seen = 0;
+    const arms::Lender lender = arms::ChooseLender(katana, tanto, seen);
+    static std::atomic<int> said{-1};
+    if (said.exchange(static_cast<int>(lender)) != static_cast<int>(lender)) {
+        Log("real hit: the hit's lender is %s (%llX)%s", arms::LenderName(lender),
+            static_cast<unsigned long long>(arms::LenderObject(lender, katana, tanto, seen)),
+            lender == arms::Lender::Tanto ? ": the katana's object is not in his things" : "");
+    }
+    return arms::LenderObject(lender, katana, tanto, seen);
+}
+
+// Jin owns a katana (JinArms.h Kit; no_katana.txt says not): the game's katana moves may show it.
+bool KatanaOwned() { return arms::Global().Get().kit.katana; }
 
 void CallSolo(uintptr_t gadget, uint64_t key) {
     struct {
@@ -2282,13 +2304,10 @@ bool MeetProp(uintptr_t jin, uintptr_t prop, int type, const groundray::BladeHit
     if (!hits.First(g_swing.number(), prop)) {
         return false;  // this swing has hit it already
     }
-    uintptr_t weapon = FindKatana(jin);
+    const uintptr_t weapon = FindLender(jin);
     if (!weapon) {
-        weapon = g_seen.load(std::memory_order_relaxed);
-        if (!weapon || OwnerOfWeapon(weapon) != jin) {
-            why("Jin's katana is not known: attack once with a button");
-            return false;
-        }
+        why("no weapon object of Jin's to lend the hit: attack once with a button");
+        return false;
     }
     Hit hit;
     if (const char* text = ReadWeapon(weapon, &hit)) {
@@ -2762,13 +2781,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         Why("something is in between", target, vtable);
         return false;
     }
-    uintptr_t weapon = FindKatana(jin);
-    if (!weapon) {  // or the one of the last button attack
-        weapon = g_seen.load(std::memory_order_relaxed);
-        if (!weapon || OwnerOfWeapon(weapon) != jin) {
-            Why("Jin's katana is not known: attack once with a button", target, vtable);
-            return false;
-        }
+    const uintptr_t weapon = FindLender(jin);  // the katana's, the tanto's, or the last seen
+    if (!weapon) {
+        Why("no weapon object of Jin's to lend the hit: attack once with a button", target, vtable);
+        return false;
     }
     static uintptr_t used = 0;
     if (used != weapon) {
@@ -3277,7 +3293,13 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             g_swingNumber, static_cast<unsigned long long>(target));
     }
     // An enemy's weapon in the hand never starts one either: the game's move would show the katana.
-    bool chosen = !inFocus && !mushinOwn && !unaware && !g_secondTrack &&
+    // With no katana owned (no_katana.txt, JinArms.h), none at all: they show the katana.
+    const bool katanaOwned = KatanaOwned();
+    if (!katanaOwned && kills && g_finishers.load(std::memory_order_relaxed)) {
+        Log("finisher: swing %u would kill %llX, but Jin owns no katana: the player's own hit",
+            g_swingNumber, static_cast<unsigned long long>(target));
+    }
+    bool chosen = !inFocus && !mushinOwn && !unaware && !g_secondTrack && katanaOwned &&
                   !(g_trackForeign > 0.0f) && g_finishers.load(std::memory_order_relaxed) &&
                   tanto::AllowsGameMove(g_trackTanto) &&
                   gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
@@ -3434,8 +3456,9 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
 void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char* how) {
     const float health = Health(target);
     const mushin::StrikePlan plan = mushin::PlanStrike(plain, health, mushin::Damage());
-    const mushin::StrikeRoute route =
-        mushin::RouteStrike(mushin::StrikeMoveNow(), mushin::DashOn(), false);
+    // With no katana owned, never the game's dive or X (they show the katana): the mod's own hit.
+    const mushin::StrikeRoute route = mushin::RouteStrike(
+        KatanaOwned() ? mushin::StrikeMoveNow() : mushin::StrikeMove::Own, mushin::DashOn(), false);
     mushin::NoteStrike(target, route == mushin::StrikeRoute::GameMove);
     if (route != mushin::StrikeRoute::GameMove) {
         if (fallback) {
@@ -3554,12 +3577,8 @@ const char* RayHitOn(uintptr_t jin, uintptr_t ignore, uintptr_t target, Hit* hit
         dir[k] /= length;
         to[k] = there[k] + dir[k] * 40.0f;
     }
-    uintptr_t weapon = FindKatana(jin);
-    if (!weapon) {
-        weapon = g_seen.load(std::memory_order_relaxed);
-        if (weapon && OwnerOfWeapon(weapon) != jin) weapon = 0;
-    }
-    const char* why = weapon ? ReadWeapon(weapon, hit) : "Jin's katana is not known";
+    const uintptr_t weapon = FindLender(jin);
+    const char* why = weapon ? ReadWeapon(weapon, hit) : "no weapon object of Jin's to lend the hit";
     if (why) {
         return why;
     }
@@ -4108,13 +4127,9 @@ const char* IaiCut(uintptr_t jin, uintptr_t ignore, uintptr_t target, Hit* hit, 
         way[0] /= flat;
         way[1] /= flat;
     }
-    uintptr_t weapon = FindKatana(jin);
+    const uintptr_t weapon = FindLender(jin);
     if (!weapon) {
-        weapon = g_seen.load(std::memory_order_relaxed);
-        if (weapon && OwnerOfWeapon(weapon) != jin) weapon = 0;
-    }
-    if (!weapon) {
-        return "Jin's katana is not known";
+        return "no weapon object of Jin's to lend the hit";
     }
     if (const char* why = ReadWeapon(weapon, hit)) {
         return why;
@@ -6376,13 +6391,10 @@ uintptr_t BluntTarget(uintptr_t jin, const groundray::BladeHit& ray, const float
         no = "no health left (dead or downed)";
         return 0;
     }
-    uintptr_t weapon = FindKatana(jin);
+    const uintptr_t weapon = FindLender(jin);
     if (!weapon) {
-        weapon = g_seen.load(std::memory_order_relaxed);
-        if (!weapon || OwnerOfWeapon(weapon) != jin) {
-            no = "no weapon object of Jin's to lend the hit (the katana not found)";
-            return 0;
-        }
+        no = "no weapon object of Jin's to lend the hit (no katana, tanto or last weapon)";
+        return 0;
     }
     Hit& hit = *out;
     if (const char* why = ReadWeapon(weapon, &hit)) {

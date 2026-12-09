@@ -17,6 +17,7 @@
 
 #include "game/CameraProbe.h"
 #include "core/SwitchFiles.h"
+#include "game/JinArms.h"
 #include "game/AnchorBubble.h"
 #include "game/ArrowDeflect.h"
 #include "game/BlockHit.h"
@@ -844,6 +845,14 @@ std::atomic<uint64_t> g_fistAt{0};
 // A weapon in that hand (the katana, the tanto, a pulled weapon), from the same PoseFingers;
 // the seal stance's "no weapon" (WeaponInHand, game/HandSigns.h).
 std::atomic<bool> g_handWeapon[2] = {};
+// no_katana.txt (JinArms.h Mode, docs/NO-KATANA.md): Jin owns no katana (the game's object stays
+// in his things, hidden: it lends the hits). Read with the other switches.
+std::atomic<bool> g_noKatana{false};
+// What Jin owns (JinArms.h Kit): the katana, the tanto.
+bool KatanaOwnedNow() { return arms::Global().Get().kit.katana; }
+bool TantoOwnedNow() { return arms::Global().Get().kit.tanto; }
+// Collapses the belt's joints of what he does not own (no_katana.txt), at the pose's end.
+void HideUnownedOnBelt(uintptr_t joints, uint32_t count);
 // The charged punch (Charge.h, hand-to-hand H4): while it builds or waits at MAX, both empty
 // hands close into fists with their triggers alone (no grip: nothing is rewired).
 std::atomic<bool> g_chargeFists{false};
@@ -3361,7 +3370,26 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         }
         g_weapons[kKatanaSlot].hand.store(katanaSide, std::memory_order_relaxed);
     }
+    // no_katana.txt: Jin owns no katana, so nothing comes from the hip: no grip takes the hilt
+    // or the scabbard, no slide-up, no stow, no draw pressed (JinArms.h MayDrawFromHip). The
+    // tanto, gadgets and fists near the hip are never beaten by a hilt that is not there.
+    const bool noKatana = !arms::MayDrawFromHip(arms::Global().Get().kit, arms::Item::Katana);
+    if (noKatana) {
+        in.grip[0] = false;
+        in.grip[1] = false;
+        in.thumb = false;
+        in.asked = false;
+        in.restOnHilt = true;
+        in.busy = true;
+    }
     nativedraw::SwordDraw::Output out = sword.Update(in);
+    if (noKatana) {
+        out.reach[0] = -1.0f;
+        out.reach[1] = -1.0f;
+        out.inReach[0] = false;
+        out.inReach[1] = false;
+        out.pressDraw = false;
+    }
     {
         static uint64_t refusedSaid = 0;
         if (out.guardRefused && in.now - refusedSaid >= 1000) {
@@ -3404,6 +3432,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         mh.handle = out.hold[1];
         mh.drawing = out.state == State::Drawing || out.state == State::Sliding ||
                      out.state == State::Held;
+        // Any blade in a hand is the draw-cut's (JinArms.h StrikeReady, docs/NO-KATANA.md).
+        mh.bladeInHand = arms::Global().Fed() && arms::StrikeReady(arms::Global().Get());
         mushin::Drive(g_mainImageBase, mh);
         // Kage-Kubi (KageKubiGame.h): a right stick click with the tanto in the hand.
         kagekubi::Drive(g_mainImageBase, HeroRiding() != 0);
@@ -3736,6 +3766,10 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     buttons.pinch = g_tantoPinch.load(std::memory_order_relaxed) ||
                     (g_wipeKeepRight.load(std::memory_order_relaxed) &&
                      GetTickCount64() - g_wipeTick.load(std::memory_order_relaxed) <= kWipeStaleMs);
+    if (noKatana) {
+        buttons.noKatana = true;  // no double press of X or Y draws the game's katana
+        buttons.draw = false;
+    }
     xr::SetSword(buttons);
     // For the reins: how near each hand is to what its grip would take here.
     {
@@ -7348,7 +7382,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         const bool rightFree = tracked[1] && !katanaInRight &&
                                xr::GadgetHeld(1) == torsogadgets::Item::None &&
                                !g_sheathHeldRight.load(std::memory_order_relaxed);
-        leftTake = leftPressed && leftPick && blade.state() == State::Stored;
+        leftTake = leftPressed && leftPick && blade.state() == State::Stored && TantoOwnedNow();
         float toHandle = -1.0f, toMiddle = -1.0f;
         if (known && tracked[0]) {
             const float h[3] = {0.0f, 0.0f, handle}, m[3] = {0.0f, 0.0f, 0.5f * length};
@@ -7771,6 +7805,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                                                  g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed) == 1,
                                              draw.hold[1] && g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed) == 1) &&
                       xr::GadgetHeld(1) == torsogadgets::Item::None && !xr::LeftTriggerHeld() &&
+                      // no_katana.txt without `tanto`: not his (JinArms.h MayDrawFromHip).
+                      arms::MayDrawFromHip(arms::Global().Get().kit, arms::Item::Tanto) &&
                       // Never by the hand that holds its sheath (DrawSheathe.h HolderAllows).
                       weapon::HolderAllows(held.held ? held.side : -1, 1);
     reach.crouched = tanto::Crouched(g_crouchDrop.load(std::memory_order_relaxed), cfg.crouch,
@@ -7789,7 +7825,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     if (GrabSelects()) {
         // grab_system.txt (phase 3): what the core hovers for the right hand.
         const int hover = GrabHover(1);
-        pick = hover == grabsys::kKatana  ? Pick::Katana
+        pick = hover == grabsys::kKatana  ? (KatanaOwnedNow() ? Pick::Katana : Pick::None)
                : hover == grabsys::kTanto ? (reach.tantoFree ? Pick::Tanto : Pick::None)
                : hover >= grabsys::kGourd ? Pick::Gadget
                                           : Pick::None;
@@ -9473,7 +9509,9 @@ void GrabShadow(const nativearms::HandTarget targets[2], const bool tracked[2],
     const int katanaSide = g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed);
     const int holds[2] = {OldHolds(0, draw), OldHolds(1, draw)};
     // The katana and its scabbard (joint 592 and NativeDraw's places on it).
-    const bool scabbardKnown = nativesword::Rigid(scabbard) && draw.state != State::Unknown;
+    // Not his (no_katana.txt): absent, so the grab core never hovers a hilt that is not there.
+    const bool scabbardKnown =
+        nativesword::Rigid(scabbard) && draw.state != State::Unknown && KatanaOwnedNow();
     if (scabbardKnown) {
         float sword[16], sheathFrame[16];
         nativedraw::Compose(draw.sword, scabbard, sword);
@@ -9501,7 +9539,7 @@ void GrabShadow(const nativearms::HandTarget targets[2], const bool tracked[2],
         }
     }
     // The tanto and its sheath (DriveTanto).
-    if (tanto.known && grabsys::Rigid(tanto.sheath)) {
+    if (tanto.known && grabsys::Rigid(tanto.sheath) && TantoOwnedNow()) {
         float tantoFrame[16];
         std::memcpy(tantoFrame, tanto.sheath, sizeof(tantoFrame));
         grabsys::State state = tanto.tantoStored ? grabsys::State::InSlot : grabsys::State::Absent;
@@ -12505,6 +12543,27 @@ void LightScabbard(uintptr_t job, uintptr_t joints, const nativedraw::SwordDraw:
     g_glowTick = GetTickCount64();
 }
 
+// Jin's arms (JinArms.h): the hands as PoseFingers saw them; each event logged (at most 8 an
+// image: the bus keeps the rest for its subscribers).
+void FeedArms(const arms::Hand& right, const arms::Hand& left) {
+    static std::mutex mutex;
+    static bool subscribed = false;
+    static arms::Cursor cursor;
+    std::lock_guard lock(mutex);
+    arms::Arms& state = arms::Global();
+    if (!subscribed) {
+        subscribed = true;
+        cursor = state.Subscribe(arms::kAllKinds);
+    }
+    state.SetHands(right, left, GetTickCount64());
+    arms::Event e;
+    for (int i = 0; i < 8 && state.Next(cursor, &e); ++i) {
+        char line[160];
+        arms::Describe(e, line, sizeof(line));
+        Log("arms: %s", line);
+    }
+}
+
 // Opens his empty hands (open_hand.txt), and closes them on the hilt and the scabbard, but
 // only through their anchors (anchors.txt). Both follow the blend of his arms, so that
 // after a climb they come back together: the fingers used to wait until the arms were
@@ -12550,9 +12609,11 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
     // (the fingers close round it, the fist gate sees a hand that holds something), or on its way
     // as a pull (bout 239: the hand that held one was EMPTY here, its fingers POINTED).
     foreignweapon::InHand lent[2];
+    int32_t lentType = 0;  // its game type, for Jin's arms (JinArms.h Hand::tag)
     {
         foreignweapon::Now lentNow;
         if (foreignweapon::NowTaken(&lentNow)) {
+            lentType = lentNow.foreign.type;
             for (int side = 0; side < 2; ++side) {
                 lent[side] = foreignweapon::InHandOf(lentNow.phase, lentNow.side, side);
             }
@@ -12660,6 +12721,23 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         // hand is merely in a gadget's reach (a fist passing the belt stays a fist).
         h.gadget = gadgetTaken(side);
         gateEmpty[side] = known && unarmed::Empty(h);
+    }
+    // Jin's arms (JinArms.h, docs/NO-KATANA.md): what each hand holds, whatever the weapon, for
+    // the systems that read "a blade in hand" instead of "the katana". Here side 0 is the left.
+    if (known) {
+        arms::Hand hand[2];
+        for (int side = 0; side < 2; ++side) {
+            if (katanaHolds && katanaSide == side) {
+                hand[side].item = arms::Item::Katana;
+            } else if (tantoHolds && tantoSide == side) {
+                hand[side].item = arms::Item::Tanto;
+            } else if (lent[side].held) {
+                hand[side] = arms::Hand{arms::Item::Foreign, lentType};
+            } else if (gadgetTaken(side)) {
+                hand[side] = arms::Hand{arms::Item::Gear, static_cast<int32_t>(xr::GadgetHeld(side))};
+            }
+        }
+        FeedArms(hand[1], hand[0]);
     }
     {
         handtohand::Settings gateSettings;
@@ -13286,6 +13364,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
             buttons.tanto = g_tantoOut.load(std::memory_order_relaxed) ||
                             g_tantoOutLeft.load(std::memory_order_relaxed);
             buttons.pinch = g_tantoPinch.load(std::memory_order_relaxed);
+            buttons.noKatana = !KatanaOwnedNow();  // no_katana.txt
             xr::SetSword(buttons);
         }
     }
@@ -13382,10 +13461,49 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     PublishKnuckles(job, joints);  // vr_bow.txt: the arrow's line, from his drawn hands
     NockArrow(job, joints, props, bowOut);  // the 7th number 3: the arrow between the fingers
     CullNearEye(job, joints, count, frame);
+    HideUnownedOnBelt(joints, count);  // no_katana.txt: after everything that reads the belt
     if (hidden) {
         HideBody(job, joints, count);  // after every other edit
     }
     KeepLeftPose(g_heldJin, job, output, joints, count, PairHoldWanted());
+}
+
+// no_katana.txt (JinArms.h ShowOnBelt, docs/NO-KATANA.md): what Jin does not own is not on his
+// belt. The katana and its scabbard (types 7 and 41) hang on joint 592, the tanto and its sheath
+// (6 and 42) on 594: the joint is collapsed in place (CollapseHead's way) at the end of the pose,
+// after everything that reads it (DriveDraw, LightScabbard, the tanto). UNTESTED in the headset.
+bool CollapseJointSafely(uintptr_t joints, uint32_t joint) {
+    __try {
+        float* m = reinterpret_cast<float*>(joints + joint * 0x40);
+        for (int row = 0; row < 3; ++row) {
+            for (int i = 0; i < 3; ++i) {
+                m[row * 4 + i] *= 1.0e-4f;
+            }
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void HideUnownedOnBelt(uintptr_t joints, uint32_t count) {
+    const arms::Kit kit = arms::Global().Get().kit;
+    const uint32_t belt[2] = {nativedraw::kScabbard, tanto::kJoint};
+    const bool hide[2] = {!arms::ShowOnBelt(kit, arms::Item::Katana),
+                          !arms::ShowOnBelt(kit, arms::Item::Tanto)};
+    static bool said[2] = {};
+    for (int i = 0; i < 2; ++i) {
+        if (!hide[i] || belt[i] >= count) {
+            said[i] = false;
+            continue;
+        }
+        const bool done = CollapseJointSafely(joints, belt[i]);
+        if (!said[i]) {
+            said[i] = true;
+            Log("arms: %s is not his (no_katana.txt): joint %u on the belt hidden%s",
+                i == 0 ? "the katana" : "the tanto", belt[i], done ? "" : " (FAILED)");
+        }
+    }
 }
 
 // eye_sphere_hide.txt: of Jin's head (the face, hair, helmet and mask: joints 17 to 493), only
@@ -20137,6 +20255,16 @@ void OnSetNear(SafetyHookContext& ctx) {
 // The game's own timer for putting a drawn sword away. It stays the game's when the
 // player does not have the sword in hand.
 void OnSwordTimer(SafetyHookContext& ctx) {
+    // no_katana.txt: a katana the game drew by itself (a standoff, its block) goes away at once.
+    if (g_noKatana.load(std::memory_order_relaxed)) {
+        ctx.xmm2.f32[0] = 0.0f;
+        static std::atomic<bool> said{false};
+        if (!said.exchange(true)) {
+            Log("draw: the game drew its katana, which Jin does not own (no_katana.txt): its "
+                "put-away timer is 0");
+        }
+        return;
+    }
     const bool changed = nativedraw::HoldTimer(
         ctx.xmm2.f32[0], g_swordDraw.load(std::memory_order_relaxed) &&
                              g_swordInUse.load(std::memory_order_relaxed));
@@ -23897,6 +24025,29 @@ void ControlThread() {
         if (g_weaponGrip.exchange(weaponGrip) != weaponGrip) {
             Log("weapon: one grip rule for both hands, the last grip when across or pulled: %s",
                 weaponGrip ? "ON" : "off (no_weapon_grip.txt: each hand's own grip)");
+        }
+        // no_katana.txt (JinArms.h, docs/NO-KATANA.md): the mod behaves as if Jin owns no katana
+        // (and no tanto, unless the file says `tanto`): no draw from the hip, nothing on the
+        // belt, no game katana moves, LB never to the game. Enemy weapons and fists only.
+        {
+            std::ifstream file(g_dir + L"no_katana.txt");
+            std::string text;
+            if (file) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            }
+            const arms::Mode mode = arms::ParseMode(static_cast<bool>(file), text);
+            const arms::Kit kit = arms::KitFor(mode);
+            const bool noKatana = !kit.katana;
+            input::SetNoGameBlock(!arms::MayPassBlockToGame(kit));
+            if (!(arms::Global().Get().kit == kit)) {
+                arms::Global().SetKit(kit, GetTickCount64());
+            }
+            if (g_noKatana.exchange(noKatana) != noKatana) {
+                Log("arms: no_katana.txt: %s",
+                    noKatana ? (kit.tanto ? "Jin owns no katana (the tanto kept)"
+                                          : "Jin owns no katana (and no tanto)")
+                             : "off: Jin owns his katana and tanto");
+            }
         }
         // no_two_hand.txt: only the katana's left hand as its second, as before (TwoHand.h).
         const bool twoHand = !switches::SwitchOn(g_dir, L"no_two_hand.txt");

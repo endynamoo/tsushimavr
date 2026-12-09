@@ -3766,6 +3766,27 @@ void TestPad() {
         Check("pad: twice, logged once",
               pad.y && buttons.TakeDoublePress() && !buttons.TakeDoublePress());
     }
+    {
+        // no_katana.txt (docs/NO-KATANA.md): Jin owns no katana, so the double press draws
+        // nothing: X and Y twice stay off the game while it is stored.
+        SwordButtons buttons;
+        SwordState sword;
+        sword.known = sword.stored = true;
+        sword.noKatana = true;
+        uint64_t now = 10000;
+        Pad pad;
+        pad.x = true;
+        buttons.Update(sword, &pad, now);
+        pad = Pad();
+        buttons.Update(sword, &pad, now += 14);
+        pad.x = true;
+        buttons.Update(sword, &pad, now += 100);
+        Check("pad: no katana owned, X twice draws nothing", !pad.x);
+        pad = Pad();
+        pad.dpadRight = true;
+        buttons.Update(sword, &pad, now += 14);
+        Check("pad: no katana owned, the D-pad still reaches the game", pad.dpadRight);
+    }
     // The D-pad from the right stick click: no snap turn eats the gesture's right stick.
     using tsv::xr::Dpad;
     using tsv::xr::StickShift;

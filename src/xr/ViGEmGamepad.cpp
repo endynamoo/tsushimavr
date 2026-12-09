@@ -274,6 +274,7 @@ std::atomic<uint64_t> g_pressUpUntil{0};
 std::atomic<uint64_t> g_pressDownUntil{0};
 std::atomic<uint64_t> g_pressRightUntil{0};
 std::atomic<uint64_t> g_pressRtUntil{0};
+std::atomic<bool> g_noGameBlock{false};  // no_katana.txt: LB never to the game
 std::atomic<uint64_t> g_stickRightFrom{0};  // the sheathe gesture's right stick
 std::atomic<uint64_t> g_stickRightUntil{0};
 std::atomic<uint64_t> g_leftPushUntil{0};  // the title menu's stick push (PushLeftStick)
@@ -343,6 +344,10 @@ void ReleaseY(unsigned ms) {
     g_holdYUntil.store(0, std::memory_order_relaxed);
     g_releaseYUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
 }
+
+void SetNoGameBlock(bool on) { g_noGameBlock.store(on, std::memory_order_relaxed); }
+
+bool NoGameBlock() { return g_noGameBlock.load(std::memory_order_relaxed); }
 
 void PressAttack(unsigned ms) {
     g_pressXFrom.store(0, std::memory_order_relaxed);
@@ -552,6 +557,10 @@ void Update(const GamepadState& state) {
             lbSource = "the mod's held LB (a physical block, parry or deflect)";
         }
         effective.leftShoulder = true;
+    }
+    if (effective.leftShoulder && g_noGameBlock.load(std::memory_order_relaxed)) {
+        effective.leftShoulder = false;  // no_katana.txt: the game's block would draw the katana
+        lbSource = nullptr;
     }
     {
         // Once a second while LT or LB is down for the game: who put it down (bout 167).
