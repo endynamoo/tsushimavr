@@ -650,6 +650,52 @@ void TestAxesRecognizer() {
     Check("axes: a sequence of two axes casts", one && s.cast == 0 && s.hand == 0);
 }
 
+// 2026-12-09 (docs/JUTSU.md): a stance with no sign says how far the hands turned; `menutap`
+// opens the menu on a quick clap with no sign.
+void TestNoSignAndMenuTap() {
+    {
+        hs::Recognizer r = Make("");
+        Enter(&r);
+        Run(&r, Sign(Clap(), 10.0f, 25.0f), 0.3f);  // short of a sign (45 +- 15)
+        Seen s = Run(&r, Let(Sign(Clap(), 10.0f, 25.0f)), kFrame);
+        Check("no sign: said on the cancel", s.cancelled == hs::Cancel::Grip && s.last.noSign);
+        Check("no sign: the peaks", Near(s.last.peak[0][0], 10.0f, 0.5f) &&
+                                        Near(s.last.peak[1][0], 25.0f, 0.5f));
+        Check("no sign: the stance's time", s.last.stanceS > 0.25f && s.last.stanceS < 0.4f);
+        Check("no sign: no menu without menutap", !s.last.menuTap);
+        Check("table: menutap off by default", r.config().menuTap == 0.0f);
+    }
+    {
+        hs::Recognizer r = Make("menutap 1\n");
+        Check("table: menutap 1", r.config().menuTap == 1.0f && r.config().badLines == 0);
+        Enter(&r);
+        Run(&r, Clap(), 0.3f);
+        Seen s = Run(&r, Let(Clap()), kFrame);
+        Check("menutap: a quick clap opens the menu", s.last.menuTap && s.last.noSign);
+    }
+    {
+        hs::Recognizer r = Make("menutap 0.5\n");
+        Enter(&r);
+        Run(&r, Clap(), 0.8f);
+        Seen s = Run(&r, Let(Clap()), kFrame);
+        Check("menutap: too long a clap does not", !s.last.menuTap && s.last.noSign);
+    }
+    {
+        hs::Recognizer r = Make("menutap 3\nnoautocast\n");
+        Enter(&r);
+        Run(&r, Sign(Clap(), 0.0f, 90.0f), 0.4f);  // a sign accepted, not cast
+        Seen s = Run(&r, Let(Sign(Clap(), 0.0f, 90.0f)), kFrame);
+        Check("menutap: not after a sign", !s.last.menuTap && !s.last.noSign);
+    }
+    {
+        hs::Recognizer r = Make("menutap 3\n");
+        Enter(&r);
+        Seen s = Run(&r, Sign(Clap(), 0.0f, 90.0f), 0.4f);  // the built-in R+90 casts
+        Check("menutap: a cast is no tap", s.cast == 0 && !s.last.menuTap && !s.last.noSign);
+    }
+    Check("table: menutap out of range", hs::Parse(true, "menutap 9\n").badLines == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -664,6 +710,7 @@ int main() {
     TestAxesText();
     TestAxesTable();
     TestAxesRecognizer();
+    TestNoSignAndMenuTap();
     std::printf("hand_signs_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

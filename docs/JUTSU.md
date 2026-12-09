@@ -1,0 +1,332 @@
+# Jutsu: hand-sign spells for the beta (research and design, 2026-12-09)
+
+Beta gate (Fri 2026-12-18): "jutsu spells". Branch `research/jutsu` from `test/rolling-23`.
+This is the design; the only code on the branch is a small, safe fix to the seal stance's
+feedback (section 1.4). Nothing here has run in the game yet.
+
+Tags: **[log]** read in the owner's logs of 2026-12-08/09; **[repo]** in the mod's code;
+**[static]** read in the pinned exe (v1053.9.1110.1020) by earlier research, cited by file;
+**[public]** a cited public source; **[guess]** not checked.
+
+Related: `src/game/HandSigns.h`, `src/game/GhostHost.h`, `src/game/GhostClones.cpp`,
+`docs/CHI-HOMURA.md`, `docs/MUSHIN.md`, `docs/KAGE-KUBI.md`, `src/game/SmokeAtPoint.h`,
+`src/game/EffectCatalogue.h`, `build/housekeeping/captures/HAND-SIGN-SPELLS-RESEARCH.md`,
+`build/housekeeping/captures/GHOST-HOST-VISIBLE-RESEARCH-2026-12-08.md`,
+`build/housekeeping/build/legendsgear/docs/LEGENDS-GEAR.md`, and on `feat/spawn-system`
+`src/game/SpawnSystem.h`.
+
+## For the owner (the short version)
+
+- **Why the hand signs did nothing:** the recogniser worked. You entered the seal stance 8 times
+  on 2026-12-08 (two sessions) and felt its buzz, but in every one your hands turned at most
+  about 7 degrees about the sign axis (the most any hand turned any way was 34), and you let a
+  grip go within 0.3 to 1.3 s. With your `hand_signs.txt` (`step 90`, `tolerance 22`) a sign
+  needs one hand turned at least 68 degrees and held a quarter second. No sign was made, so no
+  spell was cast and no ghost clone was ever asked for. The menu didn't open because the clap
+  no longer opens it (since 2026-12-07 the clap is the seal stance) and your table has no
+  `guide` spell. After 14:21 on 2026-12-08 no clap was tried again.
+- **The fix on this branch:** a stance that ends with no sign now logs how far each hand turned,
+  and `menutap 1` in `hand_signs.txt` brings back the old clap: a clap let go within 1 s with no
+  sign opens the VR menu. Off without the word.
+- **The beta's spells (5, plus one stretch):** each is one big wrist turn (90 degrees), except the
+  ultimate, which is two:
+
+  | Spell | Sign | What happens | Cost |
+  |---|---|---|---|
+  | Ghost Host (clones) | right hand tipped forward | ghost fighters at your enemies, attack when you swing | 1 Resolve + drain |
+  | Chi-Homura (fire blade) | left hand tipped forward | the fire blade and drain, no pose needed | as Chi-Homura |
+  | Kemuri (smoke vanish) | right hand tipped back | the game's smoke bomb bursts at your feet | 1 smoke bomb (or 1 Resolve) |
+  | Guide | left hand tipped back | the VR menu | free |
+  | Hachiman's Fury (ultimate) | both back, then both forward | a chain of Mushin dash cuts through up to 3 enemies | 3 Resolve |
+  | Spirit Dog (stretch) | left back, right forward | a dog that fights for you | 2 Resolve |
+
+## 1. The current recogniser, and why the owner saw nothing
+
+### 1.1 What is built [repo]
+
+- **The seal stance** (`HandSigns.h`, run by `xr/HeadTracking.cpp` UpdateHandSigns on the XR
+  thread): the prayer clap (both grips and both triggers, the controllers together and side by
+  side at the chest, nothing in either hand) held 0.3 s. On entry: both hands buzz 0.5 for
+  40 ms, the log says `SEAL STANCE`, and each controller's orientation is the baseline. The
+  stance lasts while both grips are held.
+- **A sign:** each hand's turn since the baseline. With only x-axis spells, the swing-twist split
+  (the twist about the grip's +X, the palm normal: the fingertips tipping forward or back with
+  the palms still pressed). Once a spell names y or z (`Ry+90`), every hand's turn is a rotation
+  vector and all three axes must sit on a step. A hand within `tolerance` of a step for `hold` s
+  is a sign; chains of up to 6; auto-cast when the chain is a spell no longer spell starts with.
+- **Effects** (HeadTracking.cpp CastSpell): `guide` (the VR menu) and `ghost_host`
+  (realhit::CastGhostHost, GhostHost.h; with `visible` in ghost_host.txt, real clones,
+  GhostClones.cpp).
+- **Cancels:** a grip let go, the hands apart 0.3 s, anything in a hand, riding, down, a
+  cutscene, a menu, 8 s with no sign.
+
+### 1.2 The owner's settings [log]
+
+`hand_signs.txt` in the game folder (2026-12-08 12:34):
+
+```
+probe
+step 90
+tolerance 22
+spell gh_x as ghost_host R+90
+spell gh_xn as ghost_host R-90
+spell gh_y as ghost_host Ry+90
+spell gh_yn as ghost_host Ry-90
+spell gh_z as ghost_host Rz+90
+spell gh_zn as ghost_host Rz-90
+```
+
+So: any 90-degree turn of the right hand, about any axis, casts Ghost Host. The `y`/`z` spells
+switch on the axes recogniser. `ghost_host.txt` is `visible`. Every session from 2026-12-08 13:43
+to 2026-12-09 10:31 logged `hand signs: ON ...` with that table.
+
+### 1.3 What happened [log]
+
+`tsushimavr.10.log` (2026-12-08 13:43 to 14:21) and `tsushimavr.8.log` (16:23 to 16:54) are the only
+logs with stances. All of them:
+
+| Time | Stance lasted | Biggest x turn (L / R) | Biggest swing (L / R) | Ended by |
+|---|---|---|---|---|
+| 13:59:43.6 | 0.25 s | 0.5 / 3.1 | 7 / 9 | a grip let go |
+| 13:59:44.4 | 0.6 s | 3.2 / 1.2 | 16 / 17 | a grip let go |
+| 13:59:45.8 | 1.3 s | 4.5 / 4.4 | 34 / 23 | a grip let go |
+| 13:59:47.6 | 1.2 s | 7.0 / 0.9 | 13 / 11 | a grip let go |
+| 13:59:49.2 | 1.1 s | (similar) | | a grip let go |
+| 16:35:14.0 | 0.5 s | | | a grip let go |
+| 16:35:15.0 | 0.4 s | | | a grip let go |
+| 16:35:18.5 | 1.0 s | | | a grip let go |
+
+Four more claps formed (14:11, 14:12, 14:16, 16:50) but never became a stance (busy, or released
+before 0.3 s). No `sign`, `fizzle`, `CAST` or Ghost Host cast line exists in any log. The
+`Ghost Host: learned an attack ...` lines are the clones' attack keys being learned from enemies
+hitting Jin, not clones. No log after 2026-12-08 16:54 has a clap.
+
+**Conclusion.** The recogniser did fire (the stance), and the angle maths matched the probe. The
+owner never made a sign, because nothing told him what to do next: the stance's only feedback is a
+40 ms buzz, the clap he knew used to open the menu, and the sign (a 68+ degree wrist tip with both
+grips and triggers squeezed) was never explained in the headset. He waited, saw nothing, and let go.
+Two smaller factors: with the axes recogniser, a hand counts only when all three axes are near a
+step, so a big but sloppy tip (40 degrees off another axis) is "unclear"; and squeezing both
+triggers while tipping a wrist is awkward, which may have made the grips slip.
+
+### 1.4 The fix on this branch (code, behind hand_signs.txt)
+
+- `HandSigns.h`: the recogniser reports a stance that ended with no sign (`Output::noSign`) with
+  each hand's biggest turn about x, y and z (`Output::peak`) and how long it lasted. HeadTracking
+  logs it: `hand signs: no sign was made in 1.3 s; the biggest turns: left x 5 y 30 z 16, right
+  ... (a sign: a hand turned 90 deg, +-22, and held 0.25 s)`. Every stance now says why it did
+  nothing.
+- `menutap <s>` (new word, 0.2 to 3 s, off without it): a stance let go (a grip) within `<s>`
+  seconds with no sign made opens the VR menu (the clap's old meaning, as the `guide` spell does).
+  A sign made, a cast, or a longer stance never opens it.
+- `tests/hand_signs_selftest.cpp`: 10 new checks (231 in all).
+
+**Suggested `hand_signs.txt` for the next headset test** (x only, so the simple recogniser and
+`purity` are used; the five beta spells' signs, the unbuilt ones log "no spell the mod knows"):
+
+```
+probe
+step 90
+tolerance 22
+hold 0.2
+menutap 1
+spell ghost_host R+90
+spell chi_homura L+90
+spell kemuri R-90
+spell guide L-90
+spell hachiman L-90R-90 L+90R+90
+```
+
+`tolerance` accepts 5 to 22 today, so a sign is a tip of 68 degrees or more. If that proves
+too far, the beta could widen the word's range with step 90 (the cap `0.5 * step - 0.5` already
+keeps the bins apart): a one-line change, not made here.
+
+## 2. The jutsu design for VR
+
+### 2.1 Principles
+
+- **Few, big, distinct signs.** The Wizards, a gesture-casting VR game, kept six basic spells,
+  one gesture each, and kept the gesture when a spell was upgraded; reviewers praised it for
+  avoiding complex rune drawing, and noted gestures sometimes were not detected [public: Unreal
+  Engine developer interview; UploadVR review; Skarred Ghost review]. Our signs are 90-degree
+  wrist tips about one axis: the easiest to make and to tell apart, and already built.
+- **Single signs for everyday spells, a two-sign chain for the ultimate** (it should take a
+  moment). No spell is the start of another except where noted, so auto-cast fires at once.
+- **Resolve is the cost**, as Mushin and Ghost Host already use it (Jin +0x43A4, [repo]
+  Mushin.h). Legends' ultimates cost 3 Resolve, its class abilities run on cooldowns of 36 to 55 s
+  [public: Fextralife Samurai, Hunter, Assassin, Ronin pages]. We use both: Resolve to cast,
+  plus a short cooldown so a spell can't be spammed.
+- **Feedback at every step:** the stance (a buzz, then a soft hum every 0.5 s while held, new),
+  each sign (existing: a pulse on the hand that moved, ticks for the chain's length), half way to a
+  sign (new: a faint tick when a hand passes half a step, so the player feels progress), the cast
+  (existing: 0.9 for 120 ms on both), a fizzle (existing: two weak ticks), refused for Resolve or
+  cooldown (new: three short weak pulses and a log line). Visible: the spell's own effect, plus a
+  small sign glyph at the hands while in the stance (later, through the VR menu's overlay).
+
+### 2.2 The spells
+
+**1. Ghost Host (影武者 style "shadow clones"; the mod's name)** — `R+90` (built).
+- Game call [repo]: realhit::CastGhostHost; GhostHost.h's echo hits (ray from each ghost's anchor,
+  `echo` x weapon damage) and, with `visible`, GhostClones.cpp's real clones (section 3).
+- Cost 1 Resolve to cast, 0.10 per echo hit, 0.25 per hit taken (ghost_host.txt), 20 s, cooldown
+  30 s (new).
+- Feedback: the cast pulse; each echoed swing a light pulse on the sword hand (new); the clones.
+
+**2. Chi-Homura (血焔, the fire blade)** — `L+90`.
+- Today it starts from a pose (the katana sheathed, hands on scabbard and hilt) and R3 [repo,
+  docs/CHI-HOMURA.md]. The sign adds a second way in: a new `chihomura::CastFromSign()` that starts
+  it as the R3 click does, but without the pose (the hands are empty in the stance; the blade burns
+  once drawn). The effects: the game's particle systems by name through TRIGGER_PSYS's path, the
+  name looked up (+0x58DA70, kind 0x3C8) and instanced on the katana or Jin (+0x747E30), stopped
+  by +0x74DC30 [static, EffectCatalogue.h; the global psys scan on fix/chi-homura-fx-2]. Default
+  `fireblade` on the blade, `burn` round Jin, optional `leech` on drained enemies. The drain heals
+  Jin per hit (OnDamage).
+- Cost and time: Chi-Homura's own (chi_homura.txt); cooldown 30 s.
+- Risk: the psys may not be in the katana's or Jin's prefab tables in story mode (only known
+  live; fix/chi-homura-fx-2's scan is the answer). Until it shows, the drain still works.
+
+**3. Kemuri (煙, smoke vanish)** — `R-90`. After the Assassin's Toxic Vanish ("turns you invisible
+in a poison smoke cloud that staggers nearby enemies", 55 s cooldown) [public: Fextralife Assassin].
+- Game call [repo, static, untested]: SmokeAtPoint's path: the game's own smoke bomb made at Jin's
+  feet (+0xBABA70(ammo 19, matrix)) and set off at once (+0xBB0460, fuse 0), as Kage-Kubi's
+  `smoke cost 1` does (CameraProbe SpendSmokeBomb takes one of Jin's). The game's smoke then does
+  what it does in the story: enemies lose Jin, and an assassination window opens.
+- Cost: one of Jin's smoke bombs; with none, 1 Resolve instead. Cooldown 15 s.
+- Feedback: the smoke itself, a low long pulse on both hands. Optional `smokeheal` psys
+  (`fx_legends_smoke_heal`) round Jin, if it is in his table.
+
+**4. Guide (the VR menu)** — `L-90` (built: the `guide` effect), and `menutap` for the old clap.
+Free, no cooldown.
+
+**5. Hachiman's Fury (the Samurai's ultimate; the game's name)** — `L-90R-90 L+90R+90` (both hands
+tipped back, then both forward: drawing back, then the thrust). Legends: "a series of
+lightning-fast strikes against a group of enemies", 3 Resolve [public: Fextralife Samurai].
+- In the exe the ultimates are gear kinds `UltimateBrutalStance / Shadowstep / Highmoon /
+  Strategist / Flurry`, and **`UltimateFlurrySinglePlayer`** [static, LEGENDS-GEAR.md]. A
+  "single player" flurry kind suggests the game itself has a story-mode variant [guess]. Whether
+  its ability rows are on Jin's katana in story mode is unknown.
+- Two paths, A first:
+  - **A (the mod's own, all parts built):** Mushin's dash strike (docs/MUSHIN.md: the dive asked
+    through the ability ask +0x873320, always hits, dismembers) chained to up to 3 enemies within
+    8 m, nearest first, with Mushin's slowed time round it. Ends early if a target dies or goes.
+  - **B (probe first):** look for the Flurry's ability rows on Jin's weapons (the rows at
+    `[weapon+0x28]+0x350`, 0xE0 each, as GhostClones scans) and ask the key with reason 123 at the
+    nearest enemy. A `hachiman probe` word logs every row key of Jin's katana while Legends'
+    `UltimateFlurry*` kind is looked up; if a key matches, B replaces A's cuts.
+- Cost 3 Resolve (refused below), cooldown 60 s.
+- Feedback: a rising pulse train while the chain runs, a hard pulse per cut.
+
+**6. Spirit Dog (stretch; the Ronin's class ability)** — `L-90R+90` (the hands opposed). Legends:
+"Spirit Animal: summons a friendly dog companion for a short time" [public: Fextralife Ronin].
+- Game call: one ally made through the SpawnSystem (section 3) from an animal roster entry (a
+  wild dog archetype, AnimalKind.h), turned to Jin's side like a clone, 25 s, then Release. Same
+  risks as the clones plus "is any dog roster near".
+- Cost 2 Resolve, cooldown 45 s. Post-beta if the clones are not solid by Tuesday.
+
+**Considered and left out of the beta:** the Hunter's Eye of Uchitsune ("targets three enemies and
+guarantees a headshot on each", 3 Resolve [public: Fextralife Hunter]) needs the bow in hand, which
+the stance forbids; it fits a bow gesture better. The Assassin's Shadow Strike (strike from a
+distance) overlaps Kage-Kubi's blink. The Ronin's Breath of Izanami revives allies (none in story).
+
+### 2.3 The sign map at a glance
+
+```
+        L-90 (back)        L 0               L+90 (forward)
+R-90    [chain start]      Kemuri            -
+R 0     Guide              (neutral)         Chi-Homura
+R+90    Spirit Dog         Ghost Host        [Hachiman's 2nd sign]
+Hachiman's Fury = L-90R-90 then L+90R+90
+```
+
+No spell is a prefix of another (L-90R-90 is only a chain's start), so every spell auto-casts the
+moment its last sign is held.
+
+### 2.4 Shared rules (new, in a small pure `Jutsu.h`)
+
+- Per spell: Resolve cost (`cost`), cooldown (`cooldown` s), and whether it may be cast in combat
+  only. A spell refused logs why (Resolve, cooldown, nothing to target) and buzzes three times.
+- `jutsu.txt` (game folder) holds the numbers; `hand_signs.txt` keeps the signs. Off without
+  hand_signs.txt, as today.
+- `infinite_resolve.txt` makes them free, as Ghost Host does.
+
+## 3. Ghost Host clones as real fighters on Jin's side
+
+What exists [repo, GhostClones.cpp, untested live]: on the cast, one clone per ghosted enemy (at
+most 6, 15 m), made as a roster member (MoreEnemies MakeClone), turned when it appears (faction
+Japanese written to +0x3670, hero relationship Buddy through the game's setter +0x69F4B0), led to
+its anchor in front of its enemy (RoomMove Lead), and asked one of its own attacks at that enemy on
+each echoed swing (ability ask +0x873320, reason 123, a kind-0 person target spec +0x87E490). Freed
+by ReleaseClone, the take-out that crashed bout 241.
+
+What is needed, in order:
+
+1. **Spawn through the SpawnSystem** (feat/spawn-system; this branch does not touch spawn code).
+   `spawnsys::Spawn(Request{caller = Caller::Clones, faction = Mongol (the donor's), roster,
+   entry})`; the Clones caller's policy is event-driven (counted against the cap, never refused
+   by it). Keep the returned member per ghost; read `TakeNotes(Caller::Clones)` for appeared /
+   died / never; `IsOurs` / `Record` for its person. At the spell's end, `spawnsys::Release(member,
+   "ghost host")` (defeat through the game's own +0x9455A0, never freed): this replaces
+   ReleaseClone and removes bout 241's crash path. A **`Faction::Ally`** (or `Clone`) value in the
+   registry would let the census, the death feed and the Oni logic skip the clones: one enum value
+   for the spawn-system owner to add.
+2. **The side.** Faction 0 and Buddy make the relationship table call the clone allied to Jin at its
+   next rebuild [static]. The open risk is the **team id**: a clone made in a Mongol roster shares
+   that roster's team (`[[+0x3E90]+0x28]+0x24C`), and same-team pairs are decided by +0x9553A0, which
+   may keep the clone friendly to the Mongols. Mitigations, in order: (a) donors from an ally
+   roster near Jin when there is one (samurai, archetype 13); (b) the roster override at `+0xF0+0x70`
+   (faction) and `+0xF0+0x68` (relationship) are shared roster data, so the SpawnSystem's own
+   copied entry (the Oni path already copies an entry to change its kind) could carry a copied
+   member-data block with its own team id and faction: a request for the spawn-system owner, not
+   done here; (c) the log line a second after the turn (`RELATIONSHIP_TOWARDS` to Jin and to its
+   enemy) decides: a clone still hostile to Jin is released at once.
+3. **Damage both ways.** Jin's blade already treats clones as allies (RealHit's ally check,
+   `IsClone`). Whether a Mongol's hit lands on a clone, and a clone's on a Mongol, is the team
+   component `[person+0xB8]` byte +4 [repo, Sides.h]; who writes it is not known. Probe: the
+   clone's byte and its enemy's, logged with the relationship answer.
+4. **Its AI target.** No AI target setter was found [static]. The clone's own AI picks whoever its
+   relationships make hostile; the attack ask carries an explicit target spec each swing, so on
+   every swing the clone attacks its own enemy. Between swings, RoomMove's lead keeps it at its
+   anchor in front of that enemy, which is where its AI's nearest hostile is. Good enough for the
+   beta; a real target setter stays research.
+5. **Attack on each sword swing** (the owner's design): built (`ghostclones::Swing`, each echoed
+   swing of 700 cm/s or more). Keys: `attack <hex>`, else the learned keys per archetype (the logs
+   show them being learned: archetypes 31, 41, 51, 52, 64), else any row of its weapon that hits.
+6. **Looks (nice to have):** a ghost tint via the Legends looks path (LEGENDS-LOOKS.md) or a psys
+   on each clone (`drainaura`), later.
+
+Headset checks, in order: the clone appears (SpawnSystem note "appeared"); its relationship to Jin
+is allied and to its enemy hostile; it moves to its anchor; an asked attack plays; a Mongol hits it
+and it hits back; Release removes it without a crash; frame rate with 6.
+
+## 4. Build plan for the beta (Fri 2026-12-18)
+
+| Day | Step | Done when | Risk |
+|---|---|---|---|
+| Wed 12-09 | This branch: noSign log, `menutap`; the suggested hand_signs.txt | the owner makes one sign in the headset and Ghost Host casts | the owner's grip slips when tipping: try `hold 0.2`; widen `tolerance`'s range |
+| Thu 12-10 | Feedback: stance hum, half-step tick, refusal buzz (HeadTracking only) | felt in the headset | none (haptics only) |
+| Thu 12-10 | `Jutsu.h` (pure): costs, cooldowns, refusals, `jutsu.txt`; CastSpell goes through it; selftest | selftest | low |
+| Fri 12-11 | Kemuri: `kemuri` effect on SmokeAtPoint's path (via the existing Kage-Kubi call) | smoke at Jin's feet, enemies lose him | SmokeAtPoint is itself untested live; fallback: the quick-fire tool + RB as Kage-Kubi's old way |
+| Fri 12-11 | Chi-Homura from a sign: `chihomura::CastFromSign()` | the drain runs from the sign | the psys show only if fix/chi-homura-fx-2 finds them |
+| Mon 12-14 | Ghost Host clones on the SpawnSystem (after feat/spawn-system merges): Spawn/Release/TakeNotes; request `Faction::Ally` | clones appear and leave without a crash | the team id keeps them friendly with Mongols (section 3.2); fallback: the invisible echo, which works without clones |
+| Tue 12-15 | Hachiman's Fury A (Mushin dash chain); `hachiman probe` for B | 3 cuts on 3 enemies for 3 Resolve | Mushin's dive at a moving target; chained asks while one plays |
+| Wed 12-16 | Spirit Dog (stretch), only if the clones are solid | a dog fights at Jin's side | no dog roster near; drop it from the beta |
+| Thu 12-17 | Test sheet pass of all spells, control clips, defaults: `hand_signs.txt` shipped on with the 5 spells | every spell cast in one bout | — |
+
+Cross-branch: feat/spawn-system owns spawning (clones use its API only); feat/settings-reader may
+take over the `.txt` reading (jutsu.txt should use it once merged); feat/debug-panel could show the
+stance, the hands' angles and the cooldowns.
+
+## 5. Clean room and sources
+
+Facts about other games come from public pages only, cited below; no code, assets or data of
+theirs. The game's own facts come from our static reading of the pinned exe and its packages,
+recorded in the research notes named above.
+
+- Fextralife, Ghost of Tsushima wiki: [Samurai](https://ghostoftsushima.wiki.fextralife.com/Samurai),
+  [Hunter](https://ghostoftsushima.wiki.fextralife.com/Hunter),
+  [Assassin](https://ghostoftsushima.wiki.fextralife.com/Assassin),
+  [Ronin](https://ghostoftsushima.wiki.fextralife.com/Ronin).
+- PlayStation Blog, [7 essential gameplay tips for Ghost of Tsushima: Legends](https://blog.playstation.com/2020/10/16/7-essential-gameplay-tips-for-ghost-of-tsushima-legends-out-today/).
+- The Wizards (Carbon Studio): [Unreal Engine developer interview](https://www.unrealengine.com/developer-interviews/how-the-wizards-perfected-the-art-of-throwing-fireballs),
+  [UploadVR review](https://uploadvr.com/the-wizards-review/),
+  [Skarred Ghost review](https://skarredghost.com/2017/08/03/wizards-review-entertaining-vr-spellcaster-game-early-access/).
