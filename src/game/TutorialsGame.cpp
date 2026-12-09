@@ -1,0 +1,130 @@
+#include "game/TutorialsGame.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <vector>
+
+#include "common/Log.h"
+#include "core/SwitchFiles.h"
+#include "game/ModSaveGame.h"
+#include "game/OccupationGame.h"
+#include "game/StoryProbe.h"
+#include "game/StoryProbeGame.h"
+#include "game/StoryStampGame.h"
+#include "game/Tutorials.h"
+#include "platform/CrashGuard.h"
+
+namespace tsv::tutorials {
+namespace {
+
+std::atomic<int> g_mode{static_cast<int>(Mode::Off)};
+std::atomic<bool> g_gate{false};  // the mod's save folder in use, not safe mode
+
+// The game's thread only.
+uint64_t g_next = 0;
+size_t g_graphWords = 0;
+uint64_t g_graphFirst = 0;        // the first word's id: a new graph has another count or order
+std::vector<uint8_t> g_asked;     // by word, in this graph
+int g_askedTotal = 0;
+bool g_saidHeld = false;
+
+}  // namespace
+
+void NoteImage() {
+    const Mode mode = static_cast<Mode>(g_mode.load(std::memory_order_relaxed));
+    if (mode == Mode::On || !g_gate.load(std::memory_order_relaxed)) return;
+    const uint64_t now = GetTickCount64();
+    if (now < g_next) return;
+    g_next = now + kPassEveryMs;
+    if (!storyprobe::ReadsAllowed() || !storyprobe::GraphFound() || storyprobe::InTitleWorld()) return;
+    if (storystamp::HoldsWorldRequests()) {
+        if (!g_saidHeld) {
+            g_saidHeld = true;
+            Log("tutorials: waiting (the story stamp holds the world's requests: the spirit start)");
+        }
+        return;
+    }
+    g_saidHeld = false;
+    std::vector<storyprobe::TaskState> tasks;
+    if (!storyprobe::ReadGraph(&tasks) || tasks.empty()) return;
+    if (tasks.size() != g_graphWords || tasks[0].id != g_graphFirst) {
+        g_graphWords = tasks.size();
+        g_graphFirst = tasks[0].id;
+        g_asked.assign(tasks.size(), 0);
+    }
+    std::vector<Row> rows;
+    for (size_t w = 0; w < tasks.size(); ++w) {
+        const storyprobe::TaskState& t = tasks[w];
+        if (!t.id || !TrainerName(t.id)) continue;
+        Row r;
+        r.word = static_cast<uint32_t>(w);
+        r.id = t.id;
+        r.graph = t.graph;
+        r.row = t.row;
+        r.mission = t.slot >= 0 ? storyprobe::MissionOfSlot(t.slot) : 0;
+        rows.push_back(r);
+    }
+    const std::vector<uint32_t> picks = Pick(rows, g_asked);
+    if (picks.empty()) return;
+    if (mode == Mode::Probe) {
+        for (uint32_t w : picks) {
+            g_asked[w] = 1;
+            Log("tutorials: probe: would ask %s (word %u) complete", TrainerName(tasks[w].id), w);
+        }
+        return;
+    }
+    if (!occupation::CanRequest()) {
+        static bool said = false;
+        if (!said) {
+            said = true;
+            Log("tutorials: the graph's request code was not found: the game's tutorials stay");
+        }
+        return;
+    }
+    int asked = 0, refused = 0;
+    for (uint32_t w : picks) {
+        g_asked[w] = 1;
+        const uintptr_t task = storyprobe::RuntimeTask(w, tasks[w].id);
+        if (!task || !occupation::RequestState(task, kAskComplete)) {
+            ++refused;
+            continue;
+        }
+        ++asked;
+    }
+    if (asked > 0) occupation::RunRequests();
+    g_askedTotal += asked;
+    const uint32_t first = picks.front();
+    Log("tutorials: %d of the game's tutorial pop-ups (trainers) asked complete so they never show "
+        "(%d not queued; %d so far; first %s%s; tutorials.txt on keeps them)",
+        asked, refused, g_askedTotal, TrainerName(tasks[first].id),
+        picks.size() > 1 ? ", ..." : "");
+}
+
+void ReadSwitch(const std::wstring& dir) {
+    bool present = false;
+    const std::string text = switches::SwitchText(dir, L"tutorials.txt", &present);
+    Config config = Parse(text);
+    if (switches::Override(dir, L"tutorials.txt") == runoverride::Say::Off) config.mode = Mode::Off;
+    const bool safe = crash::SafeMode();
+    const char* why = nullptr;
+    if (config.mode == Mode::On) why = "";
+    else if (safe) why = "safe mode";
+    else if (modsave::ActiveWhere() != modsave::Where::Mod) why = "the game's own save folder is in use";
+    const bool gate = !why;
+    const int before = g_mode.exchange(static_cast<int>(config.mode), std::memory_order_relaxed);
+    const bool gateBefore = g_gate.exchange(gate, std::memory_order_relaxed);
+    static bool logged = false;
+    if (!logged || before != static_cast<int>(config.mode) || gateBefore != gate) {
+        logged = true;
+        Log("tutorials: %s (tutorials.txt%s)%s%s%s", ModeName(config.mode),
+            config.mode == Mode::On ? ": the game's own tutorial pop-ups"
+            : config.mode == Mode::Probe ? ": the tutorial pop-ups to skip are logged, not asked"
+                                         : ": the game's tutorial pop-ups (trainers) asked complete "
+                                           "before they show",
+            config.unknown ? "; words not understood in it" : "",
+            why && *why ? "; waiting: " : "", why && *why ? why : "");
+    }
+}
+
+}  // namespace tsv::tutorials

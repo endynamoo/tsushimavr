@@ -117,6 +117,9 @@ inline const std::vector<Default>& All() {
         // time (game/ModSave.h, docs/MOD-SAVE.md; the owner, 2026-12-09). The same with no file;
         // the player's own choice afterwards (the launcher's Home writes it).
         {L"save.txt", "carry\n"},
+        // The game's tutorial pop-ups off (Tutorials.h; the owner, 2026-12-09: "We don't need
+        // them"). The same with no file; `on` brings the game's own back.
+        {L"tutorials.txt", "off\n"},
         // Movement and riding
         {L"room_scale.txt", ""},
         {L"reins.txt", ""},

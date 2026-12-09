@@ -473,6 +473,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // off the game's list if it stands; on with no file: confirm, release, probe, off
         // (PromptStop.h, docs/ITEMS-AND-INVENTORY.md).
         L"prompt_stop.txt",
+        // The game's tutorial pop-ups (its trainers): off with no file, asked complete before
+        // they show; `on` the game's own, `probe` logs (Tutorials.h).
+        L"tutorials.txt",
         L"first_person.txt", L"first_person_cameras.txt", L"focus_game.txt", L"guard_break.txt",
         L"guard_react.txt", L"guard_window_block.txt", L"hand_mount.txt", L"hand_mount_capture.txt",
         L"hit_kind.txt", L"hit_tag.txt", L"horse_call.txt", L"horse_gaze_steer.txt",

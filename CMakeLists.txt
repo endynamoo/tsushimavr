@@ -41,6 +41,7 @@ add_library(tsushimavr SHARED
     src/game/SystemicDumpGame.cpp
     src/game/StoryProbeGame.cpp
     src/game/StoryStampGame.cpp
+    src/game/TutorialsGame.cpp
     src/game/GameFadeGame.cpp
     src/game/PlaceJinGame.cpp
     src/game/BattlefieldDeadGame.cpp
@@ -442,6 +443,18 @@ add_executable(prompt_stop_selftest tests/prompt_stop_selftest.cpp)
 target_include_directories(prompt_stop_selftest PRIVATE src)
 target_compile_options(prompt_stop_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(prompt_stop_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for tutorials.txt: the game's tutorial pop-ups (its trainers) asked complete
+# before they show (src/game/Tutorials.h, header only). Run:
+#   build\bin\tutorials_selftest.exe
+add_executable(tutorials_selftest tests/tutorials_selftest.cpp)
+target_include_directories(tutorials_selftest PRIVATE src)
+target_compile_options(tutorials_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(tutorials_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
