@@ -69,6 +69,7 @@ add_library(tsushimavr SHARED
     src/game/ChiHomuraGame.cpp
     src/game/GrassTouchGame.cpp
     src/game/PsysLookupGame.cpp
+    src/game/PsysIndexGame.cpp
     src/game/LegendsEnemiesGame.cpp
     src/game/SmokeAtPointGame.cpp
     src/game/SyncStereoGame.cpp
@@ -1071,6 +1072,18 @@ add_executable(effect_catalogue_selftest tests/effect_catalogue_selftest.cpp)
 target_include_directories(effect_catalogue_selftest PRIVATE src)
 target_compile_options(effect_catalogue_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(effect_catalogue_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the global particle-system index (header only; docs/CHI-HOMURA.md "The
+# global scan"). Run:
+#   build\bin\psys_index_selftest.exe
+add_executable(psys_index_selftest tests/psys_index_selftest.cpp)
+target_include_directories(psys_index_selftest PRIVATE src)
+target_compile_options(psys_index_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(psys_index_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

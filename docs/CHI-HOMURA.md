@@ -98,6 +98,52 @@ source: `Chi-Homura: effect: blade `fireblade`: psys 1C1967A7C7053839 (fire_blad
 Jin's table (owner ..., table ...; 9 table(s) in the search)`, or `NOT in any of the 9 table(s)
 searched ...`. Grass touch uses the same search (`displacement psys ...: found in ...`).
 
+## The global scan (2026-12-09, bout 243)
+
+Bout 243 lit it (`TEST: BEGINS`) but found nothing: **the 27 tables of the katana, Jin, their
+parents and Jin's things held no particle system at all** (`list: 0`), whatever the name. Grass
+touch's search found none either in every bout (`grass touch: no displacement psys found: nothing
+fed`): the grass parting the owner saw on 2026-12-08 is the game's own, not ours.
+
+Why [static, data]: the 72-row table holding `fire_blade` and `arrow_fire` (and the short name
+`BELL`) sits in core_common among script data: it is a table of a SCRIPT resource, not of a
+prefab near Jin. TRIGGER_PSYS (`+0xCEFC60`) reads the table of the script that runs (`[ctx+0x10]`
+then `[[[x+0x28]+0x30]]`); no exe global points at that script, and the trigger itself
+(`+0x747E30(psys, entity)`, confirmed: `+0x8488A0(psys, [entity+0x30], entity, 0)` instances it,
+`+0x846750` parents it) takes the resource, not a table. So the resource is found directly.
+
+**The scan** (`src/game/PsysIndex.h`, tested in `tests/psys_index_selftest.cpp`;
+`src/game/PsysIndexGame.cpp`): once, on a background thread, 10 s after Jin is first there (or at
+the first psys not found near Jin), every committed private or mapped region of the game's memory
+is read (VirtualQuery; no images, guard, no-cache or write-combined pages; every read guarded;
+bounded at 96 GB and 60 s), two ways in one pass:
+
+- **a table row**: a word equal to a wanted name (every catalogue name, and any name looked up),
+  the next word a holder whose first word is a resource of kind 0x3C8 with a vtable in the exe:
+  what the game's own search reads (`+0x9D4DED`, then `+0x58DA86`);
+- **its own name**: a resource whose kind at +0x10 is 0x3C8, its first word a vtable in the exe,
+  its +0x18 its name hash.
+
+The lookup (`psyslookup::Find`) tries the tables near Jin first, then the live ones, then the scan's
+index (`Source::Global`). The resource is checked again before each use (its vtable, its kind, a
+row's holder still holding it); a stale one asks a rescan (at most 4 scans a session). A burn that
+starts while the scan runs waits for it (`WAITING for the global scan`), then starts the fire.
+
+The log: `psys index: scan 1 started ...`, then `psys index: scan 1: N MB in R region(s), T ms ...;
+P psys by their own name (D distinct), ... table row(s) holding a psys`, the psys vtables seen, each
+wanted row found (`row 1C1967A7C7053839 (fire_blade) at ...: holder ..., resource ..., kind 0x3C8: a
+PSYS (its own name at +0x18 agrees)`, or `kind 0x...: not a psys`), the catalogue's names found
+(`psys index: `fire_blade` (fireblade): psys ... by a table row ...`), and **the owner chase**:
+from the row back to the table's first row, then pointer passes for the table (+0x30 its rows), its
+holder, the prefab data (+0x30) and the object (+0x28), each logged with its vtable
+(`psys index: owner chase 4 (object ...): ... -> <object> (vt exe+0x...)`). Then Chi-Homura:
+`effect: blade `fireblade`: psys 1C1967A7C7053839 (fire_blade) found in the global scan: a table row
+at ...`, and `... STARTED on <katana>`.
+
+If the scan finds `fire_blade`'s row but `not a psys` (another kind), or none of the names: the
+lines say which, and the next step is the owner chase's object (its vtable names the script or
+prefab that owns the fire) and `probe` with Way of the Flame.
+
 ## How it is lit (2026-12-08): the hold, `test`
 
 Bouts 236 and 237: every R3 tap was refused (`the sword is neither sheathed nor in the hand`),
