@@ -14,6 +14,7 @@
 #include "xr/HudLayer.h"
 #include "xr/HudLayout.h"
 #include "xr/RideSteer.h"
+#include "xr/StickChord.h"
 #include "xr/StickShift.h"
 #include "xr/FreezePrompt.h"
 #include "xr/WorldUi.h"
@@ -4286,16 +4287,29 @@ void PollActions(XrTime time) {
     pad.x = BoolState(g_xAction, g_handPaths[0]);
     pad.y = BoolState(g_yAction, g_handPaths[0]);
     pad.start = BoolState(g_menuAction, g_handPaths[0]);
-    pad.leftThumb = BoolState(g_leftStickClickAction, g_handPaths[0]);  // run, gallop
+    // The stick clicks as read, then through the L3 + R3 chord (xr/StickChord.h): both
+    // together show or hide the debug panel and reach nothing else; one alone goes on as before
+    // (held back up to 150 ms while the other may come). Everything below reads the chord's.
+    const bool rawL3 = BoolState(g_leftStickClickAction, g_handPaths[0]);
+    const bool rawR3 = BoolState(g_rightStickClickAction, g_handPaths[1]);
+    static stickchord::Chord stickChord;
+    const stickchord::Output clicks = stickChord.Update(rawL3, rawR3, GetTickCount64());
+    if (clicks.toggle) {
+        debugpanellayer::ToggleShown();
+        PulseHand(0, 0.4f, 40000000, haptics::Category::Menu);
+        PulseHand(1, 0.4f, 40000000, haptics::Category::Menu);
+    }
+    pad.leftThumb = clicks.l3;  // run, gallop
     // The owner's jank mark (2026-12-05): both stick clicks down together, twice within 1.5 s,
-    // writes "JANK MARK n" in the log and buzzes both hands. The clicks still reach the game.
+    // writes "JANK MARK n" in the log and buzzes both hands. It reads the clicks as pressed (the
+    // chord keeps them from the game, and each chord also shows or hides the debug panel).
     {
         static bool wasBoth = false;
         static uint64_t firstAt = 0;
         static int marks = 0;
-        const bool right = BoolState(g_rightStickClickAction, g_handPaths[1]);
+        const bool right = clicks.r3;
         if (right) g_rightClickTick.store(GetTickCount64(), std::memory_order_relaxed);
-        const bool both = pad.leftThumb && right;
+        const bool both = rawL3 && rawR3;
         const uint64_t now = GetTickCount64();
         if (both && !wasBoth) {
             if (firstAt != 0 && now - firstAt <= 1500) {
@@ -4422,7 +4436,7 @@ void PollActions(XrTime time) {
     // stick for the D-pad (see StickShift.h).
     static StickShift stickShift;
     const StickShift::Output shift =
-        stickShift.Update(BoolState(g_rightStickClickAction, g_handPaths[1]), left.x, left.y,
+        stickShift.Update(clicks.r3, left.x, left.y,
                           GetTickCount64());
     pad.rightStickX = right.x;
     pad.rightStickY = right.y;

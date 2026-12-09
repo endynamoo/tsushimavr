@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "debug/DebugPanel.h"
+#include "xr/StickChord.h"
 
 using namespace tsv;
 namespace dp = tsv::debugpanel;
@@ -354,9 +355,101 @@ void Placement() {
     Check("follow: 0 locks it to the head", Near(h.yaw, 1.0f + 35.0f * dp::kDeg) && Near(h.pitch, 0.2f - 20.0f * dp::kDeg));
 }
 
+void Hidden() {
+    dp::Settings s = dp::Parse(true, "on hidden");
+    Check("hidden: on but not shown", s.on && s.hidden && !dp::Shown(s) && s.understood);
+    Check("hidden: an empty file is shown", dp::Shown(dp::Parse(true, "")));
+    Check("hidden: no file is not shown", !dp::Shown(dp::Parse(false, "")));
+    Check("toggle: an empty file hidden", dp::ToggledText("", true) == "on hidden\n");
+    Check("toggle: shown again", dp::ToggledText("on hidden\n", false) == "on\n");
+    Check("toggle: the other words kept",
+          dp::ToggledText("right high\r\nalpha 0.3 Hidden\n", false) == "right high alpha 0.3\n");
+    Check("toggle: hiding keeps them too", dp::ToggledText("left alpha 0.4\n", true) == "left alpha 0.4 hidden\n");
+    Check("toggle: off becomes shown", dp::Shown(dp::Parse(true, dp::ToggledText("off\n", false))));
+    Check("toggle: hidden parses hidden", !dp::Shown(dp::Parse(true, dp::ToggledText("scale 2", true))) &&
+                                              dp::Parse(true, dp::ToggledText("scale 2", true)).scale == 2.0f);
+}
+
+void Chord() {
+    namespace sc = tsv::xr::stickchord;
+    // One poll every 11 ms (90 Hz).
+    {
+        sc::Chord c;
+        int toggles = 0;
+        bool l3Seen = false, r3Seen = false;
+        uint64_t t = 1000;
+        for (int i = 0; i < 100; ++i, t += 11) {  // L3 down, R3 down 100 ms later, held 1 s
+            const sc::Output o = c.Update(true, t >= 1100, t);
+            toggles += o.toggle ? 1 : 0;
+            l3Seen |= o.l3;
+            r3Seen |= o.r3;
+        }
+        Check("chord: within 150 ms toggles", toggles == 1);
+        Check("chord: held, it toggles once", toggles == 1);
+        Check("chord: neither click goes through", !l3Seen && !r3Seen);
+        // Let go of both, then L3 alone: it goes through again.
+        for (int i = 0; i < 5; ++i, t += 11) c.Update(false, false, t);
+        bool through = false;
+        for (int i = 0; i < 30; ++i, t += 11) through |= c.Update(true, false, t).l3;
+        Check("chord: after it, L3 alone goes through", through);
+    }
+    {
+        sc::Chord c;  // both on the same poll
+        Check("chord: both at once toggles", c.Update(true, true, 5000).toggle);
+        Check("chord: and only once", !c.Update(true, true, 5011).toggle);
+    }
+    {
+        sc::Chord c;  // L3 alone, held: held back up to 150 ms, then through while held
+        uint64_t t = 1000;
+        bool early = false, late = false, toggled = false;
+        for (int i = 0; i < 40; ++i, t += 11) {
+            const sc::Output o = c.Update(true, false, t);
+            toggled |= o.toggle;
+            if (t - 1000 < sc::kWindowMs) early |= o.l3;
+            else late |= o.l3;
+        }
+        Check("single: no toggle", !toggled);
+        Check("single: held back inside the window", !early);
+        Check("single: then through", late);
+        Check("single: let go, gone", !c.Update(false, false, t).l3);
+    }
+    {
+        sc::Chord c;  // R3 then L3 200 ms later: not a chord, R3 goes through, L3 too
+        uint64_t t = 1000;
+        bool toggled = false, r3 = false, l3 = false;
+        for (int i = 0; i < 60; ++i, t += 11) {
+            const sc::Output o = c.Update(t >= 1200, true, t);
+            toggled |= o.toggle;
+            r3 |= o.r3;
+            l3 |= o.l3;
+        }
+        Check("late: 200 ms apart is no chord", !toggled && r3 && l3);
+    }
+    {
+        sc::Chord c;  // a quick tap of R3 (50 ms): not lost
+        uint64_t t = 1000;
+        bool r3 = false;
+        for (int i = 0; i < 5; ++i, t += 11) r3 |= c.Update(false, true, t).r3;
+        for (int i = 0; i < 20; ++i, t += 11) r3 |= c.Update(false, false, t).r3;
+        Check("tap: a quick click still goes through", r3);
+        Check("tap: and ends", !c.Update(false, false, t).r3);
+    }
+    {
+        sc::Chord c;  // a second chord after letting go toggles again
+        int toggles = 0;
+        uint64_t t = 1000;
+        for (int i = 0; i < 10; ++i, t += 11) toggles += c.Update(true, true, t).toggle;
+        for (int i = 0; i < 10; ++i, t += 11) toggles += c.Update(false, false, t).toggle;
+        for (int i = 0; i < 10; ++i, t += 11) toggles += c.Update(true, true, t).toggle;
+        Check("chord: twice, two toggles", toggles == 2);
+    }
+}
+
 }  // namespace
 
 int main() {
+    Hidden();
+    Chord();
     Switch();
     Lines();
     FontAndCanvas();

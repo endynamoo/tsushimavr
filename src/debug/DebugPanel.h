@@ -27,7 +27,8 @@ namespace tsv::debugpanel {
 // Words, in any order: `on` (an empty file is on) or `off`; where: `left` or `right`, `low` or
 // `high` (`centre` for either axis's middle); `alpha <0..1>` the background's opacity, `scale
 // <0.5..3>` its size, `distance <0.3..3>` metres, `yaw <deg>` and `pitch <deg>` for exact angles,
-// `follow <s>` how slowly it follows the head (0: locked to it).
+// `follow <s>` how slowly it follows the head (0: locked to it). `hidden`: on, but not shown
+// (both stick clicks together write and take it away: ToggledText).
 
 inline constexpr float kPi = 3.14159265358979f;
 inline constexpr float kDeg = kPi / 180.0f;
@@ -35,6 +36,7 @@ inline constexpr float kDeg = kPi / 180.0f;
 struct Settings {
     bool there = false;   // the file is there
     bool on = false;      // there and not `off`
+    bool hidden = false;  // `hidden`: L3 + R3 put it away
     float yawDeg = 35.0f;     // left of the view's centre (positive: left)
     float pitchDeg = -20.0f;  // below it (negative: down)
     float alpha = 0.55f;      // the background's opacity (text stays solid)
@@ -84,6 +86,7 @@ inline Settings Parse(bool there, const std::string& text) {
     while (next(&word)) {
         if (word == "on") s.on = true;
         else if (word == "off") s.on = false;
+        else if (word == "hidden") s.hidden = true;
         else if (word == "left") s.yawDeg = 35.0f;
         else if (word == "right") s.yawDeg = -35.0f;
         else if (word == "low") s.pitchDeg = -20.0f;
@@ -98,6 +101,32 @@ inline Settings Parse(bool there, const std::string& text) {
         else s.understood = false;
     }
     return s;
+}
+
+// Whether the panel is in the headset.
+inline bool Shown(const Settings& s) { return s.on && !s.hidden; }
+
+// debug_panel.txt's text after L3 + R3: the same words without `off` and `hidden`, and
+// `hidden` at the end when it is put away. Shown again, the file is there and not off: on.
+inline std::string ToggledText(const std::string& text, bool hide) {
+    std::string out, word;
+    const auto flush = [&]() {
+        std::string lower = word;
+        for (char& c : lower) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        if (!word.empty() && lower != "off" && lower != "hidden") {
+            if (!out.empty()) out += ' ';
+            out += word;
+        }
+        word.clear();
+    };
+    for (char c : text) {
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ',') flush();
+        else word += c;
+    }
+    flush();
+    if (out.empty()) out = "on";
+    if (hide) out += " hidden";
+    return out + "\n";
 }
 
 // --- What it shows ----------------------------------------------------------------------------

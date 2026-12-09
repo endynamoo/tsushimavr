@@ -46,6 +46,10 @@ void Update(const Frame& frame);
 bool Layer(XrSpace space, const float head[3], const float headOrientation[4],
            XrCompositionLayerQuad* quad);
 
+// Both stick clicks together (xr/StickChord.h): shows or hides it, kept in debug_panel.txt
+// (`hidden`), so the next run starts as it was left. XR thread.
+void ToggleShown();
+
 void Destroy();
 
 }  // namespace tsv::xr::debugpanellayer

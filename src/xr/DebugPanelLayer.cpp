@@ -101,9 +101,10 @@ void ReadSettings() {
     g_settings = dp::Parse(there, text);
     g_follow = dp::Follow{};
     g_lastTextUs = 0;  // redraw the text at once (the alpha may have changed)
-    Log("debug panel: %s (yaw %.0f deg, pitch %.0f deg, %.2f m, alpha %.2f, scale %.2f, follow "
+    Log("debug panel: %s%s (yaw %.0f deg, pitch %.0f deg, %.2f m, alpha %.2f, scale %.2f, follow "
         "%.2f s)%s",
         g_settings.on ? "ON" : (there ? "off (debug_panel.txt says off)" : "off (no debug_panel.txt)"),
+        g_settings.on && g_settings.hidden ? ", hidden (L3+R3 shows it)" : "",
         g_settings.yawDeg, g_settings.pitchDeg, g_settings.distance, g_settings.alpha,
         g_settings.scale, g_settings.follow,
         g_settings.understood ? ""
@@ -331,7 +332,7 @@ void Update(const Frame& frame) {
     if (frame.rendered) ++g_rates.headsetFrames;
     TickRates(start);
     ReadSettings();
-    if (!g_settings.on) {
+    if (!dp::Shown(g_settings)) {
         if (g_made) {
             Release();
             Log("debug panel: off: its layer let go");
@@ -410,7 +411,7 @@ void Update(const Frame& frame) {
 
 bool Layer(XrSpace space, const float head[3], const float headOrientation[4],
            XrCompositionLayerQuad* quad) {
-    if (!g_settings.on || !g_made || !g_hasImage || !quad) return false;
+    if (!dp::Shown(g_settings) || !g_made || !g_hasImage || !quad) return false;
     const uint64_t now = NowUs();
     const float dt = g_lastLayerUs ? static_cast<float>(now - g_lastLayerUs) * 1.0e-6f : 0.0f;
     g_lastLayerUs = now;
@@ -431,6 +432,30 @@ bool Layer(XrSpace space, const float head[3], const float headOrientation[4],
                               pose.orientation[3]};
     quad->size = {pose.width, pose.height};
     return true;
+}
+
+void ToggleShown() {
+    if (g_dir.empty()) {
+        Log("debug panel: L3+R3 before the headset's first frames: nothing to show yet");
+        return;
+    }
+    ReadSettings();
+    const bool hide = dp::Shown(g_settings);
+    const std::wstring path = g_dir + L"debug_panel.txt";
+    std::string text;
+    {
+        std::ifstream file(path, std::ios::binary);
+        if (file) text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    }
+    const std::string next = dp::ToggledText(text, hide);
+    {
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        file << next;
+    }
+    g_settings = dp::Parse(true, next);
+    g_follow = dp::Follow{};
+    g_lastTextUs = 0;
+    Log("debug panel: %s (L3+R3)", hide ? "hidden" : "shown");
 }
 
 void Destroy() {
