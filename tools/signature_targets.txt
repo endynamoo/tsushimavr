@@ -395,3 +395,9 @@ HitApply              0x85A960  code  src/game/KnockDownGame.cpp Apply(hit): app
 DropRef               0x7E0560  code  src/game/KnockDownGame.cpp drops an object's last reference
 StunKindTable         0x8572C4  data  docs/LIVE-RAGDOLL.md      the damage step's jump table: stun kind -> hit flags
 HitPoolHead           0x34D8208 data  src/game/KnockDownGame.cpp the free hits' head (read through +0x6A37BF)
+# Placing Jin (src/game/PlaceJinGame.cpp, docs/PLACE-JIN.md): the warp's own SetTransforms step
+WarpSetTransforms     0x916BC0  code  docs/PLACE-JIN.md         the warp's SetTransforms state (31): places the hero, horse and camera
+SetWorldMatrix        0x93F2E0  code  src/game/PlaceJinGame.cpp SetWorldMatrix(entity, matrix4x4): local turn/place from a world matrix, then vtable +0x160
+EntityTransformChanged 0x5930B0 code  src/game/PlaceJinGame.cpp the entity vtable +0x160: rebuilds +0x150, the joints, the body and the render proxy
+EntitySetSpin         0x591F80  code  src/game/PlaceJinGame.cpp the entity vtable +0x180: sets the spin (+0x1F0), as the warp zeroes it
+HeroTeleportReset     0x8F05E0  code  src/game/PlaceJinGame.cpp CHero vtable +0x168: resets locomotion after a warp (the warp calls it last)

@@ -71,6 +71,7 @@
 #include "game/OccupationGame.h"
 #include "game/StoryProbeGame.h"
 #include "game/StoryStampGame.h"
+#include "game/PlaceJinGame.h"
 #include "game/SystemicDumpGame.h"
 #include "game/FortressGame.h"
 #include "game/BattlefieldDeadGame.h"
@@ -19549,6 +19550,9 @@ void OnSetPose(SafetyHookContext& ctx) {
     storyprobe::NoteImage();
     // story.txt stamp (docs/STORY-STAMP.md "Built"): a fresh new game stamped to the shore.
     storystamp::NoteImage();
+    // place.txt and the stamp's shore (docs/PLACE-JIN.md): Jin moved as the game's warp places
+    // him, held until the ground there is found, on the game's thread.
+    placejin::NoteImage(kind == CameraKind::Player);
     // The game's own sounds for the focus (GameSound.h), started and ended on the game's thread.
     gamesound::Tick();
     // combat_fx_probe.txt (dev, read only): the picture around a fight's start (CombatFxProbe.h).
@@ -24691,6 +24695,8 @@ void ControlThread() {
         storyprobe::ReadSwitch(g_dir);
         // story.txt stamp: the gate, the save folder's backup, the stamp's log lines
         storystamp::ReadSwitch(g_dir);
+        // place.txt: "x y z [yaw]" moves Jin once each time it changes (dev, docs/PLACE-JIN.md)
+        placejin::ReadSwitch(g_dir);
         // combat_fx_probe.txt: the picture around a fight's start (dev, read only, CombatFxProbe.h)
         combatfxprobe::ReadSwitch(g_dir);
         // cutscene_arms.txt: "<share> [<calm cm/s> <busy cm/s>]", the player's share of Jin's

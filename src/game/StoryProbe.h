@@ -41,6 +41,9 @@ struct Settings {
     bool stamp = false;
     bool gifts = true;
     bool dry = false;
+    // With the stamp: Jin moved to the shore spawn after the read-back (PlaceJinGame.h). On
+    // unless `noshore`.
+    bool shore = true;
 };
 
 namespace detail {
@@ -79,6 +82,8 @@ inline Settings Parse(const std::string& text, bool present, int* bad) {
         else if (w == "gifts") s.gifts = true;
         else if (w == "nogifts") s.gifts = false;
         else if (w == "dry") s.dry = true;
+        else if (w == "shore") s.shore = true;
+        else if (w == "noshore") s.shore = false;
         else if (w == "off") s.probe = s.voices = s.stamp = s.dry = false;
         else ++notUnderstood;
         at = end;

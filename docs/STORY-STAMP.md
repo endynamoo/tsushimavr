@@ -631,6 +631,7 @@ same byte-checked `+0x6C2520` / `+0x6C5B80` as `crunch_occupy`).
 | `stamp` | Turn the stamp on |
 | `dry` | Log the guard and the plan, write nothing (no backup, no request) |
 | `nogifts` / `gifts` | Leave out / keep the give list (on with `stamp`) |
+| `noshore` / `shore` | Leave Jin where he is / move him to the shore spawn after the read-back (on with `stamp`; [PLACE-JIN.md](PLACE-JIN.md)) |
 | `off` | Everything in the file off |
 
 ### The guard (all must hold; each refusal is one log line)
@@ -673,10 +674,11 @@ same byte-checked `+0x6C2520` / `+0x6C5B80` as `crunch_occupy`).
    rows and missions that changed with no request naming them (`unasked: ...`). Many unasked
    changes mean a queued change runs the missions' rules (unknown 1); none means it only sets
    the state, and the rewards would have to be given by the mod.
-6. **Jin's place:** logged with its distance from the shore spawn. **Placing him there is not
-   built:** the mod has no position-set path for Jin yet (only for weapons: `TransformChanged`
-   `+0x5930B0` on a weapon). He stays where the game puts him. The candidates stay those of
-   section 3 ("Spawn").
+6. **Jin's place:** logged with its distance from the shore spawn, then **he is moved there**
+   (`shore`, on with `stamp`; built 2026-12-09 on `feat/place-jin`, [PLACE-JIN.md](PLACE-JIN.md)):
+   the game's own placing calls from its warp's `SetTransforms` step (`SetWorldMatrix`
+   `+0x93F2E0`, no velocity, `CHero`'s reset after a warp), once he is in play, held there until
+   the game's ground ray finds the ground. He keeps the way he faces.
 
 ### Test it in one run (VR, a fresh save, the original saves untouched)
 
@@ -687,8 +689,9 @@ same byte-checked `+0x6C2520` / `+0x6C5B80` as `crunch_occupy`).
 3. Start from TsushimaVR.exe, **New Game**. Within ~5 s of the beach's first frame
    `tsushimavr.log` shows `story stamp: the graph: a new game, just started`, the backup path,
    `the plan: ...`, 11 queue runs, and the cutscene fast-forwarding.
-4. ~6 s later: `read back: ...`, the misses, the rules line and Jin's place. Note where Jin
-   stands and what plays.
+4. ~6 s later: `read back: ...`, the misses, the rules line and Jin's place. Then, once the
+   gameplay camera is up, the `place jin:` lines: moved, held, the ground found, `done`. Note
+   where Jin stands and what plays.
 5. Open the menu: the map, the gear (katana, tanto, armour), the techniques. Save, quit, load the
    save, and check the probe's new `story_tasks_N.csv` keeps the prologue Complete.
 6. Send `tsushimavr.log`, `story_probe_*.log`, `story_tasks_*.csv`.
@@ -699,7 +702,8 @@ same byte-checked `+0x6C2520` / `+0x6C5B80` as `crunch_occupy`).
   horse, no map, and pushed locks stay. The read-back shows it.
 - **The running intro** is under a mission that becomes Complete: what the game does with its
   script and its cutscene is unknown. The fast-forward hides it; the probe log shows the tasks.
-- **Jin stays on the beach** (no position-set yet).
+- **The move to the shore is not run yet** (PLACE-JIN.md "Risks": outside a warp, no black
+  screen, the world streams in around him).
 - **A partial stamp leaves the new game half-stamped.** If the beach mission took, the guard
   fails on later loads (nothing is asked twice); if nothing took, the next load of it from the
   title is stamped again (with a new backup). Either way, roll back from the backup to start
@@ -714,8 +718,8 @@ same byte-checked `+0x6C2520` / `+0x6C5B80` as `crunch_occupy`).
 3. ~~Which task gives the katana and the first armour~~: **answered**, `t_inside_armory_collect_katana`
    and `t_fade_out_and_equip_armor`. Which game call moves the items is still unread.
 4. Whether Jin with no katana has the weapon object the punch's damage uses.
-8. How to place Jin (a position-set path for the hero): not built; the stamp logs his distance
-   from the shore spawn instead.
+8. ~~How to place Jin~~: **built, not run**, the warp's own `SetTransforms` calls
+   ([PLACE-JIN.md](PLACE-JIN.md), `place.txt` to test anywhere).
 5. Whether a camp's garrison returns when its task goes back to available.
 6. Whether hub shops' people are rosters a mission counts on.
 7. Missions' `PREV_TASKS` links (not in the dump; the order above is from the data's word order

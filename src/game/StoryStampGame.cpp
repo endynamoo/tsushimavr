@@ -18,6 +18,7 @@
 #include "game/ModSaveGame.h"
 #include "game/Occupation.h"
 #include "game/OccupationGame.h"
+#include "game/PlaceJinGame.h"
 #include "game/StoryProbe.h"
 #include "game/StoryProbeGame.h"
 #include "game/StoryStamp.h"
@@ -40,6 +41,7 @@ constexpr size_t kMostUnaskedLines = 80;
 std::atomic<bool> g_on{false};     // story.txt `stamp`
 std::atomic<bool> g_gifts{true};
 std::atomic<bool> g_dry{false};
+std::atomic<bool> g_shore{true};   // story.txt `shore` (on unless `noshore`)
 std::atomic<bool> g_gate{false};   // the save, the folder, safe mode: all as needed
 std::atomic<bool> g_backupAsked{false};
 std::atomic<int> g_backupResult{0};  // 0 waiting, 1 done, -1 failed
@@ -188,13 +190,18 @@ void Finish(uint64_t now) {
              systemicdump::TaskStateName(m.before), systemicdump::TaskStateName(m.after));
     }
     float jin[3] = {};
+    const bool shore = g_shore.load(std::memory_order_relaxed);
     if (storyprobe::JinPlace(jin)) {
-        Sayf("%s: Jin at (%.0f, %.0f, %.0f), %.0f m from the shore spawn (%.0f, %.0f, %.0f). Placing "
-             "him there is not built (no position-set path yet; docs/STORY-STAMP.md \"Built\")",
-             kTag, jin[0], jin[1], jin[2], ShoreDistance(jin) / 100.0f, kShore[0], kShore[1], kShore[2]);
+        Sayf("%s: Jin at (%.0f, %.0f, %.0f), %.0f m from the shore spawn (%.0f, %.0f, %.0f)%s", kTag,
+             jin[0], jin[1], jin[2], ShoreDistance(jin) / 100.0f, kShore[0], kShore[1], kShore[2],
+             shore ? ": moving him there (docs/PLACE-JIN.md)" : "; noshore: he stays");
     } else {
-        Sayf("%s: Jin's place did not read", kTag);
+        Sayf("%s: Jin's place did not read%s", kTag, shore ? "; moving him to the shore spawn" : "");
     }
+    // The shore after the bridge (docs/PLACE-JIN.md): the game's own placing calls, once he is in
+    // play, held until the ground there is found. He keeps the way he faces (the facing is still
+    // unread: docs/STORY-STAMP.md unknown 2).
+    if (shore) placejin::Request(kShore[0], kShore[1], kShore[2], 0.0f, false, "the story stamp");
     g_phase = Phase::Done;
     g_skipUntil = now + kSkipAfterMs;
 }
@@ -348,23 +355,28 @@ void ReadSwitch(const std::wstring& dir) {
     const storyprobe::Settings s = storyprobe::Parse(text, present, &bad);
     const bool safe = crash::SafeMode();
     const bool on = s.stamp && !safe;
-    static int lastOn = -1, lastGifts = -1, lastDry = -1;
-    if (on != (lastOn == 1) || s.gifts != (lastGifts == 1) || s.dry != (lastDry == 1)) {
+    static int lastOn = -1, lastGifts = -1, lastDry = -1, lastShore = -1;
+    if (on != (lastOn == 1) || s.gifts != (lastGifts == 1) || s.dry != (lastDry == 1) ||
+        s.shore != (lastShore == 1)) {
         if (lastOn >= 0 || on) {
-            Log("%s: story.txt stamp %s%s", kTag,
+            Log("%s: story.txt stamp %s%s%s", kTag,
                 on ? (s.dry ? "DRY (the plan is logged, nothing is written)"
                             : "ON: a new game just started in the fresh mod save is stamped to "
                               "the shore after the bridge")
                    : "off",
                 on ? (s.gifts ? ", with the gifts" : ", no gifts (nogifts)")
-                   : (s.stamp && safe ? " (safe mode)" : ""));
+                   : (s.stamp && safe ? " (safe mode)" : ""),
+                on ? (s.shore ? ", then Jin moved to the shore spawn" : ", Jin left where he is (noshore)")
+                   : "");
         }
         lastOn = on ? 1 : 0;
+        lastShore = s.shore ? 1 : 0;
         lastGifts = s.gifts ? 1 : 0;
         lastDry = s.dry ? 1 : 0;
     }
     g_gifts.store(s.gifts, std::memory_order_relaxed);
     g_dry.store(s.dry, std::memory_order_relaxed);
+    g_shore.store(s.shore, std::memory_order_relaxed);
     g_on.store(on, std::memory_order_relaxed);
 
     // The gate: the mod's folder in use, save.txt `fresh` at this launch, the player's folder
