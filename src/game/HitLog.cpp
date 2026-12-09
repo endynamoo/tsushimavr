@@ -15,6 +15,7 @@
 #include "game/BlockHit.h"
 #include "game/ChiHomuraGame.h"
 #include "game/HitsToKillGame.h"
+#include "game/KnockDownGame.h"
 #include "game/Broken.h"
 #include "game/LegendsEnemiesGame.h"
 #include "game/MoreEnemies.h"
@@ -249,6 +250,8 @@ void OnDamage(safetyhook::Context& ctx) {
     // chi_homura.txt: while Chi-Homura burns, a hit Jin lands gives him back a share of the
     // health it takes (ChiHomuraGame.h). Before the damage: the amount and his health now.
     chihomura::OnDamage(target, hit);
+    // The stun the game gave a person (KnockDownGame.h): `stun:` lines, read only.
+    knockdown::OnDamage(target, hit);
     {
         // Every enemy Jin fights, for the aim of his VR swings (realhit::NoteFoe).
         uintptr_t by = 0;

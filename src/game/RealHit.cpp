@@ -47,6 +47,8 @@
 #include "game/IaiGame.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
+#include "game/KnockDown.h"
+#include "game/KnockDownGame.h"
 #include "game/HitRefusals.h"
 #include "game/HitsToKillGame.h"
 #include "game/LegendsEnemies.h"
@@ -6268,9 +6270,10 @@ void ChargeClass(uintptr_t target, int32_t* archetype, uint32_t* flags, float* m
     }
 }
 
-// The head punch (HeadKnock.h, hand_to_hand.txt head_ragdoll): a landed punch to his head with
-// a katana heavy attack's force knocks him down, the parry kick's way (his own Stun or guard
-// break, and a knock-back); a boss takes a heavy stagger. Every head punch is logged. True if it
+// The head punch (HeadKnock.h, hand_to_hand.txt head_ragdoll): a landed punch to his head at
+// head_speed knocks him down, the game's own way (head_knock down: a Throw, an elite a
+// Stumble; KnockDownGame.cpp) or, refused or with head_knock stun, the parry kick's way (his
+// own Stun or guard break, and a knock-back); a boss takes a heavy stagger. Every head punch is logged. True if it
 // gave him his reaction (`reaction` says which); false leaves the punch's own stagger.
 bool HeadPunch(uintptr_t jin, uintptr_t target, const Hit& hit, float height, float speed,
                const float velocity[3], bool beast, bool killed, int side,
@@ -6288,20 +6291,63 @@ bool HeadPunch(uintptr_t jin, uintptr_t target, const Hit& hit, float height, fl
     const char* live = nullptr;  // ragdoll.txt `live` (LiveRagdoll.h)
     bool took = false;
     if (r == headknock::Result::Knock) {
-        const int code = parrykick::EffectFor(rank).reaction;
-        const bool reacted = code != parrykick::kReactionNone && enemyreaction::OnKicked(target, jin, code);
-        bool launched = false;
-        const float distance = headknock::KnockDistance(config.head, rank);
-        if (distance > 0.0f) {
-            const float way[2] = {velocity[0], velocity[1]};
-            launched = roommove::Launch(target, jin, way, distance, headknock::kKnockSeconds,
-                                        "a head punch", false);
+        // head_knock down: the game's own knock-down (a Throw along the punch: the fall and
+        // its get-up) or, for an elite, its Stumble (KnockDown.h, KnockDownGame.cpp).
+        const headknock::Ask ask = headknock::AskFor(config.head, rank);
+        const char* refused = nullptr;
+        static char asked[160];
+        if (ask != headknock::Ask::Fallback) {
+            float feet[3] = {}, mine[3] = {};
+            float fromJin[2] = {0.0f, 0.0f};
+            if (ReadValue(target + 0x180, &feet) && ReadValue(jin + 0x180, &mine)) {
+                fromJin[0] = feet[0] - mine[0];
+                fromJin[1] = feet[1] - mine[1];
+            }
+            float way[2] = {};
+            if (!knockdown::WayOf(velocity, fromJin, way)) {
+                refused = "no way to throw him";
+            } else if (ask == headknock::Ask::Throw) {
+                float v[4];
+                knockdown::ThrowVelocity(way, knockdown::ThrowSpeed(speed, config.head.speed), v);
+                refused = knockdown::RequestThrow(target, v);
+                std::snprintf(asked, sizeof(asked), "the game's knock-down asked, %.0f cm/s along (%.2f %.2f)",
+                              std::sqrt(v[0] * v[0] + v[1] * v[1]), way[0], way[1]);
+            } else {
+                float w[4];
+                knockdown::StumbleWay(way, w);
+                refused = knockdown::RequestStumble(target, w);
+                std::snprintf(asked, sizeof(asked), "the game's stumble asked along (%.2f %.2f)", way[0], way[1]);
+            }
         }
-        did = reacted ? (launched ? "his reaction played, knocked back" : "his reaction played")
-                      : launched ? "his reaction did NOT start; knocked back"
-                                 : "his reaction did NOT start, no knock-back";
-        took = reacted || launched;
-        *reaction = took ? "KNOCKED DOWN (a head punch)" : "the head knock-down FAILED";
+        if (ask != headknock::Ask::Fallback && !refused) {
+            did = asked;
+            took = true;
+            *reaction = ask == headknock::Ask::Throw ? "KNOCKED DOWN (a head punch, the game's own fall)"
+                                                     : "a STUMBLE (a head punch on an elite)";
+        } else {
+            const int code = parrykick::EffectFor(rank).reaction;
+            const bool reacted =
+                code != parrykick::kReactionNone && enemyreaction::OnKicked(target, jin, code);
+            bool launched = false;
+            const float distance = headknock::KnockDistance(config.head, rank);
+            if (distance > 0.0f) {
+                const float way[2] = {velocity[0], velocity[1]};
+                launched = roommove::Launch(target, jin, way, distance, headknock::kKnockSeconds,
+                                            "a head punch", false);
+            }
+            const char* fell = reacted ? (launched ? "his reaction played, knocked back" : "his reaction played")
+                               : launched ? "his reaction did NOT start; knocked back"
+                                          : "his reaction did NOT start, no knock-back";
+            if (refused) {
+                std::snprintf(asked, sizeof(asked), "%s refused (%s), so %s", headknock::AskName(ask),
+                              refused, fell);
+                did = asked;
+            } else {
+                did = fell;
+            }
+            took = reacted || launched;
+            *reaction = took ? "KNOCKED DOWN (a head punch)" : "the head knock-down FAILED";
+        }
         // ragdoll.txt `live`: a moment of the mod's ragdoll over that reaction (LiveRagdoll.h,
         // docs/LIVE-RAGDOLL.md). The reaction above stays: it is the fallback and the get-up.
         const ragdoll::Switch rs = ragdoll::Current();

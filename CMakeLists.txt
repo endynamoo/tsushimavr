@@ -53,6 +53,7 @@ add_library(tsushimavr SHARED
     src/game/EnemyDodge.cpp
     src/game/EnemyDefend.cpp
     src/game/EnemyReactionGame.cpp
+    src/game/KnockDownGame.cpp
     src/game/FakeAttack.cpp
     src/game/StandoffProbe.cpp
     src/game/Mushin.cpp
@@ -2711,6 +2712,18 @@ add_executable(fist_gate_selftest tests/fist_gate_selftest.cpp)
 target_include_directories(fist_gate_selftest PRIVATE src)
 target_compile_options(fist_gate_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(fist_gate_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# The game's own knock-down for the head punch (KnockDown.h, HeadKnock.h AskFor): the stun
+# kinds from a hit's flags, the throw's speed and way, and what each rank is asked for. Run:
+#   build/bin/knockdown_selftest.exe
+add_executable(knockdown_selftest tests/knockdown_selftest.cpp)
+target_include_directories(knockdown_selftest PRIVATE src)
+target_compile_options(knockdown_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(knockdown_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

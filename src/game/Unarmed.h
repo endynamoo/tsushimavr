@@ -83,7 +83,10 @@ inline const char* HandName(int side) { return side == 0 ? "left" : "right"; }
 //   head_ragdoll on|off  a punch to the head at head_speed or faster knocks him down
 //                        (a boss: a heavy stagger) (on)
 //   head_speed <cm/s>    the slowest fist that does it (10 to 2000; 35)
-//   head_knock <m>       how far it knocks a normal enemy back (0 to 10; 1.5; an elite half)
+//   head_knock down|stun down: the game's own knock-down (a normal enemy falls and gets up,
+//                        an elite stumbles); stun: his Stun and a knock-back only (down)
+//   head_knock <m>       how far the Stun knocks a normal enemy back (0 to 10; 1.5; an elite
+//                        half), when the game's knock-down cannot be asked
 // 0.5 since bout 229 (was 0.15, the scabbard's: 2.5 to 7 of a bandit's 120 read as nothing).
 // With the katana's plain 25: a firm punch to the body 12.5, so about 10 solid punches fell a
 // 120-health enemy (the owner: 8 to 12), a light one 7.5, a hard one 18.75.
@@ -194,7 +197,12 @@ inline Config Parse(bool exists, const std::string& text) {
         } else if (w == "head_speed") {
             number(i + 1, 10.0f, 2000.0f, &c.head.speed);
         } else if (w == "head_knock") {
-            number(i + 1, 0.0f, 10.0f, &c.head.knock);
+            if (i + 1 < count && (words[i + 1] == "down" || words[i + 1] == "stun")) {
+                c.head.mode = words[i + 1] == "down" ? headknock::Mode::Down : headknock::Mode::Stun;
+                ++i;
+            } else {
+                number(i + 1, 0.0f, 10.0f, &c.head.knock);
+            }
         } else if (w == "fist_gate" || w == "fist_form" || w == "head_ragdoll") {
             bool* flag = w == "fist_gate" ? &c.gate.on : w == "fist_form" ? &c.gate.form : &c.head.on;
             if (i + 1 < count && (words[i + 1] == "on" || words[i + 1] == "off")) {
