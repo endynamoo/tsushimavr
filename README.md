@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.440** · Total working hours: **112** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.441** · Total working hours: **112** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -326,6 +326,10 @@ gadgets, and in menus.
 ## Clips
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
+
+![Under a stormy sky with lightning flashing, time slows and Jin dashes from one Mongol to the next, cutting down five of them in a row](assets/mushin-chain-5.gif)
+
+*Mushin, five in a row. Time slows, and every draw-cut dashes Jin to the next Mongol and cuts him down: five kills in under ten seconds, every cut the player's own swing (2026-12-08, bout 240).*
 
 ![In a grassy field, the tanto meets a spearman's attack in a burst of sparks; he comes in again with the spear raised, and Jin parries and drives the tanto into him](assets/tanto-parry-impale.gif)
 
