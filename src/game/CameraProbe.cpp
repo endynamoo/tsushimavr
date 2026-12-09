@@ -3486,7 +3486,9 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             challenge::NoteDraw(challenge::Source::Katana, f.side);
         }
         iai::Drive(g_mainImageBase, f);
-        challenge::Drive(g_mainImageBase);
+        // The chain-slash's slash (Challenge.h SlashWatch): the right wrist against Jin's body (his
+        // run and the dash's pull are no slash), any blade in a hand.
+        challenge::Drive(g_mainImageBase, mh.bodySpeed, mh.held || mh.bladeInHand);
         // Chi-Homura (ChiHomuraGame.h): the left grip on or near the scabbard, the right on or
         // near the hilt, then a right stick click: the blade's life-stealing fire. This sword
         // is the katana (the katana class); a floating scabbard is measured where it is.

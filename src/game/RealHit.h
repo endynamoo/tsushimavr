@@ -129,6 +129,9 @@ void CastGhostHost();
 // `spend`: `resolve` Resolve is taken when it begins (nothing, and the cooldown refunded, if no
 // enemy is in reach or Jin is busy).
 void CastHachiman(bool spend, float resolve);
+// The challenge's chain-slash (ChallengeGame.cpp), any thread: a link on `target`: the camera
+// update runs Mushin's own dash and hit on him (`sure`: a kill) and answers by challenge::CutOver.
+void AskChainDash(uintptr_t target, bool sure);
 void NoteJinStruck(float amount);
 // The game's thread (HitLog.cpp, SetMoveState state 0): Jin starts a move, key `key`, at
 // `target` (0: none): the dive's ask started it.

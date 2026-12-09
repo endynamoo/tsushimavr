@@ -31,8 +31,10 @@ bool ThumbRest(bool scabbard, bool stored, bool click);
 void NoteDraw(Source source, int side);
 
 // The pose job, each image (after the draw by hand): the challenge's life (Challenge.h Run), the
-// flash's strike, the slow beat (the focus slot, clockslot::WantStandoff) and the log.
-void Drive(uintptr_t base);
+// flash's strike, the chain-slash's links (realhit::AskChainDash), the slow beat if any (the
+// focus slot, clockslot::WantStandoff) and the log. `slashSpeed`: the right wrist against Jin's
+// body, cm/s (1e9: not tracked); `blade`: a blade is in a hand (the chain-slash's slash).
+void Drive(uintptr_t base, float slashSpeed, bool blade);
 
 // Any thread: a challenge runs.
 bool Active();
