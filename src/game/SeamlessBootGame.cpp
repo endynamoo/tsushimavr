@@ -158,14 +158,14 @@ bool MenuStartFresh(std::string* message) {
     // `fresh` only empties a folder with no saves yet (modsave::Decide): say so when it has some.
     const std::wstring player = modsave::PlayerFolder();
     if (!player.empty() && modsave::HasGameSaves(modsave::FilesIn(player))) {
-        *message = "Start fresh is set, but TsushimaVR Save already has saves: the next start opens them. "
-                   "Move them out of the folder for an empty save.";
+        *message = "Start fresh applies at the next start, not now. TsushimaVR Save already has saves, so "
+                   "the next start opens them: move them out of the folder for an empty save.";
         Log("vr main menu: Start fresh: save.txt set to fresh for the next start, but %ls already has saves "
             "(they are kept and load next start)",
             player.c_str());
         return true;
     }
-    *message = "Start fresh: the next start opens an empty save; restart now?";
+    *message = "Start fresh applies at the next start, not now: an empty save then. Quit and restart for it.";
     Log("vr main menu: Start fresh: save.txt set to fresh: the next start opens an empty save (Quit to restart)");
     return true;
 }
@@ -422,6 +422,12 @@ Frame XrTick(bool projection, bool bDown, bool canFade) {
         }
         Log("seamless: stage %s at %llu ms (%s)", StageName(step.stage), SinceLaunchMs(),
             step.stage == Stage::FadeIn || step.stage == Stage::Done ? g_machine.outcome() : step.why);
+        if (g_machine.menuLoad() && (step.stage == Stage::FadeIn || step.stage == Stage::Done) &&
+            was != Stage::FadeIn) {
+            Log("vr main menu: the realm hands the view to the game at %llu ms, %.1f s after the pick's load "
+                "(%s)",
+                SinceLaunchMs(), Seconds(g_machine.queuedAt(), now), g_machine.outcome());
+        }
         if (step.stage == Stage::Done) {
             Log("seamless: faded in at %llu ms since the launch: %s (black for %.1f s%s; the fade began %.2f s "
                 "after the first player image)",
@@ -472,7 +478,7 @@ void MenuLoad(const char* how) {
     const uint64_t now = GetTickCount64();
     std::lock_guard lock(g_mutex);
     g_machine.NoteMenuLoad(now);
-    Log("seamless: the VR main menu's pick queued the game's load at %llu ms (%s): the realm holds until Jin",
+    Log("seamless: the VR main menu's pick queued the game's load at %llu ms (%s): the realm holds through the load, until Jin, the game's own camera after it, or 60 s",
         SinceLaunchMs(), how);
 }
 

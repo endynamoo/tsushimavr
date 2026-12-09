@@ -478,7 +478,7 @@ void GameTick() {
     const bool ok = p.action == Action::NewGame ? mainmenu::MenuQueueNewGame(&how, &lasting)
                                                 : mainmenu::MenuQueueLoad(p.slot, &how, &lasting);
     if (ok) {
-        Log("vr main menu: %s: queued: %s; the realm holds until Jin", ActionName(p.action), how.c_str());
+        Log("vr main menu: %s: queued: %s; the realm holds through the load, until Jin, the game's own camera after it, or 60 s", ActionName(p.action), how.c_str());
         if (yard) practiceyard::Arm();
         CloseMenu("the game's load is queued");
         seamless::MenuLoad(how.c_str());
