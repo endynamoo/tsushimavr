@@ -11,6 +11,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/ArmSprint.h"
 #include "game/CombatPace.h"
 #include "game/GhostHost.h"
 #include "game/Launch.h"
@@ -191,6 +192,72 @@ void MushinSpeedStep(float step[2], float dt, bool walkGround, bool pair, bool d
     }
     was = on;
 }
+// The arm-swing sprint (ArmSprint.h Stretch): the arms' stretch from the pad's thread, and its
+// step past the game's sprint here. Logs once a second while asked, and once as it ends.
+std::atomic<float> g_armStretch{1.0f};
+std::atomic<ULONGLONG> g_armTick{0};
+constexpr ULONGLONG kArmFreshMs = 150;
+armsprint::Stretch g_armSpeed;  // under g_lock
+
+void ArmSprintStep(float step[2], float dt, bool walkGround, bool pair, bool dash,
+                   ULONGLONG tick) {
+    static ULONGLONG lastLog = 0;
+    static uint32_t gates[armsprint::kStepGateCount] = {};
+    static float most = 1.0f, before = 0.0f, after = 0.0f, time = 0.0f;
+    static bool was = false;
+    armsprint::StepIn in;
+    const ULONGLONG at = g_armTick.load(std::memory_order_relaxed);
+    in.want = at != 0 && tick - at <= kArmFreshMs ? g_armStretch.load(std::memory_order_relaxed)
+                                                  : 1.0f;
+    in.onFoot = g_onFoot.load(std::memory_order_relaxed);
+    in.pair = pair;
+    in.dash = dash;
+    in.mushin = mushin::Active();
+    in.walkGround = walkGround;
+    float run = 0.0f;
+    mushinloco::GaitSpeeds(&run, &in.sprint);
+    in.dt = dt;
+    const float length = std::sqrt(step[0] * step[0] + step[1] * step[1]);
+    const float scale = g_armSpeed.Update(step, in);
+    const bool on = in.want > 1.0f;
+    if (on) {
+        ++gates[static_cast<int>(g_armSpeed.gate())];
+        most = std::fmax(most, scale);
+        if (dt > 0.0f && dt <= 0.25f && std::isfinite(length)) {
+            before += length;
+            after += length * scale;
+            time += dt;
+        }
+        if (!was) lastLog = tick;
+    }
+    const auto log = [&](const char* when) {
+        Log("armsprint: step x%.2f asked%s: %u updates scaled (up to x%.2f), left as the game's: "
+            "%u not sprinting yet, %u not his walk/run (jump, fall, dodge, roll, ...), %u a game "
+            "move's step, %u a pair, %u the dash, %u Mushin, %u not on foot, %u no gait speeds; "
+            "%.0f -> %.0f cm/s (sprint %.0f cm/s)",
+            in.want, when, gates[static_cast<int>(armsprint::StepGate::Scaled)], most,
+            gates[static_cast<int>(armsprint::StepGate::NotSprint)],
+            gates[static_cast<int>(armsprint::StepGate::NotWalk)],
+            gates[static_cast<int>(armsprint::StepGate::GameMove)],
+            gates[static_cast<int>(armsprint::StepGate::Pair)],
+            gates[static_cast<int>(armsprint::StepGate::Dash)],
+            gates[static_cast<int>(armsprint::StepGate::Mushin)],
+            gates[static_cast<int>(armsprint::StepGate::NotFoot)],
+            gates[static_cast<int>(armsprint::StepGate::NoGait)],
+            time > 0.0f ? before / time : 0.0f, time > 0.0f ? after / time : 0.0f, in.sprint);
+        for (uint32_t& g : gates) g = 0;
+        most = 1.0f;
+        before = after = time = 0.0f;
+        lastLog = tick;
+    };
+    if (on && tick - lastLog >= 1000) {
+        log("");
+    } else if (!on && was) {
+        log(": the arms stopped, his steps are the game's again");
+    }
+    was = on;
+}
+
 constexpr uintptr_t kStepRate = 0x240;  // the step over the game's dt (+0x93DA40, +0x93DAA0)
 
 // The strike dash's clearance (MushinLayers.h DashZ): the ground the camera update's ray found
@@ -697,6 +764,8 @@ void OnCopy(SafetyHookContext& ctx) {
                         g_blend.factor(), budgetHeld);
     // Mushin's speed (MushinSpeed.h): after the momentum judged his travel, so it never feeds it.
     MushinSpeedStep(step, dt, walkGround, gameMoves || foe != 0, dash != 0, tick);
+    // The arm-swing sprint (ArmSprint.h): past the game's sprint, after Mushin's (never both).
+    ArmSprintStep(step, dt, walkGround, gameMoves || foe != 0, dash != 0, tick);
     add[0] += step[0] - game[0];
     add[1] += step[1] - game[1];
     // In a finisher: toward the enemy, and he toward Jin (CombatPace.h).
@@ -750,6 +819,11 @@ void Remove() {
 }
 
 bool Ready() { return g_ready.load(std::memory_order_relaxed); }
+
+void SetArmSprint(float stretch) {
+    g_armStretch.store(std::isfinite(stretch) ? stretch : 1.0f, std::memory_order_relaxed);
+    g_armTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
 
 float JinSpeed() {
     const ULONGLONG at = g_speedTick.load(std::memory_order_relaxed);

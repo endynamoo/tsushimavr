@@ -158,6 +158,18 @@ inline const std::vector<Choice>& AutoMountChoices() {
     return all;
 }
 
+// arm_sprint.txt (game/ArmSprint.h, docs/ARM-SWING-SPRINT.md): running arms move Jin, up to
+// 1.25x the game's sprint. On by default (the owner's rule); not headset-tested yet.
+inline const std::vector<Choice>& ArmSprintChoices() {
+    static const std::vector<Choice> all = {
+        {L"On: swing your arms to run, harder to sprint (the stick's way if pushed, else ahead)", nullptr},
+        {L"Only with the stick pushed (the arms add speed)", "direction stick\n"},
+        {L"Probe (logs only)", "probe\n"},
+        {L"Off", "off\n"},
+    };
+    return all;
+}
+
 inline const std::vector<Choice>& HapticsChoices() {
     static const std::vector<Choice> all = {
         {L"On", nullptr},
@@ -574,6 +586,9 @@ inline const std::vector<Setting>& Settings() {
         // The owner (2026-12-08): in range of his horse he just gets on, by walking or jumping
         // to it; hard right after getting off. On by default; not headset-tested yet.
         {Tab::Movement, L"auto_mount.txt", Kind::Choice, L"Get on the horse by walking or jumping to it (right after getting off it takes a few seconds)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &AutoMountChoices()},
+        // The owner (2026-12-09): run by swinging the arms, faster than the sprint at full
+        // effort. On by default; not headset-tested yet (docs/ARM-SWING-SPRINT.md).
+        {Tab::Movement, L"arm_sprint.txt", Kind::Choice, L"Arm-swing sprint: swing both arms like running to move Jin; the harder you swing, the faster (up to 1.25x his sprint)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ArmSprintChoices()},
         {Tab::Movement, L"horse_sword.txt", Kind::On, L"Draw the katana by hand in the saddle", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"dismount_draw.txt", Kind::On, L"Draw the katana by hand in the air (jumping off the horse)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"no_climb_release.txt", Kind::Off, L"The game has his arms while climbing", 0, {}, {}, {}, Rule::None, false, false},

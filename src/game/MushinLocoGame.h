@@ -24,8 +24,12 @@ void Frame(bool focus, float real);
 // Any thread: native is on now (in Mushin's focus, asked, its hooks in, no fault).
 bool Native();
 
+// Any thread: the speeds below are read outside Mushin's focus too (the arm-swing sprint,
+// ArmSprint.h, wants the sprint's speed).
+void WantGait(bool want);
+
 // Any thread: his walk/run skill's run and sprint speeds (cm/s, MushinLoco.h Snapshot +0x8C and
-// +0x94), read twice a second in Mushin's focus; false (and 0) when not read.
+// +0x94), read twice a second in Mushin's focus (or while WantGait); false (and 0) when not read.
 bool GaitSpeeds(float* run, float* sprint);
 
 // Any thread: the calling thread is inside Jin's own skill manager (its think or move walk) while

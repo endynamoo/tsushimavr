@@ -872,6 +872,18 @@ set_target_properties(mushin_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the arm-swing sprint (ArmSprint.h, header only): the detector on made-up
+# arms, the speed mapping, the stick merge, the L3 clicker and the step past the sprint. Run:
+#   build\bin\arm_sprint_selftest.exe
+add_executable(arm_sprint_selftest tests/arm_sprint_selftest.cpp)
+target_include_directories(arm_sprint_selftest PRIVATE src)
+target_compile_options(arm_sprint_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(arm_sprint_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Mushin's Resolve drain and its speed (header only). Run:
 #   build\bin\mushin_drain_selftest.exe
 add_executable(mushin_drain_selftest tests/mushin_drain_selftest.cpp)
