@@ -193,13 +193,28 @@ void OnFov(SafetyHookContext& ctx) {
 // its swapchain.
 SafetyHookMid g_resolutionHook;
 
+// rbx is the renderer: +0x2B65AC/+0x2B65B0 the display's output size, copied just before
+// (+0x4DB3D6, GhostOfTsushima.exe v1053.9.1110): the picture the game draws into the swapchain,
+// from its top left (the safety net, headsetres::DrawnIn). Checked byte for byte at install.
+bool g_outputReadable = false;
+
 void OnResolution(SafetyHookContext& ctx) {
     const uint32_t width = static_cast<uint32_t>(ctx.rdi);
     const uint32_t height = static_cast<uint32_t>(ctx.r9);
-    if (width >= 64 && height >= 64 && width <= 16384 && height <= 16384) {
-        headsetres::GameResolution(width, height);
+    if (width < 64 || height < 64 || width > 16384 || height > 16384) return;
+    uint32_t outputW = 0, outputH = 0;
+    if (g_outputReadable && ctx.rbx) {
+        std::memcpy(&outputW, reinterpret_cast<const void*>(ctx.rbx + 0x2B65AC), 4);
+        std::memcpy(&outputH, reinterpret_cast<const void*>(ctx.rbx + 0x2B65B0), 4);
+        if (outputW < 64 || outputH < 64 || outputW > 16384 || outputH > 16384) outputW = outputH = 0;
     }
+    headsetres::GameResolution(width, height, outputW, outputH);
 }
+
+// The renderer's copy of the output's size, a little before the `resolution` place.
+constexpr uint8_t kOutputCopy[] = {0x8B, 0x50, 0x0C, 0x8B, 0x40, 0x08, 0x89, 0x83, 0xAC,
+                                   0x65, 0x2B, 0x00, 0x89, 0x93, 0xB0, 0x65, 0x2B, 0x00};
+constexpr ptrdiff_t kOutputCopyBack = 0xAF;  // +0x4DB3D0 from +0x4DB47F
 
 // The movie player: only notes when it runs (POV cutscenes, docs/CUTSCENE-POV.md). GoTFix
 // hooks the same place to crop movies; nothing here changes a register.
@@ -252,6 +267,14 @@ void ScanAndHook() {
             }
         }
         if (std::strcmp(pattern.name, "resolution") == 0 && headsetres::Active()) {
+            g_outputReadable = target - kOutputCopyBack >= image.base &&
+                               std::memcmp(target - kOutputCopyBack, kOutputCopy, sizeof(kOutputCopy)) == 0;
+            if (!g_outputReadable) {
+                Log("patterns: resolution: the renderer's output size is not this build's place: "
+                    "the safety net only knows the render size");
+            }
+            // The game's display made to follow the swapchain (bout 246).
+            headsetres::InstallDisplayHooks(image.base, image.size);
             g_resolutionHook = safetyhook::create_mid(target, &OnResolution);
             Log("patterns: resolution mid hook (read only, resolution.txt) %s at %p",
                 g_resolutionHook ? "installed" : "FAILED", target);

@@ -46,6 +46,7 @@
 #include "platform/ExitGuard.h"
 #include "platform/Probe.h"
 #include "render/GadgetMeshData.h"
+#include "render/HeadsetResolutionGame.h"
 #include "render/MainDepth.h"
 #include "render/PoseTrace.h"
 #include "render/UpscaleGame.h"
@@ -20081,6 +20082,7 @@ void OnSetFov(SafetyHookContext& ctx) {
         !std::isfinite(aspect) || aspect < 0.1f || aspect > 10.0f) {
         return;
     }
+    headsetres::NoteCameraAspect(aspect);  // resolution.txt: the frustum's shape against the swapchain's
     g_nativeFov.store(ctx.xmm1.f32[0], std::memory_order_relaxed);
     ctx.xmm1.f32[0] = g_fillView.load(std::memory_order_relaxed)
                           ? 2.0f * std::atan(needV)

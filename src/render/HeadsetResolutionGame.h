@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <string>
 
+#include "render/HeadsetResolution.h"
+
 namespace tsv::headsetres {
 
 // From Probe's start, before the game makes its swapchain. Reads resolution.txt (once: the
@@ -36,7 +38,24 @@ void SetEyeSize(uint32_t width, uint32_t height, const char* system, const char*
 // eye's pixels the game's image brings, now and with each resolution.txt word.
 void SetEyeFov(const float left[4], const float right[4]);
 
-// The game's own resolution (GoTFix's "resolution" place, read only): logged when it changes.
-void GameResolution(uint32_t width, uint32_t height);
+// The game's own resolution (GoTFix's "resolution" place, read only): its render size and the
+// output it draws into the swapchain (from its top left), logged when they change.
+void GameResolution(uint32_t renderW, uint32_t renderH, uint32_t outputW, uint32_t outputH);
+
+// The game's display update (GhostOfTsushima.exe v1053.9.1110, behind byte checks; only with
+// resolution.txt): its output, the output's shape and its render size made the size the mod
+// gives the swapchain, so the game draws the whole swapchain (bout 246). `base`/`size`: the
+// game's image. Logs each site, and each size given.
+void InstallDisplayHooks(uint8_t* base, size_t size);
+
+// The safety net, from the present thread (lock free): the part of a `width` x `height`
+// backbuffer the game draws (render/HeadsetResolution.h DrawnPart). The whole backbuffer
+// without resolution.txt, or while the game's output is not known. Logs a WARNING once for
+// each new part.
+Drawn DrawnIn(uint32_t width, uint32_t height);
+
+// From the camera hook: the shape (view+0x67C) of the view the mod gives the headset's frustum.
+// Logged when it changes, against the swapchain's shape (they should match: docs, step 2).
+void NoteCameraAspect(float aspect);
 
 }  // namespace tsv::headsetres

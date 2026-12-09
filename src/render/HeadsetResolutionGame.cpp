@@ -2,9 +2,13 @@
 
 #include <windows.h>
 
+#include <atomic>
+#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <sstream>
+
+#include <safetyhook.hpp>
 
 #include "common/Log.h"
 #include "render/HeadsetResolution.h"
@@ -28,6 +32,17 @@ bool g_gaveUp = false;
 uint64_t g_windowStart = 0;
 int g_windowCount = 0;
 Size g_gameResolution;
+Size g_gameOutput;
+
+// The game's display (InstallDisplayHooks): the output it had (`from`) and the one given (`to`).
+Size g_displayFrom;
+Size g_displayTo;
+// For the present thread: the game's output (width << 32 | height), 0 while not known, and
+// the last part the safety net logged.
+std::atomic<uint64_t> g_outputPacked{0};
+std::atomic<uint64_t> g_loggedPart{0};
+std::atomic<bool> g_active{false};
+std::atomic<uint32_t> g_cameraAspectMilli{0};
 
 std::string ReadFile(const std::wstring& path) {
     std::ifstream file(path, std::ios::binary);
@@ -51,7 +66,172 @@ void LogCoverage(const char* label, uint32_t w, uint32_t h, const Eye& eye, cons
         eye.height);
 }
 
+// --- The game's display update (bout 246) -------------------------------------------------------
+//
+// GhostOfTsushima.exe v1053.9.1110 (read only, 2026-12-09), the display's update at +0x46C640
+// (rcx the display, the object behind the vtable at +0x11174B8; rdx the display settings:
+// +0 Fullscreen, +1 ExclusiveFullscreen, +0x10/+0x14 the window's size, +0x2C/+0x30
+// FullscreenWidth/Height). It works out:
+//   the output (display +0x1B8: x, y, w, h, then its shape at +0x1D8): Exclusive the
+//     FullscreenWidth x Height, Borderless the monitor's rectangle, Window the window's size;
+//     w x h in r14d, ebx and [rbp-0x71], [rbp-0x6D] at +0x46C738 on every path;
+//   its shape at +0x46C77D (xmm6): Window w / h times the pixels' shape, else the monitor's;
+//   the render size (display +0x158, then +0x188 after the upscaler) in ebx, r14d at
+//     +0x46C9C2: Borderless FullscreenWidth x Height scaled by the output, else the mode's;
+//   the render size's shape in [rbp-0x59] at +0x46CA05 (the mode's, or w / h when
+//     settings +0xBC is 3).
+// The renderer copies the output's size at +0x4DB3D6 (renderer +0x2B65AC) and the render
+// size at +0x4DB47F (GoTFix's `resolution` place): its picture is the output's size, drawn
+// from the swapchain's top left. Each site is checked byte for byte; any other build leaves
+// them all out (the safety net, DrawnIn, still keeps the view centred).
+
+struct Site {
+    uint32_t check;          // the bytes checked start here
+    uint8_t bytes[24];
+    size_t count;
+    uint32_t hook;           // the hook's place (inside the checked bytes)
+    const char* what;
+};
+
+constexpr Site kOutputSite{0x46C72A,
+                           {0x44, 0x8B, 0x77, 0x10, 0x8B, 0x5F, 0x14, 0x44, 0x89, 0x75, 0x8F, 0x89,
+                            0x5D, 0x93, 0x48, 0x8D, 0x4D, 0x67, 0x80, 0x3F, 0x00},
+                           21, 0x46C738, "output"};
+constexpr Site kShapeSite{0x46C775,
+                          {0xF3, 0x0F, 0x5E, 0xC8, 0xF3, 0x0F, 0x59, 0xF1, 0xF3, 0x0F, 0x11, 0x75, 0xA7},
+                          13, 0x46C77D, "output's shape"};
+constexpr Site kRenderSite{0x46C9BD,
+                           {0xF3, 0x4C, 0x0F, 0x2C, 0xF2, 0x33, 0xC9, 0x48, 0x89, 0x4D, 0x87, 0x89,
+                            0x5D, 0x8F, 0x44, 0x89, 0x75, 0x93},
+                           18, 0x46C9C2, "render size"};
+constexpr Site kRenderShapeSite{0x46C9F8,
+                                {0xF3, 0x0F, 0x10, 0x86, 0x08, 0x02, 0x00, 0x00, 0xF3, 0x0F, 0x11,
+                                 0x45, 0xA7, 0xF3, 0x0F, 0x10, 0x86, 0x64, 0x02, 0x00, 0x00},
+                                21, 0x46CA05, "render size's shape"};
+
+SafetyHookMid g_outputHook, g_shapeHook, g_renderHook, g_renderShapeHook;
+
+bool SiteMatches(const uint8_t* base, size_t size, const Site& site) {
+    return site.check + site.count <= size && std::memcmp(base + site.check, site.bytes, site.count) == 0;
+}
+
+template <typename T>
+T ReadAt(uintptr_t address) {
+    T value{};
+    std::memcpy(&value, reinterpret_cast<const void*>(address), sizeof(T));
+    return value;
+}
+
+template <typename T>
+void WriteAt(uintptr_t address, T value) {
+    std::memcpy(reinterpret_cast<void*>(address), &value, sizeof(T));
+}
+
+// Settings +0 Fullscreen, +1 Exclusive: the size of the mod's own is refused in Exclusive (as
+// for the swapchain).
+bool Exclusive(uintptr_t settings) {
+    return ReadAt<uint8_t>(settings) != 0 && ReadAt<uint8_t>(settings + 1) != 0;
+}
+
+// The size the display is given (from the game's own output `from`), or nothing.
+Size DisplaySize(Size from) {
+    std::lock_guard lock(g_lock);
+    if (g_settings.mode == Mode::Off || g_gaveUp || !from.Valid()) return {};
+    const Cover need = CoverOf(g_known.eyes[0], g_known.eyes[1]);
+    const Target t = TargetSize(g_settings, g_known.eyes[0], need, from.width, from.height);
+    if (!t.size.Valid()) return {};
+    if (g_displayFrom.width != from.width || g_displayFrom.height != from.height ||
+        g_displayTo.width != t.size.width || g_displayTo.height != t.size.height) {
+        Log("resolution: the game's display: its output %ux%u given %ux%u (%s, from %s), and its "
+            "render size the same",
+            from.width, from.height, t.size.width, t.size.height, ModeName(g_settings.mode),
+            SourceName(t.source));
+    }
+    g_displayFrom = from;
+    g_displayTo = t.size;
+    return t.size;
+}
+
+// The output, before its shape is worked out (every path has its w x h in r14d, ebx and the
+// output's record at rbp-0x79).
+void OnDisplayOutput(SafetyHookContext& ctx) {
+    if (Exclusive(ctx.rdi)) return;
+    const Size from{static_cast<uint32_t>(ctx.r14), static_cast<uint32_t>(ctx.rbx)};
+    const Size to = DisplaySize(from);
+    if (!to.Valid()) return;
+    ctx.r14 = to.width;
+    ctx.rbx = to.height;
+    WriteAt<uint32_t>(ctx.rbp - 0x71, to.width);
+    WriteAt<uint32_t>(ctx.rbp - 0x6D, to.height);
+}
+
+std::pair<Size, Size> Given() {
+    std::lock_guard lock(g_lock);
+    return {g_displayFrom, g_displayTo};
+}
+
+// The output's shape: in Window it was worked out from the size given; Borderless takes the
+// monitor's, so it is turned to the given size's.
+void OnDisplayShape(SafetyHookContext& ctx) {
+    if (Exclusive(ctx.rdi) || ReadAt<uint8_t>(ctx.rdi) == 0) return;
+    const auto [from, to] = Given();
+    if (!to.Valid() || static_cast<uint32_t>(ctx.r14) != to.width) return;  // not given this time
+    ctx.xmm6.f32[0] = ShapeFor(ctx.xmm6.f32[0], from, to);
+}
+
+// The render size: the size given (the upscaler, after this, still takes its share).
+void OnDisplayRender(SafetyHookContext& ctx) {
+    if (Exclusive(ctx.rdi)) return;
+    const auto [from, to] = Given();
+    if (!to.Valid() || ReadAt<uint32_t>(ctx.rsi + 0x1C0) != to.width ||
+        ReadAt<uint32_t>(ctx.rsi + 0x1C4) != to.height) {
+        return;  // the output was not given this time
+    }
+    ctx.rbx = to.width;
+    ctx.r14 = to.height;
+}
+
+// The render size's shape: the mode's (the monitor's) unless the game took w / h.
+void OnDisplayRenderShape(SafetyHookContext& ctx) {
+    if (Exclusive(ctx.rdi) || ReadAt<uint32_t>(ctx.rdi + 0xBC) == 3) return;
+    const auto [from, to] = Given();
+    if (!to.Valid() || static_cast<uint32_t>(ctx.rbx) != to.width ||
+        static_cast<uint32_t>(ctx.r14) != to.height) {
+        return;
+    }
+    WriteAt<float>(ctx.rbp - 0x59, ShapeFor(ReadAt<float>(ctx.rbp - 0x59), from, to));
+}
+
 }  // namespace
+
+void InstallDisplayHooks(uint8_t* base, size_t size) {
+    if (!base || !g_active.load(std::memory_order_relaxed)) return;
+    const Site* sites[] = {&kOutputSite, &kShapeSite, &kRenderSite, &kRenderShapeSite};
+    for (const Site* site : sites) {
+        if (!SiteMatches(base, size, *site)) {
+            Log("resolution: the game's display: the %s place (+0x%X) is not this build's bytes: "
+                "the display is left as it is (the headset shows the part the game draws)",
+                site->what, site->hook);
+            return;
+        }
+    }
+    g_outputHook = safetyhook::create_mid(base + kOutputSite.hook, &OnDisplayOutput);
+    g_shapeHook = safetyhook::create_mid(base + kShapeSite.hook, &OnDisplayShape);
+    g_renderHook = safetyhook::create_mid(base + kRenderSite.hook, &OnDisplayRender);
+    g_renderShapeHook = safetyhook::create_mid(base + kRenderShapeSite.hook, &OnDisplayRenderShape);
+    const bool all = g_outputHook && g_shapeHook && g_renderHook && g_renderShapeHook;
+    if (!all) {
+        // All or none: a part would give the game an output without its render size.
+        g_outputHook = {};
+        g_shapeHook = {};
+        g_renderHook = {};
+        g_renderShapeHook = {};
+    }
+    Log("resolution: the game's display hooks %s (output +0x%X, shape +0x%X, render +0x%X, render "
+        "shape +0x%X)",
+        all ? "installed" : "FAILED (none kept)", kOutputSite.hook, kShapeSite.hook, kRenderSite.hook,
+        kRenderShapeSite.hook);
+}
 
 void Init(const std::wstring& dir, bool safeMode) {
     std::lock_guard lock(g_lock);
@@ -61,9 +241,11 @@ void Init(const std::wstring& dir, bool safeMode) {
     g_settings = there ? Parse(ReadFile(dir + kFile)) : Settings{};
     if (there && safeMode) {
         g_settings = Settings{};
+        g_active.store(false, std::memory_order_relaxed);
         Log("resolution: safe mode: resolution.txt is left out, the game's own size");
         return;
     }
+    g_active.store(g_settings.mode != Mode::Off, std::memory_order_relaxed);
     if (!g_settings.understood) {
         Log("resolution: resolution.txt was not understood (off | match | eye | scale <pct> | size <w> <h>): "
             "the game's own size");
@@ -115,6 +297,13 @@ bool Override(uint32_t* width, uint32_t* height, bool windowed, const char* wher
         // `match` (borderless covers it).
         gameW = static_cast<uint32_t>(GetSystemMetrics(SM_CXSCREEN));
         gameH = static_cast<uint32_t>(GetSystemMetrics(SM_CYSCREEN));
+    }
+    // The game asks at the size the mod gave its display: the size is worked out from the
+    // display's own from before (the same answer, for `match` too).
+    if (g_displayTo.Valid() && g_displayFrom.Valid() && gameW == g_displayTo.width &&
+        gameH == g_displayTo.height) {
+        gameW = g_displayFrom.width;
+        gameH = g_displayFrom.height;
     }
     const Cover need = CoverOf(g_known.eyes[0], g_known.eyes[1]);
     const Target t = TargetSize(g_settings, g_known.eyes[0], need, gameW, gameH);
@@ -199,18 +388,70 @@ void SetEyeFov(const float left[4], const float right[4]) {
     }
 }
 
-void GameResolution(uint32_t width, uint32_t height) {
+void GameResolution(uint32_t renderW, uint32_t renderH, uint32_t outputW, uint32_t outputH) {
     Size given;
     {
         std::lock_guard lock(g_lock);
-        if (g_gameResolution.width == width && g_gameResolution.height == height) return;
-        g_gameResolution = {width, height};
+        if (g_gameResolution.width == renderW && g_gameResolution.height == renderH &&
+            g_gameOutput.width == outputW && g_gameOutput.height == outputH) {
+            return;
+        }
+        g_gameResolution = {renderW, renderH};
+        g_gameOutput = {outputW, outputH};
         given = g_given;
     }
-    Log("resolution: the game's own resolution is now %ux%u%s", width, height,
-        given.Valid() && (width != given.width || height != given.height)
-            ? " (NOT the size the mod gave its swapchain: the game may draw a part of it)"
-            : "");
+    const Size output{outputW, outputH};
+    g_outputPacked.store(output.Valid() ? (static_cast<uint64_t>(outputW) << 32 | outputH) : 0,
+                         std::memory_order_relaxed);
+    const bool same = given.Valid() && output.Valid() && outputW == given.width && outputH == given.height;
+    Log("resolution: the game's own resolution is now %ux%u, its output %ux%u%s", renderW, renderH,
+        outputW, outputH,
+        !given.Valid() || !output.Valid()
+            ? ""
+            : same ? " (the size the mod gave its swapchain: the whole swapchain is drawn)"
+                   : " (NOT the size the mod gave its swapchain: the headset shows only the part the "
+                     "game draws, see the WARNING)");
+}
+
+Drawn DrawnIn(uint32_t width, uint32_t height) {
+    const Size swapchain{width, height};
+    if (!g_active.load(std::memory_order_relaxed)) return Drawn{swapchain};
+    const uint64_t packed = g_outputPacked.load(std::memory_order_relaxed);
+    const Size output{static_cast<uint32_t>(packed >> 32), static_cast<uint32_t>(packed & 0xFFFFFFFFu)};
+    const Drawn d = DrawnPart(swapchain, output);
+    if (d.mismatch) {
+        const uint64_t key = (static_cast<uint64_t>(width) << 48) ^ (static_cast<uint64_t>(height) << 32) ^ packed;
+        if (g_loggedPart.exchange(key, std::memory_order_relaxed) != key) {
+            Log("resolution: WARNING: the game draws %ux%u into the %ux%u swapchain (its display did "
+                "not take the mod's size); the headset shows only the %ux%u from the top left, with "
+                "the game's own frustum, so the view stays centred (only less sharp than asked)",
+                output.width, output.height, width, height, d.size.width, d.size.height);
+        }
+    } else if (output.Valid()) {
+        g_loggedPart.store(0, std::memory_order_relaxed);
+    }
+    return d;
+}
+
+void NoteCameraAspect(float aspect) {
+    if (!g_active.load(std::memory_order_relaxed) || !(aspect > 0.0f) || !std::isfinite(aspect)) return;
+    const uint32_t milli = static_cast<uint32_t>(aspect * 1000.0f + 0.5f);
+    if (g_cameraAspectMilli.exchange(milli, std::memory_order_relaxed) == milli) return;
+    Size given;
+    {
+        std::lock_guard lock(g_lock);
+        given = g_given;
+    }
+    if (!given.Valid()) {
+        Log("resolution: the camera's shape is %.3f (the swapchain's size not given)", aspect);
+        return;
+    }
+    const float want = static_cast<float>(given.width) / given.height;
+    Log("resolution: the camera's shape is %.3f, the swapchain's %.3f%s", aspect, want,
+        std::fabs(aspect - want) <= 0.02f * want
+            ? " (the same: the game's frustum is the swapchain's shape)"
+            : " (NOT the same: the frustum is widened to the camera's shape; the picture is right, "
+              "only fewer of its pixels are in the eye)");
 }
 
 }  // namespace tsv::headsetres

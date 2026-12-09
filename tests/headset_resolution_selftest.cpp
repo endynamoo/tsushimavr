@@ -163,10 +163,54 @@ void TestTable() {
 
 }  // namespace
 
+// Bout 246: `eye` gave the swapchain 2688 x 2880 while the game kept drawing 2560 x 1440 into
+// its top left.
+void TestDrawn() {
+    const Drawn bout246 = DrawnPart({2688, 2880}, {2560, 1440});
+    Check("drawn: bout 246 cuts to the game's 2560 x 1440", bout246.cut && bout246.mismatch &&
+                                                              bout246.size.width == 2560 &&
+                                                              bout246.size.height == 1440);
+    const Drawn same = DrawnPart({2688, 2880}, {2688, 2880});
+    Check("drawn: the game at the swapchain's size is whole", !same.cut && !same.mismatch &&
+                                                                same.size.width == 2688 &&
+                                                                same.size.height == 2880);
+    const Drawn unknown = DrawnPart({2688, 2880}, {});
+    Check("drawn: the game's size not known yet is whole", !unknown.cut && !unknown.mismatch &&
+                                                             unknown.size.width == 2688);
+    const Drawn bigger = DrawnPart({1888, 1952}, {2560, 1440});
+    Check("drawn: wider than the swapchain, shorter: only the height cut",
+          bigger.cut && bigger.mismatch && bigger.size.width == 1888 && bigger.size.height == 1440);
+    const Drawn over = DrawnPart({1888, 1952}, {2688, 2880});
+    Check("drawn: larger both ways is the whole swapchain, with a warning",
+          !over.cut && over.mismatch && over.size.width == 1888 && over.size.height == 1952);
+    Check("drawn: no swapchain, nothing", !DrawnPart({}, {2560, 1440}).size.Valid());
+    // The cut part is 16:9 like the game's frustum: shown with the image's own tangents, the
+    // field is right (no squeeze), only centred.
+    Check("drawn: the cut keeps the game's shape",
+          Near(static_cast<float>(bout246.size.width) / bout246.size.height, 16.0f / 9.0f, 1e-3f));
+
+    // The game's output shape after the mod gives it the swapchain's size.
+    Check("shape: 16:9 at 2560 x 1440 to 2688 x 2880", Near(ShapeFor(16.0f / 9.0f, {2560, 1440}, {2688, 2880}),
+                                                           2688.0f / 2880.0f, 1e-4f));
+    Check("shape: the pixels' own shape stays",
+          Near(ShapeFor(2.0f * 16.0f / 9.0f, {2560, 1440}, {2688, 2880}), 2.0f * 2688.0f / 2880.0f, 1e-4f));
+    Check("shape: nothing known keeps the game's", ShapeFor(1.5f, {}, {2688, 2880}) == 1.5f &&
+                                                       ShapeFor(1.5f, {2560, 1440}, {}) == 1.5f &&
+                                                       ShapeFor(0.0f, {2560, 1440}, {2688, 2880}) == 0.0f);
+    // `match` from the game's own size gives the same size a second time (the swapchain asked
+    // at the display's new size is given the same).
+    const Eye l = QuestEye(false), r = QuestEye(true);
+    const Cover need = CoverOf(l, r);
+    const Target eye = TargetSize(Parse("eye"), l, need, 2560, 1440);
+    Check("eye: the display and the swapchain the same", eye.size.width == 2688 && eye.size.height == 2880 &&
+                                                             TargetSize(Parse("eye"), l, need, 2688, 2880).size.width == 2688);
+}
+
 int main() {
     TestParse();
     TestCover();
     TestTargets();
+    TestDrawn();
     TestKnown();
     TestTable();
     std::printf("headset resolution: %d checks, %d failures\n", g_checks, g_failures);

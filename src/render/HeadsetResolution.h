@@ -276,6 +276,47 @@ inline Target TargetSize(const Settings& s, const Eye& eye, const Cover& need, u
     }
 }
 
+// --- The game's own size made to follow (bout 246, 2026-12-09) ----------------------------------
+//
+// Giving the swapchain a size is not enough: the game sizes its picture from its display
+// settings (its "output": the monitor in Borderless, the window in Window), and with `eye` it
+// drew its 2560 x 1440 into the top left of the 2688 x 2880 swapchain ("the game's own
+// resolution is now 2560x1440 (NOT the size ...)"); the headset showed the whole swapchain, so
+// the picture sat in the top of the eye. So the mod also gives the game's display its size
+// (render/HeadsetResolutionGame.cpp, GhostOfTsushima.exe's display update, behind byte checks):
+// the output, the picture's shape and the render size all the swapchain's.
+
+// The shape the game keeps for its output after the mod gives it `to` instead of `from`: its
+// own value times the change of shape (its own carries the pixels' shape, which stays).
+inline float ShapeFor(float gameShape, Size from, Size to) {
+    if (!from.Valid() || !to.Valid() || !(gameShape > 0.0f) || !std::isfinite(gameShape)) return gameShape;
+    const double before = static_cast<double>(from.width) / from.height;
+    const double after = static_cast<double>(to.width) / to.height;
+    return static_cast<float>(gameShape * after / before);
+}
+
+// The safety net: the part of the swapchain the game really draws, its output from the top
+// left. The headset shows only that part (with the image's own frustum), so the picture is
+// never off-centre, whatever the game did with its size.
+struct Drawn {
+    Size size;              // the part to show (the whole swapchain when nothing is cut)
+    bool cut = false;       // a part only
+    bool mismatch = false;  // the game's output is not the swapchain's size: a WARNING in the log
+};
+
+inline Drawn DrawnPart(Size swapchain, Size gameOutput) {
+    Drawn d;
+    d.size = swapchain;
+    if (!swapchain.Valid() || !gameOutput.Valid()) return d;
+    if (gameOutput.width == swapchain.width && gameOutput.height == swapchain.height) return d;
+    d.mismatch = true;
+    // Smaller in either side: that part. Larger: the game's picture runs over the edge, and the
+    // swapchain holds only its top left.
+    d.size = {std::min(gameOutput.width, swapchain.width), std::min(gameOutput.height, swapchain.height)};
+    d.cut = d.size.width < swapchain.width || d.size.height < swapchain.height;
+    return d;
+}
+
 // --- What the mod writes for the launcher (tsushimavr_headset.txt) -------------------------------
 //
 //   eye <w> <h>

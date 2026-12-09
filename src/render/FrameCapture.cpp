@@ -19,6 +19,7 @@
 #include "render/HudSplitRules.h"
 #include "render/HudTint.h"
 #include "render/GameDepthCopy.h"
+#include "render/HeadsetResolutionGame.h"
 #include "render/MainDepth.h"
 #include "render/PoseTrace.h"
 #include "render/Sparks.h"
@@ -397,12 +398,34 @@ void ReadTints(State& s, uint64_t completed) {
     }
 }
 
+// `from` into `to`: the whole, or only `part` (from the top left, into `to`'s top left).
+void CopyWhole(ID3D12GraphicsCommandList* list, ID3D12Resource* to, ID3D12Resource* from,
+               const D3D12_BOX* part) {
+    if (!part) {
+        list->CopyResource(to, from);
+        return;
+    }
+    D3D12_TEXTURE_COPY_LOCATION dst{};
+    dst.pResource = to;
+    dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    D3D12_TEXTURE_COPY_LOCATION src{};
+    src.pResource = from;
+    src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    list->CopyTextureRegion(&dst, 0, 0, 0, &src, part);
+}
+
 // One of the HUD split's images (render/HudSplit.h, in COMMON) into the slot's own texture of
 // its size and format (made, or made again, here: the slot is free, see PrepareSlot), both
 // left in COMMON. False when the texture could not be made.
+// `part`, when given: only that part from the top left (resolution.txt's safety net, DrawnIn).
 bool CopyAside(ID3D12Device* device, ID3D12GraphicsCommandList* list,
-               ComPtr<ID3D12Resource>& texture, ID3D12Resource* source) {
-    const D3D12_RESOURCE_DESC want = source->GetDesc();
+               ComPtr<ID3D12Resource>& texture, ID3D12Resource* source,
+               const D3D12_BOX* part = nullptr) {
+    D3D12_RESOURCE_DESC want = source->GetDesc();
+    if (part) {
+        want.Width = part->right;
+        want.Height = part->bottom;
+    }
     if (texture) {
         const D3D12_RESOURCE_DESC have = texture->GetDesc();
         if (have.Width != want.Width || have.Height != want.Height ||
@@ -434,7 +457,7 @@ bool CopyAside(ID3D12Device* device, ID3D12GraphicsCommandList* list,
         Transition(source, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE),
         Transition(texture.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST)};
     list->ResourceBarrier(2, copyIn);
-    list->CopyResource(texture.Get(), source);
+    CopyWhole(list, texture.Get(), source, part);
     const D3D12_RESOURCE_BARRIER copyOut[2] = {
         Transition(source, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON),
         Transition(texture.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON)};
@@ -672,7 +695,21 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         ++s.stats.skipped;
     };
     const D3D12_RESOURCE_DESC source = backbuffer->GetDesc();
-    if (!PrepareSlot(slot, device.Get(), source) || FAILED(slot.allocator->Reset()) ||
+    // resolution.txt's safety net (bout 246): when the game draws only a part of the swapchain
+    // (its own output, from the top left), the eyes get only that part, so the view is never
+    // off-centre. `shown` is the image the slot holds; the window's own drawing stays on the
+    // whole backbuffer.
+    const headsetres::Drawn drawn =
+        headsetres::DrawnIn(static_cast<uint32_t>(source.Width), source.Height);
+    D3D12_RESOURCE_DESC shown = source;
+    D3D12_BOX partBox{0, 0, 0, drawn.size.width, drawn.size.height, 1};
+    const D3D12_BOX* part = nullptr;
+    if (drawn.cut) {
+        shown.Width = drawn.size.width;
+        shown.Height = drawn.size.height;
+        part = &partBox;
+    }
+    if (!PrepareSlot(slot, device.Get(), shown) || FAILED(slot.allocator->Reset()) ||
         FAILED(slot.list->Reset(slot.allocator.Get(), nullptr))) {
         skip();
         return;
@@ -705,17 +742,24 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         const D3D12_RESOURCE_BARRIER in =
             Transition(split.before, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE);
         slot.list->ResourceBarrier(1, &in);
-        slot.list->CopyResource(slot.texture.Get(), split.before);
+        CopyWhole(slot.list.Get(), slot.texture.Get(), split.before, part);
         const D3D12_RESOURCE_BARRIER out =
             Transition(split.before, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
         slot.list->ResourceBarrier(1, &out);
     } else {
-        slot.list->CopyResource(slot.texture.Get(), backbuffer);
+        CopyWhole(slot.list.Get(), slot.texture.Get(), backbuffer, part);
     }
     hudsplit::NoteWorld(cleanWorld);
+    // The split's images are the backbuffer's size (HudSplit matches them so): the same part.
+    const auto asidePart = [&](ID3D12Resource* image) -> const D3D12_BOX* {
+        if (!part) return nullptr;
+        const D3D12_RESOURCE_DESC d = image->GetDesc();
+        return d.Width == source.Width && d.Height == source.Height ? part : nullptr;
+    };
     const bool haveBeforeUi =
-        split && CopyAside(device.Get(), slot.list.Get(), slot.beforeUi, split.before) &&
-        CopyAside(device.Get(), slot.list.Get(), slot.afterUi, split.after);
+        split &&
+        CopyAside(device.Get(), slot.list.Get(), slot.beforeUi, split.before, asidePart(split.before)) &&
+        CopyAside(device.Get(), slot.list.Get(), slot.afterUi, split.after, asidePart(split.after));
     // The hit tint guard (render/HudTint.h): rows of this pair for a later reading, and what the
     // readings so far hold, for this image's HUD.
     const bool tintGuard = hudsplit::TintGuard() && haveBeforeUi;
@@ -732,7 +776,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     D3D12_RESOURCE_STATES last = D3D12_RESOURCE_STATE_COPY_SOURCE;
     D3D12_RESOURCE_STATES slotState = D3D12_RESOURCE_STATE_COPY_DEST;
     float region[4];
-    if (WindowSparks(s, device.Get(), source, view, region)) {
+    if (WindowSparks(s, device.Get(), shown, view, region)) {
         const D3D12_RESOURCE_BARRIER target =
             Transition(backbuffer, last, D3D12_RESOURCE_STATE_RENDER_TARGET);
         slot.list->ResourceBarrier(1, &target);
@@ -742,8 +786,8 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     // The gadgets' meshes too, where the 3D view is (recordings: window_sparks.txt).
     if (g_windowSparks.load(std::memory_order_relaxed) && view.vr && view.meshes.count > 0 &&
         source.SampleDesc.Count == 1 && (source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)) {
-        const float width = static_cast<float>(source.Width);
-        const float height = static_cast<float>(source.Height);
+        const float width = static_cast<float>(shown.Width);
+        const float height = static_cast<float>(shown.Height);
         float tanH = 0.0f, tanV = 0.0f;
         cameramath::ImageTangents(view.tanH, view.tanV, view.aspect, width, height, &tanH, &tanV);
         float place[4];
@@ -770,8 +814,8 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
                 slot.texture.Get(), slotState, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             slot.list->ResourceBarrier(1, &read);
             slotState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-            s.meshes.Draw(slot.list.Get(), view.meshes, rtv, static_cast<uint32_t>(source.Width),
-                          static_cast<uint32_t>(source.Height), slot.texture.Get());
+            s.meshes.Draw(slot.list.Get(), view.meshes, rtv, static_cast<uint32_t>(shown.Width),
+                          static_cast<uint32_t>(shown.Height), slot.texture.Get());
         }
     }
     // controller_overlay.txt: the Touch controllers in the lower corners, the same on every
@@ -831,8 +875,8 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     // before it, so recordings show them without the game's depth.
     bool depthCopied = false;
     if (maindepth::CopyWanted()) {
-        if (ID3D12Resource* main = maindepth::Acquire(static_cast<uint32_t>(source.Width),
-                                                      source.Height)) {
+        if (ID3D12Resource* main = maindepth::Acquire(static_cast<uint32_t>(shown.Width),
+                                                      shown.Height)) {
             // native_stereo.txt's state, or game_depth.txt's (the gadget meshes').
             uint32_t state = 0;
             bool byBuffer = false;
@@ -865,8 +909,8 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     }
 
     slot.frame.slot = pick;
-    slot.frame.width = static_cast<uint32_t>(source.Width);
-    slot.frame.height = source.Height;
+    slot.frame.width = static_cast<uint32_t>(shown.Width);
+    slot.frame.height = shown.Height;
     slot.frame.sequence = slot.fenceValue;
     slot.frame.beforeUi = haveBeforeUi;
     slot.frame.hudNothing = hudNothing;

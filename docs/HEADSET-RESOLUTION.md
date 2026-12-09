@@ -141,14 +141,39 @@ launcher writes, in VR (also over "Keep my graphics"):
   (docs/NATIVE-STEREO.md B5). DLSS loads NVIDIA Streamline, which the mod has not been run
   with (the launcher turns Reflex off in VR for that reason): untested.
 
+### Bout 246 (2026-12-09): the picture off-centre with `eye`, fixed
+
+- **Cause.** The swapchain was 2688 x 2880, but the game kept drawing its own 2560 x 1440 (its
+  display's "output": in Borderless the monitor's rectangle) into the swapchain's top left
+  (`the game's own resolution is now 2560x1440 (NOT the size ...)`). The headset showed the
+  whole swapchain with the image's frustum, so the picture sat in the top of each eye.
+- **Fix.** The game's display update (GhostOfTsushima.exe v1053.9.1110 +0x46C640, read only;
+  every site checked byte for byte, all four hooks or none, only with `resolution.txt`) is
+  given the mod's size: its output (+0x46C738), the output's shape (+0x46C77D, Borderless:
+  the monitor's shape turned to the new one), the render size (+0x46C9C2: the upscaler still
+  takes its share after it) and the render size's shape (+0x46CA05). Exclusive fullscreen is
+  left alone. So the game draws the whole swapchain and asks for it itself.
+- **Safety net.** The `resolution` place now also reads the renderer's copy of the output
+  (renderer +0x2B65AC, checked at +0x4DB3D0). If the output is still not the swapchain's size,
+  the capture copies only that part (from the top left) for the eyes and the HUD split, and the
+  log says `resolution: WARNING: the game draws WxH into the WxH swapchain ...`: the view is
+  centred with the game's own frustum, only less sharp than asked.
+- **Log lines.** `resolution: the game's display hooks installed`, `the game's display: its
+  output 2560x1440 given 2688x2880`, `the game's own resolution is now 2688x2880, its output
+  2688x2880 (the size the mod gave its swapchain ...)`, and `the camera's shape is 0.933, the
+  swapchain's 0.933 (the same ...)` (if `NOT the same`, the frustum is widened to the camera's
+  shape: right, but fewer of its pixels in the eye).
+
 ## 5. Test steps for the owner
 
 1. Close the game. Launcher, Mod, Picture: **the eye's own size (2880p ...)** for the
    headset's shape. Save, Play from TsushimaVR.exe. (Or by hand: `resolution.txt` with the
    line `eye`.) The Graphics page's amber line says which anti-aliasing VR gets.
-2. In the log, look for `resolution: CreateSwapChainForHwnd: the game asked for 2560x1440,
-   given 2688x2880`, then `resolution: the game's own resolution is now 2688x2880` (if it says
-   NOT, the game draws a part: report it), and `game: present fps=... 2688x2880`.
+2. In the log, look for `resolution: the game's display hooks installed`, `the game's display:
+   its output 2560x1440 given 2688x2880`, then `resolution: the game's own resolution is now
+   2688x2880, its output 2688x2880 (the size the mod gave ...)`; a `WARNING: the game draws`
+   line means the display did not follow (the view is still centred: report it), and
+   `game: present fps=... 2688x2880`. `the camera's shape` says whether the frustum is the eye's.
 3. In the headset: is the picture sharper, is the field the same (no squeeze, no stretch), is
    the HUD placed right? Note the fps (`xr: loop frame avg`, `game: present fps`).
 4. The first start with the file uses the eye size's shape; start a second time for the exact
