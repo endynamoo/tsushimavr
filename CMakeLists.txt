@@ -34,6 +34,7 @@ add_library(tsushimavr SHARED
     src/game/TitleSceneGame.cpp
     src/game/GamePiecesGame.cpp
     src/game/SystemicDumpGame.cpp
+    src/game/StoryProbeGame.cpp
     src/game/CombatFxProbeGame.cpp
     src/game/JinBuffsGame.cpp
     src/game/AutoCalibration.cpp
@@ -621,7 +622,8 @@ set_target_properties(title_scene_selftest PROPERTIES
 # pieces of the game's code). Run:
 #   build\bin\systemic_dump_selftest.exe
 #   build\bin\jin_buffs_selftest.exe
-foreach(crunch_test systemic_dump_selftest jin_buffs_selftest)
+#   build\bin\story_probe_selftest.exe (story.txt's probe, src/game/StoryProbe.h)
+foreach(crunch_test systemic_dump_selftest jin_buffs_selftest story_probe_selftest)
     add_executable(${crunch_test} tests/${crunch_test}.cpp)
     target_include_directories(${crunch_test} PRIVATE src)
     target_compile_options(${crunch_test} PRIVATE /permissive- /utf-8 /W3)
