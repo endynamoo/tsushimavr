@@ -325,6 +325,7 @@ Run g_run;
 LARGE_INTEGER g_lastInput{};
 std::atomic<bool> g_keepTutorialFreeze{false};  // keep_tutorial_freeze.txt
 bool g_mutedBySkip = false;
+std::atomic<bool> g_flatOnly{false};  // SetFlat: NoteImage sets the skip's slot only
 uint64_t g_lastSkipLog = 0;
 float g_ringShown = 0.0f;  // the ring's alpha, eased
 
@@ -335,7 +336,8 @@ void NoteImage(bool scripted, bool gameplay, bool menu) {
     if (scripted) g_seenScripted.store(now, std::memory_order_relaxed);
     if (gameplay) g_seenGameplay.store(now, std::memory_order_relaxed);
     if (menu) g_seenMenu.store(now, std::memory_order_relaxed);
-    skipprobe::NoteImage(scripted, gameplay, menu);  // skip_probe.txt (dev): its windows
+    const bool flat = g_flatOnly.load(std::memory_order_relaxed);
+    if (!flat) skipprobe::NoteImage(scripted, gameplay, menu);  // skip_probe.txt (dev): its windows
     // The slot, on the game's thread. Also put back if the game reset it (an area load).
     const float want = g_wantScale.load(std::memory_order_relaxed);
     g_lastGameApply.store(now, std::memory_order_relaxed);
@@ -343,6 +345,7 @@ void NoteImage(bool scripted, bool gameplay, bool menu) {
     if (want != g_applied || (g_slot >= 0 && want != 1.0f && SlotScales()[g_slot] != want)) {
         PutScale(want, "the game's thread");
     }
+    if (flat) return;  // flat_ff.txt: nothing else of the mod
     // The owner (bout 177): the tutorials that stop the game's time in play and wait for a
     // button ("Target the pulsing enemy and attack") are ripped out: the fight just goes on.
     // A slot other than the pause's (9) and the mod's own that holds 0 for 0.3 s while the
@@ -471,10 +474,7 @@ bool OnInput(bool a, bool* tapA, bool cancel) {
     // after this start's first input frame), unless a skip runs.
     static uint64_t firstInput = 0;
     if (!firstInput) firstInput = now;
-    if (!g_run.active() && now - firstInput > 20000 &&
-        g_recoverMute.exchange(false, std::memory_order_relaxed)) {
-        OnComThread(RecoverMute);
-    }
+    RecoverMuteOnce(now, firstInput, g_run.active());
 
     // The ring: the hold (or its drain), then full while the skip runs; eased in and out.
     const bool skipping = g_run.active();
@@ -537,6 +537,45 @@ void ReadSettings(const std::wstring& dir) {
         settings.holdSeconds, settings.tapSeconds, settings.speed, settings.maxSeconds,
         settings.chainSeconds, settings.mute ? "muted" : "kept", bad,
         code ? "" : "; NOT available on this game build");
+}
+
+void SetFlat(const std::wstring& dir) {
+    g_flatOnly.store(true, std::memory_order_relaxed);
+    g_dir = dir;
+    if (GetFileAttributesW((dir + kMuteMark).c_str()) != INVALID_FILE_ATTRIBUTES) {
+        g_recoverMute.store(true, std::memory_order_relaxed);
+    }
+}
+
+Seen SeenNow() {
+    Seen seen;
+    seen.scripted = g_seenScripted.load(std::memory_order_relaxed);
+    seen.gameplay = g_seenGameplay.load(std::memory_order_relaxed);
+    seen.menu = g_seenMenu.load(std::memory_order_relaxed);
+    return seen;
+}
+
+void WantScale(float scale) {
+    g_wantScale.store(scale, std::memory_order_relaxed);
+    g_skipping.store(scale != 1.0f, std::memory_order_relaxed);
+    if (scale == 1.0f &&
+        GetTickCount64() - g_lastGameApply.load(std::memory_order_relaxed) > 1000) {
+        std::lock_guard lock(g_slotMutex);
+        if (g_applied != 1.0f) PutScale(1.0f, "the flat thread, the game's thread was quiet");
+    }
+}
+
+bool Available() { return CheckCode(); }
+
+float GameScale() { return CheckCode() ? ClockScale() : -1.0f; }
+
+void MuteForSkip(bool mute) { Mute(mute); }
+
+void RecoverMuteOnce(uint64_t now, uint64_t start, bool skipping) {
+    if (!skipping && now - start > 20000 &&
+        g_recoverMute.exchange(false, std::memory_order_relaxed)) {
+        OnComThread(RecoverMute);
+    }
 }
 
 }  // namespace tsv::cutsceneskip
