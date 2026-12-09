@@ -206,6 +206,12 @@ What the research found [static, offline, from the game's own packages]:
 | `looks_all` | the look for any person whose prefab carries it, not only those with an Oni swap |
 | `spawn <name or hex>` | in a fight near Jin (enemies within 80 m), one member of this kind every 5 s, added to a tracked hostile roster as the horde adds (a copy of a living enemy's entry with this kind), only if MaySpawn says yes. Up to 4 kinds, used in turn. Refused: one log line a fight, nothing made, phase 1 goes on. A member with no person after 12 s is taken out again |
 | `spawns <n>` | how many `spawn` makes in one fight (2; 0 to 6) |
+| `looks_probe` | read only: which Oni looks each prefab carries (flavor rows, model groups), its particle systems, and each person's worn flavors (`docs/LEGENDS-LOOKS.md`) |
+
+**Note (2026-12-08, `docs/LEGENDS-LOOKS.md`):** `oni_mask`, `oni_shieldman_mask` and
+`oni_archer_mask` are not flavor ids (no prefab carries them); the masks are
+`mongols_melee_oni_mask_01`/`02`, `mongols_ranged_oni_mask_01`/`02` and `mongols_heavy_oni_mask`.
+A `looks` line with an archetype never matches at a spawn (the archetype is not set yet).
 
 Looks are given only at spawn (the game applies flavors once): enemies already standing keep
 their look. Load a save, or go to a new camp, after changing the file.

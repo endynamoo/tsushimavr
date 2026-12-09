@@ -4,6 +4,7 @@
 //
 //   build\bin\legends_enemies_selftest.exe
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -402,6 +403,31 @@ void TestPhase2() {
     Check("dictionary: the found names", GuessName(NameHash("brute_oni")) &&
                                              GuessName(NameHash("archer_tribe1_legends")) &&
                                              GuessName(NameHash("oni_shieldman_mask")));
+    // The Oni looks of the Mongol models (docs/LEGENDS-LOOKS.md 1.3): their hashes as found in
+    // core_common's option lists, and the probe's word.
+    Check("oni looks: the found hashes",
+          NameHash("mongols_melee_oni_mask_01") == 0xEC1B32F005982C3Aull &&
+              NameHash("mongols_melee_oni_mask_02") == 0xEC1B32F005982C3Bull &&
+              NameHash("mongols_ranged_oni_mask_01") == 0x5CAED1779BF78727ull &&
+              NameHash("mongols_heavy_oni_mask") == 0x6C110FB2F5DEDEBFull &&
+              NameHash("mongols_heavy_oni_hair") == 0x6C110FB2F5903FC3ull &&
+              NameHash("oni_mask") == 0x002AB2D6756B2329ull);
+    Check("oni looks: named", GuessName(NameHash("mongols_heavy_oni_mask")) &&
+                                  GuessName(NameHash("mongols_ranged_oni_mask_02_hair")) &&
+                                  GuessName(NameHash("mongols_facial_hair_v3")));
+    {
+        uint64_t table[] = {NameHash("mongols_heavy_oni_mask"), 5, NameHash("oni_mask"), 9};
+        std::sort(table, table + 4, [](uint64_t x, uint64_t y) {
+            return static_cast<int64_t>(x) < static_cast<int64_t>(y);
+        });
+        const uint32_t bits = OniLooksCarried(table, 4);
+        Check("oni looks: carried bits", bits == ((1u << 4) | (1u << 18)) &&
+                                             OniLooksCarried(table, 0) == 0 &&
+                                             kOniLookCount <= 32);
+    }
+    Check("words: looks_probe", Parse("looks_probe\n", true).looksProbe &&
+                                    !Parse("probe\n", true).looksProbe &&
+                                    !SameSettings(Parse("looks_probe\n", true), Parse("", true)));
     Settings a = Parse("looks oni\n", true), b = Parse("looks oni\n", true);
     Check("words: same", SameSettings(a, b));
     b = Parse("looks oni_mask\n", true);
